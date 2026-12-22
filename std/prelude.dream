@@ -1,5 +1,6 @@
 pub use std.alloc.{Alloc, Arena, Fixed, Heap}
 pub use std.char
+pub use std.float
 pub use std.fmt.{Debug, Display, Fmt, to_string}
 pub use std.hash.{Hash, Hasher}
 pub use std.io.{Err, Out}

@@ -1,0 +1,730 @@
+use std.fmt.{Align, Debug, Display, Fmt, Spec, digit_count, put_digits, write_u64, zero_fill}
+use std.intrinsics.{int_to_ptr, mul_wide, ptr_set, slice_ptr}
+use std.option.Option
+use std.pow10.{HIGHEST, LOWEST, POWERS_OF_FIVE}
+
+struct Format {
+    mantissa_bits: u32
+    bias: i32
+    infinite: i32
+    lowest: i64
+    highest: i64
+    tie_low: i64
+    tie_high: i64
+}
+
+const DOUBLE: Format = Format { mantissa_bits: 52, bias: 1075, infinite: 2047, lowest: -342, highest: 308, tie_low: -4, tie_high: 23 }
+const SINGLE: Format = Format { mantissa_bits: 23, bias: 150, infinite: 255, lowest: -65, highest: 38, tie_low: -17, tie_high: 10 }
+
+struct Decimal {
+    digits: u64
+    exponent: i32
+}
+
+@inline
+fn power_low(k: i32) -> u64 {
+    slice_ptr(POWERS_OF_FIVE).add((k - LOWEST) as usize * 2).load()
+}
+
+@inline
+fn power_high(k: i32) -> u64 {
+    slice_ptr(POWERS_OF_FIVE).add((k - LOWEST) as usize * 2 + 1).load()
+}
+
+@inline
+fn round_to_odd(low: u64, high: u64, factor: u64) -> u64 {
+    let (_, x1) = mul_wide(low, factor)
+    let (y0, y1) = mul_wide(high, factor)
+    let (middle, carry) = y0.overflowing_add(x1)
+    (y1 +% carry as u64) | (middle > 1) as u64
+}
+
+fn shortest(fraction: u64, exponent: i32, format: Format) -> Decimal {
+    let hidden = 1u64 << format.mantissa_bits
+    let c = if exponent != 0 { hidden | fraction } else { fraction }
+    let q = if exponent != 0 { exponent - format.bias } else { 1 - format.bias }
+    if exponent != 0 && q <= 0 && -q <= format.mantissa_bits as i32 && c & (1 << -q) - 1 == 0 {
+        return Decimal { digits: c >> -q, exponent: 0 }
+    }
+    let odd = c & 1
+    let closer = fraction == 0 && exponent > 1
+    let k = q * 1262611 - (if closer { 524031 } else { 0 }) >> 22
+    let h = q + (-k * 1741647 >> 19) + 1
+    let (low, high) = widen(power_low(-k), power_high(-k), -k > 55)
+    let below = round_to_odd(low, high, 4 *% c -% 2 +% closer as u64 << h)
+    let value = round_to_odd(low, high, 4 *% c << h)
+    let above = round_to_odd(low, high, 4 *% c +% 2 << h)
+    let lower = below + odd
+    let upper = above - odd
+    let s = value / 4
+    if s >= 10 {
+        let tens = s / 10
+        let down = lower <= 40 * tens
+        let up = 40 * tens + 40 <= upper
+        if down != up { return strip_zeros(tens + up as u64, k + 1) }
+    }
+    let down = lower <= 4 * s
+    let up = 4 * s + 4 <= upper
+    if down != up { return strip_zeros(s + up as u64, k) }
+    let middle = 4 * s + 2
+    let round = value > middle || value == middle && s & 1 == 1
+    strip_zeros(s + round as u64, k)
+}
+
+@inline
+fn widen(low: u64, high: u64, bump: bool) -> (u64, u64) {
+    let (next, carry) = low.overflowing_add(bump as u64)
+    (next, high +% carry as u64)
+}
+
+fn strip_zeros(digits: u64, exponent: i32) -> Decimal {
+    var d = digits
+    var e = exponent
+    if d % 100000000 == 0 { d /= 100000000; e += 8 }
+    if d % 10000 == 0 { d /= 10000; e += 4 }
+    if d % 100 == 0 { d /= 100; e += 2 }
+    while d % 10 == 0 { d /= 10; e += 1 }
+    Decimal { digits: d, exponent: e }
+}
+
+fn write_shortest(mut out: Fmt, d: Decimal, whole: bool) {
+    let n = digit_count(d.digits) as i32
+    let point = n + d.exponent
+    if point > 17 || point < -4 {
+        write_scientific(mut out, d, n)
+        return
+    }
+    if d.exponent >= 0 {
+        write_u64(mut out, d.digits)
+        out.repeat('0', d.exponent as usize)
+        if whole { out.write(".0") }
+        return
+    }
+    if point <= 0 {
+        out.write("0.")
+        out.repeat('0', -point as usize)
+        write_u64(mut out, d.digits)
+        return
+    }
+    let to = out.tail()
+    put_digits(to.add(1), d.digits, n as usize)
+    to.move_from(to.add(1), point as usize)
+    to.add(point as usize).store(b'.')
+    out.advance_to(to.add(n as usize + 1))
+}
+
+fn write_scientific(mut out: Fmt, d: Decimal, n: i32) {
+    let to = out.tail()
+    put_digits(to.add(1), d.digits, n as usize)
+    to.store(to.add(1).load())
+    if n > 1 {
+        to.add(1).store(b'.')
+        out.advance_to(to.add(n as usize + 1))
+    } else {
+        out.advance_to(to.add(1))
+    }
+    write_exponent(mut out, n + d.exponent - 1)
+}
+
+fn write_exponent(mut out: Fmt, exponent: i32) {
+    out.byte(b'e')
+    if exponent < 0 { out.byte(b'-') }
+    write_u64(mut out, exponent.magnitude())
+}
+
+struct Big {
+    limbs: [u32; 132] = [0; 132]
+    len: usize = 0
+}
+
+impl Big {
+    fn from_u64(x: u64) -> Big {
+        var b = Big {}
+        b.limbs[0] = x as u32
+        b.limbs[1] = (x >> 32) as u32
+        b.len = 2
+        b
+    }
+    fn mul_add(mut self, factor: u32, extra: u32) -> u32 {
+        var carry = extra as u64
+        for i in 0..self.len {
+            let x = self.limbs[i] as u64 *% factor as u64 +% carry
+            self.limbs[i] = x as u32
+            carry = x >> 32
+        }
+        carry as u32
+    }
+    fn scale(mut self, factor: u32, extra: u32) {
+        let carry = self.mul_add(factor, extra)
+        if carry != 0 {
+            self.limbs[self.len] = carry
+            self.len += 1
+        }
+    }
+    fn mul_five(mut self, power: u32) {
+        var left = power
+        while left >= 13 {
+            self.scale(1220703125, 0)
+            left -= 13
+        }
+        while left > 0 {
+            self.scale(5, 0)
+            left -= 1
+        }
+    }
+    fn shift_left(mut self, count: u32) {
+        let words = (count / 32) as usize
+        let bits = count % 32
+        var i = self.len
+        while i > 0 {
+            i -= 1
+            self.limbs[i + words] = self.limbs[i]
+        }
+        for i in 0..words { self.limbs[i] = 0 }
+        self.len += words
+        if bits != 0 { self.scale(1 << bits, 0) }
+    }
+    fn divide(mut self, by: u32) -> u32 {
+        var rest = 0u64
+        var i = self.len
+        while i > 0 {
+            i -= 1
+            let x = rest << 32 | self.limbs[i] as u64
+            self.limbs[i] = (x / by as u64) as u32
+            rest = x % by as u64
+        }
+        while self.len > 0 && self.limbs[self.len - 1] == 0 { self.len -= 1 }
+        rest as u32
+    }
+    fn trimmed(self) -> usize {
+        var n = self.len
+        while n > 0 && self.limbs[n - 1] == 0 { n -= 1 }
+        n
+    }
+    fn compare(self, other: Big) -> Ordering {
+        let (n, m) = (self.trimmed(), other.trimmed())
+        if n != m { return n.cmp(m) }
+        var i = n
+        while i > 0 {
+            i -= 1
+            if self.limbs[i] != other.limbs[i] { return self.limbs[i].cmp(other.limbs[i]) }
+        }
+        Equal
+    }
+}
+
+fn write_big(mut out: Fmt, move value: Big) {
+    var parts = [0u32; 36]
+    var n = 0usize
+    var rest = move value
+    while rest.trimmed() > 0 {
+        parts[n] = rest.divide(1000000000)
+        n += 1
+    }
+    if n == 0 {
+        out.byte(b'0')
+        return
+    }
+    n -= 1
+    write_u64(mut out, parts[n] as u64)
+    while n > 0 {
+        n -= 1
+        write_padded(mut out, parts[n] as u64, 9)
+    }
+}
+
+fn write_padded(mut out: Fmt, x: u64, width: usize) {
+    let to = out.tail()
+    let n = digit_count(x)
+    ptr_set(to, b'0', width - n)
+    put_digits(to.add(width - n), x, n)
+    out.advance_to(to.add(width))
+}
+
+fn round_text_up(mut out: Fmt, start: usize) {
+    var p = out.mark()
+    while p > start {
+        p -= 1
+        let at = int_to_ptr<u8>(p)
+        let b = at.load()
+        if b == b'.' { continue }
+        if b != b'9' {
+            at.store(b + 1)
+            return
+        }
+        at.store(b'0')
+    }
+    let from = int_to_ptr<u8>(start)
+    let end = out.mark()
+    from.add(1).move_from(from, end - start)
+    from.store(b'1')
+    out.advance_to(int_to_ptr<u8>(end + 1))
+}
+
+fn write_fixed(mut out: Fmt, c: u64, q: i32, precision: usize) {
+    if q >= 0 && c.leading_zeros() as i32 >= q {
+        write_u64(mut out, c << q)
+        if precision > 0 {
+            out.byte(b'.')
+            out.repeat('0', precision)
+        }
+        return
+    }
+    if q >= 0 || precision > 19 {
+        write_exact(mut out, c, q, precision)
+        return
+    }
+    let e = -q as u32
+    let whole = if e < 64 { c >> e } else { 0 }
+    let fraction = if e < 64 { c & (1 << e) - 1 } else { c }
+    let unit = 10u64.pow(precision as u32)
+    let (low, high) = mul_wide(fraction, unit)
+    var quotient = 0u64
+    var up = false
+    if e < 64 {
+        quotient = high << 1 << 63 - e | low >> e
+        let rest = low & (1 << e) - 1
+        let half = 1u64 << e - 1
+        let last = if precision == 0 { whole } else { quotient }
+        up = rest > half || rest == half && last & 1 == 1
+    } else if e < 128 {
+        let s = e - 64
+        quotient = high >> s
+        let rest = high & (1 << s) - 1
+        if s == 0 {
+            up = low > 1 << 63 || low == 1 << 63 && quotient & 1 == 1
+        } else {
+            let half = 1u64 << s - 1
+            up = rest > half || rest == half && (low != 0 || quotient & 1 == 1)
+        }
+    }
+    if up { quotient += 1 }
+    let carried = quotient == unit
+    write_u64(mut out, if carried { whole + 1 } else { whole })
+    if precision > 0 {
+        out.byte(b'.')
+        write_padded(mut out, if carried { 0 } else { quotient }, precision)
+    }
+}
+
+fn write_exact(mut out: Fmt, c: u64, q: i32, precision: usize) {
+    if q >= 0 {
+        var whole = Big.from_u64(c)
+        whole.shift_left(q as u32)
+        write_big(mut out, move whole)
+        if precision > 0 {
+            out.byte(b'.')
+            out.repeat('0', precision)
+        }
+        return
+    }
+    let start = out.mark()
+    let e = -q as u32
+    write_u64(mut out, if e < 64 { c >> e } else { 0 })
+    var rest = Big.from_u64(if e < 64 { c & (1 << e) - 1 } else { c })
+    let words = (e + 31) / 32
+    rest.shift_left(words * 32 - e)
+    while rest.len < words as usize {
+        rest.limbs[rest.len] = 0
+        rest.len += 1
+    }
+    rest.len = words as usize
+    if precision > 0 { out.byte(b'.') }
+    var left = precision
+    while left > 0 {
+        let step = min(left, 9)
+        let digits = rest.mul_add(10u32.pow(step as u32), 0)
+        write_padded(mut out, digits as u64, step)
+        left -= step
+    }
+    let top = rest.limbs[rest.len - 1]
+    if top < 0x8000_0000 { return }
+    rest.limbs[rest.len - 1] = top & 0x7fff_ffff
+    let last = int_to_ptr<u8>(out.mark() - 1).load()
+    if rest.trimmed() > 0 || last & 1 == 1 { round_text_up(mut out, start) }
+}
+
+fn write_scientific_exact(mut out: Fmt, c: u64, q: i32, precision: usize) {
+    if c == 0 {
+        out.byte(b'0')
+        if precision > 0 {
+            out.byte(b'.')
+            out.repeat('0', precision)
+        }
+        out.write("e0")
+        return
+    }
+    let start = out.mark()
+    write_exact(mut out, c, q, if q < 0 { -q as usize } else { 0 })
+    let text = int_to_ptr<u8>(start)
+    let end = out.mark() - start
+    var whole = 0usize
+    while whole < end && text.add(whole).load() != b'.' { whole += 1 }
+    var n = 0usize
+    var first = end
+    for i in 0..end {
+        let b = text.add(i).load()
+        if b == b'.' || n == 0 && b == b'0' { continue }
+        if n == 0 { first = i }
+        text.add(n).store(b)
+        n += 1
+    }
+    var exponent = if first < whole { (whole - first) as i32 - 1 } else { whole as i32 - first as i32 }
+    let keep = precision + 1
+    if n > keep {
+        let next = text.add(keep).load()
+        var sticky = false
+        for i in keep + 1..n { sticky = sticky || text.add(i).load() != b'0' }
+        out.advance_to(text.add(keep))
+        if next > b'5' || next == b'5' && (sticky || text.add(keep - 1).load() & 1 == 1) { round_text_up(mut out, start) }
+        if out.mark() - start > keep {
+            exponent += 1
+            out.advance_to(text.add(keep))
+        }
+    } else {
+        out.advance_to(text.add(n))
+        out.repeat('0', keep - n)
+    }
+    if precision > 0 {
+        text.add(2).move_from(text.add(1), precision)
+        text.add(1).store(b'.')
+        out.advance_to(text.add(keep + 1))
+    }
+    write_exponent(mut out, exponent)
+}
+
+fn write_float(mut out: Fmt, negative: bool, fraction: u64, exponent: i32, format: Format, whole: bool) {
+    if exponent == format.infinite {
+        if fraction != 0 {
+            out.write("nan")
+        } else {
+            out.write(if negative { "-inf" } else { "inf" })
+        }
+        return
+    }
+    if negative { out.byte(b'-') }
+    if fraction == 0 && exponent == 0 {
+        out.write(if whole { "0.0" } else { "0" })
+        return
+    }
+    write_shortest(mut out, shortest(fraction, exponent, format), whole)
+}
+
+fn write_float_with(mut out: Fmt, negative: bool, fraction: u64, exponent: i32, format: Format, spec: Spec) {
+    let start = out.mark()
+    let scientific = spec.kind() == b'e'
+    if spec.plus() && !negative { out.byte(b'+') }
+    if exponent == format.infinite || spec.precision().is_none && !scientific {
+        write_float(mut out, negative, fraction, exponent, format, spec.kind() == b'?')
+    } else {
+        if negative { out.byte(b'-') }
+        let c = if exponent == 0 { fraction } else { fraction | 1 << format.mantissa_bits }
+        let q = if exponent == 0 { 1 - format.bias } else { exponent - format.bias }
+        match spec.precision() {
+            Some(n) if scientific => write_scientific_exact(mut out, c, q, n)
+            Some(n) => write_fixed(mut out, c, q, n)
+            None if c == 0 => out.write("0e0")
+            None => {
+                let d = shortest(fraction, exponent, format)
+                write_scientific(mut out, d, digit_count(d.digits) as i32)
+            }
+        }
+    }
+    if spec.zero() && exponent != format.infinite {
+        let first = int_to_ptr<u8>(start).load()
+        zero_fill(mut out, start, if first == b'-' || first == b'+' { start + 1 } else { start }, spec.width())
+    } else {
+        out.pad(start, spec, Right)
+    }
+}
+
+impl Display for f64 {
+    fn fmt(self, mut out: Fmt) {
+        let b = self.to_bits()
+        write_float(mut out, b >> 63 == 1, b & 0xf_ffff_ffff_ffff, (b >> 52 & 2047) as i32, DOUBLE, false)
+    }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) {
+        let b = self.to_bits()
+        write_float_with(mut out, b >> 63 == 1, b & 0xf_ffff_ffff_ffff, (b >> 52 & 2047) as i32, DOUBLE, spec)
+    }
+}
+
+impl Debug for f64 {
+    fn debug(self, mut out: Fmt) {
+        let b = self.to_bits()
+        write_float(mut out, b >> 63 == 1, b & 0xf_ffff_ffff_ffff, (b >> 52 & 2047) as i32, DOUBLE, true)
+    }
+}
+
+impl Display for f32 {
+    fn fmt(self, mut out: Fmt) {
+        let b = self.to_bits()
+        write_float(mut out, b >> 31 == 1, (b & 0x7f_ffff) as u64, (b >> 23 & 255) as i32, SINGLE, false)
+    }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) {
+        let b = self.to_bits()
+        write_float_with(mut out, b >> 31 == 1, (b & 0x7f_ffff) as u64, (b >> 23 & 255) as i32, SINGLE, spec)
+    }
+}
+
+impl Debug for f32 {
+    fn debug(self, mut out: Fmt) {
+        let b = self.to_bits()
+        write_float(mut out, b >> 31 == 1, (b & 0x7f_ffff) as u64, (b >> 23 & 255) as i32, SINGLE, true)
+    }
+}
+
+struct Binary {
+    fraction: u64
+    exponent: i32
+}
+
+impl Binary {
+    @inline
+    fn bits(self, format: Format) -> u64 {
+        self.exponent as u64 << format.mantissa_bits | self.fraction
+    }
+}
+
+fn nearest(digits: u64, q: i64, format: Format) -> Binary {
+    if digits == 0 || q < format.lowest { return Binary { fraction: 0, exponent: 0 } }
+    if q > format.highest { return Binary { fraction: 0, exponent: format.infinite } }
+    let bits = format.mantissa_bits
+    let zeros = digits.leading_zeros()
+    let w = digits << zeros
+    let power = q as i32
+    var (low, high) = mul_wide(w, power_high(power))
+    let mask = u64.MAX >> bits + 3
+    if high & mask == mask {
+        let (_, more) = mul_wide(w, power_low(power))
+        let (sum, carry) = low.overflowing_add(more)
+        low = sum
+        high = high +% carry as u64
+    }
+    let upper = (high >> 63) as u32
+    let shift = upper + 61 - bits
+    var m = high >> shift
+    var exponent = (217706 * power >> 16) + 63 + upper as i32 - zeros as i32 + (format.bias - bits as i32)
+    if exponent <= 0 {
+        if exponent < -62 { return Binary { fraction: 0, exponent: 0 } }
+        m >>= (1 - exponent) as u32
+        m = (m + (m & 1)) >> 1
+        let normal = m >= 1 << bits
+        return Binary { fraction: if normal { m - (1 << bits) } else { m }, exponent: normal as i32 }
+    }
+    if low <= 1 && q >= format.tie_low && q <= format.tie_high && m & 3 == 1 && m << shift == high { m -= 1 }
+    m = (m + (m & 1)) >> 1
+    if m >= 2 << bits {
+        m = 1 << bits
+        exponent += 1
+    }
+    if exponent >= format.infinite { return Binary { fraction: 0, exponent: format.infinite } }
+    Binary { fraction: m & ~(1 << bits), exponent }
+}
+
+struct Number {
+    digits: u64
+    exponent: i64
+    negative: bool
+    truncated: bool
+    first: usize
+    last: usize
+    end: usize
+}
+
+fn scan_number(b: [u8], from: usize) -> Option<Number> {
+    var i = from
+    let negative = i < b.len && b[i] == b'-'
+    if i < b.len && (b[i] == b'-' || b[i] == b'+') { i += 1 }
+    let first = i
+    var digits = 0u64
+    var count = 0usize
+    var seen = 0usize
+    var exponent = 0i64
+    var point = false
+    var truncated = false
+    while i < b.len {
+        let d = b[i] -% 48
+        if d < 10 {
+            seen += 1
+            if count < 19 {
+                digits = digits *% 10 +% d as u64
+                if digits != 0 { count += 1 }
+                if point { exponent -= 1 }
+            } else {
+                truncated = truncated || d != 0
+                if !point { exponent += 1 }
+            }
+        } else if b[i] == b'.' && !point {
+            point = true
+        } else {
+            break
+        }
+        i += 1
+    }
+    if seen == 0 { return None }
+    let last = i
+    if i < b.len && b[i] | 32 == b'e' {
+        var j = i + 1
+        let minus = j < b.len && b[j] == b'-'
+        if j < b.len && (b[j] == b'-' || b[j] == b'+') { j += 1 }
+        let start = j
+        var e = 0i64
+        while j < b.len && b[j] -% 48 < 10 {
+            if e < 100000 { e = e * 10 + (b[j] - 48) as i64 }
+            j += 1
+        }
+        if j > start {
+            exponent += if minus { -e } else { e }
+            i = j
+        }
+    }
+    Some(Number { digits, exponent, negative, truncated, first, last, end: i })
+}
+
+fn exact(b: [u8], n: Number, low: Binary, format: Format) -> bool {
+    var value = Big {}
+    var taken = 0u32
+    var scale = 0i64
+    var point = false
+    var sticky = false
+    for i in n.first..n.last {
+        if b[i] == b'.' {
+            point = true
+            continue
+        }
+        let d = (b[i] - 48) as u32
+        if taken < 780 {
+            if taken > 0 || d != 0 {
+                value.scale(10, d)
+                taken += 1
+            }
+            if point { scale -= 1 }
+        } else {
+            sticky = sticky || d != 0
+            if !point { scale += 1 }
+        }
+    }
+    if sticky {
+        value.scale(10, 1)
+        scale -= 1
+    }
+    let ten = scale + written_exponent(b, n)
+    let c = if low.exponent == 0 { low.fraction } else { low.fraction | 1 << format.mantissa_bits }
+    let two = (if low.exponent == 0 { 1 } else { low.exponent }) - format.bias - 1
+    var half = Big.from_u64(2 * c + 1)
+    if ten >= 0 { value.mul_five(ten as u32) } else { half.mul_five(-ten as u32) }
+    let shift = ten - two as i64
+    if shift >= 0 { value.shift_left(shift as u32) } else { half.shift_left(-shift as u32) }
+    match value.compare(half) {
+        Less => false
+        Greater => true
+        Equal => c & 1 == 1
+    }
+}
+
+fn written_exponent(b: [u8], n: Number) -> i64 {
+    if n.end == n.last { return 0 }
+    exponent_value(b[n.last + 1..n.end])
+}
+
+fn exponent_value(b: [u8]) -> i64 {
+    var e = 0i64
+    for x in b {
+        if x -% 48 < 10 && e < 100000 { e = e * 10 + (x - 48) as i64 }
+    }
+    if b[0] == b'-' { -e } else { e }
+}
+
+fn assemble(b: [u8], n: Number, format: Format) -> u64 {
+    let low = nearest(n.digits, n.exponent, format)
+    if !n.truncated { return low.bits(format) }
+    let high = nearest(n.digits + 1, n.exponent, format)
+    if low.bits(format) == high.bits(format) { return low.bits(format) }
+    if exact(b, n, low, format) { low.bits(format) + 1 } else { low.bits(format) }
+}
+
+const EXACT_POWERS: [f64; 23] = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22]
+
+fn to_double(b: [u8], n: Number) -> f64 {
+    if !n.truncated && n.digits <= 1 << 53 && n.exponent >= -22 && n.exponent <= 22 {
+        let x = n.digits as f64
+        let y = if n.exponent < 0 { x / EXACT_POWERS[-n.exponent as usize] } else { x * EXACT_POWERS[n.exponent as usize] }
+        return if n.negative { -y } else { y }
+    }
+    f64.from_bits(assemble(b, n, DOUBLE) | n.negative as u64 << 63)
+}
+
+pub fn parse_f64_prefix(b: [u8], from: usize) -> Option<(f64, usize)> {
+    let n = scan_number(b, from)?
+    Some((to_double(b, n), n.end))
+}
+
+fn special(text: str) -> Option<f64> {
+    let negative = text.starts_with('-')
+    let name = if negative || text.starts_with('+') { text[1..] } else { text }
+    if name.eq_ignore_case("inf") || name.eq_ignore_case("infinity") { return Some(if negative { -f64.INFINITY } else { f64.INFINITY }) }
+    if name.eq_ignore_case("nan") { return Some(f64.NAN) }
+    None
+}
+
+impl str {
+    pub fn to_f64(self) -> Option<f64> {
+        let b = self.bytes()
+        let Some(n) = scan_number(b, 0) else { return special(self) }
+        if n.end != b.len { return None }
+        Some(to_double(b, n))
+    }
+    pub fn to_f32(self) -> Option<f32> {
+        let b = self.bytes()
+        let Some(n) = scan_number(b, 0) else {
+            let x = special(self)?
+            return Some(x as f32)
+        }
+        if n.end != b.len { return None }
+        Some(f32.from_bits(assemble(b, n, SINGLE) as u32 | n.negative as u32 << 31))
+    }
+}
+
+test "shortest floats" {
+    expect "{0.1} {0.3} {1.0} {1.5} {100.0} {1e17} {1e16}" == "0.1 0.3 1 1.5 100 1e17 10000000000000000"
+    expect "{123456789012345680.0} {1e-5} {0.00012} {1e-7} {-2.5e-300}" == "1.2345678901234568e17 0.00001 0.00012 1e-7 -2.5e-300"
+    expect "{5e-324} {1.7976931348623157e308} {2.2250738585072014e-308} {9007199254740993.0}" == "5e-324 1.7976931348623157e308 2.2250738585072014e-308 9007199254740992"
+    expect "{3.141592653589793} {0.1f32} {16777216f32} {3.4028235e38f32} {1e-45f32}" == "3.141592653589793 0.1 16777216 3.4028235e38 1e-45"
+    expect "{f64.INFINITY} {-f64.INFINITY} {f64.NAN} {-0.0} {1.0:?} {0.0:?} {1.5:?}" == "inf -inf nan -0 1.0 0.0 1.5"
+}
+
+test "fixed precision" {
+    expect "{0.5:.0} {1.5:.0} {2.5:.0} {0.125:.2} {0.375:.2} {1.005:.2} {2.675:.2}" == "0 2 2 0.12 0.38 1.00 2.67"
+    expect "{1e22:.1} {1e23:.0} {123.456:.1} {9.995:.2} {0.9999:.3} {1e-10:.5} {99.99:.1}" == "10000000000000000000000.0 99999999999999991611392 123.5 9.99 1.000 0.00000 100.0"
+    expect "{0.1:.25} {5e-324:.3}" == "0.1000000000000000055511151 0.000"
+    expect "[{3.14159:8.3}] [{-3.14159:08.2}] [{2.5:<6}] [{2.0:+.1}]" == "[   3.142] [-0003.14] [2.5   ] [+2.0]"
+}
+
+test "scientific" {
+    expect "{1234.5:.2e} {0.00098765:.3e} {9.9999:.2e} {1e100:.5e} {5e-324:.3e}" == "1.23e3 9.877e-4 1.00e1 1.00000e100 4.941e-324"
+    expect "{1234.5:e} {0.0:e} {0.5:.0e} {2.5:.0e}" == "1.2345e3 0e0 5e-1 2e0"
+}
+
+test "parsing floats" {
+    expect "1.5".to_f64() == Some(1.5) && "-0.25e2".to_f64() == Some(-25.0) && ".5".to_f64() == Some(0.5) && "3.".to_f64() == Some(3.0)
+    expect "".to_f64() == None && ".".to_f64() == None && "1x".to_f64() == None && "1e".to_f64() == None
+    expect "1e400".to_f64() == Some(f64.INFINITY) && "1e-400".to_f64() == Some(0.0) && "-inf".to_f64() == Some(-f64.INFINITY)
+    expect "9007199254740993".to_f64() == Some(9007199254740992.0)
+    expect "9007199254740993.00000000000000000000001".to_f64() == Some(9007199254740994.0)
+    expect "2.2250738585072011e-308".to_f64().unwrap().to_bits() == 0xf_ffff_ffff_ffff
+    expect "2.4703282292062327208e-324".to_f64().unwrap().to_bits() == 0
+    expect "2.4703282292062327209e-324".to_f64().unwrap().to_bits() == 1
+    expect "1.17549435e-38".to_f32().unwrap().to_bits() == 0x80_0000 && "0.1".to_f32() == Some(0.1)
+}
+
+test "floats survive a round trip" {
+    var x = 0x9e37_79b9_7f4a_7c15u64
+    for _ in 0..2000 {
+        x = x *% 0x2545_f491_4f6c_dd1d ^ x >> 27
+        let f = f64.from_bits(x)
+        if f.is_finite() { expect "{f}".to_f64().unwrap().to_bits() == x }
+        let g = f32.from_bits(x as u32)
+        if g.is_finite() { expect "{g}".to_f32().unwrap().to_bits() == x as u32 }
+    }
+}
