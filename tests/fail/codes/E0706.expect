@@ -4,6 +4,6 @@ error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
 6 |     assert small(n)
   |            ^^^^^^^^
   = missing: `n <= 9`
-  = not excluded: n = 10
+  = counterexample, as far as is known here: n = 10
 
 1 error; `dream explain E0706` tells more

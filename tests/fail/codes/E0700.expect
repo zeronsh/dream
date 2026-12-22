@@ -7,6 +7,6 @@ error[E0700]: cannot prove what `get` requires
 8 |     get(xs, k)
   |     ^^^^^^^^^^
   = missing: `k < xs.len`
-  = not excluded: xs.len = 0, k = 0
+  = counterexample, as far as is known here: xs.len = 0, k = 0
 
 1 error; `dream explain E0700` tells more

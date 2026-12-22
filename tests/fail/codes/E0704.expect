@@ -4,6 +4,6 @@ error[E0704]: cannot prove this law
 3 |     a -% b == b -% a
   |     ^^^^^^^^^^^^^^^^
   = missing: `(a - b) as i32 == (b - a) as i32`
-  = not excluded: a = 2147483647, b = -2
+  = counterexample, as far as is known here: a = 2147483647, b = -2
 
 1 error; `dream explain E0704` tells more

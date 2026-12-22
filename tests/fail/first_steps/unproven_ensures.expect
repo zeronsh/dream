@@ -6,6 +6,6 @@ error[E0701]: cannot prove this `ensures`
 9 | {
   | - of the value returned here
   = missing: `n <= 9`
-  = not excluded: n = 10
+  = counterexample, as far as is known here: n = 10
 
 1 error; `dream explain E0701` tells more

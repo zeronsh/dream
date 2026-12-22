@@ -4,5 +4,6 @@ error[E0703]: cannot prove that the loop body keeps this `invariant`
 4 |         invariant i < 5
   |                   ^^^^^
   = missing: `i <= 3`
+  = counterexample, as far as is known here: i = 4
 
 1 error; `dream explain E0703` tells more

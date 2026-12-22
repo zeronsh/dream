@@ -183,6 +183,18 @@ impl<'p> Names<'_, 'p> {
     }
 }
 
+fn hinted(ar: &Arena, goal: T) -> Vec<T> {
+    let (mut stack, mut seen, mut out) = (vec![goal], FxHashSet::default(), vec![]);
+    while let Some(t) = stack.pop() {
+        if seen.insert(t) {
+            stack.extend_from_slice(ar.args(t));
+            if ar.hint(t).is_some() {
+                out.push(t);
+            }
+        }
+    }
+    out
+}
 fn related(ar: &Arena, goal: T, known: &[T]) -> Vec<T> {
     let (mut stack, mut seen, mut out) = (vec![goal], FxHashSet::default(), vec![]);
     while let Some(t) = stack.pop() {
@@ -234,24 +246,43 @@ pub fn diagnose(o: &mut Ops, def: DefId, body: &Body, f: &Failure, scenes: &[Sce
     match &f.model {
         Some(m) => {
             let shown = std::mem::take(&mut n.shown);
-            let values = example(&n, m, &related(&n.o.ar, f.part, &shown));
+            let mut chosen = related(&n.o.ar, f.part, &shown);
+            for t in hinted(&n.o.ar, f.part).into_iter().chain(shown) {
+                if !chosen.contains(&t) {
+                    chosen.push(t);
+                }
+            }
+            let values = example(&n, m, &chosen);
             if !values.is_empty() {
-                d = d.note(format!("not excluded: {}", values.join(", ")));
+                d = d.note(format!("counterexample, as far as is known here: {}", values.join(", ")));
             }
         }
         None => d = d.note("the proof search ran out of budget: add an `assert` or an `invariant` with an intermediate step"),
     }
     d
 }
+fn value(ar: &Arena, m: &Model, t: T) -> Option<i128> {
+    if ar.op(t) != Op::Lin {
+        return m.ints.get(&t).copied();
+    }
+    let l = ar.lin(t);
+    l.v.iter().try_fold(l.k, |sum, (x, c)| sum.checked_add(m.ints.get(x)?.checked_mul(*c)?))
+}
 fn example(n: &Names, m: &Model, shown: &[T]) -> Vec<String> {
-    let mut out = vec![];
+    let (mut out, mut names) = (vec![], vec![]);
     for t in shown {
-        let name = &n.of[t];
-        if let Some(v) = m.ints.get(t) {
-            out.push(format!("{name} = {v}"));
-        } else if let Some(v) = m.bools.get(t) {
-            out.push(format!("{name} = {v}"));
+        let name = n.of.get(t).cloned().unwrap_or_else(|| n.term(*t));
+        let v = match (value(&n.o.ar, m, *t), m.bools.get(t)) {
+            (Some(v), _) => v.to_string(),
+            (_, Some(v)) => v.to_string(),
+            _ => continue,
+        };
+        match names.iter().filter(|x| **x == name).count() {
+            0 => out.push(format!("{name} = {v}")),
+            1 => out.push(format!("{name} before = {v}")),
+            _ => continue,
         }
+        names.push(name);
         if out.len() == 6 {
             break;
         }
