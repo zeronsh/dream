@@ -11,6 +11,7 @@ fn unproven(a: u32, b: u32) -> u32 { a +| b }
 
 @derive(Eq)
 struct Affine { m: u32, k: u32 }
+
 fn after(a: Affine, b: Affine) -> Affine { Affine { m: a.m *% b.m, k: a.k *% b.m +% b.k } }
 
 law affine_monoid {
@@ -38,7 +39,9 @@ fn composed(steps: [Affine]) -> Affine {
     a
 }
 
-fn main(args: [str]) needs Out {
+fn main(args: [str])
+    needs Out
+{
     provide Alloc = Arena(1.mib)
     let n = args.len * 50 + 3
     let xs = (0..n).map(|i| i as u32).collect()

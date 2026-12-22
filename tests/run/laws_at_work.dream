@@ -10,6 +10,7 @@ law capped_monoid {
 
 @derive(Eq, Debug)
 struct Affine { m: u32, k: u32 }
+
 fn after(a: Affine, b: Affine) -> Affine { Affine { m: a.m *% b.m, k: a.k *% b.m +% b.k } }
 fn after_plain(a: Affine, b: Affine) -> Affine { Affine { m: a.m *% b.m, k: a.k *% b.m +% b.k } }
 
@@ -22,11 +23,21 @@ law affine_monoid {
 
 @derive(Eq, Debug)
 struct Stats { sum: u32, count: u32, high: u32 }
+
 fn merge(a: Stats, b: Stats) -> Stats {
-    Stats { sum: a.sum + b.sum, count: a.count + b.count, high: if a.high < b.high { b.high } else { a.high } }
+    Stats {
+        sum: a.sum + b.sum,
+        count: a.count + b.count,
+        high: if a.high < b.high { b.high } else { a.high }
+    }
 }
+
 fn merge_plain(a: Stats, b: Stats) -> Stats {
-    Stats { sum: a.sum + b.sum, count: a.count + b.count, high: if a.high < b.high { b.high } else { a.high } }
+    Stats {
+        sum: a.sum + b.sum,
+        count: a.count + b.count,
+        high: if a.high < b.high { b.high } else { a.high }
+    }
 }
 
 law stats_monoid {
@@ -36,6 +47,7 @@ law stats_monoid {
 }
 
 fn first(a: u32, b: u32) -> u32 { a }
+
 law first_wins {
     any a: u32, b: u32, c: u32
     first(first(a, b), c) == first(a, first(b, c))
@@ -44,6 +56,7 @@ law first_wins {
 
 fn seal(n: u32) -> u32 { n ^ 0x5bd1e995 }
 fn open(n: u32) -> u32 { n ^ 0x5bd1e995 }
+
 law sealed {
     any n: u32
     open(seal(n)) == n
@@ -51,10 +64,12 @@ law sealed {
 
 @derive(Eq)
 struct Angle { turn: u16 }
+
 impl Add<Angle> for Angle {
     type Output = Angle
     fn add(self, o: Angle) -> Angle { Angle { turn: self.turn +% o.turn } }
 }
+
 law angles {
     any a: Angle, b: Angle, c: Angle
     (a + b) + c == a + (b + c)
@@ -102,12 +117,16 @@ fn check(xs: [u32], maps: [Affine], n: usize, start: u32) -> bool {
     same && a.turn == b && open(seal(start)) == start
 }
 
-fn main() needs Out {
+fn main()
+    needs Out
+{
     provide Alloc = Arena(1.mib)
     var wrong = 0
     for n in 0..200 {
         for small in [true, false] {
-            let xs = (0..n).map(|i| (i as u32 *% 2654435761 +% n as u32) >> if small { 20 } else { 3 }).collect()
+            let xs = (0..n)
+                .map(|i| (i as u32 *% 2654435761 +% n as u32) >> if small { 20 } else { 3 })
+                .collect()
             let maps = (0..n).map(|i| Affine { m: i as u32 *% 2 +% 3, k: i as u32 *% 77 }).collect()
             if !check(xs, maps, n, n as u32 *% 3) { wrong += 1 }
         }
