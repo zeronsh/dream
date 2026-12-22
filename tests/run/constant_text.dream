@@ -1,0 +1,13 @@
+struct Rule { name: str, codes: [u32] }
+const RULES: [Rule] = [Rule { name: "a", codes: [1, 2] }, Rule { name: "b", codes: [] }, Rule { name: "c", codes: [7; 3] }]
+const N: u32 = 6 * 7
+const LINE: str = "x{N}y{[1, 2]:?}"
+const WORDS: Vec<String> = ["x", "yy"]
+const TOTAL: u32 = { var n = 0
+    for r in RULES { for c in r.codes { n += c } }
+    n }
+fn main() needs Out { for r in RULES { Out.println("{r.name} {r.codes:?}") }
+ Out.println("{TOTAL} {WORDS:?} {LINE}")
+ let v = comptime { let xs: [u32] = [1, 2, 3]
+   xs }
+ Out.println("{v:?}") }
