@@ -320,7 +320,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.should_splice(def, args, &ops) {
             return self.splice(def, args, &ops, &env, l, dst, on_fail);
         }
-        self.call_inst(InstKey { def, part: Part::Fn, args }, &ops, &env, l, dst, on_fail)
+        let r = self.call_inst(InstKey { def, part: Part::Fn, args }, &ops, &env, l, dst, on_fail);
+        self.claim_results(def, args, &ops, r.clone(), l);
+        r
     }
 
     fn should_splice(&self, def: DefId, args: Tys, ops: &[Operand]) -> bool {

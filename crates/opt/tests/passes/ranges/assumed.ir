@@ -1,0 +1,29 @@
+func @remainder(v0: i64, v1: i64) -> i64, i64 export {
+b0:
+  v2 = cmp.ult v0, v1
+  assume v2
+  v3 = urem v0, v1
+  v4 = udiv v0, v1
+  ret v3, v4
+}
+
+func @not_known(v0: i64, v1: i64) -> i64, i64 export {
+b0:
+  v2 = cmp.ule v0, v1
+  assume v2
+  v3 = urem v0, v1
+  v4 = udiv v0, v1
+  ret v3, v4
+}
+
+func @masked(v0: i64) -> i64, i64 export {
+b0:
+  v1 = iconst.i64 100
+  v2 = cmp.ule v0, v1
+  assume v2
+  v3 = iconst.i64 127
+  v4 = and v0, v3
+  v5 = iconst.i64 63
+  v6 = and v0, v5
+  ret v4, v6
+}

@@ -15,10 +15,11 @@ pub struct Opts {
     pub inline: bool,
     pub check_facts: bool,
     pub laws: bool,
+    pub contracts: bool,
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { tests: false, inline: true, check_facts: false, laws: false }
+        Opts { tests: false, inline: true, check_facts: false, laws: false, contracts: false }
     }
 }
 

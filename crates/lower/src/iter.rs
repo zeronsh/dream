@@ -15,12 +15,13 @@ struct Consumer {
     id: LoopId,
     pat: PatId,
     body: ExprId,
+    invariants: dream_base::List<ExprId>,
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn for_loop(&mut self, e: ExprId) {
-        let ExprKind::For { id, pat, iter, source, mode, body, .. } = self.kind(e) else { panic!("not a loop") };
-        let c = Consumer { id, pat, body };
+        let ExprKind::For { id, pat, iter, source, mode, body, invariants } = self.kind(e) else { panic!("not a loop") };
+        let c = Consumer { id, pat, body, invariants };
         match source {
             IterSource::Range => self.for_range(c, iter),
             IterSource::Slice | IterSource::Array => {
@@ -55,6 +56,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     fn consume(&mut self, c: Consumer, item: Place, l: Lay, moved: bool, brk: Option<JoinId>, cont: JoinId) {
         self.bind(c.pat, item, l, moved, &[]);
+        self.claim_all(&self.body().expr_lists[c.invariants]);
         let unit = self.lay(Ty::UNIT);
         self.scopes.push(Scope::Loop { frame: self.fr, id: c.id, brk, cont: Some(cont), dst: None, lay: unit });
         self.with_scratch(c.body, |s| s.eval(c.body, None));
@@ -245,7 +247,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let here = (self.fr, self.b.span);
                 let old = std::mem::replace(&mut self.frames[frame].env, env);
                 self.fr = frame;
-                self.consume(Consumer { id, pat, body }, p, l, true, None, cont);
+                self.consume(Consumer { id, pat, body, invariants: dream_base::List::EMPTY }, p, l, true, None, cont);
                 self.frames[frame].env = old;
                 (self.fr, self.b.span) = here;
             }

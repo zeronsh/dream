@@ -8,6 +8,7 @@ use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::*;
 
 pub const RANGES: Pass = Pass { name: "ranges", run };
+pub const RANGES_LATE: Pass = Pass { name: "ranges-late", run: |b| if has_facts(&b.f) { run(b) } else { Change::None } };
 
 const MAX_PASSES: usize = 8;
 const GIVE_UP: usize = 64;
@@ -19,12 +20,16 @@ const FALLS: u8 = 1;
 const RISES: u8 = 4;
 const MIXED: u8 = 16;
 
+fn has_facts(f: &Function) -> bool {
+    f.blocks.iter().any(|b| b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Assume(_))))
+}
+
 fn run(body: &mut Body) -> Change {
     let f = &body.f;
     let (mut traps, mut compares) = (false, false);
     for bd in f.blocks.iter() {
         for &i in &bd.insts {
-            traps |= matches!(f.insts[i].op, Inst::Check(..) | Inst::Ck(..));
+            traps |= matches!(f.insts[i].op, Inst::Check(..) | Inst::Ck(..) | Inst::Assume(_));
             compares |= matches!(f.insts[i].op, Inst::Cmp(..));
         }
     }
@@ -440,6 +445,19 @@ impl Ranges<'_> {
             Inst::Bin(BinOp::SDiv, a, b) if whole(self, a) && whole(self, b) => Inst::Bin(BinOp::UDiv, a, b),
             Inst::Bin(BinOp::SRem, a, b) if whole(self, a) && whole(self, b) => Inst::Bin(BinOp::URem, a, b),
             Inst::Bin(BinOp::AShr, a, b) if whole(self, a) => Inst::Bin(BinOp::LShr, a, b),
+            Inst::Bin(BinOp::URem, a, b) if self.prove(a, b, -1, false) => {
+                self.repl.insert(r, a);
+                return;
+            }
+            Inst::Bin(BinOp::UDiv, a, b) if self.prove(a, b, -1, false) => {
+                let none = self.constant(ty, 0);
+                self.repl.insert(r, none);
+                return;
+            }
+            Inst::Bin(BinOp::And, a, b) if self.fact(b).as_const().is_some_and(|c| !c & !self.fact(a).zeros & fold::mask(ty.scalar_bits()) == 0) => {
+                self.repl.insert(r, a);
+                return;
+            }
             Inst::Bin(BinOp::UAddSat, a, b) if Fact::overflows(CkOp::UAdd, ty, &self.fact(a), &self.fact(b)) == Some(false) => Inst::Bin(BinOp::Add, a, b),
             Inst::Bin(BinOp::USubSat, a, b) if self.prove(b, a, 0, false) => Inst::Bin(BinOp::Sub, a, b),
             Inst::Cast(CastOp::Sext, to, a) if whole(self, a) && self.f.ty(a) != Type::B1 => Inst::Cast(CastOp::Zext, to, a),

@@ -1,0 +1,10 @@
+== release ir facts_of_contracts.halves
+lacks ashr
+has lshr
+== release ir facts_of_contracts.twice
+lacks urem
+has call @facts_of_contracts.bucket
+== release ir facts_of_contracts.known
+lacks 77
+== release ir facts_of_contracts.climbs
+lacks 1000

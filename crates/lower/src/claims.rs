@@ -1,0 +1,140 @@
+use crate::call::Operand;
+use crate::fx::*;
+use crate::layout::*;
+use dream_ir::{BinOp as B, Cc, Inst, TrapCode, Value};
+use dream_thir::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Low,
+    High,
+}
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    pub fn claim_all(&mut self, clauses: &'a [ExprId]) {
+        if self.cx.opts.contracts && self.frames[self.fr].proven {
+            clauses.iter().for_each(|c| self.claim(*c));
+        }
+    }
+
+    fn claim(&mut self, e: ExprId) {
+        if self.b.dead() {
+            return;
+        }
+        match self.kind(e) {
+            ExprKind::Logic(LogicOp::And, a, b) => {
+                self.claim(a);
+                self.claim(b);
+            }
+            ExprKind::Binary(op, _, a, b) => {
+                let (x, y, cc) = match op {
+                    BinOp::Lt => (a, b, Cc::Ult),
+                    BinOp::Le => (a, b, Cc::Ule),
+                    BinOp::Gt => (b, a, Cc::Ult),
+                    BinOp::Ge => (b, a, Cc::Ule),
+                    BinOp::Eq if self.is_plain(b) => (a, b, Cc::Eq),
+                    BinOp::Eq => (b, a, Cc::Eq),
+                    BinOp::Ne => (a, b, Cc::Ne),
+                    _ => return,
+                };
+                let TyKind::Int(int) = self.type_of(x).kind() else { return };
+                let signed = int.signed();
+                let fits = match cc {
+                    _ if signed => self.is_plain(x) && self.is_plain(y),
+                    Cc::Eq => self.is_plain(y) && (self.is_exact(x, Side::Low) || self.is_exact(x, Side::High)),
+                    Cc::Ne => self.is_plain(x) && self.is_plain(y),
+                    _ => self.is_exact(x, Side::Low) && self.is_exact(y, Side::High),
+                };
+                let says_something = !(self.is_number(x) && self.is_number(y));
+                if fits && says_something {
+                    let span = self.enter(self.body().exprs[e].span);
+                    let (x, y) = (self.exact(x), self.exact(y));
+                    let c = self.b.cmp(if signed { signed_like(cc) } else { cc }, x, y);
+                    self.claimed(c);
+                    self.b.span = span;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn claimed(&mut self, c: Value) {
+        self.b.emit(if self.cx.opts.check_facts { Inst::Check(c, TrapCode::Unreachable) } else { Inst::Assume(c) });
+    }
+
+    fn is_number(&self, e: ExprId) -> bool {
+        matches!(self.kind(e), ExprKind::Int(_))
+    }
+
+    fn is_plain(&mut self, e: ExprId) -> bool {
+        match self.kind(e) {
+            ExprKind::Int(_) | ExprKind::ConstParam(_) => true,
+            ExprKind::Local(_) => self.is_at_hand(e),
+            ExprKind::Field(of, _) | ExprKind::Len(of) => self.is_at_hand(of) || matches!(self.kind(of), ExprKind::Field(..)) && self.is_plain(of),
+            ExprKind::Cast(of) => {
+                let (from, to) = (self.type_of(of), self.type_of(e));
+                match (from.kind(), to.kind()) {
+                    (TyKind::Int(a), TyKind::Int(b)) => !a.signed() && !b.signed() && a.bits() <= b.bits() && self.is_plain(of),
+                    _ => false,
+                }
+            }
+            ExprKind::Binary(BinOp::Div | BinOp::Rem, _, a, b) => matches!(self.kind(b), ExprKind::Int(1..)) && matches!(self.type_of(a).kind(), TyKind::Int(i) if !i.signed()) && self.is_plain(a),
+            _ => false,
+        }
+    }
+
+    fn is_at_hand(&self, e: ExprId) -> bool {
+        let ExprKind::Local(l) = self.kind(e) else { return false };
+        matches!(self.frames[self.fr].binds[l.0 as usize], Some(Bind { place: Place::Val(_) | Place::Vars(_), .. }))
+    }
+
+    fn is_exact(&mut self, e: ExprId, side: Side) -> bool {
+        match self.kind(e) {
+            ExprKind::Binary(BinOp::Add | BinOp::Mul, _, a, b) => side == Side::Low && self.is_exact(a, side) && self.is_exact(b, side),
+            ExprKind::Binary(BinOp::Sub, _, a, b) => side == Side::High && self.is_exact(a, side) && self.is_exact(b, Side::Low),
+            _ => self.is_plain(e),
+        }
+    }
+
+    fn exact(&mut self, e: ExprId) -> Value {
+        let op = match self.kind(e) {
+            ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem), _, a, b) => (op, a, b),
+            _ => return self.scalar(e),
+        };
+        let (x, y) = (self.exact(op.1), self.exact(op.2));
+        let op = match op.0 {
+            BinOp::Add => B::Add,
+            BinOp::Sub => B::Sub,
+            BinOp::Mul => B::Mul,
+            BinOp::Div => B::UDiv,
+            _ => B::URem,
+        };
+        self.b.bin(op, x, y)
+    }
+
+    pub fn claim_results(&mut self, def: DefId, args: Tys, ops: &[Operand], result: Place, lay: Lay) {
+        let sig = self.cx.p.sig(def);
+        let promises = self.cx.opts.contracts && !self.b.dead() && lay.ssa && sig.params.iter().all(|p| p.mode != Mode::Mut);
+        let Some(body) = self.cx.bodies.contract(def).filter(|b| promises && !b.ensures.is_empty()) else { return };
+        let Some(own) = body.result_local.0.some() else { return };
+        let (caller, span) = (self.fr, self.b.span);
+        let (env, ret, fail) = (self.frames[caller].env, self.frames[caller].ret, self.frames[caller].fail);
+        self.fr = self.new_frame(def, args, env, ret, fail);
+        self.frames[self.fr].site = span;
+        for (p, o) in body.params.iter().zip(ops) {
+            self.set_bind(*p, o.place, o.lay);
+        }
+        self.set_bind(own, result, lay);
+        self.claim_all(&body.ensures);
+        self.fr = caller;
+        self.b.span = span;
+    }
+}
+
+fn signed_like(cc: Cc) -> Cc {
+    match cc {
+        Cc::Ult => Cc::Slt,
+        Cc::Ule => Cc::Sle,
+        cc => cc,
+    }
+}

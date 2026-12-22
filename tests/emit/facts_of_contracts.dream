@@ -1,0 +1,69 @@
+@noinline
+fn halves(n: i64, k: i64) -> i64
+    requires n >= 0 && k > 0 && k < 1000
+{
+    n / 2 + n % 16 + n / k
+}
+
+@noinline
+fn bucket(h: u64, m: u64) -> u64
+    requires m > 0
+    ensures result < m
+{
+    h % m
+}
+
+@noinline
+fn twice(h: u64, m: u64) -> u64 requires m > 0 { bucket(h, m) % m }
+
+@noinline
+fn level(x: i32) -> i32
+    ensures result >= 0 && result <= 100
+{
+    if x < 0 { 0 } else if x > 100 { 100 } else { x }
+}
+
+@noinline
+fn known(x: i32) -> i32 {
+    let l = level(x)
+    if l < 0 { 77 } else { l * 3 }
+}
+
+@noinline
+fn climbs(n: usize) -> usize {
+    var i = 0usize
+    var s = 0usize
+    while i != n
+        invariant i <= n
+    {
+        if i > n { s += 1000 }
+        s +%= i * 3 / 2
+        i += 1
+    }
+    s
+}
+
+@noinline
+fn ordered<T: Ord>(a: T, b: T) -> bool
+    ensures a == b implies result
+{
+    a <= b
+}
+
+@noinline
+fn stays<T: Ord>(a: T, n: usize) -> usize {
+    var k = 0usize
+    for _ in 0..n
+        invariant k <= 1
+    {
+        if k == 3 { return 4321 }
+        k = if a == a { 1 } else { k + 1 }
+    }
+    k
+}
+
+fn main(args: [str]) needs Out {
+    let n = args.len.min(1000) * 8
+    let nan = (n as f64 - n as f64) / (n as f64 - n as f64)
+    Out.println("{halves(n as i64, 7)} {twice(n as u64, 5)} {known(n as i32)} {climbs(n)} {ordered(nan, nan)} {stays(nan, n)}")
+}

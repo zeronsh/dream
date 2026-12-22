@@ -308,7 +308,7 @@ struct Results {
 }
 
 pub fn lower_options(o: &Options) -> dream_lower::Opts {
-    dream_lower::Opts { tests: o.command == Command::Test, check_facts: o.check_facts, laws: o.engine == Engine::Optimizing, ..Default::default() }
+    dream_lower::Opts { tests: o.command == Command::Test, check_facts: o.check_facts, laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, ..Default::default() }
 }
 
 fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema::Known, loaded: &Loaded, main: usize, store: Option<&Store>, output: &Path, timings: &mut Timings, mut found: Found, mut damage: Damage, keep: bool, results: &mut Option<Results>) -> Result<Built, String> {

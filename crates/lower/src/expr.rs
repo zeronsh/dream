@@ -270,10 +270,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let adopts = self.adopts(scrut, mode);
                 self.match_arms(p, sl, arms, l, d, mode, adopts)
             }
-            ExprKind::Loop { id, body: inner, .. } => {
+            ExprKind::Loop { id, body: inner, invariants, .. } => {
                 let d = self.error_dst(l, dst);
                 let brk = self.b.join(Self::merge_args(l));
                 self.b.loop_begin();
+                self.claim_all(&body.expr_lists[invariants]);
                 let cont = self.b.join(0);
                 self.scopes.push(Scope::Loop { frame: self.fr, id, brk: Some(brk), cont: Some(cont), dst: d, lay: l });
                 self.with_scratch(inner, |s| s.eval(inner, None));
@@ -283,9 +284,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.loop_end();
                 self.collect(brk, d)
             }
-            ExprKind::While { id, cond, body: inner, .. } => {
+            ExprKind::While { id, cond, body: inner, invariants, .. } => {
                 let brk = self.b.join(0);
                 self.b.loop_begin();
+                self.claim_all(&body.expr_lists[invariants]);
                 let cont = self.b.join(0);
                 let enter = self.b.join(0);
                 let start = self.uses_scratch(cond).then(|| self.scratch_mark());

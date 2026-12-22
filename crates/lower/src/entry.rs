@@ -102,6 +102,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             self.declare(*l, place, p.lay, p.mode == Mode::Move);
         }
+        self.claim_all(&body.requires);
         let Scope::Body { dst, .. } = self.scopes[0] else { unreachable!() };
         let r = self.eval_body(dst);
         self.return_place(r);
