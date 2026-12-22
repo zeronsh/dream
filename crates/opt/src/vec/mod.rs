@@ -1,5 +1,6 @@
 pub mod cost;
 pub mod divide;
+pub mod flags;
 pub mod r#gen;
 pub mod plan;
 pub mod slim;

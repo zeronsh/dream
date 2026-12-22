@@ -11,7 +11,35 @@ fn draw(mut s: u64) -> u64 {
     s >> 20
 }
 '''
+def cond(r,t,flags,d=2):
+    if d and r.random()<0.5: return f'({cond(r,t,flags,d-1)} {r.choice(["&&","||","!=","=="])} {cond(r,t,flags,d-1)})'
+    if flags and r.random()<0.6: return r.choice(['','!'])+r.choice(flags)
+    c='1.0' if t[0]=='f' else r.choice(['3','7','50'])
+    return f'({r.choice(["x","x","y"])} {r.choice(["<",">","==","<=","!="])} {r.choice([c,"c","y" if r.random()<0.3 else c])})'
+def flags(r,k):
+    t=r.choice(INTS+['f32','f64']); fl=t[0]=='f'; names=['p','q'][:r.choice([1,1,2])]
+    state=[f'    var {n} = {r.choice(["true","false"])}' for n in names]+['    var times = 0usize','    var sum: '+t+' = 0'+('.0' if fl else '')]
+    body=[f'times += {cond(r,t,names)} as usize']
+    if not fl and r.random()<0.5: body.append(f'if {cond(r,t,names)} {{ sum = sum +% y }}')
+    if r.random()<0.4: body.append(f'd[i] = if {cond(r,t,names)} {{ x }} else {{ {r.choice(["y","c"])} }}')
+    if r.random()<0.15: body.append(f'if {cond(r,t,names,1)} {{ break }}')
+    body+=[f'let {n}2 = {cond(r,t,[m for m in names if m!=n] if r.random()<0.8 else names)}' for n in names]+[f'{n} = {n}2' for n in names]
+    loop='\n'.join('        '+x for x in body)
+    return t,f'''@noinline
+fn f{k}(a: [{t}], b: [{t}], mut d: [{t}], c: {t}) -> String
+    requires a.len == b.len && b.len == d.len && a.len > 5
+    needs Alloc
+{{
+{chr(10).join(state)}
+    for i in 0..a.len {{
+        let (x, y) = (a[i], b[i])
+{loop}
+    }}
+    "{{times}} {{sum:?}} {' '.join('{'+n+'}' for n in names)}"
+}}
+'''
 def fn(r,k):
+    if r.random()<0.35: return flags(r,k)
     t=r.choice(INTS+['i32','f32','f64','f32','f64']); fl=t[0]=='f'; cc=r.choice(['<','<=','>','>=','<','>']); n=f'f{k}'
     least=cc[0]=='<'; worst=('1.0e30' if least else '-1.0e30') if fl else f'{t}.MAX' if least else f'{t}.MIN'
     if r.random()<0.4: worst=r.choice(['1.0','5.0','-3.0']) if fl else r.choice(['1','7','0'])
