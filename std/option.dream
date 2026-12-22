@@ -67,6 +67,21 @@ impl<T> Option<T> {
             None => None
         }
     }
+    pub fn zip<U>(move self, move other: Option<U>) -> Option<(T, U)> {
+        match move self {
+            Some(x) => match move other {
+                Some(y) => Some((move x, move y))
+                None => None
+            }
+            None => None
+        }
+    }
+    pub fn iter(move self) -> Iter<T> {
+        match move self {
+            Some(x) => yield x
+            None => {}
+        }
+    }
     pub fn filter(move self, keep: once fn(T) -> bool) -> Option<T> {
         match move self {
             Some(x) if keep(x) => Some(move x)
@@ -147,4 +162,30 @@ impl<T: Debug> Debug for Option<T> {
             None => out.write("None")
         }
     }
+}
+
+test "options" {
+    let some: Option<i32> = Some(3)
+    let none: Option<i32> = None
+    expect some.is_some() && !some.is_none() && none.is_none() && !none.is_some()
+    expect some.unwrap() == 3 && some.or(9) == 3 && none.or(9) == 9
+    expect none.or_else(|| 4) == 4 && some.or_else(|| 4) == 3 && none.or_default() == 0
+    expect some.or_try(None) == Some(3) && none.or_try(Some(5)) == Some(5)
+    expect some.map(|x| x * 2) == Some(6) && none.map(|x| x * 2) == None
+    expect some.and_then(|x| if x > 5 { Some(x) } else { None }) == None
+    expect some.filter(|x| x == 3) == Some(3) && some.filter(|x| x != 3) == None
+    expect some.zip(Some('a')) == Some((3, 'a')) && some.zip(none) == None
+    expect some.iter().collect() == [3] && none.iter().count() == 0
+    let missing: Result<i32, str> = none.ok_or("missing")
+    expect missing == Err("missing")
+    expect none < some && some < Some(4) && "{some:?} {none:?}" == "Some(3) None"
+}
+
+test "options in place" {
+    var held: Option<String> = Some("first".to_string())
+    expect held.insert("second".to_string()) == Some("first")
+    expect held.as_view().map(|s| s.len) == Some(6)
+    let copy = held.clone()
+    expect held.take() == Some("second") && held == None && copy == Some("second")
+    expect held.take() == None
 }

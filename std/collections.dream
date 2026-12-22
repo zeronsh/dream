@@ -92,6 +92,46 @@ impl<T> Deque<T> {
         self.head = 0
         self.len = 0
     }
+    pub fn extend(mut self, move items: Iter<T>)
+        needs Alloc
+    {
+        for x in move items { self.push_back(move x) }
+    }
+    pub fn change(mut self, index: usize, change: once fn(mut T)) -> bool {
+        if index >= self.len { return false }
+        change(mut self.ptr.add((self.head +% index) & self.mask).place())
+        true
+    }
+    pub fn into_iter(move self) -> Iter<T> {
+        for i in 0..self.len { yield self.ptr.add((self.head +% i) & self.mask).load() }
+    }
+    pub fn from_iter(move items: Iter<T>) -> Deque<T>
+        needs Alloc
+    {
+        var d: Deque<T> = Deque.new()
+        d.extend(move items)
+        d
+    }
+}
+
+impl<T: Eq> Eq for Deque<T> {
+    fn eq(self, other: Deque<T>) -> bool {
+        if self.len != other.len { return false }
+        for (a, b) in self.iter().zip(other.iter()) {
+            if a != b { return false }
+        }
+        true
+    }
+}
+
+impl<T: Clone> Clone for Deque<T> {
+    fn clone(self) -> Deque<T>
+        needs Alloc
+    {
+        var d: Deque<T> = Deque.new()
+        for x in self.iter() { d.push_back(x.clone()) }
+        d
+    }
 }
 
 impl<T> Default for Deque<T> {
@@ -166,6 +206,28 @@ impl<T: Ord> MinHeap<T> {
         self.sift_down(0)
         Some(move top)
     }
+    pub fn replace_first(mut self, move value: T) -> Option<T> {
+        if self.items.len == 0 { return None }
+        let first = self.items.ptr.load()
+        self.items.ptr.store(move value)
+        self.sift_down(0)
+        Some(move first)
+    }
+    pub fn iter(self) -> Iter<view T> {
+        for x in self.items { yield x }
+    }
+    pub fn clear(mut self) {
+        self.items.clear()
+    }
+    pub fn into_vec(move self) -> Vec<T> {
+        let MinHeap { items } = move self
+        items
+    }
+    pub fn into_sorted(move self) -> Vec<T> {
+        var items = self.into_vec()
+        items.sort_unstable()
+        items
+    }
     fn sift_down(mut self, start: usize) {
         let items = self.items.as_slice()
         let p = slice_ptr(items)
@@ -194,6 +256,7 @@ pub struct Reverse<T> {
 impl<T: Eq> Eq for Reverse<T> { fn eq(self, other: Reverse<T>) -> bool { self.value == other.value } }
 impl<T: Ord> Ord for Reverse<T> { fn cmp(self, other: Reverse<T>) -> Ordering { other.value.cmp(self.value) } }
 
+@derive(Clone, Eq)
 pub struct Bits {
     words: Vec<u64>
 }
@@ -229,6 +292,28 @@ impl Bits {
                 w &= w - 1
             }
         }
+    }
+    pub fn is_empty(self) -> bool {
+        self.words.iter().all(|w| w == 0)
+    }
+    pub fn first_absent(self) -> Option<usize> {
+        for i in 0..self.words.len {
+            let gaps = ~self.words[i]
+            if gaps != 0 { return Some(i * 64 + gaps.trailing_zeros() as usize) }
+        }
+        None
+    }
+    pub fn intersect(mut self, other: Bits) {
+        for i in 0..self.words.len { self.words[i] &= if i < other.words.len { other.words[i] } else { 0 } }
+    }
+    pub fn subtract(mut self, other: Bits) {
+        for i in 0..min(self.words.len, other.words.len) { self.words[i] &= ~other.words[i] }
+    }
+    pub fn contains_all(self, other: Bits) -> bool {
+        for i in 0..other.words.len {
+            if other.words[i] & ~(if i < self.words.len { self.words[i] } else { 0 }) != 0 { return false }
+        }
+        true
     }
     pub fn unite(mut self, other: Bits) -> bool {
         var changed = false
@@ -282,6 +367,18 @@ impl<T> Slab<T> {
             Used(x) => Some(move x)
             Free(_) => None
         }
+    }
+    @inline
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+    pub fn contains(self, id: u32) -> bool {
+        self.get(id) is Some(_)
+    }
+    pub fn clear(mut self) {
+        self.entries.clear()
+        self.free = NO_ENTRY
+        self.len = 0
     }
     pub fn get(self, id: u32) -> Option<view T> {
         match self.entries.at(id as usize)? {
@@ -349,4 +446,43 @@ test "slab" {
     expect c == a && s.len == 2 && s.get(b) == Some("b")
     s.change(b) |mut x| { x.push_str("!") }
     expect s.iter().map(|(id, x)| "{id}{x}").collect() == ["0c", "1b!"]
+}
+
+test "deques as values" {
+    var d = Deque.from_iter((0..5i32))
+    expect d.pop_front() == Some(0)
+    d.extend((10..20i32))
+    expect d.change(1, |mut x| { x = 7 }) && !d.change(99, |mut x| { x = 7 })
+    let copy = d.clone()
+    expect copy == d && copy.clone().into_iter().take(5).collect() == [1, 7, 3, 4, 10]
+    expect d.pop_back() == Some(19) && copy != d && "{Deque.from_iter((1..3i32)):?}" == "[1, 2]"
+    d.clear()
+    expect d.is_empty() && d.pop_back() == None && d.pop_front() == None && d.back() == None
+}
+
+test "heaps as values" {
+    var h = MinHeap.from_vec([4, 1, 3u32])
+    expect h.replace_first(9) == Some(1) && h.peek() == Some(3) && h.iter().sum() == 16
+    expect h.into_sorted() == [3, 4, 9]
+    var most: MinHeap<Reverse<u32>> = MinHeap.new()
+    for x in [3, 8, 5u32] { most.push(Reverse { value: x }) }
+    expect most.pop().map(|r| r.value) == Some(8)
+    most.clear()
+    expect most.is_empty() && most.pop() is None && most.peek() is None
+}
+
+test "bits as sets" {
+    var a = Bits.new(130)
+    var b = Bits.new(130)
+    expect a.is_empty() && a.first_absent() == Some(0) && a == b
+    for i in 0..70usize { a.insert(i) }
+    for i in 60..130usize { b.insert(i) }
+    expect a.first_absent() == Some(70) && !a.contains_all(b)
+    var both = a.clone()
+    both.intersect(b)
+    expect both.iter().collect() == (60..70usize).collect() && a.contains_all(both)
+    a.subtract(b)
+    expect a.count() == 60 && a.unite(b) && a.count() == 130 && !a.unite(b)
+    a.clear()
+    expect a.is_empty()
 }

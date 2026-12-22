@@ -404,6 +404,24 @@ impl<K: Hash + Eq> Set<K> {
         for k in other.iter() { if !s.contains(k) { s.insert(k.clone()) } }
         s
     }
+    pub fn difference(self, other: Set<K>) -> Set<K>
+        needs Alloc
+        where K: Clone
+    {
+        var s: Set<K> = Set.new()
+        for k in self.iter() { if !other.contains(k) { s.insert(k.clone()) } }
+        s
+    }
+    pub fn contains_all(self, other: Set<K>) -> bool {
+        other.len() <= self.len() && other.iter().all(|k| self.contains(k))
+    }
+    pub fn into_iter(move self) -> Iter<K> {
+        let Set { map } = move self
+        for (k, _) in map.into_iter() { yield k }
+    }
+    pub fn retain(mut self, keep: fn(K) -> bool) {
+        self.map.retain(|k, _| keep(k))
+    }
     pub fn intersect(self, other: Set<K>) -> Set<K>
         needs Alloc
         where K: Clone
@@ -505,4 +523,14 @@ test "sets" {
     let a = Set.from_iter([1, 2, 3, 2].iter())
     let b = Set.from_iter([3, 4].iter())
     expect a.len == 3 && a.union(b).len == 4 && a.intersect(b).contains(3) && !a.contains(4)
+}
+
+test "set operations" {
+    var a = Set.from_iter((0..10i32))
+    let b = Set.from_iter((5..15i32))
+    var only = a.difference(b).into_iter().collect()
+    only.sort()
+    expect only == [0, 1, 2, 3, 4] && a.contains_all(a) && !a.contains_all(b) && a.contains_all(a.intersect(b))
+    a.retain(|x| x > 7)
+    expect a.len() == 2 && a.insert(1) && !a.insert(1) && a.remove(1) && a == Set.from_iter([9, 8].iter())
 }

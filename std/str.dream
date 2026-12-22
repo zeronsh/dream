@@ -223,6 +223,9 @@ impl str {
     pub fn last_char(self) -> Option<char> {
         self.chars_rev().first()
     }
+    pub fn is_boundary(self, index: usize) -> bool {
+        index == self.len || index < self.len && self[index] & 0xc0 != 0x80
+    }
     pub fn first_chars(self, count: usize) -> str {
         var left = count
         for (i, _) in self.char_indices() {
@@ -242,6 +245,19 @@ impl str {
             left -= 1
         }
         yield self[start..]
+    }
+    pub fn split_at(self, index: usize) -> (str, str)
+        requires index <= self.len
+    {
+        (self[..index], self[index..])
+    }
+    pub fn rsplit<P: Pattern>(self, separator: P) -> Iter<str> {
+        var rest = self
+        while separator.rfind_in(rest) is Some((a, b)) {
+            yield rest[b..]
+            rest = rest[..a]
+        }
+        yield rest
     }
     pub fn split_once<P: Pattern>(self, separator: P) -> Option<(str, str)> {
         let (a, b) = separator.find_in(self)?
@@ -302,6 +318,18 @@ impl str {
         Some(self[..self.len - suffix.suffix_len(self)?])
     }
 
+    pub fn trim_matches(self, unwanted: fn(char) -> bool) -> str {
+        var start = 0usize
+        var end = 0usize
+        var inside = false
+        for (i, c) in self.char_indices() {
+            if unwanted(c) { continue }
+            if !inside { start = i }
+            inside = true
+            end = i + c.utf8_len()
+        }
+        if inside { self[start..end] } else { "" }
+    }
     pub fn trim(self) -> str {
         self.trim_start().trim_end()
     }
@@ -374,6 +402,10 @@ impl str {
     pub fn to_u64(self) -> Option<u64> { parse_int<u64>(self) }
     pub fn to_usize(self) -> Option<usize> { parse_int<usize>(self) }
     pub fn to_int<T: Int>(self, radix: u32) -> Option<T> { parse_radix<T>(self, radix) }
+    pub fn to_char(self) -> Option<char> {
+        let c = self.first_char()?
+        if c.utf8_len() == self.len { Some(c) } else { None }
+    }
     pub fn to_bool(self) -> Option<bool> {
         match self {
             "true" => Some(true)
@@ -595,4 +627,12 @@ test "positions in malformed text" {
     var text = cut.to_string()
     text.pop()
     expect text.len == 2 && text.ends_with('\n')
+}
+
+test "more ways to split" {
+    expect "a/b/c".rsplit('/').collect() == ["c", "b", "a"] && "".rsplit('/').collect() == [""] && "/x".rsplit("/").collect() == ["x", ""]
+    expect "key=value".split_at(3) == ("key", "=value") && "abc".split_at(3).1 == ""
+    expect "--a-b--".trim_matches(|c| c == '-') == "a-b" && "---".trim_matches(|c| c == '-') == "" && "x\u{e9}!".trim_matches(|c| c == '!') == "x\u{e9}"
+    expect "x\u{e9}y".is_boundary(1) && !"x\u{e9}y".is_boundary(2) && "x\u{e9}y".is_boundary(4) && !"x".is_boundary(2)
+    expect "\u{20ac}".to_char() == Some('\u{20ac}') && "ab".to_char() == None && "".to_char() == None && "true".to_bool() == Some(true)
 }

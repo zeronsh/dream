@@ -26,3 +26,11 @@ pub fn replace<T>(mut place: T, move value: T) -> T {
 pub fn take<T: Default>(mut place: T) -> T {
     replace(mut place, T.default())
 }
+
+test "swapping and taking" {
+    var a = [1, 2, 3].to_vec()
+    var b = [9].to_vec()
+    swap(mut a, mut b)
+    expect a == [9] && b == [1, 2, 3]
+    expect replace(mut a, [5, 5].to_vec()) == [9] && take(mut b) == [1, 2, 3] && a == [5, 5] && b.is_empty
+}

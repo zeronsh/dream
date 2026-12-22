@@ -1,5 +1,7 @@
 use std.fmt.{Debug, Fmt}
+use std.iter.Iter
 use std.num.Int
+use std.option.Option
 use std.traits.{Clone, Copy, Eq, Ord}
 
 @lang("Range")
@@ -83,6 +85,31 @@ impl<T: Int> RangeInclusive<T> {
     }
 }
 
+impl<T: Int> Iter<T> for Range<T> {
+    @inline
+    fn next(mut self) -> Option<T> {
+        if self.start >= self.end { return None }
+        let x = self.start
+        self.start = x.overflowing_add(T.from_int(1)).0
+        Some(x)
+    }
+}
+
+impl<T: Int> Iter<T> for RangeInclusive<T> {
+    @inline
+    fn next(mut self) -> Option<T> {
+        if self.start > self.end { return None }
+        let x = self.start
+        if x == self.end {
+            self.start = T.from_int(1)
+            self.end = T.from_int(0)
+        } else {
+            self.start = x.overflowing_add(T.from_int(1)).0
+        }
+        Some(x)
+    }
+}
+
 impl<T: Eq> Eq for Range<T> {
     fn eq(self, other: Range<T>) -> bool {
         self.start == other.start && self.end == other.end
@@ -109,4 +136,31 @@ impl<T: Debug> Debug for RangeInclusive<T> {
         out.write("..=")
         self.end.debug(mut out)
     }
+}
+
+test "ranges" {
+    let r = 3..8i32
+    expect r.len() == 5 && r.contains(3) && !r.contains(8) && !r.is_empty() && (4..4i32).is_empty() && (5..2i32).len() == 0
+    expect r.iter().sum() == 25 && r.rev().collect() == [7, 6, 5, 4, 3] && r.step_by(2).collect() == [3, 5, 7]
+    expect (250..255u8).step_by(3).collect() == [250, 253] && (i64.MIN..i64.MAX).len() == usize.MAX
+    expect "{r:?} {1..=2i32:?}" == "3..8 1..=2" && r == 3..8 && r != 3..9
+}
+
+test "inclusive ranges" {
+    let r = 253..=255u8
+    expect r.contains(255) && !r.contains(1) && !r.is_empty() && (5..=4i32).is_empty()
+    expect r.iter().collect() == [253, 254, 255] && r.rev().collect() == [255, 254, 253]
+    expect (0..=2u8).rev().collect() == [2, 1, 0] && (3..=2u8).rev().count() == 0
+    var n = 0u32
+    for _ in 0..=255u8 { n += 1 }
+    expect n == 256
+}
+
+test "ranges are iterators" {
+    expect (0..10i32).filter(|x| x % 3 == 0).map(|x| x * x).collect() == [0, 9, 36, 81]
+    expect (1..=100u64).sum() == 5050 && (250..=255u8).count() == 6 && (0..5usize).zip("ab".chars()).count() == 2
+    let r = 0..3i32
+    var it = r
+    expect it.next() == Some(0) && it.next() == Some(1) && it.collect() == [2] && r.len() == 3
+    expect (126..=127i8).map(|x| x as i32).collect() == [126, 127]
 }

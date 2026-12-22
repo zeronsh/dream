@@ -431,3 +431,44 @@ impl Int for usize {
     @inline fn magnitude(self) -> u64 { self as u64 }
     @inline fn is_negative(self) -> bool { false }
 }
+
+test "checked and overflowing arithmetic" {
+    expect 250u8.checked_add(5) == Some(255) && 250u8.checked_add(6) == None && (-128i8).checked_sub(1) == None
+    expect i64.MAX.checked_mul(2) == None && 7i64.checked_mul(-3) == Some(-21) && 0u32.checked_sub(1) == None
+    expect 255u8.overflowing_add(1) == (0, true) && i32.MIN.overflowing_sub(1) == (i32.MAX, true) && 16u8.overflowing_mul(16) == (0, true)
+    expect 3u64.pow(40) == 12157665459056928801 && (-2i32).pow(31) == i32.MIN && 5u8.pow(0) == 1
+    expect i64.MIN.abs_diff(i64.MAX) == u64.MAX && 3u8.abs_diff(9) == 6 && (-128i8).abs_diff(127) == 255
+}
+
+test "division" {
+    for (a, b) in [(7i32, 2i32), (-7, 2), (7, -2), (-7, -2), (6, 3), (-6, 3), (0, -5)] {
+        let (low, high) = (a.div_floor(b), a.div_ceil(b))
+        expect a.rem_floor(b) == a - low * b && (high == low) == (a % b == 0) && high - low <= 1
+        expect a.rem_floor(b) == 0 || (a.rem_floor(b) < 0) == (b < 0)
+    }
+    expect 7u32.div_ceil(2) == 4 && u64.MAX.div_ceil(2) == 1 << 63 && 0u8.div_ceil(3) == 0
+    expect 13u32.next_multiple_of(8) == 16 && 16u32.next_multiple_of(8) == 16 && 0u32.next_multiple_of(8) == 0
+}
+
+test "bits of integers" {
+    expect 0u8.leading_zeros() == 8 && 1u16.leading_zeros() == 15 && (-1i32).leading_zeros() == 0 && 0i8.trailing_zeros() == 8
+    expect 0x1234u16.swap_bytes() == 0x3412 && 0x0102_0304_0506_0708u64.swap_bytes() == 0x0807_0605_0403_0201
+    expect 1u8.reverse_bits() == 128 && 0x81u8.rotate_left(1) == 3 && 1u32.rotate_right(1) == 1 << 31 && 0xa5u8.rotate_left(8) == 0xa5
+    expect (-1i8).count_ones() == 8 && 0xffff_0000u32.count_ones() == 16 && u64.MAX.mul_full(u64.MAX) == (1, u64.MAX - 1)
+    expect 1u8.next_power_of_two() == 1 && 5u8.next_power_of_two() == 8 && 128u8.next_power_of_two() == 128 && 64usize.is_power_of_two() && !0u8.is_power_of_two()
+    expect 4.kib() == 4096 && 2.mib() == 2097152 && 1.gib() == 1 << 30 && u8.bit_width() == 8 && isize.bit_width() == 64
+}
+
+test "greatest common divisor and signs" {
+    expect gcd(48, 36) == 12 && gcd(0, 5) == 5 && gcd(5, 0) == 5 && gcd(17, 4) == 1 && gcd(1 << 40, 1 << 20) == 1 << 20
+    expect (-5i8).abs() == 5 && (-5i64).signum() == -1 && 0i16.signum() == 0 && 9isize.signum() == 1
+    expect i8.min_value() == -128 && u16.max_value() == 65535 && i32.is_signed() && !usize.is_signed()
+}
+
+test "floats" {
+    expect (-2.5f64).abs() == 2.5 && 2.5f64.floor() == 2.0 && (-2.5f64).ceil() == -2.0 && (-2.7f32).trunc() == -2.0
+    expect 2.5f64.round_even() == 2.0 && 3.5f64.round_even() == 4.0 && 2.0f64.mul_add(3.0, 4.0) == 10.0 && 3.0f64.copysign(-0.0) == -3.0
+    expect f64.NAN.is_nan() && f64.NAN != f64.NAN && !f64.INFINITY.is_finite() && f64.MAX.is_finite() && 0.1f32.is_finite()
+    expect 9.0f64.sqrt() == 3.0 && (-1.0f64).sqrt().is_nan() && 1.75f64.fract() == 0.75
+    expect 1.0f64.to_bits() == 0x3ff0_0000_0000_0000 && f32.from_bits(0x3f80_0000) == 1.0 && 1.0 + f64.EPSILON > 1.0
+}

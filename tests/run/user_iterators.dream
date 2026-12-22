@@ -1,0 +1,52 @@
+struct Countdown {
+    left: u32
+}
+
+impl Iter<u32> for Countdown {
+    fn next(mut self) -> Option<u32> {
+        if self.left == 0 { return None }
+        self.left -= 1
+        Some(self.left + 1)
+    }
+}
+
+struct Fibonacci {
+    state: [u64; 6]
+    at: usize
+}
+
+impl Iter<u64> for Fibonacci {
+    fn next(mut self) -> Option<u64> {
+        self.at += 1
+        let n = self.state[0] + self.state[1]
+        self.state = [self.state[1], n, 0, 0, 0, 0]
+        if self.at > 10 { None } else { Some(self.state[0]) }
+    }
+}
+
+fn total(move items: Iter<u32>) -> u32 {
+    var sum = 0u32
+    for x in move items { sum += x }
+    sum
+}
+
+fn describe<T: Debug>(move items: Iter<T>) -> String
+    needs Alloc
+{
+    var text = String.new()
+    for x in move items { text.push_str("<{x:?}>") }
+    text
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{total(Countdown { left: 4 })} {total(0..5u32)} {total(1..=5u32)} {total([7, 8].iter())}")
+    Out.println("{describe(Countdown { left: 3 })} {describe(0..2i8)} {describe("ab".chars())}")
+    Out.println("{describe(Fibonacci { state: [0, 1, 0, 0, 0, 0], at: 0 })}")
+    Out.println("{Countdown { left: 5 }.map(|x| x * x).filter(|x| x % 2 == 1).collect():?}")
+    let xs = [4, 5, 6]
+    Out.println("{xs.first():?} {xs.contains(5)} {xs.iter().contains(5)} {xs.is_sorted()}")
+    for x in (Countdown { left: 2 }) { Out.print("{x} ") }
+    Out.println("")
+}

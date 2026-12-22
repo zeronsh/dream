@@ -122,7 +122,7 @@ impl<'a> Fcx<'a> {
                     self.s.infer.unify(t.args[0], i);
                     return Sel::Builtin;
                 }
-                if ty.has(flags::INFER) && matches!(ty.kind(), TyKind::Slice(_) | TyKind::Array(..) | TyKind::Tuple(_)) { Sel::Unknown } else { Sel::None }
+                if t.def == self.cx.lang.copy && matches!(ty.kind(), TyKind::Slice(_) | TyKind::Array(..) | TyKind::Tuple(_)) { Sel::Unknown } else { Sel::None }
             }
             _ => Sel::Unknown,
         }

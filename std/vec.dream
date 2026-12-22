@@ -190,6 +190,51 @@ impl<T> Vec<T> {
         }
         self.len = kept
     }
+    pub fn dedup_by_key<K: Eq>(mut self, key: fn(T) -> K) {
+        if self.len < 2 { return }
+        var kept = 1usize
+        for i in 1..self.len {
+            if key(self[i]) != key(self[kept - 1]) {
+                if kept != i { self.ptr.add(kept).store(self.ptr.add(i).load()) }
+                kept +%= 1
+            }
+        }
+        self.len = kept
+    }
+    pub fn split_off(mut self, at: usize) -> Vec<T>
+        needs Alloc
+        requires at <= self.len
+        ensures self.len == at
+    {
+        let rest: Vec<T> = vec_with_len(self.len - at)
+        rest.ptr.copy_from(self.ptr.add(at), rest.len)
+        self.len = at
+        rest
+    }
+    pub fn drain(mut self, from: usize, to: usize) -> Vec<T>
+        needs Alloc
+        requires from <= to
+        requires to <= self.len
+    {
+        let taken: Vec<T> = vec_with_len(to - from)
+        let p = self.ptr.add(from)
+        taken.ptr.copy_from(p, taken.len)
+        p.move_from(self.ptr.add(to), self.len - to)
+        self.len -= taken.len
+        taken
+    }
+    pub fn insert_all(mut self, index: usize, items: [T])
+        needs Alloc
+        where T: Copy
+        requires index <= self.len
+        ensures self.len == old(self.len) + items.len
+    {
+        self.reserve(items.len)
+        let p = self.ptr.add(index)
+        p.add(items.len).move_from(p, self.len -% index)
+        p.copy_from(slice_ptr(items), items.len)
+        self.len +%= items.len
+    }
     pub fn drain_front(mut self, count: usize)
         requires count <= self.len
     {
@@ -342,4 +387,36 @@ test "resize, extend, dedup" {
     var w: Vec<u8> = [7; 3]
     w.append(mut v)
     expect w == [7, 7, 7, 9, 9, 4, 4] && v.is_empty
+}
+
+test "taking pieces out" {
+    var v: Vec<i32> = (0..10).iter().collect()
+    assert v.len == 10
+    expect v.drain(2, 5) == [2, 3, 4] && v == [0, 1, 5, 6, 7, 8, 9]
+    assert v.len == 7
+    expect v.split_off(4) == [7, 8, 9] && v == [0, 1, 5, 6]
+    expect v.split_off(4).is_empty && v.drain(1, 1).is_empty && v.len == 4
+    v.insert_all(1, [7, 7])
+    v.insert_all(6, [4])
+    v.insert_all(0, [])
+    expect v == [0, 7, 7, 1, 5, 6, 4]
+    v.dedup_by_key(|x| x / 5)
+    expect v == [0, 7, 1, 5, 4]
+    v.extend_iter((0..3).iter())
+    v.truncate(7)
+    v.truncate(100)
+    expect v == [0, 7, 1, 5, 4, 0, 1]
+    expect v.into_iter().map(|x| x * 2).sum() == 36
+}
+
+test "reserved room" {
+    var v: Vec<u64> = Vec.with_capacity(10)
+    expect v.capacity() >= 10 && v.is_empty
+    v.reserve(100)
+    let room = v.capacity()
+    for i in 0..100u64 { v.push(i) }
+    expect v.capacity() == room && v.len == 100
+    let (a, b): (Vec<u64>, Vec<u64>) = ([1, 2], [1, 2, 0])
+    expect a < b && a != b && b > a
+    v.free()
 }

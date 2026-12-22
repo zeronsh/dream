@@ -1,7 +1,7 @@
 use std.alloc.Alloc
 use std.fmt.{Debug, Display, Fmt, Spec, encode_utf8}
 use std.hash.{Hash, Hasher}
-use std.intrinsics.{slice_ptr, str_from_bytes}
+use std.intrinsics.{addr_of_mut, slice_ptr, str_from_bytes}
 use std.option.Option
 use std.traits.{Clone, Default, Eq, From, Ord, Ordering}
 use std.vec.Vec
@@ -74,6 +74,43 @@ impl String {
         p.copy_from(slice_ptr(text.bytes()), text.len)
         self.bytes.len +%= text.len
     }
+    pub fn insert(mut self, at: usize, c: char)
+        needs Alloc
+        requires at <= self.len
+    {
+        var encoded = [0u8; 4]
+        let n = encode_utf8(c, addr_of_mut(mut encoded).cast<u8>())
+        self.insert_str(at, str_from_bytes(encoded[..n]))
+    }
+    pub fn remove(mut self, from: usize, to: usize)
+        requires from <= to
+        requires to <= self.len
+        ensures self.len == old(self.len) - (to - from)
+    {
+        let p = self.bytes.ptr
+        p.add(from).move_from(p.add(to), self.bytes.len - to)
+        self.bytes.len -= to - from
+    }
+    pub fn replace_range(mut self, from: usize, to: usize, text: str)
+        needs Alloc
+        requires from <= to
+        requires to <= self.len
+    {
+        self.remove(from, to)
+        self.insert_str(from, text)
+    }
+    pub fn extend(mut self, move items: Iter<char>)
+        needs Alloc
+    {
+        for c in move items { self.push(c) }
+    }
+    pub fn from_chars(move items: Iter<char>) -> String
+        needs Alloc
+    {
+        var s = String.new()
+        s.extend(move items)
+        s
+    }
     @inline
     pub fn clear(mut self)
         ensures self.len == 0
@@ -127,4 +164,23 @@ test "building strings" {
     expect s == "a--bc"
     let t = "{s}+{s.len}"
     expect t == "a--bc+5" && t.to_upper() == "A--BC+5" && t.starts_with("a-")
+}
+
+test "editing strings" {
+    var s = "hello world".to_string()
+    assert s.len == 11
+    s.replace_range(0, 5, "goodbye")
+    expect s == "goodbye world"
+    assert s.len == 13
+    s.remove(7, 13)
+    s.insert(0, '\u{201c}')
+    expect s == "\u{201c}goodbye"
+    s.extend("!?".chars())
+    s.truncate(5)
+    s.reserve(100)
+    expect s == "\u{201c}go" && String.from_chars("abc".chars_rev()) == "cba"
+    expect String.from_utf8([0xff].to_vec()) is None && String.from_utf8([0x61].to_vec()) == Some("a")
+    let kept = s.clone()
+    s.clear()
+    expect s.is_empty && s.pop() == None && s < kept && kept.into_bytes().len == 5 && "{s:?}" == "\"\""
 }

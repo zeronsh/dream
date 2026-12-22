@@ -184,7 +184,7 @@ fn print_expansions(o: &Options, expansions: &[dream_expand::Expansion], root: &
 
 fn keep_ledger(path: &Path, program: &dream_thir::Program, assumptions: &[dream_thir::Assumption], o: &Options) -> Result<Vec<dream_base::Diag>, String> {
     let of_std = path.parent().is_some_and(is_std);
-    if of_std && !o.check_proofs {
+    if of_std && !(o.check_proofs && o.engine == Engine::Optimizing) {
         return Ok(vec![]);
     }
     let text = std::fs::read_to_string(path).unwrap_or_default();

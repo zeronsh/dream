@@ -304,6 +304,38 @@ fn unstable_quicksort<T>(start: ptr<T>, count: usize, depth: u32, less: fn(T, T)
     insert_tail(p, min(n, 1), n, less)
 }
 
+fn select_with<T>(start: ptr<T>, count: usize, wanted: usize, less: fn(T, T) -> bool) {
+    var p = start
+    var n = count
+    var index = wanted
+    var depth = depth_for(count)
+    while n > SMALL {
+        if depth == 0 {
+            heap_sort(p, n, less)
+            return
+        }
+        depth -= 1
+        let pivot = choose_pivot(p, n, less).load()
+        let smaller = unstable_partition(p, n, |x| less(x, pivot))
+        if index < smaller {
+            n = smaller
+            continue
+        }
+        if smaller == 0 {
+            let same = unstable_partition(p, n, |x| !less(pivot, x))
+            if index < same { return }
+            p = p.add(same)
+            n -= same
+            index -= same
+            continue
+        }
+        p = p.add(smaller)
+        n -= smaller
+        index -= smaller
+    }
+    insert_tail(p, min(n, 1), n, less)
+}
+
 @inline
 fn depth_for(n: usize) -> u32 {
     2 * (64 - n.leading_zeros())
@@ -352,6 +384,30 @@ impl<T> [T] {
     {
         unstable_quicksort(slice_ptr(self), self.len, depth_for(self.len), |a, b| order(a, b) is Less)
         assume permutation(old(self), self)
+    }
+    pub fn sort_unstable(mut self)
+        where T: Ord
+        ensures permutation(old(self), self)
+    {
+        unstable_quicksort(slice_ptr(self), self.len, depth_for(self.len), |a, b| a < b)
+        assume permutation(old(self), self)
+    }
+    pub fn select(mut self, index: usize)
+        where T: Ord
+        requires index < self.len
+        ensures permutation(old(self), self)
+    {
+        select_with(slice_ptr(self), self.len, index, |a, b| a < b)
+        assume permutation(old(self), self)
+    }
+    pub fn partition(mut self, goes_left: fn(T) -> bool) -> usize
+        ensures permutation(old(self), self)
+        ensures result <= self.len
+    {
+        let left = if self.len == 0 { 0 } else { unstable_partition(slice_ptr(self), self.len, goes_left) }
+        assume permutation(old(self), self)
+        assume left <= self.len
+        left
     }
     pub fn is_sorted(self) -> bool
         where T: Ord
@@ -458,4 +514,39 @@ test "searching" {
     let xs = [1, 3, 3, 5, 9]
     expect xs.is_sorted() && xs.binary_search(5) == Some(3) && xs.binary_search(4) == None
     expect xs.lower_bound(|x| x < 3) == 1 && xs.lower_bound(|x| x < 100) == 5
+}
+
+test "selection" {
+    var x = 5u64
+    for n in [1usize, 2, 10, 100, 3000] {
+        for mask in [u64.MAX, 7, 0] {
+            var v: Vec<u64> = []
+            for _ in 0..n {
+                x = x *% 6364136223846793005 +% 1442695040888963407
+                v.push(x >> 33 & mask)
+            }
+            var ordered = v.clone()
+            ordered.sort()
+            for k in [0, n / 3, n / 2, n - 1] {
+                var w = v.clone()
+                assert k < w.len
+                w.select(k)
+                expect w[k] == ordered[k]
+                for i in 0..k { expect w[i] <= w[k] }
+                for i in k..n { expect w[k] <= w[i] }
+                w.sort_unstable()
+                expect w == ordered
+            }
+        }
+    }
+}
+
+test "partition in place" {
+    var v: Vec<i32> = (0..100).iter().collect()
+    let left = v.partition(|x| x % 3 == 0)
+    expect left == 34 && v[..left].iter().all(|x| x % 3 == 0) && !v[left..].iter().any(|x| x % 3 == 0)
+    v.sort()
+    expect v == (0..100i32).iter().collect()
+    v.clear()
+    expect v.partition(|_| true) == 0
 }

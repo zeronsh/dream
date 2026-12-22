@@ -26,6 +26,12 @@ impl<T> [T] {
     pub fn last(self) -> Option<view T> {
         if self.len == 0 { None } else { Some(self[self.len - 1]) }
     }
+    pub fn split_first(self) -> Option<(view T, [T])> {
+        if self.len == 0 { None } else { Some((self[0], self[1..])) }
+    }
+    pub fn split_last(self) -> Option<(view T, [T])> {
+        if self.len == 0 { None } else { Some((self[self.len - 1], self[..self.len - 1])) }
+    }
     pub fn iter(self) -> Iter<view T> {
         for x in self { yield x }
     }
@@ -88,6 +94,26 @@ impl<T> [T] {
         }
         None
     }
+    pub fn rfind(self, wanted: T) -> Option<usize>
+        where T: Eq
+        ensures result is Some(i) implies i < self.len
+    {
+        var i = self.len
+        while i > 0
+            invariant i <= self.len
+        {
+            i -= 1
+            if self[i] == wanted { return Some(i) }
+        }
+        None
+    }
+    pub fn count(self, wanted: T) -> usize
+        where T: Eq
+    {
+        var n = 0usize
+        for x in self { n +%= (x == wanted) as usize }
+        n
+    }
     pub fn starts_with(self, prefix: [T]) -> bool
         where T: Eq
     {
@@ -105,6 +131,33 @@ impl<T> [T] {
     {
         let v: Vec<T> = vec_with_len(self.len)
         v.ptr.copy_from(slice_ptr(self), self.len)
+        v
+    }
+    pub fn clone_all(self) -> Vec<T>
+        needs Alloc
+        where T: Clone
+        ensures result.len == self.len
+    {
+        let v: Vec<T> = vec_with_len(self.len)
+        for i in 0..self.len { v.ptr.add(i).store(self[i].clone()) }
+        v
+    }
+    pub fn concat(self, other: [T]) -> Vec<T>
+        needs Alloc
+        where T: Copy
+        ensures result.len == self.len + other.len
+    {
+        let v: Vec<T> = vec_with_len(self.len + other.len)
+        v.ptr.copy_from(slice_ptr(self), self.len)
+        v.ptr.add(self.len).copy_from(slice_ptr(other), other.len)
+        v
+    }
+    pub fn repeat(self, count: usize) -> Vec<T>
+        needs Alloc
+        where T: Copy
+    {
+        var v: Vec<T> = Vec.with_capacity(self.len * count)
+        for _ in 0..count { v.extend(self) }
         v
     }
     @inline
@@ -133,6 +186,19 @@ impl<T> [T] {
         requires from.len == self.len
     {
         slice_ptr(self).copy_from(slice_ptr(from), self.len)
+    }
+    pub fn copy_within(mut self, from: usize, count: usize, to: usize)
+        where T: Copy
+        requires from <= self.len && count <= self.len - from
+        requires to <= self.len && count <= self.len - to
+    {
+        let p = slice_ptr(self)
+        p.add(to).move_from(p.add(from), count)
+    }
+    pub fn rotate_right(mut self, count: usize)
+        requires count <= self.len
+    {
+        self.rotate_left(self.len - count)
     }
     pub fn rotate_left(mut self, count: usize)
         requires count <= self.len
@@ -216,4 +282,35 @@ test "slices in place" {
     expect xs == [3, 2, 1, 5, 4]
     xs[1..3].fill(0)
     expect xs == [3, 0, 0, 5, 4]
+}
+
+test "slice pieces" {
+    let xs = [1, 2, 3, 2i32]
+    expect xs.split_first() is Some((first, rest)) && first == 1 && rest == [2, 3, 2]
+    expect xs.split_last() is Some((last, rest)) && last == 2 && rest == [1, 2, 3]
+    expect xs[..0].split_first() is None && xs[..0].split_last() is None && xs[..0].last() == None
+    expect xs.rfind(2) == Some(3) && xs.rfind(9) == None && xs.count(2) == 2
+    let (a, b) = xs.split_at(1)
+    expect a == [1] && b == [2, 3, 2] && a.concat(b) == xs && a.repeat(3) == [1, 1, 1]
+    expect xs.split_by(|x| x == 2).map(|p| p.len).collect() == [1, 1, 0]
+    expect xs.windows(9).count() == 0 && xs[..0].chunks(2).count() == 0
+    let names = ["x".to_string()]
+    var copies = names.clone_all()
+    copies[0].push_str("y")
+    expect copies[0] == "xy" && names[0] == "x"
+}
+
+test "moving inside a slice" {
+    var xs = [1, 2, 3, 4, 5u8]
+    xs.copy_within(0, 3, 1)
+    expect xs == [1, 1, 2, 3, 5]
+    xs.copy_within(1, 4, 0)
+    expect xs == [1, 2, 3, 5, 5]
+    xs.rotate_right(1)
+    expect xs == [5, 1, 2, 3, 5]
+    xs.rotate_left(5)
+    xs.swap(0, 1)
+    expect xs == [1, 5, 2, 3, 5]
+    xs[3..].copy_from([8, 9])
+    expect xs == [1, 5, 2, 8, 9]
 }

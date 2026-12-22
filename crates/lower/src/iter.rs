@@ -38,7 +38,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         let args = self.mono_list(args);
                         self.for_next(c, p, l, Some((method, args)));
                     }
-                    _ => self.for_generator(c, p, l),
+                    _ if matches!(p, Place::Known(_)) || matches!(l.ty.kind(), TyKind::Opaque(..)) => self.for_generator(c, p, l),
+                    _ => {
+                        let method = self.next_method(l.ty);
+                        self.for_next(c, p, l, method);
+                    }
                 }
             }
         }

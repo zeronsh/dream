@@ -1,0 +1,113 @@
+use std.alloc.Alloc
+use std.option.Option
+use std.string.String
+
+pub fn is_absolute(path: str) -> bool {
+    path.starts_with('/')
+}
+
+pub fn join(base: str, part: str) -> String
+    needs Alloc
+{
+    if base.len == 0 || is_absolute(part) { return part.to_string() }
+    if part.len == 0 { return base.to_string() }
+    if base.ends_with('/') { "{base}{part}" } else { "{base}/{part}" }
+}
+
+fn without_trailing(path: str) -> str {
+    var n = path.len
+    while n > 1 && path[n - 1] == b'/' { n -= 1 }
+    path[..n]
+}
+
+pub fn parent(path: str) -> Option<str> {
+    let whole = without_trailing(path)
+    if whole == "/" || whole.len == 0 { return None }
+    match whole.rfind('/') {
+        Some(0) => Some("/")
+        Some(i) => Some(without_trailing(whole[..i]))
+        None => Some("")
+    }
+}
+
+pub fn file_name(path: str) -> Option<str> {
+    let whole = without_trailing(path)
+    let start = match whole.rfind('/') {
+        Some(i) => i + 1
+        None => 0
+    }
+    let name = whole[start..]
+    if name.len == 0 || name == "." || name == ".." { None } else { Some(name) }
+}
+
+fn dot_in(name: str) -> Option<usize> {
+    match name.rfind('.') {
+        Some(i) if i > 0 => Some(i)
+        _ => None
+    }
+}
+
+pub fn extension(path: str) -> Option<str> {
+    let name = file_name(path)?
+    Some(name[dot_in(name)? + 1..])
+}
+
+pub fn stem(path: str) -> Option<str> {
+    let name = file_name(path)?
+    Some(name[..dot_in(name).or(name.len)])
+}
+
+pub fn with_extension(path: str, extension: str) -> String
+    needs Alloc
+{
+    let whole = without_trailing(path)
+    let Some(name) = file_name(whole) else { return path.to_string() }
+    let kept = whole[..whole.len - name.len + dot_in(name).or(name.len)]
+    if extension.len == 0 { kept.to_string() } else { "{kept}.{extension}" }
+}
+
+pub fn components(path: str) -> Iter<str> {
+    if is_absolute(path) { yield "/" }
+    for part in path.split('/') {
+        if part.len > 0 && part != "." { yield part }
+    }
+}
+
+pub fn normalize(path: str) -> String
+    needs Alloc
+{
+    var kept: Vec<str> = []
+    for part in components(path) {
+        if part != ".." {
+            kept.push(part)
+            continue
+        }
+        match kept.last() {
+            Some("/") => {}
+            Some(before) if before != ".." => { kept.pop() }
+            _ => kept.push(part)
+        }
+    }
+    if kept.is_empty { return ".".to_string() }
+    var out = String.new()
+    for (i, part) in kept.iter().enumerate() {
+        if i > 0 && kept[i - 1] != "/" { out.push_str("/") }
+        out.push_str(part)
+    }
+    out
+}
+
+test "parts of paths" {
+    expect parent("/a/b/c.txt") == Some("/a/b") && parent("/a") == Some("/") && parent("/") == None && parent("a") == Some("")
+    expect parent("a//b/") == Some("a") && parent("") == None
+    expect file_name("/a/b/c.txt") == Some("c.txt") && file_name("a/b/") == Some("b") && file_name("/") == None && file_name("a/..") == None
+    expect extension("a/b.tar.gz") == Some("gz") && extension("a.b/c") == None && extension(".profile") == None && extension("x.") == Some("")
+    expect stem("a/b.tar.gz") == Some("b.tar") && stem(".profile") == Some(".profile") && stem("/") == None
+    expect components("/usr//lib/./x/").collect() == ["/", "usr", "lib", "x"]
+}
+
+test "making paths" {
+    expect join("a", "b") == "a/b" && join("a/", "b") == "a/b" && join("a", "/b") == "/b" && join("", "b") == "b" && join("a", "") == "a"
+    expect with_extension("a/b.txt", "md") == "a/b.md" && with_extension("a.d/b", "md") == "a.d/b.md" && with_extension("a/b.txt", "") == "a/b"
+    expect normalize("/a/./b/../c//d/") == "/a/c/d" && normalize("../x/../..") == "../.." && normalize("/../..") == "/" && normalize("a/..") == "."
+}

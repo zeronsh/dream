@@ -82,7 +82,19 @@ impl<K, V> BTree<K, V> {
         }
         path.depth = self.height + 1
     }
+    fn descend_last(self, mut path: Path, start: usize, depth: usize) {
+        var node = start
+        for d in depth..self.height + 1 {
+            let index = Self.count_at(node).load()
+            path.steps[d] = Step { node, index }
+            if d < self.height { node = Self.children_at(node).add(index).load() }
+        }
+        path.depth = self.height + 1
+    }
     fn walk(self, from: Path) -> Iter<(view K, view V)> {
+        for (k, v) in self.places(from) { yield (k.peek(), v.peek()) }
+    }
+    fn places(self, from: Path) -> Iter<(ptr<K>, ptr<V>)> {
         var path = from
         while path.depth > 0 {
             let d = path.depth - 1
@@ -91,16 +103,44 @@ impl<K, V> BTree<K, V> {
                 path.depth = d
                 continue
             }
-            yield (Self.keys_at(step.node).add(step.index).peek(), Self.values_at(step.node).add(step.index).peek())
+            yield (Self.keys_at(step.node).add(step.index), Self.values_at(step.node).add(step.index))
             path.steps[d].index += 1
             if d < self.height { self.descend_first(mut path, Self.children_at(step.node).add(step.index + 1).load(), d + 1) }
         }
     }
-    pub fn iter(self) -> Iter<(view K, view V)> {
-        if self.len == 0 { return }
+    fn walk_back(self, from: Path) -> Iter<(view K, view V)> {
+        var path = from
+        while path.depth > 0 {
+            let d = path.depth - 1
+            let Step { node, index } = path.steps[d]
+            if index == 0 {
+                path.depth = d
+                continue
+            }
+            yield (Self.keys_at(node).add(index - 1).peek(), Self.values_at(node).add(index - 1).peek())
+            path.steps[d].index = index - 1
+            if d < self.height { self.descend_last(mut path, Self.children_at(node).add(index - 1).load(), d + 1) }
+        }
+    }
+    fn start(self) -> Path {
         var path = Path { steps: [Step { node: 0, index: 0 }; 24], depth: 0 }
-        self.descend_first(mut path, self.root, 0)
-        for pair in self.walk(path) { yield pair }
+        if self.root != 0 { self.descend_first(mut path, self.root, 0) }
+        path
+    }
+    pub fn iter(self) -> Iter<(view K, view V)> {
+        for pair in self.walk(self.start()) { yield pair }
+    }
+    pub fn rev(self) -> Iter<(view K, view V)> {
+        if self.root == 0 { return }
+        var path = Path { steps: [Step { node: 0, index: 0 }; 24], depth: 0 }
+        self.descend_last(mut path, self.root, 0)
+        for pair in self.walk_back(path) { yield pair }
+    }
+    pub fn into_iter(move self) -> Iter<(K, V)> {
+        for (k, v) in self.places(self.start()) { yield (k.load(), v.load()) }
+    }
+    pub fn each_mut(mut self, change: fn(K, mut V)) {
+        for (k, v) in self.places(self.start()) { change(k.peek(), mut v.place()) }
     }
     pub fn keys(self) -> Iter<view K> {
         for (k, _) in self.iter() { yield k }
@@ -194,9 +234,7 @@ impl<K: Ord, V> BTree<K, V> {
     }
     pub fn change(mut self, key: view K, change: once fn(mut V)) -> bool {
         let Some(p) = self.find(key) else { return false }
-        var value = p.load()
-        change(mut value)
-        p.store(move value)
+        change(mut p.place())
         true
     }
     pub fn insert(mut self, move key: K, move value: V) -> Option<V>
@@ -267,6 +305,13 @@ impl<K: Ord, V> BTree<K, V> {
         if self.root == 0 { return None }
         var taken: Option<(K, V)> = None
         if !Self.remove_below(self.root, self.height, key, mut taken) { return None }
+        self.shrink()
+        let (_, value) = taken.take()?
+        Some(move value)
+    }
+    fn shrink(mut self)
+        needs Alloc
+    {
         self.len -= 1
         if Self.count_at(self.root).load() == 0 {
             let old = self.root
@@ -274,8 +319,40 @@ impl<K: Ord, V> BTree<K, V> {
             Self.free_node(old, self.height == 0)
             if self.height > 0 { self.height -= 1 }
         }
-        let (_, value) = taken.take()?
-        Some(move value)
+    }
+    pub fn pop_first(mut self) -> Option<(K, V)>
+        needs Alloc
+    {
+        if self.len == 0 { return None }
+        let taken = Self.remove_first(self.root, self.height)
+        self.shrink()
+        Some(move taken)
+    }
+    pub fn pop_last(mut self) -> Option<(K, V)>
+        needs Alloc
+    {
+        if self.len == 0 { return None }
+        let taken = Self.remove_last(self.root, self.height)
+        self.shrink()
+        Some(move taken)
+    }
+    pub fn update(mut self, move key: K, move start: V, change: once fn(mut V))
+        needs Alloc
+    {
+        if self.find(key) is Some(p) {
+            change(mut p.place())
+        } else {
+            var value = move start
+            change(mut value)
+            self.insert(move key, move value)
+        }
+    }
+    pub fn from_iter(move items: Iter<(K, V)>) -> BTree<K, V>
+        needs Alloc
+    {
+        var tree: BTree<K, V> = BTree.new()
+        for (k, v) in move items { tree.insert(move k, move v) }
+        tree
     }
     fn remove_below(node: usize, height: usize, key: view K, mut taken: Option<(K, V)>) -> bool
         needs Alloc
@@ -302,6 +379,14 @@ impl<K: Ord, V> BTree<K, V> {
         let n = Self.count_at(node).load()
         Self.count_at(node).store(n - 1)
         (close_gap(Self.keys_at(node), i, n), close_gap(Self.values_at(node), i, n))
+    }
+    fn remove_first(node: usize, height: usize) -> (K, V)
+        needs Alloc
+    {
+        if height == 0 { return Self.take_at(node, 0) }
+        let taken = Self.remove_first(Self.children_at(node).load(), height - 1)
+        Self.refill(node, 0, height)
+        taken
     }
     fn remove_last(node: usize, height: usize) -> (K, V)
         needs Alloc
@@ -389,6 +474,13 @@ impl<K: Ord, V> BTree<K, V> {
     pub fn after(self, key: view K) -> Iter<(view K, view V)> {
         for pair in self.walk(self.seek(key, true)) { yield pair }
     }
+    pub fn before(self, key: view K) -> Iter<(view K, view V)> {
+        var path = self.seek(key, false)
+        if path.depth == 0 { return }
+        let Step { node, index } = path.steps[path.depth - 1]
+        if path.depth <= self.height { self.descend_last(mut path, Self.children_at(node).add(index).load(), path.depth) }
+        for pair in self.walk_back(path) { yield pair }
+    }
     pub fn range(self, start: view K, end: view K) -> Iter<(view K, view V)> {
         for (k, v) in self.from(start) {
             if !(k < end) { break }
@@ -400,6 +492,33 @@ impl<K: Ord, V> BTree<K, V> {
 impl<K, V> Default for BTree<K, V> {
     fn default() -> BTree<K, V> {
         BTree {}
+    }
+}
+
+impl<K: Clone, V: Clone> BTree<K, V> {
+    fn clone_below(node: usize, height: usize) -> usize
+        needs Alloc
+    {
+        let copy = Self.new_node(height == 0)
+        let n = Self.count_at(node).load()
+        for i in 0..n {
+            Self.keys_at(copy).add(i).store(Self.keys_at(node).add(i).peek().clone())
+            Self.values_at(copy).add(i).store(Self.values_at(node).add(i).peek().clone())
+        }
+        if height > 0 {
+            for i in 0..n + 1 { Self.children_at(copy).add(i).store(Self.clone_below(Self.children_at(node).add(i).load(), height - 1)) }
+        }
+        Self.count_at(copy).store(n)
+        copy
+    }
+}
+
+impl<K: Clone, V: Clone> Clone for BTree<K, V> {
+    fn clone(self) -> BTree<K, V>
+        needs Alloc
+    {
+        if self.root == 0 { return BTree {} }
+        BTree { root: Self.clone_below(self.root, self.height), height: self.height, len: self.len }
     }
 }
 
@@ -423,6 +542,111 @@ impl<K: Debug, V: Debug> Debug for BTree<K, V> {
             k.debug(mut out)
             out.write(": ")
             v.debug(mut out)
+        }
+        out.write("\}")
+    }
+}
+
+pub struct SortedSet<K> {
+    tree: BTree<K, ()>
+}
+
+impl<K> SortedSet<K> {
+    pub fn new() -> SortedSet<K> {
+        SortedSet { tree: BTree.new() }
+    }
+    @inline
+    pub fn len(self) -> usize {
+        self.tree.len
+    }
+    @inline
+    pub fn is_empty(self) -> bool {
+        self.tree.len == 0
+    }
+    pub fn iter(self) -> Iter<view K> {
+        for (k, _) in self.tree.iter() { yield k }
+    }
+    pub fn rev(self) -> Iter<view K> {
+        for (k, _) in self.tree.rev() { yield k }
+    }
+    pub fn first(self) -> Option<view K> {
+        Some(self.tree.first()?.0)
+    }
+    pub fn last(self) -> Option<view K> {
+        Some(self.tree.last()?.0)
+    }
+    pub fn clear(mut self)
+        needs Alloc
+    {
+        self.tree.clear()
+    }
+}
+
+impl<K: Ord> SortedSet<K> {
+    pub fn insert(mut self, move key: K) -> bool
+        needs Alloc
+    {
+        self.tree.insert(move key, ()).is_none()
+    }
+    pub fn contains(self, key: view K) -> bool {
+        self.tree.contains(key)
+    }
+    pub fn remove(mut self, key: view K) -> bool
+        needs Alloc
+    {
+        self.tree.remove(key).is_some()
+    }
+    pub fn pop_first(mut self) -> Option<K>
+        needs Alloc
+    {
+        let (k, _) = self.tree.pop_first()?
+        Some(move k)
+    }
+    pub fn pop_last(mut self) -> Option<K>
+        needs Alloc
+    {
+        let (k, _) = self.tree.pop_last()?
+        Some(move k)
+    }
+    pub fn from(self, key: view K) -> Iter<view K> {
+        for (k, _) in self.tree.from(key) { yield k }
+    }
+    pub fn before(self, key: view K) -> Iter<view K> {
+        for (k, _) in self.tree.before(key) { yield k }
+    }
+    pub fn range(self, start: view K, end: view K) -> Iter<view K> {
+        for (k, _) in self.tree.range(start, end) { yield k }
+    }
+    pub fn from_iter(move items: Iter<K>) -> SortedSet<K>
+        needs Alloc
+    {
+        var set: SortedSet<K> = SortedSet.new()
+        for k in move items { set.insert(move k) }
+        set
+    }
+}
+
+impl<K> Default for SortedSet<K> { fn default() -> SortedSet<K> { SortedSet.new() } }
+impl<K: Clone> Clone for SortedSet<K> { fn clone(self) -> SortedSet<K> needs Alloc { SortedSet { tree: self.tree.clone() } } }
+
+impl<K: Eq> Eq for SortedSet<K> {
+    fn eq(self, other: SortedSet<K>) -> bool {
+        if self.len() != other.len() { return false }
+        for (a, b) in self.iter().zip(other.iter()) {
+            if a != b { return false }
+        }
+        true
+    }
+}
+
+impl<K: Debug> Debug for SortedSet<K> {
+    fn debug(self, mut out: Fmt) {
+        out.write("\{")
+        var first = true
+        for k in self.iter() {
+            if !first { out.write(", ") }
+            first = false
+            k.debug(mut out)
         }
         out.write("\}")
     }
@@ -454,6 +678,8 @@ test "a tree agrees with a sorted list" {
         if round % 997 == 0 {
             expect tree.iter().collect() == list
             expect tree.from(key).collect() == list[list.lower_bound(|p| p.0 < key)..]
+            expect tree.before(key).map(|p| p.0).collect() == list[..list.lower_bound(|p| p.0 < key)].rev().map(|p| p.0).collect()
+            expect tree.rev().map(|p| p.1).collect() == list.rev().map(|p| p.1).collect()
             expect tree.after(key).collect() == list[list.lower_bound(|p| p.0 <= key)..]
         }
     }
@@ -470,4 +696,41 @@ test "ordered access" {
     expect "{tree:?}" == "\{\"apple\": 2, \"date\": 4, \"fig\": 1, \"kiwi\": 30, \"pear\": 0\}"
     tree.clear()
     expect tree.is_empty() && tree.iter().count() == 0
+}
+
+test "taking from both ends" {
+    var tree = BTree.from_iter((0..3000u32).map(|i| (i * 7919 % 3001, i)))
+    let copy = tree.clone()
+    var low = 0u32
+    var high = 3000u32
+    while tree.len > 1 {
+        let Some((a, _)) = tree.pop_first() else { panic("no first") }
+        let Some((b, _)) = tree.pop_last() else { panic("no last") }
+        expect a >= low && b < high + 1 && a < b
+        low = a + 1
+        high = b - 1
+    }
+    expect copy.len == 3000 && copy != tree && copy == copy.clone()
+    expect copy.keys().is_sorted() && copy.keys().count() == 3000
+    for i in 0..3000u32 { expect copy.get(i * 7919 % 3001) == Some(i) }
+    tree.clear()
+    expect tree.pop_first() == None && tree.pop_last() == None && tree.rev().count() == 0 && tree.before(3).count() == 0
+}
+
+test "changing values in a tree" {
+    var counts: BTree<char, Vec<usize>> = BTree.new()
+    for (i, c) in "mississippi".chars().enumerate() { counts.update(c, []) |mut v| { v.push(i) } }
+    counts.each_mut(|_, mut v| { v.push(100) })
+    expect "{counts:?}" == "\{'i': [1, 4, 7, 10, 100], 'm': [0, 100], 'p': [8, 9, 100], 's': [2, 3, 5, 6, 100]\}"
+    expect counts.into_iter().map(|(_, v)| v.len).collect() == [5, 2, 3, 5]
+}
+
+test "sorted sets" {
+    var s = SortedSet.from_iter("the quick brown fox jumps over the lazy dog".split(' '))
+    expect s.len() == 8 && s.first() == Some("brown") && s.last() == Some("the") && s.contains("fox")
+    expect s.range("d", "k").collect() == ["dog", "fox", "jumps"] && s.before("dog").collect() == ["brown"]
+    expect s.from("quick").collect() == ["quick", "the"] && s.rev().first() == Some("the")
+    expect !s.insert("fox") && s.remove("fox") && !s.remove("fox") && s.insert("ant")
+    let copy = s.clone()
+    expect s.pop_first() == Some("ant") && s.pop_last() == Some("the") && s.len() == 6 && copy.len() == 8 && copy != s
 }

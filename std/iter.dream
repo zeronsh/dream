@@ -1,6 +1,9 @@
 use std.alloc.Alloc
+use std.fmt.Display
+use std.mem.replace
 use std.num.Num
 use std.option.Option
+use std.rt.panic
 use std.string.String
 use std.traits.{Add, Copy, Eq, Mul, Ord, Ordering}
 use std.vec.Vec
@@ -192,6 +195,22 @@ pub trait Iter<T> {
         }
         Some(move best)
     }
+    fn min_by(move self, order: fn(T, T) -> Ordering) -> Option<T> {
+        var it = move self
+        var best = it.next()?
+        for x in move it {
+            if order(x, best) is Less { best = move x }
+        }
+        Some(move best)
+    }
+    fn max_by(move self, order: fn(T, T) -> Ordering) -> Option<T> {
+        var it = move self
+        var best = it.next()?
+        for x in move it {
+            if order(x, best) is Greater { best = move x }
+        }
+        Some(move best)
+    }
     fn any(move self, test: fn(T) -> bool) -> bool {
         for x in move self {
             if test(x) { return true }
@@ -249,6 +268,42 @@ pub trait Iter<T> {
         }
         if rest.next() is Some(_) { Less } else { Equal }
     }
+    fn is_sorted(move self) -> bool
+        where T: Ord
+    {
+        var it = move self
+        let Some(first) = it.next() else { return true }
+        var last = move first
+        for x in move it {
+            if x < last { return false }
+            last = move x
+        }
+        true
+    }
+    fn chunks(move self, size: usize) -> Iter<Vec<T>>
+        needs Alloc
+        requires size > 0
+    {
+        var held: Vec<T> = Vec.new()
+        for x in move self {
+            held.push(move x)
+            if held.len == size { yield replace(mut held, Vec.with_capacity(size)) }
+        }
+        if held.len > 0 { yield held }
+    }
+    fn join(move self, separator: str) -> String
+        needs Alloc
+        where T: Display
+    {
+        var text = String.new()
+        var first = true
+        for x in move self {
+            if !first { text.push_str(separator) }
+            first = false
+            text.push_str("{x}")
+        }
+        text
+    }
     fn collect(move self) -> Vec<T>
         needs Alloc
     {
@@ -266,6 +321,18 @@ pub trait Iter<T> {
         }
         (move yes, move no)
     }
+}
+
+pub fn unzip<A, B>(move pairs: Iter<(A, B)>) -> (Vec<A>, Vec<B>)
+    needs Alloc
+{
+    var left: Vec<A> = Vec.new()
+    var right: Vec<B> = Vec.new()
+    for (a, b) in move pairs {
+        left.push(move a)
+        right.push(move b)
+    }
+    (move left, move right)
 }
 
 pub struct Peekable<T, I> {
@@ -300,6 +367,14 @@ impl<T, I: Iter<T>> Iter<T> for Peekable<T, I> {
 
 pub fn repeat<T: Copy>(value: T) -> Iter<T> {
     loop { yield value }
+}
+
+pub fn empty<T>() -> Iter<T> {
+    if false { yield panic("an empty iterator has no element") }
+}
+
+pub fn from_fn<T>(next: fn() -> Option<T>) -> Iter<T> {
+    while next() is Some(x) { yield x }
 }
 
 pub fn once<T>(move value: T) -> Iter<T> {
@@ -350,4 +425,51 @@ test "flat map and scan" {
     expect v == [0, 0, 1, 0, 1, 2]
     let sums = (1..5u32).iter().scan(0u32, |mut s, x| { s += x; Some(s) }).collect()
     expect sums == [1, 3, 6, 10]
+}
+
+test "extremes and order" {
+    let words = ["pear", "fig", "apple", "kiwi"]
+    expect words.iter().min_by(|a, b| a.len.cmp(b.len)) == Some("fig")
+    expect words.iter().max_by(|a, b| a.len.cmp(b.len)) == Some("apple")
+    expect words.iter().max_by_key(|w| w.len) == Some("apple")
+    expect !words.iter().is_sorted() && (0..5u32).iter().is_sorted() && empty<i32>().is_sorted()
+    expect empty<i32>().max() == None && empty<i32>().sum() == 0 && empty<i32>().product() == 1
+}
+
+test "grouping" {
+    expect (0..7u32).iter().chunks(3).collect() == [[0, 1, 2], [3, 4, 5], [6]]
+    expect (0..6u32).iter().chunks(3).count() == 2
+    let (numbers, names) = unzip([(1, "one"), (2, "two")].iter())
+    expect numbers == [1, 2] && names == ["one", "two"]
+    let (even, odd) = (0..6i32).iter().partition(|x| x % 2 == 0)
+    expect even == [0, 2, 4] && odd == [1, 3, 5]
+    expect [1, 1, 2, 2, 1].iter().dedup().collect() == [1, 2, 1]
+}
+
+test "text from iterators" {
+    expect (1..4i32).iter().join(", ") == "1, 2, 3"
+    expect empty<i32>().join(", ") == ""
+    expect ["a", "b"].iter().join("") == "ab"
+}
+
+test "sources" {
+    var n = 0i32
+    expect from_fn(|| { n += 1; if n < 4 { Some(n) } else { None } }).collect() == [1, 2, 3]
+    expect repeat('x').take(3).collect() == ['x', 'x', 'x'] && once(5i32).collect() == [5]
+    expect successors(Some(1u32), |x| if x < 100 { Some(x * 3) } else { None }).collect() == [1, 3, 9, 27, 81, 243]
+}
+
+test "ends of iterators" {
+    expect (0..10i32).iter().take_while(|x| x < 3).collect() == [0, 1, 2]
+    expect (0..5i32).iter().skip_while(|x| x < 3).collect() == [3, 4]
+    expect (0..5i32).iter().take(0).count() == 0 && (0..5i32).iter().skip(9).count() == 0
+    expect (0..5i32).iter().enumerate().last() == Some((4usize, 4))
+    expect (1..5i32).iter().reduce(|a, b| a * b) == Some(24)
+    expect (1..4i32).iter().cmp((1..5i32).iter()) is Less && (2..3i32).iter().cmp((1..5i32).iter()) is Greater
+    var seen = 0i32
+    expect (1..4i32).iter().inspect(|x| { seen += x }).count() == 3 && seen == 6
+    (1..4i32).iter().each(|x| { seen += x * 10 })
+    expect seen == 66
+    expect (1..4i32).iter().filter_map(|x| if x == 2 { None } else { Some(x * 2) }).collect() == [2, 6]
+    expect (0..4i32).iter().find(|x| x > 1) == Some(2) && (0..4i32).iter().contains(3) && !(0..4i32).iter().contains(4)
 }

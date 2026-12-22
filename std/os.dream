@@ -2,6 +2,7 @@ use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, slice_from_raw, slice_ptr, syscall}
 use std.map.Map
 use std.option.Option
+use std.path.parent
 use std.rt.{c_str, env_block, exit, map_memory, unmap_memory}
 use std.str.is_utf8
 use std.string.String
@@ -263,6 +264,204 @@ pub service Fs {
     fn exists(path: str) -> bool {
         try Fs.info(path) is Ok(_)
     }
+    fn is_dir(path: str) -> bool {
+        match try Fs.info(path) {
+            Ok(info) => info.kind is Directory
+            Err(_) => false
+        }
+    }
+    fn load(path: str) -> Vec<u8>
+        needs Alloc
+        fails IoError
+    {
+        let file = Fs.open(path)?
+        defer Fs.close(move file)
+        Fs.read_bytes(file)?
+    }
+    fn save(path: str, bytes: [u8])
+        fails IoError
+    {
+        let file = Fs.open(path, Write)?
+        defer Fs.close(move file)
+        Fs.write_all(file, bytes)?
+    }
+    fn append_text(path: str, text: str)
+        fails IoError
+    {
+        let file = Fs.open(path, Append)?
+        defer Fs.close(move file)
+        Fs.write_all(file, text.bytes())?
+    }
+    fn copy(from: str, to: str)
+        fails IoError
+    {
+        let source = Fs.open(from)?
+        defer Fs.close(move source)
+        let target = Fs.open(to, Write)?
+        defer Fs.close(move target)
+        var block = [0u8; 65536]
+        loop {
+            let n = Fs.read(source, mut block)?
+            if n == 0 { break }
+            Fs.write_all(target, block[..n])?
+        }
+    }
+    fn create_dirs(path: str)
+        fails IoError
+    {
+        if path.len == 0 || Fs.is_dir(path) { return }
+        if parent(path) is Some(above) { Fs.create_dirs(above)? }
+        match try Fs.create_dir(path) {
+            Err(AlreadyExists) if Fs.is_dir(path) => {}
+            Err(e) => fail e
+            Ok(_) => {}
+        }
+    }
+    fn remove_all(path: str)
+        needs Alloc
+        fails IoError
+    {
+        if !(Fs.info(path)?.kind is Directory) { return Fs.remove(path)? }
+        for name in Fs.list(path)? { Fs.remove_all("{path}/{name}")? }
+        Fs.remove_dir(path)?
+    }
+    fn walk(path: str) -> Vec<String>
+        needs Alloc
+        fails IoError
+    {
+        var files: Vec<String> = []
+        var pending: Vec<String> = [path.to_string()]
+        while pending.pop() is Some(folder) {
+            for name in Fs.list(folder)? {
+                let whole: String = "{folder}/{name}"
+                if Fs.info(whole)?.kind is Directory { pending.push(move whole) } else { files.push(move whole) }
+            }
+        }
+        files.sort()
+        files
+    }
+}
+
+const BLOCK: usize = 65536
+
+pub linear struct Reader {
+    file: File
+    block: Vec<u8>
+    at: usize
+}
+
+impl Reader {
+    pub fn open(path: str) -> Reader
+        needs Fs, Alloc
+        fails IoError
+    {
+        let file = Fs.open(path)?
+        Reader { file: move file, block: Vec.with_capacity(BLOCK), at: 0 }
+    }
+    fn refill(mut self) -> bool
+        needs Fs
+        fails IoError
+    {
+        self.at = 0
+        self.block.clear()
+        let n = Fs.read(self.file, mut self.block.spare_slice())?
+        self.block.set_len(n)
+        n > 0
+    }
+    pub fn read(mut self, mut into: [u8]) -> usize
+        needs Fs
+        fails IoError
+    {
+        if self.at == self.block.len && !self.refill()? { return 0 }
+        let n = min(into.len, self.block.len - self.at)
+        into[..n].copy_from(self.block[self.at..self.at + n])
+        self.at += n
+        n
+    }
+    pub fn read_line(mut self, mut line: String) -> bool
+        needs Fs, Alloc
+        fails IoError
+    {
+        line.clear()
+        var any = false
+        loop {
+            if self.at == self.block.len && !self.refill()? { break }
+            any = true
+            let (used, done) = take_line(self.block[self.at..], mut line)
+            self.at += used
+            if done { break }
+        }
+        finish_line(mut line)?
+        any
+    }
+    pub fn close(move self)
+        needs Fs
+    {
+        let Reader { file, .. } = move self
+        Fs.close(move file)
+    }
+}
+
+pub linear struct Writer {
+    file: File
+    block: Vec<u8>
+}
+
+impl Writer {
+    pub fn create(path: str) -> Writer
+        needs Fs, Alloc
+        fails IoError
+    {
+        Writer.over(Fs.open(path, Write)?)
+    }
+    pub fn over(move file: File) -> Writer
+        needs Alloc
+    {
+        Writer { file: move file, block: Vec.with_capacity(BLOCK) }
+    }
+    pub fn write(mut self, text: str)
+        needs Fs
+        fails IoError
+    {
+        self.write_bytes(text.bytes())?
+    }
+    pub fn write_bytes(mut self, bytes: [u8])
+        needs Fs
+        fails IoError
+    {
+        if bytes.len > self.block.capacity() - self.block.len {
+            self.flush()?
+            if bytes.len >= self.block.capacity() { return Fs.write_all(self.file, bytes)? }
+        }
+        let start = self.block.len
+        assert start + bytes.len <= self.block.cap
+        self.block.set_len(start + bytes.len)
+        self.block[start..].copy_from(bytes)
+    }
+    pub fn flush(mut self)
+        needs Fs
+        fails IoError
+    {
+        if self.block.len > 0 {
+            Fs.write_all(self.file, self.block)?
+            self.block.clear()
+        }
+    }
+    pub fn close(move self)
+        needs Fs
+        fails IoError
+    {
+        let Writer { file, block } = move self
+        defer Fs.close(move file)
+        Fs.write_all(file, block)?
+    }
+}
+
+fn finish_line(mut line: String)
+    fails IoError
+{
+    if line.bytes.last() == Some(b'\r') { line.bytes.pop() }
+    if !is_utf8(line.bytes) { fail NotText }
 }
 
 pub struct OsFs {}
@@ -511,8 +710,7 @@ impl In for OsIn {
             self.at += used
             if done { break }
         }
-        if line.bytes.last() == Some(b'\r') { line.bytes.pop() }
-        if !is_utf8(line.bytes) { fail NotText }
+        finish_line(mut line)?
         any
     }
 }
@@ -538,7 +736,7 @@ impl In for TextIn {
         if self.text.len == 0 { return false }
         let (used, _) = take_line(self.text.bytes(), mut line)
         self.text = self.text[used..]
-        if line.bytes.last() == Some(b'\r') { line.bytes.pop() }
+        finish_line(mut line)?
         true
     }
 }
@@ -1036,4 +1234,66 @@ test "running commands" {
     let done = OsProc {}.run(["/bin/cat"], "through the pipe")?
     expect done.code == 0 && done.out == "through the pipe" && done.err == ""
     expect OsProc {}.run(["sh", "-c", "exit 7"], "")?.code == 7
+}
+
+fn exercise_folders(root: str)
+    needs Fs, Alloc
+    fails IoError
+{
+    Fs.create_dirs("{root}/a/b/c")?
+    Fs.create_dirs("{root}/a/b/c")?
+    Fs.save("{root}/a/x.bin", [1, 2, 0xff])?
+    Fs.copy("{root}/a/x.bin", "{root}/a/b/c/y.bin")?
+    expect Fs.load("{root}/a/b/c/y.bin")? == [1, 2, 0xff] && try Fs.read_text("{root}/a/x.bin") is Err(NotText)
+    Fs.append_text("{root}/log", "one\n")?
+    Fs.append_text("{root}/log", "two\n")?
+    expect Fs.read_text("{root}/log")? == "one\ntwo\n"
+    expect Fs.walk(root)?.iter().map(|p| p[root.len..]).collect() == ["/a/b/c/y.bin", "/a/x.bin", "/log"]
+    expect Fs.is_dir("{root}/a") && !Fs.is_dir("{root}/log") && !Fs.is_dir("{root}/none")
+    expect try Fs.create_dirs("{root}/log/below") is Err(_) && try Fs.remove_dir("{root}/a") is Err(NotEmpty)
+    Fs.remove_all(root)?
+    expect !Fs.exists("{root}/a/x.bin") && try Fs.remove_all("{root}/log") is Err(NotFound)
+}
+
+fn exercise_buffers(path: str)
+    needs Fs, Alloc
+    fails IoError
+{
+    var out = Writer.create(path)?
+    {
+        defer out.close() else {}
+        for i in 0..20000 { out.write("line {i}\r\n")? }
+        out.write("last")?
+    }
+    var from = Reader.open(path)?
+    defer from.close()
+    var line = String.new()
+    var count = 0
+    while from.read_line(mut line)? {
+        if count == 20000 { expect line == "last" } else { expect line == "line {count}" }
+        count += 1
+    }
+    expect count == 20001 && !from.read_line(mut line)?
+}
+
+test "folders in memory" {
+    provide Fs = MemFs {}
+    exercise_folders("work")?
+}
+
+test "folders on disk" {
+    provide Fs = OsFs {}
+    exercise_folders("/tmp/dream-std-folders-{OsProc {}.id()}")?
+}
+
+test "buffered files" {
+    let path = "/tmp/dream-std-buffers-{OsProc {}.id()}"
+    provide Fs = OsFs {}
+    exercise_buffers(path)?
+    Fs.remove(path)?
+}
+
+test "buffered files in memory" {
+    provide Fs = MemFs {}
+    exercise_buffers("big.txt")?
 }
