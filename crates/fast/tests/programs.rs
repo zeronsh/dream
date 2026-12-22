@@ -1423,6 +1423,107 @@ b4:
 }
 
 #[test]
+fn wide_masks_are_joined_and_counted_only_where_they_are_wanted() {
+    for (lanes, int) in [(32u32, "i32"), (64, "i64")] {
+        let widened = if lanes == 32 { "  v27 = zext.i64 v28\n  v29 = add v21, v27" } else { "  v29 = add v21, v28" };
+        let widen = if lanes == 32 { "  v19 = zext.i64 v18\n" } else { "  v19 = not v18\n" };
+        for mask in ["  v6 = cmp.eq v4, v5\n  v7 = movemask v6\n", "  v7 = movemask v4\n", "  v6 = cmp.slt v4, v5\n  v8 = not v6\n  v7 = movemask v8\n", "  v6 = xor v4, v5\n  v7 = movemask v6\n"] {
+            for (test, first, second) in [("ne", "b2(v7, v12)", "b3(v12)"), ("eq", "b3(v12)", "b2(v7, v12)")] {
+                for next in [format!("  v22 = iconst.{int} -1\n  v23 = add v20, v22\n  v24 = and v20, v23"), format!("  v24 = iconst.{int} 0")] {
+                    agrees(&format!(
+                        "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.{int} 0
+  jump b1(v1, v1)
+b1(v11: i64, v12: i64):
+  v13 = addr v0 + v11 * 1 + 0
+  v4 = load.i8x{lanes} v13 + 0 align 1
+  v5 = load.i8x{lanes} v0 + 64 align 1
+{mask}  v17 = cmp.{test} v7, v2
+  br v17, {first}, {second}
+b2(v20: {int}, v21: i64):
+{next}
+  v25 = ctz v20
+  v26 = iconst.{int} 31
+  v28 = mul v25, v26
+{widened}
+  v30 = cmp.ne v24, v2
+  br v30, b2(v24, v29), b3(v29)
+b3(v31: i64):
+  v32 = iconst.i64 1
+  v33 = add v11, v32
+  v34 = iconst.i64 100
+  v35 = cmp.ult v33, v34
+  br v35, b1(v33, v31), b4
+b4:
+  ret v31
+}}
+"
+                    ));
+                }
+            }
+            for (used, end) in [("  v18 = iconst.INT 0\n", "b5"), ("  v18 = popcnt v7\n", "b5"), ("  v18 = popcnt v7\n", "b6")] {
+                let used = used.replace("INT", int);
+                let (here, there) = if end == "b5" { (String::new(), used) } else { (used, String::new()) };
+                agrees(&format!(
+                    "func @main(v0: ptr) -> i64 export {{
+b0:
+  v2 = iconst.{int} 0
+  v3 = iconst.{int} -1
+  v4 = load.i8x{lanes} v0 + 0 align 1
+  v5 = load.i8x{lanes} v0 + 3 align 1
+{mask}  v17 = cmp.ne v7, v2
+  v40 = iconst.i64 77
+{here}  br v17, b5, b6
+b5:
+{there}{widen}  v41 = cmp.eq v7, v3
+  v42 = zext.i64 v41
+  v43 = add v19, v42
+  jump b7(v43)
+b6:
+  jump b7(v40)
+b7(v44: i64):
+  ret v44
+}}
+"
+                ));
+            }
+        }
+    }
+    for (first, second) in [(0, 16), (16, 0), (0, 0), (0, 8), (3, 16)] {
+        for joined in ["or", "add"] {
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = load.i8x16 v0 + 0 align 1
+  v2 = load.i8x16 v0 + 16 align 1
+  v3 = load.i8x16 v0 + 5 align 1
+  v4 = cmp.slt v1, v3
+  v5 = movemask v4
+  v6 = movemask v2
+  v7 = iconst.i32 {first}
+  v8 = iconst.i32 {second}
+  v9 = shl v5, v7
+  v10 = shl v6, v8
+  v11 = {joined} v9, v10
+  v12 = iconst.i32 0
+  v13 = cmp.eq v11, v12
+  br v13, b1, b2
+b1:
+  v14 = iconst.i64 5
+  ret v14
+b2:
+  v15 = zext.i64 v11
+  ret v15
+}}
+"
+            ));
+        }
+    }
+}
+
+#[test]
 fn masks_that_may_be_empty_or_go_elsewhere() {
     for (used, result) in [
         ("ctz v5", "v6"),

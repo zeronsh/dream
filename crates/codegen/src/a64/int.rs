@@ -906,6 +906,9 @@ impl Isel<'_, A64> {
     }
     fn or(&mut self, d: VReg, a: Value, b: Value, size: u8, bits: u32) {
         let w = width_of(size);
+        if bits >= 32 && self.joined_masks(d, a, b, bits) {
+            return;
+        }
         if let Some(c) = self.iconst(b) {
             let x = self.reg(a);
             return self.logic_imm(ORR, size, d, x, if bits < 32 { c as i32 as i64 } else { c });

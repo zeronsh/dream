@@ -11,6 +11,7 @@ pub fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
     let expanded = expand_ops::<A64>(halves.as_ref().unwrap_or(f), cpu, false).or(halves);
     let now = expanded.as_ref().unwrap_or(f);
     let expanded = if now.has_wider_or_masked(PART) { Some(now.halved_to(PART, true, &|_| false)) } else { expanded };
+    let expanded = super::tests::without_bits(expanded.as_ref().unwrap_or(f)).or(expanded);
     let expanded = super::masks::spread(expanded.as_ref().unwrap_or(f)).or(expanded);
     super::factors::narrow(expanded.as_ref().unwrap_or(f)).or(expanded)
 }

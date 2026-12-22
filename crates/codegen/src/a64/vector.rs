@@ -1,5 +1,6 @@
 use super::address::load_form;
 use super::compare::is_signed;
+use super::masks::leaves;
 use super::{*, MInst};
 use crate::mir::*;
 use dream_a64::Encode;
@@ -929,16 +930,49 @@ impl Isel<'_, A64> {
         }
         n
     }
+    pub fn joined_masks(&mut self, d: VReg, a: Value, b: Value, bits: u32) -> bool {
+        let mut parts = vec![];
+        let free = |v: Value| self.takes(v).is_some();
+        let found = leaves(self.f, a, &free, &mut parts).and_then(|_| leaves(self.f, b, &free, &mut parts));
+        parts.sort_by_key(|p| p.1);
+        if found.is_none() || !matches!(parts.len(), 2 | 4) || parts.iter().enumerate().any(|(k, p)| p.1 != 16 * k as u32) {
+            return false;
+        }
+        let weights = self.rodata(&[1, 2, 4, 8, 16, 32, 64, 128].repeat(2));
+        let mut sums = vec![];
+        for (a, _) in &parts {
+            let (m, w) = (self.whole_lanes(*a), self.vec(16));
+            self.v3(Kind::VLogic, AND_V, ALL, w, m, weights);
+            sums.push(w);
+        }
+        for _ in 0..3 {
+            let last = *sums.last().unwrap();
+            sums = sums.chunks(2).map(|p| (p[0], *p.get(1).unwrap_or(&last))).collect::<Vec<_>>().into_iter().map(|(x, y)| {
+                let t = self.vec(16);
+                self.v3(Kind::VAdd, ADDP, Arr::B16, t, x, y);
+                t
+            }).collect();
+        }
+        let w = if parts.len() == 4 && bits == 64 { Width::X } else { Width::W };
+        self.put(Kind::VToGpr, word(|e| e.fmov(w, O, V)), d, &[sums[0]]);
+        true
+    }
+    fn whole_lanes(&mut self, a: Value) -> VReg {
+        let ty = self.ty(a);
+        let x = self.reg(a);
+        if self.f.holds_whole_lanes(a, 4) {
+            return x;
+        }
+        let m = self.vec(16);
+        if ty.scalar() == Type::B1 { self.v2(Kind::VAdd, NEG, arr(ty), m, x) } else { self.put(Kind::VShiftImm, word(|e| e.v_shr(SSHR, arr(ty), V, V, ty.scalar_bits())), m, &[x]) }
+        m
+    }
     fn move_mask(&mut self, r: Value, a: Value) {
         let ty = self.ty(a);
         let form = arr(ty);
         let size = ty.scalar_bytes() as usize;
         let d = self.reg(r);
-        let x = self.reg(a);
-        let known = self.f.holds_whole_lanes(a, 4);
-        let (m, w) = (if known { x } else { self.vec(16) }, self.vec(16));
-        if known {
-        } else if ty.scalar() == Type::B1 { self.v2(Kind::VAdd, NEG, form, m, x) } else { self.put(Kind::VShiftImm, word(|e| e.v_shr(SSHR, form, V, V, size as u32 * 8)), m, &[x]) }
+        let (m, w) = (self.whole_lanes(a), self.vec(16));
         let mut weights = vec![0u8; ty.bytes().max(8) as usize];
         for lane in 0..ty.lanes() as usize {
             weights[lane * size] = 1 << (lane & 7);

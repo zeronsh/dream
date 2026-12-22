@@ -398,6 +398,41 @@ fn rewrite(f: &mut Function, masks: &FxHashMap<Value, Mask>) {
     }
 }
 
+pub fn leaves(
+    f: &Function,
+    v: Value,
+    free: &impl Fn(Value) -> bool,
+    out: &mut Vec<(Value, u32)>,
+) -> Option<u32> {
+    let bits = f.ty(v).scalar_bits();
+    if !free(v) || f.ty(v).is_vector() {
+        return None;
+    }
+    match f.def_inst(v)? {
+        Inst::Un(UnOp::MoveMask, x) if f.ty(x).lanes() == 16 && f.ty(x).bytes() <= 16 => {
+            out.push((x, 0));
+            Some(16)
+        }
+        Inst::Cast(CastOp::Zext, _, x) => leaves(f, x, free, out),
+        Inst::Bin(BinOp::Or, x, y) => {
+            let n = leaves(f, x, free, out)?;
+            Some(n.max(leaves(f, y, free, out)?))
+        }
+        Inst::Bin(BinOp::Shl, x, k) => {
+            let by = f.as_iconst(k)? as u32 & (bits - 1);
+            let from = out.len();
+            let n = leaves(f, x, free, out)? + by;
+            out[from..].iter_mut().for_each(|l| l.1 += by);
+            (n <= bits).then_some(n)
+        }
+        _ => None,
+    }
+}
+
+pub fn narrow(b: &mut Builder, a: Value) -> Value {
+    b.narrow(a)
+}
+
 trait Lower {
     fn lower(&mut self, m: Mask) -> Option<Inst>;
     fn narrow(&mut self, a: Value) -> Value;
@@ -460,7 +495,7 @@ impl Lower for Builder<'_> {
         self.cast(CastOp::Trunc, Type::I8.vec(8), half)
     }
 }
-fn lane(bytes: u32) -> Type {
+pub fn lane(bytes: u32) -> Type {
     match bytes {
         1 => Type::I8,
         2 => Type::I16,

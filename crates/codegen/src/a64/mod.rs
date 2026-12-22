@@ -8,6 +8,7 @@ mod int;
 mod masks;
 pub mod memory;
 mod share;
+mod tests;
 pub mod timing;
 mod vector;
 
