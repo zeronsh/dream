@@ -252,11 +252,13 @@ pub fn bin_undef(op: BinOp, ty: Type, a: u64, ua: u64, b: u64, ub: u64) -> u64 {
     let n = ty.scalar_bits();
     let m = mask(n);
     match op {
-        Add | Sub | Mul => left(ua | ub, m),
         And => (ua | ub) & (a | ua) & (b | ub),
         Or => (ua | ub) & (!a | ua) & (!b | ub) & m,
         AndNot => (ua | ub) & (a | ua) & (!b | ub),
         Xor => ua | ub,
+        Mul | UMin if ua == 0 && a & m == 0 || ub == 0 && b & m == 0 => 0,
+        Shl | LShr | AShr | Rotl | Rotr if ua == 0 && (a & m == 0 || a & m == m && matches!(op, AShr | Rotl | Rotr)) => 0,
+        Add | Sub | Mul => left(ua | ub, m),
         Shl | LShr | AShr | Rotl | Rotr if ub & (n - 1) as u64 == 0 => bin(op, ty, ua, b).unwrap(),
         FCopysign => ua & (m >> 1) | ub & !(m >> 1) & m,
         _ => m,
