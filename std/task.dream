@@ -695,7 +695,12 @@ pub fn perform(request: Request) -> isize {
     if is_cancelled() { return CANCELLED }
     let l = active_loop()
     l.change(|mut s| s.start_driver())
-    if l.peek().driver is Completion { on_ring(l, request) } else { by_readiness(l, request) }
+    let result = if l.peek().driver is Completion { on_ring(l, request) } else { by_readiness(l, request) }
+    if l.change(|mut s| s.has_run_for_long()) {
+        push_back(addr_of(l.place().later), current())
+        suspend()
+    }
+    result
 }
 
 fn is_scratch(at: usize) -> bool {

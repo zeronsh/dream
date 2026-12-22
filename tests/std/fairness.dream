@@ -1,0 +1,138 @@
+use std.address.Address
+use std.net.{Net, OsNet, Socket}
+use std.os.IoError
+use std.sync.Atomic
+use std.task.{Cancelled, Channel, TaskIo}
+use std.time.millis
+
+struct Shared { done: Atomic<u32>, steps: Atomic<u64> }
+
+fn talk(near: Socket, far: Socket, trips: usize)
+    needs Net
+    fails IoError
+{
+    var block = [0u8; 16]
+    for i in 0..trips {
+        Net.write_all(near, [i as u8; 16])?
+        Net.read_exact(far, mut block)?
+        expect block == [i as u8; 16]
+    }
+}
+
+fn mix(seed: u64) -> u64 {
+    var x = seed
+    for _ in 0..200 { x = x *% 6364136223846793005 +% 1442695040888963407 }
+    x
+}
+
+@overlapping
+fn while_others(busy: fn(Shared) fails IoError, Cancelled)
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let near = Net.connect(Net.listens_at(listener)?)?
+    defer Net.close(move near)
+    let far = Net.accept(listener)?
+    defer Net.close(move far)
+    let s = Shared { done: Atomic.new(0), steps: Atomic.new(0) }
+    Io.both(|| {
+        talk(near, far, 300)?
+        Io.sleep(millis(2))?
+        talk(near, far, 300)?
+        s.done.store(1)
+    }, || busy(s)?)?
+    expect s.steps.load() > 0
+}
+
+fn exercise()
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    while_others(|s| {
+        while s.done.load() == 0 {
+            let x = mix(s.steps.load())
+            s.steps.add(1 + (x & 1))
+            Io.yield()?
+        }
+    })?
+    while_others(|s| {
+        while s.done.load() == 0 {
+            let x = mix(s.steps.load())
+            s.steps.add(1 + (x & 1))
+            Io.share()?
+        }
+    })?
+    while_others(|s| {
+        Io.each((0..20usize).iter(), 20, |i| {
+            while s.done.load() == 0 {
+                s.steps.add(1)
+                if i % 2 == 0 { Io.share()? } else { Io.yield()? }
+            }
+        })?
+    })?
+    let there: Channel<bool> = Channel.new(1)
+    let back: Channel<bool> = Channel.new(1)
+    while_others(|s| {
+        Io.both(|| {
+            while s.done.load() == 0 {
+                there.send(true) else {}
+                back.receive()?
+                s.steps.add(1)
+            }
+            there.close()
+        }, || {
+            while there.receive()? is Some(_) { back.send(true) else {} }
+        })?
+    })?
+}
+
+fn exercise_the_other_way()
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let near = Net.connect(Net.listens_at(listener)?)?
+    defer Net.close(move near)
+    let far = Net.accept(listener)?
+    defer Net.close(move far)
+    let done: Atomic<u32> = Atomic.new(0)
+    Io.both(|| {
+        while done.load() == 0 { talk(near, far, 1)? }
+    }, || {
+        for _ in 0..2000 { Io.yield()? }
+        done.store(1)
+    })?
+}
+
+test "tasks that compute let others read, write and sleep" {
+    {
+        provide Io = TaskIo.new()
+        provide Net = OsNet {}
+        exercise()?
+        exercise_the_other_way()?
+    }
+    provide Io = TaskIo.on_epoll()
+    provide Net = OsNet {}
+    exercise()?
+    exercise_the_other_way()?
+}
+
+test "sharing costs a computing task no turn before its time is up" {
+    provide Io = TaskIo.new()
+    let turns: Atomic<u32> = Atomic.new(0)
+    let done: Atomic<u32> = Atomic.new(0)
+    let (_, seen) = Io.both(|| {
+        while done.load() == 0 {
+            turns.add(1)
+            Io.yield()?
+        }
+    }, || {
+        for _ in 0..100000 { Io.share()? }
+        done.store(1)
+        turns.load()
+    })?
+    expect seen < 10000
+}
