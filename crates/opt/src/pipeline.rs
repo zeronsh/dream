@@ -19,8 +19,8 @@ pub const ALL: &[Pass] = &[
     memory::MEMORY,
     dce::DCE,
     inline::INLINE,
-    loops::CANON,
-    loops::LICM,
+    loops::EARLY,
+    loops::MAIN,
 ];
 
 const EARLY: &[Pass] = &[control::CLEAN_CFG, simplify::SIMPLIFY, promote::PROMOTE, simplify::SIMPLIFY, control::CLEAN_CFG];
@@ -41,7 +41,13 @@ const SCALAR: &[Pass] = &[
 ];
 
 const LATE: &[Pass] = &[
+    loops::EARLY,
+    simplify::SIMPLIFY,
+    control::CLEAN_CFG,
     control::IF_CONVERT,
+    simplify::SIMPLIFY,
+    control::CLEAN_CFG,
+    loops::MAIN,
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
     control::FORM_SWITCHES,

@@ -33,6 +33,7 @@ pub struct Access {
 pub struct Alias<'a> {
     pub m: &'a Module,
     pub root: IndexVec<Value, Root>,
+    pub depth: u32,
     captured_params: BitSet,
     captured_slots: BitSet,
 }
@@ -63,6 +64,7 @@ impl<'a> Alias<'a> {
         let mut a = Alias {
             m,
             root: IndexVec::from_elem(Root::Foreign, f.values.len()),
+            depth: 0,
             captured_params: BitSet::new(f.sig.params.len()),
             captured_slots: BitSet::new(f.slots.len()),
         };
@@ -196,7 +198,7 @@ impl<'a> Alias<'a> {
         false
     }
     pub fn classes_disjoint(&self, f: &Function, a: AliasId, b: AliasId) -> bool {
-        f.alias_disjoint(a, b, 0)
+        f.alias_disjoint(a, b, self.depth)
     }
     pub fn never_overlap(&self, f: &Function, a: &Loc, b: &Loc) -> bool {
         self.classes_disjoint(f, a.alias, b.alias) || self.roots_disjoint(f, a.root, b.root)

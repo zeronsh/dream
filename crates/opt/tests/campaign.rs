@@ -5,9 +5,26 @@ fn setting(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(default)
 }
 
+fn programs(first: u64, count: u64) -> Campaign {
+    Campaign { reduce: setting("DREAM_FUZZ_REDUCE", 1) != 0, ..Campaign::new(first, count) }
+}
+fn kernels(first: u64, count: u64) -> Campaign {
+    Campaign { kernels: true, ..programs(first, count) }
+}
+
 #[test]
 fn generated_programs_survive_the_optimizer() {
-    let c = Campaign::new(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1500));
+    let c = programs(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1500));
+    c.expect_clean(&|c| {
+        check_transform(c, &|m| {
+            optimize(m, &Opts { verify: true, ..Opts::from_env() });
+        })
+    });
+}
+
+#[test]
+fn generated_kernels_survive_the_optimizer() {
+    let c = kernels(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1500));
     c.expect_clean(&|c| {
         check_transform(c, &|m| {
             optimize(m, &Opts { verify: true, ..Opts::from_env() });
@@ -17,13 +34,13 @@ fn generated_programs_survive_the_optimizer() {
 
 #[test]
 fn generated_programs_survive_the_loop_passes() {
-    let c = Campaign::new(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1500));
+    let c = programs(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1500));
     c.expect_clean(&|c| check_transform(c, &loops_only));
 }
 
 #[test]
 fn generated_kernels_survive_the_loop_passes() {
-    let c = Campaign::kernels(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1500));
+    let c = kernels(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1500));
     c.expect_clean(&|c| check_transform(c, &loops_only));
 }
 

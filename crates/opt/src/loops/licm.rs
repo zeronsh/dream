@@ -19,6 +19,7 @@ pub fn run(f: &mut Function, m: &Module) -> bool {
         if n.shape[l].is_none() {
             continue;
         }
+        alias.depth = n.loops.loops[l].depth;
         changed |= hoist(f, &mut n, &alias, l);
         if promote(f, &mut n, &mut alias, l) {
             changed = true;

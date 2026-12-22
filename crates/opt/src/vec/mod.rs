@@ -20,11 +20,12 @@ pub fn run(f: &mut Function, m: &Module) -> Vectorized {
     }
     let mut plans = vec![];
     {
-        let alias = Alias::new(f, &n, m);
+        let mut alias = Alias::new(f, &n, m);
         let mut s = Scev::new(f, &n);
         for l in n.loops.loops.ids() {
             if n.shape[l].as_ref().is_some_and(|x| x.innermost) {
                 s.focus(l);
+                alias.depth = n.loops.loops[l].depth;
                 let mut pl = plan::Planner { s: &mut s, alias: &alias, l, users: FxHashMap::default() };
                 plans.extend(pl.plan());
             }
