@@ -1,0 +1,243 @@
+use super::sat::Solver;
+use crate::term::{Arena, Op, Sort, T};
+
+const MATCH_LIMIT: usize = 400;
+
+type Binding = Vec<Option<T>>;
+
+struct Matcher<'a> {
+    s: &'a Solver,
+    base: u32,
+    n: u32,
+}
+
+fn has_vars(ar: &Arena, t: T, base: u32) -> bool {
+    ar.node(t).free as u32 > base
+}
+fn vars_in(ar: &Arena, t: T, base: u32, n: u32) -> u64 {
+    let nd = ar.node(t);
+    if nd.free as u32 <= base {
+        return 0;
+    }
+    if nd.op == Op::BVar {
+        let i = nd.payload as u32;
+        return if i >= base && i < base + n { 1 << (i - base) } else { 0 };
+    }
+    ar.args(t).iter().fold(0, |m, a| m | vars_in(ar, *a, base, n))
+}
+
+fn has_inner(ar: &Arena, t: T, base: u32) -> bool {
+    let nd = ar.node(t);
+    if nd.free == 0 {
+        return false;
+    }
+    match nd.op {
+        Op::BVar => (nd.payload as u32) < base,
+        Op::Forall => true,
+        _ => ar.args(t).iter().any(|a| has_inner(ar, *a, base)),
+    }
+}
+
+fn is_trigger(op: Op) -> bool {
+    matches!(op, Op::Sel | Op::App | Op::Cnt | Op::Idx | Op::Fld | Op::Tag | Op::Len | Op::Sorted | Op::Perm | Op::Rank | Op::Div | Op::Mul)
+}
+
+fn matchable(ar: &Arena, t: T, base: u32) -> bool {
+    let nd = ar.node(t);
+    if nd.free as u32 <= base {
+        return true;
+    }
+    match nd.op {
+        Op::BVar => true,
+        Op::Lin => ar.args(t).iter().zip(ar.lin_coefs(t)).filter(|(a, _)| has_vars(ar, **a, base)).all(|(a, c)| ar.op(*a) == Op::BVar && c.abs() == 1) && ar.args(t).iter().filter(|a| has_vars(ar, **a, base)).count() == 1,
+        Op::Forall | Op::Choice | Op::Wit => false,
+        _ if nd.sort == Sort::Bool && !is_trigger(nd.op) => false,
+        _ => ar.args(t).iter().all(|a| matchable(ar, *a, base)),
+    }
+}
+
+fn collect(ar: &Arena, t: T, base: u32, out: &mut Vec<T>, seen: &mut Vec<T>) {
+    if !has_vars(ar, t, base) || seen.contains(&t) {
+        return;
+    }
+    seen.push(t);
+    let before = out.len();
+    for &a in ar.args(t) {
+        collect(ar, a, base, out, seen);
+    }
+    let op = ar.op(t);
+    if is_trigger(op) && matchable(ar, t, base) && !has_inner(ar, t, base) {
+        let weak = matches!(op, Op::Fld | Op::Tag | Op::Len | Op::Rank | Op::Div | Op::Mul);
+        if !weak || out.len() == before {
+            out.push(t);
+        }
+    }
+}
+
+pub fn triggers(ar: &Arena, f: T) -> Vec<Vec<T>> {
+    let (base, n) = ar.forall_shape(f);
+    let all = (1u64 << n) - 1;
+    let mut c = vec![];
+    collect(ar, ar.arg(f, 0), base, &mut c, &mut vec![]);
+    let strong = |t: &T| !matches!(ar.op(*t), Op::Fld | Op::Tag | Op::Len | Op::Rank | Op::Div | Op::Mul);
+    let full: Vec<Vec<T>> = c.iter().filter(|t| strong(t) && vars_in(ar, **t, base, n) == all).map(|t| vec![*t]).collect();
+    if !full.is_empty() {
+        return full;
+    }
+    let mut multi = vec![];
+    let mut have = 0;
+    for strict in [true, false] {
+        for &t in c.iter().filter(|t| strong(t) == strict) {
+            let v = vars_in(ar, t, base, n);
+            if v & !have != 0 {
+                have |= v;
+                multi.push(t);
+            }
+        }
+    }
+    if have == all { vec![multi] } else { vec![] }
+}
+
+pub fn ground_parts(ar: &Arena, f: T) -> Vec<T> {
+    fn walk(ar: &Arena, t: T, base: u32, out: &mut Vec<T>) {
+        if !has_vars(ar, t, base) {
+            if !out.contains(&t) && ar.node(t).free == 0 {
+                out.push(t);
+            }
+        } else {
+            for &a in ar.args(t) {
+                walk(ar, a, base, out);
+            }
+        }
+    }
+    let (base, _) = ar.forall_shape(f);
+    let mut out = vec![];
+    for p in triggers(ar, f).into_iter().flatten() {
+        walk(ar, p, base, &mut out);
+    }
+    out
+}
+
+impl Matcher<'_> {
+    fn same(&self, ar: &mut Arena, a: T, b: T) -> bool {
+        a == b || self.s.eg.root_of(a).is_some_and(|r| self.s.eg.root_of(b) == Some(r)) || ar.sort(a) == ar.sort(b) && ar.eq(a, b) == Arena::TRUE
+    }
+    fn unify(&self, ar: &mut Arena, pat: T, target: T, envs: Vec<Binding>) -> Vec<Binding> {
+        let nd = ar.node(pat);
+        if envs.is_empty() {
+            return envs;
+        }
+        if nd.free as u32 <= self.base {
+            return if self.same(ar, pat, target) { envs } else { vec![] };
+        }
+        if nd.op == Op::BVar {
+            let i = nd.payload as u32 - self.base;
+            return self.bind(ar, i, target, envs);
+        }
+        if nd.op == Op::Lin {
+            let l = ar.lin(pat);
+            let (v, c) = *l.v.iter().find(|x| has_vars(ar, x.0, self.base)).unwrap();
+            let one = ar.scale(c, v);
+            let rest = ar.sub(pat, one);
+            let d = ar.sub(target, rest);
+            let value = ar.scale(c, d);
+            let i = ar.payload(v) as u32 - self.base;
+            return self.bind(ar, i, value, envs);
+        }
+        let Some(&t) = self.s.eg.of.get(&target) else { return vec![] };
+        let members: Vec<u32> = self.s.eg.members(t).filter(|&m| self.shape(ar, pat, self.s.eg.nodes[m as usize].t)).collect();
+        let mut out = vec![];
+        for m in members {
+            let mt = self.s.eg.nodes[m as usize].t;
+            out.extend(self.unify_args(ar, pat, mt, envs.clone()));
+            if out.len() > MATCH_LIMIT {
+                break;
+            }
+        }
+        out
+    }
+    fn shape(&self, ar: &Arena, pat: T, t: T) -> bool {
+        let (p, q) = (ar.node(pat), ar.node(t));
+        p.op == q.op && p.payload == q.payload && ar.args(pat).len() == ar.args(t).len() && (p.k == q.k || p.sort == q.sort)
+    }
+    fn unify_args(&self, ar: &mut Arena, pat: T, t: T, mut envs: Vec<Binding>) -> Vec<Binding> {
+        for i in 0..ar.args(pat).len() {
+            let (p, a) = (ar.arg(pat, i), ar.arg(t, i));
+            envs = self.unify(ar, p, a, envs);
+            if envs.is_empty() {
+                break;
+            }
+        }
+        envs
+    }
+    fn bind(&self, ar: &mut Arena, i: u32, value: T, envs: Vec<Binding>) -> Vec<Binding> {
+        debug_assert!(i < self.n);
+        let mut out = vec![];
+        for mut e in envs {
+            match e[i as usize] {
+                Some(v) => {
+                    if self.same(ar, v, value) {
+                        out.push(e);
+                    }
+                }
+                None => {
+                    e[i as usize] = Some(value);
+                    out.push(e);
+                }
+            }
+        }
+        out
+    }
+}
+
+impl Solver {
+    pub(super) fn matches(&self, ar: &mut Arena, f: T) -> Vec<(Vec<T>, u8)> {
+        let (base, n) = ar.forall_shape(f);
+        let m = Matcher { s: self, base, n };
+        let depth = self.limits.unwrap().depth + 3;
+        let mut found: Vec<(Vec<T>, u8)> = vec![];
+        let sets = triggers(ar, f);
+        if sets.is_empty() {
+            let kinds = ar.bvar_kinds(f);
+            if n == 1 && ar.kind(kinds[0]).sort == Sort::Int {
+                for op in [Op::Choice, Op::Sym] {
+                    for &e in &self.eg.by_op[op as usize] {
+                        let t = self.eg.nodes[e as usize].t;
+                        if ar.sort(t) == Sort::Int && self.node_gen[e as usize] < depth {
+                            found.push((vec![t], self.node_gen[e as usize]));
+                        }
+                    }
+                }
+            }
+            return found;
+        }
+        for set in sets {
+            let mut envs: Vec<(Binding, u8)> = vec![(vec![None; n as usize], 0)];
+            for pat in set {
+                let mut next = vec![];
+                for (env, g) in envs {
+                    for &c in &self.eg.by_op[ar.op(pat) as usize] {
+                        let cg = self.node_gen[c as usize];
+                        let t = self.eg.nodes[c as usize].t;
+                        if cg >= depth || !m.shape(ar, pat, t) {
+                            continue;
+                        }
+                        next.extend(m.unify_args(ar, pat, t, vec![env.clone()]).into_iter().map(|e| (e, g.max(cg))));
+                        if next.len() > MATCH_LIMIT {
+                            break;
+                        }
+                    }
+                }
+                envs = next;
+            }
+            for (e, g) in envs {
+                let args: Vec<T> = e.into_iter().map(|x| x.unwrap()).collect();
+                if !found.iter().any(|x| x.0 == args) {
+                    found.push((args, g));
+                }
+            }
+        }
+        found.sort_by_key(|x| x.1);
+        found
+    }
+}

@@ -1,0 +1,284 @@
+use crate::rat::{R, Rat, TooBig};
+use crate::term::{INF, NEG_INF};
+
+pub const NONE: u32 = u32::MAX;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Why {
+    Static,
+    Lit(u32, Rat),
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Bound {
+    pub v: i128,
+    pub why: Why,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Source {
+    Lit(u32),
+    Low(u32),
+    High(u32),
+}
+pub type Farkas = Vec<(Source, Rat)>;
+
+struct Var {
+    lo: Option<Bound>,
+    hi: Option<Bound>,
+    beta: Rat,
+    row: u32,
+}
+struct Row {
+    basic: u32,
+    cs: Vec<(u32, Rat)>,
+}
+
+#[derive(Default)]
+pub struct Simplex {
+    vars: Vec<Var>,
+    rows: Vec<Row>,
+    undo: Vec<(u32, bool, Option<Bound>)>,
+    pub pivots: u64,
+}
+
+pub enum Failure {
+    Conflict(Farkas),
+    TooBig,
+}
+impl From<TooBig> for Failure {
+    fn from(_: TooBig) -> Failure {
+        Failure::TooBig
+    }
+}
+
+fn axpy(a: &[(u32, Rat)], c: Rat, b: &[(u32, Rat)]) -> R<Vec<(u32, Rat)>> {
+    let mut r = Vec::with_capacity(a.len() + b.len());
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() || j < b.len() {
+        let x = a.get(i).map_or(NONE, |t| t.0);
+        let y = b.get(j).map_or(NONE, |t| t.0);
+        if x < y {
+            r.push(a[i]);
+            i += 1;
+        } else if y < x {
+            r.push((y, b[j].1.mul(c)?));
+            j += 1;
+        } else {
+            let v = a[i].1.add(b[j].1.mul(c)?)?;
+            if !v.is_zero() {
+                r.push((x, v));
+            }
+            i += 1;
+            j += 1;
+        }
+    }
+    Ok(r)
+}
+
+impl Simplex {
+    pub fn clear(&mut self) {
+        self.vars.clear();
+        self.rows.clear();
+        self.undo.clear();
+        self.pivots = 0;
+    }
+    pub fn new_var(&mut self, lo: i128, hi: i128) -> u32 {
+        let b = |v: i128| (v != INF && v != NEG_INF).then_some(Bound { v, why: Why::Static });
+        let start = if lo != NEG_INF && lo > 0 {
+            lo
+        } else if hi != INF && hi < 0 {
+            hi
+        } else {
+            0
+        };
+        self.vars.push(Var { lo: b(lo), hi: b(hi), beta: Rat::int(start), row: NONE });
+        self.vars.len() as u32 - 1
+    }
+    pub fn new_row(&mut self, form: &[(u32, i128)]) -> R<u32> {
+        let mut cs: Vec<(u32, Rat)> = vec![];
+        for &(v, c) in form {
+            let r = self.vars[v as usize].row;
+            cs = if r == NONE { axpy(&cs, Rat::int(c), &[(v, Rat::ONE)])? } else { axpy(&cs, Rat::int(c), &self.rows[r as usize].cs)? };
+        }
+        let mut beta = Rat::ZERO;
+        for &(v, c) in &cs {
+            beta = beta.add(c.mul(self.vars[v as usize].beta)?)?;
+        }
+        let id = self.vars.len() as u32;
+        self.vars.push(Var { lo: None, hi: None, beta, row: self.rows.len() as u32 });
+        self.rows.push(Row { basic: id, cs });
+        Ok(id)
+    }
+    pub fn value(&self, v: u32) -> Rat {
+        self.vars[v as usize].beta
+    }
+    pub fn bounds(&self, v: u32) -> (Option<Bound>, Option<Bound>) {
+        (self.vars[v as usize].lo, self.vars[v as usize].hi)
+    }
+    pub fn mark(&self) -> usize {
+        self.undo.len()
+    }
+    pub fn backtrack(&mut self, mark: usize) {
+        while self.undo.len() > mark {
+            let (v, upper, old) = self.undo.pop().unwrap();
+            let x = &mut self.vars[v as usize];
+            *(if upper { &mut x.hi } else { &mut x.lo }) = old;
+        }
+    }
+    fn item(&self, v: u32, upper: bool, scale: Rat) -> R<(Source, Rat)> {
+        let x = &self.vars[v as usize];
+        let b = if upper { x.hi } else { x.lo }.unwrap();
+        Ok(match b.why {
+            Why::Static => (if upper { Source::High(v) } else { Source::Low(v) }, scale),
+            Why::Lit(l, s) => (Source::Lit(l), scale.mul(s)?),
+        })
+    }
+    pub fn assert(&mut self, v: u32, upper: bool, b: Bound) -> Result<bool, Failure> {
+        let x = &self.vars[v as usize];
+        let (cur, other) = if upper { (x.hi, x.lo) } else { (x.lo, x.hi) };
+        if cur.is_some_and(|c| if upper { c.v <= b.v } else { c.v >= b.v }) {
+            return Ok(false);
+        }
+        self.undo.push((v, upper, cur));
+        let x = &mut self.vars[v as usize];
+        *(if upper { &mut x.hi } else { &mut x.lo }) = Some(b);
+        if other.is_some_and(|o| if upper { o.v > b.v } else { o.v < b.v }) {
+            let c = vec![self.item(v, true, Rat::ONE)?, self.item(v, false, Rat::ONE)?];
+            return Err(Failure::Conflict(c));
+        }
+        let x = &self.vars[v as usize];
+        if x.row == NONE {
+            let t = Rat::int(b.v);
+            if if upper { t.less(x.beta)? } else { x.beta.less(t)? } {
+                self.shift(v, t)?;
+            }
+        }
+        Ok(true)
+    }
+    fn shift(&mut self, v: u32, to: Rat) -> R<()> {
+        let d = to.sub(self.vars[v as usize].beta)?;
+        self.vars[v as usize].beta = to;
+        for r in &self.rows {
+            if let Ok(i) = r.cs.binary_search_by_key(&v, |c| c.0) {
+                let b = &mut self.vars[r.basic as usize].beta;
+                *b = b.add(r.cs[i].1.mul(d)?)?;
+            }
+        }
+        Ok(())
+    }
+    fn pivot(&mut self, r: usize, v: u32) -> R<()> {
+        self.pivots += 1;
+        let basic = self.rows[r].basic;
+        let mut cs = std::mem::take(&mut self.rows[r].cs);
+        let i = cs.binary_search_by_key(&v, |c| c.0).unwrap();
+        let a = cs.remove(i).1;
+        let inv = Rat::ONE.div(a)?;
+        for c in &mut cs {
+            c.1 = c.1.mul(inv)?.neg();
+        }
+        let at = cs.partition_point(|c| c.0 < basic);
+        cs.insert(at, (basic, inv));
+        for o in 0..self.rows.len() {
+            if o != r
+                && let Ok(i) = self.rows[o].cs.binary_search_by_key(&v, |c| c.0)
+            {
+                let c = self.rows[o].cs.remove(i).1;
+                self.rows[o].cs = axpy(&self.rows[o].cs, c, &cs)?;
+            }
+        }
+        self.rows[r] = Row { basic: v, cs };
+        self.vars[v as usize].row = r as u32;
+        self.vars[basic as usize].row = NONE;
+        Ok(())
+    }
+    pub fn check(&mut self, limit: u64) -> Result<bool, Failure> {
+        loop {
+            if self.pivots > limit {
+                return Ok(false);
+            }
+            let mut pick: Option<(u32, usize, bool, i128)> = None;
+            for (i, r) in self.rows.iter().enumerate() {
+                let x = &self.vars[r.basic as usize];
+                if pick.is_some_and(|p| p.0 < r.basic) {
+                    continue;
+                }
+                if let Some(l) = x.lo
+                    && x.beta.less(Rat::int(l.v))?
+                {
+                    pick = Some((r.basic, i, true, l.v));
+                } else if let Some(h) = x.hi
+                    && Rat::int(h.v).less(x.beta)?
+                {
+                    pick = Some((r.basic, i, false, h.v));
+                }
+            }
+            let Some((b, r, below, target)) = pick else { return Ok(true) };
+            let mut enter = None;
+            for &(v, c) in &self.rows[r].cs {
+                let x = &self.vars[v as usize];
+                let up = (c.n > 0) == below;
+                let room = match if up { x.hi } else { x.lo } {
+                    None => true,
+                    Some(l) => {
+                        if up {
+                            x.beta.less(Rat::int(l.v))?
+                        } else {
+                            Rat::int(l.v).less(x.beta)?
+                        }
+                    }
+                };
+                if room {
+                    enter = Some((v, c));
+                    break;
+                }
+            }
+            let Some((v, c)) = enter else {
+                let mut out = vec![self.item(b, !below, Rat::ONE)?];
+                for &(v, c) in &self.rows[r].cs {
+                    let up = (c.n > 0) == below;
+                    out.push(self.item(v, up, if c.n < 0 { c.neg() } else { c })?);
+                }
+                return Err(Failure::Conflict(out));
+            };
+            let theta = Rat::int(target).sub(self.vars[b as usize].beta)?.div(c)?;
+            let to = self.vars[v as usize].beta.add(theta)?;
+            self.shift(v, to)?;
+            self.vars[b as usize].beta = Rat::int(target);
+            self.pivot(r, v)?;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn lit(l: u32) -> Why {
+        Why::Lit(l, Rat::ONE)
+    }
+    #[test]
+    fn infeasible_triangle() {
+        let mut s = Simplex::default();
+        let v: Vec<u32> = (0..3).map(|_| s.new_var(NEG_INF, INF)).collect();
+        for i in 0..3 {
+            let r = s.new_row(&[(v[i], 1), (v[(i + 1) % 3], -1)]).unwrap();
+            assert!(matches!(s.assert(r, true, Bound { v: -1, why: lit(i as u32) }), Ok(true)));
+        }
+        match s.check(1000) {
+            Err(Failure::Conflict(c)) => assert_eq!(c.len(), 3),
+            _ => panic!(),
+        }
+    }
+    #[test]
+    fn feasible_after_backtrack() {
+        let mut s = Simplex::default();
+        let (x, y) = (s.new_var(0, 10), s.new_var(0, 10));
+        let r = s.new_row(&[(x, 1), (y, 1)]).unwrap();
+        assert!(s.assert(r, false, Bound { v: 15, why: lit(0) }).is_ok());
+        assert!(matches!(s.check(100), Ok(true)));
+        let m = s.mark();
+        assert!(s.assert(x, true, Bound { v: 3, why: lit(1) }).is_ok());
+        assert!(matches!(s.check(100), Err(Failure::Conflict(_))));
+        s.backtrack(m);
+        assert!(matches!(s.check(100), Ok(true)));
+        assert!(!s.value(x).add(s.value(y)).unwrap().less(Rat::int(15)).unwrap());
+    }
+}

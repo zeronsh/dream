@@ -1,0 +1,319 @@
+use super::eval::{Eval, V};
+use crate::smt::{Limits, Solver, Verdict, check::check};
+use crate::term::{Arena, K, Op, T};
+use dream_base::{FxHashMap, sym};
+use dream_thir::IntTy;
+
+pub struct Rand(pub u64);
+impl Rand {
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ z >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ z >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ z >> 31
+    }
+    pub fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+struct Gen {
+    ar: Arena,
+    r: Rand,
+    ints: Vec<T>,
+    bools: Vec<T>,
+    seqs: Vec<T>,
+    generic: Vec<T>,
+    elems: Vec<T>,
+    structs: Vec<T>,
+    bound: Vec<T>,
+}
+
+const U8: K = K(3 + IntTy::U8 as u16);
+
+impl Gen {
+    fn new(seed: u64) -> Gen {
+        let mut ar = Arena::new();
+        let mut mk = |k: K, n: usize| (0..n).map(|_| ar.sym(k, sym::EMPTY)).collect::<Vec<T>>();
+        let mut ints = mk(K::MATH, 3);
+        ints.extend(mk(U8, 2));
+        let (bools, seqs, generic, elems, structs) = (mk(K::BOOL, 2), mk(K::STR, 2), mk(K::SEQ, 2), mk(K::VAL, 2), mk(K::VAL, 2));
+        Gen { ar, r: Rand(seed), ints, bools, seqs, generic, elems, structs, bound: vec![] }
+    }
+    fn pick(&mut self, v: &[T]) -> T {
+        v[self.r.below(v.len() as u64) as usize]
+    }
+    fn int(&mut self, d: u32) -> T {
+        if d == 0 || self.r.below(4) == 0 {
+            if !self.bound.is_empty() && self.r.below(2) == 0 {
+                let b = self.bound.clone();
+                return self.pick(&b);
+            }
+            let k = self.r.below(6) as i128 - 2;
+            let v = self.ints.clone();
+            return if self.r.below(3) == 0 { self.ar.int(k) } else { self.pick(&v) };
+        }
+        match self.r.below(20) {
+            0..=3 => {
+                let (a, b) = (self.int(d - 1), self.int(d - 1));
+                self.ar.add(a, b)
+            }
+            4..=5 => {
+                let (a, b) = (self.int(d - 1), self.int(d - 1));
+                self.ar.sub(a, b)
+            }
+            6 => {
+                let (a, b) = (self.int(d - 1), self.int(d - 1));
+                self.ar.mul(a, b)
+            }
+            7 => {
+                let a = self.int(d - 1);
+                let b = if self.r.below(3) == 0 { self.int(d - 1) } else { self.ar.int(2) };
+                if self.r.below(2) == 0 { self.ar.div(a, b) } else { self.ar.rem(a, b) }
+            }
+            8 => {
+                let (c, a, b) = (self.formula(d - 1), self.int(d - 1), self.int(d - 1));
+                self.ar.ite(c, a, b)
+            }
+            9 | 10 => {
+                let s = self.any_seq(d - 1);
+                self.ar.seq_len(s)
+            }
+            11..=13 => {
+                let (s, i) = (self.seq(d - 1), self.int(d - 1));
+                self.ar.sel(s, i)
+            }
+            14 => {
+                let a = self.int(d - 1);
+                self.ar.app(5, &[a], K::MATH)
+            }
+            15 => {
+                let a = self.int(d - 1);
+                self.ar.wrap(IntTy::U8, a)
+            }
+            16 => {
+                let (a, b) = (self.int(d - 1), self.int(d - 1));
+                let op = [Op::BitAnd, Op::BitOr, Op::BitXor][self.r.below(3) as usize];
+                self.ar.bit(op, a, b)
+            }
+            17 => {
+                let (s, e) = (self.gen_seq(d - 1), self.elem(d - 1));
+                self.ar.cnt(s, e)
+            }
+            18 => {
+                let x = self.structure(d - 1);
+                if self.r.below(2) == 0 { self.ar.fld(0, 0, x, K::MATH) } else { self.ar.fld(0, 1, x, K::MATH) }
+            }
+            _ => {
+                let e = self.elem(d - 1);
+                self.ar.rank(2, e)
+            }
+        }
+    }
+    fn structure(&mut self, d: u32) -> T {
+        let v = self.structs.clone();
+        if d == 0 || self.r.below(2) == 0 {
+            return self.pick(&v);
+        }
+        match self.r.below(3) {
+            0 => {
+                let (a, b) = (self.int(d - 1), self.int(d - 1));
+                self.ar.mk(0, 1, &[a, b])
+            }
+            1 => {
+                let (x, v, i) = (self.structure(d - 1), self.int(d - 1), self.r.below(2) as u32);
+                self.ar.upd(i, 2, x, v)
+            }
+            _ => {
+                let (c, a, b) = (self.formula(d - 1), self.structure(d - 1), self.structure(d - 1));
+                self.ar.ite(c, a, b)
+            }
+        }
+    }
+    fn elem(&mut self, d: u32) -> T {
+        if d == 0 || self.r.below(3) == 0 {
+            let v = self.elems.clone();
+            return self.pick(&v);
+        }
+        if self.r.below(4) == 0 {
+            let a = self.elem(d - 1);
+            return self.ar.app(9, &[a], K::VAL);
+        }
+        let (s, i) = (self.gen_seq(d - 1), self.int(d - 1));
+        self.ar.sel(s, i)
+    }
+    fn any_seq(&mut self, d: u32) -> T {
+        if self.r.below(2) == 0 { self.seq(d) } else { self.gen_seq(d) }
+    }
+    fn seq(&mut self, d: u32) -> T {
+        self.seq_of(d, false)
+    }
+    fn gen_seq(&mut self, d: u32) -> T {
+        self.seq_of(d, true)
+    }
+    fn seq_of(&mut self, d: u32, generic: bool) -> T {
+        let v = if generic { self.generic.clone() } else { self.seqs.clone() };
+        let k = if generic { K::SEQ } else { K::STR };
+        if d == 0 || self.r.below(3) == 0 {
+            return self.pick(&v);
+        }
+        let item = |s: &mut Self| {
+            if generic {
+                s.elem(d - 1)
+            } else {
+                let i = s.int(0);
+                s.ar.wrap(IntTy::U8, i)
+            }
+        };
+        match self.r.below(6) {
+            0 | 1 => {
+                let (s, i) = (self.seq_of(d - 1, generic), self.int(d - 1));
+                let e = item(self);
+                self.ar.store(s, i, e)
+            }
+            2 => {
+                let (s, i, j) = (self.seq_of(d - 1, generic), self.int(0), self.int(0));
+                self.ar.sub_seq(s, i, j)
+            }
+            3 => {
+                let (a, b) = (self.seq_of(d - 1, generic), self.seq_of(d - 1, generic));
+                self.ar.cat(a, b)
+            }
+            4 => {
+                let (e, f) = (item(self), item(self));
+                self.ar.lit(&[e, f], k)
+            }
+            _ => {
+                let (e, n) = (item(self), self.int(0));
+                self.ar.rep(e, n, k)
+            }
+        }
+    }
+    fn formula(&mut self, d: u32) -> T {
+        if d == 0 {
+            let v = self.bools.clone();
+            return self.pick(&v);
+        }
+        match self.r.below(20) {
+            0..=4 => {
+                let (a, b) = (self.int(d - 1), self.int(d - 1));
+                self.ar.le(a, b)
+            }
+            5..=6 => {
+                let (a, b) = (self.int(d - 1), self.int(d - 1));
+                self.ar.eq(a, b)
+            }
+            7 => {
+                let f = self.formula(d - 1);
+                self.ar.not(f)
+            }
+            8..=10 => {
+                let (a, b) = (self.formula(d - 1), self.formula(d - 1));
+                self.ar.and(&[a, b])
+            }
+            11..=12 => {
+                let (a, b) = (self.formula(d - 1), self.formula(d - 1));
+                self.ar.or(&[a, b])
+            }
+            13 => {
+                let (a, b) = (self.formula(d - 1), self.formula(d - 1));
+                self.ar.iff(a, b)
+            }
+            14 => {
+                let g = self.r.below(2) == 0;
+                let (a, b) = (self.seq_of(d - 1, g), self.seq_of(d - 1, g));
+                self.ar.eq(a, b)
+            }
+            15 => {
+                let (a, b) = (self.elem(d - 1), self.elem(d - 1));
+                self.ar.eq(a, b)
+            }
+            16 => {
+                let (a, b) = (self.gen_seq(d - 1), self.gen_seq(d - 1));
+                self.ar.perm(a, b)
+            }
+            17 => {
+                let a = self.any_seq(d - 1);
+                self.ar.sorted(2, a)
+            }
+            _ => {
+                let i = self.ar.sym(K::MATH, sym::EMPTY);
+                self.bound.push(i);
+                let body = self.formula(d - 1);
+                self.bound.pop();
+                let (lo, hi) = (self.ar.int(0), self.ar.int(4));
+                let hi = if self.r.below(2) == 0 { hi } else { self.ints[3] };
+                let g = [self.ar.le(lo, i), self.ar.lt(i, hi)];
+                let g = self.ar.and(&g);
+                let b = self.ar.implies(g, body);
+                self.ar.forall(&[i], b)
+            }
+        }
+    }
+    fn model(&mut self) -> FxHashMap<T, V> {
+        let mut m = FxHashMap::default();
+        for i in 0..self.ints.len() {
+            let v = if i < 3 { self.r.below(9) as i128 - 4 } else { [0, 1, 2, 3, 4, 5, 6, 255][self.r.below(8) as usize] };
+            m.insert(self.ints[i], V::Int(v));
+        }
+        for &b in &self.bools {
+            m.insert(b, V::Bool(self.r.below(2) == 0));
+        }
+        let elem = |r: &mut Rand| V::Elem(r.below(4) as u32);
+        for &s in &self.seqs {
+            let n = self.r.below(4);
+            m.insert(s, V::Seq((0..n).map(|_| V::Int(self.r.below(4) as i128)).collect()));
+        }
+        for &s in &self.generic {
+            let n = self.r.below(4);
+            m.insert(s, V::Seq((0..n).map(|_| elem(&mut self.r)).collect()));
+        }
+        for &s in &self.elems {
+            m.insert(s, elem(&mut self.r));
+        }
+        for &s in &self.structs {
+            let f = (0..2).map(|_| V::Int(self.r.below(5) as i128 - 1)).collect();
+            m.insert(s, V::Mk(0, f));
+        }
+        m
+    }
+}
+
+pub fn round(seed: u64) -> (bool, bool) {
+    let mut g = Gen::new(seed);
+    let n = 2 + g.r.below(5);
+    let facts: Vec<T> = (0..n).map(|_| g.formula(3)).collect();
+    let mut found = None;
+    for _ in 0..400 {
+        let m = g.model();
+        let salt = g.r.next();
+        let mut e = Eval::new(&g.ar, m, salt);
+        if facts.iter().all(|f| e.eval(*f).is_some_and(|v| v.bool())) {
+            found = Some(e.env);
+            break;
+        }
+    }
+    let mut s = Solver::default();
+    let small = Limits { conflicts: 400, rounds: 60, instances: 100, pivots: 5000, nodes: 3000, depth: 2 };
+    let (v, p) = s.solve_with_proof(&mut g.ar, &facts, &mut (), small);
+    let unsat = matches!(v, Verdict::Unsat);
+    if unsat {
+        assert!(found.is_none(), "seed {seed}: refuted a satisfiable set, model {found:?}");
+        if let Err(e) = check(&mut g.ar, &facts, &p) {
+            panic!("seed {seed}: {e}");
+        }
+    }
+    (unsat, found.is_some())
+}
+
+#[test]
+fn agrees_with_brute_force() {
+    let rounds = std::env::var("PROVE_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(3000u64);
+    let start = std::env::var("PROVE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0u64);
+    let r = dream_base::par::par_map(rounds as usize, 16, |i| round(start + i as u64));
+    let unsat = r.iter().filter(|x| x.0).count();
+    let sat = r.iter().filter(|x| x.1).count();
+    eprintln!("{rounds} rounds: {unsat} refuted, {sat} with a model, {} open", r.len() - unsat - sat);
+    assert!(unsat * 20 > r.len());
+}

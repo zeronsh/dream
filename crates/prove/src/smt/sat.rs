@@ -1,0 +1,876 @@
+use super::egraph::{self, EGraph, Reason};
+use super::rules::{self, Rule};
+use super::simplex::{Bound, Failure, Farkas, Simplex, Source, Why};
+use crate::rat::Rat;
+use crate::term::{Arena, Lin, Op, Sort, T, gcd};
+use dream_base::{FxHashMap, FxHashSet};
+
+pub type Lit = u32;
+pub const NONE: u32 = u32::MAX;
+#[inline]
+pub fn neg(l: Lit) -> Lit {
+    l ^ 1
+}
+#[inline]
+pub fn var(l: Lit) -> usize {
+    (l >> 1) as usize
+}
+
+pub trait Unfold {
+    fn unfold(&mut self, ar: &mut Arena, app: T) -> Option<T>;
+}
+impl Unfold for () {
+    fn unfold(&mut self, _: &mut Arena, _: T) -> Option<T> {
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub conflicts: u32,
+    pub rounds: u32,
+    pub instances: u32,
+    pub pivots: u64,
+    pub nodes: u32,
+    pub depth: u8,
+}
+impl Limits {
+    pub const FULL: Limits = Limits { conflicts: 6000, rounds: 400, instances: 1500, pivots: 60_000, nodes: 12_000, depth: 4 };
+    pub const SHORT: Limits = Limits { conflicts: 300, rounds: 60, instances: 120, pivots: 4_000, nodes: 2_500, depth: 1 };
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Model {
+    pub ints: FxHashMap<T, i128>,
+    pub bools: FxHashMap<T, bool>,
+}
+#[derive(Debug)]
+pub enum Verdict {
+    Unsat,
+    Unknown(Box<Model>),
+    Exhausted,
+}
+
+#[derive(Clone, Debug)]
+pub enum Origin {
+    Input(T),
+    Definition(T),
+    Rule(Rule),
+    Instance(T, Vec<T>),
+    Unfold(T, T),
+    Congruence,
+    Arithmetic(Vec<(Origin2, Rat)>),
+    Learned,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Origin2 {
+    Lit(Lit),
+    Low(T),
+    High(T),
+}
+#[derive(Clone, Debug)]
+pub struct Step {
+    pub origin: Origin,
+    pub clause: Vec<Lit>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Proof {
+    pub atoms: Vec<T>,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Clone, Copy)]
+struct Clause {
+    start: u32,
+    len: u32,
+}
+#[derive(Clone, Copy)]
+struct Mark {
+    trail: usize,
+    egraph: usize,
+    simplex: usize,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Task {
+    Rule(Rule),
+    Unfold(T),
+}
+
+pub(super) enum Stop {
+    Conflict(Vec<Lit>),
+    Exhausted,
+}
+
+#[derive(Default)]
+pub struct Solver {
+    pub(super) atoms: Vec<T>,
+    pub(super) var_of: FxHashMap<T, u32>,
+    pub(super) val: Vec<i8>,
+    level: Vec<u32>,
+    reason: Vec<u32>,
+    pub(super) phase: Vec<bool>,
+    activity: Vec<f64>,
+    bump: f64,
+    trail: Vec<Lit>,
+    marks: Vec<Mark>,
+    qhead: usize,
+    thead: usize,
+    clauses: Vec<Clause>,
+    lits: Vec<Lit>,
+    watches: Vec<Vec<(u32, Lit)>>,
+    seen: Vec<bool>,
+    pub(super) eg: EGraph,
+    pub(super) sx: Simplex,
+    pub(super) avar: FxHashMap<T, u32>,
+    pub(super) aterm: Vec<T>,
+    forms: FxHashMap<T, u32>,
+    bounds_on: Vec<Vec<(u32, i128)>>,
+    pub(super) node_gen: Vec<u8>,
+    pub(super) cur_gen: u8,
+    pub(super) pending: Vec<(Task, u8)>,
+    pub(super) done: FxHashSet<Task>,
+    pub(super) instances: FxHashSet<(T, Vec<T>)>,
+    pub(super) touched: FxHashSet<(u32, u32)>,
+    pub(super) foralls: Vec<T>,
+    unsat: bool,
+    broken: bool,
+    pub(super) limits: Option<Limits>,
+    pub conflicts: u32,
+    pub rounds: u32,
+    log: Option<Proof>,
+}
+
+impl Solver {
+    fn clear(&mut self) {
+        self.atoms.clear();
+        self.var_of.clear();
+        self.val.clear();
+        self.level.clear();
+        self.reason.clear();
+        self.phase.clear();
+        self.activity.clear();
+        self.bump = 1.0;
+        self.trail.clear();
+        self.marks.clear();
+        self.qhead = 0;
+        self.thead = 0;
+        self.clauses.clear();
+        self.lits.clear();
+        self.watches.iter_mut().for_each(|w| w.clear());
+        self.seen.clear();
+        self.eg.clear();
+        self.sx.clear();
+        self.avar.clear();
+        self.aterm.clear();
+        self.forms.clear();
+        self.bounds_on.clear();
+        self.node_gen.clear();
+        self.cur_gen = 0;
+        self.pending.clear();
+        self.done.clear();
+        self.instances.clear();
+        self.touched.clear();
+        self.foralls.clear();
+        self.unsat = false;
+        self.broken = false;
+        self.conflicts = 0;
+        self.rounds = 0;
+    }
+
+    pub fn solve(&mut self, ar: &mut Arena, facts: &[T], unfold: &mut dyn Unfold, limits: Limits) -> Verdict {
+        self.log = None;
+        self.run(ar, facts, unfold, limits)
+    }
+    pub fn solve_with_proof(&mut self, ar: &mut Arena, facts: &[T], unfold: &mut dyn Unfold, limits: Limits) -> (Verdict, Proof) {
+        self.log = Some(Proof::default());
+        let v = self.run(ar, facts, unfold, limits);
+        let mut p = self.log.take().unwrap();
+        p.atoms = std::mem::take(&mut self.atoms);
+        (v, p)
+    }
+
+    fn run(&mut self, ar: &mut Arena, facts: &[T], unfold: &mut dyn Unfold, limits: Limits) -> Verdict {
+        self.clear();
+        self.limits = Some(limits);
+        for t in [Arena::TRUE, Arena::FALSE] {
+            self.eg.add(ar, t, NONE);
+            self.node_gen.push(0);
+        }
+        let l = self.lit(ar, Arena::TRUE);
+        self.add_clause(vec![l], Origin::Definition(Arena::TRUE));
+        for &f in facts {
+            self.add_terms(ar, &[f], Origin::Input(f));
+        }
+        loop {
+            if self.broken {
+                return Verdict::Exhausted;
+            }
+            if self.unsat {
+                return Verdict::Unsat;
+            }
+            match self.propagate(ar) {
+                Err(Stop::Exhausted) => return Verdict::Exhausted,
+                Err(Stop::Conflict(c)) => {
+                    self.conflicts += 1;
+                    if self.conflicts > limits.conflicts {
+                        return Verdict::Exhausted;
+                    }
+                    if !self.resolve(c) {
+                        return Verdict::Unsat;
+                    }
+                    continue;
+                }
+                Ok(()) => {}
+            }
+            if !self.pending.is_empty() {
+                self.rounds += 1;
+                if self.rounds > limits.rounds * 4 || self.eg.nodes.len() > limits.nodes as usize {
+                    return Verdict::Exhausted;
+                }
+                let tasks = std::mem::take(&mut self.pending);
+                self.backtrack(0);
+                self.pending = tasks;
+                self.flush(ar, unfold);
+                continue;
+            }
+            if self.decide() {
+                continue;
+            }
+            self.rounds += 1;
+            if self.rounds > limits.rounds || self.eg.nodes.len() > limits.nodes as usize {
+                return Verdict::Exhausted;
+            }
+            match self.final_check(ar) {
+                None => return Verdict::Exhausted,
+                Some(true) => {}
+                Some(false) => return Verdict::Unknown(Box::new(self.model(ar))),
+            }
+        }
+    }
+
+    fn model(&self, ar: &Arena) -> Model {
+        let mut m = Model::default();
+        for (&t, &v) in &self.avar {
+            m.ints.insert(t, self.sx.value(v).floor());
+        }
+        for (i, &t) in self.atoms.iter().enumerate() {
+            if self.val[i] != 0 && !matches!(ar.op(t), Op::True) {
+                m.bools.insert(t, self.val[i] > 0);
+            }
+        }
+        m
+    }
+
+    fn flush(&mut self, ar: &mut Arena, unfold: &mut dyn Unfold) {
+        for (task, g) in std::mem::take(&mut self.pending) {
+            if !self.done.insert(task) {
+                continue;
+            }
+            self.cur_gen = g.saturating_add(1);
+            match task {
+                Task::Rule(r) => self.add_rule(ar, r),
+                Task::Unfold(t) => {
+                    if let Some(f) = unfold.unfold(ar, t) {
+                        self.add_terms(ar, &[f], Origin::Unfold(t, f));
+                    }
+                }
+            }
+        }
+        self.cur_gen = 0;
+    }
+    pub(super) fn later(&mut self, r: Rule, g: u8) {
+        if !self.done.contains(&Task::Rule(r)) {
+            self.pending.push((Task::Rule(r), g));
+        }
+    }
+    pub(super) fn add_rule(&mut self, ar: &mut Arena, r: Rule) {
+        let c = rules::clause(ar, r);
+        self.add_terms(ar, &c, Origin::Rule(r));
+    }
+    pub(super) fn add_terms(&mut self, ar: &mut Arena, c: &[T], origin: Origin) {
+        if c.contains(&Arena::TRUE) {
+            return;
+        }
+        let mut ls: Vec<Lit> = c.iter().filter(|t| **t != Arena::FALSE).map(|t| self.lit(ar, *t)).collect();
+        ls.sort();
+        ls.dedup();
+        if ls.windows(2).any(|w| w[0] ^ 1 == w[1]) {
+            return;
+        }
+        self.add_clause(ls, origin);
+    }
+    fn record(&mut self, clause: &[Lit], origin: Origin) {
+        if let Some(p) = &mut self.log {
+            p.steps.push(Step { origin, clause: clause.to_vec() });
+        }
+    }
+    fn add_clause(&mut self, mut ls: Vec<Lit>, origin: Origin) {
+        debug_assert!(self.marks.is_empty());
+        self.record(&ls, origin);
+        if ls.iter().any(|&l| self.value(l) > 0) {
+            return;
+        }
+        ls.retain(|&l| self.value(l) == 0);
+        match ls[..] {
+            [] => self.unsat = true,
+            [l] => {
+                let c = self.store(&[l]);
+                self.enqueue(l, c);
+            }
+            _ => {
+                let c = self.store(&ls);
+                self.watch(c);
+            }
+        }
+    }
+    fn store(&mut self, ls: &[Lit]) -> u32 {
+        self.clauses.push(Clause { start: self.lits.len() as u32, len: ls.len() as u32 });
+        self.lits.extend_from_slice(ls);
+        self.clauses.len() as u32 - 1
+    }
+    fn watch(&mut self, c: u32) {
+        let s = self.clauses[c as usize].start as usize;
+        let (a, b) = (self.lits[s], self.lits[s + 1]);
+        self.watches[a as usize].push((c, b));
+        self.watches[b as usize].push((c, a));
+    }
+    #[inline]
+    pub(super) fn value(&self, l: Lit) -> i8 {
+        let v = self.val[var(l)];
+        if l & 1 == 1 { -v } else { v }
+    }
+    fn enqueue(&mut self, l: Lit, reason: u32) {
+        debug_assert_eq!(self.value(l), 0);
+        let v = var(l);
+        self.val[v] = if l & 1 == 1 { -1 } else { 1 };
+        self.level[v] = self.marks.len() as u32;
+        self.reason[v] = reason;
+        self.phase[v] = l & 1 == 0;
+        self.trail.push(l);
+    }
+
+    pub(super) fn lit(&mut self, ar: &mut Arena, t: T) -> Lit {
+        if ar.op(t) == Op::Not {
+            let a = ar.arg(t, 0);
+            return neg(self.lit(ar, a));
+        }
+        if t == Arena::FALSE {
+            return neg(self.lit(ar, Arena::TRUE));
+        }
+        if let Some(v) = self.var_of.get(&t) {
+            return v * 2;
+        }
+        let v = self.atoms.len() as u32;
+        self.atoms.push(t);
+        self.var_of.insert(t, v);
+        self.val.push(0);
+        self.level.push(0);
+        self.reason.push(NONE);
+        self.phase.push(false);
+        self.activity.push(0.0);
+        self.seen.push(false);
+        let need = self.atoms.len() * 2;
+        if self.watches.len() < need {
+            self.watches.resize(need, vec![]);
+        }
+        match ar.op(t) {
+            Op::True => {}
+            Op::Le => {
+                let x = ar.arg(t, 0);
+                let l = ar.lin(x);
+                if let Some((f, g)) = self.form(ar, &l) {
+                    debug_assert_eq!(g, 1);
+                    self.bounds_on[f as usize].push((v, -l.k));
+                }
+            }
+            Op::And | Op::Or | Op::Iff | Op::Ite => {
+                for c in rules::definition(ar, t) {
+                    self.add_terms(ar, &c, Origin::Definition(t));
+                }
+            }
+            Op::Forall => {
+                self.foralls.push(t);
+                for g in super::ematch::ground_parts(ar, t) {
+                    self.enode(ar, g);
+                }
+            }
+            _ => {
+                self.enode(ar, t);
+            }
+        }
+        v * 2
+    }
+
+    pub(super) fn enode(&mut self, ar: &mut Arena, t: T) -> u32 {
+        if let Some(n) = self.eg.of.get(&t) {
+            return *n;
+        }
+        let mut lit = NONE;
+        if ar.sort(t) == Sort::Bool {
+            if !egraph::is_opaque(ar, t) && !self.var_of.contains_key(&t) {
+                self.lit(ar, t);
+                return self.eg.of[&t];
+            }
+            lit = self.lit(ar, t);
+            if let Some(n) = self.eg.of.get(&t) {
+                return *n;
+            }
+        }
+        if !egraph::is_opaque(ar, t) {
+            for i in 0..ar.args(t).len() {
+                let a = ar.arg(t, i);
+                self.enode(ar, a);
+            }
+        }
+        let n = self.eg.add(ar, t, lit);
+        self.node_gen.push(self.cur_gen);
+        if ar.sort(t) == Sort::Int && ar.op(t) != Op::Lin {
+            self.arith_var(ar, t);
+        }
+        if lit != NONE && self.value(lit) != 0 {
+            let l = if self.value(lit) > 0 { lit } else { neg(lit) };
+            let k = self.eg.of[&if self.value(lit) > 0 { Arena::TRUE } else { Arena::FALSE }];
+            self.eg.merge(n, k, Reason::Lit(l));
+        }
+        self.on_node(ar, t);
+        n
+    }
+
+    fn arith_var(&mut self, ar: &Arena, t: T) -> u32 {
+        if let Some(v) = self.avar.get(&t) {
+            return *v;
+        }
+        let (lo, hi) = ar.range(t);
+        let v = self.sx.new_var(lo, hi);
+        self.avar.insert(t, v);
+        self.aterm.push(t);
+        self.bounds_on.push(vec![]);
+        v
+    }
+    fn form(&mut self, ar: &mut Arena, l: &Lin) -> Option<(u32, i128)> {
+        for &(t, _) in &l.v {
+            self.enode(ar, t);
+        }
+        self.form_ready(ar, l)
+    }
+    fn form_ready(&mut self, ar: &mut Arena, l: &Lin) -> Option<(u32, i128)> {
+        let g = l.v.iter().fold(0, |g, x| gcd(g, x.1));
+        let g = if l.v[0].1 < 0 { -g } else { g };
+        if l.v.len() == 1 {
+            return Some((self.avar[&l.v[0].0], g));
+        }
+        let key = ar.mk_lin(&Lin { k: 0, v: l.v.iter().map(|x| (x.0, x.1 / g)).collect() });
+        if let Some(v) = self.forms.get(&key) {
+            return Some((*v, g));
+        }
+        let form: Vec<(u32, i128)> = l.v.iter().map(|x| (self.avar[&x.0], x.1 / g)).collect();
+        match self.sx.new_row(&form) {
+            Ok(v) => {
+                self.forms.insert(key, v);
+                self.aterm.push(key);
+                self.bounds_on.push(vec![]);
+                Some((v, g))
+            }
+            Err(_) => {
+                self.broken = true;
+                None
+            }
+        }
+    }
+    pub(super) fn arith_value(&self, ar: &Arena, t: T) -> Option<Rat> {
+        if ar.op(t) != Op::Lin {
+            return Some(self.sx.value(*self.avar.get(&t)?));
+        }
+        let mut r = Rat::int(ar.lin_const(t));
+        for (a, c) in ar.args(t).iter().zip(ar.lin_coefs(t)) {
+            r = r.add(self.sx.value(*self.avar.get(a)?).mul(Rat::int(*c)).ok()?).ok()?;
+        }
+        Some(r)
+    }
+
+    fn on_node(&mut self, ar: &mut Arena, t: T) {
+        let g = self.cur_gen;
+        let first = if ar.args(t).is_empty() { t } else { ar.arg(t, 0) };
+        match ar.op(t) {
+            Op::Ite if ar.sort(t) != Sort::Bool => {
+                self.later(Rule::IteThen(t), g);
+                self.later(Rule::IteElse(t), g);
+            }
+            Op::Eq if ar.sort(first) != Sort::Bool => {
+                let (a, b) = (first, ar.arg(t, 1));
+                let canon = ar.eq(a, b);
+                if canon == Arena::FALSE || canon != t && ar.sort(a) == Sort::Val {
+                    self.later(Rule::MkInjective(a, b), g);
+                }
+            }
+            Op::Div => {
+                for r in [Rule::DivLow(t), Rule::DivHigh(t), Rule::DivNegLow(t), Rule::DivNegHigh(t), Rule::DivShrinks(t)] {
+                    self.later(r, g);
+                }
+                if ar.range(t).0 < 0 {
+                    self.later(Rule::DivNonNeg(t), g);
+                }
+                let d = ar.arg(t, 1);
+                if ar.as_int(d).is_none() {
+                    self.later(Rule::DivAtMost(t), g);
+                }
+            }
+            Op::Rem => {
+                self.later(Rule::RemDef(t), g);
+                self.later(Rule::RemSmall(t), g);
+            }
+            Op::Wrap => {
+                self.later(Rule::WrapExact(t), g);
+                self.later(Rule::WrapDef(t), g);
+            }
+            Op::Shl => self.later(Rule::ShlGrows(t), g),
+            Op::Shr => {
+                self.later(Rule::ShrLow(t), g);
+                self.later(Rule::ShrHigh(t), g);
+                self.later(Rule::ShrBelow(t), g);
+            }
+            Op::BitAnd => {
+                self.later(Rule::AndBelow(t, false), g);
+                self.later(Rule::AndBelow(t, true), g);
+            }
+            Op::BitOr => {
+                self.later(Rule::OrAbove(t, false), g);
+                self.later(Rule::OrAbove(t, true), g);
+                self.later(Rule::OrBelow(t), g);
+            }
+            Op::BitXor => self.later(Rule::XorBelow(t), g),
+            Op::Len => match ar.op(first) {
+                Op::Sub => self.later(Rule::LenSub(t), g),
+                Op::Rep => self.later(Rule::LenRep(t), g),
+                _ => {}
+            },
+            Op::Sel => match ar.op(first) {
+                Op::Store => {
+                    self.later(Rule::SelStoreSame(t), g);
+                    self.later(Rule::SelStoreOther(t), g);
+                }
+                Op::Sub => self.later(Rule::SelSub(t), g),
+                Op::Cat => {
+                    self.later(Rule::SelCatLeft(t), g);
+                    self.later(Rule::SelCatRight(t), g);
+                }
+                Op::Rep => self.later(Rule::SelRep(t), g),
+                Op::Lit => {
+                    for k in 0..ar.args(first).len().min(32) {
+                        self.later(Rule::SelLit(t, k as u32), g);
+                    }
+                }
+                _ => {}
+            },
+            Op::Cnt => {
+                self.later(Rule::CntEmpty(t), g);
+                match ar.op(first) {
+                    Op::Store => self.later(Rule::CntStore(t), g),
+                    Op::Cat => self.later(Rule::CntCat(t), g),
+                    Op::Rep => self.later(Rule::CntRep(t), g),
+                    Op::Lit => self.later(Rule::CntLit(t), g),
+                    Op::Sub => {
+                        self.later(Rule::CntWhole(t), g);
+                        self.later(Rule::CntSingle(t), g);
+                    }
+                    _ => {}
+                }
+            }
+            Op::App => self.pending.push((Task::Unfold(t), g)),
+            _ => {}
+        }
+    }
+
+    fn assign_theory(&mut self, ar: &mut Arena, l: Lit) -> Result<(), Stop> {
+        let v = var(l);
+        let (t, truth) = (self.atoms[v], l & 1 == 0);
+        if let Some(&n) = self.eg.of.get(&t) {
+            let k = self.eg.of[&if truth { Arena::TRUE } else { Arena::FALSE }];
+            self.eg.merge(n, k, Reason::Lit(l));
+        }
+        let g = self.eg.of.get(&t).map_or(0, |n| self.node_gen[*n as usize]);
+        if truth && ar.op(t) == Op::Eq {
+            let (a, b) = (self.eg.of[&ar.arg(t, 0)], self.eg.of[&ar.arg(t, 1)]);
+            self.eg.merge(a, b, Reason::Lit(l));
+        }
+        match ar.op(t) {
+            Op::Le => {
+                let x = ar.arg(t, 0);
+                let lin = ar.lin(x);
+                if let Some((f, _)) = self.form_ready(ar, &lin) {
+                    let v = if truth { -lin.k } else { 1 - lin.k };
+                    self.bound(f, truth, v, Why::Lit(l, Rat::ONE))?;
+                }
+            }
+            Op::Eq if ar.sort(ar.arg(t, 0)) == Sort::Int && truth => {
+                let (a, b) = (ar.arg(t, 0), ar.arg(t, 1));
+                let Some(lin) = ar.lin(a).add_scaled(-1, &ar.lin(b)) else { return Ok(()) };
+                if lin.v.is_empty() {
+                    return Ok(());
+                }
+                if let Some((f, s)) = self.form_ready(ar, &lin)
+                    && lin.k % s == 0
+                {
+                    let v = -lin.k / s;
+                    let w = Rat::new(1, s).map_err(|_| Stop::Exhausted)?;
+                    self.bound(f, true, v, Why::Lit(l, w))?;
+                    self.bound(f, false, v, Why::Lit(l, w.neg()))?;
+                }
+            }
+            Op::Eq if !truth && ar.is_seq(ar.arg(t, 0)) => self.later(Rule::SeqExt(ar.arg(t, 0), ar.arg(t, 1)), g),
+            Op::Forall if !truth => self.later(Rule::Skolem(t), g),
+            Op::Sorted => self.later(if truth { Rule::SortedPos(t) } else { Rule::SortedNeg(t) }, g),
+            Op::Perm => self.later(if truth { Rule::PermLen(t) } else { Rule::PermNeg(t) }, g),
+            _ => {}
+        }
+        Ok(())
+    }
+    fn bound(&mut self, f: u32, upper: bool, v: i128, why: Why) -> Result<(), Stop> {
+        match self.sx.assert(f, upper, Bound { v, why }) {
+            Ok(true) => {}
+            Ok(false) => return Ok(()),
+            Err(e) => return Err(self.arith_conflict(e)),
+        }
+        let Why::Lit(l, w) = why else { return Ok(()) };
+        for i in 0..self.bounds_on[f as usize].len() {
+            let (a, k) = self.bounds_on[f as usize][i];
+            if self.val[a as usize] != 0 {
+                continue;
+            }
+            let p = if upper && v <= k {
+                a * 2
+            } else if !upper && v > k {
+                a * 2 + 1
+            } else {
+                continue;
+            };
+            let c = [neg(l), p];
+            let id = self.store(&c);
+            self.record(&c, Origin::Arithmetic(vec![(Origin2::Lit(l), w), (Origin2::Lit(neg(p)), Rat::ONE)]));
+            self.enqueue(p, id);
+        }
+        Ok(())
+    }
+    fn arith_conflict(&mut self, e: Failure) -> Stop {
+        let Failure::Conflict(f) = e else { return Stop::Exhausted };
+        let c = self.farkas_clause(&f);
+        Stop::Conflict(c)
+    }
+    fn farkas_clause(&mut self, f: &Farkas) -> Vec<Lit> {
+        let mut c: Vec<Lit> = f.iter().filter_map(|x| if let Source::Lit(l) = x.0 { Some(neg(l)) } else { None }).collect();
+        c.sort();
+        c.dedup();
+        if self.log.is_some() {
+            let items = f
+                .iter()
+                .map(|(s, r)| {
+                    let o = match *s {
+                        Source::Lit(l) => Origin2::Lit(l),
+                        Source::Low(v) => Origin2::Low(self.aterm[v as usize]),
+                        Source::High(v) => Origin2::High(self.aterm[v as usize]),
+                    };
+                    (o, *r)
+                })
+                .collect();
+            self.record(&c, Origin::Arithmetic(items));
+        }
+        c
+    }
+
+    fn propagate(&mut self, ar: &mut Arena) -> Result<(), Stop> {
+        loop {
+            if let Some(c) = self.bcp() {
+                let s = self.clauses[c as usize];
+                return Err(Stop::Conflict(self.lits[s.start as usize..(s.start + s.len) as usize].to_vec()));
+            }
+            if self.thead < self.trail.len() {
+                let l = self.trail[self.thead];
+                self.thead += 1;
+                self.assign_theory(ar, l)?;
+                continue;
+            }
+            if let Err(ants) = self.eg.propagate(ar) {
+                let c: Vec<Lit> = ants.into_iter().map(neg).collect();
+                self.record(&c, Origin::Congruence);
+                return Err(Stop::Conflict(c));
+            }
+            let truths = std::mem::take(&mut self.eg.truths);
+            for n in truths {
+                let l = self.eg.nodes[n as usize].lit;
+                let k = self.eg.nodes[self.eg.root(n) as usize].konst;
+                if self.value(l) != 0 || k == NONE {
+                    continue;
+                }
+                let p = if self.eg.nodes[k as usize].t == Arena::TRUE { l } else { neg(l) };
+                let mut c = vec![];
+                self.eg.explain(ar, n, k, &mut c);
+                c.iter_mut().for_each(|x| *x = neg(*x));
+                c.push(p);
+                self.record(&c, Origin::Congruence);
+                let id = self.store(&c);
+                self.enqueue(p, id);
+            }
+            if self.qhead < self.trail.len() {
+                continue;
+            }
+            match self.sx.check(self.limits.unwrap().pivots) {
+                Ok(true) => return Ok(()),
+                Ok(false) => return Err(Stop::Exhausted),
+                Err(e) => return Err(self.arith_conflict(e)),
+            }
+        }
+    }
+    fn bcp(&mut self) -> Option<u32> {
+        while self.qhead < self.trail.len() {
+            let f = neg(self.trail[self.qhead]);
+            self.qhead += 1;
+            let mut ws = std::mem::take(&mut self.watches[f as usize]);
+            let (mut i, mut j) = (0, 0);
+            let mut conflict = None;
+            'next: while i < ws.len() {
+                let (c, blocker) = ws[i];
+                i += 1;
+                if self.value(blocker) > 0 {
+                    ws[j] = (c, blocker);
+                    j += 1;
+                    continue;
+                }
+                let cl = self.clauses[c as usize];
+                let s = cl.start as usize;
+                if self.lits[s] == f {
+                    self.lits.swap(s, s + 1);
+                }
+                let first = self.lits[s];
+                if self.value(first) > 0 {
+                    ws[j] = (c, first);
+                    j += 1;
+                    continue;
+                }
+                for k in s + 2..s + cl.len as usize {
+                    if self.value(self.lits[k]) >= 0 {
+                        self.lits.swap(s + 1, k);
+                        let w = self.lits[s + 1];
+                        self.watches[w as usize].push((c, first));
+                        continue 'next;
+                    }
+                }
+                ws[j] = (c, first);
+                j += 1;
+                if self.value(first) < 0 {
+                    conflict = Some(c);
+                    while i < ws.len() {
+                        ws[j] = ws[i];
+                        i += 1;
+                        j += 1;
+                    }
+                } else {
+                    self.enqueue(first, c);
+                }
+            }
+            ws.truncate(j);
+            self.watches[f as usize] = ws;
+            if conflict.is_some() {
+                return conflict;
+            }
+        }
+        None
+    }
+
+    pub(super) fn backtrack(&mut self, level: usize) {
+        if self.marks.len() <= level {
+            return;
+        }
+        let m = self.marks[level];
+        self.marks.truncate(level);
+        while self.trail.len() > m.trail {
+            let l = self.trail.pop().unwrap();
+            self.val[var(l)] = 0;
+        }
+        self.qhead = m.trail;
+        self.thead = self.thead.min(m.trail);
+        self.eg.backtrack(m.egraph);
+        self.sx.backtrack(m.simplex);
+        self.pending.clear();
+    }
+    fn decide(&mut self) -> bool {
+        let mut best = None;
+        for v in 0..self.val.len() {
+            if self.val[v] == 0 && best.is_none_or(|b: usize| self.activity[v] > self.activity[b]) {
+                best = Some(v);
+            }
+        }
+        let Some(v) = best else { return false };
+        self.marks.push(Mark { trail: self.trail.len(), egraph: self.eg.mark(), simplex: self.sx.mark() });
+        self.enqueue(v as u32 * 2 + !self.phase[v] as u32, NONE);
+        true
+    }
+    fn touch(&mut self, v: usize) {
+        self.activity[v] += self.bump;
+        if self.activity[v] > 1e100 {
+            self.activity.iter_mut().for_each(|a| *a *= 1e-100);
+            self.bump *= 1e-100;
+        }
+    }
+    fn resolve(&mut self, conflict: Vec<Lit>) -> bool {
+        let top = conflict.iter().map(|&l| self.level[var(l)]).max().unwrap_or(0);
+        if top == 0 {
+            self.record(&[], Origin::Learned);
+            return false;
+        }
+        self.backtrack(top as usize);
+        self.pending.clear();
+        let mut learned: Vec<Lit> = vec![];
+        let mut open = 0;
+        let mut at = self.trail.len();
+        let mut cur = conflict;
+        let mut skip = NONE;
+        loop {
+            for &l in &cur {
+                let v = var(l);
+                if l != skip && !self.seen[v] && self.level[v] > 0 {
+                    self.seen[v] = true;
+                    self.touch(v);
+                    if self.level[v] == top { open += 1 } else { learned.push(l) }
+                }
+            }
+            loop {
+                at -= 1;
+                if self.seen[var(self.trail[at])] {
+                    break;
+                }
+            }
+            let p = self.trail[at];
+            open -= 1;
+            if open == 0 {
+                learned.push(neg(p));
+                break;
+            }
+            self.seen[var(p)] = false;
+            let c = self.clauses[self.reason[var(p)] as usize];
+            cur = self.lits[c.start as usize..(c.start + c.len) as usize].to_vec();
+            skip = p;
+        }
+        for &l in &learned {
+            self.seen[var(l)] = false;
+        }
+        self.bump *= 1.05;
+        let n = learned.len();
+        learned.swap(0, n - 1);
+        let mut back = 0;
+        for i in 1..n {
+            let lv = self.level[var(learned[i])];
+            if lv > back {
+                back = lv;
+                learned.swap(1, i);
+            }
+        }
+        self.record(&learned, Origin::Learned);
+        self.backtrack(back as usize);
+        let c = self.store(&learned);
+        if n > 1 {
+            self.watch(c);
+        }
+        self.enqueue(learned[0], c);
+        true
+    }
+}

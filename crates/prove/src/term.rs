@@ -1,0 +1,1238 @@
+use dream_base::{Symbol, newtype_index};
+use dream_thir::IntTy;
+use std::hash::Hasher;
+
+newtype_index!(pub struct T, "t");
+
+pub const INF: i128 = i128::MAX;
+pub const NEG_INF: i128 = i128::MIN;
+const COEF_LIMIT: i128 = 1 << 100;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum Sort {
+    Bool,
+    Int,
+    Val,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[repr(transparent)]
+pub struct K(pub u16);
+impl K {
+    pub const VAL: K = K(0);
+    pub const BOOL: K = K(1);
+    pub const MATH: K = K(2);
+    pub const CHAR: K = K(13);
+    pub const LEN: K = K(14);
+    pub const NAT: K = K(15);
+    pub const STR: K = K(16);
+    pub const SEQ: K = K(17);
+    pub fn int(t: IntTy) -> K {
+        K(3 + t as u16)
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Kind {
+    pub sort: Sort,
+    pub lo: i128,
+    pub hi: i128,
+    pub elem: K,
+}
+pub fn int_bounds(t: IntTy) -> (i128, i128) {
+    let b = t.bits();
+    if t.signed() { (-(1 << (b - 1)), (1 << (b - 1)) - 1) } else { (0, (1 << b) - 1) }
+}
+pub fn int_ty_of(payload: u64) -> IntTy {
+    [IntTy::I8, IntTy::I16, IntTy::I32, IntTy::I64, IntTy::Isize, IntTy::U8, IntTy::U16, IntTy::U32, IntTy::U64, IntTy::Usize][payload as usize]
+}
+fn builtin_kinds() -> Vec<Kind> {
+    let int = |lo, hi| Kind { sort: Sort::Int, lo, hi, elem: K::VAL };
+    let other = |sort, elem| Kind { sort, lo: NEG_INF, hi: INF, elem };
+    let mut v = vec![other(Sort::Val, K::VAL), other(Sort::Bool, K::VAL), int(NEG_INF, INF)];
+    for t in 0..10 {
+        let (lo, hi) = int_bounds(int_ty_of(t));
+        v.push(int(lo, hi));
+    }
+    v.extend([int(0, 0x10ffff), int(0, i64::MAX as i128), int(0, INF), other(Sort::Val, K::int(IntTy::U8)), other(Sort::Val, K::VAL)]);
+    v
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[repr(u8)]
+pub enum Op {
+    True,
+    False,
+    Sym,
+    BVar,
+    Lin,
+    Mul,
+    Div,
+    Rem,
+    Wrap,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    Big,
+    Not,
+    And,
+    Or,
+    Iff,
+    Ite,
+    Le,
+    Eq,
+    Forall,
+    Choice,
+    Diff,
+    Tag,
+    Mk,
+    Fld,
+    Upd,
+    Len,
+    Sel,
+    Store,
+    Sub,
+    Cat,
+    Rep,
+    Lit,
+    Str,
+    App,
+    Cnt,
+    Idx,
+    Rank,
+    Sorted,
+    Perm,
+    Wit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Node {
+    pub op: Op,
+    pub sort: Sort,
+    pub k: K,
+    pub height: u8,
+    pub free: u8,
+    pub payload: u64,
+    start: u32,
+    len: u32,
+}
+
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct Lin {
+    pub k: i128,
+    pub v: Vec<(T, i128)>,
+}
+impl Lin {
+    pub fn konst(k: i128) -> Lin {
+        Lin { k, v: vec![] }
+    }
+    pub fn add_scaled(&self, c: i128, o: &Lin) -> Option<Lin> {
+        let mut r = Lin { k: self.k.checked_add(o.k.checked_mul(c)?)?, v: Vec::with_capacity(self.v.len() + o.v.len()) };
+        let (mut i, mut j) = (0, 0);
+        while i < self.v.len() || j < o.v.len() {
+            let a = self.v.get(i).map_or(u32::MAX, |x| x.0.0);
+            let b = o.v.get(j).map_or(u32::MAX, |x| x.0.0);
+            let (t, n) = if a < b {
+                i += 1;
+                self.v[i - 1]
+            } else if b < a {
+                j += 1;
+                (o.v[j - 1].0, o.v[j - 1].1.checked_mul(c)?)
+            } else {
+                i += 1;
+                j += 1;
+                (self.v[i - 1].0, self.v[i - 1].1.checked_add(o.v[j - 1].1.checked_mul(c)?)?)
+            };
+            if n != 0 {
+                if n.abs() > COEF_LIMIT {
+                    return None;
+                }
+                r.v.push((t, n));
+            }
+        }
+        (r.k.abs() <= COEF_LIMIT << 20).then_some(r)
+    }
+    pub fn coef(&self, t: T) -> i128 {
+        self.v.iter().find(|x| x.0 == t).map_or(0, |x| x.1)
+    }
+}
+
+pub fn gcd(a: i128, b: i128) -> i128 {
+    let (mut a, mut b) = (a.unsigned_abs(), b.unsigned_abs());
+    while b != 0 {
+        if a <= u64::MAX as u128 && b <= u64::MAX as u128 {
+            let (mut x, mut y) = (a as u64, b as u64);
+            while y != 0 {
+                (x, y) = (y, x % y);
+            }
+            return x as i128;
+        }
+        (a, b) = (b, a % b);
+    }
+    a as i128
+}
+
+pub struct Arena {
+    pub nodes: Vec<Node>,
+    lo: Vec<i128>,
+    hi: Vec<i128>,
+    args: Vec<T>,
+    coefs: Vec<i128>,
+    table: Vec<u64>,
+    epoch: u32,
+    syms: u32,
+    pub hints: Vec<Symbol>,
+    pub kinds: Vec<Kind>,
+    scratch: Vec<T>,
+}
+
+impl Default for Arena {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn sat_add(a: i128, b: i128) -> i128 {
+    if a == NEG_INF || b == NEG_INF {
+        NEG_INF
+    } else if a == INF || b == INF {
+        INF
+    } else {
+        a.saturating_add(b)
+    }
+}
+fn sat_mul(a: i128, b: i128) -> i128 {
+    if a == 0 || b == 0 {
+        return 0;
+    }
+    let neg = (a < 0) != (b < 0);
+    if a == INF || a == NEG_INF || b == INF || b == NEG_INF {
+        return if neg { NEG_INF } else { INF };
+    }
+    a.checked_mul(b).unwrap_or(if neg { NEG_INF } else { INF })
+}
+fn mul_range(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
+    let c = [sat_mul(a.0, b.0), sat_mul(a.0, b.1), sat_mul(a.1, b.0), sat_mul(a.1, b.1)];
+    (*c.iter().min().unwrap(), *c.iter().max().unwrap())
+}
+
+pub fn wrap_const(t: IntTy, v: i128) -> i128 {
+    let b = t.bits();
+    let m = v & ((1i128 << b) - 1);
+    if t.signed() && m >> (b - 1) & 1 == 1 { m - (1i128 << b) } else { m }
+}
+
+impl Arena {
+    pub const TRUE: T = T(0);
+    pub const FALSE: T = T(1);
+
+    pub fn new() -> Arena {
+        let mut a = Arena {
+            nodes: vec![],
+            lo: vec![],
+            hi: vec![],
+            args: vec![],
+            coefs: vec![],
+            table: vec![0; 1024],
+            epoch: 0,
+            syms: 0,
+            hints: vec![],
+            kinds: builtin_kinds(),
+            scratch: vec![],
+        };
+        a.reset();
+        a
+    }
+    pub fn reset(&mut self) {
+        self.nodes.clear();
+        self.lo.clear();
+        self.hi.clear();
+        self.args.clear();
+        self.coefs.clear();
+        self.hints.clear();
+        self.kinds.truncate(18);
+        self.syms = 0;
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 || self.table.len() > 1 << 16 {
+            self.table.clear();
+            self.table.resize(1024, 0);
+            self.epoch = 1;
+        }
+        self.intern(Op::True, K::BOOL, 0, &[], NEG_INF, INF);
+        self.intern(Op::False, K::BOOL, 0, &[], NEG_INF, INF);
+    }
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    #[inline]
+    pub fn node(&self, t: T) -> Node {
+        self.nodes[t.0 as usize]
+    }
+    #[inline]
+    pub fn op(&self, t: T) -> Op {
+        self.nodes[t.0 as usize].op
+    }
+    #[inline]
+    pub fn sort(&self, t: T) -> Sort {
+        self.nodes[t.0 as usize].sort
+    }
+    #[inline]
+    pub fn args(&self, t: T) -> &[T] {
+        let n = &self.nodes[t.0 as usize];
+        &self.args[n.start as usize..(n.start + n.len) as usize]
+    }
+    #[inline]
+    pub fn arg(&self, t: T, i: usize) -> T {
+        self.args[self.nodes[t.0 as usize].start as usize + i]
+    }
+    pub fn payload(&self, t: T) -> u64 {
+        self.nodes[t.0 as usize].payload
+    }
+    #[inline]
+    pub fn range(&self, t: T) -> (i128, i128) {
+        (self.lo[t.0 as usize], self.hi[t.0 as usize])
+    }
+    #[inline]
+    pub fn lin_const(&self, t: T) -> i128 {
+        self.coefs[self.nodes[t.0 as usize].payload as usize]
+    }
+    #[inline]
+    pub fn lin_coefs(&self, t: T) -> &[i128] {
+        let n = &self.nodes[t.0 as usize];
+        &self.coefs[n.payload as usize + 1..n.payload as usize + 1 + n.len as usize]
+    }
+    pub fn as_int(&self, t: T) -> Option<i128> {
+        let n = &self.nodes[t.0 as usize];
+        (n.op == Op::Lin && n.len == 0).then(|| self.coefs[n.payload as usize])
+    }
+    pub fn lin(&self, t: T) -> Lin {
+        if self.op(t) == Op::Lin {
+            Lin { k: self.lin_const(t), v: self.args(t).iter().copied().zip(self.lin_coefs(t).iter().copied()).collect() }
+        } else {
+            Lin { k: 0, v: vec![(t, 1)] }
+        }
+    }
+
+    fn grow(&mut self) {
+        let old = std::mem::take(&mut self.table);
+        self.table = vec![0; old.len() * 2];
+        let m = self.table.len() - 1;
+        for e in old {
+            if (e >> 32) as u32 == self.epoch {
+                let t = T(e as u32);
+                let mut h = self.hash_of(t) as usize & m;
+                while (self.table[h] >> 32) as u32 == self.epoch {
+                    h = (h + 1) & m;
+                }
+                self.table[h] = e;
+            }
+        }
+    }
+    fn hash_of(&self, t: T) -> u64 {
+        let n = self.nodes[t.0 as usize];
+        let co = if n.op == Op::Lin { &self.coefs[n.payload as usize..n.payload as usize + 1 + n.len as usize] } else { &[][..] };
+        Self::hash(n.op, n.k, if n.op == Op::Lin { 0 } else { n.payload }, self.args(t), co)
+    }
+    fn hash(op: Op, k: K, payload: u64, args: &[T], coefs: &[i128]) -> u64 {
+        let mut h = dream_base::hash::FxHasher::default();
+        h.write_u64(op as u64 | (k.0 as u64) << 8 | (args.len() as u64) << 32);
+        h.write_u64(payload);
+        for a in args {
+            h.write_u32(a.0);
+        }
+        for c in coefs {
+            h.write_u64(*c as u64 ^ (*c >> 64) as u64);
+        }
+        h.finish()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn intern(&mut self, op: Op, k: K, payload: u64, args: &[T], lo: i128, hi: i128) -> T {
+        self.intern_full(op, k, payload, args, &[], lo, hi)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn intern_full(&mut self, op: Op, k: K, payload: u64, args: &[T], coefs: &[i128], lo: i128, hi: i128) -> T {
+        if self.nodes.len() * 2 >= self.table.len() {
+            self.grow();
+        }
+        let m = self.table.len() - 1;
+        let mut h = Self::hash(op, k, payload, args, coefs) as usize & m;
+        loop {
+            let e = self.table[h];
+            if (e >> 32) as u32 != self.epoch {
+                break;
+            }
+            let t = T(e as u32);
+            let n = &self.nodes[t.0 as usize];
+            if n.op == op && n.k == k && self.args(t) == args {
+                let same = if op == Op::Lin { &self.coefs[n.payload as usize..n.payload as usize + 1 + args.len()] == coefs } else { n.payload == payload };
+                if same {
+                    return t;
+                }
+            }
+            h = (h + 1) & m;
+        }
+        let id = T(self.nodes.len() as u32);
+        let mut height = 0;
+        let mut free = 0;
+        for a in args {
+            let n = &self.nodes[a.0 as usize];
+            height = height.max(n.height);
+            free = free.max(n.free);
+        }
+        match op {
+            Op::BVar => free = payload as u8 + 1,
+            Op::Forall => {
+                let (base, n) = (payload as u8, (payload >> 8) as u8);
+                height = height.max(base + n);
+                if free <= base + n {
+                    free = 0;
+                }
+            }
+            _ => {}
+        }
+        let payload = if op == Op::Lin {
+            self.coefs.extend_from_slice(coefs);
+            (self.coefs.len() - coefs.len()) as u64
+        } else {
+            payload
+        };
+        let start = self.args.len() as u32;
+        self.args.extend_from_slice(args);
+        self.nodes.push(Node { op, sort: self.kinds[k.0 as usize].sort, k, height, free, payload, start, len: args.len() as u32 });
+        self.lo.push(lo);
+        self.hi.push(hi);
+        self.table[h] = (self.epoch as u64) << 32 | id.0 as u64;
+        id
+    }
+
+    pub fn boolean(b: bool) -> T {
+        if b { Self::TRUE } else { Self::FALSE }
+    }
+    pub fn kind(&self, k: K) -> Kind {
+        self.kinds[k.0 as usize]
+    }
+    pub fn seq_kind(&mut self, elem: K) -> K {
+        if elem == K::VAL {
+            return K::SEQ;
+        }
+        if let Some(i) = self.kinds.iter().position(|x| x.sort == Sort::Val && x.elem == elem) {
+            return K(i as u16);
+        }
+        self.kinds.push(Kind { sort: Sort::Val, lo: NEG_INF, hi: INF, elem });
+        K(self.kinds.len() as u16 - 1)
+    }
+    pub fn sym(&mut self, k: K, hint: Symbol) -> T {
+        let id = self.syms;
+        self.syms += 1;
+        self.hints.push(hint);
+        let Kind { lo, hi, .. } = self.kind(k);
+        self.intern(Op::Sym, k, id as u64, &[], lo, hi)
+    }
+    pub fn hint(&self, t: T) -> Option<Symbol> {
+        (self.op(t) == Op::Sym).then(|| self.hints[self.payload(t) as usize])
+    }
+    fn wide(&self, k: K) -> K {
+        if self.kind(k).sort == Sort::Int { K::MATH } else { k }
+    }
+    pub fn bvar(&mut self, i: u32, k: K) -> T {
+        let k = self.wide(k);
+        self.intern(Op::BVar, k, i as u64, &[], NEG_INF, INF)
+    }
+
+    pub fn int(&mut self, k: i128) -> T {
+        self.intern_full(Op::Lin, K::MATH, 0, &[], &[k], k, k)
+    }
+    pub fn mk_lin(&mut self, l: &Lin) -> T {
+        if l.v.len() == 1 && l.k == 0 && l.v[0].1 == 1 {
+            return l.v[0].0;
+        }
+        let (mut lo, mut hi) = (l.k, l.k);
+        for &(t, c) in &l.v {
+            let (a, b) = self.range(t);
+            let (a, b) = if c > 0 { (sat_mul(a, c), sat_mul(b, c)) } else { (sat_mul(b, c), sat_mul(a, c)) };
+            lo = sat_add(lo, a);
+            hi = if hi == INF || b == INF { INF } else { hi.saturating_add(b) };
+        }
+        let args: Vec<T> = l.v.iter().map(|x| x.0).collect();
+        let mut co = Vec::with_capacity(args.len() + 1);
+        co.push(l.k);
+        co.extend(l.v.iter().map(|x| x.1));
+        self.intern_full(Op::Lin, K::MATH, 0, &args, &co, lo, hi)
+    }
+    fn combine(&mut self, a: T, c: i128, b: T) -> T {
+        debug_assert!(self.sort(a) == Sort::Int && self.sort(b) == Sort::Int);
+        match self.lin(a).add_scaled(c, &self.lin(b)) {
+            Some(l) => self.mk_lin(&l),
+            None => {
+                let c = self.int(c);
+                self.intern(Op::Big, K::MATH, 0, &[a, c, b], NEG_INF, INF)
+            }
+        }
+    }
+    pub fn add(&mut self, a: T, b: T) -> T {
+        self.combine(a, 1, b)
+    }
+    pub fn sub(&mut self, a: T, b: T) -> T {
+        self.combine(a, -1, b)
+    }
+    pub fn add_k(&mut self, a: T, k: i128) -> T {
+        if k == 0 {
+            return a;
+        }
+        let k = self.int(k);
+        self.combine(a, 1, k)
+    }
+    pub fn scale(&mut self, c: i128, a: T) -> T {
+        let z = self.int(0);
+        self.combine(z, c, a)
+    }
+    pub fn neg(&mut self, a: T) -> T {
+        self.scale(-1, a)
+    }
+
+    fn mul_atoms(&mut self, a: T, b: T) -> T {
+        let mut f = vec![];
+        for t in [a, b] {
+            if self.op(t) == Op::Mul { f.extend_from_slice(self.args(t)) } else { f.push(t) }
+        }
+        f.sort();
+        let mut r = (1, 1);
+        for &t in &f {
+            r = mul_range(r, self.range(t));
+        }
+        if f.len() == 2 && f[0] == f[1] {
+            r.0 = r.0.max(0);
+        }
+        self.intern(Op::Mul, K::MATH, 0, &f, r.0, r.1)
+    }
+    pub fn mul(&mut self, a: T, b: T) -> T {
+        if let Some(k) = self.as_int(a) {
+            return self.scale(k, b);
+        }
+        if let Some(k) = self.as_int(b) {
+            return self.scale(k, a);
+        }
+        let (la, lb) = (self.lin(a), self.lin(b));
+        if la.v.len() * lb.v.len() > 16 {
+            return self.mul_atoms(a.min(b), a.max(b));
+        }
+        let mut acc = Some(Lin::konst(0));
+        let one = |t: T, c: i128| Lin { k: 0, v: vec![(t, c)] };
+        for &(x, c) in &la.v {
+            for &(y, d) in &lb.v {
+                let m = self.mul_atoms(x, y);
+                acc = acc.and_then(|l| l.add_scaled(c.checked_mul(d)?, &one(m, 1)));
+            }
+            acc = acc.and_then(|l| l.add_scaled(c.checked_mul(lb.k)?, &one(x, 1)));
+        }
+        for &(y, d) in &lb.v {
+            acc = acc.and_then(|l| l.add_scaled(d.checked_mul(la.k)?, &one(y, 1)));
+        }
+        let l = acc.and_then(|l| l.add_scaled(1, &Lin::konst(la.k.checked_mul(lb.k)?)));
+        match l {
+            Some(l) => self.mk_lin(&l),
+            None => self.mul_atoms(a.min(b), a.max(b)),
+        }
+    }
+    pub fn div(&mut self, a: T, b: T) -> T {
+        if let Some(d) = self.as_int(b) {
+            if d == 1 {
+                return a;
+            }
+            if d == -1 {
+                return self.neg(a);
+            }
+            if d != 0 {
+                let l = self.lin(a);
+                if l.k % d == 0 && l.v.iter().all(|x| x.1 % d == 0) {
+                    return self.mk_lin(&Lin { k: l.k / d, v: l.v.iter().map(|x| (x.0, x.1 / d)).collect() });
+                }
+            }
+        }
+        let (ra, rb) = (self.range(a), self.range(b));
+        let (mut lo, mut hi) = (NEG_INF, INF);
+        if rb.0 > 0 {
+            let q = |x: i128, d: i128| if x == INF || x == NEG_INF { x } else if d == INF { 0 } else { x / d };
+            let c = [q(ra.0, rb.0), q(ra.0, rb.1), q(ra.1, rb.0), q(ra.1, rb.1)];
+            lo = *c.iter().min().unwrap();
+            hi = *c.iter().max().unwrap();
+        }
+        self.intern(Op::Div, K::MATH, 0, &[a, b], lo, hi)
+    }
+    pub fn rem(&mut self, a: T, b: T) -> T {
+        if let Some(d) = self.as_int(b)
+            && d != 0
+        {
+            let q = self.div(a, b);
+            return self.combine(a, -d, q);
+        }
+        let (ra, rb) = (self.range(a), self.range(b));
+        let (mut lo, mut hi) = (NEG_INF, INF);
+        if rb.0 > 0 {
+            lo = if ra.0 >= 0 { 0 } else { (1 - rb.1.min(INF - 1)).max(ra.0) };
+            hi = if ra.1 <= 0 { 0 } else { (rb.1.min(INF - 1) - 1).min(ra.1) };
+        }
+        self.intern(Op::Rem, K::MATH, 0, &[a, b], lo, hi)
+    }
+    pub fn wrap(&mut self, t: IntTy, a: T) -> T {
+        if let Some(k) = self.as_int(a) {
+            return self.int(wrap_const(t, k));
+        }
+        let (lo, hi) = int_bounds(t);
+        let (l, h) = self.range(a);
+        if l >= lo && h <= hi {
+            return a;
+        }
+        if self.op(a) == Op::Wrap && int_ty_of(self.payload(a)).bits() >= t.bits() {
+            return self.wrap(t, self.arg(a, 0));
+        }
+        self.intern(Op::Wrap, K::MATH, t as u64, &[a], lo, hi)
+    }
+    pub fn bit(&mut self, op: Op, a: T, b: T) -> T {
+        let (a, b) = if op != Op::Shl && op != Op::Shr && (self.as_int(a).is_some() || self.as_int(b).is_none() && b < a) { (b, a) } else { (a, b) };
+        if let (Some(x), Some(y)) = (self.as_int(a), self.as_int(b)) {
+            let r = match op {
+                Op::BitAnd => x & y,
+                Op::BitOr => x | y,
+                Op::BitXor => x ^ y,
+                Op::Shl if (0..64).contains(&y) && x.abs() < 1 << 63 => x << y,
+                Op::Shr if (0..64).contains(&y) => x >> y,
+                _ => return self.intern(op, K::MATH, 0, &[a, b], NEG_INF, INF),
+            };
+            return self.int(r);
+        }
+        let (ra, rb) = (self.range(a), self.range(b));
+        if let Some(k) = self.as_int(b) {
+            match op {
+                Op::BitAnd if k == 0 => return b,
+                Op::BitAnd if ra.0 >= 0 && k > 0 && (k + 1) & k == 0 => {
+                    let m = self.int(k + 1);
+                    return self.rem(a, m);
+                }
+                Op::BitOr | Op::BitXor if k == 0 => return a,
+                Op::Shl if (0..64).contains(&k) => return self.scale(1 << k, a),
+                Op::Shr if k == 0 => return a,
+                Op::Shr if ra.0 >= 0 && (0..100).contains(&k) => {
+                    let d = self.int(1 << k);
+                    return self.div(a, d);
+                }
+                _ => {}
+            }
+        }
+        if a == b {
+            match op {
+                Op::BitAnd | Op::BitOr => return a,
+                Op::BitXor => return self.int(0),
+                _ => {}
+            }
+        }
+        let pow = |x: i128| if x == INF || x > 1 << 120 { INF } else { ((x + 1) as u128).next_power_of_two() as i128 - 1 };
+        let (lo, hi) = match op {
+            Op::BitAnd if ra.0 >= 0 && rb.0 >= 0 => (0, ra.1.min(rb.1)),
+            Op::BitAnd if ra.0 >= 0 => (0, ra.1),
+            Op::BitAnd if rb.0 >= 0 => (0, rb.1),
+            Op::BitOr if ra.0 >= 0 && rb.0 >= 0 => (ra.0.max(rb.0), pow(ra.1.max(rb.1))),
+            Op::Shl if ra.0 >= 0 && rb.0 >= 0 => (if rb.0 < 64 { sat_mul(ra.0, 1 << rb.0) } else { ra.0 }, if rb.1 < 64 { sat_mul(ra.1, 1 << rb.1) } else { INF }),
+            Op::BitXor if ra.0 >= 0 && rb.0 >= 0 => (0, pow(ra.1.max(rb.1))),
+            Op::Shr if ra.0 >= 0 && rb.0 >= 0 => (0, if rb.0 < 120 && ra.1 != INF { ra.1 >> rb.0 } else { ra.1 }),
+            _ => (NEG_INF, INF),
+        };
+        self.intern(op, K::MATH, 0, &[a, b], lo, hi)
+    }
+
+    pub fn not(&mut self, a: T) -> T {
+        match self.op(a) {
+            Op::True => Self::FALSE,
+            Op::False => Self::TRUE,
+            Op::Not => self.arg(a, 0),
+            _ => self.intern(Op::Not, K::BOOL, 0, &[a], NEG_INF, INF),
+        }
+    }
+    fn junction(&mut self, op: Op, ts: &[T]) -> T {
+        let (unit, zero) = if op == Op::And { (Self::TRUE, Self::FALSE) } else { (Self::FALSE, Self::TRUE) };
+        let mut v = std::mem::take(&mut self.scratch);
+        v.clear();
+        for &t in ts {
+            debug_assert_eq!(self.sort(t), Sort::Bool);
+            if self.op(t) == op {
+                v.extend_from_slice(self.args(t));
+            } else if t != unit {
+                v.push(t);
+            }
+        }
+        v.sort();
+        v.dedup();
+        let bad = v.contains(&zero) || v.iter().any(|&t| self.op(t) == Op::Not && v.binary_search(&self.arg(t, 0)).is_ok());
+        let r = if bad {
+            zero
+        } else if v.is_empty() {
+            unit
+        } else if v.len() == 1 {
+            v[0]
+        } else {
+            self.intern(op, K::BOOL, 0, &v, NEG_INF, INF)
+        };
+        self.scratch = v;
+        r
+    }
+    pub fn and(&mut self, ts: &[T]) -> T {
+        self.junction(Op::And, ts)
+    }
+    pub fn or(&mut self, ts: &[T]) -> T {
+        self.junction(Op::Or, ts)
+    }
+    pub fn implies(&mut self, a: T, b: T) -> T {
+        let na = self.not(a);
+        self.or(&[na, b])
+    }
+    pub fn iff(&mut self, a: T, b: T) -> T {
+        if a == b {
+            return Self::TRUE;
+        }
+        if a == Self::TRUE {
+            return b;
+        }
+        if b == Self::TRUE {
+            return a;
+        }
+        if a == Self::FALSE {
+            return self.not(b);
+        }
+        if b == Self::FALSE {
+            return self.not(a);
+        }
+        let mut flip = false;
+        let mut p = [a, b];
+        for x in &mut p {
+            if self.op(*x) == Op::Not {
+                *x = self.arg(*x, 0);
+                flip = !flip;
+            }
+        }
+        if p[0] == p[1] {
+            return Self::boolean(!flip);
+        }
+        p.sort();
+        let r = self.intern(Op::Iff, K::BOOL, 0, &p, NEG_INF, INF);
+        if flip { self.not(r) } else { r }
+    }
+
+    pub fn ite(&mut self, c: T, a: T, b: T) -> T {
+        if a == b || c == Self::TRUE {
+            return a;
+        }
+        if c == Self::FALSE {
+            return b;
+        }
+        if self.op(c) == Op::Not {
+            let c = self.arg(c, 0);
+            return self.ite(c, b, a);
+        }
+        let sort = self.sort(a);
+        debug_assert_eq!(sort, self.sort(b));
+        if sort == Sort::Bool {
+            if a == Self::TRUE {
+                return self.or(&[c, b]);
+            }
+            if a == Self::FALSE {
+                let n = self.not(c);
+                return self.and(&[n, b]);
+            }
+            if b == Self::TRUE {
+                return self.implies(c, a);
+            }
+            if b == Self::FALSE {
+                return self.and(&[c, a]);
+            }
+        }
+        let a = if self.op(a) == Op::Ite && self.arg(a, 0) == c { self.arg(a, 1) } else { a };
+        let b = if self.op(b) == Op::Ite && self.arg(b, 0) == c { self.arg(b, 2) } else { b };
+        if a == b {
+            return a;
+        }
+        let ((al, ah), (bl, bh)) = (self.range(a), self.range(b));
+        let k = self.wide(self.node(a).k);
+        self.intern(Op::Ite, k, 0, &[c, a, b], al.min(bl), ah.max(bh))
+    }
+
+    pub fn le0(&mut self, l: &Lin) -> T {
+        if l.v.is_empty() {
+            return Self::boolean(l.k <= 0);
+        }
+        let g = l.v.iter().fold(0, |g, x| gcd(g, x.1));
+        let k = -(-l.k).div_euclid(g);
+        let neg = l.v[0].1 < 0;
+        let s = if neg { -g } else { g };
+        let n = Lin { k: if neg { 1 - k } else { k }, v: l.v.iter().map(|x| (x.0, x.1 / s)).collect() };
+        let t = self.mk_lin(&n);
+        let (lo, hi) = self.range(t);
+        let r = if hi <= 0 {
+            Self::TRUE
+        } else if lo > 0 {
+            Self::FALSE
+        } else {
+            self.intern(Op::Le, K::BOOL, 0, &[t], NEG_INF, INF)
+        };
+        if neg { self.not(r) } else { r }
+    }
+    fn const_split(&mut self, a: T, b: T) -> Option<(T, T, T, T)> {
+        for (x, y, sw) in [(a, b, false), (b, a, true)] {
+            if self.op(x) == Op::Ite && self.as_int(y).is_some() {
+                let (c, p, q) = (self.arg(x, 0), self.arg(x, 1), self.arg(x, 2));
+                if self.as_int(p).is_some() || self.as_int(q).is_some() {
+                    return Some(if sw { (c, y, p, q) } else { (c, p, q, y) });
+                }
+            }
+        }
+        None
+    }
+    pub fn le(&mut self, a: T, b: T) -> T {
+        if let Some((c, x, y, z)) = self.const_split(a, b) {
+            let (p, q) = if self.op(a) == Op::Ite && self.as_int(b).is_some() { (self.le(x, z), self.le(y, z)) } else { (self.le(x, y), self.le(x, z)) };
+            return self.ite(c, p, q);
+        }
+        match self.lin(a).add_scaled(-1, &self.lin(b)) {
+            Some(l) => self.le0(&l),
+            None => {
+                let d = self.sub(a, b);
+                self.intern(Op::Le, K::BOOL, 0, &[d], NEG_INF, INF)
+            }
+        }
+    }
+    pub fn lt(&mut self, a: T, b: T) -> T {
+        let a = self.add_k(a, 1);
+        self.le(a, b)
+    }
+    pub fn eq_raw(&mut self, a: T, b: T) -> T {
+        if a == b {
+            return Self::TRUE;
+        }
+        self.intern(Op::Eq, K::BOOL, 0, &[a.min(b), a.max(b)], NEG_INF, INF)
+    }
+    pub fn eq(&mut self, a: T, b: T) -> T {
+        if a == b {
+            return Self::TRUE;
+        }
+        debug_assert_eq!(self.sort(a), self.sort(b));
+        match self.sort(a) {
+            Sort::Bool => self.iff(a, b),
+            Sort::Int => {
+                let (ra, rb) = (self.range(a), self.range(b));
+                if ra.1 < rb.0 || rb.1 < ra.0 {
+                    return Self::FALSE;
+                }
+                if let Some((c, x, y, z)) = self.const_split(a, b) {
+                    let (p, q) = if self.op(a) == Op::Ite && self.as_int(b).is_some() { (self.eq(x, z), self.eq(y, z)) } else { (self.eq(x, y), self.eq(x, z)) };
+                    return self.ite(c, p, q);
+                }
+                let Some(l) = self.lin(a).add_scaled(-1, &self.lin(b)) else { return self.eq_raw(a, b) };
+                if l.v.is_empty() {
+                    return Self::boolean(l.k == 0);
+                }
+                let g = l.v.iter().fold(0, |g, x| gcd(g, x.1));
+                if l.k % g != 0 {
+                    return Self::FALSE;
+                }
+                let g = if l.v[0].1 < 0 { -g } else { g };
+                let pos = Lin { k: 0, v: l.v.iter().filter(|x| x.1 / g > 0).map(|x| (x.0, x.1 / g)).collect() };
+                let neg = Lin { k: -l.k / g, v: l.v.iter().filter(|x| x.1 / g < 0).map(|x| (x.0, -x.1 / g)).collect() };
+                let (p, n) = (self.mk_lin(&pos), self.mk_lin(&neg));
+                self.eq_raw(p, n)
+            }
+            Sort::Val => {
+                let (na, nb) = (self.node(a), self.node(b));
+                if na.op == Op::Mk && nb.op == Op::Mk {
+                    if na.payload >> 32 != nb.payload >> 32 || na.len != nb.len {
+                        return Self::FALSE;
+                    }
+                    let v: Vec<T> = (0..na.len as usize)
+                        .map(|i| {
+                            let (x, y) = (self.arg(a, i), self.arg(b, i));
+                            self.eq(x, y)
+                        })
+                        .collect();
+                    return self.and(&v);
+                }
+                if na.op == Op::Str && nb.op == Op::Str {
+                    return Self::FALSE;
+                }
+                self.eq_raw(a, b)
+            }
+        }
+    }
+
+    pub fn forall(&mut self, vars: &[T], body: T) -> T {
+        if body == Self::TRUE || body == Self::FALSE && vars.is_empty() {
+            return body;
+        }
+        let base = self.node(body).height as u32;
+        if base as usize + vars.len() > 200 {
+            return self.sym(K::BOOL, dream_base::sym::EMPTY);
+        }
+        let map: Vec<(T, T)> = vars.iter().enumerate().map(|(i, v)| (*v, self.bvar(base + i as u32, self.node(*v).k))).collect();
+        let b = self.replace(body, &map);
+        self.intern(Op::Forall, K::BOOL, base as u64 | (vars.len() as u64) << 8, &[b], NEG_INF, INF)
+    }
+    pub fn forall_shape(&self, t: T) -> (u32, u32) {
+        let p = self.payload(t);
+        (p as u8 as u32, (p >> 8) as u8 as u32)
+    }
+    pub fn instantiate(&mut self, f: T, ts: &[T]) -> T {
+        let (base, n) = self.forall_shape(f);
+        debug_assert_eq!(n as usize, ts.len());
+        let body = self.arg(f, 0);
+        let ks = self.bvar_kinds(f);
+        let map: Vec<(T, T)> = (0..n).map(|i| (self.bvar(base + i, ks[i as usize]), ts[i as usize])).collect();
+        self.replace(body, &map)
+    }
+    pub fn bvar_kinds(&self, f: T) -> Vec<K> {
+        let (base, n) = self.forall_shape(f);
+        let mut out = vec![K::MATH; n as usize];
+        let mut seen = dream_base::FxHashSet::default();
+        let mut stack = vec![self.arg(f, 0)];
+        while let Some(t) = stack.pop() {
+            let nd = self.node(t);
+            if nd.free as u32 <= base || !seen.insert(t) {
+                continue;
+            }
+            if nd.op == Op::BVar && (base..base + n).contains(&(nd.payload as u32)) {
+                out[nd.payload as usize - base as usize] = nd.k;
+            }
+            stack.extend_from_slice(self.args(t));
+        }
+        out
+    }
+    pub fn choice(&mut self, f: T, i: u32) -> T {
+        let k = self.bvar_kinds(f)[i as usize];
+        self.intern(Op::Choice, k, i as u64, &[f], NEG_INF, INF)
+    }
+
+    pub fn tag(&mut self, x: T, n: u32) -> T {
+        if n <= 1 {
+            return self.int(0);
+        }
+        match self.op(x) {
+            Op::Mk => return self.int((self.payload(x) >> 32) as i128),
+            Op::Ite if matches!(self.op(self.arg(x, 1)), Op::Mk | Op::Ite) && matches!(self.op(self.arg(x, 2)), Op::Mk | Op::Ite) => {
+                let (c, a, b) = (self.arg(x, 0), self.arg(x, 1), self.arg(x, 2));
+                let (a, b) = (self.tag(a, n), self.tag(b, n));
+                return self.ite(c, a, b);
+            }
+            Op::Upd => {
+                let y = self.arg(x, 0);
+                return self.tag(y, n);
+            }
+            _ => {}
+        }
+        self.tag_raw(x, n)
+    }
+    pub fn tag_raw(&mut self, x: T, n: u32) -> T {
+        self.intern(Op::Tag, K::MATH, n as u64, &[x], 0, n as i128 - 1)
+    }
+    pub fn mk(&mut self, variant: u32, nvariants: u32, fields: &[T]) -> T {
+        self.intern(Op::Mk, K::VAL, (variant as u64) << 32 | nvariants as u64, fields, NEG_INF, INF)
+    }
+    pub fn mk_shape(&self, t: T) -> (u32, u32) {
+        let p = self.payload(t);
+        ((p >> 32) as u32, p as u32)
+    }
+    pub fn fld_raw(&mut self, variant: u32, i: u32, x: T, k: K) -> T {
+        let Kind { lo, hi, .. } = self.kind(k);
+        self.intern(Op::Fld, k, (variant as u64) << 32 | i as u64, &[x], lo, hi)
+    }
+    pub fn fld(&mut self, variant: u32, i: u32, x: T, k: K) -> T {
+        match self.op(x) {
+            Op::Mk if (self.payload(x) >> 32) as u32 == variant => return self.arg(x, i as usize),
+            Op::Upd => {
+                let p = self.payload(x);
+                if p as u16 as u32 == i {
+                    return self.arg(x, 1);
+                }
+                let y = self.arg(x, 0);
+                return self.fld(variant, i, y, k);
+            }
+            Op::Ite if [1, 2].iter().all(|&j| matches!(self.op(self.arg(x, j)), Op::Mk | Op::Upd | Op::Ite)) => {
+                let (c, a, b) = (self.arg(x, 0), self.arg(x, 1), self.arg(x, 2));
+                let (a, b) = (self.fld(variant, i, a, k), self.fld(variant, i, b, k));
+                return self.ite(c, a, b);
+            }
+            _ => {}
+        }
+        self.fld_raw(variant, i, x, k)
+    }
+    pub fn upd(&mut self, i: u32, nfields: u32, x: T, v: T) -> T {
+        if self.op(x) == Op::Mk {
+            let mut f = self.args(x).to_vec();
+            f[i as usize] = v;
+            let (a, b) = self.mk_shape(x);
+            return self.mk(a, b, &f);
+        }
+        if self.op(v) == Op::Fld && self.payload(v) == i as u64 && self.arg(v, 0) == x {
+            return x;
+        }
+        if self.op(x) == Op::Upd {
+            let (y, j, w) = (self.arg(x, 0), self.payload(x) as u16 as u32, self.arg(x, 1));
+            if j == i {
+                return self.upd(i, nfields, y, v);
+            }
+            if i < j {
+                let z = self.upd(i, nfields, y, v);
+                return self.intern(Op::Upd, K::VAL, j as u64 | (nfields as u64) << 16, &[z, w], NEG_INF, INF);
+            }
+        }
+        self.intern(Op::Upd, K::VAL, i as u64 | (nfields as u64) << 16, &[x, v], NEG_INF, INF)
+    }
+    pub fn upd_shape(&self, t: T) -> (u32, u32) {
+        let p = self.payload(t);
+        (p as u16 as u32, (p >> 16) as u32)
+    }
+
+    pub fn len_raw(&mut self, s: T) -> T {
+        let (lo, hi) = (0, i64::MAX as i128);
+        self.intern(Op::Len, K::LEN, 0, &[s], lo, hi)
+    }
+    pub fn seq_len(&mut self, s: T) -> T {
+        match self.op(s) {
+            Op::Store => {
+                let a = self.arg(s, 0);
+                self.seq_len(a)
+            }
+            Op::Cat => {
+                let (a, b) = (self.arg(s, 0), self.arg(s, 1));
+                let (a, b) = (self.seq_len(a), self.seq_len(b));
+                self.add(a, b)
+            }
+            Op::Lit => self.int(self.args(s).len() as i128),
+            Op::Str => {
+                let n = Symbol(self.payload(s) as u32).as_str().len();
+                self.int(n as i128)
+            }
+            Op::Ite => {
+                let (c, a, b) = (self.arg(s, 0), self.arg(s, 1), self.arg(s, 2));
+                let (a, b) = (self.seq_len(a), self.seq_len(b));
+                self.ite(c, a, b)
+            }
+            _ => self.len_raw(s),
+        }
+    }
+    pub fn seq_len_valid(&mut self, s: T) -> T {
+        match self.op(s) {
+            Op::Sub => {
+                let (l, h) = (self.arg(s, 1), self.arg(s, 2));
+                self.sub(h, l)
+            }
+            Op::Rep => self.arg(s, 1),
+            Op::Store => {
+                let a = self.arg(s, 0);
+                self.seq_len_valid(a)
+            }
+            Op::Cat => {
+                let (a, b) = (self.arg(s, 0), self.arg(s, 1));
+                let (a, b) = (self.seq_len_valid(a), self.seq_len_valid(b));
+                self.add(a, b)
+            }
+            _ => self.seq_len(s),
+        }
+    }
+    pub fn is_seq(&self, t: T) -> bool {
+        let k = self.node(t).k;
+        k == K::SEQ || self.kind(k).elem != K::VAL
+    }
+    pub fn elem_kind(&self, s: T) -> K {
+        self.kind(self.node(s).k).elem
+    }
+    pub fn sel(&mut self, s: T, i: T) -> T {
+        if let Some(k) = self.as_int(i) {
+            if self.op(s) == Op::Lit && k >= 0 && (k as usize) < self.args(s).len() {
+                return self.arg(s, k as usize);
+            }
+            if self.op(s) == Op::Str && k >= 0 {
+                let b = Symbol(self.payload(s) as u32).as_str().as_bytes().get(k as usize).copied();
+                if let Some(b) = b {
+                    return self.int(b as i128);
+                }
+            }
+        }
+        let k = self.elem_kind(s);
+        let Kind { lo, hi, .. } = self.kind(k);
+        self.intern(Op::Sel, k, 0, &[s, i], lo, hi)
+    }
+    pub fn sel_valid(&mut self, s: T, i: T) -> T {
+        match self.op(s) {
+            Op::Store => {
+                let (a, j, v) = (self.arg(s, 0), self.arg(s, 1), self.arg(s, 2));
+                if j == i {
+                    return v;
+                }
+                if self.eq(i, j) == Self::FALSE {
+                    return self.sel_valid(a, i);
+                }
+            }
+            Op::Sub => {
+                let (a, l) = (self.arg(s, 0), self.arg(s, 1));
+                let j = self.add(i, l);
+                return self.sel_valid(a, j);
+            }
+            Op::Rep => return self.arg(s, 0),
+            _ => {}
+        }
+        self.sel(s, i)
+    }
+    pub fn store(&mut self, s: T, i: T, v: T) -> T {
+        if self.op(s) == Op::Store && self.arg(s, 1) == i {
+            let a = self.arg(s, 0);
+            return self.store(a, i, v);
+        }
+        self.intern(Op::Store, self.node(s).k, 0, &[s, i, v], NEG_INF, INF)
+    }
+    pub fn sub_seq(&mut self, s: T, lo: T, hi: T) -> T {
+        self.intern(Op::Sub, self.node(s).k, 0, &[s, lo, hi], NEG_INF, INF)
+    }
+    pub fn cat(&mut self, a: T, b: T) -> T {
+        if self.op(a) == Op::Lit && self.args(a).is_empty() {
+            return b;
+        }
+        if self.op(b) == Op::Lit && self.args(b).is_empty() {
+            return a;
+        }
+        self.intern(Op::Cat, self.node(a).k, 0, &[a, b], NEG_INF, INF)
+    }
+    pub fn rep(&mut self, v: T, n: T, k: K) -> T {
+        self.intern(Op::Rep, k, 0, &[v, n], NEG_INF, INF)
+    }
+    pub fn lit(&mut self, elems: &[T], k: K) -> T {
+        self.intern(Op::Lit, k, 0, elems, NEG_INF, INF)
+    }
+    pub fn str_lit(&mut self, s: Symbol) -> T {
+        self.intern(Op::Str, K::STR, s.0 as u64, &[], NEG_INF, INF)
+    }
+    pub fn app(&mut self, f: u64, args: &[T], k: K) -> T {
+        let Kind { lo, hi, .. } = self.kind(k);
+        self.intern(Op::App, k, f, args, lo, hi)
+    }
+    pub fn diff(&mut self, a: T, b: T) -> T {
+        self.intern(Op::Diff, K::MATH, 0, &[a.min(b), a.max(b)], NEG_INF, INF)
+    }
+    pub fn cnt(&mut self, s: T, w: T) -> T {
+        self.intern(Op::Cnt, K::NAT, 0, &[s, w], 0, INF)
+    }
+    pub fn idx(&mut self, s: T, w: T) -> T {
+        self.intern(Op::Idx, K::MATH, 0, &[s, w], NEG_INF, INF)
+    }
+    pub fn rank(&mut self, key: u64, x: T) -> T {
+        match self.sort(x) {
+            Sort::Int => x,
+            Sort::Bool => {
+                let (o, z) = (self.int(1), self.int(0));
+                self.ite(x, o, z)
+            }
+            Sort::Val => self.intern(Op::Rank, K::MATH, key, &[x], NEG_INF, INF),
+        }
+    }
+    pub fn sorted(&mut self, key: u64, s: T) -> T {
+        self.intern(Op::Sorted, K::BOOL, key, &[s], NEG_INF, INF)
+    }
+    pub fn perm(&mut self, a: T, b: T) -> T {
+        if a == b {
+            return Self::TRUE;
+        }
+        self.intern(Op::Perm, K::BOOL, 0, &[a.min(b), a.max(b)], NEG_INF, INF)
+    }
+    pub fn witness(&mut self, perm: T) -> T {
+        let k = self.wide(self.elem_kind(self.arg(perm, 0)));
+        self.intern(Op::Wit, k, 0, &[perm], NEG_INF, INF)
+    }
+
+    pub fn replace(&mut self, t: T, map: &[(T, T)]) -> T {
+        let mut memo = dream_base::FxHashMap::default();
+        memo.extend(map.iter().copied());
+        let low = map.iter().map(|m| m.0).min().unwrap_or(T(u32::MAX));
+        self.rebuild(t, low, &mut memo)
+    }
+    fn rebuild(&mut self, t: T, low: T, memo: &mut dream_base::FxHashMap<T, T>) -> T {
+        if t < low {
+            return t;
+        }
+        if let Some(r) = memo.get(&t) {
+            return *r;
+        }
+        let n = self.node(t);
+        if n.len == 0 {
+            return t;
+        }
+        let mut changed = false;
+        let mut na = Vec::with_capacity(n.len as usize);
+        for i in 0..n.len as usize {
+            let a = self.arg(t, i);
+            let b = self.rebuild(a, low, memo);
+            changed |= a != b;
+            na.push(b);
+        }
+        let r = if changed { self.remake(t, &na) } else { t };
+        memo.insert(t, r);
+        r
+    }
+    pub fn remake(&mut self, t: T, a: &[T]) -> T {
+        let n = self.node(t);
+        match n.op {
+            Op::Lin => {
+                let k = self.lin_const(t);
+                let mut acc = self.int(k);
+                for (i, x) in a.iter().enumerate() {
+                    let c = self.lin_coefs(t)[i];
+                    acc = self.combine(acc, c, *x);
+                }
+                acc
+            }
+            Op::Mul => a[1..].iter().fold(a[0], |x, y| self.mul(x, *y)),
+            Op::Div => self.div(a[0], a[1]),
+            Op::Rem => self.rem(a[0], a[1]),
+            Op::Wrap => self.wrap(int_ty_of(n.payload), a[0]),
+            Op::BitAnd | Op::BitOr | Op::BitXor | Op::Shl | Op::Shr => self.bit(n.op, a[0], a[1]),
+            Op::Not => self.not(a[0]),
+            Op::And | Op::Or => self.junction(n.op, a),
+            Op::Iff => self.iff(a[0], a[1]),
+            Op::Ite => self.ite(a[0], a[1], a[2]),
+            Op::Le => {
+                let z = self.int(0);
+                self.le(a[0], z)
+            }
+            Op::Eq => self.eq(a[0], a[1]),
+            Op::Tag => self.tag(a[0], n.payload as u32),
+            Op::Fld => self.fld((n.payload >> 32) as u32, n.payload as u32, a[0], n.k),
+            Op::Upd => {
+                let (i, k) = self.upd_shape(t);
+                self.upd(i, k, a[0], a[1])
+            }
+            Op::Len => self.seq_len(a[0]),
+            Op::Sel => self.sel(a[0], a[1]),
+            Op::Store => self.store(a[0], a[1], a[2]),
+            Op::Cat => self.cat(a[0], a[1]),
+            Op::Diff => self.diff(a[0], a[1]),
+            Op::Rank => self.rank(n.payload, a[0]),
+            Op::Perm => self.perm(a[0], a[1]),
+            Op::Big => {
+                let c = self.as_int(a[1]).unwrap_or(0);
+                self.combine(a[0], c, a[2])
+            }
+            Op::Forall => {
+                if a[0] == Self::TRUE {
+                    return a[0];
+                }
+                let (lo, hi) = (NEG_INF, INF);
+                self.intern(Op::Forall, K::BOOL, n.payload, a, lo, hi)
+            }
+            _ => {
+                let (lo, hi) = self.range(t);
+                self.intern(n.op, n.k, n.payload, a, lo, hi)
+            }
+        }
+    }
+}

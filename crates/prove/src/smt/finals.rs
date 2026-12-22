@@ -1,0 +1,439 @@
+use super::rules::Rule;
+use super::sat::{Origin, Solver, Task};
+use crate::rat::Rat;
+use crate::term::{Arena, Op, Sort, T};
+use dream_base::FxHashMap;
+use std::hash::Hasher;
+
+pub(super) enum Lemma {
+    Rule(Rule, u8),
+    Split(T, bool),
+    Touch(T, u8),
+    Instance(T, Vec<T>, u8),
+}
+
+const NONLINEAR_PER_ROUND: usize = 6;
+const INSTANCES_PER_ROUND: usize = 48;
+
+fn is_builder(op: Op) -> bool {
+    matches!(op, Op::Mk | Op::Upd | Op::Store | Op::Sub | Op::Cat | Op::Rep | Op::Lit | Op::Str)
+}
+
+impl Solver {
+    pub(super) fn final_check(&mut self, ar: &mut Arena) -> Option<bool> {
+        let stages: [fn(&mut Solver, &mut Arena) -> Option<Vec<Lemma>>; 6] =
+            [Solver::integrality, Solver::equalities, Solver::observers, Solver::sequences, Solver::nonlinear, Solver::quantifiers];
+        for stage in stages {
+            let mut ls = stage(self, ar)?;
+            ls.retain(|l| if let Lemma::Rule(r, _) = l { !self.done.contains(&Task::Rule(*r)) } else { true });
+            if ls.is_empty() {
+                continue;
+            }
+            self.backtrack(0);
+            for l in ls {
+                match l {
+                    Lemma::Rule(r, g) => {
+                        if self.done.insert(Task::Rule(r)) {
+                            self.cur_gen = g.saturating_add(1);
+                            self.add_rule(ar, r);
+                        }
+                    }
+                    Lemma::Split(t, phase) => {
+                        let fresh = !self.var_of.contains_key(&t);
+                        let l = self.lit(ar, t);
+                        if fresh {
+                            self.phase[super::sat::var(l)] = phase ^ (l & 1 == 1);
+                        }
+                    }
+                    Lemma::Touch(t, g) => {
+                        self.cur_gen = g.saturating_add(1);
+                        self.enode(ar, t);
+                    }
+                    Lemma::Instance(f, args, g) => {
+                        self.cur_gen = g.saturating_add(1);
+                        let body = ar.instantiate(f, &args);
+                        let nf = ar.not(f);
+                        self.add_terms(ar, &[nf, body], Origin::Instance(f, args));
+                    }
+                }
+            }
+            self.cur_gen = 0;
+            return Some(true);
+        }
+        Some(false)
+    }
+
+    fn integrality(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
+        for v in 0..self.aterm.len() {
+            let t = self.aterm[v];
+            if ar.op(t) == Op::Lin {
+                continue;
+            }
+            let x = self.sx.value(v as u32);
+            if !x.is_int() {
+                let k = ar.int(x.floor());
+                return Some(vec![Lemma::Split(ar.le(t, k), true)]);
+            }
+        }
+        Some(vec![])
+    }
+
+    fn equalities(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
+        let mut out = vec![];
+        let n = self.eg.nodes.len();
+        let mut vals: Vec<Option<Rat>> = vec![None; n];
+        let mut rep: FxHashMap<u32, usize> = FxHashMap::default();
+        for i in 0..n {
+            let t = self.eg.nodes[i].t;
+            if ar.sort(t) != Sort::Int {
+                continue;
+            }
+            vals[i] = Some(self.arith_value(ar, t)?);
+            let r = self.eg.root(i as u32);
+            let j = *rep.entry(r).or_insert(i);
+            if vals[j] != vals[i] {
+                out.push(Lemma::Split(ar.eq_raw(self.eg.nodes[j].t, t), true));
+            }
+        }
+        if !out.is_empty() {
+            return Some(out);
+        }
+        for v in 0..self.atoms.len() {
+            let t = self.atoms[v];
+            if self.val[v] < 0 && ar.op(t) == Op::Eq && ar.sort(ar.arg(t, 0)) == Sort::Int {
+                let (a, b) = (ar.arg(t, 0), ar.arg(t, 1));
+                if self.arith_value(ar, a)? == self.arith_value(ar, b)? {
+                    out.push(Lemma::Rule(Rule::Trichotomy(a, b), 0));
+                }
+            }
+        }
+        if !out.is_empty() {
+            return Some(out);
+        }
+        let mut table: FxHashMap<u64, u32> = FxHashMap::default();
+        for i in 0..n as u32 {
+            let nd = &self.eg.nodes[i as usize];
+            let op = ar.op(nd.t);
+            if nd.opaque || matches!(op, Op::Lin | Op::Eq) {
+                continue;
+            }
+            let args = ar.args(nd.t).len();
+            if !(0..args).any(|k| ar.sort(ar.arg(nd.t, k)) == Sort::Int) {
+                continue;
+            }
+            let mut h = dream_base::hash::FxHasher::default();
+            h.write_u64(op as u64 | (ar.node(nd.t).k.0 as u64) << 8);
+            h.write_u64(ar.payload(nd.t));
+            for k in 0..args {
+                let a = self.eg.node_arg(ar, i, k);
+                match vals[a as usize] {
+                    Some(v) => h.write_u64(v.n as u64),
+                    None => h.write_u32(self.eg.root(a)),
+                }
+            }
+            let j = *table.entry(h.finish()).or_insert(i);
+            if self.eg.root(j) == self.eg.root(i) || ar.op(self.eg.nodes[j as usize].t) != op {
+                continue;
+            }
+            for k in 0..args.min(ar.args(self.eg.nodes[j as usize].t).len()) {
+                let (a, b) = (self.eg.node_arg(ar, i, k), self.eg.node_arg(ar, j, k));
+                if self.eg.root(a) != self.eg.root(b) && vals[a as usize].is_some() && vals[a as usize] == vals[b as usize] {
+                    out.push(Lemma::Split(ar.eq_raw(self.eg.nodes[a as usize].t, self.eg.nodes[b as usize].t), true));
+                }
+            }
+        }
+        out.retain(|l| if let Lemma::Split(t, _) = l { !self.var_of.contains_key(t) } else { true });
+        let ranks = &self.eg.by_op[Op::Rank as usize];
+        let mut by_value: FxHashMap<(u64, i128), u32> = FxHashMap::default();
+        for &r in ranks {
+            let t = self.eg.nodes[r as usize].t;
+            let j = *by_value.entry((ar.payload(t), vals[r as usize]?.n)).or_insert(r);
+            if j != r && ar.payload(t) & 1 == 1 {
+                let (a, b) = (self.eg.node_arg(ar, r, 0), self.eg.node_arg(ar, j, 0));
+                if self.eg.root(a) != self.eg.root(b) {
+                    out.push(Lemma::Rule(Rule::RankInjective(self.eg.nodes[j as usize].t, t), 0));
+                }
+            }
+        }
+        Some(out)
+    }
+
+    fn observers(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
+        let mut out = vec![];
+        for op in [Op::Fld, Op::Tag, Op::Len, Op::Sel, Op::Cnt] {
+            for &o in &self.eg.by_op[op as usize] {
+                let x = self.eg.node_arg(ar, o, 0);
+                let ot = self.eg.nodes[o as usize].t;
+                for u in self.eg.members(x) {
+                    let ut = self.eg.nodes[u as usize].t;
+                    if u != x && is_builder(ar.op(ut)) && ar.node(ut).k == ar.node(self.eg.nodes[x as usize].t).k {
+                        out.push(Lemma::Rule(Rule::Observe(ot, ut), self.node_gen[o as usize]));
+                    }
+                }
+            }
+        }
+        let mut seen: FxHashMap<u32, u32> = FxHashMap::default();
+        for &m in &self.eg.by_op[Op::Mk as usize] {
+            let j = *seen.entry(self.eg.root(m)).or_insert(m);
+            if j != m {
+                out.push(Lemma::Rule(Rule::MkInjective(self.eg.nodes[j as usize].t, self.eg.nodes[m as usize].t), 0));
+            }
+        }
+        Some(out)
+    }
+
+    fn sequences(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
+        let mut out = vec![];
+        for i in 0..self.eg.by_op[Op::Sel as usize].len() {
+            let o = self.eg.by_op[Op::Sel as usize][i];
+            let g = self.node_gen[o as usize];
+            if g > 3 {
+                continue;
+            }
+            let root = self.eg.root(self.eg.node_arg(ar, o, 0));
+            let j = ar.arg(self.eg.nodes[o as usize].t, 1);
+            for k in 0..self.eg.nodes[root as usize].parents.len() {
+                let p = self.eg.nodes[root as usize].parents[k];
+                let pt = self.eg.nodes[p as usize].t;
+                let first = matches!(ar.op(pt), Op::Store | Op::Sub | Op::Cat) && self.eg.root(self.eg.node_arg(ar, p, 0)) == root;
+                let second = ar.op(pt) == Op::Cat && self.eg.root(self.eg.node_arg(ar, p, 1)) == root;
+                if !(first || second) || !self.touched.insert((o, p)) {
+                    continue;
+                }
+                if first {
+                    let at = if ar.op(pt) == Op::Sub {
+                        let lo = ar.arg(pt, 1);
+                        ar.sub(j, lo)
+                    } else {
+                        j
+                    };
+                    out.push(Lemma::Touch(ar.sel(pt, at), g));
+                }
+                if second {
+                    let left = ar.arg(pt, 0);
+                    let n = ar.seq_len(left);
+                    let at = ar.add(j, n);
+                    out.push(Lemma::Touch(ar.sel(pt, at), g));
+                }
+            }
+        }
+        self.multisets(ar, &mut out);
+        Some(out)
+    }
+
+    fn multisets(&mut self, ar: &mut Arena, out: &mut Vec<Lemma>) {
+        let cnts = self.eg.by_op[Op::Cnt as usize].clone();
+        for (x, &c) in cnts.iter().enumerate() {
+            for &d in &cnts[..x] {
+                let (ct, dt) = (self.eg.nodes[c as usize].t, self.eg.nodes[d as usize].t);
+                let (u, v) = (ar.arg(ct, 0), ar.arg(dt, 0));
+                if ar.op(u) != Op::Sub || ar.op(v) != Op::Sub || ar.arg(u, 0) != ar.arg(v, 0) || ar.arg(ct, 1) != ar.arg(dt, 1) {
+                    continue;
+                }
+                let g = self.node_gen[c as usize].max(self.node_gen[d as usize]);
+                if g > 4 {
+                    continue;
+                }
+                for (p, q, a, b) in [(ct, dt, u, v), (dt, ct, v, u)] {
+                    if self.arith_value(ar, ar.arg(a, 2)) == self.arith_value(ar, ar.arg(b, 1)) {
+                        out.push(Lemma::Rule(Rule::CntJoin(p, q), g));
+                    }
+                }
+            }
+        }
+        let perms: Vec<T> = (0..self.atoms.len()).filter(|&v| self.val[v] > 0 && ar.op(self.atoms[v]) == Op::Perm).map(|v| self.atoms[v]).collect();
+        for p in perms {
+            for side in 0..2 {
+                let root = self.eg.root(self.eg.of[&ar.arg(p, side)]);
+                for &c in &cnts {
+                    if self.eg.root(self.eg.node_arg(ar, c, 0)) != root {
+                        continue;
+                    }
+                    let g = self.node_gen[c as usize];
+                    let ct = self.eg.nodes[c as usize].t;
+                    let w = ar.arg(ct, 1);
+                    out.push(Lemma::Rule(Rule::PermPos(p, w), g));
+                    let wr = self.eg.root(self.eg.of[&w]);
+                    let present = self.eg.members(wr).any(|m| ar.op(self.eg.nodes[m as usize].t) == Op::Sel && self.eg.root(self.eg.node_arg(ar, m, 0)) == root);
+                    if g < 5 && !present {
+                        out.push(Lemma::Rule(Rule::CntIdx(ct), g));
+                    }
+                }
+                for &o in &self.eg.by_op[Op::Sel as usize] {
+                    let g = self.node_gen[o as usize];
+                    let ot = self.eg.nodes[o as usize].t;
+                    if g < 3 && ar.op(ar.arg(ot, 1)) != Op::Idx && self.eg.root(self.eg.node_arg(ar, o, 0)) == root {
+                        out.push(Lemma::Rule(Rule::CntSel(ar.arg(ot, 0), ar.arg(ot, 1)), g));
+                    }
+                }
+            }
+        }
+    }
+
+    fn poly_value(&self, ar: &Arena, t: T) -> Option<Rat> {
+        let l = ar.lin(t);
+        let mut r = Rat::int(l.k);
+        for (a, c) in l.v {
+            let v = match self.arith_value(ar, a) {
+                Some(v) => v,
+                None if ar.op(a) == Op::Mul => {
+                    let mut p = Rat::ONE;
+                    for &f in ar.args(a) {
+                        p = p.mul(self.arith_value(ar, f)?).ok()?;
+                    }
+                    p
+                }
+                None => return None,
+            };
+            r = r.add(v.mul(Rat::int(c)).ok()?).ok()?;
+        }
+        Some(r)
+    }
+
+    fn signed_forms(&mut self, ar: &mut Arena, p: T) -> Vec<T> {
+        let mut out = vec![];
+        if let Some(&v) = self.avar.get(&p) {
+            let (lo, hi) = self.sx.bounds(v);
+            if let Some(b) = lo {
+                out.push(ar.add_k(p, -b.v));
+            }
+            if let Some(b) = hi {
+                let n = ar.neg(p);
+                out.push(ar.add_k(n, b.v));
+            }
+        }
+        for v in 0..self.atoms.len() {
+            let t = self.atoms[v];
+            if self.val[v] == 0 || ar.op(t) != Op::Le {
+                continue;
+            }
+            let f = ar.arg(t, 0);
+            if ar.op(f) != Op::Lin || ar.args(f).len() < 2 || !ar.args(f).contains(&p) || ar.args(f).iter().any(|&a| ar.op(a) == Op::Mul) {
+                continue;
+            }
+            out.push(if self.val[v] > 0 { ar.neg(f) } else { ar.add_k(f, -1) });
+        }
+        out.truncate(12);
+        out
+    }
+
+    fn nonlinear(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
+        let mut out = vec![];
+        for i in 0..self.eg.by_op[Op::Mul as usize].len() {
+            let m = self.eg.by_op[Op::Mul as usize][i];
+            let g = self.node_gen[m as usize];
+            let t = self.eg.nodes[m as usize].t;
+            let fs = ar.args(t).to_vec();
+            let have = self.arith_value(ar, t)?;
+            let mut want = Rat::ONE;
+            for &f in &fs {
+                want = want.mul(self.arith_value(ar, f)?).ok()?;
+            }
+            if have == want || g > 4 {
+                continue;
+            }
+            for k in 0..fs.len() {
+                if k > 0 && fs[k] == fs[k - 1] {
+                    continue;
+                }
+                let p = fs[k];
+                let mut rest = fs.clone();
+                rest.remove(k);
+                let q = rest[1..].iter().fold(rest[0], |a, b| ar.mul(a, *b));
+                if self.arith_value(ar, p)?.is_zero() && !have.is_zero() {
+                    out.push(Lemma::Rule(Rule::MulZero(p, q), g));
+                }
+                let (ps, qs) = (self.signed_forms(ar, p), self.signed_forms(ar, q));
+                for &a in &ps {
+                    for &b in &qs {
+                        if out.len() >= NONLINEAR_PER_ROUND {
+                            return Some(out);
+                        }
+                        let e = ar.mul(a, b);
+                        if self.poly_value(ar, e).is_some_and(|v| v.n < 0) && !self.done.contains(&Task::Rule(Rule::MulPos(a, b))) {
+                            out.push(Lemma::Rule(Rule::MulPos(a, b), g));
+                        }
+                    }
+                }
+                if fs.len() == 2 {
+                    break;
+                }
+            }
+            if out.is_empty() && fs.len() == 2 {
+                let (x, y) = (self.arith_value(ar, fs[0])?.n, self.arith_value(ar, fs[1])?.n);
+                let (p, q) = (ar.add_k(fs[0], -x), ar.add_k(fs[1], -y));
+                let (np, nq) = (ar.neg(p), ar.neg(q));
+                let pairs = if want.less(have).ok()? { [(p, nq), (np, q)] } else { [(p, q), (np, nq)] };
+                out.extend(pairs.map(|(a, b)| Lemma::Rule(Rule::MulPos(a, b), g)));
+            }
+        }
+        Some(out)
+    }
+
+    fn quantifiers(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
+        let mut out = vec![];
+        for i in 0..self.foralls.len() {
+            let f = self.foralls[i];
+            if self.val[self.var_of[&f] as usize] <= 0 {
+                continue;
+            }
+            for (args, g) in self.matches(ar, f) {
+                if out.len() >= INSTANCES_PER_ROUND {
+                    break;
+                }
+                if self.instances.contains(&(f, args.clone())) {
+                    continue;
+                }
+                let body = ar.instantiate(f, &args);
+                if self.holds(ar, body, 0) == Some(true) {
+                    continue;
+                }
+                self.instances.insert((f, args.clone()));
+                out.push(Lemma::Instance(f, args, g));
+            }
+        }
+        if self.instances.len() > self.limits.unwrap().instances as usize {
+            return None;
+        }
+        Some(out)
+    }
+
+    fn holds(&self, ar: &Arena, t: T, depth: u32) -> Option<bool> {
+        if let Some(&v) = self.var_of.get(&t)
+            && self.val[v as usize] != 0
+        {
+            return Some(self.val[v as usize] > 0);
+        }
+        if depth > 12 {
+            return None;
+        }
+        let sub = |x: T| self.holds(ar, x, depth + 1);
+        match ar.op(t) {
+            Op::True => Some(true),
+            Op::False => Some(false),
+            Op::Not => sub(ar.arg(t, 0)).map(|b| !b),
+            Op::And | Op::Or => {
+                let stop = ar.op(t) == Op::Or;
+                let mut unknown = false;
+                for &a in ar.args(t) {
+                    match sub(a) {
+                        Some(b) if b == stop => return Some(stop),
+                        None => unknown = true,
+                        _ => {}
+                    }
+                }
+                (!unknown).then_some(!stop)
+            }
+            Op::Iff => Some(sub(ar.arg(t, 0))? == sub(ar.arg(t, 1))?),
+            Op::Ite => {
+                if sub(ar.arg(t, 0))? {
+                    sub(ar.arg(t, 1))
+                } else {
+                    sub(ar.arg(t, 2))
+                }
+            }
+            Op::Le => self.arith_value(ar, ar.arg(t, 0)).map(|v| v.n <= 0),
+            _ => None,
+        }
+    }
+}
