@@ -147,6 +147,9 @@ impl<'a, 'p> Keys<'a, 'p> {
             None => View::Whole,
         }
     }
+    fn root(&self, def: DefId) -> Node {
+        (def, if self.view(def, View::Whole) == View::Deep { View::Deep } else { View::Whole })
+    }
     fn impls(&'a self) -> Hash128 {
         let mut d = self.digest();
         for (def, i) in self.sh.p.impls.iter() {
@@ -260,9 +263,28 @@ impl Settled {
     }
 }
 
+pub fn rest_on(p: &Program, defs: impl Iterator<Item = DefId>, on: &FxHashSet<DefId>) -> FxHashSet<DefId> {
+    let sh = Shared::new(p);
+    let k = Keys { sh: &sh, paths: Cow::Owned(vec![Hash128::default(); p.defs.len()]), types: Default::default() };
+    let mut mentioned: FxHashMap<Node, Vec<DefId>> = FxHashMap::default();
+    let mut rests = |root: DefId| {
+        let mut open = vec![k.root(root)];
+        let mut seen: FxHashSet<Node> = open.iter().copied().collect();
+        while let Some(n) = open.pop() {
+            if on.contains(&n.0) {
+                return true;
+            }
+            let mentions = mentioned.entry(n).or_insert_with(|| k.own(n.0, n.1).mentions);
+            open.extend(mentions.iter().map(|d| (*d, k.view(*d, n.1))).filter(|m| seen.insert(*m)));
+        }
+        false
+    };
+    defs.filter(|d| rests(*d)).collect()
+}
+
 pub fn keys(sh: &Shared, work: &[DefId], configuration: u64) -> (Vec<Key>, Closures) {
     let k = Keys { sh, paths: sh.settled().map_or_else(|| Cow::Owned(paths(sh.p)), |s| Cow::Borrowed(&s.paths[..])), types: Default::default() };
-    let roots: Vec<Node> = work.iter().map(|d| (*d, if k.view(*d, View::Whole) == View::Deep { View::Deep } else { View::Whole })).collect();
+    let roots: Vec<Node> = work.iter().map(|d| k.root(*d)).collect();
     let mut own: FxHashMap<Node, (Own, Reads)> = FxHashMap::default();
     let mut seen: FxHashSet<Node> = roots.iter().copied().collect();
     let mut wave = roots.clone();

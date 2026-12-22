@@ -347,6 +347,7 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema:
     let proofs = store.map(Proofs);
     let proven = timings.phase("prove", || dream_prove::prove_and_keep(program, options, proofs.as_ref().map(|c| c as _)));
     (found.proven, found.assumptions) = (proven.diags, proven.assumptions);
+    damage.forget_caused(program, &mut found.proven);
     timings.work(proven.stats.checks as usize, "checks");
     let unproven = diagnostics::hold(without_owners(&found.proven), sources);
     if unproven || !damage.is_empty() || diagnostics::hold(keep_ledger(ledger, program, &found.assumptions, o)?, sources) {

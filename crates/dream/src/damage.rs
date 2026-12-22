@@ -6,6 +6,7 @@ use dream_thir::{Body, DefId, Program, Ty, TyKind, flags};
 pub struct Damage {
     places: Vec<Span>,
     names: FxHashSet<String>,
+    left_out: FxHashSet<DefId>,
 }
 
 fn members(kind: ItemKind) -> dream_base::List<ItemId> {
@@ -93,11 +94,20 @@ impl Damage {
         in_place(d) && p.body(d).is_none_or(whole)
     }
 
-    pub fn leave_out(&self, p: &mut Program, defs: impl Iterator<Item = DefId>) -> Vec<DefId> {
+    pub fn leave_out(&mut self, p: &mut Program, defs: impl Iterator<Item = DefId>) -> Vec<DefId> {
         let unsound: Vec<DefId> = defs.filter(|d| p.body(*d).is_some() && !self.is_sound(p, *d)).collect();
         for d in &unsound {
             p.bodies[*d] = None;
         }
+        self.left_out.extend(&unsound);
         unsound
+    }
+
+    pub fn forget_caused(&self, p: &Program, unproven: &mut Vec<(DefId, Diag)>) {
+        if !self.left_out.is_empty() && !unproven.is_empty() {
+            let blamed: FxHashSet<DefId> = unproven.iter().map(|d| d.0).collect();
+            let caused = dream_prove::rest_on(p, blamed.into_iter(), &self.left_out);
+            unproven.retain(|d| !caused.contains(&d.0));
+        }
     }
 }

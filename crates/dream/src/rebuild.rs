@@ -170,6 +170,7 @@ pub fn rebuild(o: &Options, state: &mut State, ledger: &Path, store: &Store, out
     }
     again.sort_unstable();
     replace(proven, &again, diags);
+    damage.forget_caused(program, proven);
     let failed = shown.add(&without_owners(proven)) || !damage.is_empty();
     if failed || shown.add(&keep_ledger(ledger, program, assumptions, o)?) {
         shown.report();

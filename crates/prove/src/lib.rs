@@ -22,7 +22,7 @@ mod visit;
 use ctx::Why;
 use discharge::Engine;
 pub use discharge::Stats;
-pub use keys::ProofCache;
+pub use keys::{ProofCache, rest_on};
 use dream_base::{Diag, FxHashSet, par::par_map};
 use dream_thir::reads::{Read, Reads, separately};
 use dream_thir::*;

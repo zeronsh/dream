@@ -38,6 +38,23 @@ fn errors_of_every_phase_are_reported_at_once() {
 }
 
 #[test]
+fn a_function_is_not_blamed_for_the_error_in_another_one_it_relies_on() {
+    let working = "fn least(n: usize) -> usize\n    ensures result <= n\n{\n    n / 2\n}\n\nfn relies(n: usize) -> usize\n    ensures result <= n\n{\n    least(n)\n}\n\nfn wrong(n: usize) -> usize\n    ensures result <= n\n{\n    n\n}\n\nfn main() {\n    relies(3)\n    wrong(3)\n}\n";
+    let broken = working.replace("n / 2", "\"half\"").replace("{\n    n\n}", "{\n    n / 1 | 1\n}");
+    let dir = with("blame", working);
+    for _ in 0..2 {
+        assert_eq!(dream(&dir, &["build", "-o", "program", "main.dream"]).status.code(), Some(0));
+        let _ = std::fs::remove_file(dir.join("program"));
+    }
+    std::fs::write(dir.join("main.dream"), broken).unwrap();
+    for how in [&["check", "main.dream"][..], &["build", "-o", "program", "main.dream"], &["build", "--no-cache", "-o", "program", "main.dream"]] {
+        let text = stderr(&dream(&dir, how));
+        let shown: Vec<&str> = text.lines().filter(|l| l.starts_with("main.dream:")).collect();
+        assert!(shown.len() == 2 && shown.iter().any(|l| l.contains(":4:5: error E0200")) && shown.iter().any(|l| l.contains("E0701")) && !text.contains("relies"), "{how:?}: {text}");
+    }
+}
+
+#[test]
 fn fixes_are_applied_until_none_is_left() {
     let dir = with(
         "fix",
