@@ -49,6 +49,14 @@ A declaration with a syntax error is left as it is; everything around it is form
 With `-` the program is read from standard input and written to standard output.
 With `--range=FIRST:LAST` only the statements or declarations on these lines are formatted.
 With `--check` nothing is written: it names the files that would change and exits with 1 if there are any.",
+    Highlight "highlight" "print a file in colors, as HTML or as JSON" "[--format=ansi|html|json] [--tokens] FILE | -"
+"The colors come from the compiler: types, services, errors, macros, mutable variables (underlined) and uses that
+move a value (italic) are told apart by what they are, not by how they are spelled. Where the program has errors,
+names are judged by their place in the text.
+
+`ansi` prints plain text when it is not a terminal; `--color=always` changes that. `html` is a whole page, light or
+dark as the reader prefers. `json` has one span per word: `start` and `end` in bytes, `line`, `column`, `class` and `modifiers`.
+With `--tokens` only this one file is looked at, and nothing is checked.",
     Bench "bench" "compile with optimizations and measure run time" "[FILE | DIRECTORY] [ARGS]"
 "Runs the program repeatedly and shows its time and memory.",
     Clean "clean" "delete the `.dream` directory" "[DIRECTORY]"
@@ -81,6 +89,22 @@ pub enum Color {
     Auto,
     Always,
     Never,
+}
+impl Color {
+    pub fn wanted(self, terminal: bool) -> bool {
+        match self {
+            Color::Always => true,
+            Color::Never => false,
+            Color::Auto => terminal && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()) && std::env::var_os("TERM").is_none_or(|t| t != "dumb"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shape {
+    Ansi,
+    Html,
+    Json,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -126,6 +150,8 @@ pub struct Options {
     pub words: Vec<String>,
     pub search: bool,
     pub range: Option<(usize, usize)>,
+    pub shape: Option<Shape>,
+    pub tokens_only: bool,
     pub cache: Cache,
     pub diagnostics: Option<Style>,
     pub color: Color,
@@ -249,6 +275,8 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         words: vec![],
         search: false,
         range: None,
+        shape: None,
+        tokens_only: false,
         cache: Cache::Project,
         diagnostics: None,
         color: Color::Auto,
@@ -285,7 +313,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             None if text.starts_with("-j") && text.len() > 2 => ("-j", Some(text[2..].to_owned())),
             None => (&text[..], None),
         };
-        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range");
+        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format");
         if inline.is_some() && !takes_value {
             return Err(format!("`{name}` does not take a value"));
         }
@@ -333,6 +361,15 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             }
             "--search" if command == Command::Api => o.search = true,
             "--json" => o.diagnostics = Some(Style::Json),
+            "--tokens" if command == Command::Highlight => o.tokens_only = true,
+            "--format" if command == Command::Highlight => {
+                o.shape = Some(match &*value()?.to_string_lossy() {
+                    "ansi" => Shape::Ansi,
+                    "html" => Shape::Html,
+                    "json" => Shape::Json,
+                    other => return Err(format!("`--format` is `ansi`, `html` or `json`, not `{other}`")),
+                });
+            }
             "--all" => o.check_all = true,
             "--check-proofs" => o.check_proofs = true,
             "--check-facts" => o.check_facts = true,

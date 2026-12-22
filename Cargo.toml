@@ -14,6 +14,7 @@ dream-ast = { path = "crates/ast" }
 dream-parse = { path = "crates/parse" }
 dream-fmt = { path = "crates/fmt" }
 dream-expand = { path = "crates/expand" }
+dream-highlight = { path = "crates/highlight" }
 dream-thir = { path = "crates/thir" }
 dream-sema = { path = "crates/sema" }
 dream-borrow = { path = "crates/borrow" }

@@ -1,0 +1,65 @@
+use std.map.Map
+use std.os.IoError as Trouble
+
+const LIMIT: u32 = 3
+
+@derive(Eq)
+enum Failure { Empty, Small(u32) }
+
+service Counter { fn next() -> u32 }
+
+struct Fixed { start: u32 }
+
+impl Counter for Fixed { fn next(self) -> u32 { self.start } }
+
+trait Sized2 { fn size(self) -> usize }
+
+impl Sized2 for String { fn size(self) -> usize { self.len } }
+
+macro twice(x: Code) -> Code { quote { $x + $x } }
+
+linear struct Handle { id: u32 }
+
+fn close(move h: Handle) { let Handle { id } = move h }
+
+fn half(n: u32) -> u32
+    requires n > 0
+    ensures result * 2 <= old(n)
+{
+    n / 2
+}
+
+fn pick<T: Copy>(xs: [T], at: usize) -> T
+    fails Failure
+{
+    if at >= xs.len { fail Failure.Small(at as u32) }
+    xs[at]
+}
+
+fn work(move text: String, mut total: u32)
+    needs Counter, Alloc
+    fails Failure
+{
+    var names: Map<String, u32> = Map.new()
+    let n = Counter.next()
+    total += n
+    names.insert(move text, twice! { n })
+    if n > LIMIT { fail Empty }
+}
+
+law halves {
+    any n: u32
+    n > 0 implies n / 2 < n
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Counter = Fixed { start: 1 }
+    var total = 0u32
+    work("a".to_string(), mut total) catch {
+        Failure.Empty => {}
+        Small(k) => Out.println("{k:>3}")
+    }
+    for x in [1, 2, 3].iter().map(|x| x * 2) { Out.println("{x}") }
+}

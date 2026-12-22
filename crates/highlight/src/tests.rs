@@ -1,0 +1,138 @@
+use crate::{Class, Modifiers, Piece, ansi, html, json, tokens};
+use dream_ast::TokenKind;
+use dream_base::par::par_map;
+use dream_base::{SourceMap, json::Json};
+use std::path::{Path, PathBuf};
+
+fn pieces(text: &str) -> Vec<Piece> {
+    let mut sources = SourceMap::default();
+    let id = sources.add("a.dream", "a", text);
+    let (ast, _) = dream_parse::parse_file(id, sources.file(id));
+    crate::highlight(sources.file(id), &ast, None)
+}
+fn shown(text: &str) -> String {
+    let name = |p: &Piece| std::iter::once(p.class.name()).chain(p.modifiers.names()).collect::<Vec<_>>().join("+");
+    pieces(text).iter().filter(|p| !matches!(p.class, Class::Punctuation | Class::Operator)).map(|p| format!("{} {}\n", text[p.range.clone()].escape_debug(), name(p))).collect()
+}
+#[track_caller]
+fn check(text: &str, wanted: &str) {
+    let trimmed: String = wanted.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| format!("{l}\n")).collect();
+    assert_eq!(shown(text), trimmed);
+}
+
+fn dream_files() -> Vec<(PathBuf, String)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let mut found = vec![];
+    let mut pending: Vec<PathBuf> = ["std", "examples", "tests", "bench", "crates"].iter().map(|d| root.join(d)).collect();
+    while let Some(dir) = pending.pop() {
+        for path in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "dream") {
+                found.push(path);
+            }
+        }
+    }
+    assert!(found.len() > 500);
+    found.into_iter().filter_map(|p| Some((p.clone(), std::fs::read_to_string(p).ok()?))).collect()
+}
+
+fn problem(text: &str) -> Option<String> {
+    let mut at = 0;
+    for p in pieces(text) {
+        if p.range.start < at || p.range.is_empty() {
+            return Some(format!("pieces overlap at {at}"));
+        }
+        if !text[at..p.range.start].trim().is_empty() {
+            return Some(format!("nothing covers `{}` at {at}", &text[at..p.range.start]));
+        }
+        at = p.range.end;
+    }
+    if text[at..].trim().is_empty() { None } else { Some(format!("nothing covers the end at {at}")) }
+}
+
+#[test]
+fn every_character_of_every_file_has_one_class() {
+    let files = dream_files();
+    let wrong: Vec<String> = par_map(files.len(), 1, |i| {
+        let (path, text) = &files[i];
+        let cut = (0..=text.len() / 2).rev().find(|n| text.is_char_boundary(*n)).unwrap();
+        let without_brackets = text.replace('}', "").replace('(', "[");
+        [&text[..], &text[..cut], &text[cut..], &without_brackets].into_iter().find_map(problem).map(|w| format!("{}: {w}", path.display()))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn keywords_are_keywords_and_strings_are_strings() {
+    for k in (0..=TokenKind::Eof as u8).map(TokenKind::from_code).filter(|k| k.is_keyword()) {
+        assert!(matches!(tokens::keyword(k), Class::Keyword | Class::Contract | Class::Literal));
+        let text = format!("fn f() {{ x.{} }}", k.text());
+        assert_eq!(pieces(&text).iter().rev().nth(1).unwrap().class, Class::Field, "{text}");
+    }
+}
+
+#[test]
+fn strings_are_taken_apart() {
+    check(
+        "fn f() { \"a\\n{x:>4}\\u{e9}{\"b{y}\"}\\}\" }",
+        r#"
+        fn keyword
+        f function+declaration
+        \"a string
+        \\n escape
+        { interpolation
+        x variable
+        :>4 format
+        } interpolation
+        \\u{e9} escape
+        { interpolation
+        \"b string
+        { interpolation
+        y variable
+        } interpolation
+        \" string
+        } interpolation
+        \\} escape
+        \" string
+        "#,
+    );
+    check(
+        "const A: u8 = r#\"{x}\\n\"# b\"\\x00z\" '\\'' b'a' 0x1f_u8 1.5e3",
+        r##"
+        const keyword
+        A constant+declaration
+        u8 primitive
+        r#\"{x}\\n\"# string
+        b\" string
+        \\x00 escape
+        z\" string
+        \' char
+        \\\' escape
+        \' char
+        b\'a\' char
+        0x1f_u8 number
+        1.5e3 number
+        "##,
+    );
+}
+
+#[test]
+fn printing() {
+    let text = "fn f(mut a: i32) { \"<{a}>\" /* 1\n2 */ }\n";
+    let found = pieces(text);
+    let plain = |s: &str| s.split("\x1b[").enumerate().map(|(i, p)| if i == 0 { p } else { p.split_once('m').unwrap().1 }).collect::<String>();
+    let colored = ansi(text, &found);
+    assert_eq!(plain(&colored), text);
+    assert!(colored.contains("\x1b[4ma\x1b[0m") && colored.lines().all(|l| l.matches("\x1b[").count() % 2 == 0), "{colored:?}");
+    let page = html("a<b", text, &found);
+    assert!(page.contains("<title>a&lt;b</title>") && page.contains("&lt;</span>") && page.contains("class=\"parameter declaration mutable\">a<"), "{page}");
+    let spans = Json::parse(&json("a \"b\"", false, text, &found)).unwrap();
+    assert_eq!(spans.get("spans").list().len(), found.len());
+    let last = spans.get("spans").list().last().unwrap();
+    assert_eq!((last.get("line").index(), last.get("column").index()), (Some(2), Some(6)));
+    assert_eq!(found.iter().filter(|p| p.modifiers.has(Modifiers::MUTABLE)).count(), 2);
+}

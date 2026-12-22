@@ -1,0 +1,13 @@
+[package]
+name = "dream-highlight"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[dependencies]
+dream-base.workspace = true
+dream-ast.workspace = true
+dream-parse.workspace = true
+dream-thir.workspace = true
+dream-sema.workspace = true
+[lints]
+workspace = true

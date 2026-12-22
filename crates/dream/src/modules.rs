@@ -1,4 +1,5 @@
 use dream_ast::{Ast, ItemKind, UseTree};
+use crate::analysis::Texts;
 use dream_base::par::{par_map, par_map_large};
 use dream_base::{Diag, FileId, FxHashSet, List, SourceMap};
 use std::path::{Path, PathBuf};
@@ -54,6 +55,7 @@ pub struct Loader {
     std_override: Option<PathBuf>,
     prebuilt: bool,
     requested: FxHashSet<String>,
+    texts: Texts,
 }
 
 struct Found {
@@ -96,13 +98,21 @@ fn use_path(ast: &Ast, tree: &UseTree, prefix: &mut Vec<&'static str>, out: &mut
 
 impl Loader {
     pub fn new(root: &Path, std_override: Option<PathBuf>, loaded: Loaded) -> Loader {
-        Loader { root: root.into(), std_override, prebuilt: !loaded.asts.is_empty(), requested: Default::default(), loaded }
+        Loader { root: root.into(), std_override, prebuilt: !loaded.asts.is_empty(), requested: Default::default(), texts: Texts::default(), loaded }
+    }
+    pub fn with_texts(self, texts: Texts) -> Loader {
+        Loader { texts, ..self }
+    }
+    fn read(texts: &Texts, path: &Path) -> Result<Arc<str>, String> {
+        match texts.get(path) {
+            Some(text) => Ok(text.clone()),
+            None => std::fs::read_to_string(path).map(Into::into).map_err(|e| format!("cannot read {}: {e}", path.display())),
+        }
     }
 
     pub fn load(&mut self, files: &[(PathBuf, String)], modules: &[String]) -> Result<(), String> {
         let read = |(path, module): &(PathBuf, String)| {
-            let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-            Ok((path.clone(), module.clone(), text.into()))
+            Ok((path.clone(), module.clone(), Loader::read(&self.texts, path)?))
         };
         self.load_texts(files.iter().map(read).collect::<Result<_, String>>()?, modules)
     }
@@ -131,7 +141,7 @@ impl Loader {
     }
 
     fn find(&mut self, wanted: &[Vec<String>]) -> Result<Vec<(String, Found)>, String> {
-        let (root, prebuilt) = (&self.root, self.prebuilt);
+        let (root, prebuilt, texts) = (&self.root, self.prebuilt, &self.texts);
         let std_override = self.std_override.as_deref();
         let results = par_map(wanted.len(), 4, |i| {
             let mut stamps = vec![];
@@ -156,10 +166,10 @@ impl Loader {
                 let path = path.with_added_extension("dream");
                 let state = FileState::of(&path);
                 stamps.push(Stamp { path: path.clone(), state });
-                if state.is_some() {
-                    let lookup = match std::fs::read_to_string(&path) {
-                        Ok(text) => Lookup::Module(module, Found { path, text: text.into() }),
-                        Err(e) => Lookup::Failed(format!("cannot read {}: {e}", path.display())),
+                if state.is_some() || texts.contains_key(&path) {
+                    let lookup = match Loader::read(texts, &path) {
+                        Ok(text) => Lookup::Module(module, Found { path, text }),
+                        Err(message) => Lookup::Failed(message),
                     };
                     return (stamps, lookup);
                 }

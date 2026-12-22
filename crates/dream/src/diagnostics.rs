@@ -58,14 +58,9 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 pub fn configure(style: Option<Style>, color: Color) {
     let asked = || std::env::var("DREAM_DIAGNOSTICS").ok().and_then(|name| Style::named(&name));
     let style = style.or_else(asked).unwrap_or(if std::io::stderr().is_terminal() { Style::Text } else { Style::Brief });
-    let wanted = match color {
-        Color::Always => true,
-        Color::Never => false,
-        Color::Auto => std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()) && std::env::var_os("TERM").is_none_or(|t| t != "dumb"),
-    };
     let mut s = state();
     s.style = style;
-    s.color = wanted && style != Style::Json;
+    s.color = color.wanted(std::io::stderr().is_terminal()) && style != Style::Json;
 }
 
 fn write(text: &str) {

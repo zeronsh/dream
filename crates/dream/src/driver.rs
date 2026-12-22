@@ -4,7 +4,7 @@ use crate::library::Library;
 use crate::modules::{Loaded, Loader, Stamp};
 use crate::timing::Timings;
 use crate::state::{Found, Loading, State};
-use crate::{api, EXIT_FAILURE, EXIT_INTERNAL, bench, checks, diagnostics, fingerprint, fix, format, generate, process, query, rebuild, state};
+use crate::{EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, format, generate, highlight, process, query, rebuild, state};
 use dream_base::image::{self, Zone};
 use dream_base::{Diag, Hash128, SourceMap};
 use dream_prove::ledger::Ledger;
@@ -42,8 +42,12 @@ impl Project {
         if !file.is_file() {
             return Err(format!("{} does not exist", file.display()));
         }
-        let module = file.file_stem().and_then(|s| s.to_str()).ok_or("the root file needs a name")?.to_owned();
         let modules_root = file.parent().unwrap_or(Path::new("")).to_owned();
+        Project::around(&modules_root, &file)
+    }
+    pub fn around(modules_root: &Path, file: &Path) -> Result<Project, String> {
+        let (file, modules_root) = (file.to_owned(), modules_root.to_owned());
+        let module = file.file_stem().and_then(|s| s.to_str()).ok_or("the root file needs a name")?.to_owned();
         let std = Some(modules_root.clone()).filter(|d| is_std(d));
         let in_src = modules_root.file_name().is_some_and(|n| n == "src");
         let directory = if in_src { modules_root.parent().unwrap_or(Path::new("")).to_owned() } else { modules_root.clone() };
@@ -86,6 +90,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         Command::Fmt => format::run(o),
         Command::Api => api::run(o),
         Command::Query => query::run(o),
+        Command::Highlight => highlight::run(o),
         _ => compile(o),
     }
 }

@@ -12,6 +12,10 @@ fn main() -> ExitCode {
         if cfg!(panic = "unwind") && dream_base::crash::note(info) {
             return;
         }
+        if let Some(finish) = dream_base::crash::last_resort() {
+            finish();
+            std::process::exit(0);
+        }
         if diagnostics::release() {
             diagnostics::summarize();
             std::process::exit(EXIT_FAILURE.into());

@@ -1,4 +1,5 @@
 mod api;
+pub mod analysis;
 pub mod backend;
 mod bench;
 mod checks;
@@ -13,6 +14,7 @@ mod format;
 mod frontend;
 mod generate;
 pub mod guide;
+mod highlight;
 mod incremental;
 mod interpret;
 pub mod ir_command;
