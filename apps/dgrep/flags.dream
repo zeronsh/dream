@@ -649,28 +649,16 @@ pub fn unescaped(text: str) -> Vec<u8>
             b't' => bytes.push(b'\t')
             b'0' => bytes.push(0)
             b'\\' => bytes.push(b'\\')
-            b'x' if i + 2 <= from.len && hex(from[i..i + 2]) is Some(value) => {
-                bytes.push(value)
-                i += 2
-            }
+            b'x' if i + 2 <= from.len &&
+                from[i].digit(16) is Some(high) &&
+                from[i + 1].digit(16) is Some(low) => {
+                    bytes.push((high * 16 + low) as u8)
+                    i += 2
+                }
             _ => { bytes.push(b'\\'); bytes.push(code) }
         }
     }
     bytes
-}
-
-fn hex(digits: [u8]) -> Option<u8> {
-    var value = 0u32
-    for d in digits {
-        let digit = match d {
-            b'0'..=b'9' => d - b'0'
-            b'a'..=b'f' => d - b'a' + 10
-            b'A'..=b'F' => d - b'A' + 10
-            _ => return None
-        }
-        value = value * 16 + digit as u32
-    }
-    Some(value as u8)
 }
 
 fn read(args: [str]) -> Flags

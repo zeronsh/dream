@@ -1,15 +1,8 @@
-use printer.push_number
-
-fn put(mut out: Vec<u8>, text: str)
-    needs Alloc
-{
-    out.extend(text.bytes())
-}
+use std.checksum.to_base64
 
 fn string(mut out: Vec<u8>, text: [u8])
     needs Alloc
 {
-    let digits = "0123456789abcdef".bytes()
     out.push(b'"')
     var from = 0usize
     for i in 0..text.len {
@@ -18,62 +11,40 @@ fn string(mut out: Vec<u8>, text: [u8])
         out.extend(text[from..i])
         from = i + 1
         match b {
-            b'"' => put(mut out, "\\\"")
-            b'\\' => put(mut out, "\\\\")
-            b'\n' => put(mut out, "\\n")
-            b'\r' => put(mut out, "\\r")
-            b'\t' => put(mut out, "\\t")
-            8 => put(mut out, "\\b")
-            12 => put(mut out, "\\f")
-            _ => {
-                put(mut out, "\\u00")
-                out.push(digits[(b >> 4) as usize])
-                out.push(digits[(b & 15) as usize])
-            }
+            b'"' => out.push_str("\\\"")
+            b'\\' => out.push_str("\\\\")
+            b'\n' => out.push_str("\\n")
+            b'\r' => out.push_str("\\r")
+            b'\t' => out.push_str("\\t")
+            8 => out.push_str("\\b")
+            12 => out.push_str("\\f")
+            _ => out.push_str("\\u{b:04x}")
         }
     }
     out.extend(text[from..])
     out.push(b'"')
 }
 
-fn base64(mut out: Vec<u8>, bytes: [u8])
-    needs Alloc
-{
-    let digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".bytes()
-    var i = 0usize
-    while i < bytes.len {
-        let count = min(bytes.len - i, 3)
-        var bits = 0u32
-        for k in 0..3usize { bits = bits << 8 | (if k < count { bytes[i + k] } else { 0 }) as u32 }
-        for k in 0..4usize {
-            out.push(
-                if k <= count { digits[(bits >> (18 - 6 * k as u32) & 63) as usize] } else { b'=' }
-            )
-        }
-        i += 3
-    }
-}
-
 fn data(mut out: Vec<u8>, bytes: [u8])
     needs Alloc
 {
-    if str.from_utf8(bytes) is Some(_) {
-        put(mut out, "\{\"text\":")
+    if bytes.is_utf8() {
+        out.push_str("\{\"text\":")
         string(mut out, bytes)
-        put(mut out, "\}")
+        out.push_str("\}")
     } else {
-        put(mut out, "\{\"bytes\":\"")
-        base64(mut out, bytes)
-        put(mut out, "\"\}")
+        out.push_str("\{\"bytes\":\"")
+        out.push_str(to_base64(bytes))
+        out.push_str("\"\}")
     }
 }
 
 pub fn begin(mut out: Vec<u8>, path: [u8])
     needs Alloc
 {
-    put(mut out, "\{\"type\":\"begin\",\"data\":\{\"path\":")
+    out.push_str("\{\"type\":\"begin\",\"data\":\{\"path\":")
     data(mut out, path)
-    put(mut out, "\}\}\n")
+    out.push_str("\}\}\n")
 }
 
 pub fn line(
@@ -89,31 +60,31 @@ pub fn line(
 )
     needs Alloc
 {
-    put(mut out, "\{\"type\":\"{kind}\",\"data\":\{\"path\":")
+    out.push_str("\{\"type\":\"{kind}\",\"data\":\{\"path\":")
     data(mut out, path)
-    put(mut out, ",\"lines\":")
+    out.push_str(",\"lines\":")
     data(mut out, text)
-    put(mut out, ",\"line_number\":")
-    if number is Some(n) { push_number(mut out, n) } else { put(mut out, "null") }
-    put(mut out, ",\"absolute_offset\":")
-    push_number(mut out, offset)
-    put(mut out, ",\"submatches\":[")
+    out.push_str(",\"line_number\":")
+    if number is Some(n) { out.push_str("{n}") } else { out.push_str("null") }
+    out.push_str(",\"absolute_offset\":")
+    out.push_str("{offset}")
+    out.push_str(",\"submatches\":[")
     for (i, span) in spans.iter().enumerate() {
         let (a, b) = span
         if i > 0 { out.push(b',') }
-        put(mut out, "\{\"match\":")
+        out.push_str("\{\"match\":")
         data(mut out, text[a..b])
         if i < ends.len {
-            put(mut out, ",\"replacement\":")
+            out.push_str(",\"replacement\":")
             data(mut out, replaced[if i == 0 { 0 } else { ends[i - 1] }..ends[i]])
         }
-        put(mut out, ",\"start\":")
-        push_number(mut out, a as u64)
-        put(mut out, ",\"end\":")
-        push_number(mut out, b as u64)
+        out.push_str(",\"start\":")
+        out.push_str("{a}")
+        out.push_str(",\"end\":")
+        out.push_str("{b}")
         out.push(b'\}')
     }
-    put(mut out, "]\}\}\n")
+    out.push_str("]\}\}\n")
 }
 
 pub struct Counts {
@@ -143,23 +114,17 @@ fn human(nanos: u64) -> f64 { nanos as f64 / 1e9 }
 pub fn end(mut out: Vec<u8>, path: [u8], binary_at: Option<u64>, counts: Counts)
     needs Alloc
 {
-    put(mut out, "\{\"type\":\"end\",\"data\":\{\"path\":")
+    out.push_str("\{\"type\":\"end\",\"data\":\{\"path\":")
     data(mut out, path)
-    put(mut out, ",\"binary_offset\":")
-    if binary_at is Some(at) { push_number(mut out, at) } else { put(mut out, "null") }
+    out.push_str(",\"binary_offset\":")
+    if binary_at is Some(at) { out.push_str("{at}") } else { out.push_str("null") }
     let n = counts.nanos
-    put(
-        mut out,
-        ",\"stats\":\{\"elapsed\":\{\"secs\":{n / 1000000000},\"nanos\":{n % 1000000000},\"human\":\"{human(n):.6}s\"\},\"searches\":{counts.searched},\"searches_with_match\":{counts.with_match},\"bytes_searched\":{counts.bytes_searched},\"bytes_printed\":{counts.bytes_printed},\"matched_lines\":{counts.lines},\"matches\":{counts.matches}\}\}\}\n"
-    )
+    out.push_str(",\"stats\":\{\"elapsed\":\{\"secs\":{n / 1000000000},\"nanos\":{n % 1000000000},\"human\":\"{human(n):.6}s\"\},\"searches\":{counts.searched},\"searches_with_match\":{counts.with_match},\"bytes_searched\":{counts.bytes_searched},\"bytes_printed\":{counts.bytes_printed},\"matched_lines\":{counts.lines},\"matches\":{counts.matches}\}\}\}\n")
 }
 
 pub fn summary(mut out: Vec<u8>, total: u64, counts: Counts)
     needs Alloc
 {
     let n = counts.nanos
-    put(
-        mut out,
-        "\{\"data\":\{\"elapsed_total\":\{\"human\":\"{human(total):.6}s\",\"nanos\":{total % 1000000000},\"secs\":{total / 1000000000}\},\"stats\":\{\"bytes_printed\":{counts.bytes_printed},\"bytes_searched\":{counts.bytes_searched},\"elapsed\":\{\"human\":\"{human(n):.6}s\",\"nanos\":{n % 1000000000},\"secs\":{n / 1000000000}\},\"matched_lines\":{counts.lines},\"matches\":{counts.matches},\"searches\":{counts.searched},\"searches_with_match\":{counts.with_match}\}\},\"type\":\"summary\"\}\n"
-    )
+    out.push_str("\{\"data\":\{\"elapsed_total\":\{\"human\":\"{human(total):.6}s\",\"nanos\":{total % 1000000000},\"secs\":{total / 1000000000}\},\"stats\":\{\"bytes_printed\":{counts.bytes_printed},\"bytes_searched\":{counts.bytes_searched},\"elapsed\":\{\"human\":\"{human(n):.6}s\",\"nanos\":{n % 1000000000},\"secs\":{n / 1000000000}\},\"matched_lines\":{counts.lines},\"matches\":{counts.matches},\"searches\":{counts.searched},\"searches_with_match\":{counts.with_match}\}\},\"type\":\"summary\"\}\n")
 }

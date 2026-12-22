@@ -349,7 +349,7 @@ fn search_big(
     place.push(0)
     if place.len < 2 { return false }
     let file = if explicit {
-        Fs.open(str.from_utf8(path).or("")) else { return false }
+        Fs.open_raw(path) else { return false }
     } else {
         Entry.known(place, 1, File).open() else { return false }
     }

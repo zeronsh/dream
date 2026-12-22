@@ -5,7 +5,7 @@ use json.Counts
 use packed.Packing
 use std.gzip.Gunzip
 use std.zstd.Unzstd
-use printer.{FULL, Line, Look, Printer, end_of, push_number}
+use printer.{FULL, Line, Look, Printer, end_of}
 use std.os.{File, IoError}
 use std.pattern.{Cache, Matcher}
 use std.str.{count_byte, find_byte}
@@ -467,7 +467,7 @@ impl Worker {
                             self.printer.out.push(b':')
                         }
                     }
-                    push_number(mut self.printer.out, shown)
+                    self.printer.out.push_str("{shown}")
                     self.printer.finish_line(look)
                 }
             }
@@ -502,7 +502,7 @@ impl Worker {
             "binary file matches (found \"\\0\" byte around offset "
         }
         self.printer.out.extend(text.bytes())
-        push_number(mut self.printer.out, at)
+        self.printer.out.push_str("{at}")
         self.printer.out.extend(")\n".bytes())
     }
 

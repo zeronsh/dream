@@ -118,21 +118,6 @@ pub struct Printer {
     wants_gap: bool = false
 }
 
-pub fn push_number(mut out: Vec<u8>, value: u64)
-    needs Alloc
-{
-    var digits = [0u8; 20]
-    var at = 20usize
-    var rest = value
-    loop {
-        at -= 1
-        digits[at] = b'0' + (rest % 10) as u8
-        rest /= 10
-        if rest == 0 { break }
-    }
-    out.extend(digits[at..])
-}
-
 pub fn end_of(text: [u8], end: u8, crlf: bool) -> usize {
     if text.len == 0 || text[text.len - 1] != end { return text.len }
     if crlf && text.len > 1 && text[text.len - 2] == b'\r' { return text.len - 2 }
@@ -319,7 +304,7 @@ impl Printer {
         needs Alloc
     {
         if look.colored { self.escape("\x1b[0m".bytes()); self.escape(style) }
-        push_number(mut self.out, value)
+        self.out.push_str("{value}")
         if look.colored { self.escape("\x1b[0m".bytes()) }
     }
 
@@ -499,14 +484,14 @@ impl Printer {
                 let last = from + if look.paints() { end } else { end - start }
                 for (a, _) in all { more += (a >= last) as u64 }
                 self.out.extend(" [... ".bytes())
-                push_number(mut self.out, more)
+                self.out.push_str("{more}")
                 self.out.extend(if more == 1 { " more match]" } else { " more matches]" }.bytes())
             }
         } else if all.is_empty() || look.only {
             self.out.extend("[Omitted long {kind} line]".bytes())
         } else {
             self.out.extend("[Omitted long line with ".bytes())
-            push_number(mut self.out, all.len as u64)
+            self.out.push_str("{all.len as u64}")
             self.out.extend(" matches]".bytes())
         }
         self.finish_line(look)
