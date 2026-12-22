@@ -96,7 +96,6 @@ pub enum Loading {
 }
 
 unsafe extern "C" {
-    fn fork() -> i32;
     fn _exit(status: i32) -> !;
     fn flock(file: i32, operation: i32) -> i32;
     fn dup2(from: i32, to: i32) -> i32;
@@ -142,7 +141,7 @@ impl Place {
         if unsafe { flock(file.as_raw_fd(), EXCLUSIVE) } != 0 {
             return;
         }
-        let child = unsafe { fork() };
+        let child = dream_base::par::fork();
         if child > 0 && process_goes_on {
             unsafe { waitpid(child, std::ptr::null_mut(), 0) };
         }
@@ -150,7 +149,7 @@ impl Place {
             return;
         }
         unsafe {
-            if process_goes_on && fork() != 0 {
+            if process_goes_on && dream_base::par::fork() != 0 {
                 _exit(0);
             }
             if file.as_raw_fd() != KEPT_FILE {

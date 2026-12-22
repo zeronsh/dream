@@ -121,6 +121,11 @@ struct Spare([[*mut u8; SIZE_CLASSES]; ZONES]);
 unsafe impl Send for Spare {}
 static SPARE: Mutex<Spare> = Mutex::new(Spare([[null_mut(); SIZE_CLASSES]; ZONES]));
 
+pub(crate) fn hold_spare<T>(run: impl FnOnce() -> T) -> T {
+    let _held = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+    run()
+}
+
 pub(crate) fn large_class(size: usize) -> (usize, usize) {
     let top = (size - 1).ilog2() as usize;
     let quarter = (size - 1) >> (top - 2) & 3;

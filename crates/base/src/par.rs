@@ -59,6 +59,19 @@ pub fn threads() -> usize {
     }
 }
 
+unsafe extern "C" {
+    #[link_name = "fork"]
+    fn fork_process() -> i32;
+}
+pub fn fork() -> i32 {
+    let _held = POOL.lock().unwrap();
+    let child = crate::image::hold_spare(|| unsafe { fork_process() });
+    if child == 0 {
+        set_threads(1);
+    }
+    child
+}
+
 fn rouse_one() {
     let mut p = POOL.lock().unwrap();
     if p.short_of_helpers().is_none() {
@@ -328,6 +341,38 @@ mod tests {
             ids.iter().any(|i| *i != ids[0])
         };
         assert!(threads() == 1 || (0..500).any(|_| shared()), "other tests may hold the pool, but not all the time");
+    }
+
+    #[test]
+    fn a_forked_process_works_alone_whatever_other_threads_were_doing() {
+        unsafe extern "C" {
+            fn alarm(seconds: u32) -> u32;
+            fn _exit(status: i32) -> !;
+            fn waitpid(process: i32, status: *mut i32, options: i32) -> i32;
+        }
+        let over = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..3 {
+                s.spawn(|| {
+                    while over.load(Ordering::Relaxed) == 0 {
+                        par_map_large(64, |i| i);
+                    }
+                });
+            }
+            let ends: Vec<i32> = (0..100).map(|_| {
+                let child = fork();
+                if child == 0 {
+                    unsafe { alarm(10) };
+                    let right = par_map_large(64, |i| i).iter().enumerate().all(|(i, x)| i == *x);
+                    unsafe { _exit(!right as i32) };
+                }
+                let mut status = -1;
+                unsafe { waitpid(child, &mut status, 0) };
+                status
+            }).take_while(|s| *s == 0).collect();
+            over.store(1, Ordering::Relaxed);
+            assert_eq!(ends.len(), 100, "a forked process hung or failed");
+        });
     }
 
     #[test]
