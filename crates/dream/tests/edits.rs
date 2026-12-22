@@ -37,9 +37,18 @@ fn several_modules() -> Sources {
     files_in("tests/edit").iter().map(|p| (p.file_name().unwrap().to_str().unwrap().to_owned(), std::fs::read_to_string(p).unwrap())).collect()
 }
 
-fn corpus() -> Vec<Sources> {
-    let single = ["tests/prove", "tests/run", "examples", "tests/run/macros", "tests/run/attributes"].into_iter().flat_map(files_in);
-    single.map(|p| vec![("main.dream".to_owned(), std::fs::read_to_string(p).unwrap())]).collect()
+fn corpus_files() -> Vec<PathBuf> {
+    ["tests/prove", "tests/run", "examples", "tests/run/macros", "tests/run/attributes"].into_iter().flat_map(files_in).collect()
+}
+
+fn alone(p: &Path) -> Sources {
+    vec![("main.dream".to_owned(), std::fs::read_to_string(p).unwrap())]
+}
+
+fn by_name(files: &[PathBuf], case: usize) -> Sources {
+    let of_name = |p: &PathBuf| p.strip_prefix(repository()).unwrap().to_str().unwrap().bytes().fold(0xcbf2_9ce4_8422_2325, |h: u64, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    let drawn = |p: &&PathBuf| Rng::new(of_name(p) ^ (case as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)).next();
+    alone(files.iter().max_by_key(drawn).unwrap())
 }
 
 fn remove_others(dir: &Path, kept: &[PathBuf]) {
@@ -567,7 +576,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
     let (accepted, rejected) = (accepted.into_inner(), rejected.into_inner());
     assert!(accepted * 8 > rejected && rejected > 0, "{name}: {accepted} accepted, {rejected} rejected");
     let quick = quick.into_inner() as f64 / (accepted + rejected) as f64;
-    println!("{name}: {accepted} accepted, {rejected} rejected, {quick:.2} took over the last state");
+    println!("{name}: {accepted} accepted, {rejected} rejected, {quick:.4} took over the last state");
     quick
 }
 
@@ -643,49 +652,49 @@ fn builds_after_edits_of_several_modules_equal_clean_builds() {
 
 #[test]
 fn builds_after_edits_of_the_corpus_equal_clean_builds() {
-    let corpus = corpus();
-    campaign("edits-corpus", corpus.len(), 8, &MODES, in_a_file(edit), |i| corpus[i % corpus.len()].clone());
+    let corpus = corpus_files();
+    campaign("edits-corpus", corpus.len(), 8, &MODES, in_a_file(edit), |i| alone(&corpus[i % corpus.len()]));
 }
 
 #[test]
 fn debug_builds_after_edits_mostly_compile_what_changed_and_equal_clean_builds() {
-    let corpus = corpus();
-    let quick = campaign("edits-debug", 60, 20, &MODES[..1], in_a_file(edit_body), |i| if i % 6 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
+    let corpus = corpus_files();
+    let quick = campaign("edits-debug", 60, 20, &MODES[..1], in_a_file(edit_body), |i| if i % 6 == 0 { several_modules() } else { by_name(&corpus, i) });
     assert!(quick > 0.8, "{quick}");
 }
 
 #[test]
 fn checks_after_edits_mostly_look_at_what_changed_and_equal_clean_checks() {
-    let corpus = corpus();
-    let quick = campaign("edits-check", 60, 20, &MODES[2..], in_a_file(edit_body), |i| if i % 6 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
+    let corpus = corpus_files();
+    let quick = campaign("edits-check", 60, 20, &MODES[2..], in_a_file(edit_body), |i| if i % 6 == 0 { several_modules() } else { by_name(&corpus, i) });
     assert!(quick > 0.8, "{quick}");
 }
 
 #[test]
 fn optimized_builds_after_edits_mostly_compile_what_changed_and_equal_clean_builds() {
-    let corpus = corpus();
-    let quick = campaign("edits-optimized", 60, 12, &MODES[1..2], in_a_file(edit_body), |i| if i % 6 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
+    let corpus = corpus_files();
+    let quick = campaign("edits-optimized", 60, 12, &MODES[1..2], in_a_file(edit_body), |i| if i % 6 == 0 { several_modules() } else { by_name(&corpus, i) });
     assert!(quick > 0.75, "{quick}");
 }
 
 #[test]
 fn an_editor_sees_the_same_errors_and_colors_with_and_without_the_last_state() {
-    let corpus = corpus();
-    let quick = campaign("edits-editor", 40, 20, &[EDITOR], edit_items, |i| if i % 3 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
+    let corpus = corpus_files();
+    let quick = campaign("edits-editor", 40, 20, &[EDITOR], edit_items, |i| if i % 3 == 0 { several_modules() } else { by_name(&corpus, i) });
     assert!(quick > 0.5, "{quick}");
 }
 
 #[test]
 fn builds_after_edits_of_files_mostly_look_at_what_changed_and_equal_clean_builds() {
-    let corpus = corpus();
-    let quick = campaign("edits-files", 60, 20, &ITEM_MODES, edit_files, |i| if i % 3 != 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
+    let corpus = corpus_files();
+    let quick = campaign("edits-files", 60, 20, &ITEM_MODES, edit_files, |i| if i % 3 != 0 { several_modules() } else { by_name(&corpus, i) });
     assert!(quick > 0.4, "{quick}");
 }
 
 #[test]
 fn builds_after_edits_of_items_mostly_look_at_what_changed_and_equal_clean_builds() {
-    let corpus = corpus();
-    let quick = campaign("edits-items", 160, 20, &ITEM_MODES, edit_items, |i| if i % 3 == 0 { several_modules() } else { corpus[i * 7 % corpus.len()].clone() });
+    let corpus = corpus_files();
+    let quick = campaign("edits-items", 160, 20, &ITEM_MODES, edit_items, |i| if i % 3 == 0 { several_modules() } else { by_name(&corpus, i) });
     assert!(quick > 0.5, "{quick}");
 }
 
