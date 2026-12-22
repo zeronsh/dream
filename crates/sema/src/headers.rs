@@ -24,6 +24,7 @@ impl Cx<'_> {
         self.pass(diags, |k| matches!(k, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test | DefKind::Alias), false);
         self.pass(diags, |k| k == DefKind::Fn, true);
         self.index_members(diags);
+        self.settle_views();
         self.validate(diags);
     }
 
@@ -212,7 +213,7 @@ impl Cx<'_> {
             let me = Ty::param(out.parent_count + i as u32, p.name.sym);
             for b in &a.ty_lists[p.bounds] {
                 let env = TyEnv { scope, generics: &out, self_ty };
-                if let Some(trait_) = self.lower_bound(a, env, *b, &mut Sink { diags, infer: None }) {
+                if let Some(trait_) = self.lower_bound(a, env, me, *b, &mut Sink { diags, infer: None }) {
                     out.bounds.push(Bound { ty: me, trait_ });
                 }
             }
@@ -221,7 +222,7 @@ impl Cx<'_> {
             let ty = self.lower_ty(a, TyEnv { scope, generics: &out, self_ty }, w.ty, &mut Sink { diags, infer: None });
             for b in &a.ty_lists[w.bounds] {
                 let env = TyEnv { scope, generics: &out, self_ty };
-                if let Some(trait_) = self.lower_bound(a, env, *b, &mut Sink { diags, infer: None }) {
+                if let Some(trait_) = self.lower_bound(a, env, ty, *b, &mut Sink { diags, infer: None }) {
                     out.bounds.push(Bound { ty, trait_ });
                 }
             }
@@ -280,7 +281,7 @@ impl Cx<'_> {
                     }
                     TypeRes::Error => {}
                     _ => {
-                        if let Some(t) = self.lower_bound(a, env, of, &mut Sink { diags, infer: None }) {
+                        if let Some(t) = self.lower_bound(a, env, self_ty, of, &mut Sink { diags, infer: None }) {
                             target = ImplOf::Trait(t);
                             ok = self_ty != Ty::ERROR;
                         }
@@ -375,6 +376,18 @@ impl Cx<'_> {
                 TyKind::Adt(x, _) => x == self.lang.iter && x.is_some(),
                 _ => false,
             };
+            if let TyKind::Fn(ft) = ty.kind()
+                && let TyKind::Adt(x, _) = ft.ret.kind()
+                && x == self.lang.iter
+                && x.is_some()
+            {
+                if !by_bound {
+                    diags.push(Diag::error("E0211", a.tys[p.ty].span, "an owned callback cannot return an `Iter`").note("return a `Vec` instead"));
+                }
+                let at = (g.params.len() + implicit.len()) as u32;
+                implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ft.ret) });
+                ty = Ty::func(ft.kind, ft.params, Ty::param(at, p.name.sym), ft.needs, ft.fails);
+            }
             if by_bound {
                 let at = (g.params.len() + implicit.len()) as u32;
                 implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ty) });
@@ -439,13 +452,53 @@ impl Cx<'_> {
             }
         }
         let parent_kind = self.p.defs[self.p.defs[d].parent].kind;
-        if !sig.has_body && !native && sig.intrinsic.is_none() && !matches!(parent_kind, DefKind::Trait | DefKind::Service) {
+let known_to_prover = sig.flavor == FnFlavor::Ghost && a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::LANG);
+        if !sig.has_body && !native && sig.intrinsic.is_none() && !known_to_prover && !matches!(parent_kind, DefKind::Trait | DefKind::Service) {
             diags.push(Diag::error("E0231", it.name.span, format!("function `{}` has no body", it.name.sym)));
         }
         if has_self && parent_kind == DefKind::Service {
             diags.push(Diag::error("E0229", it.name.span, "service methods take no `self`; the handler's methods do"));
         }
+        let in_impl = parent_kind == DefKind::Impl && self.p.impls[&self.p.defs[d].parent].of != ImplOf::Inherent;
+        if sig.has_body && !in_impl && parent_kind != DefKind::Trait && !sig.generics.params.is_empty() {
+            self.imply_copies(&mut sig, opaque.map(|o| o.item));
+        }
         (sig, opaque)
+    }
+
+    fn imply_copies(&self, sig: &mut FnSig, item: Option<Ty>) {
+        let ret = item.unwrap_or(sig.ret);
+        let copy = TraitRef { def: self.lang.copy, args: &[] };
+        for i in 0..sig.generics.params.len() as u32 {
+            let p = &sig.generics.params[i as usize];
+            let me = Ty::param(i, p.name);
+            if p.kind != GenericKind::Type || !owns(ret, me) || copy.def.is_none() || crate::resolve::in_env(&self.p, &sig.generics.bounds, me, copy) {
+                continue;
+            }
+            let has = |t: Ty| t.any(&mut |x| x == me);
+            let from_ptr = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Ptr(y) if has(y)));
+            let borrowed = sig.params.iter().any(|q| q.mode == Mode::Read && has(q.ty));
+            let given = sig.params.iter().any(|q| q.mode != Mode::Read && has(q.ty) || from_ptr(q.ty));
+            let called = sig.generics.params.iter().any(|q| match q.kind {
+                GenericKind::Implicit(b) => match b.kind() {
+                    TyKind::Fn(f) => has(f.ret) || f.params.iter().any(|x| x.0 == Mode::Mut && has(x.1)),
+                    _ => has(b),
+                },
+                _ => false,
+            });
+            if borrowed && !given && !called && !sig.generics.bounds.iter().any(|b| b.ty == me && self.can_make(b.trait_.def, 0)) {
+                sig.generics.bounds.push(Bound { ty: me, trait_: copy });
+            }
+        }
+    }
+    fn can_make(&self, t: DefId, depth: u32) -> bool {
+        let ItemKind::Trait { items, .. } = self.item(t).kind else { return false };
+        let a = self.ast(t);
+        let own = a.item_lists[items].iter().any(|i| match a.items[*i].kind {
+            ItemKind::Fn(f) => f.ret.is_some() && names_self(a, f.ret) && !a.wheres[f.generics.wheres].iter().any(|w| names_self(a, w.ty)),
+            _ => false,
+        });
+        own || depth < 16 && self.p.traits[&t].supers.iter().any(|s| self.can_make(s.def, depth + 1))
     }
 
     fn index_impls(&mut self, diags: &mut Vec<Diag>) {
@@ -551,6 +604,11 @@ impl Cx<'_> {
             }
         }
         self.inherent = inherent;
+        for (d, i) in self.p.impls.iter() {
+            if let (ImplOf::Service(..), Some(head)) = (i.of, head_key(i.ty)) {
+                i.methods.iter().for_each(|(s, m)| self.handler_methods.entry((head, *s)).or_default().push((*d, *m)));
+            }
+        }
         let mut tm: FxHashMap<Symbol, Vec<(DefId, DefId)>> = FxHashMap::default();
         for (d, t) in self.p.traits.iter() {
             for (s, m) in &t.methods {
@@ -558,6 +616,26 @@ impl Cx<'_> {
             }
         }
         self.trait_methods = tm;
+    }
+
+    fn settle_views(&mut self) {
+        let settle = |p: &Program, env: &[Bound], t: Ty| crate::resolve::normalize_in(p, env, t);
+        let viewed: Vec<DefId> = self.p.fns.iter().filter(|(_, s)| s.ret.has(flags::VIEW) || s.params.iter().any(|q| q.ty.has(flags::VIEW)) || s.generator.is_some_and(|t| t.has(flags::VIEW))).map(|(d, _)| *d).collect();
+        for d in viewed {
+            let s = &self.p.fns[&d];
+            let env = &s.generics.bounds;
+            let ret = settle(&self.p, env, s.ret);
+            let generator = s.generator.map(|t| settle(&self.p, env, t));
+            let params: Vec<Ty> = s.params.iter().map(|q| settle(&self.p, env, q.ty)).collect();
+            let item = self.p.opaque.get(&d).map(|o| settle(&self.p, env, o.item));
+            let s = self.p.fns.get_mut(&d).unwrap();
+            s.ret = ret;
+            s.generator = generator;
+            s.params.iter_mut().zip(params).for_each(|(q, t)| q.ty = t);
+            if let (Some(o), Some(t)) = (self.p.opaque.get_mut(&d), item) {
+                o.item = t;
+            }
+        }
     }
 
     fn validate(&mut self, diags: &mut Vec<Diag>) {
@@ -723,6 +801,22 @@ fn sorted(m: &FxHashMap<Symbol, DefId>) -> Vec<(Symbol, DefId)> {
     let mut v: Vec<_> = m.iter().map(|(s, d)| (*s, *d)).collect();
     v.sort_by_key(|x| x.1);
     v
+}
+fn owns(t: Ty, x: Ty) -> bool {
+    match t.kind() {
+        _ if t == x => true,
+        TyKind::Tuple(ts) | TyKind::Adt(_, ts) => ts.iter().any(|t| owns(*t, x)),
+        TyKind::Array(t, _) => owns(t, x),
+        _ => false,
+    }
+}
+fn names_self(a: &Ast, t: ast::TyId) -> bool {
+    match a.tys[t].kind {
+        A::Path(p) => a.segs[p.segs].iter().any(|s| s.name.sym == sym::SELF_TYPE || a.generic_args[s.args].iter().any(|g| matches!(g, ast::GenericArg::Ty(t) if names_self(a, *t)))),
+        A::Option(t) | A::Array(t, _) => names_self(a, t),
+        A::Tuple(ts) => a.ty_lists[ts].iter().any(|t| names_self(a, *t)),
+        _ => false,
+    }
 }
 fn erase_names(t: Ty) -> Ty {
     if !t.has(flags::PARAM) {

@@ -75,10 +75,13 @@ impl<'a> Fcx<'a> {
             E::Bool(b) => self.push(ExprKind::Bool(b), Ty::BOOL, span),
             E::Char(c) => self.push(ExprKind::Char(c), Ty::CHAR, span),
             E::Byte(b) => self.push(ExprKind::Int(b as i128), Ty::U8, span),
-            E::Str(s) => {
-                let v = self.push(ExprKind::Str(s), Ty::STR, span);
-                v
+            E::Str(s) if want != NO && self.is_lang(self.s.infer.shallow(want), self.cx.lang.string) => {
+                self.need_alloc(span, "a `String`");
+                let parts = self.body.interp.extend([InterpPart::Lit(s)]);
+                let ty = Ty::adt(self.cx.lang.string, &[]);
+                self.push(ExprKind::Interp { parts, scratch: false }, ty, span)
             }
+            E::Str(s) => self.push(ExprKind::Str(s), Ty::STR, span),
             E::ByteStr(s) => self.push(ExprKind::Bytes(s), Ty::slice(Ty::U8), span),
             E::Interp(parts) => self.interp(parts, false, want, span),
             E::Path(p) => self.path(p, want),
@@ -103,6 +106,7 @@ impl<'a> Fcx<'a> {
                     Some(TyKind::Tuple(ts)) if ts.len() == es.len() => ts,
                     _ => &[],
                 };
+                let borrowed = std::mem::take(&mut self.borrows_tuple);
                 let mut ids = self.take_ids();
                 let mut tys = self.take_tys();
                 for (i, x) in self.ast.expr_lists[es].iter().enumerate() {
@@ -110,6 +114,9 @@ impl<'a> Fcx<'a> {
                         Some(h) => self.expr_to(*x, *h),
                         None => self.expr(*x, NO),
                     };
+                    if !borrowed {
+                        self.hand_over(*x, v);
+                    }
                     ids.push(v);
                     tys.push(self.body.exprs[v].ty);
                 }
@@ -251,14 +258,18 @@ impl<'a> Fcx<'a> {
         self.push(ExprKind::Int(value), ty, span)
     }
 
+    pub fn matched(&mut self, e: ast::ExprId) -> ExprId {
+        self.borrows_tuple = matches!(self.ast.exprs[e].kind, E::Tuple(_));
+        self.expr(e, NO)
+    }
     pub fn cond(&mut self, e: ast::ExprId) -> ExprId {
         let ast::Expr { kind, span } = self.ast.exprs[e];
         match kind {
             E::Paren(x) => self.cond(x),
             E::Is(x, p) => {
-                let v = self.expr(x, NO);
+                let v = self.matched(x);
                 let t = self.shallow_ty(v);
-                let by = if self.is_place(v) { pat::By::Borrow } else { pat::By::Value };
+                let by = self.scrutinee(v, Mode::Read);
                 let p = self.pattern(p, t, by);
                 self.push(ExprKind::Is(v, p), Ty::BOOL, span)
             }
@@ -315,7 +326,7 @@ impl<'a> Fcx<'a> {
             ast::UnOp::Neg => {
                 let tr = self.cx.lang.neg;
                 if tr.is_some()
-                    && let Some(r) = self.operator_call(tr, vec![v], span)
+                    && let Some(r) = self.operator_call(tr, None, vec![v], span)
                 {
                     return r;
                 }
@@ -330,6 +341,12 @@ impl<'a> Fcx<'a> {
                 return self.error(span);
             }
             ast::UnOp::BitNot => {
+                let tr = self.cx.lang.not;
+                if tr.is_some()
+                    && let Some(r) = self.operator_call(tr, None, vec![v], span)
+                {
+                    return r;
+                }
                 self.diags.push(Diag::error("E0207", span, format!("`~` needs an integer, found `{}`", self.show(t))));
                 return self.error(span);
             }
@@ -358,15 +375,15 @@ impl<'a> Fcx<'a> {
         }
         let hint = if op.is_compare() || want == NO || !want.is_numeric() { NO } else { want };
         let a = self.expr(l, hint);
-        let mut ta = self.shallow_ty(a);
+        let mut ta = self.see_through(self.shallow_ty(a));
         if self.s.infer.kind(ta) == Some(Kind::Any) {
             self.settle();
-            ta = self.shallow_ty(a);
+            ta = self.see_through(self.shallow_ty(a));
         }
         if op.is_compare() {
             if let Some(view) = self.as_view(a, ta) {
                 let tv = self.body.exprs[view].ty;
-                let b = self.expr_to(r, tv);
+                let b = self.expr_as(r, tv);
                 return self.operator(op, view, b, span);
             }
             let hint = if matches!(ta.kind(), TyKind::Infer(_)) { NO } else { ta };
@@ -396,7 +413,7 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn operator(&mut self, op: ast::BinOp, a: ExprId, b: ExprId, span: Span) -> ExprId {
-        let (ta, tb) = (self.shallow_ty(a), self.shallow_ty(b));
+        let (ta, tb) = (self.see_through(self.shallow_ty(a)), self.see_through(self.shallow_ty(b)));
         if ta == Ty::NEVER || tb == Ty::NEVER {
             let stmts = self.body.stmts.extend([Stmt { kind: StmtKind::Expr(a), span: self.body.exprs[a].span }, Stmt { kind: StmtKind::Expr(b), span: self.body.exprs[b].span }]);
             return self.push(ExprKind::Block { stmts, tail: ExprId::NONE }, Ty::NEVER, span);
@@ -471,10 +488,15 @@ impl<'a> Fcx<'a> {
             ast::BinOp::Mul => l.mul,
             ast::BinOp::Div => l.div,
             ast::BinOp::Rem => l.rem,
+            ast::BinOp::BitAnd => l.bit_and,
+            ast::BinOp::BitOr => l.bit_or,
+            ast::BinOp::BitXor => l.bit_xor,
+            ast::BinOp::Shl => l.shl,
+            ast::BinOp::Shr => l.shr,
             _ => DefId::NONE,
         };
         if tr.is_some()
-            && let Some(r) = self.operator_call(tr, vec![a, b], span)
+            && let Some(r) = self.operator_call(tr, None, vec![a, b], span)
         {
             return r;
         }
@@ -496,11 +518,15 @@ impl<'a> Fcx<'a> {
         let t = if op.is_compare() { Ty::BOOL } else { Ty::ERROR };
         self.push(ExprKind::Error, t, span)
     }
-    pub fn operator_call(&mut self, tr: DefId, ids: Vec<ExprId>, span: Span) -> Option<ExprId> {
-        let (_, m) = *self.cx.p.traits[&tr].methods.first()?;
-        let t = self.shallow_ty(ids[0]);
+    pub fn operator_call(&mut self, tr: DefId, name: Option<Symbol>, ids: Vec<ExprId>, span: Span) -> Option<ExprId> {
+        let methods = &self.cx.p.traits[&tr].methods;
+        let (_, m) = *match name {
+            Some(n) => methods.iter().find(|m| m.0 == n)?,
+            None => methods.first()?,
+        };
+        let t = self.see_through(self.shallow_ty(ids[0]));
         let n = self.cx.p.traits[&tr].generics.params.len() - 1;
-        let args: Vec<Ty> = (0..n).map(|i| if i == 0 && ids.len() > 1 { self.shallow_ty(ids[1]) } else { self.s.infer.fresh(Kind::Any, span) }).collect();
+        let args: Vec<Ty> = (0..n).map(|i| if i == 0 && ids.len() > 1 { self.see_through(self.shallow_ty(ids[1])) } else { self.s.infer.fresh(Kind::Any, span) }).collect();
         if matches!(self.select(t, TraitRef { def: tr, args: intern_tys(&args) }), Sel::None) {
             return None;
         }
@@ -519,14 +545,14 @@ impl<'a> Fcx<'a> {
             .map(|(e, p)| {
                 let to = p.ty.subst(&inst);
                 let to = self.normalize(to);
-                self.coerce(*e, to)
+                if p.mode == Mode::Read { self.read_as(*e, to) } else { self.coerce(*e, to) }
             })
             .collect();
         Some(self.finish_call(target.def, target.trait_, sig, inst, &ids, vec![], span, span))
     }
     fn compare_call(&mut self, op: ast::BinOp, a: ExprId, b: ExprId, span: Span) -> ExprId {
         use ast::BinOp as B;
-        let (ta, tb) = (self.shallow_ty(a), self.shallow_ty(b));
+        let (ta, tb) = (self.see_through(self.shallow_ty(a)), self.see_through(self.shallow_ty(b)));
         let equality = matches!(op, B::Eq | B::Ne);
         let l = &self.cx.lang;
         let (tr, name) = if equality { (l.eq, "Eq") } else { (l.ord, "Ord") };
@@ -537,7 +563,15 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0199", span, format!("the standard library does not define `{name}`")));
             return self.push(ExprKind::Error, Ty::BOOL, span);
         }
-        let Some(call) = self.operator_call(tr, vec![a, b], span) else {
+        let method = match op {
+            B::Eq => sym::EQ_FN,
+            B::Ne => sym::NE_FN,
+            B::Lt => sym::LT_FN,
+            B::Le => sym::LE_FN,
+            B::Gt => sym::GT_FN,
+            _ => sym::GE_FN,
+        };
+        self.operator_call(tr, Some(method), vec![a, b], span).unwrap_or_else(|| {
             let t = self.zonk(ta);
             let what = if equality { "compared with `==`" } else { "ordered" };
             let d = Diag::error("E0240", span, format!("`{}` cannot be {what}: it does not implement `{name}`", self.show(t)));
@@ -546,34 +580,15 @@ impl<'a> Fcx<'a> {
                 TyKind::Param(_, p) => d.note(format!("add the bound `{p}: {name}`")),
                 _ => d,
             });
-            return self.push(ExprKind::Error, Ty::BOOL, span);
-        };
-        if op == B::Eq {
-            return call;
-        }
-        if op == B::Ne {
-            return self.push(ExprKind::Unary(UnOp::Not, Overflow::Wrap, call), Ty::BOOL, span);
-        }
-        let ord = self.body.exprs[call].ty;
-        let (name, negate) = match op {
-            B::Lt => (sym::LESS, false),
-            B::Gt => (sym::GREATER, false),
-            B::Le => (sym::GREATER, true),
-            _ => (sym::LESS, true),
-        };
-        let Some(variant) = self.variant_named(ord, name) else {
-            return self.push(ExprKind::Error, Ty::BOOL, span);
-        };
-        let p = self.body.pats.push(Pat { kind: PatKind::Variant { variant, fields: List::EMPTY }, ty: ord, span });
-        let r = self.push(ExprKind::Is(call, p), Ty::BOOL, span);
-        if negate { self.push(ExprKind::Unary(UnOp::Not, Overflow::Wrap, r), Ty::BOOL, span) } else { r }
+            self.push(ExprKind::Error, Ty::BOOL, span)
+        })
     }
 
     pub fn is_place(&self, e: ExprId) -> bool {
         match self.body.exprs[e].kind {
             ExprKind::Local(_) => true,
             ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => self.is_place(b) || matches!(self.body.exprs[b].ty.kind(), TyKind::Slice(_) | TyKind::Str),
-            ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr, b) => self.is_place(b),
+            ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::ToView, b) => self.is_place(b),
             ExprKind::Const(..) => true,
             _ => false,
         }
@@ -593,7 +608,8 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0208", self.span_of(p), "this expression cannot be assigned to"));
         }
         let Some(op) = op else {
-            let v = self.expr_to(value, t);
+            let t = if let TyKind::MutRef(x) = t.kind() { x } else { t };
+            let v = self.give(value, t);
             return self.push(ExprKind::Assign { place: p, value: v }, Ty::UNIT, span);
         };
         let (bop, ov) = overflow(op);
@@ -655,7 +671,7 @@ impl<'a> Fcx<'a> {
         let ok = match (from.kind(), to.kind()) {
             (_, _) if kind.is_some() => numeric(to) || to == Ty::CHAR,
             (TyKind::Bool | TyKind::Char, TyKind::Int(_)) => true,
-            (TyKind::Int(IntTy::U8 | IntTy::U32), TyKind::Char) => true,
+            (TyKind::Int(_), TyKind::Char) => true,
             (TyKind::Ptr(_), TyKind::Ptr(_)) => true,
             (TyKind::Adt(d, _), TyKind::Int(_)) => {
                 let a = &self.cx.p.adts[&d];
@@ -708,16 +724,30 @@ impl<'a> Fcx<'a> {
         }
         let ix = self.expr(i, Ty::USIZE);
         let ti = self.shallow_ty(ix);
-        if self.is_lang(ti, self.cx.lang.range) {
+        if self.is_range(ti) {
             if !matches!(self.body.exprs[ix].kind, ExprKind::Local(_)) {
                 self.diags.push(Diag::error("E0200", ispan, "bind this range to a variable before slicing with it"));
                 return self.push(ExprKind::Error, view, span);
             }
             let kind = self.body.exprs[ix].kind;
-            let again = self.push(kind, ti, ispan);
-            let lo = self.push(ExprKind::Field(ix, 0), Ty::USIZE, ispan);
-            let hi = self.push(ExprKind::Field(again, 1), Ty::USIZE, ispan);
-            return self.push(ExprKind::Slice { base, lo, hi, inclusive: false }, view, span);
+            let l = &self.cx.lang;
+            let (start, end) = if self.is_lang(ti, l.range_from) {
+                (Some(0), None)
+            } else if self.is_lang(ti, l.range_to) {
+                (None, Some(0))
+            } else {
+                (Some(0), Some(1))
+            };
+            let inclusive = self.is_lang(ti, l.range_inclusive);
+            let mut part = |i: Option<u32>| match i {
+                Some(i) => {
+                    let r = self.push(kind, ti, ispan);
+                    self.push(ExprKind::Field(r, i), Ty::USIZE, ispan)
+                }
+                None => ExprId::NONE,
+            };
+            let (lo, hi) = (part(start), part(end));
+            return self.push(ExprKind::Slice { base, lo, hi, inclusive }, view, span);
         }
         if ti.is_int() && ti != Ty::USIZE {
             self.diags.push(Diag::error("E0200", ispan, format!("an index must be `usize`, found `{}`", self.show(ti))).note("convert it with `as usize`"));
@@ -764,25 +794,38 @@ impl<'a> Fcx<'a> {
         let a = if a.is_some() { self.coerce(a, t2) } else { a };
         let b = if b.is_some() { self.coerce(b, t2) } else { b };
         let t = self.s.infer.shallow(t2);
-        if !(t.is_int() || t == Ty::CHAR || t == Ty::ERROR || self.s.infer.kind(t) == Some(Kind::Int)) {
+        if !(t.is_int() || self.is_generic_int(t) || t == Ty::CHAR || t == Ty::ERROR || self.s.infer.kind(t) == Some(Kind::Int)) {
             self.diags.push(Diag::error("E0200", span, format!("a range needs integers, found `{}`", self.show(t))));
         }
         (a, b, t)
     }
+    fn is_generic_int(&self, t: Ty) -> bool {
+        let int = self.cx.lang.int;
+        t.has(flags::PARAM) && int.is_some() && crate::resolve::in_env(&self.cx.p, &self.generics.bounds, t, TraitRef { def: int, args: &[] })
+    }
     fn range(&mut self, lo: ast::ExprId, hi: ast::ExprId, inclusive: bool, want: Ty, span: Span) -> ExprId {
         let hint = match self.hint_kind(want) {
-            Some(TyKind::Adt(d, args)) if d == self.cx.lang.range && !args.is_empty() => args[0],
+            Some(TyKind::Adt(_, args)) if self.is_range(self.s.infer.shallow(want)) => args[0],
             _ => NO,
         };
         let hint = if hint != NO && matches!(self.s.infer.kind(hint), Some(Kind::Any)) { NO } else { hint };
         let (lo, hi, t) = self.range_ends(lo, hi, hint, span);
-        let ty = self.range_ty(t, span);
+        let l = &self.cx.lang;
+        let (d, name) = match (lo.is_some(), hi.is_some()) {
+            (true, true) if inclusive => (l.range_inclusive, "RangeInclusive"),
+            (true, true) => (l.range, "Range"),
+            (true, false) => (l.range_from, "RangeFrom"),
+            (false, true) if !inclusive => (l.range_to, "RangeTo"),
+            _ => {
+                self.diags.push(Diag::error("E0200", span, "a range without a start can only be used for slicing"));
+                return self.error(span);
+            }
+        };
+        let ty = self.cx.lang_adt(d, name, &[t], span, &mut self.diags);
         self.push(ExprKind::Range { lo, hi, inclusive }, ty, span)
     }
-    pub fn range_ty(&mut self, t: Ty, span: Span) -> Ty {
-        let d = self.cx.lang.range;
-        let generic = d.is_some() && !self.cx.p.adts[&d].generics.params.is_empty();
-        self.cx.lang_adt(d, "Range", if generic { std::slice::from_ref(&t) } else { &[] }, span, &mut self.diags)
+    pub fn is_range(&self, t: Ty) -> bool {
+        self.is_lang(t, self.cx.lang.range) || self.is_lang(t, self.cx.lang.range_inclusive) || self.is_lang(t, self.cx.lang.range_from) || self.is_lang(t, self.cx.lang.range_to)
     }
 
     fn array(&mut self, es: List<ast::ExprId>, want: Ty, span: Span) -> ExprId {
@@ -806,6 +849,7 @@ impl<'a> Fcx<'a> {
             } else {
                 self.expr_to(*x, el)
             };
+            self.hand_over(*x, v);
             ids.push(v);
         }
         if el == NO {
@@ -886,6 +930,9 @@ impl<'a> Fcx<'a> {
                 ast::InterpPart::Lit(s) => InterpPart::Lit(s),
                 ast::InterpPart::Expr { value, spec } => {
                     let v = if self.is_interp(value) { self.scratch_interp(value, NO) } else { self.expr(value, NO) };
+                    if spec != sym::EMPTY && format_spec(spec.as_str()).is_none() {
+                        self.diags.push(Diag::error("E0240", self.span_of(v), format!("`{spec}` is not a valid format")).note("a format is `[[fill]align][+][#][0][width][.precision][kind]`, for example `>10`, `08x`, `.3` or `?`"));
+                    }
                     InterpPart::Expr { value: v, spec, method: Callee::Trait { method: DefId::NONE, self_ty: self.body.exprs[v].ty, args: &[] } }
                 }
             });
@@ -943,7 +990,7 @@ impl<'a> Fcx<'a> {
                     self.diags.push(Diag::error("E0205", self.ast.exprs[f.value].span, format!("field `{}` holds a value, not a borrow: remove the `mut`", f.name.sym)));
                 }
                 mode = Mode::Move;
-                self.expr_to(f.value, ft)
+                if f.mode == ast::Mode::Move { self.expr_to(f.value, ft) } else { self.give(f.value, ft) }
             };
             out.push(FieldInit { field: i as u32, mode, value });
         }
@@ -987,6 +1034,11 @@ impl<'a> Fcx<'a> {
             let n = self.cx.lookup(self.scope, last.name.sym, TY | VARIANT);
             if n.ty.is_none() && n.variant.0.is_some() {
                 return Some((self.adt_instance(n.variant.0, want), n.variant.1));
+            }
+            if n.ty.is_none()
+                && let Some((d, v)) = self.own_variant(last.name.sym)
+            {
+                return Some((self.adt_instance(d, want), v));
             }
             if n.ty.is_none() && last.name.sym != sym::SELF_TYPE && self.cx.param_index(self.env(), last.name.sym).is_none() {
                 self.unknown_value(last.name);

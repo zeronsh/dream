@@ -95,6 +95,7 @@ pub mod flags {
     pub const ASSOC: u8 = 4;
     pub const ERROR: u8 = 8;
     pub const OPAQUE: u8 = 16;
+    pub const VIEW: u8 = 64;
 }
 
 #[derive(Clone, Copy)]
@@ -180,7 +181,8 @@ impl Interner {
             TyKind::Error => flags::ERROR,
             TyKind::Param(..) => flags::PARAM,
             TyKind::Infer(_) => flags::INFER,
-            TyKind::Slice(t) | TyKind::MutRef(t) | TyKind::View(t) | TyKind::Ptr(t) => f(t),
+            TyKind::Slice(t) | TyKind::MutRef(t) | TyKind::Ptr(t) => f(t),
+            TyKind::View(t) => f(t) | flags::VIEW,
             TyKind::Array(t, n) | TyKind::Simd(t, n) => f(t) | f(n),
             TyKind::Tuple(ts) | TyKind::Adt(_, ts) | TyKind::Closure(_, _, ts) | TyKind::ErrorSet(ts) | TyKind::Service(_, ts) => l(ts),
             TyKind::Opaque(_, ts) => l(ts) | flags::OPAQUE,

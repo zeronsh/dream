@@ -48,6 +48,15 @@ impl<'a> Fcx<'a> {
         if ty.has(flags::ERROR) {
             return Sel::Builtin;
         }
+        if let TyKind::View(x) = ty.kind() {
+            return if t.def == self.cx.lang.copy {
+                Sel::Builtin
+            } else if resolve::only_reads(&self.cx.p, t.def) {
+                self.select(x, t)
+            } else {
+                Sel::None
+            };
+        }
         if matches!(ty.kind(), TyKind::Infer(_)) {
             return Sel::Unknown;
         }
@@ -60,7 +69,7 @@ impl<'a> Fcx<'a> {
             if let Some((d, args)) = resolve::find_impl_in(p, &self.generics.bounds, t.def, ty, t.args, 0) {
                 return Sel::Impl(d, args.to_vec());
             }
-            return if resolve::builtin(p, &self.generics.bounds, ty, t, 0) { Sel::Builtin } else { Sel::None };
+            return if resolve::builtin(p, &self.generics.bounds, ty, t) { Sel::Builtin } else { Sel::None };
         }
         if self.unify_env(ty, t) {
             return Sel::Env;
@@ -95,29 +104,9 @@ impl<'a> Fcx<'a> {
                     self.s.infer.unify(t.args[0], i);
                     return Sel::Builtin;
                 }
-                if self.structural(ty, t) {
-                    return Sel::Builtin;
-                }
                 if ty.has(flags::INFER) && matches!(ty.kind(), TyKind::Slice(_) | TyKind::Array(..) | TyKind::Tuple(_)) { Sel::Unknown } else { Sel::None }
             }
             _ => Sel::Unknown,
-        }
-    }
-    fn structural(&mut self, ty: Ty, t: TraitRef) -> bool {
-        let l = &self.cx.lang;
-        if ![l.eq, l.ord, l.hash].contains(&t.def) {
-            return false;
-        }
-        match ty.kind() {
-            TyKind::Slice(x) | TyKind::Array(x, _) => {
-                self.pending.push(Obligation { ty: x, trait_: t, span: Span::NONE });
-                true
-            }
-            TyKind::Tuple(ts) => {
-                ts.iter().for_each(|x| self.pending.push(Obligation { ty: *x, trait_: t, span: Span::NONE }));
-                true
-            }
-            _ => false,
         }
     }
     fn impl_bounds(&mut self, d: DefId, args: &[Ty]) -> Option<bool> {
@@ -195,7 +184,7 @@ impl<'a> Fcx<'a> {
         let d = Diag::error("E0240", span, format!("`{}` does not implement `{shown}`", self.show(ty)));
         let d = match ty.kind() {
             TyKind::Param(_, n) => d.note(format!("add the bound `{n}: {shown}`")),
-            TyKind::Adt(a, _) if [self.cx.lang.eq, self.cx.lang.ord, self.cx.lang.hash].contains(&t.def) => d.note(format!("add `@derive({name})` to `{}`", self.cx.name(a))),
+            TyKind::Adt(a, _) if matches!(name.as_str(), "Eq" | "Ord" | "Hash" | "Debug" | "Clone" | "Default") => d.note(format!("add `@derive({name})` to `{}`", self.cx.name(a))),
             _ => d,
         };
         self.diags.push(d);
@@ -257,10 +246,6 @@ impl<'a> Fcx<'a> {
         }
     }
     pub fn is_copy(&self, t: Ty) -> bool {
-        let t = self.zonk(t);
-        match self.s.infer.kind(t) {
-            Some(k) => k != Kind::Any,
-            None => resolve::is_copy_in(&self.cx.p, &self.generics.bounds, t),
-        }
+        self.s.infer.is_copy(t)
     }
 }

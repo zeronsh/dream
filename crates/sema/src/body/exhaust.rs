@@ -55,14 +55,14 @@ impl<'a> Coverer<'a> {
             PatKind::Tuple(ps) => self.b.pat_lists[ps].iter().all(|p| self.irrefutable(*p)),
             PatKind::Seq { before, rest, has_rest, after } => {
                 let n = (before.len() + after.len()) as i128;
-                let fits = match q.ty.kind() {
+                let fits = match unview(q.ty).kind() {
                     TyKind::Array(_, len) => len.as_const().is_none_or(|l| l == n || has_rest && l > n) && (len.as_const().is_some() || n == 0 && has_rest),
                     _ => n == 0 && has_rest,
                 };
                 fits && self.irrefutable(rest) && self.b.pat_lists[before].iter().chain(&self.b.pat_lists[after]).all(|p| self.irrefutable(*p))
             }
             PatKind::Variant { fields, .. } => {
-                let one = q.ty.as_adt().is_some_and(|(d, _)| self.p.adts[&d].variants.len() == 1);
+                let one = unview(q.ty).as_adt().is_some_and(|(d, _)| self.p.adts[&d].variants.len() == 1);
                 one && self.b.field_pats[fields].iter().all(|f| self.irrefutable(f.1))
             }
             PatKind::ErrorCase { pat, .. } => matches!(q.ty.kind(), TyKind::ErrorSet([_])) && self.irrefutable(pat),
@@ -89,6 +89,7 @@ impl<'a> Coverer<'a> {
     }
 
     pub fn arms(&mut self, arms: &[Arm], ty: Ty) -> (Gap, Vec<usize>) {
+        let ty = ty.erase_views();
         if self.quick(arms, ty).is_some() {
             return (Gap::None, vec![]);
         }
@@ -118,7 +119,7 @@ impl<'a> Coverer<'a> {
             return None;
         }
         let s = self.shape(p);
-        let r = self.useful(&[vec![&s]], &[&WILD], &[self.b.pats[p].ty]);
+        let r = self.useful(&[vec![&s]], &[&WILD], &[self.b.pats[p].ty.erase_views()]);
         r.map(|w| w[0].clone())
     }
 
@@ -161,11 +162,11 @@ impl<'a> Coverer<'a> {
                 }
             }
             PatKind::Variant { variant, fields } => {
-                let n = q.ty.as_adt().map_or(0, |(d, _)| self.p.adts[&d].variants[variant as usize].fields.len());
+                let n = unview(q.ty).as_adt().map_or(0, |(d, _)| self.p.adts[&d].variants[variant as usize].fields.len());
                 Shape::Ctor(Ctor::Variant(variant), self.fill(n, fields))
             }
             PatKind::Struct { fields } => {
-                let n = q.ty.as_adt().map_or(0, |(d, _)| self.p.adts[&d].variants[0].fields.len());
+                let n = unview(q.ty).as_adt().map_or(0, |(d, _)| self.p.adts[&d].variants[0].fields.len());
                 Shape::Ctor(Ctor::Whole, self.fill(n, fields))
             }
             PatKind::Tuple(ps) => Shape::Ctor(Ctor::Whole, all(&self.b.pat_lists[ps])),
@@ -187,7 +188,7 @@ impl<'a> Coverer<'a> {
         match (c, ty.kind()) {
             (Ctor::Variant(_) | Ctor::Whole, TyKind::Adt(d, args)) => {
                 let i = if let Ctor::Variant(i) = c { i as usize } else { 0 };
-                self.p.adts[&d].variants[i].fields.iter().map(|f| crate::resolve::normalize(self.p, f.ty.subst(args))).collect()
+                self.p.adts[&d].variants[i].fields.iter().map(|f| crate::resolve::normalize(self.p, f.ty.subst(args)).erase_views()).collect()
             }
             (Ctor::Whole, TyKind::Tuple(ts)) => ts.to_vec(),
             (Ctor::Error(t), _) => vec![t],
@@ -408,4 +409,7 @@ fn bounds(ty: Ty) -> (i128, i128) {
         TyKind::Char => (0, 0x10ffff),
         _ => (i64::MIN as i128, i64::MAX as i128),
     }
+}
+fn unview(t: Ty) -> Ty {
+    if let TyKind::View(x) = t.kind() { x } else { t }
 }

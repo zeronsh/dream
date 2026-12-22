@@ -72,7 +72,9 @@ fn check_bodies(cx: &mut Cx, opts: Options, diags: &mut Vec<Diag>) {
     }
     if !opts.check_all {
         let roots: Vec<DefId> = cx.p.main.iter().flat_map(|m| &cx.p.fns[m].needs).filter_map(|n| if let TyKind::Service(s, _) = n.kind() { cx.p.services[&s].root_handler } else { None }).collect();
-        for r in roots {
+        let release = |h: &DefId| crate::resolve::find_impl(&cx.p, cx.lang.release, cx.p.impls[h].ty, &[]).map(|r| r.0);
+        let releases: Vec<DefId> = roots.iter().filter_map(release).collect();
+        for r in roots.into_iter().chain(releases) {
             work.extend(cx.p.impls[&r].methods.values().filter(|m| seen.insert(m.0 as usize)));
         }
         let mut lang: Vec<DefId> = cx.p.lang.items.values().copied().filter(|d| cx.p.defs[*d].kind == DefKind::Fn && seen.insert(d.0 as usize)).collect();

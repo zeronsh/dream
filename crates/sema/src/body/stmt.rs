@@ -86,7 +86,9 @@ impl<'a> Fcx<'a> {
                     out.push(Stmt { kind: StmtKind::Let { pat: p, init: ExprId::NONE, els: ExprId::NONE }, span });
                     return;
                 }
+                let at = init;
                 let init = if want == NO { self.expr(init, NO) } else { self.expr_to(init, want) };
+                self.hand_over(at, init);
                 let t = if want == NO { self.shallow_ty(init) } else { want };
                 let els = if els.is_some() {
                     let b = self.expr(els, NO);
@@ -115,7 +117,7 @@ impl<'a> Fcx<'a> {
                 StmtKind::Defer(v)
             }
             S::Assert { cond, by } => {
-                let c = self.contract(cond);
+                let c = self.claim(cond);
                 let by = if by.is_some() {
                     let old = std::mem::replace(&mut self.spec, true);
                     let b = self.expr(by, NO);
@@ -126,7 +128,7 @@ impl<'a> Fcx<'a> {
                 };
                 StmtKind::Assert { cond: c, by }
             }
-            S::Assume(c) => StmtKind::Assume(self.contract(c)),
+            S::Assume(c) => StmtKind::Assume(self.claim(c)),
             S::Expect(c) => {
                 if self.cx.p.defs[self.owner].kind != DefKind::Test && !self.frames.is_empty() && self.cx.p.fns.get(&self.owner).is_some_and(|f| f.flavor == FnFlavor::Ghost) {
                     self.diags.push(Diag::error("E0305", span, "`expect` cannot be used in a ghost function"));
@@ -135,6 +137,12 @@ impl<'a> Fcx<'a> {
             }
         };
         out.push(Stmt { kind, span });
+    }
+    fn claim(&mut self, e: ast::ExprId) -> ExprId {
+        let old = std::mem::replace(&mut self.old_ok, true);
+        let r = self.contract(e);
+        self.old_ok = old;
+        r
     }
     fn let_pattern(&mut self, pat: ast::PatId, t: Ty, mutable: bool) -> PatId {
         let from = self.body.locals.len();
@@ -158,6 +166,12 @@ impl<'a> Fcx<'a> {
             match self.select(t, TraitRef { def: d, args }) {
                 Sel::Impl(im, iargs) => {
                     self.handlers.push(im);
+                    let release = self.cx.lang.release;
+                    if release.is_some()
+                        && let Sel::Impl(r, _) = self.select(t, TraitRef { def: release, args: &[] })
+                    {
+                        self.handlers.push(r);
+                    }
                     let mut methods: Vec<DefId> = self.cx.p.impls[&im].methods.values().copied().collect();
                     methods.sort();
                     for m in methods {
@@ -197,16 +211,11 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn match_expr(&mut self, scrut: ast::ExprId, mode: ast::Mode, arms: List<ast::Arm>, want: Ty, span: Span) -> ExprId {
-        let v = self.expr(scrut, NO);
+        let mode = if matches!(self.ast.exprs[scrut].kind, E::Move(_)) { Mode::Move } else { crate::types::mode(mode) };
+        let v = if mode == Mode::Read { self.matched(scrut) } else { self.expr(scrut, NO) };
         self.settle();
         let t = self.shallow_ty(v);
-        let mode = if matches!(self.ast.exprs[scrut].kind, E::Move(_)) { Mode::Move } else { crate::types::mode(mode) };
-        let by = match mode {
-            Mode::Move => pat::By::Value,
-            Mode::Mut => pat::By::Mut,
-            Mode::Read if self.is_place(v) => pat::By::Borrow,
-            Mode::Read => pat::By::Value,
-        };
+        let by = self.scrutinee(v, mode);
         let (arms, mut ty) = self.arms(arms, t, by, want, None);
         if t == Ty::NEVER {
             ty = Ty::NEVER;
@@ -343,12 +352,15 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0205", self.ast.exprs[iter].span, "changing the elements needs exclusive access: write `mut` before the collection"));
             mode = Mode::Mut;
         }
-        if self.is_lang(t, self.cx.lang.vec)
+        let through = self.see_through(t);
+        if self.is_lang(through, self.cx.lang.vec)
             && let Some(x) = self.as_view(v, t)
             && mode != Mode::Move
         {
             v = x;
             t = self.body.exprs[v].ty;
+        } else if matches!(t.kind(), TyKind::MutRef(_)) || matches!(through.kind(), TyKind::Array(..)) {
+            t = through;
         }
         let ispan = self.ast.exprs[iter].span;
         let by = match mode {
@@ -360,7 +372,7 @@ impl<'a> Fcx<'a> {
             TyKind::Error => (IterSource::Range, Ty::ERROR, by),
             TyKind::Slice(x) => (IterSource::Slice, x, by),
             TyKind::Array(x, _) => (IterSource::Array, x, by),
-            TyKind::Adt(d, args) if d == self.cx.lang.range => (IterSource::Range, args.first().copied().unwrap_or(Ty::USIZE), pat::By::Value),
+            TyKind::Adt(d, args) if d == self.cx.lang.range || d == self.cx.lang.range_inclusive || d == self.cx.lang.range_from => (IterSource::Range, args.first().copied().unwrap_or(Ty::USIZE), pat::By::Value),
             TyKind::Adt(d, args) if d == self.cx.lang.vec => (IterSource::Slice, args[0], by),
             _ => match self.iterated(t) {
                 Some(x) if self.iter_item_direct(t).is_some() => (IterSource::Generator, x, pat::By::Value),

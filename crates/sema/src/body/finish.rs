@@ -13,6 +13,7 @@ impl<'a> Fcx<'a> {
         self.run_deferred();
         self.report_open();
         self.zonk_body();
+        self.check_given();
         self.captures();
         self.cover();
     }
@@ -75,15 +76,28 @@ impl<'a> Fcx<'a> {
         self.pending.clear();
     }
 
+    fn check_given(&mut self) {
+        for (v, span) in std::mem::take(&mut self.given) {
+            let t = self.body.exprs[v].ty;
+            if t.has(flags::ERROR) || self.is_copy(t) {
+                continue;
+            }
+            let src = self.cx.sm.text(span);
+            let short = if src.len() < 30 && !src.contains('\n') { src } else { ".." };
+            let d = Diag::error("E0205", span, format!("`{}` is not copyable: write `move {short}` to hand it over", self.show(t)));
+            self.diags.push(d.note(format!("or `{short}.clone()` to keep the original")));
+        }
+    }
+
     fn final_ty(&mut self, t: Ty) -> Ty {
-        if t == NO || !t.has(flags::INFER | flags::ASSOC) {
+        if t == NO || !t.has(flags::INFER | flags::ASSOC | flags::VIEW) {
             return t;
         }
         let t = self.zonk(t);
         self.normalize(t)
     }
     fn final_tys(&mut self, ts: Tys) -> Tys {
-        if ts.iter().all(|t| !t.has(flags::INFER | flags::ASSOC)) { ts } else { intern_tys(&ts.iter().map(|t| self.final_ty(*t)).collect::<Vec<_>>()) }
+        if ts.iter().all(|t| !t.has(flags::INFER | flags::ASSOC | flags::VIEW)) { ts } else { intern_tys(&ts.iter().map(|t| self.final_ty(*t)).collect::<Vec<_>>()) }
     }
     fn final_target(&mut self, method: DefId, args: Tys) -> Option<(DefId, Tys)> {
         let tr = self.cx.p.defs[method].parent;
@@ -100,6 +114,7 @@ impl<'a> Fcx<'a> {
                     None => (method, args),
                 })
             }
+            Sel::Builtin if self.cx.p.fns[&method].has_body => Some((method, args)),
             _ => None,
         }
     }
@@ -202,18 +217,35 @@ impl<'a> Fcx<'a> {
     }
 
     fn resolve_interps(&mut self) {
-        let tr = self.cx.lang.display;
-        let Some(m) = self.cx.p.traits.get(&tr).and_then(|t| t.methods.first()).map(|m| m.1) else { return };
+        let method = |tr: DefId, name: Symbol| self.cx.p.traits.get(&tr).and_then(|t| t.methods.iter().find(|m| m.0 == name)).map_or(DefId::NONE, |m| m.1);
+        let (display, debug) = (self.cx.lang.display, self.cx.lang.debug);
+        let (plain, with, shown) = (method(display, sym::FMT), method(display, sym::FMT_WITH), method(debug, sym::DEBUG_FN));
         for e in std::mem::take(&mut self.interps) {
             let ExprKind::Interp { parts, .. } = self.body.exprs[e].kind else { continue };
             for i in parts.range() {
                 let InterpPart::Expr { value, spec, .. } = self.body.interp.raw[i] else { continue };
-                let t = self.body.exprs[value].ty;
-                if t == Ty::UNIT || matches!(t.kind(), TyKind::Closure(..) | TyKind::Fn(_) | TyKind::Opaque(..)) {
-                    self.diags.push(Diag::error("E0240", self.body.exprs[value].span, format!("`{}` cannot be shown as text", self.show(t))));
+                let x = self.body.exprs[value];
+                if x.ty.has(flags::ERROR) || x.ty == Ty::NEVER {
+                    continue;
                 }
-                let args = intern_tys(&[t]);
-                let method = self.final_callee(Callee::Trait { method: m, self_ty: t, args });
+                let is_debug = format_spec(spec.as_str()).is_some_and(spec_is_debug);
+                let (tr, m) = if is_debug { (debug, shown) } else { (display, if spec == sym::EMPTY { plain } else { with }) };
+                if m.is_none() {
+                    self.diags.push(Diag::error("E0199", x.span, "the standard library does not define `Display` and `Debug`"));
+                    continue;
+                }
+                let args = intern_tys(&[x.ty]);
+                if matches!(self.select(x.ty, TraitRef { def: tr, args: &[] }), Sel::None) {
+                    let d = Diag::error("E0240", x.span, format!("`{}` cannot be shown as text: it does not implement `{}`", self.show(x.ty), self.cx.name(tr)));
+                    self.diags.push(match x.ty.kind() {
+                        TyKind::Adt(d2, _) if is_debug => d.note(format!("add `@derive(Debug)` to `{}`", self.cx.name(d2))),
+                        TyKind::Adt(d2, _) => d.note(format!("write `impl Display for {}`, or use the format `{{..:?}}`", self.cx.name(d2))),
+                        TyKind::Param(_, p) => d.note(format!("add the bound `{p}: {}`", self.cx.name(tr))),
+                        _ => d,
+                    });
+                    continue;
+                }
+                let method = self.final_callee(Callee::Trait { method: m, self_ty: x.ty, args });
                 self.body.interp.raw[i] = InterpPart::Expr { value, spec, method };
             }
         }

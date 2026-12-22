@@ -8,9 +8,21 @@ pub enum By {
     Value,
     Borrow,
     Mut,
+    Each(u64),
 }
 
 impl<'a> Fcx<'a> {
+    pub fn scrutinee(&self, v: ExprId, mode: Mode) -> By {
+        match mode {
+            Mode::Move => By::Value,
+            Mode::Mut => By::Mut,
+            Mode::Read if self.is_place(v) => By::Borrow,
+            Mode::Read => match self.body.exprs[v].kind {
+                ExprKind::Tuple(l) if l.len() <= 64 => By::Each(self.body.expr_lists[l].iter().enumerate().filter(|(_, e)| self.is_place(**e)).fold(0, |m, (i, _)| m | 1 << i)),
+                _ => By::Value,
+            },
+        }
+    }
     fn mkp(&mut self, kind: PatKind, ty: Ty, span: Span) -> PatId {
         self.body.pats.push(Pat { kind, ty, span })
     }
@@ -18,6 +30,9 @@ impl<'a> Fcx<'a> {
     pub fn pattern(&mut self, p: ast::PatId, ty: Ty, by: By) -> PatId {
         let ast::Pat { kind, span } = self.ast.pats[p];
         let t = self.s.infer.shallow(ty);
+        let inner = self.see_through(t);
+        let viewed = matches!(t.kind(), TyKind::View(_));
+        let within = if viewed { By::Value } else { by };
         if let TyKind::ErrorSet(set) = t.kind() {
             return self.error_pattern(p, t, set, by);
         }
@@ -30,7 +45,7 @@ impl<'a> Fcx<'a> {
                 self.mkp(PatKind::Bind { local, sub }, t, span)
             }
             P::Lit(e) => {
-                let v = self.literal(e, t);
+                let v = self.literal(e, inner);
                 self.mkp(PatKind::Lit(v), t, span)
             }
             P::Range { lo, hi, inclusive } => {
@@ -44,8 +59,8 @@ impl<'a> Fcx<'a> {
             }
             P::Tuple(ps) => {
                 let ps = &self.ast.pat_lists[ps];
-                let ts: Vec<Ty> = match t.kind() {
-                    TyKind::Tuple(ts) if ts.len() == ps.len() => ts.to_vec(),
+                let ts: Vec<Ty> = match inner.kind() {
+                    TyKind::Tuple(ts) if ts.len() == ps.len() => ts.iter().map(|t| self.part(*t, viewed)).collect(),
                     TyKind::Infer(_) => {
                         let ts: Vec<Ty> = ps.iter().map(|_| self.s.infer.fresh(Kind::Any, span)).collect();
                         self.s.infer.unify(t, Ty::tuple(&ts));
@@ -57,31 +72,36 @@ impl<'a> Fcx<'a> {
                         vec![Ty::ERROR; ps.len()]
                     }
                 };
-                let ids: Vec<PatId> = ps.iter().zip(&ts).map(|(p, t)| self.pattern(*p, *t, by)).collect();
+                let each = |i: usize| match within {
+                    By::Each(places) if places >> i & 1 != 0 => By::Borrow,
+                    By::Each(_) => By::Value,
+                    by => by,
+                };
+                let ids: Vec<PatId> = ps.iter().zip(&ts).enumerate().map(|(i, (p, t))| self.pattern(*p, *t, each(i))).collect();
                 let l = self.body.pat_lists.extend(ids);
                 self.mkp(PatKind::Tuple(l), t, span)
             }
-            P::Seq { before, rest, after } => self.sequence(before, rest, after, t, by, span),
+            P::Seq { before, rest, after } => self.sequence(before, rest, after, t, within, span),
             P::Path(path) => self.path_pattern(path, t, span),
             P::TupleVariant { path, pats } => {
                 let ps = &self.ast.pat_lists[pats];
-                let Some((t, i)) = self.pattern_target(path, t) else {
+                let Some((shape, i)) = self.pattern_target(path, inner) else {
                     ps.iter().for_each(|p| {
                     self.pattern(*p, Ty::ERROR, by);
                 });
                     return self.mkp(PatKind::Error, t, span);
                 };
-                self.tuple_fields(path, t, i, ps, by, span)
+                self.tuple_fields(path, shape, i, ps, (within, viewed), span)
             }
             P::Record { path, fields, rest } => {
                 let fs = &self.ast.field_pats[fields];
-                let Some((t, i)) = self.pattern_target(path, t) else {
+                let Some((shape, i)) = self.pattern_target(path, inner) else {
                     fs.iter().for_each(|f| {
                         self.pattern(f.pat, Ty::ERROR, by);
                     });
                     return self.mkp(PatKind::Error, t, span);
                 };
-                self.record_fields(t, i, fs, rest, by, span)
+                self.record_fields(shape, i, fs, rest, (within, viewed), span)
             }
             P::Or(ps) => self.or_pattern(ps, t, by, span),
         }
@@ -132,12 +152,12 @@ impl<'a> Fcx<'a> {
         }
         let kind = match (by, mode) {
             (By::Mut, _) => LocalKind::MutBorrow,
-            (By::Value, _) | (By::Borrow, ast::Mode::Move) => LocalKind::Var,
-            (By::Borrow, ast::Mode::Mut) => {
+            (By::Value | By::Each(0), _) | (By::Borrow | By::Each(_), ast::Mode::Move) => LocalKind::Var,
+            (By::Borrow | By::Each(_), ast::Mode::Mut) => {
                 self.diags.push(Diag::error("E0205", name.span, "this value is only borrowed: write `mut` before the matched value to change it"));
                 LocalKind::MutBorrow
             }
-            (By::Borrow, ast::Mode::Read) => LocalKind::Borrow,
+            (By::Borrow | By::Each(_), ast::Mode::Read) => LocalKind::Borrow,
         };
         let l = self.local(name.sym, t, mode == ast::Mode::Mut, kind, name.span);
         self.bind(name.sym, l);
@@ -150,7 +170,9 @@ impl<'a> Fcx<'a> {
 
     fn sequence(&mut self, before: List<ast::PatId>, rest: Option<ast::PatId>, after: List<ast::PatId>, t: Ty, by: By, span: Span) -> PatId {
         let (bs, afs) = (&self.ast.pat_lists[before], &self.ast.pat_lists[after]);
-        let direct = match t.kind() {
+        let inner = self.see_through(t);
+        let viewed = matches!(t.kind(), TyKind::View(_));
+        let direct = match inner.kind() {
             TyKind::Slice(x) => Some((x, Ty::slice(x))),
             TyKind::Array(x, n) => {
                 let least = (bs.len() + afs.len()) as i128;
@@ -171,6 +193,7 @@ impl<'a> Fcx<'a> {
             TyKind::Error => Some((Ty::ERROR, Ty::ERROR)),
             _ => None,
         };
+        let direct = direct.map(|(el, rest)| (self.part(el, viewed), if viewed && !matches!(rest.kind(), TyKind::Slice(_)) { Ty::slice(el) } else { rest }));
         let Some((el, rest_ty)) = direct else {
             let Some(item) = self.iterated(t) else {
                 self.diags.push(Diag::error("E0200", span, format!("a sequence pattern cannot match `{}`", self.show(t))));
@@ -259,12 +282,12 @@ impl<'a> Fcx<'a> {
         self.diags.push(Diag::error("E0200", path.span, format!("this pattern cannot match a value of type `{}`", self.show(t))));
         None
     }
-    fn wrap_fields(&mut self, t: Ty, i: u32, fields: Vec<(u32, PatId)>, span: Span) -> PatId {
+    fn wrap_fields(&mut self, t: Ty, i: u32, fields: Vec<(u32, PatId)>, viewed: bool, span: Span) -> PatId {
         let is_enum = t.as_adt().is_some_and(|(d, _)| self.cx.p.adts[&d].is_enum);
         let fields = self.body.field_pats.extend(fields);
-        self.mkp(if is_enum { PatKind::Variant { variant: i, fields } } else { PatKind::Struct { fields } }, t, span)
+        self.mkp(if is_enum { PatKind::Variant { variant: i, fields } } else { PatKind::Struct { fields } }, self.part(t, viewed), span)
     }
-    fn tuple_fields(&mut self, path: ast::Path, t: Ty, i: u32, ps: &[ast::PatId], by: By, span: Span) -> PatId {
+    fn tuple_fields(&mut self, path: ast::Path, t: Ty, i: u32, ps: &[ast::PatId], (by, viewed): (By, bool), span: Span) -> PatId {
         let TyKind::Adt(d, args) = t.kind() else { unreachable!() };
         let v = &self.cx.p.adts[&d].variants[i as usize];
         if !v.tuple || v.fields.len() != ps.len() {
@@ -283,12 +306,13 @@ impl<'a> Fcx<'a> {
         }
         let mut fields = vec![];
         for (k, (p, f)) in ps.iter().zip(&v.fields).enumerate() {
-            let ft = f.ty.subst(args);
+            let ft = self.normalize(f.ty.subst(args));
+            let ft = self.part(ft, viewed);
             fields.push((k as u32, self.pattern(*p, ft, by)));
         }
-        self.wrap_fields(t, i, fields, span)
+        self.wrap_fields(t, i, fields, viewed, span)
     }
-    fn record_fields(&mut self, t: Ty, i: u32, fs: &[ast::FieldPat], rest: bool, by: By, span: Span) -> PatId {
+    fn record_fields(&mut self, t: Ty, i: u32, fs: &[ast::FieldPat], rest: bool, (by, viewed): (By, bool), span: Span) -> PatId {
         let TyKind::Adt(d, args) = t.kind() else { unreachable!() };
         let v = &self.cx.p.adts[&d].variants[i as usize];
         let mut fields: Vec<(u32, PatId)> = vec![];
@@ -299,7 +323,8 @@ impl<'a> Fcx<'a> {
                         self.diags.push(Diag::error("E0202", f.name.span, format!("field `{}` is matched twice", f.name.sym)));
                     }
                     self.check_field_access(d, f.name);
-                    let ft = v.fields[k].ty.subst(args);
+                    let ft = self.normalize(v.fields[k].ty.subst(args));
+                    let ft = self.part(ft, viewed);
                     fields.push((k as u32, self.pattern(f.pat, ft, by)));
                 }
                 None => {
@@ -314,9 +339,11 @@ impl<'a> Fcx<'a> {
             let missing: Vec<String> = v.fields.iter().enumerate().filter(|(k, _)| !fields.iter().any(|x| x.0 == *k as u32)).map(|(_, f)| format!("`{}`", f.name)).collect();
             self.diags.push(Diag::error("E0202", span, format!("this pattern does not mention {}", missing.join(", "))).note("add `..` to ignore the other fields"));
         }
-        self.wrap_fields(t, i, fields, span)
+        self.wrap_fields(t, i, fields, viewed, span)
     }
-    fn path_pattern(&mut self, path: ast::Path, t: Ty, span: Span) -> PatId {
+    fn path_pattern(&mut self, path: ast::Path, whole: Ty, span: Span) -> PatId {
+        let t = self.see_through(whole);
+        let viewed = matches!(whole.kind(), TyKind::View(_));
         let segs = &self.ast.segs[path.segs];
         let last = segs[segs.len() - 1].name;
         let is_variant = self.variant_named(t, last.sym).is_some();
@@ -343,7 +370,7 @@ impl<'a> Fcx<'a> {
             let shape = if v.tuple { "(..)" } else { " { .. }" };
             self.diags.push(Diag::error("E0200", span, format!("`{0}` carries data: write `{0}{shape}`", v.name)));
         }
-        self.wrap_fields(t, i, vec![], span)
+        self.wrap_fields(t, i, vec![], viewed, span)
     }
 
     fn error_pattern(&mut self, p: ast::PatId, t: Ty, set: Tys, by: By) -> PatId {

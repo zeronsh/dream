@@ -33,6 +33,8 @@ impl<'a> Collector<'a> {
             block_scopes: vec![FxHashMap::default(); asts.len()],
             thunks: FxHashMap::default(),
             inherent: FxHashMap::default(),
+            handler_methods: FxHashMap::default(),
+            own_variants: FxHashMap::default(),
             trait_methods: FxHashMap::default(),
             lang: LangIds::NONE,
         };
@@ -159,7 +161,8 @@ impl<'a> Collector<'a> {
             }
             ItemKind::Struct { fields, .. } => self.field_thunks(src, d, fields),
             ItemKind::Enum { variants, .. } => {
-                for v in &a.variants[variants] {
+                for (i, v) in a.variants[variants].iter().enumerate() {
+                    self.cx.own_variants.entry((parent, v.name.sym)).and_modify(|o| o.0 = DefId::NONE).or_insert((d, i as u32));
                     self.field_thunks(src, d, v.fields);
                 }
             }

@@ -121,7 +121,7 @@ impl<'a> Fcx<'a> {
         let upper = name.sym.as_str().as_bytes()[0].is_ascii_uppercase();
         if upper {
             if want != NO
-                && let w = self.s.infer.shallow(want)
+                && let w = self.see_through(self.s.infer.shallow(want))
                 && let Some((d, _)) = w.as_adt()
                 && let Some(v) = self.variant_named(w, name.sym)
             {
@@ -134,7 +134,11 @@ impl<'a> Fcx<'a> {
             }
         }
         let n = self.cx.lookup(self.scope, name.sym, VAL | VARIANT | TY);
-        self.names_value(n).or_else(|| if upper { self.lang_variant(name.sym) } else { None })
+        self.names_value(n).or_else(|| if upper { self.own_variant(name.sym).map(|(d, v)| Value::Variant(d, v)).or_else(|| self.lang_variant(name.sym)) } else { None })
+    }
+    pub fn own_variant(&self, name: Symbol) -> Option<(DefId, u32)> {
+        let home = self.cx.scopes[self.scope].module;
+        self.cx.own_variants.get(&(home, name)).copied().filter(|v| v.0.is_some())
     }
     fn names_value(&self, n: Names) -> Option<Value> {
         if n.val.is_some() {

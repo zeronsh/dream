@@ -22,14 +22,15 @@ use dream_thir::*;
 pub const NO: Ty = Ty(u32::MAX);
 
 #[derive(Default)]
-pub struct Scratch {
+pub struct Scratch<'a> {
     names: Vec<u32>,
-    infer: Infer,
+    infer: Infer<'a>,
     ty_bufs: Vec<Vec<Ty>>,
     id_bufs: Vec<Vec<ExprId>>,
 }
 
-pub struct Checked {
+pub struct Checked<'a> {
+    scratch: Scratch<'a>,
     pub body: Option<Box<Body>>,
     pub diags: Vec<Diag>,
     pub refs: Vec<DefId>,
@@ -80,7 +81,7 @@ pub struct Fcx<'a> {
     owners: Vec<ClosureId>,
     closure_parents: Vec<ClosureId>,
     closure_ranges: Vec<(u32, u32)>,
-    s: &'a mut Scratch,
+    s: Scratch<'a>,
     undo: Vec<(Symbol, u32)>,
     diags: Vec<Diag>,
     loops: Vec<LoopCx>,
@@ -91,18 +92,25 @@ pub struct Fcx<'a> {
     coverage: Vec<Coverage>,
     interps: Vec<ExprId>,
     deferred: Vec<expr::DeferredOp>,
+    given: Vec<(ExprId, Span)>,
     handlers: Vec<DefId>,
     missing: Vec<Ty>,
     no_fails: Ty,
     spec: bool,
     in_defer: bool,
+    borrows_tuple: bool,
     old_ok: bool,
     alternatives: Vec<(Symbol, LocalId)>,
     in_alternative: bool,
     hidden: Option<Ty>,
 }
 
-pub fn check_body<'a>(cx: &'a Cx<'a>, owner: DefId, s: &'a mut Scratch) -> Checked {
+pub fn check_body<'a>(cx: &'a Cx<'a>, owner: DefId, s: &mut Scratch<'a>) -> Checked<'a> {
+    let mut c = check(cx, owner, std::mem::take(s));
+    *s = std::mem::take(&mut c.scratch);
+    c
+}
+fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
     let ast = cx.ast(owner);
     let src = cx.src[owner];
     let sig = cx.p.fns.get(&owner);
@@ -112,7 +120,7 @@ pub fn check_body<'a>(cx: &'a Cx<'a>, owner: DefId, s: &'a mut Scratch) -> Check
         Some(s) => &s.generics,
         None => container.unwrap_or(&EMPTY),
     };
-    s.infer.reset();
+    s.infer.reset(&cx.p, &generics.bounds);
     let mut f = Fcx {
         cx,
         ast,
@@ -136,11 +144,13 @@ pub fn check_body<'a>(cx: &'a Cx<'a>, owner: DefId, s: &'a mut Scratch) -> Check
         coverage: vec![],
         interps: vec![],
         deferred: vec![],
+        given: vec![],
         handlers: vec![],
         missing: vec![],
         no_fails: Ty::error_set(&[]),
         spec: false,
         in_defer: false,
+        borrows_tuple: false,
         old_ok: false,
         alternatives: vec![],
         in_alternative: false,
@@ -179,11 +189,11 @@ impl<'a> Fcx<'a> {
     fn enter(&mut self, ret: Ty, fails: Tys, item: Ty) {
         self.frames.push(Frame { closure: ClosureId::NONE, ret, item, fails, raised: vec![], used: vec![], services_base: 0, loops_base: 0 });
     }
-    fn nothing(self) -> Checked {
-        Checked { body: None, diags: self.diags, refs: vec![], hidden: None }
+    fn nothing(self) -> Checked<'a> {
+        Checked { scratch: self.s, body: None, diags: self.diags, refs: vec![], hidden: None }
     }
 
-    fn function(mut self, sig: &'a FnSig, d: ast::FnDecl) -> Checked {
+    fn function(mut self, sig: &'a FnSig, d: ast::FnDecl) -> Checked<'a> {
         let has_body = d.body.is_some();
         if !has_body && !sig.has_contracts {
             return self.nothing();
@@ -195,6 +205,11 @@ impl<'a> Fcx<'a> {
         let ret = if sig.generator.is_some() { Ty::UNIT } else { sig.ret };
         self.enter(ret, intern_tys(&sig.fails), item);
         self.services.extend_from_slice(&sig.needs);
+        let parent = self.cx.p.defs[self.owner].parent;
+        if let Some(s) = self.cx.p.services.get(&parent) {
+            let args: Vec<Ty> = s.generics.params.iter().enumerate().map(|(i, p)| Ty::param(i as u32, p.name)).collect();
+            self.services.push(Ty::new(TyKind::Service(parent, intern_tys(&args))));
+        }
         for (p, q) in sig.params.iter().zip(&self.ast.params[d.params]) {
             let l = self.local(p.name, p.ty, p.mode == Mode::Mut, LocalKind::Param(p.mode), q.name.span);
             self.bind(p.name, l);
@@ -224,7 +239,7 @@ impl<'a> Fcx<'a> {
             self.finish();
             let hidden = self.hidden;
             let refs = self.references();
-            return Checked { body: Some(Box::new(self.body)), diags: self.diags, refs, hidden };
+            return Checked { scratch: self.s, body: Some(Box::new(self.body)), diags: self.diags, refs, hidden };
         }
         let v = if ret == Ty::UNIT {
             self.discard(d.body)
@@ -272,7 +287,7 @@ impl<'a> Fcx<'a> {
         self.push(ExprKind::Coerce(Coercion::Reveal, v), ret, span)
     }
 
-    fn law(mut self, sig: &'a FnSig, body: ast::ExprId) -> Checked {
+    fn law(mut self, sig: &'a FnSig, body: ast::ExprId) -> Checked<'a> {
         self.enter(Ty::UNIT, &[], NO);
         self.spec = true;
         let ast::ItemKind::Law { params, .. } = self.cx.item(self.owner).kind else { unreachable!() };
@@ -302,11 +317,11 @@ impl<'a> Fcx<'a> {
         self.done(v)
     }
 
-    fn done(mut self, v: ExprId) -> Checked {
+    fn done(mut self, v: ExprId) -> Checked<'a> {
         self.body.value = ExprIdOpt(v);
         self.finish();
         let refs = self.references();
-        Checked { body: Some(Box::new(self.body)), diags: self.diags, refs, hidden: self.hidden }
+        Checked { scratch: self.s, body: Some(Box::new(self.body)), diags: self.diags, refs, hidden: self.hidden }
     }
 
     fn contract(&mut self, e: ast::ExprId) -> ExprId {
@@ -399,6 +414,7 @@ impl<'a> Fcx<'a> {
             (_, TyKind::Adt(o, args)) if o == lang.option && args[0] == w => d = d.note("the value may be missing: handle it with `else { .. }`, or pass the `None` on with `?`"),
             (_, TyKind::Adt(o, args)) if o == lang.result && args[0] == w => d = d.note("handle the error with `?`, `catch` or `else`"),
             (TyKind::Adt(o, _), TyKind::Str) if o == lang.string => d = d.note("a `String` owns its text; build one from the `str`"),
+            (_, TyKind::View(x)) if self.s.infer.shallow(x) == w => d = d.note("this is only a view of a value owned elsewhere: `.clone()` it to get one of your own"),
             (_, TyKind::Tuple([])) => d = d.note("this expression gives no value"),
             _ => {}
         }
@@ -410,11 +426,19 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn coerce(&mut self, e: ExprId, to: Ty) -> ExprId {
-        let from = self.body.exprs[e].ty;
-        if from == to || to == NO {
+        if self.body.exprs[e].ty == to || to == NO {
             return e;
         }
-        let (from, to) = (self.s.infer.shallow(from), self.s.infer.shallow(to));
+        self.convert(e, to, false)
+    }
+    pub fn read_as(&mut self, e: ExprId, to: Ty) -> ExprId {
+        if self.body.exprs[e].ty == to || to == NO {
+            return e;
+        }
+        self.convert(e, to, true)
+    }
+    fn convert(&mut self, e: ExprId, to: Ty, read: bool) -> ExprId {
+        let (from, to) = (self.shallow_ty(e), self.s.infer.shallow(to));
         if from == to {
             return e;
         }
@@ -425,8 +449,10 @@ impl<'a> Fcx<'a> {
         if to == Ty::ERROR || from == Ty::ERROR {
             return e;
         }
-        let vec = self.cx.lang.vec;
-        match (from.kind(), to.kind()) {
+        let source = self.see_through(from);
+        let target = if let TyKind::View(x) = to.kind() { self.s.infer.shallow(x) } else { to };
+        let (vec, string) = (self.cx.lang.vec, self.cx.lang.string);
+        match (source.kind(), target.kind()) {
             (TyKind::Adt(d, args), TyKind::Slice(x)) if d == vec => {
                 if self.s.infer.unify(args[0], x) {
                     return self.push(ExprKind::Coerce(Coercion::VecToSlice, e), to, span);
@@ -437,7 +463,14 @@ impl<'a> Fcx<'a> {
                     return self.push(ExprKind::Coerce(Coercion::ArrayToSlice, e), to, span);
                 }
             }
-            (TyKind::Adt(d, _), TyKind::Str) if d == self.cx.lang.string => return self.push(ExprKind::Coerce(Coercion::StringToStr, e), to, span),
+            (TyKind::Adt(d, _), TyKind::Str) if d == string => return self.push(ExprKind::Coerce(Coercion::StringToStr, e), to, span),
+            (TyKind::Str, TyKind::Adt(d, _)) if d == string && (read || target != to) => return self.push(ExprKind::Coerce(Coercion::StrToString, e), Ty::view(target), span),
+            (TyKind::Slice(x) | TyKind::Array(x, _), TyKind::Adt(d, args)) if d == vec && (read || target != to) => {
+                if self.s.infer.unify(args[0], x) {
+                    let slice = self.read_as(e, Ty::slice(x));
+                    return self.push(ExprKind::Coerce(Coercion::SliceToVec, slice), Ty::view(target), span);
+                }
+            }
             (TyKind::Closure(_, i, _), TyKind::Fn(f)) if f.kind == FnKind::Owned => return self.own_closure(e, ClosureId(i), f, to, span),
             (_, TyKind::ErrorSet(want)) => {
                 let have: &[Ty] = match from.kind() {
@@ -449,23 +482,63 @@ impl<'a> Fcx<'a> {
                 }
             }
             _ => {
-                if self.s.infer.unify(to, from) {
-                    return e;
+                if self.fits(from, to, source, target, read) {
+                    return self.viewed(e, from, to);
                 }
                 self.settle();
                 let (f2, t2) = (self.normalize(from), self.normalize(to));
-                if (f2 != from || t2 != to) && self.s.infer.unify(t2, f2) {
-                    return e;
+                let (source, target) = (self.normalize(source), self.normalize(target));
+                if self.fits(f2, t2, source, target, read) {
+                    return self.viewed(e, f2, t2);
                 }
             }
         }
         self.mismatch(span, to, from);
         self.error(span)
     }
+    pub fn see_through(&self, t: Ty) -> Ty {
+        match t.kind() {
+            TyKind::View(x) | TyKind::MutRef(x) => self.s.infer.shallow(x),
+            _ => t,
+        }
+    }
+    fn fits(&mut self, from: Ty, to: Ty, source: Ty, target: Ty, read: bool) -> bool {
+        if self.s.infer.kind(to) == Some(Kind::Any) {
+            return self.s.infer.unify(to, from);
+        }
+        if read || target != to { self.s.infer.unify(target, source) } else { self.s.infer.unify(to, from) }
+    }
+    fn viewed(&mut self, e: ExprId, from: Ty, to: Ty) -> ExprId {
+        if matches!(self.s.infer.shallow(to).kind(), TyKind::View(_)) && !matches!(self.s.infer.shallow(from).kind(), TyKind::View(_)) {
+            let span = self.span_of(e);
+            return self.push(ExprKind::Coerce(Coercion::ToView, e), to, span);
+        }
+        e
+    }
 
     fn expr_to(&mut self, e: ast::ExprId, ty: Ty) -> ExprId {
         let r = self.expr(e, ty);
         self.coerce(r, ty)
+    }
+
+    fn expr_as(&mut self, e: ast::ExprId, ty: Ty) -> ExprId {
+        let r = self.expr(e, ty);
+        self.read_as(r, ty)
+    }
+    fn give(&mut self, e: ast::ExprId, ty: Ty) -> ExprId {
+        let r = self.expr(e, ty);
+        let r = self.coerce(r, ty);
+        self.hand_over(e, r);
+        r
+    }
+    fn hand_over(&mut self, e: ast::ExprId, r: ExprId) {
+        let mut e = e;
+        while let ast::ExprKind::Paren(x) = self.ast.exprs[e].kind {
+            e = x;
+        }
+        if self.is_place(r) && !matches!(self.body.exprs[r].kind, ExprKind::Const(..)) && !matches!(self.ast.exprs[e].kind, ast::ExprKind::Move(_)) {
+            self.given.push((r, self.ast.exprs[e].span));
+        }
     }
 
     fn take_tys(&mut self) -> Vec<Ty> {

@@ -288,6 +288,7 @@ impl Printer<'_> {
                 let n = match c {
                     Coercion::ArrayToSlice | Coercion::VecToSlice => "slice",
                     Coercion::StringToStr => "str",
+                    Coercion::ToView | Coercion::StrToString | Coercion::SliceToVec => "view",
                     Coercion::NeverToAny => return self.expr(a),
                     Coercion::Subset => "widen",
                     Coercion::Closure => "own",

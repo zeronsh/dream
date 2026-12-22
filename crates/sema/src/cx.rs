@@ -66,11 +66,15 @@ macro_rules! lang_items {
     };
 }
 lang_items! {
-    option = "Option", result = "Result", vec = "Vec", string = "String", range = "Range", iter = "Iter",
-    eq = "Eq", ord = "Ord", hash = "Hash", display = "Display", copy = "Copy", from = "From", index = "Index",
-    add = "Add", sub = "Sub", mul = "Mul", div = "Div", rem = "Rem", neg = "Neg",
+    option = "Option", result = "Result", vec = "Vec", string = "String", iter = "Iter", release = "Release",
+    range = "Range", range_inclusive = "RangeInclusive", range_from = "RangeFrom", range_to = "RangeTo",
+    eq = "Eq", ord = "Ord", display = "Display", debug = "Debug", copy = "Copy", from = "From", index = "Index", int = "Int",
+    add = "Add", sub = "Sub", mul = "Mul", div = "Div", rem = "Rem", neg = "Neg", not = "Not",
+    bit_and = "BitAnd", bit_or = "BitOr", bit_xor = "BitXor", shl = "Shl", shr = "Shr",
     code = "Code", alloc = "Alloc",
 }
+
+pub type MemberMap = FxHashMap<(u64, Symbol), Vec<(DefId, DefId)>>;
 
 pub struct Cx<'a> {
     pub asts: &'a [Ast],
@@ -83,7 +87,9 @@ pub struct Cx<'a> {
     pub item_defs: Vec<FxHashMap<ItemId, DefId>>,
     pub block_scopes: Vec<FxHashMap<ExprId, ScopeId>>,
     pub thunks: FxHashMap<(u32, ExprId), DefId>,
-    pub inherent: FxHashMap<(u64, Symbol), Vec<(DefId, DefId)>>,
+    pub inherent: MemberMap,
+    pub handler_methods: MemberMap,
+    pub own_variants: FxHashMap<(DefId, Symbol), (DefId, u32)>,
     pub trait_methods: FxHashMap<Symbol, Vec<(DefId, DefId)>>,
     pub lang: LangIds,
 }
@@ -198,7 +204,6 @@ pub fn did_you_mean(d: Diag, s: Option<Symbol>) -> Diag {
 pub fn head_key(t: Ty) -> Option<u64> {
     use dream_thir::TyKind::*;
     Some(match t.kind() {
-        View(x) => return head_key(x),
         Adt(d, _) => 1 << 32 | d.0 as u64,
         Never => 2,
         Bool => 3,
@@ -214,6 +219,7 @@ pub fn head_key(t: Ty) -> Option<u64> {
         Ptr(_) => 10,
         Simd(..) => 11,
         MutRef(_) => 12,
+        View(_) => 1,
         ErrorSet(_) => 13,
         Service(d, _) => 2 << 32 | d.0 as u64,
         Opaque(..) => 14,

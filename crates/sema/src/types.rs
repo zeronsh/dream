@@ -1,5 +1,5 @@
 use crate::cx::*;
-use crate::infer::{Infer, Kind};
+use crate::infer::{Fresh, Kind};
 use dream_ast as ast;
 use dream_ast::{Ast, BinOp, ExprKind, GenericArg, ItemKind, TyKind as A, UnOp};
 use dream_base::{Diag, Span, Symbol, sym};
@@ -13,7 +13,7 @@ pub struct TyEnv<'e> {
 }
 pub struct Sink<'e> {
     pub diags: &'e mut Vec<Diag>,
-    pub infer: Option<&'e mut Infer>,
+    pub infer: Option<&'e mut (dyn Fresh + 'e)>,
 }
 
 pub fn mode(m: ast::Mode) -> Mode {
@@ -91,7 +91,7 @@ impl Cx<'_> {
             A::Mut(e) => Ty::mut_ref(self.inner_ty(a, env, e, s, depth)),
             A::Fn { kind, params, ret, needs, fails } => {
                 let ps: Vec<(Mode, Ty)> = a.fn_ty_params[params].iter().map(|p| (mode(p.mode), self.inner_ty(a, env, p.ty, s, depth))).collect();
-                let ret = if ret.is_some() { self.inner_ty(a, env, ret, s, depth) } else { Ty::UNIT };
+                let ret = if ret.is_some() { self.callback_result(a, env, ret, s, depth) } else { Ty::UNIT };
                 let needs = self.lower_needs(a, env, needs, s);
                 let fails = self.lower_fails(a, env, fails, s);
                 let kind = match kind {
@@ -103,8 +103,15 @@ impl Cx<'_> {
             }
         }
     }
+    fn callback_result(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink, depth: u32) -> Ty {
+        let r = self.ty_at(a, env, t, s, depth);
+        if matches!(r.kind(), TyKind::Adt(d, _) if d == self.lang.iter && d.is_some()) { r } else { self.storable(a, t, r, s) }
+    }
     fn inner_ty(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink, depth: u32) -> Ty {
         let r = self.ty_at(a, env, t, s, depth);
+        self.storable(a, t, r, s)
+    }
+    fn storable(&self, a: &Ast, t: ast::TyId, r: Ty, s: &mut Sink) -> Ty {
         match r.kind() {
             TyKind::Adt(d, _) if d == self.lang.iter && d.is_some() => {
                 s.diags.push(Diag::error("E0211", a.tys[t].span, "an `Iter` cannot be stored inside another type").note("collect it into a `Vec`, or make the enclosing item generic over the iterator"));
@@ -422,7 +429,7 @@ impl Cx<'_> {
         Generics { params, parent_count: 0, bounds: vec![] }
     }
 
-    pub fn lower_bound(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink) -> Option<TraitRef> {
+    pub fn lower_bound(&self, a: &Ast, env: TyEnv, me: Ty, t: ast::TyId, s: &mut Sink) -> Option<TraitRef> {
         let A::Path(p) = a.tys[t].kind else {
             s.diags.push(Diag::error("E0220", a.tys[t].span, "expected a trait"));
             return None;
@@ -436,7 +443,8 @@ impl Cx<'_> {
         }
         match self.type_path(a, env, p, s.diags) {
             TypeRes::Def(d) if self.p.defs[d].kind == DefKind::Trait => {
-                let args = self.path_args(a, env, d, p, s, 0);
+                let wanted = self.declared_generics(d).len();
+                let args = if wanted > 0 && a.segs[p.segs].last().unwrap().args.is_empty() { vec![me; wanted] } else { self.path_args(a, env, d, p, s, 0) };
                 Some(TraitRef { def: d, args: dream_thir::intern_tys(&args) })
             }
             TypeRes::Error => None,
@@ -448,7 +456,7 @@ impl Cx<'_> {
     }
     pub fn lower_bounds(&self, a: &Ast, env: TyEnv, ty: Ty, l: dream_base::List<ast::TyId>, s: &mut Sink, out: &mut Vec<Bound>) {
         for b in &a.ty_lists[l] {
-            if let Some(trait_) = self.lower_bound(a, env, *b, s) {
+            if let Some(trait_) = self.lower_bound(a, env, ty, *b, s) {
                 out.push(Bound { ty, trait_ });
             }
         }

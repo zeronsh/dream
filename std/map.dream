@@ -293,7 +293,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         self.release_block()
         self = move next
     }
-    fn take_all(self) -> Iter<(K, V)> {
+    fn take_all(mut self) -> Iter<(K, V)> {
         for i in self.occupied() {
             let Slot { key, value } = self.slots.add(i).load()
             yield (move key, move value)

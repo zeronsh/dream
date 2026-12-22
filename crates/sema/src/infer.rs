@@ -1,5 +1,5 @@
 use dream_base::Span;
-use dream_thir::{Ty, TyKind, flags};
+use dream_thir::{Bound, Program, Ty, TyKind, flags};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -16,17 +16,27 @@ struct Var {
 const OPEN: Ty = Ty(u32::MAX);
 
 #[derive(Default)]
-pub struct Infer {
+pub struct Infer<'a> {
+    known: Option<(&'a Program, &'a [Bound])>,
     vars: Vec<Var>,
     trail: Vec<(u32, Var)>,
     tys: Vec<Ty>,
     probing: u32,
 }
+pub trait Fresh {
+    fn fresh(&mut self, kind: Kind, span: Span) -> Ty;
+}
+impl Fresh for Infer<'_> {
+    fn fresh(&mut self, kind: Kind, span: Span) -> Ty {
+        self.fresh(kind, span)
+    }
+}
 #[derive(Clone, Copy)]
 pub struct Snapshot(usize);
 
-impl Infer {
-    pub fn reset(&mut self) {
+impl<'a> Infer<'a> {
+    pub fn reset(&mut self, p: &'a Program, env: &'a [Bound]) {
+        self.known = Some((p, env));
         self.vars.clear();
         self.trail.clear();
     }
@@ -48,19 +58,45 @@ impl Infer {
         }
     }
     #[inline]
-    pub fn shallow(&self, mut t: Ty) -> Ty {
-        while t.has(flags::INFER) {
-            let TyKind::Infer(i) = t.kind() else { return t };
-            let v = self.vars[i as usize].value;
-            if v == OPEN {
-                return t;
+    pub fn shallow(&self, t: Ty) -> Ty {
+        if t.has(flags::INFER | flags::VIEW) { self.follow(t) } else { t }
+    }
+    fn follow(&self, mut t: Ty) -> Ty {
+        loop {
+            match t.kind() {
+                TyKind::Infer(i) => {
+                    let v = self.vars[i as usize].value;
+                    if v == OPEN {
+                        return t;
+                    }
+                    t = v;
+                }
+                TyKind::View(x) => return self.view(self.shallow(x)),
+                _ => return t,
             }
-            t = v;
         }
-        t
+    }
+    pub fn view(&self, t: Ty) -> Ty {
+        if self.is_copy(t) { t } else { Ty::view(t) }
+    }
+    pub fn is_copy(&self, t: Ty) -> bool {
+        let t = self.with_defaults(t);
+        self.known.is_some_and(|(p, env)| crate::resolve::is_copy_in(p, env, t))
+    }
+    fn with_defaults(&self, t: Ty) -> Ty {
+        let t = self.zonk(t);
+        if !t.has(flags::INFER) {
+            return t;
+        }
+        match self.kind(t) {
+            Some(Kind::Int) => Ty::I64,
+            Some(Kind::Float) => Ty::F64,
+            Some(Kind::Any) => t,
+            None => t.map(&mut |x| self.with_defaults(x)),
+        }
     }
     pub fn zonk(&self, t: Ty) -> Ty {
-        if !t.has(flags::INFER) {
+        if !t.has(flags::INFER | flags::VIEW) {
             return t;
         }
         match t.kind() {
@@ -68,6 +104,7 @@ impl Infer {
                 let v = self.vars[i as usize].value;
                 if v == OPEN { t } else { self.zonk(v) }
             }
+            TyKind::View(x) => self.view(self.zonk(x)),
             _ => t.map(&mut |x| self.zonk(x)),
         }
     }
@@ -145,12 +182,21 @@ impl Infer {
         }
         let (ka, kb) = (a.kind(), b.kind());
         match (ka, kb) {
-            (TyKind::Infer(i), _) => return self.bind(i, b),
-            (_, TyKind::Infer(j)) => return self.bind(j, a),
+            (TyKind::Infer(i), k) => {
+                return match k {
+                    TyKind::View(x) if self.vars[i as usize].kind != Kind::Any => self.unify(a, x),
+                    _ => self.bind(i, b),
+                };
+            }
+            (_, TyKind::Infer(_)) => return self.unify(b, a),
             (TyKind::Error, _) | (_, TyKind::Error) => return true,
+            (TyKind::View(x), TyKind::View(y)) => return self.unify(x, y),
+            (TyKind::View(x), _) => return self.is_copy(b) && self.unify(x, b),
+            (_, TyKind::View(y)) => return self.is_copy(a) && self.unify(a, y),
             _ => {}
         }
-        if !(a.has(flags::INFER | flags::ERROR) || b.has(flags::INFER | flags::ERROR)) {
+        const OPEN_TYPE: u8 = flags::INFER | flags::ERROR | flags::VIEW;
+        if !(a.has(OPEN_TYPE) || b.has(OPEN_TYPE)) {
             return false;
         }
         match (ka, kb) {

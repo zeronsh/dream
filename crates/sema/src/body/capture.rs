@@ -6,7 +6,7 @@ impl<'a> Fcx<'a> {
             match self.body.exprs[e].kind {
                 ExprKind::Local(_) => return Some(e),
                 ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => e = b,
-                ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr, b) => e = b,
+                ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::ToView, b) => e = b,
                 _ => return None,
             }
         }

@@ -53,7 +53,7 @@ impl<'a> Fcx<'a> {
                     if self.cx.p.adts[&d].variants[0].tuple {
                         return self.construct(d, 0, args, want, t, span);
                     }
-                    return self.static_call(Base::Ty(t), ast::Ident { sym: Symbol::intern("new"), span: name.span }, targs, args, want, span);
+                    return self.static_call(Base::Ty(t), ast::Ident { sym: sym::NEW, span: name.span }, targs, args, want, span);
                 }
                 if self.cx.param_index(self.env(), name.sym).is_some() || self.cx.lookup(self.scope, name.sym, TY).ty.is_some() {
                     self.diags.push(Diag::error("E0204", name.span, format!("`{}` cannot be called", name.sym)));
@@ -82,7 +82,7 @@ impl<'a> Fcx<'a> {
         if t == NO {
             t = self.adt_instance(d, want);
         }
-        self.static_call(Base::Ty(t), ast::Ident { sym: Symbol::intern("new"), span: name.span }, List::EMPTY, args, want, span)
+        self.static_call(Base::Ty(t), ast::Ident { sym: sym::NEW, span: name.span }, List::EMPTY, args, want, span)
     }
 
     pub fn static_call(&mut self, b: Base, name: ast::Ident, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty, span: Span) -> ExprId {
@@ -242,14 +242,31 @@ impl<'a> Fcx<'a> {
                     None => {
                         let pt = p.ty.subst(&inst);
                         let pt = self.normalize(pt);
-                        if p.mode == Mode::Read && self.is_interp(g.value) { self.scratch_interp(g.value, pt) } else { self.expr_to(g.value, pt) }
+                        self.argument(g, p.mode, pt)
                     }
                 };
             }
         }
+        self.produced_iterators(sig, &inst, span);
         let r = self.finish_call(t.def, t.trait_, sig, inst, &ids, hidden, span, name_span);
         self.give_ids(ids);
         r
+    }
+    fn produced_iterators(&mut self, sig: &FnSig, inst: &[Ty], span: Span) {
+        for (k, g) in sig.generics.params.iter().enumerate() {
+            if let GenericKind::Implicit(b) = g.kind
+                && let TyKind::Adt(_, args) = b.kind()
+                && !sig.params.iter().any(|p| matches!(p.ty.kind(), TyKind::Param(i, _) if i as usize == k))
+            {
+                let made = self.s.infer.shallow(inst[k]);
+                let item = args[0].subst(inst);
+                match self.iterated(made) {
+                    Some(i) if self.s.infer.unify(item, i) => {}
+                    _ if made == Ty::ERROR => {}
+                    _ => self.diags.push(Diag::error("E0200", span, format!("the callback must return an iterator over `{}`, not `{}`", self.show(item), self.show(made)))),
+                }
+            }
+        }
     }
     pub fn implicit_bound(&self, sig: &FnSig, t: Ty) -> Option<(usize, Ty)> {
         if let TyKind::Param(i, _) = t.kind()
@@ -266,7 +283,35 @@ impl<'a> Fcx<'a> {
         }
         let to = p.ty.subst(inst);
         let to = self.normalize(to);
-        self.coerce(r, to)
+        if p.mode == Mode::Read {
+            return self.read_as(r, to);
+        }
+        let from = self.shallow_ty(r);
+        match from.kind() {
+            TyKind::View(_) if from != self.s.infer.shallow(to) => {
+                let span = self.span_of(r);
+                let what = if p.mode == Mode::Mut { "changes its receiver" } else { "consumes its receiver" };
+                self.diags.push(Diag::error("E0205", span, format!("this method {what}, but the value is only a view of one owned elsewhere")).note("`.clone()` it to get a value of your own"));
+                self.error(span)
+            }
+            TyKind::MutRef(x) if p.mode == Mode::Mut && self.s.infer.unify(x, to) => r,
+            _ => self.coerce(r, to),
+        }
+    }
+    fn argument(&mut self, g: ast::Arg, mode: Mode, to: Ty) -> ExprId {
+        match mode {
+            Mode::Read if self.is_interp(g.value) => self.scratch_interp(g.value, to),
+            Mode::Read => self.expr_as(g.value, to),
+            Mode::Move if g.mode == ast::Mode::Read => self.give(g.value, to),
+            Mode::Move => self.expr_to(g.value, to),
+            Mode::Mut => {
+                let v = self.expr(g.value, to);
+                match self.shallow_ty(v).kind() {
+                    TyKind::MutRef(x) if self.s.infer.unify(x, to) => v,
+                    _ => self.coerce(v, to),
+                }
+            }
+        }
     }
     pub fn iterator_arg(&mut self, v: ExprId, slot: Ty, bound: Ty, span: Span) -> ExprId {
         let t = self.shallow_ty(v);
@@ -302,30 +347,13 @@ impl<'a> Fcx<'a> {
         let short = if src.len() < 30 && !src.contains('\n') { src } else { ".." };
         let d = match (want, have) {
             (Mode::Mut, _) => Diag::error("E0205", span, format!("parameter `{name}` is `mut`: write `mut {short}`")),
-            (Mode::Move, _) => {
-                if self.is_temporary(g.value) {
-                    return;
-                }
-                Diag::error("E0205", span, format!("parameter `{name}` takes ownership: write `move {short}`"))
-            }
+            (Mode::Move, Mode::Mut) => Diag::error("E0205", span, format!("parameter `{name}` takes ownership: write `move {short}`")),
+            (Mode::Move, _) => return,
             (Mode::Read, Mode::Mut) => Diag::error("E0205", span, format!("parameter `{name}` is read-only: remove the `mut`")),
             _ => Diag::error("E0205", span, format!("parameter `{name}` only borrows its argument: remove the `move`")),
         };
         self.diags.push(d);
     }
-    pub fn is_temporary(&self, e: ast::ExprId) -> bool {
-        use ast::ExprKind as E;
-        match self.ast.exprs[e].kind {
-            E::Path(p) => match self.ast.single_ident(p) {
-                Some(i) => self.find_local(i.sym).is_none(),
-                None => true,
-            },
-            E::Field(b, _) | E::Index(b, _) => self.is_temporary(b),
-            E::Paren(b) => self.is_temporary(b),
-            _ => true,
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn assign_slots(&mut self, d: DefId, sig: &FnSig, given: &[ast::Arg], skip: usize, slots: &mut [u32], span: Span, name_span: Span) -> bool {
         let mut next = skip;
@@ -488,7 +516,7 @@ impl<'a> Fcx<'a> {
         let mut out = vec![];
         for (g, (m, t)) in given.iter().zip(&params) {
             self.check_mode(*m, *g, sym::UNDERSCORE);
-            let value = if *m == Mode::Read && self.is_interp(g.value) { self.scratch_interp(g.value, *t) } else { self.expr_to(g.value, *t) };
+            let value = self.argument(*g, *m, *t);
             out.push(Arg { mode: *m, value });
         }
         let args = self.body.args.extend(out);
@@ -549,7 +577,7 @@ impl<'a> Fcx<'a> {
         let mut fs = vec![];
         for (i, (g, f)) in given.iter().zip(&v.fields).enumerate() {
             let ft = f.ty.subst(inst);
-            let value = self.expr_to(g.value, ft);
+            let value = if g.mode == ast::Mode::Move { self.expr_to(g.value, ft) } else { self.give(g.value, ft) };
             fs.push(FieldInit { field: i as u32, mode: Mode::Move, value });
         }
         let fields = self.body.field_inits.extend(fs);
@@ -670,7 +698,10 @@ impl<'a> Fcx<'a> {
                     self.error(span)
                 } else {
                     for i in 0..ids.len() {
-                        if sig.params[i].mode != ft.params[i].0 {
+                        let (wants, gets) = (sig.params[i].mode, ft.params[i].0);
+                        if wants == Mode::Move && gets == Mode::Read {
+                            self.given.push((ids[i], span));
+                        } else if wants != gets && wants != Mode::Read {
                             self.diags.push(Diag::error("E0205", span, format!("parameter `{}` of `{}` must be {}", sig.params[i].name, self.cx.name(d), crate::headers::mode_words(ft.params[i].0))));
                         }
                         ids[i] = match self.implicit_bound(sig, sig.params[i].ty) {
@@ -681,7 +712,7 @@ impl<'a> Fcx<'a> {
                             }
                             None => {
                                 let to = sig.params[i].ty.subst(&inst);
-                                self.coerce(ids[i], to)
+                                if sig.params[i].mode == Mode::Read { self.read_as(ids[i], to) } else { self.coerce(ids[i], to) }
                             }
                         };
                     }
@@ -865,7 +896,7 @@ impl<'a> Fcx<'a> {
             return self.error(span);
         };
         if !self.old_ok {
-            self.diags.push(Diag::error("E0305", span, "`old` can only be used in `ensures` and loop invariants"));
+            self.diags.push(Diag::error("E0305", span, "`old` can only be used in `ensures`, `assert`, `assume` and loop invariants"));
         }
         let v = self.expr(a.value, want);
         let t = self.body.exprs[v].ty;
