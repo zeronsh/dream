@@ -1,0 +1,31 @@
+struct P { x: i64, name: String }
+fn turn(mut a: i64, mut b: i64) { (a, b) = (b, a % b) }
+fn step(p: (u8, str)) -> (u8, str) { (p.0 + 1, p.1) }
+fn main()
+    needs Out, Alloc
+{
+    var (a, b) = (0u64, 1u64)
+    for _ in 0..10 { (a, b) = (b, a + b) }
+    Out.println("{a} {b}")
+    var xs = [1, 2, 3, 4]
+    let i = 1usize
+    (xs[i], xs[i + 2]) = (xs[i + 2], xs[i])
+    Out.println("{xs:?}")
+    var p = P { x: 1, name: "a" }
+    var other = String.from_str("other")
+    (p.x, (p.name, _), other) = (5, ("inner", 9), move p.name)
+    Out.println("{p.x} {p.name} {other}")
+    var (c, d) = (48, 18)
+    while d != 0 { turn(mut c, mut d) }
+    Out.println("{c}")
+    var n = 3u8
+    var s = "x"
+    (n, s) = step((n, s))
+    let again = || { (n, s) = step((n, s)) }
+    again()
+    Out.println("{n} {s}")
+    var v: Vec<Vec<i32>> = []
+    var w: Vec<i32> = [1]
+    (v, w) = ([[1, 2], [3]], [])
+    Out.println("{v:?} {w:?}")
+}

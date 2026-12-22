@@ -131,6 +131,7 @@ pub enum Node {
     Quote(Vec<Op>),
     Assert(N, Symbol),
     Trap(String),
+    Nowhere,
 }
 
 pub enum Pt {
@@ -514,6 +515,9 @@ impl<'c, 'w> Compiler<'c, 'w> {
             return self.push(n, span);
         }
         let name = segs[segs.len() - 1].name.sym;
+        if segs.len() == 1 && name == sym::UNDERSCORE {
+            return self.push(Node::Nowhere, span);
+        }
         if let Some(t) = self.target(src, e) {
             return self.target_value(t, name, span);
         }

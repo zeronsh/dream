@@ -890,6 +890,7 @@ impl<'w> Evaluator<'w> {
                 self.trapped(format!("assertion failed: {text}"))
             }
             Node::Trap(m) => self.trapped(m.clone()),
+            Node::Nowhere => self.trapped("`_` has no value"),
         }
     }
 
@@ -1198,6 +1199,17 @@ impl<'w> Evaluator<'w> {
                 }
             };
             self.stack[at] = new;
+            return Ok(());
+        }
+        if let (Node::Nowhere, None) = (&f.nodes[p as usize], op) {
+            return Ok(());
+        }
+        if let (Node::Tuple(parts), Value::Tuple(values), None) = (&f.nodes[p as usize], &v, op)
+            && parts.len() == values.len()
+        {
+            for (p, v) in parts.iter().zip(values.iter()) {
+                self.assign(f, None, *p, v.clone())?;
+            }
             return Ok(());
         }
         let Some(place) = self.place(f, p)? else { return self.trapped("this cannot be assigned to") };

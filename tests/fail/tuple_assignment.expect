@@ -1,0 +1,13 @@
+error[E0208]: this expression cannot be assigned to
+ --> tests/fail/tuple_assignment.dream:4:9
+  |
+4 |     (b, b + 1) = (1, 2)
+  |         ^^^^^
+
+error[E0200]: expected `({integer}, _)`, found `({integer}, {integer}, {integer})`
+ --> tests/fail/tuple_assignment.dream:5:14
+  |
+5 |     (b, _) = (1, 2, 3)
+  |              ^^^^^^^^^
+
+2 errors; `dream explain E0208` tells more

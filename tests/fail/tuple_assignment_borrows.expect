@@ -1,0 +1,10 @@
+error[E0507]: `a` cannot be changed
+ --> tests/fail/tuple_assignment_borrows.dream:4:9
+  |
+2 |     let a = 1
+  |         - declared with `let`; write `var a` to make it mutable
+3 |     var b = 2
+4 |     (b, a) = (a, b)
+  |         ^
+
+1 error; `dream explain E0507` tells more

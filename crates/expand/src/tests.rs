@@ -328,6 +328,25 @@ fn main() { let a = results! {}
 }
 
 #[test]
+fn assigns_to_several_places() {
+    expands(
+        r#"
+macro results(input: Tokens) -> Code {
+    var (a, b) = (0u64, 1u64)
+    for _ in 0..5 { (a, b) = (b, a + b) }
+    var xs = [1u32, 2, 3]
+    (xs[0], (_, xs[2])) = (xs[2], (9, xs[0]))
+    _ = xs.len
+    let text = "{a} {b} {xs:?}"
+    quote { $text }
+}
+const A: str = results! {}
+"#,
+        &[r#""5 8 [3, 2, 1]""#],
+    );
+}
+
+#[test]
 fn changes_values_in_place() {
     expands(
         r#"

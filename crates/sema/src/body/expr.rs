@@ -622,6 +622,47 @@ impl<'a> Fcx<'a> {
             _ => false,
         }
     }
+    fn assignable(&mut self, p: ExprId) -> bool {
+        let e = self.body.exprs[p];
+        let ok = self.shallow_ty(p) == Ty::ERROR || matches!(e.kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. });
+        if !ok {
+            self.diags.push(Diag::error("E0208", e.span, "this expression cannot be assigned to"));
+        }
+        ok
+    }
+    fn part_to_assign(&mut self, place: ast::ExprId, writes: &mut Vec<Stmt>) -> PatId {
+        let span = self.ast.exprs[place].span;
+        match self.ast.exprs[place].kind {
+            E::Tuple(parts) if !parts.is_empty() => {
+                let pats: Vec<PatId> = self.ast.expr_lists[parts].iter().map(|x| self.part_to_assign(*x, writes)).collect();
+                let tys: Vec<Ty> = pats.iter().map(|p| self.body.pats[*p].ty).collect();
+                let pats = self.body.pat_lists.extend(pats);
+                self.body.pats.push(Pat { kind: PatKind::Tuple(pats), ty: Ty::tuple(&tys), span })
+            }
+            E::Path(p) if self.ast.single_ident(p).is_some_and(|i| i.sym == sym::UNDERSCORE) => {
+                let ty = self.s.infer.fresh(Kind::Any, span);
+                self.body.pats.push(Pat { kind: PatKind::Wild, ty, span })
+            }
+            _ => {
+                let p = self.expr(place, NO);
+                let t = if self.assignable(p) { self.shallow_ty(p) } else { Ty::ERROR };
+                let t = if let TyKind::MutRef(x) = t.kind() { x } else { t };
+                let local = self.local(sym::UNDERSCORE, t, false, LocalKind::Var, span);
+                let value = self.push(ExprKind::Local(local), t, span);
+                let kind = StmtKind::Expr(self.push(ExprKind::Assign { place: p, value }, Ty::UNIT, span));
+                writes.push(Stmt { kind, span });
+                self.body.pats.push(Pat { kind: PatKind::Bind { local, sub: PatId::NONE }, ty: t, span })
+            }
+        }
+    }
+    fn assign_parts(&mut self, places: ast::ExprId, value: ast::ExprId, span: Span) -> ExprId {
+        let mut writes = vec![];
+        let pat = self.part_to_assign(places, &mut writes);
+        let init = self.give(value, self.body.pats[pat].ty);
+        let first = Stmt { kind: StmtKind::Let { pat, init, els: ExprId::NONE, mode: Mode::Move }, span };
+        let stmts = self.body.stmts.extend(std::iter::once(first).chain(writes));
+        self.push(ExprKind::Block { stmts, tail: ExprId::NONE }, Ty::UNIT, span)
+    }
     fn assign(&mut self, op: Option<ast::BinOp>, place: ast::ExprId, value: ast::ExprId, span: Span) -> ExprId {
         if let E::Path(p) = self.ast.exprs[place].kind
             && op.is_none()
@@ -630,10 +671,15 @@ impl<'a> Fcx<'a> {
             let v = self.expr(value, NO);
             return self.to_unit(v);
         }
+        if let E::Tuple(parts) = self.ast.exprs[place].kind
+            && op.is_none()
+            && !parts.is_empty()
+        {
+            return self.assign_parts(place, value, span);
+        }
         let p = self.expr(place, NO);
         let t = self.shallow_ty(p);
-        if t != Ty::ERROR && !matches!(self.body.exprs[p].kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. }) {
-            self.diags.push(Diag::error("E0208", self.span_of(p), "this expression cannot be assigned to"));
+        if !self.assignable(p) {
             self.expr(value, NO);
             return self.push(ExprKind::Error, Ty::UNIT, span);
         }
