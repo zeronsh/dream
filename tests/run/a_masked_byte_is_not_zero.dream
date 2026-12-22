@@ -1,0 +1,21 @@
+fn reversed(code: u32, len: u32) -> u32
+    requires len > 0
+    requires len <= 32
+{
+    code.reverse_bits() >> (32 - len)
+}
+
+fn sum(lengths: [u8]) -> u32 {
+    var total = 0u32
+    var next = [0u32; 16]
+    for symbol in 0..lengths.len {
+        let len = (lengths[symbol] & 15) as usize
+        if len == 0 { continue }
+        let code = next[len]
+        next[len] +%= 1
+        if len as u32 <= 10 { total +%= reversed(code, len as u32) }
+    }
+    total
+}
+
+fn main() needs Out { Out.println("{sum([1, 2, 16, 3, 1])}") }

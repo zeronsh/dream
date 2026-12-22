@@ -20,6 +20,9 @@ impl<'a> Fcx<'a> {
         let list = map.get(&(head_key(t)?, name))?;
         for &(im, m) in list {
             let i = &self.cx.p.impls[&im];
+            if differ_inside(i.ty, t) {
+                continue;
+            }
             if i.generics.params.is_empty() {
                 if i.ty == t || t.has(flags::INFER) && self.s.infer.unify(i.ty, t) {
                     return Some(Target { def: m, inst: vec![], trait_: false });

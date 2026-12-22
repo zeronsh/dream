@@ -65,6 +65,7 @@ impl Engine {
         self.quick.clear();
         self.path.clear();
         self.leaves.clear();
+        self.testable.clear();
     }
 
     pub fn run(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], obligations: &[Obligation], expected: &[(ExprId, u8)], facts: &mut [u8]) -> Vec<Failure> {

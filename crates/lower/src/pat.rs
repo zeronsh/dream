@@ -4,6 +4,7 @@ use crate::ssa::*;
 use dream_base::{FxHashMap, Symbol};
 use dream_ir::{BinOp as B, Cc, Hint, Inst, Mem, TrapCode, Type, Value};
 use dream_thir::*;
+use std::collections::VecDeque;
 
 const FEW_TEXTS: usize = 3;
 const MANY_RANGES: usize = 8;
@@ -57,7 +58,11 @@ struct Match<'m> {
     leaves_of: FxHashMap<u32, Vec<u32>>,
     base: BaseMark,
     fail: Option<JoinId>,
+    bound: Vec<Vec<Shared>>,
+    room: usize,
 }
+
+type Shared = (LocalId, Lay, Place);
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn iter_pattern(&self, p: PatId) -> bool {
@@ -75,10 +80,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let end = self.b.join(Self::merge_args(rl));
         let pats: Vec<PatId> = arms.iter().map(|a| a.pat).collect();
         let guards: Vec<ExprId> = arms.iter().map(|a| a.guard).collect();
-        let leaves = self.decide(p, l, &pats, &guards, None);
+        let (leaves, bound) = self.decide(p, l, &pats, &guards, None);
         let mut of_arm: Vec<Vec<&Leaf>> = vec![vec![]; arms.len()];
         leaves.iter().for_each(|x| of_arm[x.arm as usize].push(x));
-        for (a, mine) in arms.iter().zip(&of_arm) {
+        for ((a, mine), bound) in arms.iter().zip(&of_arm).zip(bound) {
             match mine[..] {
                 [] => continue,
                 [one] => {
@@ -89,6 +94,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.bind(a.pat, p, l, moved, &one.choices);
                 }
                 _ => self.bind_shared(a.pat, p, l, moved, mine),
+            }
+            if !self.b.dead() {
+                self.take_shared(bound);
             }
             let r = self.eval(a.body, dst);
             self.deliver(end, r, rl, dst);
@@ -102,8 +110,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let Some(first) = leaves.first() {
             self.b.rewind_to(first.join);
         }
-        let mut shared: Vec<(LocalId, Lay, Place)> = vec![];
-        for x in &locals {
+        let shared = self.share(&locals);
+        let base = self.b.base();
+        let end = self.b.join_at(0, &base);
+        for x in leaves {
+            self.b.seal(x.join);
+            if self.b.dead() {
+                continue;
+            }
+            self.bind(pat, p, l, moved, &x.choices);
+            self.set_shared(&shared);
+            self.b.goto(end, &[]);
+        }
+        self.b.seal(end);
+        self.take_shared(shared);
+    }
+    fn share(&mut self, locals: &[LocalId]) -> Vec<Shared> {
+        let mut shared = vec![];
+        for x in locals {
             let t = self.body().locals[*x].ty;
             let t = self.mono(t);
             let lay = self.lay(t);
@@ -115,27 +139,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             };
             shared.push((*x, lay, vars));
         }
-        let base = self.b.base();
-        let end = self.b.join_at(0, &base);
-        for x in leaves {
-            self.b.seal(x.join);
-            if self.b.dead() {
-                continue;
+        shared
+    }
+    fn set_shared(&mut self, shared: &[Shared]) {
+        for (local, lay, vars) in shared {
+            let b = self.bind_of(*local);
+            if lay.ssa {
+                let v = self.read(b.place, b.lay);
+                self.write(*vars, lay, &v);
+            } else if let (Place::Mem(a), Place::Vars(v)) = (b.place, *vars) {
+                let q = self.pointer(a);
+                self.b.set(v, q);
             }
-            self.bind(pat, p, l, moved, &x.choices);
-            for (local, lay, vars) in &shared {
-                let b = self.bind_of(*local);
-                if lay.ssa {
-                    let v = self.read(b.place, b.lay);
-                    self.write(*vars, lay, &v);
-                } else if let (Place::Mem(a), Place::Vars(v)) = (b.place, *vars) {
-                    let q = self.pointer(a);
-                    self.b.set(v, q);
-                }
-            }
-            self.b.goto(end, &[]);
         }
-        self.b.seal(end);
+    }
+    fn take_shared(&mut self, shared: Vec<Shared>) {
         for (local, lay, vars) in shared {
             let place = match vars {
                 Place::Vars(v) if !lay.ssa => Place::Mem(Addr::ptr(self.b.get(v))),
@@ -143,6 +161,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 _ => Place::Val(self.read(vars, lay)),
             };
             self.set_bind(local, place, lay);
+        }
+    }
+    fn guard_locals(&self, e: ExprId, out: &mut Vec<LocalId>) {
+        if e.is_none() {
+            return;
+        }
+        match self.kind(e) {
+            ExprKind::Logic(LogicOp::And, a, b) => {
+                self.guard_locals(a, out);
+                self.guard_locals(b, out);
+            }
+            ExprKind::Is(_, p) => self.pattern_locals(p, out),
+            _ => {}
         }
     }
     fn pattern_locals(&self, p: PatId, out: &mut Vec<LocalId>) {
@@ -236,7 +267,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.test_items(&g, pat, yes, no);
         }
         let p = self.settle(p, l);
-        let leaves = self.decide(p, l, &[pat], &[ExprId::NONE], Some(no));
+        let (leaves, _) = self.decide(p, l, &[pat], &[ExprId::NONE], Some(no));
         match &leaves[..] {
             [] => {}
             [one] => {
@@ -253,7 +284,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.goto(yes, &[]);
     }
 
-    fn decide(&mut self, p: Place, l: Lay, pats: &[PatId], guards: &[ExprId], fail: Option<JoinId>) -> Vec<Leaf> {
+    fn decide(&mut self, p: Place, l: Lay, pats: &[PatId], guards: &[ExprId], fail: Option<JoinId>) -> (Vec<Leaf>, Vec<Vec<Shared>>) {
+        let mut bound = vec![];
+        for g in guards {
+            let mut locals = vec![];
+            self.guard_locals(*g, &mut locals);
+            bound.push(self.share(&locals));
+        }
         let base = self.b.base();
         let mut m = Match {
             paths: Paths { list: vec![Some((p, l))], lays: vec![l], index: FxHashMap::default() },
@@ -264,13 +301,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             leaves_of: FxHashMap::default(),
             base,
             fail,
+            bound,
+            room: 0,
         };
         let mut rows = vec![];
         for (i, p) in pats.iter().enumerate() {
             self.expand(&mut m, Row { tests: vec![(0, *p)], choices: vec![], arm: i as u32 }, &mut rows);
         }
+        m.room = 8 * rows.iter().map(|r| r.tests.len() + 1).sum::<usize>() + 64;
         self.tree(&mut m, rows);
-        m.leaves
+        (m.leaves, m.bound)
     }
 
     fn step(&mut self, m: &mut Match, from: u32, s: Step) -> u32 {
@@ -512,7 +552,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     fn tree(&mut self, m: &mut Match, rows: Vec<Row>) {
-        let mut next = Some(rows);
+        let mut next = Some(VecDeque::from(rows));
         while let Some(rows) = next {
             next = self.branch_on(m, rows);
         }
@@ -521,11 +561,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let t = r.tests.iter().find(|t| t.0 == path)?;
         Some(self.test_of(t.1, l))
     }
-    fn branch_on(&mut self, m: &mut Match, mut rows: Vec<Row>) -> Option<Vec<Row>> {
+    fn branch_on(&mut self, m: &mut Match, mut rows: VecDeque<Row>) -> Option<VecDeque<Row>> {
         if self.b.dead() {
             return None;
         }
-        let Some(first) = rows.first() else {
+        let Some(first) = rows.front() else {
             match m.fail {
                 Some(j) => self.b.goto(j, &[]),
                 None => self.b.unreachable(),
@@ -545,13 +585,28 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.bind(m.pats[arm as usize], m.root.0, m.root.1, false, &choices);
             self.cond(guard, yes, no);
             self.b.seal(yes);
+            if !self.b.dead() {
+                self.set_shared(&m.bound[arm as usize]);
+            }
             let j = self.leaf(m, first);
             self.b.goto(j, &[]);
             self.b.seal(no);
-            rows.remove(0);
+            rows.pop_front();
             return Some(rows);
         }
-        let (path, pat) = first.tests[self.pick(&rows)];
+        let enough = m.room >= rows.len();
+        let (path, pat) = first.tests[if enough { self.pick(&rows) } else { 0 }];
+        let alone = if !enough { 1 } else { rows.iter().position(|r| m.guards[r.arm as usize].is_some() && !r.tests.iter().any(|t| t.0 == path)).unwrap_or(rows.len()) };
+        if alone < rows.len() {
+            let few = rows.drain(..alone).collect();
+            let next = self.b.join(0);
+            let fail = m.fail.replace(next);
+            self.tree(m, few);
+            m.fail = fail;
+            self.b.seal(next);
+            return Some(rows);
+        }
+        m.room = m.room.saturating_sub(rows.len());
         let (p, l) = self.at_path(m, path);
         let p = self.settle(p, l);
         let test = self.test_of(pat, l);
@@ -580,8 +635,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Some(groups.rest(rows))
             }
             Test::Range(..) if self.tests_at(&rows, path) >= MANY_RANGES => {
-                self.branch_on_ranges(m, &rows, path, p, l);
-                None
+                if self.branch_on_ranges(m, rows.make_contiguous(), path, p, l) {
+                    return None;
+                }
+                m.room = 0;
+                Some(rows)
             }
             Test::Variant(_) => {
                 let mut groups = Groups::default();
@@ -638,11 +696,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.seal(yes);
                 self.tree(m, a);
                 self.b.seal(no);
-                Some(b)
+                Some(b.into())
             }
         }
     }
-    fn tests_at(&self, rows: &[Row], path: u32) -> usize {
+    fn tests_at(&self, rows: &VecDeque<Row>, path: u32) -> usize {
         rows.iter().filter(|r| r.tests.iter().any(|t| t.0 == path)).count()
     }
     fn branch_on_text(&mut self, v: (Value, Value), texts: &[(Symbol, JoinId)], other: JoinId) {
@@ -697,10 +755,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.branch_on_bytes(ptr, length, &same, other);
         }
     }
-    fn branch_on_ranges(&mut self, m: &mut Match, rows: &[Row], path: u32, p: Place, l: Lay) {
+    fn branch_on_ranges(&mut self, m: &mut Match, rows: &[Row], path: u32, p: Place, l: Lay) -> bool {
         let v = self.read(p, l)[0];
         if self.b.dead() {
-            return;
+            return true;
         }
         let ty = l.comps[0].ty;
         let signed = matches!(l.ty.kind(), TyKind::Int(i) if i.signed());
@@ -724,6 +782,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let last = rows.iter().position(|r| r.tests.is_empty() && m.guards[r.arm as usize].is_none()).unwrap_or(rows.len());
         let mut inside: Vec<Vec<u32>> = vec![vec![]; starts.len()];
         let mut open: Vec<usize> = (0..=starts.len()).collect();
+        let mut copies = m.room + 2 * starts.len();
         for (i, r) in rows.iter().enumerate().take(last + 1) {
             let (a, b) = covers[i].map_or((least, most), |r| r);
             if a > b {
@@ -733,6 +792,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let to = starts.partition_point(|s| *s <= b);
             let mut k = find(&mut open, starts.partition_point(|s| *s < a));
             while k < to {
+                if copies == 0 {
+                    return false;
+                }
+                copies -= 1;
                 inside[k].push(i as u32);
                 if ends {
                     open[k] = k + 1;
@@ -760,6 +823,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             next.iter_mut().for_each(|r| r.tests.retain(|t| t.0 != path));
             self.tree(m, next);
         }
+        true
     }
     fn branch_between(&mut self, v: Value, ty: Type, signed: bool, parts: &[(i128, JoinId)]) {
         if let [(_, j)] = parts {
@@ -778,7 +842,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
     }
-    fn pick(&self, rows: &[Row]) -> usize {
+    fn pick(&self, rows: &VecDeque<Row>) -> usize {
         let first = &rows[0].tests;
         if first.len() == 1 {
             return 0;
@@ -1008,7 +1072,7 @@ impl<V: Copy + Eq + std::hash::Hash> Groups<V> {
         });
         self.members[k].push(row);
     }
-    fn rest(&self, mut rows: Vec<Row>) -> Vec<Row> {
+    fn rest(&self, mut rows: VecDeque<Row>) -> VecDeque<Row> {
         let mut open = self.open.iter().copied().peekable();
         let mut i = 0;
         rows.retain(|_| {

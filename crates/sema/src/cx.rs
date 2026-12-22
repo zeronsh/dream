@@ -307,6 +307,20 @@ pub fn head_key(t: Ty) -> Option<u64> {
     })
 }
 
+pub fn inner_key(t: Ty) -> Option<u64> {
+    use dream_thir::TyKind::*;
+    let first = match t.kind() {
+        Adt(_, args) => *args.first()?,
+        Slice(x) | Array(x, _) => x,
+        Tuple(ts) => *ts.first()?,
+        _ => return None,
+    };
+    if matches!(first.kind(), Adt(..) | Bool | Char | Int(_) | Float(_) | Str) { head_key(first) } else { None }
+}
+pub fn differ_inside(a: Ty, b: Ty) -> bool {
+    matches!((inner_key(a), inner_key(b)), (Some(x), Some(y)) if x != y && head_key(a) == head_key(b))
+}
+
 pub fn def_span(cx: &Cx, d: DefId) -> Span {
     cx.p.defs[d].span
 }

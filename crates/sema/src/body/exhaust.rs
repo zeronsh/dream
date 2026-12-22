@@ -272,7 +272,7 @@ impl<'a> Coverer<'a> {
         ty.as_adt().is_some_and(|(d, _)| self.p.lang.items.get(&sym::VEC) == Some(&d))
     }
 
-    fn groups(&self, rows: &[Row], ty: Ty) -> Vec<Group> {
+    fn groups(&mut self, rows: &[Row], ty: Ty) -> Vec<Group> {
         let (mut before_most, mut after_most, mut fixed) = (0, 0, 0);
         let (mut literals, mut numbers) = (false, matches!(ty.kind(), TyKind::Int(_) | TyKind::Char));
         for r in rows {
@@ -345,18 +345,24 @@ impl<'a> Coverer<'a> {
             kept.push(Group::default());
         }
         let groups_kept = kept.len();
+        let mut partly = vec![false; groups_kept];
         let mut next_open: Vec<usize> = (0..=groups_kept).collect();
         for (at, r) in rows.iter().enumerate() {
             let (top, rest) = r.todo.split_last().unwrap();
             let wild = |s: &Shape| matches!(s, Shape::Wild);
-            let whole = !r.guarded && rest.iter().all(|s| wild(s)) && if let Shape::Ctor(_, fields) = top { fields.iter().all(wild) } else { wild(top) };
+            let whole = rest.iter().all(|s| wild(s)) && if let Shape::Ctor(_, fields) = top { fields.iter().all(wild) } else { wild(top) };
             let mut cover = |mut from: usize, to: usize| loop {
                 from = open_from(&mut next_open, from);
                 if from >= to {
                     break;
                 }
+                if whole && r.guarded && !partly[from] && !matches!(kept[from].ctor, Some(Ctor::Whole | Ctor::Error(_))) {
+                    self.useful[r.arm] = true;
+                    break;
+                }
                 kept[from].rows.push(at);
-                if whole {
+                partly[from] |= !whole && !r.guarded;
+                if whole && !r.guarded {
                     next_open[from] = from + 1;
                 }
                 from += 1;
@@ -376,9 +382,10 @@ impl<'a> Coverer<'a> {
                 }
                 Shape::Seq { before, rest, after } => {
                     let have = (before.len() + after.len()) as u32;
-                    for g in &mut kept {
+                    for (g, partly) in kept.iter_mut().zip(&mut partly) {
                         if matches!(g.ctor, Some(Ctor::Len(n)) if n == have || *rest && n > have) || matches!(g.ctor, Some(Ctor::AtLeast(n)) if *rest && n >= have) {
                             g.rows.push(at);
+                            *partly |= !r.guarded;
                         }
                     }
                 }
@@ -420,8 +427,7 @@ impl<'a> Coverer<'a> {
             let arity = fields.len();
             let mut next = below.clone();
             next.extend(fields.iter().rev());
-            let narrowed = g.rows.iter().map(|i| {
-                let r = &rows[*i];
+            let narrowed = g.rows.iter().map(|i| &rows[*i]).filter(|r| !r.guarded || !self.useful[r.arm]).map(|r| {
                 let (first, rest) = r.todo.split_last().unwrap();
                 let mut todo = Vec::with_capacity(rest.len() + arity);
                 todo.extend_from_slice(rest);
@@ -436,7 +442,8 @@ impl<'a> Coverer<'a> {
                 }
                 Row { todo, ..*r }
             });
-            let gap = self.uncovered(narrowed.collect(), &next);
+            let narrowed = narrowed.collect();
+            let gap = self.uncovered(narrowed, &next);
             if found.is_none()
                 && let Some(mut w) = gap
             {

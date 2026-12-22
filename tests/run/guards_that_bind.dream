@@ -1,0 +1,102 @@
+fn half(n: usize) -> Option<usize> { if n % 2 == 0 { Some(n / 2) } else { None } }
+
+fn between_numbers(k: u8, n: usize) -> usize {
+    match k {
+        1 => 10
+        2 => 20
+        _ if half(n) is Some(h) => h
+        3 => 30
+        4 => 40
+        _ if half(n + 1) is Some(h) && h > 3 => h * 100
+        5 => 50
+        _ => 60
+    }
+}
+
+fn between_texts(s: str) -> str {
+    match s {
+        "tokens" => "T"
+        "tree" => "R"
+        "fmt" => "F"
+        _ if s.strip_prefix("fmt-") is Some(width) => width
+        "parse" | "lines" => "P"
+        _ if s.strip_prefix("p") is Some(rest) && rest.strip_prefix("a") is Some(end) => end
+        "past" => "never"
+        "other" => "O"
+        _ => "?"
+    }
+}
+
+fn of_two(k: u8, n: usize) -> usize {
+    match k {
+        1 | 2 | 7 if half(n) is Some(h) => h
+        1 => 100
+        2 if half(n + 1) is Some(h) => h + 200
+        _ => 300
+    }
+}
+
+fn over_ranges(k: u32, n: usize) -> usize {
+    match k {
+        0..10 => 1
+        5..20 if half(n) is Some(h) => 100 + h
+        15..30 if half(n + 1) is Some(h) => 200 + h
+        8..25 => 2
+        20..40 if half(n + 2) is Some(h) => 300 + h
+        30..50 => 3
+        45..60 if half(n) is Some(h) => 400 + h
+        10..90 => 4
+        80..100 if n > 6 => 5
+        95..200 => 6
+        _ => 7
+    }
+}
+
+enum Shape {
+    Point,
+    Line(usize),
+    Box { wide: usize, high: usize },
+}
+
+fn over_variants(s: Shape, name: str) -> str {
+    match s {
+        Point => "point"
+        Line(1) => "dot"
+        _ if name.strip_prefix("my ") is Some(own) => own
+        Line(_) => "line"
+        Box { wide: 0, .. } | Box { high: 0, .. } if name.strip_prefix("a ") is Some(flat) => flat
+        Box { .. } => "box"
+    }
+}
+
+struct Wide { a: usize, b: usize, c: usize, d: usize, e: usize }
+
+fn wide(n: usize) -> Option<Wide> { if n % 3 == 0 { Some(Wide { a: n, b: n + 1, c: n + 2, d: n + 3, e: n + 4 }) } else { None } }
+
+fn large(k: u8, n: usize) -> usize {
+    match k {
+        0 => 0
+        1 | 2 if wide(n) is Some(w) => w.a + w.b * 10 + w.e * 100
+        _ if wide(n + 1) is Some(w) => w.a + w.c * 10 + w.d * 100
+        2 => 2
+        3 => 3
+        _ => 4
+    }
+}
+
+fn main() needs Out {
+    for k in 0..7u8 { for n in 6..10usize { Out.print("{between_numbers(k, n)} ") } }
+    Out.println("")
+    for s in ["tokens", "tree", "fmt", "fmt-80", "parse", "lines", "past", "pass", "pot", "other", "", "fmt-"] { Out.print("{between_texts(s)} ") }
+    Out.println("")
+    for k in [0u8, 1, 2, 7, 8] { for n in 6..8usize { Out.print("{of_two(k, n)} ") } }
+    Out.println("")
+    for k in [0u32, 5, 8, 9, 10, 14, 15, 17, 19, 20, 24, 25, 29, 30, 39, 40, 45, 50, 59, 60, 80, 89, 90, 95, 99, 100, 199, 200] { for n in 6..8usize { Out.print("{over_ranges(k, n)} ") } }
+    Out.println("")
+    for name in ["my own", "a flat", "x"] {
+        for s in [Shape.Point, Line(1), Line(2), Box { wide: 0, high: 3 }, Box { wide: 3, high: 0 }, Box { wide: 1, high: 1 }] { Out.print("{over_variants(s, name)}, ") }
+    }
+    Out.println("")
+    for k in 0..5u8 { for n in 6..9usize { Out.print("{large(k, n)} ") } }
+    Out.println("")
+}

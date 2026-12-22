@@ -199,9 +199,6 @@ impl<'a> Cx<'a> {
         t.by_content.insert(key, id);
         id
     }
-    pub fn global_snapshot(&self) -> Vec<Global> {
-        self.t.globals.lock().unwrap().list.clone()
-    }
     pub fn global_word(&self, g: GlobalId, off: usize, len: usize) -> Option<Word> {
         let t = self.t.globals.lock().unwrap();
         let g = t.list.get(g.0 as usize)?;

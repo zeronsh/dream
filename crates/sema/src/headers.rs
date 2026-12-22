@@ -642,8 +642,21 @@ impl Cx<'_> {
             }
         };
         for g in groups.values().chain([&blanket]) {
+            let mut told_apart: FxHashMap<u64, Vec<DefId>> = FxHashMap::default();
+            let mut loose: Vec<DefId> = vec![];
             for (i, x) in g.iter().enumerate() {
-                g[i + 1..].iter().for_each(|y| report(*x, *y));
+                loose.iter().for_each(|y| report(*y, *x));
+                match inner_key(self.p.impls[x].ty) {
+                    Some(k) => {
+                        let same = told_apart.entry(k).or_default();
+                        same.iter().for_each(|y| report(*y, *x));
+                        same.push(*x);
+                    }
+                    None => {
+                        g[..i].iter().filter(|y| !loose.contains(y)).for_each(|y| report(*y, *x));
+                        loose.push(*x);
+                    }
+                }
             }
         }
         for b in blanket.iter().filter(|b| !self.clones_copies(**b)) {
@@ -687,6 +700,7 @@ impl Cx<'_> {
 
     fn index_members(&mut self, diags: &mut Vec<Diag>) {
         let mut inherent = std::mem::take(&mut self.inherent);
+        let mut told_apart: FxHashMap<(u64, Symbol, Option<u64>), Vec<(DefId, DefId)>> = FxHashMap::default();
         for (d, i) in self.p.impls.iter_from(self.old.impls) {
             if i.of != ImplOf::Inherent || i.ty == Ty::ERROR {
                 continue;
@@ -699,10 +713,19 @@ impl Cx<'_> {
             ms.sort_by_key(|m| m.1);
             for (s, m) in ms {
                 let list = inherent.entry((head, s)).or_default();
-                if let Some(old) = list.iter().find(|o| self.overlaps(o.0, *d)) {
+                let inner = inner_key(i.ty);
+                let known = match inner {
+                    Some(_) => {
+                        let like = |k| told_apart.get(&(head, s, k)).into_iter().flatten();
+                        list.iter().take_while(|o| self.is_old(o.0)).chain(like(inner)).chain(like(None)).filter(|o| self.overlaps(o.0, *d)).min_by_key(|o| o.0)
+                    }
+                    None => list.iter().find(|o| self.overlaps(o.0, *d)),
+                };
+                if let Some(old) = known {
                     diags.push(Diag::error("E0100", def_span(self, m), format!("`{s}` is already defined for `{}`", self.show(i.ty))).label(def_span(self, old.1), "first defined here"));
                     continue;
                 }
+                told_apart.entry((head, s, inner)).or_default().push((*d, m));
                 list.push((*d, m));
             }
         }

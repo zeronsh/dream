@@ -917,12 +917,14 @@ impl Arena {
             let (p, q) = if self.op(a) == Op::Ite && self.as_int(b).is_some() { (self.le(x, z), self.le(y, z)) } else { (self.le(x, y), self.le(x, z)) };
             return self.ite(c, p, q);
         }
-        let (ra, rb) = (self.range(a), self.range(b));
-        if ra.1 <= rb.0 && ra.1 < INF && rb.0 > NEG_INF {
-            return Self::TRUE;
-        }
-        if ra.0 > rb.1 && ra.0 > NEG_INF && rb.1 < INF {
-            return Self::FALSE;
+        if self.op(a) == Op::Big || self.op(b) == Op::Big {
+            let (ra, rb) = (self.range(a), self.range(b));
+            if ra.1 <= rb.0 && ra.1 < INF && rb.0 > NEG_INF {
+                return Self::TRUE;
+            }
+            if ra.0 > rb.1 && ra.0 > NEG_INF && rb.1 < INF {
+                return Self::FALSE;
+            }
         }
         match self.lin(a).add_scaled(-1, &self.lin(b)) {
             Some(l) => self.le0(&l),

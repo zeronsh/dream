@@ -116,6 +116,14 @@ fn arms_with_guards(n: usize) -> Files {
     let arms = many(n, |i| format!("        {} if x > {i} => x *% {}\n", i % 7, i + 3));
     main_of(&format!("fn pick(k: u32, x: u32) -> u32 {{\n    match k {{\n{arms}        _ => x\n    }}\n}}\n"), "    Out.println(\"{pick(seed *% 3, seed)}\")\n")
 }
+fn guards_between_arms(n: usize) -> Files {
+    let arms = many(n, |i| format!("        {i} => {i}\n        _ if half(x +% {i}) is Some(h) => h *% {i}\n"));
+    main_of(&format!("fn half(x: u32) -> Option<u32> {{ if x % 1000 == 0 {{ Some(x / 2) }} else {{ None }} }}\nfn pick(k: u32, x: u32) -> u32 {{\n    match k {{\n{arms}        _ => x\n    }}\n}}\n"), "    Out.println(\"{pick(seed *% 3, seed)}\")\n")
+}
+fn guards_within_ranges(n: usize) -> Files {
+    let arms = many(n, |i| format!("        {}..{} if x & {} == 0 => x *% {i}\n", i, 100000 - i, i % 60 + 1));
+    main_of(&format!("fn pick(k: u32, x: u32) -> u32 {{\n    match k {{\n{arms}        _ => x\n    }}\n}}\n"), "    Out.println(\"{pick(seed *% 3, seed)}\")\n")
+}
 fn arms_of_pairs(n: usize) -> Files {
     let arms = many(n, |i| format!("        ({}, {}) => {i}\n", i / 16, i % 16));
     main_of(&format!("fn pick(a: u32, b: u32) -> u32 {{\n    match (a, b) {{\n{arms}        _ => 0\n    }}\n}}\n"), "    Out.println(\"{pick(seed, seed)}\")\n")
@@ -234,6 +242,84 @@ fn nested_blocks(n: usize) -> Files {
     main_of("", &format!("{open}{}\n", "}".repeat(n)))
 }
 
+fn returns_past_values(n: usize) -> Files {
+    let body = many(n, |i| format!("    var v{i}: Vec<u32> = []\n    v{i}.push(seed)\n    if v{i}.len > {i} {{ return {i} }}\n"));
+    main_of(&format!("fn work(seed: u32) -> usize\n    needs Alloc\n{{\n{body}    0\n}}\n"), "    provide Alloc = Arena(1.mib)\n    Out.println(\"{work(seed)}\")\n")
+}
+fn failures_past_values(n: usize) -> Files {
+    let body = many(n, |i| format!("    var v{i}: Vec<u32> = []\n    v{i}.push(check(seed +% {i})?)\n"));
+    let before = "enum Bad { Zero }\nfn check(x: u32) -> u32\n    fails Bad\n{\n    if x == 7 { fail Zero }\n    x\n}\n";
+    main_of(&format!("{before}fn work(seed: u32) -> usize\n    needs Alloc\n    fails Bad\n{{\n{body}    0\n}}\n"), "    provide Alloc = Arena(1.mib)\n    Out.println(\"{work(seed) catch { _ => 1 }}\")\n")
+}
+fn implementations_alike(n: usize) -> Files {
+    let types = many(n, |i| format!("struct T{i} {{ v: u32 }}\nimpl Get for Option<T{i}> {{ fn get(self) -> u32 {{ {i} }} }}\n"));
+    main_of(&format!("trait Get {{ fn get(self) -> u32 }}\n{types}"), &many(n, |i| format!("    Out.println(\"{{Some(T{i} {{ v: seed }}).get()}}\")\n")))
+}
+fn methods_alike(n: usize) -> Files {
+    let types = many(n, |i| format!("struct T{i} {{ v: u32 }}\nimpl Box<T{i}> {{ fn get(self) -> u32 {{ {i} }} }}\n"));
+    main_of(&format!("struct Box<T> {{ v: T }}\n{types}"), &many(n, |i| format!("    let b = Box {{ v: T{i} {{ v: seed }} }}\n    Out.println(\"{{b.get()}}\")\n")))
+}
+fn methods_of_one_type(n: usize) -> Files {
+    let methods = many(n, |i| format!("    fn m{i}(self, x: u32) -> u32 {{ self.v +% x +% {i} }}\n"));
+    main_of(&format!("struct S {{ v: u32 }}\nimpl S {{\n{methods}}}\n"), &("    let s = S { v: seed }\n    var x = seed\n".to_string() + &many(n, |i| format!("    x = s.m{i}(x)\n")) + "    Out.println(\"{x}\")\n"))
+}
+fn proofs_in_a_chain(n: usize) -> Files {
+    let functions = many(n, |i| format!("fn f{i}(x: u32) -> u32\n    requires x < 1000\n    ensures result < 1000\n{{\n    f{}(x / 2)\n}}\n", i + 1));
+    main_of(&(functions + &format!("fn f{n}(x: u32) -> u32\n    requires x < 1000\n    ensures result < 1000\n{{\n    x\n}}\n")), "    if seed < 10 { Out.println(\"{f0(seed)}\") }\n")
+}
+fn calls_in_a_circle(n: usize) -> Files {
+    let functions = many(n, |i| format!("fn f{i}(x: u32) -> u32\n    requires x < 1000\n{{\n    if x == 0 {{ 0 }} else {{ f{}(x - 1) }}\n}}\n", (i + 1) % n));
+    main_of(&functions, "    if seed < 10 { Out.println(\"{f0(seed)}\") }\n")
+}
+fn loops_with_proofs(n: usize) -> Files {
+    let loops = many(n, |i| format!("    for i in 0..xs.len {{ if xs[i] > {i} {{ total += xs[i] as u64 }} }}\n    assert total >= 0\n"));
+    main_of(&format!("fn add(xs: [u32]) -> u64 {{\n    var total = 0u64\n{loops}    total\n}}\n"), "    Out.println(\"{add([seed, 2, 3])}\")\n")
+}
+fn generic_depth(n: usize) -> Files {
+    main_of(&format!("fn deep(x: {}u32{}) -> bool {{ x is None }}\n", "Option<".repeat(n), ">".repeat(n)), "    Out.println(\"{deep(None)}\")\n")
+}
+fn calls_through_types(n: usize) -> Files {
+    let types = many(n, |i| format!("struct W{i}<T> {{ v: T }}\nimpl<T: Get> Get for W{i}<T> {{ fn get(self) -> u32 {{ self.v.get() +% {i} }} }}\n"));
+    let value = (0..n).fold("One { v: seed }".to_string(), |v, i| format!("W{i} {{ v: {v} }}"));
+    main_of(&format!("trait Get {{ fn get(self) -> u32 }}\nstruct One {{ v: u32 }}\nimpl Get for One {{ fn get(self) -> u32 {{ self.v }} }}\n{types}"), &format!("    let x = {value}\n    Out.println(\"{{x.get()}}\")\n"))
+}
+fn parameters(n: usize) -> Files {
+    let list = |f: &dyn Fn(usize) -> String| (0..n).map(f).collect::<Vec<_>>().join(", ");
+    main_of(&format!("fn sum({}) -> u32 {{ {} }}\n", list(&|i| format!("a{i}: u32")), (0..n).map(|i| format!("a{i}")).collect::<Vec<_>>().join(" +% ")), &format!("    Out.println(\"{{sum({})}}\")\n", list(&|i| format!("seed +% {i}"))))
+}
+fn nested_loops(n: usize) -> Files {
+    main_of("", &format!("    var x = seed\n{}x = x *% 3 +% 1{}\n    Out.println(\"{{x}}\")\n", many(n, |i| format!("    for i{i} in 0..seed {{ x = x ^ i{i}; ")), "}".repeat(n)))
+}
+fn breaks_out_of_a_loop(n: usize) -> Files {
+    let body = many(n, |i| format!("        if x == {i} {{ break }}\n        if x == {} {{ continue }}\n        x = x *% 3 +% {i}\n", i * 7 + 1));
+    main_of("", &format!("    var x = seed\n    loop {{\n{body}        if x > 5 {{ break }}\n    }}\n    Out.println(\"{{x}}\")\n"))
+}
+fn questions(n: usize) -> Files {
+    let body = many(n, |i| format!("    total = total +% part(x +% {i})?\n"));
+    main_of(&format!("fn part(x: u32) -> Option<u32> {{ if x == 9 {{ None }} else {{ Some(x) }} }}\nfn all(x: u32) -> Option<u32> {{\n    var total = 0u32\n{body}    Some(total)\n}}\n"), "    Out.println(\"{all(seed).or(0)}\")\n")
+}
+fn nested_closures(n: usize) -> Files {
+    main_of("fn apply(f: fn(u32) -> u32, x: u32) -> u32 { f(x) }\n", &format!("    let r = {}seed{}\n    Out.println(\"{{r}}\")\n", many(n, |i| format!("apply(|a{i}| a{i} +% ")), ", 1)".repeat(n)))
+}
+fn work_before_the_program_runs(n: usize) -> Files {
+    let values = many(n, |i| format!("const V{i}: u32 = comptime power({i} % 7 + 2)\n"));
+    let sum = many(n, |i| format!("    x = x +% V{i}\n"));
+    main_of(&format!("comptime fn power(n: u32) -> u32 {{\n    var r = 1u32\n    for _ in 0..n {{ r = r *% 3 }}\n    r\n}}\n{values}"), &format!("    var x = seed\n{sum}    Out.println(\"{{x}}\")\n"))
+}
+fn moved_in_branches(n: usize) -> Files {
+    let body = many(n, |i| format!("    var v{i}: Vec<u32> = []\n    v{i}.push(seed)\n    if seed == {i} {{ total += eat(move v{i}) }}\n"));
+    main_of(&format!("fn eat(move v: Vec<u32>) -> usize {{ v.len }}\nfn work(seed: u32) -> usize\n    needs Alloc\n{{\n    var total = 0usize\n{body}    total\n}}\n"), "    provide Alloc = Arena(1.mib)\n    Out.println(\"{work(seed)}\")\n")
+}
+fn borrows_that_wait(n: usize) -> Files {
+    let first = many(n, |i| format!("    let p{i} = xs[{i} % xs.len..]\n"));
+    let then = many(n, |i| format!("    x = x +% p{i}.len as u32\n"));
+    main_of(&format!("fn all(xs: [u32]) -> u32\n    requires xs.len > 0\n{{\n    var x = 0u32\n{first}{then}    x\n}}\n"), "    Out.println(\"{all([seed, 2, 3])}\")\n")
+}
+fn long_macro_output(n: usize) -> Files {
+    let before = format!("macro table(input: Tokens) -> Code\n    fails MacroError\n{{\n    quote {{ [$for i in 0..{n}usize {{ $i, }}] }}\n}}\n");
+    main_of(&before, &format!("    let t = table! {{ x }}\n    Out.println(\"{{t[seed as usize % t.len]}}\")\n"))
+}
+
 struct Shape {
     make: fn(usize) -> Files,
     name: &'static str,
@@ -246,11 +332,14 @@ const SHAPES: &[Shape] = &shapes! {
     long_comment 40000 line_comments 40000 long_text 20000 long_line 1000 long_names 200 interpolations 200 parts_of_one_text 300
     long_sum 50 long_condition 50 long_chain 50 else_ifs 250 list_of_numbers 2000 local_list 1000
     small_functions 500 call_chain 500 constants 100 derived_records 50 fields_of_a_record 200 fields_read 300
-    variants 300 arms_of_numbers 800 arms_of_texts 300 arms_of_texts_alike 200 arms_of_ranges 300 arms_within_ranges 300 arms_with_guards 300 arms_of_pairs 400 columns_of_a_match 8 uses_of_the_next_module 50 modules 100
+    variants 300 arms_of_numbers 800 arms_of_texts 300 arms_of_texts_alike 200 arms_of_ranges 300 arms_within_ranges 300 arms_with_guards 300 guards_between_arms 200 guards_within_ranges 200 arms_of_pairs 400 columns_of_a_match 8 uses_of_the_next_module 50 modules 100
     locals 1000 shadowed 1000 inferred_later 500 blocks_in_a_row 600 loops 200
     live_values 600 live_across_branches 300 changed_in_a_loop 200 changed_in_branches 200 moved_values 150 borrowed_parts 200 checked_indices 300
     contracts 100 assertions 100 instances 200 nested_type 200 closures 200 iterators 50 failures 300 services 60 defers 150
     table_made_early 2000 macro_calls 60 one_large_macro_call 50 tests 200 nested_blocks 20
+    returns_past_values 80 failures_past_values 80 implementations_alike 150 methods_alike 150 methods_of_one_type 300 proofs_in_a_chain 300 calls_in_a_circle 100 loops_with_proofs 40
+    generic_depth 30 calls_through_types 6 parameters 100 nested_loops 12 breaks_out_of_a_loop 200 questions 200 nested_closures 6 work_before_the_program_runs 100
+    moved_in_branches 80 borrows_that_wait 150 long_macro_output 500
 };
 
 const STEP: usize = 4;
