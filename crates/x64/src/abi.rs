@@ -79,32 +79,46 @@ pub struct Assignment {
     pub stack: u32,
 }
 
-fn assign(tys: impl Iterator<Item = (Type, bool)>, ints: &[Reg], vecs: &[Reg]) -> Assignment {
-    let (mut i, mut v, mut sp) = (0, 0, 0u32);
-    let mut places = vec![];
-    for (ty, ctx) in tys {
-        let (pool, n) = if ty.is_gpr() { (ints, &mut i) } else { (vecs, &mut v) };
-        places.push(if ctx {
-            Place::Reg(CTX)
-        } else if *n < pool.len() {
+#[derive(Clone, Copy, Default)]
+pub struct Assigner {
+    ints: usize,
+    vecs: usize,
+    pub stack: u32,
+}
+impl Assigner {
+    #[inline]
+    fn next(&mut self, ty: Type, ints: &[Reg], vecs: &[Reg]) -> Place {
+        let (pool, n) = if ty.is_gpr() { (ints, &mut self.ints) } else { (vecs, &mut self.vecs) };
+        if *n < pool.len() {
             *n += 1;
-            Place::Reg(pool[*n - 1])
-        } else {
-            let sz = if ty.bytes() > 8 { 32 } else { 8 };
-            sp = sp.next_multiple_of(sz);
-            sp += sz;
-            Place::Stack(sp - sz)
-        });
+            return Place::Reg(pool[*n - 1]);
+        }
+        let sz = if ty.bytes() > 8 { 32 } else { 8 };
+        self.stack = self.stack.next_multiple_of(sz) + sz;
+        Place::Stack(self.stack - sz)
     }
-    Assignment { places, stack: sp.next_multiple_of(16) }
+    #[inline]
+    pub fn arg(&mut self, p: &Param) -> Place {
+        if p.has(Param::CTX) { Place::Reg(CTX) } else { self.next(p.ty, &INT_ARGS, &VEC_ARGS) }
+    }
+    #[inline]
+    pub fn ret(&mut self, ty: Type) -> Place {
+        self.next(ty, &INT_RETS, &VEC_RETS)
+    }
+    pub fn stack_bytes(&self) -> u32 {
+        self.stack.next_multiple_of(16)
+    }
 }
 pub fn args(params: &[Param]) -> Assignment {
-    assign(params.iter().map(|p| (p.ty, p.has(Param::CTX))), &INT_ARGS, &VEC_ARGS)
+    let mut a = Assigner::default();
+    let places = params.iter().map(|p| a.arg(p)).collect();
+    Assignment { places, stack: a.stack_bytes() }
 }
 pub fn rets(tys: &[Type]) -> Assignment {
-    let a = assign(tys.iter().map(|t| (*t, false)), &INT_RETS, &VEC_RETS);
+    let mut a = Assigner::default();
+    let places = tys.iter().map(|t| a.ret(*t)).collect();
     assert_eq!(a.stack, 0, "too many results for registers");
-    a
+    Assignment { places, stack: 0 }
 }
 pub fn fallible(s: &Sig) -> bool {
     s.errs.is_some()

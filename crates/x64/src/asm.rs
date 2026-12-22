@@ -1089,6 +1089,10 @@ impl Asm {
         self.relocs.push(Reloc { offset: self.pos() + 1, kind: RelocKind::Pc32, target: RelocTarget::Sym(s), addend: -4 });
         self.end(c);
     }
+    pub fn call_label(&mut self, l: Label) {
+        self.bytes(&[0xe8, 0, 0, 0, 0]);
+        self.fixes.push(Fix { at: self.pos() - 4, label: l.0, kind: FixKind::Rel32, extra: -4, saved: 0 });
+    }
     pub fn jcc_sym(&mut self, cc: Cond, s: Sym) {
         self.bytes(&[0x0f, 0x80 | cc as u8, 0, 0, 0, 0]);
         self.relocs.push(Reloc { offset: self.pos() - 4, kind: RelocKind::Pc32, target: RelocTarget::Sym(s), addend: -4 });
@@ -1297,7 +1301,18 @@ impl Asm {
     }
 
     pub fn finish(&mut self, relax: bool) -> Code {
-        let bytes = if relax { self.relaxed() } else { self.patched() };
+        let bytes = if relax { self.relaxed() } else { self.patched(0) };
+        self.package(bytes)
+    }
+    pub fn finish_from(&mut self, skip: u32) -> Code {
+        let bytes = self.patched(skip as usize);
+        self.labels.iter_mut().filter(|l| **l != UNBOUND).for_each(|l| *l -= skip.min(*l));
+        self.relocs.iter_mut().for_each(|r| r.offset -= skip);
+        self.traps.iter_mut().for_each(|t| t.0 -= skip);
+        self.lines.iter_mut().for_each(|t| t.0 -= skip.min(t.0));
+        self.package(bytes)
+    }
+    fn package(&mut self, bytes: Vec<u8>) -> Code {
         let code_target = |l: Label, labels: &[u32]| {
             let p = labels[l.0 as usize];
             assert!(p != UNBOUND, "label {} was never bound", l.0);
@@ -1324,7 +1339,7 @@ impl Asm {
         code
     }
 
-    fn patched(&mut self) -> Vec<u8> {
+    fn patched(&mut self, skip: usize) -> Vec<u8> {
         for f in &self.fixes {
             let field = match f.kind {
                 FixKind::Jmp => f.at + 1,
@@ -1338,7 +1353,7 @@ impl Asm {
             let v = to as i32 - field as i32 + addend;
             self.buf[field as usize..field as usize + 4].copy_from_slice(&v.to_le_bytes());
         }
-        self.buf.as_slice().into()
+        self.buf[skip..].into()
     }
 
     fn relaxed(&mut self) -> Vec<u8> {
