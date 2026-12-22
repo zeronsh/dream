@@ -910,9 +910,12 @@ impl Spawning {
             addr_of_mut(mut s.attributes).address()
         )
         c_call("posix_spawn_file_actions_init", actions, 0, 0, 0, 0, 0)
-        c_call("posix_spawn_file_actions_adddup2", actions, input, 0, 0, 0, 0)
-        c_call("posix_spawn_file_actions_adddup2", actions, out, 1, 0, 0, 0)
-        c_call("posix_spawn_file_actions_adddup2", actions, err, 2, 0, 0, 0)
+        for (from, to) in [(input, 0usize), (out, 1), (err, 2)] {
+            let is_open = c_call("fcntl", from, 1, 0, 0, 0, 0) as i32 != -1
+            if is_open {
+                c_call("posix_spawn_file_actions_adddup2", actions, from, to, 0, 0, 0)
+            }
+        }
         c_call("posix_spawnattr_init", attributes, 0, 0, 0, 0, 0)
         c_call("posix_spawnattr_setflags", attributes, ONLY_GIVEN_FILES, 0, 0, 0, 0)
         s
