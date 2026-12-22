@@ -1,0 +1,14 @@
+id = "dream"
+name = "Dream"
+version = "0.1.0"
+schema_version = 1
+authors = ["The Dream project"]
+description = "Colors, outline, formatting, errors and fixes for the Dream language"
+repository = "https://github.com/zeronsh/dream"
+
+[language_servers.dream]
+name = "dream"
+languages = ["Dream"]
+
+[language_servers.dream.language_ids]
+"Dream" = "dream"

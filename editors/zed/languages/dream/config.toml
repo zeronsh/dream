@@ -1,0 +1,15 @@
+name = "Dream"
+grammar = "dream"
+path_suffixes = ["dream"]
+line_comments = ["// "]
+block_comment = { start = "/*", prefix = "", end = "*/", tab_size = 1 }
+tab_size = 4
+hard_tabs = false
+autoclose_before = ";:.,=}])>"
+brackets = [
+    { start = "{", end = "}", close = true, newline = true },
+    { start = "[", end = "]", close = true, newline = true },
+    { start = "(", end = ")", close = true, newline = true },
+    { start = "\"", end = "\"", close = true, newline = false, not_in = ["string", "comment"] },
+    { start = "|", end = "|", close = false, newline = false },
+]

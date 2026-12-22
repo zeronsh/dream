@@ -1,0 +1,22 @@
+[
+  {
+    "token_type": "contract",
+    "style": ["keyword.contract","keyword"]
+  },
+  {
+    "token_type": "effect",
+    "style": ["type.effect","type.interface","type"]
+  },
+  {
+    "token_type": "error",
+    "style": ["type.error","type"]
+  },
+  {
+    "token_type": "label",
+    "style": ["label"]
+  },
+  {
+    "token_modifiers": ["mutable"],
+    "underline": true
+  }
+]

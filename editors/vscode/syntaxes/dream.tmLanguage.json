@@ -1,0 +1,378 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Dream",
+  "scopeName": "source.dream",
+  "fileTypes": ["dream"],
+  "patterns": [
+    { "include": "#code" },
+    { "include": "#colon" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "match": "//.*$", "name": "comment.dream" },
+        {
+          "begin": "/\\*",
+          "end": "\\*/",
+          "name": "comment.dream",
+          "patterns": [
+            { "include": "#nested-comment" }
+          ]
+        }
+      ]
+    },
+    "nested-comment": {
+      "begin": "/\\*",
+      "end": "\\*/",
+      "name": "comment.dream",
+      "patterns": [
+        { "include": "#nested-comment" }
+      ]
+    },
+    "slashes": {
+      "match": "(:)(//)",
+      "captures": {
+        "1": { "name": "punctuation.dream" },
+        "2": { "name": "keyword.operator.dream" }
+      }
+    },
+    "strings": {
+      "patterns": [
+        {
+          "begin": "\\br(#*)\"",
+          "end": "\"\\1",
+          "name": "string.quoted.double.dream",
+          "patterns": []
+        },
+        {
+          "begin": "\\bb\"",
+          "end": "\"",
+          "name": "string.quoted.double.dream",
+          "patterns": [
+            { "include": "#escape" }
+          ]
+        },
+        {
+          "begin": "\"",
+          "end": "\"",
+          "name": "string.quoted.double.dream",
+          "patterns": [
+            { "include": "#escape" },
+            { "include": "#interpolation" }
+          ]
+        },
+        {
+          "match": "(\\bb'|')(\\\\(?:x[0-9a-fA-F]?[0-9a-fA-F]?|u\\{[^}\"]*\\}|.))(')",
+          "captures": {
+            "1": { "name": "string.quoted.single.dream" },
+            "2": { "name": "constant.character.escape.dream" },
+            "3": { "name": "string.quoted.single.dream" }
+          }
+        },
+        { "match": "\\bb'[^\\\\']'|'[^\\\\']'", "name": "string.quoted.single.dream" },
+        { "match": "'[A-Za-z_]\\w*", "name": "entity.name.label.dream" }
+      ]
+    },
+    "escape": {
+      "match": "\\\\(?:x[0-9a-fA-F]?[0-9a-fA-F]?|u\\{[^}\"]*\\}|.)",
+      "name": "constant.character.escape.dream"
+    },
+    "interpolation": {
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": {
+        "0": { "name": "punctuation.section.embedded.dream" }
+      },
+      "endCaptures": {
+        "0": { "name": "punctuation.section.embedded.dream" }
+      },
+      "patterns": [
+        { "include": "#format" },
+        { "include": "#groups" },
+        { "include": "#code" }
+      ]
+    },
+    "format": { "match": ":[^}\"]*", "name": "constant.other.placeholder.dream" },
+    "groups": {
+      "patterns": [
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": { "name": "punctuation.dream" }
+          },
+          "endCaptures": {
+            "0": { "name": "punctuation.dream" }
+          },
+          "patterns": [
+            { "include": "#groups" },
+            { "include": "#colon" },
+            { "include": "#code" }
+          ]
+        },
+        {
+          "begin": "\\(",
+          "end": "\\)|(?=\\})",
+          "beginCaptures": {
+            "0": { "name": "punctuation.dream" }
+          },
+          "endCaptures": {
+            "0": { "name": "punctuation.dream" }
+          },
+          "patterns": [
+            { "include": "#groups" },
+            { "include": "#colon" },
+            { "include": "#code" }
+          ]
+        },
+        {
+          "begin": "\\[",
+          "end": "\\]|(?=\\})",
+          "beginCaptures": {
+            "0": { "name": "punctuation.dream" }
+          },
+          "endCaptures": {
+            "0": { "name": "punctuation.dream" }
+          },
+          "patterns": [
+            { "include": "#groups" },
+            { "include": "#colon" },
+            { "include": "#code" }
+          ]
+        }
+      ]
+    },
+    "attributes": {
+      "match": "(@)([A-Za-z_]\\w*)",
+      "captures": {
+        "1": { "name": "entity.name.function.decorator.dream" },
+        "2": { "name": "entity.name.function.decorator.dream" }
+      }
+    },
+    "macros": {
+      "patterns": [
+        {
+          "match": "\\b([A-Za-z_]\\w*)(!)(?=\\s*\\{)",
+          "captures": {
+            "1": { "name": "entity.name.function.macro.dream" },
+            "2": { "name": "entity.name.function.macro.dream" }
+          }
+        },
+        { "match": "\\$", "name": "punctuation.section.embedded.dream" }
+      ]
+    },
+    "members": {
+      "patterns": [
+        {
+          "match": "(\\.)(\\d\\w*)",
+          "captures": {
+            "1": { "name": "punctuation.dream" },
+            "2": { "name": "variable.other.property.dream" }
+          }
+        },
+        {
+          "match": "(\\.)(_*[A-Z][A-Z0-9_]+\\b)",
+          "captures": {
+            "1": { "name": "punctuation.dream" },
+            "2": { "name": "variable.other.constant.dream" }
+          }
+        },
+        {
+          "match": "(\\.)(_*[A-Z]\\w*)",
+          "captures": {
+            "1": { "name": "punctuation.dream" },
+            "2": { "name": "variable.other.enummember.dream" }
+          }
+        },
+        {
+          "match": "(\\.)([A-Za-z_]\\w*)(?=\\()",
+          "captures": {
+            "1": { "name": "punctuation.dream" },
+            "2": { "name": "entity.name.function.member.dream" }
+          }
+        },
+        {
+          "match": "(\\.)([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "punctuation.dream" },
+            "2": { "name": "variable.other.property.dream" }
+          }
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(fn)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "keyword.control.dream" },
+            "2": { "name": "entity.name.function.dream" }
+          }
+        },
+        {
+          "match": "\\b(struct|enum|type)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "keyword.control.dream" },
+            "2": { "name": "entity.name.type.dream" }
+          }
+        },
+        {
+          "match": "\\b(trait)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "keyword.control.dream" },
+            "2": { "name": "entity.name.type.trait.dream" }
+          }
+        },
+        {
+          "match": "\\b(service)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "keyword.control.dream" },
+            "2": { "name": "entity.name.type.effect.dream" }
+          }
+        },
+        {
+          "match": "\\b(const)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "keyword.control.dream" },
+            "2": { "name": "variable.other.constant.dream" }
+          }
+        },
+        {
+          "match": "\\b(macro)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "keyword.control.dream" },
+            "2": { "name": "entity.name.function.macro.dream" }
+          }
+        }
+      ]
+    },
+    "clauses": {
+      "patterns": [
+        {
+          "begin": "\\bneeds\\b",
+          "beginCaptures": {
+            "0": { "name": "keyword.control.dream" }
+          },
+          "end": "(?=[^\\s\\w,./]|\\b(?:as|assert|assume|break|catch|comptime|const|continue|defer|else|ensures|enum|fail|fails|false|fn|for|ghost|if|impl|implies|in|invariant|is|let|loop|match|move|mut|needs|provide|pub|quote|requires|return|service|struct|trait|true|try|type|use|var|where|while|yield|forall|exists|decreases|macro)\\b)",
+          "patterns": [
+            { "include": "#comments" },
+            { "match": "\\b_*[A-Z]\\w*", "name": "entity.name.type.effect.dream" },
+            { "match": ",|\\.", "name": "punctuation.dream" },
+            { "match": "\\b[a-z_]\\w*", "name": "entity.name.namespace.dream" }
+          ]
+        },
+        {
+          "begin": "\\bfails\\b",
+          "beginCaptures": {
+            "0": { "name": "keyword.control.dream" }
+          },
+          "end": "(?=[^\\s\\w,./]|\\b(?:as|assert|assume|break|catch|comptime|const|continue|defer|else|ensures|enum|fail|fails|false|fn|for|ghost|if|impl|implies|in|invariant|is|let|loop|match|move|mut|needs|provide|pub|quote|requires|return|service|struct|trait|true|try|type|use|var|where|while|yield|forall|exists|decreases|macro)\\b)",
+          "patterns": [
+            { "include": "#comments" },
+            { "match": "\\b_*[A-Z]\\w*", "name": "entity.name.type.error.dream" },
+            { "match": ",|\\.", "name": "punctuation.dream" },
+            { "match": "\\b[a-z_]\\w*", "name": "entity.name.namespace.dream" }
+          ]
+        },
+        {
+          "begin": "\\bensures\\b",
+          "beginCaptures": {
+            "0": { "name": "keyword.other.contract.dream" }
+          },
+          "end": "(?=\\{)|$",
+          "patterns": [
+            { "match": "\\b(?:result|old)\\b", "name": "keyword.other.contract.dream" },
+            { "include": "#code" },
+            { "include": "#colon" }
+          ]
+        }
+      ]
+    },
+    "words": {
+      "patterns": [
+        {
+          "match": "\\b(law)\\s+([a-z_]\\w*)(?=\\s*\\{)",
+          "captures": {
+            "1": { "name": "keyword.other.contract.dream" },
+            "2": { "name": "entity.name.function.dream" }
+          }
+        },
+        { "match": "\\btest\\b(?=\\s+\")", "name": "keyword.control.dream" },
+        { "match": "\\blinear\\b(?=\\s+struct\\b)", "name": "keyword.control.dream" },
+        { "match": "\\bonce\\b(?=\\s+fn\\b)", "name": "keyword.control.dream" },
+        { "match": "\\bview\\b(?=\\s+[\\w(\\[])", "name": "keyword.control.dream" },
+        { "match": "\\bany\\b(?=\\s+[a-z_])", "name": "keyword.other.contract.dream" },
+        { "match": "\\bby\\b(?=\\s+[\\w{(])(?!\\s+as\\b)", "name": "keyword.other.contract.dream" },
+        { "match": "\\bexpect\\b(?=\\s+[^\\s.=})+*/%<>|&^])", "name": "keyword.control.dream" },
+        {
+          "match": "\\b(?:as|assert|assume|break|catch|comptime|const|continue|defer|else|ensures|enum|fail|fails|fn|for|ghost|if|impl|implies|in|invariant|is|let|loop|match|move|mut|needs|provide|pub|quote|requires|return|service|struct|trait|try|type|use|var|where|while|yield|forall|exists|decreases|macro)\\b(?=\\s*:(?!:))",
+          "name": "variable.other.property.dream"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "match": "\\b(?:assert|assume|ensures|ghost|implies|invariant|requires|forall|exists|decreases)\\b",
+          "name": "keyword.other.contract.dream"
+        },
+        { "match": "\\b(?:false|true)\\b", "name": "constant.language.dream" },
+        {
+          "match": "\\b(?:as|break|catch|comptime|const|continue|defer|else|enum|fail|fails|fn|for|if|impl|in|is|let|loop|match|move|mut|needs|provide|pub|quote|return|service|struct|trait|try|type|use|var|where|while|yield|macro)\\b",
+          "name": "keyword.control.dream"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "match": "\\b0[xbo]\\w*", "name": "constant.numeric.dream" },
+        {
+          "match": "\\b\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?\\w*",
+          "name": "constant.numeric.dream"
+        }
+      ]
+    },
+    "names": {
+      "patterns": [
+        { "match": "\\bself\\b", "name": "variable.language.self.dream" },
+        {
+          "match": "\\b(?:i8|i16|i32|i64|isize|u8|u16|u32|u64|usize|f32|f64|bool|char|str|never|ptr|Self)\\b",
+          "name": "support.type.primitive.dream"
+        },
+        { "match": "\\b(?:Some|None|Ok|Err)\\b(?!\\.)", "name": "variable.other.enummember.dream" },
+        { "match": "\\b_*[A-Z][A-Z0-9_]+\\b", "name": "variable.other.constant.dream" },
+        { "match": "\\b_*[A-Z]\\w*(?=\\()", "name": "variable.other.enummember.dream" },
+        { "match": "\\b_*[A-Z]\\w*", "name": "entity.name.type.dream" },
+        { "match": "\\b[a-z_]\\w*(?=\\()", "name": "entity.name.function.dream" },
+        { "match": "\\b[A-Za-z_]\\w*", "name": "variable.other.dream" }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "match": "\\*\\%\\=|\\+\\%\\=|\\+\\|\\=|\\-\\%\\=|\\-\\|\\=|\\.\\.\\=|\\<\\<\\%|\\<\\<\\=|\\>\\>\\%|\\>\\>\\=|\\!\\=|\\%\\=|\\&\\&|\\&\\=|\\*\\%|\\*\\=|\\+\\%|\\+\\=|\\+\\||\\-\\%|\\-\\=|\\-\\>|\\-\\||\\.\\.|\\/\\=|\\<\\<|\\<\\=|\\=\\=|\\=\\>|\\>\\=|\\>\\>|\\^\\=|\\|\\=|\\|\\||\\!|\\#|\\%|\\&|\\*|\\+|\\-|\\/|\\<|\\=|\\>|\\?|\\^|\\||\\~",
+          "name": "keyword.operator.dream"
+        },
+        { "match": "[(){}\\[\\],;.]", "name": "punctuation.dream" }
+      ]
+    },
+    "colon": { "match": ":", "name": "punctuation.dream" },
+    "code": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#slashes" },
+        { "include": "#strings" },
+        { "include": "#attributes" },
+        { "include": "#macros" },
+        { "include": "#members" },
+        { "include": "#declarations" },
+        { "include": "#clauses" },
+        { "include": "#words" },
+        { "include": "#keywords" },
+        { "include": "#numbers" },
+        { "include": "#names" },
+        { "include": "#operators" }
+      ]
+    }
+  }
+}

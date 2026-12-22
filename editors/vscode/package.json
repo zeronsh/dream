@@ -1,0 +1,94 @@
+{
+  "name": "dream",
+  "displayName": "Dream",
+  "description": "Colors, formatting, errors and fixes for the Dream language",
+  "version": "0.1.0",
+  "publisher": "dream",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages","Formatters"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:dream"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "A compiler that lies inside the workspace is not started.",
+      "restrictedConfigurations": ["dream.path"]
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "dream",
+        "aliases": ["Dream"],
+        "extensions": [".dream"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "dream", "scopeName": "source.dream", "path": "./syntaxes/dream.tmLanguage.json" }
+    ],
+    "commands": [
+      { "command": "dream.restart", "title": "Restart the language server", "category": "Dream" }
+    ],
+    "configuration": {
+      "title": "Dream",
+      "properties": {
+        "dream.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Path of the dream compiler. If it is empty, target/release/dream in the workspace, the PATH and ~/.cargo/bin are searched."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[dream]": {
+        "editor.defaultFormatter": "dream.dream",
+        "editor.formatOnSave": true,
+        "editor.insertSpaces": true,
+        "editor.semanticHighlighting.enabled": true,
+        "editor.tabSize": 4
+      }
+    },
+    "semanticTokenTypes": [
+      { "id": "contract", "superType": "keyword", "description": "a word of a contract or a law" },
+      { "id": "effect", "superType": "interface", "description": "a service that a function needs" },
+      { "id": "error", "superType": "type", "description": "an error that a function fails with" }
+    ],
+    "semanticTokenModifiers": [
+      { "id": "mutable", "description": "a variable that can change" },
+      { "id": "moved", "description": "a use that gives the value away" }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "dream",
+        "scopes": {
+          "keyword": ["keyword.control.dream"],
+          "contract": ["keyword.other.contract.dream"],
+          "comment": ["comment.dream"],
+          "string": ["string.quoted.double.dream"],
+          "number": ["constant.numeric.dream"],
+          "operator": ["keyword.operator.dream"],
+          "label": ["entity.name.label.dream"],
+          "decorator": ["entity.name.function.decorator.dream"],
+          "type": ["entity.name.type.dream"],
+          "typeParameter": ["entity.name.type.parameter.dream"],
+          "interface": ["entity.name.type.trait.dream"],
+          "effect": ["entity.name.type.effect.dream"],
+          "error": ["entity.name.type.error.dream"],
+          "enumMember": ["variable.other.enummember.dream"],
+          "function": ["entity.name.function.dream"],
+          "method": ["entity.name.function.member.dream"],
+          "macro": ["entity.name.function.macro.dream"],
+          "variable": ["variable.other.constant.dream"],
+          "parameter": ["variable.parameter.dream"],
+          "property": ["variable.other.property.dream"],
+          "namespace": ["entity.name.namespace.dream"],
+          "variable.readonly": ["variable.other.constant.dream"]
+        }
+      }
+    ]
+  }
+}
