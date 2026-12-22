@@ -50,6 +50,7 @@ impl Opts<'_> {
         let mut o = Opts { print_after: var("DREAM_PRINT_AFTER"), print_func: var("DREAM_PRINT_FUNC"), ..Opts::default() };
         o.skip = var("DREAM_SKIP_PASS").map_or(vec![], |s| s.split(',').map(str::to_owned).collect());
         o.time = var("DREAM_TIME_PASSES").is_some();
+        o.level = var("DREAM_OPT_LEVEL").and_then(|l| l.parse().ok()).unwrap_or(o.level);
         o.verify |= var("DREAM_VERIFY").is_some();
         o
     }

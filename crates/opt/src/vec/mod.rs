@@ -8,7 +8,7 @@ use crate::loops::alias::Alias;
 use crate::loops::scev::{Nest, Scev};
 use dream_base::FxHashMap;
 use dream_cpu::Cpu;
-use dream_ir::{Block, Function, Module};
+use dream_ir::*;
 
 pub struct Vectorized {
     pub remainders: Vec<Block>,
@@ -32,53 +32,100 @@ pub fn run(f: &mut Function, m: &Module, cpu: &Cpu) -> Vectorized {
 }
 
 const NEST_TRIP: u64 = 16;
+const FEWEST_TURNS: u64 = 4;
 
-pub fn open_nests(f: &mut Function, m: &Module, cpu: &Cpu) -> bool {
+struct Opening {
+    outer: Block,
+    inner: Vec<(Block, u64)>,
+}
+
+fn openings(f: &Function) -> Vec<Opening> {
     let n = Nest::compute(f);
-    let mut nests: Vec<(Block, Vec<(Block, u64)>)> = vec![];
-    {
-        let mut s = Scev::new(f, &n);
-        for l in n.loops.loops.ids() {
-            let Some(shape) = n.shape[l].as_ref().filter(|x| !x.innermost) else { continue };
-            let children: Vec<_> = n.loops.loops.ids().filter(|c| n.loops.loops[*c].parent == l).collect();
-            let mut inner = vec![];
-            for c in &children {
-                let Some(child) = n.shape[*c].as_ref().filter(|x| x.innermost) else { break };
-                s.focus(*c);
-                let trip = child.exits.iter().filter_map(|e| s.exit_trip(*c, e.0)?.known).min();
-                let Some(k) = trip.filter(|k| (1..=NEST_TRIP).contains(k)) else { break };
-                inner.push((child.header, k));
-            }
-            if inner.len() == children.len() {
-                nests.push((shape.header, inner));
-            }
+    let mut found = vec![];
+    if n.shape.iter().flatten().all(|x| x.innermost) {
+        return found;
+    }
+    let mut s = Scev::new(f, &n);
+    for l in n.loops.loops.ids() {
+        let Some(shape) = n.shape[l].as_ref().filter(|x| !x.innermost) else { continue };
+        let children: Vec<_> = n.loops.loops.ids().filter(|c| n.loops.loops[*c].parent == l).collect();
+        if children.iter().any(|c| n.shape[*c].as_ref().is_none_or(|x| !x.innermost)) || n.loops.loops[l].blocks.iter().any(|b| never_vectorized(f, *b)) {
+            continue;
+        }
+        s.focus(l);
+        let turns: Vec<Option<u64>> = shape.exits.iter().filter_map(|e| Some(s.exit_trip(l, e.0)?.known)).collect();
+        if turns.iter().all(|t| t.is_some_and(|k| k < FEWEST_TURNS)) {
+            continue;
+        }
+        let mut inner = vec![];
+        for c in &children {
+            let child = n.shape[*c].as_ref().unwrap();
+            s.focus(*c);
+            let trip = child.exits.iter().filter_map(|e| s.exit_trip(*c, e.0)?.known).min();
+            let Some(k) = trip.filter(|k| (1..=NEST_TRIP).contains(k)) else { break };
+            inner.push((child.header, k));
+        }
+        if inner.len() == children.len() {
+            found.push(Opening { outer: shape.header, inner });
         }
     }
-    let mut changed = false;
-    for (outer, inner) in nests {
+    found
+}
+
+fn never_vectorized(f: &Function, b: Block) -> bool {
+    !matches!(f.blocks[b].term, Term::Jump(_) | Term::Br { .. }) || f.blocks[b].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. }))
+}
+
+pub fn open_nests(f: &mut Function, m: &Module, cpu: &Cpu) -> bool {
+    let mut nests = openings(f);
+    while !nests.is_empty() {
         let mut trial = f.clone();
-        crate::loops::unroll::full_where(&mut trial, |h| inner.iter().any(|x| x.0 == h));
+        crate::loops::unroll::full_where(&mut trial, |h| nests.iter().any(|x| x.inner.iter().any(|i| i.0 == h)));
         crate::loops::canon::run(&mut trial);
         crate::loops::licm::run(&mut trial, m);
         crate::loops::canon::simplify(&mut trial);
-        let Some(open) = cycles(&trial, m, cpu, outer) else { continue };
-        let closed: Option<f64> = inner.iter().map(|(h, k)| Some(cycles(f, m, cpu, *h)? * *k as f64)).sum();
-        if closed.is_none_or(|c| open < c) {
+        let mut open = Costs::new(&trial, m);
+        let open: Vec<Option<f64>> = nests.iter().map(|x| open.cycles(cpu, x.outer)).collect();
+        let tried = nests.len();
+        if open.iter().any(|o| o.is_some()) {
+            let mut closed = Costs::new(f, m);
+            let mut open = open.into_iter();
+            nests.retain(|x| {
+                let Some(open) = open.next().unwrap() else { return false };
+                let closed: Option<f64> = x.inner.iter().map(|(h, k)| Some(closed.cycles(cpu, *h)? * *k as f64)).sum();
+                closed.is_none_or(|c| open < c)
+            });
+        } else {
+            nests.clear();
+        }
+        if nests.len() == tried {
             *f = trial;
-            changed = true;
+            return true;
         }
     }
-    changed
+    false
 }
 
-fn cycles(f: &Function, m: &Module, cpu: &Cpu, header: Block) -> Option<f64> {
-    let n = Nest::compute(f);
-    let l = n.loops.loops.ids().find(|l| n.shape[*l].as_ref().is_some_and(|s| s.header == header && s.innermost))?;
-    let mut alias = Alias::new(f, &n, m);
-    let mut s = Scev::new(f, &n);
-    s.focus(l);
-    alias.depth = n.loops.loops[l].depth;
-    plan::Planner { s: &mut s, alias: &alias, l, users: FxHashMap::default(), max_vf: u32::MAX, cpu }.plan().map(|p| p.cycles)
+struct Costs<'a> {
+    f: &'a Function,
+    n: Nest,
+    alias: Alias<'a>,
+}
+
+impl<'a> Costs<'a> {
+    fn new(f: &'a Function, m: &'a Module) -> Costs<'a> {
+        let n = Nest::compute(f);
+        let alias = Alias::new(f, &n, m);
+        Costs { f, n, alias }
+    }
+    fn cycles(&mut self, cpu: &Cpu, header: Block) -> Option<f64> {
+        let Costs { f, n, alias } = self;
+        let l = n.loops.of[header].some().filter(|l| n.shape[*l].as_ref().is_some_and(|s| s.header == header && s.innermost))?;
+        let mut s = Scev::new(f, n);
+        s.focus(l);
+        alias.depth = n.loops.loops[l].depth;
+        plan::Planner { s: &mut s, alias, l, users: FxHashMap::default(), max_vf: u32::MAX, cpu }.plan().map(|p| p.cycles)
+    }
 }
 
 fn round(f: &mut Function, m: &Module, cpu: &Cpu, out: &mut Vectorized, only: Option<&FxHashMap<Block, u32>>) -> Vec<Built> {

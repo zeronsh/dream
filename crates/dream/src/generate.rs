@@ -17,8 +17,12 @@ pub fn instruction_count(m: &Module) -> usize {
 pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings) {
     if o.engine == Engine::Optimizing {
         let before = instruction_count(module);
-        timings.phase("optimize", || dream_opt::optimize(module, &dream_opt::Opts { cpu: o.cpu, ..dream_opt::Opts::from_env() }));
+        let options = dream_opt::Opts { cpu: o.cpu, ..dream_opt::Opts::from_env() };
+        let stats = timings.phase("optimize", || dream_opt::optimize(module, &options));
         timings.work(before, "insts");
+        if options.time {
+            eprint!("{}", stats.timing);
+        }
     }
     if o.emit.contains(&Emit::Ir) {
         print!("{module}");
