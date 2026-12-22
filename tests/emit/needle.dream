@@ -1,0 +1,35 @@
+@noinline
+fn find(a: [u8], w: [u8]) -> usize {
+    if a.len < w.len { return a.len }
+    for i in 0..a.len - w.len + 1 {
+        var j = 0usize
+        while j < w.len && a[i + j] == w[j] { j += 1 }
+        if j == w.len { return i }
+    }
+    a.len
+}
+
+@noinline
+fn matched(a: [u8], w: [u8]) -> usize {
+    var most = 0usize
+    for i in 0..a.len.max(w.len) - w.len {
+        var j = 0usize
+        while j < w.len && a[i + j] == w[j] { j += 1 }
+        most = most.max(j)
+    }
+    most
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let text =
+        b"a needl of the need, ne ee dle; and then one more line of text that is long enough for a needle or a needles"
+    let all = if args.len > 5 { text[1..] } else { text }
+    let word = b"needle"
+    for from in [0usize, 5, 60, 86, 87, 88, 95, 96, 97, 102, 107] {
+        let part = all[from..]
+        Out.println("{find(part, word)} {matched(part, word)} {find(part[..part.len - 1], word)}")
+    }
+    Out.println("{find(b"", word)} {find(b"needl", word)} {find(word, word)}")
+}

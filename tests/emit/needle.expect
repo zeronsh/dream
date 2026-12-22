@@ -1,0 +1,3 @@
+== release loops needle.find
+has load.i8x32
+lacks i64x4

@@ -480,22 +480,44 @@ pub fn constant(f: &Function, v: Value) -> Option<u64> {
     }
 }
 
+pub fn fold_constants(f: &mut Function, cfg: &Cfg) {
+    for i in cfg.rpo.iter().flat_map(|b| f.blocks[*b].insts.clone()).collect::<Vec<_>>() {
+        let n = &f.insts[i];
+        if n.count != 1 || constant(f, n.first).is_some() {
+            continue;
+        }
+        let ty = f.ty(n.first);
+        if ty == Type::B1 || ty.is_int() && !ty.is_vector() {
+            if let Some(k) = evaluate(f, &n.op, |v| constant(f, v)) {
+                f.insts[i].op = fold::iconst(ty, k);
+            }
+        }
+    }
+}
+
 const MAX_THREADED: usize = 8;
 
 fn thread(body: &mut Body) -> Change {
     let cfg = body.cfg();
+    match thread_edges(&mut body.f, &cfg) {
+        true => Change::Cfg,
+        false => Change::None,
+    }
+}
+
+pub fn thread_edges(f: &mut Function, cfg: &Cfg) -> bool {
     if cfg.rpo.len() < 4 {
-        return Change::None;
+        return false;
     }
     struct Plan {
         block: Block,
         edges: Vec<(Block, u32, Target)>,
     }
     let mut plans: Vec<Plan> = vec![];
-    let mut budget = body.f.live_insts() / 3 + 64;
+    let mut budget = f.live_insts() / 3 + 64;
     {
-        let f = &body.f;
-        let t = Threader { f, cfg: &cfg };
+        let f = &*f;
+        let t = Threader { f, cfg };
         let fans = Fans::of(f, &cfg.rpo);
         for &b in &cfg.rpo[1..] {
             let bd = &f.blocks[b];
@@ -545,11 +567,10 @@ fn thread(body: &mut Body) -> Change {
         }
     }
     if plans.is_empty() {
-        return Change::None;
+        return false;
     }
     let mut defs: FxHashMap<Value, Vec<(Block, Value)>> = FxHashMap::default();
     let mut c = Cloner::default();
-    let f = &mut body.f;
     for plan in &plans {
         let mut made: Vec<(Target, Block)> = vec![];
         for (p, index, to) in &plan.edges {
@@ -578,10 +599,9 @@ fn thread(body: &mut Body) -> Change {
             });
         }
     }
-    body.invalidate(Change::Cfg);
-    let cfg = body.cfg();
-    ssa::repair(&mut body.f, &cfg, &defs);
-    Change::Cfg
+    let cfg = Cfg::compute(f);
+    ssa::repair(f, &cfg, &defs);
+    true
 }
 
 fn speculation_cost(f: &Function, b: Block) -> Option<u32> {

@@ -92,6 +92,14 @@ pub fn open_nests(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> boo
         crate::loops::canon::run(&mut trial, &mut known);
         crate::loops::licm::run(&mut trial, &mut known, m);
         crate::loops::canon::simplify(&mut trial, &mut known);
+        let cfg = known.cfg(&trial).0;
+        crate::control::fold_constants(&mut trial, &cfg);
+        known.insts();
+        if crate::control::thread_edges(&mut trial, &cfg) {
+            known = Known::default();
+            crate::loops::canon::run(&mut trial, &mut known);
+            crate::loops::canon::simplify(&mut trial, &mut known);
+        }
         let mut open = Costs::new(&trial, known.nest(&trial), m);
         let open: Vec<Option<f64>> = nests.iter().map(|x| open.cycles(cpu, x.outer)).collect();
         let tried = nests.len();
