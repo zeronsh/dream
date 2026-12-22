@@ -69,6 +69,8 @@ struct Colorer<'a> {
     links: Vec<Vec<(u32, f32)>>,
     hot: Vec<f32>,
     quiet: Option<Vec<bool>>,
+    urgent: &'a [u32],
+    stuck: u32,
 }
 
 fn find(p: &mut [u32], mut x: u32) -> u32 {
@@ -79,7 +81,20 @@ fn find(p: &mut [u32], mut x: u32) -> u32 {
     x
 }
 
+const RETRIES: usize = 16;
+
 pub fn color(f: &MFunc, fl: &Flow, p: &Plan) -> Option<Coloring> {
+    let mut urgent = vec![];
+    loop {
+        match color_after(f, fl, p, &urgent) {
+            Ok(c) => return Some(c),
+            Err(stuck) if urgent.len() == RETRIES || urgent.contains(&stuck) => return None,
+            Err(stuck) => urgent.push(stuck),
+        }
+    }
+}
+
+fn color_after(f: &MFunc, fl: &Flow, p: &Plan, urgent: &[u32]) -> Result<Coloring, u32> {
     let n = p.frags.len();
     let mut c = Colorer {
         f,
@@ -92,12 +107,14 @@ pub fn color(f: &MFunc, fl: &Flow, p: &Plan) -> Option<Coloring> {
         links: vec![vec![]; n],
         hot: vec![0.0; n],
         quiet: if p.avail.inter(CALLEE_SAVED).0 == 0 { None } else { quiet_blocks(f) },
+        urgent,
+        stuck: 0,
     };
     let aff = c.collect();
     c.coalesce(&aff);
-    c.assign(&aff)?;
+    c.assign(&aff).ok_or(c.stuck)?;
     c.out.pieces.sort_by_key(|p| (p.frag, p.start));
-    Some(c.out)
+    Ok(c.out)
 }
 
 impl Colorer<'_> {
@@ -207,7 +224,7 @@ impl Colorer<'_> {
         for i in order {
             let a = &aff[i as usize];
             let (x, y) = (find(&mut self.parent, a.a), find(&mut self.parent, a.b));
-            if x == y || self.overlaps(x, y) {
+            if x == y || self.urgent.contains(&a.a) || self.urgent.contains(&a.b) || self.overlaps(x, y) {
                 continue;
             }
             let (x, y) = if self.lists[x as usize].len() >= self.lists[y as usize].len() { (x, y) } else { (y, x) };
@@ -261,6 +278,12 @@ impl Colorer<'_> {
         }
         let bucket = |x: f32| (x.max(1e-6).log2() * 0.5).round() as i32;
         units.sort_by(|a, b| (bucket(b.hot), b.len).cmp(&(bucket(a.hot), a.len)).then(a.frags[0].cmp(&b.frags[0])));
+        let (urgent, units): (Vec<Unit>, Vec<Unit>) = units.into_iter().partition(|u| self.urgent.contains(&u.frags[0]));
+        for u in urgent {
+            if !self.place(&u.frags, &u.fixed) {
+                self.split(&u.frags, &u.fixed, NO_LOOP)?;
+            }
+        }
         let mut failed = vec![];
         for u in units {
             if !self.place(&u.frags, &u.fixed) {
@@ -466,6 +489,7 @@ impl Colorer<'_> {
         }
         self.exempt(&[i], fixed, false);
         if !ok {
+            self.stuck = i;
             return None;
         }
         self.out.reg[i as usize] = SPLIT;

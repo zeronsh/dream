@@ -184,6 +184,125 @@ b0:
 }
 
 #[test]
+fn call_targets_survive_calls_with_many_results() {
+    for results in 1..=8 {
+        for context in ["ptr nonnull ctx", "ptr nonnull"] {
+            let types = vec!["i64"; results].join(", ");
+            let mut text = format!("sig 0 ({context}, i64) -> {types}\nfunc @many(v0: {context}, v1: i64) -> {types} noinline {{\nb0:\n  v2 = load.i64 v0 + 16 align 8\n");
+            (0..results).for_each(|k| text += &format!("  v{} = iconst.i64 {}\n  v{} = mul v1, v{}\n  v{} = add v{}, v2\n", 10 + k, 2 * k + 3, 20 + k, 10 + k, 30 + k, 20 + k));
+            let list = |from: usize| (0..results).map(|k| format!("v{}", from + k)).collect::<Vec<_>>().join(", ");
+            text += &format!("  ret {}\n}}\nfunc @main(v0: ptr) -> i64 {{\nb0:\n  v1 = funcaddr @many\n  store v1, v0 + 0 align 8\n  v2 = load.ptr v0 + 0 align 8\n  v3 = load.i64 v0 + 8 align 8\n", list(30));
+            for call in 1..=3 {
+                text += &format!("  {} = call v2:sig0(v0, v3)\n", list(call * 100));
+            }
+            text += "  v400 = iconst.i64 0\n  store v400, v0 + 0 align 8\n";
+            for k in 0..3 * results {
+                text += &format!("  v{} = add v{}, v{}\n  v{} = rotl v{}, v3\n", 401 + 2 * k, 400 + 2 * k, (k / results + 1) * 100 + k % results, 402 + 2 * k, 401 + 2 * k);
+            }
+            text += &format!("  ret v{}\n}}\n", 400 + 6 * results);
+            agrees(&text);
+        }
+    }
+}
+
+#[test]
+fn values_across_a_call_come_before_its_results() {
+    agrees(
+        "sig 0 (i64, i32, ptr, i64, ptr, f64, ptr ctx, ptr, ptr, i64, ptr, i32, f64, f64, ptr, ptr, i64, ptr) -> i8, i64, f64, i32, b1, i64, i64, i8
+func @f0(v0: i64, v1: i32, v2: ptr, v3: i64, v4: ptr, v5: f64, v6: ptr, v7: ptr, v8: ptr, v9: i64, v10: ptr, v11: i32, v12: f64, v13: f64, v14: ptr, v15: ptr, v16: i64, v17: ptr) -> i8, i64, f64, i32, b1, i64, i64, i8 {
+b0:
+  v18 = iconst.i8 0
+  v19 = iconst.i64 0
+  v20 = fconst.f64 0x0
+  v21 = iconst.i32 0
+  v22 = iconst.b1 0
+  v23 = iconst.i64 0
+  v24 = iconst.i64 0
+  v25 = iconst.i8 0
+  ret v18, v19, v20, v21, v22, v23, v24, v25
+}
+func @f3(v0: i64, v1: i32, v2: i8) -> i32 fails i32 {
+b0:
+  v3 = iconst.i32 0
+  ret v3
+}
+func @main(v0: ptr) -> i64 export {
+  slot s0 128 align 32
+  slot s1 32 align 256
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = fconst.f64 0x0
+  v3 = addr v0 + 0
+  v4 = addr v0 + 992
+  v5 = slotaddr s0+0
+  v6 = slotaddr s1+0
+  v7 = iconst.i64 0
+  v8 = iconst.i64 0
+  v9 = funcaddr @f0
+  v10, v11, v12, v13, v14, v15, v16, v17 = call v9:sig0(v7, v1, v5, v8, v0, v2, v3, v0, v5, v7, v6, v1, v2, v2, v0, v0, v7, v3)
+  v18 = fmul v12, v12
+  v19 = iconst.i64 0
+  v20, v21 = mulwide.u v19, v19
+  v22 = iconst.i64 17
+  v23 = urem v7, v22
+  memcopy v6, v0, v23 align 1
+  v24 = iconst.i64 1
+  v25 = iconst.i64 0
+  v26 = cmp.eq v21, v25
+  v27 = sext.i16 v17
+  jump b1(v10)
+b1(v28: i8):
+  v29 = fconst.f64 0x0
+  v30 = usubsat v15, v23
+  v31 = iconst.i64 2
+  v32 = umin v15, v31
+  jump b2
+b2:
+  v33 = iconst.i64 0
+  v34 = cmp.ult v33, v32
+  br v34, b3, b4
+b3:
+  v35 = load.f64 v4 + 0 align 8
+  store v35, v5 + 0 align 8
+  jump b2
+b4:
+  v36 = iconst.i64 3
+  v37 = umin v21, v36
+  v38 = iconst.i8 0
+  invoke @f3(v24, v13, v38) ok b5 err b6
+b5(v39: i32):
+  v40 = iconst.i64 0
+  ret v40
+b6(v41: i32):
+  v42 = iconst.i64 0
+  switch v42 [else b8]
+b8:
+  v44 = iconst.i32 0
+  v45 = iconst.i64 0
+  v46 = iconst.i64 1
+  v47 = funcaddr @f0
+  v48, v49, v50, v51, v52, v53, v54, v55 = call v47:sig0(v16, v44, v0, v45, v3, v29, v5, v6, v0, v46, v4, v1, v18, v29, v0, v0, v24, v5)
+  v56 = iconst.i32 0
+  v57 = iconst.i8 0
+  invoke @f3(v20, v56, v57) ok b9 err b10
+b9(v58: i32):
+  v59 = iconst.i64 0
+  ret v59
+b10(v60: i32) cold:
+  v61 = xor v37, v30
+  v62 = zext.i64 v28
+  v63 = xor v61, v62
+  v64 = zext.i64 v27
+  v65 = xor v63, v64
+  v66 = sext.i64 v26
+  v67 = xor v65, v66
+  ret v67
+}
+",
+    );
+}
+
+#[test]
 fn deep_tail_calls() {
     agrees(
         "sig 0 (i64, i64) -> i64
