@@ -4,7 +4,7 @@ use crate::cx::{Cx, Word};
 use crate::layout::*;
 use crate::scan::Info;
 use crate::ssa::*;
-use dream_base::FxHashMap;
+use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::*;
 use dream_thir::{Body, ClosureId, DefId, ExprId, ExprKind, LocalId, LoopId, Mode, PatId, Ty, TyKind, Tys, flags};
 
@@ -152,6 +152,7 @@ pub struct Fx<'a, 'c> {
     pub outs: Vec<Bind>,
     pub errors: u32,
     pub splices: u32,
+    pub spliced: FxHashSet<(DefId, Tys)>,
     pub small_splices: u32,
     pub small_depth: u32,
     pub active: Vec<DefId>,
@@ -182,6 +183,7 @@ where
             outs: vec![],
             errors: 0,
             splices: 0,
+            spliced: Default::default(),
             small_splices: 0,
             small_depth: 0,
             active: vec![],

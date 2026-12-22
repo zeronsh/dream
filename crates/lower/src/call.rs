@@ -17,6 +17,7 @@ pub struct Operand {
 
 const TINY: u32 = 14;
 const WITH_CLOSURE: u32 = 220;
+const WORTH_SHARING: u32 = 40;
 const FORCED: u32 = 400;
 const MAX_DEPTH: usize = 24;
 const MAX_SPLICES: u32 = 3000;
@@ -305,13 +306,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.known.push(Known::Iter { def, args, params, env: e });
             return Place::Known(self.known.len() as u32 - 1);
         }
-        if self.should_splice(def, &ops) {
+        if self.should_splice(def, args, &ops) {
             return self.splice(def, args, &ops, &env, l, dst, on_fail);
         }
         self.call_inst(InstKey { def, part: Part::Fn, args }, &ops, &env, l, dst, on_fail)
     }
 
-    fn should_splice(&self, def: DefId, ops: &[Operand]) -> bool {
+    fn should_splice(&self, def: DefId, args: Tys, ops: &[Operand]) -> bool {
         let sig = self.cx.p.sig(def);
         if !self.cx.opts.inline || self.cx.bodies.body(def).is_none() || sig.inline == InlineHint::Never || sig.cold || self.splices > MAX_SPLICES {
             return false;
@@ -328,7 +329,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let known = ops.iter().any(|o| matches!(o.place, Place::Known(_)));
         if known && info.size <= WITH_CLOSURE {
-            return true;
+            return info.size <= WORTH_SHARING || sig.inline == InlineHint::Always || !self.spliced.contains(&(def, args));
         }
         if self.active.contains(&def) {
             return false;
@@ -350,6 +351,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     pub fn splice(&mut self, def: DefId, args: Tys, ops: &[Operand], env: &[EnvNode], l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         self.splices += 1;
+        if self.cx.info(def).size > WORTH_SHARING {
+            self.spliced.insert((def, args));
+        }
         let d = self.error_dst(l, dst);
         let join = self.b.join(Self::merge_args(l));
         let mut e = NO_ENV;
