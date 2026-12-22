@@ -1,0 +1,31 @@
+error[E0202]: `Some` takes 1 value, found 0
+ --> tests/fail/macro_counts_the_values_of_a_variant.dream:5:5
+  |
+5 |     Some()
+  |     ^^^^^^
+
+error[E0202]: `Pair` takes 2 values, found 1
+  --> tests/fail/macro_counts_the_values_of_a_variant.dream:14:13
+   |
+14 |     let p = Pair(1usize)
+   |             ^^^^^^^^^^^^
+
+error[E0310]: `some!` stopped: `Some` takes 1 value, found 0
+  --> tests/fail/macro_counts_the_values_of_a_variant.dream:26:13
+   |
+ 5 |     Some()
+   |     ------ while running this
+...
+26 |     let _ = some! {}
+   |             ^^^^^^^^
+
+error[E0310]: `pair!` stopped: `Pair` takes 2 values, found 1
+  --> tests/fail/macro_counts_the_values_of_a_variant.dream:27:13
+   |
+14 |     let p = Pair(1usize)
+   |             ------------ while running this
+...
+27 |     let _ = pair! {}
+   |             ^^^^^^^^
+
+4 errors; `dream explain E0202` tells more

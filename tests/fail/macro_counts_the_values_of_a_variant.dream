@@ -1,0 +1,29 @@
+struct Pair(usize, usize)
+
+fn place(n: usize) -> Option<usize> {
+    if n > 100 { return None }
+    Some()
+}
+
+macro some(input: Tokens) -> Code {
+    let _ = place(1) else { 0usize }
+    quote { 1 }
+}
+
+macro pair(input: Tokens) -> Code {
+    let p = Pair(1usize)
+    quote { $(p.1) }
+}
+
+macro fine(input: Tokens) -> Code {
+    let p = Pair(1usize, 2)
+    let q: Result<usize, str> = Err("no")
+    let r = q else { 3usize }
+    quote { $(p.1 + r) }
+}
+
+fn main() {
+    let _ = some! {}
+    let _ = pair! {}
+    let _ = fine! {}
+}

@@ -1104,6 +1104,9 @@ impl<'c, 'w> Compiler<'c, 'w> {
                         && !self.ev.world.adt(a).is_enum
                     {
                         let vals = self.args(src, args);
+                        if let Some(why) = self.miscounted(a, 0, vals.len()) {
+                            return self.trap(span, why);
+                        }
                         let fields = vals.iter().enumerate().map(|(i, x)| (i as u32, x.node)).collect();
                         return self.push(Node::Struct { adt: a, fields, base: None }, span);
                     }
@@ -1128,8 +1131,16 @@ impl<'c, 'w> Compiler<'c, 'w> {
     }
     fn construct(&mut self, src: Src, a: AdtId, v: u32, args: Range<Arg>, span: Span) -> N {
         let name = self.ev.world.adt(a).variants[v as usize].name;
-        let args = self.args(src, args).into_iter().map(|a| a.node).collect();
-        self.push(Node::Variant { adt: a, name, args }, span)
+        let args: Vec<N> = self.args(src, args).into_iter().map(|a| a.node).collect();
+        match self.miscounted(a, v, args.len()) {
+            Some(why) => self.trap(span, why),
+            None => self.push(Node::Variant { adt: a, name, args }, span),
+        }
+    }
+    fn miscounted(&self, a: AdtId, v: u32, found: usize) -> Option<String> {
+        let info = &self.ev.world.adt(a).variants[v as usize];
+        let wanted = info.names.len();
+        (found != wanted).then(|| format!("`{}` takes {wanted} value{}, found {found}", info.name, if wanted == 1 { "" } else { "s" }))
     }
     fn static_call(&mut self, src: Src, t: Target, name: Symbol, args: Range<Arg>, span: Span) -> N {
         match t {
