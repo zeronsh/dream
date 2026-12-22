@@ -164,6 +164,10 @@ impl Kernel<'_> {
                 }
             }
         }
+        if self.r.chance(15) {
+            self.n = self.small_bound();
+            self.top = self.n;
+        }
         let outer = self.r.chance(12);
         if !outer {
             return self.finish();
@@ -192,6 +196,33 @@ impl Kernel<'_> {
         self.b.switch_to(done);
         self.b.ret(&[]);
         vec![]
+    }
+    fn small_bound(&mut self) -> Value {
+        let k = self.r.below(20) as i64;
+        let (c, one) = (self.b.i64(k), self.b.i64(1));
+        match self.r.below(7) {
+            0 => {
+                let less = self.b.cmp(Cc::Ult, self.n, c);
+                let wide = self.b.cast(CastOp::Sext, Type::I64, less);
+                self.b.bin(BinOp::Add, wide, one)
+            }
+            1 => {
+                let less = self.b.cmp(Cc::Slt, c, self.n);
+                let wide = self.b.cast(CastOp::Zext, Type::I64, less);
+                self.b.bin(BinOp::Shl, wide, one)
+            }
+            2 => {
+                let odd = self.b.bin(BinOp::And, self.n, one);
+                self.b.bin(BinOp::Sub, self.n, odd)
+            }
+            3 => self.b.bin(BinOp::USubSat, self.n, c),
+            4 => self.b.bin(BinOp::UMin, self.n, c),
+            5 => self.b.bin(BinOp::LShr, self.n, one),
+            _ => {
+                let less = self.b.cmp(Cc::Ult, self.n, c);
+                self.b.ins(Inst::Select(less, self.n, c))
+            }
+        }
     }
     fn finish(&mut self) -> Vec<Type> {
         let (out, tys) = self.inner();
@@ -515,7 +546,8 @@ impl Kernel<'_> {
             Step::Up(d) => d,
             Step::Down => 1,
         });
-        if shape != 0 {
+        let unguarded = shape == 1 && step != Step::Down && self.r.chance(30);
+        if shape != 0 && !unguarded {
             let c = match step {
                 Step::Up(_) => self.b.cmp(Cc::Ult, init[0], self.n),
                 Step::Down => self.b.cmp(Cc::Ne, init[0], zero),

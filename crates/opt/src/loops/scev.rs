@@ -347,6 +347,10 @@ impl<'a> Scev<'a> {
     }
     pub fn range(&mut self, v: Value, signed: bool) -> Range {
         let ty = self.f.ty(v);
+        if ty == Type::B1 && signed {
+            let (lo, hi) = self.range(v, false);
+            return (-hi, -lo);
+        }
         let all = full(ty, signed);
         if self.depth > 24 {
             return all;
