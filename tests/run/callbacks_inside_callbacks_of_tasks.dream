@@ -1,0 +1,53 @@
+service Names {
+    fn name(i: usize) -> str
+}
+
+service Titles {
+    fn title(i: usize) -> str
+}
+
+struct Numbers {
+    first: usize
+    second: usize
+}
+
+struct Texts {
+    names: [str; 2]
+}
+
+impl Names for Numbers {
+    fn name(self, i: usize) -> str { if self.first == i { "first number" } else { "other number" } }
+}
+
+impl Titles for Numbers {
+    fn title(self, i: usize) -> str { if self.second == i { "second number" } else { "other number" } }
+}
+
+impl Names for Texts {
+    fn name(self, i: usize) -> str { self.names[i] }
+}
+
+impl Titles for Texts {
+    fn title(self, i: usize) -> str { self.names[i] }
+}
+
+fn show()
+    needs Out, Names, Titles, Io
+{
+    let task = Io.spawn(|| {
+        Out.println("{Titles.title(0)} {Names.name(0)}")
+        Io.each((0..2usize).iter(), 1, |i| { Out.println("{i} {Titles.title(i)}") }) else {}
+        Io.each((0..2usize).iter(), 1, |i| {
+            Io.each((0..2usize).iter(), 1, |j| { Out.println("{i} {j} {Titles.title(j)} {Names.name(i)}") }) else {}
+        }) else {}
+    })
+    Io.wait(move task)
+}
+
+fn main()
+    needs Out, Io
+{
+    provide Names = Numbers { first: 1, second: 2 }
+    provide Titles = Texts { names: ["a title", "another title"] }
+    show()
+}

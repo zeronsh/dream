@@ -699,11 +699,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             };
             self.set_bind(cap.local, place, cl);
         }
-        let n = self.cx.generic_count(d);
+        let handlers = self.cx.closure_handlers(d, id, args);
         let mut e = NO_ENV;
         for (i, need) in c.needs.iter().enumerate() {
             let service = self.cx.mono(*need, args);
-            let ty = args[n + i];
+            let ty = handlers[i];
             let hl = self.lay(ty);
             let addr = if hl.zero() {
                 None

@@ -377,9 +377,8 @@ impl<'a> Cx<'a> {
     }
     pub fn closure_fields(&self, d: DefId, id: u32, args: Tys) -> Vec<Ty> {
         let c = &self.bodies.body(d).unwrap().closures[ClosureId(id)];
-        let n = self.generic_count(d);
         let mut out: Vec<Ty> = c.captures.iter().map(|c| self.capture_type(c, args)).collect();
-        out.extend(args[n..].iter().map(|h| if self.layout(*h).zero() { Ty::UNIT } else { Ty::mut_ref(*h) }));
+        out.extend(self.closure_handlers(d, id, args).iter().map(|h| if self.layout(*h).zero() { Ty::UNIT } else { Ty::mut_ref(*h) }));
         out
     }
     fn capture_type(&self, c: &Capture, args: Tys) -> Ty {
@@ -472,13 +471,11 @@ impl<'a> Cx<'a> {
                 if a.len() > n {
                     return Ty::new(TyKind::Closure(d, id, full));
                 }
-                let handlers = self.closure_handlers(d, id, args);
-                if handlers.is_empty() {
+                if self.info(d).closure_env[id as usize].is_empty() {
                     return Ty::new(TyKind::Closure(d, id, full));
                 }
-                let mut v = full.to_vec();
-                v.extend(handlers);
-                Ty::new(TyKind::Closure(d, id, intern_tys(&v)))
+                let handlers = &args[n..n + self.needs(d, args).len()];
+                Ty::new(TyKind::Closure(d, id, intern_tys(&[full, handlers].concat())))
             }
             TyKind::View(x) => {
                 let x = self.mono_with(x, args, fill);
@@ -496,7 +493,7 @@ impl<'a> Cx<'a> {
         }
         intern_tys(&ts.iter().map(|t| self.mono_with(*t, args, fill)).collect::<Vec<_>>())
     }
-    fn closure_handlers(&self, d: DefId, id: u32, args: Tys) -> Vec<Ty> {
+    pub fn closure_handlers(&self, d: DefId, id: u32, args: Tys) -> Vec<Ty> {
         let info = self.info(d);
         let n = self.generic_count(d);
         info.closure_env[id as usize]
