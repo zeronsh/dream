@@ -1,0 +1,30 @@
+use std.task.Task
+
+fn leak()
+    needs Io, Out
+{
+    var buf = [7i64; 64]
+    for i in 0..64 { buf[i] = i as i64 }
+    let t = Io.spawn(|| {
+        Io.yield() catch { _ => {} }
+        var s = 0
+        for b in buf { s += b }
+        Out.println("{s}")
+    })
+    let Task { .. } = move t
+}
+
+fn churn(n: i64) -> i64 {
+    let xs = [n; 128]
+    var s = 0
+    for x in xs { s = s +% x }
+    s
+}
+
+fn main()
+    needs Io, Out
+{
+    leak()
+    Out.println("{churn(1000)}")
+    for i in 0..5 { Io.yield() catch { _ => {} } }
+}
