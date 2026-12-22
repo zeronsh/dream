@@ -82,7 +82,8 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
     for &(mode, ty, handler) in s.params {
         let lay = cx.param_layout(ty);
         let at = sig.params.len() as u32;
-        let view = matches!(ty.kind(), TyKind::Slice(_) | TyKind::Str);
+        let view = matches!(ty.kind(), TyKind::Slice(_));
+        let points = view || ty == Ty::STR;
         let (g, f) = lay.class_count();
         let pass = if handler {
             if lay.zero() { Pass::Value } else { Pass::Pointer }
@@ -108,8 +109,8 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
         } else {
             for (k, c) in lay.comps.iter().enumerate() {
                 let mut p = Param::new(c.ty);
-                if view && k == 0 {
-                    p.flags = Param::NONNULL | if mode == Mode::Mut { Param::NOALIAS } else { Param::READONLY };
+                if points && k == 0 {
+                    p.flags = Param::NONNULL | if view && mode == Mode::Mut { Param::NOALIAS } else { Param::READONLY };
                 }
                 sig.params.push(p);
             }
