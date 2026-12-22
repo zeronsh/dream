@@ -90,6 +90,39 @@ impl Terms {
             _ => base,
         }
     }
+    fn maybe_slot(&self, addr: T) -> bool {
+        match self.root(addr).map(|r| self.op(r)) {
+            Some(Op::Slot(_)) => true,
+            Some(Op::Param(_) | Op::Global(_) | Op::Thread | Op::Func(_) | Op::Load | Op::EffResult(_) | Op::EffError(_)) => false,
+            _ => !self.objects.wandering.is_empty(),
+        }
+    }
+    pub fn doubtful(&mut self, t: T) -> bool {
+        if let Some(d) = self.doubts.get(&t) {
+            return *d;
+        }
+        let args = self.args(t).to_vec();
+        let d = match self.op(t) {
+            Op::Mu(..) => self.soft.contains(&t),
+            Op::Load => self.maybe_slot(args[1]),
+            Op::MemFn(_) => self.maybe_slot(args[1]) || self.maybe_slot(args[2]) || self.doubtful(args[3]),
+            Op::Pure(_) | Op::Lin(_) | Op::Concat | Op::Valid { .. } | Op::ValidLen { .. } => args.into_iter().any(|a| self.doubtful(a)),
+            _ => false,
+        };
+        self.doubts.insert(t, d);
+        d
+    }
+    pub fn soften(&mut self, symbol: T) -> bool {
+        self.doubts.clear();
+        self.soft.insert(symbol)
+    }
+    pub fn defined(&mut self, t: T) -> T {
+        if !self.doubtful(t) {
+            return self.bool(true);
+        }
+        let t = self.as_not(t).unwrap_or(t);
+        self.intern(Op::Defined, Type::B1, &[t])
+    }
     pub fn never_written(&self, addr: T) -> bool {
         match self.root(addr).map(|r| self.op(r)) {
             Some(Op::Param(p)) => self.objects.readonly.contains(&p),

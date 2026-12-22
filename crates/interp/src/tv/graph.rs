@@ -99,68 +99,28 @@ pub fn headers(f: &Function) -> BitSet {
     cuts
 }
 
-fn acyclic_without(f: &Function, cuts: &BitSet) -> bool {
-    let mut state = vec![0u8; f.blocks.len()];
-    for b in reverse_postorder(f) {
-        let mut stack = vec![(b, false)];
-        while let Some((b, done)) = stack.pop() {
-            let k = b.0 as usize;
-            if done {
-                state[k] = 2;
-                continue;
-            }
-            if state[k] != 0 {
-                continue;
-            }
-            state[k] = 1;
-            stack.push((b, true));
-            let mut cycle = false;
-            f.successors(b, |t| {
-                let j = t.block.0 as usize;
-                if !cuts.contains(j) {
-                    cycle |= state[j] == 1;
-                    stack.push((t.block, false));
-                }
-            });
-            if cycle {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-pub fn past_the_test(f: &Function) -> BitSet {
-    let plain = headers(f);
-    let cfg = cfg::Cfg::compute(f);
-    let mut cuts = plain.clone();
-    for h in plain.iter().map(|b| Block(b as u32)) {
-        let Term::Br { then, els, .. } = f.blocks[h].term else { continue };
-        let mut body = BitSet::new(f.blocks.len());
-        body.insert(h.0 as usize);
-        let mut stack: Vec<Block> = cfg.preds[h].iter().copied().filter(|p| cfg.reachable(*p) && cfg.order[*p] >= cfg.order[h]).collect();
+pub fn redefines(f: &Function, cuts: &BitSet, live: &IndexVec<Block, Vec<Value>>) -> bool {
+    cuts.iter().any(|c| {
+        let start = Block(c as u32);
+        let mut seen = BitSet::new(f.blocks.len());
+        let mut stack = vec![start];
         while let Some(b) = stack.pop() {
-            if body.insert(b.0 as usize) {
-                stack.extend(cfg.preds[b].iter().copied());
+            if seen.insert(b.0 as usize) {
+                f.successors(b, |t| {
+                    if !cuts.contains(t.block.0 as usize) {
+                        stack.push(t.block);
+                    }
+                });
             }
         }
-        let inside = |b: Block| body.contains(b.0 as usize);
-        let next = match (inside(then.block), inside(els.block)) {
-            (true, false) => then.block,
-            (false, true) => els.block,
-            _ => continue,
-        };
-        if next == h || plain.contains(next.0 as usize) {
-            continue;
-        }
-        let mut tried = cuts.clone();
-        tried.remove(h.0 as usize);
-        tried.insert(next.0 as usize);
-        if acyclic_without(f, &tried) {
-            cuts = tried;
-        }
-    }
-    cuts
+        live[start].iter().any(|v| {
+            let home = match f.values[*v].def {
+                Def::Param(b, _) => Some(b),
+                Def::Inst(i, _) => f.blocks.ids().find(|b| f.blocks[*b].insts.contains(&i)),
+            };
+            home.is_some_and(|b| seen.contains(b.0 as usize))
+        })
+    })
 }
 
 impl Graph {
@@ -366,7 +326,18 @@ impl Run<'_, '_> {
         if self.s.m.callee_sig(c).errs.is_some() { self.t.intern(Op::EffFailed, Type::B1, &[e]) } else { self.t.bool(false) }
     }
 
+    fn need_defined(&mut self, t: T) {
+        let d = self.t.defined(t);
+        if self.t.as_int(d) != Some(1) {
+            self.steps.push(Step::Need(d));
+        }
+    }
+    fn check(&mut self, c: T, code: TrapCode) {
+        self.need_defined(c);
+        self.steps.push(Step::Check(c, code));
+    }
     fn need(&mut self, c: T) {
+        self.need_defined(c);
         if self.t.as_int(c) != Some(1) {
             self.steps.push(Step::Need(c));
         }
@@ -407,9 +378,14 @@ impl Run<'_, '_> {
         }
         let mut e = Exit { mem: self.mem, steps: vec![], cond: vec![], lead: [vec![], vec![]] };
         match f.blocks[b].term {
-            Term::Br { cond, .. } => e.cond.push(self.get(cond)),
+            Term::Br { cond, .. } => {
+                let c = self.get(cond);
+                self.need_defined(c);
+                e.cond.push(c);
+            }
             Term::Switch { val, cases, .. } => {
                 let v = self.get(val);
+                self.need_defined(v);
                 for (c, _) in &f.cases[cases] {
                     let c = self.t.int(f.ty(val), *c as u64);
                     let q = self.t.eq(v, c);
@@ -518,7 +494,7 @@ impl Run<'_, '_> {
             }
             ThreadPtr => self.t.intern(Op::Thread, Type::I64, &[]),
             Check(_, code) => {
-                self.steps.push(Step::Check(a[0], code));
+                self.check(a[0], code);
                 return;
             }
             Assume(_) => return self.need(a[0]),
@@ -527,7 +503,7 @@ impl Run<'_, '_> {
                 let v = self.t.from_inst(f, &n.op, ty, 0, a);
                 let o = self.t.from_inst(f, &Ovf(op, Value(0), Value(1)), Type::B1, 1, a);
                 let fine = self.t.not(o);
-                self.steps.push(Step::Check(fine, TrapCode::Overflow));
+                self.check(fine, TrapCode::Overflow);
                 v
             }
             Load(ty, _, o, m) => {
@@ -600,13 +576,15 @@ impl Run<'_, '_> {
                 match self.t.as_int(a[2]) {
                     Some(n) if n <= 32 && equal => {
                         let mut all = self.t.bool(true);
+                        let mut unsure = false;
                         for (off, ty) in chunks(n) {
                             let (p, q) = (self.t.add(a[0], off), self.t.add(a[1], off));
                             let (x, y) = (self.t.load(self.mem, p, ty), self.t.load(self.mem, q, ty));
+                            unsure |= self.t.doubtful(x) || self.t.doubtful(y);
                             let e = self.t.eq(x, y);
                             all = self.t.and(all, e);
                         }
-                        all
+                        if unsure { self.t.compare_memory(true, self.mem, a[0], a[1], a[2]) } else { all }
                     }
                     _ => self.t.compare_memory(equal, self.mem, a[0], a[1], a[2]),
                 }

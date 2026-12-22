@@ -312,7 +312,7 @@ impl Engine {
         let mut rest: Vec<(&Fact, FxHashSet<T>)> = c
             .facts
             .iter()
-            .filter(|f| !matches!(self.t.op(f.reduced), Op::Valid { .. } | Op::ValidLen { .. } | Op::Const(_)))
+            .filter(|f| !matches!(self.t.op(f.reduced), Op::Valid { .. } | Op::ValidLen { .. } | Op::Defined | Op::Const(_)))
             .map(|f| {
                 let mut s = FxHashSet::default();
                 self.atoms(f.reduced, &mut s);
@@ -376,6 +376,10 @@ impl Engine {
                     let fits = self.t.not(less);
                     self.prove(c, fits).map(|m| m.or(e.deps))
                 })
+            }
+            Op::Defined => {
+                let known: Vec<(T, Mask)> = c.facts.iter().filter(|f| f.val && self.t.op(f.term) == Op::Defined).map(|f| (self.t.arg(f.term, 0), f.deps)).collect();
+                known.into_iter().find_map(|(t, m)| self.equal(&mut c.clone(), t, args[0]).ok().map(|n| m.or(n)))
             }
             Op::ValidLen { .. } | Op::Pure(Inst::Nop) => None,
             Op::Pure(Inst::Bin(BinOp::And, ..)) => {

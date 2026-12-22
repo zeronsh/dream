@@ -135,22 +135,11 @@ pub fn prove(m: &Module, before: &Function, after: &Function) -> Result<(), Stri
     }
     std::thread::scope(|s| {
         let work = std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, || {
-            let choices = [(false, false), (true, true), (false, true), (true, false)];
-            let cuts = |f: &Function, past: bool| if past { past_the_test(f) } else { headers(f) };
-            let mut tried: Vec<(BitSet, BitSet)> = vec![];
-            let mut first = None;
-            for (x, y) in choices {
-                let c = (cuts(before, x), cuts(after, y));
-                if tried.contains(&c) {
-                    continue;
-                }
-                match Prover::new(m, before, after, c.clone()).run() {
-                    Ok(()) => return Ok(()),
-                    Err(e) => first = first.or(Some(e)),
-                }
-                tried.push(c);
+            let mut p = Prover::new(m, before, after, (headers(before), headers(after)));
+            if [&p.a, &p.b].into_iter().any(|s| redefines(s.f, &s.cuts, &s.live)) {
+                return Err("a value is defined again between two loop heads".into());
             }
-            Err(first.unwrap())
+            p.run()
         });
         work.map_err(|e| e.to_string())?.join().unwrap_or_else(|e| {
             let text = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()));
@@ -575,6 +564,9 @@ impl<'a> Prover<'a> {
         if pointer {
             self.e.t.pointers.insert(s);
         }
+        if self.e.t.doubtful(like) {
+            self.e.t.soften(s);
+        }
         s
     }
     fn is_pointer(&self, p: usize, class: usize) -> bool {
@@ -755,6 +747,9 @@ impl<'a> Prover<'a> {
                         }
                 }
             };
+            if let Some(s) = class.symbol.filter(|_| g.iter().any(|(v, _)| self.e.t.doubtful(*v))) {
+                changed |= self.e.t.soften(s);
+            }
             if fits {
                 if let Some(s) = class.symbol.filter(|_| from == p || self.belongs(g[0].0, p)) {
                     let by = self.stride(s, g[0].0);

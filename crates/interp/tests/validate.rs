@@ -1,4 +1,5 @@
 use dream_interp::diff::Campaign;
+use dream_interp::explore::test_refinement;
 use dream_interp::fuzz::mutate;
 use dream_interp::validate::*;
 use dream_ir::{FuncId, Function, Module, parse::parse_module, verify};
@@ -442,6 +443,21 @@ fn unchanged_functions_are_proven_and_mutants_are_not() {
         }
     }
     assert!(fine * 100 >= all * 96, "only {fine} of {all} unchanged functions were proven");
+}
+
+#[test]
+fn wrong_functions_that_were_once_proven() {
+    for seed in [2485, 3891, 11420, 13453, 100435, 103728, 104481, 106953] {
+        let k = Campaign::new(0, 1).case(seed);
+        let mut m = k.module.clone();
+        mutate(seed, &mut m);
+        for (id, f) in k.module.bodies.iter_enumerated() {
+            let (f, g) = (f.as_ref().unwrap(), m.bodies[id].as_ref().unwrap());
+            if prove(&k.module, f, g).is_ok() {
+                test_refinement(&k.module, id, f, g, seed, 60).unwrap_or_else(|e| panic!("seed {seed} {id}: {e}"));
+            }
+        }
+    }
 }
 
 #[test]

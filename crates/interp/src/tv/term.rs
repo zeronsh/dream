@@ -32,6 +32,7 @@ pub enum Op {
     Pure(Inst),
     Valid { size: u64, align_log2: u8, write: bool },
     ValidLen { align_log2: u8, write: bool },
+    Defined,
     Load,
     MemInit,
     Store,
@@ -65,6 +66,8 @@ pub struct Terms {
     pub objects: Objects,
     pub loads: FxHashMap<(T, T, Type), T>,
     pub divisions: FxHashSet<(T, u64, bool)>,
+    pub soft: FxHashSet<T>,
+    pub doubts: FxHashMap<T, bool>,
 }
 
 const V: [Value; 3] = [Value(0), Value(1), Value(2)];
@@ -983,6 +986,7 @@ impl Terms {
             }
             Op::Valid { size, align_log2, write } => self.valid(args[0], size, align_log2, write),
             Op::Concat => self.concat(n.ty, args.to_vec()),
+            Op::Defined => self.defined(args[0]),
             Op::MemFn(equal) => self.compare_memory(equal, args[0], args[1], args[2], args[3]),
             op => {
                 let r = self.intern(op, n.ty, args);
