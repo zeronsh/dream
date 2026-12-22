@@ -17,6 +17,7 @@ pub struct Info {
     pub loops: u32,
     pub returns: u32,
     pub scratch: BitSet,
+    pub replaced: BitSet,
 }
 
 pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
@@ -162,6 +163,11 @@ impl Scan<'_> {
             self.info.pinned.insert(l.0 as usize);
         }
     }
+    fn replace(&mut self, e: ExprId) {
+        if let ExprKind::Local(l) = self.b.exprs[e].kind {
+            self.info.replaced.insert(l.0 as usize);
+        }
+    }
     fn keep_captures(&mut self, c: ClosureId) {
         for x in self.b.closures[c].captures.iter().filter(|x| x.mode == Mode::Mut) {
             self.info.pinned.insert(x.local.0 as usize);
@@ -227,6 +233,7 @@ impl Scan<'_> {
                         && init.is_some()
                     {
                         self.name_closure(pat, init);
+                        self.replace(init);
                     }
                     stmt_children(s, &mut |e| {
                         self.expr(e);
@@ -266,8 +273,11 @@ impl Scan<'_> {
             ExprKind::Adt { fields, .. } => {
                 for i in b.field_inits[fields].iter().filter(|i| i.mode == Mode::Mut) {
                     self.pin(i.value);
+                    self.replace(i.value);
                 }
             }
+            ExprKind::Assign { place, .. } => self.replace(place),
+            ExprKind::Match { scrut, mode: Mode::Mut, .. } => self.replace(scrut),
             ExprKind::Yield(_) => self.info.yields += 1,
             ExprKind::Intrinsic { op: Intrinsic::AddrOf, args, .. } => b.expr_lists[args].iter().for_each(|a| self.pin(*a)),
             ExprKind::Call { callee, args, .. } => {
@@ -294,6 +304,13 @@ impl Scan<'_> {
                     Callee::Trait { method, .. } | Callee::Service { method, .. } => method,
                     Callee::Value(_) => DefId::NONE,
                 };
+                if let Some(sig) = self.program.fns.get(&method) {
+                    for (p, a) in sig.params.iter().zip(&b.args[args]) {
+                        if a.mode == Mode::Mut && !matches!(p.ty.kind(), TyKind::Slice(_)) {
+                            self.replace(a.value);
+                        }
+                    }
+                }
                 let keeps = self.program.fns.get(&method).is_some_and(|s| s.keeps);
                 if keeps || matches!(b.exprs[e].ty.kind(), TyKind::Opaque(..)) && !self.lent.contains(e.0 as usize) {
                     self.keep_arguments(args);

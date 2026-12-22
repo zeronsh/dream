@@ -1,0 +1,71 @@
+@noinline
+fn put<T: Copy>(mut slot: T, v: T) {
+    slot = v
+}
+
+@noinline
+fn first<T: Copy>(mut xs: [T], y: T) {
+    put(mut xs[0], y)
+}
+
+struct Holder<T> { row: T }
+
+@noinline
+fn fill<T: Copy>(mut h: Holder<T>, y: T) {
+    put(mut h.row, y)
+}
+
+@noinline
+fn each<T: Copy>(mut xs: [T], f: fn(mut T)) {
+    for mut x in mut xs { f(mut x) }
+}
+
+@noinline
+fn fill_all<T: Copy>(mut xs: [T], v: T) {
+    each(mut xs, |mut x| { x = v })
+}
+
+@noinline
+fn cuts<T: Copy>(mut slot: T, vs: [T]) -> Iter<usize> {
+    for v in vs {
+        slot = v
+        yield 1
+    }
+}
+
+@noinline
+fn cut<T: Copy>(mut xs: [T], vs: [T]) -> usize {
+    var n = 0
+    for k in cuts(mut xs[0], vs) { n += k }
+    n
+}
+
+@noinline
+fn twice(f: fn()) {
+    f()
+    f()
+}
+
+@noinline
+fn shortened(xs: [i64]) -> usize {
+    var row = xs
+    twice(|| { row = row[1..] })
+    row.len
+}
+
+fn main()
+    needs Out
+{
+    let a = [1, 2, 3, 4]
+    let b = [10, 20]
+    var rows: [[i64]; 2] = [a[..], b[..]]
+    first(mut rows, b[..1])
+    Out.println("{rows[0].len} {rows[0][0]}")
+    fill_all(mut rows, a[1..])
+    Out.println("{rows[0].len} {rows[1].len} {rows[1][0]}")
+    Out.println("{cut(mut rows, [b[..], b[1..]])} {rows[0].len} {rows[0][0]}")
+    var h: Holder<[i64]> = Holder { row: a[..] }
+    fill(mut h, b[..])
+    Out.println("{h.row.len}")
+    Out.println("{shortened(a)}")
+}

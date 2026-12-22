@@ -409,16 +409,18 @@ impl<'a> Cx<'a> {
     }
     pub fn closure_fields(&self, d: DefId, id: u32, args: Tys) -> Vec<Ty> {
         let c = &self.bodies.body(d).unwrap().closures[ClosureId(id)];
-        let mut out: Vec<Ty> = c.captures.iter().map(|c| self.capture_type(c, args)).collect();
+        let mut out: Vec<Ty> = c.captures.iter().map(|c| self.capture_type(d, c, args)).collect();
         out.extend(self.closure_handlers(d, id, args).iter().map(|h| if self.layout(*h).zero() { Ty::UNIT } else { Ty::mut_ref(*h) }));
         out
     }
-    fn capture_type(&self, c: &Capture, args: Tys) -> Ty {
-        self.held_type(c.mode, self.mono(c.ty, args))
+    fn capture_type(&self, d: DefId, c: &Capture, args: Tys) -> Ty {
+        let t = self.mono(c.ty, args);
+        if c.mode == Mode::Mut && self.info(d).replaced.contains(c.local.0 as usize) { slot(t) } else { self.held_type(c.mode, c.ty, t) }
     }
-    pub fn held_type(&self, mode: Mode, t: Ty) -> Ty {
+    pub fn held_type(&self, mode: Mode, declared: Ty, t: Ty) -> Ty {
         match mode {
             Mode::Move => t,
+            Mode::Mut if !matches!(declared.kind(), TyKind::Slice(_)) => slot(t),
             Mode::Mut => Ty::mut_ref(t),
             Mode::Read if self.layout(t).ssa => t,
             Mode::Read => Ty::mut_ref(t),
@@ -513,6 +515,7 @@ impl<'a> Cx<'a> {
                 let x = self.mono_with(x, args, fill);
                 if resolve::is_copy(self.p, x) { x } else { Ty::view(x) }
             }
+            TyKind::MutRef(x) if !matches!(x.kind(), TyKind::Slice(_)) => slot(self.mono_with(x, args, fill)),
             _ => t.map(&mut |t| self.mono_with(t, args, fill)),
         }
     }
@@ -644,6 +647,9 @@ impl<'a> Cx<'a> {
     }
 }
 
+fn slot(t: Ty) -> Ty {
+    Ty::mut_ref(if matches!(t.kind(), TyKind::Slice(_)) { Ty::new(TyKind::View(t)) } else { t })
+}
 fn endless(args: Tys) -> bool {
     const DEPTH: u32 = 64;
     const SIZE: u32 = 1 << 16;

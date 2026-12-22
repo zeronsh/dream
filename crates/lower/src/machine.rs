@@ -62,7 +62,7 @@ fn head(cx: &Cx, ty: Ty, def: DefId, args: Tys) -> Layout {
     Layout { ssa: false, dead: false, comps: Box::default(), niche: None, ..s }
 }
 pub fn captured(cx: &Cx, def: DefId, args: Tys) -> Vec<Ty> {
-    cx.p.sig(def).params.iter().map(|p| if cx.keeps_copy(def, p) { cx.mono(p.ty, args) } else { cx.held_type(p.mode, cx.mono(p.ty, args)) }).collect()
+    cx.p.sig(def).params.iter().map(|p| if cx.keeps_copy(def, p) { cx.mono(p.ty, args) } else { cx.held_type(p.mode, p.ty, cx.mono(p.ty, args)) }).collect()
 }
 
 pub fn build(cx: &Cx, ty: Ty) -> Machine {

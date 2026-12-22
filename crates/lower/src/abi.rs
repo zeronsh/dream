@@ -44,8 +44,14 @@ pub fn ret_types(l: &Layout) -> Vec<Type> {
     if l.ssa { l.comps.iter().map(|c| c.ty).collect() } else { vec![] }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Plain,
+    Handler,
+    Lender,
+}
 pub struct Shape<'s> {
-    pub params: &'s [(Mode, Ty, bool)],
+    pub params: &'s [(Mode, Ty, Role)],
     pub ret: Ty,
     pub errs: Ty,
     pub needs: &'s [(Ty, Ty)],
@@ -79,17 +85,19 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
     let mut used = (r.0.max(e.0), r.1.max(e.1));
     let mut outs = vec![];
     let mut params = vec![];
-    for &(mode, ty, handler) in s.params {
+    for &(mode, ty, role) in s.params {
+        let handler = role == Role::Handler;
         let lay = cx.param_layout(ty);
         let at = sig.params.len() as u32;
         let view = matches!(ty.kind(), TyKind::Slice(_));
         let points = view || ty == Ty::STR;
+        let lends = role == Role::Lender;
         let (g, f) = lay.class_count();
         let pass = if handler {
             if lay.zero() { Pass::Value } else { Pass::Pointer }
         } else if !lay.ssa {
             Pass::Pointer
-        } else if mode != Mode::Mut || lay.zero() || view {
+        } else if mode != Mode::Mut || lay.zero() || lends {
             Pass::Value
         } else if lay.n() <= MAX_IN_OUT && used.0 + g + used.1 + f <= MAX_REGS {
             used = (used.0 + g, used.1 + f);
@@ -110,7 +118,7 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
             for (k, c) in lay.comps.iter().enumerate() {
                 let mut p = Param::new(c.ty);
                 if points && k == 0 {
-                    p.flags = Param::NONNULL | if view && mode == Mode::Mut { Param::NOALIAS } else { Param::READONLY };
+                    p.flags = Param::NONNULL | if lends && mode == Mode::Mut { Param::NOALIAS } else { Param::READONLY };
                 }
                 sig.params.push(p);
             }
@@ -168,6 +176,10 @@ pub fn fn_errors(cx: &Cx, d: DefId, args: Tys) -> Vec<Ty> {
     out
 }
 
+fn role(declared: Ty) -> Role {
+    if matches!(declared.kind(), TyKind::Slice(_)) { Role::Lender } else { Role::Plain }
+}
+
 pub fn closure_param_type(cx: &Cx, d: DefId, p: &ClosureParam, args: Tys) -> Ty {
     cx.mono(cx.bodies.body(d).unwrap().locals[p.local].ty, args)
 }
@@ -183,7 +195,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             }
             let sig = cx.p.sig(k.def);
             let handles = sig.has_self && cx.handles_service(cx.mono(sig.params[0].ty, k.args));
-            let params: Vec<_> = sig.params.iter().enumerate().map(|(i, p)| (p.mode, cx.mono(p.ty, k.args), i == 0 && handles)).collect();
+            let params: Vec<_> = sig.params.iter().enumerate().map(|(i, p)| (p.mode, cx.mono(p.ty, k.args), if i == 0 && handles { Role::Handler } else { role(p.ty) })).collect();
             let needs: Vec<(Ty, Ty)> = cx.needs(k.def, k.args).into_iter().zip(k.args[n..].iter().copied()).collect();
             let attrs = FuncAttrs {
                 inline: match sig.inline {
@@ -199,8 +211,8 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         Part::Closure(id) => {
             let env = Ty::new(TyKind::Closure(k.def, id, k.args));
             let c = &cx.bodies.body(k.def).unwrap().closures[ClosureId(id)];
-            let mut params = vec![(Mode::Read, env, false)];
-            params.extend(c.params.iter().map(|p| (p.mode, closure_param_type(cx, k.def, p, k.args), false)));
+            let mut params = vec![(Mode::Read, env, Role::Plain)];
+            params.extend(c.params.iter().map(|p| (p.mode, closure_param_type(cx, k.def, p, k.args), role(cx.bodies.body(k.def).unwrap().locals[p.local].ty))));
             let attrs = FuncAttrs { inline: Inline::Auto, ..FuncAttrs::default() };
             build(cx, Shape { params: &params, ret: cx.mono(c.ret, k.args), errs: Ty::error_set(&closure_errors(cx, env)), needs: &[] }, attrs)
         }
@@ -216,24 +228,24 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         }
         Part::Next => {
             let ty = Ty::new(TyKind::Opaque(k.def, k.args));
-            build(cx, Shape { params: &[(Mode::Mut, ty, false)], ret: cx.next_result(k.def, k.args), errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &[] }, FuncAttrs::default())
+            build(cx, Shape { params: &[(Mode::Mut, ty, Role::Plain)], ret: cx.next_result(k.def, k.args), errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &[] }, FuncAttrs::default())
         }
         Part::Entry | Part::TestEntry => {
             let attrs = FuncAttrs { inline: Inline::Never, export: true, ..FuncAttrs::default() };
-            build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), false)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs)
+            build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs)
         }
-        Part::TestTable => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, false)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
-        Part::ConstEval(_) => build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), false)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs::default()),
+        Part::TestTable => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
+        Part::ConstEval(_) => build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs::default()),
     }
 }
 
 pub fn owned(cx: &Cx, params: &[(Mode, Ty)], ret: Ty, errs: &[Ty]) -> FnAbi {
-    let mut v = vec![(Mode::Read, Ty::ptr(Ty::U8), false)];
-    v.extend(params.iter().map(|(m, t)| (*m, *t, false)));
+    let mut v = vec![(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)];
+    v.extend(params.iter().map(|(m, t)| (*m, *t, Role::Plain)));
     build(cx, Shape { params: &v, ret, errs: Ty::error_set(errs), needs: &[] }, FuncAttrs::default())
 }
 
 pub fn plain(cx: &Cx, params: &[Ty], ret: Ty) -> FnAbi {
-    let v: Vec<_> = params.iter().map(|t| (Mode::Read, *t, false)).collect();
+    let v: Vec<_> = params.iter().map(|t| (Mode::Read, *t, Role::Plain)).collect();
     build(cx, Shape { params: &v, ret, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs::default())
 }
