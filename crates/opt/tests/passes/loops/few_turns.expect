@@ -1,0 +1,101 @@
+
+func @both_ends(v0: ptr noalias nonnull deref 128 align 8, v1: i64) export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 7
+  v4 = iconst.i64 1
+  v5 = iconst.i64 -1
+  v6 = and v1, v3
+  v7 = cmp.eq v6, v2
+  br v7, b7, b1
+b1:
+  jump b2(v2, v6)
+b2(v8: i64, v9: i64):
+  v10 = addr v0 + v8 * 8 + 0
+  v11 = load.i64 v10 + 0 align 8
+  v12 = addr v0 + v9 * 8 + 0
+  v13 = load.i64 v12 + 0 align 8
+  store v13, v10 + 0 align 8
+  store v11, v12 + 0 align 8
+  v14 = add v8, v4
+  v15 = add v9, v5
+  v16 = cmp.ult v14, v15
+  br v16, b3(v14, v15), b6
+b3(v17: i64, v18: i64):
+  v19 = addr v0 + v17 * 8 + 0
+  v20 = load.i64 v19 + 0 align 8
+  v21 = addr v0 + v18 * 8 + 0
+  v22 = load.i64 v21 + 0 align 8
+  store v22, v19 + 0 align 8
+  store v20, v21 + 0 align 8
+  v23 = add v17, v4
+  v24 = add v18, v5
+  v25 = cmp.ult v23, v24
+  br v25, b4(v23, v24), b6
+b4(v26: i64, v27: i64):
+  v28 = addr v0 + v26 * 8 + 0
+  v29 = load.i64 v28 + 0 align 8
+  v30 = addr v0 + v27 * 8 + 0
+  v31 = load.i64 v30 + 0 align 8
+  store v31, v28 + 0 align 8
+  store v29, v30 + 0 align 8
+  v32 = add v26, v4
+  v33 = add v27, v5
+  v34 = cmp.ult v32, v33
+  br v34, b5(v32, v33), b6
+b5(v35: i64, v36: i64):
+  v37 = addr v0 + v35 * 8 + 0
+  v38 = load.i64 v37 + 0 align 8
+  v39 = addr v0 + v36 * 8 + 0
+  v40 = load.i64 v39 + 0 align 8
+  store v40, v37 + 0 align 8
+  store v38, v39 + 0 align 8
+  v41 = add v35, v4
+  v42 = add v36, v5
+  v43 = cmp.ult v41, v42
+  jump b6
+b6:
+  jump b7
+b7:
+  ret
+}
+
+func @masked_count(v0: ptr noalias nonnull deref 128 align 8, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 3
+  v4 = iconst.i64 1
+  v5 = and v1, v3
+  v6 = cmp.ult v2, v5
+  br v6, b1, b6(v2)
+b1:
+  jump b2(v2, v2)
+b2(v7: i64, v8: i64):
+  v9 = addr v0 + v7 * 8 + 0
+  v10 = load.i64 v9 + 0 align 8
+  v11 = xor v10, v8
+  v12 = mul v11, v10
+  v13 = add v7, v4
+  v14 = cmp.ult v13, v5
+  br v14, b3(v13, v12), b5(v12)
+b3(v15: i64, v16: i64):
+  v17 = addr v0 + v15 * 8 + 0
+  v18 = load.i64 v17 + 0 align 8
+  v19 = xor v18, v16
+  v20 = mul v19, v18
+  v21 = add v15, v4
+  v22 = cmp.ult v21, v5
+  br v22, b4(v21, v20), b5(v20)
+b4(v23: i64, v24: i64):
+  v25 = addr v0 + v23 * 8 + 0
+  v26 = load.i64 v25 + 0 align 8
+  v27 = xor v26, v24
+  v28 = mul v27, v26
+  v29 = add v23, v4
+  v30 = cmp.ult v29, v5
+  jump b5(v28)
+b5(v31: i64):
+  jump b6(v31)
+b6(v32: i64):
+  ret v32
+}

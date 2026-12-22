@@ -1,0 +1,44 @@
+func @both_ends(v0: ptr noalias nonnull deref 128 align 8, v1: i64) export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 7
+  v6 = iconst.i64 1
+  v7 = iconst.i64 -1
+  v4 = and v1, v3
+  v5 = cmp.eq v4, v2
+  br v5, b2, b1(v2, v4)
+b1(v10: i64, v11: i64):
+  v12 = addr v0 + v10 * 8 + 0
+  v13 = load.i64 v12 + 0 align 8
+  v14 = addr v0 + v11 * 8 + 0
+  v15 = load.i64 v14 + 0 align 8
+  store v15, v12 + 0 align 8
+  store v13, v14 + 0 align 8
+  v16 = add v10, v6
+  v17 = add v11, v7
+  v18 = cmp.ult v16, v17
+  br v18, b1(v16, v17), b2
+b2:
+  ret
+}
+
+func @masked_count(v0: ptr noalias nonnull deref 128 align 8, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 3
+  v6 = iconst.i64 1
+  v4 = and v1, v3
+  jump b1(v2, v2)
+b1(v10: i64, v11: i64):
+  v5 = cmp.ult v10, v4
+  br v5, b2, b3
+b2:
+  v12 = addr v0 + v10 * 8 + 0
+  v13 = load.i64 v12 + 0 align 8
+  v15 = xor v13, v11
+  v14 = mul v15, v13
+  v16 = add v10, v6
+  jump b1(v16, v14)
+b3:
+  ret v11
+}

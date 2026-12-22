@@ -83,7 +83,7 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
         canon::simplify(f, k);
     }
     for _ in 0..LEVELS_UNROLLED {
-        if !unroll::full(f, k) {
+        if !unroll::full(f, k, &done) {
             break;
         }
         c = true;

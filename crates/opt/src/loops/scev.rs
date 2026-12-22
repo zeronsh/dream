@@ -573,16 +573,23 @@ impl<'a> Scev<'a> {
         }
         None
     }
-    fn stays_above(&self, s: &LoopShape, next: Value) -> Option<Option<Value>> {
+    fn stays_beyond(&self, s: &LoopShape, next: Value, falls: bool) -> Option<Option<Value>> {
         let Term::Br { cond, then, els, .. } = self.f.blocks[s.latch].term else { return None };
         let Some(Inst::Cmp(cc, x, y)) = self.f.def_inst(cond) else { return None };
         let cc = if then.block == s.header { cc } else { cc.negate() };
-        let below = match cc {
-            Cc::Ult if y == next => x,
-            Cc::Ugt if x == next => y,
+        let (low, high) = match cc {
+            Cc::Ult => (x, y),
+            Cc::Ugt => (y, x),
             _ => return None,
         };
-        let turned = edge_args(self.f, s.latch, s.header).iter().position(|v| *v == below);
+        let other = if falls && high == next {
+            low
+        } else if !falls && low == next {
+            high
+        } else {
+            return None;
+        };
+        let turned = edge_args(self.f, s.latch, s.header).iter().position(|v| *v == other);
         (then.block != els.block).then(|| turned.map(|k| edge_args(self.f, s.pre, s.header)[k]))
     }
     fn step(&mut self, p: Value, l: LoopId) -> Option<i64> {
@@ -595,6 +602,71 @@ impl<'a> Scev<'a> {
         }
         let (rest, d) = self.poly(p).split_iter(l)?;
         d.as_const().filter(|_| self.n.invariant(l, &rest))
+    }
+    pub fn most_turns(&mut self, l: LoopId, from: Block, wanted: u64) -> Option<u64> {
+        let s = self.n.shape[l].clone()?;
+        if !self.n.cfg.dominates(from, s.latch) || self.n.loops.of[from] != l {
+            return None;
+        }
+        let Term::Br { cond, then, els, .. } = self.f.blocks[from].term else { return None };
+        let stay = self.n.loops.contains(l, then.block);
+        if stay == self.n.loops.contains(l, els.block) {
+            return None;
+        }
+        let Some(Inst::Cmp(cc, x, y)) = self.f.def_inst(cond) else { return None };
+        let cc = if stay { cc } else { cc.negate() };
+        let (cc, x, y) = if matches!(cc, Cc::Ugt | Cc::Uge | Cc::Sgt | Cc::Sge) { (cc.swap(), y, x) } else { (cc, x, y) };
+        let (signed, equal) = match cc {
+            Cc::Ult => (false, 0),
+            Cc::Ule => (false, 1),
+            Cc::Slt => (true, 0),
+            Cc::Sle => (true, 1),
+            _ => return None,
+        };
+        if !self.f.ty(x).is_int() || self.f.ty(x).is_vector() {
+            return None;
+        }
+        let (first, next) = (edge_args(self.f, s.pre, s.header), edge_args(self.f, s.latch, s.header));
+        let params = &self.f.blocks[s.header].params;
+        let place = |v: Value| match params.iter().position(|p| *p == v) {
+            Some(k) => Some((k, false)),
+            None => next.iter().position(|n| *n == v).map(|k| (k, true)),
+        };
+        let mut follow = |v: Value| -> Option<(Value, i128, Option<bool>)> {
+            let p = self.poly(v);
+            if self.n.invariant(l, &p) {
+                return Some((v, 0, None));
+            }
+            let (k, is_next) = place(v)?;
+            let step = self.step(params[k], l)?;
+            (self.is_exact(params[k], signed)).then_some((first[k], step as i128, Some(is_next)))
+        };
+        let ((low, up, a), (high, down, b)) = (follow(x)?, follow(y)?);
+        let is_next = match (a, b) {
+            (Some(a), Some(b)) if a != b => return None,
+            (Some(a), _) | (_, Some(a)) => a,
+            _ => return None,
+        };
+        let closer = up - down;
+        if closer <= 0 || is_next && from != s.latch {
+            return None;
+        }
+        let (low, top) = (self.range(low, signed).0, self.range(high, signed).1);
+        let mut passes = ((top - low + equal).max(0) + closer - 1) / closer;
+        let last = wanted as i128 - !is_next as i128;
+        if passes > last {
+            passes = last;
+            let high = self.ext(high, signed);
+            let limit = |passes: i128| i64::try_from(low + passes * closer - equal).ok().filter(|l| *l >= 0).map(Poly::konst);
+            let mut holds = |s: &mut Self, passes: i128| limit(passes).is_some_and(|l2| s.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &high, &l2));
+            if !holds(self, passes) {
+                return None;
+            }
+            while passes > 1 && holds(self, passes - 1) {
+                passes -= 1;
+            }
+        }
+        u64::try_from(if is_next { passes.max(1) } else { passes + 1 }).ok()
     }
     pub fn is_exact(&mut self, p: Value, signed: bool) -> bool {
         if let Some(&r) = self.exact.get(&(p, signed)) {
@@ -629,15 +701,27 @@ impl<'a> Scev<'a> {
         }
         if d == -1
             && !signed
-            && let Some(below) = self.stays_above(&s, next)
+            && let Some(below) = self.stays_beyond(&s, next, true)
         {
             let (first, below) = (self.ext(start, false), below.map_or(Poly::konst(0), |v| self.ext(v, false)));
             if self.range(start, false).0 > 0 || self.prove(l, Cc::Ne, &first, &Poly::konst(0)) || self.prove(l, Cc::Ult, &below, &first) {
                 return Some(true);
             }
         }
-        let (cc, on_next, n) = self.latch_bound(l, p)?;
         let all = full(ty, signed);
+        if d == 1
+            && !signed
+            && let Some(above) = self.stays_beyond(&s, next, false)
+        {
+            let first = self.ext(start, false);
+            if self.range(start, false).1 < all.1 || above.is_some_and(|v| {
+                let above = self.ext(v, false);
+                self.prove(l, Cc::Ult, &first, &above)
+            }) {
+                return Some(true);
+            }
+        }
+        let (cc, on_next, n) = self.latch_bound(l, p)?;
         let start_r = self.range(start, signed);
         let nr = self.range(n, signed);
         let csigned = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
