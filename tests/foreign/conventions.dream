@@ -1,0 +1,121 @@
+@trusted
+
+use std.c.{CStr, Foreign, Function}
+use std.intrinsics.{addr_of, addr_of_mut}
+
+foreign struct Small {
+    a: f32
+    b: u8
+}
+
+foreign struct Pair {
+    a: f64
+    b: i64
+}
+
+foreign struct Large {
+    a: [i32; 5]
+    b: Small
+}
+
+@align(16)
+foreign struct Wide { a: f32 }
+
+@packed
+foreign struct Tight {
+    a: u8
+    b: u32
+    c: Pair
+    d: u16
+}
+
+foreign union Either {
+    real: f64
+    whole: i64
+    bytes: [u8; 12]
+}
+
+foreign fn count(n: u64, sum: u64) -> u64 {
+    if n == 0 { sum } else { count(n - 1, sum + n) }
+}
+
+foreign fn ninth(
+    a: ptr<u64>,
+    b: ptr<u64>,
+    c: ptr<u64>,
+    d: ptr<u64>,
+    e: ptr<u64>,
+    f: ptr<u64>,
+    g: ptr<u32>,
+    h: ptr<u8>,
+    x: f32,
+    i: ptr<u64>
+) -> bool {
+    a.address() % 8 == 0 && g.address() % 8 == 4 && h.address() % 2 == 1 && i.load() == 9
+}
+
+foreign fn mixed(a: Small, b: Pair, c: Large, d: Wide, e: Tight, f: Either, g: i8) -> Large {
+    var out = c
+    out.a[0] = a.b as i32 + b.b as i32 + e.b as i32 + e.d as i32 + f.bytes()[11] as i32 + g as i32
+    out.b.a = a.a + b.a as f32 + d.a + e.c.a as f32
+    out
+}
+
+foreign fn small(x: Small) -> Small { Small { a: x.a * 2.0, b: x.b +% 250 } }
+foreign fn pair(x: Pair) -> Pair { Pair { a: x.b as f64, b: x.a as i64 } }
+foreign fn vector(x: Simd<f32, 4>, n: i16) -> Simd<f32, 4> { x + x * Simd.splat(n as f32) }
+
+foreign fn grow(mut t: Tight, by: view Pair) {
+    t.b += 1
+    t.c.a += by.a
+}
+
+fn through<A, R>(f: Function<A, R>, args: A) -> R
+    needs Foreign
+{
+    f.call(args)
+}
+
+fn check_records()
+    needs Out, Foreign
+{
+    let half: foreign fn(Small) -> Small = small
+    let s = half(Small { a: 1.5, b: 7 })
+    let turned: foreign fn(Pair) -> Pair = pair
+    let p = turned(Pair { a: 3.0, b: 4 })
+    let all: foreign fn(Small, Pair, Large, Wide, Tight, Either, i8) -> Large = mixed
+    var bytes = [0u8; 12]
+    bytes[11] = 5
+    let r = all(
+        Small { a: 0.5, b: 200 },
+        Pair { a: 0.25, b: -1000 },
+        Large { a: [1, 2, 3, 4, 5], b: Small { a: 9.0, b: 9 } },
+        Wide { a: 1.0 },
+        Tight { a: 1, b: 100_000, c: Pair { a: 2.0, b: 0 }, d: 60_000 },
+        Either.of_bytes(bytes),
+        -128
+    )
+    Out.println("{s.a} {s.b} {p.a} {p.b} {r.a:?} {r.b.a} {r.b.b}")
+    let v: foreign fn(Simd<f32, 4>, i16) -> Simd<f32, 4> = vector
+    let w = v(Simd.load([1.0f32, 2.0, 3.0, 4.0]), -3)
+    Out.println("{w.lane(0)} {w.lane(3)}")
+    var tight = Tight { a: 1, b: u32.MAX - 1, c: Pair { a: 0.5, b: 2 }, d: 3 }
+    let by = Pair { a: 0.25, b: 1 }
+    let more: foreign fn(ptr<Tight>, ptr<Pair>) = grow
+    more(addr_of_mut(mut tight), addr_of(by))
+    Out.println("{tight.a} {tight.b} {tight.c.a} {tight.c.b} {tight.d}")
+}
+
+fn main()
+    needs Out, Foreign
+{
+    let f: foreign fn(u64, u64) -> u64 = count
+    Out.println("{f(1000, 0)} {through(f, (10, 5))}")
+    var numbers = [9u64, 0, 0]
+    let p = addr_of_mut(mut numbers)
+    let start = p.cast<u64>()
+    let g: foreign fn(ptr<u64>, ptr<u64>, ptr<u64>, ptr<u64>, ptr<u64>, ptr<u64>, ptr<u32>, ptr<u8>, f32, ptr<u64>) -> bool =
+        ninth
+    Out.println("{g(start, start, start, start, start, start, start.cast<u32>().add(1), start.cast<u8>().add(1), 1.0, start)}")
+    check_records()
+}

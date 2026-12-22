@@ -1,0 +1,7 @@
+@trusted
+
+foreign "x" {
+    fn takes_closure(run: fn(i32))
+}
+
+fn main() {}

@@ -233,8 +233,10 @@ impl Loader {
         let sources = &self.loaded.sources;
         let parsed = par_map_large(sources.files.len() - first, |i| {
             let id = FileId((first + i) as u32);
-            let (ast, diags) = dream_parse::parse_file(id, sources.file(id));
+            let file = sources.file(id);
+            let (mut ast, diags) = dream_parse::parse_file(id, file);
             let paths = imports(&ast, &ast.root);
+            ast.speaks_c &= !file.module.starts_with("std.");
             (ast, diags, paths)
         });
         let mut all = vec![];
@@ -270,6 +272,9 @@ impl Loader {
 
 pub fn imports(ast: &Ast, items: &[ItemId]) -> Vec<Vec<&'static str>> {
     let mut paths = vec![];
+    if ast.speaks_c {
+        paths.push(vec!["std", "c"]);
+    }
     for item in items {
         if let ItemKind::Use(tree) = &ast.items[*item].kind {
             use_path(ast, tree, &mut vec![], &mut paths);

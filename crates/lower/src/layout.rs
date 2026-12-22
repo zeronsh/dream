@@ -1,5 +1,5 @@
 use dream_ir::Type;
-use dream_thir::Ty;
+use dream_thir::{CKind, Ty};
 use dream_thir::reads::Reads;
 
 pub const MAX_COMPS: usize = 6;
@@ -282,6 +282,27 @@ pub fn arranged(ty: Ty, fields: &[Lay], ordered: bool, align: u32) -> Layout {
     let mut p = if ordered { place_in_order(fields) } else { place(fields, 0, false, lead(fields)) };
     p.align = p.align.max(align);
     placed(ty, fields, p)
+}
+pub fn as_in_c(ty: Ty, fields: &[Lay], kind: CKind, align: u32) -> Layout {
+    let mut p = match kind {
+        CKind::Union => Placed { offs: vec![0; fields.len()], size: fields.iter().map(|f| f.size).max().unwrap_or(0), align: fields.iter().map(|f| f.align).max().unwrap_or(1) },
+        CKind::Packed => fields.iter().fold(Placed { offs: vec![], size: 0, align: 1 }, |mut p, f| {
+            p.offs.push(p.size as u32);
+            p.size += f.size;
+            p
+        }),
+        _ => place_in_order(fields),
+    };
+    p.align = p.align.max(align);
+    match kind {
+        CKind::Union | CKind::Packed => in_memory(ty, fields, p),
+        _ => placed(ty, fields, p),
+    }
+}
+fn in_memory(ty: Ty, fields: &[Lay], p: Placed) -> Layout {
+    let kept = fields.iter().zip(&p.offs).map(|(l, off)| FieldLay { off: *off, lay: l, first: 0, leaves: Box::default() }).collect();
+    let size = round_up(p.size, p.align);
+    Layout { size, align: p.align, ssa: size == 0, dead: fields.iter().any(|f| f.dead), kind: Kind::Struct(kept), ..empty(ty, false) }
 }
 pub fn opaque_bytes(ty: Ty, size: u64, align: u32) -> Layout {
     Layout { size, align, ssa: size == 0, kind: Kind::Struct(Box::default()), ..empty(ty, false) }

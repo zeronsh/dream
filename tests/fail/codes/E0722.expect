@@ -1,0 +1,15 @@
+error[E0722]: `root` is called from C, which knows no errors, and it can fail with `Wrong`
+  --> tests/fail/codes/E0722.dream:11:12
+   |
+11 | foreign fn root(x: f64) -> f64
+   |            ^^^^
+   = `catch` the error inside and return what C understands, such as -1
+
+error[E0722]: `noted` is called from C, which cannot hand it `Journal`
+  --> tests/fail/codes/E0722.dream:18:12
+   |
+18 | foreign fn noted(x: i32)
+   |            ^^^^^
+   = `provide` a handler for it inside
+
+2 errors; `dream explain E0722` tells more

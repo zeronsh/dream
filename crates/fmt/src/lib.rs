@@ -63,7 +63,7 @@ struct Piece {
 }
 
 fn format_piece(id: FileId, file: &SourceFile, limit: usize) -> Result<Piece, Diag> {
-    let (ast, problems) = dream_parse::parse_file(id, file);
+    let (ast, problems) = dream_parse::parse_as_written(id, file);
     let raw = damaged_regions(&ast, &problems);
     let plan = plan::plan(&ast, &file.text, file.base, &raw);
     let (text, ends) = layout::Layout::new(file, &ast.tokens, plan, &raw, limit).run();
@@ -72,7 +72,7 @@ fn format_piece(id: FileId, file: &SourceFile, limit: usize) -> Result<Piece, Di
 }
 
 fn pieces(file: &SourceFile) -> Vec<Range<usize>> {
-    const STARTS: [&str; 11] = ["fn ", "pub fn ", "struct ", "pub struct ", "enum ", "pub enum ", "impl ", "impl<", "trait ", "test \"", "@"];
+    const STARTS: [&str; 13] = ["foreign ", "pub foreign ", "fn ", "pub fn ", "struct ", "pub struct ", "enum ", "pub enum ", "impl ", "impl<", "trait ", "test \"", "@"];
     let text = &*file.text;
     let mut out = vec![];
     let mut start = 0;
@@ -89,7 +89,7 @@ fn pieces(file: &SourceFile) -> Vec<Range<usize>> {
 
 pub fn format_range(id: FileId, file: &SourceFile, range: Range<usize>) -> Result<Vec<Edit>, Diag> {
     let formatted = format(id, file)?;
-    let (ast, problems) = dream_parse::parse_file(id, file);
+    let (ast, problems) = dream_parse::parse_as_written(id, file);
     let Some(units) = units_around(&ast, file.base, range.clone()) else { return Ok(vec![]) };
     let mut chosen = edits(&file.text, &formatted.text);
     chosen.retain(|e| e.range.end >= units.start && (e.range.start < units.end || e.range.end <= range.end) && !(e.range.end == units.start && e.range.is_empty()));
@@ -113,7 +113,7 @@ fn verify(id: FileId, file: &SourceFile, ast: &Ast, problems: &[Diag], text: &st
     for (new, old) in lexed.tokens.iter_mut().zip(&ast.tokens) {
         (new.lo, new.hi) = (old.lo, old.hi);
     }
-    let (again, diags) = dream_parse::parse_lexed(id, lexed, false);
+    let (again, diags) = dream_parse::parse_lexed(id, lexed, dream_parse::Manner::AsWritten);
     if diags.len() == problems.len() && diags.iter().zip(problems).all(|(a, b)| a.code == b.code) && again.same_tree(ast) { Ok(()) } else { Err(refusal(0)) }
 }
 

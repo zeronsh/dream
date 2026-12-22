@@ -1,0 +1,333 @@
+use arena.List
+use diag.{Diag, Report}
+use source.Span
+use symbol.{EMPTY, FOREIGN, IO, Names, OUT, Symbol, UNION, USER, WHEN}
+use syntax.exprs
+use syntax.items
+use syntax.types
+use syntax.ast.{
+    Attribute, ExprId, Field, Function, Generics, Item, ItemId, ItemKind, Name, Param, Path,
+    Segment, TypeId, TypeNode, Variant
+}
+use syntax.parser.{Parser, Syntax}
+use syntax.token.TokenRange
+
+impl Parser {
+    pub fn at_foreign(self, i: usize) -> bool {
+        let t = self.token_at(i)
+        let next = self.token_at(i + 1)
+        t.kind == Ident &&
+            t.name() == FOREIGN &&
+            !next.first_on_line &&
+            (next.kind == Str ||
+                next.kind == KwFn ||
+                next.kind == LBrace ||
+                self.at_type_of_c(i + 1))
+    }
+    fn at_type_of_c(self, i: usize) -> bool {
+        let t = self.token_at(i)
+        t.kind == KwStruct ||
+            t.kind == KwEnum ||
+            t.kind == KwType ||
+            t.kind == Ident && t.name() == UNION && self.token_at(i + 1).kind == Ident
+    }
+    pub fn foreign_item(
+        mut self,
+        start: Span,
+        attributes: List<Attribute>,
+        is_pub: bool
+    ) -> (Name, ItemKind)
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let of_c = self.at_type_of_c(self.i + 1)
+        let word = self.cur.span()
+        self.bump()
+        if of_c { return self.member_kind(start, attributes)? }
+        if self.at(KwFn) { return self.function(Normal)? }
+        if self.at(LBrace) { self.wrong(17, word, "a `foreign` block names its library")? }
+        let library = self.cur.name()
+        self.bump()
+        if self.eat(KwNeeds) { self.type_list()? }
+        self.expect_token(LBrace)?
+        var all: Vec<ItemId> = []
+        let saved = self.enter(true)
+        let depth = self.depth
+        while !self.at_end() && !self.at(RBrace) {
+            if self.eat(Semi) { continue }
+            let at = self.i
+            match try self.member_of_c() {
+                Ok(id) => all.push(id)
+                Err(_) => {
+                    self.depth = depth
+                    self.recover_item(at)
+                }
+            }
+        }
+        self.cx = saved
+        self.expect_token(RBrace)?
+        (
+            Name { symbol: EMPTY, span: start },
+            Foreign { library, items: self.ast.item_lists.add(all) }
+        )
+    }
+    fn member_of_c(mut self) -> ItemId
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let first = self.i as u32
+        let start = self.cur.span()
+        let attributes = self.attributes()?
+        let is_pub = self.eat(KwPub)
+        let (name, kind) = self.member_kind(start, attributes)?
+        self.ast.items.push(Item {
+            kind,
+            name,
+            span: self.from(start),
+            is_pub,
+            attributes,
+            tokens: TokenRange { start: first, end: self.i as u32 }
+        })
+    }
+    fn member_kind(mut self, start: Span, attributes: List<Attribute>) -> (Name, ItemKind)
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        match self.cur.kind {
+            KwFn => self.imported()?
+            KwStruct => self.structure(false)?
+            KwType => {
+                self.bump()
+                let name = self.ident()?
+                if self.eat(Eq) {
+                    let target = self.type_node()?
+                    return (name, Alias { generics: Generics.none(), target, bounds: List.empty() })
+                }
+                let (fields, invariants) = (List.empty(), List.empty())
+                (
+                    name,
+                    Struct {
+                        generics: Generics.none(),
+                        fields,
+                        invariants,
+                        linear: false,
+                        tuple: false
+                    }
+                )
+            }
+            KwConst => self.item_kind(start)?
+            KwLet => {
+                self.bump()
+                let name = self.ident()?
+                self.expect_token(Colon)?
+                (name, Const { declared: self.type_node()?, value: ExprId.none() })
+            }
+            KwEnum => {
+                for a in self.ast.attributes.of(attributes).to_vec() {
+                    if Names.text(a.name.symbol) == "flags" && a.args.is_empty() { continue }
+                    self.report(Diag.error(104, a.span, "an `enum` of C knows only `@flags`"))
+                }
+                self.numbers()?
+            }
+            Ident if self.cur.name() == UNION && self.next_kind() == Ident => {
+                self.bump()
+                let name = self.ident()?
+                let from = self.fields.len
+                self.delimited(LBrace, true, |mut p| {
+                    let name = p.ident()?
+                    p.expect_token(Colon)?
+                    p.fields.push(Field {
+                        name,
+                        declared: p.type_node()?,
+                        default: ExprId.none(),
+                        attributes: List.empty(),
+                        is_ghost: false
+                    })
+                })?
+                let fields = self.ast.fields.commit(mut self.fields, from)
+                (
+                    name,
+                    Struct {
+                        generics: Generics.none(),
+                        fields,
+                        invariants: List.empty(),
+                        linear: false,
+                        tuple: false
+                    }
+                )
+            }
+            _ => self.unexpected("what C has")?
+        }
+    }
+    fn numbers(mut self) -> (Name, ItemKind)
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        self.bump()
+        let name = self.ident()?
+        self.expect_token(Colon)?
+        self.type_node()?
+        var variants: Vec<Variant> = []
+        self.delimited(LBrace, true, |mut p| {
+            let name = p.ident()?
+            if p.eat(Eq) { p.expr()? }
+            variants.push(Variant {
+                name,
+                fields: List.empty(),
+                shape: Unit,
+                attributes: List.empty()
+            })
+        })?
+        (name, Enum { generics: Generics.none(), variants: self.ast.variants.add(variants) })
+    }
+
+    fn type_called(mut self, symbol: Symbol, span: Span) -> TypeId
+        needs Alloc
+    {
+        let name = Name { symbol, span }
+        let segments = self.ast.segments.add([Segment { name, args: List.empty() }])
+        self.ast.types.push(TypeNode { kind: Named(Path { segments, span }), span })
+    }
+    fn is_named(self, id: TypeId, name: Symbol) -> bool {
+        let Named(path) = self.ast.types.at(id).kind else { return false }
+        let all = self.ast.segments.of(path.segments)
+        all.len == 1 && all[0].name.symbol == name && all[0].args.is_empty()
+    }
+    fn imported(mut self) -> (Name, ItemKind)
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        self.bump()
+        let name = self.ident()?
+        let generics = self.generics()?
+        let from = self.params.len
+        var more: Option<Span> = None
+        var callback: Option<Span> = None
+        var carrier: Option<Span> = None
+        self.delimited(LParen, false, |mut p| {
+            let start = p.cur.span()
+            if p.at(DotDot) && p.next_kind() == Dot {
+                p.bump()
+                p.bump()
+                more = Some(start)
+                let symbol = Names.intern("...")
+                p.params.push(Param {
+                    name: Name { symbol, span: start },
+                    mode: Read,
+                    declared: p.type_called(symbol, start),
+                    default: ExprId.none()
+                })
+                return
+            }
+            if more is Some(at) { p.wrong(17, at, "`...` stands at the end of the parameters")? }
+            let is_out = p.at_word(OUT) && p.next_kind() == Ident
+            if is_out { p.bump() }
+            let mode = p.mode()
+            let name = p.ident()?
+            let shown = if is_out { Name { symbol: name.symbol, span: start } } else { name }
+            if name.symbol == USER && !p.at(Colon) {
+                carrier = Some(name.span)
+                let declared = p.type_called(USER, name.span)
+                p.params.push(Param { name: shown, mode, declared, default: ExprId.none() })
+                return
+            }
+            p.expect_token(Colon)?
+            let is_of_c = p.at_word(FOREIGN)
+            let declared = p.type_node()?
+            if p.ast.types.at(declared).kind is Function { params, .. } && !is_of_c {
+                let params = p.ast.fn_type_params.of(params)
+                if !params.iter().any(|q| p.is_named(q.kind, USER)) {
+                    p.wrong(17, p.ast.types.at(declared).span, "C calls the address of a function")?
+                }
+                if callback is Some(_) {
+                    p.wrong(
+                        17,
+                        name.span,
+                        "C passes one `user` pointer, which can carry one callback"
+                    )?
+                }
+                callback = Some(name.span)
+                p.params.push(Param { name: shown, mode, declared, default: ExprId.none() })
+                return
+            }
+            let default = if p.eat(Eq) { p.expr()? } else { ExprId.none() }
+            p.params.push(Param { name: shown, mode, declared, default })
+        })?
+        if carrier is Some(at) && callback == None {
+            self.wrong(17, at, "`user` is the pointer that C passes on to a callback")?
+        }
+        if callback is Some(at) && carrier == None {
+            self.wrong(17, at, "where does C take the pointer that it passes on?")?
+        }
+        var f = Function {
+            flavor: Normal,
+            generics,
+            params: self.ast.params.commit(mut self.params, from),
+            result: TypeId.none(),
+            services: List.empty(),
+            errors: List.empty(),
+            conditions: List.empty(),
+            promises: List.empty(),
+            body: ExprId.none()
+        }
+        if self.eat(Arrow) { f.result = self.type_node()? }
+        var errors: Vec<TypeId> = []
+        var failures: Vec<ExprId> = []
+        var conditions: Vec<ExprId> = []
+        var promises: Vec<ExprId> = []
+        loop {
+            match self.cur.kind {
+                KwNeeds => {
+                    self.bump()
+                    f.services = self.type_list()?
+                    let all = self.ast.type_lists.of(f.services)
+                    if all.len == 1 &&
+                        self.ast.types.at(all[0]).kind is Tuple(parts) &&
+                        parts.is_empty()
+                    {
+                        f.services = List.empty()
+                    }
+                }
+                KwFails => {
+                    self.bump()
+                    let error = self.type_node()?
+                    if !self.at_word(WHEN) {
+                        self.wrong(
+                            17,
+                            self.ast.types.at(error).span,
+                            "C does not say when it fails"
+                        )?
+                    }
+                    self.bump()
+                    errors.push(error)
+                    failures.push(self.head()?)
+                }
+                KwRequires => {
+                    self.bump()
+                    conditions.push(self.head()?)
+                }
+                KwEnsures => {
+                    self.bump()
+                    promises.push(self.head()?)
+                }
+                KwWhere => self.wheres(mut f.generics)?
+                _ => break
+            }
+        }
+        if self.at(LBrace) {
+            self.wrong(17, self.cur.span(), "it is written in C and has no body")?
+        }
+        if !self.cur.first_on_line && !self.at(RBrace) && !self.at(Eof) && !self.at(Semi) {
+            self.unexpected("the next declaration on a line of its own")?
+        }
+        let waits = self.ast.type_lists.of(f.services).iter().any(|t| self.is_named(t, IO))
+        if waits && (more is Some(_) || callback is Some(_)) {
+            self.wrong(17, name.span, "it cannot run beside the other tasks: leave out `needs Io`")?
+        }
+        conditions.extend(failures)
+        f.errors = self.ast.type_lists.add(errors)
+        f.conditions = self.ast.expr_lists.add(conditions)
+        f.promises = self.ast.expr_lists.add(promises)
+        (name, Function(f))
+    }
+}

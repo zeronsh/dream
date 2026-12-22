@@ -1,0 +1,14 @@
+@trusted
+
+foreign union Value {
+    whole: i64
+    real: f64
+}
+
+fn main()
+    needs Out
+{
+    var v = Value.of_whole(1)
+    v.whole = 2
+    Out.println("{v.real}")
+}

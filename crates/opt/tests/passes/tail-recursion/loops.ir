@@ -150,3 +150,18 @@ b2:
   v6 = add v5, v5
   ret v6
 }
+
+func @called_by_c(v0: i64, v1: i64) sysv -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = cmp.eq v0, v2
+  br v3, b1, b2
+b1:
+  ret v1
+b2:
+  v4 = iconst.i64 1
+  v5 = sub v0, v4
+  v6 = add v1, v0
+  v7 = call @called_by_c(v5, v6)
+  ret v7
+}

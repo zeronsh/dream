@@ -20,7 +20,13 @@ pub trait Host {
         Err(Stop::Unsupported(format!("syscall {} without a host", args[0])))
     }
     fn call(&mut self, _mem: &mut dyn HostMem, _f: FuncId, name: &str, _args: &[Val]) -> Res<Result<Vec<Val>, Vec<Val>>> {
-        Err(Stop::Unsupported(format!("call of @{name}, which has no body")))
+        Err(Stop::Unsupported(match name.strip_prefix("extern.").map(|n| n.split_once('#').map_or(n, |n| n.0)) {
+            Some(function) => match function.split_once('@') {
+                Some((function, library)) => format!("the program calls the C function `{function}` of the library `{library}`, which only a compiled program can do"),
+                None => format!("the program calls the C function `{function}`, which only a compiled program can do"),
+            },
+            None => format!("call of @{name}, which has no body"),
+        }))
     }
 }
 pub struct NoHost;
@@ -245,7 +251,7 @@ impl<'m> Machine<'m> {
             if p.has(Param::NONNULL) && a.w[0] == 0 {
                 return ub("null passed to a nonnull parameter");
             }
-            if p.align_log2 > 0 && a.w[0] & ((1 << p.align_log2) - 1) != 0 {
+            if a.w[0] & ((1 << p.pointer_align_log2()) - 1) != 0 {
                 return ub("misaligned pointer passed to an aligned parameter");
             }
             if p.deref > 0 {

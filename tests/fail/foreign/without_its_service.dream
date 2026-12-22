@@ -1,0 +1,11 @@
+@trusted
+
+use std.c.Foreign
+
+foreign "c" {
+    fn getpid() -> i32
+}
+
+fn number() -> i32 { getpid() }
+
+fn main() {}

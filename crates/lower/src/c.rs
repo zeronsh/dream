@@ -1,0 +1,555 @@
+use crate::call::Operand;
+use crate::cx::{Cx, InstKey, Part};
+use crate::fx::*;
+use crate::layout::*;
+use crate::ssa::*;
+use dream_base::{FxHashSet, Symbol};
+use dream_ir::foreign::{Agreement, Piece as Word, Refusal, Shape, Way, agree};
+use dream_ir::{Callee, CastOp, Cc, Conv, Global, Hint, Inst, Mem, Param, Sig, Sym, Type, Value};
+use dream_obj::{Arch, Os, Target};
+use dream_thir::order;
+use dream_thir::*;
+use std::sync::{Mutex, OnceLock};
+
+const WORD: u64 = 8;
+const EACH_IN_ENV: u64 = 64;
+const CURRENT_WORD: i32 = 3;
+const STACK_WORD: i32 = 17;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Manner {
+    Plain,
+    Variadic,
+    Waits,
+}
+
+pub fn conv_of(t: Target) -> Conv {
+    match (t.arch, t.os) {
+        (Arch::X64, _) => Conv::SysV,
+        (Arch::A64, Os::Linux) => Conv::Aapcs,
+        (Arch::A64, Os::MacOs) => Conv::Apple,
+    }
+}
+
+pub fn kept(sig: Sig) -> &'static Sig {
+    static ALL: OnceLock<Mutex<FxHashSet<&'static Sig>>> = OnceLock::new();
+    let mut all = ALL.get_or_init(Default::default).lock().unwrap();
+    if let Some(s) = all.get(&sig) {
+        return s;
+    }
+    let s: &'static Sig = Box::leak(Box::new(sig));
+    all.insert(s);
+    s
+}
+
+fn collect(l: Lay, at: u64, out: &mut Vec<(u32, Type)>) {
+    match &l.kind {
+        Kind::Struct(fields) => fields.iter().for_each(|f| collect(f.lay, at + f.off as u64, out)),
+        Kind::Array { elem, count } => (0..*count).for_each(|k| collect(elem, at + k * elem.size, out)),
+        _ => out.extend(l.comps.iter().map(|c| (at as u32 + c.off, if c.ty == Type::B1 { Type::I8 } else { c.ty }))),
+    }
+}
+
+fn is_small(ty: Type) -> bool {
+    matches!(ty, Type::B1 | Type::I8 | Type::I16)
+}
+
+fn is_record(cx: &Cx, l: Lay) -> bool {
+    l.ty.as_adt().is_some_and(|(d, _)| matches!(cx.p.adts[&d].c, Some(CKind::Struct | CKind::Packed | CKind::Union)))
+}
+fn is_disputed(cx: &Cx, l: Lay) -> bool {
+    if !(17..=32).contains(&l.size) || !is_record(cx, l) {
+        return false;
+    }
+    let mut scalars = vec![];
+    collect(l, 0, &mut scalars);
+    let is_union = l.ty.as_adt().is_some_and(|(d, _)| cx.p.adts[&d].c == Some(CKind::Union));
+    is_union && scalars.iter().any(|&(at, ty)| at == 0 && ty.bytes() == 16) || l.fields().iter().any(|f| f.lay.size == l.size && is_disputed(cx, f.lay))
+}
+fn shape(cx: &Cx, l: Lay) -> Option<Shape> {
+    if is_record(cx, l) {
+        let mut scalars = vec![];
+        collect(l, 0, &mut scalars);
+        return Some(Shape { size: l.size as u32, align: l.align, is_record: true, scalars });
+    }
+    match l.comps[..] {
+        [c] if l.ssa => Some(Shape::scalar(if is_small(c.ty) { Type::I32 } else { c.ty })),
+        _ => None,
+    }
+}
+fn agreed(cx: &Cx, args: &[Lay], fixed: Option<usize>, result: Lay) -> Result<Agreement, (Lay, &'static str)> {
+    let mut shapes = vec![];
+    for l in args.iter().chain((!result.zero()).then_some(&result)) {
+        shapes.push(shape(cx, l).ok_or((*l, "C has no such type"))?);
+    }
+    let conv = conv_of(cx.opts.target);
+    if conv == Conv::SysV
+        && let Some(l) = args.iter().chain([&result]).find(|l| is_disputed(cx, l))
+    {
+        return Err((*l, "gcc and clang do not pass such a union in the same way; pass a pointer to it"));
+    }
+    let (given, returned) = shapes.split_at(args.len());
+    agree(conv, given, fixed, returned.first()).map_err(|why| {
+        let which = (0..args.len()).find(|n| agree(conv, &given[..=*n], fixed, returned.first()).is_err()).map_or(result, |n| args[n]);
+        let why = match why {
+            Refusal::TooLarge => "it is larger than 1024 bytes; pass a pointer to it",
+            Refusal::VectorOnStack => "a vector of more than 16 bytes is only passed in registers, and all of them are taken",
+            Refusal::AlignedRecord => "its alignment is larger than that of the places C passes such values in; pass a pointer to it",
+        };
+        (which, why)
+    })
+}
+fn refusal(cx: &Cx, l: Lay, why: &str) -> String {
+    format!("a value of type `{}` cannot be passed to C or returned from it: {why}", cx.p.ty_str(l.ty))
+}
+
+pub struct Called {
+    pub params: Vec<(Mode, Ty)>,
+    pub ret: Ty,
+    pub user: Option<usize>,
+    pub by_address: u32,
+}
+
+pub fn entered(k: InstKey) -> InstKey {
+    let part = match k.part {
+        Part::Attaches(None) => Part::Called,
+        Part::Attaches(Some((user, by_address))) => Part::Served { user, by_address },
+        part => part,
+    };
+    InstKey { part, ..k }
+}
+
+pub fn called(cx: &Cx, k: InstKey) -> Called {
+    match k.part {
+        Part::Called => {
+            let sig = cx.p.sig(k.def);
+            Called { params: sig.params.iter().map(|p| (p.mode, cx.mono(p.ty, k.args))).collect(), ret: cx.mono(sig.ret, k.args), user: None, by_address: if let Some(CFn::Called { by_address, .. }) = sig.c { by_address } else { 0 } }
+        }
+        Part::Served { user, by_address } => {
+            let TyKind::Fn(f) = k.args[1].kind() else { unreachable!("a callback has the type of a function") };
+            Called { params: f.params.to_vec(), ret: f.ret, user: Some(user as usize), by_address }
+        }
+        _ => unreachable!("only a function that C calls has a C convention"),
+    }
+}
+impl Called {
+    fn lays(&self, cx: &Cx) -> Vec<Lay> {
+        let pointer = cx.layout(Ty::ptr(Ty::U8));
+        let mut lays: Vec<Lay> = self.params.iter().enumerate().map(|(i, (_, t))| if self.behind(i).is_some() { pointer } else { cx.layout(*t) }).collect();
+        if let Some(at) = self.user {
+            lays.insert(at.min(lays.len()), pointer);
+        }
+        lays
+    }
+    fn behind(&self, i: usize) -> Option<Ty> {
+        let (mode, t) = self.params[i];
+        match t.kind() {
+            TyKind::View(inner) => Some(inner),
+            _ => (mode == Mode::Mut || self.by_address >> i & 1 != 0).then_some(t),
+        }
+    }
+    fn agreement(&self, cx: &Cx) -> Result<Agreement, (Lay, &'static str)> {
+        agreed(cx, &self.lays(cx), None, cx.layout(self.ret))
+    }
+    pub fn sig(&self, cx: &Cx, def: DefId) -> Sig {
+        self.agreement(cx).map_or_else(
+            |(l, why)| {
+                cx.error("E0718", cx.p.defs.get(def).map_or(dream_base::Span::NONE, |d| d.span), refusal(cx, l, why));
+                Sig { conv: conv_of(cx.opts.target), ..Sig::default() }
+            },
+            |a| a.sig,
+        )
+    }
+}
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    fn agreement(&mut self, args: &[Lay], fixed: Option<usize>, result: Lay) -> Option<Agreement> {
+        match agreed(self.cx, args, fixed, result) {
+            Ok(a) => Some(a),
+            Err((l, why)) => {
+                self.errors += 1;
+                self.cx.error("E0718", self.b.span, refusal(self.cx, l, why));
+                self.b.trap(dream_ir::TrapCode::Unreachable);
+                None
+            }
+        }
+    }
+
+    pub fn entry_of_c(&mut self, f: ExprId) -> Place {
+        let ExprKind::FnItem(def, args) = self.kind(f) else {
+            self.unsupported("the address of this function");
+            return Place::Val(Vals::dead(1));
+        };
+        let args = self.mono_list(args);
+        self.address_of_c(InstKey { def, part: Part::Called, args })
+    }
+    pub fn entry_of_closure(&mut self, f: ExprId, user: ExprId) -> Place {
+        let sig = self.cx.p.sig(self.frames[self.fr].def);
+        let of = match self.body().exprs[f].ty.kind() {
+            TyKind::Param(i, _) => match sig.generics.params[i as usize].kind {
+                GenericKind::Implicit(b) => b,
+                _ => Ty::ERROR,
+            },
+            _ => Ty::ERROR,
+        };
+        let (ExprKind::Int(user), TyKind::Fn(_)) = (self.kind(user), of.kind()) else {
+            self.unsupported("the address of this callback");
+            return Place::Val(Vals::dead(1));
+        };
+        let l = self.lay_of(f);
+        let of = self.mono(of);
+        let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Served { user: user as u32 & 0xff, by_address: (user >> 8) as u32 }, args: intern_tys(&[l.ty, of]) });
+        Place::Val(Vals::of(&[self.b.ins(Inst::FuncAddr(f))]))
+    }
+    fn address_of_c(&mut self, key: InstKey) -> Place {
+        let (f, _) = self.cx.inst(key);
+        let p = self.b.ins(Inst::FuncAddr(f));
+        Place::Val(Vals::of(&[self.b.cast(CastOp::PtrToInt, Type::I64, p)]))
+    }
+
+    pub fn called_from_c(&mut self, key: InstKey) {
+        let c = called(self.cx, key);
+        let (lays, ret) = (c.lays(self.cx), self.cx.layout(c.ret));
+        let owner = if key.def.is_some() { key.def } else { self.cx.lang.attach };
+        self.bare_frame(owner);
+        let Ok(a) = c.agreement(self.cx) else { return self.b.unreachable() };
+        let given: Vec<Value> = (0..a.sig.params.len()).map(|i| self.b.param(i)).collect();
+        self.find_thread(key, &given, &a.sig.rets);
+        let kept = matches!(a.result, Way::Address).then(|| given[0]);
+        let mut at = kept.is_some() as usize;
+        let mut places = vec![];
+        for (l, way) in lays.iter().zip(&a.args) {
+            places.push(match way {
+                Way::Address => {
+                    at += 1;
+                    self.taken(Addr::ptr(given[at - 1]), l, None)
+                }
+                Way::Pieces(pieces) => {
+                    at += pieces.len();
+                    self.from_words(l, pieces, &given[at - pieces.len()..at], None)
+                }
+            });
+        }
+        let user = c.user.map(|at| places.remove(at.min(places.len() - 1)));
+        let ops = places.into_iter().enumerate().zip(&c.params).map(|((i, p), (mode, t))| match c.behind(i) {
+            Some(inner) => {
+                let pointer = self.cx.layout(Ty::ptr(Ty::U8));
+                let at = self.read(p, pointer)[0];
+                let (lay, inner) = (self.lay(*t), self.lay(inner));
+                let is_view = *mode != Mode::Mut;
+                let place = match is_view {
+                    true if inner.ssa => Place::Val(self.load_all(Addr::ptr(at), inner)),
+                    true => Place::Val(Vals::of(&[at])),
+                    false => Place::Mem(Addr::ptr(at)),
+                };
+                Operand { place, lay, mode: *mode }
+            }
+            None => Operand { place: p, lay: self.lay(*t), mode: *mode },
+        });
+        let ops: Vec<Operand> = ops.collect();
+        let depth = self.scopes.len();
+        let dst = kept.map(Addr::ptr);
+        let r = match user {
+            None => {
+                for n in self.cx.needs(key.def, key.args) {
+                    self.root_handler(n);
+                }
+                self.call_def(key.def, key.args, ops, ret, dst, 0)
+            }
+            Some(user) => {
+                let l = self.lay(key.args[0]);
+                let pointer = self.cx.layout(Ty::ptr(Ty::U8));
+                let env = self.read(user, pointer)[0];
+                self.call_value(Place::Mem(Addr::ptr(env)), l, ops, ret, dst, 0)
+            }
+        };
+        if self.b.dead() {
+            return self.forget_scopes(depth);
+        }
+        let mut out = vec![];
+        match (&a.result, kept) {
+            (_, Some(to)) => {
+                self.put(Addr::ptr(to), r, ret);
+                out.extend(a.sig.rets.first().map(|_| to));
+            }
+            (Way::Pieces(pieces), _) if !ret.zero() => self.words(ret, r, pieces, &mut out),
+            _ => {}
+        }
+        self.close_scopes(depth);
+        self.b.ret(&out);
+    }
+    fn find_thread(&mut self, key: InstKey, given: &[Value], rets: &[Type]) {
+        let (known, unknown) = (self.b.join(0), self.b.join(0));
+        self.b.set_cold(unknown);
+        let block = self.b.ins(Inst::ThreadPtr);
+        let block = self.b.cast(CastOp::PtrToInt, Type::I64, block);
+        let none = self.b.i64(0);
+        let is_unknown = self.b.cmp(Cc::Eq, block, none);
+        self.b.branch(is_unknown, unknown, known, Hint::Unlikely);
+        self.b.seal(unknown);
+        let part = Part::Attaches(if let Part::Served { user, by_address } = key.part { Some((user, by_address)) } else { None });
+        let (first, _) = self.cx.inst(InstKey { part, ..key });
+        let r = self.b.call(Callee::Func(first), given, rets);
+        self.b.ret(&r);
+        self.b.seal(known);
+    }
+    pub fn attaches(&mut self, key: InstKey) {
+        let given: Vec<Value> = (0..self.abi.sig.params.len()).map(|i| self.b.param(i)).collect();
+        let rets = self.abi.sig.rets.clone();
+        let unit = self.lay(Ty::UNIT);
+        self.call_def(self.cx.lang.attach, &[], vec![], unit, None, 0);
+        let (again, _) = self.cx.inst(entered(key));
+        let r = self.b.call(Callee::Func(again), &given, &rets);
+        self.b.ret(&r);
+    }
+
+    fn widened(&mut self, l: Lay, v: Value) -> Value {
+        let ty = l.comps[0].ty;
+        let signed = crate::intrin::signed(self.number_in(l));
+        match ty {
+            Type::B1 => self.b.cast(CastOp::Zext, Type::I32, v),
+            _ if is_small(ty) => self.b.cast(if signed { CastOp::Sext } else { CastOp::Zext }, Type::I32, v),
+            _ => v,
+        }
+    }
+    fn narrowed(&mut self, l: Lay, v: Value) -> Value {
+        match l.comps[0].ty {
+            Type::B1 => {
+                let byte = self.b.cast(CastOp::Trunc, Type::I8, v);
+                let zero = self.b.iconst(Type::I8, 0);
+                self.b.cmp(Cc::Ne, byte, zero)
+            }
+            ty if is_small(ty) => self.b.cast(CastOp::Trunc, ty, v),
+            _ => v,
+        }
+    }
+    fn number_in(&self, l: Lay) -> Ty {
+        match &l.kind {
+            Kind::Struct(fields) => fields.iter().find(|f| !f.lay.zero()).map_or(l.ty, |f| self.number_in(f.lay)),
+            _ => l.ty,
+        }
+    }
+    fn padded(&mut self, l: Lay) -> Addr {
+        let size = l.size.next_multiple_of(WORD).max(WORD);
+        Addr::slot(self.b.slot(size, l.align.max(WORD as u32)))
+    }
+    fn words(&mut self, l: Lay, p: Place, pieces: &[Word], out: &mut Vec<Value>) {
+        if !is_record(self.cx, l) {
+            let v = self.read(p, l)[0];
+            let v = self.widened(l, v);
+            out.push(v);
+            return;
+        }
+        let at = self.padded(l);
+        self.put(at, p, l);
+        let base = self.pointer(at);
+        out.extend(pieces.iter().map(|w| self.b.load(w.ty, base, w.at as i32, Mem::align(1))).collect::<Vec<_>>());
+    }
+    fn from_words(&mut self, l: Lay, pieces: &[Word], v: &[Value], dst: Option<Addr>) -> Place {
+        if l.zero() {
+            return Self::unit();
+        }
+        if !is_record(self.cx, l) {
+            let v = self.narrowed(l, v[0]);
+            return Place::Val(Vals::of(&[v]));
+        }
+        let at = self.padded(l);
+        let base = self.pointer(at);
+        for (w, v) in pieces.iter().zip(v) {
+            self.b.store(*v, base, w.at as i32, Mem::align(1));
+        }
+        self.taken(at, l, dst)
+    }
+    fn taken(&mut self, at: Addr, l: Lay, dst: Option<Addr>) -> Place {
+        if l.ssa {
+            return Place::Val(self.load_all(at, l));
+        }
+        let Some(d) = dst else { return Place::Mem(at) };
+        self.copy(d, at, l, false);
+        Place::Mem(d)
+    }
+
+    fn given(&mut self, e: ExprId, out: &mut Vec<(Place, Lay)>) {
+        let parts = match self.kind(e) {
+            ExprKind::Tuple(l) => l,
+            _ => {
+                let (p, l) = self.operand(e);
+                let p = self.settle(p, l);
+                if self.b.dead() {
+                    return;
+                }
+                let Kind::Struct(fields) = &l.kind else { return };
+                for k in 0..fields.len() as u32 {
+                    out.push(self.field(p.clone(), l, k));
+                }
+                return;
+            }
+        };
+        let parts: Vec<ExprId> = self.body().expr_lists[parts].to_vec();
+        order::list(&parts, &mut |_, _, a| {
+            let l = self.lay_of(a);
+            let p = self.eval(a, None);
+            let p = self.settle(p, l);
+            let p = if l.ssa && !self.b.dead() { Place::Val(self.read(p, l)) } else { p };
+            out.push((p, l));
+        });
+    }
+
+    pub fn call_foreign(&mut self, op: Intrinsic, args: &[ExprId], l: Lay, dst: Option<Addr>) -> Place {
+        let ExprKind::Str(name) = self.kind(args[0]) else {
+            self.unsupported("a C function whose name is not written out");
+            return self.dead_place(l);
+        };
+        let manner = match op {
+            Intrinsic::ForeignVariadic => Manner::Variadic,
+            Intrinsic::ForeignWaits => Manner::Waits,
+            _ => Manner::Plain,
+        };
+        self.call_c_with(None, name, &args[1..], manner, l, dst)
+    }
+    pub fn call_c_pointer(&mut self, args: &[ExprId], l: Lay, dst: Option<Addr>) -> Place {
+        let f = self.scalar(args[0]);
+        self.call_c_with(Some(f), dream_base::sym::EMPTY, &args[1..], Manner::Plain, l, dst)
+    }
+    fn call_c_with(&mut self, pointer: Option<Value>, name: Symbol, args: &[ExprId], manner: Manner, l: Lay, dst: Option<Addr>) -> Place {
+        let variadic = manner == Manner::Variadic;
+        let mut given = vec![];
+        self.given(args[0], &mut given);
+        given.retain(|g| !g.1.zero());
+        let fixed = variadic.then_some(given.len());
+        if variadic {
+            self.given(args[1], &mut given);
+        }
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        given.retain(|g| !g.1.zero());
+        if let Some(n) = fixed {
+            for (p, l) in given.iter_mut().skip(n) {
+                self.promote(p, l);
+            }
+        }
+        let lays: Vec<Lay> = given.iter().map(|g| g.1).collect();
+        let Some(a) = self.agreement(&lays, fixed, l) else { return self.dead_place(l) };
+        let mut v = vec![];
+        let returned = matches!(a.result, Way::Address).then(|| {
+            let at = self.padded(l);
+            v.push(self.pointer(at));
+            at
+        });
+        for ((p, l), way) in given.into_iter().zip(&a.args) {
+            match way {
+                Way::Pieces(pieces) => self.words(l, p, pieces, &mut v),
+                Way::Address => {
+                    let at = self.padded(l);
+                    self.put(at, p, l);
+                    v.push(self.pointer(at));
+                }
+            }
+        }
+        if a.sig.params.last().is_some_and(|p| p.has(Param::VECTOR_COUNT)) {
+            v.push(self.b.iconst(Type::I32, a.vector_registers() as i64));
+        }
+        let r = self.call_c_on_stack(pointer, name, kept(a.sig.clone()), &v, manner);
+        match (&a.result, returned) {
+            (_, Some(at)) => self.taken(at, l, dst),
+            (Way::Pieces(pieces), _) => self.from_words(l, pieces, &r, dst),
+            (Way::Address, None) => unreachable!("a result in memory has a place"),
+        }
+    }
+    fn call_c_here(&mut self, pointer: Option<Value>, name: Symbol, sig: &'static Sig, v: &[Value]) -> Vals {
+        let callee = match pointer {
+            Some(f) => {
+                self.sigs.push(sig.clone());
+                Callee::Indirect(f, dream_ir::SigId(self.sigs.len() as u32 - 1))
+            }
+            None => Callee::Func(self.cx.inst(InstKey { def: DefId::NONE, part: Part::Import(name, sig), args: &[] }).0),
+        };
+        self.b.call(callee, v, &sig.rets)
+    }
+    fn call_c_on_stack(&mut self, pointer: Option<Value>, name: Symbol, sig: &'static Sig, v: &[Value], manner: Manner) -> Vals {
+        let way = if manner == Manner::Waits { self.cx.lang.beside } else { self.cx.lang.through };
+        if way.is_none() || self.cx.opts.target.os != Os::Linux || name.as_str().ends_with('@') {
+            return self.call_c_here(pointer, name, sig, v);
+        }
+        let (here, away, after) = (self.b.join(0), self.b.join(0), self.b.join(sig.rets.len()));
+        self.b.set_cold(away);
+        let block = self.b.ins(Inst::ThreadPtr);
+        let current = self.b.load(Type::I64, block, 8 * CURRENT_WORD, Mem::natural(Type::I64));
+        let owner = if manner == Manner::Waits { self.b.i64(0) } else { self.b.load(Type::I64, block, 8 * STACK_WORD, Mem::natural(Type::I64)) };
+        let is_away = self.b.cmp(Cc::Ne, current, owner);
+        self.b.branch(is_away, away, here, Hint::Unlikely);
+        self.b.seal(away);
+        let first = pointer.is_some() as usize;
+        let align = sig.params.iter().map(|p| p.ty.bytes()).chain(sig.rets.iter().map(|t| t.bytes())).max().unwrap_or(8).max(8);
+        let slot = self.b.slot(EACH_IN_ENV * (first + v.len() + sig.rets.len()).max(1) as u64, align);
+        let at = |k: usize| Addr::slot(slot).add(EACH_IN_ENV as u32 * k as u32);
+        for (k, v) in pointer.iter().chain(v).enumerate() {
+            self.store(at(k), *v);
+        }
+        let env = self.pointer(at(0));
+        let env = self.b.cast(CastOp::PtrToInt, Type::I64, env);
+        let word = self.lay(Ty::USIZE);
+        let given = |v: Value| Operand { place: Place::Val(Vals::of(&[v])), lay: word, mode: Mode::Read };
+        let changes_itself = manner != Manner::Waits && self.cx.opts.target.arch == Arch::X64;
+        let part = if changes_itself { Part::AwayOnStack(name, sig) } else { Part::Away(name, sig) };
+        let (thunk, thunk_sig) = self.cx.inst(InstKey { def: DefId::NONE, part, args: &[] });
+        if changes_itself {
+            let top = self.call_def(self.cx.lang.free_stack, &[], vec![given(owner)], word, None, 0);
+            let top = self.read(top, word)[0];
+            self.b.store(current, block, 8 * STACK_WORD, Mem::natural(Type::I64));
+            self.b.call(Callee::Func(thunk), &[env, top], &thunk_sig.sig.rets);
+            self.b.store(owner, block, 8 * STACK_WORD, Mem::natural(Type::I64));
+        } else {
+            let code = self.b.ins(Inst::FuncAddr(thunk));
+            let code = self.b.cast(CastOp::PtrToInt, Type::I64, code);
+            let answer = self.lay(if manner == Manner::Waits { Ty::BOOL } else { Ty::UNIT });
+            let done = self.call_def(way, &[], vec![given(code), given(env)], answer, None, 0);
+            if manner == Manner::Waits {
+                let done = self.read(done, answer)[0];
+                let results = self.b.join(0);
+                self.b.branch(done, results, here, Hint::Likely);
+                self.b.seal(results);
+            }
+        }
+        let results: Vec<Value> = sig.rets.iter().enumerate().map(|(k, ty)| self.load(at(first + v.len() + k), *ty)).collect();
+        self.b.goto(after, &results);
+        self.b.seal(here);
+        let r = self.call_c_here(pointer, name, sig, v);
+        self.b.goto(after, &r);
+        self.b.seal(after)
+    }
+    pub fn call_away(&mut self, name: Symbol, sig: &'static Sig) {
+        let env = self.b.param(0);
+        let env = Addr::ptr(self.b.cast(CastOp::IntToPtr, Type::PTR, env));
+        let at = |k: usize| env.add(EACH_IN_ENV as u32 * k as u32);
+        let pointer = (name == dream_base::sym::EMPTY).then(|| self.load(at(0), Type::PTR));
+        let first = pointer.is_some() as usize;
+        let given: Vec<Value> = sig.params.iter().enumerate().map(|(k, p)| self.load(at(first + k), p.ty)).collect();
+        let r = self.call_c_here(pointer, name, sig, &given);
+        for (k, v) in r.iter().enumerate() {
+            self.store(at(first + given.len() + k), *v);
+        }
+        let zero = self.b.i64(0);
+        self.b.ret(&[zero]);
+    }
+    fn promote(&mut self, p: &mut Place, l: &mut Lay) {
+        if l.ty == Ty::F32 {
+            let v = self.read(*p, l)[0];
+            let v = self.b.cast(CastOp::FpExt, Type::F64, v);
+            (*p, *l) = (Place::Val(Vals::of(&[v])), self.lay(Ty::F64));
+        }
+    }
+
+    pub fn place_of_c(&mut self, args: &[ExprId], l: Lay) -> Place {
+        let ExprKind::Str(name) = self.kind(args[0]) else {
+            self.unsupported("a C variable whose name is not written out");
+            return self.dead_place(l);
+        };
+        let sig = Sig { conv: conv_of(self.cx.opts.target), ..Sig::default() };
+        let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Import(name, kept(sig)), args: &[] });
+        let g = self.cx.global(Global { name: format!("place.{name}"), data: vec![0; 8], align_log2: 3, writable: true, relocs: vec![(0, Sym::Func(f), 0)], ..Global::default() });
+        let p = self.b.ins(Inst::GlobalAddr(g, 0));
+        Place::Val(Vals::of(&[self.b.load(Type::PTR, p, 0, Mem::natural(Type::PTR))]))
+    }
+}

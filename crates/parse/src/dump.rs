@@ -168,6 +168,7 @@ impl Dump<'_> {
             ItemKind::Trait { .. } => "trait",
             ItemKind::Service { .. } => "service",
             ItemKind::Impl { .. } => "impl",
+            ItemKind::Foreign { .. } => "foreign",
             ItemKind::Law { .. } => "law",
             ItemKind::Test { .. } => "test",
             ItemKind::Use(_) => "use",
@@ -228,6 +229,10 @@ impl Dump<'_> {
                     d.generics(generics);
                     d.opt_ty("of", of);
                     d.opt_ty("for", ty);
+                    d.items(items);
+                }
+                ItemKind::Foreign { library, items, .. } => {
+                    d.line(None, &format!("library {}", escaped(library)));
                     d.items(items);
                 }
                 ItemKind::Law { params, body } => {

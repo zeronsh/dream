@@ -1,0 +1,24 @@
+@trusted
+
+use std.c.Foreign
+
+enum Wrong { Negative }
+
+service Journal {
+    fn write(line: str)
+}
+
+foreign fn root(x: f64) -> f64
+    fails Wrong
+{
+    if x < 0.0 { fail Wrong.Negative }
+    x.sqrt()
+}
+
+foreign fn noted(x: i32)
+    needs Journal
+{
+    Journal.write("{x}")
+}
+
+fn main() {}

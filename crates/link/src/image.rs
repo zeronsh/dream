@@ -1,5 +1,5 @@
 use crate::pieces::{Pieces, code_of};
-use crate::start::{self, SIGNAL_STACK_SIZE, THREAD_BLOCK_SIZE};
+use crate::start::{self, SIGNAL_STACK_SIZE};
 use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, debug, elf, macho, stack_needs};
 use dream_base::par::par_for;
 use dream_base::{BitSet, FxHashMap, SourceMap};
@@ -184,7 +184,7 @@ pub fn text_alignment(live: &Reachable, pieces: &Pieces) -> u32 {
 fn place_globals(p: &Program<'_>, order: &[GlobalId], readonly_start: u64, readonly_home: impl Fn(&Global) -> Home) -> Result<Globals, LinkError> {
     let mut sizes = [0; 4];
     sizes[Home::Readonly as usize] = readonly_start;
-    sizes[Home::Zeroed as usize] = THREAD_BLOCK_SIZE + SIGNAL_STACK_SIZE;
+    sizes[Home::Zeroed as usize] = start::thread_block_size(p.target) + SIGNAL_STACK_SIZE;
     let mut g = Globals { homes: Vec::with_capacity(order.len()), sizes };
     for &id in order {
         let d = &p.module.globals[id];

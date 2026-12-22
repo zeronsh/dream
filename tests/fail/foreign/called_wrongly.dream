@@ -1,0 +1,28 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+
+foreign "c" {
+    enum Seek: i32 { SET = 0, CUR = 1, END = 2 }
+    @flags
+    enum Open: i32 { CREAT = 64, TRUNC = 512 }
+    fn abs(x: i32) -> i32 needs ()
+    fn lseek(fd: i32, offset: i64, from: Seek) -> i64
+    fn open(path: CStr, flags: Open, ...) -> i32 fails i32 when result == -1
+    fn free(p: ptr<u8>?)
+}
+
+fn silent() { abs(1) }
+
+fn main()
+    needs Foreign
+{
+    abs(1.5)
+    abs(1, 2)
+    lseek(0, 0, 1)
+    open("x", Open.CREAT)
+    let path = "x".to_string()
+    open(path, Open.CREAT) else { return }
+    open("x", Open.CREAT, "a", [1, 2]) else { return }
+    free(0)
+}

@@ -68,10 +68,11 @@ const ITEMS: &[ForeignItem] = &[
     ForeignItem { words: &["private", "protected", "internal"], message: "everything is private to its module unless it is marked `pub`", change: Change::Delete, after: After::Item },
     ForeignItem { words: &["static", "final", "let", "var", "val", "global"], message: "there are no global variables: write `const NAME: Type = ..` for a fixed value, and pass anything that changes to the functions that use it", change: Change::Nothing, after: After::Skip },
     ForeignItem { words: &["async"], message: "there is no `async`: any function may wait if it `needs Io`", change: Change::Delete, after: After::Item },
-    ForeignItem { words: &["unsafe", "extern", "virtual", "abstract", "override"], message: "there is no such marker for a function", change: Change::Delete, after: After::Item },
+    ForeignItem { words: &["unsafe", "virtual", "abstract", "override"], message: "there is no such marker for a function", change: Change::Delete, after: After::Item },
+    ForeignItem { words: &["extern"], message: "what a library of C has is declared in `foreign \"NAME\" { .. }` with the name of the library, a function that C calls is a `foreign fn`: `dream guide foreign`", change: Change::Write("foreign"), after: After::Skip },
     ForeignItem { words: &["inline"], message: "a function is marked with `@inline`", change: Change::Write("@inline"), after: After::Item },
     ForeignItem { words: &["typedef", "alias"], message: "another name for a type is written `type Name = ..`", change: Change::Nothing, after: After::Skip },
-    ForeignItem { words: &["union", "variant"], message: "a value that is one of several things is an `enum`", change: Change::Nothing, after: After::Skip },
+    ForeignItem { words: &["union", "variant"], message: "a value that is one of several things is an `enum`; a union of C is a `foreign union`", change: Change::Nothing, after: After::Skip },
     ForeignItem { words: &["macro_rules"], message: "a macro is a function over tokens: `macro name(input: Tokens) -> Code { .. }`", change: Change::Nothing, after: After::Skip },
     ForeignItem { words: &["extension", "extend"], message: "methods are added to a type with `impl Type { .. }`", change: Change::Nothing, after: After::Skip },
 ];

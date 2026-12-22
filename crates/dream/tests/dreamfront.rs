@@ -72,7 +72,7 @@ fn tokens(id: FileId, sources: &SourceMap) -> Option<String> {
 
 fn tree(id: FileId, sources: &SourceMap) -> Option<String> {
     let file = sources.file(id);
-    is_accepted(id, sources).then(|| dream_parse::dump::tree(&dream_parse::parse_file(id, file).0, file.base))
+    is_accepted(id, sources).then(|| dream_parse::dump::tree(&dream_parse::parse_as_written(id, file).0, file.base))
 }
 
 fn formatted(id: FileId, sources: &SourceMap) -> Option<String> {

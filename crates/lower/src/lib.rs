@@ -1,5 +1,6 @@
 mod abi;
 mod boxed;
+mod c;
 mod call;
 mod choose;
 mod claims;
@@ -34,8 +35,8 @@ pub use show::{Memory, Recorded};
 use kept::Numbering;
 use dream_base::{BitSet, Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;
-use dream_obj::Target;
-use dream_thir::{Bodies, DefId, ExprKind, FnFlavor, FnSig, Program};
+use dream_obj::{Form, Target};
+use dream_thir::{Bodies, CFn, DefId, ExprKind, FnFlavor, FnSig, Program};
 use entry::Compiled;
 
 pub fn lower(p: &Program, sources: &SourceMap, opts: Opts) -> (Module, Vec<Diag>) {
@@ -49,11 +50,17 @@ pub fn lower_with(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: O
 
 pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: Opts) -> (Module, Option<Kept>, Vec<Diag>) {
     let cx = Cx::new(p, bodies, sources, opts);
-    let part = if opts.tests { Part::TestEntry } else { Part::Entry };
-    if !opts.tests && p.main.is_none() {
-        return (Module::default(), None, vec![Diag::error("E0904", dream_base::Span::NONE, "the program has no `main` function")]);
-    }
-    let def = if opts.tests { DefId::NONE } else { p.main.unwrap() };
+    let (part, def) = match p.main {
+        _ if opts.tests => (Part::TestEntry, DefId::NONE),
+        _ if opts.target.form == Form::Library => {
+            if let Some(d) = wrong_exports(&cx, p) {
+                return (Module::default(), None, vec![d]);
+            }
+            (Part::Exports, DefId::NONE)
+        }
+        Some(main) => (Part::Entry, main),
+        None => return (Module::default(), None, vec![Diag::error("E0904", dream_base::Span::NONE, "the program has no `main` function")]),
+    };
     let (root, _) = cx.inst(InstKey { def, part, args: &[] });
     let bodies = run_queue(&cx);
     check_lengths(&cx, p, sources);
@@ -63,6 +70,38 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
     }
     let Assembled { module, numbering, .. } = assemble(&cx, bodies, root);
     (module, Some(Kept::new(cx, numbering)), diags)
+}
+
+pub fn scalar_size(t: dream_thir::Ty) -> u64 {
+    use dream_thir::{FloatTy, TyKind};
+    match t.kind() {
+        TyKind::Int(i) => i.bits() as u64 / 8,
+        TyKind::Float(FloatTy::F32) => 4,
+        TyKind::Float(FloatTy::F64) => 8,
+        _ => 1,
+    }
+}
+
+pub fn numbers(p: &Program, sources: &SourceMap, target: Target, of: &[DefId]) -> Vec<Option<i64>> {
+    let cx = Cx::new(p, p, sources, Opts { target, ..Opts::default() });
+    let value = |d: &DefId| {
+        let bytes = consts::bytes_of(&cx, (*d, &[], consts::WHOLE), p.consts[d]).ok()?;
+        let mut all = [if bytes.last()? >> 7 != 0 { 0xff } else { 0 }; 8];
+        all[..bytes.len()].copy_from_slice(&bytes);
+        Some(i64::from_le_bytes(all))
+    };
+    of.iter().map(value).collect()
+}
+
+fn wrong_exports(cx: &Cx, p: &Program) -> Option<Diag> {
+    let mut seen: FxHashMap<dream_base::Symbol, DefId> = FxHashMap::default();
+    for (d, name) in cx.exports() {
+        if let Some(old) = seen.insert(name, d) {
+            return Some(Diag::error("E0722", p.defs[d].span, format!("two functions leave the library as `{name}`; `@symbol(\"..\")` gives one of them another name")).label(p.defs[old].span, "the other one"));
+        }
+    }
+    let nothing = || Diag::error("E0904", dream_base::Span::NONE, "the library has no function that others can call").note("a function leaves a library when it is declared with `pub foreign fn`");
+    seen.is_empty().then(nothing)
 }
 
 pub fn lower_recorded<'a>(p: &'a Program, sources: &'a SourceMap, opts: Opts) -> Option<Recorded<'a>> {
@@ -100,13 +139,19 @@ pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target) -> (Vec<
 }
 
 pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: impl Iterator<Item = DefId>) {
+    let of: Vec<DefId> = of.collect();
+    let is_called = |d: &DefId| p.fns.get(d).is_some_and(|s| matches!(s.c, Some(CFn::Called { .. }))) && p.body(*d).is_some() && !is_generic(p, *d) && is_users(p, sources, *d);
+    let of_c: Vec<DefId> = of.iter().copied().filter(is_called).collect();
     if let Some(main) = p.main {
         cx.inst(InstKey { def: main, part: Part::Entry, args: &[] });
     } else {
         let alone = |d: DefId, s: &FnSig| s.flavor == FnFlavor::Normal && s.generator.is_none() && s.intrinsic.is_none() && s.needs.is_empty() && !is_generic(p, d) && is_users(p, sources, d) && !p.services.contains_key(&p.defs[d].parent);
-        for d in of.filter(|d| p.body(*d).is_some() && p.fns.get(d).is_some_and(|s| alone(*d, s))) {
+        for d in of.into_iter().filter(|d| p.body(*d).is_some() && p.fns.get(d).is_some_and(|s| alone(*d, s))) {
             cx.inst(InstKey { def: d, part: Part::Fn, args: &[] });
         }
+    }
+    for d in of_c {
+        cx.inst(InstKey { def: d, part: Part::Called, args: &[] });
     }
     if !cx.tests().is_empty() {
         cx.inst(InstKey { def: DefId::NONE, part: Part::TestEntry, args: &[] });

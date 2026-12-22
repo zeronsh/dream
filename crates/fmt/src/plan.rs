@@ -337,7 +337,7 @@ impl Planner<'_> {
                 }
                 let close = self.toks.all[open].close_index();
                 let body = f.body_tokens.start as usize;
-                self.head(after_attrs, close + 1, body, if f.body.is_some() { Body::AtEnd } else { Body::Absent });
+                self.head(after_attrs, close + 1, body, if f.body.is_some() && !f.body_tokens.is_empty() { Body::AtEnd } else { Body::Absent });
             }
             ItemKind::Struct { fields, invariants, tuple, .. } => {
                 if tuple {
@@ -387,7 +387,7 @@ impl Planner<'_> {
                     }
                 }
             }
-            ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } | ItemKind::Impl { items, .. } => {
+            ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } | ItemKind::Impl { items, .. } | ItemKind::Foreign { items, .. } => {
                 let Some(open) = self.head(after_attrs, name + 1, end, Body::NextBrace) else { return };
                 if matches!(item.kind, ItemKind::Impl { .. }) {
                     self.impl_head(after_attrs, open);

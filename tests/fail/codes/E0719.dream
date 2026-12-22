@@ -1,0 +1,13 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+
+foreign "c" {
+    fn puts(text: CStr) -> i32
+}
+
+fn main()
+    needs Foreign
+{
+    puts("one\0two")
+}

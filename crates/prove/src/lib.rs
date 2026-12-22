@@ -275,6 +275,13 @@ impl<'p> Prover<'p> {
     }
 }
 
+fn believes_c(p: &Program, d: DefId) -> bool {
+    let sig = &p.fns[&d];
+    let cstr = p.lang.items.get(&dream_base::sym::CSTR);
+    let says = |q: &Param| q.mode == Mode::Mut || matches!(q.ty.kind(), TyKind::View(_)) || q.ty.as_adt().is_some_and(|(a, _)| Some(&a) == cstr);
+    let asks = || p.body(d).is_some_and(|b| !b.requires.is_empty() || !b.raw_requires.is_empty());
+    matches!(sig.c, Some(CFn::Called { .. })) && (sig.params.iter().any(says) || asks())
+}
 pub fn conditions_of_trusted(p: &Program) -> Conditions {
     if !p.trusts() {
         return Conditions::default();
@@ -284,6 +291,9 @@ pub fn conditions_of_trusted(p: &Program) -> Conditions {
     let mut shared: Vec<DefId> = p.adts.keys().copied().filter(|d| p.defs[*d].shared && own(*d)).collect();
     shared.sort();
     all.assumed.extend(shared.into_iter().map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("several threads may use it at once"), raw: true }));
+    let mut called: Vec<DefId> = p.fns.keys().copied().filter(|d| p.is_trusted(*d) && believes_c(p, *d)).collect();
+    called.sort();
+    all.assumed.extend(called.into_iter().map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("C passes what the parameters say"), raw: true }));
     all
 }
 pub fn conditions(p: &Program, of: impl Fn(DefId) -> bool) -> Conditions {

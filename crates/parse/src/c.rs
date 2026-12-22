@@ -1,0 +1,696 @@
+use super::*;
+use dream_ast::attribute::{C_IMPORT, C_NUMBER, C_OPAQUE, C_STRUCT, C_UNION};
+use token::link_brackets;
+
+const INTRINSICS: &str = "std.intrinsics";
+const C: &str = "std.c";
+const MORE: &str = "...";
+const AT_HOME: [(&str, &str); 11] = [
+    ("Eq", "std.traits"),
+    ("BitOr", "std.traits"),
+    ("BitAnd", "std.traits"),
+    ("BitXor", "std.traits"),
+    ("Debug", "std.fmt"),
+    ("Fmt", "std.fmt"),
+    ("shown_number", C),
+    ("shown_flags", C),
+    ("member_of", C),
+    ("change_member", C),
+    ("empty_union", C),
+];
+
+#[derive(Clone, Copy)]
+pub(crate) struct Library {
+    name: Symbol,
+    needs: Option<List<TyId>>,
+}
+
+#[derive(Clone, Copy)]
+enum Given {
+    Value,
+    Address,
+    Changed,
+    Slice,
+    Text,
+    Callback(u32),
+    User(Name),
+}
+
+struct Failure {
+    ty: TyId,
+    cond: ExprId,
+}
+
+struct Weave {
+    toks: Vec<Token>,
+    span: Span,
+}
+impl Weave {
+    fn text(&mut self, text: &str) -> &mut Weave {
+        let lexed = lexer::lex(text, 0).tokens;
+        self.toks.extend(lexed.into_iter().filter(|t| t.kind != Eof).enumerate().map(|(i, mut t)| {
+            t.nl &= i > 0 || text.starts_with('\n');
+            if t.kind == Ident
+                && let Some((name, home)) = AT_HOME.iter().find(|n| n.0 == t.sym().as_str())
+            {
+                t.val = at_home(name, home).0;
+            }
+            Token { lo: self.span.lo, hi: self.span.hi, ..t }
+        }));
+        self
+    }
+    fn written(&mut self, toks: &[Token]) -> &mut Weave {
+        self.toks.extend(toks.iter().map(|t| Token { nl: false, ..*t }));
+        self
+    }
+    fn string(&mut self, text: Symbol) -> &mut Weave {
+        self.toks.push(Token::synth(Str, text, self.span));
+        self
+    }
+    fn name(&mut self, name: Name) -> &mut Weave {
+        self.toks.push(Token::synth(Ident, name.sym, name.span));
+        self
+    }
+}
+
+fn at_home(name: &str, home: &str) -> Symbol {
+    Symbol::intern(&format!("{name}#{home}"))
+}
+
+impl Parser<'_> {
+    pub(crate) fn at_foreign(&self, i: usize) -> bool {
+        let (t, next) = (self.token_at(i), self.token_at(i + 1));
+        t.kind == Ident && t.val == sym::FOREIGN.0 && !next.nl && (matches!(next.kind, Str | KwFn | LBrace) || self.at_type_of_c(i + 1))
+    }
+    fn at_type_of_c(&self, i: usize) -> bool {
+        let t = self.token_at(i);
+        matches!(t.kind, KwStruct | KwEnum | KwType) || t.kind == Ident && t.val == sym::UNION.0 && self.token_at(i + 1).kind == Ident
+    }
+    pub(crate) fn foreign_type(&mut self, attrs: List<Attr>, is_pub: bool, start: usize, s: Span) -> R<Option<(Name, ItemKind)>> {
+        if !self.at_foreign(self.i) || !self.at_type_of_c(self.i + 1) {
+            return Ok(None);
+        }
+        self.bump();
+        self.ast.speaks_c = true;
+        let mut items = vec![];
+        self.member(Library { name: sym::EMPTY, needs: None }, (attrs, is_pub, start, s), &mut items)?;
+        if self.as_written {
+            let own = items.last().map(|i| self.ast.items[*i]);
+            self.ast.items.raw.pop();
+            return Ok(own.map(|i| (i.name, i.kind)));
+        }
+        let items = self.ast.item_lists.extend(items);
+        Ok(Some((Name { sym: sym::EMPTY, span: s }, ItemKind::Foreign { library: sym::EMPTY, alone: true, items })))
+    }
+    pub(crate) fn foreign_block_or_fn(&mut self, s: Span) -> R<(Name, ItemKind)> {
+        let word = self.bump().span();
+        self.ast.speaks_c = true;
+        if self.at(KwFn) {
+            return self.func(FnFlavor::Normal);
+        }
+        if self.at(LBrace) {
+            let d = Diag::error("E0017", word, "a `foreign` block names its library: `foreign \"c\" { .. }`");
+            self.report(d);
+            return Err(());
+        }
+        let library = self.bump();
+        let mut needs = None;
+        if self.eat(KwNeeds) {
+            needs = Some(self.needs_or_none()?);
+        }
+        let library = Library { name: library.sym(), needs };
+        let mut items = vec![];
+        self.expect(LBrace)?;
+        self.within(true, |p| {
+            while !p.at(RBrace) && !p.at_end() {
+                if p.eat(Semi) {
+                    continue;
+                }
+                let (at, stmts, made) = (p.i, p.ast.stmts.raw.len(), p.ast.items.len());
+                if p.member_of(library, &mut items).is_err() {
+                    p.drop_items(stmts, made);
+                    items.retain(|i: &ItemId| (i.0 as usize) < made);
+                    p.recover_item(at);
+                }
+            }
+            Ok(())
+        })?;
+        self.expect(RBrace)?;
+        let items = self.ast.item_lists.extend(items);
+        Ok((Name { sym: sym::EMPTY, span: s }, ItemKind::Foreign { library: library.name, alone: false, items }))
+    }
+    fn needs_or_none(&mut self) -> R<List<TyId>> {
+        let l = self.ty_seq()?;
+        let nothing = matches!(self.ast.ty_lists[l], [t] if self.ast.tys[t].kind == TyKind::Tuple(List::EMPTY));
+        Ok(if nothing { List::EMPTY } else { l })
+    }
+
+    fn member_of(&mut self, library: Library, out: &mut Vec<ItemId>) -> R<()> {
+        let (s, start) = (self.span(), self.i);
+        let attrs = self.attrs()?;
+        let is_pub = self.eat(KwPub);
+        self.member(library, (attrs, is_pub, start, s), out)
+    }
+    fn member(&mut self, library: Library, (attrs, is_pub, start, s): (List<Attr>, bool, usize, Span), out: &mut Vec<ItemId>) -> R<()> {
+        let t = self.tok();
+        let mut mark = None;
+        let (name, kind) = match t.kind {
+            KwFn => {
+                mark = Some(C_IMPORT);
+                self.foreign_fn(library, attrs)?
+            }
+            KwStruct => {
+                mark = Some(C_STRUCT);
+                self.strukt(false)?
+            }
+            KwType => {
+                self.bump();
+                let name = self.ident()?;
+                if self.eat(Eq) {
+                    (name, ItemKind::TypeAlias { generics: Generics::default(), ty: self.ty()?, bounds: List::EMPTY })
+                } else {
+                    mark = Some(C_OPAQUE);
+                    (name, ItemKind::Struct { generics: Generics::default(), fields: List::EMPTY, invariants: List::EMPTY, linear: false, tuple: false })
+                }
+            }
+            KwConst => self.item_kind(s)?,
+            KwLet => self.variable(library, attrs)?,
+            KwEnum => {
+                let is_flags = |a: &Attr| a.name.sym == sym::FLAGS && a.args.is_empty();
+                let flags = self.ast.attrs[attrs].iter().any(is_flags);
+                if let Some(a) = self.ast.attrs[attrs].iter().find(|a| !is_flags(a)).copied() {
+                    self.report(Diag::error("E0104", a.span, "an `enum` of C knows only `@flags`"));
+                }
+                return self.numbers(flags, (attrs, is_pub, start, s), out);
+            }
+            Ident if t.val == sym::UNION.0 && self.nth(1).kind == Ident => {
+                self.bump();
+                return self.union((attrs, is_pub, start, s), out);
+            }
+            _ => return self.unexpected("what C has: `fn`, `type`, `struct`, `union`, `enum`, `const` or `let`"),
+        };
+        let attrs = match mark {
+            Some(mark) if !self.as_written => self.marked(attrs, mark, name.span),
+            _ => attrs,
+        };
+        let tokens = TokenRange { start: start as u32, end: self.i as u32 };
+        out.push(self.ast.items.push(Item { kind, name, span: self.spanning(s), is_pub, attrs, tokens }));
+        Ok(())
+    }
+    pub(crate) fn marked(&mut self, attrs: List<Attr>, mark: Symbol, span: Span) -> List<Attr> {
+        let mark = Attr { name: Name { sym: mark, span }, args: List::EMPTY, arguments: TokenRange::default(), applied: true, span };
+        let all: Vec<Attr> = self.ast.attrs[attrs].iter().copied().chain([mark]).collect();
+        self.ast.attrs.extend(all)
+    }
+
+    fn made(&mut self, kind: ExprKind, span: Span) -> ExprId {
+        self.ast.exprs.push(Expr { kind, span })
+    }
+    fn made_path(&mut self, name: Symbol, span: Span) -> Path {
+        let start = self.ast.segs.raw.len() as u32;
+        self.ast.segs.raw.push(PathSeg { name: Name { sym: name, span }, args: List::EMPTY });
+        Path { segs: List::new(start, 1), span }
+    }
+    fn made_name(&mut self, name: Symbol, span: Span) -> ExprId {
+        let path = self.made_path(name, span);
+        self.made(ExprKind::Path(path), span)
+    }
+    fn made_call(&mut self, name: Symbol, args: &[(Mode, ExprId)], span: Span) -> ExprId {
+        let callee = self.made_name(name, span);
+        let args = self.ast.args.extend(args.iter().map(|(mode, value)| Arg { name: Name::NONE, mode: *mode, value: *value }));
+        self.made(ExprKind::Call { callee, args }, span)
+    }
+    fn made_let(&mut self, name: Name, mutable: bool, ty: TyId, init: ExprId) -> Stmt {
+        let pat = self.ast.pats.push(Pat { kind: PatKind::Bind { name, mode: Mode::Read, sub: PatId::NONE }, span: name.span });
+        Stmt { kind: StmtKind::Let { pat, mutable, ty, init, els: ExprId::NONE, ghost: false }, span: name.span }
+    }
+    fn made_block(&mut self, stmts: Vec<Stmt>, tail: ExprId, span: Span) -> ExprId {
+        let stmts = self.ast.stmts.extend(stmts);
+        self.made(ExprKind::Block { stmts, tail }, span)
+    }
+    fn made_ty(&mut self, name: Symbol, args: &[TyId], span: Span) -> TyId {
+        let args = self.ast.generic_args.extend(args.iter().map(|t| GenericArg::Ty(*t)).collect::<Vec<_>>());
+        let start = self.ast.segs.raw.len() as u32;
+        self.ast.segs.raw.push(PathSeg { name: Name { sym: name, span }, args });
+        self.ast.tys.push(Ty { kind: TyKind::Path(Path { segs: List::new(start, 1), span }), span })
+    }
+
+    fn symbol(&mut self, attrs: List<Attr>, name: Name, library: Library) -> Symbol {
+        let given = self.ast.attrs[attrs].iter().find(|a| a.name.sym == sym::SYMBOL).copied();
+        let given = given.and_then(|a| match self.ast.expr_lists[a.args] {
+            [e] => if let ExprKind::Str(s) = self.ast.exprs[e].kind { Some(s) } else { None },
+            _ => None,
+        });
+        Symbol::intern(&format!("{}@{}", given.unwrap_or(name.sym), library.name))
+    }
+
+    pub(crate) fn foreign_fn_ty(&mut self) -> R<TyKind> {
+        self.ast.speaks_c = true;
+        let s = self.bump().span();
+        let written = self.fn_ty()?;
+        let TyKind::Fn { params, ret, needs, fails, .. } = written else { return Err(()) };
+        let clause = self.ast.ty_lists[needs].first().or(self.ast.ty_lists[fails].first()).copied();
+        if let Some(t) = clause {
+            let s = self.ast.tys[t].span;
+            return self.err("E0017", s, "the type of a C function has no clauses: C knows neither services nor errors");
+        }
+        if self.as_written {
+            return Ok(written);
+        }
+        let mut given = vec![];
+        for p in self.ast.fn_ty_params[params].to_vec() {
+            given.push(match self.ast.tys[p.ty].kind {
+                TyKind::View(inner) => self.made_ty(sym::PTR, &[inner], s),
+                _ if p.mode == Mode::Mut => self.made_ty(sym::PTR, &[p.ty], s),
+                _ => p.ty,
+            });
+        }
+        let given = self.ast.ty_lists.extend(given);
+        let given = self.ast.tys.push(Ty { kind: TyKind::Tuple(given), span: s });
+        let ret = if ret.is_some() { ret } else { self.ast.tys.push(Ty { kind: TyKind::Tuple(List::EMPTY), span: s }) };
+        let t = self.made_ty(at_home("Function", C), &[given, ret], s);
+        Ok(self.ast.tys[t].kind)
+    }
+
+    fn foreign_fn(&mut self, library: Library, attrs: List<Attr>) -> R<(Name, ItemKind)> {
+        self.expect(KwFn)?;
+        let name = self.ident()?;
+        let mut generics = self.generics()?;
+        let from = self.params.len();
+        let mut outs: Vec<Param> = vec![];
+        let mut given: Vec<(Name, Given)> = vec![];
+        let mut variadic = None;
+        let mut callback: Option<Name> = None;
+        let mut written: Vec<Param> = vec![];
+        self.delimited(LParen, false, |p| {
+            if p.at(DotDot) && p.nth(1).kind == Dot {
+                let s = p.bump().span();
+                p.bump();
+                variadic = Some(p.spanning(s));
+                let ty = p.made_ty(Symbol::intern(MORE), &[], s);
+                written.push(Param { name: Name { sym: Symbol::intern(MORE), span: s }, mode: Mode::Read, ty, default: ExprId::NONE });
+                return Ok(None);
+            }
+            if let Some(s) = variadic {
+                return p.err("E0017", s, "`...` stands at the end of the parameters");
+            }
+            let first = p.span();
+            let is_out = p.at_word(sym::OUT_WORD) && p.nth(1).kind == Ident;
+            if is_out {
+                p.bump();
+            }
+            let mode = p.mode();
+            let name = p.ident()?;
+            let shown = written.len();
+            written.push(Param { name: if is_out { Name { sym: name.sym, span: first } } else { name }, mode, ty: TyId::NONE, default: ExprId::NONE });
+            if name.sym == sym::USER && !p.at(Colon) {
+                given.push((name, Given::User(name)));
+                written[shown].ty = p.made_ty(name.sym, &[], name.span);
+                return Ok(None);
+            }
+            p.expect(Colon)?;
+            let is_of_c = p.at_word(sym::FOREIGN);
+            let mut ty = p.ty()?;
+            written[shown].ty = ty;
+            if let TyKind::Fn { params, .. } = p.ast.tys[ty].kind
+                && !is_of_c
+            {
+                let (at, rest) = p.without_user(ty, params)?;
+                if callback.replace(name).is_some() {
+                    return p.err("E0017", name.span, "C passes one `user` pointer, which can carry one callback");
+                }
+                ty = rest;
+                given.push((name, Given::Callback(at)));
+                let default = ExprId::NONE;
+                return Ok(Some(Param { name, mode, ty, default }));
+            }
+            let how = match (mode, p.ast.tys[ty].kind) {
+                _ if is_out => Given::Changed,
+                (_, TyKind::Slice(_)) => Given::Slice,
+                (Mode::Mut, _) => Given::Changed,
+                (_, TyKind::View(inner)) => {
+                    ty = inner;
+                    Given::Address
+                }
+                (_, TyKind::Path(path)) if p.ast.single_ident(path).is_some_and(|n| n.sym == sym::STR) => Given::Text,
+                _ => Given::Value,
+            };
+            given.push((name, how));
+            let default = if p.eat(Eq) { p.expr()? } else { ExprId::NONE };
+            written[shown].default = default;
+            let param = Param { name, mode, ty, default };
+            if is_out {
+                outs.push(param);
+                return Ok(None);
+            }
+            Ok(Some(param))
+        }, |p, x| p.params.extend(x))?;
+        let end = self.prev;
+        for (name, how) in &mut given {
+            if let Given::User(carried) = how {
+                let Some(c) = callback else {
+                    return self.err("E0017", name.span, "`user` is the pointer that C passes on to a callback: a parameter of the type `fn(user, ..)` belongs to it");
+                };
+                *carried = c;
+            }
+        }
+        if let Some(c) = callback
+            && !given.iter().any(|g| matches!(g.1, Given::User(_)))
+        {
+            return self.err("E0017", c.span, format!("where does C take the pointer that it passes to `{}`? write `user` in its place among the parameters", c.sym));
+        }
+        if let Some(span) = variadic
+            && !self.as_written
+        {
+            let more = Name { sym: Symbol::intern(MORE), span };
+            let ty = self.made_ty(more.sym, &[], span);
+            self.params.push(Param { name: more, mode: Mode::Read, ty, default: ExprId::NONE });
+            let own = GenericParam { name: more, bounds: List::EMPTY, const_ty: TyId::NONE };
+            let all: Vec<GenericParam> = self.ast.generic_params[generics.params].iter().copied().chain([own]).collect();
+            generics.params = self.ast.generic_params.extend(all);
+        }
+        let params = self.ast.params.commit(&mut self.params, from);
+        let result = if self.eat(Arrow) { self.ty()? } else { TyId::NONE };
+        let mut needs = library.needs;
+        let mut failures = vec![];
+        let (mut requires, mut ensures) = (vec![], vec![]);
+        loop {
+            match self.peek() {
+                KwNeeds => {
+                    self.bump();
+                    needs = Some(self.needs_or_none()?);
+                }
+                KwFails => {
+                    self.bump();
+                    let ty = self.ty()?;
+                    if !self.eat_word(sym::WHEN) {
+                        let s = self.ast.tys[ty].span;
+                        return self.err("E0017", s, "C does not say when a function fails: write the condition, as in `fails Status when result != Status.OK`");
+                    }
+                    failures.push(Failure { ty, cond: self.in_head(|p| p.expr())? });
+                }
+                KwRequires => {
+                    self.bump();
+                    requires.push(self.in_head(|p| p.expr())?);
+                }
+                KwEnsures => {
+                    self.bump();
+                    ensures.push(self.in_head(|p| p.expr())?);
+                }
+                KwWhere => self.wheres(&mut generics)?,
+                _ => break,
+            }
+        }
+        if self.at(LBrace) {
+            let s = self.span();
+            return self.err("E0017", s, format!("`{}` is written in C and has no body here; a function of Dream that C calls is declared outside of the block, with `foreign fn`", name.sym));
+        }
+        if !self.cur.nl && !matches!(self.peek(), RBrace | Eof | Semi) {
+            return self.unexpected("the next declaration on a line of its own");
+        }
+        let symbol = self.symbol(attrs, name, library);
+        let waits = needs.is_some_and(|l| self.ast.ty_lists[l].iter().any(|t| matches!(self.ast.tys[*t].kind, TyKind::Path(p) if self.ast.single_ident(p).is_some_and(|n| n.sym == sym::IO))));
+        let refused = if variadic.is_some() { Some("takes any number of arguments") } else { callback.map(|_| "calls back") };
+        if let Some(why) = refused.filter(|_| waits) {
+            return self.err("E0017", name.span, format!("`{}` {why}, so it cannot run beside the other tasks: leave out `needs Io`", name.sym));
+        }
+        if self.as_written {
+            let params = self.ast.params.extend(written);
+            let fails = self.ast.ty_lists.extend(failures.iter().map(|f| f.ty).collect::<Vec<_>>());
+            let requires = self.ast.expr_lists.extend(requires.into_iter().chain(failures.iter().map(|f| f.cond)));
+            let ensures = self.ast.expr_lists.extend(ensures);
+            let needs = needs.unwrap_or(List::EMPTY);
+            return Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret: result, needs, fails, requires, ensures, body: ExprId::NONE, body_tokens: TokenRange::default() })));
+        }
+        let (ret, body) = self.crossing(name, symbol, &given, variadic, waits, &outs, result, &failures);
+        let needs = needs.unwrap_or_else(|| {
+            let t = self.made_ty(at_home("Foreign", C), &[], end);
+            self.ast.ty_lists.extend([t])
+        });
+        let fails = self.ast.ty_lists.extend(failures.iter().map(|f| f.ty).collect::<Vec<_>>());
+        let requires = self.ast.expr_lists.extend(requires);
+        let ensures = self.ast.expr_lists.extend(ensures);
+        Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret, needs, fails, requires, ensures, body, body_tokens: TokenRange::default() })))
+    }
+
+    fn without_user(&mut self, ty: TyId, params: List<FnTyParam>) -> R<(u32, TyId)> {
+        let span = self.ast.tys[ty].span;
+        let is_user = |a: &Ast, p: &FnTyParam| matches!(a.tys[p.ty].kind, TyKind::Path(path) if a.single_ident(path).is_some_and(|n| n.sym == sym::USER));
+        let all = self.ast.fn_ty_params[params].to_vec();
+        let Some(at) = all.iter().position(|p| is_user(self.ast, p)) else {
+            return self.err("E0017", span, "C calls the address of a function: write `foreign fn(..)` for its type, or `fn(user, ..)` where C passes on a pointer of the caller, which then carries a closure");
+        };
+        if self.as_written {
+            return Ok((0, ty));
+        }
+        let rest: Vec<FnTyParam> = all.into_iter().filter(|p| !is_user(self.ast, p)).collect();
+        let rest = self.ast.fn_ty_params.extend(rest);
+        let mut kind = self.ast.tys[ty].kind;
+        if let TyKind::Fn { params, .. } = &mut kind {
+            *params = rest;
+        }
+        let views = self.ast.fn_ty_params[rest].iter().take(24).enumerate().map(|(i, p)| (matches!(self.ast.tys[p.ty].kind, TyKind::View(_)) as u32) << i);
+        let how = at as u32 | views.sum::<u32>() << 8;
+        Ok((how, self.ast.tys.push(Ty { kind, span })))
+    }
+    fn tells_nothing_else(&self, f: &Failure) -> bool {
+        let ExprKind::Binary(BinOp::Ne, a, b) = self.ast.exprs[f.cond].kind else { return false };
+        [a, b].into_iter().any(|e| matches!(self.ast.exprs[e].kind, ExprKind::Path(p) if self.ast.single_ident(p).is_some_and(|n| n.sym == sym::RESULT)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn crossing(&mut self, name: Name, symbol: Symbol, given: &[(Name, Given)], variadic: Option<Span>, waits: bool, outs: &[Param], result: TyId, failures: &[Failure]) -> (TyId, ExprId) {
+        let s = name.span;
+        let mut stmts = vec![];
+        for o in outs {
+            let zero = self.made_call(at_home("zeroed", INTRINSICS), &[], o.name.span);
+            stmts.push(self.made_let(o.name, true, o.ty, zero));
+        }
+        let mut args = vec![];
+        for &(name, how) in given {
+            let s = name.span;
+            let v = self.made_name(name.sym, s);
+            args.push(match how {
+                Given::Value => v,
+                Given::Address => self.made_call(at_home("addr_of", INTRINSICS), &[(Mode::Read, v)], s),
+                Given::Changed => self.made_call(at_home("addr_of_mut", INTRINSICS), &[(Mode::Mut, v)], s),
+                Given::Slice => self.made_call(at_home("slice_ptr", INTRINSICS), &[(Mode::Read, v)], s),
+                Given::Callback(at) => {
+                    let at = self.made(ExprKind::Int { value: at as u64, suffix: sym::EMPTY }, s);
+                    self.made_call(at_home("foreign_closure", INTRINSICS), &[(Mode::Read, v), (Mode::Read, at)], s)
+                }
+                Given::User(callback) => {
+                    let v = self.made_name(callback.sym, s);
+                    self.made_call(at_home("addr_of", INTRINSICS), &[(Mode::Read, v)], s)
+                }
+                Given::Text => {
+                    let bytes = self.made_call(at_home("str_bytes", INTRINSICS), &[(Mode::Read, v)], s);
+                    self.made_call(at_home("slice_ptr", INTRINSICS), &[(Mode::Read, bytes)], s)
+                }
+            });
+        }
+        let args = self.ast.expr_lists.extend(args);
+        let args = self.made(ExprKind::Tuple(args), s);
+        let symbol = self.made(ExprKind::Str(symbol), s);
+        let call = match variadic {
+            Some(at) => {
+                let more = self.made_name(Symbol::intern(MORE), at);
+                self.made_call(at_home("foreign_variadic", INTRINSICS), &[(Mode::Read, symbol), (Mode::Read, args), (Mode::Read, more)], s)
+            }
+            None => self.made_call(at_home(if waits { "foreign_waits" } else { "foreign" }, INTRINSICS), &[(Mode::Read, symbol), (Mode::Read, args)], s),
+        };
+        let r = Name { sym: sym::RESULT, span: s };
+        let unit = self.ast.tys.push(Ty { kind: TyKind::Tuple(List::EMPTY), span: s });
+        stmts.push(self.made_let(r, false, if result.is_some() { result } else { unit }, call));
+        for f in failures {
+            let named = |t: TyId| if t.is_some() && let TyKind::Path(p) = self.ast.tys[t].kind { self.ast.segs[p.segs].last().map(|s| s.name.sym) } else { None };
+            let span = self.ast.tys[f.ty].span;
+            let error = if named(f.ty).is_some_and(|n| n.as_str() == "Errno") && named(result) != named(f.ty) {
+                self.made_call(at_home("last_errno", C), &[], span)
+            } else {
+                self.made_name(sym::RESULT, span)
+            };
+            let fail = self.made(ExprKind::Fail(error), span);
+            let then = self.made_block(vec![], fail, span);
+            let check = self.made(ExprKind::If { cond: f.cond, then, els: ExprId::NONE }, span);
+            stmts.push(Stmt { kind: StmtKind::Expr(check), span });
+        }
+        let is_kept = result.is_some() && !failures.iter().any(|f| self.tells_nothing_else(f));
+        let mut tys = vec![];
+        let mut values = vec![];
+        if is_kept {
+            tys.push(result);
+            values.push(self.made_name(sym::RESULT, s));
+        }
+        for o in outs {
+            tys.push(o.ty);
+            let v = self.made_name(o.name.sym, o.name.span);
+            values.push(self.made(ExprKind::Move(v), o.name.span));
+        }
+        let (ty, tail) = match (&tys[..], &values[..]) {
+            ([], _) => (TyId::NONE, ExprId::NONE),
+            ([t], [v]) => (*t, *v),
+            _ => {
+                let kind = TyKind::Tuple(self.ast.ty_lists.extend(tys));
+                let values = self.ast.expr_lists.extend(values);
+                (self.ast.tys.push(Ty { kind, span: s }), self.made(ExprKind::Tuple(values), s))
+            }
+        };
+        (ty, self.made_block(stmts, tail, s))
+    }
+
+    fn variable(&mut self, library: Library, attrs: List<Attr>) -> R<(Name, ItemKind)> {
+        self.expect(KwLet)?;
+        let name = self.ident()?;
+        self.expect(Colon)?;
+        let ty = self.ty()?;
+        let s = name.span;
+        if self.as_written {
+            return Ok((name, ItemKind::Const { ty, value: ExprId::NONE }));
+        }
+        let symbol = self.symbol(attrs, name, library);
+        let symbol = self.made(ExprKind::Str(symbol), s);
+        let place = self.made_call(at_home("foreign_place", INTRINSICS), &[(Mode::Read, symbol)], s);
+        let body = self.made_block(vec![], place, s);
+        let ret = self.made_ty(sym::PTR, &[ty], s);
+        let flavor = FnFlavor::Normal;
+        let decl = FnDecl { flavor, generics: Generics::default(), params: List::EMPTY, ret, needs: List::EMPTY, fails: List::EMPTY, requires: List::EMPTY, ensures: List::EMPTY, body, body_tokens: TokenRange::default() };
+        Ok((name, ItemKind::Fn(decl)))
+    }
+
+    fn woven(&mut self, mut w: Weave, tokens: TokenRange, attrs: &[(usize, Symbol)], out: &mut Vec<ItemId>) {
+        w.toks.push(Token::synth(Eof, sym::EMPTY, w.span));
+        let n = w.toks.len();
+        link_brackets(&mut w.toks, 0..n);
+        let first = self.ast.items.len();
+        let first_attr = self.ast.attrs.raw.len();
+        let mut p = Parser::new(self.ast, &w.toks, TokenRange { start: 0, end: n as u32 - 1 });
+        let from = out.len();
+        p.items(out);
+        self.diags.extend(p.diags);
+        self.ast.attrs.raw[first_attr..].iter_mut().for_each(|a| a.applied = true);
+        for i in &mut self.ast.items.raw[first..] {
+            i.tokens = tokens;
+            if let ItemKind::Fn(f) = &mut i.kind {
+                f.body_tokens = TokenRange::default();
+            }
+        }
+        for (at, mark) in attrs {
+            let Some(i) = out.get(from + at).copied() else { continue };
+            let Item { attrs, name, .. } = self.ast.items[i];
+            self.ast.items[i].attrs = self.marked(attrs, *mark, name.span);
+        }
+    }
+
+    fn numbers(&mut self, flags: bool, (attrs, is_pub, first, s): (List<Attr>, bool, usize, Span), out: &mut Vec<ItemId>) -> R<()> {
+        let start = self.i;
+        self.expect(KwEnum)?;
+        let name = self.ident()?;
+        self.expect(Colon)?;
+        let ty = self.i;
+        self.ty()?;
+        let ty = self.toks[ty..self.i].to_vec();
+        let mut members: Vec<(Name, Option<Vec<Token>>)> = vec![];
+        self.delimited(LBrace, true, |p| {
+            let name = p.ident()?;
+            let mut value = None;
+            if p.eat(Eq) {
+                let from = p.i;
+                p.expr()?;
+                value = Some(p.toks[from..p.i].to_vec());
+            }
+            Ok((name, value))
+        }, |_, m| members.push(m))?;
+        if self.as_written {
+            let member = |name: Name| VariantDecl { name, fields: List::EMPTY, shape: VariantShape::Unit, attrs: List::EMPTY };
+            let variants = self.ast.variants.extend(members.iter().map(|m| member(m.0)).collect::<Vec<_>>());
+            let tokens = TokenRange { start: first as u32, end: self.i as u32 };
+            out.push(self.ast.items.push(Item { kind: ItemKind::Enum { generics: Generics::default(), variants }, name, span: self.spanning(s), is_pub, attrs, tokens }));
+            return Ok(());
+        }
+        let mut w = Weave { toks: vec![], span: name.span };
+        w.text(if is_pub { "pub" } else { "" }).text("struct").name(name).text("{ code:").written(&ty).text("}\nimpl").name(name).text("{\n");
+        let mut before = None;
+        let mut has_none = false;
+        for (m, value) in &members {
+            has_none |= m.sym == sym::NONE_FLAGS;
+            w.text("\npub const").name(*m).text(":").name(name).text("=").name(name).text("{ code:");
+            match (value, before) {
+                (Some(v), _) => w.written(v),
+                (None, None) => w.text("0"),
+                (None, Some((b, by))) => w.name(name).text(".").name(b).text(&format!(".code + {by}")),
+            };
+            w.text("}\n");
+            before = Some(match (value, before) {
+                (None, Some((b, by))) => (b, by + 1),
+                _ => (*m, 1u32),
+            });
+        }
+        if flags {
+            if !has_none {
+                w.text("\npub const NONE:").name(name).text("=").name(name).text("{ code: 0 }\n");
+            }
+            w.text("\n@inline pub fn has(self, other:").name(name).text(") -> bool { self.code & other.code == other.code }\n");
+            w.text("\n@inline pub fn without(self, other:").name(name).text(") ->").name(name).text("{").name(name).text("{ code: self.code & ~other.code } }\n");
+        }
+        w.text("}\nimpl Eq for").name(name).text("{ @inline fn eq(self, other:").name(name).text(") -> bool { self.code == other.code } }\n");
+        w.text("impl Debug for").name(name).text("{ fn debug(self, mut out: Fmt) {").text(if flags { "shown_flags(mut out, self.code as i64, " } else { "shown_number(mut out, self.code as i64, " });
+        w.string(name.sym).text(", [");
+        for (m, _) in &members {
+            w.text("(").string(m.sym).text(",").name(name).text(".").name(*m).text(".code as i64),");
+        }
+        w.text("]) } }\n");
+        if flags {
+            for (of, method, op) in [("BitOr", "bit_or", "|"), ("BitAnd", "bit_and", "&"), ("BitXor", "bit_xor", "^")] {
+                w.text("\nimpl").text(of).text("<").name(name).text("> for").name(name).text("{ @inline fn").text(method).text("(self, other:").name(name).text(") ->").name(name);
+                w.text("{").name(name).text("{ code: self.code").text(op).text("other.code } } }\n");
+            }
+        }
+        let tokens = TokenRange { start: start as u32, end: self.i as u32 };
+        self.woven(w, tokens, &[(0, C_NUMBER)], out);
+        Ok(())
+    }
+    fn union(&mut self, (attrs, is_pub, before, s): (List<Attr>, bool, usize, Span), out: &mut Vec<ItemId>) -> R<()> {
+        let start = self.i - 1;
+        let name = self.ident()?;
+        let mut fields: Vec<(Name, Vec<Token>)> = vec![];
+        let mut types = vec![];
+        self.delimited(LBrace, true, |p| {
+            let name = p.ident()?;
+            p.expect(Colon)?;
+            let from = p.i;
+            types.push(p.ty()?);
+            Ok((name, p.toks[from..p.i].to_vec()))
+        }, |_, f| fields.push(f))?;
+        if self.as_written {
+            let field = |(name, ty): (Name, TyId)| FieldDecl { name, ty, default: ExprId::NONE, attrs: List::EMPTY, ghost: false };
+            let shown = self.ast.fields.extend(fields.iter().map(|f| f.0).zip(types).map(field).collect::<Vec<_>>());
+            let tokens = TokenRange { start: before as u32, end: self.i as u32 };
+            let kind = ItemKind::Struct { generics: Generics::default(), fields: shown, invariants: List::EMPTY, linear: false, tuple: false };
+            out.push(self.ast.items.push(Item { kind, name, span: self.spanning(s), is_pub, attrs, tokens }));
+            return Ok(());
+        }
+        let mut w = Weave { toks: vec![], span: name.span };
+        w.text(if is_pub { "pub" } else { "" }).text("struct").name(name).text("{");
+        for (f, ty) in &fields {
+            w.text("\n").name(*f).text(":").written(ty).text(",");
+        }
+        w.text("}\nimpl").name(name).text("{\n");
+        for (f, ty) in &fields {
+            let named = |before: &str| Name { sym: Symbol::intern(&format!("{before}{}", f.sym)), span: f.span };
+            w.text("\n@internal @raw @inline pub fn").name(*f).text("(self) ->").written(ty).text("{ member_of<").name(name).text(",").written(ty).text(">(self) }\n");
+            w.text("\n@inline pub fn").name(named("of_")).text("(value:").written(ty).text(") ->").name(name);
+            w.text("{ var made = empty_union<").name(name).text(">()\nchange_member<").name(name).text(",").written(ty).text(">(mut made, value)\nmade }\n");
+        }
+        w.text("}\n");
+        let tokens = TokenRange { start: start as u32, end: self.i as u32 };
+        let first = out.len();
+        self.woven(w, tokens, &[(0, C_UNION)], out);
+        if let Some(i) = out.get(first).copied() {
+            let own = self.ast.attrs[self.ast.items[i].attrs].to_vec();
+            let all: Vec<Attr> = self.ast.attrs[attrs].iter().copied().chain(own).collect();
+            self.ast.items[i].attrs = self.ast.attrs.extend(all);
+        }
+        Ok(())
+    }
+}

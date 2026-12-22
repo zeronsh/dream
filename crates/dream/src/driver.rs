@@ -6,10 +6,10 @@ use crate::modules::{Loaded, Loader, Stamp, package_of};
 use crate::timing::Timings;
 use crate::front::{Judge, Judged};
 use crate::state::{Found, Generated, Loading, Lowered, Made, State};
-use crate::{debugger, EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, format, generate, highlight, interpret, lsp, process, query, rebuild, reduce, state};
+use crate::{debugger, EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, process, query, rebuild, reduce, state};
 use dream_base::image::{self, Zone};
 use dream_base::{Diag, Hash128, SourceMap, Span};
-use dream_obj::Target;
+use dream_obj::{Form, Target};
 use dream_prove::ledger::Ledger;
 use dream_sema::uses::Uses;
 use dream_store::{Kind, Store};
@@ -160,6 +160,7 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
 
 pub enum Built {
     Program(Stamp),
+    Library([Stamp; 2]),
     Printed,
     Counted(ExitCode),
     Nothing,
@@ -218,6 +219,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
                 let job = rebuild::Job { o, project: &project, files: &files, texts: &texts, ledger: ledger_kept, store: store.as_ref(), output: &output };
                 let Some(built) = rebuild::rebuild(&job, &mut *state, timings, &mut stamps)? else { return Err(process::start_over(WHOLE_BUILD)) };
                 stamps.extend(state.loaded.sources.package.stamps());
+                stamps.extend(foreign::stamps(o, &state.loaded.asts[state.first_file..]));
                 let succeeded = !matches!(built, Built::Nothing);
                 let is_far = state.is_far(began, succeeded);
                 let built = finish(o, built, store.take().unwrap(), build_key, stamps, &ledger, read, began)?;
@@ -229,6 +231,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         }
     }
     image::begin();
+    let given = o;
     let names = ManuallyDrop::new(library.names);
     let mut loader = Loader::new(&project.modules_root, project.std.clone(), library.loaded);
     let main = loader.loaded.asts.len();
@@ -259,6 +262,8 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     if o.command == Command::Expand {
         return Ok(if judge.damage.is_empty() { Built::Printed } else { Built::Nothing });
     }
+    let o = &foreign::formed(o, &asts[main..])?;
+    let place = place.filter(|_| o.target.form != Form::Library);
     let read = Stamp::of(&ledger);
     let mut results = None;
     let whole = Whole { o, tested: files.len(), loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some(), shows_at_once: true };
@@ -268,14 +273,14 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         return built;
     }
     let (built, store) = if refresh.is_some() { (built, None) } else { (built, Some(store)) };
-    let stamps = loaded.stamps.iter().cloned().chain(loaded.sources.package.stamps()).collect();
+    let stamps = loaded.stamps.iter().cloned().chain(loaded.sources.package.stamps()).chain(foreign::stamps(o, &loaded.asts[main..])).collect();
     let built = match store {
         Some(store) => finish(o, built?, store, build_key, stamps, &ledger, read, began)?,
         None => built?,
     };
     if let (Some(results), Some(place), false) = (results, place, diagnostics::found_internal_error()) {
         let state = State::of(Made { loaded, names, first_file: main, expanded, results, began, roots: files.clone(), given: vec![], read: None });
-        let try_out = |state: &mut State, what| rebuild::try_out(&rebuild::Job { o, project: &project, files: &files, texts: &texts, ledger: None, store: None, output: Path::new("/dev/null") }, state, what);
+        let try_out = |state: &mut State, what| rebuild::try_out(&rebuild::Job { o: given, project: &project, files: &files, texts: &texts, ledger: None, store: None, output: Path::new("/dev/null") }, state, what);
         if refresh.is_some() {
             place.save_next(unsafe { File::from_raw_fd(0) }, state, try_out);
             std::process::exit(0);
@@ -308,6 +313,7 @@ fn finish(o: &Options, built: Built, store: Store, key: Option<Hash128>, mut sta
     }
     let result = match &built {
         Built::Program(program) => Some((vec![program.clone()], false)),
+        Built::Library(files) => Some((files.to_vec(), false)),
         Built::Printed => Some((vec![], false)),
         Built::Nothing => Some((vec![], true)),
         Built::Counted(_) => None,
@@ -319,7 +325,7 @@ fn finish(o: &Options, built: Built, store: Store, key: Option<Hash128>, mut sta
         fingerprint::record(&store, key, began, &diagnostics::shown(failed), &stamps, &written);
     }
     let committed = store.commit().map_err(|e| format!("cannot write the definition store: {e}"));
-    if matches!(built, Built::Program(_)) {
+    if matches!(built, Built::Program(_) | Built::Library(_)) {
         committed?;
     }
     Ok(built)
@@ -366,7 +372,7 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, assu
     let mut ledger = Ledger { of_std, ..Ledger::parse(&text) };
     let raw = if of_std { dream_prove::conditions(program, |_| true).assumed } else { dream_prove::conditions_of_trusted(program).assumed };
     let all = [assumptions, &raw].concat();
-    let mut diags = ledger.update(program, &all, o.accept_assume);
+    let mut diags = ledger.update(program, &all, o.accept_assume, |module| !of_std && path.with_file_name(module.replace('.', "/")).with_extension("dream").is_file());
     let new = ledger.render();
     if is_kept && diags.is_empty() && new != text {
         let written = if new.is_empty() { std::fs::remove_file(path) } else { std::fs::write(path, new) };
@@ -521,15 +527,21 @@ impl Whole<'_> {
             generate::executable(o, &module, sources, None, output, timings)?;
             return Ok((Built::Counted(counters.run(output, &o.program_args, sources)?), Lowered::Nothing));
         }
-        let (program, code, pieces) = image::within(apart, || generate::executable(o, &module, sources, store, output, timings))?;
+        let (made, code, pieces) = image::within(apart, || generate::executable(o, &module, sources, store, output, timings))?;
         let lowered = match lowered {
+            _ if o.target.form == Form::Library => {
+                let path = header::path(output);
+                let text = header::write(program, sources, o.target, &path);
+                std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+                return Ok((Built::Library([made, Stamp::of(&path)]), Lowered::Nothing));
+            }
             Some(lowered) if keep => Lowered::Program(Box::new(Generated { module, code, pieces, lowered, optimized })),
             lowered => {
                 std::mem::forget((module, code, pieces, lowered, optimized));
                 Lowered::Nothing
             }
         };
-        Ok((Built::Program(program), lowered))
+        Ok((Built::Program(made), lowered))
     }
 }
 

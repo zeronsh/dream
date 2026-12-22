@@ -1,0 +1,96 @@
+@trusted
+
+use std.c.{Callback, CStr, Foreign}
+use std.memory.ready
+use std.intrinsics.{addr_of, slice_from_raw}
+
+foreign "expat" {
+    type Parser
+    enum Status: i32 { ERROR = 0, OK = 1, SUSPENDED = 2 }
+    fn XML_ParserCreate(encoding: CStr?) -> ptr<Parser>?
+    fn XML_ParserFree(parser: ptr<Parser>)
+    fn XML_SetUserData(parser: ptr<Parser>, data: ptr<Callback<Event>>)
+    fn XML_SetElementHandler(
+        parser: ptr<Parser>,
+        start: foreign fn(ptr<Callback<Event>>, CStr, ptr<CStr?>),
+        end: foreign fn(ptr<Callback<Event>>, CStr)
+    )
+    fn XML_SetCharacterDataHandler(
+        parser: ptr<Parser>,
+        text: foreign fn(ptr<Callback<Event>>, ptr<u8>, i32)
+    )
+    fn XML_Parse(parser: ptr<Parser>, text: [u8], len: i32, is_final: i32) -> Status
+    fn XML_GetErrorCode(parser: ptr<Parser>) -> i32
+    fn XML_ErrorString(code: i32) -> CStr
+}
+
+pub enum Event {
+    Start(str)
+    Attribute(str, str)
+    End(str)
+    Text(str)
+}
+
+foreign fn on_start(each: view Callback<Event>, name: CStr, attributes: ptr<CStr?>)
+    needs Foreign, Alloc
+{
+    var event = Event.Start(name.to_string())
+    each.call(mut event)
+    var i = 0usize
+    loop {
+        let Some(key) = attributes.add(i).load() else { break }
+        let Some(value) = attributes.add(i + 1).load() else { break }
+        event = Event.Attribute(key.to_string(), value.to_string())
+        each.call(mut event)
+        i += 2
+    }
+}
+
+foreign fn on_end(each: view Callback<Event>, name: CStr)
+    needs Foreign, Alloc
+{
+    var event = Event.End(name.to_string())
+    each.call(mut event)
+}
+
+foreign fn on_text(each: view Callback<Event>, text: ptr<u8>, len: i32)
+    needs Foreign, Alloc
+    requires ready(text, len as usize)
+{
+    var event = Event.Text(str.from_utf8_lossy(slice_from_raw(text, len as usize)))
+    each.call(mut event)
+}
+
+pub fn parse(text: str, each: fn(mut Event))
+    needs Foreign, Alloc
+    fails String
+{
+    let Some(parser) = XML_ParserCreate(None) else { fail "no memory".to_string() }
+    defer XML_ParserFree(parser)
+    let status = Callback.lend(each, |callback| {
+        XML_SetUserData(parser, addr_of(callback))
+        XML_SetElementHandler(parser, on_start, on_end)
+        XML_SetCharacterDataHandler(parser, on_text)
+        XML_Parse(parser, text.bytes(), text.len as i32, 1)
+    })
+    if status != Status.OK { fail XML_ErrorString(XML_GetErrorCode(parser)).to_string() }
+}
+
+fn main()
+    needs Out, Foreign, Alloc
+{
+    for text in ["<a x='1' y='zwei'><b/>hi<c><d z=''/></c></a>", "<a><b></a>"] {
+        var lines: Vec<String> = []
+        var depth = 0
+        let outcome = try parse(text, |event| {
+            match event {
+                Start(name) => { lines.push("{depth} <{name}".to_string()); depth += 1 }
+                Attribute(key, value) => lines.push("  {key}={value}".to_string())
+                Text(text) => lines.push("{depth} {text}".to_string())
+                End(_) => depth -= 1
+            }
+        })
+        for l in lines { Out.println(l) }
+        if outcome is Err(e) { Out.println("wrong: {e}") }
+    }
+}

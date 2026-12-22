@@ -1,6 +1,7 @@
 use crate::{Index, members};
+use dream_ast::attribute::C_NUMBER;
 use dream_ast::{Ast, ItemId, ItemKind, token::TokenKind::*};
-use dream_base::Span;
+use dream_base::{Span, sym};
 use dream_thir::{DefId, DefKind, ImplOf};
 
 fn joined(text: &str) -> String {
@@ -36,7 +37,7 @@ impl Index<'_> {
     fn after_attributes(&self, ast: &Ast, item: ItemId) -> usize {
         let it = &ast.items[item];
         let mut at = it.tokens.start as usize;
-        if let Some(last) = ast.attrs[it.attrs].last() {
+        if let Some(last) = ast.attrs[it.attrs].iter().rfind(|a| !a.applied) {
             while ast.tokens.get(at).is_some_and(|t| t.lo < last.span.hi) {
                 at += 1;
             }
@@ -67,8 +68,23 @@ impl Index<'_> {
         in_order(ast, from, to).then(|| Span::new(ast.tokens[from].lo, ast.tokens[to - 1].hi))
     }
 
+    fn made_for_c(&self, d: DefId, ast: &Ast, item: ItemId) -> Option<String> {
+        let (from, _) = self.head_range(ast, item);
+        let (p, name) = (self.program, self.program.defs[d].name);
+        match ast.items[item].kind {
+            ItemKind::Fn(_) if ast.tokens.get(from).is_some_and(|t| t.kind == KwEnum || t.kind == Ident && t.sym() == sym::UNION) => {
+                let sig = p.fns.get(&d)?;
+                let params: Vec<String> = sig.params.iter().map(|x| if x.name == sym::SELF_VALUE { "self".to_owned() } else { format!("{}: {}", x.name, p.ty_str(x.ty)) }).collect();
+                let ret = if sig.ret == dream_thir::Ty::UNIT { String::new() } else { format!(" -> {}", p.ty_str(sig.ret)) };
+                Some(format!("fn {name}({}){ret}", params.join(", ")))
+            }
+            ItemKind::Const { .. } if ast.tokens.get(from)?.kind == KwEnum => Some(format!("const {name}: {}", p.defs[p.impls.get(&p.defs[d].parent)?.ty.as_adt()?.0].name)),
+            _ => None,
+        }
+    }
     pub fn header(&self, d: DefId) -> String {
         match self.item(d) {
+            Some((ast, item)) if let Some(made) = self.made_for_c(d, ast, item) => made,
             Some((ast, item)) if !self.head_of(ast, item).is_empty() => self.head_of(ast, item),
             _ => self.program.path(d),
         }
@@ -77,7 +93,7 @@ impl Index<'_> {
     pub fn declaration(&self, d: DefId) -> String {
         let Some((ast, item)) = self.item(d) else { return self.program.path(d) };
         match ast.items[item].kind {
-            ItemKind::Struct { fields, invariants, tuple: false, .. } => {
+            ItemKind::Struct { fields, invariants, tuple: false, .. } if !ast.attrs[ast.items[item].attrs].iter().any(|a| a.applied && a.name.sym == C_NUMBER) => {
                 let open = self.brace(ast, item).unwrap_or(ast.items[item].tokens.end as usize);
                 let head = self.text_between(ast, self.after_attributes(ast, item), open);
                 let written = |t| joined(&self.sources.written(ast.tys[t].span));
@@ -91,7 +107,7 @@ impl Index<'_> {
                 }
                 if all.is_empty() || shown == [".."] { head } else { format!("{head} {{ {} }}", shown.join(", ")) }
             }
-            ItemKind::Enum { .. } => {
+            ItemKind::Struct { tuple: false, .. } | ItemKind::Enum { .. } => {
                 let from = self.after_attributes(ast, item);
                 let open = self.brace(ast, item).unwrap_or(from);
                 let cases = self.sources.written(Span::new(ast.tokens[open].hi, ast.tokens[ast.items[item].tokens.end as usize - 1].lo));

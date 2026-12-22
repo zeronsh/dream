@@ -1,0 +1,11 @@
+use std.c.Foreign
+
+foreign "m" {
+    fn cbrt(x: f64) -> f64 needs ()
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{cbrt(27.0)}")
+}

@@ -8,6 +8,8 @@ use crate::token::{Death, Event, Gone, ITSELF, NOWHERE, Token};
 use dream_base::{Diag, Span, Symbol, sym};
 use dream_thir::*;
 
+const KEPT_BY_C: &str = "C passes no `Alloc`, so what a function called by C allocates ends with the call: a closure given with `user` allocates from the code around it, or write into memory that C gave";
+
 impl<'a> Checker<'a> {
     fn report(&mut self, d: Diag) {
         if self.reach && self.reported.insert((d.code, d.span)) {
@@ -275,6 +277,9 @@ impl<'a> Checker<'a> {
             Token::Region { handler } if !self.is_alloc_handler(handler) => {
                 Diag::error("E0504", span, format!("{what} needs a handler that ends with this `provide` block")).label(self.b.locals[handler].span, "the handler comes from here").note("let the caller provide the service (add it to `needs`), or collect the result inside the block")
             }
+            Token::Region { handler } if self.ends_with_its_call(handler) => {
+                Diag::error("E0504", span, format!("{what} uses memory that is freed when this function returns to C")).note(KEPT_BY_C)
+            }
             Token::Region { handler } => {
                 Diag::error("E0504", span, format!("{what} uses memory that is freed when this `provide` block ends")).label(self.b.locals[handler].span, "the block's memory comes from here").note("let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory")
             }
@@ -330,11 +335,13 @@ impl<'a> Checker<'a> {
         let from = match self.s.tokens.all[t as usize] {
             Token::Loan { root, path, .. } => format!("a view into `{}`", self.path_text(root, path)),
             Token::Param { local, .. } => format!("a view from `{}`", self.root_text(local.0)),
+            Token::Region { handler } if self.ends_with_its_call(handler) => "memory of this call".into(),
             Token::Region { .. } => "memory of this `provide` block".into(),
             Token::Caller { .. } => "memory of a service".into(),
         };
         let d = Diag::error("E0505", span, format!("this stores {from} in `{name}`, which the caller keeps"));
         let d = match self.s.tokens.all[t as usize] {
+            Token::Region { handler } if self.ends_with_its_call(handler) => d.note(KEPT_BY_C),
             Token::Region { handler } => d.label(self.b.locals[handler].span, "freed when this block ends").note(format!("fill `{name}` outside the `provide` block, or build a local value and copy the result")),
             _ => d.note("the caller cannot see from the signature that the two are connected").note("store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter"),
         };
@@ -477,6 +484,9 @@ impl<'a> Checker<'a> {
             Token::Param { local, .. } if self.is_handler_self(local) => "it is from the `Alloc` of the handler, and the method declares `needs Alloc`, so callers expect memory from their own",
             _ => "it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`",
         }
+    }
+    fn ends_with_its_call(&self, h: LocalId) -> bool {
+        self.sig.is_some_and(|s| matches!(s.c, Some(CFn::Called { .. }))) && self.alloc_handlers.first() == Some(&h)
     }
     fn is_alloc_handler(&self, h: LocalId) -> bool {
         self.alloc_handlers.contains(&h)

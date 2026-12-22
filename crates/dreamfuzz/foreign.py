@@ -1,0 +1,543 @@
+import concurrent.futures
+import os
+import pathlib
+import random
+import shutil
+import subprocess
+import sys
+
+DREAM = os.environ.get("DREAM") or sys.exit("DREAM must name the compiler")
+KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or sys.exit("DREAM_FUZZ_KEEP must name a directory for the programs"))
+SIGNATURES = 150
+INTS = {"i8": ("int8_t", 8, True), "i16": ("int16_t", 16, True), "i32": ("int32_t", 32, True), "i64": ("int64_t", 64, True), "isize": ("ptrdiff_t", 64, True), "u8": ("uint8_t", 8, False), "u16": ("uint16_t", 16, False), "u32": ("uint32_t", 32, False), "u64": ("uint64_t", 64, False), "usize": ("size_t", 64, False)}
+SAVED = ["rbx", "rbp", "r12", "r13", "r14", "r15"]
+
+
+class Int:
+    def __init__(self, name):
+        self.dream, (self.c, self.bits, self.signed) = name, INTS[name]
+        self.size = self.align = self.bits // 8
+
+    def value(self, r):
+        low, high = (-(1 << self.bits - 1), (1 << self.bits - 1) - 1) if self.signed else (0, (1 << self.bits) - 1)
+        return r.choice([0, 1, high, low + (self.bits == 64 and self.signed), r.randint(low + 1, high), r.randint(low + 1, high), r.randint(max(low, -100), 100)])
+
+    def in_dream(self, v):
+        return f"({v}{self.dream})" if v < 0 else f"{v}{self.dream}"
+
+    def in_c(self, v):
+        return f"(({self.c}){v}{'' if self.signed else 'u'}{'ll' if self.bits == 64 else ''})"
+
+    def tests(self, at, v, g):
+        return [f"{at} == {self.in_dream(v)}"]
+
+    def c_tests(self, at, v):
+        return [f"{at} == {self.in_c(v)}"]
+
+    def promoted(self):
+        return "int" if self.bits < 32 else self.c
+
+
+class Float:
+    def __init__(self, bits):
+        self.dream, self.c, self.size = f"f{bits}", {32: "float", 64: "double"}[bits], bits // 8
+        self.align = self.size
+
+    def value(self, r):
+        return r.choice([0.0, 1.0, -1.5, r.randint(-1 << 20, 1 << 20) / 8, r.randint(-1000, 1000) / 4])
+
+    def in_dream(self, v):
+        return f"({v}{self.dream})" if v < 0 else f"{v}{self.dream}"
+
+    def in_c(self, v):
+        return f"({v}{'f' if self.size == 4 else ''})"
+
+    def tests(self, at, v, g):
+        return [f"{at} == {self.in_dream(v)}"]
+
+    def c_tests(self, at, v):
+        return [f"{at} == {self.in_c(v)}"]
+
+    def promoted(self):
+        return "double"
+
+
+class Bool:
+    dream, c, size, align = "bool", "bool", 1, 1
+
+    def value(self, r):
+        return r.random() < 0.5
+
+    def in_dream(self, v):
+        return "true" if v else "false"
+
+    def in_c(self, v):
+        return "true" if v else "false"
+
+    def tests(self, at, v, g):
+        return [at if v else f"!{at}"]
+
+    def c_tests(self, at, v):
+        return [f"{at} == {self.in_c(v)}"]
+
+    def promoted(self):
+        return "int"
+
+
+class Pointer:
+    size = align = 8
+
+    def __init__(self, may_be_null):
+        self.may_be_null = may_be_null
+        self.dream, self.c = "ptr<u8>?" if may_be_null else "ptr<u8>", "uint8_t *"
+
+    def value(self, r):
+        return None if self.may_be_null and r.random() < 0.4 else r.randrange(1, 1 << 40)
+
+    def in_dream(self, v):
+        if v is None:
+            return "None"
+        return f"Some(pointer({v}))" if self.may_be_null else f"pointer({v})"
+
+    def in_c(self, v):
+        return f"((uint8_t *){v or 0}ull)"
+
+    def tests(self, at, v, g):
+        return [f"address({at}) == {v or 0}"] if self.may_be_null else [f"{at}.address() == {v}"]
+
+    def c_tests(self, at, v):
+        return [f"{at} == {self.in_c(v)}"]
+
+    def promoted(self):
+        return self.c
+
+
+class Text:
+    dream, c, size, align = "CStr", "const char *", 8, 8
+
+    def value(self, r):
+        return "".join(r.choice("abcdefg XYZ") for _ in range(r.randrange(12)))
+
+    def in_dream(self, v):
+        return f'"{v}"'
+
+    def in_c(self, v):
+        return f'"{v}"'
+
+    def tests(self, at, v, g):
+        return [f'same_text({at}, "{v}")']
+
+    def c_tests(self, at, v):
+        return [f'!strcmp({at}, "{v}")']
+
+    def promoted(self):
+        return self.c
+
+
+class Number(Int):
+    def __init__(self, name, of):
+        super().__init__(of)
+        self.name, self.of, self.dream, self.c = name, of, name, name
+
+    def in_dream(self, v):
+        return f"{self.name} {{ code: {v} }}"
+
+    def tests(self, at, v, g):
+        return [f"{at}.code == {f'({v})' if v < 0 else v}"]
+
+    def declared(self):
+        return f"foreign enum {self.name}: {self.of} {{ FIRST = 1, SECOND }}\n"
+
+    def declared_in_c(self):
+        return f"typedef {INTS[self.of][0]} {self.name};\n"
+
+
+class Vector:
+    def __init__(self, of, lanes):
+        self.of, self.lanes = of, lanes
+        self.size = self.align = of.size * lanes
+        self.dream, self.c = f"Simd<{of.dream}, {lanes}>", f"v{lanes}{of.dream}"
+
+    def value(self, r):
+        return [self.of.value(r) for _ in range(self.lanes)]
+
+    def in_dream(self, v):
+        return f"Simd.load([{', '.join(self.of.in_dream(x) for x in v)}])"
+
+    def in_c(self, v):
+        return f"(({self.c}){{{', '.join(self.of.in_c(x) for x in v)}}})"
+
+    def tests(self, at, v, g):
+        return [f"{at}.lane({i}) == {self.of.in_dream(x)}" for i, x in enumerate(v)]
+
+    def c_tests(self, at, v):
+        return [f"{at}[{i}] == {self.of.in_c(x)}" for i, x in enumerate(v)]
+
+    def promoted(self):
+        return self.c
+
+
+class Array:
+    def __init__(self, of, n):
+        self.of, self.n, self.size, self.align = of, n, of.size * n, of.align
+        self.dream = f"[{of.dream}; {n}]"
+
+    def value(self, r):
+        return [self.of.value(r) for _ in range(self.n)]
+
+    def in_dream(self, v):
+        return f"[{', '.join(self.of.in_dream(x) for x in v)}]"
+
+    def in_c(self, v):
+        return f"{{{', '.join(self.of.in_c(x) for x in v)}}}"
+
+    def tests(self, at, v, g):
+        t = g.bound(at)
+        return [x for i, e in enumerate(v) for x in self.of.tests(f"{t}[{i}]", e, g)]
+
+    def c_tests(self, at, v):
+        return [x for i, e in enumerate(v) for x in self.of.c_tests(f"{at}[{i}]", e)]
+
+
+def has_vector(t):
+    return isinstance(t, Vector) or isinstance(t, Array) and has_vector(t.of) or isinstance(t, Struct) and any(has_vector(f) for _, f in t.fields)
+
+
+class Struct:
+    def __init__(self, name, fields, packed, align, union):
+        self.name, self.fields, self.packed, self.least, self.union = name, fields, packed, align, union
+        self.dream = self.c = name
+        self.align = max([1 if packed else t.align for _, t in fields] + [align])
+        at = 0
+        for _, t in fields:
+            if union:
+                at = max(at, t.size)
+                continue
+            a = 1 if packed else t.align
+            at = -(-at // a) * a + t.size
+        self.size = -(-at // self.align) * self.align
+
+    def value(self, r):
+        if self.union:
+            k = r.randrange(len(self.fields))
+            return k, self.fields[k][1].value(r)
+        return [t.value(r) for _, t in self.fields]
+
+    def in_dream(self, v):
+        if self.union:
+            f, t = self.fields[v[0]]
+            return f"{self.name}.of_{f}({t.in_dream(v[1])})"
+        return f"{self.name} {{ {', '.join(f'{f}: {t.in_dream(x)}' for (f, t), x in zip(self.fields, v))} }}"
+
+    def in_c(self, v):
+        if self.union:
+            f, t = self.fields[v[0]]
+            return f"(({self.c}){{.{f} = {t.in_c(v[1])}}})"
+        return f"(({self.c}){{{', '.join(f'.{f} = {t.in_c(x)}' for (f, t), x in zip(self.fields, v))}}})"
+
+    def tests(self, at, v, g):
+        if self.union:
+            f, t = self.fields[v[0]]
+            return t.tests(g.bound(f"{at}.{f}()"), v[1], g)
+        return [x for (f, t), e in zip(self.fields, v) for x in t.tests(f"{at}.{f}", e, g)]
+
+    def c_tests(self, at, v):
+        if self.union:
+            f, t = self.fields[v[0]]
+            return t.c_tests(f"{at}.{f}", v[1])
+        return [x for (f, t), e in zip(self.fields, v) for x in t.c_tests(f"{at}.{f}", e)]
+
+    def promoted(self):
+        return self.c
+
+    def declared(self):
+        marks = ("@packed\n" if self.packed else "") + (f"@align({self.least})\n" if self.least > 1 else "")
+        fields = "".join(f"    {f}: {t.dream}\n" for f, t in self.fields)
+        return f"{marks}pub foreign {'union' if self.union else 'struct'} {self.name} {{\n{fields}}}\n"
+
+    def declared_in_c(self):
+        marks = ["packed"] * self.packed + [f"aligned({self.least})"] * (self.least > 1)
+        fields = "".join(f"    {t.of.c} {f}[{t.n}];\n" if isinstance(t, Array) else f"    {t.c} {f};\n" for f, t in self.fields)
+        word = "union" if self.union else "struct"
+        return f"typedef {word} {f'__attribute__(({chr(44).join(marks)})) ' if marks else ''}{self.name} {{\n{fields}}} {self.name};\n"
+
+
+class Batch:
+    def __init__(self, seed):
+        self.r = r = random.Random(seed)
+        self.wide = r.random() < 0.15
+        self.library = r.random() < 0.4
+        self.optimized = r.random() < 0.6
+        self.compiler = r.choice(["gcc", "clang"])
+        self.c_level = r.choice(["-O0", "-O2", "-O2"])
+        self.lets, self.names = [], 0
+        self.scalars = [Int(n) for n in INTS] + [Float(32), Float(64), Float(32), Float(64), Bool(), Pointer(False), Pointer(True)]
+        self.numbers = [Number(f"N{k}", r.choice(list(INTS))) for k in range(3)]
+        self.vectors = [Vector(Float(32), 4), Vector(Float(64), 2), Vector(Int("i32"), 4), Vector(Int("u8"), 16)] + [Vector(Float(32), 8), Vector(Int("i64"), 4)] * self.wide
+        self.structs = []
+        for k in range(40):
+            self.structs.append(self.struct(f"S{k}"))
+
+    def bound(self, value):
+        self.names += 1
+        self.lets.append(f"    let t{self.names} = {value}\n")
+        return f"t{self.names}"
+
+    def struct(self, name):
+        r = self.r
+        union, packed = r.random() < 0.12, r.random() < 0.15
+        most = r.choice([4, 8, 12, 16, 16, 16, 24, 32, 64, 64, 200])
+        scalars = r.choice([self.scalars, self.scalars, [Float(32)], [Float(64)], [Float(32), Float(64)], [Int("i32"), Float(32)], [Int("u8"), Int("i16")]])
+        fields, at = [], 0
+        for k in range(r.choice([1, 1, 2, 2, 3, 3, 4, 5, 8, 16])):
+            kind = r.randrange(20)
+            t = r.choice(scalars)
+            if kind < 3 and self.structs:
+                t = r.choice(self.structs)
+            elif kind < 5:
+                t = Array(r.choice(scalars), r.randrange(1, 6))
+            elif kind == 5 and not packed:
+                t = r.choice(self.vectors[:4])
+            elif kind == 6:
+                t = r.choice(self.numbers)
+            if union and (t.align > 16 or most > 16 and has_vector(t) or isinstance(t, Bool) or isinstance(t, Array) and isinstance(t.of, Bool)):
+                continue
+            if at + t.size > most:
+                continue
+            at += t.size
+            fields.append((f"f{k}", t))
+        fields = fields or [("f", r.choice([Int("i32"), Float(32), Int("u8")]))]
+        return Struct(name, fields, packed and not union, r.choice([1] * 18 + [16, 16 if union else 32]), union)
+
+    def ty(self, result=False):
+        r = self.r
+        kind = r.randrange(20)
+        if kind < 7:
+            return r.choice(self.structs)
+        if kind == 7:
+            return r.choice(self.vectors[:4] if result else self.vectors)
+        if kind == 8:
+            return r.choice(self.numbers)
+        if kind == 9:
+            return Text()
+        return r.choice(self.scalars)
+
+    def signature(self):
+        r = self.r
+        count = r.choice([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 24])
+        ret = None if r.random() < 0.1 else self.ty(True)
+        args = [self.ty() for _ in range(count)]
+        regs = 0
+        for i, t in enumerate(args):
+            if isinstance(t, Struct) and t.align > 16:
+                args[i] = Float(32)
+            if isinstance(t, Vector) and t.size == 32:
+                regs += 1
+                if regs > 1 or i > 3:
+                    args[i] = Float(64)
+        return args, ret
+
+    def dream_tests(self, tests, what):
+        lets, self.lets = "".join(self.lets), []
+        return lets + "".join(f"    if !({t}) {{ wrong({what[0]}, {what[1]}, {k}) }}\n" for k, t in enumerate(tests))
+
+    def written(self):
+        r = self.r
+        dream, c, runs, checks, exports = [], [], [], [], []
+        imports, externs = [], []
+        for i in range(SIGNATURES):
+            args, ret = self.signature()
+            values, result = [t.value(r) for t in args], ret and ret.value(r)
+            variadic = r.random() < 0.15 and args and not any(isinstance(t, Vector) and t.size == 32 or isinstance(t, Struct) and t.align >= 16 for t in args)
+            fixed = r.randrange(1, len(args) + 1) if variadic else len(args)
+            c_ret = ret.c if ret else "void"
+            params = ", ".join([f"{t.c} a{k}" for k, t in enumerate(args[:fixed])] + ["..."] * bool(variadic)) or "void"
+            body = f"    va_list more;\n    va_start(more, a{fixed - 1});\n" * bool(variadic)
+            for k, t in enumerate(args[fixed:], fixed):
+                body += f"    {t.c} a{k} = ({t.c})va_arg(more, {t.promoted()});\n" if not isinstance(t, (Struct, Vector)) else f"    {t.c} a{k} = va_arg(more, {t.c});\n"
+            body += "".join(f"    if (!({x})) wrong({i}, {k}, {n});\n" for k, (t, v) in enumerate(zip(args, values)) for n, x in enumerate(t.c_tests(f"a{k}", v)))
+            body += "    va_end(more);\n" * bool(variadic) + (f"    return {ret.in_c(result)};\n" if ret else "")
+            c.append(f'__asm__(".globl f{i}\\n.type f{i},@function\\nf{i}: leaq real_f{i}(%rip), %r11\\n movq %r11, target(%rip)\\n jmp probing\\n");\n__attribute__((visibility("hidden"))) {c_ret} real_f{i}({params}) {{\n{body}}}\n')
+            by_mode = ", ".join([f"a{k}: {t.dream}" for k, t in enumerate(args[:fixed])] + ["..."] * bool(variadic))
+            imports.append(f"    fn f{i}({by_mode})" + (f" -> {ret.dream}" if ret else "") + "\n")
+            lets = "".join(f"    let a{k}: {t.dream} = {t.in_dream(v)}\n" for k, (t, v) in enumerate(zip(args, values)))
+            given = ", ".join(f"a{k}" for k in range(len(args)))
+            tests = ret.tests("back", result, self) if ret else []
+            call = f"f{i}({given})"
+            text = f"fn call{i}()\n    needs Foreign\n{{\n{lets}    {f'let back = {call}' if ret else call}\n{self.dream_tests(tests, (i, 100))}}}\n"
+            dream.append(text)
+            runs.append(f"    call{i}()\n")
+            args, ret = self.signature()
+            values, result = [t.value(r) for t in args], ret and ret.value(r)
+            c_ret = ret.c if ret else "void"
+            params = [f"a{k}: {t.dream}" for k, t in enumerate(args)]
+            tests = "".join(self.dream_tests(t.tests(f"a{k}", v, self), (i, k + 200)) for k, (t, v) in enumerate(zip(args, values)))
+            answer = f"    {ret.in_dream(result)}\n" if ret else ""
+            c_args = ", ".join(t.in_c(v) for t, v in zip(args, values))
+            c_tests = "".join(f"    if (!({x})) wrong({i}, 300, {n});\n" for n, x in enumerate(ret.c_tests("back", result))) if ret else ""
+            is_closure = not self.library and r.random() < 0.3
+            tys = [t.c for t in args]
+            dream_tys = [t.dream for t in args]
+            if is_closure:
+                at = r.randrange(len(args) + 1)
+                tys.insert(at, "void *")
+                dream_tys.insert(at, "user")
+                split = [t.in_c(v) for t, v in zip(args, values)]
+                c_args = ", ".join(split[:at] + ["user"] + split[at:])
+            pointer = f"{c_ret} (*)({', '.join(tys) or 'void'})"
+            call = f"(({pointer})probe)({c_args})"
+            drive = f"    {f'{c_ret} back = {call}' if ret else call};\n{c_tests}"
+            dream_ret = f" -> {ret.dream}" if ret else ""
+            if self.library:
+                dream.append(f"pub foreign fn g{i}({', '.join(params)}){dream_ret}\n    needs Foreign\n{{\n{tests}{answer}}}\n")
+                checks.append(f"static void check{i}(void) {{\n    aim((void *)g{i});\n{drive}}}\n")
+                exports.append(f"    check{i}();\n")
+            elif is_closure:
+                imports.append(f"    fn drive{i}(callback: fn({', '.join(dream_tys)}){dream_ret}, user)\n")
+                c.append(f"void drive{i}(void *callback, void *user) {{\n    target = callback;\n{drive}}}\n")
+                names = ", ".join(f"a{k}" for k in range(len(args)))
+                dream.append(f"fn turn{i}()\n    needs Foreign\n{{\n    var calls = 0\n    drive{i}(|{names}| {{\n    calls += 1\n{tests}{answer}    }})\n    if calls != 1 {{ wrong({i}, 400, 0) }}\n}}\n")
+                runs.append(f"    turn{i}()\n")
+            else:
+                imports.append(f"    fn drive{i}(callback: foreign fn({', '.join(dream_tys)}){dream_ret})\n")
+                c.append(f"void drive{i}(void *callback) {{\n    target = callback;\n{drive}}}\n")
+                dream.append(f"foreign fn g{i}({', '.join(params)}){dream_ret}\n    needs Foreign\n{{\n{tests}{answer}}}\n")
+                runs.append(f"    drive{i}(g{i})\n")
+        return self.in_c(c), self.in_dream(dream, imports, runs), self.main_in_c(checks, exports)
+
+    def types(self):
+        return self.numbers + self.structs
+
+    def in_c(self, parts):
+        vectors = "".join(f"typedef {v.of.c} {v.c} __attribute__((vector_size({v.size})));\n" for v in self.vectors)
+        types = vectors + "".join(t.declared_in_c() for t in self.types())
+        return HEAD + types + PROBE + "\n".join(parts)
+
+    def in_dream(self, parts, imports, runs):
+        types = "".join(t.declared() + "\n" for t in self.types())
+        chunks = [runs[k:k + 25] for k in range(0, len(runs), 25)]
+        parts += [f"fn part{k}()\n    needs Foreign\n{{\n{''.join(c)}}}\n" for k, c in enumerate(chunks)]
+        parts.append(f"fn all()\n    needs Foreign\n{{\n{''.join(f'    part{k}()\n' for k in range(len(chunks)))}}}\n")
+        if self.library:
+            parts.append("pub foreign fn all_calls()\n    needs Foreign\n{\n    all()\n}\n")
+        else:
+            parts.append(DREAM_MAIN)
+        block = f'foreign "fuzzed" {{\n    fn wrong(which: i32, at: i32, test: i32)\n    fn failures() -> i32\n    fn pointer(address: usize) -> ptr<u8>\n{"".join(imports)}}}\n\n'
+        return DREAM_HEAD + types + block + "\n".join(parts)
+
+    def main_in_c(self, checks, exports):
+        if not self.library:
+            return None
+        vectors = "".join(f"typedef {v.of.c} {v.c} __attribute__((vector_size({v.size})));\n" for v in self.vectors)
+        extern = "void aim(void *);\nvoid probe(void);\nvoid wrong(int, int, int);\nint failures(void);\n"
+        body = "    all_calls();\n" + "".join(exports)
+        thread = f"static void *all(void *x) {{\n{body}    return x;\n}}\n"
+        return HEAD + '#include "made.h"\n' + vectors + extern + "\n".join(checks) + thread + "int main(void) {\n    all(0);\n    pthread_t t;\n    pthread_create(&t, 0, all, 0);\n    pthread_join(t, 0);\n    all(0);\n    if (!failures()) puts(\"fine\");\n    return failures() != 0;\n}\n"
+
+
+HEAD = "#include <pthread.h>\n#include <stdarg.h>\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <string.h>\n"
+VALUES = {r: 0x1111111111111111 * (k + 3) + k for k, r in enumerate(SAVED)}
+SPOILED = ["rcx", "rsi", "rdi", "r8", "r9"]
+PROBE = """
+static int failed;
+void wrong(int which, int at, int test) {
+    if (failed++ < 20) printf("wrong: signature %d, place %d, test %d\\n", which, at, test);
+    fflush(stdout);
+}
+int failures(void) { return failed; }
+void *pointer(size_t address) { return (void *)address; }
+void probe(void);
+__attribute__((visibility("hidden"))) void *volatile target;
+void aim(void *at) { target = at; }
+__attribute__((visibility("hidden"))) uint64_t shadow[7 * 1000], *top = shadow;
+__attribute__((visibility("hidden"))) void changed(void) { wrong(-1, 0, 0); }
+__attribute__((visibility("hidden"))) void askew(void) { wrong(-2, 0, 0); }
+__asm__(".globl probe\\n.type probe,@function\\nprobe:\\nprobing:\\n"
+"""
+PROBE += "".join(f'"{line}\\n"\n' for line in [
+    "leaq 8(%rsp), %r11", "testb $15, %r11b", "jz 1f", "pushq %rax", "pushq %rdi", "pushq %rsi", "pushq %rdx", "pushq %rcx", "pushq %r8", "pushq %r9", "movq %rsp, %r11", "andq $-16, %rsp", "pushq %r11", "subq $8, %rsp", "call askew", "ud2", "1:",
+    "movq top(%rip), %r10", "addq $56, top(%rip)", *[f"movq %{r}, {8 * k}(%r10)" for k, r in enumerate(SAVED)], "popq 48(%r10)",
+    *[f"movabsq ${v}, %{r}" for r, v in VALUES.items()],
+    "call *target(%rip)",
+    *[line for r, v in VALUES.items() for line in (f"movabsq ${v}, %r11", f"cmpq %r11, %{r}", "jne 2f")],
+    "movq top(%rip), %r10", "subq $56, %r10", "movq %r10, top(%rip)", *[f"movq {8 * k}(%r10), %{r}" for k, r in enumerate(SAVED)],
+    *[f"movabsq $0x5a5a5a5a5a5a5a5a, %{r}" for r in SPOILED], *[f"movq %r8, %xmm{k}" for k in range(2, 16)],
+    "pushq 48(%r10)", "movq %r8, %r10", "movq %r8, %r11", "ret", "2: andq $-16, %rsp", "call changed", "ud2",
+]) + ");\n"
+DREAM_HEAD = """@trusted
+
+use std.c.{CStr, Foreign}
+
+fn address(p: ptr<u8>?) -> usize {
+    match p {
+        Some(p) => p.address()
+        None => 0
+    }
+}
+
+fn same_text(a: CStr, b: str) -> bool { a.as_bytes() == b.bytes() }
+
+"""
+DREAM_MAIN = """fn main()
+    needs Out, Foreign, Io, Alloc
+{
+    all()
+    Io.map([1, 2, 3], 3, |_| {
+        all()
+        Io.yield()?
+        all()
+    }) else { panic("stopped") }
+    if failures() == 0 { Out.println("fine") } else { panic("wrong") }
+}
+"""
+
+
+def attempt(folder, command, limit=120):
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=limit, cwd=folder)
+    except subprocess.TimeoutExpired:
+        return f"never ends: {' '.join(map(str, command))}"
+    return None if done.returncode == 0 else f"{' '.join(map(str, command))} -> {done.returncode}\n{done.stdout[-1500:]}{done.stderr[-2500:]}"
+
+
+def judge(seed):
+    b = Batch(seed)
+    folder = KEEP / str(seed)
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    c, dream, main = b.written()
+    (folder / "fuzzed.c").write_text(c)
+    (folder / "made.dream").write_text(dream)
+    flags = ["-w", b.c_level, "-Wno-psabi"] + ["-mavx2"] * b.wide
+    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--library-path=.", "--rpath=$ORIGIN"] + ["-O"] * b.optimized + ["--cpu=x86-64-v3"] * b.wide
+    steps = [[b.compiler, *flags, "-shared", "-fPIC", "fuzzed.c", "-o", "libfuzzed.so"]]
+    if b.library:
+        (folder / "main.c").write_text(main)
+        static = b.r.random() < 0.5
+        name = "libmade.a" if static else "libmade.so"
+        steps += [[*made, "-o", name], [b.r.choice(["gcc", "clang"]), *flags, "main.c", name, "libfuzzed.so", "-Wl,-rpath,$ORIGIN", "-pthread", "-o", "run"]]
+    else:
+        steps += [[*made, "-o", "run"]]
+    steps += [["./run"]]
+    for s in steps:
+        failed = attempt(folder, s)
+        if failed:
+            return seed, failed
+    shutil.rmtree(folder)
+    return seed, None
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.exit("usage: foreign.py FIRST_SEED COUNT [JOBS]")
+    first, count, jobs = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else os.cpu_count()
+    with concurrent.futures.ProcessPoolExecutor(jobs) as pool:
+        bad = [x for x in pool.map(judge, range(first, first + count)) if x[1]]
+    print(f"{count} programs, {2 * SIGNATURES * count} signatures: {len(bad)} failed")
+    for seed, said in bad[:8]:
+        print(f"{KEEP / str(seed)}: {said[:1500]}")
+    sys.exit(bool(bad))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,48 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+
+foreign "z"
+    needs ()
+{
+    fn zlibVersion() -> CStr
+    fn crc32(crc: u64, data: [u8], len: u32) -> u64
+    fn compressBound(len: u64) -> u64
+    fn compress(mut to: [u8], mut written: u64, from: [u8], len: u64) -> i32
+    fn uncompress(mut to: [u8], mut written: u64, from: [u8], len: u64) -> i32
+}
+
+foreign "c" {
+    fn abs(x: i32) -> i32
+    fn strlen(s: CStr) -> usize
+    fn getenv(name: CStr) -> CStr?
+    fn div(a: i32, b: i32) -> Division
+    struct Division { quot: i32, rem: i32 }
+}
+
+foreign "m" {
+    fn hypot(a: f64, b: f64) -> f64
+    fn frexp(x: f64, out power: i32) -> f64
+}
+
+fn main()
+    needs Out, Foreign
+{
+    let n = abs(-5)
+    Out.println("{n}")
+    Out.println("{zlibVersion().text().or("?").starts_with("1.")}")
+    let d = div(17, 5)
+    Out.println("{d.quot} {d.rem} {hypot(3.0, 4.0)}")
+    let (m, power) = frexp(48.0)
+    Out.println("{m} {power} {strlen("hello {n}")} {strlen("abc")}")
+    Out.println("{getenv("HOME").is_some()} {getenv("NOT_THERE_{n}").is_some()}")
+    let text = b"hello hello hello hello hello hello"
+    var packed = [0u8; 100]
+    var size = 100u64
+    let status = compress(mut packed, mut size, text, text.len as u64)
+    Out.println("{status} {size} {crc32(0, text, text.len as u32):x}")
+    var back = [0u8; 100]
+    var long = 100u64
+    uncompress(mut back, mut long, packed, size)
+    Out.println("{back[..long as usize] == text}")
+}

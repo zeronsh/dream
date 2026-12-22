@@ -1,0 +1,18 @@
+error[E0720]: `goodbye` is a function of Dream, which C cannot call
+  --> tests/fail/codes/E0720.dream:15:12
+   |
+ 9 | fn goodbye() {}
+   |    ------- defined here
+...
+15 |     atexit(goodbye)
+   |            ^^^^^^^
+   = write `foreign fn goodbye(..)` where it is defined
+
+error[E0720]: C cannot call a closure: the address of a function carries no captured values
+  --> tests/fail/codes/E0720.dream:16:12
+   |
+16 |     atexit(|| count += 1)
+   |            ^^^^^^^^^^^^^
+   = declare it as `foreign fn name(..) { .. }` and pass `name`
+
+2 errors; `dream explain E0720` tells more

@@ -9,6 +9,7 @@ static AARCH64: &[u8] = include_bytes!("start/aarch64.bin");
 
 const SCRATCH_SIZE: u64 = 64 << 30;
 pub const THREAD_BLOCK_SIZE: u64 = dream_ir::THREAD_BLOCK_WORDS as u64 * 8;
+pub const HOSTED_THREAD_BLOCK_SIZE: u64 = 256;
 pub const SIGNAL_STACK_SIZE: u64 = 0x10000;
 pub const IMPORTS: [&str; 7] = ["mmap", "mprotect", "getrlimit", "sigaltstack", "sigaction", "write", "_exit"];
 
@@ -27,7 +28,11 @@ pub const LEAVE_ON_ARM: u64 = 1220;
 pub const CALL_WRITE_ON_ARM: u64 = 5;
 
 pub const ATTACH_IN_HOSTED: u64 = 0x2d9;
-pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x147, 0x1e0, 0x358];
+pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x153, 0x1f7, 0x36f];
+
+pub fn thread_block_size(target: Target) -> u64 {
+    if target.form == Form::Hosted { HOSTED_THREAD_BLOCK_SIZE } else { THREAD_BLOCK_SIZE }
+}
 
 pub fn attach(target: Target) -> u64 {
     if target.form == Form::Hosted { ATTACH_IN_HOSTED } else { 0 }
@@ -54,7 +59,7 @@ pub fn code(target: Target) -> &'static [u8] {
 pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
     let code = code(target);
     out.copy_from_slice(code);
-    let signal_stack = p.thread_block + THREAD_BLOCK_SIZE;
+    let signal_stack = p.thread_block + thread_block_size(target);
     let params = match target.arch {
         Arch::X64 if target.form == Form::Library => {
             for at in SLOTS_IN_LIBRARY {

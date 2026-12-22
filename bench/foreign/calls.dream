@@ -1,0 +1,77 @@
+@trusted
+
+use std.c.Foreign
+
+foreign "nothing" {
+    fn nothing(x: i32) -> i32
+    fn mixed(a: f64, b: i32, c: i64) -> f64
+}
+
+foreign "c" {
+    fn qsort(
+        mut list: [i32],
+        count: usize,
+        size: usize,
+        order: foreign fn(view i32, view i32) -> i32
+    )
+    fn qsort_r(
+        mut list: [i32],
+        count: usize,
+        size: usize,
+        order: fn(view i32, view i32, user) -> i32,
+        user
+    )
+}
+
+foreign fn order(a: view i32, b: view i32) -> i32 {
+    if a < b { -1 } else { (a > b) as i32 }
+}
+
+fn fill(mut v: [i32]) {
+    var s = 1u32
+    for mut x in mut v {
+        s = s *% 1664525 +% 1013904223
+        x = (s >> 1) as i32
+    }
+}
+
+fn measure()
+    needs Out, Foreign, Alloc, Clock
+{
+    var t = Clock.now()
+    var x = 0i32
+    for i in 0..500_000_000i32 { x +%= nothing(i & 7) }
+    Out.println("empty {Clock.now().since(t).as_millis()} ms {x}")
+    t = Clock.now()
+    var y = 0.0
+    for i in 0..200_000_000i32 { y = mixed(y, i & 7, 1) }
+    Out.println("mixed {Clock.now().since(t).as_millis()} ms {y:.0}")
+    let n = 2_000_000
+    var v: Vec<i32> = [0; n]
+    fill(mut v)
+    t = Clock.now()
+    qsort(mut v, n, 4, order)
+    Out.println("qsort {Clock.now().since(t).as_millis()} ms {v[n / 2]}")
+    fill(mut v)
+    var count = 0
+    t = Clock.now()
+    qsort_r(mut v, n, 4, |a, b| {
+        count += 1
+        if a < b { -1 } else { (a > b) as i32 }
+    })
+    Out.println("qsort_r {Clock.now().since(t).as_millis()} ms {v[n / 2]} {count}")
+}
+
+fn main()
+    needs Out, Foreign, Alloc, Clock, Io
+{
+    measure()
+    let t = Clock.now()
+    let task = Io.spawn(move {
+        var x = 0i32
+        for i in 0..500_000_000i32 { x +%= nothing(i & 7) }
+        x
+    })
+    let x = Io.wait(move task)
+    Out.println("empty from a task {Clock.now().since(t).as_millis()} ms {x}")
+}

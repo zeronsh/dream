@@ -136,6 +136,9 @@ fn place(conv: Conv, s: &Shape, pieces: Vec<Piece>, is_variable: bool, left: &mu
     if pieces.iter().any(|p| p.ty.bytes() > 16) {
         return Err(Refusal::VectorOnStack);
     }
+    if s.align > 2 * WORD {
+        return Err(Refusal::AlignedRecord);
+    }
     if conv != Conv::SysV {
         if ints > 0 {
             left.ints = 0;

@@ -40,6 +40,13 @@ pub fn write_executable(path: &Path, image: &[u8]) -> Result<Metadata> {
     }
 }
 
+pub fn write_library(path: &Path, image: &[u8]) -> Result<Metadata> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if !m.is_file() => write_executable(path, image),
+        _ => replace(path, image),
+    }
+}
+
 fn reusable(path: &Path) -> Option<File> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     let owned = meta.is_file() && meta.nlink() == 1 && meta.permissions().mode() & 0o100 != 0;

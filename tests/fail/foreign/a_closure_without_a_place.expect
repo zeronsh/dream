@@ -1,0 +1,7 @@
+error[E0017]: C calls the address of a function: write `foreign fn(..)` for its type, or `fn(user, ..)` where C passes on a pointer of the caller, which then carries a closure
+ --> tests/fail/foreign/a_closure_without_a_place.dream:4:27
+  |
+4 |     fn takes_closure(run: fn(i32))
+  |                           ^^^^^^^
+
+1 error; `dream explain E0017` tells more

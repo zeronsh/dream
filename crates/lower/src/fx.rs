@@ -22,16 +22,17 @@ pub struct Addr {
     pub temp: bool,
     pub header: bool,
     pub refilled: bool,
+    pub loose: bool,
 }
 impl Addr {
     pub fn ptr(v: Value) -> Addr {
-        Addr { base: Base::Ptr(v), off: 0, temp: false, header: false, refilled: false }
+        Addr { base: Base::Ptr(v), off: 0, temp: false, header: false, refilled: false, loose: false }
     }
     pub fn slot(s: Slot) -> Addr {
-        Addr { base: Base::Slot(s), off: 0, temp: true, header: false, refilled: false }
+        Addr { base: Base::Slot(s), off: 0, temp: true, header: false, refilled: false, loose: false }
     }
     pub fn global(g: GlobalId) -> Addr {
-        Addr { base: Base::Global(g), off: 0, temp: false, header: false, refilled: false }
+        Addr { base: Base::Global(g), off: 0, temp: false, header: false, refilled: false, loose: false }
     }
     pub fn add(self, off: u32) -> Addr {
         Addr { off: self.off + off as i32, ..self }
@@ -417,6 +418,14 @@ where
         }
     }
     pub fn pointer(&mut self, a: Addr) -> Value {
+        if a.loose && !self.b.dead() {
+            let span = self.b.span;
+            self.errors += 1;
+            self.cx.error("E0721", span, "a field of a `@packed` struct may lie at any address, and what is done here needs one that is aligned: copy it into a variable, and back if it changes".to_string());
+        }
+        self.start_of(a)
+    }
+    fn start_of(&mut self, a: Addr) -> Value {
         match a.base {
             Base::Slot(s) => self.b.slot_addr(s, a.off),
             Base::Ptr(v) => self.b.addr(v, Value::NONE, 1, a.off),
@@ -455,7 +464,8 @@ where
         }
         let (p, off) = self.base_of(a);
         let header = if a.header || holds == Holds::Header { Mem::HEADER } else { 0 };
-        self.b.load(ty, p, off, Mem::natural(ty).with(self.apart | header))
+        let how = if a.loose { Mem::align(1) } else { Mem::natural(ty) };
+        self.b.load(ty, p, off, how.with(self.apart | header))
     }
     pub fn store(&mut self, a: Addr, v: Value) {
         self.store_as(a, v, Holds::Anything);
@@ -467,7 +477,8 @@ where
         let ty = self.b.ty(v);
         let (p, off) = self.base_of(a);
         let plain = if !a.header && holds == Holds::Plain { Mem::PLAIN } else { 0 };
-        self.b.store(v, p, off, Mem::natural(ty).with(self.apart | plain));
+        let how = if a.loose { Mem::align(1) } else { Mem::natural(ty) };
+        self.b.store(v, p, off, how.with(self.apart | plain));
     }
     pub fn load_all(&mut self, a: Addr, l: Lay) -> Vals {
         l.comps.iter().map(|c| self.load_as(a.add(c.off), c.ty, c.holds)).collect()
@@ -496,7 +507,8 @@ where
         if l.zero() || self.b.dead() || (dst.base, dst.off) == (src.base, src.off) {
             return;
         }
-        let (d, s) = (self.pointer(dst), self.pointer(src));
+        let align = if dst.loose || src.loose { 1 } else { align };
+        let (d, s) = (self.start_of(dst), self.start_of(src));
         let n = self.b.i64(l.size as i64);
         let a = align.trailing_zeros() as u8;
         self.b.emit(if may_overlap { Inst::MemMove(d, s, n, a) } else { Inst::MemCopy(d, s, n, a) });
@@ -635,6 +647,7 @@ where
     pub fn field(&mut self, p: Place, l: Lay, i: u32) -> (Place, Lay) {
         let f = &l.fields()[i as usize];
         let p = match p {
+            Place::Mem(a) if (l.align | f.off).trailing_zeros() < f.lay.align.trailing_zeros() => Place::Mem(Addr { loose: true, ..a }),
             Place::Mem(a) if matches!(l.ty.kind(), TyKind::Adt(d, _) if d == self.cx.lang.vec) => Place::Mem(Addr { header: true, ..a }),
             _ => p,
         };

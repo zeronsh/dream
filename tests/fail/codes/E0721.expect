@@ -1,0 +1,7 @@
+error[E0721]: a field of a `@packed` struct may lie at any address, and what is done here needs one that is aligned: copy it into a variable, and back if it changes
+  --> tests/fail/codes/E0721.dream:15:16
+   |
+15 |     let size = addr_of_mut(mut header.size)
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+1 error; `dream explain E0721` tells more

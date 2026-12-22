@@ -1,0 +1,44 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+use std.intrinsics.slice_ptr
+
+foreign "c" {
+    fn printf(format: CStr, ...) -> i32
+    fn snprintf(mut to: [u8], size: usize, format: CStr, ...) -> i32
+    fn fflush(file: ptr<u8>?) -> i32
+}
+
+fn main()
+    needs Out, Foreign
+{
+    let small = 7u8
+    let half = 0.5f32
+    printf("%d %s %.2f %ld %d %g\n", 1, "text", 2.5, 1i64 << 40, small, half)
+    printf("nothing\n")
+    let name = "Dream"
+    var room = [0u8; 64]
+    let n = snprintf(
+        mut room,
+        64,
+        "%s-%d-%d-%d-%d-%d-%d-%f-%f-%f-%f-%f-%f-%f-%f-%f",
+        "{name}!",
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        1.0,
+        2.0,
+        3.0,
+        4.0,
+        5.0,
+        6.0,
+        7.0,
+        8.0,
+        9.0
+    )
+    fflush(None)
+    Out.println("{n} {CStr.at(slice_ptr(room)).text().unwrap()}")
+}

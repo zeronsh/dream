@@ -1,0 +1,16 @@
+@trusted
+
+use std.c.Foreign
+
+struct Point {
+    x: f64
+    y: f64
+}
+
+foreign "draw" {
+    fn draw_line(from: Point, to: Point)
+    fn draw_text(text: str, at: ptr<f64>)
+    fn draw_letter(letter: char)
+}
+
+fn main() {}

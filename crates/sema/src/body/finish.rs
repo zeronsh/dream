@@ -18,6 +18,10 @@ impl<'a> Fcx<'a> {
         self.zonk_body();
         self.check_given();
         self.check_repeated();
+        for v in std::mem::take(&mut self.given_to_c) {
+            let e = self.body.exprs[v];
+            self.cx.check_given_to_c(self.s.infer.zonk(e.ty), e.span, &mut self.diags);
+        }
         self.captures();
         self.cover();
         if !self.cx.in_std(self.owner) {

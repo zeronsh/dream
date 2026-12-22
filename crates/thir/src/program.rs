@@ -217,9 +217,18 @@ pub struct Adt {
     pub linear: bool,
     pub is_enum: bool,
     pub ordered: bool,
+    pub c: Option<CKind>,
     pub align: u32,
     pub variants: Vec<Variant>,
     pub invariant: Option<DefId>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CKind {
+    Struct,
+    Packed,
+    Union,
+    Opaque,
+    Number,
 }
 #[derive(Clone, Debug)]
 pub struct Variant {
@@ -275,6 +284,12 @@ pub struct FnSig {
     pub has_body: bool,
     pub has_contracts: bool,
     pub checked: bool,
+    pub c: Option<CFn>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CFn {
+    Imported,
+    Called { symbol: Symbol, by_address: u32 },
 }
 #[derive(Clone, Debug)]
 pub struct Param {
@@ -434,6 +449,12 @@ impl Bodies for Program {
 pub const MEMORY_STATES: [&str; 10] = ["within", "inside", "ready", "owned", "carried", "apart", "alone", "aligned", "is_text", "agreed"];
 
 impl Program {
+    pub fn export(&self, d: DefId) -> Option<Symbol> {
+        match self.fns.get(&d)? {
+            FnSig { c: Some(CFn::Called { symbol, .. }), generics, .. } if self.defs[d].is_pub && generics.params.is_empty() => Some(*symbol),
+            _ => None,
+        }
+    }
     pub fn reserve(&mut self, defs: usize) {
         self.defs.raw.reserve(defs);
         self.bodies.raw.reserve(defs);
@@ -465,7 +486,12 @@ impl Program {
         parts.join(".")
     }
     pub fn ty_str(&self, t: Ty) -> String {
-        t.display(&|d| if d.is_none() { "start".into() } else { self.defs[d].name.to_string() })
+        let of_c = self.lang.items.get(&sym::C_FUNCTION).copied();
+        t.display(&|d| match d {
+            _ if d.is_none() => "start".into(),
+            _ if Some(d) == of_c => crate::ty::C_FUNCTION_NAME.into(),
+            _ => self.defs[d].name.to_string(),
+        })
     }
     pub fn name_and_type(&self, name: &str, t: Ty) -> String {
         match t.as_adt() {

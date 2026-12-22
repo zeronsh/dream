@@ -93,6 +93,29 @@ fn a_build_can_refuse_what_was_only_assumed() {
     assert!(!ok && text.contains("error[E0714]") && text.contains("is recorded"), "{text}");
 }
 
+#[test]
+fn programs_of_one_folder_keep_the_assumptions_of_each_other() {
+    let dir = folder("neighbours");
+    let raw = "@trusted\n\nuse std.intrinsics.slice_ptr\n\nfn first(xs: [u32]) -> u32 { slice_ptr(xs).load() }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{first([4, 5])}\")\n}\n";
+    for name in ["one", "two"] {
+        std::fs::write(dir.join(format!("{name}.dream")), raw).unwrap();
+    }
+    std::fs::write(dir.join("safe.dream"), "fn main() {}\n").unwrap();
+    let ran = |args: &[&str]| assert!(dream(&dir, args).status.success(), "{args:?}");
+    let recorded = || std::fs::read_to_string(dir.join("dream.assume")).unwrap_or_default();
+    ran(&["run", "--accept-assume", "one.dream"]);
+    ran(&["run", "safe.dream"]);
+    ran(&["run", "--accept-assume", "two.dream"]);
+    ran(&["run", "one.dream"]);
+    assert_eq!(recorded(), "one.first: ready(slice_ptr(xs), 1)\ntwo.first: ready(slice_ptr(xs), 1)\n");
+    std::fs::remove_file(dir.join("one.dream")).unwrap();
+    ran(&["run", "safe.dream"]);
+    assert_eq!(recorded(), "two.first: ready(slice_ptr(xs), 1)\n");
+    std::fs::write(dir.join("two.dream"), "fn main() {}\n").unwrap();
+    ran(&["run", "two.dream"]);
+    assert_eq!(recorded(), "");
+}
+
 struct Random(u64);
 impl Random {
     fn below(&mut self, n: usize) -> usize {

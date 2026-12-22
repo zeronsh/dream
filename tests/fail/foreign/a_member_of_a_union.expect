@@ -1,0 +1,22 @@
+error[E0103]: only the functions of a union, such as `of_whole`, can change the fields of a `Value`
+  --> tests/fail/foreign/a_member_of_a_union.dream:12:5
+   |
+12 |     v.whole = 2
+   |     ^^^^^^^
+   = use one of its methods
+
+error[E0103]: the fields of a union lie at the same place, so `whole` is not a field of its own
+  --> tests/fail/foreign/a_member_of_a_union.dream:12:7
+   |
+12 |     v.whole = 2
+   |       ^^^^^
+   = `whole()` reads the bytes as this type, `Value.of_whole(..)` makes a union with them
+
+error[E0103]: the fields of a union lie at the same place, so `real` is not a field of its own
+  --> tests/fail/foreign/a_member_of_a_union.dream:13:21
+   |
+13 |     Out.println("{v.real}")
+   |                     ^^^^
+   = `real()` reads the bytes as this type, `Value.of_real(..)` makes a union with them
+
+3 errors; `dream explain E0103` tells more

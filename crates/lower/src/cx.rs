@@ -4,7 +4,7 @@ use dream_base::hash::StableHasher;
 use dream_base::par::Queue;
 use dream_base::{BitSet, Diag, FxHashMap, Hash128, SourceMap, Span, Symbol, sym};
 use dream_ir::{FuncId, Global, GlobalId, Sym, Type};
-use dream_obj::{EXTERN_PREFIX, Target};
+use dream_obj::{EXPORT_PREFIX, EXTERN_PREFIX, Form, Target};
 use dream_sema::resolve;
 use dream_thir::reads::{Read, Reads, note, replay, separately, tracked};
 use dream_thir::*;
@@ -44,7 +44,7 @@ lang_ids! {
     float_rem = "float.rem", fmt = "Fmt", fmt_write = "Fmt.write", fmt_pad_left = "Fmt.pad_left", spec = "Spec",
     vec_with_len = "Vec.with_len", vec_drop = "Vec.drop", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
     fmt_to_string = "fmt.to_string", fmt_begin_in = "fmt.begin_in", fmt_end_in = "fmt.end_in", string_push_str = "String.push_str", ghost = "Ghost",
-    rt_args = "rt.args", rt_exit = "rt.exit", report = "rt.report", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
+    rt_args = "rt.args", attach = "c.attach", through = "c.through", free_stack = "c.free_stack", beside = "c.beside", rt_exit = "rt.exit", report = "rt.report", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     run_tests = "rt.run_tests", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond",
     watch_reads = "watch.reads", watch_writes = "watch.writes", watch_within = "watch.within", watch_aligned = "watch.aligned", watch_apart = "watch.apart", watch_below = "watch.below", watch_owned = "watch.owned",
     watch_alloc = "watch.alloc", watch_grow = "watch.grow", watch_free = "watch.free",
@@ -61,8 +61,15 @@ pub enum Part {
     Entry,
     TestEntry,
     TestTable,
+    Exports,
     ConstEval(u32),
     Extern(Symbol, u8),
+    Import(Symbol, &'static dream_ir::Sig),
+    Called,
+    Served { user: u32, by_address: u32 },
+    Attaches(Option<(u32, u32)>),
+    Away(Symbol, &'static dream_ir::Sig),
+    AwayOnStack(Symbol, &'static dream_ir::Sig),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -330,7 +337,7 @@ impl<'a> Cx<'a> {
             self.queue.stop();
             return (id, abi);
         }
-        if !matches!(key.part, Part::Extern(..)) {
+        if !matches!(key.part, Part::Extern(..) | Part::Import(..)) {
             self.queue.push(id);
         }
         (id, abi)
@@ -431,7 +438,7 @@ impl<'a> Cx<'a> {
             TyKind::Str | TyKind::Slice(_) => fat(ty),
             TyKind::MutRef(t) if matches!(t.kind(), TyKind::Slice(_)) => fat(ty),
             TyKind::MutRef(_) => pointer(NONNULL),
-            TyKind::Ptr(_) => pointer(RAW),
+            TyKind::Ptr(_) => pointer(if self.opts.target.has_libc() { NONNULL } else { RAW }),
             TyKind::View(t) => {
                 let l = self.layout(t);
                 if !l.ssa {
@@ -466,9 +473,12 @@ impl<'a> Cx<'a> {
                 }
                 let a = &self.p.adts[&d];
                 let vs: Vec<Vec<Lay>> = a.variants.iter().map(|v| v.fields.iter().map(|f| self.layout(self.mono(f.ty, args))).collect()).collect();
+                let is_address = [sym::CSTR, sym::C_FUNCTION].iter().any(|s| self.p.lang.items.get(s) == Some(&d));
                 match a.is_enum {
+                    false if is_address => Layout { niche: NONNULL.map(|(first, step, count)| Niche { ty: Type::I64, off: 0, first, step, count }), ..structure(ty, &vs[0]) },
                     true => enumeration(ty, &vs, Tagging::Any),
                     false if d == self.lang.vec => holding(Holds::Header, structure(ty, &vs[0])),
+                    false if let Some(kind) = a.c => as_in_c(ty, &vs[0], kind, a.align),
                     false if a.ordered || a.align > 1 => arranged(ty, &vs[0], a.ordered, a.align),
                     false if self.p.lang.items.get(&sym::LOOSE) == Some(&d) => opaque_bytes(ty, vs[0][0].size, 1),
                     false if self.p.lang.items.get(&sym::BLANK) == Some(&d) => opaque_bytes(ty, vs[0][0].size, vs[0][0].align),
@@ -828,6 +838,12 @@ impl<'a> Cx<'a> {
         Ty::adt(self.lang.option, &[t])
     }
 
+    pub fn exported(&self, d: DefId) -> Option<Symbol> {
+        self.p.export(d).filter(|_| self.opts.target.form == Form::Library)
+    }
+    pub fn exports(&self) -> impl Iterator<Item = (DefId, Symbol)> {
+        self.p.defs.ids().filter_map(|d| Some((d, self.exported(d)?)))
+    }
     pub fn name_of(&self, k: &InstKey) -> String {
         let mut s = if k.def.is_some() { self.p.path(k.def) } else { String::new() };
         let n = if k.def.is_some() { self.generic_count(k.def) } else { 0 };
@@ -843,8 +859,19 @@ impl<'a> Cx<'a> {
             Part::State => s += ".state",
             Part::Entry => s = "start".into(),
             Part::TestEntry => s = "start_tests".into(),
+            Part::Exports => s = "exports".into(),
             Part::TestTable => s = "run_test".into(),
             Part::ConstEval(i) => s += &format!(".const{i}"),
+            Part::Called => match self.exported(k.def) {
+                Some(name) => s = format!("{EXPORT_PREFIX}{name}"),
+                None => s += ".called",
+            },
+            Part::Away(name, _) => s = format!("{name}.away"),
+            Part::AwayOnStack(name, _) => s = format!("{name}.on_stack"),
+            Part::Attaches(None) => s += ".called.first",
+            Part::Attaches(Some((user, by_address))) => s = format!("{}.served{user}.{by_address}.first", self.p.ty_str(k.args[0])),
+            Part::Served { user, by_address } => s = format!("{}.served{user}.{by_address}", self.p.ty_str(k.args[0])),
+            Part::Import(name, _) => s = format!("{EXTERN_PREFIX}{name}"),
             Part::Extern(name, _) => s = format!("{EXTERN_PREFIX}{name}"),
         }
         s.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect()

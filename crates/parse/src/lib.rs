@@ -1,3 +1,4 @@
+mod c;
 pub mod comments;
 pub mod dump;
 mod expr;
@@ -30,6 +31,10 @@ pub fn parse_in_pieces(id: FileId, file: &SourceFile, pieces: usize) -> Option<A
     pieces::parse(id, &file.text, file.base, pieces)
 }
 
+pub fn parse_as_written(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
+    parse_tokens(id, lexer::lex(&file.text, file.base), Manner::AsWritten, (&file.text, file.base))
+}
+
 pub fn parse_whole(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
     parse_with(id, file, false)
 }
@@ -39,14 +44,22 @@ pub fn parse_lazily(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
 }
 
 fn parse_with(id: FileId, file: &SourceFile, lazy: bool) -> (Ast, Vec<Diag>) {
-    parse_tokens(id, lexer::lex(&file.text, file.base), lazy, (&file.text, file.base))
+    parse_tokens(id, lexer::lex(&file.text, file.base), if lazy { Manner::Lazy } else { Manner::Whole }, (&file.text, file.base))
 }
 
-pub fn parse_lexed(id: FileId, lexed: lexer::Lexed, lazy: bool) -> (Ast, Vec<Diag>) {
-    parse_tokens(id, lexed, lazy, ("", 0))
+pub fn parse_lexed(id: FileId, lexed: lexer::Lexed, manner: Manner) -> (Ast, Vec<Diag>) {
+    parse_tokens(id, lexed, manner, ("", 0))
 }
 
-fn parse_tokens(id: FileId, lexed: lexer::Lexed, lazy: bool, source: (&str, u32)) -> (Ast, Vec<Diag>) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Manner {
+    Whole,
+    Lazy,
+    AsWritten,
+}
+
+fn parse_tokens(id: FileId, lexed: lexer::Lexed, manner: Manner, source: (&str, u32)) -> (Ast, Vec<Diag>) {
+    let lazy = manner == Manner::Lazy;
     let lexer::Lexed { tokens, sites, mut diags, damaged, strays, resumes } = lexed;
     let n = tokens.len();
     let mut ast = Ast { file: FileIdOpt(id), damaged, strays, sites, ..Default::default() };
@@ -62,6 +75,7 @@ fn parse_tokens(id: FileId, lexed: lexer::Lexed, lazy: bool, source: (&str, u32)
     let mut p = Parser::new(&mut ast, &tokens, TokenRange { start: 0, end: n as u32 - 1 });
     p.source = source;
     p.lazy = lazy && diags.is_empty();
+    p.as_written = manner == Manner::AsWritten;
     let root = p.file_items(resumes);
     let end = tokens.last().map_or(u32::MAX, |t| t.lo);
     diags.extend(p.diags.drain(..).filter(|d| damaged.is_none() || d.span.lo < damaged.lo || d.span.lo >= damaged.hi && d.span.lo < end));
@@ -165,6 +179,7 @@ pub struct Parser<'a> {
     eof: Token,
     cx: Ctx,
     lazy: bool,
+    as_written: bool,
     in_law: bool,
     site: usize,
     depth: u32,
@@ -209,6 +224,7 @@ impl<'a> Parser<'a> {
             cx: Ctx { newlines: true, head: false },
             in_law: false,
             lazy: false,
+            as_written: false,
             site: 0,
             depth: 0,
             links: 0,

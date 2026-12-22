@@ -16,7 +16,7 @@ mod unwind;
 
 pub use image::{link, link_archive, link_pieces};
 pub use dynamic::{ATTACH, LIBC, Needs};
-pub use output::write_executable;
+pub use output::{write_executable, write_library};
 pub use pieces::{Edit, Pieces};
 pub use shared::{Found, SharedLibrary, SymbolKind};
 pub use stack::stack_needs;

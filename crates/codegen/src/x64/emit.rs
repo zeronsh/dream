@@ -83,6 +83,10 @@ impl Emit<X64> for Emitter<'_> {
         self.asm.rodata.extend_from_slice(&self.f.rodata.bytes);
         self.asm.rodata_align = self.f.rodata.align;
     }
+    fn take_stack(&mut self) {
+        self.asm.mov_store(Sz::Q, Mem::base(Reg::RSI, -8), Reg::RSP);
+        self.asm.lea(Sz::Q, Reg::RSP, Mem::base(Reg::RSI, -8));
+    }
     fn prologue(&mut self) {
         for k in 0..self.frame.saved.len() {
             self.asm.push(Reg(self.frame.saved[k].0));
@@ -480,6 +484,9 @@ impl Emit<X64> for Emitter<'_> {
                     self.asm.vzeroupper();
                 }
                 let cleared = self.epilogue(i.sub == 3);
+                if self.f.own_stack {
+                    self.asm.pop(Reg::RSP);
+                }
                 match i.sub {
                     1 if !cleared => self.asm.clc(),
                     2 => self.asm.stc(),

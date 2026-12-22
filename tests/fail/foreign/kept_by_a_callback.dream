@@ -1,0 +1,23 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+use std.intrinsics.slice_ptr
+
+struct Names {
+    all: Vec<String>
+}
+
+foreign fn on_name(mut names: Names, name: CStr)
+    needs Alloc
+{
+    names.all.push(name.to_string())
+}
+
+foreign fn first(name: CStr) -> CStr
+    needs Alloc
+{
+    let copy = "{name.to_string()}\0".to_string()
+    CStr.at(slice_ptr(copy.bytes()))
+}
+
+fn main() {}

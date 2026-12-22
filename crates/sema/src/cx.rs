@@ -1,7 +1,7 @@
 use dream_ast::{Ast, ExprId, ItemId, TyId};
 pub use dream_base::similar::Closest;
 use dream_base::{Diag, FxHashMap, IndexVec, SourceMap, Span, Symbol, newtype_index, sym};
-use dream_thir::{DefId, Program, Ty};
+use dream_thir::{CKind, DefId, Program, Ty};
 use std::ops::{Deref, DerefMut};
 use std::sync::Mutex;
 
@@ -74,7 +74,7 @@ lang_items! {
     eq = "Eq", ord = "Ord", display = "Display", debug = "Debug", copy = "Copy", owned = "Owned", clone = "Clone", from = "From", index = "Index", int = "Int",
     add = "Add", sub = "Sub", mul = "Mul", div = "Div", rem = "Rem", neg = "Neg", not = "Not",
     bit_and = "BitAnd", bit_or = "BitOr", bit_xor = "BitXor", shl = "Shl", shr = "Shr",
-    code = "Code", item = "Item", alloc = "Alloc", reference = "Ref", ghost = "Ghost",
+    code = "Code", item = "Item", alloc = "Alloc", c_region = "c.region", reference = "Ref", ghost = "Ghost",
 }
 
 pub type MemberMap = FxHashMap<(u64, Symbol), Vec<(DefId, DefId)>>;
@@ -226,12 +226,22 @@ impl<'a> Cx<'a> {
         !d.internal || self.in_std(from) || d.raw && self.trusts(from)
     }
     pub fn unsealed_for(&self, d: DefId, from: DefId) -> bool {
+        if self.union_field(d).is_some() {
+            return self.in_std(from);
+        }
         if !self.p.defs[d].sealed {
             return true;
         }
         if self.in_std(d) { self.in_std(from) } else { self.module_of(d) == self.module_of(from) }
     }
+    pub fn union_field(&self, d: DefId) -> Option<Symbol> {
+        let a = self.p.adts.get(&d).filter(|a| a.c == Some(CKind::Union))?;
+        Some(a.variants.first()?.fields.first()?.name)
+    }
     pub fn who_may(&self, d: DefId) -> String {
+        if let Some(f) = self.union_field(d) {
+            return format!("only the functions of a union, such as `of_{f}`,");
+        }
         if self.in_std(d) { "only std".into() } else { format!("only the module `{}`", self.p.path(self.module_of(d))) }
     }
     pub fn written_in_std(name: Symbol) -> bool {
@@ -257,7 +267,13 @@ impl<'a> Cx<'a> {
             }
             s = sc.parent;
         }
-        Names::NONE
+        self.at_home(name, ns)
+    }
+    fn at_home(&self, name: Symbol, ns: u8) -> Names {
+        let Some((base, home)) = name.as_str().split_once('#') else { return Names::NONE };
+        let scope = self.modules.get(&Symbol::intern(home)).and_then(|m| self.module_scope.get(m));
+        let found = scope.and_then(|s| self.scopes[*s].names.get(&Symbol::intern(base)).copied());
+        found.filter(|n| n.has(ns)).unwrap_or(Names::NONE)
     }
     pub fn suggest(&self, mut s: ScopeId, name: Symbol, ns: u8) -> Option<Symbol> {
         let mut best = Closest::new(name.as_str());

@@ -363,6 +363,9 @@ impl Param {
     pub const ON_STACK: u8 = 32;
     pub const RESULT_ADDRESS: u8 = 64;
     pub const VECTOR_COUNT: u8 = 128;
+    pub fn pointer_align_log2(self) -> u32 {
+        if self.has(Param::ON_STACK) { 0 } else { self.align_log2 as u32 }
+    }
     pub fn new(ty: Type) -> Param {
         Param { ty, flags: 0, align_log2: 0, deref: 0 }
     }
@@ -434,6 +437,7 @@ pub struct FuncAttrs {
     pub pure_: bool,
     pub cold: bool,
     pub task_entry: bool,
+    pub own_stack: bool,
     pub export: bool,
     pub grows: u32,
     pub laws: Laws,

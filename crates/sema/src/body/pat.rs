@@ -458,13 +458,13 @@ impl<'a> Fcx<'a> {
             if n.val.is_some() && self.cx.p.defs[n.val].kind == DefKind::Const || param.is_some() {
                 let v = self.path(path, NO);
                 let v = self.coerce(v, t);
-                return self.mkp(PatKind::Lit(v), t, span);
+                return self.constant_pattern(v, t, span);
             }
         }
-        if !is_variant && segs.len() > 1 && !matches!(t.kind(), TyKind::Infer(_) | TyKind::Adt(..)) {
+        if !is_variant && segs.len() > 1 && (self.is_number_of_c(t) || !matches!(t.kind(), TyKind::Infer(_) | TyKind::Adt(..))) {
             let v = self.path(path, t);
             let v = self.coerce(v, t);
-            return self.mkp(PatKind::Lit(v), t, span);
+            return self.constant_pattern(v, t, span);
         }
         let Some((t, i)) = self.pattern_target(path, t) else {
             return self.mkp(PatKind::Error, t, span);
@@ -476,6 +476,20 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0200", span, format!("`{0}` carries data: write `{0}{shape}`", v.name)));
         }
         self.wrap_fields(t, i, vec![], viewed, span)
+    }
+
+    fn is_number_of_c(&self, t: Ty) -> bool {
+        t.as_adt().is_some_and(|(d, _)| self.cx.p.adts.get(&d).is_some_and(|a| a.c == Some(CKind::Number)))
+    }
+    fn constant_pattern(&mut self, v: ExprId, t: Ty, span: Span) -> PatId {
+        if !self.is_number_of_c(t) || self.body.exprs[v].ty == Ty::ERROR {
+            return self.mkp(PatKind::Lit(v), t, span);
+        }
+        let Some((d, _)) = t.as_adt() else { unreachable!() };
+        let number = self.cx.p.adts[&d].variants[0].fields[0].ty;
+        let code = self.push(ExprKind::Field(v, 0), number, span);
+        let code = self.mkp(PatKind::Lit(code), number, span);
+        self.wrap_fields(t, 0, vec![(0, code)], false, span)
     }
 
     fn error_pattern(&mut self, p: ast::PatId, t: Ty, set: Tys, by: By) -> PatId {

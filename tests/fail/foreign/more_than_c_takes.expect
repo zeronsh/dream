@@ -1,0 +1,36 @@
+error[E0718]: C has no type like `[i64; 2]`
+  --> tests/fail/foreign/more_than_c_takes.dream:16:20
+   |
+16 |     printf("%d\n", list)
+   |                    ^^^^
+   = C passes an array as the address of its first element: give a `ptr<T>`
+
+error[E0718]: C has no type like `Point`
+  --> tests/fail/foreign/more_than_c_takes.dream:17:20
+   |
+17 |     printf("%d\n", point)
+   |                    ^^^^^
+   = the compiler chooses the order of the fields of `Point`: declare it with `foreign struct Point { .. }`
+
+error[E0718]: C has no type like `char`
+  --> tests/fail/foreign/more_than_c_takes.dream:18:20
+   |
+18 |     printf("%d\n", 'a')
+   |                    ^^^
+   = a `char` is `u32` in C; not every number is one, so convert with `char.from_u32`
+
+error[E0718]: C has no type like `closure in main`
+  --> tests/fail/foreign/more_than_c_takes.dream:19:20
+   |
+19 |     printf("%d\n", main)
+   |                    ^^^^
+   = C calls the address of a function: write `foreign fn(..)` for its type
+
+error[E0718]: C has no type like `String`
+  --> tests/fail/foreign/more_than_c_takes.dream:20:20
+   |
+20 |     printf("%s\n", "one".to_string())
+   |                    ^^^^^^^^^^^^^^^^^
+   = write `"{text}"` with the text inside: that has the zero at its end that C looks for
+
+5 errors; `dream explain E0718` tells more

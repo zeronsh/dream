@@ -237,6 +237,7 @@ pub struct MFunc<M: Machine> {
     pub ctx: Option<VReg>,
     pub fallible: bool,
     pub returns_to_c: bool,
+    pub own_stack: bool,
     pub wide: bool,
     pub low: BitSet,
     pub alias: IndexVec<AliasId, AliasClass>,

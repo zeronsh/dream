@@ -1267,7 +1267,13 @@ impl<'a> Checker<'a> {
         })
     }
 
+    fn is_written_in_c(&self) -> bool {
+        self.sig.is_some_and(|s| s.c == Some(CFn::Imported))
+    }
     pub fn check_sink(&mut self, v: Val, sink: Sink, e: ExprId, failing: bool) {
+        if self.is_written_in_c() {
+            return;
+        }
         for (slot, set) in [v.owned, v.top, v.deep].into_iter().enumerate() {
             let shown = if sink[slot] & PARAMETRIC != 0 && !self.checks_contract { sink[TOP] } else { 0 };
             if let Some(t) = self.first_forbidden(set, sink[slot] | shown, false) {

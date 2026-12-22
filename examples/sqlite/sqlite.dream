@@ -1,0 +1,193 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+use std.intrinsics.slice_from_raw
+use std.memory.ready
+
+foreign "sqlite3" {
+    type Handle
+    type Prepared
+    enum Status: i32 { OK = 0, ROW = 100, DONE = 101 }
+    enum Kind: i32 { INTEGER = 1, FLOAT = 2, TEXT = 3, BLOB = 4, NULL = 5 }
+    @flags
+    enum Mode: i32 { READWRITE = 2, CREATE = 4, FULLMUTEX = 65536 }
+    @flags
+    enum Keep: isize { COPY = -1 }
+    fn sqlite3_open_v2(path: CStr, out db: ptr<Handle>?, mode: Mode, system: CStr?) -> Status
+    fn sqlite3_close(db: ptr<Handle>) -> Status
+    fn sqlite3_errmsg(db: ptr<Handle>) -> CStr
+    fn sqlite3_prepare_v2(
+        db: ptr<Handle>,
+        sql: [u8],
+        size: i32,
+        out made: ptr<Prepared>?,
+        rest: ptr<ptr<u8>>?
+    ) -> Status
+    fn sqlite3_step(at: ptr<Prepared>) -> Status
+    fn sqlite3_reset(at: ptr<Prepared>) -> Status
+    fn sqlite3_finalize(at: ptr<Prepared>) -> Status
+    fn sqlite3_bind_int64(at: ptr<Prepared>, place: i32, value: i64) -> Status
+    fn sqlite3_bind_double(at: ptr<Prepared>, place: i32, value: f64) -> Status
+    fn sqlite3_bind_text(at: ptr<Prepared>, place: i32, text: [u8], size: i32, keep: Keep) -> Status
+    fn sqlite3_bind_blob(
+        at: ptr<Prepared>,
+        place: i32,
+        bytes: [u8],
+        size: i32,
+        keep: Keep
+    ) -> Status
+    fn sqlite3_bind_null(at: ptr<Prepared>, place: i32) -> Status
+    fn sqlite3_column_count(at: ptr<Prepared>) -> i32
+    fn sqlite3_column_type(at: ptr<Prepared>, column: i32) -> Kind
+    fn sqlite3_column_int64(at: ptr<Prepared>, column: i32) -> i64
+    fn sqlite3_column_double(at: ptr<Prepared>, column: i32) -> f64
+    fn sqlite3_column_blob(at: ptr<Prepared>, column: i32) -> ptr<u8>?
+    fn sqlite3_column_bytes(at: ptr<Prepared>, column: i32) -> i32
+}
+
+@derive(Debug)
+pub struct SqlError {
+    message: String
+}
+
+@derive(Debug)
+pub enum Value {
+    Null
+    Integer(i64)
+    Real(f64)
+    Text(str)
+    Blob([u8])
+}
+
+pub linear struct Database {
+    at: ptr<Handle>
+}
+
+pub linear struct Statement {
+    at: ptr<Prepared>
+    db: view Database
+}
+
+pub struct Row {
+    at: ptr<Prepared>
+    of: [[u8]; 0]
+}
+
+impl Database {
+    pub fn open(path: str) -> Database
+        needs Foreign, Alloc
+        fails SqlError
+    {
+        let (status, opened) =
+            sqlite3_open_v2("{path}", Mode.READWRITE | Mode.CREATE | Mode.FULLMUTEX, None)
+        let Some(at) = opened else { fail SqlError { message: "no memory".to_string() } }
+        let db = Database { at }
+        if status != Status.OK {
+            let wrong = db.wrong()
+            db.close()
+            fail wrong
+        }
+        db
+    }
+    pub fn close(move self)
+        needs Foreign
+    {
+        let Database { at } = move self
+        sqlite3_close(at)
+    }
+    pub fn prepare(self, sql: str) -> Statement
+        needs Foreign, Alloc
+        fails SqlError
+    {
+        let (status, made) = sqlite3_prepare_v2(self.at, sql.bytes(), sql.len as i32, None)
+        if status != Status.OK { fail self.wrong() }
+        let Some(at) = made else {
+            fail SqlError { message: "the text has no statement".to_string() }
+        }
+        Statement { at, db: self }
+    }
+    pub fn run(self, sql: str, values: [Value])
+        needs Foreign, Alloc
+        fails SqlError
+    {
+        var statement = self.prepare(sql)?
+        defer statement.end()
+        statement.run(values)?
+    }
+    fn wrong(self) -> SqlError
+        needs Foreign, Alloc
+    {
+        SqlError { message: sqlite3_errmsg(self.at).to_string() }
+    }
+}
+
+impl Statement {
+    pub fn run(mut self, values: [Value])
+        needs Foreign, Alloc
+        fails SqlError
+    {
+        self.start(values)?
+        while self.next()? is Some(_) {}
+    }
+    pub fn start(mut self, values: [Value])
+        needs Foreign, Alloc
+        fails SqlError
+    {
+        sqlite3_reset(self.at)
+        for i in 0..values.len {
+            let place = i as i32 + 1
+            let status = match values[i] {
+                Null => sqlite3_bind_null(self.at, place)
+                Integer(n) => sqlite3_bind_int64(self.at, place, n)
+                Real(x) => sqlite3_bind_double(self.at, place, x)
+                Text(s) => sqlite3_bind_text(self.at, place, s.bytes(), s.len as i32, Keep.COPY)
+                Blob(b) => sqlite3_bind_blob(self.at, place, b, b.len as i32, Keep.COPY)
+            }
+            if status != Status.OK { fail self.db.wrong() }
+        }
+    }
+    pub fn next(mut self) -> Option<Row>
+        needs Foreign, Alloc
+        fails SqlError
+    {
+        match sqlite3_step(self.at) {
+            Status.ROW => Some(Row { at: self.at, of: [] })
+            Status.DONE => None
+            _ => fail self.db.wrong()
+        }
+    }
+    pub fn end(move self)
+        needs Foreign
+    {
+        let Statement { at, db: _ } = move self
+        sqlite3_finalize(at)
+    }
+}
+
+impl Row {
+    pub fn len(self) -> usize
+        needs Foreign
+    {
+        sqlite3_column_count(self.at) as usize
+    }
+    pub fn get(self, column: usize) -> Value
+        needs Foreign
+    {
+        let place = column as i32
+        match sqlite3_column_type(self.at, place) {
+            Kind.INTEGER => Value.Integer(sqlite3_column_int64(self.at, place))
+            Kind.FLOAT => Value.Real(sqlite3_column_double(self.at, place))
+            Kind.TEXT => Value.Text(str.from_utf8(self.bytes(place)).or(""))
+            Kind.BLOB => Value.Blob(self.bytes(place))
+            _ => Value.Null
+        }
+    }
+    fn bytes(self, place: i32) -> [u8]
+        needs Foreign
+    {
+        let Some(start) = sqlite3_column_blob(self.at, place) else { return [] }
+        let size = sqlite3_column_bytes(self.at, place) as usize
+        assume ready(start, size)
+        slice_from_raw(start, size)
+    }
+}

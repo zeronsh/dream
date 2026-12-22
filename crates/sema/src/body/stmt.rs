@@ -216,6 +216,19 @@ impl<'a> Fcx<'a> {
         self.handler_value = value;
         let v = self.expr(value, NO);
         self.settle();
+        self.provided(s, v)
+    }
+    pub fn within_its_call(&mut self, body: ExprId) -> ExprId {
+        let service = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
+        let def = self.cx.lang.c_region;
+        let (t, span) = (self.cx.p.fns[&def].ret, item_span(self.cx, self.owner));
+        let arena = self.push(ExprKind::Call { callee: Callee::Fn { def, args: &[] }, args: List::EMPTY, fails: self.no_fails }, t, span);
+        let Some(kind) = self.provided(service, arena) else { return body };
+        let stmts = self.body.stmts.extend([Stmt { kind, span }]);
+        let e = self.body.exprs[body];
+        self.push(ExprKind::Block { stmts, tail: body }, e.ty, e.span)
+    }
+    fn provided(&mut self, s: Ty, v: ExprId) -> Option<StmtKind> {
         let t = self.shallow_ty(v);
         let vspan = self.span_of(v);
         let handler = self.local(sym::EMPTY, t, true, LocalKind::Var, vspan);

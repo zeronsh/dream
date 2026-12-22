@@ -111,6 +111,9 @@ impl Emit<A64> for Emitter<'_> {
             }
         }
     }
+    fn take_stack(&mut self) {
+        unreachable!("the lowering asks for this on x86-64 only")
+    }
     fn prologue(&mut self) {
         let below = A64::frame_bytes(&self.frame);
         if !keeps_record(&self.frame) {

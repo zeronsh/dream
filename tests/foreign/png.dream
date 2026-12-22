@@ -1,0 +1,82 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+
+foreign "png16" {
+    struct Image {
+        opaque: ptr<u8>?
+        version: u32
+        width: u32
+        height: u32
+        format: Format
+        flags: u32
+        colormap_entries: u32
+        warning_or_error: u32
+        message: [u8; 64]
+    }
+    @flags
+    enum Format: u32 { GRAY = 0, ALPHA = 1, COLOR = 2, LINEAR = 4 }
+    const PNG_IMAGE_VERSION: u32 = 1
+    fn png_image_write_to_memory(
+        mut image: Image,
+        memory: ptr<u8>?,
+        mut bytes: usize,
+        convert_to_8_bit: i32,
+        buffer: [u8],
+        row_stride: i32,
+        colormap: ptr<u8>?
+    ) -> i32
+    fn png_image_begin_read_from_memory(mut image: Image, memory: [u8], size: usize) -> i32
+    fn png_image_finish_read(
+        mut image: Image,
+        background: ptr<u8>?,
+        mut buffer: [u8],
+        row_stride: i32,
+        colormap: ptr<u8>?
+    ) -> i32
+    fn png_image_free(mut image: Image)
+}
+
+fn empty() -> Image {
+    Image {
+        opaque: None,
+        version: PNG_IMAGE_VERSION,
+        width: 0,
+        height: 0,
+        format: Format.GRAY,
+        flags: 0,
+        colormap_entries: 0,
+        warning_or_error: 0,
+        message: [0; 64]
+    }
+}
+
+fn encode(pixels: [u8], width: u32, height: u32) -> Vec<u8>
+    needs Foreign, Alloc
+{
+    var image = Image { width, height, format: Format.COLOR | Format.ALPHA, ..empty() }
+    var size = 0usize
+    png_image_write_to_memory(mut image, None, mut size, 0, pixels, 0, None)
+    var out = [0u8].repeat(size)
+    png_image_write_to_memory(mut image, Some(slice_ptr(out)), mut size, 0, pixels, 0, None)
+    out
+}
+
+use std.intrinsics.slice_ptr
+
+fn main()
+    needs Out, Foreign, Alloc
+{
+    var pixels = [0u8; 256]
+    for i in 0..256 { pixels[i] = (i * 7) as u8 }
+    let file = encode(pixels, 8, 8)
+    var image = empty()
+    let begun = png_image_begin_read_from_memory(mut image, file, file.len)
+    Out.println("{begun} {image.width}x{image.height} {image.format:?}")
+    var back = [0u8; 256]
+    let done = png_image_finish_read(mut image, None, mut back, 0, None)
+    Out.println("{done} {back == pixels} {file[1..4] == b"PNG"}")
+    let bad = png_image_begin_read_from_memory(mut image, pixels, 256)
+    Out.println("{bad} {CStr.at(slice_ptr(image.message)).to_string()}")
+    png_image_free(mut image)
+}

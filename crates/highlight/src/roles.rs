@@ -27,6 +27,17 @@ impl<'a> Roles<'a> {
         r.contracts();
         r.name_kinds();
         r.scopes();
+        for (i, t) in ast.tokens.iter().enumerate().filter(|(_, t)| t.kind == TokenKind::Ident) {
+            if tokens::is_word_of_c(&ast.tokens[..i], t.sym(), &ast.tokens[i + 1..]) {
+                r.marks[i] = Class::Keyword.into();
+                let named = match t.sym() {
+                    sym::UNION => Class::Type,
+                    sym::OUT_WORD => Class::Parameter,
+                    _ => continue,
+                };
+                r.marks[i + 1] = Mark { class: named, modifiers: Modifiers::DECLARATION };
+            }
+        }
     }
 
     fn at(&self, pos: u32) -> Option<usize> {
@@ -314,6 +325,15 @@ impl<'a> Roles<'a> {
                     }
                     self.methods(items);
                 }
+                ItemKind::Foreign { items, .. } => {
+                    for i in self.within(it.span) {
+                        let edge = |i: Option<usize>, open: TokenKind| i.and_then(|i| self.ast.tokens.get(i)).is_some_and(|t| t.kind == open || t.kind == TokenKind::Comma);
+                        if edge(i.checked_sub(1), TokenKind::LParen) && edge(Some(i + 1), TokenKind::RParen) {
+                            self.word_at(Some(i), &[sym::USER], Class::Receiver);
+                        }
+                    }
+                    self.methods(items);
+                }
                 ItemKind::Law { params, .. } => {
                     self.word_before(it.name.span.lo, word::LAW, Class::Contract);
                     self.declare(it.name, Class::Function, Modifiers::NONE);
@@ -332,8 +352,15 @@ impl<'a> Roles<'a> {
     fn methods(&mut self, items: List<ItemId>) {
         for i in &self.ast.item_lists[items] {
             let it = &self.ast.items[*i];
-            if matches!(it.kind, ItemKind::Fn(_)) {
+            if !matches!(it.kind, ItemKind::Fn(_)) {
+                continue;
+            }
+            let Some(at) = self.at(it.name.span.lo) else { continue };
+            let near = |i: Option<usize>| i.and_then(|i| self.ast.tokens.get(i)).map(|t| t.kind);
+            if near(at.checked_sub(1)) == Some(TokenKind::KwFn) {
                 self.declare(it.name, Class::Method, Modifiers::NONE);
+            } else if near(Some(at + 1)) == Some(Colon) && near(at.checked_sub(1)) != Some(TokenKind::KwEnum) {
+                self.declare(it.name, Class::Field, Modifiers::NONE);
             }
         }
     }

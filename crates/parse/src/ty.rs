@@ -35,6 +35,7 @@ impl Parser<'_> {
                 let kind = self.ty_kind()?;
                 TyKind::View(self.ast.tys.push(Ty { kind, span: self.spanning(s) }))
             }
+            Ident if self.cur.val == sym::FOREIGN.0 && self.nth(1).kind == KwFn => self.foreign_fn_ty()?,
             Ident if self.nth(1).kind == Bang && self.macro_ahead() => {
                 let path = self.path(false)?;
                 self.bump();
@@ -83,7 +84,7 @@ impl Parser<'_> {
             _ => return self.unexpected("a type"),
         })
     }
-    fn fn_ty(&mut self) -> R<TyKind> {
+    pub(crate) fn fn_ty(&mut self) -> R<TyKind> {
         let kind = if self.eat(KwMove) {
             FnTyKind::Owned
         } else if self.eat_word(word::ONCE) {

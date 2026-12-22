@@ -1,6 +1,6 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_load, c_call, call_addr, fn_addr, int_to_ptr, on_arm, on_macos, ptr_set,
-    publish, slice_ptr, switch_stack, syscall, thread_ptr
+    addr_of_mut, atomic_load, c_call, call_addr, fn_addr, int_to_ptr, on_arm, on_libc, on_macos,
+    ptr_set, publish, slice_ptr, switch_stack, syscall, thread_ptr
 }
 
 pub const INTERRUPTED: isize = -4
@@ -354,7 +354,7 @@ fn move_by_copying(at: usize, old: usize, new: usize) -> isize {
 
 @inline
 pub fn fork() -> isize {
-    if on_macos() {
+    if on_macos() || on_libc() {
         short(c_call("fork", 0, 0, 0, 0, 0, 0))
     } else if on_arm() {
         syscall(220, 17, 0, 0, 0, 0, 0)
@@ -473,13 +473,13 @@ pub fn set_signal_stack(at: usize, bytes: usize) {
 
 @inline
 pub fn end_thread() -> usize {
-    if on_macos() { 0 } else { linux(60, 0, 0, 0, 0, 0, 0) as usize }
+    if on_macos() || on_libc() { 0 } else { linux(60, 0, 0, 0, 0, 0, 0) as usize }
 }
 
 pub fn start_thread(stack: usize, block: usize, code: usize, arg: usize) -> bool {
     let starter = thread_ptr().add(13).load()
     let words = int_to_ptr<usize>(block)
-    if on_macos() {
+    if on_macos() || on_libc() {
         let request = words.add(18)
         request.store(block)
         request.add(1).store(code)
@@ -489,6 +489,7 @@ pub fn start_thread(stack: usize, block: usize, code: usize, arg: usize) -> bool
         var id = [0usize]
         c_call("pthread_attr_init", about, 0, 0, 0, 0, 0)
         c_call("pthread_attr_setstack", about, stack, block - stack, 0, 0, 0)
+        c_call("pthread_attr_setdetachstate", about, if on_macos() { 2 } else { 1 }, 0, 0, 0, 0)
         let result = c_call(
             "pthread_create",
             addr_of_mut(mut id).address(),
@@ -1843,3 +1844,23 @@ test "events are waited for with any limit" {
     }
     for fd in [near, far, events as usize] { expect close(fd) == 0 }
 }
+
+@internal
+pub fn counter() -> isize {
+    syscall(290, 0, 0x80800, 0, 0, 0, 0)
+}
+
+@internal
+@inline
+pub fn leaving(code: usize) -> usize {
+    if on_libc() { leave(code) }
+    code
+}
+
+@noinline
+fn leave(code: usize) { on_own_stack(fn_addr(end_beside_c), code) }
+
+fn end_beside_c(code: usize) -> usize { c_call("exit", code, 0, 0, 0, 0, 0) as usize }
+
+use std.intrinsics.fn_addr
+use std.task.on_own_stack

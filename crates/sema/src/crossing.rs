@@ -1,0 +1,144 @@
+use crate::cx::{Cx, def_span};
+use dream_ast::{ItemKind, TyKind as Written};
+use dream_base::{Diag, Span, sym};
+use dream_thir::*;
+
+#[derive(Clone, Copy, PartialEq)]
+enum At {
+    Param,
+    Element,
+    Result,
+    Field,
+    Given,
+}
+
+impl Cx<'_> {
+    fn is_item(&self, d: DefId, name: dream_base::Symbol) -> bool {
+        self.p.lang.items.get(&name) == Some(&d)
+    }
+    fn is_address(&self, t: Ty) -> bool {
+        match t.kind() {
+            TyKind::Ptr(_) | TyKind::Error => true,
+            TyKind::Adt(d, _) => self.is_item(d, sym::CSTR) || self.is_item(d, sym::C_FUNCTION),
+            _ => false,
+        }
+    }
+    fn advice(&self, t: Ty, at: At) -> Option<String> {
+        let name = |d: DefId| self.name(d);
+        Some(match t.kind() {
+            TyKind::Error | TyKind::Never | TyKind::Param(..) | TyKind::Infer(_) | TyKind::Assoc { .. } | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Ptr(_) | TyKind::Simd(..) => return None,
+            TyKind::View(t) | TyKind::MutRef(t) if at == At::Param => return self.advice(t, At::Element),
+            TyKind::Slice(t) if at == At::Param => return self.advice(t, At::Element),
+            TyKind::Array(t, _) if matches!(at, At::Field | At::Element) => return self.advice(t, at),
+            TyKind::Array(..) if at == At::Param => "C passes an array as the address of its first element: take a slice, or `view` in front of the type".into(),
+            TyKind::Array(..) if at == At::Given => "C passes an array as the address of its first element: give a `ptr<T>`".into(),
+            TyKind::Array(..) => "C returns no arrays: take `ptr<T>` for the address of the first element".into(),
+            TyKind::Char => "a `char` is `u32` in C; not every number is one, so convert with `char.from_u32`".into(),
+            TyKind::Str if at == At::Given => "write `\"{text}\"` with the text inside: that has the zero at its end that C looks for".into(),
+            TyKind::Adt(d, _) if at == At::Given && d == self.lang.string => "write `\"{text}\"` with the text inside: that has the zero at its end that C looks for".into(),
+            TyKind::Str => "C cannot see where a `str` ends: `CStr` is a text with a zero behind it, and `[u8]` with its length beside it is for functions that take a length".into(),
+            TyKind::Slice(_) => "C cannot see how long a slice is: write `ptr<T>`, and the length on its own".into(),
+            TyKind::View(_) | TyKind::MutRef(_) => "an address that C keeps or gives is a `ptr<T>`".into(),
+            TyKind::Tuple([]) if at == At::Result => return None,
+            TyKind::Tuple(_) => "C has no tuples: declare a `foreign struct`".into(),
+            TyKind::Fn(_) | TyKind::Closure(..) => "C calls the address of a function: write `foreign fn(..)` for its type".into(),
+            TyKind::Adt(d, args) if self.is_item(d, sym::OPTION) => {
+                if args.iter().all(|t| self.is_address(*t)) {
+                    return None;
+                }
+                "`None` is the null pointer, so only `ptr<T>?`, `CStr?` and `foreign fn(..)?` have it; a number that may be missing is an `out` parameter or a number of its own in C".into()
+            }
+            TyKind::Adt(..) if self.is_address(t) => return None,
+            TyKind::Adt(d, _) => match self.p.adts.get(&d).map(|a| (a.c, a.is_enum)) {
+                Some((Some(CKind::Opaque), _)) => format!("only the name of `{0}` is known, so C hands out its address: `ptr<{0}>`", name(d)),
+                Some((Some(_), _)) => return None,
+                Some((_, true)) => format!("the compiler chooses how `{0}` lies in memory: declare it with `foreign enum {0}: i32 {{ .. }}`", name(d)),
+                Some(_) if self.in_std(d) => format!("`{}` belongs to Dream: pass what it holds, as a slice, a `CStr` or a `ptr<T>`", name(d)),
+                _ => format!("the compiler chooses the order of the fields of `{0}`: declare it with `foreign struct {0} {{ .. }}`", name(d)),
+            },
+            _ => "C has no such type".into(),
+        })
+    }
+    pub fn check_given_to_c(&self, t: Ty, span: Span, diags: &mut Vec<Diag>) {
+        self.crosses(t, At::Given, span, diags);
+    }
+    fn crosses(&self, t: Ty, at: At, span: Span, diags: &mut Vec<Diag>) {
+        if let Some(advice) = self.advice(t, at) {
+            diags.push(Diag::error("E0718", span, format!("C has no type like `{}`", self.p.ty_str(t))).note(advice));
+        }
+    }
+
+    pub fn check_c_types(&self, found: &mut impl FnMut(DefId, &mut Vec<Diag>)) {
+        let diags = &mut vec![];
+        for (d, x) in self.p.adts.iter_from(self.old.adts).filter(|(_, x)| x.c.is_some()) {
+            let fields = x.variants.iter().flat_map(|v| &v.fields);
+            if matches!(x.c, Some(CKind::Struct | CKind::Packed | CKind::Union)) && fields.clone().count() == 0 {
+                diags.push(Diag::error("E0718", def_span(self, *d), format!("`{}` has no fields, and C has no empty struct", self.name(*d))).note(format!("`type {}` declares a type of which only the name is known", self.name(*d))));
+            }
+            if x.c == Some(CKind::Number) {
+                if let Some(f) = fields.clone().next().filter(|f| !matches!(f.ty.kind(), TyKind::Int(_) | TyKind::Error)) {
+                    diags.push(Diag::error("E0718", f.span, format!("the values of an `enum` of C are integers, and `{}` is none", self.p.ty_str(f.ty))));
+                }
+            } else {
+                for f in fields {
+                    self.crosses(f.ty, At::Field, f.span, diags);
+                    if x.c == Some(CKind::Union) && matches!(f.ty.kind(), TyKind::Bool) {
+                        diags.push(Diag::error("E0718", f.span, "the bytes of a union can be any number, and a `bool` is only 0 or 1").note("write `u8` and compare it with 0"));
+                    }
+                }
+            }
+            found(*d, diags);
+        }
+        for (d, s) in self.p.fns.iter_from(self.old.fns).filter(|(_, s)| s.c.is_some()) {
+            self.check_c_signature(*d, s, diags);
+            found(*d, diags);
+        }
+    }
+
+    pub fn check_c_signature(&self, d: DefId, s: &FnSig, diags: &mut Vec<Diag>) {
+        let Some(c) = s.c else { return };
+        if self.src[d].thunk.is_some() {
+            return;
+        }
+        let ItemKind::Fn(f) = self.item(d).kind else { return };
+        let a = self.ast(d);
+        let (span, name) = (def_span(self, d), self.name(d));
+        for (i, p) in s.params.iter().enumerate() {
+            if p.name.as_str() == "..." {
+                continue;
+            }
+            let ty = a.params[f.params].get(i).map(|p| p.ty).filter(|t| t.is_some());
+            let (span, is_view) = ty.map_or((span, false), |t| (a.tys[t].span, matches!(a.tys[t].kind, Written::View(_))));
+            match (p.ty.kind(), c) {
+                (TyKind::Fn(_), CFn::Imported) => {}
+                (TyKind::Slice(_) | TyKind::Str, CFn::Called { .. }) => self.crosses(p.ty, At::Result, span, diags),
+                (_, CFn::Called { .. }) if p.mode == Mode::Mut || is_view => {}
+                _ if p.mode == Mode::Mut || is_view => self.crosses(p.ty, if matches!(p.ty.kind(), TyKind::Slice(_)) { At::Param } else { At::Element }, span, diags),
+                _ => self.crosses(p.ty, At::Param, span, diags),
+            }
+        }
+        let ret = if f.ret.is_some() { a.tys[f.ret].span } else { span };
+        match s.ret.kind() {
+            TyKind::Tuple(all) if c == CFn::Imported => all.iter().for_each(|t| self.crosses(*t, At::Result, ret, diags)),
+            _ => self.crosses(s.ret, At::Result, ret, diags),
+        }
+        let CFn::Called { .. } = c else { return };
+        let is_method = matches!(self.p.defs[self.p.defs[d].parent].kind, DefKind::Impl | DefKind::Trait | DefKind::Service);
+        if is_method || s.has_self {
+            diags.push(Diag::error("E0722", span, format!("`{name}` is a method, and C calls functions by one name")).note("write a `foreign fn` outside of the `impl` that calls it"));
+        } else if s.flavor != FnFlavor::Normal || s.generator.is_some() {
+            diags.push(Diag::error("E0722", span, format!("C calls `{name}` while the program runs, so it is an ordinary function")));
+        }
+        if let Some(e) = s.fails.first() {
+            let d = Diag::error("E0722", span, format!("`{name}` is called from C, which knows no errors, and it can fail with `{}`", self.p.ty_str(*e)));
+            diags.push(d.note("`catch` the error inside and return what C understands, such as -1"));
+        }
+        for n in &s.needs {
+            if let TyKind::Service(service, _) = n.kind()
+                && self.p.services[&service].root_handler.is_none()
+            {
+                diags.push(Diag::error("E0722", span, format!("`{name}` is called from C, which cannot hand it `{}`", self.p.ty_str(*n))).note("`provide` a handler for it inside"));
+            }
+        }
+    }
+}

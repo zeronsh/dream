@@ -59,10 +59,28 @@ fn in_clause(before: &[Token]) -> Option<Class> {
     }
 }
 
+pub fn is_word_of_c(before: &[Token], name: Symbol, after: &[Token]) -> bool {
+    let kind = |i: usize| after.get(i).map_or(Eof, |t| t.kind);
+    let is_union = |i: usize| kind(i) == Ident && kind(i + 1) == LBrace && !after[i].nl;
+    match name {
+        sym::FOREIGN => matches!(kind(0), Str | KwFn | KwStruct | KwEnum | KwType) && !after[0].nl || kind(0) == Ident && after[0].sym() == sym::UNION && is_union(1),
+        sym::UNION => is_union(0),
+        sym::OUT_WORD => kind(0) == Ident && kind(1) == Colon && matches!(before.last().map(|t| t.kind), Some(LParen | Comma)),
+        sym::WHEN => kind(0) == Ident && in_clause(before) == Some(Class::Error),
+        _ => false,
+    }
+}
+
 fn name(before: &[Token], t: Token, after: &[Token]) -> Mark {
     let kind = |i: usize| after.get(i).map_or(Eof, |t| t.kind);
     let previous = before.last().map_or(Eof, |t| t.kind);
     let guess = shape(t.sym());
+    if is_word_of_c(before, t.sym(), after) {
+        return Class::Keyword.into();
+    }
+    if previous == Ident && before.last().is_some_and(|p| p.sym() == sym::UNION) && kind(0) == LBrace {
+        return Mark { class: Class::Type, modifiers: Modifiers::DECLARATION };
+    }
     if let Some(class) = declared_by(previous) {
         return Mark { class, modifiers: Modifiers::DECLARATION };
     }

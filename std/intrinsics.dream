@@ -422,6 +422,41 @@ pub fn syscall(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, 
 pub fn c_call(name: str, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize
     requires agreed()
 
+@intrinsic("foreign")
+@raw
+pub fn foreign<A, R>(name: str, args: A) -> R
+    requires agreed()
+
+@intrinsic("foreign_waits")
+@raw
+pub fn foreign_waits<A, R>(name: str, args: A) -> R
+    requires agreed()
+
+@intrinsic("foreign_variadic")
+@raw
+pub fn foreign_variadic<A, V, R>(name: str, args: A, more: V) -> R
+    requires agreed()
+
+@intrinsic("foreign_pointer")
+@raw
+pub fn foreign_pointer<A, R>(function: ptr<u8>, args: A) -> R
+    requires agreed()
+
+@intrinsic("foreign_place")
+@raw
+pub fn foreign_place<T>(name: str) -> ptr<T>
+
+@intrinsic("foreign_entry")
+@raw
+pub fn foreign_entry<F>(f: F) -> ptr<u8>
+
+@intrinsic("foreign_closure")
+@raw
+pub fn foreign_closure<F>(f: F, user: i32) -> ptr<u8>
+
+@intrinsic("on_libc")
+pub fn on_libc() -> bool
+
 @intrinsic("on_macos")
 pub fn on_macos() -> bool
 

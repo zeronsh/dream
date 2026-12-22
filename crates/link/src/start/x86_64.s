@@ -30,6 +30,9 @@ dream_start_begin:
     push r14
     push r15
     mov r15, rdi
+    mov r12, rsp
+    test r15, r15
+    jz .Lset_slot
 .endif
     mov r12, rsp
     sub rsp, 0x800
@@ -123,11 +126,14 @@ dream_start_begin:
     or r13, rax
     mov rsp, r12
 .if FORM == 2
+.Lset_slot:
 .globl dream_start_slot
 .hidden dream_start_slot
     mov rax, qword ptr [rip + 0]
 dream_start_slot:
     mov qword ptr fs:[rax], r15
+    test r15, r15
+    jz .Lattached
     mov qword ptr [r15 + 128], r13
     lea rax, [rip + .Lstart_thread]
     mov qword ptr [r15 + 104], rax
@@ -136,6 +142,7 @@ dream_start_slot:
     add rbp, qword ptr [rip + .Lthread_block]
     mov eax, 1
     xchg dword ptr [rbp], eax
+    mov r13d, eax
     test eax, eax
     jnz .Lattached
     lea rax, [rip + .Lon_signal]
@@ -152,6 +159,7 @@ dream_start_slot:
     call .Lhandle_signal
     add rsp, 32
 .Lattached:
+    mov eax, r13d
     pop r15
     pop r14
     pop r13
@@ -305,11 +313,17 @@ dream_start_slot:
 .hidden dream_start_attach
 dream_start_attach:
     mov qword ptr fs:[-8], rdi
+    test rdi, rdi
+    jz .Lset_free
     mov eax, dword ptr [rip + .Lthread_block]
     mov rcx, qword ptr [rax + 128]
     mov qword ptr [rdi + 128], rcx
     mov rcx, qword ptr [rax + 104]
     mov qword ptr [rdi + 104], rcx
+    mov rcx, qword ptr [rax + 80]
+    mov qword ptr [rdi + 80], rcx
+.Lset_free:
+    mov eax, 1
     ret
 .endif
 

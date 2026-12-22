@@ -25,6 +25,7 @@ pub(crate) fn renewed(cx: &Cx, r: &Rewritten) -> Option<FnSig> {
     let mut diags = vec![];
     let Head::Fn(new, None) = read_by(Reader::Header(r.def), || cx.header(r.def, &mut diags)) else { return None };
     cx.check_signature_bounds(r.def, &new, &mut diags);
+    cx.check_c_signature(r.def, &new, &mut diags);
     let old = cx.p.sig(r.def);
     let is_plain = |s: &FnSig| s.flavor == FnFlavor::Normal && s.generator.is_none() && s.intrinsic.is_none() && s.params.iter().all(|p| p.default.is_none() && !p.ty.has(flags::VIEW)) && !s.ret.has(flags::VIEW | flags::OPAQUE);
     let same = old.generics == new.generics && old.has_self == new.has_self && old.has_body == new.has_body;

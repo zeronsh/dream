@@ -126,6 +126,19 @@ fn strings_are_taken_apart() {
 }
 
 #[test]
+fn words_of_foreign_blocks_are_keywords_only_there() {
+    let text = "foreign \"c\" {\n    union V { a: i32 }\n    fn f(out n: i32, run: fn(user), user) -> i32 fails i32 when result == -1\n}\nforeign fn g(when: foreign fn(i32)) {\n    let union = out(when, foreign)\n}\n";
+    let all: Vec<(String, String)> = pieces(text).iter().map(|p| (text[p.range.clone()].to_owned(), p.class.name().to_owned())).collect();
+    let of = |w: &str| all.iter().filter(|x| x.0 == w).map(|x| x.1.as_str()).collect::<Vec<_>>().join(" ");
+    assert_eq!(of("foreign"), "keyword keyword keyword variable");
+    assert_eq!(of("union"), "keyword variable");
+    assert_eq!(of("out"), "keyword function");
+    assert_eq!(of("when"), "keyword parameter parameter");
+    assert_eq!(of("V"), "type");
+    assert_eq!(of("n"), "parameter");
+}
+
+#[test]
 fn printing() {
     let text = "fn f(mut a: i32) { \"<{a}>\" /* 1\n2 */ }\n";
     let found = pieces(text);

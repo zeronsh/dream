@@ -52,7 +52,8 @@ pub fn stack_needs(p: &Program<'_>) -> Vec<Option<u32>> {
                     c.frame_size.checked_add(deepest)
                 });
                 if code[f].is_none() && is_extern() {
-                    needs[f] = Some(NEED_OF_C_FUNCTIONS);
+                    let runs_on_own_stack = p.module.decls.raw[f].name.contains('@');
+                    needs[f] = Some(if runs_on_own_stack { 0 } else { NEED_OF_C_FUNCTIONS });
                 }
             }
             while let Some(g) = component.pop() {

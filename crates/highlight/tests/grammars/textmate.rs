@@ -49,7 +49,7 @@ pub fn grammar() -> Json {
             ("begin", format!("\\b{keyword}\\b").into()),
             ("beginCaptures", object(vec![("0", object(vec![("name", scope(Keyword).into())]))])),
             ("end", format!("(?=[^\\s\\w,./]|\\b(?:{})\\b)", any_of(&all)).into()),
-            ("patterns", vec![include(&["comments"]).list()[0].clone(), one(&format!("\\b{UPPER}"), class), one(",|\\.", Punctuation), one(&format!("\\b{LOWER}"), Module)].into()),
+            ("patterns", vec![include(&["comments"]).list()[0].clone(), one(&format!("\\b{UPPER}"), class), one("\\bwhen\\b(?=\\s+result\\b)", Keyword), one(",|\\.", Punctuation), one(&format!("\\b{LOWER}"), Module)].into()),
         ])
     };
     let declares = |words: &str, name: &str, class: Class| parts(&format!("\\b({words})\\s+({name})"), &[Keyword, class]);
@@ -97,6 +97,10 @@ pub fn grammar() -> Json {
         one("\\bonce\\b(?=\\s+fn\\b)", Keyword),
         one("\\bview\\b(?=\\s+[\\w(\\[])", Keyword),
         one("\\bany\\b(?=\\s+[a-z_])", Contract),
+        one("\\bforeign\\b(?=\\s+(?:\"|(?:fn|struct|enum|type)\\b|union\\s+\\w+\\s*\\{))", Keyword),
+        parts(&format!("(?<!\\.)\\b(union)\\s+({NAME})(?=\\s*\\{{)"), &[Keyword, Type]),
+        one("\\bout\\b(?=\\s+[a-z_]\\w*\\s*:)", Keyword),
+        one("\\bwhen\\b(?=\\s+result\\b)", Keyword),
         one("\\bby\\b(?=\\s+[\\w{(])(?!\\s+(?:as|in)\\b)", Contract),
         one("\\bexpect\\b(?=\\s+[^\\s.=})+*/%<>|&^])", Keyword),
         one(&format!("\\b(?:{})\\b(?=\\s*:(?!:))", any_of(&names)), Field),

@@ -1,0 +1,17 @@
+@trusted
+
+use std.c.Foreign
+
+foreign "c" {
+    fn atexit(run: foreign fn()) -> i32
+}
+
+fn goodbye() {}
+
+fn main()
+    needs Foreign
+{
+    var count = 0
+    atexit(goodbye)
+    atexit(|| count += 1)
+}

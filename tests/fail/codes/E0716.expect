@@ -1,0 +1,8 @@
+error[E0716]: only a module that begins with the line `@trusted` may declare what C has
+ --> tests/fail/codes/E0716.dream:3:1
+  |
+3 | foreign "m" {
+  | ^^^^^^^
+  = nobody checks that C keeps to a declaration: put it into a module of its own whose public functions cannot be used wrongly
+
+1 error; `dream explain E0716` tells more

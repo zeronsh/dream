@@ -41,6 +41,8 @@
         { "type": "SYMBOL", "name": "ensures_clause" },
         { "type": "SYMBOL", "name": "view_type" },
         { "type": "SYMBOL", "name": "once_type" },
+        { "type": "SYMBOL", "name": "foreign_type" },
+        { "type": "SYMBOL", "name": "_failure" },
         { "type": "SYMBOL", "name": "_name" },
         { "type": "SYMBOL", "name": "operator" },
         { "type": "SYMBOL", "name": "function_declaration" },
@@ -54,6 +56,8 @@
         { "type": "SYMBOL", "name": "impl_block" },
         { "type": "SYMBOL", "name": "use_declaration" },
         { "type": "SYMBOL", "name": "law_declaration" },
+        { "type": "SYMBOL", "name": "union_declaration" },
+        { "type": "SYMBOL", "name": "foreign_block" },
         { "type": "SYMBOL", "name": "test_declaration" },
         { "type": "SYMBOL", "name": "quantified" },
         { "type": "SYMBOL", "name": "by_clause" },
@@ -61,6 +65,8 @@
         { "type": "SYMBOL", "name": "attribute" },
         { "type": "SYMBOL", "name": "block" },
         { "type": "SYMBOL", "name": "unknown" },
+        { "type": "SYMBOL", "name": "foreign_item" },
+        { "type": "SYMBOL", "name": "out_parameter" },
         {
           "type": "PREC",
           "value": -4,
@@ -370,6 +376,8 @@
         { "type": "SYMBOL", "name": "ensures_clause" },
         { "type": "SYMBOL", "name": "view_type" },
         { "type": "SYMBOL", "name": "once_type" },
+        { "type": "SYMBOL", "name": "foreign_type" },
+        { "type": "SYMBOL", "name": "_failure" },
         { "type": "SYMBOL", "name": "_name" },
         { "type": "SYMBOL", "name": "operator" },
         { "type": "STRING", "value": "as" },
@@ -508,6 +516,10 @@
               { "type": "STRING", "value": "once" },
               { "type": "STRING", "value": "any" },
               { "type": "STRING", "value": "view" },
+              { "type": "STRING", "value": "foreign" },
+              { "type": "STRING", "value": "union" },
+              { "type": "STRING", "value": "out" },
+              { "type": "STRING", "value": "when" },
               { "type": "SYMBOL", "name": "_by" },
               { "type": "SYMBOL", "name": "_expect" }
             ]
@@ -760,6 +772,162 @@
         { "type": "STRING", "value": "where" },
         { "type": "STRING", "value": "view" }
       ]
+    },
+    "union_declaration": {
+      "type": "PREC",
+      "value": 2,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          { "type": "STRING", "value": "union" },
+          {
+            "type": "FIELD",
+            "name": "name",
+            "content": { "type": "SYMBOL", "name": "type_identifier" }
+          },
+          {
+            "type": "FIELD",
+            "name": "body",
+            "content": { "type": "SYMBOL", "name": "block" }
+          }
+        ]
+      }
+    },
+    "foreign_block": {
+      "type": "PREC",
+      "value": 2,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          { "type": "STRING", "value": "foreign" },
+          {
+            "type": "FIELD",
+            "name": "library",
+            "content": { "type": "SYMBOL", "name": "string" }
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              { "type": "SYMBOL", "name": "needs_clause" },
+              { "type": "BLANK" }
+            ]
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              { "type": "SYMBOL", "name": "parenthesized" },
+              { "type": "BLANK" }
+            ]
+          },
+          {
+            "type": "FIELD",
+            "name": "body",
+            "content": { "type": "SYMBOL", "name": "block" }
+          }
+        ]
+      }
+    },
+    "foreign_item": {
+      "type": "PREC",
+      "value": 2,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          { "type": "STRING", "value": "foreign" },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "ALIAS",
+                "content": { "type": "SYMBOL", "name": "_foreign_function" },
+                "named": true,
+                "value": "function_declaration"
+              },
+              { "type": "SYMBOL", "name": "struct_declaration" },
+              { "type": "SYMBOL", "name": "enum_declaration" },
+              { "type": "SYMBOL", "name": "type_declaration" },
+              { "type": "SYMBOL", "name": "union_declaration" }
+            ]
+          }
+        ]
+      }
+    },
+    "_failure": {
+      "type": "PREC",
+      "value": 2,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          { "type": "STRING", "value": "when" },
+          { "type": "SYMBOL", "name": "identifier" }
+        ]
+      }
+    },
+    "_foreign_function": {
+      "type": "PREC_RIGHT",
+      "value": -3,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "PREC",
+            "value": 3,
+            "content": {
+              "type": "SEQ",
+              "members": [
+                { "type": "STRING", "value": "fn" },
+                {
+                  "type": "FIELD",
+                  "name": "name",
+                  "content": { "type": "SYMBOL", "name": "_name" }
+                }
+              ]
+            }
+          },
+          {
+            "type": "REPEAT",
+            "content": { "type": "SYMBOL", "name": "_head" }
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "FIELD",
+                "name": "body",
+                "content": { "type": "SYMBOL", "name": "block" }
+              },
+              { "type": "BLANK" }
+            ]
+          }
+        ]
+      }
+    },
+    "foreign_type": {
+      "type": "PREC",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          { "type": "STRING", "value": "foreign" },
+          { "type": "STRING", "value": "fn" }
+        ]
+      }
+    },
+    "out_parameter": {
+      "type": "PREC",
+      "value": 2,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          { "type": "STRING", "value": "out" },
+          {
+            "type": "FIELD",
+            "name": "name",
+            "content": { "type": "SYMBOL", "name": "identifier" }
+          },
+          { "type": "STRING", "value": ":" }
+        ]
+      }
     },
     "enum_declaration": {
       "type": "PREC_RIGHT",

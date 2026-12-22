@@ -22,7 +22,12 @@ pub struct Compiled {
 
 pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     let (c, reads) = separately(|| translate(cx, cache, key));
-    Compiled { reads, uses: crate::uses_of(&c.f), ..c }
+    let uses = if key.part == Part::Exports {
+        cx.exports().map(|(def, _)| dream_ir::Sym::Func(cx.inst(InstKey { def, part: Part::Called, args: &[] }).0)).collect()
+    } else {
+        crate::uses_of(&c.f)
+    };
+    Compiled { reads, uses, ..c }
 }
 
 fn translate(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
@@ -52,9 +57,13 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::Entry => fx.program_entry(false),
         Part::TestEntry => fx.program_entry(true),
         Part::TestTable => fx.test_table(),
+        Part::Attaches(_) => fx.attaches(key),
+        Part::Called | Part::Served { .. } => fx.called_from_c(key),
+        Part::Exports => fx.b.ret(&[]),
+        Part::Away(name, sig) | Part::AwayOnStack(name, sig) => fx.call_away(name, sig),
         Part::ConstEval(k) => fx.const_eval(key, k),
         Part::Next => fx.boxed_next(key),
-        Part::State | Part::Extern(..) => unreachable!(),
+        Part::State | Part::Extern(..) | Part::Import(..) => unreachable!(),
     }
     if fx.starts_over {
         return None;
@@ -162,7 +171,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.ret(&[]);
     }
 
-    fn root_handler(&mut self, service: Ty) {
+    pub fn root_handler(&mut self, service: Ty) {
         let mut e = self.frames[self.fr].env;
         while e != NO_ENV {
             if self.envs[e as usize].service == service {
@@ -256,7 +265,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(end);
     }
 
-    fn bare_frame(&mut self, def: DefId) {
+    pub fn bare_frame(&mut self, def: DefId) {
         let frame = self.new_frame(def, &[], NO_ENV, 0, 0);
         self.go(frame);
     }

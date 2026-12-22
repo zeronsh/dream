@@ -1,7 +1,7 @@
 use arena.List
 use diag.{Diag, Report}
 use source.Span
-use symbol.{Names, ONCE, PTR, UNDERSCORE, VIEW}
+use symbol.{FOREIGN, Names, ONCE, PTR, UNDERSCORE, VIEW}
 use syntax.ast.{
     Calls, FnTypeParam, Function, GenericArg, Name, Path, Segment, TypeId, TypeKind, TypeNode
 }
@@ -37,6 +37,16 @@ impl Parser {
                     return Infer
                 }
                 if name == ONCE && next == KwFn { return self.function_type()? }
+                if name == FOREIGN && next == KwFn {
+                    self.bump()
+                    let kind = self.function_type()?
+                    if kind is Function { services, errors, .. } &&
+                        !(services.is_empty() && errors.is_empty())
+                    {
+                        self.wrong(17, self.cur.span(), "the type of a C function has no clauses")?
+                    }
+                    return kind
+                }
                 if name == VIEW && (next == Ident || next == LBracket || next == LParen) {
                     self.bump()
                     let start = self.cur.span()

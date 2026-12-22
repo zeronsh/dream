@@ -212,6 +212,11 @@ impl<'a> Collector<'a> {
             ItemKind::Trait { .. } => (DefKind::Trait, TY),
             ItemKind::Service { .. } => (DefKind::Service, TY),
             ItemKind::Impl { .. } => (DefKind::Impl, 0),
+            ItemKind::Foreign { items, .. } => {
+                self.foreign(a, it, parent);
+                a.item_lists[items].iter().for_each(|m| _ = self.item(ai, *m, parent, scope));
+                return DefId::NONE;
+            }
             ItemKind::Law { .. } => (DefKind::Law, VAL),
             ItemKind::Test { .. } => (DefKind::Test, 0),
             ItemKind::Use(tree) => {
@@ -232,10 +237,14 @@ impl<'a> Collector<'a> {
         }
         let derives = a.attrs[it.attrs].iter().any(|at| at.name.sym == sym::DERIVE);
         let (in_std, trusts) = (self.cx.in_std(d), self.cx.trusts(d));
+        let of_c = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.applied && x.name.sym == s);
+        if of_c(sym::FOREIGN) {
+            self.foreign(a, it, parent);
+        }
         for at in &a.attrs[it.attrs] {
             let name = at.name.sym;
             if ast::attribute::FOR_STD.contains(&name) {
-                if !in_std && !(trusts && ast::attribute::FOR_TRUSTED.contains(&name)) {
+                if !in_std && !at.applied && !(trusts && ast::attribute::FOR_TRUSTED.contains(&name)) {
                     self.complain(d, Diag::error("E0104", at.name.span, format!("`@{name}` can only be used inside std")));
                     continue;
                 }
@@ -258,6 +267,12 @@ impl<'a> Collector<'a> {
             }
             if [sym::ORDERED, sym::ALIGN].contains(&name) && !matches!(it.kind, ItemKind::Struct { .. }) {
                 self.complain(d, Diag::error("E0104", at.name.span, format!("only a `struct` can be `@{name}`")));
+            }
+            if name == sym::PACKED && !of_c(sym::C_STRUCT) {
+                self.complain(d, Diag::error("E0104", at.name.span, "only a `struct` in a `foreign` block can be `@packed`"));
+            }
+            if name == sym::SYMBOL && !matches!(a.expr_lists[at.args], [e] if matches!(a.exprs[e].kind, ExprKind::Str(_))) {
+                self.complain(d, Diag::error("E0104", at.span, "`@symbol` takes the name that C knows, as in `@symbol(\"compress2\")`"));
             }
             if at.name.sym == sym::LANG
                 && let [arg] = a.expr_lists[at.args]
@@ -291,6 +306,13 @@ impl<'a> Collector<'a> {
             _ => {}
         }
         d
+    }
+    fn foreign(&mut self, a: &Ast, it: ast::Item, parent: DefId) {
+        if !self.cx.trusts(parent) && !self.cx.in_std(parent) {
+            let at = a.tokens.get(it.tokens.range()).unwrap_or_default().iter().find(|t| t.kind == ast::TokenKind::Ident && t.sym() == sym::FOREIGN).map_or(it.span, |t| t.span());
+            let d = Diag::error("E0716", at, "only a module that begins with the line `@trusted` may declare what C has");
+            self.complain(DefId::NONE, d.note("nobody checks that C keeps to a declaration: put it into a module of its own whose public functions cannot be used wrongly"));
+        }
     }
     pub(crate) fn own_variants(&mut self, module: DefId, d: DefId, variants: &[ast::VariantDecl]) {
         for (i, v) in variants.iter().enumerate() {

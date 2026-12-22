@@ -93,7 +93,7 @@ fn callbacks_that_outlive_a_call_are_announced() {
         let sig = p.sig(d);
         if args.iter().any(|a| is_callback(sig, b, *a)) {
             found.insert(p.path(d));
-            if sig.callbacks == Callbacks::InTurn && !sig.keeps {
+            if sig.callbacks == Callbacks::InTurn && !sig.keeps && !p.defs[d].raw {
                 silent.insert(p.path(d));
             }
         }

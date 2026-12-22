@@ -1,0 +1,89 @@
+@trusted
+
+use std.c.CStr
+use std.alloc.Alloc
+use std.c.Foreign
+
+pub foreign struct Point {
+    x: f64
+    y: f64
+}
+
+pub foreign enum Color: i32 {
+    RED = 1
+    GREEN
+    BLUE = 40
+}
+
+@flags
+pub foreign enum Open: u32 {
+    READ = 1
+    WRITE = 2
+}
+
+pub foreign union Word {
+    number: u64
+    bytes: [u8; 8]
+}
+
+@packed
+pub foreign struct Tight {
+    kind: u8
+    value: u32
+    at: Point
+}
+
+pub struct Counter {
+    count: i64
+    names: [i32]
+}
+
+pub foreign fn add(a: i32, b: i32) -> i32 { a +% b }
+
+pub foreign fn middle(a: Point, b: view Point) -> Point {
+    Point { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 }
+}
+
+pub foreign fn move_by(mut p: Point, by: f64) {
+    p.x += by
+    p.y += by
+}
+
+pub foreign fn length(text: CStr) -> usize { text.len() }
+
+pub foreign fn next_color(c: Color) -> Color {
+    if c == Color.RED { Color.GREEN } else { Color.BLUE }
+}
+
+pub foreign fn apply(f: foreign fn(i32) -> i32, times: i32, start: i32) -> i32
+    needs Foreign
+{
+    var v = start
+    for _ in 0..times { v = f(v) }
+    v
+}
+
+pub foreign fn sum(tight: Tight) -> f64 {
+    tight.kind as f64 + tight.value as f64 + tight.at.x + tight.at.y
+}
+
+pub foreign fn widen(mut tight: Tight) {
+    tight.value += 1
+    tight.at.x += 1.0
+}
+
+pub foreign fn as_word(n: u64) -> Word { Word.of_number(n) }
+
+pub foreign fn fill(at: ptr<i32>, count: usize, value: i32) {
+    for i in 0..count { at.add(i).store(value) }
+}
+
+pub foreign fn concat(a: CStr, b: CStr, out_: ptr<u8>, room: usize) -> i32
+    needs Alloc
+{
+    let text = "{a.to_string()}-{b.to_string()}"
+    if text.len + 1 > room { return -1 }
+    for (i, b) in text.bytes().iter().enumerate() { out_.add(i).store(b) }
+    out_.add(text.len).store(0)
+    text.len as i32
+}

@@ -1,4 +1,4 @@
-error[E0026]: a value that is one of several things is an `enum`
+error[E0026]: a value that is one of several things is an `enum`; a union of C is a `foreign union`
  --> tests/fail/from_rust/union_type.dream:1:1
   |
 1 | union Bits {

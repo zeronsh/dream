@@ -144,6 +144,7 @@ pub struct Fcx<'a> {
     given: Vec<(ExprId, Span)>,
     places: places::Places,
     repeated: Vec<ExprId>,
+    given_to_c: Vec<ExprId>,
     handlers: Vec<DefId>,
     missing: Vec<Ty>,
     cause: Span,
@@ -256,6 +257,7 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
         given: std::mem::take(&mut s.given),
         places: Default::default(),
         repeated: vec![],
+        given_to_c: vec![],
         s,
         handlers: vec![],
         missing: vec![],
@@ -349,6 +351,11 @@ impl<'a> Fcx<'a> {
         }
         self.body.asks = crate::owned::asked(self.cx, self.owner, sig, d.generics);
         let v = if sig.flavor == FnFlavor::Ghost { self.in_spec(true, |f| f.function_body(d.body, ret)) } else { self.function_body(d.body, ret) };
+        let is_called = matches!(sig.c, Some(CFn::Called { .. })) && sig.needs.iter().any(|n| matches!(n.kind(), TyKind::Service(s, _) if s == self.cx.lang.alloc));
+        let v = if is_called { self.within_its_call(v) } else { v };
+        if matches!(sig.c, Some(CFn::Imported)) {
+            self.given.clear();
+        }
         self.done(v)
     }
     fn function_body(&mut self, body: ast::ExprId, ret: Ty) -> ExprId {
@@ -603,6 +610,9 @@ impl<'a> Fcx<'a> {
                 if !test.is_empty() {
                     d = d.note(format!("only `bool` is true or false: write the test, for example `{test}`"));
                 }
+            }
+            (TyKind::Adt(c, _), TyKind::Str | TyKind::Adt(..)) if self.cx.p.lang.items.get(&sym::CSTR) == Some(&c) && (g == Ty::STR || g.as_adt().is_some_and(|(s, _)| s == lang.string)) => {
+                d = d.note("C looks for a zero at the end of a text: `\"{text}\"` with the text inside has one, and needs no `Alloc`");
             }
             _ if w.is_numeric() && g.is_numeric() => {
                 d = d.note(format!("convert it explicitly with `as {}`", self.show(w)));

@@ -621,6 +621,23 @@ impl Cx<'_> {
             }
             ExprKind::Const(d, a) => self.fold_const(d, self.mono_list(a, args), depth + 1),
             ExprKind::ConstParam(p) => self.mono(p, args).as_const().map(|v| v as i128),
+            ExprKind::Field(x, i) => match b.exprs[x].kind {
+                ExprKind::Const(d, a) => {
+                    let b = self.bodies.body(d)?;
+                    self.fold_field(b, b.value.0, i, self.mono_list(a, args), depth + 1)
+                }
+                _ => self.fold_field(b, x, i, args, depth + 1),
+            },
+            _ => None,
+        }
+    }
+    fn fold_field(&self, b: &Body, x: ExprId, i: u32, args: Tys, depth: u32) -> Option<i128> {
+        match b.exprs[x].kind {
+            ExprKind::Adt { fields, .. } => self.fold(b, b.field_inits[fields].iter().find(|f| f.field == i)?.value, args, depth),
+            ExprKind::Const(d, a) if depth < 24 => {
+                let b = self.bodies.body(d)?;
+                self.fold_field(b, b.value.0, i, self.mono_list(a, args), depth + 1)
+            }
             _ => None,
         }
     }

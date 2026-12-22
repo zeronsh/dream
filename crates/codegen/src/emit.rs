@@ -44,6 +44,7 @@ pub struct Emitter<'a, M: Machine> {
 pub trait Emit<M: Machine> {
     fn begin(&mut self);
     fn prologue(&mut self);
+    fn take_stack(&mut self);
     fn steps(&mut self, steps: &[Step], flags_live: bool);
     fn inst(&mut self, i: &MInst<M>);
     fn branch(&mut self, last: &MInst<M>, t: u32, e: u32, next: Option<u32>);
@@ -115,6 +116,9 @@ where
                 }
             }
             self.asm.bind(self.label(n));
+            if k == 0 && self.f.own_stack {
+                self.take_stack();
+            }
             if (node.frame == FrameState::None) != unframed {
                 unframed = !unframed;
                 self.asm.mark_frame(!unframed);

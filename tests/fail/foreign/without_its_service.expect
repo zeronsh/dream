@@ -1,0 +1,10 @@
+error[E0300]: `getpid` needs the service `Foreign`, which is not available here
+ --> tests/fail/foreign/without_its_service.dream:9:22
+  |
+9 | fn number() -> i32 { getpid() }
+  |    ------            ^^^^^^
+  |    |
+  |    add `needs Foreign` to this function, or `provide Foreign = ..` before the call
+  = try: fn number() -> i32 needs Foreign { getpid() }
+
+1 error; `dream explain E0300` tells more

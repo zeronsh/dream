@@ -1,0 +1,18 @@
+@trusted
+
+use std.intrinsics.addr_of_mut
+
+@packed
+foreign struct Header {
+    kind: u8
+    size: u32
+}
+
+fn main()
+    needs Out
+{
+    var header = Header { kind: 1, size: 7 }
+    let size = addr_of_mut(mut header.size)
+    size.store(size.load() + 1)
+    Out.println("{header.size}")
+}

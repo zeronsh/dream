@@ -1,11 +1,12 @@
 use crate::backend;
+use crate::foreign::{Linked, is_archive, is_library};
 use crate::cli::{Command, Emit, Engine, Options};
 use crate::modules::{FileState, Stamp};
 use crate::process;
 use crate::timing::Timings;
 use dream_base::SourceMap;
 use dream_ir::Module;
-use dream_obj::{Arch, Target};
+use dream_obj::{Arch, Form, Os, Target};
 use dream_opt::Kept;
 use dream_link::{Pieces, Program};
 use dream_store::Store;
@@ -14,14 +15,22 @@ use std::path::Path;
 
 pub fn check_target(o: &Options) -> Result<(), String> {
     let target = o.target;
+    let runs = matches!(o.command, Command::Run | Command::Test | Command::Bench) && !o.no_run || o.run;
+    if let Some(file) = o.output.as_deref().filter(|f| is_library(f)) {
+        if target.os != Os::Linux || target.arch != Arch::X64 {
+            return Err(format!("libraries are only made for {} yet", Target::X64_LINUX));
+        }
+        if o.engine == Engine::Interpreter || runs {
+            return Err(format!("{} is a library, and only `dream build` makes one", file.display()));
+        }
+    }
     if o.engine == Engine::Interpreter {
         return Ok(());
     }
     if target.arch == Arch::A64 && o.validate {
         return Err(format!("`--validate` does not know the machine code of {target} yet"));
     }
-    let runs = matches!(o.command, Command::Run | Command::Test | Command::Bench) && !o.no_run || o.run;
-    if runs && target != Target::host() {
+    if runs && target.with(Form::Static) != Target::host() {
         return Err(format!("programs for {target} do not run on this machine ({}); `dream build --target={target}` writes one", Target::host()));
     }
     Ok(())
@@ -54,13 +63,14 @@ pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings, keep: b
 }
 
 pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<(Stamp, Vec<Option<Code>>, Pieces), String> {
+    let linked = Linked::of(o, module, output)?;
     let code = timings.phase("codegen", || backend::compile(module, o.target, o.engine, o.cpu, store.filter(|_| !o.validate)))?;
     timings.measured(|| code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
     if o.validate {
         let report = timings.phase("validate", || backend::validate(module, o.engine, o.cpu.get(), &code))?;
         eprint!("{report}");
     }
-    let program = Program { target: o.target, module, code: &code, sources, needs: Default::default() };
+    let program = Program { target: o.target, module, code: &code, sources, needs: linked.needs() };
     let pieces = timings.phase("index", || Pieces::new(&program, has_debug_info(o)));
     let stamp = link(o, &program, &pieces, output, timings)?;
     Ok((stamp, code, pieces))
@@ -73,14 +83,14 @@ fn has_debug_info(o: &Options) -> bool {
 pub fn link(o: &Options, program: &Program<'_>, pieces: &Pieces, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
     let cpu = if o.engine == Engine::Optimizing { o.cpu } else { o.target.baseline_name() };
     let options = dream_link::Options { compiled_for: cpu.as_str(), needs: dream_codegen::features_used(o.target.arch, cpu.features()), symbols: !o.strip, debug_info: has_debug_info(o) };
-    let image = timings.phase("link", || dream_link::link_pieces(program, pieces, options)).map_err(|e| e.to_string())?;
+    let image = timings.phase("link", || if is_archive(output) { dream_link::link_archive(program, pieces, options) } else { dream_link::link_pieces(program, pieces, options) }).map_err(|e| e.to_string())?;
     timings.work(image.len(), "bytes");
     let cannot_write = |e: std::io::Error| format!("cannot write {}: {e}", output.display());
     let written = timings.phase("write", || {
         if let Some(directory) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(directory)?;
         }
-        dream_link::write_executable(output, &image)
+        if is_library(output) { dream_link::write_library(output, &image) } else { dream_link::write_executable(output, &image) }
     }).map_err(cannot_write)?;
     if o.emit.contains(&Emit::Asm) {
         print!("{}", process::disassemble(output)?);

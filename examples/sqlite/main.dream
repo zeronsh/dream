@@ -1,0 +1,57 @@
+use sqlite.{Database, SqlError, Value}
+use std.c.Foreign
+
+struct Planet {
+    name: str
+    moons: i64
+    mass: f64
+}
+
+const PLANETS: [Planet] = [
+    Planet { name: "Mercury", moons: 0, mass: 0.055 },
+    Planet { name: "Earth", moons: 1, mass: 1.0 },
+    Planet { name: "Mars", moons: 2, mass: 0.107 },
+    Planet { name: "Jupiter", moons: 95, mass: 317.8 },
+    Planet { name: "Saturn", moons: 146, mass: 95.2 },
+]
+
+fn fill(db: Database)
+    needs Foreign, Alloc
+    fails SqlError
+{
+    db.run("create table planets (name text primary key, moons integer, mass real)", [])?
+    db.run("begin", [])?
+    var insert = db.prepare("insert into planets values (?, ?, ?)")?
+    defer insert.end()
+    for p in PLANETS { insert.run([Text(p.name), Integer(p.moons), Real(p.mass)])? }
+    db.run("commit", [])?
+}
+
+fn show(db: Database, moons: i64)
+    needs Out, Foreign, Alloc
+    fails SqlError
+{
+    var query = db.prepare("select name, mass from planets where moons >= ? order by mass desc")?
+    defer query.end()
+    query.start([Integer(moons)])?
+    Out.println("at least {moons} moons:")
+    while query.next()? is Some(row) {
+        if (row.get(0), row.get(1)) is (Text(name), Real(mass)) {
+            Out.println("  {name:<8} {mass:>7.3}")
+        }
+    }
+}
+
+fn main()
+    needs Out, Foreign, Alloc
+    fails SqlError
+{
+    let db = Database.open(":memory:")?
+    defer db.close()
+    fill(db)?
+    show(db, 2)?
+    show(db, 100)?
+    if try db.run("insert into planets values (?, 1, 1)", [Text("Earth")]) is Err(e) {
+        Out.println("refused: {e.message}")
+    }
+}

@@ -180,6 +180,7 @@ pub enum ItemKind {
     Trait { generics: Generics, supers: List<TypeId>, items: List<ItemId> }
     Service { generics: Generics, items: List<ItemId> }
     Impl { generics: Generics, implemented: TypeId, subject: TypeId, items: List<ItemId> }
+    Foreign { library: Symbol, items: List<ItemId> }
     Law { params: List<Param>, body: ExprId }
     Test { body: ExprId }
     Use(UseTree)

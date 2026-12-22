@@ -49,6 +49,8 @@ impl Outline<'_> {
             ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } => (11, self.members(items)),
             ItemKind::TypeAlias { .. } => (5, vec![]),
             ItemKind::Const { .. } => (14, vec![]),
+            ItemKind::Foreign { alone: true, items, .. } => return self.members(items).into_iter().next(),
+            ItemKind::Foreign { library, items, .. } => return Some(self.symbol(&format!("foreign \"{library}\""), 2, whole, tokens[0].span(), self.members(items))),
             ItemKind::Law { .. } => (12, vec![]),
             ItemKind::Impl { of, ty, items, .. } => {
                 let on = self.ast.tys[ty].span;

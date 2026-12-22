@@ -237,6 +237,9 @@ impl Compiler64<'_> {
         for r in self.pushes().rev() {
             self.a.pop(r);
         }
+        if self.f.attrs.own_stack {
+            self.a.pop(Reg::RSP);
+        }
     }
     fn compare_key(&mut self, v: Reg, key: i64, sz: Sz, t: Option<Reg>) {
         if key == 0 {
@@ -449,7 +452,7 @@ impl Frames<X64> for Compiler64<'_> {
             size += 8;
         }
         self.frame_bytes = size;
-        let restores = size != 0 || pushes != 0 || self.realign != 0;
+        let restores = size != 0 || pushes != 0 || self.realign != 0 || self.f.attrs.own_stack;
         if self.shares_epilogue {
             let l = self.epilogue;
             self.a.bind(l);
@@ -480,6 +483,10 @@ impl Frames<X64> for Compiler64<'_> {
             self.a.buf.truncate(end);
         }
         let end = self.a.buf.len();
+        if self.f.attrs.own_stack {
+            self.a.mov_store(Sz::Q, Mem::base(Reg::RSI, -8), Reg::RSP);
+            self.a.lea(Sz::Q, Reg::RSP, Mem::base(Reg::RSI, -8));
+        }
         for r in self.pushes() {
             self.a.push(r);
         }

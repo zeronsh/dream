@@ -1,0 +1,9 @@
+@trusted
+
+@symbol("add")
+foreign fn plus(a: i32, b: i32) -> i32 { a +% b }
+
+@symbol("add")
+foreign fn sum(a: i32, b: i32) -> i32 { a +% b }
+
+fn main() {}

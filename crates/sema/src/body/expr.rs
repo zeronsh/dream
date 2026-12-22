@@ -62,6 +62,12 @@ impl<'a> Fcx<'a> {
 
     pub fn fallible(&mut self, e: ast::ExprId, want: Ty) -> ExprId {
         let ast::Expr { kind, span } = self.ast.exprs[e];
+        if matches!(kind, E::Path(_) | E::Field(..) | E::Closure { .. })
+            && self.c_function(want).is_some()
+            && let Some(f) = self.entry_for_c(e, want)
+        {
+            return f;
+        }
         match kind {
             E::Error => self.error(span),
             E::Int { value, suffix } => self.int(value as i128, suffix, want, span),
@@ -89,8 +95,10 @@ impl<'a> Fcx<'a> {
                 let ty = Ty::adt(self.cx.lang.string, &[]);
                 self.push(ExprKind::Interp { parts, scratch: false }, ty, span)
             }
+            E::Str(s) if self.is_c_text(want) => self.c_literal(s, span),
             E::Str(s) => self.push(ExprKind::Str(s), Ty::STR, span),
             E::ByteStr(s) => self.push(ExprKind::Bytes(s), Ty::slice(Ty::U8), span),
+            E::Interp(parts) if self.is_c_text(want) => self.c_interp(parts, false, span),
             E::Interp(parts) => self.interp(parts, false, want, span),
             E::Path(p) => self.path(p, want),
             E::Unary(op, x) => self.unary(op, x, want, span),
@@ -1203,6 +1211,9 @@ impl<'a> Fcx<'a> {
         match self.ast.exprs[e].kind {
             E::Interp(parts) => {
                 let span = self.ast.exprs[e].span;
+                if self.is_c_text(to) {
+                    return self.c_interp(parts, true, span);
+                }
                 let v = self.interp(parts, true, NO, span);
                 self.coerce(v, to)
             }
@@ -1210,7 +1221,70 @@ impl<'a> Fcx<'a> {
             _ => unreachable!(),
         }
     }
+    pub fn c_function(&mut self, t: Ty) -> Option<Tys> {
+        let (d, args) = (t != NO).then(|| self.s.infer.shallow(t).as_adt())??;
+        (self.cx.p.lang.items.get(&sym::C_FUNCTION) == Some(&d)).then_some(args)
+    }
+    fn entry_for_c(&mut self, e: ast::ExprId, want: Ty) -> Option<ExprId> {
+        let span = self.ast.exprs[e].span;
+        if let E::Closure { .. } = self.ast.exprs[e].kind {
+            self.diags.push(Diag::error("E0720", span, "C cannot call a closure: the address of a function carries no captured values").note("declare it as `foreign fn name(..) { .. }` and pass `name`"));
+            return Some(self.error(span));
+        }
+        let Some(super::path::Value::Fn(d)) = self.function_value(e) else { return None };
+        let sig = &self.cx.p.fns[&d];
+        let name = self.cx.name(d);
+        let Some(CFn::Called { by_address, .. }) = sig.c else {
+            let what = if sig.c.is_some() { "is imported from C; its address is not known to Dream" } else { "is a function of Dream, which C cannot call" };
+            let d = Diag::error("E0720", span, format!("`{name}` {what}")).label(def_span(self.cx, d), "defined here");
+            self.diags.push(if sig.c.is_some() { d } else { d.note(format!("write `foreign fn {name}(..)` where it is defined")) });
+            return Some(self.error(span));
+        };
+        let inst = self.fresh_args(&sig.generics);
+        self.require_bounds(sig, &inst, span);
+        let given: Vec<Ty> = sig.params.iter().enumerate().map(|(i, p)| {
+            let t = p.ty.subst(&inst);
+            match t.kind() {
+                TyKind::View(x) => Ty::ptr(x),
+                _ if p.mode == Mode::Mut || by_address >> i & 1 != 0 => Ty::ptr(t),
+                _ => t,
+            }
+        }).collect();
+        let (function, _) = self.s.infer.shallow(want).as_adt()?;
+        let made = Ty::adt(function, &[Ty::tuple(&given), sig.ret.subst(&inst)]);
+        if !self.s.infer.unify(want, made) {
+            self.mismatch(span, want, made);
+            return Some(self.error(span));
+        }
+        let ps: Vec<(Mode, Ty)> = sig.params.iter().map(|p| (p.mode, p.ty.subst(&inst))).collect();
+        let ty = Ty::func(FnKind::Many, &ps, sig.ret.subst(&inst), &[], &[]);
+        let f = self.push(ExprKind::FnItem(d, intern_tys(&inst)), ty, span);
+        let args = self.body.expr_lists.extend([f]);
+        Some(self.push(ExprKind::Intrinsic { op: Intrinsic::ForeignEntry, targs: intern_tys(&[ty]), args }, made, span))
+    }
+    fn is_c_text(&mut self, t: Ty) -> bool {
+        t != NO && self.s.infer.shallow(t).as_adt().is_some_and(|(d, _)| self.cx.p.lang.items.get(&sym::CSTR) == Some(&d))
+    }
+    fn c_text(&mut self, made_by: Symbol, text: ExprId, span: Span) -> ExprId {
+        let Some(d) = self.cx.p.lang.items.get(&made_by).copied() else { return self.error(span) };
+        let sig = &self.cx.p.fns[&d];
+        self.finish_call(d, false, sig, vec![], &[text], vec![], span, span)
+    }
+    fn c_literal(&mut self, s: Symbol, span: Span) -> ExprId {
+        if s.as_str().contains('\0') {
+            self.diags.push(Diag::error("E0719", span, "a text for C ends at its first zero, so it cannot have one inside"));
+        }
+        let text = self.push(ExprKind::Str(Symbol::intern(&format!("{s}\0"))), Ty::STR, span);
+        self.c_text(sym::C_LITERAL, text, span)
+    }
+    fn c_interp(&mut self, parts: List<ast::InterpPart>, scratch: bool, span: Span) -> ExprId {
+        let text = self.interp_ended(parts, scratch, NO, span, true);
+        self.c_text(sym::C_TEXT, text, span)
+    }
     fn interp(&mut self, parts: List<ast::InterpPart>, scratch: bool, want: Ty, span: Span) -> ExprId {
+        self.interp_ended(parts, scratch, want, span, false)
+    }
+    fn interp_ended(&mut self, parts: List<ast::InterpPart>, scratch: bool, want: Ty, span: Span, ended: bool) -> ExprId {
         let scratch = scratch && self.early.is_none();
         let mut out = vec![];
         for p in &self.ast.interp[parts] {
@@ -1224,6 +1298,9 @@ impl<'a> Fcx<'a> {
                     InterpPart::Expr { value: v, spec, method: Callee::Trait { method: DefId::NONE, self_ty: self.body.exprs[v].ty, args: &[] } }
                 }
             });
+        }
+        if ended {
+            out.push(InterpPart::Lit(Symbol::intern("\0")));
         }
         let parts = self.body.interp.extend(out);
         let owned = want != NO && self.is_lang(self.s.infer.shallow(want), self.cx.lang.string);

@@ -148,6 +148,8 @@ pub struct Options {
     pub cpu: CpuName,
     pub target: Target,
     pub output: Option<PathBuf>,
+    pub library_path: Vec<PathBuf>,
+    pub rpath: Vec<String>,
     pub emit: Vec<Emit>,
     pub run: bool,
     pub no_run: bool,
@@ -213,6 +215,8 @@ const MORE_OPTIONS: &str = "more options:
   --cpu=NAME        with `-O`: tune for one CPU and use all its instructions; `native` is this one
                     (x86-64-v3 (default), znver3, znver4, znver5, skylake, cascadelake, alderlake, sapphirerapids;
                     on ARM armv8-a (default on Linux), apple-m1 (default on macOS))
+  --library-path=DIR   also look for the shared libraries of `foreign` blocks in DIR
+  --rpath=DIR       where the program looks for its shared libraries first when it starts: from `/` or from `$ORIGIN`
   -j N              use at most N threads
   -g, --no-debug    include or leave out line tables (default: included unless optimizing)
   --strip           leave out the symbol table too
@@ -345,6 +349,8 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         cpu: CpuName::BASELINE,
         target: Target::host(),
         output: None,
+        library_path: vec![],
+        rpath: vec![],
         emit: vec![],
         run: false,
         no_run: false,
@@ -407,7 +413,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             None if text.starts_with("-j") && text.len() > 2 => ("-j", Some(text[2..].to_owned())),
             None => (&text[..], None),
         };
-        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit" | "--says" | "--no-assume" | "--seed" | "--seeds");
+        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit" | "--says" | "--no-assume" | "--seed" | "--seeds" | "--library-path" | "--rpath");
         if inline.is_some() && !takes_value {
             return Err(format!("`{name}` does not take a value"));
         }
@@ -431,6 +437,8 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
                 o.set_trace(name, &v)?;
             }
             "-o" | "--output" => o.output = Some(value()?.into()),
+            "--library-path" => o.library_path.push(value()?.into()),
+            "--rpath" => o.rpath.push(value()?.to_string_lossy().into_owned()),
             "--target" => o.target = target_named(&value()?.to_string_lossy())?,
             "--cpu" => cpu = Some(value()?.to_string_lossy().into_owned()),
             "-j" | "--jobs" => {

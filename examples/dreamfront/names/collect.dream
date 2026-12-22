@@ -125,7 +125,7 @@ impl World {
                 self.modules.change(module, |mut m| { m.open = true })
                 return
             }
-            Impl { .. } | Test { .. } => {
+            Impl { .. } | Test { .. } | Foreign { .. } => {
                 self.attributes(file, it, scope)
                 self.members(file, it, scope)
                 return
@@ -154,6 +154,12 @@ impl World {
     fn members(mut self, file: usize, it: Item, scope: ScopeId)
         needs Alloc, Names, Report
     {
+        if it.kind is Foreign { items, .. } {
+            for id in self.trees[file].item_lists.of(items).to_vec() {
+                self.item(file, id, scope, true)
+            }
+            return
+        }
         let items = match it.kind {
             Impl { items, .. } | Trait { items, .. } | Service { items, .. } => items
             _ => return

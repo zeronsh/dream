@@ -192,7 +192,7 @@ fn std_is_proven_up_to_its_ledger() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/dream.assume");
     let mut ledger = Ledger { of_std: true, ..Ledger::parse(&std::fs::read_to_string(path).unwrap_or_default()) };
     let before = ledger.render();
-    diags.extend(ledger.update(&p, &assumptions, std::env::var_os("ACCEPT_ASSUME").is_some()));
+    diags.extend(ledger.update(&p, &assumptions, std::env::var_os("ACCEPT_ASSUME").is_some(), |_| false));
     assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sm, false)).collect::<String>());
     if std::env::var_os("ACCEPT_ASSUME").is_some() {
         std::fs::write(path, ledger.render()).unwrap();

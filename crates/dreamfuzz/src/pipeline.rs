@@ -98,7 +98,7 @@ impl Checked {
         let options = dream_prove::Options { optimize, first: self.first, ..Default::default() };
         let (mut diags, mut assumptions, _) = dream_prove::prove_all(self.known.program_mut(), options, None);
         assumptions.extend(dream_prove::conditions_of_trusted(self.known.program()).assumed);
-        diags.extend(dream_prove::ledger::Ledger::default().update(self.known.program(), &assumptions, false));
+        diags.extend(dream_prove::ledger::Ledger::default().update(self.known.program(), &assumptions, false, |_| false));
         if rejects(&diags) { Err(self.refuse("prove", diags)) } else { Ok(()) }
     }
     pub fn lower(&mut self, check_facts: bool, choices: bool) -> Result<Module, Rejected> {

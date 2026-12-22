@@ -250,7 +250,7 @@ impl Ranges<'_> {
             let (p, v) = (self.f.sig.params[k], self.f.blocks[Function::ENTRY].params[k]);
             let mut fact = Fact::top(p.ty);
             if p.ty.is_ptr() {
-                fact.zeros |= fold::mask(p.align_log2 as u32);
+                fact.zeros |= fold::mask(p.pointer_align_log2());
                 fact.umin = (p.has(Param::NONNULL) || p.deref > 0) as u64;
             }
             self.forward[v.0 as usize] = if Fact::tracks(p.ty) { fact.tighten(p.ty) } else { fact };

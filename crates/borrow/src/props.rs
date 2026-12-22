@@ -110,6 +110,7 @@ impl Props {
                 let content = self.of(p, x);
                 V0 | EXCLUSIVE | behind_view(content) | content & GROWS
             }
+            TyKind::Ptr(x) if is_of_c(p, x) => LENDS,
             TyKind::Ptr(x) => O | V0 | RAW | behind_ptr(self.of(p, x)),
             TyKind::Array(x, _) => LENDS | self.of(p, x),
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().fold(0, |a, x| a | self.of(p, *x)),
@@ -155,6 +156,7 @@ impl Props {
     }
     fn field(&mut self, p: &Program, written: Ty, args: Tys, handle: bool) -> u32 {
         match written.kind() {
+            TyKind::Ptr(x) if is_of_c(p, x) => LENDS,
             TyKind::Ptr(x) => O | LENDS | GROWS | behind_ptr(self.of(p, x.subst(args))),
             TyKind::Adt(d, own) if p.lang.items.get(&sym::KEEPS_TYPE) == Some(&d) => O | LENDS | GROWS | behind_ptr(self.of(p, own[0].subst(args))),
             TyKind::Adt(d, own) if handle && p.lang.items.get(&sym::OPTION) == Some(&d) => self.field(p, own[0], args, handle),
@@ -190,6 +192,9 @@ impl Props {
     }
 }
 
+pub fn is_of_c(p: &Program, t: Ty) -> bool {
+    t.as_adt().is_some_and(|(d, _)| p.adts.get(&d).is_some_and(|a| a.c == Some(CKind::Opaque)))
+}
 pub fn is_scalar(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Ptr(_) | TyKind::Never | TyKind::Tuple(&[]) | TyKind::Simd(..))
 }

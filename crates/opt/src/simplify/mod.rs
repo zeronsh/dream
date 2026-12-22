@@ -169,7 +169,7 @@ impl<'a> Simplifier<'a> {
             if Fact::tracks(p.ty) {
                 let mut fact = Fact::top(p.ty);
                 if p.ty.is_ptr() {
-                    fact.zeros |= fold::mask(p.align_log2 as u32);
+                    fact.zeros |= fold::mask(p.pointer_align_log2());
                     fact.umin = (p.has(Param::NONNULL) || p.deref > 0) as u64;
                 }
                 self.set_fact(v, fact.tighten(p.ty));

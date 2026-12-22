@@ -380,7 +380,7 @@ fields! {
     Param { ty, flags, align_log2, deref }
     SlotData { size, align_log2 }
     AliasClass { domain, class, depth, parent, owned }
-    FuncAttrs { inline, pure_, cold, task_entry, export, grows, laws }
+    FuncAttrs { inline, pure_, cold, task_entry, own_stack, export, grows, laws }
     Laws { hold, defined_alike, identity, name, undoes }
 }
 impl Packed for Sig {

@@ -3,7 +3,7 @@ use dream_base::{BitSet, StableHasher};
 use dream_base::par::par_map;
 use dream_cpu::{Cpu, CpuName};
 use dream_ir::{FuncId, Function, Module};
-use dream_obj::Target;
+use dream_obj::{Form, Target};
 use dream_opt::Kept;
 use dream_opt::ipo::CallGraph;
 use dream_opt::ipo::schedule::{bottom_up, bottom_up_some};
@@ -119,6 +119,9 @@ fn callees_first(module: &Module, generate: impl Fn(FuncId, &Function, &(dyn Fn(
 fn tuned_for(target: Target, cpu: &Cpu) -> u64 {
     let mut h = StableHasher::default();
     h.u64(Engine::Optimizing as u64).str(target.name()).str(&cpu.name);
+    if target.form != Form::Static {
+        h.u64(target.form as u64);
+    }
     h.finish().0
 }
 

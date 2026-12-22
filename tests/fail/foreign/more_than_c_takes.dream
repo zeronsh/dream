@@ -1,0 +1,21 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+
+struct Point { x: i32 }
+
+foreign "c" {
+    fn printf(format: CStr, ...) -> i32
+}
+
+fn main()
+    needs Foreign, Alloc
+{
+    let list = [1, 2]
+    let point = Point { x: 1 }
+    printf("%d\n", list)
+    printf("%d\n", point)
+    printf("%d\n", 'a')
+    printf("%d\n", main)
+    printf("%s\n", "one".to_string())
+}

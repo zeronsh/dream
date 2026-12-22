@@ -27,6 +27,7 @@ const SHF_ALLOC: u64 = 2;
 
 const GLOBAL_FUNCTION: u8 = 1 << 4 | 2;
 const R_GLOB_DAT: u64 = 6;
+const R_64: u64 = 1;
 const R_RELATIVE: u64 = 8;
 const R_TPOFF64: u64 = 18;
 
@@ -89,7 +90,8 @@ pub struct Tables {
     needed_versions: Vec<u8>,
     files_with_versions: u32,
     entries: Vec<(u64, u64)>,
-    relative: usize,
+    of_import: FxHashMap<FuncId, u32>,
+    relocated: usize,
 }
 
 fn elf_hash(name: &str) -> u32 {
@@ -219,7 +221,9 @@ impl Tables {
             entries.push((DT_RUNPATH, texts.add(&p.needs.search.join(":")) as u64));
         }
         let exports = exports.iter().map(|(name, f)| (texts.add(name), *f)).collect();
-        let relative = if form == Form::Library { plan.globals.homes.iter().filter(|g| g.1 != Home::Zeroed).map(|g| p.module.globals[g.0].relocs.len()).sum() } else { 0 };
+        let of_import: FxHashMap<FuncId, u32> = plan.live.externs.iter().zip(&slots).filter_map(|(f, s)| Some((*f, (*s)?))).collect();
+        let pointers = plan.globals.homes.iter().filter(|g| g.1 != Home::Zeroed).flat_map(|g| &p.module.globals[g.0].relocs);
+        let relocated = pointers.filter(|r| form == Form::Library || matches!(r.1, Sym::Func(f) if of_import.contains_key(&f))).count();
         Ok(Tables {
             form,
             texts: texts.bytes,
@@ -231,12 +235,13 @@ impl Tables {
             needed_versions,
             files_with_versions: with_versions as u32,
             entries,
-            relative,
+            of_import,
+            relocated,
         })
     }
 
     fn relocations(&self) -> usize {
-        self.relative + self.imports.len() + (self.form == Form::Library) as usize
+        self.relocated + self.imports.len() + (self.form == Form::Library) as usize
     }
     pub fn slots_size(&self) -> u64 {
         (self.imports.len() as u64 + (self.form == Form::Library) as u64) * SLOT_SIZE
@@ -275,12 +280,16 @@ impl Tables {
             image[at(s)..][..bytes.len()].copy_from_slice(bytes);
         }
         let mut out = vec![];
-        if self.form == Form::Library {
-            for &(id, home, start) in plan.globals.homes.iter().filter(|g| g.1 != Home::Zeroed) {
-                for &(offset, target, addend) in &p.module.globals[id].relocs {
-                    let place = homes[home as usize] + start + offset as u64;
-                    out.extend([place, R_RELATIVE, addresses.of(target).wrapping_add_signed(addend)].map(u64::to_le_bytes).concat());
-                }
+        for &(id, home, start) in plan.globals.homes.iter().filter(|g| g.1 != Home::Zeroed) {
+            for &(offset, target, addend) in &p.module.globals[id].relocs {
+                let place = homes[home as usize] + start + offset as u64;
+                let import = if let Sym::Func(f) = target { self.of_import.get(&f) } else { None };
+                let entry = match import {
+                    Some(i) => [place, (*i as u64 + 1) << 32 | R_64, addend as u64],
+                    None if self.form == Form::Library => [place, R_RELATIVE, addresses.of(target).wrapping_add_signed(addend)],
+                    None => continue,
+                };
+                out.extend(entry.map(u64::to_le_bytes).concat());
             }
         }
         for i in 0..self.imports.len() as u64 {

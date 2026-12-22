@@ -1,6 +1,6 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, call_addr, cycle_count, fn_addr, int_to_ptr, publish, size_of, slice_ptr,
-    on_arm, on_macos, stack_need, switch_stack, thread_ptr
+    on_arm, on_libc, on_macos, stack_need, switch_stack, thread_ptr
 }
 use std.cells.close_cells
 use std.dice.roll_at
@@ -676,7 +676,7 @@ fn next_ready(l: ptr<Loop>) -> usize {
 fn switch_to(next: usize) {
     let me = current()
     if next == me { return }
-    let f = fiber_at(me)
+    let f = pausing(me)
     let ends = [thread_ptr().add(1).load(), thread_ptr().add(6).load()]
     let start = f.peek().scratch_start
     if ends[0] > start[0] || ends[1] > start[1] {
@@ -702,7 +702,7 @@ fn switch_with_scratch(me: usize, next: usize) {
 @inline
 pub fn works_alone() -> bool {
     let at = thread_ptr().add(LOOP_WORD).load()
-    if at == 0 { return true }
+    if at == 0 || on_libc() && is_below_c() { return true }
     let l = int_to_ptr<Loop>(at)
     l.peek().others == 0 && l.peek().timers == 0 && !is_cancelled() || runs_beside_others()
 }
@@ -717,7 +717,7 @@ pub fn wait_for(request: Request) -> isize {
     var errand = Errand { slip: Slip { owner: 0 }, request: request.again() }
     let given = addr_of_mut(mut errand)
     let me = current()
-    let f = fiber_at(me)
+    let f = pausing(me)
     var written = 0isize
     loop {
         addr_of(f.place().asked).store(given.address())
@@ -920,7 +920,7 @@ fn begin_with(
     info.add(1).store(env)
     info.add(2).store(group.address())
     info.add(3).store(extra)
-    let me = current()
+    let me = pausing(current()).address()
     addr_of(l.place().others).store(l.peek().others + 1)
     push_front(addr_of(l.place().ready), me)
     keep_scratch(me)
@@ -1703,7 +1703,7 @@ impl TaskIo {
                 class: 0,
                 finished: 0,
                 waiter: 0,
-                outcome: 0,
+                outcome: owner_of_stack(),
                 memory: 0,
                 scratch: [0, 0],
                 scratch_start: lent,
@@ -1714,7 +1714,7 @@ impl TaskIo {
             before
         })
         thread_ptr().add(LOOP_WORD).store(addr_of(s.place().tasks).address())
-        thread_ptr().add(CURRENT_WORD).store(addr_of(s.place().root).address())
+        thread_ptr().add(CURRENT_WORD).store(start_on_stack(addr_of(s.place().root), before[1]))
         publish()
     }
 }
@@ -1727,7 +1727,9 @@ impl Release for TaskIo {
         }
         let s = int_to_ptr<Scheduler>(self.at)
         thread_ptr().add(LOOP_WORD).store(s.peek().before[0])
-        thread_ptr().add(CURRENT_WORD).store(s.peek().before[1])
+        thread_ptr()
+            .add(CURRENT_WORD)
+            .store(end_on_stack(s.peek().root.outcome, s.peek().before[1]))
         publish()
         addr_of(s.place().tasks).change(|mut l| l.release())
         let size = (size_of<Scheduler>() + 63) & ~63
@@ -2107,6 +2109,86 @@ test "operations that never wait take one turn for each of a task that gives way
     )?
     expect operations >= 19
     expect operations <= 21
+}
+
+const STACK_WORD: usize = 17
+
+@inline
+fn owner_of_stack() -> usize {
+    if on_libc() { thread_ptr().add(STACK_WORD).load() } else { 0 }
+}
+
+@inline
+fn start_on_stack(root: ptr<Fiber>, before: usize) -> usize {
+    if on_libc() && owner_of_stack() == before {
+        thread_ptr().add(STACK_WORD).store(root.address())
+    }
+    root.address()
+}
+
+@inline
+fn end_on_stack(owner: usize, before: usize) -> usize {
+    if on_libc() { thread_ptr().add(STACK_WORD).store(owner) }
+    before
+}
+
+@inline
+fn pausing(me: usize) -> ptr<Fiber> {
+    if on_libc() && is_below_c() {
+        panic("a function that C calls cannot wait for other tasks: C stands on the stack between")
+    }
+    fiber_at(me)
+}
+
+@internal
+pub fn is_below_c() -> bool {
+    let me = current()
+    me != 0 && owner_of_stack() == me && fiber_at(me).peek().memory != 0
+}
+
+@internal
+@inline
+@lang("c.free_stack")
+pub fn free_stack(owner: usize) -> usize { fiber_at(owner).peek().stack_at - 256 & ~63 }
+
+@internal
+@lang("c.through")
+@noinline
+pub fn on_own_stack(code: usize, env: usize) {
+    let me = current()
+    let owner = owner_of_stack()
+    var job = [code, env, 0]
+    let at = addr_of_mut(mut job).cast<usize>()
+    let free = if me == owner { at.address() - 4096 } else { fiber_at(owner).peek().stack_at - 256 }
+    let top = free & ~63
+    thread_ptr().add(STACK_WORD).store(me)
+    switch_stack(at.add(2), sys.prepare_stack(top, fn_addr(run_on_own_stack)), at.address())
+    thread_ptr().add(STACK_WORD).store(owner)
+}
+
+fn run_on_own_stack(at: usize) -> usize {
+    let job = int_to_ptr<usize>(at)
+    call_addr(job.load(), job.add(1).load())
+    var left = 0usize
+    switch_stack(addr_of_mut(mut left), job.add(2).load(), 0)
+}
+
+@internal
+pub fn is_alone() -> bool {
+    let me = current()
+    if me == 0 { return true }
+    let l = active_loop().peek()
+    let others = l.ready.first | l.later.first | l.timers | l.watching | l.resting
+    me == owner_of_stack() && (others == 0 || is_below_c())
+}
+
+@internal
+pub fn wait_through(fd: usize) {
+    let cut = addr_of(fiber_at(current()).place().cut)
+    let before = cut.load()
+    cut.store(NOT_CUT)
+    try wait_ready(fd as i32, false)
+    cut.store(min(before, cut.load()))
 }
 
 test "the turns of a task that nobody interrupts are not counted" {

@@ -14,10 +14,11 @@ pub enum Words {
     Constants,
 }
 
-const DECLARED: [(&str, Class); 9] = [
+const DECLARED: [(&str, Class); 10] = [
     ("function_declaration", Function),
     ("struct_declaration", Type),
     ("enum_declaration", Type),
+    ("union_declaration", Type),
     ("type_declaration", Type),
     ("trait_declaration", Trait),
     ("service_declaration", Effect),
@@ -79,6 +80,11 @@ pub fn rows() -> Vec<Row> {
         row("linear", Keyword),
         row("once", Keyword),
         row("view", Keyword),
+        row("foreign", Keyword),
+        row("union", Keyword),
+        row("out", Keyword),
+        row("when", Keyword),
+        within("out_parameter", "name", "identifier", Parameter),
         row("string", String),
         row("string_content", String),
         within("string", "", "\"", String),

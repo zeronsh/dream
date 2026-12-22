@@ -147,6 +147,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             I::FnAddr | I::StackNeed => return self.code_address(op, args[0], l),
             I::CCall => return self.call_c(args, l),
+            I::Foreign | I::ForeignWaits | I::ForeignVariadic => return self.call_foreign(op, args, l, dst),
+            I::ForeignPointer => return self.call_c_pointer(args, l, dst),
+            I::ForeignPlace => return self.place_of_c(args, l),
+            I::ForeignEntry => return self.entry_of_c(args[0]),
+            I::ForeignClosure => return self.entry_of_closure(args[0], args[1]),
             I::BlackBox if !l.ssa || l.n() != 1 => {
                 let p = self.eval(args[0], dst);
                 let p = self.settle(p, l);
@@ -433,6 +438,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = crate::laws::associative(self.cx, tys[0]);
                 self.b.iconst(Type::B1, is as i64)
             }
+            I::OnLibc => {
+                let is = self.cx.opts.target.os == Os::Linux && self.cx.opts.target.has_libc();
+                self.b.iconst(Type::B1, is as i64)
+            }
             I::OnMacos | I::OnArm => {
                 let target = self.cx.opts.target;
                 let is = if op == I::OnMacos { target.os == Os::MacOs } else { target.arch == Arch::A64 };
@@ -519,7 +528,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::FnAddr | I::StackNeed | I::CCall => unreachable!(),
+            I::Zeroed | I::Blank | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::FnAddr | I::StackNeed | I::CCall | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }

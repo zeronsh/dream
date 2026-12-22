@@ -201,3 +201,11 @@ sealed std.task.Tasks by std/task.dream
 sealed std.terminal.OsTerminal by std/terminal.dream
 sealed std.vec.Vec by tests/run/promises/vec_and_iterators_as_proven.dream, tests/run/collection_models.dream
 sealed std.walk.Entry by std/walk.dream
+sealed std.c.CStr by tests/foreign/zlib.dream
+sealed std.c.Callback by tests/foreign/expat.dream
+sealed std.c.Function by tests/foreign/conventions.dream
+sealed std.c.Library by tests/foreign/loaded_at_run_time.dream
+callback std.c.Callback<T>.lend by tests/foreign/expat.dream
+address std.c.CStr.place by tests/foreign/zlib.dream
+address std.c.Function.place by tests/foreign/conventions.dream
+address std.c.Library.place by tests/foreign/loaded_at_run_time.dream

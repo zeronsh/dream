@@ -1,0 +1,29 @@
+error[E0718]: C has no type like `Point`
+  --> tests/fail/codes/E0718.dream:11:24
+   |
+11 |     fn draw_line(from: Point, to: Point)
+   |                        ^^^^^
+   = the compiler chooses the order of the fields of `Point`: declare it with `foreign struct Point { .. }`
+
+error[E0718]: C has no type like `Point`
+  --> tests/fail/codes/E0718.dream:11:35
+   |
+11 |     fn draw_line(from: Point, to: Point)
+   |                                   ^^^^^
+   = the compiler chooses the order of the fields of `Point`: declare it with `foreign struct Point { .. }`
+
+error[E0718]: C has no type like `str`
+  --> tests/fail/codes/E0718.dream:12:24
+   |
+12 |     fn draw_text(text: str, at: ptr<f64>)
+   |                        ^^^
+   = C cannot see where a `str` ends: `CStr` is a text with a zero behind it, and `[u8]` with its length beside it is for functions that take a length
+
+error[E0718]: C has no type like `char`
+  --> tests/fail/codes/E0718.dream:13:28
+   |
+13 |     fn draw_letter(letter: char)
+   |                            ^^^^
+   = a `char` is `u32` in C; not every number is one, so convert with `char.from_u32`
+
+4 errors; `dream explain E0718` tells more

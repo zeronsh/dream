@@ -1,0 +1,78 @@
+error[E0718]: `Empty` has no fields, and C has no empty struct
+  --> tests/fail/foreign/types_without_a_c_type.dream:12:12
+   |
+12 |     struct Empty {}
+   |            ^^^^^
+   = `type Empty` declares a type of which only the name is known
+
+error[E0718]: the bytes of a union can be any number, and a `bool` is only 0 or 1
+  --> tests/fail/foreign/types_without_a_c_type.dream:14:9
+   |
+14 |         flag: bool
+   |         ^^^^
+   = write `u8` and compare it with 0
+
+error[E0718]: C has no type like `String`
+  --> tests/fail/foreign/types_without_a_c_type.dream:17:20
+   |
+17 |     struct Named { name: String }
+   |                    ^^^^
+   = `String` belongs to Dream: pass what it holds, as a slice, a `CStr` or a `ptr<T>`
+
+error[E0718]: C has no type like `(i32, i32)`
+  --> tests/fail/foreign/types_without_a_c_type.dream:18:19
+   |
+18 |     struct Pair { both: (i32, i32) }
+   |                   ^^^^
+   = C has no tuples: declare a `foreign struct`
+
+error[E0718]: C has no type like `Shape`
+  --> tests/fail/foreign/types_without_a_c_type.dream:19:27
+   |
+19 |     fn takes_shape(shape: Shape)
+   |                           ^^^^^
+   = the compiler chooses how `Shape` lies in memory: declare it with `foreign enum Shape: i32 { .. }`
+
+error[E0718]: C has no type like `Handle`
+  --> tests/fail/foreign/types_without_a_c_type.dream:20:29
+   |
+20 |     fn takes_handle(handle: Handle)
+   |                             ^^^^^^
+   = only the name of `Handle` is known, so C hands out its address: `ptr<Handle>`
+
+error[E0718]: C has no type like `Vec<i32>`
+  --> tests/fail/foreign/types_without_a_c_type.dream:21:25
+   |
+21 |     fn takes_list(list: Vec<i32>)
+   |                         ^^^^^^^^
+   = `Vec` belongs to Dream: pass what it holds, as a slice, a `CStr` or a `ptr<T>`
+
+error[E0718]: C has no type like `Option<i32>`
+  --> tests/fail/foreign/types_without_a_c_type.dream:22:28
+   |
+22 |     fn takes_maybe(number: i32?)
+   |                            ^^^^
+   = `None` is the null pointer, so only `ptr<T>?`, `CStr?` and `foreign fn(..)?` have it; a number that may be missing is an `out` parameter or a number of its own in C
+
+error[E0718]: C has no type like `str`
+  --> tests/fail/foreign/types_without_a_c_type.dream:23:24
+   |
+23 |     fn gives_text() -> str
+   |                        ^^^
+   = C cannot see where a `str` ends: `CStr` is a text with a zero behind it, and `[u8]` with its length beside it is for functions that take a length
+
+error[E0718]: C has no type like `[u8]`
+  --> tests/fail/foreign/types_without_a_c_type.dream:24:25
+   |
+24 |     fn gives_slice() -> [u8]
+   |                         ^^^^
+   = C cannot see how long a slice is: write `ptr<T>`, and the length on its own
+
+error[E0718]: C has no type like `(i32, i32)`
+  --> tests/fail/foreign/types_without_a_c_type.dream:27:31
+   |
+27 | foreign fn gives_a_tuple() -> (i32, i32) { (1, 2) }
+   |                               ^^^^^^^^^^
+   = C has no tuples: declare a `foreign struct`
+
+11 errors; `dream explain E0718` tells more

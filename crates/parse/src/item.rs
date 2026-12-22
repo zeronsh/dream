@@ -75,7 +75,7 @@ impl Parser<'_> {
         }
     }
     #[cold]
-    fn drop_items(&mut self, stmts: usize, items: usize) {
+    pub(crate) fn drop_items(&mut self, stmts: usize, items: usize) {
         for s in &mut self.ast.stmts.raw[stmts..] {
             if let StmtKind::Item(_) = s.kind {
                 s.kind = StmtKind::Expr(ExprId::NONE);
@@ -86,7 +86,7 @@ impl Parser<'_> {
         }
     }
     #[cold]
-    fn recover_item(&mut self, at: usize) {
+    pub(crate) fn recover_item(&mut self, at: usize) {
         self.cx = Ctx { newlines: true, head: false };
         self.clear_scratch();
         let mut i = self.i.max(at + 1);
@@ -136,6 +136,7 @@ impl Parser<'_> {
             Ident => match t.sym() {
                 word::LINEAR => next() == KwStruct,
                 word::TEST => next() == Str,
+                sym::FOREIGN => self.at_foreign(i),
                 word::LAW => next() == Ident && self.token_at(i + 2).kind == LBrace,
                 _ => false,
             },
@@ -155,12 +156,19 @@ impl Parser<'_> {
         if is_pub && self.at(LParen) {
             self.restricted_pub();
         }
+        let word = self.span();
+        let is_foreign = self.at_foreign(self.i);
+        if let Some((name, kind)) = self.foreign_type(attrs, is_pub, start, s)? {
+            let tokens = TokenRange { start: start as u32, end: self.i as u32 };
+            return Ok(self.ast.items.push(Item { kind, name, span: self.spanning(s), is_pub: is_pub && self.as_written, attrs: if self.as_written { attrs } else { List::EMPTY }, tokens }));
+        }
         let (name, kind) = self.item_kind(s)?;
+        let attrs = if is_foreign && !self.as_written && matches!(kind, ItemKind::Fn(_)) { self.marked(attrs, sym::FOREIGN, word) } else { attrs };
         let tokens = TokenRange { start: start as u32, end: self.i as u32 };
         Ok(self.ast.items.push(Item { kind, name, span: self.spanning(s), is_pub, attrs, tokens }))
     }
 
-    fn attrs(&mut self) -> R<List<Attr>> {
+    pub(crate) fn attrs(&mut self) -> R<List<Attr>> {
         let mut v = vec![];
         if !self.at(At) {
             return Ok(List::EMPTY);
@@ -275,8 +283,10 @@ impl Parser<'_> {
             KwUse => {
                 self.bump();
                 let u = self.use_tree()?;
+                self.ast.speaks_c |= matches!(self.ast.idents[u.path], [a, b, ..] if a.sym.as_str() == "std" && b.sym.as_str() == "c");
                 Ok((u.alias, ItemKind::Use(u)))
             }
+            Ident if self.at_foreign(self.i) => self.foreign_block_or_fn(s),
             Ident if t.sym() == word::LAW => {
                 self.bump();
                 let name = self.ident()?;
@@ -349,7 +359,7 @@ impl Parser<'_> {
         Ok(UseTree { path: self.ast.idents.extend(path), alias, children: self.ast.uses.extend(children), braced })
     }
 
-    fn strukt(&mut self, linear: bool) -> R<(Name, ItemKind)> {
+    pub(crate) fn strukt(&mut self, linear: bool) -> R<(Name, ItemKind)> {
         self.expect(KwStruct)?;
         let name = self.ident()?;
         let mut generics = self.generics()?;
@@ -423,7 +433,7 @@ impl Parser<'_> {
         Ok(VariantDecl { name, fields, shape, attrs })
     }
 
-    fn generics(&mut self) -> R<Generics> {
+    pub(crate) fn generics(&mut self) -> R<Generics> {
         if !self.at(Lt) {
             if self.at(LBracket) && !self.cur.nl && !self.cur.ws {
                 self.bracketed_generics();
@@ -458,7 +468,7 @@ impl Parser<'_> {
         }
         Ok(Generics { params: self.ast.generic_params.extend(v), wheres: List::EMPTY })
     }
-    fn wheres(&mut self, g: &mut Generics) -> R<()> {
+    pub(crate) fn wheres(&mut self, g: &mut Generics) -> R<()> {
         if !self.at(KwWhere) {
             return Ok(());
         }
@@ -505,7 +515,7 @@ impl Parser<'_> {
         let both = [&self.ast.ty_lists[a], &self.ast.ty_lists[b]].concat();
         self.ast.ty_lists.extend(both)
     }
-    fn func(&mut self, flavor: FnFlavor) -> R<(Name, ItemKind)> {
+    pub(crate) fn func(&mut self, flavor: FnFlavor) -> R<(Name, ItemKind)> {
         if flavor == FnFlavor::Macro { self.expect(KwMacro)? } else { self.expect(KwFn)? };
         self.func_after_keyword(flavor)
     }

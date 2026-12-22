@@ -1,0 +1,7 @@
+error[E0719]: a text for C ends at its first zero, so it cannot have one inside
+  --> tests/fail/codes/E0719.dream:12:10
+   |
+12 |     puts("one\0two")
+   |          ^^^^^^^^^^
+
+1 error; `dream explain E0719` tells more

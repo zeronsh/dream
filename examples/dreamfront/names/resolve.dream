@@ -143,6 +143,7 @@ impl Resolver {
                 self.twice_in_impl(items)
                 self.items(items)
             }
+            Foreign { items, .. } => self.items(items)
             Law { params, body } => {
                 self.parameters(self.tree.params.of(params))
                 self.expr(body)

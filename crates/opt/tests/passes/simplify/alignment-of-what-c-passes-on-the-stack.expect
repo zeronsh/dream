@@ -1,0 +1,14 @@
+
+func @in_a_register(v0: ptr align 16) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  ret v1
+}
+
+func @on_the_stack(v0: ptr onstack align 16) sysv -> i64 export {
+b0:
+  v1 = iconst.i64 15
+  v2 = ptrtoint.i64 v0
+  v3 = and v2, v1
+  ret v3
+}

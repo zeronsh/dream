@@ -4,7 +4,7 @@
 ["assert" "assume" "ensures" "ghost" "implies" "invariant" "requires" "forall" "exists" "decreases"] @keyword.directive
 ["false" "true"] @constant.builtin.boolean
 ["law" "any" "by"] @keyword.directive
-["expect" "test" "linear" "once" "view"] @keyword
+["expect" "test" "linear" "once" "view" "foreign" "union" "out" "when"] @keyword
 [(string) (string_content) (raw_string)] @string
 (character) @constant.character
 (escape_sequence) @constant.character.escape
@@ -42,12 +42,14 @@
 (function_declaration name: [(identifier) (type_identifier)] @function)
 (struct_declaration name: [(identifier) (type_identifier)] @type)
 (enum_declaration name: [(identifier) (type_identifier)] @type)
+(union_declaration name: [(identifier) (type_identifier)] @type)
 (type_declaration name: [(identifier) (type_identifier)] @type)
 (trait_declaration name: [(identifier) (type_identifier)] @type.interface)
 (service_declaration name: [(identifier) (type_identifier)] @type.effect)
 (macro_declaration name: [(identifier) (type_identifier)] @function.macro)
 (const_declaration name: [(identifier) (type_identifier)] @constant)
 (law_declaration name: (identifier) @function)
+(out_parameter name: (identifier) @variable.parameter)
 (string "\"" @string)
 (byte_string ["\"" "b\""] @string)
 (interpolation ["{" "}"] @punctuation.special)

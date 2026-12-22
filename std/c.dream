@@ -1,0 +1,440 @@
+use std.alloc.{Alloc, Arena}
+use std.fmt.{Debug, Display, Fmt}
+use std.alloc.give_up_chunks
+use std.intrinsics.{
+    addr_of, addr_of_mut, atomic_add, atomic_load, atomic_store, call_addr, fn_addr,
+    foreign_closure, foreign_pointer, int_to_ptr, ptr_cast, slice_from_raw, slice_ptr, str_bytes,
+    str_from_bytes, thread_ptr, trap, zeroed
+}
+use std.memory.agreed
+use std.option.Option
+use std.rt.panic
+use std.string.String
+use std.sync.{futex_wait, futex_wake}
+use std.sys
+use std.task.{is_alone, wait_through}
+use std.thread.start_thread
+use std.traits.Eq
+
+pub service Foreign {}
+
+pub struct Outside {}
+
+@root
+impl Foreign for Outside {}
+
+@lang("Function")
+@sealed
+pub struct Function<A, R> {
+    place: usize
+    takes: [A; 0]
+    gives: [R; 0]
+}
+
+impl<A, R> Function<A, R> {
+    @raw
+    @inline
+    pub fn at(code: ptr<u8>) -> Function<A, R>
+        requires agreed()
+    {
+        Function { place: code.address(), takes: [], gives: [] }
+    }
+    @inline
+    pub fn address(self) -> usize { self.place }
+    @raw
+    @inline
+    @lang("c.call")
+    pub fn call(self, args: A) -> R
+        needs Foreign
+    {
+        foreign_pointer<A, R>(int_to_ptr<u8>(self.place), args)
+    }
+}
+
+@sealed
+pub struct Callback<T> {
+    code: Function<(ptr<T>, ptr<u8>), ()>
+    user: ptr<u8>
+}
+
+impl<T> Callback<T> {
+    @raw
+    pub fn lend<R>(f: fn(mut T), during: fn(Callback<T>) -> R) -> R
+        requires agreed()
+    {
+        during(Callback { code: Function.at(foreign_closure(f, 1)), user: addr_of(f) as ptr<u8> })
+    }
+    @raw
+    @inline
+    pub fn call(self, mut value: T)
+        needs Foreign
+    {
+        self.code.call((addr_of_mut(mut value), self.user))
+    }
+}
+
+@lang("CStr")
+@sealed
+pub struct CStr {
+    place: usize
+    bytes: [[u8]; 0]
+}
+
+impl CStr {
+    @raw
+    @inline
+    pub fn at(start: ptr<u8>) -> CStr
+        requires agreed()
+    {
+        CStr { place: start.address(), bytes: [] }
+    }
+    @inline
+    pub fn address(self) -> usize { self.place }
+    pub fn len(self) -> usize {
+        let start = int_to_ptr<u8>(self.place)
+        var n = 0usize
+        while start.add(n).load() != 0 { n +%= 1 }
+        n
+    }
+    pub fn as_bytes(self) -> [u8] {
+        slice_from_raw(int_to_ptr<u8>(self.place), self.len())
+    }
+    pub fn text(self) -> Option<str> { str.from_utf8(self.as_bytes()) }
+    pub fn to_string(self) -> String
+        needs Alloc
+    {
+        var out = String.new()
+        var left = self.as_bytes()
+        loop {
+            let good = str.from_utf8_prefix(left)
+            out.push_str(good)
+            left = left[good.len..]
+            if left.len == 0 { return out }
+            out.push('\u{fffd}')
+            left = left[1..]
+        }
+    }
+    @internal
+    @lang("c.text")
+    pub fn ended(text: str) -> CStr {
+        let bytes = str_bytes(text)
+        for i in 0..bytes.len - 1 {
+            if bytes[i] == 0 { panic("a text with a zero inside cannot be given to C") }
+        }
+        CStr { place: slice_ptr(bytes).address(), bytes: [] }
+    }
+    @internal
+    @lang("c.literal")
+    @inline
+    pub fn literal(text: str) -> CStr {
+        CStr { place: slice_ptr(str_bytes(text)).address(), bytes: [] }
+    }
+}
+
+pub struct Errno {
+    code: i32
+}
+
+impl Eq for Errno {
+    @inline
+    fn eq(self, other: Errno) -> bool { self.code == other.code }
+}
+
+impl Debug for Errno {
+    fn debug(self, mut out: Fmt) { out.write("Errno({self.code})") }
+}
+
+impl Display for Errno {
+    fn fmt(self, mut out: Fmt) { out.write("error {self.code} of the system") }
+}
+
+@internal
+@inline
+pub fn member_of<U, T>(u: U) -> T { addr_of(u).cast<T>().load() }
+
+@internal
+@inline
+pub fn change_member<U, T>(mut u: U, move value: T) {
+    addr_of_mut(mut u).cast<T>().store(move value)
+}
+
+@internal
+@inline
+pub fn empty_union<U>() -> U { zeroed() }
+
+@internal
+pub fn shown_number(mut out: Fmt, code: i64, name: str, all: [(str, i64)]) {
+    for (word, value) in all {
+        if value == code {
+            out.write("{name}.{word}")
+            return
+        }
+    }
+    out.write("{name}({code})")
+}
+
+@internal
+pub fn shown_flags(mut out: Fmt, code: i64, name: str, all: [(str, i64)]) {
+    var left = code
+    var is_first = true
+    for (word, value) in all {
+        if value != 0 && left & value == value {
+            if !is_first { out.write(" | ") }
+            out.write("{name}.{word}")
+            is_first = false
+            left &= ~value
+        }
+    }
+    if left != 0 || is_first {
+        if !is_first { out.write(" | ") }
+        out.write("{name}({left})")
+    }
+}
+
+foreign "c"
+    needs ()
+{
+    fn __errno_location() -> ptr<i32>
+    fn dlopen(file: CStr?, how: i32) -> ptr<u8>?
+    fn dlsym(library: ptr<u8>, name: CStr) -> ptr<u8>?
+    fn dlclose(library: ptr<u8>) -> i32
+    fn dlerror() -> CStr?
+}
+
+const BIND_NOW: i32 = 2
+
+pub struct NotLoaded {
+    reason: String
+}
+
+impl Debug for NotLoaded {
+    fn debug(self, mut out: Fmt) { out.write("NotLoaded({self.reason:?})") }
+}
+
+impl Display for NotLoaded {
+    fn fmt(self, mut out: Fmt) { out.write("{self.reason}") }
+}
+
+@sealed
+pub struct Library {
+    place: usize
+}
+
+impl Library {
+    pub fn open(file: CStr) -> Library
+        needs Foreign, Alloc
+        fails NotLoaded
+    {
+        opened(dlopen(Some(file), BIND_NOW))?
+    }
+    pub fn of_program() -> Library
+        needs Foreign, Alloc
+        fails NotLoaded
+    {
+        opened(dlopen(None, BIND_NOW))?
+    }
+    @raw
+    pub fn find(self, name: CStr) -> Option<ptr<u8>> { dlsym(int_to_ptr<u8>(self.place), name) }
+    @raw
+    pub fn function<A, R>(self, name: CStr) -> Option<Function<A, R>>
+        requires agreed()
+    {
+        let Some(code) = self.find(name) else { return None }
+        Some(Function.at(code))
+    }
+    @raw
+    pub fn close(move self)
+        requires agreed()
+    {
+        dlclose(int_to_ptr<u8>(self.place))
+    }
+}
+
+fn opened(found: Option<ptr<u8>>) -> Library
+    needs Alloc
+    fails NotLoaded
+{
+    let Some(library) = found else {
+        let Some(text) = dlerror() else { fail NotLoaded { reason: "unknown".to_string() } }
+        fail NotLoaded { reason: text.to_string() }
+    }
+    Library { place: library.address() }
+}
+
+@internal
+pub fn last_errno() -> Errno { Errno { code: __errno_location().load() } }
+
+const SCRATCH_BYTES: usize = 1073741824
+const LEAST_SCRATCH_BYTES: usize = 1048576
+const FIRST_FREE_WORD: usize = 32
+const BYTES_WORD: usize = 19
+const HELPER_WORD: usize = 26
+
+foreign ""
+    needs ()
+{
+    @symbol("attach")
+    fn set_block(block: ptr<usize>?) -> i32
+}
+
+foreign "c"
+    needs ()
+{
+    let environ: ptr<ptr<usize>>?
+    fn __cxa_thread_atexit_impl(
+        release: foreign fn(ptr<usize>),
+        value: ptr<usize>,
+        image: ptr<u8>
+    ) -> i32
+}
+
+@internal
+@lang("c.region")
+@inline
+pub fn region() -> Arena { Arena {} }
+
+@internal
+@lang("c.attach")
+@cold
+@noinline
+pub fn attach() {
+    var size = SCRATCH_BYTES
+    var scratch = sys.map_reserved(size)
+    while sys.failed(scratch) && size > LEAST_SCRATCH_BYTES {
+        size /= 2
+        scratch = sys.map_reserved(size)
+    }
+    if sys.failed(scratch) { trap() }
+    let (start, guard) = (scratch as usize, sys.guard_bytes())
+    sys.forbid(start + size / 2 - guard, guard)
+    sys.forbid(start + size - guard, guard)
+    let (known, count) = variables()
+    let bytes = (FIRST_FREE_WORD + 3 + count) * 8
+    let mapped = sys.map_private(bytes)
+    if sys.failed(mapped) { trap() }
+    let block = int_to_ptr<usize>(mapped as usize)
+    block.store(block.address())
+    block.add(1).store(start)
+    block.add(2).store(start + size - guard)
+    block.add(6).store(start + size / 2)
+    block.add(10).store(block.add(FIRST_FREE_WORD).address())
+    block.add(11).store(start)
+    block.add(12).store(start + size / 2)
+    block.add(BYTES_WORD).store(bytes)
+    for i in 0..count {
+        block.add(FIRST_FREE_WORD + 2 + i).store(int_to_ptr<usize>(known).add(i).load())
+    }
+    let was_used = set_block(Some(block))
+    block.add(14).store(if was_used == 0 { 0 } else { 1 })
+    detach_at_end(block)
+}
+
+@noinline
+fn detach_at_end(block: ptr<usize>) {
+    let release: foreign fn(ptr<usize>) = detach
+    __cxa_thread_atexit_impl(release, block, int_to_ptr<u8>(release.address()))
+}
+
+fn variables() -> (usize, usize) {
+    let Some(list) = environ().load() else { return (0, 0) }
+    let start = list.cast<usize>()
+    var count = 0usize
+    while start.add(count).load() != 0 { count += 1 }
+    (start.address(), count)
+}
+
+foreign fn detach(block: ptr<usize>) {
+    give_up_chunks()
+    dismiss_helpers()
+    let start = block.add(11).load()
+    let end = block.add(2).load() + sys.guard_bytes()
+    let bytes = block.add(BYTES_WORD).load()
+    set_block(None)
+    sys.unmap(start, end - start)
+    sys.unmap(block.address(), bytes)
+}
+
+struct Helper {
+    turn: u32
+    is_done: u32
+    code: usize
+    env: usize
+    errno: i32
+    counter: usize
+    next: usize
+}
+
+@internal
+@lang("c.beside")
+@noinline
+pub fn beside(code: usize, env: usize) -> bool {
+    if is_alone() { return false }
+    let list = thread_ptr().add(HELPER_WORD)
+    let at = if list.load() == 0 { new_helper() } else { list.load() }
+    if at == 0 { return false }
+    let helper = int_to_ptr<Helper>(at)
+    list.store(helper.peek().next)
+    addr_of(helper.place().code).store(code)
+    addr_of(helper.place().env).store(env)
+    let is_done = addr_of(helper.place().is_done)
+    atomic_store(is_done, 0u32)
+    let turn = addr_of(helper.place().turn)
+    atomic_add(turn, 1u32)
+    futex_wake(turn, 1)
+    let counter = helper.peek().counter
+    var count = [0u64]
+    while atomic_load(is_done) == 0 { wait_through(counter) }
+    while sys.read(counter, addr_of_mut(mut count).address(), 8) == sys.INTERRUPTED {}
+    let errno = helper.peek().errno
+    addr_of(helper.place().next).store(list.load())
+    list.store(at)
+    __errno_location().store(errno)
+    true
+}
+
+fn new_helper() -> usize {
+    let counter = sys.counter()
+    if sys.failed(counter) { return 0 }
+    let memory = sys.map_private(4096)
+    if sys.failed(memory) {
+        sys.close(counter as usize)
+        return 0
+    }
+    let helper = int_to_ptr<Helper>(memory as usize)
+    addr_of(helper.place().counter).store(counter as usize)
+    if start_thread(fn_addr(help), helper.address()) { return helper.address() }
+    sys.close(counter as usize)
+    sys.unmap(helper.address(), 4096)
+    0
+}
+
+fn help(at: usize) -> usize {
+    let helper = int_to_ptr<Helper>(at)
+    let turn = addr_of(helper.place().turn)
+    var seen = 0u32
+    let one = [1u64]
+    loop {
+        while atomic_load(turn) == seen { futex_wait(turn, seen) }
+        seen = atomic_load(turn)
+        if helper.peek().code == 0 { break }
+        call_addr(helper.peek().code, helper.peek().env)
+        addr_of(helper.place().errno).store(__errno_location().load())
+        atomic_store(addr_of(helper.place().is_done), 1u32)
+        sys.write(helper.peek().counter, slice_ptr(one).address(), 8)
+    }
+    sys.close(helper.peek().counter)
+    sys.unmap(at, 4096)
+    0
+}
+
+fn dismiss_helpers() {
+    var at = thread_ptr().add(HELPER_WORD).load()
+    while at != 0 {
+        let helper = int_to_ptr<Helper>(at)
+        at = helper.peek().next
+        addr_of(helper.place().code).store(0)
+        let turn = addr_of(helper.place().turn)
+        atomic_add(turn, 1u32)
+        futex_wake(turn, 1)
+    }
+}

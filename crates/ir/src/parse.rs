@@ -347,6 +347,8 @@ impl P {
                 a.cold = true
             } else if self.eat_id("task") {
                 a.task_entry = true
+            } else if self.eat_id("ownstack") {
+                a.own_stack = true
             } else if self.eat_id("export") {
                 a.export = true
             } else if self.eat_id("grows") {

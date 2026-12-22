@@ -10,6 +10,8 @@ pub struct Target {
     pub trait_: bool,
 }
 
+const ANY_NUMBER: &str = "...";
+
 impl<'a> Fcx<'a> {
     pub fn call_expr(&mut self, e: ast::ExprId, callee: ast::ExprId, args: List<ast::Arg>, want: Ty) -> ExprId {
         let span = self.ast.exprs[e].span;
@@ -228,6 +230,13 @@ impl<'a> Fcx<'a> {
         self.explicit_args(t.def, sig, &mut inst, targs, name_span);
         let given = &self.ast.args[args];
         let skip = recv.is_some() as usize;
+        let is_open = sig.c == Some(CFn::Imported) && sig.params.last().is_some_and(|p| p.name.as_str() == ANY_NUMBER);
+        let (given, more) = given.split_at(if is_open { given.len().min(sig.params.len() - 1) } else { given.len() });
+        if is_open && (given.len() + 1 < sig.params.len() || given.iter().chain(more).any(|g| !g.name.is_none())) {
+            self.count_error(t.def, sig, skip, given.len(), span);
+            self.check_args_loosely(args);
+            return self.error(span);
+        }
         let mut ids = self.take_ids();
         ids.resize(sig.params.len(), ExprId::NONE);
         if let Some(r) = recv {
@@ -239,7 +248,7 @@ impl<'a> Fcx<'a> {
             let snap = self.s.infer.snapshot();
             if ret.has(flags::ASSOC) || !self.s.infer.unify(ret, want) { self.s.infer.rollback(snap) } else { self.s.infer.commit(snap) }
         }
-        let simple = given.len() + skip == sig.params.len() && given.iter().all(|g| g.name.is_none());
+        let simple = given.len() + skip + is_open as usize == sig.params.len() && given.iter().all(|g| g.name.is_none());
         let mut slots: Vec<u32> = vec![];
         if !simple {
             slots = vec![u32::MAX; sig.params.len()];
@@ -259,6 +268,10 @@ impl<'a> Fcx<'a> {
                 let implicit = self.implicit_bound(sig, p.ty);
                 let is_callback = matches!(implicit.map(|b| b.1.kind()), Some(TyKind::Fn(_)));
                 if is_callback != (pass == 1) {
+                    continue;
+                }
+                if at == given.len() && is_open {
+                    ids[i] = self.any_number(more, inst[inst.len() - 1], span);
                     continue;
                 }
                 if at == u32::MAX as usize {
@@ -393,6 +406,21 @@ impl<'a> Fcx<'a> {
             }
         }
     }
+    fn any_number(&mut self, given: &[ast::Arg], to: Ty, span: Span) -> ExprId {
+        let text = self.cx.p.lang.items.get(&sym::CSTR).map_or(NO, |d| Ty::adt(*d, &[]));
+        let mut values = vec![];
+        for g in given {
+            self.check_mode(Mode::Read, *g, sym::UNDERSCORE);
+            let is_text = self.is_interp(g.value) || matches!(self.ast.exprs[g.value].kind, ast::ExprKind::Str(_));
+            values.push(if is_text { self.argument(*g, Mode::Read, text) } else { self.expr(g.value, NO) });
+        }
+        let tys: Vec<Ty> = values.iter().map(|v| self.body.exprs[*v].ty).collect();
+        self.given_to_c.extend(&values);
+        let values = self.body.expr_lists.extend(values);
+        let tuple = self.push(ExprKind::Tuple(values), Ty::tuple(&tys), span);
+        self.s.infer.unify(to, self.body.exprs[tuple].ty);
+        tuple
+    }
     pub fn iterator_arg(&mut self, v: ExprId, slot: Ty, bound: Ty, span: Span) -> ExprId {
         let t = self.shallow_ty(v);
         let TyKind::Adt(_, args) = bound.kind() else { return v };
@@ -493,9 +521,10 @@ impl<'a> Fcx<'a> {
         true
     }
     fn count_error(&mut self, d: DefId, sig: &FnSig, skip: usize, found: usize, span: Span) {
-        let most = sig.params.len() - skip;
-        let least = sig.params[skip..].iter().filter(|p| p.default.is_none()).count();
-        let want = if least == most { format!("{most}") } else { format!("{least} to {most}") };
+        let is_open = sig.params.last().is_some_and(|p| p.name.as_str() == ANY_NUMBER);
+        let most = sig.params.len() - skip - is_open as usize;
+        let least = sig.params[skip..].iter().filter(|p| p.default.is_none() && p.name.as_str() != ANY_NUMBER).count();
+        let want = if is_open { format!("at least {least}") } else if least == most { format!("{most}") } else { format!("{least} to {most}") };
         let plural = if most == 1 { "" } else { "s" };
         let name = self.cx.name(d);
         let shape: Vec<String> = sig.params[skip..].iter().map(|p| p.name.to_string()).collect();
@@ -585,9 +614,10 @@ impl<'a> Fcx<'a> {
         }
         self.check_ghost(def, sig, name_span);
         if let Some(t) = hidden.first()
-            && (sig.keeps || sig.callbacks != Callbacks::InTurn)
+            && (sig.keeps || sig.callbacks != Callbacks::InTurn || sig.c.is_some())
         {
-            self.diags.push(Diag::error("E0301", span, format!("this callback can fail with `{}`, which `{}` cannot pass on", self.show(*t), self.cx.name(def))).note("it runs beside its caller: handle the error inside the callback"));
+            let why = if sig.c.is_some() { "an error cannot pass through the functions of C that stand between: handle it inside the callback" } else { "it runs beside its caller: handle the error inside the callback" };
+            self.diags.push(Diag::error("E0301", span, format!("this callback can fail with `{}`, which `{}` cannot pass on", self.show(*t), self.cx.name(def))).note(why));
         }
         let fails = if sig.fails.is_empty() && hidden.is_empty() {
             self.no_fails
@@ -635,6 +665,9 @@ impl<'a> Fcx<'a> {
             self.check_args_loosely(args);
             return self.error(span);
         }
+        if let Some(of) = self.c_function(t) {
+            return self.call_c_function(f, of, args, span);
+        }
         let Some((params, ret, needs, mut fails)) = self.callable(t) else {
             let d = Diag::error("E0204", self.span_of(f), format!("{} is not a function", self.quoted(t)));
             let listed = matches!(self.body.exprs[f].kind, ExprKind::Tuple(_));
@@ -668,6 +701,31 @@ impl<'a> Fcx<'a> {
         }
         let fails = if flat.is_empty() { self.no_fails } else { Ty::error_set(&flat) };
         self.push(ExprKind::Call { callee: Callee::Value(f), args, fails }, ret, span)
+    }
+    fn call_c_function(&mut self, f: ExprId, of: Tys, args: List<ast::Arg>, span: Span) -> ExprId {
+        let given = &self.ast.args[args];
+        let TyKind::Tuple(params) = self.s.infer.shallow(of[0]).kind() else {
+            self.check_args_loosely(args);
+            return self.error(span);
+        };
+        if !self.cx.in_std(self.owner) && !self.cx.trusts(self.owner) {
+            self.diags.push(Diag::error("E0716", span, "only a module that begins with the line `@trusted` may call a C function").note("nobody checks what C does with its arguments: wrap the call into a function of a trusted module"));
+        }
+        if params.len() != given.len() {
+            let plural = if params.len() == 1 { "" } else { "s" };
+            self.diags.push(Diag::error("E0203", span, format!("this function takes {} argument{plural}, found {}", params.len(), given.len())));
+            self.check_args_loosely(args);
+            return self.error(span);
+        }
+        let mut values = vec![];
+        for (g, t) in given.iter().zip(params) {
+            self.check_mode(Mode::Read, *g, sym::UNDERSCORE);
+            values.push(self.argument(*g, Mode::Read, *t));
+        }
+        let Some(call) = self.cx.p.lang.items.get(&sym::C_CALL).copied() else { return self.error(span) };
+        let values = self.body.expr_lists.extend(values);
+        let tuple = self.push(ExprKind::Tuple(values), of[0], span);
+        self.finish_call(call, false, &self.cx.p.fns[&call], of.to_vec(), &[f, tuple], vec![], span, span)
     }
     #[allow(clippy::type_complexity)]
     pub fn callable(&self, t: Ty) -> Option<(Vec<(Mode, Ty)>, Ty, Vec<Ty>, Vec<Ty>)> {
@@ -793,7 +851,7 @@ impl<'a> Fcx<'a> {
         }
     }
 
-    fn function_value(&mut self, e: ast::ExprId) -> Option<Value> {
+    pub fn function_value(&mut self, e: ast::ExprId) -> Option<Value> {
         match self.ast.exprs[e].kind {
             ast::ExprKind::Path(p) => {
                 let i = self.ast.single_ident(p)?;

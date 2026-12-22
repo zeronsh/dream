@@ -1,0 +1,18 @@
+error[E0505]: this stores memory of this call in `names`, which the caller keeps
+  --> tests/fail/foreign/kept_by_a_callback.dream:13:5
+   |
+13 |     names.all.push(name.to_string())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = C passes no `Alloc`, so what a function called by C allocates ends with the call: a closure given with `user` allocates from the code around it, or write into memory that C gave
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/foreign/kept_by_a_callback.dream:20:5
+   |
+20 |     CStr.at(slice_ptr(copy.bytes()))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |     |                 |
+   |     |                 this value points into `copy` since here
+   |     `copy` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+2 errors; `dream explain E0505` tells more

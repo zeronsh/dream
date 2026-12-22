@@ -1066,3 +1066,20 @@ test "blocks of a sparse arena never overlap" {
     exercise_blocks(3000, 64, 50, 100000, 1)
     exercise_blocks(2000, 24, 5, 3000000, 1021)
 }
+
+@internal
+pub fn give_up_chunks() {
+    let word = thread_ptr().add(CACHE_WORD)
+    let table = word.load()
+    if table == 0 { return }
+    for class in 0..CACHED_CLASSES {
+        var chunk = int_to_ptr<usize>(table).add(class).load()
+        while chunk != 0 {
+            let next = int_to_ptr<usize>(chunk).load()
+            unmap_memory(chunk, FIRST_CHUNK << class as u32)
+            chunk = next
+        }
+    }
+    unmap_memory(table, 4096)
+    word.store(0)
+}

@@ -14,6 +14,7 @@ pub fn extern_name(symbol: &str, library: &str) -> String {
 
 pub fn extern_of(name: &str) -> Option<(&str, Option<&str>)> {
     let name = name.strip_prefix(EXTERN_PREFIX)?;
+    let name = name.split_once('#').map_or(name, |n| n.0);
     Some(name.split_once('@').map_or((name, None), |(symbol, library)| (symbol, Some(library))))
 }
 

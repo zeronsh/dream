@@ -1,8 +1,9 @@
 use arena.List
 use diag.{Diag, Report}
 use source.{Source, Span}
-use symbol.{ANY, DERIVE, EMPTY, LAW, LINEAR, Names, SELF_VALUE, Symbol, TEST, TRUSTED}
+use symbol.{ANY, DERIVE, EMPTY, FOREIGN, LAW, LINEAR, Names, SELF_VALUE, Symbol, TEST, TRUSTED}
 use syntax.exprs
+use syntax.foreign
 use syntax.patterns
 use syntax.types
 use syntax.ast.{
@@ -13,9 +14,9 @@ use syntax.lexer.{Lexed, lex}
 use syntax.parser.{Context, Parser, Syntax}
 use syntax.token.{Kind, Token, TokenRange}
 
-pub const ATTRIBUTES: [str; 10] = [
+pub const ATTRIBUTES: [str; 13] = [
     "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "moves", "ordered",
-    "align"
+    "align", "packed", "flags", "symbol"
 ]
 
 pub const STD_ATTRIBUTES: [str; 10] = [
@@ -96,7 +97,7 @@ impl Parser {
         }
     }
     @cold
-    fn recover_item(mut self, at: usize) {
+    pub fn recover_item(mut self, at: usize) {
         self.cx = Context { newlines: true, head: false }
         self.exprs.clear()
         self.patterns.clear()
@@ -129,6 +130,7 @@ impl Parser {
             KwComptime | KwGhost => self.token_at(i + 1).kind == KwFn
             Ident => {
                 if t.name() == LINEAR { return self.token_at(i + 1).kind == KwStruct }
+                if t.name() == FOREIGN { return self.at_foreign(i) }
                 if t.name() == TEST { return self.token_at(i + 1).kind == Str }
                 t.name() == LAW &&
                     self.token_at(i + 1).kind == Ident &&
@@ -147,7 +149,11 @@ impl Parser {
         let start = self.cur.span()
         let attributes = self.attributes()?
         let is_pub = self.eat(KwPub)
-        let (name, kind) = self.item_kind(start)?
+        let (name, kind) = if self.at_foreign(self.i) {
+            self.foreign_item(start, attributes, is_pub)?
+        } else {
+            self.item_kind(start)?
+        }
         self.depth -= 1
         self.ast.items.push(Item {
             kind,
@@ -158,7 +164,7 @@ impl Parser {
             tokens: TokenRange { start: first, end: self.i as u32 }
         })
     }
-    fn attributes(mut self) -> List<Attribute>
+    pub fn attributes(mut self) -> List<Attribute>
         needs Alloc, Names, Report
         fails Syntax
     {
@@ -205,7 +211,7 @@ impl Parser {
         name
     }
 
-    fn item_kind(mut self, start: Span) -> (Name, ItemKind)
+    pub fn item_kind(mut self, start: Span) -> (Name, ItemKind)
         needs Alloc, Names, Report
         fails Syntax
     {
@@ -347,7 +353,7 @@ impl Parser {
         }
     }
 
-    fn structure(mut self, linear: bool) -> (Name, ItemKind)
+    pub fn structure(mut self, linear: bool) -> (Name, ItemKind)
         needs Alloc, Names, Report
         fails Syntax
     {
@@ -446,7 +452,7 @@ impl Parser {
         (name, Enum { generics, variants: self.ast.variants.add(variants) })
     }
 
-    fn generics(mut self) -> Generics
+    pub fn generics(mut self) -> Generics
         needs Alloc, Names, Report
         fails Syntax
     {
@@ -474,7 +480,7 @@ impl Parser {
         self.cx = saved
         Generics { params: self.ast.generic_params.add(params), wheres: List.empty() }
     }
-    fn wheres(mut self, mut generics: Generics)
+    pub fn wheres(mut self, mut generics: Generics)
         needs Alloc, Names, Report
         fails Syntax
     {
@@ -499,7 +505,7 @@ impl Parser {
         both.extend(self.ast.type_lists.of(b))
         self.ast.type_lists.add(both)
     }
-    fn function(mut self, flavor: Flavor) -> (Name, ItemKind)
+    pub fn function(mut self, flavor: Flavor) -> (Name, ItemKind)
         needs Alloc, Names, Report
         fails Syntax
     {

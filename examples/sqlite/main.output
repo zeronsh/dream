@@ -1,0 +1,7 @@
+at least 2 moons:
+  Jupiter  317.800
+  Saturn    95.200
+  Mars       0.107
+at least 100 moons:
+  Saturn    95.200
+refused: UNIQUE constraint failed: planets.name

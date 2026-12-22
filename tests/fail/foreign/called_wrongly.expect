@@ -1,0 +1,58 @@
+error[E0200]: expected `i32`, found a float
+  --> tests/fail/foreign/called_wrongly.dream:20:9
+   |
+20 |     abs(1.5)
+   |         ^^^
+
+error[E0203]: `abs` takes 1 argument (x), found 2
+  --> tests/fail/foreign/called_wrongly.dream:21:12
+   |
+21 |     abs(1, 2)
+   |            ^
+   = `abs(x: i32) -> i32 needs ()`
+
+error[E0200]: expected `Seek`, found an integer
+  --> tests/fail/foreign/called_wrongly.dream:22:17
+   |
+22 |     lseek(0, 0, 1)
+   |                 ^
+
+error[E0303]: this call can fail with `i32`, which is not handled
+  --> tests/fail/foreign/called_wrongly.dream:23:5
+   |
+23 |     open("x", Open.CREAT)
+   |     ^^^^^^^^^^^^^^^^^^^^^
+   = add `?` to pass the error on, or handle it with `catch { .. }` or `else { .. }`
+   = try: open("x", Open.CREAT)?
+
+error[E0300]: `to_string` needs the service `Alloc`, which is not available here
+  --> tests/fail/foreign/called_wrongly.dream:24:20
+   |
+17 | fn main()
+   |    ---- add `needs Alloc` to this function, or `provide Alloc = ..` before the call
+...
+24 |     let path = "x".to_string()
+   |                    ^^^^^^^^^
+   = try: needs Foreign, Alloc
+
+error[E0200]: expected `CStr`, found `String`
+  --> tests/fail/foreign/called_wrongly.dream:25:10
+   |
+25 |     open(path, Open.CREAT) else { return }
+   |          ^^^^
+   = C looks for a zero at the end of a text: `"{text}"` with the text inside has one, and needs no `Alloc`
+
+error[E0718]: C has no type like `[i64; 2]`
+  --> tests/fail/foreign/called_wrongly.dream:26:32
+   |
+26 |     open("x", Open.CREAT, "a", [1, 2]) else { return }
+   |                                ^^^^^^
+   = C passes an array as the address of its first element: give a `ptr<T>`
+
+error[E0200]: expected `Option<ptr<u8>>`, found an integer
+  --> tests/fail/foreign/called_wrongly.dream:27:10
+   |
+27 |     free(0)
+   |          ^
+
+8 errors; `dream explain E0200` tells more

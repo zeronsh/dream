@@ -1,6 +1,7 @@
 use crate::cx::{Cx, InstKey, Part};
 use crate::layout::{Lay, Layout};
 use dream_ir::{FuncAttrs, Inline, Param, Sig, Type};
+use dream_obj::Os;
 use dream_thir::*;
 
 pub const MAX_REGS: usize = 8;
@@ -260,7 +261,23 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         Part::TestTable => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
         Part::Extern(_, params) => {
             let params: Vec<_> = (0..params).map(|_| (Mode::Read, Ty::USIZE, Role::Plain)).collect();
-            build(cx, Shape { params: &params, ret: Ty::ISIZE, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() })
+            let mut abi = build(cx, Shape { params: &params, ret: Ty::ISIZE, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() });
+            if cx.opts.target.os == Os::Linux {
+                abi.sig.conv = crate::c::conv_of(cx.opts.target);
+            }
+            abi
+        }
+        Part::Import(_, sig) => {
+            let attrs = FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() };
+            FnAbi { sig: sig.clone(), ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
+        }
+        Part::Away(..) => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, Role::Plain)], ret: Ty::USIZE, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
+        Part::AwayOnStack(..) => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, Role::Plain); 2], ret: Ty::USIZE, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, own_stack: true, ..FuncAttrs::default() }),
+        Part::Exports => build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs::default()),
+        Part::Called | Part::Served { .. } | Part::Attaches(_) => {
+            let (is_first, k) = (matches!(k.part, Part::Attaches(_)), crate::c::entered(k));
+            let attrs = FuncAttrs { inline: Inline::Never, cold: is_first, export: !is_first && k.part == Part::Called && cx.exported(k.def).is_some(), ..FuncAttrs::default() };
+            FnAbi { sig: crate::c::called(cx, k).sig(cx, k.def), ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
         }
         Part::ConstEval(_) => build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs::default()),
     }

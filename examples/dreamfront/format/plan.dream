@@ -387,7 +387,10 @@ impl Planner {
                     self.fields(v.fields, inside)
                 }
             }
-            Trait { items, .. } | Service { items, .. } | Impl { items, .. } => {
+            Trait { items, .. } | Service { items, .. } | Impl { items, .. } | Foreign {
+                items,
+                ..
+            } => {
                 let open = self.head(after, name + 1, end, NextBrace) else { return }
                 if item.kind is Impl { .. } { self.impl_head(after, open) }
                 let group = self.braces(open)

@@ -120,7 +120,9 @@ macro_rules! common {
         #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
         #[repr(u32)]
         enum CommonIdx { $($name),* }
-        impl Ty { $(pub const $name: Ty = Ty((CommonIdx::$name as u32) << 1 | (CommonIdx::$name as u32 == 0) as u32);)* }
+        pub const C_FUNCTION_NAME: &str = "foreign fn";
+
+impl Ty { $(pub const $name: Ty = Ty((CommonIdx::$name as u32) << 1 | (CommonIdx::$name as u32 == 0) as u32);)* }
         const COMMON: &[TyKind] = &[$($kind),*];
     };
 }
@@ -482,7 +484,17 @@ impl std::fmt::Debug for Ty {
 impl Ty {
     pub fn display(self, name: &dyn Fn(DefId) -> String) -> String {
         let l = |ts: Tys| ts.iter().map(|t| t.display(name)).collect::<Vec<_>>().join(", ");
-        let app = |d: DefId, ts: Tys| if ts.is_empty() { name(d) } else { format!("{}<{}>", name(d), l(ts)) };
+        let app = |d: DefId, ts: Tys| match (name(d), ts) {
+            (n, []) => n,
+            (n, [takes, gives]) if n == C_FUNCTION_NAME => {
+                let result = if *gives == Ty::UNIT { String::new() } else { format!(" -> {}", gives.display(name)) };
+                match takes.kind() {
+                    TyKind::Tuple(ts) => format!("foreign fn({}){result}", l(ts)),
+                    _ => format!("foreign fn(..){result}"),
+                }
+            }
+            (n, _) => format!("{n}<{}>", l(ts)),
+        };
         match self.kind() {
             TyKind::Error => "<error>".into(),
             TyKind::Never => "never".into(),

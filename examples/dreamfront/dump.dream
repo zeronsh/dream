@@ -237,6 +237,7 @@ impl Tree {
             Trait { .. } => "trait"
             Service { .. } => "service"
             Impl { .. } => "impl"
+            Foreign { .. } => "foreign"
             Law { .. } => "law"
             Test { .. } => "test"
             Use(_) => "use"
@@ -294,6 +295,11 @@ impl Tree {
                 self.generics(generics)
                 self.optional_type("of", implemented)
                 self.optional_type("for", subject)
+                self.items(items)
+            }
+            Foreign { library, items } => {
+                self.open("library {escaped(library)}")
+                self.close()
                 self.items(items)
             }
             Law { params, body } => {

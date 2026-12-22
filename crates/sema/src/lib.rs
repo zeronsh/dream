@@ -1,5 +1,6 @@
 mod body;
 mod collect;
+mod crossing;
 mod cx;
 mod headers;
 mod infer;
@@ -380,6 +381,8 @@ fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<(DefId
         let mut lang: Vec<DefId> = cx.p.lang.items.values().copied().filter(|d| cx.p.defs[*d].kind == DefKind::Fn && seen.insert(d.0 as usize)).collect();
         lang.sort();
         work.extend(lang);
+        let called: Vec<Ty> = cx.p.fns.iter().filter(|(_, s)| matches!(s.c, Some(CFn::Called { .. }))).flat_map(|(_, s)| s.needs.iter().copied()).collect();
+        start_handlers(cx, called, &mut seen, &mut work);
         let stated = cx.p.fns.iter().filter(|(_, s)| s.intrinsic.is_some() && s.has_contracts).map(|(d, _)| *d);
         work.extend(stated.filter(|d| seen.insert(d.0 as usize)));
     }

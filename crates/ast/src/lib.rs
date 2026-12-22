@@ -36,6 +36,7 @@ pub struct Ast {
     pub sites: Vec<u32>,
     pub root: Vec<ItemId>,
     pub trusted: Option<Span>,
+    pub speaks_c: bool,
     pub items: IndexVec<ItemId, Item>,
     pub exprs: IndexVec<ExprId, Expr>,
     pub pats: IndexVec<PatId, Pat>,
@@ -167,6 +168,7 @@ pub enum ItemKind {
     Trait { generics: Generics, supers: List<TyId>, items: List<ItemId> },
     Service { generics: Generics, items: List<ItemId> },
     Impl { generics: Generics, of: TyId, ty: TyId, items: List<ItemId> },
+    Foreign { library: Symbol, alone: bool, items: List<ItemId> },
     Law { params: List<Param>, body: ExprId },
     Test { body: ExprId },
     Use(UseTree),
@@ -418,7 +420,7 @@ impl Ast {
     }
     pub fn same_tree(&self, other: &Ast) -> bool {
         macro_rules! same {
-            ($($arena:ident)*) => { self.root == other.root && self.trusted == other.trusted $(&& self.$arena.raw == other.$arena.raw)* };
+            ($($arena:ident)*) => { self.root == other.root && self.trusted == other.trusted && self.speaks_c == other.speaks_c $(&& self.$arena.raw == other.$arena.raw)* };
         }
         same!(items exprs pats tys stmts expr_lists pat_lists ty_lists item_lists segs generic_args generic_params args params fn_ty_params closure_params fields variants field_inits field_pats arms interp attrs wheres loop_specs uses idents)
     }

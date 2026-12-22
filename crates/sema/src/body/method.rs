@@ -185,6 +185,10 @@ impl<'a> Fcx<'a> {
                     && let Some(i) = self.place_of(d, &a.variants[0].fields, name.sym, |f| f.name)
                 {
                     self.check_field_access(d, name);
+                    if self.cx.union_field(d).is_some() && !self.cx.in_std(self.owner) {
+                        let m = name.sym;
+                        self.diags.push(Diag::error("E0103", name.span, format!("the fields of a union lie at the same place, so `{m}` is not a field of its own")).note(format!("`{m}()` reads the bytes as this type, `{}.of_{m}(..)` makes a union with them", self.cx.name(d))));
+                    }
                     self.cx.note(name, crate::uses::Meaning::Field(d, 0, i));
                     let mut ty = a.variants[0].fields[i as usize].ty.subst(args);
                     if let TyKind::MutRef(x) = ty.kind() {

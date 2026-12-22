@@ -2,6 +2,7 @@ use crate::analysis::Texts;
 use crate::backend;
 use crate::cli::Options;
 use crate::damage::Damage;
+use crate::foreign::{self, Linked};
 use crate::driver::{Built, Project, Proofs, Recorded, Whole, keep_ledger, lower_options, prove_options, verify};
 use crate::front::{Judge, Judged};
 use crate::modules::{Found, Loaded, Loader, Stamp, imports};
@@ -14,6 +15,7 @@ use dream_base::source::MADE;
 use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, SourceMap, Span, Symbol};
 use dream_ir::FuncId;
 use dream_link::{Edit, Program};
+use dream_obj::Form;
 use dream_sema::uses::Uses;
 use dream_sema::{Noted, Reshaped, Rewritten, Shape, Unit, Was};
 use dream_store::Store;
@@ -494,7 +496,12 @@ pub fn rebuild(job: &Job, state: &mut State, timings: &mut Timings, stamps: &mut
 }
 
 fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
-    let Job { o, ledger, store, output, .. } = *job;
+    let Job { ledger, store, output, .. } = *job;
+    let form = foreign::form(job.o, &state.loaded.asts[state.first_file..]);
+    if form == Form::Library {
+        return Ok(None);
+    }
+    let o = &Options { target: job.o.target.with(form), ..job.o.clone() };
     if !(texts.changed.is_empty() && texts.vanished.is_empty() && !texts.others_changed) && state.found.expanded.iter().any(Diag::is_error) {
         return Ok(None);
     }
@@ -502,6 +509,9 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     dream_thir::ty::rank_from(state.checked.program().changeable.first, state.ranks.clone());
     let (had_main, defs_before, had_tests) = (state.checked.program().main, state.checked.program().defs.len(), state.checked.program().tests.clone());
     let Some((Remade { mut changed, reads_names: headers, around, is_reshaped }, Taken { edits, numbers, .. })) = front(job, state, stamps, &texts, timings) else { return Ok(None) };
+    if foreign::form(job.o, &state.loaded.asts[state.first_file..]) != form {
+        return Ok(None);
+    }
     let State { loaded, checked, found, borrows, proofs, lowered, first_file, unfinished, read, .. } = state;
     let (asts, sources) = (&loaded.asts, &loaded.sources);
     old.made = sources.made.clone();
@@ -629,7 +639,8 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             functions.iter().map(|f| f.0).collect()
         }
     };
-    let program = Program { target: o.target, module, code, sources, needs: Default::default() };
+    let linked = Linked::of(o, module, output)?;
+    let program = Program { target: o.target, module, code, sources, needs: linked.needs() };
     timings.phase("index", || pieces.update(&program, &changed, &edits, lowered.renamed || is_reshaped || !headers.is_empty(), numbers));
     generate::link(o, &program, pieces, output, timings).map(|program| Some(Built::Program(program)))
 }

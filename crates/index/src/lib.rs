@@ -43,7 +43,7 @@ pub fn peeled(t: Ty) -> Ty {
 
 pub fn members(kind: ItemKind) -> dream_base::List<ItemId> {
     match kind {
-        ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } | ItemKind::Impl { items, .. } => items,
+        ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } | ItemKind::Impl { items, .. } | ItemKind::Foreign { items, .. } => items,
         _ => dream_base::List::EMPTY,
     }
 }
@@ -52,7 +52,8 @@ impl<'a> Index<'a> {
     pub fn new(known: &'a Known, asts: &'a [Ast], sources: &'a SourceMap, first_user_file: usize) -> Index<'a> {
         let mut items = FxHashMap::default();
         for (file, ast) in asts.iter().enumerate() {
-            for item in ast.root.iter().flat_map(|i| std::iter::once(i).chain(&ast.item_lists[members(ast.items[*i].kind)])) {
+            let within = |i: &ItemId| ast.item_lists[members(ast.items[*i].kind)].iter();
+            for item in ast.root.iter().flat_map(|i| std::iter::once(i).chain(within(i).flat_map(|m| std::iter::once(m).chain(within(m))))) {
                 if let Some(d) = known.def_of(file, *item) {
                     items.insert(d, (file, *item));
                 }

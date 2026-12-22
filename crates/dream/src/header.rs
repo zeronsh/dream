@@ -1,0 +1,202 @@
+use dream_base::{FxHashMap, FxHashSet, SourceMap, sym};
+use dream_obj::Target;
+use dream_thir::{CFn, CKind, DefId, FloatTy, IntTy, Mode, Program, Ty, TyKind};
+use std::fmt::Write;
+use std::path::{Path, PathBuf};
+
+const NOT_FOR_NAMES: &str = "alignas alignof and and_eq asm auto bitand bitor bool break case catch char class compl concept const consteval constexpr constinit const_cast continue co_await co_return co_yield decltype default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public register reinterpret_cast requires restrict return short signed sizeof static static_assert static_cast struct switch template this thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while xor xor_eq NULL";
+
+pub fn path(output: &Path) -> PathBuf {
+    let stem = output.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    output.with_file_name(format!("{}.h", stem.strip_prefix("lib").filter(|s| !s.is_empty()).unwrap_or(&stem)))
+}
+
+struct Header<'a> {
+    p: &'a Program,
+    names: FxHashMap<DefId, String>,
+    taken: FxHashSet<String>,
+    order: Vec<DefId>,
+    seen: FxHashSet<DefId>,
+}
+
+fn named(name: &str) -> String {
+    if NOT_FOR_NAMES.split(' ').any(|w| w == name) { format!("{name}_") } else { name.to_owned() }
+}
+
+fn integer(t: IntTy) -> &'static str {
+    match t {
+        IntTy::I8 => "int8_t",
+        IntTy::I16 => "int16_t",
+        IntTy::I32 => "int32_t",
+        IntTy::I64 => "int64_t",
+        IntTy::Isize => "ptrdiff_t",
+        IntTy::U8 => "uint8_t",
+        IntTy::U16 => "uint16_t",
+        IntTy::U32 => "uint32_t",
+        IntTy::U64 => "uint64_t",
+        IntTy::Usize => "size_t",
+    }
+}
+
+fn joined(base: &str, inner: &str) -> String {
+    if inner.is_empty() { base.to_owned() } else { format!("{base} {inner}") }
+}
+
+impl Header<'_> {
+    fn is(&self, d: DefId, what: dream_base::Symbol) -> bool {
+        self.p.lang.items.get(&what) == Some(&d)
+    }
+    fn fields(&self, d: DefId) -> Vec<(dream_base::Symbol, Ty)> {
+        self.p.adts[&d].variants.first().map_or(vec![], |v| v.fields.iter().map(|f| (f.name, f.ty)).collect())
+    }
+    fn meet(&mut self, t: Ty) {
+        match t.kind() {
+            TyKind::Ptr(t) | TyKind::View(t) | TyKind::MutRef(t) | TyKind::Array(t, _) | TyKind::Simd(t, _) => self.meet(t),
+            TyKind::Tuple(ts) => ts.iter().for_each(|t| self.meet(*t)),
+            TyKind::Adt(d, args) => {
+                args.iter().for_each(|t| self.meet(*t));
+                if self.p.adts[&d].c.is_none() || !self.seen.insert(d) {
+                    return;
+                }
+                let name = named(self.p.defs[d].name.as_str());
+                let name = if self.taken.contains(&name) { self.p.path(d).replace('.', "_") } else { name };
+                self.taken.insert(name.clone());
+                self.names.insert(d, name);
+                let fields = self.fields(d);
+                fields.iter().for_each(|(_, t)| self.meet(*t));
+                self.order.push(d);
+            }
+            _ => {}
+        }
+    }
+    fn after_what_it_holds(&self) -> Vec<DefId> {
+        fn visit(h: &Header, d: DefId, done: &mut Vec<DefId>, open: &mut FxHashSet<DefId>) {
+            if !open.insert(d) {
+                return;
+            }
+            for (_, t) in h.fields(d) {
+                let mut t = t;
+                while let TyKind::Array(of, _) = t.kind() {
+                    t = of;
+                }
+                if let TyKind::Adt(inner, _) = t.kind()
+                    && h.names.contains_key(&inner)
+                {
+                    visit(h, inner, done, open);
+                }
+            }
+            done.push(d);
+        }
+        let (mut done, mut open) = (vec![], FxHashSet::default());
+        self.order.iter().for_each(|d| visit(self, *d, &mut done, &mut open));
+        done
+    }
+    fn pointer(&self, to: Ty, inner: &str, constant: bool) -> String {
+        let inner = if matches!(to.kind(), TyKind::Array(..)) { format!("(*{inner})") } else { format!("*{inner}") };
+        let text = self.declared(to, &inner);
+        if constant { format!("const {text}") } else { text }
+    }
+    fn declared(&self, t: Ty, inner: &str) -> String {
+        match t.kind() {
+            TyKind::Bool => joined("bool", inner),
+            TyKind::Int(i) => joined(integer(i), inner),
+            TyKind::Float(FloatTy::F32) => joined("float", inner),
+            TyKind::Float(FloatTy::F64) => joined("double", inner),
+            TyKind::Ptr(t) | TyKind::MutRef(t) => self.pointer(t, inner, false),
+            TyKind::View(t) => self.pointer(t, inner, true),
+            TyKind::Array(t, n) => self.declared(t, &format!("{inner}[{}]", n.as_const().unwrap_or(1))),
+            TyKind::Simd(t, n) => {
+                let bytes = n.as_const().unwrap_or(1) * dream_lower::scalar_size(t) as i128;
+                joined(&format!("{} __attribute__((vector_size({bytes})))", self.declared(t, "")), inner)
+            }
+            TyKind::Adt(d, args) if self.is(d, sym::OPTION) => self.declared(args[0], inner),
+            TyKind::Adt(d, _) if self.is(d, sym::CSTR) => joined("const char", &format!("*{inner}")),
+            TyKind::Adt(d, args) if self.is(d, sym::C_FUNCTION) => {
+                let TyKind::Tuple(params) = args[0].kind() else { return joined("void", inner) };
+                let params = params.iter().map(|t| self.declared(*t, "")).collect::<Vec<_>>();
+                self.declared(args[1], &format!("(*{inner})({})", if params.is_empty() { "void".into() } else { params.join(", ") }))
+            }
+            TyKind::Adt(d, _) if let Some(name) = self.names.get(&d) => joined(name, inner),
+            _ => joined("void", inner),
+        }
+    }
+    fn word(&self, d: DefId) -> &'static str {
+        if self.p.adts[&d].c == Some(CKind::Union) { "union" } else { "struct" }
+    }
+    fn definition(&self, d: DefId, out: &mut String) {
+        let (adt, name) = (&self.p.adts[&d], &self.names[&d]);
+        let packed = adt.c == Some(CKind::Packed);
+        let mut how = vec![];
+        if packed {
+            how.push("packed".to_owned());
+        }
+        if adt.align > 1 {
+            how.push(format!("aligned({})", adt.align));
+        }
+        let how = if how.is_empty() { String::new() } else { format!(" __attribute__(({}))", how.join(", ")) };
+        _ = writeln!(out, "{}{how} {name} {{", self.word(d));
+        for (f, t) in self.fields(d) {
+            _ = writeln!(out, "    {};", self.declared(t, &named(f.as_str())));
+        }
+        out.push_str("};\n\n");
+    }
+}
+
+pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path) -> String {
+    let exports: Vec<_> = p.defs.ids().filter_map(|d| Some((d, p.export(d)?))).collect();
+    let mut h = Header { p, names: FxHashMap::default(), taken: exports.iter().map(|e| e.1.as_str().to_owned()).collect(), order: vec![], seen: FxHashSet::default() };
+    for (d, _) in &exports {
+        let sig = p.sig(*d);
+        sig.params.iter().for_each(|x| h.meet(x.ty));
+        h.meet(sig.ret);
+    }
+    let guard: String = file.file_name().map(|n| n.to_string_lossy().to_uppercase()).unwrap_or_default().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let guard = format!("DREAM_{guard}");
+    let mut out = format!("#ifndef {guard}\n#define {guard}\n\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n");
+    let kind = |d: &DefId| p.adts[d].c;
+    let numbers: Vec<DefId> = h.order.iter().copied().filter(|d| kind(d) == Some(CKind::Number)).collect();
+    for d in &numbers {
+        let name = &h.names[d];
+        let code = h.fields(*d)[0].1;
+        _ = writeln!(out, "typedef {} {name};", h.declared(code, ""));
+        let members = p.impls.iter().filter(|(_, i)| matches!(i.of, dream_thir::ImplOf::Inherent) && matches!(i.ty.kind(), TyKind::Adt(a, _) if a == *d)).flat_map(|(i, _)| p.defs.ids().filter(|m| p.defs[*m].parent == *i && p.consts.contains_key(m)));
+        let mut members: Vec<DefId> = members.collect();
+        members.sort();
+        for (m, value) in members.iter().zip(dream_lower::numbers(p, sources, target, &members)) {
+            let Some(value) = value else { continue };
+            _ = writeln!(out, "#define {name}_{} (({name}){value})", p.defs[*m].name);
+        }
+        out.push('\n');
+    }
+    out.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
+    let records: Vec<DefId> = h.order.iter().copied().filter(|d| kind(d) != Some(CKind::Number)).collect();
+    for d in &records {
+        _ = writeln!(out, "typedef {} {1} {1};", h.word(*d), h.names[d]);
+    }
+    if !records.is_empty() {
+        out.push('\n');
+    }
+    for d in h.after_what_it_holds() {
+        if matches!(kind(&d), Some(CKind::Struct | CKind::Packed | CKind::Union)) {
+            h.definition(d, &mut out);
+        }
+    }
+    for (d, name) in &exports {
+        let sig = p.sig(*d);
+        let by_address = if let Some(CFn::Called { by_address, .. }) = sig.c { by_address } else { 0 };
+        let params = sig.params.iter().enumerate().map(|(i, x)| {
+            let name = named(x.name.as_str());
+            match x.ty.kind() {
+                TyKind::View(_) => h.declared(x.ty, &name),
+                _ if x.mode == Mode::Mut => h.pointer(x.ty, &name, false),
+                _ if by_address >> i & 1 != 0 => h.pointer(x.ty, &name, true),
+                _ => h.declared(x.ty, &name),
+            }
+        });
+        let params = params.collect::<Vec<_>>().join(", ");
+        let ret = if matches!(sig.ret.kind(), TyKind::Never) { Ty::UNIT } else { sig.ret };
+        _ = writeln!(out, "{};", h.declared(ret, &format!("{name}({})", if params.is_empty() { "void" } else { &params })));
+    }
+    out.push_str("\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n");
+    out
+}

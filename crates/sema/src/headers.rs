@@ -115,6 +115,9 @@ impl Cx<'_> {
                 let v = Variant { name: it.name.sym, fields: self.fields(a, src, &g, fields, diags), tuple };
                 let invariant = a.expr_lists[invariants].first().and_then(|e| self.thunks.get(&(src.ast, *e)).copied());
                 let has = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.name.sym == s);
+                let of_c = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.applied && x.name.sym == s);
+                let kinds = [(sym::C_STRUCT, if has(sym::PACKED) { CKind::Packed } else { CKind::Struct }), (sym::C_UNION, CKind::Union), (sym::C_OPAQUE, CKind::Opaque), (sym::C_NUMBER, CKind::Number)];
+                let c = kinds.into_iter().find(|k| of_c(k.0)).map(|k| k.1);
                 let mut align = 1;
                 for at in a.attrs[it.attrs].iter().filter(|x| x.name.sym == sym::ALIGN) {
                     match a.expr_lists[at.args] {
@@ -122,7 +125,7 @@ impl Cx<'_> {
                         _ => diags.push(Diag::error("E0104", at.span, format!("`@align` takes one power of two up to {MOST_ALIGN}, as in `@align(64)`"))),
                     }
                 }
-                Head::Adt(Adt { generics: g, linear, is_enum: false, ordered: has(sym::ORDERED), align, variants: vec![v], invariant })
+                Head::Adt(Adt { generics: g, linear, is_enum: false, ordered: has(sym::ORDERED) || c.is_some(), c, align, variants: vec![v], invariant })
             }
             ItemKind::Enum { generics, variants } => {
                 let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
@@ -136,7 +139,7 @@ impl Cx<'_> {
                         Variant { name: v.name.sym, fields: self.fields(a, src, &g, v.fields, diags), tuple: v.shape == ast::VariantShape::Tuple }
                     })
                     .collect();
-                Head::Adt(Adt { generics: g, linear: false, is_enum: true, ordered: false, align: 1, variants: vs, invariant: None })
+                Head::Adt(Adt { generics: g, linear: false, is_enum: true, ordered: false, c: None, align: 1, variants: vs, invariant: None })
             }
             ItemKind::Trait { generics, supers, items } => {
                 let me = Ty::param(0, sym::SELF_TYPE);
@@ -564,6 +567,16 @@ impl Cx<'_> {
                 sym::NOINLINE => sig.inline = InlineHint::Never,
                 sym::COLD => sig.cold = true,
                 sym::CHECKED => sig.checked = true,
+                sym::FOREIGN if at.applied => {
+                    let given = a.attrs[it.attrs].iter().find(|x| x.name.sym == sym::SYMBOL).and_then(|x| match a.expr_lists[x.args] {
+                        [e] => if let ExprKind::Str(s) = a.exprs[e].kind { Some(s) } else { None },
+                        _ => None,
+                    });
+                    let is_view = |p: &ast::Param| p.ty.is_some() && matches!(a.tys[p.ty].kind, ast::TyKind::View(_));
+                    let by_address = a.params[f.params].iter().take(32).enumerate().map(|(i, p)| (is_view(p) as u32) << i).sum();
+                    sig.c = Some(CFn::Called { symbol: given.unwrap_or(it.name.sym), by_address });
+                }
+                sym::C_IMPORT if at.applied => sig.c = Some(CFn::Imported),
                 sym::OVERLAPPING => sig.callbacks = Callbacks::Overlapping,
                 sym::PARALLEL => sig.callbacks = Callbacks::Parallel,
                 sym::KEEPS => sig.keeps = true,
@@ -906,6 +919,7 @@ impl Cx<'_> {
         self.check_recursion(&mut diags, again);
         of(DefId::NONE, &mut diags);
         self.check_bounds(&mut of);
+        self.check_c_types(&mut of);
     }
 
     fn check_bounds(&self, found: &mut impl FnMut(DefId, &mut Vec<Diag>)) {
@@ -1188,5 +1202,6 @@ pub fn plain_sig() -> FnSig {
         has_body: true,
         has_contracts: false,
         checked: false,
+        c: None,
     }
 }

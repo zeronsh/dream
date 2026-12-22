@@ -447,7 +447,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.close_later(o.place, o.lay);
             }
         }
-        let r = if self.should_splice(def, args, &ops) {
+        let is_loose = |o: &Operand| matches!(o.place, Place::Mem(Addr { loose: true, .. }));
+        let r = if !ops.iter().any(is_loose) && self.should_splice(def, args, &ops) {
             self.splice(def, args, &ops, &env, l, dst, on_fail)
         } else {
             let r = self.call_inst(InstKey { def, part: Part::Fn, args }, &ops, &env, l, dst, on_fail);
@@ -731,7 +732,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 Pass::Pointer => {
                     let a = match place {
-                        Place::Mem(a) => a,
+                        Place::Mem(a) if !a.loose => a,
                         _ => {
                             let t = self.temp(p.lay);
                             self.put(t, place, p.lay);
@@ -791,6 +792,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn write_back(&mut self, backs: &[Writeback]) {
         for w in backs {
+            if let Place::Mem(to) = w.to
+                && !w.lay.ssa
+            {
+                self.copy(to, w.from, w.lay, false);
+                continue;
+            }
             let v = self.load_all(w.from, w.lay);
             self.write(w.to, w.lay, &v);
         }
