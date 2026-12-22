@@ -1522,7 +1522,10 @@ impl Asm {
             let end = labels[x.end.0 as usize];
             assert!(end != UNBOUND, "label {} was never bound", x.end.0);
             let within = fixes[x.fix as usize + 1..].iter().take_while(|f| f.at < end);
-            let size = if within.clone().any(|f| f.kind == FixKind::Align) { usize::MAX } else { (end - f.at - f.label) as usize - within.map(|f| f.saved as usize).sum::<usize>() };
+            let size = match end.checked_sub(f.at + f.label) {
+                Some(size) if within.clone().all(|f| f.kind != FixKind::Align) => size as usize - within.map(|f| f.saved as usize).sum::<usize>(),
+                _ => usize::MAX,
+            };
             if (0..LINE).step_by(1 << x.log2).any(|start| badly_placed(start, size)) {
                 *align_log2 = LINE_LOG2.max(*align_log2);
             }

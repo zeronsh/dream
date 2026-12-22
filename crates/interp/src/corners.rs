@@ -677,7 +677,7 @@ fn views(t: &mut Text) {
     t.main("");
     let elements = t.r.range(1, 30);
     let huge = t.r.chance(40);
-    let n = if huge { ((1u64 << 63) / size as u64 * 2).wrapping_add(t.r.range(1, 5) as u64) as i64 } else { elements as i64 };
+    let n = if huge { ((1u64 << 63) / size as u64).wrapping_mul(2).wrapping_add(t.r.range(1, 5) as u64) as i64 } else { elements as i64 };
     let first = if huge { SIZE - 8 * size.min(2) } else { t.r.pick(&[0, 0, SIZE - elements * size]) };
     let p = t.v(format_args!("addr v0 + {first}"));
     if huge || t.r.chance(30) {
