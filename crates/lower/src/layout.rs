@@ -80,6 +80,7 @@ impl Layout {
         self.comps.len()
     }
     pub fn stride(&self) -> u32 {
+        assert!(!self.lazy(), "the size of {:?} is not known yet", self.ty);
         self.size as u32
     }
     pub fn fields(&self) -> &[FieldLay] {

@@ -650,12 +650,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     Place::Mem(a) => self.pointer(a),
                     _ => self.dangling(elem),
                 };
-                (ptr, self.b.i64(*count as i64), *elem)
+                (ptr, self.b.i64(*count as i64), self.solid(elem))
             }
             (_, TyKind::Slice(t)) => {
                 let v = self.read(p, l);
                 let e = self.lay(t);
-                (v[0], v[1], e)
+                (v[0], v[1], self.solid(e))
             }
             (_, TyKind::Str) => {
                 let v = self.read(p, l);
@@ -665,7 +665,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             (_, TyKind::Adt(d, args)) if d == self.cx.lang.vec => {
                 let v = self.vec_parts(p, l);
                 let e = self.lay(args[0]);
-                (v.0, v.1, e)
+                (v.0, v.1, self.solid(e))
             }
             _ => panic!("{} is not a sequence", self.cx.p.ty_str(l.ty)),
         }

@@ -1,0 +1,8 @@
+fn rows() -> Iter<u32> { (0..3u32).iter().flat_map(|x| (0..3u32).iter().map(|y| x * 10 + y)) }
+fn wide(big: [u64; 30]) -> u64 { big[3] }
+fn main() needs Out, Alloc {
+    for r in rows() { Out.print("{r} ") }
+    let its = (0..3u32).iter().map(|x| { let k = x + 1
+      (0..3u32).iter().map(|y| k * 10 + y) }).collect()
+    for i in move its { for z in move i { Out.print("{z} ") } }
+}

@@ -1,0 +1,18 @@
+fn up(n: u32) -> Iter<u32> { for i in 0..n { yield i } }
+fn main() needs Out, Alloc {
+    let two = [up(3), up(4)]
+    for i in move two { for z in move i { Out.print("{z} ") } }
+    let v = (1..4u32).iter().map(|n| up(n)).collect()
+    Out.println("{v.len} ")
+    var w = (1..4u32).iter().map(|n| up(n)).collect()
+    w.reverse()
+    w.push(up(9))
+    swap(mut w[0], mut w[3])
+    for i in w[..2] { }
+    for i in move w { Out.print("{(move i).sum()} ") }
+    let pairs = (1..4u32).iter().map(|n| (n, up(n))).collect()
+    for (k, move i) in move pairs { Out.print("{k}:{(move i).sum()} ") }
+    let opts = (1..4u32).iter().map(|n| if n == 2 { None } else { Some(up(n)) }).collect()
+    for o in move opts { match move o { Some(move i) => Out.print("{(move i).sum()} ")
+        None => Out.print("- ") } }
+}

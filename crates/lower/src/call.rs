@@ -729,6 +729,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let node = self.env_find(service);
         let method = self.cx.p.services[&self.cx.lang.alloc].methods.iter().find(|m| m.0.as_str() == "alloc").unwrap().1;
         let ul = self.lay(Ty::USIZE);
+        let l = self.solid(l);
         let (n, a) = (self.b.i64(l.size as i64), self.b.i64(l.align as i64));
         let ops = vec![Operand { place: Place::Val(Vals::of(&[n])), lay: ul, mode: Mode::Read }, Operand { place: Place::Val(Vals::of(&[a])), lay: ul, mode: Mode::Read }];
         let pl = self.lay(Ty::ptr(Ty::U8));
