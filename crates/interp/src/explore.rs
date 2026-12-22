@@ -39,6 +39,9 @@ impl Oracle {
     }
 }
 impl Host for Oracle {
+    fn cycle_count(&mut self, _: i64) -> i64 {
+        self.rng([].into_iter()).int(64) as i64
+    }
     fn syscall(&mut self, _: &mut dyn HostMem, args: &[i64]) -> Res<i64> {
         Ok(self.rng(args.iter().map(|a| *a as u64)).int(64) as i64)
     }

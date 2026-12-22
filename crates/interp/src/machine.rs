@@ -13,6 +13,9 @@ pub enum Event {
 }
 
 pub trait Host {
+    fn cycle_count(&mut self, steps: i64) -> i64 {
+        steps
+    }
     fn syscall(&mut self, _mem: &mut dyn HostMem, args: &[i64]) -> Res<i64> {
         Err(Stop::Unsupported(format!("syscall {} without a host", args[0])))
     }
@@ -642,7 +645,7 @@ impl<'m> Machine<'m> {
                 self.trace.push(Event::Syscall(shown, v));
                 Val::i64(v)
             }
-            CycleCount => Val::i64(self.cycles),
+            CycleCount => Val::i64(self.host.cycle_count(self.cycles)),
             SwitchStack { save, to, arg } => {
                 self.switch_stack(self.get(save), self.get(to), self.get(arg))?;
                 return Ok(Flow::Next);

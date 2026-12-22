@@ -498,3 +498,30 @@ fn verdicts_and_reports() {
     let p = r.passes();
     assert_eq!((p["good"].proven, p["bad"].failed), (1, 1));
 }
+
+#[test]
+fn reading_the_cycle_counter_gives_both_sides_the_same_number() {
+    let before = "func @f(v0: ptr) -> i64 {
+b0:
+  v1 = cyclecount
+  v2 = iconst.i64 1
+  v3 = add v1, v2
+  v4 = add v3, v2
+  v5 = cyclecount
+  v6 = sub v5, v1
+  store v6, v0 + 0 align 8
+  ret v4
+}";
+    let after = "func @f(v0: ptr) -> i64 {
+b0:
+  v1 = cyclecount
+  v2 = iconst.i64 2
+  v4 = add v1, v2
+  v5 = cyclecount
+  v6 = sub v5, v1
+  store v6, v0 + 0 align 8
+  ret v4
+}";
+    let (m, a, b) = both(before, after);
+    assert_eq!(test_refinement(&m, FuncId(0), &a, &b, 1, 60), Ok(60));
+}
