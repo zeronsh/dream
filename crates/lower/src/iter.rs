@@ -252,6 +252,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let c = self.b.cmp(Cc::Ult, n, limit);
                 self.b.branch(c, room, full, Hint::None);
                 self.b.seal(full);
+                let more = self.b.i64(want as i64 + 1);
+                self.b.set(count, more);
                 self.exit(Exit::Break(scope), &[]);
                 self.b.seal(room);
                 if self.b.dead() {
@@ -306,68 +308,62 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(brk);
     }
 
-    pub fn gather(&mut self, p: Place, l: Lay, n: u32, no: JoinId) -> Option<(Vec<Place>, Lay)> {
+    pub fn gather(&mut self, p: Place, l: Lay, n: u32) -> Option<(Vec<Place>, Lay, dream_ir::Value)> {
         if self.b.dead() {
             return None;
         }
         let (p, l) = self.through(p, l);
-        let Place::Known(k) = p else { return self.gather_next(p, l, n, no) };
-        let Known::Iter { def, args, .. } = self.known[k as usize] else { panic!("matching a closure") };
-        let el = self.lay(self.cx.item_type(def, args));
+        let (item, method) = match (p, l.ty.kind()) {
+            (Place::Known(k), _) => {
+                let Known::Iter { def, args, .. } = self.known[k as usize] else { panic!("matching a closure") };
+                (self.cx.item_type(def, args), None)
+            }
+            (_, TyKind::Opaque(def, args)) => (self.cx.item_type(def, args), None),
+            _ => {
+                let m = self.next_method(l.ty).unwrap();
+                (m.1[1], Some(m))
+            }
+        };
+        let el = self.lay(item);
         let el = self.solid(el);
         let stride = el.stride();
         let items = Addr::slot(self.b.slot(stride as u64 * n.max(1) as u64, el.align)).kept();
         let zero = self.b.i64(0);
         let count = self.b.new_var(dream_ir::Type::I64, zero);
         let unit = self.lay(Ty::UNIT);
-        let before = self.b.base();
         let over = self.b.join(0);
-        self.scopes.push(Scope::Loop { frame: usize::MAX, id: LoopId(0), brk: Some(over), cont: None, dst: None, lay: unit });
-        let scope = self.scopes.len() - 1;
-        self.run_generator(k, YieldTo::Collect { items, stride, count, want: n, scope });
-        self.scopes.pop();
-        if !self.b.dead() {
-            let ok = self.b.join(0);
-            let have = self.b.get(count);
-            let want = self.b.i64(n as i64);
-            let c = self.b.cmp(Cc::Eq, have, want);
-            self.b.branch(c, ok, no, Hint::None);
-            self.b.seal(ok);
+        if let Place::Known(k) = p {
+            self.scopes.push(Scope::Loop { frame: usize::MAX, id: LoopId(0), brk: Some(over), cont: None, dst: None, lay: unit });
+            let scope = self.scopes.len() - 1;
+            self.run_generator(k, YieldTo::Collect { items, stride, count, want: n, scope });
+            self.scopes.pop();
+        } else {
+            let p = match p {
+                Place::Val(v) => self.new_vars(l, &v),
+                p => p,
+            };
+            for i in 0..=n {
+                let (r, ol) = self.call_next(p, l, method);
+                let some = self.b.join(0);
+                self.switch_variant(r, ol, &[(1, some)], Some(over));
+                self.b.seal(some);
+                if self.b.dead() {
+                    break;
+                }
+                if i < n {
+                    let (q, ql) = self.variant_field(r, ol, 1, 0);
+                    self.put(items.add(i * stride), q, ql);
+                }
+                let have = self.b.i64(i as i64 + 1);
+                self.b.set(count, have);
+            }
         }
-        let yes = self.b.join_at(0, &before);
-        self.b.goto(yes, &[]);
+        self.b.goto(over, &[]);
         self.b.seal(over);
-        self.b.goto(no, &[]);
-        self.b.seal(yes);
         if self.b.dead() {
             return None;
         }
-        Some(((0..n).map(|i| Place::Mem(items.add(i * stride))).collect(), el))
-    }
-    fn gather_next(&mut self, p: Place, l: Lay, n: u32, no: JoinId) -> Option<(Vec<Place>, Lay)> {
-        let method = self.next_method(l.ty);
-        let p = match p {
-            Place::Val(v) => self.new_vars(l, &v),
-            p => p,
-        };
-        let mut out = vec![];
-        let mut el = self.lay(Ty::UNIT);
-        for i in 0..=n {
-            let (r, ol) = self.call_next(p, l, method);
-            let go = self.b.join(0);
-            let last = i == n;
-            self.switch_variant(r, ol, &[(!last as u32, go)], Some(no));
-            self.b.seal(go);
-            if self.b.dead() {
-                return None;
-            }
-            if !last {
-                let (q, ql) = self.variant_field(r, ol, 1, 0);
-                el = ql;
-                out.push(q);
-            }
-        }
-        Some((out, el))
+        Some(((0..n).map(|i| Place::Mem(items.add(i * stride))).collect(), el, self.b.get(count)))
     }
     fn next_method(&self, t: Ty) -> Option<(DefId, Tys)> {
         if matches!(t.kind(), TyKind::Opaque(..)) {

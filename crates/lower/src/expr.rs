@@ -253,7 +253,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let d = self.error_dst(l, dst);
                 let (p, sl) = if mode == Mode::Move { self.moved(scrut) } else { self.operand(scrut) };
                 let adopts = self.adopts(scrut, mode);
-                self.match_arms(p, sl, arms, l, d, adopts)
+                self.match_arms(p, sl, arms, l, d, mode, adopts)
             }
             ExprKind::Loop { id, body: inner } => {
                 let d = self.error_dst(l, dst);
@@ -375,7 +375,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.deliver_success(end, v, vfl, l, d);
                 self.b.seal(err);
                 let (ep, el) = self.variant_field(p, vl, 1, 0);
-                let r = self.match_arms(ep, el, arms, l, d, true);
+                let r = self.match_arms(ep, el, arms, l, d, Mode::Move, true);
                 self.deliver(end, r, l, d);
                 self.collect(end, d)
             }

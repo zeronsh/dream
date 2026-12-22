@@ -1,0 +1,17 @@
+struct Sq { s: i64 }
+impl Sq { fn scale(mut self, k: i64) { self.s *= k } }
+enum Any { S(Sq), C(i64) }
+fn main() needs Out {
+    var one = Any.S(Sq { s: 2 })
+    match mut one { S(s) => s.scale(3), C(c) => c += 1 }
+    match one { S(s) => Out.println("{s.s}"), C(c) => Out.println("{c}") }
+    var two = Any.C(5)
+    match mut two { S(s) => s.scale(3), C(c) => c += 1 }
+    match two { S(s) => Out.println("{s.s}"), C(c) => Out.println("{c}") }
+    var list = [Any.S(Sq { s: 2 }), Any.C(4)]
+    for x in mut list { match mut x { S(s) => s.scale(3), C(c) => c += 1 } }
+    match list[0] { S(s) => Out.println("{s.s}"), C(c) => Out.println("{c}") }
+    var ns = [1, 2]
+    for x in mut ns { x += 1 }
+    Out.println("{ns[0]} {ns[1]}")
+}

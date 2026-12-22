@@ -1,0 +1,13 @@
+fn main() needs Out, Alloc {
+    let [a, b, ..rest] = [1, 2, 3, 4, 5]
+    Out.println("{a} {b} {rest:?} {rest.len}")
+    let v = [1, 2, 3, 4].to_vec()
+    match v { [x, ..mid, y] => Out.println("{x} {mid:?} {y}"), _ => {} }
+    let [..all, _] = [7, 8]
+    Out.println("{all:?}")
+    let names = ["a".to_string(), "b".to_string(), "c".to_string()]
+    match names { [first, ..others] => Out.println("{first} {others:?}") }
+    var grid = [[1, 2], [3, 4]]
+    match mut grid { [first, ..others] => { first[0] = 9; others[0][1] = 8 } }
+    Out.println("{grid:?}")
+}

@@ -60,11 +60,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         matches!(self.body().pats[p].kind, PatKind::IterSeq { .. })
     }
 
-    pub fn match_arms(&mut self, p: Place, l: Lay, arms: dream_base::List<Arm>, rl: Lay, dst: Option<Addr>, moved: bool) -> Place {
+    pub fn match_arms(&mut self, p: Place, l: Lay, arms: dream_base::List<Arm>, rl: Lay, dst: Option<Addr>, mode: Mode, moved: bool) -> Place {
         let body = self.body();
         let arms = &body.arms[arms];
+        if let Some(most) = arms.iter().filter_map(|a| self.longest(a.pat)).max() {
+            return self.match_items(p, l, arms, most, rl, dst);
+        }
         let p = self.settle(p, l);
-        let p = if l.ssa && !l.zero() && matches!(p, Place::Mem(_)) && l.n() <= 2 { Place::Val(self.read(p, l)) } else { p };
+        let p = if mode != Mode::Mut && l.ssa && !l.zero() && matches!(p, Place::Mem(_)) && l.n() <= 2 { Place::Val(self.read(p, l)) } else { p };
         let end = self.b.join(Self::merge_args(rl));
         let pats: Vec<PatId> = arms.iter().map(|a| a.pat).collect();
         let guards: Vec<ExprId> = arms.iter().map(|a| a.guard).collect();
@@ -160,19 +163,71 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
+    fn test_items(&mut self, g: &(Vec<Place>, Lay, Value), pat: PatId, yes: JoinId, no: JoinId) {
+        let body = self.body();
+        match body.pats[pat].kind {
+            PatKind::Wild => {}
+            PatKind::IterSeq { items, .. } => {
+                let want = self.b.i64(items.len as i64);
+                let c = self.b.cmp(Cc::Eq, g.2, want);
+                let mut next = self.b.join(0);
+                self.b.branch(c, next, no, Hint::None);
+                for (item, slot) in body.pat_lists[items].iter().zip(&g.0) {
+                    self.b.seal(next);
+                    next = self.b.join(0);
+                    self.test_pattern(*slot, g.1, *item, next, no, true);
+                }
+                self.b.seal(next);
+            }
+            PatKind::Or(alts) if body.pat_lists[alts].iter().all(|a| self.binds_nothing(*a)) => {
+                for a in &body.pat_lists[alts] {
+                    let other = self.b.join(0);
+                    self.test_items(g, *a, yes, other);
+                    self.b.seal(other);
+                }
+                return self.b.goto(no, &[]);
+            }
+            _ => self.unsupported("this pattern over an iterator"),
+        }
+        self.b.goto(yes, &[]);
+    }
+    fn longest(&self, pat: PatId) -> Option<u32> {
+        match self.body().pats[pat].kind {
+            PatKind::IterSeq { items, .. } => Some(items.len),
+            PatKind::Or(alts) => self.body().pat_lists[alts].iter().filter_map(|a| self.longest(*a)).max(),
+            _ => None,
+        }
+    }
+    fn match_items(&mut self, p: Place, l: Lay, arms: &'a [Arm], most: u32, rl: Lay, dst: Option<Addr>) -> Place {
+        let end = self.b.join(Self::merge_args(rl));
+        if let Some(g) = self.gather(p, l, most) {
+            for a in arms {
+                let (yes, no) = (self.b.join(0), self.b.join(0));
+                self.test_items(&g, a.pat, yes, no);
+                self.b.seal(yes);
+                if a.guard.is_some() && !self.b.dead() {
+                    let go = self.b.join(0);
+                    self.cond(a.guard, go, no);
+                    self.b.seal(go);
+                }
+                let r = self.eval(a.body, dst);
+                self.deliver(end, r, rl, dst);
+                self.b.seal(no);
+            }
+            if !self.b.dead() {
+                self.b.trap(TrapCode::Unreachable);
+            }
+        }
+        self.collect(end, dst)
+    }
+
     pub fn test_pattern(&mut self, p: Place, l: Lay, pat: PatId, yes: JoinId, no: JoinId, moved: bool) {
         if self.b.dead() {
             return;
         }
         if let PatKind::IterSeq { items, .. } = self.body().pats[pat].kind {
-            let items = &self.body().pat_lists[items];
-            let Some((slots, el)) = self.gather(p, l, items.len() as u32, no) else { return };
-            for (item, slot) in items.iter().zip(slots) {
-                let next = self.b.join(0);
-                self.test_pattern(slot, el, *item, next, no, true);
-                self.b.seal(next);
-            }
-            return self.b.goto(yes, &[]);
+            let Some(g) = self.gather(p, l, items.len) else { return };
+            return self.test_items(&g, pat, yes, no);
         }
         let p = self.settle(p, l);
         let leaves = self.decide(p, l, &[pat], &[ExprId::NONE], Some(no));
@@ -708,16 +763,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let (ptr, n, el) = self.elements(p, l);
                     let k = self.b.i64(before.len as i64);
                     let a = self.elem_addr(ptr, k, el);
-                    let q = self.pointer(a);
-                    let used = self.b.i64((before.len + after.len) as i64);
-                    let len = self.b.bin(B::Sub, n, used);
-                    let v = self.pair(q, len);
-                    let rl = {
-                        let t = b.pats[rest].ty;
-                        let t = self.mono(t);
-                        self.lay(t)
+                    let t = self.mono(b.pats[rest].ty);
+                    let rl = self.lay(t);
+                    let part = if let Kind::Array { .. } = rl.kind {
+                        if rl.ssa { Self::unit() } else { Place::Mem(a) }
+                    } else {
+                        let q = self.pointer(a);
+                        let used = self.b.i64((before.len + after.len) as i64);
+                        let len = self.b.bin(B::Sub, n, used);
+                        Place::Val(self.pair(q, len))
                     };
-                    self.bind(rest, Place::Val(v), rl, false, choices);
+                    self.bind(rest, part, rl, false, choices);
                 }
             }
             PatKind::Or(alts) => {
@@ -729,11 +785,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             }
             PatKind::Error | PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => {}
-            PatKind::IterSeq { .. } => self.unsupported("a sequence pattern over an iterator here"),
+            PatKind::IterSeq { .. } => unreachable!("sequence patterns over iterators are tested item by item"),
         }
     }
     fn binds_nothing(&self, p: PatId) -> bool {
-        matches!(self.body().pats[p].kind, PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. })
+        match self.body().pats[p].kind {
+            PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => true,
+            PatKind::IterSeq { items, .. } => self.body().pat_lists[items].iter().all(|i| self.binds_nothing(*i)),
+            _ => false,
+        }
     }
 
     pub fn let_iter_seq(&mut self, pat: PatId, init: ExprId, els: ExprId) -> Place {

@@ -834,7 +834,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let v = self.b.seal(join);
         if !self.b.dead() {
             let p = sd.map_or(Place::Val(v), Place::Mem);
-            let r = self.match_arms(p, sl, arms, l, d, true);
+            let r = self.match_arms(p, sl, arms, l, d, Mode::Move, true);
             self.deliver(end, r, l, d);
         }
         self.collect(end, d)
