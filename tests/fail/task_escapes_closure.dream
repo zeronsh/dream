@@ -1,0 +1,8 @@
+fn start(xs: [i64])
+    needs Io
+{
+    for t in xs.iter().map(|x| Io.spawn(|| x * 2)) { let r = Io.wait(move t) }
+}
+fn main()
+    needs Io
+{ start([1, 2]) }

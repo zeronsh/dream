@@ -41,8 +41,8 @@ pub fn frame_layout(cx: &Cx, ty: Ty) -> Layout {
         return Layout { size: 8, align: 8, ..empty(ty, false) };
     }
     if OPEN.with_borrow(|o| o.contains(&ty)) {
-        cx.error("E0901", cx.p.defs[def].span, "this iterator contains itself, so it has no finite size");
-        return Layout { size: 8, align: 8, ..empty(ty, false) };
+        cx.error("E0901", cx.p.defs[def].span, "this generator runs itself to a depth that is only known when the program runs, so its state has no fixed size; keep the positions still to visit in an array or `Vec` and loop over that");
+        return head(cx, ty, def, args);
     }
     OPEN.with_borrow_mut(|o| o.push(ty));
     let m = build(cx, ty);

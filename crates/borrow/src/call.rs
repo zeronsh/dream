@@ -853,6 +853,31 @@ impl<'a> Checker<'a> {
         }
         (self.closure_value(held, produced), error)
     }
+    fn is_captured_by_value(&self, l: LocalId) -> bool {
+        let local = &self.b.locals[l];
+        let fixed = !local.mutable && matches!(local.kind, LocalKind::Var | LocalKind::Borrow | LocalKind::Param(Mode::Read | Mode::Move));
+        fixed && matches!(local.ty.kind(), TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char)
+    }
+    pub fn without_copied_numbers(&mut self, v: Val, e: ExprId) -> Val {
+        if e.is_none() || !matches!(self.b.exprs[e].ty.kind(), TyKind::Opaque(..)) {
+            return v;
+        }
+        let inside = self.runs.last().unwrap().born;
+        let views = v.views(&mut self.s.sets);
+        let tokens = self.s.sets.get(views).to_vec();
+        let copied: Vec<u32> = tokens
+            .into_iter()
+            .filter(|t| match self.s.tokens.all[*t as usize] {
+                Token::Loan { root, path, exclusive: false, .. } => path.is_root() && self.s.state.born[root as usize] > inside && self.is_captured_by_value(LocalId(root)),
+                _ => false,
+            })
+            .collect();
+        if copied.is_empty() {
+            return v;
+        }
+        let mut keep = |s: Set| self.s.sets.filter(s, |t| !copied.contains(&t));
+        Val { top: keep(v.top), deep: keep(v.deep), ..v }
+    }
     fn closure_value(&mut self, held: Val, produced: Val) -> Val {
         let held = held.all(&mut self.s.sets);
         let deep = produced.views(&mut self.s.sets);

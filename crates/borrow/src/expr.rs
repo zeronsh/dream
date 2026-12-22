@@ -935,6 +935,7 @@ impl<'a> Checker<'a> {
             }
             Some(r) => {
                 let (scope, pending, mark) = (r.scope as usize, r.pending as usize, r.mark);
+                let v = self.without_copied_numbers(v, e);
                 self.check_closure_exit(v, e, failing);
                 self.leave_scopes(scope, pending, true, span);
                 self.check_filled_params(span);

@@ -1,0 +1,12 @@
+fn walk(depth: i64) -> Iter<i64> {
+    if depth > 0 {
+        for x in walk(depth - 1) { yield x }
+        yield depth
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    for x in walk(args.len as i64) { Out.println("{x}") }
+}

@@ -1,0 +1,126 @@
+enum Bad {
+    Odd { at: i64 }
+}
+
+fn tree(depth: u32, base: i64) -> Iter<i64>
+    needs Alloc
+{
+    if depth == 0 { yield base } else {
+        let below: Vec<i64> = tree_list(depth - 1, base * 2)
+        for x in below { yield x }
+        yield -(depth as i64)
+        for x in tree_list(depth - 1, base * 2 + 1) { yield x }
+    }
+}
+fn tree_list(depth: u32, base: i64) -> Vec<i64>
+    needs Alloc
+{
+    tree(depth, base).collect()
+}
+
+struct Numbered<I> {
+    items: I
+    next_id: i64
+}
+
+impl<I: Iter<i64>> Numbered<I> {
+    fn pull(mut self) -> Option<(i64, i64)> {
+        self.next_id += 1
+        match self.items.next() {
+            Some(x) => Some((self.next_id, x))
+            None => None
+        }
+    }
+}
+
+fn cleaned(xs: [i64], mut log: Vec<i64>) -> Iter<i64>
+    needs Alloc
+{
+    defer log.push(-1)
+    for x in xs {
+        defer log.push(x)
+        if x == 0 { return }
+        yield x * 2
+        yield x * 2 + 1
+    }
+}
+
+fn first_big(xs: [i64], limit: i64, mut log: Vec<i64>) -> Option<i64>
+    needs Alloc
+{
+    defer log.push(100)
+    for x in cleaned(xs, mut log) {
+        if x > limit { return Some(x) }
+    }
+    None
+}
+
+fn checked(xs: [i64], mut steps: i64) -> i64
+    fails Bad
+{
+    var sum = 0
+    for x in xs.iter().map(|x| x + 1) {
+        defer steps += 1
+        if x % 2 == 1 { fail Odd { at: x } }
+        sum += x
+    }
+    sum
+}
+
+fn double_all(mut xs: Vec<i64>) {
+    for mut x in mut xs { x = x * 2 }
+}
+
+fn make(n: i64) -> Iter<i64> { (0..n).iter().filter(|x| x % 3 != 0).map(|x| x * n) }
+
+fn total(move it: Iter<i64>) -> i64 {
+    var t = 0
+    for x in move it { t += x }
+    t
+}
+
+fn retry(times: u32, attempt: fn(u32) -> bool) -> u32 {
+    for i in 0..times {
+        if attempt(i) { return i }
+    }
+    times
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{tree(3, 1).collect():?}")
+    var n = Numbered { items: make(9), next_id: 10 }
+    while n.pull() is Some((id, x)) { Out.print("{id}:{x} ") }
+    Out.println("{total(make(5))}")
+    var log: Vec<i64> = []
+    let a = first_big([1, 2, 3], 4, mut log)
+    let b = first_big([1, 0, 3], 90, mut log)
+    Out.println("{a:?} {b:?} {log:?}")
+    var steps = 0
+    let r = checked([1, 3, 4, 5], mut steps) catch { Odd { at } => -at }
+    let s = checked([1, 3, 5], mut steps) catch { Odd { at } => -at }
+    Out.println("{r} {s} {steps}")
+    var v: Vec<i64> = [1, 2, 3]
+    double_all(mut v)
+    Out.println("{v:?}")
+    var tries = 0
+    let at = retry(5) |i| {
+        tries += 1
+        i == 2
+    }
+    Out.println("{at} {tries}")
+    let scale = 3
+    let kept: move fn(i64) -> i64 = move |x| x * scale
+    Out.println("{(1..4i64).iter().map(|x| kept(x)).collect():?}")
+    var found = 0
+    'outer: for x in (1..9i64).iter() {
+        for y in (x..9i64).iter().step_by(2) {
+            if x * y == 21 { found = x * 100 + y; break 'outer }
+            if y > 7 { continue 'outer }
+        }
+    }
+    Out.println("{found}")
+    for w in [1, 2, 3, 4i64].windows(2).zip("abc".chars()) { Out.print("{w.0:?}{w.1} ") }
+    Out.println("")
+}

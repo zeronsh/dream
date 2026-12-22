@@ -74,6 +74,7 @@ pub struct EnvNode {
     pub parent: u32,
 }
 
+#[derive(Clone)]
 pub struct Frame<'a> {
     pub def: DefId,
     pub body: &'a Body,

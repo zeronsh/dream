@@ -438,6 +438,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.scopes.push(Scope::Body { join: Some(join), dst: d, lay: l });
         let ret = self.scopes.len() - 1;
         let (caller, span) = (self.fr, self.b.span);
+        let frame = if l.ty.has(flags::CLOSURE | flags::OPAQUE) { self.copy_frame(frame) } else { frame };
         let f = &mut self.frames[frame];
         let saved = (f.ret, f.fail, f.out, f.env, f.yields);
         (f.ret, f.fail, f.out, f.env, f.yields) = (ret, on_fail, on_fail, env, None);
@@ -451,6 +452,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.span = span;
         self.scopes.pop();
         self.finish_splice(join, r, l, d)
+    }
+    fn copy_frame(&mut self, frame: usize) -> usize {
+        let copy = self.frames[frame].clone();
+        self.frames.push(copy);
+        self.frames.len() - 1
     }
     pub fn closure_params(&mut self, c: &Closure, ops: &[Operand]) {
         for (p, o) in c.params.iter().zip(ops) {
