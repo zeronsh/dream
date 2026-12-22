@@ -140,12 +140,13 @@ impl Arena {
     @noinline
     fn refill(mut self, size: usize, align: usize) -> ptr<u8> {
         if size > 1 << 46 || align > 4096 { out_of_memory(size) }
-        let unused = (self.pos +% 7) & ~7
-        var line = (self.pos +% (LINE - 1)) & ~(LINE - 1)
-        if line != self.pos && line -% unused < SMALLEST_HOLE { line += LINE }
-        if align <= LINE && size <= self.end -% line && line <= self.end {
-            if line != self.pos { self.bury(unused, line) }
-            self.pos = line +% size
+        let taken = room_for(size)
+        let edge = if size >= LONG { LINE } else { max(align, 16) }
+        var line = (self.pos +% (edge - 1)) & ~(edge - 1)
+        if line != self.pos && line -% self.pos < SMALLEST_HOLE { line += edge }
+        if align <= LINE && line <= self.end && taken <= self.end -% line {
+            if line != self.pos { self.bury(self.pos, line) }
+            self.pos = line +% taken
             return int_to_ptr<u8>(line)
         }
         let needed = size + align + CHUNK_HEADER
@@ -164,7 +165,7 @@ impl Arena {
         self.hole = Hole { from: 0, to: 0 }
         if step < LARGEST_STEP { self.step += step }
         let p = (chunk + CHUNK_HEADER + align - 1) & ~(align - 1)
-        self.pos = p + size
+        self.pos = p + taken
         int_to_ptr<u8>(p)
     }
     fn before_dedicated(self, p: ptr<u8>) -> Option<ptr<usize>> {
@@ -219,7 +220,6 @@ impl Arena {
             }
             return
         }
-        if from % 8 != 0 || !joins && to - from < SMALLEST_HOLE { return }
         int_to_ptr<Hole>(from).store(below)
         if joins {
             above.store(Hole { from, to: above.load().to })
@@ -256,9 +256,10 @@ impl Arena {
 impl Alloc for Arena {
     @inline
     fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
-        let p = (self.pos +% (align -% 1)) & ~(align -% 1)
-        if align <= 64 && size < LONG && size <= self.end -% p {
-            self.pos = p +% size
+        let p = self.pos
+        let taken = room_for(size)
+        if (align <= 8 || p % align == 0) && size < LONG && taken <= self.end -% p {
+            self.pos = p +% taken
             return int_to_ptr<u8>(p)
         }
         self.refill(size, align)
@@ -266,8 +267,8 @@ impl Alloc for Arena {
     @inline
     fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         let at = p.address()
-        if at +% old == self.pos && new <= self.end -% at {
-            self.pos = at +% new
+        if at +% room_for(old) == self.pos && new <= self.end -% at {
+            self.pos = at +% room_for(new)
             return p
         }
         self.grow_slow(p, old, new, align)
@@ -275,10 +276,11 @@ impl Alloc for Arena {
     @inline
     fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
         let at = p.address()
-        if at +% size == self.pos && at != self.hole.to {
+        let taken = room_for(size)
+        if at +% taken == self.pos && at != self.hole.to {
             self.pos = at
         } else {
-            self.free_inside(p, size)
+            self.free_inside(p, taken)
         }
     }
 }
@@ -288,6 +290,9 @@ impl Release for Arena {
         self.reset()
     }
 }
+
+@inline
+fn room_for(size: usize) -> usize { max((size +% 7) & ~7, SMALLEST_HOLE) }
 
 @inline
 fn edge_for(size: usize, align: usize) -> usize {
@@ -903,6 +908,51 @@ test "an arena takes back what it skipped to align a long block" {
         Alloc.free(long, 2000, 8)
         Alloc.free(last, 3000, 8)
         expect Alloc.alloc(8, 8).address() == small.address()
+    }
+}
+
+test "an arena takes back every pair of blocks of any size and alignment" {
+    for first in 1..70usize {
+        for second in 1..70usize {
+            for align in [1usize, 2, 4, 8, 16, 32, 64] {
+                provide Alloc = Arena(1.kib)
+                let start = Alloc.alloc(8, 8)
+                for _ in 0..3 {
+                    let a = Alloc.alloc(first, 1)
+                    let b = Alloc.alloc(second, align)
+                    expect a.address() == start.address() + 16
+                    expect b.address() % align == 0 && b.address() >= a.address() + first
+                    Alloc.free(b, second, align)
+                    Alloc.free(a, first, 1)
+                    let c = Alloc.alloc(second, align)
+                    let d = Alloc.alloc(first, 1)
+                    expect d.address() >= c.address() + second
+                    Alloc.free(c, second, align)
+                    Alloc.free(d, first, 1)
+                }
+            }
+        }
+    }
+}
+
+test "small blocks stay inside their chunk" {
+    for left in 0..12usize {
+        for size in 1..=17usize {
+            provide Alloc = Arena(1.kib)
+            let first = Alloc.alloc(8, 8).address()
+            var last = first
+            for _ in 0..(65536 - 64 - 16) / 1016 { last = Alloc.alloc(1016, 8).address() }
+            while last + 1016 + 24 + left * 8 < first + 65536 - 64 {
+                last = Alloc.alloc(24, 8).address() - 992
+            }
+            for _ in 0..12 {
+                let at = Alloc.alloc(size, 1)
+                ptr_set(at, 7, size)
+                expect at.address() < first ||
+                    at.address() + size.max(16) <= first - 64 + 65536 ||
+                    at.address() >= first + 65536
+            }
+        }
     }
 }
 
