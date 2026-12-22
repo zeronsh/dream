@@ -1,7 +1,9 @@
 use std.alloc.Alloc
 use std.fmt.{Debug, Display, Fmt}
-use std.intrinsics.{addr_of, int_to_ptr, publish, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr}
-use std.rt.{exit, map_memory, write_all}
+use std.intrinsics.{
+    addr_of_mut, int_to_ptr, publish, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr
+}
+use std.rt.{exit, map_memory, unmap_memory, write_all}
 use std.string.String
 use std.traits.{Eq, Release}
 
@@ -25,6 +27,7 @@ pub service Err {
 }
 
 const BUFFER_SIZE: usize = 65536
+const ROOM: usize = 65520
 const PENDING_WORD: usize = 7
 
 @sealed
@@ -38,10 +41,15 @@ impl OsOut {
     fn spill(mut self, text: str) {
         self.flush()
         if self.buffer == 0 {
-            self.buffer = map_memory(BUFFER_SIZE)
-            thread_ptr().add(PENDING_WORD).store(addr_of(self).address())
+            let base = map_memory(BUFFER_SIZE)
+            let link = int_to_ptr<usize>(base)
+            let word = thread_ptr().add(PENDING_WORD)
+            self.buffer = base + 16
+            link.store(word.load())
+            link.add(1).store(addr_of_mut(mut self).address())
+            word.store(base)
         }
-        if text.len >= BUFFER_SIZE {
+        if text.len >= ROOM {
             if !write_all(1, text) { exit(1) }
             return
         }
@@ -49,13 +57,21 @@ impl OsOut {
         self.used = text.len
         publish()
     }
+    @noinline
+    fn leave(self) {
+        let base = self.buffer - 16
+        var link = thread_ptr().add(PENDING_WORD)
+        while link.load() > 1 && link.load() != base { link = int_to_ptr<usize>(link.load()) }
+        if link.load() > 1 { link.store(int_to_ptr<usize>(base).load()) }
+        unmap_memory(base, BUFFER_SIZE)
+    }
 }
 
 @root
 impl Out for OsOut {
     @inline
     fn print(mut self, text: str) {
-        if self.buffer == 0 || text.len > BUFFER_SIZE -% self.used {
+        if self.buffer == 0 || text.len > ROOM -% self.used {
             self.spill(text)
             return
         }
@@ -75,6 +91,7 @@ impl Out for OsOut {
 impl Release for OsOut {
     fn release(mut self) {
         self.flush()
+        if self.buffer != 0 { self.leave() }
     }
 }
 

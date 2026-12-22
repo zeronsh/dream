@@ -117,10 +117,13 @@ fn pending_output(machine: &mut Machine) -> Vec<u8> {
     let read = |machine: &Machine, at: u64, len: u64| machine.mem.peek(at, len).map(|r| r.0).unwrap_or_default();
     let word = |machine: &Machine, at: u64| u64::from_le_bytes(read(machine, at, 8).try_into().unwrap_or_default());
     let Ok(block) = machine.thread_block() else { return vec![] };
-    let pending = word(machine, block.w[0] + PENDING_WORD * 8);
-    if pending <= 1 {
-        return vec![];
+    let mut at = word(machine, block.w[0] + PENDING_WORD * 8);
+    let mut parts = vec![];
+    while at > 1 {
+        let handler = word(machine, at + 8);
+        let (buffer, used) = (word(machine, handler), word(machine, handler + 8));
+        parts.push(if used == 0 { vec![] } else { read(machine, buffer, used) });
+        at = word(machine, at);
     }
-    let (buffer, used) = (word(machine, pending), word(machine, pending + 8));
-    if used == 0 { vec![] } else { read(machine, buffer, used) }
+    parts.into_iter().rev().flatten().collect()
 }

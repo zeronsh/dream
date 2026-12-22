@@ -1,0 +1,14 @@
+== exit 101
+== stderr index out of bounds at
+== stdout
+first
+inside 0
+inside 1
+inside 2
+inside 3
+visit 2
+left 2
+visit 1
+left 1
+last
+innermost

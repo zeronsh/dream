@@ -1,5 +1,8 @@
 use std.fmt.{Debug, Display}
-use std.intrinsics.{addr_of, atomic_add, atomic_load, int_to_ptr, slice_from_raw, str_bytes, str_from_bytes, slice_ptr, syscall, thread_ptr, trap}
+use std.intrinsics.{
+    addr_of, atomic_add, atomic_load, int_to_ptr, slice_from_raw, str_bytes, str_from_bytes,
+    slice_ptr, syscall, thread_ptr, trap
+}
 
 const SYS_WRITE: usize = 1
 const SYS_MMAP: usize = 9
@@ -52,16 +55,24 @@ pub fn panic(message: str) -> never {
     trap()
 }
 
+fn write_pending(base: usize) {
+    if base <= 1 { return }
+    let link = int_to_ptr<usize>(base)
+    write_pending(link.load())
+    let pending = int_to_ptr<usize>(link.add(1).load())
+    write_all(
+        1,
+        str_from_bytes(slice_from_raw(int_to_ptr<u8>(pending.load()), pending.add(1).load()))
+    )
+    pending.add(1).store(0)
+}
+
 @cold
 @noinline
 @lang("rt.report")
 fn report(message: str) {
     let word = thread_ptr().add(PENDING_WORD)
-    if word.load() > 1 {
-        let pending = int_to_ptr<usize>(word.load())
-        write_all(1, str_from_bytes(slice_from_raw(int_to_ptr<u8>(pending.load()), pending.add(1).load())))
-        pending.add(1).store(0)
-    }
+    write_pending(word.load())
     write_err("panic: {message}")
     word.store(1)
 }
@@ -74,7 +85,15 @@ pub fn out_of_memory(size: usize) -> never {
 
 @internal
 pub fn map_memory(bytes: usize) -> usize {
-    let at = syscall(SYS_MMAP, 0, bytes, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS, 0xffff_ffff_ffff_ffff, 0)
+    let at = syscall(
+        SYS_MMAP,
+        0,
+        bytes,
+        PROT_READ_WRITE,
+        MAP_PRIVATE_ANONYMOUS,
+        0xffff_ffff_ffff_ffff,
+        0
+    )
     if at < 0 && at > -4096 { out_of_memory(bytes) }
     if bytes >= HUGE_THRESHOLD { syscall(SYS_MADVISE, at as usize, bytes, MADV_HUGEPAGE, 0, 0, 0) }
     at as usize
@@ -166,7 +185,15 @@ fn test_worker(names: [str], run: fn(usize), next: ptr<usize>, status: ptr<u8>) 
 @lang("rt.run_tests")
 @internal
 pub fn run_tests(names: [str], run: fn(usize)) -> never {
-    let shared = syscall(SYS_MMAP, 0, 4096 + names.len, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS, 0xffff_ffff_ffff_ffff, 0) as usize
+    let shared = syscall(
+        SYS_MMAP,
+        0,
+        4096 + names.len,
+        PROT_READ_WRITE,
+        MAP_SHARED_ANONYMOUS,
+        0xffff_ffff_ffff_ffff,
+        0
+    ) as usize
     let next = int_to_ptr<usize>(shared)
     let status = int_to_ptr<u8>(shared + 64)
     var workers = min(min(cpu_count(), names.len), 64)

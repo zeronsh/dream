@@ -198,11 +198,15 @@ pub fn run(module: &Module, code: &[Option<Code>]) -> Behaviour {
     let end = match exit {
         Exit::Left(status) => End::Exit(status as u8),
         Exit::Trapped(code) => {
-            let pending = unsafe { block.add(PENDING_WORD).read_volatile() } as *const u64;
-            if pending as usize > 1 {
-                let (buffer, used) = unsafe { (pending.read_volatile(), pending.add(1).read_volatile()) };
-                WORLD.with_borrow_mut(|w| w.stdout.extend(unsafe { std::slice::from_raw_parts(buffer as *const u8, used as usize) }));
+            let mut at = unsafe { block.add(PENDING_WORD).read_volatile() } as *const u64;
+            let mut parts = vec![];
+            while at as usize > 1 {
+                let (outer, handler) = unsafe { (at.read_volatile(), at.add(1).read_volatile() as *const u64) };
+                let (buffer, used) = unsafe { (handler.read_volatile(), handler.add(1).read_volatile()) };
+                parts.push(unsafe { std::slice::from_raw_parts(buffer as *const u8, used as usize) });
+                at = outer as *const u64;
             }
+            parts.iter().rev().for_each(|part| WORLD.with_borrow_mut(|w| w.stdout.extend_from_slice(part)));
             End::Trap(code)
         }
         Exit::Crashed(why) => End::Crash(why),

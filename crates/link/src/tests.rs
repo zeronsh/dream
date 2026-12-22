@@ -178,10 +178,11 @@ fn stray_faults_are_reported() {
 fn panics_write_pending_output_first() {
     let mut c = Case::default();
     let text = [0x48, 0xc7, 0xc0, 0x68, 0x69, 0x0a, 0x00, 0x50, 0x48, 0x89, 0xe0];
-    let register = [0x6a, 0x03, 0x50, 0x64, 0x48, 0x89, 0x24, 0x25, 0x38, 0, 0, 0];
-    let f = c.function("main", &[&text, &register, &UD2]);
-    c.at(f).traps = vec![(23, TrapCode::Panic, Span::NONE)];
-    assert_eq!(c.run(), (101, "hi\n".into(), "panic: explicit panic\n".into()));
+    let outer = [0x6a, 0x03, 0x50, 0x48, 0x89, 0xe0, 0x50, 0x6a, 0x00];
+    let inner = [0x48, 0x89, 0xe1, 0x50, 0x51, 0x64, 0x48, 0x89, 0x24, 0x25, 0x38, 0, 0, 0];
+    let f = c.function("main", &[&text, &outer, &inner, &UD2]);
+    c.at(f).traps = vec![(34, TrapCode::Panic, Span::NONE)];
+    assert_eq!(c.run(), (101, "hi\nhi\n".into(), "panic: explicit panic\n".into()));
 }
 
 #[test]

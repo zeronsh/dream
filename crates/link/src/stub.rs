@@ -271,13 +271,23 @@ dream_start_begin:
     stosb
     mov r12, rdi
     mov rax, qword ptr fs:[56]
+    push 0
+.Lnext_output:
     cmp rax, 1
-    jbe .Lno_pending_output
+    jbe .Lwrite_outputs
+    push qword ptr [rax + 8]
+    mov rax, qword ptr [rax]
+    jmp .Lnext_output
+.Lwrite_outputs:
+    pop rax
+    test rax, rax
+    jz .Lno_pending_output
     mov rsi, qword ptr [rax]
     mov rdx, qword ptr [rax + 8]
     mov edi, 1
     mov eax, 1
     syscall
+    jmp .Lwrite_outputs
 .Lno_pending_output:
     mov rdi, r12
     mov rsi, rsp
