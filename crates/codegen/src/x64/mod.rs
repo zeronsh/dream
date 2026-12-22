@@ -3,6 +3,7 @@ pub mod emit;
 mod expand;
 pub mod memory;
 mod narrow;
+mod order;
 mod scalar;
 mod shuffle;
 pub mod timing;

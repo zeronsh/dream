@@ -242,7 +242,7 @@ impl Isel<'_, X64> {
             Src::M(m) => self.push_mem(MInst { flags: MInst::READS, ..i }, &[Opnd::tied(d, 1)], &[Opnd::reg(a)], m),
         }
     }
-    fn use_flags(&mut self) {
+    pub fn use_flags(&mut self) {
         self.group.last_mut().unwrap().flags |= MInst::FLAGS_USED;
     }
 
@@ -264,7 +264,7 @@ impl Isel<'_, X64> {
     }
 
     fn compares_scalars(&self, v: Value) -> bool {
-        self.single(v) && !self.needed(v) && matches!(self.def(v), Some(Inst::Cmp(_, a, _) | Inst::Fcmp(_, a, _)) if !self.ty(a).is_vector())
+        self.single(v) && !self.needed(v) && (matches!(self.def(v), Some(Inst::Cmp(_, a, _) | Inst::Fcmp(_, a, _)) if !self.ty(a).is_vector()) || self.order(v).is_some())
     }
     fn zero_or_one(&mut self, v: Value, d: VReg) {
         let (z, zero) = (self.gpr(), self.int(0));
@@ -283,8 +283,8 @@ impl Isel<'_, X64> {
         }
     }
 
-    fn carries(&self, v: Value) -> bool {
-        let Some(Inst::Cmp(k, a, b)) = self.def(v) else { return false };
+    pub fn carries(&self, v: Value) -> bool {
+        let Some(Inst::Cmp(k, a, b)) = self.def(v) else { return self.single(v) && !self.needed(v) && self.order(v).is_some_and(|o| !o.signed) };
         if !self.compares_scalars(v) || self.ty(a) == Type::B1 || self.iconst(a).is_some() {
             return false;
         }
@@ -296,8 +296,19 @@ impl Isel<'_, X64> {
             _ => false,
         }
     }
-    fn carry(&mut self, v: Value) -> bool {
-        let Some(Inst::Cmp(k, a, b)) = self.def(v) else { unreachable!() };
+    pub fn sets_carry(&self, v: Value) -> bool {
+        match self.def(v) {
+            Some(Inst::Cmp(Cc::Ult | Cc::Eq, ..)) => true,
+            Some(Inst::Cmp(k, _, b)) => matches!((k, self.imm32(b)), (Cc::Ule, Some(_)) | (Cc::Ugt, None)),
+            _ => self.order(v).is_some_and(|o| o.upright),
+        }
+    }
+    pub fn carry(&mut self, v: Value) -> bool {
+        let Some(Inst::Cmp(k, a, b)) = self.def(v) else {
+            let o = self.order(v).unwrap();
+            self.compare_in_order(v, o);
+            return o.upright;
+        };
         self.mark_folding(v);
         let size = self.ty(a).bytes() as u8;
         let next = match (k, self.imm32(b)) {
@@ -391,6 +402,12 @@ impl Isel<'_, X64> {
     }
 
     pub fn cond(&mut self, v: Value) -> u8 {
+        if !self.needed(v)
+            && self.single(v)
+            && let Some(o) = self.order(v)
+        {
+            return self.compare_in_order(v, o);
+        }
         if self.needed(v) && !matches!(self.def(v), Some(Inst::Cmp(..) | Inst::Iconst(..))) {
             return self.test_b1(v);
         }
@@ -685,6 +702,9 @@ impl Isel<'_, X64> {
         if !ty.is_gpr() {
             return self.select_vec_by_flag(r, k, a, b);
         }
+        if ty == Type::B1 && self.ordered(r) {
+            return;
+        }
         let d = self.reg(r);
         let size = alu_size(ty);
         if let (Some(1), Some(0)) = (self.iconst(a), self.iconst(b))
@@ -900,8 +920,18 @@ impl Isel<'_, X64> {
         true
     }
 
+    fn ordered(&mut self, r: Value) -> bool {
+        let Some(o) = self.order(r) else { return false };
+        let d = self.reg(r);
+        let k = self.compare_in_order(r, o);
+        self.setcc(k, d);
+        true
+    }
     fn bin_b1(&mut self, r: Value, o: BinOp, a: Value, b: Value) {
         use BinOp::*;
+        if self.ordered(r) {
+            return;
+        }
         let d = self.reg(r);
         let (x, y) = (self.reg(a), self.reg(b));
         match o {
@@ -1607,6 +1637,9 @@ impl Isel<'_, X64> {
     }
 
     pub fn un(&mut self, r: Value, o: UnOp, a: Value) {
+        if o == UnOp::Not && self.ordered(r) {
+            return;
+        }
         let ty = self.ty(a);
         let d = self.reg(r);
         let size = alu_size(ty);
