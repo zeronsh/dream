@@ -13,6 +13,12 @@ fn ran(dir: &Path, line: &str) -> String {
 }
 
 #[test]
+fn interpreted_programs_use_the_files_of_this_system() {
+    let said = ran(&cases().join("../.."), "test --interp std/os.dream files folders failures clocks environment");
+    assert!(said.ends_with("9 passed, 0 failed\n--- exit status 0\n"), "{said}");
+}
+
+#[test]
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn reports_and_traces_are_as_written() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugging");

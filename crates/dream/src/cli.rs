@@ -458,6 +458,9 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             _ => return Err(format!("unknown option `{name}`")),
         }
     }
+    if o.engine == Engine::Interpreter {
+        o.target = Target::X64_LINUX;
+    }
     if command == Command::Guide {
         return match &o.inputs[..] {
             [] => Ok(Request::Guide(None)),

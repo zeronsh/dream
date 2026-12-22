@@ -17,15 +17,18 @@ use tables::{Tables, symbols};
 use trace::Trace;
 use tracee::{Memory, Stepped, Watcher, registers};
 
+const EXISTS: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
 const CHECK_FAILED: &str = "rt.expect_failed";
 
 pub fn watches(o: &Options) -> bool {
-    let here = Target::host() == Target::X64_LINUX && o.target == Target::host();
-    here && !o.strip && o.engine == Engine::Fast && matches!(o.command, Command::Run | Command::Test)
+    EXISTS && o.target == Target::host() && !o.strip && o.engine == Engine::Fast && matches!(o.command, Command::Run | Command::Test)
 }
 
 pub fn run(o: &Options, program: &Path) -> Result<ExitCode, String> {
     if !watches(o) {
+        if !o.trace.is_empty() && !EXISTS {
+            return Err(format!("`--trace` does not exist for {} yet", Target::host()));
+        }
         if !o.trace.is_empty() {
             return Err("`--trace` reads the program as it was written, so it needs a debug build: leave out `-O`".into());
         }

@@ -23,6 +23,7 @@ const NANOSLEEP: i64 = 35;
 const GETPID: i64 = 39;
 const FORK: i64 = 57;
 const EXIT: i64 = 60;
+const WAIT_FOR_CHILD: i64 = 61;
 const FCNTL: i64 = 72;
 const FSYNC: i64 = 74;
 const FTRUNCATE: i64 = 77;
@@ -43,6 +44,7 @@ const RING_SETUP: i64 = 425;
 const SIZE_OF_STAT: i64 = 144;
 const SIZE_OF_TIME: i64 = 16;
 const NOT_OFFERED: i64 = -38;
+const NO_CHILDREN: i64 = -10;
 const NOT_A_TERMINAL: i64 = -25;
 const PENDING_WORD: u64 = 7;
 const ENTRY_STACK_WORD: u64 = 10;
@@ -52,9 +54,15 @@ const TRAPPED: u8 = 101;
 const UNDEFINED: u8 = 102;
 const MOST_CALLS: usize = 10;
 
-unsafe extern "C" {
-    fn syscall(number: i64, ...) -> i64;
-}
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use here::really;
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+use elsewhere::really;
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod here;
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+mod elsewhere;
 
 struct Terminal {
     exit: Rc<Cell<Option<u8>>>,
@@ -75,11 +83,6 @@ fn reason(code: TrapCode) -> &'static str {
         TrapCode::Expect => "expected a value",
         TrapCode::Panic => "explicit panic",
     }
-}
-
-fn really(number: i64, a: [i64; 4]) -> i64 {
-    let r = unsafe { syscall(number, a[0], a[1], a[2], a[3]) };
-    if r < 0 { -(std::io::Error::last_os_error().raw_os_error().unwrap_or(5) as i64) } else { r }
 }
 
 fn path(mem: &mut dyn HostMem, at: i64) -> Res<Vec<u8>> {
@@ -169,6 +172,7 @@ impl Host for Terminal {
                 8
             }
             IOCTL => NOT_A_TERMINAL,
+            WAIT_FOR_CHILD => NO_CHILDREN,
             FORK | MEMFD_CREATE | RING_SETUP => NOT_OFFERED,
             EXIT | EXIT_GROUP => {
                 self.exit.set(Some(a as u8));
