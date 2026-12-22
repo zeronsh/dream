@@ -905,12 +905,14 @@ fn grown(t: &mut Text) {
         t.line(format_args!("store {value}, {q} + {size} align {size}"));
     }
     let mut longer = t.add(&len, &step);
-    if by_two && step == one {
+    let later = by_two && step == one && !often;
+    if by_two && step == one && often {
         longer = t.add(&longer, &one);
     }
     t.line(format_args!("jump {join}({to}, {longer}, {room}, {copied})"));
     let [p, len, cap, copy] = t.names();
     t.open_with(&join, &[(&p, "ptr"), (&len, "i64"), (&cap, "i64"), (&copy, "ptr")]);
+    let len = if later { t.add(&len, &one) } else { len };
     let next = t.add(&i, &one);
     let c = t.v(format_args!("cmp.ult {next}, v4"));
     t.line(format_args!("br {c}, {top}({next}, {p}, {len}, {cap}, {copy}), {out}({p}, {len})"));
