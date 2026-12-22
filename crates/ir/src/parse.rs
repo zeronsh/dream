@@ -300,6 +300,12 @@ impl P {
                     Param::CTX
                 } else if self.eat_id("unshared") {
                     Param::UNSHARED
+                } else if self.eat_id("onstack") {
+                    Param::ON_STACK
+                } else if self.eat_id("resultaddress") {
+                    Param::RESULT_ADDRESS
+                } else if self.eat_id("vectorcount") {
+                    Param::VECTOR_COUNT
                 } else if self.eat_id("deref") {
                     p.deref = self.int()? as u32;
                     0
@@ -315,6 +321,9 @@ impl P {
                 self.expect(')')?;
                 break;
             }
+        }
+        if let Some(conv) = Conv::ALL.iter().find(|c| self.eat_id(c.name())) {
+            s.conv = *conv;
         }
         if self.peek() == &Tok::Arrow {
             self.i += 1;

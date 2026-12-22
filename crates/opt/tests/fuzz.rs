@@ -564,7 +564,7 @@ fn generate(seed: u64) -> Module {
         };
         let errs = (!last && r.chance(30)).then(|| vec![Type::I64]);
         let rets = if last || r.chance(70) { vec![Type::I64] } else { vec![Type::I64, Type::I32] };
-        let sig = Sig { params, rets: rets.clone(), errs: errs.clone() };
+        let sig = Sig { params, rets: rets.clone(), errs: errs.clone(), conv: Conv::Dream };
         let attrs = FuncAttrs { export: last, ..FuncAttrs::default() };
         let id = m.declare(format!("f{k}"), sig.clone(), attrs);
         let mut f = Function { sig: sig.clone(), attrs, ..Function::default() };

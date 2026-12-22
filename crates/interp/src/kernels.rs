@@ -86,7 +86,7 @@ pub fn generate(seed: u64) -> Case {
         }
     }
     let mut m = Module::default();
-    let mut f = Function { sig: Sig { params: params.clone(), rets: vec![], errs: None }, ..Function::default() };
+    let mut f = Function { sig: Sig { params: params.clone(), rets: vec![], errs: None, conv: Conv::Dream }, ..Function::default() };
     let rets = {
         let b = Builder::start(&mut f);
         let ptrs = (0..REGIONS).map(|k| b.param(k)).collect();
@@ -107,7 +107,7 @@ pub fn generate(seed: u64) -> Case {
     p.flags = Param::NONNULL;
     p.deref = size as u32;
     p.align_log2 = MEM_ALIGN.trailing_zeros() as u8;
-    let mut f = Function { sig: Sig { params: vec![p], rets: vec![], errs: None }, ..Function::default() };
+    let mut f = Function { sig: Sig { params: vec![p], rets: vec![], errs: None, conv: Conv::Dream }, ..Function::default() };
     let len = if r.chance(70) { MAX_TRIP } else { r.range(1, MAX_TRIP as usize) as i64 };
     let n = match r.below(10) {
         0 => r.below(4) as i64,

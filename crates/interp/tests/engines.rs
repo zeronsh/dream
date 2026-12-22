@@ -181,7 +181,7 @@ fn in_parts_of_16(m: &Module) -> Module {
     let types = |tys: &[Type]| -> Vec<Type> { tys.iter().flat_map(|t| if t.bytes() > 16 { vec![t.scalar().vec(t.lanes() / 2); 2] } else { vec![*t] }).collect() };
     for sig in h.decls.iter_mut().map(|d| &mut d.sig).chain(h.sigs.iter_mut()) {
         let params: Vec<Type> = sig.params.iter().map(|p| p.ty).collect();
-        *sig = Sig { params: types(&params).into_iter().map(Param::new).collect(), rets: types(&sig.rets), errs: sig.errs.as_deref().map(types) };
+        *sig = Sig { params: types(&params).into_iter().map(Param::new).collect(), rets: types(&sig.rets), errs: sig.errs.as_deref().map(types), conv: dream_ir::Conv::Dream };
     }
     verify::module(&h).unwrap_or_else(|e| panic!("{e}\n{h}"));
     assert!(h.bodies.iter().flatten().all(|f| f.values.iter().all(|v| v.ty.bytes() <= 16)), "{h}");

@@ -858,7 +858,7 @@ b0:
 
 #[test]
 fn trap_and_line_positions() {
-    let sig = Sig { params: vec![Param::new(Type::I64); 2], rets: vec![Type::I64], errs: None };
+    let sig = Sig { params: vec![Param::new(Type::I64); 2], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
     let mut m = Module::default();
     let id = m.declare("f", sig.clone(), FuncAttrs::default());
     let mut f = Function { sig, ..Default::default() };

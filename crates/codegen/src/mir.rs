@@ -213,6 +213,7 @@ pub struct MBlockData {
 pub struct CallInfo {
     pub target: Option<FuncId>,
     pub clobbers: RegSet,
+    pub enters_c: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -234,6 +235,7 @@ pub struct MFunc<M: Machine> {
     pub in_homes: Vec<(VReg, u32)>,
     pub ctx: Option<VReg>,
     pub fallible: bool,
+    pub returns_to_c: bool,
     pub wide: bool,
     pub low: BitSet,
 }

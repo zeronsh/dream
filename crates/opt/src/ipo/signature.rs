@@ -200,7 +200,7 @@ pub fn open<'l>(m: &Module, order: Option<&Order>, links: impl Fn(FuncId) -> Opt
     let mut closed: Vec<u32> = vec![];
     for (f, d) in m.decls.iter_enumerated() {
         let Some(Links { refs, .. }) = links(f) else { continue };
-        open[f.0 as usize] = !d.attrs.export && m.entry != Some(f) && !d.attrs.task_entry;
+        open[f.0 as usize] = !d.attrs.export && m.entry != Some(f) && !d.attrs.task_entry && d.sig.conv == Conv::Dream;
         closed.extend(refs.iter().filter(|r| **r < GLOBAL));
     }
     closed.into_iter().for_each(|f| open[f as usize] = false);
@@ -291,7 +291,7 @@ pub fn plan<'l>(m: &Module, arch: Arch, open: &[bool], scans: &[Option<&Scan>], 
         if arch == Arch::X64 && !own && outs.len() > 1 && outs.iter().all(|o| o.1.ty.is_gpr()) {
             outs.rotate_right(1);
         }
-        let mut sig = Sig { params: vec![], rets: vec![], errs: old.errs.clone() };
+        let mut sig = Sig { params: vec![], rets: vec![], errs: old.errs.clone(), conv: Conv::Dream };
         for (p, fate) in old.params.iter().zip(&params) {
             match fate {
                 Fate::Keep => sig.params.push(*p),

@@ -31,7 +31,7 @@ pub fn generate(seed: u64) -> Case {
         params.push(p);
     }
     params.push(Param::new(Type::I64));
-    let mut f = Function { sig: Sig { params, rets: vec![Type::I64], errs: None }, ..Function::default() };
+    let mut f = Function { sig: Sig { params, rets: vec![Type::I64], errs: None, conv: Conv::Dream }, ..Function::default() };
     kernel(&mut Builder::start(&mut f), &mut r, ty, low);
     let sig = f.sig.clone();
     let inline = if r.chance(50) { Inline::Never } else { Inline::Always };
@@ -43,7 +43,7 @@ pub fn generate(seed: u64) -> Case {
     p.flags = Param::NONNULL;
     p.deref = MEMORY as u32;
     p.align_log2 = MEM_ALIGN.trailing_zeros() as u8;
-    let mut f = Function { sig: Sig { params: vec![p], rets: vec![], errs: None }, ..Function::default() };
+    let mut f = Function { sig: Sig { params: vec![p], rets: vec![], errs: None, conv: Conv::Dream }, ..Function::default() };
     let mut b = Builder::start(&mut f);
     let mem_at = b.param(0);
     let mut args: Vec<Value> = [first, 0, TABLE].iter().map(|a| b.addr(mem_at, Value::NONE, 1, *a as i32)).collect();

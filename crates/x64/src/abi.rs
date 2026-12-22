@@ -1,5 +1,5 @@
 
-use dream_ir::{Param, Sig, Type};
+use dream_ir::{Conv, Param, Sig, Type};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(transparent)]
@@ -93,6 +93,19 @@ pub const CTX: Reg = Reg::R15;
 pub const CALLEE_SAVED: RegSet = RegSet::of(&[Reg::RBX, Reg::RBP, Reg::R12, Reg::R13, Reg::R14, Reg::R15]);
 pub const CALLER_SAVED: RegSet = RegSet((1 << Reg::COUNT) - 1 & !CALLEE_SAVED.0 & !(1 << 4));
 
+const SYSV_INT_ARGS: [Reg; 6] = [Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX, Reg::R8, Reg::R9];
+const C_INT_RETS: [Reg; 2] = [Reg::RAX, Reg::RDX];
+const WIN64_INT_ARGS: [Reg; 4] = [Reg::RCX, Reg::RDX, Reg::R8, Reg::R9];
+const WIN64_SHADOW: u32 = 32;
+const WIN64_ALSO_SAVED: RegSet = RegSet(1 << Reg::RSI.0 | 1 << Reg::RDI.0 | 0x3ff << 22);
+
+pub const fn clobbers(conv: Conv) -> RegSet {
+    match conv {
+        Conv::Win64 => CALLER_SAVED.minus(WIN64_ALSO_SAVED),
+        _ => CALLER_SAVED,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Place {
     Reg(Reg),
@@ -110,8 +123,13 @@ pub struct Assigner {
     ints: usize,
     vecs: usize,
     pub stack: u32,
+    conv: Conv,
 }
 impl Assigner {
+    #[inline]
+    pub fn of(conv: Conv) -> Assigner {
+        Assigner { ints: 0, vecs: 0, stack: if conv == Conv::Win64 { WIN64_SHADOW } else { 0 }, conv }
+    }
     #[inline]
     fn next(&mut self, ty: Type, ints: &[Reg], vecs: &[Reg]) -> Place {
         let (pool, n) = if ty.is_gpr() { (ints, &mut self.ints) } else { (vecs, &mut self.vecs) };
@@ -125,25 +143,57 @@ impl Assigner {
     }
     #[inline]
     pub fn arg(&mut self, p: &Param) -> Place {
-        if p.has(Param::CTX) { Place::Reg(CTX) } else { self.next(p.ty, &INT_ARGS, &VEC_ARGS) }
+        if p.has(Param::CTX) {
+            Place::Reg(CTX)
+        } else if self.conv == Conv::Dream {
+            self.next(p.ty, &INT_ARGS, &VEC_ARGS)
+        } else {
+            self.arg_of_c(p)
+        }
+    }
+    #[cold]
+    fn arg_of_c(&mut self, p: &Param) -> Place {
+        if p.has(Param::VECTOR_COUNT) {
+            return Place::Reg(Reg::RAX);
+        }
+        let (ints, vecs): (&[Reg], &[Reg]) = match self.conv {
+            Conv::Win64 => (&WIN64_INT_ARGS, &VEC_ARGS[..4]),
+            _ => (&SYSV_INT_ARGS, &VEC_ARGS),
+        };
+        let gpr = p.ty.is_gpr();
+        let used = match self.conv {
+            Conv::Win64 => self.ints + self.vecs,
+            _ if gpr => self.ints,
+            _ => self.vecs,
+        };
+        if !p.has(Param::ON_STACK)
+            && let Some(&r) = (if gpr { ints } else { vecs }).get(used)
+        {
+            *(if gpr { &mut self.ints } else { &mut self.vecs }) += 1;
+            return Place::Reg(r);
+        }
+        let size = p.ty.bytes().max(8);
+        self.stack = self.stack.next_multiple_of(size.max(1 << p.align_log2)) + size;
+        Place::Stack(self.stack - size)
     }
     #[inline]
     pub fn ret(&mut self, ty: Type) -> Place {
-        self.next(ty, &INT_RETS, &VEC_RETS)
+        if self.conv == Conv::Dream { self.next(ty, &INT_RETS, &VEC_RETS) } else { self.next(ty, &C_INT_RETS, &VEC_RETS[..2]) }
     }
     pub fn stack_bytes(&self) -> u32 {
         self.stack.next_multiple_of(16)
     }
 }
-pub fn args(params: &[Param]) -> Assignment {
-    let mut a = Assigner::default();
+pub fn args(conv: Conv, params: &[Param]) -> Assignment {
+    let mut a = Assigner::of(conv);
     let places = params.iter().map(|p| a.arg(p)).collect();
     Assignment { places, stack: a.stack_bytes() }
 }
-pub fn rets(tys: &[Type]) -> Assignment {
-    let mut a = Assigner::default();
+pub fn rets(conv: Conv, tys: &[Type]) -> Assignment {
+    let mut a = Assigner::of(conv);
+    let start = a.stack;
     let places = tys.iter().map(|t| a.ret(*t)).collect();
-    assert_eq!(a.stack, 0, "too many results for registers");
+    assert_eq!(a.stack, start, "too many results for registers");
     Assignment { places, stack: 0 }
 }
 pub fn fallible(s: &Sig) -> bool {

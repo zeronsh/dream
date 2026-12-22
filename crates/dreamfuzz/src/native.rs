@@ -177,7 +177,7 @@ impl Rewriter<'_> {
 
 pub fn hosted(module: &Module) -> Module {
     let mut m = module.clone();
-    let signature = m.sigs.push(Sig { params: vec![Param::new(Type::I64); ARGUMENTS], rets: vec![Type::I64], errs: None });
+    let signature = m.sigs.push(Sig { params: vec![Param::new(Type::I64); ARGUMENTS], rets: vec![Type::I64], errs: None, conv: Conv::Dream });
     let block = thread_block();
     for f in m.bodies.iter_mut().flatten() {
         for b in 0..f.blocks.len() {

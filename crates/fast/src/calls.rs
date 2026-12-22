@@ -36,7 +36,7 @@ where
         let sig = &f.sig;
         self.r = Regs::EMPTY;
         let params = &f.blocks[Function::ENTRY].params;
-        let mut a = M::Assigner::default();
+        let mut a = M::Assigner::of(sig.conv);
         let mut on_stack = false;
         for (&v, p) in params.iter().zip(&sig.params) {
             match a.arg(p) {
@@ -49,7 +49,7 @@ where
         if !on_stack {
             return;
         }
-        let mut a = M::Assigner::default();
+        let mut a = M::Assigner::of(sig.conv);
         for (&v, p) in params.iter().zip(&sig.params) {
             if let Place::Stack(o) = a.arg(p)
                 && self.inf(v).uses != 0
@@ -75,7 +75,7 @@ where
         let f = self.f;
         let mut moves = std::mem::take(&mut self.moves);
         moves.clear();
-        let mut a = M::Assigner::default();
+        let mut a = M::Assigner::of(f.sig.conv);
         for &v in &f.vals[l] {
             let Place::Reg(r) = a.ret(self.inf(v).ty) else { panic!("too many results for registers") };
             let m = self.move_from(v, r.n(), -1);
@@ -88,6 +88,7 @@ where
         if f.sig.errs.is_some() {
             self.outcome(failed);
         }
+        self.before_return();
         self.leave();
         for v in &f.vals[l] {
             self.release(*v);
@@ -154,7 +155,7 @@ where
         let vals = &f.vals[args];
         let mut moves = std::mem::take(&mut self.moves);
         moves.clear();
-        let mut a = M::Assigner::default();
+        let mut a = M::Assigner::of(sig.conv);
         let mut own_ctx = true;
         let mut rest = vals.iter();
         for p in &sig.params {
@@ -189,14 +190,14 @@ where
         }
         self.settle_args(vals);
         self.moves = moves;
-        self.save_across(M::CLOBBERS);
+        self.save_across(M::clobbers(sig.conv));
         let mut ctx_slot = -1;
         if !own_ctx {
             ctx_slot = self.new_slot(0);
             self.store_slot(ctx_slot, Type::I64, M::CTX);
         }
         self.run_moves();
-        self.call_to(direct);
+        self.call_to(direct, sig);
         match direct {
             Some(g) => {
                 if self.callees.last() != Some(&g) {
@@ -216,14 +217,14 @@ where
     }
     pub fn call_inst(&mut self, callee: Callee, args: List<Value>, n: &InstNode) {
         self.call(callee, args);
-        let mut a = M::Assigner::default();
+        let mut a = M::Assigner::of(self.m.callee_sig(callee).conv);
         for v in n.results() {
             let Place::Reg(r) = a.ret(self.inf(v).ty) else { panic!("too many results for registers") };
             self.define(v, r);
         }
     }
-    fn result_regs(tys: &[Type], out: &mut [M::Reg; MOST_RESULTS]) -> usize {
-        let mut a = M::Assigner::default();
+    fn result_regs(conv: Conv, tys: &[Type], out: &mut [M::Reg; MOST_RESULTS]) -> usize {
+        let mut a = M::Assigner::of(conv);
         let mut n = 0;
         for t in tys {
             for _ in 0..M::Assigner::parts(*t) {
@@ -238,8 +239,8 @@ where
         self.call(callee, args);
         let sig = self.m.callee_sig(callee);
         let (mut good, mut bad) = ([M::VIA; MOST_RESULTS], [M::VIA; MOST_RESULTS]);
-        let n = Self::result_regs(&sig.rets, &mut good);
-        let k = Self::result_regs(sig.errs.as_deref().unwrap_or(&[]), &mut bad);
+        let n = Self::result_regs(sig.conv, &sig.rets, &mut good);
+        let k = Self::result_regs(sig.conv, sig.errs.as_deref().unwrap_or(&[]), &mut bad);
         let then = Edge { to: err.block, args: err.args, lead: &bad[..k] };
         let els = Edge { to: ok.block, args: ok.args, lead: &good[..n] };
         self.branch(M::Cnd::FAILED, then, els);
@@ -251,7 +252,7 @@ where
         let f = self.f;
         let sig = self.m.callee_sig(callee);
         let vals = &f.vals[args];
-        let mut a = M::Assigner::default();
+        let mut a = M::Assigner::of(sig.conv);
         let mut fits = true;
         let mut rest = vals.iter();
         for p in &sig.params {
@@ -268,7 +269,7 @@ where
         }
         let mut moves = std::mem::take(&mut self.moves);
         moves.clear();
-        let mut a = M::Assigner::default();
+        let mut a = M::Assigner::of(sig.conv);
         let mut rest = vals.iter();
         for p in &sig.params {
             for _ in 0..M::Assigner::parts(p.ty) {

@@ -1,4 +1,4 @@
-use dream_ir::{Param, Sig, Type};
+use dream_ir::{Conv, Param, Sig, Type};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(transparent)]
@@ -105,8 +105,13 @@ pub struct Assigner {
     ints: usize,
     vecs: usize,
     pub stack: u32,
+    conv: Conv,
 }
 impl Assigner {
+    #[inline]
+    pub fn of(conv: Conv) -> Assigner {
+        Assigner { conv, ..Assigner::default() }
+    }
     #[inline]
     pub fn part(&mut self, ty: Type) -> Place {
         debug_assert!(ty.bytes() <= PART);
@@ -121,7 +126,30 @@ impl Assigner {
     }
     #[inline]
     pub fn arg(&mut self, p: &Param) -> Place {
-        if p.has(Param::CTX) { Place::Reg(CTX) } else { self.part(p.ty) }
+        if p.has(Param::CTX) {
+            Place::Reg(CTX)
+        } else if self.conv == Conv::Dream {
+            self.part(p.ty)
+        } else {
+            self.arg_of_c(p)
+        }
+    }
+    #[cold]
+    fn arg_of_c(&mut self, p: &Param) -> Place {
+        if p.has(Param::RESULT_ADDRESS) {
+            return Place::Reg(Reg::X8);
+        }
+        let (pool, n) = if p.ty.is_gpr() { (&INT_ARGS[..], &mut self.ints) } else { (&VEC_ARGS[..8], &mut self.vecs) };
+        if !p.has(Param::ON_STACK)
+            && let Some(&r) = pool.get(*n)
+        {
+            *n += 1;
+            return Place::Reg(r);
+        }
+        let own = p.ty.bytes().max(1 << p.align_log2);
+        let size = if self.conv == Conv::Apple { own } else { own.max(8) };
+        self.stack = self.stack.next_multiple_of(size) + p.ty.bytes().max(if self.conv == Conv::Apple { 1 } else { 8 });
+        Place::Stack(self.stack - p.ty.bytes().max(if self.conv == Conv::Apple { 1 } else { 8 }))
     }
     #[inline]
     pub fn ret(&mut self, ty: Type) -> Place {

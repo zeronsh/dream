@@ -234,7 +234,7 @@ impl<'a> Lifter<'a> {
             restored: vec![],
             frames: vec![],
             room: 0,
-            incoming: abi::args(&t.f.sig.params).stack as i64,
+            incoming: abi::args(t.f.sig.conv, &t.f.sig.params).stack as i64,
             aligned_at: None,
             strays: strays(t.f),
             leaving: leaving(t.f),
@@ -285,7 +285,7 @@ impl<'a> Lifter<'a> {
         self.s.gprs[4] = vec![(Piece::Frame(top), 8)];
         self.s.put(top, &[(Piece::Return, 8)]);
         let params = self.f.sig.params.clone();
-        for (p, place) in params.iter().zip(abi::args(&params).places) {
+        for (p, place) in params.iter().zip(abi::args(self.f.sig.conv, &params).places) {
             let v = self.f.add_param(Function::ENTRY, p.ty);
             self.define(place, p.ty, v, 8);
             if place == Place::Reg(abi::CTX) {
@@ -1287,7 +1287,7 @@ impl<'a> Lifter<'a> {
     }
     fn call_args(&mut self, sig: &Sig, stack: Frame) -> Res<Vec<Value>> {
         let mut out = vec![];
-        for (p, place) in sig.params.iter().zip(abi::args(&sig.params).places) {
+        for (p, place) in sig.params.iter().zip(abi::args(sig.conv, &sig.params).places) {
             let n = p.ty.bytes() as u8;
             let parts = match place {
                 Place::Reg(r) => self.reg_parts(r, n),
@@ -1335,7 +1335,7 @@ impl<'a> Lifter<'a> {
             }
         }
         self.s.flags = Flags::all(Flag::Undef);
-        let n = abi::args(&sig.params).stack as i64;
+        let n = abi::args(sig.conv, &sig.params).stack as i64;
         if n > 0 {
             self.s.forget(stack, n);
         }
@@ -1361,7 +1361,7 @@ impl<'a> Lifter<'a> {
         self.f.blocks[self.cur].insts.push(i);
         let results: Vec<Value> = self.f.insts[i].results().collect();
         self.clobbered(c, &sig, sp)?;
-        for ((ty, v), place) in sig.rets.iter().zip(results).zip(abi::rets(&sig.rets).places) {
+        for ((ty, v), place) in sig.rets.iter().zip(results).zip(abi::rets(sig.conv, &sig.rets).places) {
             self.returned(c, place, *ty, v);
         }
         Ok(())
@@ -1409,7 +1409,7 @@ impl<'a> Lifter<'a> {
         let sp = self.sp()?;
         self.clobbered(c, &sig, sp)?;
         let tys = if failed { sig.errs.clone().unwrap() } else { sig.rets.clone() };
-        for (ty, place) in tys.iter().zip(abi::rets(&tys).places) {
+        for (ty, place) in tys.iter().zip(abi::rets(sig.conv, &tys).places) {
             let v = self.f.add_param(self.cur, *ty);
             self.leads[self.cur.0 as usize].push(v);
             self.returned(c, place, *ty, v);
@@ -1442,7 +1442,7 @@ impl<'a> Lifter<'a> {
     }
     fn results(&mut self, tys: &[Type]) -> Res<Vec<Value>> {
         let mut out = vec![];
-        for (ty, place) in tys.iter().zip(abi::rets(tys).places) {
+        for (ty, place) in tys.iter().zip(abi::rets(self.f.sig.conv, tys).places) {
             let Place::Reg(r) = place else { unreachable!() };
             let p = self.reg_parts(r, ty.bytes() as u8);
             out.push(self.typed(&p, *ty)?);
@@ -1485,8 +1485,8 @@ impl<'a> Lifter<'a> {
             End::Tail => {
                 let (c, sig) = self.call_shape(last)?;
                 self.leave()?;
-                let own = abi::args(&self.f.sig.params).stack;
-                if abi::args(&sig.params).stack > own {
+                let own = abi::args(self.f.sig.conv, &self.f.sig.params).stack;
+                if abi::args(sig.conv, &sig.params).stack > own {
                     return bad(self.describe("a tail call needs more argument space than the caller got"));
                 }
                 let args = self.call_args(&sig, Frame { aligned: false, off: 8 })?;

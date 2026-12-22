@@ -174,7 +174,7 @@ impl Gen<'_> {
 
 fn typical(functions: usize) -> Module {
     let mut m = Module::default();
-    let sig = Sig { params: [Type::PTR, Type::I64, Type::I64].map(Param::new).into(), rets: vec![Type::I64], errs: None };
+    let sig = Sig { params: [Type::PTR, Type::I64, Type::I64].map(Param::new).into(), rets: vec![Type::I64], errs: None, conv: Conv::Dream };
     let mut r = Rng::new(1);
     let ids: Vec<FuncId> = (0..functions).map(|i| m.declare(format!("f{i}"), sig.clone(), FuncAttrs::default())).collect();
     for &id in &ids {

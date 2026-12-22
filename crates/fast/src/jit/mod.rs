@@ -191,7 +191,7 @@ impl Jit {
         let sig = &m.decls[f].sig;
         let mut stack = vec![0u8; 0];
         let mut frame = Frame::new(self.address(f));
-        let mut a = Assigner::default();
+        let mut a = Assigner::of(sig.conv);
         let words = |ty: Type, k: u32| {
             let n = 4 / <Assigner as Assign>::parts(Type::I8.vec(32)) as usize;
             (k as usize * n, if ty.bytes() > 8 { n } else { 1 })
@@ -224,7 +224,7 @@ impl Jit {
             }
             Stop::Done { failed } => {
                 let mut results = |tys: &[Type]| {
-                    let mut a = Assigner::default();
+                    let mut a = Assigner::of(sig.conv);
                     let mut one = |ty: &Type| {
                         let mut w = [0; 4];
                         for k in 0..<Assigner as Assign>::parts(*ty) {

@@ -377,6 +377,7 @@ impl Emit<X64> for Emitter<'_> {
                 }
             }
             Call => {
+                self.leave_dream(i);
                 let id = self.f.calls[i.imm as usize].target.unwrap();
                 self.callees.push(id);
                 self.asm.call(Sym::Func(id));
@@ -385,6 +386,7 @@ impl Emit<X64> for Emitter<'_> {
                 self.indirect = true;
                 let skipped = self.load_tail(i);
                 let t = self.rm_tail(i, skipped);
+                self.leave_dream(i);
                 self.asm.call_rm(t);
             }
             TailCall | TailCallInd => {
@@ -470,6 +472,9 @@ impl Emit<X64> for Emitter<'_> {
                 self.tied(i);
             }
             Ret => {
+                if self.f.returns_to_c {
+                    self.asm.vzeroupper();
+                }
                 let cleared = self.epilogue(i.sub == 3);
                 match i.sub {
                     1 if !cleared => self.asm.clc(),
@@ -544,6 +549,11 @@ impl Emitter<'_> {
             self.asm.pop(Reg(self.frame.saved[k].0));
         }
         n > 0 && !keep_flags
+    }
+    fn leave_dream(&mut self, i: &MInst) {
+        if self.f.calls[i.imm as usize].enters_c {
+            self.asm.vzeroupper();
+        }
     }
     fn incoming(&self, off: u32) -> i32 {
         let below = if self.framed { self.frame.size + 8 * self.frame.saved.len() as u32 } else { 0 };

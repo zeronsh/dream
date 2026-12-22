@@ -11,10 +11,10 @@ pub mod vector;
 pub mod wide;
 
 use crate::frame::Frame;
-use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet};
+use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet, places_are_registers};
 use crate::mir::CLASSES;
 use dream_cpu::{Cost, Cpu};
-use dream_ir::{Function, Inst, Param, Type};
+use dream_ir::{Conv, Function, Inst, Param, Type};
 use dream_x64::abi::{self, Reg as R};
 use dream_x64::asm::{Asm, Vop, vop};
 use std::borrow::Cow;
@@ -211,16 +211,19 @@ impl Machine for X64 {
     fn parts(tys: &[Type]) -> Cow<'_, [Type]> {
         Cow::Borrowed(tys)
     }
-    fn args(params: &[Param]) -> Assignment {
-        let mut a = abi::Assigner::default();
+    fn args(conv: Conv, params: &[Param]) -> Assignment {
+        let mut a = abi::Assigner::of(conv);
         let places = params.iter().map(|p| place(a.arg(p))).collect();
         Assignment { places, stack: a.stack_bytes() }
     }
-    fn rets(tys: &[Type]) -> Assignment {
-        let mut a = abi::Assigner::default();
-        let places = tys.iter().map(|t| place(a.ret(*t))).collect();
-        assert_eq!(a.stack, 0, "too many results for registers");
+    fn rets(conv: Conv, tys: &[Type]) -> Assignment {
+        let mut a = abi::Assigner::of(conv);
+        let places: Vec<Place> = tys.iter().map(|t| place(a.ret(*t))).collect();
+        assert!(places_are_registers(&places), "too many results for registers");
         Assignment { places, stack: 0 }
+    }
+    fn clobbered_by(conv: Conv) -> RegSet {
+        RegSet(abi::clobbers(conv).bits())
     }
     fn reads_flags(i: &MInst) -> bool {
         matches!(i.op, Op::TrapIf | Op::Setcc | Op::Cmov | Op::VCmov | Op::Jcc) || i.op == Op::Alu && matches!(i.sub, 2 | 3) || i.op == Op::Ret && i.sub == 3

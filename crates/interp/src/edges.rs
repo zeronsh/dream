@@ -82,7 +82,7 @@ pub fn generate(seed: u64) -> Case {
         params.push(p);
     }
     params.extend(arg_tys.iter().map(|t| Param::new(*t)));
-    let mut f = Function { sig: Sig { params, rets: vec![], errs: None }, ..Function::default() };
+    let mut f = Function { sig: Sig { params, rets: vec![], errs: None, conv: Conv::Dream }, ..Function::default() };
     let b = Builder::start(&mut f);
     let known = (0..ARGS).filter(|k| !arg_tys[*k].is_float()).map(|k| Known { value: b.param(REGIONS + 1 + k), ty: arg_tys[k], bits: args[k] }).collect();
     let vals = (0..ARGS).map(|k| (arg_tys[k], b.param(REGIONS + 1 + k))).collect();
@@ -98,7 +98,7 @@ pub fn generate(seed: u64) -> Case {
     p.flags = Param::NONNULL;
     p.deref = size as u32;
     p.align_log2 = MEM_ALIGN.trailing_zeros() as u8;
-    let mut f = Function { sig: Sig { params: vec![p], rets: vec![], errs: None }, ..Function::default() };
+    let mut f = Function { sig: Sig { params: vec![p], rets: vec![], errs: None, conv: Conv::Dream }, ..Function::default() };
     let mut b = Builder::start(&mut f);
     let base = b.param(0);
     let mut passed: Vec<Value> = (0..REGIONS).map(|k| b.addr(base, Value::NONE, 1, (FIRST_REGION + k * REGION) as i32)).collect();
@@ -128,7 +128,7 @@ fn helper(m: &mut Module, r: &mut Rng, k: usize) -> (FuncId, usize) {
         to.deref = ty.bytes();
         from.deref = ty.bytes();
     }
-    let mut f = Function { sig: Sig { params: vec![to, from], rets: vec![], errs: None }, ..Function::default() };
+    let mut f = Function { sig: Sig { params: vec![to, from], rets: vec![], errs: None, conv: Conv::Dream }, ..Function::default() };
     f.attrs.inline = r.pick(&[Inline::Always, Inline::Auto]);
     let mut b = Builder::start(&mut f);
     let (to, from) = (b.param(0), b.param(1));

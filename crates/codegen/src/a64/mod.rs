@@ -20,7 +20,7 @@ use dream_a64::abi::{self, Assigner, Reg as R};
 use dream_a64::op::Cond;
 use dream_a64::{Asm, Width, Word, decode};
 use dream_cpu::{Cost, Cpu, Kind};
-use dream_ir::{Function, Inst, Param, Type};
+use dream_ir::{Conv, Function, Inst, Param, Type};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt;
@@ -226,8 +226,8 @@ impl Machine for A64 {
         }
         tys.iter().flat_map(|t| std::iter::repeat_n(abi::part_type(*t), parts_of(*t))).collect()
     }
-    fn args(params: &[Param]) -> Assignment {
-        let mut a = Assigner::default();
+    fn args(conv: Conv, params: &[Param]) -> Assignment {
+        let mut a = Assigner::of(conv);
         let mut places = Vec::with_capacity(params.len());
         for p in params {
             let part = Param { ty: abi::part_type(p.ty), ..*p };
@@ -235,11 +235,14 @@ impl Machine for A64 {
         }
         Assignment { places, stack: a.stack_bytes() }
     }
-    fn rets(tys: &[Type]) -> Assignment {
-        let mut a = Assigner::default();
+    fn rets(conv: Conv, tys: &[Type]) -> Assignment {
+        let mut a = Assigner::of(conv);
         let places = Self::parts(tys).iter().map(|t| place(a.ret(*t))).collect();
         assert_eq!(a.stack, 0, "too many results for registers");
         Assignment { places, stack: 0 }
+    }
+    fn clobbered_by(_: Conv) -> RegSet {
+        Self::CALLER_SAVED
     }
     fn reads_flags(i: &MInst) -> bool {
         match i.op {

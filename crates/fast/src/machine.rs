@@ -47,8 +47,9 @@ pub enum Place<R> {
     Reg(R),
     Stack(u32),
 }
-pub trait Assign: Default {
+pub trait Assign {
     type Reg;
+    fn of(conv: Conv) -> Self;
     fn parts(ty: Type) -> u32;
     fn arg(&mut self, p: &Param) -> Place<Self::Reg>;
     fn ret(&mut self, ty: Type) -> Place<Self::Reg>;
@@ -96,6 +97,9 @@ pub trait Machine: Sized + 'static {
     fn idle() -> &'static LocalKey<Idle<Self>>;
     fn expand(f: &Function) -> Option<Function>;
     fn set_system(_: &mut Self::State, _: Os) {}
+    fn clobbers(_: Conv) -> u64 {
+        Self::CLOBBERS
+    }
     fn keeps(r: Self::Reg, ty: Type) -> bool;
     fn callee_saved_for(ty: Type) -> u64;
 }
@@ -124,7 +128,8 @@ pub trait Frames<M: Machine> {
 pub trait Control<M: Machine> {
     fn jump_if(&mut self, c: M::Cnd, l: Label);
     fn go_home(&mut self);
-    fn call_to(&mut self, direct: Option<FuncId>);
+    fn call_to(&mut self, direct: Option<FuncId>, sig: &Sig);
+    fn before_return(&mut self) {}
     fn outcome(&mut self, failed: bool);
     fn reserve_tail(&mut self, to: Jump);
     fn case_registers(&mut self, val: Value, ty: Type, dense: bool, wide: bool) -> M::Case;

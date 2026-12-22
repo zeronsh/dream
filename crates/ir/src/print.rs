@@ -147,7 +147,7 @@ impl FnCtx<'_> {
 
 fn param(p: &Param) -> String {
     let mut s = p.ty.to_string();
-    for (bit, n) in [(Param::NOALIAS, " noalias"), (Param::READONLY, " readonly"), (Param::NONNULL, " nonnull"), (Param::CTX, " ctx"), (Param::UNSHARED, " unshared")] {
+    for (bit, n) in [(Param::NOALIAS, " noalias"), (Param::READONLY, " readonly"), (Param::NONNULL, " nonnull"), (Param::CTX, " ctx"), (Param::UNSHARED, " unshared"), (Param::ON_STACK, " onstack"), (Param::RESULT_ADDRESS, " resultaddress"), (Param::VECTOR_COUNT, " vectorcount")] {
         if p.has(bit) {
             s += n;
         }
@@ -165,6 +165,9 @@ fn tys(t: &[Type]) -> String {
 }
 fn sig_tail(s: &Sig) -> String {
     let mut o = String::new();
+    if s.conv != Conv::Dream {
+        let _ = write!(o, " {}", s.conv);
+    }
     if !s.rets.is_empty() {
         let _ = write!(o, " -> {}", tys(&s.rets));
     }

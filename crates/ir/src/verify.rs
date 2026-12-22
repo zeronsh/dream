@@ -20,6 +20,13 @@ fn signature(s: &Sig) -> Result<(), String> {
     if s.params.iter().any(|p| wide(p.ty)) || s.rets.iter().chain(s.errs.iter().flatten()).any(|t| wide(*t)) {
         return Err(format!("a vector wider than {} bytes in a signature", Type::MAX_PASSED_BYTES));
     }
+    let of_c = Param::ON_STACK | Param::RESULT_ADDRESS | Param::VECTOR_COUNT;
+    if s.conv == Conv::Dream && s.params.iter().any(|p| p.has(of_c)) {
+        return Err("a place of a C convention in a signature of Dream".into());
+    }
+    if s.conv != Conv::Dream && (s.errs.is_some() || s.params.iter().any(|p| p.has(Param::CTX))) {
+        return Err("a C function neither fails nor has a context".into());
+    }
     Ok(())
 }
 
@@ -338,7 +345,7 @@ fn term(m: &Module, f: &Function, b: Block) -> Result<(), String> {
         Term::TailCall(c, a) => {
             call_args(m, f, c, a)?;
             let s = m.callee_sig(c);
-            want(s.rets == f.sig.rets && s.errs == f.sig.errs, "tail callee returns differently")
+            want(s.rets == f.sig.rets && s.errs == f.sig.errs && s.conv == f.sig.conv, "tail callee returns differently")
         }
         Term::Trap(_) | Term::Unreachable => Ok(()),
     }

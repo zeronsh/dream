@@ -267,7 +267,7 @@ fn calls_that_keep_a_result_register(t: &Target) -> bool {
         let RelocTarget::Sym(dream_ir::Sym::Func(f)) = r.target else { return false };
         let Some(d) = t.m.decls.get(f) else { return false };
         let lost = (t.clobbers)(f);
-        [Some(&d.sig.rets), d.sig.errs.as_ref()].into_iter().flatten().any(|tys| abi::rets(tys).places.iter().any(|p| matches!(p, Place::Reg(r) if !lost.has(*r))))
+        [Some(&d.sig.rets), d.sig.errs.as_ref()].into_iter().flatten().any(|tys| abi::rets(d.sig.conv, tys).places.iter().any(|p| matches!(p, Place::Reg(r) if !lost.has(*r))))
     })
 }
 

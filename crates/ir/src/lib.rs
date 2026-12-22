@@ -2,6 +2,7 @@
 pub mod build;
 pub mod cfg;
 pub mod edit;
+pub mod foreign;
 pub mod legalize;
 pub mod parse;
 pub mod print;
@@ -222,6 +223,12 @@ ops! {
         Shift = "shift", Cast = "cast", StackOverflow = "stackoverflow", OutOfMemory = "oom", Expect = "expect", Panic = "panic",
     }
 }
+ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple" } }
+impl Default for Conv {
+    fn default() -> Conv {
+        Conv::Dream
+    }
+}
 ops! { pub enum Hint { None = "", Likely = "likely", Unlikely = "unlikely" } }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -352,6 +359,9 @@ impl Param {
     pub const NONNULL: u8 = 4;
     pub const CTX: u8 = 8;
     pub const UNSHARED: u8 = 16;
+    pub const ON_STACK: u8 = 32;
+    pub const RESULT_ADDRESS: u8 = 64;
+    pub const VECTOR_COUNT: u8 = 128;
     pub fn new(ty: Type) -> Param {
         Param { ty, flags: 0, align_log2: 0, deref: 0 }
     }
@@ -365,6 +375,7 @@ pub struct Sig {
     pub params: Vec<Param>,
     pub rets: Vec<Type>,
     pub errs: Option<Vec<Type>>,
+    pub conv: Conv,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

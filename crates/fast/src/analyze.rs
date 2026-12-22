@@ -325,9 +325,10 @@ impl<A: Assign> Scan<'_, A> {
             self.any(v);
         }
         self.list(args);
-        if args.len() > 8 {
-            let mut a = A::default();
-            for p in &self.m.callee_sig(c).params {
+        if args.len() > 6 || self.m.callee_sig(c).conv != Conv::Dream {
+            let sig = self.m.callee_sig(c);
+            let mut a = A::of(sig.conv);
+            for p in &sig.params {
                 (0..A::parts(p.ty)).for_each(|_| _ = a.arg(p));
             }
             self.out = self.out.max(a.stack_bytes());

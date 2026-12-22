@@ -54,7 +54,7 @@ pub fn generate(seed: u64) -> Case {
     let square = r.chance(50);
     params.extend([Param::new(Type::I64); 3]);
     let mut m = Module::default();
-    let mut f = Function { sig: Sig { params: params.clone(), rets: vec![], errs: None }, ..Function::default() };
+    let mut f = Function { sig: Sig { params: params.clone(), rets: vec![], errs: None, conv: Conv::Dream }, ..Function::default() };
     let side = |r: &mut Rng| match r.below(8) {
         0 => r.below(4) as i64,
         1 | 2 => r.pick(&[4, 8, 16, 32]),
@@ -109,7 +109,7 @@ pub fn generate(seed: u64) -> Case {
     p.flags = Param::NONNULL;
     p.deref = size as u32;
     p.align_log2 = MEM_ALIGN.trailing_zeros() as u8;
-    let mut f = Function { sig: Sig { params: vec![p], rets: vec![], errs: None }, ..Function::default() };
+    let mut f = Function { sig: Sig { params: vec![p], rets: vec![], errs: None, conv: Conv::Dream }, ..Function::default() };
     {
         let mut b = Builder::start(&mut f);
         let mem = b.param(0);

@@ -1833,7 +1833,7 @@ impl Gen<'_> {
         p.flags = Param::NONNULL;
         p.deref = MEM_SIZE as u32;
         p.align_log2 = MEM_ALIGN.trailing_zeros() as u8;
-        let sig = Sig { params: vec![p], rets: vec![Type::I64], errs: None };
+        let sig = Sig { params: vec![p], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
         let id = self.m.declare("main", sig.clone(), FuncAttrs::default());
         self.reset(sig);
         let mem = self.f.blocks[Function::ENTRY].params[0];

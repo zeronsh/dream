@@ -65,6 +65,10 @@ fn place(p: abi::Place) -> Place<Reg> {
 }
 impl Assign for Assigner {
     type Reg = Reg;
+    #[inline]
+    fn of(conv: Conv) -> Assigner {
+        Assigner::of(conv)
+    }
     #[inline(always)]
     fn parts(_: Type) -> u32 {
         1
@@ -149,6 +153,9 @@ impl Machine for X64 {
     }
     fn expand(f: &Function) -> Option<Function> {
         f.has_wide_or_masked().then(|| f.halved(true, &|_| false))
+    }
+    fn clobbers(conv: Conv) -> u64 {
+        abi::clobbers(conv).bits()
     }
     #[inline(always)]
     fn keeps(_: Reg, _: Type) -> bool {
@@ -659,10 +666,18 @@ impl Control<X64> for Compiler64<'_> {
         let l = self.epilogue;
         self.a.jmp(l);
     }
-    fn call_to(&mut self, direct: Option<FuncId>) {
+    fn call_to(&mut self, direct: Option<FuncId>, sig: &Sig) {
+        if sig.conv != Conv::Dream && sig.params.iter().all(|p| p.ty.bytes() <= 16) {
+            self.a.vzeroupper();
+        }
         match direct {
             Some(g) => self.a.call(Sym::Func(g)),
             None => self.a.call_rm(Reg::RAX),
+        }
+    }
+    fn before_return(&mut self) {
+        if self.f.sig.conv != Conv::Dream && self.f.sig.rets.iter().all(|t| t.bytes() <= 16) {
+            self.a.vzeroupper();
         }
     }
     fn outcome(&mut self, failed: bool) {

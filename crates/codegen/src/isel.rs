@@ -116,7 +116,7 @@ where
         m,
         f,
         cx,
-        out: MFunc { fallible: f.sig.errs.is_some(), wide, ..Default::default() },
+        out: MFunc { fallible: f.sig.errs.is_some(), returns_to_c: f.sig.conv != Conv::Dream && f.sig.rets.iter().all(|t| t.bytes() <= 16), wide, ..Default::default() },
         vmap: vec![VReg::NONE; nv],
         kmap: if wide { vec![VReg::NONE; nv] } else { vec![] },
         masks: if wide { Isel::<M>::mask_values(f) } else { BitSet::new(0) },
@@ -705,7 +705,7 @@ where
 
     fn entry(&mut self) {
         let f = self.f;
-        let asg = M::args(&f.sig.params);
+        let asg = M::args(f.sig.conv, &f.sig.params);
         self.out.in_args = asg.stack;
         let mut defs = vec![];
         for ((&p, pl), sp) in f.blocks[Function::ENTRY].params.iter().zip(&asg.places).zip(&f.sig.params) {
@@ -840,8 +840,8 @@ where
             }
             Term::Invoke { callee, args, ok, err } => {
                 let sig = self.m.callee_sig(callee);
-                let ok_p = M::rets(&sig.rets);
-                let err_p = M::rets(sig.errs.as_ref().unwrap());
+                let ok_p = M::rets(sig.conv, &sig.rets);
+                let err_p = M::rets(sig.conv, sig.errs.as_ref().unwrap());
                 let mut defs: Vec<Opnd> = vec![];
                 let mut lead = |s: &mut Self, tys: &[Type], places: &[Place], t: Target| -> Vec<VReg> {
                     let mut out = vec![];
@@ -937,7 +937,7 @@ where
         let f = self.f;
         let vals = &f.vals[l];
         let tys: Vec<Type> = vals.iter().map(|v| self.ty(*v)).collect();
-        let pl = M::rets(&tys);
+        let pl = M::rets(f.sig.conv, &tys);
         let mut uses = vec![];
         for (&v, p) in vals.iter().zip(&pl.places) {
             let Place::Reg(r) = *p else { unreachable!() };
@@ -951,7 +951,7 @@ where
     fn call_uses(&mut self, callee: Callee, args: List<Value>) -> (Vec<Opnd>, MInst<M>, Option<Src>, Vec<(VReg, u32)>, u32) {
         let f = self.f;
         let sig = self.m.callee_sig(callee);
-        let asg = M::args(&sig.params);
+        let asg = M::args(sig.conv, &sig.params);
         let mut uses = vec![];
         let mut stack = vec![];
         for (&v, p) in f.vals[args].iter().zip(&asg.places) {
@@ -963,10 +963,10 @@ where
             }
         }
         let clobbers = match callee {
-            Callee::Func(id) => (self.cx.clobbers)(id).map_or(M::CALLER_SAVED, RegSet),
-            Callee::Indirect(..) => M::CALLER_SAVED,
+            Callee::Func(id) => (self.cx.clobbers)(id).map_or(M::clobbered_by(sig.conv), RegSet),
+            Callee::Indirect(..) => M::clobbered_by(sig.conv),
         };
-        self.out.calls.push(CallInfo { target: if let Callee::Func(id) = callee { Some(id) } else { None }, clobbers, });
+        self.out.calls.push(CallInfo { target: if let Callee::Func(id) = callee { Some(id) } else { None }, clobbers, enters_c: sig.conv != Conv::Dream && sig.params.iter().all(|p| p.ty.bytes() <= 16) });
         let imm = self.out.calls.len() as i32 - 1;
         let i = MInst { imm, flags: MInst::<M>::EFFECT | MInst::<M>::READS | MInst::<M>::WRITES, ..MInst::new(M::Op::CALL, 8) };
         let ind = match callee {
@@ -1001,13 +1001,13 @@ where
     }
     fn tail_call(&mut self, callee: Callee, args: List<Value>) {
         let sig = self.m.callee_sig(callee);
-        let need = M::args(&sig.params).stack;
+        let need = M::args(sig.conv, &sig.params).stack;
         let f = self.f;
         let own = f.sig.params.iter().position(|p| p.has(Param::CTX)).map(|k| f.blocks[Function::ENTRY].params[k]);
         let other_context = sig.params.iter().zip(&f.vals[args]).any(|(p, v)| p.has(Param::CTX) && Some(*v) != own);
-        if other_context || need > M::args(&f.sig.params).stack {
-            let rets = M::rets(&sig.rets);
-            let errs = sig.errs.as_ref().map(|e| M::rets(e));
+        if other_context || need > M::args(f.sig.conv, &f.sig.params).stack {
+            let rets = M::rets(sig.conv, &sig.rets);
+            let errs = sig.errs.as_ref().map(|e| M::rets(sig.conv, e));
             let mut defs: Vec<Opnd> = vec![];
             let (ret_types, err_types) = (M::parts(&sig.rets), sig.errs.as_deref().map(M::parts));
             let all = ret_types.iter().zip(&rets.places).chain(err_types.iter().flat_map(|t| t.iter()).zip(errs.iter().flat_map(|e| &e.places)));
@@ -1054,7 +1054,7 @@ where
 
     pub fn call_inst(&mut self, i: InstId, callee: Callee, args: List<Value>) {
         let sig = self.m.callee_sig(callee);
-        let pl = M::rets(&sig.rets);
+        let pl = M::rets(sig.conv, &sig.rets);
         let mut defs = vec![];
         for (v, p) in self.f.insts[i].results().zip(&pl.places) {
             let Place::Reg(r) = *p else { unreachable!() };

@@ -65,6 +65,10 @@ fn place(p: abi::Place) -> Place<Reg> {
 }
 impl Assign for Assigner {
     type Reg = Reg;
+    #[inline]
+    fn of(conv: Conv) -> Assigner {
+        Assigner::of(conv)
+    }
     #[inline(always)]
     fn parts(ty: Type) -> u32 {
         abi::parts(ty)
@@ -555,7 +559,7 @@ impl Control<A64> for Compiler64<'_> {
         self.a.word(BRANCH);
         *self.returns.last_mut().unwrap() = self.a.pos() - 4;
     }
-    fn call_to(&mut self, direct: Option<FuncId>) {
+    fn call_to(&mut self, direct: Option<FuncId>, _: &Sig) {
         match direct {
             Some(g) => self.a.bl_sym(Sym::Func(g)),
             None => self.a.blr(TEMP),

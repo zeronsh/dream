@@ -59,7 +59,7 @@ fn enters(f: &Function, t: Target, lead: usize, results: &mut FxHashMap<Value, u
 fn site(f: &Function, m: &Module, b: Block) -> Option<Site> {
     let returns_alike = |c: Callee| {
         let s = m.callee_sig(c);
-        s.rets == f.sig.rets && s.errs == f.sig.errs
+        s.rets == f.sig.rets && s.errs == f.sig.errs && s.conv == f.sig.conv
     };
     let bd = &f.blocks[b];
     match bd.term {

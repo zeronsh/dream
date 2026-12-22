@@ -2,7 +2,7 @@ use crate::emit::Assembler;
 use crate::frame::Frame;
 use crate::mir::{CLASSES, Class, MFunc, MInst, Remat};
 use dream_cpu::{Cost, Cpu};
-use dream_ir::{Function, Inst, Param, Type};
+use dream_ir::{Conv, Function, Inst, Param, Type};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt::Debug;
@@ -62,6 +62,9 @@ pub enum Place {
 pub struct Assignment {
     pub places: Vec<Place>,
     pub stack: u32,
+}
+pub fn places_are_registers(places: &[Place]) -> bool {
+    places.iter().all(|p| matches!(p, Place::Reg(_)))
 }
 
 pub trait Operation: Copy + PartialEq + Debug + 'static {
@@ -141,8 +144,9 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn frame_bytes(frame: &Frame) -> u32;
     fn name(r: Reg) -> String;
     fn parts(tys: &[Type]) -> Cow<'_, [Type]>;
-    fn args(params: &[Param]) -> Assignment;
-    fn rets(tys: &[Type]) -> Assignment;
+    fn args(conv: Conv, params: &[Param]) -> Assignment;
+    fn rets(conv: Conv, tys: &[Type]) -> Assignment;
+    fn clobbered_by(conv: Conv) -> RegSet;
     fn reads_flags(i: &MInst<Self>) -> bool;
     fn writes_flags(i: &MInst<Self>) -> bool;
     fn is_term(i: &MInst<Self>) -> bool;

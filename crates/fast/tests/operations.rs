@@ -51,7 +51,7 @@ struct Probe<'t> {
 
 fn probe(r: &mut Rng, p: &Probe, prove: bool) -> Option<bool> {
     let mut m = Module::default();
-    let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None };
+    let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
     let main = m.declare("main", sig.clone(), FuncAttrs::default());
     let mut f = Function { sig, ..Default::default() };
     let mut b = Builder::start(&mut f);
@@ -259,7 +259,7 @@ fn shuffles() {
 
 fn memory_program(op: u8, size: i64, dynamic: bool, near: i32) -> (Module, FuncId) {
     let mut m = Module::default();
-    let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None };
+    let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
     let main = m.declare("main", sig.clone(), FuncAttrs::default());
     let mut f = Function { sig, ..Default::default() };
     let mut b = Builder::start(&mut f);
