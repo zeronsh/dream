@@ -85,6 +85,8 @@ impl Parser<'_> {
                 self.expect(GroupClose)?;
                 return Ok(p);
             }
+            Amp | AmpAmp => return self.reference_pattern(),
+            Label => return self.quoted_pattern(),
             _ => return self.unexpected("a pattern"),
         };
         Ok(self.mkp(kind, s))

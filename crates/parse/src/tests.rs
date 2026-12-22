@@ -110,21 +110,21 @@ fn first_error(src: &str) -> String {
 fn messages_explain() {
     for (src, wanted) in [
         ("fn f() { if a = b { c } }", "write `==` to compare"),
-        ("fn f() { a::b }", "written with `.`"),
-        ("fn f() { let x = &y }", "write `mut x` or `move x`"),
+        ("fn f() { a::b }", "joined with a dot: `a.b`"),
+        ("fn f() { let x = &y }", "there is no `&`: a plain argument is only borrowed, so write `y`"),
         ("fn f() { x++ }", "write `x += 1`"),
-        ("fn f() { if a { b } elif c { d } }", "write `else if`"),
-        ("fn f() { let match = 1 }", "`match` is a keyword"),
-        ("func f() { }", "start with `fn`"),
+        ("fn f() { if a { b } elif c { d } }", "is written `else if`"),
+        ("fn f() { let match = 1 }", "`match` is a word of the language"),
+        ("func f() { }", "a function starts with `fn`"),
         ("fn f() { a < b < c }", "cannot be chained"),
-        ("fn f() { \"a}\" }", "write `\\}`"),
+        ("fn f() { \"a}\" }", "is written `\\}`"),
         ("fn f() { \"{}\" }", "empty `{}`"),
         ("fn f() { 0..= }", "needs an upper end"),
         ("fn f() { 12xyz }", "not an integer type"),
         ("fn f() { 0x }", "has no digits"),
-        ("fn f(x) { }", "expected `:` and a type"),
-        ("fn f() u32 { }", "a clause or the body"),
-        ("fn a() {\n  if x {\n    y\n}\nfn b() {}", "the indentation suggests"),
+        ("fn f(x) { }", "the type of `x` is missing"),
+        ("fn f() u32 { }", "the return type is written `-> u32`"),
+        ("fn a() {\n  if x {\n    y\n}\nfn b() {}", "seems to be missing before this"),
     ] {
         let e = first_error(src);
         assert!(e.contains(wanted), "{src}: {e}");

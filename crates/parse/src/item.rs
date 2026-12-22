@@ -8,7 +8,7 @@ impl Parser<'_> {
             if self.at_end() {
                 return out;
             }
-            let _ = self.unexpected::<()>("an item");
+            let _ = self.unexpected::<()>("a declaration such as `fn`, `struct`, `enum` or `use`");
             self.bump();
         }
     }
@@ -91,9 +91,13 @@ impl Parser<'_> {
     }
     fn item_unguarded(&mut self) -> R<ItemId> {
         let start = self.i;
+        self.item_start = start;
         let s = self.span();
         let attrs = self.attrs()?;
         let is_pub = self.eat(KwPub);
+        if is_pub && self.at(LParen) {
+            self.restricted_pub();
+        }
         let (name, kind) = self.item_kind(s)?;
         let tokens = TokenRange { start: start as u32, end: self.i as u32 };
         Ok(self.ast.items.push(Item { kind, name, span: self.spanning(s), is_pub, attrs, tokens }))
@@ -119,7 +123,7 @@ impl Parser<'_> {
         Ok(self.ast.attrs.extend(v))
     }
 
-    fn item_kind(&mut self, s: Span) -> R<(Name, ItemKind)> {
+    pub(crate) fn item_kind(&mut self, s: Span) -> R<(Name, ItemKind)> {
         let t = self.tok();
         match t.kind {
             KwFn => self.func(FnFlavor::Normal),
@@ -151,7 +155,13 @@ impl Parser<'_> {
                 let name = self.ident()?;
                 let generics = self.generics()?;
                 let bounds = if self.eat(Colon) { self.bounds()? } else { List::EMPTY };
+                if matches!(self.peek(), KwStruct | KwEnum | KwTrait | Ident) && !self.cur.nl {
+                    return self.keyword_after_name(name);
+                }
                 let ty = if self.eat(Eq) { self.ty()? } else { TyId::NONE };
+                if self.at(Pipe) {
+                    self.union_type()?;
+                }
                 Ok((name, ItemKind::TypeAlias { generics, ty, bounds }))
             }
             KwConst => {
@@ -201,16 +211,17 @@ impl Parser<'_> {
                 Ok((Name { sym: n.sym(), span: n.span() }, ItemKind::Test { body }))
             }
             Ident => {
+                let at = self.i;
                 let path = self.path(true)?;
-                if !self.at(Bang) {
-                    self.seek(self.i - 1);
-                    return self.unexpected("an item");
+                if !self.at(Bang) || self.nth(1).kind == Ident {
+                    self.seek(at);
+                    return self.foreign_item(s);
                 }
                 self.bump();
                 let tokens = self.token_block()?;
                 Ok((Name::NONE, ItemKind::MacroCall { path, tokens }))
             }
-            _ => self.unexpected("an item"),
+            _ => self.foreign_item(s),
         }
     }
 
@@ -241,8 +252,13 @@ impl Parser<'_> {
         let mut children = vec![];
         let mut braced = false;
         loop {
+            if self.at(Star) {
+                return self.star_import(&path);
+            }
             path.push(self.ident()?);
-            if !self.eat(Dot) {
+            if self.at_colons() {
+                self.colons();
+            } else if !self.eat(Dot) {
                 break;
             }
             if self.at(LBrace) {
@@ -265,6 +281,9 @@ impl Parser<'_> {
             return Ok((name, ItemKind::Struct { generics, fields, linear, tuple: true }));
         }
         self.wheres(&mut generics)?;
+        if !self.cur.nl && matches!(self.peek(), Colon | Ident) {
+            self.inheritance();
+        }
         let fields = if self.at(LBrace) { self.record_fields()? } else { List::EMPTY };
         Ok((name, ItemKind::Struct { generics, fields, linear, tuple: false }))
     }
@@ -273,9 +292,14 @@ impl Parser<'_> {
         self.delimited(LBrace, true, |p| {
             let attrs = p.attrs()?;
             p.eat(KwPub);
+            if p.at(KwFn) {
+                return p.method_in_struct();
+            }
             let name = p.ident()?;
-            p.expect(Colon)?;
-            let ty = p.ty()?;
+            let ty = if p.eat(Colon) { p.ty()? } else { p.untyped_parameter(name, true)? };
+            if p.at(Pipe) {
+                p.union_type()?;
+            }
             let default = if p.eat(Eq) { p.expr()? } else { ExprId::NONE };
             Ok(FieldDecl { name, ty, default, attrs })
         }, |p, f| p.fields.push(f))?;
@@ -299,11 +323,17 @@ impl Parser<'_> {
             LBrace if !self.tok().nl => (self.record_fields()?, VariantShape::Record),
             _ => (List::EMPTY, VariantShape::Unit),
         };
+        if self.at(Eq) {
+            self.numbered_variant()?;
+        }
         Ok(VariantDecl { name, fields, shape, attrs })
     }
 
     fn generics(&mut self) -> R<Generics> {
         if !self.at(Lt) {
+            if self.at(LBracket) && !self.cur.nl && !self.cur.ws {
+                self.bracketed_generics();
+            }
             return Ok(Generics::default());
         }
         self.within(false, Self::generic_params)
@@ -313,6 +343,10 @@ impl Parser<'_> {
         if self.at(Lt) {
             self.bump();
             while !self.at_gt() {
+                if self.at(Label) {
+                    self.lifetime();
+                    continue;
+                }
                 if self.eat(KwConst) {
                     let name = self.ident()?;
                     self.expect(Colon)?;
@@ -345,6 +379,10 @@ impl Parser<'_> {
                 if !self.eat(Comma) {
                     break;
                 }
+                if matches!(self.peek(), LBrace | KwWhere | KwNeeds | KwFails | KwRequires | KwEnsures) {
+                    self.trailing_comma();
+                    break;
+                }
             }
         }
         if v.len() != had {
@@ -375,10 +413,29 @@ impl Parser<'_> {
     }
     fn func(&mut self, flavor: FnFlavor) -> R<(Name, ItemKind)> {
         if flavor == FnFlavor::Macro { self.expect(KwMacro)? } else { self.expect(KwFn)? };
+        self.func_after_keyword(flavor)
+    }
+    pub(crate) fn func_after_keyword(&mut self, flavor: FnFlavor) -> R<(Name, ItemKind)> {
+        if self.at(LParen) {
+            self.method_receiver();
+        }
         let name = self.member_name()?;
         let mut generics = self.generics()?;
+        if self.at(LBrace) {
+            return self.unexpected("the parameters in `( )`, which are written even if there are none");
+        }
         let params = self.params()?;
-        let ret = if self.eat(Arrow) { self.ty()? } else { TyId::NONE };
+        let parameters = self.prev;
+        let mut ret = if self.eat(Arrow) {
+            self.ty()?
+        } else if !self.cur.nl && matches!(self.peek(), Colon | Eq | FatArrow | Ident | LBracket | LParen | Star | Amp) {
+            self.return_type_without_arrow()?
+        } else {
+            TyId::NONE
+        };
+        if self.at(Pipe) {
+            self.union_type()?;
+        }
         let (mut needs, mut fails) = (List::EMPTY, List::EMPTY);
         let (mut requires, mut ensures) = (vec![], vec![]);
         let mut groups = 0;
@@ -403,6 +460,7 @@ impl Parser<'_> {
                     ensures.push(self.in_head(|p| p.expr())?);
                 }
                 KwWhere => self.wheres(&mut generics)?,
+                Arrow if ret.is_none() => ret = self.late_return_type(parameters)?,
                 GroupOpen if matches!(self.nth(1).kind, KwNeeds | KwFails | KwRequires | KwEnsures | KwWhere | GroupOpen) => {
                     self.bump();
                     groups += 1;
@@ -427,7 +485,10 @@ impl Parser<'_> {
                 b
             }
             _ if self.tok().nl || matches!(self.peek(), RBrace | Eof | Semi | GroupClose | GroupOpen) => ExprId::NONE,
-            _ => return self.unexpected("a clause or the body in `{ }`"),
+            _ => {
+                self.missing_body()?;
+                self.block()?
+            }
         };
         let body_tokens = TokenRange { start, end: self.i as u32 };
         Ok((name, ItemKind::Fn(FnDecl { flavor, generics, params, ret, needs, fails, requires, ensures, body, body_tokens })))
@@ -435,15 +496,21 @@ impl Parser<'_> {
     fn params(&mut self) -> R<List<Param>> {
         let from = self.params.len();
         self.delimited(LParen, false, |p| {
+            if p.at(Amp) {
+                p.reference_parameter();
+            }
             let mode = p.mode();
             let name = p.ident()?;
             let ty = if p.eat(Colon) {
-                p.ty()?
+                if matches!(p.peek(), Amp | Star) { p.reference_type(Some((name, mode)))? } else { p.ty()? }
             } else if name.sym == sym::SELF_VALUE {
                 TyId::NONE
             } else {
-                return p.unexpected("`:` and a type");
+                p.untyped_parameter(name, false)?
             };
+            if p.at(Pipe) {
+                p.union_type()?;
+            }
             let default = if p.eat(Eq) { p.expr()? } else { ExprId::NONE };
             Ok(Param { name, mode, ty, default })
         }, |p, x| p.params.push(x))?;

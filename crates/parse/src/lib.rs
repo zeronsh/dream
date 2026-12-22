@@ -1,5 +1,6 @@
 pub mod dump;
 mod expr;
+mod foreign;
 mod item;
 pub mod lexer;
 pub mod packed;
@@ -43,7 +44,8 @@ pub fn parse_lexed(id: FileId, lexed: lexer::Lexed, lazy: bool) -> (Ast, Vec<Dia
     let mut p = Parser::new(&mut ast, &tokens, TokenRange { start: 0, end: n as u32 - 1 });
     p.lazy = lazy && diags.is_empty();
     let root = p.root_items();
-    diags.extend(p.diags.drain(..).filter(|d| d.span.lo < damaged.lo || d.span.lo >= damaged.hi));
+    let end = tokens.last().map_or(u32::MAX, |t| t.lo);
+    diags.extend(p.diags.drain(..).filter(|d| damaged.is_none() || d.span.lo < damaged.lo || d.span.lo >= damaged.hi && d.span.lo < end));
     ast.root = root;
     ast.tokens = tokens;
     (ast, diags)
@@ -131,6 +133,8 @@ pub struct Parser<'a> {
     site: usize,
     depth: u32,
     last_error: u32,
+    item_start: usize,
+    mentioned: Vec<(usize, String)>,
     exprs: Vec<ExprId>,
     pats: Vec<PatId>,
     tys: Vec<TyId>,
@@ -167,6 +171,8 @@ impl<'a> Parser<'a> {
             site: 0,
             depth: 0,
             last_error: u32::MAX,
+            item_start: start,
+            mentioned: vec![],
             exprs: vec![],
             pats: vec![],
             tys: vec![],
@@ -275,7 +281,7 @@ impl<'a> Parser<'a> {
             Char | Byte => "a character".into(),
             ByteStr => "a byte string".into(),
             Unknown => format!("the unknown character `{}`", t.sym()),
-            GroupOpen | GroupClose => "the edge of spliced code".into(),
+            GroupOpen | GroupClose => "the edge of inserted code".into(),
             k if k.is_keyword() => format!("the keyword `{}`", k.text()),
             k => format!("`{}`", k.text()),
         }
@@ -284,30 +290,16 @@ impl<'a> Parser<'a> {
     fn unexpected<T>(&mut self, wanted: &str) -> R<T> {
         let t = self.cur;
         let mut d = Diag::error("E0010", t.span(), format!("expected {wanted}, found {}", Self::describe(t)));
-        if let Some(n) = self.hint(t) {
+        if let Some(n) = Self::hint(t, matches!(wanted, "a name" | "a pattern")) {
             d = d.note(n);
         }
         self.report(d);
         Err(())
     }
-    fn hint(&self, t: Token) -> Option<String> {
-        let prev = if self.i > 0 { self.toks[self.i - 1].kind } else { Eof };
-        let adjacent = !t.ws && !t.nl;
-        let text = |t: Token| if t.kind == Ident { t.sym().as_str() } else { "" };
+    fn hint(t: Token, names: bool) -> Option<String> {
         Some(match t.kind {
-            Colon if prev == Colon && adjacent || self.nth(1).kind == Colon && !self.nth(1).ws => "paths are written with `.`, not `::`".into(),
-            Amp => "there are no reference expressions: write `mut x` or `move x` at the call, or just `x` to borrow".into(),
-            Plus if prev == Plus && adjacent => "there is no `++`: write `x += 1`".into(),
-            Arrow if prev == RParen => "the return type goes right after the parameters, before the clauses".into(),
             Unknown => "this character is not part of the language".into(),
-            Ident if matches!(text(t), "elif" | "elseif") => "write `else if`".into(),
-            Ident if matches!(text(t), "and" | "or" | "not") => "write `&&`, `||` or `!`".into(),
-            Ident if matches!(text(t), "func" | "function" | "def" | "fun") => "functions start with `fn`".into(),
-            Ident if matches!(text(t), "class" | "interface") => "use `struct` for data, `trait` for shared behaviour and `service` for effects".into(),
-            Ident if matches!(text(t), "import" | "include") => "imports are written `use path.name`".into(),
-            Ident if matches!(text(t), "async" | "await") => "pausing is a service: use `Io.spawn` and `Io.wait`".into(),
-            Ident if matches!(text(t), "unsafe") => "there is no `unsafe`".into(),
-            k if k.is_keyword() => format!("`{}` is a keyword and cannot be used as a name", k.text()),
+            k if k.is_keyword() && names => format!("`{}` is a word of the language and cannot be used as a name", k.text()),
             _ => return None,
         })
     }
@@ -381,7 +373,11 @@ impl<'a> Parser<'a> {
             if self.eat(Comma) || self.at(close) || groups > 0 && self.at(GroupClose) || newlines && (self.eat(Semi) || self.cur.nl) || self.at(GroupOpen) {
                 continue;
             }
-            let _ = self.unexpected::<()>(&format!("`,` or `{}`", close.text()));
+            match self.stray(at) {
+                Some(Ok(())) if self.eat(Comma) || self.at(close) || newlines && self.cur.nl => continue,
+                Some(Err(())) => {}
+                _ => _ = self.unexpected::<()>(&format!("`,` or `{}`", close.text())),
+            }
             if !newlines || !self.recover_in_list(at, close) {
                 return Err(());
             }

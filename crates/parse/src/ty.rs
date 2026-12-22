@@ -10,7 +10,11 @@ impl Parser<'_> {
     }
     fn ty_unguarded(&mut self) -> R<TyId> {
         let s = self.span();
+        let start = self.i;
         let mut kind = self.ty_kind()?;
+        while self.at(LBracket) && !self.cur.ws && !self.cur.nl {
+            self.bracketed_type(start)?;
+        }
         while self.at(Question) && !self.line_break() {
             let inner = self.ast.tys.push(Ty { kind, span: self.spanning(s) });
             self.bump();
@@ -39,6 +43,10 @@ impl Parser<'_> {
             Ident => TyKind::Path(self.path(true)?),
             LBracket => {
                 self.bump();
+                if self.at(RBracket) {
+                    self.empty_bracket_type()?;
+                    return Ok(TyKind::Infer);
+                }
                 let k = self.within(false, |p| {
                     let el = p.ty()?;
                     Ok(if p.eat(Semi) { TyKind::Array(el, p.expr()?) } else { TyKind::Slice(el) })
@@ -60,6 +68,11 @@ impl Parser<'_> {
                 TyKind::Mut(self.ty()?)
             }
             KwFn | KwMove => self.fn_ty()?,
+            Amp | Star => {
+                let t = self.reference_type(None)?;
+                self.ast.tys[t].kind
+            }
+            KwImpl => self.abstract_type()?,
             GroupOpen => {
                 self.bump();
                 let t = self.within(false, |p| p.ty())?;
@@ -130,7 +143,7 @@ impl Parser<'_> {
     pub fn path(&mut self, ty: bool) -> R<Path> {
         let t = self.cur;
         let next = self.nth(1).kind;
-        if t.kind == Ident && next != Lt && (!ty || next != Dot) {
+        if t.kind == Ident && next != Lt && (!ty || next != Dot && next != Colon && (next != Ident || self.nth(1).nl)) {
             self.bump();
             let start = self.ast.segs.raw.len() as u32;
             self.ast.segs.raw.push(PathSeg { name: Name { sym: t.sym(), span: t.span() }, args: List::EMPTY });
@@ -144,7 +157,24 @@ impl Parser<'_> {
         loop {
             let name = self.ident()?;
             let generic = self.at(Lt) && if ty { is_type_name(name.sym) || name.sym == sym::PTR } else { self.generic_args_ahead() };
-            let args = if generic { self.generic_args()? } else { List::EMPTY };
+            if ty && self.at(Ident) && !self.cur.nl && name.sym.as_str() == "dyn" {
+                self.segs.truncate(from);
+                self.seek(self.i - 1);
+                self.abstract_type()?;
+                return Ok(Path { segs: List::EMPTY, span: s });
+            }
+            let mut args = if generic { self.generic_args()? } else { List::EMPTY };
+            if ty && self.at_colons() {
+                self.colons();
+                if self.at(Lt) {
+                    args = self.generic_args()?;
+                }
+                self.segs.push(PathSeg { name, args });
+                if self.at(Ident) {
+                    continue;
+                }
+                break;
+            }
             self.segs.push(PathSeg { name, args });
             if !ty || !self.at(Dot) || self.nth(1).kind != Ident {
                 break;
@@ -180,6 +210,10 @@ impl Parser<'_> {
         let from = self.gargs.len();
         self.within(false, |p| {
             while !p.at_gt() {
+                if p.at(Label) {
+                    p.lifetime();
+                    continue;
+                }
                 let a = match p.peek() {
                     Int | LBrace | KwTrue | KwFalse => GenericArg::Const(p.primary()?),
                     _ => GenericArg::Ty(p.ty()?),

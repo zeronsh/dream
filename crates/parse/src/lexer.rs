@@ -87,6 +87,7 @@ struct Lexer<'a> {
     buf: String,
     open: Vec<u32>,
     unbalanced: bool,
+    endless: Option<u32>,
     depth: u32,
     cache: Box<Cache>,
 }
@@ -107,6 +108,7 @@ pub fn lex(src: &str, base: u32) -> Lexed {
         buf: String::new(),
         open: Vec::with_capacity(64),
         unbalanced: false,
+        endless: None,
         depth: 0,
         cache: Cache::take(),
     };
@@ -114,7 +116,13 @@ pub fn lex(src: &str, base: u32) -> Lexed {
     l.nl = true;
     l.i = src.len();
     l.push(Eof, src.len(), sym::EMPTY);
-    let damaged = if l.unbalanced || !l.open.is_empty() { l.explain_brackets() } else { Span::NONE };
+    let damaged = if let Some(at) = l.endless {
+        Span::new(at, u32::MAX)
+    } else if l.unbalanced || !l.open.is_empty() {
+        l.explain_brackets()
+    } else {
+        Span::NONE
+    };
     l.cache.give_back();
     let lexed = Lexed { tokens: l.out, sites: l.sites, diags: l.diags, damaged };
     scan::recycle(bytes);
@@ -156,14 +164,14 @@ impl Lexer<'_> {
         let Some(i) = token::link_brackets(&mut self.out, 0..n) else { return Span::NONE };
         let t = self.out[i];
         if !t.kind.is_open() {
-            self.diags.push(Diag::error("E0001", t.span(), format!("unmatched `{}`", t.kind.text())));
+            self.diags.push(Diag::error("E0001", t.span(), format!("this `{}` closes nothing", t.kind.text())));
             let end = self.out[i + 1..].iter().find(|t| t.nl).map_or(t.hi, |t| t.lo);
             return Span::new(t.lo, end);
         }
-        let mut d = Diag::error("E0001", t.span(), format!("unclosed `{}`", t.kind.text()));
+        let mut d = Diag::error("E0001", t.span(), format!("this `{}` is never closed", t.kind.text()));
         let mut end = u32::MAX;
         if let Some(j) = self.suspect_line(i) {
-            d = d.label(self.out[j].span(), "the indentation suggests it should have been closed before this");
+            d = d.label(self.out[j].span(), format!("the `{}` seems to be missing before this", t.kind.closer().text()));
             self.out[i].val = j as u32 - 1;
             let mut k = j;
             while self.out[k].kind.is_open() || !self.out[k].kind.is_close() && self.out[k].kind != Eof {
@@ -383,7 +391,7 @@ impl Lexer<'_> {
             }
         }
         self.i = self.n;
-        self.err(s, "E0002", "unterminated block comment");
+        self.err(s, "E0002", "this comment is never closed with `*/`");
     }
 
     #[cold]
@@ -445,7 +453,7 @@ impl Lexer<'_> {
                             break;
                         }
                         _ if self.i >= self.n => {
-                            self.err(s, "E0003", "unterminated byte string");
+                            self.err(s, "E0003", "this byte string is never closed");
                             break;
                         }
                         b'\\' => {
@@ -489,7 +497,7 @@ impl Lexer<'_> {
                     }
                     None => {
                         self.i = self.n;
-                        self.err(s, "E0003", "unterminated raw string");
+                        self.err(s, "E0003", "this raw string is never closed");
                     }
                 }
                 true
@@ -516,7 +524,7 @@ impl Lexer<'_> {
                         v as char
                     }
                     _ => {
-                        self.err(s, "E0004", "invalid `\\x` escape");
+                        self.err(s, "E0004", if bytes { "`\\x` needs two hexadecimal digits" } else { "`\\x` needs two hexadecimal digits up to `7f`; other characters are written `\\u{e9}`" });
                         '?'
                     }
                 }
@@ -530,7 +538,7 @@ impl Lexer<'_> {
                         v
                     }
                     None => {
-                        self.err(s, "E0004", "invalid unicode escape");
+                        self.err(s, "E0004", "`\\u{..}` needs the hexadecimal number of a character");
                         '?'
                     }
                 }
@@ -540,7 +548,7 @@ impl Lexer<'_> {
                 while !self.src.is_char_boundary(self.i) {
                     self.i += 1;
                 }
-                self.err(s, "E0004", "unknown escape");
+                self.err(s, "E0004", "there is no such escape: write `\\\\` for a backslash");
                 '?'
             }
         };
@@ -584,7 +592,7 @@ impl Lexer<'_> {
                     if self.at(0) == b'}' {
                         self.i += 1;
                     } else {
-                        self.err(start, "E0003", "unterminated interpolation in string");
+                        self.err(start, "E0003", "a `{` in this string is never closed; a plain brace is written `\\{`");
                         self.push(StrTail, seg, sym::EMPTY);
                         break;
                     }
@@ -592,14 +600,17 @@ impl Lexer<'_> {
                 b'}' => {
                     let at = self.i;
                     self.i += 1;
-                    self.err(at, "E0005", "unescaped `}` in string; write `\\}`");
+                    self.err(at, "E0005", "a `}` in a string is written `\\}`");
+                    if let Some(d) = self.diags.last_mut() {
+                        d.fix.push((d.span, "\\}".into()));
+                    }
                 }
                 c if self.i < self.n => {
                     buf.push(c as char);
                     self.i += 1;
                 }
                 _ => {
-                    self.err(start, "E0003", "unterminated string");
+                    self.endless_string(start);
                     let y = Symbol::intern(&buf);
                     self.push(if first { Str } else { StrTail }, seg, y);
                     break;
@@ -607,6 +618,20 @@ impl Lexer<'_> {
             }
         }
         self.buf = buf;
+    }
+
+    #[cold]
+    fn endless_string(&mut self, last: usize) {
+        let inverted = |t: &&Token| {
+            let (lo, hi) = ((t.lo - self.base) as usize, (t.hi - self.base) as usize);
+            matches!(t.kind, Str | StrTail) && self.b[lo..hi].contains(&b'\n') && CLASS[self.b[hi] as usize] == Class::Word
+        };
+        let start = self.out.iter().find(inverted).map_or(last, |t| (t.lo - self.base) as usize);
+        let line = self.src[start..].lines().next().unwrap_or("").trim_end();
+        let span = Span::new(self.base + start as u32, self.base + (start + line.len().max(1)) as u32);
+        self.diags.retain(|d| d.span.lo < span.lo);
+        self.diags.push(Diag::error("E0003", span, "this string is never closed"));
+        self.endless = Some(span.lo);
     }
 
     fn quote_char(&mut self, start: usize, byte: bool) {
@@ -634,7 +659,7 @@ impl Lexer<'_> {
             let mut t = [0u8; 4];
             let y = self.cache.any(c.encode_utf8(&mut t));
             if byte && c as u32 > 255 {
-                self.err(start, "E0004", "byte literal out of range");
+                self.err(start, "E0004", "a byte is a character up to `\\xff`");
             }
             return self.push(if byte { Byte } else { Char }, start, y);
         }

@@ -189,6 +189,7 @@ fn edited(sources: &SourceMap, fix: &[(Span, String)]) -> Option<Vec<String>> {
     }
     let mut out: Vec<String> = vec![];
     let mut i = 0;
+    let mut done = None;
     while i < edits.len() {
         let from = f.text[..edits[i].0].rfind('\n').map_or(0, |p| p + 1);
         let mut new = String::new();
@@ -205,6 +206,10 @@ fn edited(sources: &SourceMap, fix: &[(Span, String)]) -> Option<Vec<String>> {
             }
         }
         new.push_str(&f.text[at..to]);
+        if done.is_some_and(|d| d + 1 != from) {
+            return None;
+        }
+        done = Some(to);
         out.extend(new.lines().map(|l| printable(l).trim_end().to_owned()).filter(|l| !l.trim().is_empty()));
     }
     let indent = out.iter().map(|l| l.len() - l.trim_start().len()).min().unwrap_or(0);
