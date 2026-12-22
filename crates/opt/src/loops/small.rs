@@ -69,7 +69,7 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
                 Inst::Ck(_, a, _) if f.ty(a) == Type::I64 => checked.push((l, i)),
                 Inst::Check(c, _) => {
                     if let Some(Inst::Cmp(Cc::Ult | Cc::Ule | Cc::Ugt | Cc::Uge, a, b)) = f.def_inst(c) {
-                        indices.extend([a, b].iter().filter(|v| f.ty(**v) == Type::I64 && n.defined_in(top, **v) && n.loops.of[n.home[**v]] != top));
+                        indices.extend([a, b].iter().filter(|v| f.ty(**v) == Type::I64 && n.defined_in(top, **v)));
                         lengths.extend([a, b].iter().filter(|v| f.ty(**v) == Type::I64 && f.as_iconst(**v).is_none() && !n.defined_in(top, **v)));
                     }
                 }
@@ -126,7 +126,12 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
 fn grids(f: &Function, n: &Nest, top: LoopId, indices: &[Value]) -> Vec<Value> {
     let mut s = Scev::new(f, n);
     let row = Fac::new(FacKind::Iter(top));
-    indices.iter().copied().filter(|v| s.poly(*v).terms().iter().any(|m| m.b != Fac::ONE && (m.a == row || m.b == row))).collect()
+    let fixed = |x: Fac| matches!(x.kind(), FacKind::Val(v) if !n.defined_in(top, v));
+    let far = |s: &mut Scev, v: Value| {
+        let p = s.poly(v);
+        if n.loops.of[n.home[v]] == top { p.terms().iter().any(|m| m.b == Fac::ONE && m.k > 1 && fixed(m.a)) } else { p.terms().iter().any(|m| m.b != Fac::ONE && (m.a == row || m.b == row)) }
+    };
+    indices.iter().copied().filter(|v| far(&mut s, *v)).collect()
 }
 
 fn enter(f: &mut Function, n: &Nest, w: &World) {

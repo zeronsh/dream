@@ -272,3 +272,25 @@ fn a_short_rest_is_a_vector_that_overlaps_the_last_one() {
         assert_eq!(once, wanted, "@{name}:\n{}", print::function(Some(&m), name, &f));
     }
 }
+
+fn optimized(m: &Module, name: &str) -> Function {
+    let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
+    dream_opt::loops::optimize(&mut f, m);
+    f.compact();
+    f
+}
+
+#[test]
+fn columns_with_a_checked_distance_are_vectorized() {
+    let m = parse::parse_module(include_str!("loops/short.ir")).unwrap();
+    let f = optimized(&m, "columns");
+    let stores = f.blocks.iter().flat_map(|b| &b.insts).filter(|i| matches!(f.insts[**i].op, dream_ir::Inst::Store(v, ..) if f.ty(v).is_vector())).count();
+    assert!(stores >= 2, "{}", print::function(Some(&m), "columns", &f));
+}
+
+#[test]
+fn a_nest_of_short_loops_becomes_straight_code() {
+    let m = parse::parse_module(include_str!("loops/nests.ir")).unwrap();
+    let f = optimized(&m, "product_of_three");
+    assert!(f.blocks.iter().all(|b| matches!(b.term, dream_ir::Term::Jump(_) | dream_ir::Term::Ret(_))), "{}", print::function(Some(&m), "product_of_three", &f));
+}

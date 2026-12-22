@@ -163,3 +163,43 @@ b8:
 b9:
   ret
 }
+
+func @product_of_three(v0: ptr readonly nonnull, v1: ptr readonly nonnull, v2: ptr noalias nonnull) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 3
+  v6 = iconst.i32 0
+  jump b1(v3)
+b1(v7: i64):
+  v8 = mul v7, v5
+  jump b2(v3)
+b2(v9: i64):
+  jump b3(v3, v6)
+b3(v10: i64, v11: i32):
+  v12 = add v8, v10
+  v13 = addr v0 + v12 * 4 + 0
+  v14 = load.i32 v13 + 0 align 4
+  v15 = mul v10, v5
+  v16 = add v15, v9
+  v17 = addr v1 + v16 * 4 + 0
+  v18 = load.i32 v17 + 0 align 4
+  v19 = mul v14, v18
+  v20 = add v11, v19
+  v21 = add v10, v4
+  v22 = cmp.ult v21, v5
+  br v22, b3(v21, v20), b4
+b4:
+  v23 = add v8, v9
+  v24 = addr v2 + v23 * 4 + 0
+  store v20, v24 + 0 align 4
+  v25 = add v9, v4
+  v26 = cmp.ult v25, v5
+  br v26, b2(v25), b5
+b5:
+  v27 = add v7, v4
+  v28 = cmp.ult v27, v5
+  br v28, b1(v27), b6
+b6:
+  ret
+}

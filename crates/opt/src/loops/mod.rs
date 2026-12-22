@@ -40,6 +40,8 @@ pub fn early(f: &mut Function, k: &mut Known, m: &Module) -> bool {
     c
 }
 
+const LEVELS_UNROLLED: usize = 3;
+
 pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     let mut c = canon::run(f, k);
     c |= small::run(f, k);
@@ -63,7 +65,10 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
         c = true;
         canon::simplify(f, k);
     }
-    if unroll::full(f, k) {
+    for _ in 0..LEVELS_UNROLLED {
+        if !unroll::full(f, k) {
+            break;
+        }
         c = true;
         canon::run(f, k);
         licm::run(f, k, m);
