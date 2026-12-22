@@ -19,6 +19,7 @@ struct Use {
 }
 
 const ATTRIBUTES: [dream_base::Symbol; 7] = [sym::INLINE, sym::COLD, sym::NOINLINE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED];
+const HARMLESS_INTRINSICS: [&str; 7] = ["size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
 const STD_ATTRIBUTES: [dream_base::Symbol; 8] = [sym::INTRINSIC, sym::LANG, sym::ROOT, sym::NATIVE, sym::INTERNAL, sym::SEALED, sym::MOVES, sym::NEVER_LOSES];
 
 impl<'a> Collector<'a> {
@@ -139,7 +140,7 @@ impl<'a> Collector<'a> {
                     self.diags.push(Diag::error("E0104", at.name.span, format!("`@{name}` can only be used inside std")));
                     continue;
                 }
-                self.cx.p.defs[d].internal |= name == sym::INTERNAL;
+                self.cx.p.defs[d].internal |= name == sym::INTERNAL || name == sym::INTRINSIC && !HARMLESS_INTRINSICS.contains(&it.name.sym.as_str());
                 self.cx.p.defs[d].sealed |= name == sym::SEALED;
             } else if !derives && !ATTRIBUTES.contains(&name) {
                 self.diags.push(Diag::error("E0104", at.name.span, format!("there is no attribute `@{name}`")));

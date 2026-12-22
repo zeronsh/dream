@@ -26,6 +26,7 @@ pub fn exit(code: i32) -> never {
     loop { syscall(SYS_EXIT_GROUP, code as u32 as usize, 0, 0, 0, 0, 0) }
 }
 
+@internal
 pub fn write_all(fd: i32, text: str) -> bool {
     let bytes = str_bytes(text)
     var at = slice_ptr(bytes).address()
@@ -104,6 +105,7 @@ pub fn c_str(at: usize) -> str {
     str_from_bytes(slice_from_raw(p, n))
 }
 
+@internal
 @lang("rt.args")
 pub fn args() -> [str] {
     let stack = entry_stack()

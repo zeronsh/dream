@@ -368,6 +368,7 @@ pub service Fs {
 
 const BLOCK: usize = 65536
 
+@sealed
 pub linear struct Reader {
     file: File
     block: Vec<u8>
@@ -433,6 +434,7 @@ impl Reader {
     }
 }
 
+@sealed
 pub linear struct Writer {
     file: File
     block: Vec<u8>

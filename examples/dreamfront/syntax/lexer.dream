@@ -369,7 +369,7 @@ impl Lexer {
             let value: Option<u32> = self.source[self.at..self.at + 2].to_int(16)
             if value is Some(v) && (bytes || v < 128) {
                 self.at += 2
-                return v as char
+                return v as u8 as char
             }
         }
         self.wrong(start, 4, "invalid `\\x` escape")

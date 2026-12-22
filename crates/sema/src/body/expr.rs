@@ -779,10 +779,15 @@ impl<'a> Fcx<'a> {
             }
         }
         let numeric = |t: Ty| t.is_numeric();
+        let in_std = self.cx.in_std(self.owner);
+        if kind == Some(Kind::Int) && to == Ty::CHAR && matches!(self.body.exprs[v].kind, ExprKind::Int(0..=255)) {
+            self.s.infer.unify(from, Ty::U8);
+            return self.push(ExprKind::Cast(v), to, span);
+        }
         let ok = match (from.kind(), to.kind()) {
-            (_, _) if kind.is_some() => numeric(to) || to == Ty::CHAR,
+            (_, _) if kind.is_some() => numeric(to),
             (TyKind::Bool | TyKind::Char, TyKind::Int(_)) => true,
-            (TyKind::Int(_), TyKind::Char) => true,
+            (TyKind::Int(i), TyKind::Char) => i == IntTy::U8 || in_std,
             (TyKind::Ptr(_), TyKind::Ptr(_)) => true,
             (TyKind::Adt(d, _), TyKind::Int(_)) => {
                 let a = &self.cx.p.adts[&d];
@@ -791,7 +796,9 @@ impl<'a> Fcx<'a> {
             _ => numeric(from) && numeric(to) || from == to,
         };
         if !ok {
-            self.diags.push(Diag::error("E0209", span, format!("`{}` cannot be converted to `{}` with `as`", self.show(from), self.show(to))));
+            let d = Diag::error("E0209", span, format!("`{}` cannot be converted to `{}` with `as`", self.show(from), self.show(to)));
+            let is_number = matches!(from.kind(), TyKind::Int(_)) || kind == Some(Kind::Int);
+            self.diags.push(if to == Ty::CHAR && is_number { d.note("not every number is a character: `char.from_u32(x)` gives `None` for the others, and a `u8` can be converted") } else { d });
             return self.error(span);
         }
         self.push(ExprKind::Cast(v), to, span)

@@ -1,0 +1,21 @@
+error[E0209]: `u32` cannot be converted to `char` with `as`
+  --> tests/fail/numbers_that_are_no_characters.dream:10:25
+   |
+10 |     Out.println("{plane(far as char)} {plane(0x11_0000 as char)} {plane(1.5 as char)}")
+   |                         ^^^^^^^^^^^
+   = not every number is a character: `char.from_u32(x)` gives `None` for the others, and a `u8` can be converted
+
+error[E0209]: `an integer` cannot be converted to `char` with `as`
+  --> tests/fail/numbers_that_are_no_characters.dream:10:46
+   |
+10 |     Out.println("{plane(far as char)} {plane(0x11_0000 as char)} {plane(1.5 as char)}")
+   |                                              ^^^^^^^^^^^^^^^^^
+   = not every number is a character: `char.from_u32(x)` gives `None` for the others, and a `u8` can be converted
+
+error[E0209]: `a float` cannot be converted to `char` with `as`
+  --> tests/fail/numbers_that_are_no_characters.dream:10:73
+   |
+10 |     Out.println("{plane(far as char)} {plane(0x11_0000 as char)} {plane(1.5 as char)}")
+   |                                                                         ^^^^^^^^^^^
+
+3 errors; `dream explain E0209` tells more

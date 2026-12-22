@@ -270,6 +270,7 @@ impl str {
     pub fn rsplit<P: Pattern>(self, separator: P) -> Iter<str> {
         var rest = self
         while separator.rfind_in(rest) is Some((a, b)) {
+            if a == b { break }
             yield rest[b..]
             rest = rest[..a]
         }

@@ -1,0 +1,12 @@
+fn plane(c: char) -> u64 {
+    let planes = [0u64; 17]
+    planes[(c as u32 >> 16) as usize]
+}
+
+fn main()
+    needs Out
+{
+    let far = 0xffff_ffffu32
+    Out.println("{plane(far as char)} {plane(0x11_0000 as char)} {plane(1.5 as char)}")
+    Out.println("{65u8 as char} {66 as char} {char.from_u32(far):?}")
+}

@@ -11,6 +11,7 @@ const OTHER_WORD: usize = 6
 pub struct Fmt {}
 
 @lang("Spec")
+@sealed
 pub struct Spec {
     bits: u64
 }

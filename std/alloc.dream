@@ -172,6 +172,7 @@ const SHARED_BYTES: usize = 32768
 const SHARED_SLOTS: usize = 511
 const SHARED_LARGEST_STEP: usize = 4194304
 
+@sealed
 pub struct SharedArena {
     table: ptr<usize>
 }

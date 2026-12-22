@@ -1,0 +1,10 @@
+fn main()
+    needs Out
+{
+    let yes: Simd<bool, 16> = Simd.splat(true)
+    let sum = (yes + yes + yes).sum()
+    let names = [10u64, 20]
+    Out.println("{names[sum as usize]}")
+    let marks: Simd<char, 8> = Simd.splat('\u{10ffff}')
+    Out.println("{(marks + marks).lane(0)}")
+}

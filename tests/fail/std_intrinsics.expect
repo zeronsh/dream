@@ -1,0 +1,82 @@
+error[E0103]: `black_box` is internal to std
+ --> tests/fail/std_intrinsics.dream:3:21
+  |
+3 | use std.intrinsics.{black_box, call_addr, size_of, unreachable}
+  |                     ^^^^^^^^^
+
+error[E0103]: `call_addr` is internal to std
+ --> tests/fail/std_intrinsics.dream:3:32
+  |
+3 | use std.intrinsics.{black_box, call_addr, size_of, unreachable}
+  |                                ^^^^^^^^^
+
+error[E0103]: `unreachable` is internal to std
+ --> tests/fail/std_intrinsics.dream:3:52
+  |
+3 | use std.intrinsics.{black_box, call_addr, size_of, unreachable}
+  |                                                    ^^^^^^^^^^^
+
+error[E0103]: `args` is internal to std
+ --> tests/fail/std_intrinsics.dream:5:12
+  |
+5 | use std.rt.args
+  |            ^^^^
+
+error[E0111]: there is no `unreachable` in scope
+ --> tests/fail/std_intrinsics.dream:9:17
+  |
+9 |     if i >= 3 { unreachable() }
+  |                 ^^^^^^^^^^^
+
+error[E0111]: there is no `black_box` in scope
+  --> tests/fail/std_intrinsics.dream:14:6
+   |
+14 |     (black_box(v), black_box(v))
+   |      ^^^^^^^^^
+
+error[E0111]: there is no `black_box` in scope
+  --> tests/fail/std_intrinsics.dream:14:20
+   |
+14 |     (black_box(v), black_box(v))
+   |                    ^^^^^^^^^
+
+error[E0111]: there is no `call_addr` in scope
+  --> tests/fail/std_intrinsics.dream:22:5
+   |
+22 |     call_addr(17, 0)
+   |     ^^^^^^^^^
+
+error[E0103]: `syscall` is internal to std
+  --> tests/fail/std_intrinsics.dream:23:16
+   |
+23 |     intrinsics.syscall(60, 0, 0, 0, 0, 0, 0)
+   |                ^^^^^^^
+
+error[E0111]: there is no `args` in scope
+  --> tests/fail/std_intrinsics.dream:24:14
+   |
+24 |     for a in args() { Out.println(a) }
+   |              ^^^^
+
+error[E0103]: only std can build `Spec` from its fields
+  --> tests/fail/std_intrinsics.dream:25:15
+   |
+25 |     let odd = Spec { bits: 0x1f_ffff }
+   |               ^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Reader` from its fields
+  --> tests/fail/std_intrinsics.dream:26:18
+   |
+26 |     var reader = Reader { file: Fs.open("a")?, block: [], at: 0, filled: 65536 }
+   |                  ^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can change the fields of a `Reader`
+  --> tests/fail/std_intrinsics.dream:27:5
+   |
+27 |     reader.filled = 10
+   |     ^^^^^^^^^^^^^
+   = use one of its methods
+
+13 errors; `dream explain E0103` tells more

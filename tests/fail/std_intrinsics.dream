@@ -1,0 +1,29 @@
+use std.fmt.Spec
+use std.intrinsics
+use std.intrinsics.{black_box, call_addr, size_of, unreachable}
+use std.os.Reader
+use std.rt.args
+
+fn table(i: usize) -> u32 {
+    let numbers = [1, 2, 3]
+    if i >= 3 { unreachable() }
+    numbers[i]
+}
+
+fn twice(v: Vec<u32>) -> (Vec<u32>, Vec<u32>) {
+    (black_box(v), black_box(v))
+}
+
+fn main()
+    needs Out, Fs, Alloc
+    fails IoError
+{
+    Out.println("{size_of<u32>()} {table(5)}")
+    call_addr(17, 0)
+    intrinsics.syscall(60, 0, 0, 0, 0, 0, 0)
+    for a in args() { Out.println(a) }
+    let odd = Spec { bits: 0x1f_ffff }
+    var reader = Reader { file: Fs.open("a")?, block: [], at: 0, filled: 65536 }
+    reader.filled = 10
+    (move reader).close()
+}
