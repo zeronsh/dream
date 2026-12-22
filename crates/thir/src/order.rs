@@ -1,6 +1,5 @@
 use crate::body::*;
 use crate::ty::Mode;
-use dream_base::List;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Turn {
@@ -12,7 +11,6 @@ pub enum Turn {
 pub const CALLEE: usize = usize::MAX;
 
 pub fn turns(b: &Body, e: ExprId, f: &mut dyn FnMut(usize, Turn, ExprId)) {
-    let list = |l: List<ExprId>, f: &mut dyn FnMut(usize, Turn, ExprId)| b.expr_lists[l].iter().enumerate().for_each(|(i, x)| f(i, Turn::Value, *x));
     match b.exprs[e].kind {
         ExprKind::Binary(_, _, x, y) | ExprKind::VecRepeat(x, y) => {
             f(0, Turn::Value, x);
@@ -44,7 +42,7 @@ pub fn turns(b: &Body, e: ExprId, f: &mut dyn FnMut(usize, Turn, ExprId)) {
                 f(inits.len(), Turn::Value, base);
             }
         }
-        ExprKind::Tuple(l) | ExprKind::Array(l) | ExprKind::VecLit(l) | ExprKind::Intrinsic { args: l, .. } => list(l, f),
+        ExprKind::Tuple(l) | ExprKind::Array(l) | ExprKind::VecLit(l) | ExprKind::Intrinsic { args: l, .. } => list(&b.expr_lists[l], f),
         ExprKind::Interp { parts: list, .. } => parts(&b.interp[list], f),
         ExprKind::Call { callee, args, .. } => {
             if let Callee::Value(v) = callee {
@@ -54,6 +52,10 @@ pub fn turns(b: &Body, e: ExprId, f: &mut dyn FnMut(usize, Turn, ExprId)) {
         }
         _ => {}
     }
+}
+
+pub fn list(all: &[ExprId], f: &mut dyn FnMut(usize, Turn, ExprId)) {
+    all.iter().enumerate().for_each(|(i, x)| f(i, Turn::Value, *x));
 }
 
 pub fn arguments(args: &[Arg], f: &mut dyn FnMut(usize, Turn, ExprId)) {

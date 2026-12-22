@@ -6,6 +6,7 @@ use dream_ir::{BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, Mem, Order, RedOp,
 use dream_obj::{Arch, Os};
 use dream_sema::resolve;
 use dream_thir::Intrinsic as I;
+use dream_thir::order;
 use dream_thir::*;
 
 const ENTRY_STACK_WORD: i32 = 10;
@@ -51,10 +52,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 };
             }
             I::PtrStore => {
-                let p = self.scalar(args[0]);
                 let vl = self.lay_of(args[1]);
-                let v = self.eval(args[1], None);
-                let v = self.settle(v, vl);
+                let (mut p, mut v) = (Value::NONE, Self::unit());
+                order::list(args, &mut |k, _, a| {
+                    if k == 0 {
+                        p = self.scalar(a);
+                    } else {
+                        let given = self.eval(a, None);
+                        v = self.settle(given, vl);
+                    }
+                });
                 if self.b.dead() {
                     return Self::unit();
                 }
@@ -113,11 +120,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let mut v = Vals::EMPTY;
         let mut tys = vec![];
-        for a in args {
-            tys.push(self.type_of(*a));
-            let x = self.value(*a);
+        order::list(args, &mut |_, _, a| {
+            tys.push(self.type_of(a));
+            let x = self.value(a);
             x.iter().for_each(|x| v.push(*x));
-        }
+        });
         if self.b.dead() {
             return self.dead_place(l);
         }
@@ -473,7 +480,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.unsupported("a C function whose name is not written out");
             return self.dead_place(l);
         };
-        let mut given: Vec<Value> = args[1..].iter().map(|a| self.value(*a)[0]).collect();
+        let mut given: Vec<Value> = vec![];
+        order::list(&args[1..], &mut |_, _, a| given.push(self.value(a)[0]));
         if self.b.dead() {
             return self.dead_place(l);
         }

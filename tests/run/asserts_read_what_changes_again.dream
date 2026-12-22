@@ -1,0 +1,12 @@
+use std.sync.Atomic
+
+fn main()
+    needs Out, Alloc
+{
+    let a = Atomic.new(0u64)
+    assert a.load() == 0
+    let old = a.add(1)
+    Out.println("{old} {a.load()}")
+    assert a.load() == 0
+    Out.println("not reached")
+}

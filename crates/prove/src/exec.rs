@@ -1315,8 +1315,12 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
                 self.fr.math = true;
                 let c = self.o.eval(&mut self.fr, cond);
-                self.expected.push((cond, fact::HOLDS));
-                self.oblige(c, Why::Assert(cond));
+                if !self.o.sh.effect(b, cond).varies {
+                    self.expected.push((cond, fact::HOLDS));
+                    self.oblige(c, Why::Assert(cond));
+                } else if !crate::report::checkable(self.o.sh, b, cond) {
+                    self.oblige(c, Why::Assert(cond));
+                }
                 self.assume(c);
                 self.o.in_body = in_body;
             }

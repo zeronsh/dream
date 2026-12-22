@@ -128,7 +128,7 @@ impl<'a, 'p> Keys<'a, 'p> {
         if let Some(s) = p.fns.get(&def) {
             d.signature(s);
             let info = self.sh.info(def);
-            d.n(info.deterministic as u32 | (info.inline as u32) << 1 | (info.recursive as u32) << 2);
+            d.n(info.deterministic as u32 | (info.inline as u32) << 1 | (info.recursive as u32) << 2 | (info.acts as u32) << 3 | (info.varies as u32) << 4);
         }
         match view {
             View::Contract => p.contract(def).into_iter().for_each(|b| d.contracts(b)),

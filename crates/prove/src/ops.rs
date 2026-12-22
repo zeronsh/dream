@@ -877,6 +877,9 @@ impl<'p> Ops<'p> {
         {
             return v;
         }
+        if self.sh.info(def).varies {
+            return self.fresh(ret, sym::EMPTY);
+        }
         let ids = &self.sh.ids;
         if def == ids.permutation {
             return self.ar.perm(args[0], args[1]);
@@ -1030,6 +1033,9 @@ impl<'p> Ops<'p> {
                 None => (method, args_ty),
             };
             return self.call(f, fargs, args, ret);
+        }
+        if self.sh.may_vary(method, args_ty) {
+            return self.fresh(ret, sym::EMPTY);
         }
         let k = self.kind(ret);
         self.app(Key::Fn(method, args_ty), args, k)

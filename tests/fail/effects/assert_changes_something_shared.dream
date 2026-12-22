@@ -1,0 +1,17 @@
+use std.sync.Atomic
+
+fn next(a: Atomic<u64>) -> u64 { a.add(1) }
+fn asks(a: Atomic<u64>)
+    requires next(a) >= 0
+{}
+fn main()
+    needs Out, Alloc
+{
+    let a = Atomic.new(0u64)
+    let bump = || a.add(1)
+    assert a.add(1) >= 0
+    asks(a)
+    assert next(a) >= 0
+    assert bump() >= 0
+    Out.println("{a.load()}")
+}

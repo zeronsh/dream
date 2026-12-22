@@ -59,6 +59,38 @@ fn uses_pointers(b: &Body) -> bool {
     b.exprs.iter().any(|e| matches!(e.ty.kind(), TyKind::Ptr(_)))
 }
 
+fn stated(sh: &Shared, def: DefId, b: &Body) -> Vec<ExprId> {
+    let mut all = [&b.requires[..], &b.ensures[..]].concat();
+    let ghost = sh.p.defs[def].kind == DefKind::Law || sh.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
+    if ghost && b.value.0.is_some() {
+        all.push(b.value.0);
+    }
+    for s in &b.stmts.raw {
+        match s.kind {
+            StmtKind::Assert { cond, by } => all.extend([cond, by]),
+            StmtKind::Assume(e) | StmtKind::Ghost(e) => all.push(e),
+            _ => {}
+        }
+    }
+    for e in &b.exprs.raw {
+        match e.kind {
+            ExprKind::Loop { invariants, decreases, .. } | ExprKind::While { invariants, decreases, .. } => all.extend(b.expr_lists[invariants].iter().chain(&b.expr_lists[decreases])),
+            ExprKind::For { invariants, .. } => all.extend(&b.expr_lists[invariants]),
+            _ => {}
+        }
+    }
+    all.retain(|e| e.is_some());
+    all
+}
+fn acting(sh: &Shared, def: DefId, b: &Body) -> Vec<Diag> {
+    let mut found: Vec<ExprId> = stated(sh, def, b).into_iter().filter_map(|e| sh.effect(b, e).acts).collect();
+    found.sort_unstable();
+    found.dedup();
+    let what = "a call that changes something shared cannot stand in a contract, an `assert`, a `law` or a `ghost fn`";
+    let why = "they only state what holds: nothing may change when they are left out of the program; bind the result with `let` before";
+    found.into_iter().map(|e| Diag::error("E0305", b.exprs[e].span, what).note(why)).collect()
+}
+
 impl<'p> Prover<'p> {
     pub fn new(sh: &'p Shared<'p>, options: Options) -> Prover<'p> {
         let mut engine = Engine::default();
@@ -70,6 +102,10 @@ impl<'p> Prover<'p> {
     pub fn prove(&mut self, def: DefId) -> Proof {
         let sh = self.ops.sh;
         let Some(body) = sh.p.body(def) else { return Proof::default() };
+        let acting = acting(sh, def, body);
+        if !acting.is_empty() {
+            return Proof { facts: vec![0; body.exprs.len()], diags: acting, ..Proof::default() };
+        }
         self.ops.reset(bounds_of(sh.p, def), sh.is_std(def) && uses_pointers(body));
         self.engine.reset();
         self.engine.stats = Stats::default();

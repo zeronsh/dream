@@ -1,0 +1,24 @@
+service Dice {
+    fn roll() -> u64
+}
+struct Count {
+    n: u64
+}
+impl Dice for Count {
+    fn roll(mut self) -> u64 {
+        self.n += 1
+        self.n
+    }
+}
+fn twice() -> u64
+    needs Dice
+{
+    assert Dice.roll() >= 0
+    Dice.roll()
+}
+fn main()
+    needs Out
+{
+    provide Dice = Count { n: 0 }
+    Out.println("{twice()}")
+}
