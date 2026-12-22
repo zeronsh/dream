@@ -21,6 +21,7 @@ impl<'a> Checker<'a> {
                 let of_trait = self.p.traits.contains_key(&self.p.defs[def].parent);
                 let callee = if of_trait { Callee::Trait { method: def, self_ty: args[0], args } } else { Callee::Fn { def, args } };
                 self.check_linear_arguments(callee, x.span);
+                self.check_slices_kept(callee, self.p.sig(def), args, x.span);
                 if self.p.sig(def).callbacks == Callbacks::Parallel {
                     self.check_shared_by_threads(args, x.span);
                 }
@@ -180,7 +181,7 @@ impl<'a> Checker<'a> {
                 self.otherwise(value, ok, block)
             }
             ExprKind::Closure(c) => self.closure(e, c, None, (Callbacks::InTurn, None, Set::EMPTY), None).0,
-            ExprKind::Assign { place, value } => self.assign(e, place, value, x.span),
+            ExprKind::Assign { place, .. } => self.assign(e, place, x.span),
             ExprKind::AssignOp { place, .. } => {
                 order::turns(self.b, e, &mut |_, turn, x| {
                     if turn == Turn::Place {
@@ -320,6 +321,7 @@ impl<'a> Checker<'a> {
 
     fn adt(&mut self, e: ExprId, fields: List<FieldInit>, base: ExprId) -> Val {
         let from = self.pending.len();
+        self.check_slices_in(e);
         order::turns(self.b, e, &mut |_, turn, x| {
             let v = if turn == Turn::Place {
                 let pl = self.element_or_place(x);
@@ -371,7 +373,7 @@ impl<'a> Checker<'a> {
         if matches!(self.ty(e).kind(), TyKind::Slice(_)) { self.elements(e) } else { self.place_or_temp(e) }
     }
 
-    fn assign(&mut self, e: ExprId, place: ExprId, value: ExprId, span: Span) -> Val {
+    fn assign(&mut self, e: ExprId, place: ExprId, span: Span) -> Val {
         let direct = matches!(self.b.exprs[place].kind, ExprKind::Local(_));
         let mut target = None;
         order::turns(self.b, e, &mut |_, turn, x| {
@@ -382,15 +384,15 @@ impl<'a> Checker<'a> {
             }
         });
         let pl = target.unwrap();
-        let op = self.pending.pop().unwrap();
-        self.check_operand(&op);
-        let v = op.val;
+        let v = self.pending.last().unwrap().val;
         self.require_assignable(&pl, place);
+        if self.exclusive_slice(place) {
+            self.report_slice_replaced(place);
+        }
         let t = self.ty(place);
         if self.reach && self.is_linear(t) {
             self.check_overwritten(&pl, place, span);
         }
-        self.hold(v, value);
         self.access(&pl, Access::Write, span);
         let op = self.pending.pop().unwrap();
         self.check_operand(&op);
@@ -702,7 +704,7 @@ impl<'a> Checker<'a> {
         let cell = self.b.locals.len() + id.0 as usize;
         self.s.state.grow(cell + 1);
         self.s.tokens.ensure_root(cell as u32);
-        let mut item = Place { root: NOWHERE, path: Path::ROOT, lent: Set::EMPTY, val: Val::NONE, reach: Reach::Owned, behind: false, viewed: false, expr: iter };
+        let mut item = Place { root: NOWHERE, path: Path::ROOT, lent: Set::EMPTY, val: Val::NONE, reach: Reach::Owned, behind: false, viewed: false, sliced: false, expr: iter };
         let mut held = Cell::default();
         let mut owned = true;
         match source {
@@ -935,7 +937,7 @@ impl<'a> Checker<'a> {
             }
         }
         let val = self.collect(base);
-        Place { root: NOWHERE, path: Path::ROOT, lent, val, reach: Reach::Shared, behind: true, viewed: false, expr: e }
+        Place { root: NOWHERE, path: Path::ROOT, lent, val, reach: Reach::Shared, behind: true, viewed: false, sliced: false, expr: e }
     }
 
     fn may_leave(&mut self, ok: Val, value: Val, e: ExprId, failing: bool) {

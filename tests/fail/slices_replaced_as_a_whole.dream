@@ -1,0 +1,50 @@
+use std.mem
+const TAIL: [i64] = [7, 8]
+fn assigned(mut s: [i64]) -> usize {
+    s = TAIL
+    s.len
+}
+fn put<T>(mut x: T, move y: T) { x = move y }
+fn passed_on(mut s: [i64]) { put(mut s, TAIL) }
+fn swapped(mut a: [i64], mut b: [i64]) { mem.swap(mut a, mut b) }
+fn part_passed_on(mut v: Vec<i64>) { put(mut v[1..], TAIL) }
+fn the_rest(mut v: Vec<i64>) {
+    match mut v {
+        [_, ..mut rest] => { rest = TAIL }
+        _ => {}
+    }
+}
+fn bound_again(mut s: [i64]) {
+    match mut s {
+        mut t => { t = TAIL }
+    }
+}
+fn with(mut s: [i64], f: fn(mut [i64])) { f(mut s) }
+fn by_a_callback(mut s: [i64]) { with(mut s, |mut t| { t = TAIL }) }
+service Sink { fn add(x: i64) }
+struct Into { into: mut [i64] }
+impl Sink for Into {
+    fn add(mut self, x: i64) { self.into = TAIL }
+}
+fn elements(mut rows: Vec<[i64]>) {
+    for mut row in mut rows { row[0] = 5 }
+}
+fn elements_of_elements(mut rows: Vec<[i64]>) {
+    match mut rows {
+        [[mut a, ..], ..] => { a = 5 }
+        _ => {}
+    }
+}
+fn change_all<T>(mut xs: [T], f: fn(mut T)) {
+    for mut x in mut xs { f(mut x) }
+}
+fn elements_through_a_callback(mut rows: Vec<[i64]>) { change_all(mut rows, |mut r| r[0] = 5) }
+struct Later<T> { change: move fn(mut T) }
+fn kept_for_later() needs Alloc {
+    let later = Later { change: move |mut r: [i64]| { r[0] = 5 } }
+}
+trait Reset { fn reset(mut self) }
+impl Reset for [i64] {
+    fn reset(mut self) { self[0] = 0 }
+}
+fn main() {}

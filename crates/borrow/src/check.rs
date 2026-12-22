@@ -33,6 +33,7 @@ pub struct Place {
     pub reach: Reach,
     pub behind: bool,
     pub viewed: bool,
+    pub sliced: bool,
     pub expr: ExprId,
 }
 
@@ -126,6 +127,7 @@ pub struct Checker<'a> {
     pub temps: FxHashMap<ExprId, u32>,
     pub params: Vec<u8>,
     pub mutated: BitSet,
+    pub sliced: BitSet,
     pub single_use: BitSet,
     pub stateful: BitSet,
     pub served: Vec<(ClosureId, Ty)>,
@@ -179,6 +181,7 @@ impl<'a> Checker<'a> {
             temps: FxHashMap::default(),
             params: vec![NOT_A_PARAM; n],
             mutated: BitSet::new(n),
+            sliced: BitSet::new(n),
             single_use: BitSet::new(b.closures.len()),
             stateful: BitSet::new(b.closures.len()),
             served: vec![],
@@ -601,6 +604,6 @@ impl<'a> Checker<'a> {
     }
 
     pub fn step(&mut self, pl: &Place, step: Step) -> Place {
-        Place { path: if pl.root == NOWHERE { Path::ROOT } else { pl.path.push(step) }, ..*pl }
+        Place { path: if pl.root == NOWHERE { Path::ROOT } else { pl.path.push(step) }, sliced: false, ..*pl }
     }
 }

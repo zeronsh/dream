@@ -339,6 +339,14 @@ impl<'a> Checker<'a> {
         }
         self.report(d);
     }
+    pub fn report_slice_replaced(&mut self, e: ExprId) {
+        let name = self.text(e).map_or("this slice".into(), |t| format!("`{t}`"));
+        self.report(Diag::error("E0507", self.span(e), format!("{name} cannot be replaced as a whole: `mut` lends its elements only")).note("change the elements in place, for example in a loop or with `copy_from`; use another variable for a shorter or a different slice"));
+    }
+    pub fn report_slice_may_be_replaced(&mut self, d: DefId, span: Span) {
+        let name = self.p.defs[d].name;
+        self.report(Diag::error("E0507", span, format!("`{name}` could replace a slice as a whole, but `mut` lends the elements of a slice only")).note(format!("`{name}` changes values of any type through `mut`: use it with the elements, or with a type that owns them, like `Vec`")));
+    }
     pub fn report_started(&mut self, pl: &Place, span: Span) {
         let name = self.place_text(pl);
         self.report(Diag::error("E0510", span, format!("`{name}` has already started and cannot move")).note("loop over it here, or collect the remaining items"));

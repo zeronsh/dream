@@ -39,6 +39,7 @@ impl<'a> Checker<'a> {
                     pl.lent = self.union(pl.lent, base.val.top);
                     pl.val = self.inside(pl.val);
                     pl.behind = true;
+                    pl.sliced = matches!(self.ty(e).kind(), TyKind::Slice(_));
                     if base.reach != Reach::Shared || self.is_self_place(&base) {
                         pl.reach = Reach::Exclusive;
                     }
@@ -107,7 +108,7 @@ impl<'a> Checker<'a> {
             LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow => Reach::Exclusive,
             LocalKind::Param(Mode::Move) | LocalKind::Var => Reach::Owned,
         };
-        Place { root: l.0, path: Path::ROOT, lent: c.place, val: c.val, reach, behind: false, viewed: false, expr: e }
+        Place { root: l.0, path: Path::ROOT, lent: c.place, val: c.val, reach, behind: false, viewed: false, sliced: self.is_sliced(l), expr: e }
     }
     pub fn place_or_temp(&mut self, e: ExprId) -> Place {
         let projection = matches!(self.b.exprs[e].kind, ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. });
@@ -120,7 +121,7 @@ impl<'a> Checker<'a> {
         }
     }
     fn static_place(&self, e: ExprId) -> Place {
-        Place { root: NOWHERE, path: Path::ROOT, lent: Set::EMPTY, val: Val::NONE, reach: Reach::Shared, behind: false, viewed: false, expr: e }
+        Place { root: NOWHERE, path: Path::ROOT, lent: Set::EMPTY, val: Val::NONE, reach: Reach::Shared, behind: false, viewed: false, sliced: false, expr: e }
     }
     fn is_static(&self, e: ExprId) -> bool {
         match self.b.exprs[e].kind {
@@ -135,7 +136,7 @@ impl<'a> Checker<'a> {
     }
     pub fn temp_place(&mut self, e: ExprId, val: Val) -> Place {
         let root = self.temp_root(e, false);
-        Place { root, path: Path::ROOT, lent: Set::EMPTY, val, reach: Reach::Owned, behind: false, viewed: false, expr: e }
+        Place { root, path: Path::ROOT, lent: Set::EMPTY, val, reach: Reach::Owned, behind: false, viewed: false, sliced: false, expr: e }
     }
     fn is_handed_in(&self, t: Ty) -> bool {
         matches!(t.kind(), TyKind::Param(i, _) if i < 64 && self.flow.is_some_and(|f| f.fresh >> i & 1 == 0))
@@ -147,7 +148,7 @@ impl<'a> Checker<'a> {
             val.top = self.s.sets.filter(val.deep, |t| !matches!(tokens.all[t as usize], Token::Param { slot, .. } if slot as usize == flow::OWNED));
             val.deep = val.top;
         }
-        Place { root: NOWHERE, path: Path::ROOT, lent: pointer.top, val, reach: Reach::Shared, behind: true, viewed: true, expr: e }
+        Place { root: NOWHERE, path: Path::ROOT, lent: pointer.top, val, reach: Reach::Shared, behind: true, viewed: true, sliced: false, expr: e }
     }
     pub fn through_view(&mut self, pl: Place, e: ExprId) -> Place {
         if pl.viewed || !is_view(self.ty(e)) {
@@ -173,7 +174,7 @@ impl<'a> Checker<'a> {
                 pl
             }
             (ExprKind::Slice { .. }, _) => self.place(e),
-            (ExprKind::Local(l), TyKind::Slice(_)) if matches!(self.b.locals[l].kind, LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow) => {
+            (ExprKind::Local(l), TyKind::Slice(_)) if self.is_sliced(l) => {
                 let mut pl = self.local_place(l, e);
                 pl.val = self.inside(pl.val);
                 pl.behind = true;
@@ -222,7 +223,7 @@ impl<'a> Checker<'a> {
     pub fn exclusive_slice(&self, e: ExprId) -> bool {
         matches!(self.ty(e).kind(), TyKind::Slice(_))
             && match self.b.exprs[e].kind {
-                ExprKind::Local(l) => matches!(self.b.locals[l].kind, LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow),
+                ExprKind::Local(l) => self.is_sliced(l),
                 ExprKind::Field(b, i) => self.field_is_mut_ref(b, i),
                 _ => false,
             }

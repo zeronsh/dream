@@ -83,7 +83,7 @@ impl<'a> Checker<'a> {
     }
     fn pattern_elements(&mut self, pl: Place, t: Ty) -> Place {
         match t.kind() {
-            TyKind::Slice(_) | TyKind::Str if pl.reach == Reach::Exclusive => {
+            TyKind::Slice(_) if pl.sliced => {
                 let val = self.inside(pl.val);
                 Place { val, behind: true, viewed: false, ..pl }
             }
@@ -108,12 +108,15 @@ impl<'a> Checker<'a> {
         match q.kind {
             PatKind::Bind { local, .. } => {
                 let borrowed = self.b.locals[local].kind == LocalKind::MutBorrow;
+                if borrowed {
+                    self.sliced.insert(local.0 as usize);
+                }
                 let cell = if borrowed { Cell { place: view.top, val: Val { deep: view.deep, home: view.home, ..Val::NONE }, ..Cell::default() } } else { Cell { val: view, ..Cell::default() } };
                 self.declare(local, cell);
             }
             PatKind::Wild => {}
             _ => {
-                let pl = Place { root: NOWHERE, path: Path::ROOT, lent: view.top, val: view, reach: Reach::Shared, behind: true, viewed: false, expr: base.expr };
+                let pl = Place { root: NOWHERE, path: Path::ROOT, lent: view.top, val: view, reach: Reach::Shared, behind: true, viewed: false, sliced: false, expr: base.expr };
                 self.bind(rest, pl, false);
             }
         }
@@ -173,7 +176,11 @@ impl<'a> Checker<'a> {
             LocalKind::MutBorrow => {
                 self.access(pl, Access::Borrow, span);
                 let mut val = pl.val;
-                if matches!(t.kind(), TyKind::Slice(_)) {
+                if pl.reach == Reach::Shared && self.reach {
+                    self.report_immutable(pl, pl.expr);
+                }
+                if pl.sliced {
+                    self.sliced.insert(l.0 as usize);
                     val = Val { top: crate::sets::Set::EMPTY, deep: self.kept_behind(val, content_of(t)), ..val };
                 }
                 Cell { place: self.borrow(pl, true), val: self.mask(val, t), ..Cell::default() }

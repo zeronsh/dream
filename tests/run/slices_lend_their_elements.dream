@@ -1,0 +1,26 @@
+const TAIL: [i64] = [7, 8]
+fn with(mut s: [i64], f: fn(mut [i64])) { f(mut s) }
+fn change(mut s: [i64]) {
+    s[0] = 5
+    match mut s {
+        [_, ..mut rest] => { rest[0] = 6 }
+        _ => {}
+    }
+    match mut s {
+        mut all => { all[2] = 7 }
+    }
+    with(mut s[3..], |mut t| t[0] = 8)
+}
+fn main()
+    needs Out, Alloc
+{
+    var v = [1, 2, 3, 4, 5]
+    change(mut v)
+    let own = [1, 2]
+    var rows: Vec<[i64]> = [own, own]
+    for mut row in mut rows { row = TAIL }
+    rows[0] = own
+    var last = TAIL
+    last = own[1..]
+    Out.print("{v:?} {rows:?} {last:?}\n")
+}

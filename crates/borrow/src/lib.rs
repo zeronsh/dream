@@ -14,6 +14,7 @@ mod report;
 mod runs;
 mod sets;
 mod shared;
+mod slices;
 mod state;
 mod token;
 
@@ -149,11 +150,14 @@ fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
     for (i, l) in b.params.iter().enumerate() {
         c.params[l.0 as usize] = i.min(254) as u8;
     }
-    for l in &b.params {
+    for (i, l) in b.params.iter().enumerate() {
         let mode = match b.locals[*l].kind {
             LocalKind::Param(m) => m,
             _ => Mode::Read,
         };
+        if mode == Mode::Mut && c.lends_elements(i) {
+            c.sliced.insert(l.0 as usize);
+        }
         let cell: Cell = c.param_cell(*l, mode);
         c.declare(*l, cell);
     }

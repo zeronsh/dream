@@ -147,6 +147,9 @@ impl<'a> Checker<'a> {
             self.services_used(callee, sig, targs, self.span(e));
         }
         self.check_linear_arguments(callee, self.span(e));
+        if let Some(sig) = sig {
+            self.check_slices_kept(callee, sig, targs, self.span(e));
+        }
         if overlap == Callbacks::Parallel {
             self.check_shared_by_threads(targs, self.span(e));
         }
@@ -785,6 +788,9 @@ impl<'a> Checker<'a> {
         let provides = self.provides.len();
         loop {
             let head = self.s.state.here(m);
+            for q in closure.params.iter().filter(|q| q.mode == Mode::Mut && matches!(self.b.locals[q.local].ty.kind(), TyKind::Slice(_))) {
+                self.sliced.insert(q.local.0 as usize);
+            }
             self.runs.push(Run {
                 closure: c,
                 callbacks: if given.is_some() { overlap } else { Callbacks::InTurn },
@@ -949,7 +955,7 @@ impl<'a> Checker<'a> {
             LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow => Reach::Exclusive,
             _ => Reach::Owned,
         };
-        Place { root: l.0, path: Path::ROOT, lent: c.place, val: c.val, reach, behind: false, viewed: false, expr: ExprId::NONE }
+        Place { root: l.0, path: Path::ROOT, lent: c.place, val: c.val, reach, behind: false, viewed: false, sliced: self.is_sliced(l), expr: ExprId::NONE }
     }
 
     pub fn first_forbidden(&mut self, set: Set, mask: Sources, in_closure: bool) -> Option<u32> {
