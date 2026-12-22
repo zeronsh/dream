@@ -1,6 +1,5 @@
 use super::X64;
 use crate::isel::*;
-use crate::mir::*;
 use dream_ir::*;
 use dream_x64::asm::{Alu, Cond};
 
