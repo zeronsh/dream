@@ -1,0 +1,38 @@
+fn collected<T: Copy>(xs: [T]) -> Vec<T>
+    needs Alloc
+{
+    xs.iter().collect()
+}
+
+fn joined<T: Copy>(rows: [[T; 2]; 2]) -> Vec<T>
+    needs Alloc
+{
+    var all: Vec<T> = []
+    for r in rows { all.extend(r) }
+    all
+}
+
+fn seconds<T: Copy>(rows: [[T; 2]; 2]) -> Vec<T>
+    needs Alloc
+{
+    rows.iter().map(|r| r[1]).collect()
+}
+
+fn repeated(text: str) -> Vec<str>
+    needs Alloc
+{
+    let pair = [text, text]
+    pair.iter().collect()
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{collected([1, 2]):?} {collected(["a", "b"]):?}")
+    Out.println("{joined([[1, 2], [3, 4]]):?} {seconds([["a", "b"], ["c", "d"]]):?}")
+    Out.println("{repeated("x"):?}")
+    var pair = ["old", "old"]
+    let kept = pair.iter().collect()
+    pair[0] = "new"
+    Out.println("{kept:?} {pair:?}")
+}

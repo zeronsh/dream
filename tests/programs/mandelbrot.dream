@@ -1,0 +1,48 @@
+@derive(Eq, Debug)
+struct Complex {
+    re: f64
+    im: f64
+}
+
+impl Add for Complex {
+    fn add(self, o: Complex) -> Complex { Complex { re: self.re + o.re, im: self.im + o.im } }
+}
+
+impl Mul for Complex {
+    fn mul(self, o: Complex) -> Complex {
+        Complex { re: self.re * o.re - self.im * o.im, im: self.re * o.im + self.im * o.re }
+    }
+}
+
+impl Complex {
+    fn norm2(self) -> f64 { self.re * self.re + self.im * self.im }
+}
+
+fn orbit(c: Complex) -> Iter<Complex> {
+    var z = Complex { re: 0.0, im: 0.0 }
+    loop {
+        yield z
+        z = z * z + c
+    }
+}
+
+fn escape(c: Complex, limit: usize) -> Option<usize> {
+    orbit(c).take(limit).position(|z| z.norm2() > 4.0)
+}
+
+fn main()
+    needs Out
+{
+    let shades = ['.', ':', '-', '=', '+', '*', '#', '%']
+    for y in 0..21 {
+        for x in 0..61 {
+            let c = Complex { re: -2.0 + x as f64 * 0.045, im: -1.2 + y as f64 * 0.12 }
+            let shade = match escape(c, 200) {
+                None => '@'
+                Some(n) => shades[n % shades.len]
+            }
+            Out.print("{shade}")
+        }
+        Out.println("")
+    }
+}

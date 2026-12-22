@@ -458,7 +458,11 @@ impl<'a> Checker<'a> {
 
     fn regions(&mut self, s: Set) -> Set {
         let tokens = &self.s.tokens;
-        self.s.sets.filter(s, |t| !matches!(tokens.all[t as usize], Token::Loan { .. }))
+        self.s.sets.filter(s, |t| match tokens.all[t as usize] {
+            Token::Loan { .. } => false,
+            Token::Param { slot, .. } => slot as usize != TOP && slot as usize != PLACE,
+            _ => true,
+        })
     }
 
     fn site(&mut self, callee: Callee, contract: &Flow, needs: &[Ty], targs: Tys, first: usize, exclusive: bool) -> Site {
@@ -535,6 +539,7 @@ impl<'a> Checker<'a> {
             let items = self.items_of(v, self.pending[first].ty, t);
             ok = self.mask(items, t);
         }
+        ok = self.only_what_fits(ok, t);
         let mut err = thrown;
         if fails_with_views {
             let mut v = self.gather_all(&contract.error, fails, &site, contract.places_as_views);

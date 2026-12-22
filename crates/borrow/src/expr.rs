@@ -732,9 +732,24 @@ impl<'a> Checker<'a> {
         let deep = self.supplying(views, &seen.deep, &seen.open[1]);
         Val { top, deep, ..v }
     }
-    fn supplying(&mut self, from: Set, wanted: &[Ty], open: &[Ty]) -> Set {
+    pub fn only_what_fits(&mut self, v: Val, t: Ty) -> Val {
+        if v.top.is_empty() && v.deep.is_empty() {
+            return v;
+        }
+        let seen = Viewed::of(self.p, t);
+        if self.may_view_anything(&seen.open[0]) {
+            return v;
+        }
+        let top = self.supplying(v.top, &seen.top, &seen.open[0]);
+        let deep = self.supplying(v.deep, &seen.deep, &seen.open[1]);
+        Val { top, deep, ..v }
+    }
+    fn may_view_anything(&self, open: &[Ty]) -> bool {
         let fresh = self.flow.map_or(!0, |f| f.fresh);
-        if open.iter().any(|t| !matches!(t.kind(), TyKind::Param(i, _) if i < 64 && fresh >> i & 1 == 0)) {
+        open.iter().any(|t| !matches!(t.kind(), TyKind::Param(i, _) if i < 64 && fresh >> i & 1 == 0))
+    }
+    fn supplying(&mut self, from: Set, wanted: &[Ty], open: &[Ty]) -> Set {
+        if self.may_view_anything(open) {
             return from;
         }
         let (p, b, tokens) = (self.p, self.b, &self.s.tokens);
@@ -742,6 +757,7 @@ impl<'a> Checker<'a> {
             let root = match tokens.all[t as usize] {
                 Token::Loan { root, .. } => root,
                 Token::Param { local, slot } if slot as usize == flow::PLACE => local.0,
+                Token::Param { local, slot } if slot as usize == flow::TOP && matches!(b.locals[local].ty.kind(), TyKind::Slice(_) | TyKind::View(_)) => local.0,
                 _ => return true,
             };
             let Some(l) = b.locals.raw.get(root as usize) else { return true };

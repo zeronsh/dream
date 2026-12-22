@@ -1,0 +1,76 @@
+const MAZE: str = "###########
+#S  #     #
+### # ### #
+#   #   # #
+# ##### # #
+#       # #
+##### # # #
+#   # # # #
+# # # # # #
+# #   #  E#
+###########"
+
+@derive(Eq, Hash, Ord, Debug)
+struct Pos {
+    row: i32
+    col: i32
+}
+
+impl Pos {
+    fn neighbours(self) -> Iter<Pos> {
+        for (dr, dc) in [(-1, 0), (0, 1), (1, 0), (0, -1)] {
+            yield Pos { row: self.row + dr, col: self.col + dc }
+        }
+    }
+}
+
+struct Maze {
+    lines: Vec<str>
+}
+
+impl Maze {
+    fn cell(self, p: Pos) -> u8 { self.lines[p.row as usize].bytes()[p.col as usize] }
+
+    fn find(self, wanted: u8) -> Option<Pos> {
+        for (r, line) in self.lines.iter().enumerate() {
+            if line.bytes().find(wanted) is Some(c) { return Some(Pos { row: r as i32, col: c as i32 }) }
+        }
+        None
+    }
+
+    fn route(self, start: Pos, end: Pos) -> Option<Vec<Pos>>
+        needs Alloc
+    {
+        var came: Map<Pos, Pos> = Map.new()
+        var queue: Vec<Pos> = [start]
+        var head = 0
+        while head < queue.len {
+            let here = queue[head]
+            head += 1
+            if here == end { break }
+            for next in here.neighbours().filter(|n| self.cell(n) != b'#') {
+                if next == start || came.contains(next) { continue }
+                came.insert(next, here)
+                queue.push(next)
+            }
+        }
+        var path: Vec<Pos> = [end]
+        while path.last()? != start { path.push(came.get(path.last()?)?) }
+        path.reverse()
+        Some(move path)
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let maze = Maze { lines: MAZE.lines().collect() }
+    let (start, end) = (maze.find(b'S').unwrap(), maze.find(b'E').unwrap())
+    let route = maze.route(start, end).unwrap()
+    let on_route = Set.from_iter(route.iter())
+    for (r, line) in maze.lines.iter().enumerate() {
+        let shown = line.char_indices().map(|(c, ch)| if ch == ' ' && on_route.contains(Pos { row: r as i32, col: c as i32 }) { '.' } else { ch })
+        Out.println(String.from_chars(shown))
+    }
+    Out.println("{route.len - 1} steps from {start:?} to {end:?}")
+}

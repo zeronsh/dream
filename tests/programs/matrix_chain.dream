@@ -1,0 +1,80 @@
+enum Plan {
+    Leaf(usize)
+    Product { left: u32, right: u32 }
+}
+
+struct Plans {
+    nodes: Vec<Plan>
+}
+
+impl Plans {
+    fn add(mut self, plan: Plan) -> u32
+        needs Alloc
+    {
+        self.nodes.push(plan)
+        (self.nodes.len - 1) as u32
+    }
+
+    fn build(mut self, split: Vec<Vec<usize>>, i: usize, j: usize) -> u32
+        needs Alloc
+    {
+        if i == j { return self.add(Leaf(i)) }
+        let k = split[i][j]
+        let left = self.build(split, i, k)
+        let right = self.build(split, k + 1, j)
+        self.add(Product { left, right })
+    }
+
+    fn show(self, id: u32, mut into: String)
+        needs Alloc
+    {
+        match self.nodes[id as usize] {
+            Leaf(i) => into.push_byte(b'A' + i as u8)
+            Product { left, right } => {
+                into.push('(')
+                self.show(left, mut into)
+                self.show(right, mut into)
+                into.push(')')
+            }
+        }
+    }
+}
+
+fn best_order(dims: [u64]) -> (u64, String)
+    needs Alloc
+{
+    let n = dims.len - 1
+    var cost: Vec<Vec<u64>> = [[0; n]; n]
+    var split: Vec<Vec<usize>> = [[0; n]; n]
+    for len in 2..=n {
+        for i in 0..=n - len {
+            let j = i + len - 1
+            let (k, least) = (i..j).iter()
+                .map(|k| (k, cost[i][k] + cost[k + 1][j] + dims[i] * dims[k + 1] * dims[j + 1]))
+                .min_by_key(|(_, c)| c)
+                .unwrap()
+            cost[i][j] = least
+            split[i][j] = k
+        }
+    }
+    var plans = Plans { nodes: [] }
+    let root = plans.build(split, 0, n - 1)
+    var text = String.new()
+    plans.show(root, mut text)
+    (cost[0][n - 1], move text)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let problems: [[u64]; 4] = [
+        [5, 6, 3, 1],
+        [1, 5, 25, 30, 100, 70, 2, 1, 100, 250, 1, 1000, 2],
+        [1000, 1, 500, 12, 1, 700, 2500, 3, 2, 5, 14, 10],
+        [30, 35, 15, 5, 10, 20, 25]
+    ]
+    for dims in problems {
+        let (cost, order) = best_order(dims)
+        Out.println("{cost} {order}")
+    }
+}

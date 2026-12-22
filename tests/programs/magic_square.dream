@@ -1,0 +1,51 @@
+struct Square<const N: usize> {
+    cells: [[u32; N]; N]
+}
+
+impl<const N: usize> Square<N> {
+    fn siamese() -> Square<N>
+        requires N % 2 == 1
+    {
+        var cells = [[0u32; N]; N]
+        var row = 0usize
+        var col = N / 2
+        for k in 1..=(N * N) as u32 {
+            cells[row][col] = k
+            let (up, right) = ((row + N - 1) % N, (col + 1) % N)
+            if cells[up][right] == 0 {
+                row = up
+                col = right
+            } else {
+                row = (row + 1) % N
+            }
+        }
+        Square { cells }
+    }
+
+    fn is_magic(self) -> bool {
+        let target = (N * (N * N + 1) / 2) as u32
+        let rows = self.cells.iter().all(|r| r.iter().sum() == target)
+        let cols = (0..N).iter().all(|c| self.cells.iter().map(|r| r[c]).sum() == target)
+        let down = (0..N).iter().map(|i| self.cells[i][i]).sum()
+        let up = (0..N).iter().map(|i| self.cells[i][N - 1 - i]).sum()
+        rows && cols && down == target && up == target
+    }
+}
+
+impl<const N: usize> Display for Square<N> {
+    fn fmt(self, mut out: Fmt) {
+        for row in self.cells {
+            for x in row { out.write("{x:>4}") }
+            out.write("\n")
+        }
+    }
+}
+
+fn main()
+    needs Out
+{
+    let three = Square<3>.siamese()
+    let five = Square<5>.siamese()
+    let seven = Square<7>.siamese()
+    Out.print("{three}{three.is_magic()}\n{five}{five.is_magic()}\n{seven}{seven.is_magic()}\n")
+}

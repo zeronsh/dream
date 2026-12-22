@@ -222,7 +222,7 @@ fn ir_programs() {
 
 #[test]
 fn programs() {
-    let all = [cases("tests/run", "dream", true), cases("examples", "dream", true)].concat();
+    let all = [cases("tests/run", "dream", true), cases("tests/programs", "dream", true), cases("examples", "dream", true)].concat();
     summarize("programs", &all, |path| runs_in_every_mode(path, &["build"], &["--debug", "--release"]));
 }
 

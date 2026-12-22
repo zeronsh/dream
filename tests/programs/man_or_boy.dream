@@ -1,0 +1,51 @@
+enum Thunk {
+    Constant(i32)
+    Frame(usize)
+}
+
+struct Frame {
+    k: i32
+    x: [Thunk; 4]
+}
+
+struct Machine {
+    frames: Vec<Frame>
+}
+
+impl Machine {
+    fn a(mut self, k: i32, x: [Thunk; 5]) -> i32
+        needs Alloc
+    {
+        if k <= 0 { return self.call(x[3]) + self.call(x[4]) }
+        let [x1, x2, x3, x4, _] = x
+        self.frames.push(Frame { k, x: [x1, x2, x3, x4] })
+        self.b(self.frames.len - 1)
+    }
+
+    fn b(mut self, at: usize) -> i32
+        needs Alloc
+    {
+        self.frames[at].k -= 1
+        let Frame { k, x: [x1, x2, x3, x4] } = self.frames[at]
+        self.a(k, [Frame(at), x1, x2, x3, x4])
+    }
+
+    fn call(mut self, thunk: Thunk) -> i32
+        needs Alloc
+    {
+        match thunk {
+            Constant(value) => value
+            Frame(at) => self.b(at)
+        }
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for k in 0..=12 {
+        var machine = Machine { frames: [] }
+        let result = machine.a(k, [Constant(1), Constant(-1), Constant(-1), Constant(1), Constant(0)])
+        Out.println("{k} {result} {machine.frames.len}")
+    }
+}
