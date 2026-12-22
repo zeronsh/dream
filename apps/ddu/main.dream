@@ -3,10 +3,9 @@ use std.io.{OsErr, OsOut, SharedOut}
 use std.json.Writer
 use std.os.{File, IoError, OsClock, OsFs, Standard}
 use std.path.{file_name, parent}
-use std.rt.cpu_count
 use std.sync.Atomic
 use std.terminal.{OsTerminal, Terminal}
-use std.walk.Walk
+use std.walk.{usual_workers, Walk}
 use ncdu.{export_tree, import_tree}
 use options.{Options, Trouble, read_options}
 use screen.{Look, Next, Screen, Spot}
@@ -165,7 +164,8 @@ fn walk_of(o: Options, rules: Rules, roots: [str], wish: Wish) -> Walk {
         chosen: if o.exclude.len > 0 && !wish.keep_unwanted { Some(rules) } else { None },
         chosen_base: wish.root,
         follow: o.follow,
-        one_device: o.one_device
+        one_device: o.one_device,
+        wants_facts: true
     }
 }
 
@@ -189,7 +189,7 @@ fn browse_once(o: Options, rules: Rules, root: str, mut screen: Look, mut spot: 
     if o.skip_kernel { know_kernel_folders(mut known) }
     known.device = if o.one_device { identity_of(root, true).0 } else { 0 }
     var workers: Vec<Worker> = []
-    for _ in 0.. if o.threads > 0 { o.threads } else { min(cpu_count(), 64) } {
+    for _ in 0.. if o.threads > 0 { o.threads } else { usual_workers() } {
         workers.push(Worker {})
     }
     let roots = [root]
@@ -268,7 +268,7 @@ fn measure(o: Options, rules: Rules) -> i32
     provide Fs = OsFs {}
     provide Err = OsErr {}
     provide Out = OsOut {}
-    let threads = if o.threads > 0 { o.threads } else { min(cpu_count(), 64) }
+    let threads = if o.threads > 0 { o.threads } else { usual_workers() }
     var known = Known { remembers: o.paths.len > 1 && !o.count_links }
     if o.skip_kernel { know_kernel_folders(mut known) }
     if known.remembers {

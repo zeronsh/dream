@@ -349,6 +349,15 @@ fn set(move options: Options, name: str, value: str, now: i64) -> Options
     o
 }
 
+impl Options {
+    pub fn needs_facts(self) -> bool {
+        self.sizes.len > 0 ||
+            self.newer is Some(_) ||
+            self.older is Some(_) ||
+            self.owner is Some(_)
+    }
+}
+
 fn moment(value: str, now: i64) -> Moment
     needs Alloc, Env, Fs
     fails Trouble

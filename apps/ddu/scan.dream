@@ -479,7 +479,7 @@ pub fn reason(e: IoError) -> str
         NotFound => "No such file or directory"
         PermissionDenied => "Permission denied"
         NotADirectory => "Not a directory"
-        Other(40) => "Too many levels of symbolic links"
+        Other(40 | 62) => "Too many levels of symbolic links"
         _ => "{e}".to_string().leak()
     }
 }

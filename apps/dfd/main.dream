@@ -1,9 +1,8 @@
 use std.ignore.{Rules, git_excludes_file}
 use std.io.{OsErr, SharedOut}
 use std.os.{OsClock, OsEnv, OsFs, OsProc}
-use std.rt.cpu_count
 use std.sync.Atomic
-use std.walk.Walk
+use std.walk.{usual_workers, Walk}
 use colors.Colors
 use command.{Command, Template}
 use matcher.{make_matchers, only_hidden}
@@ -18,7 +17,7 @@ fn complain(text: str)
 }
 
 fn threads_of(o: Options) -> usize {
-    if o.threads > 0 { o.threads } else { min(cpu_count(), 64) }
+    if o.threads > 0 { o.threads } else { usual_workers() }
 }
 
 fn find_roots(o: Options) -> Vec<String>
@@ -185,7 +184,10 @@ fn find_files(o: Options) -> i32
         chosen_base: root_names[0],
         max_depth: o.max_depth,
         follow: o.follow,
-        one_device: o.one_device
+        one_device: o.one_device,
+        wants_facts: o.needs_facts() &&
+            o.endings.len == 0 &&
+            patterns.iter().all(|p| p == "" || p == ".")
     }
     run_search(search, walk, count)
 }

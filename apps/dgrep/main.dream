@@ -16,7 +16,7 @@ use std.sync.Atomic
 use std.rt.cpu_count
 use std.io.SharedOut
 use std.time.Time
-use std.walk.{Entry, Kind, Stat, Step, Walk}
+use std.walk.{Entry, Kind, Stat, Step, usual_workers, Walk}
 
 const HUGE: u64 = 64 << 20
 const GROUP: usize = 16
@@ -281,6 +281,10 @@ fn styles_of(specs: [String]) -> Option<Styles>
         matched: paints[3].codes()?,
         highlight: paints[4].codes()?
     })
+}
+
+fn searchers(flags: Flags) -> usize {
+    min(if flags.unzip { cpu_count() } else { usual_workers() }, 12)
 }
 
 fn shown_path(plan: Plan, path: [u8]) -> [u8] {
@@ -619,14 +623,14 @@ fn main(args: [str])
     } else if flags.threads > 0 {
         flags.threads
     } else {
-        min(cpu_count(), 12)
+        searchers(flags)
     }
     let crew = if !sorted || one_file || flags.mode is Files || flags.quiet {
         threads
     } else if flags.threads > 0 {
         flags.threads
     } else {
-        min(cpu_count(), 12)
+        searchers(flags)
     }
     var between: Vec<u8> = []
     if show is Lines && !flags.quiet {
