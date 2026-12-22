@@ -88,15 +88,17 @@ fn allocate(f: &mir::MFunc, fl: &flow::Flow, live: &live::Live, pressure: &spill
     let first = (wanted, cx.withheld_registers);
     let mut attempts = vec![first];
     attempts.extend((0..=SHRINK_LIMIT).map(|s| (6, s)).filter(|a| *a != first));
-    for (saved, shrink) in attempts {
-        let avail = spill::available(saved, f.ctx.is_some());
-        let Some(plan) = spill::plan(f, fl, live, pressure, avail, [shrink, shrink]) else { continue };
-        let Some(colors) = color::color(f, fl, &plan) else { continue };
-        let a = resolve::resolve(f, live, &plan, &colors);
-        if cx.check {
-            check::check(f, fl, &a, avail).map_err(|e| format!("{e}\n{}", dump::dump(f, Some(&a))))?;
+    for retries in [0, color::RETRIES] {
+        for (saved, shrink) in attempts.iter().copied() {
+            let avail = spill::available(saved, f.ctx.is_some());
+            let Some(plan) = spill::plan(f, fl, live, pressure, avail, [shrink, shrink]) else { continue };
+            let Some(colors) = color::color(f, fl, &plan, retries) else { continue };
+            let a = resolve::resolve(f, live, &plan, &colors);
+            if cx.check {
+                check::check(f, fl, &a, avail).map_err(|e| format!("{e}\n{}", dump::dump(f, Some(&a))))?;
+            }
+            return Ok(a);
         }
-        return Ok(a);
     }
     Err("no assignment found".into())
 }

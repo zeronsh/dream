@@ -81,14 +81,14 @@ fn find(p: &mut [u32], mut x: u32) -> u32 {
     x
 }
 
-const RETRIES: usize = 16;
+pub const RETRIES: usize = 16;
 
-pub fn color(f: &MFunc, fl: &Flow, p: &Plan) -> Option<Coloring> {
+pub fn color(f: &MFunc, fl: &Flow, p: &Plan, retries: usize) -> Option<Coloring> {
     let mut urgent = vec![];
     loop {
         match color_after(f, fl, p, &urgent) {
             Ok(c) => return Some(c),
-            Err(stuck) if urgent.len() == RETRIES || urgent.contains(&stuck) => return None,
+            Err(stuck) if urgent.len() == retries || urgent.contains(&stuck) => return None,
             Err(stuck) => urgent.push(stuck),
         }
     }
