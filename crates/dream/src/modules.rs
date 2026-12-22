@@ -108,8 +108,8 @@ fn use_path(ast: &Ast, tree: &UseTree, prefix: &mut Vec<&'static str>, out: &mut
 }
 
 impl Loader {
-    pub fn new(root: &Path, all_of_std: bool) -> Loader {
-        let std_override = std::env::var_os("DREAM_STD").map(PathBuf::from);
+    pub fn new(root: &Path, std: Option<PathBuf>, all_of_std: bool) -> Loader {
+        let std_override = std.or_else(|| std::env::var_os("DREAM_STD").map(PathBuf::from));
         let optional = if all_of_std || std_override.is_some() { 0 } else { (1 << OPTIONAL.len()) - 1 };
         Loader { root: root.into(), std_override, mentions: mentions_by_symbol(), optional, requested: Default::default(), loaded: Loaded::default(), prelude_imports: vec![] }
     }

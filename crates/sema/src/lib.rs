@@ -19,6 +19,7 @@ use dream_thir::*;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
     pub check_all: bool,
+    pub tested_files: usize,
     pub hashes: bool,
 }
 
@@ -26,7 +27,7 @@ pub fn check(asts: &[Ast], sm: &SourceMap, opts: Options) -> (Program, Vec<Diag>
     let (mut cx, mut diags) = collect::Collector::new(asts, sm).run();
     cx.build_headers(&mut diags);
     find_main(&mut cx, asts, &mut diags);
-    check_bodies(&mut cx, opts, &mut diags);
+    check_bodies(&mut cx, asts, opts, &mut diags);
     if opts.hashes {
         hash_defs(&mut cx);
     }
@@ -83,7 +84,7 @@ fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<Diag>) {
     cx.p.main = Some(d);
 }
 
-fn check_bodies(cx: &mut Cx, opts: Options, diags: &mut Vec<Diag>) {
+fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<Diag>) {
     let n = cx.p.defs.len();
     cx.late_bodies.resize_with(n, Default::default);
     let mut seen = BitSet::new(n);
@@ -94,6 +95,10 @@ fn check_bodies(cx: &mut Cx, opts: Options, diags: &mut Vec<Diag>) {
         if has_code && (opts.check_all || cx.package_of(d) != std) && seen.insert(d.0 as usize) {
             work.push(d);
         }
+    }
+    for (ast, defs) in asts.iter().zip(&cx.item_defs).take(opts.tested_files) {
+        let tests = ast.root.iter().filter(|i| matches!(ast.items[**i].kind, dream_ast::ItemKind::Test { .. }));
+        work.extend(tests.map(|i| defs[i]).filter(|d| seen.insert(d.0 as usize)));
     }
     if !opts.check_all {
         let services = |needs: &[Ty]| needs.iter().filter_map(|n| if let TyKind::Service(s, _) = n.kind() { Some(s) } else { None }).collect::<Vec<DefId>>();

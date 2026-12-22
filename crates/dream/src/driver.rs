@@ -13,12 +13,18 @@ struct Project {
     modules_root: PathBuf,
     directory: PathBuf,
     name: String,
+    std: Option<PathBuf>,
+}
+
+fn is_std(directory: &Path) -> bool {
+    ["prelude.dream", "traits.dream"].iter().all(|f| directory.join(f).is_file())
 }
 
 impl Project {
     fn locate(o: &Options) -> Result<Project, String> {
         let file = match &o.inputs[..] {
             [] => PathBuf::from("src/main.dream"),
+            [one] if is_std(one) => one.join("prelude.dream"),
             [one] if one.is_dir() => one.join("src/main.dream"),
             [one] => one.clone(),
             _ => return Err(format!("`dream {}` takes one root file", o.command.name())),
@@ -28,14 +34,27 @@ impl Project {
         }
         let module = file.file_stem().and_then(|s| s.to_str()).ok_or("the root file needs a name")?.to_owned();
         let modules_root = file.parent().unwrap_or(Path::new("")).to_owned();
+        let std = Some(modules_root.clone()).filter(|d| is_std(d));
         let in_src = modules_root.file_name().is_some_and(|n| n == "src");
         let directory = if in_src { modules_root.parent().unwrap_or(Path::new("")).to_owned() } else { modules_root.clone() };
         let named = Path::new(".").join(&directory).canonicalize().ok().and_then(|d| Some(d.file_name()?.to_str()?.to_owned()));
         let name = if module == "main" { named.unwrap_or_else(|| module.clone()) } else { module.clone() };
-        Ok(Project { file, module, modules_root, directory, name })
+        Ok(Project { file, module, modules_root, directory, name, std })
+    }
+    fn files(&self, o: &Options) -> Result<Vec<(PathBuf, String)>, String> {
+        let Some(std) = &self.std else { return Ok(vec![(self.file.clone(), self.module.clone())]) };
+        let mut files = if o.inputs.iter().any(|i| i.is_dir()) {
+            let entries = std::fs::read_dir(std).map_err(|e| format!("cannot read {}: {e}", std.display()))?;
+            entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "dream")).collect()
+        } else {
+            vec![self.file.clone()]
+        };
+        files.sort();
+        Ok(files.into_iter().map(|f| (f.clone(), format!("std.{}", f.file_stem().unwrap_or_default().display()))).collect())
     }
     fn cache_directory(&self, o: &Options) -> Option<PathBuf> {
         match &o.cache {
+            Cache::Project if self.std.is_some() => None,
             Cache::Project => Some(self.directory.join(".dream")),
             Cache::At(d) => Some(d.clone()),
             Cache::Off => None,
@@ -102,8 +121,9 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     }
 
     let root = Stamp { path: project.file.clone(), state: FileState::of(&project.file) };
-    let mut loader = Loader::new(&project.modules_root, o.check_all);
-    timings.phase("parse", || loader.load(&[(project.file.clone(), project.module.clone())], &[]))?;
+    let files = project.files(o)?;
+    let mut loader = Loader::new(&project.modules_root, project.std.clone(), o.check_all);
+    timings.phase("parse", || loader.load(&files, &[]))?;
     timings.work(loader.loaded.sources.files.iter().map(|f| f.text.lines().count()).sum(), "lines");
     loader.loaded.stamps.push(root);
     if o.emit.contains(&Emit::Ast) {
@@ -135,7 +155,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         return Ok(Built::Printed);
     }
     let mut loaded = loader.loaded;
-    if !build_program(o, &mut loaded, store.as_ref(), &output, timings)? {
+    if !build_program(o, files.len(), &mut loaded, store.as_ref(), &output, timings)? {
         return Ok(Built::Nothing);
     }
     if let (Some(store), Some(key)) = (store, build_key) {
@@ -161,8 +181,8 @@ fn print_expansions(o: &Options, expansions: &[dream_expand::Expansion], root: &
     }
 }
 
-fn build_program(o: &Options, loaded: &mut Loaded, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<bool, String> {
-    let (program, diags) = timings.phase("check", || dream_sema::check(&loaded.asts, &loaded.sources, dream_sema::Options { check_all: o.check_all, ..Default::default() }));
+fn build_program(o: &Options, tested: usize, loaded: &mut Loaded, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<bool, String> {
+    let (program, diags) = timings.phase("check", || dream_sema::check(&loaded.asts, &loaded.sources, dream_sema::Options { check_all: o.check_all, tested_files: if o.command == Command::Test { tested } else { 0 }, ..Default::default() }));
     timings.work(program.bodies.iter().flatten().count(), "bodies");
     if o.emit.contains(&Emit::Thir) {
         print!("{}", dream_sema::print::user_program(&program, &loaded.sources));
