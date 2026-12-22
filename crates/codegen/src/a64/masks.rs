@@ -468,17 +468,19 @@ impl Lower for Builder<'_> {
         let lanes = ty.lanes();
         let truth = if ty.scalar() == Type::B1 {
             self.cast(CastOp::Sext, lane((8 / lanes).max(1)).vec(lanes), a)
-        } else if self.f.holds_whole_lanes(a, 4) {
-            a
         } else {
             let x = if ty.is_float() {
                 self.cast(CastOp::Bitcast, lane(ty.scalar_bytes()).vec(lanes), a)
             } else {
                 a
             };
-            let zeros = vec![0u8; ty.bytes() as usize];
-            let z = self.vconst(self.f.ty(x), &zeros);
-            self.cmp(Cc::Slt, x, z)
+            if self.f.holds_whole_lanes(a, 4) {
+                x
+            } else {
+                let zeros = vec![0u8; ty.bytes() as usize];
+                let z = self.vconst(self.f.ty(x), &zeros);
+                self.cmp(Cc::Slt, x, z)
+            }
         };
         if lanes < 16 {
             let to = lane(8 / lanes).vec(lanes);

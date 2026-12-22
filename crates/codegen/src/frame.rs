@@ -112,9 +112,8 @@ pub fn demands<M: Machine>(f: &MFunc<M>, a: &Allocation) -> (RegSet, RegSet, Nee
         for ins in &f.insts[d.insts.start as usize..d.insts.end as usize] {
             let w = writes(f, a, ins);
             written = written.union(w);
-            if ins.op.is_call() || ins.op.is_tail_call() {
-                halves_lost = halves_lost.union(f.calls[ins.imm as usize].clobbers.inter(M::HALF_SAVED));
-            }
+            let lost = if ins.op.is_tail_call() { f.calls[ins.imm as usize].clobbers } else { f.clobbers(ins) };
+            halves_lost = halves_lost.union(lost.inter(M::HALF_SAVED));
             need |= ins.op.enters_callee() || matches!(ins.msym, MSym::Slot | MSym::Out) || w.inter(M::CALLEE_SAVED).0 != 0 || a.loc[ins.range()].iter().any(|l| framed(f, *l));
         }
         blocks.push(need);

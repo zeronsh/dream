@@ -1,4 +1,4 @@
-#![cfg(any(all(target_arch = "x86_64", target_os = "linux"), all(target_arch = "aarch64", target_os = "macos", feature = "arm")))]
+#![cfg(any(all(target_arch = "x86_64", target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"), feature = "arm")))]
 
 mod common;
 use common::{GETPID, GUARDED, RESUME, SWITCH, UNMAPPED, agree, execute, execute_at, is_trap, valid};
@@ -1890,4 +1890,126 @@ fn results_are_widened_whatever_stood_above_their_operands() {
         }
     }
     assert!(defined > 30000, "only {defined} programs were defined");
+}
+
+#[test]
+fn far_places_of_a_global_go_through_memory() {
+    for far in [0i64, 1 << 19, 1 << 20, (1 << 24) - 16, 1 << 24, 50_000_000] {
+        let count = 34;
+        let mut text = String::from("global $big align 16 writable x zero 60000000\nfunc @main(v0: ptr) -> i64 {\nb0:\n  v1 = load.i64 v0 + 0 align 8\n  v2 = iconst.i64 1\n  v3 = and v1, v2\n  v4 = iconst.i64 0\n  v5 = cmp.eq v3, v4\n");
+        let list = |first: usize, end: &str| (first..first + count).map(|v| format!("v{v}{end}")).collect::<Vec<_>>().join(", ");
+        for k in 0..2 * count {
+            text += &format!("  v{} = global $big+{}\n", 6 + k, far + 16 * (k * 3) as i64);
+        }
+        text += &format!("  br v5, b1({}), b1({})\n", list(6, ""), list(6 + count, ""));
+        let first = 6 + 2 * count;
+        text += &format!("b1({}):\n", list(first, ": ptr"));
+        (first..first + count).for_each(|v| text += &format!("  store v1, v{v} + 0 align 8\n"));
+        let mut v = first + count;
+        text += &format!("  v{v} = global $big+0\n  v{} = ptrtoint.i64 v{v}\n  v{} = iconst.i64 31\n", v + 1, v + 2);
+        let (start, by, mut sum) = (v + 1, v + 2, 4);
+        v += 3;
+        for k in first..first + count {
+            text += &format!("  v{v} = ptrtoint.i64 v{k}\n  v{} = sub v{v}, v{start}\n  v{} = mul v{sum}, v{by}\n  v{} = add v{}, v{}\n", v + 1, v + 2, v + 3, v + 1, v + 2);
+            sum = v + 3;
+            v += 4;
+        }
+        agrees(&format!("{text}  ret v{sum}\n}}\n"));
+    }
+}
+
+#[test]
+fn vectors_stay_whole_when_a_callee_changes_stacks() {
+    let (switch, entry) = (8192 - SWITCH, 8192 - SWITCH + RESUME);
+    let mut text = format!(
+        "global $back align 8 writable x0000000000000000
+global $here align 8 writable x0000000000000000
+func @worker(v0: i64) noinline {{
+b0:
+  v1 = global $back+0
+  v2 = global $here+0
+  v3 = splat.i64x2 v0
+  v4 = call @noise(v3)
+  v5 = load.ptr v1 + 0 align 8
+  v6 = switchstack v2, v5, v4
+  unreachable
+}}
+func @noise(v0: i64x2) -> i64 noinline {{
+b0:
+  v1 = mul v0, v0
+"
+    );
+    for k in 2..40 {
+        text += &format!("  v{k} = add v{}, v0\n", k - 1);
+    }
+    for k in 40..78 {
+        text += &format!("  v{k} = xor v{}, v{}\n", k - 1, 79 - k);
+    }
+    text += &format!(
+        "  v78 = reduce.add v77
+  ret v78
+}}
+func @hop(v0: ptr) -> i64 noinline {{
+b0:
+  v1 = global $here+0
+  v2 = global $back+0
+  v3 = load.ptr v1 + 0 align 8
+  v4 = iconst.i64 7
+  v5 = switchstack v2, v3, v4
+  ret v5
+}}
+func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = addr v0 + {entry}
+  v2 = funcaddr @worker
+"
+    );
+    for k in 0..12 {
+        text += &format!("  v{} = load.i64x2 v0 + {} align 1\n", 3 + k, 8 * k);
+    }
+    text += &format!("  store v2, v1 + 0 align 8\n  v15 = addr v0 + {switch}\n  v16 = global $here+0\n  store v15, v16 + 0 align 8\n  v17 = call @hop(v0)\n");
+    for k in 0..12 {
+        text += &format!("  store v{}, v0 + {} align 8\n", 3 + k, 512 + 16 * k);
+    }
+    text += "  ret v17\n}\n";
+    let (m, main) = module(&text);
+    let mut mem = vec![0u64; 1024];
+    let bytes = unsafe { std::slice::from_raw_parts_mut(mem.as_mut_ptr() as *mut u8, 8192) };
+    bytes[..128].copy_from_slice(&memory(5)[..128]);
+    let expected: Vec<u8> = (0..12).flat_map(|k| bytes[8 * k..8 * k + 16].to_vec()).collect();
+    assert!(matches!(execute(&m, main, bytes), Native::Returned(_)));
+    assert_eq!(bytes[512..512 + expected.len()], expected);
+}
+
+#[test]
+fn truths_side_by_side() {
+    for lanes in [2, 4, 8, 16, 32] {
+        for cc in ["eq", "ne", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge"] {
+            for second in ["load", "zero", "one"] {
+                let other = match second {
+                    "load" => format!("  v3 = load.i8x{lanes} v0 + 100 align 1\n  v4 = trunc.b1x{lanes} v3\n"),
+                    "zero" => format!("  v3 = iconst.b1 0\n  v4 = splat.b1x{lanes} v3\n"),
+                    _ => format!("  v3 = iconst.b1 1\n  v4 = splat.b1x{lanes} v3\n"),
+                };
+                agrees(&format!(
+                    "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i8x{lanes} v0 + 0 align 1
+  v2 = trunc.b1x{lanes} v1
+{other}  v5 = cmp.{cc} v2, v4
+  v6 = select v5, v2, v4
+  v7 = select v6, v1, v5
+  store v5, v0 + 200 align 1
+  store v6, v0 + 300 align 1
+  store v7, v0 + 400 align 1
+  v8 = extract v6, {}
+  v9 = zext.i64 v8
+  ret v9
+}}
+",
+                    lanes - 1
+                ));
+            }
+        }
+    }
 }
