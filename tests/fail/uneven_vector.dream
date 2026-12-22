@@ -1,0 +1,6 @@
+fn main()
+    needs Out
+{
+    let uneven: Simd<u8, 3> = Simd.splat(3)
+    Out.println("{uneven.sum()}")
+}

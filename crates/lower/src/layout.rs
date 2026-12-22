@@ -2,6 +2,7 @@ use dream_ir::Type;
 use dream_thir::Ty;
 
 pub const MAX_COMPS: usize = 6;
+pub const WIDEST_VECTOR: u64 = 32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Comp {

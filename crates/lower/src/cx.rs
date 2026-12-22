@@ -320,8 +320,12 @@ impl<'a> Cx<'a> {
             TyKind::Never => empty(ty, true),
             TyKind::Array(t, n) => array(ty, self.layout(t), n.as_const().unwrap_or(0) as u64),
             TyKind::Simd(t, n) => {
-                let e = self.layout(t);
-                let lanes = n.as_const().unwrap_or(1) as u32;
+                let lanes = n.as_const().unwrap_or(1);
+                let laned = matches!(t.kind(), TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Ptr(_));
+                if !laned || !matches!(lanes, 1 | 2 | 4 | 8 | 16 | 32) || self.layout(t).size * lanes as u64 > WIDEST_VECTOR {
+                    return Layout { size: WIDEST_VECTOR + 1, ..scalar(ty, Type::I8.vec(WIDEST_VECTOR as u32), None) };
+                }
+                let (e, lanes) = (self.layout(t), lanes as u32);
                 let s = if e.comps[0].ty == Type::B1 { Type::I8 } else { e.comps[0].ty };
                 let mut l = scalar(ty, s.vec(lanes), None);
                 l.niche = None;

@@ -23,7 +23,9 @@ fn programs_are_the_same_when_std_is_checked_along_with_them() {
         let program = repository().join(name).with_extension("dream");
         let compiler = Path::new(env!("CARGO_BIN_EXE_dream"));
         let [prepared, afresh] = [&["-O"][..], &["-O", "--all"]].map(|options| intermediate(compiler, &program, &dir.join("program"), options));
-        assert!(prepared.status.success(), "{name}: {}", String::from_utf8_lossy(&prepared.stderr));
+        for built in [&prepared, &afresh] {
+            assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
+        }
         assert!(prepared.stdout == afresh.stdout && !prepared.stdout.is_empty(), "{name}");
     }
     std::fs::remove_dir_all(&dir).unwrap();

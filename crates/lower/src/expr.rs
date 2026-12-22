@@ -38,7 +38,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let never = self.b.iconst(Type::B1, 0);
             self.b.emit(Inst::Check(never, TrapCode::Unreachable));
         }
-        let r = self.node(e, l, dst);
+        let r = if l.ssa && l.size > WIDEST_VECTOR && matches!(l.ty.kind(), TyKind::Simd(..)) {
+            self.unsupported_vector(l);
+            self.dead_place(l)
+        } else {
+            self.node(e, l, dst)
+        };
         self.b.span = old;
         if self.b.dead() {
             return self.dead_place(l);

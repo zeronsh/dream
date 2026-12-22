@@ -196,6 +196,13 @@ where
         self.b.trap(TrapCode::Unreachable);
     }
 
+    pub fn unsupported_vector(&mut self, l: Lay) {
+        let span = self.b.span;
+        self.errors += 1;
+        self.cx.error("E0906", span, format!("there is no vector `{}`: a vector has 1, 2, 4, 8, 16 or 32 numbers and at most {WIDEST_VECTOR} bytes", self.cx.p.ty_str(l.ty)));
+        self.b.trap(TrapCode::Unreachable);
+    }
+
     pub fn enter(&mut self, s: dream_base::Span) -> dream_base::Span {
         let site = self.frames[self.fr].site;
         std::mem::replace(&mut self.b.span, if site.is_none() { s } else { site })
