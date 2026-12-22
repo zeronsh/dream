@@ -19,6 +19,9 @@ pub fn var(l: Lit) -> usize {
 
 pub trait Unfold {
     fn unfold(&mut self, ar: &mut Arena, app: T) -> Option<T>;
+    fn large(&self, _: &Arena, _: T) -> bool {
+        false
+    }
 }
 impl Unfold for () {
     fn unfold(&mut self, _: &mut Arena, _: T) -> Option<T> {
@@ -34,6 +37,7 @@ pub struct Limits {
     pub work: u64,
     pub nodes: u32,
     pub depth: u8,
+    pub large: bool,
 }
 impl Default for Limits {
     fn default() -> Limits {
@@ -41,9 +45,11 @@ impl Default for Limits {
     }
 }
 impl Limits {
-    pub const FULL: Limits = Limits { conflicts: 6000, rounds: 400, instances: 1500, work: 4_000_000, nodes: 12_000, depth: 4 };
-    pub const NEAR: Limits = Limits { conflicts: 1500, rounds: 120, instances: 300, work: 400_000, nodes: 4_000, depth: 1 };
-    pub const SHORT: Limits = Limits { conflicts: 100, rounds: 40, instances: 120, work: 20_000, nodes: 2_500, depth: 1 };
+    pub const FULL: Limits = Limits { conflicts: 6000, rounds: 400, instances: 1500, work: 4_000_000, nodes: 12_000, depth: 4, large: true };
+    pub const DEEP: Limits = Limits { conflicts: 1500, rounds: 200, instances: 600, work: 1_000_000, nodes: 6_000, depth: 4, large: false };
+    pub const NEAR: Limits = Limits { conflicts: 1500, rounds: 120, instances: 300, work: 400_000, nodes: 4_000, depth: 1, large: false };
+    pub const BARE: Limits = Limits { conflicts: 400, rounds: 60, instances: 200, work: 100_000, nodes: 3_000, depth: 0, large: false };
+    pub const SHORT: Limits = Limits { conflicts: 100, rounds: 40, instances: 120, work: 20_000, nodes: 2_500, depth: 1, large: true };
 }
 
 #[derive(Clone, Debug, Default)]
@@ -297,6 +303,7 @@ impl Solver {
             self.cur_gen = g.saturating_add(!matches!(task, Task::Rule(r) if r.descends()) as u8);
             match task {
                 Task::Rule(r) => self.add_rule(ar, r),
+                Task::Unfold(t) if unfold.large(ar, t) && !self.limits.unwrap().large => self.farther.push(t),
                 Task::Unfold(t) => {
                     if let Some(f) = unfold.unfold(ar, t) {
                         self.add_terms(ar, &[f], Origin::Unfold(t, f));

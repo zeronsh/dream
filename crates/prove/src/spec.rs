@@ -124,6 +124,7 @@ impl<'p> Ops<'p> {
             ExprKind::Call { callee, args, .. } => {
                 let v: Vec<T> = b.args[args].iter().map(|a| self.eval(fr, a.value)).collect();
                 let sub = |fr: &Frame<'p>, a: Tys| if fr.targs.is_empty() { a } else { subst_tys(a, fr.targs) };
+                self.in_math = fr.math && !self.sh.p.laws.contains_key(&fr.def) && self.sh.p.fns.get(&fr.def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
                 match callee {
                     Callee::Fn { def, args } => self.call(def, sub(fr, args), &v, ty),
                     Callee::Trait { method, args, .. } => self.trait_call(method, sub(fr, args), &v, ty),

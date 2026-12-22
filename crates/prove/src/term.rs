@@ -40,6 +40,7 @@ pub struct Kind {
     pub lo: i128,
     pub hi: i128,
     pub elem: K,
+    pub shape: u32,
 }
 pub fn int_bounds(t: IntTy) -> (i128, i128) {
     let b = t.bits();
@@ -48,9 +49,10 @@ pub fn int_bounds(t: IntTy) -> (i128, i128) {
 pub fn int_ty_of(payload: u64) -> IntTy {
     [IntTy::I8, IntTy::I16, IntTy::I32, IntTy::I64, IntTy::Isize, IntTy::U8, IntTy::U16, IntTy::U32, IntTy::U64, IntTy::Usize][payload as usize]
 }
+const MOST_KINDS: usize = 4000;
 fn builtin_kinds() -> Vec<Kind> {
-    let int = |lo, hi| Kind { sort: Sort::Int, lo, hi, elem: K::VAL };
-    let other = |sort, elem| Kind { sort, lo: NEG_INF, hi: INF, elem };
+    let int = |lo, hi| Kind { sort: Sort::Int, lo, hi, elem: K::VAL, shape: 0 };
+    let other = |sort, elem| Kind { sort, lo: NEG_INF, hi: INF, elem, shape: 0 };
     let mut v = vec![other(Sort::Val, K::VAL), other(Sort::Bool, K::VAL), int(NEG_INF, INF)];
     for t in 0..10 {
         let (lo, hi) = int_bounds(int_ty_of(t));
@@ -199,6 +201,7 @@ pub struct Arena {
     syms: u32,
     pub hints: Vec<Symbol>,
     pub kinds: Vec<Kind>,
+    shapes: Vec<Vec<Vec<K>>>,
     scratch: Vec<T>,
 }
 
@@ -254,6 +257,7 @@ impl Arena {
             syms: 0,
             hints: vec![],
             kinds: builtin_kinds(),
+            shapes: vec![],
             scratch: vec![],
         };
         a.reset();
@@ -267,6 +271,7 @@ impl Arena {
         self.coefs.clear();
         self.hints.clear();
         self.kinds.truncate(18);
+        self.shapes.clear();
         self.syms = 0;
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 || self.table.len() > 1 << 16 {
@@ -439,8 +444,29 @@ impl Arena {
         if let Some(i) = self.kinds.iter().position(|x| x.sort == Sort::Val && x.elem == elem) {
             return K(i as u16);
         }
-        self.kinds.push(Kind { sort: Sort::Val, lo: NEG_INF, hi: INF, elem });
+        self.kinds.push(Kind { sort: Sort::Val, lo: NEG_INF, hi: INF, elem, shape: 0 });
         K(self.kinds.len() as u16 - 1)
+    }
+    pub fn shaped(&mut self) -> K {
+        if self.kinds.len() >= MOST_KINDS {
+            return K::VAL;
+        }
+        self.shapes.push(vec![]);
+        self.kinds.push(Kind { sort: Sort::Val, lo: NEG_INF, hi: INF, elem: K::VAL, shape: self.shapes.len() as u32 });
+        K(self.kinds.len() as u16 - 1)
+    }
+    pub fn give_shape(&mut self, k: K, variants: Vec<Vec<K>>) {
+        if let Some(i) = self.kind(k).shape.checked_sub(1) {
+            self.shapes[i as usize] = variants;
+        }
+    }
+    pub fn shape(&self, t: T) -> &[Vec<K>] {
+        self.kind(self.node(t).k).shape.checked_sub(1).map_or(&[], |i| &self.shapes[i as usize])
+    }
+    pub fn same_kind(&self, a: T, b: T) -> bool {
+        let (a, b) = (self.node(a).k, self.node(b).k);
+        let bare = |k: K| if self.kind(k).shape > 0 { K::VAL } else { k };
+        bare(a) == bare(b)
     }
     pub fn sym(&mut self, k: K, hint: Symbol) -> T {
         let id = self.syms;
@@ -877,7 +903,8 @@ impl Arena {
             return a;
         }
         let ((al, ah), (bl, bh)) = (self.range(a), self.range(b));
-        let k = self.wide(self.node(a).k);
+        let k = if self.shape(a).is_empty() { self.node(b).k } else { self.node(a).k };
+        let k = if self.kind(k).shape > 0 { k } else { self.wide(self.node(a).k) };
         self.intern(Op::Ite, k, 0, &[c, a, b], al.min(bl), ah.max(bh))
     }
 
@@ -1132,10 +1159,10 @@ impl Arena {
             }
             if place < other {
                 let z = self.upd(variant, i, y, v);
-                return self.intern(Op::Upd, K::VAL, other, &[z, w], NEG_INF, INF);
+                return self.intern(Op::Upd, self.node(x).k, other, &[z, w], NEG_INF, INF);
             }
         }
-        self.intern(Op::Upd, K::VAL, place, &[x, v], NEG_INF, INF)
+        self.intern(Op::Upd, self.node(x).k, place, &[x, v], NEG_INF, INF)
     }
     pub fn upd_place(&self, t: T) -> (u32, u32) {
         let p = self.payload(t);

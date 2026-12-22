@@ -104,8 +104,14 @@ impl<'p> Walk<'_, 'p> {
         at.given.append(&mut self.o.side);
         v
     }
+    fn tired(&self) -> bool {
+        self.tests >= TESTS || self.exhausted >= EXHAUSTED
+    }
     fn test(&mut self, at: &At, goal: T) -> Result<(), Counter> {
-        if self.tests >= TESTS || self.exhausted >= EXHAUSTED {
+        if goal == Arena::TRUE {
+            return Ok(());
+        }
+        if self.tired() {
             return Err(None);
         }
         self.tests += 1;
@@ -146,7 +152,9 @@ impl<'p> Walk<'_, 'p> {
     fn part(&mut self, at: At<'p>, e: ExprId) -> T {
         let mut at = at;
         let v = self.eval(&mut at, e);
-        if let Err(m) = self.test(&at, v) {
+        if !self.tired()
+            && let Err(m) = self.test(&at, v)
+        {
             self.walk(at, e, m);
         }
         v
@@ -263,13 +271,17 @@ impl<'p> Walk<'_, 'p> {
         let t = self.o.bare(at.fr.ty(p));
         if let TyKind::Adt(d, _) = t.kind()
             && !self.o.sh.is_std(d)
+            && self.o.variants(t) == 1
             && let Some((im, targs)) = resolve::find_impl_in(self.o.sh.p, &self.o.bounds, self.o.sh.ids.eq, t, &[], 0)
             && let Some(eq) = self.o.sh.p.impls[&im].methods.iter().find(|m| m.0.as_str() == "eq")
             && let Some(mut call) = self.enter(at, *eq.1, targs, &[p, q])
         {
             call.span = Some(span);
-            let value = call.fr.body.value.0;
+            let (value, before) = (call.fr.body.value.0, self.found.len());
             self.part(call, value);
+            if self.found[before..].iter().any(|m| m.gave_up) {
+                self.found.truncate(before);
+            }
             return;
         }
         let (a, c) = (self.eval(at, p), self.eval(at, q));

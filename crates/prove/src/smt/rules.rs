@@ -28,6 +28,7 @@ pub enum Rule {
     XorBelow(T),
     Observe(T, T),
     MkInjective(T, T),
+    Parts(T, u32),
     LenSub(T),
     LenRep(T),
     SelStoreSame(T),
@@ -267,6 +268,16 @@ pub fn clause(ar: &mut Arena, r: Rule) -> Vec<T> {
             }
             let e = b.ar.eq_raw(x, y);
             b.unless(e).eq(x, y);
+        }
+        Rule::Parts(x, variant) => {
+            let shape = b.ar.shape(x);
+            let n = shape.len() as u32;
+            let Some(kinds) = shape.get(variant as usize).cloned() else { return vec![Arena::TRUE] };
+            let fields: Vec<T> = kinds.iter().enumerate().map(|(i, k)| b.ar.fld(variant, i as u32, x, *k)).collect();
+            let whole = b.ar.mk(variant, n, &fields);
+            let (tag, v) = (b.ar.tag(x, n), b.k(variant as i128));
+            let here = b.ar.eq(tag, v);
+            b.unless(here).eq(x, whole);
         }
         Rule::LenSub(n) => {
             let u = b.ar.arg(n, 0);

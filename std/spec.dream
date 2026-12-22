@@ -7,3 +7,6 @@ pub ghost fn sorted<T: Ord>(xs: [T]) -> bool {
 
 @lang("permutation")
 pub ghost fn permutation<T>(a: [T], b: [T]) -> bool
+
+@lang("identical")
+pub ghost fn identical<T>(a: T, b: T) -> bool

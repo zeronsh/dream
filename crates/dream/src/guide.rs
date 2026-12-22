@@ -126,7 +126,8 @@ A `linear` value must be used up exactly once on every path. `defer` runs its ex
     topic!("contracts", "requires, ensures, invariant, law", "\
 Contracts are proven for all inputs when compiling, never tested at run time; what cannot be proven is an error (E0700 at a call, E0701 for a result).
 `result` is the result, `old(x)` the value at entry, `implies` the arrow. `forall` and `exists` go over ranges, the elements of a list and the cases of
-an enum: `forall i, j in 0..n: P`, `forall x in xs: P`, `forall s in Side: P`; `sorted(xs)` and `permutation(a, b)` speak about lists.
+an enum: `forall i, j in 0..n: P`, `forall x in xs: P`, `forall s in Side: P`; `sorted(xs)` and `permutation(a, b)` speak about lists,
+`identical(a, b)` says that two values are the same in every part, also where their type has no `==`.
 Loops need an `invariant`: what holds before every round; `decreases` shows that they end. `assert P` adds a step,
 `assert P by lemma(x)` one that a `law` or the `ensures` of a `ghost fn` proves; under `forall x in xs: P` the lemma may speak about `x`.
 A `ghost fn` that calls itself in such a step, with a smaller number, list or part of a value, is a proof by induction.

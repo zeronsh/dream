@@ -34,7 +34,7 @@ pub use std.sample.derive_sample
 pub use std.simd
 pub use std.slice
 pub use std.sort
-pub use std.spec.{permutation, sorted}
+pub use std.spec.{identical, permutation, sorted}
 pub use std.str
 pub use std.string.String
 pub use std.task.{Cancelled, Channel, Io}

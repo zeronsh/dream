@@ -64,6 +64,7 @@ const ROUNDS: usize = 16;
 const SETTLES: usize = 64;
 const SETTLES_PER_LOOP: usize = 4;
 const SOLVER_CHECKS: u32 = 48;
+const MOST_CASES: u32 = 5;
 const SOLVER_MISSES: u32 = 12;
 
 impl Engine {
@@ -292,7 +293,8 @@ impl Engine {
 
     fn holds(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, wanted: bool) -> bool {
         let hard = wanted || self.quick.quantified > 0 && self.thorough && mentions(&o.ar, goal, Op::Sel);
-        self.quick.supports(&mut o.ar, goal) || hard && matches!(self.prove(o, tree, loops, node, goal, Limits::SHORT), Verdict::Unsat)
+        let whole = o.sh.any_invariant && loops.iter().any(|l| !l.whole.is_empty());
+        self.quick.supports(&mut o.ar, goal) || hard && [Limits::BARE, Limits::SHORT].into_iter().filter(|l| l.depth > 0 || wanted && whole).any(|l| matches!(self.prove(o, tree, loops, node, goal, l), Verdict::Unsat))
     }
     fn prove(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, limits: Limits) -> Verdict {
         let mut facts = vec![];
@@ -328,8 +330,20 @@ impl Engine {
         first
     }
     pub fn solve(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
-        if limits.depth > Limits::NEAR.depth {
-            let verdict = self.attempt(o, facts, Limits::NEAR);
+        self.by_cases(o, facts, limits, MOST_CASES)
+    }
+    fn by_cases(&mut self, o: &mut Ops, facts: &[T], limits: Limits, more: u32) -> Verdict {
+        for first in [Limits::BARE, Limits::NEAR, Limits::DEEP].into_iter().filter(|_| limits.depth > Limits::NEAR.depth) {
+            if first.depth > Limits::NEAR.depth
+                && more > 0
+                && let Some(c) = facts.last().and_then(|goal| undecided(&o.ar, *goal))
+            {
+                let other = o.ar.not(c);
+                let (here, there) = (given(&mut o.ar, facts, c), given(&mut o.ar, facts, other));
+                let verdict = self.by_cases(o, &here, limits, more - 1);
+                return if matches!(verdict, Verdict::Unsat) { self.by_cases(o, &there, limits, more - 1) } else { verdict };
+            }
+            let verdict = self.attempt(o, facts, first);
             let done = match verdict {
                 Verdict::Unsat => true,
                 Verdict::Unknown(_) => !self.goes_farther(o),
@@ -415,6 +429,37 @@ impl Engine {
             out
         })
     }
+}
+
+fn undecided(ar: &Arena, goal: T) -> Option<T> {
+    let mut queue = vec![goal];
+    let mut seen: FxHashSet<T> = queue.iter().copied().collect();
+    let mut next = 0;
+    while let Some(&t) = queue.get(next) {
+        next += 1;
+        if ar.op(t) == Op::Ite && ar.node(ar.arg(t, 0)).free == 0 {
+            let mut c = ar.arg(t, 0);
+            while matches!(ar.op(c), Op::Not | Op::Or) {
+                c = ar.arg(c, 0);
+            }
+            return Some(c);
+        }
+        queue.extend(ar.args(t).iter().filter(|a| seen.insert(**a)));
+    }
+    None
+}
+
+fn given(ar: &mut Arena, facts: &[T], c: T) -> Vec<T> {
+    let parts = if ar.op(c) == Op::And { [&[c], ar.args(c)].concat() } else { vec![c] };
+    let known: Vec<(T, T)> = parts.into_iter().map(|p| if ar.op(p) == Op::Not { (ar.arg(p, 0), Arena::FALSE) } else { (p, Arena::TRUE) }).collect();
+    let mut out = vec![c];
+    for (i, f) in facts.iter().enumerate() {
+        let f = ar.replace(*f, &known);
+        if f != Arena::TRUE || i + 1 == facts.len() {
+            out.push(f);
+        }
+    }
+    out
 }
 
 fn mentions(ar: &Arena, t: T, op: Op) -> bool {

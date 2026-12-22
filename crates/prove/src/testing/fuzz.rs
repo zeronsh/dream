@@ -36,10 +36,12 @@ const U8: K = K(3 + IntTy::U8 as u16);
 impl Gen {
     fn new(seed: u64) -> Gen {
         let mut ar = Arena::new();
+        let pair = ar.shaped();
+        ar.give_shape(pair, vec![vec![K::MATH, K::MATH]]);
         let mut mk = |k: K, n: usize| (0..n).map(|_| ar.sym(k, sym::EMPTY)).collect::<Vec<T>>();
         let mut ints = mk(K::MATH, 3);
         ints.extend(mk(U8, 2));
-        let (bools, seqs, generic, elems, structs) = (mk(K::BOOL, 2), mk(K::STR, 2), mk(K::SEQ, 2), mk(K::VAL, 2), mk(K::VAL, 2));
+        let (bools, seqs, generic, elems, structs) = (mk(K::BOOL, 2), mk(K::STR, 2), mk(K::SEQ, 2), mk(K::VAL, 2), mk(pair, 3));
         Gen { ar, r: Rand(seed), ints, bools, seqs, generic, elems, structs, bound: vec![] }
     }
     fn pick(&mut self, v: &[T]) -> T {
@@ -55,7 +57,7 @@ impl Gen {
             let v = self.ints.clone();
             return if self.r.below(3) == 0 { self.ar.int(k) } else { self.pick(&v) };
         }
-        match self.r.below(20) {
+        match self.r.below(21) {
             0..=3 => {
                 let (a, b) = (self.int(d - 1), self.int(d - 1));
                 self.ar.add(a, b)
@@ -105,6 +107,10 @@ impl Gen {
             18 => {
                 let x = self.structure(d - 1);
                 if self.r.below(2) == 0 { self.ar.fld(0, 0, x, K::MATH) } else { self.ar.fld(0, 1, x, K::MATH) }
+            }
+            19 => {
+                let x = self.structure(d - 1);
+                self.ar.app(6, &[x], K::MATH)
             }
             _ => {
                 let e = self.elem(d - 1);
@@ -196,7 +202,7 @@ impl Gen {
             let v = self.bools.clone();
             return self.pick(&v);
         }
-        match self.r.below(20) {
+        match self.r.below(22) {
             0..=4 => {
                 let (a, b) = (self.int(d - 1), self.int(d - 1));
                 self.ar.le(a, b)
@@ -233,6 +239,10 @@ impl Gen {
             16 => {
                 let (a, b) = (self.gen_seq(d - 1), self.gen_seq(d - 1));
                 self.ar.perm(a, b)
+            }
+            18..=19 => {
+                let (a, b) = (self.structure(d - 1), self.structure(d - 1));
+                self.ar.eq(a, b)
             }
             17 => {
                 let a = self.any_seq(d - 1);
@@ -296,7 +306,7 @@ pub fn round(seed: u64) -> (bool, bool) {
         }
     }
     let mut s = Solver::default();
-    let small = Limits { conflicts: 400, rounds: 60, instances: 100, work: 200_000, nodes: 3000, depth: 2 };
+    let small = Limits { conflicts: 400, rounds: 60, instances: 100, work: 200_000, nodes: 3000, depth: 2, large: true };
     let (v, p) = s.solve_with_proof(&mut g.ar, &facts, &mut (), small);
     let unsat = matches!(v, Verdict::Unsat);
     for _ in 0..3 {

@@ -94,6 +94,7 @@ pub struct Ops<'p> {
     pub needs: Option<Vec<(Need, T)>>,
     pub path: Vec<T>,
     pub depth: u32,
+    pub in_math: bool,
     pub raw: bool,
     pub proving: Option<DefId>,
     pub in_body: bool,
@@ -116,6 +117,8 @@ pub struct Watched {
 }
 
 pub const INLINE_DEPTH: u32 = 6;
+const PLAIN_DEPTH: u32 = 3;
+const PLAIN_FIELDS: usize = 12;
 
 impl<'p> Ops<'p> {
     pub fn new(sh: &'p Shared<'p>) -> Ops<'p> {
@@ -134,6 +137,7 @@ impl<'p> Ops<'p> {
             needs: None,
             path: vec![],
             depth: 0,
+            in_math: false,
             raw: false,
             proving: None,
             in_body: false,
@@ -182,7 +186,13 @@ impl<'p> Ops<'p> {
             self.kinds.insert(t, k);
             return k;
         }
-        let k = match self.bare(t).kind() {
+        let whole = self.bare(t);
+        if whole != t {
+            let k = self.kind(whole);
+            self.kinds.insert(t, k);
+            return k;
+        }
+        let k = match t.kind() {
             TyKind::Bool => K::BOOL,
             TyKind::Int(i) => K::int(i),
             TyKind::Char => K::CHAR,
@@ -191,10 +201,37 @@ impl<'p> Ops<'p> {
                 let e = self.kind(x);
                 self.ar.seq_kind(e)
             }
+            TyKind::Tuple(_) | TyKind::Adt(..) if self.plain(t, 0) => return self.shaped(t),
             _ => K::VAL,
         };
         self.kinds.insert(t, k);
         k
+    }
+    fn plain(&mut self, t: Ty, depth: u32) -> bool {
+        let t = self.bare(t);
+        match t.kind() {
+            TyKind::Bool | TyKind::Int(_) | TyKind::Char => true,
+            TyKind::Tuple(ts) => depth < PLAIN_DEPTH && ts.iter().all(|x| self.plain(*x, depth + 1)),
+            TyKind::Adt(..) if depth < PLAIN_DEPTH => {
+                let fields: Vec<Ty> = (0..self.variants(t)).flat_map(|v| (0..self.field_count(t, v)).map(move |i| (v, i))).map(|(v, i)| self.field_ty(t, v, i)).collect();
+                fields.len() <= PLAIN_FIELDS && fields.iter().all(|f| self.plain(*f, depth + 1))
+            }
+            _ => false,
+        }
+    }
+    fn shaped(&mut self, t: Ty) -> K {
+        let k = self.ar.shaped();
+        self.kinds.insert(t, k);
+        if k != K::VAL {
+            let fields: Vec<Vec<Ty>> = (0..self.variants(t)).map(|v| (0..self.field_count(t, v)).map(|i| self.field_ty(t, v, i)).collect()).collect();
+            let shape = fields.iter().map(|v| v.iter().map(|f| self.kind(*f)).collect()).collect();
+            self.ar.give_shape(k, shape);
+        }
+        k
+    }
+    pub fn is_whole(&mut self, t: Ty) -> bool {
+        let k = self.kind(t);
+        k == K::VAL || self.ar.kind(k).shape > 0
     }
     pub fn math_kind(&mut self, t: Ty) -> K {
         let k = self.kind(t);
@@ -920,6 +957,10 @@ impl<'p> Ops<'p> {
             return self.fresh(ret, sym::EMPTY);
         }
         let ids = &self.sh.ids;
+        if def == ids.identical {
+            return self.ar.eq(args[0], args[1]);
+        }
+        let ids = &self.sh.ids;
         if def == ids.permutation {
             return self.ar.perm(args[0], args[1]);
         }
@@ -939,6 +980,10 @@ impl<'p> Ops<'p> {
         }
         let k = if sig.flavor == FnFlavor::Ghost { self.math_kind(ret) } else { self.kind(ret) };
         let r = self.app(Key::Fn(def, targs), args, k);
+        if self.needs.is_some() && !self.in_math && self.sh.info(def).heavy {
+            let ran = self.ran(r);
+            self.need(Need::NoOverflow, ran);
+        }
         if sig.flavor != FnFlavor::Ghost {
             self.array_len(r, ret);
         }
@@ -1023,16 +1068,20 @@ impl<'p> Ops<'p> {
         let found = resolve::find_impl_in(p, &self.bounds, parent, self.bare(targs[0]), intern_tys(&targs[1..n]), 0);
         found.is_some_and(|(im, _)| !p.impls[&im].methods.contains_key(&name))
     }
+    pub fn ran(&mut self, call: T) -> T {
+        self.app(Key::Prim("ran", Ty::UNIT), &[call], K::BOOL)
+    }
     pub fn inline(&mut self, def: DefId, targs: Tys, args: &[T]) -> Option<T> {
         let info = self.sh.info(def);
-        if !info.inline || info.recursive || self.depth >= INLINE_DEPTH || !self.runs(def, targs) {
+        if !info.inline || info.recursive || info.heavy || self.depth >= INLINE_DEPTH || !self.runs(def, targs) {
             return None;
         }
+        let in_math = self.in_math;
         let (v, ok) = self.open(def, targs, args);
         if ok == Arena::TRUE {
             return Some(v);
         }
-        if self.needs.is_some() {
+        if self.needs.is_some() && !in_math {
             self.need(Need::NoOverflow, ok);
             return Some(v);
         }
@@ -1098,6 +1147,14 @@ impl Unfolder<'_, '_> {
     }
 }
 impl Unfold for Unfolder<'_, '_> {
+    fn large(&self, ar: &Arena, app: T) -> bool {
+        let key = (ar.payload(app) as usize).checked_sub(16).and_then(|i| self.ops.keys.get(i));
+        match key {
+            Some(Key::Fn(def, _)) => self.sh.info(*def).heavy,
+            Some(Key::Prim(name, _)) => *name == "valid",
+            None => false,
+        }
+    }
     fn unfold(&mut self, ar: &mut Arena, app: T) -> Option<T> {
         let (def, targs) = match *self.ops.keys.get((ar.payload(app) as usize).checked_sub(16)?)? {
             Key::Fn(def, targs) => (def, targs),
@@ -1106,7 +1163,7 @@ impl Unfold for Unfolder<'_, '_> {
         };
         let sig = self.sh.p.fns.get(&def)?;
         let info = self.sh.info(def);
-        if !info.recursive || !info.inline || !crate::law::terminates(self.sh, def) || !self.ops.runs(def, targs) {
+        if !info.recursive && !info.heavy || !info.inline || info.recursive && !crate::law::terminates(self.sh, def) || !self.ops.runs(def, targs) {
             return None;
         }
         let args = ar.args(app).to_vec();
@@ -1120,9 +1177,15 @@ impl Unfold for Unfolder<'_, '_> {
             }
         }
         within.push(ok);
-        let g = self.ops.ar.and(&within);
+        let (mut g, mut defined) = (self.ops.ar.and(&within), Arena::TRUE);
+        if info.heavy {
+            let ran = self.ops.ran(app);
+            defined = self.ops.ar.iff(ran, g);
+            g = ran;
+        }
         let e = if self.ops.ar.sort(app) == self.ops.ar.sort(v) { self.ops.ar.eq(app, v) } else { Arena::TRUE };
         let mut r = self.ops.ar.implies(g, e);
+        r = self.ops.ar.and(&[defined, r]);
         if sig.flavor == FnFlavor::Ghost && self.ops.keeps_promise(def, false) {
             let promise = self.ops.promise(def, targs, &args, app);
             let promise = self.ops.ar.implies(g, promise);

@@ -14,6 +14,7 @@ pub(super) enum Lemma {
 
 const NONLINEAR_PER_ROUND: usize = 6;
 const INSTANCES_PER_ROUND: usize = 48;
+const ALIKE_AT_MOST: usize = 40;
 
 fn is_builder(op: Op) -> bool {
     matches!(op, Op::Mk | Op::Upd | Op::Store | Op::Sub | Op::Cat | Op::Rep | Op::Lit | Op::Str)
@@ -21,8 +22,8 @@ fn is_builder(op: Op) -> bool {
 
 impl Solver {
     pub(super) fn final_check(&mut self, ar: &mut Arena) -> Option<bool> {
-        let stages: [fn(&mut Solver, &mut Arena) -> Option<Vec<Lemma>>; 7] =
-            [Solver::integrality, Solver::equalities, Solver::observers, Solver::sequences, Solver::factors, Solver::quantifiers, Solver::nonlinear];
+        let stages: [fn(&mut Solver, &mut Arena) -> Option<Vec<Lemma>>; 8] =
+            [Solver::integrality, Solver::equalities, Solver::observers, Solver::parts, Solver::sequences, Solver::factors, Solver::quantifiers, Solver::nonlinear];
         for stage in stages {
             let mut ls = stage(self, ar)?;
             ls.retain(|l| if let Lemma::Rule(r, _) = l { !self.done.contains(&Task::Rule(*r)) } else { true });
@@ -167,7 +168,7 @@ impl Solver {
                 let ot = self.eg.nodes[o as usize].t;
                 for u in self.eg.members(x) {
                     let ut = self.eg.nodes[u as usize].t;
-                    if u != x && is_builder(ar.op(ut)) && ar.node(ut).k == ar.node(self.eg.nodes[x as usize].t).k {
+                    if u != x && is_builder(ar.op(ut)) && ar.same_kind(ut, self.eg.nodes[x as usize].t) {
                         out.push(Lemma::Rule(Rule::Observe(ot, ut), self.node_gen[o as usize]));
                     }
                 }
@@ -181,6 +182,85 @@ impl Solver {
             }
         }
         Some(out)
+    }
+
+    fn parts(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
+        let mut wanted: Vec<(T, u32, u8)> = vec![];
+        for v in 0..self.atoms.len() {
+            let t = self.atoms[v];
+            if self.val[v] < 0 && ar.op(t) == Op::Eq && ar.sort(ar.arg(t, 0)) == Sort::Val && !(ar.shape(ar.arg(t, 0)).is_empty() && ar.shape(ar.arg(t, 1)).is_empty()) {
+                self.alike(ar, ar.arg(t, 0), ar.arg(t, 1), 0, &mut wanted);
+            }
+        }
+        let mut same: FxHashMap<u64, Vec<T>> = FxHashMap::default();
+        for &n in &self.eg.by_op[Op::App as usize] {
+            let t = self.eg.nodes[n as usize].t;
+            if ar.args(t).iter().any(|a| !ar.shape(*a).is_empty() || ar.op(*a) == Op::Mk) {
+                same.entry(ar.payload(t)).or_default().push(t);
+            }
+        }
+        for ts in same.values() {
+            for (i, &a) in ts.iter().enumerate().take(ALIKE_AT_MOST) {
+                for &b in &ts[..i] {
+                    self.sx.work += 1;
+                    let n = ar.args(a).len();
+                    if self.eg.root(self.eg.of[&a]) == self.eg.root(self.eg.of[&b]) || n != ar.args(b).len() {
+                        continue;
+                    }
+                    let known = wanted.len();
+                    if !(0..n).all(|k| self.alike(ar, ar.arg(a, k), ar.arg(b, k), 0, &mut wanted)) {
+                        wanted.truncate(known);
+                    }
+                }
+            }
+        }
+        Some(wanted.into_iter().map(|(t, v, g)| Lemma::Rule(Rule::Parts(t, v), g)).collect())
+    }
+    fn alike(&mut self, ar: &mut Arena, a: T, b: T, depth: u32, wanted: &mut Vec<(T, u32, u8)>) -> bool {
+        if a == b {
+            return true;
+        }
+        match ar.sort(a) {
+            Sort::Int => return self.poly_value(ar, a).is_some_and(|v| Some(v) == self.poly_value(ar, b)),
+            Sort::Bool => return self.holds(ar, a, 0).is_some_and(|v| Some(v) == self.holds(ar, b, 0)),
+            Sort::Val => {}
+        }
+        let (Some(&x), Some(&y)) = (self.eg.of.get(&a), self.eg.of.get(&b)) else { return false };
+        if self.eg.root(x) == self.eg.root(y) {
+            return true;
+        }
+        let shape = if ar.shape(a).is_empty() { ar.shape(b) } else { ar.shape(a) }.to_vec();
+        self.sx.work += 2;
+        if shape.is_empty() || depth > 4 {
+            return false;
+        }
+        let known = wanted.len();
+        let variant = self.variant(ar, x, shape.len() as u32);
+        let Some(v) = variant.filter(|_| variant == self.variant(ar, y, shape.len() as u32)) else { return false };
+        for (i, k) in shape[v as usize].iter().enumerate() {
+            let parts = (self.known(ar, x, |ar, t| ar.fld(v, i as u32, t, *k)), self.known(ar, y, |ar, t| ar.fld(v, i as u32, t, *k)));
+            if !matches!(parts, (Some(p), Some(q)) if self.alike(ar, p, q, depth + 1, wanted)) {
+                wanted.truncate(known);
+                return false;
+            }
+        }
+        for (n, t) in [(x, a), (y, b)] {
+            if ar.op(t) != Op::Mk {
+                wanted.push((t, v, self.node_gen[n as usize]));
+            }
+        }
+        true
+    }
+    fn variant(&self, ar: &mut Arena, x: u32, n: u32) -> Option<u32> {
+        let tag = self.known(ar, x, |ar, t| ar.tag(t, n))?;
+        let v = ar.as_int(tag).or_else(|| self.arith_value(ar, tag).map(|v| v.n))?;
+        (0..n as i128).contains(&v).then_some(v as u32)
+    }
+    fn known(&self, ar: &mut Arena, x: u32, part: impl Fn(&mut Arena, T) -> T) -> Option<T> {
+        self.eg.members(x).find_map(|m| {
+            let p = part(ar, self.eg.nodes[m as usize].t);
+            (self.eg.of.contains_key(&p) || self.var_of.contains_key(&p) || ar.sort(p) != Sort::Val && !matches!(ar.op(p), Op::Fld | Op::Tag)).then_some(p)
+        })
     }
 
     fn sequences(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {

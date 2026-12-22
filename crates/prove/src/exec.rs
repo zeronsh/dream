@@ -410,8 +410,10 @@ impl<'a, 'p> Exec<'a, 'p> {
         if !self.guarded || !self.o.carries(t) {
             return;
         }
+        let whole = self.o.valid(v, t);
         for p in self.o.owed(v, t, path) {
-            self.owes(p.goal, Why::Valid { at, clause: p.clause, of: p.of, path: p.path, when }, |_| p.from);
+            let goal = if self.o.ar.op(whole) == Op::App { self.o.ar.or(&[whole, p.goal]) } else { p.goal };
+            self.owes(goal, Why::Valid { at, clause: p.clause, of: p.of, path: p.path, when }, |_| p.from);
         }
         self.trust(v, t);
     }
@@ -1812,6 +1814,12 @@ impl<'a, 'p> Exec<'a, 'p> {
             && let Some(v) = self.o.comparison(t, p.defs[def].name, im.ty.subst(targs), vals)
         {
             return v;
+        }
+        if info.inline && !info.recursive && info.heavy && self.o.is_whole(ty) {
+            let r = self.o.call(def, targs, vals, ty);
+            let ran = self.o.ran(r);
+            self.assume(ran);
+            return r;
         }
         if info.inline && !info.recursive {
             let (v, ok) = self.o.open(def, targs, vals);

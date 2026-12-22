@@ -22,6 +22,7 @@ pub struct Ids {
     pub confined: DefId,
     pub sorted: DefId,
     pub permutation: DefId,
+    pub identical: DefId,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -29,6 +30,8 @@ pub struct FnInfo {
     pub deterministic: bool,
     pub inline: bool,
     pub recursive: bool,
+    pub heavy: bool,
+    pub cost: u32,
     pub acts: bool,
     pub varies: bool,
 }
@@ -70,6 +73,7 @@ pub struct Source<'p> {
 }
 
 const INLINE_LIMIT: usize = 160;
+const HEAVY: usize = 40;
 
 pub struct Before<'p> {
     pub summaries: &'p [(DefId, FnInfo, Reads)],
@@ -106,6 +110,7 @@ impl<'p> Shared<'p> {
             confined: id(Symbol::intern("Confined")),
             sorted: id(sym::SORTED),
             permutation: id(sym::PERMUTATION),
+            identical: id(Symbol::intern("identical")),
         };
         let any_invariant = p.adts.iter().any(|a| a.1.invariant.is_some());
         Shared { p, any_invariant, any_ghost: OnceLock::new(), ids, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), before: None }
@@ -151,8 +156,17 @@ impl<'p> Shared<'p> {
             && !sig.generics.params.iter().any(|g| matches!(g.kind, GenericKind::Implicit(_)));
         let deterministic = shape && reach.deterministic;
         let inline = deterministic && !self.p.laws.contains_key(&d) && b.value.0.is_some() && b.exprs.len() <= INLINE_LIMIT && sig.fails.is_empty() && simple(b, b.value.0, sig.flavor == FnFlavor::Ghost);
+        let cost = if inline && !reach.recursive { self.cost(b) } else { 0 };
+        let heavy = cost > HEAVY && self.comparison_impl(d).is_none();
         let acts = reach.acts || reach.shared && reach.writes;
-        FnInfo { deterministic, inline, recursive: reach.recursive, acts, varies: acts || reach.varies || reach.shared && reach.reads }
+        FnInfo { deterministic, inline, recursive: reach.recursive, heavy, cost: if heavy { 1 } else { cost as u32 }, acts, varies: acts || reach.varies || reach.shared && reach.reads }
+    }
+    fn cost(&self, b: &Body) -> usize {
+        let called = |e: &Expr| match e.kind {
+            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => self.info(def).cost as usize,
+            _ => 0,
+        };
+        b.exprs.len() + b.exprs.iter().map(called).sum::<usize>()
     }
 
     fn is_alloc(&self, service: Ty) -> bool {
@@ -386,7 +400,7 @@ impl Reach<'_, '_> {
         }
     }
     fn visit(&mut self, d: DefId) {
-        if !self.seen.insert(d) {
+        if !self.seen.insert(d) || [self.sh.ids.permutation, self.sh.ids.identical].contains(&d) {
             return;
         }
         if self.seen.len() > 200 {

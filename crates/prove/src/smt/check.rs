@@ -122,7 +122,14 @@ pub fn check(ar: &mut Arena, inputs: &[T], p: &Proof) -> Result<Checked, String>
             }
             Origin::Rule(r) => {
                 let c = rules::clause(ar, *r);
-                expect(lits_of(ar, &c))?;
+                let got = lits_of(ar, &c);
+                if got.as_ref() != Some(&want) {
+                    let now: Vec<Option<bool>> = want.iter().map(|&l| by_range(ar, p.atoms[var(l)]).map(|b| b == (l & 1 == 0))).collect();
+                    let left: Vec<Lit> = want.iter().zip(&now).filter(|x| x.1.is_none()).map(|x| *x.0).collect();
+                    if !now.contains(&Some(true)) && got.as_ref() != Some(&left) {
+                        expect(got)?;
+                    }
+                }
             }
             Origin::Instance(f, args) => {
                 if ar.op(*f) != Op::Forall {
@@ -158,6 +165,18 @@ pub fn check(ar: &mut Arena, inputs: &[T], p: &Proof) -> Result<Checked, String>
         }
     }
     Err("the proof does not reach a contradiction".into())
+}
+
+fn by_range(ar: &mut Arena, atom: T) -> Option<bool> {
+    if ar.op(atom) != Op::Le {
+        return None;
+    }
+    let args = ar.args(atom).to_vec();
+    match ar.remake(atom, &args) {
+        Arena::TRUE => Some(true),
+        Arena::FALSE => Some(false),
+        _ => None,
+    }
 }
 
 fn farkas_refutes(ar: &Arena, atoms: &[T], clause: &[Lit], items: &[(Origin2, Rat)]) -> bool {
