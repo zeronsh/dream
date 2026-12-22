@@ -1,3 +1,6 @@
 == args lines tests/fail/syntax.dream
 == stdout
 tests/fail/syntax.dream:2:13: error[E0001]: unclosed `(`
+== args names std tests/fail/unknown_name.dream
+== stdout
+tests/fail/unknown_name.dream:5:19: error[E0111]: there is no `cuont` in scope

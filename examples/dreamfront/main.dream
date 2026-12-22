@@ -1,3 +1,6 @@
+use names.collect.collect
+use names.load.{Loaded, load}
+use names.resolve.resolve
 use diag.{Collected, Diag, Report, render, sort_diags, write_line}
 use dump.{token_lines, tree_lines}
 use format.format.format
@@ -10,7 +13,7 @@ struct Usage
 
 impl Display for Usage {
     fn fmt(self, mut out: Fmt) {
-        out.write("usage: dreamfront tokens|tree|fmt|parse|lines|verdict FILE..")
+        out.write("usage: dreamfront tokens|tree|fmt|parse|lines|verdict FILE..\n       dreamfront names STD FILE")
     }
 }
 
@@ -29,6 +32,24 @@ fn show(command: str, file: Source)
     }
 }
 
+fn check_names(std_root: str, path: str)
+    needs Alloc, Names, Fs, Out
+    fails IoError
+{
+    var diags: Vec<Diag> = []
+    let Loaded { sources, trees } = {
+        provide Report = Collected { into: mut diags }
+        load(std_root, path)?
+    }
+    if diags.is_empty {
+        provide Report = Collected { into: mut diags }
+        let world = collect(move trees, sources.files)
+        for file in 0..sources.files.len { resolve(world, file) }
+    }
+    sort_diags(mut diags)
+    for d in diags { Out.println(write_line(d, sources)) }
+}
+
 fn main(args: [str])
     needs Fs, Out, Err
     fails IoError, Usage
@@ -38,6 +59,11 @@ fn main(args: [str])
     var sources = Sources.new()
     var diags: Vec<Diag> = []
     provide Names = Interner.new()
+    if command == "names" {
+        if args.len != 4 { fail Usage }
+        check_names(args[2], args[3])?
+        return
+    }
     for path in args[2..] { sources.add(path, path, Fs.read_text(path)?) }
     {
         provide Report = Collected { into: mut diags }

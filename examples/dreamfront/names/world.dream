@@ -1,0 +1,225 @@
+use arena.{Id, List, Pool, Table}
+use diag.Diag
+use source.Span
+use symbol.{F32, NEVER, Names, PTR, SIMD, Symbol}
+use syntax.ast.{Ast, ExprId, GenericParam, ItemId, Name}
+
+pub type DefId = Id<Def>
+pub type ModuleId = Id<Module>
+pub type ScopeId = Id<Scope>
+
+@derive(Eq, Debug)
+pub enum DefKind {
+    Function
+    Struct
+    Enum
+    Alias
+    Const
+    Trait
+    Service
+    Law
+}
+
+pub struct Def {
+    kind: DefKind
+    name: Name
+    is_pub: bool
+    internal: bool
+    module: ModuleId
+    file: usize
+    item: ItemId
+}
+
+pub struct Module {
+    path: Symbol
+    parent: ModuleId
+    scope: ScopeId
+    in_std: bool
+    open: bool
+}
+
+pub const TYPE: u8 = 1
+pub const VALUE: u8 = 2
+pub const MODULE: u8 = 4
+pub const VARIANT: u8 = 8
+
+pub struct Entry {
+    kind: DefId
+    value: DefId
+    module: ModuleId
+    variant: DefId
+    exported: u8
+}
+
+impl Entry {
+    pub fn none() -> Entry {
+        Entry { kind: DefId.none(), value: DefId.none(), module: ModuleId.none(), variant: DefId.none(), exported: 0 }
+    }
+    pub fn has(self, spaces: u8) -> bool {
+        self.spaces() & spaces != 0
+    }
+    pub fn is_empty(self) -> bool {
+        self.spaces() == 0
+    }
+    pub fn spaces(self) -> u8 {
+        var all = 0u8
+        if self.kind.is_some() { all |= TYPE }
+        if self.value.is_some() { all |= VALUE }
+        if self.module.is_some() { all |= MODULE }
+        if self.variant.is_some() { all |= VARIANT }
+        all
+    }
+    pub fn only_exported(self) -> Entry {
+        var e = self
+        if e.exported & TYPE == 0 { e.kind = DefId.none() }
+        if e.exported & VALUE == 0 { e.value = DefId.none() }
+        if e.exported & MODULE == 0 { e.module = ModuleId.none() }
+        if e.exported & VARIANT == 0 { e.variant = DefId.none() }
+        e
+    }
+}
+
+pub struct Scope {
+    parent: ScopeId
+    module: ModuleId
+    names: Map<Symbol, Entry>
+}
+
+pub struct Use {
+    file: usize
+    scope: ScopeId
+    path: List<Name>
+    alias: Name
+    exported: bool
+    done: bool
+}
+
+@derive(Eq, Hash)
+pub struct BlockKey {
+    file: usize
+    block: ExprId
+}
+
+pub struct World {
+    trees: Vec<Ast>
+    homes: Vec<ModuleId>
+    defs: Table<Def>
+    modules: Table<Module>
+    scopes: Table<Scope>
+    by_path: Map<Symbol, ModuleId>
+    prelude: ScopeId
+    blocks: Map<BlockKey, ScopeId>
+    variants: Set<Symbol>
+    uses: Vec<Use>
+    paths: Pool<Name>
+}
+
+pub enum Miss {
+    NoModule(Name)
+    NoModuleInScope(Name)
+    NotModule { at: Name, before: Symbol }
+    NoVariant { at: Name, of: DefId }
+    NoType(Name)
+    NotType { span: Span, text: String }
+    Private { at: Name, module: ModuleId }
+    Internal(Name)
+    Absent { at: Name, module: ModuleId }
+}
+
+pub fn is_primitive(name: Symbol) -> bool {
+    name.id >= F32.id && name.id <= NEVER.id
+}
+
+pub fn is_builtin_type(name: Symbol) -> bool {
+    is_primitive(name) || name == PTR || name == SIMD
+}
+
+impl World {
+    pub fn new(move trees: Vec<Ast>) -> World {
+        World {
+            trees: move trees
+            homes: []
+            defs: Table.new()
+            modules: Table.new()
+            scopes: Table.new()
+            by_path: Map.new()
+            prelude: ScopeId.none()
+            blocks: Map.new()
+            variants: Set.new()
+            uses: []
+            paths: Pool.new()
+        }
+    }
+
+    pub fn entry(self, scope: ScopeId, name: Symbol) -> Entry {
+        match self.scopes.at(scope).names.get(name) {
+            Some(e) => e
+            None => Entry.none()
+        }
+    }
+
+    pub fn lookup(self, scope: ScopeId, name: Symbol, spaces: u8) -> Entry {
+        var at = scope
+        while at.is_some() {
+            let e = self.entry(at, name)
+            if e.has(spaces) { return e }
+            at = self.scopes.at(at).parent
+        }
+        Entry.none()
+    }
+
+    pub fn scope_of(self, module: ModuleId) -> ScopeId {
+        self.modules.at(module).scope
+    }
+
+    pub fn is_open(self, scope: ScopeId) -> bool {
+        self.modules.at(self.scopes.at(scope).module).open
+    }
+
+    pub fn is_internal(self, e: Entry, from: ModuleId) -> bool {
+        let hidden = e.kind.is_some() && self.defs.at(e.kind).internal || e.value.is_some() && self.defs.at(e.value).internal
+        hidden && !self.modules.at(from).in_std
+    }
+
+    pub fn member(self, from: ModuleId, module: ModuleId, name: Name) -> Entry
+        fails Miss
+    {
+        let all = self.entry(self.scope_of(module), name.symbol)
+        let seen = if from == module { all } else { all.only_exported() }
+        if self.is_internal(seen, from) { fail Internal(name) }
+        if !seen.is_empty() { return seen }
+        if !all.is_empty() { fail Private { at: name, module } }
+        fail Absent { at: name, module }
+    }
+
+    pub fn generics_of(self, d: DefId) -> [GenericParam] {
+        let def = self.defs.at(d)
+        let tree = self.trees[def.file]
+        match tree.items.at(def.item).kind {
+            Struct { generics, .. } | Enum { generics, .. } | Alias { generics, .. } | Trait { generics, .. } | Service { generics, .. } => tree.generic_params.of(generics.params)
+            Function(f) => tree.generic_params.of(f.generics.params)
+            _ => []
+        }
+    }
+
+    pub fn carries_data(self, d: DefId) -> bool {
+        let def = self.defs.at(d)
+        self.trees[def.file].items.at(def.item).kind is Struct { fields, .. } && !fields.is_empty()
+    }
+
+    pub fn explain(self, m: Miss) -> Diag
+        needs Alloc, Names
+    {
+        match m {
+            NoModule(at) => Diag.error(101, at.span, "there is no module `{Names.text(at.symbol)}`")
+            NoModuleInScope(at) => Diag.error(101, at.span, "there is no module `{Names.text(at.symbol)}` in scope")
+            NotModule { at, before } => Diag.error(101, at.span, "`{Names.text(before)}` is not a module")
+            NoVariant { at, of } => Diag.error(101, at.span, "`{Names.text(self.defs.at(of).name.symbol)}` has no variant `{Names.text(at.symbol)}`")
+            NoType(at) => Diag.error(110, at.span, "there is no type `{Names.text(at.symbol)}` in scope")
+            NotType { span, text } => Diag.error(110, span, "`{text}` is not a type")
+            Private { at, module } => Diag.error(103, at.span, "`{Names.text(at.symbol)}` is private to module `{Names.text(self.modules.at(module).path)}`")
+            Internal(at) => Diag.error(103, at.span, "`{Names.text(at.symbol)}` is internal to std")
+            Absent { at, module } => Diag.error(101, at.span, "module `{Names.text(self.modules.at(module).path)}` has no `{Names.text(at.symbol)}`")
+        }
+    }
+}

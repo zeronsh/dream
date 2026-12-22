@@ -1,0 +1,318 @@
+use arena.{List, Pool}
+use diag.{Diag, Report}
+use names.world.{BlockKey, Def, DefId, DefKind, Entry, Miss, Module, ModuleId, Scope, ScopeId, TYPE, Use, VALUE, MODULE, VARIANT, World}
+use source.{Source, Span}
+use symbol.{DERIVE, Names, Symbol}
+use syntax.ast.{Ast, Attribute, ExprId, Item, ItemId, Name, UseTree}
+
+const ATTRIBUTES: [str; 8] = ["inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "moves"]
+const STD_ATTRIBUTES: [str; 6] = ["intrinsic", "lang", "root", "native", "internal", "sealed"]
+const DERIVES: [str; 8] = ["Clone", "Debug", "Default", "Display", "Eq", "Hash", "Ord", "Json"]
+
+struct Block {
+    span: Span
+    id: ExprId
+}
+
+pub fn collect(move trees: Vec<Ast>, files: [Source]) -> World
+    needs Alloc, Names, Report
+{
+    var w = World.new(move trees)
+    for file in files {
+        let home = w.module(file.module)
+        w.homes.push(home)
+    }
+    if w.by_path.get(Names.intern("std.prelude")) is Some(m) { w.prelude = w.scope_of(m) }
+    let prelude = w.prelude
+    for id in w.scopes.ids().collect() {
+        if id != prelude { w.scopes.change(id, |mut s| { s.parent = prelude }) }
+    }
+    for file in 0..w.trees.len {
+        let scope = w.scope_of(w.homes[file])
+        for id in w.trees[file].root.clone() { w.item(file, id, scope, true) }
+        w.local_items(file, scope)
+    }
+    w.resolve_uses()
+    w
+}
+
+impl World {
+    fn module(mut self, path: str) -> ModuleId
+        needs Alloc, Names
+    {
+        let key = Names.intern(path)
+        if self.by_path.get(key) is Some(m) { return m }
+        let (parent, name) = match path.rsplit_once('.') {
+            Some((before, last)) => (self.module(before), last)
+            None => (ModuleId.none(), path)
+        }
+        let scope = self.scopes.push(Scope { parent: ScopeId.none(), module: ModuleId.none(), names: Map.new() })
+        let id = self.modules.push(Module { path: key, parent, scope, in_std: path == "std" || path.starts_with("std."), open: false })
+        self.scopes.change(scope, |mut s| { s.module = id })
+        self.by_path.insert(key, id)
+        if parent.is_some() {
+            let outer = self.scope_of(parent)
+            self.fill(outer, Names.intern(name)) |mut e| {
+                e.module = id
+                e.exported |= MODULE
+            }
+        }
+        id
+    }
+    fn fill(mut self, scope: ScopeId, name: Symbol, edit: once fn(mut Entry))
+        needs Alloc
+    {
+        self.scopes.rows[scope.index as usize].names.update(name, Entry.none(), edit)
+    }
+
+    fn bind(mut self, scope: ScopeId, d: DefId, space: u8, exported: bool)
+        needs Alloc, Names, Report
+    {
+        let name = self.defs.at(d).name
+        let old = self.entry(scope, name.symbol)
+        let taken = if space == TYPE { old.kind } else { old.value }
+        if taken.is_some() {
+            Report.add(Diag.error(100, name.span, "`{Names.text(name.symbol)}` is defined twice in this module").label(self.defs.at(taken).name.span, "first defined here"))
+            return
+        }
+        self.fill(scope, name.symbol) |mut e| {
+            if space == TYPE { e.kind = d } else { e.value = d }
+            if exported { e.exported |= space }
+        }
+    }
+
+    fn item(mut self, file: usize, id: ItemId, scope: ScopeId, binds: bool)
+        needs Alloc, Names, Report
+    {
+        let it = self.trees[file].items.at(id)
+        let module = self.scopes.at(scope).module
+        let (kind, space) = match it.kind {
+            Function(_) => (DefKind.Function, VALUE)
+            Struct { .. } => (DefKind.Struct, TYPE)
+            Enum { .. } => (DefKind.Enum, TYPE)
+            Alias { .. } => (DefKind.Alias, TYPE)
+            Const { .. } => (DefKind.Const, VALUE)
+            Trait { .. } => (DefKind.Trait, TYPE)
+            Service { .. } => (DefKind.Service, TYPE)
+            Law { .. } => (DefKind.Law, VALUE)
+            Use(tree) => {
+                self.flatten(file, scope, tree, List.empty(), it.is_pub)
+                return
+            }
+            MacroCall { .. } => {
+                self.modules.change(module, |mut m| { m.open = true })
+                return
+            }
+            Impl { .. } | Test { .. } => {
+                self.attributes(file, it, module)
+                self.members(file, it, scope)
+                return
+            }
+        }
+        let internal = self.attributes(file, it, module)
+        if binds {
+            let d = self.defs.push(Def { kind, name: it.name, is_pub: it.is_pub, internal, module, file, item: id })
+            self.bind(scope, d, space, it.is_pub)
+        }
+        if it.kind is Enum { variants, .. } {
+            for i in 0..variants.len as usize { self.variants.insert(self.trees[file].variants.of(variants)[i].name.symbol) }
+        }
+        self.members(file, it, scope)
+    }
+    fn members(mut self, file: usize, it: Item, scope: ScopeId)
+        needs Alloc, Names, Report
+    {
+        let items = match it.kind {
+            Impl { items, .. } | Trait { items, .. } | Service { items, .. } => items
+            _ => return
+        }
+        for id in self.trees[file].item_lists.of(items).to_vec() { self.item(file, id, scope, false) }
+    }
+
+    fn attributes(mut self, file: usize, it: Item, module: ModuleId) -> bool
+        needs Alloc, Names, Report
+    {
+        if it.attributes.is_empty() { return false }
+        let all: Vec<Attribute> = self.trees[file].attributes.of(it.attributes).to_vec()
+        let in_std = self.modules.at(module).in_std
+        let derives = all.iter().any(|a| a.name.symbol == DERIVE)
+        var internal = false
+        for a in all {
+            let text = Names.text(a.name.symbol)
+            if STD_ATTRIBUTES.contains(text) {
+                if !in_std { Report.add(Diag.error(104, a.name.span, "`@{text}` can only be used inside std")) }
+                internal |= text == "internal"
+            } else if a.name.symbol == DERIVE {
+                if self.derives_unknown(file, a) { self.modules.change(module, |mut m| { m.open = true }) }
+            } else if !derives && !ATTRIBUTES.contains(text) {
+                Report.add(Diag.error(104, a.name.span, "there is no attribute `@{text}`"))
+            }
+        }
+        internal
+    }
+    fn derives_unknown(self, file: usize, a: Attribute) -> bool
+        needs Names
+    {
+        let tree = self.trees[file]
+        tree.expr_lists.of(a.args).iter().any(|e| {
+            !(tree.exprs.at(e).kind is Named(path) && tree.single_name(path) is Some(name) && DERIVES.contains(Names.text(name.symbol)))
+        })
+    }
+
+    fn local_items(mut self, file: usize, home: ScopeId)
+        needs Alloc, Names, Report
+    {
+        var blocks: Vec<Block> = []
+        {
+            let tree = self.trees[file]
+            for id in tree.exprs.ids() {
+                let e = tree.exprs.at(id)
+                if e.kind is Block { statements, .. } && tree.statements.of(statements).iter().any(|s| s.kind is Local(_)) { blocks.push(Block { span: e.span, id }) }
+            }
+        }
+        blocks.sort_by_key(|b| (b.span.lo, u32.MAX - b.span.hi))
+        var open: Vec<(u32, ScopeId)> = []
+        for b in blocks {
+            while open.last() is Some((end, _)) && end < b.span.hi { open.pop() }
+            let parent = match open.last() {
+                Some((_, scope)) => scope
+                None => home
+            }
+            let scope = self.scopes.push(Scope { parent, module: self.scopes.at(home).module, names: Map.new() })
+            open.push((b.span.hi, scope))
+            self.blocks.insert(BlockKey { file, block: b.id }, scope)
+            for id in self.local_ids(file, b.id) { self.item(file, id, scope, true) }
+        }
+    }
+    fn local_ids(self, file: usize, block: ExprId) -> Vec<ItemId>
+        needs Alloc
+    {
+        let tree = self.trees[file]
+        var found: Vec<ItemId> = []
+        if tree.exprs.at(block).kind is Block { statements, .. } {
+            for s in tree.statements.of(statements) {
+                if s.kind is Local(id) { found.push(id) }
+            }
+        }
+        found
+    }
+
+    fn flatten(mut self, file: usize, scope: ScopeId, tree: UseTree, before: List<Name>, exported: bool)
+        needs Alloc
+    {
+        var names = self.paths.of(before).to_vec()
+        names.extend(self.trees[file].names.of(tree.path))
+        let path = self.paths.add(names)
+        if tree.braced {
+            for child in self.trees[file].uses.of(tree.children).to_vec() { self.flatten(file, scope, child, path, exported) }
+        } else {
+            self.uses.push(Use { file, scope, path, alias: tree.alias, exported, done: false })
+        }
+    }
+
+    fn resolve_uses(mut self)
+        needs Alloc, Names, Report
+    {
+        let count = self.uses.len
+        var progress = true
+        while progress {
+            progress = false
+            for i in 0..count {
+                let u = self.uses[i]
+                if u.done { continue }
+                let found = self.find_use(u) catch _ { continue }
+                self.uses[i].done = true
+                progress = true
+                self.import(u, found, false)
+            }
+        }
+        for i in 0..count {
+            let u = self.uses[i]
+            let found = self.find_use(u) catch miss {
+                if !self.is_open(u.scope) { Report.add(self.explain(miss)) }
+                continue
+            }
+            self.import(u, found, true)
+        }
+    }
+    fn import(mut self, u: Use, found: Entry, last: bool)
+        needs Alloc, Names, Report
+    {
+        let old = self.entry(u.scope, u.alias.symbol)
+        let clashes = clash(old.kind, found.kind) || clash(old.value, found.value) || old.module.is_some() && found.module.is_some() && old.module != found.module
+        if clashes && last { Report.add(Diag.error(100, u.alias.span, "`{Names.text(u.alias.symbol)}` is already defined in this module").note("import it under another name with `as`")) }
+        self.fill(u.scope, u.alias.symbol) |mut e| {
+            var added = 0u8
+            if found.kind.is_some() && !clash(e.kind, found.kind) {
+                e.kind = found.kind
+                added |= TYPE
+            }
+            if found.value.is_some() && !clash(e.value, found.value) {
+                e.value = found.value
+                added |= VALUE
+            }
+            if found.module.is_some() && (e.module.is_none() || e.module == found.module) {
+                e.module = found.module
+                added |= MODULE
+            }
+            if found.variant.is_some() {
+                e.variant = found.variant
+                added |= VARIANT
+            }
+            if u.exported { e.exported |= added }
+        }
+    }
+
+    fn find_use(self, u: Use) -> Entry
+        fails Miss
+    {
+        let path = self.paths.of(u.path)
+        let home = self.scopes.at(u.scope).module
+        let first = path[0]
+        var at = match self.by_path.get(first.symbol) {
+            Some(m) => m
+            None => {
+                let outer = self.modules.at(home).parent
+                let beside = if outer.is_some() { self.entry(self.scope_of(outer), first.symbol) } else { Entry.none() }
+                let e = if beside.module.is_some() { beside } else { self.lookup(u.scope, first.symbol, MODULE | TYPE) }
+                if path.len == 1 { fail NoModule(first) }
+                if e.module.is_none() { return if e.kind.is_some() { self.variant_use(e.kind, path, 1)? } else { fail NoModule(first) } }
+                e.module
+            }
+        }
+        if path.len == 1 { return Entry { module: at, ..Entry.none() } }
+        for i in 1..path.len {
+            let name = path[i]
+            let all = self.entry(self.scope_of(at), name.symbol)
+            let e = if at == home { all } else { all.only_exported() }
+            if i + 1 == path.len {
+                if self.is_internal(e, home) { fail Internal(name) }
+                if !e.is_empty() { return e }
+            } else if e.module.is_some() {
+                at = e.module
+                continue
+            } else if e.kind.is_some() {
+                return self.variant_use(e.kind, path, i + 1)?
+            }
+            if !all.is_empty() { fail Private { at: name, module: at } }
+            fail Absent { at: name, module: at }
+        }
+        Entry.none()
+    }
+    fn variant_use(self, d: DefId, path: [Name], at: usize) -> Entry
+        fails Miss
+    {
+        let def = self.defs.at(d)
+        let tree = self.trees[def.file]
+        let name = path[at]
+        if at + 1 == path.len && tree.items.at(def.item).kind is Enum { variants, .. } {
+            if tree.variants.of(variants).iter().any(|v| v.name.symbol == name.symbol) { return Entry { variant: d, ..Entry.none() } }
+            fail NoVariant { at: name, of: d }
+        }
+        fail NotModule { at: name, before: path[at - 1].symbol }
+    }
+}
+
+fn clash(old: DefId, new: DefId) -> bool {
+    old.is_some() && new.is_some() && old != new
+}

@@ -1,0 +1,78 @@
+use arena.List
+use diag.Report
+use source.Sources
+use std.path.{parent, stem}
+use symbol.{Names, Symbol}
+use syntax.ast.{Ast, UseTree}
+use syntax.items.parse_file
+
+pub struct Loaded {
+    sources: Sources
+    trees: Vec<Ast>
+}
+
+struct Loader {
+    root: String
+    std_root: String
+    wanted: Vec<Vec<Symbol>>
+    asked: Set<Symbol>
+}
+
+impl Loader {
+    fn use_paths(mut self, tree: Ast, of: UseTree, mut prefix: Vec<Symbol>)
+        needs Alloc
+    {
+        let depth = prefix.len
+        for name in tree.names.of(of.path) { prefix.push(name.symbol) }
+        for child in tree.uses.of(of.children) { self.use_paths(tree, child, mut prefix) }
+        if !of.braced || of.children.is_empty() { self.wanted.push(prefix.clone()) }
+        prefix.truncate(depth)
+    }
+    fn follow(mut self, tree: Ast)
+        needs Alloc
+    {
+        for id in tree.root {
+            if tree.items.at(id).kind is Use(of) {
+                var prefix: Vec<Symbol> = []
+                self.use_paths(tree, of, mut prefix)
+            }
+        }
+    }
+    fn find(mut self, path: [Symbol]) -> Option<(String, String)>
+        needs Alloc, Names, Fs
+    {
+        for len in (1..=path.len).rev() {
+            let parts = path[..len].iter().map(|s| Names.text(s)).collect()
+            let module: String = parts.join(".")
+            let in_std = parts[0] == "std"
+            let file: String = if in_std { "{self.std_root}/{parts[1..].join("/")}.dream" } else { "{self.root}/{parts.join("/")}.dream" }
+            if !Fs.exists(file) { continue }
+            return if self.asked.insert(Names.intern(module)) { Some((move file, move module)) } else { None }
+        }
+        None
+    }
+}
+
+pub fn load(std_root: str, path: str) -> Loaded
+    needs Alloc, Names, Report, Fs
+    fails IoError
+{
+    let folder = parent(path) else { "." }
+    let first = stem(path) else { path }
+    var l = Loader { root: folder.to_string(), std_root: std_root.to_string(), wanted: [], asked: Set.new() }
+    var sources = Sources.new()
+    var trees: Vec<Ast> = []
+    l.asked.insert(Names.intern(first))
+    l.wanted.push([Names.intern("std"), Names.intern("prelude")])
+    sources.add(path, first, Fs.read_text(path)?)
+    loop {
+        for i in trees.len..sources.files.len {
+            let tree = parse_file(sources.files[i])
+            l.follow(tree)
+            trees.push(move tree)
+        }
+        let Some(next) = l.wanted.pop() else { break }
+        if l.find(next) is Some((file, module)) { sources.add(file, module, Fs.read_text(file)?) }
+    }
+    Loaded { sources: move sources, trees: move trees }
+}

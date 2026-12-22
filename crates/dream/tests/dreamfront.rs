@@ -149,3 +149,80 @@ fn damaged_files_get_the_same_verdict_and_trees() {
     answers("tree", &names, tree);
     answers("fmt", &names, formatted);
 }
+
+fn programs(dirs: &[&str]) -> Vec<String> {
+    let is_program = |f: &String| dirs.iter().any(|d| f.starts_with(d)) && std::fs::read_to_string(repository().join(f)).unwrap().lines().any(|l| l.starts_with("fn main(") || l.starts_with("pub fn main("));
+    dream_files().into_iter().filter(is_program).collect()
+}
+
+fn unresolved(root: &Path, file: &str) -> Vec<String> {
+    let o = Command::new(front()).arg("names").arg(repository().join("std")).arg(file).current_dir(root).output().unwrap();
+    assert!(o.status.success(), "{file}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8(o.stdout).unwrap().lines().map(|l| l.split_once(": error[").unwrap_or_else(|| panic!("{file}: {l}")).1.replacen("]: ", " ", 1)).collect()
+}
+
+#[test]
+fn every_name_of_a_valid_program_resolves() {
+    let files = programs(&["tests/run/", "examples/"]);
+    assert!(files.len() > 100);
+    let wrong = par_map(files.len(), 1, |i| {
+        let found = unresolved(&repository(), &files[i]);
+        (!found.is_empty()).then(|| format!("{}: {}", files[i], found.join(", ")))
+    });
+    let wrong: Vec<String> = wrong.into_iter().flatten().collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn renamed(text: &str, r: &mut Random) -> String {
+    let mut sources = SourceMap::default();
+    let id = sources.add("a", "a", text);
+    let names: Vec<(usize, usize)> = dream_parse::parse_file(id, sources.file(id)).0.tokens.iter().filter(|t| t.kind == TokenKind::Ident).map(|t| ((t.lo - 1) as usize, (t.hi - 1) as usize)).collect();
+    let (lo, hi) = names[r.below(names.len())];
+    let (from, to) = names[r.below(names.len())];
+    let new = if r.below(3) == 0 { text[from..to].to_owned() } else { format!("{}q", &text[lo..hi]) };
+    format!("{}{new}{}", &text[..lo], &text[hi..])
+}
+
+fn copy_sources(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let (path, target) = (entry.path(), to.join(entry.file_name()));
+        if path.is_file() {
+            std::fs::copy(&path, &target).unwrap();
+        } else if path.is_dir() && entry.file_name() != ".dream" {
+            copy_sources(&path, &target);
+        }
+    }
+}
+
+#[test]
+fn renamed_names_are_reported_like_the_compiler_does() {
+    const NAMING: [&str; 7] = ["E0100", "E0101", "E0103", "E0104", "E0110", "E0111", "E0204"];
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("renamed");
+    let _ = std::fs::remove_dir_all(&dir);
+    copy_sources(&repository().join("tests/run"), &dir.join("tests/run"));
+    let rounds: usize = std::env::var("DREAM_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(1);
+    let files = programs(&["tests/run/"]);
+    let results = par_map(files.len() * rounds, 1, |i| {
+        let file = &files[i % files.len()];
+        let mut r = Random(0x9e37_79b9_7f4a_7c15 ^ (i as u64 + 1) << 20);
+        let (parent, name) = file.rsplit_once('/').unwrap();
+        let changed = format!("{parent}/renamed_{i}_{name}");
+        std::fs::write(dir.join(&changed), renamed(&std::fs::read_to_string(repository().join(file)).unwrap(), &mut r)).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", &changed]).current_dir(&dir).output().unwrap();
+        let text = String::from_utf8_lossy(&o.stderr).into_owned() + &String::from_utf8_lossy(&o.stdout);
+        let mut wanted: Vec<String> = text.lines().filter_map(|l| l.strip_prefix("error[")).filter(|l| NAMING.iter().any(|c| l.starts_with(c))).map(|l| l.replacen("]: ", " ", 1)).collect();
+        let mut got = unresolved(&dir, &changed);
+        got.sort();
+        got.dedup();
+        wanted.sort();
+        wanted.dedup();
+        let fits = if wanted.is_empty() { got.is_empty() || !o.status.success() } else { got.iter().all(|g| wanted.contains(g)) };
+        let wrong = (!fits).then(|| format!("{changed}: {} instead of {}", got.join(", "), wanted.join(", ")));
+        (wrong, !wanted.is_empty(), !wanted.is_empty() && got == wanted)
+    });
+    let wrong: Vec<&str> = results.iter().filter_map(|r| r.0.as_deref()).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let (named, same) = (results.iter().filter(|r| r.1).count(), results.iter().filter(|r| r.2).count());
+    assert!(named > files.len() * rounds / 3 && same * 10 >= named * 9, "{same} of {named} programs with unknown names get the same errors");
+}

@@ -1,0 +1,757 @@
+use arena.List
+use diag.{Diag, Report}
+use names.world.{BlockKey, DefId, Entry, MODULE, Miss, ModuleId, ScopeId, TYPE, VALUE, VARIANT, World, is_builtin_type, is_primitive}
+use source.Span
+use symbol.{EMPTY, Names, OLD, PTR, RESULT, SELF_TYPE, SELF_VALUE, Symbol, UNDERSCORE}
+use syntax.ast.{Arg, Arm, Ast, BinaryOp, ExprId, Field, Function, GenericArg, Generics, ItemId, LoopSpec, Name, Param, Path, PatternId, Segment, Statement, TypeId, Variant}
+use syntax.parser.is_type_name
+
+struct Generic {
+    name: Symbol
+    is_const: bool
+}
+
+enum TypeName {
+    Declared(DefId)
+    Other
+}
+
+enum Base {
+    Value
+    Inside(ModuleId)
+    Known
+    Bad
+}
+
+struct Resolver {
+    world: view World
+    tree: view Ast
+    file: usize
+    module: ModuleId
+    scope: ScopeId
+    locals: Vec<Symbol>
+    generics: Vec<Generic>
+    unknown_types: Set<Symbol>
+    has_self_type: bool
+    plain: Option<Name>
+    unsure: bool
+    bound_from: Option<usize>
+}
+
+pub fn resolve(world: World, file: usize)
+    needs Alloc, Names, Report
+{
+    let module = world.homes[file]
+    let tree = world.trees[file]
+    var r = Resolver { world, tree, file, module, scope: world.scope_of(module), locals: [], generics: [], unknown_types: Set.new(), has_self_type: false, plain: None, unsure: world.modules.at(module).open, bound_from: None }
+    for id in tree.root { r.item(id) }
+}
+
+impl Resolver {
+    fn say(self, d: Diag)
+        needs Report
+    {
+        if !self.unsure { Report.add(d) }
+    }
+    fn missed(mut self, m: Miss)
+        needs Alloc, Names, Report
+    {
+        if m is NoType(name) && !self.unknown_types.insert(name.symbol) { return }
+        self.say(self.world.explain(m))
+    }
+    fn text(self, name: Name) -> str
+        needs Names
+    {
+        Names.text(name.symbol)
+    }
+    fn is_local(self, name: Symbol) -> bool {
+        self.locals.contains(name)
+    }
+    fn is_generic(self, name: Symbol) -> bool {
+        self.generics.iter().any(|g| g.name == name)
+    }
+    fn is_const_generic(self, name: Symbol) -> bool {
+        self.generics.iter().any(|g| g.name == name && g.is_const)
+    }
+
+    fn item(mut self, id: ItemId)
+        needs Alloc, Names, Report
+    {
+        let it = self.tree.items.at(id)
+        let outer = self.generics.len
+        let had_self = self.has_self_type
+        let plain = self.plain
+        self.plain = if had_self && it.kind is Function(_) { Some(it.name) } else { None }
+        match it.kind {
+            Function(f) => self.function(f)
+            Struct { generics, fields, .. } => {
+                self.declare(generics)
+                self.fields(self.tree.fields.of(fields))
+            }
+            Enum { generics, variants } => {
+                self.declare(generics)
+                self.variants(self.tree.variants.of(variants))
+            }
+            Alias { generics, target, bounds } => {
+                self.declare(generics)
+                self.types(bounds)
+                self.type_node(target)
+            }
+            Const { declared, value } => {
+                self.type_node(declared)
+                self.expr(value)
+            }
+            Trait { generics, supers, items } => {
+                self.has_self_type = true
+                self.declare(generics)
+                self.types(supers)
+                self.items(items)
+            }
+            Service { generics, items } => {
+                self.has_self_type = true
+                self.declare(generics)
+                self.items(items)
+            }
+            Impl { generics, implemented, subject, items } => {
+                self.declare(generics)
+                self.type_node(implemented)
+                self.type_node(subject)
+                self.has_self_type = true
+                self.twice_in_impl(items)
+                self.items(items)
+            }
+            Law { params, body } => {
+                self.parameters(self.tree.params.of(params))
+                self.expr(body)
+            }
+            Test { body } => self.expr(body)
+            Use(_) | MacroCall { .. } => {}
+        }
+        self.locals.clear()
+        self.generics.truncate(outer)
+        self.has_self_type = had_self
+        self.plain = plain
+    }
+    fn items(mut self, all: List<ItemId>)
+        needs Alloc, Names, Report
+    {
+        for id in self.tree.item_lists.of(all) { self.item(id) }
+    }
+    fn twice_in_impl(self, items: List<ItemId>)
+        needs Alloc, Names, Report
+    {
+        var seen: Set<Symbol> = Set.new()
+        for id in self.tree.item_lists.of(items) {
+            let m = self.tree.items.at(id)
+            let counts = match m.kind {
+                Function(_) | Const { .. } => true
+                _ => false
+            }
+            if counts && !seen.insert(m.name.symbol) { self.say(Diag.error(100, m.name.span, "`{self.text(m.name)}` is defined twice in this impl")) }
+        }
+    }
+
+    fn declare(mut self, g: Generics)
+        needs Alloc, Names, Report
+    {
+        let own = self.tree.generic_params.of(g.params)
+        for p in own {
+            if self.is_generic(p.name.symbol) { self.say(Diag.error(100, p.name.span, "generic parameter `{self.text(p.name)}` is declared twice")) }
+            self.type_node(p.const_type)
+            self.generics.push(Generic { name: p.name.symbol, is_const: p.const_type.is_some() })
+        }
+        for p in own { self.types(p.bounds) }
+        for w in self.tree.wheres.of(g.wheres) {
+            self.type_node(w.subject)
+            self.types(w.bounds)
+        }
+    }
+    fn variants(mut self, all: [Variant])
+        needs Alloc, Names, Report
+    {
+        var seen: Set<Symbol> = Set.new()
+        for v in all {
+            if !seen.insert(v.name.symbol) { self.say(Diag.error(100, v.name.span, "variant `{self.text(v.name)}` is defined twice")) }
+            self.fields(self.tree.fields.of(v.fields))
+        }
+    }
+    fn fields(mut self, all: [Field])
+        needs Alloc, Names, Report
+    {
+        for i in 0..all.len {
+            let f = all[i]
+            if all[..i].iter().any(|o| o.name.symbol == f.name.symbol) { self.say(Diag.error(100, f.name.span, "field `{self.text(f.name)}` is declared twice")) }
+            self.type_node(f.declared)
+            self.expr(f.default)
+        }
+    }
+    fn parameters(mut self, all: [Param])
+        needs Alloc, Names, Report
+    {
+        for i in 0..all.len {
+            let p = all[i]
+            if p.name.symbol != UNDERSCORE && all[..i].iter().any(|o| o.name.symbol == p.name.symbol) { self.say(Diag.error(100, p.name.span, "parameter `{self.text(p.name)}` is declared twice")) }
+            self.type_node(p.declared)
+            self.expr(p.default)
+        }
+        for p in all { self.locals.push(p.name.symbol) }
+    }
+    fn function(mut self, f: Function)
+        needs Alloc, Names, Report
+    {
+        self.declare(f.generics)
+        self.parameters(self.tree.params.of(f.params))
+        self.type_node(f.result)
+        self.types(f.services)
+        self.types(f.errors)
+        for c in self.tree.expr_lists.of(f.conditions) { self.scoped_condition(c) }
+        for c in self.tree.expr_lists.of(f.promises) {
+            self.locals.push(RESULT)
+            self.scoped_condition(c)
+            self.locals.pop()
+        }
+        self.expr(f.body)
+    }
+
+    fn types(mut self, all: List<TypeId>)
+        needs Alloc, Names, Report
+    {
+        for t in self.tree.type_lists.of(all) { self.type_node(t) }
+    }
+    fn type_node(mut self, id: TypeId)
+        needs Alloc, Names, Report
+    {
+        if id.is_none() { return }
+        match self.tree.types.at(id).kind {
+            Named(path) => self.type_path(path)
+            Slice(t) | Array(t, _) | Optional(t) | Mut(t) | View(t) => self.type_node(t)
+            Tuple(all) => self.types(all)
+            Function { params, result, services, errors, .. } => {
+                for p in self.tree.fn_type_params.of(params) { self.type_node(p.kind) }
+                self.type_node(result)
+                self.types(services)
+                self.types(errors)
+            }
+            Infer | MacroCall { .. } => {}
+        }
+    }
+    fn type_path(mut self, path: Path) -> bool
+        needs Alloc, Names, Report
+    {
+        let segments = self.tree.segments.of(path.segments)
+        let args = segments[segments.len - 1].args
+        let found = self.type_name(segments, path.span) catch miss {
+            self.missed(miss)
+            return false
+        }
+        match found {
+            Declared(d) => self.declared_args(d, args)
+            Other => {
+                if self.tree.generic_args.of(args).at(0) is Some(Type(t)) { self.type_node(t) }
+            }
+        }
+        true
+    }
+    fn declared_args(mut self, d: DefId, args: List<GenericArg>)
+        needs Alloc, Names, Report
+    {
+        let given = self.tree.generic_args.of(args)
+        let wanted = self.world.generics_of(d)
+        if given.len != wanted.len { return }
+        for i in 0..given.len {
+            if given[i] is Type(t) && wanted[i].const_type.is_none() { self.type_node(t) }
+        }
+    }
+    fn type_name(self, segments: [Segment], span: Span) -> TypeName
+        needs Alloc, Names
+        fails Miss
+    {
+        let first = segments[0].name
+        if first.symbol == SELF_TYPE || self.is_generic(first.symbol) { return Other }
+        if segments.len == 1 {
+            let e = self.world.lookup(self.scope, first.symbol, TYPE)
+            if e.kind.is_some() { return Declared(e.kind) }
+            if is_builtin_type(first.symbol) { return Other }
+            fail NoType(first)
+        }
+        let e = self.module_path(segments)?
+        if e.kind.is_none() { fail NotType { span, text: self.joined(segments) } }
+        Declared(e.kind)
+    }
+    fn joined(self, segments: [Segment]) -> String
+        needs Alloc, Names
+    {
+        segments.iter().map(|s| Names.text(s.name.symbol)).collect().join(".")
+    }
+    fn module_path(self, segments: [Segment]) -> Entry
+        fails Miss
+    {
+        let first = segments[0].name
+        var at = self.world.lookup(self.scope, first.symbol, MODULE).module
+        if at.is_none() { fail NoModuleInScope(first) }
+        for i in 1..segments.len {
+            let e = self.world.member(self.module, at, segments[i].name)?
+            if i + 1 == segments.len || e.module.is_none() { return e }
+            at = e.module
+        }
+        Entry.none()
+    }
+
+    fn patterns(mut self, all: List<PatternId>)
+        needs Alloc, Names, Report
+    {
+        for p in self.tree.pattern_lists.of(all) { self.pattern(p) }
+    }
+    fn pattern(mut self, id: PatternId)
+        needs Alloc, Names, Report
+    {
+        if self.bound_from.is_some() { return self.pattern_part(id) }
+        self.bound_from = Some(self.locals.len)
+        self.pattern_part(id)
+        self.bound_from = None
+    }
+    fn bind(mut self, name: Name, from: usize)
+        needs Alloc, Names, Report
+    {
+        if name.symbol != UNDERSCORE && self.locals[from..].contains(name.symbol) { self.say(Diag.error(100, name.span, "`{self.text(name)}` is bound twice in the same pattern or parameter list")) }
+        self.locals.push(name.symbol)
+    }
+    fn pattern_part(mut self, id: PatternId)
+        needs Alloc, Names, Report
+    {
+        if id.is_none() { return }
+        match self.tree.patterns.at(id).kind {
+            Wild => {}
+            Bind { name, inner, .. } => {
+                self.pattern(inner)
+                self.bind(name, self.bound_from else { self.locals.len })
+            }
+            Literal(e) => self.expr(e)
+            Range { low, high, .. } => {
+                self.expr(low)
+                self.expr(high)
+            }
+            Tuple(all) => self.patterns(all)
+            Either(all) => {
+                let mark = self.locals.len
+                for p in self.tree.pattern_lists.of(all) {
+                    self.locals.truncate(mark)
+                    self.pattern(p)
+                }
+            }
+            Sequence { before, rest, after, .. } => {
+                self.patterns(before)
+                self.pattern(rest)
+                self.patterns(after)
+            }
+            Named(path) => self.pattern_path(path)
+            TupleVariant { path, patterns } => {
+                self.pattern_path(path)
+                self.patterns(patterns)
+            }
+            Record { path, fields, .. } => {
+                self.pattern_path(path)
+                for f in self.tree.field_patterns.of(fields) { self.pattern(f.pattern) }
+            }
+            MacroCall { .. } => self.unsure = true
+        }
+    }
+    fn pattern_path(mut self, path: Path)
+        needs Alloc, Names, Report
+    {
+        let segments = self.tree.segments.of(path.segments)
+        if segments.len == 2 && is_type_name(segments[0].name.symbol) {
+            let _ = self.type_name(segments[..1], path.span) catch miss {
+                self.missed(miss)
+                return
+            }
+        }
+    }
+
+    fn exprs(mut self, all: List<ExprId>)
+        needs Alloc, Names, Report
+    {
+        for e in self.tree.expr_lists.of(all) { self.expr(e) }
+    }
+    fn scoped(mut self, id: ExprId)
+        needs Alloc, Names, Report
+    {
+        let mark = self.locals.len
+        self.expr(id)
+        self.locals.truncate(mark)
+    }
+    fn scoped_condition(mut self, id: ExprId)
+        needs Alloc, Names, Report
+    {
+        let mark = self.locals.len
+        self.condition(id)
+        self.locals.truncate(mark)
+    }
+    fn condition(mut self, id: ExprId)
+        needs Alloc, Names, Report
+    {
+        match self.tree.exprs.at(id).kind {
+            Paren(e) => self.condition(e)
+            Is(e, p) => {
+                self.expr(e)
+                self.pattern(p)
+            }
+            Binary(And, a, b) => {
+                self.condition(a)
+                self.condition(b)
+            }
+            Binary(Implies, a, b) => {
+                self.condition(a)
+                self.scoped_condition(b)
+            }
+            _ => self.expr(id)
+        }
+    }
+    fn specs(mut self, all: List<LoopSpec>)
+        needs Alloc, Names, Report
+    {
+        for s in self.tree.loop_specs.of(all) {
+            match s {
+                Invariant(e) => self.scoped_condition(e)
+                Decreases(e) => self.scoped(e)
+            }
+        }
+    }
+    fn arms(mut self, all: List<Arm>)
+        needs Alloc, Names, Report
+    {
+        for a in self.tree.arms.of(all) {
+            let mark = self.locals.len
+            self.pattern(a.pattern)
+            if a.guard.is_some() { self.condition(a.guard) }
+            self.expr(a.body)
+            self.locals.truncate(mark)
+        }
+    }
+    fn args(mut self, all: List<Arg>, known: bool)
+        needs Alloc, Names, Report
+    {
+        for a in self.tree.args.of(all) {
+            if known || !(self.tree.exprs.at(a.value).kind is Closure { .. }) { self.expr(a.value) }
+        }
+    }
+
+    fn expr(mut self, id: ExprId)
+        needs Alloc, Names, Report
+    {
+        if id.is_none() { return }
+        let e = self.tree.exprs.at(id)
+        let mark = self.locals.len
+        match e.kind {
+            Int { .. } | Float { .. } | Bool(_) | Char(_) | Byte(_) | Str(_) | Bytes(_) | Continue { .. } | Quote(_) | MacroCall { .. } => {}
+            Interpolation(pieces) => {
+                for p in self.tree.pieces.of(pieces) {
+                    if p is Value { value, .. } { self.expr(value) }
+                }
+            }
+            Named(path) => {
+                self.value_path(path, false)
+            }
+            Unary(_, a) | Paren(a) | Move(a) | Return(a) | Fail(a) | Yield(a) | Propagate(a) | ToResult(a) | Comptime(a) => self.expr(a)
+            Binary(op, a, b) => {
+                if op == And || op == Implies {
+                    self.condition(id)
+                } else {
+                    self.expr(a)
+                    if op == Or { self.condition(b) } else { self.expr(b) }
+                }
+                self.locals.truncate(mark)
+            }
+            Is(..) => self.scoped_condition(id)
+            Assign { op, place, value } => {
+                self.expr(value)
+                if op.is_none() && self.undeclared(place) is Some(name) {
+                    self.unknown_value(name)
+                    self.locals.push(name.symbol)
+                } else {
+                    self.expr(place)
+                }
+            }
+            Cast(a, t) => {
+                self.expr(a)
+                self.type_node(t)
+            }
+            Member(base, name) => match self.base(base) {
+                Value => self.expr(base)
+                Inside(m) => {
+                    self.module_value(m, name, false)
+                }
+                Known | Bad => {}
+            }
+            Index(a, b) | Repeat(a, b) => {
+                self.expr(a)
+                self.expr(b)
+            }
+            Call { callee, args } => {
+                var known = true
+                if self.tree.exprs.at(callee).kind is Named(path) { known = self.value_path(path, true) } else { self.expr(callee) }
+                self.args(args, known)
+            }
+            Method { receiver, name, args, .. } => {
+                let known = match self.base(receiver) {
+                    Value => {
+                        self.expr(receiver)
+                        true
+                    }
+                    Inside(m) => self.module_value(m, name, true)
+                    Known => true
+                    Bad => false
+                }
+                self.args(args, known)
+            }
+            Range { low, high, .. } => {
+                self.expr(low)
+                self.expr(high)
+            }
+            Struct { path, fields, base } => {
+                self.struct_path(path)
+                for f in self.tree.field_values.of(fields) { self.expr(f.value) }
+                self.expr(base)
+            }
+            Tuple(all) | Array(all) => self.exprs(all)
+            Block { statements, tail } => {
+                let scope = self.scope
+                if self.world.blocks.get(BlockKey { file: self.file, block: id }) is Some(own) { self.scope = own }
+                for s in self.tree.statements.of(statements) { self.statement(s) }
+                self.expr(tail)
+                self.scope = scope
+                self.locals.truncate(mark)
+            }
+            If { condition, then, otherwise } => {
+                self.condition(condition)
+                self.expr(then)
+                self.locals.truncate(mark)
+                self.expr(otherwise)
+            }
+            Match { subject, arms, .. } => {
+                self.expr(subject)
+                self.arms(arms)
+            }
+            Loop { specs, body, .. } => {
+                self.specs(specs)
+                self.expr(body)
+            }
+            While { condition, specs, body, .. } => {
+                self.condition(condition)
+                self.specs(specs)
+                self.expr(body)
+                self.locals.truncate(mark)
+            }
+            For { pattern, items, specs, body, .. } => {
+                self.expr(items)
+                self.pattern(pattern)
+                self.specs(specs)
+                self.expr(body)
+                self.locals.truncate(mark)
+            }
+            Break { value, .. } => self.expr(value)
+            Catch { value, arms } => {
+                self.expr(value)
+                self.arms(arms)
+            }
+            OrElse { value, block } => {
+                self.expr(value)
+                self.expr(block)
+            }
+            Closure { params, body, .. } => {
+                for p in self.tree.closure_params.of(params) {
+                    self.type_node(p.declared)
+                    self.bound_from = Some(mark)
+                    self.pattern_part(p.pattern)
+                    self.bound_from = None
+                }
+                self.expr(body)
+                self.locals.truncate(mark)
+            }
+            Quantified { name, range, body, .. } => {
+                self.expr(range)
+                self.locals.push(name.symbol)
+                self.condition(body)
+                self.locals.truncate(mark)
+            }
+        }
+    }
+    fn statement(mut self, s: Statement)
+        needs Alloc, Names, Report
+    {
+        match s.kind {
+            Let { pattern, declared, value, otherwise, .. } => {
+                self.type_node(declared)
+                self.expr(value)
+                self.expr(otherwise)
+                self.pattern(pattern)
+            }
+            Do(e) => {
+                self.expr(e)
+                if self.tree.exprs.at(e).kind is MacroCall { .. } { self.unsure = true }
+            }
+            Provide { what, value } => {
+                self.type_node(what)
+                self.expr(value)
+            }
+            Defer(e) => self.expr(e)
+            Step { goal, by } => {
+                self.scoped(goal)
+                self.expr(by)
+            }
+            Assert { condition, by } => {
+                self.scoped_condition(condition)
+                self.expr(by)
+            }
+            Assume(e) | Expect(e) => self.scoped_condition(e)
+            Local(id) => {
+                let locals = take(mut self.locals)
+                let generics = take(mut self.generics)
+                self.item(id)
+                self.locals = move locals
+                self.generics = move generics
+            }
+        }
+    }
+
+    fn base(mut self, id: ExprId) -> Base
+        needs Alloc, Names, Report
+    {
+        match self.tree.exprs.at(id).kind {
+            Named(path) => {
+                let segments = self.tree.segments.of(path.segments)
+                let first = segments[0].name.symbol
+                if segments.len == 1 {
+                    if self.is_local(first) || first == SELF_VALUE { return Value }
+                    if !is_type_name(first) {
+                        if is_primitive(first) { return Known }
+                        let e = self.world.lookup(self.scope, first, MODULE | VALUE)
+                        if e.value.is_none() && e.module.is_some() { return Inside(e.module) }
+                        if first != PTR || segments[0].args.is_empty() { return Value }
+                    } else if !self.is_generic(first) && first != SELF_TYPE {
+                        let e = self.world.lookup(self.scope, first, TYPE | VALUE | VARIANT)
+                        if e.kind.is_none() && !e.is_empty() { return Value }
+                    }
+                }
+                if self.type_path(path) { Known } else { Bad }
+            }
+            Member(inner, name) => {
+                let Inside(m) = self.base(inner) else { return Value }
+                let e = self.world.member(self.module, m, name) catch _ { return Value }
+                if e.kind.is_some() { return Known }
+                if e.module.is_some() && e.value.is_none() { Inside(e.module) } else { Value }
+            }
+            _ => Value
+        }
+    }
+    fn module_value(mut self, m: ModuleId, name: Name, called: bool) -> bool
+        needs Alloc, Names, Report
+    {
+        let e = self.world.member(self.module, m, name) catch miss {
+            self.missed(miss)
+            return false
+        }
+        if self.is_value(e, name, name.span, called) { return true }
+        self.say(Diag.error(111, name.span, "`{self.text(name)}` is not a value"))
+        false
+    }
+    fn is_value(self, e: Entry, name: Name, span: Span, called: bool) -> bool
+        needs Alloc, Names, Report
+    {
+        if e.value.is_some() || e.variant.is_some() { return true }
+        if e.kind.is_none() || self.world.defs.at(e.kind).kind != Struct { return false }
+        if !called && self.world.carries_data(e.kind) {
+            let text = Names.text(self.world.defs.at(e.kind).name.symbol)
+            self.say(Diag.error(111, span, "`{text}` is a struct; build one with `{text} \{ .. \}`"))
+        }
+        true
+    }
+
+    fn value_path(mut self, path: Path, called: bool) -> bool
+        needs Alloc, Names, Report
+    {
+        let segments = self.tree.segments.of(path.segments)
+        if segments.len == 1 { return self.value_name(segments[0], path.span, called) }
+        let last = segments.len - 1
+        let head = segments[..last]
+        let named = try self.type_name(head, path.span)
+        if named is Ok(kind) {
+            if kind is Declared(d) { self.declared_args(d, head[last - 1].args) }
+            return true
+        }
+        let e = self.module_path(segments) catch miss {
+            self.missed(miss)
+            return false
+        }
+        if called { return e.value.is_some() }
+        if self.is_value(e, segments[last].name, path.span, false) { return true }
+        self.say(Diag.error(111, path.span, "`{self.joined(segments)}` is not a value"))
+        false
+    }
+    fn value_name(mut self, s: Segment, span: Span, called: bool) -> bool
+        needs Alloc, Names, Report
+    {
+        let name = s.name
+        if self.is_local(name.symbol) || name.symbol == UNDERSCORE || called && name.symbol == OLD { return true }
+        if is_type_name(name.symbol) && (self.world.variants.contains(name.symbol) || self.is_const_generic(name.symbol)) { return true }
+        let e = self.world.lookup(self.scope, name.symbol, VALUE | VARIANT | TYPE)
+        if self.is_value(e, name, span, called) {
+            if e.value.is_some() { self.declared_args(e.value, s.args) }
+            return true
+        }
+        if called {
+            if name.symbol == SELF_TYPE && self.has_self_type { return true }
+            if e.kind.is_some() || self.is_generic(name.symbol) {
+                self.say(Diag.error(204, name.span, "`{self.text(name)}` cannot be called"))
+                return false
+            }
+        } else if self.is_generic(name.symbol) || is_primitive(name.symbol) || self.world.lookup(self.scope, name.symbol, TYPE | MODULE).has(TYPE | MODULE) {
+            self.say(Diag.error(111, span, "`{self.text(name)}` is not a value"))
+            return false
+        }
+        self.unknown_value(name)
+        false
+    }
+    fn undeclared(self, place: ExprId) -> Name?
+        needs Names
+    {
+        let Named(path) = self.tree.exprs.at(place).kind else { return None }
+        let segments = self.tree.segments.of(path.segments)
+        let name = segments[0].name
+        if segments.len > 1 || self.is_local(name.symbol) || [SELF_VALUE, UNDERSCORE].contains(name.symbol) || self.is_const_generic(name.symbol) { return None }
+        if is_type_name(name.symbol) && self.world.variants.contains(name.symbol) { return None }
+        let e = self.world.lookup(self.scope, name.symbol, VALUE | VARIANT | TYPE)
+        let is_known = e.value.is_some() || e.variant.is_some() || e.kind.is_some() && self.world.defs.at(e.kind).kind == Struct
+        if is_known { None } else { Some(name) }
+    }
+    fn unknown_value(self, name: Name)
+        needs Alloc, Names, Report
+    {
+        let text: String = if name.symbol != SELF_VALUE {
+            "there is no `{self.text(name)}` in scope"
+        } else if self.plain is Some(method) {
+            "`{self.text(method)}` has no `self`"
+        } else {
+            "there is no `self` outside of a method"
+        }
+        self.say(Diag.error(111, name.span, move text))
+    }
+    fn struct_path(mut self, path: Path)
+        needs Alloc, Names, Report
+    {
+        let segments = self.tree.segments.of(path.segments)
+        let last = segments.len - 1
+        if last == 0 {
+            let name = segments[0].name
+            if self.world.variants.contains(name.symbol) { return }
+            let e = self.world.lookup(self.scope, name.symbol, TYPE | VARIANT)
+            if e.kind.is_none() && name.symbol != SELF_TYPE && !self.is_generic(name.symbol) {
+                if e.variant.is_none() { self.unknown_value(name) }
+                return
+            }
+        } else if (try self.type_name(segments[..last], path.span)) is Ok(_) {
+            return
+        }
+        self.type_path(path)
+    }
+}
