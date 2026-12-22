@@ -1,7 +1,7 @@
 use crate::shared::{FnInfo, Shared};
 use crate::visit::children;
 use dream_base::{FxHashMap, FxHashSet, Hash128, List, Pool, StableHasher, Symbol, par::par_map};
-use dream_thir::reads::{Reads, tracked};
+use dream_thir::reads::{Read, Reads, tracked};
 use dream_thir::*;
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
@@ -11,24 +11,26 @@ pub trait ProofCache: Sync {
     fn put(&self, key: Hash128, proof: &[u8]);
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum View {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum View {
     Contract,
     Whole,
     Deep,
 }
 
-type Node = (DefId, View);
+pub type Node = (DefId, View);
 
 struct Own {
     hash: Hash128,
     mentions: Vec<DefId>,
 }
+#[derive(Default)]
+pub struct Closures(FxHashMap<Node, (Own, Reads)>);
 
 pub struct Key {
     pub hash: Hash128,
     pub mentions: Vec<DefId>,
-    pub reads: Reads,
+    pub node: Node,
 }
 type Shape = Arc<(Hash128, Vec<DefId>)>;
 
@@ -154,19 +156,6 @@ impl<'a, 'p> Keys<'a, 'p> {
         d.done().0
     }
 
-    fn reads(&self, own: &FxHashMap<Node, (Own, Reads)>, root: Node) -> Reads {
-        let mut seen = FxHashSet::from_iter([root]);
-        let mut open = vec![root];
-        let mut reads = vec![];
-        while let Some(n) = open.pop() {
-            let (o, read) = &own[&n];
-            reads.extend_from_slice(read);
-            open.extend(o.mentions.iter().map(|d| (*d, self.view(*d, n.1))).filter(|m| seen.insert(*m)));
-        }
-        reads.sort_unstable();
-        reads.dedup();
-        reads.into()
-    }
     fn close(&self, own: &FxHashMap<Node, (Own, Reads)>, roots: &[Node]) -> FxHashMap<Node, Hash128> {
         struct Visit {
             node: Node,
@@ -238,17 +227,40 @@ impl<'a, 'p> Keys<'a, 'p> {
 pub struct Settled {
     pub paths: Vec<Hash128>,
     impls: Hash128,
+    reads: Vec<(Read, Node)>,
+    above: Vec<(Node, Node)>,
 }
 impl Settled {
-    pub fn new(p: &Program) -> Settled {
+    pub fn new(p: &Program, closures: Closures) -> Settled {
         let sh = Shared::new(p);
         let k = Keys { sh: &sh, paths: Cow::Owned(paths(p)), types: Default::default() };
         let impls = k.impls();
-        Settled { paths: k.paths.into_owned(), impls }
+        let (mut reads, mut above) = (vec![], vec![]);
+        for (n, (own, read)) in &closures.0 {
+            reads.extend(read.iter().map(|r| (*r, *n)));
+            above.extend(own.mentions.iter().map(|d| ((*d, k.view(*d, n.1)), *n)));
+        }
+        reads.sort_unstable();
+        above.sort_unstable();
+        Settled { paths: k.paths.into_owned(), impls, reads, above }
+    }
+
+    pub fn closures_with(&self, changed: &[Read]) -> FxHashSet<Node> {
+        fn of<K: Ord + Copy>(all: &[(K, Node)], k: K) -> impl Iterator<Item = Node> {
+            all[all.partition_point(|e| e.0 < k)..].iter().take_while(move |e| e.0 == k).map(|e| e.1)
+        }
+        let mut found = FxHashSet::default();
+        let mut open: Vec<Node> = changed.iter().flat_map(|r| of(&self.reads, *r)).collect();
+        while let Some(n) = open.pop() {
+            if found.insert(n) {
+                open.extend(of(&self.above, n));
+            }
+        }
+        found
     }
 }
 
-pub fn keys(sh: &Shared, work: &[DefId], configuration: u64) -> Vec<Key> {
+pub fn keys(sh: &Shared, work: &[DefId], configuration: u64) -> (Vec<Key>, Closures) {
     let k = Keys { sh, paths: sh.settled().map_or_else(|| Cow::Owned(paths(sh.p)), |s| Cow::Borrowed(&s.paths[..])), types: Default::default() };
     let roots: Vec<Node> = work.iter().map(|d| (*d, if k.view(*d, View::Whole) == View::Deep { View::Deep } else { View::Whole })).collect();
     let mut own: FxHashMap<Node, (Own, Reads)> = FxHashMap::default();
@@ -265,12 +277,12 @@ pub fn keys(sh: &Shared, work: &[DefId], configuration: u64) -> Vec<Key> {
     }
     let closed = k.close(&own, &roots);
     let impls = sh.settled().map_or_else(|| k.impls(), |s| s.impls);
-    par_map(roots.len(), 32, |i| {
+    let keys = par_map(roots.len(), 32, |i| {
         let r = roots[i];
         let hash = StableHasher::default().u64(configuration).hash(impls).hash(closed[&r]).finish();
-        let reads = if sh.p.changeable.first.is_none() { Reads::default() } else { k.reads(&own, r) };
-        Key { hash, mentions: own[&r].0.mentions.clone(), reads }
-    })
+        Key { hash, mentions: own[&r].0.mentions.clone(), node: r }
+    });
+    (keys, Closures(own))
 }
 
 impl Digest<'_, '_> {
