@@ -1,0 +1,48 @@
+use dream_ir::FuncId;
+use std::sync::OnceLock;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Touch {
+    Nothing,
+    Params(u64),
+    Anything,
+}
+impl Touch {
+    pub fn union(self, o: Touch) -> Touch {
+        match (self, o) {
+            (Touch::Anything, _) | (_, Touch::Anything) => Touch::Anything,
+            (Touch::Nothing, x) | (x, Touch::Nothing) => x,
+            (Touch::Params(a), Touch::Params(b)) => Touch::Params(a | b),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Summary {
+    pub reads: Touch,
+    pub writes: Touch,
+    pub captures: u64,
+    pub io: bool,
+    pub traps: bool,
+    pub diverges: bool,
+    pub returns: bool,
+    pub removable: bool,
+}
+impl Summary {
+    pub const UNKNOWN: Summary =
+        Summary { reads: Touch::Anything, writes: Touch::Anything, captures: u64::MAX, io: true, traps: true, diverges: true, returns: true, removable: false };
+}
+
+pub struct Summaries(Vec<OnceLock<Summary>>);
+impl Summaries {
+    pub fn unknown(n: usize) -> Summaries {
+        Summaries((0..n).map(|_| OnceLock::new()).collect())
+    }
+    pub fn get(&self, g: FuncId) -> &Summary {
+        static UNKNOWN: Summary = Summary::UNKNOWN;
+        self.0[g.0 as usize].get().unwrap_or(&UNKNOWN)
+    }
+    pub fn set(&self, g: FuncId, s: Summary) {
+        let _ = self.0[g.0 as usize].set(s);
+    }
+}

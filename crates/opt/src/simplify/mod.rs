@@ -1,0 +1,838 @@
+mod rules;
+mod table;
+
+use crate::facts::{Fact, transfer};
+use crate::fold;
+use crate::pm::{Body, Change, Pass};
+use dream_base::{BitSet, FxHashMap, List, Span};
+use dream_ir::cfg::Cfg;
+use dream_ir::*;
+use std::rc::Rc;
+use table::Table;
+
+pub const SIMPLIFY: Pass = Pass { name: "simplify", run: |b| run(b, false) };
+pub const SIMPLIFY_LATE: Pass = Pass { name: "simplify-late", run: |b| run(b, true) };
+
+fn run(b: &mut Body, late: bool) -> Change {
+    let cfg = b.cfg();
+    let mut s = Simplifier::new(b.cx.m, &mut b.f, cfg, late);
+    s.function();
+    let (changed, cfg_changed) = (s.changed, s.cfg_changed);
+    let dead = crate::dce::eliminate(&mut b.f, b.cx);
+    if cfg_changed { Change::Cfg } else { dead.max(Change::insts(changed)) }
+}
+
+pub struct Simplifier<'a> {
+    pub m: &'a Module,
+    pub f: &'a mut Function,
+    cfg: Rc<Cfg>,
+    repl: Vec<Value>,
+    facts: Vec<Fact>,
+    uses: Vec<u32>,
+    table: Table,
+    const_ids: FxHashMap<Box<[u8]>, ConstId>,
+    truths: FxHashMap<Value, (bool, Block)>,
+    relations: FxHashMap<(u8, Value, Value), (bool, Block)>,
+    equals: FxHashMap<Value, (Value, Block)>,
+    leaves: Vec<InstId>,
+    out: Vec<InstId>,
+    cur: Block,
+    span: Span,
+    depth: u32,
+    late: bool,
+    changed: bool,
+    cfg_changed: bool,
+}
+
+fn relation(cc: Cc, a: Value, b: Value) -> ((u8, Value, Value), bool) {
+    let eq = if a.0 < b.0 { (0, a, b) } else { (0, b, a) };
+    match cc {
+        Cc::Eq => (eq, true),
+        Cc::Ne => (eq, false),
+        Cc::Slt => ((1, a, b), true),
+        Cc::Sge => ((1, a, b), false),
+        Cc::Sgt => ((1, b, a), true),
+        Cc::Sle => ((1, b, a), false),
+        Cc::Ult => ((2, a, b), true),
+        Cc::Uge => ((2, a, b), false),
+        Cc::Ugt => ((2, b, a), true),
+        Cc::Ule => ((2, b, a), false),
+    }
+}
+
+enum Flow {
+    Next,
+    Stop,
+}
+
+impl<'a> Simplifier<'a> {
+    pub fn new(m: &'a Module, f: &'a mut Function, cfg: Rc<Cfg>, late: bool) -> Self {
+        let n = f.values.len();
+        let mut uses = vec![0u32; n];
+        for &b in &cfg.rpo {
+            for &i in &f.blocks[b].insts {
+                f.operands(&f.insts[i].op, |v| uses[v.0 as usize] += 1);
+            }
+            f.term_operands(&f.blocks[b].term, |v| uses[v.0 as usize] += 1);
+        }
+        let live = f.live_insts();
+        Simplifier {
+            m,
+            cfg,
+            repl: vec![Value::NONE; n],
+            facts: Vec::with_capacity(n + n / 4),
+            uses,
+            table: Table::new(live),
+            const_ids: FxHashMap::default(),
+            truths: FxHashMap::default(),
+            relations: FxHashMap::default(),
+            equals: FxHashMap::default(),
+            leaves: vec![],
+            out: vec![],
+            cur: Function::ENTRY,
+            span: Span::NONE,
+            depth: 0,
+            late,
+            changed: false,
+            cfg_changed: false,
+            f,
+        }
+    }
+
+    fn find(&self, mut v: Value) -> Value {
+        while let Some(r) = self.repl.get(v.0 as usize).copied().and_then(Value::some) {
+            v = r;
+        }
+        v
+    }
+    fn operand(&self, v: Value) -> Value {
+        let v = self.find(v);
+        if !self.equals.is_empty() {
+            if let Some(&(k, b)) = self.equals.get(&v) {
+                if self.cfg.dominates(b, self.cur) {
+                    return k;
+                }
+            }
+        }
+        v
+    }
+    fn replace(&mut self, v: Value, with: Value) {
+        if v != with {
+            self.repl[v.0 as usize] = with;
+            self.uses[with.0 as usize] += self.uses[v.0 as usize];
+            self.changed = true;
+        }
+    }
+    pub fn fact(&self, v: Value) -> Fact {
+        self.facts[v.0 as usize]
+    }
+    fn set_fact(&mut self, v: Value, fact: Fact) {
+        let i = v.0 as usize;
+        if i >= self.facts.len() {
+            self.facts.resize(i + 1, Fact::top(Type::I64));
+        }
+        self.facts[i] = fact;
+    }
+
+    pub fn function(&mut self) {
+        let cfg = self.cfg.clone();
+        let mut live = BitSet::new(self.f.blocks.len());
+        self.facts.resize(self.f.values.len(), Fact::top(Type::I64));
+        for k in 0..self.f.sig.params.len() {
+            let (p, v) = (self.f.sig.params[k], self.f.blocks[Function::ENTRY].params[k]);
+            if Fact::tracks(p.ty) {
+                let mut fact = Fact::top(p.ty);
+                if p.ty.is_ptr() {
+                    fact.zeros |= fold::mask(p.align_log2 as u32);
+                    fact.umin = (p.has(Param::NONNULL) || p.deref > 0) as u64;
+                }
+                self.set_fact(v, fact.tighten(p.ty));
+            }
+        }
+        for &b in &cfg.rpo {
+            self.cur = b;
+            if b != Function::ENTRY && !self.enter(b, &live) {
+                self.f.blocks[b].insts.clear();
+                self.f.blocks[b].term = Term::Unreachable;
+                self.cfg_changed = true;
+                continue;
+            }
+            live.insert(b.0 as usize);
+            self.block(b);
+        }
+        let old = std::mem::take(&mut self.f.blocks[Function::ENTRY].insts);
+        let mut entry = std::mem::take(&mut self.leaves);
+        entry.extend_from_slice(&old);
+        self.f.blocks[Function::ENTRY].insts = entry;
+        for &b in &cfg.rpo {
+            let repl = &self.repl;
+            self.f.map_term_operands(b, |mut v| {
+                while let Some(r) = repl.get(v.0 as usize).copied().and_then(Value::some) {
+                    v = r;
+                }
+                v
+            });
+        }
+    }
+
+    fn enter(&mut self, b: Block, live: &BitSet) -> bool {
+        let cfg = self.cfg.clone();
+        let mut incoming: Vec<List<Value>> = vec![];
+        let mut open = false;
+        let mut pending: Vec<List<Value>> = vec![];
+        let mut last = Block::NONE;
+        for &p in &cfg.preds[b] {
+            if p == last {
+                continue;
+            }
+            last = p;
+            let visited = cfg.order[p] < cfg.order[b];
+            if visited && !live.contains(p.0 as usize) {
+                continue;
+            }
+            if !visited {
+                open |= !cfg.dominates(b, p);
+            }
+            let into = if visited { &mut incoming } else { &mut pending };
+            self.f.successors(p, |t| {
+                if t.block == b {
+                    into.push(t.args);
+                }
+            });
+        }
+        if incoming.is_empty() && !open {
+            return false;
+        }
+        let n = self.f.blocks[b].params.len();
+        for k in 0..n {
+            let p = self.f.blocks[b].params[k];
+            let ty = self.f.ty(p);
+            let arg = |s: &Self, l: List<Value>| (k + l.len()).checked_sub(n).map(|j| s.f.vals[l][j]);
+            let mut same = Value::NONE;
+            let mut agree = true;
+            let mut fact = Fact::EMPTY;
+            for &l in &incoming {
+                let Some(a) = arg(self, l) else {
+                    agree = false;
+                    fact = Fact::top(ty);
+                    break;
+                };
+                let a = self.find(a);
+                agree &= same.is_none() || same == a;
+                same = a;
+                if Fact::tracks(ty) {
+                    fact = fact.join(&self.fact(a));
+                }
+            }
+            for &l in &pending {
+                let a = arg(self, l);
+                agree &= a.is_some_and(|a| a == p || self.find(a) == same);
+                fact = Fact::top(ty);
+            }
+            if agree && !open && same.is_some() && same != p {
+                self.replace(p, same);
+                continue;
+            }
+            if Fact::tracks(ty) {
+                self.set_fact(p, if open || fact.is_empty() { Fact::top(ty) } else { fact.tighten(ty) });
+            }
+            if pending.is_empty() && !open {
+                for j in 0..k.min(16) {
+                    let q = self.f.blocks[b].params[j];
+                    let equal = |l: &List<Value>| (j + l.len()).checked_sub(n).is_some_and(|x| self.find(self.f.vals[*l][x]) == self.find(self.f.vals[*l][k + l.len() - n]));
+                    if self.repl[q.0 as usize].is_none() && self.f.ty(q) == ty && incoming.iter().all(equal) {
+                        self.replace(p, q);
+                        break;
+                    }
+                }
+            }
+        }
+        if let [p] = cfg.preds[b] {
+            match self.f.blocks[p].term {
+                Term::Br { cond, then, els, .. } if then.block != els.block => self.learn(cond, then.block == b),
+                Term::Switch { val, cases, default } if default.block != b => {
+                    let mut hits = self.f.cases[cases].iter().filter(|c| c.1.block == b);
+                    if let (Some(&(k, _)), None) = (hits.next(), hits.next()) {
+                        let ty = self.f.ty(val);
+                        let c = self.konst(ty, k as u64);
+                        self.assume_equal(val, c);
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
+    fn assume_equal(&mut self, v: Value, k: Value) {
+        self.equals.insert(v, (k, self.cur));
+    }
+
+    fn learn(&mut self, c: Value, truth: bool) {
+        let mut work = vec![(c, truth)];
+        while let Some((c, truth)) = work.pop() {
+            if self.truth(c).is_some() {
+                continue;
+            }
+            self.truths.insert(c, (truth, self.cur));
+            match self.def(c) {
+                Inst::Un(UnOp::Not, x) => work.push((x, !truth)),
+                Inst::Bin(BinOp::And, a, b) if truth => work.extend([(a, true), (b, true)]),
+                Inst::Bin(BinOp::Or, a, b) if !truth => work.extend([(a, false), (b, false)]),
+                Inst::Cmp(cc, a, b) => {
+                    let (key, polarity) = relation(cc, a, b);
+                    let holds = polarity == truth;
+                    let here = self.cur;
+                    self.relations.insert(key, (holds, here));
+                    if holds {
+                        let eq = relation(Cc::Eq, a, b).0;
+                        if key.0 == 0 {
+                            for kind in [1, 2] {
+                                self.relations.insert((kind, a, b), (false, here));
+                                self.relations.insert((kind, b, a), (false, here));
+                            }
+                            if self.k(b).is_some() {
+                                self.assume_equal(a, b);
+                            }
+                        } else {
+                            self.relations.insert(eq, (false, here));
+                            self.relations.insert((key.0, key.2, key.1), (false, here));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn truth(&self, c: Value) -> Option<bool> {
+        if let Some(k) = self.k(c) {
+            return Some(k & 1 != 0);
+        }
+        self.truths.get(&c).filter(|t| self.cfg.dominates(t.1, self.cur)).map(|t| t.0)
+    }
+    fn known_relation(&self, cc: Cc, a: Value, b: Value) -> Option<bool> {
+        if self.relations.is_empty() {
+            return None;
+        }
+        let (key, polarity) = relation(cc, a, b);
+        self.relations.get(&key).filter(|t| self.cfg.dominates(t.1, self.cur)).map(|t| t.0 == polarity)
+    }
+
+    fn block(&mut self, b: Block) {
+        let insts = std::mem::take(&mut self.f.blocks[b].insts);
+        self.out = Vec::with_capacity(insts.len());
+        let mut stopped = false;
+        for &i in &insts {
+            if self.f.insts[i].op == Inst::Nop {
+                continue;
+            }
+            self.span = self.f.spans[i];
+            if let Flow::Stop = self.visit(i) {
+                stopped = true;
+                break;
+            }
+        }
+        if stopped {
+            self.cfg_changed = true;
+        } else {
+            self.terminator(b);
+        }
+        let out = std::mem::take(&mut self.out);
+        self.changed |= out.len() != insts.len() && b != Function::ENTRY;
+        self.f.blocks[b].insts = out;
+    }
+
+    fn keep(&mut self, i: InstId) -> Flow {
+        self.out.push(i);
+        for r in self.f.insts[i].results() {
+            let ty = self.f.ty(r);
+            if Fact::tracks(ty) {
+                self.set_fact(r, Fact::top(ty));
+            }
+        }
+        Flow::Next
+    }
+    fn stop(&mut self, t: Term) -> Flow {
+        self.f.blocks[self.cur].term = t;
+        Flow::Stop
+    }
+
+    fn visit(&mut self, i: InstId) -> Flow {
+        let mut op = self.f.insts[i].op;
+        let list = visit_direct(&mut op, |v| *v = self.operand(*v));
+        if let Some(l) = list {
+            for k in l.range() {
+                self.f.vals.raw[k] = self.operand(self.f.vals.raw[k]);
+            }
+        }
+        self.changed |= op != self.f.insts[i].op;
+        self.f.insts[i].op = op;
+        let first = self.f.insts[i].first;
+        match op {
+            Inst::Check(c, code) => match self.truth(c) {
+                Some(true) => {
+                    self.changed = true;
+                    Flow::Next
+                }
+                Some(false) => self.stop(Term::Trap(code)),
+                None => {
+                    self.keep(i);
+                    self.learn(c, true);
+                    Flow::Next
+                }
+            },
+            Inst::Assume(c) => match self.truth(c) {
+                Some(true) => {
+                    self.changed = true;
+                    Flow::Next
+                }
+                Some(false) => self.stop(Term::Unreachable),
+                None => {
+                    self.keep(i);
+                    self.learn(c, true);
+                    Flow::Next
+                }
+            },
+            Inst::Ck(o, a, b) => {
+                let (a, b) = if o.wrapping().commutative() { self.ordered(a, b) } else { (a, b) };
+                let ty = self.f.ty(a);
+                match Fact::overflows(o, ty, &self.fact(a), &self.fact(b)) {
+                    Some(false) => {
+                        let v = self.bin(o.wrapping(), a, b);
+                        self.replace(first, v);
+                        Flow::Next
+                    }
+                    Some(true) => self.stop(Term::Trap(TrapCode::Overflow)),
+                    None => {
+                        let op = Inst::Ck(o, a, b);
+                        if let Some(v) = self.lookup(&op) {
+                            self.replace(first, v);
+                            return Flow::Next;
+                        }
+                        self.f.insts[i].op = op;
+                        self.place(i, op);
+                        Flow::Next
+                    }
+                }
+            }
+            Inst::Ovf(o, a, b) => {
+                let (a, b) = if o.wrapping().commutative() { self.ordered(a, b) } else { (a, b) };
+                let ty = self.f.ty(a);
+                if let Some(over) = Fact::overflows(o, ty, &self.fact(a), &self.fact(b)) {
+                    let v = self.bin(o.wrapping(), a, b);
+                    let flag = self.konst(Type::B1, over as u64);
+                    self.replace(first, v);
+                    self.replace(Value(first.0 + 1), flag);
+                    return Flow::Next;
+                }
+                self.multi(i, Inst::Ovf(o, a, b))
+            }
+            Inst::MulWide(signed, a, b) => {
+                let (a, b) = self.ordered(a, b);
+                let hi = if signed { BinOp::SMulHi } else { BinOp::UMulHi };
+                let (fa, fb) = (self.fact(a), self.fact(b));
+                let high = Fact::bin(hi, Type::I64, &fa, &fb);
+                if high.as_const().is_some() || self.uses[first.0 as usize] == 0 || self.uses[first.0 as usize + 1] == 0 {
+                    let (l, h) = (self.bin(BinOp::Mul, a, b), self.bin(hi, a, b));
+                    self.replace(first, l);
+                    self.replace(Value(first.0 + 1), h);
+                    return Flow::Next;
+                }
+                self.multi(i, Inst::MulWide(signed, a, b))
+            }
+            Inst::Load(ty, p, off, mem) if !mem.has(Mem::VOLATILE) => {
+                if let Some(v) = self.constant_load(ty, p, off) {
+                    self.replace(first, v);
+                    return Flow::Next;
+                }
+                let (p, off) = self.address(p, off);
+                self.update(i, Inst::Load(ty, p, off, mem))
+            }
+            Inst::Load(ty, p, off, mem) => {
+                let (p, off) = self.address(p, off);
+                self.update(i, Inst::Load(ty, p, off, mem))
+            }
+            Inst::Store(v, p, off, mem) => {
+                let (p, off) = self.address(p, off);
+                self.update(i, Inst::Store(v, p, off, mem))
+            }
+            Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) if d == s || self.k(n) == Some(0) => {
+                self.changed = true;
+                Flow::Next
+            }
+            Inst::MemSet(_, _, n, _) if self.k(n) == Some(0) => {
+                self.changed = true;
+                Flow::Next
+            }
+            Inst::MemEq(a, b, n) => {
+                let v = match self.k(n) {
+                    _ if a == b => self.konst(Type::B1, 1),
+                    Some(0) => self.konst(Type::B1, 1),
+                    Some(w @ (1 | 2 | 4 | 8)) => {
+                        let ty = Type::int_of_bytes(w as u32);
+                        let (x, y) = (self.load(ty, a), self.load(ty, b));
+                        self.cmp(Cc::Eq, x, y)
+                    }
+                    _ => return self.keep(i),
+                };
+                self.replace(first, v);
+                Flow::Next
+            }
+            Inst::MemCmp(a, b, n) if a == b || self.k(n) == Some(0) => {
+                let v = self.konst(Type::I32, 0);
+                self.replace(first, v);
+                Flow::Next
+            }
+            Inst::Call(c, l) => {
+                let c = self.callee(c);
+                self.update(i, Inst::Call(c, l))
+            }
+            Inst::ThreadPtr => self.keep(i),
+            _ if op.is_pure() => {
+                let ty = self.f.ty(first);
+                let v = self.build(op, ty, Some(i));
+                self.replace(first, v);
+                Flow::Next
+            }
+            _ => self.keep(i),
+        }
+    }
+
+    fn update(&mut self, i: InstId, op: Inst) -> Flow {
+        self.changed |= op != self.f.insts[i].op;
+        self.f.insts[i].op = op;
+        self.keep(i)
+    }
+    fn multi(&mut self, i: InstId, op: Inst) -> Flow {
+        let first = self.f.insts[i].first;
+        if let Some(v) = self.lookup(&op) {
+            self.replace(first, v);
+            self.replace(Value(first.0 + 1), Value(v.0 + 1));
+            return Flow::Next;
+        }
+        self.f.insts[i].op = op;
+        self.place(i, op);
+        Flow::Next
+    }
+    fn load(&mut self, ty: Type, p: Value) -> Value {
+        let (p, off) = self.address(p, 0);
+        let i = self.f.make_inst(Inst::Load(ty, p, off, Mem::align(1)), &[ty], self.span);
+        self.track_new(i);
+        self.keep(i);
+        self.f.insts[i].first
+    }
+
+    pub fn callee(&self, c: Callee) -> Callee {
+        if let Callee::Indirect(v, s) = c {
+            if let Inst::FuncAddr(g) = self.def(v) {
+                let (have, want) = (&self.m.decls[g].sig, &self.m.sigs[s]);
+                let params = have.params.iter().map(|p| p.ty).eq(want.params.iter().map(|p| p.ty));
+                if params && have.rets == want.rets && have.errs == want.errs {
+                    return Callee::Func(g);
+                }
+            }
+        }
+        c
+    }
+
+    fn constant_load(&mut self, ty: Type, p: Value, off: i32) -> Option<Value> {
+        let (Inst::GlobalAddr(g, base), n) = (self.def(p), ty.bytes() as u64) else { return None };
+        let at = base as i64 + off as i64;
+        let global = &self.m.globals[g];
+        if global.writable || at < 0 || at as u64 + n > global.data.len() as u64 + global.zeroed {
+            return None;
+        }
+        let at = at as u64;
+        for &(r, sym, add) in &global.relocs {
+            let r = r as u64;
+            if r < at + n && at < r + 8 {
+                if r != at || n != 8 || ty.is_vector() || ty.is_float() {
+                    return None;
+                }
+                let v = match sym {
+                    Sym::Func(f) if add == 0 => self.build(Inst::FuncAddr(f), Type::PTR, None),
+                    Sym::Global(g) if i32::try_from(add).is_ok() => self.build(Inst::GlobalAddr(g, add as i32), Type::PTR, None),
+                    _ => return None,
+                };
+                return Some(if ty.is_ptr() { v } else { self.cast(CastOp::PtrToInt, Type::I64, v) });
+            }
+        }
+        let bytes: Vec<u8> = (at..at + n).map(|i| global.data.get(i as usize).copied().unwrap_or(0)).collect();
+        if ty.is_ptr() && bytes.iter().any(|b| *b != 0) {
+            return None;
+        }
+        Some(self.konst_bytes(ty, &bytes))
+    }
+
+    fn terminator(&mut self, b: Block) {
+        let list = self.f.blocks[b].term;
+        if !self.equals.is_empty() {
+            let mut t = std::mem::replace(&mut self.f.blocks[b].term, Term::None);
+            let mut vals = std::mem::take(&mut self.f.vals);
+            let mut targets = vec![];
+            match &mut t {
+                Term::Jump(t) => targets.push(t.args),
+                Term::Br { then, els, .. } => targets.extend([then.args, els.args]),
+                Term::Ret(l) | Term::Fail(l) | Term::TailCall(_, l) => targets.push(*l),
+                Term::Invoke { args, ok, err, .. } => targets.extend([*args, ok.args, err.args]),
+                Term::Switch { cases, default, .. } => {
+                    targets.extend(self.f.cases[*cases].iter().map(|c| c.1.args));
+                    targets.push(default.args);
+                }
+                _ => {}
+            }
+            for l in targets {
+                vals[l].iter_mut().for_each(|v| *v = self.operand(*v));
+            }
+            self.f.vals = vals;
+            self.f.blocks[b].term = t;
+        }
+        match list {
+            Term::Br { cond, then, els, hint } => {
+                let mut c = self.find(cond);
+                let (mut then, mut els, mut hint) = (then, els, hint);
+                while let Inst::Un(UnOp::Not, x) = self.def(c) {
+                    c = x;
+                    std::mem::swap(&mut then, &mut els);
+                    hint = match hint {
+                        Hint::Likely => Hint::Unlikely,
+                        Hint::Unlikely => Hint::Likely,
+                        Hint::None => Hint::None,
+                    };
+                }
+                let same = then.block == els.block && {
+                    let (x, y) = (&self.f.vals[then.args], &self.f.vals[els.args]);
+                    x.iter().zip(y).all(|(x, y)| self.find(*x) == self.find(*y))
+                };
+                let taken = if same { Some(true) } else { self.truth(c) };
+                let new = match taken {
+                    Some(t) => Term::Jump(if t { then } else { els }),
+                    None => Term::Br { cond: c, then, els, hint },
+                };
+                if new != list {
+                    self.changed = true;
+                    self.cfg_changed |= taken.is_some() || then.block != els.block;
+                    self.f.blocks[b].term = new;
+                }
+            }
+            Term::Switch { val, cases, default } => {
+                let v = self.operand(val);
+                let ty = self.f.ty(v);
+                let fact = self.fact(v);
+                let w = ty.scalar_bits();
+                if let Some(k) = self.k(v) {
+                    let hit = self.f.cases[cases].iter().find(|c| c.0 as u64 & fold::mask(w) == k).map_or(default, |c| c.1);
+                    self.f.blocks[b].term = Term::Jump(hit);
+                    self.cfg_changed = true;
+                    return;
+                }
+                let possible = |k: i64| Fact::compare(Cc::Eq, &fact, &Fact::constant(ty, k as u64)) != Some(false);
+                let kept: Vec<_> = self.f.cases[cases].iter().copied().filter(|c| possible(c.0) && c.1 != default).collect();
+                if kept.is_empty() {
+                    self.f.blocks[b].term = Term::Jump(default);
+                    self.cfg_changed = true;
+                } else if let [(k, t)] = kept[..] {
+                    let k = self.konst(ty, k as u64);
+                    let cond = self.cmp(Cc::Eq, v, k);
+                    self.f.blocks[b].term = Term::Br { cond, then: t, els: default, hint: Hint::None };
+                    self.cfg_changed = true;
+                } else {
+                    let cases = if kept.len() == cases.len() { cases } else { self.f.cases.extend(kept.iter().copied()) };
+                    self.cfg_changed |= kept.len() != self.f.cases[cases].len();
+                    self.f.blocks[b].term = Term::Switch { val: v, cases, default };
+                }
+            }
+            Term::Invoke { callee, args, ok, err } => {
+                let callee = self.resolve_callee(callee);
+                self.f.blocks[b].term = Term::Invoke { callee, args, ok, err };
+            }
+            Term::TailCall(callee, args) => {
+                let callee = self.resolve_callee(callee);
+                self.f.blocks[b].term = Term::TailCall(callee, args);
+            }
+            _ => {}
+        }
+    }
+    fn resolve_callee(&mut self, c: Callee) -> Callee {
+        let Callee::Indirect(v, s) = c else { return c };
+        let c = self.callee(Callee::Indirect(self.find(v), s));
+        self.changed |= matches!(c, Callee::Func(_));
+        c
+    }
+
+    pub fn def(&self, v: Value) -> Inst {
+        match self.f.values[v].def {
+            Def::Inst(i, _) => self.f.insts[i].op,
+            Def::Param(..) => Inst::Nop,
+        }
+    }
+    pub fn single(&self, v: Value) -> bool {
+        self.uses[v.0 as usize] <= 1
+    }
+
+    fn lookup(&mut self, op: &Inst) -> Option<Value> {
+        let (i, b) = self.table.get(op, &self.f.insts)?;
+        self.cfg.dominates(b, self.cur).then(|| self.f.insts[i].first)
+    }
+    fn track_new(&mut self, i: InstId) {
+        let n = self.f.values.len();
+        self.repl.resize(n, Value::NONE);
+        self.uses.resize(n, 0);
+        self.facts.resize(n, Fact::top(Type::I64));
+        let Simplifier { f, uses, .. } = self;
+        f.operands(&f.insts[i].op, |v| uses[v.0 as usize] += 1);
+        self.changed = true;
+    }
+    fn place(&mut self, i: InstId, op: Inst) {
+        let leaf = is_leaf(&op);
+        if leaf {
+            self.leaves.push(i);
+        } else {
+            self.out.push(i);
+        }
+        self.table.insert(&op, i, if leaf { Function::ENTRY } else { self.cur }, &self.f.insts);
+        for r in self.f.insts[i].results() {
+            let ty = self.f.ty(r);
+            if Fact::tracks(ty) {
+                let fact = transfer(self.f, &op, ty, |v| self.facts[v.0 as usize]);
+                self.facts[r.0 as usize] = if fact.is_empty() { Fact::top(ty) } else { fact };
+            }
+        }
+    }
+
+    fn build(&mut self, op: Inst, ty: Type, reuse: Option<InstId>) -> Value {
+        let op = self.canonical(op);
+        self.depth += 1;
+        if self.depth < 24 {
+            if let Some(v) = self.rules(op, ty) {
+                self.depth -= 1;
+                return v;
+            }
+        }
+        self.depth -= 1;
+        if let Some(v) = self.lookup(&op) {
+            return v;
+        }
+        if Fact::tracks(ty) && !op.is_const() {
+            let fact = transfer(self.f, &op, ty, |v| self.facts[v.0 as usize]);
+            if let (Some(k), false) = (fact.as_const(), ty.is_ptr()) {
+                return self.konst(ty, k);
+            }
+        }
+        let i = match reuse {
+            Some(i) => {
+                self.changed |= self.f.insts[i].op != op;
+                self.f.insts[i].op = op;
+                i
+            }
+            None => {
+                let i = self.f.make_inst(op, &[ty], self.span);
+                self.track_new(i);
+                i
+            }
+        };
+        self.place(i, op);
+        self.f.insts[i].first
+    }
+
+    fn ordered(&self, a: Value, b: Value) -> (Value, Value) {
+        let (ka, kb) = (self.is_constant(a), self.is_constant(b));
+        if ka && !kb || ka == kb && b.0 < a.0 { (b, a) } else { (a, b) }
+    }
+    fn is_constant(&self, v: Value) -> bool {
+        self.def(v).is_const()
+    }
+    fn canonical(&mut self, op: Inst) -> Inst {
+        match op {
+            Inst::Bin(o, a, b) if o.commutative() => {
+                let (a, b) = self.ordered(a, b);
+                Inst::Bin(o, a, b)
+            }
+            Inst::Cmp(cc, a, b) => {
+                let swap = match (self.is_constant(a), self.is_constant(b)) {
+                    (true, false) => true,
+                    (false, true) => false,
+                    _ if matches!(cc, Cc::Eq | Cc::Ne) => b.0 < a.0,
+                    _ => matches!(cc, Cc::Sgt | Cc::Sge | Cc::Ugt | Cc::Uge),
+                };
+                if swap { Inst::Cmp(cc.swap(), b, a) } else { op }
+            }
+            Inst::Vconst(ty, c) => Inst::Vconst(ty, self.intern_bytes(c)),
+            Inst::Shuffle(a, b, c) => Inst::Shuffle(a, b, self.intern_bytes(c)),
+            _ => op,
+        }
+    }
+    fn intern_bytes(&mut self, c: ConstId) -> ConstId {
+        if let Some(&id) = self.const_ids.get(&self.f.consts[c]) {
+            return id;
+        }
+        self.const_ids.insert(self.f.consts[c].clone(), c);
+        c
+    }
+
+    pub fn k(&self, v: Value) -> Option<u64> {
+        match self.def(v) {
+            Inst::Iconst(ty, c) => Some(c as u64 & fold::mask(ty.scalar_bits())),
+            Inst::Vconst(ty, c) if ty.is_int() => self.splat_bits(ty, c),
+            _ => None,
+        }
+    }
+    pub fn kf(&self, v: Value) -> Option<u64> {
+        match self.def(v) {
+            Inst::Fconst(_, b) => Some(b),
+            Inst::Vconst(ty, c) if ty.is_float() => self.splat_bits(ty, c),
+            _ => None,
+        }
+    }
+    fn splat_bits(&self, ty: Type, c: ConstId) -> Option<u64> {
+        let l = fold::lanes(ty, &self.f.consts[c]);
+        l.iter().all(|x| *x == l[0]).then(|| l[0])
+    }
+    pub fn konst(&mut self, ty: Type, bits: u64) -> Value {
+        if ty.is_vector() {
+            let bits = bits & fold::mask(ty.scalar_bits());
+            let bytes = fold::pack(ty, &vec![bits; ty.lanes() as usize]);
+            return self.vconst(ty, bytes);
+        }
+        let op = if ty.is_float() { Inst::Fconst(ty, bits & fold::mask(ty.scalar_bits())) } else { fold::iconst(ty, bits) };
+        self.build(op, ty, None)
+    }
+    pub fn vconst(&mut self, ty: Type, bytes: Box<[u8]>) -> Value {
+        let c = match self.const_ids.get(&bytes) {
+            Some(&c) => c,
+            None => self.f.consts.push(bytes),
+        };
+        self.build(Inst::Vconst(ty, c), ty, None)
+    }
+    fn konst_bytes(&mut self, ty: Type, bytes: &[u8]) -> Value {
+        if ty.is_vector() { self.vconst(ty, bytes.into()) } else { self.konst(ty, fold::lane(ty, bytes, 0)) }
+    }
+    pub fn bin(&mut self, op: BinOp, a: Value, b: Value) -> Value {
+        let ty = self.f.ty(a);
+        self.build(Inst::Bin(op, a, b), ty, None)
+    }
+    pub fn bin_k(&mut self, op: BinOp, a: Value, k: u64) -> Value {
+        let k = self.konst(self.f.ty(a), k);
+        self.bin(op, a, k)
+    }
+    pub fn un(&mut self, op: UnOp, a: Value) -> Value {
+        let ty = self.f.ty(a);
+        self.build(Inst::Un(op, a), ty, None)
+    }
+    pub fn cast(&mut self, op: CastOp, ty: Type, a: Value) -> Value {
+        self.build(Inst::Cast(op, ty, a), ty, None)
+    }
+    pub fn cmp(&mut self, cc: Cc, a: Value, b: Value) -> Value {
+        let op = Inst::Cmp(cc, a, b);
+        let ty = self.f.result_types(&op).unwrap().as_slice()[0];
+        self.build(op, ty, None)
+    }
+    pub fn select(&mut self, c: Value, a: Value, b: Value) -> Value {
+        let ty = self.f.ty(a);
+        self.build(Inst::Select(c, a, b), ty, None)
+    }
+}
+
+pub fn is_leaf(op: &Inst) -> bool {
+    matches!(op, Inst::Iconst(..) | Inst::Fconst(..) | Inst::Vconst(..) | Inst::GlobalAddr(..) | Inst::FuncAddr(_) | Inst::SlotAddr(..))
+}

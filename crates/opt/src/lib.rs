@@ -1,6 +1,11 @@
 pub mod clone;
 pub mod loops;
+pub mod dce;
+pub mod facts;
+pub mod fold;
 pub mod pm;
+pub mod simplify;
+pub mod summary;
 
 pub use pm::{Body, Change, ModCx, Pass, Timing};
 
@@ -40,11 +45,13 @@ pub struct Stats {
     pub timing: Timing,
 }
 
+const SCALAR: &[Pass] = &[simplify::SIMPLIFY, simplify::SIMPLIFY, simplify::SIMPLIFY_LATE];
+
 pub fn optimize(m: &mut Module, opts: &Opts) -> Stats {
     let mut stats = Stats::default();
     if opts.level == 0 {
         return stats;
     }
-    pm::run_functions(m, opts, &mut stats.timing, &[&[]]);
+    pm::run_functions(m, opts, &mut stats.timing, &[SCALAR]);
     stats
 }

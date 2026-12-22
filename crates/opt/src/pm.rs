@@ -1,5 +1,6 @@
 
 use crate::Opts;
+use crate::summary::{Summaries, Summary};
 use dream_base::{FxHashMap, par};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::{FuncId, Function, Module, print, verify};
@@ -33,6 +34,12 @@ pub struct ModCx<'a> {
     pub opts: &'a Opts<'a>,
     pub reference: Option<&'a Module>,
     pub timing: Mutex<Timing>,
+    pub summaries: Summaries,
+}
+impl ModCx<'_> {
+    pub fn summary(&self, g: FuncId) -> &Summary {
+        self.summaries.get(g)
+    }
 }
 
 #[derive(Default)]
@@ -138,7 +145,7 @@ pub fn run_functions(m: &mut Module, opts: &Opts, timing: &mut Timing, pipelines
     let n = m.bodies.len();
     let bodies = std::mem::replace(&mut m.bodies, dream_base::IndexVec::from_raw((0..n).map(|_| None).collect()));
     let bodies: Vec<Mutex<Option<Function>>> = bodies.raw.into_iter().map(Mutex::new).collect();
-    let cx = ModCx { m, opts, reference: reference.as_ref(), timing: Mutex::new(std::mem::take(timing)) };
+    let cx = ModCx { m, opts, reference: reference.as_ref(), timing: Mutex::new(std::mem::take(timing)), summaries: Summaries::unknown(n) };
     par::par_for(n, 4, |i| {
         let mut slot = bodies[i].lock().unwrap();
         if let Some(f) = slot.take() {
