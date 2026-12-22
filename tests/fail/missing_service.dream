@@ -1,0 +1,9 @@
+fn greet(name: str) {
+    Out.println("hello {name}")
+}
+
+fn main()
+    needs Out
+{
+    greet("you")
+}

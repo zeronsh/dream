@@ -1,0 +1,9 @@
+fn main()
+    needs Out, Alloc
+{
+    var v: Vec<i32> = [1, 2, 3]
+    for x in v {
+        if x == 2 { v.push(4) }
+    }
+    Out.println("{v.len}")
+}

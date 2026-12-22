@@ -19,6 +19,8 @@ struct Use {
     done: bool,
 }
 
+const ATTRIBUTES: [dream_base::Symbol; 9] = [sym::INTRINSIC, sym::LANG, sym::ROOT, sym::INLINE, sym::COLD, sym::NOINLINE, sym::NATIVE, sym::PARALLEL, sym::OVERLAPPING];
+
 impl<'a> Collector<'a> {
     pub fn new(asts: &'a [Ast], sm: &'a SourceMap) -> Self {
         let cx = Cx {
@@ -141,7 +143,11 @@ impl<'a> Collector<'a> {
         if ns != 0 && !is_member {
             self.bind(scope, it.name, d, ns, it.is_pub);
         }
+        let derives = a.attrs[it.attrs].iter().any(|at| at.name.sym == sym::DERIVE);
         for at in &a.attrs[it.attrs] {
+            if !derives && !ATTRIBUTES.contains(&at.name.sym) {
+                self.diags.push(Diag::error("E0104", at.name.span, format!("there is no attribute `@{}`", at.name.sym)));
+            }
             if at.name.sym == sym::LANG
                 && let [arg] = a.expr_lists[at.args]
                 && let ExprKind::Str(s) = a.exprs[arg].kind

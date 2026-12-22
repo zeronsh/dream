@@ -1,0 +1,9 @@
+linear struct Ticket {
+    number: u32
+}
+
+fn open() -> Ticket { Ticket { number: 7 } }
+
+fn main() {
+    let t = open()
+}

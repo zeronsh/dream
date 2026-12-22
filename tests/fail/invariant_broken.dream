@@ -1,0 +1,18 @@
+fn count(n: u32) -> u32
+    requires n < 1000
+    ensures result == n
+{
+    var i = 0u32
+    while i < n
+        invariant i < n
+    {
+        i += 1
+    }
+    i
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{count(3)}")
+}

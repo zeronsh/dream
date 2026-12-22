@@ -1,0 +1,6 @@
+fn main()
+    needs Out
+{
+    let count = 3
+    Out.println("{cuont}")
+}

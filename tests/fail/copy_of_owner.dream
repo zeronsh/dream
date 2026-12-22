@@ -1,0 +1,7 @@
+fn main()
+    needs Out, Alloc
+{
+    let a: Vec<i32> = [1, 2, 3]
+    let b = a
+    Out.println("{b.len}")
+}

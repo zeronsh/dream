@@ -1,0 +1,17 @@
+service Prices {
+    fn of(item: str) -> u32
+}
+
+fn total(items: [str]) -> u32
+    needs Prices
+{
+    var sum = 0u32
+    for i in items { sum += Prices.of(i) }
+    sum
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{total(["tea"])}")
+}

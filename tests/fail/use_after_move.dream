@@ -1,0 +1,9 @@
+fn eat(move v: Vec<i32>) -> usize { v.len }
+
+fn main()
+    needs Out, Alloc
+{
+    let v: Vec<i32> = [1, 2, 3]
+    let n = eat(move v)
+    Out.println("{n} {v.len}")
+}

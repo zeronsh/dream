@@ -1,0 +1,12 @@
+fn add(mut a: i32, mut b: i32) {
+    a += b
+    b += a
+}
+
+fn main()
+    needs Out
+{
+    var x = 3
+    add(mut x, mut x)
+    Out.println("{x}")
+}

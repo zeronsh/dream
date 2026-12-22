@@ -1,0 +1,11 @@
+fn main()
+    needs Out
+{
+    var kept = ""
+    {
+        provide Alloc = Arena {}
+        let s: String = "{kept.len} letters"
+        kept = s
+    }
+    Out.println(kept)
+}

@@ -1,0 +1,12 @@
+fn grow(x: u32) -> u32
+    requires x < 1000
+    ensures result > x
+{
+    x
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{grow(3)}")
+}

@@ -1,0 +1,7 @@
+fn main()
+    needs Out
+{
+    let a = 3u32
+    let b = 4i64
+    Out.println("{a + b}")
+}

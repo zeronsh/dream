@@ -1,0 +1,11 @@
+struct Opaque {
+    a: i32
+}
+
+fn largest<T: Ord>(a: T, b: T) -> bool { a > b }
+
+fn main()
+    needs Out
+{
+    Out.println("{largest(Opaque { a: 1 }, Opaque { a: 2 })}")
+}

@@ -1,0 +1,7 @@
+fn half(x: u32) -> u32 { x / 2 }
+
+fn main()
+    needs Out
+{
+    Out.println("{half("ten")}")
+}

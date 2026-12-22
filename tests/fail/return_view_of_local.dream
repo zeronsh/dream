@@ -1,0 +1,13 @@
+fn name() -> str
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    let s: String = "{1 + 2}"
+    s
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println(name())
+}

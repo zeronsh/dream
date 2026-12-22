@@ -1,0 +1,18 @@
+enum Shape {
+    Dot
+    Circle(u32)
+    Box(u32, u32)
+}
+
+fn area(s: Shape) -> u32 {
+    match s {
+        Dot => 0
+        Circle(r) => r * r * 3
+    }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{area(Shape.Dot)}")
+}

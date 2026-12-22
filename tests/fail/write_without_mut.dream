@@ -1,0 +1,7 @@
+fn main()
+    needs Out
+{
+    let x = 3
+    x += 1
+    Out.println("{x}")
+}

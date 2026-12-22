@@ -1,0 +1,16 @@
+enum Bad {
+    Negative
+}
+
+fn root(x: i32) -> i32
+    fails Bad
+{
+    if x < 0 { fail Negative }
+    x
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{root(4)}")
+}
