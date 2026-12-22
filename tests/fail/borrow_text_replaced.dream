@@ -1,0 +1,46 @@
+fn exchanged(mut s: String) -> usize {
+    var a = s.as_str()
+    var b = "x"
+    swap(mut a, mut b)
+    s.clear()
+    b.len
+}
+
+fn replaced(mut s: String) -> usize {
+    var a = s.as_str()
+    let old = replace(mut a, "x")
+    s.clear()
+    old.len
+}
+
+fn cut(mut a: str) -> str {
+    let whole = a
+    a = a[1..]
+    whole
+}
+
+fn cut_off(mut s: String) -> usize {
+    var a = s.as_str()
+    let whole = cut(mut a)
+    s.clear()
+    whole.len
+}
+
+fn escapes() -> str
+    needs Alloc
+{
+    let s = "a".to_string()
+    var a = s.as_str()
+    replace(mut a, "x")
+}
+
+fn cut_off_directly() -> usize
+    needs Alloc
+{
+    var s = "abc".to_string()
+    let whole = cut(mut s)
+    s.clear()
+    whole.len
+}
+
+fn main() {}

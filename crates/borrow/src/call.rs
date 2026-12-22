@@ -369,13 +369,14 @@ impl<'a> Checker<'a> {
         let sliced = matches!(t.kind(), TyKind::Slice(_) | TyKind::Str);
         match a.mode {
             Mode::Mut => {
+                let lends = sliced && (t != Ty::STR || matches!(self.b.exprs[e].kind, ExprKind::Coerce(..)));
                 let pl = self.element_or_place(e);
                 self.require_mutable(&pl, e);
                 let running = self.is_running(&pl);
                 self.start_iterator(&pl, e);
                 self.hold_place(pl, Mode::Mut, e);
                 let op = self.pending.last_mut().unwrap();
-                (op.sliced, op.running) = (sliced, running);
+                (op.sliced, op.running) = (lends, running);
             }
             Mode::Read if !is_scalar(t) && (!t.always_copy() || matches!(t.kind(), TyKind::Array(..) | TyKind::Tuple(_))) => {
                 let pl = self.place_or_temp(e);
