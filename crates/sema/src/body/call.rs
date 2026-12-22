@@ -163,9 +163,6 @@ impl<'a> Fcx<'a> {
             let f = self.value(Value::Const(d), List::EMPTY, NO, name_span);
             return self.call_value(f, args, want, span);
         }
-        if self.only_in_expansion(d, name_span) {
-            return self.error(span);
-        }
         self.call(Target { def: d, inst: vec![], trait_: false }, None, targs, args, want, span, name_span)
     }
 
@@ -466,6 +463,9 @@ impl<'a> Fcx<'a> {
         }
         if self.spec && sig.flavor == FnFlavor::Comptime {
             self.diags.push(Diag::error("E0305", name_span, "compile-time functions cannot be used in contracts"));
+        }
+        if !self.spec && self.runs_too_late(def, name_span) {
+            return self.error(span);
         }
         if !self.spec && sig.flavor == FnFlavor::Ghost {
             self.diags.push(Diag::error("E0305", name_span, format!("`{}` is a ghost function: it can only be used in contracts, `assert` and `law`", self.cx.name(def))));

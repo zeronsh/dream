@@ -326,21 +326,7 @@ impl Cx<'_> {
         Head::Impl(Impl { generics: g, of: target, ty: if ok { self_ty } else { Ty::ERROR }, methods, assoc }, root)
     }
 
-    fn runs_in_expansion(&self, a: &Ast, it: &ast::Item, f: ast::FnDecl) -> bool {
-        let head = it.tokens.start..if f.body_tokens.is_empty() { it.tokens.end } else { f.body_tokens.start };
-        let reflects = |t: &dream_ast::Token| t.kind == TokenKind::Ident && ["Type", "Code", "Field", "Variant", "Tokens", "Parser"].contains(&t.sym().as_str());
-        self.lang.code.is_none()
-            && match f.flavor {
-                ast::FnFlavor::Macro => true,
-                ast::FnFlavor::Comptime => a.tokens[head.start as usize..head.end as usize].iter().any(reflects),
-                _ => false,
-            }
-    }
-
     fn fn_header(&self, d: DefId, a: &Ast, src: Src, it: &ast::Item, f: ast::FnDecl, diags: &mut Vec<Diag>) -> (FnSig, Option<OpaqueIter>) {
-        if self.runs_in_expansion(a, it, f) {
-            return (FnSig { flavor: FnFlavor::Macro, ret: Ty::ERROR, has_body: false, ..plain_sig() }, None);
-        }
         let (parent, self_ty) = self.container(d);
         let mut errors = vec![];
         let mut note = |l: List<ast::TyId>| {
@@ -457,7 +443,10 @@ impl Cx<'_> {
                 sym::INLINE => sig.inline = InlineHint::Always,
                 sym::NOINLINE => sig.inline = InlineHint::Never,
                 sym::COLD => sig.cold = true,
-                sym::NATIVE => native = true,
+                sym::NATIVE => {
+                    native = true;
+                    sig.flavor = FnFlavor::Comptime;
+                }
                 sym::INTRINSIC => match a.expr_lists[at.args].first().map(|e| a.exprs[*e].kind) {
                     Some(ExprKind::Str(s)) if Intrinsic::from_name(s).is_some() => sig.intrinsic = Intrinsic::from_name(s),
                     _ => diags.push(Diag::error("E0230", at.span, "unknown intrinsic")),
@@ -466,7 +455,7 @@ impl Cx<'_> {
             }
         }
         let parent_kind = self.p.defs[self.p.defs[d].parent].kind;
-let known_to_prover = sig.flavor == FnFlavor::Ghost && a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::LANG);
+        let known_to_prover = sig.flavor == FnFlavor::Ghost && a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::LANG);
         if !sig.has_body && !native && sig.intrinsic.is_none() && !known_to_prover && !matches!(parent_kind, DefKind::Trait | DefKind::Service) {
             diags.push(Diag::error("E0231", it.name.span, format!("function `{}` has no body", it.name.sym)));
         }

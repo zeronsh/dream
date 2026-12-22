@@ -241,6 +241,10 @@ impl<'a> Fcx<'a> {
     pub fn value(&mut self, v: Value, targs: List<GenericArg>, want: Ty, span: Span) -> ExprId {
         match v {
             Value::Local(l) | Value::Result(l) => {
+                if self.early.is_some_and(|from| l.0 < from as u32) {
+                    self.diags.push(Diag::error("E0305", span, format!("`{}` is only known when the program runs, not at compile time", self.body.locals[l].name)));
+                    return self.error(span);
+                }
                 let ty = self.body.locals[l].ty;
                 self.push(ExprKind::Local(l), ty, span)
             }
@@ -273,15 +277,18 @@ impl<'a> Fcx<'a> {
             Value::Bad => self.error(span),
         }
     }
-    pub fn only_in_expansion(&mut self, d: DefId, span: Span) -> bool {
-        let only = self.cx.p.fns[&d].flavor == dream_thir::FnFlavor::Macro;
-        if only {
-            self.diags.push(Diag::error("E0305", span, format!("`{}` runs while macros are expanded and cannot be used here", self.cx.name(d))));
-        }
-        only
+    pub fn runs_too_late(&mut self, d: DefId, span: Span) -> bool {
+        let name = self.cx.name(d);
+        let problem = match self.cx.p.fns[&d].flavor {
+            dream_thir::FnFlavor::Macro => Diag::error("E0305", span, format!("`{name}` is a macro")).note(format!("write `{name}! {{ .. }}`")),
+            dream_thir::FnFlavor::Comptime if self.early.is_none() => Diag::error("E0305", span, format!("`{name}` only runs at compile time")).note("write `comptime` before the expression"),
+            _ => return false,
+        };
+        self.diags.push(problem);
+        true
     }
     fn fn_item(&mut self, d: DefId, targs: List<GenericArg>, span: Span) -> ExprId {
-        if self.only_in_expansion(d, span) {
+        if self.runs_too_late(d, span) {
             return self.error(span);
         }
         let sig = &self.cx.p.fns[&d];

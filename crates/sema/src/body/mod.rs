@@ -96,6 +96,7 @@ pub struct Fcx<'a> {
     handlers: Vec<DefId>,
     missing: Vec<Ty>,
     no_fails: Ty,
+    early: Option<usize>,
     spec: bool,
     in_defer: bool,
     borrows_tuple: bool,
@@ -148,6 +149,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         handlers: vec![],
         missing: vec![],
         no_fails: Ty::error_set(&[]),
+        early: None,
         spec: false,
         in_defer: false,
         borrows_tuple: false,
@@ -171,6 +173,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
             if value.is_none() {
                 return f.nothing();
             }
+            f.run_early();
             let v = f.expr_to(value, ty);
             f.done(v)
         }
@@ -195,7 +198,7 @@ impl<'a> Fcx<'a> {
 
     fn function(mut self, sig: &'a FnSig, d: ast::FnDecl) -> Checked<'a> {
         let has_body = d.body.is_some();
-        if !has_body && !sig.has_contracts || sig.flavor == FnFlavor::Macro {
+        if !has_body && !sig.has_contracts {
             return self.nothing();
         }
         let item = match (sig.generator, sig.ret.kind()) {
@@ -216,6 +219,9 @@ impl<'a> Fcx<'a> {
             self.body.params.push(l);
         }
         self.spec = sig.flavor == FnFlavor::Ghost;
+        if matches!(sig.flavor, FnFlavor::Comptime | FnFlavor::Macro) {
+            self.run_early();
+        }
         let mark = self.undo.len();
         for &r in &self.ast.expr_lists[d.requires] {
             let c = self.contract(r);
