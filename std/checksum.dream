@@ -1,4 +1,9 @@
-use std.intrinsics.{bswap, ptr_cast, slice_ptr}
+use std.cpu.{has_carryless, has_carryless_pairs, has_crc32c, has_sha256}
+use std.intrinsics.{
+    bswap, carryless_high, carryless_high_pairs, carryless_low, carryless_low_pairs, crc32c_word,
+    ptr_cast, sha_message_first, sha_message_second, sha_rounds, simd_cast, simd_load,
+    simd_shuffle_bytes, simd_store, slice_from_raw, slice_ptr
+}
 
 comptime fn crc_tables(polynomial: u32) -> [[u32; 256]; 8] {
     var tables = [[0u32; 256]; 8]
@@ -16,10 +21,117 @@ comptime fn crc_tables(polynomial: u32) -> [[u32; 256]; 8] {
     tables
 }
 
+comptime fn power(polynomial: u32, exponent: usize) -> u64 {
+    var r = 0x8000_0000u32
+    for _ in 0..exponent { r = if r & 1 == 1 { r >> 1 ^ polynomial } else { r >> 1 } }
+    (r as u64) << 1
+}
+
+comptime fn distances(polynomial: u32) -> [[u64; 4]; 4] {
+    var powers = [[0u64; 4]; 4]
+    for (i, bits) in [128usize, 256, 512, 1024].iter().enumerate() {
+        let (low, high) = (power(polynomial, bits + 32), power(polynomial, bits - 32))
+        powers[i] = [low, high, low, high]
+    }
+    powers
+}
+
 const IEEE: [[u32; 256]; 8] = comptime crc_tables(0xedb8_8320)
 const CASTAGNOLI: [[u32; 256]; 8] = comptime crc_tables(0x82f6_3b78)
+const IEEE_DISTANCES: [[u64; 4]; 4] = comptime distances(0xedb8_8320)
+const CASTAGNOLI_DISTANCES: [[u64; 4]; 4] = comptime distances(0x82f6_3b78)
+const FOLDED: usize = 64
 
-fn update(tables: [[u32; 256]; 8], start: u32, data: [u8]) -> u32 {
+@inline
+fn fold(x: Simd<u64, 2>, by: Simd<u64, 2>, next: Simd<u64, 2>) -> Simd<u64, 2> {
+    carryless_low(x, by) ^ carryless_high(x, by) ^ next
+}
+
+@inline
+fn fold_pairs(x: Simd<u64, 4>, by: Simd<u64, 4>, next: Simd<u64, 4>) -> Simd<u64, 4> {
+    carryless_low_pairs(x, by) ^ carryless_high_pairs(x, by) ^ next
+}
+
+fn folded(distances: [[u64; 4]; 4], start: u32, data: [u8]) -> ([u64; 2], usize)
+    requires data.len >= FOLDED
+{
+    let p = slice_ptr(data)
+    let by = |i: usize| Simd<u64, 2>.load(distances[i])
+    let by_pairs = |i: usize| Simd<u64, 4>.load(distances[i])
+    var i = 0usize
+    var x = Simd.splat(0u64)
+    if data.len >= 256 && has_carryless_pairs() {
+        let at = |i: usize| simd_load<u64, 4>(ptr_cast(p.add(i)))
+        let first = Simd.splat(0u64).with_lane(0, start as u64)
+        var (a, b, c, d) = (at(0) ^ first, at(32), at(64), at(96))
+        let far = by_pairs(3)
+        i = 128
+        while data.len - i >= 128 {
+            a = fold_pairs(a, far, at(i))
+            b = fold_pairs(b, far, at(i + 32))
+            c = fold_pairs(c, far, at(i + 64))
+            d = fold_pairs(d, far, at(i + 96))
+            i += 128
+        }
+        let near = by_pairs(1)
+        a = fold_pairs(fold_pairs(fold_pairs(a, near, b), near, c), near, d)
+        while data.len - i >= 32 {
+            a = fold_pairs(a, near, at(i))
+            i += 32
+        }
+        let low = Simd.splat(0u64).with_lane(0, a.lane(0)).with_lane(1, a.lane(1))
+        let high = Simd.splat(0u64).with_lane(0, a.lane(2)).with_lane(1, a.lane(3))
+        x = fold(low, by(0), high)
+    } else {
+        let at = |i: usize| simd_load<u64, 2>(ptr_cast(p.add(i)))
+        let first = Simd.splat(0u64).with_lane(0, start as u64)
+        var (a, b, c, d) = (at(0) ^ first, at(16), at(32), at(48))
+        let far = by(2)
+        i = 64
+        while data.len - i >= 64 {
+            a = fold(a, far, at(i))
+            b = fold(b, far, at(i + 16))
+            c = fold(c, far, at(i + 32))
+            d = fold(d, far, at(i + 48))
+            i += 64
+        }
+        let near = by(0)
+        x = fold(fold(fold(a, near, b), near, c), near, d)
+    }
+    while data.len - i >= 16 {
+        x = fold(x, by(0), simd_load<u64, 2>(ptr_cast(p.add(i))))
+        i += 16
+    }
+    ([x.lane(0), x.lane(1)], i)
+}
+
+fn update(tables: [[u32; 256]; 8], distances: [[u64; 4]; 4], start: u32, data: [u8]) -> u32 {
+    if data.len < FOLDED || !has_carryless() { return by_tables(tables, start, data) }
+    let (last, done) = folded(distances, start, data)
+    let bytes = slice_from_raw(ptr_cast<u64, u8>(slice_ptr(last)), 16)
+    by_tables(tables, by_tables(tables, 0, bytes), data[done..])
+}
+
+fn by_words(start: u32, data: [u8]) -> u32 {
+    let p = slice_ptr(data)
+    var c = start as u64
+    var i = 0usize
+    while data.len - i >= 8 {
+        c = crc32c_word(c, ptr_cast<u8, u64>(p.add(i)).load())
+        i += 8
+    }
+    by_tables(CASTAGNOLI, c as u32, data[i..])
+}
+
+fn update_castagnoli(start: u32, data: [u8]) -> u32 {
+    if data.len >= 256 && has_carryless() || !has_crc32c() {
+        update(CASTAGNOLI, CASTAGNOLI_DISTANCES, start, data)
+    } else {
+        by_words(start, data)
+    }
+}
+
+fn by_tables(tables: [[u32; 256]; 8], start: u32, data: [u8]) -> u32 {
     var c = start
     var i = 0usize
     let p = slice_ptr(data)
@@ -43,15 +155,19 @@ fn update(tables: [[u32; 256]; 8], start: u32, data: [u8]) -> u32 {
 }
 
 pub fn crc32(data: [u8]) -> u32 {
-    ~update(IEEE, 0xffff_ffff, data)
+    ~update(IEEE, IEEE_DISTANCES, 0xffff_ffff, data)
 }
 
 pub fn crc32_more(crc: u32, data: [u8]) -> u32 {
-    ~update(IEEE, ~crc, data)
+    ~update(IEEE, IEEE_DISTANCES, ~crc, data)
 }
 
 pub fn crc32c(data: [u8]) -> u32 {
-    ~update(CASTAGNOLI, 0xffff_ffff, data)
+    ~update_castagnoli(0xffff_ffff, data)
+}
+
+pub fn crc32c_more(crc: u32, data: [u8]) -> u32 {
+    ~update_castagnoli(~crc, data)
 }
 
 pub fn adler32(data: [u8]) -> u32 {
@@ -83,6 +199,89 @@ pub struct Sha256 {
     block: [u8; 64]
     used: usize
     total: u64
+}
+
+const EACH_WORD_REVERSED: [u8; 16] = [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12]
+const UPPER_HALF: [u8; 16] = [8, 9, 10, 11, 12, 13, 14, 15, 8, 9, 10, 11, 12, 13, 14, 15]
+const WITHOUT_FIRST: [u8; 16] = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 128, 128, 128, 128]
+
+const ONLY_FIRST: [u8; 16] = [
+    128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 0, 1, 2, 3
+]
+
+@inline
+fn as_bytes(x: Simd<u32, 4>) -> Simd<u8, 16> { simd_cast<u32, u8, 4, 16>(x) }
+
+@inline
+fn as_words(x: Simd<u8, 16>) -> Simd<u32, 4> { simd_cast<u8, u32, 16, 4>(x) }
+
+@inline
+fn arranged(x: Simd<u32, 4>, order: [u8; 16]) -> Simd<u32, 4> {
+    as_words(simd_shuffle_bytes(as_bytes(x), Simd.load(order)))
+}
+
+@inline
+fn across(first: Simd<u32, 4>, second: Simd<u32, 4>) -> Simd<u32, 4> {
+    as_words(
+        simd_shuffle_bytes(as_bytes(first), Simd.load(WITHOUT_FIRST)) |
+            simd_shuffle_bytes(as_bytes(second), Simd.load(ONLY_FIRST))
+    )
+}
+
+@inline
+fn next_words(w: [Simd<u32, 4>; 4]) -> Simd<u32, 4> {
+    sha_message_second(sha_message_first(w[0], w[1]) + across(w[2], w[3]), w[3])
+}
+
+@inline
+fn four_rounds(
+    state: (Simd<u32, 4>, Simd<u32, 4>),
+    words: Simd<u32, 4>,
+    i: usize
+) -> (Simd<u32, 4>, Simd<u32, 4>) {
+    let (abef, cdgh) = state
+    let sums = words + simd_load<u32, 4>(slice_ptr(ROUND).add(i * 4))
+    let half = sha_rounds(cdgh, abef, sums)
+    (sha_rounds(abef, half, arranged(sums, UPPER_HALF)), half)
+}
+
+fn mix_by_instructions(mut state: [u32; 8], data: [u8]) {
+    let p = slice_ptr(data)
+    let [a, b, c, d, e, f, g, h] = state
+    var both = (Simd<u32, 4>.load([f, e, b, a]), Simd<u32, 4>.load([h, g, d, c]))
+    var at = 0usize
+    while data.len - at >= 64 {
+        let before = both
+        let word = |i: usize| {
+            arranged(simd_load<u32, 4>(ptr_cast(p.add(at + i * 16))), EACH_WORD_REVERSED)
+        }
+        var w = [word(0), word(1), word(2), word(3)]
+        for i in 0..4usize { both = four_rounds(both, w[i], i) }
+        for turn in 1..4usize {
+            for i in 0..4usize {
+                w[i] = next_words([w[i], w[(i + 1) & 3], w[(i + 2) & 3], w[(i + 3) & 3]])
+                both = four_rounds(both, w[i], turn * 4 + i)
+            }
+        }
+        both = (both.0 + before.0, both.1 + before.1)
+        at += 64
+    }
+    let (abef, cdgh) = both
+    state = [
+        abef.lane(3),
+        abef.lane(2),
+        cdgh.lane(3),
+        cdgh.lane(2),
+        abef.lane(1),
+        abef.lane(0),
+        cdgh.lane(1),
+        cdgh.lane(0)
+    ]
+}
+
+fn mix_all(mut state: [u32; 8], data: [u8]) {
+    if has_sha256() { return mix_by_instructions(mut state, data) }
+    for block in data.chunks(64) { mix(mut state, block) }
 }
 
 fn mix(mut state: [u32; 8], data: [u8]) {
@@ -136,13 +335,12 @@ impl Sha256 {
             self.block[self.used..self.used + i].copy_from(data[..i])
             self.used += i
             if self.used < 64 { return }
-            mix(mut self.state, self.block)
+            mix_all(mut self.state, self.block)
             self.used = 0
         }
-        while data.len - i >= 64 {
-            mix(mut self.state, data[i..i + 64])
-            i += 64
-        }
+        let whole = (data.len - i) / 64 * 64
+        mix_all(mut self.state, data[i..i + whole])
+        i += whole
         self.block[..data.len - i].copy_from(data[i..])
         self.used = data.len - i
     }
@@ -152,11 +350,11 @@ impl Sha256 {
         last.block[last.used] = 0x80
         last.block[last.used + 1..].fill(0)
         if last.used >= 56 {
-            mix(mut last.state, last.block)
+            mix_all(mut last.state, last.block)
             last.block.fill(0)
         }
         for i in 0..8usize { last.block[63 - i] = (bits >> (i * 8) as u32) as u8 }
-        mix(mut last.state, last.block)
+        mix_all(mut last.state, last.block)
         var digest = [0u8; 32]
         for i in 0..32usize { digest[i] = (last.state[i / 4] >> (24 - i % 4 * 8) as u32) as u8 }
         digest
@@ -260,6 +458,33 @@ test "sha256" {
     for piece in million.chunks(977) { pieces.add(piece) }
     expect to_hex(pieces.finish()) ==
         "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+}
+
+test "instructions and tables agree" {
+    var bytes: Vec<u8> = Vec.with_capacity(1500)
+    var x = 1u32
+    for _ in 0..1500 {
+        x = x *% 1664525 +% 1013904223
+        bytes.push((x >> 24) as u8)
+    }
+    for from in [0usize, 1, 7] {
+        for len in [
+            0usize, 5, 63, 64, 65, 80, 127, 128, 200, 255, 256, 257, 300, 383, 384, 450, 1024, 1400
+        ] {
+            let data = bytes[from..from + len]
+            for start in [0u32, 0xffff_ffff, 0x1234_5678] {
+                expect update(IEEE, IEEE_DISTANCES, start, data) == by_tables(IEEE, start, data)
+                let castagnoli = by_tables(CASTAGNOLI, start, data)
+                expect update(CASTAGNOLI, CASTAGNOLI_DISTANCES, start, data) == castagnoli
+                expect update_castagnoli(start, data) == castagnoli
+            }
+            var (one, other) = (Sha256.new().state, Sha256.new().state)
+            let whole = data[..len / 64 * 64]
+            mix_all(mut one, whole)
+            for block in whole.chunks(64) { mix(mut other, block) }
+            expect one == other
+        }
+    }
 }
 
 test "hex and base64" {
