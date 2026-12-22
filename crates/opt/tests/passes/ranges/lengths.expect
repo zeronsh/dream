@@ -1,0 +1,33 @@
+
+func @elements(v0: ptr, v1: i64, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 3
+  v4 = shl v1, v3
+  valid v0, v4
+  v5 = iconst.i64 4
+  v6 = add v1, v5
+  v7 = uaddsat v1, v2
+  v8 = ck.uadd v6, v7
+  ret v8
+}
+
+func @unknown(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 4
+  v2 = uaddsat v0, v1
+  v3 = ck.uadd v2, v0
+  ret v3
+}
+
+func @ordered(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = cmp.ule v0, v1
+  br v2, b1, b2
+b1:
+  v3 = sub v1, v0
+  ret v3
+b2:
+  v4 = usubsat v1, v0
+  v5 = ck.uadd v4, v0
+  ret v5
+}
