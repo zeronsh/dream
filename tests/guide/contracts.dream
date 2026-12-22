@@ -75,6 +75,12 @@ law clamp_keeps_order {
     a <= b implies clamp(a, 0, 9) <= clamp(b, 0, 9)
 }
 
+@sampled
+law finds_the_first {
+    any xs: [i32], wanted: i32
+    index_of(xs, wanted) is Some(i) implies (forall j in 0..i: xs[j] != wanted)
+}
+
 fn main(args: [str])
     needs Out
 {

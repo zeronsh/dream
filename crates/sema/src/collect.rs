@@ -21,7 +21,7 @@ struct Use {
     done: bool,
 }
 
-const ATTRIBUTES: [dream_base::Symbol; 7] = [sym::INLINE, sym::COLD, sym::NOINLINE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED];
+const ATTRIBUTES: [dream_base::Symbol; 8] = [sym::SAMPLED, sym::INLINE, sym::COLD, sym::NOINLINE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED];
 const HARMLESS_INTRINSICS: [&str; 7] = ["size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
 const STD_ATTRIBUTES: [dream_base::Symbol; 8] = [sym::INTRINSIC, sym::LANG, sym::ROOT, sym::NATIVE, sym::INTERNAL, sym::SEALED, sym::MOVES, sym::NEVER_LOSES];
 
@@ -147,6 +147,9 @@ impl<'a> Collector<'a> {
                 self.cx.p.defs[d].sealed |= name == sym::SEALED;
             } else if !derives && !ATTRIBUTES.contains(&name) {
                 self.diags.push(Diag::error("E0104", at.name.span, format!("there is no attribute `@{name}`")));
+            }
+            if name == sym::SAMPLED && !matches!(it.kind, ItemKind::Law { .. }) {
+                self.diags.push(Diag::error("E0104", at.name.span, "only a `law` can be `@sampled`"));
             }
             if at.name.sym == sym::LANG
                 && let [arg] = a.expr_lists[at.args]

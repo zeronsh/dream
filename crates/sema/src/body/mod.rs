@@ -419,7 +419,15 @@ impl<'a> Fcx<'a> {
     }
     fn law_body(&mut self, stmts: dream_base::List<ast::Stmt>, tail: ast::ExprId) -> Vec<Stmt> {
         let mut out = vec![];
+        let sampled = self.cx.p.laws[&self.owner].sampled;
         for st in &self.ast.stmts[stmts] {
+            if sampled
+                && let ast::StmtKind::Step { by, .. } | ast::StmtKind::Assert { by, .. } = st.kind
+                && by.is_some()
+            {
+                self.diags.push(Diag::error("E0305", self.ast.exprs[by].span, "a sampled law is not proven, so nothing is needed after `by`"));
+                continue;
+            }
             match st.kind {
                 ast::StmtKind::Expr(e) => {
                     let c = self.contract(e);

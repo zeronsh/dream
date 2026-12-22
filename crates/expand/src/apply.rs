@@ -14,6 +14,7 @@ pub enum Site {
     Ty(TyId),
     Item(ItemId),
     Derive(ItemId, ExprId),
+    Sampled(ItemId, Span),
 }
 impl Site {
     pub fn span(self, ast: &Ast) -> Span {
@@ -22,6 +23,7 @@ impl Site {
             Site::Pat(p) => ast.pats[p].span,
             Site::Ty(t) => ast.tys[t].span,
             Site::Item(i) => ast.items[i].span,
+            Site::Sampled(_, s) => s,
         }
     }
     fn call(self, ast: &Ast) -> Option<(Path, TokenRange)> {
@@ -42,7 +44,7 @@ impl Site {
                 ItemKind::MacroCall { path, tokens } => Some((path, tokens)),
                 _ => None,
             },
-            Site::Derive(..) => None,
+            Site::Derive(..) | Site::Sampled(..) => None,
         }
     }
 }
@@ -71,6 +73,9 @@ fn find_sites(ast: &Ast, from: &Sizes) -> Vec<Site> {
         for a in &ast.attrs[it.attrs] {
             if a.name.sym == sym::DERIVE {
                 out.extend(ast.expr_lists[a.args].iter().map(|e| Site::Derive(id, *e)));
+            }
+            if a.name.sym == sym::SAMPLED && matches!(it.kind, ItemKind::Law { .. }) {
+                out.push(Site::Sampled(id, a.name.span));
             }
         }
     }
@@ -206,6 +211,14 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                 let end = old.tokens.get(tokens.end as usize).map_or(span, |t| t.span());
                 (name, format!("`{shown}!`"), ev.run_macro(r, Value::Tokens(input(&old.tokens, tokens, end))))
             }
+            None if let Site::Sampled(item, _) = site => {
+                let of = Symbol::intern("sampled");
+                let Some(r) = world.module_named("std.sample").and_then(|m| world.module(m).items.get(&of)) else { continue };
+                let it = &old.items[item];
+                let at = |lo: u32| old.tokens.partition_point(|t| t.span().lo < lo) as u32;
+                let tokens = TokenRange { start: at(it.name.span.lo), end: at(it.span.hi) };
+                (of, "`@sampled`".to_string(), ev.run_macro(*r, Value::Tokens(input(&old.tokens, tokens, it.span))))
+            }
             None => {
                 let Site::Derive(item, e) = site else { continue };
                 let ExprKind::Path(p) = old.exprs[e].kind else {
@@ -308,7 +321,7 @@ impl Builder<'_, '_> {
             (r, p.at_end())
         });
         let shown = base_name(m.name);
-        let what = if matches!(m.site, Site::Derive(..)) { format!("`{shown}`") } else { format!("`{shown}!`") };
+        let what = if matches!(m.site, Site::Derive(..) | Site::Sampled(..)) { format!("`{shown}`") } else { format!("`{shown}!`") };
         if let Some(d) = problems.into_iter().next() {
             let at = if d.span.is_none() { m.span } else { d.span };
             let mut out = Diag::error("E0315", at, format!("the code made by {what} does not parse: {}", d.msg));
@@ -377,7 +390,7 @@ impl Builder<'_, '_> {
                 let Some(items) = self.parse(m, |p| p.root_items()) else { return };
                 self.items.insert(i, items);
             }
-            Site::Derive(i, _) => {
+            Site::Derive(i, _) | Site::Sampled(i, _) => {
                 let Some(items) = self.parse(m, |p| p.root_items()) else { return };
                 for n in &items {
                     self.generalize(*n, i);

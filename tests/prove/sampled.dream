@@ -1,0 +1,43 @@
+fn capped(a: u32, b: u32) -> u32 { a +| b }
+
+@sampled
+law capped_is_associative {
+    any a: u32, b: u32, c: u32
+    capped(capped(a, b), c) == capped(a, capped(b, c))
+}
+
+@sampled
+law lies { 1 == 2 }
+
+struct Counter {
+    n: i64
+    ghost steps: i64
+}
+
+@sampled
+law about_ghosts {
+    any n: i64
+    Counter { n, steps: 0 }.steps == n
+}
+
+@sampled
+law about_a_permutation {
+    any a: Vec<i64>, b: Vec<i64>
+    permutation(a, b) implies permutation(b, a)
+}
+
+ghost fn mirrored(a: [i64], b: [i64]) -> bool { permutation(b, a) }
+
+@sampled
+law through_a_function {
+    any a: Vec<i64>
+    mirrored(a, a)
+}
+
+fn nothing_follows(x: i64) -> i64
+    ensures result > 5
+{
+    x
+}
+
+fn main() {}

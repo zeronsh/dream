@@ -543,7 +543,14 @@ impl<'a> Fcx<'a> {
         }
     }
     pub fn check_ghost(&mut self, def: DefId, sig: &FnSig, span: Span) {
-        if !self.spec && sig.flavor == FnFlavor::Ghost {
+        if self.cx.p.laws.get(&def).is_some_and(|l| l.sampled) {
+            let name = self.cx.name(def);
+            if self.spec {
+                self.diags.push(Diag::error("E0305", span, format!("`{name}` is only sampled: nothing can rest on it, because random cases do not prove it")).note("without `@sampled` the law is proven"));
+            } else if self.cx.p.defs[self.owner].kind != DefKind::Test {
+                self.diags.push(Diag::error("E0305", span, format!("the law `{name}` only runs in a `test`")));
+            }
+        } else if !self.spec && sig.flavor == FnFlavor::Ghost {
             self.diags.push(Diag::error("E0305", span, format!("`{}` is a ghost function: it can only be used in contracts, `assert` and `law`", self.cx.name(def))));
         }
     }

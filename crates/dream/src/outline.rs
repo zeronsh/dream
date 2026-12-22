@@ -36,7 +36,7 @@ fn braces(ast: &Ast, item: ItemId) -> Option<usize> {
 }
 fn has_macros(ast: &Ast, tokens: TokenRange) -> bool {
     let sites = &ast.sites[ast.sites.partition_point(|s| *s < tokens.start)..ast.sites.partition_point(|s| *s < tokens.end)];
-    sites.iter().map(|s| &ast.tokens[*s as usize..]).any(|t| t[0].kind != TokenKind::At || t.get(1).is_some_and(|t| !t.kind.is_open() && t.sym() == sym::DERIVE))
+    sites.iter().map(|s| &ast.tokens[*s as usize..]).any(|t| t[0].kind != TokenKind::At || t.get(1).is_some_and(|t| !t.kind.is_open() && matches!(t.sym(), sym::DERIVE | sym::SAMPLED)))
 }
 fn yields(ast: &Ast, tokens: TokenRange) -> bool {
     ast.tokens[tokens.range()].iter().any(|t| t.kind == TokenKind::KwYield)

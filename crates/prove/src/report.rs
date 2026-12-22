@@ -316,3 +316,33 @@ pub fn checkable(sh: &crate::shared::Shared, b: &Body, e: ExprId) -> bool {
     crate::visit::children(b, e, &mut |c| all = all && checkable(sh, b, c));
     all
 }
+
+pub fn cannot_run(sh: &crate::shared::Shared, law: DefId) -> Option<Diag> {
+    let lists = |t: Ty| matches!(t.kind(), TyKind::Adt(d, _) if sh.p.adts.get(&d).is_some_and(|a| a.is_enum && a.variants.iter().all(|v| v.fields.is_empty())));
+    let mut seen = vec![law];
+    let mut next = 0;
+    while next < seen.len() {
+        let d = seen[next];
+        next += 1;
+        let Some(b) = sh.p.contract(d).filter(|b| b.value.0.is_some()) else { continue };
+        for x in &b.exprs.raw {
+            let what = match x.kind {
+                ExprKind::Quant { var, lo, .. } if lo.is_none() && !lists(b.locals[var].ty) => "it speaks about all values of a type".to_string(),
+                ExprKind::Old(_) => "`old` needs a call".to_string(),
+                ExprKind::Coerce(Coercion::ToGhost | Coercion::FromGhost, _) => "ghost state does not exist at run time".to_string(),
+                ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if sh.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost) => {
+                    if sh.p.contract(def).is_some_and(|b| b.value.0.is_some()) {
+                        if !seen.contains(&def) {
+                            seen.push(def);
+                        }
+                        continue;
+                    }
+                    format!("`{}` has no body that can run", sh.p.defs[def].name)
+                }
+                _ => continue,
+            };
+            return Some(Diag::error("E0708", x.span, format!("the law `{}` cannot be sampled: {what}", sh.p.defs[law].name)));
+        }
+    }
+    None
+}

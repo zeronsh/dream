@@ -153,7 +153,7 @@ impl<'p> Shared<'p> {
             && sig.params.iter().all(|p| p.mode != Mode::Mut && !p.ty.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::MutRef(_) | TyKind::Closure(..) | TyKind::Opaque(..))))
             && !sig.generics.params.iter().any(|g| matches!(g.kind, GenericKind::Implicit(_)));
         let deterministic = shape && reach.deterministic;
-        let inline = deterministic && b.value.0.is_some() && b.exprs.len() <= INLINE_LIMIT && sig.fails.is_empty() && simple(b, b.value.0, sig.flavor == FnFlavor::Ghost);
+        let inline = deterministic && !self.p.laws.contains_key(&d) && b.value.0.is_some() && b.exprs.len() <= INLINE_LIMIT && sig.fails.is_empty() && simple(b, b.value.0, sig.flavor == FnFlavor::Ghost);
         let acts = reach.acts || reach.shared && reach.writes;
         FnInfo { deterministic, inline, recursive: reach.recursive, acts, varies: acts || reach.varies || reach.shared && reach.reads }
     }

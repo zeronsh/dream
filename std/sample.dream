@@ -1,0 +1,569 @@
+use std.derive.rebuild
+use std.intrinsics.{addr_of_mut, int_to_ptr, mul_wide, slice_ptr, str_bytes, thread_ptr}
+use std.macros.{Code, MacroError, Parser, Tokens, Type}
+use std.map.{Map, Set}
+use std.rand.{Rand, Random}
+use std.rt.{exit, write_err}
+use std.sys
+
+const TEST_WORD: usize = 9
+const HEADER: usize = 16
+const COUNT: usize = 1
+const CASES: usize = 2
+const SAID: usize = 3
+const KNOWN: usize = 4
+const SIZE: usize = 5
+const IN_CODE: usize = 6
+const KEPT: usize = 7
+const FRESH: usize = 8
+const STEPS: usize = 12
+const ALONE: usize = 13
+const MOST_CHOICES: usize = 65536
+const MOST_ZEROS: usize = 4096
+const WANTED: usize = 1000
+const MOST_CASES: usize = 20000
+const MOST_LEFT_OUT: usize = 4000
+const MOST_ATTEMPTS: usize = 4000
+
+const RUNNING: usize = 0x5341_4d50_4c45_0001
+const SAYS_NOTHING: usize = 0x5341_4d50_4c45_0002
+const LEFT_OUT: usize = 0x5341_4d50_4c45_0003
+const REFUTED: usize = 0x5341_4d50_4c45_0004
+const DONE: usize = 0x5341_4d50_4c45_0005
+const SHOWING: usize = 0x5341_4d50_4c45_0006
+const CRASHED: usize = 0x5341_4d50_4c45_0007
+
+pub trait Sample {
+    fn sample(size: usize) -> Self
+        needs Alloc, Rand
+}
+
+fn number(bits: u32) -> u64
+    needs Rand
+{
+    let wanted = Rand.below(bits as u64 + 1) as u32
+    let raw = Rand.next()
+    if wanted == 0 { 0 } else { raw >> (64 - min(wanted, 64)) }
+}
+
+macro whole_numbers(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser.new(input)
+    var all: Vec<Code> = []
+    while !p.is_empty() {
+        let signed = p.ident()?.text == "signed"
+        let t = p.ident()?
+        let bits = p.expr()?
+        all.push(quote {
+            impl Sample for $t {
+                fn sample(size: usize) -> $t
+                    needs Alloc, Rand
+                {
+                    let n = number($bits)
+                    $if signed { (n >> 1) as $t ^ -((n & 1) as $t) } else { n as $t }
+                }
+            }
+        })
+    }
+    all.join("\n")
+}
+
+whole_numbers! {
+    signed i8 8 signed i16 16 signed i32 32 signed i64 64 signed isize 64
+    unsigned u8 8 unsigned u16 16 unsigned u32 32 unsigned u64 64 unsigned usize 64
+}
+
+impl Sample for bool {
+    fn sample(size: usize) -> bool
+        needs Alloc, Rand
+    {
+        Rand.below(2) == 1
+    }
+}
+
+impl Sample for () {
+    fn sample(size: usize) -> ()
+        needs Alloc, Rand
+    {
+        ()
+    }
+}
+
+impl Sample for char {
+    fn sample(size: usize) -> char
+        needs Alloc, Rand
+    {
+        const LIKELY: str = "a0 bA_-/.,\"\\\n\t\0é€😀"
+        let n = Rand.below(64)
+        if n < 32 { return (b'a' + (n % 26) as u8) as char }
+        if n < 56 { return LIKELY.chars().nth((n - 32) as usize).or('a') }
+        char.from_u32(number(21) as u32).or('b')
+    }
+}
+
+impl Sample for f64 {
+    fn sample(size: usize) -> f64
+        needs Alloc, Rand
+    {
+        const SPECIAL: [f64; 8] = [
+            -0.0, 0.5, f64.INFINITY, -f64.INFINITY, f64.NAN, f64.MAX, 5e-324, 0.1
+        ]
+        let kind = Rand.below(8)
+        if kind < 4 { return i16.sample(size) as f64 }
+        if kind == 4 { return SPECIAL[Rand.below(8) as usize] }
+        if kind == 5 { return i64.sample(size) as f64 / 1024.0 }
+        f64.from_bits(Rand.next())
+    }
+}
+
+impl Sample for f32 {
+    fn sample(size: usize) -> f32
+        needs Alloc, Rand
+    {
+        f64.sample(size) as f32
+    }
+}
+
+impl<T: Sample> Sample for Option<T> {
+    fn sample(size: usize) -> Option<T>
+        needs Alloc, Rand
+    {
+        if Rand.below(4) == 0 { None } else { Some(T.sample(size)) }
+    }
+}
+
+impl<T: Sample> Sample for Vec<T> {
+    fn sample(size: usize) -> Vec<T>
+        needs Alloc, Rand
+    {
+        var all: Vec<T> = []
+        if size == 0 { return all }
+        let often = Rand.below(size as u64 + 1) + 1
+        while Rand.below(often) != 0 { all.push(T.sample(size / 3)) }
+        all
+    }
+}
+
+impl<T: Sample, const N: usize> Sample for [T; N] {
+    fn sample(size: usize) -> [T; N]
+        needs Alloc, Rand
+    {
+        let all = (0..N).iter().map(|_| T.sample(size)).collect()
+        int_to_ptr<[T; N]>(slice_ptr(all.leak()).address()).load()
+    }
+}
+
+impl Sample for String {
+    fn sample(size: usize) -> String
+        needs Alloc, Rand
+    {
+        var text = String.new()
+        for c in Vec<char>.sample(size) { text.push(c) }
+        text
+    }
+}
+
+impl<A: Sample, B: Sample> Sample for (A, B) {
+    fn sample(size: usize) -> (A, B)
+        needs Alloc, Rand
+    {
+        (A.sample(size), B.sample(size))
+    }
+}
+
+impl<A: Sample, B: Sample, C: Sample> Sample for (A, B, C) {
+    fn sample(size: usize) -> (A, B, C)
+        needs Alloc, Rand
+    {
+        (A.sample(size), B.sample(size), C.sample(size))
+    }
+}
+
+impl<A: Sample, B: Sample, C: Sample, D: Sample> Sample for (A, B, C, D) {
+    fn sample(size: usize) -> (A, B, C, D)
+        needs Alloc, Rand
+    {
+        (A.sample(size), B.sample(size), C.sample(size), D.sample(size))
+    }
+}
+
+pub comptime fn derive_sample(t: Type) -> Code {
+    if t.kind is Enum {
+        return quote {
+            impl Sample for $t {
+                fn sample(size: usize) -> $t
+                    needs Alloc, Rand
+                {
+                    match Rand.below($(t.variants.len)) {
+                        $for v in t.variants {
+                            $(if v.index + 1 == t.variants.len { quote { _ } } else { quote { $(v.index) } }) =>
+                                $(rebuild(t, v, v.fields.iter().map(|f| quote { $(f.ty).sample(size) }).collect()))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    quote {
+        impl Sample for $t {
+            fn sample(size: usize) -> $t
+                needs Alloc, Rand
+            {
+                $t { $for f in t.fields { $(Code.ident(f.name)): $(f.ty).sample(size), } }
+            }
+        }
+    }
+}
+
+comptime fn owned(mut from: Parser) -> Code
+    fails MacroError
+{
+    if from.at("str") {
+        from.ty()?
+        return quote { String }
+    }
+    if from.at("[") {
+        let part = from.group()?
+        if part.split(";").len == 1 { return quote { Vec<$(part.code())> } }
+        return quote { [$(part.code())] }
+    }
+    from.ty()?
+}
+
+pub comptime fn sampled(law: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser.new(law)
+    let name = p.ident()?
+    let body = p.group()?
+    var inside = Parser.new(body)
+    var made: Vec<Code> = []
+    var names: Vec<Code> = []
+    if body.len == 0 { fail MacroError { msg: "this law says nothing", span: name.span } }
+    if inside.eat("any") {
+        loop {
+            let value = inside.ident()?
+            inside.expect(":")?
+            made.push(quote { let $value = drawn<$(owned(mut inside)?)>() }.at(value.span))
+            names.push(value.code())
+            if !inside.eat(",") { break }
+        }
+    }
+    let last = body[body.len - 1].span
+    let wrong = quote { panic($("the law `{name.text}` does not hold for these values")) }.at(last)
+    let case = quote {
+        {
+            $(made.join("\n"))
+            if stops_here() || !$name($(names.join(","))) {
+                if stops() { return }
+                $wrong
+            }
+        }
+    }
+    quote {
+        test $(Code.str("law {name.text}")) {
+            run($("{name.text}"), || $(case.at(body.span())))
+        }
+    }
+}
+
+struct Choices {
+    block: ptr<usize>
+}
+
+impl Rand for Choices {
+    fn next(mut self) -> u64 {
+        let i = self.block.add(COUNT).load()
+        let known = self.block.add(KNOWN).load()
+        if i >= MOST_CHOICES || known > 0 && i >= known + MOST_ZEROS { leave_out() }
+        let place = self.block.add(HEADER + i)
+        self.block.add(COUNT).store(i + 1)
+        if known == 0 {
+            let at = int_to_ptr<Random>(self.block.add(FRESH).address())
+            var fresh = at.load()
+            place.store(fresh.next() as usize)
+            at.store(move fresh)
+        } else if i >= known {
+            place.store(0)
+        }
+        place.load() as u64
+    }
+    fn below(mut self, limit: u64) -> u64 { mul_wide(self.next(), limit).1 }
+}
+
+pub fn drawn<T: Sample>() -> T
+    needs Alloc
+{
+    let block = int_to_ptr<usize>(thread_ptr().add(TEST_WORD).load())
+    provide Rand = Choices { block }
+    T.sample(block.add(SIZE).load())
+}
+
+fn leave_out() -> never {
+    let block = int_to_ptr<usize>(thread_ptr().add(TEST_WORD).load())
+    if state() == RUNNING && block.add(ALONE).load() == 0 {
+        mark(LEFT_OUT)
+        exit(0)
+    }
+    panic("a sample needs more than {MOST_CHOICES} random numbers")
+}
+
+fn state() -> usize {
+    let at = thread_ptr().add(TEST_WORD).load()
+    if at == 0 { 0 } else { int_to_ptr<usize>(at).load() }
+}
+
+fn mark(state: usize) {
+    int_to_ptr<usize>(thread_ptr().add(TEST_WORD).load()).store(state)
+}
+
+@lang("sample.runs_code")
+fn runs_code(yes: bool) {
+    if state() == RUNNING {
+        int_to_ptr<usize>(thread_ptr().add(TEST_WORD).load()).add(IN_CODE).store(yes as usize)
+    }
+}
+
+@lang("sample.says_nothing")
+fn says_nothing() {
+    if state() == RUNNING { mark(SAYS_NOTHING) }
+}
+
+fn stops_here() -> bool { state() == SHOWING }
+
+fn stops() -> bool {
+    let now = state()
+    if now == RUNNING || now == SAYS_NOTHING { mark(REFUTED) }
+    now != SHOWING
+}
+
+@lang("sample.beyond")
+fn beyond() {
+    let now = state()
+    if now == LEFT_OUT { return }
+    if now != RUNNING && now != SAYS_NOTHING { panic("integer overflow in a ghost function") }
+    mark(LEFT_OUT)
+}
+
+@derive(Clone)
+struct Trial {
+    block: ptr<usize>
+    seed: u64
+}
+
+impl Trial {
+    fn play(self, draws: usize, law: fn()) {
+        self.block.add(KNOWN).store(draws)
+        self.block.add(COUNT).store(0)
+        self.block.add(IN_CODE).store(1)
+        law()
+    }
+    fn draw(self, law: fn()) {
+        let cases = self.block.add(CASES)
+        let said = self.block.add(SAID)
+        while said.load() < WANTED && cases.load() < MOST_CASES {
+            let case = cases.load()
+            cases.store(case + 1)
+            self.block.add(COUNT).store(0)
+            self.block.store(RUNNING)
+            self.block.add(SIZE).store(1 + case % 24)
+            int_to_ptr<Random>(self.block.add(FRESH).address())
+                .store(Random.new(self.seed +% case as u64))
+            self.block.add(IN_CODE).store(1)
+            law()
+            if self.block.load() == RUNNING { said.store(said.load() + 1) }
+            if self.block.load() == REFUTED { return }
+        }
+        self.block.store(DONE)
+    }
+    fn outcome(self, quiet: bool, run: fn()) -> usize {
+        let child = sys.fork()
+        if child < 0 {
+            let word = thread_ptr().add(TEST_WORD)
+            let before = word.load()
+            word.store(self.block.address())
+            self.block.add(ALONE).store(1)
+            run()
+            word.store(before)
+            return self.block.load()
+        }
+        if child == 0 {
+            if quiet { sys.become(silence(), 2) }
+            thread_ptr().add(TEST_WORD).store(self.block.address())
+            run()
+            exit(0)
+        }
+        var code = 0i32
+        while sys.wait_for_child(child as usize, addr_of_mut(mut code).address()) == -4 {}
+        if code == 0 { return self.block.load() }
+        if self.block.add(IN_CODE).load() == 0 { LEFT_OUT } else { CRASHED }
+    }
+    fn fails(self, draws: [u64], wanted: usize, here: bool, law: fn()) -> bool {
+        for (i, d) in draws.iter().enumerate() { self.block.add(HEADER + i).store(d as usize) }
+        self.block.store(RUNNING)
+        let known = max(draws.len, 1)
+        if here {
+            self.play(known, law)
+            return self.block.load() == wanted
+        }
+        self.outcome(true, || self.play(known, law)) == wanted
+    }
+    fn keep(self, best: [u64]) {
+        for (i, d) in best.iter().enumerate() {
+            self.block.add(HEADER + MOST_CHOICES + i).store(d as usize)
+        }
+        self.block.add(KEPT).store(best.len)
+    }
+    fn kept(self) -> Vec<u64>
+        needs Alloc
+    {
+        self.copy(HEADER + MOST_CHOICES, self.block.add(KEPT).load())
+    }
+    fn copy(self, from: usize, count: usize) -> Vec<u64>
+        needs Alloc
+    {
+        (0..count).iter().map(|i| self.block.add(from + i).load() as u64).collect()
+    }
+    fn made(self) -> Vec<u64>
+        needs Alloc
+    {
+        self.copy(HEADER, self.block.add(COUNT).load())
+    }
+}
+
+fn silence() -> usize { sys.memory_file(slice_ptr(str_bytes("quiet\0")).address()) as usize }
+
+fn is_smaller(a: [u64], b: [u64]) -> bool { a.len < b.len || a.len == b.len && a < b }
+
+fn with(draws: [u64], i: usize, value: u64) -> Vec<u64>
+    needs Alloc
+{
+    var next = draws.to_vec()
+    next[i] = value
+    next
+}
+
+struct Shrinking {
+    trial: Trial
+    best: Vec<u64>
+    wanted: usize
+    here: bool
+    attempts: usize = 0
+    steps: usize = 0
+}
+
+impl Shrinking {
+    fn attempt(mut self, next: [u64], law: fn()) -> bool
+        needs Alloc
+    {
+        self.attempts += 1
+        if self.attempts > MOST_ATTEMPTS { return false }
+        if !self.trial.fails(next, self.wanted, self.here, law) { return false }
+        let found = self.trial.made()
+        if !is_smaller(found, self.best) { return false }
+        self.trial.keep(found)
+        self.trial.block.add(STEPS).store(self.trial.block.add(STEPS).load() + 1)
+        self.best = move found
+        self.steps += 1
+        true
+    }
+    fn without_parts(mut self, law: fn())
+        needs Alloc
+    {
+        for size in [16usize, 8, 4, 3, 2, 1] {
+            var at = self.best.len
+            while at >= size {
+                if at <= self.best.len {
+                    var next = self.best[..at - size].to_vec()
+                    next.extend(self.best[at..])
+                    if self.attempt(next, law) { continue }
+                }
+                at -= 1
+            }
+        }
+    }
+    fn with_less_at(mut self, i: usize, law: fn())
+        needs Alloc
+    {
+        for cut in [56u32, 48, 40, 32, 24, 16, 8] {
+            if i >= self.best.len { return }
+            if self.attempt(with(self.best, i, self.best[i] >> cut << cut), law) { break }
+        }
+        var low = 0u64
+        while i < self.best.len && low < self.best[i] {
+            let middle = low + (self.best[i] - low) / 2
+            if !self.attempt(with(self.best, i, middle), law) { low = middle + 1 }
+        }
+    }
+    fn run(mut self, law: fn())
+        needs Alloc
+    {
+        loop {
+            let before = self.steps
+            self.without_parts(law)
+            var i = 0usize
+            while i < self.best.len {
+                self.with_less_at(i, law)
+                i += 1
+            }
+            if self.steps == before || self.attempts > MOST_ATTEMPTS { return }
+        }
+    }
+}
+
+pub fn run(name: str, law: fn())
+    needs Alloc
+{
+    let block = int_to_ptr<usize>(sys.map_shared((HEADER + 2 * MOST_CHOICES) * 8) as usize)
+    var seed = 0u64
+    for b in name.bytes() { seed = seed *% 31 +% b as u64 }
+    let trial = Trial { block, seed }
+    var left_out = 0usize
+    var outcome = LEFT_OUT
+    while outcome == LEFT_OUT && left_out < MOST_LEFT_OUT {
+        outcome = trial.outcome(true, || trial.draw(law))
+        if outcome == LEFT_OUT || outcome == RUNNING || outcome == SAYS_NOTHING {
+            left_out += 1
+            outcome = LEFT_OUT
+        }
+    }
+    let cases = block.add(CASES).load()
+    let said = block.add(SAID).load()
+    if outcome == DONE || outcome == LEFT_OUT {
+        if said * 100 < cases {
+            panic("the law `{name}` says something about only {said} of {cases} random cases")
+        }
+        return
+    }
+    trial.keep(trial.made())
+    let done = outcome == REFUTED &&
+        trial.outcome(true, || {
+            var small = Shrinking {
+                trial: trial.clone(),
+                best: trial.kept(),
+                wanted: REFUTED,
+                here: true
+            }
+            small.run(law)
+            block.store(DONE)
+        }) == DONE
+    if !done {
+        var small = Shrinking {
+            trial: trial.clone(),
+            best: trial.kept(),
+            wanted: outcome,
+            here: false
+        }
+        small.run(law)
+    }
+    let best = trial.kept()
+    let known = max(best.len, 1)
+    let steps = block.add(STEPS).load()
+    write_err("  the law `{name}` fails for random case {cases}, made smaller in {steps} steps\n")
+    trial.fails(best, outcome, false, law)
+    if outcome == CRASHED { trial.outcome(false, || trial.play(known, law)) }
+    thread_ptr().add(TEST_WORD).store(block.address())
+    block.store(SHOWING)
+    trial.play(known, law)
+}

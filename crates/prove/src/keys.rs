@@ -125,6 +125,9 @@ impl<'a, 'p> Keys<'a, 'p> {
         if let Some(i) = p.impls.get(&def) {
             d.implementation(i);
         }
+        if let Some(l) = p.laws.get(&def) {
+            d.n(l.sampled as u32);
+        }
         if let Some(s) = p.fns.get(&def) {
             d.signature(s);
             let info = self.sh.info(def);

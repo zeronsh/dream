@@ -1,0 +1,9 @@
+4: law open
+10: law open
+18: law open
+20: E0708 the law `about_ghosts` cannot be sampled: ghost state does not exist at run time
+24: law open
+26: E0708 the law `about_a_permutation` cannot be sampled: `permutation` has no body that can run
+29: E0708 the law `through_a_function` cannot be sampled: `permutation` has no body that can run
+32: law open
+38: E0701 cannot prove this `ensures`

@@ -1,0 +1,50 @@
+struct Opaque { a: i64 }
+ghost fn fine(x: i64) -> bool { x == x }
+
+@sampled
+law samp {
+    any x: i64
+    x < 100000
+}
+
+law uses {
+    any x: i64
+    x < 100000 by samp(x)
+}
+
+law uses2 {
+    any x: i64
+    assert x < 100000 by samp(x)
+    x < 100001
+}
+
+fn f(x: i64) -> i64
+    ensures result < 100000
+{
+    assert x < 100000 by samp(x)
+    assert samp(x)
+    if samp(x) { return 1 }
+    x
+}
+
+fn g(x: i64)
+    requires samp(x)
+{}
+
+@sampled
+law has_by {
+    any x: i64
+    fine(x) by uses(x)
+}
+
+@sampled
+law cannot {
+    any o: Opaque
+    o.a == o.a
+}
+
+@sampled
+fn no() {}
+
+test "x" { expect samp(3) }
+fn main() {}

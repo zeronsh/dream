@@ -173,7 +173,7 @@ impl<'a> Fcx<'a> {
         if n.val.is_some() {
             return match self.cx.p.defs[n.val].kind {
                 DefKind::Fn => Some(Value::Fn(n.val)),
-                DefKind::Law if self.spec => Some(Value::Fn(n.val)),
+                DefKind::Law if self.spec || self.cx.p.laws[&n.val].sampled => Some(Value::Fn(n.val)),
                 DefKind::Const => Some(Value::Const(n.val)),
                 _ => None,
             };

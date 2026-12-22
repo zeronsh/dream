@@ -1,0 +1,139 @@
+use std.sample.Sample
+
+fn most(xs: [i64]) -> i64 {
+    var most = 0
+    for x in xs { if x > most { most = x } }
+    most
+}
+
+ghost fn total(xs: [i64]) -> i64 {
+    if xs.len == 0 { 0 } else { total(xs[..xs.len - 1]) + xs[xs.len - 1] }
+}
+
+fn sum(xs: [i64]) -> i64 {
+    var s = 0
+    for x in xs { s += x }
+    s
+}
+
+@sampled
+law most_is_largest {
+    any xs: [i64]
+    forall x in xs: x <= most(xs)
+}
+
+@sampled
+law most_is_one_of_them {
+    any xs: [i64]
+    xs.len > 0 implies xs.contains(most(xs))
+}
+
+@sampled
+law sum_is_total {
+    any xs: [i32]
+    let wide = xs.len
+    wide >= 0
+    wide < 1000
+}
+
+@sampled
+law squares {
+    any x: i64, y: i64
+    x * x + y * y >= 0
+}
+
+@sampled
+law never {
+    any x: i64, y: i64
+    x == y && x > 100000 implies false
+}
+
+@sampled
+law crashes {
+    any x: i64
+    sum([x, x]) == 2 * x
+}
+
+@derive(Sample)
+enum Side { Left, Right }
+
+@derive(Sample)
+struct Node { w: i32, dirty: bool, side: Side, kids: Vec<Node> }
+
+@derive(Sample)
+enum Expr { Num(i64), Neg(Vec<Expr>), Sum { all: Vec<Expr>, name: String } }
+
+struct Span {
+    low: i64
+    high: i64
+    invariant self.low <= self.high
+}
+
+impl Sample for Span {
+    fn sample(size: usize) -> Span
+        needs Alloc, Rand
+    {
+        let a = i64.sample(size)
+        let b = i64.sample(size)
+        if a <= b { Span { low: a, high: b } } else { Span { low: b, high: a } }
+    }
+}
+
+fn count(n: Node) -> usize {
+    var c = 1
+    for k in n.kids { c += count(k) }
+    c
+}
+
+ghost fn depth(n: Node) -> i64 { 1 + deepest(n.kids) }
+
+ghost fn deepest(ns: [Node]) -> i64 {
+    if ns.len == 0 {
+        0
+    } else {
+        let a = deepest(ns[..ns.len - 1]);
+        let b = depth(ns[ns.len - 1]);
+        if a > b { a } else { b }
+    }
+}
+
+@sampled
+law shallow {
+    any n: Node
+    count(n) < 5
+}
+
+@sampled
+law deep {
+    any n: Node
+    depth(n) < 3
+}
+
+@sampled
+law spans {
+    any s: Span, t: (Span, [Side; 3], Option<char>, f64)
+    s.high - s.low >= 0 && t.0.high >= t.0.low
+}
+
+@sampled
+law expr {
+    any e: Expr
+    match e { Sum { all, name } => name.len < 2 || all.len < 2, _ => true }
+}
+
+@sampled
+law sides {
+    any a: Side
+    exists s in Side: s is Left && (a is Left || a is Right)
+}
+
+@sampled
+law texts {
+    any a: str, b: [u8]
+    a.len + b.len < 12
+}
+
+@sampled
+law constant { 1 + 1 == 2 }
+
+fn main() {}

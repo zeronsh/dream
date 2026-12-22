@@ -281,6 +281,7 @@ pub enum ImplOf {
 #[derive(Clone, Debug)]
 pub struct Law {
     pub proven: bool,
+    pub sampled: bool,
     pub shapes: Vec<LawShape>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -384,6 +384,9 @@ fn holds<'p>(o: &mut Ops<'p>, fr: &mut Frame<'p>, e: ExprId) -> (T, T) {
     (v, o.ar.and(&conds))
 }
 pub fn statement<'p>(o: &mut Ops<'p>, def: DefId, targs: Tys, vals: &[T]) -> Option<T> {
+    if o.sh.p.laws.get(&def).is_some_and(|l| l.sampled) {
+        return None;
+    }
     let b = o.sh.p.body(def)?;
     let mut fr = Frame::new(def, b, targs);
     for (l, v) in b.params.iter().zip(vals) {

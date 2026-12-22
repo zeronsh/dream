@@ -165,6 +165,10 @@ impl<'p> Prover<'p> {
     fn law(&mut self, def: DefId, body: &'p Body) -> Proof {
         let mut out = Proof { facts: vec![0; body.exprs.len()], ..Proof::default() };
         let sh = self.ops.sh;
+        if sh.p.laws[&def].sampled {
+            out.diags.extend(report::cannot_run(sh, def));
+            return out;
+        }
         if sh.family(def).contains(&def) {
             out.diags.push(Diag::error("E0707", sh.p.defs[def].span, "this law is used in its own proof"));
         } else {
@@ -172,10 +176,10 @@ impl<'p> Prover<'p> {
             out.diags.extend(failures.iter().map(|f| report::diagnose(&mut self.ops, def, body, f, &scenes)));
             out.assumptions = assumptions;
             if out.diags.is_empty() {
-                out.law = Some(Law { proven: true, shapes });
+                out.law = Some(Law { proven: true, sampled: false, shapes });
             }
         }
-        out.law.get_or_insert(Law { proven: false, shapes: vec![] });
+        out.law.get_or_insert(Law { proven: false, sampled: false, shapes: vec![] });
         out.stats = self.engine.stats;
         out
     }
@@ -227,7 +231,7 @@ impl Proof {
             shapes.push(LawShape { kind, of: named(0)?, at: ExprId(word(2)), defined_alike: shape[0] & 1 != 0 });
             data = rest;
         }
-        (data.len() == exprs).then(|| Proof { facts: data.to_vec(), law: (*count > 0).then_some(Law { proven: true, shapes }), ..Proof::default() })
+        (data.len() == exprs).then(|| Proof { facts: data.to_vec(), law: (*count > 0).then_some(Law { proven: true, sampled: false, shapes }), ..Proof::default() })
     }
 }
 

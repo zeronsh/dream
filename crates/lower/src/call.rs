@@ -167,10 +167,79 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return Self::unit();
         }
         let mut ops = self.arguments(args);
+        let aside = self.frames[self.fr].states;
+        if aside {
+            self.runs_code(true);
+        }
         if let Some((def, args)) = unmet {
             self.check_requirements(def, args, &mut ops);
         }
-        self.call_def(def, targs, ops, l, dst, on_fail)
+        if aside && sig.flavor == FnFlavor::Ghost {
+            self.runs_code(false);
+        }
+        let r = self.call_def(def, targs, ops, l, dst, on_fail);
+        if aside {
+            self.runs_code(false);
+        }
+        r
+    }
+    pub fn hook(&mut self, def: DefId, ops: Vec<Operand>) {
+        let unit = self.lay(Ty::UNIT);
+        self.call_def(def, &[], ops, unit, None, 0);
+    }
+    fn runs_code(&mut self, yes: bool) {
+        let place = Place::Val(Vals::of(&[self.b.iconst(dream_ir::Type::B1, yes as i64)]));
+        let lay = self.lay(Ty::BOOL);
+        self.hook(self.cx.lang.runs_code, vec![Operand { place, lay, mode: Mode::Read }]);
+    }
+    fn law_holds(&mut self) -> Place {
+        self.runs_code(false);
+        let ExprKind::Block { stmts, .. } = self.kind(self.body().value.0) else { unreachable!() };
+        let nothing = self.b.iconst(dream_ir::Type::B1, 0);
+        let said = self.b.new_var(dream_ir::Type::B1, nothing);
+        let out = self.b.join(1);
+        let (holds, fails) = (self.b.join(0), self.b.join(0));
+        for s in &self.body().stmts[stmts] {
+            let StmtKind::Expr(mut e) = s.kind else {
+                self.stmt(s);
+                continue;
+            };
+            let next = self.b.join(0);
+            loop {
+                e = match self.kind(e) {
+                    ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_some() => tail,
+                    ExprKind::Logic(LogicOp::Implies, given, then) => {
+                        let on = self.b.join(0);
+                        self.cond(given, on, next);
+                        self.b.seal(on);
+                        then
+                    }
+                    _ => break,
+                };
+            }
+            if !self.b.dead() {
+                let yes = self.b.iconst(dream_ir::Type::B1, 1);
+                self.b.set(said, yes);
+            }
+            self.cond(e, next, fails);
+            self.b.seal(next);
+        }
+        if !self.b.dead() {
+            let said = self.b.get(said);
+            let quiet = self.b.join(0);
+            self.b.branch(said, holds, quiet, dream_ir::Hint::None);
+            self.b.seal(quiet);
+            self.hook(self.cx.lang.says_nothing, vec![]);
+            self.b.goto(holds, &[]);
+        }
+        for (at, holds) in [(fails, 0), (holds, 1)] {
+            self.b.seal(at);
+            if !self.b.dead() {
+                let v = self.b.iconst(dream_ir::Type::B1, holds);
+                self.b.goto(out, &[v]);
+            }
+        }
+        Place::Val(self.b.seal(out))
     }
 
     fn unmet(&self, e: ExprId, def: DefId, args: Tys) -> Option<(DefId, Tys)> {
@@ -394,7 +463,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         let homes = (self.keeps_homes && !self.cx.p.is_std(def)).then(FxHashMap::default);
         let visit = self.visit(self.frames.len(), false);
-        self.frames.push(Frame { visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), env, ret, fail, out: fail, proven: self.cx.facts_hold(def, args), yields: None });
+        let states = self.cx.opts.tests && self.cx.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
+        self.frames.push(Frame { visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), env, ret, fail, out: fail, proven: !states && self.cx.facts_hold(def, args), states, yields: None });
         self.frames.len() - 1
     }
 
@@ -451,6 +521,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn eval_body(&mut self, d: Option<Addr>) -> Place {
         let v = self.body().value.0;
+        if self.cx.p.laws.contains_key(&self.frames[self.fr].def) {
+            return self.law_holds();
+        }
         if v.is_none() { Self::unit() } else { self.with_scratch(v, |s| s.eval(v, d)) }
     }
     fn finish_splice(&mut self, join: JoinId, r: Place, l: Lay, d: Option<Addr>) -> Place {

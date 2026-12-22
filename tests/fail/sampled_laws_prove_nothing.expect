@@ -1,0 +1,64 @@
+error[E0305]: `samp` is only sampled: nothing can rest on it, because random cases do not prove it
+  --> tests/fail/sampled_laws_prove_nothing.dream:12:19
+   |
+12 |     x < 100000 by samp(x)
+   |                   ^^^^
+   = without `@sampled` the law is proven
+
+error[E0305]: `samp` is only sampled: nothing can rest on it, because random cases do not prove it
+  --> tests/fail/sampled_laws_prove_nothing.dream:17:26
+   |
+17 |     assert x < 100000 by samp(x)
+   |                          ^^^^
+   = without `@sampled` the law is proven
+
+error[E0305]: `samp` is only sampled: nothing can rest on it, because random cases do not prove it
+  --> tests/fail/sampled_laws_prove_nothing.dream:24:26
+   |
+24 |     assert x < 100000 by samp(x)
+   |                          ^^^^
+   = without `@sampled` the law is proven
+
+error[E0305]: `samp` is only sampled: nothing can rest on it, because random cases do not prove it
+  --> tests/fail/sampled_laws_prove_nothing.dream:25:12
+   |
+25 |     assert samp(x)
+   |            ^^^^
+   = without `@sampled` the law is proven
+
+error[E0305]: the law `samp` only runs in a `test`
+  --> tests/fail/sampled_laws_prove_nothing.dream:26:8
+   |
+26 |     if samp(x) { return 1 }
+   |        ^^^^
+
+error[E0305]: `samp` is only sampled: nothing can rest on it, because random cases do not prove it
+  --> tests/fail/sampled_laws_prove_nothing.dream:31:14
+   |
+31 |     requires samp(x)
+   |              ^^^^
+   = without `@sampled` the law is proven
+
+error[E0305]: a sampled law is not proven, so nothing is needed after `by`
+  --> tests/fail/sampled_laws_prove_nothing.dream:37:16
+   |
+37 |     fine(x) by uses(x)
+   |                ^^^^^^^
+
+error[E0240]: `Opaque` does not implement `Sample`
+  --> tests/fail/sampled_laws_prove_nothing.dream:42:9
+   |
+42 |     any o: Opaque
+   |         ^
+   = add `@derive(Sample)` to `Opaque`
+   = try:
+         @derive(Sample)
+         struct Opaque { a: i64 }
+
+error[E0104]: only a `law` can be `@sampled`
+  --> tests/fail/sampled_laws_prove_nothing.dream:46:2
+   |
+46 | @sampled
+   |  ^^^^^^^
+
+9 errors; `dream explain E0305` tells more

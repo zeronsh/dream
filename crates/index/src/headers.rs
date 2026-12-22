@@ -43,7 +43,7 @@ impl Index<'_> {
 
     fn head_range(&self, ast: &Ast, item: ItemId) -> (usize, usize) {
         let it = &ast.items[item];
-        let from = self.after_attributes(ast, item);
+        let from = if matches!(it.kind, ItemKind::Law { .. }) { it.tokens.start as usize } else { self.after_attributes(ast, item) };
         let end = it.tokens.end as usize;
         let to = match it.kind {
             ItemKind::Fn(f) if !f.body_tokens.is_empty() => f.body_tokens.start as usize,

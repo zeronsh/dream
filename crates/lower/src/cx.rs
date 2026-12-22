@@ -43,7 +43,7 @@ lang_ids! {
     vec_with_len = "Vec.with_len", vec_drop = "Vec.drop", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
     fmt_to_string = "fmt.to_string", ghost = "Ghost",
     rt_args = "rt.args", rt_exit = "rt.exit", report = "rt.report", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
-    run_tests = "rt.run_tests", expect_failed = "rt.expect_failed",
+    run_tests = "rt.run_tests", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond",
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

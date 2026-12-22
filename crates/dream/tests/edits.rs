@@ -281,7 +281,8 @@ struct Change {
     after: &'static str,
 }
 
-const CHANGES: [Change; 13] = [
+const CHANGES: [Change; 14] = [
+    Change { what: "whether a law is proven or only sampled", source: "@@law small {\n    any n: u32\n    n < 5\n}\n", before: "@sampled\n", after: "" },
     Change { what: "the body of a function that is looked into", source: "fn most() -> u32 { @@ }\nfn small() -> u32\n    ensures result <= 5\n{\n    most()\n}\n", before: "5", after: "6" },
     Change { what: "a promise of a function that is called", source: "fn next(n: u32) -> u32\n    requires n < 100\n    ensures @@\n{\n    var i = n\n    while i < n { i += 1 }\n    i\n}\nfn small() -> u32\n    ensures result <= 5\n{\n    next(5)\n}\n", before: "result == n", after: "true" },
     Change { what: "whether requirements are tested", source: "@@fn get(xs: [u32], i: usize) -> u32\n    requires i < xs.len\n{\n    xs[i]\n}\nfn any(xs: [u32], i: usize) -> u32 { get(xs, i) }\n", before: "@checked\n", after: "" },

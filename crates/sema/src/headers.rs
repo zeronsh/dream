@@ -52,7 +52,7 @@ impl Cx<'_> {
                 }
                 Head::Const(t) => drop(self.p.consts.insert(d, t)),
                 Head::Law(s) => {
-                    self.p.laws.insert(d, Law { proven: false, shapes: vec![] });
+                    self.p.laws.insert(d, Law { proven: false, sampled: s.ret == Ty::BOOL, shapes: vec![] });
                     self.p.fns.insert(d, s);
                 }
                 Head::Fn(s, o) => {
@@ -152,7 +152,8 @@ impl Cx<'_> {
             ItemKind::Law { params, .. } => {
                 let env = TyEnv { scope: src.scope, generics: &EMPTY, self_ty: None, assoc: &[] };
                 let ps = a.params[params].iter().map(|p| Param { name: p.name.sym, mode: Mode::Read, ty: self.lower_ty(a, env, p.ty, &mut Sink { diags, infer: None }), default: None }).collect();
-                Head::Law(FnSig { params: ps, flavor: FnFlavor::Ghost, ..plain_sig() })
+                let sampled = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::SAMPLED);
+                Head::Law(FnSig { params: ps, ret: if sampled { Ty::BOOL } else { Ty::UNIT }, flavor: FnFlavor::Ghost, ..plain_sig() })
             }
             ItemKind::Test { .. } => Head::Fn(plain_sig(), None),
             ItemKind::Fn(f) => {

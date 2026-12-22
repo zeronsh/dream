@@ -952,7 +952,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.scopes.push(Scope::Defer { frame, env, action, base, exits: vec![] });
     }
 
-    fn stmt(&mut self, s: &Stmt) {
+    pub fn stmt(&mut self, s: &Stmt) {
         match s.kind {
             StmtKind::Expr(e) => {
                 self.with_scratch(e, |s| s.eval(e, None));
@@ -1464,6 +1464,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn trapping(&mut self, e: ExprId, op: CkOp, x: Value, y: Value) -> Value {
         if self.b.dead() {
             return Value::NONE;
+        }
+        if self.frames[self.fr].states {
+            let (r, over) = self.b.ins2(Inst::Ovf(op, x, y));
+            let (goes_on, wraps) = (self.b.join(0), self.b.join(0));
+            self.b.branch(over, wraps, goes_on, Hint::Unlikely);
+            self.b.seal(wraps);
+            self.hook(self.cx.lang.beyond, vec![]);
+            self.b.goto(goes_on, &[]);
+            self.b.seal(goes_on);
+            return r;
         }
         match self.guard(e, fact::NO_OVERFLOW, TrapCode::Overflow) {
             None => self.b.bin(op.wrapping(), x, y),

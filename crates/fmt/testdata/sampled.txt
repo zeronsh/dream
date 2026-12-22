@@ -1,0 +1,15 @@
+@sampled   law  a_b {
+  any x:i64,y : [i64]
+     x>1   implies y.len  <3
+}
+ @sampled
+law c { 1==1 }
+----
+@sampled
+law a_b {
+    any x: i64, y: [i64]
+    x > 1 implies y.len < 3
+}
+
+@sampled
+law c { 1 == 1 }

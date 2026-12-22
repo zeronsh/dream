@@ -121,6 +121,7 @@ pub struct Frame<'a> {
     pub fail: usize,
     pub out: usize,
     pub proven: bool,
+    pub states: bool,
     pub site: dream_base::Span,
     pub yields: Option<YieldTo>,
     pub visit: u32,

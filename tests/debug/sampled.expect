@@ -1,0 +1,99 @@
+$ test sampled.dream
+FAILED law most_is_one_of_them
+  the law `most_is_one_of_them` fails for random case 12, made smaller in 360 steps
+panic: the law `most_is_one_of_them` does not hold for these values at sampled.dream:28:44
+in test "law most_is_one_of_them" at sampled.dream:28:44
+    xs.len > 0 implies xs.contains(most(xs))
+  xs = [-1]
+in test "law most_is_one_of_them" at sampled.dream:25:2
+    @sampled
+FAILED law never
+panic: the law `never` says something about only 0 of 20000 random cases at sampled.dream:45:2
+in test "law never" at sampled.dream:45:2
+    @sampled
+FAILED law crashes
+  the law `crashes` fails for random case 205, made smaller in 65 steps
+panic: integer overflow at sampled.dream:15:19
+  4611686018427387904 + 4611686018427387904 does not fit `i64`
+in sum(xs = [4611686018427387904, 4611686018427387904]) at sampled.dream:15:19
+    for x in xs { s += x }
+  s = 4611686018427387904, x = 4611686018427387904
+in crashes(x = 4611686018427387904) at sampled.dream:54:5
+    sum([x, x]) == 2 * x
+in test "law crashes" at sampled.dream:52:5
+    law crashes {
+in test "law crashes" at sampled.dream:51:2
+    @sampled
+panic: the law `crashes` does not hold for these values at sampled.dream:54:24
+in test "law crashes" at sampled.dream:54:24
+    sum([x, x]) == 2 * x
+  x = 4611686018427387904
+in test "law crashes" at sampled.dream:51:2
+    @sampled
+FAILED law shallow
+  the law `shallow` fails for random case 6, made smaller in 1219 steps
+panic: the law `shallow` does not hold for these values at sampled.dream:103:16
+in test "law shallow" at sampled.dream:103:16
+    count(n) < 5
+  n = Node { w: 0, dirty: false, side: Left, kids: [Node { w: 0, dirty: false, side: Left, kids: [Node { w: .., dirty: .., side: .., kids: .. }, Node { w: .., dirty: .., .. 2 more }, .. 1 more] }] }
+in test "law shallow" at sampled.dream:100:2
+    @sampled
+FAILED law deep
+  the law `deep` fails for random case 8, made smaller in 665 steps
+panic: the law `deep` does not hold for these values at sampled.dream:109:16
+in test "law deep" at sampled.dream:109:16
+    depth(n) < 3
+  n = Node { w: 0, dirty: false, side: Left, kids: [Node { w: 0, dirty: false, side: Left, kids: [Node { w: .., dirty: .., side: .., kids: .. }] }] }
+in test "law deep" at sampled.dream:106:2
+    @sampled
+FAILED law expr
+  the law `expr` fails for random case 15, made smaller in 774 steps
+panic: the law `expr` does not hold for these values at sampled.dream:121:75
+in test "law expr" at sampled.dream:121:75
+    match e { Sum { all, name } => name.len < 2 || all.len < 2, _ => true }
+  e = Sum { all: [Num(0), Num(0)], name: "aa" }
+in test "law expr" at sampled.dream:118:2
+    @sampled
+FAILED law texts
+  the law `texts` fails for random case 4, made smaller in 1011 steps
+panic: the law `texts` does not hold for these values at sampled.dream:133:21
+in test "law texts" at sampled.dream:133:21
+    a.len + b.len < 12
+  a = "aaaaéa€aa", b = []
+in test "law texts" at sampled.dream:130:2
+    @sampled
+6 passed, 7 failed
+--- exit status 1
+$ test -O sampled.dream
+FAILED law most_is_one_of_them
+  the law `most_is_one_of_them` fails for random case 12, made smaller in 360 steps
+panic: the law `most_is_one_of_them` does not hold for these values at sampled.dream:28:44
+FAILED law never
+panic: the law `never` says something about only 0 of 20000 random cases at sampled.dream:45:2
+FAILED law crashes
+  the law `crashes` fails for random case 205, made smaller in 65 steps
+panic: integer overflow at sampled.dream:15:19
+panic: the law `crashes` does not hold for these values at sampled.dream:54:24
+FAILED law shallow
+  the law `shallow` fails for random case 6, made smaller in 1219 steps
+panic: the law `shallow` does not hold for these values at sampled.dream:103:16
+FAILED law deep
+  the law `deep` fails for random case 8, made smaller in 665 steps
+panic: the law `deep` does not hold for these values at sampled.dream:109:16
+FAILED law expr
+  the law `expr` fails for random case 15, made smaller in 774 steps
+panic: the law `expr` does not hold for these values at sampled.dream:121:75
+FAILED law texts
+  the law `texts` fails for random case 4, made smaller in 1011 steps
+panic: the law `texts` does not hold for these values at sampled.dream:133:21
+6 passed, 7 failed
+--- exit status 1
+$ test --interp sampled.dream one_of
+  the law `most_is_one_of_them` fails for random case 12, made smaller in 360 steps
+panic: the law `most_is_one_of_them` does not hold for these values at sampled.dream:28:44
+in most_is_one_of_them at sampled.dream:28:44
+    xs.len > 0 implies xs.contains(most(xs))
+in law_most_is_one_of_them
+--- exit status 101
+$ check sampled.dream
+--- exit status 0
