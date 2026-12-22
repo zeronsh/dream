@@ -82,6 +82,12 @@ impl<'a> Checker<'a> {
         let first = self.pending.len();
         let expected = self.expected_types(callee, sig, targs);
         let overlap = sig.map_or(Callbacks::InTurn, |s| s.callbacks);
+        let entered = if sig.is_some_and(|s| s.params.iter().any(|q| flow::callback_type(q.ty, &s.generics).is_some())) { self.entered_by(callee) } else { None };
+        if let Some(sig) = sig
+            && !sig.needs.is_empty()
+        {
+            self.check_declared_needs(callee, sig, targs, self.span(e));
+        }
         if !self.runs.is_empty() {
             self.services_used(callee, sig, targs, self.span(e));
         }
@@ -91,11 +97,12 @@ impl<'a> Checker<'a> {
                 closures = true;
                 self.hold(Val::NONE, a.value);
             } else if wanted == Some(FnKind::Once) {
+                self.check_given_callback(a.value, false, overlap, entered);
                 let v = self.callee_value(a.value);
                 self.hold(v, a.value);
             } else {
-                if overlap != Callbacks::InTurn && wanted == Some(FnKind::Many) {
-                    self.check_overlap(a.value, overlap);
+                if wanted.is_some() {
+                    self.check_given_callback(a.value, wanted == Some(FnKind::Many), overlap, entered);
                 }
                 self.argument(a, expected.map_or(Ty::ERROR, |x| x.get(i)));
                 let op = self.pending.last_mut().unwrap();
@@ -110,8 +117,8 @@ impl<'a> Checker<'a> {
             for (i, a) in list.iter().enumerate() {
                 if let Some((c, owned)) = self.closure_in(a.value) {
                     let cb = contract.callbacks.get(i).and_then(|c| c.as_ref()).cloned();
-                    let (mut v, err) = self.closure(a.value, c, cb.map(|cb| (cb, first)), overlap);
-                    if owned && !v.is_none() {
+                    let (mut v, err) = self.closure(a.value, c, cb.map(|cb| (cb, first)), (overlap, entered));
+                    if owned && !(v.is_none() && self.b.closures[c].captures.is_empty()) {
                         let region = self.allocate(self.span(a.value));
                         v.owned = self.union(v.owned, region);
                     }
@@ -156,28 +163,35 @@ impl<'a> Checker<'a> {
             self.use_service(s.subst(targs), span);
         }
         if let Callee::Value(f) = callee {
-            let overlap = self.runs.iter().map(|r| r.callbacks).max().unwrap();
-            if overlap != Callbacks::InTurn {
-                self.check_overlap(f, overlap);
+            for k in 0..self.runs.len() {
+                let Run { callbacks, entered, .. } = self.runs[k];
+                self.check_given_callback(f, true, callbacks, entered);
             }
         }
     }
-    fn check_overlap(&mut self, f: ExprId, overlap: Callbacks) {
-        let ok = match self.ty(f).kind() {
+    fn check_given_callback(&mut self, f: ExprId, repeated: bool, overlap: Callbacks, entered: Option<Entered>) {
+        match self.ty(f).kind() {
             TyKind::Closure(_, i, _) => {
-                if self.stateful.contains(i as usize) {
+                if repeated && overlap != Callbacks::InTurn && self.stateful.contains(i as usize) {
                     return self.report_overlap_state(f, overlap);
                 }
-                if overlap == Callbacks::Parallel && self.served.contains(i as usize) {
-                    self.report_shared_closure(f);
+                for k in 0..self.served.len() {
+                    let (c, service) = self.served[k];
+                    if c.0 == i {
+                        self.check_shared_service(service, self.provided_at(service), overlap, entered, self.span(f));
+                    }
                 }
-                true
             }
-            TyKind::Fn(ft) => ft.kind == FnKind::Owned && overlap != Callbacks::Parallel,
-            _ => !self.is_callback(self.ty(f)) || self.callbacks >= overlap,
-        };
-        if !ok {
-            self.report_overlap_state(f, overlap);
+            TyKind::Fn(FnTy { kind: FnKind::Owned, .. }) => {}
+            _ if !self.is_callback(self.ty(f)) => {}
+            _ => {
+                if self.callbacks < overlap {
+                    self.report_overlap_state(f, overlap);
+                }
+                if let Some(running) = entered.filter(|r| r.at == 0) {
+                    self.report_callback_reentry(f, running.service);
+                }
+            }
         }
     }
     fn is_callback(&self, t: Ty) -> bool {
@@ -202,7 +216,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn closure_in(&self, e: ExprId) -> Option<(ClosureId, bool)> {
+    pub fn closure_in(&self, e: ExprId) -> Option<(ClosureId, bool)> {
         match self.b.exprs[e].kind {
             ExprKind::Closure(c) => Some((c, false)),
             ExprKind::Coerce(Coercion::Closure, x) => self.closure_in(x).map(|c| (c.0, true)),
@@ -437,7 +451,7 @@ impl<'a> Checker<'a> {
         }
         site
     }
-    fn service_views(&mut self, service: Ty) -> Set {
+    pub fn service_views(&mut self, service: Ty) -> Set {
         let Some(h) = self.provides.iter().rev().find(|x| x.0 == service).map(|x| x.1) else {
             return self.token(Token::Caller { alloc: false });
         };
@@ -468,6 +482,9 @@ impl<'a> Checker<'a> {
         let fails_with_views = self.props(fails) & props::SLOTS != 0;
         if let Callee::Value(f) = callee {
             self.check_callback_arguments(f, first);
+        }
+        if let Callee::Service { service, .. } = callee {
+            self.service_views(service);
         }
         if k & props::SLOTS == 0 && !writes && !fails_with_views {
             return (Val::NONE, thrown);
@@ -544,7 +561,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, usize)>, overlap: Callbacks) -> (Val, Val) {
+    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, usize)>, (overlap, entered): (Callbacks, Option<Entered>)) -> (Val, Val) {
         let closure = &self.b.closures[c];
         let owned = closure.kind == FnKind::Owned;
         let mut captured = Val::NONE;
@@ -581,6 +598,7 @@ impl<'a> Checker<'a> {
             self.runs.push(Run {
                 closure: c,
                 callbacks: if given.is_some() { overlap } else { Callbacks::InTurn },
+                entered,
                 provides: provides as u32,
                 born: self.s.state.clock,
                 mark: head,
@@ -855,6 +873,12 @@ impl<'a> Checker<'a> {
         }
         self.require_mutable(pl, e);
     }
+}
+
+#[derive(Clone, Copy)]
+pub struct Entered {
+    pub service: Ty,
+    pub at: u32,
 }
 
 #[derive(Clone, Copy)]

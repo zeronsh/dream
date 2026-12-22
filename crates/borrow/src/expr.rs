@@ -162,7 +162,7 @@ impl<'a> Checker<'a> {
                 let ok = self.mask(v, x.ty);
                 self.otherwise(value, ok, block)
             }
-            ExprKind::Closure(c) => self.closure(e, c, None, Callbacks::InTurn).0,
+            ExprKind::Closure(c) => self.closure(e, c, None, (Callbacks::InTurn, None)).0,
             ExprKind::Assign { place, value } => self.assign(place, value, x.span),
             ExprKind::AssignOp { place, value, .. } => {
                 let pl = self.place(place);
@@ -264,7 +264,7 @@ impl<'a> Checker<'a> {
                 if let TyKind::Fn(ft) = self.ty(e).kind() {
                     self.check_reuse(a, ft.kind);
                 }
-                if v.is_none() {
+                if v.is_none() && self.closure_in(a).is_none_or(|(c, _)| self.b.closures[c].captures.is_empty()) {
                     return v;
                 }
                 let region = self.allocate(self.span(e));
@@ -403,7 +403,12 @@ impl<'a> Checker<'a> {
             StmtKind::Let { pat, init, els, mode } => self.let_stmt(pat, init, els, mode),
             StmtKind::Expr(e) => self.discard(e),
             StmtKind::Provide { service, handler, value } => {
-                let val = self.expr(value);
+                let mut val = self.expr(value);
+                for used in self.captured_services(service, self.ty(value)) {
+                    self.use_service(used, self.span(value));
+                    let seen = self.service_views(used);
+                    val.top = self.union(val.top, seen);
+                }
                 self.declare(handler, Cell { val, ..Cell::default() });
                 self.provides.push((service, handler));
             }

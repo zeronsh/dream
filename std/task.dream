@@ -508,6 +508,7 @@ pub service Io {
         Io.start()
         Instant { nanos: active_loop().peek().now() }
     }
+    @overlapping
     fn both<A, B, E, F>(a: once fn() -> A fails E, b: once fn() -> B fails F) -> (A, B)
         fails E, F
     {

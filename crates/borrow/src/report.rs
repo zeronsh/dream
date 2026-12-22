@@ -306,6 +306,11 @@ impl<'a> Checker<'a> {
     pub fn report_single_use(&mut self, e: ExprId) {
         self.report(Diag::error("E0512", self.span(e), "this closure moves what it captured, so it can run only once").note("it is expected to run any number of times here: copy what it needs inside the closure, or take a `once fn`"));
     }
+    pub fn report_kept_change(&mut self, l: LocalId, span: Span) {
+        let name = self.b.locals[l].name;
+        let d = Diag::error("E0517", span, format!("a `move` closure cannot change `{name}`, which it captured"));
+        self.report(d.label(self.b.locals[l].span, "captured from here").note(format!("stored callbacks may be called through read-only values: start with `var {name} = {name}` inside the closure for a fresh copy, or keep the state in a struct that is passed as `mut`")));
+    }
     pub fn report_shared_change(&mut self, l: LocalId, overlap: Callbacks, span: Span) {
         let name = self.b.locals[l].name;
         let d = Diag::error("E0513", span, format!("this closure cannot change `{name}`: {}", how_it_runs(overlap)));
@@ -316,9 +321,18 @@ impl<'a> Checker<'a> {
         let d = Diag::error("E0513", self.span(f), format!("`{name}` may change what it captured, but {}", how_it_runs(overlap)));
         self.report(d.note(format!("if `{name}` is a parameter, mark this function `@{}` so that callers know", if overlap == Callbacks::Parallel { "parallel" } else { "overlapping" })));
     }
-    pub fn report_shared_closure(&mut self, f: ExprId) {
-        let name = self.text(f).unwrap_or_else(|| "this closure".into());
-        self.report(Diag::error("E0514", self.span(f), format!("`{name}` uses a service, which cannot be shared by several threads")).note("return what is needed and use the service after the parallel part"));
+    pub fn report_reentry(&mut self, used: Ty, running: Ty, span: Span) {
+        let (used, name) = (self.p.ty_str(used), self.p.ty_str(running));
+        let msg = if used == name { format!("`{name}` is used again while one of its own methods is still running") } else { format!("`{used}` may use `{name}`, one of whose methods is still running") };
+        self.report(Diag::error("E0515", span, msg).note(format!("the handler of `{name}` could change under the running method: collect what is needed first, and use `{used}` after the call")));
+    }
+    pub fn report_callback_reentry(&mut self, f: ExprId, running: Ty) {
+        let (f_name, name) = (self.text(f).unwrap_or_else(|| "this callback".into()), self.p.ty_str(running));
+        self.report(Diag::error("E0515", self.span(f), format!("`{f_name}` may use `{name}`, one of whose methods is still running")).note(format!("collect the results of `{name}` first, and call `{f_name}` after that")));
+    }
+    pub fn report_paused_service(&mut self, service: Ty, span: Span) {
+        let name = self.p.ty_str(service);
+        self.report(Diag::error("E0516", span, format!("`{name}` cannot be shared by overlapping runs: its handler may pause in the middle of a method")).note(format!("another run could then change the handler: write `provide {name} = ..` inside the closure, or use `{name}` outside of it")));
     }
     pub fn report_shared_service(&mut self, service: Ty, span: Span) {
         let name = self.p.ty_str(service);

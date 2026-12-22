@@ -36,7 +36,7 @@ fn e0513_through_another(xs: [u32]) -> u32 {
 }
 fn e0513_unknown_callback(xs: [u32], f: fn(u32)) { xs.par_each(f) }
 fn e0513_unknown_callback_inside(xs: [u32], f: fn(u32)) { xs.par_each(|x| f(x)) }
-fn e0513_stored_callback(a: Adder, xs: [u32]) {
+fn stored_callback(a: Adder, xs: [u32]) {
     xs.par_each(|x| { let y = (a.change)(x) })
 }
 fn e0514_service(xs: [u32])

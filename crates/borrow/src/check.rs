@@ -1,3 +1,4 @@
+use crate::call::Entered;
 use crate::flow::{self, Flow, Flows, Sources};
 use crate::path::{Path, Step};
 use crate::props::{self, LENDS, Props, is_scalar};
@@ -68,6 +69,7 @@ pub struct Loop {
 
 pub struct Run {
     pub callbacks: Callbacks,
+    pub entered: Option<Entered>,
     pub provides: u32,
     pub closure: ClosureId,
     pub born: u32,
@@ -120,7 +122,7 @@ pub struct Checker<'a> {
     pub mutated: BitSet,
     pub single_use: BitSet,
     pub stateful: BitSet,
-    pub served: BitSet,
+    pub served: Vec<(ClosureId, Ty)>,
     pub callbacks: Callbacks,
     pub joining: bool,
     pub pinned: bool,
@@ -169,7 +171,7 @@ impl<'a> Checker<'a> {
             mutated: BitSet::new(n),
             single_use: BitSet::new(b.closures.len()),
             stateful: BitSet::new(b.closures.len()),
-            served: BitSet::new(b.closures.len()),
+            served: vec![],
             callbacks: p.fns.get(&Flows::contract(p, def).0).map_or(Callbacks::InTurn, |s| s.callbacks),
             joining: false,
             pinned: false,
@@ -234,7 +236,7 @@ impl<'a> Checker<'a> {
         self.locals.push(l.0);
         let local = &self.b.locals[l];
         let k = self.props(local.ty);
-        if k & props::SLOTS != 0 || !c.place.is_empty() {
+        if k & props::SLOTS != 0 || !c.place.is_empty() || !c.val.is_none() {
             self.holders.push(l.0);
         }
         if k & props::STORES_LINEAR != 0 && self.reach {
@@ -309,7 +311,7 @@ impl<'a> Checker<'a> {
     #[inline]
     pub fn disturb(&mut self, root: u32, path: Path, how: Access, span: Span) {
         if !self.runs.is_empty() {
-            self.log_capture(root, path, how != Access::Read, span);
+            self.log_capture(root, path, how, span);
         }
         let lent = if how == Access::Read { self.s.tokens.is_lent_exclusively(root) } else { self.s.tokens.is_lent(root) };
         if lent {
@@ -322,37 +324,30 @@ impl<'a> Checker<'a> {
             self.kill(root, path, death, span);
         }
     }
-    fn log_capture(&mut self, root: u32, path: Path, exclusive: bool, span: Span) {
+    fn log_capture(&mut self, root: u32, path: Path, how: Access, span: Span) {
+        let exclusive = how != Access::Read;
         if !self.is_body_local(root) {
             return;
         }
         let born = self.s.state.born[root as usize];
         let mut overlap = Callbacks::InTurn;
+        let mut kept = false;
         for r in self.runs.iter_mut().rev() {
             if born > r.born {
                 break;
             }
-            overlap = overlap.max(r.callbacks);
+            kept |= self.b.closures[r.closure].kind == FnKind::Owned && matches!(how, Access::Write | Access::Borrow);
+            if self.b.closures[r.closure].kind != FnKind::Once {
+                overlap = overlap.max(r.callbacks);
+            }
             if !r.log.contains(&(root, path, exclusive)) {
                 r.log.push((root, path, exclusive));
             }
         }
-        if exclusive && overlap != Callbacks::InTurn {
+        if kept {
+            self.report_kept_change(LocalId(root), span);
+        } else if exclusive && overlap != Callbacks::InTurn {
             self.report_shared_change(LocalId(root), overlap, span);
-        }
-    }
-    pub fn use_service(&mut self, service: Ty, span: Span) {
-        let at = self.provides.iter().rposition(|x| x.0 == service).map_or(0, |i| i as u32 + 1);
-        for k in (0..self.runs.len()).rev() {
-            if at > self.runs[k].provides {
-                break;
-            }
-            let c = self.runs[k].closure.0 as usize;
-            let known = self.served.contains(c);
-            self.served.insert(c);
-            if !known && self.runs[k].callbacks == Callbacks::Parallel {
-                return self.report_shared_service(service, span);
-            }
         }
     }
 

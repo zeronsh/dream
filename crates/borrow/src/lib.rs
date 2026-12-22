@@ -2,6 +2,7 @@ mod call;
 mod check;
 mod expr;
 mod flow;
+mod handlers;
 mod path;
 mod pattern;
 mod pin;

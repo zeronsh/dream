@@ -1,3 +1,4 @@
+use crate::handlers::Handlers;
 use crate::props::{self, LENDS, Props, is_scalar};
 use dream_base::{Symbol, sym};
 use dream_thir::*;
@@ -529,10 +530,14 @@ pub struct Flows<'p> {
     pub bodies: &'p dyn Bodies,
     of_def: Vec<OnceLock<Box<Flow>>>,
     pinned: Vec<OnceLock<bool>>,
+    handlers: OnceLock<Handlers>,
 }
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
-        Flows { bodies, of_def: (0..p.defs.len()).map(|_| OnceLock::new()).collect(), pinned: (0..p.defs.len()).map(|_| OnceLock::new()).collect() }
+        Flows { bodies, of_def: (0..p.defs.len()).map(|_| OnceLock::new()).collect(), pinned: (0..p.defs.len()).map(|_| OnceLock::new()).collect(), handlers: OnceLock::new() }
+    }
+    pub fn handlers(&self, p: &Program) -> &Handlers {
+        self.handlers.get_or_init(|| Handlers::new(p))
     }
     pub fn pinned(&self, d: DefId) -> Option<bool> {
         self.pinned[d.0 as usize].get().copied()

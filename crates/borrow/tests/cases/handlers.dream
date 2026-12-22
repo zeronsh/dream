@@ -1,0 +1,187 @@
+use std.task.Io
+service Db {
+    fn each(f: fn(str))
+    fn add(s: str)
+    fn with(f: once fn())
+}
+service Log { fn say(s: str) }
+service Table { fn rows(f: fn(u32)) }
+struct Mem { rows: Vec<String> }
+impl Db for Mem {
+    fn each(self, f: fn(str)) { for r in self.rows { f(r) } }
+    fn add(mut self, s: str) needs Alloc { self.rows.push(s.to_string()) }
+    fn with(self, f: once fn()) { f() }
+}
+struct DbLog { n: u32 }
+impl Log for DbLog { fn say(mut self, s: str) needs Db { Db.add(s) } }
+struct Quiet { n: u32 }
+struct Fixed { rows: [u32; 3] }
+impl Table for Fixed { fn rows(self, f: fn(u32)) { for r in self.rows { f(r) } } }
+
+fn e0515_same_handler() needs Db {
+    Db.each(|r| Db.add("more"))
+}
+fn e0515_same_handler_once() needs Db {
+    Db.with(|| Db.add("more"))
+}
+fn e0515_local_handler()
+    needs Alloc
+{
+    provide Db = Mem { rows: [] }
+    Db.each(|r| Db.add(r))
+}
+fn e0515_through_other()
+    needs Alloc
+{
+    provide Db = Mem { rows: [] }
+    provide Log = DbLog { n: 0 }
+    Db.each(|r| Log.say(r))
+}
+fn e0515_through_unknown_other() needs Db, Log {
+    Db.each(|r| Log.say(r))
+}
+fn note(s: str) needs Log { Log.say(s) }
+fn e0515_through_function() needs Db, Log {
+    Db.each(|r| note(r))
+}
+fn e0515_provided_inside() needs Db {
+    Db.each(|r| {
+        provide Log = DbLog { n: 0 }
+        Log.say(r)
+    })
+}
+fn e0515_named_closure() needs Db {
+    let more = |r: str| Db.add(r)
+    Db.each(more)
+}
+fn e0515_unknown_callback(f: fn(str)) needs Db { Db.each(f) }
+fn e0515_unknown_callback_inside(f: fn(str)) needs Db { Db.each(|r| f(r)) }
+fn callback_for_own_handler(f: fn(str))
+    needs Alloc
+{
+    provide Db = Mem { rows: [] }
+    Db.each(f)
+}
+fn older_handler_is_separate() needs Log, Alloc {
+    provide Db = Mem { rows: [] }
+    Db.each(|r| Log.say(r))
+}
+fn inner_handler_is_separate() needs Db, Alloc {
+    Db.each(|r| {
+        provide Db = Mem { rows: [] }
+        Db.add(r)
+    })
+}
+fn read_only_handlers_nest() -> u32
+    needs Table
+{
+    var n = 0u32
+    Table.rows(|a| Table.rows(|b| n += a * b))
+    n
+}
+
+service Sink { fn put(x: u32) }
+struct Collect { into: mut Vec<u32> }
+impl Sink for Collect {
+    fn put(mut self, x: u32) needs Alloc { self.into.push(x) }
+}
+struct Twice { n: u32 }
+service Double { fn put2(x: u32) }
+impl Double for Twice {
+    fn put2(mut self, x: u32) needs Sink {
+        Sink.put(x)
+        Sink.put(x)
+    }
+}
+fn e0502_reads_what_the_handler_holds() -> u32
+    needs Alloc
+{
+    var seen: Vec<u32> = [1, 2]
+    provide Sink = Collect { into: mut seen }
+    let first = seen[..1]
+    Sink.put(3)
+    first[0]
+}
+fn e0502_reads_behind_two_handlers() -> u32
+    needs Alloc
+{
+    var seen: Vec<u32> = [1, 2]
+    provide Sink = Collect { into: mut seen }
+    provide Double = Twice { n: 0 }
+    let first = seen[..1]
+    Double.put2(3)
+    first[0]
+}
+fn reads_after_the_handler() -> u32
+    needs Alloc
+{
+    var seen: Vec<u32> = [1, 2]
+    {
+        provide Sink = Collect { into: mut seen }
+        Sink.put(3)
+    }
+    seen[2]
+}
+
+service Pool { fn get(n: u32) -> u32 fails Cancelled }
+struct Slow { last: u32 }
+impl Pool for Slow {
+    fn get(mut self, n: u32) -> u32 needs Io fails Cancelled {
+        Io.yield()?
+        self.last = n
+        n
+    }
+}
+fn e0516_shared_by_tasks() -> (u32, u32)
+    needs Pool, Io
+    fails Cancelled
+{
+    Io.both(|| Pool.get(1)?, || Pool.get(2)?)?
+}
+fn own_pool_per_task() -> (u32, u32)
+    needs Io
+    fails Cancelled
+{
+    Io.both(|| 1, || {
+        provide Pool = Slow { last: 0 }
+        Pool.get(2)?
+    })?
+}
+fn tasks_change_separate_things() -> u32
+    needs Io
+{
+    var a = 0u32
+    var b = 0u32
+    Io.both(|| a = 1, || b = 2)
+    a + b
+}
+
+struct Held { f: move fn(u32) -> u32 }
+fn e0517_owned_state()  -> Held
+    needs Alloc
+{
+    var n = 0u32
+    Held { f: move |x| {
+        n += x
+        n
+    } }
+}
+fn owned_copy() -> Held
+    needs Alloc
+{
+    let n = 5u32
+    Held { f: move |x| {
+        var m = n
+        m += x
+        m
+    } }
+}
+fn e0504_owned_in_a_local_arena() -> Held {
+    provide Alloc = Arena.new(4096)
+    let n = 5u32
+    Held { f: move |x| n + x }
+}
+fn owned_without_captures() -> Held {
+    provide Alloc = Arena.new(4096)
+    Held { f: move |x| x + 1 }
+}
