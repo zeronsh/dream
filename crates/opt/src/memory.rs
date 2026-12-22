@@ -115,6 +115,7 @@ impl Memory<'_> {
                 known.ty = ty;
             }
             known.place.frozen &= place.frozen;
+            known.place.apart &= place.apart;
             if known.place.alias != place.alias {
                 known.place.alias = AliasId::NONE;
             }

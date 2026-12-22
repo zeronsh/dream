@@ -193,3 +193,14 @@ fn valid_checks_the_whole_range() {
     assert_eq!(run(src, &[Val::i64(0)]), Outcome::Returned(vec![]));
     is_ub(run(src, &[Val::i64(13)]), "out-of-bounds");
 }
+
+#[test]
+fn accesses_apart_from_the_context() {
+    let main = |second: &str| {
+        format!(
+            "func @g(v0: ptr nonnull ctx deref 8 align 8, v1: ptr) -> i64 {{\nb0:\n v2 = iconst.i64 1\n store v2, v1 + 0 align 8 apart\n v3 = load.i64 v0 + 0 align 8\n ret v3\n}}\nfunc @f() -> i64 {{\n slot s0 16 align 8\nb0:\n v0 = slotaddr s0+0\n v1 = slotaddr s0+8\n v2 = iconst.i64 3\n store v2, v0 + 0 align 8\n v3 = call @g(v0, {second})\n ret v3\n}}"
+        )
+    };
+    is_ub(run(&main("v0"), &[]), "apart from the context");
+    assert_eq!(run(&main("v1"), &[]), Outcome::Returned(vec![Val::i64(3)]));
+}

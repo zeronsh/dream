@@ -68,7 +68,7 @@ fn collect_writes(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Writes> {
 }
 
 fn speculative(mem: Mem) -> Mem {
-    Mem { align_log2: 0, flags: mem.flags & !Mem::INVARIANT, alias: AliasId::NONE }
+    Mem { align_log2: 0, flags: mem.flags & !(Mem::INVARIANT | Mem::APART), alias: AliasId::NONE }
 }
 
 fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
@@ -283,6 +283,9 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
                 if c.mem.alias != mem.alias {
                     c.mem.alias = AliasId::NONE;
                 }
+                if !mem.has(Mem::APART) {
+                    c.mem.flags &= !Mem::APART;
+                }
             } else if cells.len() < 16 {
                 let root = alias.root.get(ptr).copied().unwrap_or(Root::Foreign);
                 cells.push(Cell { addr, ty, ptr, off, mem, root, same_claims: true, events: vec![] });
@@ -304,7 +307,7 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
         .collect();
     let mut keep = vec![];
     for mut c in cells {
-        let me = Loc { addr: c.addr, size: Some(c.ty.bytes() as u64), root: c.root, alias: c.mem.alias, frozen: false };
+        let me = Loc { addr: c.addr, size: Some(c.ty.bytes() as u64), root: c.root, alias: c.mem.alias, frozen: false, apart: c.mem.has(Mem::APART) };
         let mut hits = 0;
         for (o, ls) in others.iter().zip(&locs) {
             let (b, k) = (o.0, o.1);
@@ -368,7 +371,7 @@ impl Flow {
             cold * 8f64.powi((n.loops.depth(b) - base_depth).min(4) as i32)
         };
         let has_store = c.events.iter().any(|e| matches!(e.2, Event::Store(_)));
-        let me = Loc { addr: c.addr, size: Some(c.ty.bytes() as u64), root: c.root, alias: c.mem.alias, frozen: false };
+        let me = Loc { addr: c.addr, size: Some(c.ty.bytes() as u64), root: c.root, alias: c.mem.alias, frozen: false, apart: c.mem.has(Mem::APART) };
         let owned = match c.root {
             Root::Slot(_) => true,
             Root::Param(k) => f.sig.params[k as usize].has(Param::NOALIAS | Param::UNSHARED),
@@ -505,7 +508,7 @@ fn apply(
     inserts: &mut FxHashMap<Block, Vec<(u32, u32, InstId)>>,
     repl: &mut Subst,
 ) {
-    let mem = Mem { flags: c.mem.flags & (Mem::DEREF | Mem::INVARIANT), ..c.mem };
+    let mem = Mem { flags: c.mem.flags & (Mem::DEREF | Mem::INVARIANT | Mem::APART), ..c.mem };
     let mem = if flow.guaranteed && c.same_claims { mem } else { speculative(mem) };
     let mut seq = inserts.values().map(|v| v.len() as u32).sum::<u32>();
     let mut place = |b: Block, at: u32, i: InstId| {

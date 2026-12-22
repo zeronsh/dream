@@ -20,6 +20,8 @@ pub struct Place {
     pub alias: AliasId,
     pub frozen: bool,
     pub private: bool,
+    pub apart: bool,
+    context: bool,
     noalias: bool,
     fixed: bool,
     scale: u32,
@@ -54,6 +56,7 @@ pub struct Pointers<'a> {
     captured_params: BitSet,
     noalias: u64,
     readonly: u64,
+    context: Option<u32>,
 }
 
 impl<'a> Pointers<'a> {
@@ -66,6 +69,7 @@ impl<'a> Pointers<'a> {
             captured_params: BitSet::new(f.sig.params.len()),
             noalias: flag(Param::NOALIAS),
             readonly: flag(Param::READONLY),
+            context: f.sig.params.iter().position(|p| p.has(Param::CTX)).map(|k| k as u32),
         };
         for (k, v) in f.blocks[Function::ENTRY].params.iter().enumerate() {
             if f.ty(*v).is_ptr() {
@@ -161,7 +165,7 @@ impl<'a> Pointers<'a> {
             at += disp as i64;
         }
         let from_root = self.offset(ptr);
-        Place { ptr, off, size, alias: mem.alias, frozen, private: self.private(root), noalias: self.is_noalias(root), fixed: from_root.is_some(), scale, root, base, index, at, from_root: from_root.unwrap_or(0) + off }
+        Place { ptr, off, size, alias: mem.alias, frozen, private: self.private(root), apart: mem.has(Mem::APART), context: self.is_context(root), noalias: self.is_noalias(root), fixed: from_root.is_some(), scale, root, base, index, at, from_root: from_root.unwrap_or(0) + off }
     }
     pub fn anywhere(&self, f: &Function, ptr: Value) -> Place {
         self.place(f, ptr, i64::MIN / 4, UNBOUNDED / 2, Mem::align(1))
@@ -176,6 +180,9 @@ impl<'a> Pointers<'a> {
     fn is_noalias(&self, r: Root) -> bool {
         matches!(r, Root::Param(k) if k < 64 && self.noalias >> k & 1 != 0)
     }
+    pub fn is_context(&self, r: Root) -> bool {
+        matches!(r, Root::Param(k) if self.context == Some(k))
+    }
     pub fn private(&self, r: Root) -> bool {
         (matches!(r, Root::Slot(_)) || self.is_noalias(r)) && !self.is_captured(r)
     }
@@ -184,7 +191,7 @@ impl<'a> Pointers<'a> {
             let owned = |x: &Place, y: &Place| {
                 x.private || x.noalias && y.root != Root::Unknown || matches!((x.root, y.root), (Root::Slot(_), Root::Slot(_) | Root::Global(_) | Root::Param(_)) | (Root::Global(_), Root::Global(_)))
             };
-            if owned(a, b) || owned(b, a) {
+            if owned(a, b) || owned(b, a) || a.apart && b.context || b.apart && a.context {
                 return false;
             }
         } else if a.root != Root::Unknown && a.fixed && b.fixed {

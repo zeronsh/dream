@@ -157,6 +157,7 @@ pub struct Fx<'a, 'c> {
     pub sigs: Vec<Sig>,
     pub writebacks: Vec<Writeback>,
     pub suspends: crate::machine::Suspends,
+    pub apart: u8,
 }
 
 pub const NO_ENV: u32 = u32::MAX;
@@ -186,6 +187,7 @@ where
             sigs: vec![],
             writebacks: vec![],
             suspends: Default::default(),
+            apart: if abi.sig.params.iter().any(|p| p.has(Param::CTX)) { Mem::APART } else { 0 },
         }
     }
 
@@ -325,7 +327,7 @@ where
             };
         }
         let (p, off) = self.base_of(a);
-        self.b.load(ty, p, off, Mem::natural(ty))
+        self.b.load(ty, p, off, Mem::natural(ty).with(self.apart))
     }
     pub fn store(&mut self, a: Addr, v: Value) {
         if self.b.dead() {
@@ -333,7 +335,7 @@ where
         }
         let ty = self.b.ty(v);
         let (p, off) = self.base_of(a);
-        self.b.store(v, p, off, Mem::natural(ty));
+        self.b.store(v, p, off, Mem::natural(ty).with(self.apart));
     }
     pub fn load_all(&mut self, a: Addr, l: Lay) -> Vals {
         l.comps.iter().map(|c| self.load(a.add(c.off), c.ty)).collect()

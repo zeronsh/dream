@@ -189,6 +189,7 @@ impl Mem {
     pub const INVARIANT: u8 = 2;
     pub const DEREF: u8 = 4;
     pub const NONTEMPORAL: u8 = 8;
+    pub const APART: u8 = 16;
     pub const fn align(bytes: u32) -> Mem {
         Mem { align_log2: bytes.trailing_zeros() as u8, flags: 0, alias: AliasId::NONE }
     }

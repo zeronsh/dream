@@ -14,6 +14,8 @@ pub struct Objects {
     pub readonly: FxHashSet<u32>,
     pub globals: Vec<Global>,
     pub classes: FxHashMap<T, Vec<(u32, u32)>>,
+    pub context: Option<u32>,
+    pub apart: FxHashSet<T>,
     pub speculable: FxHashMap<T, (u64, u8)>,
 }
 
@@ -166,7 +168,8 @@ impl Terms {
     }
     pub fn separate(&self, a: T, b: T) -> bool {
         if let (Some(x), Some(y)) = (self.root(a), self.root(b)) {
-            if self.apart(x, y, 0) {
+            let context = |t: T| matches!(self.op(t), Op::Param(p) if self.objects.context == Some(p));
+            if self.apart(x, y, 0) || self.objects.apart.contains(&a) && context(y) || self.objects.apart.contains(&b) && context(x) {
                 return true;
             }
         }

@@ -555,6 +555,8 @@ impl P {
                 m.flags |= Mem::DEREF;
             } else if self.eat_id("nontemporal") {
                 m.flags |= Mem::NONTEMPORAL;
+            } else if self.eat_id("apart") {
+                m.flags |= Mem::APART;
             } else if self.eat_id("alias") {
                 let a = self.id()?;
                 m.alias = a.strip_prefix('a').and_then(|n| n.parse().ok()).map_or_else(|| self.err("expected aN"), |n| Ok(AliasId(n)))?;

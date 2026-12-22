@@ -196,13 +196,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return self.dead_place(l);
         }
+        let apart = std::mem::take(&mut self.apart);
         let (place, hl) = self.handler_value(node);
         if self.cx.p.sig(def).has_self {
             let mode = self.cx.p.sig(def).params[0].mode;
             ops.insert(0, Operand { place, lay: hl, mode });
         }
         let env = self.handler_env(node, def, a);
-        self.call_with(def, a, ops, env, l, dst, on_fail)
+        let result = self.call_with(def, a, ops, env, l, dst, on_fail);
+        self.apart = apart;
+        result
     }
     fn handler_value(&mut self, node: EnvNode) -> (Place, Lay) {
         let rl = self.lay(node.ty);

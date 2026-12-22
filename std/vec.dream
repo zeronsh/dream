@@ -55,6 +55,7 @@ impl<T> Vec<T> {
         self.ptr = p.cast<T>()
         self.cap = cap
     }
+    @cold
     @noinline
     fn grow_for(mut self, extra: usize)
         needs Alloc

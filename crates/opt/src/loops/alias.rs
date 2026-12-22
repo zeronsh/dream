@@ -18,6 +18,7 @@ pub struct Loc {
     pub root: Root,
     pub alias: AliasId,
     pub frozen: bool,
+    pub apart: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -26,6 +27,7 @@ pub struct Access {
     pub off: i32,
     pub size: Option<u64>,
     pub alias: AliasId,
+    pub apart: bool,
     pub invariant: bool,
     pub write: bool,
 }
@@ -48,11 +50,11 @@ pub enum Effect {
 
 pub fn effect_of(f: &Function, op: &Inst) -> Effect {
     let len = |v: Value| f.as_iconst(v).map(|c| c as u64);
-    let at = |ptr, size, write| Some(Access { ptr, off: 0, size, alias: AliasId::NONE, invariant: false, write });
+    let at = |ptr, size, write| Some(Access { ptr, off: 0, size, alias: AliasId::NONE, apart: false, invariant: false, write });
     match *op {
         Inst::Load(_, _, _, m) | Inst::Store(_, _, _, m) if m.has(Mem::VOLATILE) => Effect::Opaque,
-        Inst::Load(ty, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(ty.bytes() as u64), alias: m.alias, invariant: m.has(Mem::INVARIANT), write: false }), None]),
-        Inst::Store(v, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(f.ty(v).bytes() as u64), alias: m.alias, invariant: false, write: true }), None]),
+        Inst::Load(ty, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(ty.bytes() as u64), alias: m.alias, apart: m.has(Mem::APART), invariant: m.has(Mem::INVARIANT), write: false }), None]),
+        Inst::Store(v, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(f.ty(v).bytes() as u64), alias: m.alias, apart: m.has(Mem::APART), invariant: false, write: true }), None]),
         Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) => Effect::Access([at(d, len(n), true), at(s, len(n), false)]),
         Inst::MemSet(d, _, n, _) => Effect::Access([at(d, len(n), true), None]),
         Inst::MemEq(a, b, n) | Inst::MemCmp(a, b, n) => Effect::Access([at(a, len(n), false), at(b, len(n), false)]),
@@ -183,7 +185,7 @@ impl<'a> Alias<'a> {
                 Root::Global(g) => !self.m.globals[g].writable,
                 _ => false,
             };
-        Loc { addr: s.poly(a.ptr).plus(a.off as i64), size: a.size, root, alias: a.alias, frozen }
+        Loc { addr: s.poly(a.ptr).plus(a.off as i64), size: a.size, root, alias: a.alias, frozen, apart: a.apart }
     }
     fn noalias(&self, f: &Function, r: Root) -> bool {
         matches!(r, Root::Param(k) if f.sig.params[k as usize].has(Param::NOALIAS))
@@ -215,7 +217,7 @@ impl<'a> Alias<'a> {
         f.alias_disjoint(a, b, self.depth)
     }
     pub fn never_overlap(&self, f: &Function, a: &Loc, b: &Loc) -> bool {
-        self.classes_disjoint(f, a.alias, b.alias) || self.roots_disjoint(f, a.root, b.root)
+        self.classes_disjoint(f, a.alias, b.alias) || self.roots_disjoint(f, a.root, b.root) || a.apart && is_context(f, b.root) || b.apart && is_context(f, a.root)
     }
     pub fn disjoint_now(&self, f: &Function, a: &Loc, b: &Loc) -> bool {
         if self.never_overlap(f, a, b) {
@@ -293,4 +295,8 @@ impl<'a> Alias<'a> {
             };
         base && l.addr.c >= 0 && l.addr.c as u64 + size <= limit
     }
+}
+
+pub fn is_context(f: &Function, r: Root) -> bool {
+    matches!(r, Root::Param(k) if f.sig.params[k as usize].has(Param::CTX))
 }

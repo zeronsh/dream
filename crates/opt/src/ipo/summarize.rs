@@ -217,6 +217,7 @@ pub fn classify(f: &mut Function, cfg: &Cfg, ptrs: &Pointers) {
     let noalias: Vec<u32> = (0..f.sig.params.len() as u32).filter(|k| f.sig.params[*k as usize].has(Param::NOALIAS)).collect();
     let settled = noalias.iter().all(|k| !ptrs.is_captured(Root::Param(*k)));
     let (mut stores, mut frozen, mut accesses) = (false, false, 0);
+    let mut apart = false;
     let is_frozen = |f: &Function, p: Value, m: Mem| m.has(Mem::INVARIANT) || matches!(ptrs.root(p), Root::Param(k) if f.sig.params[k as usize].has(Param::READONLY));
     for &b in &cfg.rpo {
         for &i in &f.blocks[b].insts {
@@ -224,20 +225,22 @@ pub fn classify(f: &mut Function, cfg: &Cfg, ptrs: &Pointers) {
                 Inst::Load(_, p, _, m) => {
                     accesses += 1;
                     frozen |= is_frozen(f, p, m);
+                    apart |= m.has(Mem::APART);
                 }
-                Inst::Store(..) => {
+                Inst::Store(.., m) => {
                     accesses += 1;
                     stores = true;
+                    apart |= m.has(Mem::APART);
                 }
                 _ => {}
             }
         }
     }
-    if !stores || accesses < 2 || noalias.is_empty() && !frozen {
+    if !stores || accesses < 2 || noalias.is_empty() && !frozen && !apart {
         return;
     }
     let fresh = f.alias.iter().map(|a| a.domain + 1).max().unwrap_or(0);
-    let mut made: Vec<((AliasId, u32, u32), AliasId)> = vec![];
+    let mut made: Vec<((AliasId, u32, u32, u32), AliasId)> = vec![];
     for &b in &cfg.rpo {
         for k in 0..f.blocks[b].insts.len() {
             let i = f.blocks[b].insts[k];
@@ -259,12 +262,17 @@ pub fn classify(f: &mut Function, cfg: &Cfg, ptrs: &Pointers) {
                 (false, true) => 0,
                 (false, false) => NONE,
             };
-            let key = (m.alias, owner, access);
+            let side = match m.has(Mem::APART) {
+                true => 0,
+                false if apart && ptrs.is_context(ptrs.root(p)) => 1,
+                false => NONE,
+            };
+            let key = (m.alias, owner, access, side);
             let id = match made.iter().find(|e| e.0 == key) {
                 Some(e) => e.1,
                 None => {
                     let mut id = m.alias;
-                    for (domain, class) in [(fresh, owner), (fresh + 1, access)] {
+                    for (domain, class) in [(fresh, owner), (fresh + 1, access), (fresh + 2, side)] {
                         if class != NONE {
                             id = f.alias.push(AliasClass { domain, class, depth: 0, parent: id });
                         }

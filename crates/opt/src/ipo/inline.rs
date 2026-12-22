@@ -137,6 +137,9 @@ fn splice(f: &mut Function, g: &Function, s: &Site, claims_hold: bool) {
         (args, After::Call(cont))
     };
     let args = f.vals[args].to_vec();
+    let context = |f: &Function| f.sig.params.iter().position(|p| p.has(Param::CTX));
+    let same_context = context(g).is_some_and(|k| context(f).is_some_and(|c| f.blocks[Function::ENTRY].params[c] == args[k]));
+    let kept = if same_context { !(Mem::INVARIANT | Mem::DEREF) } else { !(Mem::INVARIANT | Mem::DEREF | Mem::APART) };
     let (vbase, ibase, bbase) = (f.values.len() as u32, f.insts.len() as u32, f.blocks.len() as u32);
     let (lbase, cbase, kbase, sbase, abase) = (f.vals.raw.len() as u32, f.cases.raw.len() as u32, f.consts.len() as u32, f.slots.len() as u32, f.alias.len() as u32);
     let val = |v: Value| if v.0 < np { args[v.0 as usize] } else { Value(v.0 - np + vbase) };
@@ -171,7 +174,7 @@ fn splice(f: &mut Function, g: &Function, s: &Site, claims_hold: bool) {
             Inst::Vconst(_, c) | Inst::Shuffle(_, _, c) => c.0 += kbase,
             Inst::SlotAddr(slot, _) => slot.0 += sbase,
             Inst::Load(.., m) | Inst::Store(.., m) => {
-                m.flags &= !(Mem::INVARIANT | Mem::DEREF);
+                m.flags &= kept;
                 if !claims_hold {
                     m.alias = AliasId::NONE;
                 } else if m.alias.is_some() {

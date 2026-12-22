@@ -424,6 +424,15 @@ impl<'m> Machine<'m> {
     }
 
     fn alias(&mut self, f: &Function, mem: Mem, p: &Val, off: i64, len: u64, write: bool) -> Res<()> {
+        if mem.has(Mem::APART)
+            && let Some(k) = f.sig.params.iter().position(|p| p.has(Param::CTX))
+        {
+            let context = self.mem.absolute(&self.get(f.blocks[Function::ENTRY].params[k]), 0);
+            let at = self.mem.absolute(p, off);
+            if at < context + f.sig.params[k].deref as u64 && context < at + len {
+                return ub("an access that is apart from the context touches it");
+            }
+        }
         if mem.alias.is_none() {
             return Ok(());
         }

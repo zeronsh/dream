@@ -32,6 +32,7 @@ pub struct Side<'a> {
     pub live: IndexVec<Block, Vec<Value>>,
     pub classes: FxHashSet<(T, u32, u32, u32)>,
     pub invariant: FxHashSet<T>,
+    pub apart: FxHashSet<T>,
 }
 
 type Reaching = Option<(Vec<T>, T)>;
@@ -359,6 +360,12 @@ impl Run<'_, '_> {
                         e.push((domain, class));
                     }
                 }
+            }
+        }
+        if m.has(Mem::APART) {
+            self.s.apart.insert(p);
+            if self.s.first {
+                self.t.objects.apart.insert(p);
             }
         }
         if m.has(Mem::DEREF) && self.s.first && !write {

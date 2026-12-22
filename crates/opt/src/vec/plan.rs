@@ -629,7 +629,7 @@ impl<'a> Planner<'a, '_> {
                 if mem.has(Mem::VOLATILE | Mem::NONTEMPORAL) || ty.is_vector() {
                     no!("access {i}");
                 }
-                let a = Access { ptr, off, size: Some(ty.bytes() as u64), alias: mem.alias, invariant: mem.has(Mem::INVARIANT), write: store.is_some() };
+                let a = Access { ptr, off, size: Some(ty.bytes() as u64), alias: mem.alias, apart: mem.has(Mem::APART), invariant: mem.has(Mem::INVARIANT), write: store.is_some() };
                 let loc = self.alias.loc(self.s, &a);
                 let size = ty.bytes() as i64;
                 let affine = loc.addr.split_iter(self.l).filter(|(r, _)| self.s.n.invariant(self.l, r)).and_then(|(r, s)| Some((r, s.as_const()?)));

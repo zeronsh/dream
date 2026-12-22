@@ -121,6 +121,9 @@ fn objects(m: &Module, a: &Function, b: &Function, map: &[u32]) -> Objects {
         if p.has(Param::READONLY) {
             o.readonly.insert(k);
         }
+        if p.has(Param::CTX) {
+            o.context = Some(k);
+        }
         if ea.params.contains(k as usize) || eb.params.contains(k as usize) {
             o.kept.insert(k);
         }
@@ -153,7 +156,7 @@ impl<'a> Prover<'a> {
         let map = slot_map(before, after);
         let mut e = Engine::default();
         e.t.objects = objects(m, before, after, &map);
-        let side = |f: &'a Function, first, slots, cuts| Side { m, f, first, slots, cuts, live: liveness(f), classes: FxHashSet::default(), invariant: FxHashSet::default() };
+        let side = |f: &'a Function, first, slots, cuts| Side { m, f, first, slots, cuts, live: liveness(f), classes: FxHashSet::default(), invariant: FxHashSet::default(), apart: FxHashSet::default() };
         let own = (0..before.slots.len() as u32).collect();
         Prover { e, a: side(before, true, own, cuts.0), b: side(after, false, map, cuts.1), pairs: vec![], memo: FxHashMap::default(), walks: 0, fresh: 0, errors: 0 }
     }
@@ -221,6 +224,9 @@ impl<'a> Prover<'a> {
             if !(0..=*depth).any(|k| self.a.classes.contains(&(*p, *d, *c, k))) {
                 return Err("an access got an alias class it did not have".into());
             }
+        }
+        if self.b.apart.iter().any(|p| !self.a.apart.contains(p)) {
+            return Err("an access became apart from the context".into());
         }
         match self.b.invariant.iter().find(|p| !self.a.invariant.contains(p)) {
             Some(_) => Err("a load became invariant".into()),

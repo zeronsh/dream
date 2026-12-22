@@ -104,10 +104,13 @@ fn loop_back(body: &mut Body) -> Change {
     let ptrs = Pointers::compute(&body.f, &cfg, body.cx);
     classify(&mut body.f, &cfg, &ptrs);
     let f = &mut body.f;
+    let context = f.sig.params.iter().position(|p| p.has(Param::CTX));
+    let same_context = context.is_some_and(|k| found.iter().all(|s| f.vals[s.args][k] == f.blocks[Function::ENTRY].params[k]));
+    let dropped = Mem::INVARIANT | Mem::DEREF | if same_context { 0 } else { Mem::APART };
     f.alias.iter_mut().for_each(|a| a.depth += 1);
     for node in f.insts.iter_mut() {
         if let Inst::Load(.., m) | Inst::Store(.., m) = &mut node.op {
-            m.flags &= !(Mem::INVARIANT | Mem::DEREF);
+            m.flags &= !dropped;
         }
     }
     let header = f.add_block();

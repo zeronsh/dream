@@ -277,6 +277,8 @@ impl<K: Hash + Eq, V> Map<K, V> {
     {
         if self.left < extra { self.grow_to(usable_slots(self.len + extra)) }
     }
+    @cold
+    @noinline
     fn grow_to(mut self, count: usize)
         needs Alloc
     {
