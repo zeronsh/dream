@@ -2,6 +2,7 @@ use dream_base::par::par_for;
 use dream_interp::rng::Rng;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::Once;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -12,6 +13,11 @@ fn repository() -> PathBuf {
 }
 
 fn fresh(name: &str) -> PathBuf {
+    static LIBRARY_IS_KEPT: Once = Once::new();
+    LIBRARY_IS_KEPT.call_once(|| {
+        let program = repository().join("bench/programs/nqueens.dream");
+        assert!(command(Path::new(COMPILER), &repository(), &["check", program.to_str().unwrap()]).output().unwrap().status.success());
+    });
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
