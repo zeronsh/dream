@@ -485,6 +485,14 @@ struct LoopAlign {
 }
 
 const LINE_LOG2: u8 = 6;
+const LINE: usize = 1 << LINE_LOG2;
+const MAX_LINES: usize = 4;
+const SCRAP: usize = 16;
+
+fn badly_placed(start: usize, size: usize) -> bool {
+    let end = (start % LINE).saturating_add(size);
+    if size <= LINE { end > LINE } else { size <= MAX_LINES * LINE && (1..=SCRAP).contains(&(end % LINE)) }
+}
 
 #[derive(Default)]
 pub struct Asm {
@@ -1516,7 +1524,7 @@ impl Asm {
             assert!(end != UNBOUND, "label {} was never bound", x.end.0);
             let within = fixes[x.fix as usize + 1..].iter().take_while(|f| f.at < end);
             let size = if within.clone().any(|f| f.kind == FixKind::Align) { usize::MAX } else { (end - f.at - f.label) as usize - within.map(|f| f.saved as usize).sum::<usize>() };
-            if size > 1 << x.log2 && size <= 1 << LINE_LOG2 {
+            if (0..LINE).step_by(1 << x.log2).any(|start| badly_placed(start, size)) {
                 *align_log2 = LINE_LOG2.max(*align_log2);
             }
             tight.insert(x.fix, (x.log2, size));
@@ -1540,15 +1548,13 @@ impl Asm {
                     src = at + near;
                 }
                 FixKind::Align => {
-                    let line = 1 << LINE_LOG2;
                     let small = tight.get(&(i as u32)).copied();
                     let log2 = small.map_or(f.extra as u8, |x| x.0);
                     let mut pad = out.len().wrapping_neg() & ((1 << log2) - 1);
                     if let Some((_, size)) = small
-                        && size <= line
-                        && (out.len() + pad) % line + size > line
+                        && badly_placed(out.len() + pad, size)
                     {
-                        pad = out.len().wrapping_neg() & (line - 1);
+                        pad = (pad..pad + LINE).step_by(1 << log2).find(|p| !badly_placed(out.len() + p, size)).unwrap_or(pad);
                     }
                     push_nops(&mut out, pad);
                     src = at + f.label as usize;

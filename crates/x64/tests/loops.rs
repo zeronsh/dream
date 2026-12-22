@@ -18,15 +18,15 @@ fn loop_of(before: usize, body: usize, wide_jump: bool) -> (usize, usize, u8) {
     a.ret();
     let c = a.finish(true);
     let at = c.prologue as usize;
-    let size = body + 2 + if wide_jump { 2 } else { 0 };
-    assert_eq!(c.bytes[at + size - 2], 0x75, "{before} {body}");
+    let size = c.bytes.len() - 2 - at;
+    assert!(size >= body + 2 && size <= body + 12, "{before} {body}");
     (at, size, c.align_log2)
 }
 
 #[test]
-fn a_loop_that_fits_a_cache_line_stays_in_one() {
+fn a_loop_stays_in_one_cache_line_or_fills_the_last_one() {
     for before in 0..130 {
-        for body in [1, 20, 29, 30, 31, 32, 45, 60, 61, 62, 63, 64, 90] {
+        for body in [1, 20, 29, 30, 31, 32, 45, 60, 61, 62, 63, 64, 70, 78, 79, 90, 94, 95, 126, 127, 140, 238, 254, 255, 300] {
             for wide in [false, true] {
                 let (at, size, log2) = loop_of(before, body, wide);
                 assert_eq!(at % 32, 0, "{before} {body} {wide}");
@@ -34,7 +34,11 @@ fn a_loop_that_fits_a_cache_line_stays_in_one() {
                 if size <= 64 {
                     assert_eq!(at / 64, (at + size - 1) / 64, "{before} {body} {wide}: {at} + {size}");
                 }
-                assert_eq!(log2, if (33..=64).contains(&size) { 6 } else { 5 }, "{before} {body} {wide}");
+                if (65..=256).contains(&size) {
+                    assert!(!(1..=16).contains(&((at + size) % 64)), "{before} {body} {wide}: {at} + {size}");
+                }
+                let matters = (33..=64).contains(&size) || (65..=256).contains(&size) && (1..=16).contains(&(size % 32));
+                assert_eq!(log2, if matters { 6 } else { 5 }, "{before} {body} {wide}");
             }
         }
     }
