@@ -202,6 +202,9 @@ impl Parser<'_> {
                         continue;
                     }
                     let op = binary(k).unwrap().0;
+                    if k == Star && self.at(Pipe) && !self.cur.ws && !self.cur.nl {
+                        self.saturating_product();
+                    }
                     let rhs = self.prec(if op == BinOp::Implies { p } else { p + 1 })?;
                     ExprKind::Binary(op, lhs, rhs)
                 }
@@ -743,6 +746,9 @@ impl Parser<'_> {
         self.delimited(LBrace, true, |p| {
             let start = p.i;
             let pat = p.pattern()?;
+            if p.at(Comma) {
+                p.listed_patterns()?;
+            }
             let guard = if p.eat(KwIf) { p.in_head(|p| p.expr())? } else { ExprId::NONE };
             if !p.eat(FatArrow) {
                 p.arm_arrow(start)?;

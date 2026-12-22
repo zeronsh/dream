@@ -1,0 +1,16 @@
+struct Note { title: str, tags: Vec<String> }
+struct Missing {}
+
+fn add(mut notes: Vec<Note>, note: Note)
+    needs Alloc
+{
+    notes.push(note)
+}
+
+fn number(t: str) -> u32 { t.to_u32() else { fail Missing {} } }
+
+fn main() {
+    let w = number("3") else { 4 }
+}
+
+fn product() { let p = 3 *| 4 }

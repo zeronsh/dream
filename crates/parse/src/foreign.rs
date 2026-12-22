@@ -918,6 +918,19 @@ impl Parser<'_> {
         is
     }
     #[cold]
+    pub(crate) fn listed_patterns(&mut self) -> R<()> {
+        if !self.toks[self.i..].iter().take_while(|t| !t.nl && t.kind != LBrace).any(|t| t.kind == FatArrow) {
+            return Ok(());
+        }
+        let mut d = Diag::error(CONTROL, self.span(), "patterns that share an arm are separated by `|`");
+        while self.at(Comma) {
+            d = d.replace(self.bump().span(), " |");
+            self.pattern()?;
+        }
+        self.mention(d);
+        Ok(())
+    }
+    #[cold]
     pub(crate) fn arm_arrow(&mut self, first: usize) -> R<()> {
         let start = self.toks[first];
         let scope = self.enclosing_brace(first);
@@ -933,6 +946,11 @@ impl Parser<'_> {
             return Ok(());
         }
         if self.eat(FatArrow) { Ok(()) } else { self.unexpected("`=>`") }
+    }
+    #[cold]
+    pub(crate) fn saturating_product(&mut self) {
+        let s = self.prev.to(self.bump().span());
+        self.mention(Diag::error("E0010", s, "there is no `*|`; only `+|` and `-|` stop at the largest and smallest number").note("`*%` wraps, and `a.checked_mul(b) else { .. }` says what to take when the product does not fit"));
     }
     #[cold]
     pub(crate) fn missing_body(&mut self) -> R<()> {

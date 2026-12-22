@@ -1507,9 +1507,22 @@ impl<'a> Fcx<'a> {
             let d = Diag::error("E0304", at, format!("`else` needs a call that can fail, an `Option` or a `Result`, found {}", self.quoted(t)));
             let rest = Span::new(at.hi, self.ast.exprs[block].span.hi);
             let unneeded = self.cx.sm.text(rest).trim_start().strip_prefix("else").is_some_and(|r| r.trim_start().starts_with('{'));
-            self.diags.push(if unneeded { d.note("the value is always there, so nothing comes after it").replace(rest, "") } else { d });
+            let undeclared = match self.body.exprs[v].kind {
+                ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => self.ends_with_an_error(def),
+                _ => false,
+            };
+            self.diags.push(if undeclared {
+                d.note("the function that is called uses `fail` or `?`, but does not declare its errors with `fails`")
+            } else if unneeded { d.note("the value is always there, so nothing comes after it").replace(rest, "") } else { d });
         }
         self.error(span)
+    }
+    fn ends_with_an_error(&self, def: DefId) -> bool {
+        if self.cx.in_std(def) {
+            return false;
+        }
+        let ast::ItemKind::Fn(f) = self.cx.item(def).kind else { return false };
+        self.cx.ast(def).tokens.get(f.body_tokens.range()).is_some_and(|t| t.iter().any(|t| matches!(t.kind, ast::TokenKind::KwFail | ast::TokenKind::Question)))
     }
     fn expr_to_or_diverge(&mut self, e: ast::ExprId, t: Ty) -> ExprId {
         if self.s.infer.shallow(t) == Ty::UNIT { self.discard(e) } else { self.expr_to(e, t) }

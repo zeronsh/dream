@@ -568,6 +568,7 @@ impl<'a> Fcx<'a> {
             (_, TyKind::Adt(o, args)) if o == lang.option && args[0] == w => d = d.note("the value may be missing: handle it with `else { .. }`, or pass the `None` on with `?`"),
             (_, TyKind::Adt(o, args)) if o == lang.result && args[0] == w => d = d.note("handle the error with `?`, `catch` or `else`"),
             (TyKind::Adt(o, _), TyKind::Str) if o == lang.string => d = d.note("a `String` owns its text; build one from the `str`").insert_after(span, ".to_string()"),
+            (TyKind::Adt(o, _), TyKind::Opaque(..)) if o == lang.vec => d = d.note("an iterator makes its items when they are asked for; `.collect()` puts them into a `Vec`").insert_after(span, ".collect()"),
             (TyKind::Str, _) if g.is_numeric() || g == Ty::CHAR || self.s.infer.kind(g).is_some() => {
                 let text = self.cx.sm.text(span);
                 d = d.note("put the value into a string");

@@ -217,6 +217,7 @@ impl<'a> Fcx<'a> {
                 let d = Diag::error("E0205", span, format!("`{shown}` is not copyable, and it is only borrowed here"));
                 match self.body.exprs[v].kind {
                     ExprKind::Local(l) if self.body.locals[l].kind == LocalKind::Borrow => d.label(self.body.locals[l].span, format!("`{short}` borrows the value it is bound to; bind it with `move` to own it")),
+                    ExprKind::Local(l) if self.body.locals[l].kind == LocalKind::Param(Mode::Read) => d.label(self.body.locals[l].span, format!("to take it over declare the parameter `move {short}: ..`; the caller writes `move` too")),
                     _ => d,
                 }
                 .note(format!("use it in place, or `{short}.clone()` it to get a value of your own"))

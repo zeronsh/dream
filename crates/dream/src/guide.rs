@@ -50,7 +50,7 @@ RULES
 - `\"{expr}\"` formats: `{x:?}` debug, `{x:.2}`, `{x:>8}`, `{x:08x}`; `\\{` is a brace. It is a `str` where it is used at once; ask for the
   owned one with a type: `let s: String = \"{x}\"`.
 - Integers: a literal is `i64` unless the context says otherwise; nothing converts by itself: `x as u32`. Lengths and indices are `usize`.
-  Overflow, a bad index and division by zero stop the program with a panic. `+% -% *%` wrap, `+| -|` saturate.
+  Overflow, a bad index and division by zero stop the program with a panic. `+% -% *%` wrap, `+| -|` saturate; `checked_add` and `checked_mul` give an Option.
 - `requires`, `ensures` and `invariant` are proven when compiling; use them only when you want a proof. `assert` is a proof too: for a run-time
   test write `if !ok { panic(\"..\") }`, and `expect` inside a `test`.
 
@@ -76,7 +76,7 @@ pub const STATEMENTS: &[Habit] = &[
     habit("println!(\"{} {:.1}\", x, f)", "Out.println(\"{x} {f:.1}\")"),
     habit("let s = format!(\"{x}\")", "let s: String = \"{x}\""),
     habit("let n: i64 = text.parse()?", "let n = text.to_i64() else { return }"),
-    habit("std::env::args()", "let first = args.at(1) else { \"none\" }"),
+    habit("std::env::args()  (args[0] is the program)", "let first = args.at(1) else { \"none\" }"),
     habit("io::stdin().read_to_string(..)", "let input = In.read_all()?"),
     habit("std::process::exit(1)", "Proc.exit(1)"),
     habit("return Err(Bad)", "fail Bad"),

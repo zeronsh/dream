@@ -197,16 +197,19 @@ impl Request {
     }
 }
 
-const OPTIONS: &str = "options:
+const OPTIONS: &str = "options (`dream help options` lists all):
   -O, --release     optimize
-  --target=NAME     the machine to write programs for: x86_64-linux, aarch64-macos or aarch64-linux (default: this one)
-  --cpu=NAME        with `-O`: tune for one CPU and use all its instructions; `native` is this one
-                    (x86-64-v3 (default), znver3, znver4, znver5, skylake, cascadelake, alderlake, sapphirerapids)
   -o FILE           where to write the program
-  -j N              use at most N threads
   --trace=WHAT,..   for `run` and `test`: print the arguments, changing variables and result of each call
                     of a function (`--trace=total`), or the variables whenever a line is reached (`--trace=main.dream:12`)
   --limit N         end the trace after N lines (default 200)
+  --json            for `check`: one JSON object per error
+";
+const MORE_OPTIONS: &str = "more options:
+  --target=NAME     the machine to write programs for: x86_64-linux, aarch64-macos or aarch64-linux (default: this one)
+  --cpu=NAME        with `-O`: tune for one CPU and use all its instructions; `native` is this one
+                    (x86-64-v3 (default), znver3, znver4, znver5, skylake, cascadelake, alderlake, sapphirerapids)
+  -j N              use at most N threads
   -g, --no-debug    include or leave out line tables (default: included unless optimizing)
   --strip           leave out the symbol table too
   --emit=KIND,..    print tokens, ast, thir, ir or asm, or the run-time checks that are left
@@ -284,7 +287,7 @@ fn command_named(name: &str) -> Result<Command, String> {
 }
 
 fn help_for(c: Command) -> String {
-    format!("usage: dream {} {}\n\n{}\n\n`dream help` lists the options.\n", c.name(), c.usage(), c.more())
+    format!("usage: dream {} {}\n\n{}\n\n`dream help options` lists the options.\n", c.name(), c.usage(), c.more())
 }
 
 fn cpu_named(name: &str) -> Result<&'static Cpu, String> {
@@ -305,6 +308,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
     match &*first {
         "help" | "--help" | "-h" => {
             return Ok(Request::Print(match args.next() {
+                Some(name) if name == "options" => format!("{OPTIONS}\n{MORE_OPTIONS}"),
                 Some(name) => help_for(command_named(&name.to_string_lossy())?),
                 None => usage(),
             }));

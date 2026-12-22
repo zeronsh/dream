@@ -199,6 +199,8 @@ const GUESSES: &[(&str, &str)] = &[
     ("let x = \"name\"; let o = Owned { x }", "let x = \"name\"; let o = Owned { x: x.to_string() }"),
     ("var y = [2.0, f]; y.sort_by(|a, b| a.partial_cmp(b).unwrap())", "var y = [2.0, f]; y.sort_by(|a, b| a.cmp(b))"),
     ("let y = xs.len as i64 else { 4 }", "let y = xs.len as i64"),
+    ("let y: Vec<i64> = xs.iter().map(|v| v * 2)", "let y: Vec<i64> = xs.iter().map(|v| v * 2).collect()"),
+    ("let y = match text { \"a\", \"b\" => 1, \"c\", \"d\", \"e\" if x > 0 => 2, _ => 3 }", "let y = match text { \"a\" | \"b\" => 1, \"c\" | \"d\" | \"e\" if x > 0 => 2, _ => 3 }"),
 ];
 
 #[test]
