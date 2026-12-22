@@ -1,0 +1,67 @@
+use std.refs.Ref
+
+struct Node { key: u64, next: Ref<Node>?, before: Ref<Node>? }
+struct Cell { parts: [u32; 3] }
+struct Word { text: str, next: Ref<Word>? }
+
+fn node(key: u64) -> Ref<Node> needs Alloc { Ref.new(Node { key, next: None, before: None }) }
+fn key_of(x: Ref<Node>) -> u64 { x.key }
+fn words(text: str) -> Ref<Word>?
+    needs Alloc
+{
+    var last: Ref<Word>? = None
+    for w in text.split(' ') { last = Some(Ref.new(Word { text: w, next: last })) }
+    last
+}
+fn longest(text: String) -> usize
+    needs Alloc
+{
+    provide Alloc = Arena(4.kib())
+    var (at, most) = (words(text), 0usize)
+    while at is Some(w) {
+        most = most.max(w.text.len)
+        w.text = text[..1]
+        at = w.next
+    }
+    most
+}
+fn joined(a: Ref<Node>, b: Ref<Node>) -> Ref<Node> {
+    a.next = Some(b)
+    b.before = Some(a)
+    b
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let outer = node(1)
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = node(2)
+        var sum = 0
+        [outer, inner].iter().each |x| { sum += x.key }
+        for x in [outer, inner] { x.key += 1 }
+        let both = [outer, inner]
+        Out.println("{sum} {both[0].key} {both[1].key}")
+        inner.next = Some(inner)
+        outer.next = Some(outer)
+    }
+    let many = [3u64, 4, 5].iter().map(|k| node(k)).collect()
+    let last = many.iter().fold(outer, joined)
+    Out.println("{last.key} {last.before.unwrap().key} {many.iter().map(key_of).sum()}")
+    for i in 1..many.len { many[i].next = Some(many[i - 1]) }
+    many[0].next = None
+    Out.println("{many[2].next.unwrap().next.unwrap().key}")
+    let set = |x: Ref<Node>, y: Ref<Node>| { x.before = Some(y) }
+    set(many[0], many[2])
+    Out.println("{many[0].before.unwrap().key}")
+    Out.println("{longest("a list of some words".to_string())}")
+    let cells = Ref.new(Cell { parts: [1u32, 2, 3] })
+    cells.parts[1] = 7
+    cells.parts[2] += 4
+    Out.println("{cells.get().parts:?}")
+    let nested = Ref.new((outer, 5u8))
+    nested.0.key = 77
+    nested.1 += 1
+    Out.println("{outer.key} {nested.1}")
+}

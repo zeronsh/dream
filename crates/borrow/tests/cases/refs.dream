@@ -1,0 +1,1491 @@
+use std.task.{Cancelled, Channel}
+use std.refs.{Cells, Ref}
+use std.mem.{replace, swap}
+
+struct N { v: u64, next: Ref<N>?, kids: [Ref<N>?; 2] }
+
+fn n(v: u64) -> Ref<N>
+    needs Alloc
+{
+    Ref.new(N { v, next: None, kids: [None; 2] })
+}
+
+fn link(a: Ref<N>, b: Ref<N>) { a.next = Some(b) }
+fn put<T: Copy>(r: Ref<T>, x: T) { r.set(x) }
+fn pair(a: Ref<N>, b: Ref<N>) -> (Ref<N>, Ref<N>) { (a, b) }
+struct Tree { root: Ref<N>? }
+
+fn grow(mut t: Tree)
+    needs Alloc
+{
+    let x = n(1);
+    x.next = t.root;
+    t.root = Some(x)
+}
+
+fn deepen(mut t: Tree)
+    needs Alloc
+{
+    if t.root is Some(r) {
+        r.next = Some(n(1))
+        t.root = Some(r)
+    }
+}
+
+fn hold(mut t: Tree, x: Ref<N>) { t.root = Some(x) }
+
+fn yields(a: Ref<N>, b: Ref<N>) -> Iter<Ref<N>> {
+    yield a
+    yield b
+}
+
+struct Stop { at: Ref<N> }
+
+fn throws(a: Ref<N>)
+    fails Stop
+{
+    fail Stop { at: a }
+}
+
+fn link_all(a: [Ref<N>], b: Ref<N>) { a[0].next = Some(b) }
+fn link_all2(a: Ref<N>, b: [Ref<N>]) { a.next = Some(b[0]) }
+fn link_vec(a: Vec<Ref<N>>, b: Ref<N>) { a[0].next = Some(b) }
+fn link_view(a: (Ref<N>, u8), b: Ref<N>) { a.0.next = Some(b) }
+fn link_opt(a: Ref<N>, b: Ref<N>?) { a.next = b }
+
+fn steal(a: Ref<N>, b: Ref<N>) -> Ref<N> {
+    a.next = Some(b)
+    b
+}
+
+fn twice<T: Copy>(f: fn(T, T), a: T, b: T) { f(a, b) }
+fn once<T: Copy>(f: fn(T), a: T) { f(a) }
+fn known(f: fn(Ref<N>, Ref<N>), a: Ref<N>, b: Ref<N>) { f(a, b) }
+
+fn grows(a: Ref<N>)
+    needs Alloc
+{
+    a.next = Some(n(1))
+}
+
+struct S { v: u64, list: [Ref<S>], next: Ref<S>? }
+
+fn sn(v: u64) -> Ref<S>
+    needs Alloc
+{
+    Ref.new(S { v, list: [], next: None })
+}
+
+fn cells_link(c: Cells<N>, x: Ref<N>) { c.at(1).next = Some(x) }
+trait Linker { fn link_to(self, x: Self) }
+
+service Keeps {
+    fn keep(x: Ref<N>)
+    fn last() -> Ref<N>
+}
+
+struct Kept { x: Ref<N> }
+
+impl Keeps for Kept {
+    fn keep(self, x: Ref<N>) {}
+    fn last(self) -> Ref<N> { self.x }
+}
+
+fn e0520_alias(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let a = if c { outer } else { inner }
+        a.next = Some(inner)
+    }
+}
+
+fn e0520_alias_2(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        var a = inner
+        if c { a = outer }
+        a.next = Some(inner)
+    }
+}
+
+fn e0520_loop(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        var a = inner
+        loop {
+            a.next = Some(inner)
+            a = outer
+            if c { break }
+        }
+    }
+}
+
+fn e0520_call(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        link(outer, inner)
+    }
+}
+
+fn e0520_call_2(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        link(inner, outer)
+    }
+}
+
+fn e0520_fnvalue(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let g: fn(Ref<N>, Ref<N>) = link
+        g(outer, inner)
+    }
+}
+
+fn e0520_sl_1(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        link_all([outer], inner)
+    }
+}
+
+fn e0520_sl_2(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        link_all([inner], outer)
+    }
+}
+
+fn e0520_sl_3(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        link_all2(outer, [inner])
+    }
+}
+
+fn e0520_sl_4(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let v = [outer].to_vec()
+        link_all(v, inner)
+    }
+}
+
+fn e0520_sl_5(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let v = [outer].to_vec()
+        link_vec(v, inner)
+    }
+}
+
+fn e0520_sl_6(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        link_view((outer, 1), inner)
+    }
+}
+
+fn e0520_sl_7(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        link_opt(outer, Some(inner))
+    }
+}
+
+fn e0520_sl_8(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let v = [outer, inner]
+        link_all(v[..1], v[1])
+    }
+}
+
+fn e0520_fv_2(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        twice(link, outer, inner)
+    }
+}
+
+fn e0520_fv_3(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let g: fn(Ref<N>, Ref<N>) = link
+        twice(g, outer, inner)
+    }
+}
+
+fn e0520_fv_4(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        known(link, outer, inner)
+    }
+}
+
+fn e0520_fv_5(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let last = [outer, inner].iter().fold(inner, steal)
+    }
+}
+
+fn e0520_fv_6(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let g: fn([Ref<N>], Ref<N>) = link_all
+        g([outer], inner)
+    }
+}
+
+fn e0520_fv_7(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let t = (link, 1)
+        (t.0)(outer, inner)
+    }
+}
+
+fn e0520_fv_8(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let g: fn(Ref<N>) needs Alloc = grows
+        g(outer)
+    }
+}
+
+fn e0520_fv_9(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let t: Vec<move fn(Ref<N>, Ref<N>)> = [move |a: Ref<N>, b: Ref<N>| link(a, b)]
+        t[0](outer, inner)
+    }
+}
+
+fn e0520_fva(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        once(grows, outer)
+    }
+}
+
+fn e0520_ls_2(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let i = sn(1)
+        i.list = [i]
+        let v = [i].to_vec()
+        i.list = v[..]
+    }
+}
+
+fn e0520_ls_3(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let v: Vec<Ref<S>> = []
+        so.list = v[..]
+    }
+}
+
+fn e0520_ls_4(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let i = sn(2)
+        i.list = sv[..]
+        i.list[0].next = Some(i)
+    }
+}
+
+fn e0520_ls_5(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let i = sn(2)
+        so.next = Some(i)
+    }
+}
+
+fn e0520_ls_6(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let i = sn(2)
+        i.list = so.list
+    }
+}
+
+fn e0520_cl_5(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let g = |a: Ref<N>, b: Ref<N>| { a.next = Some(b) }
+        twice(g, outer, inner)
+    }
+}
+
+fn e0520_cl_6(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        twice(|a: Ref<N>, b: Ref<N>| { a.next = Some(b) }, outer, inner)
+    }
+}
+
+fn e0520_cl_7(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        twice(|a, b| { a.next = Some(b) }, outer, inner)
+    }
+}
+
+fn e0520_cl_8(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        known(|a, b| { a.next = Some(b) }, outer, inner)
+    }
+}
+
+fn e0520_cla(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let g = |b: Ref<N>| {
+            let h = |a: Ref<N>| { a.next = Some(b) }
+            h(outer)
+        }
+        g(inner)
+    }
+}
+
+fn e0520_clb(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let g = |move a: Ref<N>, move b: Ref<N>| {
+            a.next = Some(b)
+            b
+        }
+        let l = [outer, inner].iter().fold(inner, g)
+    }
+}
+
+fn e0520_cc_1(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let c = Cells.new(3, inner.get())
+        oc.at(0).next = Some(c.at(1))
+    }
+}
+
+fn e0520_cc_2(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let c = Cells.new(3, inner.get())
+        c.at(0).next = Some(oc.at(1))
+    }
+}
+
+fn e0520_cc_3(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let c = Cells.new(3, outer.get())
+        c.at(0).next = Some(inner)
+    }
+}
+
+fn e0520_cc_4(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        for x in oc.iter() { x.next = Some(inner) }
+    }
+}
+
+fn e0520_cc_5(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        cells_link(oc, inner)
+    }
+}
+
+fn e0520_cc_6(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let c = Cells.new(3, outer)
+        let d = c.at(1).get()
+        d.next = Some(inner)
+    }
+}
+
+fn e0520_closure(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let g = |x: Ref<N>| { outer.next = Some(x) }
+        g(inner)
+    }
+}
+
+fn e0520_closure_2(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let g = |a: Ref<N>, b: Ref<N>| { a.next = Some(b) }
+        g(outer, inner)
+    }
+}
+
+fn e0520_each(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        for x in [inner] { outer.next = Some(x) }
+    }
+}
+
+fn e0520_eachc(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        [inner].iter().each |x| { outer.next = Some(x) }
+    }
+}
+
+fn e0520_eachr(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        [outer].iter().each |x| { x.next = Some(inner) }
+    }
+}
+
+fn e0520_vec(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        var v = [outer].to_vec()
+        v.push(inner)
+        v[0].next = Some(v[1])
+    }
+}
+
+fn e0520_vec_2(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        var v: Vec<Ref<N>> = []
+        v.push(outer)
+        v[0].next = Some(inner)
+    }
+}
+
+fn e0520_tree(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        deepen(mut otree)
+    }
+}
+
+fn e0520_tree_2(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        var t = Tree { root: Some(outer) }
+        grow(mut t)
+    }
+}
+
+fn e0520_tree_3(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        hold(mut otree, inner)
+    }
+}
+
+fn e0520_tree_4(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        var t = Tree { root: None }
+        hold(mut t, outer)
+        deepen(mut t)
+    }
+}
+
+fn e0520_tree_5(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        var t = Tree { root: None }
+        hold(mut t, outer)
+        hold(mut t, inner)
+        let r = t.root.unwrap()
+        r.next = Some(inner)
+    }
+}
+
+fn e0520_refref(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let rr = Ref.new(outer)
+        rr.get().next = Some(inner)
+    }
+}
+
+fn e0520_refref_2(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let rr = Ref.new(inner)
+        rr.set(outer)
+        rr.get().next = Some(inner)
+    }
+}
+
+fn e0520_generic(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        put(outer, N { next: Some(inner), ..outer.get() })
+    }
+}
+
+fn e0520_generic_2(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let rr = Ref.new(inner)
+        put(rr, outer)
+    }
+}
+
+fn e0520_pair(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let (a, b) = pair(outer, inner)
+        a.next = Some(b)
+    }
+}
+
+fn e0520_pair_2(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let p = pair(outer, inner)
+        p.0.next = Some(p.1)
+    }
+}
+
+fn e0520_yield(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        for x in yields(outer, inner) { x.next = Some(inner) }
+    }
+}
+
+fn e0520_error(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        throws(outer) catch { Stop { at } => at.next = Some(inner) }
+    }
+}
+
+fn e0520_swap(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        var a = outer
+        var b = inner
+        swap(mut a, mut b)
+        b.next = Some(a)
+    }
+}
+
+fn e0520_replace(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        var a = outer
+        let old = replace(mut a, inner)
+        old.next = Some(a)
+    }
+}
+
+fn e0520_kids(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        outer.kids[1] = Some(inner)
+    }
+}
+
+fn e0520_kids_2(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        outer.kids = [Some(inner), None]
+    }
+}
+
+fn e0520_option(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let x = outer.next else { inner }
+        outer.next = Some(x)
+    }
+}
+
+fn e0520_map(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        outer.next = Some(outer).map(|_| inner)
+    }
+}
+
+fn e0520_service_3(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        provide Keeps = Kept { x: outer }
+        Keeps.last().next = Some(inner)
+    }
+}
+
+fn e0520_parts(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        (outer.v, outer.next) = (3, Some(inner))
+    }
+}
+
+fn e0520_field(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let t = Tree { root: Some(outer) }
+        if t.root is Some(r) { r.next = Some(inner) }
+    }
+}
+
+fn e0520_move(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let g = move || outer
+        g().next = Some(inner)
+    }
+}
+
+fn e0520_move_2(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let g = || outer
+        g().next = Some(inner)
+    }
+}
+
+fn e0520_match(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        match (outer, inner) { (a, b) => a.next = Some(b) }
+    }
+}
+
+fn e0520_mapc(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        var m: Map<u64, Ref<N>> = Map.new()
+        m.insert(1, outer)
+        if m.get(1) is Some(x) { x.next = Some(inner) }
+    }
+}
+
+fn e0520_collect(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let v = [outer].iter().chain([inner].iter()).collect()
+        v[0].next = Some(inner)
+    }
+}
+
+fn e0520_fold(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let last = [outer, inner].iter().fold(inner, |a, b| {
+            a.next = Some(b)
+            b
+        })
+    }
+}
+
+fn e0520_nested(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let x = Some(Some(outer))
+        if x is Some(Some(o)) { o.next = Some(inner) }
+    }
+}
+
+fn e0520_array(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        let a = [outer, inner]
+        a[0].next = Some(a[1])
+    }
+}
+
+fn e0520_whole(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        inner.next = Some(outer)
+        inner.next.unwrap().next = Some(inner)
+    }
+}
+
+fn e0520_defer(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        defer outer.next = Some(inner)
+    }
+}
+
+fn e0520_chan(o: Ref<N>, c: bool)
+    needs Alloc, Io
+    fails Cancelled
+{
+    let ch: Channel<Ref<N>> = Channel.new(2)
+    {
+        provide Alloc = Arena(4.kib())
+        let i = n(1)
+        (ch.send(o)) catch { _ => {} }
+        let got = ch.receive()?
+        if got is Some(x) { x.next = Some(i) }
+    }
+}
+
+fn e0520_chan_2(c: bool)
+    needs Alloc, Io
+    fails Cancelled
+{
+    let ch: Channel<Ref<N>> = Channel.new(2)
+    {
+        provide Alloc = Arena(4.kib())
+        let i = n(1)
+        (ch.send(i)) catch { _ => {} }
+    }
+}
+
+struct Q3 { t: str }
+
+fn e0520_viaclosure(a: Ref<Q3>, t: str) {
+    let k = |x: Ref<Q3>| { x.t = t }
+    k(a)
+}
+
+struct Q4 { t: str }
+
+fn e0520_viaclosure_2(a: Ref<Q4>, t: str) {
+    let k = |x: Ref<Q4>, u: str| { x.t = u }
+    k(a, t)
+}
+
+struct Q5 { t: str }
+fn e0520_viaclosure_3(a: Ref<Q5>, t: String) { [a].iter().each |x| { x.t = t[..] } }
+
+struct Q6 { t: str }
+fn e0520_viaclosure_4(a: Ref<Q6>, t: String) { twice(|x: Ref<Q6>, y| { x.t = t[..] }, a, a) }
+
+fn e0504_escape() -> Ref<N> {
+    provide Alloc = Arena(4.kib())
+    n(1)
+}
+
+fn e0518_thread(a: Ref<N>)
+    needs Alloc
+{
+    let s = [1u64, 2].par_map(|x| x + a.v)
+}
+
+fn e0504_atomicworld(a: Ref<N>, b: Ref<N>) -> move fn() needs Alloc { move || { a.next = Some(b) } }
+
+struct Q14 { t: str }
+fn e0505_keptstr(a: Ref<Q14>, t: str) { a.t = t }
+
+struct Q15 { t: str, next: Ref<Q15>? }
+
+fn e0505_keptstr_2(a: Ref<Q15>, t: str)
+    needs Alloc
+{
+    a.next = Some(Ref.new(Q15 { t, next: None }))
+}
+
+struct Q16 { t: str }
+
+fn e0520_text()
+    needs Alloc
+{
+    let a = Ref.new(Q16 { t: "" })
+    {
+        provide Alloc = Arena(4.kib())
+        let s = "a{1}".to_string()
+        a.t = s[..]
+    }
+}
+
+struct Q17 { t: str }
+
+fn e0520_text_2(c: bool)
+    needs Alloc
+{
+    let a = Ref.new(Q17 { t: "" })
+    let s = "a{1}".to_string()
+    a.t = s[..]
+    let b = a.t
+}
+
+struct Q18 { t: str }
+
+fn e0504_born(c: bool) -> Ref<Q18>
+    needs Alloc
+{
+    let s = "a{1}".to_string()
+    Ref.new(Q18 { t: s[..] })
+}
+
+struct Q19 { t: str }
+
+fn e0502_born_2(c: bool) -> u8
+    needs Alloc
+{
+    var s = "a{1}".to_string()
+    let r = Ref.new(Q19 { t: s[..] })
+    s.push('a')
+    r.t.bytes[0]
+}
+
+impl Linker for Ref<N> {
+    fn link_to(self, x: Ref<N>) {}
+}
+
+service Keep { fn keep(x: Ref<N>) }
+struct E0520Linking { x: Ref<N> }
+
+impl Keep for E0520Linking {
+    fn keep(self, x: Ref<N>) { self.x.next = Some(x) }
+}
+
+struct E0505Replacing { x: Ref<N> }
+
+impl Keep for E0505Replacing {
+    fn keep(mut self, x: Ref<N>) { self.x = x }
+}
+
+struct E0505Linked { x: Ref<N> }
+
+impl Linker for E0505Linked {
+    fn link_to(self, x: E0505Linked) { self.x.next = Some(x.x) }
+}

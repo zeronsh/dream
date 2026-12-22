@@ -424,6 +424,7 @@ impl<'a> Checker<'a> {
     fn assign(&mut self, e: ExprId, place: ExprId, span: Span) -> Val {
         let direct = matches!(self.b.exprs[place].kind, ExprKind::Local(_));
         let mut target = None;
+        self.stored_through = (self.ref_behind(place), None);
         order::turns(self.b, e, &mut |_, turn, x| {
             if turn == Turn::Place {
                 target = Some(self.place(x));
@@ -446,8 +447,21 @@ impl<'a> Checker<'a> {
         let op = self.pending.pop().unwrap();
         self.check_operand(&op);
         let v = if matches!(t.kind(), TyKind::Ptr(_)) && !direct { Val { owned: self.union(v.owned, v.top), top: Set::EMPTY, ..v } } else { v };
+        if let Some(target) = self.stored_through.1.take() {
+            self.link(&target, v, span);
+            return Val::NONE;
+        }
         self.store(&pl, v, true, span);
         Val::NONE
+    }
+    fn ref_behind(&self, mut place: ExprId) -> ExprId {
+        loop {
+            place = match self.b.exprs[place].kind {
+                ExprKind::Field(x, _) | ExprKind::Index(x, _) => x,
+                ExprKind::Intrinsic { op: Intrinsic::RefPlace, .. } => return place,
+                _ => return ExprId::NONE,
+            }
+        }
     }
 
     fn block(&mut self, e: ExprId, stmts: List<Stmt>, tail: ExprId) -> Val {

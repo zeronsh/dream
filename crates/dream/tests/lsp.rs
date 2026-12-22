@@ -557,6 +557,7 @@ fn completion_knows_types_and_places() {
     assert_eq!(labels(&choose("if Point.new(1).$"))[..3], ["x", "y", "sum"]);
     assert_eq!(labels(&choose("Out.println(\"{Point.new(1).s$}\")"))[..3], ["x", "y", "sum"]);
     all(&["push", "len", "first", "iter"], choose("names.$"));
+    assert_eq!(labels(&choose("use std.refs.Ref\nstruct P { x: i32, y: i32 }\nfn main()\n    needs Alloc\n{\n    let r = Ref.new(P { x: 1, y: 2 })\n    r.$\n}\n#\n"))[..3], ["x", "y", "get"]);
     all(&["push", "len"], choose("for name in names.$ {}"));
     assert_eq!(labels(&choose("Point.$")), ["new"]);
     assert_eq!(labels(&choose("Shape.$")), ["Circle", "Empty", "Square"]);

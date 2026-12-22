@@ -774,6 +774,7 @@ impl<'a> Fcx<'a> {
             }
             _ => {
                 let p = self.expr(place, NO);
+                let p = self.read_from(p).unwrap_or(p);
                 let t = if self.assignable(p) { self.shallow_ty(p) } else { Ty::ERROR };
                 let t = if let TyKind::MutRef(x) = t.kind() { x } else { t };
                 let local = self.local(sym::UNDERSCORE, t, false, LocalKind::Var, span);
@@ -827,6 +828,7 @@ impl<'a> Fcx<'a> {
             return self.undeclared(name, value, span);
         }
         let p = self.expr(place, NO);
+        let p = self.read_from(p).unwrap_or(p);
         if p == self.veiled {
             let name = self.cx.sm.text(self.ast.exprs[place].span);
             let d = self.diags.last_mut().unwrap();
@@ -940,6 +942,7 @@ impl<'a> Fcx<'a> {
             self.expr(i, NO);
             return self.error(span);
         }
+        let shared = if let TyKind::Array(..) = t.kind() { self.read_from(base) } else { None };
         if let TyKind::Array(..) = t.kind() {
         } else if let Some(v) = self.as_view(base, t) {
             base = v;
@@ -1013,7 +1016,13 @@ impl<'a> Fcx<'a> {
             return self.push(ExprKind::Error, el, span);
         }
         let ix = self.coerce(ix, Ty::USIZE);
-        self.push(ExprKind::Index(base, ix), el, span)
+        match shared {
+            Some(place) => {
+                let element = self.push(ExprKind::Index(place, ix), el, span);
+                self.copied_out(element)
+            }
+            None => self.push(ExprKind::Index(base, ix), el, span),
+        }
     }
     fn index_call(&mut self, base: ExprId, t: Ty, i: ast::ExprId, span: Span) -> ExprId {
         let tr = self.cx.lang.index;

@@ -15,7 +15,7 @@ intrinsics! {
     SizeOf = "size_of", AlignOf = "align_of", TypeName = "type_name", IsCopy = "is_copy",
     PtrLoad = "ptr_load", PtrPeek = "ptr_peek", PtrStore = "ptr_store", PtrAdd = "ptr_add", PtrCast = "ptr_cast", LooseCast = "loose_cast", PtrToInt = "ptr_to_int", IntToPtr = "int_to_ptr",
     PtrCopy = "ptr_copy", PtrMove = "ptr_move", PtrSet = "ptr_set", PtrEqBytes = "ptr_eq_bytes", PtrCmpBytes = "ptr_cmp_bytes", AddrOf = "addr_of",
-    SliceFromRaw = "slice_from_raw", SlicePtr = "slice_ptr", StrFromBytes = "str_from_bytes", StrBytes = "str_bytes", MutSliceFromRaw = "mut_slice_from_raw",
+    RefPlace = "ref_place", RefLoad = "ref_load", SliceFromRaw = "slice_from_raw", SlicePtr = "slice_ptr", StrFromBytes = "str_from_bytes", StrBytes = "str_bytes", MutSliceFromRaw = "mut_slice_from_raw",
     Clz = "clz", Ctz = "ctz", Popcnt = "popcnt", Bswap = "bswap", Bitrev = "bitrev", Rotl = "rotl", Rotr = "rotr", ExtractBits = "extract_bits", DepositBits = "deposit_bits",
     MulWide = "mul_wide", AddOverflow = "add_overflow", SubOverflow = "sub_overflow", MulOverflow = "mul_overflow",
     Min = "min", Max = "max", Abs = "abs", Sqrt = "sqrt", Fma = "fma", Floor = "floor", Ceil = "ceil", Trunc = "trunc", Round = "round", Copysign = "copysign",

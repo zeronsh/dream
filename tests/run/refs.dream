@@ -1,0 +1,129 @@
+use std.intrinsics.size_of
+use std.refs.Ref
+
+struct Node { key: u64, next: Ref<Node>?, before: Ref<Node>? }
+struct Ring { first: Ref<Node>?, last: Ref<Node>?, len: usize }
+
+impl Ring {
+    fn new() -> Ring { Ring { first: None, last: None, len: 0 } }
+    fn push(mut self, key: u64) -> Ref<Node>
+        needs Alloc
+    {
+        let x = Ref.new(Node { key, next: None, before: self.last })
+        if self.last is Some(l) { l.next = Some(x) } else { self.first = Some(x) }
+        self.last = Some(x)
+        self.len += 1
+        x
+    }
+    fn unlink(mut self, x: Ref<Node>) {
+        if x.before is Some(b) { b.next = x.next } else { self.first = x.next }
+        if x.next is Some(n) { n.before = x.before } else { self.last = x.before }
+        x.next = None
+        x.before = None
+        self.len -= 1
+    }
+    fn to_back(mut self, x: Ref<Node>) {
+        self.unlink(x)
+        x.before = self.last
+        if self.last is Some(l) { l.next = Some(x) } else { self.first = Some(x) }
+        self.last = Some(x)
+        self.len += 1
+    }
+    fn sum(self) -> u64 {
+        var (at, sum) = (self.first, 0)
+        while at is Some(x) {
+            sum = sum * 3 + x.key
+            at = x.next
+        }
+        sum
+    }
+}
+
+struct Tree<T> { root: Ref<Leaf<T>>? }
+struct Leaf<T> { key: u32, name: T, kids: [Ref<Leaf<T>>?; 2] }
+
+fn insert<T: Copy>(mut t: Tree<T>, key: u32, name: T)
+    needs Alloc
+{
+    let x = Ref.new(Leaf { key, name, kids: [None; 2] })
+    var at = t.root else { t.root = Some(x); return }
+    loop {
+        let side = if key < at.key { 0usize } else { 1 }
+        at = at.kids[side] else { at.kids[side] = Some(x); return }
+    }
+}
+fn walk<T: Copy>(at: Ref<Leaf<T>>?, mut out: Vec<T>)
+    needs Alloc
+{
+    let x = at else { return }
+    walk(x.kids[0], mut out)
+    out.push(x.name)
+    walk(x.kids[1], mut out)
+}
+fn link<T: Copy>(a: Ref<T>, b: T) -> T {
+    let was = a.get()
+    a.set(b)
+    was
+}
+fn each(at: Ref<Node>?, f: fn(Ref<Node>)) {
+    var at = at
+    while at is Some(x) {
+        f(x)
+        at = x.next
+    }
+}
+fn chain(a: Ref<Node>, b: Ref<Node>) { a.next = Some(b) }
+fn both(f: fn(Ref<Node>, Ref<Node>), a: Ref<Node>, b: Ref<Node>) { f(a, b) }
+fn stack(n: u64) -> Ref<Node>?
+    needs Alloc
+{
+    var top: Ref<Node>? = None
+    for i in 0..n { top = Some(Ref.new(Node { key: i, next: top, before: None })) }
+    top
+}
+fn depth(top: Ref<Node>?) -> u64 {
+    var (at, n) = (top, 0)
+    while at is Some(x) {
+        n += 1
+        at = x.next
+    }
+    n
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var r = Ring.new()
+    let keep = r.push(1)
+    var all: Vec<Ref<Node>> = []
+    all.push(keep)
+    for i in 2u64..10 { all.push(r.push(i)) }
+    Out.println("{r.sum()} {r.len}")
+    r.to_back(keep)
+    Out.println("{r.sum()} {r.len}")
+    r.unlink(all[4])
+    Out.println("{r.sum()} {r.len} {all[4].key} {all[4].next.is_none()}")
+    var total = 0
+    each(r.first, |x| total += x.key)
+    each(r.first) |x| { x.key *= 2 }
+    Out.println("{total} {r.sum()}")
+    var t: Tree<str> = Tree { root: None }
+    for (i, w) in "pear apple fig quince lime cherry".split(' ').enumerate() { insert(mut t, (i * 7 % 5) as u32, w) }
+    var out: Vec<str> = []
+    walk(t.root, mut out)
+    Out.println("{out:?}")
+    let c = Ref.new(5u64)
+    let was = link(c, 7)
+    Out.println("{was} {c.get()} {c == c} {c == Ref.new(7u64)}")
+    both(chain, all[0], all[1])
+    Out.println("{all[0].next.unwrap().key}")
+    {
+        provide Alloc = Arena(4.kib())
+        let s = stack(100)
+        Out.println("{depth(s)}")
+        let a = Ref.new(Node { key: 1, next: s, before: None })
+        chain(a, a)
+        Out.println("{a.next == Some(a)}")
+    }
+    Out.println("{size_of<Ref<Node>>()} {size_of<Ref<Node>?>()}")
+}

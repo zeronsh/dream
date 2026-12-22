@@ -97,6 +97,7 @@ pub struct Flow {
     pub fresh: u64,
     pub hands_out: bool,
     pub places_as_views: bool,
+    pub refs: u32,
 }
 #[derive(Clone, Debug)]
 pub struct Callback {
@@ -277,6 +278,24 @@ impl Builder<'_> {
         }
         out
     }
+    fn never_taken_apart(&mut self, cx: &Context, g: &Generics) -> u64 {
+        let plain = (0..g.params.len().min(64)).filter(|i| matches!(g.params[*i].kind, GenericKind::Type)).fold(0, |a, i| a | 1 << i);
+        g.bounds.iter().fold(plain, |a, b| if self.gives_memory(cx, b, 0) { a & !self.shape(cx, b.ty).generics() } else { a })
+    }
+    fn gives_memory(&mut self, cx: &Context, b: &Bound, depth: u32) -> bool {
+        let Some(t) = self.p.traits.get(&b.trait_.def) else { return true };
+        let mut args = vec![b.ty];
+        args.extend_from_slice(b.trait_.args);
+        !t.assoc.is_empty()
+            || depth > 8
+            || t.methods.iter().any(|(_, m)| {
+                self.p.fns.get(m).is_none_or(|sig| {
+                    let mut holds = |t: Ty| self.shape(cx, t.subst(&args)).explicit != 0;
+                    holds(sig.ret) || sig.fails.iter().any(|t| holds(*t)) || sig.generator.is_some() || sig.params.iter().skip(sig.has_self as usize).any(|q| q.mode == Mode::Mut && holds(q.ty))
+                })
+            })
+            || t.supers.iter().any(|s| self.gives_memory(cx, &Bound { ty: b.ty, trait_: TraitRef { def: s.def, args: subst_tys(s.args, &args) } }, depth + 1))
+    }
     fn has_types(&self, t: DefId, depth: u32) -> bool {
         self.p.traits.get(&t).is_some_and(|t| !t.assoc.is_empty() || depth < 8 && t.supers.iter().any(|s| self.has_types(s.def, depth + 1)))
     }
@@ -434,10 +453,10 @@ impl Builder<'_> {
                 Some(Callback { params: vec![Argument { explicit: 0b111, from: open }; ft.params.len()], body: Box::new(self.of_callback(ft, generics)) })
             });
             let callbacks = callbacks.collect();
-            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, fresh: !0, hands_out: false, places_as_views: true };
+            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, fresh: !0, hands_out: false, places_as_views: true, refs: !0 };
         }
         if generics.params.is_empty() && sig.handler.is_none() && self.carries_nothing(sig) {
-            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, hands_out: false, places_as_views: false };
+            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, hands_out: false, places_as_views: false, refs: 0 };
         }
         let mut cx = self.context(generics);
         let shapes: Vec<Shape> = sig.params.iter().map(|q| self.shape(&cx, q.1)).collect();
@@ -486,6 +505,9 @@ impl Builder<'_> {
             }
         }
         handed_over |= handed_in;
+        let refs = sig.params.iter().enumerate().fold(0, |a, (i, q)| a | ((self.props.of(self.p, q.1) & props::REFS != 0) as u32) << i);
+        let linked = |slot: usize| bits(refs as u64).fold(0, |a, i| a | source(i, slot));
+        let linked = [linked(OWNED) | linked(DEEP), 0, linked(DEEP)];
         let ret = self.shape(&cx, sig.ret);
         if sig.handler.is_some() {
             all |= source(0, TOP) | source(0, DEEP);
@@ -498,18 +520,21 @@ impl Builder<'_> {
 
         let mut kept_by_owner = 0;
         for (i, (mode, t)) in sig.params.iter().enumerate() {
-            if *mode == Mode::Read && self.props.of(self.p, *t) & props::RAW == 0 {
+            if *mode == Mode::Read && self.props.of(self.p, *t) & props::COPIED_OWNERS == 0 {
                 kept_by_owner |= source(i, OWNED);
             }
         }
 
+        let sealed_in = if sig.handler.is_some() || !cx.producers.is_empty() { 0 } else { self.never_taken_apart(&cx, generics) };
+        let opaque = |s: &Shape| s.explicit == 0 && !s.wraps && s.generics() != 0 && s.generics() & !sealed_in == 0;
+        let opaque = shapes.iter().enumerate().filter(|(_, s)| opaque(s)).fold(0, |a, (i, _)| a | source(i, OWNED) | source(i, DEEP));
         let mut fresh = 0;
         let generic: Vec<Sink> = (0..generics.params.len()).map(|g| generic_sink(g, &cx, &shapes, all, sig.ambient, &mut fresh)).collect();
         let sink = |s: &Shape, own: Option<usize>, unable: [Sources; 3], shares: bool| -> Sink {
             let explicit = |slot: usize| match own {
                 Some(i) if slot == OWNED && s.top != 0 => source(i, OWNED) | handed_over,
                 _ if s.explicit >> slot & 1 == 0 => 0,
-                None if slot == OWNED => all & REGIONS & !if shares { 0 } else { kept_by_owner },
+                None if slot == OWNED => all & REGIONS & !opaque & !if shares { 0 } else { kept_by_owner },
                 None => all & !unable[slot],
                 Some(i) if slot == OWNED => source(i, OWNED) | handed_over,
                 Some(i) => handed_in | (TOP..=DEEP).filter(|o| s.explicit >> o & 1 != 0).fold(0, |a, o| a | source(i, o)),
@@ -526,7 +551,7 @@ impl Builder<'_> {
             ]
         };
         let failed = self.shape_of_all(&cx, sig.fails);
-        let mut shares = |t: Ty| self.props.of(self.p, t) & props::RAW != 0;
+        let mut shares = |t: Ty| self.props.of(self.p, t) & props::COPIED_OWNERS != 0;
         let (error_shares, result_shares) = (sig.fails.iter().any(|t| shares(*t)), shares(sig.ret));
         let error = sink(&failed, None, if failed.explicit & VIEWS != 0 { self.unable(sig, generics, Ty::error_set(sig.fails)) } else { [0; 3] }, error_shares);
         let is_kept = |t: Ty| holds_callback(self.p, t, false) || callback_type(t, generics).is_some_and(|ft| ft.kind == FnKind::Owned);
@@ -564,6 +589,14 @@ impl Builder<'_> {
                     let from = callbacks_given & !(source(i, OWNED) | source(i, TOP) | source(i, DEEP)) | sig.ambient;
                     params[i] = [params[i][OWNED] | from & ALL_OWNED, params[i][TOP] | from, params[i][DEEP] | from];
                 }
+            }
+        }
+        for i in bits(refs as u64) {
+            if params[i] == [0; 3] {
+                continue;
+            }
+            for slot in [OWNED, DEEP] {
+                params[i][slot] |= linked[slot];
             }
         }
         if let Some(kept) = sig.handler {
@@ -610,7 +643,7 @@ impl Builder<'_> {
             }));
         }
         let wraps = shapes.iter().enumerate().fold(0, |a, (i, s)| a | (s.wraps as u32) << i);
-        Flow { result, error, item, params, callbacks, wraps, fresh, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view) }
+        Flow { result, error, item, params, callbacks, wraps, fresh, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), refs }
     }
 }
 

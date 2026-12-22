@@ -286,6 +286,9 @@ fn copyable(p: &Program, env: &[Bound], t: Ty, depth: u32) -> bool {
             {
                 return c;
             }
+            if p.lang.items.get(&sym::REF) == Some(&d) {
+                return true;
+            }
             let Some(a) = p.adts.get(&d) else { return false };
             if a.linear || depth > DEPTH || p.defs[d].sealed && p.lang.items.get(&sym::LOOSE) != Some(&d) || p.own_clone.contains(&d) {
                 return false;

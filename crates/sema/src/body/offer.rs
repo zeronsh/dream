@@ -24,6 +24,7 @@ impl<'a> Fcx<'a> {
     }
     fn fields_of(&self, t: Ty, variant: u32) -> Vec<Choice> {
         match t.kind() {
+            TyKind::Adt(d, args) if d == self.cx.lang.reference && !self.cx.in_std(self.owner) => self.fields_of(self.s.infer.shallow(args[0]), 0),
             TyKind::Adt(d, args) if self.cx.p.defs[d].is_pub || self.cx.package_of(d) == self.cx.package_of(self.owner) => {
                 let Some(v) = self.cx.p.adts.get(&d).and_then(|a| a.variants.get(variant as usize)) else { return vec![] };
                 let field = |(i, f): (usize, &dream_thir::Field)| Choice { ty: Some(self.show(f.ty.subst(args))), ..Choice::of(f.name, Meaning::Field(d, variant, i as u32), NEAR) };

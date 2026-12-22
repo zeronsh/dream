@@ -51,6 +51,11 @@ impl<'a> Fcx<'a> {
     fn check_unsealed(&mut self, mut e: ExprId) {
         loop {
             e = match self.body.exprs[e].kind {
+                ExprKind::Intrinsic { op: Intrinsic::RefLoad, .. } => {
+                    let d = Diag::error("E0208", self.body.exprs[e].span, "a field behind a `Ref` is read as a copy, so changing it here would change only the copy");
+                    self.diags.push(d.note("read it into a `var`, change that and assign it back"));
+                    return;
+                }
                 ExprKind::Field(b, _) => {
                     let mut t = self.body.exprs[b].ty;
                     while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {

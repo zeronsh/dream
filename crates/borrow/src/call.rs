@@ -100,7 +100,7 @@ impl<'a> Checker<'a> {
         let made = match (flow::callback_type(t, generics), t.kind()) {
             (Some(ft), _) => Builder { p: self.p, props: &mut self.s.props }.of_callback(ft, generics),
             (None, TyKind::Closure(_, i, _)) if (i as usize) < self.b.closures.len() => self.closure_contract(ClosureId(i)),
-            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, hands_out: false, places_as_views: true }),
+            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, hands_out: false, places_as_views: true, refs: !0 }),
         };
         let made = Arc::new(made);
         self.s.callbacks.insert(t, made.clone());
@@ -530,11 +530,11 @@ impl<'a> Checker<'a> {
     }
     fn only_reads(&mut self, op: &Operand, slot: usize) -> bool {
         if let Some(item) = self.item_of(op.ty) {
-            return self.props(item) & (props::O | props::RAW) == 0;
+            return self.props(item) & (props::O | props::COPIED_OWNERS) == 0;
         }
         let k = self.props(op.ty);
         let through_views = slot != OWNED && !op.sliced && !matches!(op.ty.kind(), TyKind::Slice(_)) && k & props::EXCLUSIVE == 0;
-        k & props::RAW == 0 && (op.mode == Mode::Read || through_views)
+        k & props::COPIED_OWNERS == 0 && (op.mode == Mode::Read || through_views)
     }
     fn gather(&mut self, from: Sources, into: usize, shares: bool, cx: &Site, places: bool) -> Set {
         let mut out = Set::EMPTY;
@@ -573,7 +573,7 @@ impl<'a> Checker<'a> {
     }
     fn gather_all(&mut self, sink: &Sink, t: Ty, cx: &Site, places: bool) -> Val {
         let k = self.props(t);
-        let mut slot = |i: usize, bit: u16| if k & bit != 0 { self.gather(sink[i], i, k & props::RAW != 0, cx, places) } else { Set::EMPTY };
+        let mut slot = |i: usize, bit: u32| if k & bit != 0 { self.gather(sink[i], i, k & props::COPIED_OWNERS != 0, cx, places) } else { Set::EMPTY };
         let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY };
         Val { owned: self.regions(v.owned), ..v }
     }
@@ -665,7 +665,8 @@ impl<'a> Checker<'a> {
         if let Callee::Service { service, .. } = callee {
             self.service_views(service);
         }
-        if k & props::SLOTS == 0 && !writes && !shares && !fails_with_views {
+        let links = self.reach && self.values_with_refs(callee, contract, first);
+        if k & props::SLOTS == 0 && !writes && !shares && !fails_with_views && !links {
             return (Val::NONE, thrown);
         }
         let exclusive = k & (props::EXCLUSIVE | props::ITERATOR) != 0;
@@ -673,11 +674,14 @@ impl<'a> Checker<'a> {
         given.extend(self.pending[first..].iter().filter(|op| op.mode == Mode::Mut).map(|op| op.ty));
         let gives_task = given.iter().any(|t| Builder { p: self.p, props: &mut self.s.props }.holds_task(*t));
         let mut site = self.site(callee, contract, needs, targs, first, exclusive, gives_task);
+        if links {
+            self.link_through_values(e, callee, contract, first, &site);
+        }
         let places = contract.places_as_views || is_view(t) || exclusive;
         let mut ok = if k & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&contract.result, t, &site, places) };
         if let Some(item) = self.item_of(t) {
             let each = self.gather_all(&contract.item, item, &site, places);
-            let shares = self.props(item) & props::RAW != 0;
+            let shares = self.props(item) & props::COPIED_OWNERS != 0;
             let kept = self.gather(contract.result[OWNED], OWNED, shares, &site, places);
             let kept = self.regions(kept);
             ok.owned = self.union(kept, each.owned);
@@ -717,7 +721,10 @@ impl<'a> Checker<'a> {
             err = self.join(err, v);
         }
         if k & props::SHARED != 0 {
-            let known = self.known_when_shared(t);
+            let mut known = self.known_when_shared(t);
+            if k & props::CHANNELS == 0 {
+                known.deep = self.kept_in_cells_of(ok.owned, known.deep);
+            }
             ok = self.join(ok, known);
         }
         if k & props::GROWS != 0 {
@@ -726,8 +733,12 @@ impl<'a> Checker<'a> {
         if fails_with_views && self.props(fails) & props::GROWS != 0 {
             err.home = self.union(err.home, homes);
         }
+        let names_refs = |i: usize| contract.refs.checked_shr((i - first) as u32).is_some_and(|r| r & 1 != 0);
         for i in (first..self.pending.len()).filter(|_| shares) {
             let t = self.pending[i].ty;
+            if !names_refs(i) && self.props(t) & props::CHANNELS == 0 {
+                continue;
+            }
             let sink = contract.params.get(i - first).copied().filter(|s| *s != [0; 3]);
             if let Some(sink) = sink && self.is_shared(t) {
                 let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
@@ -741,6 +752,12 @@ impl<'a> Checker<'a> {
             let op = self.pending[i];
             self.rehome_shared(&op, homes);
             let (Some(pl), Mode::Mut) = (op.place, op.mode) else { continue };
+            if names_refs(i) && self.props(op.ty) & props::REFS != 0 && let Some(sink) = contract.params.get(i - first) {
+                let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
+                let sink = sink.map(|s| s & !own);
+                let v = self.gather_all(&sink, op.ty, &site, false);
+                self.link(&op, v, self.span(e));
+            }
             if self.grows(op.ty, Mode::Mut) {
                 self.rehome(pl.root, pl.lent, homes, 0);
             }
@@ -763,6 +780,61 @@ impl<'a> Checker<'a> {
             }
         }
         (ok, err)
+    }
+    fn values_with_refs(&mut self, callee: Callee, contract: &Flow, first: usize) -> bool {
+        if let Callee::Value(_) = callee {
+            return (first..self.pending.len()).any(|i| self.props(self.pending[i].ty) & props::REFS != 0);
+        }
+        contract.callbacks.iter().enumerate().any(|(i, cb)| cb.is_some() && self.pending.get(first + i).copied().is_some_and(|op| self.closure_in(op.expr).is_none() && self.refs_given_to(op.ty).0))
+    }
+    fn refs_given_to(&mut self, value: Ty) -> (bool, Option<&'static FnTy>) {
+        let ft = match value.kind() {
+            TyKind::Closure(_, i, _) => self.b.closures.raw.get(i as usize).map(|c| {
+                let params: Vec<(Mode, Ty)> = c.params.iter().map(|q| (q.mode, self.b.locals[q.local].ty)).collect();
+                let TyKind::Fn(ft) = Ty::func(c.kind, &params, c.ret, &[], &c.fails).kind() else { unreachable!() };
+                ft
+            }),
+            _ => flow::callback_type(value, self.sig.map_or(&Generics::default(), |s| &s.generics)),
+        };
+        (ft.is_some_and(|ft| ft.params.iter().any(|q| self.props(q.1) & props::REFS != 0)), ft)
+    }
+    fn link_through_values(&mut self, e: ExprId, callee: Callee, contract: &Flow, first: usize, site: &Site) {
+        let mut runs: Vec<(&'static FnTy, Vec<(Ty, Val)>)> = vec![];
+        if let Callee::Value(f) = callee {
+            let given = (first..self.pending.len()).map(|i| (self.pending[i].ty, self.pending[i].val)).collect();
+            runs.extend(self.refs_given_to(self.ty(f)).1.map(|ft| (ft, given)));
+        } else {
+            for (i, cb) in contract.callbacks.iter().enumerate() {
+                let (Some(cb), Some(op)) = (cb, self.pending.get(first + i).copied().filter(|op| self.closure_in(op.expr).is_none())) else { continue };
+                let (true, Some(ft)) = self.refs_given_to(op.ty) else { continue };
+                if cb.params.iter().all(|a| a.from.iter().all(|s| s & !PARAMETRIC == 0)) {
+                    continue;
+                }
+                let given = ft.params.iter().zip(&cb.params).map(|(q, a)| {
+                    let from = if a.explicit != 0 { [ANYWHERE | ALLOC; 3] } else { a.from };
+                    (q.1, self.gather_all(&from, q.1, site, false))
+                });
+                runs.push((ft, given.collect()));
+            }
+        }
+        let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
+        for (ft, given) in runs {
+            let own = ft.needs.iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)).then(|| self.alloc_region());
+            let mut all = Val { owned: own.unwrap_or(Set::EMPTY), ..Val::NONE };
+            for (t, v) in &given {
+                if self.props(*t) & props::REFS == 0 {
+                    continue;
+                }
+                all = self.join(all, *v);
+            }
+            all.top = Set::EMPTY;
+            for (ty, val) in given {
+                let op = Operand { place: None, mode: Mode::Read, sliced: false, running: false, val, expr: e, ty, linear: false, poison: 0 };
+                if self.props(ty) & props::REFS != 0 && !self.link(&op, all, self.span(e)) {
+                    break;
+                }
+            }
+        }
     }
     fn minus(&mut self, a: Set, b: Set) -> Set {
         if a == b { Set::EMPTY } else { a }
@@ -1157,9 +1229,15 @@ impl<'a> Checker<'a> {
                 }
             }),
         }
+        if self.stored_through.0 == e {
+            self.stored_through.1 = self.pending.get(base).copied();
+        }
         let first = self.pending.get(base).map_or(Val::NONE, |o| o.val);
         let all = self.collect(base);
         let t = self.ty(e);
+        if op == RefPlace {
+            return self.mask(Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY }, content_of(t));
+        }
         let v = match op {
             PtrLoad | PtrPeek | AtomicLoad | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas => Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY },
             SliceFromRaw | MutSliceFromRaw => Val { owned: Set::EMPTY, top: self.union(first.top, first.owned), deep: first.deep, home: Set::EMPTY },

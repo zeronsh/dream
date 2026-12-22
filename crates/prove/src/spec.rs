@@ -138,6 +138,7 @@ impl<'p> Ops<'p> {
                 let targs = if fr.targs.is_empty() { targs } else { subst_tys(targs, fr.targs) };
                 match self.intrinsic(op, targs, &v, ty) {
                     Some(r) => r,
+                    None if op == Intrinsic::RefPlace => self.fresh(ty, sym::EMPTY),
                     None => {
                         let k = self.kind(ty);
                         self.app(Key::Prim(op.name(), Ty::tuple(targs)), &v, k)

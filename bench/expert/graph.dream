@@ -1,5 +1,7 @@
+use std.refs.{Cells, Ref}
+
 struct Node {
-    next: [u32; 3]
+    next: [Ref<Node>?; 3]
     seen: u32
     weight: u32
 }
@@ -8,34 +10,33 @@ fn main(args: [str])
     needs Alloc, Out
 {
     let n = if args.at(1) is Some(a) { a.to_usize() else { 0 } } else { 2000000 }
-    var nodes: Vec<Node> = Vec.with_capacity(n)
+    let nodes = Cells.new(n, Node { next: [None; 3], seen: 0, weight: 0 })
     var s = 99u64
-    for _ in 0..n {
-        var next = [0u32; 3]
+    for x in nodes.iter() {
         for k in 0..3usize {
             s = s *% 6364136223846793005 +% 1442695040888963407
-            next[k] = s.mul_full(n as u64).1 as u32
+            x.next[k] = Some(nodes.at(s.mul_full(n as u64).1 as usize))
         }
-        nodes.push(Node { next, seen: 0, weight: (s >> 50) as u32 })
+        x.weight = (s >> 50) as u32
     }
-    var line: Vec<u32> = [0; n + 16]
+    var line: Vec<Ref<Node>> = [nodes.at(0); n + 16]
     var (total, reached) = (0u64, 0usize)
     for round in 1..=3u32 {
         var (first, last) = (0usize, 1usize)
-        nodes[round as usize].seen = round
-        line[0] = round
+        line[0] = nodes.at(round as usize)
+        line[0].seen = round
         while first < last {
-            let x = line[first] as usize
+            let x = line[first]
             first += 1
-            if last - first > 16 { nodes.prefetch(line[first + 15] as usize) }
+            if last - first > 16 { line[first + 15].prefetch() }
             if last - first > 6 {
-                for y in nodes[line[first + 5] as usize].next { nodes.prefetch(y as usize) }
+                for y in line[first + 5].next { if y is Some(y) { y.prefetch() } }
             }
-            total +%= (nodes[x].weight ^ round) as u64
+            total +%= (x.weight ^ round) as u64
             for k in 0..3usize {
-                let y = nodes[x].next[k]
-                if nodes[y as usize].seen != round {
-                    nodes[y as usize].seen = round
+                let y = x.next[k] else { continue }
+                if y.seen != round {
+                    y.seen = round
                     line[last] = y
                     last += 1
                 }

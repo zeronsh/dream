@@ -67,6 +67,9 @@ impl<'a> Checker<'a> {
                 v.deep = self.union(v.deep, t);
             }
         }
+        if self.props(t) & props::CHANNELS == 0 {
+            v.owned = Set::EMPTY;
+        }
         self.mask(v, t)
     }
 
@@ -141,7 +144,7 @@ impl<'a> Checker<'a> {
     }
 
     pub fn check_provided_sharing(&mut self, service: Ty, value: ExprId, val: Val) {
-        if !self.reach || !self.is_shared(self.ty(value)) {
+        if !self.reach || self.props(self.ty(value)) & props::CHANNELS == 0 {
             return;
         }
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
@@ -167,6 +170,9 @@ impl<'a> Checker<'a> {
         if !self.reach || v.is_none() || op.poison != 0 {
             return;
         }
+        if self.props(op.ty) & props::REFS != 0 && !self.link(&op, v, span) || self.props(op.ty) & props::CHANNELS == 0 {
+            return;
+        }
         let found = self.reached_by(&op);
         for l in found.params {
             let t = self.b.locals[l].ty;
@@ -184,7 +190,7 @@ impl<'a> Checker<'a> {
     fn accepted(&mut self, v: Val, t: Ty) -> Val {
         let k = self.props(t);
         let views = v.views(&mut self.s.sets);
-        let keep = |s: Set, bits: u16| if k & bits != 0 { s } else { Set::EMPTY };
+        let keep = |s: Set, bits: u32| if k & bits != 0 { s } else { Set::EMPTY };
         let deep = keep(views, props::V1);
         Val { owned: keep(v.owned, props::O | props::VIEWS_OWNED), top: deep, deep, home: Set::EMPTY }
     }

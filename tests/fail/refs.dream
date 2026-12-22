@@ -1,0 +1,92 @@
+use std.refs.Ref
+
+struct Node { value: u64, next: Ref<Node>?, name: str, counts: [u32; 4] }
+
+fn node(value: u64) -> Ref<Node>
+    needs Alloc
+{
+    Ref.new(Node { value, next: None, name: "", counts: [0; 4] })
+}
+
+fn left_its_arena() -> u64 {
+    let n = {
+        provide Alloc = Arena(4.kib())
+        node(3)
+    }
+    n.value
+}
+
+fn kept_in_an_outer_cell(outer: Ref<Node>) {
+    provide Alloc = Arena(4.kib())
+    outer.next = Some(node(4))
+}
+
+fn in_a_local_cell()
+    needs Alloc
+{
+    let outer = node(1)
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = node(2)
+        inner.next = Some(outer)
+        outer.next = Some(inner)
+    }
+}
+
+fn set_whole()
+    needs Alloc
+{
+    let outer = node(1)
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = node(2)
+        outer.set(inner.get())
+        let same = inner
+        same.next = outer.next
+        outer.set(Node { next: Some(same), ..outer.get() })
+    }
+}
+
+fn text_of_a_local(n: Ref<Node>)
+    needs Alloc
+{
+    let s = "a{n.value}".to_string()
+    n.name = s
+}
+
+fn text_of_a_variable()
+    needs Alloc
+{
+    let n = node(1)
+    var s = "abc".to_string()
+    n.name = s
+    s.push('d')
+}
+
+fn changes_a_copy(n: Ref<Node>) {
+    n.counts.sort()
+    n.counts[1..].fill(3)
+    for mut c in n.counts { c += 1 }
+}
+
+fn to_a_thread(n: Ref<Node>)
+    needs Alloc
+{
+    let sums = [1u64, 2].par_map(|x| x + n.value)
+}
+
+fn made_up() -> Ref<u64> { Ref {} }
+
+fn not_copyable()
+    needs Alloc
+{
+    let n = Ref.new([1].to_vec())
+}
+
+fn wrong_type(n: Ref<Node>) {
+    n.value = "a"
+    n.missing = 3
+    n.cell = 3
+}
+
+fn main() {}

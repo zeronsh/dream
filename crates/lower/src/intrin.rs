@@ -56,6 +56,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.emit(Inst::MemSet(to, zero, bytes, l.align.trailing_zeros() as u8));
                 return Place::Mem(d);
             }
+            I::RefPlace => {
+                let r = self.value(args[0]);
+                return Place::Val(r);
+            }
+            I::RefLoad => {
+                let p = self.place(args[0]);
+                if l.ssa {
+                    return Place::Val(self.read(p, l));
+                }
+                let Place::Mem(from) = p else { return p };
+                let d = dst.unwrap_or_else(|| self.temp(l));
+                self.copy(d, from, l, false);
+                return Place::Mem(d);
+            }
             I::PtrPeek => {
                 let p = self.scalar(args[0]);
                 let shown = self.viewed(l);
@@ -457,7 +471,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::FnAddr | I::StackNeed | I::CCall => unreachable!(),
+            I::Zeroed | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::FnAddr | I::StackNeed | I::CCall => unreachable!(),
         };
         one(r)
     }

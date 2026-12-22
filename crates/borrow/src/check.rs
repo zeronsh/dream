@@ -130,6 +130,7 @@ pub struct Checker<'a> {
     pub reach: bool,
     pub quits_test: bool,
     pub must_hold: bool,
+    pub stored_through: (ExprId, Option<Operand>),
     pub events: Vec<Event>,
     pub pending: Vec<Operand>,
     pub floor: usize,
@@ -190,6 +191,7 @@ impl<'a> Checker<'a> {
             reach: true,
             quits_test: false,
             must_hold: false,
+            stored_through: (ExprId::NONE, None),
             events: vec![Event { death: Death::Read, span: Span::NONE, token: 0, callee: DefId::NONE }],
             pending: vec![],
             floor: 0,
@@ -236,7 +238,7 @@ impl<'a> Checker<'a> {
         self.b.exprs[e].span
     }
     #[inline]
-    pub fn props(&mut self, t: Ty) -> u16 {
+    pub fn props(&mut self, t: Ty) -> u32 {
         self.s.props.of(self.p, t)
     }
     pub fn is_linear(&mut self, t: Ty) -> bool {
@@ -256,7 +258,7 @@ impl<'a> Checker<'a> {
             return v;
         }
         let k = self.props(t);
-        let pick = |s: Set, bit: u16| if k & bit != 0 { s } else { Set::EMPTY };
+        let pick = |s: Set, bit: u32| if k & bit != 0 { s } else { Set::EMPTY };
         Val { owned: pick(v.owned, props::O), top: pick(v.top, props::V0), deep: pick(v.deep, props::V1), home: pick(v.home, props::GROWS) }
     }
     pub fn token(&mut self, t: Token) -> Set {
@@ -600,7 +602,7 @@ impl<'a> Checker<'a> {
     pub fn param_cell(&mut self, l: LocalId, mode: Mode) -> Cell {
         let t = self.b.locals[l].ty;
         let k = self.props(t);
-        let mut slot = |bit: u16, slot: usize| if k & bit != 0 { self.token(Token::Param { local: l, slot: slot as u8 }) } else { Set::EMPTY };
+        let mut slot = |bit: u32, slot: usize| if k & bit != 0 { self.token(Token::Param { local: l, slot: slot as u8 }) } else { Set::EMPTY };
         let val = Val { owned: slot(props::O, flow::OWNED), top: slot(props::V0, flow::TOP), deep: slot(props::V1, flow::DEEP), home: Set::EMPTY };
         let val = Val { home: if k & props::GROWS != 0 { self.param_home(l, mode) } else { Set::EMPTY }, ..val };
         let val = if mode == Mode::Move && k & props::SHARED != 0 {

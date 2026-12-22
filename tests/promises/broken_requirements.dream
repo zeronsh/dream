@@ -1,4 +1,5 @@
 use std.bytes.{copy_back, copy_over}
+use std.refs.Cells
 use std.str.parse_int
 
 fn broken(which: usize, one: usize)
@@ -46,6 +47,7 @@ fn broken(which: usize, one: usize)
         34 => b.write_be(one + 2, 7u16)
         35 => copy_over([7; 40], 0, mut b, one, 9)
         36 => copy_back(mut b, one, one, 9)
+        37 => { let _ = Cells.new(big - 1, 5).at(big - 1) }
         _ => { Out.println("none left"); return }
     }
     Out.println("it went on")

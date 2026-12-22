@@ -1,59 +1,63 @@
-use dream_base::{FxHashMap, Symbol};
+use dream_base::{FxHashMap, Symbol, sym};
 use dream_thir::*;
 
-pub const O: u16 = 1;
-pub const V0: u16 = 2;
-pub const V1: u16 = 4;
-pub const SLOTS: u16 = O | V0 | V1;
-pub const LINEAR: u16 = 8;
-pub const EXCLUSIVE: u16 = 16;
-pub const ITERATOR: u16 = 32;
-pub const LENDS: u16 = 64;
-pub const STORES_LINEAR: u16 = 128;
-pub const VIEWS_OWNED: u16 = 256;
-pub const CONFINED: u16 = 512;
-pub const GENERIC: u16 = 1024;
-pub const GROWS: u16 = 2048;
-pub const SHARED: u16 = 4096;
-pub const RAW: u16 = 8192;
-const KNOWN: u16 = 1 << 15;
-const UNKNOWN_CONTENT: u16 = SLOTS | LENDS | VIEWS_OWNED | GROWS | RAW;
+pub const O: u32 = 1;
+pub const V0: u32 = 2;
+pub const V1: u32 = 4;
+pub const SLOTS: u32 = O | V0 | V1;
+pub const LINEAR: u32 = 8;
+pub const EXCLUSIVE: u32 = 16;
+pub const ITERATOR: u32 = 32;
+pub const LENDS: u32 = 64;
+pub const STORES_LINEAR: u32 = 128;
+pub const VIEWS_OWNED: u32 = 256;
+pub const CONFINED: u32 = 512;
+pub const GENERIC: u32 = 1024;
+pub const GROWS: u32 = 2048;
+pub const SHARED: u32 = 4096;
+pub const RAW: u32 = 8192;
+pub const CHANNELS: u32 = 1 << 14;
+pub const REFS: u32 = 1 << 15;
+pub const LINKS: u32 = 1 << 16;
+pub const COPIED_OWNERS: u32 = RAW | REFS | GENERIC;
+const KNOWN: u32 = 1 << 31;
+const UNKNOWN_CONTENT: u32 = SLOTS | LENDS | VIEWS_OWNED | GROWS | RAW;
 
 #[derive(Clone, Copy)]
 struct Found {
-    bits: u16,
+    bits: u32,
     round: u32,
     trusted: bool,
 }
 #[derive(Default)]
 pub struct Props {
-    known: Vec<u16>,
+    known: Vec<u32>,
     found: FxHashMap<Ty, Found>,
     round: u32,
     guessed: bool,
     pub linear_param: Option<u32>,
 }
 
-fn behind_view(content: u16) -> u16 {
+fn behind_view(content: u32) -> u32 {
     let kept = if content & SLOTS != 0 { V1 } else { 0 };
     let owned = if content & O != 0 { VIEWS_OWNED } else { 0 };
-    kept | owned | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED)
+    kept | owned | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS)
 }
-fn behind_ptr(content: u16) -> u16 {
+fn behind_ptr(content: u32) -> u32 {
     let views = if content & (V0 | V1) != 0 { V1 } else { 0 };
     let linear = if content & LINEAR != 0 { STORES_LINEAR } else { 0 };
-    views | linear | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED)
+    views | linear | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS)
 }
 
 impl Props {
     #[inline]
-    pub fn of(&mut self, p: &Program, t: Ty) -> u16 {
+    pub fn of(&mut self, p: &Program, t: Ty) -> u32 {
         match self.known.get(t.0 as usize) {
             Some(k) if k & KNOWN != 0 => k & !KNOWN,
             _ => self.compute(p, t),
         }
     }
-    fn compute(&mut self, p: &Program, t: Ty) -> u16 {
+    fn compute(&mut self, p: &Program, t: Ty) -> u32 {
         if !self.found.is_empty() {
             return self.visit(p, t);
         }
@@ -73,7 +77,7 @@ impl Props {
             return bits;
         }
     }
-    fn visit(&mut self, p: &Program, t: Ty) -> u16 {
+    fn visit(&mut self, p: &Program, t: Ty) -> u32 {
         let mut assumed = 0;
         if let Some(f) = self.found.get_mut(&t) {
             if f.round == self.round {
@@ -88,7 +92,7 @@ impl Props {
         self.found.insert(t, Found { bits, round: self.round, trusted: false });
         bits
     }
-    fn shallow(&mut self, p: &Program, t: Ty) -> u16 {
+    fn shallow(&mut self, p: &Program, t: Ty) -> u32 {
         match t.kind() {
             TyKind::Str => V0,
             TyKind::Slice(x) | TyKind::View(x) => {
@@ -105,12 +109,16 @@ impl Props {
             TyKind::Adt(d, args) => {
                 let Some(a) = p.adts.get(&d) else { return UNKNOWN_CONTENT };
                 let confined = p.lang.items.get(&Symbol::intern("Confined")) == Some(&d);
-                let mut r = if a.linear { LINEAR } else { 0 } | if confined { CONFINED | SHARED } else { 0 };
+                let mut r = if a.linear { LINEAR } else { 0 } | if confined { CONFINED | SHARED | CHANNELS } else { 0 };
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
                     r |= match f.ty.kind() {
                         TyKind::Ptr(x) => O | LENDS | GROWS | behind_ptr(self.of(p, x.subst(args))),
                         _ => self.of(p, f.ty.subst(args)),
                     };
+                }
+                if p.lang.items.get(&sym::REF) == Some(&d) {
+                    r = r & !(GROWS | CHANNELS) | REFS;
+                    r |= if self.of(p, args[0]) & (REFS | GENERIC) != 0 { LINKS } else { 0 };
                 }
                 if r & O != 0 && dream_sema::resolve::is_copy(p, t) {
                     r |= RAW;

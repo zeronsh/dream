@@ -1,0 +1,203 @@
+use std.alloc.Alloc
+use std.fmt.{Debug, Fmt}
+use std.intrinsics.{align_of, prefetch, size_of}
+use std.mem.replace
+use std.memory.inside
+use std.option.Option
+use std.sync.Confined
+use std.traits.{Clone, Copy, Eq}
+use std.vec.Vec
+
+@lang("Ref")
+@sealed
+pub struct Ref<T> {
+    cell: ptr<T>
+    thread: Confined = Confined {}
+    invariant inside(cell, 1)
+}
+
+impl<T: Copy> Ref<T> {
+    @inline
+    pub fn new(value: T) -> Ref<T>
+        needs Alloc
+    {
+        let cell = Alloc.alloc(size_of<T>(), align_of<T>()).cast<T>()
+        cell.store(value)
+        Ref { cell }
+    }
+    @inline
+    pub fn get(self) -> T { self.cell.load() }
+    @inline
+    pub fn set(self, value: T) { self.cell.store(value) }
+    @inline
+    pub fn prefetch(self) { prefetch(self.cell) }
+}
+
+impl<T> Eq for Ref<T> {
+    @inline
+    fn eq(self, other: Ref<T>) -> bool { self.cell == other.cell }
+}
+
+impl<T: Copy + Debug> Debug for Ref<T> {
+    fn debug(self, mut out: Fmt) { out.write("Ref") }
+}
+
+@sealed
+pub struct Cells<T> {
+    first: Ref<T>
+    len: usize
+    invariant inside(first.cell, len)
+}
+
+impl<T: Copy> Cells<T> {
+    pub fn new(len: usize, value: T) -> Cells<T>
+        needs Alloc
+        ensures result.len == len
+    {
+        let room = if len == 0 { 1 } else { len }
+        let first = Alloc.alloc(room * size_of<T>(), align_of<T>()).cast<T>()
+        for i in 0..len { first.add(i).store(value) }
+        Cells { first: Ref { cell: first }, len }
+    }
+    @inline
+    @checked
+    pub fn at(self, index: usize) -> Ref<T>
+        requires index < self.len
+    {
+        Ref { cell: self.first.cell.add(index) }
+    }
+    @inline
+    pub fn index_of(self, cell: Ref<T>) -> Option<usize> {
+        let away = cell.cell.address() -% self.first.cell.address()
+        let index = away / max(size_of<T>(), 1)
+        if index < self.len { Some(index) } else { None }
+    }
+    pub fn iter(self) -> Iter<Ref<T>> {
+        for i in 0..self.len { yield self.at(i) }
+    }
+}
+
+impl<T: Copy + Debug> Debug for Cells<T> {
+    fn debug(self, mut out: Fmt) { out.write("Cells({self.len})") }
+}
+
+const NO_SLOT: u32 = 0xffff_ffff
+
+pub struct Key<T> {
+    at: u32
+    generation: u32
+}
+
+impl<T> Eq for Key<T> {
+    @inline
+    fn eq(self, other: Key<T>) -> bool {
+        self.at == other.at && self.generation == other.generation
+    }
+}
+
+impl<T> Hash for Key<T> {
+    fn hash(self, mut h: Hasher) { (self.at, self.generation).hash(mut h) }
+}
+
+impl<T> Debug for Key<T> {
+    fn debug(self, mut out: Fmt) { out.write("Key({self.at}, {self.generation})") }
+}
+
+struct Slot<T> {
+    generation: u32
+    next: u32
+    value: T?
+}
+
+pub struct Slots<T> {
+    slots: Vec<Slot<T>> = []
+    free: u32 = NO_SLOT
+    len: usize = 0
+}
+
+impl<T> Slots<T> {
+    pub fn new() -> Slots<T> { Slots {} }
+    @inline
+    pub fn is_empty(self) -> bool { self.len == 0 }
+    pub fn insert(mut self, move value: T) -> Key<T>
+        needs Alloc
+    {
+        self.len += 1
+        if self.free == NO_SLOT {
+            let at = self.slots.len as u32
+            if at == NO_SLOT { panic("too many slots") }
+            self.slots.push(Slot { generation: 0, next: NO_SLOT, value: Some(move value) })
+            return Key { at, generation: 0 }
+        }
+        let at = self.free
+        self.free = self.slots[at as usize].next
+        self.slots[at as usize].value = Some(move value)
+        Key { at, generation: self.slots[at as usize].generation }
+    }
+    pub fn remove(mut self, key: Key<T>) -> Option<T> {
+        if !self.contains(key) { return None }
+        let at = key.at as usize
+        let was = replace(mut self.slots[at].value, None)
+        self.len -= 1
+        if key.generation < 0xffff_ffff {
+            self.slots[at].next = self.free
+            self.free = key.at
+        }
+        self.slots[at].generation = key.generation +| 1
+        was
+    }
+    @inline
+    pub fn contains(self, key: Key<T>) -> bool { self.get(key) is Some(_) }
+    @inline
+    pub fn get(self, key: Key<T>) -> Option<view T> {
+        let at = key.at as usize
+        if at >= self.slots.len || self.slots[at].generation != key.generation { return None }
+        if self.slots[at].value is Some(x) { Some(x) } else { None }
+    }
+    @inline
+    pub fn change(mut self, key: Key<T>, change: once fn(mut T)) -> bool {
+        let at = key.at as usize
+        if at >= self.slots.len || self.slots[at].generation != key.generation { return false }
+        match mut self.slots[at].value {
+            Some(mut x) => { change(mut x); true }
+            None => false
+        }
+    }
+    pub fn iter(self) -> Iter<(Key<T>, view T)> {
+        for i in 0..self.slots.len {
+            let slot = self.slots[i]
+            if slot.value is Some(x) {
+                yield (Key { at: i as u32, generation: slot.generation }, x)
+            }
+        }
+    }
+}
+
+test "cells" {
+    let c = Cells.new(5, 3u32)
+    c.at(2).set(9)
+    expect c.iter().map(|x| x.get()).collect() == [3, 3, 9, 3, 3] && c.len == 5
+    expect c.index_of(c.at(4)) == Some(4) &&
+        c.index_of(Ref.new(3)) == None &&
+        c.at(1) == c.at(1) &&
+        c.at(1) != c.at(2)
+    expect Cells.new(0, 1u8).iter().count() == 0
+}
+
+test "slots" {
+    var s: Slots<String> = Slots.new()
+    let a = s.insert("a".to_string())
+    let b = s.insert("b".to_string())
+    expect s.remove(a) == Some("a") &&
+        s.remove(a) == None &&
+        s.get(a) == None &&
+        !s.change(a, |mut x| x.clear())
+    let c = s.insert("c".to_string())
+    expect c != a &&
+        s.len == 2 &&
+        s.get(a) == None &&
+        s.get(c) == Some("c") &&
+        s.get(b) == Some("b")
+    expect s.change(b, |mut x| x.push_str("!"))
+    expect s.iter().map(|(k, x)| "{k == b}{x}").collect() == ["falsec", "trueb!"]
+}

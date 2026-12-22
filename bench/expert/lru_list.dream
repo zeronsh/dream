@@ -1,67 +1,69 @@
-const NONE: u32 = 0xffff_ffff
+use std.refs.{Cells, Ref}
+
 const BITS: u32 = 15
 
 struct Entry {
-    before: u32
-    after: u32
-    chain: u32
+    before: Ref<Entry>?
+    after: Ref<Entry>?
+    chain: Ref<Entry>?
     key: u64
     value: u64
 }
 
 struct Lru {
-    table: [u32; 32768]
-    pool: Vec<Entry>
-    capacity: usize
+    table: [Ref<Entry>?; 32768]
+    pool: Cells<Entry>
+    used: usize
+    newest: Ref<Entry>?
+    oldest: Ref<Entry>?
 }
 
+@inline
 fn place(key: u64) -> usize { (key *% 0x9e37_79b9_7f4a_7c15 >> (64 - BITS)) as usize }
 
 impl Lru {
     @inline
-    fn unlink(mut self, at: u32) {
-        let Entry { before, after, .. } = self.pool[at as usize]
-        self.pool[before as usize].after = after
-        self.pool[after as usize].before = before
+    fn unlink(mut self, e: Ref<Entry>) {
+        if e.before is Some(b) { b.after = e.after } else { self.newest = e.after }
+        if e.after is Some(a) { a.before = e.before } else { self.oldest = e.before }
     }
     @inline
-    fn link_newest(mut self, at: u32) {
-        let first = self.pool[0].after
-        self.pool[at as usize].before = 0
-        self.pool[at as usize].after = first
-        self.pool[first as usize].before = at
-        self.pool[0].after = at
+    fn link_newest(mut self, e: Ref<Entry>) {
+        e.before = None
+        e.after = self.newest
+        if self.newest is Some(n) { n.before = Some(e) } else { self.oldest = Some(e) }
+        self.newest = Some(e)
     }
     @inline
-    fn find(self, key: u64) -> u32 {
+    fn find(self, key: u64) -> Ref<Entry>? {
         var at = self.table[place(key)]
-        while at != NONE && self.pool[at as usize].key != key { at = self.pool[at as usize].chain }
+        while at is Some(e) && e.key != key { at = e.chain }
         at
     }
-    fn put(mut self, key: u64, value: u64)
-        needs Alloc
-    {
-        var at = self.pool.len as u32
-        if self.pool.len <= self.capacity {
-            self.pool.push(Entry { before: 0, after: 0, chain: 0, key: 0, value: 0 })
-        } else {
-            at = self.pool[0].before
-            self.unlink(at)
-            let slot = place(self.pool[at as usize].key)
-            if self.table[slot] == at {
-                self.table[slot] = self.pool[at as usize].chain
-            } else {
-                var p = self.table[slot]
-                while self.pool[p as usize].chain != at { p = self.pool[p as usize].chain }
-                self.pool[p as usize].chain = self.pool[at as usize].chain
-            }
+    fn free_oldest(mut self) -> Ref<Entry> {
+        let e = self.oldest else { panic("nothing to replace") }
+        self.unlink(e)
+        let slot = place(e.key)
+        if self.table[slot] == Some(e) {
+            self.table[slot] = e.chain
+            return e
         }
+        var at = self.table[slot]
+        while at is Some(p) {
+            if p.chain == Some(e) { p.chain = e.chain; break }
+            at = p.chain
+        }
+        e
+    }
+    fn put(mut self, key: u64, value: u64) {
+        let e = if self.used < self.pool.len { self.pool.at(self.used) } else { self.free_oldest() }
+        self.used += 1
         let slot = place(key)
-        self.pool[at as usize].key = key
-        self.pool[at as usize].value = value
-        self.pool[at as usize].chain = self.table[slot]
-        self.table[slot] = at
-        self.link_newest(at)
+        e.key = key
+        e.value = value
+        e.chain = self.table[slot]
+        self.table[slot] = Some(e)
+        self.link_newest(e)
     }
 }
 
@@ -69,21 +71,25 @@ fn main(args: [str])
     needs Alloc, Out
 {
     let count = if args.at(1) is Some(a) { a.to_u64() else { 0 } } else { 10000000 }
-    var pool: Vec<Entry> = Vec.with_capacity(20001)
-    pool.push(Entry { before: 0, after: 0, chain: 0, key: 0, value: 0 })
-    var lru = Lru { table: [NONE; 32768], move pool, capacity: 20000 }
+    let empty = Entry { before: None, after: None, chain: None, key: 0, value: 0 }
+    var lru = Lru {
+        table: [None; 32768],
+        pool: Cells.new(20000, empty),
+        used: 0,
+        newest: None,
+        oldest: None
+    }
     var state = 3u64
     var (hits, sum) = (0u64, 0u64)
     for i in 0..count {
         state = state *% 6364136223846793005 +% 1442695040888963407
         let wide = (state >> 33) *% 100000 >> 31
         let key = wide *% wide >> 17
-        let at = lru.find(key)
-        if at != NONE {
+        if lru.find(key) is Some(e) {
             hits += 1
-            sum +%= lru.pool[at as usize].value
-            lru.unlink(at)
-            lru.link_newest(at)
+            sum +%= e.value
+            lru.unlink(e)
+            lru.link_newest(e)
         } else {
             lru.put(key, i)
         }

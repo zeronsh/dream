@@ -12,6 +12,7 @@ mod pattern;
 mod pin;
 mod place;
 mod props;
+mod refs;
 mod report;
 mod runs;
 mod sets;

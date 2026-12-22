@@ -1,0 +1,133 @@
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/refs.dream:14:9
+   |
+13 |         provide Alloc = Arena(4.kib())
+   |                         -------------- the memory belongs to this `provide` block
+14 |         node(3)
+   |         ^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/refs.dream:21:5
+   |
+21 |     outer.next = Some(node(4))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of the caller's `Alloc` in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/refs.dream:31:9
+   |
+31 |         inner.next = Some(outer)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/refs.dream:32:9
+   |
+32 |         outer.next = Some(inner)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/refs.dream:43:9
+   |
+43 |         outer.set(inner.get())
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of the caller's `Alloc` in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/refs.dream:45:9
+   |
+45 |         same.next = outer.next
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/refs.dream:46:9
+   |
+46 |         outer.set(Node { next: Some(same), ..outer.get() })
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `s` in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/refs.dream:54:5
+   |
+54 |     n.name = s
+   |     ^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `s` in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/refs.dream:62:5
+   |
+62 |     n.name = s
+   |     ^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0208]: a field behind a `Ref` is read as a copy, so changing it here would change only the copy
+  --> tests/fail/refs.dream:67:5
+   |
+67 |     n.counts.sort()
+   |     ^^^^^^^^
+   = read it into a `var`, change that and assign it back
+
+error[E0208]: a field behind a `Ref` is read as a copy, so changing it here would change only the copy
+  --> tests/fail/refs.dream:68:5
+   |
+68 |     n.counts[1..].fill(3)
+   |     ^^^^^^^^
+   = read it into a `var`, change that and assign it back
+
+error[E0205]: changing the elements needs exclusive access: write `mut` before the collection
+  --> tests/fail/refs.dream:69:18
+   |
+69 |     for mut c in n.counts { c += 1 }
+   |                  ^^^^^^^^
+
+error[E0208]: a field behind a `Ref` is read as a copy, so changing it here would change only the copy
+  --> tests/fail/refs.dream:69:18
+   |
+69 |     for mut c in n.counts { c += 1 }
+   |                  ^^^^^^^^
+   = read it into a `var`, change that and assign it back
+
+error[E0518]: `n` cannot be shared by several threads
+  --> tests/fail/refs.dream:75:16
+   |
+75 |     let sums = [1u64, 2].par_map(|x| x + n.value)
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `Ref<Node>` may hold something that only its own thread can use, like a `Channel` or an owned callback
+
+error[E0202]: missing field `cell` of `Ref`
+  --> tests/fail/refs.dream:78:28
+   |
+78 | fn made_up() -> Ref<u64> { Ref {} }
+   |                            ^^^
+
+error[E0240]: `Vec<{integer}>` does not implement `Copy`
+  --> tests/fail/refs.dream:83:17
+   |
+83 |     let n = Ref.new([1].to_vec())
+   |                 ^^^
+   = a type is copyable when all its parts are
+
+error[E0200]: expected `u64`, found `str`
+  --> tests/fail/refs.dream:87:15
+   |
+87 |     n.value = "a"
+   |               ^^^
+
+error[E0112]: `Ref<Node>` has no field or method `missing`
+  --> tests/fail/refs.dream:88:7
+   |
+88 |     n.missing = 3
+   |       ^^^^^^^
+   = `dream api Ref` lists what it has
+
+error[E0112]: `Ref<Node>` has no field or method `cell`
+  --> tests/fail/refs.dream:89:7
+   |
+89 |     n.cell = 3
+   |       ^^^^
+   = `dream api Ref` lists what it has
+
+19 errors; `dream explain E0503` tells more

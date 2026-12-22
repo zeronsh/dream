@@ -20,7 +20,7 @@ pub fn gives(p: &Program, props: &mut props::Props, service: DefId, sig: &FnSig)
 }
 
 impl<'a> Checker<'a> {
-    fn given_bits(&mut self, service: Ty) -> u16 {
+    fn given_bits(&mut self, service: Ty) -> u32 {
         let TyKind::Service(d, args) = service.kind() else { return 0 };
         let p = self.p;
         let methods = p.services.get(&d).filter(|_| !p.defs[d].sealed).map_or(&[][..], |s| &s.methods);

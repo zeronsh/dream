@@ -293,6 +293,17 @@ impl<'a> Checker<'a> {
         let holder = self.p.ty_str(crate::shared::content(holder));
         self.report(Diag::error("E0520", span, format!("this puts {what} in a `{holder}`, where it could be read after it ends")).note("everyone who can reach the channel may take it out later: send a value that owns its memory, from the same `Alloc` as the channel"));
     }
+    pub fn report_link(&mut self, t: u32, holder: Ty, span: Span) {
+        let what = match self.s.tokens.all[t as usize] {
+            Token::Loan { root, path, .. } => format!("a view into `{}`", self.path_text(root, path)),
+            Token::Param { local, .. } => format!("what `{}` holds", self.root_text(local.0)),
+            Token::Region { .. } => "memory of a `provide` block".into(),
+            Token::Caller { alloc: true } => "memory of the caller's `Alloc`".into(),
+            Token::Caller { .. } => "memory of a service".into(),
+        };
+        let holder = self.p.ty_str(crate::shared::content(holder));
+        self.report(Diag::error("E0520", span, format!("this puts {what} in a cell behind a `{holder}`, and both may not live equally long")).note("cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables"));
+    }
     pub fn report_stored(&mut self, t: u32, l: LocalId, span: Span) {
         if matches!(self.s.tokens.all[t as usize], Token::Region { .. }) && self.diags.iter().any(|d| d.code == "E0519") {
             return;

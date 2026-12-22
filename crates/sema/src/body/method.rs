@@ -169,12 +169,19 @@ impl<'a> Fcx<'a> {
         }
         let viewed = matches!(t.kind(), TyKind::View(_));
         t = self.see_through(t);
+        if let Some(cell) = self.behind_ref(t, name.sym) {
+            let args = self.body.expr_lists.extend([b]);
+            let place = self.push(ExprKind::Intrinsic { op: Intrinsic::RefPlace, targs: intern_tys(&[cell]), args }, Ty::new(TyKind::MutRef(cell)), span);
+            let part = self.member(place, name, want, span);
+            return self.copied_out(part);
+        }
         match t.kind() {
             TyKind::Error => return self.error(span),
             TyKind::Never => return b,
             TyKind::Adt(d, args) => {
                 if let Some(a) = self.cx.p.adts.get(&d)
                     && !a.is_enum
+                    && (d != self.cx.lang.reference || self.cx.in_std(self.owner))
                     && let Some(i) = self.place_of(d, &a.variants[0].fields, name.sym, |f| f.name)
                 {
                     self.check_field_access(d, name);
@@ -224,6 +231,33 @@ impl<'a> Fcx<'a> {
     }
     pub fn part(&self, t: Ty, viewed: bool) -> Ty {
         if viewed && !matches!(t.kind(), TyKind::MutRef(_)) { self.s.infer.view(self.s.infer.shallow(t)) } else { t }
+    }
+    fn behind_ref(&mut self, t: Ty, name: Symbol) -> Option<Ty> {
+        let (d, args) = t.as_adt()?;
+        if d != self.cx.lang.reference {
+            return None;
+        }
+        let cell = self.s.infer.shallow(args[0]);
+        let has = match cell.kind() {
+            TyKind::Adt(d, _) => self.cx.p.adts.get(&d).is_some_and(|a| !a.is_enum && self.place_of(d, &a.variants[0].fields, name, |f| f.name).is_some()),
+            TyKind::Tuple(_) => name.as_str().parse::<usize>().is_ok(),
+            _ => false,
+        };
+        has.then_some(cell)
+    }
+    pub fn copied_out(&mut self, place: ExprId) -> ExprId {
+        let x = self.body.exprs[place];
+        if !matches!(x.kind, ExprKind::Field(..) | ExprKind::Index(..)) {
+            return place;
+        }
+        let args = self.body.expr_lists.extend([place]);
+        self.push(ExprKind::Intrinsic { op: Intrinsic::RefLoad, targs: intern_tys(&[x.ty]), args }, x.ty, x.span)
+    }
+    pub fn read_from(&self, e: ExprId) -> Option<ExprId> {
+        match self.body.exprs[e].kind {
+            ExprKind::Intrinsic { op: Intrinsic::RefLoad, args, .. } => Some(self.body.expr_lists[args][0]),
+            _ => None,
+        }
     }
     pub fn check_field_access(&mut self, d: DefId, name: ast::Ident) {
         let def = &self.cx.p.defs[d];

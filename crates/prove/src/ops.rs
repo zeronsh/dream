@@ -882,7 +882,7 @@ impl<'p> Ops<'p> {
     pub fn intrinsic(&mut self, op: Intrinsic, targs: Tys, a: &[T], ret: Ty) -> Option<T> {
         let int = targs.first().and_then(|t| if let TyKind::Int(i) = self.bare(*t).kind() { Some(i) } else { None });
         Some(match (op, int) {
-            (Intrinsic::Likely | Intrinsic::Unlikely | Intrinsic::StrBytes | Intrinsic::StrFromBytes | Intrinsic::BlackBox, _) => a[0],
+            (Intrinsic::RefLoad | Intrinsic::Likely | Intrinsic::Unlikely | Intrinsic::StrBytes | Intrinsic::StrFromBytes | Intrinsic::BlackBox, _) => a[0],
             (Intrinsic::Min | Intrinsic::Max, Some(_)) => {
                 let c = self.ar.le(a[0], a[1]);
                 if op == Intrinsic::Min { self.ar.ite(c, a[0], a[1]) } else { self.ar.ite(c, a[1], a[0]) }
