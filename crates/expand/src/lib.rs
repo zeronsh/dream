@@ -128,7 +128,7 @@ fn on_workers(world: &World, work: Vec<FileState>, depth: u32, o: &Options) -> V
     let threads = dream_base::par::threads().clamp(1, jobs.len());
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
-        for _ in 0..threads {
+        let start = |_| {
             let worker = || {
                 let mut ev = Evaluator::new(world);
                 while let Some(&(f, b)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
@@ -146,8 +146,10 @@ fn on_workers(world: &World, work: Vec<FileState>, depth: u32, o: &Options) -> V
                     }
                 }
             };
-            std::thread::Builder::new().name("expand".into()).stack_size(eval::STACK_SIZE).spawn_scoped(s, worker).expect("a thread for macro expansion");
-        }
+            std::thread::Builder::new().name("expand".into()).stack_size(eval::STACK_SIZE).spawn_scoped(s, worker).expect("a thread for macro expansion")
+        };
+        let started: Vec<_> = (0..threads).map(start).collect();
+        started.into_iter().for_each(|t| t.join().unwrap_or_else(|why| std::panic::resume_unwind(why)));
     });
     files.into_iter().map(|f| f.outcome.into_inner().unwrap().unwrap()).collect()
 }
