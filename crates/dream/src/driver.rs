@@ -71,6 +71,23 @@ fn clean(o: &Options) -> Result<ExitCode, String> {
 
 fn compile(o: &Options) -> Result<ExitCode, String> {
     let mut timings = Timings::start();
+    let result = compile_timed(o, &mut timings);
+    if o.time {
+        eprint!("{}", timings.table());
+    }
+    match (result?, o.command) {
+        (Built::Program(program), Command::Run | Command::Test) => Err(process::replace_with(&program, &o.program_args)),
+        (Built::Nothing, _) => Ok(ExitCode::from(EXIT_FAILURE)),
+        _ => Ok(ExitCode::SUCCESS),
+    }
+}
+
+enum Built {
+    Program(PathBuf),
+    Nothing,
+}
+
+fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let project = Project::locate(o)?;
     let output = project.output(o);
     let store = project.cache_directory(o).map(|d| Store::open(d.join("store"), dream_store::compiler_identity()));
@@ -78,7 +95,7 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
     if let (Some(store), Some(key)) = (&store, build_key)
         && fingerprint::is_current(store, key)
     {
-        return finish(o, &output, &timings);
+        return Ok(Built::Program(output));
     }
 
     let root = Stamp { path: project.file.clone(), state: FileState::of(&project.file) };
@@ -89,26 +106,16 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
         println!("{:#?}", loaded.asts[0]);
     }
     if diagnostics::report(std::mem::take(&mut loaded.diags), &loaded.sources) {
-        return Ok(ExitCode::from(EXIT_FAILURE));
+        return Ok(Built::Nothing);
     }
-    build_program(o, &loaded, &output, &mut timings)?;
+    build_program(o, &loaded, &output, timings)?;
     if let (Some(store), Some(key)) = (store, build_key) {
         fingerprint::record(&store, key, &loaded.stamps, &output);
         store.commit().map_err(|e| format!("cannot write the definition store: {e}"))?;
     }
-    finish(o, &output, &timings)
+    Ok(Built::Program(output))
 }
 
 fn build_program(_o: &Options, _loaded: &Loaded, _output: &Path, _timings: &mut Timings) -> Result<(), String> {
     Err("type checking is not part of this compiler yet".into())
-}
-
-fn finish(o: &Options, output: &Path, timings: &Timings) -> Result<ExitCode, String> {
-    if o.time {
-        eprint!("{}", timings.table());
-    }
-    match o.command {
-        Command::Run | Command::Test => Err(process::replace_with(output, &o.program_args)),
-        _ => Ok(ExitCode::SUCCESS),
-    }
 }
