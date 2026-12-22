@@ -257,6 +257,9 @@ impl Diag {
             return format!("{} {}: {}\n", self.severity.name(), self.code, printable(&self.msg)) + &self.remarks(sources);
         };
         let mut o = format!("{}:{line}:{column}: {} {}: {}\n", file.path.display(), self.severity.name(), self.code, printable(&self.msg));
+        if !self.is_error() {
+            return o;
+        }
         let start = file.text[..at].rfind('\n').map_or(0, |p| p + 1);
         let end = columns(&file.text[start..within(file, self.span).1.max(at)]);
         let source = shorten(line_at(&file.text, start), &mut [Mark { from: columns(&file.text[start..at]), to: end, primary: true, text: "" }]);

@@ -398,7 +398,19 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0205", self.ast.exprs[iter].span, "changing the elements needs exclusive access: write `mut` before the collection"));
             mode = Mode::Mut;
         }
-        let through = self.see_through(t);
+        let mut through = self.see_through(t);
+        if mode == Mode::Read
+            && matches!(through.kind(), TyKind::Adt(d, _) if d != self.cx.lang.vec)
+            && self.iterated(t).is_none()
+            && let Some(target) = self.inherent(through, Symbol::intern("iter"))
+            && self.cx.p.fns.get(&target.def).is_some_and(|f| f.has_self && f.params.len() == 1 && f.params[0].mode == Mode::Read)
+        {
+            let at = self.ast.exprs[iter].span;
+            v = self.call(target, Some(v), List::EMPTY, List::EMPTY, NO, at, at);
+            self.settle();
+            t = self.shallow_ty(v);
+            through = self.see_through(t);
+        }
         if self.is_lang(through, self.cx.lang.vec)
             && let Some(x) = self.as_view(v, t)
             && mode != Mode::Move

@@ -4,5 +4,6 @@ error[E0200]: an index must be `usize`, found `i32`
 2 |     xs[i]
   |        ^
   = convert it with `as usize`
+  = try: xs[i as usize]
 
 1 error; `dream explain E0200` tells more

@@ -164,3 +164,38 @@ fn habits_of_other_languages_are_errors_and_what_the_guide_shows_instead_is_righ
     }
     judged("habits", programs);
 }
+
+const GUESSES: &[(&str, &str)] = &[
+    ("println!(\"{} {:>5}\", x, xs.len)", "Out.println(\"{x} {xs.len:>5}\")"),
+    ("let t = format!(\"{}-{:.2}\", x, f)", "let t = \"{x}-{f:.2}\""),
+    ("let v = read(text).unwrap()", "let v = read(text)?"),
+    ("let v = match read(text) { Ok(v) => v, Err(e) => 0 }", "let v = match try read(text) { Ok(v) => v, Err(e) => 0 }"),
+    ("let y = x; y += 1", "var y = x; y += 1"),
+    ("let y = xs.map(|v| v * 2)", "let y = xs.iter().map(|v| v * 2)"),
+    ("let y = text.trim().split_whitespace()", "let y = text.trim().words()"),
+    ("let y = In.read_to_string()?", "let y = In.read_all()?"),
+    ("let y = xs[x]", "let y = xs[x as usize]"),
+    ("let b = text[0] == 'a'", "let b = text[0] == b'a'"),
+    ("s += \"a\"", "s.push_str(\"a\")"),
+    ("Out.println(x)", "Out.println(\"{x}\")"),
+    ("let y: Map<str, i64> = {}", "let y: Map<str, i64> = Map.new()"),
+];
+
+#[test]
+fn certain_guesses_are_repaired() {
+    let dir = fresh("guesses");
+    for (i, (guess, right)) in GUESSES.iter().enumerate() {
+        let file = format!("g{i}.dream");
+        std::fs::write(dir.join(&file), AROUND.replace("HERE", guess)).unwrap();
+        let o = dream(&dir, &["fix", &file]);
+        assert_eq!(std::fs::read_to_string(dir.join(&file)).unwrap(), AROUND.replace("HERE", right), "{guess}\n{}", stderr(&o));
+        assert_eq!(o.status.code(), Some(0), "{guess}\n{}", stderr(&o));
+    }
+}
+
+#[test]
+fn familiar_forms_are_accepted() {
+    let dir = with("familiar", "fn main()\n    needs Alloc, Out\n{\n    var m: Map<String, i64> = Map.new()\n    m.insert(\"a\".to_string(), 3)\n    for (k, v) in m { Out.println(\"{k} {v}\") }\n    let xs = [1, 2]\n    for i in 0..xs.len() { Out.println(xs[i].to_string()) }\n    let words: Vec<String> = xs.iter().map(|x| x.to_string()).collect()\n    Out.println(words.join(\"+\"))\n}\n");
+    let o = dream(&dir, &["run", "main.dream"]);
+    assert_eq!(stdout(&o), "a 3\n1\n2\n1+2\n", "{}", stderr(&o));
+}

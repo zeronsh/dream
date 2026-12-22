@@ -518,16 +518,57 @@ impl<'a> Fcx<'a> {
                     d = d.note(format!("only `bool` is true or false: write the test, for example `{test}`"));
                 }
             }
-            _ if w.is_numeric() && g.is_numeric() => d = d.note(format!("convert it explicitly with `as {}`", self.show(w))),
+            _ if w.is_numeric() && g.is_numeric() => {
+                d = d.note(format!("convert it explicitly with `as {}`", self.show(w)));
+                d = self.with_cast(d, span, w);
+            }
             (TyKind::Adt(o, args), _) if o == lang.option && args[0] == g => d = d.note("wrap the value in `Some(..)`"),
             (_, TyKind::Adt(o, args)) if o == lang.option && args[0] == w => d = d.note("the value may be missing: handle it with `else { .. }`, or pass the `None` on with `?`"),
             (_, TyKind::Adt(o, args)) if o == lang.result && args[0] == w => d = d.note("handle the error with `?`, `catch` or `else`"),
-            (TyKind::Adt(o, _), TyKind::Str) if o == lang.string => d = d.note("a `String` owns its text; build one from the `str`"),
+            (TyKind::Adt(o, _), TyKind::Str) if o == lang.string => d = d.note("a `String` owns its text; build one from the `str`").insert_after(span, ".to_string()"),
+            (TyKind::Str, _) if g.is_numeric() || g == Ty::CHAR || self.s.infer.kind(g).is_some() => {
+                let text = self.cx.sm.text(span);
+                d = d.note("put the value into a string");
+                if !text.contains('\n') {
+                    d = d.replace(span, format!("\"{{{text}}}\""));
+                }
+            }
+            (TyKind::Char, TyKind::Str) if self.one_char(span) => {
+                d = d.note("single quotes are for one character").replace(span, self.requoted(span, "'"));
+            }
             (_, TyKind::View(x)) if self.s.infer.shallow(x) == w => d = d.note("this is only a view of a value owned elsewhere: `.clone()` it to get one of your own"),
+            (TyKind::Adt(o, _), TyKind::Tuple([])) if o == lang.map || o == lang.vec || o == lang.string => {
+                d = d.note(format!("an empty one is written `{}.new()`", self.cx.name(o)));
+                if self.cx.sm.text(span).trim_start_matches('{').trim_end_matches('}').trim().is_empty() {
+                    d = d.replace(span, format!("{}.new()", self.cx.name(o)));
+                }
+            }
+            (_, TyKind::Tuple([])) if self.cx.sm.text(span).trim_end_matches(['}', ' ', '\n']).ends_with(';') => d = d.note("the last value of a block has no `;` after it"),
             (_, TyKind::Tuple([])) => d = d.note("this expression gives no value"),
             _ => {}
         }
         self.diags.push(d);
+    }
+
+    fn with_cast(&self, d: Diag, span: Span, to: Ty) -> Diag {
+        let text = self.cx.sm.text(span);
+        if text.is_empty() || text.contains('\n') {
+            return d;
+        }
+        let whole = !text.contains(' ') || text.starts_with(|c: char| c.is_alphabetic()) && text.ends_with(')') && !text.split('(').next().unwrap_or("").contains(' ') && text.matches('(').count() == 1;
+        let to = self.show(to);
+        if whole { d.insert_after(span, format!(" as {to}")) } else { d.replace(span, format!("({text}) as {to}")) }
+    }
+    fn one_char(&self, span: Span) -> bool {
+        let text = self.cx.sm.text(span);
+        text.len() > 2 && text.starts_with('"') && text.ends_with('"') && {
+            let inner = &text[1..text.len() - 1];
+            inner.chars().count() == 1 && !matches!(inner, "'" | "\\") || matches!(inner, "\\n" | "\\t" | "\\r" | "\\0" | "\\\\" | "\\\"")
+        }
+    }
+    fn requoted(&self, span: Span, quote: &str) -> String {
+        let text = self.cx.sm.text(span);
+        format!("{quote}{}{}", &text[1..text.len() - 1], quote.trim_start_matches('b'))
     }
 
     fn is_lang(&self, t: Ty, d: DefId) -> bool {

@@ -220,6 +220,10 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                 }
                 let name = Symbol::intern(&format!("derive_{}", snake(shown)));
                 let Some(r) = find_derive(world, here, &segs, name) else {
+                    if let Some(d) = foreign_derive(old, old.exprs[e].span, shown) {
+                        diags.push(d);
+                        continue;
+                    }
                     diags.push(Diag::error("E0314", span, format!("`{shown}` cannot be derived: there is no `{name}` in scope")).note(format!("a derive is a function `comptime fn {name}(t: Type) -> Code`, found in scope or next to the trait")));
                     continue;
                 };
@@ -464,4 +468,33 @@ impl Builder<'_, '_> {
         }
         self.ast.stmts.extend(out)
     }
+}
+
+fn foreign_derive(ast: &Ast, at: Span, name: &str) -> Option<Diag> {
+    let (instead, why) = match name {
+        "Copy" => ("", "a value is copied by itself when all its fields can be copied"),
+        "PartialEq" => ("Eq", "`==` comes with `Eq`"),
+        "PartialOrd" => ("Ord", "`<` comes with `Ord`"),
+        "Serialize" | "Deserialize" | "Codable" => ("Json", "`Json` writes and reads JSON"),
+        "Hashable" => ("Hash", "the keys of a `Map` need `Eq` and `Hash`"),
+        "Error" => ("", "any type can be an error; `Display` says how it is printed"),
+        _ => return None,
+    };
+    let d = Diag::error("E0314", at, format!("`{name}` cannot be derived: {why}"));
+    let i = ast.tokens.iter().position(|t| t.lo == at.lo)?;
+    let kind = |i: usize| ast.tokens.get(i).map(|t| t.kind);
+    let from = (0..i).rev().find(|i| kind(*i) == Some(TokenKind::LParen))?;
+    let to = (i..ast.tokens.len()).find(|i| kind(*i) == Some(TokenKind::RParen))?;
+    let present = ast.tokens[from..to].iter().any(|t| t.kind == TokenKind::Ident && t.sym().as_str() == instead);
+    Some(if !instead.is_empty() && !present {
+        d.replace(at, instead)
+    } else if kind(i + 1) == Some(TokenKind::Comma) {
+        d.replace(Span::new(at.lo, ast.tokens[i + 2].lo), "")
+    } else if kind(i - 1) == Some(TokenKind::Comma) {
+        d.replace(Span::new(ast.tokens[i - 1].lo, at.hi), "")
+    } else if from >= 2 {
+        d.replace(Span::new(ast.tokens[from - 2].lo, ast.tokens[to].hi), "")
+    } else {
+        d
+    })
 }

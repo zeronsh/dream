@@ -115,7 +115,7 @@ impl<'a> Fcx<'a> {
                         self.call(target, None, targs, args, want, span, name.span)
                     }
                     None => {
-                        self.no_member(t, name, true);
+                        self.no_member(t, name, true, Some(args.len()));
                         self.check_args_loosely(args);
                         self.error(span)
                     }
@@ -154,7 +154,12 @@ impl<'a> Fcx<'a> {
         let Some((_, m)) = methods.iter().find(|m| m.0 == name.sym) else {
             let mut c = Closest::new(name.sym.as_str());
             methods.iter().for_each(|m| c.offer(m.0));
-            self.diags.push(did_you_mean(Diag::error("E0112", name.span, format!("service `{}` has no method `{}`", self.cx.name(d), name.sym)), c.get()));
+            let names: Vec<&str> = methods.iter().filter(|m| !self.cx.p.defs[m.1].internal).map(|m| m.0.as_str()).collect();
+            let diag = Diag::error("E0112", name.span, format!("service `{}` has no method `{}`", self.cx.name(d), name.sym));
+            self.diags.push(match vocabulary::service(self.cx.name(d).as_str(), name.sym.as_str()) {
+                Some(w) => foreign_word(diag, w),
+                None => did_you_mean(diag, c.get()).note(format!("it has {}", names.join(", "))),
+            });
             self.check_args_loosely(args);
             return self.error(span);
         };
@@ -415,7 +420,7 @@ impl<'a> Fcx<'a> {
                 next - 1
             };
             if at >= sig.params.len() {
-                self.count_error(name, sig, skip, given.len(), gspan, declared);
+                self.count_error(d, sig, skip, given.len(), gspan);
                 return false;
             }
             if slots[at] != u32::MAX {
@@ -427,7 +432,7 @@ impl<'a> Fcx<'a> {
         for (i, p) in sig.params.iter().enumerate().skip(skip) {
             if slots[i] == u32::MAX && p.default.is_none() {
                 if given.iter().all(|g| g.name.is_none()) {
-                    self.count_error(name, sig, skip, given.len(), name_span, declared);
+                    self.count_error(d, sig, skip, given.len(), name_span);
                 } else {
                     self.diags.push(Diag::error("E0203", span, format!("parameter `{}` of `{name}` is missing", p.name)).label(declared, "defined here"));
                 }
@@ -436,13 +441,26 @@ impl<'a> Fcx<'a> {
         }
         true
     }
-    fn count_error(&mut self, name: Symbol, sig: &FnSig, skip: usize, found: usize, span: Span, declared: Span) {
+    fn count_error(&mut self, d: DefId, sig: &FnSig, skip: usize, found: usize, span: Span) {
         let most = sig.params.len() - skip;
         let least = sig.params[skip..].iter().filter(|p| p.default.is_none()).count();
         let want = if least == most { format!("{most}") } else { format!("{least} to {most}") };
         let plural = if most == 1 { "" } else { "s" };
+        let name = self.cx.name(d);
         let shape: Vec<String> = sig.params[skip..].iter().map(|p| p.name.to_string()).collect();
-        self.diags.push(Diag::error("E0203", span, format!("`{name}` takes {want} argument{plural} ({}), found {found}", shape.join(", "))).label(declared, "defined here"));
+        self.diags.push(Diag::error("E0203", span, format!("`{name}` takes {want} argument{plural} ({}), found {found}", shape.join(", "))).note(format!("`{}`", self.signature(d))));
+    }
+    fn signature(&self, d: DefId) -> String {
+        let src = &self.cx.src[d];
+        let name = self.cx.name(d);
+        let Some(a) = self.cx.asts.get(src.ast as usize) else { return name.to_string() };
+        let item = &a.items[src.item];
+        let end = match item.kind {
+            ast::ItemKind::Fn(f) if !f.body_tokens.is_empty() => f.body_tokens.start,
+            _ => item.tokens.end,
+        };
+        let last = a.tokens[..end as usize].last().map_or(item.name.span, |t| t.span());
+        self.cx.sm.text(Span::new(item.name.span.lo, last.hi)).split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     pub fn default_arg(&mut self, thunk: DefId, inst: &[Ty], ty: Ty, span: Span) -> ExprId {
@@ -749,7 +767,7 @@ impl<'a> Fcx<'a> {
                 let sig = &self.cx.p.fns[&d];
                 let inst = self.fresh_args(&sig.generics);
                 if sig.params.len() != ids.len() {
-                    self.count_error(self.cx.name(d), sig, 0, ids.len(), span, def_span(self.cx, d));
+                    self.count_error(d, sig, 0, ids.len(), span);
                     self.error(span)
                 } else {
                     for i in 0..ids.len() {

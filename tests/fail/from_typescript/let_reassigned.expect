@@ -5,5 +5,6 @@ error[E0507]: `n` cannot be changed
   |         - declared with `let`; write `var n` to make it mutable
 5 |     n = n + 1
   |     ^
+  = try: var n = 0
 
 1 error; `dream explain E0507` tells more

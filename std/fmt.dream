@@ -32,6 +32,11 @@ pub trait Display {
         self.fmt(mut out)
         out.pad(start, spec, Left)
     }
+    fn to_string(self) -> String
+        needs Alloc
+    {
+        "{self}"
+    }
 }
 
 @lang("Debug")

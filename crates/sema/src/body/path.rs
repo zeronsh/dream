@@ -423,7 +423,7 @@ impl<'a> Fcx<'a> {
                 self.error(span)
             }
             None => {
-                self.no_member(t, name, true);
+                self.no_member(t, name, true, None);
                 self.error(span)
             }
         }

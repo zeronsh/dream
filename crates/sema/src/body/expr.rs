@@ -52,7 +52,9 @@ impl<'a> Fcx<'a> {
         if let ExprKind::Call { fails, .. } = self.body.exprs[r].kind
             && fails != self.no_fails
         {
-            self.unhandled(r, fails);
+            if self.unhandled(r, fails) {
+                self.body.exprs[r].ty = Ty::ERROR;
+            }
             self.body.exprs[r].kind = ExprKind::Error;
         }
         r
@@ -460,13 +462,13 @@ impl<'a> Fcx<'a> {
                 return self.push(ExprKind::Binary(bop, ov, a, b), ta, span);
             }
             if ka != Some(Kind::Any) && kb != Some(Kind::Any) {
-                return self.bad_operands(op, ta, tb, span);
+                return self.bad_operands(op, a, b, span);
             }
         }
         if ka == Some(Kind::Any) || kb == Some(Kind::Any) {
             if !op.is_compare() && (scalar_a || scalar_b) || ka == kb || op.is_compare() {
                 if !self.s.infer.unify(ta, tb) {
-                    return self.bad_operands(op, ta, tb, span);
+                    return self.bad_operands(op, a, b, span);
                 }
                 if !self.is_scalar(self.shallow_ty(a)) {
                     let t = if op.is_compare() { Ty::BOOL } else { ta };
@@ -481,7 +483,7 @@ impl<'a> Fcx<'a> {
         }
         if scalar_a && scalar_b {
             if !self.s.infer.unify(ta, tb) {
-                return self.bad_operands(op, ta, tb, span);
+                return self.bad_operands(op, a, b, span);
             }
             let t = self.shallow_ty(a);
             let k = self.s.infer.kind(t);
@@ -496,14 +498,14 @@ impl<'a> Fcx<'a> {
                 numeric
             };
             if !ok {
-                return self.bad_operands(op, ta, tb, span);
+                return self.bad_operands(op, a, b, span);
             }
             return self.push(ExprKind::Binary(bop, ov, a, b), if op.is_compare() { Ty::BOOL } else { t }, span);
         }
         if op.is_compare() {
             if self.scalar_view(ta) && self.scalar_view(tb) {
                 if !self.s.infer.unify(ta, tb) {
-                    return self.bad_operands(op, ta, tb, span);
+                    return self.bad_operands(op, a, b, span);
                 }
                 return self.push(ExprKind::Binary(bop, ov, a, b), Ty::BOOL, span);
             }
@@ -528,17 +530,44 @@ impl<'a> Fcx<'a> {
         {
             return r;
         }
-        self.bad_operands(op, ta, tb, span)
+        self.bad_operands(op, a, b, span)
     }
-    fn bad_operands(&mut self, op: ast::BinOp, a: Ty, b: Ty, span: Span) -> ExprId {
+    fn bad_operands(&mut self, op: ast::BinOp, left: ExprId, right: ExprId, span: Span) -> ExprId {
+        let (a, b) = (self.see_through(self.shallow_ty(left)), self.see_through(self.shallow_ty(right)));
         let (a, b) = (self.zonk(a), self.zonk(b));
+        let (at, bt) = (self.span_of(left), self.span_of(right));
         let s = op.as_str();
+        let compound = !op.is_compare() && self.cx.sm.text(Span::new(at.hi, bt.lo.max(at.hi))).contains('=');
+        let text = |t: Ty| t == Ty::STR || matches!(t.kind(), TyKind::Adt(d, _) if d == self.cx.lang.string);
         let d = if a.is_numeric() && b.is_numeric() && a != b {
-            Diag::error("E0207", span, format!("`{s}` needs operands of the same type, found {} and {}", self.quoted(a), self.quoted(b))).note("convert one side explicitly with `as`")
+            let d = Diag::error("E0207", span, format!("`{s}` needs operands of the same type, found {} and {}", self.quoted(a), self.quoted(b))).note("convert one side explicitly with `as`");
+            match (wider(a), wider(b)) {
+                (Some(x), Some(y)) if x < y && !compound => self.with_cast(d, at, b),
+                (Some(x), Some(y)) if y < x => self.with_cast(d, bt, a),
+                _ => d,
+            }
         } else if op.is_compare() && a != b {
-            Diag::error("E0207", span, format!("cannot compare {} with {}", self.quoted(a), self.quoted(b)))
-        } else if op == ast::BinOp::Add && a == Ty::STR {
-            Diag::error("E0207", span, "`str` values cannot be added").note("use an interpolated string: `\"{a}{b}\"`")
+            let d = Diag::error("E0207", span, format!("cannot compare {} with {}", self.quoted(a), self.quoted(b)));
+            let character = |t: Span| self.cx.sm.text(t).starts_with('\'');
+            match (a, b) {
+                (Ty::U8, Ty::CHAR) if character(bt) => d.note("a `str` consists of bytes: `text[i]` is a `u8`, compared with `b'x'`").insert_before(bt, "b"),
+                (Ty::CHAR, Ty::U8) if character(at) => d.note("a `str` consists of bytes: `text[i]` is a `u8`, compared with `b'x'`").insert_before(at, "b"),
+                (Ty::CHAR, Ty::U8) if self.cx.sm.text(bt).starts_with("b'") => d.replace(bt, self.cx.sm.text(bt)[1..].to_owned()),
+                (Ty::CHAR, Ty::STR) if self.one_char(bt) => d.note("single quotes are for one character").replace(bt, self.requoted(bt, "'")),
+                (Ty::U8, Ty::STR) if self.one_char(bt) => d.note("a byte is written `b'x'`").replace(bt, self.requoted(bt, "b'")),
+                (Ty::U8, Ty::CHAR) => d.note("convert the byte with `as char`"),
+                _ if self.is_lang(a, self.cx.lang.option) => d.note("compare with `Some(..)`, or get the value with `else { .. }`"),
+                _ => d,
+            }
+        } else if op == ast::BinOp::Add && text(a) {
+            let d = Diag::error("E0207", span, "text is not joined with `+`").note("write an interpolated string `\"{a}{b}\"`, or append to a `String` with `s.push_str(text)`");
+            let (from, to) = (self.cx.sm.text(at), self.cx.sm.text(bt));
+            if compound && !from.is_empty() && !to.is_empty() {
+                let push = if b == Ty::CHAR { "push" } else { "push_str" };
+                d.replace(span, format!("{from}.{push}({to})"))
+            } else {
+                d
+            }
         } else {
             Diag::error("E0207", span, format!("`{s}` cannot be applied to {} and {}", self.quoted(a), self.quoted(b)))
         };
@@ -588,7 +617,7 @@ impl<'a> Fcx<'a> {
         let l = &self.cx.lang;
         let (tr, name) = if equality { (l.eq, "Eq") } else { (l.ord, "Ord") };
         if !self.s.infer.unify(ta, tb) {
-            return self.bad_operands(op, ta, tb, span);
+            return self.bad_operands(op, a, b, span);
         }
         if tr.is_none() {
             self.diags.push(Diag::error("E0199", span, format!("the standard library does not define `{name}`")));
@@ -734,7 +763,7 @@ impl<'a> Fcx<'a> {
                 self.s.infer.unify(t, tv) && if is_bitwise(bop) { int(t, self) || t == Ty::BOOL } else { (ov == Overflow::Trap || int(t, self)) && (t.is_numeric() || self.s.infer.kind(t).is_some()) }
             };
             if !ok {
-                self.bad_operands(op, t, tv, span);
+                self.bad_operands(op, p, v, span);
                 return self.push(ExprKind::Error, Ty::UNIT, span);
             }
             return self.push(ExprKind::AssignOp { op: bop, ov, place: p, value: v }, Ty::UNIT, span);
@@ -877,6 +906,9 @@ impl<'a> Fcx<'a> {
         }
         if ti.is_int() && ti != Ty::USIZE {
             self.diags.push(Diag::error("E0200", ispan, format!("an index must be `usize`, found `{}`", self.show(ti))).note("convert it with `as usize`"));
+            let d = self.diags.pop().unwrap();
+            let d = self.with_cast(d, ispan, Ty::USIZE);
+            self.diags.push(d);
             return self.push(ExprKind::Error, el, span);
         }
         let ix = self.coerce(ix, Ty::USIZE);
@@ -893,7 +925,18 @@ impl<'a> Fcx<'a> {
             return self.finish_call(target.def, target.trait_, sig, target.inst, &[base, v], vec![], span, span);
         }
         self.expr(i, NO);
-        self.diags.push(Diag::error("E0207", span, format!("{} cannot be indexed", self.quoted(t))));
+        let d = Diag::error("E0207", span, format!("{} cannot be indexed", self.quoted(t)));
+        let place = self.cx.sm.text(self.span_of(base));
+        let d = match self.see_through(t).kind() {
+            TyKind::Adt(d2, _) if d2 == self.cx.lang.map && !place.contains('\n') => {
+                let key = self.cx.sm.text(self.ast.exprs[i].span);
+                d.note(format!("a key may be missing: read it with `{place}.get({key}) else {{ .. }}`, set it with `{place}.insert({key}, value)`"))
+            }
+            TyKind::Opaque(..) => d.note("an iterator has no positions: collect it first, `let all: Vec<_> = ...collect()`, or take one with `.nth(i)`"),
+            TyKind::Tuple(_) => d.note("the parts of a tuple are `.0`, `.1` and so on"),
+            _ => d,
+        };
+        self.diags.push(d);
         self.error(span)
     }
     fn select_index(&mut self, t: Ty) -> Sel {
@@ -1220,7 +1263,7 @@ impl<'a> Fcx<'a> {
                 return match self.variant_named(t, last.name.sym) {
                     Some(v) => Some((t, v)),
                     None => {
-                        self.no_member(t, last.name, true);
+                        self.no_member(t, last.name, true, None);
                         None
                     }
                 };
@@ -1360,4 +1403,8 @@ impl<'a> Fcx<'a> {
     fn expr_to_or_diverge(&mut self, e: ast::ExprId, t: Ty) -> ExprId {
         if self.s.infer.shallow(t) == Ty::UNIT { self.discard(e) } else { self.expr_to(e, t) }
     }
+}
+
+fn wider(t: Ty) -> Option<u32> {
+    [Ty::U8, Ty::U16, Ty::U32, Ty::USIZE, Ty::U64].iter().position(|x| *x == t).map(|i| i as u32)
 }

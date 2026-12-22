@@ -327,6 +327,13 @@ impl<'a> Checker<'a> {
                 LocalKind::Param(Mode::Move) => d.label(l.span, format!("bind it with `var {n} = move {n}` to change it")),
                 _ => d.label(l.span, format!("a read-only borrow; bind it with `mut {n}` over a `mut` value")),
             };
+            let root = LocalId(pl.root);
+            let declared = self.b.stmts.raw.iter().find(|s| matches!(s.kind, StmtKind::Let { pat, .. } if matches!(self.b.pats[pat].kind, PatKind::Bind { local, .. } if local == root)));
+            d = match (l.kind, declared) {
+                (LocalKind::Var, Some(s)) if s.span.lo < l.span.lo => d.replace(Span::new(s.span.lo, s.span.lo + 3), "var"),
+                (LocalKind::Param(Mode::Read), _) if n.as_str() == "self" => d.insert_before(l.span, "mut "),
+                _ => d,
+            };
         } else {
             d = d.note("it is a read-only view of something else");
         }

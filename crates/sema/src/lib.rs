@@ -183,9 +183,18 @@ fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<Diag>) {
     let span = cx.p.defs[d].span;
     let strs = |t: Ty| t == Ty::slice(Ty::STR);
     if !sig.generics.params.is_empty() || sig.params.len() > 1 || sig.params.iter().any(|p| !strs(p.ty) || p.mode != Mode::Read) {
-        diags.push(Diag::error("E0260", span, "`main` takes no parameters, or one `args: [str]`"));
+        let d = Diag::error("E0260", span, "`main` takes no parameters, or one `args: [str]`");
+        let item = &asts[user].items[*found.unwrap()];
+        let written = match item.kind {
+            dream_ast::ItemKind::Fn(f) if f.generics.params.is_empty() => &asts[user].params[f.params],
+            _ => &[],
+        };
+        diags.push(match written {
+            [one] if one.ty.is_some() => d.replace(one.name.span.to(asts[user].tys[one.ty].span), "args: [str]"),
+            _ => d,
+        });
     } else if sig.ret != Ty::UNIT && sig.ret != Ty::NEVER && sig.ret != Ty::ERROR {
-        diags.push(Diag::error("E0260", span, "`main` cannot return a value").note("fail with an error to exit with a failure status"));
+        diags.push(Diag::error("E0260", span, "`main` cannot return a value").note("`fail` with an error to exit with status 1, or call `Proc.exit(code)`"));
     }
     for n in &sig.needs {
         if let TyKind::Service(s, _) = n.kind()

@@ -1,8 +1,8 @@
-error[E0207]: `str` values cannot be added
+error[E0207]: text is not joined with `+`
  --> tests/fail/from_typescript/string_plus_number.dream:4:17
   |
 4 |     Out.println("n = " + 3)
   |                 ^^^^^^^^^^
-  = use an interpolated string: `"{a}{b}"`
+  = write an interpolated string `"{a}{b}"`, or append to a `String` with `s.push_str(text)`
 
 1 error; `dream explain E0207` tells more

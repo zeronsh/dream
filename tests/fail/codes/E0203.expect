@@ -1,10 +1,8 @@
 error[E0203]: `area` takes 2 arguments (width, height), found 1
  --> tests/fail/codes/E0203.dream:6:13
   |
-1 | fn area(width: u32, height: u32) -> u32 {
-  |    ---- defined here
-...
 6 |     let a = area(3)
   |             ^^^^
+  = `area(width: u32, height: u32) -> u32`
 
 1 error; `dream explain E0203` tells more

@@ -661,7 +661,7 @@ impl Parser<'_> {
             }
             let shorthand = if p.at(KwMove) && p.nth(1).kind == Ident { p.mode() } else { Mode::Read };
             let name = p.member_name()?;
-            if shorthand == Mode::Read && p.eat(Colon) {
+            if shorthand == Mode::Read && (p.eat(Colon) || p.at(Eq) && p.field_with_equals()) {
                 let mode = p.mode();
                 return Ok(Some(FieldInit { name, mode, value: p.expr()? }));
             }
@@ -921,7 +921,11 @@ impl Parser<'_> {
             }
             Ident if t.sym() == word::EXPECT && !self.nth(1).nl && !matches!(self.nth(1).kind, Dot | Eq | LParen | RBrace | Comma) => {
                 self.bump();
-                StmtKind::Expect(self.expr()?)
+                let checked = self.expr()?;
+                if self.at(Comma) && self.nth(1).kind == Str {
+                    self.message_of_expect();
+                }
+                StmtKind::Expect(checked)
             }
             Ident if t.sym() == word::EXPECT && self.nth(1).kind == LParen && self.nth(1).ws => {
                 self.bump();

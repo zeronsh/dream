@@ -4,6 +4,9 @@ error[E0242]: `[value; n]` clones its value, but `Part` does not implement `Clon
 8 |     [Part { text: "a".to_string() }; 3]
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = add `@derive(Clone)` to `Part`
+  = try:
+        @derive(Clone)
+        struct Part {
 
 error[E0205]: `Vec<u8>` is not copyable: write `move row` to hand it over
   --> tests/fail/repeat_without_clone.dream:15:6

@@ -4,5 +4,8 @@ error[E0240]: `Point` cannot be compared with `==`: it does not implement `Eq`
 6 |     let same = Point { x: 1 } == Point { x: 1 }
   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = add `@derive(Eq)` to `Point`
+  = try:
+        @derive(Eq)
+        struct Point {
 
 1 error; `dream explain E0240` tells more

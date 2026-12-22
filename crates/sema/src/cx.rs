@@ -68,7 +68,7 @@ macro_rules! lang_items {
     };
 }
 lang_items! {
-    option = "Option", result = "Result", vec = "Vec", string = "String", iter = "Iter", release = "Release",
+    option = "Option", result = "Result", vec = "Vec", string = "String", map = "Map", iter = "Iter", release = "Release",
     range = "Range", range_inclusive = "RangeInclusive", range_from = "RangeFrom", range_to = "RangeTo",
     eq = "Eq", ord = "Ord", display = "Display", debug = "Debug", copy = "Copy", clone = "Clone", from = "From", index = "Index", int = "Int",
     add = "Add", sub = "Sub", mul = "Mul", div = "Div", rem = "Rem", neg = "Neg", not = "Not",

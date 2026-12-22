@@ -102,6 +102,7 @@ pub fn report(diags: &[Diag], sources: &SourceMap) -> bool {
     let same = |a: &Diag, b: &Diag| s.style == Style::Brief && (a.code, &a.msg, &a.notes) == (b.code, &b.msg, &b.notes);
     let repeats: Vec<bool> = diags.iter().enumerate().map(|(i, d)| diags[..i].iter().any(|e| same(e, d))).collect();
     let mut blocks = s.errors + s.warnings;
+    let failed = s.style == Style::Brief && diags.iter().any(|d| d.is_error());
     for (i, d) in diags.iter().enumerate() {
         if d.is_error() {
             s.errors += 1;
@@ -109,6 +110,9 @@ pub fn report(diags: &[Diag], sources: &SourceMap) -> bool {
             s.internal |= d.code == INTERNAL;
         } else {
             s.warnings += 1;
+        }
+        if failed && !d.is_error() {
+            continue;
         }
         s.fixable += !d.fix.is_empty() as usize;
         if repeats[i] {

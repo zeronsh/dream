@@ -428,6 +428,10 @@ impl Parser<'_> {
         let parameters = self.prev;
         let mut ret = if self.eat(Arrow) {
             self.ty()?
+        } else if self.foreign_clause() {
+            let l = self.ty_seq()?;
+            let _ = l;
+            TyId::NONE
         } else if !self.cur.nl && matches!(self.peek(), Colon | Eq | FatArrow | Ident | LBracket | LParen | Star | Amp) {
             self.return_type_without_arrow()?
         } else {
@@ -460,6 +464,10 @@ impl Parser<'_> {
                     ensures.push(self.in_head(|p| p.expr())?);
                 }
                 KwWhere => self.wheres(&mut generics)?,
+                Ident if ret.is_some() && !self.cur.nl && self.foreign_clause() => {
+                    let l = self.ty_seq()?;
+                    fails = self.join(fails, l);
+                }
                 Arrow if ret.is_none() => ret = self.late_return_type(parameters)?,
                 GroupOpen if matches!(self.nth(1).kind, KwNeeds | KwFails | KwRequires | KwEnsures | KwWhere | GroupOpen) => {
                     self.bump();
@@ -498,6 +506,9 @@ impl Parser<'_> {
         self.delimited(LParen, false, |p| {
             if p.at(Amp) {
                 p.reference_parameter();
+            }
+            if p.at(KwVar) {
+                p.variable_parameter();
             }
             let mode = p.mode();
             let name = p.ident()?;

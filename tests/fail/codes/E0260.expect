@@ -3,5 +3,6 @@ error[E0260]: `main` takes no parameters, or one `args: [str]`
   |
 1 | fn main(count: u32) {}
   |    ^^^^
+  = try: fn main(args: [str]) {}
 
 1 error; `dream explain E0260` tells more

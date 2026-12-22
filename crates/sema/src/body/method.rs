@@ -10,7 +10,7 @@ pub struct Found {
 }
 
 impl<'a> Fcx<'a> {
-    fn inherent(&mut self, t: Ty, name: Symbol) -> Option<Target> {
+    pub fn inherent(&mut self, t: Ty, name: Symbol) -> Option<Target> {
         self.member_of(&self.cx.inherent, t, name)
     }
     fn handler_method(&mut self, t: Ty, name: Symbol) -> Option<Target> {
@@ -200,7 +200,7 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0112", span, format!("`{0}` is a method with arguments; call it with `{0}(..)`", name.sym)));
             return self.error(span);
         }
-        self.no_member(t, name, false);
+        self.no_member(t, name, false, None);
         self.error(span)
     }
     pub fn part(&self, t: Ty, viewed: bool) -> Ty {
@@ -212,7 +212,7 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0103", name.span, format!("the fields of `{}` are private to its package", def.name)));
         }
     }
-    pub fn no_member(&mut self, t: Ty, name: ast::Ident, on_type: bool) {
+    pub fn no_member(&mut self, t: Ty, name: ast::Ident, on_type: bool, given: Option<usize>) {
         let t = self.zonk(t);
         let t = self.see_through(t);
         if t.has(flags::ERROR) {
@@ -245,8 +245,9 @@ impl<'a> Fcx<'a> {
             i.methods.iter().for_each(|m| best.offer(m.0));
         }
         self.cx.inherent.keys().filter(|k| heads.contains(&k.0)).for_each(|k| best.offer(k.1));
+        let of_iterators = !on_type && head_key(t).is_some_and(|_| self.cx.inherent.keys().any(|k| heads.contains(&k.0) && k.1.as_str() == "iter")) && self.cx.p.traits.get(&self.cx.lang.iter).is_some_and(|i| i.methods.iter().any(|m| m.0 == name.sym));
         let has = |n: &str| n == "len" || self.cx.inherent.keys().any(|k| heads.contains(&k.0) && k.1.as_str() == n);
-        let word = vocabulary::member(name.sym.as_str()).filter(|w| w.1.is_none_or(has));
+        let word = vocabulary::member(&self.show(t), name.sym.as_str(), on_type).filter(|w| w.1.is_none_or(has));
         let what = if on_type { "nothing called" } else { "no field or method" };
         let mut d = Diag::error("E0112", name.span, format!("`{}` has {what} `{}`", self.show(t), name.sym));
         if let TyKind::Param(_, p) = t.kind()
@@ -257,14 +258,44 @@ impl<'a> Fcx<'a> {
             && o == self.cx.lang.option
             && o.is_some()
         {
-            d = d.note(format!("this may be `None`: get the `{}` with `?`, `else {{ .. }}` or `match`", self.show(args[0])));
+            d = if word.is_some() { d } else { d.note(format!("this may be `None`: get the `{}` with `?`, `else {{ .. }}` or `match`", self.show(args[0]))) };
         }
         self.diags.push(match word {
             Some(w) => foreign_word(d, w),
-            None => did_you_mean(d, best.get()),
+            None if of_iterators => {
+                let has_args = given.is_some();
+                let d = d.note(format!("`{}` belongs to iterators, so start with `.iter()`; `.collect()` makes a `Vec` of the result", name.sym));
+                if has_args { d.insert_before(name.span, "iter().") } else { d }
+            }
+            None if on_type && name.sym == sym::NEW && t.as_adt().is_some_and(|(o, _)| self.cx.p.adts.get(&o).is_some_and(|a| !a.is_enum && !a.variants[0].tuple)) => {
+                let (o, _) = t.as_adt().unwrap();
+                let fields: Vec<String> = self.cx.p.adts[&o].variants[0].fields.iter().map(|f| format!("{}: ..", f.name)).collect();
+                d.note(format!("build one with `{} {{ {} }}`, or write a function `new` in an `impl`", self.cx.name(o), fields.join(", ")))
+            }
+            None => match best.get() {
+                Some(b) if given.is_none_or(|n| self.accepts(&heads, b, n)) => did_you_mean(d, Some(b)),
+                Some(b) => d.label(name.span, format!("did you mean `{b}`?")),
+                None if t.as_adt().is_none_or(|a| self.cx.in_std(a.0)) => d.note(format!("`dream api {}` lists what it has", self.show(t).split('<').next().unwrap_or("").replace("Iter from", "Iter").split(' ').next().unwrap_or(""))),
+                None => d,
+            },
         });
     }
+    fn accepts(&self, heads: &[u64], name: Symbol, given: usize) -> bool {
+        let methods = self.cx.inherent.iter().filter(|(k, _)| k.1 == name && heads.contains(&k.0)).flat_map(|(_, list)| list);
+        methods.filter_map(|(_, m)| self.cx.p.fns.get(m)).any(|f| {
+            let own = &f.params[f.has_self as usize..];
+            given <= own.len() && given >= own.iter().filter(|p| p.default.is_none()).count()
+        })
+    }
 
+    fn has_len(&self, t: Ty) -> bool {
+        let t = self.see_through(t);
+        match t.kind() {
+            TyKind::Slice(_) | TyKind::Str | TyKind::Array(..) => true,
+            TyKind::Adt(d, _) => self.cx.p.adts.get(&d).is_some_and(|a| !a.is_enum && a.variants[0].fields.iter().any(|f| f.name == sym::LEN)) || d == self.cx.lang.string,
+            _ => false,
+        }
+    }
     pub fn method_call(&mut self, e: ast::ExprId, recv: ast::ExprId, name: ast::Ident, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty) -> ExprId {
         let span = self.ast.exprs[e].span;
         if let Some(b) = self.static_base(recv) {
@@ -300,7 +331,10 @@ impl<'a> Fcx<'a> {
                 return self.call_value(f, args, want, span);
             }
         }
-        self.no_member(self.shallow_ty(r), name, false);
+        if name.sym == sym::LEN && args.is_empty() && targs.is_empty() && self.has_len(t) {
+            return self.member(r, name, want, span);
+        }
+        self.no_member(self.shallow_ty(r), name, false, Some(args.len()));
         self.check_args_loosely(args);
         self.error(span)
     }

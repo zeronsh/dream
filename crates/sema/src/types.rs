@@ -261,7 +261,8 @@ impl Cx<'_> {
         }
         let mut c = Closest::new(name.sym.as_str());
         sc.names.iter().filter(|(_, n)| n.exported != 0).for_each(|(k, _)| c.offer(*k));
-        diags.push(did_you_mean(Diag::error("E0101", name.span, format!("module `{path}` has no `{}`", name.sym)), c.get()));
+        let d = Diag::error("E0101", name.span, format!("module `{path}` has no `{}`", name.sym));
+        diags.push(absent(d, &path, name.sym, c.get()));
         None
     }
 
@@ -631,4 +632,14 @@ pub fn int_max(i: IntTy) -> i128 {
 }
 pub fn int_min(i: IntTy) -> i128 {
     if i.signed() { -(1i128 << (i.bits() - 1)) } else { 0 }
+}
+
+pub fn absent(d: Diag, module: &str, name: Symbol, near: Option<Symbol>) -> Diag {
+    let std = module == "std" || module.starts_with("std.");
+    match vocabulary::module(name.as_str()).filter(|_| std) {
+        Some(w) => foreign_word(d, w),
+        None if near.is_none() && module == "std" => d.note("`dream api` lists the modules, `dream api --search WORDS` finds a function"),
+        None if near.is_none() => d.note(format!("`dream api {module}` lists what it has")),
+        None => did_you_mean(d, near),
+    }
 }

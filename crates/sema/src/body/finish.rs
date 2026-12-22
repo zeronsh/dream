@@ -391,6 +391,7 @@ impl<'a> Fcx<'a> {
                         _ if is_debug => self.suggest_derive(d, ty, tr),
                         k => match self.lacking(ty, tr) {
                             Some(a) if matches!(k, TyKind::Adt(d2, _) if d2 == a) => d.note(format!("write `impl Display for {}`, or use the format `{{..:?}}`", self.cx.name(a))),
+                            _ if spec == sym::EMPTY => d.note("use the format `{..:?}`").insert_after(x.span, ":?"),
                             _ => d.note("use the format `{..:?}`"),
                         },
                     };

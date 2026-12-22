@@ -6,5 +6,6 @@ error[E0507]: `a` cannot be changed
 3 |     var b = 2
 4 |     (b, a) = (a, b)
   |         ^
+  = try: var a = 1
 
 1 error; `dream explain E0507` tells more

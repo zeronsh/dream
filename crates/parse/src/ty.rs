@@ -120,6 +120,10 @@ impl Parser<'_> {
             let t = self.ty()?;
             self.tys.push(t);
             let next = self.nth(1).kind;
+            if matches!(self.peek(), Plus | Pipe | AmpAmp | Amp) && !self.cur.nl {
+                self.clause_separator();
+                continue;
+            }
             if !self.at(Comma) || matches!(next, KwMut | KwMove) || next == Ident && self.nth(2).kind == Colon {
                 break;
             }

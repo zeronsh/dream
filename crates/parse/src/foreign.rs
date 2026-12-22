@@ -82,8 +82,8 @@ const MACROS: &[(&[&str], &str)] = &[
     (&["format", "write", "writeln"], "a string with values in it is written `\"hello {name}\"`"),
     (&["vec"], "a list is written `[1, 2, 3]`, with the type `Vec<T>` where it is needed"),
     (&["panic", "todo", "unimplemented", "unreachable"], "a program is stopped with `panic(\"..\")`"),
-    (&["assert", "debug_assert"], "`assert` is a statement: `assert x > 0`"),
-    (&["assert_eq", "assert_ne", "debug_assert_eq"], "write `assert a == b`, or `expect a == b` in a test"),
+    (&["assert", "debug_assert"], "a check at run time is written `if !ok { panic(\"..\") }`, in a test `expect ok`; `assert ok` is proven when compiling"),
+    (&["assert_eq", "assert_ne", "debug_assert_eq"], "a test checks with `expect a == b`; other code with `if a != b { panic(\"..\") }`"),
     (&["matches"], "whether a value matches a pattern is written `value is pattern`"),
 ];
 
@@ -538,6 +538,45 @@ impl Parser<'_> {
         Ok(ty)
     }
     #[cold]
+    pub(crate) fn clause_separator(&mut self) {
+        let before = self.prev;
+        let s = self.bump().span();
+        self.mention(Diag::error(SIGNATURE, s, "the names after `needs` and `fails` are separated by commas").replace(Span::new(before.hi, s.hi), ","));
+    }
+    pub(crate) fn foreign_clause(&mut self) -> bool {
+        if self.peek() != Ident || self.cur.nl || self.nth(1).kind != Ident {
+            return false;
+        }
+        let word = self.cur.sym();
+        let (instead, message) = match word.as_str() {
+            "throws" | "raises" | "throw" | "rethrows" => ("fails", "the errors of a function are listed after `fails`"),
+            "with" | "uses" | "using" | "effects" => ("needs", "the services a function uses are listed after `needs`"),
+            _ => return false,
+        };
+        let s = self.bump().span();
+        self.mention(Diag::error(SIGNATURE, s, message).replace(s, instead));
+        true
+    }
+    #[cold]
+    pub(crate) fn variable_parameter(&mut self) {
+        let s = self.bump().span();
+        self.mention(Diag::error(SIGNATURE, s, "a parameter is not declared with `var`").note("`mut x: T` changes the variable of the caller; to change a copy write `var x = x` in the body").replace(Span::new(s.lo, self.cur.lo), ""));
+    }
+    #[cold]
+    pub(crate) fn field_with_equals(&mut self) -> bool {
+        let before = self.prev;
+        let s = self.bump().span();
+        self.mention(Diag::error(SIGNATURE, s, "a field gets its value with a colon: `name: value`").replace(Span::new(before.hi, s.hi), ":"));
+        true
+    }
+    #[cold]
+    pub(crate) fn message_of_expect(&mut self) {
+        let before = self.prev;
+        let s = self.bump().span();
+        let last = self.bump().span();
+        self.mention(Diag::error(WORD, s, "`expect` takes no message: it shows both sides of the comparison").replace(Span::new(before.hi, last.hi), ""));
+    }
+    #[cold]
     pub(crate) fn late_return_type(&mut self, parameters: Span) -> R<TyId> {
         let before = self.prev;
         let s = self.bump().span();
@@ -682,7 +721,7 @@ impl Parser<'_> {
         let s = self.bump().span();
         let keyword = self.before(2).span();
         let close = self.token_at(self.cur.close_index()).span();
-        self.mention(Diag::error(MACRO, keyword.to(s), "`assert` is a statement: `assert x > 0`").replace(Span::new(s.lo, self.cur.hi), " ").replace(close, ""));
+        self.mention(Diag::error(MACRO, keyword.to(s), "`assert` is a statement: `assert x > 0`").note("it is proven when compiling; a check at run time is `if !(x > 0) { panic(\"..\") }`, or `expect x > 0` in a test").replace(Span::new(s.lo, self.cur.hi), " ").replace(close, ""));
     }
     #[cold]
     pub(crate) fn named_argument(&mut self) {
@@ -764,6 +803,10 @@ impl Parser<'_> {
         self.mention(Diag::error(WORD, s, message).replace(Span::new(s.lo, end), better));
         Ok(None)
     }
+    fn source_between(&self, from: u32, to: u32) -> &str {
+        let (text, base) = self.source;
+        text.get(from.wrapping_sub(base) as usize..to.wrapping_sub(base) as usize).unwrap_or("")
+    }
     #[cold]
     pub(crate) fn bang_after(&mut self, e: ExprId) -> R<Option<ExprId>> {
         let bang = self.span();
@@ -778,8 +821,11 @@ impl Parser<'_> {
             };
             let close = next.close_index();
             let one = close == self.i + 3;
+            let given = self.source_between(next.span().hi, self.token_at(close).lo);
+            let all = whole.to(self.token_at(close).span());
             let close_span = self.token_at(close).span();
             let d = match word {
+                "println" | "print" | "eprintln" | "eprint" | "panic" | "format" | "write" | "writeln" | "todo" | "unimplemented" | "unreachable" if let Some(text) = interpolated(word, given) => d.replace(all, text),
                 "vec" => d.replace(whole, ""),
                 "println" | "print" if one => d.replace(whole, format!("Out.{word}")),
                 "eprintln" | "eprint" if one => d.replace(whole, format!("Err.{}", &word[1..])),
@@ -1080,4 +1126,86 @@ impl Parser<'_> {
         self.mention(Diag::error(CONTROL, sign, "a choice between two values is written `if condition { a } else { b }`").insert_before(self.toks[first].span(), "if ").replace(sign, format!("{lead}{{")).replace(colon, "} else {").insert_after(self.prev, " }"));
         Some(Ok(()))
     }
+}
+
+fn parts_of_call(text: &str) -> Option<Vec<&str>> {
+    let bytes = text.as_bytes();
+    let (mut parts, mut depth, mut from, mut i) = (vec![], 0i32, 0, 0);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += 1 + (bytes[i] == b'\\') as usize;
+                }
+            }
+            b'\'' if bytes.get(i + 1) == Some(&b'\\') => i += 3,
+            b'\'' if bytes.get(i + 2) == Some(&b'\'') => i += 2,
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b',' if depth == 0 => {
+                parts.push(text[from..i].trim());
+                from = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if !text[from.min(text.len())..].trim().is_empty() {
+        parts.push(text[from..].trim());
+    }
+    (depth == 0).then_some(parts)
+}
+
+fn interpolated(word: &str, given: &str) -> Option<String> {
+    let mut parts = parts_of_call(given)?;
+    let writes = matches!(word, "write" | "writeln");
+    let target = if writes && !parts.is_empty() { parts.remove(0).trim_start_matches("&mut ") } else { "" };
+    let format = if parts.is_empty() { "\"\"" } else { parts.remove(0) };
+    let inner = format.strip_prefix('"')?.strip_suffix('"')?;
+    let mut positional = parts.iter().filter(|p| !names_argument(p));
+    let (mut out, mut rest) = (String::new(), inner);
+    while let Some(at) = rest.find(['{', '}']) {
+        out += &rest[..at];
+        rest = &rest[at..];
+        if let Some(after) = rest.strip_prefix("{{") {
+            out += "\\{";
+            rest = after;
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("}}") {
+            out += "\\}";
+            rest = after;
+            continue;
+        }
+        let end = rest.find('}')?;
+        let (value, spec) = rest[1..end].split_once(':').map_or((&rest[1..end], ""), |(v, s)| (v, s));
+        let value = match value.parse::<usize>() {
+            _ if value.is_empty() => positional.next()?,
+            Ok(n) => parts.get(n)?,
+            Err(_) => parts.iter().find_map(|p| p.split_once('=').filter(|(n, _)| names_argument(p) && n.trim() == value).map(|x| x.1.trim())).unwrap_or(value),
+        };
+        let value = value.trim_start_matches(['&', '*']);
+        if value.contains('\n') || spec.contains('$') || spec.contains('*') {
+            return None;
+        }
+        let spec = spec.replace("#?", "?");
+        out += &if spec.is_empty() { format!("{{{value}}}") } else { format!("{{{value}:{spec}}}") };
+        rest = &rest[end + 1..];
+    }
+    if positional.next().is_some() {
+        return None;
+    }
+    out += rest;
+    let end = if word == "writeln" { "\\n" } else { "" };
+    Some(match word {
+        "println" | "print" => format!("Out.{word}(\"{out}\")"),
+        "eprintln" | "eprint" => format!("Err.{}(\"{out}\")", &word[1..]),
+        "format" => format!("\"{out}\""),
+        "write" | "writeln" => format!("{target}.write(\"{out}{end}\")"),
+        _ => format!("panic(\"{}\")", if out.is_empty() { word } else { &out }),
+    })
+}
+fn names_argument(part: &str) -> bool {
+    part.split_once('=').is_some_and(|(n, v)| !v.starts_with('=') && !n.is_empty() && n.trim().chars().all(|c| c.is_alphanumeric() || c == '_'))
 }

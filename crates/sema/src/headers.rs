@@ -841,7 +841,17 @@ impl Cx<'_> {
                 continue;
             }
             if x.mode != y.mode {
-                return fail(diags, format!("parameter `{}` of `{name}` must be {}", x.name, mode_words(y.mode)));
+                fail(diags, format!("parameter `{}` of `{name}` must be {}", x.name, mode_words(y.mode)));
+                let src = &self.src[have];
+                let ast = &self.asts[src.ast as usize];
+                if let dream_ast::ItemKind::Fn(f) = ast.items[src.item].kind
+                    && x.mode == Mode::Read
+                    && let Some(p) = ast.params[f.params].iter().find(|p| p.name.sym == x.name)
+                {
+                    let d = diags.pop().unwrap();
+                    diags.push(d.insert_before(p.name.span, if y.mode == Mode::Mut { "mut " } else { "move " }));
+                }
+                return;
             }
             if norm(x.ty) != sub(y.ty) {
                 return fail(diags, format!("parameter `{}` of `{name}` must have type `{}`, found `{}`", x.name, self.show(sub(y.ty)), self.show(x.ty)));

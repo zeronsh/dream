@@ -26,5 +26,6 @@ error[E0112]: `str` has no field or method `lenn`
    |
 28 | fn spelled() -> usize { misspelled! { 1 } }
    |                         ^^^^^^^^^^^^^^^^^
+   = `dream api str` lists what it has
 
 4 errors; `dream explain E0200` tells more

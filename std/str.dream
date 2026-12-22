@@ -777,6 +777,22 @@ impl [str] {
     }
 }
 
+impl [String] {
+    pub fn join(self, separator: str) -> String
+        needs Alloc
+    {
+        if self.len == 0 { return String.new() }
+        var total = separator.len * (self.len - 1)
+        for s in self { total += s.len }
+        var out = String.with_capacity(total)
+        for i in 0..self.len {
+            if i > 0 { out.push_str(separator) }
+            out.push_str(self[i])
+        }
+        out
+    }
+}
+
 test "split" {
     expect "a b 12".split(' ').collect() == ["a", "b", "12"]
     expect "a b 12 x".split(' ', 3).collect() == ["a", "b", "12 x"]

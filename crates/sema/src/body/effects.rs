@@ -228,13 +228,26 @@ impl<'a> Fcx<'a> {
         self.push(ExprKind::Fail { value, set: Ty::error_set(&[single]) }, Ty::NEVER, span)
     }
 
-    pub fn unhandled(&mut self, e: ExprId, fails: Ty) {
+    pub fn unhandled(&mut self, e: ExprId, fails: Ty) -> bool {
         let span = self.span_of(e);
         let names: Vec<String> = self.error_types(fails).iter().map(|t| format!("`{}`", self.show(*t))).collect();
         if names.is_empty() {
-            return;
+            return false;
         }
-        self.diags.push(Diag::error("E0303", span, format!("this call can fail with {}, which is not handled", names.join(" or "))).note("add `?` to pass the error on, or handle it with `catch { .. }` or `else { .. }`").insert_after(span, "?"));
+        let d = Diag::error("E0303", span, format!("this call can fail with {}, which is not handled", names.join(" or ")));
+        let file = self.cx.sm.file(self.ast.file.0);
+        let after = file.text.get(span.hi.saturating_sub(file.base) as usize..).unwrap_or("");
+        let of_a_result = [".unwrap()", ".expect(", ".unwrap_or", ".is_ok", ".is_err", ".map_err(", ".ok()"].iter().find(|m| after.starts_with(**m));
+        let looked_at = after.trim_start().trim_start_matches(['{', ' ', '\n']);
+        let as_result = ["Ok(", "Err(", "is Ok", "is Err"].iter().any(|m| looked_at.starts_with(m));
+        let d = match of_a_result {
+            Some(&".unwrap()") => d.note("the call gives its value directly: `?` passes the error on, `else { .. }` or `catch { .. }` handles it").replace(Span::new(span.hi, span.hi + 9), "?"),
+            Some(_) => d.note("the call gives its value directly, not a `Result`: `f()?` passes the error on, `f() else { default }` ignores it, `f() catch { e => .. }` looks at it"),
+            None if as_result => d.note("`f() catch { Pattern => value }` handles the error and gives the value; `try f()` makes a `Result` of it").insert_before(span, "try "),
+            None => d.note("add `?` to pass the error on, or handle it with `catch { .. }` or `else { .. }`").insert_after(span, "?"),
+        };
+        self.diags.push(d);
+        of_a_result.is_some() || as_result
     }
 
     pub fn fail(&mut self, e: ast::ExprId, span: Span) -> ExprId {

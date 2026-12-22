@@ -3,6 +3,6 @@ error[E0200]: expected `u32`, found `()`
   |
 1 | fn double(x: u32) -> u32 {
   |                          ^
-  = this expression gives no value
+  = the last value of a block has no `;` after it
 
 1 error; `dream explain E0200` tells more

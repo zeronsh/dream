@@ -5,5 +5,6 @@ error[E0507]: `s` cannot be changed
    |         - declared with `let`; write `var s` to make it mutable
 11 |     add(mut s)
    |             ^
+   = try: var s = Stats {}
 
 1 error; `dream explain E0507` tells more

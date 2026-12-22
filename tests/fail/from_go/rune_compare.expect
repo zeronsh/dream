@@ -3,5 +3,7 @@ error[E0207]: cannot compare `u8` with `char`
   |
 2 |     s[0] == 'a'
   |     ^^^^^^^^^^^
+  = a `str` consists of bytes: `text[i]` is a `u8`, compared with `b'x'`
+  = try: s[0] == b'a'
 
 1 error; `dream explain E0207` tells more

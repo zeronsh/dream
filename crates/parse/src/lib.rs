@@ -27,10 +27,14 @@ pub fn parse_lazily(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
 }
 
 fn parse_with(id: FileId, file: &SourceFile, lazy: bool) -> (Ast, Vec<Diag>) {
-    parse_lexed(id, lexer::lex(&file.text, file.base), lazy)
+    parse_tokens(id, lexer::lex(&file.text, file.base), lazy, (&file.text, file.base))
 }
 
 pub fn parse_lexed(id: FileId, lexed: lexer::Lexed, lazy: bool) -> (Ast, Vec<Diag>) {
+    parse_tokens(id, lexed, lazy, ("", 0))
+}
+
+fn parse_tokens(id: FileId, lexed: lexer::Lexed, lazy: bool, source: (&str, u32)) -> (Ast, Vec<Diag>) {
     let lexer::Lexed { tokens, sites, mut diags, damaged } = lexed;
     let n = tokens.len();
     let mut ast = Ast { file: FileIdOpt(id), sites, ..Default::default() };
@@ -44,6 +48,7 @@ pub fn parse_lexed(id: FileId, lexed: lexer::Lexed, lazy: bool) -> (Ast, Vec<Dia
     ast.tys.raw.reserve(n / 12);
     ast.items.raw.reserve(n / 64);
     let mut p = Parser::new(&mut ast, &tokens, TokenRange { start: 0, end: n as u32 - 1 });
+    p.source = source;
     p.lazy = lazy && diags.is_empty();
     let root = p.root_items();
     let end = tokens.last().map_or(u32::MAX, |t| t.lo);
@@ -138,6 +143,7 @@ pub struct Parser<'a> {
     last_error: u32,
     item_start: usize,
     mentioned: Vec<(usize, String)>,
+    source: (&'a str, u32),
     exprs: Vec<ExprId>,
     pats: Vec<PatId>,
     tys: Vec<TyId>,
@@ -177,6 +183,7 @@ impl<'a> Parser<'a> {
             last_error: u32::MAX,
             item_start: start,
             mentioned: vec![],
+            source: ("", 0),
             exprs: vec![],
             pats: vec![],
             tys: vec![],
