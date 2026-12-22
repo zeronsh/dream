@@ -1,0 +1,117 @@
+pub const PRELUDE: str = r#"
+def error(m): m | error;
+def map(f): [.[] | f];
+def map_values(f): .[] |= f;
+def recurse(f): def go: ., (f | go); go;
+def recurse(f; cond): def go: ., (f | select(cond) | go); go;
+def values: select(. != null);
+def nulls: select(. == null);
+def booleans: select(type == "boolean");
+def numbers: select(type == "number");
+def strings: select(type == "string");
+def arrays: select(type == "array");
+def objects: select(type == "object");
+def iterables: select(type | . == "array" or . == "object");
+def scalars: select(type | . != "array" and . != "object");
+def finites: select((isinfinite or isnan) | not);
+def normals: select(isnormal);
+def abs: if . < 0 then -. else . end;
+def while(cond; next): def go: if cond then ., (next | go) else empty end; go;
+def until(cond; next): def go: if cond then . else (next | go) end; go;
+def repeat(next): def go: ., (next | go); go;
+def range(n): range(0; n);
+def range($from; $to; $by):
+    if $by > 0 then $from | while(. < $to; . + $by)
+    elif $by < 0 then $from | while(. > $to; . + $by)
+    else empty end;
+def limit($n; f):
+    if $n > 0 then _counted($n; f)
+    elif $n == 0 then empty
+    else error("limit doesn't support negative count") end;
+def skip($n; f):
+    if $n > 0 then _skipped($n; f)
+    elif $n == 0 then f
+    else error("skip doesn't support negative count") end;
+def first: .[0];
+def last: .[-1];
+def last(f): reduce f as $x (null; $x);
+def nth($n): .[$n];
+def nth($n; f): if $n < 0 then error("nth doesn't support negative indices") else first(skip($n; f)) end;
+def any(g; cond): isempty(g | select(cond)) | not;
+def all(g; cond): isempty(g | select(cond | not));
+def any(f): any(.[]; f);
+def all(f): all(.[]; f);
+def any: any(.[]; .);
+def all: all(.[]; .);
+def add(f): reduce f as $x (null; . + $x);
+def in(x): . as $key | x | has($key);
+def inside(x): . as $part | x | contains($part);
+def del(f): delpaths([path(f)]);
+def paths: path(..) | select(length > 0);
+def paths(f): paths as $p | select(getpath($p) | f) | $p;
+def pick(f): . as $all | reduce path(f) as $p (null; setpath($p; $all | getpath($p)));
+def tostream: _stream[];
+def fromstream(f):
+    foreach f as $e ({done: false, v: null};
+        (if .done then {done: false, v: null} else . end)
+        | if ($e | length) == 2 then .v |= setpath($e[0]; $e[1]) | .done = (($e[0] | length) == 0)
+          else .done = (($e[0] | length) == 1) end;
+        if .done then .v else empty end);
+def truncate_stream(events): . as $depth | null | events | . as $e
+    | if (.[0] | length) > $depth then setpath([0]; .[0][$depth:]) else empty end;
+def flatten: flatten(1e9);
+def from_entries: reduce .[] as $e ({};
+    . + {($e | .key // .name // .Name // .Key): ($e | if has("value") then .value else .Value end)});
+def with_entries(f): to_entries | map(f) | from_entries;
+def walk(f): def go: if type == "object" then map_values(go) elif type == "array" then map(go) else . end | f; go;
+def env: $ENV;
+def todate: strftime("%Y-%m-%dT%H:%M:%SZ");
+def todateiso8601: todate;
+def fromdateiso8601: strptime("%Y-%m-%dT%H:%M:%SZ") | mktime;
+def fromdate: fromdateiso8601;
+def match(re; flags): _match(re; flags; false)[];
+def match($v):
+    ($v | type) as $kind
+    | if $kind == "string" then match($v; null)
+      elif $kind == "array" and ($v | length) > 1 then match($v[0]; $v[1])
+      elif $kind == "array" and ($v | length) > 0 then match($v[0]; null)
+      else error($kind + " not a string or array") end;
+def test(re; flags): _match(re; flags; true);
+def test($v):
+    ($v | type) as $kind
+    | if $kind == "string" then test($v; null)
+      elif $kind == "array" and ($v | length) > 1 then test($v[0]; $v[1])
+      elif $kind == "array" and ($v | length) > 0 then test($v[0]; null)
+      else error($kind + " not a string or array") end;
+def _named: [.captures[] | select(.name != null) | {key: .name, value: .string}] | from_entries;
+def capture(re; flags): match(re; flags) | _named;
+def capture($v): match($v) | _named;
+def scan($re; $flags):
+    match($re; "g" + $flags) | if (.captures | length) > 0 then [.captures[].string] else .string end;
+def scan($re): scan($re; null);
+def split($re; $flags): . as $s | [foreach (match($re; $flags + "g"), null) as $m ({at: 0};
+    if $m == null then .part = $s[.at:] else .part = $s[.at:$m.offset] | .at = $m.offset + $m.length end; .part)];
+def splits($re; $flags): split($re; $flags)[];
+def splits($re): splits($re; null);
+def sub($re; new; $flags): . as $s | [match($re; $flags)]
+    | reduce .[] as $m ({at: 0, all: [""]};
+        ($m | _named) as $names
+        | $s[.at:$m.offset] as $before
+        | .all = [.all[] as $a | ($names | new) as $n | $a + $before + $n]
+        | .at = $m.offset + $m.length)
+    | .at as $at | .all[] + $s[$at:];
+def sub($re; new): sub($re; new; "");
+def gsub($re; new; $flags): sub($re; new; $flags + "g");
+def gsub($re; new): sub($re; new; "g");
+def combinations: if length == 0 then [] else .[0][] as $x | (.[1:] | combinations) as $rest | [$x] + $rest end;
+def combinations(n): . as $all | [range(n)] | map($all) | combinations;
+def INDEX(stream; key): reduce stream as $x ({}; .[$x | key | tostring] |= $x);
+def INDEX(key): INDEX(.[]; key);
+def IN(s): any(s == .; .);
+def IN(source; s): any(source == s; .);
+def JOIN($index; key): [.[] | [., $index[key]]];
+def JOIN($index; stream; key): stream | [., $index[key]];
+def JOIN($index; stream; key; join): stream | [., $index[key]] | join;
+def halt_error: halt_error(5);
+def inputs: def go: input | (., go); try go catch if . == "break" then empty else error end;
+"#

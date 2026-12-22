@@ -1,0 +1,1404 @@
+use code.{Arg, Code, Ins, NOWHERE, Unit}
+use formats.format_name
+use natives.Native
+use number.negate
+use resolve.{Link, Program, Special}
+use syntax.{Change, NONE, Node, Op}
+use value.{ABSENT, FALSE, Heap, NULL, TRUE, boolean, is_number, is_text, tag, TAG_CONST, truthy}
+
+const ROOT: u32 = 0xffff_ffff
+const FULL: usize = 60000
+const DEEP: u32 = 300
+const FUNC: u32 = 0x8000_0000
+
+pub const INPUT: u32 = 3
+pub const INPUT_PATH: u32 = 4
+pub const SIZE: u32 = 5
+pub const PARAMS: u32 = 6
+
+@derive(Eq)
+struct Cur {
+    v: u32
+    p: u32
+}
+
+enum Bound {
+    Slot { unit: u32, slot: u32 }
+    Thunk { node: u32, env: u32, unit: u32 }
+    Param { unit: u32, index: u32 }
+    Def { unit: u32 }
+}
+
+struct Env {
+    key: u32
+    bound: Bound
+    next: u32
+}
+
+enum Body {
+    Main(u32)
+    Func(u32)
+    Closure(u32)
+}
+
+struct Job {
+    body: Body
+    env: u32
+    parent: u32
+    is_path: bool
+    twin: u32
+}
+
+struct Tally {
+    forks: u32
+    backs: u32
+    all: u32
+}
+
+struct Saved {
+    ins: usize
+    labels: usize
+    operands: usize
+    args: usize
+    jobs: usize
+    envs: usize
+    tally: Tally
+}
+
+enum Leaf {
+    Apply { node: u32, env: u32 }
+    Put(u32)
+    Combine { op: Op, x: u32 }
+    Default(u32)
+    Drop
+}
+
+struct Stride {
+    key: u32
+    is_each: bool
+}
+
+struct Compiler {
+    program: Program
+    code: Code = Code {}
+    labels: Vec<u32> = []
+    envs: Vec<Env> = []
+    jobs: Vec<Job> = []
+    unit: u32 = 0
+    slots: u32 = 0
+    consts: Map<u64, u32> = Map.new()
+    back: u32 = 0
+    handler: u32 = 0xffff_ffff
+    tally: Tally = Tally { forks: 0, backs: 0, all: 0 }
+    depth: u32 = 0
+    calls_param_paths: bool = false
+}
+
+pub fn compile(move program: Program, mut h: Heap, body: u32, funcs: [u32]) -> Code
+    needs Alloc
+{
+    var c = Compiler { program: move program }
+    var env = NONE
+    for f in funcs { env = c.bind(env, FUNC | f, Def { unit: ROOT }) }
+    c.jobs.push(Job { body: Main(body), env, parent: ROOT, is_path: false, twin: NONE })
+    var next = 0usize
+    loop {
+        while next < c.jobs.len {
+            c.unit_code(mut h, next as u32)
+            next += 1
+        }
+        if !c.calls_param_paths { break }
+        for i in 0..c.jobs.len {
+            let job = c.jobs[i]
+            if job.is_path || job.twin != NONE || !(job.body is Closure(_)) { continue }
+            c.jobs[i].twin = c.jobs.len as u32
+            c.jobs.push(Job { is_path: true, ..job })
+        }
+        if next == c.jobs.len { break }
+    }
+    for i in 0..c.jobs.len { c.code.units[i].path_unit = c.jobs[i].twin }
+    c.finish()
+    for w in c.program.tree.words { c.code.words.push(w.clone()) }
+    move c.code
+}
+
+impl Compiler {
+    fn finish(mut self) {
+        for i in 0..self.code.ins.len {
+            let handler = self.code.handlers[i]
+            if handler != NONE { self.code.handlers[i] = self.labels[handler as usize] }
+            let x = self.code.ins[i]
+            self.code.ins[i] = match x {
+                Jump(to) => Jump(self.labels[to as usize])
+                Fork(to) => Fork(self.labels[to as usize])
+                Falsy { a, to } => Falsy { a, to: self.labels[to as usize] }
+                Truthy { a, to } => Truthy { a, to: self.labels[to as usize] }
+                Try { mark, handler } => Try { mark, handler: self.labels[handler as usize] }
+                Unless { op, a, b, to } => Unless { op, a, b, to: self.labels[to as usize] }
+                TakeNext { to, of, at, done } => TakeNext { to, of, at, done: self.labels[done as usize] }
+                _ => x
+            }
+        }
+    }
+
+    fn unit_code(mut self, mut h: Heap, index: u32)
+        needs Alloc
+    {
+        let job = self.jobs[index as usize]
+        while self.code.units.len < self.jobs.len { self.code.units.push(Unit {}) }
+        self.unit = index
+        self.slots = PARAMS
+        self.consts.clear()
+        self.back = self.label()
+        self.handler = NONE
+        self.depth = 0
+        let entry = self.code.ins.len as u32
+        let at = Cur { v: INPUT, p: if job.is_path { INPUT_PATH } else { NOWHERE } }
+        match job.body {
+            Main(node) => {
+                self.each_part(mut h, node, at, job.env, None)
+                self.emit(Backtrack)
+            }
+            Closure(node) => {
+                let r = self.gen(mut h, node, at, job.env)
+                self.emit(Return { v: r.v, path: r.p })
+            }
+            Func(f) => {
+                let func = self.program.tree.funcs[f as usize]
+                let ids = self.program.funcs[f as usize].params
+                var env = job.env
+                self.slots = PARAMS + 3 * func.count
+                for i in 0..func.count {
+                    env = self.bind(env, ids + 2 * i, Param { unit: index, index: i })
+                    env = self.bind(env, ids + 2 * i + 1, Slot { unit: index, slot: PARAMS + 3 * i + 2 })
+                }
+                let r = self.gen(mut h, func.body, at, env)
+                self.emit(Return { v: r.v, path: r.p })
+            }
+        }
+        self.place(self.back)
+        self.emit(Backtrack)
+        var consts: Vec<(u32, u64)> = []
+        for (v, slot) in self.consts.iter() { consts.push((slot, v)) }
+        let unit = Unit { entry, end: self.code.ins.len as u32, size: self.slots, consts: move consts }
+        self.code.units[index as usize] = move unit
+    }
+
+    fn slot(mut self) -> u32 {
+        self.slots += 1
+        self.slots - 1
+    }
+    fn like(mut self, at: Cur) -> Cur {
+        let v = self.slot()
+        Cur { v, p: if at.p == NOWHERE { NOWHERE } else { self.slot() } }
+    }
+    fn label(mut self) -> u32
+        needs Alloc
+    {
+        self.labels.push(NONE)
+        self.labels.len as u32 - 1
+    }
+    fn place(mut self, label: u32) { self.labels[label as usize] = self.code.ins.len as u32 }
+    fn emit(mut self, i: Ins)
+        needs Alloc
+    {
+        match i {
+            Fork(_) | Try { .. } | Label(_) | Next { .. } | RangeNext { .. } | DescendNext { .. } | Enter { .. } | EnterParam { .. } => {
+                self.tally.forks += 1
+                self.tally.all += 1
+            }
+            Backtrack | SkipDown(_) => self.tally.backs += 1
+            _ => {}
+        }
+        self.code.ins.push(i)
+        self.code.handlers.push(self.handler)
+    }
+    fn removed_fork(mut self, before: Tally) {
+        self.tally = Tally { all: self.tally.all - 1, ..before }
+    }
+    fn popped(mut self, before: Tally) {
+        self.tally = Tally { all: self.tally.all, ..before }
+    }
+    fn go_back(mut self) -> u32 {
+        self.tally.backs += 1
+        self.back
+    }
+    fn unplaced(mut self, at: usize) {
+        self.code.ins.remove(at)
+        self.code.handlers.remove(at)
+        for mut l in mut self.labels {
+            if l != NONE && l as usize > at { l -= 1 }
+        }
+    }
+    fn constant(mut self, v: u64) -> u32
+        needs Alloc
+    {
+        if self.consts.get(v) is Some(slot) { return slot }
+        let slot = self.slot()
+        self.consts.insert(v, slot)
+        slot
+    }
+    fn bind(mut self, env: u32, key: u32, bound: Bound) -> u32
+        needs Alloc
+    {
+        self.envs.push(Env { key, bound, next: env })
+        self.envs.len as u32 - 1
+    }
+    fn find(self, env: u32, key: u32) -> (Bound, u32)? {
+        var at = env
+        while at != NONE {
+            let e = self.envs[at as usize]
+            if e.key == key { return Some((e.bound, at)) }
+            at = e.next
+        }
+        None
+    }
+    fn hops(self, unit: u32) -> u32 {
+        var n = 0u32
+        var at = self.unit
+        while at != unit {
+            at = self.jobs[at as usize].parent
+            n += 1
+        }
+        n
+    }
+    fn local(mut self, unit: u32, slot: u32) -> u32
+        needs Alloc
+    {
+        let hops = self.hops(unit)
+        if hops == 0 { return slot }
+        let to = self.slot()
+        self.emit(Up { to, hops, slot })
+        to
+    }
+
+    fn save(self) -> Saved {
+        Saved {
+            ins: self.code.ins.len, labels: self.labels.len, operands: self.code.operands.len, args: self.code.args.len,
+            jobs: self.jobs.len, envs: self.envs.len, tally: self.tally
+        }
+    }
+    fn restore(mut self, s: Saved) {
+        self.code.ins.truncate(s.ins)
+        self.code.handlers.truncate(s.ins)
+        self.labels.truncate(s.labels)
+        self.code.operands.truncate(s.operands)
+        self.code.args.truncate(s.args)
+        self.jobs.truncate(s.jobs)
+        self.envs.truncate(s.envs)
+        self.tally = s.tally
+    }
+    fn forked(self, t: Tally) -> bool { self.tally.forks != t.forks }
+    fn is_sure(self, t: Tally) -> bool { self.tally.forks == t.forks && self.tally.backs == t.backs }
+
+    fn copy(mut self, to: Cur, from: Cur)
+        needs Alloc
+    {
+        self.emit(Move { to: to.v, from: from.v })
+        if to.p != NOWHERE { self.emit(Move { to: to.p, from: from.p }) }
+    }
+    fn nothing(mut self, at: Cur) -> Cur
+        needs Alloc
+    {
+        let v = self.constant(NULL)
+        Cur { v, p: if at.p == NOWHERE { NOWHERE } else { v } }
+    }
+    fn made(mut self, at: Cur, v: u32) -> Cur
+        needs Alloc
+    {
+        if at.p == NOWHERE { return Cur { v, p: NOWHERE } }
+        let p = self.slot()
+        self.emit(Same { to: p, path: at.p, cur: at.v, v })
+        Cur { v, p }
+    }
+    fn value(mut self, mut h: Heap, node: u32, v: u32, env: u32) -> u32
+        needs Alloc
+    {
+        self.gen(mut h, node, Cur { v, p: NOWHERE }, env).v
+    }
+
+    fn each_part(mut self, mut h: Heap, node: u32, at: Cur, env: u32, list: u32?)
+        needs Alloc
+    {
+        if self.program.tree.node(node) is Comma { a, b } {
+            self.each_part(mut h, a, at, env, list)
+            self.each_part(mut h, b, at, env, list)
+            return
+        }
+        let next = self.label()
+        let before = self.tally
+        let start = self.code.ins.len
+        self.emit(Fork(next))
+        let inside = self.tally
+        let r = self.gen(mut h, node, at, env)
+        self.emit(if list is Some(l) { Push { list: l, x: r.v } } else { Emit(r.v) })
+        if self.is_sure(inside) {
+            self.unplaced(start)
+            self.removed_fork(before)
+        } else {
+            self.emit(Backtrack)
+        }
+        self.place(next)
+    }
+
+    fn gen(mut self, mut h: Heap, node: u32, at: Cur, env: u32) -> Cur
+        needs Alloc
+    {
+        match self.program.tree.node(node) {
+            Identity => at
+            Const(v) => {
+                let slot = self.constant(v)
+                if at.p == NOWHERE || tag(v) == TAG_CONST { return self.made(at, slot) }
+                Cur { v: slot, p: self.constant(ABSENT) }
+            }
+            Recurse => self.descend(at)
+            Field { of, key, quiet } => {
+                let k = self.value(mut h, key, at.v, env)
+                let from = self.gen(mut h, of, at, env)
+                let outer = self.handler
+                if quiet { self.handler = self.go_back() }
+                let to = self.like(at)
+                if at.p != NOWHERE { self.emit(Step { to: to.p, path: from.p, of: from.v, key: k }) }
+                if self.program.tree.node(key) is Const(name) && is_text(name) {
+                    self.code.hints.push(0)
+                    self.emit(Field { to: to.v, of: from.v, key: name, hint: self.code.hints.len as u32 - 1 })
+                } else {
+                    self.emit(Index { to: to.v, of: from.v, key: k })
+                }
+                self.handler = outer
+                to
+            }
+            Slice { of, from, to, quiet } => {
+                let first = if from == NONE { self.constant(NULL) } else { self.value(mut h, from, at.v, env) }
+                let last = if to == NONE { self.constant(NULL) } else { self.value(mut h, to, at.v, env) }
+                let source = self.gen(mut h, of, at, env)
+                let outer = self.handler
+                if quiet { self.handler = self.go_back() }
+                let out = self.like(at)
+                if at.p != NOWHERE { self.emit(StepSlice { to: out.p, path: source.p, of: source.v, from: first, until: last }) }
+                self.emit(Slice { to: out.v, of: source.v, from: first, until: last })
+                self.handler = outer
+                out
+            }
+            Each { of, quiet } => {
+                let source = self.gen(mut h, of, at, env)
+                self.each(source, quiet)
+            }
+            Try { body, handler } => self.attempt(mut h, body, handler, at, env)
+            Text { format, first, count } => {
+                var parts: Vec<u32> = []
+                for i in 0..count {
+                    let part = self.program.tree.part(first, count - 1 - i)
+                    parts.push(match self.program.tree.node(part) {
+                        Key(inner) => self.value(mut h, inner, at.v, env)
+                        _ => self.value(mut h, part, at.v, env) | FUNC
+                    })
+                }
+                parts.reverse()
+                let start = self.code.operands.len as u32
+                self.code.operands.extend(parts)
+                let to = self.slot()
+                let applied = if format == NONE { NONE } else { self.format_of(format) }
+                self.emit(Text { to, first: start, count, format: applied })
+                self.made(at, to)
+            }
+            Format(format) => {
+                let to = self.slot()
+                self.emit(Format { to, a: at.v, format: self.format_of(format) })
+                self.made(at, to)
+            }
+            Negate(a) => {
+                if self.program.tree.node(a) is Const(v) && is_number(v) {
+                    let negated = negate(mut h, v)
+                    let slot = self.constant(negated)
+                    return self.made(at, slot)
+                }
+                let x = self.value(mut h, a, at.v, env)
+                let to = self.slot()
+                self.emit(Negate { to, a: x })
+                self.made(at, to)
+            }
+            List(a) => {
+                let list = self.collect(mut h, a, at.v, env)
+                self.made(at, list)
+            }
+            Record { first, count } => self.record(mut h, first, count, at, env)
+            Reduce { source, pattern, init, update } => self.reduce(mut h, source, pattern, init, update, at, env)
+            Foreach { source, pattern, init, update, extract } => self.foreach(mut h, source, pattern, init, update, extract, at, env)
+            If { cond, yes, no } => {
+                let (other, end) = (self.label(), self.label())
+                self.cond(mut h, cond, at.v, env, other)
+                let out = self.like(at)
+                let a = self.gen(mut h, yes, at, env)
+                self.copy(out, a)
+                self.emit(Jump(end))
+                self.place(other)
+                let b = self.gen(mut h, no, at, env)
+                self.copy(out, b)
+                self.place(end)
+                out
+            }
+            Binary { op, a, b } => {
+                let y = self.value(mut h, b, at.v, env)
+                let x = self.value(mut h, a, at.v, env)
+                let to = self.slot()
+                self.emit(if is_test(op) { Compare { op, to, a: x, b: y } } else { Arith { op, to, a: x, b: y } })
+                self.made(at, to)
+            }
+            And { .. } | Or { .. } => {
+                let (no, end) = (self.label(), self.label())
+                self.logic(mut h, node, at, env, no, end)
+            }
+            Alternative { a, b } => self.alternative(mut h, a, b, at, env)
+            Assign { change, a, b } => self.assign(mut h, change, a, b, at, env)
+            Pipe { a, b } => {
+                let x = self.gen(mut h, a, at, env)
+                self.gen(mut h, b, x, env)
+            }
+            Comma { a, b } => {
+                let (other, end) = (self.label(), self.label())
+                let out = self.like(at)
+                self.emit(Fork(other))
+                let x = self.gen(mut h, a, at, env)
+                self.copy(out, x)
+                self.emit(Jump(end))
+                self.place(other)
+                let y = self.gen(mut h, b, at, env)
+                self.copy(out, y)
+                self.place(end)
+                out
+            }
+            As { source, first, count, body } => self.bound(mut h, source, first, count, body, at, env)
+            Label { body, .. } => {
+                let slot = self.slot()
+                self.emit(Label(slot))
+                let id = if self.program.links[node as usize] is Var(id) { id } else { 0 }
+                let inner = self.bind(env, id, Slot { unit: self.unit, slot })
+                self.gen(mut h, body, at, inner)
+            }
+            Leave(_) => {
+                let slot = self.variable(node, env)
+                self.emit(Leave(slot))
+                self.nothing(at)
+            }
+            Def { func, body } => {
+                let inner = self.bind(env, FUNC | func, Def { unit: self.unit })
+                self.gen(mut h, body, at, inner)
+            }
+            Var(_) => {
+                let slot = self.variable(node, env)
+                self.made(at, slot)
+            }
+            Call { first, count, .. } => self.call(mut h, node, first, count, at, env)
+            Loc | Key(_) => self.nothing(at)
+        }
+    }
+
+    fn format_of(self, name: u32) -> u32 {
+        if format_name(self.program.tree.word(name)) is Some(f) { f as u32 } else { FUNC | name }
+    }
+
+    fn variable(mut self, node: u32, env: u32) -> u32
+        needs Alloc
+    {
+        if self.program.links[node as usize] is Var(id) {
+            if self.find(env, id) is Some((Slot { unit, slot }, _)) { return self.local(unit, slot) }
+        }
+        self.constant(NULL)
+    }
+
+    fn collect(mut self, mut h: Heap, a: u32, v: u32, env: u32) -> u32
+        needs Alloc
+    {
+        let list = self.slot()
+        let before = self.tally
+        self.emit(NewList(list))
+        self.each_part(mut h, a, Cur { v, p: NOWHERE }, env, Some(list))
+        let to = self.slot()
+        self.emit(Take { to, from: list })
+        self.popped(before)
+        to
+    }
+
+    fn each(mut self, source: Cur, quiet: bool) -> Cur
+        needs Alloc
+    {
+        let outer = self.handler
+        if quiet { self.handler = self.go_back() }
+        if source.p != NOWHERE { self.emit(GuardEach { path: source.p, of: source.v }) }
+        let at = self.slot()
+        self.emit(Each { of: source.v, at })
+        self.handler = outer
+        let to = self.like(source)
+        self.emit(Next { to: to.v, of: source.v, at })
+        if source.p != NOWHERE { self.emit(StepAt { to: to.p, path: source.p, of: source.v, at }) }
+        to
+    }
+
+    fn descend(mut self, at: Cur) -> Cur
+        needs Alloc
+    {
+        let state = self.slot()
+        self.emit(Descend { state, of: at.v, path: at.p })
+        let to = self.like(at)
+        self.emit(DescendNext { to: to.v, path: to.p, state })
+        to
+    }
+
+    fn attempt(mut self, mut h: Heap, body: u32, handler: u32, at: Cur, env: u32) -> Cur
+        needs Alloc
+    {
+        let (failed, end) = (self.label(), self.label())
+        let mark = self.slot()
+        let start = self.code.ins.len
+        let before = self.tally
+        self.emit(Try { mark, handler: failed })
+        let inside = self.tally
+        let out = self.like(at)
+        let r = self.gen(mut h, body, at, env)
+        if self.tally.all != inside.all {
+            self.emit(TryEnd(mark))
+        } else {
+            self.unplaced(start)
+            self.tally.forks = before.forks
+            self.tally.all = before.all
+            for i in start..self.code.ins.len {
+                if self.code.handlers[i] == NONE || self.code.handlers[i] == self.handler { self.code.handlers[i] = failed }
+            }
+        }
+        self.copy(out, r)
+        self.emit(Jump(end))
+        self.place(failed)
+        if handler == NONE {
+            self.emit(Backtrack)
+        } else {
+            let v = self.slot()
+            self.emit(Caught(v))
+            let error = self.made(at, v)
+            let x = self.gen(mut h, handler, error, env)
+            self.copy(out, x)
+        }
+        self.place(end)
+        out
+    }
+
+    fn record(mut self, mut h: Heap, first: u32, count: u32, at: Cur, env: u32) -> Cur
+        needs Alloc
+    {
+        var is_shape = true
+        var names: Vec<u64> = []
+        for i in 0..count {
+            if self.program.tree.node(self.program.tree.part(first, 2 * i)) is Const(v) && is_text(v) && names.iter().all(|n| !h.same_text(n, v)) {
+                names.push(v)
+            } else {
+                is_shape = false
+                break
+            }
+        }
+        var slots: Vec<u32> = []
+        for i in 0..count {
+            let (key, x) = (self.program.tree.part(first, 2 * i), self.program.tree.part(first, 2 * i + 1))
+            let k = self.value(mut h, key, at.v, env)
+            let is_same = self.program.tree.node(x) is Field { of, key: inner, .. } && inner == key && self.program.tree.node(of) is Identity
+            let v = if is_same && !(self.program.tree.node(key) is Const(_)) {
+                let to = self.slot()
+                self.emit(Index { to, of: at.v, key: k })
+                to
+            } else {
+                self.value(mut h, x, at.v, env)
+            }
+            slots.push(k)
+            slots.push(v)
+        }
+        let start = self.code.operands.len as u32
+        self.code.operands.extend(slots)
+        let to = self.slot()
+        self.emit(if is_shape { Shape { to, first: start, count } } else { Record { to, first: start, count } })
+        self.made(at, to)
+    }
+
+    fn reduce(mut self, mut h: Heap, source: u32, pattern: u32, init: u32, update: u32, at: Cur, env: u32) -> Cur
+        needs Alloc
+    {
+        let first = self.gen(mut h, init, at, env)
+        let state = self.slot()
+        self.emit(Move { to: state, from: first.v })
+        let done = self.label()
+        self.emit(Fork(done))
+        let x = self.value(mut h, source, at.v, env)
+        let inner = self.destructured(mut h, pattern, x, at, env)
+        let taken = self.slot()
+        self.emit(Take { to: taken, from: state })
+        let t = self.made(first, taken)
+        let r = self.gen(mut h, update, t, inner)
+        self.emit(Move { to: state, from: r.v })
+        self.emit(Backtrack)
+        self.place(done)
+        let to = self.slot()
+        self.emit(Take { to, from: state })
+        self.made(first, to)
+    }
+
+    fn foreach(mut self, mut h: Heap, source: u32, pattern: u32, init: u32, update: u32, extract: u32, at: Cur, env: u32) -> Cur
+        needs Alloc
+    {
+        let first = self.gen(mut h, init, at, env)
+        let state = self.slot()
+        self.emit(Move { to: state, from: first.v })
+        let x = self.value(mut h, source, at.v, env)
+        let inner = self.destructured(mut h, pattern, x, at, env)
+        let taken = self.slot()
+        self.emit(Take { to: taken, from: state })
+        let t = self.made(first, taken)
+        let r = self.gen(mut h, update, t, inner)
+        self.emit(Move { to: state, from: r.v })
+        if extract == NONE { r } else { self.gen(mut h, extract, r, inner) }
+    }
+
+    fn destructured(mut self, mut h: Heap, pattern: u32, x: u32, at: Cur, env: u32) -> u32
+        needs Alloc
+    {
+        let (first, count) = (self.program.tree.part(pattern, 0), self.program.tree.part(pattern, 1))
+        if count == 1 { return self.unpack(mut h, self.program.tree.part(first, 0), x, at.v, env) }
+        let (outer, slots) = self.open(first, count, env)
+        let end = self.label()
+        for i in 0..count {
+            let other = self.label()
+            let mark = self.slot()
+            if i + 1 < count { self.emit(Try { mark, handler: other }) }
+            self.unpack_into(mut h, self.program.tree.part(first, i), x, at.v, env, slots)
+            self.emit(Jump(end))
+            self.place(other)
+        }
+        self.place(end)
+        outer
+    }
+
+    fn ids_of(self, pattern: u32, mut ids: Vec<u32>)
+        needs Alloc
+    {
+        match self.program.tree.patterns[pattern as usize] {
+            Bind(_) => {
+                let id = self.program.pattern_ids[pattern as usize]
+                if !ids.contains(id) { ids.push(id) }
+            }
+            Items { first, count } => {
+                for i in 0..count { self.ids_of(self.program.tree.part(first, i), mut ids) }
+            }
+            Fields { first, count } => {
+                for i in first..first + count {
+                    let id = self.program.field_ids[i as usize]
+                    if id != NONE && !ids.contains(id) { ids.push(id) }
+                    let inner = self.program.tree.fields[i as usize].pattern
+                    if inner != NONE { self.ids_of(inner, mut ids) }
+                }
+            }
+        }
+    }
+
+    fn open(mut self, first: u32, count: u32, env: u32) -> (u32, Vec<(u32, u32)>)
+        needs Alloc
+    {
+        var ids: Vec<u32> = []
+        for i in 0..count { self.ids_of(self.program.tree.part(first, i), mut ids) }
+        var outer = env
+        var slots: Vec<(u32, u32)> = []
+        for id in ids {
+            let slot = self.slot()
+            slots.push((id, slot))
+            outer = self.bind(outer, id, Slot { unit: self.unit, slot })
+        }
+        (outer, move slots)
+    }
+
+    fn unpack_into(mut self, mut h: Heap, pattern: u32, x: u32, v: u32, env: u32, slots: [(u32, u32)])
+        needs Alloc
+    {
+        let null = self.constant(NULL)
+        for (_, slot) in slots { self.emit(Move { to: slot, from: null }) }
+        let inner = self.unpack(mut h, pattern, x, v, env)
+        for (id, slot) in slots {
+            if self.find_until(inner, id, env) is Some(from) { self.emit(Move { to: slot, from }) }
+        }
+    }
+
+    fn find_until(self, env: u32, key: u32, stop: u32) -> u32? {
+        var at = env
+        while at != stop && at != NONE {
+            let e = self.envs[at as usize]
+            if e.key == key && e.bound is Slot { slot, .. } { return Some(slot) }
+            at = e.next
+        }
+        None
+    }
+
+    fn unpack(mut self, mut h: Heap, pattern: u32, x: u32, v: u32, env: u32) -> u32
+        needs Alloc
+    {
+        match self.program.tree.patterns[pattern as usize] {
+            Bind(_) => self.bind(env, self.program.pattern_ids[pattern as usize], Slot { unit: self.unit, slot: x })
+            Items { first, count } => {
+                var inner = env
+                for i in 0..count {
+                    let key = self.constant((i as f64).to_bits())
+                    let to = self.slot()
+                    self.emit(Index { to, of: x, key })
+                    inner = self.unpack(mut h, self.program.tree.part(first, i), to, v, inner)
+                }
+                inner
+            }
+            Fields { first, count } => {
+                var inner = env
+                for i in first..first + count {
+                    let f = self.program.tree.fields[i as usize]
+                    let key = self.value(mut h, f.key, v, inner)
+                    let to = self.slot()
+                    self.emit(Index { to, of: x, key })
+                    if f.bind != NONE { inner = self.bind(inner, self.program.field_ids[i as usize], Slot { unit: self.unit, slot: to }) }
+                    if f.pattern != NONE { inner = self.unpack(mut h, f.pattern, to, v, inner) }
+                }
+                inner
+            }
+        }
+    }
+
+    fn bound(mut self, mut h: Heap, source: u32, first: u32, count: u32, body: u32, at: Cur, env: u32) -> Cur
+        needs Alloc
+    {
+        let x = self.value(mut h, source, at.v, env)
+        if count == 1 {
+            let inner = self.unpack(mut h, self.program.tree.part(first, 0), x, at.v, env)
+            return self.gen(mut h, body, at, inner)
+        }
+        let (inner, slots) = self.open(first, count, env)
+        let end = self.label()
+        let out = self.like(at)
+        for i in 0..count {
+            let other = self.label()
+            let mark = self.slot()
+            if i + 1 < count { self.emit(Try { mark, handler: other }) }
+            self.unpack_into(mut h, self.program.tree.part(first, i), x, at.v, env, slots)
+            let r = self.gen(mut h, body, at, inner)
+            if i + 1 < count { self.emit(TryEnd(mark)) }
+            self.copy(out, r)
+            self.emit(Jump(end))
+            self.place(other)
+        }
+        self.place(end)
+        out
+    }
+
+    fn logic(mut self, mut h: Heap, node: u32, at: Cur, env: u32, no: u32, end: u32) -> Cur
+        needs Alloc
+    {
+        let to = self.slot()
+        match self.program.tree.node(node) {
+            And { a, b } => {
+                self.cond(mut h, a, at.v, env, no)
+                let y = self.value(mut h, b, at.v, env)
+                self.emit(Bool { to, a: y })
+                self.emit(Jump(end))
+                self.place(no)
+                let x = self.constant(FALSE)
+                self.emit(Move { to, from: x })
+            }
+            Or { a, b } => {
+                self.cond(mut h, a, at.v, env, no)
+                let x = self.constant(TRUE)
+                self.emit(Move { to, from: x })
+                self.emit(Jump(end))
+                self.place(no)
+                let y = self.value(mut h, b, at.v, env)
+                self.emit(Bool { to, a: y })
+            }
+            _ => {}
+        }
+        self.place(end)
+        self.made(at, to)
+    }
+
+    fn cond(mut self, mut h: Heap, node: u32, v: u32, env: u32, no: u32)
+        needs Alloc
+    {
+        match self.program.tree.node(node) {
+            Const(x) => {
+                if !truthy(x) { self.emit(Jump(no)) }
+            }
+            And { a, b } => {
+                self.cond(mut h, a, v, env, no)
+                self.cond(mut h, b, v, env, no)
+            }
+            Or { a, b } => {
+                let (other, yes) = (self.label(), self.label())
+                self.cond(mut h, a, v, env, other)
+                self.emit(Jump(yes))
+                self.place(other)
+                self.cond(mut h, b, v, env, no)
+                self.place(yes)
+            }
+            Binary { op, a, b } => {
+                if is_test(op) {
+                    let y = self.value(mut h, b, v, env)
+                    let x = self.value(mut h, a, v, env)
+                    self.emit(Unless { op, a: x, b: y, to: no })
+                } else {
+                    self.cond_value(mut h, node, v, env, no)
+                }
+            }
+            Pipe { a, b } => {
+                if self.is_not(b) {
+                    let x = self.value(mut h, a, v, env)
+                    self.emit(Truthy { a: x, to: no })
+                } else {
+                    let x = self.value(mut h, a, v, env)
+                    self.cond(mut h, b, x, env, no)
+                }
+            }
+            Call { .. } => {
+                if self.program.links[node as usize] is Param(id) && self.find(env, id) is Some((Thunk { node: inner, env: other, .. }, _)) {
+                    self.cond(mut h, inner, v, other, no)
+                } else {
+                    self.cond_value(mut h, node, v, env, no)
+                }
+            }
+            _ => self.cond_value(mut h, node, v, env, no)
+        }
+    }
+
+    fn is_not(self, node: u32) -> bool {
+        self.program.tree.node(node) is Call { .. } && self.program.links[node as usize] is Native(Not)
+    }
+
+    fn cond_value(mut self, mut h: Heap, node: u32, v: u32, env: u32, no: u32)
+        needs Alloc
+    {
+        let a = self.value(mut h, node, v, env)
+        self.emit(Falsy { a, to: no })
+    }
+
+    fn alternative(mut self, mut h: Heap, a: u32, b: u32, at: Cur, env: u32) -> Cur
+        needs Alloc
+    {
+        let (other, end) = (self.label(), self.label())
+        let found = self.slot()
+        let (no, yes) = (self.constant(FALSE), self.constant(TRUE))
+        let start = self.code.ins.len
+        let before = self.tally
+        self.emit(Move { to: found, from: no })
+        self.emit(Fork(other))
+        let inside = self.tally
+        let out = self.like(at)
+        let x = self.gen(mut h, a, at, env)
+        if self.is_sure(inside) {
+            self.unplaced(start)
+            self.unplaced(start)
+            self.removed_fork(before)
+            self.emit(Falsy { a: x.v, to: other })
+            self.copy(out, x)
+            self.emit(Jump(end))
+            self.place(other)
+        } else {
+            self.emit(Falsy { a: x.v, to: self.go_back() })
+            self.emit(Move { to: found, from: yes })
+            self.copy(out, x)
+            self.emit(Jump(end))
+            self.place(other)
+            self.emit(Truthy { a: found, to: self.go_back() })
+        }
+        let y = self.gen(mut h, b, at, env)
+        self.copy(out, y)
+        self.place(end)
+        out
+    }
+
+    fn assign(mut self, mut h: Heap, change: Change, a: u32, b: u32, at: Cur, env: u32) -> Cur
+        needs Alloc
+    {
+        let leaf = match change {
+            Set => Put(self.value(mut h, b, at.v, env))
+            Modify => Apply { node: b, env }
+            Arithmetic(op) => Combine { op, x: self.value(mut h, b, at.v, env) }
+            Default => Default(self.value(mut h, b, at.v, env))
+        }
+        let v = self.updated(mut h, a, at.v, env, leaf)
+        self.made(at, v)
+    }
+
+    fn updated(mut self, mut h: Heap, paths: u32, v: u32, env: u32, leaf: Leaf) -> u32
+        needs Alloc
+    {
+        let start = self.save()
+        var strides: Vec<Stride> = []
+        if self.strides(mut h, paths, v, env, true, mut strides) {
+            let of = self.slot()
+            self.emit(Move { to: of, from: v })
+            if self.walk(mut h, of, strides, leaf) { return of }
+        }
+        self.restore(start)
+        self.updated_paths(mut h, paths, v, env, leaf)
+    }
+
+    fn updated_paths(mut self, mut h: Heap, paths: u32, v: u32, env: u32, leaf: Leaf) -> u32
+        needs Alloc
+    {
+        let before = self.tally
+        let of = self.slot()
+        self.emit(Move { to: of, from: v })
+        let dropped = self.slot()
+        self.emit(NewList(dropped))
+        let done = self.label()
+        self.emit(Fork(done))
+        let root = self.constant(NULL)
+        let at = self.gen(mut h, paths, Cur { v, p: root }, env)
+        let path = self.slot()
+        self.emit(Path { to: path, path: at.p, v: at.v })
+        if leaf is Put(x) {
+            self.emit(PutAt { of, path, x })
+        } else {
+            let child = self.slot()
+            self.emit(TakeAt { to: child, of, path })
+            let none = self.label()
+            let mark = self.slot()
+            self.emit(Mark(mark))
+            self.emit(Fork(none))
+            let r = self.leaf(mut h, child, leaf)
+            self.emit(Cut(mark))
+            self.emit(PutAt { of, path, x: r })
+            self.emit(Backtrack)
+            self.place(none)
+            self.emit(Push { list: dropped, x: path })
+        }
+        self.emit(Backtrack)
+        self.place(done)
+        self.emit(DropPaths { of, paths: dropped })
+        let to = self.slot()
+        self.emit(Take { to, from: of })
+        self.popped(before)
+        to
+    }
+
+    fn leaf(mut self, mut h: Heap, child: u32, leaf: Leaf) -> u32
+        needs Alloc
+    {
+        match leaf {
+            Apply { node, env } => self.value(mut h, node, child, env)
+            Put(x) => x
+            Combine { op, x } => {
+                let to = self.slot()
+                self.emit(Arith { op, to, a: child, b: x })
+                to
+            }
+            Default(x) => {
+                let to = self.slot()
+                let (other, end) = (self.label(), self.label())
+                self.emit(Falsy { a: child, to: other })
+                self.emit(Move { to, from: child })
+                self.emit(Jump(end))
+                self.place(other)
+                self.emit(Move { to, from: x })
+                self.place(end)
+                to
+            }
+            Drop => child
+        }
+    }
+
+    fn walk(mut self, mut h: Heap, of: u32, strides: [Stride], leaf: Leaf) -> bool
+        needs Alloc
+    {
+        if strides.is_empty {
+            let inside = self.tally
+            let r = self.leaf(mut h, of, leaf)
+            self.emit(Move { to: of, from: r })
+            return self.is_sure(inside)
+        }
+        let s = strides[0]
+        let child = self.slot()
+        if !s.is_each {
+            self.emit(TakeKey { to: child, of, key: s.key })
+            let is_good = self.walk(mut h, child, strides[1..], leaf)
+            self.emit(PutKey { of, key: s.key, x: child })
+            return is_good
+        }
+        let at = self.slot()
+        let (head, done) = (self.label(), self.label())
+        self.emit(Loop { of, at })
+        self.place(head)
+        self.emit(TakeNext { to: child, of, at, done })
+        let is_good = self.walk(mut h, child, strides[1..], leaf)
+        self.emit(PutNext { of, at, x: child })
+        self.emit(Jump(head))
+        self.place(done)
+        is_good
+    }
+
+    fn strides(mut self, mut h: Heap, node: u32, v: u32, env: u32, is_first: bool, mut out: Vec<Stride>) -> bool
+        needs Alloc
+    {
+        match self.program.tree.node(node) {
+            Identity => true
+            Field { of, key, quiet } => {
+                if quiet || !self.strides(mut h, of, v, env, is_first, mut out) { return false }
+                let is_plain = if is_first { self.is_plain(key) } else { self.program.tree.node(key) is Const(_) | Var(_) }
+                if !is_plain { return false }
+                let k = self.value(mut h, key, v, env)
+                out.push(Stride { key: k, is_each: false })
+                true
+            }
+            Each { of, quiet } => {
+                if quiet || !self.strides(mut h, of, v, env, is_first, mut out) { return false }
+                out.push(Stride { key: 0, is_each: true })
+                true
+            }
+            Pipe { a, b } => self.strides(mut h, a, v, env, is_first, mut out) && self.strides(mut h, b, v, env, false, mut out)
+            Call { .. } => {
+                if self.program.links[node as usize] is Param(id) && self.find(env, id) is Some((Thunk { node: inner, env: other, .. }, _)) {
+                    return self.strides(mut h, inner, v, other, is_first, mut out)
+                }
+                false
+            }
+            _ => false
+        }
+    }
+
+    fn is_plain(self, node: u32) -> bool {
+        match self.program.tree.node(node) {
+            Const(_) | Var(_) | Identity => true
+            Field { of, key, quiet } => !quiet && self.is_plain(of) && self.is_plain(key)
+            Negate(a) => self.is_plain(a)
+            Binary { a, b, .. } => self.is_plain(a) && self.is_plain(b)
+            Call { count, .. } => count == 0 && self.program.links[node as usize] is Native(_)
+            Pipe { a, b } => self.is_plain(a) && self.is_plain(b)
+            _ => false
+        }
+    }
+
+    fn call(mut self, mut h: Heap, node: u32, first: u32, count: u32, at: Cur, env: u32) -> Cur
+        needs Alloc
+    {
+        match self.program.links[node as usize] {
+            Func(f) => self.call_func(mut h, f, first, at, env)
+            Param(id) => {
+                let (bound, _) = self.find(env, id) else { return self.nothing(at) }
+                match bound {
+                    Thunk { node: inner, env: other, .. } => self.gen(mut h, inner, at, other)
+                    Param { unit, index } => {
+                        let to = self.like(at)
+                        if at.p != NOWHERE { self.calls_param_paths = true }
+                        self.emit(EnterParam { to: to.v, path: to.p, hops: self.hops(unit), index, input: at.v, input_path: at.p })
+                        to
+                    }
+                    _ => self.nothing(at)
+                }
+            }
+            Native(f) => {
+                var args: Vec<u32> = []
+                for i in 0..count { args.push(self.value(mut h, self.program.tree.part(first, count - 1 - i), at.v, env)) }
+                args.push(at.v)
+                args.reverse()
+                let to = self.slot()
+                self.emit(match count {
+                    0 => Call { to, f, a: args[0] }
+                    1 => Call2 { to, f, a: args[0], b: args[1] }
+                    2 => Call3 { to, f, a: args[0], b: args[1], c: args[2] }
+                    _ => {
+                        let start = self.code.operands.len as u32
+                        self.code.operands.extend(args)
+                        CallMore { to, f, first: start }
+                    }
+                })
+                self.made(at, to)
+            }
+            Special(s) => self.special(mut h, s, first, at, env)
+            _ => self.nothing(at)
+        }
+    }
+
+    fn special(mut self, mut h: Heap, s: Special, first: u32, at: Cur, env: u32) -> Cur
+        needs Alloc
+    {
+        match s {
+            Empty => {
+                self.emit(Backtrack)
+                self.nothing(at)
+            }
+            Raise => {
+                self.emit(Raise(at.v))
+                self.nothing(at)
+            }
+            PathOf => {
+                let root = self.constant(NULL)
+                let r = self.gen(mut h, self.program.tree.part(first, 0), Cur { v: at.v, p: root }, env)
+                let to = self.slot()
+                self.emit(Path { to, path: r.p, v: r.v })
+                self.made(at, to)
+            }
+            Range => {
+                let from = self.value(mut h, self.program.tree.part(first, 0), at.v, env)
+                let until = self.value(mut h, self.program.tree.part(first, 1), at.v, env)
+                let i = self.slot()
+                self.emit(Range { at: i, from, until })
+                let to = self.slot()
+                self.emit(RangeNext { to, at: i, until })
+                self.made(at, to)
+            }
+            First => {
+                let mark = self.slot()
+                let start = self.code.ins.len
+                self.emit(Mark(mark))
+                let inside = self.tally
+                let r = self.gen(mut h, self.program.tree.part(first, 0), at, env)
+                if self.forked(inside) {
+                    self.emit(Cut(mark))
+                    self.tally.forks = inside.forks
+                    self.tally.backs = inside.backs + 1
+                } else {
+                    self.unplaced(start)
+                }
+                r
+            }
+            Counted => {
+                let n = self.value(mut h, self.program.tree.part(first, 0), at.v, env)
+                let left = self.slot()
+                self.emit(Move { to: left, from: n })
+                let mark = self.slot()
+                self.emit(Mark(mark))
+                let r = self.gen(mut h, self.program.tree.part(first, 1), at, env)
+                self.emit(CountDown { count: left, mark })
+                r
+            }
+            Skipped => {
+                let n = self.value(mut h, self.program.tree.part(first, 0), at.v, env)
+                let left = self.slot()
+                self.emit(Move { to: left, from: n })
+                let r = self.gen(mut h, self.program.tree.part(first, 1), at, env)
+                self.emit(SkipDown(left))
+                r
+            }
+            IsEmpty => {
+                let before = self.tally
+                let (none, end) = (self.label(), self.label())
+                let mark = self.slot()
+                self.emit(Mark(mark))
+                self.emit(Fork(none))
+                self.value(mut h, self.program.tree.part(first, 0), at.v, env)
+                self.emit(Cut(mark))
+                let to = self.slot()
+                let (yes, no) = (self.constant(TRUE), self.constant(FALSE))
+                self.emit(Move { to, from: no })
+                self.emit(Jump(end))
+                self.place(none)
+                self.emit(Move { to, from: yes })
+                self.place(end)
+                self.popped(before)
+                self.made(at, to)
+            }
+            Descend => self.descend(at)
+            Modify => {
+                let node = self.program.tree.part(first, 1)
+                let v = self.updated(mut h, self.program.tree.part(first, 0), at.v, env, Apply { node, env })
+                self.made(at, v)
+            }
+            Select => {
+                let no = self.go_back()
+                self.cond(mut h, self.program.tree.part(first, 0), at.v, env, no)
+                at
+            }
+            GetPath => {
+                let keys = self.value(mut h, self.program.tree.part(first, 0), at.v, env)
+                let to = self.like(at)
+                self.emit(Call2 { to: to.v, f: GetPath, a: at.v, b: keys })
+                if at.p != NOWHERE { self.emit(Follow { to: to.p, path: at.p, of: at.v, keys }) }
+                to
+            }
+            SortBy | GroupBy | UniqueBy | MinBy | MaxBy => {
+                let (keys, is_raw) = self.keyed(mut h, self.program.tree.part(first, 0), at.v, env)
+                let to = self.slot()
+                let f: Native = match s {
+                    SortBy => SortBy
+                    GroupBy => GroupBy
+                    UniqueBy => UniqueBy
+                    MinBy => MinBy
+                    _ => MaxBy
+                }
+                let raw = self.constant(boolean(is_raw))
+                self.emit(Call3 { to, f, a: at.v, b: keys, c: raw })
+                self.made(at, to)
+            }
+            Halt | HaltWith | Input | Debug | DebugWith | Stderr | InputName | InputLine => {
+                let none = self.constant(NULL)
+                let b = if s is HaltWith | DebugWith { self.value(mut h, self.program.tree.part(first, 0), at.v, env) } else { none }
+                let to = self.slot()
+                self.emit(Host { to, f: s, a: at.v, b })
+                if s is Debug | DebugWith | Stderr { at } else { self.made(at, to) }
+            }
+            Until | While | Repeat | Recurse => self.nothing(at)
+        }
+    }
+
+    fn keyed(mut self, mut h: Heap, f: u32, v: u32, env: u32) -> (u32, bool)
+        needs Alloc
+    {
+        let before = self.tally
+        let list = self.slot()
+        self.emit(NewList(list))
+        let done = self.label()
+        self.emit(Fork(done))
+        let x = self.each(Cur { v, p: NOWHERE }, false)
+        let start = self.save()
+        var key = self.value(mut h, f, x.v, env)
+        let is_raw = self.is_sure(start.tally)
+        if !is_raw {
+            self.restore(start)
+            key = self.collect(mut h, f, x.v, env)
+        }
+        self.emit(Push { list, x: key })
+        self.emit(Backtrack)
+        self.place(done)
+        let to = self.slot()
+        self.emit(Take { to, from: list })
+        self.popped(before)
+        (to, is_raw)
+    }
+
+    fn looped(mut self, mut h: Heap, s: Special, first: u32, at: Cur, env: u32) -> Cur?
+        needs Alloc
+    {
+        if s is Recurse && self.is_each_quiet(self.program.tree.part(first, 0), env) { return Some(self.descend(at)) }
+        let start = self.save()
+        let state = self.like(at)
+        self.copy(state, at)
+        let (head, next, end) = (self.label(), self.label(), self.label())
+        self.place(head)
+        let inside = self.tally
+        let has_cond = s is Until | While
+        if has_cond {
+            let no = if s is Until { next } else { self.go_back() }
+            self.cond(mut h, self.program.tree.part(first, 0), state.v, env, no)
+        }
+        let out = self.like(at)
+        if s is Until {
+            self.emit(Jump(end))
+        } else {
+            if self.forked(inside) {
+                self.restore(start)
+                return None
+            }
+            self.emit(Fork(next))
+            self.copy(out, state)
+            self.emit(Jump(end))
+        }
+        self.place(next)
+        let between = self.tally
+        let x = self.gen(mut h, self.program.tree.part(first, has_cond as u32), state, env)
+        self.copy(state, x)
+        self.emit(Jump(head))
+        self.place(end)
+        if self.forked(if s is Until { inside } else { between }) {
+            self.restore(start)
+            return None
+        }
+        Some(if s is Until { state } else { out })
+    }
+
+    fn is_each_quiet(self, node: u32, env: u32) -> bool {
+        match self.program.tree.node(node) {
+            Each { of, quiet } => quiet && self.program.tree.node(of) is Identity
+            Call { .. } => {
+                self.program.links[node as usize] is Param(id) && self.find(env, id) is Some((Thunk { node: inner, env: other, .. }, _)) &&
+                    self.is_each_quiet(inner, other)
+            }
+            _ => false
+        }
+    }
+
+    fn call_func(mut self, mut h: Heap, f: u32, first: u32, at: Cur, env: u32) -> Cur
+        needs Alloc
+    {
+        let known = self.program.funcs[f as usize]
+        if known.special is Some(s) && self.looped(mut h, s, first, at, env) is Some(r) { return r }
+        let func = self.program.tree.funcs[f as usize]
+        var home = ROOT
+        var inner = NONE
+        if self.find(env, FUNC | f) is Some((Def { unit }, at)) {
+            home = unit
+            inner = at
+        }
+        var values: Vec<u32> = []
+        for i in 0..func.count {
+            let is_value = self.program.tree.params[(func.first + i) as usize].is_value
+            values.push(if is_value { self.value(mut h, self.program.tree.part(first, i), at.v, env) } else { NOWHERE })
+        }
+        if known.is_recursive || self.code.ins.len > FULL || self.depth > DEEP {
+            return self.enter(f, first, values, home, inner, at, env)
+        }
+        for i in 0..func.count {
+            inner = self.bind(inner, known.params + 2 * i, Thunk { node: self.program.tree.part(first, i), env, unit: self.unit })
+            if values[i as usize] != NOWHERE {
+                inner = self.bind(inner, known.params + 2 * i + 1, Slot { unit: self.unit, slot: values[i as usize] })
+            }
+        }
+        self.depth += 1
+        let r = self.gen(mut h, func.body, at, inner)
+        self.depth -= 1
+        r
+    }
+
+    fn enter(mut self, f: u32, first: u32, values: [u32], home: u32, inner: u32, at: Cur, env: u32) -> Cur
+        needs Alloc
+    {
+        let params = self.program.funcs[f as usize].params
+        var args: Vec<Arg> = []
+        for i in 0..values.len as u32 {
+            let slot = values[i as usize]
+            if slot != NOWHERE && !self.program.plain_params.contains(params + 2 * i) {
+                args.push(Nothing)
+            } else {
+                args.push(self.closure(self.program.tree.part(first, i), env, self.unit))
+            }
+            args.push(if slot != NOWHERE { Value(slot) } else { Nothing })
+        }
+        let is_path = at.p != NOWHERE
+        let unit = self.unit_of(Func(f), inner, home, is_path)
+        let start = self.code.args.len as u32
+        self.code.args.extend(args)
+        let to = self.like(at)
+        let hops = if home == ROOT { NOWHERE } else { self.hops(home) }
+        self.emit(Enter {
+            is_tail: false, to: to.v, path: to.p, unit, hops, input: at.v, input_path: at.p, first: start, count: values.len as u32
+        })
+        to
+    }
+
+    fn closure(mut self, node: u32, env: u32, home: u32) -> Arg
+        needs Alloc
+    {
+        if self.program.tree.node(node) is Call { count: 0, .. } && self.program.links[node as usize] is Param(id) {
+            match self.find(env, id) {
+                Some((Thunk { node: inner, env: other, unit }, _)) => return self.closure(inner, other, unit)
+                Some((Param { unit, index }, _)) => return Pass { hops: self.hops(unit), index }
+                _ => {}
+            }
+        }
+        let unit = self.unit_of(Closure(node), env, home, false)
+        Closure { unit, hops: self.hops(home) }
+    }
+
+    fn unit_of(mut self, body: Body, env: u32, parent: u32, is_path: bool) -> u32
+        needs Alloc
+    {
+        for (i, j) in self.jobs.iter().enumerate() {
+            if j.env != env || j.is_path != is_path || j.parent != parent { continue }
+            let is_same = match (j.body, body) {
+                (Func(a), Func(b)) => a == b
+                (Closure(a), Closure(b)) => a == b
+                _ => false
+            }
+            if is_same { return i as u32 }
+        }
+        self.jobs.push(Job { body, env, parent, is_path, twin: NONE })
+        self.jobs.len as u32 - 1
+    }
+}
+
+fn is_test(op: Op) -> bool { op is Equal | Unequal | Less | Greater | AtMost | AtLeast }

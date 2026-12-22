@@ -222,7 +222,7 @@ impl Parser {
     }
     fn slice(self, t: Token) -> str { self.text[t.start as usize..t.end as usize] }
 
-    fn unexpected(mut self, mut tree: Tree, expected: [str]) -> never
+    fn unexpected(self, mut tree: Tree, expected: [str]) -> never
         needs Alloc
         fails Stop
     {
@@ -1018,7 +1018,7 @@ impl Parser {
         tree.add(Pipe { a, b }, self.place_from(start))
     }
 
-    fn unparenthesized(mut self, mut tree: Tree, start: u32)
+    fn unparenthesized(self, mut tree: Tree, start: u32)
         needs Alloc
     {
         var depth = 0

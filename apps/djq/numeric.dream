@@ -1,0 +1,202 @@
+@derive(Eq)
+pub enum One {
+    Acos
+    Acosh
+    Asin
+    Asinh
+    Atan
+    Atanh
+    Cbrt
+    Ceil
+    Cos
+    Cosh
+    Erf
+    Erfc
+    Exp
+    Exp10
+    Exp2
+    Expm1
+    Fabs
+    Floor
+    Gamma
+    J0
+    J1
+    Lgamma
+    Log
+    Log10
+    Log1p
+    Log2
+    Logb
+    Nearbyint
+    Rint
+    Round
+    Significand
+    Sin
+    Sinh
+    Sqrt
+    Tan
+    Tanh
+    Tgamma
+    Trunc
+    Y0
+    Y1
+}
+
+@derive(Eq)
+pub enum Two {
+    Atan2
+    Copysign
+    Drem
+    Fdim
+    Fmax
+    Fmin
+    Fmod
+    Hypot
+    Jn
+    Ldexp
+    Nextafter
+    Nexttoward
+    Pow
+    Remainder
+    Scalb
+    Scalbln
+    Yn
+}
+
+pub const ONES: [(str, One)] = [
+    ("acos", Acos), ("acosh", Acosh), ("asin", Asin), ("asinh", Asinh), ("atan", Atan), ("atanh", Atanh), ("cbrt", Cbrt), ("ceil", Ceil),
+    ("cos", Cos), ("cosh", Cosh), ("erf", Erf), ("erfc", Erfc), ("exp", Exp), ("exp10", Exp10), ("exp2", Exp2), ("expm1", Expm1),
+    ("fabs", Fabs), ("floor", Floor), ("gamma", Gamma), ("j0", J0), ("j1", J1), ("lgamma", Lgamma), ("log", Log), ("log10", Log10),
+    ("log1p", Log1p), ("log2", Log2), ("logb", Logb), ("nearbyint", Nearbyint), ("rint", Rint), ("round", Round),
+    ("significand", Significand), ("sin", Sin), ("sinh", Sinh), ("sqrt", Sqrt), ("tan", Tan), ("tanh", Tanh), ("tgamma", Tgamma),
+    ("trunc", Trunc), ("y0", Y0), ("y1", Y1)
+]
+
+pub const TWOS: [(str, Two)] = [
+    ("atan2", Atan2), ("copysign", Copysign), ("drem", Drem), ("fdim", Fdim), ("fmax", Fmax), ("fmin", Fmin), ("fmod", Fmod),
+    ("hypot", Hypot), ("jn", Jn), ("ldexp", Ldexp), ("nextafter", Nextafter), ("nexttoward", Nexttoward), ("pow", Pow),
+    ("remainder", Remainder), ("scalb", Scalb), ("scalbln", Scalbln), ("yn", Yn)
+]
+
+pub fn frexp(x: f64) -> (f64, f64) {
+    if x == 0.0 || !x.is_finite() { return (x, 0.0) }
+    var y = x
+    var e = 0i64
+    if y.abs() < 2.2250738585072014e-308 {
+        y *= 18014398509481984.0
+        e = -54
+    }
+    let bits = y.to_bits()
+    e += (bits >> 52 & 0x7ff) as i64 - 1022
+    (f64.from_bits(bits & 0x800f_ffff_ffff_ffff | 0x3fe0_0000_0000_0000), e as f64)
+}
+
+pub fn modf(x: f64) -> (f64, f64) {
+    if x.abs() == f64.INFINITY { return ((0.0).copysign(x), x) }
+    let whole = x.trunc()
+    ((x - whole).copysign(x), whole)
+}
+
+fn scaled(x: f64, by: f64) -> f64 {
+    if by != by || x != x { return f64.NAN }
+    var n = max(min(by, 5000.0), -5000.0) as i64
+    var y = x
+    while n > 1000 {
+        y *= f64.from_bits(0x7e70_0000_0000_0000)
+        n -= 1000
+    }
+    while n < -900 && y != 0.0 && y.abs() > 1e-300 {
+        y *= f64.from_bits(((1023 - 900) as u64) << 52)
+        n += 900
+    }
+    if n < -1000 { return y * f64.from_bits(1023 - 1000 << 52) * f64.from_bits(1) }
+    y * f64.from_bits(((1023 + n) as u64) << 52)
+}
+
+fn next_after(x: f64, y: f64) -> f64 {
+    if x != x || y != y { return f64.NAN }
+    if x == y { return y }
+    if x == 0.0 { return f64.from_bits(1).copysign(y) }
+    let up = (x < y) == (x > 0.0)
+    f64.from_bits(if up { x.to_bits() + 1 } else { x.to_bits() - 1 })
+}
+
+fn to_even(x: f64) -> f64 {
+    if x.abs() >= 4503599627370496.0 || x != x { return x }
+    let big = (4503599627370496.0).copysign(x)
+    (x + big - big).copysign(x)
+}
+
+fn nearest_rest(x: f64, y: f64) -> f64 {
+    if x != x || y != y || x.abs() == f64.INFINITY || y == 0.0 { return f64.NAN }
+    if y.abs() == f64.INFINITY { return x }
+    let b = y.abs()
+    var r = x.abs() % b
+    let is_odd = if b < 8.98846567431158e307 { x.abs() % (2.0 * b) >= b } else { false }
+    let half = b - r
+    if r > half || r == half && is_odd { r = r - b }
+    if x < 0.0 { 0.0 - r } else if r == 0.0 { r.copysign(x) } else { r }
+}
+
+pub fn lgamma_r(x: f64) -> (f64, f64) { (log_gamma(x), if x < 0.0 && x.floor() % 2.0 != 0.0 { -1.0 } else { 1.0 }) }
+
+fn log_gamma(x: f64) -> f64 { x }
+
+fn gamma(x: f64) -> f64 { x }
+
+pub fn math1(f: One, x: f64) -> f64 {
+    match f {
+        Floor => x.floor()
+        Sqrt => x.sqrt()
+        Fabs => x.abs()
+        Ceil => x.ceil()
+        Round => x.round()
+        Trunc => x.trunc()
+        Rint | Nearbyint => to_even(x)
+        Acos => x.acos()
+        Acosh => if x < 1.0 { f64.NAN } else { (x + ((x - 1.0) * (x + 1.0)).sqrt()).ln() }
+        Asin => x.asin()
+        Asinh => (x.abs() + (x * x + 1.0).sqrt()).ln().copysign(x)
+        Atan => x.atan()
+        Atanh => (2.0 * x / (1.0 - x)).ln_1p() / 2.0
+        Cbrt => x.cbrt()
+        Cos => x.cos()
+        Cosh => x.cosh()
+        Erf => x
+        Erfc => x
+        Exp => x.exp()
+        Exp10 => (10.0).pow(x)
+        Exp2 => x.exp2()
+        Expm1 => x.exp_m1()
+        Gamma | Lgamma => log_gamma(x)
+        J0 | J1 | Y0 | Y1 => x
+        Log => x.ln()
+        Log10 => x.log10()
+        Log1p => x.ln_1p()
+        Log2 => x.log2()
+        Logb => if x == 0.0 { -f64.INFINITY } else if !x.is_finite() { x * x } else { frexp(x).1 - 1.0 }
+        Significand => if x == 0.0 || !x.is_finite() { x } else { frexp(x).0 * 2.0 }
+        Sin => x.sin()
+        Sinh => x.sinh()
+        Tan => x.tan()
+        Tanh => x.tanh()
+        Tgamma => gamma(x)
+    }
+}
+
+pub fn math2(f: Two, x: f64, y: f64) -> f64 {
+    match f {
+        Pow => x.pow(y)
+        Atan2 => x.atan2(y)
+        Copysign => x.copysign(y)
+        Drem | Remainder => nearest_rest(x, y)
+        Fdim => if x != x || y != y { f64.NAN } else if x > y { x - y } else { 0.0 }
+        Fmax => if x != x { y } else if y != y { x } else if x > y { x } else { y }
+        Fmin => if x != x { y } else if y != y { x } else if x < y { x } else { y }
+        Fmod => if y == 0.0 { f64.NAN } else { x % y }
+        Hypot => x.hypot(y)
+        Ldexp | Scalb | Scalbln => scaled(x, y)
+        Nextafter | Nexttoward => next_after(x, y)
+        Jn | Yn => y
+    }
+}

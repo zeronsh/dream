@@ -1,0 +1,207 @@
+use paths.{shown, wrong}
+use print.{COMPACT, write}
+use strict.repaired
+use value.{FALSE, Heap, NULL, Raised, TRUE, is_array, is_container, is_number, is_text}
+
+@derive(Eq)
+pub enum Format {
+    Text
+    Json
+    Csv
+    Tsv
+    Html
+    Uri
+    FromUri
+    Shell
+    Base64
+    FromBase64
+}
+
+const NAMES: [(str, Format)] = [
+    ("text", Text), ("json", Json), ("csv", Csv), ("tsv", Tsv), ("html", Html), ("uri", Uri), ("urid", FromUri), ("sh", Shell),
+    ("base64", Base64), ("base64d", FromBase64)
+]
+
+pub fn format_name(name: str) -> Format? {
+    for n in NAMES {
+        if n.0 == name { return Some(n.1) }
+    }
+    None
+}
+
+fn as_text(h: Heap, v: u64) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    if is_text(v) { out.extend(h.bytes(v)) } else { write(mut out, h, v, COMPACT, 0) }
+    move out
+}
+
+fn refused(mut h: Heap, v: u64, message: str) -> Raised
+    needs Alloc
+{
+    let text: String = "{shown(h, v)} {message}"
+    wrong(mut h, text)
+}
+
+const HEX: [u8] = b"0123456789ABCDEF"
+const DIGITS: [u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+fn is_unreserved(b: u8) -> bool { b.is_alnum() || b == b'-' || b == b'_' || b == b'.' || b == b'~' }
+
+fn quote_shell(mut out: Vec<u8>, t: [u8])
+    needs Alloc
+{
+    out.push(b'\'')
+    for b in t {
+        if b == b'\'' { out.extend(b"'\\''") } else { out.push(b) }
+    }
+    out.push(b'\'')
+}
+
+pub fn repaired_text(mut h: Heap, bytes: [u8]) -> u64
+    needs Alloc
+{
+    if str.from_utf8(bytes) is Some(_) { return h.new_text(bytes) }
+    let fixed = repaired(bytes)
+    h.new_text(fixed)
+}
+
+pub fn apply_format(mut h: Heap, f: Format, v: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if f is Text && is_text(v) { return v }
+    var out: Vec<u8> = []
+    match f {
+        Text => write(mut out, h, v, COMPACT, 0)
+        Json => write(mut out, h, v, COMPACT, 0)
+        Csv | Tsv => {
+            if !is_array(v) {
+                fail refused(mut h, v, if f is Csv { "cannot be csv-formatted, only array" } else { "cannot be tsv-formatted, only array" })
+            }
+            for i in 0..h.len(v) {
+                if i > 0 { out.push(if f is Csv { b',' } else { b'\t' }) }
+                let x = h.items(v)[i]
+                if is_text(x) {
+                    if f is Csv {
+                        out.push(b'"')
+                        for b in h.bytes(x) {
+                            if b == b'"' { out.push(b'"') }
+                            out.push(b)
+                        }
+                        out.push(b'"')
+                    } else {
+                        for b in h.bytes(x) {
+                            match b {
+                                b'\t' => out.extend(b"\\t")
+                                b'\n' => out.extend(b"\\n")
+                                b'\r' => out.extend(b"\\r")
+                                b'\\' => out.extend(b"\\\\")
+                                _ => out.push(b)
+                            }
+                        }
+                    }
+                } else if is_number(x) {
+                    if h.to_f64(x) == h.to_f64(x) { write(mut out, h, x, COMPACT, 0) }
+                } else if x == TRUE || x == FALSE {
+                    write(mut out, h, x, COMPACT, 0)
+                } else if x != NULL {
+                    fail refused(mut h, x, "is not valid in a csv row")
+                }
+            }
+        }
+        Html => {
+            for b in as_text(h, v) {
+                match b {
+                    b'<' => out.extend(b"&lt;")
+                    b'>' => out.extend(b"&gt;")
+                    b'&' => out.extend(b"&amp;")
+                    b'\'' => out.extend(b"&apos;")
+                    b'"' => out.extend(b"&quot;")
+                    _ => out.push(b)
+                }
+            }
+        }
+        Uri => {
+            for b in as_text(h, v) {
+                if is_unreserved(b) { out.push(b) } else { out.extend([b'%', HEX[b as usize >> 4], HEX[b as usize & 15]]) }
+            }
+        }
+        FromUri => {
+            let t = as_text(h, v)
+            var i = 0usize
+            while i < t.len {
+                if t[i] != b'%' {
+                    out.push(t[i])
+                    i += 1
+                    continue
+                }
+                let high = if i + 2 < t.len { (t[i + 1] as char).digit(16) } else { None }
+                let low = if i + 2 < t.len { (t[i + 2] as char).digit(16) } else { None }
+                if high is Some(a) && low is Some(b) { out.push((a * 16 + b) as u8) } else { fail refused_text(mut h, t, "is not a valid uri encoding") }
+                i += 3
+            }
+            return repaired_text(mut h, out)
+        }
+        Shell => {
+            let n = if is_array(v) { h.len(v) } else { 1 }
+            for i in 0..n {
+                let x = if is_array(v) { h.items(v)[i] } else { v }
+                if i > 0 { out.push(b' ') }
+                if is_text(x) {
+                    quote_shell(mut out, h.bytes(x))
+                } else if is_container(x) {
+                    fail refused(mut h, x, "can not be escaped for shell")
+                } else {
+                    write(mut out, h, x, COMPACT, 0)
+                }
+            }
+        }
+        Base64 => {
+            let t = as_text(h, v)
+            var i = 0usize
+            while i < t.len {
+                let n = min(3, t.len - i)
+                let code = (t[i] as usize) << 16 | (if n > 1 { t[i + 1] as usize } else { 0 }) << 8 | (if n > 2 { t[i + 2] as usize } else { 0 })
+                out.push(DIGITS[code >> 18])
+                out.push(DIGITS[code >> 12 & 63])
+                out.push(if n > 1 { DIGITS[code >> 6 & 63] } else { b'=' })
+                out.push(if n > 2 { DIGITS[code & 63] } else { b'=' })
+                i += 3
+            }
+        }
+        FromBase64 => {
+            let t = as_text(h, v)
+            var code = 0u32
+            var bits = 0u32
+            var ended = false
+            var digits = 0usize
+            for b in t {
+                if b == b'=' {
+                    ended = true
+                    continue
+                }
+                let d = DIGITS.find(b) else { fail refused_text(mut h, t, "is not valid base64 data") }
+                if ended { fail refused_text(mut h, t, "is not valid base64 data") }
+                digits += 1
+                code = code << 6 | d as u32
+                bits += 6
+                if bits >= 8 {
+                    bits -= 8
+                    out.push((code >> bits) as u8)
+                }
+            }
+            if digits % 4 == 1 { fail refused_text(mut h, t, "trailing base64 byte found") }
+            return repaired_text(mut h, out)
+        }
+    }
+    h.new_text(out)
+}
+
+fn refused_text(mut h: Heap, t: [u8], message: str) -> Raised
+    needs Alloc
+{
+    let v = h.new_text(t)
+    refused(mut h, v, message)
+}

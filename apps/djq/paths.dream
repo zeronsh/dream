@@ -1,0 +1,373 @@
+use std.str.find_bytes
+use syntax.shortened
+use value.{Heap, NULL, Raised, is_array, is_number, is_object, is_text, kind_name}
+
+const DEEPEST: usize = 10000
+
+pub fn wrong(mut h: Heap, message: str) -> Raised
+    needs Alloc
+{
+    Raised { value: h.new_text(message.bytes()) }
+}
+
+pub fn shown(h: Heap, v: u64) -> String
+    needs Alloc
+{
+    "{kind_name(v)} ({shortened(h, v)})"
+}
+
+fn no_index(mut h: Heap, v: u64, key: u64) -> Raised
+    needs Alloc
+{
+    let message: String = "Cannot index {kind_name(v)} with {shown(h, key)}"
+    wrong(mut h, message)
+}
+
+struct Bounds {
+    from: usize
+    to: usize
+}
+
+fn bounds(h: Heap, n: usize, from: u64, until: u64) -> Bounds? {
+    if from != NULL && !is_number(from) || until != NULL && !is_number(until) { return None }
+    var a = if from == NULL { 0.0 } else { h.to_f64(from) }
+    var b = if until == NULL { n as f64 } else { h.to_f64(until) }
+    if a != a { a = 0.0 }
+    if b != b { b = n as f64 }
+    if a < 0.0 { a += n as f64 }
+    if b < 0.0 { b += n as f64 }
+    let first = min(max(a, 0.0), n as f64) as usize
+    var last = n
+    if b < n as f64 {
+        last = max(b, 0.0) as usize
+        if last as f64 < b { last += 1 }
+    }
+    Some(Bounds { from: first, to: max(last, first) })
+}
+
+pub fn slice_key(mut h: Heap, from: u64, until: u64) -> u64
+    needs Alloc
+{
+    let (a, b) = (h.new_text(b"start"), h.new_text(b"end"))
+    h.object_of([a, from, b, until])
+}
+
+fn slice_ends(mut h: Heap, key: u64) -> (u64, u64)
+    needs Alloc
+    fails Raised
+{
+    let (a, b) = (h.new_text(b"start"), h.new_text(b"end"))
+    if h.find(key, a) is Some(i) && h.find(key, b) is Some(j) { return (h.value(key, i), h.value(key, j)) }
+    fail wrong(mut h, "Array/string slice indices must be integers")
+}
+
+fn char_at(t: [u8], n: usize) -> usize {
+    var left = n
+    var i = 0usize
+    while i < t.len {
+        if t[i] & 0xc0 != 0x80 {
+            if left == 0 { return i }
+            left -= 1
+        }
+        i += 1
+    }
+    t.len
+}
+
+pub fn count_chars(t: [u8]) -> usize {
+    var n = 0usize
+    for b in t { n += (b & 0xc0 != 0x80) as usize }
+    n
+}
+
+pub fn slice(mut h: Heap, v: u64, from: u64, until: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if v == NULL { return NULL }
+    if !is_array(v) && !is_text(v) {
+        let key = slice_key(mut h, from, until)
+        fail no_index(mut h, v, key)
+    }
+    let n = if is_text(v) { count_chars(h.bytes(v)) } else { h.len(v) }
+    let b = bounds(h, n, from, until) else { fail wrong(mut h, "Array/string slice indices must be integers") }
+    if is_array(v) { return h.slice(v, b.from, b.to) }
+    let (x, y) = (char_at(h.bytes(v), b.from), char_at(h.bytes(v), b.to))
+    h.part_of(v, x, y)
+}
+
+pub fn array_index(n: usize, x: f64) -> usize? {
+    if x != x { return None }
+    var i = x.floor()
+    if i < 0.0 { i += n as f64 }
+    if i < 0.0 || i >= n as f64 { None } else { Some(i as usize) }
+}
+
+pub fn index(mut h: Heap, v: u64, key: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if is_object(v) && is_text(key) { return h.get(v, key) }
+    if is_array(v) {
+        if is_number(key) {
+            return if array_index(h.len(v), h.to_f64(key)) is Some(i) { h.item(v, i) } else { NULL }
+        }
+        if is_array(key) { return places_of(mut h, v, key) }
+    }
+    if is_object(key) && (is_array(v) || is_text(v) || v == NULL) {
+        let (from, until) = slice_ends(mut h, key)?
+        return slice(mut h, v, from, until)?
+    }
+    if v == NULL && (is_text(key) || is_number(key)) { return NULL }
+    fail no_index(mut h, v, key)
+}
+
+pub fn places_of(mut h: Heap, v: u64, part: u64) -> u64
+    needs Alloc
+{
+    var out = h.new_array(0)
+    let (n, m) = (h.len(v), h.len(part))
+    if m == 0 { return out }
+    for i in 0..n {
+        if i + m > n { break }
+        var is_same = true
+        for k in 0..m {
+            if !same(h, h.items(v)[i + k], h.items(part)[k]) {
+                is_same = false
+                break
+            }
+        }
+        if is_same { out = h.push(out, (i as f64).to_bits()) }
+    }
+    out
+}
+
+pub fn put(mut h: Heap, v: u64, key: u64, x: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if is_text(key) && (is_object(v) || v == NULL) {
+        let base = if v == NULL { h.new_object(4) } else { v }
+        return h.set(base, key, x)
+    }
+    if is_number(key) && (is_array(v) || v == NULL) {
+        let base = if v == NULL { h.new_array(0) } else { v }
+        let n = h.len(base)
+        let at = h.to_f64(key)
+        if at != at { fail wrong(mut h, "Cannot set array element at NaN index") }
+        var i = at.floor()
+        if i < 0.0 { i += n as f64 }
+        if i < 0.0 { fail wrong(mut h, "Out of bounds negative array index") }
+        if i > 536870911.0 { fail wrong(mut h, "Array index too large") }
+        let place = i as usize
+        if place == n { return h.push(base, x) }
+        let owned = if place < n { h.own(base) } else { h.resize(base, place + 1) }
+        h.set_item(owned, place, x)
+        return owned
+    }
+    if is_object(key) && (is_array(v) || v == NULL) {
+        let base = if v == NULL { h.new_array(0) } else { v }
+        let (from, until) = slice_ends(mut h, key)?
+        let b = bounds(h, h.len(base), from, until) else { fail wrong(mut h, "Array/string slice indices must be integers") }
+        if !is_array(x) { fail wrong(mut h, "A slice of an array can only be assigned another array") }
+        return replaced(mut h, base, b, x)
+    }
+    if is_array(v) && is_array(key) { fail wrong(mut h, "Cannot update field at array index of array") }
+    if is_text(v) && is_object(key) { fail wrong(mut h, "Cannot update string slices") }
+    fail no_index(mut h, v, key)
+}
+
+fn replaced(mut h: Heap, v: u64, b: Bounds, x: u64) -> u64
+    needs Alloc
+{
+    let n = h.len(v)
+    let out = h.new_array(n - (b.to - b.from) + h.len(x))
+    var to = out
+    for i in 0..b.from { to = h.push(to, h.item(v, i)) }
+    for i in 0..h.len(x) { to = h.push(to, h.item(x, i)) }
+    for i in b.to..n { to = h.push(to, h.item(v, i)) }
+    to
+}
+
+pub fn get_path(mut h: Heap, v: u64, path: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_array(path) { fail wrong(mut h, "Path must be specified as an array") }
+    if h.len(path) > DEEPEST { fail wrong(mut h, "Path too deep") }
+    var at = v
+    for i in 0..h.len(path) {
+        if at == NULL { return NULL }
+        at = index(mut h, at, h.item(path, i))?
+    }
+    at
+}
+
+pub fn set_path(mut h: Heap, v: u64, path: u64, x: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_array(path) { fail wrong(mut h, "Path must be specified as an array") }
+    if h.len(path) > DEEPEST { fail wrong(mut h, "Path too deep") }
+    put_at(mut h, v, path, 0, x)?
+}
+
+fn put_at(mut h: Heap, v: u64, path: u64, i: usize, x: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if i == h.len(path) { return x }
+    let key = h.item(path, i)
+    let (base, child) = take_key(mut h, v, key)?
+    let made = put_at(mut h, child, path, i + 1, x)?
+    put(mut h, base, key, made)?
+}
+
+pub fn take_key(mut h: Heap, v: u64, key: u64) -> (u64, u64)
+    needs Alloc
+    fails Raised
+{
+    if is_object(v) && is_text(key) {
+        let base = h.own(v)
+        return if h.find(base, key) is Some(i) { (base, h.take_value(base, i)) } else { (base, NULL) }
+    }
+    if is_array(v) && is_number(key) {
+        let base = h.own(v)
+        return if array_index(h.len(base), h.to_f64(key)) is Some(i) { (base, h.take_item(base, i)) } else { (base, NULL) }
+    }
+    let child = index(mut h, v, key)?
+    (v, child)
+}
+
+pub fn take_path(mut h: Heap, v: u64, path: u64, i: usize) -> (u64, u64)
+    needs Alloc
+    fails Raised
+{
+    if i == h.len(path) { return (NULL, v) }
+    if v == NULL { return (NULL, NULL) }
+    let key = h.item(path, i)
+    let (base, child) = take_key(mut h, v, key)?
+    let (rest, leaf) = take_path(mut h, child, path, i + 1)?
+    if rest == NULL && i + 1 == h.len(path) { return (base, leaf) }
+    (put(mut h, base, key, rest)?, leaf)
+}
+
+pub fn delete_paths(mut h: Heap, v: u64, paths: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_array(paths) { fail wrong(mut h, "Paths must be specified as an array") }
+    var order: Vec<u64> = h.items(paths).to_vec()
+    for p in order {
+        if !is_array(p) {
+            let message: String = "Path must be specified as array, not {kind_name(p)}"
+            fail wrong(mut h, message)
+        }
+    }
+    order.sort_by(|a, b| h.compare(a, b, 0) else { Equal })
+    for p in order {
+        if h.len(p) == 0 { return NULL }
+        if h.len(p) > DEEPEST { fail wrong(mut h, "Path too deep") }
+    }
+    delete_sorted(mut h, v, order, 0)?
+}
+
+fn delete_sorted(mut h: Heap, v: u64, paths: [u64], depth: usize) -> u64
+    needs Alloc
+    fails Raised
+{
+    var out = v
+    var keys: Vec<u64> = []
+    var i = 0usize
+    while i < paths.len {
+        let key = h.items(paths[i])[depth]
+        var k = i + 1
+        while k < paths.len && same(h, h.items(paths[k])[depth], key) { k += 1 }
+        if h.len(paths[i]) == depth + 1 {
+            keys.push(key)
+        } else if out != NULL {
+            let child = index(mut h, out, key)?
+            if child != NULL {
+                let made = delete_sorted(mut h, child, paths[i..k], depth + 1)?
+                out = put(mut h, out, key, made)?
+            }
+        }
+        i = k
+    }
+    if keys.is_empty { out } else { delete_keys(mut h, out, keys)? }
+}
+
+pub fn delete_keys(mut h: Heap, v: u64, keys: [u64]) -> u64
+    needs Alloc
+    fails Raised
+{
+    if v == NULL { return NULL }
+    if is_object(v) {
+        var out = v
+        for key in keys {
+            if !is_text(key) {
+                let message: String = "Cannot delete {kind_name(key)} field of object"
+                fail wrong(mut h, message)
+            }
+            if h.find(out, key) is Some(i) { out = h.remove_at(out, i) }
+        }
+        return out
+    }
+    if !is_array(v) {
+        let message: String = "Cannot delete fields from {kind_name(v)}"
+        fail wrong(mut h, message)
+    }
+    let n = h.len(v)
+    var drops: Vec<bool> = [false; n]
+    for key in keys {
+        if is_number(key) {
+            if array_index(n, h.to_f64(key)) is Some(i) { drops[i] = true }
+        } else if is_object(key) {
+            let (from, until) = slice_ends(mut h, key)?
+            let b = bounds(h, n, from, until) else { fail wrong(mut h, "Array/string slice indices must be integers") }
+            drops[b.from..b.to].fill(true)
+        } else {
+            let message: String = "Cannot delete {kind_name(key)} element of array"
+            fail wrong(mut h, message)
+        }
+    }
+    let out = h.new_array(n)
+    for i in 0..n {
+        if !drops[i] { h.push(out, h.item(v, i)) }
+    }
+    out
+}
+
+pub fn contains(mut h: Heap, a: u64, b: u64) -> bool
+    needs Alloc
+{
+    if is_object(a) && is_object(b) {
+        for i in 0..h.len(b) {
+            let k = h.find(a, h.key(b, i)) else { return false }
+            if !contains(mut h, h.peek_value(a, k), h.peek_value(b, i)) { return false }
+        }
+        return true
+    }
+    if is_array(a) && is_array(b) {
+        for i in 0..h.len(b) {
+            var is_found = false
+            for k in 0..h.len(a) {
+                if contains(mut h, h.items(a)[k], h.items(b)[i]) {
+                    is_found = true
+                    break
+                }
+            }
+            if !is_found { return false }
+        }
+        return true
+    }
+    if is_text(a) && is_text(b) { return find_bytes(h.bytes(a), h.bytes(b)) is Some(_) }
+    same(h, a, b)
+}
+
+pub fn same(h: Heap, a: u64, b: u64) -> bool
+    needs Alloc
+{
+    let c = h.compare(a, b, 0) else { Less }
+    c is Equal
+}

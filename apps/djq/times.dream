@@ -1,0 +1,30 @@
+use paths.wrong
+use value.{Heap, NULL, Raised}
+
+pub fn broken_time(mut h: Heap, v: u64, local: bool) -> u64
+    needs Alloc, Env, Fs
+    fails Raised
+{
+    fail wrong(mut h, "not yet")
+}
+
+pub fn clock_time(mut h: Heap, v: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    fail wrong(mut h, "not yet")
+}
+
+pub fn format_time(mut h: Heap, v: u64, format: u64, local: bool) -> u64
+    needs Alloc, Env, Fs
+    fails Raised
+{
+    fail wrong(mut h, "not yet")
+}
+
+pub fn parse_time(mut h: Heap, v: u64, format: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    fail wrong(mut h, "not yet")
+}

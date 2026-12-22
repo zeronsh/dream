@@ -1,5 +1,3 @@
-use std.float.f64_from_decimal
-
 pub const NULL: u64 = 0xfffa_0000_0000_0000
 pub const FALSE: u64 = 0xfffa_0000_0000_0001
 pub const TRUE: u64 = 0xfffa_0000_0000_0002
@@ -69,6 +67,8 @@ pub fn count(n: usize) -> u64 { (n as f64).to_bits() }
 
 @inline
 pub fn shared(v: u64) -> u64 { if is_container(v) { v & ~OWNED } else { v } }
+
+pub fn is_identical(a: u64, b: u64) -> bool { shared(a) == shared(b) }
 
 @inline
 fn place(v: u64) -> usize { (v & PLACE) as usize }
@@ -155,6 +155,9 @@ impl Heap {
         self.words.truncate(self.fixed.words)
         self.text.truncate(self.fixed.text)
     }
+
+    @inline
+    pub fn is_full(self) -> bool { self.words.len > self.limit || self.text.len > self.text_limit }
 
     pub fn text_value(mut self, from: usize) -> u64
         needs Alloc
@@ -380,6 +383,7 @@ impl Heap {
         self.words[at] += 1
         v
     }
+    pub fn drop_last(mut self, v: u64, n: usize) { self.words[place(v)] -= n as u64 }
     pub fn append(mut self, a: u64, b: u64) -> u64
         needs Alloc
     {

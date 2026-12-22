@@ -1,0 +1,102 @@
+use natives.Native
+use resolve.Special
+use syntax.Op
+
+pub const TAKE: u32 = 0x8000_0000
+pub const NOWHERE: u32 = 0x7fff_ffff
+
+pub enum Ins {
+    Jump(u32)
+    Backtrack
+    Fork(u32)
+    Falsy { a: u32, to: u32 }
+    Truthy { a: u32, to: u32 }
+    Try { mark: u32, handler: u32 }
+    TryEnd(u32)
+    Caught(u32)
+    Mark(u32)
+    Cut(u32)
+    Label(u32)
+    Leave(u32)
+    Raise(u32)
+    Move { to: u32, from: u32 }
+    Take { to: u32, from: u32 }
+    Up { to: u32, hops: u32, slot: u32 }
+    Field { to: u32, of: u32, key: u64, hint: u32 }
+    Index { to: u32, of: u32, key: u32 }
+    Slice { to: u32, of: u32, from: u32, until: u32 }
+    Each { of: u32, at: u32 }
+    Next { to: u32, of: u32, at: u32 }
+    Step { to: u32, path: u32, of: u32, key: u32 }
+    StepAt { to: u32, path: u32, of: u32, at: u32 }
+    StepSlice { to: u32, path: u32, of: u32, from: u32, until: u32 }
+    GuardEach { path: u32, of: u32 }
+    Same { to: u32, path: u32, cur: u32, v: u32 }
+    Path { to: u32, path: u32, v: u32 }
+    Follow { to: u32, path: u32, of: u32, keys: u32 }
+    Arith { op: Op, to: u32, a: u32, b: u32 }
+    Compare { op: Op, to: u32, a: u32, b: u32 }
+    Unless { op: Op, a: u32, b: u32, to: u32 }
+    Negate { to: u32, a: u32 }
+    Bool { to: u32, a: u32 }
+    NewList(u32)
+    Push { list: u32, x: u32 }
+    Record { to: u32, first: u32, count: u32 }
+    Shape { to: u32, first: u32, count: u32 }
+    Text { to: u32, first: u32, count: u32, format: u32 }
+    Format { to: u32, a: u32, format: u32 }
+    Call { to: u32, f: Native, a: u32 }
+    Call2 { to: u32, f: Native, a: u32, b: u32 }
+    Call3 { to: u32, f: Native, a: u32, b: u32, c: u32 }
+    CallMore { to: u32, f: Native, first: u32 }
+    Host { to: u32, f: Special, a: u32, b: u32 }
+    Range { at: u32, from: u32, until: u32 }
+    RangeNext { to: u32, at: u32, until: u32 }
+    CountDown { count: u32, mark: u32 }
+    SkipDown(u32)
+    Descend { state: u32, of: u32, path: u32 }
+    DescendNext { to: u32, path: u32, state: u32 }
+    TakeAt { to: u32, of: u32, path: u32 }
+    PutAt { of: u32, path: u32, x: u32 }
+    TakeKey { to: u32, of: u32, key: u32 }
+    PutKey { of: u32, key: u32, x: u32 }
+    Loop { of: u32, at: u32 }
+    TakeNext { to: u32, of: u32, at: u32, done: u32 }
+    PutNext { of: u32, at: u32, x: u32 }
+    DropPaths { of: u32, paths: u32 }
+    Enter { is_tail: bool, to: u32, path: u32, unit: u32, hops: u32, input: u32, input_path: u32, first: u32, count: u32 }
+    EnterParam { to: u32, path: u32, hops: u32, index: u32, input: u32, input_path: u32 }
+    Return { v: u32, path: u32 }
+    Emit(u32)
+}
+
+pub enum Role {
+    Read
+    Use(u32)
+    Def
+}
+
+pub enum Arg {
+    Nothing
+    Closure { unit: u32, hops: u32 }
+    Pass { hops: u32, index: u32 }
+    Value(u32)
+}
+
+pub struct Unit {
+    entry: u32 = 0
+    end: u32 = 0
+    size: u32 = 0
+    path_unit: u32 = 0xffff_ffff
+    consts: Vec<(u32, u64)> = []
+}
+
+pub struct Code {
+    ins: Vec<Ins> = []
+    handlers: Vec<u32> = []
+    units: Vec<Unit> = []
+    operands: Vec<u32> = []
+    args: Vec<Arg> = []
+    hints: Vec<u32> = []
+    words: Vec<String> = []
+}

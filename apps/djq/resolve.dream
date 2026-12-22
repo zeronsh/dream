@@ -1,0 +1,393 @@
+use natives.{Native, native_of}
+use syntax.{NONE, Tree}
+use value.Heap
+
+pub enum Special {
+    Empty
+    Raise
+    PathOf
+    Range
+    First
+    Counted
+    Skipped
+    IsEmpty
+    Until
+    While
+    Repeat
+    Recurse
+    Descend
+    Modify
+    Select
+    Halt
+    HaltWith
+    Input
+    Debug
+    DebugWith
+    Stderr
+    InputName
+    InputLine
+    GetPath
+    SortBy
+    GroupBy
+    UniqueBy
+    MinBy
+    MaxBy
+}
+
+const LOOPS: [(str, u32, Special)] = [("until", 2, Until), ("while", 2, While), ("repeat", 1, Repeat), ("recurse", 1, Recurse)]
+
+const SPECIALS: [(str, u32, Special)] = [
+    ("empty", 0, Empty), ("error", 0, Raise), ("path", 1, PathOf), ("range", 2, Range), ("first", 1, First),
+    ("_counted", 2, Counted), ("_skipped", 2, Skipped), ("isempty", 1, IsEmpty), ("recurse", 0, Descend), ("_modify", 2, Modify), ("select", 1, Select),
+    ("halt", 0, Halt), ("halt_error", 1, HaltWith), ("input", 0, Input), ("debug", 0, Debug), ("debug", 1, DebugWith),
+    ("stderr", 0, Stderr), ("input_filename", 0, InputName), ("input_line_number", 0, InputLine), ("getpath", 1, GetPath),
+    ("sort_by", 1, SortBy), ("group_by", 1, GroupBy), ("unique_by", 1, UniqueBy), ("min_by", 1, MinBy), ("max_by", 1, MaxBy)
+]
+
+pub enum Link {
+    Free
+    Func(u32)
+    Param(u32)
+    Var(u32)
+    Native(Native)
+    Special(Special)
+}
+
+struct Entry {
+    name: u32
+    arity: u32
+    is_value: bool
+    link: Link
+    prev: u32
+}
+
+pub struct Known {
+    scope: u32
+    params: u32
+    is_done: bool
+    is_recursive: bool
+    special: Special?
+}
+
+pub struct Program {
+    tree: Tree = Tree {}
+    links: Vec<Link> = []
+    entries: Vec<Entry> = []
+    funcs: Vec<Known> = []
+    pattern_ids: Vec<u32> = []
+    field_ids: Vec<u32> = []
+    edges: Vec<(u32, u32)> = []
+    globals: Map<u32, u64> = Map.new()
+    plain_params: Set<u32> = Set.new()
+    library: u32 = 0xffff_ffff
+    ids: u32 = 0
+}
+
+const VALUES: u32 = 0xffff
+
+impl Program {
+    fn enter(mut self, entry: Entry) -> u32
+        needs Alloc
+    {
+        self.entries.push(entry)
+        self.entries.len as u32 - 1
+    }
+
+    pub fn declare(mut self, scope: u32, func: u32, prefix: str) -> u32
+        needs Alloc
+    {
+        while self.funcs.len < self.tree.funcs.len {
+            self.funcs.push(Known { scope: NONE, params: 0, is_done: false, is_recursive: false, special: None })
+        }
+        let f = self.tree.funcs[func as usize]
+        var name = f.name
+        if !prefix.is_empty {
+            let full: String = "{prefix}::{self.tree.word(name)}"
+            name = self.tree.symbol(full)
+        }
+        let top = self.enter(Entry { name, arity: f.count, is_value: false, link: Func(func), prev: scope })
+        if self.funcs[func as usize].scope == NONE { self.funcs[func as usize].scope = top }
+        top
+    }
+
+    pub fn add_library(mut self, funcs: [u32])
+        needs Alloc
+    {
+        for f in funcs {
+            self.library = self.declare(self.library, f, "")
+            let word = self.tree.word(self.tree.funcs[f as usize].name)
+            for s in LOOPS {
+                if s.0 == word && s.1 == self.tree.funcs[f as usize].count { self.funcs[f as usize].special = Some(s.2) }
+            }
+        }
+    }
+
+    pub fn bind_global(mut self, name: str, v: u64)
+        needs Alloc
+    {
+        let id = self.tree.symbol(name)
+        self.globals.insert(id, v)
+    }
+
+    fn find(self, scope: u32, name: u32, arity: u32, is_value: bool) -> Link {
+        var at = scope
+        while at != NONE {
+            let e = self.entries[at as usize]
+            if e.name == name && e.is_value == is_value && e.arity == arity { return e.link }
+            at = e.prev
+        }
+        Free
+    }
+
+    fn undefined(mut self, name: str, node: u32)
+        needs Alloc
+    {
+        let place = self.tree.places[node as usize]
+        self.tree.complain("{name} is not defined", place)
+    }
+
+    fn link(mut self, node: u32, link: Link)
+        needs Alloc
+    {
+        if self.links.len < self.tree.nodes.len { self.links.resize(self.tree.nodes.len, Free) }
+        self.links[node as usize] = link
+        if link is Param(id) { self.plain_params.insert(id) }
+    }
+
+    pub fn resolve(mut self, mut h: Heap, node: u32, scope: u32, inside: u32)
+        needs Alloc
+    {
+        match self.tree.node(node) {
+            Identity | Recurse | Const(_) | Format(_) => {}
+            Field { of, key, .. } => {
+                self.resolve(mut h, of, scope, inside)
+                self.resolve(mut h, key, scope, inside)
+            }
+            Slice { of, from, to, .. } => {
+                self.resolve(mut h, of, scope, inside)
+                if from != NONE { self.resolve(mut h, from, scope, inside) }
+                if to != NONE { self.resolve(mut h, to, scope, inside) }
+            }
+            Each { of, .. } => self.resolve(mut h, of, scope, inside)
+            Try { body, handler } => {
+                self.resolve(mut h, body, scope, inside)
+                if handler != NONE { self.resolve(mut h, handler, scope, inside) }
+            }
+            Text { first, count, .. } => {
+                for i in 0..count { self.resolve(mut h, self.tree.part(first, i), scope, inside) }
+            }
+            Negate(a) | List(a) | Key(a) => self.resolve(mut h, a, scope, inside)
+            Record { first, count } => {
+                for i in 0..2 * count { self.resolve(mut h, self.tree.part(first, i), scope, inside) }
+            }
+            Reduce { source, pattern, init, update } => {
+                self.resolve(mut h, source, scope, inside)
+                let inner = self.bind(mut h, self.tree.part(pattern, 0), self.tree.part(pattern, 1), scope, inside)
+                self.resolve(mut h, init, scope, inside)
+                self.resolve(mut h, update, inner, inside)
+            }
+            Foreach { source, pattern, init, update, extract } => {
+                self.resolve(mut h, source, scope, inside)
+                let inner = self.bind(mut h, self.tree.part(pattern, 0), self.tree.part(pattern, 1), scope, inside)
+                self.resolve(mut h, init, scope, inside)
+                self.resolve(mut h, update, inner, inside)
+                if extract != NONE { self.resolve(mut h, extract, inner, inside) }
+            }
+            If { cond, yes, no } => {
+                self.resolve(mut h, cond, scope, inside)
+                self.resolve(mut h, yes, scope, inside)
+                self.resolve(mut h, no, scope, inside)
+            }
+            Binary { a, b, .. } | And { a, b } | Or { a, b } | Alternative { a, b } | Assign { a, b, .. } | Pipe { a, b } | Comma { a, b } => {
+                self.resolve(mut h, a, scope, inside)
+                self.resolve(mut h, b, scope, inside)
+            }
+            As { source, first, count, body } => {
+                self.resolve(mut h, source, scope, inside)
+                let inner = self.bind(mut h, first, count, scope, inside)
+                self.resolve(mut h, body, inner, inside)
+            }
+            Label { name, body } => {
+                let id = self.new_id()
+                self.link(node, Var(id))
+                let inner = self.enter(Entry { name, arity: VALUES, is_value: true, link: Var(id), prev: scope })
+                self.resolve(mut h, body, inner, inside)
+            }
+            Leave(name) => {
+                let found = self.find(scope, name, VALUES, true)
+                if found is Free {
+                    let word: String = "$*label-{self.tree.word(name)}"
+                    self.undefined(word, node)
+                }
+                self.link(node, found)
+            }
+            Def { func, body } => {
+                let inner = self.declare(scope, func, "")
+                self.resolve(mut h, body, inner, inside)
+            }
+            Loc => {
+                let place = self.tree.places[node as usize]
+                let line = self.tree.line_of(place) as f64
+                let name = h.new_text(self.tree.sources[place.file as usize].name.bytes())
+                let (file, at) = (h.new_text(b"file"), h.new_text(b"line"))
+                self.tree.nodes[node as usize] = Const(h.object_of([file, name, at, line.to_bits()]))
+            }
+            Var(name) => self.variable(node, name, scope)
+            Call { name, first, count } => {
+                for i in 0..count { self.resolve(mut h, self.tree.part(first, i), scope, inside) }
+                self.call(mut h, node, name, count, scope, inside)
+            }
+        }
+    }
+
+    fn new_id(mut self) -> u32 {
+        self.ids += 1
+        self.ids - 1
+    }
+
+    fn variable(mut self, node: u32, name: u32, scope: u32)
+        needs Alloc
+    {
+        let found = self.find(scope, name, 0, true)
+        if found is Free {
+            if self.globals.get(name) is Some(v) {
+                self.tree.nodes[node as usize] = Const(v)
+                return
+            }
+            let word: String = "${self.tree.word(name)}"
+            self.undefined(word, node)
+        }
+        self.link(node, found)
+    }
+
+    fn call(mut self, mut h: Heap, node: u32, name: u32, count: u32, scope: u32, inside: u32)
+        needs Alloc
+    {
+        var found = self.find(scope, name, count, false)
+        if found is Free { found = self.find(self.library, name, count, false) }
+        if found is Free {
+            let word = self.tree.word(name)
+            for s in SPECIALS {
+                if s.0 == word && s.1 == count { found = Special(s.2) }
+            }
+            if native_of(word, count) is Some(f) { found = Native(f) }
+        }
+        if found is Free {
+            let word: String = "{self.tree.word(name)}/{count}"
+            self.undefined(word, node)
+        }
+        self.link(node, found)
+        if found is Func(f) {
+            self.edges.push((inside, f))
+            self.define(mut h, f)
+        }
+    }
+
+    fn define(mut self, mut h: Heap, func: u32)
+        needs Alloc
+    {
+        if self.funcs[func as usize].is_done { return }
+        self.funcs[func as usize].is_done = true
+        let f = self.tree.funcs[func as usize]
+        var scope = self.funcs[func as usize].scope
+        let ids = self.ids
+        self.funcs[func as usize].params = ids
+        self.ids += 2 * f.count
+        for i in 0..f.count {
+            let p = self.tree.params[(f.first + i) as usize]
+            scope = self.enter(Entry { name: p.name, arity: 0, is_value: false, link: Param(ids + 2 * i), prev: scope })
+            if p.is_value {
+                scope = self.enter(Entry { name: p.name, arity: 0, is_value: true, link: Var(ids + 2 * i + 1), prev: scope })
+            }
+        }
+        self.resolve(mut h, f.body, scope, func)
+    }
+
+    fn bind(mut self, mut h: Heap, first: u32, count: u32, scope: u32, inside: u32) -> u32
+        needs Alloc
+    {
+        var names: Vec<(u32, u32)> = []
+        for i in 0..count { self.names_of(self.tree.part(first, i), mut names) }
+        var inner = scope
+        for (name, id) in names {
+            inner = self.enter(Entry { name, arity: 0, is_value: true, link: Var(id), prev: inner })
+        }
+        for i in 0..count { self.resolve_keys(mut h, self.tree.part(first, i), inner, inside) }
+        inner
+    }
+
+    fn id_in(mut self, mut names: Vec<(u32, u32)>, name: u32) -> u32
+        needs Alloc
+    {
+        for (n, id) in names {
+            if n == name { return id }
+        }
+        let id = self.new_id()
+        names.push((name, id))
+        id
+    }
+
+    fn names_of(mut self, pattern: u32, mut names: Vec<(u32, u32)>)
+        needs Alloc
+    {
+        if self.pattern_ids.len < self.tree.patterns.len { self.pattern_ids.resize(self.tree.patterns.len, NONE) }
+        if self.field_ids.len < self.tree.fields.len { self.field_ids.resize(self.tree.fields.len, NONE) }
+        match self.tree.patterns[pattern as usize] {
+            Bind(name) => self.pattern_ids[pattern as usize] = self.id_in(mut names, name)
+            Items { first, count } => {
+                for i in 0..count { self.names_of(self.tree.part(first, i), mut names) }
+            }
+            Fields { first, count } => {
+                for i in first..first + count {
+                    let f = self.tree.fields[i as usize]
+                    if f.bind != NONE { self.field_ids[i as usize] = self.id_in(mut names, f.bind) }
+                    if f.pattern != NONE { self.names_of(f.pattern, mut names) }
+                }
+            }
+        }
+    }
+
+    fn resolve_keys(mut self, mut h: Heap, pattern: u32, scope: u32, inside: u32)
+        needs Alloc
+    {
+        match self.tree.patterns[pattern as usize] {
+            Bind(_) => {}
+            Items { first, count } => {
+                for i in 0..count { self.resolve_keys(mut h, self.tree.part(first, i), scope, inside) }
+            }
+            Fields { first, count } => {
+                for i in first..first + count {
+                    let f = self.tree.fields[i as usize]
+                    self.resolve(mut h, f.key, scope, inside)
+                    if f.pattern != NONE { self.resolve_keys(mut h, f.pattern, scope, inside) }
+                }
+            }
+        }
+    }
+
+    pub fn find_recursion(mut self)
+        needs Alloc
+    {
+        self.edges.sort()
+        self.edges.dedup()
+        for f in 0..self.funcs.len {
+            if !self.funcs[f].is_done { continue }
+            var seen: Vec<bool> = [false; self.funcs.len]
+            var open: Vec<u32> = [f as u32]
+            while open.pop() is Some(g) {
+                for (from, to) in self.edges {
+                    if from != g { continue }
+                    if to as usize == f {
+                        self.funcs[f].is_recursive = true
+                        open.clear()
+                        break
+                    }
+                    if !seen[to as usize] {
+                        seen[to as usize] = true
+                        open.push(to)
+                    }
+                }
+            }
+        }
+    }
+}

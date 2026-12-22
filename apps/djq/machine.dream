@@ -1,0 +1,673 @@
+use code.{Arg, Code, Ins, NOWHERE, TAKE, Unit}
+use compile.{INPUT, INPUT_PATH, PARAMS, SIZE}
+use formats.{Format, apply_format}
+use host.Host
+use natives.{difference, iterate, native1, native2, native3, native4, part, product, quotient, remainder, sum, to_json}
+use number.negate
+use paths.{delete_paths, get_path, index, put, set_path, shown, slice, slice_key, take_key, take_path, wrong}
+use resolve.Special
+use syntax.{NONE, Op, shortened}
+use value.{
+    ABSENT, Heap, NULL, Raised, boolean, count, is_array, is_container, is_identical, is_number, is_object, is_plain, is_text, number, shared, truthy
+}
+
+enum Way {
+    Plain
+    Guard
+    Leaving
+    Scope
+}
+
+struct Fork {
+    pc: u32
+    way: Way
+    fp: u32
+    top: u32
+}
+
+enum Landing {
+    At(usize)
+    Over
+    Lost
+}
+
+pub enum Ended {
+    Done
+    Failed(u64)
+    Halted(i32)
+}
+
+const LITERAL: u32 = 0x8000_0000
+const FRESH: u64 = 0xffff_ffff
+
+pub struct Machine {
+    code: Code
+    stack: Vec<u64> = []
+    forks: Vec<Fork> = []
+    fp: usize = 0
+    top: usize = 0
+    at: usize = 0
+    error: u64 = 0
+    labels: u64 = 0
+    scratch: Vec<u8> = []
+}
+
+impl Machine {
+    @inline
+    fn get(self, x: u32) -> u64 { self.stack[self.fp + (x & ~TAKE) as usize] }
+    @inline
+    fn give(mut self, x: u32) -> u64 {
+        let at = self.fp + (x & ~TAKE) as usize
+        let v = self.stack[at]
+        if x & TAKE != 0 { return v }
+        let s = shared(v)
+        self.stack[at] = s
+        s
+    }
+    @inline
+    fn set(mut self, x: u32, v: u64) { self.stack[self.fp + x as usize] = v }
+
+    @inline
+    fn fork(mut self, pc: usize, way: Way)
+        needs Alloc
+    {
+        self.forks.push(Fork { pc: pc as u32, way, fp: self.fp as u32, top: self.top as u32 })
+    }
+
+    fn back(mut self) -> usize? {
+        while self.forks.pop() is Some(f) {
+            if f.way is Plain {
+                self.fp = f.fp as usize
+                self.top = f.top as usize
+                return Some(f.pc as usize)
+            }
+        }
+        None
+    }
+
+    fn cut(mut self, n: usize) {
+        self.forks.truncate(n)
+        self.settle()
+    }
+    fn settle(mut self) {
+        let used = self.fp + self.stack[self.fp + SIZE as usize] as usize
+        self.top = if self.forks.last() is Some(f) { max(f.top as usize, used) } else { used }
+    }
+
+    fn is_break(self, h: Heap, id: u64) -> bool {
+        let v = self.error
+        is_object(v) && h.len(v) == 1 && h.bytes(h.key(v, 0)) == b"__jq" && h.peek_value(v, 0) == count(id as usize)
+    }
+
+    fn unwound(mut self, h: Heap, v: u64) -> Landing {
+        self.error = v
+        let handler = self.code.handlers[self.at]
+        if handler != NONE { return At(handler as usize) }
+        while self.forks.pop() is Some(f) {
+            match f.way {
+                Plain => {}
+                Leaving => self.forks.truncate(f.pc as usize)
+                Guard => {
+                    self.fp = f.fp as usize
+                    self.top = f.top as usize
+                    return At(f.pc as usize)
+                }
+                Scope => {
+                    if self.is_break(h, f.pc as u64) { return if self.back() is Some(pc) { At(pc) } else { Over } }
+                }
+            }
+        }
+        Lost
+    }
+
+    pub fn run(mut self, mut h: Heap, mut host: Host, input: u64) -> Ended
+        needs Alloc, Clock, Env, Fs, In, Out, Err
+    {
+        self.forks.clear()
+        self.fp = 0
+        self.labels = 0
+        let size = self.code.units[0].size as usize
+        if self.stack.len < size { self.stack.resize(size, 0) }
+        self.stack[..size].fill(0)
+        self.load_consts(0)
+        self.stack[SIZE as usize] = size as u64
+        self.stack[INPUT as usize] = input
+        self.top = size
+        var pc = self.code.units[0].entry as usize
+        loop {
+            let ended = self.steps(mut h, mut host, pc) catch {
+                Raised { value } => {
+                    match self.unwound(h, value) {
+                        At(to) => pc = to
+                        Over => return Done
+                        Lost => return Failed(value)
+                    }
+                    continue
+                }
+            }
+            return ended
+        }
+    }
+
+    fn load_consts(mut self, unit: usize) {
+        for (slot, v) in self.code.units[unit].consts { self.stack[self.fp + slot as usize] = v }
+    }
+
+    fn env(self, hops: u32) -> usize {
+        var at = self.fp
+        for _ in 0..hops { at = self.stack[at + 2] as usize }
+        at
+    }
+
+    fn frame(mut self, unit: u32, base: usize)
+        needs Alloc
+    {
+        let size = self.code.units[unit as usize].size as usize
+        if self.stack.len < base + size { self.stack.resize(max(base + size, self.stack.len * 2), 0) }
+        self.stack[base + PARAMS as usize..base + size].fill(0)
+        self.stack[base + SIZE as usize] = size as u64
+        self.top = base + size
+    }
+
+    fn enter(mut self, pc: usize, unit: u32, env: usize, input: u64, path: u64, args: [u64], is_tail: bool)
+        needs Alloc
+    {
+        var base = self.top
+        var (from, caller) = (pc as u64, self.fp as u64)
+        let is_free = if self.forks.last() is Some(f) { f.top as usize <= self.fp } else { true }
+        if is_tail && is_free && self.fp > 0 {
+            base = self.fp
+            from = self.stack[base]
+            caller = self.stack[base + 1]
+        }
+        self.frame(unit, base)
+        self.stack[base] = from
+        self.stack[base + 1] = caller
+        self.stack[base + 2] = env as u64
+        self.stack[base + INPUT as usize] = input
+        self.stack[base + INPUT_PATH as usize] = path
+        for (i, a) in args.iter().enumerate() { self.stack[base + PARAMS as usize + i] = a }
+        self.fp = base
+        self.load_consts(unit as usize)
+    }
+
+    fn step(self, mut h: Heap, path: u64, of: u64, key: u64) -> u64
+        needs Alloc
+        fails Raised
+    {
+        if path == ABSENT {
+            let message: String = "Invalid path expression near attempt to access element {shortened(h, key)} of {shortened(h, of)}"
+            fail wrong(mut h, message)
+        }
+        shared(h.array_of([path, key]))
+    }
+
+    fn path_list(self, mut h: Heap, path: u64) -> u64
+        needs Alloc
+    {
+        var keys: Vec<u64> = []
+        var at = path
+        while at != NULL {
+            keys.push(h.item(at, 1))
+            at = h.item(at, 0)
+        }
+        keys.reverse()
+        h.array_of(keys)
+    }
+
+    fn formatted(mut self, mut h: Heap, v: u64, format: u32) -> u64
+        needs Alloc
+        fails Raised
+    {
+        if format & LITERAL != 0 {
+            let message: String = "{self.code.words[(format & ~LITERAL) as usize]} is not a valid format"
+            fail wrong(mut h, message)
+        }
+        apply_format(mut h, format_at(format), v)?
+    }
+
+    fn text(mut self, mut h: Heap, first: u32, n: u32, format: u32) -> u64
+        needs Alloc
+        fails Raised
+    {
+        self.scratch.clear()
+        for i in first..first + n {
+            let x = self.code.operands[i as usize]
+            let v = self.get(x)
+            if x & LITERAL != 0 || format == NONE && is_text(v) {
+                self.scratch.extend(h.bytes(v))
+            } else {
+                let t = if format == NONE { to_json(mut h, v) } else { self.formatted(mut h, v, format)? }
+                self.scratch.extend(h.bytes(t))
+            }
+        }
+        h.new_text(self.scratch)
+    }
+
+    fn compared(self, mut h: Heap, op: Op, a: u64, b: u64) -> bool
+        needs Alloc
+        fails Raised
+    {
+        if op is Equal | Unequal {
+            let is_same = h.equal(a, b, 0) else { fail wrong(mut h, "Equality check too deep") }
+            return is_same == (op is Equal)
+        }
+        let c = h.compare(a, b, 0) else { fail wrong(mut h, "Comparison too deep") }
+        match op {
+            Less => c is Less
+            Greater => c is Greater
+            AtMost => !(c is Greater)
+            _ => !(c is Less)
+        }
+    }
+
+    fn arith(self, mut h: Heap, op: Op, a: u64, b: u64) -> u64
+        needs Alloc
+        fails Raised
+    {
+        match op {
+            Add => sum(mut h, a, b)?
+            Sub => difference(mut h, a, b)?
+            Mul => product(mut h, a, b)?
+            Div => quotient(mut h, a, b)?
+            _ => remainder(mut h, a, b)?
+        }
+    }
+
+    fn descended(mut self, mut h: Heap, pc: usize, state: u32) -> (u64, u64)
+        needs Alloc
+    {
+        loop {
+            var list = self.get(state)
+            let n = h.len(list)
+            let (v, i, path) = (h.item(list, n - 3), h.items(list)[n - 2], h.item(list, n - 1))
+            if i == FRESH {
+                if is_container(v) && h.len(v) > 0 { h.set_item(list, n - 2, 0) } else { h.drop_last(list, 3) }
+                if h.len(list) > 0 { self.fork(pc, Plain) }
+                return (v, path)
+            }
+            let k = i as usize
+            let child = part(mut h, v, k)
+            let key = if path == ABSENT { NULL } else { if is_array(v) { count(k) } else { h.key(v, k) } }
+            let below = if path == ABSENT { ABSENT } else { shared(h.array_of([path, key])) }
+            if k + 1 == h.len(v) { h.drop_last(list, 3) } else { h.set_item(list, n - 2, i + 1) }
+            list = h.push(list, child)
+            list = h.push(list, FRESH)
+            list = h.push(list, below)
+            self.set(state, list)
+        }
+    }
+
+    fn steps(mut self, mut h: Heap, mut host: Host, start: usize) -> Ended
+        needs Alloc, Clock, Env, Fs, In, Out, Err
+        fails Raised
+    {
+        var pc = start
+        loop {
+            let ins = self.code.ins[pc]
+            self.at = pc
+            match ins {
+                Jump(to) => {
+                    pc = to as usize
+                    continue
+                }
+                Backtrack => {
+                    pc = self.back() else { return Done }
+                    continue
+                }
+                Fork(to) => self.fork(to as usize, Plain)
+                Falsy { a, to } => {
+                    if !truthy(self.get(a)) {
+                        pc = to as usize
+                        continue
+                    }
+                }
+                Truthy { a, to } => {
+                    if truthy(self.get(a)) {
+                        pc = to as usize
+                        continue
+                    }
+                }
+                Try { mark, handler } => {
+                    self.set(mark, self.forks.len as u64)
+                    self.fork(handler as usize, Guard)
+                }
+                TryEnd(mark) => {
+                    let n = self.get(mark) as usize
+                    if self.forks.len == n + 1 { self.forks.pop() } else { self.fork(n, Leaving) }
+                }
+                Caught(to) => self.set(to, self.error)
+                Mark(to) => self.set(to, self.forks.len as u64)
+                Cut(mark) => self.cut(self.get(mark) as usize)
+                Label(to) => {
+                    self.set(to, self.labels)
+                    self.fork(self.labels as usize, Scope)
+                    self.labels += 1
+                }
+                Leave(a) => {
+                    let key = h.new_text(b"__jq")
+                    fail Raised { value: h.object_of([key, count(self.get(a) as usize)]) }
+                }
+                Raise(a) => fail Raised { value: self.give(a) }
+                Move { to, from } => {
+                    let v = self.give(from)
+                    self.set(to, v)
+                }
+                Take { to, from } => {
+                    let v = self.get(from)
+                    self.set(from, NULL)
+                    self.set(to, v)
+                }
+                Up { to, hops, slot } => {
+                    let at = self.env(hops) + slot as usize
+                    let v = shared(self.stack[at])
+                    self.stack[at] = v
+                    self.set(to, v)
+                }
+                Field { to, of, key, hint } => {
+                    let v = self.get(of)
+                    if is_object(v) {
+                        let found = h.find_near(v, key, self.code.hints[hint as usize] as usize)
+                        if found is Some(i) {
+                            self.code.hints[hint as usize] = i as u32
+                            self.set(to, h.value(v, i))
+                        } else {
+                            self.set(to, NULL)
+                        }
+                    } else {
+                        self.set(to, index(mut h, v, key)?)
+                    }
+                }
+                Index { to, of, key } => self.set(to, index(mut h, self.get(of), self.get(key))?)
+                Slice { to, of, from, until } => self.set(to, slice(mut h, self.get(of), self.get(from), self.get(until))?)
+                Each { of, at } => {
+                    if !is_container(self.get(of)) { fail iterate(mut h, self.get(of)) }
+                    self.set(at, 0)
+                }
+                Next { to, of, at } => {
+                    let v = self.get(of)
+                    let i = self.get(at) as usize
+                    let n = h.len(v)
+                    if i >= n {
+                        pc = self.back() else { return Done }
+                        continue
+                    }
+                    self.set(at, i as u64 + 1)
+                    if i + 1 < n { self.fork(pc, Plain) }
+                    self.set(to, part(mut h, v, i))
+                }
+                GuardEach { path, of } => {
+                    if self.get(path) == ABSENT {
+                        let message: String = "Invalid path expression near attempt to iterate through {shortened(h, self.get(of))}"
+                        fail wrong(mut h, message)
+                    }
+                }
+                Step { to, path, of, key } => self.set(to, self.step(mut h, self.get(path), self.get(of), shared(self.get(key)))?)
+                StepAt { to, path, of, at } => {
+                    let v = self.get(of)
+                    let i = self.get(at) as usize - 1
+                    let key = if is_array(v) { count(i) } else { h.key(v, i) }
+                    self.set(to, self.step(mut h, self.get(path), v, key)?)
+                }
+                StepSlice { to, path, of, from, until } => {
+                    let key = shared(slice_key(mut h, self.get(from), self.get(until)))
+                    self.set(to, self.step(mut h, self.get(path), self.get(of), key)?)
+                }
+                Same { to, path, cur, v } => self.set(to, if is_identical(self.get(cur), self.get(v)) { self.get(path) } else { ABSENT })
+                Path { to, path, v } => {
+                    if self.get(path) == ABSENT {
+                        let message: String = "Invalid path expression with result {shortened(h, self.get(v))}"
+                        fail wrong(mut h, message)
+                    }
+                    self.set(to, self.path_list(mut h, self.get(path)))
+                }
+                Follow { to, path, of, keys } => {
+                    var at = self.get(path)
+                    if at != ABSENT {
+                        let list = self.get(keys)
+                        for i in 0..h.len(list) { at = self.step(mut h, at, NULL, h.item(list, i))? }
+                    }
+                    self.set(to, at)
+                }
+                Arith { op, to, a, b } => {
+                    let y = self.give(b)
+                    let x = self.give(a)
+                    self.set(to, self.arith(mut h, op, x, y)?)
+                }
+                Compare { op, to, a, b } => self.set(to, boolean(self.compared(mut h, op, self.get(a), self.get(b))?))
+                Unless { op, a, b, to } => {
+                    if !self.compared(mut h, op, self.get(a), self.get(b))? {
+                        pc = to as usize
+                        continue
+                    }
+                }
+                Negate { to, a } => {
+                    let v = self.get(a)
+                    if !is_number(v) {
+                        let message: String = "{shown(h, v)} cannot be negated"
+                        fail wrong(mut h, message)
+                    }
+                    self.set(to, negate(mut h, v))
+                }
+                Bool { to, a } => self.set(to, boolean(truthy(self.get(a))))
+                NewList(to) => self.set(to, h.new_array(0))
+                Push { list, x } => {
+                    let v = self.give(x)
+                    self.set(list, h.push(self.get(list), v))
+                }
+                Shape { to, first, count } => {
+                    let out = h.new_object(count as usize)
+                    for i in 0..count as usize {
+                        let (k, x) = (self.code.operands[first as usize + 2 * i], self.code.operands[first as usize + 2 * i + 1])
+                        let v = self.give(x)
+                        h.add_pair(out, self.get(k), v)
+                    }
+                    self.set(to, out)
+                }
+                Record { to, first, count } => {
+                    var out = h.new_object(count as usize)
+                    for i in 0..count as usize {
+                        let (k, x) = (self.code.operands[first as usize + 2 * i], self.code.operands[first as usize + 2 * i + 1])
+                        let key = self.get(k)
+                        if !is_text(key) {
+                            let message: String = "Cannot use {shown(h, key)} as object key"
+                            fail wrong(mut h, message)
+                        }
+                        let v = self.give(x)
+                        out = h.set(out, key, v)
+                    }
+                    self.set(to, out)
+                }
+                Text { to, first, count, format } => self.set(to, self.text(mut h, first, count, format)?)
+                Format { to, a, format } => self.set(to, self.formatted(mut h, self.get(a), format)?)
+                Call { to, f, a } => {
+                    let x = self.give(a)
+                    self.set(to, native1(mut h, f, x)?)
+                }
+                Call2 { to, f, a, b } => {
+                    let y = self.give(b)
+                    let x = self.give(a)
+                    self.set(to, native2(mut h, f, x, y)?)
+                }
+                Call3 { to, f, a, b, c } => {
+                    let z = self.give(c)
+                    let y = self.give(b)
+                    let x = self.give(a)
+                    self.set(to, native3(mut h, f, x, y, z)?)
+                }
+                CallMore { to, f, first } => {
+                    let i = first as usize
+                    let x = self.give(self.code.operands[i])
+                    let y = self.give(self.code.operands[i + 1])
+                    let z = self.give(self.code.operands[i + 2])
+                    let w = self.give(self.code.operands[i + 3])
+                    self.set(to, native4(mut h, f, x, y, z, w)?)
+                }
+                Host { to, f, a, b } => {
+                    let v = self.give(a)
+                    let x = self.give(b)
+                    match f {
+                        Halt => return Halted(0)
+                        HaltWith => {
+                            if !is_number(x) {
+                                let message: String = "{shown(h, x)} halt_error/1: number required"
+                                fail wrong(mut h, message)
+                            }
+                            host.halt_text(h, v)
+                            return Halted(h.to_f64(x) as i32)
+                        }
+                        Input => self.set(to, host.next_value(mut h)?)
+                        _ => self.set(to, host.serve(mut h, f, v, x))
+                    }
+                }
+                Range { at, from, until } => {
+                    if !is_number(self.get(from)) || !is_number(self.get(until)) { fail wrong(mut h, "Range bounds must be numeric") }
+                    self.set(at, number(h.to_f64(self.get(from))))
+                }
+                RangeNext { to, at, until } => {
+                    let x = f64.from_bits(self.get(at))
+                    let end = h.to_f64(self.get(until))
+                    if !(x < end) {
+                        pc = self.back() else { return Done }
+                        continue
+                    }
+                    self.set(at, (x + 1.0).to_bits())
+                    if x + 1.0 < end { self.fork(pc, Plain) }
+                    self.set(to, number(x))
+                }
+                CountDown { count: left, mark } => {
+                    let n = difference(mut h, self.get(left), count(1))?
+                    self.set(left, n)
+                    if h.to_f64(n) <= 0.0 { self.cut(self.get(mark) as usize) }
+                }
+                SkipDown(left) => {
+                    let n = self.get(left)
+                    if !is_number(n) || h.to_f64(n) > 0.0 {
+                        self.set(left, difference(mut h, n, count(1))?)
+                        pc = self.back() else { return Done }
+                        continue
+                    }
+                }
+                Descend { state, of, path } => {
+                    let from = if path == NOWHERE { ABSENT } else { self.get(path) }
+                    self.set(state, h.array_of([shared(self.give(of)), FRESH, from]))
+                }
+                DescendNext { to, path, state } => {
+                    let (v, p) = self.descended(mut h, pc, state)
+                    self.set(to, v)
+                    if path != NOWHERE { self.set(path, p) }
+                }
+                TakeAt { to, of, path } => {
+                    let (base, child) = take_path(mut h, self.get(of), self.get(path), 0)?
+                    self.set(of, base)
+                    self.set(to, child)
+                }
+                PutAt { of, path, x } => {
+                    let v = self.give(x)
+                    self.set(of, set_path(mut h, self.get(of), self.get(path), v)?)
+                }
+                TakeKey { to, of, key } => {
+                    let (base, child) = take_key(mut h, self.get(of), self.get(key))?
+                    self.set(of, base)
+                    self.set(to, child)
+                }
+                PutKey { of, key, x } => {
+                    let v = self.give(x)
+                    self.set(of, put(mut h, self.get(of), shared(self.get(key)), v)?)
+                }
+                Loop { of, at } => {
+                    let v = self.get(of)
+                    if !is_container(v) { fail iterate(mut h, v) }
+                    self.set(of, h.own(v))
+                    self.set(at, 0)
+                }
+                TakeNext { to, of, at, done } => {
+                    let v = self.get(of)
+                    let i = self.get(at) as usize
+                    if i >= h.len(v) {
+                        pc = done as usize
+                        continue
+                    }
+                    self.set(to, if is_array(v) { h.take_item(v, i) } else { h.take_value(v, i) })
+                }
+                PutNext { of, at, x } => {
+                    let v = self.get(of)
+                    let i = self.get(at) as usize
+                    let y = self.give(x)
+                    if is_array(v) { h.set_item(v, i, y) } else { h.set_value(v, i, y) }
+                    self.set(at, i as u64 + 1)
+                }
+                DropPaths { of, paths } => {
+                    if h.len(self.get(paths)) > 0 { self.set(of, delete_paths(mut h, self.get(of), self.get(paths))?) }
+                }
+                Enter { is_tail, unit, hops, input, input_path, first, count, .. } => {
+                    var args: Vec<u64> = Vec.with_capacity(3 * count as usize)
+                    for i in 0..count {
+                        let (code, env) = match self.code.args[(first + 2 * i) as usize] {
+                            Closure { unit, hops } => (unit as u64, self.env(hops) as u64)
+                            Pass { hops, index } => {
+                                let at = self.env(hops) + (PARAMS + 3 * index) as usize
+                                (self.stack[at], self.stack[at + 1])
+                            }
+                            _ => (0, 0)
+                        }
+                        args.extend([code, env])
+                        args.push(if self.code.args[(first + 2 * i + 1) as usize] is Value(slot) { self.give(slot) } else { 0 })
+                    }
+                    let env = if hops == NOWHERE { 0 } else { self.env(hops) }
+                    let v = self.give(input)
+                    let p = if input_path == NOWHERE { 0 } else { self.get(input_path) }
+                    self.enter(pc, unit, env, v, p, args, is_tail)
+                    pc = self.code.units[unit as usize].entry as usize
+                    continue
+                }
+                EnterParam { hops, index, input, input_path, .. } => {
+                    let at = self.env(hops) + (PARAMS + 3 * index) as usize
+                    var unit = self.stack[at] as u32
+                    let env = self.stack[at + 1] as usize
+                    let v = self.give(input)
+                    var p = 0u64
+                    if input_path != NOWHERE {
+                        p = self.get(input_path)
+                        unit = self.code.units[unit as usize].path_unit
+                    }
+                    self.enter(pc, unit, env, v, p, [], false)
+                    pc = self.code.units[unit as usize].entry as usize
+                    continue
+                }
+                Return { v, path } => {
+                    let x = self.give(v)
+                    let p = if path == NOWHERE { 0 } else { self.get(path) }
+                    let from = self.stack[self.fp] as usize
+                    self.fp = self.stack[self.fp + 1] as usize
+                    self.settle()
+                    let (to, to_path) = match self.code.ins[from] {
+                        Enter { to, path, .. } => (to, path)
+                        EnterParam { to, path, .. } => (to, path)
+                        _ => (0, NOWHERE)
+                    }
+                    self.set(to, x)
+                    if to_path != NOWHERE { self.set(to_path, p) }
+                    pc = from
+                }
+                Emit(v) => host.emit(mut h, self.get(v))?
+            }
+            pc += 1
+        }
+    }
+}
+
+fn format_at(i: u32) -> Format {
+    match i {
+        0 => Text
+        1 => Json
+        2 => Csv
+        3 => Tsv
+        4 => Html
+        5 => Uri
+        6 => FromUri
+        7 => Shell
+        8 => Base64
+        _ => FromBase64
+    }
+}

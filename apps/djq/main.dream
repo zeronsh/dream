@@ -1,0 +1,264 @@
+use code.Code
+use compile.compile
+use host.{Host, Settings, reason}
+use machine.Machine
+use natives.to_json
+use prelude.PRELUDE
+use resolve.Program
+use strict.Strict
+use syntax.{NONE, Place, parse}
+use value.{ABSENT, Heap, NULL, is_text, truthy}
+
+const HINT: str = "Use jq --help for help with command-line options,\nor see the jq manpage, or online docs at https://jqlang.org\n"
+
+struct Options {
+    settings: Settings = Settings {}
+    program: String? = None
+    from_file: bool = false
+    files: Vec<String> = []
+    positional: Vec<u64> = []
+    named: Vec<(u64, u64)> = []
+    folders: Vec<String> = []
+}
+
+struct Usage {
+    message: String
+}
+
+fn main(args: [str])
+    needs Alloc, In, Out, Err, Proc, Env, Fs, Clock
+{
+    let status = started(args)
+    Out.flush()
+    Proc.exit(status)
+}
+
+fn started(args: [str]) -> i32
+    needs Alloc, In, Out, Err, Proc, Env, Fs, Clock
+{
+    var h = Heap {}
+    var options = Options {}
+    read_options(mut h, mut options, args) catch {
+        e => {
+            Err.print("jq: {e.message}\n{HINT}")
+            return 2
+        }
+    }
+    let text = options.program.clone() else {
+        Err.print(HINT)
+        return 2
+    }
+    var program = Program {}
+    let library = parse(mut program.tree, mut h, "<builtin>", PRELUDE, true)
+    program.add_library(library.funcs)
+    bind_arguments(mut h, mut program, options)
+    let parsed = parse(mut program.tree, mut h, "<top-level>", text, false)
+    if program.tree.errors.is_empty {
+        var scope = NONE
+        for f in parsed.funcs { scope = program.declare(scope, f, "") }
+        let body = if parsed.body == NONE { program.tree.add(Identity, Place { file: 0, start: 0, end: 0 }) } else { parsed.body }
+        program.resolve(mut h, body, scope, NONE)
+        if program.tree.errors.is_empty {
+            program.find_recursion()
+            let code = compile(move program, mut h, body, parsed.funcs)
+            return execute(mut h, move code, move options)
+        }
+    }
+    for e in program.tree.errors { Err.println("jq: error: {e}") }
+    let n = program.tree.errors.len
+    Err.println("jq: {n} compile error{if n == 1 { "" } else { "s" }}")
+    3
+}
+
+fn bind_arguments(mut h: Heap, mut program: Program, options: Options)
+    needs Alloc, Env
+{
+    let env = h.new_object(16)
+    var all = env
+    for (name, x) in Env.all() {
+        let (k, v) = (h.new_text(name.bytes()), h.new_text(x.bytes()))
+        all = h.set(all, k, v)
+    }
+    program.bind_global("ENV", all)
+    var named = h.new_object(options.named.len)
+    for (k, v) in options.named {
+        if h.find(named, k) is None { named = h.set(named, k, v) }
+    }
+    for i in 0..h.len(named) {
+        let name: String = (str.from_utf8(h.bytes(h.key(named, i))) else { "" }).to_string()
+        program.bind_global(name, h.value(named, i))
+    }
+    let positional = h.array_of(options.positional)
+    let (a, b) = (h.new_text(b"positional"), h.new_text(b"named"))
+    program.bind_global("ARGS", h.object_of([a, positional, b, named]))
+}
+
+fn json_value(mut h: Heap, text: str) -> u64? 
+    needs Alloc
+{
+    var p = Strict {}
+    let v = match p.next(mut h, text.bytes(), true) {
+        Got(v) => v
+        _ => return None
+    }
+    if p.next(mut h, text.bytes(), true) is End { Some(v) } else { None }
+}
+
+fn read_options(mut h: Heap, mut o: Options, args: [str])
+    needs Alloc, Out, Proc, Fs
+    fails Usage
+{
+    var i = 1usize
+    var only_words = false
+    var mode = 0
+    while i < args.len {
+        let a = args[i]
+        i += 1
+        if only_words || !a.starts_with('-') || a.len < 2 || !a.bytes()[1].is_alpha() && a.bytes()[1] != b'-' {
+            if o.program is None {
+                o.program = Some(a.to_string())
+            } else if mode == 1 {
+                o.positional.push(h.new_text(a.bytes()))
+            } else if mode == 2 {
+                let v = json_value(mut h, a) else { fail Usage { message: "Invalid JSON text passed to --jsonargs" } }
+                o.positional.push(v)
+            } else {
+                o.files.push(a.to_string())
+            }
+            continue
+        }
+        if a == "--" {
+            only_words = true
+            continue
+        }
+        if !a.starts_with("--") {
+            for c in a[1..].chars() {
+                match c {
+                    'n' => o.settings.nothing = true
+                    'R' => o.settings.lines = true
+                    's' => o.settings.slurp = true
+                    'c' => o.settings.format.pretty = false
+                    'r' => o.settings.raw = true
+                    'j' => { o.settings.raw = true; o.settings.joined = true }
+                    'a' => o.settings.format.ascii = true
+                    'S' => o.settings.format.sorted = true
+                    'C' => o.settings.format.colored = true
+                    'M' => o.settings.format.colored = false
+                    'e' => o.settings.status = true
+                    'f' => o.from_file = true
+                    'L' => {
+                        if i < args.len { o.folders.push(args[i].to_string()) }
+                        i += 1
+                    }
+                    'h' | 'V' => {
+                        Out.println("jq-1.8.2")
+                        Proc.exit(0)
+                    }
+                    _ => fail Usage { message: "Unknown option {a}" }
+                }
+            }
+            continue
+        }
+        match a {
+            "--null-input" => o.settings.nothing = true
+            "--raw-input" => o.settings.lines = true
+            "--slurp" => o.settings.slurp = true
+            "--compact-output" => o.settings.format.pretty = false
+            "--raw-output" => o.settings.raw = true
+            "--raw-output0" => { o.settings.raw = true; o.settings.zero = true }
+            "--join-output" => { o.settings.raw = true; o.settings.joined = true }
+            "--ascii-output" => o.settings.format.ascii = true
+            "--sort-keys" => o.settings.format.sorted = true
+            "--color-output" => o.settings.format.colored = true
+            "--monochrome-output" => o.settings.format.colored = false
+            "--tab" => { o.settings.format.pretty = true; o.settings.format.tabs = true; o.settings.format.indent = 1 }
+            "--indent" => {
+                if i >= args.len { fail Usage { message: "--indent takes one parameter" } }
+                let n = args[i].to_i64() else { 100 }
+                if n < -1 || n > 7 { fail Usage { message: "--indent takes a number between -1 and 7" } }
+                i += 1
+                o.settings.format.tabs = n == -1
+                o.settings.format.indent = if n == -1 { 1 } else { n as u32 }
+            }
+            "--unbuffered" => o.settings.unbuffered = true
+            "--stream" => o.settings.stream = true
+            "--stream-errors" => { o.settings.stream = true; o.settings.stream_errors = true }
+            "--seq" => o.settings.sequence = true
+            "--from-file" => o.from_file = true
+            "--exit-status" => o.settings.status = true
+            "--args" => mode = 1
+            "--jsonargs" => mode = 2
+            "--arg" | "--argjson" | "--slurpfile" | "--rawfile" => {
+                if i + 1 >= args.len { fail Usage { message: "{a} takes two parameters (e.g. {a} varname {if a == "--arg" { "value" } else if a == "--argjson" { "text" } else { "filename" }})" } }
+                let key = h.new_text(args[i].bytes())
+                let v = match a {
+                    "--arg" => h.new_text(args[i + 1].bytes())
+                    "--argjson" => json_value(mut h, args[i + 1]) else { fail Usage { message: "Invalid JSON text passed to --argjson" } }
+                    _ => NULL
+                }
+                o.named.push((key, v))
+                i += 2
+            }
+            _ => fail Usage { message: "Unknown option {a}" }
+        }
+    }
+}
+
+fn execute(mut h: Heap, move code: Code, move options: Options) -> i32
+    needs Alloc, In, Out, Err, Env, Fs, Clock
+{
+    h.freeze()
+    var machine = Machine { code: move code }
+    var host = Host { settings: options.settings, files: move options.files }
+    defer host.finish()
+    var status = 0
+    if host.settings.nothing {
+        status = record(mut h, mut machine, mut host, NULL)
+        if status < 0 { return -1 - status }
+    } else {
+        loop {
+            let next = host.next(mut h) catch {
+                e => {
+                    host.flush()
+                    Err.println("jq: parse error: {e.message}")
+                    status = 5
+                    break
+                }
+            }
+            let v = next else { break }
+            status = record(mut h, mut machine, mut host, v)
+            if status < 0 {
+                host.flush()
+                return -1 - status
+            }
+            h.reset()
+        }
+    }
+    host.flush()
+    if status == 0 && host.missing > 0 { status = 2 }
+    if host.settings.status && status == 0 { status = if host.last == ABSENT { 4 } else if truthy(host.last) { 0 } else { 1 } }
+    status
+}
+
+fn record(mut h: Heap, mut machine: Machine, mut host: Host, v: u64) -> i32
+    needs Alloc, In, Out, Err, Env, Fs, Clock
+{
+    match machine.run(mut h, mut host, v) {
+        Done => 0
+        Halted(code) => {
+            host.flush()
+            -1 - code
+        }
+        Failed(e) => {
+            host.flush()
+            let place: String = if host.settings.nothing { "<unknown>".to_string() } else { "<stdin>:{host.lines_read()}" }
+            if is_text(e) {
+                Err.println("jq: error (at {place}): {str.from_utf8(h.bytes(e)) else { "" }}")
+            } else {
+                let shown = to_json(mut h, e)
+                Err.println("jq: error (at {place}) (not a string): {str.from_utf8(h.bytes(shown)) else { "" }}")
+            }
+            5
+        }
+    }
+}

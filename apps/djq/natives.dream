@@ -1,0 +1,932 @@
+use formats.{apply_format, format_name}
+use number.{negate, parse_number}
+use numeric.{ONES, One, TWOS, Two, frexp, lgamma_r, math1, math2, modf}
+use paths.{array_index, contains, count_chars, delete_paths, get_path, index, places_of, put, same, set_path, shown, wrong}
+use print.{COMPACT, write}
+use std.str.{find_byte, find_bytes}
+use strict.{Strict, push_code}
+use times.{broken_time, clock_time, format_time, parse_time}
+use value.{
+    CANONICAL_NAN, FALSE, Heap, NULL, Raised, TRUE, boolean, count, hash_bytes, is_array, is_container, is_number, is_object, is_plain, is_text,
+    kind_name, number, shared, truthy
+}
+
+@derive(Eq)
+pub enum Native {
+    Length
+    Utf8Length
+    Not
+    Keys
+    KeysUnsorted
+    ToEntries
+    Add
+    Reverse
+    Sort
+    Unique
+    Min
+    Max
+    ToText
+    ToNumber
+    ToBoolean
+    ToJson
+    FromJson
+    Kind
+    Lower
+    Upper
+    Explode
+    Implode
+    Trim
+    TrimLeft
+    TrimRight
+    Transpose
+    Infinite
+    Nan
+    IsNan
+    IsInfinite
+    IsNormal
+    Now
+    GmTime
+    LocalTime
+    MkTime
+    Math(One)
+    Frexp
+    Modf
+    LgammaR
+    Has
+    Contains
+    StartsWith
+    EndsWith
+    TrimPrefix
+    TrimSuffix
+    TrimBoth
+    Split
+    Join
+    Places
+    TextPlaces
+    Index
+    LastIndex
+    GetPath
+    SetPath
+    DeletePaths
+    Flatten
+    Search
+    FormatTime
+    FormatLocalTime
+    ParseTime
+    Format
+    Math2(Two)
+    Math3
+    SortBy
+    GroupBy
+    UniqueBy
+    MinBy
+    MaxBy
+    Builtins
+    SearchList
+    True
+    Origin
+    ProgramOrigin
+    ModuleMeta
+    Match
+    Test
+    Scalars
+    Paths
+    Stream
+    Raise
+}
+
+pub const NATIVES: [(str, u32, Native)] = [
+    ("length", 0, Length), ("utf8bytelength", 0, Utf8Length), ("not", 0, Not), ("keys", 0, Keys), ("keys_unsorted", 0, KeysUnsorted),
+    ("to_entries", 0, ToEntries), ("add", 0, Add), ("reverse", 0, Reverse), ("sort", 0, Sort), ("unique", 0, Unique), ("min", 0, Min),
+    ("max", 0, Max), ("tostring", 0, ToText), ("tonumber", 0, ToNumber), ("toboolean", 0, ToBoolean), ("tojson", 0, ToJson),
+    ("fromjson", 0, FromJson), ("type", 0, Kind), ("ascii_downcase", 0, Lower), ("ascii_upcase", 0, Upper), ("explode", 0, Explode),
+    ("implode", 0, Implode), ("trim", 0, Trim), ("ltrim", 0, TrimLeft), ("rtrim", 0, TrimRight), ("transpose", 0, Transpose),
+    ("infinite", 0, Infinite), ("nan", 0, Nan), ("isnan", 0, IsNan), ("isinfinite", 0, IsInfinite), ("isnormal", 0, IsNormal), ("now", 0, Now),
+    ("gmtime", 0, GmTime), ("localtime", 0, LocalTime), ("mktime", 0, MkTime), ("frexp", 0, Frexp), ("modf", 0, Modf), ("lgamma_r", 0, LgammaR),
+    ("has", 1, Has), ("contains", 1, Contains), ("startswith", 1, StartsWith), ("endswith", 1, EndsWith), ("ltrimstr", 1, TrimPrefix),
+    ("rtrimstr", 1, TrimSuffix), ("trimstr", 1, TrimBoth), ("split", 1, Split), ("join", 1, Join), ("indices", 1, Places), ("_strindices", 1, TextPlaces),
+    ("index", 1, Index), ("rindex", 1, LastIndex), ("setpath", 2, SetPath), ("delpaths", 1, DeletePaths), ("flatten", 1, Flatten),
+    ("bsearch", 1, Search), ("strftime", 1, FormatTime), ("strflocaltime", 1, FormatLocalTime), ("strptime", 1, ParseTime), ("format", 1, Format),
+    ("fma", 3, Math3), ("builtins", 0, Builtins), ("get_search_list", 0, SearchList), ("have_decnum", 0, True), ("have_literal_numbers", 0, True),
+    ("get_jq_origin", 0, Origin), ("get_prog_origin", 0, ProgramOrigin), ("modulemeta", 0, ModuleMeta), ("_match", 3, Match), ("_stream", 0, Stream)
+]
+
+pub fn native_of(name: str, count: u32) -> Native? {
+    for n in NATIVES {
+        if n.1 == count && n.0 == name { return Some(n.2) }
+    }
+    for n in ONES {
+        if count == 0 && n.0 == name { return Some(Math(n.1)) }
+    }
+    for n in TWOS {
+        if count == 2 && n.0 == name { return Some(Math2(n.1)) }
+    }
+    None
+}
+
+fn fault(mut h: Heap, v: u64, message: str) -> Raised
+    needs Alloc
+{
+    let text: String = "{shown(h, v)} {message}"
+    wrong(mut h, text)
+}
+
+fn fault2(mut h: Heap, a: u64, b: u64, message: str) -> Raised
+    needs Alloc
+{
+    let text: String = "{shown(h, a)} and {shown(h, b)} {message}"
+    wrong(mut h, text)
+}
+
+pub fn deep(mut h: Heap, message: str) -> Raised
+    needs Alloc
+{
+    wrong(mut h, message)
+}
+
+pub fn to_json(mut h: Heap, v: u64) -> u64
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    write(mut out, h, v, COMPACT, 0)
+    h.new_text(out)
+}
+
+pub fn from_json(mut h: Heap, v: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_text(v) { fail fault(mut h, v, "only strings can be parsed") }
+    let text: Vec<u8> = h.bytes(v).to_vec()
+    var p = Strict { started: true }
+    var message: String = ""
+    match p.next(mut h, text, true) {
+        Got(x) => {
+            match p.next(mut h, text, true) {
+                End | More => return x
+                Got(_) => message = "Unexpected extra JSON values".to_string()
+                Bad(m) => message = m.clone()
+            }
+        }
+        End | More => message = "Expected JSON value".to_string()
+        Bad(m) => message = m.clone()
+    }
+    let shown: String = "{message} (while parsing '{str.from_utf8(text) else { "" }}')"
+    fail wrong(mut h, shown)
+}
+
+pub fn length(mut h: Heap, v: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if is_text(v) { return count(count_chars(h.bytes(v))) }
+    if is_container(v) { return count(h.len(v)) }
+    if v == NULL { return count(0) }
+    if is_plain(v) { return number(f64.from_bits(v).abs()) }
+    if is_number(v) { return if h.bytes(h.literal_text(v)).starts_with([b'-']) { negate(mut h, v) } else { v } }
+    fail fault(mut h, v, "has no length")
+}
+
+pub fn keys(mut h: Heap, v: u64, sorted: bool) -> u64
+    needs Alloc
+    fails Raised
+{
+    if is_array(v) {
+        var out: Vec<u64> = Vec.with_capacity(h.len(v))
+        for i in 0..h.len(v) { out.push(count(i)) }
+        return h.array_of(out)
+    }
+    if !is_object(v) { fail fault(mut h, v, "has no keys") }
+    if sorted {
+        let names = h.sorted_keys(v)
+        return h.array_of(names)
+    }
+    var names: Vec<u64> = Vec.with_capacity(h.len(v))
+    for i in 0..h.len(v) { names.push(h.key(v, i)) }
+    h.array_of(names)
+}
+
+fn to_entries(mut h: Heap, v: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_container(v) { fail fault(mut h, v, "has no keys") }
+    let (a, b) = (h.new_text(b"key"), h.new_text(b"value"))
+    let n = h.len(v)
+    let out = h.new_array(n)
+    for i in 0..n {
+        let (k, x) = if is_array(v) { (count(i), h.item(v, i)) } else { (h.key(v, i), h.value(v, i)) }
+        let entry = h.object_of([a, k, b, x])
+        h.push(out, entry)
+    }
+    out
+}
+
+pub fn iterate(mut h: Heap, v: u64) -> Raised
+    needs Alloc
+{
+    let text: String = "Cannot iterate over {if v == NULL { "null (null)".to_string() } else { shown(h, v) }}"
+    wrong(mut h, text)
+}
+
+pub fn part(mut h: Heap, v: u64, i: usize) -> u64 { if is_array(v) { h.item(v, i) } else { h.value(v, i) } }
+
+pub fn sum(mut h: Heap, a: u64, b: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if is_plain(a) && is_plain(b) { return number(f64.from_bits(a) + f64.from_bits(b)) }
+    if a == NULL { return b }
+    if b == NULL { return a }
+    if is_number(a) && is_number(b) { return number(h.to_f64(a) + h.to_f64(b)) }
+    if is_text(a) && is_text(b) { return h.join_texts(a, b) }
+    if is_array(a) && is_array(b) { return h.append(a, b) }
+    if is_object(a) && is_object(b) {
+        if h.len(a) == 0 { return b }
+        var out = a
+        for i in 0..h.len(b) { out = h.set(out, h.key(b, i), h.value(b, i)) }
+        return out
+    }
+    fail fault2(mut h, a, b, "cannot be added")
+}
+
+fn add(mut h: Heap, v: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_container(v) { fail iterate(mut h, v) }
+    var out = NULL
+    for i in 0..h.len(v) {
+        let x = part(mut h, v, i)
+        out = sum(mut h, out, x)?
+    }
+    out
+}
+
+pub fn difference(mut h: Heap, a: u64, b: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if is_number(a) && is_number(b) { return number(h.to_f64(a) - h.to_f64(b)) }
+    if is_array(a) && is_array(b) {
+        var out = h.new_array(0)
+        for i in 0..h.len(a) {
+            let x = h.item(a, i)
+            var is_kept = true
+            for k in 0..h.len(b) {
+                let is_same = h.equal(x, h.items(b)[k], 0) else { false }
+                if is_same {
+                    is_kept = false
+                    break
+                }
+            }
+            if is_kept { out = h.push(out, x) }
+        }
+        return out
+    }
+    fail fault2(mut h, a, b, "cannot be subtracted")
+}
+
+pub fn merge(mut h: Heap, a: u64, b: u64, depth: u32) -> u64
+    needs Alloc
+    fails Raised
+{
+    if depth > 10000 { fail wrong(mut h, "Object merge too deep") }
+    var out = h.own(a)
+    for i in 0..h.len(b) {
+        let (key, y) = (h.key(b, i), h.value(b, i))
+        if h.find(out, key) is Some(k) {
+            if is_object(y) && is_object(h.peek_value(out, k)) {
+                let x = h.take_value(out, k)
+                let z = merge(mut h, x, y, depth + 1)?
+                h.set_value(out, k, z)
+            } else {
+                h.set_value(out, k, y)
+            }
+        } else {
+            out = h.add_pair(out, key, y)
+        }
+    }
+    out
+}
+
+pub fn product(mut h: Heap, a: u64, b: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if is_number(a) && is_number(b) { return number(h.to_f64(a) * h.to_f64(b)) }
+    if is_text(a) && is_number(b) { return repeated(mut h, a, h.to_f64(b))? }
+    if is_number(a) && is_text(b) { return repeated(mut h, b, h.to_f64(a))? }
+    if is_object(a) && is_object(b) { return merge(mut h, a, b, 0)? }
+    fail fault2(mut h, a, b, "cannot be multiplied")
+}
+
+fn repeated(mut h: Heap, t: u64, x: f64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !(x >= 0.0) { return NULL }
+    let n = h.text_len(t)
+    if n == 0 || x < 1.0 { return h.new_text([]) }
+    if x * n as f64 >= 2147483647.0 { fail wrong(mut h, "Repeat string result too long") }
+    let from = h.text.len
+    for _ in 0..x as usize { h.copy_text(t, 0, n) }
+    h.text_value(from)
+}
+
+pub fn quotient(mut h: Heap, a: u64, b: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if is_number(a) && is_number(b) {
+        if h.to_f64(b) == 0.0 { fail fault2(mut h, a, b, "cannot be divided because the divisor is zero") }
+        return number(h.to_f64(a) / h.to_f64(b))
+    }
+    if is_text(a) && is_text(b) { return split(mut h, a, b) }
+    fail fault2(mut h, a, b, "cannot be divided")
+}
+
+fn whole(x: f64) -> i64 {
+    if x >= 9223372036854775807.0 { return i64.MAX }
+    if x <= -9223372036854775808.0 { return i64.MIN }
+    x as i64
+}
+
+fn magnitude(x: i64) -> u64 { if x < 0 { 0 -% x as u64 } else { x as u64 } }
+
+pub fn remainder(mut h: Heap, a: u64, b: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_number(a) || !is_number(b) { fail fault2(mut h, a, b, "cannot be divided") }
+    let (x, y) = (h.to_f64(a), h.to_f64(b))
+    if x != x || y != y { return CANONICAL_NAN }
+    let (p, q) = (whole(x), whole(y))
+    if q == 0 { fail fault2(mut h, a, b, "cannot be divided (remainder) because the divisor is zero") }
+    let (m, n) = (magnitude(p), magnitude(q))
+    let r = (m % n) as f64
+    number(if p < 0 { 0.0 - r } else { r })
+}
+
+fn order_of(a: f64, b: f64) -> Ordering { if a < b { Less } else if a == b { Equal } else { Greater } }
+
+fn sorted(mut h: Heap, v: u64, keys: u64, message: str) -> Vec<u32>
+    needs Alloc
+    fails Raised
+{
+    var order: Vec<u32> = Vec.with_capacity(h.len(v))
+    var is_deep = false
+    let items = h.items(keys)
+    var plain = true
+    for i in 0..items.len {
+        order.push(i as u32)
+        plain = plain && is_plain(items[i]) && items[i] != CANONICAL_NAN
+    }
+    if plain {
+        order.sort_by(|a, b| order_of(f64.from_bits(items[a as usize]), f64.from_bits(items[b as usize])))
+    } else {
+        order.sort_by(|a, b| h.compare(items[a as usize], items[b as usize], 0) else { is_deep = true; Equal })
+    }
+    if is_deep { fail wrong(mut h, message) }
+    order
+}
+
+fn keyed_pair(mut h: Heap, keys: u64, raw: u64) -> u64
+    needs Alloc
+{
+    if raw != TRUE || !is_array(keys) { return keys }
+    let out = h.new_array(h.len(keys))
+    for i in 0..h.len(keys) {
+        let x = h.item(keys, i)
+        let inner = h.array_of([x])
+        h.push(out, inner)
+    }
+    out
+}
+
+const DEEP_ORDER: str = "Comparison too deep"
+
+fn sort_by(mut h: Heap, f: Native, v: u64, keys: u64, raw: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_array(v) || !is_array(keys) || h.len(v) != h.len(keys) {
+        let shown = keyed_pair(mut h, keys, raw)
+        fail fault2(mut h, v, shown, if f is MinBy | MaxBy { "cannot be iterated over" } else { "cannot be sorted, as they are not both arrays" })
+    }
+    let n = h.len(v)
+    if f is MinBy | MaxBy {
+        if n == 0 { return NULL }
+        var best = 0usize
+        for i in 1..n {
+            let c = h.compare(h.items(keys)[i], h.items(keys)[best], 0) else { fail wrong(mut h, DEEP_ORDER) }
+            if f is MinBy && c is Less || f is MaxBy && !(c is Less) { best = i }
+        }
+        return h.item(v, best)
+    }
+    let order = sorted(mut h, v, keys, DEEP_ORDER)?
+    if f is SortBy {
+        let out = h.new_array(n)
+        for i in order { h.push(out, h.item(v, i as usize)) }
+        return out
+    }
+    var out = h.new_array(0)
+    var i = 0usize
+    while i < n {
+        let first = order[i] as usize
+        var k = i + 1
+        while k < n && same(h, h.items(keys)[first], h.items(keys)[order[k] as usize]) { k += 1 }
+        if f is UniqueBy {
+            out = h.push(out, h.item(v, first))
+        } else {
+            let group = h.new_array(k - i)
+            for j in i..k { h.push(group, h.item(v, order[j] as usize)) }
+            out = h.push(out, group)
+        }
+        i = k
+    }
+    out
+}
+
+fn change_case(mut h: Heap, v: u64, upper: bool) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_text(v) { fail wrong(mut h, "explode input must be a string") }
+    let from = h.text.len
+    h.copy_text(v, 0, h.text_len(v))
+    for mut b in mut h.text[from..] { b = if upper { b.to_upper() } else { b.to_lower() } }
+    h.text_value(from)
+}
+
+fn explode(mut h: Heap, v: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_text(v) { fail wrong(mut h, "explode input must be a string") }
+    var codes: Vec<u64> = []
+    let t = h.bytes(v)
+    var i = 0usize
+    while i < t.len {
+        var code = t[i] as u32
+        let size = if code < 0x80 { 1 } else if code < 0xe0 { 2 } else if code < 0xf0 { 3 } else { 4 }
+        if size > 1 { code &= 0x7fu32 >> size as u32 }
+        for k in 1..size { code = code << 6 | (t[i + k] & 0x3f) as u32 }
+        codes.push((code as f64).to_bits())
+        i += size
+    }
+    h.array_of(codes)
+}
+
+fn implode(mut h: Heap, v: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_array(v) { fail wrong(mut h, "implode input must be an array") }
+    var out: Vec<u8> = []
+    for i in 0..h.len(v) {
+        let x = h.items(v)[i]
+        if !is_number(x) || h.to_f64(x) != h.to_f64(x) { fail fault(mut h, x, "can't be imploded, unicode codepoint needs to be numeric") }
+        let code = whole(h.to_f64(x))
+        push_code(mut out, if code < 0 || code > 0x10ffff || code >= 0xd800 && code < 0xe000 { 0xfffd } else { code as u32 })
+    }
+    h.new_text(out)
+}
+
+fn trim(mut h: Heap, v: u64, left: bool, right: bool) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_text(v) { fail wrong(mut h, "trim input must be a string") }
+    let t = h.bytes(v)
+    var (from, to) = (0usize, t.len)
+    if left {
+        while blank_at(t, from) > 0 { from += blank_at(t, from) }
+    }
+    if right {
+        loop {
+            var at = to
+            while at > from {
+                at -= 1
+                if t[at] & 0xc0 != 0x80 { break }
+            }
+            if at < to && blank_at(t[..to], at) == to - at { to = at } else { break }
+        }
+    }
+    h.part_of(v, from, to)
+}
+
+fn blank_at(t: [u8], at: usize) -> usize {
+    if at >= t.len { return 0 }
+    let b = t[at]
+    if b == b' ' || b >= 9 && b <= 13 { return 1 }
+    if b < 0x80 { return 0 }
+    if b == 0xc2 && at + 1 < t.len && (t[at + 1] == 0x85 || t[at + 1] == 0xa0) { return 2 }
+    if at + 2 >= t.len { return 0 }
+    let code = (b as u32) << 16 | (t[at + 1] as u32) << 8 | t[at + 2] as u32
+    if code == 0xe19a80 || code >= 0xe28080 && code <= 0xe2808a || code == 0xe280a8 || code == 0xe280a9 || code == 0xe280af || code == 0xe2819f || code == 0xe38080 { 3 } else { 0 }
+}
+
+fn transpose(mut h: Heap, v: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_container(v) { fail iterate(mut h, v) }
+    let n = h.len(v)
+    var width = 0usize
+    for i in 0..n {
+        let row = part(mut h, v, i)
+        let m = length(mut h, row)?
+        width = max(width, h.to_f64(m) as usize)
+    }
+    let out = h.new_array(width)
+    for k in 0..width {
+        let row = h.new_array(n)
+        for i in 0..n {
+            let from = part(mut h, v, i)
+            let x = index(mut h, from, count(k))?
+            h.push(row, x)
+        }
+        h.push(out, row)
+    }
+    out
+}
+
+pub fn split(mut h: Heap, v: u64, by: u64) -> u64
+    needs Alloc
+{
+    var parts: Vec<u64> = []
+    let n = h.text_len(v)
+    let m = h.text_len(by)
+    if n == 0 { return h.new_array(0) }
+    var at = 0usize
+    if m == 0 {
+        while at < n {
+            let b = h.bytes(v)[at]
+            let size = if b < 0x80 { 1 } else if b < 0xe0 { 2 } else if b < 0xf0 { 3 } else { 4 }
+            parts.push(h.part_of(v, at, at + size))
+            at += size
+        }
+        return h.array_of(parts)
+    }
+    loop {
+        let rest = h.bytes(v)[at..]
+        let found = if m == 1 { find_byte(rest, h.bytes(by)[0]) } else { find_bytes(rest, h.bytes(by)) }
+        let to = if found is Some(i) { at + i } else { n }
+        parts.push(h.part_of(v, at, to))
+        if found is None { break }
+        at = to + m
+    }
+    h.array_of(parts)
+}
+
+fn join(mut h: Heap, v: u64, by: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_container(v) { fail iterate(mut h, v) }
+    let n = h.len(v)
+    if n == 0 { return h.new_text([]) }
+    var out: Vec<u8> = []
+    for i in 0..n {
+        if i > 0 {
+            if is_text(by) {
+                out.extend(h.bytes(by))
+            } else if by != NULL {
+                let so_far = h.new_text(out)
+                fail fault2(mut h, so_far, by, "cannot be added")
+            }
+        }
+        let x = part(mut h, v, i)
+        if is_text(x) {
+            out.extend(h.bytes(x))
+        } else if x == NULL {
+        } else if is_container(x) {
+            let so_far = h.new_text(out)
+            fail fault2(mut h, so_far, x, "cannot be added")
+        } else {
+            write(mut out, h, x, COMPACT, 0)
+        }
+    }
+    h.new_text(out)
+}
+
+fn text_places(mut h: Heap, v: u64, part: u64) -> u64
+    needs Alloc
+{
+    var out: Vec<u64> = []
+    let (t, p) = (h.bytes(v), h.bytes(part))
+    if p.len == 0 { return h.new_array(0) }
+    var at = 0usize
+    var chars = 0usize
+    while find_bytes(t[at..], p) is Some(i) {
+        chars += count_chars(t[at..at + i])
+        out.push(count(chars))
+        chars += (t[at + i] & 0xc0 != 0x80) as usize
+        at += i + 1
+    }
+    h.array_of(out)
+}
+
+fn places(mut h: Heap, v: u64, x: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if v == NULL { return NULL }
+    if is_text(v) && is_text(x) { return text_places(mut h, v, x) }
+    if is_array(v) {
+        if is_array(x) { return places_of(mut h, v, x) }
+        let one = h.array_of([x])
+        return places_of(mut h, v, one)
+    }
+    index(mut h, v, x)?
+}
+
+fn flatten(mut h: Heap, v: u64, depth: u64, mut out: Vec<u64>)
+    needs Alloc
+    fails Raised
+{
+    if !is_container(v) { fail iterate(mut h, v) }
+    for i in 0..h.len(v) {
+        let x = part(mut h, v, i)
+        let is_zero = is_number(depth) && h.to_f64(depth) == 0.0
+        if is_array(x) && !is_zero {
+            let less = difference(mut h, depth, count(1))?
+            flatten(mut h, x, less, mut out)?
+        } else {
+            out.push(x)
+        }
+    }
+}
+
+fn search(mut h: Heap, v: u64, x: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    if !is_array(v) { fail fault(mut h, v, "cannot be searched from") }
+    var (low, high) = (0usize, h.len(v))
+    while low < high {
+        let middle = (low + high) / 2
+        let c = h.compare(h.items(v)[middle], x, 0) else { Equal }
+        match c {
+            Equal => return count(middle)
+            Less => low = middle + 1
+            Greater => high = middle
+        }
+    }
+    number(-1.0 - low as f64)
+}
+
+fn need_texts(mut h: Heap, a: u64, b: u64, message: str)
+    needs Alloc
+    fails Raised
+{
+    if !is_text(a) || !is_text(b) { fail wrong(mut h, message) }
+}
+
+fn has_prefix(h: Heap, v: u64, p: u64) -> bool { h.bytes(v).starts_with(h.bytes(p)) }
+fn has_suffix(h: Heap, v: u64, p: u64) -> bool { h.bytes(v).ends_with(h.bytes(p)) }
+
+const STARTS: str = "startswith() requires string inputs"
+const ENDS: str = "endswith() requires string inputs"
+
+fn stream(mut h: Heap, v: u64, mut path: Vec<u64>, mut out: Vec<u64>)
+    needs Alloc
+{
+    if !is_container(v) || h.len(v) == 0 {
+        let at = h.array_of(path)
+        out.push(h.array_of([at, v]))
+        return
+    }
+    let n = h.len(v)
+    for i in 0..n {
+        let key = if is_array(v) { count(i) } else { h.key(v, i) }
+        path.push(key)
+        let x = part(mut h, v, i)
+        stream(mut h, x, mut path, mut out)
+        if i + 1 < n { path.pop() }
+    }
+    let at = h.array_of(path)
+    out.push(h.array_of([at]))
+    path.pop()
+}
+
+pub fn native1(mut h: Heap, f: Native, a: u64) -> u64
+    needs Alloc, Clock, Env, Fs
+    fails Raised
+{
+    match f {
+        Length => length(mut h, a)?
+        Utf8Length => {
+            if !is_text(a) { fail fault(mut h, a, "only strings have UTF-8 byte length") }
+            count(h.text_len(a))
+        }
+        Not => boolean(!truthy(a))
+        Keys => keys(mut h, a, true)?
+        KeysUnsorted => keys(mut h, a, false)?
+        ToEntries => to_entries(mut h, a)?
+        Add => add(mut h, a)?
+        Reverse => {
+            if is_array(a) {
+                let n = h.len(a)
+                let out = h.new_array(n)
+                for i in 0..n { h.push(out, h.item(a, n - 1 - i)) }
+                return out
+            }
+            let n = length(mut h, a)?
+            if h.to_f64(n) <= 0.0 { return h.new_array(0) }
+            index(mut h, a, number(h.to_f64(n) - 1.0))?
+        }
+        Sort => {
+            if !is_array(a) { fail fault(mut h, a, "cannot be sorted, as it is not an array") }
+            sort_by(mut h, SortBy, a, a, FALSE)?
+        }
+        Unique => {
+            if !is_array(a) { fail fault(mut h, a, "cannot be sorted, as it is not an array") }
+            sort_by(mut h, UniqueBy, a, a, FALSE)?
+        }
+        Min => sort_by(mut h, MinBy, a, a, FALSE)?
+        Max => sort_by(mut h, MaxBy, a, a, FALSE)?
+        ToText => if is_text(a) { a } else { to_json(mut h, a) }
+        ToNumber => {
+            if is_number(a) { return a }
+            if is_text(a) {
+                let t: Vec<u8> = h.bytes(a).to_vec()
+                if parse_number(mut h, t) is Some(v) { return v }
+            }
+            fail fault(mut h, a, "cannot be parsed as a number")
+        }
+        ToBoolean => {
+            if a == TRUE || a == FALSE { return a }
+            if is_text(a) {
+                if h.bytes(a) == b"true" { return TRUE }
+                if h.bytes(a) == b"false" { return FALSE }
+            }
+            fail fault(mut h, a, "cannot be parsed as a boolean")
+        }
+        ToJson => to_json(mut h, a)
+        FromJson => from_json(mut h, a)?
+        Kind => h.new_text(kind_name(a).bytes())
+        Lower => change_case(mut h, a, false)?
+        Upper => change_case(mut h, a, true)?
+        Explode => explode(mut h, a)?
+        Implode => implode(mut h, a)?
+        Trim => trim(mut h, a, true, true)?
+        TrimLeft => trim(mut h, a, true, false)?
+        TrimRight => trim(mut h, a, false, true)?
+        Transpose => transpose(mut h, a)?
+        Infinite => number(f64.INFINITY)
+        Nan => CANONICAL_NAN
+        IsNan => boolean(is_number(a) && h.to_f64(a) != h.to_f64(a))
+        IsInfinite => boolean(is_number(a) && h.to_f64(a).abs() == f64.INFINITY)
+        IsNormal => {
+            if !is_number(a) { fail fault(mut h, a, "number required") }
+            let x = h.to_f64(a).abs()
+            boolean(x >= 2.2250738585072014e-308 && x < f64.INFINITY)
+        }
+        Now => {
+            let t = Clock.time()
+            number(t.seconds as f64 + (t.nanos / 1000) as f64 / 1000000.0)
+        }
+        GmTime => broken_time(mut h, a, false)?
+        LocalTime => broken_time(mut h, a, true)?
+        MkTime => clock_time(mut h, a)?
+        Math(i) => {
+            if !is_number(a) { fail fault(mut h, a, "number required") }
+            number(math1(i, h.to_f64(a)))
+        }
+        Frexp | Modf | LgammaR => {
+            if !is_number(a) { fail fault(mut h, a, "number required") }
+            let x = h.to_f64(a)
+            let (p, q) = match f {
+                Frexp => frexp(x)
+                Modf => modf(x)
+                _ => lgamma_r(x)
+            }
+            h.array_of([number(p), number(q)])
+        }
+        Builtins => builtins(mut h)
+        True => TRUE
+        Stream => {
+            var path: Vec<u64> = []
+            var out: Vec<u64> = []
+            stream(mut h, a, mut path, mut out)
+            h.array_of(out)
+        }
+        _ => NULL
+    }
+}
+
+pub fn builtins(mut h: Heap) -> u64
+    needs Alloc
+{
+    h.new_array(0)
+}
+
+pub fn native2(mut h: Heap, f: Native, a: u64, b: u64) -> u64
+    needs Alloc, Env, Fs
+    fails Raised
+{
+    match f {
+        Has => {
+            if is_object(a) && is_text(b) { return boolean(h.find(a, b) is Some(_)) }
+            if is_array(a) && is_number(b) {
+                let x = h.to_f64(b)
+                return boolean(x >= 0.0 && x < h.len(a) as f64)
+            }
+            let message: String = "Cannot check whether {kind_name(a)} has a {kind_name(b)} key"
+            fail wrong(mut h, message)
+        }
+        Contains => {
+            let is_good = kind_name(a) == kind_name(b) && a != TRUE && a != FALSE
+            if !is_good { fail fault2(mut h, a, b, "cannot have their containment checked") }
+            boolean(contains(mut h, a, b))
+        }
+        StartsWith => {
+            need_texts(mut h, a, b, STARTS)?
+            boolean(has_prefix(h, a, b))
+        }
+        EndsWith => {
+            need_texts(mut h, a, b, ENDS)?
+            boolean(has_suffix(h, a, b))
+        }
+        TrimPrefix => {
+            need_texts(mut h, a, b, STARTS)?
+            if has_prefix(h, a, b) { h.part_of(a, h.text_len(b), h.text_len(a)) } else { a }
+        }
+        TrimSuffix => {
+            need_texts(mut h, a, b, ENDS)?
+            if has_suffix(h, a, b) { h.part_of(a, 0, h.text_len(a) - h.text_len(b)) } else { a }
+        }
+        TrimBoth => {
+            let x = native2(mut h, TrimPrefix, a, b)?
+            native2(mut h, TrimSuffix, x, b)?
+        }
+        Split => {
+            need_texts(mut h, a, b, "split input and separator must be strings")?
+            split(mut h, a, b)
+        }
+        Join => join(mut h, a, b)?
+        Places => places(mut h, a, b)?
+        TextPlaces => {
+            if !is_text(a) { fail fault(mut h, a, "cannot be searched, as it is not a string") }
+            if !is_text(b) { fail fault(mut h, b, "is not a string") }
+            text_places(mut h, a, b)
+        }
+        Index | LastIndex => {
+            let all = places(mut h, a, b)?
+            if !is_array(all) { return if all == NULL { NULL } else { index(mut h, all, count(0))? } }
+            let n = h.len(all)
+            if n == 0 { NULL } else { h.item(all, if f is Index { 0 } else { n - 1 }) }
+        }
+        GetPath => get_path(mut h, a, b)?
+        DeletePaths => delete_paths(mut h, a, b)?
+        Flatten => {
+            let sign = h.compare(b, count(0), 0) else { Equal }
+            if sign is Less { fail wrong(mut h, "flatten depth must not be negative") }
+            var out: Vec<u64> = []
+            flatten(mut h, a, b, mut out)?
+            h.array_of(out)
+        }
+        Search => search(mut h, a, b)?
+        FormatTime => format_time(mut h, a, b, false)?
+        FormatLocalTime => format_time(mut h, a, b, true)?
+        ParseTime => parse_time(mut h, a, b)?
+        Format => {
+            if !is_text(b) { fail fault(mut h, b, "is not a valid format") }
+            let name: String = (str.from_utf8(h.bytes(b)) else { "" }).to_string()
+            let format = format_name(name) else {
+                let message: String = "{name} is not a valid format"
+                fail wrong(mut h, message)
+            }
+            apply_format(mut h, format, a)?
+        }
+        _ => NULL
+    }
+}
+
+pub fn native3(mut h: Heap, f: Native, a: u64, b: u64, c: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    match f {
+        SetPath => set_path(mut h, a, b, c)?
+        Math2(i) => {
+            if !is_number(b) { fail fault(mut h, b, "number required") }
+            if !is_number(c) { fail fault(mut h, c, "number required") }
+            number(math2(i, h.to_f64(b), h.to_f64(c)))
+        }
+        SortBy | GroupBy | UniqueBy | MinBy | MaxBy => sort_by(mut h, f, a, b, c)?
+        _ => NULL
+    }
+}
+
+pub fn native4(mut h: Heap, f: Native, a: u64, b: u64, c: u64, d: u64) -> u64
+    needs Alloc
+    fails Raised
+{
+    for x in [b, c, d] {
+        if !is_number(x) { fail fault(mut h, x, "number required") }
+    }
+    number(h.to_f64(b).mul_add(h.to_f64(c), h.to_f64(d)))
+}

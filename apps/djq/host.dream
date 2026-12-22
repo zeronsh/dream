@@ -1,0 +1,281 @@
+use paths.wrong
+use print.{COMPACT, Format, write}
+use resolve.Special
+use std.os.File
+use strict.{Strict, repaired}
+use value.{ABSENT, Heap, NULL, Raised, count, is_text}
+
+pub struct Settings {
+    format: Format = Format {}
+    raw: bool = false
+    zero: bool = false
+    joined: bool = false
+    lines: bool = false
+    slurp: bool = false
+    nothing: bool = false
+    unbuffered: bool = false
+    sequence: bool = false
+    status: bool = false
+    stream: bool = false
+    stream_errors: bool = false
+}
+
+pub struct Bad {
+    message: String
+}
+
+enum Source {
+    Nothing
+    Standard
+    Named(File)
+}
+
+const CHUNK: usize = 65536
+
+pub struct Host {
+    settings: Settings
+    files: Vec<String>
+    next_file: usize = 0
+    source: Source = Nothing
+    name: u64 = NULL
+    text: Vec<u8> = []
+    at_end: bool = false
+    is_over: bool = false
+    parser: Strict = Strict {}
+    lines: usize = 0
+    is_slurped: bool = false
+    out: Vec<u8> = []
+    last: u64 = ABSENT
+    missing: u32 = 0
+}
+
+fn shut(move source: Source)
+    needs Fs
+{
+    match move source {
+        Nothing | Standard => {}
+        Named(file) => Fs.close(move file)
+    }
+}
+
+impl Host {
+    pub fn next(mut self, mut h: Heap) -> u64?
+        needs Alloc, Fs, In, Err
+        fails Bad
+    {
+        if self.settings.slurp {
+            if self.is_slurped { return None }
+            self.is_slurped = true
+            if self.settings.lines {
+                var all: Vec<u8> = []
+                while self.fill() {
+                    all.extend(self.text)
+                    self.text.clear()
+                }
+                let fixed = repaired(all)
+                return Some(h.new_text(fixed))
+            }
+            var list = h.new_array(0)
+            while self.one(mut h)? is Some(v) { list = h.push(list, v) }
+            return Some(list)
+        }
+        self.one(mut h)?
+    }
+
+    fn one(mut self, mut h: Heap) -> u64?
+        needs Alloc, Fs, In, Err
+        fails Bad
+    {
+        if self.is_over { return None }
+        if self.settings.lines { return self.line(mut h) }
+        loop {
+            match self.parser.next(mut h, self.text, self.at_end) {
+                Got(v) => return Some(v)
+                End => {
+                    self.is_over = true
+                    return None
+                }
+                Bad(message) => {
+                    self.is_over = true
+                    fail Bad { message: message.clone() }
+                }
+                More => {
+                    self.text.drain_front(self.parser.at)
+                    self.parser.at = 0
+                    if !self.fill() { self.at_end = true }
+                }
+            }
+        }
+    }
+
+    fn line(mut self, mut h: Heap) -> u64? 
+        needs Alloc, Fs, In, Err
+    {
+        loop {
+            let rest = self.text[self.parser.at..]
+            if rest.find(b'\n') is Some(n) {
+                let fixed = repaired(rest[..n])
+                self.parser.at += n + 1
+                return Some(h.new_text(fixed))
+            }
+            if self.at_end {
+                self.is_over = true
+                if rest.is_empty { return None }
+                let fixed = repaired(rest)
+                return Some(h.new_text(fixed))
+            }
+            self.text.drain_front(self.parser.at)
+            self.parser.at = 0
+            if !self.fill() { self.at_end = true }
+        }
+    }
+
+    fn fill(mut self) -> bool
+        needs Alloc, Fs, In, Err
+    {
+        loop {
+            let used = self.text.len
+            self.text.resize(used + CHUNK, 0)
+            let n = match self.source {
+                Nothing => 0
+                Standard => In.read(mut self.text[used..]) else { 0 }
+                Named(file) => Fs.read(file, mut self.text[used..]) else { 0 }
+            }
+            self.text.truncate(used + n)
+            if n > 0 {
+                self.lines += self.text[used..].count(b'\n')
+                return true
+            }
+            if !self.open() { return false }
+        }
+    }
+
+    fn open(mut self) -> bool
+        needs Alloc, Fs, Err
+    {
+        self.turn_to(Nothing)
+        if self.files.is_empty && self.next_file == 0 {
+            self.next_file = 1
+            self.turn_to(Standard)
+            return true
+        }
+        while self.next_file < self.files.len {
+            let name = self.files[self.next_file]
+            self.next_file += 1
+            let file = Fs.open(name) catch {
+                e => {
+                    Err.println("jq: error: Could not open {name}: {reason(e)}")
+                    self.missing += 1
+                    continue
+                }
+            }
+            self.turn_to(Named(move file))
+            return true
+        }
+        false
+    }
+
+    fn turn_to(mut self, move source: Source)
+        needs Fs
+    {
+        shut(replace(mut self.source, move source))
+    }
+
+    pub fn finish(move self)
+        needs Alloc, Fs
+    {
+        let Host { source, .. } = move self
+        shut(move source)
+    }
+
+    pub fn next_value(mut self, mut h: Heap) -> u64
+        needs Alloc, Fs, In, Err
+        fails Raised
+    {
+        let v = self.next(mut h) catch { e => fail wrong(mut h, e.message) }
+        if v is Some(x) { return x }
+        fail wrong(mut h, "break")
+    }
+
+    pub fn emit(mut self, mut h: Heap, v: u64)
+        needs Alloc, Out
+        fails Raised
+    {
+        self.last = v
+        if self.settings.sequence { self.out.push(0x1e) }
+        if self.settings.raw && is_text(v) {
+            if self.settings.zero && h.bytes(v).contains(0) {
+                fail wrong(mut h, "Cannot dump a string containing NUL with --raw-output0 option")
+            }
+            if self.settings.format.ascii { write(mut self.out, h, v, self.settings.format, 0) } else { self.out.extend(h.bytes(v)) }
+        } else {
+            write(mut self.out, h, v, self.settings.format, 0)
+        }
+        if self.settings.zero { self.out.push(0) } else if !self.settings.joined { self.out.push(b'\n') }
+        if self.out.len >= CHUNK || self.settings.unbuffered { self.flush() }
+    }
+
+    pub fn flush(mut self)
+        needs Out
+    {
+        Out.write(self.out)
+        Out.flush()
+        self.out.clear()
+    }
+
+    pub fn note(self, h: Heap, v: u64)
+        needs Alloc, Err
+    {
+        var out: Vec<u8> = []
+        write(mut out, h, v, COMPACT, 0)
+        Err.print(str.from_utf8(out) else { "" })
+    }
+
+    pub fn serve(self, mut h: Heap, f: Special, v: u64, x: u64) -> u64
+        needs Alloc, Err
+    {
+        match f {
+            Debug | DebugWith => {
+                let tag = h.new_text(b"DEBUG:")
+                let list = h.array_of([tag, if f is Debug { v } else { x }])
+                self.note(h, list)
+                Err.print("\n")
+                v
+            }
+            Stderr => {
+                self.note(h, v)
+                v
+            }
+            InputName => {
+                if self.next_file == 0 || self.files.is_empty { return NULL }
+                h.new_text(self.files[self.next_file - 1].bytes())
+            }
+            InputLine => count(self.lines_read())
+            _ => NULL
+        }
+    }
+
+    pub fn lines_read(self) -> usize { self.lines - self.text[min(self.parser.at, self.text.len)..].count(b'\n') }
+
+    pub fn halt_text(self, h: Heap, v: u64)
+        needs Alloc, Err
+    {
+        if is_text(v) {
+            Err.print(str.from_utf8(h.bytes(v)) else { "" })
+        } else {
+            var out: Vec<u8> = []
+            write(mut out, h, v, COMPACT, 0)
+            Err.println(str.from_utf8(out) else { "" })
+        }
+    }
+}
+
+pub fn reason(e: IoError) -> str {
+    match e {
+        NotFound => "No such file or directory"
+        PermissionDenied => "Permission denied"
+        IsADirectory => "Is a directory"
+        NotADirectory => "Not a directory"
+        _ => "Input/output error"
+    }
+}
