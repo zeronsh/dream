@@ -3,6 +3,8 @@ use crate::term::{Arena, K, Op, Sort, T};
 use dream_base::sym;
 use dream_thir::*;
 
+const TABLE: usize = 1100;
+
 impl<'p> Ops<'p> {
     pub fn eval(&mut self, fr: &mut Frame<'p>, e: ExprId) -> T {
         let b = fr.body;
@@ -322,9 +324,9 @@ impl<'p> Ops<'p> {
     pub fn constant(&mut self, d: DefId, targs: Tys, ty: Ty) -> T {
         if let Some(b) = self.sh.p.body(d)
             && b.value.0.is_some()
-            && b.exprs.len() < 24
+            && b.exprs.len() < if matches!(self.bare(ty).kind(), TyKind::Array(..) | TyKind::Slice(_)) { TABLE } else { 24 }
             && self.depth < 4
-            && b.exprs.iter().all(|e| matches!(e.kind, ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Binary(..) | ExprKind::Unary(..) | ExprKind::Cast(_) | ExprKind::Const(..) | ExprKind::Block { .. } | ExprKind::Comptime(_) | ExprKind::Coerce(..)))
+            && b.exprs.iter().all(|e| matches!(e.kind, ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Binary(..) | ExprKind::Unary(..) | ExprKind::Cast(_) | ExprKind::Const(..) | ExprKind::Block { .. } | ExprKind::Comptime(_) | ExprKind::Coerce(..) | ExprKind::Array(_) | ExprKind::VecLit(_) | ExprKind::Repeat(..)))
         {
             let mut fr = Frame::new(d, b, targs);
             self.depth += 1;
@@ -332,7 +334,7 @@ impl<'p> Ops<'p> {
             let v = self.eval(&mut fr, b.value.0);
             self.needs = needs;
             self.depth -= 1;
-            if self.ar.as_int(v).is_some() || matches!(self.ar.op(v), Op::True | Op::False | Op::Str | Op::Lit) {
+            if self.ar.as_int(v).is_some() || matches!(self.ar.op(v), Op::True | Op::False | Op::Str) || self.ar.is_table(v) {
                 return v;
             }
         }

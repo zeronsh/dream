@@ -1,0 +1,36 @@
+const T: [u8; 3] = [1, 2, 13]
+const DAYS: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+const GRID: [[u8; 2]; 3] = [[1, 7], [2, 9], [3, 4]]
+const SAME: [u8; 16] = [5; 16]
+const PART: [i32] = [-4, 3, 8]
+
+fn bits(n: u32) -> u32
+    requires n <= 16
+{
+    n + 1
+}
+
+fn days(month: usize) -> u32
+    requires month < 12
+    ensures result >= 28 && result <= 31
+{
+    DAYS[month]
+}
+
+fn small(n: i32) -> i32
+    requires n >= -4 && n < 9
+{
+    n
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let i = args.len % 3
+    Out.println("{bits(T[i] as u32)} {bits((args.len as u32 & 7) | 8)}")
+    Out.println("{days(i)} {bits(GRID[i][args.len % 2] as u32)} {bits(SAME[i] as u32)}")
+    if i < PART.len { Out.println("{small(PART[i])}") }
+    var sum = 0
+    for t in T { sum += bits(t as u32) }
+    Out.println("{sum}")
+}

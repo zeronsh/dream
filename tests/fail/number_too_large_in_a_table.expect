@@ -1,0 +1,34 @@
+error[E0700]: cannot prove what `at_most_16` requires
+  --> tests/fail/number_too_large_in_a_table.dream:25:30
+   |
+10 |     requires n <= 16
+   |              ------- required here
+...
+25 |     if i < 3 { Out.println("{at_most_16(T[i] as u32)}") }
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `T[i] as u32 <= 16`
+   = counterexample, as far as is known here: T[i] as u32 = 17, args.len = 2
+
+error[E0700]: cannot prove what `not_negative` requires
+  --> tests/fail/number_too_large_in_a_table.dream:26:30
+   |
+16 |     requires n >= 0
+   |              ------ required here
+...
+26 |     if i < 2 { Out.println("{not_negative(GRID[i][1 - i] as i32)}") }
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `GRID[i][1 - i] as i32 >= 0`
+   = counterexample, as far as is known here: GRID[i][1 - i] as i32 = -2, args.len = 0
+
+error[E0700]: cannot prove what `at_most_16` requires
+  --> tests/fail/number_too_large_in_a_table.dream:27:31
+   |
+10 |     requires n <= 16
+   |              ------- required here
+...
+27 |     if i < 40 { Out.println("{at_most_16(LONG[i] as u32)}") }
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `LONG[i] as u32 <= 16`
+   = counterexample, as far as is known here: LONG[i] as u32 = 17, args.len = 32
+
+3 errors; `dream explain E0700` tells more

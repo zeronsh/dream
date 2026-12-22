@@ -1239,13 +1239,32 @@ impl Arena {
         let Kind { mut lo, mut hi, .. } = self.kind(k);
         let known = match self.op(s) {
             Op::Str => Symbol(self.payload(s) as u32).as_str().bytes().fold(Some((0, 0)), |r: Option<(i128, i128)>, b| r.map(|r| (0, r.1.max(b as i128)))),
-            Op::Lit if self.args(s).len() <= 512 => self.args(s).iter().try_fold((0, 0), |(l, h): (i128, i128), a| self.as_int(*a).map(|v| (l.min(v), h.max(v)))),
+            Op::Lit | Op::Sel => self.numbers_in(s, 1, &mut 512),
             _ => None,
         };
         if let Some(r) = known {
             (lo, hi) = (lo.max(r.0), hi.min(r.1));
         }
         self.intern(Op::Sel, k, 0, &[s, i], lo, hi)
+    }
+    fn numbers_in(&self, t: T, levels: u32, left: &mut u32) -> Option<(i128, i128)> {
+        if levels == 0 {
+            *left = left.checked_sub(1)?;
+            return self.as_int(t).map(|v| (v, v));
+        }
+        match self.op(t) {
+            Op::Sel if levels < 4 => self.numbers_in(self.arg(t, 0), levels + 1, left),
+            Op::Lit => self.args(t).iter().try_fold((0, 0), |(l, h), a| self.numbers_in(*a, levels - 1, left).map(|(x, y)| (l.min(x), h.max(y)))),
+            Op::Rep => self.numbers_in(self.arg(t, 0), levels - 1, left).map(|(x, y)| (x.min(0), y.max(0))),
+            _ => None,
+        }
+    }
+    pub fn is_table(&self, t: T) -> bool {
+        match self.op(t) {
+            Op::Lit => self.args(t).iter().all(|a| self.as_int(*a).is_some() || self.is_table(*a)),
+            Op::Rep => self.as_int(self.arg(t, 0)).is_some() || self.is_table(self.arg(t, 0)),
+            _ => false,
+        }
     }
     pub fn sel_valid(&mut self, s: T, i: T) -> T {
         match self.op(s) {
