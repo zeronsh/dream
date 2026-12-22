@@ -541,6 +541,7 @@ impl<T> [T] {
     pub fn binary_search(self, wanted: T) -> Option<usize>
         where T: Ord
         requires sorted(self)
+        ensures result is Some(i) implies i < self.len
         ensures result is Some(i) implies self[i] == wanted
     {
         let i = self.lower_bound(|x| x < wanted)

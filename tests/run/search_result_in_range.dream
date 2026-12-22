@@ -1,0 +1,20 @@
+fn at_found(xs: [u32], wanted: u32) -> u32
+    requires sorted(xs)
+{
+    if xs.binary_search(wanted) is Some(i) { return first_of(xs, i) }
+    0
+}
+
+fn first_of(xs: [u32], i: usize) -> u32
+    requires i < xs.len
+{
+    xs[i]
+}
+
+fn main()
+    needs Out
+{
+    let xs = [1u32, 2, 3]
+    assert sorted(xs[..])
+    Out.println("{at_found(xs, 2)}")
+}
