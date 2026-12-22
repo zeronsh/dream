@@ -28,6 +28,7 @@ struct Nest<'a> {
     tidy: bool,
     depth: usize,
     close: bool,
+    wide: bool,
 }
 
 pub fn generate(seed: u64) -> Case {
@@ -37,7 +38,11 @@ pub fn generate(seed: u64) -> Case {
     if r.chance(20) {
         tys[1] = r.pick(&[Type::I8, Type::I32, Type::F64, Type::F32, Type::I64]);
     }
-    let tidy = r.chance(40);
+    let wide = matches!(main_ty, Type::F64 | Type::I64) && r.chance(20);
+    if wide {
+        tys[1..].fill(Type::I64);
+    }
+    let tidy = wide || r.chance(40);
     let alone = tidy || r.chance(75);
     let mut params = vec![];
     for k in 0..REGIONS {
@@ -80,7 +85,7 @@ pub fn generate(seed: u64) -> Case {
         let ptrs = (0..REGIONS).map(|k| b.param(k)).collect();
         let (n, w, len) = (b.param(REGIONS), b.param(REGIONS + 1), b.param(REGIONS + 2));
         let depth = r.pick(&[2usize, 2, 2, 3, 3, 1]);
-        let mut g = Nest { r: Rng::new(seed), b, ptrs, tys, dims: vec![n, if square { n } else { w }], len, levels: vec![], vals: vec![], checked, exact: checked && r.chance(70), tidy, depth, close: r.chance(6) };
+        let mut g = Nest { r: Rng::new(seed), b, ptrs, tys, dims: vec![n, if square { n } else { w }], len, levels: vec![], vals: vec![], checked, exact: checked && r.chance(70), tidy, depth, close: r.chance(6), wide };
         if known {
             let (x, y) = (g.b.i64(rows), g.b.i64(cols));
             g.dims = vec![x, if square { x } else { y }];
@@ -123,7 +128,7 @@ pub fn generate(seed: u64) -> Case {
     f.attrs = m.decls[entry].attrs;
     m.define(entry, f);
     let mut mem = vec![0u8; size];
-    let large = r.chance(20);
+    let large = r.chance(if wide { 80 } else { 15 });
     for k in 0..REGIONS {
         let ty = tys[k];
         for c in mem[RESULTS + k * REGION..RESULTS + (k + 1) * REGION].chunks_mut(ty.bytes() as usize) {
@@ -214,10 +219,29 @@ impl Nest<'_> {
         let p = if self.tidy && self.r.chance(95) { self.own_place(k) } else { self.place(k) };
         let m = Mem::align(self.apart(self.tys[k]));
         self.b.emit(Inst::Store(v, p, 0, m));
-        if self.r.chance(6) {
-            let v = self.b.ins(Inst::Load(self.tys[k], p, 0, m));
-            self.vals.push((self.tys[k], v));
+        if self.r.chance(if self.wide { 15 } else { 6 }) {
+            let ty = match self.tys[k] {
+                Type::F32 => Type::I32,
+                Type::I32 => Type::F32,
+                Type::F64 => Type::I64,
+                Type::I64 => Type::F64,
+                t => t,
+            };
+            let ty = if self.r.chance(60) { ty } else { self.tys[k] };
+            let v = self.b.ins(Inst::Load(ty, p, 0, m));
+            self.vals.push((ty, v));
         }
+    }
+    fn update(&mut self, writes: &[usize]) {
+        let k = if self.r.chance(70) { 0 } else { self.r.pick(writes) };
+        let (ty, m) = (self.tys[k], Mem::align(self.apart(self.tys[k])));
+        let x = self.val(ty);
+        let p = self.own_place(k);
+        let old = self.b.ins(Inst::Load(ty, p, 0, m));
+        let op = if ty.is_float() { self.r.pick(&[BinOp::FAdd, BinOp::FSub, BinOp::FMul]) } else { self.r.pick(&[BinOp::Add, BinOp::Sub, BinOp::Xor]) };
+        let v = self.b.bin(op, old, x);
+        self.b.emit(Inst::Store(v, p, 0, m));
+        self.vals.push((ty, old));
     }
     fn bounded(&mut self) -> Value {
         let x = self.val(Type::I64);
@@ -317,7 +341,7 @@ impl Nest<'_> {
             match self.r.below(8) {
                 0..=2 => self.load(),
                 3 => self.store(writes),
-                4 if self.r.chance(10) => self.at_the_edge(),
+                4 | 5 if self.wide => self.at_the_edge(),
                 _ => self.arith(),
             }
         }
@@ -351,13 +375,17 @@ impl Nest<'_> {
         if innermost {
             self.load();
             self.statements(3, writes);
-            if acc.is_none() {
+            if acc.is_none() && self.r.chance(15) {
+                self.update(writes);
+            } else if acc.is_none() {
                 self.store(writes);
             }
         } else {
             self.level(writes);
             self.statements(1, writes);
-            if self.r.chance(70) {
+            if self.r.chance(if self.close { 60 } else { 15 }) {
+                self.update(writes);
+            } else if self.r.chance(80) {
                 self.store(writes);
             }
         }
