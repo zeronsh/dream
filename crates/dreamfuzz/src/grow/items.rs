@@ -404,6 +404,10 @@ impl Grow {
             for _ in 0..g.d.below(3) {
                 stmts.extend(g.provide(1));
             }
+            let early = g.d.chance(50);
+            if early {
+                g.all_helped(&mut stmts);
+            }
             for f in 0..g.f.functions {
                 g.f.budget += 20;
                 let before = stmts.len();
@@ -413,11 +417,8 @@ impl Grow {
                 }
                 g.stmts(&mut stmts, 1, 3);
             }
-            for h in g.p.helpers.clone() {
-                if g.d.chance(70) {
-                    g.f.budget += 10;
-                    stmts.extend(g.helped(h));
-                }
+            if !early {
+                g.all_helped(&mut stmts);
             }
             if g.d.chance(30) {
                 g.f.budget += 20;
@@ -428,6 +429,17 @@ impl Grow {
             Block { stmts, tail: None }
         });
         self.done(vec![], Ty::Unit, body, false)
+    }
+
+    fn all_helped(&mut self, stmts: &mut Vec<Stmt>) {
+        for h in self.p.helpers.clone() {
+            let calls = if h >= *WRITTEN { 1 + self.d.below(2) } else { self.d.chance(70) as usize };
+            for _ in 0..calls {
+                self.f.budget += 10;
+                let call = self.helped(h).or_else(|| self.helped(h));
+                stmts.extend(call);
+            }
+        }
     }
 
     fn visit(&mut self, f: usize, stmts: &mut Vec<Stmt>) {

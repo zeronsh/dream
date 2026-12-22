@@ -46,16 +46,7 @@ macro_rules! floating {
     };
 }
 
-static ITEMS: [Item; 8] = [
-    whole!("u8", u8, u8),
-    whole!("i16", u16, i16),
-    whole!("u16", u16, u16),
-    whole!("i32", u32, i32),
-    whole!("u32", u32, u32),
-    whole!("i64", u64, i64),
-    floating!("f32", f32, u32),
-    floating!("f64", f64, u64),
-];
+static ITEMS: [Item; 8] = [whole!("u8", u8, u8), whole!("i16", u16, i16), whole!("u16", u16, u16), whole!("i32", u32, i32), whole!("u32", u32, u32), whole!("i64", u64, i64), floating!("f32", f32, u32), floating!("f64", f64, u64)];
 
 struct Grid<'a> {
     of: &'static Item,
@@ -83,16 +74,8 @@ struct Shape {
 }
 
 static SHAPES: [Shape; 13] = [
-    Shape {
-        name: "turned",
-        body: "for i in ZERO..h { for j in ZERO..w { out[AT(j, h, i)] = xs[AT(i, w, j)] } }",
-        run: |g| (0..g.h * g.w).for_each(|k| g.out[k % g.w * g.h + k / g.w] = g.xs[k]),
-    },
-    Shape {
-        name: "turned_by_columns",
-        body: "for j in ZERO..w { for i in ZERO..h { out[AT(j, h, i)] = xs[AT(i, w, j)] ADD xs[AT(i, w, j)] } }",
-        run: |g| (0..g.h * g.w).for_each(|k| g.out[k % g.w * g.h + k / g.w] = g.sum(g.xs[k], g.xs[k])),
-    },
+    Shape { name: "turned", body: "for i in ZERO..h { for j in ZERO..w { out[AT(j, h, i)] = xs[AT(i, w, j)] } }", run: |g| (0..g.h * g.w).for_each(|k| g.out[k % g.w * g.h + k / g.w] = g.xs[k]) },
+    Shape { name: "turned_by_columns", body: "for j in ZERO..w { for i in ZERO..h { out[AT(j, h, i)] = xs[AT(i, w, j)] ADD xs[AT(i, w, j)] } }", run: |g| (0..g.h * g.w).for_each(|k| g.out[k % g.w * g.h + k / g.w] = g.sum(g.xs[k], g.xs[k])) },
     Shape {
         name: "blurred",
         body: "if h > 2 && w > 2 {\n        for i in ONE..h - 1 {\n            for j in ONE..w - 1 { out[AT(i, w, j)] = xs[AT(i - 1, w, j)] ADD xs[AT(i + 1, w, j)] ADD xs[AT(i, w, j - 1)] ADD xs[AT(i, w, j + 1)] }\n        }\n    }",
@@ -104,16 +87,8 @@ static SHAPES: [Shape; 13] = [
             }
         },
     },
-    Shape {
-        name: "columns",
-        body: "for i in ZERO..h { for j in ZERO..w { out[j INDEX] = out[j INDEX] ADD xs[AT(i, w, j)] } }",
-        run: columns,
-    },
-    Shape {
-        name: "columns_down",
-        body: "for j in ZERO..w {\n        var s = 0 as TYPE\n        for i in ZERO..h { s = s ADD xs[AT(i, w, j)] }\n        out[j INDEX] = s\n    }",
-        run: columns,
-    },
+    Shape { name: "columns", body: "for i in ZERO..h { for j in ZERO..w { out[j INDEX] = out[j INDEX] ADD xs[AT(i, w, j)] } }", run: columns },
+    Shape { name: "columns_down", body: "for j in ZERO..w {\n        var s = 0 as TYPE\n        for i in ZERO..h { s = s ADD xs[AT(i, w, j)] }\n        out[j INDEX] = s\n    }", run: columns },
     Shape {
         name: "rows",
         body: "for i in ZERO..h {\n        var s = 0 as TYPE\n        for j in ZERO..w { s = s ADD xs[AT(i, w, j)] MUL xs[AT(i, w, j)] }\n        out[i INDEX] = s\n    }",
@@ -221,28 +196,33 @@ fn places(body: &str, index: &str, times: &str, plus: &str) -> String {
 pub fn helper(seed: u64) -> Helper {
     let mut d = Dice::new(seed ^ 0x6219_d5e1);
     let (item, shape) = (&ITEMS[d.below(ITEMS.len())], &SHAPES[d.below(SHAPES.len())]);
-    let number = d.pick(&["usize", "usize", "u32", "i32", "i64", "u64"]);
+    let number = d.pick(&["usize", "usize", "usize", "u32", "i32", "i64", "u64"]);
+    let square = d.chance(40);
+    let apart = if d.chance(70) { "@noinline\n" } else { "" };
     let index = if number == "usize" { "" } else { " as usize" };
     let subtracts = shape.body.contains("- 1");
     let (times, plus) = if subtracts || d.chance(70) { ("*", "+") } else { ("*%", "+%") };
     let name = format!("grid_{}_{seed}", shape.name);
-    let body = places(shape.body, index, times, plus)
-        .replace(" INDEX", index)
-        .replace("ZERO", &format!("0{number}"))
-        .replace("ONE", &format!("1{number}"))
-        .replace("TYPE", item.ty)
-        .replace("ADD", item.signs[0])
-        .replace("MUL", item.signs[1]);
+    let body = places(shape.body, index, times, plus).replace(" INDEX", index).replace("ZERO", &format!("0{number}")).replace("ONE", &format!("1{number}")).replace("TYPE", item.ty).replace("ADD", item.signs[0]).replace("MUL", item.signs[1]);
     let (ty, make, digest) = (item.ty, item.make, item.digest);
     let nan = if ty.starts_with('f') { format!("if x.is_nan() {{ 0 }} else {{ {digest} }}") } else { digest.to_owned() };
-    let taller = d.below(4) as u64;
+    let taller = if square { 0 } else { d.below(4) as u64 };
+    let body = if square { body.replace("h {", "w {").replace("h - 1", "w - 1").replace("h / 2", "w / 2").replace("h > 2", "w > 2").replace(" h ", " w ") } else { body };
+    let (contract, guard) = if number == "usize" && d.chance(50) {
+        let of = if square { "w" } else { "h" };
+        let known = |xs: &str| format!("w <= {WIDEST} && {of} <= {WIDEST} && {xs}.len == {of} * w && out.len >= w * {of} && out.len >= {of} * {of} && out.len >= w * w");
+        (format!("\n    requires {}\n", known("xs")), format!("if {} ", known("all")))
+    } else {
+        (" ".to_owned(), String::new())
+    };
+    let (height, given_height) = if square { (String::new(), String::new()) } else { (format!(", h: {number}"), format!(", h as {number}")) };
     let text = format!(
         "fn make_{name}(x: u64) -> {ty} {{ {make} }}\n\nfn digest_{name}(x: {ty}) -> u64 {{ {nan} }}\n\n\
-         fn on_{name}(xs: [{ty}], mut out: [{ty}], w: {number}, h: {number}) {{\n    {body}\n}}\n\n\
+         {apart}fn on_{name}(xs: [{ty}], mut out: [{ty}], w: {number}{height}){contract}{{\n    {body}\n}}\n\n\
          fn {name}(xs: [u64], n: u64, start: u64) -> u64\n    needs Alloc\n{{\n    \
-         let (w, h) = ((n & {WIDEST}) as usize, ((n >> {taller}) & {WIDEST}) as usize)\n    let most = max(w, h)\n    \
+         let (w, h) = ((n & {WIDEST}) as usize, (n >> {taller} & {WIDEST}) as usize)\n    let most = max(w, h)\n    \
          let all: Vec<{ty}> = (0..w * h).iter().map(|i| make_{name}(if i < xs.len {{ xs[i] }} else {{ (start +% i as u64) *% 0x9e3779b97f4a7c15 >> 7 }})).collect()\n    \
-         var out: Vec<{ty}> = [0 as {ty}; most * most]\n    on_{name}(all, mut out, w as {number}, h as {number})\n    \
+         var out: Vec<{ty}> = [0 as {ty}; most * most]\n    {guard}{{ on_{name}(all, mut out, w as {number}{given_height}) }}\n    \
          out.iter().fold(0u64, |s, x| s *% 31 +% digest_{name}(x))\n}}"
     );
     Helper {

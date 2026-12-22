@@ -10,6 +10,7 @@ use dream_obj::Target;
 
 const FORMATTED: u64 = 8;
 const VALIDATED: u64 = 499;
+const ANY_VECTORS: (u64, u64) = (11, 3);
 const LARGEST_FORMATTED: usize = 200_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -82,6 +83,9 @@ impl Bench {
             None => vec![Target::host().baseline(), Cpu::native().unwrap_or(Target::host().baseline()), rotating],
         };
         processors.dedup();
+        if expected.is_some() && seed % ANY_VECTORS.0 == ANY_VECTORS.1 {
+            unsafe { std::env::set_var("DREAM_VEC_ANY", "1") };
+        }
         Trial { std: &self.std, processors, depth: wanted.map_or(Depth::Optimized, Depth::showing), expected, validate: cfg!(target_arch = "x86_64") && seed % VALIDATED == 0 }
     }
 }
