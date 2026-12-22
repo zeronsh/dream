@@ -45,7 +45,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     let (mut failed, mut unformatted) = (false, false);
     for (path, (file, result)) in paths.iter().zip(sources.files.iter().zip(formatted)) {
         match result {
-            Err(diags) => failed |= diagnostics::report(diags, &sources),
+            Err(diags) => failed |= diagnostics::report(&diags, &sources),
             Ok(text) if *text == *file.text => {}
             Ok(_) if o.check_only => {
                 println!("{}", path.display());

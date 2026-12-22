@@ -1,5 +1,6 @@
 use crate::body::Body;
 use crate::ty::{Mode, Ty, TyKind, Tys};
+use crate::reads::{self, Read};
 use crate::{Intrinsic, LocalId};
 use dream_base::{FxHashMap, FxHashSet, Hash128, IndexVec, Span, Symbol, newtype_index};
 use std::sync::Mutex;
@@ -142,13 +143,13 @@ impl ImplCache {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Generics {
     pub params: Vec<GenericParam>,
     pub parent_count: u32,
     pub bounds: Vec<Bound>,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GenericParam {
     pub name: Symbol,
     pub kind: GenericKind,
@@ -320,6 +321,30 @@ pub struct Program {
     pub main: Option<DefId>,
     pub lang: Lang,
     pub unlawful: FxHashSet<DefId>,
+    pub changeable: Changeable,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Changeable {
+    pub first: DefId,
+}
+impl Default for Changeable {
+    fn default() -> Changeable {
+        Changeable { first: DefId::NONE }
+    }
+}
+impl Changeable {
+    #[inline]
+    pub fn note(self, d: DefId) {
+        if d >= self.first {
+            reads::note(Read::body(d));
+        }
+    }
+    #[inline]
+    pub fn note_summary(self, d: DefId) {
+        if d >= self.first {
+            reads::note(Read::summary(d));
+        }
+    }
 }
 #[derive(Clone, Copy, Debug)]
 pub struct OpaqueIter {
@@ -335,11 +360,17 @@ pub struct Assumption {
 
 pub trait Bodies: Sync {
     fn body(&self, d: DefId) -> Option<&Body>;
+    fn contract(&self, d: DefId) -> Option<&Body> {
+        self.body(d)
+    }
     fn hidden(&self, d: DefId) -> Option<Ty>;
 }
 impl Bodies for Program {
     fn body(&self, d: DefId) -> Option<&Body> {
         Program::body(self, d)
+    }
+    fn contract(&self, d: DefId) -> Option<&Body> {
+        Program::contract(self, d)
     }
     fn hidden(&self, d: DefId) -> Option<Ty> {
         self.opaque.get(&d).and_then(|o| o.hidden)
@@ -398,7 +429,13 @@ impl Program {
         };
         !args.iter().any(|t| t.any(&mut |t| broken(t))) || !self.fns.get(&d).is_some_and(|s| !s.generics.bounds.is_empty())
     }
+    #[inline]
     pub fn body(&self, d: DefId) -> Option<&Body> {
+        self.changeable.note(d);
+        self.contract(d)
+    }
+    #[inline]
+    pub fn contract(&self, d: DefId) -> Option<&Body> {
         self.bodies.get(d).and_then(|b| b.as_deref())
     }
 }

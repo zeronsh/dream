@@ -1,6 +1,6 @@
 use dream_base::{SourceMap, Span};
 use dream_ir::{FuncAttrs, FuncId, Module, Sig, Sym, TrapCode};
-use dream_link::{CodeRef, Options, Program, link, write_executable};
+use dream_link::{Options, Program, link, write_executable};
 use dream_x64::obj::{Code, Reloc, RelocKind, RelocTarget};
 use std::time::Instant;
 
@@ -31,7 +31,7 @@ fn main() {
     let path = std::env::args().nth(1).unwrap_or_else(|| "/tmp/dream-link-speed".into());
     for (functions, size) in [(1, 100), (100, 400), (2_500, 400), (25_000, 400)] {
         let (module, code, sources) = program(functions, size);
-        let refs: Vec<_> = code.iter().map(|c| Some(CodeRef::from(c))).collect();
+        let refs: Vec<_> = code.iter().map(|c| Some(c.clone())).collect();
         let p = Program { module: &module, code: &refs, sources: &sources };
         for options in [Options { symbols: true, debug_info: false, ..Options::default() }, Options { symbols: true, debug_info: true, ..Options::default() }] {
             let (mut fastest_link, mut fastest_write, mut len) = (f64::MAX, f64::MAX, 0);

@@ -7,10 +7,10 @@ use crate::machine::{Host, NoHost};
 use crate::memory::{Kind, addr_cont, addr_func, cont_addr};
 use crate::val::*;
 use decode::{Code, Op, decode, words};
+use dream_base::alloc::Transient;
 use dream_base::{FxHashSet, Span};
 use dream_ir::*;
 use mem::FastMem;
-
 
 #[derive(Clone, Copy)]
 struct Frame {
@@ -22,7 +22,7 @@ struct Frame {
     invoke: bool,
 }
 struct Stack {
-    regs: Vec<u64>,
+    regs: Transient,
     region: u64,
     frames: Vec<Frame>,
     parked: Option<Parked>,
@@ -144,7 +144,7 @@ impl<'m> Vm<'m> {
     }
     fn new_stack(&mut self) -> Res<usize> {
         let region = self.mem.allocate(Kind::Slot, self.limits.stack, true)?;
-        self.stacks.push(Stack { regs: vec![0; self.reg_words()], region, frames: Vec::with_capacity(64), parked: None });
+        self.stacks.push(Stack { regs: Transient::zeroed(self.reg_words() * 8), region, frames: Vec::with_capacity(64), parked: None });
         Ok(self.stacks.len() - 1)
     }
 
@@ -185,7 +185,7 @@ impl<'m> Vm<'m> {
         let mut k = 0;
         for a in args {
             let n = words(a.ty) as usize;
-            self.stacks[0].regs[k..k + n].copy_from_slice(&a.w[..n]);
+            unsafe { self.stacks[0].regs.start().cast::<u64>().add(k).copy_from_nonoverlapping(a.w[..n].as_ptr(), n) };
             k += n;
         }
         self.execute(code, at)

@@ -46,6 +46,13 @@ pub struct SourceFile {
 #[derive(Default, Clone)]
 pub struct SourceMap {
     pub files: Vec<SourceFile>,
+    pub moves: Vec<Move>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Move {
+    pub from: u32,
+    pub to: u32,
 }
 
 pub struct Loc<'a> {
@@ -56,19 +63,46 @@ pub struct Loc<'a> {
 
 impl SourceMap {
     pub fn add(&mut self, path: impl AsRef<Path>, module: impl Into<String>, text: impl Into<Arc<str>>) -> FileId {
-        let base = self.files.last().map_or(1, |f| f.base + f.text.len() as u32 + 1);
+        let base = self.end();
         self.files.push(SourceFile { path: path.as_ref().into(), module: module.into(), text: text.into(), base });
         FileId(self.files.len() as u32 - 1)
     }
     pub fn file(&self, id: FileId) -> &SourceFile {
         &self.files[id.0 as usize]
     }
+    #[inline]
+    pub fn settled(&self, pos: u32) -> u32 {
+        if self.moves.is_empty() { pos } else { self.moved(pos) }
+    }
+    fn moved(&self, pos: u32) -> u32 {
+        match self.moves.partition_point(|m| m.from <= pos) {
+            0 => pos,
+            i => self.moves[i - 1].to + (pos - self.moves[i - 1].from),
+        }
+    }
+    pub fn settled_span(&self, s: Span) -> Span {
+        if s.is_none() {
+            return s;
+        }
+        let lo = self.settled(s.lo);
+        Span { lo, hi: self.settled(s.hi.saturating_sub(1).max(s.lo)).max(lo) + (s.hi > s.lo) as u32 }
+    }
+    pub fn end(&self) -> u32 {
+        SourceMap::end_of(&self.files)
+    }
+    pub fn end_of(files: &[SourceFile]) -> u32 {
+        files.last().map_or(1, |f| f.base + f.text.len() as u32 + 1)
+    }
     pub fn file_of(&self, pos: u32) -> Option<FileId> {
+        self.file_at(self.settled(pos))
+    }
+    pub fn file_at(&self, pos: u32) -> Option<FileId> {
         let i = self.files.partition_point(|f| f.base <= pos);
         (i > 0).then(|| FileId(i as u32 - 1))
     }
     pub fn text(&self, s: Span) -> &str {
-        match self.file_of(s.lo) {
+        let s = self.settled_span(s);
+        match self.file_at(s.lo) {
             Some(f) if !s.is_none() => {
                 let f = self.file(f);
                 f.text.get((s.lo - f.base) as usize..(s.hi - f.base) as usize).unwrap_or("")
@@ -77,7 +111,8 @@ impl SourceMap {
         }
     }
     pub fn loc(&self, pos: u32) -> Option<Loc<'_>> {
-        let f = self.file(self.file_of(pos)?);
+        let pos = self.settled(pos);
+        let f = self.file(self.file_at(pos)?);
         let off = ((pos - f.base) as usize).min(f.text.len());
         let before = &f.text.as_bytes()[..off];
         let line = before.iter().filter(|b| **b == b'\n').count() as u32 + 1;

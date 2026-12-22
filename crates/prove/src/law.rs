@@ -6,6 +6,7 @@ use crate::shared::Shared;
 use crate::smt::{Limits, Verdict};
 use crate::term::{Arena, K, Sort, T};
 use dream_base::{Symbol, sym};
+use dream_thir::reads::{Reads, replay, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 
@@ -13,17 +14,18 @@ thread_local! {
     static ACTIVE: RefCell<Vec<DefId>> = const { RefCell::new(vec![]) };
 }
 
-fn once(map: &std::sync::Mutex<dream_base::FxHashMap<DefId, bool>>, d: DefId, f: impl FnOnce() -> bool) -> bool {
-    if let Some(r) = map.lock().unwrap().get(&d) {
+fn once(map: &std::sync::Mutex<dream_base::FxHashMap<DefId, (bool, Reads)>>, d: DefId, f: impl FnOnce() -> bool) -> bool {
+    if let Some((r, reads)) = map.lock().unwrap().get(&d) {
+        replay(reads);
         return *r;
     }
     if ACTIVE.with_borrow(|a| a.contains(&d)) {
         return false;
     }
     ACTIVE.with_borrow_mut(|a| a.push(d));
-    let r = f();
+    let (r, reads) = tracked(f);
     ACTIVE.with_borrow_mut(|a| a.pop());
-    map.lock().unwrap().insert(d, r);
+    map.lock().unwrap().insert(d, (r, reads));
     r
 }
 

@@ -1,13 +1,6 @@
-use crate::CodeRef;
-use crate::lines::LineIndex;
+use crate::lines::Position;
 use dream_base::SourceMap;
-use dream_base::par::par_map;
-use std::ops::Range;
-
-pub struct Function<'a> {
-    pub address: u64,
-    pub code: &'a CodeRef<'a>,
-}
+use dream_x64::obj::Code;
 
 const LINE_BASE: i32 = -5;
 const LINE_RANGE: i32 = 14;
@@ -51,22 +44,7 @@ fn sleb(out: &mut Vec<u8>, mut v: i64) {
     }
 }
 
-pub fn sections(functions: &[Function<'_>], chunks: &[Range<usize>], index: &LineIndex<'_>, sources: &SourceMap, text_address: u64, text_size: u64) -> Vec<(&'static str, Vec<Vec<u8>>)> {
-    let mut programs: Vec<(Vec<u8>, Vec<u8>)> = par_map(chunks.len(), 1, |i| {
-        let part = &functions[chunks[i].clone()];
-        (line_program(part, index), frame_entries(part))
-    });
-    let mut lines = vec![line_header(sources, programs.iter().map(|p| p.0.len()).sum())];
-    let mut frames = vec![common_frame_entry()];
-    for (l, f) in programs.drain(..) {
-        lines.push(l);
-        frames.push(f);
-    }
-    let (abbreviations, info) = compile_unit(sources, text_address, text_size);
-    vec![(".debug_line", lines), (".debug_frame", frames), (".debug_abbrev", vec![abbreviations]), (".debug_info", vec![info])]
-}
-
-fn line_header(sources: &SourceMap, program_size: usize) -> Vec<u8> {
+pub fn line_header(sources: &SourceMap, program_size: usize) -> Vec<u8> {
     let mut rest = vec![1, 1, 1, LINE_BASE as u8, LINE_RANGE as u8, OPCODE_BASE];
     rest.extend([0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]);
     rest.push(0);
@@ -83,50 +61,64 @@ fn line_header(sources: &SourceMap, program_size: usize) -> Vec<u8> {
     out
 }
 
-fn line_program(functions: &[Function<'_>], index: &LineIndex<'_>) -> Vec<u8> {
-    let mut out = vec![];
-    let mut cursor = index.cursor();
-    for f in functions {
-        if f.code.lines.is_empty() {
-            continue;
+pub fn put_address(out: &mut Vec<u8>, address: u64) {
+    out.extend([0, 9, LNE_SET_ADDRESS]);
+    out.extend(address.to_le_bytes());
+}
+
+pub struct LineProgram {
+    last: Option<Position>,
+    file: u32,
+    line: i32,
+    column: u32,
+    at: u32,
+}
+impl Default for LineProgram {
+    fn default() -> LineProgram {
+        LineProgram { last: None, file: 1, line: 1, column: 0, at: 0 }
+    }
+}
+impl LineProgram {
+    pub fn start_after(&mut self, offset: u32, at: Position) {
+        *self = LineProgram { last: Some(at), file: at.file + 1, line: at.line as i32, column: at.column, at: offset };
+    }
+    pub fn put(&mut self, out: &mut Vec<u8>, offset: u32, at: Position) {
+        if self.last == Some(at) {
+            return;
         }
-        out.extend([0, 9, LNE_SET_ADDRESS]);
-        out.extend(f.address.to_le_bytes());
-        let (mut file, mut line, mut column, mut at) = (1, 1i32, 0, 0u32);
-        let mut previous = None;
-        for &(offset, span) in f.code.lines {
-            let Some(pos) = cursor.position(span).filter(|p| previous != Some(*p)) else { continue };
-            previous = Some(pos);
-            if pos.file + 1 != file {
-                file = pos.file + 1;
-                out.push(LNS_SET_FILE);
-                uleb(&mut out, file as u64);
-            }
-            if pos.column != column {
-                column = pos.column;
-                out.push(LNS_SET_COLUMN);
-                uleb(&mut out, column as u64);
-            }
-            let line_delta = pos.line as i32 - line;
-            let pc_delta = offset - at;
-            line = pos.line as i32;
-            at = offset;
-            let special = (line_delta - LINE_BASE) as i64 + LINE_RANGE as i64 * pc_delta as i64 + OPCODE_BASE as i64;
-            if (LINE_BASE..LINE_BASE + LINE_RANGE).contains(&line_delta) && special <= 255 {
-                out.push(special as u8);
-            } else {
-                out.push(LNS_ADVANCE_PC);
-                uleb(&mut out, pc_delta as u64);
-                out.push(LNS_ADVANCE_LINE);
-                sleb(&mut out, line_delta as i64);
-                out.push(LNS_COPY);
-            }
+        if at.file + 1 != self.file {
+            out.push(LNS_SET_FILE);
+            uleb(out, at.file as u64 + 1);
         }
+        if at.column != self.column {
+            out.push(LNS_SET_COLUMN);
+            uleb(out, at.column as u64);
+        }
+        let line_delta = at.line as i32 - self.line;
+        let pc_delta = offset - self.at;
+        let special = (line_delta - LINE_BASE) as i64 + LINE_RANGE as i64 * pc_delta as i64 + OPCODE_BASE as i64;
+        if (LINE_BASE..LINE_BASE + LINE_RANGE).contains(&line_delta) && special <= 255 {
+            out.push(special as u8);
+        } else {
+            out.push(LNS_ADVANCE_PC);
+            uleb(out, pc_delta as u64);
+            out.push(LNS_ADVANCE_LINE);
+            sleb(out, line_delta as i64);
+            out.push(LNS_COPY);
+        }
+        self.start_after(offset, at);
+    }
+    pub fn end(&self, out: &mut Vec<u8>, size: u32) {
         out.push(LNS_ADVANCE_PC);
-        uleb(&mut out, f.code.bytes.len() as u64 - at as u64);
+        uleb(out, (size - self.at) as u64);
         out.extend([0, 1, LNE_END_SEQUENCE]);
     }
-    out
+}
+
+pub const FRAME_ADDRESS: usize = 8;
+
+pub fn put_frame(code: &Code, out: &mut Vec<u8>) {
+    sized_entry(frame_entry(code), out);
 }
 
 fn sized_entry(mut body: Vec<u8>, out: &mut Vec<u8>) {
@@ -135,7 +127,7 @@ fn sized_entry(mut body: Vec<u8>, out: &mut Vec<u8>) {
     out.extend(body);
 }
 
-fn common_frame_entry() -> Vec<u8> {
+pub fn common_frame_entry() -> Vec<u8> {
     let mut body = u32::MAX.to_le_bytes().to_vec();
     body.extend([1, 0, 1]);
     sleb(&mut body, -8);
@@ -229,8 +221,7 @@ enum FrameChange {
     Enters,
 }
 
-fn frame_entry(f: &Function<'_>) -> Vec<u8> {
-    let c = &f.code;
+fn frame_entry(c: &Code) -> Vec<u8> {
     let bare_entry = c.unframed.first().is_some_and(|r| r.0 == 0);
     let frameless = bare_entry && c.prologue == 0;
     let mut steps = vec![];
@@ -252,18 +243,18 @@ fn frame_entry(f: &Function<'_>) -> Vec<u8> {
         steps.push((at, step));
     }
     let mut body = 0u32.to_le_bytes().to_vec();
-    body.extend(f.address.to_le_bytes());
+    body.extend(0u64.to_le_bytes());
     body.extend((c.bytes.len() as u64).to_le_bytes());
     let mut rules = FrameRules { body, at: 0, saved, depth };
     if frameless {
         return rules.body;
     }
     let mut changes = vec![(c.prologue, FrameChange::Starts)];
-    for &(start, end) in c.unframed {
+    for &(start, end) in &c.unframed {
         changes.push((start, FrameChange::Leaves));
         changes.push((end, FrameChange::Enters));
     }
-    changes.retain(|c| c.1 == FrameChange::Starts || c.0 != f.code.prologue && c.0 != 0 && c.0 < f.code.bytes.len() as u32);
+    changes.retain(|x| x.1 == FrameChange::Starts || x.0 != c.prologue && x.0 != 0 && x.0 < c.bytes.len() as u32);
     changes.sort_by_key(|c| c.0);
     let mut inside = false;
     for (at, change) in changes {
@@ -283,15 +274,7 @@ fn frame_entry(f: &Function<'_>) -> Vec<u8> {
     rules.body
 }
 
-fn frame_entries(functions: &[Function<'_>]) -> Vec<u8> {
-    let mut out = vec![];
-    for f in functions {
-        sized_entry(frame_entry(f), &mut out);
-    }
-    out
-}
-
-fn compile_unit(sources: &SourceMap, text_address: u64, text_size: u64) -> (Vec<u8>, Vec<u8>) {
+pub fn compile_unit(sources: &SourceMap, text_address: u64, text_size: u64) -> (Vec<u8>, Vec<u8>) {
     const TAG_COMPILE_UNIT: u8 = 0x11;
     const AT_NAME: u8 = 0x03;
     const AT_STMT_LIST: u8 = 0x10;
@@ -324,11 +307,10 @@ fn compile_unit(sources: &SourceMap, text_address: u64, text_size: u64) -> (Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dream_x64::obj::Code;
 
     fn rules(code: &[&[u8]], frame_size: u32, prologue: u32, unframed: &[(u32, u32)]) -> Vec<u8> {
         let c = Code { bytes: code.concat(), frame_size, prologue, unframed: unframed.to_vec(), ..Default::default() };
-        frame_entry(&Function { address: 0, code: &CodeRef::from(&c) })[20..].to_vec()
+        frame_entry(&c)[20..].to_vec()
     }
 
     #[test]

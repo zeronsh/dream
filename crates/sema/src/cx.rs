@@ -113,6 +113,7 @@ pub struct State {
     pub trait_methods: FxHashMap<Symbol, Vec<(DefId, DefId)>>,
     pub lang: LangIds,
     pub old: Extent,
+    pub mentions: Vec<crate::signatures::Mention>,
 }
 impl Default for State {
     fn default() -> State {
@@ -132,6 +133,7 @@ impl Default for State {
             trait_methods: FxHashMap::default(),
             lang: LangIds::NONE,
             old: Extent::default(),
+            mentions: vec![],
         }
     }
 }

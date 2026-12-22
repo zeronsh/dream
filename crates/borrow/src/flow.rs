@@ -1,8 +1,9 @@
 use crate::handlers::Handlers;
 use crate::props::{self, LENDS, Props, is_scalar};
-use dream_base::{FxHashMap, Symbol, sym};
+use dream_base::{FxHashMap, Slots, Symbol, sym};
+use dream_thir::reads::{Reads, replay};
 use dream_thir::*;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub type Sources = u128;
 pub type Sink = [Sources; 3];
@@ -584,30 +585,45 @@ pub fn bits(mut m: u64) -> impl Iterator<Item = usize> {
 
 pub struct Flows<'p> {
     pub bodies: &'p dyn Bodies,
-    of_def: Vec<OnceLock<Box<Flow>>>,
-    pinned: Vec<OnceLock<bool>>,
-    skipped: Vec<OnceLock<u64>>,
+    of_def: Slots<Box<Flow>>,
+    pinned: Slots<(bool, Reads)>,
+    skipped: Slots<(u64, Reads)>,
     handlers: OnceLock<Handlers>,
-    pub loses: Mutex<FxHashMap<(DefId, u32), bool>>,
+    loses: Mutex<FxHashMap<(DefId, u32), (bool, Arc<Reads>)>>,
 }
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
-        fn slots<T>(p: &Program) -> Vec<OnceLock<T>> {
-            (0..p.defs.len()).map(|_| OnceLock::new()).collect()
-        }
-        Flows { bodies, of_def: slots(p), pinned: slots(p), skipped: slots(p), handlers: OnceLock::new(), loses: Mutex::default() }
+        let n = p.defs.len();
+        Flows { bodies, of_def: Slots::new(n), pinned: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default() }
     }
     pub fn handlers(&self, p: &Program) -> &Handlers {
         self.handlers.get_or_init(|| Handlers::new(p))
     }
     pub fn pinned(&self, d: DefId) -> Option<bool> {
-        self.pinned[d.0 as usize].get().copied()
+        self.pinned.get(d.0 as usize).map(|(pinned, reads)| {
+            replay(reads);
+            *pinned
+        })
     }
-    pub fn set_pinned(&self, d: DefId, pinned: bool) {
-        let _ = self.pinned[d.0 as usize].set(pinned);
+    pub fn set_pinned(&self, d: DefId, pinned: bool, reads: Reads) {
+        self.pinned.set(d.0 as usize, (pinned, reads));
     }
-    pub fn skipped(&self, d: DefId) -> &OnceLock<u64> {
-        &self.skipped[d.0 as usize]
+    pub fn skipped(&self, d: DefId) -> Option<u64> {
+        self.skipped.get(d.0 as usize).map(|(skipped, reads)| {
+            replay(reads);
+            *skipped
+        })
+    }
+    pub fn set_skipped(&self, d: DefId, skipped: u64, reads: Reads) {
+        self.skipped.set(d.0 as usize, (skipped, reads));
+    }
+    pub fn loses(&self, key: (DefId, u32)) -> Option<bool> {
+        let (loses, reads) = self.loses.lock().unwrap().get(&key).cloned()?;
+        replay(&reads);
+        Some(loses)
+    }
+    pub fn set_loses(&self, key: (DefId, u32), loses: bool, reads: Reads) {
+        self.loses.lock().unwrap().insert(key, (loses, Arc::new(reads)));
     }
     pub fn contract(p: &Program, d: DefId) -> (DefId, bool) {
         let Some(i) = p.impls.get(&p.defs[d].parent) else { return (d, false) };
@@ -620,7 +636,7 @@ impl<'p> Flows<'p> {
         (declared.unwrap_or(d), declared.is_some() && matches!(i.of, ImplOf::Service(..)))
     }
     pub fn of(&self, p: &Program, props: &mut Props, d: DefId) -> &Flow {
-        self.of_def[d.0 as usize].get_or_init(|| {
+        self.of_def.get_or_init(d.0 as usize, || {
             let (contract, is_handler) = Flows::contract(p, d);
             let handler = is_handler.then(|| p.sig(d));
             let allocates = p.lang.items.get(&sym::ALLOC) == Some(&p.defs[contract].parent);

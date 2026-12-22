@@ -1,8 +1,8 @@
 use crate::*;
 use dream_cpu::{Feature, Features, Leaf};
 use dream_base::{IndexVec, Span};
-use dream_ir::{FuncAttrs, FuncId, Global, GlobalId, Sig, Sym};
-use dream_x64::obj::{RelocKind, RelocTarget};
+use dream_ir::{FuncAttrs, FuncId, Global, GlobalId, Sig, Sym, TrapCode};
+use dream_x64::obj::{Reloc, RelocKind, RelocTarget};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -29,8 +29,7 @@ impl Case {
         self.at(f).relocs.push(Reloc { offset, kind, target, addend });
     }
     fn link(&self, options: Options) -> Result<Vec<u8>, LinkError> {
-        let code: Vec<_> = self.code.iter().map(|c| c.as_ref().map(CodeRef::from)).collect();
-        link(&Program { module: &self.module, code: &code, sources: &self.sources }, options)
+        link(&Program { module: &self.module, code: &self.code, sources: &self.sources }, options)
     }
     fn run(&self) -> (i32, String, String) {
         self.run_with(Options::default())
@@ -272,8 +271,7 @@ fn computes_stack_needs() {
         code.callees = callees.iter().map(|c| FuncId(*c)).collect();
         code.has_indirect_calls = *indirect;
     }
-    let code: Vec<_> = c.code.iter().map(|c| c.as_ref().map(CodeRef::from)).collect();
-    assert_eq!(stack_needs(&code), [Some(112), Some(64), Some(104), Some(40), None, None, None, None, None]);
+    assert_eq!(stack_needs(&c.code), [Some(112), Some(64), Some(104), Some(40), None, None, None, None, None]);
 
     let load_need = [0x8b, 0x3c, 0x25, 0, 0, 0, 0];
     c.at(FuncId(0)).bytes = [&load_need[..], &EXIT].concat();
@@ -384,4 +382,54 @@ fn special_files_are_never_removed() {
     assert!(path.exists());
     drop(socket);
     std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn pieces_after_an_edit_link_like_new_ones() {
+    let old = "fn a() {\n  x\n  y\n}\nfn b() {\n  z\n}\nfn c() {\n  w w\n}\n";
+    let other = "fn far() {\n  q\n}\n";
+    let build = |texts: [&str; 2], long: bool, moved: &dyn Fn(usize, usize) -> usize| {
+        let mut c = Case::default();
+        c.sources.add("a.dream", "a", texts[0]);
+        c.sources.add("other.dream", "other", texts[1]);
+        let base = [1, 2 + texts[0].len()];
+        let span = |file: usize, text: &str, nth: usize| {
+            let at = [old, other][file].match_indices(text).nth(nth).unwrap().0;
+            let at = (base[file] + moved(file, at)) as u32;
+            Span::new(at, at + 1)
+        };
+        let spans = [
+            vec![span(0, "x", 0), span(0, "y", 0)],
+            vec![span(0, "z", 0), Span::NONE],
+            vec![span(0, "w", 1), span(0, "w", 0)],
+            vec![span(1, "q", 0)],
+            vec![span(1, "q", 0), span(0, "w", 0)],
+            vec![Span::NONE, span(0, "w", 0)],
+            vec![],
+        ];
+        for (i, spans) in spans.iter().enumerate() {
+            let f = c.function(&format!("f{i}"), &[&[0x53], &vec![0x90; if long && i == 0 { 90 } else { 40 }]]);
+            let code = c.at(f);
+            code.traps = spans.iter().enumerate().map(|(k, s)| (k as u32 * 9 + 3, TrapCode::Bounds, *s)).collect();
+            code.lines = spans.iter().enumerate().map(|(k, s)| (k as u32 * 11, *s)).collect();
+        }
+        for i in 1..7 {
+            c.reloc(FuncId(0), i * 5, RelocKind::Pc32, RelocTarget::Sym(Sym::Func(FuncId(if long { 7 - i } else { i }))), -4);
+        }
+        c
+    };
+    let options = Options { debug_info: true, ..Options::default() };
+    let first = build([old, other], false, &|_, at| at);
+    let pieces = Pieces::new(&Program { module: &first.module, code: &first.code, sources: &first.sources }, true);
+    let from = old.find('y').unwrap();
+    for (new, lines, long) in [("y\n  y2\n\n", 3, true), ("y", 0, true), ("yyyy", 0, false), ("", -1, true)] {
+        let removed = if lines < 0 { 2 } else { 1 };
+        let text = format!("{}{new}{}", &old[..from], &old[from + removed..]);
+        let after = build([&text, other], long, &|file, at| if file == 0 && at > from { at + new.len() - removed } else { at });
+        let program = Program { module: &after.module, code: &after.code, sources: &after.sources };
+        let mut pieces = pieces.clone();
+        let edit = Edit { start: from as u32 + 1, end: (from + 3) as u32, end_of_file: old.len() as u32 + 1, lines };
+        pieces.update(&program, &[FuncId(0)], &[edit]);
+        assert!(link_pieces(&program, &pieces, options) == link(&program, options), "{new:?}");
+    }
 }

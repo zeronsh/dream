@@ -5,6 +5,7 @@ use dream_base::par::Queue;
 use dream_base::{BitSet, Diag, FxHashMap, Hash128, SourceMap, Span, Symbol};
 use dream_ir::{FuncId, Global, GlobalId, Sym, Type};
 use dream_sema::resolve;
+use dream_thir::reads::{Read, Reads, note, replay, separately, tracked};
 use dream_thir::*;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -62,19 +63,41 @@ pub struct InstKey {
 pub struct Inst {
     pub key: InstKey,
     pub abi: &'static FnAbi,
+    pub reads: Reads,
 }
 
 const SHARDS: usize = 32;
+impl Shared {
+    pub(crate) fn layout_shard(&self, ty: Ty) -> &Mutex<FxHashMap<Ty, Lay>> {
+        &self.layouts[ty.0 as usize % SHARDS]
+    }
+}
 pub const TEST_TABLE: u32 = 1;
 
-type ConstKey = (DefId, Tys, u32);
+pub type ConstKey = (DefId, Tys, u32);
+pub type Image = Option<Arc<crate::consts::ConstImage>>;
 
 pub struct Shared {
-    layouts: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
+    pub(crate) layouts: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
     lazy: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
     handlers: BitSet,
-    infos: Vec<std::sync::OnceLock<crate::scan::Info>>,
-    pub images: Mutex<FxHashMap<ConstKey, Option<Arc<crate::consts::ConstImage>>>>,
+    pub(crate) infos: dream_base::Slots<crate::scan::Info>,
+    pub images: Mutex<FxHashMap<ConstKey, (Image, Arc<Reads>)>>,
+}
+
+#[derive(Default)]
+pub struct Tables {
+    pub(crate) insts: [Mutex<FxHashMap<InstKey, FuncId>>; SHARDS],
+    pub(crate) table: RwLock<Vec<&'static Inst>>,
+    pub(crate) globals: Mutex<Globals>,
+    pub(crate) consts: Mutex<FxHashMap<ConstKey, (Option<GlobalId>, Arc<Reads>)>>,
+    pub stack_needs: Mutex<Vec<(FuncId, GlobalId)>>,
+    pub(crate) machines: Mutex<FxHashMap<Ty, Arc<crate::machine::Machine>>>,
+}
+impl Tables {
+    pub(crate) fn shard(key: &InstKey) -> usize {
+        (key.def.0 as usize ^ key.args.len()) % SHARDS
+    }
 }
 
 pub struct Cx<'a> {
@@ -84,13 +107,8 @@ pub struct Cx<'a> {
     pub opts: Opts,
     pub lang: LangIds,
     pub shared: Arc<Shared>,
-    insts: [Mutex<FxHashMap<InstKey, FuncId>>; SHARDS],
-    table: RwLock<Vec<&'static Inst>>,
+    pub t: Tables,
     pub queue: Queue<FuncId>,
-    globals: Mutex<Globals>,
-    consts: Mutex<FxHashMap<ConstKey, Option<GlobalId>>>,
-    pub stack_needs: Mutex<Vec<(FuncId, GlobalId)>>,
-    machines: Mutex<FxHashMap<Ty, Arc<crate::machine::Machine>>>,
     pub diags: Mutex<Vec<Diag>>,
 }
 
@@ -99,7 +117,22 @@ pub type Fill<'f> = dyn Fn(DefId, Tys) -> Option<Tys> + 'f;
 #[derive(Default)]
 pub struct Globals {
     pub list: Vec<Global>,
-    by_content: FxHashMap<Hash128, GlobalId>,
+    pub(crate) by_content: FxHashMap<Hash128, GlobalId>,
+}
+
+impl Globals {
+    pub(crate) fn content(g: &Global, name: &str) -> Hash128 {
+        let mut h = StableHasher::default();
+        h.bytes(&g.data).u64(g.zeroed).u64(g.align_log2 as u64).u64(g.writable as u64).str(if g.writable { name } else { "" });
+        for (o, s, a) in &g.relocs {
+            h.u32(*o).u64(*a as u64);
+            match s {
+                Sym::Func(f) => h.u64(1 << 32 | f.0 as u64),
+                Sym::Global(g) => h.u64(g.0 as u64),
+            };
+        }
+        h.finish()
+    }
 }
 
 pub enum Word {
@@ -119,15 +152,15 @@ impl<'a> Cx<'a> {
             layouts: Default::default(),
             lazy: Default::default(),
             handlers,
-            infos: (0..p.defs.len()).map(|_| std::sync::OnceLock::new()).collect(),
+            infos: dream_base::Slots::new(p.defs.len()),
             images: Mutex::default(),
         };
-        Cx::with(p, bodies, sources, opts, LangIds::load(p), Arc::new(shared))
+        Cx::with(p, bodies, sources, opts, LangIds::load(p), Arc::new(shared), Tables::default())
     }
     pub fn child(cx: &Cx<'a>) -> Cx<'a> {
-        Cx::with(cx.p, cx.bodies, cx.sources, cx.opts, cx.lang, cx.shared.clone())
+        Cx::with(cx.p, cx.bodies, cx.sources, cx.opts, cx.lang, cx.shared.clone(), Tables::default())
     }
-    fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, shared: Arc<Shared>) -> Cx<'a> {
+    pub(crate) fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, shared: Arc<Shared>, t: Tables) -> Cx<'a> {
         Cx {
             p,
             bodies,
@@ -135,13 +168,8 @@ impl<'a> Cx<'a> {
             opts,
             lang,
             shared,
-            insts: Default::default(),
-            table: RwLock::default(),
+            t,
             queue: Queue::default(),
-            globals: Mutex::default(),
-            consts: Mutex::default(),
-            stack_needs: Mutex::default(),
-            machines: Mutex::default(),
             diags: Mutex::default(),
         }
     }
@@ -151,17 +179,8 @@ impl<'a> Cx<'a> {
 
     pub fn global(&self, g: Global) -> GlobalId {
         debug_assert!(g.relocs.is_sorted_by_key(|r| r.0));
-        let mut h = StableHasher::default();
-        h.bytes(&g.data).u64(g.zeroed).u64(g.align_log2 as u64).u64(g.writable as u64).str(if g.writable { &g.name } else { "" });
-        for (o, s, a) in &g.relocs {
-            h.u32(*o).u64(*a as u64);
-            match s {
-                Sym::Func(f) => h.u64(1 << 32 | f.0 as u64),
-                Sym::Global(g) => h.u64(g.0 as u64),
-            };
-        }
-        let key = h.finish();
-        let mut t = self.globals.lock().unwrap();
+        let key = Globals::content(&g, &g.name);
+        let mut t = self.t.globals.lock().unwrap();
         if let Some(id) = t.by_content.get(&key) {
             return *id;
         }
@@ -171,10 +190,10 @@ impl<'a> Cx<'a> {
         id
     }
     pub fn global_snapshot(&self) -> Vec<Global> {
-        self.globals.lock().unwrap().list.clone()
+        self.t.globals.lock().unwrap().list.clone()
     }
     pub fn global_word(&self, g: GlobalId, off: usize, len: usize) -> Option<Word> {
-        let t = self.globals.lock().unwrap();
+        let t = self.t.globals.lock().unwrap();
         let g = t.list.get(g.0 as usize)?;
         if g.writable {
             return None;
@@ -190,16 +209,16 @@ impl<'a> Cx<'a> {
         Some(Word::Bytes(u64::from_le_bytes(w)))
     }
     pub fn reserve_global(&self) -> GlobalId {
-        let mut t = self.globals.lock().unwrap();
+        let mut t = self.t.globals.lock().unwrap();
         t.list.push(Global { writable: true, ..Global::default() });
         GlobalId(t.list.len() as u32 - 1)
     }
     pub fn fill_global(&self, id: GlobalId, g: Global) {
         debug_assert!(g.relocs.is_sorted_by_key(|r| r.0));
-        self.globals.lock().unwrap().list[id.0 as usize] = g;
+        self.t.globals.lock().unwrap().list[id.0 as usize] = g;
     }
     pub fn stack_need(&self, f: FuncId) -> GlobalId {
-        let mut needs = self.stack_needs.lock().unwrap();
+        let mut needs = self.t.stack_needs.lock().unwrap();
         if let Some(n) = needs.iter().find(|n| n.0 == f) {
             return n.1;
         }
@@ -213,26 +232,32 @@ impl<'a> Cx<'a> {
     }
 
     pub fn cached_const(&self, k: ConstKey) -> Option<Option<GlobalId>> {
-        self.consts.lock().unwrap().get(&k).copied()
+        let known = self.t.consts.lock().unwrap();
+        let (v, reads) = known.get(&k)?;
+        replay(reads);
+        Some(*v)
     }
-    pub fn store_const(&self, k: ConstKey, v: Option<GlobalId>) -> Option<GlobalId> {
-        *self.consts.lock().unwrap().entry(k).or_insert(v)
+    pub fn store_const(&self, k: ConstKey, v: Option<GlobalId>, reads: Arc<Reads>) -> Option<GlobalId> {
+        self.t.consts.lock().unwrap().entry(k).or_insert((v, reads)).0
     }
 
     pub fn inst(&self, key: InstKey) -> (FuncId, &'static FnAbi) {
-        let shard = &self.insts[(key.def.0 as usize ^ key.args.len()) % SHARDS];
+        let shard = &self.t.insts[Tables::shard(&key)];
         let known = shard.lock().unwrap().get(&key).copied();
         if let Some(id) = known {
-            return (id, self.inst_of(id).abi);
+            let inst = self.inst_of(id);
+            replay(&inst.reads);
+            return (id, inst.abi);
         }
-        let abi: &'static FnAbi = Box::leak(Box::new(abi::of(self, key)));
+        let (abi, reads) = tracked(|| abi::of(self, key));
+        let abi: &'static FnAbi = Box::leak(Box::new(abi));
         let mut s = shard.lock().unwrap();
         if let Some(id) = s.get(&key) {
             return (*id, self.inst_of(*id).abi);
         }
         let id = {
-            let mut t = self.table.write().unwrap();
-            t.push(Box::leak(Box::new(Inst { key, abi })));
+            let mut t = self.t.table.write().unwrap();
+            t.push(Box::leak(Box::new(Inst { key, abi, reads })));
             FuncId(t.len() as u32 - 1)
         };
         s.insert(key, id);
@@ -248,23 +273,25 @@ impl<'a> Cx<'a> {
         (id, abi)
     }
     pub fn inst_of(&self, id: FuncId) -> &'static Inst {
-        self.table.read().unwrap()[id.0 as usize]
+        self.t.table.read().unwrap()[id.0 as usize]
     }
     pub fn inst_count(&self) -> usize {
-        self.table.read().unwrap().len()
+        self.t.table.read().unwrap().len()
     }
     pub fn info(&self, d: DefId) -> &crate::scan::Info {
-        self.shared.infos[d.0 as usize].get_or_init(|| crate::scan::scan(self.p, self.bodies, d))
+        self.p.changeable.note_summary(d);
+        self.shared.infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, d)).0)
     }
 
     pub fn layout(&self, ty: Ty) -> Lay {
         let shard = &self.shared.layouts[ty.0 as usize % SHARDS];
-        if let Some(l) = shard.lock().unwrap().get(&ty) {
+        let known = shard.lock().unwrap().get(&ty).copied();
+        if let Some(l) = known {
+            replay(&l.reads);
             return l;
         }
-        let mut l = self.compute_layout(ty);
-        l.size = l.size.min(TOO_LARGE);
-        let l: Lay = Box::leak(Box::new(l));
+        let (l, reads) = tracked(|| self.compute_layout(ty));
+        let l: Lay = Box::leak(Box::new(Layout { reads, size: l.size.min(TOO_LARGE), ..l }));
         shard.lock().unwrap().entry(ty).or_insert(l)
     }
 
@@ -277,13 +304,15 @@ impl<'a> Cx<'a> {
         if matches!(ty.kind(), TyKind::Opaque(..)) { self.unsized_layout(ty) } else { self.layout(ty) }
     }
     pub fn keep_machine(&self, ty: Ty, m: crate::machine::Machine) -> Arc<crate::machine::Machine> {
-        self.machines.lock().unwrap().entry(ty).or_insert_with(|| Arc::new(m)).clone()
+        self.t.machines.lock().unwrap().entry(ty).or_insert_with(|| Arc::new(m)).clone()
     }
     pub fn lacks_handlers(&self, d: DefId, args: Tys) -> bool {
         args.len() < self.generic_count(d) + self.needs(d, args).len()
     }
     pub fn known_machine(&self, ty: Ty) -> Option<Arc<crate::machine::Machine>> {
-        self.machines.lock().unwrap().get(&ty).cloned()
+        let m = self.t.machines.lock().unwrap().get(&ty).cloned()?;
+        replay(&m.reads);
+        Some(m)
     }
     pub fn machine(&self, ty: Ty) -> Arc<crate::machine::Machine> {
         self.layout(ty);
@@ -293,6 +322,9 @@ impl<'a> Cx<'a> {
         self.p.tests.iter().copied().filter(|t| self.bodies.body(*t).is_some()).collect()
     }
     pub fn place_of(&self, span: Span) -> String {
+        if !self.p.changeable.first.is_none() {
+            note(Read::line(span.lo));
+        }
         self.sources.loc(span.lo).map_or(String::new(), |l| format!("{}:{}", l.file.path.display(), l.line))
     }
     pub fn item_type(&self, d: DefId, args: Tys) -> Ty {
@@ -319,7 +351,7 @@ impl<'a> Cx<'a> {
                 if !l.ssa {
                     return pointer(NONNULL);
                 }
-                Layout { ty, size: l.size, align: l.align, ssa: true, dead: l.dead, comps: l.comps.clone(), niche: l.niche, kind: l.kind.clone() }
+                Layout { ty, size: l.size, align: l.align, ssa: true, dead: l.dead, comps: l.comps.clone(), niche: l.niche, kind: l.kind.clone(), reads: Reads::default() }
             }
             TyKind::Never => empty(ty, true),
             TyKind::Array(t, n) => array(ty, self.layout(t), n.as_const().unwrap_or(0) as u64),

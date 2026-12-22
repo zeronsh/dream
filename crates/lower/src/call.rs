@@ -142,7 +142,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if l.zero() {
                 return Self::unit();
             }
-            if self.cx.bodies.body(def).is_none() {
+            if self.cx.bodies.contract(def).is_none() {
                 self.unsupported(&format!("checking `{}` at run time", self.cx.p.path(def)));
                 return self.dead_place(l);
             }
@@ -314,7 +314,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     fn should_splice(&self, def: DefId, args: Tys, ops: &[Operand]) -> bool {
         let sig = self.cx.p.sig(def);
-        if !self.cx.opts.inline || self.cx.bodies.body(def).is_none() || sig.inline == InlineHint::Never || sig.cold || self.splices > MAX_SPLICES {
+        if !self.cx.opts.inline || self.cx.bodies.contract(def).is_none() || sig.inline == InlineHint::Never || sig.cold || self.splices > MAX_SPLICES {
             return false;
         }
         if self.active.len() >= MAX_DEPTH || self.active.iter().filter(|d| **d == def).count() > 1 {
@@ -323,7 +323,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let info = self.cx.info(def);
         if !sig.fails.is_empty() {
             let homeless = |p: &LocalId, o: &Operand| o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..)) && info.pinned.contains(p.0 as usize);
-            if self.cx.bodies.body(def).is_some_and(|b| b.params.iter().zip(ops).any(|(p, o)| homeless(p, o))) {
+            if self.cx.bodies.contract(def).is_some_and(|b| b.params.iter().zip(ops).any(|(p, o)| homeless(p, o))) {
                 return false;
             }
         }

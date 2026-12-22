@@ -1,6 +1,7 @@
 use crate::check::{Checker, Shared};
 use crate::flow;
 use crate::path::Path;
+use dream_thir::reads::tracked;
 use dream_thir::*;
 use std::cell::RefCell;
 
@@ -20,7 +21,7 @@ impl Checker<'_> {
         if once_params(Some(sig)) >> param & 1 == 0 || sig.generator.is_some() {
             return false;
         }
-        if let Some(known) = self.flows.skipped(def).get() {
+        if let Some(known) = self.flows.skipped(def) {
             return known >> param & 1 == 0;
         }
         let Some(body) = self.flows.bodies.body(def) else { return false };
@@ -28,13 +29,16 @@ impl Checker<'_> {
             return false;
         }
         OPEN.with_borrow_mut(|o| o.push(def));
-        let skipped = crate::check_body(self.p, self.flows, &mut Shared::default(), def, body).skipped;
+        let (skipped, reads) = tracked(|| {
+            self.flows.bodies.body(def);
+            crate::check_body(self.p, self.flows, &mut Shared::default(), def, body).skipped
+        });
         let outermost = OPEN.with_borrow_mut(|o| {
             o.pop();
             o.is_empty()
         });
         if skipped == 0 || outermost {
-            let _ = self.flows.skipped(def).set(skipped);
+            self.flows.set_skipped(def, skipped, reads);
         }
         skipped >> param & 1 == 0
     }

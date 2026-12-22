@@ -7,17 +7,24 @@ use crate::layout::*;
 use crate::ssa::*;
 use dream_base::FxHashMap;
 use dream_ir::{Function, Sig, Sym, Type};
+use dream_thir::reads::{Reads, separately};
 use dream_thir::*;
 
 pub struct Compiled {
     pub f: Function,
     pub sigs: Vec<Sig>,
+    pub reads: Reads,
 }
 
 pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
+    let (c, reads) = separately(|| translate(cx, cache, key));
+    Compiled { reads, ..c }
+}
+
+fn translate(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     if key.part == Part::Next {
         let m = cx.machine(Ty::new(TyKind::Opaque(key.def, key.args)));
-        return Compiled { f: m.f.clone(), sigs: m.sigs.clone() };
+        return Compiled { f: m.f.clone(), sigs: m.sigs.clone(), reads: Reads::default() };
     }
     let abi = cx.inst(key).1;
     let mut fx = Fx::new(cx, cache, abi);
@@ -37,7 +44,7 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     }
     let Fx { b, sigs, .. } = fx;
     let (f, forward) = b.take();
-    Compiled { f: crate::finish::finish(f, &forward, &mut [], &mut []), sigs }
+    Compiled { f: crate::finish::finish(f, &forward, &mut [], &mut []), sigs, reads: Reads::default() }
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
@@ -318,15 +325,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 }
 
-pub fn assemble_names(cx: &Cx, order: &[dream_ir::FuncId]) -> Vec<String> {
+pub fn assemble_names(cx: &Cx, order: &[dream_ir::FuncId]) -> Vec<(usize, String)> {
     let mut seen: FxHashMap<String, u32> = FxHashMap::default();
     order
         .iter()
         .map(|f| {
             let name = cx.name_of(&cx.inst_of(*f).key);
-            let n = seen.entry(name.clone()).or_insert(0);
-            *n += 1;
-            if *n == 1 { name } else { format!("{name}#{n}") }
+            (name.len(), number(&mut seen, name))
         })
         .collect()
+}
+pub fn number(seen: &mut FxHashMap<String, u32>, mut name: String) -> String {
+    let n = seen.entry(name.clone()).or_insert(0);
+    *n += 1;
+    if *n > 1 {
+        name += &format!("#{n}");
+    }
+    name
 }

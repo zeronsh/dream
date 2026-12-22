@@ -2,13 +2,17 @@ use crate::cli::{Cache, Command, Emit, Engine, Options};
 use crate::library::Library;
 use crate::modules::{Loaded, Loader, Stamp};
 use crate::timing::Timings;
-use crate::{EXIT_FAILURE, EXIT_INTERNAL, bench, checks, diagnostics, fingerprint, format, generate, process};
-use dream_base::{Hash128, SourceMap};
+use crate::state::{Found, Loading, State};
+use crate::{EXIT_FAILURE, EXIT_INTERNAL, bench, checks, diagnostics, fingerprint, format, generate, process, rebuild, state};
+use dream_base::image;
+use dream_base::{Diag, Hash128, SourceMap};
 use dream_prove::ledger::Ledger;
 use dream_store::{Kind, Store};
+use dream_thir::DefId;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::SystemTime;
 
 struct Project {
     file: PathBuf,
@@ -108,7 +112,7 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
     }
 }
 
-enum Built {
+pub enum Built {
     Program(Stamp),
     Printed,
     Counted(ExitCode),
@@ -118,7 +122,7 @@ enum Built {
 fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let project = Project::locate(o)?;
     let output = project.output(o);
-    let store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
+    let mut store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
     let build_key = if o.emit.is_empty() && !o.count_checks && !o.validate && !matches!(o.command, Command::Check | Command::Expand) { fingerprint::build_key(o, &project.file, &output) } else { None };
     if let (Some(store), Some(key)) = (&store, build_key)
         && let Some(shown) = fingerprint::current(store, key)
@@ -131,13 +135,37 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let files = project.files(o)?;
     let from_source = o.check_all || o.check_proofs || project.std.is_some() || std::env::var_os("DREAM_STD").is_some();
     let library = if from_source { Library::default() } else { timings.phase("std", Library::std)? };
+    let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| o.engine == Engine::Fast).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
+    let ledger = project.modules_root.join("dream.assume");
+    let whole = unsafe {
+        let asked = std::env::var_os(WHOLE_BUILD).is_some();
+        std::env::remove_var(WHOLE_BUILD);
+        asked
+    };
+    if let (Some(place), true, false) = (&place, store.is_some(), whole) {
+        match timings.phase("load", || place.load()) {
+            Loading::Nothing => {}
+            Loading::Broken => return Err(process::start_over(WHOLE_BUILD)),
+            Loading::State(state) => {
+                std::mem::forget(library);
+                let read = Stamp::of(&ledger);
+                let mut stamps = vec![];
+                let Some(built) = rebuild::rebuild(o, state, &ledger, store.as_ref().unwrap(), &output, timings, &mut stamps)? else { return Err(process::start_over(WHOLE_BUILD)) };
+                return finish(built, store.take().unwrap(), build_key, stamps, &ledger, read);
+            }
+        }
+    }
+    let began = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    if place.is_some() {
+        image::begin();
+    }
     let names = ManuallyDrop::new(library.names);
     let mut loader = Loader::new(&project.modules_root, project.std.clone(), library.loaded);
     let main = loader.loaded.asts.len();
     timings.phase("parse", || loader.load(&files, &[]))?;
     let mut loaded = ManuallyDrop::new(loader.loaded);
     timings.work(loaded.sources.files[main..].iter().map(|f| f.text.lines().count()).sum(), "lines");
-    loaded.stamps.push(root);
+    loaded.stamps.push(root.clone());
     if let (Some(ast), Some(file)) = (loaded.asts.get(main), loaded.sources.files.get(main)) {
         if o.emit.contains(&Emit::Tokens) {
             print!("{}", dream_parse::dump::tokens(ast, file.base));
@@ -146,35 +174,49 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
             print!("{}", dream_parse::dump::tree(ast, file.base));
         }
     }
-    if diagnostics::report(std::mem::take(&mut loaded.diags), &loaded.sources) {
+    let mut found = Found { parsed: std::mem::take(&mut loaded.diags), ..Found::default() };
+    if diagnostics::report(&found.parsed, &loaded.sources) {
         return Ok(Built::Nothing);
     }
-    let written_tokens = loaded.asts[main].tokens.len();
+    let written_tokens: Vec<usize> = loaded.asts[main..].iter().map(|a| a.tokens.len()).collect();
     let Loaded { asts, sources, .. } = &mut *loaded;
     let options = dream_expand::Options { record: o.command == Command::Expand, ..Default::default() };
     let expanded = timings.phase("expand", || dream_expand::expand_with(asts, sources, &names, options));
     timings.work(expanded.count, "macros");
     if o.command == Command::Expand {
-        print_expansions(o, &expanded.expansions, &asts[main], written_tokens, sources);
+        print_expansions(o, &expanded.expansions, &asts[main], written_tokens[0], sources);
     }
-    if diagnostics::report(expanded.diags, sources) {
+    found.expanded = expanded.diags;
+    if diagnostics::report(&found.expanded, sources) {
         return Ok(Built::Nothing);
     }
     if o.command == Command::Expand {
         return Ok(Built::Printed);
     }
-    let ledger = project.modules_root.join("dream.assume");
     let read = Stamp::of(&ledger);
-    let built = build_program(o, &ledger, files.len(), library.checked, &loaded, store.as_ref(), &output, timings);
+    let mut results = None;
+    let built = build_program(o, &ledger, files.len(), library.checked, &loaded, store.as_ref(), &output, timings, found, place.is_some(), &mut results);
     let Some(store) = store else { return built };
-    if let (Ok(Built::Program(program)), Some(key)) = (&built, build_key) {
+    let built = finish(built?, store, build_key, loaded.stamps.clone(), &ledger, read)?;
+    if let (Built::Program(_), Some(r), Some(place)) = (&built, results, place) {
+        let Results { checked, module, code, pieces, found, borrows, proofs, lowered } = r;
+        let looked_into = expanded.looked_into;
+        let state = State { loaded, checked, module, code, pieces, first_file: main, written_tokens, looked_into, outlines: vec![], found, borrows, proofs, lowered, began };
+        timings.phase("keep", || place.save(state, o.command != Command::Build));
+    }
+    Ok(built)
+}
+
+const WHOLE_BUILD: &str = "DREAM_WHOLE_BUILD";
+
+fn finish(built: Built, store: Store, key: Option<Hash128>, mut stamps: Vec<Stamp>, ledger: &Path, ledger_read: Stamp) -> Result<Built, String> {
+    if let (Built::Program(program), Some(key)) = (&built, key) {
         let mut written = vec![program.clone()];
-        let kept = Stamp::of(&ledger);
-        if kept == read { &mut loaded.stamps } else { &mut written }.push(kept);
-        fingerprint::record(&store, key, &diagnostics::shown(), &loaded.stamps, &written);
+        let kept = Stamp::of(ledger);
+        if kept == ledger_read { &mut stamps } else { &mut written }.push(kept);
+        fingerprint::record(&store, key, &diagnostics::shown(), &stamps, &written);
     }
     let committed = store.commit().map_err(|e| format!("cannot write the definition store: {e}"));
-    let built = built?;
     if matches!(built, Built::Program(_)) {
         committed?;
     }
@@ -203,7 +245,7 @@ fn print_expansions(o: &Options, expansions: &[dream_expand::Expansion], root: &
     }
 }
 
-fn keep_ledger(path: &Path, program: &dream_thir::Program, assumptions: &[dream_thir::Assumption], o: &Options) -> Result<Vec<dream_base::Diag>, String> {
+pub fn keep_ledger(path: &Path, program: &dream_thir::Program, assumptions: &[dream_thir::Assumption], o: &Options) -> Result<Vec<dream_base::Diag>, String> {
     let of_std = path.parent().is_some_and(is_std);
     if of_std && !(o.check_proofs && o.engine == Engine::Optimizing) {
         return Ok(vec![]);
@@ -220,7 +262,7 @@ fn keep_ledger(path: &Path, program: &dream_thir::Program, assumptions: &[dream_
     Ok(diags)
 }
 
-struct Proofs<'s>(&'s Store);
+pub struct Proofs<'s>(pub &'s Store);
 impl dream_prove::ProofCache for Proofs<'_> {
     fn get(&self, key: Hash128) -> Option<Vec<u8>> {
         self.0.get(dream_store::key(Kind::Proof, key)).map(<[u8]>::to_vec)
@@ -230,57 +272,97 @@ impl dream_prove::ProofCache for Proofs<'_> {
     }
 }
 
-fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema::Known, loaded: &Loaded, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<Built, String> {
+struct Results {
+    checked: ManuallyDrop<dream_sema::Known>,
+    module: dream_ir::Module,
+    code: Vec<Option<dream_x64::obj::Code>>,
+    pieces: dream_link::Pieces,
+    found: Found,
+    borrows: dream_borrow::Kept,
+    proofs: dream_prove::Kept,
+    lowered: dream_lower::Kept,
+}
+
+pub fn lower_options(o: &Options) -> dream_lower::Opts {
+    dream_lower::Opts { tests: o.command == Command::Test, check_facts: o.check_facts, ..Default::default() }
+}
+
+fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema::Known, loaded: &Loaded, store: Option<&Store>, output: &Path, timings: &mut Timings, mut found: Found, keep: bool, results: &mut Option<Results>) -> Result<Built, String> {
+    let sources = &loaded.sources;
     let first = library.program().defs.len();
     let options = dream_sema::Options { check_all: o.check_all, tested_files: if o.command == Command::Test { tested } else { 0 }, ..Default::default() };
-    let (checked, diags) = timings.phase("check", || dream_sema::check_after(library, &loaded.asts, &loaded.sources, options));
+    let (checked, diags) = timings.phase("check", || dream_sema::check_by_owner(library, &loaded.asts, sources, options));
+    found.checked = diags;
     let mut checked = ManuallyDrop::new(checked);
     let program = checked.program_mut();
+    if keep {
+        program.changeable.first = DefId(first as u32);
+    }
     let bodies = program.bodies.iter().skip(first).flatten().count();
     timings.work(bodies, "bodies");
     if o.emit.contains(&Emit::Thir) {
-        print!("{}", dream_sema::print::user_program(program, &loaded.sources));
+        print!("{}", dream_sema::print::user_program(program, sources));
     }
-    if diagnostics::report(diags, &loaded.sources) {
+    if diagnostics::report(&dream_sema::arrange(without_owners(&found.checked), sources), sources) {
         return Ok(Built::Nothing);
     }
-    let diags = timings.phase("borrow", || dream_borrow::check_from(program, first));
+    let users: Vec<DefId> = program.defs.ids().skip(first).collect();
+    let (diags, borrows) = timings.phase("borrow", || dream_borrow::check_tracked(program, &users));
+    found.borrowed = diags;
     timings.work(bodies, "bodies");
-    if diagnostics::report(diags, &loaded.sources) {
+    if diagnostics::report(&without_owners(&found.borrowed), sources) {
         return Ok(Built::Nothing);
     }
-    let options = dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine == Engine::Optimizing, first };
+    let options = prove_options(o, first);
     let proofs = store.map(Proofs);
-    let (diags, assumptions, stats) = timings.phase("prove", || dream_prove::prove_all(program, options, proofs.as_ref().map(|c| c as _)));
-    timings.work(stats.checks as usize, "checks");
-    if diagnostics::report(diags, &loaded.sources) || diagnostics::report(keep_ledger(ledger, program, &assumptions, o)?, &loaded.sources) {
+    let proven = timings.phase("prove", || dream_prove::prove_and_keep(program, options, proofs.as_ref().map(|c| c as _)));
+    (found.proven, found.assumptions) = (proven.diags, proven.assumptions);
+    timings.work(proven.stats.checks as usize, "checks");
+    if diagnostics::report(&without_owners(&found.proven), sources) || diagnostics::report(&keep_ledger(ledger, program, &found.assumptions, o)?, sources) {
         return Ok(Built::Nothing);
     }
     if o.emit.contains(&Emit::Checks) {
-        print!("{}", checks::unproven(program, &loaded.sources, o.check_all));
+        print!("{}", checks::unproven(program, sources, o.check_all));
     }
     if o.command == Command::Check {
-        let diags = timings.phase("constants", || dream_lower::check_constants(&program, &loaded.sources));
-        return Ok(if diagnostics::report(diags, &loaded.sources) { Built::Nothing } else { Built::Printed });
+        let diags = timings.phase("constants", || dream_lower::check_constants(&program, sources));
+        return Ok(if diagnostics::report(&diags, sources) { Built::Nothing } else { Built::Printed });
     }
-    let (mut module, diags) = timings.phase("lower", || dream_lower::lower(program, &loaded.sources, dream_lower::Opts { tests: o.command == Command::Test, check_facts: o.check_facts, ..Default::default() }));
+    let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, &*program, sources, lower_options(o)));
     timings.work(generate::instruction_count(&module), "insts");
-    if diagnostics::report(diags, &loaded.sources) {
+    if diagnostics::report(&diags, sources) {
         return Ok(Built::Nothing);
     }
-    if cfg!(debug_assertions)
-        && let Err(e) = dream_ir::verify::module(&module)
-    {
-        return Err(format!("internal compiler error: {e}"));
-    }
+    verify(|| dream_ir::verify::module(&module))?;
     generate::optimize(o, &mut module, timings);
     if o.emit.contains(&Emit::Checks) && o.engine == Engine::Optimizing {
-        print!("{}", checks::remaining(&module, &loaded.sources));
+        print!("{}", checks::remaining(&module, sources));
     }
     if o.count_checks {
         let counters = checks::Counters::insert(&mut module);
-        generate::executable(o, &module, &loaded.sources, None, output, timings)?;
-        return counters.run(output, &o.program_args, &loaded.sources).map(Built::Counted);
+        generate::executable(o, &module, sources, None, output, timings)?;
+        return counters.run(output, &o.program_args, sources).map(Built::Counted);
     }
-    generate::executable(o, &module, &loaded.sources, store, output, timings).map(Built::Program)
+    let (program, code, pieces) = generate::executable(o, &module, sources, store, output, timings)?;
+    if keep && diags.is_empty() && let Some(lowered) = lowered {
+        *results = Some(Results { checked, module, code, pieces, found, borrows, proofs: proven.kept, lowered });
+    }
+    Ok(Built::Program(program))
+}
+
+pub fn verify(check: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    if cfg!(debug_assertions)
+        && let Err(e) = check()
+    {
+        return Err(format!("internal compiler error: {e}"));
+    }
+    Ok(())
+}
+
+pub fn prove_options(o: &Options, first: usize) -> dream_prove::Options {
+    dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine == Engine::Optimizing, first }
+}
+
+pub fn without_owners(found: &[(DefId, Diag)]) -> Vec<Diag> {
+    found.iter().map(|f| f.1.clone()).collect()
 }

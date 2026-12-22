@@ -1,4 +1,4 @@
-use crate::source::Span;
+use crate::source::{SourceMap, Span};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 pub enum Severity {
@@ -55,6 +55,11 @@ impl Diag {
     pub fn without_marks(mut self) -> Diag {
         let texts = [&mut self.msg].into_iter().chain(self.labels.iter_mut().map(|l| &mut l.1)).chain(&mut self.notes);
         texts.filter(|t| t.contains('#')).for_each(|t| *t = as_written(t));
+        self
+    }
+    pub fn settled(mut self, sources: &SourceMap) -> Diag {
+        let places = self.labels.iter_mut().chain(&mut self.fix).map(|l| &mut l.0);
+        places.chain([&mut self.span]).for_each(|s| *s = sources.settled_span(*s));
         self
     }
     pub fn is_error(&self) -> bool {

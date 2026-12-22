@@ -1,6 +1,7 @@
 use crate::value::AdtId;
 use dream_ast::*;
 use dream_base::{FxHashMap, List, SourceMap, Symbol, sym};
+use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct ItemRef {
@@ -82,6 +83,7 @@ pub struct World<'a> {
     pub sm: &'a SourceMap,
     old: &'a Layer,
     new: Layer,
+    looked_into: Mutex<Vec<ItemRef>>,
 }
 
 const BUILTIN_ADTS: [(&str, &[(&str, &[&str])]); 7] = [
@@ -120,7 +122,7 @@ impl<'a> World<'a> {
         self.old.std_adts.get(&name).or_else(|| self.new.std_adts.get(&name)).copied()
     }
     pub fn new(asts: &'a [Ast], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default() };
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default() };
         if w.adt_count() == 0 {
             w.add_builtin_adts();
         }
@@ -133,6 +135,14 @@ impl<'a> World<'a> {
     }
     pub fn into_layer(self) -> Layer {
         self.new
+    }
+    pub fn look_into(&self, r: ItemRef) {
+        if r.file as usize >= self.old.files() {
+            self.looked_into.lock().unwrap().push(r);
+        }
+    }
+    pub fn looked_into(self) -> Vec<ItemRef> {
+        self.looked_into.into_inner().unwrap()
     }
     fn add_builtin_adts(&mut self) {
         for (name, variants) in BUILTIN_ADTS {

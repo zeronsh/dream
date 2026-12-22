@@ -1,6 +1,7 @@
 use crate::check::{Checker, Shared};
 use crate::flow::Flows;
 use dream_base::Span;
+use dream_thir::reads::tracked;
 use dream_thir::*;
 use std::cell::RefCell;
 
@@ -14,8 +15,8 @@ fn may_lose(p: &Program, flows: &Flows<'_>, f: DefId, param: u32) -> bool {
         return p.sig(f).never_loses >> param.min(63) & 1 == 0;
     }
     let key = (f, param);
-    if let Some(known) = flows.loses.lock().unwrap().get(&key) {
-        return *known;
+    if let Some(known) = flows.loses(key) {
+        return known;
     }
     if OPEN.with_borrow(|o| o.contains(&key)) {
         return false;
@@ -23,14 +24,17 @@ fn may_lose(p: &Program, flows: &Flows<'_>, f: DefId, param: u32) -> bool {
     OPEN.with_borrow_mut(|o| o.push(key));
     let mut shared = Shared::default();
     shared.props.linear_param = Some(param);
-    let found = crate::check_body(p, flows, &mut shared, f, body).diags;
+    let (found, reads) = tracked(|| {
+        flows.bodies.body(f);
+        crate::check_body(p, flows, &mut shared, f, body).diags
+    });
     let loses = found.iter().any(|d| matches!(&*d.code, "E0508" | "E0509" | "E0511" | "E0521"));
     let outermost = OPEN.with_borrow_mut(|o| {
         o.pop();
         o.is_empty()
     });
     if loses || outermost {
-        flows.loses.lock().unwrap().insert(key, loses);
+        flows.set_loses(key, loses, reads);
     }
     loses
 }

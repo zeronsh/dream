@@ -13,7 +13,7 @@ mod value;
 mod world;
 
 use apply::{Batch, FileState, Outcome};
-use dream_ast::{Ast, Token};
+use dream_ast::{Ast, ItemId, Token};
 use dream_base::{Diag, FileId, SourceMap, Span, Symbol};
 use eval::Evaluator;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -54,6 +54,7 @@ pub struct Expanded {
     pub diags: Vec<Diag>,
     pub expansions: Vec<Expansion>,
     pub count: usize,
+    pub looked_into: Vec<(u32, ItemId)>,
 }
 
 pub fn expand(asts: &mut [Ast], sm: &SourceMap) -> Vec<Diag> {
@@ -89,7 +90,9 @@ pub fn expand_with(asts: &mut [Ast], sm: &SourceMap, known: &Known, o: Options) 
         }
         let results = {
             let world = World::new(asts, sm, &known.0);
-            on_workers(&world, work, depth, &o)
+            let results = on_workers(&world, work, depth, &o);
+            out.looked_into.extend(world.looked_into().into_iter().map(|r| (r.file, r.item)));
+            results
         };
         work = vec![];
         for Outcome { ast, state, diags, expansions } in results {

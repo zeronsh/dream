@@ -1,6 +1,7 @@
 use crate::diagnostics;
 use crate::modules::{Loaded, Loader, all_of_std};
 use dream_base::image::{self, Saved};
+use dream_base::Hash128;
 use dream_store::compiler_identity;
 use dream_thir::{DefId, FnFlavor};
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ pub struct Library {
     pub loaded: Loaded,
     pub names: dream_expand::Known,
     pub checked: dream_sema::Known,
+    pub made: Option<Hash128>,
 }
 
 impl Library {
@@ -18,8 +20,9 @@ impl Library {
         let roots: [&dyn Saved; 3] = [dream_base::symbol::saved(), types, functions];
         let Some(identity) = compiler_identity() else { return Library::build() };
         let paths = image_paths();
-        if let Some(at) = paths.iter().find_map(|p| image::load(p, identity, &roots).ok()) {
-            return Ok(unsafe { std::ptr::read(at as *const Library) });
+        if let Some(found) = paths.iter().find_map(|p| image::load(p, identity, &roots).ok()) {
+            let library = unsafe { std::ptr::read(found.first as *const Library) };
+            return Ok(Library { made: Some(found.made), ..library });
         }
         let (built, recording) = image::record(&roots, || Library::build().map(|l| Box::into_raw(Box::new(l))));
         let library = built?;
@@ -44,14 +47,14 @@ impl Library {
             diags.extend(dream_prove::prove_all(checked.program_mut(), dream_prove::Options { optimize: true, ..Default::default() }, None).0);
         }
         if diags.iter().any(|d| d.is_error()) {
-            diagnostics::report(diags, &sources);
+            diagnostics::report(&diags, &sources);
             return Err("the standard library in this compiler has errors".into());
         }
         checked.prepare_for_more();
         asts.reserve(asts.len());
         sources.files.reserve(sources.files.len());
         let names = dream_expand::Known::new(&asts, &sources);
-        Ok(Library { loaded: Loaded { sources, asts, diags: vec![], stamps }, names, checked })
+        Ok(Library { loaded: Loaded { sources, asts, diags: vec![], stamps }, names, checked, made: None })
     }
 }
 

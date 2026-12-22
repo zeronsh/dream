@@ -9,6 +9,7 @@ mod finish;
 mod fx;
 mod intrin;
 mod iter;
+mod kept;
 mod layout;
 mod machine;
 mod pat;
@@ -18,7 +19,9 @@ mod text;
 
 pub use cx::Opts;
 use cx::{Cx, InstKey, Part};
-use dream_base::{Diag, FxHashMap, IndexVec, SourceMap};
+pub use kept::Kept;
+use kept::Numbering;
+use dream_base::{BitSet, Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;
 use dream_thir::{Bodies, DefId, ExprKind, Program};
 use entry::Compiled;
@@ -28,10 +31,15 @@ pub fn lower(p: &Program, sources: &SourceMap, opts: Opts) -> (Module, Vec<Diag>
 }
 
 pub fn lower_with(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: Opts) -> (Module, Vec<Diag>) {
+    let (module, _, diags) = lower_and_keep(p, bodies, sources, opts);
+    (module, diags)
+}
+
+pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: Opts) -> (Module, Option<Kept>, Vec<Diag>) {
     let cx = Cx::new(p, bodies, sources, opts);
     let part = if opts.tests { Part::TestEntry } else { Part::Entry };
     if !opts.tests && p.main.is_none() {
-        return (Module::default(), vec![Diag::error("E0904", dream_base::Span::NONE, "the program has no `main` function")]);
+        return (Module::default(), None, vec![Diag::error("E0904", dream_base::Span::NONE, "the program has no `main` function")]);
     }
     let def = if opts.tests { DefId::NONE } else { p.main.unwrap() };
     let (root, _) = cx.inst(InstKey { def, part, args: &[] });
@@ -40,9 +48,10 @@ pub fn lower_with(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: O
     diags.sort_by(|a, b| (a.span, a.code, &a.msg).cmp(&(b.span, b.code, &b.msg)));
     diags.dedup_by(|a, b| a.span == b.span && a.code == b.code && a.msg == b.msg);
     if diags.iter().any(|d| d.is_error()) {
-        return (Module::default(), diags);
+        return (Module::default(), None, diags);
     }
-    (assemble(&cx, bodies, root).0, diags)
+    let Assembled { module, numbering, .. } = assemble(&cx, bodies, root);
+    (module, Some(Kept::new(cx, numbering)), diags)
 }
 
 pub fn check_constants(p: &Program, sources: &SourceMap) -> Vec<Diag> {
@@ -87,39 +96,71 @@ pub(crate) fn run_queue(cx: &Cx) -> Vec<(FuncId, Compiled)> {
     done.into_iter().flat_map(|(out, _)| out).collect()
 }
 
-pub(crate) fn assemble(cx: &Cx, bodies: Vec<(FuncId, Compiled)>, root: FuncId) -> (Module, Vec<FuncId>) {
-    let mut table: Vec<Option<Compiled>> = (0..cx.inst_count()).map(|_| None).collect();
-    for (id, c) in bodies {
-        table[id.0 as usize] = Some(c);
+pub(crate) fn callees(f: &mut Function, mut each: impl FnMut(&mut Callee)) {
+    for i in f.insts.iter_mut() {
+        if let Inst::Call(c, _) = &mut i.op {
+            each(c);
+        }
     }
-    let globals = cx.global_snapshot();
-    let needs = cx.stack_needs.lock().unwrap().clone();
+    for b in f.blocks.iter_mut() {
+        if let Term::Invoke { callee: c, .. } | Term::TailCall(c, _) = &mut b.term {
+            each(c);
+        }
+    }
+}
+
+pub(crate) fn renumber(f: &mut Function, moved: impl Fn(Sym) -> Option<Sym>) -> Option<()> {
+    let func = |f: &mut FuncId| match moved(Sym::Func(*f)) {
+        Some(Sym::Func(new)) => Some(*f = new),
+        _ => None,
+    };
+    for i in f.insts.iter_mut() {
+        match &mut i.op {
+            Inst::Call(Callee::Func(f), _) | Inst::FuncAddr(f) => func(f)?,
+            Inst::GlobalAddr(g, _) => {
+                let Some(Sym::Global(new)) = moved(Sym::Global(*g)) else { return None };
+                *g = new;
+            }
+            _ => {}
+        }
+    }
+    for b in f.blocks.iter_mut() {
+        if let Term::Invoke { callee: Callee::Func(f), .. } | Term::TailCall(Callee::Func(f), _) = &mut b.term {
+            func(f)?;
+        }
+    }
+    Some(())
+}
+
+pub(crate) fn uses_of(f: &Function) -> Vec<Sym> {
+    let mut found = vec![];
+    for b in f.blocks.iter() {
+        for i in &b.insts {
+            match f.insts[*i].op {
+                Inst::Call(Callee::Func(f), _) | Inst::FuncAddr(f) => found.push(Sym::Func(f)),
+                Inst::GlobalAddr(g, _) => found.push(Sym::Global(g)),
+                _ => {}
+            }
+        }
+        if let Term::Invoke { callee: Callee::Func(f), .. } | Term::TailCall(Callee::Func(f), _) = b.term {
+            found.push(Sym::Func(f));
+        }
+    }
+    found
+}
+
+pub(crate) fn order(root: FuncId, functions: usize, globals: &[Global], needs: &[(FuncId, GlobalId)], mut uses: impl FnMut(FuncId) -> Vec<Sym>) -> (Vec<FuncId>, Vec<GlobalId>) {
     let (mut order, mut kept) = (vec![], vec![]);
-    let mut func: Vec<FuncId> = vec![FuncId::NONE; table.len()];
-    let mut global: Vec<GlobalId> = vec![GlobalId::NONE; globals.len()];
+    let mut seen = (BitSet::new(functions), BitSet::new(globals.len()));
     let mut work = vec![Sym::Func(root)];
     while let Some(s) = work.pop() {
         let mut found = vec![];
         match s {
-            Sym::Func(f) if func[f.0 as usize].is_none() => {
-                func[f.0 as usize] = FuncId(order.len() as u32);
+            Sym::Func(f) if seen.0.insert(f.0 as usize) => {
                 order.push(f);
-                let Some(c) = &table[f.0 as usize] else { continue };
-                for b in c.f.blocks.iter() {
-                    for i in &b.insts {
-                        match c.f.insts[*i].op {
-                            Inst::Call(Callee::Func(f), _) | Inst::FuncAddr(f) => found.push(Sym::Func(f)),
-                            Inst::GlobalAddr(g, _) => found.push(Sym::Global(g)),
-                            _ => {}
-                        }
-                    }
-                    if let Term::Invoke { callee: Callee::Func(f), .. } | Term::TailCall(Callee::Func(f), _) = b.term {
-                        found.push(Sym::Func(f));
-                    }
-                }
+                found = uses(f);
             }
-            Sym::Global(g) if global[g.0 as usize].is_none() => {
-                global[g.0 as usize] = GlobalId(kept.len() as u32);
+            Sym::Global(g) if seen.1.insert(g.0 as usize) => {
                 kept.push(g);
                 found.extend(globals[g.0 as usize].relocs.iter().map(|r| r.1));
                 found.extend(needs.iter().filter(|n| n.1 == g).map(|n| Sym::Func(n.0)));
@@ -128,18 +169,54 @@ pub(crate) fn assemble(cx: &Cx, bodies: Vec<(FuncId, Compiled)>, root: FuncId) -
         }
         work.extend(found.into_iter().rev());
     }
+    (order, kept)
+}
+
+pub(crate) fn need_name(function: &str) -> String {
+    format!("stack_need.{function}")
+}
+
+pub(crate) struct Assembled {
+    pub module: Module,
+    pub order: Vec<FuncId>,
+    pub numbering: Numbering,
+}
+
+pub(crate) fn assemble(cx: &Cx, bodies: Vec<(FuncId, Compiled)>, root: FuncId) -> Assembled {
+    let mut table: Vec<Option<Compiled>> = (0..cx.inst_count()).map(|_| None).collect();
+    for (id, c) in bodies {
+        table[id.0 as usize] = Some(c);
+    }
+    let globals = cx.global_snapshot();
+    let needs = cx.t.stack_needs.lock().unwrap().clone();
+    let (mut uses, mut starts) = (vec![], vec![0]);
+    let (order, kept) = order(root, table.len(), &globals, &needs, |f| {
+        let found = table[f.0 as usize].as_ref().map_or(vec![], |c| uses_of(&c.f));
+        uses.extend_from_slice(&found);
+        starts.push(uses.len() as u32);
+        found
+    });
+    let mut func: Vec<FuncId> = vec![FuncId::NONE; table.len()];
+    let mut global: Vec<GlobalId> = vec![GlobalId::NONE; globals.len()];
+    order.iter().enumerate().for_each(|(k, f)| func[f.0 as usize] = FuncId(k as u32));
+    kept.iter().enumerate().for_each(|(k, g)| global[g.0 as usize] = GlobalId(k as u32));
 
     let names = entry::assemble_names(cx, &order);
     let mut m = Module::default();
     let mut sigs: FxHashMap<Sig, SigId> = FxHashMap::default();
     let mut decls: IndexVec<FuncId, FuncDecl> = IndexVec::default();
     let mut out: IndexVec<FuncId, Option<Function>> = IndexVec::default();
-    for (f, name) in order.iter().zip(names) {
+    let (mut written, mut reads) = (FxHashMap::default(), Vec::with_capacity(order.len()));
+    for (f, (length, name)) in order.iter().zip(names) {
+        if name.len() > length {
+            written.insert(func[f.0 as usize], length);
+        }
         let inst = cx.inst_of(*f);
         let span = cx.p.defs.get(inst.key.def).map_or(dream_base::Span::NONE, |d| d.span);
         decls.push(FuncDecl { name, sig: inst.abi.sig.clone(), attrs: inst.abi.attrs, span });
         let Some(c) = table[f.0 as usize].take() else {
             out.push(None);
+            reads.push(Default::default());
             continue;
         };
         let map: Vec<SigId> = c
@@ -149,24 +226,19 @@ pub(crate) fn assemble(cx: &Cx, bodies: Vec<(FuncId, Compiled)>, root: FuncId) -
                 *sigs.entry(s.clone()).or_insert_with(|| m.sigs.push(s.clone()))
             })
             .collect();
+        reads.push(c.reads);
         let mut body = c.f;
-        let callee = |c: &mut Callee| match c {
-            Callee::Func(f) => *f = func[f.0 as usize],
-            Callee::Indirect(_, s) => *s = map[s.0 as usize],
-        };
-        for i in body.insts.iter_mut() {
-            match &mut i.op {
-                Inst::Call(c, _) => callee(c),
-                Inst::FuncAddr(f) => *f = func[f.0 as usize],
-                Inst::GlobalAddr(g, _) => *g = global[g.0 as usize],
-                _ => {}
+        renumber(&mut body, |s| {
+            Some(match s {
+                Sym::Func(f) => Sym::Func(func[f.0 as usize]),
+                Sym::Global(g) => Sym::Global(global[g.0 as usize]),
+            })
+        });
+        callees(&mut body, |c| {
+            if let Callee::Indirect(_, s) = c {
+                *s = map[s.0 as usize];
             }
-        }
-        for b in body.blocks.iter_mut() {
-            if let Term::Invoke { callee: c, .. } | Term::TailCall(c, _) = &mut b.term {
-                callee(c);
-            }
-        }
+        });
         out.push(Some(body));
     }
     m.decls = decls;
@@ -180,11 +252,11 @@ pub(crate) fn assemble(cx: &Cx, bodies: Vec<(FuncId, Compiled)>, root: FuncId) -
             };
         }
         d.name = match needs.iter().find(|n| n.1 == *g) {
-            Some((f, _)) => format!("stack_need.{}", m.decls[func[f.0 as usize]].name),
+            Some((f, _)) => need_name(&m.decls[func[f.0 as usize]].name),
             None => format!("data{k}"),
         };
         m.globals.push(d);
     }
     m.entry = Some(func[root.0 as usize]);
-    (m, order)
+    Assembled { module: m, order, numbering: Numbering { func, global, reads, uses, starts, written } }
 }

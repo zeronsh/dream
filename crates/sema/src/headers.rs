@@ -6,7 +6,7 @@ use dream_ast::{Ast, ExprKind, ItemKind, TyKind as A, token::TokenKind};
 use dream_base::{Diag, FxHashMap, List, Span, Symbol, sym};
 use dream_thir::*;
 
-enum Head {
+pub enum Head {
     None,
     Adt(Adt),
     Trait(Trait),
@@ -65,7 +65,7 @@ impl Cx<'_> {
         }
     }
 
-    fn header(&self, d: DefId, diags: &mut Vec<Diag>) -> Head {
+    pub fn header(&self, d: DefId, diags: &mut Vec<Diag>) -> Head {
         let a = self.ast(d);
         let it = self.item(d);
         let src = self.src[d];
@@ -742,13 +742,16 @@ impl Cx<'_> {
             self.bounds_hold(i.ty, &i.generics.bounds, self.impl_span(*d), diags);
         }
         for (d, s) in self.p.fns.iter_from(self.old.fns).filter(|(d, _)| self.src[**d].thunk.is_none()) {
-            let known = self.container(*d).1;
-            for t in s.params.iter().map(|p| p.ty).chain([s.ret]).filter(|t| Some(*t) != known) {
-                self.bounds_hold(t, &s.generics.bounds, def_span(self, *d), diags);
-            }
+            self.check_signature_bounds(*d, s, diags);
         }
         for (d, t) in self.p.consts.iter().filter(|(d, _)| !self.is_old(**d)) {
             self.bounds_hold(*t, self.container(*d).0.map_or(&[], |g| &g.bounds), def_span(self, *d), diags);
+        }
+    }
+    pub fn check_signature_bounds(&self, d: DefId, s: &FnSig, diags: &mut Vec<Diag>) {
+        let known = self.container(d).1;
+        for t in s.params.iter().map(|p| p.ty).chain([s.ret]).filter(|t| Some(*t) != known) {
+            self.bounds_hold(t, &s.generics.bounds, def_span(self, d), diags);
         }
     }
     fn bounds_hold(&self, t: Ty, env: &[Bound], span: Span, diags: &mut Vec<Diag>) {

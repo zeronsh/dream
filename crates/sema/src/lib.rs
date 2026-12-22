@@ -7,6 +7,7 @@ mod recursion;
 pub mod print;
 pub mod resolve;
 mod session;
+mod signatures;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -65,13 +66,73 @@ impl Known {
 }
 
 pub fn check_after(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options) -> (Known, Vec<Diag>) {
-    let (mut cx, mut diags) = headers(asts, sm, known.0);
-    check_bodies(&mut cx, asts, opts, &mut diags);
+    let (known, found) = check_by_owner(known, asts, sm, opts);
+    (known, arrange(found.into_iter().map(|f| f.1).collect(), sm))
+}
+
+pub fn check_by_owner(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options) -> (Known, Vec<(DefId, Diag)>) {
+    let (mut cx, diags) = headers(asts, sm, known.0);
+    let mut found = diags.into_iter().map(|d| (DefId::NONE, d)).collect();
+    check_bodies(&mut cx, asts, opts, &mut found);
     if opts.hashes {
         hash_defs(&mut cx);
     }
+    (Known(cx.known), found)
+}
+
+pub fn arrange(mut diags: Vec<Diag>, sm: &SourceMap) -> Vec<Diag> {
     diags.sort_by_key(|d| (d.span, d.code));
-    (Known(cx.known), once_per_file(diags, sm))
+    once_per_file(diags, sm)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Rewritten {
+    pub def: DefId,
+    pub ast: usize,
+    pub item: dream_ast::ItemId,
+    pub header: bool,
+}
+
+impl Known {
+    pub fn def_of(&self, ast: usize, item: dream_ast::ItemId) -> Option<DefId> {
+        self.0.item_defs.get(ast)?.get(&item).copied()
+    }
+    pub fn scoped_blocks(&self, ast: usize) -> impl Iterator<Item = dream_ast::ExprId> {
+        self.0.block_scopes[ast].keys().copied()
+    }
+
+    pub fn recheck(&mut self, asts: &[Ast], sm: &SourceMap, bodies: &[Rewritten]) -> Option<(Vec<DefId>, Vec<(DefId, Diag)>)> {
+        let bodies = &signatures::with_users(self, bodies)?;
+        let s = &mut self.0;
+        s.item_defs.resize_with(asts.len(), Default::default);
+        s.block_scopes.resize_with(asts.len(), Default::default);
+        for r in bodies {
+            let item = &asts[r.ast].items[r.item];
+            s.src[r.def].ast = r.ast as u32;
+            s.src[r.def].item = r.item;
+            s.p.defs[r.def].span = if item.name.span.is_none() { item.span } else { item.name.span };
+        }
+        signatures::renew(self, asts, sm, bodies)?;
+        let s = &mut self.0;
+        let cx = Cx { asts, sm, known: std::mem::take(s) };
+        let checked = dream_base::par::par_map(bodies.len(), 1, |i| {
+            let c = body::check_body(&cx, bodies[i].def, &mut Default::default());
+            (c.body, c.diags, c.hidden, c.needs)
+        });
+        *s = cx.known;
+        let mut found = vec![];
+        for (r, (body, diags, hidden, needs)) in bodies.iter().zip(checked) {
+            let d = r.def;
+            if hidden != s.p.opaque.get(&d).and_then(|o| o.hidden) || s.p.defs[d].kind == DefKind::Test && needs != s.p.fns[&d].needs {
+                return None;
+            }
+            found.extend(diags.into_iter().map(|x| (d, x)));
+            s.p.bodies[d] = body;
+        }
+        let mut changed: Vec<DefId> = bodies.iter().map(|r| r.def).collect();
+        changed.sort_unstable();
+        Some((changed, found))
+    }
 }
 
 fn headers<'a>(asts: &'a [Ast], sm: &'a SourceMap, known: State) -> (Cx<'a>, Vec<Diag>) {
@@ -150,7 +211,7 @@ fn start_handlers(cx: &Cx, mut wanted: Vec<Ty>, seen: &mut BitSet, work: &mut Ve
     }
 }
 
-fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<Diag>) {
+fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<(DefId, Diag)>) {
     let n = cx.p.defs.len();
     let mut seen = BitSet::new(n);
     seen.fill_below(cx.old.defs);
@@ -193,7 +254,7 @@ fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<Diag>)
         let mut reveal = vec![];
         let mut needed = vec![];
         for (d, c) in results.into_iter().flatten() {
-            diags.extend(c.diags);
+            diags.extend(c.diags.into_iter().map(|x| (d, x)));
             bodies[d] = c.body;
             if !c.needs.is_empty() {
                 needed.push((d, c.needs));

@@ -20,6 +20,7 @@ mod token;
 use check::{Checker, Shared};
 use dream_base::Diag;
 use dream_base::par::par_map;
+use dream_thir::reads::{Read, Reads, separately};
 use dream_thir::*;
 use flow::Flows;
 use state::Cell;
@@ -71,6 +72,42 @@ impl<'p> Borrow<'p> {
         SHARED.with_borrow_mut(|s| s.0 = 0);
         out.iter_mut().flat_map(std::mem::take).collect()
     }
+}
+
+#[derive(Default)]
+pub struct Kept {
+    reads: Vec<(DefId, Reads)>,
+    dependents: Vec<(Read, DefId)>,
+}
+impl Kept {
+    pub fn settle(&mut self) {
+        self.dependents = std::mem::take(&mut self.reads).iter().flat_map(|(d, reads)| reads.iter().map(|r| (*r, *d))).collect();
+        self.dependents.sort_unstable();
+    }
+    pub fn redo(&self, program: &Program, changed: &[DefId]) -> (Vec<DefId>, Vec<(DefId, Diag)>) {
+        let mut again = changed.to_vec();
+        for d in changed {
+            let r = Read::body(*d);
+            let first = self.dependents.partition_point(|x| x.0 < r);
+            again.extend(self.dependents[first..].iter().take_while(|x| x.0 == r).map(|x| x.1));
+        }
+        again.sort_unstable();
+        again.dedup();
+        let found = check_tracked(program, &again).0;
+        (again, found)
+    }
+}
+
+pub fn check_tracked(program: &Program, defs: &[DefId]) -> (Vec<(DefId, Diag)>, Kept) {
+    let borrow = Borrow::new(program);
+    let out = par_map(defs.len(), 16, |i| separately(|| borrow.check(defs[i]).diags));
+    SHARED.with_borrow_mut(|s| s.0 = 0);
+    let (mut found, mut reads) = (vec![], Vec::with_capacity(defs.len()));
+    for (d, (diags, read)) in defs.iter().zip(out) {
+        found.extend(diags.into_iter().map(|x| (*d, x)));
+        reads.push((*d, read));
+    }
+    (found, Kept { reads, dependents: vec![] })
 }
 
 pub fn check(program: &Program) -> Vec<Diag> {

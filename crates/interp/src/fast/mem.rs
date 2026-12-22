@@ -1,6 +1,6 @@
 use crate::memory::{HostMem, Kind};
 use crate::val::*;
-use std::alloc::{Layout, alloc_zeroed, dealloc, handle_alloc_error};
+use dream_base::alloc::Transient;
 
 #[derive(Clone, Copy)]
 pub struct Region {
@@ -13,14 +13,14 @@ const DEAD: Region = Region { ptr: std::ptr::null_mut(), len: 0, writable_len: 0
 pub struct FastMem {
     pub regions: Vec<Region>,
     pub kinds: Vec<Kind>,
-    layouts: Vec<Option<Layout>>,
+    blocks: Vec<Option<Transient>>,
     used: u64,
     limit: u64,
 }
 
 impl FastMem {
     pub fn new(limit: u64) -> FastMem {
-        FastMem { regions: vec![DEAD], kinds: vec![Kind::Host], layouts: vec![None], used: 0, limit }
+        FastMem { regions: vec![DEAD], kinds: vec![Kind::Host], blocks: vec![None], used: 0, limit }
     }
     pub fn allocate(&mut self, kind: Kind, size: u64, writable: bool) -> Res<u64> {
         let charge = if kind == Kind::Slot { 0 } else { size + 64 };
@@ -28,15 +28,11 @@ impl FastMem {
             return Err(Stop::Memory);
         }
         self.used += charge;
-        let layout = Layout::from_size_align(size.max(1) as usize, 16).unwrap();
-        let ptr = unsafe { alloc_zeroed(layout) };
-        if ptr.is_null() {
-            handle_alloc_error(layout);
-        }
+        let block = Transient::zeroed(size as usize);
         let id = self.regions.len() as u64;
-        self.regions.push(Region { ptr, len: size, writable_len: if writable { size } else { 0 } });
+        self.regions.push(Region { ptr: block.start(), len: size, writable_len: if writable { size } else { 0 } });
         self.kinds.push(kind);
-        self.layouts.push(Some(layout));
+        self.blocks.push(Some(block));
         Ok(id << 32)
     }
     #[inline(always)]
@@ -88,21 +84,12 @@ impl FastMem {
             return ub("freeing memory that is not a live allocation");
         }
         self.used -= self.regions[id].len + 64;
-        unsafe { dealloc(self.regions[id].ptr, self.layouts[id].take().unwrap()) };
+        self.blocks[id] = None;
         self.regions[id] = DEAD;
         Ok(())
     }
     pub fn seal(&mut self, addr: u64) {
         self.regions[(addr >> 32) as usize].writable_len = 0;
-    }
-}
-impl Drop for FastMem {
-    fn drop(&mut self) {
-        for (r, l) in self.regions.iter().zip(&self.layouts) {
-            if let Some(l) = l {
-                unsafe { dealloc(r.ptr, *l) };
-            }
-        }
     }
 }
 impl HostMem for FastMem {

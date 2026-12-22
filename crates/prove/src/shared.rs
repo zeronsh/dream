@@ -1,7 +1,8 @@
 use crate::visit::children;
-use dream_base::{FxHashMap, FxHashSet, Symbol, sym};
+use dream_base::{FxHashMap, FxHashSet, Slots, Symbol, sym};
+use dream_thir::reads::{Reads, separately};
 use dream_thir::*;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 pub struct Ids {
     pub vec: DefId,
@@ -18,7 +19,7 @@ pub struct Ids {
     pub permutation: DefId,
 }
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct FnInfo {
     pub deterministic: bool,
     pub inline: bool,
@@ -29,10 +30,10 @@ pub struct Shared<'p> {
     pub p: &'p Program,
     pub ids: Ids,
     std_modules: Vec<bool>,
-    infos: Vec<OnceLock<FnInfo>>,
-    demands: Vec<OnceLock<bool>>,
-    pub lawful: Mutex<FxHashMap<DefId, bool>>,
-    pub terminates: Mutex<FxHashMap<DefId, bool>>,
+    infos: Slots<(FnInfo, Reads)>,
+    demands: Slots<bool>,
+    pub lawful: Mutex<FxHashMap<DefId, (bool, Reads)>>,
+    pub terminates: Mutex<FxHashMap<DefId, (bool, Reads)>>,
 }
 
 #[derive(Clone, Copy)]
@@ -68,7 +69,7 @@ impl<'p> Shared<'p> {
             let i = d.0 as usize;
             std_modules[i] = if def.parent.is_some() { def.parent < d && std_modules[def.parent.0 as usize] || def.parent > d && climbs_to_std(p, d) } else { def.name == sym::STD };
         }
-        Shared { p, ids, std_modules, infos: (0..p.defs.len()).map(|_| OnceLock::new()).collect(), demands: (0..p.defs.len()).map(|_| OnceLock::new()).collect(), lawful: Mutex::default(), terminates: Mutex::default() }
+        Shared { p, ids, std_modules, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), lawful: Mutex::default(), terminates: Mutex::default() }
     }
     pub fn is_std(&self, d: DefId) -> bool {
         self.std_modules[d.0 as usize]
@@ -78,11 +79,15 @@ impl<'p> Shared<'p> {
     }
 
     pub fn info(&self, d: DefId) -> FnInfo {
-        if let Some(i) = self.infos[d.0 as usize].get() {
-            return *i;
+        self.p.changeable.note_summary(d);
+        if let Some(i) = self.infos.get(d.0 as usize) {
+            return i.0;
         }
-        let i = self.compute(d);
-        *self.infos[d.0 as usize].get_or_init(|| i)
+        let known = separately(|| self.compute(d));
+        self.infos.get_or_init(d.0 as usize, || known).0
+    }
+    pub fn summaries(self) -> Vec<(DefId, FnInfo, Reads)> {
+        self.infos.iter().filter(|(_, known)| !known.1.is_empty()).map(|(i, known)| (DefId(i as u32), known.0, known.1.clone())).collect()
     }
     fn compute(&self, d: DefId) -> FnInfo {
         let Some(sig) = self.p.fns.get(&d) else { return FnInfo::default() };
@@ -103,7 +108,7 @@ impl<'p> Shared<'p> {
     }
 
     fn demands(&self, d: DefId) -> bool {
-        *self.demands[d.0 as usize].get_or_init(|| self.contracts(d, &[]).iter().any(|s| !s.body.requires.is_empty()))
+        *self.demands.get_or_init(d.0 as usize, || self.contracts(d, &[]).iter().any(|s| !s.body.requires.is_empty()))
     }
     pub fn owes_proof(&self, d: DefId) -> bool {
         let Some(b) = self.p.body(d) else { return false };
@@ -124,12 +129,12 @@ impl<'p> Shared<'p> {
 
     pub fn contracts(&self, def: DefId, targs: Tys) -> Vec<Source<'p>> {
         let mut out = vec![];
-        let own = self.p.body(def).filter(|b| !b.requires.is_empty() || !b.ensures.is_empty());
+        let own = self.p.contract(def).filter(|b| !b.requires.is_empty() || !b.ensures.is_empty());
         if let Some(body) = own {
             out.push(Source { def, body, targs, requires: true, skip: 0 });
         }
         if let Some((t, args)) = self.promised(def, targs)
-            && let Some(body) = self.p.body(t).filter(|b| !b.requires.is_empty() || !b.ensures.is_empty())
+            && let Some(body) = self.p.contract(t).filter(|b| !b.requires.is_empty() || !b.ensures.is_empty())
         {
             let receivers = |d: DefId| self.p.fns[&d].has_self as usize;
             out.push(Source { def: t, body, targs: args, requires: own.is_none_or(|b| b.requires.is_empty()), skip: receivers(def) - receivers(t) });

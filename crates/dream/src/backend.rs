@@ -39,6 +39,13 @@ pub fn validate(module: &Module, engine: Engine, cpu: &Cpu, code: &[Option<Code>
     if failures.is_empty() { Ok(report) } else { Err(format!("{report}\nthe generated code is wrong\n{}", failures.join("\n"))) }
 }
 
+pub fn compile_again(module: &Module, functions: &[(FuncId, Function)], engine: Engine) -> Result<Vec<Code>, String> {
+    match engine {
+        Engine::Fast => Ok(par_map(functions.len(), FUNCTIONS_PER_TASK, |i| dream_fast::compile(module, functions[i].0, &functions[i].1))),
+        _ => Err("only debug builds compile single functions again".into()),
+    }
+}
+
 fn callees_first(module: &Module, generate: impl Fn(FuncId, &Function, &(dyn Fn(FuncId) -> RegSet + Sync)) -> Code + Sync) -> Vec<Option<Code>> {
     let components = CallGraph::build(module).components(module);
     let done: Vec<OnceLock<Code>> = (0..module.bodies.len()).map(|_| OnceLock::new()).collect();

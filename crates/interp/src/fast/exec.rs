@@ -36,7 +36,7 @@ impl Vm<'_> {
             let (reg_words, stack_bytes) = (self.reg_words(), self.limits.stack);
             let mut code = *code_out;
             let mut pc = (*code).ops.as_ptr();
-            let mut r = self.stacks[0].regs.as_mut_ptr();
+            let mut r = self.stacks[0].regs.start().cast::<u64>();
             let mut limit = r.add(reg_words);
             let mut sp = self.stacks[0].region;
             if r.wrapping_add((*code).regs as usize) > limit || sp as u32 as u64 + (*code).frame > stack_bytes {
@@ -528,13 +528,13 @@ impl Vm<'_> {
                                 let k = tri!(self.new_stack());
                                 self.stack = k;
                                 code = callee;
-                                r = self.stacks[k].regs.as_mut_ptr();
+                                r = self.stacks[k].regs.start().cast::<u64>();
                                 sp = self.stacks[k].region;
                                 pc = (*code).ops.as_ptr();
                                 reg!(0) = arg;
                             }
                         }
-                        limit = self.stacks[self.stack].regs.as_mut_ptr().add(reg_words);
+                        limit = self.stacks[self.stack].regs.start().cast::<u64>().add(reg_words);
                         continue;
                     }
                     Opc::Trap => stop!(Stop::Trap(TrapCode::ALL[i.x as usize])),

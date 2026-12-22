@@ -151,6 +151,7 @@ impl<'w> Evaluator<'w> {
         f
     }
     fn compiled<T>(&mut self, of: ItemRef, part: u32, compile: impl FnOnce(&mut Self) -> T) -> T {
+        self.world.look_into(of);
         let unit = std::mem::replace(&mut self.unit, Mark::Inside { file: of.file, item: of.item.0, part, nth: 0 });
         let r = compile(self);
         self.unit = unit;

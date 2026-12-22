@@ -1,13 +1,13 @@
 use dream_base::BitSet;
 use dream_thir::*;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum EnvSource {
     Local(Vec<(Ty, Ty)>),
     Need(u32),
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, PartialEq, Eq, Debug)]
 pub struct Info {
     pub closure_env: Vec<Vec<(Ty, EnvSource)>>,
     pub pinned: BitSet,

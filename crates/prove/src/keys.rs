@@ -1,6 +1,7 @@
 use crate::shared::{FnInfo, Shared};
 use crate::visit::children;
 use dream_base::{FxHashMap, FxHashSet, Hash128, List, Pool, StableHasher, Symbol, par::par_map};
+use dream_thir::reads::{Reads, tracked};
 use dream_thir::*;
 use std::sync::{Arc, Mutex};
 
@@ -21,6 +22,12 @@ type Node = (DefId, View);
 struct Own {
     hash: Hash128,
     mentions: Vec<DefId>,
+}
+
+pub struct Key {
+    pub hash: Hash128,
+    pub mentions: Vec<DefId>,
+    pub reads: Reads,
 }
 type Shape = Arc<(Hash128, Vec<DefId>)>;
 
@@ -118,11 +125,9 @@ impl<'a, 'p> Keys<'a, 'p> {
             let info = self.sh.info(def);
             d.n(info.deterministic as u32 | (info.inline as u32) << 1 | (info.recursive as u32) << 2);
         }
-        if let Some(b) = p.body(def) {
-            match view {
-                View::Contract => d.contracts(b),
-                View::Whole | View::Deep => d.body(b),
-            }
+        match view {
+            View::Contract => p.contract(def).into_iter().for_each(|b| d.contracts(b)),
+            View::Whole | View::Deep => p.body(def).into_iter().for_each(|b| d.body(b)),
         }
         let (hash, mentions) = d.done();
         Own { hash, mentions }
@@ -148,7 +153,20 @@ impl<'a, 'p> Keys<'a, 'p> {
         d.done().0
     }
 
-    fn close(&self, own: &FxHashMap<Node, Own>, roots: &[Node]) -> FxHashMap<Node, Hash128> {
+    fn reads(&self, own: &FxHashMap<Node, (Own, Reads)>, root: Node) -> Reads {
+        let mut seen = FxHashSet::from_iter([root]);
+        let mut open = vec![root];
+        let mut reads = vec![];
+        while let Some(n) = open.pop() {
+            let (o, read) = &own[&n];
+            reads.extend_from_slice(read);
+            open.extend(o.mentions.iter().map(|d| (*d, self.view(*d, n.1))).filter(|m| seen.insert(*m)));
+        }
+        reads.sort_unstable();
+        reads.dedup();
+        reads.into()
+    }
+    fn close(&self, own: &FxHashMap<Node, (Own, Reads)>, roots: &[Node]) -> FxHashMap<Node, Hash128> {
         struct Visit {
             node: Node,
             next: usize,
@@ -170,7 +188,7 @@ impl<'a, 'p> Keys<'a, 'p> {
                     low.insert(n, at);
                     open.push(n);
                 }
-                let mentions = &own[&n].mentions;
+                let mentions = &own[&n].0.mentions;
                 if let Some(d) = mentions.get(v.next) {
                     v.next += 1;
                     let m = (*d, self.view(*d, n.1));
@@ -193,10 +211,10 @@ impl<'a, 'p> Keys<'a, 'p> {
                 if l == order[&n] {
                     let at = open.iter().rposition(|x| *x == n).unwrap();
                     let group = open.split_off(at);
-                    let mut parts: Vec<Hash128> = group.iter().map(|g| own[g].hash).collect();
+                    let mut parts: Vec<Hash128> = group.iter().map(|g| own[g].0.hash).collect();
                     let inside: FxHashSet<Node> = group.iter().copied().collect();
                     for g in &group {
-                        parts.extend(own[g].mentions.iter().map(|d| (*d, self.view(*d, g.1))).filter(|m| !inside.contains(m)).map(|m| closed[&m]));
+                        parts.extend(own[g].0.mentions.iter().map(|d| (*d, self.view(*d, g.1))).filter(|m| !inside.contains(m)).map(|m| closed[&m]));
                     }
                     parts.sort();
                     parts.dedup();
@@ -206,7 +224,7 @@ impl<'a, 'p> Keys<'a, 'p> {
                     });
                     let all = h.finish();
                     for g in group {
-                        closed.insert(g, StableHasher::default().hash(all).hash(own[&g].hash).finish());
+                        closed.insert(g, StableHasher::default().hash(all).hash(own[&g].0.hash).finish());
                     }
                 }
             }
@@ -215,24 +233,29 @@ impl<'a, 'p> Keys<'a, 'p> {
     }
 }
 
-pub fn keys(sh: &Shared, work: &[DefId], configuration: u64) -> Vec<(Hash128, Vec<DefId>)> {
+pub fn keys(sh: &Shared, work: &[DefId], configuration: u64) -> Vec<Key> {
     let k = Keys { sh, paths: paths(sh.p), types: Default::default() };
     let roots: Vec<Node> = work.iter().map(|d| (*d, if k.view(*d, View::Whole) == View::Deep { View::Deep } else { View::Whole })).collect();
-    let mut own: FxHashMap<Node, Own> = FxHashMap::default();
+    let mut own: FxHashMap<Node, (Own, Reads)> = FxHashMap::default();
     let mut seen: FxHashSet<Node> = roots.iter().copied().collect();
     let mut wave = roots.clone();
     while !wave.is_empty() {
-        let found = par_map(wave.len(), 32, |i| k.own(wave[i].0, wave[i].1));
+        let found = par_map(wave.len(), 32, |i| tracked(|| k.own(wave[i].0, wave[i].1)));
         let mut next = vec![];
         for (n, o) in wave.iter().zip(found) {
-            next.extend(o.mentions.iter().map(|d| (*d, k.view(*d, n.1))).filter(|m| seen.insert(*m)));
+            next.extend(o.0.mentions.iter().map(|d| (*d, k.view(*d, n.1))).filter(|m| seen.insert(*m)));
             own.insert(*n, o);
         }
         wave = next;
     }
     let closed = k.close(&own, &roots);
     let impls = k.impls();
-    roots.iter().map(|r| (StableHasher::default().u64(configuration).hash(impls).hash(closed[r]).finish(), std::mem::take(&mut own.get_mut(r).unwrap().mentions))).collect()
+    par_map(roots.len(), 32, |i| {
+        let r = roots[i];
+        let hash = StableHasher::default().u64(configuration).hash(impls).hash(closed[&r]).finish();
+        let reads = if sh.p.changeable.first.is_none() { Reads::default() } else { k.reads(&own, r) };
+        Key { hash, mentions: own[&r].0.mentions.clone(), reads }
+    })
 }
 
 impl Digest<'_, '_> {

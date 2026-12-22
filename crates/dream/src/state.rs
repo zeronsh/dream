@@ -1,0 +1,167 @@
+use crate::modules::{Loaded, Stamp};
+use crate::outline::Outline;
+use dream_base::{Diag, Hash128};
+use dream_base::image::{self, Belongs, Zone};
+use dream_ir::Module;
+use dream_link::Pieces;
+use dream_ast::ItemId;
+use dream_thir::{Assumption, DefId};
+use dream_x64::obj::Code;
+use std::fs::File;
+use std::mem::ManuallyDrop;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+#[derive(Default)]
+pub struct Found {
+    pub parsed: Vec<Diag>,
+    pub expanded: Vec<Diag>,
+    pub checked: Vec<(DefId, Diag)>,
+    pub borrowed: Vec<(DefId, Diag)>,
+    pub proven: Vec<(DefId, Diag)>,
+    pub assumptions: Vec<Assumption>,
+}
+
+pub struct State {
+    pub loaded: ManuallyDrop<Loaded>,
+    pub checked: ManuallyDrop<dream_sema::Known>,
+    pub module: Module,
+    pub code: Vec<Option<Code>>,
+    pub pieces: Pieces,
+    pub first_file: usize,
+    pub written_tokens: Vec<usize>,
+    pub looked_into: Vec<(u32, ItemId)>,
+    pub outlines: Vec<Outline>,
+    pub found: Found,
+    pub borrows: dream_borrow::Kept,
+    pub proofs: dream_prove::Kept,
+    pub lowered: dream_lower::Kept,
+    pub began: Duration,
+}
+
+impl State {
+    fn settle(&mut self) {
+        let State { loaded, checked, module, .. } = self;
+        self.outlines = self.written_tokens.iter().enumerate().map(|(i, written)| {
+            let file = self.first_file + i;
+            let looked_into = self.looked_into.iter().filter(|l| l.0 as usize == file).map(|l| l.1).collect();
+            Outline::new(&loaded.asts[file], *written, &looked_into, |item| checked.def_of(file, item))
+        }).collect();
+        checked.index_mentions(&loaded.asts, self.first_file);
+        self.borrows.settle();
+        self.proofs.settle();
+        self.lowered.settle(module);
+        std::mem::forget(std::mem::take(&mut module.bodies));
+        dream_base::alloc::start_afresh();
+        self.lowered.gather();
+        let State { module, code, pieces, .. } = self;
+        gather(&mut module.decls);
+        gather(&mut module.globals);
+        gather(code);
+        gather(pieces);
+    }
+    pub fn may_have_changed(&self, s: &Stamp) -> bool {
+        const TIMESTAMP_GRANULARITY: Duration = Duration::from_millis(20);
+        let now = Stamp::of(&s.path);
+        now != *s || now.state.is_some_and(|f| Duration::new(f.modified.0.max(0) as u64, f.modified.1 as u32) + TIMESTAMP_GRANULARITY >= self.began)
+    }
+}
+
+const PREFIX: &str = "state-";
+const OTHER_STATES: usize = 3;
+
+fn forget_old_states(directory: &Path) {
+    let states = std::fs::read_dir(directory).into_iter().flatten().flatten().filter(|e| e.file_name().as_encoded_bytes().starts_with(PREFIX.as_bytes()));
+    let mut states: Vec<_> = states.filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+    states.sort();
+    let old = states.len().saturating_sub(OTHER_STATES);
+    states[..old].iter().for_each(|s| _ = std::fs::remove_file(&s.1));
+}
+
+fn gather<T: Clone>(x: &mut T) {
+    let copy = x.clone();
+    std::mem::forget(std::mem::replace(x, copy));
+}
+
+pub enum Loading {
+    Nothing,
+    Broken,
+    State(&'static mut State),
+}
+
+unsafe extern "C" {
+    fn fork() -> i32;
+    fn _exit(status: i32) -> !;
+    fn flock(file: i32, operation: i32) -> i32;
+    fn dup2(from: i32, to: i32) -> i32;
+    fn close_range(first: u32, last: u32, flags: u32) -> i32;
+    fn waitpid(process: i32, status: *mut i32, options: i32) -> i32;
+}
+const SHARED: i32 = 1;
+const EXCLUSIVE: i32 = 2;
+const KEPT_FILE: i32 = 3;
+
+pub struct Place {
+    path: PathBuf,
+    belongs: Belongs,
+}
+
+impl Place {
+    pub fn new(directory: &Path, key: Hash128, library: Hash128) -> Option<Place> {
+        let identity = dream_store::compiler_identity()?;
+        Some(Place { path: directory.join(format!("{PREFIX}{:016x}", key.0)), belongs: Belongs { identity, library, key } })
+    }
+
+    pub fn load(&self) -> Loading {
+        let Ok(file) = File::open(&self.path) else { return Loading::Nothing };
+        if unsafe { flock(file.as_raw_fd(), SHARED) } != 0 {
+            return Loading::Nothing;
+        }
+        match image::load_state(&file, &self.belongs) {
+            Ok(at) => Loading::State(unsafe { &mut *(at as *mut State) }),
+            Err(_) if image::is_untouched() => Loading::Nothing,
+            Err(_) => Loading::Broken,
+        }
+    }
+
+    pub fn save(&self, state: State, process_goes_on: bool) {
+        if image::current() != Zone::Kept {
+            return;
+        }
+        let state = Box::into_raw(Box::new(state));
+        let directory = self.path.parent().expect("a state lies in a directory");
+        let _ = std::fs::create_dir_all(directory);
+        let _ = std::fs::remove_file(&self.path);
+        forget_old_states(directory);
+        let Ok(file) = File::options().read(true).write(true).create_new(true).open(&self.path) else { return };
+        if unsafe { flock(file.as_raw_fd(), EXCLUSIVE) } != 0 {
+            return;
+        }
+        let child = unsafe { fork() };
+        if child > 0 && process_goes_on {
+            unsafe { waitpid(child, std::ptr::null_mut(), 0) };
+        }
+        if child != 0 {
+            return;
+        }
+        unsafe {
+            if process_goes_on && fork() != 0 {
+                _exit(0);
+            }
+            if file.as_raw_fd() != KEPT_FILE {
+                dup2(file.as_raw_fd(), KEPT_FILE);
+            }
+            if let Ok(nowhere) = File::options().read(true).write(true).open("/dev/null") {
+                (0..3).for_each(|f| {
+                    dup2(nowhere.as_raw_fd(), f);
+                });
+            }
+            close_range(KEPT_FILE as u32 + 1, u32::MAX, 0);
+            let file: File = std::os::fd::FromRawFd::from_raw_fd(KEPT_FILE);
+            (*state).settle();
+            let _ = image::write_state(&file, &self.belongs, state as usize);
+            _exit(0);
+        }
+    }
+}

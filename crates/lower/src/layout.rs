@@ -1,5 +1,6 @@
 use dream_ir::Type;
 use dream_thir::Ty;
+use dream_thir::reads::Reads;
 
 pub const MAX_COMPS: usize = 6;
 pub const WIDEST_VECTOR: u64 = 32;
@@ -67,6 +68,7 @@ pub struct Layout {
     pub comps: Box<[Comp]>,
     pub niche: Option<Niche>,
     pub kind: Kind,
+    pub reads: Reads,
 }
 pub type Lay = &'static Layout;
 
@@ -107,11 +109,11 @@ impl Layout {
 
 pub fn scalar(ty: Ty, t: Type, niche: Option<(i64, i64, u32)>) -> Layout {
     let niche = niche.map(|(first, step, count)| Niche { ty: t, off: 0, first, step, count });
-    Layout { ty, size: t.bytes() as u64, align: t.bytes(), ssa: true, dead: false, comps: Box::new([Comp { ty: t, off: 0 }]), niche, kind: Kind::Scalar }
+    Layout { ty, size: t.bytes() as u64, align: t.bytes(), ssa: true, dead: false, comps: Box::new([Comp { ty: t, off: 0 }]), niche, kind: Kind::Scalar, reads: Reads::default() }
 }
 
 pub fn empty(ty: Ty, dead: bool) -> Layout {
-    Layout { ty, size: 0, align: 1, ssa: true, dead, comps: Box::new([]), niche: None, kind: Kind::Scalar }
+    Layout { ty, size: 0, align: 1, ssa: true, dead, comps: Box::new([]), niche: None, kind: Kind::Scalar, reads: Reads::default() }
 }
 
 pub const NONNULL: Option<(i64, i64, u32)> = Some((0, -1, 256));
@@ -123,7 +125,7 @@ fn round_up(v: u64, a: u32) -> u64 {
 
 pub fn fat(ty: Ty) -> Layout {
     let n = NONNULL.map(|(first, step, count)| Niche { ty: Type::PTR, off: 0, first, step, count });
-    Layout { ty, size: 16, align: 8, ssa: true, dead: false, comps: Box::new([Comp { ty: Type::PTR, off: 0 }, Comp { ty: Type::I64, off: 8 }]), niche: n, kind: Kind::Scalar }
+    Layout { ty, size: 16, align: 8, ssa: true, dead: false, comps: Box::new([Comp { ty: Type::PTR, off: 0 }, Comp { ty: Type::I64, off: 8 }]), niche: n, kind: Kind::Scalar, reads: Reads::default() }
 }
 
 pub fn code_and_env(ty: Ty) -> Layout {
@@ -231,6 +233,7 @@ pub fn structure(ty: Ty, fields: &[Lay]) -> Layout {
         comps: comps.into(),
         niche,
         kind: Kind::Struct(out.into()),
+        reads: Reads::default(),
     }
 }
 
@@ -312,6 +315,7 @@ pub fn enumeration(ty: Ty, variants: &[Vec<Lay>], tagging: Tagging) -> Layout {
         comps: comps.unwrap_or_default().into(),
         niche,
         kind: Kind::Enum { tag: Tag::Direct { ty: tag_ty }, variants: finish_variants(lays, &absent, tag_of) },
+        reads: Reads::default(),
     }
 }
 
@@ -395,6 +399,7 @@ fn with_niche(ty: Ty, variants: &[Vec<Lay>], live: &[usize], absent: &[bool], ta
         comps: comps.unwrap_or_default().into(),
         niche: (n.count > others).then_some(Niche { first: next, count: n.count - others, ..n }),
         kind: Kind::Enum { tag: Tag::Niche { ty: niche_type(n.ty), off: n.off, leaf: Leaf { ty: niche_type(n.ty), ..leaf }, dataful: dataful as u32 }, variants: finish_variants(lays, absent, |i| tags[i]) },
+        reads: Reads::default(),
     })
 }
 

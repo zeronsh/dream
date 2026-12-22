@@ -9,6 +9,7 @@ pub mod image;
 pub mod index;
 pub mod map;
 pub mod par;
+pub mod slots;
 pub mod source;
 pub mod symbol;
 
@@ -16,5 +17,6 @@ pub use diag::{Diag, Severity};
 pub use hash::{FxHashMap, FxHashSet, Hash128, StableHasher};
 pub use index::{BitSet, IndexVec, List, Pool};
 pub use map::Mapping;
-pub use source::{SourceFile, FileId, SourceMap, Span};
+pub use slots::Slots;
+pub use source::{FileId, Move, SourceFile, SourceMap, Span};
 pub use symbol::{Symbol, sym};

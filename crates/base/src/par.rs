@@ -88,6 +88,7 @@ fn help() {
         crew.active += 1;
         let (id, posted) = (crew.id, crew.run);
         drop(p);
+        crate::alloc::follow();
         rouse_one();
         let result = catch_unwind(AssertUnwindSafe(|| unsafe { (*posted.0)(&Team { leads: false, id }) }));
         p = POOL.lock().unwrap();

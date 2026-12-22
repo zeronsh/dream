@@ -263,6 +263,7 @@ where
     pub fn lay(&mut self, t: Ty) -> Lay {
         let i = t.0 as usize;
         if let Some(Some(l)) = self.cache.lays.get(i) {
+            dream_thir::reads::replay(&l.reads);
             return l;
         }
         let l = if matches!(t.kind(), TyKind::Opaque(..)) { self.cx.unsized_layout(t) } else { self.cx.layout(t) };

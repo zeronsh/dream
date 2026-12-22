@@ -18,6 +18,12 @@ pub fn replace_with(program: &Path, args: &[OsString]) -> String {
     format!("cannot run {}: {error}", program.display())
 }
 
+pub fn start_over(with: &str) -> String {
+    let program = std::env::current_exe().unwrap_or_default();
+    let error = Command::new(&program).args(std::env::args_os().skip(1)).env(with, "1").exec();
+    format!("cannot run {}: {error}", program.display())
+}
+
 pub fn disassemble(program: &Path) -> Result<String, String> {
     let output = Command::new("objdump").args(["-d", "-M", "intel", "--no-show-raw-insn"]).arg(program).output();
     let output = output.map_err(|e| format!("`--emit=asm` prints through objdump, which failed to start: {e}"))?;

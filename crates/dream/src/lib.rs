@@ -14,7 +14,10 @@ pub mod ir_command;
 mod library;
 pub mod memory;
 pub mod modules;
+mod outline;
 mod process;
+mod rebuild;
+mod state;
 mod timing;
 mod topics;
 

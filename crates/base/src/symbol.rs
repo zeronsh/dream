@@ -131,6 +131,9 @@ impl Interner {
 }
 
 impl Symbol {
+    pub fn is_known(self) -> bool {
+        (self.0 as usize) < sym::ALL.len()
+    }
     #[inline]
     pub fn intern(s: &str) -> Symbol {
         INTERNER.get().intern(s)

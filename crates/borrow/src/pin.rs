@@ -2,6 +2,7 @@ use crate::check::{Checker, Shared};
 use crate::flow::Flows;
 use crate::token::{NOWHERE, Token};
 use dream_base::sym;
+use dream_thir::reads::tracked;
 use dream_thir::*;
 use std::cell::RefCell;
 
@@ -18,13 +19,16 @@ pub fn generator_is_pinned(p: &Program, flows: &Flows<'_>, f: DefId) -> bool {
         return true;
     }
     OPEN.with_borrow_mut(|o| o.push(f));
-    let pinned = crate::check_body(p, flows, &mut Shared::default(), f, body).pinned;
+    let (pinned, reads) = tracked(|| {
+        flows.bodies.body(f);
+        crate::check_body(p, flows, &mut Shared::default(), f, body).pinned
+    });
     let outermost = OPEN.with_borrow_mut(|o| {
         o.pop();
         o.is_empty()
     });
     if !pinned || outermost {
-        flows.set_pinned(f, pinned);
+        flows.set_pinned(f, pinned, reads);
     }
     pinned
 }

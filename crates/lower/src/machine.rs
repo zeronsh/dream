@@ -5,6 +5,7 @@ use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{BitSet, FxHashMap, List};
 use dream_ir::{Block, Def, Function, Inst, Mem, Slot, Target, Term, Type, Value, visit_direct};
+use dream_thir::reads::{Reads, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 
@@ -28,6 +29,7 @@ pub struct Machine {
     pub init: Vec<(u32, Init)>,
     pub f: Function,
     pub sigs: Vec<dream_ir::Sig>,
+    pub reads: Reads,
 }
 
 thread_local! {
@@ -47,7 +49,7 @@ pub fn frame_layout(cx: &Cx, ty: Ty) -> Layout {
     OPEN.with_borrow_mut(|o| o.push(ty));
     let m = build(cx, ty);
     OPEN.with_borrow_mut(|o| o.pop());
-    let lay = Layout { ty, comps: Box::default(), niche: None, kind: m.lay.kind.clone(), ..m.lay };
+    let lay = Layout { ty, comps: Box::default(), niche: None, kind: m.lay.kind.clone(), reads: Reads::default(), ..m.lay };
     cx.keep_machine(ty, m);
     lay
 }
@@ -64,6 +66,10 @@ pub fn captured(cx: &Cx, def: DefId, args: Tys) -> Vec<Ty> {
 }
 
 pub fn build(cx: &Cx, ty: Ty) -> Machine {
+    let (m, reads) = tracked(|| construct(cx, ty));
+    Machine { reads, ..m }
+}
+fn construct(cx: &Cx, ty: Ty) -> Machine {
     let TyKind::Opaque(def, args) = ty.kind() else { panic!("not an iterator type") };
     let key = InstKey { def, part: Part::Next, args };
     let abi: &'static crate::abi::FnAbi = Box::leak(Box::new(crate::abi::of(cx, key)));
@@ -150,7 +156,7 @@ pub fn build(cx: &Cx, ty: Ty) -> Machine {
     let pairs: Vec<(Block, Block)> = tracked.chunks(2).map(|c| (c[0], c[1])).collect();
     let me = me(&f);
     let (f, size, align) = split(f, &pairs, &homes, me, size, align);
-    Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone() }, f, sigs }
+    Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), reads: Reads::default() }, f, sigs, reads: Reads::default() }
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {

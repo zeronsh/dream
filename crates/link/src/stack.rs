@@ -1,8 +1,8 @@
-use crate::CodeRef;
+use dream_x64::obj::Code;
 
 const UNVISITED: u32 = u32::MAX;
 
-pub fn stack_needs(code: &[Option<CodeRef<'_>>]) -> Vec<Option<u32>> {
+pub fn stack_needs(code: &[Option<Code>]) -> Vec<Option<u32>> {
     let n = code.len();
     let mut needs: Vec<Option<u32>> = vec![None; n];
     let mut order = vec![UNVISITED; n];
@@ -23,7 +23,7 @@ pub fn stack_needs(code: &[Option<CodeRef<'_>>]) -> Vec<Option<u32>> {
                 next += 1;
                 component.push(f);
             }
-            let callees = code[f].map_or(&[][..], |c| c.callees);
+            let callees = code[f].as_ref().map_or(&[][..], |c| &c.callees);
             if let Some(callee) = callees.get(*edge) {
                 *edge += 1;
                 let callee = callee.0 as usize;
@@ -43,7 +43,7 @@ pub fn stack_needs(code: &[Option<CodeRef<'_>>]) -> Vec<Option<u32>> {
             }
             let recursive = component.last() != Some(&f) || callees.iter().any(|c| c.0 as usize == f);
             if !recursive {
-                needs[f] = code[f].filter(|c| !c.has_indirect_calls).and_then(|c| {
+                needs[f] = code[f].as_ref().filter(|c| !c.has_indirect_calls).and_then(|c| {
                     let deepest = callees.iter().try_fold(0, |m, g| needs[g.0 as usize].map(|k| m.max(k)))?;
                     c.frame_size.checked_add(deepest)
                 });

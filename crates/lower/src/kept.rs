@@ -1,0 +1,268 @@
+use crate::cx::{ConstKey, Cx, Globals, LangIds, Shared, Tables};
+use crate::entry::{self, Compiled};
+use crate::{Opts, order, run_queue, uses_of};
+use dream_base::{BitSet, FxHashMap, FxHashSet, SourceMap};
+use dream_ir::*;
+use dream_thir::reads::{Read, Reads, What};
+use dream_thir::{DefId, Program, Ty};
+use std::sync::Arc;
+
+pub struct Kept {
+    shared: Arc<Shared>,
+    t: Tables,
+    func: Vec<FuncId>,
+    global: Vec<GlobalId>,
+    reads: Vec<Reads>,
+    uses: Vec<Sym>,
+    starts: Vec<u32>,
+    names: FxHashSet<String>,
+    written: FxHashMap<FuncId, usize>,
+    dependents: Vec<(Read, Dependent)>,
+}
+
+#[derive(Clone, Copy)]
+enum Dependent {
+    Unit(FuncId),
+    Interface(FuncId),
+    Layout(Ty),
+    Machine(Ty),
+    Constant(ConstKey),
+}
+
+pub(crate) struct Numbering {
+    pub func: Vec<FuncId>,
+    pub global: Vec<GlobalId>,
+    pub reads: Vec<Reads>,
+    pub uses: Vec<Sym>,
+    pub starts: Vec<u32>,
+    pub written: FxHashMap<FuncId, usize>,
+}
+
+impl Kept {
+    pub(crate) fn new(cx: Cx, n: Numbering) -> Kept {
+        let Cx { shared, t, .. } = cx;
+        Kept { shared, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, names: FxHashSet::default(), written: n.written, dependents: vec![] }
+    }
+
+    pub fn settle(&mut self, module: &Module) {
+        let func = std::mem::take(&mut self.func);
+        let global = std::mem::take(&mut self.global);
+        let of_func = |f: FuncId| func.get(f.0 as usize).copied().filter(|f| f.is_some());
+        let of_global = |g: GlobalId| global.get(g.0 as usize).copied().filter(|g| g.is_some());
+        let moved = |s: Sym| match s {
+            Sym::Func(f) => Sym::Func(func[f.0 as usize]),
+            Sym::Global(g) => Sym::Global(global[g.0 as usize]),
+        };
+        self.uses.iter_mut().for_each(|s| *s = moved(*s));
+
+        let table = self.t.table.get_mut().unwrap();
+        let mut settled = vec![None; module.decls.len()];
+        for (i, inst) in table.iter().enumerate() {
+            if let Some(f) = of_func(FuncId(i as u32)) {
+                settled[f.0 as usize] = Some(*inst);
+            }
+        }
+        *table = settled.into_iter().map(|i| i.expect("every function has an instance")).collect();
+        for shard in &mut self.t.insts {
+            shard.get_mut().unwrap().retain(|_, id| of_func(*id).inspect(|f| *id = *f).is_some());
+        }
+        let globals = self.t.globals.get_mut().unwrap();
+        let list = std::mem::take(&mut globals.list);
+        let by_content = std::mem::take(&mut globals.by_content);
+        for id in by_content.into_values() {
+            if let Some(g) = of_global(id) {
+                globals.by_content.insert(Globals::content(&module.globals[g], &list[id.0 as usize].name), g);
+            }
+        }
+        self.t.consts.get_mut().unwrap().retain(|_, (id, _)| id.is_none_or(|g| of_global(g).inspect(|g| *id = Some(*g)).is_some()));
+        let found = |s: Sym| match s {
+            Sym::Func(f) => of_func(f).map(Sym::Func),
+            Sym::Global(g) => of_global(g).map(Sym::Global),
+        };
+        self.t.machines.get_mut().unwrap().retain(|_, m| {
+            let m = Arc::get_mut(m).expect("nothing is being compiled");
+            crate::renumber(&mut m.f, found).is_some()
+        });
+        let needs = self.t.stack_needs.get_mut().unwrap();
+        *needs = needs.iter().filter_map(|(f, g)| Some((of_func(*f)?, of_global(*g)?))).collect();
+
+        let mut names = FxHashSet::default();
+        names.extend(module.decls.iter_enumerated().map(|(f, d)| d.name[..self.written.get(&f).copied().unwrap_or(d.name.len())].to_owned()));
+        self.names = names;
+        self.depend();
+    }
+
+    pub fn gather(&mut self) {
+        fn gather<T: Clone>(x: &mut T) {
+            let copy = x.clone();
+            std::mem::forget(std::mem::replace(x, copy));
+        }
+        gather(&mut self.dependents);
+        gather(&mut self.uses);
+        gather(&mut self.starts);
+        gather(&mut self.names);
+    }
+
+    fn depend(&mut self) {
+        let mut all = vec![];
+        let mut add = |reads: &[Read], d: Dependent| all.extend(reads.iter().map(|r| (*r, d)));
+        for (i, reads) in std::mem::take(&mut self.reads).iter().enumerate() {
+            add(reads, Dependent::Unit(FuncId(i as u32)));
+        }
+        for (i, inst) in self.t.table.get_mut().unwrap().iter().enumerate() {
+            add(&inst.reads, Dependent::Interface(FuncId(i as u32)));
+        }
+        for shard in &self.shared.layouts {
+            shard.lock().unwrap().iter().for_each(|(ty, l)| add(&l.reads, Dependent::Layout(*ty)));
+        }
+        self.t.machines.get_mut().unwrap().iter().for_each(|(ty, m)| add(&m.reads, Dependent::Machine(*ty)));
+        self.shared.images.lock().unwrap().iter().for_each(|(k, i)| add(&i.1, Dependent::Constant(*k)));
+        self.t.consts.get_mut().unwrap().iter().for_each(|(k, c)| add(&c.1, Dependent::Constant(*k)));
+        all.sort_by_key(|(r, _)| *r);
+        self.dependents = all;
+    }
+
+    pub fn lines(&self) -> impl Iterator<Item = u32> {
+        self.dependents.iter().rev().map_while(|(r, _)| match r.what() {
+            What::Line(at) => Some(at),
+            _ => None,
+        })
+    }
+
+    fn of(&self, f: FuncId) -> &[Sym] {
+        let i = f.0 as usize;
+        &self.uses[self.starts[i] as usize..self.starts[i + 1] as usize]
+    }
+
+    pub fn redo(&mut self, p: &Program, sources: &SourceMap, opts: Opts, module: &mut Module, changed: &[Read], headers: &[DefId]) -> Option<Vec<(FuncId, Function)>> {
+        let mut changed = changed.to_vec();
+        let summaries = &mut Arc::get_mut(&mut self.shared)?.infos;
+        for r in changed.clone() {
+            if let What::Body(d) = r.what()
+                && let Some(old) = summaries.get(d.0 as usize)
+            {
+                let new = crate::scan::scan(p, p, d);
+                if *old != new {
+                    summaries.replace(d.0 as usize, new);
+                    changed.push(Read::summary(d));
+                }
+            }
+        }
+        let t = std::mem::take(&mut self.t);
+        let old = module.decls.len();
+        t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
+        let mut cx = Cx::with(p, p, sources, opts, LangIds::load(p), self.shared.clone(), t);
+        let mut stale = BitSet::new(old);
+        let mut gone = BitSet::new(old);
+        let mut drop_inst = |cx: &Cx, f: FuncId, stale: &mut BitSet| {
+            stale.insert(f.0 as usize);
+            gone.insert(f.0 as usize);
+            let key = cx.inst_of(f).key;
+            cx.t.insts[Tables::shard(&key)].lock().unwrap().remove(&key);
+        };
+        if !headers.is_empty() {
+            for i in 0..old {
+                let f = FuncId(i as u32);
+                if headers.contains(&cx.inst_of(f).key.def) {
+                    drop_inst(&cx, f, &mut stale);
+                    self.names.remove(&std::mem::take(&mut module.decls[f].name));
+                }
+            }
+        }
+        for r in changed {
+            let first = self.dependents.partition_point(|d| d.0 < r);
+            for (_, d) in self.dependents[first..].iter().take_while(|d| d.0 == r) {
+                match d {
+                    Dependent::Unit(f) => _ = stale.insert(f.0 as usize),
+                    Dependent::Interface(f) => drop_inst(&cx, *f, &mut stale),
+                    Dependent::Layout(ty) => _ = self.shared.layout_shard(*ty).lock().unwrap().remove(ty),
+                    Dependent::Machine(ty) => _ = cx.t.machines.lock().unwrap().remove(ty),
+                    Dependent::Constant(k) => {
+                        self.shared.images.lock().unwrap().remove(k);
+                        cx.t.consts.lock().unwrap().remove(k);
+                    }
+                }
+            }
+        }
+        let root = module.entry?;
+        let mut made: FxHashMap<FuncId, (Compiled, Vec<Sym>)> = FxHashMap::default();
+        let mut seen: FxHashSet<GlobalId> = FxHashSet::default();
+        let mut visited = BitSet::new(old);
+        let mut work = vec![Sym::Func(root)];
+        loop {
+            let mut wave = vec![];
+            while let Some(s) = work.pop() {
+                match s {
+                    Sym::Func(f) if visited.insert(f.0 as usize) => match made.get(&f) {
+                        Some((_, uses)) => work.extend(uses),
+                        None if stale.contains(f.0 as usize) || self.of(f).iter().any(|s| matches!(s, Sym::Func(g) if gone.contains(g.0 as usize))) => wave.push(f),
+                        None => work.extend(self.of(f)),
+                    },
+                    Sym::Global(g) if seen.insert(g) => {
+                        work.extend(cx.t.globals.lock().unwrap().list[g.0 as usize].relocs.iter().map(|r| r.1));
+                        work.extend(cx.t.stack_needs.lock().unwrap().iter().filter(|n| n.1 == g).map(|n| Sym::Func(n.0)));
+                    }
+                    _ => {}
+                }
+            }
+            if wave.is_empty() {
+                break;
+            }
+            wave.iter().for_each(|f| cx.queue.push(*f));
+            for (f, c) in run_queue(&cx) {
+                let uses = uses_of(&c.f);
+                made.insert(f, (c, uses));
+            }
+            if !cx.diags.get_mut().unwrap().is_empty() {
+                return None;
+            }
+            for f in &wave {
+                work.extend(&made.get(f)?.1);
+            }
+        }
+
+        let count = cx.inst_count();
+        let mut renamed = !self.written.is_empty();
+        for i in old..count {
+            let inst = cx.inst_of(FuncId(i as u32));
+            let name = cx.name_of(&inst.key);
+            renamed |= !self.names.insert(name.clone());
+            let span = p.defs.get(inst.key.def).map_or(dream_base::Span::NONE, |d| d.span);
+            module.decls.push(FuncDecl { name, sig: inst.abi.sig.clone(), attrs: inst.abi.attrs, span });
+        }
+        {
+            let globals = &cx.t.globals.lock().unwrap().list;
+            let needs = cx.t.stack_needs.lock().unwrap().clone();
+            if renamed {
+                let uses = |f: FuncId| made.get(&f).map_or_else(|| self.of(f), |m| &m.1);
+                let order = order(root, count, globals, &needs, |f| uses(f).to_vec());
+                let mut seen: FxHashMap<String, u32> = FxHashMap::default();
+                for f in order.0 {
+                    let name = &mut module.decls[f].name;
+                    name.truncate(self.written.get(&f).copied().unwrap_or(name.len()));
+                    *name = entry::number(&mut seen, std::mem::take(name));
+                }
+            }
+        }
+        let mut done: Vec<(FuncId, Function)> = vec![];
+        for (f, (c, _)) in made {
+            let first = module.sigs.len() as u32;
+            module.sigs.raw.extend(c.sigs);
+            let mut body = c.f;
+            crate::callees(&mut body, |c| {
+                if let Callee::Indirect(_, s) = c {
+                    s.0 += first;
+                }
+            });
+            done.push((f, body));
+        }
+        done.sort_by_key(|d| d.0);
+        let mut globals = std::mem::take(&mut cx.t.globals.get_mut().unwrap().list);
+        for (f, g) in cx.t.stack_needs.get_mut().unwrap() {
+            globals[g.0 as usize].name = crate::need_name(&module.decls[*f].name);
+        }
+        module.globals.raw = globals;
+        Some(done)
+    }
+
+}

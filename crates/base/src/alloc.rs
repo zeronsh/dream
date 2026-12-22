@@ -1,4 +1,4 @@
-use crate::image;
+use crate::image::{self, Zone};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::UnsafeCell;
 use std::ptr::null_mut;
@@ -12,30 +12,52 @@ const LARGEST: usize = 64 << 10;
 const CLASSES: usize = FINE_CLASSES + 4 * 7;
 const FIRST_CHUNK: usize = 128 << 10;
 const LAST_CHUNK: usize = 4 << 20;
+const ZONE_CHUNK: usize = 256 << 10;
 
 pub(crate) struct Heap {
     free: [*mut u8; CLASSES],
     at: *mut u8,
     left: usize,
     chunk: usize,
+    zone: Zone,
 }
 
 impl Heap {
-    const EMPTY: Heap = Heap { free: [null_mut(); CLASSES], at: null_mut(), left: 0, chunk: FIRST_CHUNK };
+    const fn empty(zone: Zone) -> Heap {
+        Heap { free: [null_mut(); CLASSES], at: null_mut(), left: 0, chunk: FIRST_CHUNK, zone }
+    }
 }
 
-thread_local!(static HEAP: UnsafeCell<Heap> = const { UnsafeCell::new(Heap::EMPTY) });
-
-pub(crate) fn enter_heap(heap: Heap) -> Heap {
-    HEAP.with(|h| unsafe { std::mem::replace(&mut *h.get(), heap) })
+struct Heaps {
+    now: Heap,
+    others: [Heap; 4],
 }
-pub(crate) fn leave_heap() -> Heap {
-    enter_heap(Heap::EMPTY)
-}
+thread_local!(static HEAPS: UnsafeCell<Heaps> = const {
+    UnsafeCell::new(Heaps { now: Heap::empty(Zone::System), others: [Heap::empty(Zone::System), Heap::empty(Zone::Library), Heap::empty(Zone::Kept), Heap::empty(Zone::Scratch)] })
+});
 
+pub(crate) fn enter_zone(zone: Zone) {
+    HEAPS.with(|h| unsafe {
+        let h = &mut *h.get();
+        if h.now.zone != zone {
+            let left = h.now.zone as usize;
+            std::mem::swap(&mut h.now, &mut h.others[left]);
+            std::mem::swap(&mut h.now, &mut h.others[zone as usize]);
+        }
+    })
+}
+pub(crate) fn follow() {
+    enter_zone(image::current());
+}
+pub fn start_afresh() {
+    HEAPS.with(|h| unsafe {
+        let now = &mut (*h.get()).now;
+        *now = Heap::empty(now.zone);
+    })
+}
 #[inline]
-unsafe fn alloc_large(l: Layout) -> *mut u8 {
-    if image::is_recording() { image::alloc(l) } else { unsafe { System.alloc(l) } }
+unsafe fn alloc_large(zone: Zone, l: Layout) -> *mut u8 {
+    if zone == Zone::System { unsafe { System.alloc(l) } } else { image::alloc_large(zone, l).0 }
 }
 
 #[inline]
@@ -60,29 +82,36 @@ fn small(l: Layout) -> bool {
     l.size() <= LARGEST && l.align() <= STEP
 }
 
-impl Heap {
-    #[cold]
-    unsafe fn refill(&mut self, size: usize) -> *mut u8 {
-        let bytes = if image::is_recording() { FIRST_CHUNK } else { self.chunk.max(size) };
-        let p = unsafe { alloc_large(Layout::from_size_align_unchecked(bytes, STEP)) };
+#[cold]
+unsafe fn refill(all: *mut Heaps, size: usize) -> *mut u8 {
+    follow();
+    let h = unsafe { &mut (*all).now };
+    if h.left < size {
+        let chunk = |bytes: usize| unsafe { Layout::from_size_align_unchecked(bytes, STEP) };
+        let bytes = if h.zone == Zone::System { h.chunk.max(size) } else { ZONE_CHUNK };
+        let p = if h.zone == Zone::System { unsafe { System.alloc(chunk(bytes)) } } else { image::alloc(h.zone, chunk(bytes)) };
         if p.is_null() {
             return p;
         }
-        self.chunk = (self.chunk * 2).min(LAST_CHUNK);
-        self.at = unsafe { p.add(size) };
-        self.left = bytes - size;
-        p
+        h.chunk = (h.chunk * 2).min(LAST_CHUNK);
+        h.at = p;
+        h.left = bytes;
     }
+    let p = h.at;
+    h.at = unsafe { p.add(size) };
+    h.left -= size;
+    p
 }
 
 unsafe impl GlobalAlloc for ThreadHeap {
     #[inline]
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         if !small(l) {
-            return unsafe { alloc_large(l) };
+            return unsafe { alloc_large(image::current(), l) };
         }
-        HEAP.with(|h| unsafe {
-            let h = &mut *h.get();
+        HEAPS.with(|h| unsafe {
+            let all = h.get();
+            let h = &mut (*all).now;
             let c = class(l.size());
             let p = h.free[c];
             if !p.is_null() {
@@ -91,7 +120,7 @@ unsafe impl GlobalAlloc for ThreadHeap {
             }
             let size = class_size(c);
             if h.left < size {
-                return h.refill(size);
+                return refill(all, size);
             }
             let p = h.at;
             h.at = p.add(size);
@@ -102,13 +131,18 @@ unsafe impl GlobalAlloc for ThreadHeap {
     #[inline]
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         if !small(l) {
-            if !image::contains(p) {
+            if Zone::of(p) == Zone::System {
                 unsafe { System.dealloc(p, l) };
+            } else {
+                image::free_large(p, l.size());
             }
             return;
         }
-        HEAP.with(|h| unsafe {
-            let h = &mut *h.get();
+        HEAPS.with(|h| unsafe {
+            let h = &mut (*h.get()).now;
+            if Zone::of(p) != h.zone {
+                return;
+            }
             let c = class(l.size());
             *(p as *mut *mut u8) = h.free[c];
             h.free[c] = p;
@@ -116,7 +150,15 @@ unsafe impl GlobalAlloc for ThreadHeap {
     }
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
         if !small(l) {
-            return if image::is_recording() { image::alloc(l) } else { unsafe { System.alloc_zeroed(l) } };
+            let zone = image::current();
+            if zone == Zone::System {
+                return unsafe { System.alloc_zeroed(l) };
+            }
+            let (p, fresh) = image::alloc_large(zone, l);
+            if !fresh && !p.is_null() {
+                unsafe { p.write_bytes(0, l.size()) };
+            }
+            return p;
         }
         let p = unsafe { self.alloc(l) };
         if !p.is_null() {
@@ -127,7 +169,13 @@ unsafe impl GlobalAlloc for ThreadHeap {
     unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
         let new = unsafe { Layout::from_size_align_unchecked(size, l.align()) };
         match (small(l), small(new)) {
-            (false, false) if !image::contains(p) && !image::is_recording() => return unsafe { System.realloc(p, l, size) },
+            (false, false) if Zone::of(p) == Zone::System => return unsafe { System.realloc(p, l, size) },
+            (false, false) if Zone::of(p) != Zone::Library => {
+                let (now, wanted) = (image::large_class(l.size()).1, image::large_class(size).1);
+                if now == wanted || now < wanted && image::extend(p, now, wanted) {
+                    return p;
+                }
+            }
             (true, true) if class(l.size()) == class(size) => return p,
             _ => {}
         }
@@ -139,6 +187,30 @@ unsafe impl GlobalAlloc for ThreadHeap {
             }
         }
         q
+    }
+}
+
+pub struct Transient {
+    start: *mut u8,
+    layout: Layout,
+}
+unsafe impl Send for Transient {}
+impl Transient {
+    pub fn zeroed(size: usize) -> Transient {
+        let layout = Layout::from_size_align(size.max(1), STEP).expect("a buffer fits in memory");
+        let start = unsafe { if small(layout) { ThreadHeap.alloc_zeroed(layout) } else { System.alloc_zeroed(layout) } };
+        if start.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        Transient { start, layout }
+    }
+    pub fn start(&self) -> *mut u8 {
+        self.start
+    }
+}
+impl Drop for Transient {
+    fn drop(&mut self) {
+        unsafe { if small(self.layout) { ThreadHeap.dealloc(self.start, self.layout) } else { System.dealloc(self.start, self.layout) } }
     }
 }
 

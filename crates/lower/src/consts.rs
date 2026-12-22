@@ -7,6 +7,8 @@ use dream_base::{FxHashMap, List};
 use dream_interp::comptime::{self, Count, Field, Shape};
 use dream_interp::{Host, HostMem, Limits, Stop, Vm};
 use dream_ir::{BinOp as B, Cc, Global, Hint, Inst, Sym, Type, Value};
+use crate::Assembled;
+use dream_thir::reads::{replay, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -136,12 +138,13 @@ fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<ConstImage, Strin
     let child = Cx::child(cx);
     let (root, _) = child.inst(InstKey { def: key.0, part: Part::ConstEval(key.2), args: key.1 });
     let bodies = crate::run_queue(&child);
+    bodies.iter().for_each(|b| replay(&b.1.reads));
     let failed = std::mem::take(&mut *child.diags.lock().unwrap());
     if !failed.is_empty() {
         cx.diags.lock().unwrap().extend(failed);
         return Err(String::new());
     }
-    let (module, order) = crate::assemble(&child, bodies, root);
+    let Assembled { module, order, .. } = crate::assemble(&child, bodies, root);
     let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), problem: None };
     let shape = shapes.of(ty);
     if let Some(p) = shapes.problem {
@@ -188,15 +191,18 @@ pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span
         return r;
     }
     let known = cx.shared.images.lock().unwrap().get(&key).cloned();
-    let image = match known {
-        Some(i) => i,
+    let (image, reads) = match known {
+        Some((image, reads)) => {
+            replay(&reads);
+            (image, reads)
+        }
         None => {
             if OPEN.with_borrow(|o| o.contains(&key)) {
                 cx.error("E0902", span, "this constant depends on itself");
                 return None;
             }
             OPEN.with_borrow_mut(|o| o.push(key));
-            let r = evaluate(cx, key, ty);
+            let (r, reads) = tracked(|| evaluate(cx, key, ty));
             OPEN.with_borrow_mut(|o| o.pop());
             let r = match r {
                 Ok(i) => Some(Arc::new(i)),
@@ -207,11 +213,12 @@ pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span
                     None
                 }
             };
-            cx.shared.images.lock().unwrap().entry(key).or_insert(r).clone()
+            cx.shared.images.lock().unwrap().entry(key).or_insert((r, Arc::new(reads))).clone()
         }
     };
-    let id = image.map(|i| import(cx, &i));
-    cx.store_const(key, id)
+    let (id, more) = tracked(|| image.map(|i| import(cx, &i)));
+    let reads = if more.is_empty() { reads } else { Arc::new([&reads[..], &more].concat().into()) };
+    cx.store_const(key, id, reads)
 }
 fn import(cx: &Cx, image: &ConstImage) -> dream_ir::GlobalId {
     let mut ids: Vec<Option<dream_ir::GlobalId>> = vec![None; image.len()];
