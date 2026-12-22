@@ -121,7 +121,11 @@ impl<'p> Prover<'p> {
             self.ghost(def, body, &mut out);
             return out;
         }
-        let mut x = Exec::new(&mut self.ops, Frame::new(def, body, &[]));
+        let mut frame = Frame::new(def, body, &[]);
+        if self.ops.raw {
+            frame.lent_out = self.ops.lent_out(&frame);
+        }
+        let mut x = Exec::new(&mut self.ops, frame);
         x.run();
         let Exec { tree, mut loops, obligations, expected, scenes, assumptions, .. } = x;
         out.assumptions = assumptions;

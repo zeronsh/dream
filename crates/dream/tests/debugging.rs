@@ -52,6 +52,18 @@ fn reports_and_traces_are_as_written() {
 }
 
 #[test]
+fn tests_go_on_after_more_crashes_than_there_are_workers() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("crashes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let tests: String = (0..150).map(|i| format!("test \"{i}\" {{ {} }}\n", if i % 10 == 9 { "expect true" } else { "panic(\"no\")" })).collect();
+    std::fs::write(dir.join("crashes.dream"), tests + "fn main() {}\n").unwrap();
+    for how in ["test crashes.dream", "test -O crashes.dream", "test -O --check-facts crashes.dream"] {
+        let said = ran(&dir, how);
+        assert!(said.ends_with("15 passed, 135 failed\n--- exit status 1\n"), "{said}");
+    }
+}
+
+#[test]
 #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 fn endless_recursion_is_shortened() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("recursion");

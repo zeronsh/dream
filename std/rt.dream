@@ -1,6 +1,6 @@
 use std.fmt.{Debug, Display}
 use std.intrinsics.{
-    addr_of, atomic_add, atomic_load, int_to_ptr, slice_from_raw, str_bytes, str_from_bytes,
+    addr_of_mut, atomic_add, atomic_load, int_to_ptr, slice_from_raw, str_bytes, str_from_bytes,
     on_macos, slice_ptr, thread_ptr, trap
 }
 use std.sys
@@ -262,7 +262,7 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
     }
     loop {
         var code = 0i32
-        let child = sys.wait_for_child(0xffff_ffff_ffff_ffff, addr_of(code).address())
+        let child = sys.wait_for_child(0xffff_ffff_ffff_ffff, addr_of_mut(mut code).address())
         if child == -4 { continue }
         if child < 0 { break }
         if code == 0 { continue }

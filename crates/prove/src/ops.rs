@@ -44,10 +44,11 @@ pub struct Frame<'p> {
     pub math: bool,
     pub alias: FxHashMap<LocalId, Place>,
     pub log: Vec<(LocalId, T)>,
+    pub lent_out: Vec<(Place, Ty)>,
 }
 impl<'p> Frame<'p> {
     pub fn new(def: DefId, body: &'p Body, targs: Tys) -> Frame<'p> {
-        Frame { def, body, targs, env: vec![T::NONE; body.locals.len()], old: vec![], in_old: false, math: true, alias: FxHashMap::default(), log: vec![] }
+        Frame { def, body, targs, env: vec![T::NONE; body.locals.len()], old: vec![], in_old: false, math: true, alias: FxHashMap::default(), log: vec![], lent_out: vec![] }
     }
     pub fn subst(&self, t: Ty) -> Ty {
         if self.targs.is_empty() { t } else { t.subst(self.targs) }
@@ -418,7 +419,40 @@ impl<'p> Ops<'p> {
             return self.read(fr, &p);
         }
         let v = fr.env[l.0 as usize];
-        if v.is_some() { v } else { self.fresh(fr.local_ty(l), fr.body.locals[l].name) }
+        let v = if v.is_some() { v } else { self.fresh(fr.local_ty(l), fr.body.locals[l].name) };
+        fr.lent_out.iter().filter(|x| x.0.root == l).fold(v, |v, (p, t)| {
+            let now = self.fresh(*t, sym::EMPTY);
+            self.put(v, &p.proj, now)
+        })
+    }
+    pub fn lent_out(&mut self, fr: &Frame<'p>) -> Vec<(Place, Ty)> {
+        fn path<'p>(o: &mut Ops<'p>, fr: &Frame<'p>, e: ExprId) -> Option<(Place, Ty, bool)> {
+            let b = fr.body;
+            match b.exprs[e].kind {
+                ExprKind::Local(l) => (b.locals[l].mutable || matches!(b.locals[l].kind, LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow)).then(|| (Place { root: l, proj: vec![] }, fr.local_ty(l), true)),
+                ExprKind::Field(a, i) => {
+                    let (p, t, whole) = path(o, fr, a)?;
+                    if !whole {
+                        return Some((p, t, false));
+                    }
+                    let f = o.field_proj(fr.ty(a), 0, i);
+                    Some((p.then(f), fr.ty(e), true))
+                }
+                ExprKind::Index(a, _) | ExprKind::Slice { base: a, .. } | ExprKind::Coerce(_, a) => path(o, fr, a).map(|(p, t, _)| (p, t, false)),
+                _ => None,
+            }
+        }
+        let b = fr.body;
+        let mut out: Vec<(Place, Ty)> = vec![];
+        for x in &b.exprs.raw {
+            if let ExprKind::Intrinsic { op: Intrinsic::AddrOf, args, .. } = x.kind
+                && let Some((p, t, _)) = path(self, fr, b.expr_lists[args][0])
+                && !out.iter().any(|o| o.0 == p)
+            {
+                out.push((p, t));
+            }
+        }
+        out
     }
 
     pub fn need(&mut self, n: Need, cond: T) {
