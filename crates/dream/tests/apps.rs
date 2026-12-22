@@ -300,6 +300,75 @@ fn dawk_answers_as_recorded() {
     }
 }
 
+#[derive(Default)]
+struct Query {
+    code: i32,
+    words: Vec<OsString>,
+    input: Vec<u8>,
+    out: Vec<u8>,
+    err: Vec<u8>,
+}
+
+#[test]
+fn djq_answers_as_recorded() {
+    let text = std::fs::read_to_string(repository().join("apps/djq/tests/expected.txt")).unwrap();
+    let (mut beside, mut queries) = (Vec::new(), Vec::<Query>::new());
+    for line in text.lines() {
+        let (kind, rest) = line.split_at(3);
+        if kind == "by " {
+            let (name, text) = rest.split_once(' ').unwrap();
+            beside.push((name, unescaped(text)));
+            continue;
+        }
+        if kind == "== " {
+            queries.push(Query { code: rest.parse().unwrap(), ..Default::default() });
+            continue;
+        }
+        let query = queries.last_mut().unwrap();
+        match kind {
+            " . " => query.words.push(OsString::from_vec(unescaped(rest))),
+            " < " => query.input = unescaped(rest),
+            " > " => query.out = unescaped(rest),
+            _ => query.err = unescaped(rest),
+        }
+    }
+    let outside = std::env::temp_dir().canonicalize().unwrap().join(format!("dream-djq-{}", std::process::id()));
+    std::fs::create_dir_all(outside.join("inputs")).unwrap();
+    for (name, text) in &beside {
+        let path = outside.join("place").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    for mode in &modes(&["--debug", "--release"]) {
+        let djq = scratch().join(format!("djq{mode}"));
+        dream(&["build", mode, "apps/djq/main.dream", "-o", djq.to_str().unwrap()]);
+        let wrong = Mutex::new(Vec::new());
+        par_for(queries.len(), 1, |i| {
+            let q = &queries[i];
+            let input = outside.join("inputs").join(i.to_string());
+            std::fs::write(&input, &q.input).unwrap();
+            let ran = Command::new(&djq)
+                .args(&q.words)
+                .current_dir(outside.join("place"))
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", "/nonexistent")
+                .env("TZ", "UTC")
+                .env("LC_ALL", "C")
+                .stdin(std::fs::File::open(&input).unwrap())
+                .output()
+                .unwrap();
+            if ran.status.code() != Some(q.code) || ran.stdout != q.out || ran.stderr != q.err {
+                let texts = [&ran.stdout, &ran.stderr, &q.out, &q.err].map(|t| String::from_utf8_lossy(t).into_owned());
+                wrong.lock().unwrap().push(format!("djq {:?} with {}\nexit status {:?}\n{}{}wanted {}\n{}{}", q.words, String::from_utf8_lossy(&q.input), ran.status.code(), texts[0], texts[1], q.code, texts[2], texts[3]));
+            }
+        });
+        let wrong = wrong.into_inner().unwrap();
+        assert!(wrong.is_empty(), "{mode}: {} of {} queries\n{}", wrong.len(), queries.len(), wrong[..wrong.len().min(5)].join("\n"));
+    }
+    remove(&outside);
+}
+
 #[test]
 fn ddu_answers_as_recorded() {
     answers_as_recorded("ddu");

@@ -38,14 +38,43 @@ pub enum Special {
     MaxBy
 }
 
-const LOOPS: [(str, u32, Special)] = [("until", 2, Until), ("while", 2, While), ("recurse", 1, Recurse)]
+const LOOPS: [(str, u32, Special)] = [
+    ("until", 2, Until),
+    ("while", 2, While),
+    ("recurse", 1, Recurse)
+]
 
 const SPECIALS: [(str, u32, Special)] = [
-    ("empty", 0, Empty), ("error", 0, Raise), ("path", 1, PathOf), ("range", 2, Range), ("first", 1, First),
-    ("_counted", 2, Counted), ("_skipped", 2, Skipped), ("isempty", 1, IsEmpty), ("recurse", 0, Descend), ("_modify", 2, Modify), ("_delete", 1, Delete), ("select", 1, Select),
-    ("halt", 0, Halt), ("halt_error", 1, HaltWith), ("input", 0, Input), ("inputs", 0, Inputs), ("debug", 0, Debug),
-    ("stderr", 0, Stderr), ("input_filename", 0, InputName), ("input_line_number", 0, InputLine), ("getpath", 1, GetPath), ("get_jq_origin", 0, Origin), ("get_prog_origin", 0, ProgramOrigin), ("get_search_list", 0, SearchList), ("modulemeta", 0, ModuleMeta),
-    ("sort_by", 1, SortBy), ("group_by", 1, GroupBy), ("unique_by", 1, UniqueBy), ("min_by", 1, MinBy), ("max_by", 1, MaxBy)
+    ("empty", 0, Empty),
+    ("error", 0, Raise),
+    ("path", 1, PathOf),
+    ("range", 2, Range),
+    ("first", 1, First),
+    ("_counted", 2, Counted),
+    ("_skipped", 2, Skipped),
+    ("isempty", 1, IsEmpty),
+    ("recurse", 0, Descend),
+    ("_modify", 2, Modify),
+    ("_delete", 1, Delete),
+    ("select", 1, Select),
+    ("halt", 0, Halt),
+    ("halt_error", 1, HaltWith),
+    ("input", 0, Input),
+    ("inputs", 0, Inputs),
+    ("debug", 0, Debug),
+    ("stderr", 0, Stderr),
+    ("input_filename", 0, InputName),
+    ("input_line_number", 0, InputLine),
+    ("getpath", 1, GetPath),
+    ("get_jq_origin", 0, Origin),
+    ("get_prog_origin", 0, ProgramOrigin),
+    ("get_search_list", 0, SearchList),
+    ("modulemeta", 0, ModuleMeta),
+    ("sort_by", 1, SortBy),
+    ("group_by", 1, GroupBy),
+    ("unique_by", 1, UniqueBy),
+    ("min_by", 1, MinBy),
+    ("max_by", 1, MaxBy)
 ]
 
 pub enum Link {
@@ -112,7 +141,14 @@ impl Program {
         needs Alloc
     {
         while self.funcs.len < self.tree.funcs.len {
-            self.funcs.push(Known { scope: NONE, params: 0, is_done: false, is_recursive: false, special: None, home: self.job })
+            self.funcs.push(Known {
+                scope: NONE,
+                params: 0,
+                is_done: false,
+                is_recursive: false,
+                special: None,
+                home: self.job
+            })
         }
         let f = self.tree.funcs[func as usize]
         var name = f.name
@@ -120,7 +156,13 @@ impl Program {
             let full: String = "{prefix}::{self.tree.word(name)}"
             name = self.tree.symbol(full)
         }
-        let top = self.enter(Entry { name, arity: f.count, is_value: false, link: Func(func), prev: scope })
+        let top = self.enter(Entry {
+            name,
+            arity: f.count,
+            is_value: false,
+            link: Func(func),
+            prev: scope
+        })
         if self.funcs[func as usize].scope == NONE {
             self.funcs[func as usize].scope = top
             self.funcs[func as usize].home = self.job
@@ -165,7 +207,9 @@ impl Program {
             self.library = self.declare(self.library, f, "")
             let word = self.tree.word(self.tree.funcs[f as usize].name)
             for s in LOOPS {
-                if s.0 == word && s.1 == self.tree.funcs[f as usize].count { self.funcs[f as usize].special = Some(s.2) }
+                if s.0 == word && s.1 == self.tree.funcs[f as usize].count {
+                    self.funcs[f as usize].special = Some(s.2)
+                }
             }
         }
     }
@@ -214,7 +258,9 @@ impl Program {
         var inner: Vec<u32> = []
         for (is_func, i) in self.order {
             for (k, j) in self.jobs.iter().enumerate() {
-                if j.parent == job && (if is_func { j.func == i } else { k as u32 == i }) { inner.push(k as u32) }
+                if j.parent == job && (if is_func { j.func == i } else { k as u32 == i }) {
+                    inner.push(k as u32)
+                }
             }
         }
         for i in inner { self.report(i) }
@@ -283,18 +329,32 @@ impl Program {
             }
             Negate(a) | List(a) | Key(a) => self.resolve(mut h, a, scope, inside)
             Record { first, count } => {
-                for i in 0..2 * count { self.resolve(mut h, self.tree.part(first, i), scope, inside) }
+                for i in 0..2 * count {
+                    self.resolve(mut h, self.tree.part(first, i), scope, inside)
+                }
             }
             Reduce { source, pattern, init, update } => {
                 self.resolve(mut h, init, scope, inside)
                 self.resolve(mut h, source, scope, inside)
-                let inner = self.bind(mut h, self.tree.part(pattern, 0), self.tree.part(pattern, 1), scope, inside)
+                let inner = self.bind(
+                    mut h,
+                    self.tree.part(pattern, 0),
+                    self.tree.part(pattern, 1),
+                    scope,
+                    inside
+                )
                 self.resolve(mut h, update, inner, inside)
             }
             Foreach { source, pattern, init, update, extract } => {
                 self.resolve(mut h, init, scope, inside)
                 self.resolve(mut h, source, scope, inside)
-                let inner = self.bind(mut h, self.tree.part(pattern, 0), self.tree.part(pattern, 1), scope, inside)
+                let inner = self.bind(
+                    mut h,
+                    self.tree.part(pattern, 0),
+                    self.tree.part(pattern, 1),
+                    scope,
+                    inside
+                )
                 self.resolve(mut h, update, inner, inside)
                 if extract != NONE { self.resolve(mut h, extract, inner, inside) }
             }
@@ -331,7 +391,13 @@ impl Program {
             Label { name, body } => {
                 let id = self.new_id()
                 self.link(node, Var(id))
-                let inner = self.enter(Entry { name, arity: VALUES, is_value: true, link: Var(id), prev: scope })
+                let inner = self.enter(Entry {
+                    name,
+                    arity: VALUES,
+                    is_value: true,
+                    link: Var(id),
+                    prev: scope
+                })
                 self.resolve(mut h, body, inner, inside)
             }
             Leave(name) => {
@@ -351,11 +417,14 @@ impl Program {
                 let line = self.tree.line_of(place) as f64
                 let name = h.new_text(self.tree.sources[place.file as usize].name.bytes())
                 let (file, at) = (h.new_text(b"file"), h.new_text(b"line"))
-                self.tree.nodes[node as usize] = Const(h.object_of([file, name, at, line.to_bits()]))
+                self.tree.nodes[node as usize] =
+                    Const(h.object_of([file, name, at, line.to_bits()]))
             }
             Var(name) => self.variable(node, name, scope)
             Call { name, first, count } => {
-                for i in 0..count { self.resolve_apart(mut h, self.tree.part(first, i), scope, inside) }
+                for i in 0..count {
+                    self.resolve_apart(mut h, self.tree.part(first, i), scope, inside)
+                }
                 self.call(mut h, node, name, count, scope, inside)
             }
         }
@@ -424,9 +493,21 @@ impl Program {
         self.ids += 2 * f.count
         for i in 0..f.count {
             let p = self.tree.params[(f.first + i) as usize]
-            scope = self.enter(Entry { name: p.name, arity: 0, is_value: false, link: Param(ids + 2 * i), prev: scope })
+            scope = self.enter(Entry {
+                name: p.name,
+                arity: 0,
+                is_value: false,
+                link: Param(ids + 2 * i),
+                prev: scope
+            })
             if p.is_value {
-                scope = self.enter(Entry { name: p.name, arity: 0, is_value: true, link: Var(ids + 2 * i + 1), prev: scope })
+                scope = self.enter(Entry {
+                    name: p.name,
+                    arity: 0,
+                    is_value: true,
+                    link: Var(ids + 2 * i + 1),
+                    prev: scope
+                })
             }
         }
         let outer = self.begin(self.funcs[func as usize].home, func)
@@ -466,17 +547,25 @@ impl Program {
     fn names_of(mut self, pattern: u32, mut names: Vec<(u32, u32)>, mut seen: Vec<u32>)
         needs Alloc
     {
-        if self.pattern_ids.len < self.tree.patterns.len { self.pattern_ids.resize(self.tree.patterns.len, NONE) }
-        if self.field_ids.len < self.tree.fields.len { self.field_ids.resize(self.tree.fields.len, NONE) }
+        if self.pattern_ids.len < self.tree.patterns.len {
+            self.pattern_ids.resize(self.tree.patterns.len, NONE)
+        }
+        if self.field_ids.len < self.tree.fields.len {
+            self.field_ids.resize(self.tree.fields.len, NONE)
+        }
         match self.tree.patterns[pattern as usize] {
             Bind(name) => self.pattern_ids[pattern as usize] = self.id_in(mut names, mut seen, name)
             Items { first, count } => {
-                for i in 0..count { self.names_of(self.tree.part(first, count - 1 - i), mut names, mut seen) }
+                for i in 0..count {
+                    self.names_of(self.tree.part(first, count - 1 - i), mut names, mut seen)
+                }
             }
             Fields { first, count } => {
                 for i in first..first + count {
                     let f = self.tree.fields[i as usize]
-                    if f.bind != NONE { self.field_ids[i as usize] = self.id_in(mut names, mut seen, f.bind) }
+                    if f.bind != NONE {
+                        self.field_ids[i as usize] = self.id_in(mut names, mut seen, f.bind)
+                    }
                     if f.pattern != NONE { self.names_of(f.pattern, mut names, mut seen) }
                 }
             }
@@ -489,7 +578,9 @@ impl Program {
         match self.tree.patterns[pattern as usize] {
             Bind(_) => {}
             Items { first, count } => {
-                for i in 0..count { self.resolve_keys(mut h, self.tree.part(first, i), scope, inside) }
+                for i in 0..count {
+                    self.resolve_keys(mut h, self.tree.part(first, i), scope, inside)
+                }
             }
             Fields { first, count } => {
                 for i in first..first + count {

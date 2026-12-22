@@ -14,7 +14,8 @@ use strict.{Strict, repaired}
 use syntax.{NONE, Place, parse}
 use value.{ABSENT, Heap, NULL, is_text, truthy}
 
-const HINT: str = "Use jq --help for help with command-line options,\nor see the jq manpage, or online docs at https://jqlang.org\n"
+const HINT: str =
+    "Use jq --help for help with command-line options,\nor see the jq manpage, or online docs at https://jqlang.org\n"
 
 struct Options {
     settings: Settings = Settings {}
@@ -124,12 +125,18 @@ fn started(args: [str]) -> i32
     let parsed = parse(mut program.tree, mut h, "<top-level>", text, false)
     var scope = NONE
     if program.tree.errors.is_empty {
-        if loader.home is Some(home) && is_file("{home}/.jq") { load_own(mut loader, mut program, mut h, "{home}/.jq") }
+        if loader.home is Some(home) && is_file("{home}/.jq") {
+            load_own(mut loader, mut program, mut h, "{home}/.jq")
+        }
         scope = loader.link(mut program, mut h, parsed, ".")
     }
     if program.tree.errors.is_empty {
         for f in parsed.funcs { scope = program.declare(scope, f, "") }
-        let body = if parsed.body == NONE { program.tree.add(Identity, Place { file: 0, start: 0, end: 0 }) } else { parsed.body }
+        let body = if parsed.body == NONE {
+            program.tree.add(Identity, Place { file: 0, start: 0, end: 0 })
+        } else {
+            parsed.body
+        }
         program.resolve_all(mut h, body, scope)
         if program.tree.errors.is_empty {
             program.find_recursion()
@@ -138,7 +145,9 @@ fn started(args: [str]) -> i32
             return execute(mut h, move code, move options, move loader, move folder)
         }
     }
-    for e in program.tree.errors { Err.println(if e.starts_with("error loading") { "jq: {e}" } else { "jq: error: {e}" }) }
+    for e in program.tree.errors {
+        Err.println(if e.starts_with("error loading") { "jq: {e}" } else { "jq: error: {e}" })
+    }
     let n = program.tree.errors.len
     Err.println("jq: {n} compile error{if n == 1 { "" } else { "s" }}")
     3
@@ -153,7 +162,9 @@ fn load_own(mut loader: Loader, mut program: Program, mut h: Heap, path: str)
             return
         }
     }
-    for f in loader.loaded[place].funcs { program.library = program.declare(program.library, f, "") }
+    for f in loader.loaded[place].funcs {
+        program.library = program.declare(program.library, f, "")
+    }
 }
 
 fn choose_colors(mut o: Options)
@@ -205,7 +216,7 @@ fn bind_arguments(mut h: Heap, mut program: Program, options: Options)
     program.bind_global("ARGS", h.object_of([a, positional, b, named]))
 }
 
-fn json_value(mut h: Heap, text: str) -> u64? 
+fn json_value(mut h: Heap, text: str) -> u64?
     needs Alloc
 {
     var p = Strict {}
@@ -226,13 +237,19 @@ fn read_options(mut h: Heap, mut o: Options, args: [str])
     while i < args.len {
         let a = args[i]
         i += 1
-        if only_words || !a.starts_with('-') || a.len < 2 || !a.bytes()[1].is_alpha() && a.bytes()[1] != b'-' {
+        if only_words ||
+            !a.starts_with('-') ||
+            a.len < 2 ||
+            !a.bytes()[1].is_alpha() && a.bytes()[1] != b'-'
+        {
             if o.program is None {
                 o.program = Some(a.to_string())
             } else if mode == 1 {
                 o.positional.push(h.new_text(a.bytes()))
             } else if mode == 2 {
-                let v = json_value(mut h, a) else { fail Usage { message: "invalid JSON text passed to --jsonargs" } }
+                let v = json_value(mut h, a) else {
+                    fail Usage { message: "invalid JSON text passed to --jsonargs" }
+                }
                 o.positional.push(v)
             } else {
                 o.files.push(a.to_string())
@@ -263,7 +280,11 @@ fn read_options(mut h: Heap, mut o: Options, args: [str])
                             o.folders.push(a[k + 2..].to_string())
                             break
                         }
-                        if i >= args.len { fail Usage { message: "-L takes a parameter: (e.g. -L /search/path or -L/search/path)" } }
+                        if i >= args.len {
+                            fail Usage {
+                                message: "-L takes a parameter: (e.g. -L /search/path or -L/search/path)"
+                            }
+                        }
                         o.folders.push(args[i].to_string())
                         i += 1
                     }
@@ -286,11 +307,17 @@ fn read_options(mut h: Heap, mut o: Options, args: [str])
             "--sort-keys" => o.settings.format.sorted = true
             "--color-output" => { o.settings.format.colored = true; o.has_color_choice = true }
             "--monochrome-output" => o.is_plain = true
-            "--tab" => { o.settings.format.pretty = true; o.settings.format.tabs = true; o.settings.format.indent = 1 }
+            "--tab" => {
+                o.settings.format.pretty = true;
+                o.settings.format.tabs = true;
+                o.settings.format.indent = 1
+            }
             "--indent" => {
                 if i >= args.len { fail Usage { message: "--indent takes one parameter" } }
                 let n = args[i].to_i64() else { 100 }
-                if n < -1 || n > 7 { fail Usage { message: "--indent takes a number between -1 and 7" } }
+                if n < -1 || n > 7 {
+                    fail Usage { message: "--indent takes a number between -1 and 7" }
+                }
                 i += 1
                 o.settings.format.pretty = true
                 o.settings.format.tabs = n == -1
@@ -300,7 +327,11 @@ fn read_options(mut h: Heap, mut o: Options, args: [str])
             "--version" => leave(VERSION)
             "--build-configuration" => leave("Dream, no foreign code")
             "--library-path" => {
-                if i >= args.len { fail Usage { message: "--library-path takes a parameter: (e.g. --library-path /search/path)" } }
+                if i >= args.len {
+                    fail Usage {
+                        message: "--library-path takes a parameter: (e.g. --library-path /search/path)"
+                    }
+                }
                 o.folders.push(args[i].to_string())
                 i += 1
             }
@@ -313,7 +344,11 @@ fn read_options(mut h: Heap, mut o: Options, args: [str])
             "--args" => mode = 1
             "--jsonargs" => mode = 2
             "--arg" | "--argjson" | "--slurpfile" | "--rawfile" => {
-                if i + 1 >= args.len { fail Usage { message: "{a} takes two parameters (e.g. {a} varname {if a == "--arg" { "value" } else if a == "--argjson" { "text" } else { "filename" }})" } }
+                if i + 1 >= args.len {
+                    fail Usage {
+                        message: "{a} takes two parameters (e.g. {a} varname {if a == "--arg" { "value" } else if a == "--argjson" { "text" } else { "filename" }})"
+                    }
+                }
                 let key = h.new_text(args[i].bytes())
                 if o.named.iter().any(|n| h.bytes(n.0) == args[i].bytes()) {
                     i += 2
@@ -321,10 +356,22 @@ fn read_options(mut h: Heap, mut o: Options, args: [str])
                 }
                 let v = match a {
                     "--arg" => h.new_text(args[i + 1].bytes())
-                    "--argjson" => json_value(mut h, args[i + 1]) else { fail Usage { message: "invalid JSON text passed to --argjson" } }
-                    "--slurpfile" => read_values(mut h, args[i + 1]) catch { e => fail Usage { message: "Bad JSON in {a} {args[i]} {args[i + 1]}: {e.message}", has_hint: false } }
+                    "--argjson" => json_value(mut h, args[i + 1]) else {
+                        fail Usage { message: "invalid JSON text passed to --argjson" }
+                    }
+                    "--slurpfile" => read_values(mut h, args[i + 1]) catch {
+                        e => fail Usage {
+                            message: "Bad JSON in {a} {args[i]} {args[i + 1]}: {e.message}",
+                            has_hint: false
+                        }
+                    }
                     _ => {
-                        let bytes = Fs.load(args[i + 1]) catch { e => fail Usage { message: "Bad JSON in {a} {args[i]} {args[i + 1]}: Could not open {args[i + 1]}: {reason(e)}", has_hint: false } }
+                        let bytes = Fs.load(args[i + 1]) catch {
+                            e => fail Usage {
+                                message: "Bad JSON in {a} {args[i]} {args[i + 1]}: Could not open {args[i + 1]}: {reason(e)}",
+                                has_hint: false
+                            }
+                        }
                         let fixed = repaired(bytes)
                         h.new_text(fixed)
                     }
@@ -345,14 +392,25 @@ fn leave(text: str) -> never
     Proc.exit(0)
 }
 
-fn execute(mut h: Heap, move code: Code, move options: Options, move loader: Loader, move folder: String) -> i32
+fn execute(
+    mut h: Heap,
+    move code: Code,
+    move options: Options,
+    move loader: Loader,
+    move folder: String
+) -> i32
     needs Alloc, In, Out, Err, Env, Fs, Clock
 {
     var machine = Machine { code: move code }
     machine.prepare(mut h)
     let (demands, root) = demands_of(machine.code, h, options.settings.format, INPUT)
     var host = Host {
-        scanner: Scanner { demands: move demands, root }, settings: options.settings, files: move options.files, loader: move loader, program_folder: move folder }
+        scanner: Scanner { demands: move demands, root },
+        settings: options.settings,
+        files: move options.files,
+        loader: move loader,
+        program_folder: move folder
+    }
     defer host.finish()
     host.prepare(mut h)
     h.freeze()
@@ -385,7 +443,9 @@ fn execute(mut h: Heap, move code: Code, move options: Options, move loader: Loa
     }
     host.flush()
     if host.missing > 0 { status = 2 }
-    if host.settings.status && status == 0 { status = if host.last == ABSENT { 4 } else if truthy(host.last) { 0 } else { 1 } }
+    if host.settings.status && status == 0 {
+        status = if host.last == ABSENT { 4 } else if truthy(host.last) { 0 } else { 1 }
+    }
     status
 }
 
@@ -403,7 +463,11 @@ fn record(mut h: Heap, mut machine: Machine, mut host: Host, v: u64) -> i32
         Failed(e) => {
             host.flush()
             let line = host.lines_read(mut h)
-            let place: String = if host.next_file == 0 { "<unknown>".to_string() } else { "{host.place()}:{line}" }
+            let place: String = if host.next_file == 0 {
+                "<unknown>".to_string()
+            } else {
+                "{host.place()}:{line}"
+            }
             if is_text(e) {
                 Err.println("jq: error (at {place}): {until_nul(h.bytes(e))}")
             } else {

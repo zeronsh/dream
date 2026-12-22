@@ -1,14 +1,17 @@
 use formats.{apply_format, format_name}
 use number.{negate, parse_number}
 use numeric.{ONES, One, TWOS, Two, frexp, lgamma_r, math1, math2, modf}
-use paths.{array_index, contains, count_chars, delete_paths, get_path, index, places_of, put, same, set_path, shown, wrong}
+use paths.{
+    array_index, contains, count_chars, delete_paths, get_path, index, places_of, put, same,
+    set_path, shown, wrong
+}
 use print.{COMPACT, write}
 use std.str.{find_byte, find_bytes}
 use strict.{Strict, push_code}
 use times.{broken_time, clock_time, format_time, parse_time}
 use value.{
-    CANONICAL_NAN, FALSE, Heap, NULL, Raised, TRUE, boolean, count, hash_bytes, is_array, is_container, is_number, is_object, is_plain, is_text,
-    kind_name, number, shared, truthy
+    CANONICAL_NAN, FALSE, Heap, NULL, Raised, TRUE, boolean, count, hash_bytes, is_array,
+    is_container, is_number, is_object, is_plain, is_text, kind_name, number, shared, truthy
 }
 
 @derive(Eq)
@@ -93,19 +96,72 @@ pub enum Native {
 }
 
 pub const NATIVES: [(str, u32, Native)] = [
-    ("length", 0, Length), ("utf8bytelength", 0, Utf8Length), ("not", 0, Not), ("keys", 0, Keys), ("keys_unsorted", 0, KeysUnsorted),
-    ("to_entries", 0, ToEntries), ("add", 0, Add), ("reverse", 0, Reverse), ("sort", 0, Sort), ("unique", 0, Unique), ("min", 0, Min),
-    ("max", 0, Max), ("tostring", 0, ToText), ("tonumber", 0, ToNumber), ("toboolean", 0, ToBoolean), ("tojson", 0, ToJson),
-    ("fromjson", 0, FromJson), ("type", 0, Kind), ("ascii_downcase", 0, Lower), ("ascii_upcase", 0, Upper), ("explode", 0, Explode),
-    ("implode", 0, Implode), ("trim", 0, Trim), ("ltrim", 0, TrimLeft), ("rtrim", 0, TrimRight), ("_transpose", 0, Transpose),
-    ("infinite", 0, Infinite), ("nan", 0, Nan), ("isnan", 0, IsNan), ("isinfinite", 0, IsInfinite), ("isnormal", 0, IsNormal), ("now", 0, Now),
-    ("gmtime", 0, GmTime), ("localtime", 0, LocalTime), ("mktime", 0, MkTime), ("frexp", 0, Frexp), ("modf", 0, Modf), ("lgamma_r", 0, LgammaR),
-    ("has", 1, Has), ("contains", 1, Contains), ("startswith", 1, StartsWith), ("endswith", 1, EndsWith), ("ltrimstr", 1, TrimPrefix),
-    ("rtrimstr", 1, TrimSuffix), ("trimstr", 1, TrimBoth), ("split", 1, Split), ("join", 1, Join), ("indices", 1, Places), ("_strindices", 1, TextPlaces),
-    ("index", 1, Index), ("rindex", 1, LastIndex), ("setpath", 2, SetPath), ("delpaths", 1, DeletePaths), ("flatten", 1, Flatten),
-    ("bsearch", 1, Search), ("strftime", 1, FormatTime), ("strflocaltime", 1, FormatLocalTime), ("strptime", 1, ParseTime), ("format", 1, Format),
-    ("fma", 3, Math3), ("builtins", 0, Builtins), ("have_decnum", 0, True), ("have_literal_numbers", 0, True),
-    ("_match", 3, Match), ("_stream", 0, Stream), ("_item", 1, Item)
+    ("length", 0, Length),
+    ("utf8bytelength", 0, Utf8Length),
+    ("not", 0, Not),
+    ("keys", 0, Keys),
+    ("keys_unsorted", 0, KeysUnsorted),
+    ("to_entries", 0, ToEntries),
+    ("add", 0, Add),
+    ("reverse", 0, Reverse),
+    ("sort", 0, Sort),
+    ("unique", 0, Unique),
+    ("min", 0, Min),
+    ("max", 0, Max),
+    ("tostring", 0, ToText),
+    ("tonumber", 0, ToNumber),
+    ("toboolean", 0, ToBoolean),
+    ("tojson", 0, ToJson),
+    ("fromjson", 0, FromJson),
+    ("type", 0, Kind),
+    ("ascii_downcase", 0, Lower),
+    ("ascii_upcase", 0, Upper),
+    ("explode", 0, Explode),
+    ("implode", 0, Implode),
+    ("trim", 0, Trim),
+    ("ltrim", 0, TrimLeft),
+    ("rtrim", 0, TrimRight),
+    ("_transpose", 0, Transpose),
+    ("infinite", 0, Infinite),
+    ("nan", 0, Nan),
+    ("isnan", 0, IsNan),
+    ("isinfinite", 0, IsInfinite),
+    ("isnormal", 0, IsNormal),
+    ("now", 0, Now),
+    ("gmtime", 0, GmTime),
+    ("localtime", 0, LocalTime),
+    ("mktime", 0, MkTime),
+    ("frexp", 0, Frexp),
+    ("modf", 0, Modf),
+    ("lgamma_r", 0, LgammaR),
+    ("has", 1, Has),
+    ("contains", 1, Contains),
+    ("startswith", 1, StartsWith),
+    ("endswith", 1, EndsWith),
+    ("ltrimstr", 1, TrimPrefix),
+    ("rtrimstr", 1, TrimSuffix),
+    ("trimstr", 1, TrimBoth),
+    ("split", 1, Split),
+    ("join", 1, Join),
+    ("indices", 1, Places),
+    ("_strindices", 1, TextPlaces),
+    ("index", 1, Index),
+    ("rindex", 1, LastIndex),
+    ("setpath", 2, SetPath),
+    ("delpaths", 1, DeletePaths),
+    ("flatten", 1, Flatten),
+    ("bsearch", 1, Search),
+    ("strftime", 1, FormatTime),
+    ("strflocaltime", 1, FormatLocalTime),
+    ("strptime", 1, ParseTime),
+    ("format", 1, Format),
+    ("fma", 3, Math3),
+    ("builtins", 0, Builtins),
+    ("have_decnum", 0, True),
+    ("have_literal_numbers", 0, True),
+    ("_match", 3, Match),
+    ("_stream", 0, Stream),
+    ("_item", 1, Item)
 ]
 
 pub fn native_of(name: str, count: u32) -> Native? {
@@ -181,7 +237,9 @@ pub fn length(mut h: Heap, v: u64) -> u64
     if is_container(v) { return count(h.len(v)) }
     if v == NULL { return count(0) }
     if is_plain(v) { return number(f64.from_bits(v).abs()) }
-    if is_number(v) { return if h.bytes(h.literal_text(v)).starts_with([b'-']) { negate(mut h, v) } else { v } }
+    if is_number(v) {
+        return if h.bytes(h.literal_text(v)).starts_with([b'-']) { negate(mut h, v) } else { v }
+    }
     fail fault(mut h, v, "has no length")
 }
 
@@ -213,7 +271,11 @@ fn to_entries(mut h: Heap, v: u64) -> u64
     let n = h.len(v)
     let out = h.new_array(n)
     for i in 0..n {
-        let (k, x) = if is_array(v) { (count(i), h.item(v, i)) } else { (h.key(v, i), h.value(v, i)) }
+        let (k, x) = if is_array(v) {
+            (count(i), h.item(v, i))
+        } else {
+            (h.key(v, i), h.value(v, i))
+        }
         let entry = h.object_of([a, k, b, x])
         h.push(out, entry)
     }
@@ -223,11 +285,14 @@ fn to_entries(mut h: Heap, v: u64) -> u64
 pub fn iterate(mut h: Heap, v: u64) -> Raised
     needs Alloc
 {
-    let text: String = "Cannot iterate over {if v == NULL { "null (null)".to_string() } else { shown(h, v) }}"
+    let text: String =
+        "Cannot iterate over {if v == NULL { "null (null)".to_string() } else { shown(h, v) }}"
     wrong(mut h, text)
 }
 
-pub fn part(mut h: Heap, v: u64, i: usize) -> u64 { if is_array(v) { h.item(v, i) } else { h.value(v, i) } }
+pub fn part(mut h: Heap, v: u64, i: usize) -> u64 {
+    if is_array(v) { h.item(v, i) } else { h.value(v, i) }
+}
 
 pub fn sum(mut h: Heap, a: u64, b: u64) -> u64
     needs Alloc
@@ -337,7 +402,9 @@ pub fn quotient(mut h: Heap, a: u64, b: u64) -> u64
     fails Raised
 {
     if is_number(a) && is_number(b) {
-        if h.to_f64(b) == 0.0 { fail fault2(mut h, a, b, "cannot be divided because the divisor is zero") }
+        if h.to_f64(b) == 0.0 {
+            fail fault2(mut h, a, b, "cannot be divided because the divisor is zero")
+        }
         return number(h.to_f64(a) / h.to_f64(b))
     }
     if is_text(a) && is_text(b) { return split(mut h, a, b) }
@@ -360,7 +427,9 @@ pub fn remainder(mut h: Heap, a: u64, b: u64) -> u64
     let (x, y) = (h.to_f64(a), h.to_f64(b))
     if x != x || y != y { return CANONICAL_NAN }
     let (p, q) = (whole(x), whole(y))
-    if q == 0 { fail fault2(mut h, a, b, "cannot be divided (remainder) because the divisor is zero") }
+    if q == 0 {
+        fail fault2(mut h, a, b, "cannot be divided (remainder) because the divisor is zero")
+    }
     let (m, n) = (magnitude(p), magnitude(q))
     let r = (m % n) as f64
     number(if p < 0 { 0.0 - r } else { r })
@@ -384,7 +453,11 @@ fn sorted(mut h: Heap, v: u64, keys: u64, message: str) -> Vec<u32>
         is_told = is_told && h.is_told(items[i])
     }
     if is_told {
-        order.sort_unstable_by(|a, b| if a.order != b.order { a.order.cmp(b.order) } else { a.at.cmp(b.at) })
+        order.sort_unstable_by(|a, b| if a.order != b.order {
+            a.order.cmp(b.order)
+        } else {
+            a.at.cmp(b.at)
+        })
     } else {
         order.sort_by(|a, b| {
             if a.order != b.order { return a.order.cmp(b.order) }
@@ -418,14 +491,20 @@ fn sort_by(mut h: Heap, f: Native, v: u64, keys: u64, raw: u64) -> u64
 {
     if !is_array(v) || !is_array(keys) || h.len(v) != h.len(keys) {
         let shown = keyed_pair(mut h, keys, raw)
-        fail fault2(mut h, v, shown, if f is MinBy | MaxBy { "cannot be iterated over" } else { "cannot be sorted, as they are not both arrays" })
+        fail fault2(mut h, v, shown, if f is MinBy | MaxBy {
+            "cannot be iterated over"
+        } else {
+            "cannot be sorted, as they are not both arrays"
+        })
     }
     let n = h.len(v)
     if f is MinBy | MaxBy {
         if n == 0 { return NULL }
         var best = 0usize
         for i in 1..n {
-            let c = h.compare(h.items(keys)[i], h.items(keys)[best], 0) else { fail wrong(mut h, DEEP_ORDER) }
+            let c = h.compare(h.items(keys)[i], h.items(keys)[best], 0) else {
+                fail wrong(mut h, DEEP_ORDER)
+            }
             if f is MinBy && c is Less || f is MaxBy && !(c is Less) { best = i }
         }
         return h.item(v, best)
@@ -475,7 +554,15 @@ fn explode(mut h: Heap, v: u64) -> u64
     var i = 0usize
     while i < t.len {
         var code = t[i] as u32
-        let size = if code < 0x80 { 1 } else if code < 0xe0 { 2 } else if code < 0xf0 { 3 } else { 4 }
+        let size = if code < 0x80 {
+            1
+        } else if code < 0xe0 {
+            2
+        } else if code < 0xf0 {
+            3
+        } else {
+            4
+        }
         if size > 1 { code &= 0x7fu32 >> size as u32 }
         for k in 1..size { code = code << 6 | (t[i + k] & 0x3f) as u32 }
         codes.push((code as f64).to_bits())
@@ -492,9 +579,15 @@ fn implode(mut h: Heap, v: u64) -> u64
     var out: Vec<u8> = []
     for i in 0..h.len(v) {
         let x = h.items(v)[i]
-        if !is_number(x) || h.to_f64(x) != h.to_f64(x) { fail fault(mut h, x, "can't be imploded, unicode codepoint needs to be numeric") }
+        if !is_number(x) || h.to_f64(x) != h.to_f64(x) {
+            fail fault(mut h, x, "can't be imploded, unicode codepoint needs to be numeric")
+        }
         let code = whole(h.to_f64(x))
-        push_code(mut out, if code < 0 || code > 0x10ffff || code >= 0xd800 && code < 0xe000 { 0xfffd } else { code as u32 })
+        push_code(mut out, if code < 0 || code > 0x10ffff || code >= 0xd800 && code < 0xe000 {
+            0xfffd
+        } else {
+            code as u32
+        })
     }
     h.new_text(out)
 }
@@ -530,7 +623,18 @@ fn blank_at(t: [u8], at: usize) -> usize {
     if b == 0xc2 && at + 1 < t.len && (t[at + 1] == 0x85 || t[at + 1] == 0xa0) { return 2 }
     if at + 2 >= t.len { return 0 }
     let code = (b as u32) << 16 | (t[at + 1] as u32) << 8 | t[at + 2] as u32
-    if code == 0xe19a80 || code >= 0xe28080 && code <= 0xe2808a || code == 0xe280a8 || code == 0xe280a9 || code == 0xe280af || code == 0xe2819f || code == 0xe38080 { 3 } else { 0 }
+    if code == 0xe19a80 ||
+        code >= 0xe28080 && code <= 0xe2808a ||
+        code == 0xe280a8 ||
+        code == 0xe280a9 ||
+        code == 0xe280af ||
+        code == 0xe2819f ||
+        code == 0xe38080
+    {
+        3
+    } else {
+        0
+    }
 }
 
 fn transpose(mut h: Heap, v: u64) -> u64
@@ -577,7 +681,11 @@ pub fn split(mut h: Heap, v: u64, by: u64) -> u64
     }
     loop {
         let rest = h.bytes(v)[at..]
-        let found = if m == 1 { find_byte(rest, h.bytes(by)[0]) } else { find_bytes(rest, h.bytes(by)) }
+        let found = if m == 1 {
+            find_byte(rest, h.bytes(by)[0])
+        } else {
+            find_bytes(rest, h.bytes(by))
+        }
         let to = if found is Some(i) { at + i } else { n }
         parts.push(h.part_of(v, at, to))
         if found is None { break }
@@ -606,8 +714,7 @@ fn join(mut h: Heap, v: u64, by: u64) -> u64
         let x = part(mut h, v, i)
         if is_text(x) {
             out.extend(h.bytes(x))
-        } else if x == NULL {
-        } else if is_container(x) {
+        } else if x == NULL {} else if is_container(x) {
             let so_far = h.new_text(out)
             fail fault2(mut h, so_far, x, "cannot be added")
         } else {
@@ -851,7 +958,11 @@ pub fn native2(mut h: Heap, f: Native, a: u64, b: u64) -> u64
         Contains => {
             let is_good = kind_name(a) == kind_name(b) && a != TRUE && a != FALSE
             if !is_good { fail fault2(mut h, a, b, "cannot have their containment checked") }
-            boolean(contains(mut h, a, b, 0) catch { _ => fail deep(mut h, "Containment check too deep") })
+            boolean(
+                contains(mut h, a, b, 0) catch {
+                    _ => fail deep(mut h, "Containment check too deep")
+                }
+            )
         }
         StartsWith => {
             need_texts(mut h, a, b, STARTS)?
@@ -886,7 +997,9 @@ pub fn native2(mut h: Heap, f: Native, a: u64, b: u64) -> u64
         }
         Index | LastIndex => {
             let all = places(mut h, a, b)?
-            if !is_array(all) { return if all == NULL { NULL } else { index(mut h, all, count(0))? } }
+            if !is_array(all) {
+                return if all == NULL { NULL } else { index(mut h, all, count(0))? }
+            }
             let n = h.len(all)
             if n == 0 { NULL } else { h.item(all, if f is Index { 0 } else { n - 1 }) }
         }

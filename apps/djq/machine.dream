@@ -2,14 +2,21 @@ use code.{Arg, Code, Ins, NOWHERE, TAKE, Unit}
 use compile.{INPUT, INPUT_PATH, PARAMS, SIZE}
 use formats.{Format, apply_format}
 use host.Host
-use natives.{difference, iterate, native1, native2, native3, native4, part, product, quotient, remainder, sum, to_json}
+use natives.{
+    difference, iterate, native1, native2, native3, native4, part, product, quotient, remainder,
+    sum, to_json
+}
 use number.negate
-use paths.{delete_at, delete_paths, get_path, index, put, set_path, shown, slice, slice_key, take_key, take_path, wrong}
+use paths.{
+    delete_at, delete_paths, get_path, index, put, set_path, shown, slice, slice_key, take_key,
+    take_path, wrong
+}
 use resolve.Special
 use search.Searcher
 use syntax.{NONE, Op, shortened}
 use value.{
-    ABSENT, Heap, NULL, Raised, boolean, count, is_array, is_container, is_identical, is_number, is_object, is_plain, is_text, number, shared, truthy
+    ABSENT, Heap, NULL, Raised, boolean, count, is_array, is_container, is_identical, is_number,
+    is_object, is_plain, is_text, number, shared, truthy
 }
 
 enum Way {
@@ -104,7 +111,10 @@ impl Machine {
 
     fn is_break(self, h: Heap, id: u64) -> bool {
         let v = self.error
-        is_object(v) && h.len(v) == 1 && h.bytes(h.key(v, 0)) == b"__jq" && h.peek_value(v, 0) == count(id as usize)
+        is_object(v) &&
+            h.len(v) == 1 &&
+            h.bytes(h.key(v, 0)) == b"__jq" &&
+            h.peek_value(v, 0) == count(id as usize)
     }
 
     fn unwound(mut self, h: Heap, v: u64) -> Landing {
@@ -121,7 +131,9 @@ impl Machine {
                     return At(f.pc as usize)
                 }
                 Scope => {
-                    if self.is_break(h, f.pc as u64) { return if self.back() is Some(pc) { At(pc) } else { Over } }
+                    if self.is_break(h, f.pc as u64) {
+                        return if self.back() is Some(pc) { At(pc) } else { Over }
+                    }
                 }
             }
         }
@@ -184,13 +196,24 @@ impl Machine {
         needs Alloc
     {
         let size = self.code.units[unit as usize].size as usize
-        if self.stack.len < base + size { self.stack.resize(max(base + size, self.stack.len * 2), 0) }
+        if self.stack.len < base + size {
+            self.stack.resize(max(base + size, self.stack.len * 2), 0)
+        }
         self.stack[base + PARAMS as usize..base + size].fill(0)
         self.stack[base + SIZE as usize] = size as u64
         self.top = base + size
     }
 
-    fn enter(mut self, pc: usize, unit: u32, env: usize, input: u64, path: u64, args: [u64], is_tail: bool)
+    fn enter(
+        mut self,
+        pc: usize,
+        unit: u32,
+        env: usize,
+        input: u64,
+        path: u64,
+        args: [u64],
+        is_tail: bool
+    )
         needs Alloc
     {
         var base = self.top
@@ -217,7 +240,8 @@ impl Machine {
         fails Raised
     {
         if !is_identical(h.item(path, 2), of) {
-            let message: String = "Invalid path expression near attempt to access element {shortened(h, key)} of {shortened(h, of)}"
+            let message: String =
+                "Invalid path expression near attempt to access element {shortened(h, key)} of {shortened(h, of)}"
             fail wrong(mut h, message)
         }
         shared(h.array_of([path, key, ABSENT]))
@@ -243,7 +267,8 @@ impl Machine {
         fails Raised
     {
         if format & LITERAL != 0 {
-            let message: String = "{self.code.words[(format & ~LITERAL) as usize]} is not a valid format"
+            let message: String =
+                "{self.code.words[(format & ~LITERAL) as usize]} is not a valid format"
             fail wrong(mut h, message)
         }
         apply_format(mut h, format_at(format), v)?
@@ -260,7 +285,11 @@ impl Machine {
             if x & LITERAL != 0 || format == NONE && is_text(v) {
                 self.scratch.extend(h.bytes(v))
             } else {
-                let t = if format == NONE { to_json(mut h, v) } else { self.formatted(mut h, v, format)? }
+                let t = if format == NONE {
+                    to_json(mut h, v)
+                } else {
+                    self.formatted(mut h, v, format)?
+                }
                 self.scratch.extend(h.bytes(t))
             }
         }
@@ -302,7 +331,8 @@ impl Machine {
         fails Raised
     {
         if !is_identical(h.item(path, 2), v) {
-            let message: String = "Invalid path expression near attempt to iterate through {shortened(h, v)}"
+            let message: String =
+                "Invalid path expression near attempt to iterate through {shortened(h, v)}"
             fail wrong(mut h, message)
         }
     }
@@ -316,14 +346,22 @@ impl Machine {
             let n = h.len(list)
             let (v, i, path) = (h.item(list, n - 3), h.items(list)[n - 2], h.item(list, n - 1))
             if i == FRESH {
-                if is_container(v) && h.len(v) > 0 { h.set_item(list, n - 2, 0) } else { h.drop_last(list, 3) }
+                if is_container(v) && h.len(v) > 0 {
+                    h.set_item(list, n - 2, 0)
+                } else {
+                    h.drop_last(list, 3)
+                }
                 if h.len(list) > 0 { self.fork(pc, Plain) }
                 return (v, path)
             }
             let k = i as usize
             if path != ABSENT { self.guard(mut h, path, v)? }
             let child = part(mut h, v, k)
-            let key = if path == ABSENT { NULL } else { if is_array(v) { count(k) } else { h.key(v, k) } }
+            let key = if path == ABSENT {
+                NULL
+            } else {
+                if is_array(v) { count(k) } else { h.key(v, k) }
+            }
             let below = if path == ABSENT { ABSENT } else { shared(h.array_of([path, key, child])) }
             if k + 1 == h.len(v) { h.drop_last(list, 3) } else { h.set_item(list, n - 2, i + 1) }
             list = h.push(list, child)
@@ -349,7 +387,7 @@ impl Machine {
                 }
                 Backtrack => {
                     pc = self.back() else { return Done }
-                        if h.is_full() { self.collect(mut h, mut host) }
+                    if h.is_full() { self.collect(mut h, mut host) }
                     continue
                 }
                 Fork(to) => self.fork(to as usize, Plain)
@@ -416,7 +454,8 @@ impl Machine {
                     }
                 }
                 Index { to, of, key } => self.set(to, index(mut h, self.get(of), self.get(key))?)
-                Slice { to, of, from, until } => self.set(to, slice(mut h, self.get(of), self.get(from), self.get(until))?)
+                Slice { to, of, from, until } =>
+                    self.set(to, slice(mut h, self.get(of), self.get(from), self.get(until))?)
                 Each { of, at } => {
                     if !is_container(self.get(of)) { fail iterate(mut h, self.get(of)) }
                     self.set(at, 0)
@@ -435,7 +474,10 @@ impl Machine {
                     self.set(to, part(mut h, v, i))
                 }
                 GuardEach { path, of } => self.guard(mut h, self.get(path), self.get(of))?
-                Step { to, path, of, key } => self.set(to, self.step(mut h, self.get(path), self.get(of), shared(self.get(key)))?)
+                Step { to, path, of, key } => self.set(
+                    to,
+                    self.step(mut h, self.get(path), self.get(of), shared(self.get(key)))?
+                )
                 StepAt { to, path, of, at, v: x } => {
                     let v = self.get(of)
                     let i = self.get(at) as usize - 1
@@ -461,7 +503,8 @@ impl Machine {
                 }
                 Path { to, path, v } => {
                     if !is_identical(h.item(self.get(path), 2), self.get(v)) {
-                        let message: String = "Invalid path expression with result {shortened(h, self.get(v))}"
+                        let message: String =
+                            "Invalid path expression with result {shortened(h, self.get(v))}"
                         fail wrong(mut h, message)
                     }
                     self.set(to, self.path_list(mut h, self.get(path)))
@@ -470,7 +513,9 @@ impl Machine {
                     var at = self.get(path)
                     if is_identical(h.item(at, 2), self.get(of)) {
                         let list = self.get(keys)
-                        for i in 0..h.len(list) { at = shared(h.array_of([at, h.item(list, i), ABSENT])) }
+                        for i in 0..h.len(list) {
+                            at = shared(h.array_of([at, h.item(list, i), ABSENT]))
+                        }
                         at = shared(h.array_of([h.item(at, 0), h.item(at, 1), self.give(v)]))
                     }
                     self.set(to, at)
@@ -480,7 +525,8 @@ impl Machine {
                     let x = self.give(a)
                     self.set(to, self.arith(mut h, op, x, y)?)
                 }
-                Compare { op, to, a, b } => self.set(to, boolean(self.compared(mut h, op, self.get(a), self.get(b))?))
+                Compare { op, to, a, b } =>
+                    self.set(to, boolean(self.compared(mut h, op, self.get(a), self.get(b))?))
                 Unless { op, a, b, to } => {
                     if !self.compared(mut h, op, self.get(a), self.get(b))? {
                         pc = to as usize
@@ -493,7 +539,11 @@ impl Machine {
                         let message: String = "{shown(h, v)} cannot be negated"
                         fail wrong(mut h, message)
                     }
-                    self.set(to, if is_exact || h.to_f64(v) != 0.0 { negate(mut h, v) } else { number(-h.to_f64(v)) })
+                    self.set(to, if is_exact || h.to_f64(v) != 0.0 {
+                        negate(mut h, v)
+                    } else {
+                        number(-h.to_f64(v))
+                    })
                 }
                 Bool { to, a } => self.set(to, boolean(truthy(self.get(a))))
                 NewList(to) => self.set(to, h.new_array(0))
@@ -504,7 +554,10 @@ impl Machine {
                 Shape { to, first, count } => {
                     let out = h.new_object(count as usize)
                     for i in 0..count as usize {
-                        let (k, x) = (self.code.operands[first as usize + 2 * i], self.code.operands[first as usize + 2 * i + 1])
+                        let (k, x) = (
+                            self.code.operands[first as usize + 2 * i],
+                            self.code.operands[first as usize + 2 * i + 1]
+                        )
                         let v = self.give(x)
                         h.add_pair(out, self.get(k), v)
                     }
@@ -513,7 +566,10 @@ impl Machine {
                 Record { to, first, count } => {
                     var out = h.new_object(count as usize)
                     for i in 0..count as usize {
-                        let (k, x) = (self.code.operands[first as usize + 2 * i], self.code.operands[first as usize + 2 * i + 1])
+                        let (k, x) = (
+                            self.code.operands[first as usize + 2 * i],
+                            self.code.operands[first as usize + 2 * i + 1]
+                        )
                         let key = self.get(k)
                         if !is_text(key) {
                             let message: String = "Cannot use {shown(h, key)} as object key"
@@ -530,8 +586,10 @@ impl Machine {
                         fail wrong(mut h, message)
                     }
                 }
-                Text { to, first, count, format } => self.set(to, self.text(mut h, first, count, format)?)
-                Format { to, a, format } => self.set(to, self.formatted(mut h, self.get(a), format)?)
+                Text { to, first, count, format } =>
+                    self.set(to, self.text(mut h, first, count, format)?)
+                Format { to, a, format } =>
+                    self.set(to, self.formatted(mut h, self.get(a), format)?)
                 Call { to, f, a } => {
                     let x = self.give(a)
                     self.set(to, native1(mut h, f, x)?)
@@ -570,9 +628,13 @@ impl Machine {
                                 fail wrong(mut h, message)
                             }
                             host.halt_text(h, v)
-                            
+
                             let status = h.to_f64(x)
-                            return Halted(if status > -2147483649.0 && status < 2147483648.0 { status as i32 } else { 0 })
+                            return Halted(if status > -2147483649.0 && status < 2147483648.0 {
+                                status as i32
+                            } else {
+                                0
+                            })
                         }
                         Input => self.set(to, host.next_value(mut h)?)
                         _ => self.set(to, host.serve(mut h, f, v, x)?)
@@ -590,7 +652,9 @@ impl Machine {
                     }
                 }
                 Range { at, from, until } => {
-                    if !is_number(self.get(from)) || !is_number(self.get(until)) { fail wrong(mut h, "Range bounds must be numeric") }
+                    if !is_number(self.get(from)) || !is_number(self.get(until)) {
+                        fail wrong(mut h, "Range bounds must be numeric")
+                    }
                     self.set(at, number(h.to_f64(self.get(from))))
                 }
                 RangeNext { to, at, until } => {
@@ -681,7 +745,9 @@ impl Machine {
                     self.set(to, delete_at(mut h, v, keys)?)
                 }
                 DropPaths { of, paths } => {
-                    if h.len(self.get(paths)) > 0 { self.set(of, delete_paths(mut h, self.get(of), self.get(paths))?) }
+                    if h.len(self.get(paths)) > 0 {
+                        self.set(of, delete_paths(mut h, self.get(of), self.get(paths))?)
+                    }
                 }
                 Enter { is_tail, unit, hops, input, input_path, first, count, .. } => {
                     if h.is_full() { self.collect(mut h, mut host) }
@@ -696,7 +762,11 @@ impl Machine {
                             _ => (0, 0)
                         }
                         args.extend([code, env])
-                        args.push(if self.code.args[(first + 2 * i + 1) as usize] is Value(slot) { self.give(slot) } else { 0 })
+                        args.push(if self.code.args[(first + 2 * i + 1) as usize] is Value(slot) {
+                            self.give(slot)
+                        } else {
+                            0
+                        })
                     }
                     let env = if hops == NOWHERE { 0 } else { self.env(hops) }
                     let v = self.give(input)

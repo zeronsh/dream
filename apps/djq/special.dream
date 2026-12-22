@@ -13,10 +13,18 @@ const HALF_LOG_TWO_PI: Pair = Pair { hi: 0.9189385332046728, lo: -3.878294158067
 const LN10: Pair = Pair { hi: 2.302585092994046, lo: -2.1707562233822494e-16 }
 
 const STIRLING: [(f64, f64)] = [
-    (0.08333333333333333, 4.625929269271485e-18), (-0.002777777777777778, 1.0601087908747154e-19), (0.0007936507936507937, 6.883823317368282e-22),
-    (-0.0005952380952380953, 5.36938218754726e-20), (0.0008417508417508417, 3.6870174889237694e-20), (-0.0019175269175269176, 1.0675702776872475e-19),
-    (0.00641025641025641, 2.2240044563805217e-19), (-0.029550653594771242, 4.861760957508855e-19), (0.17964437236883057, -6.401600482710946e-19),
-    (-1.3924322169059011, 1.5837056989230303e-17), (13.402864044168393, -6.154114101993966e-16), (-156.84828462600203, 9.391823141715389e-15),
+    (0.08333333333333333, 4.625929269271485e-18),
+    (-0.002777777777777778, 1.0601087908747154e-19),
+    (0.0007936507936507937, 6.883823317368282e-22),
+    (-0.0005952380952380953, 5.36938218754726e-20),
+    (0.0008417508417508417, 3.6870174889237694e-20),
+    (-0.0019175269175269176, 1.0675702776872475e-19),
+    (0.00641025641025641, 2.2240044563805217e-19),
+    (-0.029550653594771242, 4.861760957508855e-19),
+    (0.17964437236883057, -6.401600482710946e-19),
+    (-1.3924322169059011, 1.5837056989230303e-17),
+    (13.402864044168393, -6.154114101993966e-16),
+    (-156.84828462600203, 9.391823141715389e-15),
     (2193.1033333333335, -1.3339255626002948e-13)
 ]
 
@@ -218,7 +226,12 @@ fn log_gamma_above(x: Pair) -> Pair {
         let c = STIRLING[STIRLING.len - 1 - i]
         sum = sum.times(square).plus(Pair { hi: c.0, lo: c.1 })
     }
-    at.minus(whole(0.5)).times(log_of(at)).minus(at).plus(HALF_LOG_TWO_PI).plus(sum.times(turn)).minus(log_of(product))
+    at.minus(whole(0.5))
+        .times(log_of(at))
+        .minus(at)
+        .plus(HALF_LOG_TWO_PI)
+        .plus(sum.times(turn))
+        .minus(log_of(product))
 }
 
 fn sine_of_turns(x: f64) -> Pair {
@@ -230,11 +243,19 @@ pub fn log_gamma(x: f64) -> f64 {
     if x != x { return x }
     if x.abs() == f64.INFINITY || x <= 0.0 && x == x.floor() { return f64.INFINITY }
     if x == 1.0 || x == 2.0 { return 0.0 }
-    if x > 1e17 { return if x > 1e306 { x * (x.ln() - 1.0) } else { whole(x).times(log_of(whole(x)).minus(ONE)).value() } }
+    if x > 1e17 {
+        return if x > 1e306 {
+            x * (x.ln() - 1.0)
+        } else {
+            whole(x).times(log_of(whole(x)).minus(ONE)).value()
+        }
+    }
     if x.abs() < 1e-17 { return -x.abs().ln() }
     if x > 0.0 { return log_gamma_above(whole(x)).value() }
     let sine = sine_of_turns(x)
-    log_of(PI.over(if sine.hi < 0.0 { sine.negated() } else { sine })).minus(log_gamma_above(ONE.minus(whole(x)))).value()
+    log_of(PI.over(if sine.hi < 0.0 { sine.negated() } else { sine }))
+        .minus(log_gamma_above(ONE.minus(whole(x))))
+        .value()
 }
 
 pub fn gamma(x: f64) -> f64 {
@@ -253,7 +274,8 @@ pub fn gamma(x: f64) -> f64 {
     }
     if x < -190.0 { return (0.0).copysign(if x.floor() % 2.0 == 0.0 { 1.0 } else { -1.0 }) }
     let sine = sine_of_turns(x)
-    let size = log_of(PI.over(if sine.hi < 0.0 { sine.negated() } else { sine })).minus(log_gamma_above(ONE.minus(whole(x))))
+    let size = log_of(PI.over(if sine.hi < 0.0 { sine.negated() } else { sine }))
+        .minus(log_gamma_above(ONE.minus(whole(x))))
     exp_of(size).value().copysign(sine.hi)
 }
 
@@ -268,7 +290,15 @@ fn far_parts(n: f64, x: f64) -> (Pair, Pair) {
         if next.hi.abs() > term.hi.abs() && k > n || next.hi.abs() < 1e-34 { break }
         term = next
         let turn = k % 4.0
-        if turn == 1.0 { q = q.plus(term) } else if turn == 2.0 { p = p.minus(term) } else if turn == 3.0 { q = q.minus(term) } else { p = p.plus(term) }
+        if turn == 1.0 {
+            q = q.plus(term)
+        } else if turn == 2.0 {
+            p = p.minus(term)
+        } else if turn == 3.0 {
+            q = q.minus(term)
+        } else {
+            p = p.plus(term)
+        }
         k += 1.0
     }
     (p, q)
@@ -280,9 +310,15 @@ fn far_wave(n: f64, x: f64) -> (Pair, Pair) {
     let size = ONE.over(PI.times(whole(x)).root())
     let (even, odd) = (s.plus(c), s.minus(c))
     if n % 2.0 == 0.0 {
-        (p.times(even).minus(q.times(odd)).times(size), p.times(odd).plus(q.times(even)).times(size))
+        (
+            p.times(even).minus(q.times(odd)).times(size),
+            p.times(odd).plus(q.times(even)).times(size)
+        )
     } else {
-        (p.times(odd).plus(q.times(even)).times(size), q.times(odd).minus(p.times(even)).times(size))
+        (
+            p.times(odd).plus(q.times(even)).times(size),
+            q.times(odd).minus(p.times(even)).times(size)
+        )
     }
 }
 
@@ -319,7 +355,11 @@ fn near_second(n: f64, x: f64) -> Pair {
     while term.hi.abs() > largest * 1e-34 {
         term = term.times(square).over(whole(k * (k + n)))
         harmonic = harmonic.plus(ONE.over(whole(k)))
-        let weight = if n == 0.0 { harmonic.by(2.0) } else { harmonic.by(2.0).plus(ONE.over(whole(k + 1.0))) }
+        let weight = if n == 0.0 {
+            harmonic.by(2.0)
+        } else {
+            harmonic.by(2.0).plus(ONE.over(whole(k + 1.0)))
+        }
         let part = term.times(weight)
         largest = max(largest, part.hi.abs())
         sum = sum.plus(part)
@@ -333,7 +373,9 @@ const FAR: f64 = 36.0
 
 fn first_kind(n: f64, x: f64) -> Pair { if x < FAR { near_first(n, x) } else { far_wave(n, x).0 } }
 
-fn second_kind(n: f64, x: f64) -> Pair { if x < FAR { near_second(n, x) } else { far_wave(n, x).1 } }
+fn second_kind(n: f64, x: f64) -> Pair {
+    if x < FAR { near_second(n, x) } else { far_wave(n, x).1 }
+}
 
 pub fn bessel_j(n: f64, x: f64) -> f64 {
     if x != x || n != n { return f64.NAN }
@@ -343,7 +385,13 @@ pub fn bessel_j(n: f64, x: f64) -> f64 {
     let a = x.abs()
     if a == f64.INFINITY { return 0.0 }
     if m == 0.0 { return first_kind(0.0, a).value() }
-    if a == 0.0 { return if m == 1.0 { x * sign * (if x.to_bits() >> 63 == 1 { -1.0 } else { 1.0 }) } else { 0.0 } }
+    if a == 0.0 {
+        return if m == 1.0 {
+            x * sign * (if x.to_bits() >> 63 == 1 { -1.0 } else { 1.0 })
+        } else {
+            0.0
+        }
+    }
     if m == 1.0 { return sign * first_kind(1.0, a).value() }
     if a > 100.0 * m * m { return sign * far_turned(m, a).0.value() }
     if m < a {
@@ -457,9 +505,19 @@ pub fn tanh(x: f64) -> f64 {
 
 test "known values" {
     fn near(a: f64, b: f64) -> bool { (a - b).abs() <= b.abs() * 2.3e-16 }
-    expect near(erf(0.5), 0.5204998778130465) && near(erfc(0.5), 0.4795001221869535) && near(erfc(10.0), 2.088487583762545e-45)
-    expect near(log_gamma(10.0), 12.80182748008147) && gamma(10.0) == 362880.0 && near(gamma(-1.5), 2.363271801207355)
-    expect near(bessel_j(0.0, 0.5), 0.9384698072408129) && near(bessel_j(1.0, 0.5), 0.2422684576748739) && near(bessel_j(2.0, 0.5), 0.03060402345868264)
-    expect near(bessel_y(0.0, 0.5), -0.44451873350670656) && near(bessel_y(1.0, 0.5), -1.4714723926702433) && near(bessel_y(2.0, 0.5), -5.441370837174267)
-    expect near(asinh(0.5), 0.48121182505960347) && near(atanh(0.5), 0.5493061443340548) && near(cosh(1.0), 1.5430806348152437)
+    expect near(erf(0.5), 0.5204998778130465) &&
+        near(erfc(0.5), 0.4795001221869535) &&
+        near(erfc(10.0), 2.088487583762545e-45)
+    expect near(log_gamma(10.0), 12.80182748008147) &&
+        gamma(10.0) == 362880.0 &&
+        near(gamma(-1.5), 2.363271801207355)
+    expect near(bessel_j(0.0, 0.5), 0.9384698072408129) &&
+        near(bessel_j(1.0, 0.5), 0.2422684576748739) &&
+        near(bessel_j(2.0, 0.5), 0.03060402345868264)
+    expect near(bessel_y(0.0, 0.5), -0.44451873350670656) &&
+        near(bessel_y(1.0, 0.5), -1.4714723926702433) &&
+        near(bessel_y(2.0, 0.5), -5.441370837174267)
+    expect near(asinh(0.5), 0.48121182505960347) &&
+        near(atanh(0.5), 0.5493061443340548) &&
+        near(cosh(1.0), 1.5430806348152437)
 }

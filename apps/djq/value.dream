@@ -131,8 +131,14 @@ pub fn hash_bytes(b: [u8]) -> u32 {
 @inline
 pub fn word_at(b: [u8], at: usize) -> u64 {
     let part = b[at..at + 8]
-    part[0] as u64 | part[1] as u64 << 8 | part[2] as u64 << 16 | part[3] as u64 << 24 |
-        part[4] as u64 << 32 | part[5] as u64 << 40 | part[6] as u64 << 48 | part[7] as u64 << 56
+    part[0] as u64 |
+        part[1] as u64 << 8 |
+        part[2] as u64 << 16 |
+        part[3] as u64 << 24 |
+        part[4] as u64 << 32 |
+        part[5] as u64 << 40 |
+        part[6] as u64 << 48 |
+        part[7] as u64 << 56
 }
 
 pub struct Mark {
@@ -166,7 +172,9 @@ impl Heap {
     }
 
     @inline
-    pub fn is_full(self) -> bool { self.words.len > self.limit || self.text.len > self.text_limit || self.wants_room }
+    pub fn is_full(self) -> bool {
+        self.words.len > self.limit || self.text.len > self.text_limit || self.wants_room
+    }
 
     pub fn text_value(mut self, from: usize) -> u64
         needs Alloc
@@ -201,11 +209,17 @@ impl Heap {
     pub fn bytes(self, v: u64) -> [u8] {
         let (at, n) = self.extent(v)
         if tag(v) == TAG_TEXT { return self.text[at..at + n] }
-        if at >= RAW_IN_TEXT { self.text[at - RAW_IN_TEXT..at - RAW_IN_TEXT + n] } else { self.window[at - self.shift..at - self.shift + n] }
+        if at >= RAW_IN_TEXT {
+            self.text[at - RAW_IN_TEXT..at - RAW_IN_TEXT + n]
+        } else {
+            self.window[at - self.shift..at - self.shift + n]
+        }
     }
     @inline
     pub fn text_len(self, v: u64) -> usize { self.extent(v).1 }
-    pub fn name(self, from: usize, n: usize) -> u64 { TAG_TEXT << 48 | from as u64 << 12 | n as u64 }
+    pub fn name(self, from: usize, n: usize) -> u64 {
+        TAG_TEXT << 48 | from as u64 << 12 | n as u64
+    }
     pub fn new_text(mut self, b: [u8]) -> u64
         needs Alloc
     {
@@ -375,7 +389,9 @@ impl Heap {
     {
         let n = self.len(v)
         if is_owned(v) && n + extra <= self.cap(v) { return v }
-        if is_owned(v) && place(v) + Heap.header_size(v) + self.cap(v) * Heap.width(v) == self.words.len {
+        if is_owned(v) &&
+            place(v) + Heap.header_size(v) + self.cap(v) * Heap.width(v) == self.words.len
+        {
             let cap = max(n + extra, 2 * n + 4)
             let at = place(v)
             self.words.resize(at + Heap.header_size(v) + cap * Heap.width(v), NULL)
@@ -579,7 +595,9 @@ impl Heap {
     {
         var order: Vec<u32> = Vec.with_capacity(self.len(v))
         for i in 0..self.len(v) { order.push(i as u32) }
-        order.sort_by(|a, b| self.bytes(self.key(v, a as usize)).cmp(self.bytes(self.key(v, b as usize))))
+        order.sort_by(
+            |a, b| self.bytes(self.key(v, a as usize)).cmp(self.bytes(self.key(v, b as usize)))
+        )
         order
     }
 
@@ -652,12 +670,17 @@ impl Heap {
                 let (ka, kb) = (self.order_of_keys(a), self.order_of_keys(b))
                 let n = min(ka.len, kb.len)
                 for i in 0..n {
-                    let c = self.bytes(self.key(a, ka[i] as usize)).cmp(self.bytes(self.key(b, kb[i] as usize)))
+                    let c = self.bytes(self.key(a, ka[i] as usize))
+                        .cmp(self.bytes(self.key(b, kb[i] as usize)))
                     if !(c is Equal) { return c }
                 }
                 if ka.len != kb.len { return ka.len.cmp(kb.len) }
                 for i in 0..n {
-                    let c = self.compare(self.peek_value(a, ka[i] as usize), self.peek_value(b, kb[i] as usize), depth + 1)?
+                    let c = self.compare(
+                        self.peek_value(a, ka[i] as usize),
+                        self.peek_value(b, kb[i] as usize),
+                        depth + 1
+                    )?
                     if !(c is Equal) { return c }
                 }
                 Equal
@@ -683,7 +706,9 @@ impl Heap {
                 if !self.equal(self.items(a)[i], self.items(b)[i], depth + 1)? { return false }
             } else {
                 let k = self.find_near(b, self.key(a, i), i) else { return false }
-                if !self.equal(self.peek_value(a, i), self.peek_value(b, k), depth + 1)? { return false }
+                if !self.equal(self.peek_value(a, i), self.peek_value(b, k), depth + 1)? {
+                    return false
+                }
             }
         }
         true

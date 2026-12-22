@@ -29,13 +29,29 @@ pub struct Range {
 }
 
 const UNIONS: [(str, str)] = [
-    ("l", "lu ll lt lm lo"), ("letter", "lu ll lt lm lo"), ("m", "mn mc me"), ("mark", "mn mc me"), ("combiningmark", "mn mc me"),
-    ("n", "nd nl no"), ("number", "nd nl no"), ("p", "pc pd ps pe pi pf po"), ("punctuation", "pc pd ps pe pi pf po"), ("s", "sm sc sk so"),
-    ("symbol", "sm sc sk so"), ("z", "zs zl zp"), ("separator", "zs zl zp"), ("lc", "lu ll lt"), ("casedletter", "lu ll lt"), ("cs", "cs"),
-    ("surrogate", "cs"), ("ascii", "ascii"), ("any", "any")
+    ("l", "lu ll lt lm lo"),
+    ("letter", "lu ll lt lm lo"),
+    ("m", "mn mc me"),
+    ("mark", "mn mc me"),
+    ("combiningmark", "mn mc me"),
+    ("n", "nd nl no"),
+    ("number", "nd nl no"),
+    ("p", "pc pd ps pe pi pf po"),
+    ("punctuation", "pc pd ps pe pi pf po"),
+    ("s", "sm sc sk so"),
+    ("symbol", "sm sc sk so"),
+    ("z", "zs zl zp"),
+    ("separator", "zs zl zp"),
+    ("lc", "lu ll lt"),
+    ("casedletter", "lu ll lt"),
+    ("cs", "cs"),
+    ("surrogate", "cs"),
+    ("ascii", "ascii"),
+    ("any", "any")
 ]
 
-const ASSIGNED: str = "lu ll lt lm lo mn mc me nd nl no pc pd ps pe pi pf po sm sc sk so zs zl zp cc cf co cs"
+const ASSIGNED: str =
+    "lu ll lt lm lo mn mc me nd nl no pc pd ps pe pi pf po sm sc sk so zs zl zp cc cf co cs"
 
 fn add_all(names: str, mut out: Vec<Range>)
     needs Alloc

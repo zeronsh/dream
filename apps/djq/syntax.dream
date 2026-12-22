@@ -259,7 +259,9 @@ impl Parser {
             self.at += 1
             out.module = self.metadata(mut tree, mut h)?
         }
-        while self.is(Import) || self.is(Include) { out.imports.push(self.import(mut tree, mut h)?) }
+        while self.is(Import) || self.is(Include) {
+            out.imports.push(self.import(mut tree, mut h)?)
+        }
         while self.is(Def) {
             let func = self.definition(mut tree, mut h)?
             out.funcs.push(func)
@@ -291,7 +293,9 @@ impl Parser {
         fails Stop
     {
         let is_import = self.next().kind == Import
-        if !self.is(TextStart) && !self.is(Format) { self.unexpected(mut tree, ["FORMAT", "QQSTRING_START"])? }
+        if !self.is(TextStart) && !self.is(Format) {
+            self.unexpected(mut tree, ["FORMAT", "QQSTRING_START"])?
+        }
         let start = self.start()
         let node = self.string(mut tree, mut h)?
         let path = constant(tree, mut h, node) else {
@@ -302,7 +306,9 @@ impl Parser {
         var is_data = false
         if is_import {
             self.expect(mut tree, As, ["as"])?
-            if !self.is(Binding) && !self.is(Ident) { self.unexpected(mut tree, ["IDENT", "BINDING"])? }
+            if !self.is(Binding) && !self.is(Ident) {
+                self.unexpected(mut tree, ["IDENT", "BINDING"])?
+            }
             let t = self.next()
             is_data = t.kind == Binding
             let word = self.slice(t)
@@ -326,7 +332,9 @@ impl Parser {
         if self.is_sign(b'(') {
             self.at += 1
             loop {
-                if !self.is(Binding) && !self.is(Ident) { self.unexpected(mut tree, ["IDENT", "BINDING"])? }
+                if !self.is(Binding) && !self.is(Ident) {
+                    self.unexpected(mut tree, ["IDENT", "BINDING"])?
+                }
                 let t = self.next()
                 let word = self.slice(t)
                 params.push(if t.kind == Binding {
@@ -351,7 +359,14 @@ impl Parser {
         tree.params.extend(params)
         let word = self.slice(name)
         let symbol = tree.symbol(word)
-        tree.funcs.push(Func { name: symbol, first, count: params.len as u32, body, file: self.file, is_library: self.is_library })
+        tree.funcs.push(Func {
+            name: symbol,
+            first,
+            count: params.len as u32,
+            body,
+            file: self.file,
+            is_library: self.is_library
+        })
         tree.funcs.len as u32 - 1
     }
 
@@ -424,7 +439,9 @@ impl Parser {
         loop {
             let level = strength(self.peek())
             if level == 0 || level < least { return a }
-            if level > ceiling || (level == ceiling && (level == 2 || level == 5)) { self.unexpected(mut tree, [])? }
+            if level > ceiling || (level == ceiling && (level == 2 || level == 5)) {
+                self.unexpected(mut tree, [])?
+            }
             let t = self.next().kind
             let b = self.expression(mut tree, mut h, if level == 1 { 1 } else { level + 1 })?
             let node = combine(t, a, b)
@@ -462,11 +479,17 @@ impl Parser {
                 InterpStart => {
                     self.at += 1
                     let inner = self.query(mut tree, mut h)?
-                    if !self.is(InterpEnd) { self.unexpected(mut tree, ["QQSTRING_INTERP_END", "'|'", "','"])? }
+                    if !self.is(InterpEnd) {
+                        self.unexpected(mut tree, ["QQSTRING_INTERP_END", "'|'", "','"])?
+                    }
                     self.at += 1
                     parts.push(tree.add(Key(inner), place))
                 }
-                _ => self.unexpected(mut tree, ["QQSTRING_TEXT", "QQSTRING_INTERP_START", "QQSTRING_END"])?
+                _ => self.unexpected(mut tree, [
+                    "QQSTRING_TEXT",
+                    "QQSTRING_INTERP_START",
+                    "QQSTRING_END"
+                ])?
             }
         }
         let place = self.place_from(start)
@@ -496,7 +519,11 @@ impl Parser {
         match p.next(mut h, quoted.bytes(), true) {
             Got(v) => v
             Bad(message) => {
-                tree.complain("{message} (while parsing '{quoted}')", Place { file: self.file, start: t.start, end: t.end })
+                tree.complain("{message} (while parsing '{quoted}')", Place {
+                    file: self.file,
+                    start: t.start,
+                    end: t.end
+                })
                 NULL
             }
             _ => NULL
@@ -604,7 +631,10 @@ impl Parser {
                 } else {
                     if self.is(Invalid) {
                         self.unexpected(mut tree, []) else {}
-                        tree.complain("try .[\"field\"] instead of .field for unusually named fields", self.place_from(start))
+                        tree.complain(
+                            "try .[\"field\"] instead of .field for unusually named fields",
+                            self.place_from(start)
+                        )
                         fail Stop
                     }
                     tree.add(Identity, self.place_from(start))
@@ -684,7 +714,10 @@ impl Parser {
                     let before = tree.errors.len
                     handler = self.term(mut tree, mut h) else {
                         if tree.errors.len == before + 1 {
-                            tree.complain("Possibly unterminated 'try' statement", self.place_from(start))
+                            tree.complain(
+                                "Possibly unterminated 'try' statement",
+                                self.place_from(start)
+                            )
                         }
                         fail Stop
                     }
@@ -916,7 +949,11 @@ impl Parser {
     {
         let v = constant(tree, mut h, key) else { return }
         if is_text(v) { return }
-        let place = Place { file: self.file, start: tree.places[key as usize].start, end: self.tokens[self.at - 1].end }
+        let place = Place {
+            file: self.file,
+            start: tree.places[key as usize].start,
+            end: self.tokens[self.at - 1].end
+        }
         tree.complain("Cannot use {kind_name(v)} ({shortened(h, v)}) as object key", place)
     }
 
@@ -988,7 +1025,10 @@ impl Parser {
             }
             _ => {
                 if t.kind != Ident && !t.kind.is_word() {
-                    self.unexpected(mut tree, []) else { self.unparenthesized(mut tree, place.start); fail Stop }
+                    self.unexpected(mut tree, []) else {
+                        self.unparenthesized(mut tree, place.start);
+                        fail Stop
+                    }
                 }
                 self.at += 1
                 let v = h.new_text(self.slice(t).bytes())
@@ -1030,7 +1070,11 @@ impl Parser {
                 Sign(b')') | Sign(b']') | Sign(b'\}') => depth -= 1
                 Sign(b':') => {
                     if depth == 0 && i > 0 {
-                        tree.complain("May need parentheses around object key expression", Place { file: self.file, start, end: self.tokens[i - 1].end })
+                        tree.complain("May need parentheses around object key expression", Place {
+                            file: self.file,
+                            start,
+                            end: self.tokens[i - 1].end
+                        })
                         return
                     }
                 }

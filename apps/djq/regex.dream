@@ -148,7 +148,16 @@ pub fn compile_regex(pattern: str, flags: Flags) -> Regex
     let root = p.alternatives(0)?
     if p.at < p.text.len { fail Wrong { message: "unmatched close parenthesis".to_string() } }
     p.check(root)?
-    if p.folds is None && p.nodes.iter().any(|n| n is Char { fold: true, .. } | Back { fold: true, .. } | Named { fold: true, .. }) {
+    if p.folds is None &&
+        p.nodes
+            .iter()
+            .any(
+                |n| n is Char { fold: true, .. } | Back { fold: true, .. } | Named {
+                    fold: true,
+                    ..
+                }
+            )
+    {
         p.folds = Some(read_folds())
     }
     var r = Regex { flags }
@@ -258,7 +267,10 @@ impl Parser {
     {
         let start = self.at
         var x = 0u32
-        while self.at < self.text.len && self.text[self.at] >= '0' as u32 && self.text[self.at] <= '9' as u32 {
+        while self.at < self.text.len &&
+            self.text[self.at] >= '0' as u32 &&
+            self.text[self.at] <= '9' as u32
+        {
             x = x * 10 + self.text[self.at] - '0' as u32
             if x > MOST { fail wrong("too big number for repeat range") }
             self.at += 1
@@ -294,8 +306,7 @@ impl Parser {
         loop {
             var bounds = (0u32, UNBOUNDED)
             var is_interval = false
-            if self.take('*') {
-            } else if self.take('+') {
+            if self.take('*') {} else if self.take('+') {
                 bounds = (1, UNBOUNDED)
             } else if self.take('?') {
                 bounds = (0, 1)
@@ -310,7 +321,13 @@ impl Parser {
                 Look { .. } => fail wrong("target of repeat operator is invalid")
                 _ => {}
             }
-            let mode: Mode = if self.take('?') { Lazy } else if self.take('+') { Possessive } else { Greedy }
+            let mode: Mode = if self.take('?') {
+                Lazy
+            } else if self.take('+') {
+                Possessive
+            } else {
+                Greedy
+            }
             if is_interval && mode is Lazy && bounds.0 == bounds.1 {
                 node = self.add(Repeat { inner: node, low: bounds.0, high: bounds.1, mode: Greedy })
             } else {
@@ -369,7 +386,9 @@ impl Parser {
         if c == '.' as u32 { return self.dot() }
         if c == '^' as u32 { return self.add(At(if self.flags.lines { LineBegin } else { Begin })) }
         if c == '$' as u32 { return self.add(At(if self.flags.lines { LineEnd } else { EndLine })) }
-        if c == '*' as u32 || c == '+' as u32 || c == '?' as u32 { fail wrong("target of repeat operator is not specified") }
+        if c == '*' as u32 || c == '+' as u32 || c == '?' as u32 {
+            fail wrong("target of repeat operator is not specified")
+        }
         if c == '\\' as u32 { return self.escape()? }
         self.add(Char { code: c, fold: self.flags.fold })
     }
@@ -379,14 +398,23 @@ impl Parser {
         fails Wrong
     {
         var name: String = ""
-        while self.at < self.text.len && self.text[self.at] != close as u32 && self.text[self.at] != ')' as u32 {
+        while self.at < self.text.len &&
+            self.text[self.at] != close as u32 &&
+            self.text[self.at] != ')' as u32
+        {
             name.push(char.from_u32(self.text[self.at]) else { '?' })
             self.at += 1
         }
         if name.is_empty { fail wrong("group name is empty") }
         let is_closed = self.take(close)
         let is_number = name.bytes()[0].is_digit() || name.bytes()[0] == b'-'
-        if !is_closed || !is_number && !is_word_char(name.chars().first().or('?') as u32) && name.bytes()[0] < 128 { fail Wrong { message: "invalid group name <{name}>" } }
+        if !is_closed ||
+            !is_number &&
+                !is_word_char(name.chars().first().or('?') as u32) &&
+                name.bytes()[0] < 128
+        {
+            fail Wrong { message: "invalid group name <{name}>" }
+        }
         move name
     }
 
@@ -493,7 +521,9 @@ impl Parser {
         fails Wrong
     {
         let name = self.name(end)?
-        if name.bytes()[0].is_digit() || name.bytes()[0] == b'-' { fail Wrong { message: "invalid group name <{name}>" } }
+        if name.bytes()[0].is_digit() || name.bytes()[0] == b'-' {
+            fail Wrong { message: "invalid group name <{name}>" }
+        }
         self.names.push((move name, self.groups + 1))
         self.capture(depth)?
     }
@@ -538,7 +568,9 @@ impl Parser {
                 'm' => flags.lines = on
                 ')' => {
                     self.flags = flags
-                    if self.is('*') || self.is('+') || self.is('?') { fail wrong("target of repeat operator is not specified") }
+                    if self.is('*') || self.is('+') || self.is('?') {
+                        fail wrong("target of repeat operator is not specified")
+                    }
                     return self.add(Empty)
                 }
                 ':' => {
@@ -593,7 +625,10 @@ impl Parser {
                 if !self.is('\{') { return Some('o' as u32) }
                 self.at += 1
                 var x = 0u32
-                while self.at < self.text.len && self.text[self.at] >= '0' as u32 && self.text[self.at] <= '7' as u32 {
+                while self.at < self.text.len &&
+                    self.text[self.at] >= '0' as u32 &&
+                    self.text[self.at] <= '7' as u32
+                {
                     x = x << 3 | self.text[self.at] - '0' as u32
                     self.at += 1
                 }
@@ -609,7 +644,11 @@ impl Parser {
                 if c != '0' && !in_class { return None }
                 var x = c as u32 - '0' as u32
                 var n = 0
-                while n < 2 && self.at < self.text.len && self.text[self.at] >= '0' as u32 && self.text[self.at] <= '7' as u32 {
+                while n < 2 &&
+                    self.at < self.text.len &&
+                    self.text[self.at] >= '0' as u32 &&
+                    self.text[self.at] <= '7' as u32
+                {
                     x = x << 3 | self.text[self.at] - '0' as u32
                     self.at += 1
                     n += 1
@@ -639,7 +678,9 @@ impl Parser {
                 }
                 if !self.take('\}') { fail wrong("end pattern with unmatched parenthesis") }
                 if c == 'P' { negative = !negative }
-                let ranges = property(name) else { fail Wrong { message: "invalid character property name \{{name}\}" } }
+                let ranges = property(name) else {
+                    fail Wrong { message: "invalid character property name \{{name}\}" }
+                }
                 return Some((move ranges, negative))
             }
             _ => return None
@@ -657,7 +698,9 @@ impl Parser {
         self.at += 1
         let c = char.from_u32(raw) else { '?' }
         if self.kind(c)? is Some((ranges, negative)) { return self.set(ranges.to_vec(), negative) }
-        if self.code_escape(c, false)? is Some(code) { return self.add(Char { code, fold: self.flags.fold }) }
+        if self.code_escape(c, false)? is Some(code) {
+            return self.add(Char { code, fold: self.flags.fold })
+        }
         match c {
             'b' => self.add(At(Word))
             'B' => self.add(At(NotWord))
@@ -689,17 +732,27 @@ impl Parser {
                 self.add(Char { code, fold: self.flags.fold })
             }
             'k' | 'g' => {
-                if !self.is('<') && !self.is('\'') { return self.add(Char { code: raw, fold: self.flags.fold }) }
+                if !self.is('<') && !self.is('\'') {
+                    return self.add(Char { code: raw, fold: self.flags.fold })
+                }
                 let end = if self.is('<') { '>' } else { '\'' }
                 self.at += 1
                 let name = self.name(end)?
                 if name.to_i64() is Some(n) {
                     let group = if n < 0 { self.groups as i64 + 1 + n } else { n }
                     if group < 0 { fail wrong("invalid backref number/name") }
-                    return if c == 'k' { self.back(group as u32) } else { self.add(Call(group as u32)) }
+                    return if c == 'k' {
+                        self.back(group as u32)
+                    } else {
+                        self.add(Call(group as u32))
+                    }
                 }
                 let word = self.word(move name)
-                self.add(if c == 'k' { Named { name: word, fold: self.flags.fold } } else { CallNamed(word) })
+                self.add(if c == 'k' {
+                    Named { name: word, fold: self.flags.fold }
+                } else {
+                    CallNamed(word)
+                })
             }
             _ => self.add(Char { code: raw, fold: self.flags.fold })
         }
@@ -736,13 +789,17 @@ impl Parser {
             let from = self.class_code(mut ranges)? else {
                 continue
             }
-            if !self.is('-') || self.at + 1 < self.text.len && self.text[self.at + 1] == ']' as u32 {
+            if !self.is('-') ||
+                self.at + 1 < self.text.len && self.text[self.at + 1] == ']' as u32
+            {
                 ranges.push(Range { from, to: from })
                 continue
             }
             self.at += 1
             if self.at >= self.text.len { fail wrong("premature end of char-class") }
-            let to = self.class_code(mut ranges)? else { fail wrong("char-class value at end of range") }
+            let to = self.class_code(mut ranges)? else {
+                fail wrong("char-class value at end of range")
+            }
             if to < from { fail wrong("empty range in char class") }
             ranges.push(Range { from, to })
         }
@@ -781,8 +838,13 @@ impl Parser {
             name.push(self.text[i] as u8 as char)
             i += 1
         }
-        if i + 1 >= self.text.len || self.text[i] != ':' as u32 || self.text[i + 1] != ']' as u32 { return false }
-        let known = ["alpha", "alnum", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper", "xdigit", "word"]
+        if i + 1 >= self.text.len || self.text[i] != ':' as u32 || self.text[i + 1] != ']' as u32 {
+            return false
+        }
+        let known = [
+            "alpha", "alnum", "blank", "cntrl", "digit", "graph", "lower", "print", "punct",
+            "space", "upper", "xdigit", "word"
+        ]
         var found: Vec<Range> = []
         if name == "ascii" {
             found.push(Range { from: 0, to: 127 })
@@ -804,7 +866,9 @@ impl Parser {
         for node in self.nodes {
             match node {
                 Back { first, .. } => {
-                    if self.kids[first as usize] > self.groups || self.kids[first as usize] == 0 { fail wrong("invalid backref number/name") }
+                    if self.kids[first as usize] > self.groups || self.kids[first as usize] == 0 {
+                        fail wrong("invalid backref number/name")
+                    }
                 }
                 Named { name, .. } => self.known(name)?
                 CallNamed(name) => self.known(name)?
@@ -824,7 +888,9 @@ impl Parser {
         fails Wrong
     {
         let word = self.words[name as usize]
-        if !self.names.iter().any(|n| n.0 == word) { fail Wrong { message: "undefined name <{word}> reference" } }
+        if !self.names.iter().any(|n| n.0 == word) {
+            fail Wrong { message: "undefined name <{word}> reference" }
+        }
     }
 
     fn check_behind(self, node: u32, negative: bool, is_top: bool)
@@ -842,13 +908,17 @@ impl Parser {
             }
             Repeat { inner, .. } => self.check_behind(inner, negative, false)?
             Seq { first, count } => {
-                for i in first..first + count { self.check_behind(self.kids[i as usize], negative, false)? }
+                for i in first..first + count {
+                    self.check_behind(self.kids[i as usize], negative, false)?
+                }
             }
             Alt { first, count } => {
                 let wide = self.width(self.kids[first as usize])
                 for i in first..first + count {
                     self.check_behind(self.kids[i as usize], negative, false)?
-                    if self.width(self.kids[i as usize]) != wide { fail wrong("invalid pattern in look-behind") }
+                    if self.width(self.kids[i as usize]) != wide {
+                        fail wrong("invalid pattern in look-behind")
+                    }
                 }
             }
             _ => {}
@@ -864,7 +934,11 @@ impl Parser {
                 n
             }
             Group { inner, .. } | Atomic(inner) => self.width(inner)
-            Repeat { inner, low, high, .. } => if low == high { low * self.width(inner) } else { 1_000_000 }
+            Repeat { inner, low, high, .. } => if low == high {
+                low * self.width(inner)
+            } else {
+                1_000_000
+            }
             Alt { first, .. } => self.width(self.kids[first as usize])
             _ => 0
         }
@@ -909,7 +983,13 @@ fn has(ranges: [Range], c: u32) -> bool {
     var (low, high) = (0usize, ranges.len)
     while low < high {
         let middle = (low + high) / 2
-        if c < ranges[middle].from { high = middle } else if c > ranges[middle].to { low = middle + 1 } else { return true }
+        if c < ranges[middle].from {
+            high = middle
+        } else if c > ranges[middle].to {
+            low = middle + 1
+        } else {
+            return true
+        }
     }
     false
 }
@@ -936,9 +1016,18 @@ pub fn push_utf8(mut out: Vec<u8>, code: u32)
     } else if code < 0x800 {
         out.extend([(0xc0 | code >> 6) as u8, (0x80 | code & 63) as u8])
     } else if code < 0x10000 {
-        out.extend([(0xe0 | code >> 12) as u8, (0x80 | code >> 6 & 63) as u8, (0x80 | code & 63) as u8])
+        out.extend([
+            (0xe0 | code >> 12) as u8,
+            (0x80 | code >> 6 & 63) as u8,
+            (0x80 | code & 63) as u8
+        ])
     } else {
-        out.extend([(0xf0 | code >> 18 & 7) as u8, (0x80 | code >> 12 & 63) as u8, (0x80 | code >> 6 & 63) as u8, (0x80 | code & 63) as u8])
+        out.extend([
+            (0xf0 | code >> 18 & 7) as u8,
+            (0x80 | code >> 12 & 63) as u8,
+            (0x80 | code >> 6 & 63) as u8,
+            (0x80 | code & 63) as u8
+        ])
     }
 }
 
@@ -1008,7 +1097,9 @@ impl Regex {
             Named { name, fold } => {
                 let from = self.backs.len as u32
                 for i in 0..p.names.len {
-                    if p.names[p.names.len - 1 - i].0 == p.words[name as usize] { self.backs.push(p.names[p.names.len - 1 - i].1) }
+                    if p.names[p.names.len - 1 - i].0 == p.words[name as usize] {
+                        self.backs.push(p.names[p.names.len - 1 - i].1)
+                    }
                 }
                 self.steps.push(Back { first: from, count: self.backs.len as u32 - from, fold })
             }
@@ -1041,8 +1132,13 @@ impl Regex {
     {
         if fold {
             var f: Vec<u32> = [code]
-            if p.folds is Some(folds) && folds.of(code) is Some(e) { f = folds.codes[e.first as usize..(e.first + e.count) as usize].to_vec() }
-            if self.steps.last() is Some(Fold { from, count }) && (from + count) as usize == self.codes.len && !self.is_target(self.steps.len) {
+            if p.folds is Some(folds) && folds.of(code) is Some(e) {
+                f = folds.codes[e.first as usize..(e.first + e.count) as usize].to_vec()
+            }
+            if self.steps.last() is Some(Fold { from, count }) &&
+                (from + count) as usize == self.codes.len &&
+                !self.is_target(self.steps.len)
+            {
                 self.codes.extend(f)
                 let n = self.steps.len
                 self.steps[n - 1] = Fold { from, count: count + f.len as u32 }
@@ -1054,7 +1150,10 @@ impl Regex {
         }
         let start = self.lits.len as u32
         push_utf8(mut self.lits, code)
-        if self.steps.last() is Some(Lit { from, count }) && from + count == start && !self.is_target(self.steps.len) {
+        if self.steps.last() is Some(Lit { from, count }) &&
+            from + count == start &&
+            !self.is_target(self.steps.len)
+        {
             let n = self.steps.len
             self.steps[n - 1] = Lit { from, count: self.lits.len as u32 - from }
             return
@@ -1081,7 +1180,15 @@ impl Regex {
         self.regs - 1
     }
 
-    fn repeat(mut self, p: Parser, inner: u32, low: u32, high: u32, mode: Mode, mut starts: Vec<u32>)
+    fn repeat(
+        mut self,
+        p: Parser,
+        inner: u32,
+        low: u32,
+        high: u32,
+        mode: Mode,
+        mut starts: Vec<u32>
+    )
         needs Alloc
     {
         if high == 0 { return }
@@ -1101,7 +1208,11 @@ impl Regex {
             let at = self.step(Fail)
             self.emit(p, inner, mut starts)
             let end = self.steps.len as u32
-            self.steps[at] = if lazy { Split { a: end, b: at as u32 + 1 } } else { Split { a: at as u32 + 1, b: end } }
+            self.steps[at] = if lazy {
+                Split { a: end, b: at as u32 + 1 }
+            } else {
+                Split { a: at as u32 + 1, b: end }
+            }
             return
         }
         if low == 1 && high == 1 {
@@ -1117,9 +1228,17 @@ impl Regex {
             self.emit(p, inner, mut starts)
             let moved = self.step(Fail)
             let end = self.steps.len as u32 + 1
-            self.steps.push(if lazy { Split { a: end, b: body } } else { Split { a: body, b: end } })
+            self.steps.push(
+                if lazy { Split { a: end, b: body } } else { Split { a: body, b: end } }
+            )
             self.steps[moved] = Moved { reg: here, exit: end }
-            if low == 0 { self.steps[skip] = if lazy { Split { a: end, b: body } } else { Split { a: body, b: end } } }
+            if low == 0 {
+                self.steps[skip] = if lazy {
+                    Split { a: end, b: body }
+                } else {
+                    Split { a: body, b: end }
+                }
+            }
             return
         }
         let count = self.register()
@@ -1131,13 +1250,23 @@ impl Regex {
         self.emit(p, inner, mut starts)
         self.steps.push(Again { reg: count, low, high, lazy, body })
         let end = self.steps.len as u32
-        if low == 0 { self.steps[skip] = if lazy { Split { a: end, b: body } } else { Split { a: body, b: end } } }
+        if low == 0 {
+            self.steps[skip] = if lazy {
+                Split { a: end, b: body }
+            } else {
+                Split { a: body, b: end }
+            }
+        }
     }
 
     fn single(self, p: Parser, node: u32) -> u32? {
         match p.nodes[node as usize] {
             Set(i) => Some(i)
-            Seq { first, count } => if count == 1 { self.single(p, p.kids[first as usize]) } else { None }
+            Seq { first, count } => if count == 1 {
+                self.single(p, p.kids[first as usize])
+            } else {
+                None
+            }
             _ => None
         }
     }
@@ -1146,7 +1275,9 @@ impl Regex {
         needs Alloc
     {
         for i in 0..self.steps.len {
-            if self.steps[i] is Call(n) { self.steps[i] = Call(if n == 0 { 0 } else { starts[n as usize] }) }
+            if self.steps[i] is Call(n) {
+                self.steps[i] = Call(if n == 0 { 0 } else { starts[n as usize] })
+            }
         }
     }
 
@@ -1166,7 +1297,9 @@ impl Regex {
             }
             Set(i) => {
                 for c in 0..128usize {
-                    if p.sets[i as usize].low[c >> 6] >> (c & 63) as u32 & 1 != 0 { self.firsts[c] = true }
+                    if p.sets[i as usize].low[c >> 6] >> (c & 63) as u32 & 1 != 0 {
+                        self.firsts[c] = true
+                    }
                 }
                 if !p.sets[i as usize].high.is_empty { self.firsts[128..].fill(true) }
                 false
@@ -1207,7 +1340,11 @@ impl Regex {
             Seq { first, count } => {
                 for i in first..first + count {
                     let node = p.nodes[p.kids[i as usize] as usize]
-                    if node is Char { code, fold: false } { push_utf8(mut self.literal, code) } else { break }
+                    if node is Char { code, fold: false } {
+                        push_utf8(mut self.literal, code)
+                    } else {
+                        break
+                    }
                 }
             }
             _ => {}
@@ -1350,7 +1487,11 @@ impl Matcher {
                 Run { pc, low, at, calls } => {
                     self.calls = calls
                     let back = before(t, at)
-                    if back <= low { self.trail.pop() } else { self.trail[n - 1] = Run { pc, low, at: back, calls } }
+                    if back <= low {
+                        self.trail.pop()
+                    } else {
+                        self.trail[n - 1] = Run { pc, low, at: back, calls }
+                    }
                     return Some((pc as usize, back))
                 }
                 More { pc, at, set, left, calls } => {
@@ -1359,7 +1500,15 @@ impl Matcher {
                     if at >= t.len { continue }
                     let c = read(t, at)
                     if !r.sets[set as usize].has(c.code) { continue }
-                    if left > 1 { self.trail.push(More { pc, at: at + c.size, set, left: if left == UNBOUNDED { left } else { left - 1 }, calls }) }
+                    if left > 1 {
+                        self.trail.push(More {
+                            pc,
+                            at: at + c.size,
+                            set,
+                            left: if left == UNBOUNDED { left } else { left - 1 },
+                            calls
+                        })
+                    }
                     return Some((pc as usize, at + c.size))
                 }
             }
@@ -1389,15 +1538,34 @@ impl Matcher {
                 }
                 Lit { from, count } => {
                     let n = count as usize
-                    if at + n <= t.len && t[at..at + n] == r.lits[from as usize..from as usize + n] { at += n } else { is_good = false }
+                    if at + n <= t.len &&
+                        t[at..at + n] == r.lits[from as usize..from as usize + n]
+                    {
+                        at += n
+                    } else {
+                        is_good = false
+                    }
                 }
                 Fold { from, count } => {
-                    if self.folded(r, t, at, r.codes[from as usize..(from + count) as usize]) is Some(end) { at = end } else { is_good = false }
+                    if self.folded(
+                        r,
+                        t,
+                        at,
+                        r.codes[from as usize..(from + count) as usize]
+                    ) is Some(end) {
+                        at = end
+                    } else {
+                        is_good = false
+                    }
                 }
                 One(set) => {
                     if at < t.len {
                         let c = read(t, at)
-                        if r.sets[set as usize].has(c.code) { at += c.size } else { is_good = false }
+                        if r.sets[set as usize].has(c.code) {
+                            at += c.size
+                        } else {
+                            is_good = false
+                        }
                     } else {
                         is_good = false
                     }
@@ -1444,8 +1612,14 @@ impl Matcher {
                         is_good = false
                     } else {
                         self.trail.push(Calls(self.calls))
-                        self.frames.push(Frame { back: pc as u32 + 1, prev: self.calls, first: self.saved.len })
-                        for i in 2 * r.groups as usize + 2..self.regs.len { self.saved.push(self.regs[i]) }
+                        self.frames.push(Frame {
+                            back: pc as u32 + 1,
+                            prev: self.calls,
+                            first: self.saved.len
+                        })
+                        for i in 2 * r.groups as usize + 2..self.regs.len {
+                            self.saved.push(self.regs[i])
+                        }
                         self.calls = self.frames.len as u32 - 1
                         pc = to as usize
                         continue
@@ -1455,7 +1629,9 @@ impl Matcher {
                     if self.calls != NONE {
                         let f = self.frames[self.calls as usize]
                         self.trail.push(Calls(self.calls))
-                        for (k, i) in (2 * r.groups as usize + 2..self.regs.len).enumerate() { self.put(i as u32, self.saved[f.first + k]) }
+                        for (k, i) in (2 * r.groups as usize + 2..self.regs.len).enumerate() {
+                            self.put(i as u32, self.saved[f.first + k])
+                        }
                         self.calls = f.prev
                         pc = f.back as usize
                         continue
@@ -1476,7 +1652,9 @@ impl Matcher {
                         var from = at
                         loop {
                             is_found = self.exec(r, t, pc + 1, from, first)
-                            while is_found && self.end != at { is_found = self.resume(r, t, mark, first) }
+                            while is_found && self.end != at {
+                                is_found = self.resume(r, t, mark, first)
+                            }
                             if is_found || from == 0 { break }
                             from = before(t, from)
                         }
@@ -1505,14 +1683,19 @@ impl Matcher {
                         let mark = self.trail.len
                         var is_found = self.exec(r, t, pc + 1, from, first)
                         while is_found {
-                            { stop = min(stop, if self.end > at { before(t, self.end) } else { at }) }
+                            {
+                                stop =
+                                    min(stop, if self.end > at { before(t, self.end) } else { at })
+                            }
                             is_found = self.resume(r, t, mark, first)
                         }
                         self.trail.truncate(mark)
                         if from >= t.len { break }
                         from += read(t, from).size
                     }
-                    if stop > at { self.trail.push(Run { pc: end, low: at, at: stop, calls: self.calls }) }
+                    if stop > at {
+                        self.trail.push(Run { pc: end, low: at, at: stop, calls: self.calls })
+                    }
                     at = stop
                     pc = end as usize
                     continue
@@ -1525,7 +1708,11 @@ impl Matcher {
                         let c = read(t, at)
                         if c.code == 13 && at + 1 < t.len && t[at + 1] == 10 {
                             at += 2
-                        } else if c.code >= 10 && c.code <= 13 || c.code == 0x85 || c.code == 0x2028 || c.code == 0x2029 {
+                        } else if c.code >= 10 && c.code <= 13 ||
+                            c.code == 0x85 ||
+                            c.code == 0x2028 ||
+                            c.code == 0x2029
+                        {
                             at += c.size
                         } else {
                             is_good = false
@@ -1553,7 +1740,15 @@ impl Matcher {
                     if n < low {
                         is_good = false
                     } else if mode is Lazy {
-                        if high > low { self.trail.push(More { pc: pc as u32 + 1, at, set, left: if high == UNBOUNDED { UNBOUNDED } else { high - low }, calls: self.calls }) }
+                        if high > low {
+                            self.trail.push(More {
+                                pc: pc as u32 + 1,
+                                at,
+                                set,
+                                left: if high == UNBOUNDED { UNBOUNDED } else { high - low },
+                                calls: self.calls
+                            })
+                        }
                     } else {
                         least = at
                         while n < high && at < t.len {
@@ -1562,7 +1757,14 @@ impl Matcher {
                             at += c.size
                             n += 1
                         }
-                        if at > least && mode is Greedy { self.trail.push(Run { pc: pc as u32 + 1, low: least, at, calls: self.calls }) }
+                        if at > least && mode is Greedy {
+                            self.trail.push(Run {
+                                pc: pc as u32 + 1,
+                                low: least,
+                                at,
+                                calls: self.calls
+                            })
+                        }
                     }
                 }
                 Zero(reg) => self.put(reg, 0)
@@ -1573,9 +1775,15 @@ impl Matcher {
                         pc = body as usize
                         continue
                     }
-                    if (high == UNBOUNDED || n < high as usize) && self.regs[reg as usize - 1] != at {
+                    if (high == UNBOUNDED || n < high as usize) &&
+                        self.regs[reg as usize - 1] != at
+                    {
                         let next = pc as u32 + 1
-                        self.trail.push(Alt { pc: if lazy { body } else { next }, at, calls: self.calls })
+                        self.trail.push(Alt {
+                            pc: if lazy { body } else { next },
+                            at,
+                            calls: self.calls
+                        })
                         pc = if lazy { next as usize } else { body as usize }
                         continue
                     }
@@ -1701,10 +1909,14 @@ fn boundary(t: [u8], at: usize) -> bool
         }
         return n % 2 == 0
     }
-    if a >= 0x1100 && a < 0x1160 && (b >= 0x1100 && b < 0x11a8 || b >= 0xac00 && b < 0xd7a4) { return false }
+    if a >= 0x1100 && a < 0x1160 && (b >= 0x1100 && b < 0x11a8 || b >= 0xac00 && b < 0xd7a4) {
+        return false
+    }
     let is_lv = a >= 0xac00 && a < 0xd7a4 && (a - 0xac00) % 28 == 0
     if (is_lv || a >= 0x1160 && a < 0x11a8) && b >= 0x1160 && b < 0x1200 { return false }
-    if (a >= 0xac00 && a < 0xd7a4 || a >= 0x11a8 && a < 0x1200) && b >= 0x11a8 && b < 0x1200 { return false }
+    if (a >= 0xac00 && a < 0xd7a4 || a >= 0x11a8 && a < 0x1200) && b >= 0x11a8 && b < 0x1200 {
+        return false
+    }
     true
 }
 

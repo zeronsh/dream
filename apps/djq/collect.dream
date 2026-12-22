@@ -44,10 +44,10 @@ impl Marks {
     fn moved(self, from: usize) -> usize {
         let g = (from - self.base) / GRAIN
         let below = self.bits[g / 64] & (1u64 << g as u32 % 64) - 1
-        (self.before[g / 64] as usize + below.count_ones() as usize) * GRAIN + (from - self.base) % GRAIN
+        (self.before[g / 64] as usize + below.count_ones() as usize) * GRAIN +
+            (from - self.base) % GRAIN
     }
-    fn runs(self, each: fn(usize, usize))
-    {
+    fn runs(self, each: fn(usize, usize)) {
         var start = usize.MAX
         for g in 0..self.bits.len * 64 {
             let is_set = self.bits[g / 64] >> g as u32 % 64 & 1 == 1
@@ -57,7 +57,9 @@ impl Marks {
                 start = usize.MAX
             }
         }
-        if start != usize.MAX { each(self.base + start * GRAIN, self.base + self.bits.len * 64 * GRAIN) }
+        if start != usize.MAX {
+            each(self.base + start * GRAIN, self.base + self.bits.len * 64 * GRAIN)
+        }
     }
 }
 
@@ -76,7 +78,12 @@ impl Collector {
     {
         var words: Vec<u64> = Vec.with_capacity(h.fixed.words + h.words.len / 4)
         words.extend(h.words[..h.fixed.words])
-        Collector { words: move words, text: Marks.over(h.fixed.text, h.text.len), window: Marks.over(h.shift, h.window.len + h.shift), fixed: h.fixed.words }
+        Collector {
+            words: move words,
+            text: Marks.over(h.fixed.text, h.text.len),
+            window: Marks.over(h.shift, h.window.len + h.shift),
+            fixed: h.fixed.words
+        }
     }
 
     pub fn move_all(mut self, mut h: Heap, mut roots: [u64])
@@ -103,7 +110,9 @@ impl Collector {
         if kind == TAG_LITERAL {
             let at = (v & PLACE) as usize
             if at < self.fixed { return v }
-            if h.words[at + 1] >> 48 == MOVED >> 48 { return TAG_LITERAL << 48 | h.words[at + 1] & PLACE }
+            if h.words[at + 1] >> 48 == MOVED >> 48 {
+                return TAG_LITERAL << 48 | h.words[at + 1] & PLACE
+            }
             let to = self.words.len
             self.words.push(h.words[at])
             self.words.push(h.words[at + 1])
@@ -118,7 +127,9 @@ impl Collector {
                 return v
             }
             if at < self.fixed { return v }
-            if h.words[at + 1] & MOVED != 0 { return kind << 48 | (h.words[at + 1] & ~MOVED) << 12 | LONG as u64 }
+            if h.words[at + 1] & MOVED != 0 {
+                return kind << 48 | (h.words[at + 1] & ~MOVED) << 12 | LONG as u64
+            }
             let to = self.words.len
             let (from, len) = (h.words[at], h.words[at + 1])
             self.words.push(from)
@@ -183,11 +194,14 @@ impl Collector {
     }
 
     fn place(self, kind: u64, from: usize) -> usize {
-        if kind == TAG_TEXT { return if from < self.text.base { from } else { self.text.base + self.text.moved(from) } }
+        if kind == TAG_TEXT {
+            return if from < self.text.base { from } else { self.text.base + self.text.moved(from) }
+        }
         if kind == TAG_WINDOW { return self.window_from + self.window.moved(from) }
         if from < RAW_IN_TEXT { return RAW_IN_TEXT + self.window_from + self.window.moved(from) }
         let from = from - RAW_IN_TEXT
-        RAW_IN_TEXT + (if from < self.text.base { from } else { self.text.base + self.text.moved(from) })
+        RAW_IN_TEXT +
+            (if from < self.text.base { from } else { self.text.base + self.text.moved(from) })
     }
 
     fn settled(self, v: u64) -> u64 {

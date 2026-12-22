@@ -2,9 +2,12 @@ use paths.wrong
 use value.{Heap, Raised, count, is_array, is_number, is_text, number}
 
 const DAYS: [str] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
 const MONTHS: [str] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"
+    "January", "February", "March", "April", "May", "June", "July", "August", "September",
+    "October", "November", "December"
 ]
+
 const BEFORE: [i64] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
 
 struct Clocked {
@@ -39,7 +42,10 @@ fn day_number(year: i64, month: i64, day: i64) -> i64 {
 
 impl Clocked {
     fn seconds(self) -> i64 {
-        day_number(self.year, self.month, self.day) * 86400 + self.hour * 3600 + self.minute * 60 + self.second
+        day_number(self.year, self.month, self.day) * 86400 +
+            self.hour * 3600 +
+            self.minute * 60 +
+            self.second
     }
 }
 
@@ -54,8 +60,14 @@ fn civil(seconds: i64) -> Clocked {
     while m > 0 && BEFORE[m as usize] + (m > 1 && is_leap(y)) as i64 > yearday { m -= 1 }
     let weekday = days + 4 - 7 * down(days + 4, 7)
     Clocked {
-        year: y, month: m, day: yearday - BEFORE[m as usize] - (m > 1 && is_leap(y)) as i64 + 1, hour: rest / 3600, minute: rest / 60 % 60,
-        second: rest % 60, weekday, yearday
+        year: y,
+        month: m,
+        day: yearday - BEFORE[m as usize] - (m > 1 && is_leap(y)) as i64 + 1,
+        hour: rest / 3600,
+        minute: rest / 60 % 60,
+        second: rest % 60,
+        weekday,
+        yearday
     }
 }
 
@@ -150,7 +162,10 @@ impl Rule {
     fn at(self, year: i64) -> i64 {
         let start = days_before_year(year)
         if self.kind == b'0' { return (start + self.day) * 86400 + self.time }
-        if self.kind == b'J' { return (start + self.day - 1 + (is_leap(year) && self.day >= 60) as i64) * 86400 + self.time }
+        if self.kind == b'J' {
+            return (start + self.day - 1 + (is_leap(year) && self.day >= 60) as i64) * 86400 +
+                self.time
+        }
         let first = day_number(year, self.month - 1, 1)
         let weekday = first + 4 - 7 * down(first + 4, 7)
         var day = first + (self.day - weekday + 7) % 7 + (self.week - 1) * 7
@@ -187,7 +202,11 @@ impl Zone {
         if self.from is Some(from) && self.until is Some(until) {
             let year = civil(seconds + self.offset).year
             let (a, b) = (from.at(year) - self.offset, until.at(year) - self.summer_offset)
-            let is_summer = if a < b { seconds >= a && seconds < b } else { !(seconds >= b && seconds < a) }
+            let is_summer = if a < b {
+                seconds >= a && seconds < b
+            } else {
+                !(seconds >= b && seconds < a)
+            }
             if is_summer { return (self.summer_offset, self.summer) }
         }
         (self.offset, self.name)
@@ -238,7 +257,10 @@ fn read_zone(t: [u8]) -> Zone?
         let from = names + t[infos + 6 * i + 5] as usize
         var to = from
         while to < t.len && t[to] != 0 { to += 1 }
-        z.types.push((big(t, infos + 6 * i, 4), (str.from_utf8(t[from..to]) else { "" }).to_string()))
+        z.types.push((
+            big(t, infos + 6 * i, 4),
+            (str.from_utf8(t[from..to]) else { "" }).to_string()
+        ))
         if t[infos + 6 * i + 4] == 0 && z.types.len == 1 { z.first = i }
     }
     if z.types.len > 0 {
@@ -263,7 +285,11 @@ fn local_zone() -> Zone
     }
     if name.starts_with(':') { name = name[1..] }
     if name.is_empty { name = "Universal" }
-    let path: String = if name.starts_with('/') { name.to_string() } else { "/usr/share/zoneinfo/{name}" }
+    let path: String = if name.starts_with('/') {
+        name.to_string()
+    } else {
+        "/usr/share/zoneinfo/{name}"
+    }
     let bytes = Fs.load(path) else { [] }
     if read_zone(bytes) is Some(z) { return move z }
     var z = Zone { name: "UTC" }
@@ -289,7 +315,16 @@ fn whole_seconds(mut h: Heap, x: f64) -> i64
 fn listed(mut h: Heap, t: Clocked, part: f64) -> u64
     needs Alloc
 {
-    let numbers = [t.year as f64, t.month as f64, t.day as f64, t.hour as f64, t.minute as f64, t.second as f64 + part, t.weekday as f64, t.yearday as f64]
+    let numbers = [
+        t.year as f64,
+        t.month as f64,
+        t.day as f64,
+        t.hour as f64,
+        t.minute as f64,
+        t.second as f64 + part,
+        t.weekday as f64,
+        t.yearday as f64
+    ]
     let out = h.new_array(8)
     for x in numbers { h.push(out, number(x)) }
     out
@@ -299,7 +334,13 @@ pub fn broken_time(mut h: Heap, v: u64, local: bool) -> u64
     needs Alloc, Env, Fs
     fails Raised
 {
-    if !is_number(v) { fail wrong(mut h, if local { "localtime() requires numeric inputs" } else { "gmtime() requires numeric inputs" }) }
+    if !is_number(v) {
+        fail wrong(mut h, if local {
+            "localtime() requires numeric inputs"
+        } else {
+            "gmtime() requires numeric inputs"
+        })
+    }
     let x = h.to_f64(v)
     let seconds = whole_seconds(mut h, x)?
     let t = if local { in_zone(local_zone(), seconds) } else { civil(seconds) }
@@ -316,10 +357,18 @@ fn from_list(mut h: Heap, v: u64, message: str) -> Clocked
         if !is_number(x) || h.to_f64(x) != h.to_f64(x) { fail wrong(mut h, message) }
         if i < 6 {
             let from = if i == 0 { 1900.0 } else { 0.0 }
-            parts[i] = max(min(h.to_f64(x) - from, 2147483647.0), -2147483648.0).trunc() as i64 + from as i64
+            parts[i] = max(min(h.to_f64(x) - from, 2147483647.0), -2147483648.0).trunc() as i64 +
+                from as i64
         }
     }
-    Clocked { year: parts[0], month: parts[1], day: parts[2], hour: parts[3], minute: parts[4], second: parts[5] }
+    Clocked {
+        year: parts[0],
+        month: parts[1],
+        day: parts[2],
+        hour: parts[3],
+        minute: parts[4],
+        second: parts[5]
+    }
 }
 
 pub fn clock_time(mut h: Heap, v: u64) -> u64
@@ -357,7 +406,9 @@ fn put_text(mut out: Vec<u8>, text: str, s: Style)
     needs Alloc
 {
     for _ in text.len..max(s.width, text.len) { out.push(if s.pad == b'0' { b'0' } else { b' ' }) }
-    for b in text.bytes() { out.push(if s.upper { b.to_upper() } else if s.swap { b.to_lower() } else { b }) }
+    for b in text.bytes() {
+        out.push(if s.upper { b.to_upper() } else if s.swap { b.to_lower() } else { b })
+    }
 }
 
 fn iso_week(t: Clocked) -> (i64, i64) {
@@ -420,18 +471,32 @@ fn write_time(mut out: Vec<u8>, t: Clocked, format: [u8], seconds: i64, zone: st
         if !inner.is_empty {
             var text: Vec<u8> = []
             write_time(mut text, t, inner.bytes(), seconds, zone, s)
-            for _ in text.len..max(s.width, text.len) { out.push(if s.pad == b'0' { b'0' } else { b' ' }) }
+            for _ in text.len..max(s.width, text.len) {
+                out.push(if s.pad == b'0' { b'0' } else { b' ' })
+            }
             out.extend(text)
             continue
         }
         match c {
             b'a' | b'A' => {
-                let name = if t.weekday >= 0 && t.weekday < 7 { DAYS[t.weekday as usize] } else { "?" }
-                put_text(mut out, if c == b'a' && name.len > 3 { name[..3] } else { name }, Style { upper: s.upper || s.swap, swap: false, ..s })
+                let name = if t.weekday >= 0 && t.weekday < 7 {
+                    DAYS[t.weekday as usize]
+                } else {
+                    "?"
+                }
+                put_text(mut out, if c == b'a' && name.len > 3 { name[..3] } else { name }, Style {
+                    upper: s.upper || s.swap,
+                    swap: false,
+                    ..s
+                })
             }
             b'b' | b'B' | b'h' => {
                 let name = MONTHS[t.month as usize]
-                put_text(mut out, if c == b'B' { name } else { name[..3] }, Style { upper: s.upper || s.swap, swap: false, ..s })
+                put_text(mut out, if c == b'B' { name } else { name[..3] }, Style {
+                    upper: s.upper || s.swap,
+                    swap: false,
+                    ..s
+                })
             }
             b'C' => put_number(mut out, down(t.year, 100), 2, b'0', s)
             b'd' => put_number(mut out, t.day, 2, b'0', s)
@@ -449,7 +514,10 @@ fn write_time(mut out: Vec<u8>, t: Clocked, format: [u8], seconds: i64, zone: st
             b't' => put_text(mut out, "\t", s)
             b'%' => put_text(mut out, "%", s)
             b'p' => put_text(mut out, if t.hour < 12 { "AM" } else { "PM" }, s)
-            b'P' => put_text(mut out, if t.hour < 12 { "am" } else { "pm" }, Style { upper: false, ..s })
+            b'P' => put_text(mut out, if t.hour < 12 { "am" } else { "pm" }, Style {
+                upper: false,
+                ..s
+            })
             b's' => put_number(mut out, seconds, 1, b'0', s)
             b'S' => put_number(mut out, t.second, 2, b'0', s)
             b'u' => put_number(mut out, (t.weekday + 6) % 7 + 1, 1, b'0', s)
@@ -548,7 +616,9 @@ impl Parse {
                 let rest = self.text[self.at..]
                 if rest.len < size { continue }
                 var is_same = true
-                for k in 0..size { is_same = is_same && rest[k].to_lower() == n.bytes()[k].to_lower() }
+                for k in 0..size {
+                    is_same = is_same && rest[k].to_lower() == n.bytes()[k].to_lower()
+                }
                 if is_same {
                     self.at += size
                     return i as i64
@@ -574,7 +644,15 @@ impl Parse {
                 self.at += 1
                 continue
             }
-            while i < format.len && (format[i] == b'-' || format[i] == b'_' || format[i] == b'0' || format[i] == b'^' || format[i] == b'#') { i += 1 }
+            while i < format.len &&
+                (format[i] == b'-' ||
+                    format[i] == b'_' ||
+                    format[i] == b'0' ||
+                    format[i] == b'^' ||
+                    format[i] == b'#')
+            {
+                i += 1
+            }
             if i < format.len && (format[i] == b'E' || format[i] == b'O') { i += 1 }
             if i >= format.len { fail NoMatch }
             let c = format[i]
@@ -627,7 +705,13 @@ impl Parse {
                 b'p' | b'P' => {
                     let rest = self.text[self.at..]
                     if rest.len < 2 || rest[1].to_lower() != b'm' { fail NoMatch }
-                    if rest[0].to_lower() == b'p' { self.is_afternoon = true } else if rest[0].to_lower() == b'a' { self.is_afternoon = false } else { fail NoMatch }
+                    if rest[0].to_lower() == b'p' {
+                        self.is_afternoon = true
+                    } else if rest[0].to_lower() == b'a' {
+                        self.is_afternoon = false
+                    } else {
+                        fail NoMatch
+                    }
                     self.at += 2
                 }
                 b'r' => self.run(b"%I:%M:%S %p")?
@@ -692,7 +776,9 @@ impl Parse {
             self.at += 1
             return
         }
-        if self.at >= self.text.len || self.text[self.at] != b'+' && self.text[self.at] != b'-' { fail NoMatch }
+        if self.at >= self.text.len || self.text[self.at] != b'+' && self.text[self.at] != b'-' {
+            fail NoMatch
+        }
         self.at += 1
         var n = 0usize
         var x = 0i64
@@ -708,13 +794,27 @@ impl Parse {
     }
     fn finish(mut self) {
         if self.is_twelve && self.is_afternoon { self.t.hour += 12 }
-        if self.century >= 0 { self.t.year = self.century * 100 + if self.short_year { self.t.year % 100 } else { 0 } }
-        if self.has_date && !self.has_weekday || self.has_yearday || self.has_date && !self.has_yearday {
+        if self.century >= 0 {
+            self.t.year = self.century * 100 + if self.short_year { self.t.year % 100 } else { 0 }
+        }
+        if self.has_date && !self.has_weekday ||
+            self.has_yearday ||
+            self.has_date && !self.has_yearday
+        {
             if !(self.has_month && self.has_day) && self.has_yearday {
                 var m = 11i64
-                while m > 0 && BEFORE[m as usize] + (m > 1 && is_leap(self.t.year)) as i64 > self.t.yearday { m -= 1 }
+                while m > 0 &&
+                    BEFORE[m as usize] + (m > 1 && is_leap(self.t.year)) as i64 > self.t.yearday
+                {
+                    m -= 1
+                }
                 if !self.has_month { self.t.month = m }
-                if !self.has_day { self.t.day = self.t.yearday - BEFORE[m as usize] - (m > 1 && is_leap(self.t.year)) as i64 + 1 }
+                if !self.has_day {
+                    self.t.day = self.t.yearday -
+                        BEFORE[m as usize] -
+                        (m > 1 && is_leap(self.t.year)) as i64 +
+                        1
+                }
                 self.has_month = true
                 self.has_day = true
                 self.has_date = true
@@ -724,7 +824,8 @@ impl Parse {
             let first = days_before_year(self.t.year)
             let weekday = first + 4 - 7 * down(first + 4, 7)
             let shift = self.from_monday as i64
-            let yearday = (7 - (weekday - shift)) % 7 + (self.week - 1) * 7 + (self.t.weekday - shift + 7) % 7
+            let yearday =
+                (7 - (weekday - shift)) % 7 + (self.week - 1) * 7 + (self.t.weekday - shift + 7) % 7
             let t = civil((first + yearday) * 86400)
             self.t.month = t.month
             self.t.day = t.day
@@ -743,7 +844,9 @@ pub fn parse_time(mut h: Heap, v: u64, format: u64) -> u64
     needs Alloc, Env, Fs
     fails Raised
 {
-    if !is_text(v) || !is_text(format) { fail wrong(mut h, "strptime/1 requires string inputs and arguments") }
+    if !is_text(v) || !is_text(format) {
+        fail wrong(mut h, "strptime/1 requires string inputs and arguments")
+    }
     let pattern: Vec<u8> = h.bytes(format).to_vec()
     var p = Parse { text: h.bytes(v).to_vec(), t: Clocked { weekday: 8, yearday: 367 } }
     let is_good = try p.run(pattern) is Ok(_) && (p.at == p.text.len || p.text[p.at].is_space())
@@ -757,7 +860,14 @@ pub fn parse_time(mut h: Heap, v: u64, format: u64) -> u64
 
 test "dates" {
     let t = civil(1425599621)
-    expect t.year == 2015 && t.month == 2 && t.day == 5 && t.hour == 23 && t.weekday == 4 && t.yearday == 63
+    expect t.year == 2015 &&
+        t.month == 2 &&
+        t.day == 5 &&
+        t.hour == 23 &&
+        t.weekday == 4 &&
+        t.yearday == 63
     expect t.seconds() == 1425599621
-    for s in [-62135596800i64, -1, 0, 951782400, 4102444800, 253402300800] { expect civil(s).seconds() == s }
+    for s in [-62135596800i64, -1, 0, 951782400, 4102444800, 253402300800] {
+        expect civil(s).seconds() == s
+    }
 }

@@ -45,7 +45,12 @@ impl Searcher {
         fails Raised
     {
         let given: [u8] = if flags == NULL { b"" } else { h.bytes(flags) }
-        if self.last < self.known.len && self.known[self.last].pattern == h.bytes(re) && self.known[self.last].flags == given { return self.last }
+        if self.last < self.known.len &&
+            self.known[self.last].pattern == h.bytes(re) &&
+            self.known[self.last].flags == given
+        {
+            return self.last
+        }
         for i in 0..self.known.len {
             if self.known[i].pattern == h.bytes(re) && self.known[i].flags == given { return i }
         }
@@ -65,7 +70,8 @@ impl Searcher {
             }
         }
         if !is_good {
-            let message: String = "{str.from_utf8(given) else { "" }} is not a valid modifier string"
+            let message: String =
+                "{str.from_utf8(given) else { "" }} is not a valid modifier string"
             fail wrong(mut h, message)
         }
         let pattern = h.bytes(re).to_vec()
@@ -77,14 +83,21 @@ impl Searcher {
             }
         }
         if self.known.len == 64 { self.known.clear() }
-        self.known.push(Known { pattern: move pattern, flags: move kept, regex: move regex, is_global })
+        self.known.push(Known {
+            pattern: move pattern,
+            flags: move kept,
+            regex: move regex,
+            is_global
+        })
         self.known.len - 1
     }
 
     pub fn prepare(mut self, mut h: Heap)
         needs Alloc
     {
-        for t in ["offset", "length", "string", "captures", "name"] { self.texts.push(h.new_text(t.bytes())) }
+        for t in ["offset", "length", "string", "captures", "name"] {
+            self.texts.push(h.new_text(t.bytes()))
+        }
     }
 
     pub fn search(mut self, mut h: Heap, v: u64, re: u64, flags: u64, test: bool) -> u64
@@ -97,7 +110,13 @@ impl Searcher {
         self.last = self.lookup(mut h, re, flags)?
         let k = self.known[self.last]
         if test { return boolean(self.matcher.find(k.regex, h.bytes(v), 0)) }
-        let (offset, length, string, captures, name) = (self.texts[0], self.texts[1], self.texts[2], self.texts[3], self.texts[4])
+        let (offset, length, string, captures, name) = (
+            self.texts[0],
+            self.texts[1],
+            self.texts[2],
+            self.texts[3],
+            self.texts[4]
+        )
         var all = h.new_array(1)
         var from = 0usize
         var place = Place {}
@@ -121,14 +140,27 @@ impl Searcher {
                     let part = h.part_of(v, from, to)
                     h.object_of([offset, count(at), length, count(n), string, part, name, label])
                 } else {
-                    let at = if is_set { count(Place { ..place }.move_to(h.bytes(v), from)) } else { (-1.0f64).to_bits() }
+                    let at = if is_set {
+                        count(Place { ..place }.move_to(h.bytes(v), from))
+                    } else {
+                        (-1.0f64).to_bits()
+                    }
                     let part = if is_set { h.new_text(b"") } else { NULL }
                     h.object_of([offset, at, string, part, length, count(0), name, label])
                 }
                 list = h.push(list, one)
             }
             let whole = h.part_of(v, a, b)
-            let one = h.object_of([offset, count(start), length, count(size), string, whole, captures, list])
+            let one = h.object_of([
+                offset,
+                count(start),
+                length,
+                count(size),
+                string,
+                whole,
+                captures,
+                list
+            ])
             all = h.push(all, one)
             if !k.is_global { break }
             from = if b == a { b + 1 } else { b }

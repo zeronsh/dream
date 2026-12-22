@@ -18,8 +18,15 @@ fn filled(quotes: u32) -> u32 {
 
 impl Walk {
     @inline
-    pub fn next(mut self, t: [u8], wide: fn(Simd<u8, 32>) -> Simd<u8, 32>, single: fn(u8) -> bool) -> u32 {
-        if t.len >= WIDE && self.at <= t.len - WIDE { return self.marks(Simd.load(t[self.at..self.at + WIDE]), t, wide, single) }
+    pub fn next(
+        mut self,
+        t: [u8],
+        wide: fn(Simd<u8, 32>) -> Simd<u8, 32>,
+        single: fn(u8) -> bool
+    ) -> u32 {
+        if t.len >= WIDE && self.at <= t.len - WIDE {
+            return self.marks(Simd.load(t[self.at..self.at + WIDE]), t, wide, single)
+        }
         let left = t.len - self.at
         var last = [b'0'; WIDE]
         last[..left].copy_from(t[self.at..])
@@ -27,7 +34,13 @@ impl Walk {
     }
 
     @inline
-    fn marks(mut self, v: Simd<u8, 32>, t: [u8], wide: fn(Simd<u8, 32>) -> Simd<u8, 32>, single: fn(u8) -> bool) -> u32 {
+    fn marks(
+        mut self,
+        v: Simd<u8, 32>,
+        t: [u8],
+        wide: fn(Simd<u8, 32>) -> Simd<u8, 32>,
+        single: fn(u8) -> bool
+    ) -> u32 {
         let quotes = v.lanes_eq(Simd.splat(b'"')).mask()
         let slashes = v.lanes_eq(Simd.splat(b'\\')).mask()
         if slashes != 0 || self.is_escaped { return self.careful(t, single) }
@@ -68,10 +81,14 @@ impl Depth {
         while self.walk.at < t.len {
             let before = self
             let from = self.walk.at
-            let marks = self.walk.next(t, |v| {
-                let folded = v | Simd.splat(0x20)
-                folded.lanes_eq(Simd.splat(b'\{')) | folded.lanes_eq(Simd.splat(b'\}'))
-            }, |b| b | 0x20 == b'\{' || b | 0x20 == b'\}')
+            let marks = self.walk.next(
+                t,
+                |v| {
+                    let folded = v | Simd.splat(0x20)
+                    folded.lanes_eq(Simd.splat(b'\{')) | folded.lanes_eq(Simd.splat(b'\}'))
+                },
+                |b| b | 0x20 == b'\{' || b | 0x20 == b'\}'
+            )
             self.walk.at = min(from + WIDE, t.len)
             if self.turned(t, from, marks) { return true }
             if from + WIDE > t.len {

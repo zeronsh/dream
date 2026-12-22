@@ -57,7 +57,9 @@ fn slice_ends(mut h: Heap, key: u64) -> (u64, u64)
     fails Raised
 {
     let (a, b) = (h.new_text(b"start"), h.new_text(b"end"))
-    if h.find(key, a) is Some(i) && h.find(key, b) is Some(j) { return (h.value(key, i), h.value(key, j)) }
+    if h.find(key, a) is Some(i) && h.find(key, b) is Some(j) {
+        return (h.value(key, i), h.value(key, j))
+    }
     fail wrong(mut h, "Array/string slice indices must be integers")
 }
 
@@ -106,7 +108,9 @@ pub fn slice(mut h: Heap, v: u64, from: u64, until: u64) -> u64
         fail no_index(mut h, v, key)
     }
     let n = if is_text(v) { count_chars(h.bytes(v)) } else { h.len(v) }
-    let b = bounds(h, n, from, until) else { fail wrong(mut h, "Array/string slice indices must be integers") }
+    let b = bounds(h, n, from, until) else {
+        fail wrong(mut h, "Array/string slice indices must be integers")
+    }
     if is_array(v) { return h.slice(v, b.from, b.to) }
     if n == h.text_len(v) { return h.part_of(v, b.from, b.to) }
     let x = char_at(h.bytes(v), b.from)
@@ -186,11 +190,17 @@ pub fn put(mut h: Heap, v: u64, key: u64, x: u64) -> u64
     if is_object(key) && (is_array(v) || v == NULL) {
         let base = if v == NULL { h.new_array(0) } else { v }
         let (from, until) = slice_ends(mut h, key)?
-        let b = bounds(h, h.len(base), from, until) else { fail wrong(mut h, "Array/string slice indices must be integers") }
-        if !is_array(x) { fail wrong(mut h, "A slice of an array can only be assigned another array") }
+        let b = bounds(h, h.len(base), from, until) else {
+            fail wrong(mut h, "Array/string slice indices must be integers")
+        }
+        if !is_array(x) {
+            fail wrong(mut h, "A slice of an array can only be assigned another array")
+        }
         return replaced(mut h, base, b, x)
     }
-    if is_array(v) && is_array(key) { fail wrong(mut h, "Cannot update field at array index of array") }
+    if is_array(v) && is_array(key) {
+        fail wrong(mut h, "Cannot update field at array index of array")
+    }
     if is_text(v) && is_object(key) { fail wrong(mut h, "Cannot update string slices") }
     fail no_index(mut h, v, key)
 }
@@ -246,11 +256,19 @@ pub fn take_key(mut h: Heap, v: u64, key: u64) -> (u64, u64)
 {
     if is_object(v) && is_text(key) {
         let base = h.own(v)
-        return if h.find(base, key) is Some(i) { (base, h.take_value(base, i)) } else { (base, NULL) }
+        return if h.find(base, key) is Some(i) {
+            (base, h.take_value(base, i))
+        } else {
+            (base, NULL)
+        }
     }
     if is_array(v) && is_number(key) {
         let base = h.own(v)
-        return if array_index(h.len(base), h.to_f64(key)) is Some(i) { (base, h.take_item(base, i)) } else { (base, NULL) }
+        return if array_index(h.len(base), h.to_f64(key)) is Some(i) {
+            (base, h.take_item(base, i))
+        } else {
+            (base, NULL)
+        }
     }
     let child = index(mut h, v, key)?
     (v, child)
@@ -357,7 +375,9 @@ pub fn delete_keys(mut h: Heap, v: u64, keys: [u64]) -> u64
             if array_index(n, h.to_f64(key)) is Some(i) { drops[i] = true }
         } else if is_object(key) {
             let (from, until) = slice_ends(mut h, key)?
-            let b = bounds(h, n, from, until) else { fail wrong(mut h, "Array/string slice indices must be integers") }
+            let b = bounds(h, n, from, until) else {
+                fail wrong(mut h, "Array/string slice indices must be integers")
+            }
             drops[b.from..b.to].fill(true)
         } else {
             let message: String = "Cannot delete {kind_name(key)} element of array"

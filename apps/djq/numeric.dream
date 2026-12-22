@@ -1,4 +1,7 @@
-use special.{acosh, asinh, atanh, bessel_j, bessel_y, cosh, erf, erfc, exp10, gamma, log_gamma, sinh, tanh}
+use special.{
+    acosh, asinh, atanh, bessel_j, bessel_y, cosh, erf, erfc, exp10, gamma, log_gamma, sinh, tanh
+}
+
 @derive(Eq)
 pub enum One {
     Acos
@@ -65,18 +68,66 @@ pub enum Two {
 }
 
 pub const ONES: [(str, One)] = [
-    ("acos", Acos), ("acosh", Acosh), ("asin", Asin), ("asinh", Asinh), ("atan", Atan), ("atanh", Atanh), ("cbrt", Cbrt), ("ceil", Ceil),
-    ("cos", Cos), ("cosh", Cosh), ("erf", Erf), ("erfc", Erfc), ("exp", Exp), ("exp10", Exp10), ("exp2", Exp2), ("expm1", Expm1),
-    ("fabs", Fabs), ("floor", Floor), ("gamma", Gamma), ("j0", J0), ("j1", J1), ("lgamma", Lgamma), ("log", Log), ("log10", Log10),
-    ("log1p", Log1p), ("log2", Log2), ("logb", Logb), ("nearbyint", Nearbyint), ("rint", Rint), ("round", Round),
-    ("significand", Significand), ("sin", Sin), ("sinh", Sinh), ("sqrt", Sqrt), ("tan", Tan), ("tanh", Tanh), ("tgamma", Tgamma),
-    ("trunc", Trunc), ("y0", Y0), ("y1", Y1)
+    ("acos", Acos),
+    ("acosh", Acosh),
+    ("asin", Asin),
+    ("asinh", Asinh),
+    ("atan", Atan),
+    ("atanh", Atanh),
+    ("cbrt", Cbrt),
+    ("ceil", Ceil),
+    ("cos", Cos),
+    ("cosh", Cosh),
+    ("erf", Erf),
+    ("erfc", Erfc),
+    ("exp", Exp),
+    ("exp10", Exp10),
+    ("exp2", Exp2),
+    ("expm1", Expm1),
+    ("fabs", Fabs),
+    ("floor", Floor),
+    ("gamma", Gamma),
+    ("j0", J0),
+    ("j1", J1),
+    ("lgamma", Lgamma),
+    ("log", Log),
+    ("log10", Log10),
+    ("log1p", Log1p),
+    ("log2", Log2),
+    ("logb", Logb),
+    ("nearbyint", Nearbyint),
+    ("rint", Rint),
+    ("round", Round),
+    ("significand", Significand),
+    ("sin", Sin),
+    ("sinh", Sinh),
+    ("sqrt", Sqrt),
+    ("tan", Tan),
+    ("tanh", Tanh),
+    ("tgamma", Tgamma),
+    ("trunc", Trunc),
+    ("y0", Y0),
+    ("y1", Y1)
 ]
 
 pub const TWOS: [(str, Two)] = [
-    ("atan2", Atan2), ("copysign", Copysign), ("drem", Drem), ("fdim", Fdim), ("fmax", Fmax), ("fmin", Fmin), ("fmod", Fmod),
-    ("hypot", Hypot), ("jn", Jn), ("ldexp", Ldexp), ("nextafter", Nextafter), ("nexttoward", Nexttoward), ("pow", Pow),
-    ("remainder", Remainder), ("scalb", Scalb), ("scalbln", Scalbln), ("yn", Yn)
+    ("atan2", Atan2),
+    ("copysign", Copysign),
+    ("drem", Drem),
+    ("fdim", Fdim),
+    ("fmax", Fmax),
+    ("fmin", Fmin),
+    ("fmod", Fmod),
+    ("hypot", Hypot),
+    ("jn", Jn),
+    ("ldexp", Ldexp),
+    ("nextafter", Nextafter),
+    ("nexttoward", Nexttoward),
+    ("pow", Pow),
+    ("remainder", Remainder),
+    ("scalb", Scalb),
+    ("scalbln", Scalbln),
+    ("yn", Yn)
 ]
 
 pub fn frexp(x: f64) -> (f64, f64) {
@@ -139,7 +190,12 @@ fn nearest_rest(x: f64, y: f64) -> f64 {
     if x < 0.0 { 0.0 - r } else if r == 0.0 { r.copysign(x) } else { r }
 }
 
-pub fn lgamma_r(x: f64) -> (f64, f64) { (log_gamma(x), if x < 0.0 && x.floor() % 2.0 != 0.0 || x == 0.0 && x.to_bits() != 0 { -1.0 } else { 1.0 }) }
+pub fn lgamma_r(x: f64) -> (f64, f64) {
+    (
+        log_gamma(x),
+        if x < 0.0 && x.floor() % 2.0 != 0.0 || x == 0.0 && x.to_bits() != 0 { -1.0 } else { 1.0 }
+    )
+}
 
 pub fn math1(f: One, x: f64) -> f64 {
     match f {
@@ -174,7 +230,13 @@ pub fn math1(f: One, x: f64) -> f64 {
         Log10 => x.log10()
         Log1p => x.ln_1p()
         Log2 => x.log2()
-        Logb => if x == 0.0 { -f64.INFINITY } else if !x.is_finite() { x * x } else { frexp(x).1 - 1.0 }
+        Logb => if x == 0.0 {
+            -f64.INFINITY
+        } else if !x.is_finite() {
+            x * x
+        } else {
+            frexp(x).1 - 1.0
+        }
         Significand => if x == 0.0 || !x.is_finite() { x } else { frexp(x).0 * 2.0 }
         Sin => x.sin()
         Sinh => sinh(x)

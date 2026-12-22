@@ -42,7 +42,9 @@ impl Demands {
         self.listed(d, key) else { self.all[d as usize].rest }
     }
 
-    fn each(self, d: u32) -> u32 { if d == OMIT || d <= FULL { d } else { self.all[d as usize].each } }
+    fn each(self, d: u32) -> u32 {
+        if d == OMIT || d <= FULL { d } else { self.all[d as usize].each }
+    }
 
     fn join(mut self, a: u32, b: u32, depth: u32) -> u32
         needs Alloc
@@ -113,7 +115,11 @@ impl Demands {
     fn spread(mut self, x: u32, d: u32)
         needs Alloc
     {
-        if d == OPAQUE || d == NOTHING || d == OMIT { self.inside(x, OPAQUE) } else { self.add(x, FULL) }
+        if d == OPAQUE || d == NOTHING || d == OMIT {
+            self.inside(x, OPAQUE)
+        } else {
+            self.add(x, FULL)
+        }
     }
 
     fn follow(mut self, code: Code, i: Ins, known: fn(u32) -> u64?)
@@ -139,10 +145,21 @@ impl Demands {
             Emit(v) => self.add(v, self.printed)
             Record { to, first, count } | Shape { to, first, count } => {
                 for k in 0..count {
-                    let (key, x) = (code.operands[(first + 2 * k) as usize], code.operands[(first + 2 * k + 1) as usize])
+                    let (key, x) = (
+                        code.operands[(first + 2 * k) as usize],
+                        code.operands[(first + 2 * k + 1) as usize]
+                    )
                     self.add(key, FULL)
                     let d = self.get(to)
-                    let made = if d == OMIT { NOTHING } else if known(key) is Some(name) { self.at_key(d, name) } else if d > FULL { FULL } else { d }
+                    let made = if d == OMIT {
+                        NOTHING
+                    } else if known(key) is Some(name) {
+                        self.at_key(d, name)
+                    } else if d > FULL {
+                        FULL
+                    } else {
+                        d
+                    }
                     self.add(x, if made == OMIT { NOTHING } else { made })
                 }
             }
@@ -181,7 +198,11 @@ impl Demands {
             }
             Call2 { f, a, b, .. } => {
                 self.add(b, FULL)
-                if f is Has && known(b) is Some(k) && is_text(k) { self.within(a, Some(k), NOTHING) } else { self.add(a, FULL) }
+                if f is Has && known(b) is Some(k) && is_text(k) {
+                    self.within(a, Some(k), NOTHING)
+                } else {
+                    self.add(a, FULL)
+                }
             }
             Call3 { to, f, a, b, c } => {
                 self.add(b, FULL)
@@ -194,7 +215,10 @@ impl Demands {
                     _ => FULL
                 }
                 if f is SortBy | UniqueBy | GroupBy | MinBy | MaxBy {
-                    let made = self.made(Demand { rest: OPAQUE, each: if one == OMIT { NOTHING } else { one } })
+                    let made = self.made(Demand {
+                        rest: OPAQUE,
+                        each: if one == OMIT { NOTHING } else { one }
+                    })
                     self.add(a, made)
                 } else {
                     self.add(a, FULL)
@@ -206,7 +230,11 @@ impl Demands {
             }
             PutKey { of, key, x } => {
                 let d = self.get(of)
-                let made = if known(key) is Some(k) && is_text(k) { self.at_key(d, k) } else { self.each(d) }
+                let made = if known(key) is Some(k) && is_text(k) {
+                    self.at_key(d, k)
+                } else {
+                    self.each(d)
+                }
                 self.add(x, if made == OMIT { NOTHING } else { made })
                 self.add(key, FULL)
             }
@@ -214,7 +242,10 @@ impl Demands {
             TakeNext { to, of, .. } => self.inside(of, self.get(to))
             PutNext { of, x, .. } => {
                 let d = self.get(of)
-                self.add(x, if d == OMIT { NOTHING } else { self.join(self.at_key(d, 0), self.each(d), 0) })
+                self.add(
+                    x,
+                    if d == OMIT { NOTHING } else { self.join(self.at_key(d, 0), self.each(d), 0) }
+                )
             }
             _ => {
                 for x in code.reads(i) { self.add(x, FULL) }
@@ -238,7 +269,9 @@ pub fn demands_of(code: Code, h: Heap, format: Format, input: u32) -> (Vec<Deman
     needs Alloc
 {
     let unit = code.units[0]
-    var d = Demands { printed: if format.sorted || format.ascii || format.colored { FULL } else { OPAQUE } }
+    var d = Demands {
+        printed: if format.sorted || format.ascii || format.colored { FULL } else { OPAQUE }
+    }
     for i in 0..3u32 { d.all.push(Demand { rest: i, each: i }) }
     d.of.resize(unit.size as usize, OMIT)
     for i in code.ins {
@@ -249,7 +282,9 @@ pub fn demands_of(code: Code, h: Heap, format: Format, input: u32) -> (Vec<Deman
     for (slot, v) in unit.consts { consts.insert(slot, one_name(h, mut names, v)) }
     var body: Vec<Ins> = code.ins[unit.entry as usize..unit.end as usize].to_vec()
     for mut i in mut body {
-        if i is Field { to, of, key, hint } { i = Field { to, of, key: one_name(h, mut names, key), hint } }
+        if i is Field { to, of, key, hint } {
+            i = Field { to, of, key: one_name(h, mut names, key), hint }
+        }
     }
     loop {
         d.is_changed = false

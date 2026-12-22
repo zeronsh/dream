@@ -136,7 +136,9 @@ impl Events {
             b'[' | b'\{' => {
                 if self.next != ABSENT || self.is_open() && self.last is Value { fail ASeparator }
                 if self.path.last() is Some(Unnamed) {
-                    if self.last is Comma { fail if b == b'[' { ListAfterComma } else { RecordAfterComma } }
+                    if self.last is Comma {
+                        fail if b == b'[' { ListAfterComma } else { RecordAfterComma }
+                    }
                     fail if b == b'[' { ListForKey } else { RecordForKey }
                 }
                 if self.path.len >= DEEPEST { fail Depth }
@@ -171,7 +173,9 @@ impl Events {
                 if self.last is Comma { fail AnotherPair }
                 if self.top_is_list() { fail RecordInList }
                 if self.last is Colon { fail MissingValue }
-                if self.path.last() is Some(Unnamed) && !(self.last is Record) { fail KeyValuePairs }
+                if self.path.last() is Some(Unnamed) && !(self.last is Record) {
+                    fail KeyValuePairs
+                }
                 self.close(mut h, self.last is Record, b)
             }
         }

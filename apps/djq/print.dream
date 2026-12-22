@@ -2,7 +2,9 @@ use std.simd.scan
 use std.str.decode_char
 use marks.{WIDE, Walk}
 use number.write_f64
-use value.{tag, TAG_RAW, CANONICAL_NAN, FALSE, Heap, NULL, TRUE, is_array, is_plain, is_text, is_number}
+use value.{
+    tag, TAG_RAW, CANONICAL_NAN, FALSE, Heap, NULL, TRUE, is_array, is_plain, is_text, is_number
+}
 
 const DEEPEST: u32 = 10000
 
@@ -22,8 +24,6 @@ pub struct Format {
 
 pub const COMPACT: Format = Format { pretty: false }
 
-
-
 @inline
 pub fn plain_end(b: [u8], from: usize) -> usize
     requires from <= b.len
@@ -36,7 +36,10 @@ pub fn plain_end(b: [u8], from: usize) -> usize
     scan(
         b,
         from,
-        |v| v.lanes_eq(quote_mark) | v.lanes_eq(slash) | v.min(control).lanes_eq(v) | v.lanes_eq(del),
+        |v| v.lanes_eq(quote_mark) |
+            v.lanes_eq(slash) |
+            v.min(control).lanes_eq(v) |
+            v.lanes_eq(del),
         |x| x == b'"' || x == b'\\' || x < 0x20 || x == 0x7f
     )
 }
@@ -94,7 +97,11 @@ fn write_ascii(mut out: Vec<u8>, t: [u8])
     while i < t.len {
         let b = t[i]
         if b < 0x80 {
-            if b == b'"' || b == b'\\' || b < 0x20 || b == 0x7f { escape(mut out, b) } else { out.push(b) }
+            if b == b'"' || b == b'\\' || b < 0x20 || b == 0x7f {
+                escape(mut out, b)
+            } else {
+                out.push(b)
+            }
             i += 1
             continue
         }
@@ -146,12 +153,21 @@ pub fn new_line(mut out: Vec<u8>, f: Format, depth: u32)
 pub fn write_number(mut out: Vec<u8>, h: Heap, v: u64)
     needs Alloc
 {
-    if is_plain(v) { write_f64(mut out, f64.from_bits(v)) } else { out.extend(h.bytes(h.literal_text(v))) }
+    if is_plain(v) {
+        write_f64(mut out, f64.from_bits(v))
+    } else {
+        out.extend(h.bytes(h.literal_text(v)))
+    }
 }
 
 @inline
 fn copied(mut out: [u8], to: usize, t: [u8], from: usize, n: usize) {
-    if n <= WIDE && t.len >= WIDE && from <= t.len - WIDE && out.len >= WIDE && to <= out.len - WIDE {
+    if n <= WIDE &&
+        t.len >= WIDE &&
+        from <= t.len - WIDE &&
+        out.len >= WIDE &&
+        to <= out.len - WIDE
+    {
         let v: Simd<u8, 32> = Simd.load(t[from..from + WIDE])
         v.store(mut out[to..to + WIDE])
     } else {
@@ -165,11 +181,17 @@ fn blanks(v: Simd<u8, 32>) -> Simd<u8, 32> { v.min(Simd.splat(32)).lanes_eq(v) }
 @inline
 fn joints(v: Simd<u8, 32>) -> Simd<u8, 32> {
     let folded = v | Simd.splat(0x20)
-    blanks(v) | v.lanes_eq(Simd.splat(b',')) | v.lanes_eq(Simd.splat(b':')) | folded.lanes_eq(Simd.splat(b'\{')) | folded.lanes_eq(Simd.splat(b'\}'))
+    blanks(v) |
+        v.lanes_eq(Simd.splat(b',')) |
+        v.lanes_eq(Simd.splat(b':')) |
+        folded.lanes_eq(Simd.splat(b'\{')) |
+        folded.lanes_eq(Simd.splat(b'\}'))
 }
 
 @inline
-fn is_mark(b: u8) -> bool { b == b',' || b == b':' || b == b'\{' || b == b'\}' || b == b'[' || b == b']' }
+fn is_mark(b: u8) -> bool {
+    b == b',' || b == b':' || b == b'\{' || b == b'\}' || b == b'[' || b == b']'
+}
 
 fn write_squeezed(mut out: Vec<u8>, t: [u8])
     needs Alloc

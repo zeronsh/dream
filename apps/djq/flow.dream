@@ -10,11 +10,17 @@ struct Lives {
 
 impl Lives {
     @inline
-    fn has(self, row: usize, x: u32) -> bool { self.bits[row * self.width + x as usize / 64] >> x % 64 & 1 == 1 }
+    fn has(self, row: usize, x: u32) -> bool {
+        self.bits[row * self.width + x as usize / 64] >> x % 64 & 1 == 1
+    }
     @inline
-    fn set(mut self, row: usize, x: u32) { self.bits[row * self.width + x as usize / 64] |= 1 << x % 64 }
+    fn set(mut self, row: usize, x: u32) {
+        self.bits[row * self.width + x as usize / 64] |= 1 << x % 64
+    }
     @inline
-    fn clear(mut self, row: usize, x: u32) { self.bits[row * self.width + x as usize / 64] &= ~(1u64 << x % 64) }
+    fn clear(mut self, row: usize, x: u32) {
+        self.bits[row * self.width + x as usize / 64] &= ~(1u64 << x % 64)
+    }
     fn merge(mut self, into: usize, from: usize) -> bool {
         var is_new = false
         for k in 0..self.width {
@@ -31,19 +37,32 @@ impl Lives {
 
 fn written(i: Ins) -> (u32, u32) {
     match i {
-        Move { to, .. } | Up { to, .. } | Field { to, .. } | Index { to, .. } | Slice { to, .. } | Next { to, .. } | Arith { to, .. } | Compare { to, .. } |
-            Negate { to, .. } | Bool { to, .. } | Record { to, .. } | Shape { to, .. } | Text { to, .. } | Format { to, .. } | Call { to, .. } |
-            Call2 { to, .. } | Call3 { to, .. } | CallMore { to, .. } | Host { to, .. } | RangeNext { to, .. } | Delete { to, .. } | TakeKey { to, .. } |
-            TakeAt { to, .. } | TakeNext { to, .. } | Path { to, .. } | Root { to, .. } | Fresh { to, .. } | Follow { to, .. } | Step { to, .. } |
-            StepAt { to, .. } | StepSlice { to, .. } => (to, NONE)
+        Move { to, .. } | Up { to, .. } | Field { to, .. } | Index { to, .. } | Slice { to, .. } |
+            Next { to, .. } | Arith { to, .. } | Compare { to, .. } | Negate { to, .. } | Bool {
+                to,
+                ..
+            } | Record { to, .. } | Shape { to, .. } | Text { to, .. } | Format { to, .. } | Call {
+                to,
+                ..
+            } | Call2 { to, .. } | Call3 { to, .. } | CallMore { to, .. } | Host { to, .. } |
+            RangeNext { to, .. } | Delete { to, .. } | TakeKey { to, .. } | TakeAt { to, .. } |
+            TakeNext { to, .. } | Path { to, .. } | Root { to, .. } | Fresh { to, .. } | Follow {
+                to,
+                ..
+            } | Step { to, .. } | StepAt { to, .. } | StepSlice { to, .. } => (to, NONE)
         Take { to, from } => (to, from)
         InputNext(to) | NewList(to) | Caught(to) | Mark(to) | Label(to) => (to, NONE)
-        Enter { to, path, .. } | EnterParam { to, path, .. } | DescendNext { to, path, .. } => (to, if path == NOWHERE { NONE } else { path })
+        Enter { to, path, .. } | EnterParam { to, path, .. } | DescendNext { to, path, .. } => (
+            to,
+            if path == NOWHERE { NONE } else { path }
+        )
         _ => (NONE, NONE)
     }
 }
 
-fn taken(x: u32, wanted: fn(u32) -> bool) -> u32 { if x & TAKE == 0 && wanted(x) { x | TAKE } else { x } }
+fn taken(x: u32, wanted: fn(u32) -> bool) -> u32 {
+    if x & TAKE == 0 && wanted(x) { x | TAKE } else { x }
+}
 
 fn marked(mut code: Code, i: Ins, wanted: fn(u32) -> bool) -> Ins {
     match i {
@@ -59,7 +78,13 @@ fn marked(mut code: Code, i: Ins, wanted: fn(u32) -> bool) -> Ins {
         }
         Call { to, f, a } => Call { to, f, a: taken(a, wanted) }
         Call2 { to, f, a, b } => Call2 { to, f, a: taken(a, wanted), b: taken(b, wanted) }
-        Call3 { to, f, a, b, c } => Call3 { to, f, a: taken(a, wanted), b: taken(b, wanted), c: taken(c, wanted) }
+        Call3 { to, f, a, b, c } => Call3 {
+            to,
+            f,
+            a: taken(a, wanted),
+            b: taken(b, wanted),
+            c: taken(c, wanted)
+        }
         Delete { to, of, first, count } => Delete { to, of: taken(of, wanted), first, count }
         PutAt { of, path, x } => PutAt { of, path, x: taken(x, wanted) }
         PutKey { of, key, x } => PutKey { of, key, x: taken(x, wanted) }
@@ -69,9 +94,26 @@ fn marked(mut code: Code, i: Ins, wanted: fn(u32) -> bool) -> Ins {
                 let at = (first + 2 * k + 1) as usize
                 if code.args[at] is Value(slot) { code.args[at] = Value(taken(slot, wanted)) }
             }
-            Enter { is_tail, to, path, unit, hops, input: taken(input, wanted), input_path, first, count }
+            Enter {
+                is_tail,
+                to,
+                path,
+                unit,
+                hops,
+                input: taken(input, wanted),
+                input_path,
+                first,
+                count
+            }
         }
-        EnterParam { to, path, hops, index, input, input_path } => EnterParam { to, path, hops, index, input: taken(input, wanted), input_path }
+        EnterParam { to, path, hops, index, input, input_path } => EnterParam {
+            to,
+            path,
+            hops,
+            index,
+            input: taken(input, wanted),
+            input_path
+        }
         Return { v, path } => Return { v: taken(v, wanted), path }
         _ => i
     }
@@ -107,7 +149,9 @@ fn mark_takes(mut code: Code, unit: usize, captured: Set<u32>)
             Enter { .. } | EnterParam { .. } => resumed.push(row + 1)
             _ => {}
         }
-        if code.handlers[at as usize] != NONE { resumed.push((code.handlers[at as usize] - entry) as usize) }
+        if code.handlers[at as usize] != NONE {
+            resumed.push((code.handlers[at as usize] - entry) as usize)
+        }
     }
     var is_changed = true
     while is_changed {
@@ -184,8 +228,30 @@ pub fn improve(mut code: Code)
     }
     for unit in 0..code.units.len { mark_takes(mut code, unit, captured) }
     for at in 0..code.ins.len as u32 {
-        if is_tail(code, at) && code.ins[at as usize] is Enter { to, path, unit, hops, input, input_path, first, count, .. } {
-            code.ins[at as usize] = Enter { is_tail: true, to, path, unit, hops, input, input_path, first, count }
+        if is_tail(code, at) &&
+            code.ins[at as usize] is Enter {
+                to,
+                path,
+                unit,
+                hops,
+                input,
+                input_path,
+                first,
+                count,
+                ..
+            }
+        {
+            code.ins[at as usize] = Enter {
+                is_tail: true,
+                to,
+                path,
+                unit,
+                hops,
+                input,
+                input_path,
+                first,
+                count
+            }
         }
     }
 }

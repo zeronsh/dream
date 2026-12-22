@@ -58,15 +58,41 @@ impl Eq for Tok {
 }
 
 const WORDS: [(str, Tok)] = [
-    ("as", As), ("import", Import), ("include", Include), ("module", Module), ("def", Def), ("if", If), ("then", Then),
-    ("else", Else), ("elif", Elif), ("and", And), ("or", Or), ("end", EndWord), ("reduce", Reduce), ("foreach", Foreach),
-    ("try", Try), ("catch", Catch), ("label", Label), ("break", Break)
+    ("as", As),
+    ("import", Import),
+    ("include", Include),
+    ("module", Module),
+    ("def", Def),
+    ("if", If),
+    ("then", Then),
+    ("else", Else),
+    ("elif", Elif),
+    ("and", And),
+    ("or", Or),
+    ("end", EndWord),
+    ("reduce", Reduce),
+    ("foreach", Foreach),
+    ("try", Try),
+    ("catch", Catch),
+    ("label", Label),
+    ("break", Break)
 ]
 
 const SIGNS: [(str, Tok)] = [
-    ("?//", Alternation), ("//=", SetDefinedOr), ("!=", Neq), ("==", Eq), ("//", DefinedOr), ("|=", SetPipe),
-    ("+=", SetPlus), ("-=", SetMinus), ("*=", SetMult), ("/=", SetDiv), ("%=", SetMod), ("<=", LessEq),
-    (">=", GreaterEq), ("..", Rec)
+    ("?//", Alternation),
+    ("//=", SetDefinedOr),
+    ("!=", Neq),
+    ("==", Eq),
+    ("//", DefinedOr),
+    ("|=", SetPipe),
+    ("+=", SetPlus),
+    ("-=", SetMinus),
+    ("*=", SetMult),
+    ("/=", SetDiv),
+    ("%=", SetMod),
+    ("<=", LessEq),
+    (">=", GreaterEq),
+    ("..", Rec)
 ]
 
 impl Tok {
@@ -155,7 +181,9 @@ fn name_end(b: [u8], from: usize) -> usize {
 
 fn path_end(b: [u8], from: usize) -> usize {
     var i = name_end(b, from)
-    while i + 2 < b.len && b[i] == b':' && b[i + 1] == b':' && starts_name(b[i + 2]) { i = name_end(b, i + 2) }
+    while i + 2 < b.len && b[i] == b':' && b[i + 1] == b':' && starts_name(b[i + 2]) {
+        i = name_end(b, i + 2)
+    }
     i
 }
 
@@ -223,7 +251,9 @@ impl Lexer {
             if b[self.at] == b'\n' { return }
             if b[self.at] == b'\\' && self.at + 1 < b.len {
                 self.at += 1
-                if b[self.at] == b'\r' && self.at + 1 < b.len && b[self.at + 1] == b'\n' { self.at += 1 }
+                if b[self.at] == b'\r' && self.at + 1 < b.len && b[self.at + 1] == b'\n' {
+                    self.at += 1
+                }
             }
             self.at += 1
         }
@@ -251,7 +281,15 @@ impl Lexer {
         if self.open.last() is Some(b'"') { return self.text(b) }
         match c {
             b' ' | b'\t' | b'\r' | b'\n' => {
-                while self.at < b.len && (b[self.at] == b' ' || b[self.at] >= 9 && b[self.at] <= 13 && b[self.at] != 11 && b[self.at] != 12) { self.at += 1 }
+                while self.at < b.len &&
+                    (b[self.at] == b' ' ||
+                        b[self.at] >= 9 &&
+                            b[self.at] <= 13 &&
+                            b[self.at] != 11 &&
+                            b[self.at] != 12)
+                {
+                    self.at += 1
+                }
             }
             b'#' => self.comment(b)
             b'"' => {
@@ -283,7 +321,9 @@ impl Lexer {
                     }
                     return self.push(Ident, end)
                 }
-                if c == b'.' && i + 1 < b.len && starts_name(b[i + 1]) { return self.push(Field, name_end(b, i + 1)) }
+                if c == b'.' && i + 1 < b.len && starts_name(b[i + 1]) {
+                    return self.push(Field, name_end(b, i + 1))
+                }
                 for (sign, kind) in SIGNS {
                     if b[i..].starts_with(sign.bytes()) { return self.push(kind, i + sign.len) }
                 }
@@ -314,10 +354,17 @@ pub fn tokens(b: [u8]) -> Vec<Token>
 }
 
 test "tokens" {
-    let shown: Vec<String> = tokens(b"..a.b[1.5e3] as $x::y | \"a\\n\\(1)\" ?// # c\n//=").iter().map(|t| {
-        let s: String = if t.kind is Sign(b) { "{b as char}" } else { t.kind.name().to_string() }
-        s
-    }).collect()
+    let shown: Vec<String> = tokens(b"..a.b[1.5e3] as $x::y | \"a\\n\\(1)\" ?// # c\n//=")
+        .iter()
+        .map(|t| {
+            let s: String = if t.kind is Sign(b) {
+                "{b as char}"
+            } else {
+                t.kind.name().to_string()
+            }
+            s
+        })
+        .collect()
     expect shown.join(" ") ==
         ".. IDENT FIELD [ LITERAL ] as BINDING | QQSTRING_START QQSTRING_TEXT QQSTRING_TEXT QQSTRING_INTERP_START LITERAL QQSTRING_INTERP_END QQSTRING_END ?// //= end of file"
 }

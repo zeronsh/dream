@@ -85,7 +85,8 @@ impl Wrong {
             InvalidStringLiteralExpectedBut => "Invalid string literal; expected \", but got '"
             InvalidNumericLiteral => "Invalid numeric literal"
             InvalidLiteral => "Invalid literal"
-            InvalidStringControlCharactersFrom => "Invalid string: control characters from U+0000 through U+001F must be escaped"
+            InvalidStringControlCharactersFrom =>
+                "Invalid string: control characters from U+0000 through U+001F must be escaped"
             InvalidHexEscape => r"Invalid \uXXXX escape"
             InvalidHexDigits => r"Invalid characters in \uXXXX escape"
             InvalidSurrogatePairEscape => r"Invalid \uXXXX\uXXXX surrogate pair escape"
@@ -100,7 +101,11 @@ pub fn is_blank(b: u8) -> bool { b == b' ' || b == b'\n' || b == b'\t' || b == b
 
 impl Strict {
     pub fn is_clean(self) -> bool {
-        self.stack.is_empty && self.next == ABSENT && self.token.is_empty && self.state is Normal && self.opened == 0
+        self.stack.is_empty &&
+            self.next == ABSENT &&
+            self.token.is_empty &&
+            self.state is Normal &&
+            self.opened == 0
     }
 
     fn value(mut self, v: u64)
@@ -282,15 +287,29 @@ impl Strict {
     fn is_partial_number(self, mut h: Heap) -> bool
         needs Alloc
     {
-        if !(self.state is Normal) || self.token.is_empty || !self.stack.is_empty || self.events.is_open() || self.after_blank { return false }
-        self.token.iter().all(|b| b.is_digit() || b == b'-' || b == b'+' || b == b'.' || b == b'e' || b == b'E') && parse_number(mut h, self.token) is Some(_)
+        if !(self.state is Normal) ||
+            self.token.is_empty ||
+            !self.stack.is_empty ||
+            self.events.is_open() ||
+            self.after_blank
+        {
+            return false
+        }
+        self.token
+            .iter()
+            .all(
+                |b| b.is_digit() || b == b'-' || b == b'+' || b == b'.' || b == b'e' || b == b'E'
+            ) && parse_number(mut h, self.token) is Some(_)
     }
 
     fn marked(mut self, mut h: Heap) -> u64
         needs Alloc
         fails Wrong
     {
-        let is_open = !(self.state is Normal) || !self.token.is_empty || !self.stack.is_empty || self.events.is_open()
+        let is_open = !(self.state is Normal) ||
+            !self.token.is_empty ||
+            !self.stack.is_empty ||
+            self.events.is_open()
         let is_bad = self.saw_mark && is_open && !self.after_blank
         let is_number = self.is_partial_number(mut h)
         self.restart()
@@ -363,11 +382,15 @@ impl Strict {
             return Bad(self.report("Unfinished abandoned text", true))
         }
         if !(self.state is Normal) { return self.ended("Unfinished string") }
-        if self.has_marks && !self.streams && self.is_partial_number(mut h) { return self.ended(Wrong.TruncatedNumber.message()) }
+        if self.has_marks && !self.streams && self.is_partial_number(mut h) {
+            return self.ended(Wrong.TruncatedNumber.message())
+        }
         self.finish_token(mut h) catch { e => return self.ended(e.message()) }
         let v = self.done(mut h)
         if v != ABSENT { return Got(v) }
-        if !self.stack.is_empty || self.events.is_open() { return self.ended("Unfinished JSON term") }
+        if !self.stack.is_empty || self.events.is_open() {
+            return self.ended("Unfinished JSON term")
+        }
         End
     }
 
@@ -415,7 +438,19 @@ pub fn push_code(mut out: Vec<u8>, code: u32)
 }
 
 fn sequence_len(b: u8) -> usize {
-    if b < 0x80 { 1 } else if b < 0xc2 { 0 } else if b < 0xe0 { 2 } else if b < 0xf0 { 3 } else if b < 0xf5 { 4 } else { 0 }
+    if b < 0x80 {
+        1
+    } else if b < 0xc2 {
+        0
+    } else if b < 0xe0 {
+        2
+    } else if b < 0xf0 {
+        3
+    } else if b < 0xf5 {
+        4
+    } else {
+        0
+    }
 }
 
 pub fn push_repaired(t: [u8], from: usize, mut out: Vec<u8>) -> usize
@@ -484,7 +519,9 @@ pub fn decode_text(t: [u8], mut out: Vec<u8>)
             b'n' => out.push(10)
             b'r' => out.push(13)
             b'u' => {
-                let first = hex4(t, i) else { fail if i + 4 > t.len { InvalidHexEscape } else { InvalidHexDigits } }
+                let first = hex4(t, i) else {
+                    fail if i + 4 > t.len { InvalidHexEscape } else { InvalidHexDigits }
+                }
                 i += 4
                 var code = first
                 if first >= 0xd800 && first < 0xdc00 {

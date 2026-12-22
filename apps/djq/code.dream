@@ -70,7 +70,17 @@ pub enum Ins {
     Compact(u32)
     Delete { to: u32, of: u32, first: u32, count: u32 }
     DropPaths { of: u32, paths: u32 }
-    Enter { is_tail: bool, to: u32, path: u32, unit: u32, hops: u32, input: u32, input_path: u32, first: u32, count: u32 }
+    Enter {
+        is_tail: bool,
+        to: u32,
+        path: u32,
+        unit: u32,
+        hops: u32,
+        input: u32,
+        input_path: u32,
+        first: u32,
+        count: u32
+    }
     EnterParam { to: u32, path: u32, hops: u32, index: u32, input: u32, input_path: u32 }
     Return { v: u32, path: u32 }
     Emit(u32)
@@ -83,16 +93,24 @@ impl Code {
         var all: Vec<u32> = []
         match i {
             Raise(a) | Leave(a) | KeyText(a) | Emit(a) | SkipDown(a) | Compact(a) => all.push(a)
-            Falsy { a, .. } | Truthy { a, .. } | Negate { a, .. } | Bool { a, .. } | Format { a, .. } | Call { a, .. } => all.push(a)
+            Falsy { a, .. } | Truthy { a, .. } | Negate { a, .. } | Bool { a, .. } | Format {
+                a,
+                ..
+            } | Call { a, .. } => all.push(a)
             Move { from, .. } | Take { from, .. } => all.push(from)
-            Field { of, .. } | Each { of, .. } | Next { of, .. } | GuardEach { of, .. } | Loop { of, .. } | TakeNext { of, .. } =>
-                all.push(of)
-            Index { of, key, .. } | Step { of, key, .. } | TakeKey { of, key, .. } => all.extend([of, key])
-            Slice { of, from, until, .. } | StepSlice { of, from, until, .. } => all.extend([of, from, until])
+            Field { of, .. } | Each { of, .. } | Next { of, .. } | GuardEach { of, .. } | Loop {
+                of,
+                ..
+            } | TakeNext { of, .. } => all.push(of)
+            Index { of, key, .. } | Step { of, key, .. } | TakeKey { of, key, .. } =>
+                all.extend([of, key])
+            Slice { of, from, until, .. } | StepSlice { of, from, until, .. } =>
+                all.extend([of, from, until])
             Reach { v, .. } | Root { v, .. } | Fresh { v, .. } | Path { v, .. } => all.push(v)
             StepAt { of, v, .. } => all.extend([of, v])
             Follow { of, keys, v, .. } => all.extend([of, keys, v])
-            Arith { a, b, .. } | Compare { a, b, .. } | Unless { a, b, .. } | Call2 { a, b, .. } | Host { a, b, .. } => all.extend([a, b])
+            Arith { a, b, .. } | Compare { a, b, .. } | Unless { a, b, .. } | Call2 { a, b, .. } |
+                Host { a, b, .. } => all.extend([a, b])
             Push { list, x } => all.extend([list, x])
             Record { first, count, .. } | Shape { first, count, .. } => {
                 for k in first..first + 2 * count { all.push(self.operands[k as usize]) }
