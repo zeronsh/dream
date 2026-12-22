@@ -49,7 +49,7 @@ fn show(name: &str, v: &Verdict) -> bool {
 }
 
 fn beside(name: &str) -> Option<Behaviour> {
-    let stdout = std::fs::read(std::path::Path::new(name).with_extension("expect")).ok()?;
+    let stdout = std::fs::read(std::path::Path::new(name).with_extension("output")).ok()?;
     Some(Behaviour { stdout, stderr: vec![], end: End::Exit(0) })
 }
 

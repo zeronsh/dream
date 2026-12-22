@@ -688,7 +688,7 @@ def judge(seeds):
         text, want = Gen(seed).program()
         path = KEEP / f"{seed}.dream"
         path.write_text(text)
-        path.with_suffix(".expect").write_text(want)
+        path.with_suffix(".output").write_text(want)
         try:
             done = subprocess.run([JUDGE, path], capture_output=True, text=True, timeout=300)
             said = done.stdout.partition(": ")[2].strip() or "crashed " + done.stderr[-300:]
@@ -696,7 +696,7 @@ def judge(seeds):
             said = "never ends"
         if said == "agreed, Exit(0)":
             os.remove(path)
-            os.remove(path.with_suffix(".expect"))
+            os.remove(path.with_suffix(".output"))
         out.append((path, said))
     return out
 

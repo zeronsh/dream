@@ -557,7 +557,7 @@ fn main()
 }
 ";
 
-const SMALL_EDITS: [(&str, &str, &str); 12] = [
+const SMALL_EDITS: [(&str, &str, &str); 13] = [
     ("a constant", "x *% 3", "x *% 5"),
     ("a line in front of closures", "    let xs = [1, 2, 3]\n", "    let more = |x: i64| x +% 1\n    let xs = [more(1), 2, 3]\n"),
     ("a comment in front of everything", "struct Pair", "// moved\n\nstruct Pair"),
@@ -569,6 +569,7 @@ const SMALL_EDITS: [(&str, &str, &str); 12] = [
     ("a promise", "requires n < 100\n", "requires n < 100\n    ensures result == n + 1\n"),
     ("a requirement that does not hold", "requires n < 100", "requires n < 5"),
     ("a type that does not fit", "x *% 3", "x == 3"),
+    ("a name to be imported at the top of the file", "    n + 1", "    again()\n    n + 1"),
     ("another warning", "    n + 1", "    var idle = 2\n    n + 1"),
 ];
 
@@ -584,7 +585,7 @@ fn small_edits_take_over_the_last_optimized_build_and_equal_clean_builds() {
 
 fn small_edits(name: &str, how: &[&str]) {
     let root = fresh(name);
-    let failing = ["a parameter", "a requirement that does not hold", "a type that does not fit"];
+    let failing = ["a name to be imported at the top of the file", "a parameter", "a requirement that does not hold", "a type that does not fit"];
     save(&root, &vec![("main.dream".into(), "fn main() {}\n".into())]);
     build(&root, how, "--no-cache", "none");
     par_for(SMALL_EDITS.len(), 1, |i| {
@@ -605,7 +606,7 @@ fn small_edits(name: &str, how: &[&str]) {
             let clean = build(&dir, how, "--no-cache", "clean");
             let reused = build(&dir, how, "--cache=store", "program");
             assert!(reused == clean, "{what}, step {step}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
-            assert!(reused.quick, "{what}, step {step}: everything was compiled again");
+            assert!(reused.quick || what == "a name to be imported at the top of the file", "{what}, step {step}: everything was compiled again");
             assert_eq!(clean.code == Some(0), step == 1 || step == 3 || !failing.contains(&what), "{what}, step {step}: {}", clean.describe());
         }
     });

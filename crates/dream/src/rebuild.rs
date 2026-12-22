@@ -122,6 +122,10 @@ pub fn rebuild(o: &Options, state: &mut State, ledger: &Path, store: &Store, out
 
     let Some((mut changed, diags)) = timings.phase("check", || checked.recheck(asts, sources, &rewritten)) else { return Ok(None) };
     timings.work(changed.len(), "bodies");
+    let tops: Vec<u32> = rewritten.iter().filter_map(|r| Some(asts[r.ast].tokens.first()?.span().lo)).collect();
+    if diags.iter().any(|(_, d)| d.fix.iter().any(|(s, _)| tops.contains(&s.lo) && s.hi == s.lo)) {
+        return Ok(None);
+    }
     let headers: Vec<DefId> = rewritten.iter().filter(|r| r.header).map(|r| r.def).collect();
     replace(in_types, &changed, diags);
     let settled = without_owners(in_types).into_iter().map(|d| d.settled(sources)).collect();
