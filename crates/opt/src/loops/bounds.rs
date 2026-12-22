@@ -1,0 +1,282 @@
+use super::alias::{Effect, effect_of};
+use super::checks::*;
+use super::edit::*;
+use super::licm::finite;
+use super::poly::Poly;
+use super::scev::*;
+use crate::clone::Cloner;
+use dream_base::{FxHashSet, Span};
+use dream_ir::cfg::LoopId;
+use dream_ir::*;
+
+const SPLIT_SIZE: usize = 150;
+const SPLIT_BLOCKS: usize = 24;
+
+struct Item {
+    inst: InstId,
+    code: TrapCode,
+    must: bool,
+    safe: Safe,
+}
+
+struct Survey {
+    shape: LoopShape,
+    items: Vec<Item>,
+    trip: Option<(Block, Trip)>,
+    barrier: bool,
+}
+
+fn survey(s: &mut Scev, l: LoopId) -> Option<Survey> {
+    let shape = s.n.shape[l].clone()?;
+    let f = s.f;
+    let mut trip: Option<(Block, Trip)> = None;
+    for &(b, _) in &shape.exits {
+        if let Some(t) = s.exit_trip(l, b)
+            && trip.as_ref().is_none_or(|c| c.0 != shape.latch)
+        {
+            trip = Some((b, t));
+        }
+    }
+    let mut v = Survey { shape: shape.clone(), items: vec![], trip, barrier: false };
+    let mut inner: Vec<LoopId> = vec![];
+    for &b in &s.n.loops.loops[l].blocks.clone() {
+        let own = s.n.loops.of[b];
+        if own != l && !inner.contains(&own) {
+            inner.push(own);
+            v.barrier |= !finite(s, own);
+        }
+        let must = own == l && s.n.cfg.dominates(b, shape.latch);
+        for &i in &f.blocks[b].insts {
+            let op = f.insts[i].op;
+            let trip = trip.as_ref().map(|t| &t.1);
+            let (code, safe) = match op {
+                Inst::Check(c, code) => (code, check_holds(s, l, c, true, trip)),
+                Inst::Ck(o, x, y) => (TrapCode::Overflow, stays_exact(s, l, x, y, o, trip)),
+                Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_) => continue,
+                Inst::Store(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) => {
+                    v.barrier |= matches!(effect_of(f, &op), Effect::Opaque);
+                    continue;
+                }
+                op => {
+                    v.barrier |= op.has_effect();
+                    continue;
+                }
+            };
+            v.items.push(Item { inst: i, code, must, safe });
+        }
+        v.barrier |= matches!(f.blocks[b].term, Term::Invoke { .. });
+    }
+    Some(v)
+}
+
+fn unchecked(f: &mut Function, i: InstId) {
+    f.insts[i].op = match f.insts[i].op {
+        Inst::Ck(o, a, b) => Inst::Bin(o.wrapping(), a, b),
+        _ => Inst::Nop,
+    };
+}
+
+pub fn hoist(f: &mut Function) -> bool {
+    let mut n = Nest::compute(f);
+    let mut changed = false;
+    for l in n.loops.loops.ids().rev() {
+        let Some(v) = ({
+            let mut s = Scev::new(f, &n);
+            s.focus(l);
+            survey(&mut s, l)
+        }) else {
+            continue;
+        };
+        for x in v.items.iter().filter(|x| matches!(x.safe, Safe::Always)) {
+            unchecked(f, x.inst);
+            changed = true;
+        }
+        let open: Vec<&Item> = v.items.iter().filter(|x| !matches!(x.safe, Safe::Always)).collect();
+        let liftable = |x: &Item| x.must && matches!(x.safe, Safe::Iff(..) | Safe::First(_));
+        let (Some((counted, trip)), Some(first)) = (&v.trip, open.first()) else { continue };
+        let single = v.shape.exits.len() == 1 && *counted == v.shape.latch;
+        if v.barrier || !single || open.iter().any(|x| x.code != first.code) || !open.iter().any(|x| liftable(x)) {
+            continue;
+        }
+        let pre = v.shape.pre;
+        for x in open.into_iter().filter(|x| liftable(x)) {
+            let first_new = f.values.len();
+            let span = f.spans[x.inst];
+            let conds = conditions(f, pre, &x.safe, trip, span);
+            for c in conds {
+                if f.as_iconst(c) == Some(1) {
+                    continue;
+                }
+                let i = f.make_inst(Inst::Check(c, x.code), &[], span);
+                f.blocks[pre].insts.push(i);
+                n.facts.push((pre, c));
+            }
+            n.home.resize(f.values.len(), Block::NONE);
+            for k in first_new..f.values.len() {
+                n.home[Value(k as u32)] = pre;
+            }
+            unchecked(f, x.inst);
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn conditions(f: &mut Function, pre: Block, safe: &Safe, trip: &Trip, span: Span) -> Vec<Value> {
+    let mut e = Emit::new(f, span);
+    let mut list: Vec<(Cc, Poly, Poly)> = vec![];
+    let mut out = vec![];
+    match safe {
+        Safe::Iff(cc, a, b, _) => list.push((*cc, *a, *b)),
+        Safe::First(t) if trip.den == 1 && t.den == 1 && trip.clamp.is_none() => {
+            let room = match t.clamp {
+                Some(c) => {
+                    list.push(c);
+                    t.num
+                }
+                None => t.num.plus(-1),
+            };
+            list.push((Cc::Ult, trip.num.plus(-1), room));
+        }
+        Safe::First(t) => {
+            let last = emit_trip(&mut e, trip);
+            let last = e.bini(BinOp::Add, last, -1);
+            let room = emit_trip(&mut e, t);
+            let room = e.bini(BinOp::Add, room, -1);
+            out.push(e.cmp(Cc::Ult, last, room));
+        }
+        _ => unreachable!(),
+    }
+    for (cc, a, b) in list {
+        let (x, y) = (emit_poly(&mut e, &a), emit_poly(&mut e, &b));
+        out.push(e.cmp(cc, x, y));
+    }
+    e.append_to(pre);
+    out
+}
+
+pub fn split(f: &mut Function, skip: &mut FxHashSet<Block>) -> bool {
+    let n = Nest::compute(f);
+    let mut work: Vec<(LoopId, Survey)> = vec![];
+    {
+        let mut s = Scev::new(f, &n);
+        for l in n.loops.loops.ids() {
+            let Some(shape) = &n.shape[l] else { continue };
+            let lp = &n.loops.loops[l];
+            let size: usize = lp.blocks.iter().map(|b| f.blocks[*b].insts.len()).sum();
+            if !shape.innermost || skip.contains(&shape.header) || n.cold.contains(shape.header.0 as usize) || size > SPLIT_SIZE || lp.blocks.len() > SPLIT_BLOCKS {
+                continue;
+            }
+            s.focus(l);
+            let Some(v) = survey(&mut s, l) else { continue };
+            let gain = v.items.iter().filter(|x| x.safe.limit().is_some()).count();
+            if gain == 0 || v.items.iter().any(|x| matches!(x.safe, Safe::Always)) && gain == 0 {
+                continue;
+            }
+            let Some((_, trip)) = &v.trip else { continue };
+            if trip.known.is_some_and(|k| k < 8) {
+                continue;
+            }
+            work.push((l, v));
+        }
+    }
+    for (l, v) in &work {
+        let header = split_loop(f, &n, *l, v);
+        skip.insert(v.shape.header);
+        skip.remove(&header);
+    }
+    !work.is_empty()
+}
+
+fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey) -> Block {
+    let sh = &v.shape;
+    let h = sh.header;
+    let span = f.blocks[sh.latch].term_span;
+    let (counted, trip) = v.trip.as_ref().unwrap();
+    let entry = edge_args(f, sh.pre, h).to_vec();
+    let mut e = Emit::new(f, span);
+    let whole = emit_trip(&mut e, trip);
+    let at_latch = *counted == sh.latch;
+    let mut count = if at_latch { whole } else { e.bini(BinOp::Add, whole, -1) };
+    for t in v.items.iter().filter_map(|x| x.safe.limit()) {
+        let room = emit_trip(&mut e, &t);
+        let room = e.bini(BinOp::Add, room, -1);
+        count = e.bin(BinOp::UMin, count, room);
+    }
+    let few = e.iconst(Type::I64, 4);
+    let ok = e.cmp(Cc::Uge, count, few);
+    e.append_to(sh.pre);
+    let mut cl = Cloner::default();
+    cl.region(f, &n.loops.loops[l].blocks);
+    for x in v.items.iter().filter(|x| x.safe.limit().is_some()) {
+        let twin = f.blocks[cl.block(home_of(f, n, l, x.inst))].insts.clone();
+        let at = f.blocks[home_of(f, n, l, x.inst)].insts.iter().position(|i| *i == x.inst).unwrap();
+        unchecked(f, twin[at]);
+    }
+    let (ch, latch) = (cl.block(h), cl.block(sh.latch));
+    let latch = if at_latch || matches!(f.blocks[latch].term, Term::Jump(_)) {
+        latch
+    } else {
+        let args = edge_args(f, latch, ch).to_vec();
+        let b = f.add_block();
+        let back = Target { block: ch, args: f.vals.extend(args) };
+        f.blocks[b].term = Term::Jump(back);
+        for_targets(f, latch, |t, _| {
+            if t.block == ch {
+                *t = Target { block: b, args: dream_base::List::EMPTY };
+            }
+        });
+        b
+    };
+    let mut again = edge_args(f, latch, ch).to_vec();
+    let mut first = entry.clone();
+    let steps = |f: &Function, k: usize| match f.def_inst(again[k]) {
+        Some(Inst::Bin(o @ (BinOp::Add | BinOp::Sub), p, d)) if p == f.blocks[ch].params[k] && f.ty(p) == Type::I64 && matches!(f.as_iconst(d), Some(1 | -1)) => Some((o == BinOp::Add) == (f.as_iconst(d) == Some(1))),
+        _ => None,
+    };
+    let reused = (0..again.len()).find_map(|k| steps(f, k).map(|up| (k, up)));
+    let back = again.clone();
+    let (next, end) = match reused {
+        Some((k, up)) => (again[k], append(f, sh.pre, Inst::Bin(if up { BinOp::Add } else { BinOp::Sub }, entry[k], count), span)),
+        None => {
+            let zero = append(f, sh.pre, Inst::Iconst(Type::I64, 0), span);
+            let k = f.add_param(ch, Type::I64);
+            let one = append(f, latch, Inst::Iconst(Type::I64, 1), span);
+            let next = append(f, latch, Inst::Bin(BinOp::Add, k, one), span);
+            again.push(next);
+            first.push(zero);
+            (next, count)
+        }
+    };
+    let more = append(f, latch, Inst::Cmp(Cc::Ne, next, end), span);
+    let middle = f.add_block();
+    let rest = f.add_block();
+    let tys: Vec<Type> = f.blocks[h].params.iter().map(|p| f.ty(*p)).collect();
+    let params: Vec<Value> = tys.iter().map(|t| f.add_param(rest, *t)).collect();
+    let exit = at_latch.then(|| sh.exits.iter().find(|x| x.0 == sh.latch).unwrap().1);
+    let outs = exit.map(|x| edge_args(f, latch, x).to_vec());
+    let mut e = Emit::new(f, span);
+    let (t, m) = (e.target(ch, &again), e.target(middle, &[]));
+    let to_rest = e.target(rest, &back);
+    let into = e.target(h, &params);
+    let (go, stay) = (e.target(ch, &first), e.target(rest, &entry));
+    let done = exit.zip(outs).map(|(x, a)| e.target(x, &a));
+    f.blocks[latch].term = Term::Br { cond: more, then: t, els: m, hint: Hint::Likely };
+    f.blocks[rest].term = Term::Jump(into);
+    f.blocks[sh.pre].term = Term::Br { cond: ok, then: go, els: stay, hint: Hint::Likely };
+    f.blocks[middle].term = match done {
+        Some(done) => {
+            let all = append(f, middle, Inst::Cmp(Cc::Eq, count, whole), span);
+            Term::Br { cond: all, then: done, els: to_rest, hint: Hint::Likely }
+        }
+        None => Term::Jump(to_rest),
+    };
+    for b in [rest, middle, latch] {
+        f.blocks[b].term_span = span;
+    }
+    ch
+}
+
+fn home_of(f: &Function, n: &Nest, l: LoopId, i: InstId) -> Block {
+    *n.loops.loops[l].blocks.iter().find(|b| f.blocks[**b].insts.contains(&i)).unwrap()
+}

@@ -1,0 +1,122 @@
+func @prefix_checked(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64, v3: i64, v4: i64) -> i64 {
+b0:
+  v5 = iconst.i64 0
+  v6 = iconst.i64 1
+  jump b1(v5, v5)
+b1(v7: i64, v8: i64):
+  v9 = cmp.ult v7, v2
+  br v9, b2, b3
+b2:
+  v10 = cmp.ult v7, v3
+  check.bounds v10
+  v11 = addr v1 + v7 * 8 + 0
+  v12 = load.i64 v11 + 0 align 8
+  v13 = mul v8, v12
+  v14 = add v13, v12
+  v15 = cmp.ult v7, v4
+  check.bounds v15
+  v16 = addr v0 + v7 * 8 + 0
+  store v14, v16 + 0 align 8
+  v17 = add v7, v6
+  jump b1(v17, v14)
+b3:
+  ret v8
+}
+
+func @search_checked(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i32) -> i64 {
+b0:
+  v4 = iconst.i64 0
+  v5 = iconst.i64 1
+  jump b1(v4)
+b1(v6: i64):
+  v7 = cmp.ult v6, v1
+  br v7, b2, b4(v1)
+b2:
+  v8 = cmp.ult v6, v2
+  check.bounds v8
+  v9 = addr v0 + v6 * 4 + 0
+  v10 = load.i32 v9 + 0 align 4
+  v11 = cmp.eq v10, v3
+  v12 = add v6, v5
+  br v11, b4(v6), b1(v12)
+b4(v13: i64):
+  ret v13
+}
+
+func @matrix_sum_checked(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+  v4 = iconst.i64 0
+  v5 = iconst.i64 1
+  jump b1(v4, v4)
+b1(v6: i64, v7: i64):
+  v8 = cmp.ult v6, v1
+  br v8, b2, b6
+b2:
+  v9 = ck.umul v6, v2
+  jump b3(v4, v7)
+b3(v10: i64, v11: i64):
+  v12 = cmp.ult v10, v2
+  br v12, b4, b5
+b4:
+  v13 = ck.uadd v9, v10
+  v14 = cmp.ult v13, v3
+  check.bounds v14
+  v15 = addr v0 + v13 * 1 + 0
+  v16 = load.i8 v15 + 0 align 1
+  v17 = zext.i64 v16
+  v18 = add v11, v17
+  v19 = add v10, v5
+  jump b3(v19, v18)
+b5:
+  v20 = add v6, v5
+  jump b1(v20, v11)
+b6:
+  ret v7
+}
+
+func @mixed_codes(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64, v3: i64) -> i32 {
+b0:
+  v4 = iconst.i64 0
+  v5 = iconst.i64 1
+  v6 = iconst.i32 1
+  jump b1(v4, v6)
+b1(v7: i64, v8: i32):
+  v9 = cmp.ult v7, v2
+  br v9, b2, b3
+b2:
+  v10 = cmp.ult v7, v3
+  check.bounds v10
+  v11 = addr v1 + v7 * 4 + 0
+  v12 = load.i32 v11 + 0 align 4
+  v13 = xor v12, v8
+  v14 = ck.sadd v13, v12
+  v15 = addr v0 + v7 * 4 + 0
+  store v14, v15 + 0 align 4
+  v16 = add v7, v5
+  jump b1(v16, v14)
+b3:
+  ret v8
+}
+
+func @downwards_checked(v0: ptr noalias nonnull, v1: i64, v2: i64, v3: i32) -> i64 {
+b0:
+  v4 = iconst.i64 0
+  v5 = iconst.i64 1
+  jump b1(v1, v4)
+b1(v6: i64, v7: i64):
+  v8 = cmp.ne v6, v4
+  br v8, b2, b3
+b2:
+  v9 = ck.usub v6, v5
+  v10 = cmp.ult v9, v2
+  check.bounds v10
+  v11 = addr v0 + v9 * 4 + 0
+  v12 = load.i32 v11 + 0 align 4
+  v13 = sext.i64 v12
+  v14 = mul v7, v13
+  v15 = xor v14, v9
+  store v3, v11 + 0 align 4
+  jump b1(v9, v15)
+b3:
+  ret v7
+}

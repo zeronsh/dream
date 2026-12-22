@@ -746,20 +746,24 @@ impl<'a> Planner<'a, '_> {
         for &b in &p.blocks {
             for &i in &f.blocks[b].insts {
                 match f.insts[i].op {
-                    Inst::Check(c, _) => match check_holds(self.s, self.l, c, true, Some(&trip)) {
-                        Safe::Always => {}
-                        Safe::First(t) => p.limits.push(t),
-                        Safe::Unknown => p.bails.push(Bail { block: b, cond: c, when: false }),
-                    },
+                    Inst::Check(c, _) => {
+                        let safe = check_holds(self.s, self.l, c, true, Some(&trip));
+                        match safe.limit() {
+                            Some(t) => p.limits.push(t),
+                            None if matches!(safe, Safe::Always) => {}
+                            None => p.bails.push(Bail { block: b, cond: c, when: false }),
+                        }
+                    }
                     Inst::Ck(op, x, y) => {
                         let r = f.insts[i].first;
                         if p.reds.iter().any(|k| k.chain.contains(&r)) {
                             continue;
                         }
-                        match stays_exact(self.s, self.l, x, y, op, Some(&trip)) {
-                            Safe::Always => {}
-                            Safe::First(t) => p.limits.push(t),
-                            Safe::Unknown => {
+                        let safe = stays_exact(self.s, self.l, x, y, op, Some(&trip));
+                        match safe.limit() {
+                            Some(t) => p.limits.push(t),
+                            None if matches!(safe, Safe::Always) => {}
+                            None => {
                                 if op.wrapping() == BinOp::Mul {
                                     no!("checked multiplication {r}");
                                 }

@@ -1,4 +1,5 @@
 pub mod alias;
+pub mod bounds;
 pub mod canon;
 pub mod checks;
 pub mod edit;
@@ -7,7 +8,8 @@ pub mod poly;
 pub mod scev;
 
 use crate::pm::{Body, Change, Pass};
-use dream_ir::{Function, Module};
+use dream_base::FxHashSet;
+use dream_ir::{Block, Function, Module};
 
 pub const EARLY: Pass = Pass { name: "loops-early", run: |b| if has_loops(b) { Change::cfg(early(&mut b.f, b.cx.m)) } else { Change::None } };
 pub const MAIN: Pass = Pass { name: "loops", run: |b| if has_loops(b) { Change::cfg(main(&mut b.f, b.cx.m)) } else { Change::None } };
@@ -24,9 +26,15 @@ pub fn early(f: &mut Function, m: &Module) -> bool {
 
 pub fn main(f: &mut Function, m: &Module) -> bool {
     let mut c = canon::run(f);
+    c |= bounds::hoist(f);
     let v = crate::vec::run(f, m);
-    c |= !v.vector_headers.is_empty();
+    let mut done: FxHashSet<Block> = v.remainders.into_iter().chain(v.vector_headers).collect();
+    c |= !done.is_empty();
     c |= canon::simplify(f);
+    if bounds::split(f, &mut done) {
+        c = true;
+        canon::simplify(f);
+    }
     c
 }
 

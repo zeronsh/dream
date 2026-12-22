@@ -6,8 +6,19 @@ use dream_ir::*;
 #[derive(Clone, Copy, Debug)]
 pub enum Safe {
     Always,
+    Iff(Cc, Poly, Poly, Option<Trip>),
     First(Trip),
+    AtLeast(Trip),
     Unknown,
+}
+impl Safe {
+    pub fn limit(&self) -> Option<Trip> {
+        match self {
+            Safe::Iff(_, _, _, t) => *t,
+            Safe::First(t) | Safe::AtLeast(t) => Some(*t),
+            _ => None,
+        }
+    }
 }
 
 pub fn last_value(t0: &Poly, d: i64, trip: &Trip) -> Option<Poly> {
@@ -42,11 +53,15 @@ pub fn stays_exact(s: &mut Scev, l: LoopId, a: Value, b: Value, op: CkOp, trip: 
         return Safe::Always;
     }
     let (x, y) = (s.ext(a, signed), s.ext(b, signed));
-    let wide = |c: i64| if signed { c as i128 } else { c as u64 as i128 };
+    let sum = matches!(op, CkOp::UAdd).then(|| growing_sum(s, l, &x, &y, trip)).flatten();
+    if let Some(r) = sum {
+        return r;
+    }
+    let real = |c: i64| if signed { c as i128 } else { c as u64 as i128 };
     let (base, c) = match (op.wrapping(), x.as_const(), y.as_const()) {
-        (BinOp::Add, _, Some(c)) => (x, wide(c)),
-        (BinOp::Add, Some(c), _) => (y, wide(c)),
-        (BinOp::Sub, _, Some(c)) => (x, -wide(c)),
+        (BinOp::Add, _, Some(c)) => (x, real(c)),
+        (BinOp::Add, Some(c), _) => (y, real(c)),
+        (BinOp::Sub, _, Some(c)) => (x, -real(c)),
         _ => return Safe::Unknown,
     };
     let Some((a0, d)) = base.split_iter(l) else { return Safe::Unknown };
@@ -87,7 +102,39 @@ pub fn stays_exact(s: &mut Scev, l: LoopId, a: Value, b: Value, op: CkOp, trip: 
     let r0 = a0.plus(c as i64);
     let room = if d > 0 { edge.sub(&r0) } else { r0.sub(&edge) };
     let Some(room) = room else { return Safe::Unknown };
-    Safe::First(Trip { num: room.plus(1), den: 1, clamp: None, known: room.as_const().map(|c| (c as u64).saturating_add(1)) })
+    let limit = Trip { num: room.plus(1), den: 1, clamp: None, known: room.as_const().map(|c| (c as u64).saturating_add(1)) };
+    match trip.and_then(|t| last_value(&a0, d, t)) {
+        Some(last) => {
+            let cc = match (signed, d > 0) {
+                (true, true) => Cc::Sle,
+                (false, true) => Cc::Ule,
+                (true, false) => Cc::Sge,
+                (false, false) => Cc::Uge,
+            };
+            Safe::Iff(cc, r0, last.plus(c as i64), Some(limit))
+        }
+        None => Safe::AtLeast(limit),
+    }
+}
+
+fn growing_sum(s: &mut Scev, l: LoopId, x: &Poly, y: &Poly, trip: Option<&Trip>) -> Option<Safe> {
+    if x.as_const().is_some() || y.as_const().is_some() {
+        return None;
+    }
+    let ((a, d), (b, e)) = (x.split_iter(l)?, y.split_iter(l)?);
+    if d.as_const()? + e.as_const()? != 1 || d.as_const()? < 0 || e.as_const()? < 0 || !s.n.invariant(l, &a) || !s.n.invariant(l, &b) {
+        return None;
+    }
+    let start = a.add(&b)?;
+    let fits = s.prove(l, Cc::Ule, &a, &start);
+    let clamp = (!fits).then_some((Cc::Ule, a, start));
+    let limit = Trip { num: start.scale(-1), den: 1, clamp, known: None };
+    if let Some(last) = trip.and_then(|t| last_value(&start, 1, t))
+        && fits
+    {
+        return Some(if s.prove(l, Cc::Ule, &start, &last) { Safe::Always } else { Safe::Iff(Cc::Ule, start, last, Some(limit)) });
+    }
+    Some(Safe::AtLeast(limit))
 }
 
 pub fn check_holds(s: &mut Scev, l: LoopId, cond: Value, truth: bool, trip: Option<&Trip>) -> Safe {
@@ -112,18 +159,22 @@ pub fn check_holds(s: &mut Scev, l: LoopId, cond: Value, truth: bool, trip: Opti
     if s.n.invariant(l, &px) && s.n.invariant(l, &py) {
         return if s.prove(l, cc, &px, &py) { Safe::Always } else { Safe::Unknown };
     }
-    let Some(t) = s.cond_trip(l, cond, truth) else { return Safe::Unknown };
-    if let (Some(a), Some(b)) = (t.known, trip.and_then(|t| t.known))
+    let t = s.cond_trip(l, cond, truth);
+    let otherwise = t.map_or(Safe::Unknown, Safe::First);
+    if let (Some(a), Some(b)) = (t.and_then(|t| t.known), trip.and_then(|t| t.known))
         && a > b
     {
         return Safe::Always;
     }
     let (cc, t0, d, n) = {
         let inv = s.n.invariant(l, &px);
+        if !inv && !s.n.invariant(l, &py) {
+            return otherwise;
+        }
         let (cc, v, n) = if inv { (cc.swap(), py, px) } else { (cc, px, py) };
-        match v.split_iter(l).and_then(|(a, d)| d.as_const().map(|d| (a, d))) {
+        match v.split_iter(l).filter(|(a, _)| s.n.invariant(l, a)).and_then(|(a, d)| d.as_const().map(|d| (a, d))) {
             Some((a, d)) => (cc, a, d, n),
-            None => return Safe::First(t),
+            None => return otherwise,
         }
     };
     if let Some(trip) = trip
@@ -134,9 +185,9 @@ pub fn check_holds(s: &mut Scev, l: LoopId, cond: Value, truth: bool, trip: Opti
         let upper = matches!(cc, Cc::Ult | Cc::Ule | Cc::Slt | Cc::Sle);
         let (lo, hi) = if d > 0 { (t0, last) } else { (last, t0) };
         let extreme = if upper { hi } else { lo };
-        if s.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &lo, &hi) && s.prove(l, cc, &extreme, &n) {
-            return Safe::Always;
+        if s.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &lo, &hi) {
+            return if s.prove(l, cc, &extreme, &n) { Safe::Always } else { Safe::Iff(cc, extreme, n, t) };
         }
     }
-    Safe::First(t)
+    otherwise
 }

@@ -29,7 +29,7 @@ pub fn run(f: &mut Function, m: &Module) -> bool {
     changed
 }
 
-fn finite(s: &mut Scev, l: LoopId) -> bool {
+pub fn finite(s: &mut Scev, l: LoopId) -> bool {
     let Some(shape) = s.n.shape[l].clone() else { return false };
     shape.exits.iter().any(|(b, _)| s.exit_trip(l, *b).is_some())
 }

@@ -1,0 +1,14 @@
+func @address_changes_every_iteration(v0: ptr noalias nonnull, v1: i64, v2: i64) export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3)
+b1(v5: i64):
+  v6 = addr v0 + v5 * 8 + 0
+  store v2, v6 + 0 align 8
+  v7 = add v5, v4
+  v8 = cmp.ult v7, v1
+  br v8, b1(v7), b2
+b2:
+  ret
+}
