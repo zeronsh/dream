@@ -76,6 +76,17 @@ fn path_of(name: [u8]) -> str
     str.from_utf8(name) else { fail BadPath }
 }
 
+impl Input {
+    fn free(move self)
+        needs Alloc
+    {
+        self.name.free()
+        self.buffer.free()
+        self.ends.free()
+        self.fields.free()
+    }
+}
+
 pub fn finish_file(move file: Option<File>)
     needs Fs
 {
@@ -435,11 +446,13 @@ impl Streams {
         if place != usize.MAX { finish_file(self.files.take(place)) }
     }
     fn end_output(mut self, i: usize) -> f64
-        needs Fs, Proc
+        needs Alloc, Fs, Proc
     {
         self.flush_output(i)
         let o = self.outputs.remove(i)
         if o.place != STDERR { self.release(o.place) }
+        o.name.free()
+        o.buffer.free()
         if o.child is Some(id) {
             self.flush_out()
             return ended(id)
@@ -447,7 +460,7 @@ impl Streams {
         if o.failed { -1.0 } else { 0.0 }
     }
     pub fn close(mut self, name: [u8]) -> f64
-        needs Fs, Proc
+        needs Alloc, Fs, Proc
     {
         var status = -1.0
         var i = 0usize
@@ -464,14 +477,15 @@ impl Streams {
                 i += 1
                 continue
             }
-            let input = self.inputs.remove(i)
+            var input = self.inputs.remove(i)
             self.release(input.place)
-            status = if input.child is Some(id) { ended(id) } else { 0.0 }
+            status = if take(mut input.child) is Some(id) { ended(id) } else { 0.0 }
+            input.free()
         }
         status
     }
     pub fn end(move self) -> bool
-        needs Fs, Proc
+        needs Alloc, Fs, Proc
     {
         var s = move self
         s.flush_out()

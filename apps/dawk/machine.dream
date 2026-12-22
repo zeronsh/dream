@@ -3,7 +3,7 @@ use code.{Constant, LOCAL, NONE, Op, Program, special_name}
 use fields.{Fields, Separator, Span, Splitting, char_len, inside_quotes, is_quoted, put_unquoted}
 use format.{Format, GIVEN, Spec, Style, parse_format, put_padded, put_spec}
 use lexer.unescape
-use numbers.{looks_numeric, put_number, strtonum, to_number}
+use numbers.{looks_numeric, put_made, put_number, strtonum, to_number}
 use patterns.{PatternProblem, Patterns}
 use std.os.{Child, IoError}
 use streams.{Input, Records, STDOUT, Streams, finish_file, new_input, status_of}
@@ -174,13 +174,13 @@ fn show_into(mut out: Vec<u8>, texts: Texts, page: [u8], style: Style, c: Cell)
     }
 }
 
-fn separator_of(text: [u8], mut patterns: Patterns) -> Separator
+fn separator_of(text: [u8], mut patterns: Patterns, for_long: bool) -> Separator
     needs Alloc
     fails PatternProblem
 {
     if text.len == 0 { return Each }
     if text.len == 1 { return if text[0] == b' ' { Blanks } else { Byte(text[0]) } }
-    Pattern(patterns.keep(text)?)
+    Pattern(if for_long { patterns.keep(text)? } else { patterns.add(text)? })
 }
 
 fn count_chars(text: [u8]) -> usize {
@@ -226,7 +226,7 @@ fn put_char(mut out: Vec<u8>, x: f64, utf8: bool)
 {
     let code = if x > 0.0 { x as u64 as i64 } else { x as i64 }
     if utf8 && code >= 128 && char.from_u32(min(code, 0xffff_ffff) as u32) is Some(c) {
-        out.extend("{c}".bytes())
+        put_made(mut out, "{c}")
     } else {
         out.push(code as u8)
     }
@@ -856,25 +856,29 @@ impl Machine {
         match which {
             FieldSeparator => {
                 self.split_all()
-                self.splitting.by = separator_of(text, mut self.patterns)?
+                let by = separator_of(text, mut self.patterns, true)?
+                if self.splitting.by is Pattern(old) { self.patterns.let_go(old)? }
+                self.splitting.by = by
                 self.main.fields.reset()
             }
             RecordSeparator => {
-                self.how = if text.len == 0 {
-                    Paragraphs
+                let how: Records = if text.len == 0 {
+                    Records.Paragraphs
                 } else if text.len == 1 {
-                    if text[0] == b'\n' { Lines } else { Records.Byte(text[0]) }
+                    if text[0] == b'\n' { Records.Lines } else { Records.Byte(text[0]) }
                 } else {
                     Records.Pattern(self.patterns.keep(text)?)
                 }
+                if self.how is Records.Pattern(old) { self.patterns.let_go(old)? }
+                self.how = how
                 self.split_all()
                 self.splitting.lines = self.how is Paragraphs
             }
-            OutputField => self.between = move text
-            OutputRecord => self.after = move text
-            Subscript => self.subscript = move text
-            NumberFormat => self.number_style = Style.of(text)
-            OutputFormat => self.output_style = Style.of(text)
+            OutputField => replace(mut self.between, text.to_vec()).free()
+            OutputRecord => replace(mut self.after, text.to_vec()).free()
+            Subscript => replace(mut self.subscript, text.to_vec()).free()
+            NumberFormat => replace(mut self.number_style, Style.of(text)).free()
+            OutputFormat => replace(mut self.output_style, Style.of(text)).free()
             _ => {}
         }
     }
@@ -1325,7 +1329,8 @@ impl Machine {
                 let page = page_of(self.owned, self.own, self.main.buffer)
                 separator_of(
                     show(self.texts, page, self.number_style, mut self.first, c),
-                    mut self.patterns
+                    mut self.patterns,
+                    false
                 )?
             }
         }
@@ -1397,7 +1402,7 @@ impl Machine {
             let length = if counted { count_chars(self.second[from..to]) } else { to - from }
             for (name, number) in [("start", start + 1), ("length", length)] {
                 self.first.clear()
-                self.first.extend("{i}".bytes())
+                put_made(mut self.first, "{i}")
                 self.first.extend(self.subscript)
                 self.first.extend(name.bytes())
                 let place = self.tables[id].place_word(mut self.texts, self.first)
@@ -1623,9 +1628,12 @@ impl Machine {
         1.0
     }
 
-    fn end_walks(mut self) {
+    fn end_walks(mut self)
+        needs Alloc
+    {
         while self.walks.pop() is Some(w) {
             for c in w.keys { self.texts.drop_cell(c) }
+            w.keys.free()
         }
     }
     fn unwind(mut self)
@@ -1722,7 +1730,11 @@ impl Machine {
             let place = self.tables[target].place_whole(i as i64 + 1)
             self.tables[target].put(place, order[i].cell)
         }
-        order.len as f64
+        let count = order.len
+        while order.pop() is Some(item) { item.text.free() }
+        order.free()
+        items.free()
+        count as f64
     }
     fn general_replace(mut self, to: usize)
         needs Alloc
@@ -1933,6 +1945,7 @@ impl Machine {
             }
             EndWalk => if self.walks.pop() is Some(w) {
                 for c in w.keys { self.texts.drop_cell(c) }
+                w.keys.free()
             }
             SetField { index, value } => {
                 let n = self.number(self.cells[at(index, base)])

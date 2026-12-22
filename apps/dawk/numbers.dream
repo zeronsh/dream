@@ -117,6 +117,13 @@ pub fn strtonum(text: [u8]) -> f64 {
     if negative { -x } else { x }
 }
 
+pub fn put_made(mut out: Vec<u8>, move text: String)
+    needs Alloc
+{
+    out.extend(text.bytes())
+    text.free()
+}
+
 @inline
 pub fn put_whole(mut out: Vec<u8>, x: i64)
     needs Alloc
@@ -125,7 +132,7 @@ pub fn put_whole(mut out: Vec<u8>, x: i64)
         out.push(b'0' + x as u8)
         return
     }
-    out.extend("{x}".bytes())
+    put_made(mut out, "{x}")
 }
 
 pub fn put_number(mut out: Vec<u8>, x: f64, digits: usize)
@@ -141,7 +148,7 @@ pub fn put_number(mut out: Vec<u8>, x: f64, digits: usize)
         return
     }
     if x.trunc() == x {
-        out.extend("{x.with_decimals(0)}".bytes())
+        put_made(mut out, "{x.with_decimals(0)}")
         return
     }
     put_general(mut out, x, digits, false, false)
@@ -234,7 +241,8 @@ pub fn put_general(mut out: Vec<u8>, x: f64, digits: usize, upper: bool, full: b
         }
         return
     }
-    put_general_text(mut out, "{x.scientific(count - 1)}", count, upper, full)
+    let text: String = "{x.scientific(count - 1)}"
+    put_general_text(mut out, text, count, upper, full)
 }
 
 test "numbers in text" {

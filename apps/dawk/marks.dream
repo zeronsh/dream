@@ -13,6 +13,14 @@ pub struct Marks {
     quotes: Quotes = Quotes {}
 }
 
+impl Marks {
+    pub fn free(move self)
+        needs Alloc
+    {
+        self.words.free()
+    }
+}
+
 @inline
 fn mask_of(bytes: [u8], at: usize, test: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> u64
     requires at + 64 <= bytes.len

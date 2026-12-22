@@ -1,3 +1,4 @@
+use numbers.put_made
 use std.time.{Civil, Date, Time, days_from_civil}
 
 const DAYS: [str; 7] = [
@@ -8,12 +9,6 @@ const MONTHS: [str; 12] = [
     "January", "February", "March", "April", "May", "June", "July", "August", "September",
     "October", "November", "December"
 ]
-
-fn put(mut out: Vec<u8>, move text: String)
-    needs Alloc
-{
-    out.extend(text.bytes())
-}
 
 fn week_of_year(day: i64, weekday: i64) -> (i64, i64) {
     let monday = (weekday + 6) % 7
@@ -52,35 +47,35 @@ pub fn put_time(mut out: Vec<u8>, form: [u8], seconds: i64)
             b'b' | b'h' => out.extend(month.bytes()[..3])
             b'B' => out.extend(month.bytes())
             b'c' => put_time(mut out, b"%a %b %e %H:%M:%S %Y", seconds)
-            b'C' => put(mut out, "{c.date.year / 100:02}")
-            b'd' => put(mut out, "{c.date.day:02}")
+            b'C' => put_made(mut out, "{c.date.year / 100:02}")
+            b'd' => put_made(mut out, "{c.date.day:02}")
             b'D' | b'x' => put_time(mut out, b"%m/%d/%y", seconds)
-            b'e' => put(mut out, "{c.date.day:2}")
-            b'F' => put(mut out, "{c.date}")
-            b'g' => put(mut out, "{iso_week(c, day, monday).0 % 100:02}")
-            b'G' => put(mut out, "{iso_week(c, day, monday).0}")
-            b'H' => put(mut out, "{c.hour:02}")
-            b'I' => put(mut out, "{twelve:02}")
-            b'j' => put(mut out, "{day + 1:03}")
-            b'k' => put(mut out, "{c.hour:2}")
-            b'l' => put(mut out, "{twelve:2}")
-            b'm' => put(mut out, "{c.date.month:02}")
-            b'M' => put(mut out, "{c.minute:02}")
+            b'e' => put_made(mut out, "{c.date.day:2}")
+            b'F' => put_made(mut out, "{c.date}")
+            b'g' => put_made(mut out, "{iso_week(c, day, monday).0 % 100:02}")
+            b'G' => put_made(mut out, "{iso_week(c, day, monday).0}")
+            b'H' => put_made(mut out, "{c.hour:02}")
+            b'I' => put_made(mut out, "{twelve:02}")
+            b'j' => put_made(mut out, "{day + 1:03}")
+            b'k' => put_made(mut out, "{c.hour:2}")
+            b'l' => put_made(mut out, "{twelve:2}")
+            b'm' => put_made(mut out, "{c.date.month:02}")
+            b'M' => put_made(mut out, "{c.minute:02}")
             b'n' => out.push(b'\n')
             b'p' => out.extend(if c.hour < 12 { "AM" } else { "PM" }.bytes())
             b'r' => put_time(mut out, b"%I:%M:%S %p", seconds)
             b'R' => put_time(mut out, b"%H:%M", seconds)
-            b's' => put(mut out, "{seconds}")
-            b'S' => put(mut out, "{c.second:02}")
+            b's' => put_made(mut out, "{seconds}")
+            b'S' => put_made(mut out, "{c.second:02}")
             b't' => out.push(b'\t')
             b'T' | b'X' => put_time(mut out, b"%H:%M:%S", seconds)
-            b'u' => put(mut out, "{if weekday == 0 { 7 } else { weekday }}")
-            b'U' => put(mut out, "{(day + 7 - weekday) / 7:02}")
-            b'V' => put(mut out, "{iso_week(c, day, monday).1:02}")
-            b'w' => put(mut out, "{weekday}")
-            b'W' => put(mut out, "{week:02}")
-            b'y' => put(mut out, "{c.date.year % 100:02}")
-            b'Y' => put(mut out, "{c.date.year}")
+            b'u' => put_made(mut out, "{if weekday == 0 { 7 } else { weekday }}")
+            b'U' => put_made(mut out, "{(day + 7 - weekday) / 7:02}")
+            b'V' => put_made(mut out, "{iso_week(c, day, monday).1:02}")
+            b'w' => put_made(mut out, "{weekday}")
+            b'W' => put_made(mut out, "{week:02}")
+            b'y' => put_made(mut out, "{c.date.year % 100:02}")
+            b'Y' => put_made(mut out, "{c.date.year}")
             b'z' => out.extend(b"+0000")
             b'Z' => out.extend(b"UTC")
             b'%' => out.push(b'%')

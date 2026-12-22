@@ -1,13 +1,19 @@
+use std.hash.hash_of
 use std.pattern.{Cache, Matcher, Options}
 use translate.translate
 
 const KEPT: usize = 256
+const LITTLE: usize = 8192
+const MUCH: usize = 4194304
+const OFTEN: u32 = 256
 
 struct Prepared {
     text: Vec<u8>
     matcher: Matcher
     cache: Cache
     with_groups: Option<Grouped>
+    uses: u32
+    holders: u32
 }
 
 struct Grouped {
@@ -16,9 +22,27 @@ struct Grouped {
     slots: Vec<usize>
 }
 
+impl Prepared {
+    fn free(move self)
+        needs Alloc
+    {
+        self.text.free()
+        self.matcher.free()
+        self.cache.free()
+        match move self.with_groups {
+            Some(g) => {
+                g.matcher.free()
+                g.cache.free()
+                g.slots.free()
+            }
+            None => {}
+        }
+    }
+}
+
 pub struct Patterns {
     all: Vec<Prepared> = []
-    known: Option<Map<Vec<u8>, u32>> = None
+    known: Option<Map<u64, u32>> = None
     passing: Vec<u32> = []
     oldest: usize = 0
     last: usize = 0
@@ -29,7 +53,7 @@ pub struct PatternProblem {
     text: String
 }
 
-fn prepare(text: [u8], utf8: bool, groups: bool) -> Matcher
+fn prepare(text: [u8], utf8: bool, groups: bool, memory: usize) -> Matcher
     needs Alloc
     fails PatternProblem
 {
@@ -41,9 +65,12 @@ fn prepare(text: [u8], utf8: bool, groups: bool) -> Matcher
         text.contains(b'+') ||
         text.contains(b'?') ||
         text.contains(b'{')
-    Matcher.new(written, Options { dot_all: true, unicode: utf8, longest, groups }) catch {
+    let options = Options { dot_all: true, unicode: utf8, longest, groups, memory }
+    let matcher = Matcher.new(written, options) catch {
         e => fail PatternProblem { text: "{e}: /{shown(text)}/" }
     }
+    written.free()
+    matcher
 }
 
 fn shown(text: [u8]) -> str { str.from_utf8(text) else { "?" } }
@@ -58,7 +85,18 @@ impl Patterns {
             self.passing.remove(i)
             self.oldest = 0
         }
+        self.all[which as usize].holders += 1
+        if self.all[which as usize].uses < OFTEN { self.give_room(which as usize, OFTEN)? }
         which
+    }
+    pub fn let_go(mut self, which: u32)
+        needs Alloc
+        fails PatternProblem
+    {
+        self.all[which as usize].holders -= 1
+        if self.all[which as usize].holders > 0 { return }
+        self.give_room(which as usize, 1)?
+        self.passing.push(which)
     }
     @inline
     pub fn add(mut self, text: [u8]) -> u32
@@ -66,42 +104,71 @@ impl Patterns {
         fails PatternProblem
     {
         if self.last < self.all.len && self.all[self.last].text.as_slice() == text {
+            if self.all[self.last].uses < OFTEN { self.count_use()? }
             return self.last as u32
         }
         let which = self.find_known(text)?
         self.last = which as usize
         which
     }
+    @noinline
+    fn count_use(mut self)
+        needs Alloc
+        fails PatternProblem
+    {
+        self.all[self.last].uses += 1
+        if self.all[self.last].uses == OFTEN { self.give_room(self.last, OFTEN)? }
+    }
+    fn give_room(mut self, i: usize, uses: u32)
+        needs Alloc
+        fails PatternProblem
+    {
+        let matcher =
+            prepare(self.all[i].text, self.utf8, false, if uses < OFTEN { LITTLE } else { MUCH })?
+        let cache = matcher.cache()
+        replace(mut self.all[i].matcher, move matcher).free()
+        replace(mut self.all[i].cache, move cache).free()
+        self.all[i].uses = uses
+    }
     fn find_known(mut self, text: [u8]) -> u32
         needs Alloc
         fails PatternProblem
     {
-        let key = text.to_vec()
+        let key = hash_of(text)
         if self.known is None { self.known = Some(Map.new()) }
-        if self.known is Some(known) && known.get(key) is Some(which) { return which }
-        let matcher = prepare(text, self.utf8, false)?
+        if self.known is Some(known) &&
+            known.get(key) is Some(which) &&
+            self.all[which as usize].text.as_slice() == text
+        {
+            return which
+        }
+        let matcher = prepare(text, self.utf8, false, LITTLE)?
         let cache = matcher.cache()
         let made = Prepared {
-            text: key.clone(),
+            text: text.to_vec(),
             matcher: move matcher,
             cache: move cache,
-            with_groups: None
+            with_groups: None,
+            uses: 1,
+            holders: 0
         }
         var which = self.all.len as u32
         if self.passing.len >= KEPT {
-            which = self.passing[self.oldest % KEPT]
+            which = self.passing[self.oldest % self.passing.len]
             self.oldest += 1
+            let old = replace(mut self.all[which as usize], move made)
+            let old_key = hash_of(old.text)
             match mut self.known {
-                Some(mut known) => { known.remove(self.all[which as usize].text) }
+                Some(mut known) => { known.remove(old_key) }
                 None => {}
             }
-            self.all[which as usize] = move made
+            old.free()
         } else {
             self.passing.push(which)
             self.all.push(move made)
         }
         match mut self.known {
-            Some(mut known) => { known.insert(move key, which) }
+            Some(mut known) => { known.insert(key, which) }
             None => {}
         }
         which
@@ -114,7 +181,7 @@ impl Patterns {
     {
         let i = which as usize
         if self.all[i].with_groups is None {
-            let matcher = prepare(self.all[i].text, self.utf8, true)?
+            let matcher = prepare(self.all[i].text, self.utf8, true, MUCH)?
             let cache = matcher.cache()
             let slots: Vec<usize> = [usize.MAX; matcher.group_count() * 2]
             self.all[i].with_groups =

@@ -1,3 +1,4 @@
+use numbers.put_made
 use std.unicode.{lowercase_of, uppercase_of}
 
 pub struct Cases {
@@ -25,7 +26,7 @@ impl Cases {
             if (c as u32) < 128 {
                 out.push(if upper { (c as u8).to_upper() } else { (c as u8).to_lower() })
             } else if char.from_u32(self.find(c as u32, upper)) is Some(changed) {
-                out.extend("{changed}".bytes())
+                put_made(mut out, "{changed}")
             }
         }
     }

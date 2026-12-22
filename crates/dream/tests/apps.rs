@@ -391,6 +391,30 @@ fn dawk_answers_as_recorded() {
     }
 }
 
+#[test]
+fn dawk_gives_back_what_it_no_longer_needs() {
+    let dawk = scratch().join("dawk-that-runs-long");
+    dream(&["build", "--release", "apps/dawk/main.dream", "-o", dawk.to_str().unwrap()]);
+    let lines = scratch().join("dawk-lines");
+    std::fs::write(&lines, "1\n2\n3\n").unwrap();
+    let turns = [
+        (4000000, r#"x = sprintf("%.2f %x %e", i / 7, i, i)"#),
+        (8000000, r#"x = i * 1e13 "" i / 7"#),
+        (3000, r#"n += ("a" i) ~ (i "x+")"#),
+        (3000, r#"n += split("a" i "b", parts, "[a" i "]")"#),
+        (3000, r#"RS = "x" i; FS = "y" i; OFS = ORS = i"#),
+        (3000, r#"while ((getline x < lines) > 0) n += x; close(lines)"#),
+        (3000000, r#"w[i % 100] = i; if (i % 100 == 0) { for (k in w) n++; n += asort(w, sorted) }"#),
+        (3000000, r#"OFMT = CONVFMT = "%." i % 9 "f"; x = i / 7 """#),
+    ];
+    par_for(turns.len(), 1, |i| {
+        let (count, turn) = turns[i];
+        let program = format!("BEGIN {{ for (i = 1; i <= {count}; i++) {{ {turn} }} }}");
+        let ran = Command::new("/bin/sh").args(["-c", "ulimit -v 262144; exec \"$@\"", "sh"]).arg(&dawk).arg("-v").arg(format!("lines={}", lines.display())).arg(&program).output().unwrap();
+        assert!(ran.status.success(), "{program}\n{:?} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+    });
+}
+
 #[derive(Default)]
 struct Query {
     code: i32,
