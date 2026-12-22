@@ -1568,7 +1568,9 @@ impl<'a, 'p> Exec<'a, 'p> {
                     let et = self.o.field_ty(t, 0, 0);
                     if self.o.bare(et).is_int() || self.o.bare(et) == Ty::CHAR {
                         let k = self.o.kind(et);
-                        let (lo, hi) = (self.o.ar.fld(0, 0, *v, k), self.o.ar.fld(0, 1, *v, k));
+                        let endless = self.o.field_count(t, 0) == 1;
+                        let lo = self.o.ar.fld(0, 0, *v, k);
+                        let hi = if endless { self.o.ar.sym(K::MATH, sym::EMPTY) } else { self.o.ar.fld(0, 1, *v, k) };
                         let inclusive = matches!(self.o.bare(t).kind(), TyKind::Adt(d, _) if d == self.o.sh.ids.range_inclusive);
                         let hi = if inclusive { self.o.ar.add_k(hi, 1) } else { hi };
                         counter = Some((lo, hi, Some(*pat), T::NONE));

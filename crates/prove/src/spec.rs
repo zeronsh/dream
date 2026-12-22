@@ -118,7 +118,7 @@ impl<'p> Ops<'p> {
                 self.repeat(v, n, ty)
             }
             ExprKind::Range { lo, hi, .. } => {
-                let v = [self.element_of(fr, lo), self.element_of(fr, hi)];
+                let v: Vec<T> = [lo, hi].into_iter().filter(|e| e.is_some()).map(|e| self.element_of(fr, e)).collect();
                 self.ar.mk(0, 1, &v)
             }
             ExprKind::Call { callee, args, .. } => {
