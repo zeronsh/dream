@@ -1,0 +1,189 @@
+use crate::quote::base_name;
+use crate::value::IntTy;
+use crate::world::{ModId, World};
+use dream_ast::*;
+use dream_base::{Diag, FxHashMap, FxHashSet, Symbol, sym};
+
+pub type Marks = FxHashMap<Symbol, (Symbol, ModId)>;
+
+macro_rules! sizes {
+    ($($f:ident)*) => {
+        #[derive(Clone, Copy, Default)]
+        pub struct Sizes { $(pub $f: usize,)* pub tokens: usize }
+        impl Sizes {
+            pub fn of(a: &Ast) -> Sizes {
+                Sizes { $($f: a.$f.raw.len(),)* tokens: a.tokens.len() }
+            }
+        }
+    };
+}
+sizes! { items exprs pats tys stmts segs generic_params args params fields variants field_inits field_pats attrs uses idents }
+
+#[derive(Default)]
+pub struct Names {
+    pub bound: FxHashSet<Symbol>,
+    pub imports: FxHashMap<Symbol, Vec<Symbol>>,
+}
+
+fn has_mark(s: Symbol) -> bool {
+    s.as_str().contains('#')
+}
+
+pub struct Settler<'s, 'w> {
+    pub world: &'s World<'w>,
+    pub marks: &'s Marks,
+    pub names: &'s mut Names,
+    pub call: ModId,
+    pub diags: Vec<Diag>,
+}
+
+impl Settler<'_, '_> {
+    pub fn run(&mut self, ast: &mut Ast, from: &Sizes) {
+        let toks = &ast.tokens[from.tokens..];
+        if !toks.iter().any(|t| t.kind == TokenKind::Ident && self.marks.contains_key(&t.sym())) {
+            return;
+        }
+        let given: FxHashSet<Symbol> = toks.iter().filter(|t| t.kind == TokenKind::Ident && !has_mark(t.sym())).map(|t| t.sym()).collect();
+        let mut local: FxHashSet<ItemId> = Default::default();
+        for s in &ast.stmts.raw[from.stmts..] {
+            if let StmtKind::Item(i) = s.kind {
+                local.insert(i);
+            }
+        }
+        let mut plain: FxHashSet<Symbol> = Default::default();
+        for p in &ast.pats.raw[from.pats..] {
+            if let PatKind::Bind { name, .. } = p.kind {
+                self.bind(name.sym);
+            }
+        }
+        for e in &ast.exprs.raw[from.exprs..] {
+            if let ExprKind::Quant { var, .. } = e.kind {
+                self.bind(var.sym);
+            }
+        }
+        for p in &ast.params.raw[from.params..] {
+            if let Some((base, _)) = self.marks.get(&p.name.sym) {
+                if given.contains(base) || self.names.bound.contains(&p.name.sym) {
+                    self.bind(p.name.sym);
+                } else {
+                    plain.insert(p.name.sym);
+                }
+            }
+        }
+        for (i, it) in ast.items.raw.iter().enumerate().skip(from.items) {
+            if local.contains(&ItemId(i as u32)) {
+                self.bind(it.name.sym);
+            } else {
+                plain.insert(it.name.sym);
+            }
+        }
+        plain.extend(ast.generic_params.raw[from.generic_params..].iter().map(|g| g.name.sym));
+
+        let macros: FxHashSet<u32> = {
+            let paths = ast.exprs.raw[from.exprs..].iter().filter_map(|e| if let ExprKind::MacroCall { path, .. } = e.kind { Some(path) } else { None });
+            let pats = ast.pats.raw[from.pats..].iter().filter_map(|e| if let PatKind::MacroCall { path, .. } = e.kind { Some(path) } else { None });
+            let tys = ast.tys.raw[from.tys..].iter().filter_map(|e| if let TyKind::MacroCall { path, .. } = e.kind { Some(path) } else { None });
+            let items = ast.items.raw[from.items..].iter().filter_map(|e| if let ItemKind::MacroCall { path, .. } = e.kind { Some(path) } else { None });
+            paths.chain(pats).chain(tys).chain(items).map(|p| p.segs.start).collect()
+        };
+        for i in from.segs..ast.segs.raw.len() {
+            let name = ast.segs.raw[i].name;
+            if !self.marks.contains_key(&name.sym) || self.names.bound.contains(&name.sym) {
+                continue;
+            }
+            let settled = if plain.contains(&name.sym) {
+                Symbol::intern(base_name(name.sym))
+            } else if macros.contains(&(i as u32)) {
+                self.macro_name(name.sym)
+            } else {
+                self.free(name)
+            };
+            ast.segs.raw[i].name.sym = settled;
+        }
+
+        let marks = self.marks;
+        let bound = &self.names.bound;
+        let bare = |n: &mut Ident| {
+            if let Some((base, _)) = marks.get(&n.sym) {
+                n.sym = *base;
+            }
+        };
+        let kept = |n: &mut Ident| {
+            if !bound.contains(&n.sym) {
+                bare(n);
+            }
+        };
+        ast.items.raw[from.items..].iter_mut().for_each(|x| {
+            kept(&mut x.name);
+            if let ItemKind::Use(u) = &mut x.kind {
+                bare(&mut u.alias);
+            }
+        });
+        ast.params.raw[from.params..].iter_mut().for_each(|x| kept(&mut x.name));
+        ast.generic_params.raw[from.generic_params..].iter_mut().for_each(|x| bare(&mut x.name));
+        ast.args.raw[from.args..].iter_mut().for_each(|x| bare(&mut x.name));
+        ast.fields.raw[from.fields..].iter_mut().for_each(|x| bare(&mut x.name));
+        ast.variants.raw[from.variants..].iter_mut().for_each(|x| bare(&mut x.name));
+        ast.field_inits.raw[from.field_inits..].iter_mut().for_each(|x| bare(&mut x.name));
+        ast.field_pats.raw[from.field_pats..].iter_mut().for_each(|x| bare(&mut x.name));
+        ast.attrs.raw[from.attrs..].iter_mut().for_each(|x| bare(&mut x.name));
+        ast.idents.raw[from.idents..].iter_mut().for_each(&bare);
+        ast.uses.raw[from.uses..].iter_mut().for_each(|x| bare(&mut x.alias));
+        for e in &mut ast.exprs.raw[from.exprs..] {
+            if let ExprKind::Field(_, name) | ExprKind::Method { name, .. } = &mut e.kind {
+                bare(name);
+            }
+        }
+    }
+    fn bind(&mut self, s: Symbol) {
+        if self.marks.contains_key(&s) {
+            self.names.bound.insert(s);
+        }
+    }
+    fn macro_name(&self, s: Symbol) -> Symbol {
+        let (base, home) = self.marks[&s];
+        if self.world.find_macro(home, base).is_some() { self.at_home(base, home) } else { base }
+    }
+    fn at_home(&self, base: Symbol, home: ModId) -> Symbol {
+        Symbol::intern(&format!("{base}#{}", self.world.module(home).name))
+    }
+    fn free(&mut self, name: Ident) -> Symbol {
+        let (base, home) = self.marks[&name.sym];
+        let text = base.as_str();
+        if primitive(text) {
+            return base;
+        }
+        let lower = text.starts_with(|c: char| c.is_ascii_lowercase() || c == '_');
+        let Some(def) = self.world.lookup(home, base) else {
+            if lower {
+                let d = Diag::error("E0312", name.span, format!("`{text}` is not known where the macro is defined"));
+                self.diags.push(d.note(format!("code in `quote` cannot see names at the call; splice them with `$` instead of writing `{text}`")));
+            }
+            return base;
+        };
+        if !lower && self.world.lookup(self.call, base) == Some(def) {
+            return base;
+        }
+        let alias = self.at_home(base, home);
+        self.names.imports.entry(alias).or_insert_with(|| self.world.path_of(def));
+        alias
+    }
+}
+
+fn primitive(s: &str) -> bool {
+    IntTy::named(s).is_some() || matches!(s, "f32" | "f64" | "bool" | "char" | "str" | "never" | "ptr" | "_")
+}
+
+pub fn import_items(ast: &mut Ast, imports: &FxHashMap<Symbol, Vec<Symbol>>, done: &mut FxHashSet<Symbol>) {
+    let mut fresh: Vec<_> = imports.iter().filter(|(a, _)| !done.contains(a)).collect();
+    fresh.sort_by_key(|(a, _)| a.as_str());
+    for (alias, path) in fresh {
+        done.insert(*alias);
+        let ident = |s: Symbol| Ident { sym: s, span: dream_base::Span::NONE };
+        let path = ast.idents.extend(path.iter().map(|s| ident(*s)));
+        let tree = UseTree { path, alias: ident(*alias), children: dream_base::List::EMPTY, braced: false };
+        let item = Item { kind: ItemKind::Use(tree), name: ident(sym::EMPTY), span: dream_base::Span::NONE, is_pub: false, attrs: dream_base::List::EMPTY, tokens: TokenRange::default() };
+        let id = ast.items.push(item);
+        ast.root.push(id);
+    }
+}

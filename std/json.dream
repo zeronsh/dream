@@ -888,7 +888,7 @@ impl<A: Json, B: Json> Json for (A, B) {
     }
 }
 
-comptime fn write_fields(fields: Vec<Field>, value: fn(Field) -> Code) -> Code {
+comptime fn write_fields(fields: [Field], value: fn(Field) -> Code) -> Code {
     quote {
         out.begin_object()
         $for f in fields { out.field($(f.name), $(value(f))) }
@@ -896,7 +896,7 @@ comptime fn write_fields(fields: Vec<Field>, value: fn(Field) -> Code) -> Code {
     }
 }
 
-comptime fn read_fields(fields: Vec<Field>, build: fn(Vec<Code>) -> Code) -> Code {
+comptime fn read_fields(fields: [Field], build: fn(Vec<Code>) -> Code) -> Code {
     let slots = fields.iter().map(|f| Code.ident("slot{f.index}")).collect()
     let values = fields.iter().map(|f| {
         if f.default is Some(d) { quote { $(slots[f.index]) else { $d } } } else { quote { or_absent(move $(slots[f.index]), $(f.name), from.at)? } }
@@ -919,7 +919,7 @@ comptime fn write_variant(v: Variant) -> Code {
     let body = if v.fields[0].name != "0" {
         write_fields(v.fields, |f| Code.ident("a{f.index}"))
     } else if v.fields.len == 1 {
-        quote { a0.write(mut out) }
+        quote { $(Code.ident("a0")).write(mut out) }
     } else {
         quote {
             out.begin_list()

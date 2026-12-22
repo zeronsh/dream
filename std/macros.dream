@@ -1,0 +1,269 @@
+use std.fmt.{Debug, Display, Fmt}
+use std.traits.{Add, Eq}
+use std.vec.Vec
+
+@lang("Span")
+pub struct Span {
+    low: u32
+    high: u32
+}
+
+@lang("MacroError")
+pub struct MacroError {
+    msg: str
+    span: Span
+}
+
+pub enum TokenKind {
+    Name
+    Keyword
+    Int
+    Float
+    Str
+    Char
+    Open
+    Close
+    Punct
+}
+
+pub enum TypeKind {
+    Struct
+    Enum
+    Other
+}
+
+@lang("Code")
+pub struct Code {
+    id: u32
+}
+
+@lang("Tokens")
+pub type Tokens = [Token]
+
+pub struct Token {
+    kind: TokenKind
+    text: str
+    raw: str
+    span: Span
+    nl: bool
+    ws: bool
+}
+
+pub struct Parser {
+    id: u32
+}
+
+@lang("Type")
+pub struct Type {
+    name: str
+    text: str
+    module: str
+    kind: TypeKind
+    is_struct: bool
+    is_enum: bool
+    is_tuple: bool
+    is_linear: bool
+    fields: [Field]
+    variants: [Variant]
+    generics: [str]
+    args: [Type]
+    attrs: [Attr]
+    span: Span
+}
+
+pub struct Field {
+    name: str
+    index: usize
+    ty: Type
+    default: Option<Code>
+    attrs: [Attr]
+    span: Span
+}
+
+pub struct Variant {
+    name: str
+    index: usize
+    fields: [Field]
+    is_unit: bool
+    is_tuple: bool
+    is_record: bool
+    attrs: [Attr]
+    span: Span
+}
+
+pub struct Attr {
+    name: str
+    args: Tokens
+    span: Span
+}
+
+impl Span {
+    @native
+    pub fn none() -> Span
+    @native
+    pub fn to(self, end: Span) -> Span
+}
+
+impl Eq for TokenKind {
+    fn eq(self, other: TokenKind) -> bool {
+        self as u8 == other as u8
+    }
+}
+
+impl Eq for TypeKind {
+    fn eq(self, other: TypeKind) -> bool {
+        self as u8 == other as u8
+    }
+}
+
+impl Display for MacroError {
+    fn fmt(self, mut out: Fmt) {
+        out.write(self.msg)
+    }
+}
+
+impl Debug for MacroError {
+    fn debug(self, mut out: Fmt) {
+        self.msg.debug(mut out)
+    }
+}
+
+impl Code {
+    @native
+    pub fn empty() -> Code
+    @native
+    pub fn ident(name: str) -> Code
+    @native
+    pub fn str(text: str) -> Code
+    @native
+    pub fn int(value: i64) -> Code
+    @native
+    pub fn bytes(data: [u8]) -> Code
+    @native
+    pub fn is_empty(self) -> bool
+    @native
+    pub fn span(self) -> Span
+}
+
+impl Add<Code> for Code {
+    @native
+    fn add(self, other: Code) -> Code
+}
+
+impl Display for Code {
+    @native
+    fn fmt(self, mut out: Fmt)
+}
+
+impl Debug for Code {
+    @native
+    fn debug(self, mut out: Fmt)
+}
+
+impl [Code] {
+    @native
+    pub fn join(self, separator: str) -> Code
+}
+
+impl Display for Token {
+    fn fmt(self, mut out: Fmt) {
+        out.write(self.text)
+    }
+}
+
+impl Debug for Token {
+    fn debug(self, mut out: Fmt) {
+        self.text.debug(mut out)
+    }
+}
+
+impl Token {
+    @native
+    pub fn is(self, text: str) -> bool
+}
+
+impl [Token] {
+    @native
+    pub fn raw(self) -> str
+    @native
+    pub fn span(self) -> Span
+    @native
+    pub fn code(self) -> Code
+    @native
+    pub fn close(self, open: usize) -> usize
+    @native
+    pub fn split(self, separator: str) -> Vec<Tokens>
+}
+
+impl Parser {
+    @native
+    pub fn new(input: Tokens) -> Parser
+    @native
+    pub fn is_empty(self) -> bool
+    @native
+    pub fn span(self) -> Span
+    @native
+    pub fn rest(self) -> Tokens
+    @native
+    pub fn peek(self) -> Option<Token>
+    @native
+    pub fn peek_at(self, offset: usize) -> Option<Token>
+    @native
+    pub fn at(self, text: str) -> bool
+    @native
+    pub fn error(self, msg: str) -> MacroError
+    @native
+    pub fn next(mut self) -> Option<Token>
+    @native
+    pub fn take(mut self, count: usize) -> Tokens
+    @native
+    pub fn eat(mut self, text: str) -> bool
+    @native
+    pub fn expect(mut self, text: str)
+        fails MacroError
+    @native
+    pub fn ident(mut self) -> Token
+        fails MacroError
+    @native
+    pub fn group(mut self) -> Tokens
+        fails MacroError
+    @native
+    pub fn until(mut self, text: str) -> Tokens
+        fails MacroError
+    @native
+    pub fn expr(mut self) -> Code
+        fails MacroError
+    @native
+    pub fn block(mut self) -> Code
+        fails MacroError
+    @native
+    pub fn ty(mut self) -> Code
+        fails MacroError
+    @native
+    pub fn pattern(mut self) -> Code
+        fails MacroError
+    @native
+    pub fn item(mut self) -> Code
+        fails MacroError
+}
+
+impl Type {
+    @native
+    pub fn has(self, name: str) -> bool
+    @native
+    pub fn attr(self, name: str) -> Option<Attr>
+}
+
+impl Field {
+    @native
+    pub fn has(self, name: str) -> bool
+    @native
+    pub fn attr(self, name: str) -> Option<Attr>
+}
+
+impl Variant {
+    @native
+    pub fn has(self, name: str) -> bool
+    @native
+    pub fn attr(self, name: str) -> Option<Attr>
+}

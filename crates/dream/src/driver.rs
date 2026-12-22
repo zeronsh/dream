@@ -109,6 +109,10 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     if diagnostics::report(std::mem::take(&mut loaded.diags), &loaded.sources) {
         return Ok(Built::Nothing);
     }
+    let diags = timings.phase("expand", || dream_expand::expand(&mut loaded.asts, &loaded.sources));
+    if diagnostics::report(diags, &loaded.sources) {
+        return Ok(Built::Nothing);
+    }
     if !build_program(o, &mut loaded, &output, timings)? {
         return Ok(Built::Nothing);
     }

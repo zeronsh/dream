@@ -424,11 +424,13 @@ impl Cx<'_> {
             has_contracts: !f.requires.is_empty() || !f.ensures.is_empty(),
             ..plain_sig()
         };
+        let mut native = false;
         for at in &a.attrs[it.attrs] {
             match at.name.sym {
                 sym::INLINE => sig.inline = InlineHint::Always,
                 sym::NOINLINE => sig.inline = InlineHint::Never,
                 sym::COLD => sig.cold = true,
+                sym::NATIVE => native = true,
                 sym::INTRINSIC => match a.expr_lists[at.args].first().map(|e| a.exprs[*e].kind) {
                     Some(ExprKind::Str(s)) if Intrinsic::from_name(s).is_some() => sig.intrinsic = Intrinsic::from_name(s),
                     _ => diags.push(Diag::error("E0230", at.span, "unknown intrinsic")),
@@ -437,7 +439,7 @@ impl Cx<'_> {
             }
         }
         let parent_kind = self.p.defs[self.p.defs[d].parent].kind;
-        if !sig.has_body && sig.intrinsic.is_none() && !matches!(parent_kind, DefKind::Trait | DefKind::Service) {
+        if !sig.has_body && !native && sig.intrinsic.is_none() && !matches!(parent_kind, DefKind::Trait | DefKind::Service) {
             diags.push(Diag::error("E0231", it.name.span, format!("function `{}` has no body", it.name.sym)));
         }
         if has_self && parent_kind == DefKind::Service {

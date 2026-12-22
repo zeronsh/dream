@@ -1,0 +1,531 @@
+use crate::compile::Func;
+use crate::iter::IterState;
+use crate::world::{ItemRef, ModId};
+use dream_ast::{Token, TokenKind, VariantShape};
+use dream_base::{FxHashMap, Span, Symbol};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum IntTy {
+    Lit,
+    I8,
+    I16,
+    I32,
+    I64,
+    Isize,
+    U8,
+    U16,
+    U32,
+    U64,
+    Usize,
+}
+impl IntTy {
+    pub fn named(s: &str) -> Option<IntTy> {
+        Some(match s {
+            "i8" => IntTy::I8,
+            "i16" => IntTy::I16,
+            "i32" => IntTy::I32,
+            "i64" => IntTy::I64,
+            "isize" => IntTy::Isize,
+            "u8" => IntTy::U8,
+            "u16" => IntTy::U16,
+            "u32" => IntTy::U32,
+            "u64" => IntTy::U64,
+            "usize" => IntTy::Usize,
+            _ => return None,
+        })
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            IntTy::Lit | IntTy::I64 => "i64",
+            IntTy::I8 => "i8",
+            IntTy::I16 => "i16",
+            IntTy::I32 => "i32",
+            IntTy::Isize => "isize",
+            IntTy::U8 => "u8",
+            IntTy::U16 => "u16",
+            IntTy::U32 => "u32",
+            IntTy::U64 => "u64",
+            IntTy::Usize => "usize",
+        }
+    }
+    pub fn bits(self) -> u32 {
+        match self {
+            IntTy::I8 | IntTy::U8 => 8,
+            IntTy::I16 | IntTy::U16 => 16,
+            IntTy::I32 | IntTy::U32 => 32,
+            _ => 64,
+        }
+    }
+    pub fn signed(self) -> bool {
+        matches!(self, IntTy::Lit | IntTy::I8 | IntTy::I16 | IntTy::I32 | IntTy::I64 | IntTy::Isize)
+    }
+    pub fn min(self) -> i128 {
+        if self.signed() { -(1i128 << (self.bits() - 1)) } else { 0 }
+    }
+    pub fn max(self) -> i128 {
+        if self.signed() { (1i128 << (self.bits() - 1)) - 1 } else { (1i128 << self.bits()) - 1 }
+    }
+    pub fn holds(self, v: i128) -> bool {
+        v >= self.min() && v <= self.max()
+    }
+    pub fn truncate(self, v: i128) -> i128 {
+        let m = v & ((1i128 << self.bits()) - 1);
+        if self.signed() && m > self.max() { m - (1i128 << self.bits()) } else { m }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Int {
+    pub bits: i64,
+    pub ty: IntTy,
+}
+impl Int {
+    #[inline]
+    pub fn wide(self) -> i128 {
+        if self.ty.signed() { self.bits as i128 } else { self.bits as u64 as i128 }
+    }
+}
+
+#[derive(Clone)]
+pub struct Str {
+    pub rc: Rc<String>,
+    pub lo: u32,
+    pub hi: u32,
+}
+impl Str {
+    pub fn new(s: impl Into<String>) -> Str {
+        let s = s.into();
+        Str { lo: 0, hi: s.len() as u32, rc: Rc::new(s) }
+    }
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        &self.rc[self.lo as usize..self.hi as usize]
+    }
+    pub fn len(&self) -> usize {
+        (self.hi - self.lo) as usize
+    }
+    pub fn sub(&self, lo: usize, hi: usize) -> Str {
+        Str { rc: self.rc.clone(), lo: self.lo + lo as u32, hi: self.lo + hi as u32 }
+    }
+    pub fn of(&self, part: &str) -> Str {
+        let lo = part.as_ptr() as usize - self.as_str().as_ptr() as usize;
+        self.sub(lo, lo + part.len())
+    }
+    pub fn owned(&mut self) -> &mut String {
+        if self.lo != 0 || self.hi as usize != self.rc.len() {
+            *self = Str::new(self.as_str());
+        }
+        Rc::make_mut(&mut self.rc)
+    }
+    pub fn edit<T>(&mut self, f: impl FnOnce(&mut String) -> T) -> T {
+        let r = f(self.owned());
+        self.hi = self.rc.len() as u32;
+        r
+    }
+}
+
+#[derive(Clone)]
+pub struct List {
+    pub rc: Rc<Vec<Value>>,
+    pub lo: u32,
+    pub hi: u32,
+}
+impl List {
+    pub fn new(v: Vec<Value>) -> List {
+        List { lo: 0, hi: v.len() as u32, rc: Rc::new(v) }
+    }
+    #[inline]
+    pub fn items(&self) -> &[Value] {
+        &self.rc[self.lo as usize..self.hi as usize]
+    }
+    pub fn len(&self) -> usize {
+        (self.hi - self.lo) as usize
+    }
+    pub fn sub(&self, lo: usize, hi: usize) -> List {
+        List { rc: self.rc.clone(), lo: self.lo + lo as u32, hi: self.lo + hi as u32 }
+    }
+    pub fn owned(&mut self) -> &mut Vec<Value> {
+        if self.lo != 0 || self.hi as usize != self.rc.len() {
+            *self = List::new(self.items().to_vec());
+        }
+        Rc::make_mut(&mut self.rc)
+    }
+    pub fn edit<T>(&mut self, f: impl FnOnce(&mut Vec<Value>) -> T) -> T {
+        let r = f(self.owned());
+        self.hi = self.rc.len() as u32;
+        r
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub struct AdtId(pub u32);
+impl AdtId {
+    pub const OPTION: AdtId = AdtId(0);
+    pub const RESULT: AdtId = AdtId(1);
+    pub const ORDERING: AdtId = AdtId(2);
+    pub const ERROR: AdtId = AdtId(3);
+    pub const TOKEN_KIND: AdtId = AdtId(4);
+    pub const TYPE_KIND: AdtId = AdtId(5);
+    pub const RANGE: AdtId = AdtId(6);
+}
+
+#[derive(Clone)]
+pub struct Record {
+    pub adt: AdtId,
+    pub fields: Vec<Value>,
+}
+#[derive(Clone)]
+pub struct Variant {
+    pub adt: AdtId,
+    pub name: Symbol,
+    pub fields: Option<Rc<Vec<Value>>>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Lead {
+    pub nl: bool,
+    pub ws: bool,
+}
+#[derive(Clone)]
+pub enum Piece {
+    Token(Token),
+    Quoted(Token),
+    Slice(Tokens, Lead),
+    Code(Code, Lead),
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Shape {
+    pub operator: bool,
+    pub sequence: bool,
+    pub some: bool,
+    partial: bool,
+    depth: u32,
+    last: Option<TokenKind>,
+}
+impl Shape {
+    pub fn add(&mut self, t: &Token, next: Option<&Token>) {
+        use TokenKind::*;
+        let k = t.kind;
+        let first = !self.some;
+        self.some = true;
+        self.partial |= first && continues(k) && !matches!(k, Pipe | PipePipe);
+        if k.is_close() {
+            self.depth = self.depth.saturating_sub(1);
+            self.last = Some(k);
+            return;
+        }
+        if self.depth == 0 {
+            let member = self.last == Some(Dot);
+            self.sequence |= match k {
+                Comma | Semi | Colon | FatArrow => true,
+                KwLet | KwVar | KwReturn | KwBreak | KwContinue | KwFail | KwYield | KwDefer | KwAssert | KwAssume | KwProvide | KwFn | KwStruct | KwEnum | KwTrait | KwService | KwImpl | KwUse | KwPub | KwConst | KwComptime | KwGhost | KwMacro
+                | KwType | At | KwNeeds | KwFails | KwRequires | KwEnsures | KwWhere | KwMut => !member,
+                Eq | PlusEq | MinusEq | StarEq | SlashEq | PercentEq | AmpEq | PipeEq | CaretEq | ShlEq | ShrEq | PlusWEq | MinusWEq | StarWEq => true,
+                _ => t.nl && !first && !continues(k) && !self.last.is_some_and(continues),
+            };
+            self.operator |= match k {
+                Lt | Gt => t.ws && next.is_none_or(|n| n.ws),
+                Minus | Tilde | KwAs | KwIs | KwCatch | KwElse | KwIf | KwMatch | KwLoop | KwMove => !member,
+                Bang => t.ws || !matches!(self.last, Some(Ident)),
+                k => continues(k),
+            };
+        }
+        if k.is_open() {
+            self.depth += 1;
+        }
+        self.last = Some(k);
+    }
+    pub fn join(&mut self, inner: &Shape, lead: Lead) {
+        if !inner.some {
+            return;
+        }
+        if self.depth == 0 {
+            self.sequence |= inner.sequence || lead.nl && self.some && !self.last.is_some_and(continues);
+            self.operator |= inner.operator && !inner.group();
+            self.partial |= inner.partial && !self.some;
+        }
+        self.some = true;
+        self.last = Some(if inner.group() { TokenKind::GroupClose } else { inner.last.unwrap_or(TokenKind::GroupClose) });
+    }
+    pub fn group(&self) -> bool {
+        self.operator && !self.sequence && !self.partial && !self.last.is_some_and(continues)
+    }
+}
+fn continues(k: TokenKind) -> bool {
+    use TokenKind::*;
+    matches!(
+        k,
+        Plus | Star | Slash | Percent | PlusW | MinusW | StarW | PlusS | MinusS | Shl | Shr | ShlW | ShrW | Amp | Pipe | Caret | AmpAmp | PipePipe | EqEq | Ne | Le | Ge | DotDot | DotDotEq | KwImplies | KwAs | KwIs | KwCatch | KwElse
+    )
+}
+
+#[derive(Clone, Default)]
+pub struct Code {
+    pub rc: Rc<Vec<Piece>>,
+    pub shape: Shape,
+}
+impl Code {
+    pub fn new(p: Vec<Piece>) -> Code {
+        let mut shape = Shape::default();
+        for (i, x) in p.iter().enumerate() {
+            shape_of(&mut shape, x, p.get(i + 1));
+        }
+        Code { rc: Rc::new(p), shape }
+    }
+    pub fn token(t: Token) -> Code {
+        Code::new(vec![Piece::Quoted(t)])
+    }
+    pub fn is_empty(&self) -> bool {
+        !self.shape.some
+    }
+    pub fn push(&mut self, p: Piece) {
+        shape_of(&mut self.shape, &p, None);
+        Rc::make_mut(&mut self.rc).push(p);
+    }
+}
+fn shape_of(shape: &mut Shape, p: &Piece, next: Option<&Piece>) {
+    match p {
+        Piece::Token(t) | Piece::Quoted(t) => {
+            let next = match next {
+                Some(Piece::Token(n) | Piece::Quoted(n)) => Some(n),
+                _ => None,
+            };
+            shape.add(t, next)
+        }
+        Piece::Slice(ts, lead) => {
+            let mut inner = Shape::default();
+            let items = ts.items();
+            let mut i = 0;
+            while i < items.len() {
+                inner.add(&items[i], items.get(i + 1));
+                if items[i].kind.is_open() {
+                    i = ts.close_of(i).max(i + 1);
+                    if i < items.len() {
+                        inner.add(&items[i], None);
+                        i += 1;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            shape.join(&inner, *lead)
+        }
+        Piece::Code(c, lead) => shape.join(&c.shape, *lead),
+    }
+}
+
+pub struct TokenText {
+    pub tokens: Vec<Token>,
+    pub end: Span,
+}
+#[derive(Clone)]
+pub struct Tokens {
+    pub rc: Rc<TokenText>,
+    pub lo: u32,
+    pub hi: u32,
+}
+impl Tokens {
+    pub fn items(&self) -> &[Token] {
+        &self.rc.tokens[self.lo as usize..self.hi as usize]
+    }
+    pub fn sub(&self, lo: usize, hi: usize) -> Tokens {
+        Tokens { rc: self.rc.clone(), lo: self.lo + lo as u32, hi: self.lo + hi as u32 }
+    }
+    pub fn close_of(&self, i: usize) -> usize {
+        self.items()[i].close_index().saturating_sub(self.lo as usize).min(self.items().len())
+    }
+    pub fn span(&self) -> Span {
+        match self.items() {
+            [] => self.rc.tokens.get(self.lo as usize).map_or(self.rc.end, |t| Span::new(t.lo, t.lo + 1)),
+            [a, .., b] => a.span().to(b.span()),
+            [a] => a.span(),
+        }
+    }
+}
+
+pub struct TypeInfo {
+    pub name: Symbol,
+    pub module: ModId,
+    pub item: Option<ItemRef>,
+    pub args: Vec<Value>,
+    pub code: Tokens,
+    pub span: Span,
+}
+pub struct FieldInfo {
+    pub name: Symbol,
+    pub index: u32,
+    pub ty: Value,
+    pub default: Value,
+    pub attrs: Value,
+    pub span: Span,
+}
+pub struct VariantInfo {
+    pub name: Symbol,
+    pub index: u32,
+    pub fields: Value,
+    pub shape: VariantShape,
+    pub attrs: Value,
+    pub span: Span,
+}
+pub struct AttrInfo {
+    pub name: Symbol,
+    pub args: Tokens,
+    pub span: Span,
+}
+
+pub struct Closure {
+    pub func: Rc<Func>,
+    pub frame: u32,
+    pub serial: u64,
+    pub captured: Vec<(u32, Value)>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub enum Key {
+    Unit,
+    Bool(bool),
+    Char(u32),
+    Int(i128),
+    Str(String),
+    List(Vec<Key>),
+    Variant(Symbol, Vec<Key>),
+}
+#[derive(Clone, Default)]
+pub struct Map {
+    pub index: FxHashMap<Key, u32>,
+    pub entries: Vec<Option<(Value, Value)>>,
+    pub live: u32,
+}
+
+#[derive(Clone, Default)]
+pub enum Value {
+    #[default]
+    Unit,
+    Bool(bool),
+    Char(u32),
+    Int(Int),
+    Float(f64),
+    Span(Span),
+    Str(Str),
+    List(List),
+    Tuple(Rc<Vec<Value>>),
+    Struct(Rc<Record>),
+    Enum(Variant),
+    Func(Rc<Func>),
+    Closure(Rc<Closure>),
+    Type(Rc<TypeInfo>),
+    Field(Rc<FieldInfo>),
+    VariantInfo(Rc<VariantInfo>),
+    Attr(Rc<AttrInfo>),
+    Code(Code),
+    Tokens(Tokens),
+    Token(Rc<Token>),
+    Parser(Rc<Tokens>),
+    Iter(Rc<RefCell<IterState>>),
+    Map(Rc<Map>),
+    Set(Rc<Map>),
+}
+
+impl Value {
+    pub fn int(v: i64) -> Value {
+        Value::Int(Int { bits: v, ty: IntTy::Lit })
+    }
+    pub fn usize(v: usize) -> Value {
+        Value::Int(Int { bits: v as i64, ty: IntTy::Usize })
+    }
+    pub fn typed(v: i128, ty: IntTy) -> Value {
+        Value::Int(Int { bits: v as i64, ty })
+    }
+    pub fn str(s: impl Into<String>) -> Value {
+        Value::Str(Str::new(s))
+    }
+    pub fn list(v: Vec<Value>) -> Value {
+        Value::List(List::new(v))
+    }
+    pub fn some(v: Value) -> Value {
+        Value::Enum(Variant { adt: AdtId::OPTION, name: dream_base::sym::SOME, fields: Some(Rc::new(vec![v])) })
+    }
+    pub fn none() -> Value {
+        Value::Enum(Variant { adt: AdtId::OPTION, name: dream_base::sym::NONE, fields: None })
+    }
+    pub fn option(v: Option<Value>) -> Value {
+        v.map_or_else(Value::none, Value::some)
+    }
+    pub fn ordering(o: std::cmp::Ordering) -> Value {
+        let name = match o {
+            std::cmp::Ordering::Less => dream_base::sym::LESS,
+            std::cmp::Ordering::Equal => dream_base::sym::EQUAL,
+            std::cmp::Ordering::Greater => dream_base::sym::GREATER,
+        };
+        Value::Enum(Variant { adt: AdtId::ORDERING, name, fields: None })
+    }
+    pub fn describe(&self) -> &'static str {
+        match self {
+            Value::Unit => "()",
+            Value::Bool(_) => "a bool",
+            Value::Char(_) => "a char",
+            Value::Int(i) => i.ty.name(),
+            Value::Float(_) => "a float",
+            Value::Span(_) => "a Span",
+            Value::Str(_) => "a str",
+            Value::List(_) => "a list",
+            Value::Tuple(_) => "a tuple",
+            Value::Struct(_) => "a struct",
+            Value::Enum(_) => "an enum",
+            Value::Func(_) | Value::Closure(_) => "a function",
+            Value::Type(_) => "a Type",
+            Value::Field(_) => "a Field",
+            Value::VariantInfo(_) => "a Variant",
+            Value::Attr(_) => "an Attr",
+            Value::Code(_) => "Code",
+            Value::Tokens(_) => "Tokens",
+            Value::Token(_) => "a Token",
+            Value::Parser(_) => "a Parser",
+            Value::Iter(_) => "an iterator",
+            Value::Map(_) => "a Map",
+            Value::Set(_) => "a Set",
+        }
+    }
+}
+
+pub fn key_of(v: &Value) -> Option<Key> {
+    let all = |vs: &[Value]| vs.iter().map(key_of).collect::<Option<Vec<_>>>();
+    Some(match v {
+        Value::Unit => Key::Unit,
+        Value::Bool(b) => Key::Bool(*b),
+        Value::Char(c) => Key::Char(*c),
+        Value::Int(i) => Key::Int(i.wide()),
+        Value::Str(s) => Key::Str(s.as_str().to_owned()),
+        Value::List(l) => Key::List(all(l.items())?),
+        Value::Tuple(l) => Key::List(all(l)?),
+        Value::Struct(r) => Key::List(all(&r.fields)?),
+        Value::Enum(e) => Key::Variant(e.name, e.fields.as_ref().map_or(Some(vec![]), |f| all(f))?),
+        _ => return None,
+    })
+}
+impl Map {
+    pub fn get(&self, k: &Key) -> Option<&Value> {
+        self.index.get(k).and_then(|i| self.entries[*i as usize].as_ref()).map(|e| &e.1)
+    }
+    pub fn get_mut(&mut self, k: &Key) -> Option<&mut Value> {
+        let i = *self.index.get(k)?;
+        self.entries[i as usize].as_mut().map(|e| &mut e.1)
+    }
+    pub fn insert(&mut self, k: Key, key: Value, v: Value) -> Option<Value> {
+        if let Some(old) = self.get_mut(&k) {
+            return Some(std::mem::replace(old, v));
+        }
+        self.index.insert(k, self.entries.len() as u32);
+        self.entries.push(Some((key, v)));
+        self.live += 1;
+        None
+    }
+    pub fn remove(&mut self, k: &Key) -> Option<Value> {
+        let i = self.index.remove(k)?;
+        self.live -= 1;
+        self.entries[i as usize].take().map(|e| e.1)
+    }
+}

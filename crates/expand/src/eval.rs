@@ -1,0 +1,1506 @@
+use crate::compile::*;
+use crate::iter::{Generator, IterState};
+use crate::native::{Nat, StaticTy};
+use crate::value::*;
+use crate::world::{Head, ItemRef, ModId, World};
+use dream_ast::{BinOp, Mode};
+use dream_base::{Diag, FxHashMap, Span, Symbol, sym};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ctl {
+    Break(u32),
+    Continue(u32),
+    Return,
+    Fail,
+    Trap,
+    Enough,
+}
+pub type R<T> = Result<T, Ctl>;
+
+struct Frame {
+    base: usize,
+    parent: u32,
+    serial: u64,
+}
+
+pub struct Sink {
+    pub out: Vec<Value>,
+    pub limit: usize,
+}
+
+pub struct Limits {
+    pub fuel: i64,
+    pub memory: i64,
+}
+
+pub struct Evaluator<'w> {
+    pub world: &'w World<'w>,
+    funcs: FxHashMap<ItemRef, Rc<Func>>,
+    constants: FxHashMap<ItemRef, Value>,
+    defaults: FxHashMap<(AdtId, u32, u32), Rc<Func>>,
+    field_types: FxHashMap<AdtId, Rc<Vec<Vec<TyLite>>>>,
+    stack: Vec<Value>,
+    frames: Vec<Frame>,
+    serial: u64,
+    pub fuel: i64,
+    pub memory: i64,
+    carry: Value,
+    pub fallible: bool,
+    services: Vec<(ItemRef, Value)>,
+    pub sinks: Vec<Sink>,
+    pub trap: Option<Diag>,
+    pub where_: Span,
+    stack_floor: usize,
+    pub nesting: u32,
+    pub marks: FxHashMap<Symbol, (Symbol, ModId)>,
+    pub mark_cache: FxHashMap<(Symbol, ModId), Symbol>,
+    pub mark: u32,
+    pub next_mark: u32,
+    pub parts: FxHashMap<(ItemRef, Symbol), Value>,
+}
+
+pub enum Step {
+    Field(Symbol),
+    Index(Value),
+}
+pub struct Place {
+    root: usize,
+    path: Vec<Step>,
+}
+
+pub const STACK_SIZE: usize = 1 << 30;
+const STACK_ROOM: usize = 256 << 20;
+const MARGIN: usize = 256 << 10;
+
+fn stack_pointer() -> usize {
+    let x = 0u8;
+    std::hint::black_box(&x) as *const u8 as usize
+}
+
+impl<'w> Evaluator<'w> {
+    pub fn new(world: &'w World<'w>) -> Evaluator<'w> {
+        Evaluator {
+            world,
+            funcs: Default::default(),
+            constants: Default::default(),
+            defaults: Default::default(),
+            field_types: Default::default(),
+            stack: Vec::with_capacity(1024),
+            frames: vec![],
+            serial: 0,
+            fuel: 0,
+            memory: 0,
+            carry: Value::Unit,
+            fallible: false,
+            services: vec![],
+            sinks: vec![],
+            trap: None,
+            where_: Span::NONE,
+            stack_floor: 0,
+            nesting: 0,
+            marks: Default::default(),
+            mark_cache: Default::default(),
+            mark: 0,
+            next_mark: 0,
+            parts: Default::default(),
+        }
+    }
+    pub fn begin(&mut self, limits: &Limits) {
+        self.stack.clear();
+        self.frames.clear();
+        self.services.clear();
+        self.sinks.clear();
+        self.trap = None;
+        self.fuel = limits.fuel;
+        self.memory = limits.memory;
+        self.stack_floor = stack_pointer().saturating_sub(STACK_ROOM - MARGIN);
+    }
+
+    pub fn function(&mut self, r: ItemRef) -> Rc<Func> {
+        if let Some(f) = self.funcs.get(&r) {
+            return f.clone();
+        }
+        let f = Compiler::function(self, r);
+        self.funcs.insert(r, f.clone());
+        f
+    }
+    pub fn constant(&mut self, r: ItemRef) -> R<Value> {
+        if let Some(v) = self.constants.get(&r) {
+            return Ok(v.clone());
+        }
+        let f = self.function(r);
+        let v = self.call(&f, vec![])?;
+        self.constants.insert(r, v.clone());
+        Ok(v)
+    }
+    fn default_of(&mut self, adt: AdtId, variant: u32, field: u32) -> R<Value> {
+        let f = match self.defaults.get(&(adt, variant, field)) {
+            Some(f) => f.clone(),
+            None => {
+                let f = Compiler::field_default(self, adt, variant as usize, field as usize);
+                self.defaults.insert((adt, variant, field), f.clone());
+                f
+            }
+        };
+        self.call(&f, vec![])
+    }
+    fn types_of(&mut self, adt: AdtId) -> Rc<Vec<Vec<TyLite>>> {
+        if let Some(t) = self.field_types.get(&adt) {
+            return t.clone();
+        }
+        let shape: Vec<usize> = self.world.adt(adt).variants.iter().map(|v| v.names.len()).collect();
+        let types: Vec<Vec<TyLite>> = shape.iter().enumerate().map(|(v, n)| (0..*n).map(|f| Compiler::field_type(self, adt, v, f)).collect()).collect();
+        let t = Rc::new(types);
+        self.field_types.insert(adt, t.clone());
+        t
+    }
+
+    #[cold]
+    pub fn trapped<T>(&mut self, msg: impl Into<String>) -> R<T> {
+        if self.trap.is_none() {
+            self.trap = Some(Diag::error("E0310", self.where_, msg));
+        }
+        Err(Ctl::Trap)
+    }
+    pub fn charge(&mut self, bytes: usize) -> R<()> {
+        self.memory -= bytes as i64;
+        if self.memory < 0 {
+            return self.trapped("this macro used more memory than an expansion may use");
+        }
+        Ok(())
+    }
+    pub fn burn(&mut self, n: usize) -> R<()> {
+        self.fuel -= n as i64;
+        if self.fuel < 0 {
+            return self.trapped("this macro ran longer than an expansion may run");
+        }
+        Ok(())
+    }
+    pub fn fail_with<T>(&mut self, v: Value) -> R<T> {
+        self.carry = v;
+        Err(Ctl::Fail)
+    }
+    pub fn failure(&mut self, msg: impl Into<String>, span: Span) -> Value {
+        Value::Struct(Rc::new(Record { adt: AdtId::ERROR, fields: vec![Value::str(msg), Value::Span(span)] }))
+    }
+    pub fn take_carry(&mut self) -> Value {
+        std::mem::replace(&mut self.carry, Value::Unit)
+    }
+
+    #[inline]
+    fn base(&self) -> usize {
+        self.frames.last().map_or(0, |f| f.base)
+    }
+    fn up(&self, depth: u32) -> usize {
+        let mut f = self.frames.last().unwrap();
+        for _ in 0..depth {
+            f = &self.frames[f.parent as usize];
+        }
+        f.base
+    }
+
+    pub fn call(&mut self, func: &Rc<Func>, args: Vec<Value>) -> R<Value> {
+        let base = self.stack.len();
+        let missing = args.len();
+        self.stack.extend(args);
+        let r = self.invoke(func, u32::MAX, base, missing);
+        self.stack.truncate(base);
+        r
+    }
+    pub fn call_value(&mut self, f: &Value, args: Vec<Value>) -> R<Value> {
+        let mut args = args;
+        self.call_value_back(f, &mut args)
+    }
+    pub fn call_value_back(&mut self, f: &Value, args: &mut Vec<Value>) -> R<Value> {
+        let base = self.stack.len();
+        let given = args.len();
+        self.stack.append(args);
+        let r = match f {
+            Value::Func(func) => self.invoke(func, u32::MAX, base, given),
+            Value::Closure(c) => self.invoke_closure(c, base, given),
+            _ => {
+                let what = f.describe();
+                self.trapped(format!("{what} cannot be called"))
+            }
+        };
+        args.extend(self.stack.drain(base..).take(given));
+        r
+    }
+    fn invoke_closure(&mut self, c: &Rc<Closure>, base: usize, given: usize) -> R<Value> {
+        let wanted = c.func.params.len();
+        if given < wanted {
+            return self.trapped(format!("this closure takes {wanted} arguments, but {given} were given"));
+        }
+        self.stack.truncate(base + wanted);
+        self.stack.resize(base + c.func.slots as usize, Value::Unit);
+        for (slot, v) in &c.captured {
+            self.stack[base + *slot as usize] = v.clone();
+        }
+        if c.serial != 0 && self.frames.get(c.frame as usize).is_none_or(|f| f.serial != c.serial) {
+            return self.trapped("this closure outlived the function that made it; use `move`");
+        }
+        self.invoke(&c.func, c.frame, base, wanted)
+    }
+
+    fn invoke(&mut self, func: &Rc<Func>, parent: u32, base: usize, given: usize) -> R<Value> {
+        self.burn(4)?;
+        if stack_pointer() < self.stack_floor {
+            return self.trapped("this macro recursed too deeply");
+        }
+        self.fallible = func.fails;
+        if given > func.params.len() {
+            return self.trapped(format!("`{}` takes {} arguments, but {given} were given", func.name, func.params.len()));
+        }
+        if self.stack.len() < base + func.slots as usize {
+            self.stack.resize(base + func.slots as usize, Value::Unit);
+        }
+        self.serial += 1;
+        self.frames.push(Frame { base, parent, serial: self.serial });
+        let saved = self.where_;
+        let r = self.run(func, base, given);
+        self.frames.pop();
+        if self.trap.is_none() {
+            self.where_ = saved;
+        }
+        self.fallible = func.fails;
+        r
+    }
+    fn run(&mut self, func: &Rc<Func>, base: usize, given: usize) -> R<Value> {
+        for (i, p) in func.params.iter().enumerate() {
+            if i >= given {
+                let Some(d) = p.default else {
+                    return self.trapped(format!("`{}` needs an argument for `{}`", func.name, p.name));
+                };
+                self.stack[base + i] = self.eval(func, d)?;
+            } else if p.ty.matters() {
+                let v = std::mem::replace(&mut self.stack[base + i], Value::Unit);
+                self.stack[base + i] = self.coerce(v, &p.ty)?;
+            }
+            if let Some(pat) = &p.pat {
+                let v = self.stack[base + i].clone();
+                if !self.bind(pat, v)? {
+                    return self.trapped("the argument does not match the closure's pattern");
+                }
+            }
+        }
+        if func.generator {
+            let args = self.stack[base..base + func.params.len()].to_vec();
+            let it = IterState::Generator(Generator { func: func.clone(), args, out: vec![], next: 0, limit: 256, done: false });
+            return Ok(Value::Iter(Rc::new(RefCell::new(it))));
+        }
+        match self.eval(func, func.body) {
+            Err(Ctl::Return) => Ok(self.take_carry()),
+            r => r,
+        }
+    }
+    pub fn run_generator(&mut self, g: &mut Generator) -> R<()> {
+        self.sinks.push(Sink { out: vec![], limit: g.limit });
+        let base = self.stack.len();
+        self.stack.extend(g.args.iter().cloned());
+        self.stack.resize(base + g.func.slots as usize, Value::Unit);
+        self.serial += 1;
+        self.frames.push(Frame { base, parent: u32::MAX, serial: self.serial });
+        let r = self.eval(&g.func.clone(), g.func.body);
+        self.frames.pop();
+        self.stack.truncate(base);
+        g.out = self.sinks.pop().unwrap().out;
+        match r {
+            Ok(_) | Err(Ctl::Return) => g.done = true,
+            Err(Ctl::Enough) => g.limit *= 8,
+            Err(c) => return Err(c),
+        }
+        Ok(())
+    }
+
+    fn arguments(&mut self, f: &Rc<Func>, args: &[ArgN]) -> R<Vec<Value>> {
+        let mut out = Vec::with_capacity(args.len());
+        for a in args {
+            out.push(self.eval(f, a.node)?);
+        }
+        Ok(out)
+    }
+    fn call_nodes(&mut self, f: &Rc<Func>, target: &Value, recv: Option<(Value, Option<Place>)>, args: &[ArgN]) -> R<Value> {
+        let base = self.stack.len();
+        let (func, closure) = match target {
+            Value::Func(func) => (func.clone(), None),
+            Value::Closure(c) => (c.func.clone(), Some(c.clone())),
+            _ => {
+                let what = target.describe();
+                return self.trapped(format!("{what} cannot be called"));
+            }
+        };
+        let mut places: Vec<(usize, Place)> = vec![];
+        if let Some((v, place)) = recv {
+            self.stack.push(v);
+            if let Some(p) = place {
+                places.push((0, p));
+            }
+        }
+        let first = self.stack.len() - base;
+        let named = args.iter().any(|a| a.name != sym::EMPTY);
+        let mut given = first + args.len();
+        for (i, a) in args.iter().enumerate() {
+            let index = if a.name == sym::EMPTY {
+                first + i
+            } else {
+                match func.params.iter().position(|p| p.name == a.name) {
+                    Some(i) => i,
+                    None => return self.trapped(format!("`{}` has no parameter `{}`", func.name, a.name)),
+                }
+            };
+            let v = if a.mode == Mode::Mut {
+                match self.place(f, a.node)? {
+                    Some(p) => {
+                        let v = self.lift(&p)?;
+                        places.push((index, p));
+                        v
+                    }
+                    None => self.eval(f, a.node)?,
+                }
+            } else {
+                self.eval(f, a.node)?
+            };
+            if named {
+                while self.stack.len() <= base + index {
+                    self.stack.push(Value::Unit);
+                }
+                self.stack[base + index] = v;
+            } else {
+                self.stack.push(v);
+            }
+        }
+        if named {
+            given = args.iter().rposition(|a| a.name == sym::EMPTY).map_or(first, |i| first + i + 1);
+            let set: Vec<usize> = args.iter().filter(|a| a.name != sym::EMPTY).filter_map(|a| func.params.iter().position(|p| p.name == a.name)).collect();
+            for (i, p) in func.params.iter().enumerate().skip(given) {
+                if set.contains(&i) {
+                    continue;
+                }
+                let Some(d) = p.default else {
+                    return self.trapped(format!("`{}` needs an argument for `{}`", func.name, p.name));
+                };
+                let v = match &func.nodes[d as usize] {
+                    Node::Const(v) => v.clone(),
+                    _ => self.eval(&func, d)?,
+                };
+                while self.stack.len() <= base + i {
+                    self.stack.push(Value::Unit);
+                }
+                self.stack[base + i] = v;
+            }
+            given = func.params.len();
+        }
+        let r = match closure {
+            Some(c) => self.invoke_closure(&c, base, given),
+            None => self.invoke(&func, u32::MAX, base, given),
+        };
+        for (i, p) in places {
+            let v = std::mem::replace(&mut self.stack[base + i], Value::Unit);
+            self.put(&p, v)?;
+        }
+        self.stack.truncate(base);
+        r
+    }
+
+    fn place(&mut self, f: &Rc<Func>, n: N) -> R<Option<Place>> {
+        Ok(match &f.nodes[n as usize] {
+            Node::Local(s) => Some(Place { root: self.base() + *s as usize, path: vec![] }),
+            Node::Up(d, s) => Some(Place { root: self.up(*d) + *s as usize, path: vec![] }),
+            Node::Field(b, name, _) => match self.place(f, *b)? {
+                Some(mut p) => {
+                    p.path.push(Step::Field(*name));
+                    Some(p)
+                }
+                None => None,
+            },
+            Node::Index(b, i) => match self.place(f, *b)? {
+                Some(mut p) => {
+                    let i = self.eval(f, *i)?;
+                    p.path.push(Step::Index(i));
+                    Some(p)
+                }
+                None => None,
+            },
+            _ => None,
+        })
+    }
+    pub fn range_of(&mut self, r: &Record, len: usize) -> Option<(usize, usize)> {
+        let at = |v: &Value| match v {
+            Value::Int(i) if i.wide() >= 0 && i.wide() <= len as i128 => Some(Some(i.bits as usize)),
+            Value::Unit => Some(None),
+            _ => None,
+        };
+        let lo = at(&r.fields[0])?.unwrap_or(0);
+        let hi = at(&r.fields[1])?;
+        let inclusive = matches!(r.fields.get(2), Some(Value::Bool(true)));
+        let hi = hi.map_or(len, |h| h + inclusive as usize);
+        (lo <= hi && hi <= len).then_some((lo, hi))
+    }
+    fn walk(&mut self, p: &Place) -> R<&mut Value> {
+        let world = self.world;
+        let mut cur: *mut Value = &mut self.stack[p.root];
+        for s in &p.path {
+            let v = unsafe { &mut *cur };
+            let what = v.describe();
+            let next = match (v, s) {
+                (Value::Struct(r), Step::Field(n)) => match world.adt(r.adt).field_index(*n) {
+                    Some(i) => Some(&mut Rc::make_mut(r).fields[i]),
+                    None => return self.trapped(format!("there is no field `{n}` here")),
+                },
+                (Value::Tuple(l), Step::Field(n)) => n.as_str().parse::<usize>().ok().and_then(|i| Rc::make_mut(l).get_mut(i)),
+                (Value::List(l), Step::Index(Value::Int(i))) => {
+                    let len = l.len();
+                    let i = i.wide();
+                    if i < 0 || i >= len as i128 {
+                        return self.trapped(format!("index {i} is out of bounds for a list of {len}"));
+                    }
+                    l.owned().get_mut(i as usize)
+                }
+                (Value::Map(m), Step::Index(k)) => key_of(k).and_then(|k| Rc::make_mut(m).get_mut(&k)),
+                _ => return self.trapped(format!("{what} has no such place")),
+            };
+            match next {
+                Some(v) => cur = v,
+                None => return self.trapped(format!("{what} has no such element")),
+            }
+        }
+        Ok(unsafe { &mut *cur })
+    }
+    fn split_range(p: &Place) -> Option<Rc<Record>> {
+        match p.path.last() {
+            Some(Step::Index(Value::Struct(r))) => Some(r.clone()),
+            _ => None,
+        }
+    }
+    fn lift(&mut self, p: &Place) -> R<Value> {
+        if let Some(r) = Self::split_range(p) {
+            let whole = self.peek(p, 1)?;
+            return self.index(whole, Value::Struct(r));
+        }
+        Ok(std::mem::replace(self.walk(p)?, Value::Unit))
+    }
+    fn peek(&mut self, p: &Place, drop: usize) -> R<Value> {
+        let q = Place { root: p.root, path: p.path[..p.path.len() - drop].iter().map(|s| match s {
+            Step::Field(n) => Step::Field(*n),
+            Step::Index(v) => Step::Index(v.clone()),
+        }).collect() };
+        Ok(self.walk(&q)?.clone())
+    }
+    fn put(&mut self, p: &Place, v: Value) -> R<()> {
+        if let Some(r) = Self::split_range(p) {
+            let Value::List(mut whole) = self.peek(p, 1)? else { return self.trapped("only lists have mutable slices") };
+            let (Some((lo, hi)), Value::List(part)) = (self.range_of(&r, whole.len()), v) else { return self.trapped("this slice changed its size") };
+            whole.edit(|w| {
+                w.splice(lo..hi, part.items().iter().cloned());
+            });
+            let q = Place { root: p.root, path: p.path[..p.path.len() - 1].iter().map(|s| match s {
+                Step::Field(n) => Step::Field(*n),
+                Step::Index(v) => Step::Index(v.clone()),
+            }).collect() };
+            *self.walk(&q)? = Value::List(whole);
+            return Ok(());
+        }
+        *self.walk(p)? = v;
+        Ok(())
+    }
+
+    pub fn eval(&mut self, f: &Rc<Func>, n: N) -> R<Value> {
+        self.fuel -= 1;
+        if self.fuel < 0 {
+            self.burn(0)?;
+        }
+        match &f.nodes[n as usize] {
+            Node::Const(v) => Ok(v.clone()),
+            Node::Local(s) => {
+                let b = self.base();
+                Ok(self.stack[b + *s as usize].clone())
+            }
+            Node::Up(d, s) => {
+                let b = self.up(*d);
+                Ok(self.stack[b + *s as usize].clone())
+            }
+            node => {
+                self.where_ = f.spans[n as usize];
+                self.eval_node(f, n, node)
+            }
+        }
+    }
+    #[inline]
+    fn truth(&mut self, f: &Rc<Func>, n: N) -> R<bool> {
+        match self.eval(f, n)? {
+            Value::Bool(b) => Ok(b),
+            v => {
+                let what = v.describe();
+                self.trapped(format!("expected a bool, found {what}"))
+            }
+        }
+    }
+
+    fn eval_node(&mut self, f: &Rc<Func>, n: N, node: &Node) -> R<Value> {
+        match node {
+            Node::Const(_) | Node::Local(_) | Node::Up(..) => unreachable!(),
+            Node::Unary(op, x) => {
+                let v = self.eval(f, *x)?;
+                self.unary(*op, v)
+            }
+            Node::Binary(op, a, b) => match op {
+                BinOp::And => Ok(Value::Bool(self.truth(f, *a)? && self.truth(f, *b)?)),
+                BinOp::Or => Ok(Value::Bool(self.truth(f, *a)? || self.truth(f, *b)?)),
+                BinOp::Implies => Ok(Value::Bool(!self.truth(f, *a)? || self.truth(f, *b)?)),
+                _ => {
+                    let x = self.eval(f, *a)?;
+                    let y = self.eval(f, *b)?;
+                    self.where_ = f.spans[n as usize];
+                    self.binary(*op, x, y)
+                }
+            },
+            Node::Interp(parts) => {
+                let mut s = String::new();
+                for p in parts {
+                    match p {
+                        InterpN::Lit(t) => s.push_str(t.as_str()),
+                        InterpN::Expr(e, spec) => {
+                            let v = self.eval(f, *e)?;
+                            self.format(&mut s, &v, spec.as_str())?;
+                        }
+                    }
+                }
+                self.charge(s.len() + 32)?;
+                Ok(Value::str(s))
+            }
+            Node::List(l) => {
+                let mut out = Vec::with_capacity(l.len());
+                for x in l {
+                    out.push(self.eval(f, *x)?);
+                }
+                self.charge(out.len() * 24 + 48)?;
+                Ok(Value::list(out))
+            }
+            Node::Repeat(v, n) => {
+                let v = self.eval(f, *v)?;
+                let n = self.eval(f, *n)?;
+                let n = self.size(&n)?;
+                self.charge(n.saturating_mul(24))?;
+                Ok(Value::list(vec![v; n]))
+            }
+            Node::Tuple(l) => {
+                let mut out = Vec::with_capacity(l.len());
+                for x in l {
+                    out.push(self.eval(f, *x)?);
+                }
+                self.charge(out.len() * 24 + 40)?;
+                Ok(Value::Tuple(Rc::new(out)))
+            }
+            Node::Struct { adt, fields, base } => {
+                let count = self.world.adt(*adt).variants[0].names.len();
+                let mut out = vec![None; count];
+                for (i, x) in fields {
+                    if *i as usize >= count {
+                        return self.trapped("too many values for this struct");
+                    }
+                    out[*i as usize] = Some(self.eval(f, *x)?);
+                }
+                let base = match base {
+                    Some(b) => match self.eval(f, *b)? {
+                        Value::Struct(r) if r.adt == *adt => Some(r),
+                        _ => return self.trapped("the base of a struct literal must be the same struct"),
+                    },
+                    None => None,
+                };
+                let mut done = Vec::with_capacity(count);
+                for (i, v) in out.into_iter().enumerate() {
+                    done.push(match (v, &base) {
+                        (Some(v), _) => v,
+                        (None, Some(b)) => b.fields[i].clone(),
+                        (None, None) => self.default_of(*adt, 0, i as u32)?,
+                    });
+                }
+                self.charge(count * 24 + 48)?;
+                Ok(Value::Struct(Rc::new(Record { adt: *adt, fields: done })))
+            }
+            Node::Variant { adt, name, args } => {
+                let mut out = Vec::with_capacity(args.len());
+                let types = if self.world.adt(*adt).item.is_some() && *adt != AdtId::OPTION && *adt != AdtId::RESULT { Some(self.types_of(*adt)) } else { None };
+                let index = self.world.adt(*adt).variant(*name).unwrap_or(0);
+                for (i, x) in args.iter().enumerate() {
+                    let mut v = self.eval(f, *x)?;
+                    if let Some(t) = types.as_ref().and_then(|t| t[index].get(i)) {
+                        v = self.coerce(v, t)?;
+                    }
+                    out.push(v);
+                }
+                self.charge(out.len() * 24 + 40)?;
+                Ok(Value::Enum(Variant { adt: *adt, name: *name, fields: Some(Rc::new(out)) }))
+            }
+            Node::RecordVariant { adt, variant, fields } => {
+                let info = &self.world.adt(*adt).variants[*variant as usize];
+                let mut out = vec![None; info.names.len()];
+                for (i, x) in fields {
+                    out[*i as usize] = Some(self.eval(f, *x)?);
+                }
+                let mut done = Vec::with_capacity(out.len());
+                for (i, v) in out.into_iter().enumerate() {
+                    done.push(match v {
+                        Some(v) => v,
+                        None => self.default_of(*adt, *variant, i as u32)?,
+                    });
+                }
+                Ok(Value::Enum(Variant { adt: *adt, name: info.name, fields: Some(Rc::new(done)) }))
+            }
+            Node::Field(b, name, nat) => {
+                if let Some(v) = self.quick_field(f, *b, *name) {
+                    return Ok(v);
+                }
+                let v = self.eval(f, *b)?;
+                self.where_ = f.spans[n as usize];
+                self.field(f, v, *name, *nat)
+            }
+            Node::Index(b, i) => {
+                if let Some(v) = self.quick_index(f, *b, *i)? {
+                    return Ok(v);
+                }
+                let b = self.eval(f, *b)?;
+                let i = self.eval(f, *i)?;
+                self.where_ = f.spans[n as usize];
+                self.index(b, i)
+            }
+            Node::Range(lo, hi, inclusive) => {
+                let lo = lo.map_or(Ok(Value::Unit), |x| self.eval(f, x))?;
+                let hi = hi.map_or(Ok(Value::Unit), |x| self.eval(f, x))?;
+                Ok(Value::Struct(Rc::new(Record { adt: AdtId::RANGE, fields: vec![lo, hi, Value::Bool(*inclusive)] })))
+            }
+            Node::Call(lazy, args) => {
+                let func = match lazy.func.get() {
+                    Some(f) => f.clone(),
+                    None => {
+                        if self.is_constant(lazy.item) {
+                            return self.constant(lazy.item);
+                        }
+                        let g = self.function(lazy.item);
+                        lazy.func.get_or_init(|| g).clone()
+                    }
+                };
+                self.call_nodes(f, &Value::Func(func), None, args)
+            }
+            Node::CallValue(c, args) => {
+                let c = self.eval(f, *c)?;
+                self.call_nodes(f, &c, None, args)
+            }
+            Node::Method { recv, name, nat, args } => self.method(f, n, *recv, *name, *nat, args),
+            Node::Static { ty, name, nat, args } => self.static_method(f, n, *ty, *name, *nat, args),
+            Node::Service { item, name, args } => {
+                let Some(at) = self.services.iter().rposition(|s| s.0 == *item) else {
+                    let service = self.world.item(*item).name.sym;
+                    return self.trapped(format!("macros are pure: the service `{service}` is not available"));
+                };
+                let handler = std::mem::replace(&mut self.services[at].1, Value::Unit);
+                let func = match self.find_method(&handler, *name) {
+                    Some(m) => m,
+                    None => match self.world.trait_method(*item, *name, 0) {
+                        Some(m) => m,
+                        None => return self.trapped(format!("the handler has no method `{name}`")),
+                    },
+                };
+                let func = self.function(func);
+                let base = self.stack.len();
+                self.stack.push(handler);
+                let vals = self.arguments(f, args)?;
+                let given = vals.len() + 1;
+                self.stack.extend(vals);
+                let r = self.invoke(&func, u32::MAX, base, given);
+                self.services[at].1 = std::mem::replace(&mut self.stack[base], Value::Unit);
+                self.stack.truncate(base);
+                r
+            }
+            Node::Block { stmts, tail, scoped } => {
+                if *scoped {
+                    return self.scoped_block(f, stmts, *tail);
+                }
+                for s in stmts {
+                    self.stmt(f, s, &mut vec![])?;
+                }
+                tail.map_or(Ok(Value::Unit), |t| self.eval(f, t))
+            }
+            Node::If(c, t, e) => {
+                if self.truth(f, *c)? {
+                    let v = self.eval(f, *t)?;
+                    Ok(if e.is_some() { v } else { Value::Unit })
+                } else {
+                    e.map_or(Ok(Value::Unit), |e| self.eval(f, e))
+                }
+            }
+            Node::Match(s, arms) => {
+                let v = self.eval(f, *s)?;
+                match self.select(f, &v, arms)? {
+                    Some(v) => Ok(v),
+                    None => {
+                        self.where_ = f.spans[n as usize];
+                        let shown = self.debug(&v);
+                        self.trapped(format!("no arm matches {shown}"))
+                    }
+                }
+            }
+            Node::Loop(l, b) => loop {
+                match self.eval(f, *b) {
+                    Ok(_) => {}
+                    Err(Ctl::Continue(x)) if x == *l => {}
+                    Err(Ctl::Break(x)) if x == *l => return Ok(self.take_carry()),
+                    Err(c) => return Err(c),
+                }
+            },
+            Node::While(l, c, b) => {
+                while self.truth(f, *c)? {
+                    match self.eval(f, *b) {
+                        Ok(_) => {}
+                        Err(Ctl::Continue(x)) if x == *l => {}
+                        Err(Ctl::Break(x)) if x == *l => {
+                            self.carry = Value::Unit;
+                            break;
+                        }
+                        Err(c) => return Err(c),
+                    }
+                }
+                Ok(Value::Unit)
+            }
+            Node::For(l, p, it, b) => self.for_loop(f, *l, p, *it, *b),
+            Node::Break(l, v) => {
+                self.carry = v.map_or(Ok(Value::Unit), |v| self.eval(f, v))?;
+                Err(Ctl::Break(*l))
+            }
+            Node::Continue(l) => Err(Ctl::Continue(*l)),
+            Node::Return(v) => {
+                self.carry = v.map_or(Ok(Value::Unit), |v| self.eval(f, v))?;
+                Err(Ctl::Return)
+            }
+            Node::Fail(v) => {
+                self.carry = self.eval(f, *v)?;
+                Err(Ctl::Fail)
+            }
+            Node::Yield(v) => {
+                let v = self.eval(f, *v)?;
+                self.charge(24)?;
+                let Some(s) = self.sinks.last_mut() else { return self.trapped("`yield` outside of a generator") };
+                s.out.push(v);
+                if s.out.len() >= s.limit { Err(Ctl::Enough) } else { Ok(Value::Unit) }
+            }
+            Node::Propagate(x) => {
+                self.fallible = false;
+                let v = self.eval(f, *x)?;
+                if self.fallible && self.is_call(f, *x) {
+                    return Ok(v);
+                }
+                match self.unwrap(v) {
+                    Ok(v) => Ok(v),
+                    Err(Some(e)) if f.fails => self.fail_with(e),
+                    Err(Some(e)) => {
+                        self.carry = Value::Enum(Variant { adt: AdtId::RESULT, name: Symbol::intern("Err"), fields: Some(Rc::new(vec![e])) });
+                        Err(Ctl::Return)
+                    }
+                    Err(None) => {
+                        self.carry = Value::none();
+                        Err(Ctl::Return)
+                    }
+                }
+            }
+            Node::ToResult(x) => {
+                let (name, v) = match self.eval(f, *x) {
+                    Ok(v) => (sym::OK, v),
+                    Err(Ctl::Fail) => (Symbol::intern("Err"), self.take_carry()),
+                    Err(c) => return Err(c),
+                };
+                Ok(Value::Enum(Variant { adt: AdtId::RESULT, name, fields: Some(Rc::new(vec![v])) }))
+            }
+            Node::Catch(x, arms) => {
+                self.fallible = false;
+                let error = match self.eval(f, *x) {
+                    Ok(v) if self.fallible && self.is_call(f, *x) => return Ok(v),
+                    Ok(v) => match self.unwrap(v) {
+                        Ok(v) => return Ok(v),
+                        Err(e) => e.unwrap_or(Value::Unit),
+                    },
+                    Err(Ctl::Fail) => self.take_carry(),
+                    Err(c) => return Err(c),
+                };
+                match self.select(f, &error, arms)? {
+                    Some(v) => Ok(v),
+                    None => {
+                        let shown = self.debug(&error);
+                        self.trapped(format!("no `catch` arm matches {shown}"))
+                    }
+                }
+            }
+            Node::Else(x, b) => {
+                self.fallible = false;
+                match self.eval(f, *x) {
+                    Ok(v) if self.fallible && self.is_call(f, *x) => Ok(v),
+                    Ok(v) => match self.unwrap(v) {
+                        Ok(v) => Ok(v),
+                        Err(_) => self.eval(f, *b),
+                    },
+                    Err(Ctl::Fail) => {
+                        self.carry = Value::Unit;
+                        self.eval(f, *b)
+                    }
+                    Err(c) => Err(c),
+                }
+            }
+            Node::Is(x, p) => {
+                let v = self.eval(f, *x)?;
+                Ok(Value::Bool(self.bind(p, v)?))
+            }
+            Node::Cast(x, t) => {
+                let v = self.eval(f, *x)?;
+                self.cast(v, t)
+            }
+            Node::Coerce(x, t) => {
+                let v = self.eval(f, *x)?;
+                self.where_ = f.spans[n as usize];
+                self.coerce(v, t)
+            }
+            Node::Assign(op, p, v) => {
+                let v = self.eval(f, *v)?;
+                self.where_ = f.spans[n as usize];
+                self.assign(f, *op, *p, v)?;
+                Ok(Value::Unit)
+            }
+            Node::Closure { func, captures, owned } => {
+                let mut captured = Vec::with_capacity(captures.len());
+                for (n, slot) in captures {
+                    captured.push((*slot, self.eval(f, *n)?));
+                }
+                let (frame, serial) = if *owned { (u32::MAX, 0) } else { (self.frames.len() as u32 - 1, self.frames.last().unwrap().serial) };
+                Ok(Value::Closure(Rc::new(Closure { func: func.clone(), frame, serial, captured })))
+            }
+            Node::Quote(ops) => {
+                let mut out = vec![];
+                self.quote(f, ops, &mut out)?;
+                self.charge(out.len() * 24 + 24)?;
+                Ok(Value::Code(Code::new(out)))
+            }
+            Node::Assert(c, text) => {
+                if self.truth(f, *c)? {
+                    return Ok(Value::Unit);
+                }
+                self.where_ = f.spans[n as usize];
+                self.trapped(format!("assertion failed: {text}"))
+            }
+            Node::Trap(m) => self.trapped(m.clone()),
+        }
+    }
+
+    fn is_call(&self, f: &Rc<Func>, n: N) -> bool {
+        matches!(f.nodes[n as usize], Node::Call(..) | Node::CallValue(..) | Node::Method { .. } | Node::Static { .. } | Node::Service { .. })
+    }
+    fn is_constant(&self, r: ItemRef) -> bool {
+        matches!(self.world.item(r).kind, dream_ast::ItemKind::Const { .. })
+    }
+    fn unwrap(&mut self, v: Value) -> Result<Value, Option<Value>> {
+        match v {
+            Value::Enum(e) if e.adt == AdtId::OPTION => match e.fields {
+                Some(p) => Ok(p[0].clone()),
+                None => Err(None),
+            },
+            Value::Enum(e) if e.adt == AdtId::RESULT => {
+                let p = e.fields.map_or(Value::Unit, |p| p[0].clone());
+                if e.name == sym::OK { Ok(p) } else { Err(Some(p)) }
+            }
+            v => Ok(v),
+        }
+    }
+    fn select(&mut self, f: &Rc<Func>, v: &Value, arms: &[ArmN]) -> R<Option<Value>> {
+        for a in arms {
+            if self.bind(&a.pat, v.clone())? {
+                if let Some(g) = a.guard
+                    && !self.truth(f, g)?
+                {
+                    continue;
+                }
+                return self.eval(f, a.body).map(Some);
+            }
+        }
+        Ok(None)
+    }
+    fn scoped_block(&mut self, f: &Rc<Func>, stmts: &[Stm], tail: Option<N>) -> R<Value> {
+        let mut defers = vec![];
+        let depth = self.services.len();
+        let mut r = Ok(Value::Unit);
+        for s in stmts {
+            if let Err(c) = self.stmt(f, s, &mut defers) {
+                r = Err(c);
+                break;
+            }
+        }
+        if let (Ok(_), Some(t)) = (&r, tail) {
+            r = self.eval(f, t);
+        }
+        for d in defers.into_iter().rev() {
+            if matches!(r, Err(Ctl::Trap | Ctl::Enough)) {
+                break;
+            }
+            let carry = self.take_carry();
+            self.eval(f, d)?;
+            self.carry = carry;
+        }
+        self.services.truncate(depth);
+        r
+    }
+    fn stmt(&mut self, f: &Rc<Func>, s: &Stm, defers: &mut Vec<N>) -> R<()> {
+        match s {
+            Stm::Local(slot, init) => {
+                let v = self.eval(f, *init)?;
+                let b = self.base();
+                self.stack[b + *slot as usize] = v;
+            }
+            Stm::Let { pat, init, els } => {
+                let Some(init) = init else { return Ok(()) };
+                let v = match self.eval(f, *init) {
+                    Err(Ctl::Fail) if els.is_some() => {
+                        self.carry = Value::Unit;
+                        self.eval(f, els.unwrap())?;
+                        return self.trapped("the `else` of a `let` must leave the block");
+                    }
+                    v => v?,
+                };
+                if !self.bind(pat, v)? {
+                    match els {
+                        Some(e) => {
+                            self.eval(f, *e)?;
+                            return self.trapped("the `else` of a `let` must leave the block");
+                        }
+                        None => return self.trapped("the value does not match this pattern"),
+                    }
+                }
+            }
+            Stm::Expr(e) => {
+                self.eval(f, *e)?;
+            }
+            Stm::Provide(item, v) => {
+                let v = self.eval(f, *v)?;
+                self.services.push((*item, v));
+            }
+            Stm::Defer(e) => defers.push(*e),
+        }
+        Ok(())
+    }
+    fn for_loop(&mut self, f: &Rc<Func>, l: u32, p: &Pt, it: N, b: N) -> R<Value> {
+        let source = self.eval(f, it)?;
+        let it = match source {
+            Value::List(l) => IterState::List(l, 0),
+            Value::Iter(i) => {
+                loop {
+                    let Some(v) = self.advance(&i)? else { return Ok(Value::Unit) };
+                    if !self.iteration(f, l, p, v, b)? {
+                        return Ok(Value::Unit);
+                    }
+                }
+            }
+            v => match self.iterate(v)? {
+                Value::Iter(i) => Rc::try_unwrap(i).map(RefCell::into_inner).unwrap_or(IterState::Empty),
+                _ => unreachable!(),
+            },
+        };
+        let mut it = it;
+        while let Some(v) = self.step(&mut it)? {
+            if !self.iteration(f, l, p, v, b)? {
+                break;
+            }
+        }
+        Ok(Value::Unit)
+    }
+    fn iteration(&mut self, f: &Rc<Func>, l: u32, p: &Pt, v: Value, b: N) -> R<bool> {
+        if let Pt::Bind(s, None) = p {
+            let base = self.base();
+            self.stack[base + *s as usize] = v;
+        } else if !self.bind(p, v)? {
+            return self.trapped("the element does not match the loop's pattern");
+        }
+        match self.eval(f, b) {
+            Ok(_) => Ok(true),
+            Err(Ctl::Continue(x)) if x == l => Ok(true),
+            Err(Ctl::Break(x)) if x == l => {
+                self.carry = Value::Unit;
+                Ok(false)
+            }
+            Err(c) => Err(c),
+        }
+    }
+
+    pub fn bind(&mut self, p: &Pt, v: Value) -> R<bool> {
+        Ok(match p {
+            Pt::Wild => true,
+            Pt::Bind(s, sub) => {
+                let b = self.base();
+                match sub {
+                    None => {
+                        self.stack[b + *s as usize] = v;
+                        true
+                    }
+                    Some(q) => {
+                        self.stack[b + *s as usize] = v.clone();
+                        self.bind(q, v)?
+                    }
+                }
+            }
+            Pt::Const(c) => self.equal(c, &v),
+            Pt::Range(lo, hi, inclusive) => {
+                let above = match lo {
+                    Some(l) => self.compare(&v, l)? != std::cmp::Ordering::Less,
+                    None => true,
+                };
+                above
+                    && match hi {
+                        Some(h) => match self.compare(&v, h)? {
+                            std::cmp::Ordering::Less => true,
+                            std::cmp::Ordering::Equal => *inclusive,
+                            _ => false,
+                        },
+                        None => true,
+                    }
+            }
+            Pt::Tuple(ps) => {
+                let Value::Tuple(vs) = &v else { return Ok(false) };
+                if vs.len() != ps.len() {
+                    return Ok(false);
+                }
+                for (p, v) in ps.iter().zip(vs.iter()) {
+                    if !self.bind(p, v.clone())? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            Pt::Seq(before, rest, after) => {
+                let l = match v {
+                    Value::List(l) => l,
+                    Value::Iter(i) => {
+                        let mut out = vec![];
+                        while out.len() <= before.len() + after.len() || rest.is_some() {
+                            match self.advance(&i)? {
+                                Some(v) => out.push(v),
+                                None => break,
+                            }
+                        }
+                        List::new(out)
+                    }
+                    _ => return Ok(false),
+                };
+                let n = l.len();
+                if n < before.len() + after.len() || rest.is_none() && n != before.len() {
+                    return Ok(false);
+                }
+                for (i, p) in before.iter().enumerate() {
+                    if !self.bind(p, l.items()[i].clone())? {
+                        return Ok(false);
+                    }
+                }
+                for (i, p) in after.iter().enumerate() {
+                    if !self.bind(p, l.items()[n - after.len() + i].clone())? {
+                        return Ok(false);
+                    }
+                }
+                match rest {
+                    Some(p) => self.bind(p, Value::List(l.sub(before.len(), n - after.len())))?,
+                    None => true,
+                }
+            }
+            Pt::Name(name, ps) => {
+                let fields = match &v {
+                    Value::Enum(e) if e.name == *name => e.fields.clone(),
+                    Value::Struct(r) if self.world.adt(r.adt).name == *name => {
+                        for (p, v) in ps.iter().zip(&r.fields) {
+                            if !self.bind(p, v.clone())? {
+                                return Ok(false);
+                            }
+                        }
+                        return Ok(true);
+                    }
+                    _ => return Ok(false),
+                };
+                if ps.is_empty() {
+                    return Ok(true);
+                }
+                let Some(fields) = fields else { return Ok(false) };
+                for (p, v) in ps.iter().zip(fields.iter()) {
+                    if !self.bind(p, v.clone())? {
+                        return Ok(false);
+                    }
+                }
+                ps.len() == fields.len()
+            }
+            Pt::Record(name, ps) => {
+                let (names, fields) = match &v {
+                    Value::Enum(e) if e.name == *name => {
+                        let a = self.world.adt(e.adt);
+                        let Some(i) = a.variant(e.name) else { return Ok(false) };
+                        (&a.variants[i].names, e.fields.as_ref().map(|f| f[..].to_vec()).unwrap_or_default())
+                    }
+                    Value::Struct(r) if self.world.adt(r.adt).name == *name || *name == sym::SELF_TYPE => (&self.world.adt(r.adt).variants[0].names, r.fields.clone()),
+                    _ => return Ok(false),
+                };
+                for (n, p) in ps {
+                    let Some(i) = names.iter().position(|x| x == n) else {
+                        return self.trapped(format!("`{name}` has no field `{n}`"));
+                    };
+                    if !self.bind(p, fields[i].clone())? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            Pt::Or(ps) => {
+                for p in ps {
+                    if self.bind(p, v.clone())? {
+                        return Ok(true);
+                    }
+                }
+                false
+            }
+        })
+    }
+
+    fn assign(&mut self, f: &Rc<Func>, op: Option<BinOp>, p: N, v: Value) -> R<()> {
+        if let Node::Local(s) = f.nodes[p as usize] {
+            let at = self.base() + s as usize;
+            let new = match op {
+                None => self.retype(at, v)?,
+                Some(op) => {
+                    let old = std::mem::replace(&mut self.stack[at], Value::Unit);
+                    self.binary(op, old, v)?
+                }
+            };
+            self.stack[at] = new;
+            return Ok(());
+        }
+        let Some(place) = self.place(f, p)? else { return self.trapped("this cannot be assigned to") };
+        if let (Some(Step::Index(k)), None) = (place.path.last(), op)
+            && !matches!(k, Value::Struct(_))
+        {
+            let k = k.clone();
+            let holder = self.peek(&place, 1)?;
+            if matches!(holder, Value::Map(_)) {
+                drop(holder);
+                let Some(key) = key_of(&k) else { return self.trapped("this value cannot be a map key") };
+                let q = Place { root: place.root, path: place.path.into_iter().rev().skip(1).collect::<Vec<_>>().into_iter().rev().collect() };
+                if let Value::Map(m) = self.walk(&q)? {
+                    Rc::make_mut(m).insert(key, k, v);
+                }
+                return Ok(());
+            }
+        }
+        let new = match op {
+            None => {
+                let old = if Self::split_range(&place).is_some() { Value::Unit } else { self.walk(&place)?.clone() };
+                match (&old, &v) {
+                    (Value::Int(a), Value::Int(b)) if b.ty == IntTy::Lit && a.ty != IntTy::Lit => self.coerce(v, &TyLite::Int(a.ty))?,
+                    _ => v,
+                }
+            }
+            Some(op) => {
+                let old = self.lift(&place)?;
+                self.binary(op, old, v)?
+            }
+        };
+        self.put(&place, new)
+    }
+    fn retype(&mut self, at: usize, v: Value) -> R<Value> {
+        match (&self.stack[at], &v) {
+            (Value::Int(a), Value::Int(b)) if b.ty == IntTy::Lit && a.ty != IntTy::Lit => {
+                let t = a.ty;
+                self.coerce(v, &TyLite::Int(t))
+            }
+            _ => Ok(v),
+        }
+    }
+
+    fn quick_field(&self, f: &Rc<Func>, b: N, name: Symbol) -> Option<Value> {
+        let v = match f.nodes[b as usize] {
+            Node::Local(s) => &self.stack[self.base() + s as usize],
+            Node::Up(d, s) => &self.stack[self.up(d) + s as usize],
+            _ => return None,
+        };
+        match v {
+            Value::Struct(r) => self.world.adt(r.adt).field_index(name).map(|i| r.fields[i].clone()),
+            _ => None,
+        }
+    }
+    fn quick_index(&mut self, f: &Rc<Func>, b: N, i: N) -> R<Option<Value>> {
+        let at = match f.nodes[b as usize] {
+            Node::Local(s) => self.base() + s as usize,
+            Node::Up(d, s) => self.up(d) + s as usize,
+            _ => return Ok(None),
+        };
+        let i = self.eval(f, i)?;
+        self.where_ = f.spans[b as usize];
+        if let (Value::List(l), Value::Int(k)) = (&self.stack[at], &i) {
+            let k = k.wide();
+            if k >= 0 && k < l.len() as i128 {
+                return Ok(Some(l.items()[k as usize].clone()));
+            }
+        }
+        let v = self.stack[at].clone();
+        self.index(v, i).map(Some)
+    }
+
+    pub fn find_method(&self, v: &Value, name: Symbol) -> Option<ItemRef> {
+        let prim = |s: &str| Head::Prim(Symbol::intern(s));
+        let named = |s: &str| self.world.adts.iter().position(|a| a.name.as_str() == s).map(|i| Head::Adt(AdtId(i as u32)));
+        let heads: [Option<Head>; 2] = match v {
+            Value::Struct(r) => [Some(Head::Adt(r.adt)), None],
+            Value::Enum(e) => [Some(Head::Adt(e.adt)), None],
+            Value::Int(i) => [Some(prim(i.ty.name())), None],
+            Value::Float(_) => [Some(prim("f64")), Some(prim("f32"))],
+            Value::Bool(_) => [Some(prim("bool")), None],
+            Value::Char(_) => [Some(prim("char")), None],
+            Value::Str(_) => [Some(prim("str")), named("String").or(Some(prim("String")))],
+            Value::List(_) => [Some(Head::Slice), named("Vec").or(Some(prim("Vec")))],
+            Value::Map(_) => [named("Map").or(Some(prim("Map"))), None],
+            Value::Set(_) => [named("Set").or(Some(prim("Set"))), None],
+            Value::Tuple(_) | Value::Unit => [Some(Head::Tuple), None],
+            Value::Code(_) => [named("Code").or(Some(prim("Code"))), None],
+            Value::Tokens(_) => [named("Tokens").or(Some(prim("Tokens"))), None],
+            Value::Token(_) => [named("Token").or(Some(prim("Token"))), None],
+            Value::Parser(_) => [named("Parser").or(Some(prim("Parser"))), None],
+            Value::Type(_) => [named("Type").or(Some(prim("Type"))), None],
+            Value::Field(_) => [named("Field").or(Some(prim("Field"))), None],
+            Value::VariantInfo(_) => [named("Variant").or(Some(prim("Variant"))), None],
+            _ => [None, None],
+        };
+        let runs = |r: &ItemRef| matches!(self.world.item(*r).kind, dream_ast::ItemKind::Fn(f) if !f.body_tokens.is_empty());
+        for h in heads.into_iter().flatten().chain([Head::Any]) {
+            if let Some(m) = self.world.find_methods(h, name).iter().find(|r| runs(r)) {
+                return Some(*m);
+            }
+        }
+        heads.into_iter().flatten().chain([Head::Any]).find_map(|h| self.world.trait_default(h, name))
+    }
+    fn is_builtin(v: &Value) -> bool {
+        match v {
+            Value::Struct(r) => r.adt == AdtId::RANGE,
+            Value::Enum(e) => e.adt == AdtId::OPTION || e.adt == AdtId::RESULT || e.adt == AdtId::ORDERING,
+            _ => true,
+        }
+    }
+
+    fn method(&mut self, f: &Rc<Func>, n: N, recv: N, name: Symbol, nat: Nat, args: &[ArgN]) -> R<Value> {
+        let span = f.spans[n as usize];
+        let place = self.place(f, recv)?;
+        let v = match &place {
+            Some(p) if Self::split_range(p).is_none() => match self.walk(p) {
+                Ok(v) => v.clone(),
+                Err(_) => {
+                    self.trap = None;
+                    self.eval(f, recv)?
+                }
+            },
+            _ => self.eval(f, recv)?,
+        };
+        self.where_ = span;
+        if nat.known() && Self::is_builtin(&v) {
+            if nat.mutates() && let Some(p) = &place {
+                let mut vals = self.arguments(f, args)?;
+                drop(v);
+                self.where_ = span;
+                let mut v = self.lift(p)?;
+                self.fallible = false;
+                let r = self.native_mut(nat, &mut v, &mut vals);
+                self.put(p, v)?;
+                self.write_back(f, args, vals)?;
+                if let Some(r) = r? {
+                    return Ok(r);
+                }
+                return self.trapped(format!("there is no `{name}` here at compile time"));
+            }
+            let mut vals = self.arguments(f, args)?;
+            self.where_ = span;
+            self.fallible = false;
+            if let Some(r) = self.native(nat, &v, &mut vals)? {
+                return Ok(r);
+            }
+            if let Some(m) = self.find_method(&v, name) {
+                let func = self.function(m);
+                vals.insert(0, v);
+                return self.call(&func, vals);
+            }
+            let mut tmp = v;
+            if let Some(r) = self.native_mut(nat, &mut tmp, &mut vals)? {
+                return Ok(r);
+            }
+            return self.no_method(&tmp, name);
+        }
+        if let Some(m) = self.find_method(&v, name) {
+            let func = self.function(m);
+            if func.params.first().is_none_or(|p| p.name != sym::SELF_VALUE) {
+                return self.trapped(format!("`{name}` is not a method: call it on the type"));
+            }
+            let mutable = func.params[0].mode == Mode::Mut;
+            let recv = match place {
+                Some(p) if mutable => {
+                    drop(v);
+                    (self.lift(&p)?, Some(p))
+                }
+                _ => (v, None),
+            };
+            return self.call_nodes(f, &Value::Func(func), Some(recv), args);
+        }
+        if let Value::Struct(r) = &v
+            && let Some(i) = self.world.adt(r.adt).field_index(name)
+        {
+            let callee = r.fields[i].clone();
+            return self.call_nodes(f, &callee, None, args);
+        }
+        let mut vals = self.arguments(f, args)?;
+        self.where_ = span;
+        self.fallible = false;
+        match self.native(nat, &v, &mut vals)? {
+            Some(r) => Ok(r),
+            None => self.no_method(&v, name),
+        }
+    }
+    fn no_method<T>(&mut self, v: &Value, name: Symbol) -> R<T> {
+        let what = match v {
+            Value::Struct(r) => format!("`{}`", self.world.adt(r.adt).name),
+            Value::Enum(e) => format!("`{}`", self.world.adt(e.adt).name),
+            v => v.describe().to_owned(),
+        };
+        self.trapped(format!("{what} has no `{name}` at compile time"))
+    }
+    fn write_back(&mut self, f: &Rc<Func>, args: &[ArgN], vals: Vec<Value>) -> R<()> {
+        for (a, v) in args.iter().zip(vals) {
+            if a.mode == Mode::Mut
+                && let Some(p) = self.place(f, a.node)?
+            {
+                self.put(&p, v)?;
+            }
+        }
+        Ok(())
+    }
+    fn static_method(&mut self, f: &Rc<Func>, n: N, ty: StaticTy, name: Symbol, nat: Nat, args: &[ArgN]) -> R<Value> {
+        let head = ty.head(self.world);
+        let runs = |r: &&ItemRef| matches!(self.world.item(**r).kind, dream_ast::ItemKind::Fn(f) if !f.body_tokens.is_empty());
+        if let StaticTy::Adt(a) = ty
+            && !(a.0 <= 2)
+            && let Some(m) = self.world.find_methods(Head::Adt(a), name).iter().find(runs)
+        {
+            let func = self.function(*m);
+            return self.call_nodes(f, &Value::Func(func), None, args);
+        }
+        let mut vals = self.arguments(f, args)?;
+        self.where_ = f.spans[n as usize];
+        self.fallible = false;
+        if let Some(r) = self.native_static(ty, nat, &mut vals)? {
+            self.write_back(f, args, vals)?;
+            return Ok(r);
+        }
+        let found = head.and_then(|h| self.world.find_methods(h, name).iter().find(runs).copied().or_else(|| self.world.trait_default(h, name)));
+        if let Some(m) = found {
+            let func = self.function(m);
+            return self.call(&func, vals);
+        }
+        if let Some(h) = head
+            && let Some(c) = self.world.find_methods(h, name).iter().find(|r| self.is_constant(**r)).copied()
+        {
+            return self.constant(c);
+        }
+        if !vals.is_empty() && ty != StaticTy::None {
+            let v = vals.remove(0);
+            if let Some(r) = self.native(nat, &v, &mut vals)? {
+                return Ok(r);
+            }
+        }
+        self.trapped(format!("`{}{name}` is not available at compile time", ty.prefix(self.world)))
+    }
+
+    pub fn field(&mut self, _f: &Rc<Func>, v: Value, name: Symbol, nat: Nat) -> R<Value> {
+        match &v {
+            Value::Struct(r) => {
+                if let Some(i) = self.world.adt(r.adt).field_index(name) {
+                    return Ok(r.fields[i].clone());
+                }
+            }
+            Value::Tuple(l) => {
+                if let Some(v) = name.as_str().parse::<usize>().ok().and_then(|i| l.get(i)) {
+                    return Ok(v.clone());
+                }
+            }
+            _ => {}
+        }
+        if let Some(v) = self.reflected(&v, name) {
+            return Ok(v);
+        }
+        self.fallible = false;
+        if !Self::is_builtin(&v)
+            && let Some(m) = self.find_method(&v, name)
+        {
+            let func = self.function(m);
+            return self.call(&func, vec![v]);
+        }
+        if let Some(r) = self.native(nat, &v, &mut vec![])? {
+            return Ok(r);
+        }
+        if let Some(m) = self.find_method(&v, name) {
+            let func = self.function(m);
+            return self.call(&func, vec![v]);
+        }
+        self.no_method(&v, name)
+    }
+
+    pub fn size(&mut self, v: &Value) -> R<usize> {
+        match v {
+            Value::Int(i) if i.wide() >= 0 && i.wide() < 1 << 40 => Ok(i.bits as usize),
+            v => {
+                let shown = self.debug(v);
+                self.trapped(format!("{shown} is not a valid size or index"))
+            }
+        }
+    }
+    pub fn index(&mut self, v: Value, i: Value) -> R<Value> {
+        if let Value::Struct(r) = &i
+            && r.adt == AdtId::RANGE
+        {
+            let len = match &v {
+                Value::List(l) => l.len(),
+                Value::Str(s) => s.len(),
+                Value::Tokens(t) => t.items().len(),
+                _ => return self.trapped(format!("{} cannot be sliced", v.describe())),
+            };
+            let Some((lo, hi)) = self.range_of(r, len) else {
+                let shown = self.debug(&i);
+                return self.trapped(format!("the range {shown} is out of bounds for a length of {len}"));
+            };
+            return Ok(match v {
+                Value::List(l) => Value::List(l.sub(lo, hi)),
+                Value::Str(s) => {
+                    if !s.as_str().is_char_boundary(lo) || !s.as_str().is_char_boundary(hi) {
+                        return self.trapped("this slice cuts a character in two");
+                    }
+                    Value::Str(s.sub(lo, hi))
+                }
+                Value::Tokens(t) => Value::Tokens(t.sub(lo, hi)),
+                _ => unreachable!(),
+            });
+        }
+        if let Value::Map(m) = &v {
+            let Some(k) = key_of(&i) else { return self.trapped("this value cannot be a map key") };
+            return match m.get(&k) {
+                Some(v) => Ok(v.clone()),
+                None => {
+                    let shown = self.debug(&i);
+                    self.trapped(format!("the map has no key {shown}"))
+                }
+            };
+        }
+        let at = self.size(&i)?;
+        let found = match &v {
+            Value::List(l) => l.items().get(at).cloned(),
+            Value::Str(s) => s.as_str().as_bytes().get(at).map(|b| Value::typed(*b as i128, IntTy::U8)),
+            Value::Tokens(t) => t.items().get(at).map(|t| Value::Token(Rc::new(*t))),
+            _ => return self.trapped(format!("{} cannot be indexed", v.describe())),
+        };
+        match found {
+            Some(v) => Ok(v),
+            None => self.trapped(format!("index {at} is out of bounds")),
+        }
+    }
+}

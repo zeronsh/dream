@@ -1,0 +1,447 @@
+use crate::eval::{Ctl, Evaluator, Limits, R};
+use crate::quote::{base_name, input, render};
+use crate::settle::{Marks, Names, Settler, Sizes, import_items};
+use crate::value::*;
+use crate::world::{Def, ItemRef, ModId, World};
+use crate::{Expansion, MAX_DEPTH, Options};
+use dream_ast::*;
+use dream_base::{Diag, FxHashMap, FxHashSet, List as Range, Span, Symbol, sym};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Site {
+    Expr(ExprId),
+    Pat(PatId),
+    Ty(TyId),
+    Item(ItemId),
+    Derive(ItemId, ExprId),
+}
+impl Site {
+    pub fn span(self, ast: &Ast) -> Span {
+        match self {
+            Site::Expr(e) | Site::Derive(_, e) => ast.exprs[e].span,
+            Site::Pat(p) => ast.pats[p].span,
+            Site::Ty(t) => ast.tys[t].span,
+            Site::Item(i) => ast.items[i].span,
+        }
+    }
+    fn call(self, ast: &Ast) -> Option<(Path, TokenRange)> {
+        match self {
+            Site::Expr(e) => match ast.exprs[e].kind {
+                ExprKind::MacroCall { path, tokens } => Some((path, tokens)),
+                _ => None,
+            },
+            Site::Pat(p) => match ast.pats[p].kind {
+                PatKind::MacroCall { path, tokens } => Some((path, tokens)),
+                _ => None,
+            },
+            Site::Ty(t) => match ast.tys[t].kind {
+                TyKind::MacroCall { path, tokens } => Some((path, tokens)),
+                _ => None,
+            },
+            Site::Item(i) => match ast.items[i].kind {
+                ItemKind::MacroCall { path, tokens } => Some((path, tokens)),
+                _ => None,
+            },
+            Site::Derive(..) => None,
+        }
+    }
+}
+
+pub struct FileState {
+    pub file: u32,
+    pub sites: Vec<Site>,
+    marks: Marks,
+    names: Names,
+    mark: u32,
+    imported: FxHashSet<Symbol>,
+}
+impl FileState {
+    pub fn first(file: u32, ast: &Ast) -> FileState {
+        FileState { file, sites: find_sites(ast, &Sizes::default()), marks: Default::default(), names: Default::default(), mark: 0, imported: Default::default() }
+    }
+}
+
+fn find_sites(ast: &Ast, from: &Sizes) -> Vec<Site> {
+    let mut out = vec![];
+    for (i, it) in ast.items.raw.iter().enumerate().skip(from.items) {
+        let id = ItemId(i as u32);
+        if matches!(it.kind, ItemKind::MacroCall { .. }) {
+            out.push(Site::Item(id));
+        }
+        for a in &ast.attrs[it.attrs] {
+            if a.name.sym == sym::DERIVE {
+                out.extend(ast.expr_lists[a.args].iter().map(|e| Site::Derive(id, *e)));
+            }
+        }
+    }
+    let exprs = ast.exprs.raw.iter().enumerate().skip(from.exprs);
+    out.extend(exprs.filter(|(_, e)| matches!(e.kind, ExprKind::MacroCall { .. })).map(|(i, _)| Site::Expr(ExprId(i as u32))));
+    let pats = ast.pats.raw.iter().enumerate().skip(from.pats);
+    out.extend(pats.filter(|(_, e)| matches!(e.kind, PatKind::MacroCall { .. })).map(|(i, _)| Site::Pat(PatId(i as u32))));
+    let tys = ast.tys.raw.iter().enumerate().skip(from.tys);
+    out.extend(tys.filter(|(_, e)| matches!(e.kind, TyKind::MacroCall { .. })).map(|(i, _)| Site::Ty(TyId(i as u32))));
+    out
+}
+
+pub struct Outcome {
+    pub ast: Ast,
+    pub state: FileState,
+    pub diags: Vec<Diag>,
+    pub expansions: Vec<Expansion>,
+}
+
+fn snake(s: &str) -> String {
+    let mut out = String::new();
+    let mut lower = false;
+    for c in s.chars() {
+        if c.is_ascii_uppercase() && lower {
+            out.push('_');
+        }
+        lower = !c.is_ascii_uppercase();
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
+impl Evaluator<'_> {
+    fn problem(&mut self, c: Ctl, what: &str, site: Span) -> Diag {
+        if c == Ctl::Fail {
+            let e = self.take_carry();
+            if let Value::Struct(r) = &e
+                && r.adt == AdtId::ERROR
+                && let [Value::Str(msg), Value::Span(at)] = &r.fields[..]
+            {
+                let at = if at.is_none() { site } else { *at };
+                return Diag::error("E0311", at, msg.as_str());
+            }
+            let shown = self.debug(&e);
+            return Diag::error("E0311", site, format!("{what} failed: {shown}"));
+        }
+        match self.trap.take() {
+            Some(t) => {
+                let d = Diag::error("E0310", site, format!("{what} stopped: {}", t.msg));
+                if t.span.is_none() { d } else { d.label(t.span, "while running this") }
+            }
+            None => Diag::error("E0310", site, format!("{what} left its body with `break` or `continue`")),
+        }
+    }
+    fn result_code(&mut self, v: Value) -> R<Code> {
+        match v {
+            Value::Enum(e) if e.adt == AdtId::RESULT => {
+                let p = e.fields.map_or(Value::Unit, |p| p[0].clone());
+                if e.name == sym::OK { self.to_code(&p) } else { self.fail_with(p) }
+            }
+            v => self.to_code(&v),
+        }
+    }
+    fn run_macro(&mut self, r: ItemRef, input: Value) -> R<Code> {
+        let f = self.function(r);
+        let v = self.call(&f, vec![input])?;
+        self.result_code(v)
+    }
+
+    pub fn expand_inside(&mut self, module: ModId, name: Symbol, toks: &[Token], span: Span) -> R<Vec<Token>> {
+        let Some(r) = self.world.find_macro(module, name) else {
+            return self.trapped(format!("there is no macro `{}` here", base_name(name)));
+        };
+        if self.nesting >= MAX_DEPTH {
+            return self.trapped(format!("macros used by macros nest more than {MAX_DEPTH} levels deep"));
+        }
+        self.nesting += 1;
+        let saved = std::mem::take(&mut self.mark_cache);
+        let mark = self.mark;
+        self.mark = self.next_mark;
+        self.next_mark += 1;
+        let range = TokenRange { start: 0, end: toks.len() as u32 };
+        let mut tokens = toks.to_vec();
+        token::link_brackets(&mut tokens, 0..toks.len());
+        let out = self.run_macro(r, Value::Tokens(input(&tokens, range, span)));
+        self.mark = mark;
+        self.mark_cache = saved;
+        self.nesting -= 1;
+        match out {
+            Ok(c) => Ok(self.flatten(&c, span)),
+            Err(c) => {
+                let d = self.problem(c, &format!("`{}!`", base_name(name)), span);
+                self.where_ = d.span;
+                self.trapped(d.msg)
+            }
+        }
+    }
+}
+
+struct Made {
+    site: Site,
+    span: Span,
+    name: Symbol,
+    tokens: Vec<Token>,
+}
+
+pub fn expand_file(world: &World, mut state: FileState, depth: u32, o: &Options) -> Outcome {
+    let old = &world.asts[state.file as usize];
+    let here = ModId(state.file);
+    let mut ev = Evaluator::new(world);
+    ev.marks = std::mem::take(&mut state.marks);
+    ev.next_mark = state.mark;
+    let mut diags = vec![];
+    let mut made = vec![];
+    for site in std::mem::take(&mut state.sites) {
+        let span = site.span(old);
+        ev.begin(&Limits { fuel: o.fuel, memory: o.memory });
+        ev.mark = ev.next_mark;
+        ev.next_mark += 1;
+        ev.mark_cache.clear();
+        let (name, what, run) = match site.call(old) {
+            Some((path, tokens)) => {
+                let segs: Vec<Symbol> = old.segs[path.segs].iter().map(|s| s.name.sym).collect();
+                let name = segs[segs.len() - 1];
+                let found = if segs.len() == 1 { world.find_macro(here, name) } else { world.macro_at(here, &segs) };
+                let shown = base_name(name);
+                let Some(r) = found else {
+                    diags.push(Diag::error("E0314", path.span, format!("there is no macro `{shown}` in scope")).note(format!("macros are declared with `macro {shown}(input: Tokens) -> Code` and imported with `use`")));
+                    continue;
+                };
+                let end = old.tokens.get(tokens.end as usize).map_or(span, |t| t.span());
+                (name, format!("`{shown}!`"), ev.run_macro(r, Value::Tokens(input(&old.tokens, tokens, end))))
+            }
+            None => {
+                let Site::Derive(item, e) = site else { continue };
+                let ExprKind::Path(p) = old.exprs[e].kind else {
+                    diags.push(Diag::error("E0314", span, "`@derive` takes names, as in `@derive(Eq, Json)`"));
+                    continue;
+                };
+                let segs: Vec<Symbol> = old.segs[p.segs].iter().map(|s| s.name.sym).collect();
+                let shown = base_name(segs[segs.len() - 1]);
+                if !matches!(old.items[item].kind, ItemKind::Struct { .. } | ItemKind::Enum { .. }) {
+                    diags.push(Diag::error("E0314", span, "`@derive` works on structs and enums"));
+                    continue;
+                }
+                let name = Symbol::intern(&format!("derive_{}", snake(shown)));
+                let Some(r) = find_derive(world, here, &segs, name) else {
+                    diags.push(Diag::error("E0314", span, format!("`{shown}` cannot be derived: there is no `{name}` in scope")).note(format!("a derive is a function `comptime fn {name}(t: Type) -> Code`, found in scope or next to the trait")));
+                    continue;
+                };
+                let t = ev.type_value(ItemRef { file: state.file, item });
+                (name, format!("deriving `{shown}`"), ev.run_macro(r, t))
+            }
+        };
+        match run {
+            Ok(code) => made.push(Made { site, span, name, tokens: ev.flatten(&code, span) }),
+            Err(c) => diags.push(ev.problem(c, &what, span)),
+        }
+    }
+    state.mark = ev.next_mark;
+    state.marks = std::mem::take(&mut ev.marks);
+    drop(ev);
+
+    let mut ast = old.clone();
+    let from = Sizes::of(&ast);
+    let mut b = Builder { ast: &mut ast, world, state: &mut state, diags: &mut diags, stmts: Default::default(), items: Default::default(), again: vec![], derived: Default::default() };
+    let in_statement: FxHashSet<ExprId> = if made.iter().any(|m| matches!(m.site, Site::Expr(_))) {
+        b.ast.stmts.raw.iter().filter_map(|s| if let StmtKind::Expr(e) = s.kind { Some(e) } else { None }).collect()
+    } else {
+        Default::default()
+    };
+    for m in &made {
+        b.place(m, matches!(m.site, Site::Expr(e) if in_statement.contains(&e)));
+    }
+    b.finish();
+    let again = std::mem::take(&mut b.again);
+    import_items(&mut ast, &state.names.imports, &mut state.imported);
+    state.sites = again;
+    state.sites.extend(find_sites(&ast, &from));
+    let expansions = if o.record { made.into_iter().map(|m| Expansion { name: m.name, file: old.file.0, site: m.span, depth, tokens: m.tokens }).collect() } else { vec![] };
+    Outcome { ast, state, diags, expansions }
+}
+
+fn find_derive(world: &World, here: ModId, segs: &[Symbol], name: Symbol) -> Option<ItemRef> {
+    let is_fn = |d: Option<Def>| match d {
+        Some(Def::Item(r)) if matches!(world.item(r).kind, ItemKind::Fn(_)) => Some(r),
+        _ => None,
+    };
+    is_fn(world.lookup(here, name)).or_else(|| {
+        let Some(Def::Item(t)) = world.resolve_path(here, segs) else { return None };
+        world.modules[t.file as usize].items.get(&name).and_then(|r| is_fn(Some(Def::Item(*r))))
+    })
+}
+
+struct Builder<'b, 'w> {
+    ast: &'b mut Ast,
+    world: &'b World<'w>,
+    state: &'b mut FileState,
+    diags: &'b mut Vec<Diag>,
+    stmts: FxHashMap<ExprId, Vec<Stmt>>,
+    items: FxHashMap<ItemId, Vec<ItemId>>,
+    derived: FxHashMap<ItemId, Vec<ItemId>>,
+    again: Vec<Site>,
+}
+
+impl Builder<'_, '_> {
+    fn parse<T>(&mut self, m: &Made, f: impl FnOnce(&mut dream_parse::Parser) -> T) -> Option<T> {
+        let from = Sizes::of(self.ast);
+        let (r, problems) = dream_parse::parse_fragment(self.ast, &m.tokens, |p| {
+            let r = f(p);
+            (r, p.at_end())
+        });
+        let shown = base_name(m.name);
+        let what = if matches!(m.site, Site::Derive(..)) { format!("`{shown}`") } else { format!("`{shown}!`") };
+        if let Some(d) = problems.into_iter().next() {
+            let at = if d.span.is_none() { m.span } else { d.span };
+            let mut out = Diag::error("E0315", at, format!("the code made by {what} does not parse: {}", d.msg));
+            out.notes = d.notes;
+            let text = render(&m.tokens.iter().filter(|t| !matches!(t.kind, TokenKind::GroupOpen | TokenKind::GroupClose)).copied().collect::<Vec<_>>());
+            if text.len() < 600 {
+                out = out.note(format!("it made: {text}"));
+            }
+            self.diags.push(out);
+            return None;
+        }
+        if !r.1 {
+            let place = match m.site {
+                Site::Expr(_) => "an expression",
+                Site::Pat(_) => "a pattern",
+                Site::Ty(_) => "a type",
+                _ => "items",
+            };
+            self.diags.push(Diag::error("E0315", m.span, format!("the code made by {what} is not {place}")));
+            return None;
+        }
+        let mut s = Settler { world: self.world, marks: &self.state.marks, names: &mut self.state.names, call: ModId(self.state.file), diags: vec![] };
+        s.run(self.ast, &from);
+        for d in std::mem::take(&mut s.diags) {
+            if !self.diags.iter().any(|x| x.msg == d.msg && x.span == d.span) {
+                self.diags.push(d);
+            }
+        }
+        Some(r.0)
+    }
+    fn place(&mut self, m: &Made, in_statement: bool) {
+        match m.site {
+            Site::Expr(e) if in_statement => {
+                let Some((list, tail)) = self.parse(m, |p| p.stmts_until(TokenKind::Eof)) else { return };
+                let mut stmts = self.ast.stmts[list].to_vec();
+                if tail.is_some() {
+                    stmts.push(Stmt { kind: StmtKind::Expr(tail), span: self.ast.exprs[tail].span });
+                }
+                self.stmts.insert(e, stmts);
+            }
+            Site::Expr(e) => {
+                let Some(root) = self.parse(m, |p| p.block_contents()) else { return };
+                self.ast.exprs[e] = self.ast.exprs[root];
+                self.ast.exprs[root].kind = ExprKind::Error;
+                if matches!(self.ast.exprs[e].kind, ExprKind::MacroCall { .. }) {
+                    self.again.push(m.site);
+                }
+            }
+            Site::Pat(id) => {
+                let Some(Ok(root)) = self.parse(m, |p| p.pattern()) else { return };
+                self.ast.pats[id] = self.ast.pats[root];
+                self.ast.pats[root].kind = PatKind::Error;
+                if matches!(self.ast.pats[id].kind, PatKind::MacroCall { .. }) {
+                    self.again.push(m.site);
+                }
+            }
+            Site::Ty(id) => {
+                let Some(Ok(root)) = self.parse(m, |p| p.ty()) else { return };
+                self.ast.tys[id] = self.ast.tys[root];
+                self.ast.tys[root].kind = TyKind::Error;
+                if matches!(self.ast.tys[id].kind, TyKind::MacroCall { .. }) {
+                    self.again.push(m.site);
+                }
+            }
+            Site::Item(i) => {
+                let Some(items) = self.parse(m, |p| p.root_items()) else { return };
+                self.items.insert(i, items);
+            }
+            Site::Derive(i, _) => {
+                let Some(items) = self.parse(m, |p| p.root_items()) else { return };
+                for n in &items {
+                    self.generalize(*n, i);
+                }
+                self.derived.entry(i).or_default().extend(items);
+            }
+        }
+    }
+    fn generalize(&mut self, made: ItemId, source: ItemId) {
+        let (ItemKind::Struct { generics: g, .. } | ItemKind::Enum { generics: g, .. }) = self.ast.items[source].kind else { return };
+        let ItemKind::Impl { generics, of, ty, items } = self.ast.items[made].kind else { return };
+        if g.params.is_empty() || !generics.params.is_empty() {
+            return;
+        }
+        let TyKind::Path(p) = self.ast.tys[ty].kind else { return };
+        if self.ast.segs[p.segs].last().unwrap().name.sym != self.ast.items[source].name.sym {
+            return;
+        }
+        let mut params = self.ast.generic_params[g.params].to_vec();
+        for p in &mut params {
+            if p.const_ty.is_none() && of.is_some() {
+                let bounds: Vec<TyId> = self.ast.ty_lists[p.bounds].iter().copied().chain([of]).collect();
+                p.bounds = self.ast.ty_lists.extend(bounds);
+            }
+        }
+        let params = self.ast.generic_params.extend(params);
+        let generics = Generics { params, wheres: if generics.wheres.is_empty() { g.wheres } else { generics.wheres } };
+        self.ast.items[made].kind = ItemKind::Impl { generics, of, ty, items };
+    }
+
+    fn finish(&mut self) {
+        if !self.stmts.is_empty() || !self.derived.is_empty() {
+            self.finish_statements();
+        }
+        if self.items.is_empty() && self.derived.is_empty() {
+            return;
+        }
+        let mut root = Vec::with_capacity(self.ast.root.len() + self.items.len());
+        for i in std::mem::take(&mut self.ast.root) {
+            match self.items.get(&i) {
+                Some(v) => root.extend(v),
+                None => root.push(i),
+            }
+            root.extend(self.derived.get(&i).into_iter().flatten());
+        }
+        self.ast.root = root;
+        let known: FxHashSet<ItemId> = self.items.keys().copied().collect();
+        if known.is_empty() {
+            return;
+        }
+        for k in 0..self.ast.items.len() {
+            let mut kind = self.ast.items.raw[k].kind;
+            let (ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } | ItemKind::Service { items, .. }) = &mut kind else { continue };
+            if !self.ast.item_lists[*items].iter().any(|i| known.contains(i)) {
+                continue;
+            }
+            let list: Vec<ItemId> = self.ast.item_lists[*items].iter().flat_map(|i| self.items.get(i).cloned().unwrap_or_else(|| vec![*i])).collect();
+            *items = self.ast.item_lists.extend(list);
+            self.ast.items.raw[k].kind = kind;
+        }
+    }
+    fn finish_statements(&mut self) {
+        let wanted = |b: &Self, s: &Stmt| match s.kind {
+            StmtKind::Expr(e) => b.stmts.contains_key(&e),
+            StmtKind::Item(i) => b.derived.contains_key(&i),
+            _ => false,
+        };
+        for k in 0..self.ast.exprs.len() {
+            let ExprKind::Block { stmts, tail } = self.ast.exprs.raw[k].kind else { continue };
+            if !self.ast.stmts[stmts].iter().any(|s| wanted(self, s)) {
+                continue;
+            }
+            let new = self.spread(stmts);
+            self.ast.exprs.raw[k].kind = ExprKind::Block { stmts: new, tail };
+        }
+    }
+    fn spread(&mut self, stmts: Range<Stmt>) -> Range<Stmt> {
+        let mut out = vec![];
+        for s in &self.ast.stmts[stmts] {
+            match s.kind {
+                StmtKind::Expr(e) if self.stmts.contains_key(&e) => out.extend(self.stmts[&e].iter().copied()),
+                StmtKind::Item(i) if self.derived.contains_key(&i) => {
+                    out.push(*s);
+                    out.extend(self.derived[&i].iter().map(|i| Stmt { kind: StmtKind::Item(*i), span: s.span }));
+                }
+                _ => out.push(*s),
+            }
+        }
+        self.ast.stmts.extend(out)
+    }
+}

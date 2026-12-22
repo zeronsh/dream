@@ -713,6 +713,19 @@ impl Parser<'_> {
         self.expect(RBrace)?;
         Ok(self.mk(ExprKind::Block { stmts, tail }, s))
     }
+    pub fn block_contents(&mut self) -> ExprId {
+        let s = self.span();
+        let (stmts, tail) = self.stmts_until(Eof);
+        if stmts.is_empty() && tail.is_some() { tail } else { self.mk(ExprKind::Block { stmts, tail }, s) }
+    }
+    pub fn for_head(&mut self) -> R<(PatId, ExprId)> {
+        let pat = self.pattern()?;
+        self.expect(KwIn)?;
+        Ok((pat, self.head_expr()?))
+    }
+    pub fn head_expr(&mut self) -> R<ExprId> {
+        self.in_head(|p| p.expr())
+    }
     pub fn stmts_until(&mut self, close: TokenKind) -> (List<Stmt>, ExprId) {
         let from = self.stmts.len();
         let mut ended = false;

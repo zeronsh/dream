@@ -305,7 +305,7 @@ impl<'a> Collector<'a> {
         for (i, seg) in u.prefix.iter().enumerate().skip(1) {
             let scope = cx.module_scope[&cur];
             let all = cx.scopes[scope].names.get(&seg.sym).copied().unwrap_or(Names::NONE);
-            let n = if cur == home { all } else { all.only_exported() };
+            let n = if cur == home || u.tree.alias.sym.as_str().contains('#') { all } else { all.only_exported() };
             if i + 1 == u.prefix.len() {
                 if !n.is_empty() {
                     return Ok(n);

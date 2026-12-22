@@ -1,0 +1,1250 @@
+use crate::eval::Evaluator;
+use crate::native::{self, Nat, StaticTy};
+use crate::value::*;
+use crate::world::{Def, Head, ItemRef, ModId};
+use dream_ast::token::TokenKind;
+use dream_ast::*;
+use dream_base::{List as Range, Span, Symbol, sym};
+use std::cell::OnceCell;
+use std::rc::Rc;
+
+pub type N = u32;
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum TyLite {
+    Any,
+    Int(IntTy),
+    Float,
+    List(Rc<TyLite>),
+    Option(Rc<TyLite>),
+    Tuple(Rc<Vec<TyLite>>),
+    Adt(AdtId),
+}
+impl TyLite {
+    pub fn matters(&self) -> bool {
+        match self {
+            TyLite::Any => false,
+            TyLite::Int(_) | TyLite::Float | TyLite::Adt(_) => true,
+            TyLite::List(t) | TyLite::Option(t) => t.matters(),
+            TyLite::Tuple(ts) => ts.iter().any(TyLite::matters),
+        }
+    }
+    fn adt(&self) -> Option<AdtId> {
+        match self {
+            TyLite::Adt(a) => Some(*a),
+            TyLite::Option(_) => Some(AdtId::OPTION),
+            _ => None,
+        }
+    }
+}
+
+pub struct ParamInfo {
+    pub name: Symbol,
+    pub mode: Mode,
+    pub ty: TyLite,
+    pub default: Option<N>,
+    pub pat: Option<Pt>,
+}
+pub struct Func {
+    pub name: Symbol,
+    pub module: ModId,
+    pub params: Vec<ParamInfo>,
+    pub slots: u32,
+    pub body: N,
+    pub nodes: Vec<Node>,
+    pub spans: Vec<Span>,
+    pub fails: bool,
+    pub generator: bool,
+}
+
+pub struct LazyFn {
+    pub item: ItemRef,
+    pub func: OnceCell<Rc<Func>>,
+}
+pub struct ArgN {
+    pub mode: Mode,
+    pub name: Symbol,
+    pub node: N,
+}
+pub enum InterpN {
+    Lit(Symbol),
+    Expr(N, Symbol),
+}
+pub enum Stm {
+    Local(u32, N),
+    Let { pat: Pt, init: Option<N>, els: Option<N> },
+    Expr(N),
+    Provide(ItemRef, N),
+    Defer(N),
+}
+pub struct ArmN {
+    pub pat: Pt,
+    pub guard: Option<N>,
+    pub body: N,
+}
+
+pub enum Node {
+    Const(Value),
+    Local(u32),
+    Up(u32, u32),
+    Unary(UnOp, N),
+    Binary(BinOp, N, N),
+    Interp(Vec<InterpN>),
+    List(Vec<N>),
+    Repeat(N, N),
+    Tuple(Vec<N>),
+    Struct { adt: AdtId, fields: Vec<(u32, N)>, base: Option<N> },
+    Variant { adt: AdtId, name: Symbol, args: Vec<N> },
+    RecordVariant { adt: AdtId, variant: u32, fields: Vec<(u32, N)> },
+    Field(N, Symbol, Nat),
+    Index(N, N),
+    Range(Option<N>, Option<N>, bool),
+    Call(LazyFn, Vec<ArgN>),
+    CallValue(N, Vec<ArgN>),
+    Method { recv: N, name: Symbol, nat: Nat, args: Vec<ArgN> },
+    Static { ty: StaticTy, name: Symbol, nat: Nat, args: Vec<ArgN> },
+    Service { item: ItemRef, name: Symbol, args: Vec<ArgN> },
+    Block { stmts: Vec<Stm>, tail: Option<N>, scoped: bool },
+    If(N, N, Option<N>),
+    Match(N, Vec<ArmN>),
+    Loop(u32, N),
+    While(u32, N, N),
+    For(u32, Pt, N, N),
+    Break(u32, Option<N>),
+    Continue(u32),
+    Return(Option<N>),
+    Fail(N),
+    Yield(N),
+    Propagate(N),
+    ToResult(N),
+    Catch(N, Vec<ArmN>),
+    Else(N, N),
+    Is(N, Pt),
+    Cast(N, TyLite),
+    Coerce(N, TyLite),
+    Assign(Option<BinOp>, N, N),
+    Closure { func: Rc<Func>, captures: Vec<(N, u32)>, owned: bool },
+    Quote(Vec<Op>),
+    Assert(N, Symbol),
+    Trap(String),
+}
+
+pub enum Pt {
+    Wild,
+    Bind(u32, Option<Box<Pt>>),
+    Const(Value),
+    Range(Option<Value>, Option<Value>, bool),
+    Tuple(Vec<Pt>),
+    Seq(Vec<Pt>, Option<Box<Pt>>, Vec<Pt>),
+    Name(Symbol, Vec<Pt>),
+    Record(Symbol, Vec<(Symbol, Pt)>),
+    Or(Vec<Pt>),
+}
+
+pub enum Op {
+    Token(Token),
+    Name(Token),
+    Splice { node: N, fields: Vec<(Token, Token)>, name: bool, commas: bool, at: Token },
+    For { pat: Pt, iter: N, body: Vec<Op>, commas: bool, at: Token },
+    If { arms: Vec<(N, Vec<Op>)>, els: Vec<Op>, at: Token },
+}
+
+#[derive(Clone, Copy)]
+pub struct Src<'s> {
+    pub ast: &'s Ast,
+    pub toks: &'s [Token],
+}
+
+struct Ctx {
+    names: Vec<(Symbol, u32)>,
+    slots: u32,
+    nodes: Vec<Node>,
+    spans: Vec<Span>,
+    owned: bool,
+    captures: Vec<(N, u32)>,
+    labels: Vec<(Symbol, u32)>,
+    next_label: u32,
+    yields: bool,
+}
+impl Ctx {
+    fn new(owned: bool) -> Ctx {
+        Ctx { names: vec![], slots: 0, nodes: vec![], spans: vec![], owned, captures: vec![], labels: vec![], next_label: 0, yields: false }
+    }
+}
+
+pub struct Compiler<'c, 'w> {
+    ev: &'c mut Evaluator<'w>,
+    module: ModId,
+    self_ty: Option<AdtId>,
+    self_head: Option<Head>,
+    cx: Vec<Ctx>,
+    want: Option<AdtId>,
+    hints: Vec<AdtId>,
+    ret: TyLite,
+    fails: Vec<AdtId>,
+    names: crate::settle::Names,
+}
+
+enum Target {
+    Module(ModId),
+    Item(ItemRef),
+    Type(StaticTy),
+    Variant(AdtId, u32),
+}
+
+impl<'c, 'w> Compiler<'c, 'w> {
+    pub fn new(ev: &'c mut Evaluator<'w>, module: ModId) -> Compiler<'c, 'w> {
+        Compiler { ev, module, self_ty: None, self_head: None, cx: vec![Ctx::new(false)], want: None, hints: vec![], ret: TyLite::Any, fails: vec![], names: Default::default() }
+    }
+
+    pub fn function(ev: &'c mut Evaluator<'w>, r: ItemRef) -> Rc<Func> {
+        let world = ev.world;
+        let ast = world.ast(r);
+        let item = &ast.items[r.item];
+        let mut c = Compiler::new(ev, ModId(r.file));
+        if let Some(i) = world.impl_of.get(&r)
+            && let ItemKind::Impl { generics, ty, .. } = ast.items[i.item].kind
+        {
+            c.self_head = world.head(ast, c.module, &generics, ty);
+            if let Some(Head::Adt(a)) = c.self_head {
+                c.self_ty = Some(a);
+            }
+        }
+        let ItemKind::Fn(f) = item.kind else {
+            let src = Src { ast, toks: &ast.tokens };
+            let body = match item.kind {
+                ItemKind::Const { value, ty } => {
+                    let t = c.ty(src, ty);
+                    let v = c.expr_as(src, value, &t);
+                    c.coerced(v, t)
+                }
+                _ => c.trap(item.span, "this is not a function"),
+            };
+            return c.finish(item.name.sym, vec![], body, false);
+        };
+        let src = Src { ast, toks: &ast.tokens };
+        c.ret = c.ty(src, f.ret);
+        c.fails = ast.ty_lists[f.fails].iter().filter_map(|t| c.ty(src, *t).adt()).collect();
+        c.hints = c.fails.clone();
+        c.hints.extend(c.ret.adt());
+        let params = c.params(src, f.params);
+        c.hints.extend(params.iter().filter_map(|p| p.ty.adt()));
+        let body = if f.body_tokens.is_empty() {
+            let what = item.name.sym;
+            c.trap(item.span, format!("`{what}` has no body and cannot run at compile time"))
+        } else if f.body.is_none() {
+            let b = dream_parse::parse_body(ast, r.item);
+            if b.root.is_none() || !b.diags.is_empty() { c.trap(item.span, "this function does not parse") } else { c.body(Src { ast: &b.ast, toks: &ast.tokens }, b.root) }
+        } else {
+            c.body(src, f.body)
+        };
+        c.finish(item.name.sym, params, body, !f.fails.is_empty())
+    }
+    pub fn field_default(ev: &'c mut Evaluator<'w>, adt: AdtId, variant: usize, field: usize) -> Rc<Func> {
+        let world = ev.world;
+        let info = world.adt(adt);
+        let mut c = Compiler::new(ev, info.module);
+        let decl = info.item.map(|r| (world.ast(r), world.ast(r).fields[info.variants[variant].fields][field]));
+        let body = match decl {
+            Some((ast, d)) if d.default.is_some() => {
+                let src = Src { ast, toks: &ast.tokens };
+                let t = c.ty(src, d.ty);
+                let v = c.expr_as(src, d.default, &t);
+                c.coerced(v, t)
+            }
+            _ => c.trap(Span::NONE, format!("field `{}` of `{}` has no value", info.variants[variant].names[field], info.name)),
+        };
+        c.finish(info.name, vec![], body, false)
+    }
+    pub fn field_type(ev: &'c mut Evaluator<'w>, adt: AdtId, variant: usize, field: usize) -> TyLite {
+        let world = ev.world;
+        let info = world.adt(adt);
+        let Some(r) = info.item else { return TyLite::Any };
+        let ast = world.ast(r);
+        let c = Compiler::new(ev, info.module);
+        c.ty(Src { ast, toks: &ast.tokens }, ast.fields[info.variants[variant].fields][field].ty)
+    }
+    fn finish(mut self, name: Symbol, params: Vec<ParamInfo>, body: N, fails: bool) -> Rc<Func> {
+        let cx = self.cx.pop().unwrap();
+        Rc::new(Func {
+            name,
+            module: self.module,
+            params,
+            slots: cx.slots,
+            body,
+            nodes: cx.nodes,
+            spans: cx.spans,
+            fails,
+            generator: cx.yields,
+        })
+    }
+    fn body(&mut self, src: Src, e: ExprId) -> N {
+        let t = self.ret.clone();
+        let n = self.expr_as(src, e, &t);
+        if self.cur().yields { n } else { self.coerced(n, t) }
+    }
+
+    fn cur(&mut self) -> &mut Ctx {
+        self.cx.last_mut().unwrap()
+    }
+    fn push(&mut self, n: Node, s: Span) -> N {
+        let c = self.cur();
+        c.nodes.push(n);
+        c.spans.push(s);
+        c.nodes.len() as u32 - 1
+    }
+    fn trap(&mut self, s: Span, m: impl Into<String>) -> N {
+        self.push(Node::Trap(m.into()), s)
+    }
+    fn declare(&mut self, name: Symbol) -> u32 {
+        let c = self.cur();
+        let s = c.slots;
+        c.slots += 1;
+        c.names.push((name, s));
+        s
+    }
+    fn find(&mut self, depth: usize, name: Symbol) -> Option<Node> {
+        if let Some((_, s)) = self.cx[depth].names.iter().rev().find(|n| n.0 == name) {
+            return Some(Node::Local(*s));
+        }
+        if depth == 0 {
+            return None;
+        }
+        let found = self.find(depth - 1, name)?;
+        if self.cx[depth].owned {
+            let span = Span::NONE;
+            let up = &mut self.cx[depth - 1];
+            up.nodes.push(found);
+            up.spans.push(span);
+            let n = up.nodes.len() as u32 - 1;
+            let c = &mut self.cx[depth];
+            let s = c.slots;
+            c.slots += 1;
+            c.names.insert(0, (name, s));
+            c.captures.push((n, s));
+            return Some(Node::Local(s));
+        }
+        Some(match found {
+            Node::Local(s) => Node::Up(1, s),
+            Node::Up(d, s) => Node::Up(d + 1, s),
+            _ => unreachable!(),
+        })
+    }
+    fn local(&mut self, name: Symbol) -> Option<Node> {
+        self.find(self.cx.len() - 1, name)
+    }
+
+    fn params(&mut self, src: Src, ps: Range<Param>) -> Vec<ParamInfo> {
+        let mut out = vec![];
+        for p in &src.ast.params[ps] {
+            self.declare(p.name.sym);
+            let mut ty = if p.ty.is_none() { TyLite::Any } else { self.ty(src, p.ty) };
+            if p.name.sym == sym::SELF_VALUE
+                && let Some(Head::Prim(s)) = self.self_head
+                && let Some(i) = IntTy::named(s.as_str())
+            {
+                ty = TyLite::Int(i);
+            }
+            let default = p.default.some().map(|d| {
+                let n = self.expr_as(src, d, &ty);
+                self.coerced(n, ty.clone())
+            });
+            out.push(ParamInfo { name: p.name.sym, mode: p.mode, ty, default, pat: None });
+        }
+        out
+    }
+
+    pub fn ty(&self, src: Src, t: TyId) -> TyLite {
+        if t.is_none() {
+            return TyLite::Any;
+        }
+        match src.ast.tys[t].kind {
+            TyKind::Path(p) => {
+                let segs = &src.ast.segs[p.segs];
+                let last = segs[segs.len() - 1];
+                let arg = |i: usize| match src.ast.generic_args[last.args].get(i) {
+                    Some(GenericArg::Ty(t)) => Rc::new(self.ty(src, *t)),
+                    _ => Rc::new(TyLite::Any),
+                };
+                let name = last.name.sym;
+                if segs.len() == 1 {
+                    if let Some(i) = IntTy::named(name.as_str()) {
+                        return TyLite::Int(i);
+                    }
+                    match name.as_str() {
+                        "f32" | "f64" => return TyLite::Float,
+                        "Vec" => return TyLite::List(arg(0)),
+                        "Option" => return TyLite::Option(arg(0)),
+                        "str" | "String" | "bool" | "char" | "Code" | "Tokens" | "Type" | "Map" | "Set" => return TyLite::Any,
+                        "Self" => return self.self_ty.map_or(TyLite::Any, TyLite::Adt),
+                        _ => {}
+                    }
+                }
+                let path: Vec<Symbol> = segs.iter().map(|s| s.name.sym).collect();
+                match self.ev.world.resolve_path(self.module, &path) {
+                    Some(Def::Item(r)) => match self.ev.world.adt_of.get(&r) {
+                        Some(&AdtId::OPTION) => TyLite::Option(arg(0)),
+                        Some(a) => TyLite::Adt(*a),
+                        None => match self.ev.world.item(r).kind {
+                            ItemKind::TypeAlias { ty, .. } if ty.is_some() && r.file == self.module.0 => {
+                                let ast = self.ev.world.ast(r);
+                                self.ty(Src { ast, toks: &ast.tokens }, ty)
+                            }
+                            _ => TyLite::Any,
+                        },
+                    },
+                    _ => match name.as_str() {
+                        "MacroError" => TyLite::Adt(AdtId::ERROR),
+                        "Result" => TyLite::Adt(AdtId::RESULT),
+                        "Ordering" => TyLite::Adt(AdtId::ORDERING),
+                        _ => TyLite::Any,
+                    },
+                }
+            }
+            TyKind::Slice(t) | TyKind::Array(t, _) => TyLite::List(Rc::new(self.ty(src, t))),
+            TyKind::Option(t) => TyLite::Option(Rc::new(self.ty(src, t))),
+            TyKind::Tuple(ts) => TyLite::Tuple(Rc::new(src.ast.ty_lists[ts].iter().map(|t| self.ty(src, *t)).collect())),
+            TyKind::Mut(t) | TyKind::View(t) => self.ty(src, t),
+            _ => TyLite::Any,
+        }
+    }
+    fn coerced(&mut self, n: N, t: TyLite) -> N {
+        if !t.matters() {
+            return n;
+        }
+        let c = self.cur();
+        if let (Node::Const(Value::Int(i)), TyLite::Int(to)) = (&c.nodes[n as usize], &t)
+            && i.ty == IntTy::Lit
+            && to.holds(i.wide())
+        {
+            c.nodes[n as usize] = Node::Const(Value::Int(Int { bits: i.bits, ty: *to }));
+            return n;
+        }
+        let s = c.spans[n as usize];
+        self.push(Node::Coerce(n, t), s)
+    }
+    fn expr_as(&mut self, src: Src, e: ExprId, t: &TyLite) -> N {
+        self.want = t.adt();
+        self.expr(src, e)
+    }
+
+    fn scoped<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let n = self.cur().names.len();
+        let grown = self.cur().captures.len();
+        let r = f(self);
+        let c = self.cur();
+        let extra = c.captures.len() - grown;
+        c.names.truncate(n + extra);
+        r
+    }
+
+    fn target(&mut self, src: Src, e: ExprId) -> Option<Target> {
+        match src.ast.exprs[e].kind {
+            ExprKind::Path(p) => {
+                let segs: Vec<Symbol> = src.ast.segs[p.segs].iter().map(|s| s.name.sym).collect();
+                if segs.len() == 1 && self.local(segs[0]).is_some() {
+                    return None;
+                }
+                if segs.len() == 1 && segs[0] == sym::SELF_TYPE {
+                    return match (self.self_ty, self.self_head) {
+                        (Some(a), _) => Some(Target::Type(StaticTy::Adt(a))),
+                        (_, Some(Head::Prim(s))) => StaticTy::builtin(s.as_str()).map(Target::Type),
+                        _ => None,
+                    };
+                }
+                let def = self.ev.world.resolve_path(self.module, &segs);
+                if segs.len() == 1
+                    && let Some(b) = StaticTy::builtin(segs[0].as_str())
+                {
+                    let in_std = |r: ItemRef| self.ev.world.modules[r.file as usize].name.starts_with("std");
+                    if !matches!(def, Some(Def::Item(r)) if !in_std(r)) {
+                        return Some(Target::Type(b));
+                    }
+                }
+                self.def_target(def?)
+            }
+            ExprKind::Field(b, name) => match self.target(src, b)? {
+                Target::Module(m) => {
+                    let path = self.ev.world.path_of(Def::Module(m)).into_iter().chain([name.sym]).collect::<Vec<_>>();
+                    let d = self.ev.world.absolute(&path, 0)?;
+                    self.def_target(d)
+                }
+                Target::Type(StaticTy::Adt(a)) => self.ev.world.adt(a).variant(name.sym).filter(|_| self.ev.world.adt(a).is_enum).map(|v| Target::Variant(a, v as u32)),
+                _ => None,
+            },
+            ExprKind::Paren(e) => self.target(src, e),
+            _ => None,
+        }
+    }
+    fn def_target(&self, d: Def) -> Option<Target> {
+        Some(match d {
+            Def::Module(m) => Target::Module(m),
+            Def::Variant(a, v) => Target::Variant(a, v),
+            Def::Item(r) => match self.ev.world.adt_of.get(&r) {
+                Some(a) => Target::Type(StaticTy::Adt(*a)),
+                None => Target::Item(r),
+            },
+        })
+    }
+    fn variant(&self, name: Symbol, want: Option<AdtId>) -> Option<(AdtId, u32)> {
+        let w = self.ev.world;
+        let of = |a: AdtId| w.adt(a).is_enum.then(|| w.adt(a).variant(name)).flatten().map(|v| (a, v as u32));
+        want.and_then(of)
+            .or_else(|| match w.lookup(self.module, name) {
+                Some(Def::Variant(a, v)) => Some((a, v)),
+                _ => None,
+            })
+            .or_else(|| self.hints.iter().find_map(|a| of(*a)))
+            .or_else(|| (0..w.adts.len()).rev().map(|i| AdtId(i as u32)).filter(|a| w.adt(*a).item.is_some() && w.adt(*a).module == self.module).find_map(of))
+            .or_else(|| (0..w.adts.len()).map(|i| AdtId(i as u32)).find_map(of))
+    }
+
+    fn path_expr(&mut self, src: Src, e: ExprId, p: Path, want: Option<AdtId>) -> N {
+        let span = src.ast.exprs[e].span;
+        let segs = &src.ast.segs[p.segs];
+        if segs.len() == 1
+            && let Some(n) = self.local(segs[0].name.sym)
+        {
+            return self.push(n, span);
+        }
+        let name = segs[segs.len() - 1].name.sym;
+        if let Some(t) = self.target(src, e) {
+            return self.target_value(t, name, span);
+        }
+        if segs.len() == 1
+            && let Some((a, v)) = self.variant(name, want)
+        {
+            return self.target_value(Target::Variant(a, v), name, span);
+        }
+        self.trap(span, format!("`{}` is not known to the macro", src.ast.path_string(p)))
+    }
+    fn target_value(&mut self, t: Target, name: Symbol, span: Span) -> N {
+        match t {
+            Target::Variant(a, v) => {
+                let info = &self.ev.world.adt(a).variants[v as usize];
+                if info.shape == VariantShape::Unit {
+                    return self.push(Node::Const(Value::Enum(Variant { adt: a, name: info.name, fields: None })), span);
+                }
+                let func = self.constructor(a, v, info.name, info.names.len());
+                self.push(Node::Const(Value::Func(func)), span)
+            }
+            Target::Item(r) => match self.ev.world.item(r).kind {
+                ItemKind::Const { .. } => self.push(Node::Call(LazyFn { item: r, func: OnceCell::new() }, vec![]), span),
+                ItemKind::Fn(_) => {
+                    let f = self.ev.function(r);
+                    self.push(Node::Const(Value::Func(f)), span)
+                }
+                _ => self.trap(span, format!("`{name}` is not a value")),
+            },
+            Target::Type(StaticTy::Adt(a)) if !self.ev.world.adt(a).is_enum => {
+                let info = &self.ev.world.adt(a).variants[0];
+                match info.shape {
+                    VariantShape::Tuple => {
+                        let func = self.constructor(a, u32::MAX, info.name, info.names.len());
+                        self.push(Node::Const(Value::Func(func)), span)
+                    }
+                    _ => self.push(Node::Struct { adt: a, fields: vec![], base: None }, span),
+                }
+            }
+            _ => self.trap(span, format!("`{name}` is not a value")),
+        }
+    }
+    fn constructor(&mut self, adt: AdtId, variant: u32, name: Symbol, n: usize) -> Rc<Func> {
+        let nodes: Vec<Node> = (0..n as u32).map(Node::Local).collect();
+        let args: Vec<N> = (0..n as u32).collect();
+        let last = if variant == u32::MAX { Node::Struct { adt, fields: args.iter().map(|i| (*i, *i)).collect(), base: None } } else { Node::Variant { adt, name, args } };
+        let params = (0..n).map(|_| ParamInfo { name: sym::EMPTY, mode: Mode::Move, ty: TyLite::Any, default: None, pat: None }).collect();
+        let spans = vec![Span::NONE; n + 1];
+        Rc::new(Func { name, module: self.module, params, slots: n as u32, body: n as u32, nodes: nodes.into_iter().chain([last]).collect(), spans, fails: false, generator: false })
+    }
+
+    fn args(&mut self, src: Src, l: Range<Arg>) -> Vec<ArgN> {
+        src.ast.args[l].iter().map(|a| ArgN { mode: a.mode, name: a.name.sym, node: self.expr(src, a.value) }).collect()
+    }
+    fn opt(&mut self, src: Src, e: ExprId) -> Option<N> {
+        e.some().map(|e| self.expr(src, e))
+    }
+
+    pub fn expr(&mut self, src: Src, e: ExprId) -> N {
+        let want = self.want.take();
+        let Expr { kind, span } = src.ast.exprs[e];
+        let again = |c: &mut Self, e: ExprId| {
+            c.want = want;
+            c.expr(src, e)
+        };
+        let node = match kind {
+            ExprKind::Error => Node::Trap("this expression does not parse".into()),
+            ExprKind::Int { value, suffix } => {
+                let ty = IntTy::named(suffix.as_str()).unwrap_or(if value > i64::MAX as u64 { IntTy::U64 } else { IntTy::Lit });
+                Node::Const(Value::Int(Int { bits: value as i64, ty }))
+            }
+            ExprKind::Float { bits, .. } => Node::Const(Value::Float(f64::from_bits(bits))),
+            ExprKind::Bool(b) => Node::Const(Value::Bool(b)),
+            ExprKind::Char(c) => Node::Const(Value::Char(c)),
+            ExprKind::Byte(b) => Node::Const(Value::typed(b as i128, IntTy::U8)),
+            ExprKind::Str(s) => Node::Const(Value::str(s.as_str())),
+            ExprKind::ByteStr(s) => Node::Const(Value::list(s.as_str().chars().map(|c| Value::typed(c as i128, IntTy::U8)).collect())),
+            ExprKind::Interp(parts) => {
+                let parts = src.ast.interp[parts].iter().map(|p| match p {
+                    InterpPart::Lit(s) => InterpN::Lit(*s),
+                    InterpPart::Expr { value, spec } => InterpN::Expr(self.expr(src, *value), *spec),
+                });
+                Node::Interp(parts.collect())
+            }
+            ExprKind::Path(p) => return self.path_expr(src, e, p, want),
+            ExprKind::Unary(op, x) => Node::Unary(op, self.expr(src, x)),
+            ExprKind::Binary(op, a, b) => Node::Binary(op, self.expr(src, a), self.expr(src, b)),
+            ExprKind::Assign { op, place, value } => {
+                let place = self.expr(src, place);
+                Node::Assign(op, place, self.expr(src, value))
+            }
+            ExprKind::Cast(x, t) => {
+                let x = self.expr(src, x);
+                Node::Cast(x, self.ty(src, t))
+            }
+            ExprKind::Is(x, p) => {
+                let x = self.expr(src, x);
+                Node::Is(x, self.pattern(src, p))
+            }
+            ExprKind::Field(b, name) => {
+                if let Some(t) = self.target(src, b) {
+                    if let Some(t) = self.target(src, e) {
+                        return self.target_value(t, name.sym, span);
+                    }
+                    if let Target::Type(ty) = t {
+                        let n = Node::Static { ty, name: name.sym, nat: native::find(name.sym), args: vec![] };
+                        return self.push(n, span);
+                    }
+                    return self.trap(span, format!("`{}` is not known to the macro", name.sym));
+                }
+                Node::Field(self.expr(src, b), name.sym, native::find(name.sym))
+            }
+            ExprKind::Index(b, i) => Node::Index(self.expr(src, b), self.expr(src, i)),
+            ExprKind::Call { callee, args } => return self.call(src, callee, args, span, want),
+            ExprKind::Method { recv, name, args, .. } => {
+                if let Some(t) = self.target(src, recv) {
+                    return self.static_call(src, t, name.sym, args, span);
+                }
+                let recv = self.expr(src, recv);
+                Node::Method { recv, name: name.sym, nat: native::find(name.sym), args: self.args(src, args) }
+            }
+            ExprKind::Range { lo, hi, inclusive } => Node::Range(self.opt(src, lo), self.opt(src, hi), inclusive),
+            ExprKind::Struct { path, fields, base } => return self.struct_lit(src, path, fields, base, span, want),
+            ExprKind::Tuple(l) if l.is_empty() => Node::Const(Value::Unit),
+            ExprKind::Tuple(l) => Node::Tuple(src.ast.expr_lists[l].iter().map(|x| self.expr(src, *x)).collect()),
+            ExprKind::Array(l) => Node::List(src.ast.expr_lists[l].iter().map(|x| self.expr(src, *x)).collect()),
+            ExprKind::Repeat(v, n) => Node::Repeat(self.expr(src, v), self.expr(src, n)),
+            ExprKind::Paren(x) | ExprKind::Move(x) | ExprKind::Comptime(x) => return again(self, x),
+            ExprKind::Block { stmts, tail } => return self.block(src, stmts, tail, span, want),
+            ExprKind::If { cond, then, els } => {
+                let (c, t) = self.scoped(|s| (s.expr(src, cond), again(s, then)));
+                Node::If(c, t, els.some().map(|x| again(self, x)))
+            }
+            ExprKind::Match { scrut, arms, .. } => {
+                let s = self.expr(src, scrut);
+                Node::Match(s, self.arms(src, arms, want))
+            }
+            ExprKind::Loop { label, body } => {
+                let l = self.enter_loop(label.sym);
+                let b = self.expr(src, body);
+                self.cur().labels.pop();
+                Node::Loop(l, b)
+            }
+            ExprKind::While { label, cond, body, .. } => {
+                let l = self.enter_loop(label.sym);
+                let (c, b) = self.scoped(|s| (s.expr(src, cond), s.expr(src, body)));
+                self.cur().labels.pop();
+                Node::While(l, c, b)
+            }
+            ExprKind::For { label, pat, iter, body, .. } => {
+                let it = self.expr(src, iter);
+                let l = self.enter_loop(label.sym);
+                let (p, b) = self.scoped(|s| (s.pattern(src, pat), s.expr(src, body)));
+                self.cur().labels.pop();
+                Node::For(l, p, it, b)
+            }
+            ExprKind::Break { label, value } => match self.label(label.sym) {
+                Some(l) => Node::Break(l, self.opt(src, value)),
+                None => Node::Trap("`break` outside of a loop".into()),
+            },
+            ExprKind::Continue { label } => match self.label(label.sym) {
+                Some(l) => Node::Continue(l),
+                None => Node::Trap("`continue` outside of a loop".into()),
+            },
+            ExprKind::Return(v) => {
+                let t = if self.cx.len() == 1 { self.ret.clone() } else { TyLite::Any };
+                let v = v.some().map(|v| {
+                    let n = self.expr_as(src, v, &t);
+                    self.coerced(n, t)
+                });
+                Node::Return(v)
+            }
+            ExprKind::Fail(v) => {
+                let first = self.fails.first().copied();
+                self.want = first;
+                let saved = self.hints.len();
+                let fails = self.fails.clone();
+                self.hints.splice(0..0, fails.iter().copied());
+                let n = self.expr(src, v);
+                self.hints.drain(..fails.len());
+                debug_assert_eq!(saved, self.hints.len());
+                Node::Fail(n)
+            }
+            ExprKind::Yield(v) => {
+                self.cx[0].yields = true;
+                Node::Yield(self.expr(src, v))
+            }
+            ExprKind::Propagate(x) => Node::Propagate(self.expr(src, x)),
+            ExprKind::ToResult(x) => Node::ToResult(self.expr(src, x)),
+            ExprKind::Catch { value, arms } => {
+                let v = again(self, value);
+                Node::Catch(v, self.arms(src, arms, want))
+            }
+            ExprKind::Else { value, block } => {
+                let v = again(self, value);
+                Node::Else(v, again(self, block))
+            }
+            ExprKind::Closure { params, body, owned, .. } => {
+                let ps: Vec<ClosureParam> = src.ast.closure_params[params].to_vec();
+                return self.closure(src, &ps, body, owned, span);
+            }
+            ExprKind::Quote(range) => {
+                let ops = self.template(src, range, false);
+                Node::Quote(ops)
+            }
+            ExprKind::MacroCall { path, tokens } => return self.nested_macro(src, path, tokens, span),
+            ExprKind::Quant { .. } => Node::Trap("`forall` and `exists` cannot run".into()),
+        };
+        self.push(node, span)
+    }
+
+    fn enter_loop(&mut self, name: Symbol) -> u32 {
+        let c = self.cur();
+        let l = c.next_label;
+        c.next_label += 1;
+        c.labels.push((name, l));
+        l
+    }
+    fn label(&mut self, name: Symbol) -> Option<u32> {
+        let c = self.cur();
+        if name == sym::EMPTY { c.labels.last().map(|l| l.1) } else { c.labels.iter().rev().find(|l| l.0 == name).map(|l| l.1) }
+    }
+    fn arms(&mut self, src: Src, l: Range<Arm>, want: Option<AdtId>) -> Vec<ArmN> {
+        let mut out = vec![];
+        for a in &src.ast.arms[l] {
+            out.push(self.scoped(|s| {
+                let pat = s.pattern(src, a.pat);
+                let guard = s.opt(src, a.guard);
+                s.want = want;
+                ArmN { pat, guard, body: s.expr(src, a.body) }
+            }));
+        }
+        out
+    }
+    fn closure(&mut self, src: Src, ps: &[ClosureParam], body: ExprId, owned: bool, span: Span) -> N {
+        self.cx.push(Ctx::new(owned));
+        let mut params = vec![];
+        let slots: Vec<u32> = ps.iter().map(|_| self.declare(sym::EMPTY)).collect();
+        for (p, slot) in ps.iter().zip(slots) {
+            let ty = self.ty(src, p.ty);
+            let (name, mode, pat) = match src.ast.pats[p.pat].kind {
+                PatKind::Bind { name, mode, sub: PatId::NONE } => {
+                    self.cur().names.push((name.sym, slot));
+                    (name.sym, if mode == Mode::Read { p.mode } else { mode }, None)
+                }
+                _ => (sym::EMPTY, p.mode, Some(self.pattern(src, p.pat))),
+            };
+            params.push(ParamInfo { name, mode, ty, default: None, pat });
+        }
+        let body = self.expr(src, body);
+        let c = self.cx.pop().unwrap();
+        let func = Func { name: sym::EMPTY, module: self.module, params, slots: c.slots, body, nodes: c.nodes, spans: c.spans, fails: false, generator: false };
+        self.push(Node::Closure { func: Rc::new(func), captures: c.captures, owned }, span)
+    }
+    fn local_function(&mut self, src: Src, it: &Item, f: &FnDecl) -> Stm {
+        let slot = self.declare(it.name.sym);
+        self.cx.push(Ctx::new(false));
+        let saved = (std::mem::replace(&mut self.ret, TyLite::Any), std::mem::take(&mut self.fails));
+        self.ret = self.ty(src, f.ret);
+        self.fails = src.ast.ty_lists[f.fails].iter().filter_map(|t| self.ty(src, *t).adt()).collect();
+        let params = self.params(src, f.params);
+        let body = if f.body.is_none() { self.trap(it.span, "this function has no body") } else { self.expr(src, f.body) };
+        let c = self.cx.pop().unwrap();
+        self.ret = saved.0;
+        self.fails = saved.1;
+        let func = Func { name: it.name.sym, module: self.module, params, slots: c.slots, body, nodes: c.nodes, spans: c.spans, fails: !f.fails.is_empty(), generator: false };
+        let n = self.push(Node::Closure { func: Rc::new(func), captures: vec![], owned: false }, it.span);
+        Stm::Local(slot, n)
+    }
+    fn block(&mut self, src: Src, stmts: Range<dream_ast::Stmt>, tail: ExprId, span: Span, want: Option<AdtId>) -> N {
+        let (out, tail) = self.scoped(|s| {
+            let mut out = vec![];
+            for st in &src.ast.stmts[stmts] {
+                let x = s.stmt(src, st);
+                out.push(x);
+            }
+            s.want = want;
+            let t = s.opt(src, tail);
+            (out, t)
+        });
+        if out.is_empty()
+            && let Some(t) = tail
+        {
+            return t;
+        }
+        let scoped = out.iter().any(|s| matches!(s, Stm::Defer(_) | Stm::Provide(..)));
+        self.push(Node::Block { stmts: out, tail, scoped }, span)
+    }
+    fn stmt(&mut self, src: Src, st: &dream_ast::Stmt) -> Stm {
+        match st.kind {
+            StmtKind::Expr(e) => Stm::Expr(self.expr(src, e)),
+            StmtKind::Let { pat, ty, init, els, .. } => {
+                let t = self.ty(src, ty);
+                let init = init.some().map(|i| {
+                    let n = self.expr_as(src, i, &t);
+                    self.coerced(n, t)
+                });
+                let els = self.opt(src, els);
+                if let (PatKind::Bind { name, sub: PatId::NONE, .. }, Some(init), None) = (src.ast.pats[pat].kind, init, els) {
+                    let s = self.declare(name.sym);
+                    return Stm::Local(s, init);
+                }
+                Stm::Let { pat: self.pattern(src, pat), init, els }
+            }
+            StmtKind::Provide { service, value } => {
+                let v = self.expr(src, value);
+                let TyKind::Path(p) = src.ast.tys[service].kind else { return Stm::Expr(v) };
+                let segs: Vec<Symbol> = src.ast.segs[p.segs].iter().map(|s| s.name.sym).collect();
+                if segs == [sym::ALLOC] {
+                    return Stm::Expr(self.push(Node::Const(Value::Unit), st.span));
+                }
+                match self.ev.world.resolve_path(self.module, &segs) {
+                    Some(Def::Item(r)) => Stm::Provide(r, v),
+                    _ => Stm::Expr(self.trap(st.span, "unknown service")),
+                }
+            }
+            StmtKind::Defer(e) => Stm::Defer(self.expr(src, e)),
+            StmtKind::Assert { cond, .. } | StmtKind::Expect(cond) => {
+                let c = self.expr(src, cond);
+                let text = Symbol::intern(self.ev.world.sm.text(src.ast.exprs[cond].span));
+                Stm::Expr(self.push(Node::Assert(c, text), st.span))
+            }
+            StmtKind::Assume(_) => Stm::Expr(self.push(Node::Const(Value::Unit), st.span)),
+            StmtKind::Item(i) => {
+                let it = src.ast.items[i];
+                match it.kind {
+                    ItemKind::Fn(f) => self.local_function(src, &it, &f),
+                    ItemKind::Const { value, ty } => {
+                        let t = self.ty(src, ty);
+                        let n = self.expr_as(src, value, &t);
+                        let n = self.coerced(n, t);
+                        Stm::Local(self.declare(it.name.sym), n)
+                    }
+                    _ => Stm::Expr(self.trap(st.span, "declare this at module level to use it at compile time")),
+                }
+            }
+        }
+    }
+
+    fn call(&mut self, src: Src, callee: ExprId, args: Range<Arg>, span: Span, want: Option<AdtId>) -> N {
+        if let Some(t) = self.target(src, callee) {
+            match t {
+                Target::Item(r) if matches!(self.ev.world.item(r).kind, ItemKind::Fn(_)) => {
+                    let a = self.args(src, args);
+                    if let Some(n) = native::function(self.ev.world, r) {
+                        return self.push(Node::Static { ty: StaticTy::None, name: self.ev.world.item(r).name.sym, nat: n, args: a }, span);
+                    }
+                    return self.push(Node::Call(LazyFn { item: r, func: OnceCell::new() }, a), span);
+                }
+                Target::Variant(a, v) => return self.construct(src, a, v, args, span),
+                Target::Type(ty) => {
+                    if let StaticTy::Adt(a) = ty
+                        && self.ev.world.adt(a).variants[0].shape == VariantShape::Tuple
+                        && !self.ev.world.adt(a).is_enum
+                    {
+                        let vals = self.args(src, args);
+                        let fields = vals.iter().enumerate().map(|(i, x)| (i as u32, x.node)).collect();
+                        return self.push(Node::Struct { adt: a, fields, base: None }, span);
+                    }
+                    let name = Symbol::intern("new");
+                    let args = self.args(src, args);
+                    return self.push(Node::Static { ty, name, nat: native::find(name), args }, span);
+                }
+                _ => return self.trap(span, "this cannot be called"),
+            }
+        }
+        if let ExprKind::Path(p) = src.ast.exprs[callee].kind
+            && let Some(n) = src.ast.single_ident(p)
+            && self.local(n.sym).is_none()
+        {
+            if let Some((a, v)) = self.variant(n.sym, want) {
+                return self.construct(src, a, v, args, span);
+            }
+            let nat = native::find(n.sym);
+            let args = self.args(src, args);
+            return self.push(Node::Static { ty: StaticTy::None, name: n.sym, nat, args }, span);
+        }
+        let f = self.expr(src, callee);
+        let args = self.args(src, args);
+        self.push(Node::CallValue(f, args), span)
+    }
+    fn construct(&mut self, src: Src, a: AdtId, v: u32, args: Range<Arg>, span: Span) -> N {
+        let name = self.ev.world.adt(a).variants[v as usize].name;
+        let args = self.args(src, args).into_iter().map(|a| a.node).collect();
+        self.push(Node::Variant { adt: a, name, args }, span)
+    }
+    fn static_call(&mut self, src: Src, t: Target, name: Symbol, args: Range<Arg>, span: Span) -> N {
+        match t {
+            Target::Module(m) => {
+                let path: Vec<Symbol> = self.ev.world.path_of(Def::Module(m)).into_iter().chain([name]).collect();
+                let Some(d) = self.ev.world.absolute(&path, 0) else {
+                    let m = &self.ev.world.module(m).name;
+                    let message = format!("module `{m}` has no `{name}`");
+                    return self.trap(span, message);
+                };
+                match self.def_target(d) {
+                    Some(Target::Item(r)) => {
+                        let args = self.args(src, args);
+                        self.push(Node::Call(LazyFn { item: r, func: OnceCell::new() }, args), span)
+                    }
+                    Some(Target::Variant(a, v)) => self.construct(src, a, v, args, span),
+                    _ => self.trap(span, format!("`{name}` cannot be called")),
+                }
+            }
+            Target::Item(r) => match self.ev.world.item(r).kind {
+                ItemKind::Service { .. } => {
+                    let args = self.args(src, args);
+                    self.push(Node::Service { item: r, name, args }, span)
+                }
+                ItemKind::Const { .. } => {
+                    let recv = self.target_value(Target::Item(r), name, span);
+                    let args = self.args(src, args);
+                    self.push(Node::Method { recv, name, nat: native::find(name), args }, span)
+                }
+                _ => self.trap(span, format!("`{name}` cannot be called here at compile time")),
+            },
+            Target::Type(ty) => {
+                if let StaticTy::Adt(a) = ty
+                    && let Some(v) = self.ev.world.adt(a).variant(name)
+                    && self.ev.world.adt(a).is_enum
+                {
+                    return self.construct(src, a, v as u32, args, span);
+                }
+                let args = self.args(src, args);
+                self.push(Node::Static { ty, name, nat: native::find(name), args }, span)
+            }
+            Target::Variant(a, v) => {
+                let recv = self.target_value(Target::Variant(a, v), name, span);
+                let args = self.args(src, args);
+                self.push(Node::Method { recv, name, nat: native::find(name), args }, span)
+            }
+        }
+    }
+    fn struct_lit(&mut self, src: Src, path: Path, fields: Range<FieldInit>, base: ExprId, span: Span, want: Option<AdtId>) -> N {
+        let segs: Vec<Symbol> = src.ast.segs[path.segs].iter().map(|s| s.name.sym).collect();
+        let name = segs[segs.len() - 1];
+        let w = self.ev.world;
+        let found = if name == sym::SELF_TYPE {
+            self.self_ty.map(|a| (a, None))
+        } else {
+            match w.resolve_path(self.module, &segs) {
+                Some(Def::Item(r)) => w.adt_of.get(&r).map(|a| (*a, None)),
+                Some(Def::Variant(a, v)) => Some((a, Some(v))),
+                _ => None,
+            }
+            .or_else(|| self.variant(name, want).map(|(a, v)| (a, Some(v))))
+            .or_else(|| (0..w.adts.len()).map(|i| AdtId(i as u32)).find(|a| !w.adt(*a).is_enum && w.adt(*a).name == name).map(|a| (a, None)))
+        };
+        let Some((adt, variant)) = found else {
+            return self.trap(path.span, format!("`{name}` is not known to the macro"));
+        };
+        let info = &w.adt(adt).variants[variant.unwrap_or(0) as usize];
+        let mut out = vec![];
+        for f in &src.ast.field_inits[fields] {
+            let Some(i) = info.names.iter().position(|n| *n == f.name.sym) else {
+                return self.trap(f.name.span, format!("`{name}` has no field `{}`", f.name.sym));
+            };
+            let t = Compiler::field_type(self.ev, adt, variant.unwrap_or(0) as usize, i);
+            let n = self.expr_as(src, f.value, &t);
+            out.push((i as u32, self.coerced(n, t)));
+        }
+        let node = match variant {
+            None => Node::Struct { adt, fields: out, base: self.opt(src, base) },
+            Some(v) => Node::RecordVariant { adt, variant: v, fields: out },
+        };
+        self.push(node, span)
+    }
+
+    fn literal(&mut self, src: Src, e: ExprId) -> Option<Value> {
+        Some(match src.ast.exprs[e].kind {
+            ExprKind::Int { value, .. } => Value::int(value as i64),
+            ExprKind::Float { bits, .. } => Value::Float(f64::from_bits(bits)),
+            ExprKind::Bool(b) => Value::Bool(b),
+            ExprKind::Char(c) => Value::Char(c),
+            ExprKind::Byte(b) => Value::int(b as i64),
+            ExprKind::Str(s) => Value::str(s.as_str()),
+            ExprKind::ByteStr(s) => Value::list(s.as_str().chars().map(|c| Value::int(c as i64)).collect()),
+            ExprKind::Unary(UnOp::Neg, x) => match self.literal(src, x)? {
+                Value::Int(i) => Value::int(i.bits.wrapping_neg()),
+                Value::Float(f) => Value::Float(-f),
+                _ => return None,
+            },
+            ExprKind::Path(p) => {
+                let segs: Vec<Symbol> = src.ast.segs[p.segs].iter().map(|s| s.name.sym).collect();
+                let Some(Def::Item(r)) = self.ev.world.resolve_path(self.module, &segs) else { return None };
+                if !matches!(self.ev.world.item(r).kind, ItemKind::Const { .. }) {
+                    return None;
+                }
+                self.ev.constant(r).ok()?
+            }
+            _ => return None,
+        })
+    }
+    fn patterns(&mut self, src: Src, l: Range<PatId>) -> Vec<Pt> {
+        src.ast.pat_lists[l].iter().map(|p| self.pattern(src, *p)).collect()
+    }
+    fn pattern(&mut self, src: Src, p: PatId) -> Pt {
+        match src.ast.pats[p].kind {
+            PatKind::Error | PatKind::Wild | PatKind::MacroCall { .. } => Pt::Wild,
+            PatKind::Bind { name, sub, .. } => {
+                let s = self.declare(name.sym);
+                Pt::Bind(s, sub.some().map(|s| Box::new(self.pattern(src, s))))
+            }
+            PatKind::Lit(e) => self.literal(src, e).map_or(Pt::Or(vec![]), Pt::Const),
+            PatKind::Range { lo, hi, inclusive } => {
+                let lo = lo.some().and_then(|e| self.literal(src, e));
+                let hi = hi.some().and_then(|e| self.literal(src, e));
+                Pt::Range(lo, hi, inclusive)
+            }
+            PatKind::Tuple(l) => Pt::Tuple(self.patterns(src, l)),
+            PatKind::Seq { before, rest, after } => {
+                let b = self.patterns(src, before);
+                let r = rest.map(|r| Box::new(r.some().map_or(Pt::Wild, |r| self.pattern(src, r))));
+                Pt::Seq(b, r, self.patterns(src, after))
+            }
+            PatKind::Path(path) => {
+                let segs: Vec<Symbol> = src.ast.segs[path.segs].iter().map(|s| s.name.sym).collect();
+                if let Some(Def::Item(r)) = self.ev.world.resolve_path(self.module, &segs)
+                    && matches!(self.ev.world.item(r).kind, ItemKind::Const { .. })
+                {
+                    return self.ev.constant(r).map_or(Pt::Or(vec![]), Pt::Const);
+                }
+                Pt::Name(segs[segs.len() - 1], vec![])
+            }
+            PatKind::TupleVariant { path, pats } => {
+                let name = src.ast.segs[path.segs].last().unwrap().name.sym;
+                Pt::Name(name, self.patterns(src, pats))
+            }
+            PatKind::Record { path, fields, .. } => {
+                let name = src.ast.segs[path.segs].last().unwrap().name.sym;
+                Pt::Record(name, src.ast.field_pats[fields].iter().map(|f| (f.name.sym, self.pattern(src, f.pat))).collect())
+            }
+            PatKind::Or(l) => {
+                let pats: Vec<PatId> = src.ast.pat_lists[l].to_vec();
+                let start = self.cur().names.len();
+                let first = self.pattern(src, pats[0]);
+                let bound: Vec<(Symbol, u32)> = self.cur().names[start..].to_vec();
+                let mut out = vec![first];
+                for p in &pats[1..] {
+                    let at = self.cur().names.len();
+                    let mut q = self.pattern(src, *p);
+                    let fresh = self.cur().names.split_off(at);
+                    let map: Vec<(u32, u32)> = fresh.iter().filter_map(|(n, s)| bound.iter().find(|b| b.0 == *n).map(|b| (*s, b.1))).collect();
+                    rename(&mut q, &map);
+                    out.push(q);
+                }
+                Pt::Or(out)
+            }
+        }
+    }
+
+    fn nested_macro(&mut self, src: Src, path: Path, tokens: TokenRange, span: Span) -> N {
+        let toks: Vec<Token> = src.toks[tokens.range()].to_vec();
+        let name = src.ast.segs[path.segs].last().unwrap().name.sym;
+        let Ok(out) = self.ev.expand_inside(self.module, name, &toks, span) else {
+            return self.trap(span, "a macro used by this function failed");
+        };
+        let mut ast = Ast { file: src.ast.file, ..Default::default() };
+        let (root, diags) = dream_parse::parse_fragment(&mut ast, &out, |p| p.block_contents());
+        if !diags.is_empty() {
+            return self.trap(span, format!("the code made by `{name}!` does not parse: {}", diags[0].msg));
+        }
+        let mut s = crate::settle::Settler { world: self.ev.world, marks: &self.ev.marks, names: &mut self.names, call: self.module, diags: vec![] };
+        s.run(&mut ast, &Default::default());
+        if let Some(d) = s.diags.pop() {
+            return self.trap(span, d.msg);
+        }
+        let toks = std::mem::take(&mut ast.tokens);
+        self.expr(Src { ast: &ast, toks: &toks }, root)
+    }
+
+    fn template(&mut self, src: Src, range: TokenRange, commas: bool) -> Vec<Op> {
+        let toks = src.toks;
+        let mut out = vec![];
+        let mut nesting: Vec<bool> = vec![commas];
+        let mut i = range.start as usize;
+        let end = range.end as usize;
+        while i < end {
+            let t = toks[i];
+            if t.kind != TokenKind::Dollar || i + 1 >= end {
+                if t.kind.is_open() {
+                    nesting.push(t.kind != TokenKind::LBrace);
+                } else if t.kind.is_close() && nesting.len() > 1 {
+                    nesting.pop();
+                }
+                let plain = t.kind != TokenKind::Ident || matches!(t.sym(), sym::SELF_VALUE | sym::SELF_TYPE | sym::UNDERSCORE | sym::RESULT | sym::OLD);
+                let word = !t.kind.is_open() && matches!(t.sym(), sym::ONCE | sym::VIEW | sym::LINEAR | sym::TEST | sym::LAW | sym::BY | sym::ANY | sym::EXPECT);
+                let contextual = word && i + 1 < end && matches!(toks[i + 1].kind, TokenKind::Ident | TokenKind::KwFn | TokenKind::Str | TokenKind::KwStruct | TokenKind::LBracket | TokenKind::Dollar);
+                let member = i > range.start as usize && toks[i - 1].kind == TokenKind::Dot;
+                out.push(if plain || contextual || member { Op::Token(t) } else { Op::Name(t) });
+                i += 1;
+                continue;
+            }
+            let next = toks[i + 1];
+            let here = *nesting.last().unwrap() || i > range.start as usize && toks[i - 1].kind == TokenKind::Lt;
+            match next.kind {
+                TokenKind::KwFor => {
+                    let mut ast = Ast::default();
+                    let mut p = dream_parse::Parser::new(&mut ast, toks, TokenRange { start: i as u32 + 2, end: end as u32 });
+                    let head = p.for_head();
+                    let at = p.position();
+                    let Some((pat, iter)) = head.ok().filter(|_| at < end && toks[at].kind == TokenKind::LBrace) else {
+                        return self.bad_template(next.span(), "write `$for x in xs { ... }`");
+                    };
+                    let inner = Src { ast: &ast, toks };
+                    let iter = self.expr(inner, iter);
+                    let close = toks[at].close_index();
+                    let (pat, body) = self.scoped(|s| (s.pattern(inner, pat), s.template(src, TokenRange { start: at as u32 + 1, end: close as u32 }, here)));
+                    out.push(Op::For { pat, iter, body, commas: here, at: t });
+                    i = close + 1;
+                }
+                TokenKind::KwIf => {
+                    let mut arms = vec![];
+                    let mut els = vec![];
+                    let mut from = i + 2;
+                    loop {
+                        let mut ast = Ast::default();
+                        let mut p = dream_parse::Parser::new(&mut ast, toks, TokenRange { start: from as u32, end: end as u32 });
+                        let cond = p.head_expr();
+                        let at = p.position();
+                        let Some(cond) = cond.ok().filter(|_| at < end && toks[at].kind == TokenKind::LBrace) else {
+                            return self.bad_template(next.span(), "write `$if cond { ... } else { ... }`");
+                        };
+                        let close = toks[at].close_index();
+                        arms.push(self.scoped(|s| {
+                            let c = s.expr(Src { ast: &ast, toks }, cond);
+                            (c, s.template(src, TokenRange { start: at as u32 + 1, end: close as u32 }, here))
+                        }));
+                        i = close + 1;
+                        if i >= end || toks[i].kind != TokenKind::KwElse {
+                            break;
+                        }
+                        if i + 1 < end && toks[i + 1].kind == TokenKind::KwIf {
+                            from = i + 2;
+                            continue;
+                        }
+                        if i + 1 < end && toks[i + 1].kind == TokenKind::LBrace {
+                            let close = toks[i + 1].close_index();
+                            els = self.scoped(|s| s.template(src, TokenRange { start: i as u32 + 2, end: close as u32 }, here));
+                            i = close + 1;
+                        }
+                        break;
+                    }
+                    out.push(Op::If { arms, els, at: t });
+                }
+                TokenKind::LParen => {
+                    let close = next.close_index();
+                    let mut ast = Ast::default();
+                    let mut p = dream_parse::Parser::new(&mut ast, toks, TokenRange { start: i as u32 + 2, end: close as u32 });
+                    let e = p.expr();
+                    let whole = p.position() == close;
+                    let Some(e) = e.ok().filter(|_| whole) else { return self.bad_template(next.span(), "`$( )` takes one expression") };
+                    let node = self.expr(Src { ast: &ast, toks }, e);
+                    let name = names_something(toks, range, i, close + 1);
+                    out.push(Op::Splice { node, fields: vec![], name, commas: here, at: t });
+                    i = close + 1;
+                }
+                TokenKind::Dollar => {
+                    out.push(Op::Token(t));
+                    i += 2;
+                }
+                TokenKind::Ident => {
+                    let node = match self.local(next.sym()) {
+                        Some(n) => self.push(n, next.span()),
+                        None => {
+                            let mut ast = Ast::default();
+                            let mut p = dream_parse::Parser::new(&mut ast, toks, TokenRange { start: i as u32 + 1, end: i as u32 + 2 });
+                            let e = p.expr().unwrap();
+                            self.expr(Src { ast: &ast, toks }, e)
+                        }
+                    };
+                    let mut j = i + 2;
+                    let mut fields = vec![];
+                    while j + 1 < end && toks[j].kind == TokenKind::Dot && !toks[j].nl && toks[j + 1].kind == TokenKind::Ident && !(j + 2 < end && toks[j + 2].kind == TokenKind::LParen) {
+                        fields.push((toks[j], toks[j + 1]));
+                        j += 2;
+                    }
+                    let name = names_something(toks, range, i, j);
+                    out.push(Op::Splice { node, fields, name, commas: here, at: Token { nl: t.nl, ws: t.ws, ..next } });
+                    i = j;
+                }
+                k if k.is_keyword() => return self.bad_template(next.span(), "only `$for` and `$if` are directives inside `quote`"),
+                _ => {
+                    out.push(Op::Token(t));
+                    i += 1;
+                }
+            }
+        }
+        out
+    }
+    fn bad_template(&mut self, span: Span, msg: &str) -> Vec<Op> {
+        let node = self.trap(span, msg);
+        let at = Token::synth(TokenKind::Dollar, sym::EMPTY, span);
+        vec![Op::Splice { node, fields: vec![], name: false, commas: false, at }]
+    }
+}
+
+fn names_something(toks: &[Token], range: TokenRange, dollar: usize, after: usize) -> bool {
+    use TokenKind::*;
+    let start = range.start as usize;
+    let before = if dollar > start { toks[dollar - 1].kind } else { Eof };
+    if matches!(before, Dot | KwFn | KwStruct | KwEnum | KwTrait | KwService | KwConst | KwType | KwLet | KwVar | KwMut | KwMacro | KwUse | At) {
+        return true;
+    }
+    if after >= range.end as usize {
+        return false;
+    }
+    let next = toks[after];
+    match next.kind {
+        LParen => !next.ws,
+        Colon => {
+            let opened = (start..dollar).rev().find(|i| toks[*i].kind.is_open() && toks[*i].close_index() > dollar);
+            opened.is_some() || before == Eof || toks[dollar].nl
+        }
+        Bang => after + 1 < range.end as usize && toks[after + 1].kind == LBrace,
+        LBrace => before != KwIf && before != KwMatch && before != KwWhile && before != KwIn,
+        _ => false,
+    }
+}
+
+fn rename(p: &mut Pt, map: &[(u32, u32)]) {
+    match p {
+        Pt::Bind(s, sub) => {
+            if let Some((_, to)) = map.iter().find(|m| m.0 == *s) {
+                *s = *to;
+            }
+            if let Some(q) = sub {
+                rename(q, map);
+            }
+        }
+        Pt::Tuple(l) | Pt::Or(l) | Pt::Name(_, l) => l.iter_mut().for_each(|q| rename(q, map)),
+        Pt::Seq(a, r, b) => {
+            a.iter_mut().chain(b).for_each(|q| rename(q, map));
+            if let Some(q) = r {
+                rename(q, map);
+            }
+        }
+        Pt::Record(_, l) => l.iter_mut().for_each(|q| rename(&mut q.1, map)),
+        Pt::Wild | Pt::Const(_) | Pt::Range(..) => {}
+    }
+}

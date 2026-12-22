@@ -7,6 +7,7 @@ pub use std.hash.{Hash, Hasher}
 pub use std.io.{Err, Out}
 pub use std.json.derive_json
 pub use std.iter.Iter
+pub use std.macros.{Attr, Code, Field, MacroError, Parser, Span, Token, TokenKind, Tokens, Type, TypeKind, Variant}
 pub use std.map.{Map, Set}
 pub use std.math
 pub use std.mem.{replace, swap, take}
