@@ -352,6 +352,12 @@ impl Body {
     }
     @inline
     pub fn ended(self) -> bool { self.place == Done }
+    pub fn skip(mut self, count: usize)
+        requires self.framing != Chunked && self.left >= count as u64
+    {
+        if self.framing != UntilEnd { self.left -= count as u64 }
+        if self.left == 0 { self.place = Done }
+    }
     fn count_extra(mut self)
         fails Refused
     {

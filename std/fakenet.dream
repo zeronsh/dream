@@ -231,6 +231,9 @@ impl FakeNet {
     {
         self.world.change(|mut w| w.faults.push(Fault { step, left: after, error }))
     }
+    pub fn stop_failing(self) {
+        self.world.change(|mut w| w.faults.clear())
+    }
     pub fn add_name(self, name: str, ip: Ip)
         needs Alloc
     {
