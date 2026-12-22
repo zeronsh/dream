@@ -64,6 +64,13 @@ fn long_sums_of_values_that_are_all_live() {
 }
 
 #[test]
+fn products_of_hundreds_of_calls() {
+    let low = "struct Low\nfn low(n: u32) -> i32\n    fails Low\n{\n    if n == 0 { fail Low }\n    n as i32 & 1\n}\n";
+    let product = vec!["low(n)?"; 400].join(" * ");
+    compiles_in_time("products", &format!("{low}fn product(n: u32) -> i32\n    fails Low\n{{\n    {product}\n}}\n"), "    Out.println(\"{product(seed) else { 4 }}\")\n");
+}
+
+#[test]
 fn a_hundred_thousand_errors_on_one_line() {
     let strings = format!("const TEXT: str = {}0{}", "\"{".repeat(100_000), "}\"".repeat(100_000));
     let brackets = format!("const SIZE: usize{} = 0", "[0]".repeat(100_000));

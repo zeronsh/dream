@@ -247,6 +247,8 @@ fn sat_mul(a: i128, b: i128) -> i128 {
     }
     a.checked_mul(b).unwrap_or(if neg { NEG_INF } else { INF })
 }
+const MOST_FACTORS: usize = 12;
+
 pub fn mul_range(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
     let c = [sat_mul(a.0, b.0), sat_mul(a.0, b.1), sat_mul(a.1, b.0), sat_mul(a.1, b.1)];
     (*c.iter().min().unwrap(), *c.iter().max().unwrap())
@@ -638,9 +640,14 @@ impl Arena {
     }
 
     fn mul_atoms(&mut self, a: T, b: T) -> T {
+        let factors = |s: &Self, t: T| if s.op(t) == Op::Mul { s.args(t).len() } else { 1 };
         let mut f = vec![];
-        for t in [a, b] {
-            if self.op(t) == Op::Mul { f.extend_from_slice(self.args(t)) } else { f.push(t) }
+        if factors(self, a) + factors(self, b) > MOST_FACTORS {
+            f.extend([a, b]);
+        } else {
+            for t in [a, b] {
+                if self.op(t) == Op::Mul { f.extend_from_slice(self.args(t)) } else { f.push(t) }
+            }
         }
         f.sort();
         let mut r = (1, 1);
