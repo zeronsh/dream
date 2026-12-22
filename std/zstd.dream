@@ -344,6 +344,7 @@ pub struct UnzstdStream {
 struct Decoder {
     at: usize = 0
     skipped: usize = 0
+    begun: bool = false
     in_frame: bool = false
     out: Vec<u8> = []
     to: usize = 0
@@ -475,8 +476,12 @@ impl Decoder {
             }
             if !ended && !self.has_next(data) { return false }
             if !self.in_frame {
-                if self.at >= data.len { return true }
+                if self.at >= data.len {
+                    if !self.begun { fail Truncated }
+                    return true
+                }
                 self.frame(data)?
+                self.begun = true
                 continue
             }
             self.make_room()
@@ -1023,7 +1028,7 @@ test "zstd data of every kind of block" {
 test "damaged zstd data is an error" {
     let packed = of_text("KLUv/WTSBG0IACZWNQ+ge4xsssv/G9M0TQr/XxEvADAAMQBLMZEXd/Xs03w1MVvvzVeeqfLaAiIIldAxoHzaekTrbMfcR1+Pr5yH7Xpv+Jq2HI2N3GutYjZ3pq9kx2UyRCAqIXCG2Tav5nRXX73Ou/2v12j4/Gat/OdDhKESOsAI99y9/qxrZgoZIhhVQCrYC3H9ustOv1PGfz/UT39MU0VGv1XIEKGoBBDRw3XOa/F2GwfomEIGEMiW/RLbHTn3LnndmTX3/THZ2XOp/jGFDAHC6Wzm52Wm17m3qYjO7sbNATSoETBf/r8H4McRMAQNQmAIiZA4AiIkQucHR3Ywde/w5y/v2ootWQCfBSg8JVPJL/ONYtMfOIjLTA==")
     let text = sample()
-    for n in 1..packed.len { expect (try unzstd(packed[..n])) is Err(_) }
+    for n in 0..packed.len { expect (try unzstd(packed[..n])) is Err(_) }
     for at in 0..packed.len {
         for bit in 0..8u32 {
             provide Alloc = Arena {}

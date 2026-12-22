@@ -465,6 +465,7 @@ impl Inflater {
         if !is_gzip(head) || head[2] != 8 { fail NotGzip }
         if head.len < 18 { fail Truncated }
         let flags = head[3]
+        if flags & 0xe0 != 0 { fail NotGzip }
         var at = 10usize
         if flags & 4 != 0 { at += 2 + head[10] as usize + head[11] as usize * 256 }
         for flag in [8u8, 16] {
@@ -693,7 +694,12 @@ test "gzip data of every kind of block" {
 test "damaged gzip data is an error" {
     let packed = of_text("H4sIAAAAAAACA3XUS27EIBAE0Kv4CMZ/H6fpP9x/H0aaaJR4SvU2iA2oWu1Gop2pV83gKj4OvSV3E86QIB5Hkr5Nv9kfOR45H7keuR8pM1amRuaqVKXl67UhLGo5nkZVzdichbVlln36OLATu7AbWmasYMtL1u4aRN1HFRxVew8zT4uWmikezcOIlmN6O7ELu6F1xgq2YOubG6eP0kTCR2lqrYVzcDhFmLfmWRtXXc/p5cJuaJuxgi3Yim0frSY7j6kU7ilduWbv7FprSkitrTfmFrxd03ZD+4wVbMFWbMP2P4hMvY8RDPfRVaYns4pVkzGgRM37uJA45gkq2IKt2Ibt2PFfV20yPuSv3saqU/dM89GYiXOOTSg13egs03cLtmIbtmMHdn7xAx0OKI3SBQAA")
     let text = sample()
-    for n in 0..packed.len { expect n == 0 || (try gunzip(packed[..n])) is Err(_) }
+    for n in 0..packed.len { expect (try gunzip(packed[..n])) is Err(_) }
+    for bit in 5..8u32 {
+        var reserved = packed.clone()
+        reserved[3] = 1 << bit
+        expect (try gunzip(reserved)) is Err(NotGzip)
+    }
     for at in 0..packed.len {
         for bit in 0..8u32 {
             provide Alloc = Arena {}

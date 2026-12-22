@@ -392,6 +392,18 @@ fn dawk_answers_as_recorded() {
 }
 
 #[test]
+fn dawk_tells_times_of_the_zone_or_of_greenwich() {
+    let dawk = scratch().join("dawk-in-a-zone");
+    dream(&["build", "apps/dawk/main.dream", "-o", dawk.to_str().unwrap()]);
+    let program = r#"BEGIN {
+        print strftime("%H %Z", 0), strftime("%H %Z", 0, 0), strftime("%H %Z", 0, ""), strftime("%H %Z", 0, 1), strftime("%H %Z", 0, "a")
+        print mktime("2026 07 01 0 0 0"), mktime("2026 07 01 0 0 0", 0), mktime("2026 07 01 0 0 0", 1)
+    }"#;
+    let ran = Command::new(&dawk).arg(program).env("TZ", "EST5EDT,M3.2.0,M11.1.0").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "19 EST 19 EST 19 EST 00 GMT 00 GMT\n1782878400 1782878400 1782864000\n");
+}
+
+#[test]
 fn dawk_gives_back_what_it_no_longer_needs() {
     let dawk = scratch().join("dawk-that-runs-long");
     dream(&["build", "--release", "apps/dawk/main.dream", "-o", dawk.to_str().unwrap()]);

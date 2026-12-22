@@ -110,6 +110,7 @@ pub struct Machine {
     built: Vec<u8> = []
     cases: Cases = Cases {}
     zone: Zone = Zone {}
+    greenwich: Zone = Zone {}
     knows_zone: bool = false
     arguments: Vec<usize> = []
     formats: Vec<Format> = []
@@ -1811,7 +1812,8 @@ impl Machine {
                 self.learn_zone()
                 let page = page_of(self.owned, self.own, self.main.buffer)
                 let text = show(self.texts, page, self.number_style, mut self.first, self.cells[a])
-                time_of(text, self.zone)
+                let utc = count > 1 && self.truth(self.cells[self.arguments[1]])
+                if utc { time_of(text, self.greenwich) } else { time_of(text, self.zone) }
             }
             _ => 0.0
         }
@@ -1823,6 +1825,7 @@ impl Machine {
         if self.knows_zone { return }
         self.knows_zone = true
         self.zone = Zone.local()
+        self.greenwich = Zone.fixed("GMT", 0)
     }
     fn write_time(mut self, count: usize)
         needs Alloc, Fs, Env, Clock
@@ -1840,7 +1843,12 @@ impl Machine {
             Clock.time()
         }
         self.built.clear()
-        time.write(mut self.built, form, self.zone)
+        let utc = count > 2 && self.truth(self.cells[self.arguments[2]])
+        if utc {
+            time.write(mut self.built, form, self.greenwich)
+        } else {
+            time.write(mut self.built, form, self.zone)
+        }
     }
 
     @noinline
