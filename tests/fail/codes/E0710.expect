@@ -1,0 +1,13 @@
+error[E0710]: cannot prove the `invariant` of the `Range` changed by the function that ends here
+ --> tests/fail/codes/E0710.dream:7:36
+  |
+4 |     invariant lo <= hi
+  |               -------- this must hold
+...
+7 | fn start_at(mut r: Range, lo: i64) { r.lo = lo }
+  |                                    ^^^^^^^^^^^^^
+  = of `r`
+  = missing: `r.lo <= r.hi`
+  = not excluded: r.lo = 0, r.hi = -1
+
+1 error; `dream explain E0710` tells more

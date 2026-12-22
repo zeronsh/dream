@@ -103,9 +103,13 @@ impl Resolver {
         self.plain = if had_self && it.kind is Function(_) { Some(it.name) } else { None }
         match it.kind {
             Function(f) => self.function(f)
-            Struct { generics, fields, .. } => {
+            Struct { generics, fields, invariants, .. } => {
                 self.declare(generics)
-                self.fields(self.tree.fields.of(fields))
+                let fields = self.tree.fields.of(fields)
+                self.fields(fields)
+                self.locals.push(SELF_VALUE)
+                for f in fields { self.locals.push(f.name.symbol) }
+                for e in self.tree.expr_lists.of(invariants) { self.expr(e) }
             }
             Enum { generics, variants } => {
                 self.declare(generics)

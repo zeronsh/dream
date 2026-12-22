@@ -232,7 +232,7 @@ impl<'p> Ops<'p> {
         let v = self.eval(fr, e);
         self.stored(v, fr.ty(e), fr.math)
     }
-    fn quantify(&mut self, vars: &[T], body: T) -> T {
+    pub fn quantify(&mut self, vars: &[T], body: T) -> T {
         if self.ar.op(body) == Op::Forall && vars.len() == 1 {
             let (_, n) = self.ar.forall_shape(body);
             let ks = self.ar.bvar_kinds(body);

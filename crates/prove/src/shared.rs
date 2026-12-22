@@ -16,6 +16,7 @@ pub struct Ids {
     pub eq: DefId,
     pub ord: DefId,
     pub iter: DefId,
+    pub clone: DefId,
     pub sorted: DefId,
     pub permutation: DefId,
 }
@@ -36,6 +37,7 @@ pub struct Shared<'p> {
     demands: Slots<bool>,
     pub lawful: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub terminates: Mutex<FxHashMap<DefId, crate::law::Answer>>,
+    pub any_invariant: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -78,6 +80,7 @@ impl<'p> Shared<'p> {
             eq: id(sym::EQ),
             ord: id(sym::ORD),
             iter: id(sym::ITER),
+            clone: id(Symbol::intern("Clone")),
             sorted: id(sym::SORTED),
             permutation: id(sym::PERMUTATION),
         };
@@ -86,7 +89,8 @@ impl<'p> Shared<'p> {
             let i = d.0 as usize;
             std_modules[i] = if def.parent.is_some() { def.parent < d && std_modules[def.parent.0 as usize] || def.parent > d && climbs_to_std(p, d) } else { def.name == sym::STD };
         }
-        Shared { p, ids, std_modules, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), lawful: Mutex::default(), terminates: Mutex::default(), before: None }
+        let any_invariant = p.adts.iter().any(|a| a.1.invariant.is_some());
+        Shared { p, any_invariant, ids, std_modules, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), lawful: Mutex::default(), terminates: Mutex::default(), before: None }
     }
     pub fn settled(&self) -> Option<&'p Settled> {
         self.before.as_ref().map(|b| b.settled).filter(|s| s.paths.len() == self.p.defs.len())
@@ -145,6 +149,10 @@ impl<'p> Shared<'p> {
                 _ => false,
             })
             || promises()
+            || self.touches_invariants(b)
+    }
+    pub fn touches_invariants(&self, b: &Body) -> bool {
+        self.any_invariant && (b.exprs.raw.iter().any(|e| self.may_carry(e.ty)) || b.locals.iter().any(|l| self.may_carry(l.ty)))
     }
 
     pub fn contracts(&self, def: DefId, targs: Tys) -> Vec<Source<'p>> {

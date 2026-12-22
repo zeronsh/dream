@@ -191,9 +191,10 @@ impl Dump<'_> {
                     }
                     d.opt_expr("body", f.body);
                 }
-                ItemKind::Struct { generics, fields, .. } => {
+                ItemKind::Struct { generics, fields, invariants, .. } => {
                     d.generics(generics);
                     d.fields(fields);
+                    d.ast.expr_lists[invariants].iter().for_each(|e| d.opt_expr("invariant", *e));
                 }
                 ItemKind::Enum { generics, variants } => {
                     d.generics(generics);

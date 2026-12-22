@@ -1,0 +1,25 @@
+struct Range {
+    lo: i64
+    hi: i64
+    invariant lo <= hi
+}
+
+fn read(r: Range, xs: [i64], i: usize) -> i64
+    requires i < xs.len
+{
+    xs[i] + r.lo
+}
+
+fn at_run_time(mut r: Range, xs: [i64]) {
+    assert read(r, xs, 9) == 5
+    r.lo = r.hi +% 1
+    if xs.len > 0 { assert read(r, xs, 0) == 5 }
+    r.lo = r.hi
+}
+
+enum Shape {
+    Dot
+    Line { from: i64, to: i64, invariant from <= to }
+}
+
+fn main() {}

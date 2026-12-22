@@ -1,0 +1,40 @@
+21: E0710 cannot prove the `invariant` of the `Range` built here
+23: E0710 cannot prove the `invariant` of the `Range` built here
+25: E0710 cannot prove the `invariant` of the `Range` changed by the function that ends here
+29: E0710 cannot prove the `invariant` of the `Range` changed by the function that ends here
+37: E0710 cannot prove the `invariant` of the `Range` left behind by the failure here
+45: E0710 cannot prove the `invariant` of the `Range` left behind by the failure here
+51: E0710 cannot prove the `invariant` of the `Range` changed by the function that ends here
+60: E0710 cannot prove the `invariant` of the `Range` left behind by the failure here
+70: E0710 cannot prove the `invariant` of the `Range` left behind by the failure here
+73: E0710 cannot prove the `invariant` of the `Range` returned here
+81: E0710 cannot prove the `invariant` of the `Range` handed on here
+87: E0710 cannot prove the `invariant` of the `Range` handed on here
+97: E0710 cannot prove the `invariant` of the `Range` handed on here
+105: E0710 cannot prove the `invariant` of the `Range` changed by the function that ends here
+109: E0710 cannot prove the `invariant` of the `Range` captured here
+115: E0710 cannot prove the `invariant` of the `Range` changed by the function that ends here
+120: E0710 cannot prove the `invariant` of the `Range` returned here
+130: E0710 cannot prove the `invariant` of the `Range` that others see at this `yield`
+135: E0710 cannot prove the `invariant` of the `Range` that others see at this `yield`
+140: E0710 cannot prove the `invariant` of the `Range` that a `defer` uses
+144: E0710 cannot prove the `invariant` of the `Range` that a `defer` uses
+146: E0710 cannot prove the `invariant` of the `Range` changed by the function that ends here
+154: E0710 cannot prove the `invariant` of the `Range` built here
+156: E0710 cannot prove the `invariant` of the `Range` returned here
+166: E0710 cannot prove the `invariant` of the `Range` handed on here
+170: E0710 cannot prove the `invariant` of the `Range` built here
+172: E0710 cannot prove the `invariant` of the `Range` built here
+176: E0710 cannot prove the `invariant` of the `Range` changed by the function that ends here
+191: E0710 cannot prove the `invariant` of the `Range` changed here through a view, which must keep it at every step
+199: E0710 cannot prove the `invariant` of the `Range` handed on here
+207: E0710 cannot prove the `invariant` of the `Range` handed on here
+214: open assert
+214: E0710 cannot prove the `invariant` of the `Range` handed on here
+222: E0710 cannot prove the `invariant` of the `Range` handed on here
+236: E0710 cannot prove the `invariant` of the `Tree` changed by the function that ends here
+252: E0710 cannot prove the `invariant` of the `Range` handed on here
+258: E0710 cannot prove the `invariant` of the `Range` returned here
+271: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+271: open assert
+273: E0710 cannot prove the `invariant` of the `Range` changed by the function that ends here

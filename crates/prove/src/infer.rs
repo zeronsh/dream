@@ -284,6 +284,11 @@ pub fn candidates(o: &mut Ops, tree: &Tree, loops: &[Loop], at: usize) -> (Vec<T
         });
     }
     let (mut found, mut wanted) = (vec![], FxHashSet::default());
+    for f in &l.whole {
+        if wanted.insert(*f) {
+            out.push(*f);
+        }
+    }
     l.wanted.iter().for_each(|h| atoms(ar, *h, &mut found));
     for a in std::mem::take(&mut found) {
         for c in weaker(ar, a) {

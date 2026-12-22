@@ -1,0 +1,8 @@
+== debug ir struct_invariants.kept
+same struct_invariants.plain
+== debug ir struct_invariants.build_kept
+same struct_invariants.build_plain
+== release ir struct_invariants.both
+has struct_invariants.kept
+has struct_invariants.build_kept
+lacks plain

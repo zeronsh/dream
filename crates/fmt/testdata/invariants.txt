@@ -1,0 +1,16 @@
+struct Range< T:Ord > { lo:T, hi:T
+invariant lo<=hi
+
+   invariant self.lo<=self.hi&&
+hi>=lo }
+struct One { a: i32, invariant (a)>0 , b: i32 }
+----
+struct Range<T: Ord> {
+    lo: T,
+    hi: T
+    invariant lo <= hi
+
+    invariant self.lo <= self.hi && hi >= lo
+}
+
+struct One { a: i32, invariant (a) > 0, b: i32 }

@@ -186,6 +186,7 @@ pub struct Adt {
     pub linear: bool,
     pub is_enum: bool,
     pub variants: Vec<Variant>,
+    pub invariant: Option<DefId>,
 }
 #[derive(Clone, Debug)]
 pub struct Variant {

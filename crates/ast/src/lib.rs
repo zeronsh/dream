@@ -154,7 +154,7 @@ pub struct Item {
 pub enum ItemKind {
     Error,
     Fn(FnDecl),
-    Struct { generics: Generics, fields: List<FieldDecl>, linear: bool, tuple: bool },
+    Struct { generics: Generics, fields: List<FieldDecl>, invariants: List<ExprId>, linear: bool, tuple: bool },
     Enum { generics: Generics, variants: List<VariantDecl> },
     TypeAlias { generics: Generics, ty: TyId, bounds: List<TyId> },
     Const { ty: TyId, value: ExprId },

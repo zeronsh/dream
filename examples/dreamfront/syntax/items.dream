@@ -1,5 +1,5 @@
 use arena.List
-use diag.Report
+use diag.{Diag, Report}
 use source.{Source, Span}
 use symbol.{ANY, EMPTY, LAW, LINEAR, Names, SELF_VALUE, TEST}
 use syntax.exprs
@@ -307,19 +307,32 @@ impl Parser {
         if self.at(LParen) {
             let fields = self.tuple_fields()?
             self.wheres(mut generics)?
-            return (name, Struct { generics, fields, linear, tuple: true })
+            return (
+                name,
+                Struct { generics, fields, invariants: List.empty(), linear, tuple: true }
+            )
         }
         self.wheres(mut generics)?
-        let fields = if self.at(LBrace) { self.record_fields()? } else { List.empty() }
-        (name, Struct { generics, fields, linear, tuple: false })
+        var invariants: Vec<ExprId> = []
+        let fields = if self.at(LBrace) {
+            self.record_fields(mut invariants)?
+        } else {
+            List.empty()
+        }
+        let invariants = self.ast.expr_lists.add(invariants)
+        (name, Struct { generics, fields, invariants, linear, tuple: false })
     }
-    fn record_fields(mut self) -> List<Field>
+    fn record_fields(mut self, mut invariants: Vec<ExprId>) -> List<Field>
         needs Alloc, Names, Report
         fails Syntax
     {
         let from = self.fields.len
         self.delimited(LBrace, true, |mut p| {
             let attributes = p.attributes()?
+            if attributes.is_empty() && p.eat(KwInvariant) {
+                invariants.push(p.expr()?)
+                return
+            }
             p.eat(KwPub)
             let name = p.ident()?
             p.expect_token(Colon)?
@@ -363,7 +376,17 @@ impl Parser {
             variants.push(if same_line && p.at(LParen) {
                 Variant { name, fields: p.tuple_fields()?, shape: Tuple, attributes }
             } else if same_line && p.at(LBrace) {
-                Variant { name, fields: p.record_fields()?, shape: Record, attributes }
+                var invariants: Vec<ExprId> = []
+                let fields = p.record_fields(mut invariants)?
+                if invariants.first() is Some(e) {
+                    Report.add(
+                        Diag.error(25, p.ast.exprs.at(e).span, "a variant has no `invariant`")
+                            .note(
+                                "give it a struct as payload, and the struct the `invariant`".to_string()
+                            )
+                    )
+                }
+                Variant { name, fields, shape: Record, attributes }
             } else {
                 Variant { name, fields: List.empty(), shape: Unit, attributes }
             })

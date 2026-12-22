@@ -1,0 +1,192 @@
+struct Range {
+    lo: i64
+    hi: i64
+    invariant lo <= hi
+}
+
+impl Range {
+    fn of(a: i64, b: i64) -> Range {
+        if a < b { Range { lo: a, hi: b } } else { Range { lo: b, hi: a } }
+    }
+
+    fn width(self) -> i64
+        requires self.hi - self.lo <= 1000
+        ensures result >= 0
+    {
+        self.hi - self.lo
+    }
+
+    fn move_to(mut self, lo: i64)
+        requires lo >= 0 && lo <= 1000 && self.hi - self.lo <= 1000
+    {
+        let w = self.hi - self.lo
+        self.lo = lo
+        self.hi = lo + w
+    }
+
+    fn mended(mut self, stop: bool)
+        requires self.hi < 100
+    {
+        self.lo = self.hi + 1
+        defer self.lo = self.hi
+        self.lo = self.hi
+        if stop { return }
+    }
+}
+
+struct Page {
+    parts: Vec<Range>
+    whole: Range
+    other: Option<(Range, i64)>
+}
+
+fn parts_hold(p: Page) {
+    for r in p.parts { assert r.lo <= r.hi }
+    if p.other is Some((r, _)) { assert r.lo <= r.hi }
+    assert forall i in 0..p.parts.len: p.parts[i].lo <= p.parts[i].hi
+}
+
+fn add(mut p: Page)
+    needs Alloc
+{
+    p.parts.push(Range { lo: 1, hi: 4 })
+    p.other = Some((Range.of(4, 3), 1))
+}
+
+fn flatten(mut p: Page) {
+    for r in mut p.parts { r.lo = r.hi }
+    for i in 0..p.parts.len { p.parts[i].hi = p.parts[i].lo }
+}
+
+fn flatten_one(mut p: Page, i: usize)
+    requires i < p.parts.len
+{
+    p.parts[i].lo = p.parts[i].hi
+}
+
+fn until(mut r: Range, n: i64)
+    requires n < 1000
+{
+    var i = 0
+    while i < n {
+        if r.lo < r.hi { r.lo += 1 }
+        i += 1
+    }
+}
+
+fn change_by(mut r: Range, change: fn(mut Range)) { change(mut r) }
+
+fn callbacks(mut r: Range) {
+    change_by(mut r, |mut x| { x.lo = x.hi })
+    change_by(mut r, |mut x| {
+        if x.lo == 3 { return }
+        x.lo = x.hi
+    })
+    assert r.lo <= r.hi
+}
+
+fn twice(f: fn()) {
+    f()
+    f()
+}
+
+fn captures(mut r: Range) {
+    twice(|| { r.lo = r.hi })
+    assert r.lo <= r.hi
+}
+
+struct Full {}
+
+fn try_add(mut p: Page, fits: bool)
+    needs Alloc
+    fails Full
+{
+    if !fits { fail Full {} }
+    p.parts.push(Range { lo: 0, hi: 0 })
+}
+
+fn tries(mut p: Page)
+    needs Alloc
+    fails Full
+{
+    try_add(mut p, true)?
+    try_add(mut p, false) catch { Full {} => {} }
+    if p.parts.len > 0 { assert p.parts[0].lo <= p.parts[0].hi }
+}
+
+fn ranges(n: i64) -> Iter<Range> { for i in 0..n { yield Range { lo: i, hi: n } } }
+
+fn over_items() { for r in ranges(3) { assert r.lo <= r.hi } }
+
+const UNIT: Range = Range { lo: 0, hi: 1 }
+
+fn constants() -> Range { UNIT }
+
+struct Sorted<T: Ord> {
+    items: Vec<T>
+    invariant sorted(items)
+}
+
+impl<T: Ord> Sorted<T> {
+    fn first(self) -> T
+        requires self.items.len > 0
+        ensures forall i in 0..self.items.len: result <= self.items[i]
+    {
+        self.items[0]
+    }
+}
+
+struct Tree {
+    kids: Vec<Tree>
+    size: usize
+    invariant size >= kids.len
+}
+
+impl Tree {
+    fn add(mut self, move kid: Tree)
+        needs Alloc
+        requires self.size < 100
+    {
+        self.kids.push(move kid)
+        self.size += 1
+    }
+
+    fn grow(mut self)
+        requires self.size < 100
+    {
+        self.size += 1
+    }
+
+    fn grow_kids(mut self) { for k in mut self.kids { if k.size < 100 { k.grow() } } }
+
+    fn all(self) -> usize {
+        var n = self.size
+        for k in self.kids { n = n.max(k.all()) }
+        n
+    }
+}
+
+fn inside(t: Tree)
+    requires t.kids.len > 0 && t.kids[0].kids.len > 0
+{
+    assert t.kids[0].size > 0
+    assert t.kids[0].kids[0].size >= t.kids[0].kids[0].kids.len
+}
+
+law width_counts {
+    any r: Range
+    r.hi - r.lo >= 0
+}
+
+ghost fn extent(r: Range) -> i64
+    ensures result >= 0
+{
+    r.hi - r.lo
+}
+
+fn uses_ghosts(r: Range) {
+    assert extent(r) >= 0
+    assert r.lo - r.hi <= 0 by width_counts(r)
+}
+
+fn main() {}

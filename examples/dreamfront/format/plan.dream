@@ -319,7 +319,7 @@ impl Planner {
                 let body = if has_body { self.first_of(f.body) } else { end }
                 self.head(after, self.tokens[open].closing() + 1, body, has_body)
             }
-            Struct { fields, tuple, .. } => {
+            Struct { fields, invariants, tuple, .. } => {
                 if tuple {
                     let position = match ast.fields.of(fields).first() {
                         Some(f) => f.name.span.lo
@@ -334,6 +334,11 @@ impl Planner {
                 } else if self.head(after, name + 1, end, false) is Some(open) {
                     let group = self.braces(open)
                     self.fields(fields, group)
+                    for e in ast.expr_lists.of(invariants) {
+                        var at = self.at(ast.exprs.at(e).span.lo)
+                        while at > 0 && self.kind(at) != KwInvariant { at -= 1 }
+                        self.own(at, group)
+                    }
                 }
             }
             Enum { variants, .. } => {

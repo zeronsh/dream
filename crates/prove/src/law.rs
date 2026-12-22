@@ -266,6 +266,7 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<F
         params.push((v, b.locals[*l].ty));
     }
     x.flush();
+    b.params.iter().for_each(|l| x.trust_local(*l));
     let mut stated = vec![];
     if let ExprKind::Block { stmts, .. } = b.exprs[b.value.0].kind {
         for s in &b.stmts[stmts] {

@@ -165,7 +165,12 @@ impl<'a> Collector<'a> {
                     self.thunk(src, d, p.name, p.default, p.ty);
                 }
             }
-            ItemKind::Struct { fields, .. } => self.field_thunks(src, d, fields),
+            ItemKind::Struct { fields, invariants, .. } => {
+                self.field_thunks(src, d, fields);
+                if let [first, ..] = a.expr_lists[invariants] {
+                    self.thunk(src, d, ast::Ident { sym: sym::KW_INVARIANT, span: a.exprs[first].span }, first, ast::TyId::NONE);
+                }
+            }
             ItemKind::Enum { variants, .. } => {
                 for (i, v) in a.variants[variants].iter().enumerate() {
                     self.cx.own_variants.entry((parent, v.name.sym)).and_modify(|o| o.0 = DefId::NONE).or_insert((d, i as u32));

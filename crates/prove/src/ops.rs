@@ -79,6 +79,8 @@ pub struct Ops<'p> {
     pub bounds: Vec<Bound>,
     kinds: FxHashMap<Ty, K>,
     orders: FxHashMap<(Ty, bool), Option<bool>>,
+    pub carrying: FxHashMap<Ty, bool>,
+    pub recursive: FxHashMap<Ty, bool>,
     pub keys: Vec<Key>,
     key_ids: FxHashMap<Key, u32>,
     pub side: Vec<T>,
@@ -103,6 +105,8 @@ impl<'p> Ops<'p> {
             bounds: vec![],
             kinds: FxHashMap::default(),
             orders: FxHashMap::default(),
+            carrying: FxHashMap::default(),
+            recursive: FxHashMap::default(),
             keys: vec![],
             key_ids: FxHashMap::default(),
             side: vec![],
@@ -122,6 +126,8 @@ impl<'p> Ops<'p> {
         self.bounds = bounds;
         self.kinds.clear();
         self.orders.clear();
+        self.carrying.clear();
+        self.recursive.clear();
         self.keys.clear();
         self.key_ids.clear();
         self.side.clear();
@@ -413,9 +419,11 @@ impl<'p> Ops<'p> {
         let mut all = vec![];
         for (l, a) in b.params.iter().zip(args) {
             let t = b.locals[*l].ty;
-            if let TyKind::Int(i) = self.bare(if targs.is_empty() { t } else { t.subst(targs) }).kind() {
+            let t = if targs.is_empty() { t } else { t.subst(targs) };
+            if let TyKind::Int(i) = self.bare(t).kind() {
                 all.push(self.in_range(i, *a));
             }
+            all.push(self.valid(*a, t));
         }
         self.ar.and(&all)
     }
@@ -718,6 +726,32 @@ impl<'p> Ops<'p> {
         Some(self.ar.ite(l, v[0], r))
     }
 
+    pub fn twin(&mut self, v: T, t: Ty) -> Option<T> {
+        let t = self.bare(t);
+        if resolve::is_copy_in(self.sh.p, &self.bounds, t) {
+            return Some(v);
+        }
+        let TyKind::Adt(d, args) = t.kind() else { return None };
+        let string = d == self.sh.ids.string && self.field_count(t, 0) == 1;
+        if d != self.sh.ids.vec && !string {
+            return None;
+        }
+        let s = self.seq_of(v, t);
+        let same = if string || resolve::is_copy_in(self.sh.p, &self.bounds, args[0]) {
+            s
+        } else {
+            let k = self.vec_kind(t);
+            let other = self.ar.sym(k, sym::EMPTY);
+            let (n, m) = (self.ar.seq_len(other), self.ar.seq_len(s));
+            let counted = self.ar.eq(n, m);
+            self.fact(counted);
+            other
+        };
+        let rep = self.ar.sym(K::VAL, sym::EMPTY);
+        let vec = self.ar.mk(0, 1, &[same, rep]);
+        Some(if string { self.ar.mk(0, 1, &[vec]) } else { vec })
+    }
+
     pub fn cast(&mut self, v: T, from: Ty, to: Ty) -> T {
         let to_kind = self.bare(to).kind();
         match (self.bare(from).kind(), to_kind) {
@@ -975,9 +1009,25 @@ pub struct Unfolder<'a, 'p> {
     pub sh: &'p Shared<'p>,
     pub ops: &'a mut Ops<'p>,
 }
+impl Unfolder<'_, '_> {
+    fn unfold_valid(&mut self, ar: &mut Arena, app: T, t: Ty) -> Option<T> {
+        let v = ar.arg(app, 0);
+        std::mem::swap(ar, &mut self.ops.ar);
+        let (side, bound) = (std::mem::take(&mut self.ops.side), std::mem::take(&mut self.ops.bound));
+        let inside = self.ops.valid_unfolded(v, t);
+        let same = inside.map(|x| self.ops.ar.iff(app, x));
+        (self.ops.side, self.ops.bound) = (side, bound);
+        std::mem::swap(ar, &mut self.ops.ar);
+        same
+    }
+}
 impl Unfold for Unfolder<'_, '_> {
     fn unfold(&mut self, ar: &mut Arena, app: T) -> Option<T> {
-        let Key::Fn(def, targs) = *self.ops.keys.get((ar.payload(app) as usize).checked_sub(16)?)? else { return None };
+        let (def, targs) = match *self.ops.keys.get((ar.payload(app) as usize).checked_sub(16)?)? {
+            Key::Fn(def, targs) => (def, targs),
+            Key::Prim("valid", t) => return self.unfold_valid(ar, app, t),
+            _ => return None,
+        };
         let sig = self.sh.p.fns.get(&def)?;
         let info = self.sh.info(def);
         if !info.recursive || !info.deterministic || !crate::law::terminates(self.sh, def) || !self.ops.runs(def, targs) {

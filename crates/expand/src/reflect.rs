@@ -96,6 +96,12 @@ impl Scan<'_> {
                 self.i += 1;
                 continue;
             }
+            if self.kind() == TokenKind::KwInvariant {
+                self.i += 1;
+                self.part(|p| p.expr().is_ok());
+                self.i = self.i.max(at + 1);
+                continue;
+            }
             let attrs = self.attrs();
             if self.kind() == TokenKind::KwPub {
                 self.i += 1;

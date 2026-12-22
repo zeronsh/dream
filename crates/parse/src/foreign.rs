@@ -679,6 +679,11 @@ impl Parser<'_> {
         self.mention_once(self.enclosing_brace(self.i), Diag::error(SIGNATURE, s, "a struct only lists its fields: methods go in an `impl` block of their own"));
         Err(())
     }
+    #[cold]
+    pub(crate) fn invariant_of_a_variant(&mut self, e: ExprId) {
+        let s = self.ast.exprs[e].span;
+        self.mention(Diag::error(SIGNATURE, s, "a variant has no `invariant`").note("give it a struct as payload, and the struct the `invariant`"));
+    }
 
     #[cold]
     pub(crate) fn mutable_let(&mut self, s: Span) {

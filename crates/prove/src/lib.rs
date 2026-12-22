@@ -17,6 +17,7 @@ mod spec;
 pub mod term;
 #[cfg(test)]
 mod testing;
+mod valid;
 mod visit;
 
 use ctx::Why;
@@ -76,7 +77,8 @@ impl<'p> Prover<'p> {
             return self.law(def, body);
         }
         let mut out = Proof { facts: vec![0; body.exprs.len()], ..Proof::default() };
-        if body.value.0.is_none() || sh.p.fns.get(&def).is_some_and(|s| matches!(s.flavor, FnFlavor::Comptime | FnFlavor::Macro)) {
+        let early = sh.p.fns.get(&def).is_some_and(|s| matches!(s.flavor, FnFlavor::Comptime | FnFlavor::Macro));
+        if body.value.0.is_none() || early && !sh.touches_invariants(body) {
             return out;
         }
         if sh.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost) {
@@ -92,6 +94,10 @@ impl<'p> Prover<'p> {
             if let Why::Assert(e) = f.obligation.why
                 && report::checkable(sh, body, e)
             {
+                continue;
+            }
+            let runs_with = f.obligation.runs_with;
+            if runs_with.is_some() && out.facts[runs_with.0 as usize] & fact::HOLDS != 0 {
                 continue;
             }
             out.diags.push(report::diagnose(&mut self.ops, def, body, &f, &scenes));

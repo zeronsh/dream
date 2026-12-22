@@ -166,7 +166,13 @@ pub struct Item {
 @derive(Eq)
 pub enum ItemKind {
     Function(Function)
-    Struct { generics: Generics, fields: List<Field>, linear: bool, tuple: bool }
+    Struct {
+        generics: Generics
+        fields: List<Field>
+        invariants: List<ExprId>
+        linear: bool
+        tuple: bool
+    }
     Enum { generics: Generics, variants: List<Variant> }
     Alias { generics: Generics, target: TypeId, bounds: List<TypeId> }
     Const { declared: TypeId, value: ExprId }

@@ -1,0 +1,37 @@
+struct Kept {
+    lo: i64
+    hi: i64
+    invariant lo <= hi
+}
+
+struct Plain {
+    lo: i64
+    hi: i64
+}
+
+@noinline
+fn kept(mut r: Kept, by: i64) { if by > 0 && r.hi < 1000000 && by < 1000 { r.hi += by } }
+
+@noinline
+fn plain(mut r: Plain, by: i64) { if by > 0 && r.hi < 1000000 && by < 1000 { r.hi += by } }
+
+@noinline
+fn build_kept(a: i64) -> Kept { Kept { lo: a, hi: a } }
+
+@noinline
+fn build_plain(a: i64) -> Plain { Plain { lo: a, hi: a } }
+
+@noinline
+fn both(i: i64) -> i64 {
+    var k = build_kept(i)
+    kept(mut k, i + 1)
+    var p = build_plain(i)
+    plain(mut p, i + 1)
+    k.hi - p.hi
+}
+
+fn main()
+    needs Out
+{
+    for i in 3..6 { Out.println("{both(i)}") }
+}

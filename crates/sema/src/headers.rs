@@ -73,10 +73,11 @@ impl Cx<'_> {
             return self.thunk_header(d, diags);
         }
         match it.kind {
-            ItemKind::Struct { generics, fields, linear, tuple } => {
+            ItemKind::Struct { generics, fields, invariants, linear, tuple } => {
                 let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
                 let v = Variant { name: it.name.sym, fields: self.fields(a, src, &g, fields, diags), tuple };
-                Head::Adt(Adt { generics: g, linear, is_enum: false, variants: vec![v] })
+                let invariant = a.expr_lists[invariants].first().and_then(|e| self.thunks.get(&(src.ast, *e)).copied());
+                Head::Adt(Adt { generics: g, linear, is_enum: false, variants: vec![v], invariant })
             }
             ItemKind::Enum { generics, variants } => {
                 let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
@@ -90,7 +91,7 @@ impl Cx<'_> {
                         Variant { name: v.name.sym, fields: self.fields(a, src, &g, v.fields, diags), tuple: v.shape == ast::VariantShape::Tuple }
                     })
                     .collect();
-                Head::Adt(Adt { generics: g, linear: false, is_enum: true, variants: vs })
+                Head::Adt(Adt { generics: g, linear: false, is_enum: true, variants: vs, invariant: None })
             }
             ItemKind::Trait { generics, supers, items } => {
                 let me = Ty::param(0, sym::SELF_TYPE);
@@ -174,6 +175,14 @@ impl Cx<'_> {
             Some(x) => (&x.generics, None),
             None => (&self.p.fns[&owner].generics, self.container(owner).1),
         };
+        if src.thunk_ty.is_none()
+            && let Some(x) = self.p.adts.get(&owner)
+        {
+            let me = Ty::adt(owner, &g.params.iter().enumerate().map(|(i, p)| Ty::param(i as u32, p.name)).collect::<Vec<_>>());
+            let param = |name: Symbol, ty: Ty| Param { name, mode: Mode::Read, ty, default: None };
+            let params = [param(sym::SELF_VALUE, me)].into_iter().chain(x.variants[0].fields.iter().map(|f| param(f.name, f.ty))).collect();
+            return Head::Fn(FnSig { generics: g.clone(), params, ret: Ty::BOOL, flavor: FnFlavor::Ghost, has_body: false, has_contracts: true, ..plain_sig() }, None);
+        }
         let env = TyEnv { scope: src.scope, generics: g, self_ty, assoc: self.own_assoc(owner) };
         let _ = diags;
         let ret = self.lower_ty(self.ast(d), env, src.thunk_ty, &mut Sink { diags: &mut vec![], infer: None });

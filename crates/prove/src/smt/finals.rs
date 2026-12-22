@@ -432,7 +432,7 @@ impl Solver {
     fn quantifiers(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
         let mut out = vec![];
         for i in 0..self.foralls.len() {
-            let f = self.foralls[i];
+            let f = self.foralls[i].0;
             if self.val[self.var_of[&f] as usize] <= 0 {
                 continue;
             }

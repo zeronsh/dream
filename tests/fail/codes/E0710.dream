@@ -1,0 +1,9 @@
+struct Range {
+    lo: i64
+    hi: i64
+    invariant lo <= hi
+}
+
+fn start_at(mut r: Range, lo: i64) { r.lo = lo }
+
+fn main() {}

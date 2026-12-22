@@ -1,0 +1,49 @@
+@derive(Clone, Eq, Ord, Debug, Hash)
+struct Range {
+    lo: i64
+    hi: i64
+    invariant lo <= hi
+}
+
+@derive(Clone, Eq, Debug)
+struct Ring {
+    items: Vec<i64>
+    head: usize
+    seen: Vec<Range>
+    invariant items.len > 0
+    invariant head < items.len
+}
+
+impl Ring {
+    fn next(mut self) -> i64 {
+        let x = self.items[self.head]
+        self.head += 1
+        if self.head == self.items.len { self.head = 0 }
+        x
+    }
+
+    fn see(mut self, a: i64, b: i64)
+        needs Alloc
+    {
+        self.seen.push(if a < b { Range { lo: a, hi: b } } else { Range { lo: b, hi: a } })
+    }
+}
+
+fn widest(ranges: [Range]) -> i64 {
+    var most = 0
+    for r in ranges { most = most.max(r.hi -% r.lo) }
+    most
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var ring = Ring { items: [3, 1, 4], head: 2, seen: [] }
+    let first = ring.next()
+    let second = ring.next()
+    ring.see(first, second)
+    ring.see(-5, 9)
+    let twin = ring.clone()
+    ring.next()
+    Out.println("{first} {second} {widest(ring.seen)} {twin == ring} {twin.head} {ring:?}")
+}

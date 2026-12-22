@@ -224,6 +224,9 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         hidden: None,
     };
     let item = cx.item(owner);
+    if src.thunk.is_some() && src.thunk_ty.is_none() {
+        return f.invariants(sig.unwrap(), item.kind);
+    }
     if src.thunk.is_some() {
         let ret = sig.unwrap().ret;
         f.enter(ret, &[], NO);
@@ -333,6 +336,27 @@ impl<'a> Fcx<'a> {
         } else {
             self.expr_to(body, ret)
         }
+    }
+
+    fn invariants(mut self, sig: &'a FnSig, item: ItemKind) -> Checked<'a> {
+        let ItemKind::Struct { invariants, fields, .. } = item else { return self.nothing() };
+        self.enter(Ty::BOOL, &[], NO);
+        self.spec = true;
+        let spans = [item_span(self.cx, self.owner)].into_iter().chain(self.ast.fields[fields].iter().map(|f| f.name.span));
+        for (p, span) in sig.params.iter().zip(spans) {
+            let l = self.local(p.name, p.ty, false, LocalKind::Param(Mode::Read), span);
+            self.bind(p.name, l);
+            self.body.params.push(l);
+        }
+        let mark = self.undo.len();
+        for &e in &self.ast.expr_lists[invariants] {
+            let c = self.contract(e);
+            self.body.requires.push(c);
+            self.unbind(mark);
+        }
+        self.finish();
+        let refs = self.references();
+        self.close(refs, true)
     }
 
     fn iterator_body(&mut self, e: ast::ExprId) -> ExprId {

@@ -257,9 +257,10 @@ impl Tree {
                 for e in self.ast.expr_lists.of(f.promises) { self.optional_expr("ensures", e) }
                 self.optional_expr("body", f.body)
             }
-            Struct { generics, fields, .. } => {
+            Struct { generics, fields, invariants, .. } => {
                 self.generics(generics)
                 self.fields(fields)
+                for e in self.ast.expr_lists.of(invariants) { self.optional_expr("invariant", e) }
             }
             Enum { generics, variants } => {
                 self.generics(generics)

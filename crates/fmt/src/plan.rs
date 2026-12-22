@@ -326,7 +326,7 @@ impl Planner<'_> {
                 let body = f.body_tokens.start as usize;
                 self.head(after_attrs, close + 1, body, f.body.is_some());
             }
-            ItemKind::Struct { fields, tuple, .. } => {
+            ItemKind::Struct { fields, invariants, tuple, .. } => {
                 if tuple {
                     let open = self.element(ast.fields[fields].first().map_or(ast.tokens[end - 1].lo, |f| f.name.span.lo));
                     if open > 0 && self.kind(open - 1) == LParen {
@@ -338,6 +338,13 @@ impl Planner<'_> {
                 } else if let Some(open) = self.head(after_attrs, name + 1, end, false) {
                     let group = self.braces(open);
                     self.fields(fields, group);
+                    for e in &ast.expr_lists[invariants] {
+                        let mut at = self.at(ast.exprs[*e].span.lo);
+                        while self.kind(at) != KwInvariant {
+                            at -= 1;
+                        }
+                        self.own(at, group);
+                    }
                 }
             }
             ItemKind::Enum { variants, .. } => {

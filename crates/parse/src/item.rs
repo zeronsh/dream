@@ -1,5 +1,10 @@
 use super::*;
 
+enum Member {
+    Field(FieldDecl),
+    Invariant(ExprId),
+}
+
 impl Parser<'_> {
     pub fn root_items(&mut self) -> Vec<ItemId> {
         let mut out = vec![];
@@ -278,19 +283,24 @@ impl Parser<'_> {
         if self.at(LParen) {
             let fields = self.tuple_fields()?;
             self.wheres(&mut generics)?;
-            return Ok((name, ItemKind::Struct { generics, fields, linear, tuple: true }));
+            return Ok((name, ItemKind::Struct { generics, fields, invariants: List::EMPTY, linear, tuple: true }));
         }
         self.wheres(&mut generics)?;
         if !self.cur.nl && matches!(self.peek(), Colon | Ident) {
             self.inheritance();
         }
-        let fields = if self.at(LBrace) { self.record_fields()? } else { List::EMPTY };
-        Ok((name, ItemKind::Struct { generics, fields, linear, tuple: false }))
+        let mut invariants = vec![];
+        let fields = if self.at(LBrace) { self.record_fields(&mut invariants)? } else { List::EMPTY };
+        let invariants = self.ast.expr_lists.extend(invariants);
+        Ok((name, ItemKind::Struct { generics, fields, invariants, linear, tuple: false }))
     }
-    fn record_fields(&mut self) -> R<List<FieldDecl>> {
+    fn record_fields(&mut self, invariants: &mut Vec<ExprId>) -> R<List<FieldDecl>> {
         let from = self.fields.len();
         self.delimited(LBrace, true, |p| {
             let attrs = p.attrs()?;
+            if attrs.is_empty() && p.eat(KwInvariant) {
+                return Ok(Member::Invariant(p.expr()?));
+            }
             p.eat(KwPub);
             if p.at(KwFn) {
                 return p.method_in_struct();
@@ -301,8 +311,11 @@ impl Parser<'_> {
                 p.union_type()?;
             }
             let default = if p.eat(Eq) { p.expr()? } else { ExprId::NONE };
-            Ok(FieldDecl { name, ty, default, attrs })
-        }, |p, f| p.fields.push(f))?;
+            Ok(Member::Field(FieldDecl { name, ty, default, attrs }))
+        }, |p, m| match m {
+            Member::Field(f) => p.fields.push(f),
+            Member::Invariant(e) => invariants.push(e),
+        })?;
         Ok(self.ast.fields.commit(&mut self.fields, from))
     }
     fn tuple_fields(&mut self) -> R<List<FieldDecl>> {
@@ -320,7 +333,14 @@ impl Parser<'_> {
         let name = self.ident()?;
         let (fields, shape) = match self.peek() {
             LParen if !self.tok().nl => (self.tuple_fields()?, VariantShape::Tuple),
-            LBrace if !self.tok().nl => (self.record_fields()?, VariantShape::Record),
+            LBrace if !self.tok().nl => {
+                let mut invariants = vec![];
+                let fields = self.record_fields(&mut invariants)?;
+                if let Some(e) = invariants.first() {
+                    self.invariant_of_a_variant(*e);
+                }
+                (fields, VariantShape::Record)
+            }
             _ => (List::EMPTY, VariantShape::Unit),
         };
         if self.at(Eq) {

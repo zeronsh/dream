@@ -1,6 +1,6 @@
 use crate::ops::Need;
 use crate::term::{Arena, T};
-use dream_base::{FxHashSet, Span};
+use dream_base::{FxHashSet, Span, Symbol};
 use dream_thir::{DefId, ExprId, LocalId};
 
 pub const ROOT: u32 = 0;
@@ -61,6 +61,19 @@ pub enum Why {
     Law(Span),
     Inherited { clause: Span, promised: DefId },
     Unsupported(Span, &'static str),
+    Valid { at: Span, clause: Span, of: DefId, path: Symbol, when: When },
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum When {
+    Built,
+    Passed,
+    Returned,
+    Left,
+    Failed,
+    Yielded,
+    Captured,
+    Deferred,
+    Lent,
 }
 impl Why {
     pub fn is_contract(&self) -> bool {
@@ -74,6 +87,7 @@ pub struct Obligation {
     pub goal: T,
     pub why: Why,
     pub scene: u32,
+    pub runs_with: ExprId,
 }
 
 #[derive(Clone, Debug)]
@@ -91,6 +105,7 @@ pub struct Loop {
     pub obligations: (u32, u32),
     pub hints: Vec<T>,
     pub wanted: Vec<T>,
+    pub whole: Vec<T>,
     pub settled: bool,
     pub kept: Vec<T>,
     pub pool: Option<(Vec<T>, FxHashSet<T>)>,

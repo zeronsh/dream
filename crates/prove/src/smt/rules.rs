@@ -255,7 +255,11 @@ pub fn clause(ar: &mut Arena, r: Rule) -> Vec<T> {
                 return vec![Arena::TRUE];
             }
             let e = b.ar.eq_raw(x, u);
-            b.unless(e).eq(o, v);
+            if b.ar.sort(o) == b.ar.sort(v) {
+                b.unless(e).eq(o, v);
+            } else {
+                b.or(Arena::TRUE);
+            }
         }
         Rule::MkInjective(x, y) => {
             if !b.ar.comparable(x, y) {

@@ -1,4 +1,4 @@
-use crate::ctx::{Scene, Why};
+use crate::ctx::{Scene, When, Why};
 use crate::discharge::Failure;
 use crate::ops::{Key, Ops};
 use crate::smt::Model;
@@ -234,6 +234,22 @@ pub fn diagnose(o: &mut Ops, def: DefId, body: &Body, f: &Failure, scenes: &[Sce
         Why::Law(s) => Diag::error("E0704", s, "cannot prove this law"),
         Why::Decreases(s) => Diag::error("E0705", s, "cannot prove that this `decreases` on every iteration"),
         Why::Assert(e) => Diag::error("E0706", body.exprs[e].span, "cannot prove this `assert`, and it cannot be checked at runtime"),
+        Why::Valid { at, clause, of, path, when } => {
+            let what = match when {
+                When::Built => "built here",
+                When::Passed => "handed on here",
+                When::Returned => "returned here",
+                When::Left => "changed by the function that ends here",
+                When::Failed => "left behind by the failure here",
+                When::Yielded => "that others see at this `yield`",
+                When::Captured => "captured here",
+                When::Deferred => "that a `defer` uses",
+                When::Lent => "changed here through a view, which must keep it at every step",
+            };
+            let d = Diag::error("E0710", at, format!("cannot prove the `invariant` of the `{}` {what}", name(of))).label(clause, "this must hold");
+            let of = path.as_str();
+            if of.is_empty() || of.starts_with('.') || of.starts_with('[') { d } else { d.note(format!("of `{of}`")) }
+        }
         Why::Unsupported(s, what) => return Diag::error("E0708", s, what),
         Why::Check(..) | Why::Unreachable(_) | Why::Exact(_) | Why::Checked(_) => unreachable!(),
     };

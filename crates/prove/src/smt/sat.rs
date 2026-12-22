@@ -142,7 +142,7 @@ pub struct Solver {
     pub(super) factored: FxHashMap<(T, T, T), T>,
     pub(super) instances: FxHashSet<(T, Vec<T>)>,
     pub(super) touched: FxHashSet<(u32, u32)>,
-    pub(super) foralls: Vec<T>,
+    pub(super) foralls: Vec<(T, u8)>,
     unsat: bool,
     broken: bool,
     pub(super) limits: Option<Limits>,
@@ -410,7 +410,7 @@ impl Solver {
                 }
             }
             Op::Forall => {
-                self.foralls.push(t);
+                self.foralls.push((t, self.cur_gen));
                 for g in super::ematch::ground_parts(ar, t) {
                     self.enode(ar, g);
                 }
@@ -622,7 +622,11 @@ impl Solver {
             let k = self.eg.of[&if truth { Arena::TRUE } else { Arena::FALSE }];
             self.eg.merge(n, k, Reason::Lit(l));
         }
-        let g = self.eg.of.get(&t).map_or(0, |n| self.node_gen[*n as usize]);
+        let g = match self.eg.of.get(&t) {
+            Some(n) => self.node_gen[*n as usize],
+            None if ar.op(t) == Op::Forall && !truth => self.foralls.iter().find(|f| f.0 == t).map_or(0, |f| f.1),
+            None => 0,
+        };
         if truth && ar.op(t) == Op::Eq {
             let (a, b) = (self.eg.of[&ar.arg(t, 0)], self.eg.of[&ar.arg(t, 1)]);
             self.eg.merge(a, b, Reason::Lit(l));
