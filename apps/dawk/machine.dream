@@ -1,6 +1,6 @@
 use cases.Cases
 use code.{Constant, LOCAL, NONE, Op, Program, special_name}
-use fields.{Fields, Separator, Span, Splitting, char_len}
+use fields.{Fields, Separator, Span, Splitting, char_len, inside_quotes, is_quoted, put_unquoted}
 use format.{Format, GIVEN, Spec, Style, parse_format, put_padded, put_spec}
 use lexer.unescape
 use numbers.{looks_numeric, put_number, strtonum, to_number}
@@ -85,7 +85,7 @@ pub struct Machine {
     loose: bool = false
     stale: bool = false
     composed: bool = false
-    whole_as: Cell = Cell.Empty
+    whole_as: Cell = Cell.Absent
     changed: Vec<Cell> = []
     patterns: Patterns = Patterns {}
     walks: Vec<Walk> = []
@@ -357,6 +357,7 @@ impl Machine {
     }
     pub fn read_csv(mut self) {
         self.splitting.by = Csv
+        self.how = Quoted
         self.main.fields.reset()
     }
     pub fn preset(mut self, name: str, value: str)
@@ -532,12 +533,36 @@ impl Machine {
     fn split_to(mut self, wanted: usize)
         needs Alloc
     {
+        let known = self.fields.count
         if self.has_marks() {
             self.fields.split_marked(self.main.buffer, self.main.fields, self.splitting.by, wanted)
-            return
+        } else {
+            let page = page_of(self.owned, self.own, self.main.buffer)
+            self.fields.split_to(page, self.splitting, mut self.patterns, wanted)
         }
-        let page = page_of(self.owned, self.own, self.main.buffer)
-        self.fields.split_to(page, self.splitting, mut self.patterns, wanted)
+        if self.splitting.by is Csv { self.take_quotes_off(known) }
+    }
+    fn take_quotes_off(mut self, known: usize)
+        needs Alloc
+    {
+        for i in known..self.fields.count {
+            let page = page_of(self.owned, self.own, self.main.buffer)
+            let s = self.fields.spans[i]
+            if !is_quoted(page, s) { continue }
+            if inside_quotes(page, s) is Some(inside) {
+                self.fields.spans[i] = inside
+                continue
+            }
+            self.first.clear()
+            put_unquoted(mut self.first, page[s.from as usize..s.to as usize])
+            let made = Cell.Input(self.texts.make(self.first))
+            self.loose = true
+            self.changed.resize(max(self.fields.count, self.changed.len), Absent)
+            self.changed[i] = made
+        }
+        if self.loose {
+            self.changed.resize(max(self.fields.count, self.changed.len), Absent)
+        }
     }
     @inline
     fn has_marks(mut self) -> bool
@@ -550,6 +575,12 @@ impl Machine {
             }
             Byte(b) => if self.main.fields.done < self.main.filled {
                 self.main.fields.find_byte(self.main.buffer, self.main.filled, b)
+            }
+            Csv => {
+                if self.main.fields.done < self.main.filled {
+                    self.main.fields.find_outside_quotes(self.main.buffer, self.main.filled, b',')
+                }
+                return !self.main.fields.odd_quotes()
             }
             _ => return false
         }
@@ -594,7 +625,12 @@ impl Machine {
                     self.splitting.by,
                     n
                 ) else { return Text(EMPTY) }
-                return Part { from: s.from, to: s.to }
+                if !(self.splitting.by is Csv && is_quoted(self.main.buffer, s)) {
+                    return Part { from: s.from, to: s.to }
+                }
+                if inside_quotes(self.main.buffer, s) is Some(inside) {
+                    return Part { from: inside.from, to: inside.to }
+                }
             }
             self.split_to(n + self.fields.count)
         }
@@ -621,7 +657,7 @@ impl Machine {
     }
     @noinline
     fn whole_as_made(self) -> Cell {
-        if self.whole_as is Empty { return Piece { from: self.from as u32, to: self.to as u32 } }
+        if self.whole_as is Absent { return Piece { from: self.from as u32, to: self.to as u32 } }
         self.whole_as
     }
     @noinline
@@ -648,7 +684,7 @@ impl Machine {
         self.to = self.own.len
         self.stale = false
         self.composed = true
-        self.whole_as = Cell.Empty
+        self.whole_as = Cell.Absent
     }
     fn forget_changes(mut self) {
         for c in self.changed { self.texts.drop_cell(c) }
@@ -664,13 +700,13 @@ impl Machine {
         show_into(mut self.spare, self.texts, page, self.number_style, c)
         self.take_spare()
         match c {
-            Number(_) | Digits(_) | Absent => {
+            Number(_) | Digits(_) | Empty => {
                 self.composed = true
                 self.whole_as = c
             }
-            Empty | Text(_) | Piece { .. } => {
+            Absent | Text(_) | Piece { .. } => {
                 self.composed = true
-                self.whole_as = Cell.Empty
+                self.whole_as = Cell.Absent
             }
             _ => {}
         }
@@ -772,6 +808,7 @@ impl Machine {
                 self.file_records = self.number(value)
                 return
             }
+            FieldSeparator | RecordSeparator if self.splitting.by is Csv => return
             _ => {}
         }
         let page = page_of(self.owned, self.own, self.main.buffer)
@@ -1225,7 +1262,14 @@ impl Machine {
         }
         self.put_built(to)
     }
-    fn split_text(mut self, to: usize, a: usize, table: usize, by: Option<Cell>)
+    fn split_text(
+        mut self,
+        to: usize,
+        a: usize,
+        table: usize,
+        by: Option<Cell>,
+        between: Option<usize>
+    )
         needs Alloc
         fails Trouble
     {
@@ -1256,11 +1300,72 @@ impl Machine {
         self.pieces.split_to(self.second, how, mut self.patterns, usize.MAX)
         for i in 0..self.pieces.count {
             let s = self.pieces.spans[i]
-            let made = self.texts.make(self.second[s.from as usize..s.to as usize])
+            let text = self.second[s.from as usize..s.to as usize]
+            let made = if how.by is Csv && is_quoted(self.second, s) {
+                self.first.clear()
+                put_unquoted(mut self.first, text)
+                self.texts.make(self.first)
+            } else {
+                self.texts.make(text)
+            }
             let place = self.tables[id].place_whole(i as i64 + 1)
             self.tables[id].put(place, Input(made))
         }
+        if between is Some(place) { self.keep_between(self.table_at(place)?, how.by is Blanks) }
         self.put_new(to, self.pieces.count as f64)
+    }
+    fn keep_between(mut self, id: usize, blanks: bool)
+        needs Alloc
+    {
+        self.tables[id].clear(mut self.texts)
+        let count = self.pieces.count
+        for i in 0..count + 1 {
+            if !blanks && (i == 0 || i == count) { continue }
+            let from = if i == 0 { 0 } else { self.pieces.spans[i - 1].to as usize }
+            let to = if i == count { self.second.len } else { self.pieces.spans[i].from as usize }
+            if blanks && from == to { continue }
+            let made = self.texts.make(self.second[from..to])
+            let place = self.tables[id].place_whole(i as i64)
+            self.tables[id].put(place, Cell.Text(made))
+        }
+    }
+    fn keep_groups(mut self)
+        needs Alloc
+        fails Trouble
+    {
+        let wanted = self.cells[self.arguments[1]]
+        let which = self.pattern_of(wanted)?
+        let id = self.table_at(self.arguments[2])?
+        let page = page_of(self.owned, self.own, self.main.buffer)
+        self.second.clear()
+        show_into(
+            mut self.second,
+            self.texts,
+            page,
+            self.number_style,
+            self.cells[self.arguments[0]]
+        )
+        self.tables[id].clear(mut self.texts)
+        if self.patterns.find(which, self.second, 0) is None { return }
+        let groups = self.patterns.groups(which, self.second, 0)?
+        for i in 0..groups.len / 2 {
+            let (from, to) = (groups[2 * i], groups[2 * i + 1])
+            if from == usize.MAX { continue }
+            let made = self.texts.make(self.second[from..to])
+            let place = self.tables[id].place_whole(i as i64)
+            self.tables[id].put(place, Input(made))
+            let counted = self.utf8 && !is_ascii(self.second[..to])
+            let start = if counted { count_chars(self.second[..from]) } else { from }
+            let length = if counted { count_chars(self.second[from..to]) } else { to - from }
+            for (name, number) in [("start", start + 1), ("length", length)] {
+                self.first.clear()
+                self.first.extend("{i}".bytes())
+                self.first.extend(self.subscript)
+                self.first.extend(name.bytes())
+                let place = self.tables[id].place_word(mut self.texts, self.first)
+                self.tables[id].put(place, Number(number as f64))
+            }
+        }
     }
     fn find_match(mut self, to: usize, a: usize, b: usize)
         needs Alloc
@@ -1699,6 +1804,12 @@ impl Machine {
                 self.general_replace(to)?
                 return
             }
+            Match => {
+                let (text, by) = (self.arguments[0], self.arguments[1])
+                self.keep_groups()?
+                self.find_match(to, text, by)?
+                return
+            }
             Strftime => {
                 self.write_time(count)
                 self.put_built(to)
@@ -1811,13 +1922,16 @@ impl Machine {
                 self.put_new(at(to, base), x)
             }
             Split { to, a, table } => {
-                let by = if code[pc] is More { a: c, .. } && c != NONE {
-                    Some(self.cells[at(c, base)])
+                let (by, between) = if code[pc] is More { a: c, b: d, .. } {
+                    (
+                        if c == NONE { None } else { Some(self.cells[at(c, base)]) },
+                        if d == NONE { None } else { Some(at(d, base)) }
+                    )
                 } else {
-                    None
+                    (None, None)
                 }
                 pc += 1
-                self.split_text(at(to, base), at(a, base), at(table, base), by)?
+                self.split_text(at(to, base), at(a, base), at(table, base), by, between)?
             }
             Lower { to, a } => self.change_case(at(to, base), at(a, base), false)
             Upper { to, a } => self.change_case(at(to, base), at(a, base), true)

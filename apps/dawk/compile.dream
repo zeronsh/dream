@@ -112,12 +112,14 @@ impl Compiler {
             match self.tree.exprs[i] {
                 Element { table, .. } | Contains { table, .. } => { self.mark_table(owner, table) }
                 Own { which, given } => {
-                    let tables = match which {
-                        Split => 1..2usize
-                        Asort | Asorti => 0..2
-                        _ => 0..0
-                    }
-                    for at in tables {
+                    for at in 0..4usize {
+                        let table = match which {
+                            Split => at == 1 || at == 3
+                            Match => at == 2
+                            Asort | Asorti => at < 2
+                            _ => false
+                        }
+                        if !table { continue }
                         if at >= given.count as usize { break }
                         match self.tree.exprs[self.tree.items(given)[at] as usize] {
                             Variable(name) => { self.mark_table(owner, name) }
@@ -817,23 +819,35 @@ impl Compiler {
                 to
             }
             Match => {
-                if n == 3 { fail self.wrong(WrongCount) }
                 let a = self.value(items[0])?
                 let a = self.guard(a, self.touches(items[1]))?
                 let b = self.pattern(items[1])?
+                if n == 3 {
+                    let table = self.table_argument(items[2]) else {
+                        fail self.wrong(ScalarAsTable)
+                    }
+                    let to = self.temp()?
+                    self.emit(Rare { to, count: 3, which })
+                    self.operands([a, b, table])
+                    return to
+                }
                 let to = self.target(into)?
                 self.emit(Find { to, a, b })
                 to
             }
             Split => {
-                if n == 4 { fail self.wrong(WrongCount) }
                 let a = self.value(items[0])?
-                let a = self.guard(a, n == 3 && self.touches(items[2]))?
+                let a = self.guard(a, n >= 3 && self.touches(items[2]))?
                 let table = self.table_argument(items[1]) else { fail self.wrong(ScalarAsTable) }
-                let by = if n == 3 { self.pattern(items[2])? } else { NONE }
+                let by = if n >= 3 { self.pattern(items[2])? } else { NONE }
+                let between = if n < 4 {
+                    NONE
+                } else {
+                    self.table_argument(items[3]) else { fail self.wrong(ScalarAsTable) }
+                }
                 let to = self.target(into)?
                 self.emit(Op.Split { to, a, table })
-                self.operands([by])
+                self.operands([by, between])
                 to
             }
             Sub | Gsub => {

@@ -13,7 +13,10 @@ pub enum Records {
     Byte(u8)
     Paragraphs
     Pattern(u32)
+    Quoted
 }
+
+const QUOTED: u16 = 256
 
 pub struct Input {
     name: Vec<u8>
@@ -28,7 +31,7 @@ pub struct Input {
     to: usize
     ended: usize
     ends: Marks = Marks {}
-    ended_by: u8 = b'\n'
+    ended_by: u16 = b'\n' as u16
     fields: Marks = Marks {}
 }
 
@@ -138,14 +141,19 @@ impl Input {
         fails IoError
     {
         match how {
-            Lines => self.next_until(files, b'\n')?
-            Byte(b) => self.next_until(files, b)?
+            Lines => self.next_until(files, b'\n' as u16)?
+            Byte(b) => self.next_until(files, b as u16)?
+            Quoted => {
+                let more = self.next_until(files, QUOTED)?
+                if self.to > self.from && self.buffer[self.to - 1] == b'\r' { self.to -= 1 }
+                more
+            }
             Paragraphs => self.next_paragraph(files)?
             Pattern(which) => self.next_match(files, which, mut patterns)?
         }
     }
     @inline
-    fn next_until(mut self, files: Files, by: u8) -> bool
+    fn next_until(mut self, files: Files, by: u16) -> bool
         needs Alloc, Fs
         fails IoError
     {
@@ -162,7 +170,7 @@ impl Input {
         self.next_far(files, by)?
     }
     @noinline
-    fn next_far(mut self, files: Files, by: u8) -> bool
+    fn next_far(mut self, files: Files, by: u16) -> bool
         needs Alloc, Fs
         fails IoError
     {
@@ -172,7 +180,13 @@ impl Input {
         }
         var seen = if self.ends.done == self.filled { self.filled } else { self.at }
         loop {
-            if self.ends.done < self.filled { self.ends.find_byte(self.buffer, self.filled, by) }
+            if self.ends.done < self.filled {
+                if by == QUOTED {
+                    self.ends.find_outside_quotes(self.buffer, self.filled, b'\n')
+                } else {
+                    self.ends.find_byte(self.buffer, self.filled, by as u8)
+                }
+            }
             let to = self.ends.next(seen, self.filled)
             if to < self.filled {
                 self.from = self.at

@@ -27,6 +27,7 @@ struct Parser {
     no_greater: bool
     no_in: bool
     closed: bool
+    confined: bool
 }
 
 struct Mark {
@@ -37,7 +38,7 @@ struct Mark {
     token_line: u32
 }
 
-pub fn parse(source: [u8], strict: bool) -> Tree
+pub fn parse(source: [u8], strict: bool, confined: bool) -> Tree
     needs Alloc
     fails SyntaxError
 {
@@ -53,6 +54,7 @@ pub fn parse(source: [u8], strict: bool) -> Tree
         no_greater: false
         no_in: false
         closed: true
+        confined
     }
     p.advance()?
     p.program()?
@@ -493,11 +495,17 @@ impl Parser {
         }
         var to = 0u32
         if direction != Direction.Standard {
+            self.reach_out()?
             self.advance()?
             to = self.joined()?
         }
         self.no_greater = outer
         (given, direction, to)
+    }
+    fn reach_out(self)
+        fails SyntaxError
+    {
+        if self.confined { fail self.wrong(Confined) }
     }
     fn keys(mut self) -> List
         needs Alloc
@@ -643,6 +651,7 @@ impl Parser {
                     self.back_to(before)
                     return a
                 }
+                self.reach_out()?
                 let target = self.optional_target()?
                 a = self.expr(Expr.Getline { source: Command(a), target })
                 continue
@@ -883,6 +892,7 @@ impl Parser {
                 self.expr(Call { function, given })
             }
             Own(which) => {
+                if which == System { self.reach_out()? }
                 self.advance()?
                 if which == Length && !(self.token is Open) {
                     let given = List {}
@@ -895,6 +905,7 @@ impl Parser {
                 self.advance()?
                 let target = self.optional_target()?
                 if self.token is Less {
+                    self.reach_out()?
                     self.advance()?
                     let from = self.primary(false)?
                     return self.expr(Expr.Getline { source: File(from), target })

@@ -7,26 +7,37 @@ use std.os.{File, IoError}
 use streams.Streams
 use tree.Tree
 
-const HELP: str = "usage: dawk [-F fs] [-v var=value] [--csv] [--posix] 'program' [file ...]
-       dawk [-F fs] [-v var=value] [--csv] [--posix] -f file [-f file ...] [--] [file ...]
+const HELP: str = "usage: dawk [options] 'program' [file ...]
+       dawk [options] -f file [-f file ...] [--] [file ...]
+
+  -F, --field-separator FS   what separates the fields of a record
+  -v, --assign VAR=VALUE     set a variable before the program starts
+  -f, --file FILE            read the program from a file, `-` is the standard input
+  -k, --csv                  records and fields are those of CSV, quotes are taken off
+  -S, --sandbox, -safe       no commands, no files but those named as arguments
+  -P, --posix                only the functions and expressions of POSIX
+  -c, --traditional          like --posix, and -Ft stands for a tab
+  -h, --help                 print this text
+  -V, --version              print the version
 "
 
 struct Wanted {
-    separator: Option<str> = None
-    presets: Vec<(str, str)> = []
-    files: Vec<str> = []
+    separator: Option<String> = None
+    presets: Vec<(String, String)> = []
+    files: Vec<String> = []
     rest: Vec<str> = []
     csv: bool = false
     strict: bool = false
     old: bool = false
+    confined: bool = false
     help: bool = false
     version: bool = false
 }
 
 enum Misuse {
-    Unknown(str)
-    Missing(str)
-    NotAnAssignment(str)
+    Unknown(String)
+    Missing(String)
+    NotAnAssignment(String)
 }
 
 impl Display for Misuse {
@@ -48,6 +59,25 @@ fn is_name(text: str) -> bool {
     true
 }
 
+impl Wanted {
+    fn take(mut self, kind: u8, value: str)
+        needs Alloc
+        fails Misuse
+    {
+        match kind {
+            b'F' => self.separator = Some(value.to_string())
+            b'f' => self.files.push(value.to_string())
+            _ => {
+                let (name, text) = value.split_once("=") else {
+                    fail NotAnAssignment(value.to_string())
+                }
+                if !is_name(name) { fail NotAnAssignment(value.to_string()) }
+                self.presets.push((name.to_string(), text.to_string()))
+            }
+        }
+    }
+}
+
 fn read_arguments(args: [str]) -> Wanted
     needs Alloc
     fails Misuse
@@ -62,14 +92,32 @@ fn read_arguments(args: [str]) -> Wanted
         }
         if a == "-" || !a.starts_with("-") { break }
         i += 1
-        if a.starts_with("--") {
+        if a == "-safe" || a == "-version" || a.starts_with("--") {
             match a {
                 "--csv" => w.csv = true
                 "--posix" => w.strict = true
                 "--traditional" => w.old = true
+                "--sandbox" | "-safe" => w.confined = true
                 "--help" => w.help = true
-                "--version" => w.version = true
-                _ => fail Unknown(a)
+                "--version" | "-version" => w.version = true
+                _ => {
+                    let (name, given) = match a.split_once("=") {
+                        Some((name, value)) => (name, Some(value))
+                        None => (a, None)
+                    }
+                    let kind = match name {
+                        "--field-separator" => b'F'
+                        "--assign" => b'v'
+                        "--file" => b'f'
+                        _ => fail Unknown(a.to_string())
+                    }
+                    let value = given else {
+                        if i == args.len { fail Missing(a.to_string()) }
+                        i += 1
+                        args[i - 1]
+                    }
+                    w.take(kind, value)?
+                }
             }
             continue
         }
@@ -81,29 +129,20 @@ fn read_arguments(args: [str]) -> Wanted
                 b'k' => w.csv = true
                 b'P' => w.strict = true
                 b'c' => w.old = true
+                b'S' => w.confined = true
                 b'h' => w.help = true
                 b'V' => w.version = true
                 b'F' | b'v' | b'f' => {
                     var value = a[at..]
                     if at == a.len {
-                        if i == args.len { fail Missing(a) }
+                        if i == args.len { fail Missing(a.to_string()) }
                         value = args[i]
                         i += 1
                     }
                     at = a.len
-                    match kind {
-                        b'F' => w.separator = Some(value)
-                        b'f' => w.files.push(value)
-                        _ => {
-                            let (name, text) = value.split_once("=") else {
-                                fail NotAnAssignment(value)
-                            }
-                            if !is_name(name) { fail NotAnAssignment(value) }
-                            w.presets.push((name, text))
-                        }
-                    }
+                    w.take(kind, value)?
                 }
-                _ => fail Unknown(a)
+                _ => fail Unknown(a.to_string())
             }
         }
     }
@@ -118,7 +157,7 @@ fn open_program(path: str) -> File
     if path == "-" || path == "/dev/stdin" { Fs.standard(Input)? } else { Fs.open(path)? }
 }
 
-fn read_program(files: [str]) -> Vec<u8>
+fn read_program(files: [String]) -> Vec<u8>
     needs Alloc, Fs
     fails String
 {
@@ -180,7 +219,9 @@ fn work(args: [str], wanted: Wanted) -> i32
         source.extend(rest[0].bytes())
         rest = rest[1..]
     }
-    let tree = parse(source, wanted.strict || wanted.old) catch { e => fail describe(e, source) }
+    let tree = parse(source, wanted.strict || wanted.old, wanted.confined) catch {
+        e => fail describe(e, source)
+    }
     let program = compile(tree) catch { e => fail describe(e, source) }
     var machine = Machine.new(program, speaks_utf8()) catch { e => fail "{e}" }
     var given: Vec<str> = ["awk"]

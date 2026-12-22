@@ -5,6 +5,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from escaping import escape
+
 NAMES = ["a", "b", "c", "x"]
 TABLES = ["t", "u"]
 WORDS = ["foo", "bar", "a", "ab", "10", "9", "3.5", "0", "", "-2", "1e2", "abc", "B", "x1", "007", " 4 ", "+7", ".5"]
@@ -145,15 +148,35 @@ def run(tool, program, place):
     return (r.returncode, r.stdout[:200000])
 
 
+def put(place, program, data):
+    with open(place + "/p", "w") as out:
+        out.write(program + "\n")
+    with open(place + "/i", "w") as out:
+        out.write(data)
+
+
+def record(count):
+    seed = kept = 0
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "random.txt"), "w") as out:
+        while kept < count:
+            seed += 1
+            m = Maker(seed)
+            program, data = m.program(), m.data()
+            with tempfile.TemporaryDirectory(dir="/dev/shm") as place:
+                put(place, program, data)
+                first, second = run(["gawk"], program, place), run(["mawk"], program, place)
+            if first == second and first[0] == 0 and 10 < len(first[1]) < 1000:
+                kept += 1
+                out.write("in seed%d %s\n== 0 C seed%d\n - %s\n - input\n > %s\n" % (seed, escape(data.encode()), seed, escape(program.encode()), escape(first[1])))
+    print("recorded", kept, "of", seed)
+
+
 def one(job):
     ours, seed = job
     m = Maker(seed)
     program, data = m.program(), m.data()
     with tempfile.TemporaryDirectory(dir="/dev/shm") as place:
-        with open(place + "/p", "w") as out:
-            out.write(program + "\n")
-        with open(place + "/i", "w") as out:
-            out.write(data)
+        put(place, program, data)
         got = run([ours], program, place)
         first = run(["gawk"], program, place)
         if got == first:
@@ -169,6 +192,8 @@ def one(job):
 
 
 def main():
+    if sys.argv[1] == "--record":
+        return record(int(sys.argv[2]))
     ours, count, start = os.path.abspath(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
     show = int(sys.argv[4]) if len(sys.argv) > 4 else 3
     counts, bad = {}, []

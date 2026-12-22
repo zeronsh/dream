@@ -1,0 +1,3546 @@
+in table Beth 4.00 0\nDan 3.75 0\nKathy 4.00 10\nMark 5.00 20\nMary 5.50 22\nSusie 4.25 18\n
+in blanks   a  b\tc \n\n\tx\n one two  three   four five six seven\n   \nlast
+in colons root:x:0:0:root:/root:/bin/bash\n:a::b:\n:\nno separators here\nx:y\n\n::::\n
+in numbers 1\n-2.5\n+3e2\n0x1F\n010\n .5 \n1e\n1e5x\ninf\nnan\n--3\n12345678901234567890\n0\n00\n-0\n1.0\n
+in text The quick brown fox\njumps over the lazy dog\nThe end. (really?) [yes]\n\nfoo.bar foo-bar foo_bar\naaa aa a\nabcabcabc\n
+in paragraphs \n\nname one\nline two: x\n\n\n\nname second\n\nthird\nlast line of third\n\n\n
+in csvlike id,name,price\n1,apple,0.50\n2,pear,1.25\n3,,\n4,fig,10\n
+in semi a b;c d;;e\nf;g\n
+in tabs a\tb c\t\td\n\t\nx\ty\n
+in empty 
+in quoted name,count,"said ""what""",note\x0d\nAnn,3,"yes, no","two\nlines"\x0d\n"Bob ""B""",40,,"",last\nCid,5,plain,""""\n
+in newlines \n\n\n
+in binary a\x01b\x7f c\x00d e\n\x02\n
+in utf8 h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+in log 10.0.0.1 GET /a 200 512\n10.0.0.2 POST /b 404 0\n10.0.0.1 GET /c 500 77\n10.0.0.3 GET /a 200 1024\n10.0.0.2 GET /a 301 3\n
+== 0 C table
+ - { print }
+ - input
+ > Beth 4.00 0\nDan 3.75 0\nKathy 4.00 10\nMark 5.00 20\nMary 5.50 22\nSusie 4.25 18\n
+== 0 C paragraphs
+ - { print }
+ - input
+ > \n\nname one\nline two: x\n\n\n\nname second\n\nthird\nlast line of third\n\n\n
+== 0 C quoted
+ - { print }
+ - input
+ > name,count,"said ""what""",note\x0d\nAnn,3,"yes, no","two\nlines"\x0d\n"Bob ""B""",40,,"",last\nCid,5,plain,""""\n
+== 0 C.UTF-8 utf8
+ - { print }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C text
+ - { print $1 }
+ - input
+ > The\njumps\nThe\n\nfoo.bar\naaa\nabcabcabc\n
+== 0 C empty
+ - { print $1 }
+ - input
+ > 
+== 0 C log
+ - { print $1 }
+ - input
+ > 10.0.0.1\n10.0.0.2\n10.0.0.1\n10.0.0.3\n10.0.0.2\n
+== 0 C.UTF-8 utf8
+ - { print $1 }
+ - input
+ > h\xc3\xa9llo\n\xe2\x82\xac\nplain\n\xc3\x89T\xc3\x89\n
+== 0 C numbers
+ - { print $NF }
+ - input
+ > 1\n-2.5\n+3e2\n0x1F\n010\n.5\n1e\n1e5x\ninf\nnan\n--3\n12345678901234567890\n0\n00\n-0\n1.0\n
+== 0 C tabs
+ - { print $NF }
+ - input
+ > d\n\t\ny\n
+== 0 C utf8
+ - { print $NF }
+ - input
+ > \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nna\xc3\xafve\nplain\n\xc3\xbc\n
+== 0 C.UTF-8 utf8
+ - { print $NF }
+ - input
+ > \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nna\xc3\xafve\nplain\n\xc3\xbc\n
+== 0 C colons
+ - { print NF }
+ - input
+ > 1\n1\n1\n3\n1\n0\n1\n
+== 0 C semi
+ - { print NF }
+ - input
+ > 3\n1\n
+== 0 C binary
+ - { print NF }
+ - input
+ > 3\n1\n
+== 0 C.UTF-8 utf8
+ - { print NF }
+ - input
+ > 3\n3\n1\n2\n
+== 0 C blanks
+ - { print NR, NF, $0 }
+ - input
+ > 1 3   a  b\tc \n2 0 \n3 1 \tx\n4 7  one two  three   four five six seven\n5 0    \n6 1 last\n
+== 0 C csvlike
+ - { print NR, NF, $0 }
+ - input
+ > 1 1 id,name,price\n2 1 1,apple,0.50\n3 1 2,pear,1.25\n4 1 3,,\n5 1 4,fig,10\n
+== 0 C newlines
+ - { print NR, NF, $0 }
+ - input
+ > 1 0 \n2 0 \n3 0 \n
+== 0 C.UTF-8 utf8
+ - { print NR, NF, $0 }
+ - input
+ > 1 3 h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n2 3 \xe2\x82\xac 100 na\xc3\xafve\n3 1 plain\n4 2 \xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C table
+ - { print $3, $2, $1 }
+ - input
+ > 0 4.00 Beth\n0 3.75 Dan\n10 4.00 Kathy\n20 5.00 Mark\n22 5.50 Mary\n18 4.25 Susie\n
+== 0 C paragraphs
+ - { print $3, $2, $1 }
+ - input
+ >   \n  \n one name\nx two: line\n  \n  \n  \n second name\n  \n  third\nof line last\n  \n  \n
+== 0 C quoted
+ - { print $3, $2, $1 }
+ - input
+ >  ""what""",note\x0d name,count,"said\n no","two Ann,3,"yes,\n  lines"\x0d\n ""B""",40,,"",last "Bob\n  Cid,5,plain,""""\n
+== 0 C.UTF-8 utf8
+ - { print $3, $2, $1 }
+ - input
+ > \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e w\xc3\xb6rld h\xc3\xa9llo\nna\xc3\xafve 100 \xe2\x82\xac\n  plain\n \xc3\xbc \xc3\x89T\xc3\x89\n
+== 0 C text
+ - { print $(NF-1+(NF<2)) }
+ - input
+ > brown\nlazy\n(really?)\n\nfoo-bar\naa\nabcabcabc\n
+== 0 C empty
+ - { print $(NF-1+(NF<2)) }
+ - input
+ > 
+== 0 C log
+ - { print $(NF-1+(NF<2)) }
+ - input
+ > 200\n404\n500\n200\n301\n
+== 0 C.UTF-8 utf8
+ - { print $(NF-1+(NF<2)) }
+ - input
+ > w\xc3\xb6rld\n100\nplain\n\xc3\x89T\xc3\x89\n
+== 0 C numbers
+ - NF
+ - input
+ > 1\n-2.5\n+3e2\n0x1F\n010\n .5 \n1e\n1e5x\ninf\nnan\n--3\n12345678901234567890\n0\n00\n-0\n1.0\n
+== 0 C tabs
+ - NF
+ - input
+ > a\tb c\t\td\nx\ty\n
+== 0 C utf8
+ - NF
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C.UTF-8 utf8
+ - NF
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C colons
+ - !NF
+ - input
+ > \n
+== 0 C semi
+ - !NF
+ - input
+ > 
+== 0 C binary
+ - !NF
+ - input
+ > 
+== 0 C.UTF-8 utf8
+ - !NF
+ - input
+ > 
+== 0 C blanks
+ - NR==2
+ - input
+ > \n
+== 0 C csvlike
+ - NR==2
+ - input
+ > 1,apple,0.50\n
+== 0 C newlines
+ - NR==2
+ - input
+ > \n
+== 0 C.UTF-8 utf8
+ - NR==2
+ - input
+ > \xe2\x82\xac 100 na\xc3\xafve\n
+== 0 C table
+ - NR==2,NR==4
+ - input
+ > Dan 3.75 0\nKathy 4.00 10\nMark 5.00 20\n
+== 0 C paragraphs
+ - NR==2,NR==4
+ - input
+ > \nname one\nline two: x\n
+== 0 C quoted
+ - NR==2,NR==4
+ - input
+ > Ann,3,"yes, no","two\nlines"\x0d\n"Bob ""B""",40,,"",last\n
+== 0 C.UTF-8 utf8
+ - NR==2,NR==4
+ - input
+ > \xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C text
+ - /a/,/b/
+ - input
+ > jumps over the lazy dog\nThe end. (really?) [yes]\n\nfoo.bar foo-bar foo_bar\naaa aa a\nabcabcabc\n
+== 0 C empty
+ - /a/,/b/
+ - input
+ > 
+== 0 C log
+ - /a/,/b/
+ - input
+ > 10.0.0.1 GET /a 200 512\n10.0.0.2 POST /b 404 0\n10.0.0.3 GET /a 200 1024\n10.0.0.2 GET /a 301 3\n
+== 0 C.UTF-8 utf8
+ - /a/,/b/
+ - input
+ > \xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C numbers
+ - NR%2
+ - input
+ > 1\n+3e2\n010\n1e\ninf\n--3\n0\n-0\n
+== 0 C tabs
+ - NR%2
+ - input
+ > a\tb c\t\td\nx\ty\n
+== 0 C utf8
+ - NR%2
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nplain\n
+== 0 C.UTF-8 utf8
+ - NR%2
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nplain\n
+== 0 C colons
+ - /a/
+ - input
+ > root:x:0:0:root:/root:/bin/bash\n:a::b:\nno separators here\n
+== 0 C semi
+ - /a/
+ - input
+ > a b;c d;;e\n
+== 0 C binary
+ - /a/
+ - input
+ > a\x01b\x7f c\x00d e\n
+== 0 C.UTF-8 utf8
+ - /a/
+ - input
+ > \xe2\x82\xac 100 na\xc3\xafve\nplain\n
+== 0 C blanks
+ - !/a/
+ - input
+ > \n\tx\n one two  three   four five six seven\n   \n
+== 0 C csvlike
+ - !/a/
+ - input
+ > 3,,\n4,fig,10\n
+== 0 C newlines
+ - !/a/
+ - input
+ > \n\n\n
+== 0 C.UTF-8 utf8
+ - !/a/
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C table
+ - /^$/
+ - input
+ > 
+== 0 C paragraphs
+ - /^$/
+ - input
+ > \n\n\n\n\n\n\n\n
+== 0 C quoted
+ - /^$/
+ - input
+ > 
+== 0 C.UTF-8 utf8
+ - /^$/
+ - input
+ > 
+== 0 C text
+ - /a.*b/ { print "m:" $0 }
+ - input
+ > m:foo.bar foo-bar foo_bar\nm:abcabcabc\n
+== 0 C empty
+ - /a.*b/ { print "m:" $0 }
+ - input
+ > 
+== 0 C log
+ - /a.*b/ { print "m:" $0 }
+ - input
+ > 
+== 0 C.UTF-8 utf8
+ - /a.*b/ { print "m:" $0 }
+ - input
+ > 
+== 0 C numbers
+ - $1 ~ /^[a-z]/
+ - input
+ > inf\nnan\n
+== 0 C tabs
+ - $1 ~ /^[a-z]/
+ - input
+ > a\tb c\t\td\nx\ty\n
+== 0 C utf8
+ - $1 ~ /^[a-z]/
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nplain\n
+== 0 C.UTF-8 utf8
+ - $1 ~ /^[a-z]/
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nplain\n
+== 0 C colons
+ - $1 !~ /[0-9]/ { print NR ": " $1 }
+ - input
+ > 2: :a::b:\n3: :\n4: no\n5: x:y\n6: \n7: ::::\n
+== 0 C semi
+ - $1 !~ /[0-9]/ { print NR ": " $1 }
+ - input
+ > 1: a\n2: f;g\n
+== 0 C binary
+ - $1 !~ /[0-9]/ { print NR ": " $1 }
+ - input
+ > 1: a\x01b\x7f\n2: \x02\n
+== 0 C.UTF-8 utf8
+ - $1 !~ /[0-9]/ { print NR ": " $1 }
+ - input
+ > 1: h\xc3\xa9llo\n2: \xe2\x82\xac\n3: plain\n4: \xc3\x89T\xc3\x89\n
+== 0 C blanks
+ - $1 > 3
+ - input
+ >   a  b\tc \n\tx\n one two  three   four five six seven\nlast\n
+== 0 C csvlike
+ - $1 > 3
+ - input
+ > id,name,price\n3,,\n4,fig,10\n
+== 0 C newlines
+ - $1 > 3
+ - input
+ > 
+== 0 C.UTF-8 utf8
+ - $1 > 3
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C table
+ - $1 < $2
+ - input
+ > 
+== 0 C paragraphs
+ - $1 < $2
+ - input
+ > name one\nline two: x\nname second\nlast line of third\n
+== 0 C quoted
+ - $1 < $2
+ - input
+ > Ann,3,"yes, no","two\n
+== 0 C.UTF-8 utf8
+ - $1 < $2
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C text
+ - $1 == $2
+ - input
+ > \n
+== 0 C empty
+ - $1 == $2
+ - input
+ > 
+== 0 C log
+ - $1 == $2
+ - input
+ > 
+== 0 C.UTF-8 utf8
+ - $1 == $2
+ - input
+ > 
+== 0 C numbers
+ - $1 == 0 { print "zero", $0 }
+ - input
+ > zero 0\nzero 00\nzero -0\n
+== 0 C tabs
+ - $1 == 0 { print "zero", $0 }
+ - input
+ > 
+== 0 C utf8
+ - $1 == 0 { print "zero", $0 }
+ - input
+ > 
+== 0 C.UTF-8 utf8
+ - $1 == 0 { print "zero", $0 }
+ - input
+ > 
+== 0 C colons
+ - $1 == "" { print "none", NR }
+ - input
+ > none 6\n
+== 0 C semi
+ - $1 == "" { print "none", NR }
+ - input
+ > 
+== 0 C binary
+ - $1 == "" { print "none", NR }
+ - input
+ > 
+== 0 C.UTF-8 utf8
+ - $1 == "" { print "none", NR }
+ - input
+ > 
+== 0 C blanks
+ - $1 { print "true", $1 }
+ - input
+ > true a\ntrue x\ntrue one\ntrue last\n
+== 0 C csvlike
+ - $1 { print "true", $1 }
+ - input
+ > true id,name,price\ntrue 1,apple,0.50\ntrue 2,pear,1.25\ntrue 3,,\ntrue 4,fig,10\n
+== 0 C newlines
+ - $1 { print "true", $1 }
+ - input
+ > 
+== 0 C.UTF-8 utf8
+ - $1 { print "true", $1 }
+ - input
+ > true h\xc3\xa9llo\ntrue \xe2\x82\xac\ntrue plain\ntrue \xc3\x89T\xc3\x89\n
+== 0 C table
+ - !$1 { print "false", $1 }
+ - input
+ > 
+== 0 C paragraphs
+ - !$1 { print "false", $1 }
+ - input
+ > false \nfalse \nfalse \nfalse \nfalse \nfalse \nfalse \nfalse \n
+== 0 C quoted
+ - !$1 { print "false", $1 }
+ - input
+ > 
+== 0 C.UTF-8 utf8
+ - !$1 { print "false", $1 }
+ - input
+ > 
+== 0 C text
+ - $2 != "" && $2 >= 4 || NR == 1
+ - input
+ > The quick brown fox\njumps over the lazy dog\nThe end. (really?) [yes]\nfoo.bar foo-bar foo_bar\naaa aa a\n
+== 0 C empty
+ - $2 != "" && $2 >= 4 || NR == 1
+ - input
+ > 
+== 0 C log
+ - $2 != "" && $2 >= 4 || NR == 1
+ - input
+ > 10.0.0.1 GET /a 200 512\n10.0.0.2 POST /b 404 0\n10.0.0.1 GET /c 500 77\n10.0.0.3 GET /a 200 1024\n10.0.0.2 GET /a 301 3\n
+== 0 C.UTF-8 utf8
+ - $2 != "" && $2 >= 4 || NR == 1
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 na\xc3\xafve\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C numbers
+ - { $2 = "X"; print; print NF }
+ - input
+ > 1 X\n2\n-2.5 X\n2\n+3e2 X\n2\n0x1F X\n2\n010 X\n2\n.5 X\n2\n1e X\n2\n1e5x X\n2\ninf X\n2\nnan X\n2\n--3 X\n2\n12345678901234567890 X\n2\n0 X\n2\n00 X\n2\n-0 X\n2\n1.0 X\n2\n
+== 0 C tabs
+ - { $2 = "X"; print; print NF }
+ - input
+ > a X c d\n4\n X\n2\nx X\n2\n
+== 0 C utf8
+ - { $2 = "X"; print; print NF }
+ - input
+ > h\xc3\xa9llo X \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n3\n\xe2\x82\xac X na\xc3\xafve\n3\nplain X\n2\n\xc3\x89T\xc3\x89 X\n2\n
+== 0 C.UTF-8 utf8
+ - { $2 = "X"; print; print NF }
+ - input
+ > h\xc3\xa9llo X \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n3\n\xe2\x82\xac X na\xc3\xafve\n3\nplain X\n2\n\xc3\x89T\xc3\x89 X\n2\n
+== 0 C colons
+ - { $1 = $1; print }
+ - input
+ > root:x:0:0:root:/root:/bin/bash\n:a::b:\n:\nno separators here\nx:y\n\n::::\n
+== 0 C semi
+ - { $1 = $1; print }
+ - input
+ > a b;c d;;e\nf;g\n
+== 0 C binary
+ - { $1 = $1; print }
+ - input
+ > a\x01b\x7f c\x00d e\n\x02\n
+== 0 C.UTF-8 utf8
+ - { $1 = $1; print }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C blanks
+ - { $1 = ""; print; print NF }
+ - input
+ >  b c\n3\n\n1\n\n1\n two three four five six seven\n7\n\n1\n\n1\n
+== 0 C csvlike
+ - { $1 = ""; print; print NF }
+ - input
+ > \n1\n\n1\n\n1\n\n1\n\n1\n
+== 0 C newlines
+ - { $1 = ""; print; print NF }
+ - input
+ > \n1\n\n1\n\n1\n
+== 0 C.UTF-8 utf8
+ - { $1 = ""; print; print NF }
+ - input
+ >  w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n3\n 100 na\xc3\xafve\n3\n\n1\n \xc3\xbc\n2\n
+== 0 C table
+ - { $(NF+2) = "new"; print; print NF }
+ - input
+ > Beth 4.00 0  new\n5\nDan 3.75 0  new\n5\nKathy 4.00 10  new\n5\nMark 5.00 20  new\n5\nMary 5.50 22  new\n5\nSusie 4.25 18  new\n5\n
+== 0 C paragraphs
+ - { $(NF+2) = "new"; print; print NF }
+ - input
+ >  new\n2\n new\n2\nname one  new\n4\nline two: x  new\n5\n new\n2\n new\n2\n new\n2\nname second  new\n4\n new\n2\nthird  new\n3\nlast line of third  new\n6\n new\n2\n new\n2\n
+== 0 C quoted
+ - { $(NF+2) = "new"; print; print NF }
+ - input
+ > name,count,"said ""what""",note\x0d  new\n4\nAnn,3,"yes, no","two  new\n4\nlines"\x0d  new\n3\n"Bob ""B""",40,,"",last  new\n4\nCid,5,plain,""""  new\n3\n
+== 0 C.UTF-8 utf8
+ - { $(NF+2) = "new"; print; print NF }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e  new\n5\n\xe2\x82\xac 100 na\xc3\xafve  new\n5\nplain  new\n3\n\xc3\x89T\xc3\x89 \xc3\xbc  new\n4\n
+== 0 C text
+ - { NF = 2; print; print NF }
+ - input
+ > The quick\n2\njumps over\n2\nThe end.\n2\n \n2\nfoo.bar foo-bar\n2\naaa aa\n2\nabcabcabc \n2\n
+== 0 C empty
+ - { NF = 2; print; print NF }
+ - input
+ > 
+== 0 C log
+ - { NF = 2; print; print NF }
+ - input
+ > 10.0.0.1 GET\n2\n10.0.0.2 POST\n2\n10.0.0.1 GET\n2\n10.0.0.3 GET\n2\n10.0.0.2 GET\n2\n
+== 0 C.UTF-8 utf8
+ - { NF = 2; print; print NF }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld\n2\n\xe2\x82\xac 100\n2\nplain \n2\n\xc3\x89T\xc3\x89 \xc3\xbc\n2\n
+== 0 C numbers
+ - { NF = 5; $1 = $1; print; print NF }
+ - input
+ > 1    \n5\n-2.5    \n5\n+3e2    \n5\n0x1F    \n5\n010    \n5\n.5    \n5\n1e    \n5\n1e5x    \n5\ninf    \n5\nnan    \n5\n--3    \n5\n12345678901234567890    \n5\n0    \n5\n00    \n5\n-0    \n5\n1.0    \n5\n
+== 0 C tabs
+ - { NF = 5; $1 = $1; print; print NF }
+ - input
+ > a b c d \n5\n    \n5\nx y   \n5\n
+== 0 C utf8
+ - { NF = 5; $1 = $1; print; print NF }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e  \n5\n\xe2\x82\xac 100 na\xc3\xafve  \n5\nplain    \n5\n\xc3\x89T\xc3\x89 \xc3\xbc   \n5\n
+== 0 C.UTF-8 utf8
+ - { NF = 5; $1 = $1; print; print NF }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e  \n5\n\xe2\x82\xac 100 na\xc3\xafve  \n5\nplain    \n5\n\xc3\x89T\xc3\x89 \xc3\xbc   \n5\n
+== 0 C colons
+ - { $0 = "p q r"; print $2, NF }
+ - input
+ > q 3\nq 3\nq 3\nq 3\nq 3\nq 3\nq 3\n
+== 0 C semi
+ - { $0 = "p q r"; print $2, NF }
+ - input
+ > q 3\nq 3\n
+== 0 C binary
+ - { $0 = "p q r"; print $2, NF }
+ - input
+ > q 3\nq 3\n
+== 0 C.UTF-8 utf8
+ - { $0 = "p q r"; print $2, NF }
+ - input
+ > q 3\nq 3\nq 3\nq 3\n
+== 0 C blanks
+ - { $3 = "c"; $0 = $0; print $3, NF }
+ - input
+ > c 3\n 1\n 2\nc 7\n 1\n 2\n
+== 0 C csvlike
+ - { $3 = "c"; $0 = $0; print $3, NF }
+ - input
+ >  2\n 2\n 2\n 2\n 2\n
+== 0 C newlines
+ - { $3 = "c"; $0 = $0; print $3, NF }
+ - input
+ >  1\n 1\n 1\n
+== 0 C.UTF-8 utf8
+ - { $3 = "c"; $0 = $0; print $3, NF }
+ - input
+ > c 3\nc 3\n 2\nc 3\n
+== 0 C table
+ - { $7 = ""; print; print NF }
+ - input
+ > Beth 4.00 0    \n7\nDan 3.75 0    \n7\nKathy 4.00 10    \n7\nMark 5.00 20    \n7\nMary 5.50 22    \n7\nSusie 4.25 18    \n7\n
+== 0 C paragraphs
+ - { $7 = ""; print; print NF }
+ - input
+ >       \n7\n      \n7\nname one     \n7\nline two: x    \n7\n      \n7\n      \n7\n      \n7\nname second     \n7\n      \n7\nthird      \n7\nlast line of third   \n7\n      \n7\n      \n7\n
+== 0 C quoted
+ - { $7 = ""; print; print NF }
+ - input
+ > name,count,"said ""what""",note\x0d     \n7\nAnn,3,"yes, no","two     \n7\nlines"\x0d      \n7\n"Bob ""B""",40,,"",last     \n7\nCid,5,plain,""""      \n7\n
+== 0 C.UTF-8 utf8
+ - { $7 = ""; print; print NF }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e    \n7\n\xe2\x82\xac 100 na\xc3\xafve    \n7\nplain      \n7\n\xc3\x89T\xc3\x89 \xc3\xbc     \n7\n
+== 0 C text
+ - { n = NF; $5 = 5; print n, NF, $4 "|" $5 }
+ - input
+ > 4 5 fox|5\n5 5 lazy|5\n4 5 [yes]|5\n0 5 |5\n3 5 |5\n3 5 |5\n1 5 |5\n
+== 0 C empty
+ - { n = NF; $5 = 5; print n, NF, $4 "|" $5 }
+ - input
+ > 
+== 0 C log
+ - { n = NF; $5 = 5; print n, NF, $4 "|" $5 }
+ - input
+ > 5 5 200|5\n5 5 404|5\n5 5 500|5\n5 5 200|5\n5 5 301|5\n
+== 0 C.UTF-8 utf8
+ - { n = NF; $5 = 5; print n, NF, $4 "|" $5 }
+ - input
+ > 3 5 |5\n3 5 |5\n1 5 |5\n2 5 |5\n
+== 0 C numbers
+ - { s += $1 } END { print s }
+ - input
+ > 12345678901234667520\n
+== 0 C tabs
+ - { s += $1 } END { print s }
+ - input
+ > 0\n
+== 0 C utf8
+ - { s += $1 } END { print s }
+ - input
+ > 0\n
+== 0 C.UTF-8 utf8
+ - { s += $1 } END { print s }
+ - input
+ > 0\n
+== 0 C colons
+ - { s += $2; n++ } END { print s, n, s / n }
+ - input
+ > 0 7 0\n
+== 0 C semi
+ - { s += $2; n++ } END { print s, n, s / n }
+ - input
+ > 0 2 0\n
+== 0 C binary
+ - { s += $2; n++ } END { print s, n, s / n }
+ - input
+ > 0 2 0\n
+== 0 C.UTF-8 utf8
+ - { s += $2; n++ } END { print s, n, s / n }
+ - input
+ > 100 4 25\n
+== 0 C blanks
+ - { s = s $1 } END { print s; print length(s) }
+ - input
+ > axonelast\n9\n
+== 0 C csvlike
+ - { s = s $1 } END { print s; print length(s) }
+ - input
+ > id,name,price1,apple,0.502,pear,1.253,,4,fig,10\n47\n
+== 0 C newlines
+ - { s = s $1 } END { print s; print length(s) }
+ - input
+ > \n0\n
+== 0 C.UTF-8 utf8
+ - { s = s $1 } END { print s; print length(s) }
+ - input
+ > h\xc3\xa9llo\xe2\x82\xacplain\xc3\x89T\xc3\x89\n14\n
+== 0 C table
+ - END { print NR, $0, NF }
+ - input
+ > 6 Susie 4.25 18 3\n
+== 0 C paragraphs
+ - END { print NR, $0, NF }
+ - input
+ > 13  0\n
+== 0 C quoted
+ - END { print NR, $0, NF }
+ - input
+ > 5 Cid,5,plain,"""" 1\n
+== 0 C.UTF-8 utf8
+ - END { print NR, $0, NF }
+ - input
+ > 4 \xc3\x89T\xc3\x89 \xc3\xbc 2\n
+== 0 C text
+ - { print length, length($0), length($1), length() }
+ - input
+ > 19 19 3 19\n23 23 5 23\n24 24 3 24\n0 0 0 0\n23 23 7 23\n8 8 3 8\n9 9 9 9\n
+== 0 C empty
+ - { print length, length($0), length($1), length() }
+ - input
+ > 
+== 0 C log
+ - { print length, length($0), length($1), length() }
+ - input
+ > 23 23 8 23\n22 22 8 22\n22 22 8 22\n24 24 8 24\n21 21 8 21\n
+== 0 C.UTF-8 utf8
+ - { print length, length($0), length($1), length() }
+ - input
+ > 15 15 5 15\n11 11 1 11\n5 5 5 5\n5 5 3 5\n
+== 0 C numbers
+ - { print toupper($0); print tolower($0) }
+ - input
+ > 1\n1\n-2.5\n-2.5\n+3E2\n+3e2\n0X1F\n0x1f\n010\n010\n .5 \n .5 \n1E\n1e\n1E5X\n1e5x\nINF\ninf\nNAN\nnan\n--3\n--3\n12345678901234567890\n12345678901234567890\n0\n0\n00\n00\n-0\n-0\n1.0\n1.0\n
+== 0 C tabs
+ - { print toupper($0); print tolower($0) }
+ - input
+ > A\tB C\t\tD\na\tb c\t\td\n\t\n\t\nX\tY\nx\ty\n
+== 0 C utf8
+ - { print toupper($0); print tolower($0) }
+ - input
+ > H\xc3\xa9LLO W\xc3\xb6RLD \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nh\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 NA\xc3\xafVE\n\xe2\x82\xac 100 na\xc3\xafve\nPLAIN\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n\xc3\x89t\xc3\x89 \xc3\xbc\n
+== 0 C.UTF-8 utf8
+ - { print toupper($0); print tolower($0) }
+ - input
+ > H\xc3\x89LLO W\xc3\x96RLD \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nh\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 NA\xc3\x8fVE\n\xe2\x82\xac 100 na\xc3\xafve\nPLAIN\nplain\n\xc3\x89T\xc3\x89 \xc3\x9c\n\xc3\xa9t\xc3\xa9 \xc3\xbc\n
+== 0 C colons
+ - { print substr($0, 2, 4) "|" substr($0, 3) "|" substr($0, 0) "|" substr($0, -1, 3) "|" substr($0, 100) "|" substr($0, 2, -1) }
+ - input
+ > oot:|ot:x:0:0:root:/root:/bin/bash|root:x:0:0:root:/root:/bin/bash|roo||\na::b|::b:|:a::b:|:a:||\n||:|:||\no se| separators here|no separators here|no ||\n:y|y|x:y|x:y||\n|||||\n:::|::|::::|:::||\n
+== 0 C semi
+ - { print substr($0, 2, 4) "|" substr($0, 3) "|" substr($0, 0) "|" substr($0, -1, 3) "|" substr($0, 100) "|" substr($0, 2, -1) }
+ - input
+ >  b;c|b;c d;;e|a b;c d;;e|a b||\n;g|g|f;g|f;g||\n
+== 0 C binary
+ - { print substr($0, 2, 4) "|" substr($0, 3) "|" substr($0, 0) "|" substr($0, -1, 3) "|" substr($0, 100) "|" substr($0, 2, -1) }
+ - input
+ > \x01b\x7f |b\x7f c\x00d e|a\x01b\x7f c\x00d e|a\x01b||\n||\x02|\x02||\n
+== 0 C.UTF-8 utf8
+ - { print substr($0, 2, 4) "|" substr($0, 3) "|" substr($0, 0) "|" substr($0, -1, 3) "|" substr($0, 100) "|" substr($0, 2, -1) }
+ - input
+ > \xc3\xa9llo|llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e|h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e|h\xc3\xa9l||\n 100|100 na\xc3\xafve|\xe2\x82\xac 100 na\xc3\xafve|\xe2\x82\xac 1||\nlain|ain|plain|pla||\nT\xc3\x89 \xc3\xbc|\xc3\x89 \xc3\xbc|\xc3\x89T\xc3\x89 \xc3\xbc|\xc3\x89T\xc3\x89||\n
+== 0 C blanks
+ - { print substr($0, 1.5, 2.5) "|" substr($0, 2.5) "|" substr($0, "x") "|" substr($0, 1, 1e10) }
+ - input
+ >   | a  b\tc |  a  b\tc |  a  b\tc \n|||\n\tx|x|\tx|\tx\n o|one two  three   four five six seven| one two  three   four five six seven| one two  three   four five six seven\n  |  |   |   \nla|ast|last|last\n
+== 0 C csvlike
+ - { print substr($0, 1.5, 2.5) "|" substr($0, 2.5) "|" substr($0, "x") "|" substr($0, 1, 1e10) }
+ - input
+ > id|d,name,price|id,name,price|id,name,price\n1,|,apple,0.50|1,apple,0.50|1,apple,0.50\n2,|,pear,1.25|2,pear,1.25|2,pear,1.25\n3,|,,|3,,|3,,\n4,|,fig,10|4,fig,10|4,fig,10\n
+== 0 C newlines
+ - { print substr($0, 1.5, 2.5) "|" substr($0, 2.5) "|" substr($0, "x") "|" substr($0, 1, 1e10) }
+ - input
+ > |||\n|||\n|||\n
+== 0 C.UTF-8 utf8
+ - { print substr($0, 1.5, 2.5) "|" substr($0, 2.5) "|" substr($0, "x") "|" substr($0, 1, 1e10) }
+ - input
+ > h\xc3\xa9|\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e|h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e|h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac | 100 na\xc3\xafve|\xe2\x82\xac 100 na\xc3\xafve|\xe2\x82\xac 100 na\xc3\xafve\npl|lain|plain|plain\n\xc3\x89T|T\xc3\x89 \xc3\xbc|\xc3\x89T\xc3\x89 \xc3\xbc|\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C table
+ - { print index($0, "a"), index($0, " "), index($0, "zz"), index($0, $1) }
+ - input
+ > 0 5 0 1\n2 4 0 1\n2 6 0 1\n2 5 0 1\n2 5 0 1\n0 6 0 1\n
+== 0 C paragraphs
+ - { print index($0, "a"), index($0, " "), index($0, "zz"), index($0, $1) }
+ - input
+ > 0 0 0 1\n0 0 0 1\n2 5 0 1\n0 5 0 1\n0 0 0 1\n0 0 0 1\n0 0 0 1\n2 5 0 1\n0 0 0 1\n0 0 0 1\n2 5 0 1\n0 0 0 1\n0 0 0 1\n
+== 0 C quoted
+ - { print index($0, "a"), index($0, " "), index($0, "zz"), index($0, $1) }
+ - input
+ > 2 17 0 1\n0 12 0 1\n0 0 0 1\n21 5 0 1\n9 0 0 1\n
+== 0 C.UTF-8 utf8
+ - { print index($0, "a"), index($0, " "), index($0, "zz"), index($0, $1) }
+ - input
+ > 0 6 0 1\n8 2 0 1\n3 0 0 1\n0 4 0 1\n
+== 0 C text
+ - { print match($0, /[a-z]+/), RSTART, RLENGTH }
+ - input
+ > 2 2 2\n1 1 5\n2 2 2\n0 0 -1\n1 1 3\n1 1 3\n1 1 9\n
+== 0 C empty
+ - { print match($0, /[a-z]+/), RSTART, RLENGTH }
+ - input
+ > 
+== 0 C log
+ - { print match($0, /[a-z]+/), RSTART, RLENGTH }
+ - input
+ > 15 15 1\n16 16 1\n15 15 1\n15 15 1\n15 15 1\n
+== 0 C.UTF-8 utf8
+ - { print match($0, /[a-z]+/), RSTART, RLENGTH }
+ - input
+ > 1 1 1\n7 7 2\n1 1 5\n0 0 -1\n
+== 0 C numbers
+ - { if (match($0, /o+/)) print substr($0, RSTART, RLENGTH); else print "no" }
+ - input
+ > no\nno\nno\nno\nno\nno\nno\nno\nno\nno\nno\nno\nno\nno\nno\nno\n
+== 0 C tabs
+ - { if (match($0, /o+/)) print substr($0, RSTART, RLENGTH); else print "no" }
+ - input
+ > no\nno\nno\n
+== 0 C utf8
+ - { if (match($0, /o+/)) print substr($0, RSTART, RLENGTH); else print "no" }
+ - input
+ > o\nno\nno\nno\n
+== 0 C.UTF-8 utf8
+ - { if (match($0, /o+/)) print substr($0, RSTART, RLENGTH); else print "no" }
+ - input
+ > o\nno\nno\nno\n
+== 0 C colons
+ - { while (match($0, /[a-z]+/)) { printf "[%s]", substr($0, RSTART, RLENGTH); $0 = substr($0, RSTART + RLENGTH) } print "" }
+ - input
+ > [root][x][root][root][bin][bash]\n[a][b]\n\n[no][separators][here]\n[x][y]\n\n\n
+== 0 C semi
+ - { while (match($0, /[a-z]+/)) { printf "[%s]", substr($0, RSTART, RLENGTH); $0 = substr($0, RSTART + RLENGTH) } print "" }
+ - input
+ > [a][b][c][d][e]\n[f][g]\n
+== 0 C binary
+ - { while (match($0, /[a-z]+/)) { printf "[%s]", substr($0, RSTART, RLENGTH); $0 = substr($0, RSTART + RLENGTH) } print "" }
+ - input
+ > [a][b][c][d][e]\n\n
+== 0 C.UTF-8 utf8
+ - { while (match($0, /[a-z]+/)) { printf "[%s]", substr($0, RSTART, RLENGTH); $0 = substr($0, RSTART + RLENGTH) } print "" }
+ - input
+ > [h][llo][w][rld]\n[na][ve]\n[plain]\n\n
+== 0 C blanks
+ - { n = gsub(/a/, "b"); print n, $0 }
+ - input
+ > 1   b  b\tc \n0 \n0 \tx\n0  one two  three   four five six seven\n0    \n1 lbst\n
+== 0 C csvlike
+ - { n = gsub(/a/, "b"); print n, $0 }
+ - input
+ > 1 id,nbme,price\n1 1,bpple,0.50\n1 2,pebr,1.25\n0 3,,\n0 4,fig,10\n
+== 0 C newlines
+ - { n = gsub(/a/, "b"); print n, $0 }
+ - input
+ > 0 \n0 \n0 \n
+== 0 C.UTF-8 utf8
+ - { n = gsub(/a/, "b"); print n, $0 }
+ - input
+ > 0 h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n1 \xe2\x82\xac 100 nb\xc3\xafve\n1 plbin\n0 \xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C table
+ - { n = gsub(/[a-z]+/, "<&>"); print n, $0 }
+ - input
+ > 1 B<eth> 4.00 0\n1 D<an> 3.75 0\n1 K<athy> 4.00 10\n1 M<ark> 5.00 20\n1 M<ary> 5.50 22\n1 S<usie> 4.25 18\n
+== 0 C paragraphs
+ - { n = gsub(/[a-z]+/, "<&>"); print n, $0 }
+ - input
+ > 0 \n0 \n2 <name> <one>\n3 <line> <two>: <x>\n0 \n0 \n0 \n2 <name> <second>\n0 \n1 <third>\n4 <last> <line> <of> <third>\n0 \n0 \n
+== 0 C quoted
+ - { n = gsub(/[a-z]+/, "<&>"); print n, $0 }
+ - input
+ > 5 <name>,<count>,"<said> ""<what>""",<note>\x0d\n4 A<nn>,3,"<yes>, <no>","<two>\n1 <lines>"\x0d\n2 "B<ob> ""B""",40,,"",<last>\n2 C<id>,5,<plain>,""""\n
+== 0 C.UTF-8 utf8
+ - { n = gsub(/[a-z]+/, "<&>"); print n, $0 }
+ - input
+ > 4 <h>\xc3\xa9<llo> <w>\xc3\xb6<rld> \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n2 \xe2\x82\xac 100 <na>\xc3\xaf<ve>\n1 <plain>\n0 \xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C text
+ - { n = gsub(/x*/, "-"); print n, $0 }
+ - input
+ > 19 -T-h-e- -q-u-i-c-k- -b-r-o-w-n- -f-o-\n24 -j-u-m-p-s- -o-v-e-r- -t-h-e- -l-a-z-y- -d-o-g-\n25 -T-h-e- -e-n-d-.- -(-r-e-a-l-l-y-?-)- -[-y-e-s-]-\n1 -\n24 -f-o-o-.-b-a-r- -f-o-o---b-a-r- -f-o-o-_-b-a-r-\n9 -a-a-a- -a-a- -a-\n10 -a-b-c-a-b-c-a-b-c-\n
+== 0 C empty
+ - { n = gsub(/x*/, "-"); print n, $0 }
+ - input
+ > 
+== 0 C log
+ - { n = gsub(/x*/, "-"); print n, $0 }
+ - input
+ > 24 -1-0-.-0-.-0-.-1- -G-E-T- -/-a- -2-0-0- -5-1-2-\n23 -1-0-.-0-.-0-.-2- -P-O-S-T- -/-b- -4-0-4- -0-\n23 -1-0-.-0-.-0-.-1- -G-E-T- -/-c- -5-0-0- -7-7-\n25 -1-0-.-0-.-0-.-3- -G-E-T- -/-a- -2-0-0- -1-0-2-4-\n22 -1-0-.-0-.-0-.-2- -G-E-T- -/-a- -3-0-1- -3-\n
+== 0 C.UTF-8 utf8
+ - { n = gsub(/x*/, "-"); print n, $0 }
+ - input
+ > 16 -h-\xc3\xa9-l-l-o- -w-\xc3\xb6-r-l-d- -\xe6\x97\xa5-\xe6\x9c\xac-\xe8\xaa\x9e-\n12 -\xe2\x82\xac- -1-0-0- -n-a-\xc3\xaf-v-e-\n6 -p-l-a-i-n-\n6 -\xc3\x89-T-\xc3\x89- -\xc3\xbc-\n
+== 0 C numbers
+ - { n = gsub(/$/, "!"); print n, $0 }
+ - input
+ > 1 1!\n1 -2.5!\n1 +3e2!\n1 0x1F!\n1 010!\n1  .5 !\n1 1e!\n1 1e5x!\n1 inf!\n1 nan!\n1 --3!\n1 12345678901234567890!\n1 0!\n1 00!\n1 -0!\n1 1.0!\n
+== 0 C tabs
+ - { n = gsub(/$/, "!"); print n, $0 }
+ - input
+ > 1 a\tb c\t\td!\n1 \t!\n1 x\ty!\n
+== 0 C utf8
+ - { n = gsub(/$/, "!"); print n, $0 }
+ - input
+ > 1 h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e!\n1 \xe2\x82\xac 100 na\xc3\xafve!\n1 plain!\n1 \xc3\x89T\xc3\x89 \xc3\xbc!\n
+== 0 C.UTF-8 utf8
+ - { n = gsub(/$/, "!"); print n, $0 }
+ - input
+ > 1 h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e!\n1 \xe2\x82\xac 100 na\xc3\xafve!\n1 plain!\n1 \xc3\x89T\xc3\x89 \xc3\xbc!\n
+== 0 C colons
+ - { n = gsub(/^/, "> "); print n, $0 }
+ - input
+ > 1 > root:x:0:0:root:/root:/bin/bash\n1 > :a::b:\n1 > :\n1 > no separators here\n1 > x:y\n1 > \n1 > ::::\n
+== 0 C semi
+ - { n = gsub(/^/, "> "); print n, $0 }
+ - input
+ > 1 > a b;c d;;e\n1 > f;g\n
+== 0 C binary
+ - { n = gsub(/^/, "> "); print n, $0 }
+ - input
+ > 1 > a\x01b\x7f c\x00d e\n1 > \x02\n
+== 0 C.UTF-8 utf8
+ - { n = gsub(/^/, "> "); print n, $0 }
+ - input
+ > 1 > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n1 > \xe2\x82\xac 100 na\xc3\xafve\n1 > plain\n1 > \xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C blanks
+ - { n = gsub(/^a/, "Z"); print n, $0 }
+ - input
+ > 0   a  b\tc \n0 \n0 \tx\n0  one two  three   four five six seven\n0    \n0 last\n
+== 0 C csvlike
+ - { n = gsub(/^a/, "Z"); print n, $0 }
+ - input
+ > 0 id,name,price\n0 1,apple,0.50\n0 2,pear,1.25\n0 3,,\n0 4,fig,10\n
+== 0 C newlines
+ - { n = gsub(/^a/, "Z"); print n, $0 }
+ - input
+ > 0 \n0 \n0 \n
+== 0 C.UTF-8 utf8
+ - { n = gsub(/^a/, "Z"); print n, $0 }
+ - input
+ > 0 h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n0 \xe2\x82\xac 100 na\xc3\xafve\n0 plain\n0 \xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C table
+ - { n = gsub("o", "0", $2); print n, $0, NF }
+ - input
+ > 0 Beth 4.00 0 3\n0 Dan 3.75 0 3\n0 Kathy 4.00 10 3\n0 Mark 5.00 20 3\n0 Mary 5.50 22 3\n0 Susie 4.25 18 3\n
+== 0 C paragraphs
+ - { n = gsub("o", "0", $2); print n, $0, NF }
+ - input
+ > 0  0\n0  0\n1 name 0ne 2\n1 line tw0: x 3\n0  0\n0  0\n0  0\n1 name sec0nd 2\n0  0\n0 third 1\n0 last line of third 4\n0  0\n0  0\n
+== 0 C quoted
+ - { n = gsub("o", "0", $2); print n, $0, NF }
+ - input
+ > 1 name,count,"said ""what""",n0te\x0d 2\n2 Ann,3,"yes, n0","tw0 2\n0 lines"\x0d 1\n0 "Bob ""B""",40,,"",last 2\n0 Cid,5,plain,"""" 1\n
+== 0 C.UTF-8 utf8
+ - { n = gsub("o", "0", $2); print n, $0, NF }
+ - input
+ > 0 h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e 3\n0 \xe2\x82\xac 100 na\xc3\xafve 3\n0 plain 1\n0 \xc3\x89T\xc3\x89 \xc3\xbc 2\n
+== 0 C text
+ - { n = sub(/[a-z]/, "\\\\&"); print n, $0 }
+ - input
+ > 1 T&e quick brown fox\n1 &umps over the lazy dog\n1 T&e end. (really?) [yes]\n0 \n1 &oo.bar foo-bar foo_bar\n1 &aa aa a\n1 &bcabcabc\n
+== 0 C empty
+ - { n = sub(/[a-z]/, "\\\\&"); print n, $0 }
+ - input
+ > 
+== 0 C log
+ - { n = sub(/[a-z]/, "\\\\&"); print n, $0 }
+ - input
+ > 1 10.0.0.1 GET /& 200 512\n1 10.0.0.2 POST /& 404 0\n1 10.0.0.1 GET /& 500 77\n1 10.0.0.3 GET /& 200 1024\n1 10.0.0.2 GET /& 301 3\n
+== 0 C.UTF-8 utf8
+ - { n = sub(/[a-z]/, "\\\\&"); print n, $0 }
+ - input
+ > 1 &\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n1 \xe2\x82\xac 100 &a\xc3\xafve\n1 &lain\n0 \xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C numbers
+ - { n = sub(/[a-z]/, "[&&]", $1); print n, $0 }
+ - input
+ > 0 1\n0 -2.5\n1 +3[ee]2\n1 0[xx]1F\n0 010\n0  .5 \n1 1[ee]\n1 1[ee]5x\n1 [ii]nf\n1 [nn]an\n0 --3\n0 12345678901234567890\n0 0\n0 00\n0 -0\n0 1.0\n
+== 0 C tabs
+ - { n = sub(/[a-z]/, "[&&]", $1); print n, $0 }
+ - input
+ > 1 [aa] b c d\n0 \t\n1 [xx] y\n
+== 0 C utf8
+ - { n = sub(/[a-z]/, "[&&]", $1); print n, $0 }
+ - input
+ > 1 [hh]\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n0 \xe2\x82\xac 100 na\xc3\xafve\n1 [pp]lain\n0 \xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C.UTF-8 utf8
+ - { n = sub(/[a-z]/, "[&&]", $1); print n, $0 }
+ - input
+ > 1 [hh]\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n0 \xe2\x82\xac 100 na\xc3\xafve\n1 [pp]lain\n0 \xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C colons
+ - { x = $0; gsub(/ /, "", x); print x; print }
+ - input
+ > root:x:0:0:root:/root:/bin/bash\nroot:x:0:0:root:/root:/bin/bash\n:a::b:\n:a::b:\n:\n:\nnoseparatorshere\nno separators here\nx:y\nx:y\n\n\n::::\n::::\n
+== 0 C semi
+ - { x = $0; gsub(/ /, "", x); print x; print }
+ - input
+ > ab;cd;;e\na b;c d;;e\nf;g\nf;g\n
+== 0 C binary
+ - { x = $0; gsub(/ /, "", x); print x; print }
+ - input
+ > a\x01b\x7fc\x00de\na\x01b\x7f c\x00d e\n\x02\n\x02\n
+== 0 C.UTF-8 utf8
+ - { x = $0; gsub(/ /, "", x); print x; print }
+ - input
+ > h\xc3\xa9llow\xc3\xb6rld\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nh\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac100na\xc3\xafve\n\xe2\x82\xac 100 na\xc3\xafve\nplain\nplain\n\xc3\x89T\xc3\x89\xc3\xbc\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C blanks
+ - { gsub(/a|e|i|o|u/, ""); print }
+ - input
+ >     b\tc \n\n\tx\n n tw  thr   fr fv sx svn\n   \nlst\n
+== 0 C csvlike
+ - { gsub(/a|e|i|o|u/, ""); print }
+ - input
+ > d,nm,prc\n1,ppl,0.50\n2,pr,1.25\n3,,\n4,fg,10\n
+== 0 C newlines
+ - { gsub(/a|e|i|o|u/, ""); print }
+ - input
+ > \n\n\n
+== 0 C.UTF-8 utf8
+ - { gsub(/a|e|i|o|u/, ""); print }
+ - input
+ > h\xc3\xa9ll w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 n\xc3\xafv\npln\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C table
+ - { n = split($0, a); for (i = 1; i <= n; i++) printf "%s;", a[i]; print n }
+ - input
+ > Beth;4.00;0;3\nDan;3.75;0;3\nKathy;4.00;10;3\nMark;5.00;20;3\nMary;5.50;22;3\nSusie;4.25;18;3\n
+== 0 C paragraphs
+ - { n = split($0, a); for (i = 1; i <= n; i++) printf "%s;", a[i]; print n }
+ - input
+ > 0\n0\nname;one;2\nline;two:;x;3\n0\n0\n0\nname;second;2\n0\nthird;1\nlast;line;of;third;4\n0\n0\n
+== 0 C quoted
+ - { n = split($0, a); for (i = 1; i <= n; i++) printf "%s;", a[i]; print n }
+ - input
+ > name,count,"said;""what""",note\x0d;2\nAnn,3,"yes,;no","two;2\nlines"\x0d;1\n"Bob;""B""",40,,"",last;2\nCid,5,plain,"""";1\n
+== 0 C.UTF-8 utf8
+ - { n = split($0, a); for (i = 1; i <= n; i++) printf "%s;", a[i]; print n }
+ - input
+ > h\xc3\xa9llo;w\xc3\xb6rld;\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e;3\n\xe2\x82\xac;100;na\xc3\xafve;3\nplain;1\n\xc3\x89T\xc3\x89;\xc3\xbc;2\n
+== 0 C text
+ - { n = split($0, a, ""); print n, a[1], a[n] }
+ - input
+ > 19 T x\n23 j g\n24 T ]\n0  \n23 f r\n8 a a\n9 a c\n
+== 0 C empty
+ - { n = split($0, a, ""); print n, a[1], a[n] }
+ - input
+ > 
+== 0 C log
+ - { n = split($0, a, ""); print n, a[1], a[n] }
+ - input
+ > 23 1 2\n22 1 0\n22 1 7\n24 1 4\n21 1 3\n
+== 0 C.UTF-8 utf8
+ - { n = split($0, a, ""); print n, a[1], a[n] }
+ - input
+ > 15 h \xe8\xaa\x9e\n11 \xe2\x82\xac e\n5 p n\n5 \xc3\x89 \xc3\xbc\n
+== 0 C numbers
+ - { n = split($0, a, /[ :,]/); for (i = n; i > 0; i--) printf "%s;", a[i]; print n }
+ - input
+ > 1;1\n-2.5;1\n+3e2;1\n0x1F;1\n010;1\n;.5;;3\n1e;1\n1e5x;1\ninf;1\nnan;1\n--3;1\n12345678901234567890;1\n0;1\n00;1\n-0;1\n1.0;1\n
+== 0 C tabs
+ - { n = split($0, a, /[ :,]/); for (i = n; i > 0; i--) printf "%s;", a[i]; print n }
+ - input
+ > c\t\td;a\tb;2\n\t;1\nx\ty;1\n
+== 0 C utf8
+ - { n = split($0, a, /[ :,]/); for (i = n; i > 0; i--) printf "%s;", a[i]; print n }
+ - input
+ > \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e;w\xc3\xb6rld;h\xc3\xa9llo;3\nna\xc3\xafve;100;\xe2\x82\xac;3\nplain;1\n\xc3\xbc;\xc3\x89T\xc3\x89;2\n
+== 0 C.UTF-8 utf8
+ - { n = split($0, a, /[ :,]/); for (i = n; i > 0; i--) printf "%s;", a[i]; print n }
+ - input
+ > \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e;w\xc3\xb6rld;h\xc3\xa9llo;3\nna\xc3\xafve;100;\xe2\x82\xac;3\nplain;1\n\xc3\xbc;\xc3\x89T\xc3\x89;2\n
+== 0 C colons
+ - { n = split($0, a, ":"); print n, a[1], a[2] }
+ - input
+ > 7 root x\n5  a\n2  \n1 no separators here \n2 x y\n0  \n5  \n
+== 0 C semi
+ - { n = split($0, a, ":"); print n, a[1], a[2] }
+ - input
+ > 1 a b;c d;;e \n1 f;g \n
+== 0 C binary
+ - { n = split($0, a, ":"); print n, a[1], a[2] }
+ - input
+ > 1 a\x01b\x7f c\x00d e \n1 \x02 \n
+== 0 C.UTF-8 utf8
+ - { n = split($0, a, ":"); print n, a[1], a[2] }
+ - input
+ > 1 h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e \n1 \xe2\x82\xac 100 na\xc3\xafve \n1 plain \n1 \xc3\x89T\xc3\x89 \xc3\xbc \n
+== 0 C blanks
+ - { n = split($0, a, " "); print n, a[1] }
+ - input
+ > 3 a\n0 \n1 x\n7 one\n0 \n1 last\n
+== 0 C csvlike
+ - { n = split($0, a, " "); print n, a[1] }
+ - input
+ > 1 id,name,price\n1 1,apple,0.50\n1 2,pear,1.25\n1 3,,\n1 4,fig,10\n
+== 0 C newlines
+ - { n = split($0, a, " "); print n, a[1] }
+ - input
+ > 0 \n0 \n0 \n
+== 0 C.UTF-8 utf8
+ - { n = split($0, a, " "); print n, a[1] }
+ - input
+ > 3 h\xc3\xa9llo\n3 \xe2\x82\xac\n1 plain\n2 \xc3\x89T\xc3\x89\n
+== 0 C table
+ - { n = split($0, a, "o"); print n, a[1] "/" a[2] }
+ - input
+ > 1 Beth 4.00 0/\n1 Dan 3.75 0/\n1 Kathy 4.00 10/\n1 Mark 5.00 20/\n1 Mary 5.50 22/\n1 Susie 4.25 18/\n
+== 0 C paragraphs
+ - { n = split($0, a, "o"); print n, a[1] "/" a[2] }
+ - input
+ > 0 /\n0 /\n2 name /ne\n2 line tw/: x\n0 /\n0 /\n0 /\n2 name sec/nd\n0 /\n1 third/\n2 last line /f third\n0 /\n0 /\n
+== 0 C quoted
+ - { n = split($0, a, "o"); print n, a[1] "/" a[2] }
+ - input
+ > 3 name,c/unt,"said ""what""",n\n3 Ann,3,"yes, n/","tw\n1 lines"\x0d/\n2 "B/b ""B""",40,,"",last\n1 Cid,5,plain,""""/\n
+== 0 C.UTF-8 utf8
+ - { n = split($0, a, "o"); print n, a[1] "/" a[2] }
+ - input
+ > 2 h\xc3\xa9ll/ w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n1 \xe2\x82\xac 100 na\xc3\xafve/\n1 plain/\n1 \xc3\x89T\xc3\x89 \xc3\xbc/\n
+== 0 C text
+ - { n = split($0, a, "."); print n, a[1] }
+ - input
+ > 1 The quick brown fox\n1 jumps over the lazy dog\n2 The end\n0 \n2 foo\n1 aaa aa a\n1 abcabcabc\n
+== 0 C empty
+ - { n = split($0, a, "."); print n, a[1] }
+ - input
+ > 
+== 0 C log
+ - { n = split($0, a, "."); print n, a[1] }
+ - input
+ > 4 10\n4 10\n4 10\n4 10\n4 10\n
+== 0 C.UTF-8 utf8
+ - { n = split($0, a, "."); print n, a[1] }
+ - input
+ > 1 h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n1 \xe2\x82\xac 100 na\xc3\xafve\n1 plain\n1 \xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C numbers
+ - { n = split($0, a, "[a-c]+"); print n, a[n] }
+ - input
+ > 1 1\n1 -2.5\n1 +3e2\n1 0x1F\n1 010\n1  .5 \n1 1e\n1 1e5x\n1 inf\n2 n\n1 --3\n1 12345678901234567890\n1 0\n1 00\n1 -0\n1 1.0\n
+== 0 C tabs
+ - { n = split($0, a, "[a-c]+"); print n, a[n] }
+ - input
+ > 4 \t\td\n1 \t\n1 x\ty\n
+== 0 C utf8
+ - { n = split($0, a, "[a-c]+"); print n, a[n] }
+ - input
+ > 1 h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n2 \xc3\xafve\n2 in\n1 \xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C.UTF-8 utf8
+ - { n = split($0, a, "[a-c]+"); print n, a[n] }
+ - input
+ > 1 h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n2 \xc3\xafve\n2 in\n1 \xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C colons
+ - { for (i = NF; i > 0; i--) printf "%s ", $i; print "" }
+ - input
+ > root:x:0:0:root:/root:/bin/bash \n:a::b: \n: \nhere separators no \nx:y \n\n:::: \n
+== 0 C semi
+ - { for (i = NF; i > 0; i--) printf "%s ", $i; print "" }
+ - input
+ > d;;e b;c a \nf;g \n
+== 0 C binary
+ - { for (i = NF; i > 0; i--) printf "%s ", $i; print "" }
+ - input
+ > e c\x00d a\x01b\x7f \n\x02 \n
+== 0 C.UTF-8 utf8
+ - { for (i = NF; i > 0; i--) printf "%s ", $i; print "" }
+ - input
+ > \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e w\xc3\xb6rld h\xc3\xa9llo \nna\xc3\xafve 100 \xe2\x82\xac \nplain \n\xc3\xbc \xc3\x89T\xc3\x89 \n
+== 0 C blanks
+ - { for (i = 1; i <= NF; i++) n[$i]++ } END { for (k in n) print k, n[k] | "sort"; close("sort"); print "end" }
+ - input
+ > a 1\nb 1\nc 1\nfive 1\nfour 1\nlast 1\none 1\nseven 1\nsix 1\nthree 1\ntwo 1\nx 1\nend\n
+== 0 C csvlike
+ - { for (i = 1; i <= NF; i++) n[$i]++ } END { for (k in n) print k, n[k] | "sort"; close("sort"); print "end" }
+ - input
+ > 1,apple,0.50 1\n2,pear,1.25 1\n3,, 1\n4,fig,10 1\nid,name,price 1\nend\n
+== 0 C newlines
+ - { for (i = 1; i <= NF; i++) n[$i]++ } END { for (k in n) print k, n[k] | "sort"; close("sort"); print "end" }
+ - input
+ > end\n
+== 0 C.UTF-8 utf8
+ - { for (i = 1; i <= NF; i++) n[$i]++ } END { for (k in n) print k, n[k] | "sort"; close("sort"); print "end" }
+ - input
+ > 100 1\nh\xc3\xa9llo 1\nna\xc3\xafve 1\nplain 1\nw\xc3\xb6rld 1\n\xc3\x89T\xc3\x89 1\n\xc3\xbc 1\n\xe2\x82\xac 1\n\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e 1\nend\n
+== 0 C table
+ - { c[NF]++ } END { for (i = 0; i < 9; i++) if (i in c) print i, c[i] }
+ - input
+ > 3 6\n
+== 0 C paragraphs
+ - { c[NF]++ } END { for (i = 0; i < 9; i++) if (i in c) print i, c[i] }
+ - input
+ > 0 8\n1 1\n2 2\n3 1\n4 1\n
+== 0 C quoted
+ - { c[NF]++ } END { for (i = 0; i < 9; i++) if (i in c) print i, c[i] }
+ - input
+ > 1 2\n2 3\n
+== 0 C.UTF-8 utf8
+ - { c[NF]++ } END { for (i = 0; i < 9; i++) if (i in c) print i, c[i] }
+ - input
+ > 1 1\n2 1\n3 2\n
+== 0 C text
+ - { a[NR] = $0 } END { for (i = NR; i; i--) print i, a[i] }
+ - input
+ > 7 abcabcabc\n6 aaa aa a\n5 foo.bar foo-bar foo_bar\n4 \n3 The end. (really?) [yes]\n2 jumps over the lazy dog\n1 The quick brown fox\n
+== 0 C empty
+ - { a[NR] = $0 } END { for (i = NR; i; i--) print i, a[i] }
+ - input
+ > 
+== 0 C log
+ - { a[NR] = $0 } END { for (i = NR; i; i--) print i, a[i] }
+ - input
+ > 5 10.0.0.2 GET /a 301 3\n4 10.0.0.3 GET /a 200 1024\n3 10.0.0.1 GET /c 500 77\n2 10.0.0.2 POST /b 404 0\n1 10.0.0.1 GET /a 200 512\n
+== 0 C.UTF-8 utf8
+ - { a[NR] = $0 } END { for (i = NR; i; i--) print i, a[i] }
+ - input
+ > 4 \xc3\x89T\xc3\x89 \xc3\xbc\n3 plain\n2 \xe2\x82\xac 100 na\xc3\xafve\n1 h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n
+== 0 C numbers
+ - { a[$1, $2] = NR } END { for (k in a) { split(k, p, SUBSEP); print p[1], p[2], a[k] | "sort" } }
+ - input
+ > +3e2  3\n--3  11\n-0  15\n-2.5  2\n.5  6\n0  13\n00  14\n010  5\n0x1F  4\n1  1\n1.0  16\n12345678901234567890  12\n1e  7\n1e5x  8\ninf  9\nnan  10\n
+== 0 C tabs
+ - { a[$1, $2] = NR } END { for (k in a) { split(k, p, SUBSEP); print p[1], p[2], a[k] | "sort" } }
+ - input
+ >   2\na b 1\nx y 3\n
+== 0 C utf8
+ - { a[$1, $2] = NR } END { for (k in a) { split(k, p, SUBSEP); print p[1], p[2], a[k] | "sort" } }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld 1\nplain  3\n\xc3\x89T\xc3\x89 \xc3\xbc 4\n\xe2\x82\xac 100 2\n
+== 0 C.UTF-8 utf8
+ - { a[$1, $2] = NR } END { for (k in a) { split(k, p, SUBSEP); print p[1], p[2], a[k] | "sort" } }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld 1\nplain  3\n\xc3\x89T\xc3\x89 \xc3\xbc 4\n\xe2\x82\xac 100 2\n
+== 0 C colons
+ - !seen[$1]++
+ - input
+ > root:x:0:0:root:/root:/bin/bash\n:a::b:\n:\nno separators here\nx:y\n\n::::\n
+== 0 C semi
+ - !seen[$1]++
+ - input
+ > a b;c d;;e\nf;g\n
+== 0 C binary
+ - !seen[$1]++
+ - input
+ > a\x01b\x7f c\x00d e\n\x02\n
+== 0 C.UTF-8 utf8
+ - !seen[$1]++
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C blanks
+ - seen[$1]++ { print "again", $1 }
+ - input
+ > again \n
+== 0 C csvlike
+ - seen[$1]++ { print "again", $1 }
+ - input
+ > 
+== 0 C newlines
+ - seen[$1]++ { print "again", $1 }
+ - input
+ > again \nagain \n
+== 0 C.UTF-8 utf8
+ - seen[$1]++ { print "again", $1 }
+ - input
+ > 
+== 0 C table
+ - { $2 = $2 + 1; print }
+ - input
+ > Beth 5 0\nDan 4.75 0\nKathy 5 10\nMark 6 20\nMary 6.5 22\nSusie 5.25 18\n
+== 0 C paragraphs
+ - { $2 = $2 + 1; print }
+ - input
+ >  1\n 1\nname 1\nline 1 x\n 1\n 1\n 1\nname 1\n 1\nthird 1\nlast 1 of third\n 1\n 1\n
+== 0 C quoted
+ - { $2 = $2 + 1; print }
+ - input
+ > name,count,"said 1\nAnn,3,"yes, 1\nlines"\x0d 1\n"Bob 1\nCid,5,plain,"""" 1\n
+== 0 C.UTF-8 utf8
+ - { $2 = $2 + 1; print }
+ - input
+ > h\xc3\xa9llo 1 \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 101 na\xc3\xafve\nplain 1\n\xc3\x89T\xc3\x89 1\n
+== 0 C text
+ - { print $1 + 0, $1 "", -$1, +$1, !$1, !!$1 }
+ - input
+ > 0 The 0 0 0 1\n0 jumps 0 0 0 1\n0 The 0 0 0 1\n0  0 0 1 0\n0 foo.bar 0 0 0 1\n0 aaa 0 0 0 1\n0 abcabcabc 0 0 0 1\n
+== 0 C empty
+ - { print $1 + 0, $1 "", -$1, +$1, !$1, !!$1 }
+ - input
+ > 
+== 0 C log
+ - { print $1 + 0, $1 "", -$1, +$1, !$1, !!$1 }
+ - input
+ > 10 10.0.0.1 -10 10 0 1\n10 10.0.0.2 -10 10 0 1\n10 10.0.0.1 -10 10 0 1\n10 10.0.0.3 -10 10 0 1\n10 10.0.0.2 -10 10 0 1\n
+== 0 C.UTF-8 utf8
+ - { print $1 + 0, $1 "", -$1, +$1, !$1, !!$1 }
+ - input
+ > 0 h\xc3\xa9llo 0 0 0 1\n0 \xe2\x82\xac 0 0 0 1\n0 plain 0 0 0 1\n0 \xc3\x89T\xc3\x89 0 0 0 1\n
+== 0 C numbers
+ - { print ($1 < 10), ($1 < "10"), ($1 == "1"), $1 * 2 }
+ - input
+ > 1 1 1 2\n1 1 0 -5\n0 1 0 600\n1 1 0 0\n0 1 0 20\n1 1 0 1\n0 0 0 2\n0 0 0 200000\n0 0 0 0\n0 0 0 0\n1 1 0 0\n0 0 0 24691357802469134336\n1 1 0 0\n1 1 0 0\n1 1 0 0\n1 1 0 2\n
+== 0 C tabs
+ - { print ($1 < 10), ($1 < "10"), ($1 == "1"), $1 * 2 }
+ - input
+ > 0 0 0 0\n1 1 0 0\n0 0 0 0\n
+== 0 C utf8
+ - { print ($1 < 10), ($1 < "10"), ($1 == "1"), $1 * 2 }
+ - input
+ > 0 0 0 0\n0 0 0 0\n0 0 0 0\n0 0 0 0\n
+== 0 C.UTF-8 utf8
+ - { print ($1 < 10), ($1 < "10"), ($1 == "1"), $1 * 2 }
+ - input
+ > 0 0 0 0\n0 0 0 0\n0 0 0 0\n0 0 0 0\n
+== 0 C colons
+ - { x = $1; print (x == 1), (x < 5), (x "" < 5) }
+ - input
+ > 0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 1 1\n0 0 0\n
+== 0 C semi
+ - { x = $1; print (x == 1), (x < 5), (x "" < 5) }
+ - input
+ > 0 0 0\n0 0 0\n
+== 0 C binary
+ - { x = $1; print (x == 1), (x < 5), (x "" < 5) }
+ - input
+ > 0 0 0\n0 1 1\n
+== 0 C.UTF-8 utf8
+ - { x = $1; print (x == 1), (x < 5), (x "" < 5) }
+ - input
+ > 0 0 0\n0 0 0\n0 0 0\n0 0 0\n
+== 0 C blanks
+ - { printf "%d %i %s %c|\\n", $1, $1, $1, $1 }
+ - input
+ > 0 0 a a|\n0 0  \x00|\n0 0 x x|\n0 0 one o|\n0 0  \x00|\n0 0 last l|\n
+== 0 C csvlike
+ - { printf "%d %i %s %c|\\n", $1, $1, $1, $1 }
+ - input
+ > 0 0 id,name,price i|\n1 1 1,apple,0.50 1|\n2 2 2,pear,1.25 2|\n3 3 3,, 3|\n4 4 4,fig,10 4|\n
+== 0 C newlines
+ - { printf "%d %i %s %c|\\n", $1, $1, $1, $1 }
+ - input
+ > 0 0  \x00|\n0 0  \x00|\n0 0  \x00|\n
+== 0 C.UTF-8 utf8
+ - { printf "%d %i %s %c|\\n", $1, $1, $1, $1 }
+ - input
+ > 0 0 h\xc3\xa9llo h|\n0 0 \xe2\x82\xac \xe2\x82\xac|\n0 0 plain p|\n0 0 \xc3\x89T\xc3\x89 \xc3\x89|\n
+== 0 C table
+ - { printf "%5s|%-5s|%.2s|%5.1s|\\n", $1, $1, $1, $1 }
+ - input
+ >  Beth|Beth |Be|    B|\n  Dan|Dan  |Da|    D|\nKathy|Kathy|Ka|    K|\n Mark|Mark |Ma|    M|\n Mary|Mary |Ma|    M|\nSusie|Susie|Su|    S|\n
+== 0 C paragraphs
+ - { printf "%5s|%-5s|%.2s|%5.1s|\\n", $1, $1, $1, $1 }
+ - input
+ >      |     ||     |\n     |     ||     |\n name|name |na|    n|\n line|line |li|    l|\n     |     ||     |\n     |     ||     |\n     |     ||     |\n name|name |na|    n|\n     |     ||     |\nthird|third|th|    t|\n last|last |la|    l|\n     |     ||     |\n     |     ||     |\n
+== 0 C quoted
+ - { printf "%5s|%-5s|%.2s|%5.1s|\\n", $1, $1, $1, $1 }
+ - input
+ > name,count,"said|name,count,"said|na|    n|\nAnn,3,"yes,|Ann,3,"yes,|An|    A|\nlines"\x0d|lines"\x0d|li|    l|\n "Bob|"Bob |"B|    "|\nCid,5,plain,""""|Cid,5,plain,""""|Ci|    C|\n
+== 0 C.UTF-8 utf8
+ - { printf "%5s|%-5s|%.2s|%5.1s|\\n", $1, $1, $1, $1 }
+ - input
+ > h\xc3\xa9llo|h\xc3\xa9llo|h\xc3\xa9|    h|\n    \xe2\x82\xac|\xe2\x82\xac    |\xe2\x82\xac|    \xe2\x82\xac|\nplain|plain|pl|    p|\n  \xc3\x89T\xc3\x89|\xc3\x89T\xc3\x89  |\xc3\x89T|    \xc3\x89|\n
+== 0 C text
+ - { printf "%5d|%-5d|%05d|%+d|% d\\n", $1, $1, $1, $1, $1 }
+ - input
+ >     0|0    |00000|+0| 0\n    0|0    |00000|+0| 0\n    0|0    |00000|+0| 0\n    0|0    |00000|+0| 0\n    0|0    |00000|+0| 0\n    0|0    |00000|+0| 0\n    0|0    |00000|+0| 0\n
+== 0 C empty
+ - { printf "%5d|%-5d|%05d|%+d|% d\\n", $1, $1, $1, $1, $1 }
+ - input
+ > 
+== 0 C log
+ - { printf "%5d|%-5d|%05d|%+d|% d\\n", $1, $1, $1, $1, $1 }
+ - input
+ >    10|10   |00010|+10| 10\n   10|10   |00010|+10| 10\n   10|10   |00010|+10| 10\n   10|10   |00010|+10| 10\n   10|10   |00010|+10| 10\n
+== 0 C.UTF-8 utf8
+ - { printf "%5d|%-5d|%05d|%+d|% d\\n", $1, $1, $1, $1, $1 }
+ - input
+ >     0|0    |00000|+0| 0\n    0|0    |00000|+0| 0\n    0|0    |00000|+0| 0\n    0|0    |00000|+0| 0\n
+== 0 C numbers
+ - { printf "%f %.2f %8.3f %e %g %G\\n", $1, $1, $1, $1, $1, $1 }
+ - input
+ > 1.000000 1.00    1.000 1.000000e+00 1 1\n-2.500000 -2.50   -2.500 -2.500000e+00 -2.5 -2.5\n300.000000 300.00  300.000 3.000000e+02 300 300\n0.000000 0.00    0.000 0.000000e+00 0 0\n10.000000 10.00   10.000 1.000000e+01 10 10\n0.500000 0.50    0.500 5.000000e-01 0.5 0.5\n1.000000 1.00    1.000 1.000000e+00 1 1\n100000.000000 100000.00 100000.000 1.000000e+05 100000 100000\n0.000000 0.00    0.000 0.000000e+00 0 0\n0.000000 0.00    0.000 0.000000e+00 0 0\n0.000000 0.00    0.000 0.000000e+00 0 0\n12345678901234567168.000000 12345678901234567168.00 12345678901234567168.000 1.234568e+19 1.23457e+19 1.23457E+19\n0.000000 0.00    0.000 0.000000e+00 0 0\n0.000000 0.00    0.000 0.000000e+00 0 0\n-0.000000 -0.00   -0.000 -0.000000e+00 -0 -0\n1.000000 1.00    1.000 1.000000e+00 1 1\n
+== 0 C tabs
+ - { printf "%f %.2f %8.3f %e %g %G\\n", $1, $1, $1, $1, $1, $1 }
+ - input
+ > 0.000000 0.00    0.000 0.000000e+00 0 0\n0.000000 0.00    0.000 0.000000e+00 0 0\n0.000000 0.00    0.000 0.000000e+00 0 0\n
+== 0 C utf8
+ - { printf "%f %.2f %8.3f %e %g %G\\n", $1, $1, $1, $1, $1, $1 }
+ - input
+ > 0.000000 0.00    0.000 0.000000e+00 0 0\n0.000000 0.00    0.000 0.000000e+00 0 0\n0.000000 0.00    0.000 0.000000e+00 0 0\n0.000000 0.00    0.000 0.000000e+00 0 0\n
+== 0 C.UTF-8 utf8
+ - { printf "%f %.2f %8.3f %e %g %G\\n", $1, $1, $1, $1, $1, $1 }
+ - input
+ > 0.000000 0.00    0.000 0.000000e+00 0 0\n0.000000 0.00    0.000 0.000000e+00 0 0\n0.000000 0.00    0.000 0.000000e+00 0 0\n0.000000 0.00    0.000 0.000000e+00 0 0\n
+== 0 C colons
+ - { printf "%x %X %o %#x %#o %u\\n", NR * 7, NR * 11, NR * 9, NR, NR, NR }
+ - input
+ > 7 B 11 0x1 01 1\ne 16 22 0x2 02 2\n15 21 33 0x3 03 3\n1c 2C 44 0x4 04 4\n23 37 55 0x5 05 5\n2a 42 66 0x6 06 6\n31 4D 77 0x7 07 7\n
+== 0 C semi
+ - { printf "%x %X %o %#x %#o %u\\n", NR * 7, NR * 11, NR * 9, NR, NR, NR }
+ - input
+ > 7 B 11 0x1 01 1\ne 16 22 0x2 02 2\n
+== 0 C binary
+ - { printf "%x %X %o %#x %#o %u\\n", NR * 7, NR * 11, NR * 9, NR, NR, NR }
+ - input
+ > 7 B 11 0x1 01 1\ne 16 22 0x2 02 2\n
+== 0 C.UTF-8 utf8
+ - { printf "%x %X %o %#x %#o %u\\n", NR * 7, NR * 11, NR * 9, NR, NR, NR }
+ - input
+ > 7 B 11 0x1 01 1\ne 16 22 0x2 02 2\n15 21 33 0x3 03 3\n1c 2C 44 0x4 04 4\n
+== 0 C blanks
+ - { printf "%*d|%-*d|%.*f\\n", 6, NR, 6, NR, 2, NR / 3 }
+ - input
+ >      1|1     |0.33\n     2|2     |0.67\n     3|3     |1.00\n     4|4     |1.33\n     5|5     |1.67\n     6|6     |2.00\n
+== 0 C csvlike
+ - { printf "%*d|%-*d|%.*f\\n", 6, NR, 6, NR, 2, NR / 3 }
+ - input
+ >      1|1     |0.33\n     2|2     |0.67\n     3|3     |1.00\n     4|4     |1.33\n     5|5     |1.67\n
+== 0 C newlines
+ - { printf "%*d|%-*d|%.*f\\n", 6, NR, 6, NR, 2, NR / 3 }
+ - input
+ >      1|1     |0.33\n     2|2     |0.67\n     3|3     |1.00\n
+== 0 C.UTF-8 utf8
+ - { printf "%*d|%-*d|%.*f\\n", 6, NR, 6, NR, 2, NR / 3 }
+ - input
+ >      1|1     |0.33\n     2|2     |0.67\n     3|3     |1.00\n     4|4     |1.33\n
+== 0 C table
+ - { next; print "never" } END { print NR }
+ - input
+ > 6\n
+== 0 C paragraphs
+ - { next; print "never" } END { print NR }
+ - input
+ > 13\n
+== 0 C quoted
+ - { next; print "never" } END { print NR }
+ - input
+ > 5\n
+== 0 C.UTF-8 utf8
+ - { next; print "never" } END { print NR }
+ - input
+ > 4\n
+== 0 C text
+ - NR == 2 { exit } { print } END { print "end", NR }
+ - input
+ > The quick brown fox\nend 2\n
+== 0 C empty
+ - NR == 2 { exit } { print } END { print "end", NR }
+ - input
+ > end 0\n
+== 0 C log
+ - NR == 2 { exit } { print } END { print "end", NR }
+ - input
+ > 10.0.0.1 GET /a 200 512\nend 2\n
+== 0 C.UTF-8 utf8
+ - NR == 2 { exit } { print } END { print "end", NR }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nend 2\n
+== 3 C numbers
+ - NR == 2 { exit 3 } END { print "end", NR }
+ - input
+ > end 2\n
+== 3 C tabs
+ - NR == 2 { exit 3 } END { print "end", NR }
+ - input
+ > end 2\n
+== 3 C utf8
+ - NR == 2 { exit 3 } END { print "end", NR }
+ - input
+ > end 2\n
+== 3 C.UTF-8 utf8
+ - NR == 2 { exit 3 } END { print "end", NR }
+ - input
+ > end 2\n
+== 4 C colons
+ - END { exit 4 }
+ - input
+ > 
+== 4 C semi
+ - END { exit 4 }
+ - input
+ > 
+== 4 C binary
+ - END { exit 4 }
+ - input
+ > 
+== 4 C.UTF-8 utf8
+ - END { exit 4 }
+ - input
+ > 
+== 0 C blanks
+ - NR == 1 { getline; print "after", $0, NR } { print }
+ - input
+ > after  2\n\n\tx\n one two  three   four five six seven\n   \nlast\n
+== 0 C csvlike
+ - NR == 1 { getline; print "after", $0, NR } { print }
+ - input
+ > after 1,apple,0.50 2\n1,apple,0.50\n2,pear,1.25\n3,,\n4,fig,10\n
+== 0 C newlines
+ - NR == 1 { getline; print "after", $0, NR } { print }
+ - input
+ > after  2\n\n\n
+== 0 C.UTF-8 utf8
+ - NR == 1 { getline; print "after", $0, NR } { print }
+ - input
+ > after \xe2\x82\xac 100 na\xc3\xafve 2\n\xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C table
+ - NR == 1 { getline x; print "got", x, NR, $0 } { print }
+ - input
+ > got Dan 3.75 0 2 Beth 4.00 0\nBeth 4.00 0\nKathy 4.00 10\nMark 5.00 20\nMary 5.50 22\nSusie 4.25 18\n
+== 0 C paragraphs
+ - NR == 1 { getline x; print "got", x, NR, $0 } { print }
+ - input
+ > got  2 \n\nname one\nline two: x\n\n\n\nname second\n\nthird\nlast line of third\n\n\n
+== 0 C quoted
+ - NR == 1 { getline x; print "got", x, NR, $0 } { print }
+ - input
+ > got Ann,3,"yes, no","two 2 name,count,"said ""what""",note\x0d\nname,count,"said ""what""",note\x0d\nlines"\x0d\n"Bob ""B""",40,,"",last\nCid,5,plain,""""\n
+== 0 C.UTF-8 utf8
+ - NR == 1 { getline x; print "got", x, NR, $0 } { print }
+ - input
+ > got \xe2\x82\xac 100 na\xc3\xafve 2 h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nh\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C text
+ - NR == 1 { while ((getline line) > 0) n++; print n, line, NR }
+ - input
+ > 6 abcabcabc 7\n
+== 0 C empty
+ - NR == 1 { while ((getline line) > 0) n++; print n, line, NR }
+ - input
+ > 
+== 0 C log
+ - NR == 1 { while ((getline line) > 0) n++; print n, line, NR }
+ - input
+ > 4 10.0.0.2 GET /a 301 3 5\n
+== 0 C.UTF-8 utf8
+ - NR == 1 { while ((getline line) > 0) n++; print n, line, NR }
+ - input
+ > 3 \xc3\x89T\xc3\x89 \xc3\xbc 4\n
+== 0 C numbers
+ - { print > "/dev/stderr"; print "out" }
+ - input
+ > out\nout\nout\nout\nout\nout\nout\nout\nout\nout\nout\nout\nout\nout\nout\nout\n
+== 0 C tabs
+ - { print > "/dev/stderr"; print "out" }
+ - input
+ > out\nout\nout\n
+== 0 C utf8
+ - { print > "/dev/stderr"; print "out" }
+ - input
+ > out\nout\nout\nout\n
+== 0 C.UTF-8 utf8
+ - { print > "/dev/stderr"; print "out" }
+ - input
+ > out\nout\nout\nout\n
+== 0 C colons
+ - { print | "cat"; close("cat"); print "x" }
+ - input
+ > root:x:0:0:root:/root:/bin/bash\nx\n:a::b:\nx\n:\nx\nno separators here\nx\nx:y\nx\n\nx\n::::\nx\n
+== 0 C semi
+ - { print | "cat"; close("cat"); print "x" }
+ - input
+ > a b;c d;;e\nx\nf;g\nx\n
+== 0 C binary
+ - { print | "cat"; close("cat"); print "x" }
+ - input
+ > a\x01b\x7f c\x00d e\nx\n\x02\nx\n
+== 0 C.UTF-8 utf8
+ - { print | "cat"; close("cat"); print "x" }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nx\n\xe2\x82\xac 100 na\xc3\xafve\nx\nplain\nx\n\xc3\x89T\xc3\x89 \xc3\xbc\nx\n
+== 0 C blanks
+ - { "echo " NR | getline v; print v, NR }
+ - input
+ > 1 1\n2 2\n3 3\n4 4\n5 5\n6 6\n
+== 0 C csvlike
+ - { "echo " NR | getline v; print v, NR }
+ - input
+ > 1 1\n2 2\n3 3\n4 4\n5 5\n
+== 0 C newlines
+ - { "echo " NR | getline v; print v, NR }
+ - input
+ > 1 1\n2 2\n3 3\n
+== 0 C.UTF-8 utf8
+ - { "echo " NR | getline v; print v, NR }
+ - input
+ > 1 1\n2 2\n3 3\n4 4\n
+== 0 C table
+ - { cmd = "echo a b c"; cmd | getline; close(cmd); print $2, NF, NR }
+ - input
+ > b 3 1\nb 3 2\nb 3 3\nb 3 4\nb 3 5\nb 3 6\n
+== 0 C paragraphs
+ - { cmd = "echo a b c"; cmd | getline; close(cmd); print $2, NF, NR }
+ - input
+ > b 3 1\nb 3 2\nb 3 3\nb 3 4\nb 3 5\nb 3 6\nb 3 7\nb 3 8\nb 3 9\nb 3 10\nb 3 11\nb 3 12\nb 3 13\n
+== 0 C quoted
+ - { cmd = "echo a b c"; cmd | getline; close(cmd); print $2, NF, NR }
+ - input
+ > b 3 1\nb 3 2\nb 3 3\nb 3 4\nb 3 5\n
+== 0 C.UTF-8 utf8
+ - { cmd = "echo a b c"; cmd | getline; close(cmd); print $2, NF, NR }
+ - input
+ > b 3 1\nb 3 2\nb 3 3\nb 3 4\n
+== 0 C text
+ - { do { i++ } while (i < 3); print i; i = 0 }
+ - input
+ > 3\n3\n3\n3\n3\n3\n3\n
+== 0 C empty
+ - { do { i++ } while (i < 3); print i; i = 0 }
+ - input
+ > 
+== 0 C log
+ - { do { i++ } while (i < 3); print i; i = 0 }
+ - input
+ > 3\n3\n3\n3\n3\n
+== 0 C.UTF-8 utf8
+ - { do { i++ } while (i < 3); print i; i = 0 }
+ - input
+ > 3\n3\n3\n3\n
+== 0 C numbers
+ - { for (;;) { if (++i > 3) break; if (i == 2) continue; printf "%d,", i } print ""; i = 0 }
+ - input
+ > 1,3,\n1,3,\n1,3,\n1,3,\n1,3,\n1,3,\n1,3,\n1,3,\n1,3,\n1,3,\n1,3,\n1,3,\n1,3,\n1,3,\n1,3,\n1,3,\n
+== 0 C tabs
+ - { for (;;) { if (++i > 3) break; if (i == 2) continue; printf "%d,", i } print ""; i = 0 }
+ - input
+ > 1,3,\n1,3,\n1,3,\n
+== 0 C utf8
+ - { for (;;) { if (++i > 3) break; if (i == 2) continue; printf "%d,", i } print ""; i = 0 }
+ - input
+ > 1,3,\n1,3,\n1,3,\n1,3,\n
+== 0 C.UTF-8 utf8
+ - { for (;;) { if (++i > 3) break; if (i == 2) continue; printf "%d,", i } print ""; i = 0 }
+ - input
+ > 1,3,\n1,3,\n1,3,\n1,3,\n
+== 0 C colons
+ - { $0 = toupper($0); print $1; print }
+ - input
+ > ROOT:X:0:0:ROOT:/ROOT:/BIN/BASH\nROOT:X:0:0:ROOT:/ROOT:/BIN/BASH\n:A::B:\n:A::B:\n:\n:\nNO\nNO SEPARATORS HERE\nX:Y\nX:Y\n\n\n::::\n::::\n
+== 0 C semi
+ - { $0 = toupper($0); print $1; print }
+ - input
+ > A\nA B;C D;;E\nF;G\nF;G\n
+== 0 C binary
+ - { $0 = toupper($0); print $1; print }
+ - input
+ > A\x01B\x7f\nA\x01B\x7f C\x00D E\n\x02\n\x02\n
+== 0 C.UTF-8 utf8
+ - { $0 = toupper($0); print $1; print }
+ - input
+ > H\xc3\x89LLO\nH\xc3\x89LLO W\xc3\x96RLD \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac\n\xe2\x82\xac 100 NA\xc3\x8fVE\nPLAIN\nPLAIN\n\xc3\x89T\xc3\x89\n\xc3\x89T\xc3\x89 \xc3\x9c\n
+== 0 C blanks
+ - { $1 = sprintf("%03d", NR); print }
+ - input
+ > 001 b c\n002\n003\n004 two three four five six seven\n005\n006\n
+== 0 C csvlike
+ - { $1 = sprintf("%03d", NR); print }
+ - input
+ > 001\n002\n003\n004\n005\n
+== 0 C newlines
+ - { $1 = sprintf("%03d", NR); print }
+ - input
+ > 001\n002\n003\n
+== 0 C.UTF-8 utf8
+ - { $1 = sprintf("%03d", NR); print }
+ - input
+ > 001 w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n002 100 na\xc3\xafve\n003\n004 \xc3\xbc\n
+== 0 C table
+ - function f(a, b) { a[1] = b; return b * 2 } { print f(z, NR), z[1] }
+ - input
+ > 2 1\n4 2\n6 3\n8 4\n10 5\n12 6\n
+== 0 C paragraphs
+ - function f(a, b) { a[1] = b; return b * 2 } { print f(z, NR), z[1] }
+ - input
+ > 2 1\n4 2\n6 3\n8 4\n10 5\n12 6\n14 7\n16 8\n18 9\n20 10\n22 11\n24 12\n26 13\n
+== 0 C quoted
+ - function f(a, b) { a[1] = b; return b * 2 } { print f(z, NR), z[1] }
+ - input
+ > 2 1\n4 2\n6 3\n8 4\n10 5\n
+== 0 C.UTF-8 utf8
+ - function f(a, b) { a[1] = b; return b * 2 } { print f(z, NR), z[1] }
+ - input
+ > 2 1\n4 2\n6 3\n8 4\n
+== 0 C text
+ - function r(s) { return length(s) <= 1 ? s : r(substr(s, 2)) substr(s, 1, 1) } { print r($0) }
+ - input
+ > xof nworb kciuq ehT\ngod yzal eht revo spmuj\n]sey[ )?yllaer( .dne ehT\n\nrab_oof rab-oof rab.oof\na aa aaa\ncbacbacba\n
+== 0 C empty
+ - function r(s) { return length(s) <= 1 ? s : r(substr(s, 2)) substr(s, 1, 1) } { print r($0) }
+ - input
+ > 
+== 0 C log
+ - function r(s) { return length(s) <= 1 ? s : r(substr(s, 2)) substr(s, 1, 1) } { print r($0) }
+ - input
+ > 215 002 a/ TEG 1.0.0.01\n0 404 b/ TSOP 2.0.0.01\n77 005 c/ TEG 1.0.0.01\n4201 002 a/ TEG 3.0.0.01\n3 103 a/ TEG 2.0.0.01\n
+== 0 C.UTF-8 utf8
+ - function r(s) { return length(s) <= 1 ? s : r(substr(s, 2)) substr(s, 1, 1) } { print r($0) }
+ - input
+ > \xe8\xaa\x9e\xe6\x9c\xac\xe6\x97\xa5 dlr\xc3\xb6w oll\xc3\xa9h\nev\xc3\xafan 001 \xe2\x82\xac\nnialp\n\xc3\xbc \xc3\x89T\xc3\x89\n
+== 0 C numbers
+ - function g(n) { $0 = "changed " n; return NF } { print g(NR), $1, $2 }
+ - input
+ > 2 changed 1\n2 changed 2\n2 changed 3\n2 changed 4\n2 changed 5\n2 changed 6\n2 changed 7\n2 changed 8\n2 changed 9\n2 changed 10\n2 changed 11\n2 changed 12\n2 changed 13\n2 changed 14\n2 changed 15\n2 changed 16\n
+== 0 C tabs
+ - function g(n) { $0 = "changed " n; return NF } { print g(NR), $1, $2 }
+ - input
+ > 2 changed 1\n2 changed 2\n2 changed 3\n
+== 0 C utf8
+ - function g(n) { $0 = "changed " n; return NF } { print g(NR), $1, $2 }
+ - input
+ > 2 changed 1\n2 changed 2\n2 changed 3\n2 changed 4\n
+== 0 C.UTF-8 utf8
+ - function g(n) { $0 = "changed " n; return NF } { print g(NR), $1, $2 }
+ - input
+ > 2 changed 1\n2 changed 2\n2 changed 3\n2 changed 4\n
+== 0 C colons
+ - function l(s, i) { i = s; s = s 1; return i s } { print l($1), i }
+ - input
+ > root:x:0:0:root:/root:/bin/bashroot:x:0:0:root:/root:/bin/bash1 \n:a::b::a::b:1 \n::1 \nnono1 \nx:yx:y1 \n1 \n::::::::1 \n
+== 0 C semi
+ - function l(s, i) { i = s; s = s 1; return i s } { print l($1), i }
+ - input
+ > aa1 \nf;gf;g1 \n
+== 0 C binary
+ - function l(s, i) { i = s; s = s 1; return i s } { print l($1), i }
+ - input
+ > a\x01b\x7fa\x01b\x7f1 \n\x02\x021 \n
+== 0 C.UTF-8 utf8
+ - function l(s, i) { i = s; s = s 1; return i s } { print l($1), i }
+ - input
+ > h\xc3\xa9lloh\xc3\xa9llo1 \n\xe2\x82\xac\xe2\x82\xac1 \nplainplain1 \n\xc3\x89T\xc3\x89\xc3\x89T\xc3\x891 \n
+== 0 C blanks
+ - BEGIN { OFS = "-" } { print $1, $2; $1 = $1; print }
+ - input
+ > a-b\na-b-c\n-\n\nx-\nx\none-two\none-two-three-four-five-six-seven\n-\n\nlast-\nlast\n
+== 0 C csvlike
+ - BEGIN { OFS = "-" } { print $1, $2; $1 = $1; print }
+ - input
+ > id,name,price-\nid,name,price\n1,apple,0.50-\n1,apple,0.50\n2,pear,1.25-\n2,pear,1.25\n3,,-\n3,,\n4,fig,10-\n4,fig,10\n
+== 0 C newlines
+ - BEGIN { OFS = "-" } { print $1, $2; $1 = $1; print }
+ - input
+ > -\n\n-\n\n-\n\n
+== 0 C.UTF-8 utf8
+ - BEGIN { OFS = "-" } { print $1, $2; $1 = $1; print }
+ - input
+ > h\xc3\xa9llo-w\xc3\xb6rld\nh\xc3\xa9llo-w\xc3\xb6rld-\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac-100\n\xe2\x82\xac-100-na\xc3\xafve\nplain-\nplain\n\xc3\x89T\xc3\x89-\xc3\xbc\n\xc3\x89T\xc3\x89-\xc3\xbc\n
+== 0 C table
+ - BEGIN { ORS = "|\\n" } { print $1 }
+ - input
+ > Beth|\nDan|\nKathy|\nMark|\nMary|\nSusie|\n
+== 0 C paragraphs
+ - BEGIN { ORS = "|\\n" } { print $1 }
+ - input
+ > |\n|\nname|\nline|\n|\n|\n|\nname|\n|\nthird|\nlast|\n|\n|\n
+== 0 C quoted
+ - BEGIN { ORS = "|\\n" } { print $1 }
+ - input
+ > name,count,"said|\nAnn,3,"yes,|\nlines"\x0d|\n"Bob|\nCid,5,plain,""""|\n
+== 0 C.UTF-8 utf8
+ - BEGIN { ORS = "|\\n" } { print $1 }
+ - input
+ > h\xc3\xa9llo|\n\xe2\x82\xac|\nplain|\n\xc3\x89T\xc3\x89|\n
+== 0 C text
+ - BEGIN { FS = ":" } { print $1, $2, NF }
+ - input
+ > The quick brown fox  1\njumps over the lazy dog  1\nThe end. (really?) [yes]  1\n  0\nfoo.bar foo-bar foo_bar  1\naaa aa a  1\nabcabcabc  1\n
+== 0 C empty
+ - BEGIN { FS = ":" } { print $1, $2, NF }
+ - input
+ > 
+== 0 C log
+ - BEGIN { FS = ":" } { print $1, $2, NF }
+ - input
+ > 10.0.0.1 GET /a 200 512  1\n10.0.0.2 POST /b 404 0  1\n10.0.0.1 GET /c 500 77  1\n10.0.0.3 GET /a 200 1024  1\n10.0.0.2 GET /a 301 3  1\n
+== 0 C.UTF-8 utf8
+ - BEGIN { FS = ":" } { print $1, $2, NF }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e  1\n\xe2\x82\xac 100 na\xc3\xafve  1\nplain  1\n\xc3\x89T\xc3\x89 \xc3\xbc  1\n
+== 0 C numbers
+ - BEGIN { FS = "\\t" } { print $2; print NF }
+ - input
+ > \n1\n\n1\n\n1\n\n1\n\n1\n\n1\n\n1\n\n1\n\n1\n\n1\n\n1\n\n1\n\n1\n\n1\n\n1\n\n1\n
+== 0 C tabs
+ - BEGIN { FS = "\\t" } { print $2; print NF }
+ - input
+ > b c\n4\n\n2\ny\n2\n
+== 0 C utf8
+ - BEGIN { FS = "\\t" } { print $2; print NF }
+ - input
+ > \n1\n\n1\n\n1\n\n1\n
+== 0 C.UTF-8 utf8
+ - BEGIN { FS = "\\t" } { print $2; print NF }
+ - input
+ > \n1\n\n1\n\n1\n\n1\n
+== 0 C colons
+ - BEGIN { FS = "," } { t += $3 } END { print t }
+ - input
+ > 0\n
+== 0 C semi
+ - BEGIN { FS = "," } { t += $3 } END { print t }
+ - input
+ > 0\n
+== 0 C binary
+ - BEGIN { FS = "," } { t += $3 } END { print t }
+ - input
+ > 0\n
+== 0 C.UTF-8 utf8
+ - BEGIN { FS = "," } { t += $3 } END { print t }
+ - input
+ > 0\n
+== 0 C blanks
+ - BEGIN { FS = "[ :]+" } { print $2, NF }
+ - input
+ > a 4\n 0\n 1\none 8\n 2\n 1\n
+== 0 C csvlike
+ - BEGIN { FS = "[ :]+" } { print $2, NF }
+ - input
+ >  1\n 1\n 1\n 1\n 1\n
+== 0 C newlines
+ - BEGIN { FS = "[ :]+" } { print $2, NF }
+ - input
+ >  0\n 0\n 0\n
+== 0 C.UTF-8 utf8
+ - BEGIN { FS = "[ :]+" } { print $2, NF }
+ - input
+ > w\xc3\xb6rld 3\n100 3\n 1\n\xc3\xbc 2\n
+== 0 C table
+ - BEGIN { FS = "o" } { print $1 "|" $2, NF }
+ - input
+ > Beth 4.00 0| 1\nDan 3.75 0| 1\nKathy 4.00 10| 1\nMark 5.00 20| 1\nMary 5.50 22| 1\nSusie 4.25 18| 1\n
+== 0 C paragraphs
+ - BEGIN { FS = "o" } { print $1 "|" $2, NF }
+ - input
+ > | 0\n| 0\nname |ne 2\nline tw|: x 2\n| 0\n| 0\n| 0\nname sec|nd 2\n| 0\nthird| 1\nlast line |f third 2\n| 0\n| 0\n
+== 0 C quoted
+ - BEGIN { FS = "o" } { print $1 "|" $2, NF }
+ - input
+ > name,c|unt,"said ""what""",n 3\nAnn,3,"yes, n|","tw 3\nlines"\x0d| 1\n"B|b ""B""",40,,"",last 2\nCid,5,plain,""""| 1\n
+== 0 C.UTF-8 utf8
+ - BEGIN { FS = "o" } { print $1 "|" $2, NF }
+ - input
+ > h\xc3\xa9ll| w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e 2\n\xe2\x82\xac 100 na\xc3\xafve| 1\nplain| 1\n\xc3\x89T\xc3\x89 \xc3\xbc| 1\n
+== 0 C text
+ - BEGIN { FS = "" } { print $1, $2, NF }
+ - input
+ > T h 19\nj u 23\nT h 24\n  0\nf o 23\na a 8\na b 9\n
+== 0 C empty
+ - BEGIN { FS = "" } { print $1, $2, NF }
+ - input
+ > 
+== 0 C log
+ - BEGIN { FS = "" } { print $1, $2, NF }
+ - input
+ > 1 0 23\n1 0 22\n1 0 22\n1 0 24\n1 0 21\n
+== 0 C.UTF-8 utf8
+ - BEGIN { FS = "" } { print $1, $2, NF }
+ - input
+ > h \xc3\xa9 15\n\xe2\x82\xac   11\np l 5\n\xc3\x89 T 5\n
+== 0 C numbers
+ - BEGIN { FS = "|" } { print $1, NF }
+ - input
+ > 1 1\n-2.5 1\n+3e2 1\n0x1F 1\n010 1\n .5  1\n1e 1\n1e5x 1\ninf 1\nnan 1\n--3 1\n12345678901234567890 1\n0 1\n00 1\n-0 1\n1.0 1\n
+== 0 C tabs
+ - BEGIN { FS = "|" } { print $1, NF }
+ - input
+ > a\tb c\t\td 1\n\t 1\nx\ty 1\n
+== 0 C utf8
+ - BEGIN { FS = "|" } { print $1, NF }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e 1\n\xe2\x82\xac 100 na\xc3\xafve 1\nplain 1\n\xc3\x89T\xc3\x89 \xc3\xbc 1\n
+== 0 C.UTF-8 utf8
+ - BEGIN { FS = "|" } { print $1, NF }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e 1\n\xe2\x82\xac 100 na\xc3\xafve 1\nplain 1\n\xc3\x89T\xc3\x89 \xc3\xbc 1\n
+== 0 C colons
+ - BEGIN { FS = " +" } { print $1 "|" $2, NF }
+ - input
+ > root:x:0:0:root:/root:/bin/bash| 1\n:a::b:| 1\n:| 1\nno|separators 3\nx:y| 1\n| 0\n::::| 1\n
+== 0 C semi
+ - BEGIN { FS = " +" } { print $1 "|" $2, NF }
+ - input
+ > a|b;c 3\nf;g| 1\n
+== 0 C binary
+ - BEGIN { FS = " +" } { print $1 "|" $2, NF }
+ - input
+ > a\x01b\x7f|c\x00d 3\n\x02| 1\n
+== 0 C.UTF-8 utf8
+ - BEGIN { FS = " +" } { print $1 "|" $2, NF }
+ - input
+ > h\xc3\xa9llo|w\xc3\xb6rld 3\n\xe2\x82\xac|100 3\nplain| 1\n\xc3\x89T\xc3\x89|\xc3\xbc 2\n
+== 0 C blanks
+ - BEGIN { FS = "^a" } { print $1 "|" $2, NF }
+ - input
+ >   a  b\tc | 1\n| 0\n\tx| 1\n one two  three   four five six seven| 1\n   | 1\nlast| 1\n
+== 0 C csvlike
+ - BEGIN { FS = "^a" } { print $1 "|" $2, NF }
+ - input
+ > id,name,price| 1\n1,apple,0.50| 1\n2,pear,1.25| 1\n3,,| 1\n4,fig,10| 1\n
+== 0 C newlines
+ - BEGIN { FS = "^a" } { print $1 "|" $2, NF }
+ - input
+ > | 0\n| 0\n| 0\n
+== 0 C.UTF-8 utf8
+ - BEGIN { FS = "^a" } { print $1 "|" $2, NF }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e| 1\n\xe2\x82\xac 100 na\xc3\xafve| 1\nplain| 1\n\xc3\x89T\xc3\x89 \xc3\xbc| 1\n
+== 0 C table
+ - { FS = ":" } { print $1 }
+ - input
+ > Beth\nDan 3.75 0\nKathy 4.00 10\nMark 5.00 20\nMary 5.50 22\nSusie 4.25 18\n
+== 0 C paragraphs
+ - { FS = ":" } { print $1 }
+ - input
+ > \n\nname one\nline two\n\n\n\nname second\n\nthird\nlast line of third\n\n\n
+== 0 C quoted
+ - { FS = ":" } { print $1 }
+ - input
+ > name,count,"said\nAnn,3,"yes, no","two\nlines"\x0d\n"Bob ""B""",40,,"",last\nCid,5,plain,""""\n
+== 0 C.UTF-8 utf8
+ - { FS = ":" } { print $1 }
+ - input
+ > h\xc3\xa9llo\n\xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C text
+ - { print $1; FS = ","; $0 = $0; print $1 }
+ - input
+ > The\nThe quick brown fox\njumps over the lazy dog\njumps over the lazy dog\nThe end. (really?) [yes]\nThe end. (really?) [yes]\n\n\nfoo.bar foo-bar foo_bar\nfoo.bar foo-bar foo_bar\naaa aa a\naaa aa a\nabcabcabc\nabcabcabc\n
+== 0 C empty
+ - { print $1; FS = ","; $0 = $0; print $1 }
+ - input
+ > 
+== 0 C log
+ - { print $1; FS = ","; $0 = $0; print $1 }
+ - input
+ > 10.0.0.1\n10.0.0.1 GET /a 200 512\n10.0.0.2 POST /b 404 0\n10.0.0.2 POST /b 404 0\n10.0.0.1 GET /c 500 77\n10.0.0.1 GET /c 500 77\n10.0.0.3 GET /a 200 1024\n10.0.0.3 GET /a 200 1024\n10.0.0.2 GET /a 301 3\n10.0.0.2 GET /a 301 3\n
+== 0 C.UTF-8 utf8
+ - { print $1; FS = ","; $0 = $0; print $1 }
+ - input
+ > h\xc3\xa9llo\nh\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 na\xc3\xafve\n\xe2\x82\xac 100 na\xc3\xafve\nplain\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C numbers
+ - BEGIN { RS = "" } { print NR ":" $1 ":" $NF, NF }
+ - input
+ > 1:1:1.0 16\n
+== 0 C tabs
+ - BEGIN { RS = "" } { print NR ":" $1 ":" $NF, NF }
+ - input
+ > 1:a:y 6\n
+== 0 C utf8
+ - BEGIN { RS = "" } { print NR ":" $1 ":" $NF, NF }
+ - input
+ > 1:h\xc3\xa9llo:\xc3\xbc 9\n
+== 0 C.UTF-8 utf8
+ - BEGIN { RS = "" } { print NR ":" $1 ":" $NF, NF }
+ - input
+ > 1:h\xc3\xa9llo:\xc3\xbc 9\n
+== 0 C colons
+ - BEGIN { RS = ""; FS = ":" } { print NR ":" $1 ":" $2, NF }
+ - input
+ > 1:root:x 17\n2:: 5\n
+== 0 C semi
+ - BEGIN { RS = ""; FS = ":" } { print NR ":" $1 ":" $2, NF }
+ - input
+ > 1:a b;c d;;e:f;g 2\n
+== 0 C binary
+ - BEGIN { RS = ""; FS = ":" } { print NR ":" $1 ":" $2, NF }
+ - input
+ > 1:a\x01b\x7f c\x00d e:\x02 2\n
+== 0 C.UTF-8 utf8
+ - BEGIN { RS = ""; FS = ":" } { print NR ":" $1 ":" $2, NF }
+ - input
+ > 1:h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e:\xe2\x82\xac 100 na\xc3\xafve 4\n
+== 0 C blanks
+ - BEGIN { RS = ""; FS = "\\n" } { print $1; print NF }
+ - input
+ >   a  b\tc \n1\n\tx\n4\n
+== 0 C csvlike
+ - BEGIN { RS = ""; FS = "\\n" } { print $1; print NF }
+ - input
+ > id,name,price\n5\n
+== 0 C newlines
+ - BEGIN { RS = ""; FS = "\\n" } { print $1; print NF }
+ - input
+ > 
+== 0 C.UTF-8 utf8
+ - BEGIN { RS = ""; FS = "\\n" } { print $1; print NF }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n4\n
+== 0 C table
+ - BEGIN { RS = ";" } { print NR ":" $0 }
+ - input
+ > 1:Beth 4.00 0\nDan 3.75 0\nKathy 4.00 10\nMark 5.00 20\nMary 5.50 22\nSusie 4.25 18\n\n
+== 0 C paragraphs
+ - BEGIN { RS = ";" } { print NR ":" $0 }
+ - input
+ > 1:\n\nname one\nline two: x\n\n\n\nname second\n\nthird\nlast line of third\n\n\n\n
+== 0 C quoted
+ - BEGIN { RS = ";" } { print NR ":" $0 }
+ - input
+ > 1:name,count,"said ""what""",note\x0d\nAnn,3,"yes, no","two\nlines"\x0d\n"Bob ""B""",40,,"",last\nCid,5,plain,""""\n\n
+== 0 C.UTF-8 utf8
+ - BEGIN { RS = ";" } { print NR ":" $0 }
+ - input
+ > 1:h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n\n
+== 0 C text
+ - BEGIN { RS = " " } { print NR ":" $0 }
+ - input
+ > 1:The\n2:quick\n3:brown\n4:fox\njumps\n5:over\n6:the\n7:lazy\n8:dog\nThe\n9:end.\n10:(really?)\n11:[yes]\n\nfoo.bar\n12:foo-bar\n13:foo_bar\naaa\n14:aa\n15:a\nabcabcabc\n\n
+== 0 C empty
+ - BEGIN { RS = " " } { print NR ":" $0 }
+ - input
+ > 
+== 0 C log
+ - BEGIN { RS = " " } { print NR ":" $0 }
+ - input
+ > 1:10.0.0.1\n2:GET\n3:/a\n4:200\n5:512\n10.0.0.2\n6:POST\n7:/b\n8:404\n9:0\n10.0.0.1\n10:GET\n11:/c\n12:500\n13:77\n10.0.0.3\n14:GET\n15:/a\n16:200\n17:1024\n10.0.0.2\n18:GET\n19:/a\n20:301\n21:3\n\n
+== 0 C.UTF-8 utf8
+ - BEGIN { RS = " " } { print NR ":" $0 }
+ - input
+ > 1:h\xc3\xa9llo\n2:w\xc3\xb6rld\n3:\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac\n4:100\n5:na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89\n6:\xc3\xbc\n\n
+== 0 C numbers
+ - BEGIN { RS = "a" } { print NR ":" $0, NF }
+ - input
+ > 1:1\n-2.5\n+3e2\n0x1F\n010\n .5 \n1e\n1e5x\ninf\nn 10\n2:n\n--3\n12345678901234567890\n0\n00\n-0\n1.0\n 7\n
+== 0 C tabs
+ - BEGIN { RS = "a" } { print NR ":" $0, NF }
+ - input
+ > 1: 0\n2:\tb c\t\td\n\t\nx\ty\n 5\n
+== 0 C utf8
+ - BEGIN { RS = "a" } { print NR ":" $0, NF }
+ - input
+ > 1:h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 n 6\n2:\xc3\xafve\npl 2\n3:in\n\xc3\x89T\xc3\x89 \xc3\xbc\n 3\n
+== 0 C.UTF-8 utf8
+ - BEGIN { RS = "a" } { print NR ":" $0, NF }
+ - input
+ > 1:h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 n 6\n2:\xc3\xafve\npl 2\n3:in\n\xc3\x89T\xc3\x89 \xc3\xbc\n 3\n
+== 0 C colons
+ - NR == 1 { RS = "" } { print NR ":" $0 }
+ - input
+ > 1:root:x:0:0:root:/root:/bin/bash\n2::a::b:\n:\nno separators here\nx:y\n3:::::\n
+== 0 C semi
+ - NR == 1 { RS = "" } { print NR ":" $0 }
+ - input
+ > 1:a b;c d;;e\n2:f;g\n
+== 0 C binary
+ - NR == 1 { RS = "" } { print NR ":" $0 }
+ - input
+ > 1:a\x01b\x7f c\x00d e\n2:\x02\n
+== 0 C.UTF-8 utf8
+ - NR == 1 { RS = "" } { print NR ":" $0 }
+ - input
+ > 1:h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n2:\xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C blanks
+ - { RS = ";"; print NR ":" $0 }
+ - input
+ > 1:  a  b\tc \n2:\n\tx\n one two  three   four five six seven\n   \nlast\n
+== 0 C csvlike
+ - { RS = ";"; print NR ":" $0 }
+ - input
+ > 1:id,name,price\n2:1,apple,0.50\n2,pear,1.25\n3,,\n4,fig,10\n\n
+== 0 C newlines
+ - { RS = ";"; print NR ":" $0 }
+ - input
+ > 1:\n2:\n\n\n
+== 0 C.UTF-8 utf8
+ - { RS = ";"; print NR ":" $0 }
+ - input
+ > 1:h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n2:\xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n\n
+== 0 C table
+ - { CONVFMT = "%.2g"; a = 3.14159; b = a ""; print b, a }
+ - input
+ > 3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n
+== 0 C paragraphs
+ - { CONVFMT = "%.2g"; a = 3.14159; b = a ""; print b, a }
+ - input
+ > 3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n
+== 0 C quoted
+ - { CONVFMT = "%.2g"; a = 3.14159; b = a ""; print b, a }
+ - input
+ > 3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n
+== 0 C.UTF-8 utf8
+ - { CONVFMT = "%.2g"; a = 3.14159; b = a ""; print b, a }
+ - input
+ > 3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n3.1 3.14159\n
+== 0 C text
+ - { OFMT = "%.2f"; print 3.14159, 3.14159 "", 17, 1e6 }
+ - input
+ > 3.14 3.14159 17 1000000\n3.14 3.14159 17 1000000\n3.14 3.14159 17 1000000\n3.14 3.14159 17 1000000\n3.14 3.14159 17 1000000\n3.14 3.14159 17 1000000\n3.14 3.14159 17 1000000\n
+== 0 C empty
+ - { OFMT = "%.2f"; print 3.14159, 3.14159 "", 17, 1e6 }
+ - input
+ > 
+== 0 C log
+ - { OFMT = "%.2f"; print 3.14159, 3.14159 "", 17, 1e6 }
+ - input
+ > 3.14 3.14159 17 1000000\n3.14 3.14159 17 1000000\n3.14 3.14159 17 1000000\n3.14 3.14159 17 1000000\n3.14 3.14159 17 1000000\n
+== 0 C.UTF-8 utf8
+ - { OFMT = "%.2f"; print 3.14159, 3.14159 "", 17, 1e6 }
+ - input
+ > 3.14 3.14159 17 1000000\n3.14 3.14159 17 1000000\n3.14 3.14159 17 1000000\n3.14 3.14159 17 1000000\n
+== 0 C numbers
+ - { print NR; NR = 10; print NR } END { print NR }
+ - input
+ > 1\n10\n11\n10\n11\n10\n11\n10\n11\n10\n11\n10\n11\n10\n11\n10\n11\n10\n11\n10\n11\n10\n11\n10\n11\n10\n11\n10\n11\n10\n11\n10\n10\n
+== 0 C tabs
+ - { print NR; NR = 10; print NR } END { print NR }
+ - input
+ > 1\n10\n11\n10\n11\n10\n10\n
+== 0 C utf8
+ - { print NR; NR = 10; print NR } END { print NR }
+ - input
+ > 1\n10\n11\n10\n11\n10\n11\n10\n10\n
+== 0 C.UTF-8 utf8
+ - { print NR; NR = 10; print NR } END { print NR }
+ - input
+ > 1\n10\n11\n10\n11\n10\n11\n10\n10\n
+== 0 C colons
+ - { print FNR, FILENAME == "" } END { print FNR }
+ - input
+ > 1 0\n2 0\n3 0\n4 0\n5 0\n6 0\n7 0\n7\n
+== 0 C semi
+ - { print FNR, FILENAME == "" } END { print FNR }
+ - input
+ > 1 0\n2 0\n2\n
+== 0 C binary
+ - { print FNR, FILENAME == "" } END { print FNR }
+ - input
+ > 1 0\n2 0\n2\n
+== 0 C.UTF-8 utf8
+ - { print FNR, FILENAME == "" } END { print FNR }
+ - input
+ > 1 0\n2 0\n3 0\n4 0\n4\n
+== 0 C blanks
+ - { print -1 " " -1, 1 - 1, 2 - -2, 2 " " 3 * 4, 2 3 }
+ - input
+ > -1-1 0 4 2 12 23\n-1-1 0 4 2 12 23\n-1-1 0 4 2 12 23\n-1-1 0 4 2 12 23\n-1-1 0 4 2 12 23\n-1-1 0 4 2 12 23\n
+== 0 C csvlike
+ - { print -1 " " -1, 1 - 1, 2 - -2, 2 " " 3 * 4, 2 3 }
+ - input
+ > -1-1 0 4 2 12 23\n-1-1 0 4 2 12 23\n-1-1 0 4 2 12 23\n-1-1 0 4 2 12 23\n-1-1 0 4 2 12 23\n
+== 0 C newlines
+ - { print -1 " " -1, 1 - 1, 2 - -2, 2 " " 3 * 4, 2 3 }
+ - input
+ > -1-1 0 4 2 12 23\n-1-1 0 4 2 12 23\n-1-1 0 4 2 12 23\n
+== 0 C.UTF-8 utf8
+ - { print -1 " " -1, 1 - 1, 2 - -2, 2 " " 3 * 4, 2 3 }
+ - input
+ > -1-1 0 4 2 12 23\n-1-1 0 4 2 12 23\n-1-1 0 4 2 12 23\n-1-1 0 4 2 12 23\n
+== 0 C table
+ - { print 2 ^ 3 ^ 2, -2 ^ 2, 2 ** 3, 7 % 3, -7 % 3, 7.5 % 2 }
+ - input
+ > 512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n
+== 0 C paragraphs
+ - { print 2 ^ 3 ^ 2, -2 ^ 2, 2 ** 3, 7 % 3, -7 % 3, 7.5 % 2 }
+ - input
+ > 512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n
+== 0 C quoted
+ - { print 2 ^ 3 ^ 2, -2 ^ 2, 2 ** 3, 7 % 3, -7 % 3, 7.5 % 2 }
+ - input
+ > 512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n
+== 0 C.UTF-8 utf8
+ - { print 2 ^ 3 ^ 2, -2 ^ 2, 2 ** 3, 7 % 3, -7 % 3, 7.5 % 2 }
+ - input
+ > 512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n512 -4 8 1 -1 1.5\n
+== 0 C text
+ - { x = y = NR; x += 2; x -= 1; x *= 3; x /= 2; x %= 4; x ^= 2; print x, y }
+ - input
+ > 9 1\n0.25 2\n4 3\n12.25 4\n1 5\n6.25 6\n0 7\n
+== 0 C empty
+ - { x = y = NR; x += 2; x -= 1; x *= 3; x /= 2; x %= 4; x ^= 2; print x, y }
+ - input
+ > 
+== 0 C log
+ - { x = y = NR; x += 2; x -= 1; x *= 3; x /= 2; x %= 4; x ^= 2; print x, y }
+ - input
+ > 9 1\n0.25 2\n4 3\n12.25 4\n1 5\n
+== 0 C.UTF-8 utf8
+ - { x = y = NR; x += 2; x -= 1; x *= 3; x /= 2; x %= 4; x ^= 2; print x, y }
+ - input
+ > 9 1\n0.25 2\n4 3\n12.25 4\n
+== 0 C numbers
+ - { print x++ + ++x, x--, --x, x }
+ - input
+ > 2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n
+== 0 C tabs
+ - { print x++ + ++x, x--, --x, x }
+ - input
+ > 2 2 0 0\n2 2 0 0\n2 2 0 0\n
+== 0 C utf8
+ - { print x++ + ++x, x--, --x, x }
+ - input
+ > 2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n
+== 0 C.UTF-8 utf8
+ - { print x++ + ++x, x--, --x, x }
+ - input
+ > 2 2 0 0\n2 2 0 0\n2 2 0 0\n2 2 0 0\n
+== 0 C colons
+ - { print $NF++, $NF, NF }
+ - input
+ > 0 1 1\n0 1 1\n0 1 1\n0 1 3\n0 1 1\n0 1 1\n0 1 1\n
+== 0 C semi
+ - { print $NF++, $NF, NF }
+ - input
+ > 0 1 3\n0 1 1\n
+== 0 C binary
+ - { print $NF++, $NF, NF }
+ - input
+ > 0 1 3\n0 1 1\n
+== 0 C.UTF-8 utf8
+ - { print $NF++, $NF, NF }
+ - input
+ > 0 1 3\n0 1 3\n0 1 1\n0 1 2\n
+== 0 C blanks
+ - { $1++; print }
+ - input
+ > 1 b c\n1\n1\n1 two three four five six seven\n1\n1\n
+== 0 C csvlike
+ - { $1++; print }
+ - input
+ > 1\n2\n3\n4\n5\n
+== 0 C newlines
+ - { $1++; print }
+ - input
+ > 1\n1\n1\n
+== 0 C.UTF-8 utf8
+ - { $1++; print }
+ - input
+ > 1 w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n1 100 na\xc3\xafve\n1\n1 \xc3\xbc\n
+== 0 C table
+ - { print (NR > 2 ? "big" : NR > 1 ? "mid" : "small") }
+ - input
+ > small\nmid\nbig\nbig\nbig\nbig\n
+== 0 C paragraphs
+ - { print (NR > 2 ? "big" : NR > 1 ? "mid" : "small") }
+ - input
+ > small\nmid\nbig\nbig\nbig\nbig\nbig\nbig\nbig\nbig\nbig\nbig\nbig\n
+== 0 C quoted
+ - { print (NR > 2 ? "big" : NR > 1 ? "mid" : "small") }
+ - input
+ > small\nmid\nbig\nbig\nbig\n
+== 0 C.UTF-8 utf8
+ - { print (NR > 2 ? "big" : NR > 1 ? "mid" : "small") }
+ - input
+ > small\nmid\nbig\nbig\n
+== 2 C text
+ - { print NR > 2 ? "/dev/stdout" : "/dev/stdout" }
+ - input
+ > 
+== 2 C empty
+ - { print NR > 2 ? "/dev/stdout" : "/dev/stdout" }
+ - input
+ > 
+== 2 C log
+ - { print NR > 2 ? "/dev/stdout" : "/dev/stdout" }
+ - input
+ > 
+== 2 C.UTF-8 utf8
+ - { print NR > 2 ? "/dev/stdout" : "/dev/stdout" }
+ - input
+ > 
+== 0 C numbers
+ - { if (NR == 1) print "one"; else if (NR == 2) print "two"; else print "many" }
+ - input
+ > one\ntwo\nmany\nmany\nmany\nmany\nmany\nmany\nmany\nmany\nmany\nmany\nmany\nmany\nmany\nmany\n
+== 0 C tabs
+ - { if (NR == 1) print "one"; else if (NR == 2) print "two"; else print "many" }
+ - input
+ > one\ntwo\nmany\n
+== 0 C utf8
+ - { if (NR == 1) print "one"; else if (NR == 2) print "two"; else print "many" }
+ - input
+ > one\ntwo\nmany\nmany\n
+== 0 C.UTF-8 utf8
+ - { if (NR == 1) print "one"; else if (NR == 2) print "two"; else print "many" }
+ - input
+ > one\ntwo\nmany\nmany\n
+== 0 C colons
+ - { print 1 in a, (1, 2) in a; a[1]; a[1, 2] = 1; print 1 in a, (1, 2) in a; delete a[1]; print 1 in a; delete a }
+ - input
+ > 0 0\n1 1\n0\n0 0\n1 1\n0\n0 0\n1 1\n0\n0 0\n1 1\n0\n0 0\n1 1\n0\n0 0\n1 1\n0\n0 0\n1 1\n0\n
+== 0 C semi
+ - { print 1 in a, (1, 2) in a; a[1]; a[1, 2] = 1; print 1 in a, (1, 2) in a; delete a[1]; print 1 in a; delete a }
+ - input
+ > 0 0\n1 1\n0\n0 0\n1 1\n0\n
+== 0 C binary
+ - { print 1 in a, (1, 2) in a; a[1]; a[1, 2] = 1; print 1 in a, (1, 2) in a; delete a[1]; print 1 in a; delete a }
+ - input
+ > 0 0\n1 1\n0\n0 0\n1 1\n0\n
+== 0 C.UTF-8 utf8
+ - { print 1 in a, (1, 2) in a; a[1]; a[1, 2] = 1; print 1 in a, (1, 2) in a; delete a[1]; print 1 in a; delete a }
+ - input
+ > 0 0\n1 1\n0\n0 0\n1 1\n0\n0 0\n1 1\n0\n0 0\n1 1\n0\n
+== 0 C blanks
+ - { print length(a); a[NR] = 1; print length(a) }
+ - input
+ > 0\n1\n1\n2\n2\n3\n3\n4\n4\n5\n5\n6\n
+== 0 C csvlike
+ - { print length(a); a[NR] = 1; print length(a) }
+ - input
+ > 0\n1\n1\n2\n2\n3\n3\n4\n4\n5\n
+== 0 C newlines
+ - { print length(a); a[NR] = 1; print length(a) }
+ - input
+ > 0\n1\n1\n2\n2\n3\n
+== 0 C.UTF-8 utf8
+ - { print length(a); a[NR] = 1; print length(a) }
+ - input
+ > 0\n1\n1\n2\n2\n3\n3\n4\n
+== 0 C table
+ - { if (!(NR in a)) print "not in"; a[NR]; if (NR in a) print "in" }
+ - input
+ > not in\nin\nnot in\nin\nnot in\nin\nnot in\nin\nnot in\nin\nnot in\nin\n
+== 0 C paragraphs
+ - { if (!(NR in a)) print "not in"; a[NR]; if (NR in a) print "in" }
+ - input
+ > not in\nin\nnot in\nin\nnot in\nin\nnot in\nin\nnot in\nin\nnot in\nin\nnot in\nin\nnot in\nin\nnot in\nin\nnot in\nin\nnot in\nin\nnot in\nin\nnot in\nin\n
+== 0 C quoted
+ - { if (!(NR in a)) print "not in"; a[NR]; if (NR in a) print "in" }
+ - input
+ > not in\nin\nnot in\nin\nnot in\nin\nnot in\nin\nnot in\nin\n
+== 0 C.UTF-8 utf8
+ - { if (!(NR in a)) print "not in"; a[NR]; if (NR in a) print "in" }
+ - input
+ > not in\nin\nnot in\nin\nnot in\nin\nnot in\nin\n
+== 0 C text
+ - { print "a" > "/dev/stdout" }
+ - input
+ > a\na\na\na\na\na\na\n
+== 0 C empty
+ - { print "a" > "/dev/stdout" }
+ - input
+ > 
+== 0 C log
+ - { print "a" > "/dev/stdout" }
+ - input
+ > a\na\na\na\na\n
+== 0 C.UTF-8 utf8
+ - { print "a" > "/dev/stdout" }
+ - input
+ > a\na\na\na\n
+== 0 C numbers
+ - /[[:upper:]]/ { print "upper", NR } /[[:digit:]]/ { print "digit", NR } /[[:space:]]$/ { print "space", NR }
+ - input
+ > digit 1\ndigit 2\ndigit 3\nupper 4\ndigit 4\ndigit 5\ndigit 6\nspace 6\ndigit 7\ndigit 8\ndigit 11\ndigit 12\ndigit 13\ndigit 14\ndigit 15\ndigit 16\n
+== 0 C tabs
+ - /[[:upper:]]/ { print "upper", NR } /[[:digit:]]/ { print "digit", NR } /[[:space:]]$/ { print "space", NR }
+ - input
+ > space 2\n
+== 0 C utf8
+ - /[[:upper:]]/ { print "upper", NR } /[[:digit:]]/ { print "digit", NR } /[[:space:]]$/ { print "space", NR }
+ - input
+ > digit 2\nupper 4\n
+== 0 C.UTF-8 utf8
+ - /[[:upper:]]/ { print "upper", NR } /[[:digit:]]/ { print "digit", NR } /[[:space:]]$/ { print "space", NR }
+ - input
+ > digit 2\nupper 4\n
+== 0 C colons
+ - /^.{3}$/ { print "three", $0 } /a{2,}/ { print "aa", $0 } /(ab?c?){2}/ { print "twice", $0 }
+ - input
+ > three x:y\n
+== 0 C semi
+ - /^.{3}$/ { print "three", $0 } /a{2,}/ { print "aa", $0 } /(ab?c?){2}/ { print "twice", $0 }
+ - input
+ > three f;g\n
+== 0 C binary
+ - /^.{3}$/ { print "three", $0 } /a{2,}/ { print "aa", $0 } /(ab?c?){2}/ { print "twice", $0 }
+ - input
+ > 
+== 0 C.UTF-8 utf8
+ - /^.{3}$/ { print "three", $0 } /a{2,}/ { print "aa", $0 } /(ab?c?){2}/ { print "twice", $0 }
+ - input
+ > 
+== 0 C blanks
+ - /\\./ { print "dot", $0 } /[.]/ { print "dot2" } /\\(/ { print "paren" } /[]]/ { print "bracket" } /[^]a]/ { print "other" }
+ - input
+ > other\nother\nother\nother\nother\n
+== 0 C csvlike
+ - /\\./ { print "dot", $0 } /[.]/ { print "dot2" } /\\(/ { print "paren" } /[]]/ { print "bracket" } /[^]a]/ { print "other" }
+ - input
+ > other\ndot 1,apple,0.50\ndot2\nother\ndot 2,pear,1.25\ndot2\nother\nother\nother\n
+== 0 C newlines
+ - /\\./ { print "dot", $0 } /[.]/ { print "dot2" } /\\(/ { print "paren" } /[]]/ { print "bracket" } /[^]a]/ { print "other" }
+ - input
+ > 
+== 0 C.UTF-8 utf8
+ - /\\./ { print "dot", $0 } /[.]/ { print "dot2" } /\\(/ { print "paren" } /[]]/ { print "bracket" } /[^]a]/ { print "other" }
+ - input
+ > other\nother\nother\nother\n
+== 0 C table
+ - /a|b|^c/ { print "alt", $0 } /^(foo|bar)/ { print "start", $0 } /(foo|bar)$/ { print "finish", $0 }
+ - input
+ > alt Dan 3.75 0\nalt Kathy 4.00 10\nalt Mark 5.00 20\nalt Mary 5.50 22\n
+== 0 C paragraphs
+ - /a|b|^c/ { print "alt", $0 } /^(foo|bar)/ { print "start", $0 } /(foo|bar)$/ { print "finish", $0 }
+ - input
+ > alt name one\nalt name second\nalt last line of third\n
+== 0 C quoted
+ - /a|b|^c/ { print "alt", $0 } /^(foo|bar)/ { print "start", $0 } /(foo|bar)$/ { print "finish", $0 }
+ - input
+ > alt name,count,"said ""what""",note\x0d\nalt "Bob ""B""",40,,"",last\nalt Cid,5,plain,""""\n
+== 0 C.UTF-8 utf8
+ - /a|b|^c/ { print "alt", $0 } /^(foo|bar)/ { print "start", $0 } /(foo|bar)$/ { print "finish", $0 }
+ - input
+ > alt \xe2\x82\xac 100 na\xc3\xafve\nalt plain\n
+== 0 C text
+ - /\\// { print "slash", $0 } $0 ~ "/" { print "slash2" } $0 ~ "\\\\." { print "dot" }
+ - input
+ > dot\ndot\n
+== 0 C empty
+ - /\\// { print "slash", $0 } $0 ~ "/" { print "slash2" } $0 ~ "\\\\." { print "dot" }
+ - input
+ > 
+== 0 C log
+ - /\\// { print "slash", $0 } $0 ~ "/" { print "slash2" } $0 ~ "\\\\." { print "dot" }
+ - input
+ > slash 10.0.0.1 GET /a 200 512\nslash2\ndot\nslash 10.0.0.2 POST /b 404 0\nslash2\ndot\nslash 10.0.0.1 GET /c 500 77\nslash2\ndot\nslash 10.0.0.3 GET /a 200 1024\nslash2\ndot\nslash 10.0.0.2 GET /a 301 3\nslash2\ndot\n
+== 0 C.UTF-8 utf8
+ - /\\// { print "slash", $0 } $0 ~ "/" { print "slash2" } $0 ~ "\\\\." { print "dot" }
+ - input
+ > 
+== 0 C numbers
+ - { print; fflush(); system("echo sys") }
+ - input
+ > 1\nsys\n-2.5\nsys\n+3e2\nsys\n0x1F\nsys\n010\nsys\n .5 \nsys\n1e\nsys\n1e5x\nsys\ninf\nsys\nnan\nsys\n--3\nsys\n12345678901234567890\nsys\n0\nsys\n00\nsys\n-0\nsys\n1.0\nsys\n
+== 0 C tabs
+ - { print; fflush(); system("echo sys") }
+ - input
+ > a\tb c\t\td\nsys\n\t\nsys\nx\ty\nsys\n
+== 0 C utf8
+ - { print; fflush(); system("echo sys") }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nsys\n\xe2\x82\xac 100 na\xc3\xafve\nsys\nplain\nsys\n\xc3\x89T\xc3\x89 \xc3\xbc\nsys\n
+== 0 C.UTF-8 utf8
+ - { print; fflush(); system("echo sys") }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\nsys\n\xe2\x82\xac 100 na\xc3\xafve\nsys\nplain\nsys\n\xc3\x89T\xc3\x89 \xc3\xbc\nsys\n
+== 0 C colons
+ - $0 = $2
+ - input
+ > separators\n
+== 0 C semi
+ - $0 = $2
+ - input
+ > b;c\n
+== 0 C binary
+ - $0 = $2
+ - input
+ > c\x00d\n
+== 0 C.UTF-8 utf8
+ - $0 = $2
+ - input
+ > w\xc3\xb6rld\n100\n\xc3\xbc\n
+== 0 C blanks
+ - $2 = ""
+ - input
+ > 
+== 0 C csvlike
+ - $2 = ""
+ - input
+ > 
+== 0 C newlines
+ - $2 = ""
+ - input
+ > 
+== 0 C.UTF-8 utf8
+ - $2 = ""
+ - input
+ > 
+== 0 C table
+ - { $0 = $0 " tail" } { print NF, $NF }
+ - input
+ > 4 tail\n4 tail\n4 tail\n4 tail\n4 tail\n4 tail\n
+== 0 C paragraphs
+ - { $0 = $0 " tail" } { print NF, $NF }
+ - input
+ > 1 tail\n1 tail\n3 tail\n4 tail\n1 tail\n1 tail\n1 tail\n3 tail\n1 tail\n2 tail\n5 tail\n1 tail\n1 tail\n
+== 0 C quoted
+ - { $0 = $0 " tail" } { print NF, $NF }
+ - input
+ > 3 tail\n3 tail\n2 tail\n3 tail\n2 tail\n
+== 0 C.UTF-8 utf8
+ - { $0 = $0 " tail" } { print NF, $NF }
+ - input
+ > 4 tail\n4 tail\n2 tail\n3 tail\n
+== 0 C text
+ - { x[NR % 2] = x[NR % 2] $1 } END { print x[0]; print x[1] }
+ - input
+ > jumpsaaa\nTheThefoo.barabcabcabc\n
+== 0 C empty
+ - { x[NR % 2] = x[NR % 2] $1 } END { print x[0]; print x[1] }
+ - input
+ > \n\n
+== 0 C log
+ - { x[NR % 2] = x[NR % 2] $1 } END { print x[0]; print x[1] }
+ - input
+ > 10.0.0.210.0.0.3\n10.0.0.110.0.0.110.0.0.2\n
+== 0 C.UTF-8 utf8
+ - { x[NR % 2] = x[NR % 2] $1 } END { print x[0]; print x[1] }
+ - input
+ > \xe2\x82\xac\xc3\x89T\xc3\x89\nh\xc3\xa9lloplain\n
+== 0 C numbers
+ - { m = $1 > m ? $1 : m } END { print m }
+ - input
+ > nan\n
+== 0 C tabs
+ - { m = $1 > m ? $1 : m } END { print m }
+ - input
+ > x\n
+== 0 C utf8
+ - { m = $1 > m ? $1 : m } END { print m }
+ - input
+ > \xe2\x82\xac\n
+== 0 C.UTF-8 utf8
+ - { m = $1 > m ? $1 : m } END { print m }
+ - input
+ > \xe2\x82\xac\n
+== 0 C colons
+ - NR == 1 { m = $1 } $1 > m { m = $1 } END { print m }
+ - input
+ > x:y\n
+== 0 C semi
+ - NR == 1 { m = $1 } $1 > m { m = $1 } END { print m }
+ - input
+ > f;g\n
+== 0 C binary
+ - NR == 1 { m = $1 } $1 > m { m = $1 } END { print m }
+ - input
+ > a\x01b\x7f\n
+== 0 C.UTF-8 utf8
+ - NR == 1 { m = $1 } $1 > m { m = $1 } END { print m }
+ - input
+ > \xe2\x82\xac\n
+== 0 C blanks
+ - { print substr($1, length($1)) substr($1, 1, 1) }
+ - input
+ > aa\n\nxx\neo\n\ntl\n
+== 0 C csvlike
+ - { print substr($1, length($1)) substr($1, 1, 1) }
+ - input
+ > ei\n01\n52\n,3\n04\n
+== 0 C newlines
+ - { print substr($1, length($1)) substr($1, 1, 1) }
+ - input
+ > \n\n\n
+== 0 C.UTF-8 utf8
+ - { print substr($1, length($1)) substr($1, 1, 1) }
+ - input
+ > oh\n\xe2\x82\xac\xe2\x82\xac\nnp\n\xc3\x89\xc3\x89\n
+== 0 C table
+ - { print int($1), int(-3.9), int("3abc"), int("") }
+ - input
+ > 0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n
+== 0 C paragraphs
+ - { print int($1), int(-3.9), int("3abc"), int("") }
+ - input
+ > 0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n
+== 0 C quoted
+ - { print int($1), int(-3.9), int("3abc"), int("") }
+ - input
+ > 0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n
+== 0 C.UTF-8 utf8
+ - { print int($1), int(-3.9), int("3abc"), int("") }
+ - input
+ > 0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n0 -3 3 0\n
+== 0 C text
+ - { printf "%s", $1 } END { printf "\\n" }
+ - input
+ > ThejumpsThefoo.baraaaabcabcabc\n
+== 0 C empty
+ - { printf "%s", $1 } END { printf "\\n" }
+ - input
+ > \n
+== 0 C log
+ - { printf "%s", $1 } END { printf "\\n" }
+ - input
+ > 10.0.0.110.0.0.210.0.0.110.0.0.310.0.0.2\n
+== 0 C.UTF-8 utf8
+ - { printf "%s", $1 } END { printf "\\n" }
+ - input
+ > h\xc3\xa9llo\xe2\x82\xacplain\xc3\x89T\xc3\x89\n
+== 0 C numbers
+ - { printf("%s %s\\n", $1, $2) }
+ - input
+ > 1 \n-2.5 \n+3e2 \n0x1F \n010 \n.5 \n1e \n1e5x \ninf \nnan \n--3 \n12345678901234567890 \n0 \n00 \n-0 \n1.0 \n
+== 0 C tabs
+ - { printf("%s %s\\n", $1, $2) }
+ - input
+ > a b\n \nx y\n
+== 0 C utf8
+ - { printf("%s %s\\n", $1, $2) }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld\n\xe2\x82\xac 100\nplain \n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C.UTF-8 utf8
+ - { printf("%s %s\\n", $1, $2) }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld\n\xe2\x82\xac 100\nplain \n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C colons
+ - { print($1, $2) }
+ - input
+ > root:x:0:0:root:/root:/bin/bash \n:a::b: \n: \nno separators\nx:y \n \n:::: \n
+== 0 C semi
+ - { print($1, $2) }
+ - input
+ > a b;c\nf;g \n
+== 0 C binary
+ - { print($1, $2) }
+ - input
+ > a\x01b\x7f c\x00d\n\x02 \n
+== 0 C.UTF-8 utf8
+ - { print($1, $2) }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld\n\xe2\x82\xac 100\nplain \n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C blanks
+ - { print($1)($2) }
+ - input
+ > ab\n\nx\nonetwo\n\nlast\n
+== 0 C csvlike
+ - { print($1)($2) }
+ - input
+ > id,name,price\n1,apple,0.50\n2,pear,1.25\n3,,\n4,fig,10\n
+== 0 C newlines
+ - { print($1)($2) }
+ - input
+ > \n\n\n
+== 0 C.UTF-8 utf8
+ - { print($1)($2) }
+ - input
+ > h\xc3\xa9llow\xc3\xb6rld\n\xe2\x82\xac100\nplain\n\xc3\x89T\xc3\x89\xc3\xbc\n
+== 0 C table
+ - { getline < "/dev/null"; print }
+ - input
+ > Beth 4.00 0\nDan 3.75 0\nKathy 4.00 10\nMark 5.00 20\nMary 5.50 22\nSusie 4.25 18\n
+== 0 C paragraphs
+ - { getline < "/dev/null"; print }
+ - input
+ > \n\nname one\nline two: x\n\n\n\nname second\n\nthird\nlast line of third\n\n\n
+== 0 C quoted
+ - { getline < "/dev/null"; print }
+ - input
+ > name,count,"said ""what""",note\x0d\nAnn,3,"yes, no","two\nlines"\x0d\n"Bob ""B""",40,,"",last\nCid,5,plain,""""\n
+== 0 C.UTF-8 utf8
+ - { getline < "/dev/null"; print }
+ - input
+ > h\xc3\xa9llo w\xc3\xb6rld \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n\xe2\x82\xac 100 na\xc3\xafve\nplain\n\xc3\x89T\xc3\x89 \xc3\xbc\n
+== 0 C text
+ - { print (getline x < "/no/such/file"), x }
+ - input
+ > -1 \n-1 \n-1 \n-1 \n-1 \n-1 \n-1 \n
+== 0 C empty
+ - { print (getline x < "/no/such/file"), x }
+ - input
+ > 
+== 0 C log
+ - { print (getline x < "/no/such/file"), x }
+ - input
+ > -1 \n-1 \n-1 \n-1 \n-1 \n
+== 0 C.UTF-8 utf8
+ - { print (getline x < "/no/such/file"), x }
+ - input
+ > -1 \n-1 \n-1 \n-1 \n
+== 0 C table
+ - BEGIN { print 1, 1.0, 1.5, 1e3, 1e-3, 100000000000000000000, 1e300, .5, 5., 1e+2 }
+ - input
+ > 1 1 1.5 1000 0.001 100000000000000000000 1000000000000000052504760255204420248704468581108159154915854115511802457988908195786371375080447864043704443832883878176942523235360430575644792184786706982848387200926575803737830233794788090059368953234970799945081119038967640880074652742780142494579258788820056842838115669472196386865459400540160 0.5 5 100\n
+== 0 C table
+ - BEGIN { print 0.1 + 0.2, 1 / 3, 1e6, 1e7, 123456789, 1234567.8, 0.000001, 0.0000001 }
+ - input
+ > 0.3 0.333333 1000000 10000000 123456789 1.23457e+06 1e-06 1e-07\n
+== 0 C table
+ - BEGIN { print 2 ^ 31, 2 ^ 53, 2 ^ 53 + 1, 2 ^ 63, -2 ^ 63 }
+ - input
+ > 2147483648 9007199254740992 9007199254740992 9223372036854775808 -9223372036854775808\n
+== 0 C table
+ - BEGIN { x[1.0]; x["1"]; x[01]; x[0.1 + 0.2]; x[1e3]; n = 0; for (k in x) n++; print n; print ("1000" in x), (0.3 in x) }
+ - input
+ > 3\n1 1\n
+== 0 C table
+ - BEGIN { print 1 == 1.0, "1" == 1, "1.0" == 1, "a" < "b", "a" < 1, 10 < 9, "10" < "9", "" < 0 }
+ - input
+ > 1 1 0 1 0 0 1 1\n
+== 0 C table
+ - BEGIN { print length("abc"), length(12.50), length(""), length(u) }
+ - input
+ > 3 4 0 0\n
+== 0 C table
+ - BEGIN { print index("foobar", "bar"), index("foobar", ""), index("", "x"), index("", "") }
+ - input
+ > 4 1 0 1\n
+== 0 C table
+ - BEGIN { print substr("hello", 2, 3), substr("hello", 0, 2) "|", substr("hello", -5, 7) "|", substr("hello", 5, 5), substr(12345, 2, 2) }
+ - input
+ > ell he| hello| o 23\n
+== 0 C table
+ - BEGIN { printf "%d %d %d\\n", 3.99, -3.99, "12abc"; printf "%c%c%c\\n", 65, "BCD", 67.9 }
+ - input
+ > 3 -3 12\nABC\n
+== 0 C table
+ - BEGIN { printf "%s %s %s\\n", 1e6, 0.1, 100 / 3; printf "%5.2f|%-10s|%10s|\\n", 3.14159, "left", "right" }
+ - input
+ > 1000000 0.1 33.3333\n 3.14|left      |     right|\n
+== 0 C table
+ - BEGIN { printf "%%|%5%|%c|%c\\n", "", 256 + 65 }
+ - input
+ > %|%|\x00|A\n
+== 0 C table
+ - BEGIN { printf "%.3d|%8.3d|%-8.3d|%+.3d\\n", 5, 5, 5, 5; printf "%.0f %.0f %.0f %.0f\\n", 0.5, 1.5, 2.5, 3.5 }
+ - input
+ > 005|     005|005     |+005\n0 2 2 4\n
+== 0 C table
+ - BEGIN { printf "%g %g %g %g %g\\n", 100000, 1000000, 0.0001, 0.00001, 123456789; printf "%#g %#.3g %.10g\\n", 1, 1, 1 / 3 }
+ - input
+ > 100000 1e+06 0.0001 1e-05 1.23457e+08\n1.00000 1.00 0.3333333333\n
+== 0 C table
+ - BEGIN { printf "%e %.0e %#.0e %E\\n", 12345.678, 12345.678, 12345.678, 0.00012 }
+ - input
+ > 1.234568e+04 1e+04 1.e+04 1.200000E-04\n
+== 0 C table
+ - BEGIN { printf "%x %o %X\\n", 255, 8, 48879; printf "%05x|%#5x|%-5x|\\n", 10, 10, 10 }
+ - input
+ > ff 10 BEEF\n0000a|  0xa|a    |\n
+== 2 C table
+ - BEGIN { printf "%s\\n" }
+ - input
+ > 
+== 0 C table
+ - BEGIN { printf "a\\tb\\\\n\\"q\\" \\/ \\101 \\x41\\n" }
+ - input
+ > a\tb\\n"q" / A A\n
+== 0 C table
+ - BEGIN { print "a\\nb", "tab\\there", "bell\\a" "back\\\\slash" }
+ - input
+ > a\nb tab\there bell\x07back\\slash\n
+== 2 C table
+ - BEGIN { print 1 > 2 ? "a" : "b" }
+ - input
+ > 
+== 0 C table
+ - BEGIN { print (1 > 2) ? "a" : "b" }
+ - input
+ > b\n
+== 0 C table
+ - BEGIN { print 1, 2 > "/dev/stdout" }
+ - input
+ > 1 2\n
+== 0 C table
+ - BEGIN { print 1 " " 2, 3 + 4 " " 5, -1 -1, 1 - 1 }
+ - input
+ > 1 2 7 5 -2 0\n
+== 0 C table
+ - BEGIN { print !0, !1, !"", !"0", !"a", !u, - -3, !!3 }
+ - input
+ > 1 0 1 0 0 1 3 1\n
+== 0 C table
+ - BEGIN { print 1 && 0, 1 || 0, 0 || "", "a" && "b", 1 && !0 }
+ - input
+ > 0 1 0 1 1\n
+== 0 C table
+ - BEGIN { a = 5; a += a += 2; print a; b = 1; b = b++ + b++; print b }
+ - input
+ > 14\n3\n
+== 0 C table
+ - BEGIN { i = 1; a[i] = i++; for (k in a) print k, a[k]; print i }
+ - input
+ > 2 1\n2\n
+== 0 C table
+ - BEGIN { $0 = "a b c"; print NF, $2; $5 = "e"; print; print NF; NF = 2; print }
+ - input
+ > 3 b\na b c  e\n5\na b\n
+== 0 C table
+ - BEGIN { $3 = "x"; print; print NF; print length($0) }
+ - input
+ >   x\n3\n3\n
+== 0 C table
+ - BEGIN { while (i < 5) { i++; if (i == 3) continue; if (i == 5) break; print i } }
+ - input
+ > 1\n2\n4\n
+== 0 C table
+ - BEGIN { do print i++; while (i < 3) }
+ - input
+ > 0\n1\n2\n
+== 0 C table
+ - BEGIN { for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) { if (j == 1) break; print i, j } }
+ - input
+ > 0 0\n1 0\n2 0\n
+== 0 C table
+ - BEGIN { for (i = 0; i < 3; i++); print i }
+ - input
+ > 3\n
+== 0 C table
+ - BEGIN { if (1); else print "x"; print "y" }
+ - input
+ > y\n
+== 0 C table
+ - BEGIN { if (0) print "a"; else print "b" }
+ - input
+ > b\n
+== 0 C table
+ - BEGIN { if (1) { print "a" } else { print "b" } }
+ - input
+ > a\n
+== 0 C table
+ - BEGIN { if (1)\nprint "a"\nelse\nprint "b" }
+ - input
+ > a\n
+== 0 C table
+ - BEGIN { x = 1; ; ; print x };BEGIN { print 2 }
+ - input
+ > 1\n2\n
+== 0 C table
+ - BEGIN { print 1,\n2,\n3; x = 1 &&\n0 ||\n1; print x }
+ - input
+ > 1 2 3\n1\n
+== 0 C table
+ - BEGIN { print "con\\\ntinued" \\\n, "line" }
+ - input
+ > continued line\n
+== 0 C table
+ - BEGIN { # comment\nprint 1 # more ; } \n}\n# last
+ - input
+ > 1\n
+== 0 C table
+ - function f(x) { return x + 1 }\nfunction g(x) { return f(x) * 2 }\nBEGIN { print g(f(3)) }
+ - input
+ > 10\n
+== 0 C table
+ - function f(n) { if (n <= 1) return 1; return n * f(n - 1) }\nBEGIN { print f(10), f(20) }
+ - input
+ > 3628800 2432902008176640000\n
+== 0 C table
+ - function f(a) { a["x"] = 1 }\nBEGIN { f(b); for (k in b) print k, b[k] }
+ - input
+ > x 1\n
+== 0 C table
+ - function f(a, k) { for (k in a) delete a[k] }\nBEGIN { b[1]; b[2]; f(b); print length(b) }
+ - input
+ > 0\n
+== 0 C table
+ - function f(x) { x = 5 }\nBEGIN { y = 1; f(y); print y }
+ - input
+ > 1\n
+== 0 C table
+ - function f(x) { return }\nBEGIN { z = f(1); print z == 0, z == "", length(z) }
+ - input
+ > 1 1 0\n
+== 0 C table
+ - function f() { print "none" }\nBEGIN { f() }
+ - input
+ > none\n
+== 0 C table
+ - function f(a, b, c) { print a, b, c, c == 0 }\nBEGIN { f(1); f(1, 2); f(1, 2, 3) }
+ - input
+ > 1   1\n1 2  1\n1 2 3 0\n
+== 0 C table
+ - function hanoi(n, a, b, c) { if (n == 0) return 0; return hanoi(n - 1, a, c, b) + 1 + hanoi(n - 1, c, b, a) }\nBEGIN { print hanoi(10, 1, 2, 3) }
+ - input
+ > 1023\n
+== 0 C table
+ - function fill(t, n, i) { for (i = 0; i < n; i++) t[i] = i * i; return n }\nfunction sum(t, n, i, s) { for (i = 0; i < n; i++) s += t[i]; return s }\nBEGIN { print fill(q, 10), sum(q, 10) }
+ - input
+ > 10 285\n
+== 0 C table
+ - function inner(l) { l[1] = "in"; return l[1] }\nfunction outer(l) { return inner(l) l[1] }\nBEGIN { print outer() }
+ - input
+ > inin\n
+== 0 C table
+ - function depth(n) { return n ? depth(n - 1) + 1 : 0 }\nBEGIN { print depth(20000) }
+ - input
+ > 20000\n
+== 0 C table
+ - function f(x) { $0 = x; return $2 }\nBEGIN { print f("a b") f("c d"), $1 }
+ - input
+ > bd c\n
+== 0 C table
+ - function f(f1) { f1[1] = 7 }\nBEGIN { f(a); print a[1] }
+ - input
+ > 7\n
+== 0 C table
+ - BEGIN { a["x"] = 1; delete a["x"]; delete a["y"]; print length(a); a[1, 2] = 3; for (k in a) { gsub(SUBSEP, ",", k); print k } }
+ - input
+ > 0\n1,2\n
+== 0 C table
+ - BEGIN { SUBSEP = ":"; a[1, 2, 3] = 1; for (k in a) print k; if ((1, 2, 3) in a) print "in" }
+ - input
+ > 1:2:3\nin\n
+== 0 C table
+ - BEGIN { n = split("a b c", a); delete a[2]; print n, length(a), (2 in a), a[3] }
+ - input
+ > 3 2 0 c\n
+== 0 C table
+ - BEGIN { print split("", a), length(a); print split("abc", a, ""), a[3]; print split("  a b  ", a, " "), a[1]; print split("  a b  ", a, / /), a[3] }
+ - input
+ > 0 0\n3 c\n2 a\n6 a\n
+== 0 C table
+ - BEGIN { print split("a1b22c", a, /[0-9]+/), a[2], a[3]; print split("a.b.c", a, "."), a[3]; print split("xay", a, "A") }
+ - input
+ > 3 b c\n3 c\n1\n
+== 0 C table
+ - BEGIN { s = "aaa"; print gsub(/a/, "b", s), s; s = "hello"; print gsub(/l/, "[&]", s), s; print sub(/l/, "\\\\&", s), s }
+ - input
+ > 3 bbb\n2 he[l][l]o\n1 he[&][l]o\n
+== 0 C table
+ - BEGIN { s = "abc"; gsub("", "-", s); print s; s = "abc"; gsub(/b*/, "X", s); print s; s = ""; print gsub(/x*/, "Y", s), s }
+ - input
+ > -a-b-c-\nXaXcX\n1 Y\n
+== 0 C table
+ - BEGIN { s = "a.b.c"; gsub(/\\./, "", s); print s; s = "a.b.c"; gsub(".", "x", s); print s; s = "a+b"; gsub(/\\+/, "-", s); print s }
+ - input
+ > abc\nxxxxx\na-b\n
+== 0 C table
+ - BEGIN { s = "path/to/file"; n = gsub("/", "\\\\", s); print n, s; s = "x&y"; gsub(/&/, "\\\\&amp;", s); print s }
+ - input
+ > 2 path\\to\\file\nx&amp;y\n
+== 0 C table
+ - BEGIN { s = "foo"; sub(/o$/, "&&&", s); print s; sub(/^/, "<", s); print s; sub(/$/, ">", s); print s }
+ - input
+ > foooo\n<foooo\n<foooo>\n
+== 0 C table
+ - BEGIN { print match("foobar", /o+/), RSTART, RLENGTH; print match("foobar", "z"), RSTART, RLENGTH; print match("foobar", /$/), RSTART, RLENGTH }
+ - input
+ > 2 2 2\n0 0 -1\n7 7 0\n
+== 0 C table
+ - BEGIN { print match("abcd", /ab|abcd/), RLENGTH; print match("xaby", /(a|ab)(c|bcd)?/), RLENGTH; print match("", /x*/), RLENGTH }
+ - input
+ > 1 4\n2 2\n1 0\n
+== 0 C table
+ - BEGIN { print "abc" ~ /b/, "abc" ~ "^b", "a.c" ~ /a\\.c/, "abc" ~ "a\\\\.c", "a/b" ~ /a\\/b/, "" ~ // }
+ - input
+ > 1 0 1 0 1 1\n
+== 0 C table
+ - BEGIN { print "ab" ~ /^(a)(b)$/, "aXb" ~ /a[^x]b/, "a\\nb" ~ /a.b/, "a\\nb" ~ /^b/, "tab\\t" ~ /\\t/, "A" ~ /a/ }
+ - input
+ > 1 1 1 0 1 0\n
+== 0 C table
+ - BEGIN { print toupper("aBc1"), tolower("XyZ!"), toupper(12) }
+ - input
+ > ABC1 xyz! 12\n
+== 0 C table
+ - BEGIN { print sin(0), cos(0), exp(0), log(1), sqrt(16), int(3.9), atan2(0, -1), exp(1), sin(1), cos(1) }
+ - input
+ > 0 1 1 0 4 3 3.14159 2.71828 0.841471 0.540302\n
+== 0 C table
+ - BEGIN { print int(-0.5), int("0x10"), int(1e18), 7 / 2, int(7 / 2), 2 ^ 0.5, 2 ^ -1, 0 ^ 0 }
+ - input
+ > 0 0 1000000000000000000 3.5 3 1.41421 0.5 1\n
+== 0 C table
+ - BEGIN { x = rand(); y = rand(); print (x >= 0 && x < 1), (x != y); srand(1); a = rand(); srand(1); b = rand(); print a == b; print srand(5), srand(6) }
+ - input
+ > 1 1\n1\n1 5\n
+== 0 C table
+ - BEGIN { "echo one; echo two" | getline a; "echo one; echo two" | getline b; print a, b; print close("echo one; echo two"), close("nothing") }
+ - input
+ > one two\n0 -1\n
+== 0 C table
+ - BEGIN { while ("printf 'a b\\\\nc d\\\\n'" | getline) print $2, NR }
+ - input
+ > b 0\nd 0\n
+== 0 C table
+ - BEGIN { while (("printf 'x\\\\ny'" | getline l) > 0) print "[" l "]"; print NR }
+ - input
+ > [x]\n[y]\n0\n
+== 0 C table
+ - BEGIN { print "c\\nb\\na" | "sort"; close("sort"); print "after" }
+ - input
+ > a\nb\nc\nafter\n
+== 0 C table
+ - BEGIN { print "to cat" | "cat 1>&2"; print "x" | "cat" }
+ - input
+ > x\n
+== 0 C table
+ - BEGIN { print system("exit 3"), system("true"), system("echo hi") }
+ - input
+ > hi\n3 0 0\n
+== 0 C table
+ - BEGIN { printf "no newline"; system(""); print "" }
+ - input
+ > no newline\n
+== 1 C table
+ - BEGIN { exit 1 } END { print "end runs" }
+ - input
+ > end runs\n
+== 2 C table
+ - BEGIN { exit } END { print "end"; exit 2; print "no" }
+ - input
+ > end\n
+== 2 C table
+ - BEGIN { exit 1 + 1 }
+ - input
+ > 
+== 0 C table
+ - BEGIN { print length }
+ - input
+ > 0\n
+== 0 C table
+ - BEGIN { print u + 0, u "", u == 0, u == "", !u; if (!("k" in t)) print "no k"; if (t["k"] == "") print "made"; print ("k" in t) }
+ - input
+ > 0  1 1 1\nno k\nmade\n1\n
+== 0 C table
+ - BEGIN { print 1e500, -1e500, 1e-400 }
+ - input
+ > +inf -inf 0\n
+== 0 C table
+ - BEGIN { print 1 - 1 "" 2, 1 "" + 1, "3x" + 4, "x3" + 4, "1e2" + 1, ".5." + 0, "+5" + 0, " 7 " + 0 }
+ - input
+ > 02 11 7 4 101 0.5 5 7\n
+== 0 C table
+ - BEGIN { a = "10"; b = 9; print (a < b), (a + 0 < b); c = "abc"; print (c > 5) }
+ - input
+ > 1 0\n1\n
+== 0 C table
+ - BEGIN { CONVFMT = "%d"; a[12.7] = 1; for (k in a) print k; x = 0.5; print (x "") }
+ - input
+ > 12\n0\n
+== 0 C table
+ - BEGIN { OFMT = "%.1f"; x = 2.25; print x, x ""; print 3.0, 1e10, 0.05 }
+ - input
+ > 2.2 2.25\n3 10000000000 0.1\n
+== 0 C table
+ - BEGIN { OFS = ":"; ORS = "!\\n"; print 1, 2; $0 = "a b"; $1 = $1; print }
+ - input
+ > 1:2!\na:b!\n
+== 0 C table
+ - BEGIN { print -"3", +"3x", -"", - "-3" }
+ - input
+ > -3 3 0 3\n
+== 0 C table
+ - BEGIN { print 1==1, 1!=1, 2>=1 }
+ - input
+ > 1 0 1\n
+== 0 C table
+ - BEGIN { x["a"] = 1; print x["a"]++ + x["a"]++, x["a"]; x["b"] += 5; x["b"] ^= 2; print x["b"] }
+ - input
+ > 3 3\n25\n
+== 0 C table
+ - BEGIN { i = 5; x = i++ + i++; print x, i; print i-- - i--, i }
+ - input
+ > 11 7\n1 5\n
+== 0 C table
+ - BEGIN { print length("x" "y") length("z") }
+ - input
+ > 21\n
+== 0 C table
+ - BEGIN { print 10 % 3 * 2, 2 * 3 % 4, 2 + 3 * 4 ^ 2 / 8, (1 + 2) * 3, 1 + 2 " " 3 }
+ - input
+ > 2 2 8 9 3 3\n
+== 2 C table
+ - BEGIN { print 1 < 2 < 3, 3 > 2 }
+ - input
+ > 
+== 0 C table
+ - BEGIN { print "a" "b" == "ab", "x" 1 + 1 }
+ - input
+ > 1 x2\n
+== 0 C table
+ - BEGIN { print 5 "" - 3, 5 - 3 "" }
+ - input
+ > 5-3 2\n
+== 0 C table
+ - BEGIN { getline; print "got", $0; getline; print $0, NR }
+ - input
+ > got Beth 4.00 0\nDan 3.75 0 2\n
+== 0 C table
+ - BEGIN { getline x; print x, NR, $0 "|"; print getline, $1 }
+ - input
+ > Beth 4.00 0 1 |\n1 Dan\n
+== 0 C table
+ - BEGIN { while ((getline line < ARGV[1]) > 0) n++; print n + 0; close(ARGV[1]); print (getline line < ARGV[1]) }
+ - input
+ > 6\n1\n
+== 0 C table
+ - BEGIN { print ARGC, ARGV[0] ~ /awk$/; ARGV[1] = "" } END { print NR }
+ - input
+ > 2 1\n6\n
+== 0 C table
+ - BEGIN { printf "%s ", "a" "b"; printf("%d\\n", 3) }
+ - input
+ > ab 3\n
+== 0 C table
+ - BEGIN { printf "%d%%\\n", 50; printf "%5.1f%%|\\n", 12.345 }
+ - input
+ > 50%\n 12.3%|\n
+== 0 C table
+ - BEGIN { printf "%s\\n", 0.1 + 0.2; printf "%d\\n", 2147483648; printf "%d\\n", -2147483649; printf "%d\\n", 1e18 }
+ - input
+ > 0.3\n2147483648\n-2147483649\n1000000000000000000\n
+== 0 C table
+ - BEGIN { print substr("hello world", index("hello world", " ") + 1) }
+ - input
+ > world\n
+== 0 C table
+ - BEGIN { $0 = "3 4"; print $1 * $2, $1 $2, $($1 - 2) }
+ - input
+ > 12 34 3\n
+== 0 C table
+ - BEGIN { $0 = "a b c d"; $2 = ""; print; print NF; $0 = $0; print NF }
+ - input
+ > a  c d\n4\n3\n
+== 0 C table
+ - BEGIN { NF = 3; print NF, length($0); $2 = "m"; print "[" $0 "]" }
+ - input
+ > 3 2\n[ m ]\n
+== 0 C table
+ - BEGIN { a = "x"; a = a a; a = a a; print a, length(a) }
+ - input
+ > xxxx 4\n
+== 0 C table
+ - BEGIN { regex = "^[0-9]+$"; if ("123" ~ regex) print "digits"; if (!("12a" ~ regex)) print "not" }
+ - input
+ > digits\nnot\n
+== 0 C table
+ - BEGIN { print 1; print 2 > "/dev/stderr"; print 3 }
+ - input
+ > 1\n3\n
+== 3 C table
+ - BEGIN { while (1) { if (++n == 3) exit n } } END { print n }
+ - input
+ > 3\n
+== 0 C table
+ - BEGIN { print index("a\\tb", "\\t"), "\\"" }
+ - input
+ > 2 "\n
+== 0 C table
+ - BEGIN{a[1]=1;for(k in a)print k;for(i=0;i<2;i++)print i;while(j<2)j++;print j}
+ - input
+ > 1\n0\n1\n2\n
+== 2 C table
+ - BEGIN { print(1)(2); print (1)(2); print (1, 2)(3) }
+ - input
+ > 
+== 0 C table
+ - BEGIN { print (1, 2) in a, !(3 in a) }
+ - input
+ > 0 1\n
+== 0 C table
+ - BEGIN { if (!x) print "no x"; if (! "a" ~ /a/) print "odd"; print ! x + 1 }
+ - input
+ > no x\n2\n
+== 0 C table
+ - BEGIN { print 6 / 3 / 2; a = 6; a /= 2; print a /1 }
+ - input
+ > 1\n3\n
+== 2 C table
+ - BEGIN { print 1 / 0 }
+ - input
+ > 
+== 2 C table
+ - BEGIN { x = 0; print 1 % x }
+ - input
+ > 
+== 2 C table
+ - BEGIN { print "unterminated }
+ - input
+ > 
+== 2 C table
+ - BEGIN { print ( }
+ - input
+ > 
+== 2 C table
+ - BEGIN { return 1 }
+ - input
+ > 
+== 2 C table
+ - BEGIN { next }
+ - input
+ > 
+== 2 C table
+ - function f(a, a) { }
+ - input
+ > 
+== 2 C table
+ - BEGIN { f(1) }
+ - input
+ > 
+== 2 C table
+ - { print
+ - input
+ > 
+== 2 C table
+ - BEGIN { print /[/ }
+ - input
+ > 
+== 0 C table
+ - BEGIN { getline x < "/nonexistent"; print "on" }
+ - input
+ > on\n
+== 2 C table
+ - @
+ - input
+ > 
+== 0 C table
+ - 
+ - input
+ > 
+== 0 C text
+ - { print gensub(/([a-z])([a-z])/, "\\\\2\\\\1", "g") }
+ - input
+ > Teh uqcik rbwon ofx\nujpms vore hte alyz odg\nTeh ned. (erlayl?) [eys]\n\nofo.abr ofo-abr ofo_abr\naaa aa a\nbaaccbbac\n
+== 0 C.UTF-8 text
+ - { print gensub(/([a-z])([a-z])/, "\\\\2\\\\1", "g") }
+ - input
+ > Teh uqcik rbwon ofx\nujpms vore hte alyz odg\nTeh ned. (erlayl?) [eys]\n\nofo.abr ofo-abr ofo_abr\naaa aa a\nbaaccbbac\n
+== 0 C text
+ - { print gensub(/o/, "0", 2), gensub(/z*/, "-", "g"), gensub(/(a)|b/, "<\\\\0:\\\\1>", "G") }
+ - input
+ > The quick brown f0x -T-h-e- -q-u-i-c-k- -b-r-o-w-n- -f-o-x- The quick <b:>rown fox\njumps over the lazy d0g -j-u-m-p-s- -o-v-e-r- -t-h-e- -l-a-y- -d-o-g- jumps over the l<a:a>zy dog\nThe end. (really?) [yes] -T-h-e- -e-n-d-.- -(-r-e-a-l-l-y-?-)- -[-y-e-s-]- The end. (re<a:a>lly?) [yes]\n - \nfo0.bar foo-bar foo_bar -f-o-o-.-b-a-r- -f-o-o---b-a-r- -f-o-o-_-b-a-r- foo.<b:><a:a>r foo-<b:><a:a>r foo_<b:><a:a>r\naaa aa a -a-a-a- -a-a- -a- <a:a><a:a><a:a> <a:a><a:a> <a:a>\nabcabcabc -a-b-c-a-b-c-a-b-c- <a:a><b:>c<a:a><b:>c<a:a><b:>c\n
+== 0 C.UTF-8 text
+ - { print gensub(/o/, "0", 2), gensub(/z*/, "-", "g"), gensub(/(a)|b/, "<\\\\0:\\\\1>", "G") }
+ - input
+ > The quick brown f0x -T-h-e- -q-u-i-c-k- -b-r-o-w-n- -f-o-x- The quick <b:>rown fox\njumps over the lazy d0g -j-u-m-p-s- -o-v-e-r- -t-h-e- -l-a-y- -d-o-g- jumps over the l<a:a>zy dog\nThe end. (really?) [yes] -T-h-e- -e-n-d-.- -(-r-e-a-l-l-y-?-)- -[-y-e-s-]- The end. (re<a:a>lly?) [yes]\n - \nfo0.bar foo-bar foo_bar -f-o-o-.-b-a-r- -f-o-o---b-a-r- -f-o-o-_-b-a-r- foo.<b:><a:a>r foo-<b:><a:a>r foo_<b:><a:a>r\naaa aa a -a-a-a- -a-a- -a- <a:a><a:a><a:a> <a:a><a:a> <a:a>\nabcabcabc -a-b-c-a-b-c-a-b-c- <a:a><b:>c<a:a><b:>c<a:a><b:>c\n
+== 0 C table
+ - { a[NR] = $2 } END { n = asort(a); for (i = 1; i <= n; i++) print i, a[i] }
+ - input
+ > 1 3.75\n2 4.00\n3 4.00\n4 4.25\n5 5.00\n6 5.50\n
+== 0 C.UTF-8 table
+ - { a[NR] = $2 } END { n = asort(a); for (i = 1; i <= n; i++) print i, a[i] }
+ - input
+ > 1 3.75\n2 4.00\n3 4.00\n4 4.25\n5 5.00\n6 5.50\n
+== 0 C table
+ - { a[$1] = $2 } END { n = asorti(a, b); for (i = 1; i <= n; i++) print i, b[i], a[b[i]] }
+ - input
+ > 1 Beth 4.00\n2 Dan 3.75\n3 Kathy 4.00\n4 Mark 5.00\n5 Mary 5.50\n6 Susie 4.25\n
+== 0 C.UTF-8 table
+ - { a[$1] = $2 } END { n = asorti(a, b); for (i = 1; i <= n; i++) print i, b[i], a[b[i]] }
+ - input
+ > 1 Beth 4.00\n2 Dan 3.75\n3 Kathy 4.00\n4 Mark 5.00\n5 Mary 5.50\n6 Susie 4.25\n
+== 0 C semi
+ - BEGIN { RS = "[;\\n]" } { printf "%s<%s>", $0, RT == "\\n" ? "nl" : RT } END { print "" }
+ - input
+ > a b<;>c d<;><;>e<nl>f<;>g<nl>\n
+== 0 C.UTF-8 semi
+ - BEGIN { RS = "[;\\n]" } { printf "%s<%s>", $0, RT == "\\n" ? "nl" : RT } END { print "" }
+ - input
+ > a b<;>c d<;><;>e<nl>f<;>g<nl>\n
+== 0 C log
+ - BEGIN { RS = "[0-9]+" } { print NR, $0, RT }
+ - input
+ > 1  10\n2 . 0\n3 . 0\n4 . 1\n5  GET /a  200\n6   512\n7 \n 10\n8 . 0\n9 . 0\n10 . 2\n11  POST /b  404\n12   0\n13 \n 10\n14 . 0\n15 . 0\n16 . 1\n17  GET /c  500\n18   77\n19 \n 10\n20 . 0\n21 . 0\n22 . 3\n23  GET /a  200\n24   1024\n25 \n 10\n26 . 0\n27 . 0\n28 . 2\n29  GET /a  301\n30   3\n31 \n \n
+== 0 C.UTF-8 log
+ - BEGIN { RS = "[0-9]+" } { print NR, $0, RT }
+ - input
+ > 1  10\n2 . 0\n3 . 0\n4 . 1\n5  GET /a  200\n6   512\n7 \n 10\n8 . 0\n9 . 0\n10 . 2\n11  POST /b  404\n12   0\n13 \n 10\n14 . 0\n15 . 0\n16 . 1\n17  GET /c  500\n18   77\n19 \n 10\n20 . 0\n21 . 0\n22 . 3\n23  GET /a  200\n24   1024\n25 \n 10\n26 . 0\n27 . 0\n28 . 2\n29  GET /a  301\n30   3\n31 \n \n
+== 0 C empty
+ - BEGIN { print strtonum("0x1F"), strtonum("017"), strtonum("12.5x"), strtonum(9) }
+ - input
+ > 31 15 12.5 9\n
+== 0 C.UTF-8 empty
+ - BEGIN { print strtonum("0x1F"), strtonum("017"), strtonum("12.5x"), strtonum(9) }
+ - input
+ > 31 15 12.5 9\n
+== 0 C empty
+ - BEGIN { print and(12, 10), or(12, 10), xor(12, 10), lshift(3, 4), rshift(256, 4) }
+ - input
+ > 8 14 6 48 16\n
+== 0 C.UTF-8 empty
+ - BEGIN { print and(12, 10), or(12, 10), xor(12, 10), lshift(3, 4), rshift(256, 4) }
+ - input
+ > 8 14 6 48 16\n
+== 0 C empty
+ - BEGIN { print strftime("%Y-%m-%d %H:%M:%S %j %a %b", 86400 * 365, 1), mktime("2026 12 22 10 20 30") }
+ - input
+ > 1971-01-01 00:00:00 001 Fri Jan 1797934830\n
+== 0 C.UTF-8 empty
+ - BEGIN { print strftime("%Y-%m-%d %H:%M:%S %j %a %b", 86400 * 365, 1), mktime("2026 12 22 10 20 30") }
+ - input
+ > 1971-01-01 00:00:00 001 Fri Jan 1797934830\n
+== 0 C empty
+ - BEGIN { print length("h\\303\\251llo"), index("h\\303\\251llo", "l"), substr("h\\303\\251llo", 2, 1), toupper("\\303\\251") }
+ - input
+ > 6 4 \xc3 \xc3\xa9\n
+== 0 C.UTF-8 empty
+ - BEGIN { print length("h\\303\\251llo"), index("h\\303\\251llo", "l"), substr("h\\303\\251llo", 2, 1), toupper("\\303\\251") }
+ - input
+ > 5 3 \xc3\xa9 \xc3\x89\n
+== 0 C text
+ - { nextfile } END { print NR }
+ - input
+ > 1\n
+== 0 C.UTF-8 text
+ - { nextfile } END { print NR }
+ - input
+ > 1\n
+== 0 C blanks
+ - { n = split($0, a, / +/, s); for (i = 0; i <= n; i++) printf "%s|%s,", a[i], s[i]; print n, length(s) }
+ - input
+ > |,|  ,a|  ,b\tc| ,|,4 5\n|,0 1\n|,\tx|,1 2\n|,| ,one| ,two|  ,three|   ,four| ,five| ,six| ,seven|,8 9\n|,|   ,|,2 3\n|,last|,1 2\n
+== 0 C.UTF-8 blanks
+ - { n = split($0, a, / +/, s); for (i = 0; i <= n; i++) printf "%s|%s,", a[i], s[i]; print n, length(s) }
+ - input
+ > |,|  ,a|  ,b\tc| ,|,4 5\n|,0 1\n|,\tx|,1 2\n|,| ,one| ,two|  ,three|   ,four| ,five| ,six| ,seven|,8 9\n|,|   ,|,2 3\n|,last|,1 2\n
+== 0 C blanks
+ - { n = split($0, a, " ", s); for (i = 0; i <= n; i++) printf "%s|%s,", a[i], s[i]; print n, length(s) }
+ - input
+ > |  ,a|  ,b|\t,c| ,3 4\n|,0 1\n|\t,x|,1 2\n| ,one| ,two|  ,three|   ,four| ,five| ,six| ,seven|,7 8\n|   ,0 1\n|,last|,1 2\n
+== 0 C.UTF-8 blanks
+ - { n = split($0, a, " ", s); for (i = 0; i <= n; i++) printf "%s|%s,", a[i], s[i]; print n, length(s) }
+ - input
+ > |  ,a|  ,b|\t,c| ,3 4\n|,0 1\n|\t,x|,1 2\n| ,one| ,two|  ,three|   ,four| ,five| ,six| ,seven|,7 8\n|   ,0 1\n|,last|,1 2\n
+== 0 C text
+ - { n = split($0, a, "o", s); print n, a[1], s[1], a[2], length(s) }
+ - input
+ > 3 The quick br o wn f 2\n3 jumps  o ver the lazy d 2\n1 The end. (really?) [yes]   1\n0    1\n7 f o  6\n1 aaa aa a   1\n1 abcabcabc   1\n
+== 0 C.UTF-8 text
+ - { n = split($0, a, "o", s); print n, a[1], s[1], a[2], length(s) }
+ - input
+ > 3 The quick br o wn f 2\n3 jumps  o ver the lazy d 2\n1 The end. (really?) [yes]   1\n0    1\n7 f o  6\n1 aaa aa a   1\n1 abcabcabc   1\n
+== 0 C text
+ - match($0, /(o)([a-z])? ?(q)?/, m) { print RSTART, RLENGTH, m[0], m[1], m[2], m[3], m[1, "start"], m[2, "length"], length(m) }
+ - input
+ > 13 2 ow o w  13 1 10\n7 2 ov o v  7 1 10\n2 2 oo o o  2 1 10\n
+== 0 C.UTF-8 text
+ - match($0, /(o)([a-z])? ?(q)?/, m) { print RSTART, RLENGTH, m[0], m[1], m[2], m[3], m[1, "start"], m[2, "length"], length(m) }
+ - input
+ > 13 2 ow o w  13 1 10\n7 2 ov o v  7 1 10\n2 2 oo o o  2 1 10\n
+== 0 C utf8
+ - { print match($0, /l+(o| )(w)?/, m), m[0], m[1, "start"], m[1, "length"] }
+ - input
+ > 4 llo 6 1\n0   \n0   \n0   \n
+== 0 C.UTF-8 utf8
+ - { print match($0, /l+(o| )(w)?/, m), m[0], m[1, "start"], m[1, "length"] }
+ - input
+ > 3 llo 5 1\n0   \n0   \n0   \n
+== 0 C table
+ - { print match($2, "[0-9]", m), length(m), (0 in m) }
+ - input
+ > 1 3 1\n1 3 1\n1 3 1\n1 3 1\n1 3 1\n1 3 1\n
+== 0 C.UTF-8 table
+ - { print match($2, "[0-9]", m), length(m), (0 in m) }
+ - input
+ > 1 3 1\n1 3 1\n1 3 1\n1 3 1\n1 3 1\n1 3 1\n
+== 0 C text
+ - /\\yfoo\\y/ { print "word", $0 } /\\<l/ { print "start", $0 } /\\s/ { print "space" } /\\w\\W/ { print "edge" }
+ - input
+ > space\nedge\nstart jumps over the lazy dog\nspace\nedge\nspace\nedge\nword foo.bar foo-bar foo_bar\nspace\nedge\nspace\nedge\n
+== 0 C.UTF-8 text
+ - /\\yfoo\\y/ { print "word", $0 } /\\<l/ { print "start", $0 } /\\s/ { print "space" } /\\w\\W/ { print "edge" }
+ - input
+ > space\nedge\nstart jumps over the lazy dog\nspace\nedge\nspace\nedge\nword foo.bar foo-bar foo_bar\nspace\nedge\nspace\nedge\n
+== 0 C colons
+ - --field-separator=:
+ - --assign
+ - x=1
+ - { print $1, x }
+ - input
+ > root 1\n 1\n 1\nno separators here 1\nx 1\n 1\n 1\n
+== 0 C colons
+ - --assign=x=2
+ - --field-separator
+ - :
+ - { print $2, x }
+ - input
+ > x 2\na 2\n 2\n 2\ny 2\n 2\n 2\n
+== 2 C empty
+ - -S
+ - BEGIN { system("echo no") }
+ - input
+ > 
+== 2 C empty
+ - -S
+ - BEGIN { print "x" > "out" }
+ - input
+ > 
+== 2 C empty
+ - -S
+ - BEGIN { "echo no" | getline; print }
+ - input
+ > 
+== 0 C table
+ - -S
+ - { print $1 }
+ - input
+ > Beth\nDan\nKathy\nMark\nMary\nSusie\n
+== 0 C colons
+ - -F:
+ - { print $1, NF }
+ - input
+ > root 7\n 5\n 2\nno separators here 1\nx 2\n 0\n 5\n
+== 0 C colons
+ - -F
+ - :
+ - { print $NF }
+ - input
+ > /bin/bash\n\n\nno separators here\ny\n\n\n
+== 0 C colons
+ - -F
+ - [:/]
+ - { print $2, NF }
+ - input
+ > x 10\na 5\n 2\n 1\ny 2\n 0\n 5\n
+== 0 C tabs
+ - -F
+ - \\t
+ - { print $2, NF }
+ - input
+ > b c 4\n 2\ny 2\n
+== 0 C tabs
+ - -Ft
+ - { print $2, NF }
+ - input
+ >  1\n 1\n 1\n
+== 0 C text
+ - -F
+ - 
+ - { print NF }
+ - input
+ > 19\n23\n24\n0\n23\n8\n9\n
+== 0 C blanks
+ - -F
+ -  
+ - { print $2 }
+ - input
+ > b\n\n\ntwo\n\n\n
+== 0 C text
+ - -F|
+ - { print $1 }
+ - input
+ > The quick brown fox\njumps over the lazy dog\nThe end. (really?) [yes]\n\nfoo.bar foo-bar foo_bar\naaa aa a\nabcabcabc\n
+== 0 C text
+ - -F.
+ - { print $1, NF }
+ - input
+ > The quick brown fox 1\njumps over the lazy dog 1\nThe end 2\n 0\nfoo 2\naaa aa a 1\nabcabcabc 1\n
+== 0 C text
+ - -F\\.
+ - { print $1, NF }
+ - input
+ > The quick brown fox 1\njumps over the lazy dog 1\nThe end 2\n 0\nfoo 2\naaa aa a 1\nabcabcabc 1\n
+== 0 C csvlike
+ - -F, 
+ - { print $1, NF }
+ - input
+ > id,name,price 1\n1,apple,0.50 1\n2,pear,1.25 1\n3,, 1\n4,fig,10 1\n
+== 0 C csvlike
+ - -F,
+ - -v
+ - OFS=;
+ - { $1 = $1 } 1
+ - input
+ > id;name;price\n1;apple;0.50\n2;pear;1.25\n3;;\n4;fig;10\n
+== 0 C empty
+ - -vx=5
+ - BEGIN { print x + 1, x "" }
+ - input
+ > 6 5\n
+== 0 C empty
+ - -v
+ - x=a\\tb\\\\c
+ - BEGIN { print x }
+ - input
+ > a\tb\\c\n
+== 0 C empty
+ - -v
+ - x=0x10
+ - BEGIN { print x + 0, (x == 16) }
+ - input
+ > 0 0\n
+== 0 C empty
+ - -v
+ - x= 7 
+ - BEGIN { print (x == 7), "[" x "]" }
+ - input
+ > 1 [ 7 ]\n
+== 0 C text
+ - -v
+ - NR=10
+ - { print NR }
+ - input
+ > 11\n12\n13\n14\n15\n16\n17\n
+== 0 C paragraphs
+ - -v
+ - RS=
+ - { print $1; print NF }
+ - input
+ > name\n5\nname\n2\nthird\n5\n
+== 0 C semi
+ - -v
+ - RS=;
+ - -v
+ - ORS=+
+ - 1
+ - input
+ > a b+c d++e\nf+g\n+
+== 0 C text
+ - -v
+ - FS=o
+ - { print $2 }
+ - input
+ > wn f\nver the lazy d\n\n\n\n\n\n
+== 0 C empty
+ - -v
+ - a=1
+ - -v
+ - b=2
+ - BEGIN { print a + b }
+ - input
+ > 3\n
+== 0 C text
+ - --
+ - { print $1 }
+ - input
+ > The\njumps\nThe\n\nfoo.bar\naaa\nabcabcabc\n
+== 2 C empty
+ - -v
+ - 1x=3
+ - BEGIN { print 1 }
+ - input
+ > 
+== 0 C empty
+ - -f
+ - input
+ > 
+== 2 C empty
+ - -z
+ - 1
+ - input
+ > 
+== 0 C table
+ - { print x, $1 }
+ - x=1
+ - input
+ - x=2
+ - input
+ > 1 Beth\n1 Dan\n1 Kathy\n1 Mark\n1 Mary\n1 Susie\n2 Beth\n2 Dan\n2 Kathy\n2 Mark\n2 Mary\n2 Susie\n
+== 0 C semi
+ - { print FILENAME == ARGV[1], FNR, NR }
+ - input
+ - input
+ > 1 1 1\n1 2 2\n1 1 3\n1 2 4\n
+== 0 C semi
+ - END { print x }
+ - input
+ - x=9
+ > 9\n
+== 0 C colons
+ - { print $2 }
+ - FS=:
+ - input
+ > x\na\n\n\ny\n\n\n
+== 2 C semi
+ - 1
+ - /no/such/file
+ - input
+ > 
+== 0 C semi
+ - { print }
+ - input
+ - -
+ > a b;c d;;e\nf;g\na b;c d;;e\nf;g\n
+== 0 C semi
+ - BEGIN { ARGV[1] = ""; ARGC = 3 } { print }
+ - /no/such
+ - input
+ > a b;c d;;e\nf;g\n
+== 0 C empty
+ - BEGIN { for (i = 1; i < ARGC; i++) print i, ARGV[i] }
+ - a
+ - b=c
+ - -x
+ - --
+ - input
+ > 1 a\n2 b=c\n3 -x\n4 --\n5 input\n
+== 0 C semi
+ - BEGIN { delete ARGV[1] } { print NR }
+ - /no/such
+ - input
+ > 1\n2\n
+== 0 C quoted
+ - --csv
+ - { for (i = 1; i <= NF; i++) printf "[%s]", $i; print NF }
+ - input
+ > [name][count][said "what"][note]4\n[Ann][3][yes, no][two\nlines]4\n[Bob "B"][40][][][last]5\n[Cid][5][plain]["]4\n
+== 0 C quoted
+ - --csv
+ - { print $NF }
+ - input
+ > note\ntwo\nlines\nlast\n"\n
+== 0 C quoted
+ - --csv
+ - { print $5 }
+ - input
+ > \n\nlast\n\n
+== 0 C quoted
+ - --csv
+ - NR > 1 { s += $2 } END { print s, NR }
+ - input
+ > 48 4\n
+== 0 C quoted
+ - --csv
+ - BEGIN { FS = ";"; RS = "x"; OFS = "|" } { $1 = $1; print }
+ - input
+ > name|count|said "what"|note\nAnn|3|yes, no|two\nlines\nBob "B"|40|||last\nCid|5|plain|"\n
+== 0 C quoted
+ - --csv
+ - { n = split($0, a); m = split("q,\\"r,s\\"", b); print n, a[1], m, b[2] }
+ - input
+ > 4 name 2 r,s\n4 Ann 2 r,s\n5 Bob "B" 2 r,s\n4 Cid 2 r,s\n
+== 0 C quoted
+ - --csv
+ - { $2 = ""; print NF, $0 }
+ - input
+ > 4 name  said "what" note\n4 Ann  yes, no two\nlines\n5 Bob "B"    last\n4 Cid  plain "\n

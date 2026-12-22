@@ -206,6 +206,70 @@ fn dfd_answers_as_recorded() {
     answers_as_recorded("dfd");
 }
 
+struct Program<'a> {
+    code: i32,
+    locale: &'a str,
+    input: &'a str,
+    words: Vec<OsString>,
+    out: Vec<u8>,
+}
+
+fn read_programs(text: &str) -> (Vec<(&str, Vec<u8>)>, Vec<Program<'_>>) {
+    let (mut inputs, mut programs) = (Vec::new(), Vec::<Program>::new());
+    for line in text.lines() {
+        let (kind, rest) = line.split_at(3);
+        match kind {
+            "in " => {
+                let (name, text) = rest.split_once(' ').unwrap();
+                inputs.push((name, unescaped(text)));
+            }
+            "== " => {
+                let mut parts = rest.split(' ');
+                let code = parts.next().unwrap().parse().unwrap();
+                programs.push(Program { code, locale: parts.next().unwrap(), input: parts.next().unwrap(), words: Vec::new(), out: Vec::new() });
+            }
+            " > " => programs.last_mut().unwrap().out = unescaped(rest),
+            _ => programs.last_mut().unwrap().words.push(OsString::from_vec(unescaped(rest))),
+        }
+    }
+    (inputs, programs)
+}
+
+#[test]
+fn dawk_answers_as_recorded() {
+    let text = ["expected.txt", "random.txt"].map(|f| std::fs::read_to_string(repository().join("apps/dawk/tests").join(f)).unwrap()).concat();
+    let (inputs, programs) = read_programs(&text);
+    let outside = std::env::temp_dir().canonicalize().unwrap().join(format!("dream-dawk-{}", std::process::id()));
+    for mode in &modes(&["--debug", "--release"]) {
+        let dawk = scratch().join(format!("dawk{mode}"));
+        dream(&["build", mode, "apps/dawk/main.dream", "-o", dawk.to_str().unwrap()]);
+        let wrong = Mutex::new(Vec::new());
+        par_for(programs.len(), 1, |i| {
+            let p = &programs[i];
+            let place = outside.join(i.to_string());
+            std::fs::create_dir_all(&place).unwrap();
+            let input = place.join("input");
+            std::fs::write(&input, &inputs.iter().find(|(name, _)| *name == p.input).unwrap().1).unwrap();
+            let ran = Command::new(&dawk)
+                .args(&p.words)
+                .current_dir(&place)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("LC_ALL", p.locale)
+                .env("TZ", "UTC")
+                .stdin(std::fs::File::open(&input).unwrap())
+                .output()
+                .unwrap();
+            if ran.status.code() != Some(p.code) || ran.stdout != p.out {
+                wrong.lock().unwrap().push(format!("dawk {:?} with {}\nexit status {:?}, wanted {}\n{}wanted\n{}{}", p.words, p.input, ran.status.code(), p.code, String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&p.out), String::from_utf8_lossy(&ran.stderr)));
+            }
+        });
+        remove(&outside);
+        let wrong = wrong.into_inner().unwrap();
+        assert!(wrong.is_empty(), "{mode}: {} of {} programs\n{}", wrong.len(), programs.len(), wrong[..wrong.len().min(5)].join("\n"));
+    }
+}
+
 #[test]
 fn ddu_answers_as_recorded() {
     answers_as_recorded("ddu");

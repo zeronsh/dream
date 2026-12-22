@@ -97,6 +97,7 @@ pub enum Problem {
     NotInBegin
     TooLarge
     Coprocess
+    Confined
 }
 
 impl Display for Problem {
@@ -119,6 +120,7 @@ impl Display for Problem {
             NotInBegin => "`next` is used in BEGIN or END"
             TooLarge => "the program is too large"
             Coprocess => "coprocesses (`|&`) are not supported"
+            Confined => "commands and files are not allowed in the sandbox"
         })
     }
 }

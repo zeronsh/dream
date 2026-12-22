@@ -9,6 +9,7 @@ INPUTS = {
     "semi": "a b;c d;;e\nf;g\n",
     "tabs": "a\tb c\t\td\n\t\nx\ty\n",
     "empty": "",
+    "quoted": "name,count,\"said \"\"what\"\"\",note\r\nAnn,3,\"yes, no\",\"two\nlines\"\r\n\"Bob \"\"B\"\"\",40,,\"\",last\nCid,5,plain,\"\"\"\"\n",
     "newlines": "\n\n\n",
     "binary": "a\x01b\x7f c\x00d e\n\x02\n",
     "utf8": "h\u00e9llo w\u00f6rld \u65e5\u672c\u8a9e\n\u20ac 100 na\u00efve\nplain\n\u00c9T\u00c9 \u00fc\n",
@@ -328,10 +329,32 @@ EXTENSIONS = [
     ["BEGIN { print strftime(\"%Y-%m-%d %H:%M:%S %j %a %b\", 86400 * 365, 1), mktime(\"2026 12 22 10 20 30\") }", "empty"],
     ["BEGIN { print length(\"h\\303\\251llo\"), index(\"h\\303\\251llo\", \"l\"), substr(\"h\\303\\251llo\", 2, 1), toupper(\"\\303\\251\") }", "empty"],
     ["{ nextfile } END { print NR }", "text"],
+    ["{ n = split($0, a, / +/, s); for (i = 0; i <= n; i++) printf \"%s|%s,\", a[i], s[i]; print n, length(s) }", "blanks"],
+    ["{ n = split($0, a, \" \", s); for (i = 0; i <= n; i++) printf \"%s|%s,\", a[i], s[i]; print n, length(s) }", "blanks"],
+    ["{ n = split($0, a, \"o\", s); print n, a[1], s[1], a[2], length(s) }", "text"],
+    ["match($0, /(o)([a-z])? ?(q)?/, m) { print RSTART, RLENGTH, m[0], m[1], m[2], m[3], m[1, \"start\"], m[2, \"length\"], length(m) }", "text"],
+    ["{ print match($0, /l+(o| )(w)?/, m), m[0], m[1, \"start\"], m[1, \"length\"] }", "utf8"],
+    ["{ print match($2, \"[0-9]\", m), length(m), (0 in m) }", "table"],
     ["/\\yfoo\\y/ { print \"word\", $0 } /\\<l/ { print \"start\", $0 } /\\s/ { print \"space\" } /\\w\\W/ { print \"edge\" }", "text"],
 ]
 
+QUOTED = [
+    ("{ for (i = 1; i <= NF; i++) printf \"[%s]\", $i; print NF }", lambda rows: "".join("".join("[%s]" % f for f in r) + "%d\n" % len(r) for r in rows)),
+    ("{ print $NF }", lambda rows: "".join(r[-1] + "\n" for r in rows)),
+    ("{ print $5 }", lambda rows: "".join((r[4] if len(r) > 4 else "") + "\n" for r in rows)),
+    ("NR > 1 { s += $2 } END { print s, NR }", lambda rows: "%d %d\n" % (sum(int(r[1]) for r in rows[1:]), len(rows))),
+    ("BEGIN { FS = \";\"; RS = \"x\"; OFS = \"|\" } { $1 = $1; print }", lambda rows: "".join("|".join(r) + "\n" for r in rows)),
+    ("{ n = split($0, a); m = split(\"q,\\\"r,s\\\"\", b); print n, a[1], m, b[2] }", lambda rows: "".join("%d %s 2 r,s\n" % (len(r), r[0]) for r in rows)),
+    ("{ $2 = \"\"; print NF, $0 }", lambda rows: "".join("%d %s\n" % (len(r), " ".join(r[:1] + [""] + r[2:])) for r in rows)),
+]
+
 FLAGS = [
+    [["--field-separator=:", "--assign", "x=1", "{ print $1, x }"], "colons"],
+    [["--assign=x=2", "--field-separator", ":", "{ print $2, x }"], "colons"],
+    [["-S", "BEGIN { system(\"echo no\") }"], "empty"],
+    [["-S", "BEGIN { print \"x\" > \"out\" }"], "empty"],
+    [["-S", "BEGIN { \"echo no\" | getline; print }"], "empty"],
+    [["-S", "{ print $1 }"], "table"],
     [["-F:", "{ print $1, NF }"], "colons"],
     [["-F", ":", "{ print $NF }"], "colons"],
     [["-F", "[:/]", "{ print $2, NF }"], "colons"],

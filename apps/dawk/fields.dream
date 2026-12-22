@@ -60,10 +60,10 @@ impl Fields {
     pub fn split_marked(mut self, page: [u8], marks: Marks, by: Separator, wanted: usize)
         needs Alloc
     {
-        if by is Byte(_) {
-            self.split_at_bytes(marks, wanted)
-        } else {
+        if by is Blanks {
             self.split_at_edges(page, marks, wanted)
+        } else {
+            self.split_at_bytes(marks, wanted)
         }
     }
     fn split_at_bytes(mut self, marks: Marks, wanted: usize)
@@ -133,7 +133,7 @@ impl Fields {
         if self.complete { return self.count }
         if self.total != usize.MAX { return self.total }
         let (from, end) = (self.scan, self.end)
-        self.total = if by is Byte(_) {
+        self.total = if !(by is Blanks) {
             if self.count == 0 && from == end { 0 } else { self.count + marks.count(from, end) + 1 }
         } else if from >= end {
             self.count
@@ -152,12 +152,12 @@ impl Fields {
         let (from, end) = (self.scan, self.end)
         if n > self.total { return None }
         if from >= end {
-            if !(by is Byte(_)) || self.count == 0 || n != self.count + 1 { return None }
+            if by is Blanks || self.count == 0 || n != self.count + 1 { return None }
             return Some(Span { from: end as u32, to: end as u32 })
         }
         let skipped = n - self.count - 1
         var (start, stop) = (from, end)
-        if by is Byte(_) {
+        if !(by is Blanks) {
             if n == self.total {
                 if marks.last(from, end) is Some(at) { start = at + 1 }
             } else {
@@ -205,7 +205,7 @@ impl Fields {
             Byte(b) => self.split_byte(page, b, how.lines, wanted)
             Each => self.split_each(page, how.utf8, wanted)
             Pattern(which) => self.split_pattern(page, which, how.lines, mut patterns)
-            Csv => self.complete = true
+            Csv => self.split_quoted(page, wanted)
         }
     }
     fn split_blanks(mut self, page: [u8], wanted: usize)
@@ -237,6 +237,40 @@ impl Fields {
             let from = self.scan
             var i = from
             while i < text.len && text[i] != by && !(lines && text[i] == b'\n') { i += 1 }
+            self.add(from, i)
+            if i >= text.len {
+                self.complete = true
+                break
+            }
+            self.scan = i + 1
+        }
+    }
+    fn split_quoted(mut self, page: [u8], wanted: usize)
+        needs Alloc
+    {
+        let text = page[..self.end]
+        if self.count == 0 && self.scan == self.end {
+            self.complete = true
+            return
+        }
+        while self.count < wanted {
+            let from = self.scan
+            var i = from
+            if i < text.len && text[i] == b'"' {
+                i += 1
+                while i < text.len {
+                    if text[i] != b'"' {
+                        i += 1
+                    } else if i + 1 < text.len && text[i + 1] == b'"' {
+                        i += 2
+                    } else {
+                        i += 1
+                        if i >= text.len || text[i] == b',' { break }
+                    }
+                }
+            } else {
+                while i < text.len && text[i] != b',' { i += 1 }
+            }
             self.add(from, i)
             if i >= text.len {
                 self.complete = true
@@ -291,6 +325,32 @@ impl Fields {
             }
         }
         self.add(start + from, start + text.len)
+    }
+}
+
+@inline
+pub fn is_quoted(page: [u8], s: Span) -> bool { s.from < s.to && page[s.from as usize] == b'"' }
+
+pub fn inside_quotes(page: [u8], s: Span) -> Option<Span> {
+    let (from, to) = (s.from as usize + 1, s.to as usize)
+    if to <= from || page[to - 1] != b'"' || page[from..to - 1].contains(b'"') { return None }
+    Some(Span { from: from as u32, to: to as u32 - 1 })
+}
+
+pub fn put_unquoted(mut out: Vec<u8>, text: [u8])
+    needs Alloc
+{
+    var i = 1usize
+    while i < text.len {
+        if text[i] == b'"' {
+            i += 1
+            if i >= text.len { break }
+            out.push(b'"')
+            if text[i] != b'"' { continue }
+        } else {
+            out.push(text[i])
+        }
+        i += 1
     }
 }
 

@@ -1,8 +1,16 @@
 const WORD: usize = 64
 
+struct Quotes {
+    inside: u64 = 0
+    apart: u64 = 1
+    closed: u64 = 0
+    odd: bool = false
+}
+
 pub struct Marks {
     words: Vec<u64> = []
     done: usize = 0
+    quotes: Quotes = Quotes {}
 }
 
 @inline
@@ -21,7 +29,10 @@ pub fn from_here(at: usize) -> u64 { u64.MAX <<% (at as u32 & 63) }
 pub fn before(at: usize) -> u64 { ~(u64.MAX <<% (at as u32 & 63)) }
 
 impl Marks {
-    pub fn reset(mut self) { self.done = 0 }
+    pub fn reset(mut self) {
+        self.done = 0
+        self.quotes = Quotes {}
+    }
     @inline
     fn update(mut self, bytes: [u8], filled: usize, test: fn(Simd<u8, 32>) -> Simd<u8, 32>)
         needs Alloc
@@ -43,6 +54,49 @@ impl Marks {
         let wanted: Simd<u8, 32> = Simd.splat(by)
         self.update(bytes, filled, |v| v.lanes_eq(wanted))
     }
+    @noinline
+    pub fn find_outside_quotes(mut self, bytes: [u8], filled: usize, by: u8)
+        needs Alloc
+    {
+        let blocks = bytes.len / WORD
+        self.words.resize(blocks + 1, 0)
+        let (mark, comma, line, back): (Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>) = (
+            Simd.splat(b'"'),
+            Simd.splat(b','),
+            Simd.splat(b'\n'),
+            Simd.splat(b'\r')
+        )
+        var now = self.quotes
+        for i in self.done / WORD..min(filled.div_ceil(WORD), blocks) {
+            let at = i * WORD
+            let quotes = mask_of(bytes, at, |v| v.lanes_eq(mark))
+            let commas = mask_of(bytes, at, |v| v.lanes_eq(comma))
+            let lines = mask_of(bytes, at, |v| v.lanes_eq(line))
+            let backs = mask_of(bytes, at, |v| v.lanes_eq(back))
+            var inside = quotes
+            for shift in [1u32, 2, 4, 8, 16, 32] { inside ^= inside << shift }
+            inside ^= now.inside
+            let opening = quotes & inside
+            let closing = quotes & ~inside
+            let apart = (commas | lines) & ~inside
+            let wrong = opening & ~((apart | closing) << 1 | now.apart | now.closed) |
+                (closing << 1 | now.closed) & ~(apart | opening | backs)
+            let known = if at + WORD > filled { before(filled) } else { u64.MAX }
+            if wrong & known != 0 { self.quotes.odd = true }
+            self.words[i] = if by == b'\n' { lines & ~inside } else { commas & ~inside }
+            if at + WORD <= filled {
+                now = Quotes {
+                    inside: 0 -% (inside >> 63),
+                    apart: apart >> 63,
+                    closed: closing >> 63,
+                    odd: self.quotes.odd
+                }
+                self.quotes = now
+            }
+        }
+        self.done = filled
+    }
+    pub fn odd_quotes(self) -> bool { self.quotes.odd }
     @noinline
     pub fn find_edges(mut self, bytes: [u8], filled: usize)
         needs Alloc
@@ -150,5 +204,41 @@ test "marks find what a loop over the bytes finds" {
         let blank = |i: usize| i == 0 || bytes[i - 1] != b'a'
         expect edges.count(from, end) ==
             (from..end).filter(|i| blank(i + 1) != blank(i)).collect().len
+    }
+}
+
+test "marks outside quotes are those of a walk over the bytes" {
+    var seed = 5u32
+    for round in 0..60 {
+        var bytes: Vec<u8> = []
+        for _ in 0..640 {
+            seed = seed *% 1103515245 +% 12345
+            bytes.push([b',', b'a', b'a', b'\n', b'a', b'a', b'"', b'a'][(seed >> 16) as usize % 8])
+        }
+        let part = (seed >> 8) as usize % 640
+        for by in [b',', b'\n'] {
+            var marks = Marks {}
+            marks.find_outside_quotes(bytes, part, by)
+            marks.find_outside_quotes(bytes, 640, by)
+            var inside = false
+            for i in 0..640 {
+                if bytes[i] == b'"' { inside = !inside }
+                expect (marks.next(i, i + 1) == i) == (bytes[i] == by && !inside)
+            }
+        }
+    }
+    let cases: [(str, bool)] = [
+        ("a,\"b\",c\n\"\"\n", false),
+        ("\"a\"\"b\",\"\"\"\"\r\n", false),
+        ("a\"b,c", true),
+        ("\"a\"b,c", true),
+        ("\"a\" ,c", true)
+    ]
+    for (text, odd) in cases {
+        var bytes = text.bytes().to_vec()
+        bytes.resize(128, b' ')
+        var marks = Marks {}
+        marks.find_outside_quotes(bytes, text.len, b',')
+        expect marks.odd_quotes() == odd
     }
 }

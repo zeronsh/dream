@@ -1,29 +1,16 @@
 import concurrent.futures
+import csv
+import io
 import os
 import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from programs import ALONE, EXTENSIONS, FLAGS, INPUTS, PER_RECORD
+from escaping import escape
+from programs import ALONE, EXTENSIONS, FLAGS, INPUTS, PER_RECORD, QUOTED
 
 PLACE = os.path.dirname(os.path.abspath(__file__))
-
-
-def escape(raw):
-    out = []
-    for b in raw:
-        if b == 10:
-            out.append("\\n")
-        elif b == 9:
-            out.append("\\t")
-        elif b == 92:
-            out.append("\\\\")
-        elif 32 <= b < 127:
-            out.append(chr(b))
-        else:
-            out.append("\\x%02x" % b)
-    return "".join(out)
 
 
 def all_cases():
@@ -43,6 +30,9 @@ def all_cases():
         cases.append(([program, "@input"], name, "C.UTF-8", True, True))
     for args, name in FLAGS:
         cases.append((args if "@input" in args else args + ["@input"], name, "C", True, False))
+    for program, wanted in QUOTED:
+        rows = list(csv.reader(io.StringIO(INPUTS["quoted"], newline="")))
+        cases.append((["--csv", program, "@input"], "quoted", "C", True, wanted(rows).encode()))
     return cases
 
 
@@ -63,6 +53,8 @@ def run(tool, case):
 
 def judge(ours, case, originals):
     got = run(ours, case)[:2]
+    if isinstance(case[4], bytes):
+        return got, {"rows": (0, case[4])}, "csv" if got == (0, case[4]) else None
     results = {name: run(tool, case)[:2] for name, tool in originals.items()}
     if got == results["gawk"]:
         return got, results, "gawk"
@@ -76,9 +68,10 @@ def judge(ours, case, originals):
 
 
 def main():
-    ours = [os.path.abspath(sys.argv[1])]
-    show = int(sys.argv[2]) if len(sys.argv) > 2 else 20
-    wanted = sys.argv[3] if len(sys.argv) > 3 else ""
+    given = [a for a in sys.argv[1:] if a != "--write"]
+    ours = [os.path.abspath(given[0])]
+    show = int(given[1]) if len(given) > 1 else 20
+    wanted = given[2] if len(given) > 2 else ""
     originals = {"gawk": ["gawk"], "posix": ["gawk", "--posix"], "mawk": ["mawk"]}
     cases = [c for c in all_cases() if wanted in " ".join(c[0])]
     accepted = {}
@@ -105,12 +98,12 @@ def main():
             for name, r in results.items():
                 print("  %-5s" % name, r[0], escape(r[1])[:300])
         if case[3] and how:
-            records.append("== %s %s %s\n%s\n>> %s\n" % (got[0], case[2], case[1], "\n".join(escape(a.encode()) for a in case[0]), escape(got[1])))
+            records.append("== %s %s %s\n%s > %s\n" % (got[0], case[2], case[1], "".join(" - %s\n" % escape(a.encode()).replace("@input", "input") for a in case[0]), escape(got[1])))
     print(len(cases), "cases:", ", ".join("%s %d" % c for c in sorted(counts.items())))
-    if "--write" in sys.argv and not counts.get("DIFFERENT"):
+    if "--write" in sys.argv and not wanted and not counts.get("DIFFERENT"):
         with open(os.path.join(PLACE, "expected.txt"), "w") as out:
             for name, text in INPUTS.items():
-                out.write("input %s %s\n" % (name, escape(text.encode())))
+                out.write("in %s %s\n" % (name, escape(text.encode())))
             out.write("".join(records))
         print("wrote", len(records), "cases")
     return 1 if counts.get("DIFFERENT") else 0
