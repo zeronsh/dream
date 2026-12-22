@@ -1,0 +1,419 @@
+use number.parse_number
+use std.mem.take
+use value.{ABSENT, FALSE, Heap, NULL, TRUE, is_array, is_object, is_text}
+
+const DEEPEST: usize = 10000
+const REPLACEMENT: [u8] = [0xef, 0xbf, 0xbd]
+
+enum State {
+    Normal
+    Inside
+    Escaped
+}
+
+pub enum Step {
+    Got(u64)
+    More
+    End
+    Bad(String)
+}
+
+pub struct Strict {
+    line: usize = 1
+    column: usize = 0
+    state: State = Normal
+    token: Vec<u8> = []
+    stack: Vec<u64> = []
+    next: u64 = 0xfffa_0000_0000_0003
+    started: bool = false
+    at: usize = 0
+}
+
+enum Wrong {
+    ExpectedSeparatorBetweenValues
+    ExceedsDepthLimitForParsing
+    ExpectedStringKeyBeforeColon
+    ColonNotAsPartOf
+    ObjectKeysMustBeStrings
+    ExpectedValueBeforeComma
+    ObjectsMustConsistOfKeyvalue
+    UnmatchedClosingList
+    ExpectedAnotherArrayElement
+    UnmatchedClosingObject
+    ExpectedAnotherKeyvaluePair
+    InvalidStringLiteralExpectedBut
+    InvalidNumericLiteral
+    InvalidLiteral
+    InvalidStringControlCharactersFrom
+    InvalidHexEscape
+    InvalidSurrogatePairEscape
+    InvalidEscape
+}
+
+impl Wrong {
+    fn message(self) -> str {
+        match self {
+            ExpectedSeparatorBetweenValues => "Expected separator between values"
+            ExceedsDepthLimitForParsing => "Exceeds depth limit for parsing"
+            ExpectedStringKeyBeforeColon => "Expected string key before ':'"
+            ColonNotAsPartOf => "':' not as part of an object"
+            ObjectKeysMustBeStrings => "Object keys must be strings"
+            ExpectedValueBeforeComma => "Expected value before ','"
+            ObjectsMustConsistOfKeyvalue => "Objects must consist of key:value pairs"
+            UnmatchedClosingList => "Unmatched ']'"
+            ExpectedAnotherArrayElement => "Expected another array element"
+            UnmatchedClosingObject => "Unmatched '\}'"
+            ExpectedAnotherKeyvaluePair => "Expected another key-value pair"
+            InvalidStringLiteralExpectedBut => "Invalid string literal; expected \", but got '"
+            InvalidNumericLiteral => "Invalid numeric literal"
+            InvalidLiteral => "Invalid literal"
+            InvalidStringControlCharactersFrom => "Invalid string: control characters from U+0000 through U+001F must be escaped"
+            InvalidHexEscape => r"Invalid \uXXXX escape"
+            InvalidSurrogatePairEscape => r"Invalid \uXXXX\uXXXX surrogate pair escape"
+            InvalidEscape => "Invalid escape"
+        }
+    }
+}
+
+@inline
+fn is_blank(b: u8) -> bool { b == b' ' || b == b'\n' || b == b'\t' || b == b'\r' }
+
+impl Strict {
+    pub fn is_clean(self) -> bool {
+        self.stack.is_empty && self.next == ABSENT && self.token.is_empty && self.state is Normal
+    }
+
+    fn value(mut self, v: u64)
+        fails Wrong
+    {
+        if self.next != ABSENT { fail ExpectedSeparatorBetweenValues }
+        self.next = v
+    }
+
+    fn top_is_list(self) -> bool { self.stack.last() is Some(v) && is_array(v) }
+    fn top_is_object(self) -> bool { self.stack.last() is Some(v) && is_object(v) }
+    fn top_is_key(self) -> bool { self.stack.last() is Some(v) && is_text(v) }
+
+    fn add_item(mut self, mut h: Heap)
+        needs Alloc
+    {
+        let n = self.stack.len
+        self.stack[n - 1] = h.push(self.stack[n - 1], self.next)
+        self.next = ABSENT
+    }
+    fn add_field(mut self, mut h: Heap)
+        needs Alloc
+    {
+        let key = self.stack.pop() else { return }
+        let n = self.stack.len
+        self.stack[n - 1] = h.set(self.stack[n - 1], key, self.next)
+        self.next = ABSENT
+    }
+
+    fn structure(mut self, mut h: Heap, b: u8)
+        needs Alloc
+        fails Wrong
+    {
+        match b {
+            b'[' | b'\{' => {
+                if self.stack.len >= DEEPEST { fail ExceedsDepthLimitForParsing }
+                if self.next != ABSENT { fail ExpectedSeparatorBetweenValues }
+                self.stack.push(if b == b'[' { h.new_array(0) } else { h.new_object(0) })
+            }
+            b':' => {
+                if self.stack.is_empty || self.next == ABSENT { fail ExpectedStringKeyBeforeColon }
+                if !self.top_is_object() { fail ColonNotAsPartOf }
+                if !is_text(self.next) { fail ObjectKeysMustBeStrings }
+                self.stack.push(self.next)
+                self.next = ABSENT
+            }
+            b',' => {
+                if self.stack.is_empty || self.next == ABSENT { fail ExpectedValueBeforeComma }
+                if self.top_is_list() {
+                    self.add_item(mut h)
+                } else if self.top_is_key() {
+                    self.add_field(mut h)
+                } else {
+                    fail ObjectsMustConsistOfKeyvalue
+                }
+            }
+            b']' => {
+                if !self.top_is_list() { fail UnmatchedClosingList }
+                if self.next != ABSENT {
+                    self.add_item(mut h)
+                } else if h.len(self.stack[self.stack.len - 1]) > 0 {
+                    fail ExpectedAnotherArrayElement
+                }
+                self.next = self.stack.pop() else { ABSENT }
+            }
+            _ => {
+                if self.stack.is_empty { fail UnmatchedClosingObject }
+                if self.next != ABSENT {
+                    if !self.top_is_key() { fail ObjectsMustConsistOfKeyvalue }
+                    self.add_field(mut h)
+                } else {
+                    if !self.top_is_object() { fail UnmatchedClosingObject }
+                    if h.len(self.stack[self.stack.len - 1]) > 0 {
+                        fail ExpectedAnotherKeyvaluePair
+                    }
+                }
+                self.next = self.stack.pop() else { ABSENT }
+            }
+        }
+    }
+
+    fn finish_token(mut self, mut h: Heap)
+        needs Alloc
+        fails Wrong
+    {
+        if self.token.is_empty { return }
+        let t = take(mut self.token)
+        let v = match t[0] {
+            b't' => literal(t, b"true", TRUE)?
+            b'f' => literal(t, b"false", FALSE)?
+            b'\'' => fail InvalidStringLiteralExpectedBut
+            b'n' if t.len > 1 && t[1] == b'u' => literal(t, b"null", NULL)?
+            _ => {
+                let end = t.find(0) else { t.len }
+                parse_number(mut h, t[..end]) else { fail InvalidNumericLiteral }
+            }
+        }
+        self.value(v)?
+    }
+
+    fn done(mut self) -> u64 {
+        if self.stack.is_empty {
+            let v = self.next
+            self.next = ABSENT
+            v
+        } else {
+            ABSENT
+        }
+    }
+
+    fn feed(mut self, mut h: Heap, b: u8) -> u64
+        needs Alloc
+        fails Wrong
+    {
+        self.column += 1
+        if b == b'\n' {
+            self.line += 1
+            self.column = 0
+        }
+        match self.state {
+            Normal => {
+                match b {
+                    b' ' | b'\n' | b'\t' | b'\r' => self.finish_token(mut h)?
+                    b'[' | b']' | b'\{' | b'\}' | b':' | b',' => {
+                        self.finish_token(mut h)?
+                        let first = self.done()
+                        if first != ABSENT && b != b':' && b != b',' && b != b']' && b != b'\}' {
+                            self.structure(mut h, b)?
+                            return first
+                        }
+                        self.structure(mut h, b)?
+                    }
+                    b'"' => {
+                        self.finish_token(mut h)?
+                        self.state = Inside
+                    }
+                    _ => {
+                        self.token.push(b)
+                        return ABSENT
+                    }
+                }
+                self.done()
+            }
+            Inside => {
+                if b == b'"' {
+                    self.state = Normal
+                    let t = take(mut self.token)
+                    let from = h.text.len
+                    decode_text(t, mut h.text)?
+                    let v = h.text_value(from)
+                    self.value(v)?
+                    return self.done()
+                }
+                self.token.push(b)
+                if b == b'\\' { self.state = Escaped }
+                ABSENT
+            }
+            Escaped => {
+                self.token.push(b)
+                self.state = Inside
+                ABSENT
+            }
+        }
+    }
+
+    fn report(self, message: str, at_end: bool) -> String
+        needs Alloc
+    {
+        "{message}{if at_end { " at EOF" } else { "" }} at line {self.line}, column {self.column}"
+    }
+
+    pub fn next(mut self, mut h: Heap, text: [u8], at_end: bool) -> Step
+        needs Alloc
+    {
+        if !self.started {
+            if text.len - self.at < 3 && !at_end { return More }
+            if text[self.at..].starts_with([0xef, 0xbb, 0xbf]) { self.at += 3 }
+            self.started = true
+        }
+        while self.at < text.len {
+            let b = text[self.at]
+            self.at += 1
+            let v = self.feed(mut h, b) catch { e => return Bad(self.report(e.message(), false)) }
+            if v != ABSENT { return Got(v) }
+        }
+        if !at_end { return More }
+        if !(self.state is Normal) { return Bad(self.report("Unfinished string", true)) }
+        self.finish_token(mut h) catch { e => return Bad(self.report(e.message(), true)) }
+        let v = self.done()
+        if v != ABSENT { return Got(v) }
+        if !self.stack.is_empty { return Bad(self.report("Unfinished JSON term", true)) }
+        End
+    }
+}
+
+fn literal(t: [u8], name: [u8], v: u64) -> u64
+    fails Wrong
+{
+    if t != name { fail InvalidLiteral }
+    v
+}
+
+fn hex4(t: [u8], at: usize) -> u32? {
+    if at + 4 > t.len { return None }
+    var x = 0u32
+    for b in t[at..at + 4] { x = x << 4 | (b as char).digit(16)? }
+    Some(x)
+}
+
+pub fn push_code(mut out: Vec<u8>, code: u32)
+    needs Alloc
+{
+    if code < 0x80 {
+        out.push(code as u8)
+    } else if code < 0x800 {
+        out.push(0xc0 | (code >> 6) as u8)
+        out.push(0x80 | (code & 63) as u8)
+    } else if code < 0x10000 {
+        out.push(0xe0 | (code >> 12) as u8)
+        out.push(0x80 | (code >> 6 & 63) as u8)
+        out.push(0x80 | (code & 63) as u8)
+    } else {
+        out.push(0xf0 | (code >> 18) as u8)
+        out.push(0x80 | (code >> 12 & 63) as u8)
+        out.push(0x80 | (code >> 6 & 63) as u8)
+        out.push(0x80 | (code & 63) as u8)
+    }
+}
+
+fn sequence_len(b: u8) -> usize {
+    if b < 0x80 { 1 } else if b < 0xc2 { 0 } else if b < 0xe0 { 2 } else if b < 0xf0 { 3 } else if b < 0xf5 { 4 } else { 0 }
+}
+
+pub fn push_repaired(t: [u8], from: usize, mut out: Vec<u8>) -> usize
+    needs Alloc
+{
+    let n = sequence_len(t[from])
+    if n == 0 {
+        out.extend(REPLACEMENT)
+        return from + 1
+    }
+    var code = if n == 1 { t[from] as u32 } else { (t[from] & (0x7f >> n as u32)) as u32 }
+    for k in 1..n {
+        if from + k >= t.len || t[from + k] & 0xc0 != 0x80 {
+            out.extend(REPLACEMENT)
+            return from + k
+        }
+        code = code << 6 | (t[from + k] & 0x3f) as u32
+    }
+    let least = if n == 3 { 0x800u32 } else if n == 4 { 0x10000 } else { 0 }
+    if code < least || code > 0x10ffff || (code >= 0xd800 && code < 0xe000) {
+        out.extend(REPLACEMENT)
+    } else {
+        out.extend(t[from..from + n])
+    }
+    from + n
+}
+
+pub fn repaired(t: [u8]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = Vec.with_capacity(t.len)
+    var i = 0usize
+    while i < t.len { i = push_repaired(t, i, mut out) }
+    out
+}
+
+pub fn decode_text(t: [u8], mut out: Vec<u8>)
+    needs Alloc
+    fails Wrong
+{
+    var i = 0usize
+    while i < t.len {
+        let b = t[i]
+        if b < 0x20 {
+            fail InvalidStringControlCharactersFrom
+        }
+        if b >= 0x80 {
+            i = push_repaired(t, i, mut out)
+            continue
+        }
+        if b != b'\\' {
+            out.push(b)
+            i += 1
+            continue
+        }
+        i += 2
+        match t[i - 1] {
+            b'\\' | b'"' | b'/' => out.push(t[i - 1])
+            b'b' => out.push(8)
+            b'f' => out.push(12)
+            b't' => out.push(9)
+            b'n' => out.push(10)
+            b'r' => out.push(13)
+            b'u' => {
+                let first = hex4(t, i) else { fail InvalidHexEscape }
+                i += 4
+                var code = first
+                if first >= 0xd800 && first < 0xdc00 {
+                    if i + 6 > t.len || t[i] != b'\\' || t[i + 1] != b'u' {
+                        fail InvalidSurrogatePairEscape
+                    }
+                    let second = hex4(t, i + 2) else {
+                        fail InvalidSurrogatePairEscape
+                    }
+                    if second < 0xdc00 || second >= 0xe000 {
+                        fail InvalidSurrogatePairEscape
+                    }
+                    i += 6
+                    code = 0x10000 + (first - 0xd800 << 10) + second - 0xdc00
+                } else if first >= 0xdc00 && first < 0xe000 {
+                    code = 0xfffd
+                }
+                push_code(mut out, code)
+            }
+            _ => fail InvalidEscape
+        }
+    }
+}
+
+test "broken texts" {
+    for (text, wanted) in [
+        ("[1,]", "Expected another array element at line 1, column 4"),
+        ("\{\"a\":1,\}", "Expected another key-value pair at line 1, column 8"),
+        ("[1 2]", "Expected separator between values at line 1, column 5"),
+        ("\n [", "Unfinished JSON term at EOF at line 2, column 2"),
+        ("[1\}", "Objects must consist of key:value pairs at line 1, column 3"),
+        ("1,2", "Expected value before ',' at line 1, column 2"),
+        ("\"a\\q\"", "Invalid escape at line 1, column 5"),
+        ("nux", "Invalid literal at EOF at line 1, column 3")
+    ] {
+        var h = Heap {}
+        var p = Strict {}
+        expect p.next(mut h, text.bytes(), true) is Bad(m) && m == wanted
+    }
+}

@@ -1,0 +1,208 @@
+use std.simd.scan
+use std.str.decode_char
+use number.write_f64
+use value.{CANONICAL_NAN, FALSE, Heap, NULL, TRUE, is_array, is_plain, is_text, is_number}
+
+const DEEPEST: u32 = 10000
+
+pub struct Colors {
+    of: [str; 8] = ["0;90", "0;39", "0;39", "0;39", "0;32", "1;39", "1;39", "1;34"]
+}
+
+pub struct Format {
+    pretty: bool = true
+    indent: u32 = 2
+    tabs: bool = false
+    sorted: bool = false
+    ascii: bool = false
+    colored: bool = false
+    colors: Colors = Colors {}
+}
+
+pub const COMPACT: Format = Format { pretty: false }
+
+
+
+@inline
+pub fn plain_end(b: [u8], from: usize) -> usize
+    requires from <= b.len
+    ensures from <= result && result <= b.len
+{
+    let quote_mark: Simd<u8, 32> = Simd.splat(b'"')
+    let slash: Simd<u8, 32> = Simd.splat(b'\\')
+    let control: Simd<u8, 32> = Simd.splat(0x1f)
+    let del: Simd<u8, 32> = Simd.splat(0x7f)
+    scan(
+        b,
+        from,
+        |v| v.lanes_eq(quote_mark) | v.lanes_eq(slash) | v.min(control).lanes_eq(v) | v.lanes_eq(del),
+        |x| x == b'"' || x == b'\\' || x < 0x20 || x == 0x7f
+    )
+}
+
+fn hex(mut out: Vec<u8>, x: u32)
+    needs Alloc
+{
+    out.extend(b"\\u")
+    for shift in [12u32, 8, 4, 0] {
+        let d = (x >> shift & 15) as u8
+        out.push(if d < 10 { b'0' + d } else { b'a' + d - 10 })
+    }
+}
+
+fn escape(mut out: Vec<u8>, b: u8)
+    needs Alloc
+{
+    match b {
+        b'"' => out.extend(b"\\\"")
+        b'\\' => out.extend(b"\\\\")
+        8 => out.extend(b"\\b")
+        9 => out.extend(b"\\t")
+        10 => out.extend(b"\\n")
+        12 => out.extend(b"\\f")
+        13 => out.extend(b"\\r")
+        _ => hex(mut out, b as u32)
+    }
+}
+
+pub fn write_text(mut out: Vec<u8>, t: [u8], ascii: bool)
+    needs Alloc
+{
+    out.push(b'"')
+    if ascii {
+        write_ascii(mut out, t)
+    } else {
+        var at = 0usize
+        loop
+            invariant at <= t.len
+        {
+            let end = plain_end(t, at)
+            out.extend(t[at..end])
+            if end == t.len { break }
+            escape(mut out, t[end])
+            at = end + 1
+        }
+    }
+    out.push(b'"')
+}
+
+fn write_ascii(mut out: Vec<u8>, t: [u8])
+    needs Alloc
+{
+    var i = 0usize
+    while i < t.len {
+        let b = t[i]
+        if b < 0x80 {
+            if b == b'"' || b == b'\\' || b < 0x20 || b == 0x7f { escape(mut out, b) } else { out.push(b) }
+            i += 1
+            continue
+        }
+        let (c, n) = decode_char(t, i)
+        let code = c as u32
+        if code >= 0x10000 {
+            hex(mut out, 0xd800 + (code - 0x10000 >> 10))
+            hex(mut out, 0xdc00 + (code - 0x10000 & 0x3ff))
+        } else {
+            hex(mut out, code)
+        }
+        i += max(n, 1)
+    }
+}
+
+fn start(mut out: Vec<u8>, f: Format, color: usize)
+    needs Alloc
+{
+    if f.colored {
+        out.extend(b"\x1b[")
+        out.extend(f.colors.of[color].bytes())
+        out.push(b'm')
+    }
+}
+
+fn stop(mut out: Vec<u8>, f: Format)
+    needs Alloc
+{
+    if f.colored { out.extend(b"\x1b[0m") }
+}
+
+fn piece(mut out: Vec<u8>, f: Format, color: usize, t: [u8])
+    needs Alloc
+{
+    start(mut out, f, color)
+    out.extend(t)
+    stop(mut out, f)
+}
+
+pub fn new_line(mut out: Vec<u8>, f: Format, depth: u32)
+    needs Alloc
+{
+    if !f.pretty { return }
+    out.push(b'\n')
+    let n = (if f.tabs { depth } else { depth * f.indent }) as usize
+    out.resize(out.len + n, if f.tabs { b'\t' } else { b' ' })
+}
+
+pub fn write_number(mut out: Vec<u8>, h: Heap, v: u64)
+    needs Alloc
+{
+    if is_plain(v) { write_f64(mut out, f64.from_bits(v)) } else { out.extend(h.bytes(h.literal_text(v))) }
+}
+
+pub fn write(mut out: Vec<u8>, h: Heap, v: u64, f: Format, depth: u32)
+    needs Alloc
+{
+    if is_text(v) {
+        start(mut out, f, 4)
+        write_text(mut out, h.bytes(v), f.ascii)
+        stop(mut out, f)
+        return
+    }
+    if is_number(v) {
+        if !f.colored { return write_number(mut out, h, v) }
+        start(mut out, f, 3)
+        if v == CANONICAL_NAN { piece(mut out, f, 0, b"null") } else { write_number(mut out, h, v) }
+        stop(mut out, f)
+        return
+    }
+    if v == NULL { return piece(mut out, f, 0, b"null") }
+    if v == FALSE { return piece(mut out, f, 1, b"false") }
+    if v == TRUE { return piece(mut out, f, 2, b"true") }
+    if depth > DEEPEST { return out.extend(b"<skipped: too deep>") }
+    let n = h.len(v)
+    if is_array(v) {
+        if n == 0 { return piece(mut out, f, 5, b"[]") }
+        piece(mut out, f, 5, b"[")
+        for i in 0..n {
+            if i > 0 { piece(mut out, f, 5, b",") }
+            new_line(mut out, f, depth + 1)
+            write(mut out, h, h.items(v)[i], f, depth + 1)
+        }
+        new_line(mut out, f, depth)
+        piece(mut out, f, 5, b"]")
+        return
+    }
+    if n == 0 { return piece(mut out, f, 6, b"\{\}") }
+    piece(mut out, f, 6, b"\{")
+    if f.sorted {
+        let order = h.order_of_keys(v)
+        for i in 0..n { write_field(mut out, h, v, order[i] as usize, i, f, depth) }
+    } else {
+        for i in 0..n { write_field(mut out, h, v, i, i, f, depth) }
+    }
+    new_line(mut out, f, depth)
+    piece(mut out, f, 6, b"\}")
+}
+
+@inline
+fn write_field(mut out: Vec<u8>, h: Heap, v: u64, i: usize, turn: usize, f: Format, depth: u32)
+    needs Alloc
+{
+    if turn > 0 { piece(mut out, f, 6, b",") }
+    new_line(mut out, f, depth + 1)
+    start(mut out, f, 7)
+    write_text(mut out, h.bytes(h.key(v, i)), f.ascii)
+    stop(mut out, f)
+    piece(mut out, f, 6, b":")
+    if f.pretty { out.push(b' ') }
+    write(mut out, h, h.peek_value(v, i), f, depth + 1)
+}

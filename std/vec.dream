@@ -159,6 +159,19 @@ impl<T> Vec<T> {
         self.ptr.add(self.len).copy_from(slice_ptr(items), items.len)
         self.len +%= items.len
     }
+    @checked
+    pub fn extend_within(mut self, from: usize, to: usize)
+        needs Alloc
+        where T: Copy
+        requires from <= to
+        requires to <= self.len
+        ensures self.len == old(self.len) + (to - from)
+    {
+        let n = to - from
+        self.reserve(n)
+        self.ptr.add(self.len).copy_from(self.ptr.add(from), n)
+        self.len +%= n
+    }
     pub fn append(mut self, mut other: Vec<T>)
         needs Alloc
     {
@@ -483,6 +496,18 @@ test "taking pieces out" {
     v.truncate(100)
     expect v == [0, 7, 1, 5, 4, 0, 1]
     expect v.into_iter().map(|x| x * 2).sum() == 36
+}
+
+test "a vector takes a part of itself" {
+    var v: Vec<u8> = [1, 2, 3]
+    for _ in 0..6 {
+        assert v.len >= 3
+        v.extend_within(1, v.len)
+    }
+    expect v.len == 2 * 64 + 1 && v[..5] == [1, 2, 3, 2, 3]
+    let n = v.len
+    v.extend_within(n, n)
+    expect v.len == n
 }
 
 test "reserved room" {

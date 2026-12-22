@@ -1,0 +1,268 @@
+use std.float.{digits, f64_from_decimal, shortest_decimal}
+use value.{CANONICAL_NAN, Heap, TAG_TEXT, number}
+
+const HIGHEST: i64 = 999_999_999
+const LOWEST: i64 = 1_147_483_646
+
+pub fn write_u64(mut out: Vec<u8>, x: u64)
+    needs Alloc
+{
+    var buffer = [0u8; 20]
+    var at = 20usize
+    var rest = x
+    loop
+        invariant at <= 20
+    {
+        if at == 0 { break }
+        at -= 1
+        buffer[at] = b'0' + (rest % 10) as u8
+        rest /= 10
+        if rest == 0 { break }
+    }
+    out.extend(buffer[at..])
+}
+
+fn write_zeros(mut out: Vec<u8>, n: usize)
+    needs Alloc
+{
+    for _ in 0..n { out.push(b'0') }
+}
+
+pub fn write_f64(mut out: Vec<u8>, x: f64)
+    needs Alloc
+{
+    if x != x {
+        out.extend(b"null")
+        return
+    }
+    if x < 0.0 { out.push(b'-') } else if x == 0.0 && x.to_bits() != 0 { out.push(b'-') }
+    let y = min(x.abs(), f64.MAX)
+    if y < 1e15 {
+        let whole = y as u64
+        if whole as f64 == y { return write_u64(mut out, whole) }
+    }
+    let (d, exponent) = shortest_decimal(y)
+    var text: Vec<u8> = Vec.with_capacity(20)
+    write_u64(mut text, d)
+    let n = text.len as i32
+    let point = n + exponent
+    if point <= -4 || point > n + 15 {
+        out.push(text[0])
+        if n > 1 {
+            out.push(b'.')
+            out.extend(text[1..])
+        }
+        out.push(b'e')
+        let e = point - 1
+        out.push(if e < 0 { b'-' } else { b'+' })
+        let size = e.abs() as u64
+        if size < 10 { out.push(b'0') }
+        write_u64(mut out, size)
+    } else if point <= 0 {
+        out.extend(b"0.")
+        write_zeros(mut out, -point as usize)
+        out.extend(text)
+    } else if exponent >= 0 {
+        out.extend(text)
+        write_zeros(mut out, exponent as usize)
+    } else {
+        out.extend(text[..point as usize])
+        out.push(b'.')
+        out.extend(text[point as usize..])
+    }
+}
+
+struct Parts {
+    negative: bool
+    lead: usize
+    whole: usize
+    end: usize
+    exponent: i64
+}
+
+fn parts(t: [u8]) -> Parts? {
+    let negative = t.len > 0 && t[0] == b'-'
+    let start = if t.len > 0 && (negative || t[0] == b'+') { 1usize } else { 0 }
+    var i = start
+    while i < t.len && t[i].is_digit() { i += 1 }
+    let whole = i
+    var any = i > start
+    if i < t.len && t[i] == b'.' {
+        i += 1
+        if i < t.len && t[i].is_digit() { any = true }
+        while i < t.len && t[i].is_digit() { i += 1 }
+    }
+    if !any { return None }
+    let end = i
+    var exponent = 0i64
+    if i < t.len {
+        if t[i] | 32 != b'e' { return None }
+        i += 1
+        let minus = i < t.len && t[i] == b'-'
+        if i < t.len && (minus || t[i] == b'+') { i += 1 }
+        if i == t.len { return None }
+        while i < t.len {
+            if !t[i].is_digit() { return None }
+            exponent = min(exponent * 10 + (t[i] - b'0') as i64, 1 << 40)
+            i += 1
+        }
+        if minus { exponent = -exponent }
+    }
+    Some(Parts { negative, lead: start, whole, end, exponent })
+}
+
+fn special(t: [u8]) -> u64? {
+    let negative = t.len > 0 && t[0] == b'-'
+    let start = if t.len > 0 && (negative || t[0] == b'+') { 1usize } else { 0 }
+    let name = str.from_utf8(t[start..])?
+    if name.eq_ignore_case("nan") { return Some(CANONICAL_NAN) }
+    if name.eq_ignore_case("infinity") || name.eq_ignore_case("inf") {
+        return Some(number(if negative { -f64.INFINITY } else { f64.INFINITY }))
+    }
+    None
+}
+
+pub fn parse_number(mut h: Heap, t: [u8]) -> u64?
+    needs Alloc
+{
+    let Some(p) = parts(t) else { return special(t) }
+    var exact: Vec<u8> = []
+    for b in t[p.lead..p.end] {
+        if b != b'.' && (b != b'0' || exact.len > 0) { exact.push(b) }
+    }
+    let fraction = if p.end > p.whole { (p.end - p.whole - 1) as i64 } else { 0 }
+    let zero = exact.len == 0
+    if zero { exact.push(b'0') }
+    let n = exact.len as i64
+    var exponent = p.exponent - fraction
+    if exponent + n - 1 > HIGHEST {
+        if !zero { return Some(number(if p.negative { -f64.INFINITY } else { f64.INFINITY })) }
+        exponent = HIGHEST
+    }
+    if exponent + n - 1 < -LOWEST {
+        exact.clear()
+        exact.push(b'0')
+        exponent = -LOWEST
+    }
+    Some(finish(mut h, p.negative, exact, exponent))
+}
+
+pub fn finish(mut h: Heap, negative: bool, exact: [u8], exponent: i64) -> u64
+    needs Alloc
+{
+    let n = exact.len as i64
+    let x = to_double(negative, exact, exponent)
+    let from = h.text.len
+    if negative { h.text.push(b'-') }
+    let top = exponent + n - 1
+    if exponent <= 0 && top >= -6 {
+        if exponent == 0 {
+            h.text.extend(exact)
+        } else if n + exponent > 0 {
+            let split = (n + exponent) as usize
+            h.text.extend(exact[..split])
+            h.text.push(b'.')
+            h.text.extend(exact[split..])
+        } else {
+            h.text.extend(b"0.")
+            write_zeros(mut h.text, (-exponent - n) as usize)
+            h.text.extend(exact)
+        }
+    } else {
+        h.text.push(exact[0])
+        if n > 1 {
+            h.text.push(b'.')
+            h.text.extend(exact[1..])
+        }
+        h.text.push(b'E')
+        h.text.push(if top < 0 { b'-' } else { b'+' })
+        write_u64(mut h.text, top.abs() as u64)
+    }
+    if n <= 15 {
+        var plain: Vec<u8> = Vec.with_capacity(32)
+        write_f64(mut plain, x)
+        if plain == h.text[from..] {
+            h.text.truncate(from)
+            return number(x)
+        }
+    }
+    let written = h.text_value(from)
+    h.literal(x, written)
+}
+
+fn to_double(negative: bool, exact: [u8], exponent: i64) -> f64
+    needs Alloc
+{
+    if exact.len <= 19 {
+        let (d, _) = digits(exact, 0, 0)
+        return f64_from_decimal(d, max(min(exponent, 100_000), -100_000), negative)
+    }
+    var text: Vec<u8> = []
+    if negative { text.push(b'-') }
+    text.extend(exact)
+    text.push(b'e')
+    let e = max(min(exponent, 1 << 30), -(1 << 30))
+    if e < 0 { text.push(b'-') }
+    write_u64(mut text, e.abs() as u64)
+    let written = str.from_utf8(text) else { "0" }
+    written.to_f64() else { f64.INFINITY }
+}
+
+pub fn negate(mut h: Heap, v: u64) -> u64
+    needs Alloc
+{
+    if v < 0xfff9_0000_0000_0000 {
+        let x = f64.from_bits(v)
+        return if x == 0.0 { number(0.0) } else { number(-x) }
+    }
+    let x = h.to_f64(v)
+    let t = h.literal_text(v)
+    let n = h.text_len(t)
+    if h.bytes(t)[0] == b'-' {
+        let rest = h.part_of(t, 1, n)
+        return h.literal(-x, rest)
+    }
+    let from = h.text.len
+    h.text.push(b'-')
+    h.copy_text(t, 0, n)
+    let written = h.text_value(from)
+    h.literal(-x, written)
+}
+
+fn shown(t: str) -> String
+    needs Alloc
+{
+    var h = Heap {}
+    let v = parse_number(mut h, t.bytes()) else { return "none" }
+    let bytes: Vec<u8> = if v < 0xfff9_0000_0000_0000 {
+        var out: Vec<u8> = []
+        write_f64(mut out, f64.from_bits(v))
+        move out
+    } else {
+        h.bytes(h.literal_text(v)).to_vec()
+    }
+    String.from_utf8(move bytes) else { "bad" }
+}
+
+test "numbers keep their digits" {
+    for (text, wanted) in [
+        ("1.000", "1.000"), ("1e2", "1E+2"), ("1000e-3", "1.000"), ("0.0000001", "1E-7"), ("0.000001", "0.000001"),
+        ("+5", "5"), (".5", "0.5"), ("5.", "5"), ("01", "1"), ("-01.50", "-1.50"), ("0e-7", "0E-7"), ("1.20e1", "12.0"),
+        ("1e-9999999999", "0E-1147483646"), ("12e-1000000030", "1.2E-1000000029"), ("15e999999999", "1.7976931348623157e+308"),
+        ("0e9999999999999", "0E+999999999"), ("--1", "none"), ("1e", "none"), (".", "none"), ("-NaN", "null"), ("iNf", "1.7976931348623157e+308"),
+        ("123456789012345678901234567890", "123456789012345678901234567890"), ("-0", "-0"), ("0.0001", "0.0001")
+    ] {
+        expect shown(text) == wanted
+    }
+}
+
+test "computed numbers" {
+    for (x, wanted) in [
+        (1e17, "1e+17"), (1e15, "1000000000000000"), (1e16, "1e+16"), (1e-5, "1e-05"), (0.0001, "0.0001"), (1.5e300, "1.5e+300"),
+        (123456789012345678.0, "123456789012345680"), (0.1 + 0.2, "0.30000000000000004"), (-2.5, "-2.5"), (5e-324, "5e-324"), (1e15 + 0.5, "1000000000000000.5")
+    ] {
+        var out: Vec<u8> = []
+        write_f64(mut out, x)
+        expect str.from_utf8(out) == Some(wanted)
+    }
+}

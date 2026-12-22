@@ -1,0 +1,689 @@
+use std.float.f64_from_decimal
+
+pub const NULL: u64 = 0xfffa_0000_0000_0000
+pub const FALSE: u64 = 0xfffa_0000_0000_0001
+pub const TRUE: u64 = 0xfffa_0000_0000_0002
+pub const ABSENT: u64 = 0xfffa_0000_0000_0003
+
+pub const TAG_LITERAL: u64 = 0xfff9
+pub const TAG_CONST: u64 = 0xfffa
+pub const TAG_TEXT: u64 = 0xfffc
+pub const TAG_WINDOW: u64 = 0xfffd
+pub const TAG_ARRAY: u64 = 0xfffe
+pub const TAG_OBJECT: u64 = 0xffff
+
+const OWNED: u64 = 1 << 47
+const PLACE: u64 = OWNED - 1
+const LONG: usize = 0xfff
+const DEEPEST: u32 = 10000
+const INDEXED_FROM: usize = 24
+const EMPTY_SLOT: u32 = 0xffff_ffff
+pub const CANONICAL_NAN: u64 = 0x7ff8_0000_0000_0000
+
+pub struct Raised {
+    value: u64
+}
+
+pub enum Kind {
+    Null
+    False
+    True
+    Number
+    Text
+    List
+    Object
+}
+
+@inline
+pub fn tag(v: u64) -> u64 { v >> 48 }
+
+@inline
+pub fn is_number(v: u64) -> bool { v < 0xfffa_0000_0000_0000 }
+
+@inline
+pub fn is_plain(v: u64) -> bool { v < 0xfff9_0000_0000_0000 }
+
+@inline
+pub fn is_text(v: u64) -> bool { v >= 0xfffc_0000_0000_0000 && v < 0xfffe_0000_0000_0000 }
+
+@inline
+pub fn is_array(v: u64) -> bool { tag(v) == TAG_ARRAY }
+
+@inline
+pub fn is_object(v: u64) -> bool { tag(v) == TAG_OBJECT }
+
+@inline
+pub fn is_container(v: u64) -> bool { v >= 0xfffe_0000_0000_0000 }
+
+@inline
+pub fn truthy(v: u64) -> bool { v != NULL && v != FALSE }
+
+@inline
+pub fn boolean(b: bool) -> u64 { if b { TRUE } else { FALSE } }
+
+@inline
+pub fn number(x: f64) -> u64 { if x == x { x.to_bits() } else { CANONICAL_NAN } }
+
+@inline
+pub fn count(n: usize) -> u64 { (n as f64).to_bits() }
+
+@inline
+pub fn shared(v: u64) -> u64 { if is_container(v) { v & ~OWNED } else { v } }
+
+@inline
+fn place(v: u64) -> usize { (v & PLACE) as usize }
+
+@inline
+fn is_owned(v: u64) -> bool { v & OWNED != 0 }
+
+pub fn kind(v: u64) -> Kind {
+    if is_number(v) { return Number }
+    if v == NULL { return Null }
+    if v == FALSE { return False }
+    if v == TRUE { return True }
+    if is_text(v) { return Text }
+    if is_array(v) { List } else { Object }
+}
+
+pub fn kind_name(v: u64) -> str {
+    match kind(v) {
+        Null => "null"
+        False | True => "boolean"
+        Number => "number"
+        Text => "string"
+        List => "array"
+        Object => "object"
+    }
+}
+
+fn rank(v: u64) -> u32 {
+    match kind(v) {
+        Null => 0
+        False => 1
+        True => 2
+        Number => 3
+        Text => 4
+        List => 5
+        Object => 6
+    }
+}
+
+pub fn hash_bytes(b: [u8]) -> u32 {
+    var h = b.len as u64 *% 0x9e37_79b9_7f4a_7c15
+    var i = 0usize
+    while i + 8 <= b.len {
+        h = (h ^ word_at(b, i)) *% 0xff51_afd7_ed55_8ccd
+        h ^= h >> 32
+        i += 8
+    }
+    var rest = 0u64
+    while i < b.len {
+        rest = rest << 8 | b[i] as u64
+        i += 1
+    }
+    h = (h ^ rest) *% 0xff51_afd7_ed55_8ccd
+    (h ^ h >> 32) as u32
+}
+
+@inline
+pub fn word_at(b: [u8], at: usize) -> u64 {
+    let part = b[at..at + 8]
+    part[0] as u64 | part[1] as u64 << 8 | part[2] as u64 << 16 | part[3] as u64 << 24 |
+        part[4] as u64 << 32 | part[5] as u64 << 40 | part[6] as u64 << 48 | part[7] as u64 << 56
+}
+
+pub struct Mark {
+    words: usize
+    text: usize
+}
+
+pub struct Heap {
+    words: Vec<u64> = []
+    text: Vec<u8> = []
+    window: Vec<u8> = []
+    fixed: Mark = Mark { words: 0, text: 0 }
+    limit: usize = 1 << 21
+    text_limit: usize = 1 << 25
+}
+
+impl Heap {
+    pub fn freeze(mut self) {
+        self.fixed = Mark { words: self.words.len, text: self.text.len }
+    }
+    @inline
+    pub fn reset(mut self) {
+        self.words.truncate(self.fixed.words)
+        self.text.truncate(self.fixed.text)
+    }
+
+    pub fn text_value(mut self, from: usize) -> u64
+        needs Alloc
+    {
+        let n = self.text.len - from
+        self.span(TAG_TEXT, from, n)
+    }
+    @inline
+    pub fn span(mut self, tag: u64, from: usize, n: usize) -> u64
+        needs Alloc
+    {
+        if n < LONG { return tag << 48 | from as u64 << 12 | n as u64 }
+        self.long_span(tag, from, n)
+    }
+    @noinline
+    fn long_span(mut self, tag: u64, from: usize, n: usize) -> u64
+        needs Alloc
+    {
+        let at = self.words.len
+        self.words.push(from as u64)
+        self.words.push(n as u64)
+        tag << 48 | at as u64 << 12 | LONG as u64
+    }
+    @inline
+    fn extent(self, v: u64) -> (usize, usize) {
+        let n = v as usize & LONG
+        let at = (v & PLACE) as usize >> 12
+        if n != LONG { return (at, n) }
+        (self.words[at] as usize, self.words[at + 1] as usize)
+    }
+    @inline
+    pub fn bytes(self, v: u64) -> [u8] {
+        let (at, n) = self.extent(v)
+        if tag(v) == TAG_WINDOW { self.window[at..at + n] } else { self.text[at..at + n] }
+    }
+    @inline
+    pub fn text_len(self, v: u64) -> usize { self.extent(v).1 }
+    pub fn new_text(mut self, b: [u8]) -> u64
+        needs Alloc
+    {
+        let from = self.text.len
+        self.text.extend(b)
+        self.text_value(from)
+    }
+    pub fn copy_text(mut self, v: u64, from: usize, to: usize)
+        needs Alloc
+    {
+        let (at, _) = self.extent(v)
+        if tag(v) == TAG_WINDOW {
+            self.text.extend(self.window[at + from..at + to])
+        } else {
+            self.text.extend_within(at + from, at + to)
+        }
+    }
+    pub fn part_of(mut self, v: u64, from: usize, to: usize) -> u64
+        needs Alloc
+    {
+        let (at, _) = self.extent(v)
+        self.span(tag(v), at + from, to - from)
+    }
+    pub fn join_texts(mut self, a: u64, b: u64) -> u64
+        needs Alloc
+    {
+        let (at, n) = self.extent(a)
+        let m = self.text_len(b)
+        if m == 0 { return a }
+        if n == 0 { return b }
+        if tag(a) == TAG_TEXT && at + n == self.text.len && at >= self.fixed.text {
+            self.copy_text(b, 0, m)
+            return self.text_value(at)
+        }
+        let from = self.text.len
+        self.text.reserve(n + m)
+        self.copy_text(a, 0, n)
+        self.copy_text(b, 0, m)
+        self.text_value(from)
+    }
+
+    pub fn literal(mut self, x: f64, digits: u64) -> u64
+        needs Alloc
+    {
+        let at = self.words.len
+        self.words.push(number(x))
+        self.words.push(digits)
+        TAG_LITERAL << 48 | at as u64
+    }
+    @inline
+    pub fn to_f64(self, v: u64) -> f64 {
+        if is_plain(v) { f64.from_bits(v) } else { f64.from_bits(self.words[place(v)]) }
+    }
+    @inline
+    pub fn literal_text(self, v: u64) -> u64 { self.words[place(v) + 1] }
+
+    pub fn new_array(mut self, cap: usize) -> u64
+        needs Alloc
+    {
+        let at = self.words.len
+        self.words.resize(at + 1 + cap, NULL)
+        self.words[at] = (cap as u64) << 32
+        TAG_ARRAY << 48 | OWNED | at as u64
+    }
+    pub fn array_of(mut self, items: [u64]) -> u64
+        needs Alloc
+    {
+        let at = self.words.len
+        self.words.push(items.len as u64 << 32 | items.len as u64)
+        self.words.extend(items)
+        TAG_ARRAY << 48 | OWNED | at as u64
+    }
+    pub fn object_of(mut self, pairs: [u64]) -> u64
+        needs Alloc
+    {
+        let at = self.words.len
+        let n = pairs.len as u64 / 2
+        self.words.push(n << 32 | n)
+        self.words.push(0)
+        self.words.extend(pairs)
+        TAG_OBJECT << 48 | OWNED | at as u64
+    }
+    pub fn new_object(mut self, cap: usize) -> u64
+        needs Alloc
+    {
+        let at = self.words.len
+        self.words.resize(at + 2 + 2 * cap, NULL)
+        self.words[at] = (cap as u64) << 32
+        self.words[at + 1] = 0
+        TAG_OBJECT << 48 | OWNED | at as u64
+    }
+    @inline
+    pub fn len(self, v: u64) -> usize { self.words[place(v)] as u32 as usize }
+    @inline
+    fn cap(self, v: u64) -> usize { (self.words[place(v)] >> 32) as usize }
+    @inline
+    pub fn items(self, v: u64) -> [u64] {
+        let at = place(v)
+        self.words[at + 1..at + 1 + self.words[at] as u32 as usize]
+    }
+    @inline
+    pub fn pairs(self, v: u64) -> [u64] {
+        let at = place(v)
+        self.words[at + 2..at + 2 + 2 * self.words[at] as u32 as usize]
+    }
+    @inline
+    pub fn lend(mut self, at: usize) -> u64 {
+        let v = shared(self.words[at])
+        self.words[at] = v
+        v
+    }
+    @inline
+    pub fn item(mut self, v: u64, i: usize) -> u64 { self.lend(place(v) + 1 + i) }
+    @inline
+    pub fn key(self, v: u64, i: usize) -> u64 { self.words[place(v) + 2 + 2 * i] }
+    @inline
+    pub fn value(mut self, v: u64, i: usize) -> u64 { self.lend(place(v) + 3 + 2 * i) }
+    @inline
+    pub fn peek_value(self, v: u64, i: usize) -> u64 { self.words[place(v) + 3 + 2 * i] }
+    @inline
+    pub fn set_item(mut self, v: u64, i: usize, x: u64) { self.words[place(v) + 1 + i] = x }
+    @inline
+    pub fn set_value(mut self, v: u64, i: usize, x: u64) { self.words[place(v) + 3 + 2 * i] = x }
+    @inline
+    pub fn take_item(mut self, v: u64, i: usize) -> u64 {
+        let at = place(v) + 1 + i
+        let x = self.words[at]
+        self.words[at] = NULL
+        x
+    }
+    @inline
+    pub fn take_value(mut self, v: u64, i: usize) -> u64 {
+        let at = place(v) + 3 + 2 * i
+        let x = self.words[at]
+        self.words[at] = NULL
+        x
+    }
+
+    fn header_size(v: u64) -> usize { if is_array(v) { 1 } else { 2 } }
+    fn width(v: u64) -> usize { if is_array(v) { 1 } else { 2 } }
+
+    fn moved(mut self, v: u64, cap: usize) -> u64
+        needs Alloc
+    {
+        let from = place(v)
+        let head = Heap.header_size(v)
+        let used = self.len(v) * Heap.width(v)
+        let at = self.words.len
+        self.words.reserve(head + cap * Heap.width(v))
+        self.words.extend_within(from, from + head + used)
+        self.words.resize(at + head + cap * Heap.width(v), NULL)
+        self.words[at] = (cap as u64) << 32 | self.words[from] as u32 as u64
+        if !is_owned(v) {
+            for i in at + head..at + head + used { self.words[i] = shared(self.words[i]) }
+            if head == 2 { self.words[at + 1] = 0 }
+        }
+        tag(v) << 48 | OWNED | at as u64
+    }
+    pub fn own(mut self, v: u64) -> u64
+        needs Alloc
+    {
+        if is_owned(v) { return v }
+        self.moved(v, self.len(v))
+    }
+    fn room(mut self, v: u64, extra: usize) -> u64
+        needs Alloc
+    {
+        let n = self.len(v)
+        if is_owned(v) && n + extra <= self.cap(v) { return v }
+        if is_owned(v) && place(v) + Heap.header_size(v) + self.cap(v) * Heap.width(v) == self.words.len {
+            let cap = max(n + extra, 2 * n + 4)
+            let at = place(v)
+            self.words.resize(at + Heap.header_size(v) + cap * Heap.width(v), NULL)
+            self.words[at] = (cap as u64) << 32 | n as u64
+            return v
+        }
+        self.moved(v, max(n + extra, 2 * n + 4))
+    }
+    pub fn push(mut self, v: u64, x: u64) -> u64
+        needs Alloc
+    {
+        let n = self.len(v)
+        let v = if is_owned(v) && n < self.cap(v) { v } else { self.room(v, 1) }
+        let at = place(v)
+        self.words[at + 1 + n] = x
+        self.words[at] += 1
+        v
+    }
+    pub fn append(mut self, a: u64, b: u64) -> u64
+        needs Alloc
+    {
+        let m = self.len(b)
+        let n = self.len(a)
+        if m == 0 { return a }
+        if n == 0 { return b }
+        let a = self.room(a, m)
+        let at = place(a)
+        for i in 0..m { self.words[at + 1 + n + i] = self.item(b, i) }
+        self.words[at] += m as u64
+        a
+    }
+    pub fn slice(mut self, v: u64, from: usize, to: usize) -> u64
+        needs Alloc
+    {
+        let at = place(v) + 1
+        for i in from..to { self.words[at + i] = shared(self.words[at + i]) }
+        let start = self.words.len
+        self.words.push((to - from) as u64 << 32 | (to - from) as u64)
+        self.words.extend_within(at + from, at + to)
+        TAG_ARRAY << 48 | OWNED | start as u64
+    }
+    pub fn resize(mut self, v: u64, n: usize) -> u64
+        needs Alloc
+    {
+        let old = self.len(v)
+        let v = if n > old { self.room(v, n - old) } else { self.own(v) }
+        let at = place(v)
+        for i in old..n { self.words[at + 1 + i] = NULL }
+        self.words[at] = self.words[at] >> 32 << 32 | n as u64
+        v
+    }
+
+    pub fn same_text(self, a: u64, b: u64) -> bool {
+        if a == b { return true }
+        if (a ^ b) as usize & LONG != 0 { return false }
+        self.bytes(a) == self.bytes(b)
+    }
+    pub fn find(mut self, v: u64, key: u64) -> usize?
+        needs Alloc
+    {
+        self.find_near(v, key, 0)
+    }
+    @inline
+    pub fn find_near(mut self, v: u64, key: u64, hint: usize) -> usize?
+        needs Alloc
+    {
+        let n = self.len(v)
+        if hint < n && self.same_text(self.key(v, hint), key) { return Some(hint) }
+        if n >= INDEXED_FROM { return self.find_indexed(v, key) }
+        for i in 0..n {
+            if self.same_text(self.key(v, i), key) { return Some(i) }
+        }
+        None
+    }
+    pub fn find_plain(self, v: u64, key: u64) -> usize? {
+        for i in 0..self.len(v) {
+            if self.same_text(self.key(v, i), key) { return Some(i) }
+        }
+        None
+    }
+    fn find_indexed(mut self, v: u64, key: u64) -> usize?
+        needs Alloc
+    {
+        if self.words[place(v) + 1] == 0 { self.build_index(v) }
+        let table = self.words[place(v) + 1] as usize
+        let mask = self.words[table] as usize
+        var i = hash_bytes(self.bytes(key)) as usize & mask
+        loop {
+            let e = self.slot(table, i)
+            if e == EMPTY_SLOT { return None }
+            if self.same_text(self.key(v, e as usize), key) { return Some(e as usize) }
+            i = i + 1 & mask
+        }
+    }
+    @inline
+    fn slot(self, table: usize, i: usize) -> u32 {
+        (self.words[table + 1 + i / 2] >> (i & 1) as u32 * 32) as u32
+    }
+    fn set_slot(mut self, table: usize, i: usize, e: u32) {
+        let shift = (i & 1) as u32 * 32
+        let at = table + 1 + i / 2
+        self.words[at] = self.words[at] & ~(0xffff_ffffu64 << shift) | e as u64 << shift
+    }
+    @noinline
+    fn build_index(mut self, v: u64)
+        needs Alloc
+    {
+        let n = self.len(v)
+        let size = (n * 4).next_power_of_two()
+        let table = self.words.len
+        self.words.push(size as u64 - 1)
+        self.words.resize(table + 1 + size / 2, u64.MAX)
+        self.words[place(v) + 1] = table as u64
+        for e in 0..n { self.index_entry(table, self.key(v, e), e) }
+    }
+    fn index_entry(mut self, table: usize, key: u64, e: usize) {
+        let mask = self.words[table] as usize
+        var i = hash_bytes(self.bytes(key)) as usize & mask
+        while self.slot(table, i) != EMPTY_SLOT { i = i + 1 & mask }
+        self.set_slot(table, i, e as u32)
+    }
+    pub fn add_pair(mut self, v: u64, key: u64, x: u64) -> u64
+        needs Alloc
+    {
+        let n = self.len(v)
+        let v = if is_owned(v) && n < self.cap(v) { v } else { self.room(v, 1) }
+        let at = place(v)
+        self.words[at + 2 + 2 * n] = key
+        self.words[at + 3 + 2 * n] = x
+        self.words[at] += 1
+        let table = self.words[at + 1] as usize
+        if table != 0 {
+            if (n + 1) * 2 > self.words[table] as usize {
+                self.words[at + 1] = 0
+            } else {
+                self.index_entry(table, key, n)
+            }
+        }
+        v
+    }
+    pub fn set(mut self, v: u64, key: u64, x: u64) -> u64
+        needs Alloc
+    {
+        if self.find(v, key) is Some(i) {
+            let v = self.own(v)
+            self.set_value(v, i, x)
+            return v
+        }
+        self.add_pair(v, key, x)
+    }
+    pub fn get(mut self, v: u64, key: u64) -> u64
+        needs Alloc
+    {
+        if self.find(v, key) is Some(i) { self.value(v, i) } else { NULL }
+    }
+    pub fn remove_at(mut self, v: u64, i: usize) -> u64
+        needs Alloc
+    {
+        let v = self.own(v)
+        let n = self.len(v)
+        let w = Heap.width(v)
+        let first = place(v) + Heap.header_size(v)
+        for k in first + i * w..first + (n - 1) * w { self.words[k] = self.words[k + w] }
+        self.words[place(v)] -= 1
+        if w == 2 { self.words[place(v) + 1] = 0 }
+        v
+    }
+
+    pub fn sorted_keys(self, v: u64) -> Vec<u64>
+        needs Alloc
+    {
+        var keys: Vec<u64> = Vec.with_capacity(self.len(v))
+        for i in 0..self.len(v) { keys.push(self.key(v, i)) }
+        keys.sort_by(|a, b| self.bytes(a).cmp(self.bytes(b)))
+        keys
+    }
+    pub fn order_of_keys(self, v: u64) -> Vec<u32>
+        needs Alloc
+    {
+        var order: Vec<u32> = Vec.with_capacity(self.len(v))
+        for i in 0..self.len(v) { order.push(i as u32) }
+        order.sort_by(|a, b| self.bytes(self.key(v, a as usize)).cmp(self.bytes(self.key(v, b as usize))))
+        order
+    }
+
+    pub fn compare_numbers(self, a: u64, b: u64) -> Ordering {
+        if !is_plain(a) && !is_plain(b) {
+            let (p, q) = (self.bytes(self.literal_text(a)), self.bytes(self.literal_text(b)))
+            if p != b"nan" && q != b"nan" { return compare_decimals(p, q) }
+        }
+        let (x, y) = (self.to_f64(a), self.to_f64(b))
+        if x < y { return Less }
+        if x == y { return Equal }
+        if x != x { Less } else { Greater }
+    }
+    pub fn compare(self, a: u64, b: u64, depth: u32) -> Ordering
+        needs Alloc
+        fails TooDeep
+    {
+        if is_plain(a) && is_plain(b) { return self.compare_numbers(a, b) }
+        if depth > DEEPEST { fail TooDeep }
+        let (ra, rb) = (rank(a), rank(b))
+        if ra != rb { return ra.cmp(rb) }
+        match ra {
+            0 | 1 | 2 => Equal
+            3 => self.compare_numbers(a, b)
+            4 => self.bytes(a).cmp(self.bytes(b))
+            5 => {
+                let n = min(self.len(a), self.len(b))
+                for i in 0..n {
+                    let c = self.compare(self.items(a)[i], self.items(b)[i], depth + 1)?
+                    if !(c is Equal) { return c }
+                }
+                self.len(a).cmp(self.len(b))
+            }
+            _ => {
+                let (ka, kb) = (self.order_of_keys(a), self.order_of_keys(b))
+                let n = min(ka.len, kb.len)
+                for i in 0..n {
+                    let c = self.bytes(self.key(a, ka[i] as usize)).cmp(self.bytes(self.key(b, kb[i] as usize)))
+                    if !(c is Equal) { return c }
+                }
+                if ka.len != kb.len { return ka.len.cmp(kb.len) }
+                for i in 0..n {
+                    let c = self.compare(self.peek_value(a, ka[i] as usize), self.peek_value(b, kb[i] as usize), depth + 1)?
+                    if !(c is Equal) { return c }
+                }
+                Equal
+            }
+        }
+    }
+    pub fn equal(mut self, a: u64, b: u64, depth: u32) -> bool
+        needs Alloc
+        fails TooDeep
+    {
+        if is_plain(a) && is_plain(b) { return f64.from_bits(a) == f64.from_bits(b) }
+        if tag(a) == TAG_CONST || tag(b) == TAG_CONST { return a == b }
+        if is_text(a) && is_text(b) { return self.same_text(a, b) }
+        if is_number(a) && is_number(b) {
+            let x = self.to_f64(a)
+            return x == x && self.compare_numbers(a, b) is Equal
+        }
+        if depth > DEEPEST { fail TooDeep }
+        if tag(a) != tag(b) || !is_container(a) || self.len(a) != self.len(b) { return false }
+        for i in 0..self.len(a) {
+            if is_array(a) {
+                if !self.equal(self.items(a)[i], self.items(b)[i], depth + 1)? { return false }
+            } else {
+                let k = self.find_near(b, self.key(a, i), i) else { return false }
+                if !self.equal(self.peek_value(a, i), self.peek_value(b, k), depth + 1)? { return false }
+            }
+        }
+        true
+    }
+}
+
+pub struct TooDeep {}
+
+struct Decimal {
+    negative: bool
+    exponent: i64
+    digits: [u8]
+    whole: usize
+}
+
+fn decimal(t: [u8]) -> Decimal {
+    let negative = t.len > 0 && t[0] == b'-'
+    let start = negative as usize
+    var end = t.len
+    var exponent = 0i64
+    for i in start..t.len {
+        if t[i] | 32 == b'e' {
+            end = i
+            let minus = t[i + 1] == b'-'
+            var x = 0i64
+            for b in t[i + 1..] {
+                if b.is_digit() { x = min(x * 10 + (b - b'0') as i64, 1 << 50) }
+            }
+            exponent = if minus { -x } else { x }
+            break
+        }
+    }
+    let digits = t[start..end]
+    let whole = digits.find(b'.') else { digits.len }
+    Decimal { negative, exponent, digits, whole }
+}
+
+impl Decimal {
+    fn len(self) -> usize { self.digits.len - (self.whole < self.digits.len) as usize }
+    fn at(self, i: usize) -> u8 { self.digits[if i < self.whole { i } else { i + 1 }] }
+    fn lead(self) -> usize {
+        var i = 0usize
+        while i < self.len() && self.at(i) == b'0' { i += 1 }
+        i
+    }
+    fn magnitude(self) -> i64 { self.whole as i64 - self.lead() as i64 + self.exponent }
+}
+
+pub fn compare_decimals(a: [u8], b: [u8]) -> Ordering {
+    let (x, y) = (decimal(a), decimal(b))
+    let (zero_x, zero_y) = (x.lead() == x.len(), y.lead() == y.len())
+    if zero_x && zero_y { return Equal }
+    if zero_x { return if y.negative { Greater } else { Less } }
+    if zero_y { return if x.negative { Less } else { Greater } }
+    if x.negative != y.negative { return if x.negative { Less } else { Greater } }
+    var c = x.magnitude().cmp(y.magnitude())
+    if c is Equal {
+        let (i, j) = (x.lead(), y.lead())
+        let n = max(x.len() - i, y.len() - j)
+        for k in 0..n {
+            let p = if i + k < x.len() { x.at(i + k) } else { b'0' }
+            let q = if j + k < y.len() { y.at(j + k) } else { b'0' }
+            if p != q {
+                c = p.cmp(q)
+                break
+            }
+        }
+    }
+    if !x.negative { return c }
+    match c {
+        Less => Greater
+        Greater => Less
+        Equal => Equal
+    }
+}

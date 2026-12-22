@@ -88,6 +88,15 @@ fn shortest(fraction: u64, exponent: i32, format: Format) -> Decimal {
     strip_zeros(s + round as u64, k)
 }
 
+pub fn shortest_decimal(x: f64) -> (u64, i32) {
+    let bits = x.to_bits()
+    let exponent = (bits >> 52 & 0x7ff) as i32
+    if bits << 1 == 0 || exponent == 0x7ff { return (0, 0) }
+    let d = shortest(bits & 0x000f_ffff_ffff_ffff, exponent, DOUBLE)
+    let Decimal { digits, exponent } = strip_zeros(d.digits, d.exponent)
+    (digits, exponent)
+}
+
 @inline
 fn widen(low: u64, high: u64, bump: bool) -> (u64, u64) {
     let (next, carry) = low.overflowing_add(bump as u64)
@@ -1137,4 +1146,11 @@ test "floats survive a round trip" {
 
 test "floats with a width" {
     expect "[{1.5:8.2}] [{1.005:.1}]" == "[    1.50] [1.0]"
+}
+
+test "the shortest digits of a number" {
+    expect shortest_decimal(0.1) == (1, -1) && shortest_decimal(-1500.0) == (15, 2)
+    expect shortest_decimal(1e300) == (1, 300) && shortest_decimal(5e-324) == (5, -324)
+    expect shortest_decimal(123456789012345678.0) == (12345678901234568, 1)
+    expect shortest_decimal(0.0) == (0, 0) && shortest_decimal(f64.INFINITY) == (0, 0)
 }

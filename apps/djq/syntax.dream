@@ -1,0 +1,1133 @@
+use lexer.{Tok, Token, tokens}
+use number.parse_number
+use print.{COMPACT, write}
+use strict.{Strict}
+use value.{FALSE, Heap, NULL, TRUE, is_array, is_object, is_text, kind_name}
+
+pub const NONE: u32 = 0xffff_ffff
+
+pub enum Op {
+    Add
+    Sub
+    Mul
+    Div
+    Mod
+    Equal
+    Unequal
+    Less
+    Greater
+    AtMost
+    AtLeast
+}
+
+pub enum Change {
+    Set
+    Modify
+    Arithmetic(Op)
+    Default
+}
+
+pub enum Node {
+    Identity
+    Recurse
+    Field { of: u32, key: u32, quiet: bool }
+    Slice { of: u32, from: u32, to: u32, quiet: bool }
+    Each { of: u32, quiet: bool }
+    Try { body: u32, handler: u32 }
+    Const(u64)
+    Text { format: u32, first: u32, count: u32 }
+    Format(u32)
+    Negate(u32)
+    List(u32)
+    Record { first: u32, count: u32 }
+    Reduce { source: u32, pattern: u32, init: u32, update: u32 }
+    Foreach { source: u32, pattern: u32, init: u32, update: u32, extract: u32 }
+    If { cond: u32, yes: u32, no: u32 }
+    Binary { op: Op, a: u32, b: u32 }
+    And { a: u32, b: u32 }
+    Or { a: u32, b: u32 }
+    Alternative { a: u32, b: u32 }
+    Assign { change: Change, a: u32, b: u32 }
+    Pipe { a: u32, b: u32 }
+    Comma { a: u32, b: u32 }
+    As { source: u32, first: u32, count: u32, body: u32 }
+    Label { name: u32, body: u32 }
+    Leave(u32)
+    Def { func: u32, body: u32 }
+    Call { name: u32, first: u32, count: u32 }
+    Var(u32)
+    Loc
+    Key(u32)
+}
+
+pub enum Pattern {
+    Bind(u32)
+    Items { first: u32, count: u32 }
+    Fields { first: u32, count: u32 }
+}
+
+pub struct PatternField {
+    bind: u32
+    key: u32
+    pattern: u32
+}
+
+pub struct Param {
+    name: u32
+    is_value: bool
+}
+
+pub struct Func {
+    name: u32
+    first: u32
+    count: u32
+    body: u32
+    file: u32
+    is_library: bool
+}
+
+pub struct Place {
+    file: u32
+    start: u32
+    end: u32
+}
+
+pub struct Import {
+    path: u64
+    name: u32
+    is_data: bool
+    meta: u32
+}
+
+pub struct Source {
+    name: String
+    text: String
+}
+
+pub struct Tree {
+    nodes: Vec<Node> = []
+    places: Vec<Place> = []
+    lists: Vec<u32> = []
+    patterns: Vec<Pattern> = []
+    fields: Vec<PatternField> = []
+    params: Vec<Param> = []
+    funcs: Vec<Func> = []
+    sources: Vec<Source> = []
+    names: Map<String, u32> = Map.new()
+    words: Vec<String> = []
+    errors: Vec<String> = []
+}
+
+pub struct Parsed {
+    module: u32 = 0xffff_ffff
+    imports: Vec<Import> = []
+    funcs: Vec<u32> = []
+    body: u32 = 0xffff_ffff
+}
+
+impl Tree {
+    pub fn symbol(mut self, name: str) -> u32
+        needs Alloc
+    {
+        if self.names.get(name) is Some(id) { return id }
+        let id = self.words.len as u32
+        self.words.push(name.to_string())
+        self.names.insert(name.to_string(), id)
+        id
+    }
+    pub fn add(mut self, node: Node, place: Place) -> u32
+        needs Alloc
+    {
+        self.nodes.push(node)
+        self.places.push(place)
+        self.nodes.len as u32 - 1
+    }
+    pub fn list(mut self, items: [u32]) -> u32
+        needs Alloc
+    {
+        let first = self.lists.len as u32
+        self.lists.extend(items)
+        first
+    }
+    pub fn line_of(self, place: Place) -> usize {
+        let text = self.sources[place.file as usize].text.bytes()
+        text[..min(place.start as usize, text.len)].count(b'\n') + 1
+    }
+    pub fn located(self, message: str, place: Place) -> String
+        needs Alloc
+    {
+        let source = self.sources[place.file as usize]
+        let text = source.text.bytes()
+        let start = min(place.start as usize, text.len)
+        var from = start
+        while from > 0 && text[from - 1] != b'\n' { from -= 1 }
+        var to = start
+        while to < text.len && text[to] != b'\n' { to += 1 }
+        let marks = max(min(place.end as usize, to), start + 1) - start
+        let line = str.from_utf8_prefix(text[from..to])
+        "{message} at {source.name}, line {self.line_of(place)}, column {start - from + 1}:\n    {line}\n    {" ".repeat(start - from)}{"^".repeat(marks)}"
+    }
+    pub fn complain(mut self, message: str, place: Place)
+        needs Alloc
+    {
+        let text = self.located(message, place)
+        self.errors.push(move text)
+    }
+    pub fn word(self, id: u32) -> str { self.words[id as usize] }
+    pub fn node(self, id: u32) -> Node { self.nodes[id as usize] }
+    pub fn part(self, first: u32, i: u32) -> u32 { self.lists[(first + i) as usize] }
+}
+
+struct Stop
+
+struct Parser {
+    file: u32
+    text: String
+    tokens: Vec<Token>
+    at: usize = 0
+    is_library: bool
+}
+
+pub fn parse(mut tree: Tree, mut h: Heap, name: str, text: str, is_library: bool) -> Parsed
+    needs Alloc
+{
+    let file = tree.sources.len as u32
+    tree.sources.push(Source { name: name.to_string(), text: text.to_string() })
+    var p = Parser { file, text: text.to_string(), tokens: tokens(text.bytes()), is_library }
+    var out = Parsed {}
+    p.program(mut tree, mut h, mut out) else {}
+    out
+}
+
+fn known(words: [Tok], t: Tok) -> bool { words.iter().any(|w| w == t) }
+
+impl Parser {
+    fn peek(self) -> Tok { self.tokens[min(self.at, self.tokens.len - 1)].kind }
+    fn token(self) -> Token { self.tokens[min(self.at, self.tokens.len - 1)] }
+    fn is_sign(self, b: u8) -> bool { self.peek() is Sign(c) && c == b }
+    fn is(self, t: Tok) -> bool { self.peek() == t }
+    fn start(self) -> u32 { self.token().start }
+    fn place_from(self, start: u32) -> Place {
+        let end = if self.at == 0 { start } else { self.tokens[self.at - 1].end }
+        Place { file: self.file, start, end: max(end, start) }
+    }
+    fn here(self) -> Place {
+        let t = self.token()
+        Place { file: self.file, start: t.start, end: t.end }
+    }
+    fn next(mut self) -> Token {
+        let t = self.token()
+        self.at += 1
+        t
+    }
+    fn slice(self, t: Token) -> str { self.text[t.start as usize..t.end as usize] }
+
+    fn unexpected(mut self, mut tree: Tree, expected: [str]) -> never
+        needs Alloc
+        fails Stop
+    {
+        let kind = self.peek()
+        let shown: String = if kind is Sign(b) { "'{b as char}'" } else { kind.name().to_string() }
+        var message: String = "syntax error, unexpected {shown}"
+        for (i, e) in expected.iter().enumerate() {
+            message.push_str(if i == 0 { ", expecting " } else { " or " })
+            message.push_str(e)
+        }
+        tree.complain(message, self.here())
+        fail Stop
+    }
+    fn expect_sign(mut self, mut tree: Tree, b: u8, expected: [str])
+        needs Alloc
+        fails Stop
+    {
+        if !self.is_sign(b) { self.unexpected(mut tree, expected)? }
+        self.at += 1
+    }
+    fn expect(mut self, mut tree: Tree, t: Tok, expected: [str]) -> Token
+        needs Alloc
+        fails Stop
+    {
+        if !self.is(t) { self.unexpected(mut tree, expected)? }
+        self.next()
+    }
+
+    fn program(mut self, mut tree: Tree, mut h: Heap, mut out: Parsed)
+        needs Alloc
+        fails Stop
+    {
+        if self.is(Module) {
+            self.at += 1
+            out.module = self.metadata(mut tree, mut h)?
+        }
+        while self.is(Import) || self.is(Include) { out.imports.push(self.import(mut tree, mut h)?) }
+        while self.is(Def) {
+            let func = self.definition(mut tree, mut h)?
+            out.funcs.push(func)
+        }
+        if !self.is(End) {
+            out.body = self.query(mut tree, mut h)?
+            if !self.is(End) { self.unexpected(mut tree, ["end of file"])? }
+        }
+    }
+
+    fn metadata(mut self, mut tree: Tree, mut h: Heap) -> u32
+        needs Alloc
+        fails Stop
+    {
+        let start = self.start()
+        let node = self.query(mut tree, mut h)?
+        let place = self.place_from(start)
+        self.expect_sign(mut tree, b';', ["';'", "'|'", "','"])?
+        let v = constant(tree, mut h, node) else {
+            tree.complain("Module metadata must be constant", place)
+            return node
+        }
+        if !is_object(v) { tree.complain("Module metadata must be an object", place) }
+        node
+    }
+
+    fn import(mut self, mut tree: Tree, mut h: Heap) -> Import
+        needs Alloc
+        fails Stop
+    {
+        let is_import = self.next().kind == Import
+        if !self.is(TextStart) && !self.is(Format) { self.unexpected(mut tree, ["FORMAT", "QQSTRING_START"])? }
+        let start = self.start()
+        let node = self.string(mut tree, mut h)?
+        let path = constant(tree, mut h, node) else {
+            tree.complain("Import path must be constant", self.place_from(start))
+            NULL
+        }
+        var name = NONE
+        var is_data = false
+        if is_import {
+            self.expect(mut tree, As, ["as"])?
+            if !self.is(Binding) && !self.is(Ident) { self.unexpected(mut tree, ["IDENT", "BINDING"])? }
+            let t = self.next()
+            is_data = t.kind == Binding
+            let word = self.slice(t)
+            name = tree.symbol(if is_data { word[1..] } else { word })
+        }
+        if self.is_sign(b';') {
+            self.at += 1
+            return Import { path, name, is_data, meta: NONE }
+        }
+        let meta = self.metadata(mut tree, mut h)?
+        Import { path, name, is_data, meta }
+    }
+
+    fn definition(mut self, mut tree: Tree, mut h: Heap) -> u32
+        needs Alloc
+        fails Stop
+    {
+        self.at += 1
+        let name = self.expect(mut tree, Ident, ["IDENT"])?
+        var params: Vec<Param> = []
+        if self.is_sign(b'(') {
+            self.at += 1
+            loop {
+                if !self.is(Binding) && !self.is(Ident) { self.unexpected(mut tree, ["IDENT", "BINDING"])? }
+                let t = self.next()
+                let word = self.slice(t)
+                params.push(if t.kind == Binding {
+                    Param { name: tree.symbol(word[1..]), is_value: true }
+                } else {
+                    Param { name: tree.symbol(word), is_value: false }
+                })
+                if self.is_sign(b';') {
+                    self.at += 1
+                    continue
+                }
+                self.expect_sign(mut tree, b')', ["';'", "')'"])?
+                break
+            }
+            self.expect_sign(mut tree, b':', ["':'"])?
+        } else {
+            self.expect_sign(mut tree, b':', ["':'", "'('"])?
+        }
+        let body = self.query(mut tree, mut h)?
+        self.expect_sign(mut tree, b';', ["';'", "'|'", "','"])?
+        let first = tree.params.len as u32
+        tree.params.extend(params)
+        let word = self.slice(name)
+        let symbol = tree.symbol(word)
+        tree.funcs.push(Func { name: symbol, first, count: params.len as u32, body, file: self.file, is_library: self.is_library })
+        tree.funcs.len as u32 - 1
+    }
+
+    fn query(mut self, mut tree: Tree, mut h: Heap) -> u32
+        needs Alloc
+        fails Stop
+    {
+        let start = self.start()
+        let a = self.stream(mut tree, mut h)?
+        if !self.is_sign(b'|') { return a }
+        self.at += 1
+        let b = self.query(mut tree, mut h)?
+        tree.add(Pipe { a, b }, self.place_from(start))
+    }
+
+    fn stream(mut self, mut tree: Tree, mut h: Heap) -> u32
+        needs Alloc
+        fails Stop
+    {
+        let start = self.start()
+        var a = self.piece(mut tree, mut h)?
+        while self.is_sign(b',') {
+            self.at += 1
+            let b = self.piece(mut tree, mut h)?
+            a = tree.add(Comma { a, b }, self.place_from(start))
+        }
+        a
+    }
+
+    fn piece(mut self, mut tree: Tree, mut h: Heap) -> u32
+        needs Alloc
+        fails Stop
+    {
+        let start = self.start()
+        if self.is(Def) {
+            let func = self.definition(mut tree, mut h)?
+            let body = self.query(mut tree, mut h)?
+            return tree.add(Def { func, body }, self.place_from(start))
+        }
+        if self.is(Label) {
+            self.at += 1
+            let t = self.expect(mut tree, Binding, ["BINDING"])?
+            let word = self.slice(t)
+            let name = tree.symbol(word[1..])
+            self.expect_sign(mut tree, b'|', ["'|'"])?
+            let body = self.query(mut tree, mut h)?
+            return tree.add(Label { name, body }, self.place_from(start))
+        }
+        let source = self.expression(mut tree, mut h, 1)?
+        if !self.is(As) { return source }
+        self.at += 1
+        var patterns: Vec<u32> = [self.pattern(mut tree, mut h)?]
+        while self.is(Alternation) {
+            self.at += 1
+            patterns.push(self.pattern(mut tree, mut h)?)
+        }
+        self.expect_sign(mut tree, b'|', ["?//", "'|'"])?
+        let body = self.query(mut tree, mut h)?
+        let first = tree.list(patterns)
+        tree.add(As { source, first, count: patterns.len as u32, body }, self.place_from(start))
+    }
+
+    fn expression(mut self, mut tree: Tree, mut h: Heap, least: u32) -> u32
+        needs Alloc
+        fails Stop
+    {
+        let start = self.start()
+        var a = self.term(mut tree, mut h)?
+        var ceiling = 9u32
+        loop {
+            let level = strength(self.peek())
+            if level == 0 || level < least { return a }
+            if level > ceiling || (level == ceiling && (level == 2 || level == 5)) { self.unexpected(mut tree, [])? }
+            let t = self.next().kind
+            let b = self.expression(mut tree, mut h, if level == 1 { 1 } else { level + 1 })?
+            let node = combine(t, a, b)
+            a = tree.add(node, self.place_from(start))
+            ceiling = level
+        }
+    }
+
+    fn string(mut self, mut tree: Tree, mut h: Heap) -> u32
+        needs Alloc
+        fails Stop
+    {
+        let start = self.start()
+        var format = NONE
+        if self.is(Format) {
+            let t = self.next()
+            let word = self.slice(t)
+            format = tree.symbol(word[1..])
+        }
+        self.at += 1
+        var parts: Vec<u32> = []
+        loop {
+            let t = self.token()
+            let place = self.here()
+            match t.kind {
+                TextEnd => {
+                    self.at += 1
+                    break
+                }
+                TextPart => {
+                    self.at += 1
+                    let v = self.decoded(mut tree, mut h, t)
+                    parts.push(tree.add(Const(v), place))
+                }
+                InterpStart => {
+                    self.at += 1
+                    let inner = self.query(mut tree, mut h)?
+                    if !self.is(InterpEnd) { self.unexpected(mut tree, ["QQSTRING_INTERP_END", "'|'", "','"])? }
+                    self.at += 1
+                    parts.push(tree.add(Key(inner), place))
+                }
+                _ => self.unexpected(mut tree, ["QQSTRING_TEXT", "QQSTRING_INTERP_START", "QQSTRING_END"])?
+            }
+        }
+        let place = self.place_from(start)
+        if parts.is_empty {
+            let v = h.new_text([])
+            return tree.add(Const(v), place)
+        }
+        if parts.iter().all(|p| tree.node(p) is Const(_)) {
+            let from = h.text.len
+            for p in parts {
+                if tree.node(p) is Const(v) { h.copy_text(v, 0, h.text_len(v)) }
+            }
+            let v = h.text_value(from)
+            return tree.add(Const(v), place)
+        }
+        let first = tree.list(parts)
+        tree.add(Text { format, first, count: parts.len as u32 }, place)
+    }
+
+    fn decoded(self, mut tree: Tree, mut h: Heap, t: Token) -> u64
+        needs Alloc
+    {
+        let word = self.slice(t)
+        if !word.starts_with('\\') { return h.new_text(word.bytes()) }
+        let quoted: String = "\"{word}\""
+        var p = Strict {}
+        match p.next(mut h, quoted.bytes(), true) {
+            Got(v) => v
+            Bad(message) => {
+                tree.complain("{message} (while parsing '{quoted}')", Place { file: self.file, start: t.start, end: t.end })
+                NULL
+            }
+            _ => NULL
+        }
+    }
+
+    fn postfix(mut self, mut tree: Tree, mut h: Heap, start: u32, base: u32) -> u32
+        needs Alloc
+        fails Stop
+    {
+        var of = base
+        loop {
+            match self.peek() {
+                Field => {
+                    let key = self.field_name(mut tree, mut h)
+                    let quiet = self.question()
+                    of = tree.add(Field { of, key, quiet }, self.place_from(start))
+                }
+                Sign(b'?') => {
+                    self.at += 1
+                    of = tree.add(Try { body: of, handler: NONE }, self.place_from(start))
+                }
+                Sign(b'.') => {
+                    self.at += 1
+                    if self.is(TextStart) || self.is(Format) {
+                        let key = self.string(mut tree, mut h)?
+                        let quiet = self.question()
+                        of = tree.add(Field { of, key, quiet }, self.place_from(start))
+                    } else if self.is_sign(b'[') {
+                        of = self.brackets(mut tree, mut h, start, of)?
+                    } else {
+                        self.unexpected(mut tree, ["FORMAT", "QQSTRING_START", "'['"])?
+                    }
+                }
+                Sign(b'[') => of = self.brackets(mut tree, mut h, start, of)?
+                _ => return of
+            }
+        }
+    }
+
+    fn field_name(mut self, mut tree: Tree, mut h: Heap) -> u32
+        needs Alloc
+    {
+        let place = self.here()
+        let t = self.next()
+        let word = self.slice(t)
+        let v = h.new_text(word[1..].bytes())
+        tree.add(Const(v), place)
+    }
+
+    fn question(mut self) -> bool {
+        if self.is_sign(b'?') {
+            self.at += 1
+            return true
+        }
+        false
+    }
+
+    fn brackets(mut self, mut tree: Tree, mut h: Heap, start: u32, of: u32) -> u32
+        needs Alloc
+        fails Stop
+    {
+        self.at += 1
+        if self.is_sign(b']') {
+            self.at += 1
+            let quiet = self.question()
+            return tree.add(Each { of, quiet }, self.place_from(start))
+        }
+        if self.is_sign(b':') {
+            self.at += 1
+            let to = self.query(mut tree, mut h)?
+            self.expect_sign(mut tree, b']', ["'|'", "','", "']'"])?
+            let quiet = self.question()
+            return tree.add(Slice { of, from: NONE, to, quiet }, self.place_from(start))
+        }
+        let key = self.query(mut tree, mut h)?
+        if self.is_sign(b']') {
+            self.at += 1
+            let quiet = self.question()
+            return tree.add(Field { of, key, quiet }, self.place_from(start))
+        }
+        if !self.is_sign(b':') { self.unexpected(mut tree, ["'|'", "','", "':'", "']'"])? }
+        self.at += 1
+        var to = NONE
+        if !self.is_sign(b']') { to = self.query(mut tree, mut h)? }
+        self.expect_sign(mut tree, b']', ["'|'", "','", "']'"])?
+        let quiet = self.question()
+        tree.add(Slice { of, from: key, to, quiet }, self.place_from(start))
+    }
+
+    fn term(mut self, mut tree: Tree, mut h: Heap) -> u32
+        needs Alloc
+        fails Stop
+    {
+        let start = self.start()
+        let t = self.token()
+        let base = match t.kind {
+            Sign(b'.') => {
+                self.at += 1
+                if self.is(TextStart) || self.is(Format) {
+                    let of = tree.add(Identity, self.place_from(start))
+                    let key = self.string(mut tree, mut h)?
+                    let quiet = self.question()
+                    tree.add(Field { of, key, quiet }, self.place_from(start))
+                } else {
+                    if self.is(Invalid) {
+                        self.unexpected(mut tree, []) else {}
+                        tree.complain("try .[\"field\"] instead of .field for unusually named fields", self.place_from(start))
+                        fail Stop
+                    }
+                    tree.add(Identity, self.place_from(start))
+                }
+            }
+            Field => {
+                let of = tree.add(Identity, self.here())
+                let key = self.field_name(mut tree, mut h)
+                let quiet = self.question()
+                tree.add(Field { of, key, quiet }, self.place_from(start))
+            }
+            Rec => {
+                self.at += 1
+                tree.add(Recurse, self.place_from(start))
+            }
+            Break => {
+                self.at += 1
+                if !self.is(Binding) {
+                    self.unexpected(mut tree, ["BINDING"]) else {}
+                    tree.complain("break requires a label to break to", self.place_from(start))
+                    fail Stop
+                }
+                let label = self.next()
+                let word = self.slice(label)
+                let name = tree.symbol(word[1..])
+                tree.add(Leave(name), self.place_from(start))
+            }
+            Literal => {
+                let v = parse_number(mut h, self.slice(t).bytes()) else { NULL }
+                self.at += 1
+                tree.add(Const(v), self.place_from(start))
+            }
+            TextStart => self.string(mut tree, mut h)?
+            Format => {
+                if self.tokens[min(self.at + 1, self.tokens.len - 1)].kind == TextStart {
+                    self.string(mut tree, mut h)?
+                } else {
+                    self.at += 1
+                    let word = self.slice(t)
+                    let name = tree.symbol(word[1..])
+                    tree.add(Format(name), self.place_from(start))
+                }
+            }
+            Sign(b'-') => {
+                self.at += 1
+                let inner = self.term(mut tree, mut h)?
+                tree.add(Negate(inner), self.place_from(start))
+            }
+            Sign(b'(') => {
+                self.at += 1
+                let inner = self.query(mut tree, mut h)?
+                self.expect_sign(mut tree, b')', ["'|'", "','", "')'"])?
+                inner
+            }
+            Sign(b'[') => {
+                self.at += 1
+                if self.is_sign(b']') {
+                    self.at += 1
+                    let v = h.new_array(0)
+                    tree.add(Const(v), self.place_from(start))
+                } else {
+                    let inner = self.query(mut tree, mut h)?
+                    self.expect_sign(mut tree, b']', ["'|'", "','", "']'"])?
+                    tree.add(List(inner), self.place_from(start))
+                }
+            }
+            Sign(b'\{') => self.record(mut tree, mut h)?
+            Reduce | Foreach => self.fold(mut tree, mut h)?
+            If => self.condition(mut tree, mut h)?
+            Try => {
+                self.at += 1
+                let body = self.term(mut tree, mut h)?
+                var handler = NONE
+                if self.is(Catch) {
+                    self.at += 1
+                    let before = tree.errors.len
+                    handler = self.term(mut tree, mut h) else {
+                        if tree.errors.len == before + 1 {
+                            tree.complain("Possibly unterminated 'try' statement", self.place_from(start))
+                        }
+                        fail Stop
+                    }
+                }
+                tree.add(Try { body, handler }, self.place_from(start))
+            }
+            Binding => {
+                self.at += 1
+                let word = self.slice(t)
+                let name = tree.symbol(word[1..])
+                tree.add(Var(name), self.place_from(start))
+            }
+            Loc => {
+                self.at += 1
+                tree.add(Loc, self.place_from(start))
+            }
+            Ident => self.call(mut tree, mut h)?
+            Sign(b'$') => self.unexpected_after(mut tree, ["'$'"])?
+            _ => {
+                if self.at == 0 { self.unexpected(mut tree, ["end of file"])? }
+                self.unexpected(mut tree, [])?
+            }
+        }
+        self.postfix(mut tree, mut h, start, base)?
+    }
+
+    fn unexpected_after(mut self, mut tree: Tree, expected: [str]) -> never
+        needs Alloc
+        fails Stop
+    {
+        self.at += 1
+        self.unexpected(mut tree, expected)?
+    }
+
+    fn call(mut self, mut tree: Tree, mut h: Heap) -> u32
+        needs Alloc
+        fails Stop
+    {
+        let place = self.here()
+        let t = self.next()
+        let word = self.slice(t)
+        if !self.is_sign(b'(') {
+            match word {
+                "null" => return tree.add(Const(NULL), place)
+                "true" => return tree.add(Const(TRUE), place)
+                "false" => return tree.add(Const(FALSE), place)
+                _ => {}
+            }
+            let name = tree.symbol(word)
+            return tree.add(Call { name, first: 0, count: 0 }, place)
+        }
+        let name = tree.symbol(word)
+        self.at += 1
+        var args: Vec<u32> = []
+        loop {
+            args.push(self.query(mut tree, mut h)?)
+            if self.is_sign(b';') {
+                self.at += 1
+                continue
+            }
+            self.expect_sign(mut tree, b')', ["'|'", "','", "';'", "')'"])?
+            break
+        }
+        let first = tree.list(args)
+        tree.add(Call { name, first, count: args.len as u32 }, place)
+    }
+
+    fn condition(mut self, mut tree: Tree, mut h: Heap) -> u32
+        needs Alloc
+        fails Stop
+    {
+        let start = self.start()
+        self.at += 1
+        let cond = self.query(mut tree, mut h)?
+        self.expect(mut tree, Then, ["then", "'|'", "','"])?
+        let before = tree.errors.len
+        let yes = self.query(mut tree, mut h) else {
+            if tree.errors.len == before + 1 {
+                tree.complain("Possibly unterminated 'if' statement", self.place_from(start))
+            }
+            fail Stop
+        }
+        let no = match self.peek() {
+            Elif => self.condition(mut tree, mut h)?
+            Else => {
+                self.at += 1
+                let no = self.query(mut tree, mut h)?
+                self.expect(mut tree, EndWord, ["end", "'|'", "','"])?
+                no
+            }
+            EndWord => {
+                self.at += 1
+                tree.add(Identity, self.place_from(start))
+            }
+            _ => self.unexpected(mut tree, ["'|'", "','"]) else {
+                tree.complain("Possibly unterminated 'if' statement", self.place_from(start))
+                fail Stop
+            }
+        }
+        tree.add(If { cond, yes, no }, self.place_from(start))
+    }
+
+    fn fold(mut self, mut tree: Tree, mut h: Heap) -> u32
+        needs Alloc
+        fails Stop
+    {
+        let start = self.start()
+        let is_reduce = self.next().kind == Reduce
+        let source = self.expression(mut tree, mut h, 1)?
+        self.expect(mut tree, As, [])?
+        let pattern = self.patterns(mut tree, mut h)?
+        self.expect_sign(mut tree, b'(', ["?//", "'('"])?
+        let init = self.query(mut tree, mut h)?
+        self.expect_sign(mut tree, b';', ["'|'", "','", "';'"])?
+        let update = self.query(mut tree, mut h)?
+        if is_reduce {
+            self.expect_sign(mut tree, b')', ["'|'", "','", "')'"])?
+            return tree.add(Reduce { source, pattern, init, update }, self.place_from(start))
+        }
+        var extract = NONE
+        if self.is_sign(b';') {
+            self.at += 1
+            extract = self.query(mut tree, mut h)?
+            self.expect_sign(mut tree, b')', ["'|'", "','", "')'"])?
+        } else {
+            self.expect_sign(mut tree, b')', ["'|'", "','", "';'", "')'"])?
+        }
+        tree.add(Foreach { source, pattern, init, update, extract }, self.place_from(start))
+    }
+
+    fn patterns(mut self, mut tree: Tree, mut h: Heap) -> u32
+        needs Alloc
+        fails Stop
+    {
+        var patterns: Vec<u32> = [self.pattern(mut tree, mut h)?]
+        while self.is(Alternation) {
+            self.at += 1
+            patterns.push(self.pattern(mut tree, mut h)?)
+        }
+        let first = tree.list(patterns)
+        tree.list([first, patterns.len as u32])
+    }
+
+    fn pattern(mut self, mut tree: Tree, mut h: Heap) -> u32
+        needs Alloc
+        fails Stop
+    {
+        match self.peek() {
+            Binding => {
+                let t = self.next()
+                let word = self.slice(t)
+                let name = tree.symbol(word[1..])
+                tree.patterns.push(Bind(name))
+            }
+            Sign(b'[') => {
+                self.at += 1
+                var items: Vec<u32> = []
+                loop {
+                    items.push(self.pattern(mut tree, mut h)?)
+                    if self.is_sign(b',') {
+                        self.at += 1
+                        continue
+                    }
+                    self.expect_sign(mut tree, b']', ["','", "']'"])?
+                    break
+                }
+                let first = tree.list(items)
+                tree.patterns.push(Items { first, count: items.len as u32 })
+            }
+            Sign(b'\{') => {
+                self.at += 1
+                var fields: Vec<PatternField> = []
+                loop {
+                    fields.push(self.pattern_field(mut tree, mut h)?)
+                    if self.is_sign(b',') {
+                        self.at += 1
+                        continue
+                    }
+                    self.expect_sign(mut tree, b'\}', ["','", "'\}'"])?
+                    break
+                }
+                let first = tree.fields.len as u32
+                tree.fields.extend(fields)
+                tree.patterns.push(Fields { first, count: fields.len as u32 })
+            }
+            _ => self.unexpected(mut tree, ["BINDING", "'['", "'\{'"])?
+        }
+        tree.patterns.len as u32 - 1
+    }
+
+    fn pattern_field(mut self, mut tree: Tree, mut h: Heap) -> PatternField
+        needs Alloc
+        fails Stop
+    {
+        let place = self.here()
+        let t = self.token()
+        var bind = NONE
+        var key = NONE
+        match t.kind {
+            Binding => {
+                self.at += 1
+                let word = self.slice(t)
+                bind = tree.symbol(word[1..])
+                let v = h.new_text(word[1..].bytes())
+                key = tree.add(Const(v), place)
+                if !self.is_sign(b':') { return PatternField { bind, key, pattern: NONE } }
+            }
+            TextStart | Format => key = self.string(mut tree, mut h)?
+            Sign(b'(') => {
+                self.at += 1
+                key = self.query(mut tree, mut h)?
+                self.check_key(mut tree, mut h, key, place.end)
+                self.expect_sign(mut tree, b')', ["'|'", "','", "')'"])?
+            }
+            _ => {
+                if t.kind != Ident && !t.kind.is_word() { self.unexpected(mut tree, [])? }
+                self.at += 1
+                let v = h.new_text(self.slice(t).bytes())
+                key = tree.add(Const(v), place)
+            }
+        }
+        self.expect_sign(mut tree, b':', ["':'"])?
+        let pattern = self.pattern(mut tree, mut h)?
+        PatternField { bind, key, pattern }
+    }
+
+    fn check_key(self, mut tree: Tree, mut h: Heap, key: u32, from: u32)
+        needs Alloc
+    {
+        let v = constant(tree, mut h, key) else { return }
+        if is_text(v) { return }
+        let place = Place { file: self.file, start: tree.places[key as usize].start, end: self.tokens[self.at - 1].end }
+        tree.complain("Cannot use {kind_name(v)} ({shortened(h, v)}) as object key", place)
+    }
+
+    fn record(mut self, mut tree: Tree, mut h: Heap) -> u32
+        needs Alloc
+        fails Stop
+    {
+        let start = self.start()
+        self.at += 1
+        var pairs: Vec<u32> = []
+        while !self.is_sign(b'\}') {
+            self.pair(mut tree, mut h, mut pairs)?
+            if self.is_sign(b',') {
+                self.at += 1
+                continue
+            }
+            if !self.is_sign(b'\}') { self.unexpected(mut tree, ["'|'", "','", "'\}'"])? }
+        }
+        self.at += 1
+        let place = self.place_from(start)
+        if pairs.is_empty {
+            let v = h.new_object(0)
+            return tree.add(Const(v), place)
+        }
+        let first = tree.list(pairs)
+        tree.add(Record { first, count: pairs.len as u32 / 2 }, place)
+    }
+
+    fn pair(mut self, mut tree: Tree, mut h: Heap, mut pairs: Vec<u32>)
+        needs Alloc
+        fails Stop
+    {
+        let place = self.here()
+        let t = self.token()
+        var key = NONE
+        var short = NONE
+        match t.kind {
+            Binding => {
+                self.at += 1
+                let word = self.slice(t)
+                let name = tree.symbol(word[1..])
+                short = tree.add(Var(name), place)
+                if self.is_sign(b':') {
+                    key = short
+                } else {
+                    let v = h.new_text(word[1..].bytes())
+                    key = tree.add(Const(v), place)
+                }
+            }
+            Loc => {
+                self.at += 1
+                let v = h.new_text(b"__loc__")
+                key = tree.add(Const(v), place)
+                short = tree.add(Loc, place)
+                pairs.extend([key, short])
+                return
+            }
+            TextStart | Format => {
+                key = self.string(mut tree, mut h)?
+                let of = tree.add(Identity, place)
+                short = tree.add(Field { of, key, quiet: false }, place)
+            }
+            Sign(b'(') => {
+                self.at += 1
+                key = self.query(mut tree, mut h)?
+                self.check_key(mut tree, mut h, key, place.end)
+                self.expect_sign(mut tree, b')', ["'|'", "','", "')'"])?
+                if !self.is_sign(b':') { self.unexpected(mut tree, ["':'"])? }
+            }
+            _ => {
+                if t.kind != Ident && !t.kind.is_word() {
+                    self.unexpected(mut tree, []) else { self.unparenthesized(mut tree, place.start); fail Stop }
+                }
+                self.at += 1
+                let v = h.new_text(self.slice(t).bytes())
+                key = tree.add(Const(v), place)
+                let of = tree.add(Identity, place)
+                short = tree.add(Field { of, key, quiet: false }, place)
+            }
+        }
+        if !self.is_sign(b':') {
+            pairs.extend([key, short])
+            return
+        }
+        self.at += 1
+        let start = self.start()
+        var body = self.expression(mut tree, mut h, 1)?
+        if self.is_sign(b'|') { body = self.piped(mut tree, mut h, start, body)? }
+        pairs.extend([key, body])
+    }
+
+    fn piped(mut self, mut tree: Tree, mut h: Heap, start: u32, a: u32) -> u32
+        needs Alloc
+        fails Stop
+    {
+        self.at += 1
+        let from = self.start()
+        var b = self.expression(mut tree, mut h, 1)?
+        if self.is_sign(b'|') { b = self.piped(mut tree, mut h, from, b)? }
+        tree.add(Pipe { a, b }, self.place_from(start))
+    }
+
+    fn unparenthesized(mut self, mut tree: Tree, start: u32)
+        needs Alloc
+    {
+        var depth = 0
+        var i = self.at
+        while i < self.tokens.len && !(self.tokens[i].kind is End) {
+            match self.tokens[i].kind {
+                Sign(b'(') | Sign(b'[') | Sign(b'\{') => depth += 1
+                Sign(b')') | Sign(b']') | Sign(b'\}') => depth -= 1
+                Sign(b':') => {
+                    if depth == 0 && i > 0 {
+                        tree.complain("May need parentheses around object key expression", Place { file: self.file, start, end: self.tokens[i - 1].end })
+                        return
+                    }
+                }
+                _ => {}
+            }
+            if depth < 0 { return }
+            i += 1
+        }
+    }
+}
+
+fn strength(t: Tok) -> u32 {
+    match t {
+        DefinedOr => 1
+        Sign(b'=') | SetPipe | SetPlus | SetMinus | SetMult | SetDiv | SetMod | SetDefinedOr => 2
+        Or => 3
+        And => 4
+        Eq | Neq | LessEq | GreaterEq | Sign(b'<') | Sign(b'>') => 5
+        Sign(b'+') | Sign(b'-') => 6
+        Sign(b'*') | Sign(b'/') | Sign(b'%') => 7
+        _ => 0
+    }
+}
+
+fn combine(t: Tok, a: u32, b: u32) -> Node {
+    match t {
+        DefinedOr => Alternative { a, b }
+        Sign(b'=') => Assign { change: Set, a, b }
+        SetPipe => Assign { change: Modify, a, b }
+        SetPlus => Assign { change: Arithmetic(Add), a, b }
+        SetMinus => Assign { change: Arithmetic(Sub), a, b }
+        SetMult => Assign { change: Arithmetic(Mul), a, b }
+        SetDiv => Assign { change: Arithmetic(Div), a, b }
+        SetMod => Assign { change: Arithmetic(Mod), a, b }
+        SetDefinedOr => Assign { change: Default, a, b }
+        Or => Or { a, b }
+        And => And { a, b }
+        Eq => Binary { op: Equal, a, b }
+        Neq => Binary { op: Unequal, a, b }
+        LessEq => Binary { op: AtMost, a, b }
+        GreaterEq => Binary { op: AtLeast, a, b }
+        Sign(b'<') => Binary { op: Less, a, b }
+        Sign(b'>') => Binary { op: Greater, a, b }
+        Sign(b'+') => Binary { op: Add, a, b }
+        Sign(b'-') => Binary { op: Sub, a, b }
+        Sign(b'*') => Binary { op: Mul, a, b }
+        Sign(b'/') => Binary { op: Div, a, b }
+        _ => Binary { op: Mod, a, b }
+    }
+}
+
+pub fn constant(tree: Tree, mut h: Heap, id: u32) -> u64?
+    needs Alloc
+{
+    match tree.node(id) {
+        Const(v) => Some(v)
+        List(inner) => {
+            let items = h.new_array(0)
+            constants(tree, mut h, inner, items)
+        }
+        Record { first, count } => {
+            var out = h.new_object(count as usize)
+            for i in 0..count {
+                let key = constant(tree, mut h, tree.part(first, 2 * i))?
+                if !is_text(key) { return None }
+                let x = constant(tree, mut h, tree.part(first, 2 * i + 1))?
+                out = h.set(out, key, x)
+            }
+            Some(out)
+        }
+        _ => None
+    }
+}
+
+fn constants(tree: Tree, mut h: Heap, id: u32, list: u64) -> u64?
+    needs Alloc
+{
+    if tree.node(id) is Comma { a, b } {
+        let half = constants(tree, mut h, a, list)?
+        return constants(tree, mut h, b, half)
+    }
+    let v = constant(tree, mut h, id)?
+    Some(h.push(list, v))
+}
+
+pub fn shortened(h: Heap, v: u64) -> String
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    write(mut out, h, v, COMPACT, 0)
+    if out.len > 29 {
+        let last = out[out.len - 1]
+        let is_closed = is_text(v) || is_array(v) || is_object(v)
+        var cut = if is_closed { 25 } else { 26 }
+        while cut > 0 && out[cut] & 0xc0 == 0x80 { cut -= 1 }
+        out.truncate(cut)
+        out.extend(b"...")
+        if is_closed { out.push(last) }
+    }
+    String.from_utf8(move out) else { "?".to_string() }
+}

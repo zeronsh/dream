@@ -1,0 +1,313 @@
+pub enum Tok {
+    End
+    Invalid
+    Ident
+    Field
+    Binding
+    Literal
+    Format
+    Rec
+    SetMod
+    Eq
+    Neq
+    DefinedOr
+    As
+    Def
+    Module
+    Import
+    Include
+    If
+    Then
+    Else
+    Elif
+    Reduce
+    Foreach
+    EndWord
+    And
+    Or
+    Try
+    Catch
+    Label
+    Break
+    Loc
+    SetPipe
+    SetPlus
+    SetMinus
+    SetMult
+    SetDiv
+    SetDefinedOr
+    LessEq
+    GreaterEq
+    Alternation
+    TextStart
+    TextPart
+    InterpStart
+    InterpEnd
+    TextEnd
+    Sign(u8)
+}
+
+impl Eq for Tok {
+    fn eq(self, other: Tok) -> bool {
+        match (self, other) {
+            (Sign(a), Sign(b)) => a == b
+            (Sign(_), _) | (_, Sign(_)) => false
+            (a, b) => a.name() == b.name()
+        }
+    }
+}
+
+const WORDS: [(str, Tok)] = [
+    ("as", As), ("import", Import), ("include", Include), ("module", Module), ("def", Def), ("if", If), ("then", Then),
+    ("else", Else), ("elif", Elif), ("and", And), ("or", Or), ("end", EndWord), ("reduce", Reduce), ("foreach", Foreach),
+    ("try", Try), ("catch", Catch), ("label", Label), ("break", Break)
+]
+
+const SIGNS: [(str, Tok)] = [
+    ("?//", Alternation), ("//=", SetDefinedOr), ("!=", Neq), ("==", Eq), ("//", DefinedOr), ("|=", SetPipe),
+    ("+=", SetPlus), ("-=", SetMinus), ("*=", SetMult), ("/=", SetDiv), ("%=", SetMod), ("<=", LessEq),
+    (">=", GreaterEq), ("..", Rec)
+]
+
+impl Tok {
+    pub fn name(self) -> str {
+        match self {
+            End => "end of file"
+            Invalid => "INVALID_CHARACTER"
+            Ident => "IDENT"
+            Field => "FIELD"
+            Binding => "BINDING"
+            Literal => "LITERAL"
+            Format => "FORMAT"
+            Rec => ".."
+            SetMod => "%="
+            Eq => "=="
+            Neq => "!="
+            DefinedOr => "//"
+            As => "as"
+            Def => "def"
+            Module => "module"
+            Import => "import"
+            Include => "include"
+            If => "if"
+            Then => "then"
+            Else => "else"
+            Elif => "elif"
+            Reduce => "reduce"
+            Foreach => "foreach"
+            EndWord => "end"
+            And => "and"
+            Or => "or"
+            Try => "try"
+            Catch => "catch"
+            Label => "label"
+            Break => "break"
+            Loc => "$__loc__"
+            SetPipe => "|="
+            SetPlus => "+="
+            SetMinus => "-="
+            SetMult => "*="
+            SetDiv => "/="
+            SetDefinedOr => "//="
+            LessEq => "<="
+            GreaterEq => ">="
+            Alternation => "?//"
+            TextStart => "QQSTRING_START"
+            TextPart => "QQSTRING_TEXT"
+            InterpStart => "QQSTRING_INTERP_START"
+            InterpEnd => "QQSTRING_INTERP_END"
+            TextEnd => "QQSTRING_END"
+            Sign(_) => ""
+        }
+    }
+    pub fn is_word(self) -> bool {
+        WORDS.iter().any(|(_, t)| t == self)
+    }
+}
+
+@derive(Debug)
+pub struct Token {
+    kind: Tok
+    start: u32
+    end: u32
+}
+
+impl Debug for Tok { fn debug(self, mut out: Fmt) { out.write(self.name()) } }
+
+struct Lexer {
+    at: usize = 0
+    tokens: Vec<Token> = []
+    open: Vec<u8> = []
+}
+
+@inline
+fn starts_name(b: u8) -> bool { b.is_alpha() || b == b'_' }
+
+@inline
+fn in_name(b: u8) -> bool { b.is_alnum() || b == b'_' }
+
+fn name_end(b: [u8], from: usize) -> usize {
+    var i = from
+    while i < b.len && in_name(b[i]) { i += 1 }
+    i
+}
+
+fn path_end(b: [u8], from: usize) -> usize {
+    var i = name_end(b, from)
+    while i + 2 < b.len && b[i] == b':' && b[i + 1] == b':' && starts_name(b[i + 2]) { i = name_end(b, i + 2) }
+    i
+}
+
+fn number_end(b: [u8], from: usize) -> usize {
+    var i = from
+    while i < b.len && b[i].is_digit() { i += 1 }
+    if i < b.len && b[i] == b'.' {
+        i += 1
+        while i < b.len && b[i].is_digit() { i += 1 }
+    }
+    if i < b.len && b[i] | 32 == b'e' {
+        var k = i + 1
+        if k < b.len && (b[k] == b'+' || b[k] == b'-') { k += 1 }
+        if k < b.len && b[k].is_digit() {
+            while k < b.len && b[k].is_digit() { k += 1 }
+            i = k
+        }
+    }
+    i
+}
+
+impl Lexer {
+    fn push(mut self, kind: Tok, end: usize)
+        needs Alloc
+    {
+        self.tokens.push(Token { kind, start: self.at as u32, end: end as u32 })
+        self.at = end
+    }
+
+    fn text(mut self, b: [u8])
+        needs Alloc
+    {
+        let i = self.at
+        if b[i] == b'"' {
+            self.open.pop()
+            return self.push(TextEnd, i + 1)
+        }
+        if b[i] != b'\\' {
+            var k = i
+            while k < b.len && b[k] != b'"' && b[k] != b'\\' { k += 1 }
+            return self.push(TextPart, k)
+        }
+        if i + 1 < b.len && b[i + 1] == b'(' {
+            self.open.push(b'i')
+            return self.push(InterpStart, i + 2)
+        }
+        var k = i
+        while k + 1 < b.len && b[k] == b'\\' && b[k + 1] != b'(' {
+            if b[k + 1] != b'u' {
+                k += 2
+                continue
+            }
+            k += 2
+            var n = 0
+            while n < 4 && k < b.len && b[k].is_alnum() {
+                n += 1
+                k += 1
+            }
+        }
+        if k == i { self.push(Invalid, i + 1) } else { self.push(TextPart, k) }
+    }
+
+    fn comment(mut self, b: [u8]) {
+        while self.at < b.len {
+            if b[self.at] == b'\n' { return }
+            if b[self.at] == b'\\' && self.at + 1 < b.len {
+                self.at += 1
+                if b[self.at] == b'\r' && self.at + 1 < b.len && b[self.at + 1] == b'\n' { self.at += 1 }
+            }
+            self.at += 1
+        }
+    }
+
+    fn close(mut self, b: u8)
+        needs Alloc
+    {
+        let wanted = if b == b')' { b'(' } else if b == b']' { b'[' } else { b'\{' }
+        let top = self.open.last() else { 0 }
+        if b == b')' && top == b'i' {
+            self.open.pop()
+            return self.push(InterpEnd, self.at + 1)
+        }
+        if top != wanted { return self.push(Invalid, self.at + 1) }
+        self.open.pop()
+        self.push(Sign(b), self.at + 1)
+    }
+
+    fn step(mut self, b: [u8])
+        needs Alloc
+    {
+        let i = self.at
+        let c = b[i]
+        if self.open.last() is Some(b'"') { return self.text(b) }
+        match c {
+            b' ' | b'\t' | b'\r' | b'\n' => self.at += 1
+            b'#' => self.comment(b)
+            b'"' => {
+                self.open.push(b'"')
+                self.push(TextStart, i + 1)
+            }
+            b'(' | b'[' | b'\{' => {
+                self.open.push(c)
+                self.push(Sign(c), i + 1)
+            }
+            b')' | b']' | b'\}' => self.close(c)
+            b'@' => {
+                let end = name_end(b, i + 1)
+                if end == i + 1 { self.push(Invalid, end) } else { self.push(Format, end) }
+            }
+            b'$' => {
+                if i + 1 == b.len || !starts_name(b[i + 1]) { return self.push(Sign(c), i + 1) }
+                let end = path_end(b, i + 1)
+                self.push(if b[i..end] == b"$__loc__" { Loc } else { Binding }, end)
+            }
+            _ => {
+                if c.is_digit() || (c == b'.' && i + 1 < b.len && b[i + 1].is_digit()) {
+                    return self.push(Literal, number_end(b, i))
+                }
+                if starts_name(c) {
+                    let end = path_end(b, i)
+                    for (word, kind) in WORDS {
+                        if b[i..end] == word.bytes() { return self.push(kind, end) }
+                    }
+                    return self.push(Ident, end)
+                }
+                if c == b'.' && i + 1 < b.len && starts_name(b[i + 1]) { return self.push(Field, name_end(b, i + 1)) }
+                for (sign, kind) in SIGNS {
+                    if b[i..].starts_with(sign.bytes()) { return self.push(kind, i + sign.len) }
+                }
+                let known = b".?=;,:|+-*/%<>"
+                self.push(if known.contains(c) { Sign(c) } else { Invalid }, i + 1)
+            }
+        }
+    }
+}
+
+pub fn tokens(b: [u8]) -> Vec<Token>
+    needs Alloc
+{
+    var lexer = Lexer {}
+    while lexer.at < b.len { lexer.step(b) }
+    let last = if b.len == 0 { 0 } else { b.len - 1 }
+    lexer.at = last
+    lexer.push(End, b.len)
+    let Lexer { tokens, .. } = move lexer
+    tokens
+}
+
+test "tokens" {
+    let shown: Vec<String> = tokens(b"..a.b[1.5e3] as $x::y | \"a\\n\\(1)\" ?// # c\n//=").iter().map(|t| {
+        let s: String = if t.kind is Sign(b) { "{b as char}" } else { t.kind.name().to_string() }
+        s
+    }).collect()
+    expect shown.join(" ") ==
+        ".. IDENT FIELD [ LITERAL ] as BINDING | QQSTRING_START QQSTRING_TEXT QQSTRING_TEXT QQSTRING_INTERP_START LITERAL QQSTRING_INTERP_END QQSTRING_END ?// //= end of file"
+}
