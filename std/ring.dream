@@ -45,6 +45,7 @@ pub struct Completion {
     result: i32
 }
 
+@sealed
 pub struct Ring {
     fd: usize = 0
     queues: usize = 0

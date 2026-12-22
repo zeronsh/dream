@@ -47,6 +47,8 @@ fn programs_behave_the_same_everywhere() {
     let count = |what: &str| said.lines().filter(|l| l.contains(what)).count();
     let wrong: Vec<&str> = said.lines().filter(|l| l.contains(".dream: failed, ") || l.contains(".dream: rejected, ")).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let skipped: Vec<&str> = said.lines().filter(|l| l.contains("/promises/") && l.contains("not interpreted")).collect();
+    assert!(skipped.is_empty(), "{}", skipped.join("\n"));
     assert!(count(".dream: agreed, ") * 10 > programs.len() * 9, "only {} of {} programs could be judged\n{said}", count(".dream: agreed, "), programs.len());
 }
 

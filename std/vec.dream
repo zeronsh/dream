@@ -29,6 +29,7 @@ impl<T> Vec<T> {
         ensures result.cap == cap
     {
         if cap == 0 { return Vec.new() }
+        if size_of<T>() == 0 { assert cap <= i64.MAX as usize }
         let p = Alloc.alloc(cap * size_of<T>(), align_of<T>()).cast<T>()
         Vec { ptr: p, len: 0, cap }
     }
@@ -63,8 +64,14 @@ impl<T> Vec<T> {
         ensures self.len == old(self.len)
         ensures self.cap >= self.len + extra
     {
+        let wanted = self.len + extra
+        if size_of<T>() == 0 {
+            assert wanted <= i64.MAX as usize
+            self.grow_to(i64.MAX as usize)
+            return
+        }
         let first = if size_of<T>() <= 8 { 8 } else { 4 }
-        self.grow_to(max(max(self.len + extra, self.cap *% 2), first))
+        self.grow_to(max(max(wanted, self.cap *% 2), first))
     }
     @inline
     pub fn reserve(mut self, extra: usize)

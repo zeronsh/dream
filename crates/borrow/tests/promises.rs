@@ -1,0 +1,155 @@
+mod common;
+
+use dream_thir::*;
+use std::collections::BTreeSet;
+use std::path::Path;
+
+const LIST: &str = include_str!("../../../tests/promises/list");
+const PROMISES: [&str; 7] = ["never_loses", "keeps", "overlapping", "parallel", "moves", "sealed", "checked"];
+
+fn differences(what: &str, found: &BTreeSet<String>, listed: &BTreeSet<String>) -> String {
+    let show = |all: Vec<&String>, why: &str| all.iter().map(|x| format!("{why} {x}\n")).collect::<String>();
+    let text = show(found.difference(listed).collect(), "not listed:") + &show(listed.difference(found).collect(), "listed, but not there:");
+    if text.is_empty() { text } else { format!("{what}\n{text}") }
+}
+
+fn listed(kind: &str) -> BTreeSet<String> {
+    let text = LIST;
+    text.lines().filter_map(|l| l.strip_prefix(kind)?.strip_prefix(' ')).map(|l| l.split_once(" by ").map_or(l, |x| x.0).to_owned()).collect()
+}
+
+#[test]
+fn every_promise_of_std_has_its_test() {
+    let (p, _, _, asts) = common::compile(&[]);
+    let mut wrong = String::new();
+    let mut found: BTreeSet<String> = BTreeSet::new();
+    for a in &asts {
+        for item in &a.items.raw {
+            for at in &a.attrs[item.attrs] {
+                let kind = at.name.sym.as_str();
+                if !PROMISES.contains(&kind) {
+                    continue;
+                }
+                let def = p.defs.iter_enumerated().find(|(_, d)| d.span == item.name.span).unwrap().0;
+                let named: Vec<&str> = a.expr_lists[at.args].iter().filter_map(|e| if let dream_ast::ExprKind::Str(s) = a.exprs[*e].kind { Some(s.as_str()) } else { None }).collect();
+                found.insert(format!("{kind} {}{}", p.path(def), named.iter().map(|n| format!(" {n}")).collect::<String>()));
+            }
+        }
+    }
+    let all: BTreeSet<String> = PROMISES.iter().flat_map(|k| listed(k).into_iter().map(move |x| format!("{k} {x}"))).collect();
+    wrong += &differences("attributes of std", &found, &all);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for line in LIST.lines() {
+        let Some((what, by)) = line.split_once(" by ") else {
+            wrong += &format!("nothing tests: {line}\n");
+            continue;
+        };
+        let name = what.split(' ').nth(1).unwrap().rsplit('.').nth((what.starts_with("hidden_type") || what.starts_with("address") || what.starts_with("open")) as usize).unwrap();
+        for file in by.split(", ") {
+            let text = std::fs::read_to_string(root.join(file)).unwrap_or_default();
+            if !text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == name) {
+                wrong += &format!("{file} does not use {name}: {line}\n");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+fn each_expr(p: &Program, mut f: impl FnMut(DefId, &Body, ExprId)) {
+    for (d, _) in p.defs.iter_enumerated() {
+        if let Some(b) = p.body(d) {
+            (0..b.exprs.len()).for_each(|e| f(d, b, ExprId(e as u32)));
+        }
+    }
+}
+
+fn operands<'b>(p: &Program, b: &'b Body, e: ExprId) -> Option<(Intrinsic, Vec<ExprId>)> {
+    match b.exprs[e].kind {
+        ExprKind::Intrinsic { op, args, .. } => Some((op, b.expr_lists[args].to_vec())),
+        ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } => Some((p.fns.get(&def)?.intrinsic?, b.args[args].iter().map(|a| a.value).collect())),
+        _ => None,
+    }
+}
+
+fn is_callback(sig: &FnSig, b: &Body, e: ExprId) -> bool {
+    !matches!(b.exprs[e].kind, ExprKind::FnItem(..)) && holds_callback(sig, b, b.ty(e))
+}
+fn holds_callback(sig: &FnSig, b: &Body, t: Ty) -> bool {
+    t.any(&mut |x| match x.kind() {
+        TyKind::Fn(_) => true,
+        TyKind::Param(i, _) => sig.generics.params.get(i as usize).is_some_and(|g| matches!(g.kind, GenericKind::Implicit(_))),
+        TyKind::Closure(_, c, _) => (c as usize) < b.closures.len() && b.closures[ClosureId(c)].captures.iter().any(|k| holds_callback(sig, b, b.locals[k.local].ty)),
+        _ => false,
+    })
+}
+
+#[test]
+fn callbacks_that_outlive_a_call_are_announced() {
+    let (p, ..) = common::compile(&[]);
+    let (mut silent, mut found) = (BTreeSet::new(), BTreeSet::new());
+    each_expr(&p, |d, b, e| {
+        let Some((Intrinsic::AddrOf | Intrinsic::FnAddr | Intrinsic::PtrStore, args)) = operands(&p, b, e) else { return };
+        let sig = p.sig(d);
+        if args.iter().any(|a| is_callback(sig, b, *a)) {
+            found.insert(p.path(d));
+            if sig.callbacks == Callbacks::InTurn && !sig.keeps {
+                silent.insert(p.path(d));
+            }
+        }
+    });
+    let wrong = differences("functions that hand on the address of a callback", &found, &listed("callback")) + &differences("of these, functions that do not say so", &silent, &BTreeSet::new());
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+#[test]
+fn sealed_types_show_what_they_hold() {
+    let (p, ..) = common::compile(&[]);
+    let mut hidden = BTreeSet::new();
+    for (d, a) in p.adts.iter() {
+        if !p.defs[*d].sealed {
+            continue;
+        }
+        for (i, g) in a.generics.params.iter().enumerate() {
+            let shown = a.variants.iter().flat_map(|v| &v.fields).any(|f| f.ty.any(&mut |x| matches!(x.kind(), TyKind::Param(k, _) if k as usize == i)));
+            if !shown {
+                hidden.insert(format!("{}.{}", p.path(*d), g.name));
+            }
+        }
+    }
+    let mut wrong = differences("type parameters in no field", &hidden, &listed("hidden_type"));
+    let (mut addresses, mut open) = (BTreeSet::new(), BTreeSet::new());
+    each_expr(&p, |_, b, e| {
+        let Some((Intrinsic::IntToPtr, args)) = operands(&p, b, e) else { return };
+        let mut below = args.clone();
+        while let Some(x) = below.pop() {
+            if let ExprKind::Field(of, k) = b.exprs[x].kind
+                && let Some((d, _)) = b.ty(of).erase_views().as_adt()
+                && let Some(f) = p.adts.get(&d).and_then(|a| a.variants.first()?.fields.get(k as usize))
+            {
+                addresses.insert(format!("{}.{}", p.path(d), f.name));
+                if p.defs[d].is_pub && !p.defs[d].sealed {
+                    open.insert(format!("{}.{}", p.path(d), f.name));
+                }
+            }
+            match b.exprs[x].kind {
+                ExprKind::Field(y, _) | ExprKind::Unary(_, _, y) | ExprKind::Cast(y) | ExprKind::Coerce(_, y) => below.push(y),
+                ExprKind::Binary(_, _, y, z) | ExprKind::Index(y, z) => below.extend([y, z]),
+                ExprKind::Local(l) => {
+                    for s in &b.stmts.raw {
+                        if let StmtKind::Let { pat, init, .. } = s.kind
+                            && matches!(b.pats[pat].kind, PatKind::Bind { local, .. } if local == l)
+                            && init.is_some()
+                            && init != x
+                        {
+                            below.push(init);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+    wrong += &differences("fields that hold an address as a number", &addresses, &listed("address"));
+    wrong += &differences("addresses a program can write", &open, &listed("open"));
+    assert!(wrong.is_empty(), "{wrong}");
+}

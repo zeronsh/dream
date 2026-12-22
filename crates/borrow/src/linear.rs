@@ -12,7 +12,7 @@ thread_local! {
 fn may_lose(p: &Program, flows: &Flows<'_>, f: DefId, param: u32) -> bool {
     let Some(body) = flows.bodies.body(f) else { return false };
     if body.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_))) {
-        return p.sig(f).never_loses >> param.min(63) & 1 == 0;
+        return p.sig(f).never_loses >> param.min(63) & 1 == 0 && is_handed(p.sig(f), param);
     }
     let key = (f, param);
     if let Some(known) = flows.loses(key) {
@@ -37,6 +37,12 @@ fn may_lose(p: &Program, flows: &Flows<'_>, f: DefId, param: u32) -> bool {
         flows.set_loses(key, loses, reads);
     }
     loses
+}
+
+fn is_handed(sig: &FnSig, param: u32) -> bool {
+    let named = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(i, _) if i == param));
+    let by_callbacks = sig.generics.params.iter().any(|q| matches!(q.kind, GenericKind::Implicit(t) if named(t)));
+    by_callbacks || sig.params.iter().any(|q| named(q.ty) && (q.mode != Mode::Read || q.ty.any(&mut |x| matches!(x.kind(), TyKind::Fn(_)))))
 }
 
 impl Checker<'_> {

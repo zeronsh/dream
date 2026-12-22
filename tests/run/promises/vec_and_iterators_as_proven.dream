@@ -1,0 +1,401 @@
+use std.alloc.{Arena, Fixed, Heap}
+
+struct Dice {
+    state: u64
+}
+
+impl Dice {
+    fn roll(mut self, sides: usize) -> usize
+        requires sides > 0
+        ensures result < sides
+    {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) as usize % sides
+    }
+}
+
+trait Made: Eq {
+    fn made(n: usize) -> Self
+        needs Alloc
+}
+
+impl Made for u8 {
+    fn made(n: usize) -> u8 { n as u8 }
+}
+
+impl Made for () {
+    fn made(n: usize) {}
+}
+
+impl Made for (u64, u8, u64) {
+    fn made(n: usize) -> (u64, u8, u64) { (n as u64, n as u8, ~(n as u64)) }
+}
+
+impl Made for String {
+    fn made(n: usize) -> String
+        needs Alloc
+    {
+        if n % 2 == 0 { "{n}" } else { "a longer text with the number {n}" }
+    }
+}
+
+fn changes<T: Made>(mut d: Dice)
+    needs Alloc
+{
+    var v: Vec<T> = if d.roll(2) == 0 { [] } else { Vec.with_capacity(d.roll(9)) }
+    var model = [0usize; 300]
+    var len = 0usize
+    for step in 0..160usize {
+        match d.roll(8) {
+            0 | 1 | 2 | 3 if len < 300 => {
+                let before = v.len
+                v.push(T.made(step))
+                assert v.len == before + 1
+                assert v[before] == T.made(step)
+                model[len] = step
+                len += 1
+            }
+            4 | 5 => {
+                let before = v.len
+                let last = v.pop()
+                if before == 0 {
+                    assert last is None && v.is_empty
+                } else {
+                    len -= 1
+                    assert v.len == before - 1
+                    assert last == Some(T.made(model[len]))
+                }
+            }
+            6 if d.roll(40) == 0 => {
+                v.clear()
+                assert v.is_empty
+                len = 0
+            }
+            _ if v.len > 0 => {
+                let (i, j) = (d.roll(v.len), d.roll(v.len))
+                assert i < v.len && j < v.len
+                v.swap(i, j)
+                let held = model[i]
+                model[i] = model[j]
+                model[j] = held
+                assert v[i] == T.made(model[i]) && v[j] == T.made(model[j])
+            }
+            _ => {}
+        }
+        assert v.len == len
+        if step % 20 == 0 { for i in 0..len { assert v[i] == T.made(model[i]) } }
+    }
+}
+
+fn walks<T: Made>(xs: [T], ys: [T], size: usize, some: usize)
+    requires size > 0
+{
+    var seen = 0usize
+    for (i, x) in xs.iter().enumerate() {
+        assert i < xs.len
+        assert x == xs[i]
+        assert i == seen
+        seen += 1
+    }
+    assert seen == xs.len
+    seen = 0
+    for (i, w) in xs.windows(size).enumerate() {
+        assert w.len == size && i + size <= xs.len
+        assert w[size - 1] == xs[i + size - 1]
+        assert i == seen
+        seen += 1
+    }
+    assert seen == if xs.len < size { 0 } else { xs.len - size + 1 }
+    seen = 0
+    var at = 0usize
+    for (i, c) in xs.chunks(size).enumerate() {
+        assert c.len > 0 && c.len <= size && i < xs.len
+        assert c == xs[at..at + c.len]
+        assert i == seen
+        seen += 1
+        at += c.len
+    }
+    assert at == xs.len
+    seen = 0
+    for (i, (x, y)) in xs.iter().zip(ys.iter()).enumerate() {
+        assert i < xs.len && i < ys.len
+        assert x == xs[i] && y == ys[i]
+        assert i == seen
+        seen += 1
+    }
+    assert seen == min(xs.len, ys.len)
+    seen = 0
+    for (x, (j, y)) in xs.iter().skip(some).zip(ys.iter().enumerate()) {
+        assert j < ys.len
+        assert y == ys[j] && x == xs[j + some]
+        seen += 1
+    }
+    assert seen == min(xs.len -| some, ys.len)
+    for (i, x) in xs.rev().enumerate() {
+        assert i < xs.len
+        assert x == xs[xs.len - 1 - i]
+    }
+    for (i, x) in xs.iter().take(some).enumerate() {
+        assert i < some && i < xs.len
+        assert x == xs[i]
+    }
+    for (k, (i, x)) in xs.iter().enumerate().skip(some).enumerate() {
+        assert i < xs.len
+        assert x == xs[i] && i == k + some
+    }
+    for (k, (i, x)) in xs.iter().enumerate().filter(|p| p.0 % 3 == some % 3).enumerate() {
+        assert i < xs.len && k < xs.len
+        assert x == xs[i] && i == 3 * k + some % 3
+    }
+    for (k, (i, x)) in xs.iter().enumerate().step_by(size).enumerate() {
+        assert i < xs.len
+        assert x == xs[i] && i == k * size
+    }
+    for (i, x) in xs.iter().enumerate().take_while(|p| p.0 < some) {
+        assert i < xs.len
+        assert x == xs[i] && i < some
+    }
+    for (i, x) in xs.iter().enumerate().skip_while(|p| p.0 < some) {
+        assert i < xs.len
+        assert x == xs[i] && i >= some
+    }
+    var it = xs.iter()
+    let first = it.next()
+    assert first.is_some() == (xs.len > 0)
+    for (i, x) in it.enumerate() {
+        assert i < xs.len
+        assert x == xs[i + 1]
+    }
+}
+
+fn pushed(mut v: Vec<i64>, x: i64)
+    needs Alloc
+    ensures v.len == old(v.len) + 1
+    ensures v[old(v.len)] == x
+    ensures forall i in 0..old(v.len): v[i] == old(v)[i]
+{
+    v.push(x)
+}
+
+fn popped(mut v: Vec<i64>) -> Option<i64>
+    ensures old(v.len) == 0 implies result is None && v.len == 0
+    ensures old(v.len) > 0 implies v.len == old(v.len) - 1 && result == Some(old(v)[old(v.len) - 1])
+    ensures forall i in 0..v.len: v[i] == old(v)[i]
+{
+    v.pop()
+}
+
+fn emptied(mut v: Vec<i64>)
+    ensures v.len == 0
+{
+    v.clear()
+}
+
+fn swapped(mut v: [i64], i: usize, j: usize)
+    requires i < v.len && j < v.len
+    ensures v.len == old(v.len)
+    ensures v[i] == old(v)[j] && v[j] == old(v)[i]
+    ensures forall k in 0..v.len: k == i || k == j || v[k] == old(v)[k]
+{
+    v.swap(i, j)
+}
+
+fn below(i: usize, n: usize)
+    requires i < n
+{
+    if i >= n { panic("{i} is not below {n}") }
+}
+
+fn same(x: i64, y: i64)
+    requires x == y
+{
+    if x != y { panic("{x} is not {y}") }
+}
+
+fn claims(xs: [i64], ys: [i64], size: usize, some: usize)
+    requires size > 0
+{
+    for (i, x) in xs.iter().enumerate() {
+        below(i, xs.len)
+        same(x, xs[i])
+    }
+    for (i, w) in xs.windows(size).enumerate() {
+        below(i + size - 1, xs.len)
+        for k in 0..size { same(w[k], xs[i + k]) }
+    }
+    for (i, c) in xs.chunks(size).enumerate() {
+        below(i, xs.len)
+        below(0, c.len)
+        below(c.len - 1, size)
+    }
+    for (i, (x, y)) in xs.iter().zip(ys.iter()).enumerate() {
+        below(i, xs.len)
+        below(i, ys.len)
+        same(x, xs[i])
+        same(y, ys[i])
+    }
+    for ((i, x), (j, y)) in xs.iter().enumerate().zip(ys.iter().enumerate()) {
+        same(x, xs[i])
+        same(y, ys[j])
+        same(x, xs[j])
+    }
+    for (i, x) in xs.iter().enumerate().skip(some) { same(x, xs[i]) }
+    for (i, x) in xs.iter().enumerate().take(some) { same(x, xs[i]) }
+    for (i, x) in xs.iter().enumerate().step_by(size) { same(x, xs[i]) }
+    for (i, x) in xs.iter().enumerate().filter(|p| p.0 % 2 == 0) { same(x, xs[i]) }
+    for (i, x) in xs.iter().enumerate().take_while(|p| p.0 < some) { same(x, xs[i]) }
+    for (i, x) in xs.iter().enumerate().skip_while(|p| p.0 < some) { same(x, xs[i]) }
+    for (i, x) in xs.iter().enumerate().inspect(|_| {}) { same(x, xs[i]) }
+    for (i, _) in xs.iter().enumerate().skip(some).enumerate() { below(i, xs.len) }
+    for (i, _) in xs.rev().enumerate() { below(i, xs.len) }
+    for (i, _) in (some..some + size).rev().enumerate() { below(i, size) }
+    for (i, x) in (some..some + size).iter().enumerate() {
+        below(i, size)
+        same(x as i64, (some + i) as i64)
+    }
+    for x in (some..some + size).step_by(3) {
+        below(some, x + 1)
+        below(x, some + size)
+    }
+}
+
+fn not_promised(xs: [i64], ys: [i64]) -> u32
+    requires xs.len > 6 && ys.len > 6
+{
+    var found = 0u32
+    for (k, (i, _)) in xs.iter().enumerate().skip(1).enumerate() { if k != i { found |= 1 } }
+    for (k, (i, _)) in xs.iter().enumerate().step_by(2).enumerate() { if k != i { found |= 2 } }
+    for (k, (i, _)) in xs.iter().enumerate().filter(|p| p.0 % 2 == 1).enumerate() {
+        if k != i { found |= 4 }
+    }
+    for (k, (i, _)) in xs.iter().enumerate().skip_while(|p| p.0 < 2).enumerate() {
+        if k != i { found |= 8 }
+    }
+    for (i, x) in xs.rev().enumerate() { if x != xs[i] { found |= 16 } }
+    for (i, c) in xs.chunks(3).enumerate() {
+        if c[0] != xs[i] { found |= 32 }
+        if c.len < 3 { found |= 64 }
+        if i + 6 > xs.len { found |= 128 }
+    }
+    for (x, (j, _)) in xs.iter().skip(2).zip(ys.iter().enumerate()) {
+        if x != xs[j] { found |= 256 }
+    }
+    for ((i, _), y) in xs.iter().enumerate().zip(ys.iter().skip(2)) {
+        if y != ys[i] { found |= 512 }
+    }
+    for (x, y) in xs.iter().filter(|x| x % 2 == 1).zip(ys.iter()) {
+        if x != y { found |= 1024 }
+    }
+    found
+}
+
+fn not_promised_of_ranges(xs: [i64], ys: [i64]) -> u32
+    requires xs.len > 6 && ys.len > 6
+{
+    var found = 0u32
+    for (i, x) in (3..9i64).rev().enumerate() { if i == 0 && x != 3 { found |= 2048 } }
+    for (i, x) in (3..9i64).step_by(2).enumerate() { if i == 1 && x != 4 { found |= 4096 } }
+    var it = xs.iter()
+    let _ = it.next()
+    for (i, x) in it.enumerate() { if x != xs[i] { found |= 8192 } }
+    for (i, (x, y)) in xs.iter().zip(ys.iter()).enumerate() {
+        if i + 1 == xs.len { found |= 16384 }
+        if x != y { found |= 32768 }
+    }
+    found
+}
+
+fn not_promised_of_vectors() -> u32
+    needs Alloc
+{
+    var found = 0u32
+    var v: Vec<i64> = [5, 6, 7]
+    v.push(8)
+    if v[3] != 7 && v[0] == 5 { found |= 65536 }
+    let last = v.pop()
+    if last != Some(7) && v.len == 3 && v[2] == 7 { found |= 131072 }
+    v.swap(0, 1)
+    if v[0] == 6 && v[1] == 5 { found |= 262144 }
+    v.swap(2, 2)
+    if v[2] == 7 { found |= 524288 }
+    found
+}
+
+fn contracts(mut d: Dice)
+    needs Alloc
+{
+    var v: Vec<i64> = []
+    for step in 0..100i64 {
+        match d.roll(4) {
+            0 | 1 => pushed(mut v, step)
+            2 => { let _ = popped(mut v) }
+            _ => if v.len > 1 { swapped(mut v, d.roll(v.len), d.roll(v.len)) }
+        }
+        if step % 20 == 0 { claims(v, [3, 4, 5, 6, 7, 8], 1 + d.roll(5), d.roll(16)) }
+    }
+    emptied(mut v)
+}
+
+fn numbers(from: i32, to: i32, step: i32)
+    requires step > 0
+{
+    var seen = 0
+    for (i, x) in (from..to).iter().enumerate() {
+        assert from <= x && x < to
+        assert x == from + i as i32
+        seen += 1
+    }
+    assert seen == max(to - from, 0)
+    for (i, x) in (from..to).rev().enumerate() {
+        assert from <= x && x < to
+        assert x == to - 1 - i as i32
+    }
+    for (i, x) in (from..to).step_by(step).enumerate() {
+        assert from <= x && x < to
+        assert x == from + i as i32 * step
+    }
+}
+
+fn all_of<T: Made>(mut d: Dice)
+    needs Alloc
+{
+    changes<T>(mut d)
+    for _ in 0..4 {
+        var (xs, ys): (Vec<T>, Vec<T>) = ([], [])
+        for i in 0..d.roll(14) { xs.push(T.made(i * 7)) }
+        for i in 0..d.roll(14) { ys.push(T.made(i * 5)) }
+        walks(xs, ys, 1 + d.roll(5), d.roll(16))
+    }
+}
+
+fn round(seed: u64)
+    needs Alloc
+{
+    var d = Dice { state: seed }
+    contracts(mut d)
+    all_of<u8>(mut d)
+    all_of<()>(mut d)
+    all_of<(u64, u8, u64)>(mut d)
+    all_of<String>(mut d)
+    for _ in 0..20 {
+        numbers(d.roll(20) as i32 - 10, d.roll(20) as i32 - 10, 1 + (d.roll(4) as i32 & 3))
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for seed in 1..2u64 { round(seed) }
+    {
+        provide Alloc = Heap {}
+        round(77)
+    }
+    {
+        provide Alloc = Arena.new(256)
+        round(78)
+    }
+    let (xs, ys) = ([1, 3, 2, 4, 5, 7, 8], [2, 3, 4, 5, 6, 7, 8])
+    let found = not_promised(xs, ys) | not_promised_of_ranges(xs, ys) | not_promised_of_vectors()
+    Out.println("{found == 0xfffff}")
+    Out.println("as proven")
+}

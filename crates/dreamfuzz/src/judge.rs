@@ -152,8 +152,8 @@ impl Trial<'_> {
             }
         }
         let panicked = String::from_utf8_lossy(&debug.stderr).contains("panic: ");
-        let end = if interpreted.end == End::TooLong || matches!(interpreted.end, End::Crash(_)) { &debug.end } else { &interpreted.end };
-        Ok(Verdict::Agreed { end: format!("{end:?}"), trapped: panicked })
+        let end = if interpreted.end == End::TooLong || matches!(interpreted.end, End::Crash(_)) { format!("{:?}, not interpreted", debug.end) } else { format!("{:?}", interpreted.end) };
+        Ok(Verdict::Agreed { end, trapped: panicked })
     }
 }
 

@@ -1,0 +1,28 @@
+fn beyond(v: Vec<()>, xs: [u8]) -> u8 {
+    if v.len > i64.MAX as usize { return xs[1000000] }
+    1
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var v: Vec<()> = [(); 3]
+    for _ in 0..61 {
+        var again = v.clone()
+        v.append(mut again)
+        v.push(())
+        assert again.is_empty
+    }
+    v.truncate(1 << 62)
+    var rest = v.split_off(1)
+    v.append(mut rest)
+    var more = v.clone()
+    let _ = more.pop()
+    v.append(mut more)
+    Out.println("{v.len} {beyond(v, [2, 3])} {v.pop() is Some(_)} {v.len}")
+    let few = Vec<()>.with_capacity(i64.MAX as usize)
+    Out.println("{few.capacity()} {few.len}")
+    v.push(())
+    v.push(())
+    Out.println("{v.len} {beyond(v, [2, 3])}")
+}
