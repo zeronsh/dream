@@ -163,6 +163,29 @@ fn no_cpu_gets_instructions_it_does_not_have() {
 }
 
 #[test]
+fn digests_beside_more_vectors_than_registers_below_16() {
+    let (n, many) = (12, 12);
+    let loads: String = (0..n).map(|k| format!("  v{} = load.i32x16 v0 + {} align 4\n", 10 + k, 64 * k)).collect();
+    let sums: String = (0..n).map(|k| format!("  v{} = mul v{}, v{}\n  store v{}, v0 + {} align 4\n", 30 + k, 10 + k, 10 + (k + 7) % n, 30 + k, 64 * k)).collect();
+    for (ty, op) in [("i8x16", "digest.aesenc"), ("i8x32", "digest.aesdeclast"), ("i64x2", "digest.clmulhigh"), ("i64x4", "digest.clmullow"), ("i32x4", "digest.shamsg1"), ("i32x4", "digest.shamsg2"), ("i32x4", "sharounds")] {
+        let own = (0..=many).map(|k| format!("  v{} = load.{ty} v0 + {} align 1\n", 50 + k, 64 * k + 3)).collect::<String>();
+        let third = |k: usize| if op == "sharounds" { format!(", v{}", 50 + (k + 5) % many) } else { String::new() };
+        let digests = (0..many).map(|k| format!("  v{} = {op} v{}, v{}{}\n", 70 + k, 50 + k, 51 + k, third(k))).collect::<String>();
+        let joins = (0..many).map(|k| format!("  v{} = sub v{}, v{}\n", 91 + k, 90 + k, 81 - k)).collect::<String>();
+        let text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n{loads}{own}{digests}  v90 = add v50, v62\n{joins}{sums}  store v{}, v0 + 1536 align 1\n  v8 = iconst.i64 0\n  ret v8\n}}\n", 90 + many);
+        let m = parse_module(&text).unwrap();
+        let id = m.find("main").unwrap();
+        let code = compile_all(&m, Cpu::named("cascadelake").unwrap(), 0);
+        if let Some(text) = disassembly("digests-cascadelake", &code[id.0 as usize].as_ref().unwrap().bytes) {
+            for line in text.lines().filter(|l| ["aes", "clmul", "sha"].iter().any(|n| l.contains(n))) {
+                assert!((16..32).all(|r| !line.contains(&format!("mm{r}"))), "{line}");
+            }
+        }
+        common::agree(m.clone(), id, (0..1600u32).map(|k| (k * k * 37 >> 3) as u8).collect()).unwrap_or_else(|e| panic!("{op}: {e}"));
+    }
+}
+
+#[test]
 fn independent_chains_are_interleaved() {
     let m = parse_module(include_str!("../examples/kernels/loops.ir")).unwrap();
     let id = m.find("two_chains").unwrap();
