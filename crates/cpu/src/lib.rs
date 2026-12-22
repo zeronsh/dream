@@ -46,6 +46,9 @@ pub enum Width {
     B64,
 }
 impl Width {
+    pub fn bytes(self) -> u32 {
+        16 << self as u32
+    }
     pub fn of_bytes(n: u32) -> Width {
         match n {
             0..=16 => Width::B16,
@@ -206,6 +209,12 @@ impl Cpu {
             Some(w) => (self.cost(Kind::VLoad, w), self.load_vector[w as usize]),
             None => (self.cost(Kind::Load, Width::B16), self.load_gpr),
         }
+    }
+    pub fn vector_width(&self) -> Width {
+        if self.arch == Arch::A64 { Width::B16 } else { Width::B32 }
+    }
+    pub fn registers_of_a_loop(&self) -> (usize, usize) {
+        if self.arch == Arch::A64 { (24, 30) } else { (13, 15) }
     }
     pub fn latency(&self, k: Kind, w: Width) -> u32 {
         self.cost(k, w).latency as u32

@@ -36,6 +36,21 @@ fn generated_kernels_survive_the_optimizer() {
 }
 
 #[test]
+fn generated_programs_survive_the_optimizer_for_arm() {
+    let (first, count) = (setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1000));
+    for name in [dream_cpu::APPLE_M1, dream_cpu::ARMV8] {
+        let cpu = dream_cpu::Cpu::named(name).unwrap();
+        for c in [programs(first, count), kernels(first, count), edges(first, count)] {
+            c.expect_clean(&|c| {
+                check_transform(c, &|m| {
+                    optimize(m, &Opts { verify: true, cpu, ..Opts::from_env() });
+                })
+            });
+        }
+    }
+}
+
+#[test]
 fn generated_edge_cases_survive_the_optimizer() {
     let c = edges(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 3000));
     c.expect_clean(&|c| {

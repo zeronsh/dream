@@ -7,7 +7,6 @@ use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::cfg::LoopId;
 use dream_ir::*;
 
-pub const VBYTES: u32 = 32;
 pub const TRIP_CLAMP: u64 = 1 << 31;
 pub const WIDE_BITS: u32 = 32;
 const EXTENT_CLAMP: u64 = 1 << 40;
@@ -98,6 +97,8 @@ pub struct Plan {
     pub trip: Trip,
     pub latch_exit: Option<Block>,
     pub vf: u32,
+    pub vector: u32,
+    pub in_steps: bool,
     pub headers: Vec<Header>,
     pub reds: Vec<Red>,
     pub mem: FxHashMap<InstId, MemOp>,
@@ -249,6 +250,8 @@ impl<'a> Planner<'a, '_> {
             trip,
             latch_exit,
             vf: 0,
+            vector: self.cpu.vector_width().bytes(),
+            in_steps: self.cpu.arch == dream_cpu::Arch::A64,
             headers: vec![],
             reds: vec![],
             mem: FxHashMap::default(),
@@ -1093,7 +1096,7 @@ impl<'a> Planner<'a, '_> {
                         if let Some(k) = first {
                             max = max.min(k as u32);
                             if load_first && a.stride == sb && sa == sb {
-                                reused.push((k as u32, VBYTES / sa as u32));
+                                reused.push((k as u32, self.cpu.vector_width().bytes() / sa as u32));
                             }
                         }
                     } else if !both {

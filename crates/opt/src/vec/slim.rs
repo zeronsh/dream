@@ -1,6 +1,6 @@
 use super::divide;
 use super::r#gen::Gen;
-use super::plan::{Plan, Planner};
+use super::plan::{Plan, Planner, User};
 use dream_base::FxHashMap;
 use dream_ir::*;
 
@@ -24,10 +24,26 @@ pub fn find(pl: &mut Planner, p: &mut Plan) {
             continue;
         }
         let mut found = FxHashMap::default();
+        if let Some(Inst::Bin(BinOp::LShr | BinOp::AShr, x, c)) = f.def_inst(a)
+            && f.as_iconst(c).is_some_and(|c| c >= 0 && c + to.scalar_bits() as i64 <= lane.scalar_bits() as i64)
+            && only_cut_to(pl, a, to)
+            && fits(pl, p, x, lane, DEPTH, &mut found)
+        {
+            found.insert(a, lane);
+            p.slim.extend(found);
+            continue;
+        }
+        found = FxHashMap::default();
         if fits(pl, p, a, lane, DEPTH, &mut found) {
             p.slim.extend(found);
         }
     }
+}
+
+fn only_cut_to(pl: &Planner, v: Value, to: Type) -> bool {
+    let f = pl.s.f;
+    let cut = |u: &User| matches!(u, User::Inst(i) if matches!(f.insts[*i].op, Inst::Cast(CastOp::Trunc, t, _) if t.scalar_bits() <= to.scalar_bits()));
+    pl.users.get(&v).is_some_and(|us| us.iter().all(cut))
 }
 
 fn holds(pl: &mut Planner, v: Value, lane: Type, signed: bool) -> bool {

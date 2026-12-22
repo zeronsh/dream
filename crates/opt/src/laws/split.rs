@@ -11,6 +11,7 @@ use dream_ir::*;
 
 pub const CHAINS: i64 = 4;
 const LEFT_LANES: u32 = 4;
+const FILLED_AT_ONCE: u32 = 32;
 const FEWEST_ROUNDS: i64 = 2;
 const LANE_ALIGN: u8 = 5;
 
@@ -241,7 +242,7 @@ fn fill(f: &mut Function, b: Block, slots: &[Vec<Slot>], types: &[Vec<Type>], kn
     let mut e = Emit::new(f, span);
     for ((slots, types), known) in slots.iter().zip(types).zip(known) {
         for ((s, t), v) in slots.iter().zip(types).zip(known.as_ref().expect("a reduction without identity is peeled")) {
-            let wide = t.vec(crate::vec::plan::VBYTES.min(k * t.bytes()) / t.bytes());
+            let wide = t.vec(FILLED_AT_ONCE.min(k * t.bytes()) / t.bytes());
             let all = e.ins(Inst::Splat(wide, *v));
             let base = e.ins(Inst::SlotAddr(*s, 0));
             for at in (0..k * t.bytes()).step_by(wide.bytes() as usize) {

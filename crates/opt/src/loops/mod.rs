@@ -94,7 +94,11 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
 }
 
 pub fn optimize(f: &mut Function, m: &Module) -> bool {
+    optimize_for(f, m, Cpu::baseline())
+}
+
+pub fn optimize_for(f: &mut Function, m: &Module, cpu: &Cpu) -> bool {
     let k = &mut Known::default();
     let early = early(f, k, m);
-    early | main(f, k, m, Cpu::baseline())
+    early | main(f, k, m, cpu)
 }

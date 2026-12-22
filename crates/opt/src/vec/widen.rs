@@ -24,6 +24,19 @@ pub fn extend(e: &mut Emit, parts: Parts, to: Type, lanes: u32, signed: bool) ->
     regroup(e, parts, lanes).into_iter().map(|x| e.ins(Inst::Cast(op, to.vec(lanes), x))).collect()
 }
 
+pub fn extend_in_steps(e: &mut Emit, parts: Parts, to: Type, lanes: u32, signed: bool) -> Parts {
+    let mut cur = parts;
+    loop {
+        let bytes = 2 * e.f.ty(cur[0]).scalar_bytes();
+        let step = lanes * to.scalar_bytes() / bytes;
+        if bytes >= to.scalar_bytes() {
+            return extend(e, cur, to, lanes, signed);
+        }
+        let step = step.min(e.f.ty(cur[0]).lanes());
+        cur = extend(e, cur, Type::int_of_bytes(bytes), step, signed);
+    }
+}
+
 pub fn truncate(e: &mut Emit, parts: Parts, to: Type) -> Parts {
     let mut cur = parts;
     let mut b = e.f.ty(cur[0]).scalar_bytes();

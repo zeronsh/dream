@@ -92,7 +92,7 @@ impl Gen<'_> {
     }
     pub(super) fn split(&self, bytes: u32) -> (u32, u32) {
         let total = self.p.vf * bytes;
-        if total >= VBYTES { (total / VBYTES, VBYTES / bytes) } else { (1, self.p.vf) }
+        if total >= self.p.vector { (total / self.p.vector, self.p.vector / bytes) } else { (1, self.p.vf) }
     }
     fn phi(&mut self, ty: Type, init: Value) -> Value {
         let param = self.f.add_param(self.header, ty);
@@ -319,6 +319,9 @@ impl Gen<'_> {
             return parts;
         }
         let (_, lanes) = self.split(tb);
+        if fb < tb && self.p.in_steps {
+            return self.emit(|e| widen::extend_in_steps(e, parts, to, lanes, signed));
+        }
         if fb < tb {
             let p = self.regroup(parts, lanes);
             return self.emit(|e| widen::extend(e, p, to, lanes, signed));

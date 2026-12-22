@@ -188,6 +188,14 @@ fn full_pipeline_preserves_behaviour() {
 }
 
 #[test]
+fn full_pipeline_for_arm_preserves_behaviour() {
+    let cpu = dream_cpu::Cpu::named(dream_cpu::APPLE_M1).unwrap();
+    all_files(&|f, m| {
+        dream_opt::loops::optimize_for(f, m, cpu);
+    });
+}
+
+#[test]
 fn full_pipeline_run_twice_preserves_behaviour() {
     all_files(&|f, m| {
         dream_opt::loops::optimize(f, m);
