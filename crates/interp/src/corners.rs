@@ -7,7 +7,7 @@ use std::fmt::Write;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 26] = [
+pub const KINDS: [(&str, fn(&mut Text)); 27] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -34,6 +34,7 @@ pub const KINDS: [(&str, fn(&mut Text)); 26] = [
     ("fenced", fenced),
     ("stated", stated),
     ("far", far),
+    ("waits", waits),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -1719,5 +1720,64 @@ fn far(t: &mut Text) {
     let (n, from) = (t.i64(n), t.i64(from));
     let (n, from) = (t.hidden(n, 90), t.hidden(from, 80));
     let r = t.v(format_args!("call @f(v0, {n}, {from})"));
+    t.end(&r);
+}
+
+fn waits(t: &mut Text) {
+    let how = t.callee();
+    t.func("f", &[("ptr", String::new()), ("i64", String::new()), ("i64", String::new())], "i64", how, "");
+    let one = t.i64(1);
+    let slow = |t: &mut Text, x: &str| {
+        let x = if t.r.chance(50) {
+            t.v(format_args!("uitofp.f64 {x}"))
+        } else {
+            let mask = t.i64(0x3fff_ffff_ffff_ffff);
+            let x = t.v(format_args!("and {x}, {mask}"));
+            t.v(format_args!("bitcast.f64 {x}"))
+        };
+        let y = if t.r.chance(60) { t.v(format_args!("fsqrt {x}")) } else { t.v(format_args!("fdiv {x}, {x}")) };
+        t.v(format_args!("bitcast.i64 {y}"))
+    };
+    let start = t.v("load.i64 v0 + 8 align 8");
+    let mut sum = slow(t, &start);
+    let mut last = start.clone();
+    let parts = t.r.range(2, 5);
+    for _ in 0..parts {
+        for _ in 0..t.r.range(20, 60) {
+            let op = t.r.pick(&["add", "xor", "mul", "sub"]);
+            let with = t.r.pick(&["v1", "v2", &*one, &*start]).to_string();
+            last = t.v(format_args!("{op} {last}, {with}"));
+        }
+        if t.r.chance(40) {
+            let at = t.r.below(8) * 8;
+            t.line(format_args!("store {last}, v0 + {at} align 8"));
+        }
+        let limit = t.r.pick(&[1, 16, 64, 128]);
+        let limit = t.i64(limit);
+        let by = t.r.pick(&["v1", "v2"]);
+        let found = if t.r.chance(50) {
+            let c = t.v(format_args!("cmp.ult {by}, {limit}"));
+            t.line(format_args!("check.bounds {c}"));
+            let p = t.v(format_args!("addr v0 + {by} * 8"));
+            t.v(format_args!("load.i64 {p} + 0 align 8"))
+        } else {
+            let zero = t.i64(0);
+            let c = t.v(format_args!("cmp.ne {by}, {zero}"));
+            t.line(format_args!("check.bounds {c}"));
+            let op = t.r.pick(&["udiv", "urem"]);
+            t.v(format_args!("{op} {last}, {by}"))
+        };
+        let found = if t.r.chance(75) { slow(t, &found) } else { found };
+        sum = t.add(&sum, &found);
+    }
+    let all = t.v(format_args!("xor {sum}, {last}"));
+    t.end(&all);
+    t.main("");
+    let args = [0, 1].map(|_| {
+        let v = t.r.pick(&[0, 0, 1, 3, 15, 100, 127, 128, 1 << 40, -1]);
+        let v = t.i64(v);
+        t.hidden(v, 90)
+    });
+    let r = t.v(format_args!("call @f(v0, {}, {})", args[0], args[1]));
     t.end(&r);
 }
