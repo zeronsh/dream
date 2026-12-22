@@ -1591,3 +1591,52 @@ fn a_reduced_condition_is_one_bit() {
         }
     }
 }
+
+#[test]
+fn a_call_that_may_fail_beside_a_dead_one_that_cannot() {
+    agrees(
+        "sig 0 (i64) -> i64
+sig 1 (i64) -> i64 fails i64
+global $plain align 8 x0000000000000000 reloc 0 @twice+0
+
+func @twice(v0: i64) -> i64 noinline {
+b0:
+  v1 = add v0, v0
+  ret v1
+}
+func @odd(v0: i64) -> i64 fails i64 noinline {
+b0:
+  v1 = iconst.i64 1
+  v2 = and v0, v1
+  v3 = iconst.i64 0
+  v4 = cmp.ne v2, v3
+  br v4, b1, b2
+b1:
+  fail v0
+b2:
+  ret v2
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = iconst.i64 0
+  v3 = cmp.ult v1, v2
+  br v3, b1, b2
+b1:
+  v4 = global $plain+0
+  v5 = load.ptr v4 + 0 align 8
+  v6 = call v5:sig0(v1)
+  jump b3(v6)
+b2:
+  v7 = funcaddr @odd
+  invoke v7:sig1(v1) ok b3() err b4()
+b3(v8: i64):
+  ret v8
+b4(v9: i64):
+  v10 = iconst.i64 3
+  v11 = add v9, v10
+  ret v11
+}
+",
+    );
+}

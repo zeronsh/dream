@@ -112,8 +112,8 @@ pub struct Lifter<'a> {
 pub struct Sites {
     pub kept: bool,
     pub garbage: Option<u8>,
-    pub indirect: Vec<SigId>,
-    pub indirect_at: Vec<u32>,
+    pub indirect: Vec<(u32, SigId)>,
+    pub guessed: bool,
     pub syscalls: Vec<usize>,
     pub syscalls_at: Vec<u32>,
 }
@@ -126,10 +126,10 @@ impl Sites {
         places.iter().position(|p| *p == at).and_then(|k| all.get(k).copied())
     }
     pub fn guesses(&self) -> bool {
-        self.indirect.iter().any(|s| *s != self.indirect[0]) || self.syscalls.iter().any(|n| *n != self.syscalls[0])
+        self.guessed || self.syscalls.iter().any(|n| *n != self.syscalls[0])
     }
     pub fn signature(&self, at: u32) -> Option<SigId> {
-        Sites::pick(at, &self.indirect, &self.indirect_at)
+        self.indirect.iter().find(|s| s.0 == at).map(|s| s.1)
     }
     pub fn syscall(&self, at: u32) -> Option<usize> {
         Sites::pick(at, &self.syscalls, &self.syscalls_at)

@@ -147,17 +147,36 @@ fn sites(f: &Function, code: &Code) -> Vec<Sites> {
                 _ => {}
             }
         }
-        let mut signatures = if unknown.len() == calls.len() { unknown } else { all };
-        let mut places = calls.clone();
-        signatures.sort_by_key(|s| s.0);
-        places.sort_by_key(|s| s.0);
-        let (indirect, indirect_at) = (signatures.iter().map(|s| s.1).collect(), places.iter().map(|s| s.1).collect());
-        let s = Sites { kept: false, garbage: None, indirect, indirect_at, syscalls: lens, syscalls_at: syscalls.clone() };
+        let (indirect, guessed) = signatures(&calls, &unknown, &all);
+        let s = Sites { kept: false, garbage: None, indirect, guessed, syscalls: lens, syscalls_at: syscalls.clone() };
         if !out.contains(&s) {
             out.push(s);
         }
     }
     out
+}
+
+fn signatures(calls: &[(u8, u32)], unknown: &[(u8, SigId)], all: &[(u8, SigId)]) -> (Vec<(u32, SigId)>, bool) {
+    let mut out = vec![];
+    let mut guessed = false;
+    let shaped = |l: &[(u8, SigId)], shape: u8| l.iter().filter(|s| s.0 == shape).map(|s| s.1).collect::<Vec<_>>();
+    let missing = (0..3).any(|shape| shaped(all, shape).len() < calls.iter().filter(|c| c.0 == shape).count());
+    for shape in 0..3 {
+        let places = calls.iter().filter(|c| c.0 == shape).map(|c| c.1);
+        let mut every = shaped(all, shape);
+        if missing {
+            every = all.iter().map(|s| s.1).collect();
+        }
+        if every.windows(2).all(|w| w[0] == w[1]) {
+            out.extend(places.zip(every.iter().cycle().copied()));
+            continue;
+        }
+        let some = shaped(unknown, shape);
+        let list = if some.len() == places.clone().count() { some } else { every };
+        guessed |= places.clone().next().is_some();
+        out.extend(places.zip(list));
+    }
+    (out, guessed)
 }
 
 fn special(f: &Function) -> Vec<(bool, u32, Option<Mark>)> {
