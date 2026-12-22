@@ -1,0 +1,1458 @@
+use crate::abi::Reg;
+use crate::obj::{Code, Reloc, RelocKind, RelocTarget};
+use dream_base::Span;
+use dream_ir::{Sym, TrapCode, Type};
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[repr(u8)]
+pub enum Sz {
+    B = 0,
+    W = 1,
+    D = 2,
+    Q = 3,
+}
+impl Sz {
+    #[inline]
+    pub const fn of_bytes(n: u32) -> Sz {
+        match n {
+            1 => Sz::B,
+            2 => Sz::W,
+            4 => Sz::D,
+            _ => Sz::Q,
+        }
+    }
+    #[inline]
+    pub const fn of(ty: Type) -> Sz {
+        Sz::of_bytes(ty.scalar_bytes())
+    }
+    #[inline]
+    pub const fn bytes(self) -> u32 {
+        1 << self as u32
+    }
+    #[inline]
+    pub const fn bits(self) -> u32 {
+        8 << self as u32
+    }
+    #[inline]
+    pub const fn at_least_d(self) -> Sz {
+        if self as u8 == 3 { Sz::Q } else { Sz::D }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum L {
+    X = 0,
+    Y = 1,
+}
+impl L {
+    #[inline]
+    pub const fn of(ty: Type) -> L {
+        if ty.bytes() > 16 { L::Y } else { L::X }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Alu {
+    Add = 0,
+    Or = 1,
+    Adc = 2,
+    Sbb = 3,
+    And = 4,
+    Sub = 5,
+    Xor = 6,
+    Cmp = 7,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Shift {
+    Rol = 0,
+    Ror = 1,
+    Rcl = 2,
+    Rcr = 3,
+    Shl = 4,
+    Shr = 5,
+    Sar = 7,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Un1 {
+    Not = 2,
+    Neg = 3,
+    Mul = 4,
+    Imul = 5,
+    Div = 6,
+    Idiv = 7,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Bt {
+    Test = 4,
+    Set = 5,
+    Reset = 6,
+    Flip = 7,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Prefetch {
+    Nta = 0,
+    T0 = 1,
+    T1 = 2,
+    T2 = 3,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Cond {
+    O = 0,
+    No = 1,
+    B = 2,
+    Ae = 3,
+    E = 4,
+    Ne = 5,
+    Be = 6,
+    A = 7,
+    S = 8,
+    Ns = 9,
+    P = 10,
+    Np = 11,
+    L = 12,
+    Ge = 13,
+    Le = 14,
+    G = 15,
+}
+impl Cond {
+    pub const C: Cond = Cond::B;
+    pub const NC: Cond = Cond::Ae;
+    pub const ALL: [Cond; 16] =
+        [Cond::O, Cond::No, Cond::B, Cond::Ae, Cond::E, Cond::Ne, Cond::Be, Cond::A, Cond::S, Cond::Ns, Cond::P, Cond::Np, Cond::L, Cond::Ge, Cond::Le, Cond::G];
+    #[inline]
+    pub const fn negate(self) -> Cond {
+        Cond::ALL[(self as u8 ^ 1) as usize]
+    }
+    #[inline]
+    pub const fn of(cc: dream_ir::Cc) -> Cond {
+        use dream_ir::Cc::*;
+        match cc {
+            Eq => Cond::E,
+            Ne => Cond::Ne,
+            Slt => Cond::L,
+            Sle => Cond::Le,
+            Sgt => Cond::G,
+            Sge => Cond::Ge,
+            Ult => Cond::B,
+            Ule => Cond::Be,
+            Ugt => Cond::A,
+            Uge => Cond::Ae,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub struct Label(pub u32);
+
+const NO_REG: u8 = 0xff;
+const RIP: u8 = 0xfe;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+enum Link {
+    None,
+    Func,
+    Global,
+    Rodata,
+    Label,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Mem {
+    base: u8,
+    index: u8,
+    scale_log2: u8,
+    link: Link,
+    pub disp: i32,
+    target: u32,
+}
+impl Mem {
+    const fn new(base: u8, index: u8, scale_log2: u8, disp: i32) -> Mem {
+        Mem { base, index, scale_log2, link: Link::None, disp, target: 0 }
+    }
+    #[inline]
+    pub const fn base(base: Reg, disp: i32) -> Mem {
+        Mem::new(base.0, NO_REG, 0, disp)
+    }
+    #[inline]
+    pub const fn base_index(base: Reg, index: Reg, scale: u8, disp: i32) -> Mem {
+        debug_assert!(index.0 != 4 && scale.is_power_of_two() && scale <= 8);
+        Mem::new(base.0, index.0, scale.trailing_zeros() as u8, disp)
+    }
+    #[inline]
+    pub const fn index(index: Reg, scale: u8, disp: i32) -> Mem {
+        debug_assert!(index.0 != 4 && scale.is_power_of_two() && scale <= 8);
+        Mem::new(NO_REG, index.0, scale.trailing_zeros() as u8, disp)
+    }
+    #[inline]
+    pub const fn abs(disp: i32) -> Mem {
+        Mem::new(NO_REG, NO_REG, 0, disp)
+    }
+    #[inline]
+    pub const fn sym(s: Sym, disp: i32) -> Mem {
+        Mem::new(RIP, NO_REG, 0, disp).linked_sym(s)
+    }
+    #[inline]
+    pub const fn rodata(off: u32) -> Mem {
+        Mem::new(RIP, NO_REG, 0, 0).linked_rodata(off)
+    }
+    #[inline]
+    pub const fn label(l: Label) -> Mem {
+        let mut m = Mem::new(RIP, NO_REG, 0, 0);
+        m.link = Link::Label;
+        m.target = l.0;
+        m
+    }
+    #[inline]
+    pub const fn linked_sym(mut self, s: Sym) -> Mem {
+        (self.link, self.target) = match s {
+            Sym::Func(f) => (Link::Func, f.0),
+            Sym::Global(g) => (Link::Global, g.0),
+        };
+        self
+    }
+    #[inline]
+    pub const fn linked_rodata(mut self, off: u32) -> Mem {
+        self.link = Link::Rodata;
+        self.target = off;
+        self
+    }
+    #[inline]
+    pub const fn offset(mut self, by: i32) -> Mem {
+        self.disp += by;
+        self
+    }
+    #[inline]
+    pub const fn uses(&self, r: Reg) -> bool {
+        self.base == r.0 || self.index == r.0
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rm {
+    R(Reg),
+    M(Mem),
+}
+impl From<Reg> for Rm {
+    #[inline(always)]
+    fn from(r: Reg) -> Rm {
+        Rm::R(r)
+    }
+}
+impl From<Mem> for Rm {
+    #[inline(always)]
+    fn from(m: Mem) -> Rm {
+        Rm::M(m)
+    }
+}
+
+const M1: u32 = 0;
+const M0F: u32 = 1;
+const M38: u32 = 2;
+const M3A: u32 = 3;
+const NP: u32 = 0;
+const P66: u32 = 1;
+const PF3: u32 = 2;
+const PF2: u32 = 3;
+
+const fn op(pp: u32, map: u32, opcode: u32) -> u32 {
+    opcode | map << 8 | pp << 10
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Vop(pub u32);
+impl Vop {
+    const fn new(pp: u32, map: u32, w: u32, opcode: u32) -> Vop {
+        Vop(op(pp, map, opcode) | w << 12)
+    }
+    pub const fn wide(self) -> Vop {
+        Vop(self.0 | 1 << 12)
+    }
+    pub const fn wide_if(self, w: bool) -> Vop {
+        Vop(self.0 | (w as u32) << 12)
+    }
+}
+
+macro_rules! vops {
+    ($($name:ident = $pp:ident $map:ident $w:literal $op:literal;)*) => {
+        #[allow(clippy::unusual_byte_groupings)]
+        pub mod vop {
+            use super::{Vop, NP, P66, PF2, PF3, M0F, M38, M3A};
+            $(pub const $name: Vop = Vop::new($pp, $map, $w, $op);)*
+        }
+        impl std::fmt::Debug for Vop {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                $(if *self == vop::$name { return f.write_str(stringify!($name)); })*
+                write!(f, "Vop({:#x})", self.0)
+            }
+        }
+    };
+}
+vops! {
+    VMOVUPS = NP M0F 0 0x10; VMOVUPD = P66 M0F 0 0x10; VMOVUPS_ST = NP M0F 0 0x11; VMOVUPD_ST = P66 M0F 0 0x11;
+    VMOVAPS = NP M0F 0 0x28; VMOVAPD = P66 M0F 0 0x28; VMOVAPS_ST = NP M0F 0 0x29; VMOVAPD_ST = P66 M0F 0 0x29;
+    VMOVDQU = PF3 M0F 0 0x6f; VMOVDQU_ST = PF3 M0F 0 0x7f; VMOVDQA = P66 M0F 0 0x6f; VMOVDQA_ST = P66 M0F 0 0x7f;
+    VMOVSS = PF3 M0F 0 0x10; VMOVSS_ST = PF3 M0F 0 0x11; VMOVSD = PF2 M0F 0 0x10; VMOVSD_ST = PF2 M0F 0 0x11;
+    VMOVD = P66 M0F 0 0x6e; VMOVD_ST = P66 M0F 0 0x7e; VMOVQ = PF3 M0F 0 0x7e; VMOVQ_ST = P66 M0F 0 0xd6;
+    VMOVQ_GPR = P66 M0F 1 0x6e; VMOVQ_GPR_ST = P66 M0F 1 0x7e;
+    VMOVHLPS = NP M0F 0 0x12; VMOVLHPS = NP M0F 0 0x16; VMOVLPD = P66 M0F 0 0x12; VMOVHPD = P66 M0F 0 0x16;
+    VMOVLPD_ST = P66 M0F 0 0x13; VMOVHPD_ST = P66 M0F 0 0x17;
+    VMOVNTPS_ST = NP M0F 0 0x2b; VMOVNTDQ_ST = P66 M0F 0 0xe7;
+    VMOVDDUP = PF2 M0F 0 0x12; VMOVSHDUP = PF3 M0F 0 0x16; VMOVSLDUP = PF3 M0F 0 0x12;
+
+    VADDPS = NP M0F 0 0x58; VADDPD = P66 M0F 0 0x58; VADDSS = PF3 M0F 0 0x58; VADDSD = PF2 M0F 0 0x58;
+    VMULPS = NP M0F 0 0x59; VMULPD = P66 M0F 0 0x59; VMULSS = PF3 M0F 0 0x59; VMULSD = PF2 M0F 0 0x59;
+    VSUBPS = NP M0F 0 0x5c; VSUBPD = P66 M0F 0 0x5c; VSUBSS = PF3 M0F 0 0x5c; VSUBSD = PF2 M0F 0 0x5c;
+    VMINPS = NP M0F 0 0x5d; VMINPD = P66 M0F 0 0x5d; VMINSS = PF3 M0F 0 0x5d; VMINSD = PF2 M0F 0 0x5d;
+    VDIVPS = NP M0F 0 0x5e; VDIVPD = P66 M0F 0 0x5e; VDIVSS = PF3 M0F 0 0x5e; VDIVSD = PF2 M0F 0 0x5e;
+    VMAXPS = NP M0F 0 0x5f; VMAXPD = P66 M0F 0 0x5f; VMAXSS = PF3 M0F 0 0x5f; VMAXSD = PF2 M0F 0 0x5f;
+    VSQRTPS = NP M0F 0 0x51; VSQRTPD = P66 M0F 0 0x51; VSQRTSS = PF3 M0F 0 0x51; VSQRTSD = PF2 M0F 0 0x51;
+    VRSQRTPS = NP M0F 0 0x52; VRCPPS = NP M0F 0 0x53;
+    VANDPS = NP M0F 0 0x54; VANDPD = P66 M0F 0 0x54; VANDNPS = NP M0F 0 0x55; VANDNPD = P66 M0F 0 0x55;
+    VORPS = NP M0F 0 0x56; VORPD = P66 M0F 0 0x56; VXORPS = NP M0F 0 0x57; VXORPD = P66 M0F 0 0x57;
+    VHADDPS = PF2 M0F 0 0x7c; VHADDPD = P66 M0F 0 0x7c; VADDSUBPS = PF2 M0F 0 0xd0; VADDSUBPD = P66 M0F 0 0xd0;
+    VROUNDPS = P66 M3A 0 0x08; VROUNDPD = P66 M3A 0 0x09; VROUNDSS = P66 M3A 0 0x0a; VROUNDSD = P66 M3A 0 0x0b;
+
+    VUCOMISS = NP M0F 0 0x2e; VUCOMISD = P66 M0F 0 0x2e; VCOMISS = NP M0F 0 0x2f; VCOMISD = P66 M0F 0 0x2f;
+    VCMPPS = NP M0F 0 0xc2; VCMPPD = P66 M0F 0 0xc2; VCMPSS = PF3 M0F 0 0xc2; VCMPSD = PF2 M0F 0 0xc2;
+    VPTEST = P66 M38 0 0x17; VTESTPS = P66 M38 0 0x0e; VTESTPD = P66 M38 0 0x0f;
+
+    VCVTSI2SS = PF3 M0F 0 0x2a; VCVTSI2SD = PF2 M0F 0 0x2a; VCVTTSS2SI = PF3 M0F 0 0x2c; VCVTTSD2SI = PF2 M0F 0 0x2c;
+    VCVTSS2SI = PF3 M0F 0 0x2d; VCVTSD2SI = PF2 M0F 0 0x2d; VCVTSS2SD = PF3 M0F 0 0x5a; VCVTSD2SS = PF2 M0F 0 0x5a;
+    VCVTPS2PD = NP M0F 0 0x5a; VCVTPD2PS = P66 M0F 0 0x5a; VCVTDQ2PS = NP M0F 0 0x5b; VCVTTPS2DQ = PF3 M0F 0 0x5b;
+    VCVTPS2DQ = P66 M0F 0 0x5b; VCVTDQ2PD = PF3 M0F 0 0xe6; VCVTTPD2DQ = P66 M0F 0 0xe6; VCVTPD2DQ = PF2 M0F 0 0xe6;
+    VCVTPH2PS = P66 M38 0 0x13; VCVTPS2PH_ST = P66 M3A 0 0x1d;
+
+    VPADDB = P66 M0F 0 0xfc; VPADDW = P66 M0F 0 0xfd; VPADDD = P66 M0F 0 0xfe; VPADDQ = P66 M0F 0 0xd4;
+    VPSUBB = P66 M0F 0 0xf8; VPSUBW = P66 M0F 0 0xf9; VPSUBD = P66 M0F 0 0xfa; VPSUBQ = P66 M0F 0 0xfb;
+    VPADDSB = P66 M0F 0 0xec; VPADDSW = P66 M0F 0 0xed; VPADDUSB = P66 M0F 0 0xdc; VPADDUSW = P66 M0F 0 0xdd;
+    VPSUBSB = P66 M0F 0 0xe8; VPSUBSW = P66 M0F 0 0xe9; VPSUBUSB = P66 M0F 0 0xd8; VPSUBUSW = P66 M0F 0 0xd9;
+    VPHADDW = P66 M38 0 0x01; VPHADDD = P66 M38 0 0x02;
+    VPMULLW = P66 M0F 0 0xd5; VPMULLD = P66 M38 0 0x40; VPMULHW = P66 M0F 0 0xe5; VPMULHUW = P66 M0F 0 0xe4;
+    VPMULUDQ = P66 M0F 0 0xf4; VPMULDQ = P66 M38 0 0x28; VPMADDWD = P66 M0F 0 0xf5; VPMADDUBSW = P66 M38 0 0x04;
+    VPMULHRSW = P66 M38 0 0x0b; VPAVGB = P66 M0F 0 0xe0; VPAVGW = P66 M0F 0 0xe3; VPSADBW = P66 M0F 0 0xf6;
+    VPMINUB = P66 M0F 0 0xda; VPMINSW = P66 M0F 0 0xea; VPMAXUB = P66 M0F 0 0xde; VPMAXSW = P66 M0F 0 0xee;
+    VPMINSB = P66 M38 0 0x38; VPMINSD = P66 M38 0 0x39; VPMINUW = P66 M38 0 0x3a; VPMINUD = P66 M38 0 0x3b;
+    VPMAXSB = P66 M38 0 0x3c; VPMAXSD = P66 M38 0 0x3d; VPMAXUW = P66 M38 0 0x3e; VPMAXUD = P66 M38 0 0x3f;
+    VPHMINPOSUW = P66 M38 0 0x41;
+    VPABSB = P66 M38 0 0x1c; VPABSW = P66 M38 0 0x1d; VPABSD = P66 M38 0 0x1e;
+    VPSIGNB = P66 M38 0 0x08; VPSIGNW = P66 M38 0 0x09; VPSIGND = P66 M38 0 0x0a;
+    VPAND = P66 M0F 0 0xdb; VPANDN = P66 M0F 0 0xdf; VPOR = P66 M0F 0 0xeb; VPXOR = P66 M0F 0 0xef;
+    VPCMPEQB = P66 M0F 0 0x74; VPCMPEQW = P66 M0F 0 0x75; VPCMPEQD = P66 M0F 0 0x76; VPCMPEQQ = P66 M38 0 0x29;
+    VPCMPGTB = P66 M0F 0 0x64; VPCMPGTW = P66 M0F 0 0x65; VPCMPGTD = P66 M0F 0 0x66; VPCMPGTQ = P66 M38 0 0x37;
+
+    VPSLLW = P66 M0F 0 0xf1; VPSLLD = P66 M0F 0 0xf2; VPSLLQ = P66 M0F 0 0xf3;
+    VPSRLW = P66 M0F 0 0xd1; VPSRLD = P66 M0F 0 0xd2; VPSRLQ = P66 M0F 0 0xd3;
+    VPSRAW = P66 M0F 0 0xe1; VPSRAD = P66 M0F 0 0xe2;
+    VPSLLVD = P66 M38 0 0x47; VPSLLVQ = P66 M38 1 0x47; VPSRLVD = P66 M38 0 0x45; VPSRLVQ = P66 M38 1 0x45; VPSRAVD = P66 M38 0 0x46;
+
+    VPSHUFB = P66 M38 0 0x00; VPSHUFD = P66 M0F 0 0x70; VPSHUFHW = PF3 M0F 0 0x70; VPSHUFLW = PF2 M0F 0 0x70;
+    VSHUFPS = NP M0F 0 0xc6; VSHUFPD = P66 M0F 0 0xc6; VPALIGNR = P66 M3A 0 0x0f;
+    VUNPCKLPS = NP M0F 0 0x14; VUNPCKLPD = P66 M0F 0 0x14; VUNPCKHPS = NP M0F 0 0x15; VUNPCKHPD = P66 M0F 0 0x15;
+    VPUNPCKLBW = P66 M0F 0 0x60; VPUNPCKLWD = P66 M0F 0 0x61; VPUNPCKLDQ = P66 M0F 0 0x62; VPUNPCKLQDQ = P66 M0F 0 0x6c;
+    VPUNPCKHBW = P66 M0F 0 0x68; VPUNPCKHWD = P66 M0F 0 0x69; VPUNPCKHDQ = P66 M0F 0 0x6a; VPUNPCKHQDQ = P66 M0F 0 0x6d;
+    VPACKSSWB = P66 M0F 0 0x63; VPACKSSDW = P66 M0F 0 0x6b; VPACKUSWB = P66 M0F 0 0x67; VPACKUSDW = P66 M38 0 0x2b;
+    VPERMD = P66 M38 0 0x36; VPERMPS = P66 M38 0 0x16; VPERMQ = P66 M3A 1 0x00; VPERMPD = P66 M3A 1 0x01;
+    VPERM2F128 = P66 M3A 0 0x06; VPERM2I128 = P66 M3A 0 0x46;
+    VPERMILPSV = P66 M38 0 0x0c; VPERMILPDV = P66 M38 0 0x0d; VPERMILPS = P66 M3A 0 0x04; VPERMILPD = P66 M3A 0 0x05;
+    VBLENDPS = P66 M3A 0 0x0c; VBLENDPD = P66 M3A 0 0x0d; VPBLENDW = P66 M3A 0 0x0e; VPBLENDD = P66 M3A 0 0x02;
+    VBLENDVPS = P66 M3A 0 0x4a; VBLENDVPD = P66 M3A 0 0x4b; VPBLENDVB = P66 M3A 0 0x4c;
+
+    VBROADCASTSS = P66 M38 0 0x18; VBROADCASTSD = P66 M38 0 0x19; VBROADCASTF128 = P66 M38 0 0x1a; VBROADCASTI128 = P66 M38 0 0x5a;
+    VPBROADCASTB = P66 M38 0 0x78; VPBROADCASTW = P66 M38 0 0x79; VPBROADCASTD = P66 M38 0 0x58; VPBROADCASTQ = P66 M38 0 0x59;
+    VINSERTF128 = P66 M3A 0 0x18; VEXTRACTF128_ST = P66 M3A 0 0x19; VINSERTI128 = P66 M3A 0 0x38; VEXTRACTI128_ST = P66 M3A 0 0x39;
+    VPINSRB = P66 M3A 0 0x20; VPINSRW = P66 M0F 0 0xc4; VPINSRD = P66 M3A 0 0x22; VPINSRQ = P66 M3A 1 0x22;
+    VPEXTRB_ST = P66 M3A 0 0x14; VPEXTRW_ST = P66 M3A 0 0x15; VPEXTRD_ST = P66 M3A 0 0x16; VPEXTRQ_ST = P66 M3A 1 0x16;
+    VINSERTPS = P66 M3A 0 0x21; VEXTRACTPS_ST = P66 M3A 0 0x17;
+    VPMOVSXBW = P66 M38 0 0x20; VPMOVSXBD = P66 M38 0 0x21; VPMOVSXBQ = P66 M38 0 0x22;
+    VPMOVSXWD = P66 M38 0 0x23; VPMOVSXWQ = P66 M38 0 0x24; VPMOVSXDQ = P66 M38 0 0x25;
+    VPMOVZXBW = P66 M38 0 0x30; VPMOVZXBD = P66 M38 0 0x31; VPMOVZXBQ = P66 M38 0 0x32;
+    VPMOVZXWD = P66 M38 0 0x33; VPMOVZXWQ = P66 M38 0 0x34; VPMOVZXDQ = P66 M38 0 0x35;
+    VPMOVMSKB = P66 M0F 0 0xd7; VMOVMSKPS = NP M0F 0 0x50; VMOVMSKPD = P66 M0F 0 0x50;
+    VPMASKMOVD = P66 M38 0 0x8c; VPMASKMOVD_ST = P66 M38 0 0x8e; VPMASKMOVQ = P66 M38 1 0x8c; VPMASKMOVQ_ST = P66 M38 1 0x8e;
+    VMASKMOVPS = P66 M38 0 0x2c; VMASKMOVPS_ST = P66 M38 0 0x2e; VMASKMOVPD = P66 M38 0 0x2d; VMASKMOVPD_ST = P66 M38 0 0x2f;
+    VPGATHERDD = P66 M38 0 0x90; VPGATHERDQ = P66 M38 1 0x90; VPGATHERQD = P66 M38 0 0x91; VPGATHERQQ = P66 M38 1 0x91;
+    VGATHERDPS = P66 M38 0 0x92; VGATHERDPD = P66 M38 1 0x92; VGATHERQPS = P66 M38 0 0x93; VGATHERQPD = P66 M38 1 0x93;
+
+    VFMADD132PS = P66 M38 0 0x98; VFMADD132PD = P66 M38 1 0x98; VFMADD132SS = P66 M38 0 0x99; VFMADD132SD = P66 M38 1 0x99;
+    VFMADD213PS = P66 M38 0 0xa8; VFMADD213PD = P66 M38 1 0xa8; VFMADD213SS = P66 M38 0 0xa9; VFMADD213SD = P66 M38 1 0xa9;
+    VFMADD231PS = P66 M38 0 0xb8; VFMADD231PD = P66 M38 1 0xb8; VFMADD231SS = P66 M38 0 0xb9; VFMADD231SD = P66 M38 1 0xb9;
+    VFMSUB132PS = P66 M38 0 0x9a; VFMSUB132PD = P66 M38 1 0x9a; VFMSUB132SS = P66 M38 0 0x9b; VFMSUB132SD = P66 M38 1 0x9b;
+    VFMSUB213PS = P66 M38 0 0xaa; VFMSUB213PD = P66 M38 1 0xaa; VFMSUB213SS = P66 M38 0 0xab; VFMSUB213SD = P66 M38 1 0xab;
+    VFMSUB231PS = P66 M38 0 0xba; VFMSUB231PD = P66 M38 1 0xba; VFMSUB231SS = P66 M38 0 0xbb; VFMSUB231SD = P66 M38 1 0xbb;
+    VFNMADD132PS = P66 M38 0 0x9c; VFNMADD132PD = P66 M38 1 0x9c; VFNMADD132SS = P66 M38 0 0x9d; VFNMADD132SD = P66 M38 1 0x9d;
+    VFNMADD213PS = P66 M38 0 0xac; VFNMADD213PD = P66 M38 1 0xac; VFNMADD213SS = P66 M38 0 0xad; VFNMADD213SD = P66 M38 1 0xad;
+    VFNMADD231PS = P66 M38 0 0xbc; VFNMADD231PD = P66 M38 1 0xbc; VFNMADD231SS = P66 M38 0 0xbd; VFNMADD231SD = P66 M38 1 0xbd;
+    VFNMSUB132PS = P66 M38 0 0x9e; VFNMSUB132PD = P66 M38 1 0x9e; VFNMSUB132SS = P66 M38 0 0x9f; VFNMSUB132SD = P66 M38 1 0x9f;
+    VFNMSUB213PS = P66 M38 0 0xae; VFNMSUB213PD = P66 M38 1 0xae; VFNMSUB213SS = P66 M38 0 0xaf; VFNMSUB213SD = P66 M38 1 0xaf;
+    VFNMSUB231PS = P66 M38 0 0xbe; VFNMSUB231PD = P66 M38 1 0xbe; VFNMSUB231SS = P66 M38 0 0xbf; VFNMSUB231SD = P66 M38 1 0xbf;
+    VFMADDSUB213PS = P66 M38 0 0xa6; VFMADDSUB213PD = P66 M38 1 0xa6; VFMSUBADD213PS = P66 M38 0 0xa7; VFMSUBADD213PD = P66 M38 1 0xa7;
+
+    ANDN = NP M38 0 0xf2; PDEP = PF2 M38 0 0xf5; PEXT = PF3 M38 0 0xf5; MULX = PF2 M38 0 0xf6;
+    BZHI = NP M38 0 0xf5; BEXTR = NP M38 0 0xf7; SHLX = P66 M38 0 0xf7; SARX = PF3 M38 0 0xf7; SHRX = PF2 M38 0 0xf7;
+    RORX = PF2 M3A 0 0xf0; BLS = NP M38 0 0xf3;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum VShift {
+    Wrl = 0x71 & 15 | 2 << 4,
+    Wra = 0x71 & 15 | 4 << 4,
+    Wll = 0x71 & 15 | 6 << 4,
+    Drl = 0x72 & 15 | 2 << 4,
+    Dra = 0x72 & 15 | 4 << 4,
+    Dll = 0x72 & 15 | 6 << 4,
+    Qrl = 0x73 & 15 | 2 << 4,
+    Qll = 0x73 & 15 | 6 << 4,
+    BytesRight = 0x73 & 15 | 3 << 4,
+    BytesLeft = 0x73 & 15 | 7 << 4,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Bls {
+    R = 1,
+    Msk = 2,
+    I = 3,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+enum FixKind {
+    Jmp,
+    Jcc,
+    ShortBack,
+    Rel32,
+    Align,
+}
+#[derive(Clone, Copy, Debug)]
+struct Fix {
+    at: u32,
+    label: u32,
+    kind: FixKind,
+    extra: i8,
+    saved: i8,
+}
+
+#[derive(Default)]
+pub struct Asm {
+    pub buf: Vec<u8>,
+    pub rodata: Vec<u8>,
+    pub rodata_align: u32,
+    pub relocs: Vec<Reloc>,
+    pub traps: Vec<(u32, TrapCode, Span)>,
+    pub lines: Vec<(u32, Span)>,
+    labels: Vec<u32>,
+    fixes: Vec<Fix>,
+    label_relocs: Vec<u32>,
+    tables: Vec<(u32, Label)>,
+    consts: Vec<(u32, u32)>,
+    slack: Vec<i32>,
+    align_log2: u8,
+    last_align: u32,
+}
+
+const UNBOUND: u32 = u32::MAX;
+const MAX_INST: usize = 32;
+const CONST_WINDOW: usize = 16;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ByteRegs {
+    None,
+    Rm,
+    Both,
+}
+impl ByteRegs {
+    #[inline(always)]
+    fn rm(sz: Sz) -> ByteRegs {
+        if sz == Sz::B { ByteRegs::Rm } else { ByteRegs::None }
+    }
+    #[inline(always)]
+    fn both(sz: Sz) -> ByteRegs {
+        if sz == Sz::B { ByteRegs::Both } else { ByteRegs::None }
+    }
+}
+
+struct Cursor(*mut u8);
+impl Cursor {
+    #[inline(always)]
+    unsafe fn byte(&mut self, b: u8) {
+        unsafe {
+            *self.0 = b;
+            self.0 = self.0.add(1);
+        }
+    }
+    #[inline(always)]
+    unsafe fn byte_if(&mut self, b: u8, on: bool) {
+        unsafe {
+            *self.0 = b;
+            self.0 = self.0.add(on as usize);
+        }
+    }
+    #[inline(always)]
+    unsafe fn imm(&mut self, v: i64, n: usize) {
+        unsafe {
+            if n <= 4 {
+                (self.0 as *mut u32).write_unaligned((v as u32).to_le());
+            } else {
+                (self.0 as *mut u64).write_unaligned((v as u64).to_le());
+            }
+            self.0 = self.0.add(n);
+        }
+    }
+}
+
+fn push_nops(buf: &mut Vec<u8>, mut n: usize) {
+    const NOPS: [&[u8]; 10] = [
+        &[],
+        &[0x90],
+        &[0x66, 0x90],
+        &[0x0f, 0x1f, 0x00],
+        &[0x0f, 0x1f, 0x40, 0x00],
+        &[0x0f, 0x1f, 0x44, 0x00, 0x00],
+        &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
+        &[0x0f, 0x1f, 0x80, 0, 0, 0, 0],
+        &[0x0f, 0x1f, 0x84, 0x00, 0, 0, 0, 0],
+        &[0x66, 0x0f, 0x1f, 0x84, 0x00, 0, 0, 0, 0],
+    ];
+    while n > 0 {
+        let k = n.min(9);
+        buf.extend_from_slice(NOPS[k]);
+        n -= k;
+    }
+}
+
+impl Asm {
+    pub fn new() -> Asm {
+        Asm::default()
+    }
+    #[inline]
+    pub fn pos(&self) -> u32 {
+        self.buf.len() as u32
+    }
+    #[inline(always)]
+    fn begin(&mut self) -> Cursor {
+        self.buf.reserve(MAX_INST);
+        unsafe { Cursor(self.buf.as_mut_ptr().add(self.buf.len())) }
+    }
+    #[inline(always)]
+    fn end(&mut self, c: Cursor) {
+        unsafe {
+            let n = c.0.offset_from(self.buf.as_ptr()) as usize;
+            debug_assert!(n <= self.buf.capacity());
+            self.buf.set_len(n);
+        }
+    }
+
+    #[inline(always)]
+    fn modrm(&mut self, c: &mut Cursor, reg: u8, rm: Rm, imm_len: usize) {
+        unsafe {
+            match rm {
+                Rm::R(r) => c.byte(0xc0 | (reg & 7) << 3 | r.0 & 7),
+                Rm::M(m) => self.modrm_mem(c, (reg & 7) << 3, m, imm_len),
+            }
+        }
+    }
+    #[inline]
+    fn modrm_mem(&mut self, c: &mut Cursor, reg: u8, m: Mem, imm_len: usize) {
+        unsafe {
+            if m.base < 16 && m.link == Link::None {
+                let b = m.base & 7;
+                let md = if m.disp == 0 && b != 5 {
+                    0
+                } else if m.disp == m.disp as i8 as i32 {
+                    1
+                } else {
+                    2u8
+                };
+                if m.index == NO_REG && b != 4 {
+                    c.byte(md << 6 | reg | b);
+                } else {
+                    c.byte(md << 6 | reg | 4);
+                    let i = if m.index == NO_REG { 4 } else { m.index & 7 };
+                    c.byte(m.scale_log2 << 6 | i << 3 | b);
+                }
+                c.imm(m.disp as i64, [0, 1, 4][md as usize]);
+                return;
+            }
+            if m.base == RIP {
+                c.byte(reg | 5);
+                self.link_field(c, m, RelocKind::Pc32, m.disp as i64 - 4 - imm_len as i64);
+                return;
+            }
+            let i = if m.index == NO_REG { 4 } else { m.index & 7 };
+            let (md, b) = if m.base == NO_REG { (0, 5) } else { (2, m.base & 7) };
+            c.byte(md << 6 | reg | 4);
+            c.byte(m.scale_log2 << 6 | i << 3 | b);
+            if m.link == Link::None {
+                c.imm(m.disp as i64, 4);
+            } else {
+                self.link_field(c, m, RelocKind::Abs32, m.disp as i64);
+            }
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn link_label(&mut self, at: u32, label: u32, kind: RelocKind, addend: i64) {
+        if kind == RelocKind::Pc32 {
+            self.fixes.push(Fix { at, label, kind: FixKind::Rel32, extra: addend as i8, saved: 0 });
+        } else {
+            self.label_relocs.push(self.relocs.len() as u32);
+            self.relocs.push(Reloc { offset: at, kind, target: RelocTarget::Code(label), addend });
+        }
+    }
+    #[inline]
+    unsafe fn link_field(&mut self, c: &mut Cursor, m: Mem, kind: RelocKind, addend: i64) {
+        let offset = unsafe { c.0.offset_from(self.buf.as_ptr()) } as u32;
+        let target = match m.link {
+            Link::Func => RelocTarget::Sym(Sym::Func(dream_ir::FuncId(m.target))),
+            Link::Global => RelocTarget::Sym(Sym::Global(dream_ir::GlobalId(m.target))),
+            Link::Rodata => RelocTarget::Rodata(m.target),
+            Link::Label | Link::None => {
+                debug_assert!(m.link == Link::Label);
+                self.link_label(offset, m.target, kind, addend);
+                unsafe { c.imm(0, 4) };
+                return;
+            }
+        };
+        self.relocs.push(Reloc { offset, kind, target, addend });
+        unsafe { c.imm(0, 4) };
+    }
+    #[inline(always)]
+    fn rm_bits(rm: Rm) -> (u8, u8) {
+        match rm {
+            Rm::R(r) => (0, r.0 >> 3 & 1),
+            Rm::M(m) => ((m.index < 32) as u8 & m.index >> 3, (m.base < 16) as u8 & m.base >> 3),
+        }
+    }
+
+    #[inline(always)]
+    fn legacy(&mut self, o: u32, sz: Sz, bytes: ByteRegs, reg: u8, rm: Rm, imm: i64, imm_len: usize) {
+        let mut c = self.begin();
+        unsafe {
+            c.byte_if(0x66, sz == Sz::W);
+            let pp = o >> 10 & 3;
+            c.byte_if([0, 0x66, 0xf3, 0xf2][pp as usize], pp != 0);
+            let (x, b) = Self::rm_bits(rm);
+            let rex = 0x40 | ((sz == Sz::Q) as u8) << 3 | (reg >> 3 & 1) << 2 | x << 1 | b;
+            let low_byte = bytes != ByteRegs::None && matches!(rm, Rm::R(r) if r.0 & 0xc == 4) || bytes == ByteRegs::Both && reg & 0xc == 4;
+            c.byte_if(rex, rex != 0x40 || low_byte);
+            let map = o >> 8 & 3;
+            c.byte_if(0x0f, map != M1);
+            c.byte_if(if map == M38 { 0x38 } else { 0x3a }, map >= M38);
+            c.byte(o as u8);
+            self.modrm(&mut c, reg, rm, imm_len);
+            c.imm(imm, imm_len);
+        }
+        self.end(c);
+    }
+    #[inline(always)]
+    fn wide_op(sz: Sz) -> u32 {
+        (sz != Sz::B) as u32
+    }
+    #[inline(always)]
+    fn imm_size(sz: Sz) -> usize {
+        match sz {
+            Sz::B => 1,
+            Sz::W => 2,
+            _ => 4,
+        }
+    }
+
+    #[inline]
+    pub fn alu(&mut self, o: Alu, sz: Sz, dst: Reg, src: impl Into<Rm>) {
+        self.legacy((o as u32) << 3 | 2 | Self::wide_op(sz), sz, ByteRegs::both(sz), dst.0, src.into(), 0, 0);
+    }
+    #[inline]
+    pub fn alu_mr(&mut self, o: Alu, sz: Sz, dst: impl Into<Rm>, src: Reg) {
+        self.legacy((o as u32) << 3 | Self::wide_op(sz), sz, ByteRegs::both(sz), src.0, dst.into(), 0, 0);
+    }
+    #[inline]
+    pub fn alu_imm(&mut self, o: Alu, sz: Sz, dst: impl Into<Rm>, imm: i32) {
+        let dst = dst.into();
+        if sz == Sz::B {
+            self.legacy(0x80, sz, ByteRegs::Rm, o as u8, dst, imm as i64, 1);
+        } else if imm == imm as i8 as i32 {
+            self.legacy(0x83, sz, ByteRegs::None, o as u8, dst, imm as i64, 1);
+        } else if matches!(dst, Rm::R(Reg::RAX)) {
+            self.acc_imm((o as u8) << 3 | 5, sz, imm);
+        } else {
+            self.legacy(0x81, sz, ByteRegs::None, o as u8, dst, imm as i64, Self::imm_size(sz));
+        }
+    }
+    #[inline]
+    fn acc_imm(&mut self, o: u8, sz: Sz, imm: i32) {
+        let mut c = self.begin();
+        unsafe {
+            c.byte_if(0x66, sz == Sz::W);
+            c.byte_if(0x48, sz == Sz::Q);
+            c.byte(o);
+            c.imm(imm as i64, Self::imm_size(sz));
+        }
+        self.end(c);
+    }
+    #[inline]
+    pub fn test(&mut self, sz: Sz, a: impl Into<Rm>, b: Reg) {
+        self.legacy(0x84 | Self::wide_op(sz), sz, ByteRegs::both(sz), b.0, a.into(), 0, 0);
+    }
+    #[inline]
+    pub fn test_imm(&mut self, sz: Sz, a: impl Into<Rm>, imm: i32) {
+        let a = a.into();
+        if a == Rm::R(Reg::RAX) {
+            return self.acc_imm(0xa8 | Self::wide_op(sz) as u8, sz, imm);
+        }
+        self.legacy(0xf6 | Self::wide_op(sz), sz, ByteRegs::rm(sz), 0, a, imm as i64, Self::imm_size(sz));
+    }
+
+    #[inline]
+    pub fn mov(&mut self, sz: Sz, dst: Reg, src: impl Into<Rm>) {
+        self.legacy(0x8a | Self::wide_op(sz), sz, ByteRegs::both(sz), dst.0, src.into(), 0, 0);
+    }
+    #[inline]
+    pub fn mov_store(&mut self, sz: Sz, dst: Mem, src: Reg) {
+        self.legacy(0x88 | Self::wide_op(sz), sz, ByteRegs::both(sz), src.0, Rm::M(dst), 0, 0);
+    }
+    #[inline]
+    pub fn mov_store_imm(&mut self, sz: Sz, dst: Mem, imm: i32) {
+        self.legacy(0xc6 | Self::wide_op(sz), sz, ByteRegs::None, 0, Rm::M(dst), imm as i64, Self::imm_size(sz));
+    }
+    #[inline]
+    pub fn mov_imm(&mut self, dst: Reg, imm: i64) {
+        if imm == imm as u32 as i64 {
+            let mut c = self.begin();
+            unsafe {
+                c.byte_if(0x41, dst.0 >= 8);
+                c.byte(0xb8 | dst.0 & 7);
+                c.imm(imm, 4);
+            }
+            self.end(c);
+        } else if imm == imm as i32 as i64 {
+            self.legacy(0xc7, Sz::Q, ByteRegs::None, 0, Rm::R(dst), imm, 4);
+        } else {
+            self.movabs(dst, imm);
+        }
+    }
+    #[inline]
+    pub fn movabs(&mut self, dst: Reg, imm: i64) {
+        let mut c = self.begin();
+        unsafe {
+            c.byte(0x48 | dst.0 >> 3);
+            c.byte(0xb8 | dst.0 & 7);
+            c.imm(imm, 8);
+        }
+        self.end(c);
+    }
+    #[inline]
+    pub fn zero(&mut self, dst: Reg) {
+        self.alu(Alu::Xor, Sz::D, dst, dst);
+    }
+    pub fn mov_addr(&mut self, dst: Reg, target: RelocTarget, addend: i64) {
+        let mut c = self.begin();
+        unsafe {
+            c.byte_if(0x41, dst.0 >= 8);
+            c.byte(0xb8 | dst.0 & 7);
+            let offset = c.0.offset_from(self.buf.as_ptr()) as u32;
+            self.relocs.push(Reloc { offset, kind: RelocKind::Abs32, target, addend });
+            c.imm(0, 4);
+        }
+        self.end(c);
+    }
+    pub fn movabs_addr(&mut self, dst: Reg, target: RelocTarget, addend: i64) {
+        self.movabs(dst, 0);
+        let offset = self.pos() - 8;
+        self.relocs.push(Reloc { offset, kind: RelocKind::Abs64, target, addend });
+    }
+    #[inline]
+    pub fn movzx(&mut self, from: Sz, dst: Reg, src: impl Into<Rm>) {
+        match from {
+            Sz::B => self.legacy(op(NP, M0F, 0xb6), Sz::D, ByteRegs::Rm, dst.0, src.into(), 0, 0),
+            Sz::W => self.legacy(op(NP, M0F, 0xb7), Sz::D, ByteRegs::None, dst.0, src.into(), 0, 0),
+            Sz::D => self.legacy(0x8b, Sz::D, ByteRegs::None, dst.0, src.into(), 0, 0),
+            Sz::Q => self.legacy(0x8b, Sz::Q, ByteRegs::None, dst.0, src.into(), 0, 0),
+        }
+    }
+    #[inline]
+    pub fn movsx(&mut self, from: Sz, to: Sz, dst: Reg, src: impl Into<Rm>) {
+        match from {
+            Sz::B => self.legacy(op(NP, M0F, 0xbe), to, ByteRegs::Rm, dst.0, src.into(), 0, 0),
+            Sz::W => self.legacy(op(NP, M0F, 0xbf), to, ByteRegs::None, dst.0, src.into(), 0, 0),
+            Sz::D if to == Sz::Q => self.legacy(0x63, Sz::Q, ByteRegs::None, dst.0, src.into(), 0, 0),
+            _ => self.legacy(0x8b, to, ByteRegs::None, dst.0, src.into(), 0, 0),
+        }
+    }
+    #[inline]
+    pub fn movbe(&mut self, sz: Sz, dst: Reg, src: Mem) {
+        self.legacy(op(NP, M38, 0xf0), sz, ByteRegs::None, dst.0, Rm::M(src), 0, 0);
+    }
+    #[inline]
+    pub fn movbe_store(&mut self, sz: Sz, dst: Mem, src: Reg) {
+        self.legacy(op(NP, M38, 0xf1), sz, ByteRegs::None, src.0, Rm::M(dst), 0, 0);
+    }
+    #[inline]
+    pub fn movnti(&mut self, sz: Sz, dst: Mem, src: Reg) {
+        self.legacy(op(NP, M0F, 0xc3), sz, ByteRegs::None, src.0, Rm::M(dst), 0, 0);
+    }
+    pub fn mov_fs(&mut self, dst: Reg, disp: i32) {
+        self.byte(0x64);
+        self.mov(Sz::Q, dst, Mem::abs(disp));
+    }
+    pub fn wrfsbase(&mut self, src: Reg) {
+        self.legacy(op(PF3, M0F, 0xae), Sz::Q, ByteRegs::None, 2, Rm::R(src), 0, 0);
+    }
+    #[inline]
+    pub fn lea(&mut self, sz: Sz, dst: Reg, m: Mem) {
+        self.legacy(0x8d, sz, ByteRegs::None, dst.0, Rm::M(m), 0, 0);
+    }
+    #[inline]
+    pub fn xchg(&mut self, sz: Sz, m: impl Into<Rm>, r: Reg) {
+        self.legacy(0x86 | Self::wide_op(sz), sz, ByteRegs::both(sz), r.0, m.into(), 0, 0);
+    }
+
+    #[inline]
+    pub fn imul(&mut self, sz: Sz, dst: Reg, src: impl Into<Rm>) {
+        self.legacy(op(NP, M0F, 0xaf), sz, ByteRegs::None, dst.0, src.into(), 0, 0);
+    }
+    #[inline]
+    pub fn imul_imm(&mut self, sz: Sz, dst: Reg, src: impl Into<Rm>, imm: i32) {
+        if imm == imm as i8 as i32 {
+            self.legacy(0x6b, sz, ByteRegs::None, dst.0, src.into(), imm as i64, 1);
+        } else {
+            self.legacy(0x69, sz, ByteRegs::None, dst.0, src.into(), imm as i64, Self::imm_size(sz));
+        }
+    }
+    #[inline]
+    pub fn unary(&mut self, o: Un1, sz: Sz, rm: impl Into<Rm>) {
+        self.legacy(0xf6 | Self::wide_op(sz), sz, ByteRegs::rm(sz), o as u8, rm.into(), 0, 0);
+    }
+    #[inline]
+    pub fn inc(&mut self, sz: Sz, rm: impl Into<Rm>) {
+        self.legacy(0xfe | Self::wide_op(sz), sz, ByteRegs::rm(sz), 0, rm.into(), 0, 0);
+    }
+    #[inline]
+    pub fn dec(&mut self, sz: Sz, rm: impl Into<Rm>) {
+        self.legacy(0xfe | Self::wide_op(sz), sz, ByteRegs::rm(sz), 1, rm.into(), 0, 0);
+    }
+    #[inline]
+    pub fn sign_extend_acc(&mut self, sz: Sz) {
+        match sz {
+            Sz::Q => self.bytes(&[0x48, 0x99]),
+            Sz::W => self.bytes(&[0x66, 0x99]),
+            _ => self.byte(0x99),
+        }
+    }
+    #[inline]
+    pub fn shift_imm(&mut self, o: Shift, sz: Sz, rm: impl Into<Rm>, imm: u8) {
+        if imm == 1 {
+            self.legacy(0xd0 | Self::wide_op(sz), sz, ByteRegs::rm(sz), o as u8, rm.into(), 0, 0);
+        } else {
+            self.legacy(0xc0 | Self::wide_op(sz), sz, ByteRegs::rm(sz), o as u8, rm.into(), imm as i64, 1);
+        }
+    }
+    #[inline]
+    pub fn shift_cl(&mut self, o: Shift, sz: Sz, rm: impl Into<Rm>) {
+        self.legacy(0xd2 | Self::wide_op(sz), sz, ByteRegs::rm(sz), o as u8, rm.into(), 0, 0);
+    }
+    #[inline]
+    pub fn shld_imm(&mut self, sz: Sz, dst: impl Into<Rm>, src: Reg, imm: u8) {
+        self.legacy(op(NP, M0F, 0xa4), sz, ByteRegs::None, src.0, dst.into(), imm as i64, 1);
+    }
+    #[inline]
+    pub fn shrd_imm(&mut self, sz: Sz, dst: impl Into<Rm>, src: Reg, imm: u8) {
+        self.legacy(op(NP, M0F, 0xac), sz, ByteRegs::None, src.0, dst.into(), imm as i64, 1);
+    }
+    #[inline]
+    pub fn shld_cl(&mut self, sz: Sz, dst: impl Into<Rm>, src: Reg) {
+        self.legacy(op(NP, M0F, 0xa5), sz, ByteRegs::None, src.0, dst.into(), 0, 0);
+    }
+    #[inline]
+    pub fn shrd_cl(&mut self, sz: Sz, dst: impl Into<Rm>, src: Reg) {
+        self.legacy(op(NP, M0F, 0xad), sz, ByteRegs::None, src.0, dst.into(), 0, 0);
+    }
+    #[inline]
+    pub fn bt(&mut self, o: Bt, sz: Sz, rm: impl Into<Rm>, bit: Reg) {
+        self.legacy(op(NP, M0F, 0x83 | (o as u32) << 3), sz, ByteRegs::None, bit.0, rm.into(), 0, 0);
+    }
+    #[inline]
+    pub fn bt_imm(&mut self, o: Bt, sz: Sz, rm: impl Into<Rm>, bit: u8) {
+        self.legacy(op(NP, M0F, 0xba), sz, ByteRegs::None, o as u8, rm.into(), bit as i64, 1);
+    }
+    #[inline]
+    pub fn popcnt(&mut self, sz: Sz, dst: Reg, src: impl Into<Rm>) {
+        self.legacy(op(PF3, M0F, 0xb8), sz, ByteRegs::None, dst.0, src.into(), 0, 0);
+    }
+    #[inline]
+    pub fn lzcnt(&mut self, sz: Sz, dst: Reg, src: impl Into<Rm>) {
+        self.legacy(op(PF3, M0F, 0xbd), sz, ByteRegs::None, dst.0, src.into(), 0, 0);
+    }
+    #[inline]
+    pub fn tzcnt(&mut self, sz: Sz, dst: Reg, src: impl Into<Rm>) {
+        self.legacy(op(PF3, M0F, 0xbc), sz, ByteRegs::None, dst.0, src.into(), 0, 0);
+    }
+    #[inline]
+    pub fn adcx(&mut self, sz: Sz, dst: Reg, src: impl Into<Rm>) {
+        self.legacy(op(P66, M38, 0xf6), sz.at_least_d(), ByteRegs::None, dst.0, src.into(), 0, 0);
+    }
+    #[inline]
+    pub fn adox(&mut self, sz: Sz, dst: Reg, src: impl Into<Rm>) {
+        self.legacy(op(PF3, M38, 0xf6), sz.at_least_d(), ByteRegs::None, dst.0, src.into(), 0, 0);
+    }
+    #[inline]
+    pub fn crc32(&mut self, from: Sz, dst: Reg, src: impl Into<Rm>) {
+        self.legacy(op(PF2, M38, 0xf0 | Self::wide_op(from)), from, ByteRegs::rm(from), dst.0, src.into(), 0, 0);
+    }
+    #[inline]
+    pub fn bswap(&mut self, sz: Sz, r: Reg) {
+        let mut c = self.begin();
+        unsafe {
+            let rex = 0x40 | ((sz == Sz::Q) as u8) << 3 | r.0 >> 3;
+            c.byte_if(rex, rex != 0x40);
+            c.byte(0x0f);
+            c.byte(0xc8 | r.0 & 7);
+        }
+        self.end(c);
+    }
+    #[inline]
+    pub fn setcc(&mut self, cc: Cond, dst: impl Into<Rm>) {
+        self.legacy(op(NP, M0F, 0x90 | cc as u32), Sz::D, ByteRegs::Rm, 0, dst.into(), 0, 0);
+    }
+    #[inline]
+    pub fn cmov(&mut self, cc: Cond, sz: Sz, dst: Reg, src: impl Into<Rm>) {
+        self.legacy(op(NP, M0F, 0x40 | cc as u32), sz.at_least_d(), ByteRegs::None, dst.0, src.into(), 0, 0);
+    }
+
+    #[inline]
+    pub fn lock(&mut self) {
+        self.byte(0xf0);
+    }
+    #[inline]
+    pub fn cmpxchg(&mut self, sz: Sz, m: impl Into<Rm>, new: Reg) {
+        self.legacy(op(NP, M0F, 0xb0 | Self::wide_op(sz)), sz, ByteRegs::both(sz), new.0, m.into(), 0, 0);
+    }
+    #[inline]
+    pub fn cmpxchg16b(&mut self, m: Mem) {
+        self.legacy(op(NP, M0F, 0xc7), Sz::Q, ByteRegs::None, 1, Rm::M(m), 0, 0);
+    }
+    #[inline]
+    pub fn xadd(&mut self, sz: Sz, m: impl Into<Rm>, r: Reg) {
+        self.legacy(op(NP, M0F, 0xc0 | Self::wide_op(sz)), sz, ByteRegs::both(sz), r.0, m.into(), 0, 0);
+    }
+    pub fn prefetch(&mut self, kind: Prefetch, m: Mem) {
+        self.legacy(op(NP, M0F, 0x18), Sz::D, ByteRegs::None, kind as u8, Rm::M(m), 0, 0);
+    }
+    pub fn prefetchw(&mut self, m: Mem) {
+        self.legacy(op(NP, M0F, 0x0d), Sz::D, ByteRegs::None, 1, Rm::M(m), 0, 0);
+    }
+
+    #[inline]
+    pub fn byte(&mut self, b: u8) {
+        self.buf.push(b);
+    }
+    #[inline]
+    pub fn bytes(&mut self, b: &[u8]) {
+        self.buf.extend_from_slice(b);
+    }
+    #[inline]
+    pub fn push(&mut self, r: Reg) {
+        let mut c = self.begin();
+        unsafe {
+            c.byte_if(0x41, r.0 >= 8);
+            c.byte(0x50 | r.0 & 7);
+        }
+        self.end(c);
+    }
+    #[inline]
+    pub fn pop(&mut self, r: Reg) {
+        let mut c = self.begin();
+        unsafe {
+            c.byte_if(0x41, r.0 >= 8);
+            c.byte(0x58 | r.0 & 7);
+        }
+        self.end(c);
+    }
+    #[inline]
+    pub fn push_rm(&mut self, rm: impl Into<Rm>) {
+        self.legacy(0xff, Sz::D, ByteRegs::None, 6, rm.into(), 0, 0);
+    }
+    pub fn push_imm(&mut self, imm: i32) {
+        let mut c = self.begin();
+        unsafe {
+            if imm == imm as i8 as i32 {
+                c.byte(0x6a);
+                c.imm(imm as i64, 1);
+            } else {
+                c.byte(0x68);
+                c.imm(imm as i64, 4);
+            }
+        }
+        self.end(c);
+    }
+    #[inline]
+    pub fn ret(&mut self) {
+        self.byte(0xc3);
+    }
+    #[inline]
+    pub fn ud2(&mut self) {
+        self.bytes(&[0x0f, 0x0b]);
+    }
+    pub fn trap(&mut self, code: TrapCode, span: Span) {
+        self.traps.push((self.pos(), code, span));
+        self.ud2();
+    }
+    pub fn int3(&mut self) {
+        self.byte(0xcc);
+    }
+    #[inline]
+    pub fn stc(&mut self) {
+        self.byte(0xf9);
+    }
+    #[inline]
+    pub fn clc(&mut self) {
+        self.byte(0xf8);
+    }
+    pub fn cmc(&mut self) {
+        self.byte(0xf5);
+    }
+    pub fn syscall(&mut self) {
+        self.bytes(&[0x0f, 0x05]);
+    }
+    pub fn mfence(&mut self) {
+        self.bytes(&[0x0f, 0xae, 0xf0]);
+    }
+    pub fn lfence(&mut self) {
+        self.bytes(&[0x0f, 0xae, 0xe8]);
+    }
+    pub fn sfence(&mut self) {
+        self.bytes(&[0x0f, 0xae, 0xf8]);
+    }
+    pub fn pause(&mut self) {
+        self.bytes(&[0xf3, 0x90]);
+    }
+    pub fn rdtsc(&mut self) {
+        self.bytes(&[0x0f, 0x31]);
+    }
+    pub fn rdtscp(&mut self) {
+        self.bytes(&[0x0f, 0x01, 0xf9]);
+    }
+    pub fn cpuid(&mut self) {
+        self.bytes(&[0x0f, 0xa2]);
+    }
+    pub fn rep_movs(&mut self, sz: Sz) {
+        self.string_op(0xa4, sz);
+    }
+    pub fn rep_stos(&mut self, sz: Sz) {
+        self.string_op(0xaa, sz);
+    }
+    fn string_op(&mut self, o: u8, sz: Sz) {
+        self.byte(0xf3);
+        match sz {
+            Sz::B => {}
+            Sz::W => self.byte(0x66),
+            Sz::D => {}
+            Sz::Q => self.byte(0x48),
+        }
+        self.byte(o | (sz != Sz::B) as u8);
+    }
+    pub fn nops(&mut self, n: usize) {
+        push_nops(&mut self.buf, n);
+    }
+
+    #[inline]
+    pub fn jmp_rm(&mut self, rm: impl Into<Rm>) {
+        self.legacy(0xff, Sz::D, ByteRegs::None, 4, rm.into(), 0, 0);
+    }
+    #[inline]
+    pub fn call_rm(&mut self, rm: impl Into<Rm>) {
+        self.legacy(0xff, Sz::D, ByteRegs::None, 2, rm.into(), 0, 0);
+    }
+    #[inline]
+    pub fn call(&mut self, s: Sym) {
+        self.branch_sym(0xe8, s);
+    }
+    #[inline]
+    pub fn jmp_sym(&mut self, s: Sym) {
+        self.branch_sym(0xe9, s);
+    }
+    #[inline]
+    fn branch_sym(&mut self, o: u8, s: Sym) {
+        let mut c = self.begin();
+        unsafe {
+            c.byte(o);
+            c.imm(0, 4);
+        }
+        self.relocs.push(Reloc { offset: self.pos() + 1, kind: RelocKind::Pc32, target: RelocTarget::Sym(s), addend: -4 });
+        self.end(c);
+    }
+    pub fn jcc_sym(&mut self, cc: Cond, s: Sym) {
+        self.bytes(&[0x0f, 0x80 | cc as u8, 0, 0, 0, 0]);
+        self.relocs.push(Reloc { offset: self.pos() - 4, kind: RelocKind::Pc32, target: RelocTarget::Sym(s), addend: -4 });
+    }
+
+    #[inline]
+    pub fn label(&mut self) -> Label {
+        self.labels.push(UNBOUND);
+        Label(self.labels.len() as u32 - 1)
+    }
+    pub fn labels(&mut self, n: usize) -> Label {
+        let first = self.labels.len() as u32;
+        self.labels.resize(first as usize + n, UNBOUND);
+        Label(first)
+    }
+    #[inline]
+    pub fn bind(&mut self, l: Label) {
+        debug_assert_eq!(self.labels[l.0 as usize], UNBOUND, "label bound twice");
+        self.labels[l.0 as usize] = self.buf.len() as u32;
+    }
+    #[inline]
+    pub fn bound(&self, l: Label) -> Option<u32> {
+        let p = self.labels[l.0 as usize];
+        if p == UNBOUND { None } else { Some(p) }
+    }
+    #[inline]
+    pub fn jmp(&mut self, l: Label) {
+        self.branch(l, FixKind::Jmp, 0xeb, 0xe9, 0);
+    }
+    #[inline]
+    pub fn jcc(&mut self, cc: Cond, l: Label) {
+        self.branch(l, FixKind::Jcc, 0x70 | cc as u8, 0x0f, 0x80 | cc as u8);
+    }
+    #[inline]
+    fn branch(&mut self, l: Label, kind: FixKind, short: u8, near0: u8, near1: u8) {
+        let at = self.buf.len() as u32;
+        let to = self.labels[l.0 as usize];
+        let mut c = self.begin();
+        let back = to != UNBOUND && to >= self.last_align && at - to <= 126;
+        unsafe {
+            if back {
+                c.byte(short);
+                c.byte((to as i32 - at as i32 - 2) as u8);
+            } else {
+                c.byte(near0);
+                c.byte_if(near1, kind == FixKind::Jcc);
+                c.imm(0, 4);
+            }
+        }
+        self.end(c);
+        self.fixes.push(Fix { at, label: l.0, kind: if back { FixKind::ShortBack } else { kind }, extra: 0, saved: 0 });
+    }
+    pub fn align(&mut self, log2: u8) {
+        let at = self.buf.len();
+        let pad = at.wrapping_neg() & ((1 << log2) - 1);
+        self.nops(pad);
+        self.last_align = self.pos();
+        self.align_log2 = self.align_log2.max(log2);
+        self.fixes.push(Fix { at: at as u32, label: pad as u32, kind: FixKind::Align, extra: log2 as i8, saved: 0 });
+    }
+
+    pub fn const_data(&mut self, bytes: &[u8], align: u32) -> u32 {
+        let recent = self.consts.len().saturating_sub(CONST_WINDOW);
+        for &(off, len) in &self.consts[recent..] {
+            if len as usize >= bytes.len() && off & (align - 1) == 0 && self.rodata[off as usize..][..bytes.len()] == *bytes {
+                return off;
+            }
+        }
+        self.rodata.resize(self.rodata.len().next_multiple_of(align as usize), 0);
+        self.rodata_align = self.rodata_align.max(align);
+        let off = self.rodata.len() as u32;
+        self.rodata.extend_from_slice(bytes);
+        self.consts.push((off, bytes.len() as u32));
+        off
+    }
+    pub fn jump_table(&mut self, targets: impl IntoIterator<Item = Label>) -> u32 {
+        self.rodata.resize(self.rodata.len().next_multiple_of(8), 0);
+        self.rodata_align = self.rodata_align.max(8);
+        let off = self.rodata.len() as u32;
+        for l in targets {
+            self.tables.push((self.rodata.len() as u32, l));
+            self.rodata.extend_from_slice(&[0; 8]);
+        }
+        off
+    }
+    #[inline]
+    pub fn line(&mut self, span: Span) {
+        let p = self.pos();
+        match self.lines.last_mut() {
+            Some(l) if l.1 == span => {}
+            Some(l) if l.0 == p => l.1 = span,
+            _ => self.lines.push((p, span)),
+        }
+    }
+
+    #[inline(always)]
+    fn vex(&mut self, o: Vop, l: L, reg: u8, v: u8, rm: Rm, imm: u8, imm_len: usize) {
+        let mut c = self.begin();
+        let (x, b) = Self::rm_bits(rm);
+        let map = o.0 >> 8 & 3;
+        let w = (o.0 >> 12 & 1) as u8;
+        let tail = (!v & 15) << 3 | (l as u8) << 2 | (o.0 >> 10 & 3) as u8;
+        let r = (!reg >> 3 & 1) << 7;
+        unsafe {
+            if map == M0F && x | b | w == 0 {
+                c.byte(0xc5);
+                c.byte(r | tail);
+            } else {
+                c.byte(0xc4);
+                c.byte(r | (x ^ 1) << 6 | (b ^ 1) << 5 | map as u8);
+                c.byte(w << 7 | tail);
+            }
+            c.byte(o.0 as u8);
+            self.modrm(&mut c, reg, rm, imm_len);
+            c.byte_if(imm, imm_len != 0);
+        }
+        self.end(c);
+    }
+    #[inline]
+    pub fn v2(&mut self, o: Vop, l: L, dst: Reg, src: impl Into<Rm>) {
+        self.vex(o, l, dst.0, 0, src.into(), 0, 0);
+    }
+    #[inline]
+    pub fn v2i(&mut self, o: Vop, l: L, dst: Reg, src: impl Into<Rm>, imm: u8) {
+        self.vex(o, l, dst.0, 0, src.into(), imm, 1);
+    }
+    #[inline]
+    pub fn v_st(&mut self, o: Vop, l: L, dst: impl Into<Rm>, src: Reg) {
+        self.vex(o, l, src.0, 0, dst.into(), 0, 0);
+    }
+    #[inline]
+    pub fn v_st_imm(&mut self, o: Vop, l: L, dst: impl Into<Rm>, src: Reg, imm: u8) {
+        self.vex(o, l, src.0, 0, dst.into(), imm, 1);
+    }
+    #[inline]
+    pub fn v3(&mut self, o: Vop, l: L, dst: Reg, a: Reg, b: impl Into<Rm>) {
+        self.vex(o, l, dst.0, a.0, b.into(), 0, 0);
+    }
+    #[inline]
+    pub fn v3i(&mut self, o: Vop, l: L, dst: Reg, a: Reg, b: impl Into<Rm>, imm: u8) {
+        self.vex(o, l, dst.0, a.0, b.into(), imm, 1);
+    }
+    #[inline]
+    pub fn v4(&mut self, o: Vop, l: L, dst: Reg, a: Reg, b: impl Into<Rm>, mask: Reg) {
+        self.vex(o, l, dst.0, a.0, b.into(), mask.0 << 4, 1);
+    }
+    #[inline]
+    pub fn v_mask_st(&mut self, o: Vop, l: L, dst: Mem, mask: Reg, src: Reg) {
+        self.vex(o, l, src.0, mask.0, Rm::M(dst), 0, 0);
+    }
+    #[inline]
+    pub fn v_gather(&mut self, o: Vop, l: L, dst: Reg, m: Mem, mask: Reg) {
+        debug_assert!(m.index != NO_REG);
+        self.vex(o, l, dst.0, mask.0, Rm::M(m), 0, 0);
+    }
+    #[inline]
+    pub fn v_shift(&mut self, s: VShift, l: L, dst: Reg, src: Reg, imm: u8) {
+        self.vex(Vop::new(P66, M0F, 0, 0x70 | s as u32 & 15), l, s as u8 >> 4, dst.0, Rm::R(src), imm, 1);
+    }
+    pub fn vzeroupper(&mut self) {
+        self.bytes(&[0xc5, 0xf8, 0x77]);
+    }
+    pub fn vzeroall(&mut self) {
+        self.bytes(&[0xc5, 0xfc, 0x77]);
+    }
+    #[inline]
+    pub fn vmov(&mut self, l: L, dst: Reg, src: Reg) {
+        if src.0 & 8 != 0 && dst.0 & 8 == 0 {
+            self.v_st(vop::VMOVAPS_ST, l, dst, src);
+        } else {
+            self.v2(vop::VMOVAPS, l, dst, src);
+        }
+    }
+
+    #[inline]
+    pub fn bmi3(&mut self, o: Vop, sz: Sz, dst: Reg, a: Reg, b: impl Into<Rm>) {
+        self.vex(o.wide_if(sz == Sz::Q), L::X, dst.0, a.0, b.into(), 0, 0);
+    }
+    #[inline]
+    pub fn bmi_shift(&mut self, o: Vop, sz: Sz, dst: Reg, src: impl Into<Rm>, count: Reg) {
+        self.vex(o.wide_if(sz == Sz::Q), L::X, dst.0, count.0, src.into(), 0, 0);
+    }
+    #[inline]
+    pub fn rorx(&mut self, sz: Sz, dst: Reg, src: impl Into<Rm>, imm: u8) {
+        self.vex(vop::RORX.wide_if(sz == Sz::Q), L::X, dst.0, 0, src.into(), imm, 1);
+    }
+    #[inline]
+    pub fn bls(&mut self, o: Bls, sz: Sz, dst: Reg, src: impl Into<Rm>) {
+        self.vex(vop::BLS.wide_if(sz == Sz::Q), L::X, o as u8, dst.0, src.into(), 0, 0);
+    }
+
+    pub fn clear(&mut self) {
+        self.buf.clear();
+        self.rodata.clear();
+        self.rodata_align = 0;
+        self.relocs.clear();
+        self.traps.clear();
+        self.lines.clear();
+        self.labels.clear();
+        self.fixes.clear();
+        self.label_relocs.clear();
+        self.tables.clear();
+        self.consts.clear();
+        self.align_log2 = 0;
+        self.last_align = 0;
+    }
+
+    pub fn finish(&mut self, relax: bool) -> Code {
+        let bytes = if relax { self.relaxed() } else { self.patched() };
+        let code_target = |l: Label, labels: &[u32]| {
+            let p = labels[l.0 as usize];
+            assert!(p != UNBOUND, "label {} was never bound", l.0);
+            RelocTarget::Code(p)
+        };
+        for &i in &self.label_relocs {
+            let r = &mut self.relocs[i as usize];
+            let RelocTarget::Code(l) = r.target else { unreachable!() };
+            r.target = code_target(Label(l), &self.labels);
+        }
+        let rodata_relocs = self.tables.iter().map(|&(offset, l)| Reloc { offset, kind: RelocKind::Abs64, target: code_target(l, &self.labels), addend: 0 }).collect();
+        let code = Code {
+            bytes,
+            rodata: self.rodata.as_slice().into(),
+            rodata_align: self.rodata_align.max(1),
+            rodata_relocs,
+            align_log2: self.align_log2,
+            relocs: self.relocs.as_slice().into(),
+            traps: self.traps.as_slice().into(),
+            lines: self.lines.as_slice().into(),
+            ..Default::default()
+        };
+        self.clear();
+        code
+    }
+
+    fn patched(&mut self) -> Vec<u8> {
+        for f in &self.fixes {
+            let field = match f.kind {
+                FixKind::Jmp => f.at + 1,
+                FixKind::Jcc => f.at + 2,
+                FixKind::Rel32 => f.at,
+                FixKind::ShortBack | FixKind::Align => continue,
+            };
+            let to = self.labels[f.label as usize];
+            assert!(to != UNBOUND, "label {} was never bound", f.label);
+            let addend = if f.kind == FixKind::Rel32 { f.extra as i32 } else { -4 };
+            let v = to as i32 - field as i32 + addend;
+            self.buf[field as usize..field as usize + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        self.buf.as_slice().into()
+    }
+
+    fn relaxed(&mut self) -> Vec<u8> {
+        let Asm { buf, fixes, labels, slack, .. } = self;
+        let n = fixes.len();
+        let first_at = |fixes: &[Fix], p: u32| fixes.partition_point(|f| f.at < p);
+        slack.clear();
+        slack.resize(n + 1, 0);
+        for _ in 0..4 {
+            let mut sum = 0;
+            for (i, f) in fixes.iter().enumerate() {
+                slack[i] = sum;
+                sum += if f.kind == FixKind::Align { f.label as i32 - ((1 << f.extra) - 1) } else { f.saved as i32 };
+            }
+            slack[n] = sum;
+            let mut changed = false;
+            for i in 0..n {
+                let f = fixes[i];
+                let (near, save) = match f.kind {
+                    FixKind::Jmp => (5, 3),
+                    FixKind::Jcc => (6, 4),
+                    _ => continue,
+                };
+                if f.saved != 0 {
+                    continue;
+                }
+                let to = labels[f.label as usize];
+                assert!(to != UNBOUND, "label {} was never bound", f.label);
+                let end = f.at + near;
+                let fits = if to >= end {
+                    let j = first_at(fixes, to);
+                    (to - end) as i32 - (slack[j] - slack[i + 1]) <= 127
+                } else {
+                    let j = first_at(fixes, to);
+                    (end - to) as i32 - (slack[i] - slack[j]) - save <= 128
+                };
+                if fits {
+                    fixes[i].saved = if to == end { near as i8 } else { save as i8 };
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut out: Vec<u8> = Vec::with_capacity(buf.len());
+        let mut src = 0;
+        let shift = slack;
+        for (i, f) in fixes.iter_mut().enumerate() {
+            let at = f.at as usize;
+            out.extend_from_slice(&buf[src..at]);
+            shift[i] = at as i32 - out.len() as i32;
+            src = at;
+            match f.kind {
+                FixKind::Jmp | FixKind::Jcc => {
+                    let near = if f.kind == FixKind::Jmp { 5 } else { 6 };
+                    if f.saved == 0 {
+                        out.extend_from_slice(&buf[at..at + near]);
+                    } else if f.saved as usize != near {
+                        out.extend_from_slice(&[if f.kind == FixKind::Jmp { 0xeb } else { buf[at + 1] - 0x10 }, 0]);
+                    }
+                    src = at + near;
+                }
+                FixKind::Align => {
+                    let pad = out.len().wrapping_neg() & ((1 << f.extra) - 1);
+                    push_nops(&mut out, pad);
+                    src = at + f.label as usize;
+                }
+                FixKind::ShortBack => {
+                    out.extend_from_slice(&buf[at..at + 2]);
+                    src = at + 2;
+                }
+                FixKind::Rel32 => {}
+            }
+        }
+        out.extend_from_slice(&buf[src..]);
+        shift[n] = buf.len() as i32 - out.len() as i32;
+
+        let moved = |p: u32| p - shift[first_at(fixes, p)] as u32;
+        for l in labels.iter_mut().filter(|l| **l != UNBOUND) {
+            *l = moved(*l);
+        }
+        for r in &mut self.relocs {
+            r.offset = moved(r.offset);
+        }
+        for t in &mut self.traps {
+            t.0 = moved(t.0);
+        }
+        for t in &mut self.lines {
+            t.0 = moved(t.0);
+        }
+        for (i, f) in fixes.iter().enumerate() {
+            if f.kind == FixKind::Align {
+                continue;
+            }
+            let at = (f.at as i32 - shift[i]) as usize;
+            let to = labels[f.label as usize] as i32;
+            let (field, wide, addend) = match f.kind {
+                FixKind::Rel32 => (at, true, f.extra as i32),
+                FixKind::ShortBack => (at + 1, false, -1),
+                FixKind::Jmp if f.saved == 0 => (at + 1, true, -4),
+                FixKind::Jcc if f.saved == 0 => (at + 2, true, -4),
+                FixKind::Jmp if f.saved == 5 => continue,
+                FixKind::Jcc if f.saved == 6 => continue,
+                _ => (at + 1, false, -1),
+            };
+            let v = to - field as i32 + addend;
+            if wide {
+                out[field..field + 4].copy_from_slice(&v.to_le_bytes());
+            } else {
+                assert!(v == v as i8 as i32, "short branch out of range");
+                out[field] = v as u8;
+            }
+        }
+        out
+    }
+}
