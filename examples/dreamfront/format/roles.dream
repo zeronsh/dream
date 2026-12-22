@@ -1,6 +1,6 @@
 use source.Span
 use symbol.EMPTY
-use syntax.ast.{Ast, Name, TypeId, UseTree}
+use syntax.ast.{Ast, BinaryOp, Name, TypeId, UseTree}
 use arena.List
 use syntax.token.{Kind, Token}
 
@@ -58,6 +58,10 @@ pub fn roles_of(ast: Ast) -> Vec<Role>
         match e.kind {
             Method { name, type_args, .. } if !type_args.is_empty() => r.angles_after(name)
             Closure { .. } => r.pipes(token_at(r.tokens, e.span.lo))
+            Binary(Subtract, _, right) => {
+                let at = token_at(r.tokens, ast.exprs.at(right).span.lo)
+                if at > 0 && r.tokens[at - 1].kind == Minus { r.of[at - 1] = Plain }
+            }
             Quote(tokens) => for i in tokens.start as usize..tokens.end as usize {
                 r.of[i] = Quoted
             }

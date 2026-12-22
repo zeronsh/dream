@@ -78,6 +78,12 @@ impl<'a> Roles<'a> {
                     let at = r.toks.from(e.span.lo);
                     r.pipes(at);
                 }
+                ExprKind::Binary(BinOp::Sub, _, right) => {
+                    let at = r.toks.from(ast.exprs[right].span.lo);
+                    if at > 0 && r.toks.all[at - 1].kind == Minus {
+                        r.of[at - 1] = Role::Plain;
+                    }
+                }
                 ExprKind::Quote(range) => r.of[range.range()].fill(Role::Quoted),
                 _ => {}
             }
