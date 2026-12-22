@@ -1,0 +1,158 @@
+fn fill(mut xs: [u32], v: u32)
+    ensures forall i in 0..xs.len: xs[i] == v
+{
+    for i in 0..xs.len
+        invariant forall j in 0..i: xs[j] == v
+    {
+        xs[i] = v
+    }
+}
+
+fn skips_one(mut xs: [u32], v: u32)
+    ensures forall i in 0..xs.len: xs[i] == v
+{
+    for i in 1..xs.len
+        invariant forall j in 1..i: xs[j] == v
+    {
+        xs[i] = v
+    }
+}
+
+fn largest(xs: [i32]) -> i32
+    requires xs.len > 0
+    ensures forall i in 0..xs.len: xs[i] <= result
+    ensures exists i in 0..xs.len: xs[i] == result
+{
+    var best = xs[0]
+    for i in 1..xs.len
+        invariant forall j in 0..i: xs[j] <= best
+        invariant exists j in 0..xs.len: xs[j] == best
+    {
+        if xs[i] > best { best = xs[i] }
+    }
+    best
+}
+
+fn two_ends(xs: [u8]) -> bool {
+    var i = 0
+    var j = xs.len
+    while i < j {
+        j -= 1
+        if xs[i] != xs[j] { return false }
+        i += 1
+    }
+    true
+}
+
+fn nested(grid: [[u8]], width: usize) -> usize
+    requires forall r in 0..grid.len: grid[r].len == width
+{
+    var n = 0usize
+    for r in 0..grid.len {
+        for c in 0..width {
+            if grid[r][c] != 0 { n +%= 1 }
+        }
+    }
+    n
+}
+
+fn broken_entry(n: u32) {
+    var i = 0u32
+    while i < n
+        invariant i > 0
+    {
+        i += 1
+    }
+}
+
+fn broken_step(n: u32) {
+    var i = 0u32
+    while i < n
+        invariant i < 10
+    {
+        i += 1
+    }
+}
+
+fn counts_down(n: u32) -> u32
+    ensures result == 0
+{
+    var i = n
+    while i > 0
+        decreases i
+    {
+        i -= 1
+    }
+    i
+}
+
+fn never_shrinks(n: u32) {
+    var i = n
+    while i > 0
+        decreases i
+    {
+        if i == 5 { continue }
+        i -= 1
+    }
+}
+
+fn finds(xs: [u32], v: u32) -> usize
+    ensures result <= xs.len
+    ensures result < xs.len implies xs[result] == v
+{
+    var at = 0
+    loop {
+        if at == xs.len { break }
+        if xs[at] == v { break }
+        at += 1
+    }
+    at
+}
+
+fn labeled(xs: [u32]) -> usize
+    ensures result <= xs.len
+{
+    var last = 0
+    'outer: for i in 0..xs.len {
+        for j in 0..i {
+            if xs[j] > xs[i] { break 'outer }
+            if xs[j] == xs[i] { continue 'outer }
+        }
+        last = i
+    }
+    last
+}
+
+fn insertion_sort(mut xs: [i32])
+    ensures sorted(xs)
+    ensures permutation(old(xs), xs)
+{
+    for i in 0..xs.len
+        invariant sorted(xs[0..i])
+        invariant permutation(old(xs), xs)
+    {
+        var j = i
+        while j > 0 && xs[j - 1] > xs[j]
+            invariant j <= i
+            invariant sorted(xs[0..j])
+            invariant sorted(xs[j..i + 1])
+            invariant forall a in 0..j: forall b in j + 1..i + 1: xs[a] <= xs[b]
+            invariant permutation(old(xs), xs)
+        {
+            xs.swap(j - 1, j)
+            j -= 1
+        }
+    }
+}
+
+fn main() {
+    var xs = [1u32]
+    var ys = [1]
+    fill(mut xs, 1)
+    skips_one(mut xs, 1)
+    let _ = (largest(ys), two_ends([1u8]), nested([[1u8]], 1), counts_down(3), finds(xs, 1), labeled(xs))
+    broken_entry(1)
+    broken_step(1)
+    never_shrinks(1)
+    insertion_sort(mut ys)
+}

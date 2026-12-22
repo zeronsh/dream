@@ -111,10 +111,12 @@ pub fn ground_parts(ar: &Arena, f: T) -> Vec<T> {
         }
     }
     let (base, _) = ar.forall_shape(f);
-    let mut out = vec![];
+    let (mut out, mut body) = (vec![], vec![]);
     for p in triggers(ar, f).into_iter().flatten() {
         walk(ar, p, base, &mut out);
     }
+    walk(ar, ar.arg(f, 0), base, &mut body);
+    out.extend(body.into_iter().filter(|t| matches!(ar.op(*t), Op::Sel | Op::App | Op::Fld)));
     out
 }
 
@@ -191,11 +193,12 @@ impl Matcher<'_> {
 }
 
 impl Solver {
-    pub(super) fn matches(&self, ar: &mut Arena, f: T) -> Vec<(Vec<T>, u8)> {
+    pub(super) fn matches(&self, ar: &mut Arena, f: T) -> (Vec<(Vec<T>, u8)>, u64) {
         let (base, n) = ar.forall_shape(f);
         let m = Matcher { s: self, base, n };
         let depth = self.limits.unwrap().depth + 3;
         let mut found: Vec<(Vec<T>, u8)> = vec![];
+        let mut tried = 0;
         let sets = triggers(ar, f);
         if sets.is_empty() {
             let kinds = ar.bvar_kinds(f);
@@ -209,7 +212,7 @@ impl Solver {
                     }
                 }
             }
-            return found;
+            return (found, tried);
         }
         for set in sets {
             let mut envs: Vec<(Binding, u8)> = vec![(vec![None; n as usize], 0)];
@@ -217,6 +220,7 @@ impl Solver {
                 let mut next = vec![];
                 for (env, g) in envs {
                     for &c in &self.eg.by_op[ar.op(pat) as usize] {
+                        tried += 1;
                         let cg = self.node_gen[c as usize];
                         let t = self.eg.nodes[c as usize].t;
                         if cg >= depth || !m.shape(ar, pat, t) {
@@ -238,6 +242,6 @@ impl Solver {
             }
         }
         found.sort_by_key(|x| x.1);
-        found
+        (found, tried)
     }
 }

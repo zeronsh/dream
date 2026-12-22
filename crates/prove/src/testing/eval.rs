@@ -126,7 +126,7 @@ impl<'a> Eval<'a> {
             Op::True => V::Bool(true),
             Op::False => V::Bool(false),
             Op::Lin => V::Int(a.iter().zip(ar.lin_coefs(t)).fold(ar.lin_const(t), |s, (v, c)| s + v.int() * c)),
-            Op::Mul => V::Int(a.iter().map(|v| v.int()).product()),
+            Op::Mul => V::Int(a.iter().try_fold(1i128, |p, v| p.checked_mul(v.int()))?),
             Op::Div => V::Int(if a[1].int() == 0 { 7 } else { a[0].int() / a[1].int() }),
             Op::Rem => V::Int(if a[1].int() == 0 { 3 } else { a[0].int() % a[1].int() }),
             Op::Wrap => V::Int(wrap_const(int_ty_of(nd.payload), a[0].int())),

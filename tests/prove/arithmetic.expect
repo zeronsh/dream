@@ -1,0 +1,7 @@
+8: open overflow
+18: open overflow
+18: open zero
+31: open shift
+55: E0701 cannot prove this `ensures`
+68: E0701 cannot prove this `ensures`
+84: open overflow

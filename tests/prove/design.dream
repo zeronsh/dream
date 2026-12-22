@@ -1,0 +1,133 @@
+fn get<T>(xs: [T], i: usize) -> T
+    requires i < xs.len
+{
+    xs[i]
+}
+
+fn total(xs: [u32]) -> u32 {
+    var total = 0u32
+    for i in 0..xs.len { total +%= get(xs, i) }
+    total
+}
+
+fn guarded(xs: [u32], k: usize) -> u32 {
+    if k < xs.len { get(xs, k) } else { 0 }
+}
+
+fn unguarded(xs: [u32], k: usize) -> u32 {
+    get(xs, k)
+}
+
+fn off_by_one(xs: [u32]) -> u32 {
+    var total = 0u32
+    for i in 0..=xs.len { total +%= get(xs, i) }
+    total
+}
+
+fn search<T: Ord>(xs: [T], key: T) -> Option<usize>
+    requires sorted(xs)
+    ensures result is Some(i) implies xs[i] == key
+{
+    var lo = 0
+    var hi = xs.len
+    while lo < hi
+        invariant hi <= xs.len
+    {
+        let mid = lo + (hi - lo) / 2
+        match xs[mid].cmp(key) {
+            Less => lo = mid + 1
+            Greater => hi = mid
+            Equal => return Some(mid)
+        }
+    }
+    None
+}
+
+fn complete_search<T: Ord>(xs: [T], key: T) -> Option<usize>
+    requires sorted(xs)
+    ensures result is Some(i) implies xs[i] == key
+    ensures result is None implies forall i in 0..xs.len: xs[i] != key
+{
+    var lo = 0
+    var hi = xs.len
+    while lo < hi
+        invariant lo <= hi && hi <= xs.len
+        invariant forall i in 0..lo: xs[i] < key
+        invariant forall i in hi..xs.len: key < xs[i]
+    {
+        let mid = lo + (hi - lo) / 2
+        match xs[mid].cmp(key) {
+            Less => lo = mid + 1
+            Greater => hi = mid
+            Equal => return Some(mid)
+        }
+    }
+    None
+}
+
+fn wrong_result<T: Ord>(xs: [T], key: T) -> Option<usize>
+    ensures result is Some(i) implies xs[i] == key
+{
+    for i in 0..xs.len {
+        if xs[i] < key { return Some(i) }
+    }
+    None
+}
+
+fn sort_then_search(mut items: [i32]) -> bool {
+    items.sort()
+    complete_search(items, 42) is Some(_)
+}
+
+fn search_unsorted(items: [i32]) -> bool {
+    complete_search(items, 42) is Some(_)
+}
+
+fn change_after_sort(mut items: [i32]) -> bool {
+    items.sort()
+    if items.len > 0 { items[0] = 7 }
+    complete_search(items, 42) is Some(_)
+}
+
+struct Stats {
+    count: u64 = 0
+    max_ms: u32 = 0
+}
+
+impl Eq for Stats {
+    fn eq(self, other: Stats) -> bool {
+        self.count == other.count && self.max_ms == other.max_ms
+    }
+}
+
+fn merge(a: Stats, b: Stats) -> Stats {
+    Stats { count: a.count +% b.count, max_ms: max(a.max_ms, b.max_ms) }
+}
+
+fn skewed(a: Stats, b: Stats) -> Stats {
+    Stats { count: a.count -% b.count, max_ms: max(a.max_ms, b.max_ms) }
+}
+
+law merge_monoid {
+    any a: Stats, b: Stats, c: Stats
+    merge(merge(a, b), c) == merge(a, merge(b, c))
+    merge(Stats {}, a) == a
+}
+
+law merge_commutes {
+    any a: Stats, b: Stats
+    merge(a, b) == merge(b, a)
+}
+
+law skewed_monoid {
+    any a: Stats, b: Stats, c: Stats
+    skewed(skewed(a, b), c) == skewed(a, skewed(b, c))
+}
+
+fn main() {
+    let xs = [1u32, 2]
+    var ys = [3, 1, 2]
+    let a = Stats {}
+    let _ = (total(xs), guarded(xs, 1), unguarded(xs, 1), off_by_one(xs), search(ys, 1), wrong_result(ys, 1))
+    let _ = (sort_then_search(mut ys), search_unsorted(ys), change_after_sort(mut ys), merge(a, a), skewed(a, a))
+}

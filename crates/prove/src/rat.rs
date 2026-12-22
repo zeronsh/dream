@@ -67,22 +67,22 @@ impl Rat {
         }
         self.mul(if o.n < 0 { Rat { n: -o.d, d: -o.n } } else { Rat { n: o.d, d: o.n } })
     }
-    pub fn less(self, o: Rat) -> R<bool> {
+    pub fn less(self, o: Rat) -> bool {
         if self.d == o.d {
-            return Ok(self.n < o.n);
+            return self.n < o.n;
         }
         if let (Some(a), Some(b)) = (self.n.checked_mul(o.d), o.n.checked_mul(self.d)) {
-            return Ok(a < b);
+            return a < b;
         }
         let (mut a, mut b) = ((self.n, self.d), (o.n, o.d));
         loop {
             let (x, y) = (a.0.div_euclid(a.1), b.0.div_euclid(b.1));
             if x != y {
-                return Ok(x < y);
+                return x < y;
             }
             let (r, s) = (a.0 - x * a.1, b.0 - y * b.1);
             if r == 0 || s == 0 {
-                return Ok(r == 0 && s != 0);
+                return r == 0 && s != 0;
             }
             (a, b) = ((b.1, s), (a.1, r));
         }
@@ -96,11 +96,11 @@ mod tests {
     fn huge_denominators() {
         let w = 1i128 << 64;
         let near = |k: i128| Rat::new(w * (w >> 2) + k, w).unwrap();
-        assert!(near(1).less(near(3)).unwrap() && !near(3).less(near(1)).unwrap() && !near(3).less(near(3)).unwrap());
+        assert!(near(1).less(near(3)) && !near(3).less(near(1)) && !near(3).less(near(3)));
         let (a, b) = (Rat::new(i128::MAX - 2, w - 1).unwrap(), Rat::new(i128::MAX - 1, w - 1).unwrap());
-        assert!(a.less(b).unwrap() && !b.less(a).unwrap());
-        assert!(!Rat::new(i128::MAX, 3).unwrap().less(Rat::new(i128::MAX - 1, 5).unwrap()).unwrap());
-        assert!(b.neg().less(a.neg()).unwrap() && a.neg().less(b).unwrap());
+        assert!(a.less(b) && !b.less(a));
+        assert!(!Rat::new(i128::MAX, 3).unwrap().less(Rat::new(i128::MAX - 1, 5).unwrap()));
+        assert!(b.neg().less(a.neg()) && a.neg().less(b));
         assert_eq!(Rat::new(1, w).unwrap().add(Rat::new(w - 1, w).unwrap()), Ok(Rat::ONE));
         assert_eq!(Rat::new(1, 6).unwrap().add(Rat::new(1, 10).unwrap()), Rat::new(4, 15));
         assert_eq!(Rat::new(w + 1, w).unwrap().sub(Rat::new(1, w).unwrap()), Ok(Rat::ONE));

@@ -1,0 +1,105 @@
+fn average(a: u32, b: u32) -> u32
+    ensures result >= min(a, b) && result <= max(a, b)
+{
+    if a < b { a + (b - a) / 2 } else { b + (a - b) / 2 }
+}
+
+fn overflowing_average(a: u32, b: u32) -> u32 {
+    (a + b) / 2
+}
+
+fn divide(a: i32, b: i32) -> i32
+    requires b > 0
+{
+    a / b
+}
+
+fn divide_any(a: i32, b: i32) -> i32 {
+    a / b
+}
+
+fn divide_smallest(a: i32) -> i32 {
+    if a == i32.MIN { return 0 }
+    a / -1
+}
+
+fn shift(x: u64, n: u32) -> u64 {
+    if n < 64 { x << n } else { 0 }
+}
+
+fn shift_any(x: u64, n: u32) -> u64 {
+    x << n
+}
+
+fn shift_masked(x: u64, n: u32) -> u64 {
+    x >> (n & 63)
+}
+
+fn align(n: usize, size: usize) -> usize
+    requires size > 0
+    requires n <= 1 << 40
+    requires size <= 1 << 20
+    ensures result >= n
+    ensures result % size == 0
+{
+    (n + size - 1) / size * size
+}
+
+fn wrapped(a: u8, b: u8) -> u8
+    ensures a as u32 + b as u32 < 256 implies result as u32 == a as u32 + b as u32
+{
+    a +% b
+}
+
+fn wrong_wrapped(a: u8, b: u8) -> u8
+    ensures result as u32 == a as u32 + b as u32
+{
+    a +% b
+}
+
+fn narrow(x: u32) -> u8
+    requires x < 256
+    ensures result as u32 == x
+{
+    x as u8
+}
+
+fn wrong_narrow(x: u32) -> u8
+    ensures result as u32 == x
+{
+    x as u8
+}
+
+fn digit(x: u32) -> u8
+    ensures result < 10
+{
+    (x % 10) as u8
+}
+
+fn negate(x: i64) -> i64 {
+    if x < 0 && x > i64.MIN { -x } else { x }
+}
+
+fn negate_any(x: i64) -> i64 {
+    -x
+}
+
+fn square(x: i32) -> i32
+    requires x >= -1000 && x <= 1000
+    ensures result >= 0
+{
+    x * x
+}
+
+fn rows(width: usize, height: usize, x: usize, y: usize, cells: [u8]) -> u8
+    requires width <= 4096 && height <= 4096
+    requires cells.len == width * height
+    requires x < width && y < height
+{
+    cells[y * width + x]
+}
+
+fn main() {
+    let _ = (average(1, 2), overflowing_average(1, 2), divide(1, 2), divide_any(1, 2), divide_smallest(3), shift(1, 2), shift_any(1, 2), shift_masked(1, 2))
+    let _ = (align(5, 8), wrapped(1, 2), wrong_wrapped(1, 2), narrow(3), wrong_narrow(3), digit(4), negate(1), negate_any(1), square(2), rows(1, 1, 0, 0, [1u8]))
+}

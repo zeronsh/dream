@@ -236,11 +236,12 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<F
     let Exec { tree, mut loops, obligations, expected, scenes, assumptions, .. } = x;
     let mut bits = vec![0; b.exprs.len()];
     let mut failures = engine.run(o, &tree, &mut loops, &obligations, &expected, &mut bits);
-    for i in 0..params.len() {
+    let steps = (0..params.len()).map(|i| (i, true)).chain((0..params.len()).map(|i| (i, false)));
+    for (i, near) in steps {
         if failures.is_empty() {
             break;
         }
-        let Some(given) = hypothesis(o, def, &params, i) else { continue };
+        let Some(given) = (if near { neighbours(o, def, &params, i) } else { hypothesis(o, def, &params, i) }) else { continue };
         failures.retain(|f| {
             if !matches!(f.obligation.why, Why::Law(_)) {
                 return true;
@@ -280,6 +281,48 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<F
 fn size(o: &mut Ops, t: Ty, v: T) -> T {
     let t = o.bare(t);
     o.app(Key::Prim("size", t), &[v], K::NAT)
+}
+fn neighbours<'p>(o: &mut Ops<'p>, def: DefId, params: &[(T, Ty)], i: usize) -> Option<Vec<T>> {
+    let (x, t) = params[i];
+    let bare = o.bare(t);
+    let (zero, mut smaller) = (o.ar.int(0), vec![]);
+    if o.ar.sort(x) == Sort::Int {
+        let y = o.ar.add_k(x, -1);
+        let least = o.ar.int(o.ar.range(x).0.max(0));
+        smaller.push((o.ar.le(least, y), y));
+    } else if o.ar.is_seq(x) {
+        if matches!(bare.kind(), TyKind::Array(..)) {
+            return None;
+        }
+        let (n, one) = (o.ar.seq_len(x), o.ar.int(1));
+        let (some, last) = (o.ar.lt(zero, n), o.ar.sub(n, one));
+        smaller.push((some, o.ar.sub_seq(x, zero, last)));
+        smaller.push((some, o.ar.sub_seq(x, one, n)));
+    } else {
+        let TyKind::Adt(d, _) = bare.kind() else { return None };
+        o.sh.p.adts.get(&d)?;
+        let variants = o.variants(bare);
+        for v in 0..variants {
+            let (tag, k) = (o.ar.tag(x, variants), o.ar.int(v as i128));
+            let here = o.ar.eq(tag, k);
+            for f in 0..o.field_count(bare, v) {
+                let ft = o.field_ty(bare, v, f);
+                if o.bare(ft) == bare {
+                    let p = o.field_proj(bare, v, f);
+                    smaller.push((here, o.get(x, p)));
+                }
+            }
+        }
+    }
+    let mut facts = vec![];
+    for (given, y) in smaller {
+        let mut args: Vec<T> = params.iter().map(|p| p.0).collect();
+        args[i] = y;
+        let p = statement(o, def, &[], &args)?;
+        facts.push(o.ar.implies(given, p));
+        facts.append(&mut o.side);
+    }
+    (!facts.is_empty()).then_some(facts)
 }
 fn hypothesis<'p>(o: &mut Ops<'p>, def: DefId, params: &[(T, Ty)], i: usize) -> Option<Vec<T>> {
     let (x, t) = params[i];

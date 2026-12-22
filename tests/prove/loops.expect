@@ -1,0 +1,4 @@
+12: E0701 cannot prove this `ensures`
+62: E0702 cannot prove this `invariant` when the loop starts
+71: E0703 cannot prove that the loop body keeps this `invariant`
+92: E0705 cannot prove that this `decreases` on every iteration

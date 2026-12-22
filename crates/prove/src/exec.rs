@@ -161,7 +161,10 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.assume(v);
         }
         if b.value.0.is_some() {
+            (self.o.proving, self.o.in_body) = (Some(self.fr.def), true);
             let v = self.o.eval(&mut self.fr, b.value.0);
+            self.o.in_body = false;
+            self.flush();
             self.fr.env[b.result_local.0.0 as usize] = v;
         }
         for c in &b.ensures {
@@ -296,18 +299,18 @@ impl<'a, 'p> Exec<'a, 'p> {
             None => Place { root: l, proj: vec![] },
         };
         let (cur, t) = (self.o.read(&self.fr, &place), self.fr.local_ty(l));
-        let v = self.changed(cur, t, c);
+        let v = self.changed(cur, t, c, self.fr.body.locals[l].name);
         self.o.write(&mut self.fr, &place, v);
         self.flush();
     }
-    fn changed(&mut self, cur: T, t: Ty, c: Change) -> T {
+    fn changed(&mut self, cur: T, t: Ty, c: Change, name: Symbol) -> T {
         match c {
-            Change::Whole => self.like(cur, t),
+            Change::Whole => self.like(cur, t, name),
             Change::Field(i) => {
                 let p = self.o.field_proj(t, 0, i);
                 let old = self.o.get(cur, p);
                 let ft = self.o.field_ty(t, 0, i);
-                let new = self.like(old, ft);
+                let new = self.like(old, ft, self.o.field_name(t, i));
                 self.o.put(cur, &[p], new)
             }
             Change::Elements if self.o.is_vec(t) => {
@@ -317,11 +320,11 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.o.put(cur, &[Proj::VecSeq(k)], new)
             }
             Change::Elements if self.o.ar.is_seq(cur) => self.same_length(cur),
-            Change::Elements => self.like(cur, t),
+            Change::Elements => self.like(cur, t, name),
         }
     }
-    fn like(&mut self, cur: T, t: Ty) -> T {
-        if self.o.ar.is_seq(cur) { self.same_length(cur) } else { self.o.fresh(t, self.o.ar.hint(cur).unwrap_or(sym::EMPTY)) }
+    fn like(&mut self, cur: T, t: Ty, name: Symbol) -> T {
+        if self.o.ar.is_seq(cur) { self.same_length(cur) } else { self.o.fresh(t, name) }
     }
     fn same_length(&mut self, old: T) -> T {
         let k = self.o.ar.node(old).k;
@@ -609,7 +612,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                         vals.push((f.field, v));
                         if let Some(p) = p {
                             let t = self.fr.ty(f.value);
-                            let n = self.changed(v, t, Change::Whole);
+                            let n = self.changed(v, t, Change::Whole, sym::EMPTY);
                             self.o.write(&mut self.fr, &p, n);
                             self.flush();
                         }
@@ -1145,7 +1148,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         for (i, pl, t) in &outs {
             let n = match model.as_ref().and_then(|m| m.0) {
                 Some(v) if *i == 0 => v,
-                _ => self.changed(vals[*i], *t, Change::Whole),
+                _ => self.changed(vals[*i], *t, Change::Whole, self.o.ar.hint(vals[*i]).unwrap_or(sym::EMPTY)),
             };
             vals[*i] = n;
             self.o.write(&mut self.fr, pl, n);
@@ -1189,7 +1192,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         if ty.any(&mut |x| matches!(x.kind(), TyKind::MutRef(_))) {
             for (i, pl, t) in outs {
                 let within = self.o.is_vec(t);
-                let n = self.changed(vals[i], t, if within { Change::Elements } else { Change::Whole });
+                let n = self.changed(vals[i], t, if within { Change::Elements } else { Change::Whole }, self.o.ar.hint(vals[i]).unwrap_or(sym::EMPTY));
                 self.o.write(&mut self.fr, &pl, n);
             }
             self.flush();
@@ -1569,7 +1572,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         let first = T(self.o.ar.len() as u32);
         for (cell, c, t) in &cells {
             let cur = self.fr.env[cell.local.0 as usize];
-            let v = self.changed(cur, *t, *c);
+            let v = self.changed(cur, *t, *c, self.fr.body.locals[cell.local].name);
             self.fr.set(cell.local, v);
         }
         let mut heads: Vec<T> = cells.iter().map(|c| self.cell(c.0)).collect();

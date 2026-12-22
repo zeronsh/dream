@@ -622,6 +622,39 @@ impl Arena {
         if out == l { a } else { self.mk_lin(&out) }
     }
     pub fn bit(&mut self, op: Op, a: T, b: T) -> T {
+        if !matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor) || self.op(a) != op && self.op(b) != op {
+            return self.bit_pair(op, a, b);
+        }
+        let (mut todo, mut all, mut constant) = (vec![a, b], vec![], None);
+        while let Some(t) = todo.pop() {
+            if self.op(t) == op {
+                todo.extend_from_slice(self.args(t));
+            } else if let Some(k) = self.as_int(t) {
+                constant = Some(match (constant, op) {
+                    (None, _) => k,
+                    (Some(c), Op::BitAnd) => c & k,
+                    (Some(c), Op::BitOr) => c | k,
+                    (Some(c), _) => c ^ k,
+                });
+            } else {
+                all.push(t);
+            }
+        }
+        all.sort();
+        if op == Op::BitXor {
+            let mut odd: Vec<T> = vec![];
+            for t in all {
+                if odd.last() == Some(&t) { drop(odd.pop()) } else { odd.push(t) }
+            }
+            all = odd;
+        } else {
+            all.dedup();
+        }
+        all.extend(constant.map(|k| self.int(k)));
+        let Some((&first, rest)) = all.split_first() else { return self.int(0) };
+        rest.iter().fold(first, |r, x| self.bit_pair(op, r, *x))
+    }
+    fn bit_pair(&mut self, op: Op, a: T, b: T) -> T {
         let (a, b) = if op != Op::Shl && op != Op::Shr && (self.as_int(a).is_some() || self.as_int(b).is_none() && b < a) { (b, a) } else { (a, b) };
         if let (Some(x), Some(y)) = (self.as_int(a), self.as_int(b)) {
             let r = match op {

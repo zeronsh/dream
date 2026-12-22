@@ -159,7 +159,7 @@ impl<'a> Fcx<'a> {
     }
 
     fn def_call(&mut self, d: DefId, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty, span: Span, name_span: Span) -> ExprId {
-        if self.cx.p.defs[d].kind != DefKind::Fn {
+        if !matches!(self.cx.p.defs[d].kind, DefKind::Fn | DefKind::Law) {
             let f = self.value(Value::Const(d), List::EMPTY, NO, name_span);
             return self.call_value(f, args, want, span);
         }

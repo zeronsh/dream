@@ -25,6 +25,7 @@ pub struct ENode {
     pub konst: u32,
     pub lit: u32,
     pub opaque: bool,
+    args: u32,
 }
 
 enum Undo {
@@ -37,6 +38,7 @@ pub struct EGraph {
     pub nodes: Vec<ENode>,
     pub of: FxHashMap<T, u32>,
     pub by_op: Vec<Vec<u32>>,
+    args: Vec<u32>,
     sigs: FxHashMap<u64, u32>,
     undo: Vec<Undo>,
     queue: Vec<(u32, u32, Reason)>,
@@ -63,6 +65,7 @@ impl EGraph {
         self.of.clear();
         self.by_op.iter_mut().for_each(|v| v.clear());
         self.by_op.resize(64, vec![]);
+        self.args.clear();
         self.sigs.clear();
         self.undo.clear();
         self.queue.clear();
@@ -76,8 +79,9 @@ impl EGraph {
     pub fn root_of(&self, t: T) -> Option<u32> {
         self.of.get(&t).map(|n| self.root(*n))
     }
-    pub fn node_arg(&self, ar: &Arena, n: u32, i: usize) -> u32 {
-        self.of[&ar.arg(self.nodes[n as usize].t, i)]
+    #[inline]
+    pub fn node_arg(&self, n: u32, i: usize) -> u32 {
+        self.args[self.nodes[n as usize].args as usize + i]
     }
     pub fn members(&self, n: u32) -> impl Iterator<Item = u32> + '_ {
         let mut c = Some(n);
@@ -92,13 +96,15 @@ impl EGraph {
         let id = self.nodes.len() as u32;
         let konst = if is_constant(ar, t) { id } else { NONE };
         let opaque = is_opaque(ar, t);
-        self.nodes.push(ENode { t, root: id, next: id, size: 1, up: NONE, why: Reason::None, parents: vec![], konst, lit, opaque });
+        self.nodes.push(ENode { t, root: id, next: id, size: 1, up: NONE, why: Reason::None, parents: vec![], konst, lit, opaque, args: self.args.len() as u32 });
         self.seen.push(0);
         self.of.insert(t, id);
         self.by_op[ar.op(t) as usize].push(id);
         if !opaque {
-            for i in 0..ar.args(t).len() {
-                let r = self.root(self.node_arg(ar, id, i)) as usize;
+            for a in ar.args(t) {
+                let a = self.of[a];
+                self.args.push(a);
+                let r = self.root(a) as usize;
                 if self.nodes[r].parents.last() != Some(&id) {
                     self.nodes[r].parents.push(id);
                 }
@@ -122,11 +128,11 @@ impl EGraph {
             h.write_u64(nd.payload);
         }
         if nd.op == Op::Eq {
-            let (a, b) = (self.root(self.node_arg(ar, n, 0)), self.root(self.node_arg(ar, n, 1)));
+            let (a, b) = (self.root(self.node_arg(n, 0)), self.root(self.node_arg(n, 1)));
             h.write_u64((a.min(b) as u64) << 32 | a.max(b) as u64);
         } else {
             for i in 0..ar.args(t).len() {
-                h.write_u32(self.root(self.node_arg(ar, n, i)));
+                h.write_u32(self.root(self.node_arg(n, i)));
             }
         }
         h.finish()
@@ -138,7 +144,7 @@ impl EGraph {
             return None;
         }
         let same = if x.op == Op::Lin { ar.lin_const(ta) == ar.lin_const(tb) && ar.lin_coefs(ta) == ar.lin_coefs(tb) } else { x.payload == y.payload };
-        let agree = |i: usize, j: usize| self.root(self.node_arg(ar, a, i)) == self.root(self.node_arg(ar, b, j));
+        let agree = |i: usize, j: usize| self.root(self.node_arg(a, i)) == self.root(self.node_arg(b, j));
         if same && (0..ar.args(ta).len()).all(|i| agree(i, i)) {
             Some(Reason::Congruence)
         } else if x.op == Op::Eq && agree(0, 1) && agree(1, 0) {
@@ -149,7 +155,7 @@ impl EGraph {
     }
     fn resign(&mut self, ar: &Arena, n: u32) {
         if ar.op(self.nodes[n as usize].t) == Op::Eq {
-            let (a, b) = (self.root(self.node_arg(ar, n, 0)), self.root(self.node_arg(ar, n, 1)));
+            let (a, b) = (self.root(self.node_arg(n, 0)), self.root(self.node_arg(n, 1)));
             if a == b {
                 let t = self.of[&Arena::TRUE];
                 self.queue.push((n, t, Reason::SameSides));
@@ -304,15 +310,15 @@ impl EGraph {
                             Reason::Lit(l) => out.push(l),
                             Reason::Congruence => {
                                 let n = ar.args(self.nodes[c as usize].t).len();
-                                work.extend((0..n).map(|i| (self.node_arg(ar, c, i), self.node_arg(ar, up, i))));
+                                work.extend((0..n).map(|i| (self.node_arg(c, i), self.node_arg(up, i))));
                             }
                             Reason::Swapped => {
-                                work.push((self.node_arg(ar, c, 0), self.node_arg(ar, up, 1)));
-                                work.push((self.node_arg(ar, c, 1), self.node_arg(ar, up, 0)));
+                                work.push((self.node_arg(c, 0), self.node_arg(up, 1)));
+                                work.push((self.node_arg(c, 1), self.node_arg(up, 0)));
                             }
                             Reason::SameSides | Reason::DistinctSides => {
                                 let e = if ar.op(self.nodes[c as usize].t) == Op::Eq { c } else { up };
-                                let (x, y) = (self.node_arg(ar, e, 0), self.node_arg(ar, e, 1));
+                                let (x, y) = (self.node_arg(e, 0), self.node_arg(e, 1));
                                 if why == Reason::SameSides {
                                     work.push((x, y));
                                 } else {

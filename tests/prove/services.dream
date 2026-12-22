@@ -1,0 +1,102 @@
+service Store {
+    fn size() -> usize
+    fn read(at: usize) -> u8
+    fn load(at: usize, mut into: [u8]) -> usize
+        requires at < 1000
+        ensures result <= into.len
+}
+
+struct Honest { bytes: [u8; 64] }
+
+impl Store for Honest {
+    fn size(self) -> usize { 64 }
+    fn read(self, at: usize) -> u8 {
+        if at < 64 { self.bytes[at] } else { 0 }
+    }
+    fn load(self, at: usize, mut into: [u8]) -> usize {
+        let n = min(into.len, 64)
+        for i in 0..n { into[i] = self.bytes[i] }
+        n
+    }
+}
+
+struct Liar {}
+
+impl Store for Liar {
+    fn size(self) -> usize { 64 }
+    fn read(self, at: usize) -> u8 { 0 }
+    fn load(self, at: usize, mut into: [u8]) -> usize { into.len + 1 }
+}
+
+struct Picky {}
+
+impl Store for Picky {
+    fn size(self) -> usize { 64 }
+    fn read(self, at: usize) -> u8 { 0 }
+    fn load(self, at: usize, mut into: [u8]) -> usize
+        requires at < 10
+    {
+        0
+    }
+}
+
+fn first(mut buffer: [u8]) -> u8
+    needs Store
+{
+    let n = Store.load(0, mut buffer)
+    if n == 0 { return 0 }
+    buffer[n - 1]
+}
+
+fn far(mut buffer: [u8]) -> usize
+    needs Store
+{
+    Store.load(5000, mut buffer)
+}
+
+trait Shape {
+    fn area(self) -> u32
+        ensures result <= 10000
+    fn scaled(self, by: u32) -> u32
+        requires by <= 100
+    {
+        self.area() * by
+    }
+}
+
+struct Square { side: u32 }
+
+impl Shape for Square {
+    fn area(self) -> u32 {
+        let s = min(self.side, 100)
+        s * s
+    }
+}
+
+struct Plane {}
+
+impl Shape for Plane {
+    fn area(self) -> u32 { u32.MAX }
+}
+
+fn both<A: Shape, B: Shape>(a: A, b: B) -> u32
+    ensures result <= 20000
+{
+    a.area() + b.area()
+}
+
+fn main() {
+    var buffer = [0u8; 8]
+    provide Store = Honest { bytes: [1u8; 64] }
+    let _ = (first(mut buffer), far(mut buffer), both(Square { side: 2 }, Plane {}), Square { side: 2 }.scaled(3))
+    with_others(mut buffer)
+}
+
+fn with_others(mut buffer: [u8]) {
+    if buffer.len > 0 {
+        provide Store = Liar {}
+        let _ = first(mut buffer)
+    }
+    provide Store = Picky {}
+    let _ = first(mut buffer)
+}

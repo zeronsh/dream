@@ -6,6 +6,8 @@ use crate::term::{Arena, Op, Sort, T};
 use dream_base::{Diag, FxHashMap, FxHashSet, Symbol};
 use dream_thir::*;
 
+const BOUND: [&str; 4] = ["i", "j", "k", "m"];
+
 struct Names<'a, 'p> {
     o: &'a mut Ops<'p>,
     of: FxHashMap<T, String>,
@@ -15,6 +17,10 @@ struct Names<'a, 'p> {
 impl<'p> Names<'_, 'p> {
     fn bind(&mut self, v: T, t: Ty, name: String, depth: u32) {
         if matches!(self.o.ar.op(v), Op::Lin if self.o.ar.args(v).is_empty()) || matches!(self.o.ar.op(v), Op::True | Op::False) {
+            return;
+        }
+        let own_step = |x: &T| self.o.ar.hint(*x).is_some_and(|h| h.as_str() == name);
+        if self.o.ar.op(v) == Op::Lin && self.o.ar.args(v).iter().any(own_step) {
             return;
         }
         let bare = self.o.bare(t);
@@ -89,7 +95,7 @@ impl<'p> Names<'_, 'p> {
         match ar.op(t) {
             Op::Lin => self.int(t, true),
             Op::Sym => ar.hint(t).filter(|h| !h.as_str().is_empty()).map_or("_".into(), |h| h.to_string()),
-            Op::BVar => ["i", "j", "k", "m"][(ar.payload(t) % 4) as usize].into(),
+            Op::BVar => BOUND[(ar.payload(t) % 4) as usize].into(),
             Op::Mul => infix("*"),
             Op::Div => infix("/"),
             Op::Rem => infix("%"),
@@ -118,23 +124,33 @@ impl<'p> Names<'_, 'p> {
             _ => "_".into(),
         }
     }
-    fn less(&self, l: T, bound: i128) -> (String, String, bool) {
-        let ar = &self.o.ar;
-        let (mut left, mut right) = (vec![], vec![]);
-        let l = ar.lin(l);
-        for (t, c) in &l.v {
-            let s = if c.abs() == 1 { self.term(*t) } else { format!("{} * {}", c.abs(), self.term(*t)) };
-            if *c > 0 { left.push(s) } else { right.push(s) }
+    fn compare(&self, l: T, truth: bool) -> String {
+        let l = self.o.ar.lin(l);
+        let side = |up: bool| {
+            let v: Vec<String> = l.v.iter().filter(|x| (x.1 > 0) == up).map(|(t, c)| if c.abs() == 1 { self.term(*t) } else { format!("{} * {}", c.abs(), self.term(*t)) }).collect();
+            (!v.is_empty()).then(|| v.join(" + "))
+        };
+        match (side(true), side(false), truth, l.k) {
+            (Some(p), None, true, k) => format!("{p} <= {}", -k),
+            (Some(p), None, false, 0) => format!("{p} > 0"),
+            (Some(p), None, false, k) => format!("{p} >= {}", 1 - k),
+            (None, Some(n), true, 1) => format!("{n} > 0"),
+            (None, Some(n), true, k) => format!("{n} >= {k}"),
+            (None, Some(n), false, k) => format!("{n} < {k}"),
+            (Some(p), Some(n), true, 1) => format!("{p} < {n}"),
+            (Some(p), Some(n), true, 0) => format!("{p} <= {n}"),
+            (Some(p), Some(n), true, k) if k > 0 => format!("{p} + {k} <= {n}"),
+            (Some(p), Some(n), true, k) => format!("{p} <= {n} + {}", -k),
+            (Some(p), Some(n), false, 1) => format!("{n} <= {p}"),
+            (Some(p), Some(n), false, 0) => format!("{n} < {p}"),
+            (Some(p), Some(n), false, k) if k > 0 => format!("{n} < {p} + {k}"),
+            (Some(p), Some(n), false, k) => format!("{n} + {} < {p}", -k),
+            (None, None, _, k) => ((k <= 0) == truth).to_string(),
         }
-        let k = l.k - bound;
-        let strict = k == 1 && !right.is_empty();
-        if k > 0 && !strict {
-            left.push(k.to_string());
-        } else if k < 0 {
-            right.push((-k).to_string());
-        }
-        let join = |v: Vec<String>| if v.is_empty() { "0".to_string() } else { v.join(" + ") };
-        (join(left), join(right), strict)
+    }
+    fn bound_names(&self, t: T) -> String {
+        let (base, n) = self.o.ar.forall_shape(t);
+        (base..base + n).map(|i| BOUND[(i % 4) as usize]).collect::<Vec<_>>().join(", ")
     }
     fn formula(&self, t: T, truth: bool) -> String {
         let ar = &self.o.ar;
@@ -152,22 +168,11 @@ impl<'p> Names<'_, 'p> {
                 let show = |v: &[T], truth: bool, by: &str| v.iter().map(|x| self.formula(*x, truth)).collect::<Vec<_>>().join(by);
                 if given.is_empty() || goals.is_empty() { format!("({})", show(v, truth, " || ")) } else { format!("({} implies {})", show(&given, !truth, " && "), show(&goals, truth, " || ")) }
             }
-            (Op::Le, _) => {
-                let (l, r, strict) = if truth { self.less(a(0), 0) } else { self.less(a(0), 1) };
-                let (l, r) = if truth { (l, r) } else { (r, l) };
-                match (truth, strict) {
-                    (true, true) => format!("{l} < {r}"),
-                    (true, false) => format!("{l} <= {r}"),
-                    (false, _) => {
-                        let (l, r, strict) = self.less(a(0), 0);
-                        format!("{l} {} {r}", if strict { ">=" } else { ">" })
-                    }
-                }
-            }
+            (Op::Le, _) => self.compare(a(0), truth),
             (Op::Eq, _) => format!("{} {} {}", self.int(a(0), false), if truth { "==" } else { "!=" }, self.int(a(1), false)),
             (Op::Iff, _) => format!("({}) {} ({})", self.formula(a(0), true), if truth { "==" } else { "!=" }, self.formula(a(1), true)),
-            (Op::Forall, true) => format!("forall {}", self.formula(a(0), true)),
-            (Op::Forall, false) => format!("exists {}", self.formula(a(0), false)),
+            (Op::Forall, true) => format!("forall {}: {}", self.bound_names(t), self.formula(a(0), true)),
+            (Op::Forall, false) => format!("exists {}: {}", self.bound_names(t), self.formula(a(0), false)),
             (Op::Sorted, _) => format!("{}sorted({})", if truth { "" } else { "!" }, self.term(a(0))),
             (Op::Perm, _) => format!("{}permutation({})", if truth { "" } else { "!" }, self.list(t)),
             _ => {
@@ -221,7 +226,9 @@ pub fn diagnose(o: &mut Ops, def: DefId, body: &Body, f: &Failure, scenes: &[Sce
         Why::Check(..) | Why::Unreachable(_) | Why::Exact(_) => unreachable!(),
     };
     let goal = n.formula(f.part, true);
-    if !goal.contains('_') || goal.len() < 200 {
+    if f.part == Arena::FALSE {
+        d = d.note("it is false whenever this point is reached");
+    } else if !goal.contains('_') || goal.len() < 200 {
         d = d.note(format!("missing: `{goal}`"));
     }
     match &f.model {

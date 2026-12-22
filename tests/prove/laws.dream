@@ -1,0 +1,120 @@
+ghost fn sum_to(n: u32) -> u64
+    ensures result >= n as u64
+{
+    if n == 0 { 0 } else { n as u64 + sum_to(n - 1) }
+}
+
+ghost fn runs_forever(n: u32) -> u32 {
+    runs_forever(n +% 1)
+}
+
+ghost fn power(b: u64, n: u32) -> u64 {
+    if n == 0 { 1 } else { b * power(b, n - 1) }
+}
+
+law gauss {
+    any n: u32
+    sum_to(n) * 2 == n as u64 * (n as u64 + 1)
+}
+
+law wrong_gauss {
+    any n: u32
+    sum_to(n) * 2 == n as u64 * n as u64
+}
+
+law power_adds {
+    any b: u64, m: u32, n: u32
+    m <= 1000 && n <= 1000 implies power(b, m) * power(b, n) == power(b, m + n)
+}
+
+fn sum(n: u32) -> u64
+    requires n <= 100000
+    ensures result == sum_to(n)
+{
+    var total = 0u64
+    for i in 0..n
+        invariant total == sum_to(i)
+    {
+        total += i as u64 + 1
+    }
+    total
+}
+
+fn sum_closed(n: u32) -> u64
+    requires n <= 100000
+    ensures result == sum_to(n)
+{
+    let r = n as u64 * (n as u64 + 1) / 2
+    assert r == sum_to(n) by gauss(n)
+    r
+}
+
+fn sum_without_lemma(n: u32) -> u64
+    requires n <= 100000
+    ensures result == sum_to(n)
+{
+    n as u64 * (n as u64 + 1) / 2
+}
+
+fn xor(a: u32, b: u32) -> u32 { a ^ b }
+fn most(a: i32, b: i32) -> i32 { if a > b { a } else { b } }
+fn minus(a: i32, b: i32) -> i32 { a -% b }
+fn plus(a: i32, b: i32) -> i32 { a +% b }
+fn negated(a: i32) -> i32 { 0 -% a }
+
+law xor_group {
+    any a: u32, b: u32, c: u32
+    xor(xor(a, b), c) == xor(a, xor(b, c))
+    xor(a, b) == xor(b, a)
+    xor(a, 0) == a
+}
+
+law most_semilattice {
+    any a: i32, b: i32, c: i32
+    most(most(a, b), c) == most(a, most(b, c))
+    most(a, b) == most(b, a)
+    most(a, a) == a
+}
+
+law negated_twice {
+    any a: i32
+    negated(negated(a)) == a
+}
+
+law minus_commutes {
+    any a: i32, b: i32
+    minus(a, b) == minus(b, a)
+}
+
+law plus_wraps {
+    any a: i32, b: i32, c: i32
+    plus(plus(a, b), c) == plus(a, plus(b, c))
+}
+
+ghost fn count(xs: [u32], v: u32) -> usize
+    ensures result <= xs.len
+{
+    if xs.len == 0 { 0 } else { count(xs[..xs.len - 1], v) + if xs[xs.len - 1] == v { 1 } else { 0 } }
+}
+
+fn occurrences(xs: [u32], v: u32) -> usize
+    ensures result == count(xs, v)
+{
+    var n = 0usize
+    for i in 0..xs.len
+        invariant n == count(xs[..i], v)
+    {
+        if xs[i] == v { n += 1 }
+    }
+    n
+}
+
+law circular {
+    any n: u32
+    assert sum_to(n) == 0 by circular(n)
+    sum_to(n) == 0
+}
+
+fn main() {
+    let _ = (occurrences([1u32], 1), sum(3), sum_closed(3), sum_without_lemma(3))
+}

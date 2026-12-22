@@ -254,3 +254,24 @@ fn sums_of_wrapped_values_stay_small() {
     let g = q.ar.eq(w, d);
     assert!(q.proves(g));
 }
+
+#[test]
+fn a_known_element_is_a_witness() {
+    let mut q = Q::new();
+    let k = q.ar.seq_kind(K::int(IntTy::I32));
+    let xs = q.var(k, "xs");
+    let n = q.ar.seq_len(xs);
+    let zero = q.ar.int(0);
+    let some = q.ar.lt(zero, n);
+    q.given(some);
+    let first = q.ar.sel(xs, zero);
+    let i = q.var(K::MATH, "i");
+    let x = q.ar.sel(xs, i);
+    let (above, below, same) = (q.ar.le(zero, i), q.ar.lt(i, n), q.ar.eq(x, first));
+    let within = q.ar.and(&[above, below]);
+    let other = q.ar.not(same);
+    let none = q.ar.implies(within, other);
+    let none = q.ar.forall(&[i], none);
+    let g = q.ar.not(none);
+    assert!(q.proves(g));
+}

@@ -1,0 +1,76 @@
+enum Op {
+    Push(u32)
+    Pop
+    Jump { to: usize, back: bool }
+}
+
+fn target(op: Op, size: usize) -> usize
+    requires op is Jump { to, .. } implies to < size
+    requires size > 0
+    ensures result < size
+{
+    match op {
+        Jump { to, .. } => to
+        Push(_) | Pop => 0
+    }
+}
+
+fn wrong_target(op: Op, size: usize) -> usize
+    requires size > 0
+    ensures result < size
+{
+    match op {
+        Jump { to, .. } => to
+        _ => 0
+    }
+}
+
+fn ranges(x: u8, table: [u8; 26]) -> u8 {
+    match x {
+        b'a'..=b'z' => table[(x - b'a') as usize]
+        b'A'..=b'Z' => table[(x - b'A') as usize]
+        _ => 0
+    }
+}
+
+fn guards(x: Option<u32>, table: [u8; 8]) -> u8 {
+    match x {
+        Some(i) if i < 8 => table[i as usize]
+        Some(i) => table[i as usize]
+        None => 0
+    }
+}
+
+fn unwrapped(x: Option<u32>) -> u32
+    requires x is Some(_)
+{
+    match x {
+        Some(v) => v
+        None => panic("no value")
+    }
+}
+
+fn pieces(xs: [u8]) -> u32 {
+    match xs {
+        [] => 0
+        [a] => a as u32
+        [a, b] => a as u32 + b as u32
+        [a, ..rest] => a as u32 + rest[rest.len - 1] as u32 + xs[2] as u32
+    }
+}
+
+fn let_else(x: Option<usize>, xs: [u8]) -> u8 {
+    let Some(i) = x else { return 0 }
+    if i >= xs.len { return 0 }
+    xs[i]
+}
+
+fn both_known(x: Option<usize>, xs: [u8]) -> u8 {
+    if x is Some(i) && i < xs.len { xs[i] } else { 0 }
+}
+
+fn main() {
+    let op = Op.Jump { to: 1, back: false }
+    let _ = (target(op, 3), wrong_target(op, 3), ranges(b'a', [0u8; 26]), guards(Some(1), [0u8; 8]), unwrapped(Some(1)), pieces([1u8]))
+    let _ = (let_else(None, [1u8]), both_known(None, [1u8]), target(Op.Pop, 1), target(Op.Push(1), 1))
+}

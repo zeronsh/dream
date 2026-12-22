@@ -97,12 +97,15 @@ pub fn describe(p: &Program, sm: &SourceMap, diags: &[Diag], assumptions: &[Assu
     let sh = Shared::new(p);
     for (d, b) in p.bodies.iter_enumerated() {
         let Some(b) = b else { continue };
-        if sh.is_std(d) || p.fns.get(&d).is_some_and(|s| s.flavor != FnFlavor::Normal) {
+        if sh.is_std(d) {
             continue;
         }
         if let Some(l) = p.laws.get(&d) {
             let shapes: Vec<String> = l.shapes.iter().map(|s| format!("{s:?}").split('(').next().unwrap().to_string()).collect();
             out.push((line(p.defs[d].span), format!("law {} {}", if l.proven { "proven" } else { "open" }, shapes.join(" ")).trim_end().to_string()));
+            continue;
+        }
+        if p.fns.get(&d).is_some_and(|s| s.flavor != FnFlavor::Normal) {
             continue;
         }
         for e in code_exprs(b) {

@@ -86,6 +86,8 @@ pub struct Ops<'p> {
     pub path: Vec<T>,
     pub depth: u32,
     pub raw: bool,
+    pub proving: Option<DefId>,
+    pub in_body: bool,
     pub ghost_calls: bool,
     pub watch: Option<(DefId, Vec<(T, Vec<T>)>)>,
 }
@@ -108,6 +110,8 @@ impl<'p> Ops<'p> {
             path: vec![],
             depth: 0,
             raw: false,
+            proving: None,
+            in_body: false,
             ghost_calls: false,
             watch: None,
         }
@@ -125,6 +129,7 @@ impl<'p> Ops<'p> {
         self.path.clear();
         self.depth = 0;
         self.raw = raw;
+        self.proving = None;
     }
 
     pub fn bare(&self, mut t: Ty) -> Ty {
@@ -248,6 +253,12 @@ impl<'p> Ops<'p> {
         match self.bare(t).kind() {
             TyKind::Adt(d, _) => self.sh.p.adts.get(&d).map_or(1, |a| a.variants.len() as u32),
             _ => 1,
+        }
+    }
+    pub fn field_name(&self, t: Ty, i: u32) -> Symbol {
+        match self.bare(t).kind() {
+            TyKind::Adt(d, _) => self.sh.p.adts.get(&d).and_then(|a| a.variants[0].fields.get(i as usize)).map_or(sym::EMPTY, |f| f.name),
+            _ => sym::EMPTY,
         }
     }
     pub fn field_ty(&self, t: Ty, variant: u32, i: u32) -> Ty {
@@ -783,7 +794,7 @@ impl<'p> Ops<'p> {
         if sig.flavor != FnFlavor::Ghost {
             self.array_len(r, ret);
         }
-        if self.depth < 3 && args.iter().all(|a| self.closed(*a)) && !self.ghost_calls {
+        if sig.flavor == FnFlavor::Ghost && self.depth < 3 && args.iter().all(|a| self.closed(*a)) && !self.ghost_calls && self.keeps_promise(def, self.depth == 0) {
             let mark = self.side.len();
             let f = self.promise(def, targs, args, r);
             self.side.truncate(mark);
@@ -791,12 +802,17 @@ impl<'p> Ops<'p> {
         }
         r
     }
+    fn keeps_promise(&self, def: DefId, smaller: bool) -> bool {
+        let fine = match self.proving {
+            Some(p) if p == def => smaller && self.in_body,
+            Some(p) => !self.sh.reaches(def, p),
+            None => true,
+        };
+        fine && self.watch.is_none() && (!self.sh.info(def).recursive || crate::law::terminates(self.sh, def))
+    }
     fn promise(&mut self, def: DefId, targs: Tys, args: &[T], result: T) -> T {
         let mut all = vec![];
         for s in self.sh.contracts(def, targs) {
-            if s.def == def && self.sh.p.fns[&def].flavor == FnFlavor::Ghost && self.sh.info(def).recursive {
-                continue;
-            }
             let mut fr = self.frame(&s, args);
             fr.old = fr.env.clone();
             if s.body.result_local.0.is_some() {
@@ -923,7 +939,12 @@ impl Unfold for Unfolder<'_, '_> {
         within.push(ok);
         let g = self.ops.ar.and(&within);
         let e = if self.ops.ar.sort(app) == self.ops.ar.sort(v) { self.ops.ar.eq(app, v) } else { Arena::TRUE };
-        let r = self.ops.ar.implies(g, e);
+        let mut r = self.ops.ar.implies(g, e);
+        if sig.flavor == FnFlavor::Ghost && self.ops.keeps_promise(def, false) {
+            let promise = self.ops.promise(def, targs, &args, app);
+            let promise = self.ops.ar.implies(g, promise);
+            r = self.ops.ar.and(&[r, promise]);
+        }
         self.ops.side = side;
         self.ops.bound = bound;
         std::mem::swap(ar, &mut self.ops.ar);

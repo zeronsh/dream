@@ -21,8 +21,8 @@ fn is_builder(op: Op) -> bool {
 
 impl Solver {
     pub(super) fn final_check(&mut self, ar: &mut Arena) -> Option<bool> {
-        let stages: [fn(&mut Solver, &mut Arena) -> Option<Vec<Lemma>>; 6] =
-            [Solver::integrality, Solver::equalities, Solver::observers, Solver::sequences, Solver::nonlinear, Solver::quantifiers];
+        let stages: [fn(&mut Solver, &mut Arena) -> Option<Vec<Lemma>>; 7] =
+            [Solver::integrality, Solver::equalities, Solver::observers, Solver::sequences, Solver::factors, Solver::quantifiers, Solver::nonlinear];
         for stage in stages {
             let mut ls = stage(self, ar)?;
             ls.retain(|l| if let Lemma::Rule(r, _) = l { !self.done.contains(&Task::Rule(*r)) } else { true });
@@ -81,6 +81,7 @@ impl Solver {
     fn equalities(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
         let mut out = vec![];
         let n = self.eg.nodes.len();
+        self.sx.work += 4 * n as u64;
         let mut vals: Vec<Option<Rat>> = vec![None; n];
         let mut rep: FxHashMap<u32, usize> = FxHashMap::default();
         for i in 0..n {
@@ -125,7 +126,7 @@ impl Solver {
             h.write_u64(op as u64 | (ar.node(nd.t).k.0 as u64) << 8);
             h.write_u64(ar.payload(nd.t));
             for k in 0..args {
-                let a = self.eg.node_arg(ar, i, k);
+                let a = self.eg.node_arg(i, k);
                 match vals[a as usize] {
                     Some(v) => h.write_u64(v.n as u64),
                     None => h.write_u32(self.eg.root(a)),
@@ -136,7 +137,7 @@ impl Solver {
                 continue;
             }
             for k in 0..args.min(ar.args(self.eg.nodes[j as usize].t).len()) {
-                let (a, b) = (self.eg.node_arg(ar, i, k), self.eg.node_arg(ar, j, k));
+                let (a, b) = (self.eg.node_arg(i, k), self.eg.node_arg(j, k));
                 if self.eg.root(a) != self.eg.root(b) && vals[a as usize].is_some() && vals[a as usize] == vals[b as usize] {
                     out.push(Lemma::Split(ar.eq_raw(self.eg.nodes[a as usize].t, self.eg.nodes[b as usize].t), true));
                 }
@@ -149,7 +150,7 @@ impl Solver {
             let t = self.eg.nodes[r as usize].t;
             let j = *by_value.entry((ar.payload(t), vals[r as usize]?.n)).or_insert(r);
             if j != r && ar.payload(t) & 1 == 1 {
-                let (a, b) = (self.eg.node_arg(ar, r, 0), self.eg.node_arg(ar, j, 0));
+                let (a, b) = (self.eg.node_arg(r, 0), self.eg.node_arg(j, 0));
                 if self.eg.root(a) != self.eg.root(b) {
                     out.push(Lemma::Rule(Rule::RankInjective(self.eg.nodes[j as usize].t, t), 0));
                 }
@@ -162,7 +163,7 @@ impl Solver {
         let mut out = vec![];
         for op in [Op::Fld, Op::Tag, Op::Len, Op::Sel, Op::Cnt] {
             for &o in &self.eg.by_op[op as usize] {
-                let x = self.eg.node_arg(ar, o, 0);
+                let x = self.eg.node_arg(o, 0);
                 let ot = self.eg.nodes[o as usize].t;
                 for u in self.eg.members(x) {
                     let ut = self.eg.nodes[u as usize].t;
@@ -190,13 +191,13 @@ impl Solver {
             if g > 3 {
                 continue;
             }
-            let root = self.eg.root(self.eg.node_arg(ar, o, 0));
+            let root = self.eg.root(self.eg.node_arg(o, 0));
             let j = ar.arg(self.eg.nodes[o as usize].t, 1);
             for k in 0..self.eg.nodes[root as usize].parents.len() {
                 let p = self.eg.nodes[root as usize].parents[k];
                 let pt = self.eg.nodes[p as usize].t;
-                let first = matches!(ar.op(pt), Op::Store | Op::Sub | Op::Cat) && self.eg.root(self.eg.node_arg(ar, p, 0)) == root;
-                let second = ar.op(pt) == Op::Cat && self.eg.root(self.eg.node_arg(ar, p, 1)) == root;
+                let first = matches!(ar.op(pt), Op::Store | Op::Sub | Op::Cat) && self.eg.root(self.eg.node_arg(p, 0)) == root;
+                let second = ar.op(pt) == Op::Cat && self.eg.root(self.eg.node_arg(p, 1)) == root;
                 if !(first || second) || !self.touched.insert((o, p)) {
                     continue;
                 }
@@ -246,7 +247,7 @@ impl Solver {
             for side in 0..2 {
                 let root = self.eg.root(self.eg.of[&ar.arg(p, side)]);
                 for &c in &cnts {
-                    if self.eg.root(self.eg.node_arg(ar, c, 0)) != root {
+                    if self.eg.root(self.eg.node_arg(c, 0)) != root {
                         continue;
                     }
                     let g = self.node_gen[c as usize];
@@ -254,7 +255,7 @@ impl Solver {
                     let w = ar.arg(ct, 1);
                     out.push(Lemma::Rule(Rule::PermPos(p, w), g));
                     let wr = self.eg.root(self.eg.of[&w]);
-                    let present = self.eg.members(wr).any(|m| ar.op(self.eg.nodes[m as usize].t) == Op::Sel && self.eg.root(self.eg.node_arg(ar, m, 0)) == root);
+                    let present = self.eg.members(wr).any(|m| ar.op(self.eg.nodes[m as usize].t) == Op::Sel && self.eg.root(self.eg.node_arg(m, 0)) == root);
                     if g < 5 && !present {
                         out.push(Lemma::Rule(Rule::CntIdx(ct), g));
                     }
@@ -262,7 +263,7 @@ impl Solver {
                 for &o in &self.eg.by_op[Op::Sel as usize] {
                     let g = self.node_gen[o as usize];
                     let ot = self.eg.nodes[o as usize].t;
-                    if g < 3 && ar.op(ar.arg(ot, 1)) != Op::Idx && self.eg.root(self.eg.node_arg(ar, o, 0)) == root {
+                    if g < 3 && ar.op(ar.arg(ot, 1)) != Op::Idx && self.eg.root(self.eg.node_arg(o, 0)) == root {
                         out.push(Lemma::Rule(Rule::CntSel(ar.arg(ot, 0), ar.arg(ot, 1)), g));
                     }
                 }
@@ -317,18 +318,61 @@ impl Solver {
         out
     }
 
-    fn nonlinear(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
+    fn factors(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
         let mut out = vec![];
+        let products: Vec<(T, u8)> = self.eg.by_op[Op::Mul as usize].iter().map(|&m| (self.eg.nodes[m as usize].t, self.node_gen[m as usize])).collect();
+        for &(m, g) in &products {
+            if g > 2 {
+                continue;
+            }
+            let have = self.arith_value(ar, m)?;
+            let mut parts: Vec<T> = ar.args(m).to_vec();
+            parts.dedup();
+            parts.extend(products.iter().map(|p| p.0).filter(|&p| p != m && ar.args(p).len() < ar.args(m).len()));
+            for s in parts {
+                let Some(&n) = self.eg.of.get(&s) else { continue };
+                let folds = ar.op(s) == Op::Mul;
+                if !folds && (ar.op(s) != Op::App || self.node_gen[n as usize] > 0) {
+                    continue;
+                }
+                let useful = |t: T| t != s && if folds { ar.op(t) != Op::Mul } else { matches!(ar.op(t), Op::Mul | Op::Lin) };
+                let others: Vec<T> = self.eg.members(n).map(|x| self.eg.nodes[x as usize].t).filter(|&t| useful(t)).take(4).collect();
+                for t in others {
+                    if out.len() >= NONLINEAR_PER_ROUND {
+                        return Some(out);
+                    }
+                    let r = Rule::Factor(m, s, t);
+                    if self.done.contains(&Task::Rule(r)) {
+                        continue;
+                    }
+                    let Some(&result) = super::rules::clause(ar, r).last().filter(|c| **c != Arena::TRUE) else { continue };
+                    let known = ar.op(result) == Op::Eq && self.poly_value(ar, ar.arg(result, 0)).is_some_and(|x| x == have) && self.poly_value(ar, ar.arg(result, 1)).is_some_and(|x| x == have);
+                    if !known {
+                        out.push(Lemma::Rule(r, g));
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
+    fn nonlinear(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
+        let (mut out, mut unsure) = (vec![], false);
         for i in 0..self.eg.by_op[Op::Mul as usize].len() {
             let m = self.eg.by_op[Op::Mul as usize][i];
             let g = self.node_gen[m as usize];
             let t = self.eg.nodes[m as usize].t;
             let fs = ar.args(t).to_vec();
             let have = self.arith_value(ar, t)?;
-            let mut want = Rat::ONE;
+            let mut want = Some(Rat::ONE);
             for &f in &fs {
-                want = want.mul(self.arith_value(ar, f)?).ok()?;
+                let v = self.arith_value(ar, f)?;
+                want = want.and_then(|w| w.mul(v).ok());
             }
+            let Some(want) = want else {
+                unsure = true;
+                continue;
+            };
             if have == want || g > 4 {
                 continue;
             }
@@ -363,11 +407,11 @@ impl Solver {
                 let (x, y) = (self.arith_value(ar, fs[0])?.n, self.arith_value(ar, fs[1])?.n);
                 let (p, q) = (ar.add_k(fs[0], -x), ar.add_k(fs[1], -y));
                 let (np, nq) = (ar.neg(p), ar.neg(q));
-                let pairs = if want.less(have).ok()? { [(p, nq), (np, q)] } else { [(p, q), (np, nq)] };
+                let pairs = if want.less(have) { [(p, nq), (np, q)] } else { [(p, q), (np, nq)] };
                 out.extend(pairs.map(|(a, b)| Lemma::Rule(Rule::MulPos(a, b), g)));
             }
         }
-        Some(out)
+        (!unsure || !out.is_empty()).then_some(out)
     }
 
     fn quantifiers(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
@@ -377,7 +421,9 @@ impl Solver {
             if self.val[self.var_of[&f] as usize] <= 0 {
                 continue;
             }
-            for (args, g) in self.matches(ar, f) {
+            let (found, tried) = self.matches(ar, f);
+            self.sx.work += 8 * tried;
+            for (args, g) in found {
                 if out.len() >= INSTANCES_PER_ROUND {
                     break;
                 }

@@ -1,7 +1,9 @@
 use crate::rat::{R, Rat, TooBig};
-use crate::term::{INF, NEG_INF};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 pub const NONE: u32 = u32::MAX;
+const HUGE: i128 = 1 << 96;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Why {
@@ -26,6 +28,8 @@ struct Var {
     hi: Option<Bound>,
     beta: Rat,
     row: u32,
+    suspect: bool,
+    column: Vec<u32>,
 }
 struct Row {
     basic: u32,
@@ -37,6 +41,7 @@ pub struct Simplex {
     vars: Vec<Var>,
     rows: Vec<Row>,
     undo: Vec<(u32, bool, Option<Bound>)>,
+    suspects: BinaryHeap<Reverse<u32>>,
     pub work: u64,
 }
 
@@ -79,18 +84,19 @@ impl Simplex {
         self.vars.clear();
         self.rows.clear();
         self.undo.clear();
+        self.suspects.clear();
         self.work = 0;
     }
     pub fn new_var(&mut self, lo: i128, hi: i128) -> u32 {
-        let b = |v: i128| (v != INF && v != NEG_INF).then_some(Bound { v, why: Why::Static });
-        let start = if lo != NEG_INF && lo > 0 {
+        let b = |v: i128| (-HUGE < v && v < HUGE).then_some(Bound { v, why: Why::Static });
+        let start = if lo > 0 && lo < HUGE {
             lo
-        } else if hi != INF && hi < 0 {
+        } else if hi < 0 && hi > -HUGE {
             hi
         } else {
             0
         };
-        self.vars.push(Var { lo: b(lo), hi: b(hi), beta: Rat::int(start), row: NONE });
+        self.vars.push(Var { lo: b(lo), hi: b(hi), beta: Rat::int(start), row: NONE, suspect: false, column: vec![] });
         self.vars.len() as u32 - 1
     }
     pub fn new_row(&mut self, form: &[(u32, i128)]) -> R<u32> {
@@ -104,7 +110,11 @@ impl Simplex {
             beta = beta.add(c.mul(self.vars[v as usize].beta)?)?;
         }
         let id = self.vars.len() as u32;
-        self.vars.push(Var { lo: None, hi: None, beta, row: self.rows.len() as u32 });
+        let row = self.rows.len() as u32;
+        for &(v, _) in &cs {
+            self.vars[v as usize].column.push(row);
+        }
+        self.vars.push(Var { lo: None, hi: None, beta, row, suspect: false, column: vec![] });
         self.rows.push(Row { basic: id, cs });
         Ok(id)
     }
@@ -146,29 +156,42 @@ impl Simplex {
             return Err(Failure::Conflict(c));
         }
         let x = &self.vars[v as usize];
-        if x.row == NONE {
-            let t = Rat::int(b.v);
-            if if upper { t.less(x.beta)? } else { x.beta.less(t)? } {
+        let t = Rat::int(b.v);
+        if if upper { t.less(x.beta) } else { x.beta.less(t) } {
+            if x.row == NONE {
                 self.shift(v, t)?;
+            } else {
+                self.suspect(v);
             }
         }
         Ok(true)
     }
+    fn suspect(&mut self, v: u32) {
+        let x = &mut self.vars[v as usize];
+        if !x.suspect {
+            x.suspect = true;
+            self.suspects.push(Reverse(v));
+        }
+    }
     fn shift(&mut self, v: u32, to: Rat) -> R<()> {
         let d = to.sub(self.vars[v as usize].beta)?;
         self.vars[v as usize].beta = to;
-        for r in &self.rows {
-            if let Ok(i) = r.cs.binary_search_by_key(&v, |c| c.0) {
-                let b = &mut self.vars[r.basic as usize].beta;
-                *b = b.add(r.cs[i].1.mul(d)?)?;
-            }
+        let column = std::mem::take(&mut self.vars[v as usize].column);
+        self.work += column.len() as u64;
+        for &o in &column {
+            let r = &self.rows[o as usize];
+            let c = r.cs[r.cs.binary_search_by_key(&v, |c| c.0).unwrap()].1;
+            let basic = r.basic;
+            let b = &mut self.vars[basic as usize].beta;
+            *b = b.add(c.mul(d)?)?;
+            self.suspect(basic);
         }
+        self.vars[v as usize].column = column;
         Ok(())
     }
-    fn pivot(&mut self, r: usize, v: u32) -> R<()> {
-        self.work += self.rows.len() as u64;
-        let basic = self.rows[r].basic;
-        let mut cs = std::mem::take(&mut self.rows[r].cs);
+    fn pivot(&mut self, r: u32, v: u32) -> R<()> {
+        let basic = self.rows[r as usize].basic;
+        let mut cs = std::mem::take(&mut self.rows[r as usize].cs);
         let i = cs.binary_search_by_key(&v, |c| c.0).unwrap();
         let a = cs.remove(i).1;
         let inv = Rat::ONE.div(a)?;
@@ -177,53 +200,70 @@ impl Simplex {
         }
         let at = cs.partition_point(|c| c.0 < basic);
         cs.insert(at, (basic, inv));
-        for o in 0..self.rows.len() {
-            if o != r
-                && let Ok(i) = self.rows[o].cs.binary_search_by_key(&v, |c| c.0)
-            {
-                let c = self.rows[o].cs.remove(i).1;
-                self.rows[o].cs = axpy(&self.rows[o].cs, c, &cs)?;
-                self.work += self.rows[o].cs.len() as u64;
+        let column = std::mem::take(&mut self.vars[v as usize].column);
+        self.vars[basic as usize].column.push(r);
+        for o in column {
+            if o == r {
+                continue;
             }
+            let mut old = std::mem::take(&mut self.rows[o as usize].cs);
+            let i = old.binary_search_by_key(&v, |c| c.0).unwrap();
+            let c = old.remove(i).1;
+            let new = axpy(&old, c, &cs)?;
+            self.work += new.len() as u64;
+            self.relist(o, &old, &new);
+            self.rows[o as usize].cs = new;
         }
-        self.rows[r] = Row { basic: v, cs };
-        self.vars[v as usize].row = r as u32;
+        self.rows[r as usize] = Row { basic: v, cs };
+        self.vars[v as usize].row = r;
         self.vars[basic as usize].row = NONE;
         Ok(())
+    }
+    fn relist(&mut self, row: u32, old: &[(u32, Rat)], new: &[(u32, Rat)]) {
+        let (mut i, mut j) = (0, 0);
+        while i < old.len() || j < new.len() {
+            let x = old.get(i).map_or(NONE, |t| t.0);
+            let y = new.get(j).map_or(NONE, |t| t.0);
+            if x < y {
+                let column = &mut self.vars[x as usize].column;
+                let at = column.iter().position(|&o| o == row).unwrap();
+                column.swap_remove(at);
+            } else if y < x {
+                self.vars[y as usize].column.push(row);
+            }
+            i += (x <= y) as usize;
+            j += (y <= x) as usize;
+        }
     }
     pub fn check(&mut self, limit: u64) -> Result<bool, Failure> {
         loop {
             if self.work > limit {
                 return Ok(false);
             }
-            let mut pick: Option<(u32, usize, bool, i128)> = None;
-            for (i, r) in self.rows.iter().enumerate() {
-                let x = &self.vars[r.basic as usize];
-                if pick.is_some_and(|p| p.0 < r.basic) {
+            let Some(&Reverse(b)) = self.suspects.peek() else { return Ok(true) };
+            let x = &self.vars[b as usize];
+            let low = x.lo.filter(|l| x.beta.less(Rat::int(l.v)));
+            let high = x.hi.filter(|h| Rat::int(h.v).less(x.beta));
+            let (r, below, target) = match (x.row, low, high) {
+                (NONE, ..) | (_, None, None) => {
+                    self.suspects.pop();
+                    self.vars[b as usize].suspect = false;
                     continue;
                 }
-                if let Some(l) = x.lo
-                    && x.beta.less(Rat::int(l.v))?
-                {
-                    pick = Some((r.basic, i, true, l.v));
-                } else if let Some(h) = x.hi
-                    && Rat::int(h.v).less(x.beta)?
-                {
-                    pick = Some((r.basic, i, false, h.v));
-                }
-            }
-            let Some((b, r, below, target)) = pick else { return Ok(true) };
+                (r, Some(l), _) => (r, true, l.v),
+                (r, None, Some(h)) => (r, false, h.v),
+            };
             let mut enter = None;
-            for &(v, c) in &self.rows[r].cs {
+            for &(v, c) in &self.rows[r as usize].cs {
                 let x = &self.vars[v as usize];
                 let up = (c.n > 0) == below;
                 let room = match if up { x.hi } else { x.lo } {
                     None => true,
                     Some(l) => {
                         if up {
-                            x.beta.less(Rat::int(l.v))?
+                            x.beta.less(Rat::int(l.v))
                         } else {
-                            Rat::int(l.v).less(x.beta)?
+                            Rat::int(l.v).less(x.beta)
                         }
                     }
                 };
@@ -234,7 +274,7 @@ impl Simplex {
             }
             let Some((v, c)) = enter else {
                 let mut out = vec![self.item(b, !below, Rat::ONE)?];
-                for &(v, c) in &self.rows[r].cs {
+                for &(v, c) in &self.rows[r as usize].cs {
                     let up = (c.n > 0) == below;
                     out.push(self.item(v, up, if c.n < 0 { c.neg() } else { c })?);
                 }
@@ -245,6 +285,7 @@ impl Simplex {
             self.shift(v, to)?;
             self.vars[b as usize].beta = Rat::int(target);
             self.pivot(r, v)?;
+            self.suspect(v);
         }
     }
 }
@@ -252,6 +293,7 @@ impl Simplex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::term::{INF, NEG_INF};
     fn lit(l: u32) -> Why {
         Why::Lit(l, Rat::ONE)
     }
@@ -280,6 +322,6 @@ mod tests {
         assert!(matches!(s.check(100), Err(Failure::Conflict(_))));
         s.backtrack(m);
         assert!(matches!(s.check(100), Ok(true)));
-        assert!(!s.value(x).add(s.value(y)).unwrap().less(Rat::int(15)).unwrap());
+        assert!(!s.value(x).add(s.value(y)).unwrap().less(Rat::int(15)));
     }
 }

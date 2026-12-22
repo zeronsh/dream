@@ -1,0 +1,15 @@
+7: E0705 cannot prove that `runs_forever` terminates
+15: law proven
+20: law open
+22: E0704 cannot prove this law
+25: law proven
+38: open overflow
+54: E0701 cannot prove this `ensures`
+65: law proven Associative Commutative RightIdentity
+72: law proven Associative Commutative Idempotent
+79: law proven
+84: law open
+86: E0704 cannot prove this law
+89: law proven Associative
+112: E0707 this law is used in its own proof
+112: law open

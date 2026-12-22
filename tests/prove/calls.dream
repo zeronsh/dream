@@ -1,0 +1,135 @@
+struct Counter {
+    n: u32
+    limit: u32
+}
+
+impl Counter {
+    fn step(mut self)
+        requires self.n < self.limit
+        ensures self.n == old(self.n) + 1
+        ensures self.limit == old(self.limit)
+    {
+        self.n += 1
+    }
+    fn drift(mut self)
+        ensures self.limit == old(self.limit)
+    {
+        self.n +%= 3
+    }
+}
+
+fn twice(mut c: Counter)
+    requires c.n + 1 < c.limit
+    ensures c.n == old(c.n) + 2
+{
+    c.step()
+    c.step()
+}
+
+fn thrice(mut c: Counter)
+    requires c.n + 1 < c.limit
+{
+    c.step()
+    c.step()
+    c.step()
+}
+
+fn forgets(mut c: Counter)
+    requires c.n < c.limit
+{
+    c.drift()
+    c.step()
+}
+
+fn swap(mut a: u32, mut b: u32)
+    ensures a == old(b) && b == old(a)
+{
+    let t = a
+    a = b
+    b = t
+}
+
+fn wrong_swap(mut a: u32, mut b: u32)
+    ensures a == old(b) && b == old(a)
+{
+    a = b
+    b = a
+}
+
+fn swapped(x: u32) -> u32
+    ensures result == x
+{
+    var a = 1u32
+    var b = x
+    swap(mut a, mut b)
+    a
+}
+
+enum ParseError { Empty, Bad }
+
+fn parse(text: [u8]) -> u8
+    fails ParseError
+    ensures result < 10
+{
+    if text.len == 0 { fail ParseError.Empty }
+    let b = text[0]
+    if b < b'0' || b > b'9' { fail ParseError.Bad }
+    b - b'0'
+}
+
+fn uses_parse(text: [u8], table: [u32; 10]) -> u32
+    fails ParseError
+{
+    table[parse(text)? as usize]
+}
+
+fn falls_back(text: [u8], table: [u32; 10]) -> u32 {
+    let d = parse(text) else { 11 }
+    table[d as usize]
+}
+
+fn push_twice(mut v: Vec<u32>)
+    needs Alloc
+    ensures v.len == old(v.len) + 2
+{
+    v.push(1)
+    v.push(2)
+}
+
+fn wrong_push(mut v: Vec<u32>)
+    needs Alloc
+    ensures v.len == old(v.len) + 2
+{
+    v.push(1)
+}
+
+fn apply(n: usize, f: fn(usize) -> usize) -> usize {
+    f(n)
+}
+
+fn closures(xs: [u32]) -> usize {
+    var seen = 0usize
+    let k = apply(3, |i| {
+        seen = i
+        if i < xs.len { xs[i] as usize } else { 0 }
+    })
+    k +% seen
+}
+
+fn main()
+    needs Alloc
+{
+    var c = Counter { n: 0, limit: 9 }
+    twice(mut c)
+    thrice(mut c)
+    forgets(mut c)
+    var (a, b) = (1u32, 2u32)
+    swap(mut a, mut b)
+    wrong_swap(mut a, mut b)
+    let t = [0u32; 10]
+    var v: Vec<u32> = []
+    push_twice(mut v)
+    wrong_push(mut v)
+    let _ = (swapped(1), falls_back([1u8], t), closures(v))
+    let _ = uses_parse([1u8], t) else { 0 }
+}

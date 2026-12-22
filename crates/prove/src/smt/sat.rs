@@ -96,6 +96,13 @@ pub(super) enum Task {
     Unfold(T),
 }
 
+#[derive(Clone, Copy)]
+enum Cut {
+    Unknown,
+    Nothing,
+    At { form: u32, value: i128, scale: Rat },
+}
+
 pub(super) enum Stop {
     Conflict(Vec<Lit>),
     Exhausted,
@@ -110,6 +117,9 @@ pub struct Solver {
     reason: Vec<u32>,
     pub(super) phase: Vec<bool>,
     activity: Vec<f64>,
+    order: Vec<u32>,
+    place: Vec<u32>,
+    cuts: Vec<Cut>,
     bump: f64,
     trail: Vec<Lit>,
     marks: Vec<Mark>,
@@ -149,6 +159,9 @@ impl Solver {
         self.reason.clear();
         self.phase.clear();
         self.activity.clear();
+        self.order.clear();
+        self.place.clear();
+        self.cuts.clear();
         self.bump = 1.0;
         self.trail.clear();
         self.marks.clear();
@@ -370,6 +383,10 @@ impl Solver {
         self.reason.push(NONE);
         self.phase.push(false);
         self.activity.push(0.0);
+        self.cuts.push(Cut::Unknown);
+        self.place.push(self.order.len() as u32);
+        self.order.push(v);
+        self.sift_up(self.order.len() - 1);
         self.seen.push(false);
         let need = self.atoms.len() * 2;
         if self.watches.len() < need {
@@ -546,6 +563,19 @@ impl Solver {
                 Op::Rep => self.later(Rule::LenRep(t), g),
                 _ => {}
             },
+            Op::Sub => {
+                match ar.op(first) {
+                    Op::Sub => self.later(Rule::SubSub(t), g),
+                    Op::Store => {
+                        self.later(Rule::SubStore(t, true), g);
+                        self.later(Rule::SubStore(t, false), g);
+                    }
+                    _ => {}
+                }
+                if ar.as_int(ar.arg(t, 1)) == Some(0) {
+                    self.later(Rule::SubWhole(t), g);
+                }
+            }
             Op::Sel => match ar.op(first) {
                 Op::Store => {
                     self.later(Rule::SelStoreSame(t), g);
@@ -578,7 +608,7 @@ impl Solver {
                     _ => {}
                 }
             }
-            Op::App => self.pending.push((Task::Unfold(t), g)),
+            Op::App if g < self.limits.unwrap().depth => self.pending.push((Task::Unfold(t), g)),
             _ => {}
         }
     }
@@ -597,26 +627,14 @@ impl Solver {
         }
         match ar.op(t) {
             Op::Le => {
-                let x = ar.arg(t, 0);
-                let lin = ar.lin(x);
-                if let Some((f, _)) = self.form_ready(ar, &lin) {
-                    let v = if truth { -lin.k } else { 1 - lin.k };
-                    self.bound(f, truth, v, Why::Lit(l, Rat::ONE))?;
+                if let Cut::At { form, value, .. } = self.cut(ar, v) {
+                    self.bound(form, truth, if truth { value } else { value + 1 }, Why::Lit(l, Rat::ONE))?;
                 }
             }
             Op::Eq if ar.sort(ar.arg(t, 0)) == Sort::Int && truth => {
-                let (a, b) = (ar.arg(t, 0), ar.arg(t, 1));
-                let Some(lin) = ar.lin(a).add_scaled(-1, &ar.lin(b)) else { return Ok(()) };
-                if lin.v.is_empty() {
-                    return Ok(());
-                }
-                if let Some((f, s)) = self.form_ready(ar, &lin)
-                    && lin.k % s == 0
-                {
-                    let v = -lin.k / s;
-                    let w = Rat::new(1, s).map_err(|_| Stop::Exhausted)?;
-                    self.bound(f, true, v, Why::Lit(l, w))?;
-                    self.bound(f, false, v, Why::Lit(l, w.neg()))?;
+                if let Cut::At { form, value, scale } = self.cut(ar, v) {
+                    self.bound(form, true, value, Why::Lit(l, scale))?;
+                    self.bound(form, false, value, Why::Lit(l, scale.neg()))?;
                 }
             }
             Op::Eq if !truth && ar.is_seq(ar.arg(t, 0)) => self.later(Rule::SeqExt(ar.arg(t, 0), ar.arg(t, 1)), g),
@@ -626,6 +644,22 @@ impl Solver {
             _ => {}
         }
         Ok(())
+    }
+    fn cut(&mut self, ar: &mut Arena, v: usize) -> Cut {
+        if let Cut::Unknown = self.cuts[v] {
+            let t = self.atoms[v];
+            let a = ar.lin(ar.arg(t, 0));
+            let lin = if ar.op(t) == Op::Eq { a.add_scaled(-1, &ar.lin(ar.arg(t, 1))).filter(|l| !l.v.is_empty()) } else { Some(a) };
+            self.cuts[v] = Cut::Nothing;
+            if let Some(lin) = lin
+                && let Some((form, s)) = self.form_ready(ar, &lin)
+                && lin.k % s == 0
+                && let Ok(scale) = Rat::new(1, s)
+            {
+                self.cuts[v] = Cut::At { form, value: -lin.k / s, scale };
+            }
+        }
+        self.cuts[v]
     }
     fn bound(&mut self, f: u32, upper: bool, v: i128, why: Why) -> Result<(), Stop> {
         match self.sx.assert(f, upper, Bound { v, why }) {
@@ -688,6 +722,7 @@ impl Solver {
             if self.thead < self.trail.len() {
                 let l = self.trail[self.thead];
                 self.thead += 1;
+                self.sx.work += 4;
                 self.assign_theory(ar, l)?;
                 continue;
             }
@@ -787,6 +822,11 @@ impl Solver {
         while self.trail.len() > m.trail {
             let l = self.trail.pop().unwrap();
             self.val[var(l)] = 0;
+            if self.place[var(l)] == NONE {
+                self.place[var(l)] = self.order.len() as u32;
+                self.order.push(var(l) as u32);
+                self.sift_up(self.order.len() - 1);
+            }
         }
         self.qhead = m.trail;
         self.thead = self.thead.min(m.trail);
@@ -795,22 +835,65 @@ impl Solver {
         self.pending.clear();
     }
     fn decide(&mut self) -> bool {
-        let mut best = None;
-        for v in 0..self.val.len() {
-            if self.val[v] == 0 && best.is_none_or(|b: usize| self.activity[v] > self.activity[b]) {
-                best = Some(v);
+        let v = loop {
+            let Some(&v) = self.order.first() else { return false };
+            let last = self.order.pop().unwrap();
+            self.place[v as usize] = NONE;
+            if !self.order.is_empty() {
+                self.order[0] = last;
+                self.place[last as usize] = 0;
+                self.sift_down(0);
             }
-        }
-        let Some(v) = best else { return false };
+            if self.val[v as usize] == 0 {
+                break v as usize;
+            }
+        };
         self.marks.push(Mark { trail: self.trail.len(), egraph: self.eg.mark(), simplex: self.sx.mark() });
         self.enqueue(v as u32 * 2 + !self.phase[v] as u32, NONE);
         true
+    }
+    #[inline]
+    fn sooner(&self, a: u32, b: u32) -> bool {
+        let (x, y) = (self.activity[a as usize], self.activity[b as usize]);
+        x > y || x == y && a < b
+    }
+    fn sift_up(&mut self, mut i: usize) {
+        let v = self.order[i];
+        while i > 0 && self.sooner(v, self.order[(i - 1) / 2]) {
+            let p = self.order[(i - 1) / 2];
+            self.order[i] = p;
+            self.place[p as usize] = i as u32;
+            i = (i - 1) / 2;
+        }
+        self.order[i] = v;
+        self.place[v as usize] = i as u32;
+    }
+    fn sift_down(&mut self, mut i: usize) {
+        let v = self.order[i];
+        loop {
+            let mut c = 2 * i + 1;
+            if c + 1 < self.order.len() && self.sooner(self.order[c + 1], self.order[c]) {
+                c += 1;
+            }
+            if c >= self.order.len() || !self.sooner(self.order[c], v) {
+                break;
+            }
+            let w = self.order[c];
+            self.order[i] = w;
+            self.place[w as usize] = i as u32;
+            i = c;
+        }
+        self.order[i] = v;
+        self.place[v as usize] = i as u32;
     }
     fn touch(&mut self, v: usize) {
         self.activity[v] += self.bump;
         if self.activity[v] > 1e100 {
             self.activity.iter_mut().for_each(|a| *a *= 1e-100);
             self.bump *= 1e-100;
+        }
+        if self.place[v] != NONE {
+            self.sift_up(self.place[v] as usize);
         }
     }
     fn resolve(&mut self, conflict: Vec<Lit>) -> bool {

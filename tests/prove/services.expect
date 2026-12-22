@@ -1,0 +1,4 @@
+6: E0701 cannot prove this `ensures`
+37: E0701 this `requires` asks for more than `main.Store.load` promises its callers
+54: E0700 cannot prove what `load` requires
+59: E0701 cannot prove this `ensures`

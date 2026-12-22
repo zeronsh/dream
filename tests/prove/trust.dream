@@ -1,0 +1,77 @@
+struct Version { major: u32, minor: u32 }
+
+impl Eq for Version {
+    fn eq(self, other: Version) -> bool { self.major == other.major && self.minor == other.minor }
+}
+
+impl Ord for Version {
+    fn cmp(self, other: Version) -> Ordering {
+        match self.major.cmp(other.major) {
+            Equal => self.minor.cmp(other.minor)
+            o => o
+        }
+    }
+}
+
+struct Odd { x: i32 }
+
+impl Eq for Odd {
+    fn eq(self, other: Odd) -> bool { self.x == other.x }
+}
+
+impl Ord for Odd {
+    fn cmp(self, other: Odd) -> Ordering {
+        if self.x % 2 == 0 { Less } else { Greater }
+    }
+}
+
+fn least<T: Ord>(xs: [T]) -> usize
+    requires xs.len > 0
+    ensures result < xs.len
+    ensures forall i in 0..xs.len: xs[result] <= xs[i]
+{
+    var at = 0
+    for i in 1..xs.len
+        invariant at < xs.len
+        invariant forall j in 0..i: xs[at] <= xs[j]
+    {
+        if xs[i] < xs[at] { at = i }
+    }
+    at
+}
+
+fn oldest(vs: [Version]) -> usize
+    requires vs.len > 0
+    ensures forall i in 0..vs.len: vs[result] <= vs[i]
+{
+    least(vs)
+}
+
+fn oddest(vs: [Odd]) -> usize
+    requires vs.len > 0
+    ensures forall i in 0..vs.len: vs[result] <= vs[i]
+{
+    least(vs)
+}
+
+fn trusted(x: u32) -> u32
+    ensures result < 10
+{
+    assume x < 10
+    x
+}
+
+fn checked(x: u32, table: [u8; 16]) -> u8 {
+    assert x < 16
+    table[x as usize]
+}
+
+fn known(x: u32) -> u32 {
+    assert x & 3 < 4
+    x
+}
+
+fn main() {
+    let v = [Version { major: 1, minor: 2 }]
+    let _ = (oldest(v), oddest([Odd { x: 1 }]), trusted(3), checked(3, [0u8; 16]), known(3))
+}

@@ -55,6 +55,10 @@ pub enum Rule {
     PermLen(T),
     MulPos(T, T),
     MulZero(T, T),
+    Factor(T, T, T),
+    SubSub(T),
+    SubWhole(T),
+    SubStore(T, bool),
     Skolem(T),
     RankInjective(T, T),
 }
@@ -125,7 +129,7 @@ impl B<'_> {
 impl Rule {
     pub fn descends(self) -> bool {
         use Rule::*;
-        matches!(self, Observe(..) | SelStoreSame(_) | SelStoreOther(_) | SelSub(_) | SelCatLeft(_) | SelCatRight(_) | SelRep(_) | SelLit(..) | LenSub(_) | LenRep(_) | CntStore(_) | CntCat(_) | CntRep(_) | CntLit(_))
+        matches!(self, Observe(..) | SubSub(_) | SubWhole(_) | SubStore(..) | SelStoreSame(_) | SelStoreOther(_) | SelSub(_) | SelCatLeft(_) | SelCatRight(_) | SelRep(_) | SelLit(..) | LenSub(_) | LenRep(_) | CntStore(_) | CntCat(_) | CntRep(_) | CntLit(_))
     }
 }
 
@@ -470,6 +474,42 @@ pub fn clause(ar: &mut Arena, r: Rule) -> Vec<T> {
             let z = b.k(0);
             let c = b.ar.eq(p, z);
             b.unless(c).eq(m, z);
+        }
+        Rule::Factor(m, s, t) => {
+            let mut rest = if b.ar.op(m) == Op::Mul { b.ar.args(m).to_vec() } else { vec![m] };
+            let parts = if b.ar.op(s) == Op::Mul { b.ar.args(s).to_vec() } else { vec![s] };
+            for p in parts {
+                match rest.iter().position(|r| *r == p) {
+                    Some(i) => {
+                        rest.remove(i);
+                    }
+                    None => return vec![Arena::TRUE],
+                }
+            }
+            let product = rest.iter().fold(t, |x, y| b.ar.mul(x, *y));
+            let c = b.ar.eq(s, t);
+            b.unless(c).eq(m, product);
+        }
+        Rule::SubSub(t) => {
+            let (inner, lo, hi) = (b.ar.arg(t, 0), b.ar.arg(t, 1), b.ar.arg(t, 2));
+            let (s, a, z) = (b.ar.arg(inner, 0), b.ar.arg(inner, 1), b.ar.arg(inner, 2));
+            let n = b.ar.sub(z, a);
+            let (from, to) = (b.ar.add(a, lo), b.ar.add(a, hi));
+            let r = b.ar.sub_seq(s, from, to);
+            b.when_slice(s, a, z).when_nonneg(lo).when_le(lo, hi).when_le(hi, n).eq(t, r);
+        }
+        Rule::SubWhole(t) => {
+            let (s, lo, hi) = (b.ar.arg(t, 0), b.ar.arg(t, 1), b.ar.arg(t, 2));
+            let (z, n) = (b.k(0), b.ar.seq_len(s));
+            let (first, last) = (b.ar.eq(lo, z), b.ar.eq(hi, n));
+            b.unless(first).unless(last).eq(t, s);
+        }
+        Rule::SubStore(t, below) => {
+            let (st, lo, hi) = (b.ar.arg(t, 0), b.ar.arg(t, 1), b.ar.arg(t, 2));
+            let (s, i) = (b.ar.arg(st, 0), b.ar.arg(st, 1));
+            let r = b.ar.sub_seq(s, lo, hi);
+            b.when_slice(s, lo, hi);
+            if below { b.when_lt(i, lo) } else { b.when_le(hi, i) }.eq(t, r);
         }
         Rule::Skolem(f) => {
             let (_, n) = b.ar.forall_shape(f);

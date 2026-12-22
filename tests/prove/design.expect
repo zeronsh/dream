@@ -1,0 +1,10 @@
+18: E0700 cannot prove what `get` requires
+23: E0700 cannot prove what `get` requires
+69: E0701 cannot prove this `ensures`
+83: E0700 cannot prove what `complete_search` requires
+89: E0700 cannot prove what `complete_search` requires
+111: law proven Associative LeftIdentity
+117: law proven Commutative
+122: law open
+124: E0704 cannot prove this law
+131: E0700 cannot prove what `search` requires
