@@ -358,6 +358,7 @@ impl<'a> Simplifier<'a> {
     }
     fn stop(&mut self, t: Term) -> Flow {
         self.f.blocks[self.cur].term = t;
+        self.f.blocks[self.cur].term_span = self.span;
         Flow::Stop
     }
 
