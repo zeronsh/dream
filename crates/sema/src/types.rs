@@ -6,13 +6,14 @@ use crate::infer::{Fresh, Kind};
 use dream_ast as ast;
 use dream_ast::{Ast, BinOp, ExprKind, GenericArg, ItemKind, TyKind as A, UnOp};
 use dream_base::{Diag, Span, Symbol, sym};
-use dream_thir::{Bound, DefId, DefKind, FnKind, GenericKind, Generics, IntTy, Mode, TraitRef, Ty, TyKind};
+use dream_thir::{Bound, DefId, DefKind, FnKind, GenericKind, Generics, IntTy, Mode, TraitRef, Ty, TyKind, intern_tys};
 
 #[derive(Clone, Copy)]
 pub struct TyEnv<'e> {
     pub scope: ScopeId,
     pub generics: &'e Generics,
     pub self_ty: Option<Ty>,
+    pub assoc: &'e [(Symbol, Ty)],
 }
 pub struct Sink<'e> {
     pub diags: &'e mut Vec<Diag>,
@@ -276,44 +277,49 @@ impl Cx<'_> {
     fn projection(&self, env: TyEnv, of: Ty, name: ast::Ident, diags: &mut Vec<Diag>) -> Ty {
         for b in &env.generics.bounds {
             if b.ty == of
-                && let Some(t) = self.trait_with_assoc(b.trait_.def, name.sym, 0)
+                && let Some(t) = self.trait_with_assoc(of, b.trait_, name.sym, 0)
             {
-                let args = if t == b.trait_.def { b.trait_.args } else { &[] };
-                return Ty::new(TyKind::Assoc { of, trait_: t, args, name: name.sym });
+                return Ty::new(TyKind::Assoc { of, trait_: t.def, args: t.args, name: name.sym });
             }
         }
+        if env.self_ty == Some(of)
+            && let Some(x) = env.assoc.iter().find(|x| x.0 == name.sym)
+        {
+            return x.1;
+        }
         if !matches!(of.kind(), TyKind::Param(..) | TyKind::Assoc { .. }) {
-            for (d, i) in self.p.impls.iter() {
-                if i.ty == of
-                    && let Some(x) = i.assoc.iter().find(|x| x.0 == name.sym)
-                {
-                    let _ = d;
-                    return x.1;
+            let mut found: Vec<Ty> = self.p.impls.iter().filter(|(_, i)| i.ty == of).flat_map(|(_, i)| &i.assoc).filter(|x| x.0 == name.sym).map(|x| x.1).collect();
+            found.dedup();
+            match found[..] {
+                [] => {}
+                [t] => return t,
+                _ => {
+                    diags.push(Diag::error("E0241", name.span, format!("`{}` is ambiguous: several traits give `{}` such a type", name.sym, self.show(of))));
+                    return Ty::ERROR;
                 }
             }
         }
         diags.push(Diag::error("E0215", name.span, format!("`{}` has no associated type `{}`", self.show(of), name.sym)).note("add a trait bound which declares it"));
         Ty::ERROR
     }
-    fn trait_with_assoc(&self, t: DefId, name: Symbol, depth: u32) -> Option<DefId> {
-        let ItemKind::Trait { items, supers, .. } = self.item(t).kind else { return None };
-        let a = self.ast(t);
+    fn trait_with_assoc(&self, of: Ty, t: TraitRef, name: Symbol, depth: u32) -> Option<TraitRef> {
+        let ItemKind::Trait { items, supers, .. } = self.item(t.def).kind else { return None };
+        let a = self.ast(t.def);
         if a.item_lists[items].iter().any(|i| matches!(a.items[*i].kind, ItemKind::TypeAlias { .. }) && a.items[*i].name.sym == name) {
             return Some(t);
         }
-        if depth > 16 {
+        if depth > 16 || supers.is_empty() {
             return None;
         }
-        a.ty_lists[supers].iter().find_map(|s| match a.tys[*s].kind {
-            A::Path(p) => {
-                let empty = Generics::default();
-                let env = TyEnv { scope: self.src[t].scope, generics: &empty, self_ty: None };
-                match self.type_path(a, env, p, &mut vec![]) {
-                    TypeRes::Def(d) if self.p.defs[d].kind == DefKind::Trait => self.trait_with_assoc(d, name, depth + 1),
-                    _ => None,
-                }
-            }
-            _ => None,
+        let me = Ty::param(0, sym::SELF_TYPE);
+        let mut generics = self.plain_generics(t.def);
+        generics.params.insert(0, dream_thir::GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type });
+        let env = TyEnv { scope: self.src[t.def].scope, generics: &generics, self_ty: Some(me), assoc: &[] };
+        let args: Vec<Ty> = std::iter::once(of).chain(t.args.iter().copied()).collect();
+        a.ty_lists[supers].iter().find_map(|s| {
+            let s = self.lower_bound(a, env, me, *s, &mut Sink { diags: &mut vec![], infer: None })?;
+            let s = TraitRef { def: s.def, args: intern_tys(&s.args.iter().map(|x| x.subst(&args)).collect::<Vec<_>>()) };
+            self.trait_with_assoc(of, s, name, depth + 1)
         })
     }
 
@@ -345,7 +351,7 @@ impl Cx<'_> {
         given.iter().zip(params).map(|(g, p)| self.generic_arg(a, env, *g, self.const_param_ty(d, p), s, depth)).collect()
     }
     fn const_param_ty(&self, d: DefId, p: &ast::GenericParam) -> Option<Ty> {
-        let env = TyEnv { scope: self.src[d].scope, generics: &crate::headers::EMPTY, self_ty: None };
+        let env = TyEnv { scope: self.src[d].scope, generics: &crate::headers::EMPTY, self_ty: None, assoc: &[] };
         p.const_ty.is_some().then(|| self.lower_ty(self.ast(d), env, p.const_ty, &mut Sink { diags: &mut vec![], infer: None }))
     }
     pub fn generic_arg(&self, a: &Ast, env: TyEnv, g: GenericArg, constant: Option<Ty>, s: &mut Sink, depth: u32) -> Ty {
@@ -442,7 +448,7 @@ impl Cx<'_> {
             return Ty::ERROR;
         }
         let g = self.plain_generics(d);
-        let env = TyEnv { scope: self.src[d].scope, generics: &g, self_ty: None };
+        let env = TyEnv { scope: self.src[d].scope, generics: &g, self_ty: None, assoc: &[] };
         self.ty_at(self.ast(d), env, ty, &mut Sink { diags, infer: None }, depth + 1).subst(args)
     }
     fn plain_generics(&self, d: DefId) -> Generics {
@@ -487,12 +493,6 @@ impl Cx<'_> {
         }
     }
 
-    pub fn const_arg(&self, a: &Ast, env: TyEnv, e: ast::ExprId, want: Ty, s: &mut Sink) -> Ty {
-        let ast::Expr { kind, span } = a.exprs[e];
-        if let ExprKind::Path(p) = kind {
-            return self.const_path(a, env, p, want, s).unwrap_or(Ty::ERROR);
-        }
-        match self.const_int(a, env, e, want, 0) {
     pub fn array_length(&self, a: &Ast, env: TyEnv, e: ast::ExprId, s: &mut Sink) -> Ty {
         let n = self.const_arg(a, env, e, Ty::USIZE, s);
         if n.as_const().is_some_and(|n| n > i64::MAX as i128) {
@@ -501,6 +501,12 @@ impl Cx<'_> {
         }
         n
     }
+    pub fn const_arg(&self, a: &Ast, env: TyEnv, e: ast::ExprId, want: Ty, s: &mut Sink) -> Ty {
+        let ast::Expr { kind, span } = a.exprs[e];
+        if let ExprKind::Path(p) = kind {
+            return self.const_path(a, env, p, want, s).unwrap_or(Ty::ERROR);
+        }
+        match self.const_int(a, env, e, want, 0) {
             Ok(n) => self.const_of(n, want, span, s),
             Err(d) => {
                 s.diags.push(d);
@@ -534,14 +540,14 @@ impl Cx<'_> {
             return None;
         }
         match self.const_path_int(a, env, p, want, 0) {
-            Ok(n) => Some(self.const_of(n, want, p.span, s)),
+            Ok((n, _)) => Some(self.const_of(n, want, p.span, s)),
             Err(d) => {
                 s.diags.push(d);
                 None
             }
         }
     }
-    fn const_path_int(&self, a: &Ast, env: TyEnv, p: ast::Path, want: Ty, depth: u32) -> Result<i128, Diag> {
+    fn const_path_int(&self, a: &Ast, env: TyEnv, p: ast::Path, want: Ty, depth: u32) -> Result<(i128, Option<IntTy>), Diag> {
         let segs = &a.segs[p.segs];
         let bad = || Diag::error("E0221", p.span, format!("`{}` is not a constant integer", a.path_string(p))).note(RUN_TIME_LENGTH);
         let mut sink = vec![];
@@ -552,27 +558,58 @@ impl Cx<'_> {
         if depth > ALIAS_DEPTH {
             return Err(Diag::error("E0219", p.span, format!("constant `{}` refers to itself", self.name(d))));
         }
-        let ItemKind::Const { value, .. } = self.item(d).kind else { return Err(bad()) };
+        self.const_item(d, want, depth, bad)
+    }
+    fn const_item(&self, d: DefId, want: Ty, depth: u32, bad: impl Fn() -> Diag) -> Result<(i128, Option<IntTy>), Diag> {
+        let ItemKind::Const { ty, value } = self.item(d).kind else { return Err(bad()) };
         if value.is_none() {
             return Err(bad());
         }
-        let g = Generics::default();
-        self.const_int(self.ast(d), TyEnv { scope: self.src[d].scope, generics: &g, self_ty: None }, value, want, depth + 1)
+        let (a, g) = (self.ast(d), Generics::default());
+        let env = TyEnv { scope: self.src[d].scope, generics: &g, self_ty: None, assoc: &[] };
+        let (n, found) = self.const_value(a, env, value, want, depth + 1)?;
+        Ok((n, self.const_ty(a, env, ty).or(found)))
     }
-    pub fn const_int(&self, a: &Ast, env: TyEnv, e: ast::ExprId, want: Ty, depth: u32) -> Result<i128, Diag> {
+    fn const_ty(&self, a: &Ast, env: TyEnv, t: ast::TyId) -> Option<IntTy> {
+        if t.is_none() {
+            return None;
+        }
+        match self.lower_ty(a, env, t, &mut Sink { diags: &mut vec![], infer: None }).kind() {
+            TyKind::Int(i) => Some(i),
+            _ => None,
+        }
+    }
+    fn const_int(&self, a: &Ast, env: TyEnv, e: ast::ExprId, want: Ty, depth: u32) -> Result<i128, Diag> {
+        self.const_value(a, env, e, want, depth).map(|v| v.0)
+    }
+    fn const_value(&self, a: &Ast, env: TyEnv, e: ast::ExprId, want: Ty, depth: u32) -> Result<(i128, Option<IntTy>), Diag> {
         let x = a.exprs[e];
         let bad = || Diag::error("E0221", x.span, "this length must be a constant integer expression").note("literals, constants and the arithmetic operators can be used here");
         let wrong = |t: Ty| Diag::error("E0200", x.span, format!("expected a constant of type `{}`, found `{}`", self.show(want), self.show(t)));
-        let go = |e| self.const_int(a, env, e, want, depth);
+        let go = |e| self.const_value(a, env, e, want, depth);
+        let fits = |n: i128, t: Option<IntTy>| match t {
+            Some(t) if !(int_min(t)..=int_max(t)).contains(&n) => Err(Diag::error("E0222", x.span, format!("`{n}` does not fit in `{}`, which holds {} to {}", t.name(), int_min(t), int_max(t)))),
+            _ => Ok((n, t)),
+        };
         match x.kind {
-            ExprKind::Bool(b) if want == Ty::BOOL => Ok(b as i128),
-            ExprKind::Char(c) if want == Ty::CHAR => Ok(c as i128),
+            ExprKind::Bool(b) if want == Ty::BOOL => Ok((b as i128, None)),
+            ExprKind::Char(c) if want == Ty::CHAR => Ok((c as i128, None)),
             ExprKind::Bool(_) | ExprKind::Char(_) => Err(wrong(if matches!(x.kind, ExprKind::Bool(_)) { Ty::BOOL } else { Ty::CHAR })),
             ExprKind::Int { .. } | ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::Cast(..) if want == Ty::BOOL || want == Ty::CHAR => Err(wrong(Ty::I64)),
-            ExprKind::Int { value, .. } => Ok(value as i128),
-            ExprKind::Paren(e) | ExprKind::Comptime(e) | ExprKind::Cast(e, _) => go(e),
+            ExprKind::Int { value, suffix } => match primitive(suffix).map(|t| t.kind()) {
+                Some(TyKind::Int(t)) => fits(value as i128, Some(t)),
+                _ => Ok((value as i128, None)),
+            },
+            ExprKind::Paren(e) | ExprKind::Comptime(e) => go(e),
+            ExprKind::Cast(e, t) => {
+                let to = self.const_ty(a, env, t).ok_or_else(bad)?;
+                Ok((wrapped(go(e)?.0, to), Some(to)))
+            }
             ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_some() => go(tail),
-            ExprKind::Unary(UnOp::Neg, e) => Ok(-go(e)?),
+            ExprKind::Unary(UnOp::Neg, e) => {
+                let (n, t) = go(e)?;
+                fits(-n, t)
+            }
             ExprKind::Path(p) => self.const_path_int(a, env, p, want, depth),
             ExprKind::Field(..) => {
                 let mut segs = vec![];
@@ -596,8 +633,8 @@ impl Cx<'_> {
                     && let TyKind::Int(i) = t.kind()
                 {
                     match m.name.sym.as_str() {
-                        "MAX" => return Ok(int_max(i)),
-                        "MIN" => return Ok(int_min(i)),
+                        "MAX" => return Ok((int_max(i), Some(i))),
+                        "MIN" => return Ok((int_min(i), Some(i))),
                         _ => {}
                     }
                 }
@@ -605,30 +642,36 @@ impl Cx<'_> {
                 if n.is_none() || self.p.defs[n].kind != DefKind::Const || depth > ALIAS_DEPTH {
                     return Err(bad());
                 }
-                let ItemKind::Const { value, .. } = self.item(n).kind else { return Err(bad()) };
-                let g = Generics::default();
-                self.const_int(self.ast(n), TyEnv { scope: self.src[n].scope, generics: &g, self_ty: None }, value, want, depth + 1)
+                self.const_item(n, want, depth, bad)
             }
             ExprKind::Binary(op, l, r) => {
-                let (l, r) = (go(l)?, go(r)?);
-                match op {
+                let ((l, tl), (r, tr)) = (go(l)?, go(r)?);
+                let t = if matches!(op, BinOp::Shl | BinOp::Shr) { tl } else { tl.or(tr) };
+                let bits = t.map_or(64, |t| t.bits()) as i128;
+                let n = match op {
                     BinOp::Add => l.checked_add(r),
                     BinOp::Sub => l.checked_sub(r),
                     BinOp::Mul => l.checked_mul(r),
                     BinOp::Div => l.checked_div(r),
                     BinOp::Rem => l.checked_rem(r),
-                    BinOp::Shl if (0..64).contains(&r) => l.checked_mul(1 << r),
-                    BinOp::Shr if (0..64).contains(&r) => Some(l >> r),
+                    BinOp::Shl if (0..bits).contains(&r) => l.checked_mul(1 << r).map(|n| t.map_or(n, |t| wrapped(n, t))),
+                    BinOp::Shr if (0..bits).contains(&r) => Some(l >> r),
                     BinOp::BitAnd => Some(l & r),
                     BinOp::BitOr => Some(l | r),
                     BinOp::BitXor => Some(l ^ r),
                     _ => None,
                 }
-                .ok_or_else(bad)
+                .ok_or_else(bad)?;
+                fits(n, t)
             }
             _ => Err(bad()),
         }
     }
+}
+
+fn wrapped(n: i128, t: IntTy) -> i128 {
+    let kept = n & ((1i128 << t.bits()) - 1);
+    if kept > int_max(t) { kept - (1i128 << t.bits()) } else { kept }
 }
 
 pub enum TypeRes {

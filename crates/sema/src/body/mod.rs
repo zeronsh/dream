@@ -112,6 +112,7 @@ pub struct Fcx<'a> {
     owner: DefId,
     generics: &'a Generics,
     self_ty: Option<Ty>,
+    assoc: &'a [(Symbol, Ty)],
     body: Body,
     owners: Vec<ClosureId>,
     closure_parents: Vec<ClosureId>,
@@ -178,6 +179,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         owner,
         generics,
         self_ty,
+        assoc: cx.own_assoc(if src.thunk.is_some() { cx.p.defs[owner].parent } else { owner }),
         body: std::mem::take(&mut s.body),
         owners: std::mem::take(&mut s.owners),
         closure_parents: vec![],
@@ -484,7 +486,7 @@ impl<'a> Fcx<'a> {
     }
 
     fn env(&self) -> TyEnv<'a> {
-        TyEnv { scope: self.scope, generics: self.generics, self_ty: self.self_ty }
+        TyEnv { scope: self.scope, generics: self.generics, self_ty: self.self_ty, assoc: self.assoc }
     }
     fn lower_ty(&mut self, t: ast::TyId) -> Ty {
         let env = self.env();

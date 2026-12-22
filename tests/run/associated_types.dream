@@ -1,0 +1,71 @@
+trait Holds<T> {
+    type Out
+    fn held(self) -> Self.Out
+}
+
+trait Counts: Holds<u8> {
+    fn count(self) -> i64
+}
+
+struct Box { n: i64 }
+
+impl Holds<u16> for Box {
+    type Out = str
+    fn held(self) -> Self.Out { "sixteen" }
+}
+
+impl Holds<u8> for Box {
+    type Out = i64
+    fn held(self) -> Self.Out { self.n }
+}
+
+impl Counts for Box {
+    fn count(self) -> i64 { self.n }
+}
+
+fn first<T: Counts>(xs: [T]) -> Vec<T.Out>
+    needs Alloc
+{
+    var all: Vec<T.Out> = []
+    for x in xs { all.push(x.held()) }
+    all
+}
+
+trait Small {
+    type Unit
+    fn small(self) -> i64
+}
+
+trait Large {
+    type Unit
+    fn large(self) -> i64
+}
+
+struct Size {}
+
+impl Small for Size {
+    type Unit = u8
+    fn small(self) -> i64 {
+        let x: Self.Unit = 44
+        (x +% 212) as i64
+    }
+}
+
+impl Large for Size {
+    type Unit = u16
+    fn large(self) -> i64 {
+        let x: Self.Unit = 44
+        (x +% 212) as i64
+    }
+}
+
+const WRAPPED: usize = 300 as u8 as usize
+
+fn main()
+    needs Out, Alloc
+{
+    let found: Vec<i64> = first([Box { n: 7 }, Box { n: 9 }])
+    Out.println("{found:?}")
+    Out.println("{Size {}.small()} {Size {}.large()}")
+    Out.println("{WRAPPED} {[1; WRAPPED].len} {[1; 300 as u8 as usize].len}")
+}

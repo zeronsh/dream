@@ -392,6 +392,7 @@ fn rejects_impls_that_do_not_fit() {
         ("trait C<R> { fn conv(self) -> R }\ntrait T { fn run<A: C<u8>>(self, x: A) -> i64 }\nstruct S {}\nimpl T for S { fn run<A: C<str>>(self, x: A) -> i64 { x.conv().len as i64 } }", &[("E0238", 4, "requires")]),
         ("trait K { fn kind(self) -> i64 }\nimpl<T> K for (view T, T) { fn kind(self) -> i64 { 1 } }\nimpl K for (u32, u32) { fn kind(self) -> i64 { 2 } }", &[("E0232", 3, "")]),
         ("trait H { type T }\ntrait C<R> { fn conv(self) -> i64 }\nimpl<Q: H> C<Q.T> for Q { fn conv(self) -> i64 { 1 } }\nimpl<Q: H> C<u8> for Q { fn conv(self) -> i64 { 2 } }", &[("E0232", 4, "")]),
+        ("trait A { type Out }\ntrait B { type Out }\nstruct S {}\nimpl A for S { type Out = u8 }\nimpl B for S { type Out = u16 }\nimpl S { fn f(self) -> Self.Out { 1 } }", &[("E0241", 6, "`Out`")]),
     ]);
     accept(&[
         "trait T { fn at(self, xs: [i64], i: usize) -> i64\n requires i < xs.len }\nstruct S {}\nimpl T for S { fn at(self, xs: [i64], i: usize) -> i64\n requires i < xs.len\n { xs[i] } }",
@@ -405,6 +406,7 @@ fn rejects_wrong_ranges_and_ambiguous_cases() {
         ("fn f(xs: [i64]) -> [i64] { let r: Range<i32> = 1..3\n xs[r] }", &[("E0200", 2, "`usize`")]),
         ("fn f(xs: [i64]) -> [i64] { let r = 'a'..'b'\n xs[r] }", &[("E0200", 2, "`usize`")]),
         ("fn f(xs: [i64]) -> [i64] { let r = 1..3\n let n: i64 = r.start\n xs[r] }", &[("E0200", 3, "`usize`")]),
+        ("const N: u8 = 200\nfn f() -> usize { [0; N + 100].len }", &[("E0222", 2, "`300`")]),
     ]);
     accept(&["fn f(xs: [i64]) -> [i64] { let r = 1..3\n xs[r] }"]);
 }

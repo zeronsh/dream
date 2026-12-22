@@ -74,12 +74,12 @@ impl Cx<'_> {
         }
         match it.kind {
             ItemKind::Struct { generics, fields, linear, tuple } => {
-                let g = self.generics(a, src.scope, None, generics, None, &[], diags);
+                let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
                 let v = Variant { name: it.name.sym, fields: self.fields(a, src, &g, fields, diags), tuple };
                 Head::Adt(Adt { generics: g, linear, is_enum: false, variants: vec![v] })
             }
             ItemKind::Enum { generics, variants } => {
-                let g = self.generics(a, src.scope, None, generics, None, &[], diags);
+                let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
                 let mut seen: FxHashMap<Symbol, Span> = FxHashMap::default();
                 let vs = a.variants[variants]
                     .iter()
@@ -95,12 +95,12 @@ impl Cx<'_> {
             ItemKind::Trait { generics, supers, items } => {
                 let me = Ty::param(0, sym::SELF_TYPE);
                 let base = Generics { params: vec![GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type }], parent_count: 0, bounds: vec![] };
-                let mut g = self.generics(a, src.scope, Some(&base), generics, Some(me), &[], diags);
+                let mut g = self.generics(a, src.scope, Some(&base), generics, (Some(me), &[]), &[], diags);
                 g.parent_count = 0;
                 let own: Vec<Ty> = g.params.iter().enumerate().skip(1).map(|(i, p)| Ty::param(i as u32, p.name)).collect();
                 g.bounds.insert(0, Bound { ty: me, trait_: TraitRef { def: d, args: intern_tys(&own) } });
                 let mut bounds = vec![];
-                let env = TyEnv { scope: src.scope, generics: &g, self_ty: Some(me) };
+                let env = TyEnv { scope: src.scope, generics: &g, self_ty: Some(me), assoc: &[] };
                 self.lower_bounds(a, env, me, supers, &mut Sink { diags, infer: None }, &mut bounds);
                 let (mut methods, mut assoc) = (vec![], vec![]);
                 for i in &a.item_lists[items] {
@@ -119,7 +119,7 @@ impl Cx<'_> {
                 Head::Trait(Trait { generics: g, supers: bounds.iter().map(|b| b.trait_).collect(), methods, assoc })
             }
             ItemKind::Service { generics, items } => {
-                let g = self.generics(a, src.scope, None, generics, None, &[], diags);
+                let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
                 let mut methods = vec![];
                 for i in &a.item_lists[items] {
                     let m = &a.items[*i];
@@ -134,7 +134,7 @@ impl Cx<'_> {
             ItemKind::Impl { generics, of, ty, items } => self.impl_header(d, a, src, it, generics, of, ty, items, diags),
             ItemKind::Const { ty, value } => {
                 let (g, self_ty) = self.container(d);
-                let env = TyEnv { scope: src.scope, generics: g.unwrap_or(&EMPTY), self_ty };
+                let env = TyEnv { scope: src.scope, generics: g.unwrap_or(&EMPTY), self_ty, assoc: self.own_assoc(d) };
                 if value.is_none() && self.p.defs[self.p.defs[d].parent].kind != DefKind::Trait {
                     diags.push(Diag::error("E0226", it.span, format!("constant `{}` has no value", it.name.sym)));
                 }
@@ -149,7 +149,7 @@ impl Cx<'_> {
                 Head::Const(self.lower_ty(a, env, ty, &mut Sink { diags, infer: None }))
             }
             ItemKind::Law { params, .. } => {
-                let env = TyEnv { scope: src.scope, generics: &EMPTY, self_ty: None };
+                let env = TyEnv { scope: src.scope, generics: &EMPTY, self_ty: None, assoc: &[] };
                 let ps = a.params[params].iter().map(|p| Param { name: p.name.sym, mode: Mode::Read, ty: self.lower_ty(a, env, p.ty, &mut Sink { diags, infer: None }), default: None }).collect();
                 Head::Law(FnSig { params: ps, flavor: FnFlavor::Ghost, ..plain_sig() })
             }
@@ -174,12 +174,15 @@ impl Cx<'_> {
             Some(x) => (&x.generics, None),
             None => (&self.p.fns[&owner].generics, self.container(owner).1),
         };
-        let env = TyEnv { scope: src.scope, generics: g, self_ty };
+        let env = TyEnv { scope: src.scope, generics: g, self_ty, assoc: self.own_assoc(owner) };
         let _ = diags;
         let ret = self.lower_ty(self.ast(d), env, src.thunk_ty, &mut Sink { diags: &mut vec![], infer: None });
         Head::Fn(FnSig { generics: g.clone(), ret, inline: InlineHint::Always, has_body: true, ..plain_sig() }, None)
     }
 
+    pub fn own_assoc(&self, d: DefId) -> &[(Symbol, Ty)] {
+        self.p.impls.get(&self.p.defs[d].parent).map_or(&[], |i| &i.assoc)
+    }
     pub fn container(&self, d: DefId) -> (Option<&Generics>, Option<Ty>) {
         let parent = self.p.defs[d].parent;
         match self.p.defs[parent].kind {
@@ -193,7 +196,7 @@ impl Cx<'_> {
         }
     }
 
-    fn generics(&self, a: &Ast, scope: ScopeId, parent: Option<&Generics>, g: ast::Generics, self_ty: Option<Ty>, errors: &[Symbol], diags: &mut Vec<Diag>) -> Generics {
+    fn generics(&self, a: &Ast, scope: ScopeId, parent: Option<&Generics>, g: ast::Generics, (self_ty, assoc): (Option<Ty>, &[(Symbol, Ty)]), errors: &[Symbol], diags: &mut Vec<Diag>) -> Generics {
         let mut out = parent.cloned().unwrap_or_default();
         out.parent_count = out.params.len() as u32;
         let own = &a.generic_params[g.params];
@@ -205,7 +208,7 @@ impl Cx<'_> {
                 diags.push(Diag::error("E0100", p.name.span, format!("generic parameter `{}` is declared twice", p.name.sym)));
             }
             let kind = if p.const_ty.is_some() {
-                let t = self.lower_ty(a, TyEnv { scope, generics: &EMPTY, self_ty: None }, p.const_ty, &mut Sink { diags, infer: None });
+                let t = self.lower_ty(a, TyEnv { scope, generics: &EMPTY, self_ty: None, assoc: &[] }, p.const_ty, &mut Sink { diags, infer: None });
                 if !(t.is_int() || t == Ty::BOOL || t == Ty::CHAR || t == Ty::ERROR) {
                     diags.push(Diag::error("E0227", a.tys[p.const_ty].span, "constant parameters must be integers, `bool` or `char`"));
                 }
@@ -220,16 +223,16 @@ impl Cx<'_> {
         for (i, p) in own.iter().enumerate() {
             let me = Ty::param(out.parent_count + i as u32, p.name.sym);
             for b in &a.ty_lists[p.bounds] {
-                let env = TyEnv { scope, generics: &out, self_ty };
+                let env = TyEnv { scope, generics: &out, self_ty, assoc };
                 if let Some(trait_) = self.lower_bound(a, env, me, *b, &mut Sink { diags, infer: None }) {
                     out.bounds.push(Bound { ty: me, trait_ });
                 }
             }
         }
         for w in &a.wheres[g.wheres] {
-            let ty = self.lower_ty(a, TyEnv { scope, generics: &out, self_ty }, w.ty, &mut Sink { diags, infer: None });
+            let ty = self.lower_ty(a, TyEnv { scope, generics: &out, self_ty, assoc }, w.ty, &mut Sink { diags, infer: None });
             for b in &a.ty_lists[w.bounds] {
-                let env = TyEnv { scope, generics: &out, self_ty };
+                let env = TyEnv { scope, generics: &out, self_ty, assoc };
                 if let Some(trait_) = self.lower_bound(a, env, ty, *b, &mut Sink { diags, infer: None }) {
                     out.bounds.push(Bound { ty, trait_ });
                 }
@@ -239,7 +242,7 @@ impl Cx<'_> {
     }
 
     fn fields(&self, a: &Ast, src: Src, g: &Generics, l: List<ast::FieldDecl>, diags: &mut Vec<Diag>) -> Vec<Field> {
-        let env = TyEnv { scope: src.scope, generics: g, self_ty: None };
+        let env = TyEnv { scope: src.scope, generics: g, self_ty: None, assoc: &[] };
         let fs = &a.fields[l];
         let mut out: Vec<Field> = Vec::with_capacity(fs.len());
         for f in fs {
@@ -263,18 +266,20 @@ impl Cx<'_> {
 
     #[allow(clippy::too_many_arguments)]
     fn impl_header(&self, d: DefId, a: &Ast, src: Src, it: &ast::Item, generics: ast::Generics, of: ast::TyId, ty: ast::TyId, items: List<dream_ast::ItemId>, diags: &mut Vec<Diag>) -> Head {
-        let g = self.generics(a, src.scope, None, generics, None, &[], diags);
-        let env = TyEnv { scope: src.scope, generics: &g, self_ty: None };
+        let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
+        let env = TyEnv { scope: src.scope, generics: &g, self_ty: None, assoc: &[] };
         let self_ty = self.lower_top_ty(a, env, ty, &mut Sink { diags, infer: None });
-        let env = TyEnv { self_ty: Some(self_ty), ..env };
         let mut assoc = vec![];
         for i in &a.item_lists[items] {
             if let ItemKind::TypeAlias { ty, .. } = a.items[*i].kind
                 && ty.is_some()
             {
-                assoc.push((a.items[*i].name.sym, self.lower_ty(a, env, ty, &mut Sink { diags, infer: None })));
+                let env = TyEnv { self_ty: Some(self_ty), assoc: &assoc, ..env };
+                let t = self.lower_ty(a, env, ty, &mut Sink { diags, infer: None });
+                assoc.push((a.items[*i].name.sym, t));
             }
         }
+        let env = TyEnv { self_ty: Some(self_ty), assoc: &assoc, ..env };
         let mut ok = self_ty != Ty::ERROR;
         let mut target = ImplOf::Inherent;
         if of.is_some() {
@@ -364,12 +369,12 @@ impl Cx<'_> {
                 }
             }
         }
-        let mut g = self.generics(a, src.scope, parent, f.generics, self_ty, &errors, diags);
+        let mut g = self.generics(a, src.scope, parent, f.generics, (self_ty, self.own_assoc(d)), &errors, diags);
         let mut params: Vec<Param> = Vec::with_capacity(f.params.len());
         let mut has_self = false;
         let mut implicit = vec![];
         for (i, p) in a.params[f.params].iter().enumerate() {
-            let env = TyEnv { scope: src.scope, generics: &g, self_ty };
+            let env = TyEnv { scope: src.scope, generics: &g, self_ty, assoc: self.own_assoc(d) };
             let mut ty = if p.name.sym == sym::SELF_VALUE && p.ty.is_none() {
                 has_self = i == 0;
                 match self_ty {
@@ -413,7 +418,7 @@ impl Cx<'_> {
             params.push(Param { name: p.name.sym, mode: mode(p.mode), ty, default: self.thunks.get(&(src.ast, p.default)).copied() });
         }
         g.params.extend(implicit);
-        let env = TyEnv { scope: src.scope, generics: &g, self_ty };
+        let env = TyEnv { scope: src.scope, generics: &g, self_ty, assoc: self.own_assoc(d) };
         let sink = &mut Sink { diags, infer: None };
         let mut ret = if f.ret.is_some() { self.lower_top_ty(a, env, f.ret, sink) } else { Ty::UNIT };
         let mut needs = self.lower_needs(a, env, f.needs, sink);
@@ -816,11 +821,6 @@ impl Cx<'_> {
         let (wn, hn) = (w.generics.parent_count as usize, h.generics.parent_count as usize);
         let fail = |diags: &mut Vec<Diag>, msg: String| diags.push(Diag::error("E0238", span, msg).label(def_span(self, want), "declared here"));
         let name = self.name(have);
-        if w.generics.params.len() - wn != h.generics.params.len() - hn {
-            return fail(diags, format!("`{name}` does not have the same generic parameters as its declaration"));
-        }
-        let mut map: Vec<Ty> = if is_service { args.to_vec() } else { std::iter::once(i.ty).chain(args.iter().copied()).collect() };
-        map.extend(h.generics.params[hn..].iter().enumerate().map(|(k, p)| Ty::param((hn + k) as u32, p.name)));
         if (h.flavor == FnFlavor::Ghost) != (w.flavor == FnFlavor::Ghost) {
             return fail(diags, format!("only one of `{name}` and its declaration is a ghost function"));
         }
@@ -831,6 +831,11 @@ impl Cx<'_> {
             let asks = self.ast(have).exprs[first].span;
             diags.push(Diag::error("E0701", asks, format!("this `requires` asks for more than `{}` promises its callers", self.p.path(want))).label(def_span(self, want), "declared here"));
         }
+        if w.generics.params.len() - wn != h.generics.params.len() - hn {
+            return fail(diags, format!("`{name}` does not have the same generic parameters as its declaration"));
+        }
+        let mut map: Vec<Ty> = if is_service { args.to_vec() } else { std::iter::once(i.ty).chain(args.iter().copied()).collect() };
+        map.extend(h.generics.params[hn..].iter().enumerate().map(|(k, p)| Ty::param((hn + k) as u32, p.name)));
         let env = &h.generics.bounds;
         let sub = |t: Ty| erase_names(crate::resolve::normalize_in(&self.p, env, t.subst(&map)));
         let norm = |t: Ty| erase_names(crate::resolve::normalize_in(&self.p, env, t));
@@ -888,12 +893,12 @@ impl Cx<'_> {
             _ if norm(h.ret) != sub(w.ret) => return fail(diags, format!("`{name}` must return `{}`, found `{}`", self.show(sub(w.ret)), self.show(h.ret))),
             _ => {}
         }
+        let same_args = |x: TraitRef, b: TraitRef| x.def == b.def && x.args.iter().zip(b.args).all(|(x, b)| sub(*x) == norm(*b));
         for b in &h.generics.bounds[..] {
             let known = i.generics.bounds.contains(b) || w.generics.bounds.iter().any(|x| sub(x.ty) == norm(b.ty) && same_args(x.trait_, b.trait_));
             if !known {
                 return fail(diags, format!("`{name}` requires `{}: {}`, which its declaration does not", self.show(b.ty), self.name(b.trait_.def)));
             }
-        let same_args = |x: TraitRef, b: TraitRef| x.def == b.def && x.args.iter().zip(b.args).all(|(x, b)| sub(*x) == norm(*b));
         }
         for e in &h.fails {
             if !w.fails.iter().any(|x| sub(*x) == norm(*e)) {
