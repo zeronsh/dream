@@ -11,7 +11,7 @@ pub const VBYTES: u32 = 32;
 pub const TRIP_CLAMP: u64 = 1 << 31;
 pub const WIDE_BITS: u32 = 32;
 const EXTENT_CLAMP: u64 = 1 << 40;
-const MAX_STRIDE: i64 = 1 << 20;
+const MAX_STRIDE: u64 = 1 << 20;
 const MAX_LIMITS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -644,7 +644,7 @@ impl<'a> Planner<'a, '_> {
                     Some((r, s)) => (Shape::Gather, r, s),
                     None => (Shape::Gather, loc.addr, 0),
                 };
-                if stride.abs() > MAX_STRIDE {
+                if stride.unsigned_abs() > MAX_STRIDE {
                     no!("stride {stride}");
                 }
                 if shape != Shape::Gather && !self.replicable(p, ptr) {
@@ -1021,7 +1021,7 @@ impl<'a> Planner<'a, '_> {
             for (k, s) in spans.iter_mut().enumerate() {
                 if s.stride == m.stride
                     && let Some(d) = m.base.sub(&s.base).and_then(|d| d.as_const())
-                    && d.abs() < 1 << 20
+                    && d.unsigned_abs() < 1 << 20
                 {
                     s.lo = s.lo.min(d);
                     s.hi = s.hi.max(d + size);

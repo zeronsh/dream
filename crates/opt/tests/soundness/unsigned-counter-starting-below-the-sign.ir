@@ -1,0 +1,16 @@
+func @main(v0: ptr) export {
+b0:
+  v1 = load.i16 v0 + 16 align 2
+  v2 = iconst.i16 7
+  v3 = and v1, v2
+  v4 = iconst.i16 32760
+  v5 = or v3, v4
+  v6 = iconst.i16 1
+  jump b1(v5)
+b1(v7: i16):
+  v8 = ck.uadd v7, v6
+  v9 = cmp.slt v8, v6
+  br v9, b1(v8), b2
+b2:
+  ret
+}
