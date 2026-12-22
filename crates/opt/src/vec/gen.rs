@@ -1041,6 +1041,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan) -> Done {
     let sparams: Vec<Value> = tys.iter().map(|t| f.add_param(spre, *t)).collect();
     f.blocks[spre].term = Term::Jump(Target { block: h, args: list(f, &sparams) });
     f.blocks[spre].term_span = span;
+    assume_resumed(f, spre, p.resumed, span);
 
     let mut e = Emit::new(f, span);
     let trip = emit_trip(&mut e, &p.trip);

@@ -815,6 +815,19 @@ impl<'a> Scev<'a> {
         false
     }
 
+    pub fn resumption(&mut self, l: LoopId) -> Option<(usize, Cc, Value)> {
+        let s = self.n.shape[l].clone()?;
+        (0..self.f.blocks[s.header].params.len()).find_map(|k| {
+            let p = self.f.blocks[s.header].params[k];
+            let (cc, on_next, n) = self.latch_bound(l, p)?;
+            let start = edge_args(self.f, s.pre, s.header)[k];
+            if !on_next || self.f.ty(p) != Type::I64 {
+                return None;
+            }
+            let (a, b) = (self.poly(start), self.poly(n));
+            self.prove(l, cc, &a, &b).then_some((k, cc, n))
+        })
+    }
     pub fn exit_trip(&mut self, l: LoopId, from: Block) -> Option<Trip> {
         let s = self.n.shape[l].clone()?;
         if !self.n.cfg.dominates(from, s.latch) || self.n.loops.of[from] != l {

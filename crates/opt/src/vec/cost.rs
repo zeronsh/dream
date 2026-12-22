@@ -172,25 +172,7 @@ fn scalar_op(op: &Inst) -> Res {
     }
 }
 
-pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<u32> {
-    let f = pl.function();
-    let mut scalar = Res::default();
-    let mut branches = 0.0;
-    for &b in &p.blocks {
-        let w = if pl.unconditional(p, b) { 1.0 } else { 0.5 };
-        for &i in &f.blocks[b].insts {
-            scalar.add(scalar_op(&f.insts[i].op), w);
-        }
-        if let Term::Br { then, els, .. } = f.blocks[b].term {
-            scalar.add(alu(0.5), w);
-            let inner = [then, els].iter().all(|t| pl.s.n.loops.contains(p.l, t.block));
-            if inner && b != p.shape.latch {
-                branches += 1.5 * w;
-            }
-        }
-    }
-    let chain = p.reds.iter().map(|r| r.terms.len()).max().unwrap_or(0) as f64;
-    let scalar_cycles = scalar.scalar_cycles().max(chain).max(1.0) + branches;
+fn widths(f: &Function, p: &Plan) -> (u32, u32) {
     let mut small = 8;
     let mut big = 1;
     let mut note = |t: Type| {
@@ -212,9 +194,37 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<u32> {
             note(f.ty(r.param));
         }
     }
-    if big < small {
-        (small, big) = (8, 8);
+    if big < small { (8, 8) } else { (small, big) }
+}
+
+pub fn epilogue(f: &Function, p: &Plan) -> Option<u32> {
+    let (small, big) = widths(f, p);
+    let vf = if small == 1 { 16 } else { VBYTES / big.max(small) };
+    let simple = p.conflicts.is_empty() && p.flagged.is_empty() && p.start_checks.is_empty() && !p.leave_one && !p.gap;
+    let left = p.trip.known.map_or(u64::MAX, |k| k % p.vf as u64);
+    (simple && vf >= 4 && p.vf >= 2 * vf && left >= vf as u64).then_some(vf)
+}
+
+pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<u32> {
+    let f = pl.function();
+    let mut scalar = Res::default();
+    let mut branches = 0.0;
+    for &b in &p.blocks {
+        let w = if pl.unconditional(p, b) { 1.0 } else { 0.5 };
+        for &i in &f.blocks[b].insts {
+            scalar.add(scalar_op(&f.insts[i].op), w);
+        }
+        if let Term::Br { then, els, .. } = f.blocks[b].term {
+            scalar.add(alu(0.5), w);
+            let inner = [then, els].iter().all(|t| pl.s.n.loops.contains(p.l, t.block));
+            if inner && b != p.shape.latch {
+                branches += 1.5 * w;
+            }
+        }
     }
+    let chain = p.reds.iter().map(|r| r.terms.len()).max().unwrap_or(0) as f64;
+    let scalar_cycles = scalar.scalar_cycles().max(chain).max(1.0) + branches;
+    let (small, big) = widths(f, p);
     let top = (4 * VBYTES / small).min(8 * VBYTES / big).min(max_vf).min(128);
     let mut best: Option<(f64, u32)> = None;
     let mut vf = 2;

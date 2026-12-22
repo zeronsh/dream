@@ -25,6 +25,7 @@ struct Survey {
     items: Vec<Item>,
     trip: Option<(Block, Trip)>,
     barrier: bool,
+    resumed: Option<(usize, Cc, Value)>,
 }
 
 fn survey(s: &mut Scev, l: LoopId) -> Option<Survey> {
@@ -38,7 +39,7 @@ fn survey(s: &mut Scev, l: LoopId) -> Option<Survey> {
             trip = Some((b, t));
         }
     }
-    let mut v = Survey { shape: shape.clone(), items: vec![], trip, barrier: false };
+    let mut v = Survey { shape: shape.clone(), items: vec![], trip, barrier: false, resumed: s.resumption(l) };
     let mut inner: Vec<LoopId> = vec![];
     for &b in &s.n.loops.loops[l].blocks.clone() {
         let own = s.n.loops.of[b];
@@ -259,6 +260,7 @@ fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey, copies: usize) 
     let rest = f.add_block();
     let tys: Vec<Type> = f.blocks[h].params.iter().map(|p| f.ty(*p)).collect();
     let params: Vec<Value> = tys.iter().map(|t| f.add_param(rest, *t)).collect();
+    assume_resumed(f, rest, v.resumed, span);
     let exit = at_latch.then(|| sh.exits.iter().find(|x| x.0 == sh.latch).unwrap().1);
     let outs = exit.map(|x| edge_args(f, latch, x).to_vec());
     let mut carried = back.clone();

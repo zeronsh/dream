@@ -493,3 +493,12 @@ pub fn wrap(ty: Type, v: i64) -> i64 {
         b => v << (64 - b) >> (64 - b),
     }
 }
+
+pub fn assume_resumed(f: &mut Function, b: Block, fact: Option<(usize, Cc, Value)>, span: Span) {
+    if let Some((k, cc, n)) = fact {
+        let p = f.blocks[b].params[k];
+        let c = append(f, b, Inst::Cmp(cc, p, n), span);
+        let i = f.make_inst(Inst::Assume(c), &[], span);
+        f.blocks[b].insts.push(i);
+    }
+}

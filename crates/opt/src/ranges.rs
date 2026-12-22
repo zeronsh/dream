@@ -782,7 +782,7 @@ impl Ranges<'_> {
             Inst::Bin(o, x, y) if o == if signed { BinOp::SMax } else { BinOp::UMax } => self.below(x, b, slack, signed, depth) && self.below(y, b, slack, signed, depth),
             Inst::Select(c, x, y) if self.f.ty(c) == Type::B1 => self.below(x, b, slack, signed, depth) && self.below(y, b, slack, signed, depth),
             Inst::Cast(CastOp::Zext | CastOp::Trunc, to, x) if !signed && to.is_gpr() => self.below(x, b, slack, signed, depth),
-            Inst::Cast(CastOp::Sext, to, x) if signed && to.is_gpr() => self.below(x, b, slack, signed, depth),
+            Inst::Cast(CastOp::Sext, to, x) if signed && to.is_gpr() && self.f.ty(x) != Type::B1 => self.below(x, b, slack, signed, depth),
             _ => false,
         }
     }
@@ -822,7 +822,7 @@ impl Ranges<'_> {
             Inst::Bin(o, x, y) if o == if signed { BinOp::SMin } else { BinOp::UMin } => self.below(a, x, slack, signed, depth) && self.below(a, y, slack, signed, depth),
             Inst::Select(c, x, y) if self.f.ty(c) == Type::B1 => self.below(a, x, slack, signed, depth) && self.below(a, y, slack, signed, depth),
             Inst::Cast(CastOp::Zext, to, x) if !signed && to.is_gpr() => self.below(a, x, slack, signed, depth),
-            Inst::Cast(CastOp::Sext, to, x) if signed && to.is_gpr() => self.below(a, x, slack, signed, depth),
+            Inst::Cast(CastOp::Sext, to, x) if signed && to.is_gpr() && self.f.ty(x) != Type::B1 => self.below(a, x, slack, signed, depth),
             _ => false,
         }
     }

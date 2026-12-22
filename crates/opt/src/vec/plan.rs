@@ -114,6 +114,7 @@ pub struct Plan {
     pub need: FxHashSet<Value>,
     pub polys: FxHashMap<Value, (Poly, Poly)>,
     pub live_out: Vec<(usize, LiveOut)>,
+    pub resumed: Option<(usize, Cc, Value)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -129,6 +130,7 @@ pub struct Planner<'a, 'b> {
     pub alias: &'b Alias<'a>,
     pub l: LoopId,
     pub users: FxHashMap<Value, Vec<User>>,
+    pub max_vf: u32,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum User {
@@ -237,7 +239,7 @@ impl<'a> Planner<'a, '_> {
             same_mask: FxHashMap::default(),
             need: FxHashSet::default(),
             polys: FxHashMap::default(),
-            live_out: vec![],
+            live_out: vec![], resumed: None,
         };
         for &(b, e) in &shape.exits {
             if b == counted {
@@ -264,7 +266,8 @@ impl<'a> Planner<'a, '_> {
                 }
             }
         }
-        p.vf = cost::choose(self, &p, max_vf)?;
+        p.resumed = self.s.resumption(self.l);
+        p.vf = cost::choose(self, &p, max_vf.min(self.max_vf))?;
         Some(p)
     }
 
