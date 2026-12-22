@@ -1,7 +1,7 @@
 use super::decode::{Code, GenericOp, Opc};
 use super::*;
 use crate::memory::HostMem;
-use crate::pure::eval;
+use crate::pure::{active_lanes, eval};
 use crate::sem::{self, r32, r64};
 use super::vector::{self, V};
 
@@ -317,6 +317,16 @@ impl Vm<'_> {
                             None => stop!(self.mem.fault::<()>(a, n, true).unwrap_err()),
                         }
                     }
+                    Opc::MaskLd => {
+                        tri!(self.masked_load(Type(i.x as u8), at_disp!(), r.add(i.a as usize), r.add((*pc.add(1)).a as usize)));
+                        pc = pc.add(2);
+                        continue;
+                    }
+                    Opc::MaskSt => {
+                        tri!(self.masked_store(Type(i.x as u8), at_disp!(), r.add(i.a as usize), r.add((*pc.add(1)).a as usize)));
+                        pc = pc.add(2);
+                        continue;
+                    }
                     Opc::MemCopy | Opc::MemMove => {
                         let (d, s, n) = (reg!(i.a), reg!(i.b), reg!(i.c));
                         burn!(n / 32);
@@ -588,6 +598,27 @@ impl Vm<'_> {
             return ub("indirect call with a signature that differs from the callee's");
         }
         Ok(f)
+    }
+    #[inline(never)]
+    unsafe fn masked_load(&mut self, ty: Type, at: u64, to: *mut u64, mask: *const u64) -> Res<()> {
+        let n = ty.scalar_bytes() as u64;
+        let active = active_lanes(&val_of(ty.mask(), unsafe { std::slice::from_raw_parts(mask, words(ty) as usize) }))?;
+        let mut bytes = [0u8; MAX_VALUE_BYTES as usize];
+        for k in (0..ty.lanes() as u64).filter(|k| active >> k & 1 != 0) {
+            bytes[(k * n) as usize..][..n as usize].copy_from_slice(self.mem.slice(at.wrapping_add(k * n), n)?);
+        }
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), to as *mut u8, words(ty) as usize * 8) };
+        Ok(())
+    }
+    #[inline(never)]
+    unsafe fn masked_store(&mut self, ty: Type, at: u64, from: *const u64, mask: *const u64) -> Res<()> {
+        let n = ty.scalar_bytes() as u64;
+        let active = active_lanes(&val_of(ty.mask(), unsafe { std::slice::from_raw_parts(mask, words(ty) as usize) }))?;
+        for k in (0..ty.lanes() as u64).filter(|k| active >> k & 1 != 0) {
+            let lane = unsafe { std::slice::from_raw_parts((from as *const u8).add((k * n) as usize), n as usize) };
+            self.mem.slice_mut(at.wrapping_add(k * n), n)?.copy_from_slice(lane);
+        }
+        Ok(())
     }
     #[inline(never)]
     unsafe fn generic(&mut self, g: &GenericOp, r: *mut u64, second: u32, code: *const Code) -> Res<()> {

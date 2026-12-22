@@ -251,7 +251,7 @@ pub(crate) fn val_of(ty: Type, w: &[u64]) -> Val {
     let mut v = Val::new(ty, 0);
     v.w[..w.len()].copy_from_slice(w);
     let bytes = ty.bytes() as usize;
-    if bytes < 32 && ty.is_vector() {
+    if bytes < w.len() * 8 && ty.is_vector() {
         let b = v.to_bytes();
         v = Val::from_bytes(ty, &b[..bytes]);
     }

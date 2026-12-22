@@ -2,6 +2,7 @@
 pub mod build;
 pub mod cfg;
 pub mod edit;
+pub mod legalize;
 pub mod parse;
 pub mod print;
 pub mod verify;
@@ -30,6 +31,8 @@ impl Type {
     pub const F32: Type = Type(5);
     pub const F64: Type = Type(6);
     pub const PTR: Type = Type(7);
+    pub const MAX_BYTES: u32 = 64;
+    pub const MAX_PASSED_BYTES: u32 = 32;
 
     #[inline]
     pub const fn scalar(self) -> Type {
@@ -56,6 +59,10 @@ impl Type {
     }
     pub const fn scalar_bits(self) -> u32 {
         if self.0 & 15 == 0 { 1 } else { self.scalar_bytes() * 8 }
+    }
+    #[inline]
+    pub const fn mask(self) -> Type {
+        Type(Type::int_of_bytes(self.scalar_bytes()).0 | self.0 & 0xf0)
     }
     #[inline]
     pub const fn is_int(self) -> bool {
@@ -168,6 +175,24 @@ impl CkOp {
     }
 }
 ops! { pub enum RedOp { Add = "add", Mul = "mul", And = "and", Or = "or", Xor = "xor", SMin = "smin", SMax = "smax", UMin = "umin", UMax = "umax", FAdd = "fadd", FMin = "fmin", FMax = "fmax" } }
+impl RedOp {
+    pub fn bin(self) -> BinOp {
+        match self {
+            RedOp::Add => BinOp::Add,
+            RedOp::Mul => BinOp::Mul,
+            RedOp::And => BinOp::And,
+            RedOp::Or => BinOp::Or,
+            RedOp::Xor => BinOp::Xor,
+            RedOp::SMin => BinOp::SMin,
+            RedOp::SMax => BinOp::SMax,
+            RedOp::UMin => BinOp::UMin,
+            RedOp::UMax => BinOp::UMax,
+            RedOp::FAdd => BinOp::FAdd,
+            RedOp::FMin => BinOp::FMin,
+            RedOp::FMax => BinOp::FMax,
+        }
+    }
+}
 ops! { pub enum RmwOp { Add = "add", Sub = "sub", And = "and", Or = "or", Xor = "xor", Xchg = "xchg" } }
 ops! { pub enum Order { Relaxed = "relaxed", Acquire = "acquire", Release = "release", AcqRel = "acqrel", SeqCst = "seqcst" } }
 ops! {
@@ -179,6 +204,7 @@ ops! {
 ops! { pub enum Hint { None = "", Likely = "likely", Unlikely = "unlikely" } }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(packed(2))]
 pub struct Mem {
     pub align_log2: u8,
     pub flags: u8,
@@ -241,6 +267,8 @@ pub enum Inst {
     Addr { base: Value, index: Value, scale: u32, disp: i32 },
     Load(Type, Value, i32, Mem),
     Store(Value, Value, i32, Mem),
+    MaskLoad(Type, Value, Value, i32, Mem),
+    MaskStore(Value, Value, Value, i32, Mem),
     MemCopy(Value, Value, Value, u8),
     MemMove(Value, Value, Value, u8),
     MemSet(Value, Value, Value, u8),
@@ -481,7 +509,7 @@ impl Inst {
     pub fn has_effect(&self) -> bool {
         use Inst::*;
         match self {
-            Store(..) | MemCopy(..) | MemMove(..) | MemSet(..) | Call(..) | AtomicLoad(..) | AtomicStore(..)
+            Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | Call(..) | AtomicLoad(..) | AtomicStore(..)
             | AtomicRmw(..) | CmpXchg(..) | Fence(_) | Syscall(_) | Prefetch(_) | BlackBox(_) | SwitchStack { .. }
             | Check(..) | Ck(..) | Assume(_) | Valid(..) | CycleCount => true,
             Load(_, _, _, m) => m.has(Mem::VOLATILE),
@@ -490,21 +518,21 @@ impl Inst {
     }
     pub fn is_pure(&self) -> bool {
         use Inst::*;
-        !self.has_effect() && !matches!(self, Load(..) | MemEq(..) | MemCmp(..) | Nop)
+        !self.has_effect() && !matches!(self, Load(..) | MaskLoad(..) | MemEq(..) | MemCmp(..) | Nop)
     }
     pub fn may_trap(&self) -> bool {
         matches!(self, Inst::Check(..) | Inst::Ck(..))
     }
     pub fn may_ub(&self) -> bool {
-        matches!(self, Inst::Bin(op, ..) if op.is_div()) || matches!(self, Inst::Load(_, _, _, m) if !m.has(Mem::DEREF)) || matches!(self, Inst::MemEq(..) | Inst::MemCmp(..))
+        matches!(self, Inst::Bin(op, ..) if op.is_div()) || matches!(self, Inst::Load(.., m) | Inst::MaskLoad(.., m) if !m.has(Mem::DEREF)) || matches!(self, Inst::MemEq(..) | Inst::MemCmp(..))
     }
     pub fn reads_mem(&self) -> bool {
         use Inst::*;
-        matches!(self, Load(..) | MemCopy(..) | MemMove(..) | MemEq(..) | MemCmp(..) | Call(..) | AtomicLoad(..) | AtomicRmw(..) | CmpXchg(..) | Syscall(_) | SwitchStack { .. } | Fence(_))
+        matches!(self, Load(..) | MaskLoad(..) | MemCopy(..) | MemMove(..) | MemEq(..) | MemCmp(..) | Call(..) | AtomicLoad(..) | AtomicRmw(..) | CmpXchg(..) | Syscall(_) | SwitchStack { .. } | Fence(_))
     }
     pub fn writes_mem(&self) -> bool {
         use Inst::*;
-        matches!(self, Store(..) | MemCopy(..) | MemMove(..) | MemSet(..) | Call(..) | AtomicLoad(..) | AtomicStore(..) | AtomicRmw(..) | CmpXchg(..) | Syscall(_) | SwitchStack { .. } | Fence(_))
+        matches!(self, Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | Call(..) | AtomicLoad(..) | AtomicStore(..) | AtomicRmw(..) | CmpXchg(..) | Syscall(_) | SwitchStack { .. } | Fence(_))
     }
 }
 
@@ -576,14 +604,15 @@ impl Function {
         use Inst::*;
         let t = |v: Value| self.values[v].ty;
         Some(match *op {
-            Iconst(ty, _) | Fconst(ty, _) | Vconst(ty, _) | Load(ty, ..) | Cast(_, ty, _) | Splat(ty, _) | AtomicLoad(ty, ..) => ResultTys::one(ty),
+            Iconst(ty, _) | Fconst(ty, _) | Vconst(ty, _) | Load(ty, ..) | MaskLoad(ty, ..) | Cast(_, ty, _) | Splat(ty, _) | AtomicLoad(ty, ..) => ResultTys::one(ty),
             GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | ThreadPtr | Addr { .. } => ResultTys::one(Type::PTR),
-            Un(UnOp::MoveMask, _) | MemCmp(..) => ResultTys::one(Type::I32),
+            Un(UnOp::MoveMask, a) => ResultTys::one(if t(a).lanes() > 32 { Type::I64 } else { Type::I32 }),
+            MemCmp(..) => ResultTys::one(Type::I32),
             Bin(_, a, _) | Un(_, a) | Fma(a, ..) | Ck(_, a, _) | Insert(a, ..) | ShuffleBytes(a, _) | BlackBox(a) => ResultTys::one(t(a)),
             Select(_, a, _) => ResultTys::one(t(a)),
             Cmp(_, a, _) | Fcmp(_, a, _) => {
                 let a = t(a);
-                ResultTys::one(if a.is_vector() { Type::int_of_bytes(a.scalar_bytes()).vec(a.lanes()) } else { Type::B1 })
+                ResultTys::one(if a.is_vector() { a.mask() } else { Type::B1 })
             }
             Ovf(_, a, _) => ResultTys::two(t(a), Type::B1),
             MulWide(..) => ResultTys::two(Type::I64, Type::I64),
@@ -593,7 +622,7 @@ impl Function {
             AtomicRmw(_, _, v, _) => ResultTys::one(t(v)),
             CmpXchg(_, e, ..) => ResultTys::two(t(e), Type::B1),
             Syscall(_) | CycleCount | SwitchStack { .. } => ResultTys::one(Type::I64),
-            Check(..) | Assume(_) | Valid(..) | Store(..) | MemCopy(..) | MemMove(..) | MemSet(..) | AtomicStore(..) | Fence(_) | Prefetch(_) | Nop => ResultTys::none(),
+            Check(..) | Assume(_) | Valid(..) | Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | AtomicStore(..) | Fence(_) | Prefetch(_) | Nop => ResultTys::none(),
             Call(..) => return None,
         })
     }
@@ -703,14 +732,14 @@ pub fn visit_direct(op: &mut Inst, mut f: impl FnMut(&mut Value)) -> Option<List
     use Inst::*;
     match op {
         Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | ThreadPtr | Fence(_) | CycleCount | Nop => {}
-        Bin(_, a, b) | Cmp(_, a, b) | Fcmp(_, a, b) | Ck(_, a, b) | Ovf(_, a, b) | MulWide(_, a, b) | Store(a, b, ..)
+        Bin(_, a, b) | Cmp(_, a, b) | Fcmp(_, a, b) | Ck(_, a, b) | Ovf(_, a, b) | MulWide(_, a, b) | Store(a, b, ..) | MaskLoad(_, a, b, ..)
         | Insert(a, b, _) | Shuffle(a, b, _) | ShuffleBytes(a, b) | AtomicStore(a, b, _) | AtomicRmw(_, a, b, _) | Valid(a, b, _) => {
             f(a);
             f(b);
         }
         Un(_, a) | Cast(_, _, a) | Check(a, _) | Assume(a) | Load(_, a, ..) | Splat(_, a) | Extract(a, _) | Reduce(_, a)
         | AtomicLoad(_, a, _) | Prefetch(a) | BlackBox(a) => f(a),
-        Select(a, b, c) | Fma(a, b, c) | MemCopy(a, b, c, _) | MemMove(a, b, c, _) | MemSet(a, b, c, _) | MemEq(a, b, c)
+        Select(a, b, c) | Fma(a, b, c) | MaskStore(a, b, c, ..) | MemCopy(a, b, c, _) | MemMove(a, b, c, _) | MemSet(a, b, c, _) | MemEq(a, b, c)
         | MemCmp(a, b, c) | CmpXchg(a, b, c, _) | SwitchStack { save: a, to: b, arg: c } => {
             f(a);
             f(b);

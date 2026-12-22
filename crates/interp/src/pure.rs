@@ -131,7 +131,7 @@ pub fn un(op: UnOp, a: Val) -> Val {
     if op == UnOp::MoveMask {
         let top = a.ty.scalar_bits() - 1;
         let bits = |get: &dyn Fn(u32) -> u64| (0..a.ty.lanes()).fold(0, |m, i| m | (get(i) >> top & 1) << i);
-        return Val::build(Type::I32, |_| (bits(&|i| a.lane(i)), bits(&|i| a.lane_undef(i))));
+        return Val::build(if a.ty.lanes() > 32 { Type::I64 } else { Type::I32 }, |_| (bits(&|i| a.lane(i)), bits(&|i| a.lane_undef(i))));
     }
     Val::build(a.ty, |i| (sem::un(op, a.ty, a.lane(i)), sem::un_undef(op, a.ty, a.lane_undef(i))))
 }
@@ -175,8 +175,21 @@ pub fn select(c: Val, a: Val, b: Val) -> Res<Val> {
         }
     }))
 }
+pub fn active_lanes(mask: &Val) -> Res<u64> {
+    let m = sem::mask(mask.ty.scalar_bits());
+    let mut active = 0;
+    for i in 0..mask.ty.lanes() {
+        match mask.lane(i) {
+            _ if mask.lane_undef(i) != 0 => return ub("masked access with an uninitialized mask lane"),
+            0 => {}
+            x if x == m => active |= 1 << i,
+            _ => return ub("masked access with a mask lane that is neither all ones nor zero"),
+        }
+    }
+    Ok(active)
+}
 pub fn reduce(op: RedOp, a: Val) -> Val {
-    let (ty, op) = (a.ty.scalar(), sem::red(op));
+    let (ty, op) = (a.ty.scalar(), op.bin());
     let mut v: Vec<(u64, u64)> = (0..a.ty.lanes()).map(|i| (a.lane(i), a.lane_undef(i))).collect();
     while v.len() > 1 {
         let h = v.len() / 2;

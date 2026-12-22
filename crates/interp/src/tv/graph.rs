@@ -350,6 +350,18 @@ impl Run<'_, '_> {
         };
         self.need(c);
     }
+    fn masked(&mut self, mut shape: Inst, p: T, args: &[T]) -> T {
+        let mut a = [&[p], args].concat();
+        if let Inst::MaskLoad(.., m) | Inst::MaskStore(.., m) = &mut shape {
+            if m.alias.is_some() {
+                for c in self.s.f.alias_chain(m.alias) {
+                    a.extend([c.domain, c.class, c.depth].map(|x| self.t.int(Type::I64, x as u64)));
+                }
+            }
+            m.alias = AliasId::NONE;
+        }
+        self.effect(Eff::Masked(shape), &a)
+    }
     fn access(&mut self, p: T, bytes: u64, m: Mem, write: bool) {
         if m.alias.is_some() {
             for AliasClass { domain, class, depth, .. } in self.s.f.alias_chain(m.alias) {
@@ -544,6 +556,16 @@ impl Run<'_, '_> {
                     self.effect(Eff::VolatileStore, &[p, a[0]]);
                 }
                 self.mem = self.t.store(self.mem, p, a[0]);
+                return;
+            }
+            MaskLoad(ty, _, _, o, m) => {
+                let p = self.t.add(a[1], o as i64 as u64);
+                let e = self.masked(MaskLoad(ty, Value(0), Value(0), 0, m), p, &[a[0]]);
+                self.results(e, &[ty], false)[0]
+            }
+            MaskStore(_, _, _, o, m) => {
+                let p = self.t.add(a[2], o as i64 as u64);
+                self.masked(MaskStore(Value(0), Value(0), Value(0), 0, m), p, &[a[0], a[1]]);
                 return;
             }
             MemCopy(_, _, _, al) | MemMove(_, _, _, al) => {

@@ -350,7 +350,7 @@ impl<A: Assign> Scan<'_, A> {
             let n = &f.insts[id];
             let (mut kind, mut aux) = (Kind::Normal, self.calls as i64);
             match n.op {
-                Nop | Fence(_) | CycleCount | ThreadPtr => {}
+                Nop | Fence(_) | CycleCount | ThreadPtr | MaskLoad(..) | MaskStore(..) => {}
                 Assume(_) | Valid(..) => continue,
                 Iconst(_, c) => (kind, aux) = (Kind::Iconst, c),
                 Fconst(_, c) => (kind, aux) = (Kind::Fconst, c as i64),

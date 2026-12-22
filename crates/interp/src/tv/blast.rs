@@ -1,6 +1,5 @@
 use super::sat::*;
 use super::term::*;
-use crate::sem::red;
 use dream_base::FxHashMap;
 use dream_ir::*;
 
@@ -347,7 +346,7 @@ impl<'a> Blaster<'a> {
         };
         match *op {
             Inst::Bin(o, ..) => (0..lanes).flat_map(|l| self.lane(o, &of(&a[0], l, w), &of(&a[1], l, w), ty.scalar())).collect(),
-            Inst::Un(UnOp::MoveMask, _) => (0..32).map(|l| if l < from.lanes() as usize { a[0][l * fw + fw - 1] } else { BOT }).collect(),
+            Inst::Un(UnOp::MoveMask, _) => (0..w).map(|l| if l < from.lanes() as usize { a[0][l * fw + fw - 1] } else { BOT }).collect(),
             Inst::Un(o, _) => (0..lanes)
                 .flat_map(|l| {
                     let x = of(&a[0], l, w);
@@ -441,7 +440,7 @@ impl<'a> Blaster<'a> {
                 let mut v: Vec<Vec<Lit>> = (0..from.lanes() as usize).map(|l| of(&a[0], l, w)).collect();
                 while v.len() > 1 {
                     let h = v.split_off(v.len() / 2);
-                    v = v.iter().zip(&h).map(|(x, y)| self.lane(red(o), x, y, ty)).collect();
+                    v = v.iter().zip(&h).map(|(x, y)| self.lane(o.bin(), x, y, ty)).collect();
                 }
                 v.pop().unwrap()
             }

@@ -115,7 +115,7 @@ fn loop_back(body: &mut Body) -> Change {
     let dropped = Mem::INVARIANT | Mem::DEREF | if same_context { 0 } else { Mem::APART };
     f.alias.iter_mut().for_each(|a| a.depth += 1);
     for node in f.insts.iter_mut() {
-        if let Inst::Load(.., m) | Inst::Store(.., m) = &mut node.op {
+        if let Inst::Load(.., m) | Inst::Store(.., m) | Inst::MaskLoad(.., m) | Inst::MaskStore(.., m) = &mut node.op {
             m.flags &= !dropped;
         }
     }

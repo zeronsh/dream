@@ -127,3 +127,42 @@ fn compact_keeps_meaning_and_drops_the_dead() {
     assert_eq!((f.blocks.len(), f.insts.len(), f.slots.len()), (2, 0, 0));
     verify::module(&m).unwrap();
 }
+
+#[test]
+fn masked_accesses_round_trip_and_are_checked() {
+    let text = |ty: &str, sig: &str, load: &str, store: &str| format!("func @f(v0: ptr, v1: {sig}) -> i64 {{\n  alias a0 domain 1\nb0:\n  v2 = splat.{ty} v1\n  v3 = cmp.slt v2, v2\n  v4 = {load}\n  {store}\n  v5 = iconst.i64 0\n  ret v5\n}}\n");
+    let good = text("i32x16", "i32", "maskload.i32x16 v3, v0 + 8 align 4 deref alias a0", "maskstore v4, v3, v0 + -64 align 4");
+    let m = parse::parse_module(&good).unwrap();
+    verify::module(&m).unwrap();
+    let s = m.to_string();
+    assert_eq!(s, parse::parse_module(&s).unwrap().to_string());
+    assert!(s.contains("maskload.i32x16 v3, v0 + 8 align 4 deref alias a0") && s.contains("maskstore v4, v3, v0 + -64 align 4"), "{s}");
+    let f = m.bodies.raw[0].as_ref().unwrap();
+    let ops: Vec<Inst> = f.insts.raw.iter().map(|n| n.op).collect();
+    let load = ops.iter().find(|o| matches!(o, Inst::MaskLoad(..))).unwrap();
+    let store = ops.iter().find(|o| matches!(o, Inst::MaskStore(..))).unwrap();
+    assert!(load.reads_mem() && !load.writes_mem() && !load.has_effect() && !load.is_pure());
+    assert!(store.writes_mem() && !store.reads_mem() && store.has_effect());
+    for (load, store) in [
+        ("maskload.f32x16 v3, v0 + 0 align 4", "maskstore v4, v3, v0 + 0 align 4 volatile"),
+        ("maskload.i64x8 v3, v0 + 0 align 4", "maskstore v2, v3, v0 + 0 align 4"),
+        ("maskload.i32x8 v3, v0 + 0 align 4", "maskstore v2, v3, v0 + 0 align 4"),
+        ("maskload.i32x16 v3, v3 + 0 align 4", "maskstore v2, v3, v0 + 0 align 4"),
+    ] {
+        let m = parse::parse_module(&text("i32x16", "i32", load, store)).unwrap();
+        assert!(verify::module(&m).is_err(), "{load} {store}");
+    }
+}
+
+#[test]
+fn wide_vectors_stay_inside_functions() {
+    let ok = "func @f(v0: ptr) {\nb0:\n  v1 = load.i8x64 v0 + 0 align 1\n  store v1, v0 + 64 align 1\n  jump b1(v1)\nb1(v2: i8x64):\n  ret\n}\n";
+    verify::module(&parse::parse_module(ok).unwrap()).unwrap();
+    for bad in [
+        "func @f(v0: i8x64) {\nb0:\n  ret\n}\n",
+        "func @f(v0: ptr) -> f64x8 {\nb0:\n  v1 = load.f64x8 v0 + 0 align 1\n  ret v1\n}\n",
+        "func @f(v0: ptr) {\nb0:\n  v1 = load.i16x64 v0 + 0 align 1\n  ret\n}\n",
+    ] {
+        assert!(verify::module(&parse::parse_module(bad).unwrap()).is_err(), "{bad}");
+    }
+}

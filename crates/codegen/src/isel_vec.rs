@@ -1007,20 +1007,7 @@ impl Isel<'_> {
         let ty = self.ty(a);
         let sb = ty.scalar_bytes();
         let st = ty.scalar();
-        let bin = match o {
-            RedOp::Add => BinOp::Add,
-            RedOp::Mul => BinOp::Mul,
-            RedOp::And => BinOp::And,
-            RedOp::Or => BinOp::Or,
-            RedOp::Xor => BinOp::Xor,
-            RedOp::SMin => BinOp::SMin,
-            RedOp::SMax => BinOp::SMax,
-            RedOp::UMin => BinOp::UMin,
-            RedOp::UMax => BinOp::UMax,
-            RedOp::FAdd => BinOp::FAdd,
-            RedOp::FMin => BinOp::FMin,
-            RedOp::FMax => BinOp::FMax,
-        };
+        let bin = o.bin();
         let bin = if st == Type::B1 { b1_op(bin).unwrap() } else { bin };
         let apply = |s: &mut Self, w: u8, d: VReg, x: VReg, y: VReg| {
             if bin.is_float() {

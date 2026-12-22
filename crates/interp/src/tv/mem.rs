@@ -1,5 +1,5 @@
 use super::term::*;
-use crate::val::Val;
+use crate::val::{MAX_VALUE_BYTES, Val};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::*;
 
@@ -37,7 +37,7 @@ pub struct Write {
 impl Eff {
     pub fn touches_memory(&self) -> bool {
         match self {
-            Eff::Call(..) | Eff::CallPtr(_) | Eff::Syscall | Eff::Atomic(_) => true,
+            Eff::Call(..) | Eff::CallPtr(_) | Eff::Syscall | Eff::Atomic(_) | Eff::Masked(_) => true,
             Eff::VolatileLoad(_) | Eff::VolatileStore => false,
             Eff::Opaque(i) => matches!(i, Inst::SwitchStack { .. }),
         }
@@ -109,6 +109,7 @@ impl Terms {
             Op::Load => self.maybe_slot(args[1]),
             Op::MemFn(_) => self.maybe_slot(args[1]) || self.maybe_slot(args[2]) || self.doubtful(args[3]),
             Op::Pure(_) | Op::Lin(_) | Op::Concat | Op::Valid { .. } | Op::ValidLen { .. } => args.into_iter().any(|a| self.doubtful(a)),
+            Op::EffResult(_) => matches!(self.op(args[0]), Op::Effect(Eff::Masked(_))),
             _ => false,
         };
         self.doubts.insert(t, d);
@@ -381,7 +382,7 @@ impl Terms {
                             let v = if ty.bytes() == 1 { a[2] } else { self.pure(Inst::Splat(whole, Value(0)), whole, &[a[2]]) };
                             Some(if ty == Type::I8 { v } else { self.cast(CastOp::Bitcast, ty, v) })
                         }
-                        _ => self.as_int(a[2]).map(|b| self.constant(ty, Val::from_bytes(ty, &[b as u8; 32]).w)),
+                        _ => self.as_int(a[2]).map(|b| self.constant(ty, Val::from_bytes(ty, &[b as u8; MAX_VALUE_BYTES as usize]).w)),
                     };
                     if let Some(v) = found {
                         return v;

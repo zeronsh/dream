@@ -1,4 +1,4 @@
-use dream_ir::{BinOp, CastOp, Cc, CkOp, Fcc, RedOp, RmwOp, Type, UnOp};
+use dream_ir::{BinOp, CastOp, Cc, CkOp, Fcc, RmwOp, Type, UnOp};
 
 pub const NAN64: u64 = 0x7ff8_0000_0000_0000;
 pub const NAN32: u64 = 0x7fc0_0000;
@@ -225,22 +225,6 @@ pub fn mul_wide(signed: bool, a: u64, b: u64) -> (u64, u64) {
     (r as u64, (r >> 64) as u64)
 }
 
-pub fn red(op: RedOp) -> BinOp {
-    match op {
-        RedOp::Add => BinOp::Add,
-        RedOp::Mul => BinOp::Mul,
-        RedOp::And => BinOp::And,
-        RedOp::Or => BinOp::Or,
-        RedOp::Xor => BinOp::Xor,
-        RedOp::SMin => BinOp::SMin,
-        RedOp::SMax => BinOp::SMax,
-        RedOp::UMin => BinOp::UMin,
-        RedOp::UMax => BinOp::UMax,
-        RedOp::FAdd => BinOp::FAdd,
-        RedOp::FMin => BinOp::FMin,
-        RedOp::FMax => BinOp::FMax,
-    }
-}
 pub fn rmw(op: RmwOp, bits: u32, old: u64, v: u64) -> u64 {
     mask(bits)
         & match op {

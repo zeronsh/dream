@@ -1,5 +1,5 @@
 use crate::sem;
-use crate::val::MAX_VALUE_BYTES;
+use crate::val::{MAX_VALUE_BYTES, WORDS};
 use dream_base::{List, Span};
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
@@ -24,7 +24,7 @@ opcodes! {
     CkSAdd64 CkUAdd64 CkSSub64 CkUSub64 CkSAddI64 CkUAddI64 CkSMul64 CkUMul64 CkSAdd32 CkSSub32 CkGeneric
     SlotAddr ThreadPtr AddrX
     Ld8 Ld16 Ld32 Ld64 LdN Ldx8 Ldx32 Ldx64
-    St8 St16 St32 St64 StN Stx8 Stx32 Stx64
+    St8 St16 St32 St64 StN Stx8 Stx32 Stx64 MaskLd MaskSt
     MemCopy MemMove MemSet MemEq MemCmp
     Rmw CmpXchg Syscall CycleCount SwitchStack
     VAdd VSub VAnd VOr VXor VAndNot VEq VSgt VUMin VUMax VShuf VMask VSplat VFAdd VFSub VFMul
@@ -72,8 +72,16 @@ impl Code {
 }
 
 pub fn words(ty: Type) -> u32 {
-    if ty.is_vector() { 4 } else { 1 }
+    match ty.bytes() {
+        33.. => 8,
+        _ if ty.is_vector() => 4,
+        _ => 1,
+    }
 }
+fn class(words: u32) -> usize {
+    words as usize / 4
+}
+const TEMPS: u32 = 2 * WORDS as u32;
 
 const NO_REG: u32 = u32::MAX;
 const END: u32 = u32::MAX - 1;
@@ -94,7 +102,7 @@ struct Dec<'a> {
     ends: Vec<u32>,
     fixups: Vec<(usize, Fix)>,
     stubs: Vec<Stub>,
-    free: [Vec<u32>; 2],
+    free: [Vec<u32>; 3],
     top: u32,
     tmp: u32,
     most: u32,
@@ -117,7 +125,7 @@ enum Stub {
 struct Move {
     dst: u32,
     src: u32,
-    vector: bool,
+    words: u32,
 }
 
 pub fn decode(m: &Module, id: FuncId, f: &Function, global: &mut dyn FnMut(GlobalId) -> u64) -> Result<Code, String> {
@@ -141,7 +149,7 @@ pub fn decode(m: &Module, id: FuncId, f: &Function, global: &mut dyn FnMut(Globa
         ends: vec![0; f.blocks.len()],
         fixups: vec![],
         stubs: vec![],
-        free: [vec![], vec![]],
+        free: [const { vec![] }; 3],
         top: 0,
         tmp: 0,
         most: 0,
@@ -284,7 +292,7 @@ impl Dec<'_> {
                     continue;
                 }
                 match f.insts[i].op {
-                    Inst::Load(_, p, o, _) | Inst::Store(_, p, o, _) => self.fold_addr(p, o, b, &home),
+                    Inst::Load(_, p, o, _) | Inst::Store(_, p, o, _) | Inst::MaskLoad(_, _, p, o, _) | Inst::MaskStore(_, _, p, o, _) => self.fold_addr(p, o, b, &home),
                     Inst::Check(c, _) => self.fold_cmp(c, b, &home),
                     _ => {}
                 }
@@ -469,7 +477,7 @@ impl Dec<'_> {
             self.reg[v.0 as usize] = self.reg[p.0 as usize];
         }
         self.tmp = self.top;
-        self.top += 16;
+        self.top += TEMPS + 8;
         self.most = self.top;
         for &b in &rpo {
             let mut at = self.top;
@@ -486,8 +494,7 @@ impl Dec<'_> {
         let k = v.0 as usize;
         if self.reg[k] == NO_REG {
             let w = words(self.f.ty(v));
-            let class = (w == 4) as usize;
-            self.reg[k] = self.free[class].pop().unwrap_or_else(|| {
+            self.reg[k] = self.free[class(w)].pop().unwrap_or_else(|| {
                 let r = self.top;
                 self.top += w;
                 r
@@ -501,7 +508,7 @@ impl Dec<'_> {
         while k < self.pos.len() {
             let v = self.pos[k] as usize;
             if self.last[v] <= at {
-                let class = self.f.ty(Value(self.pos[k])).is_vector() as usize;
+                let class = class(words(self.f.ty(Value(self.pos[k]))));
                 self.free[class].push(self.reg[v]);
                 self.pos.swap_remove(k);
             } else {
@@ -529,8 +536,10 @@ impl Dec<'_> {
             Inst::Fconst(ty, c) => self.word(dst, c & sem::mask(ty.scalar_bits())),
             Inst::Vconst(ty, c) => {
                 let w = crate::val::Val::from_bytes(ty, &self.f.consts[c]).w;
-                self.code.words.push(w);
-                self.op(Opc::Const4, 0, dst, self.code.words.len() as u32 - 1, 0);
+                for (k, half) in w[..words(ty) as usize].chunks_exact(4).enumerate() {
+                    self.code.words.push(half.try_into().unwrap());
+                    self.op(Opc::Const4, 0, dst + 4 * k as u32, self.code.words.len() as u32 - 1, 0);
+                }
             }
             _ => unreachable!(),
         }
@@ -546,7 +555,7 @@ impl Dec<'_> {
         for (n, &b) in rpo.iter().enumerate() {
             self.starts[b.0 as usize] = self.code.ops.len() as u32;
             self.top = base;
-            self.free = [vec![], vec![]];
+            self.free = [const { vec![] }; 3];
             self.pos.clear();
             let bd = &f.blocks[b];
             self.at = b;
@@ -609,53 +618,65 @@ impl Dec<'_> {
         self.op(Opc::Unreachable, 0, 0, 0, 0);
     }
 
-    fn edge(&mut self, t: Target, lead: &[(u32, bool)]) -> (Vec<Move>, Vec<(u32, Value)>) {
+    fn edge(&mut self, t: Target, lead: &[(u32, u32)]) -> (Vec<Move>, Vec<(u32, Value)>) {
         let f = self.f;
         let params = &f.blocks[t.block].params;
         let mut moves = vec![];
         let mut consts = vec![];
-        for (p, &(src, vector)) in params.iter().zip(lead) {
-            moves.push(Move { dst: self.r(*p), src, vector });
+        for (p, &(src, words)) in params.iter().zip(lead) {
+            moves.push(Move { dst: self.r(*p), src, words });
         }
         for (p, &v) in params[lead.len()..].iter().zip(&f.vals[t.args]) {
             let dst = self.r(*p);
             if self.is_const(v) {
                 consts.push((dst, v));
             } else if self.r(v) != dst {
-                moves.push(Move { dst, src: self.r(v), vector: f.ty(v).is_vector() });
+                moves.push(Move { dst, src: self.r(v), words: words(f.ty(v)) });
             }
         }
         (moves, consts)
     }
+    fn copy(&mut self, words: u32, dst: u32, src: u32) {
+        if words == 1 {
+            self.op(Opc::Mov, 0, dst, src, 0);
+        }
+        for k in 0..words / 4 {
+            self.op(Opc::Mov4, 0, dst + 4 * k, src + 4 * k, 0);
+        }
+    }
+    fn vector(&mut self, op: Opc, ty: Type, dst: u32, a: u32, b: u32) {
+        for k in 0..words(ty) / 4 {
+            self.op(op, ty.0 as u16, dst + 4 * k, a + 4 * k, b + 4 * k);
+        }
+    }
     fn moves(&mut self, mut m: Vec<Move>) {
         m.retain(|x| x.dst != x.src);
-        let size = |x: &Move| if x.vector { 4 } else { 1 };
         let mut temps: Vec<u32> = vec![];
         while !m.is_empty() {
-            let clear = |k: usize| m.iter().enumerate().all(|(j, o)| j == k || o.src + size(o) <= m[k].dst || m[k].dst + size(&m[k]) <= o.src);
+            let clear = |k: usize| m.iter().enumerate().all(|(j, o)| j == k || o.src + o.words <= m[k].dst || m[k].dst + m[k].words <= o.src);
             if let Some(k) = (0..m.len()).find(|&k| clear(k)) {
                 let x = m.swap_remove(k);
-                self.op(if x.vector { Opc::Mov4 } else { Opc::Mov }, 0, x.dst, x.src, 0);
+                self.copy(x.words, x.dst, x.src);
                 continue;
             }
             let k = m.iter().position(|x| !temps.contains(&x.src)).unwrap();
             let x = m[k];
             let tmp = if temps.len() < 2 {
-                self.tmp + temps.len() as u32 * 4
+                self.tmp + temps.len() as u32 * WORDS as u32
             } else {
-                self.most += 4;
-                self.most - 4
+                self.most += WORDS as u32;
+                self.most - WORDS as u32
             };
             temps.push(tmp);
-            self.op(if x.vector { Opc::Mov4 } else { Opc::Mov }, 0, tmp, x.src, 0);
-            m.iter_mut().filter(|o| o.src == x.src && o.vector == x.vector).for_each(|o| o.src = tmp);
+            self.copy(x.words, tmp, x.src);
+            m.iter_mut().filter(|o| o.src == x.src && o.words == x.words).for_each(|o| o.src = tmp);
         }
     }
     fn jump(&mut self, b: Block) {
         let i = self.op(Opc::Jmp, 0, 0, 0, 0);
         self.fixups.push((i, Fix::Jump(self.at, b)));
     }
-    fn goto(&mut self, t: Target, lead: &[(u32, bool)], next: Option<Block>) {
+    fn goto(&mut self, t: Target, lead: &[(u32, u32)], next: Option<Block>) {
         let (m, c) = self.edge(t, lead);
         self.moves(m);
         for (r, v) in c {
@@ -665,7 +686,7 @@ impl Dec<'_> {
             self.jump(t.block);
         }
     }
-    fn side(&mut self, t: Target, lead: &[(u32, bool)]) -> Fix {
+    fn side(&mut self, t: Target, lead: &[(u32, u32)]) -> Fix {
         let (m, c) = self.edge(t, lead);
         if m.is_empty() && c.is_empty() && self.starts[t.block.0 as usize] == 0 {
             return Fix::Jump(self.at, t.block);
@@ -693,7 +714,7 @@ impl Dec<'_> {
                     (Opc::SetSltI, false) if imm as i32 > i32::MIN => (Opc::JSgtI, imm.wrapping_sub(1)),
                     (Opc::SetSgtI, false) if (imm as i32) < i32::MAX => (Opc::JSltI, imm.wrapping_add(1)),
                     _ => {
-                        let t = self.tmp + 8;
+                        let t = self.tmp + TEMPS;
                         let a = self.r(a);
                         self.op(o, x, t, a, imm);
                         let i = self.op(Opc::Jz, 0, t, 0, 0);
@@ -733,11 +754,11 @@ impl Dec<'_> {
         }
         at
     }
-    fn dst_words(&mut self, regs: impl Iterator<Item = (u32, bool)>) -> u32 {
+    fn dst_words(&mut self, regs: impl Iterator<Item = (u32, u32)>) -> u32 {
         let at = self.code.pool.len() as u32;
         self.code.pool.push(0);
-        for (r, v) in regs {
-            self.code.pool.extend((0..if v { 4 } else { 1 }).map(|k| r + k));
+        for (r, n) in regs {
+            self.code.pool.extend((0..n).map(|k| r + k));
         }
         self.code.pool[at as usize] = self.code.pool.len() as u32 - at - 1;
         at
@@ -786,12 +807,12 @@ impl Dec<'_> {
                         .map(|t| {
                             let r = at;
                             at += words(*t);
-                            (r, t.is_vector())
+                            (r, words(*t))
                         })
                         .collect::<Vec<_>>()
                 };
                 let (rets, errs) = (lead(self, &sig.rets), lead(self, sig.errs.as_ref().unwrap()));
-                let need = |l: &[(u32, bool)]| l.last().map_or(0, |(r, v)| r + if *v { 4 } else { 1 });
+                let need = |l: &[(u32, u32)]| l.last().map_or(0, |(r, n)| r + n);
                 let top = self.top.max(need(&rets)).max(need(&errs));
                 let dst = self.dst_words(rets.iter().copied());
                 let edst = self.dst_words(errs.iter().copied());
@@ -880,7 +901,7 @@ impl Dec<'_> {
         if disp == 0 && fused.is_some() {
             return (fused, scale as u16, b, ix);
         }
-        let t = self.tmp + 8;
+        let t = self.tmp + TEMPS;
         self.op(Opc::AddrX, scale as u16, t, b, ix);
         (None, 0, t, disp as u32)
     }
@@ -930,6 +951,7 @@ impl Dec<'_> {
                 let (a, b) = (self.r(a), self.r(b));
                 let native = if ty.is_vector() { vector_bin(o, ty) } else { scalar_bin(o, ty) };
                 match native {
+                    Some((k, _)) if ty.is_vector() => return self.vector(k, ty, d, a, b),
                     Some((k, x)) => self.op(k, x, d, a, b),
                     None if ty.is_vector() => return self.generic(i, d),
                     None => self.op(Opc::Scalar, o as u16 | (ty.0 as u16) << 8, d, a, b),
@@ -939,7 +961,7 @@ impl Dec<'_> {
                 let from = f.ty(a);
                 let a = self.r(a);
                 match o {
-                    UnOp::MoveMask if from.scalar() == Type::I8 => self.op(Opc::VMask, from.lanes() as u16, d, a, 0),
+                    UnOp::MoveMask if from.scalar() == Type::I8 && from.lanes() <= 32 => self.op(Opc::VMask, from.lanes() as u16, d, a, 0),
                     _ if from.is_vector() => return self.generic(i, d),
                     _ => self.op(Opc::Unary, o as u16 | (ty.0 as u16) << 8, d, a, 0),
                 };
@@ -949,7 +971,7 @@ impl Dec<'_> {
                 let r = self.r(a);
                 if o == CastOp::Bitcast && (from.is_vector() || to.is_vector()) {
                     if from.is_vector() && to.is_vector() {
-                        self.op(Opc::Mov4, 0, d, r, 0);
+                        self.copy(words(to), d, r);
                     } else {
                         return self.generic(i, d);
                     }
@@ -970,13 +992,12 @@ impl Dec<'_> {
                 if t.is_vector() {
                     let (a, b) = (self.r(a), self.r(b));
                     let (a, b) = if t.scalar() == Type::B1 { (b, a) } else { (a, b) };
-                    match cc {
-                        Cc::Eq => self.op(Opc::VEq, t.0 as u16, d, a, b),
-                        Cc::Sgt => self.op(Opc::VSgt, t.0 as u16, d, a, b),
-                        Cc::Slt => self.op(Opc::VSgt, t.0 as u16, d, b, a),
-                        _ => return self.generic(i, d),
+                    return match cc {
+                        Cc::Eq => self.vector(Opc::VEq, t, d, a, b),
+                        Cc::Sgt => self.vector(Opc::VSgt, t, d, a, b),
+                        Cc::Slt => self.vector(Opc::VSgt, t, d, b, a),
+                        _ => self.generic(i, d),
                     };
-                    return;
                 }
                 let (cc, a, b) = if matches!(cc, Cc::Ugt | Cc::Uge | Cc::Sgt | Cc::Sge) { (cc.swap(), b, a) } else { (cc, a, b) };
                 let (a, b) = (self.r(a), self.r(b));
@@ -1003,8 +1024,10 @@ impl Dec<'_> {
                     return self.generic(i, d);
                 }
                 let (c, a, b) = (self.r(c), self.r(a), self.r(b));
-                self.op(if ty.is_vector() { Opc::Sel4 } else { Opc::Sel }, 0, d, c, a);
-                self.op(Opc::Ext, 0, b, 0, 0);
+                for k in (0..words(ty)).step_by(4) {
+                    self.op(if ty.is_vector() { Opc::Sel4 } else { Opc::Sel }, 0, d + k, c, a + k);
+                    self.op(Opc::Ext, 0, b + k, 0, 0);
+                }
             }
             Ck(o, a, b) => {
                 let (a, b) = (self.r(a), self.r(b));
@@ -1039,8 +1062,8 @@ impl Dec<'_> {
                 if scale <= u16::MAX as u32 {
                     self.op(Opc::AddrX, scale as u16, d, b, ix);
                 } else {
-                    let t = self.tmp + 8;
-                    let s = self.tmp + 9;
+                    let t = self.tmp + TEMPS;
+                    let s = self.tmp + TEMPS + 1;
                     self.word(s, scale as u64);
                     self.op(Opc::Mul64, 0, t, ix, s);
                     self.op(Opc::Add64, 0, d, b, t);
@@ -1051,6 +1074,18 @@ impl Dec<'_> {
             }
             Load(ty, p, o, _) => self.load(ty, d, p, o),
             Store(v, p, o, _) => self.store(v, p, o),
+            MaskLoad(ty, k, p, o, _) => {
+                let k = self.r(k);
+                let (_, _, b, disp) = self.address(p, o, 0, true);
+                self.op(Opc::MaskLd, ty.0 as u16, d, b, disp);
+                self.op(Opc::Ext, 0, k, 0, 0);
+            }
+            MaskStore(v, k, p, o, _) => {
+                let (ty, v, k) = (f.ty(v), self.r(v), self.r(k));
+                let (_, _, b, disp) = self.address(p, o, 0, false);
+                self.op(Opc::MaskSt, ty.0 as u16, v, b, disp);
+                self.op(Opc::Ext, 0, k, 0, 0);
+            }
             AtomicLoad(ty, p, _) => self.load(ty, d, p, 0),
             AtomicStore(v, p, _) => self.store(v, p, 0),
             MemCopy(a, b, l, _) | MemMove(a, b, l, _) | MemSet(a, b, l, _) => {
@@ -1070,18 +1105,20 @@ impl Dec<'_> {
             Call(c, args) => {
                 let regs: Vec<_> = n
                     .results()
-                    .map(|r| (self.alloc(r), f.ty(r).is_vector()))
+                    .map(|r| (self.alloc(r), words(f.ty(r))))
                     .collect();
                 let dst = self.dst_words(regs.into_iter());
                 self.call(c, args, dst, false, false);
             }
             Splat(t, a) => {
                 let r = self.r(a);
-                self.op(Opc::VSplat, t.0 as u16, d, r, 0);
+                for k in (0..words(t)).step_by(4) {
+                    self.op(Opc::VSplat, t.0 as u16, d + k, r, 0);
+                }
             }
             ShuffleBytes(a, b) => {
                 let (a, b) = (self.r(a), self.r(b));
-                self.op(Opc::VShuf, 0, d, a, b);
+                self.vector(Opc::VShuf, ty, d, a, b);
             }
             AtomicRmw(o, p, v, _) => {
                 let (p, v) = (self.r(p), self.r(v));
@@ -1101,7 +1138,7 @@ impl Dec<'_> {
             }
             BlackBox(a) => {
                 let r = self.r(a);
-                self.op(if ty.is_vector() { Opc::Mov4 } else { Opc::Mov }, 0, d, r, 0);
+                self.copy(words(ty), d, r);
             }
             SwitchStack { save, to, arg } => {
                 let (s, t, a) = (self.r(save), self.r(to), self.r(arg));

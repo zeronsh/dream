@@ -263,3 +263,34 @@ fn what_leads_from_the_context_stays_in_it() {
     assert_eq!(run(&src(0), &[Val::i64(5)]), Outcome::Returned(vec![Val::i64(5)]));
     is_ub(run(&src(8), &[Val::i64(5)]), "context");
 }
+
+#[test]
+fn masked_accesses() {
+    let program = |body: &str| format!("func @f(v0: i64, v1: i32) -> i32 {{\n  slot s0 16 align 16\nb0:\n  v2 = slotaddr s0+0\n  v3 = iconst.i32 7\n  v4 = splat.i32x4 v3\n  store v4, v2 + 0 align 16\n  v5 = splat.i32x4 v1\n  v6 = vconst.i32x4 x00000000010000000200000003000000\n  v7 = cmp.slt v6, v5\n{body}\n}}");
+    let go = |body: &str, n: i32| run(&program(body), &[Val::i64(0), Val::i32(n)]);
+    let load = |off: i32| format!("  v8 = maskload.i32x4 v7, v2 + {off} align 4\n  v9 = reduce.add v8\n  ret v9");
+    assert_eq!(go(&load(0), 3), Outcome::Returned(vec![Val::i32(21)]));
+    assert_eq!(go(&load(8), 2), Outcome::Returned(vec![Val::i32(14)]));
+    assert_eq!(go(&load(1 << 20), 0), Outcome::Returned(vec![Val::i32(0)]));
+    is_ub(go(&load(8), 3), "out-of-bounds");
+    let store = "  v8 = maskstore v6, v7, v2 + 8 align 4";
+    let store = &store.replace("v8 = ", "");
+    let back = "\n  v9 = load.i32x4 v2 + 0 align 16\n  v10 = reduce.add v9\n  ret v10";
+    assert_eq!(go(&format!("{store}{back}"), 0), Outcome::Returned(vec![Val::i32(28)]));
+    assert_eq!(go(&format!("{store}{back}"), 2), Outcome::Returned(vec![Val::i32(15)]));
+    is_ub(go(&format!("{store}{back}"), 3), "out-of-bounds");
+    let null = "  v8 = inttoptr.ptr v0\n  v9 = maskload.i32x4 v7, v8 + 0 align 4\n  v10 = reduce.add v9\n  ret v10";
+    assert_eq!(go(null, 0), Outcome::Returned(vec![Val::i32(0)]));
+    is_ub(go(null, 1), "null");
+    is_ub(go("  v8 = maskload.i32x4 v6, v2 + 0 align 4\n  v9 = reduce.add v8\n  ret v9", 1), "neither all ones nor zero");
+    is_ub(go("  v8 = maskload.i32x4 v7, v2 + 4 align 16\n  v9 = reduce.add v8\n  ret v9", 1), "misaligned");
+    assert_eq!(go("  v8 = maskload.i32x4 v7, v2 + 4 align 16\n  v9 = reduce.add v8\n  ret v9", 0), Outcome::Returned(vec![Val::i32(0)]));
+}
+
+#[test]
+fn wide_vectors_of_64_bytes() {
+    let r = expr("v0: i8", "i64", "v1 = splat.i8x64 v0; v2 = iconst.i8 -1; v3 = insert v1, v2, 63; v4 = movemask v3", &[Val::i8(1)]);
+    assert_eq!(r[0].bits(), 1 << 63);
+    let r = expr("v0: i32", "i32", "v1 = splat.i32x16 v0; v2 = reduce.add v1", &[Val::i32(5)]);
+    assert_eq!(r[0], Val::i32(80));
+}

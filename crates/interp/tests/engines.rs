@@ -103,3 +103,71 @@ fn hosts() {
     }
     assert!(matches!(both(&m, &[Val::i64(1)]), Outcome::Unsupported(_)));
 }
+
+const FILL: &str = "  slot s0 192 align 64\nb0:\n  v10 = slotaddr s0+0\n  v11 = iconst.i64 -7046029254386353131\n  v12 = iconst.i64 0\n  jump b1(v12, v0)\nb1(v13: i64, v14: i64):\n  v15 = addr v10 + v13 * 8 + 0\n  store v14, v15 + 0 align 8\n  v16 = add v14, v11\n  v17 = iconst.i64 29\n  v18 = lshr v16, v17\n  v19 = xor v16, v18\n  v20 = iconst.i64 1\n  v21 = add v13, v20\n  v22 = iconst.i64 24\n  v23 = cmp.ult v21, v22\n  br v23, b1(v21, v19), b2\nb2:\n";
+
+fn on_wide(body: &str) -> Module {
+    let text = format!("func @main(v0: i64) -> i64 {{\n{FILL}{body}  jump b3(v12, v12)\nb3(v90: i64, v91: i64):\n  v92 = addr v10 + v90 * 8 + 0\n  v93 = load.i64 v92 + 0 align 8\n  v94 = iconst.i64 31\n  v95 = mul v91, v94\n  v96 = xor v95, v93\n  v97 = add v90, v20\n  v98 = cmp.ult v97, v22\n  br v98, b3(v97, v96), b4\nb4:\n  ret v96\n}}\n");
+    let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    verify::module(&m).unwrap();
+    m
+}
+
+fn halved(m: &Module, keep: &dyn Fn(dream_ir::Type) -> bool) -> Module {
+    let mut h = m.clone();
+    let f = h.bodies.raw[0].as_mut().unwrap();
+    *f = f.halved(true, keep);
+    f.compact();
+    verify::module(&h).unwrap();
+    let f = h.bodies.raw[0].as_ref().unwrap();
+    assert!(f.values.iter().all(|v| v.ty.bytes() <= 32), "{h}");
+    assert!(!f.insts.iter().any(|n| matches!(n.op, Inst::MaskLoad(ty, ..) if !keep(ty))), "{h}");
+    h
+}
+
+#[test]
+fn wide_vectors_split_into_halves() {
+    let mut bodies = vec![];
+    let ints = [("i8x64", "i8x32", 64), ("i16x32", "i16x16", 32), ("i32x16", "i32x8", 16), ("i64x8", "i64x4", 8)];
+    for (ty, narrow, n) in ints {
+        let start = format!("  v30 = load.{ty} v10 + 0 align 64\n  v31 = load.{ty} v10 + 64 align 64\n");
+        for op in ["add", "sub", "mul", "and", "xor", "umin", "smax", "saddsat", "usubsat", "andnot", "umulhi", "shl", "rotl"] {
+            bodies.push(format!("{start}  v32 = {op} v30, v31\n  store v32, v10 + 128 align 64\n"));
+        }
+        for op in ["neg", "popcnt", "clz"] {
+            bodies.push(format!("{start}  v32 = {op} v30\n  store v32, v10 + 128 align 64\n"));
+        }
+        for cc in ["eq", "slt", "uge"] {
+            bodies.push(format!("{start}  v32 = cmp.{cc} v30, v31\n  v33 = select v32, v30, v31\n  store v33, v10 + 128 align 64\n  v34 = maskload.{ty} v32, v10 + 32 align 8\n  maskstore v34, v32, v10 + 72 align 8\n  v35 = movemask v32\n  store v35, v10 + 0 align 4\n"));
+        }
+        for op in ["add", "xor", "umax", "smin", "mul"] {
+            bodies.push(format!("{start}  v32 = reduce.{op} v30\n  store v32, v10 + 128 align 8\n"));
+        }
+        let lanes = |f: &dyn Fn(u32) -> u32, m: u32| (0..m).map(|k| format!("{:02x}", f(k))).collect::<String>();
+        for (m, to) in [(n, ty), (n / 2, narrow)] {
+            for f in [&|k: u32| (k * 7 + 3) % (2 * n), &|k: u32| k + n / 2, &|k: u32| (k * 5) % n, &|k: u32| n - 1 - k % n] as [&dyn Fn(u32) -> u32; 4] {
+                bodies.push(format!("{start}  v32 = shuffle v30, v31, x{}\n  store v32, v10 + 128 align 32\n", lanes(f, m)));
+            }
+            let _ = to;
+        }
+        bodies.push(format!("  v30 = load.{narrow} v10 + 0 align 32\n  v31 = load.{narrow} v10 + 64 align 32\n  v32 = shuffle v30, v31, x{}\n  store v32, v10 + 128 align 64\n", lanes(&|k| (k * 11 + 1) % n, n)));
+        let last = n - 1;
+        bodies.push(format!("{start}  v32 = extract v30, {last}\n  v33 = insert v31, v32, 1\n  v34 = extract v33, 0\n  v35 = insert v33, v34, {last}\n  v36 = splat.{ty} v32\n  store v35, v10 + 128 align 64\n  store v36, v10 + 0 align 64\n  v37 = cmp.eq v32, v34\n  v38 = select v37, v30, v36\n  jump b5(v38, v37, v35)\nb5(v39: {ty}, v40: b1, v41: {ty}):\n  v42 = sub v39, v41\n  store v42, v10 + 64 align 64\n"));
+    }
+    for (from, to, op) in [("i8x16", "i32x16", "sext"), ("i16x16", "i32x16", "zext"), ("i32x16", "i16x16", "trunc"), ("i64x8", "i8x8", "trunc"), ("i32x8", "f64x8", "sitofp"), ("i32x16", "f32x16", "sitofp"), ("i64x8", "i8x64", "bitcast"), ("i16x32", "i32x16", "bitcast")] {
+        bodies.push(format!("  v30 = load.{from} v10 + 0 align 8\n  v31 = {op}.{to} v30\n  store v31, v10 + 128 align 8\n"));
+    }
+    bodies.push("  v30 = load.i8x64 v10 + 0 align 64\n  v31 = load.i8x64 v10 + 64 align 64\n  v32 = shufbytes v30, v31\n  store v32, v10 + 128 align 64\n".into());
+    bodies.push("  v30 = load.i32x16 v10 + 0 align 64\n  v31 = sitofp.f32x16 v30\n  v32 = fma v31, v31, v31\n  v33 = fcmp.olt v31, v32\n  v34 = select v33, v31, v32\n  v35 = fsqrt v34\n  v36 = reduce.fadd v35\n  store v36, v10 + 128 align 4\n  store v35, v10 + 64 align 64\n".into());
+    for body in &bodies {
+        let m = on_wide(body);
+        for keep in [&|_| false, &|ty: dream_ir::Type| ty.scalar_bytes() >= 4] as [&dyn Fn(dream_ir::Type) -> bool; 2] {
+            let h = halved(&m, keep);
+            for seed in [1, -77] {
+                let want = both(&m, &[Val::i64(seed)]);
+                assert!(matches!(want, Outcome::Returned(_)), "{want:?}\n{m}");
+                assert_eq!(want, both(&h, &[Val::i64(seed)]), "{m}\n{h}");
+            }
+        }
+    }
+}

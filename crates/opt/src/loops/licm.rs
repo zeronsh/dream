@@ -160,7 +160,7 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
                         trap_ok &= code.is_none_or(|x| x == TrapCode::Overflow);
                         code = Some(TrapCode::Overflow);
                     }
-                    _ if op.has_effect() && !matches!(op, Inst::Store(_, _, _, mem) if !mem.has(Mem::VOLATILE)) && !matches!(op, Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..)) => {
+                    _ if op.has_effect() && !matches!(op, Inst::Store(_, _, _, mem) if !mem.has(Mem::VOLATILE)) && !matches!(op, Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_) | Inst::MaskStore(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..)) => {
                         ub_ok = false;
                         trap_ok = false;
                     }
@@ -297,7 +297,7 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
             }
             let addr = s.poly(ptr).plus(off as i64);
             if let Some(c) = cells.iter_mut().find(|c| c.addr == addr && c.ty == ty) {
-                if c.mem.alias != mem.alias {
+                if { c.mem.alias } != { mem.alias } {
                     c.mem.alias = AliasId::NONE;
                 }
                 if !mem.has(Mem::APART) {

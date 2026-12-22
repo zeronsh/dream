@@ -15,6 +15,14 @@ pub fn module(m: &Module) -> Result<(), String> {
     Ok(())
 }
 
+fn signature(s: &Sig) -> Result<(), String> {
+    let wide = |t: Type| t.bytes() > Type::MAX_PASSED_BYTES;
+    if s.params.iter().any(|p| wide(p.ty)) || s.rets.iter().chain(s.errs.iter().flatten()).any(|t| wide(*t)) {
+        return Err(format!("a vector wider than {} bytes in a signature", Type::MAX_PASSED_BYTES));
+    }
+    Ok(())
+}
+
 pub fn function(m: &Module, f: &Function) -> Result<(), String> {
     if f.blocks.is_empty() {
         return Err("no blocks".into());
@@ -28,6 +36,10 @@ pub fn function(m: &Module, f: &Function) -> Result<(), String> {
     }
     if f.alias.iter_enumerated().any(|(a, c)| c.parent.is_some() && c.parent >= a) {
         return Err("an alias class must come after its parent".into());
+    }
+    signature(&f.sig)?;
+    if let Some(v) = f.values.iter().find(|v| v.ty.bytes() > Type::MAX_BYTES) {
+        return Err(format!("a value of type {} is wider than {} bytes", v.ty, Type::MAX_BYTES));
     }
     let cfg = Cfg::compute(f);
     if !cfg.preds[Function::ENTRY].is_empty() {
@@ -114,6 +126,7 @@ fn call_args(m: &Module, f: &Function, c: Callee, args: List<Value>) -> Result<(
         want(f.ty(v).is_ptr(), "indirect callee is not a ptr")?;
     }
     let s = m.callee_sig(c);
+    signature(s)?;
     let a = &f.vals[args];
     want(a.len() == s.params.len(), "argument count mismatch")?;
     want(a.iter().zip(&s.params).all(|(v, p)| f.ty(*v) == p.ty), "argument type mismatch")
@@ -219,6 +232,18 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
         Store(_, p, _, a) => {
             ptr(p)?;
             want(!a.has(Mem::AHEAD), "a store made ahead")?;
+            want(a.alias.is_none() || (a.alias.0 as usize) < f.alias.len(), "unknown alias class")
+        }
+        MaskLoad(_, k, p, _, a) | MaskStore(_, k, p, _, a) => {
+            let ty = match n.op {
+                MaskStore(v, ..) => t(v),
+                _ => t(n.first),
+            };
+            ptr(p)?;
+            want(ty.is_vector() && ty.scalar() != Type::B1, "masked access of something else than a vector of numbers")?;
+            want(t(k) == ty.mask(), "access mask shape")?;
+            want(!a.has(Mem::VOLATILE), "masked access is volatile")?;
+            want(!a.has(Mem::AHEAD) || matches!(n.op, MaskLoad(..)) && a.alias.is_none() && !a.has(Mem::INVARIANT | Mem::APART), "a masked access made ahead claims something or writes")?;
             want(a.alias.is_none() || (a.alias.0 as usize) < f.alias.len(), "unknown alias class")
         }
         MemCopy(a, b, n, _) | MemMove(a, b, n, _) | MemEq(a, b, n) | MemCmp(a, b, n) => {

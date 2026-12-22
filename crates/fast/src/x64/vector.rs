@@ -293,7 +293,7 @@ impl Vectors for Compiler64<'_> {
     fn reduce(&mut self, v: Value, op: RedOp, a: Value) {
         let ty = self.inf(a).ty;
         self.check_width(ty);
-        let bin = reduction(op);
+        let bin = op.bin();
         let Some(vop) = simple_bin(bin, ty) else { return self.lanes_reduce(v, bin, a) };
         let x = self.reg(a);
         self.release(a);
@@ -1023,21 +1023,5 @@ fn widen_op(from: Sz, to: Sz, signed: bool) -> Vop {
         (Sz::W, Sz::Q, false) => VPMOVZXWQ,
         (Sz::D, Sz::Q, false) => VPMOVZXDQ,
         _ => unreachable!("not a widening"),
-    }
-}
-fn reduction(op: RedOp) -> BinOp {
-    match op {
-        RedOp::Add => BinOp::Add,
-        RedOp::Mul => BinOp::Mul,
-        RedOp::And => BinOp::And,
-        RedOp::Or => BinOp::Or,
-        RedOp::Xor => BinOp::Xor,
-        RedOp::SMin => BinOp::SMin,
-        RedOp::SMax => BinOp::SMax,
-        RedOp::UMin => BinOp::UMin,
-        RedOp::UMax => BinOp::UMax,
-        RedOp::FAdd => BinOp::FAdd,
-        RedOp::FMin => BinOp::FMin,
-        RedOp::FMax => BinOp::FMax,
     }
 }

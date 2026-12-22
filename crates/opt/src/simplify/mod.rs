@@ -476,6 +476,29 @@ impl<'a> Simplifier<'a> {
                 let (p, off) = self.address(p, off);
                 self.update(i, Inst::Store(v, p, off, mem))
             }
+            Inst::MaskLoad(ty, mask, p, off, mem) => {
+                let (p, off) = self.address(p, off);
+                match self.whole_mask(mask) {
+                    Some(true) => self.update(i, Inst::Load(ty, p, off, mem)),
+                    Some(false) => {
+                        let v = self.konst_bytes(ty, &vec![0; ty.bytes() as usize]);
+                        self.replace(first, v);
+                        Flow::Next
+                    }
+                    None => self.update(i, Inst::MaskLoad(ty, mask, p, off, mem)),
+                }
+            }
+            Inst::MaskStore(v, mask, p, off, mem) => {
+                let (p, off) = self.address(p, off);
+                match self.whole_mask(mask) {
+                    Some(true) => self.update(i, Inst::Store(v, p, off, mem)),
+                    Some(false) => {
+                        self.changed = true;
+                        Flow::Next
+                    }
+                    None => self.update(i, Inst::MaskStore(v, mask, p, off, mem)),
+                }
+            }
             Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) if d == s || self.k(n) == Some(0) => {
                 self.changed = true;
                 Flow::Next
@@ -558,6 +581,19 @@ impl<'a> Simplifier<'a> {
             }
         }
         c
+    }
+
+    fn whole_mask(&self, mask: Value) -> Option<bool> {
+        let bytes = match self.def(mask) {
+            Inst::Vconst(_, c) => &self.f.consts[c],
+            Inst::Splat(_, x) => {
+                let n = self.f.ty(mask).scalar_bits();
+                return self.k(x).and_then(|k| if k == 0 { Some(false) } else { (k == fold::mask(n)).then_some(true) });
+            }
+            _ => return None,
+        };
+        let first = bytes[0];
+        (matches!(first, 0 | 0xff) && bytes.iter().all(|b| *b == first)).then_some(first != 0)
     }
 
     fn constant_load(&mut self, ty: Type, p: Value, off: i32) -> Option<Value> {

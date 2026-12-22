@@ -1,0 +1,23 @@
+func @whole_masks(v0: ptr, v1: i64) -> i32 export {
+b0:
+  v3 = vconst.i32x16 xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  v4 = iconst.i32 0
+  v5 = splat.i32x16 v4
+  v6 = addr v0 + v1 * 4 + 64
+  v7 = maskload.i32x16 v3, v6 + 0 align 4
+  v8 = maskload.i32x16 v5, v6 + 0 align 4
+  v9 = add v7, v8
+  maskstore v9, v3, v6 + 64 align 4
+  maskstore v9, v5, v6 + 128 align 4
+  v10 = reduce.add v9
+  ret v10
+}
+
+func @partial_mask(v0: ptr, v1: i64) -> i32 export {
+b0:
+  v2 = vconst.i32x4 xffffffffffffffff0000000000000000
+  v3 = addr v0 + 16
+  v4 = maskload.i32x4 v2, v3 + 0 align 4
+  v5 = reduce.add v4
+  ret v5
+}

@@ -1,0 +1,380 @@
+use crate::build::Builder;
+use crate::cfg::reverse_postorder;
+use crate::*;
+
+const HALF: u32 = 32;
+
+impl Function {
+    pub fn has_wide_or_masked(&self) -> bool {
+        let mut vectors = false;
+        for v in self.values.iter() {
+            if v.ty.bytes() > HALF {
+                return true;
+            }
+            vectors |= v.ty.is_vector();
+        }
+        vectors && self.insts.iter().any(|n| matches!(n.op, Inst::MaskLoad(..) | Inst::MaskStore(..)))
+    }
+    pub fn halved(&self, split: bool, masked: &dyn Fn(Type) -> bool) -> Function {
+        let halves = IndexVec::from_elem([Value::NONE; 2], self.values.len());
+        let tails = IndexVec::from_raw(self.blocks.ids().collect());
+        let mut s = Splitter { f: self.clone(), halves, tails, split, masked };
+        let rpo = reverse_postorder(self);
+        for &b in &rpo {
+            s.params(b);
+        }
+        for b in &rpo {
+            s.block(*b);
+        }
+        for &b in &rpo {
+            s.arguments(b);
+        }
+        let mut reached = IndexVec::from_elem(false, self.blocks.len());
+        rpo.iter().for_each(|b| reached[*b] = true);
+        for b in self.blocks.ids().filter(|b| !reached[*b]) {
+            s.f.blocks[b].insts.clear();
+            s.f.blocks[b].term = Term::Unreachable;
+        }
+        if split {
+            for v in s.f.values.iter_mut().filter(|v| v.ty.bytes() > HALF) {
+                v.ty = half(v.ty);
+            }
+        }
+        s.f
+    }
+}
+
+pub fn half(ty: Type) -> Type {
+    ty.scalar().vec(ty.lanes() / 2)
+}
+
+struct Splitter<'a> {
+    f: Function,
+    halves: IndexVec<Value, [Value; 2]>,
+    tails: IndexVec<Block, Block>,
+    split: bool,
+    masked: &'a dyn Fn(Type) -> bool,
+}
+
+impl Splitter<'_> {
+    fn wide(&self, ty: Type) -> bool {
+        self.split && ty.bytes() > HALF
+    }
+    fn params(&mut self, b: Block) {
+        let old = std::mem::take(&mut self.f.blocks[b].params);
+        for p in old {
+            let ty = self.f.ty(p);
+            if self.wide(ty) {
+                self.halves[p] = [self.f.add_param(b, half(ty)), self.f.add_param(b, half(ty))];
+            } else {
+                self.f.values[p].def = Def::Param(b, self.f.blocks[b].params.len() as u32);
+                self.f.blocks[b].params.push(p);
+            }
+        }
+    }
+    fn arguments(&mut self, b: Block) {
+        let b = self.tails[b];
+        let mut lists = vec![];
+        self.f.map_targets(b, |t| {
+            lists.push(t.args);
+            t
+        });
+        for l in &mut lists {
+            let old = self.f.vals[*l].to_vec();
+            if old.iter().any(|v| self.wide(self.f.ty(*v))) {
+                let new: Vec<Value> = old.iter().flat_map(|v| if self.wide(self.f.ty(*v)) { self.halves[*v].to_vec() } else { vec![*v] }).collect();
+                *l = self.f.vals.extend(new);
+            }
+        }
+        let mut lists = lists.into_iter();
+        self.f.map_targets(b, |t| Target { args: lists.next().unwrap(), ..t });
+    }
+    fn block(&mut self, b: Block) {
+        let f = &self.f;
+        let touched = |i: &InstId| {
+            let n = &f.insts[*i];
+            let mut wide = matches!(n.op, Inst::MaskLoad(..) | Inst::MaskStore(..)) || n.results().any(|v| self.wide(f.ty(v)));
+            f.operands(&n.op, |v| wide |= self.wide(f.ty(v)));
+            wide
+        };
+        if !f.blocks[b].insts.iter().any(touched) {
+            return;
+        }
+        let d = &mut self.f.blocks[b];
+        let (insts, term, span, cold) = (std::mem::take(&mut d.insts), std::mem::replace(&mut d.term, Term::None), d.term_span, d.cold);
+        let mut x = Lowerer { b: Builder::at(&mut self.f, b), halves: &mut self.halves, split: self.split, masked: self.masked };
+        for i in insts {
+            x.b.span = x.b.f.spans[i];
+            let (op, first) = (x.b.f.insts[i].op, x.b.f.insts[i].first);
+            match x.lower(op, first) {
+                Out::Same => {}
+                Out::Gone => {
+                    x.b.f.insts[i].op = Inst::Nop;
+                    continue;
+                }
+                Out::Halves(h) => {
+                    x.b.f.insts[i].op = Inst::Nop;
+                    x.halves[first] = h;
+                    continue;
+                }
+                Out::Op(new) => x.b.f.insts[i].op = new,
+            }
+            let cur = x.b.cur;
+            x.b.f.blocks[cur].insts.push(i);
+        }
+        let last = x.b.cur;
+        self.tails[b] = last;
+        let d = &mut self.f.blocks[last];
+        d.term = term;
+        d.term_span = span;
+        d.cold = cold;
+    }
+}
+
+enum Out {
+    Same,
+    Gone,
+    Halves([Value; 2]),
+    Op(Inst),
+}
+
+struct Lowerer<'a> {
+    b: Builder<'a>,
+    halves: &'a mut IndexVec<Value, [Value; 2]>,
+    split: bool,
+    masked: &'a dyn Fn(Type) -> bool,
+}
+
+impl Lowerer<'_> {
+    fn ty(&self, v: Value) -> Type {
+        self.b.f.ty(v)
+    }
+    fn wide(&self, ty: Type) -> bool {
+        self.split && ty.bytes() > HALF
+    }
+    fn is_wide(&self, v: Value) -> bool {
+        self.wide(self.ty(v))
+    }
+    fn lanes(&mut self, a: Value, b: Value, lanes: impl IntoIterator<Item = u32>) -> Value {
+        let c = lanes.into_iter().map(|l| l as u8).collect::<Vec<u8>>();
+        let c = self.b.f.consts.push(c.into());
+        self.b.ins(Inst::Shuffle(a, b, c))
+    }
+    fn join_op(&mut self, [lo, hi]: [Value; 2]) -> Inst {
+        let c = (0..2 * self.ty(lo).lanes() as u8).collect::<Vec<u8>>();
+        Inst::Shuffle(lo, hi, self.b.f.consts.push(c.into()))
+    }
+    fn parts(&mut self, v: Value) -> [Value; 2] {
+        if self.is_wide(v) {
+            return self.halves[v];
+        }
+        let n = self.ty(v).lanes();
+        [self.lanes(v, v, 0..n / 2), self.lanes(v, v, n / 2..n)]
+    }
+    fn each(&mut self, mut f: impl FnMut(&mut Self, usize) -> Inst) -> Out {
+        Out::Halves([0, 1].map(|k| {
+            let op = f(self, k);
+            self.b.ins(op)
+        }))
+    }
+    fn lower(&mut self, op: Inst, result: Value) -> Out {
+        use Inst::*;
+        let to = if result.is_some() { self.ty(result) } else { Type::B1 };
+        match op {
+            MaskLoad(ty, k, p, o, m) if self.wide(ty) => {
+                let k = self.halves[k];
+                let h = half(ty);
+                Out::Halves([(k[0], o), (k[1], o + HALF as i32)].map(|(k, o)| self.masked_load(h, k, p, o, Self::part(m))))
+            }
+            MaskStore(v, k, p, o, m) if self.is_wide(v) => {
+                let (v, k) = (self.halves[v], self.halves[k]);
+                for n in 0..2 {
+                    self.masked_store(v[n], k[n], p, o + n as i32 * HALF as i32, Self::part(m));
+                }
+                Out::Gone
+            }
+            MaskLoad(ty, ..) if (self.masked)(ty) => Out::Same,
+            MaskLoad(ty, k, p, o, m) => {
+                let v = self.masked_load(ty, k, p, o, m);
+                Out::Op(Cast(CastOp::Bitcast, ty, v))
+            }
+            MaskStore(v, ..) if (self.masked)(self.ty(v)) => Out::Same,
+            MaskStore(v, k, p, o, m) => {
+                self.masked_store(v, k, p, o, m);
+                Out::Gone
+            }
+            Load(ty, p, o, m) if self.wide(ty) => self.each(|_, k| Load(half(ty), p, o + k as i32 * HALF as i32, Self::part(m))),
+            Store(v, p, o, m) if self.is_wide(v) => {
+                let v = self.halves[v];
+                for k in 0..2 {
+                    self.b.emit(Store(v[k], p, o + k as i32 * HALF as i32, Self::part(m)));
+                }
+                Out::Gone
+            }
+            Vconst(ty, c) if self.wide(ty) => {
+                let bytes = self.b.f.consts[c].clone();
+                Out::Halves([0, 1].map(|k| self.b.vconst(half(ty), &bytes[k * HALF as usize..][..HALF as usize])))
+            }
+            Splat(ty, x) if self.wide(ty) => {
+                let v = self.b.ins(Splat(half(ty), x));
+                Out::Halves([v; 2])
+            }
+            Bin(o, x, y) if self.wide(to) => {
+                let (x, y) = (self.halves[x], self.halves[y]);
+                self.each(|_, k| Bin(o, x[k], y[k]))
+            }
+            Un(UnOp::MoveMask, x) if self.is_wide(x) => {
+                let n = self.ty(x).lanes() as i64 / 2;
+                let [lo, hi] = self.halves[x].map(|x| {
+                    let m = self.b.un(UnOp::MoveMask, x);
+                    if to == Type::I64 { self.b.cast(CastOp::Zext, to, m) } else { m }
+                });
+                let by = self.b.iconst(to, n);
+                let hi = self.b.bin(BinOp::Shl, hi, by);
+                Out::Op(Bin(BinOp::Or, lo, hi))
+            }
+            Un(o, x) if self.wide(to) => {
+                let x = self.halves[x];
+                self.each(|_, k| Un(o, x[k]))
+            }
+            BlackBox(x) if self.wide(to) => {
+                let x = self.halves[x];
+                self.each(|_, k| BlackBox(x[k]))
+            }
+            Cmp(c, x, y) if self.is_wide(x) => {
+                let (x, y) = (self.halves[x], self.halves[y]);
+                self.each(|_, k| Cmp(c, x[k], y[k]))
+            }
+            Fcmp(c, x, y) if self.is_wide(x) => {
+                let (x, y) = (self.halves[x], self.halves[y]);
+                self.each(|_, k| Fcmp(c, x[k], y[k]))
+            }
+            Select(c, x, y) if self.wide(to) => {
+                let c = if self.is_wide(c) { self.halves[c] } else { [c; 2] };
+                let (x, y) = (self.halves[x], self.halves[y]);
+                self.each(|_, k| Select(c[k], x[k], y[k]))
+            }
+            Fma(x, y, z) if self.wide(to) => {
+                let (x, y, z) = (self.halves[x], self.halves[y], self.halves[z]);
+                self.each(|_, k| Fma(x[k], y[k], z[k]))
+            }
+            ShuffleBytes(x, y) if self.wide(to) => {
+                let (x, y) = (self.halves[x], self.halves[y]);
+                self.each(|_, k| ShuffleBytes(x[k], y[k]))
+            }
+            Cast(o, _, x) if self.wide(to) || self.is_wide(x) => {
+                let x = self.parts(x);
+                let h = if o == CastOp::Bitcast { to.scalar().vec(HALF / to.scalar_bytes()) } else { half(to) };
+                let v = x.map(|x| self.b.cast(o, h, x));
+                if self.wide(to) { Out::Halves(v) } else { Out::Op(self.join_op(v)) }
+            }
+            Extract(x, l) if self.is_wide(x) => {
+                let n = self.ty(x).lanes() as u8 / 2;
+                Out::Op(Extract(self.halves[x][(l / n) as usize], l % n))
+            }
+            Insert(x, y, l) if self.wide(to) => {
+                let n = to.lanes() as u8 / 2;
+                let mut h = self.halves[x];
+                let k = (l / n) as usize;
+                h[k] = self.b.ins(Insert(h[k], y, l % n));
+                Out::Halves(h)
+            }
+            Reduce(o, x) if self.is_wide(x) => {
+                let [lo, hi] = self.halves[x];
+                Out::Op(Reduce(o, self.b.bin(o.bin(), lo, hi)))
+            }
+            Shuffle(x, y, c) if self.wide(to) || self.is_wide(x) => {
+                let mask: Vec<u32> = self.b.f.consts[c].iter().map(|l| *l as u32).collect();
+                let from: Vec<Value> = [x, y].iter().flat_map(|v| if self.is_wide(*v) { self.halves[*v].to_vec() } else { vec![*v] }).collect();
+                if self.wide(to) {
+                    let (lo, hi) = mask.split_at(mask.len() / 2);
+                    Out::Halves([lo, hi].map(|m| {
+                        let op = self.pick(&from, m);
+                        self.b.ins(op)
+                    }))
+                } else {
+                    Out::Op(self.pick(&from, &mask))
+                }
+            }
+            _ => Out::Same,
+        }
+    }
+    fn pick(&mut self, from: &[Value], mask: &[u32]) -> Inst {
+        let n = self.ty(from[0]).lanes();
+        let mut used: Vec<u32> = vec![];
+        for m in mask {
+            if !used.contains(&(m / n)) {
+                used.push(m / n);
+            }
+        }
+        let at = |used: &[u32], l: u32| used.iter().position(|u| *u == l / n).map(|k| k as u32 * n + l % n);
+        let two = |s: &mut Self, used: &[u32]| {
+            let c = mask.iter().map(|l| at(used, *l).unwrap_or(0) as u8).collect::<Vec<u8>>();
+            let c = s.b.f.consts.push(c.into());
+            Inst::Shuffle(from[used[0] as usize], from[used[used.len() - 1] as usize], c)
+        };
+        if used.len() <= 2 {
+            return two(self, &used);
+        }
+        let (first, rest) = used.split_at(2);
+        let (a, b) = (two(self, first), two(self, rest));
+        let (a, b) = (self.b.ins(a), self.b.ins(b));
+        let lanes = mask.len() as u32;
+        let c = mask.iter().zip(0..).map(|(l, k)| if first.contains(&(l / n)) { k } else { lanes + k } as u8).collect::<Vec<u8>>();
+        Inst::Shuffle(a, b, self.b.f.consts.push(c.into()))
+    }
+    fn part(m: Mem) -> Mem {
+        Mem { align_log2: m.align_log2.min(HALF.trailing_zeros() as u8), ..m }
+    }
+    fn per_lane(&mut self, k: Value, cur: Option<Value>, mut f: impl FnMut(&mut Self, u32, Option<Value>) -> Option<Value>) -> Option<Value> {
+        let ty = self.ty(k);
+        let bits = self.b.un(UnOp::MoveMask, k);
+        let mut cur = cur;
+        for lane in 0..ty.lanes() {
+            let one = self.b.iconst(self.ty(bits), 1 << lane);
+            let bit = self.b.bin(BinOp::And, bits, one);
+            let zero = self.b.iconst(self.ty(bits), 0);
+            let on = self.b.cmp(Cc::Ne, bit, zero);
+            let (yes, next) = (self.b.block(), self.b.block());
+            self.b.br(on, yes, &[], next, cur.as_slice());
+            self.b.switch_to(yes);
+            let new = f(self, lane, cur);
+            self.b.jump(next, new.as_slice());
+            self.b.switch_to(next);
+            cur = new.map(|v| {
+                let ty = self.ty(v);
+                self.b.f.add_param(next, ty)
+            });
+        }
+        cur
+    }
+    fn lane_access(ty: Type, o: i32, lane: u32, m: Mem) -> (i32, Mem) {
+        let n = ty.scalar_bytes();
+        (o + (lane * n) as i32, Mem { align_log2: m.align_log2.min(n.trailing_zeros() as u8), flags: m.flags & !Mem::NONTEMPORAL, ..m })
+    }
+    fn masked_load(&mut self, ty: Type, k: Value, p: Value, o: i32, m: Mem) -> Value {
+        if (self.masked)(ty) {
+            return self.b.ins(Inst::MaskLoad(ty, k, p, o, m));
+        }
+        let zero = self.b.vconst(ty, &vec![0; ty.bytes() as usize]);
+        self.per_lane(k, Some(zero), |s, lane, cur| {
+            let (o, m) = Self::lane_access(ty, o, lane, m);
+            let x = s.b.ins(Inst::Load(ty.scalar(), p, o, m));
+            Some(s.b.ins(Inst::Insert(cur.unwrap(), x, lane as u8)))
+        })
+        .unwrap()
+    }
+    fn masked_store(&mut self, v: Value, k: Value, p: Value, o: i32, m: Mem) {
+        let ty = self.ty(v);
+        if (self.masked)(ty) {
+            self.b.emit(Inst::MaskStore(v, k, p, o, m));
+            return;
+        }
+        self.per_lane(k, None, |s, lane, _| {
+            let (o, m) = Self::lane_access(ty, o, lane, m);
+            let x = s.b.ins(Inst::Extract(v, lane as u8));
+            s.b.emit(Inst::Store(x, p, o, m));
+            None
+        });
+    }
+}

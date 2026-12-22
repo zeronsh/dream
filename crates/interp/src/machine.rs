@@ -1,5 +1,5 @@
 use crate::memory::*;
-use crate::pure::{eval, natural, offset, whole};
+use crate::pure::{active_lanes, eval, natural, offset, whole};
 use crate::sem;
 use crate::val::*;
 use dream_base::{FxHashMap, FxHashSet, List, Span};
@@ -9,7 +9,7 @@ use dream_ir::*;
 pub enum Event {
     Syscall(Vec<i64>, i64),
     Extern(FuncId, Vec<u64>),
-    Volatile(bool, Type, [u64; 4]),
+    Volatile(bool, Type, Words),
 }
 
 pub trait Host {
@@ -75,7 +75,7 @@ impl<'m> Machine<'m> {
     }
     pub fn with(m: &'m Module, limits: Limits, host: Box<dyn Host + 'm>) -> Res<Machine<'m>> {
         let mut mem = Memory::new(limits.memory);
-        mem.track_stamps = m.bodies.iter().flatten().any(|f| f.insts.iter().any(|n| matches!(n.op, Inst::Load(.., a) if a.has(Mem::INVARIANT))));
+        mem.track_stamps = m.bodies.iter().flatten().any(|f| f.insts.iter().any(|n| matches!(n.op, Inst::Load(.., a) | Inst::MaskLoad(.., a) if a.has(Mem::INVARIANT))));
         let mut globals = vec![];
         for (g, d) in m.globals.iter_enumerated() {
             let p = mem.allocate(Kind::Global(g), d.data.len() as u64 + d.zeroed, d.align_log2, d.writable)?;
@@ -465,6 +465,25 @@ impl<'m> Machine<'m> {
         }
         Ok(())
     }
+    fn read_as(&mut self, f: &Function, mem: Mem, p: &Val, off: i64, len: u64) -> Res<()> {
+        self.alias(f, mem, p, off, len, false)?;
+        if mem.has(Mem::INVARIANT) {
+            let fr = self.frames.last_mut().unwrap();
+            let id = self.mem.mark_invariant(fr.uid, p, off, len)?;
+            if !fr.guarded.contains(&id) {
+                fr.guarded.push(id);
+            }
+        }
+        Ok(())
+    }
+    fn masked(&self, mask: &Val, p: &Val, off: i32, mem: Mem) -> Res<impl Iterator<Item = (u32, i64)> + use<>> {
+        let active = active_lanes(mask)?;
+        if active != 0 && self.mem.absolute(p, off as i64) & ((1 << mem.align_log2) - 1) != 0 {
+            return ub("misaligned masked access");
+        }
+        let (n, off) = (mask.ty.scalar_bytes() as i64, off as i64);
+        Ok((0..mask.ty.lanes()).filter(move |k| active >> k & 1 != 0).map(move |k| (k, off + k as i64 * n)))
+    }
     fn len(v: Val) -> Res<u64> {
         if v.is_undef() { ub("uninitialized length") } else { Ok(v.w[0]) }
     }
@@ -519,16 +538,9 @@ impl<'m> Machine<'m> {
                         return Err(Stop::Unsupported("a pointer of the input is needed".into()));
                     }
                 }
-                self.alias(f, m, &p, o as i64, ty.bytes() as u64, false)?;
-                if m.has(Mem::INVARIANT) {
-                    let fr = self.frames.last_mut().unwrap();
-                    let id = self.mem.mark_invariant(fr.uid, &p, o as i64, ty.bytes() as u64)?;
-                    if !fr.guarded.contains(&id) {
-                        fr.guarded.push(id);
-                    }
-                }
+                self.read_as(f, m, &p, o as i64, ty.bytes() as u64)?;
                 if m.has(Mem::VOLATILE) {
-                    self.trace.push(Event::Volatile(false, ty, if ty.is_ptr() { [0; 4] } else { v.w }));
+                    self.trace.push(Event::Volatile(false, ty, if ty.is_ptr() { [0; WORDS] } else { v.w }));
                 }
                 v
             }
@@ -537,7 +549,28 @@ impl<'m> Machine<'m> {
                 self.mem.store(&v, &p, o as i64, m.align_log2)?;
                 self.alias(f, m, &p, o as i64, v.ty.bytes() as u64, true)?;
                 if m.has(Mem::VOLATILE) {
-                    self.trace.push(Event::Volatile(true, v.ty, if v.ty.is_ptr() { [0; 4] } else { v.w }));
+                    self.trace.push(Event::Volatile(true, v.ty, if v.ty.is_ptr() { [0; WORDS] } else { v.w }));
+                }
+                return Ok(Flow::Next);
+            }
+            MaskLoad(ty, k, p, o, m) => {
+                let (k, p) = (self.get(k), self.get(p));
+                let mut v = Val::new(ty, 0);
+                for (lane, at) in self.masked(&k, &p, o, m)? {
+                    let x = self.mem.load(ty.scalar(), &p, at, 0, m.has(Mem::AHEAD))?;
+                    v.set_lane(lane, x.w[0]);
+                    v.set_lane_undef(lane, x.undef[0]);
+                    self.read_as(f, m, &p, at, ty.scalar_bytes() as u64)?;
+                }
+                v
+            }
+            MaskStore(v, k, p, o, m) => {
+                let (v, k, p) = (self.get(v), self.get(k), self.get(p));
+                for (lane, at) in self.masked(&k, &p, o, m)? {
+                    let one = v.ty.scalar();
+                    let x = Val::build(one, |_| (v.lane(lane), v.lane_undef(lane)));
+                    self.mem.store(&x, &p, at, 0)?;
+                    self.alias(f, m, &p, at, one.bytes() as u64, true)?;
                 }
                 return Ok(Flow::Next);
             }

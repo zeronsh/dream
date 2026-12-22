@@ -27,6 +27,7 @@ impl Isel<'_> {
         let r = node.first;
         match node.op {
             Nop | Assume(_) | Valid(..) => {}
+            MaskLoad(..) | MaskStore(..) => unreachable!("masked accesses are expanded"),
             Iconst(..) | Fconst(..) | Vconst(..) | FuncAddr(_) => {}
             GlobalAddr(g, o) => {
                 if !near(o) {

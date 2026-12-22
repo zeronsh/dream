@@ -55,6 +55,8 @@ pub fn effect_of(f: &Function, op: &Inst) -> Effect {
         Inst::Load(_, _, _, m) | Inst::Store(_, _, _, m) if m.has(Mem::VOLATILE) => Effect::Opaque,
         Inst::Load(ty, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(ty.bytes() as u64), alias: m.alias, apart: m.has(Mem::APART), invariant: m.has(Mem::INVARIANT), write: false }), None]),
         Inst::Store(v, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(f.ty(v).bytes() as u64), alias: m.alias, apart: m.has(Mem::APART), invariant: false, write: true }), None]),
+        Inst::MaskLoad(ty, _, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(ty.bytes() as u64), alias: m.alias, apart: m.has(Mem::APART), invariant: m.has(Mem::INVARIANT), write: false }), None]),
+        Inst::MaskStore(v, _, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(f.ty(v).bytes() as u64), alias: m.alias, apart: m.has(Mem::APART), invariant: false, write: true }), None]),
         Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) => Effect::Access([at(d, len(n), true), at(s, len(n), false)]),
         Inst::MemSet(d, _, n, _) => Effect::Access([at(d, len(n), true), None]),
         Inst::MemEq(a, b, n) | Inst::MemCmp(a, b, n) => Effect::Access([at(a, len(n), false), at(b, len(n), false)]),

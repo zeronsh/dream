@@ -31,6 +31,9 @@ where
     if f.frame_never_fits() {
         return compile_with(m, id, &f.overflowing());
     }
+    if f.has_wide_or_masked() {
+        return compile(m, id, &f.halved(true, &|_| false));
+    }
     static EMPTY: LazyLock<(Module, Function)> = LazyLock::new(Default::default);
     let idle = M::idle().take().unwrap_or_else(|| Box::new(Compiler::new(&EMPTY.0, FuncId(0), &EMPTY.1)));
     let mut c = Compiler::rebind(idle, m, id, f);
@@ -266,6 +269,7 @@ where
         use Inst::*;
         let v = n.first;
         match n.op {
+            MaskLoad(..) | MaskStore(..) => unreachable!("masked accesses are split into lanes"),
             Nop | Assume(_) | Valid(..) | Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) => {}
             ThreadPtr => self.thread_ptr(v),
             Bin(op, a, b) => self.bin(v, op, a, b),

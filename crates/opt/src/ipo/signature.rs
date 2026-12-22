@@ -159,7 +159,7 @@ fn promotable(cx: &ModCx, f: &Function) -> Vec<(usize, Vec<Cell>)> {
             let at = ptrs.offset(p).map(|o| o + off as i64);
             let Some(cells) = &mut found[k] else { continue };
             let sig = &f.sig.params[k];
-            let fits = at.is_some_and(|o| o >= 0 && o + ty.bytes() as i64 <= sig.deref as i64) && !m.has(Mem::VOLATILE) && (!written || sig.has(Param::NOALIAS));
+            let fits = ty.bytes() <= Type::MAX_PASSED_BYTES && at.is_some_and(|o| o >= 0 && o + ty.bytes() as i64 <= sig.deref as i64) && !m.has(Mem::VOLATILE) && (!written || sig.has(Param::NOALIAS));
             let clash = |c: &Cell| at.is_some_and(|o| (c.off as i64, c.ty) != (o, ty) && o < c.off as i64 + c.ty.bytes() as i64 && (c.off as i64) < o + ty.bytes() as i64);
             if !fits || cells.iter().any(clash) {
                 found[k] = None;

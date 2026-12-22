@@ -722,6 +722,16 @@ impl P {
                 let ty = if v.0 >> 31 == 0 { f.ty(v) } else { Type::I8 };
                 Store(v, p, o, self.mem(ty)?)
             }
+            "maskload" => {
+                let ty = self.parse_ty(t)?;
+                MaskLoad(ty, v!(), v!(,), self.off()?, self.mem(ty)?)
+            }
+            "maskstore" => {
+                let (v, k, p) = (v!(), v!(,), v!(,));
+                let o = self.off()?;
+                let ty = if v.0 >> 31 == 0 { f.ty(v) } else { Type::I8 };
+                MaskStore(v, k, p, o, self.mem(ty)?)
+            }
             "memcopy" => MemCopy(v!(), v!(,), v!(,), self.opt_align()?),
             "memmove" => MemMove(v!(), v!(,), v!(,), self.opt_align()?),
             "memset" => MemSet(v!(), v!(,), v!(,), self.opt_align()?),
@@ -784,7 +794,7 @@ impl P {
                 }
                 s.rets.clone()
             }
-            Load(..) | Cast(..) | Splat(..) | Addr { .. } | Store(..) => f.result_types(&inst).unwrap().as_slice().to_vec(),
+            Load(..) | MaskLoad(..) | MaskStore(..) | Cast(..) | Splat(..) | Addr { .. } | Store(..) => f.result_types(&inst).unwrap().as_slice().to_vec(),
             _ if fwd => return self.err("operand must be defined textually earlier (print blocks in RPO)"),
             _ => f.result_types(&inst).unwrap().as_slice().to_vec(),
         };

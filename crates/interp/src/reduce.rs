@@ -273,7 +273,7 @@ fn forward_operand(f: &mut Function, b: Block, k: usize, n: usize) -> bool {
 }
 fn simplify_attrs(f: &mut Function, b: Block, k: usize) -> bool {
     let Some(&i) = f.blocks[b].insts.get(k) else { return false };
-    let (Inst::Load(.., m) | Inst::Store(.., m)) = &mut f.insts[i].op else { return false };
+    let (Inst::Load(.., m) | Inst::Store(.., m) | Inst::MaskLoad(.., m) | Inst::MaskStore(.., m)) = &mut f.insts[i].op else { return false };
     let plain = Mem { flags: 0, alias: AliasId::NONE, ..*m };
     let any = plain != *m;
     *m = plain;

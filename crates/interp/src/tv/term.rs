@@ -1,7 +1,7 @@
 use super::mem::Objects;
 use crate::pure::eval;
 use crate::sem::{self, mask, sx};
-use crate::val::Val;
+use crate::val::{Val, Words};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::*;
 
@@ -17,11 +17,12 @@ pub enum Eff {
     VolatileLoad(Type),
     VolatileStore,
     Opaque(Inst),
+    Masked(Inst),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Op {
-    Const([u64; 4]),
+    Const(Words),
     Param(u32),
     Mu(u32, u32),
     Slot(u32),
@@ -112,11 +113,11 @@ impl Terms {
     pub fn arg(&self, t: T, k: usize) -> T {
         self.nodes[t as usize].args[k]
     }
-    pub fn constant(&mut self, ty: Type, w: [u64; 4]) -> T {
+    pub fn constant(&mut self, ty: Type, w: Words) -> T {
         self.intern(Op::Const(w), plain(ty), &[])
     }
     pub fn int(&mut self, ty: Type, v: u64) -> T {
-        self.constant(ty, [v & all_ones(plain(ty)), 0, 0, 0])
+        self.constant(ty, Val::new(ty, v & all_ones(plain(ty))).w)
     }
     pub fn bool(&mut self, v: bool) -> T {
         self.int(Type::B1, v as u64)
@@ -396,7 +397,7 @@ impl Terms {
     pub fn lane(&mut self, v: T, k: u32) -> T {
         let ty = self.ty(v);
         if let Some(c) = self.as_const(v) {
-            return self.constant(ty.scalar(), [c.lane(k), 0, 0, 0]);
+            return self.constant(ty.scalar(), Val::new(ty.scalar(), c.lane(k)).w);
         }
         match self.op(v) {
             Op::Concat => self.arg(v, k as usize),
@@ -418,7 +419,7 @@ impl Terms {
                 let mut v = lanes(self, args[0]);
                 while v.len() > 1 {
                     let high = v.split_off(v.len() / 2);
-                    v = v.iter().zip(high).map(|(a, b)| self.bin(sem::red(o), one, *a, b)).collect();
+                    v = v.iter().zip(high).map(|(a, b)| self.bin(o.bin(), one, *a, b)).collect();
                 }
                 return v.pop();
             }

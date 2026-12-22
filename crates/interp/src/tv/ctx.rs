@@ -3,7 +3,7 @@ use super::graph::Graph;
 use super::mem::Write;
 use super::sat::{Answer, neg};
 use super::term::*;
-use crate::val::Val;
+use crate::val::{Val, Words};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::*;
 
@@ -573,11 +573,11 @@ impl Engine {
         let mut order: Vec<T> = seen.into_iter().collect();
         order.sort();
         let mut memos: Vec<FxHashMap<T, Option<Val>>> = vec![FxHashMap::default(); ROUNDS];
-        let mut print = |s: &Self, t: T| -> Option<Vec<[u64; 4]>> { memos.iter_mut().enumerate().map(|(r, memo)| s.t.value(t, &mut |l| s.sample(l, r as u64 + 1), memo).map(|v| v.w)).collect() };
+        let mut print = |s: &Self, t: T| -> Option<Vec<Words>> { memos.iter_mut().enumerate().map(|(r, memo)| s.t.value(t, &mut |l| s.sample(l, r as u64 + 1), memo).map(|v| v.w)).collect() };
         if print(self, a) != print(self, b) {
             return None;
         }
-        let mut homes: FxHashMap<(Type, Vec<[u64; 4]>), T> = FxHashMap::default();
+        let mut homes: FxHashMap<(Type, Vec<Words>), T> = FxHashMap::default();
         let mut map: FxHashMap<T, T> = FxHashMap::default();
         let mut m = Mask::default();
         let mut calls = 0;

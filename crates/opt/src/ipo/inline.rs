@@ -195,7 +195,7 @@ fn splice(f: &mut Function, g: &Function, s: &Site, claims_hold: bool) {
             Inst::Call(_, l) | Inst::Syscall(l) => *l = list(*l),
             Inst::Vconst(_, c) | Inst::Shuffle(_, _, c) => c.0 += kbase,
             Inst::SlotAddr(slot, _) => slot.0 += sbase,
-            Inst::Load(.., m) | Inst::Store(.., m) => {
+            Inst::Load(.., m) | Inst::Store(.., m) | Inst::MaskLoad(.., m) | Inst::MaskStore(.., m) => {
                 m.flags &= kept;
                 if !claims_hold {
                     m.alias = AliasId::NONE;

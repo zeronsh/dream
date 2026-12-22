@@ -76,6 +76,8 @@ fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, has_loops: bool) -> Summar
             match op {
                 Inst::Load(_, p, _, m) if !m.has(Mem::VOLATILE) => s.reads = s.reads.union(touch(ptrs, p, false)),
                 Inst::Store(_, p, _, m) if !m.has(Mem::VOLATILE) => s.writes = s.writes.union(touch(ptrs, p, true)),
+                Inst::MaskLoad(_, _, p, ..) => s.reads = s.reads.union(touch(ptrs, p, false)),
+                Inst::MaskStore(_, _, p, ..) => s.writes = s.writes.union(touch(ptrs, p, true)),
                 Inst::MemSet(p, ..) => s.writes = s.writes.union(touch(ptrs, p, true)),
                 Inst::MemCopy(d, p, ..) | Inst::MemMove(d, p, ..) => {
                     s.reads = s.reads.union(touch(ptrs, p, false));
@@ -164,7 +166,7 @@ fn measure(f: &Function) -> Cost {
                     gain(a, Gain { constant: 3, slot: 1, func: 3 });
                     gain(b, Gain { constant: 3, slot: 1, func: 3 });
                 }
-                Inst::Load(_, p, ..) => gain(p, Gain { slot: 2, ..Gain::default() }),
+                Inst::Load(_, p, ..) | Inst::MaskLoad(_, _, p, ..) | Inst::MaskStore(_, _, p, ..) => gain(p, Gain { slot: 2, ..Gain::default() }),
                 Inst::Store(v, p, ..) => {
                     gain(p, Gain { slot: 2, ..Gain::default() });
                     if let Some(e) = escaped.get_mut(from[v.0 as usize] as usize) {
@@ -223,12 +225,12 @@ pub fn classify(f: &mut Function, cfg: &Cfg, ptrs: &Pointers) {
     for &b in &cfg.rpo {
         for &i in &f.blocks[b].insts {
             match f.insts[i].op {
-                Inst::Load(_, p, _, m) => {
+                Inst::Load(_, p, _, m) | Inst::MaskLoad(_, _, p, _, m) => {
                     accesses += 1;
                     frozen |= is_frozen(f, p, m);
                     apart |= m.has(Mem::APART);
                 }
-                Inst::Store(.., m) => {
+                Inst::Store(.., m) | Inst::MaskStore(.., m) => {
                     accesses += 1;
                     stores = true;
                     apart |= m.has(Mem::APART);
@@ -246,8 +248,8 @@ pub fn classify(f: &mut Function, cfg: &Cfg, ptrs: &Pointers) {
         for k in 0..f.blocks[b].insts.len() {
             let i = f.blocks[b].insts[k];
             let (p, m, write) = match f.insts[i].op {
-                Inst::Load(_, p, _, m) if !m.has(Mem::AHEAD) => (p, m, false),
-                Inst::Store(_, p, _, m) => (p, m, true),
+                Inst::Load(_, p, _, m) | Inst::MaskLoad(_, _, p, _, m) if !m.has(Mem::AHEAD) => (p, m, false),
+                Inst::Store(_, p, _, m) | Inst::MaskStore(_, _, p, _, m) => (p, m, true),
                 _ => continue,
             };
             const NONE: u32 = u32::MAX;
@@ -283,7 +285,7 @@ pub fn classify(f: &mut Function, cfg: &Cfg, ptrs: &Pointers) {
                     id
                 }
             };
-            if let Inst::Load(.., m) | Inst::Store(.., m) = &mut f.insts[i].op {
+            if let Inst::Load(.., m) | Inst::Store(.., m) | Inst::MaskLoad(.., m) | Inst::MaskStore(.., m) = &mut f.insts[i].op {
                 m.alias = id;
             }
         }

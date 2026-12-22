@@ -2,19 +2,24 @@ use crate::sem;
 use dream_base::Span;
 use dream_ir::{Sig, TrapCode, Type};
 
-pub const MAX_VALUE_BYTES: u32 = 32;
+pub const MAX_VALUE_BYTES: u32 = Type::MAX_BYTES;
+const BYTES: usize = MAX_VALUE_BYTES as usize;
+pub const WORDS: usize = BYTES / 8;
+pub type Words = [u64; WORDS];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Val {
     pub ty: Type,
     pub prov: u32,
-    pub w: [u64; 4],
-    pub undef: [u64; 4],
+    pub w: Words,
+    pub undef: Words,
 }
 
 impl Val {
     pub const fn new(ty: Type, bits: u64) -> Val {
-        Val { ty, prov: 0, w: [bits, 0, 0, 0], undef: [0; 4] }
+        let mut w = [0; WORDS];
+        w[0] = bits;
+        Val { ty, prov: 0, w, undef: [0; WORDS] }
     }
     pub fn b1(v: bool) -> Val {
         Val::new(Type::B1, v as u64)
@@ -56,10 +61,10 @@ impl Val {
         }
         v
     }
-    pub fn to_bytes(&self) -> [u8; 32] {
+    pub fn to_bytes(&self) -> [u8; BYTES] {
         words_to_bytes(&self.w)
     }
-    pub fn undef_bytes(&self) -> [u8; 32] {
+    pub fn undef_bytes(&self) -> [u8; BYTES] {
         words_to_bytes(&self.undef)
     }
     #[inline]
@@ -74,7 +79,7 @@ impl Val {
     }
     #[inline]
     pub fn is_undef(&self) -> bool {
-        self.undef != [0; 4]
+        self.undef != [0; WORDS]
     }
     #[inline]
     pub fn lane(&self, i: u32) -> u64 {
@@ -105,8 +110,8 @@ impl Val {
     }
 }
 
-fn words_to_bytes(w: &[u64; 4]) -> [u8; 32] {
-    let mut o = [0; 32];
+fn words_to_bytes(w: &Words) -> [u8; BYTES] {
+    let mut o = [0; BYTES];
     for (i, x) in w.iter().enumerate() {
         o[i * 8..i * 8 + 8].copy_from_slice(&x.to_le_bytes());
     }

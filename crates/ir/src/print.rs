@@ -55,7 +55,7 @@ impl FnCtx<'_> {
             }
         }
         if m.alias.is_some() {
-            let _ = write!(s, " alias a{}", m.alias.0);
+            let _ = write!(s, " alias a{}", { m.alias }.0);
         }
         s
     }
@@ -90,6 +90,8 @@ impl FnCtx<'_> {
             }
             Load(t, p, o, m) => format!("load.{t} {p} + {o}{}", self.mem(m)),
             Store(v, p, o, m) => format!("store {v}, {p} + {o}{}", self.mem(m)),
+            MaskLoad(t, k, p, o, m) => format!("maskload.{t} {k}, {p} + {o}{}", self.mem(m)),
+            MaskStore(v, k, p, o, m) => format!("maskstore {v}, {k}, {p} + {o}{}", self.mem(m)),
             MemCopy(a, b, n, al) => format!("memcopy {a}, {b}, {n} align {}", 1 << al),
             MemMove(a, b, n, al) => format!("memmove {a}, {b}, {n} align {}", 1 << al),
             MemSet(a, b, n, al) => format!("memset {a}, {b}, {n} align {}", 1 << al),

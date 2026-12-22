@@ -73,7 +73,7 @@ impl Function {
         if !old.alias.is_empty() {
             for &b in &rpo {
                 for &i in &old.blocks[b].insts {
-                    if let Inst::Load(.., m) | Inst::Store(.., m) = old.insts[i].op {
+                    if let Inst::Load(.., m) | Inst::Store(.., m) | Inst::MaskLoad(.., m) | Inst::MaskStore(.., m) = old.insts[i].op {
                         let mut a = m.alias;
                         while a.is_some() && amap[a].is_none() {
                             amap[a] = a;
@@ -94,7 +94,7 @@ impl Function {
             match &mut node.op {
                 Inst::Call(_, l) | Inst::Syscall(l) => *l = copy(list.unwrap(), vals),
                 Inst::Vconst(_, c) | Inst::Shuffle(_, _, c) => *c = consts.push(old.consts[*c].clone()),
-                Inst::Load(.., m) | Inst::Store(.., m) if m.alias.is_some() => m.alias = amap[m.alias],
+                Inst::Load(.., m) | Inst::Store(.., m) | Inst::MaskLoad(.., m) | Inst::MaskStore(.., m) if m.alias.is_some() => m.alias = amap[m.alias],
                 Inst::SlotAddr(s, _) => {
                     if smap[*s].is_none() {
                         smap[*s] = slots.push(old.slots[*s]);

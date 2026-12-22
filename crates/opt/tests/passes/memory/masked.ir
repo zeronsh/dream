@@ -1,0 +1,30 @@
+func @kept_around_a_masked_store(v0: ptr noalias, v1: ptr noalias, v2: i32x8, v3: i32x8) -> i32x8 export {
+b0:
+  v4 = cmp.slt v2, v3
+  store v2, v0 + 0 align 4
+  store v3, v1 + 0 align 4
+  maskstore v3, v4, v0 + 0 align 4
+  v5 = load.i32x8 v0 + 0 align 4
+  v6 = load.i32x8 v1 + 0 align 4
+  v7 = add v5, v6
+  ret v7
+}
+
+func @a_masked_load_reads(v0: ptr noalias, v1: i32x8, v2: i32x8) -> i32x8 export {
+b0:
+  v3 = cmp.slt v1, v2
+  store v1, v0 + 0 align 4
+  v4 = maskload.i32x8 v3, v0 + 4 align 4
+  store v2, v0 + 0 align 4
+  v5 = load.i32x8 v0 + 0 align 4
+  v6 = add v4, v5
+  ret v6
+}
+
+func @an_overwritten_masked_store(v0: ptr noalias, v1: i32x8, v2: i32x8) export {
+b0:
+  v3 = cmp.slt v1, v2
+  maskstore v1, v3, v0 + 0 align 4
+  store v2, v0 + 0 align 4
+  ret
+}

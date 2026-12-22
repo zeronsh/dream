@@ -10,6 +10,14 @@ const BYTES32: Type = Type::I8.vec(32);
 const BYTES16: Type = Type::I8.vec(16);
 
 pub fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
+    if !f.has_wide_or_masked() {
+        return expand_ops(f, cpu);
+    }
+    let f = f.halved(true, &|_| false);
+    Some(expand_ops(&f, cpu).unwrap_or(f))
+}
+
+fn expand_ops(f: &Function, cpu: &Cpu) -> Option<Function> {
     let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| d.insts.iter().any(|i| needed(f, cpu, d.cold, &f.insts[*i].op))).map(|b| b.0).collect();
     if work.is_empty() {
         return None;

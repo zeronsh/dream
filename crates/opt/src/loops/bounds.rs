@@ -56,7 +56,7 @@ fn survey(s: &mut Scev, l: LoopId) -> Option<Survey> {
                 Inst::Check(c, code) => (code, check_holds(s, l, c, true, trip)),
                 Inst::Ck(o, x, y) => (TrapCode::Overflow, stays_exact(s, l, x, y, o, trip)),
                 Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_) => continue,
-                Inst::Store(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) => {
+                Inst::Store(..) | Inst::MaskStore(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) => {
                     v.barrier |= matches!(effect_of(f, &op), Effect::Opaque);
                     continue;
                 }

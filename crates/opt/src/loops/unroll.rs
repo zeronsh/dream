@@ -25,7 +25,7 @@ fn weight(f: &Function, i: InstId) -> usize {
 
 fn mem_of(op: &mut Inst) -> Option<&mut Mem> {
     match op {
-        Inst::Load(.., m) | Inst::Store(.., m) => Some(m),
+        Inst::Load(.., m) | Inst::Store(.., m) | Inst::MaskLoad(.., m) | Inst::MaskStore(.., m) => Some(m),
         _ => None,
     }
 }
@@ -188,7 +188,7 @@ pub fn full_where(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) ->
 
 fn latency(f: &Function, i: InstId, cpu: &Cpu) -> usize {
     let k = match f.insts[i].op {
-        Inst::Load(ty, ..) => return if ty.is_gpr() { cpu.load_gpr } else { cpu.load_vector[Width::of_bytes(ty.bytes()) as usize] } as usize,
+        Inst::Load(ty, ..) | Inst::MaskLoad(ty, ..) => return if ty.is_gpr() { cpu.load_gpr } else { cpu.load_vector[Width::of_bytes(ty.bytes()) as usize] } as usize,
         Inst::Bin(BinOp::Mul, ..) => Kind::Mul,
         Inst::Bin(BinOp::UDiv | BinOp::URem, a, _) => if f.ty(a).bytes() == 8 { Kind::Div64 } else { Kind::Div32 },
         Inst::Bin(BinOp::SDiv | BinOp::SRem, a, _) => if f.ty(a).bytes() == 8 { Kind::IDiv64 } else { Kind::IDiv32 },

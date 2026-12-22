@@ -250,6 +250,16 @@ impl Memory<'_> {
                     }
                 }
             }
+            Inst::MaskLoad(ty, _, p, off, m) => {
+                let place = self.ptrs.place(self.f, p, off as i64, ty.bytes() as u64, m);
+                let (r, w) = (self.row(&place, false), self.empty_row());
+                Event::Effect(r, w)
+            }
+            Inst::MaskStore(v, _, p, off, m) => {
+                let place = self.ptrs.place(self.f, p, off as i64, self.f.ty(v).bytes() as u64, m);
+                let (r, w) = (self.empty_row(), self.row(&place, true));
+                Event::Effect(r, w)
+            }
             Inst::MemSet(d, byte, n, _) => {
                 let n = len(self.f, n);
                 let place = bulk(self, d, n);
