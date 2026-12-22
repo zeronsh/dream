@@ -1,0 +1,82 @@
+struct Body { x: i64, v: i64 }
+
+fn swap_in(mut a: i64, mut b: i64) {
+    let t = a
+    a = b
+    b = t
+}
+
+fn add(mut a: i64, b: i64) { a += b }
+
+fn pull(mut a: Body, mut b: Body) {
+    let d = b.x - a.x
+    a.v += d
+    b.v -= d
+}
+
+fn sort(mut v: [i64]) {
+    for i in 0..v.len {
+        for j in i + 1..v.len {
+            if v[i] > v[j] { swap_in(mut v[i], mut v[j]) }
+        }
+    }
+}
+
+fn below(mut v: [i64]) {
+    for i in 1..v.len {
+        for j in 0..i { add(mut v[i], v[j]) }
+    }
+}
+
+fn pairs(mut bodies: [Body]) {
+    for i in 0..bodies.len {
+        for j in 0..bodies.len {
+            if i == j { continue }
+            pull(mut bodies[i], mut bodies[j])
+        }
+        for j in 0..bodies.len {
+            if i != j && bodies[j].x > 0 { pull(mut bodies[j], mut bodies[i]) }
+        }
+    }
+}
+
+fn exchange(mut v: [i64], i: usize, j: usize) {
+    if i == j || i >= v.len || j >= v.len { return }
+    swap_in(mut v[i], mut v[j])
+}
+
+fn ordered(mut v: [i64], lo: usize, mid: usize, hi: usize) {
+    if lo < mid && mid <= hi && hi < v.len {
+        swap_in(mut v[lo], mut v[hi])
+        if !(mid >= hi) { swap_in(mut v[mid], mut v[hi]) }
+        for k in mid + 1..=hi { add(mut v[lo], v[k]) }
+    }
+}
+
+fn halves(mut v: [i64], m: usize) {
+    for i in 0..m {
+        if m < v.len { v[i..m].reverse(); swap_in(mut v[i], mut v[m]) }
+    }
+}
+
+fn main()
+    needs Out
+{
+    var v = [5, 3, 9, 1, 7]
+    sort(mut v)
+    Out.println("{v:?}")
+    below(mut v)
+    Out.println("{v:?}")
+    exchange(mut v, 0, 3)
+    exchange(mut v, 2, 2)
+    exchange(mut v, 1, 9)
+    Out.println("{v:?}")
+    ordered(mut v, 0, 2, 4)
+    Out.println("{v:?}")
+    halves(mut v, 3)
+    Out.println("{v:?}")
+    var bodies = [Body { x: 1, v: 0 }, Body { x: 4, v: 0 }, Body { x: -9, v: 0 }]
+    pairs(mut bodies)
+    for b in bodies { Out.print("{b.v} ") }
+    Out.println("")
+}

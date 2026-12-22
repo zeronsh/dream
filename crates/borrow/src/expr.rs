@@ -102,9 +102,15 @@ impl<'a> Checker<'a> {
                 self.expr(cond);
                 let m = self.s.state.mark();
                 let before = self.reach;
+                let known = self.facts.len();
+                self.learn(cond, true);
                 let a = self.expr(then);
+                self.facts.truncate(known);
+                self.passed = (self.reach || els.is_some()).then_some(ExprId::NONE).unwrap_or(e);
                 let left = self.leave_branch(m, before);
+                self.learn(cond, false);
                 let b = if els.is_some() { self.expr(els) } else { Val::NONE };
+                self.facts.truncate(known);
                 let right = self.leave_branch(m, before);
                 self.meet(m, left, right);
                 self.join(a, b)
@@ -447,10 +453,18 @@ impl<'a> Checker<'a> {
         }
         let is_body = e == body;
         self.open();
+        let known = self.facts.len();
         for s in &self.b.stmts[stmts] {
             self.stmt(s);
+            if let StmtKind::Expr(x) = s.kind
+                && self.passed == x
+                && let ExprKind::If { cond, .. } = self.b.exprs[x].kind
+            {
+                self.learn(cond, false);
+            }
         }
         let v = if tail.is_some() { self.tail(tail) } else { Val::NONE };
+        self.facts.truncate(known);
         if v.is_none() && !(tail.is_some() && self.is_linear(self.ty(tail))) {
             self.close(if tail.is_some() { self.span(tail) } else { Span::NONE });
             return v;
@@ -862,7 +876,12 @@ impl<'a> Checker<'a> {
             c.open();
             let item = if owned { c.temp_place(iter, item.val) } else { item };
             c.bind(pat, item, owned);
+            let known = c.facts.len();
+            if source == IterSource::Range {
+                c.learn_range(pat, iter);
+            }
             c.expr(body);
+            c.facts.truncate(known);
             c.close(Span::NONE);
             out
         });

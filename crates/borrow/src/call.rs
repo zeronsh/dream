@@ -431,7 +431,7 @@ impl<'a> Checker<'a> {
             (ExprKind::Field(x, i), ExprKind::Field(y, j)) => i == j && self.provably_disjoint(x, y),
             (ExprKind::Coerce(_, x), _) => self.provably_disjoint(x, b),
             (_, ExprKind::Coerce(_, y)) => self.provably_disjoint(a, y),
-            (ExprKind::Index(x, i), ExprKind::Index(y, j)) => self.same_place(x, y) && self.less(i, j, true) || self.same_place(x, y) && self.less(j, i, true),
+            (ExprKind::Index(x, i), ExprKind::Index(y, j)) => self.same_place(x, y) && self.apart(i, j),
             (ExprKind::Slice { base: x, lo, hi, inclusive }, ExprKind::Slice { base: y, lo: lo2, hi: hi2, inclusive: inclusive2 }) => {
                 self.same_place(x, y) && (hi.is_some() && lo2.is_some() && self.less(hi, lo2, inclusive) || hi2.is_some() && lo.is_some() && self.less(hi2, lo, inclusive2))
             }
@@ -449,23 +449,6 @@ impl<'a> Checker<'a> {
             _ => false,
         }
     }
-    fn less(&self, a: ExprId, b: ExprId, strict: bool) -> bool {
-        let (Some((x, i)), Some((y, j))) = (self.linear_term(a), self.linear_term(b)) else { return false };
-        x == y && if strict { i < j } else { i <= j }
-    }
-    fn linear_term(&self, e: ExprId) -> Option<(LocalId, i128)> {
-        match self.b.exprs[e].kind {
-            ExprKind::Int(n) => Some((LocalId::NONE, n)),
-            ExprKind::Local(l) if !self.b.locals[l].mutable => Some((l, 0)),
-            ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub), Overflow::Trap, a, b) => {
-                let (x, i) = self.linear_term(a)?;
-                let (LocalId::NONE, j) = self.linear_term(b)? else { return None };
-                Some((x, if op == BinOp::Add { i + j } else { i - j }))
-            }
-            _ => None,
-        }
-    }
-
     pub fn slot_of(&mut self, op: &Operand, slot: usize) -> Set {
         self.slot(op, slot, true, false)
     }

@@ -1,0 +1,80 @@
+fn swap_in(mut a: i64, mut b: i64) {
+    let t = a
+    a = b
+    b = t
+}
+
+fn may_be_equal(mut v: [i64], n: usize) {
+    for i in 0..n {
+        for j in i..n { swap_in(mut v[i], mut v[j]) }
+    }
+}
+
+fn reaches_it(mut v: [i64], n: usize) {
+    for i in 0..n {
+        for j in 0..=i { swap_in(mut v[i], mut v[j]) }
+    }
+}
+
+fn changes_after_the_test(mut v: [i64], n: usize) {
+    var i = 0usize
+    let j = n
+    if i != j {
+        i = j
+        swap_in(mut v[i], mut v[j])
+    }
+}
+
+fn after_the_test(mut v: [i64], i: usize, j: usize) {
+    if i != j { v[i] = 1 }
+    swap_in(mut v[i], mut v[j])
+}
+
+fn wrong_way_out(mut v: [i64], i: usize, j: usize) {
+    if i != j { return }
+    swap_in(mut v[i], mut v[j])
+}
+
+fn one_of_two(mut v: [i64], i: usize, j: usize, k: usize) {
+    if i != j || i != k { swap_in(mut v[i], mut v[j]) }
+}
+
+fn not_both(mut v: [i64], i: usize, j: usize, k: usize) {
+    if i == j && i == k { return }
+    swap_in(mut v[i], mut v[j])
+}
+
+fn in_another_arm(mut v: [i64], i: usize, j: usize, way: Option<i64>) {
+    match way {
+        Some(_) => if i == j { return },
+        None => swap_in(mut v[i], mut v[j]),
+    }
+    swap_in(mut v[i], mut v[j])
+}
+
+fn shifted(mut v: [i64], i: usize, j: usize) {
+    if i != j { swap_in(mut v[i], mut v[j + 1]) }
+    if i < j { swap_in(mut v[i + 1], mut v[j]) }
+}
+
+fn wraps(mut v: [i64], i: usize) {
+    for j in i +% 1..v.len { swap_in(mut v[i], mut v[j]) }
+}
+
+fn ends_a_loop(mut v: [i64], i: usize, j: usize) {
+    loop {
+        if i == j { break }
+        break
+    }
+    swap_in(mut v[i], mut v[j])
+}
+
+fn other_index(mut v: [i64], n: usize) {
+    for i in 0..n {
+        for i2 in i + 1..n {
+            for j in i..n { swap_in(mut v[i2], mut v[j]) }
+        }
+    }
+}
+
+fn main() {}

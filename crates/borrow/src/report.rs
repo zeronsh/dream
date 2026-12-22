@@ -226,7 +226,7 @@ impl<'a> Checker<'a> {
         let mut d = Diag::error("E0503", self.span(a.expr), format!("`{x}` is passed as `mut` while the same call also gets `{y}`")).label(self.span(b.expr), format!("{how} by the same call here"));
         let indexed = |e: ExprId| matches!(self.b.exprs[e].kind, ExprKind::Index(..) | ExprKind::Slice { .. });
         d = if indexed(a.expr) && indexed(b.expr) {
-            d.note("two elements are only separate if their indices are known to differ: use `swap(i, j)`, `split_at_mut`, or slices with a common bound `[..m]` and `[m..]`")
+            d.note("two elements are only separate if their indices are known to differ: test `i != j` first (neither may be a `var`), use `swap(i, j)`, `split_change`, or slices with a common bound `[..m]` and `[m..]`")
         } else {
             d.note(format!("copy what the call needs from `{y}` into a `let` first, or pass separate fields"))
         };
