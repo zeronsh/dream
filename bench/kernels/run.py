@@ -59,7 +59,7 @@ def measure(perf, programs, name, options, core):
         empty = min(cycles(perf, program, "none", reps, options.size, core) for _ in range(rounds))
         return max(1.0, (whole - empty) / reps)
 
-    fastest = min(cost(program, 200, 1) for program in programs)
+    fastest = max(50.0, min(cost(program, 200, 3) for program in programs))
     reps = max(20, int(options.budget / fastest))
     return [cost(program, reps, options.rounds) for program in programs]
 
