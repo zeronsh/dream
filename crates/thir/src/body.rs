@@ -296,6 +296,27 @@ pub enum PatKind {
 }
 
 impl Body {
+    pub fn stated_of(&self, mut e: ExprId) -> Vec<LocalId> {
+        let mut bound = vec![];
+        loop {
+            e = match self.exprs[e].kind {
+                ExprKind::Quant { forall: true, var, body, .. } => {
+                    bound.push(var);
+                    body
+                }
+                ExprKind::Match { arms, .. } if self.arms[arms].len() == 1 => {
+                    let a = &self.arms[arms][0];
+                    if let PatKind::Bind { local, .. } = self.pats[a.pat].kind {
+                        bound.push(local);
+                    }
+                    a.body
+                }
+                ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_some() => tail,
+                ExprKind::Logic(LogicOp::Implies, _, then) => then,
+                _ => return bound,
+            };
+        }
+    }
     pub fn ty(&self, e: ExprId) -> Ty {
         self.exprs[e].ty
     }

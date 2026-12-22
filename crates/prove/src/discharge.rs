@@ -48,6 +48,7 @@ pub struct Engine {
     pub stats: Stats,
     pub certify: bool,
     pub thorough: bool,
+    pub budget: Limits,
     settles: usize,
     hasty: bool,
 }
@@ -94,7 +95,7 @@ impl Engine {
                 let attempt = contract || self.thorough && tries < SOLVER_CHECKS && misses < SOLVER_MISSES && !matches!(ob.why, Why::Exact(_));
                 let verdict = if attempt {
                     tries += !contract as u32;
-                    self.prove(o, tree, loops, ob.node, part, if contract { Limits::FULL } else { Limits::SHORT })
+                    self.prove(o, tree, loops, ob.node, part, if contract { self.budget } else { Limits::SHORT })
                 } else {
                     Verdict::Exhausted
                 };
@@ -295,6 +296,30 @@ impl Engine {
         self.solve(o, &facts, limits)
     }
     pub fn solve(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
+        if limits.depth > Limits::NEAR.depth {
+            let verdict = self.attempt(o, facts, Limits::NEAR);
+            let done = match verdict {
+                Verdict::Unsat => true,
+                Verdict::Unknown(_) => !self.goes_farther(o),
+                Verdict::Exhausted => false,
+            };
+            if done {
+                return verdict;
+            }
+        }
+        self.attempt(o, facts, limits)
+    }
+    fn goes_farther(&self, o: &mut Ops) -> bool {
+        if self.solver.stopped_early.get() {
+            return true;
+        }
+        let mut ar = std::mem::take(&mut o.ar);
+        let sh = o.sh;
+        let found = self.solver.farther.iter().any(|t| crate::smt::Unfold::unfold(&mut Unfolder { sh, ops: o }, &mut ar, *t).is_some());
+        o.ar = ar;
+        found
+    }
+    fn attempt(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
         self.stats.solver_calls += 1;
         let mut ar = std::mem::take(&mut o.ar);
         let sh = o.sh;

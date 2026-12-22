@@ -1,0 +1,201 @@
+struct Node {
+    w: i64
+    kids: Vec<Node>
+}
+
+enum Tree {
+    Leaf
+    Fork(Vec<Tree>)
+}
+
+ghost fn proves_itself(n: i64)
+    ensures 1 == 2
+{
+    assert 1 == 2 by proves_itself(n)
+}
+
+ghost fn never_reaches_zero(n: i64)
+    ensures 1 == 2
+{
+    assert 1 == 2 by never_reaches_zero(n - 1)
+}
+
+ghost fn of_a_child_that_may_be_missing(n: Node)
+    ensures 1 == 2
+{
+    assert 1 == 2 by of_a_child_that_may_be_missing(n.kids[0])
+}
+
+ghost fn of_a_child_it_has(n: Node)
+    ensures 1 == 2
+{
+    if n.kids.len > 0 { assert 1 == 2 by of_a_child_it_has(n.kids[0]) }
+}
+
+ghost fn of_another_case(t: Tree)
+    ensures 1 == 2
+{
+    match t {
+        Leaf => {}
+        Fork(kids) => { assert 1 == 2 by of_another_case(kids[0]) }
+    }
+}
+
+ghost fn one_way(n: i64)
+    ensures 1 == 2
+{
+    if n > 0 { assert 1 == 2 by other_way(n - 1) }
+}
+
+ghost fn other_way(n: i64)
+    ensures 1 == 2
+{
+    assert 1 == 2 by one_way(n + 1)
+}
+
+ghost fn swaps(a: u64, b: u64)
+    ensures 1 == 2
+{
+    if a > 0 { assert 1 == 2 by swaps(b, a - 1) }
+}
+
+ghost fn same_slice(xs: [i64], n: usize)
+    ensures 1 == 2
+{
+    if n <= xs.len { assert 1 == 2 by same_slice(xs[..n], n) }
+}
+
+ghost fn grows(xs: [i64], n: usize)
+    ensures 1 == 2
+{
+    if n < xs.len { assert 1 == 2 by grows(xs, n + 1) } else { assert 1 == 2 by grows(xs, 0) }
+}
+
+ghost fn inside_an_argument(n: i64) -> i64
+    ensures result > 5
+{
+    assert 7 > 5 by takes(inside_an_argument(n))
+    6
+}
+
+ghost fn takes(n: i64)
+    requires n > 5
+{}
+
+law proven_with_its_consequence {
+    any n: i64
+    assert n == 5 by a_consequence(n)
+    n == 5
+}
+
+ghost fn a_consequence(n: i64)
+    ensures n == 5
+{
+    assert n == 5 by proven_with_its_consequence(n)
+}
+
+law by_a_function_that_uses_it {
+    any n: i64
+    five(n) == 5
+}
+
+ghost fn five(n: i64) -> i64
+    ensures result == 5
+{
+    assert n == 5 by by_a_function_that_uses_it(n)
+    n
+}
+
+ghost fn wrong_step(n: i64) -> i64 {
+    assert n > 3
+    n
+}
+
+ghost fn wrong_branch(n: i64)
+    ensures n > 3
+{
+    if n > 5 { assert n > 3 } else { assert n <= 5 }
+}
+
+ghost fn below_ten(i: i64)
+    requires i < 10
+    ensures i * i < 100 || i < 0
+{}
+
+fn not_all_are(xs: [i64]) {
+    assert forall x in xs: x * x < 100 || x < 0 by below_ten(x)
+}
+
+ghost fn is_positive(x: i64)
+    requires x > 0
+    ensures x >= 1
+{}
+
+fn there_may_be_none(xs: [i64])
+    requires forall x in xs: x > 0
+    ensures xs.len > 0
+{
+    assert forall i in 0..xs.len: xs[i] >= 1 by is_positive(xs[i])
+}
+
+fn only_if(xs: [i64], k: i64)
+    ensures k > 0
+{
+    assert forall x in xs: k > 0 implies k >= 1 by is_positive(k + 0 * x)
+}
+
+fn the_past_is_not_now(mut xs: Vec<i64>)
+    requires xs.len > 0 && xs[0] > 0
+{
+    xs[0] = -1
+    assert old(xs)[0] >= 1 by is_positive(old(xs)[0])
+    ghost let now = xs[0]
+    assert now >= 1 by is_positive(old(xs)[0])
+}
+
+ghost fn up(n: i64) -> i64 { if n <= 0 { 0 } else { up(n - 1) + n } }
+
+law strictly {
+    any n: i64
+    forall k in 0..n, j in 0..k + 1: up(j) < up(k)
+}
+
+fn only_when_it_holds(x: i64) {
+    assert x < 11 implies x * x < 100 || x < 0 by below_ten(x)
+    assert x < 10 implies x * x < 100 || x < 0 by below_ten(x)
+    assert x * x < 100 || x < 0 by below_ten(x)
+}
+
+ghost fn counts_itself(n: i64) -> bool { !(forall i in 0..n + 1: counts_itself(i)) }
+ghost fn asks_itself(n: Node) -> bool { exists k in n.kids: !asks_itself(n) }
+
+ghost fn one_too_many(n: i64)
+    ensures 1 == 2
+{
+    assert forall i in 0..n + 1: 1 == 2 by one_too_many(i)
+}
+
+ghost fn below_nothing_too(n: i64)
+    ensures 1 == 2
+{
+    assert forall i in 0..n: 1 == 2 by below_nothing_too(i)
+}
+
+ghost fn turns_around(n: i64)
+    ensures 1 == 2
+{
+    assert n < 0 implies 1 == 2 by turns_around(n - 1)
+    assert n >= 0 implies 1 == 2 by turns_around(-n - 1)
+}
+
+ghost fn leapfrog(a: i64, b: i64)
+    ensures 1 == 2
+{
+    if a > b {
+        assert 1 == 2 by leapfrog(a - 1, b - 1)
+    } else {
+        assert 1 == 2 by leapfrog(b + 1, a)
+    }
+}
+
+fn main() {}

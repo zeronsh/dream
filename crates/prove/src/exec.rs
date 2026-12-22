@@ -75,6 +75,7 @@ pub struct Exec<'a, 'p> {
     deferred: Vec<Deferred>,
     sources: Vec<Source<'p>>,
     closures: Vec<ClosureId>,
+    reasons: bool,
     fail_at: Option<Failing>,
     leaving: Span,
     guarded: bool,
@@ -124,6 +125,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             deferred: vec![],
             sources: vec![],
             closures: vec![],
+            reasons: false,
             fail_at: None,
             leaving: Span::NONE,
             guarded,
@@ -192,10 +194,14 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         if b.value.0.is_some() {
             (self.o.proving, self.o.in_body) = (Some(self.fr.def), true);
-            let v = self.o.eval(&mut self.fr, b.value.0);
+            self.o.family = self.o.sh.family(self.fr.def);
+            self.reasons = b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. }));
+            let v = if self.reasons { self.ex(b.value.0) } else { self.o.eval(&mut self.fr, b.value.0) };
             self.o.in_body = false;
             self.flush();
-            self.fr.env[b.result_local.0.0 as usize] = v;
+            if b.result_local.0.is_some() {
+                self.fr.env[b.result_local.0.0 as usize] = v;
+            }
         }
         for c in &b.ensures {
             let v = self.o.eval(&mut self.fr, *c);
@@ -647,6 +653,9 @@ impl<'a, 'p> Exec<'a, 'p> {
         (v, l, h, n)
     }
     pub fn ex(&mut self, e: ExprId) -> T {
+        if self.reasons && !matches!(self.fr.body.exprs[e].kind, ExprKind::Block { .. } | ExprKind::If { .. } | ExprKind::Match { .. }) {
+            return self.known(e);
+        }
         let b = self.fr.body;
         let x = b.exprs[e];
         let ty = self.fr.subst(x.ty);
@@ -1289,7 +1298,8 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.deferred.push(Deferred { changes: changed, relies_on, at: s.span });
             }
             StmtKind::Assert { cond, by } => {
-                if by.is_some() {
+                let split = by.is_some() && self.o.speaks_of(self.fr.body, cond, by);
+                if by.is_some() && !split {
                     self.lemma(by);
                 }
                 if self.asks_when_it_runs(cond) {
@@ -1297,11 +1307,18 @@ impl<'a, 'p> Exec<'a, 'p> {
                     self.aside(cond);
                     self.runs_with = ExprId::NONE;
                 }
+                let in_body = std::mem::replace(&mut self.o.in_body, false);
+                if split {
+                    self.each_case(cond, by, in_body);
+                    self.o.in_body = in_body;
+                    return;
+                }
                 self.fr.math = true;
                 let c = self.o.eval(&mut self.fr, cond);
                 self.expected.push((cond, fact::HOLDS));
                 self.oblige(c, Why::Assert(cond));
                 self.assume(c);
+                self.o.in_body = in_body;
             }
             StmtKind::Assume(c) => {
                 self.fr.math = true;
@@ -1316,6 +1333,23 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
             }
         }
+    }
+    fn each_case(&mut self, cond: ExprId, by: ExprId, in_body: bool) {
+        self.flush();
+        let (base, math) = (self.at, std::mem::replace(&mut self.fr.math, true));
+        let mut given = vec![];
+        let rest = self.o.one_case(&mut self.fr, cond, &mut given);
+        given.into_iter().for_each(|g| self.assume(g));
+        self.o.in_body = in_body;
+        self.lemma(by);
+        self.o.in_body = false;
+        let c = self.o.eval(&mut self.fr, rest);
+        self.expected.push((cond, fact::HOLDS));
+        self.oblige(c, Why::Assert(cond));
+        self.at = base;
+        let c = self.o.eval(&mut self.fr, cond);
+        self.assume(c);
+        self.fr.math = math;
     }
     fn known(&mut self, e: ExprId) -> T {
         let math = std::mem::replace(&mut self.fr.math, true);

@@ -109,14 +109,14 @@ impl<'p> Prover<'p> {
         let sh = self.ops.sh;
         if sh.info(def).recursive && !law::terminates(sh, def) {
             let span = sh.p.defs[def].span;
-            out.diags.push(Diag::error("E0705", span, format!("cannot prove that `{}` terminates", sh.p.defs[def].name)).note("some argument must get smaller in every recursive call: an integer that stays at or above 0, a sequence, or a part of a value"));
+            out.diags.push(Diag::error("E0705", span, format!("cannot prove that `{}` terminates", sh.p.defs[def].name)).note("some argument must get smaller in every recursive call: an integer that stays at or above 0, a sequence, or a part of a value; functions that call each other are looked at together"));
             return;
         }
-        if body.ensures.is_empty() {
+        if body.ensures.is_empty() && !body.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. })) {
             return;
         }
-        if !shared::simple(body, body.value.0) {
-            out.diags.push(Diag::error("E0708", sh.p.defs[def].span, format!("cannot prove what `{}` promises", sh.p.defs[def].name)).note("a ghost function with `ensures` is one expression: no loops, assignments or early exits"));
+        if !shared::simple(body, body.value.0, true) {
+            out.diags.push(Diag::error("E0708", sh.p.defs[def].span, format!("cannot prove what `{}` promises", sh.p.defs[def].name)).note("a ghost function that proves something consists of `let`, `if`, `match` and `assert`: no loops, assignments or early exits"));
             return;
         }
         let mut x = Exec::new(&mut self.ops, Frame::new(def, body, &[]));
@@ -129,9 +129,7 @@ impl<'p> Prover<'p> {
     fn law(&mut self, def: DefId, body: &'p Body) -> Proof {
         let mut out = Proof { facts: vec![0; body.exprs.len()], ..Proof::default() };
         let sh = self.ops.sh;
-        let uses = law::law_uses(body);
-        let circular = uses.iter().any(|u| *u == def || law::uses_law(sh, *u, def));
-        if circular {
+        if sh.family(def).contains(&def) {
             out.diags.push(Diag::error("E0707", sh.p.defs[def].span, "this law is used in its own proof"));
         } else {
             let (failures, shapes, scenes, assumptions) = law::prove_law(&mut self.ops, &mut self.engine, def);

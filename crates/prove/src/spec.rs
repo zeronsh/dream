@@ -143,9 +143,16 @@ impl<'p> Ops<'p> {
             }
             ExprKind::Block { stmts, tail } => {
                 for s in &b.stmts[stmts] {
-                    if let StmtKind::Let { pat, init, .. } = s.kind {
-                        let v = if init.is_some() { self.eval(fr, init) } else { continue };
-                        self.pattern(fr, pat, v, None);
+                    match s.kind {
+                        StmtKind::Let { pat, init, .. } if init.is_some() => {
+                            let v = self.eval(fr, init);
+                            self.pattern(fr, pat, v, None);
+                        }
+                        StmtKind::Assert { cond, by } if self.watch.is_some() && by.is_some() => self.watch_step(fr, cond, by),
+                        StmtKind::Expr(e) if self.watch.is_some() => {
+                            self.eval(fr, e);
+                        }
+                        _ => {}
                     }
                 }
                 if tail.is_some() { self.eval(fr, tail) } else { self.unit() }
@@ -236,6 +243,61 @@ impl<'p> Ops<'p> {
             }
             ExprKind::Comptime(a) => self.eval(fr, a),
             _ => self.fresh(ty, sym::EMPTY),
+        }
+    }
+    fn watch_step(&mut self, fr: &mut Frame<'p>, cond: ExprId, by: ExprId) {
+        let ExprKind::Call { callee: Callee::Fn { def, args: targs }, args, .. } = fr.body.exprs[by].kind else { return };
+        let needs = self.needs.take();
+        let outer = std::mem::replace(&mut self.watch.as_mut().unwrap().in_a_step, true);
+        let calls = self.watch.as_ref().unwrap().calls.len();
+        let mut given = vec![];
+        if self.speaks_of(fr.body, cond, by) {
+            self.one_case(fr, cond, &mut given);
+        }
+        let depth = self.path.len();
+        self.path.append(&mut given);
+        self.watch.as_mut().unwrap().calls.truncate(calls);
+        let vals: Vec<T> = fr.body.args[args].iter().map(|a| self.eval(fr, a.value)).collect();
+        self.call(def, targs, &vals, Ty::UNIT);
+        self.path.truncate(depth);
+        self.watch.as_mut().unwrap().in_a_step = outer;
+        self.needs = needs;
+    }
+    pub fn speaks_of(&self, b: &Body, cond: ExprId, by: ExprId) -> bool {
+        let bound = b.stated_of(cond);
+        let mut found = matches!(b.exprs[cond].kind, ExprKind::Logic(LogicOp::Implies, ..));
+        crate::law::visit(b, by, &mut |x| found |= matches!(b.exprs[x].kind, ExprKind::Local(l) if bound.contains(&l)));
+        found
+    }
+    pub fn one_case(&mut self, fr: &mut Frame<'p>, cond: ExprId, given: &mut Vec<T>) -> ExprId {
+        let b = fr.body;
+        match b.exprs[cond].kind {
+            ExprKind::Quant { forall: true, var, lo, hi, body } => {
+                if lo.is_none() {
+                    let v = self.fresh(fr.local_ty(var), b.locals[var].name);
+                    fr.env[var.0 as usize] = v;
+                } else {
+                    let (lo, hi) = (self.eval(fr, lo), self.eval(fr, hi));
+                    let i = self.ar.sym(K::MATH, b.locals[var].name);
+                    fr.env[var.0 as usize] = i;
+                    given.push(self.ar.le(lo, i));
+                    given.push(self.ar.lt(i, hi));
+                }
+                self.one_case(fr, body, given)
+            }
+            ExprKind::Match { scrut, arms, .. } if b.arms[arms].len() == 1 => {
+                let v = self.eval(fr, scrut);
+                let a = &b.arms[arms][0];
+                self.pattern(fr, a.pat, v, None);
+                self.one_case(fr, a.body, given)
+            }
+            ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_some() => self.one_case(fr, tail, given),
+            ExprKind::Logic(LogicOp::Implies, p, q) => {
+                let p = self.eval(fr, p);
+                given.push(p);
+                self.one_case(fr, q, given)
+            }
+            _ => cond,
         }
     }
     fn element_of(&mut self, fr: &mut Frame<'p>, e: ExprId) -> T {

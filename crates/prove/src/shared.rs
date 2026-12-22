@@ -131,7 +131,7 @@ impl<'p> Shared<'p> {
             && sig.params.iter().all(|p| p.mode != Mode::Mut && !p.ty.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::MutRef(_) | TyKind::Closure(..) | TyKind::Opaque(..))))
             && !sig.generics.params.iter().any(|g| matches!(g.kind, GenericKind::Implicit(_)));
         let deterministic = shape && reach.deterministic;
-        let inline = deterministic && b.value.0.is_some() && b.exprs.len() <= INLINE_LIMIT && sig.fails.is_empty() && simple(b, b.value.0);
+        let inline = deterministic && b.value.0.is_some() && b.exprs.len() <= INLINE_LIMIT && sig.fails.is_empty() && simple(b, b.value.0, sig.flavor == FnFlavor::Ghost);
         FnInfo { deterministic, inline, recursive: reach.recursive }
     }
 
@@ -193,6 +193,46 @@ impl<'p> Shared<'p> {
         all.extend(self.p.fns.get(&method).filter(|s| s.has_body).map(|_| method));
         all
     }
+    fn called(&self, d: DefId) -> Vec<DefId> {
+        let mut out = vec![];
+        for e in self.p.body(d).iter().flat_map(|b| &b.exprs.raw) {
+            if let ExprKind::Call { callee, .. } = e.kind {
+                match callee {
+                    Callee::Fn { def, .. } => out.push(def),
+                    Callee::Trait { method, args, .. } => out.extend(self.may_run(method, args)),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+    pub fn family(&self, d: DefId) -> Vec<DefId> {
+        let mut calls: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+        let mut stack = vec![d];
+        while let Some(x) = stack.pop() {
+            if !calls.contains_key(&x) {
+                let c = self.called(x);
+                stack.extend(&c);
+                calls.insert(x, c);
+            }
+        }
+        let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+        for (x, c) in &calls {
+            c.iter().for_each(|y| callers.entry(*y).or_default().push(*x));
+        }
+        let mut found = vec![];
+        let mut stack = vec![d];
+        while let Some(x) = stack.pop() {
+            for y in callers.get(&x).into_iter().flatten() {
+                if !found.contains(y) {
+                    found.push(*y);
+                    stack.push(*y);
+                }
+            }
+        }
+        found.sort();
+        found
+    }
     pub fn reaches(&self, from: DefId, to: DefId) -> bool {
         let mut seen = FxHashSet::default();
         let mut stack = vec![from];
@@ -200,17 +240,8 @@ impl<'p> Shared<'p> {
             if d == to {
                 return true;
             }
-            if !seen.insert(d) {
-                continue;
-            }
-            for e in self.p.body(d).iter().flat_map(|b| &b.exprs.raw) {
-                if let ExprKind::Call { callee, .. } = e.kind {
-                    match callee {
-                        Callee::Fn { def, .. } => stack.push(def),
-                        Callee::Trait { method, args, .. } => stack.extend(self.may_run(method, args)),
-                        _ => {}
-                    }
-                }
+            if seen.insert(d) {
+                stack.extend(self.called(d));
             }
         }
         false
@@ -279,7 +310,7 @@ impl Reach<'_, '_> {
     }
 }
 
-pub fn simple(b: &Body, e: ExprId) -> bool {
+pub fn simple(b: &Body, e: ExprId, steps: bool) -> bool {
     let ok = match b.exprs[e].kind {
         ExprKind::Loop { .. }
         | ExprKind::While { .. }
@@ -303,13 +334,17 @@ pub fn simple(b: &Body, e: ExprId) -> bool {
         | ExprKind::AssignOp { .. }
         | ExprKind::Interp { .. }
         | ExprKind::Error => false,
-        ExprKind::Block { stmts, .. } => b.stmts[stmts].iter().all(|s| matches!(s.kind, StmtKind::Let { els, .. } if els.is_none())),
+        ExprKind::Block { stmts, .. } => b.stmts[stmts].iter().all(|s| match s.kind {
+            StmtKind::Let { els, .. } => els.is_none(),
+            StmtKind::Assert { .. } | StmtKind::Expr(_) => steps,
+            _ => false,
+        }),
         ExprKind::Call { args, callee, .. } => b.args[args].iter().all(|a| a.mode != Mode::Mut) && !matches!(callee, Callee::Value(_)),
         _ => true,
     };
     let mut all = ok;
     if ok {
-        children(b, e, &mut |c| all = all && simple(b, c));
+        children(b, e, &mut |c| all = all && simple(b, c, steps));
     }
     all
 }

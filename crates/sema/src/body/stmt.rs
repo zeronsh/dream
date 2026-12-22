@@ -162,7 +162,20 @@ impl<'a> Fcx<'a> {
                 self.asserting = !self.spec;
                 let c = self.claim(cond);
                 self.asserting = false;
-                let by = if by.is_some() { self.lemma(by) } else { ExprId::NONE };
+                let by = if by.is_some() {
+                    let mark = self.undo.len();
+                    for l in self.body.stated_of(c) {
+                        let name = self.body.locals[l].name;
+                        if name != sym::EMPTY {
+                            self.bind(name, l);
+                        }
+                    }
+                    let by = self.lemma(by);
+                    self.unbind(mark);
+                    by
+                } else {
+                    ExprId::NONE
+                };
                 StmtKind::Assert { cond: c, by }
             }
             S::Assume(c) => StmtKind::Assume(self.claim(c)),
@@ -182,7 +195,9 @@ impl<'a> Fcx<'a> {
         r
     }
     pub fn lemma(&mut self, by: ast::ExprId) -> ExprId {
+        let old = std::mem::replace(&mut self.old_ok, true);
         let b = self.in_spec(false, |f| f.expr(by, NO));
+        self.old_ok = old;
         self.check_lemma(b);
         b
     }

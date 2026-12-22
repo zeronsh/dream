@@ -92,7 +92,21 @@ pub struct Ops<'p> {
     pub proving: Option<DefId>,
     pub in_body: bool,
     pub ghost_calls: bool,
-    pub watch: Option<(DefId, Vec<(T, Vec<T>)>)>,
+    pub watch: Option<Watch>,
+    pub family: Vec<DefId>,
+}
+
+#[derive(Default)]
+pub struct Watch {
+    pub family: Vec<DefId>,
+    pub calls: Vec<Watched>,
+    pub in_a_step: bool,
+}
+pub struct Watched {
+    pub to: DefId,
+    pub path: T,
+    pub args: Vec<T>,
+    pub in_a_step: bool,
 }
 
 pub const INLINE_DEPTH: u32 = 6;
@@ -119,6 +133,7 @@ impl<'p> Ops<'p> {
             in_body: false,
             ghost_calls: false,
             watch: None,
+            family: vec![],
         }
     }
     pub fn reset(&mut self, bounds: Vec<Bound>, raw: bool) {
@@ -137,6 +152,7 @@ impl<'p> Ops<'p> {
         self.depth = 0;
         self.raw = raw;
         self.proving = None;
+        self.family.clear();
     }
 
     pub fn bare(&self, mut t: Ty) -> Ty {
@@ -846,10 +862,11 @@ impl<'p> Ops<'p> {
 
     pub fn call(&mut self, def: DefId, targs: Tys, args: &[T], ret: Ty) -> T {
         let p = self.sh.p;
-        if self.watch.as_ref().is_some_and(|w| w.0 == def) {
+        if self.watch.as_ref().is_some_and(|w| w.family.contains(&def)) {
             let path = self.path.clone();
-            let c = self.ar.and(&path);
-            self.watch.as_mut().unwrap().1.push((c, args.to_vec()));
+            let path = self.ar.and(&path);
+            let w = self.watch.as_mut().unwrap();
+            w.calls.push(Watched { to: def, path, args: args.to_vec(), in_a_step: w.in_a_step });
         }
         let Some(sig) = p.fns.get(&def) else {
             let k = self.kind(ret);
@@ -887,7 +904,7 @@ impl<'p> Ops<'p> {
             let mark = self.side.len();
             let f = self.promise(def, targs, args, r);
             self.side.truncate(mark);
-            let path = if self.proving == Some(def) { self.path.clone() } else { vec![] };
+            let path = if self.family.contains(&def) { self.path.clone() } else { vec![] };
             let path = self.ar.and(&path);
             let f = self.ar.implies(path, f);
             self.fact(f);
@@ -896,7 +913,7 @@ impl<'p> Ops<'p> {
     }
     fn keeps_promise(&self, def: DefId, smaller: bool) -> bool {
         let fine = match self.proving {
-            Some(p) if p == def => smaller && self.in_body,
+            Some(_) if self.family.contains(&def) => smaller && self.in_body,
             Some(p) => !self.sh.reaches(def, p),
             None => true,
         };
@@ -1044,7 +1061,7 @@ impl Unfold for Unfolder<'_, '_> {
         };
         let sig = self.sh.p.fns.get(&def)?;
         let info = self.sh.info(def);
-        if !info.recursive || !info.deterministic || !crate::law::terminates(self.sh, def) || !self.ops.runs(def, targs) {
+        if !info.recursive || !info.inline || !crate::law::terminates(self.sh, def) || !self.ops.runs(def, targs) {
             return None;
         }
         let args = ar.args(app).to_vec();

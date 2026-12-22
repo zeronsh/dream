@@ -127,13 +127,16 @@ A `linear` value must be used up exactly once on every path. `defer` runs its ex
 Contracts are proven for all inputs when compiling, never tested at run time; what cannot be proven is an error (E0700 at a call, E0701 for a result).
 `result` is the result, `old(x)` the value at entry, `implies` the arrow. `forall` and `exists` go over ranges, the elements of a list and the cases of
 an enum: `forall i, j in 0..n: P`, `forall x in xs: P`, `forall s in Side: P`; `sorted(xs)` and `permutation(a, b)` speak about lists.
-Loops need an `invariant`: what holds before every round; `decreases` shows that they end. `assert P` adds a step.
+Loops need an `invariant`: what holds before every round; `decreases` shows that they end. `assert P` adds a step,
+`assert P by lemma(x)` one that a `law` or the `ensures` of a `ghost fn` proves; under `forall x in xs: P` the lemma may speak about `x`.
+A `ghost fn` that calls itself in such a step, with a smaller number, list or part of a value, is a proof by induction.
 An `invariant` in a struct holds wherever others see a value; the body of a function may break it for a while. Only contracts and ghost code read `ghost`
 fields and variables, and nothing of them is left in the program: `ghost let before = xs`, `ghost self.count += 1`.
 If a `requires` cannot be proven at a call, test it with `if` before the call.", [
         ("invariant forall j", "true at the start of every round"),
         ("if n <= 1000", "proves the `requires` of sum_to"),
         ("invariant count", "about every Tally that others see"),
+        ("by growth", "induction: the lemma calls itself for the shorter list"),
         ("ghost self.steps", "ghost state changes only where `ghost` stands before it"),
     ]),
     topic!("collections", "Vec, Map, Set, MinHeap, iterators, generators", "\

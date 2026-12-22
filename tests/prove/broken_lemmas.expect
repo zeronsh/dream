@@ -1,0 +1,34 @@
+11: E0705 cannot prove that `proves_itself` terminates
+17: E0705 cannot prove that `never_reaches_zero` terminates
+23: E0705 cannot prove that `of_a_child_that_may_be_missing` terminates
+30: E0701 cannot prove this `ensures`
+35: E0705 cannot prove that `of_another_case` terminates
+44: E0705 cannot prove that `one_way` terminates
+50: E0705 cannot prove that `other_way` terminates
+56: E0705 cannot prove that `swaps` terminates
+62: E0705 cannot prove that `same_slice` terminates
+68: E0705 cannot prove that `grows` terminates
+74: E0705 cannot prove that `inside_an_argument` terminates
+85: E0707 this law is used in its own proof
+85: law open
+91: E0705 cannot prove that `a_consequence` terminates
+97: E0707 this law is used in its own proof
+97: law open
+102: E0705 cannot prove that `five` terminates
+110: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+115: E0701 cannot prove this `ensures`
+126: E0700 cannot prove what `below_ten` requires
+136: E0701 cannot prove this `ensures`
+142: E0701 cannot prove this `ensures`
+153: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+153: open assert
+158: law open
+160: E0704 cannot prove this law
+164: E0700 cannot prove what `below_ten` requires
+166: E0700 cannot prove what `below_ten` requires
+169: E0705 cannot prove that `counts_itself` terminates
+170: E0705 cannot prove that `asks_itself` terminates
+172: E0705 cannot prove that `one_too_many` terminates
+179: E0701 cannot prove this `ensures`
+184: E0705 cannot prove that `turns_around` terminates
+191: E0705 cannot prove that `leapfrog` terminates

@@ -3,6 +3,7 @@ use super::rules::{self, Rule};
 use super::simplex::{Bound, Failure, Farkas, Simplex, Source, Why};
 use crate::rat::Rat;
 use crate::term::{Arena, Lin, Op, Sort, T, gcd};
+use std::cell::Cell;
 use dream_base::{FxHashMap, FxHashSet};
 
 pub type Lit = u32;
@@ -34,8 +35,14 @@ pub struct Limits {
     pub nodes: u32,
     pub depth: u8,
 }
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits::FULL
+    }
+}
 impl Limits {
     pub const FULL: Limits = Limits { conflicts: 6000, rounds: 400, instances: 1500, work: 4_000_000, nodes: 12_000, depth: 4 };
+    pub const NEAR: Limits = Limits { conflicts: 1500, rounds: 120, instances: 300, work: 400_000, nodes: 4_000, depth: 1 };
     pub const SHORT: Limits = Limits { conflicts: 100, rounds: 40, instances: 120, work: 20_000, nodes: 2_500, depth: 1 };
 }
 
@@ -143,6 +150,8 @@ pub struct Solver {
     pub(super) instances: FxHashSet<(T, Vec<T>)>,
     pub(super) touched: FxHashSet<(u32, u32)>,
     pub(super) foralls: Vec<(T, u8)>,
+    pub farther: Vec<T>,
+    pub stopped_early: Cell<bool>,
     unsat: bool,
     broken: bool,
     pub(super) limits: Option<Limits>,
@@ -186,6 +195,8 @@ impl Solver {
         self.instances.clear();
         self.touched.clear();
         self.foralls.clear();
+        self.farther.clear();
+        self.stopped_early.set(false);
         self.unsat = false;
         self.broken = false;
         self.conflicts = 0;
@@ -611,6 +622,7 @@ impl Solver {
                 }
             }
             Op::App if g < self.limits.unwrap().depth => self.pending.push((Task::Unfold(t), g)),
+            Op::App => self.farther.push(t),
             _ => {}
         }
     }

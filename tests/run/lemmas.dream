@@ -1,0 +1,82 @@
+struct Node {
+    own: i64
+    dirty: bool
+    size: i64
+    kids: Vec<Node>
+}
+
+ghost fn clean(n: Node) -> bool {
+    !n.dirty && n.size == n.own + cached(n.kids) && all_clean(n.kids)
+}
+
+ghost fn all_clean(kids: [Node]) -> bool {
+    if kids.len == 0 { true } else { all_clean(kids[..kids.len - 1]) && clean(kids[kids.len - 1]) }
+}
+
+ghost fn cached(kids: [Node]) -> i64 {
+    if kids.len == 0 { 0 } else { cached(kids[..kids.len - 1]) + kids[kids.len - 1].size }
+}
+
+ghost fn total(n: Node) -> i64 { n.own + totals(n.kids) }
+
+ghost fn totals(kids: [Node]) -> i64 {
+    if kids.len == 0 { 0 } else { totals(kids[..kids.len - 1]) + total(kids[kids.len - 1]) }
+}
+
+ghost fn clean_is_right(n: Node)
+    requires clean(n)
+    ensures n.size == total(n)
+{
+    assert cached(n.kids) == totals(n.kids) by all_right(n.kids)
+}
+
+ghost fn all_right(kids: [Node])
+    requires all_clean(kids)
+    ensures cached(kids) == totals(kids)
+{
+    if kids.len > 0 {
+        let n = kids.len - 1
+        assert cached(kids[..n]) == totals(kids[..n]) by all_right(kids[..n])
+        assert kids[n].size == total(kids[n]) by clean_is_right(kids[n])
+    }
+}
+
+fn size(n: Node) -> i64
+    requires clean(n)
+    ensures result == total(n)
+{
+    assert n.size == total(n) by clean_is_right(n)
+    n.size
+}
+
+fn leaf(own: i64) -> Node
+    ensures clean(result) && total(result) == own
+{
+    Node { own, dirty: false, size: own, kids: [] }
+}
+
+law squares {
+    any x: i64
+    0 <= x && x < 1000 implies x * x >= x && x * x < 1000000
+}
+
+fn largest_square(xs: [i64]) -> i64
+    requires xs.len > 0 && (forall x in xs: 0 <= x && x < 1000)
+    ensures result < 1000000
+{
+    assert forall x in xs: x * x >= x && x * x < 1000000 by squares(x)
+    var most = 0
+    for x in xs
+        invariant most < 1000000
+    {
+        if x * x > most { most = x * x }
+    }
+    most
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{size(leaf(7))}")
+    Out.println("{largest_square([3, 999, 20])}")
+}

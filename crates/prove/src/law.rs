@@ -1,7 +1,7 @@
 use crate::ctx::*;
 use crate::discharge::{Engine, Failure};
 use crate::exec::Exec;
-use crate::ops::{Frame, INLINE_DEPTH, Key, Ops};
+use crate::ops::{Frame, INLINE_DEPTH, Key, Ops, Watch, Watched};
 use crate::shared::Shared;
 use crate::smt::{Limits, Verdict};
 use crate::term::{Arena, K, Sort, T};
@@ -66,10 +66,13 @@ fn once(known: &std::sync::Mutex<Answers>, d: DefId, f: impl FnOnce() -> bool) -
 }
 
 fn valid(e: &mut Engine, o: &mut Ops, facts: &[T], goal: T) -> bool {
+    valid_within(e, o, facts, goal, Limits::FULL)
+}
+fn valid_within(e: &mut Engine, o: &mut Ops, facts: &[T], goal: T, limits: Limits) -> bool {
     let mut f = facts.to_vec();
     f.append(&mut o.side);
     f.push(o.ar.not(goal));
-    matches!(e.solve(o, &f, Limits::FULL), Verdict::Unsat)
+    matches!(e.solve(o, &f, limits), Verdict::Unsat)
 }
 
 pub fn lawful_if_compared<'p>(sh: &'p Shared<'p>, im: DefId) -> bool {
@@ -141,62 +144,173 @@ pub fn lawful<'p>(sh: &'p Shared<'p>, im: DefId) -> bool {
     })
 }
 
+struct Member<'p> {
+    ops: Ops<'p>,
+    engine: Engine,
+    params: Vec<(T, Ty)>,
+    facts: Vec<T>,
+    defined: T,
+    required: Option<T>,
+}
+struct Edge {
+    from: usize,
+    to: usize,
+    call: Watched,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Measure {
+    Part(u8),
+    Number(u8),
+}
+
 pub fn terminates<'p>(sh: &'p Shared<'p>, def: DefId) -> bool {
     once(&sh.terminates, def, || {
-        let (Some(b), Some(sig)) = (sh.p.body(def), sh.p.fns.get(&def)) else { return false };
-        if !sh.info(def).inline {
-            return false;
-        }
-        for x in &b.exprs.raw {
-            if let ExprKind::Call { callee, .. } = x.kind {
-                let other = match callee {
-                    Callee::Fn { def: d, .. } if d == def => continue,
-                    Callee::Fn { def: d, .. } => vec![d],
-                    Callee::Trait { method, args, .. } => sh.may_run(method, args),
-                    _ => return false,
-                };
-                if other.iter().any(|d| sh.reaches(*d, def)) {
-                    return false;
+        let family = sh.family(def);
+        let asked = ASKING.with_borrow_mut(|a| {
+            let before = a.open.len();
+            a.open.extend(family.iter().filter(|d| **d != def));
+            before
+        });
+        let ends = ends(sh, &family);
+        ASKING.with_borrow_mut(|a| a.open.truncate(asked));
+        ends
+    })
+}
+fn member<'p>(sh: &'p Shared<'p>, def: DefId, family: &[DefId]) -> Option<(Member<'p>, Vec<Watched>)> {
+    let (b, sig) = (sh.p.body(def)?, sh.p.fns.get(&def)?);
+    let lemma = sig.flavor == FnFlavor::Ghost && sig.ret == Ty::UNIT;
+    if !sh.info(def).inline && !(lemma && crate::shared::simple(b, b.value.0, true)) {
+        return None;
+    }
+    let by_trait = |x: &Expr| matches!(x.kind, ExprKind::Call { callee: Callee::Trait { method, args, .. }, .. } if sh.may_run(method, args).iter().any(|d| family.contains(d)));
+    if b.exprs.raw.iter().any(by_trait) {
+        return None;
+    }
+    let mut o = Ops::new(sh);
+    o.bounds = sig.generics.bounds.clone();
+    let mut fr = Frame::new(def, b, &[]);
+    fr.math = sig.flavor == FnFlavor::Ghost;
+    let mut params = vec![];
+    for l in &b.params {
+        let t = b.locals[*l].ty;
+        let v = o.fresh(t, b.locals[*l].name);
+        fr.env[l.0 as usize] = v;
+        params.push((v, t));
+    }
+    o.watch = Some(Watch { family: family.to_vec(), ..Watch::default() });
+    o.needs = Some(vec![]);
+    o.eval(&mut fr, b.value.0);
+    let calls = o.watch.replace(Watch::default()).unwrap().calls;
+    let defined: Vec<T> = o.needs.take().unwrap().iter().map(|n| n.1).collect();
+    let defined = o.ar.and(&defined);
+    let required = (!b.ensures.is_empty()).then(|| {
+        fr.math = true;
+        let r: Vec<T> = b.requires.iter().map(|e| o.eval(&mut fr, *e)).collect();
+        o.ar.and(&r)
+    });
+    let facts = std::mem::take(&mut o.side);
+    Some((Member { ops: o, engine: Engine::default(), params, facts, defined, required }, calls))
+}
+fn ends<'p>(sh: &'p Shared<'p>, family: &[DefId]) -> bool {
+    let (mut members, mut edges) = (vec![], vec![]);
+    for (from, d) in family.iter().enumerate() {
+        let Some((m, calls)) = member(sh, *d, family) else { return false };
+        members.push(m);
+        edges.extend(calls.into_iter().map(|call| Edge { from, to: family.iter().position(|d| *d == call.to).unwrap(), call }));
+    }
+    let measures: Vec<Vec<Measure>> = members
+        .iter_mut()
+        .map(|m| {
+            let mut all = vec![];
+            for (i, (x, t)) in m.params.clone().into_iter().enumerate().take(64) {
+                if m.ops.ar.sort(x) != Sort::Int {
+                    all.push(Measure::Part(i as u8));
+                }
+                if measure(&mut m.ops, x, t).is_some() {
+                    all.push(Measure::Number(i as u8));
                 }
             }
-        }
-        let mut o = Ops::new(sh);
-        o.bounds = sig.generics.bounds.clone();
-        let mut fr = Frame::new(def, b, &[]);
-        fr.math = sig.flavor == FnFlavor::Ghost;
-        let mut params = vec![];
-        for l in &b.params {
-            let v = o.fresh(b.locals[*l].ty, b.locals[*l].name);
-            fr.env[l.0 as usize] = v;
-            params.push(v);
-        }
-        o.watch = Some((def, vec![]));
-        o.needs = Some(vec![]);
-        o.eval(&mut fr, b.value.0);
-        o.needs = None;
-        let calls = o.watch.take().unwrap().1;
-        let facts = std::mem::take(&mut o.side);
-        let mut e = Engine::default();
-        (0..params.len()).any(|i| {
-            let x = params[i];
-            let t = b.locals[b.params[i]].ty;
-            calls.iter().all(|(path, args)| {
-                let y = args[i];
-                match measure(&mut o, x, t) {
-                    Some(m) => {
-                        let n = measure(&mut o, y, t).unwrap();
-                        let z = o.ar.int(0);
-                        let goal = [o.ar.le(z, n), o.ar.lt(n, m)];
-                        let goal = o.ar.and(&goal);
-                        let mut f = facts.clone();
-                        f.push(*path);
-                        valid(&mut e, &mut o, &f, goal)
-                    }
-                    None => part_of(&o.ar, y, x),
-                }
-            })
+            all
         })
-    })
+        .collect();
+    let mut known = FxHashMap::default();
+    let mut left: Vec<usize> = (0..edges.len()).collect();
+    loop {
+        without_dead_ends(&edges, &mut left);
+        if left.is_empty() {
+            return true;
+        }
+        let mut chosen = vec![None; family.len()];
+        let mut tries = 4000;
+        let mut compare = |e: usize, a: Measure, b: Measure| *known.entry((e, a, b)).or_insert_with(|| compared(&mut members[edges[e].from], &edges[e].call, a, b));
+        if !choose(&edges, &left, &measures, &mut chosen, &mut tries, &mut compare) {
+            return false;
+        }
+        left.retain(|e| !compare(*e, chosen[edges[*e].from].unwrap(), chosen[edges[*e].to].unwrap()).1);
+    }
+}
+fn without_dead_ends(edges: &[Edge], left: &mut Vec<usize>) {
+    loop {
+        let before = left.len();
+        let goes_on = |at: usize| left.iter().any(|e| edges[*e].from == at);
+        let keep: Vec<usize> = left.iter().copied().filter(|e| goes_on(edges[*e].to)).collect();
+        *left = keep;
+        if left.len() == before {
+            return;
+        }
+    }
+}
+fn choose(edges: &[Edge], left: &[usize], measures: &[Vec<Measure>], chosen: &mut Vec<Option<Measure>>, tries: &mut u32, compare: &mut dyn FnMut(usize, Measure, Measure) -> (bool, bool)) -> bool {
+    let next = left.iter().flat_map(|e| [edges[*e].from, edges[*e].to]).find(|m| chosen[*m].is_none());
+    let Some(next) = next else {
+        return left.iter().any(|e| compare(*e, chosen[edges[*e].from].unwrap(), chosen[edges[*e].to].unwrap()).1);
+    };
+    for m in &measures[next] {
+        if *tries == 0 {
+            return false;
+        }
+        *tries -= 1;
+        chosen[next] = Some(*m);
+        let fits = left.iter().all(|e| match (chosen[edges[*e].from], chosen[edges[*e].to]) {
+            (Some(a), Some(b)) if [edges[*e].from, edges[*e].to].contains(&next) => compare(*e, a, b).0,
+            _ => true,
+        });
+        if fits && choose(edges, left, measures, chosen, tries, compare) {
+            return true;
+        }
+    }
+    chosen[next] = None;
+    false
+}
+fn compared(m: &mut Member, call: &Watched, from: Measure, to: Measure) -> (bool, bool) {
+    let o = &mut m.ops;
+    let (stays, falls) = match (from, to) {
+        (Measure::Part(i), Measure::Part(j)) => {
+            let (x, t) = m.params[i as usize];
+            let Some((fits, less, _)) = within(o, call.args[j as usize], x, t) else { return (false, false) };
+            (fits, o.ar.and(&[fits, less]))
+        }
+        (Measure::Number(i), Measure::Number(j)) => {
+            let (x, t) = m.params[i as usize];
+            let y = call.args[j as usize];
+            let (Some(a), Some(b)) = (measure(o, x, t), measure(o, y, t)) else { return (false, false) };
+            let zero = o.ar.int(0);
+            let falls = [o.ar.le(zero, b), o.ar.lt(b, a)];
+            (o.ar.le(b, a), o.ar.and(&falls))
+        }
+        _ => return (false, false),
+    };
+    let mut facts = m.facts.clone();
+    facts.push(call.path);
+    let given: Vec<T> = if call.in_a_step { m.required.into_iter().collect() } else { [m.defined].into_iter().chain(m.required).collect() };
+    let mut holds = |goal: T| {
+        goal != Arena::FALSE
+            && given.iter().all(|g| {
+                let facts: Vec<T> = facts.iter().copied().chain([*g]).collect();
+                valid(&mut m.engine, o, &facts, goal)
+            })
+    };
+    if holds(falls) { (true, true) } else { (holds(stays), false) }
 }
 fn measure(o: &mut Ops, v: T, t: Ty) -> Option<T> {
     if o.ar.sort(v) == Sort::Int {
@@ -209,17 +323,56 @@ fn measure(o: &mut Ops, v: T, t: Ty) -> Option<T> {
     let s = o.seq_of(v, t);
     Some(o.ar.seq_len(s))
 }
-fn part_of(ar: &Arena, mut y: T, x: T) -> bool {
+fn within(o: &mut Ops, y: T, x: T, t: Ty) -> Option<(T, T, Ty)> {
     use crate::term::Op;
-    let mut deep = false;
-    while y != x {
-        match ar.op(y) {
-            Op::Fld | Op::Sel => y = ar.arg(y, 0),
-            _ => return false,
-        }
-        deep = true;
+    if y == x {
+        return Some((Arena::TRUE, Arena::FALSE, t));
     }
-    deep
+    let zero = o.ar.int(0);
+    match o.ar.op(y) {
+        Op::Fld => {
+            let (fits, less, t) = within(o, o.ar.arg(y, 0), x, t)?;
+            let whole = o.ar.arg(y, 0);
+            let (variant, i) = ((o.ar.payload(y) >> 32) as u32, o.ar.payload(y) as u32);
+            let t = o.bare(t);
+            let t = o.sh.ghost(t).map_or(t, |x| o.bare(x));
+            if o.is_vec(t) {
+                return ((variant, i) == (0, 0)).then_some((fits, less, t));
+            }
+            let n = o.variants(t);
+            let (tag, k) = (o.ar.tag(whole, n), o.ar.int(variant as i128));
+            let here = if n > 1 { o.ar.eq(tag, k) } else { Arena::TRUE };
+            let inner = o.field_ty(t, variant, i);
+            (inner != Ty::ERROR).then(|| (o.ar.and(&[fits, here]), Arena::TRUE, inner))
+        }
+        Op::Sel => {
+            let (list, i) = (o.ar.arg(y, 0), o.ar.arg(y, 1));
+            let (fits, _, t) = within(o, list, x, t)?;
+            let t = o.bare(t);
+            let elem = match o.sh.ghost(t).map_or(t, |x| o.bare(x)).kind() {
+                TyKind::Slice(e) | TyKind::Array(e, _) => e,
+                TyKind::Adt(_, [e]) => *e,
+                _ => return None,
+            };
+            let n = o.ar.seq_len(list);
+            let all = [fits, o.ar.le(zero, i), o.ar.lt(i, n)];
+            Some((o.ar.and(&all), Arena::TRUE, elem))
+        }
+        Op::Sub => {
+            let (list, lo, hi) = (o.ar.arg(y, 0), o.ar.arg(y, 1), o.ar.arg(y, 2));
+            let (fits, less, t) = within(o, list, x, t)?;
+            let n = o.ar.seq_len(list);
+            let all = [fits, o.ar.le(zero, lo), o.ar.le(lo, hi), o.ar.le(hi, n)];
+            let any = [less, o.ar.lt(zero, lo), o.ar.lt(hi, n)];
+            Some((o.ar.and(&all), o.ar.or(&any), t))
+        }
+        Op::Ite => {
+            let (c, a, b) = (o.ar.arg(y, 0), o.ar.arg(y, 1), o.ar.arg(y, 2));
+            let ((f, l, t), (g, m, _)) = (within(o, a, x, t)?, within(o, b, x, t)?);
+            Some((o.ar.ite(c, f, g), o.ar.ite(c, l, m), t))
+        }
+        _ => None,
+    }
 }
 
 fn holds<'p>(o: &mut Ops<'p>, fr: &mut Frame<'p>, e: ExprId) -> (T, T) {
@@ -282,11 +435,20 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<F
     }
     let Exec { tree, mut loops, obligations, expected, scenes, assumptions, .. } = x;
     let mut bits = vec![0; b.exprs.len()];
-    let mut failures = engine.run(o, &tree, &mut loops, &obligations, &expected, &mut bits);
     let steps = (0..params.len()).map(|i| (i, true)).chain((0..params.len()).map(|i| (i, false)));
-    for (i, near) in steps {
+    let mut open: Option<Vec<(Why, T)>> = None;
+    let mut failures = vec![];
+    for (i, near, limits) in [Limits::NEAR, Limits::FULL].into_iter().flat_map(|l| [(usize::MAX, true, l)].into_iter().chain(steps.clone().map(move |s| (s.0, s.1, l)))) {
+        if i == usize::MAX {
+            engine.budget = limits;
+            failures = engine.run(o, &tree, &mut loops, &obligations, &expected, &mut bits);
+            failures.retain(|f| !matches!(f.obligation.why, Why::Law(_)) || open.as_ref().is_none_or(|o| o.contains(&(f.obligation.why, f.part))));
+        }
         if failures.is_empty() {
             break;
+        }
+        if i == usize::MAX {
+            continue;
         }
         let Some(given) = (if near { neighbours(o, def, &params, i) } else { hypothesis(o, def, &params, i) }) else { continue };
         failures.retain(|f| {
@@ -301,9 +463,11 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<F
                 }
                 at = tree.nodes[at as usize].prev;
             }
-            !valid(engine, o, &facts, f.part)
+            !valid_within(engine, o, &facts, f.part, limits)
         });
+        open = Some(failures.iter().map(|f| (f.obligation.why, f.part)).collect());
     }
+    engine.budget = Limits::FULL;
     failures.dedup_by(|b, a| matches!(a.obligation.why, Why::Law(_)) && a.obligation.why == b.obligation.why);
     let mut shapes: Vec<LawShape> = vec![];
     for (e, span) in stated {
@@ -559,7 +723,7 @@ fn identical(o: &mut Ops, a: T, b: T, t: Ty, depth: u32) -> T {
     }
     o.ar.and(&all)
 }
-fn visit(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
+pub fn visit(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
     f(e);
     let mut kids = vec![];
     crate::visit::children(b, e, &mut |c| kids.push(c));
@@ -573,22 +737,4 @@ fn peel(b: &Body, mut e: ExprId) -> ExprId {
         e = tail;
     }
     e
-}
-pub fn law_uses(b: &Body) -> Vec<DefId> {
-    b.stmts.raw.iter().filter_map(|s| if let StmtKind::Assert { by, .. } = s.kind { by.some() } else { None }).filter_map(|e| if let ExprKind::Call { callee: Callee::Fn { def, .. }, .. } = b.exprs[e].kind { Some(def) } else { None }).collect()
-}
-pub fn uses_law(sh: &Shared, from: DefId, to: DefId) -> bool {
-    let mut stack = vec![from];
-    let mut seen = vec![];
-    while let Some(d) = stack.pop() {
-        if d == to {
-            return true;
-        }
-        if seen.contains(&d) {
-            continue;
-        }
-        seen.push(d);
-        stack.extend(sh.p.body(d).map_or(vec![], law_uses));
-    }
-    false
 }

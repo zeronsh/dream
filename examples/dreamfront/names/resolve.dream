@@ -448,6 +448,29 @@ impl Resolver {
         self.condition(id)
         self.locals.truncate(mark)
     }
+    fn lemma(mut self, stated: ExprId, by: ExprId)
+        needs Alloc, Names, Report
+    {
+        let mark = self.locals.len
+        self.bind_stated(stated)
+        self.expr(by)
+        self.locals.truncate(mark)
+    }
+    fn bind_stated(mut self, id: ExprId)
+        needs Alloc
+    {
+        match self.tree.exprs.at(id).kind {
+            Paren(e) => self.bind_stated(e)
+            Binary(Implies, _, then) => self.bind_stated(then)
+            Quantified { all, name, body, .. } => {
+                if all {
+                    self.locals.push(name.symbol)
+                    self.bind_stated(body)
+                }
+            }
+            _ => {}
+        }
+    }
     fn condition(mut self, id: ExprId)
         needs Alloc, Names, Report
     {
@@ -667,11 +690,11 @@ impl Resolver {
             Mark(e) | Defer(e) => self.expr(e)
             Step { goal, by } => {
                 self.scoped(goal)
-                self.expr(by)
+                self.lemma(goal, by)
             }
             Assert { condition, by } => {
                 self.scoped_condition(condition)
-                self.expr(by)
+                self.lemma(condition, by)
             }
             Assume(e) | Expect(e) => self.scoped_condition(e)
             Local(id) => {

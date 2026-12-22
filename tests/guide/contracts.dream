@@ -56,6 +56,20 @@ impl Tally {
     }
 }
 
+ghost fn total(xs: [i64]) -> i64 {
+    if xs.len == 0 { 0 } else { total(xs[..xs.len - 1]) + xs[xs.len - 1] }
+}
+
+ghost fn growth(xs: [i64])
+    requires forall x in xs: x >= 1
+    ensures total(xs) >= xs.len as i64
+{
+    if xs.len > 0 {
+        let before = xs[..xs.len - 1]
+        assert total(before) >= before.len as i64 by growth(before)
+    }
+}
+
 law clamp_keeps_order {
     any a: i32, b: i32
     a <= b implies clamp(a, 0, 9) <= clamp(b, 0, 9)

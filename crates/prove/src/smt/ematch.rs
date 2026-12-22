@@ -149,14 +149,40 @@ impl Matcher<'_> {
         let Some(&t) = self.s.eg.of.get(&target) else { return vec![] };
         let members: Vec<u32> = self.s.eg.members(t).filter(|&m| self.shape(ar, pat, self.s.eg.nodes[m as usize].t)).collect();
         let mut out = vec![];
-        for m in members {
-            let mt = self.s.eg.nodes[m as usize].t;
+        for m in &members {
+            let mt = self.s.eg.nodes[*m as usize].t;
             out.extend(self.unify_args(ar, pat, mt, envs.clone()));
             if out.len() > MATCH_LIMIT {
                 break;
             }
         }
+        if out.is_empty() && nd.op == Op::Sub && ar.node(ar.arg(pat, 0)).free as u32 <= self.base {
+            for m in members {
+                let mt = self.s.eg.nodes[m as usize].t;
+                out.extend(self.unify_part_of_a_part(ar, pat, mt, &envs));
+            }
+        }
         out
+    }
+    fn unify_part_of_a_part(&self, ar: &mut Arena, pat: T, target: T, envs: &[Binding]) -> Vec<Binding> {
+        let Some(&part) = self.s.eg.of.get(&ar.arg(pat, 0)) else { return vec![] };
+        let parts: Vec<T> = self.s.eg.members(part).map(|m| self.s.eg.nodes[m as usize].t).filter(|t| ar.op(*t) == Op::Sub).take(4).collect();
+        let whole = ar.arg(target, 0);
+        for p in parts {
+            if !self.same(ar, ar.arg(p, 0), whole) {
+                continue;
+            }
+            let from = ar.arg(p, 1);
+            let mut found = envs.to_vec();
+            for i in [1, 2] {
+                let at = ar.sub(ar.arg(target, i), from);
+                found = self.unify(ar, ar.arg(pat, i), at, found);
+            }
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        vec![]
     }
     fn shape(&self, ar: &Arena, pat: T, t: T) -> bool {
         let (p, q) = (ar.node(pat), ar.node(t));
@@ -224,6 +250,7 @@ impl Solver {
                         let cg = self.node_gen[c as usize];
                         let t = self.eg.nodes[c as usize].t;
                         if cg >= depth || !m.shape(ar, pat, t) {
+                            self.stopped_early.set(self.stopped_early.get() || cg >= depth);
                             continue;
                         }
                         next.extend(m.unify_args(ar, pat, t, vec![env.clone()]).into_iter().map(|e| (e, g.max(cg))));
