@@ -87,6 +87,7 @@ struct Alloc {
     undef: Vec<u8>,
     plain: Vec<bool>,
     provs: BTreeMap<u32, u32>,
+    nans: BTreeMap<u32, u32>,
     stamps: Vec<u64>,
     guards: Vec<Guard>,
 }
@@ -114,6 +115,7 @@ pub struct Memory {
     pub closed: u64,
     pub pure_since: u64,
     pub loaded_undefined: bool,
+    pub split_nan: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -127,7 +129,7 @@ impl Memory {
         self.next += places;
     }
     pub fn new(limit: u64) -> Memory {
-        Memory { allocs: FxHashMap::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, fiber: 0, closed: 0, pure_since: u64::MAX, loaded_undefined: false }
+        Memory { allocs: FxHashMap::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, fiber: 0, closed: 0, pure_since: u64::MAX, loaded_undefined: false, split_nan: false }
     }
     pub fn allocate(&mut self, kind: Kind, size: u64, align_log2: u8, writable: bool) -> Res<Val> {
         if self.next >= INPUT_BASE {
@@ -154,7 +156,7 @@ impl Memory {
             data: vec![0; size as usize],
             undef: vec![undef; size as usize],
             plain: vec![],
-            provs: BTreeMap::new(),
+            provs: BTreeMap::new(), nans: BTreeMap::new(),
             stamps: vec![],
             guards: vec![],
         };
@@ -385,6 +387,8 @@ impl Memory {
             self.touch(id, at, n, p.prov, Access::Read)?;
         }
         let a = &self.allocs[&id];
+        let lane = if ty.is_float() { ty.scalar_bytes() } else { 0 };
+        self.split_nan |= !a.nans.is_empty() && nans_among(a, at, n).any(|(o, size)| size != lane || o < at as u32 || (o - at as u32) % size != 0);
         let mut v = Val::from_bytes(ty, &a.data[at..at + n]);
         if a.undef[at..at + n].iter().any(|u| *u != 0) {
             v.undef = Val::from_bytes(ty, &a.undef[at..at + n]).w;
@@ -419,9 +423,17 @@ impl Memory {
         let a = self.allocs.get_mut(&id).unwrap();
         a.data[at..at + n].copy_from_slice(&data[..n]);
         a.undef[at..at + n].copy_from_slice(&undef[..n]);
-        overwritten(a, at, n);
+        self.split_nan |= overwritten(a, at, n);
         if v.ty.is_ptr() && v.prov != 0 {
             a.provs.insert(at as u32, v.prov);
+        }
+        if v.ty.is_float() {
+            let size = v.ty.scalar_bytes();
+            for i in (0..v.ty.lanes()).filter(|i| crate::sem::is_nan(v.ty, v.lane(*i))) {
+                let o = at as u32 + i as u32 * size;
+                self.split_nan |= o % size != 0;
+                a.nans.insert(o, size);
+            }
         }
         Ok(())
     }
@@ -452,10 +464,18 @@ impl Memory {
         let a = &self.allocs[&sid];
         let (data, undef) = (a.data[s..s + n].to_vec(), a.undef[s..s + n].to_vec());
         let provs: Vec<(u32, u32)> = a.provs.range(s as u32..(s + n) as u32).filter(|(o, _)| **o as usize + 8 <= s + n).map(|(o, t)| (*o, *t)).collect();
+        let nans: Vec<(u32, u32)> = nans_among(a, s, n).collect();
         let a = self.allocs.get_mut(&did).unwrap();
         a.data[d..d + n].copy_from_slice(&data);
         a.undef[d..d + n].copy_from_slice(&undef);
-        overwritten(a, d, n);
+        self.split_nan |= overwritten(a, d, n);
+        for (o, size) in nans {
+            let whole = o >= s as u32 && (o + size) as usize <= s + n && (o as usize - s + d).is_multiple_of(size as usize);
+            self.split_nan |= !whole;
+            if whole {
+                a.nans.insert(o - s as u32 + d as u32, size);
+            }
+        }
         a.provs.extend(provs.iter().map(|(o, t)| (o - s as u32 + d as u32, *t)));
         Ok(())
     }
@@ -469,7 +489,7 @@ impl Memory {
         let a = self.allocs.get_mut(&id).unwrap();
         a.data[d..d + n].fill(byte.w[0] as u8);
         a.undef[d..d + n].fill(byte.undef[0] as u8);
-        overwritten(a, d, n);
+        self.split_nan |= overwritten(a, d, n);
         Ok(())
     }
     pub fn forget(&mut self, p: &Val, len: u64) -> Res<()> {
@@ -490,6 +510,7 @@ impl Memory {
         self.touch(xi, xa, n, x.prov, Access::Read)?;
         self.touch(yi, ya, n, y.prov, Access::Read)?;
         let (p, q) = (&self.allocs[&xi], &self.allocs[&yi]);
+        self.split_nan |= nans_among(p, xa, n).chain(nans_among(q, ya, n)).next().is_some();
         if p.undef[xa..xa + n].iter().chain(&q.undef[ya..ya + n]).any(|u| *u != 0) {
             return Ok(None);
         }
@@ -505,7 +526,7 @@ impl Memory {
         let a = self.allocs.get_mut(&id).unwrap();
         a.data[at..at + bytes.len()].copy_from_slice(bytes);
         a.undef[at..at + bytes.len()].fill(0);
-        overwritten(a, at, bytes.len());
+        self.split_nan |= overwritten(a, at, bytes.len());
         Ok(())
     }
     pub fn poke_ptr(&mut self, p: u64, v: &Val) -> Res<()> {
@@ -530,18 +551,31 @@ impl Memory {
     }
 }
 
-fn overwritten(a: &mut Alloc, at: usize, n: usize) {
+fn nans_among(a: &Alloc, at: usize, n: usize) -> impl Iterator<Item = (u32, u32)> {
+    let (at, end) = (at as u32, (at + n) as u32);
+    a.nans.range(at.saturating_sub(7)..end).filter(move |(o, size)| **o + **size > at).map(|(o, size)| (*o, *size))
+}
+fn overwritten(a: &mut Alloc, at: usize, n: usize) -> bool {
     if !a.plain.is_empty() {
         a.plain[at..at + n].fill(false);
     }
+    let mut split = false;
+    if !a.nans.is_empty() {
+        let dead: Vec<(u32, u32)> = nans_among(a, at, n).collect();
+        for (o, size) in dead {
+            split |= (o as usize) < at || (o + size) as usize > at + n;
+            a.nans.remove(&o);
+        }
+    }
     if a.provs.is_empty() {
-        return;
+        return split;
     }
     let from = (at as u32).saturating_sub(7);
     let dead: Vec<u32> = a.provs.range(from..(at + n) as u32).map(|(o, _)| *o).collect();
     for o in dead {
         a.provs.remove(&o);
     }
+    split
 }
 
 impl HostMem for Memory {

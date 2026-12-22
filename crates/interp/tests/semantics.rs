@@ -312,3 +312,31 @@ fn wide_vectors_of_64_bytes() {
     let r = expr("v0: i32", "i32", "v1 = splat.i32x16 v0; v2 = reduce.add v1", &[Val::i32(5)]);
     assert_eq!(r[0], Val::i32(80));
 }
+
+#[test]
+fn a_nan_that_is_read_in_part_is_told_apart() {
+    let split = |body: &str| {
+        let src = format!("func @f(v0: ptr) {{\nb0:\n v1 = fconst.f64 0x0\n v2 = fdiv v1, v1\n v3 = fconst.f64 0x3ff0000000000000\n{body}\n ret\n}}");
+        let m = parse_module(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        verify::module(&m).unwrap();
+        diff::run(&m, m.find("f").unwrap(), &[0; 64], diff::FUZZ_LIMITS).split_nan
+    };
+    for (body, want) in [
+        (" store v2, v0", false),
+        (" store v2, v0\n v4 = load.f64 v0\n store v4, v0+8", false),
+        (" store v2, v0\n v4 = load.f64x2 v0 align 8", false),
+        (" store v3, v0\n v4 = load.i64 v0", false),
+        (" store v2, v0\n store v3, v0\n v4 = load.i64 v0", false),
+        (" store v2, v0\n v4 = load.i64 v0", true),
+        (" store v2, v0\n v4 = load.i8 v0+7", true),
+        (" store v2, v0\n v4 = load.i8 v0+8", false),
+        (" store v2, v0\n v4 = load.f64 v0+4 align 4", true),
+        (" store v2, v0\n store v3, v0+4 align 4", true),
+        (" store v2, v0+4 align 4", true),
+        (" store v2, v0\n v5 = addr v0 + 16\n v6 = iconst.i64 8\n memcopy v5, v0, v6 align 1\n v4 = load.f64 v5", false),
+        (" store v2, v0\n v5 = addr v0 + 16\n v6 = iconst.i64 8\n memcopy v5, v0, v6 align 1\n v4 = load.i32 v5", true),
+        (" store v2, v0\n v5 = addr v0 + 16\n v6 = iconst.i64 4\n memcopy v5, v0, v6 align 1", true),
+    ] {
+        assert_eq!(split(body), want, "{body}");
+    }
+}

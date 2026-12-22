@@ -26,6 +26,7 @@ pub struct Run {
     pub at: String,
     pub steps: u64,
     pub loaded_undefined: bool,
+    pub split_nan: bool,
 }
 
 pub const MISSING_SYSCALL: i64 = 1 << 20;
@@ -43,14 +44,14 @@ pub fn run(m: &Module, f: FuncId, mem: &[u8], limits: Limits) -> Run {
 fn run_after(m: &Module, f: FuncId, mem: &[u8], limits: Limits, others: [u32; 2]) -> Run {
     let mut k = match Machine::with(m, limits, Box::new(NoCalls)) {
         Ok(k) => k,
-        Err(_) => return Run { outcome: Outcome::OutOfMemory, mem: vec![], undef: vec![], trace: vec![], at: String::new(), steps: 0, loaded_undefined: false },
+        Err(_) => return Run { outcome: Outcome::OutOfMemory, mem: vec![], undef: vec![], trace: vec![], at: String::new(), steps: 0, loaded_undefined: false, split_nan: false },
     };
     k.mem.leave_out(others[0]);
     let p = k.buffer(mem, MEM_ALIGN).unwrap();
     k.mem.leave_out(others[1]);
     let (outcome, at) = k.call_located(f, &[p]);
     let (mem, undef) = k.read(p, mem.len() as u64).unwrap();
-    Run { outcome, mem, undef, trace: std::mem::take(&mut k.trace), at, steps: limits.fuel - k.fuel, loaded_undefined: k.mem.loaded_undefined }
+    Run { outcome, mem, undef, trace: std::mem::take(&mut k.trace), at, steps: limits.fuel - k.fuel, loaded_undefined: k.mem.loaded_undefined, split_nan: k.mem.split_nan }
 }
 
 pub fn val_refines(b: &Val, a: &Val) -> bool {
@@ -151,6 +152,9 @@ pub fn check_native(c: &Case, exec: Execute) -> Result<(), String> {
 }
 pub fn check_natives(c: &Case, execs: &[Execute]) -> Result<(), String> {
     let Ok(want) = well_defined(c) else { return Ok(()) };
+    if want.split_nan {
+        return Ok(());
+    }
     execs.iter().try_for_each(|exec| matches_native(c, &want, *exec))
 }
 fn matches_native(c: &Case, want: &Run, exec: Execute) -> Result<(), String> {
@@ -170,7 +174,7 @@ fn matches_native(c: &Case, want: &Run, exec: Execute) -> Result<(), String> {
     if matches!(got, Native::Trapped(_)) {
         return Ok(());
     }
-    let after = Run { outcome: want.outcome.clone(), undef: vec![0; mem.len()], mem: mem.to_vec(), trace: vec![], at: String::new(), steps: 0, loaded_undefined: false };
+    let after = Run { outcome: want.outcome.clone(), undef: vec![0; mem.len()], mem: mem.to_vec(), trace: vec![], at: String::new(), steps: 0, loaded_undefined: false, split_nan: false };
     match bytes_refine(want, &after) {
         Some(i) => Err(format!("memory differs at byte {i}: interpreter {:02x?}, native {:02x?}", &want.mem[i / 8 * 8..i / 8 * 8 + 8], &after.mem[i / 8 * 8..i / 8 * 8 + 8])),
         None => Ok(()),
