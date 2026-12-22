@@ -502,10 +502,16 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             let incremental = || {
                 let mut compiler = command(&COMPILER, &dir, &[]);
                 compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
-                if seed % 4 == 3 {
-                    compiler.env("DREAM_UNPACKED_AT_ONCE", "1");
+                match seed % 4 {
+                    1 => _ = compiler.env("DREAM_REFRESH", "always"),
+                    3 => _ = compiler.env("DREAM_UNPACKED_AT_ONCE", "1"),
+                    _ => {}
                 }
-                build_with(compiler, &dir, how, "--cache=store", "program")
+                let built = build_with(compiler, &dir, how, "--cache=store", "program");
+                if seed % 4 == 1 {
+                    wait_for_new_states(&dir);
+                }
+                built
             };
             let (clean, first) = std::thread::scope(|s| {
                 let first = s.spawn(incremental);
@@ -524,7 +530,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             }
             last = now;
         }
-        std::fs::remove_dir_all(&dir).unwrap();
+        remove(&dir);
     };
     par_for(cases, 1, |case| {
         if failed.lock().unwrap().len() < FAILURES && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(case))).is_err() {
@@ -538,6 +544,17 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
     let quick = quick.into_inner() as f64 / (accepted + rejected) as f64;
     println!("{name}: {accepted} accepted, {rejected} rejected, {quick:.2} took over the last state");
     quick
+}
+
+fn remove(dir: &Path) {
+    while std::fs::remove_dir_all(dir).is_err() && dir.exists() {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn wait_for_new_states(dir: &Path) {
+    let files = std::fs::read_dir(dir.join("store")).into_iter().flatten().flatten().map(|e| e.path());
+    files.filter(|p| p.extension().is_some_and(|x| x == "next")).for_each(|p| _ = std::fs::File::open(p).map(|f| f.lock()));
 }
 
 fn in_a_file(edit: impl Fn(&mut Rng, &str) -> String + Sync) -> impl Fn(&mut Rng, &mut Sources) + Sync {
@@ -591,7 +608,7 @@ fn a_proof_is_only_reused_while_everything_it_rests_on_is_the_same() {
             }
         }
     });
-    std::fs::remove_dir_all(&root).unwrap();
+    remove(&root);
 }
 
 #[test]
@@ -650,7 +667,7 @@ fn a_branch_taken_over_from_the_last_build_is_as_long_as_in_a_clean_one() {
         assert!(clean.code == Some(0), "{}", clean.describe());
         assert!(reused == clean, "incremental: {}\nclean: {}", reused.describe(), clean.describe());
     }
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -714,7 +731,7 @@ fn builds_that_share_a_store_and_builds_that_are_killed_disturb_no_other() {
             assert!(reused == clean && clean.code == Some(0), "worker {worker}, step {step}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
         }
     });
-    std::fs::remove_dir_all(&root).unwrap();
+    remove(&root);
 }
 
 #[test]
@@ -743,7 +760,7 @@ fn builds_that_write_the_same_program_leave_the_whole_result_of_one_of_them() {
             std::fs::remove_file(dir.join("program")).unwrap();
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -781,7 +798,7 @@ fn builds_with_a_damaged_store_equal_clean_builds() {
             std::fs::write(&store, bytes).unwrap();
         }
     });
-    std::fs::remove_dir_all(&root).unwrap();
+    remove(&root);
 }
 
 #[test]
@@ -804,7 +821,7 @@ fn another_compiler_takes_nothing_from_the_store() {
     let clean = build(&dir, MODES[1], "--no-cache", "clean");
     assert!(build(&dir, MODES[1], "--cache=store", "program") == clean);
     assert!(build_with(command(&newer, &dir, &[]), &dir, MODES[1], "--cache=store", "program") == clean);
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -826,7 +843,7 @@ fn only_what_an_edit_touches_is_proven_again() {
     assert!(checks(&|i| unit(i, if i == 50 { " + 1" } else { "" })) < 10);
     assert!(checks(&|i| unit(i, "").replace("fn make_60(n: u32)", "fn make_60(n: u32, m: u32)").replace("make_60(7)", "make_60(7, 1)")) < 10);
     assert!(checks(&|i| if i == 70 { format!("fn new() {{}}\n{}", unit(i, "")) } else { unit(i, "") }) < 10);
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -848,7 +865,7 @@ fn warnings_are_repeated_and_a_failed_build_keeps_the_proofs_that_held() {
     assert!(built && checks.unwrap() < 5 && warned, "{text}");
     let (built, checks, warned, text) = run("");
     assert!(built && checks.is_none() && warned, "{text}");
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 const LIVELY: &str = "struct Pair { a: i64, b: i64 }
@@ -949,7 +966,7 @@ fn small_edits(name: &str, how: &[&str]) {
             assert_eq!(clean.code == Some(0), step == 1 || step == 3 || !failing.contains(&what), "{what}, step {step}: {}", clean.describe());
         }
     });
-    std::fs::remove_dir_all(&root).unwrap();
+    remove(&root);
 }
 
 const ITEM_EDITS: [(&str, bool, &str, &str, &str); 17] = [
@@ -1063,10 +1080,55 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
                 assert!(reused == clean, "{what}, {how:?}, step {step} of {order}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
                 assert!(reused.quick || step == 0 || !is_quick, "{what}, {how:?}, step {step} of {order}: everything was compiled again");
             }
-            std::fs::remove_dir_all(dir.join("store")).unwrap();
+            remove(&dir.join("store"));
         }
     });
-    std::fs::remove_dir_all(&root).unwrap();
+    remove(&root);
+}
+
+const FOUND_BY_FUZZING: [(&str, &str, &str); 1] = [(
+    "a function with functions in it was in front of a function that is read again",
+    "fn get<T>(xs: [T], i: usize) -> T
+    requires i < xs.len
+{
+}
+fn total(xs: [u32]) -> u32 {
+fn complete_search<T: Ord>(xs: [T], key: T) -> Option<usize>
+fn get<T>(xs: [T], i: usize) -> T
+    requires i < xs.len
+}
+fn skewed(a: Stats, b: Stats) -> Stats {
+}
+",
+    "fn get<T>(xs: [T], i: usize) -> T
+fn get>T>(xs: [T], i: usize) -> T
+    requires i < xs.len
+{
+}
+fn complete_search<T: Ord>(xs: [T], key: T) -> Option<usize>
+fn get<T>(xs: [T], i: usize) -> T
+    requires i < xs.len
+{
+}
+fn skewed(a: Stats, b: Stats) -> Stats {
+}
+",
+)];
+
+#[test]
+fn edits_that_once_differed_equal_clean_builds() {
+    let root = fresh("edits-found");
+    for (what, before, after) in FOUND_BY_FUZZING {
+        for how in ITEM_MODES {
+            save(&root, &vec![("main.dream".into(), before.to_owned())]);
+            build(&root, how, "--cache=store", "program");
+            save(&root, &vec![("main.dream".into(), after.to_owned())]);
+            let (clean, reused) = (build(&root, how, "--no-cache", "clean"), build(&root, how, "--cache=store", "program"));
+            assert!(reused == clean, "{what}, {how:?}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+        }
+        remove(&root.join("store"));
+    }
+    remove(&root);
 }
 
 #[test]
@@ -1098,5 +1160,5 @@ fn a_damaged_state_is_not_used() {
         assert!(reused == clean && clean.code == Some(0), "round {round}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
         assert!(!reused.quick || round % 6 == 3, "round {round}");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
