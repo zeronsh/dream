@@ -1,0 +1,41 @@
+global $data align 16 x0100000002000000040000001727000001000000020000000100000002000000
+
+func @times(v0: i32, v1: i32) -> i32 law associative alike law name 1 {
+b0:
+  v2 = zext.i64 v0
+  v3 = zext.i64 v1
+  v4 = mul v2, v3
+  v5 = iconst.i64 10007
+  v6 = urem v4, v5
+  v7 = iconst.i64 0
+  v8 = cmp.ne v6, v7
+  check.bounds v8
+  v9 = trunc.i32 v6
+  ret v9
+}
+
+func @product(v0: ptr, v1: i64) -> i32 noinline {
+b0:
+  v2 = iconst.i32 1
+  v3 = iconst.i64 0
+  jump b1(v2, v3)
+b1(v4: i32, v5: i64):
+  v6 = addr v0 + v5 * 4 + 0
+  v7 = load.i32 v6 + 0 align 4
+  v8 = call @times(v4, v7)
+  v9 = iconst.i64 1
+  v10 = add v5, v9
+  v11 = cmp.ult v10, v1
+  br v11, b1(v8, v10), b2
+b2:
+  ret v8
+}
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = global $data+0
+  v2 = iconst.i64 40000
+  v3 = call @product(v1, v2)
+  v4 = zext.i64 v3
+  ret v4
+}

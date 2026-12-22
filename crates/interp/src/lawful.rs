@@ -70,6 +70,14 @@ const LAWS: &[Law] = &[
         unit: "",
         body: "v2 = zext.i64 v0\n v3 = zext.i64 v1\n v4 = mul v2, v3\n v5 = iconst.i64 10007\n v6 = urem v4, v5\n v7 = trunc.i32 v6\n ret v7",
     },
+    Law {
+        name: "units",
+        ty: "i32",
+        parts: 1,
+        laws: "law associative alike law commutative alike",
+        unit: "",
+        body: "v2 = zext.i64 v0\n v3 = zext.i64 v1\n v4 = mul v2, v3\n v5 = iconst.i64 251\n v6 = urem v4, v5\n v7 = iconst.i64 0\n v8 = cmp.ne v6, v7\n check.bounds v8\n v9 = trunc.i32 v6\n ret v9",
+    },
     Law { name: "bits", ty: "i64", parts: 2, laws: "law associative law commutative", unit: "law left_identity law identity 0 -1", body: "v4 = xor v0, v2\n v5 = and v1, v3\n ret v4, v5" },
 ];
 
@@ -164,6 +172,8 @@ pub fn generate(seed: u64) -> Case {
         _ = writeln!(t.s, "func @{}({}) -> {rets} {} {unit} law name {} {{\nb0:\n {}\n}}\n", l.name, params.join(", "), l.laws, 100 + l.parts, l.body);
     }
     let count = t.r.pick(&[1i64, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65, 66, 97, 129, 130, 160]);
+    let fails = used.iter().any(|l| l.body.contains("check") || l.body.contains("ck."));
+    let count = if fails && t.r.chance(25) { t.r.pick(&[3000, 20000]) } else { count };
     let nested = t.r.chance(20);
     let rets: Vec<String> = used.iter().flat_map(|l| vec![l.ty.to_string(); l.parts]).chain(["i64".to_string()]).collect();
     let (ptrs, results) = (t.r.pick(&["ptr nonnull", "ptr readonly nonnull", "ptr noalias nonnull"]), rets.join(", "));

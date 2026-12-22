@@ -2,6 +2,7 @@ use super::Op;
 use super::find::{Reduction, Site, args_of};
 use crate::clone::Cloner;
 use crate::loops::edit::*;
+use crate::loops::licm::speculative;
 use crate::loops::poly::Poly;
 use crate::loops::scev::{Nest, Scev, edge_args, emit_poly, emit_trip};
 use crate::loops::unroll::forget_local;
@@ -78,7 +79,20 @@ fn copy(f: &mut Function, site: &Site) -> Cloner {
     c.region(f, &site.blocks);
     let blocks: Vec<Block> = site.blocks.iter().map(|b| c.block(*b)).collect();
     forget_local(f, &blocks, site.depth);
+    if site.fails().some() {
+        blocks.iter().for_each(|b| run_ahead(f, *b));
+    }
     c
+}
+
+fn run_ahead(f: &mut Function, b: Block) {
+    for i in f.blocks[b].insts.clone() {
+        match &mut f.insts[i].op {
+            Inst::Load(.., m) => *m = speculative(*m),
+            op @ (Inst::Assume(_) | Inst::Valid(..)) => *op = Inst::Nop,
+            _ => {}
+        }
+    }
 }
 
 fn first_call_gives_its_argument(f: &mut Function, site: &Site, c: &Cloner, which: usize) {

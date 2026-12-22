@@ -1,6 +1,6 @@
 use crate::alias::{Pointers, Root};
 use crate::pm::Body;
-use crate::summary::{Summary, Touch};
+use crate::summary::{Codes, Summary, Touch};
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
 
@@ -49,7 +49,7 @@ fn touch(ptrs: &Pointers, v: Value, write: bool) -> Touch {
 fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, has_loops: bool) -> Summary {
     let (f, cx) = (&body.f, body.cx);
     let captures = (0..f.sig.params.len() as u32).fold(0u64, |m, k| if ptrs.is_captured(Root::Param(k)) { m | 1u64.checked_shl(k).unwrap_or(0) } else { m });
-    let mut s = Summary { reads: Touch::Nothing, writes: Touch::Nothing, captures, io: false, traps: false, diverges: has_loops, returns: false, removable: false };
+    let mut s = Summary { reads: Touch::Nothing, writes: Touch::Nothing, captures, io: false, fails: Codes::default(), diverges: has_loops, returns: false, removable: false };
     let call = |s: &mut Summary, c: Callee, args: dream_base::List<Value>| {
         let Callee::Func(g) = c else {
             let returns = s.returns;
@@ -67,7 +67,7 @@ fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, has_loops: bool) -> Summar
         s.reads = s.reads.union(through(t.reads, false));
         s.writes = s.writes.union(if cx.m.decls[g].attrs.pure_ { Touch::Nothing } else { through(t.writes, true) });
         s.io |= t.io;
-        s.traps |= t.traps;
+        s.fails = s.fails.union(t.fails);
         s.diverges |= t.diverges;
     };
     for &b in &cfg.rpo {
@@ -85,7 +85,8 @@ fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, has_loops: bool) -> Summar
                 }
                 Inst::MemEq(p, q, _) | Inst::MemCmp(p, q, _) => s.reads = s.reads.union(touch(ptrs, p, false)).union(touch(ptrs, q, false)),
                 Inst::Call(c, l) => call(&mut s, c, l),
-                Inst::Check(..) | Inst::Ck(..) => s.traps = true,
+                Inst::Check(_, c) => s.fails = s.fails.union(Codes::of(c)),
+                Inst::Ck(..) => s.fails = s.fails.union(Codes::of(TrapCode::Overflow)),
                 Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_) => {}
                 Inst::ThreadPtr => s.reads = Touch::Anything,
                 _ if op.has_effect() => {
@@ -103,11 +104,11 @@ fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, has_loops: bool) -> Summar
                 call(&mut s, callee, args);
                 s.returns = true;
             }
-            Term::Trap(_) => s.traps = true,
+            Term::Trap(c) => s.fails = s.fails.union(Codes::of(c)),
             _ => {}
         }
     }
-    s.removable = !s.io && !s.traps && !s.diverges && s.returns && s.writes == Touch::Nothing;
+    s.removable = !s.io && !s.fails.some() && !s.diverges && s.returns && s.writes == Touch::Nothing;
     s
 }
 

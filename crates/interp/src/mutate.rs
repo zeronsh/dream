@@ -23,7 +23,7 @@ pub fn mutate(m: &mut Module, r: &mut Rng, changes: usize) {
 }
 
 fn change(m: &mut Module, r: &mut Rng) -> bool {
-    let ids: Vec<FuncId> = m.bodies.ids().filter(|f| m.bodies[*f].is_some()).collect();
+    let ids: Vec<FuncId> = m.bodies.ids().filter(|f| m.bodies[*f].is_some() && m.decls[*f].attrs.laws.hold == 0).collect();
     let id = r.pick(&ids);
     if r.chance(8) {
         return promise(m, id, r);

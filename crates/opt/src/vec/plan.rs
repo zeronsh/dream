@@ -1126,21 +1126,7 @@ impl<'a> Planner<'a, '_> {
         if m.shape == Shape::Gather && m.stride == 0 {
             return None;
         }
-        if let Some(k) = p.trip.known {
-            if m.stride.unsigned_abs() as u128 * k as u128 > i64::MAX as u128 {
-                return None;
-            }
-            let mut ends = [m.loc, m.loc];
-            ends[0].addr = m.base;
-            ends[1].addr = m.base.plus(m.stride.wrapping_mul(k as i64 - 1));
-            if ends.iter().all(|e| self.alias.dereferenceable(self.f(), e)) {
-                return Some(m.loc.root);
-            }
-        }
-        let last = last_value(&m.base, m.stride, &p.trip)?;
-        let (lo, hi) = if m.stride >= 0 { (m.base, last) } else { (last, m.base) };
-        let ptr = self.s.mapped(self.l, &lo, &hi, Some((m.stride.unsigned_abs(), &p.trip)), m.ty.bytes())?;
-        Some(self.alias.root[ptr])
+        covers(&mut self.s, &self.alias, self.l, &Loc { addr: m.base, ..m.loc }, m.stride, &p.trip, m.ty.bytes())
     }
     fn owns(&self, p: &Plan, m: &MemOp) -> bool {
         let f = self.f();

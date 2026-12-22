@@ -234,8 +234,10 @@ impl Memory {
                 a.stamps[at..at + len].fill(*now);
             }
         }
+        let owner = a.guards.iter().filter(|g| g.kind == GuardKind::Exclusive && tag != 0 && Self::descends(tags, tag, g.tag)).map(|g| g.frame).max();
         for g in &mut a.guards {
             let child = tag != 0 && Self::descends(tags, tag, g.tag);
+            let lent = owner.is_some_and(|o| o > g.frame);
             match g.kind {
                 GuardKind::Context if child => {
                     if at < g.base || at + len > g.base + g.state.len() {
@@ -261,7 +263,7 @@ impl Memory {
                         }
                     }
                 }
-                GuardKind::ReadOnly if write => {
+                GuardKind::ReadOnly if write || lent && child => {
                     if child {
                         return ub("write through a readonly parameter");
                     }
@@ -289,7 +291,7 @@ impl Memory {
                         }
                     }
                 }
-                GuardKind::Invariant if write => {
+                GuardKind::Invariant if write || lent => {
                     if g.window(at, len).iter().any(|s| *s != 0) {
                         return ub("invariant violated: an invariant location is written while the function runs");
                     }
@@ -312,6 +314,10 @@ impl Memory {
         let alone = has(Param::NOALIAS) && !has(Param::READONLY);
         if alone && deref > 0 && !a.writable {
             return ub("a noalias parameter that is not readonly points to read-only memory");
+        }
+        let inside = deref > 0 && at.checked_add(deref as usize).is_some_and(|e| e <= a.data.len());
+        if alone && inside && a.guards.iter_mut().any(|g| g.kind == GuardKind::Invariant && g.window(at, deref as usize).iter().any(|s| *s != 0)) {
+            return ub("a noalias parameter that is not readonly points to an invariant location");
         }
         for (on, kind) in [(alone, GuardKind::Exclusive), (has(Param::NOALIAS) && !alone, GuardKind::NoAlias), (has(Param::READONLY), GuardKind::ReadOnly), (has(Param::CTX), GuardKind::Context)] {
             if on {

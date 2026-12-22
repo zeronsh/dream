@@ -1,3 +1,4 @@
+use super::alias::{Alias, Loc, Root};
 use super::poly::*;
 use super::scev::*;
 use dream_ir::cfg::LoopId;
@@ -30,6 +31,22 @@ pub fn last_value(t0: &Poly, d: i64, trip: &Trip) -> Option<Poly> {
         return None;
     }
     t0.add_scaled(&trip.num.plus(-1), d)
+}
+
+pub fn covers(s: &mut Scev, alias: &Alias, l: LoopId, first: &Loc, stride: i64, trip: &Trip, bytes: u32) -> Option<Root> {
+    if let Some(k) = trip.known {
+        if stride.unsigned_abs() as u128 * k as u128 > i64::MAX as u128 {
+            return None;
+        }
+        let last = Loc { addr: first.addr.plus(stride.wrapping_mul(k as i64 - 1)), ..*first };
+        if [first, &last].iter().all(|e| alias.dereferenceable(s.f, e)) {
+            return Some(first.root);
+        }
+    }
+    let last = last_value(&first.addr, stride, trip)?;
+    let (lo, hi) = if stride >= 0 { (first.addr, last) } else { (last, first.addr) };
+    let ptr = s.mapped(l, &lo, &hi, Some((stride.unsigned_abs(), trip)), bytes)?;
+    Some(alias.root[ptr])
 }
 
 pub fn stays_exact(s: &mut Scev, l: LoopId, a: Value, b: Value, op: CkOp, trip: Option<&Trip>) -> Safe {

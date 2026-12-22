@@ -1,6 +1,9 @@
 use super::Op;
+use crate::loops::alias::{Alias, Effect, Loc, effect_of};
+use crate::loops::checks::covers;
 use crate::loops::scev::{LoopShape, Nest, Scev, Trip, edge_args};
 use crate::pm::ModCx;
+use crate::summary::Codes;
 use dream_base::FxHashMap;
 use dream_ir::cfg::{Cfg, LoopId};
 use dream_ir::*;
@@ -31,6 +34,21 @@ impl Reduction {
 }
 
 impl Site {
+    pub fn fails(&self) -> Codes {
+        self.reds.iter().fold(Codes::default(), |c, r| c.union(r.op.fails))
+    }
+    pub fn loads_are_mapped(&self, f: &Function, n: &Nest, m: &Module) -> bool {
+        let (mut s, alias) = (Scev::new(f, n), Alias::new(f, n, m));
+        s.focus(self.l);
+        let mut fine = |b: Block, op: &Inst| {
+            let (Inst::Load(ty, .., mem), Effect::Access([Some(a), None])) = (*op, effect_of(f, op)) else { return !matches!(op, Inst::MemEq(..) | Inst::MemCmp(..) | Inst::MaskLoad(..)) };
+            let loc = alias.loc(&mut s, &a);
+            let Some((first, step)) = loc.addr.split_iter(self.l).filter(|(p, _)| n.invariant(self.l, p)) else { return false };
+            let Some(stride) = step.as_const() else { return false };
+            stride == 0 && (mem.has(Mem::DEREF) || n.cfg.dominates(b, self.shape.latch)) || covers(&mut s, &alias, self.l, &Loc { addr: first, ..loc }, stride, &self.trip, ty.bytes()).is_some()
+        };
+        self.blocks.iter().all(|b| f.blocks[*b].insts.iter().all(|i| fine(*b, &f.insts[*i].op)))
+    }
     pub fn others(&self, f: &Function) -> Vec<usize> {
         (0..f.blocks[self.shape.header].params.len()).filter(|k| !self.reds.iter().any(|r| r.at.contains(k))).collect()
     }

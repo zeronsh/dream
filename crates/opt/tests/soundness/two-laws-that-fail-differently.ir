@@ -1,0 +1,53 @@
+func @checked(v0: i32, v1: i32) -> i32 law associative alike law commutative alike law left_identity alike law right_identity alike law identity 0 law name 1 {
+b0:
+  v2 = ck.uadd v0, v1
+  ret v2
+}
+
+func @units(v0: i32, v1: i32) -> i32 law associative alike law commutative alike law name 2 {
+b0:
+  v2 = zext.i64 v0
+  v3 = zext.i64 v1
+  v4 = mul v2, v3
+  v5 = iconst.i64 251
+  v6 = urem v4, v5
+  v7 = iconst.i64 0
+  v8 = cmp.ne v6, v7
+  check.bounds v8
+  v9 = trunc.i32 v6
+  ret v9
+}
+
+func @reduce(v0: ptr readonly nonnull, v1: i64) -> i32, i32 noinline {
+b0:
+  v2 = iconst.i32 -128
+  v3 = iconst.i32 1
+  v4 = iconst.i64 0
+  jump b1(v2, v3, v4)
+b1(v5: i32, v6: i32, v7: i64):
+  v8 = iconst.i32 2
+  v9 = call @checked(v5, v8)
+  v10 = addr v0 + v7 * 4 + 0
+  v11 = load.i32 v10 + 0 align 4
+  v12 = trunc.i32 v7
+  v13 = add v11, v12
+  v14 = iconst.i32 70
+  v15 = add v13, v14
+  v16 = call @units(v6, v15)
+  v17 = iconst.i64 1
+  v18 = add v7, v17
+  v19 = cmp.ult v18, v1
+  br v19, b1(v9, v16, v18), b2
+b2:
+  ret v9, v16
+}
+
+func @main(v0: ptr nonnull deref 512 align 32) -> i64 export {
+b0:
+  v1 = iconst.i64 128
+  valid v0, v1 * 4
+  v2, v3 = call @reduce(v0, v1)
+  v4 = add v2, v3
+  v5 = zext.i64 v4
+  ret v5
+}

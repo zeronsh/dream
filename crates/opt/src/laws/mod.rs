@@ -9,7 +9,7 @@ use crate::loops::scev::{Nest, Scev};
 use crate::loops::{canon, unroll};
 use crate::pipeline;
 use crate::pm::{Body, Change, ModCx, Pass};
-use crate::summary::{Summary, Touch};
+use crate::summary::{Codes, Summary, Touch};
 use crate::vec::Costs;
 use dream_ir::*;
 use find::{Site, sites};
@@ -27,7 +27,7 @@ pub struct Op {
     pub g: FuncId,
     pub laws: Laws,
     pub n: usize,
-    pub traps: bool,
+    pub fails: Codes,
 }
 
 pub fn quiet(s: &Summary) -> bool {
@@ -44,10 +44,11 @@ impl Op {
         }
         let closed = (0..n).all(|k| d.sig.params[k].ty == d.sig.rets[k] && d.sig.params[n + k].ty == d.sig.rets[k]);
         let s = cx.summary(g);
-        (closed && quiet(s)).then_some(Op { g, laws: d.attrs.laws, n, traps: s.traps })
+        (closed && quiet(s)).then_some(Op { g, laws: d.attrs.laws, n, fails: s.fails })
     }
     pub fn may(&self, wanted: u8) -> bool {
-        self.laws.usable(wanted, self.traps)
+        let reorders = wanted & (Laws::ASSOCIATIVE | Laws::COMMUTATIVE) != 0;
+        self.laws.usable(wanted, self.fails.some()) && !(reorders && self.fails.several())
     }
 }
 
@@ -159,7 +160,7 @@ fn effects(b: &Body, site: &Site) -> Effects {
                 Inst::Call(Callee::Func(g), _) => {
                     let s = b.cx.summary(g);
                     seen(match quiet(s) {
-                        true if s.traps => Effects::Traps,
+                        true if s.fails.some() => Effects::Traps,
                         true => Effects::None,
                         false => Effects::Other,
                     });
@@ -176,8 +177,7 @@ fn effects(b: &Body, site: &Site) -> Effects {
 
 fn apply(b: &Body, n: &Nest, site: &Site, f: &mut Function) -> bool {
     let effects = effects(b, site);
-    let traps = site.reds.iter().any(|r| r.op.traps);
-    if traps && effects > Effects::Loads {
+    if site.fails().some() && effects > Effects::Loads || site.fails().several() {
         return false;
     }
     if site.trip.known.is_some_and(|k| k < split::CHAINS as u64) {
@@ -188,6 +188,9 @@ fn apply(b: &Body, n: &Nest, site: &Site, f: &mut Function) -> bool {
     }
     let innermost = n.shape[site.l].as_ref().is_some_and(|s| s.innermost);
     if !innermost || b.cx.inliner.is_none() || site.reds.iter().any(|r| !r.every_turn && !r.has_unit()) {
+        return false;
+    }
+    if site.fails().some() && effects == Effects::Loads && !site.loads_are_mapped(f, n, b.cx.m) {
         return false;
     }
     let as_it_is = tried(b, f.clone());

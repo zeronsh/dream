@@ -52,7 +52,7 @@ pub fn rewrite(body: &mut Body) -> bool {
                 key.rotate_left(results.len());
             }
             let earlier = c.seen.get(&(g, key.clone())).and_then(|all| all.iter().find(|e| cfg.dominates(e.0, b))).map(|e| e.1.clone());
-            let new = earlier.map(New::Values).or_else(|| undone(f, cx.m, g, &args, cx.summary(g).traps)).or_else(|| simpler(f, &c, &loops, b, &op?, &args));
+            let new = earlier.map(New::Values).or_else(|| undone(f, cx.m, g, &args, cx.summary(g).fails.some())).or_else(|| simpler(f, &c, &loops, b, &op?, &args));
             let Some(new) = new else {
                 c.seen.entry((g, key)).or_default().push((b, results));
                 continue;

@@ -1,4 +1,5 @@
 use dream_ir::FuncId;
+use dream_ir::TrapCode;
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -17,20 +18,38 @@ impl Touch {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Codes(u16);
+impl Codes {
+    pub const ANY: Codes = Codes(u16::MAX);
+    pub fn of(c: TrapCode) -> Codes {
+        Codes(1 << c as u16)
+    }
+    pub fn union(self, o: Codes) -> Codes {
+        Codes(self.0 | o.0)
+    }
+    pub fn some(self) -> bool {
+        self.0 != 0
+    }
+    pub fn several(self) -> bool {
+        self.0.count_ones() > 1
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Summary {
     pub reads: Touch,
     pub writes: Touch,
     pub captures: u64,
     pub io: bool,
-    pub traps: bool,
+    pub fails: Codes,
     pub diverges: bool,
     pub returns: bool,
     pub removable: bool,
 }
 impl Summary {
     pub const UNKNOWN: Summary =
-        Summary { reads: Touch::Anything, writes: Touch::Anything, captures: u64::MAX, io: true, traps: true, diverges: true, returns: true, removable: false };
+        Summary { reads: Touch::Anything, writes: Touch::Anything, captures: u64::MAX, io: true, fails: Codes::ANY, diverges: true, returns: true, removable: false };
 }
 
 #[derive(Clone, Default)]
