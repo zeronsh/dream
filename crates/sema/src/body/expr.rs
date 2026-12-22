@@ -955,7 +955,7 @@ impl<'a> Fcx<'a> {
         match self.ast.exprs[e].kind {
             E::Interp(parts) => {
                 let span = self.ast.exprs[e].span;
-                let v = self.interp(parts, self.early.is_none(), NO, span);
+                let v = self.interp(parts, true, NO, span);
                 self.coerce(v, to)
             }
             E::Paren(x) => self.scratch_interp(x, to),
