@@ -2,6 +2,7 @@ use crate::body::Body;
 use crate::ty::{Mode, Ty, Tys};
 use crate::{Intrinsic, LocalId};
 use dream_base::{FxHashMap, Hash128, IndexVec, Span, Symbol, newtype_index};
+use std::sync::Mutex;
 
 newtype_index!(pub struct DefId, "d");
 
@@ -31,6 +32,96 @@ pub struct Def {
     pub hash: Hash128,
 }
 
+#[derive(Clone, Debug)]
+pub struct DefMap<T> {
+    slots: Vec<u32>,
+    entries: Vec<(DefId, T)>,
+}
+impl<T> Default for DefMap<T> {
+    fn default() -> Self {
+        DefMap { slots: vec![], entries: vec![] }
+    }
+}
+impl<T> DefMap<T> {
+    #[inline]
+    fn slot(&self, d: DefId) -> Option<usize> {
+        self.slots.get(d.0 as usize).filter(|s| **s != u32::MAX).map(|s| *s as usize)
+    }
+    #[inline]
+    pub fn get(&self, d: &DefId) -> Option<&T> {
+        self.slot(*d).map(|s| &self.entries[s].1)
+    }
+    pub fn get_mut(&mut self, d: &DefId) -> Option<&mut T> {
+        self.slot(*d).map(|s| &mut self.entries[s].1)
+    }
+    pub fn contains_key(&self, d: &DefId) -> bool {
+        self.slot(*d).is_some()
+    }
+    pub fn insert(&mut self, d: DefId, v: T) -> Option<T> {
+        if let Some(s) = self.slot(d) {
+            return Some(std::mem::replace(&mut self.entries[s].1, v));
+        }
+        if self.slots.len() <= d.0 as usize {
+            self.slots.resize(d.0 as usize + 1, u32::MAX);
+        }
+        self.slots[d.0 as usize] = self.entries.len() as u32;
+        self.entries.push((d, v));
+        None
+    }
+    pub fn or_default(&mut self, d: DefId) -> &mut T
+    where
+        T: Default,
+    {
+        if self.slot(d).is_none() {
+            self.insert(d, T::default());
+        }
+        self.get_mut(&d).unwrap()
+    }
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&DefId, &T)> {
+        self.entries.iter().map(|(d, t)| (d, t))
+    }
+    pub fn keys(&self) -> impl ExactSizeIterator<Item = &DefId> {
+        self.entries.iter().map(|(d, _)| d)
+    }
+    pub fn values(&self) -> impl ExactSizeIterator<Item = &T> {
+        self.entries.iter().map(|(_, t)| t)
+    }
+    pub fn values_mut(&mut self) -> impl ExactSizeIterator<Item = &mut T> {
+        self.entries.iter_mut().map(|(_, t)| t)
+    }
+}
+impl<T> std::ops::Index<&DefId> for DefMap<T> {
+    type Output = T;
+    #[inline]
+    fn index(&self, d: &DefId) -> &T {
+        self.get(d).unwrap_or_else(|| panic!("no entry for {d:?}"))
+    }
+}
+
+type ImplKey = (DefId, Ty, Tys);
+type ImplAnswer = Option<(DefId, Tys)>;
+#[derive(Default)]
+pub struct ImplCache {
+    shards: [Mutex<FxHashMap<ImplKey, ImplAnswer>>; 16],
+}
+impl ImplCache {
+    fn shard(&self, k: &ImplKey) -> &Mutex<FxHashMap<ImplKey, ImplAnswer>> {
+        &self.shards[(k.0.0 ^ k.1.0) as usize % 16]
+    }
+    pub fn get(&self, k: &ImplKey) -> Option<ImplAnswer> {
+        self.shard(k).lock().unwrap().get(k).copied()
+    }
+    pub fn put(&self, k: ImplKey, v: ImplAnswer) {
+        self.shard(&k).lock().unwrap().insert(k, v);
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Generics {
     pub params: Vec<GenericParam>,
@@ -46,7 +137,7 @@ pub struct GenericParam {
 pub enum GenericKind {
     Type,
     Const(Ty),
-    Implicit,
+    Implicit(Ty),
     Errors,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -149,7 +240,7 @@ pub enum ImplOf {
 #[derive(Clone, Debug)]
 pub struct Law {
     pub proven: bool,
-    pub shape: Option<LawShape>,
+    pub shapes: Vec<LawShape>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LawShape {
@@ -173,17 +264,19 @@ impl Lang {
 #[derive(Default)]
 pub struct Program {
     pub defs: IndexVec<DefId, Def>,
-    pub adts: FxHashMap<DefId, Adt>,
-    pub fns: FxHashMap<DefId, FnSig>,
-    pub traits: FxHashMap<DefId, Trait>,
-    pub services: FxHashMap<DefId, Service>,
-    pub impls: FxHashMap<DefId, Impl>,
-    pub impls_of_trait: FxHashMap<DefId, Vec<DefId>>,
-    pub impls_of_service: FxHashMap<DefId, Vec<DefId>>,
-    pub consts: FxHashMap<DefId, Ty>,
-    pub laws: FxHashMap<DefId, Law>,
+    pub adts: DefMap<Adt>,
+    pub fns: DefMap<FnSig>,
+    pub traits: DefMap<Trait>,
+    pub services: DefMap<Service>,
+    pub impls: DefMap<Impl>,
+    pub impls_of_trait: DefMap<Vec<DefId>>,
+    pub impls_of_service: DefMap<Vec<DefId>>,
+    pub impl_index: FxHashMap<(DefId, u64), Vec<DefId>>,
+    pub impl_cache: ImplCache,
+    pub consts: DefMap<Ty>,
+    pub laws: DefMap<Law>,
     pub bodies: IndexVec<DefId, Option<Box<Body>>>,
-    pub opaque: FxHashMap<DefId, OpaqueIter>,
+    pub opaque: DefMap<OpaqueIter>,
     pub tests: Vec<DefId>,
     pub main: Option<DefId>,
     pub lang: Lang,

@@ -244,8 +244,23 @@ impl Ty {
         Ty::new(TyKind::Param(i, name))
     }
     pub fn func(kind: FnKind, params: &[(Mode, Ty)], ret: Ty, needs: &[Ty], fails: &[Ty]) -> Ty {
-        let key = FnTy { kind, params: Box::leak(params.to_vec().into_boxed_slice()), ret, needs: intern_tys(needs), fails: error_list(fails) };
-        Ty::new(TyKind::Fn(Box::leak(Box::new(key))))
+        static FNS: LazyLock<Mutex<FxHashMap<u64, Vec<&'static FnTy>>>> = LazyLock::new(Mutex::default);
+        let (needs, fails) = (intern_tys(needs), error_list(fails));
+        let mut h = dream_base::hash::FxHasher::default();
+        (kind, params, ret, needs, fails).hash(&mut h);
+        let mut g = FNS.lock().unwrap();
+        let bucket = g.entry(h.finish()).or_default();
+        let same = |f: &&&'static FnTy| f.kind == kind && f.params == params && f.ret == ret && f.needs == needs && f.fails == fails;
+        let ft: &'static FnTy = match bucket.iter().find(same) {
+            Some(f) => f,
+            None => {
+                let f: &'static FnTy = Box::leak(Box::new(FnTy { kind, params: Box::leak(params.to_vec().into_boxed_slice()), ret, needs, fails }));
+                bucket.push(f);
+                f
+            }
+        };
+        drop(g);
+        Ty::new(TyKind::Fn(ft))
     }
     pub fn error_set(ts: &[Ty]) -> Ty {
         Ty::new(TyKind::ErrorSet(error_list(ts)))

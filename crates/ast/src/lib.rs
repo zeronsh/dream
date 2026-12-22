@@ -279,6 +279,7 @@ pub enum ExprKind {
     Array(List<ExprId>),
     Repeat(ExprId, ExprId),
     Paren(ExprId),
+    Move(ExprId),
     Block { stmts: List<Stmt>, tail: ExprId },
     If { cond: ExprId, then: ExprId, els: ExprId },
     Match { scrut: ExprId, mode: Mode, arms: List<Arm> },

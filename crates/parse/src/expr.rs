@@ -454,7 +454,10 @@ impl Parser<'_> {
             Pipe | PipePipe => return self.closure(false, false),
             KwMove => {
                 self.bump();
-                return self.closure(true, false);
+                if matches!(self.peek(), LBrace | Pipe | PipePipe) {
+                    return self.closure(true, false);
+                }
+                ExprKind::Move(self.unary()?)
             }
             KwQuote => {
                 self.bump();
