@@ -4,6 +4,7 @@ use std.bytes.{copy_back}
 use std.checksum.crc32_more
 use std.fmt.{Display, Fmt}
 use std.option.Option
+use std.os.{File, IoError}
 use std.vec.Vec
 
 const WINDOW: usize = 32768
@@ -69,6 +70,7 @@ enum Part {
     Stored
     Coded
     Trailer
+    Between
     Done
 }
 
@@ -230,12 +232,24 @@ const FIXED_LENGTHS: [u8; 288] = comptime fixed_lengths()
 
 pub struct Gunzip {
     data: [u8]
+    core: Inflater
+}
+
+pub struct GunzipStream {
+    held: Vec<u8> = []
+    ended: bool = false
+    core: Inflater
+}
+
+struct Inflater {
     bits: Bits = Bits {}
     out: Vec<u8> = []
+    from: usize = 0
     to: usize = 0
     summed: usize = 0
     part: Part = Member
     last: bool = false
+    padded: bool = false
     left: usize = 0
     checksum: u32 = 0
     size: u32 = 0
@@ -245,55 +259,142 @@ pub struct Gunzip {
     given: usize = 0
 }
 
+const MAGIC: [u8; 3] = [0x1f, 0x8b, 8]
+
 pub fn is_gzip(data: [u8]) -> bool { data.len >= 3 && data[0] == 0x1f && data[1] == 0x8b }
 
 impl Gunzip {
     pub fn new(data: [u8]) -> Gunzip
         needs Alloc
     {
-        Gunzip {
-            data
+        Gunzip { data, core: Inflater.new() }
+    }
+
+    pub fn next(mut self) -> [u8]
+        fails GzipError
+    {
+        self.core.begin()
+        self.core.run(self.data, true)?
+        self.core.end()
+    }
+
+    pub fn read(mut self, mut into: [u8]) -> usize
+        fails GzipError
+    {
+        if self.core.given == self.core.to { self.core.keep(self.next()?.len) }
+        self.core.hand_out(mut into)
+    }
+}
+
+impl GunzipStream {
+    pub fn new() -> GunzipStream
+        needs Alloc
+    {
+        GunzipStream { core: Inflater.new() }
+    }
+
+    pub fn next(mut self, file: File) -> [u8]
+        needs Fs, Alloc
+        fails IoError, GzipError
+    {
+        self.core.begin()
+        while !self.core.run(self.held, self.ended)? {
+            self.core.forget_read(mut self.held)
+            self.ended = Fs.read_more(file, mut self.held)? == 0
+        }
+        self.core.end()
+    }
+
+    pub fn read(mut self, file: File, mut into: [u8]) -> usize
+        needs Fs, Alloc
+        fails IoError, GzipError
+    {
+        if self.core.given == self.core.to { self.core.keep(self.next(file)?.len) }
+        self.core.hand_out(mut into)
+    }
+
+    pub fn push(mut self, bytes: [u8])
+        needs Alloc
+    {
+        self.core.forget_read(mut self.held)
+        self.held.extend(bytes)
+    }
+
+    pub fn finish(mut self) { self.ended = true }
+
+    pub fn next_pushed(mut self) -> Option<[u8]>
+        fails GzipError
+    {
+        self.core.begin()
+        let done = self.core.run(self.held, self.ended)?
+        let part = self.core.end()
+        if done || part.len > 0 { Some(part) } else { None }
+    }
+}
+
+impl Inflater {
+    fn new() -> Inflater
+        needs Alloc
+    {
+        Inflater {
             out: [0; WINDOW + ROOM + SLACK]
             literals: [0; LITERAL_SLOTS]
             distances: [0; DISTANCE_SLOTS]
         }
     }
 
-    pub fn next(mut self) -> [u8]
-        fails GzipError
-    {
+    fn begin(mut self) {
         if self.to > WINDOW {
             self.out.copy_within(self.to - WINDOW, WINDOW, 0)
             self.to = WINDOW
             self.summed = WINDOW
         }
-        let start = self.to
-        if self.trouble is Some(e) { fail e }
-        while !(self.part is Done) && self.to < WINDOW + ROOM {
-            self.step() catch {
-                e => {
-                    if self.to == start { fail e }
-                    self.trouble = Some(e)
-                    break
-                }
-            }
-        }
-        self.sum()
-        self.given = self.to
-        self.out[start..self.to]
+        self.from = self.to
     }
 
-    pub fn read(mut self, mut into: [u8]) -> usize
-        fails GzipError
-    {
-        if self.given == self.to {
-            let n = self.next()?.len
-            self.given = self.to - n
-        }
+    fn end(mut self) -> [u8] {
+        self.sum()
+        self.given = self.to
+        self.out[self.from..self.to]
+    }
+
+    fn keep(mut self, count: usize) { self.given = self.to - count }
+
+    fn hand_out(mut self, mut into: [u8]) -> usize {
         let n = min(into.len, self.to - self.given)
         into[..n].copy_from(self.out[self.given..self.given + n])
         self.given += n
         n
+    }
+
+    fn forget_read(mut self, mut held: Vec<u8>) {
+        let done = min(self.bits.at, held.len) -| 8
+        if done < held.len / 2 { return }
+        held.drain_front(done)
+        self.bits.at -= done
+    }
+
+    fn run(mut self, data: [u8], ended: bool) -> bool
+        fails GzipError
+    {
+        if self.trouble is Some(e) { fail e }
+        while !(self.part is Done) && self.to < WINDOW + ROOM {
+            let (bits, part) = (self.bits, self.part)
+            let done = self.step(data, ended) catch {
+                Truncated if !ended => {
+                    self.bits = bits
+                    self.part = part
+                    return false
+                }
+                e => {
+                    if self.to == self.from { fail e }
+                    self.trouble = Some(e)
+                    break
+                }
+            }
+            if !done { return false }
+        }
+        true
     }
 
     fn sum(mut self) {
@@ -303,46 +404,64 @@ impl Gunzip {
         self.summed = self.to
     }
 
-    fn step(mut self)
+    fn step(mut self, data: [u8], ended: bool) -> bool
         fails GzipError
     {
         match self.part {
-            Member => self.member()?
-            Block => self.block()?
+            Member => self.member(data)?
+            Block => self.block(data)?
             Stored => {
-                let n = min(self.left, WINDOW + ROOM - self.to)
-                if self.data.len - min(self.bits.at, self.data.len) < n { fail Truncated }
-                self.out[self.to..self.to + n].copy_from(self.data[self.bits.at..self.bits.at + n])
+                let have = data.len - min(self.bits.at, data.len)
+                var n = min(self.left, WINDOW + ROOM - self.to)
+                if have < n {
+                    if have == 0 || ended { fail Truncated }
+                    n = have
+                }
+                self.out[self.to..self.to + n].copy_from(data[self.bits.at..self.bits.at + n])
                 self.to += n
                 self.bits.at += n
                 self.left -= n
                 if self.left == 0 { self.part = if self.last { Trailer } else { Block } }
             }
-            Coded => if self.coded()? { self.part = if self.last { Trailer } else { Block } }
+            Coded => {
+                let safe = if ended { usize.MAX } else { data.len -| 16 }
+                if self.coded(data, safe)? { self.part = if self.last { Trailer } else { Block } }
+                return self.part != Coded || self.bits.at <= safe
+            }
             Trailer => {
                 self.sum()
                 let at = self.bits.to_byte()
-                if self.data.len - min(at, self.data.len) < 8 { fail Truncated }
-                if self.data.read<u32>(at) != self.checksum ||
-                    self.data.read<u32>(at + 4) != self.size
-                {
+                if data.len - min(at, data.len) < 8 { fail Truncated }
+                if data.read<u32>(at) != self.checksum || data.read<u32>(at + 4) != self.size {
                     fail BadChecksum
                 }
                 self.bits.at = at + 8
-                self.part = if self.data[min(at + 8, self.data.len)..].iter().all(|b| b == 0) {
-                    Done
+                self.padded = false
+                self.part = Between
+            }
+            Between => {
+                while self.bits.at < data.len && data[self.bits.at] == 0 {
+                    self.bits.at += 1
+                    self.padded = true
+                }
+                if self.bits.at < data.len {
+                    if self.padded { fail NotGzip }
+                    self.part = Member
                 } else {
-                    Member
+                    if !ended { return false }
+                    self.part = Done
                 }
             }
             Done => {}
         }
+        true
     }
 
-    fn member(mut self)
+    fn member(mut self, data: [u8])
         fails GzipError
     {
-        let head = self.data[min(self.bits.at, self.data.len)..]
+        let head = data[min(self.bits.at, data.len)..]
+        if head.len < 3 && MAGIC.starts_with(head) { fail Truncated }
         if !is_gzip(head) || head[2] != 8 { fail NotGzip }
         if head.len < 18 { fail Truncated }
         let flags = head[3]
@@ -361,15 +480,15 @@ impl Gunzip {
         self.part = Block
     }
 
-    fn block(mut self)
+    fn block(mut self, data: [u8])
         fails GzipError
     {
-        self.last = self.bits.take(self.data, 1)? == 1
-        match self.bits.take(self.data, 2)? {
+        self.last = self.bits.take(data, 1)? == 1
+        match self.bits.take(data, 2)? {
             0 => {
                 let at = self.bits.to_byte()
-                if self.data.len - min(at, self.data.len) < 4 { fail Truncated }
-                let word = self.data.read<u32>(at)
+                if data.len - min(at, data.len) < 4 { fail Truncated }
+                let word = data.read<u32>(at)
                 if word & 0xffff != ~word >> 16 { fail BadBlock }
                 self.left = (word & 0xffff) as usize
                 self.bits.at = at + 4
@@ -381,17 +500,16 @@ impl Gunzip {
                 self.part = Coded
             }
             2 => {
-                self.codes()?
+                self.codes(data)?
                 self.part = Coded
             }
             _ => fail BadBlock
         }
     }
 
-    fn codes(mut self)
+    fn codes(mut self, data: [u8])
         fails GzipError
     {
-        let data = self.data
         let near = self.bits.take(data, 5)? as usize + 257
         let far = self.bits.take(data, 5)? as usize + 1
         let count = self.bits.take(data, 4)? as usize + 4
@@ -436,16 +554,15 @@ impl Gunzip {
         error
     }
 
-    fn coded(mut self) -> bool
+    fn coded(mut self, data: [u8], safe: usize) -> bool
         fails GzipError
     {
-        let data = self.data
         var bits = self.bits
         var to = self.to
         let literals = self.literals[..LITERAL_SLOTS]
         let distances = self.distances[..DISTANCE_SLOTS]
         let limit = WINDOW + ROOM
-        while to < limit {
+        while to < limit && bits.at <= safe {
             bits.refill(data)
             var entry = literals[(bits.held & 2047) as usize]
             if entry & LITERAL != 0 && bits.count >= 44 {
@@ -584,5 +701,32 @@ test "damaged gzip data is an error" {
             other[at] = other[at] ^ 1 << bit
             if (try gunzip(other)) is Ok(got) { expect got == text }
         }
+    }
+}
+
+test "gzip data that arrives in pieces" {
+    let packed = of_text("H4sIAAAAAAACA3XUS27EIBAE0Kv4CMZ/H6fpP9x/H0aaaJR4SvU2iA2oWu1Gop2pV83gKj4OvSV3E86QIB5Hkr5Nv9kfOR45H7keuR8pM1amRuaqVKXl67UhLGo5nkZVzdichbVlln36OLATu7AbWmasYMtL1u4aRN1HFRxVew8zT4uWmikezcOIlmN6O7ELu6F1xgq2YOubG6eP0kTCR2lqrYVzcDhFmLfmWRtXXc/p5cJuaJuxgi3Yim0frSY7j6kU7ilduWbv7FprSkitrTfmFrxd03ZD+4wVbMFWbMP2P4hMvY8RDPfRVaYns4pVkzGgRM37uJA45gkq2IKt2Ibt2PFfV20yPuSv3saqU/dM89GYiXOOTSg13egs03cLtmIbtmMHdn7xAx0OKI3SBQAA")
+    var all = packed.clone()
+    all.extend(of_text("H4sIAAAAAAAEAwEGAPn/c3RvcmVkC/lDVgYAAAA="))
+    all.extend([0u8; 30])
+    var wanted = sample()
+    wanted.push_str("stored")
+    for size in 1..60usize {
+        var from = GunzipStream.new()
+        var got: Vec<u8> = []
+        for part in all.chunks(size) {
+            from.push(part)
+            while from.next_pushed()? is Some(text) && text.len > 0 { got.extend(text) }
+        }
+        from.finish()
+        expect from.next_pushed()? == Some([]) && got == wanted
+    }
+    for n in 0..packed.len {
+        var from = GunzipStream.new()
+        from.push(packed[..n])
+        while from.next_pushed()? is Some(text) { expect text.len > 0 }
+        from.finish()
+        var failed = false
+        while !failed { failed = (try from.next_pushed()) is Err(Truncated) }
     }
 }

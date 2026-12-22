@@ -3,6 +3,7 @@ use std.alloc.Alloc
 use std.bytes.{copy_back, copy_over}
 use std.fmt.{Display, Fmt}
 use std.option.Option
+use std.os.{File, IoError}
 use std.vec.Vec
 
 const BLOCK: usize = 131072
@@ -331,7 +332,18 @@ struct Step {
 
 pub struct Unzstd {
     data: [u8]
+    core: Decoder
+}
+
+pub struct UnzstdStream {
+    held: Vec<u8> = []
+    ended: bool = false
+    core: Decoder = Decoder {}
+}
+
+struct Decoder {
     at: usize = 0
+    skipped: usize = 0
     in_frame: bool = false
     out: Vec<u8> = []
     to: usize = 0
@@ -354,65 +366,151 @@ pub struct Unzstd {
     recent: [usize; 3] = [1, 4, 8]
     steps: Vec<Step> = []
     given: usize = 0
+    from: usize = 0
 }
 
+const LONGEST_HEAD: usize = 18
+
+fn is_skipped(data: [u8]) -> bool { data.len >= 4 && data.read<u32>(0) >> 4 == 0x184d2a5 }
+
 pub fn is_zstd(data: [u8]) -> bool {
-    data.len >= 4 && (data.read<u32>(0) == 0xfd2fb528 || data.read<u32>(0) >> 4 == 0x184d2a5)
+    data.len >= 4 && (data.read<u32>(0) == 0xfd2fb528 || is_skipped(data))
 }
 
 impl Unzstd {
-    pub fn new(data: [u8]) -> Unzstd { Unzstd { data } }
+    pub fn new(data: [u8]) -> Unzstd { Unzstd { data, core: Decoder {} } }
 
     pub fn next(mut self) -> [u8]
         needs Alloc
         fails ZstdError
     {
-        var start = self.to
-        loop {
-            if !self.in_frame {
-                if self.at >= self.data.len {
-                    self.given = self.to
-                    return []
-                }
-                self.frame()?
-                if !self.in_frame { continue }
-            }
-            self.make_room()
-            start = self.to
-            self.block()?
-            if self.to > start { break }
-        }
-        self.given = self.to
-        self.out[start..self.to]
+        self.core.run(self.data, true)?
+        self.core.part()
     }
 
     pub fn read(mut self, mut into: [u8]) -> usize
         needs Alloc
         fails ZstdError
     {
-        if self.given == self.to {
-            let n = self.next()?.len
-            self.given = self.to - n
+        if self.core.given == self.core.to { self.core.keep(self.next()?.len) }
+        self.core.hand_out(mut into)
+    }
+}
+
+impl UnzstdStream {
+    pub fn new() -> UnzstdStream { UnzstdStream {} }
+
+    pub fn next(mut self, file: File) -> [u8]
+        needs Fs, Alloc
+        fails IoError, ZstdError
+    {
+        while !self.core.run(self.held, self.ended)? {
+            self.core.forget_read(mut self.held)
+            self.ended = Fs.read_more(file, mut self.held, BLOCK)? == 0
         }
+        self.core.part()
+    }
+
+    pub fn read(mut self, file: File, mut into: [u8]) -> usize
+        needs Fs, Alloc
+        fails IoError, ZstdError
+    {
+        if self.core.given == self.core.to { self.core.keep(self.next(file)?.len) }
+        self.core.hand_out(mut into)
+    }
+
+    pub fn push(mut self, bytes: [u8])
+        needs Alloc
+    {
+        self.core.forget_read(mut self.held)
+        self.held.extend(bytes)
+    }
+
+    pub fn finish(mut self) { self.ended = true }
+
+    pub fn next_pushed(mut self) -> Option<[u8]>
+        needs Alloc
+        fails ZstdError
+    {
+        if self.core.run(self.held, self.ended)? { Some(self.core.part()) } else { None }
+    }
+}
+
+impl Decoder {
+    fn part(mut self) -> [u8] {
+        self.given = self.to
+        self.out[self.from..self.to]
+    }
+
+    fn keep(mut self, count: usize) { self.given = self.to - count }
+
+    fn hand_out(mut self, mut into: [u8]) -> usize {
         let n = min(into.len, self.to - self.given)
         into[..n].copy_from(self.out[self.given..self.given + n])
         self.given += n
         n
     }
 
-    fn frame(mut self)
+    fn forget_read(mut self, mut held: Vec<u8>) {
+        let done = min(self.at, held.len)
+        if done < held.len / 2 { return }
+        held.drain_front(done)
+        self.at -= done
+    }
+
+    fn run(mut self, data: [u8], ended: bool) -> bool
         needs Alloc
         fails ZstdError
     {
-        let data = self.data
+        loop {
+            self.from = self.to
+            if self.skipped > 0 {
+                let n = min(self.skipped, data.len - min(self.at, data.len))
+                self.skipped -= n
+                self.at += n
+                if self.skipped > 0 {
+                    if ended { fail Truncated }
+                    return false
+                }
+            }
+            if !ended && !self.has_next(data) { return false }
+            if !self.in_frame {
+                if self.at >= data.len { return true }
+                self.frame(data)?
+                continue
+            }
+            self.make_room()
+            self.from = self.to
+            self.block(data)?
+            if self.to > self.from { return true }
+        }
+    }
+
+    fn has_next(self, data: [u8]) -> bool {
+        let have = data.len - min(self.at, data.len)
+        if !self.in_frame {
+            return have >= LONGEST_HEAD || have >= 8 && is_skipped(data[self.at..])
+        }
+        if have < 3 { return false }
+        let kind = data[self.at] >> 1 & 3
+        let size = (data[self.at] as usize |
+                (data[self.at + 1] as usize) << 8 |
+                (data[self.at + 2] as usize) << 16) >> 3
+        have >= min(if kind == 1 { 1 } else { size }, BLOCK) + 7
+    }
+
+    fn frame(mut self, data: [u8])
+        needs Alloc
+        fails ZstdError
+    {
         let at = self.at
         if data.len - at < 4 { fail NotZstd }
         let magic = data.read<u32>(at)
         if magic >> 4 == 0x184d2a5 {
             if data.len - at < 8 { fail Truncated }
             let size = data.read<u32>(at + 4) as usize
-            if data.len - at - 8 < size { fail Truncated }
-            self.at = at + 8 + size
+            self.at = at + 8
+            self.skipped = size
             return
         }
         if magic != 0xfd2fb528 { fail NotZstd }
@@ -472,12 +570,11 @@ impl Unzstd {
         if self.checked { self.summed = EDGE - rest }
     }
 
-    fn block(mut self)
+    fn block(mut self, data: [u8])
         needs Alloc
         fails ZstdError
     {
-        let data = self.data
-        if data.len - self.at < 3 { fail Truncated }
+        if data.len - min(self.at, data.len) < 3 { fail Truncated }
         let head = data.read<u16>(self.at) as u32 | (data[self.at + 2] as u32) << 16
         let size = (head >> 3) as usize
         let before = self.to
@@ -500,8 +597,8 @@ impl Unzstd {
             2 => {
                 if data.len - self.at < size { fail Truncated }
                 let end = self.at + size
-                let next = self.read_literals(end)?
-                self.sequences(next, end)?
+                let next = self.read_literals(data, end)?
+                self.sequences(data, next, end)?
                 self.at = end
             }
             _ => fail Damaged
@@ -520,11 +617,10 @@ impl Unzstd {
         }
     }
 
-    fn read_literals(mut self, end: usize) -> usize
+    fn read_literals(mut self, data: [u8], end: usize) -> usize
         needs Alloc
         fails ZstdError
     {
-        let data = self.data
         let at = self.at
         if end - at < 2 { fail Damaged }
         let kind = data[at] & 3
@@ -559,25 +655,24 @@ impl Unzstd {
         let start = at + head
         let stop = start + packed
         let first = if kind == 2 {
-            self.tree(start, stop)?
+            self.tree(data, start, stop)?
         } else {
             if !self.has_huffman { fail Damaged }
             start
         }
         if form == 0 {
             var bits = Backward.new(data, first, stop)?
-            self.one_stream(mut bits, 0, size)?
+            self.one_stream(data, mut bits, 0, size)?
         } else {
-            self.four_streams(first, stop, size)?
+            self.four_streams(data, first, stop, size)?
         }
         stop
     }
 
-    fn tree(mut self, start: usize, stop: usize) -> usize
+    fn tree(mut self, data: [u8], start: usize, stop: usize) -> usize
         needs Alloc
         fails ZstdError
     {
-        let data = self.data
         if start >= stop || stop > data.len { fail Damaged }
         let head = data[start] as usize
         var weights = [0u8; 256]
@@ -644,10 +739,9 @@ impl Unzstd {
         next
     }
 
-    fn one_stream(mut self, mut bits: Backward, from: usize, to: usize)
+    fn one_stream(mut self, data: [u8], mut bits: Backward, from: usize, to: usize)
         fails ZstdError
     {
-        let data = self.data
         let table = self.huffman[..HUFFMAN_SLOTS]
         var at = from
         while at < to {
@@ -663,10 +757,9 @@ impl Unzstd {
         if bits.place() != bits.low { fail Damaged }
     }
 
-    fn four_streams(mut self, start: usize, stop: usize, size: usize)
+    fn four_streams(mut self, data: [u8], start: usize, stop: usize, size: usize)
         fails ZstdError
     {
-        let data = self.data
         if stop - min(start, stop) < 10 || size < 6 { fail Damaged }
         let one = start + 6
         let two = one + data.read<u16>(start) as usize
@@ -701,17 +794,16 @@ impl Unzstd {
             if a.is_short() || b.is_short() || c.is_short() || d.is_short() { fail Damaged }
         }
         let done = rounds * 5
-        self.one_stream(mut a, done, part)?
-        self.one_stream(mut b, part + done, part * 2)?
-        self.one_stream(mut c, part * 2 + done, part * 3)?
-        self.one_stream(mut d, part * 3 + done, size)?
+        self.one_stream(data, mut a, done, part)?
+        self.one_stream(data, mut b, part + done, part * 2)?
+        self.one_stream(data, mut c, part * 2 + done, part * 3)?
+        self.one_stream(data, mut d, part * 3 + done, size)?
     }
 
-    fn sequences(mut self, start: usize, end: usize)
+    fn sequences(mut self, data: [u8], start: usize, end: usize)
         needs Alloc
         fails ZstdError
     {
-        let data = self.data
         if start >= end || end > data.len { fail Damaged }
         var at = start + 1
         var count = data[start] as usize
@@ -939,5 +1031,34 @@ test "damaged zstd data is an error" {
             other[at] = other[at] ^ 1 << bit
             if (try unzstd(other)) is Ok(got) { expect got == text || at < 13 }
         }
+    }
+}
+
+test "zstd data that arrives in pieces" {
+    let packed = of_text("KLUv/WTSBG0IACZWNQ+ge4xsssv/G9M0TQr/XxEvADAAMQBLMZEXd/Xs03w1MVvvzVeeqfLaAiIIldAxoHzaekTrbMfcR1+Pr5yH7Xpv+Jq2HI2N3GutYjZ3pq9kx2UyRCAqIXCG2Tav5nRXX73Ou/2v12j4/Gat/OdDhKESOsAI99y9/qxrZgoZIhhVQCrYC3H9ustOv1PGfz/UT39MU0VGv1XIEKGoBBDRw3XOa/F2GwfomEIGEMiW/RLbHTn3LnndmTX3/THZ2XOp/jGFDAHC6Wzm52Wm17m3qYjO7sbNATSoETBf/r8H4McRMAQNQmAIiZA4AiIkQucHR3Ywde/w5y/v2ootWQCfBSg8JVPJL/ONYtMfOIjLTA==")
+    let two = of_text("KLUv/QAIVQkAphY3EpA3DyQSrhB31woREbtbEzIjejAAMgAyALuMdva0TCzqo008O8VqWr4ixCfxIAApiEEIxukjbjPS07XLtuW2xl+ZLlaTNR7lA2pqV+ZEO73eLd/X8qYQwBTEMIRClHrW3y4ua+4ztRtLjazfRIrv2lHKKAQoBTEIIyABmtvHJAqOKQQIijOIY8pm3Fx1eluFt+4tw75tO0K02xYfUwhwCsKMwYzBYBnXnvmpSg+DEBxTBhkov3Wmu/bLqnvu/njZ23bf7zFiC8ExhQxA0NO/z0RYell5aLbfpeuvATIg4MeJ2GczW+yz2RSNiH02s8U+m23Rh9hnM1vsy8ZdZRP7bGYLGxcGdrtin83stoh9loG7bWHjwthin2UVsNZus8w3s1nmvOpNZQ==")
+    var all = packed.clone()
+    all.extend([0x53, 0x2a, 0x4d, 0x18, 40, 0, 0, 0])
+    all.extend([7u8; 40])
+    all.extend(two)
+    var wanted = sample()
+    wanted.extend(sample())
+    for size in 1..60usize {
+        var from = UnzstdStream.new()
+        var got: Vec<u8> = []
+        for part in all.chunks(size) {
+            from.push(part)
+            while from.next_pushed()? is Some(text) { got.extend(text) }
+        }
+        from.finish()
+        while from.next_pushed()? is Some(text) && text.len > 0 { got.extend(text) }
+        expect got == wanted
+    }
+    for n in 1..packed.len {
+        var from = UnzstdStream.new()
+        from.push(packed[..n])
+        while from.next_pushed()? is Some(_) {}
+        from.finish()
+        expect try from.next_pushed() is Err(_)
     }
 }
