@@ -664,7 +664,14 @@ impl<'a> Fcx<'a> {
     }
     fn assignable(&mut self, p: ExprId) -> bool {
         let e = self.body.exprs[p];
-        let ok = self.shallow_ty(p) == Ty::ERROR || matches!(e.kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. });
+        if self.shallow_ty(p) == Ty::ERROR {
+            return true;
+        }
+        if let ExprKind::Slice { .. } = e.kind {
+            self.diags.push(Diag::error("E0208", e.span, "a slice cannot be assigned to: it is a view of its elements, not a variable").note("assign the elements one by one in a loop"));
+            return false;
+        }
+        let ok = matches!(e.kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..));
         if !ok {
             self.diags.push(Diag::error("E0208", e.span, "this expression cannot be assigned to"));
         }
