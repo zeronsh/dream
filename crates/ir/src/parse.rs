@@ -298,6 +298,8 @@ impl P {
                     Param::NONNULL
                 } else if self.eat_id("ctx") {
                     Param::CTX
+                } else if self.eat_id("unshared") {
+                    Param::UNSHARED
                 } else if self.eat_id("deref") {
                     p.deref = self.int()? as u32;
                     0

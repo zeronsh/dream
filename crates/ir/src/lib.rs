@@ -296,6 +296,7 @@ impl Param {
     pub const READONLY: u8 = 2;
     pub const NONNULL: u8 = 4;
     pub const CTX: u8 = 8;
+    pub const UNSHARED: u8 = 16;
     pub fn new(ty: Type) -> Param {
         Param { ty, flags: 0, align_log2: 0, deref: 0 }
     }

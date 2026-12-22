@@ -370,7 +370,7 @@ impl Flow {
         let me = Loc { addr: c.addr, size: Some(c.ty.bytes() as u64), root: c.root, alias: c.mem.alias, frozen: false };
         let owned = match c.root {
             Root::Slot(_) => true,
-            Root::Param(k) => f.sig.params[k as usize].has(Param::NOALIAS),
+            Root::Param(k) => f.sig.params[k as usize].has(Param::NOALIAS | Param::UNSHARED),
             _ => false,
         };
         let lasting = matches!(c.root, Root::Slot(_) | Root::Global(_)) || c.mem.has(Mem::DEREF) || alias.dereferenceable(f, &me);

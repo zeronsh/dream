@@ -68,7 +68,8 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
         let l = cx.layout(*h);
         let at = (!l.zero()).then(|| {
             let pinned = if ctx == Some(i) { Param::CTX } else { 0 };
-            sig.params.push(Param { flags: Param::NONNULL | pinned, deref: l.size as u32, align_log2: l.align.trailing_zeros() as u8, ..Param::new(Type::PTR) });
+            let unshared = if cx.handler_changes(*service, *h) { Param::UNSHARED } else { 0 };
+            sig.params.push(Param { flags: Param::NONNULL | pinned | unshared, deref: l.size as u32, align_log2: l.align.trailing_zeros() as u8, ..Param::new(Type::PTR) });
             sig.params.len() as u32 - 1
         });
         handlers.push(HandlerAbi { service: *service, ty: *h, at });
@@ -98,6 +99,7 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
         };
         if pass == Pass::Pointer {
             let flags = match mode {
+                Mode::Mut if handler => Param::UNSHARED,
                 _ if handler => 0,
                 Mode::Read => Param::READONLY,
                 _ => Param::NOALIAS,

@@ -1439,6 +1439,9 @@ impl Gen<'_> {
                 let exclusive = self.r.chance(50);
                 let mut p = Param::new(Type::PTR);
                 p.flags = Param::NONNULL | if exclusive { Param::NOALIAS } else { 0 } | if writable { 0 } else { Param::READONLY };
+                if writable && self.r.chance(50) {
+                    p.flags |= Param::UNSHARED;
+                }
                 if !sig.params.iter().any(|p| p.has(Param::CTX)) && self.r.chance(15) {
                     p.flags |= Param::CTX;
                 }

@@ -2,7 +2,7 @@ use std.intrinsics.{addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, size_o
 use std.os.IoError
 use std.rt.{map_memory, unmap_memory}
 use std.sync.Confined
-use std.time.{Duration, Instant}
+use std.time.{Duration, Instant, seconds}
 
 const SYS_MMAP: usize = 9
 const SYS_MPROTECT: usize = 10
@@ -526,7 +526,7 @@ pub service Io {
         let slot = addr_of_mut(mut first)
         let run = || {
             let outcome = try a()
-            if outcome is Err(_) { active_loop().change(|mut s| s.cancel(me, 2)) }
+            if outcome is Err(_) && fiber_at(current()).peek().cancelled == 0 { active_loop().change(|mut s| s.cancel(me, 2)) }
             slot.store(Some(move outcome))
         }
         begin(g, fn_addr(run), addr_of(run).address(), stack_need(run))
@@ -802,6 +802,21 @@ test "failures cancel the other side" {
     let late = Io.within(Duration { nanos: 5_000_000_000 }, || { Io.sleep(Duration { nanos: 60_000_000_000 })?; 1 })?
     expect late == None && Io.now().since(start).as_secs() == 5
     expect Io.within(Duration { nanos: 5_000_000_000 }, || { Io.sleep(Duration { nanos: 1_000_000_000 })?; 1 })? == Some(1)
+}
+
+test "the first failure is reported, not the cancellation it causes" {
+    provide Io = TaskIo.with_fake_time()
+    var seen = 0
+    Io.both(|| Io.sleep(seconds(60))?, || { Io.sleep(seconds(1))?; broken()? }) catch {
+        Cancelled => seen = 1
+        _ => seen = 2
+    }
+    expect seen == 2
+    Io.both(|| { Io.sleep(seconds(1))?; broken()? }, || Io.sleep(seconds(60))?) catch {
+        Cancelled => seen = 3
+        _ => seen = 4
+    }
+    expect seen == 4
 }
 
 test "a full channel makes its sender wait" {

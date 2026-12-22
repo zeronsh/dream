@@ -143,7 +143,7 @@ impl FnCtx<'_> {
 
 fn param(p: &Param) -> String {
     let mut s = p.ty.to_string();
-    for (bit, n) in [(Param::NOALIAS, " noalias"), (Param::READONLY, " readonly"), (Param::NONNULL, " nonnull"), (Param::CTX, " ctx")] {
+    for (bit, n) in [(Param::NOALIAS, " noalias"), (Param::READONLY, " readonly"), (Param::NONNULL, " nonnull"), (Param::CTX, " ctx"), (Param::UNSHARED, " unshared")] {
         if p.has(bit) {
             s += n;
         }

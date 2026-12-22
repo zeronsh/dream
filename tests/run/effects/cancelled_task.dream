@@ -1,0 +1,21 @@
+use std.task.Cancelled
+use std.time.millis
+struct Late
+fn nap(name: str, ms: i64) needs Io, Out fails Cancelled {
+    defer Out.println("outer {name}")
+    provide Alloc = Arena {}
+    defer Out.println("inner {name}")
+    for i in 0..3u64 { defer Out.println("step {name} {i}")
+        Io.sleep(millis(ms))? }
+    Out.println("done {name}")
+}
+fn hurry(ms: i64) needs Io, Out fails Late, Cancelled { Io.sleep(millis(ms))?
+    defer Out.println("late")
+    fail Late }
+fn main() needs Io, Out {
+    let r = Io.both(|| nap("a", 20)?, || hurry(30)?) catch { Late => { Out.println("cancelled a")
+        return }
+        e @ Cancelled => { Out.println("{e}")
+            return } }
+    Out.println("no")
+}

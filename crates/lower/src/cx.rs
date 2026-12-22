@@ -560,6 +560,11 @@ impl<'a> Cx<'a> {
         Ty::new(TyKind::Closure(DefId::NONE, 0, intern_tys(&v)))
     }
 
+    pub fn handler_changes(&self, service: Ty, record: Ty) -> bool {
+        let TyKind::Closure(_, _, [handler, ..]) = record.kind() else { unreachable!() };
+        let Some((im, _)) = resolve::find_handler(self.p, service, *handler) else { return false };
+        self.p.impls[&im].methods.values().any(|m| self.p.fns.get(m).is_some_and(|s| s.has_self && s.params[0].mode == Mode::Mut))
+    }
     pub fn handles_service(&self, t: Ty) -> bool {
         matches!(t.kind(), TyKind::Adt(d, _) if self.shared.handlers.contains(d.0 as usize))
     }

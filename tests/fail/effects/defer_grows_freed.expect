@@ -9,4 +9,13 @@ error[E0502]: `w` points into memory that no longer exists
   |     --------- `the block's memory` ends with this block
   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
 
-1 error; `dream explain E0502` tells more
+error[E0519]: `push` may grow or free the memory of `w`, but it belongs to a service
+ --> tests/fail/effects/defer_grows_freed.dream:3:11
+  |
+3 |     defer w.push(3)
+  |           ^
+4 |     provide Alloc = Heap {}
+  |                     ------- the memory is from here
+  = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `w` inside of it, or go on with a copy (`.clone()`)
+
+2 errors; `dream explain E0502` tells more
