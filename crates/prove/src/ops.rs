@@ -1,0 +1,932 @@
+use crate::shared::{Shared, Source};
+use crate::smt::Unfold;
+use crate::term::{Arena, K, Op, Sort, T, int_bounds};
+use dream_base::{FxHashMap, Symbol, sym};
+use dream_sema::resolve;
+use dream_thir::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Key {
+    Fn(DefId, Tys),
+    Prim(&'static str, Ty),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Proj {
+    Field { variant: u32, i: u32, n: u32, k: K },
+    VecSeq(K),
+    VecLen(K),
+    VecRep(u32, K),
+    Index(T),
+    Sub(T, T),
+}
+#[derive(Clone, PartialEq, Debug)]
+pub struct Place {
+    pub root: LocalId,
+    pub proj: Vec<Proj>,
+}
+impl Place {
+    pub fn then(&self, p: Proj) -> Place {
+        let mut r = self.clone();
+        r.proj.push(p);
+        r
+    }
+}
+
+pub struct Frame<'p> {
+    pub def: DefId,
+    pub body: &'p Body,
+    pub targs: Tys,
+    pub env: Vec<T>,
+    pub old: Vec<T>,
+    pub in_old: bool,
+    pub math: bool,
+    pub alias: FxHashMap<LocalId, Place>,
+    pub log: Vec<(LocalId, T)>,
+}
+impl<'p> Frame<'p> {
+    pub fn new(def: DefId, body: &'p Body, targs: Tys) -> Frame<'p> {
+        Frame { def, body, targs, env: vec![T::NONE; body.locals.len()], old: vec![], in_old: false, math: true, alias: FxHashMap::default(), log: vec![] }
+    }
+    pub fn subst(&self, t: Ty) -> Ty {
+        if self.targs.is_empty() { t } else { t.subst(self.targs) }
+    }
+    pub fn ty(&self, e: ExprId) -> Ty {
+        self.subst(self.body.exprs[e].ty)
+    }
+    pub fn local_ty(&self, l: LocalId) -> Ty {
+        self.subst(self.body.locals[l].ty)
+    }
+    pub fn set(&mut self, l: LocalId, v: T) {
+        let slot = &mut self.env[l.0 as usize];
+        self.log.push((l, *slot));
+        *slot = v;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Need {
+    InBounds,
+    NoOverflow,
+    Nonzero,
+    ShiftOk,
+}
+
+pub struct Ops<'p> {
+    pub sh: &'p Shared<'p>,
+    pub ar: Arena,
+    pub bounds: Vec<Bound>,
+    kinds: FxHashMap<Ty, K>,
+    orders: FxHashMap<(Ty, bool), Option<bool>>,
+    pub keys: Vec<Key>,
+    key_ids: FxHashMap<Key, u32>,
+    pub side: Vec<T>,
+    pub bound: Vec<T>,
+    pub needs: Option<Vec<(Need, T)>>,
+    pub path: Vec<T>,
+    pub depth: u32,
+    pub raw: bool,
+    pub ghost_calls: bool,
+    pub watch: Option<(DefId, Vec<(T, Vec<T>)>)>,
+}
+
+const INLINE_DEPTH: u32 = 6;
+
+impl<'p> Ops<'p> {
+    pub fn new(sh: &'p Shared<'p>) -> Ops<'p> {
+        Ops {
+            sh,
+            ar: Arena::new(),
+            bounds: vec![],
+            kinds: FxHashMap::default(),
+            orders: FxHashMap::default(),
+            keys: vec![],
+            key_ids: FxHashMap::default(),
+            side: vec![],
+            bound: vec![],
+            needs: None,
+            path: vec![],
+            depth: 0,
+            raw: false,
+            ghost_calls: false,
+            watch: None,
+        }
+    }
+    pub fn reset(&mut self, bounds: Vec<Bound>, raw: bool) {
+        self.ar.reset();
+        self.bounds = bounds;
+        self.kinds.clear();
+        self.orders.clear();
+        self.keys.clear();
+        self.key_ids.clear();
+        self.side.clear();
+        self.bound.clear();
+        self.needs = None;
+        self.path.clear();
+        self.depth = 0;
+        self.raw = raw;
+    }
+
+    pub fn bare(&self, mut t: Ty) -> Ty {
+        loop {
+            t = match t.kind() {
+                TyKind::View(x) | TyKind::MutRef(x) => x,
+                TyKind::Assoc { .. } => match resolve::normalize_in(self.sh.p, &self.bounds, t) {
+                    n if n == t => return t,
+                    n => n,
+                },
+                _ => return t,
+            }
+        }
+    }
+    pub fn kind(&mut self, t: Ty) -> K {
+        if let Some(k) = self.kinds.get(&t) {
+            return *k;
+        }
+        let k = match self.bare(t).kind() {
+            TyKind::Bool => K::BOOL,
+            TyKind::Int(i) => K::int(i),
+            TyKind::Char => K::CHAR,
+            TyKind::Str => K::STR,
+            TyKind::Slice(x) | TyKind::Array(x, _) => {
+                let e = self.kind(x);
+                self.ar.seq_kind(e)
+            }
+            _ => K::VAL,
+        };
+        self.kinds.insert(t, k);
+        k
+    }
+    pub fn math_kind(&mut self, t: Ty) -> K {
+        let k = self.kind(t);
+        if self.ar.kind(k).sort == Sort::Int { K::MATH } else { k }
+    }
+    pub fn fresh(&mut self, t: Ty, hint: Symbol) -> T {
+        let k = self.kind(t);
+        let s = self.ar.sym(k, hint);
+        self.array_len(s, t);
+        s
+    }
+    pub fn array_len(&mut self, v: T, t: Ty) {
+        if let TyKind::Array(_, n) = self.bare(t).kind() {
+            let (n, l) = (self.const_ty(n), self.ar.seq_len(v));
+            let f = self.ar.eq(l, n);
+            self.fact(f);
+        }
+    }
+    pub fn const_ty(&mut self, n: Ty) -> T {
+        match n.kind() {
+            TyKind::ConstInt(k) => self.ar.int(k),
+            _ => self.app(Key::Prim("const", n), &[], K::int(IntTy::Usize)),
+        }
+    }
+    pub fn fact(&mut self, f: T) {
+        if f != Arena::TRUE && (self.bound.is_empty() || self.closed(f)) {
+            self.side.push(f);
+        }
+    }
+    pub fn key(&mut self, k: Key) -> u64 {
+        let next = self.keys.len() as u32;
+        let id = *self.key_ids.entry(k).or_insert(next);
+        if id == next {
+            self.keys.push(k);
+        }
+        id as u64 + 16
+    }
+    pub fn app(&mut self, k: Key, args: &[T], kind: K) -> T {
+        let id = self.key(k);
+        self.ar.app(id, args, kind)
+    }
+    pub fn unit(&mut self) -> T {
+        self.ar.mk(0, 1, &[])
+    }
+    pub fn mentions(&self, t: T, of: &[T]) -> bool {
+        let low = of.iter().min().copied().unwrap_or(T(u32::MAX));
+        let mut stack = vec![t];
+        let mut seen = dream_base::FxHashSet::default();
+        while let Some(t) = stack.pop() {
+            if t < low || !seen.insert(t) {
+                continue;
+            }
+            if of.contains(&t) {
+                return true;
+            }
+            stack.extend_from_slice(self.ar.args(t));
+        }
+        false
+    }
+    pub fn closed(&self, t: T) -> bool {
+        self.bound.is_empty() || !self.mentions(t, &self.bound)
+    }
+
+    pub fn is_vec(&self, t: Ty) -> bool {
+        matches!(self.bare(t).kind(), TyKind::Adt(d, _) if d == self.sh.ids.vec)
+    }
+    pub fn vec_kind(&mut self, t: Ty) -> K {
+        let TyKind::Adt(_, a) = self.bare(t).kind() else { return K::SEQ };
+        let e = self.kind(a[0]);
+        self.ar.seq_kind(e)
+    }
+    pub fn seq_of(&mut self, v: T, t: Ty) -> T {
+        match self.bare(t).kind() {
+            TyKind::Adt(d, _) if d == self.sh.ids.vec => {
+                let k = self.vec_kind(t);
+                self.ar.fld(0, 0, v, k)
+            }
+            TyKind::Adt(d, _) if d == self.sh.ids.string => {
+                let b = self.ar.fld(0, 0, v, K::VAL);
+                self.ar.fld(0, 0, b, K::STR)
+            }
+            TyKind::Array(..) => {
+                self.array_len(v, t);
+                v
+            }
+            _ => v,
+        }
+    }
+    pub fn variants(&self, t: Ty) -> u32 {
+        match self.bare(t).kind() {
+            TyKind::Adt(d, _) => self.sh.p.adts.get(&d).map_or(1, |a| a.variants.len() as u32),
+            _ => 1,
+        }
+    }
+    pub fn field_ty(&self, t: Ty, variant: u32, i: u32) -> Ty {
+        match self.bare(t).kind() {
+            TyKind::Adt(d, a) => self.sh.p.adts.get(&d).and_then(|x| x.variants.get(variant as usize)?.fields.get(i as usize)).map_or(Ty::ERROR, |f| f.ty.subst(a)),
+            TyKind::Tuple(ts) => ts.get(i as usize).copied().unwrap_or(Ty::ERROR),
+            _ => Ty::ERROR,
+        }
+    }
+    pub fn field_count(&self, t: Ty, variant: u32) -> u32 {
+        match self.bare(t).kind() {
+            TyKind::Adt(d, _) => self.sh.p.adts.get(&d).and_then(|x| x.variants.get(variant as usize)).map_or(0, |v| v.fields.len() as u32),
+            TyKind::Tuple(ts) => ts.len() as u32,
+            _ => 0,
+        }
+    }
+    pub fn field_proj(&mut self, t: Ty, variant: u32, i: u32) -> Proj {
+        let ft = self.field_ty(t, variant, i);
+        if self.is_vec(t) {
+            let k = self.vec_kind(t);
+            return if i == 1 { Proj::VecLen(k) } else { Proj::VecRep(i, self.kind(ft)) };
+        }
+        let k = self.kind(ft);
+        Proj::Field { variant, i, n: self.field_count(t, variant), k }
+    }
+    pub fn get(&mut self, v: T, p: Proj) -> T {
+        match p {
+            Proj::Field { variant, i, k, .. } => self.ar.fld(variant, i, v, k),
+            Proj::VecSeq(k) => self.ar.fld(0, 0, v, k),
+            Proj::VecLen(k) => {
+                let s = self.ar.fld(0, 0, v, k);
+                self.ar.seq_len(s)
+            }
+            Proj::VecRep(i, k) => {
+                let r = self.ar.fld(0, 1, v, K::VAL);
+                self.ar.fld(0, i, r, k)
+            }
+            Proj::Index(i) => self.element(v, i),
+            Proj::Sub(a, b) => self.ar.sub_seq(v, a, b),
+        }
+    }
+    pub fn element(&mut self, s: T, i: T) -> T {
+        if self.raw {
+            let k = self.ar.elem_kind(s);
+            return self.ar.sym(k, sym::EMPTY);
+        }
+        self.ar.sel_valid(s, i)
+    }
+    pub fn put(&mut self, v: T, p: &[Proj], new: T) -> T {
+        let Some((&first, rest)) = p.split_first() else { return new };
+        match first {
+            Proj::Field { i, n, .. } => {
+                let old = if rest.is_empty() { new } else { self.get(v, first) };
+                let x = self.put(old, rest, new);
+                self.ar.upd(i, n, v, x)
+            }
+            Proj::VecSeq(_) => {
+                let old = if rest.is_empty() { new } else { self.get(v, first) };
+                let x = self.put(old, rest, new);
+                self.ar.upd(0, 2, v, x)
+            }
+            Proj::VecLen(k) => {
+                let s = self.ar.sym(k, sym::EMPTY);
+                let l = self.ar.seq_len(s);
+                let f = self.ar.eq(l, new);
+                self.fact(f);
+                self.ar.upd(0, 2, v, s)
+            }
+            Proj::VecRep(i, _) => {
+                let r = self.ar.fld(0, 1, v, K::VAL);
+                let r = self.ar.upd(i, 3, r, new);
+                self.ar.upd(1, 2, v, r)
+            }
+            Proj::Index(i) => {
+                let old = if rest.is_empty() { new } else { self.get(v, first) };
+                let x = self.put(old, rest, new);
+                self.ar.store(v, i, x)
+            }
+            Proj::Sub(a, b) => {
+                let old = if rest.is_empty() { new } else { self.get(v, first) };
+                let x = self.put(old, rest, new);
+                let (z, n) = (self.ar.int(0), self.ar.seq_len(v));
+                let (pre, post) = (self.ar.sub_seq(v, z, a), self.ar.sub_seq(v, b, n));
+                let y = self.ar.cat(x, post);
+                self.ar.cat(pre, y)
+            }
+        }
+    }
+    pub fn read(&mut self, fr: &Frame<'p>, p: &Place) -> T {
+        let mut v = self.local(fr, p.root);
+        for x in &p.proj {
+            v = self.get(v, *x);
+        }
+        v
+    }
+    pub fn write(&mut self, fr: &mut Frame<'p>, p: &Place, new: T) {
+        let cur = if p.proj.is_empty() { new } else { fr.env[p.root.0 as usize] };
+        let cur = if cur.is_none() { self.fresh(fr.local_ty(p.root), sym::EMPTY) } else { cur };
+        let v = self.put(cur, &p.proj, new);
+        fr.set(p.root, v);
+    }
+    pub fn local(&mut self, fr: &Frame<'p>, l: LocalId) -> T {
+        if fr.in_old
+            && let Some(v) = fr.old.get(l.0 as usize).filter(|v| v.is_some())
+        {
+            return *v;
+        }
+        if let Some(p) = fr.alias.get(&l) {
+            let p = p.clone();
+            return self.read(fr, &p);
+        }
+        let v = fr.env[l.0 as usize];
+        if v.is_some() { v } else { self.fresh(fr.local_ty(l), fr.body.locals[l].name) }
+    }
+
+    pub fn need(&mut self, n: Need, cond: T) {
+        if self.needs.is_none() || cond == Arena::TRUE {
+            return;
+        }
+        let path = self.path.clone();
+        let p = self.ar.and(&path);
+        let c = self.ar.implies(p, cond);
+        if c != Arena::TRUE {
+            self.needs.as_mut().unwrap().push((n, c));
+        }
+    }
+    pub fn in_range(&mut self, t: IntTy, v: T) -> T {
+        let (lo, hi) = int_bounds(t);
+        let (l, h) = (self.ar.int(lo), self.ar.int(hi));
+        let (a, b) = (self.ar.le(l, v), self.ar.le(v, h));
+        self.ar.and(&[a, b])
+    }
+
+    pub fn unary(&mut self, op: UnOp, ov: Overflow, a: T, t: Ty, math: bool) -> T {
+        match (op, self.bare(t).kind()) {
+            (UnOp::Not, TyKind::Bool) => self.ar.not(a),
+            (UnOp::Neg, TyKind::Int(i)) => {
+                let z = self.ar.int(0);
+                self.arith(BinOp::Sub, ov, z, a, i, math)
+            }
+            (UnOp::BitNot | UnOp::Not, TyKind::Int(i)) => {
+                let top = self.ar.int(if i.signed() { -1 } else { int_bounds(i).1 });
+                self.ar.sub(top, a)
+            }
+            _ => {
+                let k = self.kind(t);
+                self.app(Key::Prim(if op == UnOp::Neg { "neg" } else { "not" }, t), &[a], k)
+            }
+        }
+    }
+    pub fn arith(&mut self, op: BinOp, ov: Overflow, a: T, b: T, i: IntTy, math: bool) -> T {
+        let zero = self.ar.int(0);
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                let r = match op {
+                    BinOp::Add => self.ar.add(a, b),
+                    BinOp::Sub => self.ar.sub(a, b),
+                    _ => self.ar.mul(a, b),
+                };
+                match ov {
+                    Overflow::Trap => {
+                        if !math {
+                            let ok = self.in_range(i, r);
+                            self.need(Need::NoOverflow, ok);
+                        }
+                        r
+                    }
+                    Overflow::Wrap => self.ar.wrap(i, r),
+                    Overflow::Saturate => {
+                        let (lo, hi) = int_bounds(i);
+                        let (l, h) = (self.ar.int(lo), self.ar.int(hi));
+                        let (under, over) = (self.ar.lt(r, l), self.ar.lt(h, r));
+                        let x = self.ar.ite(over, h, r);
+                        self.ar.ite(under, l, x)
+                    }
+                }
+            }
+            BinOp::Div | BinOp::Rem => {
+                let nz = self.ar.eq(b, zero);
+                let nz = self.ar.not(nz);
+                self.need(Need::Nonzero, nz);
+                if i.signed() && !math {
+                    let (lo, m) = (self.ar.int(int_bounds(i).0), self.ar.int(-1));
+                    let (x, y) = (self.ar.eq(a, lo), self.ar.eq(b, m));
+                    let bad = self.ar.and(&[x, y]);
+                    let ok = self.ar.not(bad);
+                    self.need(Need::NoOverflow, ok);
+                }
+                if op == BinOp::Div { self.ar.div(a, b) } else { self.ar.rem(a, b) }
+            }
+            BinOp::Shl | BinOp::Shr => {
+                let bits = self.ar.int(i.bits() as i128);
+                let n = if ov == Overflow::Wrap {
+                    let m = self.ar.int(i.bits() as i128 - 1);
+                    self.ar.bit(Op::BitAnd, b, m)
+                } else {
+                    let (x, y) = (self.ar.le(zero, b), self.ar.lt(b, bits));
+                    let ok = self.ar.and(&[x, y]);
+                    self.need(Need::ShiftOk, ok);
+                    b
+                };
+                if op == BinOp::Shl {
+                    let r = self.ar.bit(Op::Shl, a, n);
+                    self.ar.wrap(i, r)
+                } else {
+                    self.ar.bit(Op::Shr, a, n)
+                }
+            }
+            BinOp::And => self.ar.bit(Op::BitAnd, a, b),
+            BinOp::Or => self.ar.bit(Op::BitOr, a, b),
+            BinOp::Xor => self.ar.bit(Op::BitXor, a, b),
+            _ => unreachable!(),
+        }
+    }
+    pub fn binary(&mut self, op: BinOp, ov: Overflow, a: T, b: T, operand: Ty, result: Ty, math: bool) -> T {
+        use BinOp::*;
+        match op {
+            Eq => return self.equal(a, b, operand),
+            Ne => {
+                let e = self.equal(a, b, operand);
+                return self.ar.not(e);
+            }
+            Lt | Le | Gt | Ge => return self.ordered(op, a, b, operand),
+            _ => {}
+        }
+        match self.bare(operand).kind() {
+            TyKind::Int(i) => self.arith(op, ov, a, b, i, math),
+            TyKind::Bool if op == And => self.ar.and(&[a, b]),
+            TyKind::Bool if op == Or => self.ar.or(&[a, b]),
+            TyKind::Bool if op == Xor => {
+                let e = self.ar.iff(a, b);
+                self.ar.not(e)
+            }
+            _ => {
+                let k = self.kind(result);
+                let name = match op {
+                    Add => "add",
+                    Sub => "sub",
+                    Mul => "mul",
+                    Div => "div",
+                    Rem => "rem",
+                    Shl => "shl",
+                    Shr => "shr",
+                    And => "and",
+                    Or => "or",
+                    _ => "xor",
+                };
+                self.app(Key::Prim(name, operand), &[a, b], k)
+            }
+        }
+    }
+    fn ordered(&mut self, op: BinOp, a: T, b: T, t: Ty) -> T {
+        let Some((x, y)) = self.ranks(a, b, t) else {
+            let (x, y, name) = match op {
+                BinOp::Lt => (a, b, "lt"),
+                BinOp::Gt => (b, a, "lt"),
+                BinOp::Le => (a, b, "le"),
+                _ => (b, a, "le"),
+            };
+            return self.app(Key::Prim(name, t), &[x, y], K::BOOL);
+        };
+        match op {
+            BinOp::Lt => self.ar.lt(x, y),
+            BinOp::Le => self.ar.le(x, y),
+            BinOp::Gt => self.ar.lt(y, x),
+            _ => self.ar.le(y, x),
+        }
+    }
+
+    fn has_trait(&self, t: Ty, trait_: DefId) -> bool {
+        trait_.is_some() && resolve::holds(self.sh.p, &self.bounds, t, TraitRef { def: trait_, args: &[] })
+    }
+    pub fn order(&mut self, t: Ty, total: bool) -> Option<bool> {
+        let t = self.bare(t);
+        if let Some(r) = self.orders.get(&(t, total)) {
+            return *r;
+        }
+        self.orders.insert((t, total), None);
+        let r = match t.kind() {
+            TyKind::Bool | TyKind::Int(_) | TyKind::Char | TyKind::Str => Some(true),
+            TyKind::Slice(x) | TyKind::Array(x, _) => self.order(x, total),
+            TyKind::Tuple(ts) => ts.iter().try_fold(true, |s, x| self.order(*x, total).map(|y| y && s)),
+            TyKind::Param(..) | TyKind::Assoc { .. } => {
+                let t = self.has_trait(t, if total { self.sh.ids.ord } else { self.sh.ids.eq });
+                t.then_some(false)
+            }
+            TyKind::Adt(d, args) => {
+                let ids = &self.sh.ids;
+                let want = if total { ids.ord } else { ids.eq };
+                let plain = [ids.option, ids.result, ids.ordering].contains(&d);
+                match resolve::find_impl_in(self.sh.p, &self.bounds, want, t, &[], 0) {
+                    Some((im, _)) if self.sh.is_std(im) => args.iter().try_fold(plain, |s, x| if matches!(self.bare(*x).kind(), TyKind::ConstInt(_)) { Some(s) } else { self.order(*x, total).map(|y| y && s) }),
+                    Some((im, _)) => crate::law::lawful(self.sh, im).then_some(false),
+                    None => None,
+                }
+            }
+            _ => None,
+        };
+        self.orders.insert((t, total), r);
+        r
+    }
+    pub fn order_key(&mut self, t: Ty) -> Option<u64> {
+        let t = self.bare(t);
+        let exact = self.order(t, true).or_else(|| self.order(t, false))?;
+        Some((t.erase_views().0 as u64) << 1 | exact as u64)
+    }
+    fn ranks(&mut self, a: T, b: T, t: Ty) -> Option<(T, T)> {
+        self.order(t, true)?;
+        let key = self.order_key(t)?;
+        Some((self.ar.rank(key, a), self.ar.rank(key, b)))
+    }
+    pub fn identity(&mut self, t: Ty) -> bool {
+        let t = self.bare(t);
+        match t.kind() {
+            TyKind::Bool | TyKind::Int(_) | TyKind::Char | TyKind::Str => true,
+            TyKind::Slice(x) | TyKind::Array(x, _) => self.identity(x),
+            TyKind::Tuple(ts) => ts.iter().all(|x| self.identity(*x)),
+            TyKind::Adt(d, args) => {
+                let ids = &self.sh.ids;
+                [ids.option, ids.result, ids.ordering].contains(&d) && args.iter().all(|x| self.identity(*x))
+            }
+            _ => false,
+        }
+    }
+    pub fn equal(&mut self, a: T, b: T, t: Ty) -> T {
+        let t = self.bare(t);
+        if self.identity(t) {
+            return self.ar.eq(a, b);
+        }
+        match t.kind() {
+            TyKind::Slice(_) | TyKind::Array(..) => self.rank_equal(a, b, t),
+            TyKind::Tuple(ts) => {
+                let v: Vec<T> = ts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, x)| {
+                        let k = self.kind(*x);
+                        let (p, q) = (self.ar.fld(0, i as u32, a, k), self.ar.fld(0, i as u32, b, k));
+                        self.equal(p, q, *x)
+                    })
+                    .collect();
+                self.ar.and(&v)
+            }
+            TyKind::Adt(d, args) => {
+                let ids = &self.sh.ids;
+                if d == ids.vec {
+                    let (p, q) = (self.seq_of(a, t), self.seq_of(b, t));
+                    return self.equal(p, q, Ty::slice(args[0]));
+                }
+                if d == ids.string {
+                    let (p, q) = (self.seq_of(a, t), self.seq_of(b, t));
+                    return self.ar.eq(p, q);
+                }
+                if d == ids.option || d == ids.result {
+                    return self.equal_variants(a, b, t);
+                }
+                let method = self.sh.trait_method(ids.eq, Symbol::intern("eq"));
+                let found = method.and_then(|m| {
+                    let args = intern_tys(&[t]);
+                    let (im, iargs) = resolve::find_impl_in(self.sh.p, &self.bounds, ids.eq, t, &[], 0)?;
+                    match self.sh.p.impls[&im].methods.get(&self.sh.p.defs[m].name) {
+                        Some(x) => Some((*x, iargs)),
+                        None => Some((m, args)),
+                    }
+                });
+                let Some((f, fargs)) = found else { return self.app(Key::Prim("eq", t), &[a, b], K::BOOL) };
+                let inlined = self.inline(f, fargs, &[a, b]);
+                let ranked = self.order(t, true).or_else(|| self.order(t, false)).map(|_| self.rank_equal(a, b, t));
+                match (inlined, ranked) {
+                    (Some(x), Some(y)) => {
+                        let same = self.ar.iff(x, y);
+                        self.fact(same);
+                        x
+                    }
+                    (Some(x), None) | (None, Some(x)) => x,
+                    _ => self.app(Key::Fn(f, fargs), &[a, b], K::BOOL),
+                }
+            }
+            _ => self.rank_equal(a, b, t),
+        }
+    }
+    fn equal_variants(&mut self, a: T, b: T, t: Ty) -> T {
+        let n = self.variants(t);
+        let (x, y) = (self.ar.tag(a, n), self.ar.tag(b, n));
+        let mut out = vec![self.ar.eq(x, y)];
+        for v in 0..n {
+            let z = self.ar.int(v as i128);
+            let at = self.ar.eq(x, z);
+            for i in 0..self.field_count(t, v) {
+                let ft = self.field_ty(t, v, i);
+                let k = self.kind(ft);
+                let (p, q) = (self.ar.fld(v, i, a, k), self.ar.fld(v, i, b, k));
+                let e = self.equal(p, q, ft);
+                out.push(self.ar.implies(at, e));
+            }
+        }
+        self.ar.and(&out)
+    }
+    fn rank_equal(&mut self, a: T, b: T, t: Ty) -> T {
+        if self.order(t, true).is_some() {
+            let (x, y) = self.ranks(a, b, t).unwrap();
+            return self.ar.eq(x, y);
+        }
+        if self.order(t, false).is_some() {
+            let key = self.order_key(t).unwrap();
+            let (x, y) = (self.ar.rank(key, a), self.ar.rank(key, b));
+            let e = self.ar.eq(x, y);
+            let ok = |s: &mut Self, v: T| s.app(Key::Prim("reflexive", t), &[v], K::BOOL);
+            let (p, q) = (ok(self, a), ok(self, b));
+            return self.ar.and(&[p, q, e]);
+        }
+        self.app(Key::Prim("eq", t), &[a, b], K::BOOL)
+    }
+    pub fn ordering(&mut self, a: T, b: T, t: Ty) -> Option<T> {
+        let (x, y) = self.ranks(a, b, t)?;
+        let (l, e) = (self.ar.lt(x, y), self.ar.eq(x, y));
+        let v: Vec<T> = (0..3).map(|i| self.ar.mk(i, 3, &[])).collect();
+        let r = self.ar.ite(e, v[1], v[2]);
+        Some(self.ar.ite(l, v[0], r))
+    }
+
+    pub fn cast(&mut self, v: T, from: Ty, to: Ty) -> T {
+        let to_kind = self.bare(to).kind();
+        match (self.bare(from).kind(), to_kind) {
+            (TyKind::Int(_) | TyKind::Char, TyKind::Int(i)) => self.ar.wrap(i, v),
+            (TyKind::Bool, TyKind::Int(_)) => {
+                let (o, z) = (self.ar.int(1), self.ar.int(0));
+                self.ar.ite(v, o, z)
+            }
+            (TyKind::Int(IntTy::U8), TyKind::Char) => v,
+            (TyKind::Adt(..), TyKind::Int(i)) => {
+                let n = self.variants(from);
+                let t = self.ar.tag(v, n);
+                self.ar.wrap(i, t)
+            }
+            (a, b) if a == b => v,
+            _ => {
+                let k = self.kind(to);
+                self.app(Key::Prim("cast", Ty::tuple(&[from, to])), &[v], k)
+            }
+        }
+    }
+
+    pub fn intrinsic(&mut self, op: Intrinsic, targs: Tys, a: &[T], ret: Ty) -> Option<T> {
+        let int = targs.first().and_then(|t| if let TyKind::Int(i) = self.bare(*t).kind() { Some(i) } else { None });
+        Some(match (op, int) {
+            (Intrinsic::Likely | Intrinsic::Unlikely | Intrinsic::StrBytes | Intrinsic::StrFromBytes | Intrinsic::BlackBox, _) => a[0],
+            (Intrinsic::Min | Intrinsic::Max, Some(_)) => {
+                let c = self.ar.le(a[0], a[1]);
+                if op == Intrinsic::Min { self.ar.ite(c, a[0], a[1]) } else { self.ar.ite(c, a[1], a[0]) }
+            }
+            (Intrinsic::AddOverflow | Intrinsic::SubOverflow | Intrinsic::MulOverflow, Some(i)) => {
+                let r = match op {
+                    Intrinsic::AddOverflow => self.ar.add(a[0], a[1]),
+                    Intrinsic::SubOverflow => self.ar.sub(a[0], a[1]),
+                    _ => self.ar.mul(a[0], a[1]),
+                };
+                let ok = self.in_range(i, r);
+                let (w, over) = (self.ar.wrap(i, r), self.ar.not(ok));
+                self.ar.mk(0, 1, &[w, over])
+            }
+            (Intrinsic::MulWide, Some(i)) if !i.signed() => {
+                let low = self.fresh(targs[0], sym::EMPTY);
+                let high = self.fresh(targs[0], sym::EMPTY);
+                let zero = self.ar.int(0);
+                for f in a {
+                    let below = self.ar.lt(high, *f);
+                    let (none, most) = (self.ar.le(*f, zero), self.ar.le(high, *f));
+                    let known = self.ar.or(&[below, none]);
+                    self.fact(known);
+                    self.fact(most);
+                }
+                self.ar.mk(0, 1, &[low, high])
+            }
+            (Intrinsic::Clz | Intrinsic::Ctz | Intrinsic::Popcnt, _) => {
+                let k = self.kind(ret);
+                let r = self.app(Key::Prim(op.name(), targs[0]), a, k);
+                let top = self.ar.int(int.map_or(64, |i| i.bits()) as i128);
+                let f = self.ar.le(r, top);
+                self.fact(f);
+                r
+            }
+            (Intrinsic::Abs, Some(i)) => {
+                let z = self.ar.int(0);
+                let (c, n) = (self.ar.le(z, a[0]), self.ar.neg(a[0]));
+                let r = self.ar.ite(c, a[0], n);
+                self.ar.wrap(i, r)
+            }
+            (Intrinsic::SizeOf | Intrinsic::AlignOf | Intrinsic::IsCopy | Intrinsic::TypeName, _) => {
+                let k = self.kind(ret);
+                self.app(Key::Prim(op.name(), targs.first().copied().unwrap_or(Ty::UNIT)), &[], k)
+            }
+            _ => return None,
+        })
+    }
+
+    pub fn call(&mut self, def: DefId, targs: Tys, args: &[T], ret: Ty) -> T {
+        let p = self.sh.p;
+        if self.watch.as_ref().is_some_and(|w| w.0 == def) {
+            let path = self.path.clone();
+            let c = self.ar.and(&path);
+            self.watch.as_mut().unwrap().1.push((c, args.to_vec()));
+        }
+        let Some(sig) = p.fns.get(&def) else {
+            let k = self.kind(ret);
+            return self.app(Key::Fn(def, targs), args, k);
+        };
+        if let Some(op) = sig.intrinsic
+            && let Some(v) = self.intrinsic(op, targs, args, ret)
+        {
+            return v;
+        }
+        let ids = &self.sh.ids;
+        if def == ids.permutation {
+            return self.ar.perm(args[0], args[1]);
+        }
+        if def == ids.sorted
+            && let Some(key) = self.order_key(targs[0])
+            && self.order(targs[0], true).is_some()
+        {
+            return self.ar.sorted(key, args[0]);
+        }
+        if let Some((t, im)) = self.sh.comparison_impl(def)
+            && let Some(v) = self.comparison(t, p.defs[def].name, im.ty.subst(targs), args)
+        {
+            return v;
+        }
+        if let Some(v) = self.inline(def, targs, args) {
+            return v;
+        }
+        let k = if sig.flavor == FnFlavor::Ghost { self.math_kind(ret) } else { self.kind(ret) };
+        let r = self.app(Key::Fn(def, targs), args, k);
+        if sig.flavor != FnFlavor::Ghost {
+            self.array_len(r, ret);
+        }
+        if self.depth < 3 && args.iter().all(|a| self.closed(*a)) && !self.ghost_calls {
+            let mark = self.side.len();
+            let f = self.promise(def, targs, args, r);
+            self.side.truncate(mark);
+            self.fact(f);
+        }
+        r
+    }
+    fn promise(&mut self, def: DefId, targs: Tys, args: &[T], result: T) -> T {
+        let mut all = vec![];
+        for s in self.sh.contracts(def, targs) {
+            if s.def == def && self.sh.p.fns[&def].flavor == FnFlavor::Ghost && self.sh.info(def).recursive {
+                continue;
+            }
+            let mut fr = self.frame(&s, args);
+            fr.old = fr.env.clone();
+            if s.body.result_local.0.is_some() {
+                fr.env[s.body.result_local.0.0 as usize] = result;
+            }
+            self.depth += 1;
+            let needs = self.needs.take();
+            let r: Vec<T> = s.body.requires.iter().map(|e| self.eval(&mut fr, *e)).collect();
+            let e: Vec<T> = s.body.ensures.iter().map(|e| self.eval(&mut fr, *e)).collect();
+            self.needs = needs;
+            self.depth -= 1;
+            let (r, e) = (self.ar.and(&r), self.ar.and(&e));
+            all.push(self.ar.implies(r, e));
+        }
+        self.ar.and(&all)
+    }
+    pub fn frame(&mut self, s: &Source<'p>, args: &[T]) -> Frame<'p> {
+        let mut fr = Frame::new(s.def, s.body, s.targs);
+        for (l, a) in s.body.params.iter().zip(&args[s.skip..]) {
+            fr.env[l.0 as usize] = *a;
+        }
+        fr
+    }
+    pub fn comparison(&mut self, trait_: DefId, name: Symbol, t: Ty, a: &[T]) -> Option<T> {
+        let (ids, name) = (&self.sh.ids, name.as_str());
+        if trait_ == ids.eq {
+            let e = match name {
+                "eq" | "ne" => self.equal(a[0], a[1], t),
+                _ => return None,
+            };
+            return Some(if name == "ne" { self.ar.not(e) } else { e });
+        }
+        if trait_ != ids.ord {
+            return None;
+        }
+        let op = match name {
+            "cmp" => return self.ordering(a[0], a[1], t),
+            "lt" => BinOp::Lt,
+            "le" => BinOp::Le,
+            "gt" => BinOp::Gt,
+            "ge" => BinOp::Ge,
+            _ => return None,
+        };
+        self.order(t, true)?;
+        Some(self.ordered(op, a[0], a[1], t))
+    }
+    pub fn inline(&mut self, def: DefId, targs: Tys, args: &[T]) -> Option<T> {
+        let info = self.sh.info(def);
+        if !info.inline || info.recursive || self.depth >= INLINE_DEPTH {
+            return None;
+        }
+        let (v, ok) = self.open(def, targs, args);
+        if ok == Arena::TRUE {
+            return Some(v);
+        }
+        if self.needs.is_some() {
+            self.need(Need::NoOverflow, ok);
+            return Some(v);
+        }
+        let ret = self.sh.p.fns[&def].ret.subst(targs);
+        let k = self.kind(ret);
+        let other = self.app(Key::Fn(def, targs), args, k);
+        Some(self.ar.ite(ok, v, other))
+    }
+    pub fn open(&mut self, def: DefId, targs: Tys, args: &[T]) -> (T, T) {
+        let body = self.sh.p.body(def).unwrap();
+        let mut fr = self.frame(&Source { def, body, targs, requires: false, skip: 0 }, args);
+        let path = std::mem::take(&mut self.path);
+        let needs = self.needs.replace(vec![]);
+        self.depth += 1;
+        fr.math = self.sh.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
+        let v = self.eval(&mut fr, body.value.0);
+        self.depth -= 1;
+        self.path = path;
+        let inner = std::mem::replace(&mut self.needs, needs).unwrap();
+        let conds: Vec<T> = inner.iter().map(|n| n.1).collect();
+        (v, self.ar.and(&conds))
+    }
+    pub fn trait_call(&mut self, method: DefId, args_ty: Tys, args: &[T], ret: Ty) -> T {
+        let p = self.sh.p;
+        let trait_ = p.defs[method].parent;
+        if let Some(v) = self.comparison(trait_, p.defs[method].name, args_ty[0], args) {
+            return v;
+        }
+        let n = p.traits[&trait_].generics.params.len();
+        if let Some((im, iargs)) = resolve::find_impl_in(p, &self.bounds, trait_, self.bare(args_ty[0]), intern_tys(&args_ty[1..n]), 0) {
+            let (f, fargs) = match p.impls[&im].methods.get(&p.defs[method].name) {
+                Some(f) => {
+                    let mut v = iargs.to_vec();
+                    v.extend_from_slice(&args_ty[n..]);
+                    (*f, intern_tys(&v))
+                }
+                None => (method, args_ty),
+            };
+            return self.call(f, fargs, args, ret);
+        }
+        let k = self.kind(ret);
+        self.app(Key::Fn(method, args_ty), args, k)
+    }
+}
+
+pub struct Unfolder<'a, 'p> {
+    pub sh: &'p Shared<'p>,
+    pub ops: &'a mut Ops<'p>,
+}
+impl Unfold for Unfolder<'_, '_> {
+    fn unfold(&mut self, ar: &mut Arena, app: T) -> Option<T> {
+        let Key::Fn(def, targs) = *self.ops.keys.get((ar.payload(app) as usize).checked_sub(16)?)? else { return None };
+        let sig = self.sh.p.fns.get(&def)?;
+        let info = self.sh.info(def);
+        if !info.recursive || !info.deterministic || !crate::law::terminates(self.sh, def) {
+            return None;
+        }
+        let args = ar.args(app).to_vec();
+        std::mem::swap(ar, &mut self.ops.ar);
+        let (side, bound) = (std::mem::take(&mut self.ops.side), std::mem::take(&mut self.ops.bound));
+        let (v, ok) = self.ops.open(def, targs, &args);
+        let mut within = vec![];
+        for (p, a) in sig.params.iter().zip(&args) {
+            if let TyKind::Int(i) = self.ops.bare(p.ty.subst(targs)).kind() {
+                within.push(self.ops.in_range(i, *a));
+            }
+        }
+        within.push(ok);
+        let g = self.ops.ar.and(&within);
+        let e = if self.ops.ar.sort(app) == self.ops.ar.sort(v) { self.ops.ar.eq(app, v) } else { Arena::TRUE };
+        let r = self.ops.ar.implies(g, e);
+        self.ops.side = side;
+        self.ops.bound = bound;
+        std::mem::swap(ar, &mut self.ops.ar);
+        Some(r)
+    }
+}

@@ -1,8 +1,9 @@
-use crate::cli::{Cache, Command, Emit, Options};
+use crate::cli::{Cache, Command, Emit, Engine, Options};
 use crate::modules::{FileState, Loaded, Loader, Stamp};
 use crate::timing::Timings;
 use crate::{EXIT_FAILURE, bench, diagnostics, fingerprint, format, generate, process};
 use dream_base::SourceMap;
+use dream_prove::ledger::Ledger;
 use dream_store::Store;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -155,7 +156,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         return Ok(Built::Printed);
     }
     let mut loaded = loader.loaded;
-    if !build_program(o, files.len(), &mut loaded, store.as_ref(), &output, timings)? {
+    if !build_program(o, &project.modules_root.join("dream.assume"), files.len(), &mut loaded, store.as_ref(), &output, timings)? {
         return Ok(Built::Nothing);
     }
     if let (Some(store), Some(key)) = (store, build_key) {
@@ -181,8 +182,20 @@ fn print_expansions(o: &Options, expansions: &[dream_expand::Expansion], root: &
     }
 }
 
-fn build_program(o: &Options, tested: usize, loaded: &mut Loaded, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<bool, String> {
-    let (program, diags) = timings.phase("check", || dream_sema::check(&loaded.asts, &loaded.sources, dream_sema::Options { check_all: o.check_all, tested_files: if o.command == Command::Test { tested } else { 0 }, ..Default::default() }));
+fn keep_ledger(path: &Path, program: &dream_thir::Program, assumptions: &[dream_thir::Assumption], accept: bool) -> Result<Vec<dream_base::Diag>, String> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut ledger = Ledger::parse(&text).map_err(|line| format!("{}:{line}: expected the path of a function and a count", path.display()))?;
+    let diags = ledger.update(program, assumptions, accept);
+    let new = ledger.render();
+    if diags.is_empty() && new != text {
+        let written = if new.is_empty() { std::fs::remove_file(path) } else { std::fs::write(path, new) };
+        written.map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    Ok(diags)
+}
+
+fn build_program(o: &Options, ledger: &Path, tested: usize, loaded: &mut Loaded, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<bool, String> {
+    let (mut program, diags) = timings.phase("check", || dream_sema::check(&loaded.asts, &loaded.sources, dream_sema::Options { check_all: o.check_all, tested_files: if o.command == Command::Test { tested } else { 0 }, ..Default::default() }));
     timings.work(program.bodies.iter().flatten().count(), "bodies");
     if o.emit.contains(&Emit::Thir) {
         print!("{}", dream_sema::print::user_program(&program, &loaded.sources));
@@ -193,6 +206,12 @@ fn build_program(o: &Options, tested: usize, loaded: &mut Loaded, store: Option<
     let diags = timings.phase("borrow", || dream_borrow::check(&program));
     timings.work(program.bodies.iter().flatten().count(), "bodies");
     if diagnostics::report(diags, &loaded.sources) {
+        return Ok(false);
+    }
+    let options = dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine == Engine::Optimizing };
+    let (diags, assumptions, stats) = timings.phase("prove", || dream_prove::prove_all(&mut program, options));
+    timings.work(stats.checks as usize, "checks");
+    if diagnostics::report(diags, &loaded.sources) || diagnostics::report(keep_ledger(ledger, &program, &assumptions, o.accept_assume)?, &loaded.sources) {
         return Ok(false);
     }
     if o.command == Command::Check {

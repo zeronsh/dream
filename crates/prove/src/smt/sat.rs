@@ -30,13 +30,13 @@ pub struct Limits {
     pub conflicts: u32,
     pub rounds: u32,
     pub instances: u32,
-    pub pivots: u64,
+    pub work: u64,
     pub nodes: u32,
     pub depth: u8,
 }
 impl Limits {
-    pub const FULL: Limits = Limits { conflicts: 6000, rounds: 400, instances: 1500, pivots: 60_000, nodes: 12_000, depth: 4 };
-    pub const SHORT: Limits = Limits { conflicts: 300, rounds: 60, instances: 120, pivots: 4_000, nodes: 2_500, depth: 1 };
+    pub const FULL: Limits = Limits { conflicts: 6000, rounds: 400, instances: 1500, work: 4_000_000, nodes: 12_000, depth: 4 };
+    pub const SHORT: Limits = Limits { conflicts: 300, rounds: 60, instances: 120, work: 100_000, nodes: 2_500, depth: 1 };
 }
 
 #[derive(Clone, Debug, Default)]
@@ -243,7 +243,9 @@ impl Solver {
             match self.final_check(ar) {
                 None => return Verdict::Exhausted,
                 Some(true) => {}
-                Some(false) => return Verdict::Unknown(Box::new(self.model(ar))),
+                Some(false) => {
+                    return Verdict::Unknown(Box::new(self.model(ar)));
+                }
             }
         }
     }
@@ -266,7 +268,7 @@ impl Solver {
             if !self.done.insert(task) {
                 continue;
             }
-            self.cur_gen = g.saturating_add(1);
+            self.cur_gen = g.saturating_add(!matches!(task, Task::Rule(r) if r.descends()) as u8);
             match task {
                 Task::Rule(r) => self.add_rule(ar, r),
                 Task::Unfold(t) => {
@@ -713,7 +715,7 @@ impl Solver {
             if self.qhead < self.trail.len() {
                 continue;
             }
-            match self.sx.check(self.limits.unwrap().pivots) {
+            match self.sx.check(self.limits.unwrap().work) {
                 Ok(true) => return Ok(()),
                 Ok(false) => return Err(Stop::Exhausted),
                 Err(e) => return Err(self.arith_conflict(e)),

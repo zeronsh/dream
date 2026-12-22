@@ -37,7 +37,7 @@ pub struct Simplex {
     vars: Vec<Var>,
     rows: Vec<Row>,
     undo: Vec<(u32, bool, Option<Bound>)>,
-    pub pivots: u64,
+    pub work: u64,
 }
 
 pub enum Failure {
@@ -79,7 +79,7 @@ impl Simplex {
         self.vars.clear();
         self.rows.clear();
         self.undo.clear();
-        self.pivots = 0;
+        self.work = 0;
     }
     pub fn new_var(&mut self, lo: i128, hi: i128) -> u32 {
         let b = |v: i128| (v != INF && v != NEG_INF).then_some(Bound { v, why: Why::Static });
@@ -166,7 +166,7 @@ impl Simplex {
         Ok(())
     }
     fn pivot(&mut self, r: usize, v: u32) -> R<()> {
-        self.pivots += 1;
+        self.work += self.rows.len() as u64;
         let basic = self.rows[r].basic;
         let mut cs = std::mem::take(&mut self.rows[r].cs);
         let i = cs.binary_search_by_key(&v, |c| c.0).unwrap();
@@ -183,6 +183,7 @@ impl Simplex {
             {
                 let c = self.rows[o].cs.remove(i).1;
                 self.rows[o].cs = axpy(&self.rows[o].cs, c, &cs)?;
+                self.work += self.rows[o].cs.len() as u64;
             }
         }
         self.rows[r] = Row { basic: v, cs };
@@ -192,7 +193,7 @@ impl Simplex {
     }
     pub fn check(&mut self, limit: u64) -> Result<bool, Failure> {
         loop {
-            if self.pivots > limit {
+            if self.work > limit {
                 return Ok(false);
             }
             let mut pick: Option<(u32, usize, bool, i128)> = None;

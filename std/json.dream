@@ -102,6 +102,7 @@ impl Writer {
     }
     fn open(mut self, bracket: u8)
         needs Alloc
+        requires bracket < 0x80
     {
         self.text.push_byte(bracket)
         self.depth += 1
@@ -109,6 +110,7 @@ impl Writer {
     }
     fn close(mut self, bracket: u8)
         needs Alloc
+        requires bracket < 0x80
     {
         self.depth -= 1
         if !self.fresh { self.new_line() }
@@ -224,6 +226,7 @@ impl Reader {
     @inline
     pub fn peek(mut self) -> u8
         fails JsonError
+        ensures self.at < self.bytes.len
     {
         self.skip_space()
         if self.at == self.bytes.len { fail UnexpectedEnd { at: self.at } }
@@ -232,6 +235,7 @@ impl Reader {
     @inline
     fn expect_byte(mut self, wanted: u8, name: str)
         fails JsonError
+        ensures self.at <= self.bytes.len
     {
         if self.peek()? != wanted { fail Unexpected { at: self.at, wanted: name } }
         self.at += 1
@@ -332,6 +336,7 @@ impl Reader {
     }
     fn escape(mut self) -> char
         fails JsonError
+        ensures self.at <= self.bytes.len
     {
         if self.at == self.bytes.len { fail UnexpectedEnd { at: self.at } }
         let b = self.bytes[self.at]
@@ -359,6 +364,7 @@ impl Reader {
     }
     fn hex(mut self) -> u32
         fails JsonError
+        ensures self.at <= self.bytes.len
     {
         if self.bytes.len - self.at < 4 { fail UnexpectedEnd { at: self.bytes.len } }
         var x = 0u32

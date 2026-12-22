@@ -1,0 +1,291 @@
+use dream_base::{FxHashMap, List};
+use dream_thir::*;
+
+pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
+    let mut opt = |x: ExprId| {
+        if x.is_some() {
+            f(x)
+        }
+    };
+    match b.exprs[e].kind {
+        ExprKind::Interp { parts, .. } => {
+            for p in &b.interp[parts] {
+                if let InterpPart::Expr { value, .. } = p {
+                    opt(*value)
+                }
+            }
+        }
+        ExprKind::Unary(_, _, a)
+        | ExprKind::Cast(a)
+        | ExprKind::Coerce(_, a)
+        | ExprKind::Field(a, _)
+        | ExprKind::Len(a)
+        | ExprKind::Repeat(a, _)
+        | ExprKind::Return(a)
+        | ExprKind::Yield(a)
+        | ExprKind::PropagateOption(a)
+        | ExprKind::ToResult(a)
+        | ExprKind::Comptime(a)
+        | ExprKind::Old(a)
+        | ExprKind::Fail { value: a, .. }
+        | ExprKind::Break { value: a, .. }
+        | ExprKind::Loop { body: a, .. }
+        | ExprKind::Propagate { call: a, .. }
+        | ExprKind::PropagateResult { value: a, .. } => opt(a),
+        ExprKind::Is(a, p) => {
+            opt(a);
+            pat_exprs(b, p, &mut opt);
+        }
+        ExprKind::Binary(_, _, x, y)
+        | ExprKind::Logic(_, x, y)
+        | ExprKind::Index(x, y)
+        | ExprKind::VecRepeat(x, y)
+        | ExprKind::Range { lo: x, hi: y, .. }
+        | ExprKind::ElseFail { value: x, block: y }
+        | ExprKind::ElseOption { value: x, block: y }
+        | ExprKind::ElseResult { value: x, block: y }
+        | ExprKind::Assign { place: x, value: y }
+        | ExprKind::AssignOp { place: x, value: y, .. } => {
+            opt(x);
+            opt(y)
+        }
+        ExprKind::Slice { base, lo, hi, .. } => {
+            opt(base);
+            opt(lo);
+            opt(hi)
+        }
+        ExprKind::Quant { lo, hi, body, .. } => {
+            opt(lo);
+            opt(hi);
+            opt(body)
+        }
+        ExprKind::Adt { fields, base, .. } => {
+            b.field_inits[fields].iter().for_each(|x| opt(x.value));
+            opt(base)
+        }
+        ExprKind::Tuple(l) | ExprKind::Array(l) | ExprKind::VecLit(l) | ExprKind::Intrinsic { args: l, .. } => b.expr_lists[l].iter().for_each(|x| opt(*x)),
+        ExprKind::Call { callee, args, .. } => {
+            if let Callee::Value(v) = callee {
+                opt(v)
+            }
+            b.args[args].iter().for_each(|a| opt(a.value))
+        }
+        ExprKind::Block { stmts, tail } => {
+            for s in &b.stmts[stmts] {
+                match s.kind {
+                    StmtKind::Let { pat, init, els } => {
+                        opt(init);
+                        pat_exprs(b, pat, &mut opt);
+                        opt(els)
+                    }
+                    StmtKind::Expr(x) | StmtKind::Defer(x) | StmtKind::Assume(x) | StmtKind::Expect(x) | StmtKind::Provide { value: x, .. } => opt(x),
+                    StmtKind::Assert { cond, by } => {
+                        opt(cond);
+                        opt(by)
+                    }
+                }
+            }
+            opt(tail)
+        }
+        ExprKind::If { cond, then, els } => {
+            opt(cond);
+            opt(then);
+            opt(els)
+        }
+        ExprKind::Match { scrut, arms, .. } | ExprKind::Catch { value: scrut, arms } | ExprKind::CatchResult { value: scrut, arms } => {
+            opt(scrut);
+            for a in &b.arms[arms] {
+                pat_exprs(b, a.pat, &mut opt);
+                opt(a.guard);
+                opt(a.body)
+            }
+        }
+        ExprKind::While { cond, invariants, decreases, body, .. } => {
+            opt(cond);
+            b.expr_lists[invariants].iter().chain(&b.expr_lists[decreases]).for_each(|x| opt(*x));
+            opt(body)
+        }
+        ExprKind::For { iter, invariants, body, .. } => {
+            opt(iter);
+            b.expr_lists[invariants].iter().for_each(|x| opt(*x));
+            opt(body)
+        }
+        ExprKind::Closure(c) => opt(b.closures[c].body),
+        _ => {}
+    }
+}
+
+fn pat_exprs(b: &Body, p: PatId, f: &mut dyn FnMut(ExprId)) {
+    pat_nodes(b, p, &mut |q| match b.pats[q].kind {
+        PatKind::Lit(e) => f(e),
+        PatKind::Range { lo, hi, .. } => {
+            for x in [lo, hi] {
+                if x.is_some() {
+                    f(x)
+                }
+            }
+        }
+        _ => {}
+    });
+}
+
+pub fn pat_nodes(b: &Body, p: PatId, f: &mut dyn FnMut(PatId)) {
+    if p.is_none() {
+        return;
+    }
+    f(p);
+    let list = |l: List<PatId>, f: &mut dyn FnMut(PatId)| b.pat_lists[l].iter().for_each(|q| pat_nodes(b, *q, f));
+    match b.pats[p].kind {
+        PatKind::Bind { sub, .. } => pat_nodes(b, sub, f),
+        PatKind::Variant { fields, .. } | PatKind::Struct { fields } => b.field_pats[fields].iter().for_each(|q| pat_nodes(b, q.1, f)),
+        PatKind::Tuple(l) | PatKind::Or(l) | PatKind::IterSeq { items: l, .. } => list(l, f),
+        PatKind::ErrorCase { pat, .. } => pat_nodes(b, pat, f),
+        PatKind::Seq { before, rest, after, .. } => {
+            list(before, f);
+            pat_nodes(b, rest, f);
+            list(after, f)
+        }
+        _ => {}
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Change {
+    Whole,
+    Elements,
+    Field(u32),
+}
+#[derive(Default)]
+pub struct Changes {
+    pub log: Vec<(LocalId, Change)>,
+    pub ranges: FxHashMap<ExprId, (u32, u32)>,
+    borrowed: FxHashMap<LocalId, (LocalId, Change)>,
+}
+
+pub fn place_root(b: &Body, e: ExprId) -> Option<(LocalId, Change)> {
+    Some(match b.exprs[e].kind {
+        ExprKind::Local(l) => (l, Change::Whole),
+        ExprKind::Field(x, i) => {
+            let (l, c) = place_root(b, x)?;
+            (l, if c == Change::Whole && matches!(b.exprs[x].kind, ExprKind::Local(_)) { Change::Field(i) } else { c })
+        }
+        ExprKind::Index(x, _) | ExprKind::Slice { base: x, .. } => {
+            let (l, c) = place_root(b, x)?;
+            (l, if c == Change::Whole { Change::Elements } else { c })
+        }
+        ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr, x) => place_root(b, x)?,
+        _ => return None,
+    })
+}
+fn fixed_length(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::Slice(_) | TyKind::Array(..))
+}
+
+impl Changes {
+    pub fn collect(b: &Body, root: ExprId) -> Changes {
+        let mut c = Changes::default();
+        c.walk(b, root);
+        c
+    }
+    pub fn within(b: &Body, root: ExprId) -> Vec<(LocalId, Change)> {
+        let c = Changes::collect(b, root);
+        c.summary(0, c.log.len() as u32)
+    }
+    pub fn of(&self, e: ExprId) -> Vec<(LocalId, Change)> {
+        let (a, z) = self.ranges.get(&e).copied().unwrap_or_default();
+        self.summary(a, z)
+    }
+    fn summary(&self, a: u32, z: u32) -> Vec<(LocalId, Change)> {
+        let mut v: Vec<(LocalId, Change)> = vec![];
+        for &(l, c) in &self.log[a as usize..z as usize] {
+            match v.iter().position(|x| x.0 == l) {
+                None => v.push((l, c)),
+                Some(_) if v.iter().any(|x| x.0 == l && (x.1 == c || x.1 == Change::Whole)) => {}
+                Some(_) if matches!(c, Change::Field(_)) && v.iter().filter(|x| x.0 == l).all(|x| matches!(x.1, Change::Field(_))) => v.push((l, c)),
+                Some(_) => {
+                    v.retain(|x| x.0 != l);
+                    v.push((l, Change::Whole));
+                }
+            }
+        }
+        v
+    }
+    fn note(&mut self, b: &Body, place: ExprId, whole_view: bool) {
+        let Some((l, c)) = place_root(b, place) else { return };
+        let c = if whole_view && c == Change::Whole { Change::Elements } else { c };
+        self.log.push(self.resolve(l, c));
+    }
+    fn resolve(&self, l: LocalId, c: Change) -> (LocalId, Change) {
+        self.borrowed.get(&l).copied().unwrap_or((l, c))
+    }
+    fn borrow(&mut self, b: &Body, p: PatId, source: ExprId, looped: bool) {
+        let Some((l, c)) = place_root(b, source) else { return };
+        let c = if looped && c == Change::Whole { Change::Elements } else { c };
+        let to = self.resolve(l, c);
+        pat_nodes(b, p, &mut |q| {
+            if let PatKind::Bind { local, .. } = b.pats[q].kind
+                && b.locals[local].kind == LocalKind::MutBorrow
+            {
+                self.borrowed.insert(local, to);
+            }
+        });
+    }
+    fn walk(&mut self, b: &Body, e: ExprId) {
+        let start = self.log.len() as u32;
+        match b.exprs[e].kind {
+            ExprKind::Assign { place, .. } | ExprKind::AssignOp { place, .. } => self.note(b, place, false),
+            ExprKind::Call { args, .. } => {
+                for a in &b.args[args] {
+                    if a.mode == Mode::Mut {
+                        self.note(b, a.value, fixed_length(b.ty(a.value)));
+                    }
+                }
+            }
+            ExprKind::Adt { fields, .. } => {
+                for x in &b.field_inits[fields] {
+                    if x.mode == Mode::Mut {
+                        self.note(b, x.value, false);
+                    }
+                }
+            }
+            ExprKind::Closure(c) => {
+                for x in &b.closures[c].captures {
+                    if x.mode == Mode::Mut {
+                        self.log.push(self.resolve(x.local, Change::Whole));
+                    }
+                }
+            }
+            ExprKind::Match { scrut, mode: Mode::Mut, arms } => {
+                for a in &b.arms[arms] {
+                    self.borrow(b, a.pat, scrut, false);
+                }
+            }
+            ExprKind::For { iter, pat, mode, source, .. } => {
+                if mode == Mode::Mut {
+                    self.borrow(b, pat, iter, true);
+                }
+                if matches!(source, IterSource::Next { .. } | IterSource::Generator) {
+                    self.note(b, iter, false);
+                }
+            }
+            ExprKind::Block { stmts, .. } => {
+                for s in &b.stmts[stmts] {
+                    if let StmtKind::Let { pat, init, .. } = s.kind
+                        && init.is_some()
+                    {
+                        self.borrow(b, pat, init, false);
+                    }
+                }
+            }
+            _ => {}
+        }
+        let mut kids = vec![];
+        children(b, e, &mut |c| kids.push(c));
+        for k in kids {
+            self.walk(b, k);
+        }
+        if matches!(b.exprs[e].kind, ExprKind::While { .. } | ExprKind::For { .. } | ExprKind::Loop { .. }) {
+            self.ranges.insert(e, (start, self.log.len() as u32));
+        }
+    }
+}

@@ -590,10 +590,36 @@ impl Arena {
         if l >= lo && h <= hi {
             return a;
         }
-        if self.op(a) == Op::Wrap && int_ty_of(self.payload(a)).bits() >= t.bits() {
-            return self.wrap(t, self.arg(a, 0));
+        let inner = self.modulo(t.bits(), a);
+        if inner != a {
+            return self.wrap(t, inner);
         }
         self.intern(Op::Wrap, K::MATH, t as u64, &[a], lo, hi)
+    }
+    fn modulo(&mut self, bits: u32, a: T) -> T {
+        let l = self.lin(a);
+        let near = |c: i128| {
+            let c = c & ((1 << bits) - 1);
+            if c > 1 << (bits - 1) { c - (1 << bits) } else { c }
+        };
+        let mut out = Lin::konst(near(l.k));
+        for &(t, c) in &l.v {
+            let c = near(c);
+            let strip = |ar: &Arena, x: T| if ar.op(x) == Op::Wrap && int_ty_of(ar.payload(x)).bits() >= bits { ar.arg(x, 0) } else { x };
+            let u = match self.op(t) {
+                Op::Mul => {
+                    let f: Vec<T> = self.args(t).iter().map(|x| strip(self, *x)).collect();
+                    if f == self.args(t) { t } else { f[1..].iter().fold(f[0], |p, x| self.mul(p, *x)) }
+                }
+                _ => strip(self, t),
+            };
+            let term = if u == t { Lin { k: 0, v: vec![(t, 1)] } } else { self.lin(u) };
+            match out.add_scaled(c, &term) {
+                Some(l) => out = l,
+                None => return a,
+            }
+        }
+        if out == l { a } else { self.mk_lin(&out) }
     }
     pub fn bit(&mut self, op: Op, a: T, b: T) -> T {
         let (a, b) = if op != Op::Shl && op != Op::Shr && (self.as_int(a).is_some() || self.as_int(b).is_none() && b < a) { (b, a) } else { (a, b) };
@@ -890,7 +916,8 @@ impl Arena {
         let body = self.arg(f, 0);
         let ks = self.bvar_kinds(f);
         let map: Vec<(T, T)> = (0..n).map(|i| (self.bvar(base + i, ks[i as usize]), ts[i as usize])).collect();
-        self.replace(body, &map)
+        debug_assert!(ts.iter().all(|t| self.node(*t).free == 0));
+        self.substitute(body, &map, Some(base as u8))
     }
     pub fn bvar_kinds(&self, f: T) -> Vec<K> {
         let (base, n) = self.forall_shape(f);
@@ -920,7 +947,7 @@ impl Arena {
         }
         match self.op(x) {
             Op::Mk => return self.int((self.payload(x) >> 32) as i128),
-            Op::Ite if matches!(self.op(self.arg(x, 1)), Op::Mk | Op::Ite) && matches!(self.op(self.arg(x, 2)), Op::Mk | Op::Ite) => {
+            Op::Ite if [1, 2].iter().any(|&j| matches!(self.op(self.arg(x, j)), Op::Mk | Op::Upd | Op::Ite)) => {
                 let (c, a, b) = (self.arg(x, 0), self.arg(x, 1), self.arg(x, 2));
                 let (a, b) = (self.tag(a, n), self.tag(b, n));
                 return self.ite(c, a, b);
@@ -958,7 +985,7 @@ impl Arena {
                 let y = self.arg(x, 0);
                 return self.fld(variant, i, y, k);
             }
-            Op::Ite if [1, 2].iter().all(|&j| matches!(self.op(self.arg(x, j)), Op::Mk | Op::Upd | Op::Ite)) => {
+            Op::Ite if [1, 2].iter().any(|&j| matches!(self.op(self.arg(x, j)), Op::Mk | Op::Upd | Op::Ite)) => {
                 let (c, a, b) = (self.arg(x, 0), self.arg(x, 1), self.arg(x, 2));
                 let (a, b) = (self.fld(variant, i, a, k), self.fld(variant, i, b, k));
                 return self.ite(c, a, b);
@@ -1061,7 +1088,15 @@ impl Arena {
             }
         }
         let k = self.elem_kind(s);
-        let Kind { lo, hi, .. } = self.kind(k);
+        let Kind { mut lo, mut hi, .. } = self.kind(k);
+        let known = match self.op(s) {
+            Op::Str => Symbol(self.payload(s) as u32).as_str().bytes().fold(Some((0, 0)), |r: Option<(i128, i128)>, b| r.map(|r| (0, r.1.max(b as i128)))),
+            Op::Lit if self.args(s).len() <= 512 => self.args(s).iter().try_fold((0, 0), |(l, h): (i128, i128), a| self.as_int(*a).map(|v| (l.min(v), h.max(v)))),
+            _ => None,
+        };
+        if let Some(r) = known {
+            (lo, hi) = (lo.max(r.0), hi.min(r.1));
+        }
         self.intern(Op::Sel, k, 0, &[s, i], lo, hi)
     }
     pub fn sel_valid(&mut self, s: T, i: T) -> T {
@@ -1151,12 +1186,15 @@ impl Arena {
     }
 
     pub fn replace(&mut self, t: T, map: &[(T, T)]) -> T {
+        self.substitute(t, map, None)
+    }
+    fn substitute(&mut self, t: T, map: &[(T, T)], bound: Option<u8>) -> T {
         let mut memo = dream_base::FxHashMap::default();
         memo.extend(map.iter().copied());
         let low = map.iter().map(|m| m.0).min().unwrap_or(T(u32::MAX));
-        self.rebuild(t, low, &mut memo)
+        self.rebuild(t, low, bound, &mut memo)
     }
-    fn rebuild(&mut self, t: T, low: T, memo: &mut dream_base::FxHashMap<T, T>) -> T {
+    fn rebuild(&mut self, t: T, low: T, bound: Option<u8>, memo: &mut dream_base::FxHashMap<T, T>) -> T {
         if t < low {
             return t;
         }
@@ -1164,14 +1202,14 @@ impl Arena {
             return *r;
         }
         let n = self.node(t);
-        if n.len == 0 {
+        if n.len == 0 || bound.is_some_and(|b| n.free <= b) {
             return t;
         }
         let mut changed = false;
         let mut na = Vec::with_capacity(n.len as usize);
         for i in 0..n.len as usize {
             let a = self.arg(t, i);
-            let b = self.rebuild(a, low, memo);
+            let b = self.rebuild(a, low, bound, memo);
             changed |= a != b;
             na.push(b);
         }

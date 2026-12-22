@@ -18,12 +18,14 @@ impl<T> Vec<T> {
     @inline
     pub fn new() -> Vec<T>
         ensures result.len == 0
+        ensures result.cap == 0
     {
         Vec { ptr: dangling<T>(), len: 0, cap: 0 }
     }
     pub fn with_capacity(cap: usize) -> Vec<T>
         needs Alloc
         ensures result.len == 0
+        ensures result.cap == cap
     {
         if cap == 0 { return Vec.new() }
         let p = Alloc.alloc(cap * size_of<T>(), align_of<T>()).cast<T>()
@@ -40,6 +42,8 @@ impl<T> Vec<T> {
     @noinline
     fn grow_to(mut self, cap: usize)
         needs Alloc
+        ensures self.len == old(self.len)
+        ensures self.cap == cap
     {
         let size = size_of<T>()
         let p = if self.cap == 0 {
@@ -53,6 +57,8 @@ impl<T> Vec<T> {
     @noinline
     fn grow_for(mut self, extra: usize)
         needs Alloc
+        ensures self.len == old(self.len)
+        ensures self.cap >= self.len + extra
     {
         let first = if size_of<T>() <= 8 { 8 } else { 4 }
         self.grow_to(max(max(self.len + extra, self.cap *% 2), first))
@@ -61,6 +67,7 @@ impl<T> Vec<T> {
     pub fn reserve(mut self, extra: usize)
         needs Alloc
         ensures self.len == old(self.len)
+        ensures extra <= self.cap -% self.len
     {
         if extra > self.cap -% self.len { self.grow_for(extra) }
     }
@@ -128,6 +135,7 @@ impl<T> Vec<T> {
     pub fn extend(mut self, items: [T])
         needs Alloc
         where T: Copy
+        ensures self.len == old(self.len) + items.len
     {
         self.reserve(items.len)
         self.ptr.add(self.len).copy_from(slice_ptr(items), items.len)
@@ -197,11 +205,18 @@ impl<T> Vec<T> {
         slice_from_raw(self.ptr, self.len)
     }
     @inline
-    pub fn spare(mut self) -> ptr<T> {
+    pub fn spare(mut self) -> ptr<T>
+        ensures self.len == old(self.len)
+        ensures self.cap == old(self.cap)
+    {
         self.ptr.add(self.len)
     }
     @inline
-    pub fn spare_slice(mut self) -> mut [T] {
+    pub fn spare_slice(mut self) -> mut [T]
+        ensures self.len == old(self.len)
+        ensures self.cap == old(self.cap)
+        ensures self.len + result.len == self.cap
+    {
         mut_slice_from_raw(self.ptr.add(self.len), self.cap - self.len)
     }
     @inline
@@ -211,6 +226,7 @@ impl<T> Vec<T> {
     @inline
     pub fn set_len(mut self, len: usize)
         requires len <= self.cap
+        ensures self.len == len
     {
         self.len = len
     }
@@ -224,7 +240,9 @@ impl<T> Vec<T> {
 @lang("Vec.with_len")
 pub fn vec_with_len<T>(n: usize) -> Vec<T>
     needs Alloc
+    ensures result.len == n
 {
+    assert n <= i64.MAX as usize
     if n == 0 { return Vec.new() }
     let p = Alloc.alloc(n * size_of<T>(), align_of<T>()).cast<T>()
     Vec { ptr: p, len: n, cap: n }
@@ -233,6 +251,7 @@ pub fn vec_with_len<T>(n: usize) -> Vec<T>
 @lang("Vec.repeat")
 pub fn vec_repeat<T: Copy>(value: T, n: usize) -> Vec<T>
     needs Alloc
+    ensures result.len == n
 {
     let v: Vec<T> = vec_with_len(n)
     for i in 0..n { v.ptr.add(i).store(value) }

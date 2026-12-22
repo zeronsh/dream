@@ -1,0 +1,475 @@
+use crate::ops::{Frame, Key, Need, Ops, Place, Proj};
+use crate::term::{Arena, K, Op, Sort, T};
+use dream_base::sym;
+use dream_thir::*;
+
+impl<'p> Ops<'p> {
+    pub fn eval(&mut self, fr: &mut Frame<'p>, e: ExprId) -> T {
+        let b = fr.body;
+        let x = b.exprs[e];
+        let ty = fr.subst(x.ty);
+        match x.kind {
+            ExprKind::Int(i) => self.ar.int(i),
+            ExprKind::Bool(v) => Arena::boolean(v),
+            ExprKind::Char(c) => self.ar.int(c as i128),
+            ExprKind::Str(s) | ExprKind::Bytes(s) => self.ar.str_lit(s),
+            ExprKind::Float(bits) => {
+                let n = Ty::const_int(bits as i128);
+                self.app(Key::Prim("float", n), &[], K::VAL)
+            }
+            ExprKind::Local(l) => self.local(fr, l),
+            ExprKind::Const(d, a) => {
+                let a: Vec<Ty> = a.iter().map(|t| fr.subst(*t)).collect();
+                self.constant(d, intern_tys(&a), ty)
+            }
+            ExprKind::ConstParam(t) => self.const_ty(fr.subst(t)),
+            ExprKind::FnItem(d, a) => {
+                let a: Vec<Ty> = a.iter().map(|t| fr.subst(*t)).collect();
+                self.app(Key::Fn(d, intern_tys(&a)), &[], K::VAL)
+            }
+            ExprKind::Unary(op, ov, a) => {
+                let v = self.eval(fr, a);
+                self.unary(op, ov, v, ty, fr.math)
+            }
+            ExprKind::Binary(op, ov, p, q) => {
+                let (u, v) = (self.eval(fr, p), self.eval(fr, q));
+                let operand = fr.ty(p);
+                self.binary(op, ov, u, v, operand, ty, fr.math)
+            }
+            ExprKind::Logic(op, p, q) => {
+                let u = self.eval(fr, p);
+                let given = if op == LogicOp::Or { self.ar.not(u) } else { u };
+                self.path.push(given);
+                let v = self.eval(fr, q);
+                self.path.pop();
+                match op {
+                    LogicOp::And => self.ar.and(&[u, v]),
+                    LogicOp::Or => self.ar.or(&[u, v]),
+                    LogicOp::Implies => self.ar.implies(u, v),
+                }
+            }
+            ExprKind::Cast(a) => {
+                let v = self.eval(fr, a);
+                let from = fr.ty(a);
+                self.cast(v, from, ty)
+            }
+            ExprKind::Coerce(c, a) => {
+                let v = self.eval(fr, a);
+                let from = fr.ty(a);
+                self.coerce(c, v, from, ty)
+            }
+            ExprKind::Is(a, p) => {
+                let v = self.eval(fr, a);
+                self.pattern(fr, p, v, None)
+            }
+            ExprKind::Field(a, i) => {
+                let v = self.eval(fr, a);
+                let p = self.field_proj(fr.ty(a), 0, i);
+                self.get(v, p)
+            }
+            ExprKind::Len(a) => {
+                let v = self.eval(fr, a);
+                self.length(v, fr.ty(a), !fr.math)
+            }
+            ExprKind::Index(a, i) => {
+                let (v, i) = (self.eval(fr, a), self.eval(fr, i));
+                let n = self.length(v, fr.ty(a), !fr.math);
+                let z = self.ar.int(0);
+                let ok = [self.ar.le(z, i), self.ar.lt(i, n)];
+                let ok = self.ar.and(&ok);
+                self.need(Need::InBounds, ok);
+                self.ar.sel(v, i)
+            }
+            ExprKind::Slice { base, lo, hi, inclusive } => {
+                let v = self.eval(fr, base);
+                self.array_len(v, fr.ty(base));
+                let n = self.length(v, fr.ty(base), !fr.math);
+                let lo = if lo.is_some() { self.eval(fr, lo) } else { self.ar.int(0) };
+                let hi = match hi.is_some() {
+                    true => {
+                        let h = self.eval(fr, hi);
+                        if inclusive { self.ar.add_k(h, 1) } else { h }
+                    }
+                    false => n,
+                };
+                self.range_need(lo, hi, n);
+                self.slice(v, lo, hi, n)
+            }
+            ExprKind::Adt { variant, fields, base } => {
+                let vals: Vec<(u32, T)> = b.field_inits[fields].iter().map(|f| (f.field, self.eval(fr, f.value))).collect();
+                let base = if base.is_some() { Some(self.eval(fr, base)) } else { None };
+                self.build(ty, variant, &vals, base)
+            }
+            ExprKind::Tuple(l) => {
+                let v: Vec<T> = b.expr_lists[l].iter().map(|x| self.eval(fr, *x)).collect();
+                self.ar.mk(0, 1, &v)
+            }
+            ExprKind::Array(l) | ExprKind::VecLit(l) => {
+                let v: Vec<T> = b.expr_lists[l].iter().map(|x| self.eval(fr, *x)).collect();
+                self.sequence(&v, ty)
+            }
+            ExprKind::Repeat(a, n) => {
+                let v = self.eval(fr, a);
+                let n = self.const_ty(fr.subst(n));
+                self.repeat(v, n, ty)
+            }
+            ExprKind::VecRepeat(a, n) => {
+                let (v, n) = (self.eval(fr, a), self.eval(fr, n));
+                self.repeat(v, n, ty)
+            }
+            ExprKind::Range { lo, hi, .. } => {
+                let v = [self.eval(fr, lo), self.eval(fr, hi)];
+                self.ar.mk(0, 1, &v)
+            }
+            ExprKind::Call { callee, args, .. } => {
+                let v: Vec<T> = b.args[args].iter().map(|a| self.eval(fr, a.value)).collect();
+                let sub = |fr: &Frame<'p>, a: Tys| if fr.targs.is_empty() { a } else { subst_tys(a, fr.targs) };
+                match callee {
+                    Callee::Fn { def, args } => self.call(def, sub(fr, args), &v, ty),
+                    Callee::Trait { method, args, .. } => self.trait_call(method, sub(fr, args), &v, ty),
+                    _ => self.fresh(ty, sym::EMPTY),
+                }
+            }
+            ExprKind::Intrinsic { op, targs, args } => {
+                let v: Vec<T> = b.expr_lists[args].iter().map(|a| self.eval(fr, *a)).collect();
+                let targs = if fr.targs.is_empty() { targs } else { subst_tys(targs, fr.targs) };
+                match self.intrinsic(op, targs, &v, ty) {
+                    Some(r) => r,
+                    None => {
+                        let k = self.kind(ty);
+                        self.app(Key::Prim(op.name(), Ty::tuple(targs)), &v, k)
+                    }
+                }
+            }
+            ExprKind::Block { stmts, tail } => {
+                for s in &b.stmts[stmts] {
+                    if let StmtKind::Let { pat, init, .. } = s.kind {
+                        let v = if init.is_some() { self.eval(fr, init) } else { continue };
+                        self.pattern(fr, pat, v, None);
+                    }
+                }
+                if tail.is_some() { self.eval(fr, tail) } else { self.unit() }
+            }
+            ExprKind::If { cond, then, els } => {
+                let c = self.eval(fr, cond);
+                self.path.push(c);
+                let a = self.eval(fr, then);
+                self.path.pop();
+                if els.is_none() {
+                    return self.unit();
+                }
+                let n = self.ar.not(c);
+                self.path.push(n);
+                let z = self.eval(fr, els);
+                self.path.pop();
+                self.choose(c, a, z)
+            }
+            ExprKind::Match { scrut, arms, .. } => {
+                let v = self.eval(fr, scrut);
+                let arms = &b.arms[arms];
+                let depth = self.path.len();
+                let mut out = vec![];
+                for (i, a) in arms.iter().enumerate() {
+                    let mut c = self.pattern(fr, a.pat, v, None);
+                    if i + 1 == arms.len() && a.guard.is_none() {
+                        c = Arena::TRUE;
+                    }
+                    self.path.push(c);
+                    if a.guard.is_some() {
+                        let g = self.eval(fr, a.guard);
+                        c = self.ar.and(&[c, g]);
+                        self.path.push(g);
+                    }
+                    let r = self.eval(fr, a.body);
+                    self.path.truncate(depth + i);
+                    let n = self.ar.not(c);
+                    self.path.push(n);
+                    out.push((c, r));
+                }
+                self.path.truncate(depth);
+                let Some((_, mut r)) = out.pop() else { return self.fresh(ty, sym::EMPTY) };
+                for (c, v) in out.into_iter().rev() {
+                    r = self.choose(c, v, r);
+                }
+                r
+            }
+            ExprKind::Quant { forall, var, lo, hi, body } => {
+                let (lo, hi) = (self.eval(fr, lo), self.eval(fr, hi));
+                let i = self.ar.sym(K::MATH, b.locals[var].name);
+                fr.env[var.0 as usize] = i;
+                self.bound.push(i);
+                let within = [self.ar.le(lo, i), self.ar.lt(i, hi)];
+                let within = self.ar.and(&within);
+                self.path.push(within);
+                let p = self.eval(fr, body);
+                self.path.pop();
+                self.bound.pop();
+                let p = if forall { p } else { self.ar.not(p) };
+                let q = self.ar.implies(within, p);
+                let q = self.quantify(&[i], q);
+                if let Some(ns) = &mut self.needs {
+                    let mut open = std::mem::take(ns);
+                    for n in &mut open {
+                        if self.mentions(n.1, &[i]) {
+                            n.1 = self.ar.forall(&[i], n.1);
+                        }
+                    }
+                    self.needs = Some(open);
+                }
+                if forall { q } else { self.ar.not(q) }
+            }
+            ExprKind::Old(a) => {
+                let was = std::mem::replace(&mut fr.in_old, true);
+                let v = self.eval(fr, a);
+                fr.in_old = was;
+                v
+            }
+            ExprKind::Comptime(a) => self.eval(fr, a),
+            _ => self.fresh(ty, sym::EMPTY),
+        }
+    }
+    fn quantify(&mut self, vars: &[T], body: T) -> T {
+        if self.ar.op(body) == Op::Forall && vars.len() == 1 {
+            let (_, n) = self.ar.forall_shape(body);
+            let ks = self.ar.bvar_kinds(body);
+            if n < 3 {
+                let inner: Vec<T> = ks.iter().map(|k| self.ar.sym(*k, sym::EMPTY)).collect();
+                let open = self.ar.instantiate(body, &inner);
+                let mut all = vars.to_vec();
+                all.extend(inner);
+                return self.ar.forall(&all, open);
+            }
+        }
+        self.ar.forall(vars, body)
+    }
+    pub fn constant(&mut self, d: DefId, targs: Tys, ty: Ty) -> T {
+        if let Some(b) = self.sh.p.body(d)
+            && b.value.0.is_some()
+            && b.exprs.len() < 24
+            && self.depth < 4
+            && b.exprs.iter().all(|e| matches!(e.kind, ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Binary(..) | ExprKind::Unary(..) | ExprKind::Cast(_) | ExprKind::Const(..) | ExprKind::Block { .. } | ExprKind::Comptime(_) | ExprKind::Coerce(..)))
+        {
+            let mut fr = Frame::new(d, b, targs);
+            self.depth += 1;
+            let needs = self.needs.take();
+            let v = self.eval(&mut fr, b.value.0);
+            self.needs = needs;
+            self.depth -= 1;
+            if self.ar.as_int(v).is_some() || matches!(self.ar.op(v), Op::True | Op::False | Op::Str | Op::Lit) {
+                return v;
+            }
+        }
+        let k = self.kind(ty);
+        let r = self.app(Key::Fn(d, targs), &[], k);
+        self.array_len(r, ty);
+        r
+    }
+    pub fn choose(&mut self, c: T, a: T, b: T) -> T {
+        if self.ar.sort(a) == self.ar.sort(b) { self.ar.ite(c, a, b) } else { a }
+    }
+    pub fn length(&mut self, v: T, t: Ty, valid: bool) -> T {
+        if let TyKind::Array(_, n) = self.bare(t).kind() {
+            return self.const_ty(n);
+        }
+        let s = self.seq_of(v, t);
+        if valid { self.ar.seq_len_valid(s) } else { self.ar.seq_len(s) }
+    }
+    pub fn range_need(&mut self, lo: T, hi: T, n: T) {
+        let z = self.ar.int(0);
+        let ok = [self.ar.le(z, lo), self.ar.le(lo, hi), self.ar.le(hi, n)];
+        let ok = self.ar.and(&ok);
+        self.need(Need::InBounds, ok);
+    }
+    pub fn slice(&mut self, v: T, lo: T, hi: T, n: T) -> T {
+        if self.ar.as_int(lo) == Some(0) && hi == n { v } else { self.ar.sub_seq(v, lo, hi) }
+    }
+    pub fn coerce(&mut self, c: Coercion, v: T, from: Ty, to: Ty) -> T {
+        match c {
+            Coercion::ArrayToSlice => {
+                self.array_len(v, from);
+                v
+            }
+            Coercion::VecToSlice | Coercion::StringToStr => self.seq_of(v, from),
+            Coercion::Subset | Coercion::Reveal | Coercion::Closure if self.ar.sort(v) == Sort::Val => v,
+            _ => self.fresh(to, sym::EMPTY),
+        }
+    }
+    pub fn build(&mut self, ty: Ty, variant: u32, vals: &[(u32, T)], base: Option<T>) -> T {
+        let n = self.field_count(ty, variant);
+        let vec = self.is_vec(ty);
+        let mut out = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let v = match (vals.iter().find(|x| x.0 == i), base) {
+                (Some(x), _) => x.1,
+                (None, Some(b)) => {
+                    let p = self.field_proj(ty, variant, i);
+                    self.get(b, p)
+                }
+                (None, None) => {
+                    let t = self.field_ty(ty, variant, i);
+                    self.fresh(t, sym::EMPTY)
+                }
+            };
+            out.push(v);
+        }
+        if vec {
+            let k = self.vec_kind(ty);
+            let s = if self.ar.as_int(out[1]) == Some(0) { self.ar.lit(&[], k) } else { self.ar.sym(k, sym::EMPTY) };
+            let l = self.ar.seq_len(s);
+            let f = self.ar.eq(l, out[1]);
+            self.fact(f);
+            let rep = self.ar.mk(0, 1, &out);
+            return self.ar.mk(0, 1, &[s, rep]);
+        }
+        let nv = self.variants(ty);
+        self.ar.mk(variant, nv, &out)
+    }
+    fn vec_from(&mut self, s: T, ty: Ty) -> T {
+        if !self.is_vec(ty) {
+            return s;
+        }
+        let r = self.ar.sym(K::VAL, sym::EMPTY);
+        self.ar.mk(0, 1, &[s, r])
+    }
+    pub fn sequence(&mut self, v: &[T], ty: Ty) -> T {
+        let k = if self.is_vec(ty) { self.vec_kind(ty) } else { self.kind(ty) };
+        let s = self.ar.lit(v, k);
+        self.vec_from(s, ty)
+    }
+    pub fn repeat(&mut self, v: T, n: T, ty: Ty) -> T {
+        let k = if self.is_vec(ty) { self.vec_kind(ty) } else { self.kind(ty) };
+        let s = self.ar.rep(v, n, k);
+        let top = self.ar.int(i64::MAX as i128);
+        let f = self.ar.le(n, top);
+        self.fact(f);
+        self.vec_from(s, ty)
+    }
+
+    pub fn pattern(&mut self, fr: &mut Frame<'p>, p: PatId, v: T, place: Option<&Place>) -> T {
+        if p.is_none() {
+            return Arena::TRUE;
+        }
+        let b = fr.body;
+        let q = b.pats[p];
+        let ty = fr.subst(q.ty);
+        match q.kind {
+            PatKind::Error | PatKind::Wild => Arena::TRUE,
+            PatKind::Bind { local, sub } => {
+                match place {
+                    Some(pl) if b.locals[local].kind == LocalKind::MutBorrow => {
+                        fr.alias.insert(local, pl.clone());
+                    }
+                    _ => fr.set(local, v),
+                }
+                self.pattern(fr, sub, v, place)
+            }
+            PatKind::Lit(e) => {
+                let (l, t) = (self.eval(fr, e), fr.ty(e));
+                self.equal(v, l, t)
+            }
+            PatKind::Range { lo, hi, inclusive } => {
+                let mut c = vec![];
+                if lo.is_some() {
+                    let (l, t) = (self.eval(fr, lo), fr.ty(lo));
+                    c.push(self.binary(BinOp::Le, Overflow::Trap, l, v, t, Ty::BOOL, true));
+                }
+                if hi.is_some() {
+                    let (h, t) = (self.eval(fr, hi), fr.ty(hi));
+                    c.push(self.binary(if inclusive { BinOp::Le } else { BinOp::Lt }, Overflow::Trap, v, h, t, Ty::BOOL, true));
+                }
+                self.ar.and(&c)
+            }
+            PatKind::Variant { variant, fields } => {
+                let n = self.variants(ty);
+                let (t, k) = (self.ar.tag(v, n), self.ar.int(variant as i128));
+                let mut c = vec![self.ar.eq(t, k)];
+                self.fields(fr, ty, variant, &b.field_pats[fields], v, place, &mut c);
+                self.ar.and(&c)
+            }
+            PatKind::Struct { fields } => {
+                let mut c = vec![];
+                self.fields(fr, ty, 0, &b.field_pats[fields], v, place, &mut c);
+                self.ar.and(&c)
+            }
+            PatKind::Tuple(l) => {
+                let fields: Vec<(u32, PatId)> = b.pat_lists[l].iter().enumerate().map(|(i, p)| (i as u32, *p)).collect();
+                let mut c = vec![];
+                self.fields(fr, ty, 0, &fields, v, place, &mut c);
+                self.ar.and(&c)
+            }
+            PatKind::ErrorCase { ty: case, pat } => {
+                let case = fr.subst(case);
+                let only = matches!(self.bare(ty).kind(), TyKind::ErrorSet(s) if s.len() == 1);
+                let c = if only { Arena::TRUE } else { self.app(Key::Prim("is error", case), &[v], K::BOOL) };
+                let k = self.kind(case);
+                let x = self.app(Key::Prim("error", case), &[v], k);
+                let d = self.pattern(fr, pat, x, None);
+                self.ar.and(&[c, d])
+            }
+            PatKind::Seq { before, rest, has_rest, after } => {
+                let s = self.seq_of(v, ty);
+                let n = self.length(v, ty, !fr.math);
+                let (nb, na) = (b.pat_lists[before].len() as i128, b.pat_lists[after].len() as i128);
+                let want = self.ar.int(nb + na);
+                let mut c = vec![if has_rest { self.ar.le(want, n) } else { self.ar.eq(want, n) }];
+                let seq_place = place.map(|p| if self.is_vec(ty) { p.then(Proj::VecSeq(self.vec_kind(ty))) } else { p.clone() });
+                let items = b.pat_lists[before].iter().enumerate().map(|(i, p)| (i as i128, false, *p)).chain(b.pat_lists[after].iter().enumerate().map(|(i, p)| (i as i128 - na, true, *p)));
+                for (i, from_end, p) in items.collect::<Vec<_>>() {
+                    let at = if from_end { self.ar.add_k(n, i) } else { self.ar.int(i) };
+                    let x = self.element(s, at);
+                    let pl = seq_place.as_ref().map(|p| p.then(Proj::Index(at)));
+                    c.push(self.pattern(fr, p, x, pl.as_ref()));
+                }
+                let (lo, hi) = (self.ar.int(nb), self.ar.add_k(n, -na));
+                let r = self.slice(s, lo, hi, n);
+                let pl = seq_place.map(|p| p.then(Proj::Sub(lo, hi)));
+                c.push(self.pattern(fr, rest, r, pl.as_ref()));
+                self.ar.and(&c)
+            }
+            PatKind::IterSeq { items, .. } => {
+                for p in &b.pat_lists[items] {
+                    let x = self.fresh(fr.subst(b.pats[*p].ty), sym::EMPTY);
+                    self.pattern(fr, *p, x, None);
+                }
+                self.ar.sym(K::BOOL, sym::EMPTY)
+            }
+            PatKind::Or(l) => {
+                let mut arms: Vec<(T, Vec<(LocalId, T)>)> = vec![];
+                for p in &b.pat_lists[l] {
+                    let c = self.pattern(fr, *p, v, place);
+                    let mut bound = vec![];
+                    crate::visit::pat_nodes(b, *p, &mut |q| {
+                        if let PatKind::Bind { local, .. } = b.pats[q].kind
+                            && b.locals[local].kind != LocalKind::MutBorrow
+                        {
+                            bound.push((local, fr.env[local.0 as usize]));
+                        }
+                    });
+                    arms.push((c, bound));
+                }
+                let conds: Vec<T> = arms.iter().map(|a| a.0).collect();
+                let Some((_, mut last)) = arms.pop() else { return Arena::FALSE };
+                for (c, bound) in arms.into_iter().rev() {
+                    for (l, v) in last.iter_mut() {
+                        if let Some(x) = bound.iter().find(|x| x.0 == *l) {
+                            *v = self.ar.ite(c, x.1, *v);
+                        }
+                    }
+                }
+                for (l, v) in last {
+                    fr.set(l, v);
+                }
+                self.ar.or(&conds)
+            }
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn fields(&mut self, fr: &mut Frame<'p>, ty: Ty, variant: u32, l: &[(u32, PatId)], v: T, place: Option<&Place>, c: &mut Vec<T>) {
+        for &(i, p) in l {
+            let proj = self.field_proj(ty, variant, i);
+            let x = self.get(v, proj);
+            let pl = place.map(|p| p.then(proj));
+            c.push(self.pattern(fr, p, x, pl.as_ref()));
+        }
+    }
+}

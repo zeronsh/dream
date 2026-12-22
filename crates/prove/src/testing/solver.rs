@@ -202,3 +202,55 @@ fn quantified_bound() {
     q.given(c);
     assert!(q.proves(all2));
 }
+
+#[test]
+fn swapping_down_keeps_the_prefix_sorted() {
+    let mut q = Q::new();
+    let s = q.var(K::SEQ, "s");
+    let j = q.usize("j");
+    let n = q.ar.seq_len(s);
+    let (zero, before) = (q.ar.int(0), q.ar.add_k(j, -1));
+    let (a, b) = (q.ar.lt(zero, j), q.ar.lt(j, n));
+    q.given(a);
+    q.given(b);
+    let p = q.ar.sub_seq(s, zero, j);
+    let p = q.ar.sorted(2, p);
+    q.given(p);
+    let (x, y) = (q.ar.sel(s, before), q.ar.sel(s, j));
+    let t = q.ar.store(s, before, y);
+    let t = q.ar.store(t, j, x);
+    let g = q.ar.sub_seq(t, zero, before);
+    let g = q.ar.sorted(2, g);
+    assert!(q.proves(g));
+}
+
+#[test]
+fn a_wrapped_difference_in_range_is_exact() {
+    let mut q = Q::new();
+    let (len, extra) = (q.usize("len"), q.usize("extra"));
+    let (before, after) = (q.usize("before"), q.usize("after"));
+    let d = q.ar.sub(before, len);
+    let free = q.ar.wrap(IntTy::Usize, d);
+    let grows = q.ar.lt(free, extra);
+    let need = q.ar.add(len, extra);
+    let enough = q.ar.le(need, after);
+    let cap = q.ar.ite(grows, after, before);
+    let implied = q.ar.implies(grows, enough);
+    q.given(implied);
+    let d = q.ar.sub(cap, len);
+    let free = q.ar.wrap(IntTy::Usize, d);
+    let g = q.ar.le(extra, free);
+    assert!(q.proves(g));
+}
+
+#[test]
+fn sums_of_wrapped_values_stay_small() {
+    let mut q = Q::new();
+    let (a, b) = (q.usize("a"), q.usize("b"));
+    let d = q.ar.sub(a, b);
+    let w = q.ar.wrap(IntTy::Usize, d);
+    let f = q.ar.le(b, a);
+    q.given(f);
+    let g = q.ar.eq(w, d);
+    assert!(q.proves(g));
+}

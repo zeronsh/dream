@@ -58,6 +58,8 @@ pub struct Options {
     pub debug_info: Option<bool>,
     pub strip: bool,
     pub check_all: bool,
+    pub check_proofs: bool,
+    pub accept_assume: bool,
     pub check_only: bool,
     pub cache: Cache,
 }
@@ -90,6 +92,8 @@ fn usage() -> String {
   --cache DIR       keep the definition store in DIR instead of `.dream`
   --no-cache        neither read nor write the definition store
   --all             for `check`: also report errors in unused parts of std
+  --accept-assume   record every `assume` of the program in `dream.assume`
+  --check-proofs    let a second, independent checker verify every proof
   --time            print how long each phase took
   --fast --opt --interp   for `ir`: the debug backend, the optimizer and optimizing backend, or the interpreter
   --run             for `ir`: run the program after building it
@@ -120,6 +124,8 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         debug_info: None,
         strip: false,
         check_all: false,
+        check_proofs: false,
+        accept_assume: false,
         check_only: false,
         cache: Cache::Project,
     };
@@ -179,6 +185,8 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "--strip" => o.strip = true,
             "--check" if command == Command::Fmt => o.check_only = true,
             "--all" => o.check_all = true,
+            "--check-proofs" => o.check_proofs = true,
+            "--accept-assume" => o.accept_assume = true,
             _ => return Err(format!("unknown option `{name}`")),
         }
     }

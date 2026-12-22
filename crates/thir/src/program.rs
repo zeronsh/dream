@@ -1,7 +1,7 @@
 use crate::body::Body;
-use crate::ty::{Mode, Ty, Tys};
+use crate::ty::{Mode, Ty, TyKind, Tys};
 use crate::{Intrinsic, LocalId};
-use dream_base::{FxHashMap, Hash128, IndexVec, Span, Symbol, newtype_index};
+use dream_base::{FxHashMap, FxHashSet, Hash128, IndexVec, Span, Symbol, newtype_index};
 use std::sync::Mutex;
 
 newtype_index!(pub struct DefId, "d");
@@ -287,6 +287,7 @@ pub struct Program {
     pub tests: Vec<DefId>,
     pub main: Option<DefId>,
     pub lang: Lang,
+    pub unlawful: FxHashSet<DefId>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct OpaqueIter {
@@ -334,6 +335,14 @@ impl Program {
     }
     pub fn sig(&self, d: DefId) -> &FnSig {
         &self.fns[&d]
+    }
+    pub fn facts_hold(&self, d: DefId, args: Tys) -> bool {
+        let broken = |t: Ty| match t.kind() {
+            TyKind::Float(_) => true,
+            TyKind::Adt(d, _) => self.unlawful.contains(&d),
+            _ => false,
+        };
+        !args.iter().any(|t| t.any(&mut |t| broken(t))) || !self.fns.get(&d).is_some_and(|s| !s.generics.bounds.is_empty())
     }
     pub fn body(&self, d: DefId) -> Option<&Body> {
         self.bodies.get(d).and_then(|b| b.as_deref())

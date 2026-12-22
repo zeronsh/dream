@@ -84,6 +84,7 @@ pub struct Frame<'a> {
     pub ret: usize,
     pub fail: usize,
     pub out: usize,
+    pub proven: bool,
     pub yields: Option<YieldTo>,
 }
 
@@ -195,7 +196,7 @@ where
         self.body().exprs[e].kind
     }
     pub fn fact(&self, e: ExprId, f: u8) -> bool {
-        self.body().has_fact(e, f)
+        self.frames[self.fr].proven && self.body().has_fact(e, f)
     }
     pub fn mono(&mut self, t: Ty) -> Ty {
         if !t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE) {

@@ -274,7 +274,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn new_frame(&mut self, def: DefId, args: Tys, env: u32, ret: usize, fail: usize) -> usize {
         let body: &'a Body = self.cx.bodies.body(def).expect("function without a body");
         let info = self.cx.info(def);
-        self.frames.push(Frame { def, body, info, args, binds: vec![None; body.locals.len()], mono: FxHashMap::default(), env, ret, fail, out: fail, yields: None });
+        self.frames.push(Frame { def, body, info, args, binds: vec![None; body.locals.len()], mono: FxHashMap::default(), env, ret, fail, out: fail, proven: self.cx.p.facts_hold(def, args), yields: None });
         self.frames.len() - 1
     }
 

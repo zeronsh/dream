@@ -1,3 +1,4 @@
+use crate::smt::rules::WRAP_QUOTIENT;
 use crate::term::{Arena, K, Op, Sort, T, int_ty_of, wrap_const};
 use dream_base::{FxHashMap, Symbol};
 use std::hash::{Hash, Hasher};
@@ -35,12 +36,13 @@ pub struct Eval<'a> {
     pub ar: &'a Arena,
     pub env: FxHashMap<T, V>,
     memo: FxHashMap<T, V>,
+    witness: FxHashMap<T, Vec<i128>>,
     pub seed: u64,
 }
 
 impl<'a> Eval<'a> {
     pub fn new(ar: &'a Arena, env: FxHashMap<T, V>, seed: u64) -> Self {
-        Eval { ar, env, memo: FxHashMap::default(), seed }
+        Eval { ar, env, memo: FxHashMap::default(), witness: FxHashMap::default(), seed }
     }
     pub fn eval(&mut self, t: T) -> Option<V> {
         if let Some(v) = self.env.get(&t).or_else(|| self.memo.get(&t)) {
@@ -58,32 +60,61 @@ impl<'a> Eval<'a> {
         if nd.op == Op::Forall {
             let (base, n) = ar.forall_shape(t);
             let body = ar.arg(t, 0);
-            let mut idx = vec![-3i128; n as usize];
+            if ar.bvar_kinds(t).iter().any(|k| ar.kind(*k).sort != Sort::Int) {
+                return None;
+            }
             let vars: Vec<T> = (0..n).map(|i| find_bvar(ar, body, base + i)).collect();
+            let saved: Vec<(T, Option<V>)> = vars.iter().map(|v| (*v, self.env.get(v).cloned())).collect();
+            let restore = |env: &mut FxHashMap<T, V>| {
+                for (v, x) in &saved {
+                    match x {
+                        Some(x) => env.insert(*v, x.clone()),
+                        None => env.remove(v),
+                    };
+                }
+            };
+            let mut idx = vec![-1i128; n as usize];
             loop {
                 for (v, i) in vars.iter().zip(&idx) {
                     self.env.insert(*v, V::Int(*i));
                 }
                 let r = self.eval(body)?.bool();
                 if !r {
-                    vars.iter().for_each(|v| drop(self.env.remove(v)));
+                    self.witness.insert(t, idx.clone());
+                    restore(&mut self.env);
                     return Some(V::Bool(false));
                 }
                 let mut k = 0;
                 while k < idx.len() {
                     idx[k] += 1;
-                    if idx[k] < 9 {
+                    if idx[k] < 14 {
                         break;
                     }
-                    idx[k] = -3;
+                    idx[k] = -1;
                     k += 1;
                 }
                 if k == idx.len() {
                     break;
                 }
             }
-            vars.iter().for_each(|v| drop(self.env.remove(v)));
+            restore(&mut self.env);
             return Some(V::Bool(true));
+        }
+        if nd.op == Op::Choice {
+            let f = ar.arg(t, 0);
+            self.eval(f)?;
+            return Some(V::Int(self.witness.get(&f).map_or(0, |w| w[nd.payload as usize])));
+        }
+        if nd.op == Op::Wit {
+            let p = ar.arg(t, 0);
+            let (a, b) = (self.eval(ar.arg(p, 0))?, self.eval(ar.arg(p, 1))?);
+            let (a, b) = (a.seq(), b.seq());
+            let count = |s: &[V], x: &V| s.iter().filter(|y| *y == x).count();
+            return Some(a.iter().chain(b).find(|x| count(a, x) != count(b, x)).cloned().unwrap_or(default_of(ar, nd.k)));
+        }
+        if nd.op == Op::App && nd.payload > WRAP_QUOTIENT - 10 {
+            let (ty, x) = (int_ty_of(WRAP_QUOTIENT - nd.payload), self.eval(ar.arg(t, 0))?.int());
+            return Some(V::Int((x - wrap_const(ty, x)) >> ty.bits()));
         }
         if nd.op == Op::Ite {
             let c = self.eval(ar.arg(t, 0))?.bool();
@@ -135,9 +166,13 @@ impl<'a> Eval<'a> {
                 if 0 <= lo && lo <= hi && hi <= s.len() as i128 { V::Seq(s[lo as usize..hi as usize].to_vec()) } else { V::Seq(vec![elem_default(ar, nd.k); 2]) }
             }
             Op::Cat => V::Seq([a[0].seq(), a[1].seq()].concat()),
-            Op::Rep => V::Seq(if (0..50).contains(&a[1].int()) { vec![a[0].clone(); a[1].int() as usize] } else { vec![] }),
+            Op::Rep => V::Seq(if (0..300).contains(&a[1].int()) { vec![a[0].clone(); a[1].int() as usize] } else { vec![] }),
             Op::Lit => V::Seq(a),
             Op::Str => V::Seq(Symbol(nd.payload as u32).as_str().bytes().map(|b| V::Int(b as i128)).collect()),
+            Op::Diff => {
+                let (x, y) = (a[0].seq(), a[1].seq());
+                V::Int((0..x.len().min(y.len())).find(|&i| x[i] != y[i]).unwrap_or(0) as i128)
+            }
             Op::Cnt => V::Int(a[0].seq().iter().filter(|x| **x == a[1]).count() as i128),
             Op::Idx => V::Int(a[0].seq().iter().position(|x| *x == a[1]).map_or(-1, |i| i as i128)),
             Op::Rank => V::Int(if let V::Elem(e) = a[0] { e as i128 / 2 } else { return None }),
@@ -176,6 +211,9 @@ fn find_bvar(ar: &Arena, t: T, i: u32) -> T {
     let nd = ar.node(t);
     if nd.op == Op::BVar && nd.payload == i as u64 {
         return t;
+    }
+    if nd.free as u32 <= i {
+        return T::NONE;
     }
     ar.args(t).iter().map(|a| find_bvar(ar, *a, i)).find(|r| r.is_some()).unwrap_or(T::NONE)
 }

@@ -34,7 +34,7 @@ impl Solver {
                 match l {
                     Lemma::Rule(r, g) => {
                         if self.done.insert(Task::Rule(r)) {
-                            self.cur_gen = g.saturating_add(1);
+                            self.cur_gen = g.saturating_add(!r.descends() as u8);
                             self.add_rule(ar, r);
                         }
                     }

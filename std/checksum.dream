@@ -115,6 +115,7 @@ impl Sha256 {
         }
     }
     pub fn add(mut self, data: [u8]) {
+        assert self.used < 64
         self.total += data.len as u64
         var i = 0usize
         if self.used > 0 {

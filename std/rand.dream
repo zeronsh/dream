@@ -8,6 +8,7 @@ pub service Rand {
     fn next() -> u64
     fn below(limit: u64) -> u64
         requires limit > 0
+        ensures result < limit
     {
         var wide = mul_wide(Rand.next(), limit)
         if wide.0 < limit {

@@ -149,6 +149,9 @@ name = "dream-prove"
 version = "0.1.0"
 dependencies = [
  "dream-base",
+ "dream-expand",
+ "dream-parse",
+ "dream-sema",
  "dream-thir",
 ]
 

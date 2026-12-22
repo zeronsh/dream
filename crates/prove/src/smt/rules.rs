@@ -1,6 +1,6 @@
 use crate::term::{Arena, K, Op, Sort, T, int_bounds, int_ty_of};
 
-const WRAP_QUOTIENT: u64 = u64::MAX;
+pub const WRAP_QUOTIENT: u64 = u64::MAX;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Rule {
@@ -122,8 +122,16 @@ impl B<'_> {
     }
 }
 
+impl Rule {
+    pub fn descends(self) -> bool {
+        use Rule::*;
+        matches!(self, Observe(..) | SelStoreSame(_) | SelStoreOther(_) | SelSub(_) | SelCatLeft(_) | SelCatRight(_) | SelRep(_) | SelLit(..) | LenSub(_) | LenRep(_) | CntStore(_) | CntCat(_) | CntRep(_) | CntLit(_))
+    }
+}
+
 pub fn wrap_quotient(ar: &mut Arena, w: T) -> T {
-    ar.app(WRAP_QUOTIENT, &[w], K::MATH)
+    let (x, ty) = (ar.arg(w, 0), ar.payload(w));
+    ar.app(WRAP_QUOTIENT - ty, &[x], K::MATH)
 }
 
 pub fn clause(ar: &mut Arena, r: Rule) -> Vec<T> {

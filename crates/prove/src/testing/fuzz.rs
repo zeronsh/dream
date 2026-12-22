@@ -1,5 +1,5 @@
 use super::eval::{Eval, V};
-use crate::smt::{Limits, Solver, Verdict, check::check};
+use crate::smt::{Limits, Solver, Verdict, check::check, sat::Origin};
 use crate::term::{Arena, K, Op, T};
 use dream_base::{FxHashMap, sym};
 use dream_thir::IntTy;
@@ -254,7 +254,7 @@ impl Gen {
     fn model(&mut self) -> FxHashMap<T, V> {
         let mut m = FxHashMap::default();
         for i in 0..self.ints.len() {
-            let v = if i < 3 { self.r.below(9) as i128 - 4 } else { [0, 1, 2, 3, 4, 5, 6, 255][self.r.below(8) as usize] };
+            let v = if i < 3 { self.r.below(9) as i128 - 4 } else { [0, 1, 2, 3, 4, 5, 6, 255][self.r.below(if i == 3 { 7 } else { 8 }) as usize] };
             m.insert(self.ints[i], V::Int(v));
         }
         for &b in &self.bools {
@@ -295,9 +295,21 @@ pub fn round(seed: u64) -> (bool, bool) {
         }
     }
     let mut s = Solver::default();
-    let small = Limits { conflicts: 400, rounds: 60, instances: 100, pivots: 5000, nodes: 3000, depth: 2 };
+    let small = Limits { conflicts: 400, rounds: 60, instances: 100, work: 200_000, nodes: 3000, depth: 2 };
     let (v, p) = s.solve_with_proof(&mut g.ar, &facts, &mut (), small);
     let unsat = matches!(v, Verdict::Unsat);
+    for _ in 0..3 {
+        let m = g.model();
+        let salt = g.r.next();
+        let mut e = Eval::new(&g.ar, m, salt);
+        for s in p.steps.iter().filter(|s| !matches!(s.origin, Origin::Input(_) | Origin::Learned)) {
+            let values: Option<Vec<bool>> = s.clause.iter().map(|&l| Some(e.eval(p.atoms[l as usize / 2])?.bool() == (l & 1 == 0))).collect();
+            if values.is_some_and(|v| v.iter().all(|b| !b)) {
+                let shown: Vec<String> = s.clause.iter().map(|&l| format!("{}{}", if l & 1 == 1 { "!" } else { "" }, crate::show::raw(&g.ar, p.atoms[l as usize / 2]))).collect();
+                panic!("seed {seed}: {:?} is false: {shown:?} in {:?}", s.origin, e.env);
+            }
+        }
+    }
     if unsat {
         assert!(found.is_none(), "seed {seed}: refuted a satisfiable set, model {found:?}");
         if let Err(e) = check(&mut g.ar, &facts, &p) {

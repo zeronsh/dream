@@ -13,7 +13,9 @@ pub struct String {
 
 impl String {
     @inline
-    pub fn new() -> String {
+    pub fn new() -> String
+        ensures result.len == 0
+    {
         String { bytes: Vec.new() }
     }
     pub fn with_capacity(cap: usize) -> String
@@ -37,6 +39,7 @@ impl String {
     @inline
     pub fn push_str(mut self, text: str)
         needs Alloc
+        ensures self.len == old(self.len) + text.len
     {
         self.bytes.extend(text.bytes())
     }
@@ -44,6 +47,7 @@ impl String {
     pub fn push_byte(mut self, b: u8)
         needs Alloc
         requires b < 0x80
+        ensures self.len == old(self.len) + 1
     {
         self.bytes.push(b)
     }
@@ -61,7 +65,8 @@ impl String {
     }
     pub fn insert_str(mut self, at: usize, text: str)
         needs Alloc
-        requires at <= self.bytes.len
+        requires at <= self.len
+        ensures self.len == old(self.len) + text.len
     {
         self.bytes.reserve(text.len)
         let p = self.bytes.ptr.add(at)
@@ -70,7 +75,9 @@ impl String {
         self.bytes.len +%= text.len
     }
     @inline
-    pub fn clear(mut self) {
+    pub fn clear(mut self)
+        ensures self.len == 0
+    {
         self.bytes.clear()
     }
     @inline
@@ -115,6 +122,7 @@ test "building strings" {
     s.push_byte(b'!')
     expect s == "abc\u{20ac}!" && s.len == 7
     expect s.pop() == Some('!') && s.pop() == Some('\u{20ac}')
+    expect s == "abc"
     s.insert_str(1, "--")
     expect s == "a--bc"
     let t = "{s}+{s.len}"

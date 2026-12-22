@@ -191,6 +191,7 @@ pub service Fs {
     fn close(move file: File)
     fn read(file: File, mut into: [u8]) -> usize
         fails IoError
+        ensures result <= into.len
     fn write(file: File, bytes: [u8]) -> usize
         fails IoError
     fn seek(file: File, position: u64)
@@ -298,7 +299,9 @@ impl Fs for OsFs {
     fn read(self, file: File, mut into: [u8]) -> usize
         fails IoError
     {
-        retrying(SYS_READ, file.fd as usize, slice_ptr(into).address(), into.len, 0)?
+        let n = retrying(SYS_READ, file.fd as usize, slice_ptr(into).address(), into.len, 0)?
+        assert n <= into.len
+        n
     }
     fn write(self, file: File, bytes: [u8]) -> usize
         fails IoError
@@ -408,6 +411,7 @@ impl Mapped {
 pub service In {
     fn read(mut into: [u8]) -> usize
         fails IoError
+        ensures result <= into.len
 
     fn read_all() -> String
         needs Alloc
@@ -482,7 +486,11 @@ impl In for OsIn {
         fails IoError
     {
         if self.at == self.end {
-            if into.len >= IN_BUFFER { return retrying(SYS_READ, 0, slice_ptr(into).address(), into.len, 0)? }
+            if into.len >= IN_BUFFER {
+                let n = retrying(SYS_READ, 0, slice_ptr(into).address(), into.len, 0)?
+                assert n <= into.len
+                return n
+            }
             if !self.refill()? { return 0 }
         }
         let n = min(into.len, self.end - self.at)
@@ -702,7 +710,10 @@ fn drain(fd: usize, mut into: Vec<u8>) -> bool
 {
     into.reserve(4096)
     let n = syscall(SYS_READ, fd, into.spare().address(), into.capacity() - into.len, 0, 0, 0)
-    if n > 0 { into.set_len(into.len + n as usize) }
+    if n > 0 {
+        assert n as usize <= into.capacity() - into.len
+        into.set_len(into.len + n as usize)
+    }
     n > 0 || n == -4 || n == -11
 }
 
@@ -817,12 +828,18 @@ impl MemFs {
     pub fn all_closed(self) -> bool {
         self.handles.iter().all(|h| h.entry == usize.MAX)
     }
-    fn place(self, path: str) -> Option<usize> {
+    fn place(self, path: str) -> Option<usize>
+        ensures result is Some(i) implies i < self.entries.len
+    {
         let wanted = clean(path)
-        self.entries.iter().position(|e| e.path == wanted)
+        for i in 0..self.entries.len {
+            if self.entries[i].path == wanted { return Some(i) }
+        }
+        None
     }
     fn found(self, path: str) -> usize
         fails IoError
+        ensures result < self.entries.len
     {
         self.place(path) else { fail NotFound }
     }
@@ -951,7 +968,9 @@ impl Fs for MemFs {
 }
 
 impl MemFs {
-    fn forget(mut self, i: usize) {
+    fn forget(mut self, i: usize)
+        requires i < self.entries.len
+    {
         self.entries.remove(i)
         for mut h in mut self.handles {
             if h.entry != usize.MAX && h.entry > i { h.entry -= 1 }

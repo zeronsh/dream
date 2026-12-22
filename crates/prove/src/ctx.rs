@@ -1,0 +1,94 @@
+use crate::ops::Need;
+use crate::term::{Arena, T};
+use dream_base::Span;
+use dream_thir::{DefId, ExprId, LocalId};
+
+pub const ROOT: u32 = 0;
+
+#[derive(Clone, Copy, Debug)]
+pub enum NodeKind {
+    Root,
+    Fact(T),
+    Join { cond: T, a: u32, b: u32 },
+    Head(u32),
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Node {
+    pub prev: u32,
+    pub depth: u32,
+    pub kind: NodeKind,
+}
+#[derive(Default)]
+pub struct Tree {
+    pub nodes: Vec<Node>,
+}
+impl Tree {
+    pub fn clear(&mut self) {
+        self.nodes.clear();
+        self.nodes.push(Node { prev: ROOT, depth: 0, kind: NodeKind::Root });
+    }
+    pub fn push(&mut self, prev: u32, kind: NodeKind) -> u32 {
+        if let NodeKind::Fact(Arena::TRUE) = kind {
+            return prev;
+        }
+        let depth = self.nodes[prev as usize].depth + 1;
+        self.nodes.push(Node { prev, depth, kind });
+        self.nodes.len() as u32 - 1
+    }
+    pub fn between(&self, mut n: u32, base: u32) -> Vec<u32> {
+        let mut v = vec![];
+        while n != base && n != ROOT {
+            v.push(n);
+            n = self.nodes[n as usize].prev;
+        }
+        v.reverse();
+        v
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Why {
+    Check(ExprId, Need),
+    Unreachable(ExprId),
+    Exact(ExprId),
+    Requires { call: Span, clause: Span, callee: DefId },
+    Ensures { at: Span, clause: Span, promised: DefId },
+    Entry(Span),
+    Preserved(Span),
+    Decreases(Span),
+    Assert(ExprId),
+    Law(Span),
+    Inherited { clause: Span, promised: DefId },
+    Unsupported(Span, &'static str),
+}
+impl Why {
+    pub fn is_contract(&self) -> bool {
+        !matches!(self, Why::Check(..) | Why::Unreachable(_) | Why::Exact(_))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Obligation {
+    pub node: u32,
+    pub goal: T,
+    pub why: Why,
+    pub scene: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Loop {
+    pub before: u32,
+    pub first: T,
+    pub heads: Vec<T>,
+    pub entry: Vec<T>,
+    pub leaves: Vec<T>,
+    pub inner: u32,
+    pub backs: Vec<(u32, Vec<T>)>,
+    pub obligations: (u32, u32),
+    pub hints: Vec<T>,
+    pub wanted: Vec<T>,
+    pub settled: bool,
+    pub kept: Vec<T>,
+}
+
+pub type Scene = Vec<(LocalId, T)>;

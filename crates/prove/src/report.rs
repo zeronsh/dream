@@ -1,0 +1,264 @@
+use crate::ctx::{Scene, Why};
+use crate::discharge::Failure;
+use crate::ops::{Key, Ops};
+use crate::smt::Model;
+use crate::term::{Arena, Op, Sort, T};
+use dream_base::{Diag, FxHashMap, FxHashSet, Symbol};
+use dream_thir::*;
+
+struct Names<'a, 'p> {
+    o: &'a mut Ops<'p>,
+    of: FxHashMap<T, String>,
+    shown: Vec<T>,
+}
+
+impl<'p> Names<'_, 'p> {
+    fn bind(&mut self, v: T, t: Ty, name: String, depth: u32) {
+        if matches!(self.o.ar.op(v), Op::Lin if self.o.ar.args(v).is_empty()) || matches!(self.o.ar.op(v), Op::True | Op::False) {
+            return;
+        }
+        let bare = self.o.bare(t);
+        self.shown.push(v);
+        self.of.entry(v).or_insert_with(|| name.clone());
+        if self.o.ar.sort(v) != Sort::Val {
+            return;
+        }
+        let string = matches!(bare.kind(), TyKind::Adt(d, _) if d == self.o.sh.ids.string);
+        if self.o.is_vec(bare) || self.o.ar.is_seq(v) || string {
+            let s = self.o.seq_of(v, bare);
+            let n = self.o.ar.seq_len(s);
+            self.of.entry(s).or_insert_with(|| name.clone());
+            self.of.entry(n).or_insert_with(|| format!("{name}.len"));
+            self.shown.push(n);
+            return;
+        }
+        if depth == 3 || self.o.variants(bare) > 1 {
+            return;
+        }
+        let names: Vec<String> = match bare.kind() {
+            TyKind::Adt(d, _) => self.o.sh.p.adts.get(&d).map_or(vec![], |a| a.variants[0].fields.iter().map(|f| f.name.to_string()).collect()),
+            TyKind::Tuple(ts) => (0..ts.len()).map(|i| i.to_string()).collect(),
+            _ => vec![],
+        };
+        for (i, f) in names.iter().enumerate() {
+            let p = self.o.field_proj(bare, 0, i as u32);
+            let x = self.o.get(v, p);
+            self.bind(x, self.o.field_ty(bare, 0, i as u32), format!("{name}.{f}"), depth + 1);
+        }
+    }
+    fn int(&self, t: T, tight: bool) -> String {
+        let ar = &self.o.ar;
+        if let Some(n) = self.of.get(&t) {
+            return n.clone();
+        }
+        if ar.op(t) != Op::Lin {
+            return self.term(t);
+        }
+        let mut s = String::new();
+        let list: Vec<(T, i128)> = ar.args(t).iter().copied().zip(ar.lin_coefs(t).iter().copied()).collect();
+        let (pos, neg): (Vec<_>, Vec<_>) = list.into_iter().partition(|x| x.1 > 0);
+        for (x, c) in pos.into_iter().chain(neg) {
+            let (sign, c) = (c < 0, c.abs());
+            if !s.is_empty() || sign {
+                s += if s.is_empty() { "-" } else if sign { " - " } else { " + " };
+            }
+            if c != 1 {
+                s += &format!("{c} * ");
+            }
+            s += &self.term(x);
+        }
+        let k = ar.lin_const(t);
+        if s.is_empty() {
+            return k.to_string();
+        }
+        if k != 0 {
+            s += &format!(" {} {}", if k < 0 { '-' } else { '+' }, k.abs());
+        }
+        if tight { format!("({s})") } else { s }
+    }
+    fn list(&self, t: T) -> String {
+        self.o.ar.args(t).iter().map(|a| self.term(*a)).collect::<Vec<_>>().join(", ")
+    }
+    fn term(&self, t: T) -> String {
+        let ar = &self.o.ar;
+        if let Some(n) = self.of.get(&t) {
+            return n.clone();
+        }
+        let a = |i: usize| ar.arg(t, i);
+        let infix = |op: &str| format!("({} {op} {})", self.term(a(0)), self.term(a(1)));
+        match ar.op(t) {
+            Op::Lin => self.int(t, true),
+            Op::Sym => ar.hint(t).filter(|h| !h.as_str().is_empty()).map_or("_".into(), |h| h.to_string()),
+            Op::BVar => ["i", "j", "k", "m"][(ar.payload(t) % 4) as usize].into(),
+            Op::Mul => infix("*"),
+            Op::Div => infix("/"),
+            Op::Rem => infix("%"),
+            Op::BitAnd => infix("&"),
+            Op::BitOr => infix("|"),
+            Op::BitXor => infix("^"),
+            Op::Shl => infix("<<"),
+            Op::Shr => infix(">>"),
+            Op::Wrap => format!("{} as {}", self.term(a(0)), crate::term::int_ty_of(ar.payload(t)).name()),
+            Op::Len => format!("{}.len", self.term(a(0))),
+            Op::Sel => format!("{}[{}]", self.term(a(0)), self.int(a(1), false)),
+            Op::Sub => format!("{}[{}..{}]", self.term(a(0)), self.int(a(1), false), self.int(a(2), false)),
+            Op::Lit => format!("[{}]", self.list(t)),
+            Op::Str => format!("{:?}", Symbol(ar.payload(t) as u32).as_str()),
+            Op::Rep => format!("[{}; {}]", self.term(a(0)), self.term(a(1))),
+            Op::Rank => self.term(a(0)),
+            Op::Store => format!("({} with [{}] = {})", self.term(a(0)), self.int(a(1), false), self.term(a(2))),
+            Op::Sorted | Op::Perm | Op::Not | Op::And | Op::Or | Op::Le | Op::Eq | Op::Iff | Op::Forall | Op::True | Op::False => self.formula(t, true),
+            Op::App => match self.o.keys.get((ar.payload(t) as usize).wrapping_sub(16)) {
+                Some(Key::Fn(d, _)) => format!("{}({})", self.o.sh.p.defs[*d].name, self.list(t)),
+                Some(Key::Prim(n, _)) => format!("{n}({})", self.list(t)),
+                None => "_".into(),
+            },
+            Op::Ite => format!("(if {} {{ {} }} else {{ {} }})", self.formula(a(0), true), self.term(a(1)), self.term(a(2))),
+            Op::Fld => format!("{}.{}", self.term(a(0)), ar.payload(t) as u32),
+            _ => "_".into(),
+        }
+    }
+    fn less(&self, l: T, bound: i128) -> (String, String, bool) {
+        let ar = &self.o.ar;
+        let (mut left, mut right) = (vec![], vec![]);
+        let l = ar.lin(l);
+        for (t, c) in &l.v {
+            let s = if c.abs() == 1 { self.term(*t) } else { format!("{} * {}", c.abs(), self.term(*t)) };
+            if *c > 0 { left.push(s) } else { right.push(s) }
+        }
+        let k = l.k - bound;
+        let strict = k == 1 && !right.is_empty();
+        if k > 0 && !strict {
+            left.push(k.to_string());
+        } else if k < 0 {
+            right.push((-k).to_string());
+        }
+        let join = |v: Vec<String>| if v.is_empty() { "0".to_string() } else { v.join(" + ") };
+        (join(left), join(right), strict)
+    }
+    fn formula(&self, t: T, truth: bool) -> String {
+        let ar = &self.o.ar;
+        if let Some(n) = self.of.get(&t) {
+            return if truth { n.clone() } else { format!("!{n}") };
+        }
+        let a = |i: usize| ar.arg(t, i);
+        match (ar.op(t), truth) {
+            (Op::True, _) | (Op::False, _) => ((ar.op(t) == Op::True) == truth).to_string(),
+            (Op::Not, _) => self.formula(a(0), !truth),
+            (Op::And, true) | (Op::Or, false) => ar.args(t).iter().map(|x| self.formula(*x, truth)).collect::<Vec<_>>().join(" && "),
+            (Op::Or, _) | (Op::And, _) => {
+                let v = ar.args(t);
+                let (given, goals): (Vec<T>, Vec<T>) = v.iter().partition(|x| (ar.op(**x) == Op::Not) == truth);
+                let show = |v: &[T], truth: bool, by: &str| v.iter().map(|x| self.formula(*x, truth)).collect::<Vec<_>>().join(by);
+                if given.is_empty() || goals.is_empty() { format!("({})", show(v, truth, " || ")) } else { format!("({} implies {})", show(&given, !truth, " && "), show(&goals, truth, " || ")) }
+            }
+            (Op::Le, _) => {
+                let (l, r, strict) = if truth { self.less(a(0), 0) } else { self.less(a(0), 1) };
+                let (l, r) = if truth { (l, r) } else { (r, l) };
+                match (truth, strict) {
+                    (true, true) => format!("{l} < {r}"),
+                    (true, false) => format!("{l} <= {r}"),
+                    (false, _) => {
+                        let (l, r, strict) = self.less(a(0), 0);
+                        format!("{l} {} {r}", if strict { ">=" } else { ">" })
+                    }
+                }
+            }
+            (Op::Eq, _) => format!("{} {} {}", self.int(a(0), false), if truth { "==" } else { "!=" }, self.int(a(1), false)),
+            (Op::Iff, _) => format!("({}) {} ({})", self.formula(a(0), true), if truth { "==" } else { "!=" }, self.formula(a(1), true)),
+            (Op::Forall, true) => format!("forall {}", self.formula(a(0), true)),
+            (Op::Forall, false) => format!("exists {}", self.formula(a(0), false)),
+            (Op::Sorted, _) => format!("{}sorted({})", if truth { "" } else { "!" }, self.term(a(0))),
+            (Op::Perm, _) => format!("{}permutation({})", if truth { "" } else { "!" }, self.list(t)),
+            _ => {
+                let s = self.term(t);
+                if truth { s } else { format!("!{s}") }
+            }
+        }
+    }
+}
+
+fn related(ar: &Arena, goal: T, known: &[T]) -> Vec<T> {
+    let (mut stack, mut seen, mut out) = (vec![goal], FxHashSet::default(), vec![]);
+    while let Some(t) = stack.pop() {
+        if seen.insert(t) {
+            stack.extend_from_slice(ar.args(t));
+        }
+    }
+    for t in known {
+        if seen.contains(t) && !out.contains(t) {
+            out.push(*t);
+        }
+    }
+    out
+}
+
+pub fn diagnose(o: &mut Ops, def: DefId, body: &Body, f: &Failure, scenes: &[Scene]) -> Diag {
+    let p = o.sh.p;
+    let mut n = Names { o, of: FxHashMap::default(), shown: vec![] };
+    if let Some(scene) = scenes.get(f.obligation.scene as usize) {
+        for (l, v) in scene {
+            let local = &body.locals[*l];
+            if !local.name.as_str().is_empty() {
+                n.bind(*v, local.ty, local.name.to_string(), 0);
+            }
+        }
+    }
+    let name = |d: DefId| p.defs[d].name;
+    let mut d = match f.obligation.why {
+        Why::Requires { call, clause, callee } => Diag::error("E0700", call, format!("cannot prove what `{}` requires", name(callee))).label(clause, "required here"),
+        Why::Ensures { at, clause, promised } => {
+            let d = Diag::error("E0701", clause, "cannot prove this `ensures`").label(at, "of the value returned here");
+            if promised == def { d } else { d.note(format!("promised by `{}`", p.path(promised))) }
+        }
+        Why::Inherited { clause, promised } => Diag::error("E0701", clause, format!("this `requires` asks for more than `{}` promises its callers", p.path(promised))),
+        Why::Entry(s) => Diag::error("E0702", s, "cannot prove this `invariant` when the loop starts"),
+        Why::Preserved(s) => Diag::error("E0703", s, "cannot prove that the loop body keeps this `invariant`"),
+        Why::Law(s) => Diag::error("E0704", s, "cannot prove this law"),
+        Why::Decreases(s) => Diag::error("E0705", s, "cannot prove that this `decreases` on every iteration"),
+        Why::Assert(e) => Diag::error("E0706", body.exprs[e].span, "cannot prove this `assert`, and it cannot be checked at runtime"),
+        Why::Unsupported(s, what) => return Diag::error("E0708", s, what),
+        Why::Check(..) | Why::Unreachable(_) | Why::Exact(_) => unreachable!(),
+    };
+    let goal = n.formula(f.part, true);
+    if !goal.contains('_') || goal.len() < 200 {
+        d = d.note(format!("missing: `{goal}`"));
+    }
+    match &f.model {
+        Some(m) => {
+            let shown = std::mem::take(&mut n.shown);
+            let values = example(&n, m, &related(&n.o.ar, f.part, &shown));
+            if !values.is_empty() {
+                d = d.note(format!("not excluded: {}", values.join(", ")));
+            }
+        }
+        None => d = d.note("the proof search ran out of budget: add an `assert` or an `invariant` with an intermediate step"),
+    }
+    d
+}
+fn example(n: &Names, m: &Model, shown: &[T]) -> Vec<String> {
+    let mut out = vec![];
+    for t in shown {
+        let name = &n.of[t];
+        if let Some(v) = m.ints.get(t) {
+            out.push(format!("{name} = {v}"));
+        } else if let Some(v) = m.bools.get(t) {
+            out.push(format!("{name} = {v}"));
+        }
+        if out.len() == 6 {
+            break;
+        }
+    }
+    out
+}
+
+pub fn checkable(sh: &crate::shared::Shared, b: &Body, e: ExprId) -> bool {
+    let own = match b.exprs[e].kind {
+        ExprKind::Quant { .. } | ExprKind::Old(_) => false,
+        ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => sh.p.fns.get(&def).is_none_or(|s| s.flavor != FnFlavor::Ghost),
+        _ => true,
+    };
+    let mut all = own;
+    crate::visit::children(b, e, &mut |c| all = all && checkable(sh, b, c));
+    all
+}

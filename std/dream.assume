@@ -1,0 +1,5 @@
+std.simd.scan 1
+std.sort.[T].sort 2
+std.sort.[T].sort_by 1
+std.sort.[T].sort_by_key 1
+std.sort.[T].sort_unstable_by 1

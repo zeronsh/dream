@@ -1,0 +1,1699 @@
+use crate::ctx::*;
+use crate::ops::{Frame, Need, Ops, Place, Proj};
+use crate::shared::Source;
+use crate::term::{Arena, K, Op, Sort, T};
+use crate::visit::{Change, Changes, pat_nodes};
+use dream_base::{FxHashMap, Span, Symbol, sym};
+use dream_sema::resolve;
+use dream_thir::*;
+
+pub struct Exit {
+    cond: T,
+    at: u32,
+    delta: Vec<(LocalId, T)>,
+    value: T,
+    plain: bool,
+}
+struct Target {
+    id: LoopId,
+    index: usize,
+    cells: Vec<Cell>,
+    step: Option<(T, T)>,
+    invariants: Vec<ExprId>,
+    measure: Vec<T>,
+    decreases: Vec<ExprId>,
+    counter: Option<(PatId, T)>,
+    exits: Vec<Exit>,
+}
+#[derive(Clone)]
+enum Items {
+    Range(T, T),
+    Elements(T),
+    Windows(T, T),
+    Chunks(T, T),
+    Enumerate(Box<Items>),
+    Some(Box<Items>),
+    Zip(Box<Items>, Box<Option<Items>>),
+}
+#[derive(Clone, Copy)]
+struct Cell {
+    local: LocalId,
+    proj: Option<Proj>,
+}
+
+pub struct Exec<'a, 'p> {
+    pub o: &'a mut Ops<'p>,
+    pub fr: Frame<'p>,
+    pub tree: Tree,
+    pub at: u32,
+    dead: bool,
+    pub obligations: Vec<Obligation>,
+    pub loops: Vec<Loop>,
+    pub scenes: Vec<Scene>,
+    pub expected: Vec<(ExprId, u8)>,
+    pub assumptions: Vec<Assumption>,
+    changes: Option<Changes>,
+    targets: Vec<Target>,
+    deferred: Vec<Vec<(LocalId, Change)>>,
+    sources: Vec<Source<'p>>,
+    closures: u32,
+    fail_at: Option<u32>,
+    items: FxHashMap<T, Items>,
+}
+
+pub fn bit(n: Need) -> u8 {
+    match n {
+        Need::InBounds => fact::IN_BOUNDS,
+        Need::NoOverflow => fact::NO_OVERFLOW,
+        Need::Nonzero => fact::NONZERO,
+        Need::ShiftOk => fact::SHIFT_OK,
+    }
+}
+
+const JUNK: T = Arena::TRUE;
+
+macro_rules! ev {
+    ($s:expr, $e:expr) => {{
+        let v = $s.ex($e);
+        if $s.dead {
+            return JUNK;
+        }
+        v
+    }};
+}
+
+impl<'a, 'p> Exec<'a, 'p> {
+    pub fn new(o: &'a mut Ops<'p>, fr: Frame<'p>) -> Exec<'a, 'p> {
+        let mut tree = Tree::default();
+        tree.clear();
+        Exec {
+            o,
+            fr,
+            tree,
+            at: ROOT,
+            dead: false,
+            obligations: vec![],
+            loops: vec![],
+            scenes: vec![],
+            expected: vec![],
+            assumptions: vec![],
+            changes: None,
+            targets: vec![],
+            deferred: vec![],
+            sources: vec![],
+            closures: 0,
+            fail_at: None,
+            items: FxHashMap::default(),
+        }
+    }
+
+    pub fn run(&mut self) {
+        let (b, def) = (self.fr.body, self.fr.def);
+        let args: Vec<T> = b
+            .params
+            .iter()
+            .map(|&l| {
+                let v = self.o.fresh(self.fr.local_ty(l), b.locals[l].name);
+                self.fr.env[l.0 as usize] = v;
+                v
+            })
+            .collect();
+        self.flush();
+        self.fr.old = self.fr.env.clone();
+        self.sources = self.o.sh.contracts(def, &[]);
+        let sources = self.sources.clone();
+        if let [own, promised] = &sources[..]
+            && !promised.requires
+        {
+            let start = self.at;
+            let clauses = self.clauses(promised, &args, &promised.body.requires);
+            for (c, _) in clauses {
+                self.assume(c);
+            }
+            for (c, clause) in self.clauses(own, &args, &own.body.requires) {
+                self.oblige(c, Why::Inherited { clause, promised: promised.def });
+            }
+            self.at = start;
+        }
+        for s in &sources {
+            if s.requires {
+                for (c, _) in self.clauses(s, &args, &s.body.requires) {
+                    self.assume(c);
+                }
+            }
+        }
+        self.fr.log.clear();
+        let v = self.ex(b.value.0);
+        if !self.dead {
+            self.leave(v);
+        }
+    }
+    pub fn ghost(&mut self) {
+        let b = self.fr.body;
+        for l in &b.params {
+            let v = self.o.fresh(self.fr.local_ty(*l), b.locals[*l].name);
+            self.fr.env[l.0 as usize] = v;
+        }
+        self.flush();
+        self.fr.old = self.fr.env.clone();
+        for c in &b.requires {
+            let v = self.o.eval(&mut self.fr, *c);
+            self.assume(v);
+        }
+        if b.value.0.is_some() {
+            let v = self.o.eval(&mut self.fr, b.value.0);
+            self.fr.env[b.result_local.0.0 as usize] = v;
+        }
+        for c in &b.ensures {
+            let v = self.o.eval(&mut self.fr, *c);
+            let clause = b.exprs[*c].span;
+            self.oblige(v, Why::Ensures { at: clause, clause, promised: self.fr.def });
+        }
+    }
+    pub fn clauses(&mut self, s: &Source<'p>, args: &[T], which: &[ExprId]) -> Vec<(T, Span)> {
+        let mut fr = self.o.frame(s, args);
+        which
+            .iter()
+            .map(|c| {
+                let v = self.o.eval(&mut fr, *c);
+                self.flush();
+                (v, s.body.exprs[*c].span)
+            })
+            .collect()
+    }
+
+    pub fn flush(&mut self) {
+        for i in 0..self.o.side.len() {
+            self.at = self.tree.push(self.at, NodeKind::Fact(self.o.side[i]));
+        }
+        self.o.side.clear();
+    }
+    pub fn assume(&mut self, f: T) {
+        self.flush();
+        self.at = self.tree.push(self.at, NodeKind::Fact(f));
+    }
+    pub fn oblige(&mut self, goal: T, why: Why) {
+        self.flush();
+        let scene = if why.is_contract() && goal != Arena::TRUE {
+            self.scenes.push(self.fr.env.iter().enumerate().filter(|x| x.1.is_some()).map(|(i, t)| (LocalId(i as u32), *t)).collect());
+            self.scenes.len() as u32 - 1
+        } else {
+            u32::MAX
+        };
+        self.obligations.push(Obligation { node: self.at, goal, why, scene });
+    }
+    fn check(&mut self, e: ExprId, bits: u8, f: impl FnOnce(&mut Ops<'p>) -> T) -> T {
+        self.expected.push((e, bits));
+        self.o.needs = Some(vec![]);
+        let v = f(self.o);
+        let needs = self.o.needs.take().unwrap();
+        self.flush();
+        for (n, c) in needs {
+            self.obligations.push(Obligation { node: self.at, goal: c, why: Why::Check(e, n), scene: u32::MAX });
+            self.assume(c);
+        }
+        v
+    }
+
+    fn undo(&mut self, mark: usize) -> Vec<(LocalId, T)> {
+        let mut delta: Vec<(LocalId, T)> = vec![];
+        for i in mark..self.fr.log.len() {
+            let l = self.fr.log[i].0;
+            if !delta.iter().any(|d| d.0 == l) {
+                delta.push((l, self.fr.env[l.0 as usize]));
+            }
+        }
+        while self.fr.log.len() > mark {
+            let (l, v) = self.fr.log.pop().unwrap();
+            self.fr.env[l.0 as usize] = v;
+        }
+        delta
+    }
+    fn branch(&mut self, base: u32, cond: T, exits: &mut Vec<Exit>, f: impl FnOnce(&mut Self) -> T) {
+        let mark = self.fr.log.len();
+        self.at = base;
+        self.assume(cond);
+        let start = self.at;
+        let value = f(self);
+        self.flush();
+        let delta = self.undo(mark);
+        if !self.dead {
+            exits.push(Exit { cond, at: self.at, delta, value, plain: self.at == start });
+        }
+        self.dead = false;
+        self.at = base;
+    }
+    fn merge(&mut self, base: u32, mut exits: Vec<Exit>) -> T {
+        let Some(mut last) = exits.pop() else {
+            self.dead = true;
+            return JUNK;
+        };
+        if exits.is_empty() {
+            self.at = last.at;
+            for (l, v) in last.delta {
+                self.fr.set(l, v);
+            }
+            return last.value;
+        }
+        let plain = last.plain && exits.iter().all(|e| e.plain);
+        let mut locals: Vec<LocalId> = last.delta.iter().chain(exits.iter().flat_map(|e| &e.delta)).map(|d| d.0).collect();
+        locals.sort();
+        locals.dedup();
+        for l in locals {
+            let old = self.fr.env[l.0 as usize];
+            let of = |e: &Exit| e.delta.iter().find(|d| d.0 == l).map_or(old, |d| d.1);
+            let mut v = of(&last);
+            for e in exits.iter().rev() {
+                let x = of(e);
+                v = if v.is_none() || x == v {
+                    x
+                } else if x.is_none() {
+                    v
+                } else {
+                    self.o.choose(e.cond, x, v)
+                };
+            }
+            if v != old {
+                self.fr.set(l, v);
+            }
+        }
+        while let Some(e) = exits.pop() {
+            last.value = self.o.choose(e.cond, e.value, last.value);
+            if !plain {
+                last.at = self.tree.push(base, NodeKind::Join { cond: e.cond, a: e.at, b: last.at });
+            }
+        }
+        self.at = if plain { base } else { last.at };
+        last.value
+    }
+    fn unreachable(&mut self, e: ExprId) {
+        self.obligations.push(Obligation { node: self.at, goal: Arena::FALSE, why: Why::Unreachable(e), scene: u32::MAX });
+    }
+
+    fn havoc(&mut self, l: LocalId, c: Change) {
+        let place = match self.fr.alias.get(&l) {
+            Some(p) => p.clone(),
+            None => Place { root: l, proj: vec![] },
+        };
+        let (cur, t) = (self.o.read(&self.fr, &place), self.fr.local_ty(l));
+        let v = self.changed(cur, t, c);
+        self.o.write(&mut self.fr, &place, v);
+        self.flush();
+    }
+    fn changed(&mut self, cur: T, t: Ty, c: Change) -> T {
+        match c {
+            Change::Whole => self.like(cur, t),
+            Change::Field(i) => {
+                let p = self.o.field_proj(t, 0, i);
+                let old = self.o.get(cur, p);
+                let ft = self.o.field_ty(t, 0, i);
+                let new = self.like(old, ft);
+                self.o.put(cur, &[p], new)
+            }
+            Change::Elements if self.o.is_vec(t) => {
+                let k = self.o.vec_kind(t);
+                let old = self.o.get(cur, Proj::VecSeq(k));
+                let new = self.same_length(old);
+                self.o.put(cur, &[Proj::VecSeq(k)], new)
+            }
+            Change::Elements if self.o.ar.is_seq(cur) => self.same_length(cur),
+            Change::Elements => self.like(cur, t),
+        }
+    }
+    fn like(&mut self, cur: T, t: Ty) -> T {
+        if self.o.ar.is_seq(cur) { self.same_length(cur) } else { self.o.fresh(t, self.o.ar.hint(cur).unwrap_or(sym::EMPTY)) }
+    }
+    fn same_length(&mut self, old: T) -> T {
+        let k = self.o.ar.node(old).k;
+        let s = self.o.ar.sym(k, self.o.ar.hint(old).unwrap_or(sym::EMPTY));
+        let (n, m) = (self.o.ar.seq_len(s), self.o.ar.seq_len(old));
+        let f = self.o.ar.eq(n, m);
+        self.o.fact(f);
+        s
+    }
+
+    fn leave(&mut self, value: T) {
+        if self.closures > 0 {
+            self.dead = true;
+            return;
+        }
+        for d in std::mem::take(&mut self.deferred).iter().rev().map(|d| d.clone()).collect::<Vec<_>>() {
+            for (l, c) in d {
+                self.havoc(l, c);
+            }
+        }
+        let (b, span) = (self.fr.body, self.fr.body.exprs[self.fr.body.value.0].span);
+        let args: Vec<T> = b.params.iter().map(|l| self.fr.env[l.0 as usize]).collect();
+        let old: Vec<T> = b.params.iter().map(|l| self.fr.old[l.0 as usize]).collect();
+        for s in self.sources.clone() {
+            let mut fr = self.o.frame(&s, &args);
+            fr.old = vec![T::NONE; s.body.locals.len()];
+            for (l, v) in s.body.params.iter().zip(&old[s.skip..]) {
+                fr.old[l.0 as usize] = *v;
+            }
+            if s.body.result_local.0.is_some() {
+                fr.env[s.body.result_local.0.0 as usize] = value;
+                if s.def == self.fr.def {
+                    self.fr.env[b.result_local.0.0 as usize] = value;
+                }
+            }
+            for c in &s.body.ensures {
+                let v = self.o.eval(&mut fr, *c);
+                self.oblige(v, Why::Ensures { at: span, clause: s.body.exprs[*c].span, promised: s.def });
+            }
+        }
+        if b.result_local.0.is_some() {
+            self.fr.env[b.result_local.0.0 as usize] = T::NONE;
+        }
+        self.dead = true;
+    }
+    fn exit_function(&mut self, value: T) {
+        let kept = self.deferred.clone();
+        let mark = self.fr.log.len();
+        self.leave(value);
+        self.undo(mark);
+        self.deferred = kept;
+    }
+
+    fn place(&mut self, e: ExprId) -> Option<Place> {
+        let b = self.fr.body;
+        match b.exprs[e].kind {
+            ExprKind::Local(l) => Some(match self.fr.alias.get(&l) {
+                Some(p) => p.clone(),
+                None => Place { root: l, proj: vec![] },
+            }),
+            ExprKind::Field(a, i) => {
+                let p = self.place(a)?;
+                let t = self.fr.ty(a);
+                Some(p.then(self.o.field_proj(t, 0, i)))
+            }
+            ExprKind::Index(a, i) => {
+                let p = self.place(a)?;
+                let i = self.ex(i);
+                if self.dead {
+                    return Some(p);
+                }
+                let s = self.o.read(&self.fr, &p);
+                self.bounds(e, s, self.fr.ty(a), i);
+                Some(p.then(Proj::Index(i)))
+            }
+            ExprKind::Slice { base, lo, hi, inclusive } => {
+                let p = self.place(base)?;
+                let (_, lo, hi, n) = self.range(e, Some(&p), base, lo, hi, inclusive)?;
+                Some(if self.o.ar.as_int(lo) == Some(0) && hi == n { p } else { p.then(Proj::Sub(lo, hi)) })
+            }
+            ExprKind::Coerce(Coercion::ArrayToSlice, a) => {
+                let p = self.place(a)?;
+                let v = self.o.read(&self.fr, &p);
+                self.o.array_len(v, self.fr.ty(a));
+                self.flush();
+                Some(p)
+            }
+            ExprKind::Coerce(Coercion::VecToSlice, a) => {
+                let p = self.place(a)?;
+                Some(p.then(Proj::VecSeq(self.o.vec_kind(self.fr.ty(a)))))
+            }
+            ExprKind::Coerce(Coercion::StringToStr, a) => Some(self.place(a)?.then(Proj::Field { variant: 0, i: 0, n: 1, k: K::VAL }).then(Proj::VecSeq(K::STR))),
+            _ => None,
+        }
+    }
+    fn bounds(&mut self, e: ExprId, s: T, t: Ty, i: T) {
+        self.check(e, fact::IN_BOUNDS, |o| {
+            let n = o.length(s, t, true);
+            let z = o.ar.int(0);
+            let ok = [o.ar.le(z, i), o.ar.lt(i, n)];
+            let ok = o.ar.and(&ok);
+            o.need(Need::InBounds, ok);
+            JUNK
+        });
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn range(&mut self, e: ExprId, p: Option<&Place>, base: ExprId, lo: ExprId, hi: ExprId, inclusive: bool) -> Option<(T, T, T, T)> {
+        let v = match p {
+            Some(p) => self.o.read(&self.fr, p),
+            None => self.ex(base),
+        };
+        self.o.array_len(v, self.fr.ty(base));
+        let l = if lo.is_some() && !self.dead { self.ex(lo) } else { self.o.ar.int(0) };
+        let h = if hi.is_some() && !self.dead { Some(self.ex(hi)) } else { None };
+        if self.dead {
+            return None;
+        }
+        let t = self.fr.ty(base);
+        let n = self.o.length(v, t, true);
+        let h = match h {
+            Some(h) if inclusive => self.o.ar.add_k(h, 1),
+            Some(h) => h,
+            None => n,
+        };
+        self.check(e, fact::IN_BOUNDS, |o| {
+            o.range_need(l, h, n);
+            JUNK
+        });
+        Some((v, l, h, n))
+    }
+    fn assign(&mut self, place: ExprId, f: impl FnOnce(&mut Self, Option<&Place>, T) -> T) -> T {
+        let p = self.place(place);
+        if self.dead {
+            return JUNK;
+        }
+        let old = match &p {
+            Some(p) => self.o.read(&self.fr, p),
+            None => ev!(self, place),
+        };
+        let v = f(self, p.as_ref(), old);
+        if self.dead {
+            return JUNK;
+        }
+        if let Some(p) = &p {
+            self.o.write(&mut self.fr, p, v);
+        }
+        self.flush();
+        self.o.unit()
+    }
+
+    pub fn ex(&mut self, e: ExprId) -> T {
+        let b = self.fr.body;
+        let x = b.exprs[e];
+        let ty = self.fr.subst(x.ty);
+        match x.kind {
+            ExprKind::Local(l) => self.o.local(&self.fr, l),
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Float(_) | ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::FnItem(..) => {
+                let v = self.o.eval(&mut self.fr, e);
+                self.flush();
+                v
+            }
+            ExprKind::Comptime(_) | ExprKind::Quant { .. } | ExprKind::Old(_) => {
+                self.fr.math = true;
+                let v = self.o.eval(&mut self.fr, e);
+                self.flush();
+                v
+            }
+            ExprKind::Error => self.o.fresh(ty, sym::EMPTY),
+            ExprKind::Unary(op, ov, a) => {
+                let v = ev!(self, a);
+                let traps = op == UnOp::Neg && ov == Overflow::Trap && self.o.bare(ty).is_int();
+                self.check(e, if traps { fact::NO_OVERFLOW } else { 0 }, |o| o.unary(op, ov, v, ty, false))
+            }
+            ExprKind::Binary(op, ov, p, q) => {
+                let u = ev!(self, p);
+                let v = ev!(self, q);
+                let operand = self.fr.ty(p);
+                self.operate(e, op, ov, u, v, operand, ty)
+            }
+            ExprKind::Logic(op, p, q) => {
+                let u = ev!(self, p);
+                self.flush();
+                let (base, mark) = (self.at, self.fr.log.len());
+                let given = if op == LogicOp::Or { self.o.ar.not(u) } else { u };
+                self.assume(given);
+                let start = self.at;
+                let v = self.ex(q);
+                self.flush();
+                let r = match op {
+                    LogicOp::And => self.o.ar.and(&[u, v]),
+                    LogicOp::Or => self.o.ar.or(&[u, v]),
+                    LogicOp::Implies => self.o.ar.implies(u, v),
+                };
+                if !self.dead && self.at == start {
+                    self.at = base;
+                    if !self.fr.log[mark..].iter().any(|x| x.1.is_some()) {
+                        return r;
+                    }
+                }
+                let dead = std::mem::take(&mut self.dead);
+                let (end, delta) = (self.at, self.undo(mark));
+                let other = self.o.ar.not(given);
+                self.at = base;
+                self.assume(other);
+                let mut exits = vec![];
+                if !dead {
+                    exits.push(Exit { cond: given, at: end, delta, value: v, plain: end == start || end == base });
+                }
+                let skipped = Arena::boolean(op != LogicOp::And);
+                exits.push(Exit { cond: other, at: self.at, delta: vec![], value: skipped, plain: true });
+                let m = self.merge(base, exits);
+                if dead { m } else { r }
+            }
+            ExprKind::Cast(a) => {
+                let v = ev!(self, a);
+                let from = self.fr.ty(a);
+                let r = self.o.cast(v, from, ty);
+                if let (TyKind::Int(_), TyKind::Int(i)) = (self.o.bare(from).kind(), self.o.bare(ty).kind()) {
+                    self.expected.push((e, fact::CAST_EXACT));
+                    if r != v {
+                        let ok = self.o.in_range(i, v);
+                        self.obligations.push(Obligation { node: self.at, goal: ok, why: Why::Exact(e), scene: u32::MAX });
+                    }
+                }
+                self.flush();
+                r
+            }
+            ExprKind::Coerce(Coercion::NeverToAny, a) => {
+                self.ex(a);
+                self.dead = true;
+                JUNK
+            }
+            ExprKind::Coerce(c, a) => {
+                let v = ev!(self, a);
+                let r = self.o.coerce(c, v, self.fr.ty(a), ty);
+                self.flush();
+                r
+            }
+            ExprKind::Is(a, p) => {
+                let v = ev!(self, a);
+                let place = if matches!(b.pats[p].kind, PatKind::IterSeq { .. }) { self.place(a) } else { None };
+                let c = self.o.pattern(&mut self.fr, p, v, None);
+                if let Some(pl) = place {
+                    let n = self.o.fresh(self.fr.ty(a), sym::EMPTY);
+                    self.o.write(&mut self.fr, &pl, n);
+                }
+                self.flush();
+                c
+            }
+            ExprKind::Field(a, i) => {
+                let v = ev!(self, a);
+                let p = self.o.field_proj(self.fr.ty(a), 0, i);
+                let r = self.o.get(v, p);
+                self.o.array_len(r, ty);
+                self.flush();
+                r
+            }
+            ExprKind::Len(a) => {
+                let v = ev!(self, a);
+                self.o.length(v, self.fr.ty(a), true)
+            }
+            ExprKind::Index(a, i) => {
+                let v = ev!(self, a);
+                let i = ev!(self, i);
+                let t = self.fr.ty(a);
+                self.bounds(e, v, t, i);
+                self.o.element(v, i)
+            }
+            ExprKind::Slice { base, lo, hi, inclusive } => {
+                let Some((v, l, h, n)) = self.range(e, None, base, lo, hi, inclusive) else { return JUNK };
+                self.o.slice(v, l, h, n)
+            }
+            ExprKind::Adt { variant, fields, base } => {
+                let mut vals = vec![];
+                for f in &b.field_inits[fields] {
+                    if f.mode == Mode::Mut {
+                        let p = self.place(f.value);
+                        if self.dead {
+                            return JUNK;
+                        }
+                        let v = match &p {
+                            Some(p) => self.o.read(&self.fr, p),
+                            None => ev!(self, f.value),
+                        };
+                        vals.push((f.field, v));
+                        if let Some(p) = p {
+                            let t = self.fr.ty(f.value);
+                            let n = self.changed(v, t, Change::Whole);
+                            self.o.write(&mut self.fr, &p, n);
+                            self.flush();
+                        }
+                    } else {
+                        vals.push((f.field, ev!(self, f.value)));
+                    }
+                }
+                let base = if base.is_some() { Some(ev!(self, base)) } else { None };
+                let r = self.o.build(ty, variant, &vals, base);
+                self.flush();
+                r
+            }
+            ExprKind::Tuple(l) | ExprKind::Array(l) | ExprKind::VecLit(l) => {
+                let mut v = vec![];
+                for x in &b.expr_lists[l] {
+                    v.push(ev!(self, *x));
+                }
+                if matches!(x.kind, ExprKind::Tuple(_)) { self.o.ar.mk(0, 1, &v) } else { self.o.sequence(&v, ty) }
+            }
+            ExprKind::Repeat(a, n) => {
+                let v = ev!(self, a);
+                let n = self.o.const_ty(self.fr.subst(n));
+                let r = self.o.repeat(v, n, ty);
+                self.flush();
+                r
+            }
+            ExprKind::VecRepeat(a, n) => {
+                let v = ev!(self, a);
+                let n = ev!(self, n);
+                let r = self.o.repeat(v, n, ty);
+                self.flush();
+                r
+            }
+            ExprKind::Range { lo, hi, .. } => {
+                let v = [ev!(self, lo), ev!(self, hi)];
+                self.o.ar.mk(0, 1, &v)
+            }
+            ExprKind::Interp { parts, .. } => {
+                for p in &b.interp[parts] {
+                    if let InterpPart::Expr { value, .. } = p {
+                        ev!(self, *value);
+                    }
+                }
+                self.o.fresh(ty, sym::EMPTY)
+            }
+            ExprKind::Call { callee, args, fails } => self.call(e, callee, &b.args[args], fails, ty),
+            ExprKind::Intrinsic { op, targs, args } => {
+                let mut v = vec![];
+                for a in &b.expr_lists[args] {
+                    v.push(ev!(self, *a));
+                }
+                self.intrinsic(op, targs, &v, ty)
+            }
+            ExprKind::Block { stmts, tail } => {
+                let depth = self.deferred.len();
+                for s in &b.stmts[stmts] {
+                    self.stmt(s);
+                    if self.dead {
+                        self.deferred.truncate(depth);
+                        return JUNK;
+                    }
+                }
+                let v = if tail.is_some() { self.ex(tail) } else { self.o.unit() };
+                while self.deferred.len() > depth {
+                    let d = self.deferred.pop().unwrap();
+                    if !self.dead {
+                        for (l, c) in d {
+                            self.havoc(l, c);
+                        }
+                    }
+                }
+                v
+            }
+            ExprKind::If { cond, then, els } => {
+                let c = ev!(self, cond);
+                self.flush();
+                let base = self.at;
+                let mut exits = vec![];
+                self.branch(base, c, &mut exits, |s| {
+                    s.unreachable(then);
+                    s.ex(then)
+                });
+                let n = self.o.ar.not(c);
+                self.branch(base, n, &mut exits, |s| {
+                    if els.is_some() {
+                        s.unreachable(els);
+                        s.ex(els)
+                    } else {
+                        s.o.unit()
+                    }
+                });
+                self.merge(base, exits)
+            }
+            ExprKind::Match { scrut, mode, arms } => {
+                let place = if mode == Mode::Mut { self.place(scrut) } else { None };
+                if self.dead {
+                    return JUNK;
+                }
+                let v = match &place {
+                    Some(p) => self.o.read(&self.fr, p),
+                    None => ev!(self, scrut),
+                };
+                self.flush();
+                let base = self.at;
+                let mut exits = vec![];
+                self.arms(base, &b.arms[arms], v, place.as_ref(), true, &mut exits);
+                self.merge(base, exits)
+            }
+            ExprKind::Loop { .. } | ExprKind::While { .. } | ExprKind::For { .. } => self.looped(e),
+            ExprKind::Break { id, value } => {
+                let v = if value.is_some() { ev!(self, value) } else { self.o.unit() };
+                self.flush();
+                let i = self.targets.iter().rposition(|t| t.id == id).unwrap();
+                let cells = self.targets[i].cells.clone();
+                let exit = self.exit(&cells, v);
+                self.targets[i].exits.push(exit);
+                self.dead = true;
+                JUNK
+            }
+            ExprKind::Continue { id } => {
+                let i = self.targets.iter().rposition(|t| t.id == id).unwrap();
+                self.back_edge(i);
+                self.dead = true;
+                JUNK
+            }
+            ExprKind::Return(v) => {
+                let r = if v.is_some() { ev!(self, v) } else { self.o.unit() };
+                self.exit_function(r);
+                JUNK
+            }
+            ExprKind::Fail { value, .. } => {
+                self.ex(value);
+                self.dead = true;
+                JUNK
+            }
+            ExprKind::Yield(v) => {
+                ev!(self, v);
+                self.o.unit()
+            }
+            ExprKind::Propagate { call, .. } => {
+                let v = self.ex(call);
+                self.fail_at = None;
+                v
+            }
+            ExprKind::PropagateOption(a) => {
+                let v = ev!(self, a);
+                self.flush();
+                let t = self.fr.ty(a);
+                let base = self.at;
+                let (k, one) = (self.o.ar.tag(v, 2), self.o.ar.int(1));
+                let some = self.o.ar.eq(k, one);
+                let none = self.o.ar.not(some);
+                self.assume(none);
+                let r = self.o.ar.mk(0, 2, &[]);
+                self.exit_function(r);
+                self.dead = false;
+                self.at = base;
+                self.assume(some);
+                let p = self.o.field_proj(t, 1, 0);
+                self.o.get(v, p)
+            }
+            ExprKind::PropagateResult { value, .. } => {
+                let v = ev!(self, value);
+                let (k, zero) = (self.o.ar.tag(v, 2), self.o.ar.int(0));
+                let ok = self.o.ar.eq(k, zero);
+                self.assume(ok);
+                let p = self.o.field_proj(self.fr.ty(value), 0, 0);
+                self.o.get(v, p)
+            }
+            ExprKind::ToResult(a) => {
+                let base = self.at;
+                let v = self.ex(a);
+                let failed = self.fail_at.take().unwrap_or(base);
+                let dead = std::mem::take(&mut self.dead);
+                self.flush();
+                let err = self.o.fresh(self.o.field_ty(ty, 1, 0), sym::EMPTY);
+                let err = self.o.ar.mk(1, 2, &[err]);
+                if dead {
+                    self.at = failed;
+                    return err;
+                }
+                let ok = self.o.ar.mk(0, 2, &[v]);
+                let sel = self.o.ar.sym(K::BOOL, sym::EMPTY);
+                self.at = self.tree.push(failed, NodeKind::Join { cond: sel, a: self.at, b: failed });
+                self.o.choose(sel, ok, err)
+            }
+            ExprKind::Catch { value, .. } | ExprKind::ElseFail { value, .. } => {
+                let base = self.at;
+                let v = self.ex(value);
+                self.flush();
+                let failed = self.fail_at.take().unwrap_or(base);
+                let sel = self.o.ar.sym(K::BOOL, sym::EMPTY);
+                let mut exits = vec![];
+                if !std::mem::take(&mut self.dead) {
+                    exits.push(Exit { cond: sel, at: self.at, delta: vec![], value: v, plain: false });
+                }
+                let n = self.o.ar.not(sel);
+                self.branch(failed, n, &mut exits, |s| match x.kind {
+                    ExprKind::Catch { arms, .. } => {
+                        let err = s.o.ar.sym(K::VAL, sym::EMPTY);
+                        let (at, mut inner) = (s.at, vec![]);
+                        s.arms(at, &b.arms[arms], err, None, true, &mut inner);
+                        s.merge(at, inner)
+                    }
+                    ExprKind::ElseFail { block, .. } => s.ex(block),
+                    _ => unreachable!(),
+                });
+                self.merge(failed, exits)
+            }
+            ExprKind::CatchResult { value, .. } | ExprKind::ElseResult { value, .. } | ExprKind::ElseOption { value, .. } => {
+                let v = ev!(self, value);
+                self.flush();
+                let t = self.fr.ty(value);
+                let good = if matches!(x.kind, ExprKind::ElseOption { .. }) { 1 } else { 0 };
+                let base = self.at;
+                let (k, g) = (self.o.ar.tag(v, 2), self.o.ar.int(good as i128));
+                let ok = self.o.ar.eq(k, g);
+                let mut exits = vec![];
+                self.branch(base, ok, &mut exits, |s| {
+                    let p = s.o.field_proj(t, good, 0);
+                    s.o.get(v, p)
+                });
+                let bad = self.o.ar.not(ok);
+                self.branch(base, bad, &mut exits, |s| match x.kind {
+                    ExprKind::CatchResult { arms, .. } => {
+                        let p = s.o.field_proj(t, 1, 0);
+                        let err = s.o.get(v, p);
+                        let (at, mut inner) = (s.at, vec![]);
+                        s.arms(at, &b.arms[arms], err, None, true, &mut inner);
+                        s.merge(at, inner)
+                    }
+                    ExprKind::ElseResult { block, .. } | ExprKind::ElseOption { block, .. } => s.ex(block),
+                    _ => unreachable!(),
+                });
+                self.merge(base, exits)
+            }
+            ExprKind::Closure(c) => self.closure(c),
+            ExprKind::Assign { place, value } => {
+                let v = ev!(self, value);
+                let p = self.place(place);
+                if self.dead {
+                    return JUNK;
+                }
+                if let Some(p) = p {
+                    self.o.write(&mut self.fr, &p, v);
+                }
+                self.flush();
+                self.o.unit()
+            }
+            ExprKind::AssignOp { op, ov, place, value } => {
+                let t = self.fr.ty(place);
+                self.assign(place, |s, _, old| {
+                    let v = ev!(s, value);
+                    s.operate(e, op, ov, old, v, t, t)
+                })
+            }
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn operate(&mut self, e: ExprId, op: BinOp, ov: Overflow, u: T, v: T, operand: Ty, ty: Ty) -> T {
+        let int = if let TyKind::Int(i) = self.o.bare(operand).kind() { Some(i) } else { None };
+        let bits = match (op, int) {
+            (_, None) => 0,
+            (BinOp::Add | BinOp::Sub | BinOp::Mul, _) if ov == Overflow::Trap => fact::NO_OVERFLOW,
+            (BinOp::Div | BinOp::Rem, Some(i)) => fact::NONZERO | if i.signed() { fact::NO_OVERFLOW } else { 0 },
+            (BinOp::Shl | BinOp::Shr, _) if ov != Overflow::Wrap => fact::SHIFT_OK,
+            _ => 0,
+        };
+        if bits == 0 {
+            let r = self.o.binary(op, ov, u, v, operand, ty, false);
+            self.flush();
+            return r;
+        }
+        self.check(e, bits, |o| o.binary(op, ov, u, v, operand, ty, false))
+    }
+    fn arms(&mut self, base: u32, arms: &[Arm], v: T, place: Option<&Place>, exhaustive: bool, exits: &mut Vec<Exit>) {
+        let mut at = base;
+        for (i, a) in arms.iter().enumerate() {
+            let last = exhaustive && i + 1 == arms.len() && a.guard.is_none();
+            let mark = self.fr.log.len();
+            self.at = at;
+            let c = self.o.pattern(&mut self.fr, a.pat, v, place);
+            self.assume(c);
+            let mut cond = c;
+            let start = self.at;
+            if a.guard.is_some() {
+                let g = self.ex(a.guard);
+                cond = self.o.ar.and(&[c, g]);
+                self.assume(g);
+            }
+            if !self.dead {
+                self.unreachable(a.body);
+            }
+            let from = self.at;
+            let value = if self.dead { JUNK } else { self.ex(a.body) };
+            self.flush();
+            let delta = self.undo(mark);
+            if !std::mem::take(&mut self.dead) {
+                exits.push(Exit { cond, at: self.at, delta, value, plain: self.at == from && (a.guard.is_none() || from == start) });
+            }
+            if !last {
+                self.at = at;
+                let n = self.o.ar.not(cond);
+                self.assume(n);
+                at = self.at;
+            }
+        }
+        self.at = base;
+    }
+
+    pub fn stmt(&mut self, s: &Stmt) {
+        let b = self.fr.body;
+        match s.kind {
+            StmtKind::Let { pat, init, els } => {
+                if init.is_none() {
+                    pat_nodes(b, pat, &mut |q| {
+                        if let PatKind::Bind { local, .. } = b.pats[q].kind {
+                            let v = self.o.fresh(self.fr.local_ty(local), b.locals[local].name);
+                            self.fr.set(local, v);
+                        }
+                    });
+                    return self.flush();
+                }
+                let mut borrows = false;
+                pat_nodes(b, pat, &mut |q| borrows |= matches!(b.pats[q].kind, PatKind::Bind { local, .. } if b.locals[local].kind == LocalKind::MutBorrow));
+                let place = if borrows { self.place(init) } else { None };
+                let v = match &place {
+                    Some(p) => self.o.read(&self.fr, p),
+                    None => self.ex(init),
+                };
+                if self.dead {
+                    return;
+                }
+                let c = self.o.pattern(&mut self.fr, pat, v, place.as_ref());
+                self.flush();
+                if els.is_some() {
+                    let base = self.at;
+                    let n = self.o.ar.not(c);
+                    self.branch(base, n, &mut vec![], |s| {
+                        s.unreachable(els);
+                        s.ex(els)
+                    });
+                }
+                self.assume(c);
+            }
+            StmtKind::Expr(e) => {
+                self.ex(e);
+            }
+            StmtKind::Provide { handler, value, .. } => {
+                let place = self.place(value);
+                let v = match &place {
+                    Some(p) => self.o.read(&self.fr, p),
+                    None => self.ex(value),
+                };
+                if self.dead {
+                    return;
+                }
+                self.fr.set(handler, v);
+                if let Some(p) = place {
+                    let n = self.o.fresh(self.fr.ty(value), sym::EMPTY);
+                    self.o.write(&mut self.fr, &p, n);
+                }
+                self.flush();
+            }
+            StmtKind::Defer(e) => {
+                let changed = Changes::within(b, e);
+                let (base, mark) = (self.at, self.fr.log.len());
+                let live: Vec<LocalId> = (0..b.locals.len()).filter(|i| self.fr.env[*i].is_some() && b.locals.raw[*i].mutable).map(|i| LocalId(i as u32)).collect();
+                for l in live {
+                    self.havoc(l, Change::Whole);
+                }
+                self.ex(e);
+                self.dead = false;
+                self.undo(mark);
+                self.at = base;
+                self.deferred.push(changed);
+            }
+            StmtKind::Assert { cond, by } => {
+                if by.is_some() {
+                    self.lemma(by);
+                }
+                self.fr.math = true;
+                let c = self.o.eval(&mut self.fr, cond);
+                self.expected.push((cond, fact::HOLDS));
+                self.oblige(c, Why::Assert(cond));
+                self.assume(c);
+            }
+            StmtKind::Assume(c) => {
+                self.fr.math = true;
+                let v = self.o.eval(&mut self.fr, c);
+                self.assumptions.push(Assumption { span: s.span, owner: self.fr.def });
+                self.assume(v);
+            }
+            StmtKind::Expect(c) => {
+                let v = self.ex(c);
+                if !self.dead {
+                    self.assume(v);
+                }
+            }
+        }
+    }
+    pub fn lemma(&mut self, by: ExprId) {
+        let b = self.fr.body;
+        let ExprKind::Call { callee: Callee::Fn { def, args: targs }, args, .. } = b.exprs[by].kind else {
+            return self.oblige(Arena::FALSE, Why::Unsupported(b.exprs[by].span, "a lemma is a call of a law or a ghost function"));
+        };
+        self.fr.math = true;
+        let vals: Vec<T> = b.args[args].iter().map(|a| self.o.eval(&mut self.fr, a.value)).collect();
+        let span = b.exprs[by].span;
+        if self.o.sh.p.defs[def].kind == DefKind::Law {
+            if let Some(f) = crate::law::statement(self.o, def, targs, &vals) {
+                self.assume(f);
+            }
+            return;
+        }
+        for s in self.o.sh.contracts(def, targs) {
+            for (c, clause) in self.clauses(&s, &vals, &s.body.requires) {
+                self.oblige(c, Why::Requires { call: span, clause, callee: def });
+                self.assume(c);
+            }
+            for (c, _) in self.clauses(&s, &vals, &s.body.ensures) {
+                self.assume(c);
+            }
+        }
+    }
+
+    fn closure(&mut self, c: ClosureId) -> T {
+        let cl = &self.fr.body.closures[c];
+        self.flush();
+        let (base, mark) = (self.at, self.fr.log.len());
+        let captured: Vec<LocalId> = cl.captures.iter().filter(|x| x.mode == Mode::Mut).map(|x| x.local).collect();
+        for l in &captured {
+            self.havoc(*l, Change::Whole);
+        }
+        for p in &cl.params {
+            let v = self.o.fresh(self.fr.local_ty(p.local), self.fr.body.locals[p.local].name);
+            self.fr.set(p.local, v);
+            if p.pat.is_some() {
+                let place = Place { root: p.local, proj: vec![] };
+                let c = self.o.pattern(&mut self.fr, p.pat, v, (p.mode == Mode::Mut).then_some(&place));
+                self.assume(c);
+            }
+        }
+        self.closures += 1;
+        let targets = std::mem::take(&mut self.targets);
+        let deferred = std::mem::take(&mut self.deferred);
+        let failed = self.fail_at.take();
+        self.ex(cl.body);
+        self.fail_at = failed;
+        self.targets = targets;
+        self.deferred = deferred;
+        self.closures -= 1;
+        self.dead = false;
+        self.undo(mark);
+        self.at = base;
+        for l in captured {
+            self.havoc(l, Change::Whole);
+        }
+        self.o.ar.sym(K::VAL, sym::EMPTY)
+    }
+
+    fn intrinsic(&mut self, op: Intrinsic, targs: Tys, v: &[T], ty: Ty) -> T {
+        if matches!(op, Intrinsic::Trap | Intrinsic::Unreachable) {
+            self.dead = true;
+            return JUNK;
+        }
+        let r = match self.o.intrinsic(op, targs, v, ty) {
+            Some(r) => r,
+            None => {
+                let r = self.o.fresh(ty, sym::EMPTY);
+                if matches!(op, Intrinsic::SliceFromRaw | Intrinsic::MutSliceFromRaw) && self.o.ar.is_seq(r) {
+                    let n = self.o.ar.seq_len(r);
+                    let f = self.o.ar.eq(n, v[1]);
+                    self.o.fact(f);
+                }
+                r
+            }
+        };
+        self.flush();
+        if ty == Ty::NEVER {
+            self.dead = true;
+        }
+        r
+    }
+
+    fn call(&mut self, e: ExprId, callee: Callee, args: &[Arg], fails: Ty, ty: Ty) -> T {
+        let b = self.fr.body;
+        if let Callee::Value(f) = callee {
+            ev!(self, f);
+        }
+        let mut vals = vec![];
+        let mut outs: Vec<(usize, Place, Ty)> = vec![];
+        for (i, a) in args.iter().enumerate() {
+            let t = self.fr.ty(a.value);
+            if a.mode == Mode::Mut || t.any(&mut |x| matches!(x.kind(), TyKind::MutRef(_))) {
+                let p = self.place(a.value);
+                if self.dead {
+                    return JUNK;
+                }
+                if let Some(p) = p {
+                    vals.push(self.o.read(&self.fr, &p));
+                    outs.push((i, p, t));
+                    continue;
+                }
+            }
+            vals.push(ev!(self, a.value));
+        }
+        self.flush();
+        let p = self.o.sh.p;
+        let target = match callee {
+            Callee::Fn { def, args } => Some((def, args)),
+            Callee::Trait { method, args, .. } => Some(self.dispatch(method, args)),
+            Callee::Service { method, args, .. } => Some((method, args)),
+            Callee::Value(_) => None,
+        };
+        if let Some((def, targs)) = target
+            && let Some(op) = p.fns.get(&def).and_then(|s| s.intrinsic)
+            && outs.is_empty()
+        {
+            return self.intrinsic(op, targs, &vals, ty);
+        }
+        let sources = target.map_or(vec![], |(d, a)| self.o.sh.contracts(d, a));
+        for s in &sources {
+            if s.requires {
+                for (c, clause) in self.clauses(s, &vals, &s.body.requires) {
+                    self.oblige(c, Why::Requires { call: b.exprs[e].span, clause, callee: s.def });
+                    self.assume(c);
+                }
+            }
+        }
+        let old = vals.clone();
+        let model = target.and_then(|(d, a)| self.model(d, a, &vals));
+        for (i, pl, t) in &outs {
+            let n = match model.as_ref().and_then(|m| m.0) {
+                Some(v) if *i == 0 => v,
+                _ => self.changed(vals[*i], *t, Change::Whole),
+            };
+            vals[*i] = n;
+            self.o.write(&mut self.fr, pl, n);
+        }
+        self.flush();
+        let failable = !matches!(fails.kind(), TyKind::ErrorSet(l) if l.is_empty());
+        if failable {
+            self.fail_at = Some(self.at);
+        }
+        if ty == Ty::NEVER {
+            self.dead = true;
+            return JUNK;
+        }
+        let result = match (model.and_then(|m| m.1), target) {
+            (Some(v), _) => v,
+            (_, Some((def, targs))) if outs.is_empty() && !self.o.raw => self.result(callee, def, targs, &vals, ty),
+            _ => self.o.fresh(ty, sym::EMPTY),
+        };
+        self.flush();
+        if let Some((def, targs)) = target
+            && self.trusted(def, targs)
+        {
+            for s in &sources {
+                let mut fr = self.o.frame(s, &vals);
+                fr.old = vec![T::NONE; s.body.locals.len()];
+                for (l, v) in s.body.params.iter().zip(&old[s.skip..]) {
+                    fr.old[l.0 as usize] = *v;
+                }
+                if s.body.result_local.0.is_some() {
+                    fr.env[s.body.result_local.0.0 as usize] = result;
+                }
+                for c in &s.body.ensures {
+                    let v = self.o.eval(&mut fr, *c);
+                    self.flush();
+                    if !self.o.raw || !self.reads_contents(v) {
+                        self.assume(v);
+                    }
+                }
+            }
+        }
+        if ty.any(&mut |x| matches!(x.kind(), TyKind::MutRef(_))) {
+            for (i, pl, t) in outs {
+                let within = self.o.is_vec(t);
+                let n = self.changed(vals[i], t, if within { Change::Elements } else { Change::Whole });
+                self.o.write(&mut self.fr, &pl, n);
+            }
+            self.flush();
+        }
+        if let Some((def, targs)) = target
+            && matches!(self.o.bare(ty).kind(), TyKind::Opaque(..))
+            && let Some(i) = self.iterates(def, targs, &vals)
+        {
+            self.items.insert(result, i);
+        }
+        result
+    }
+    fn iterates(&mut self, def: DefId, targs: Tys, v: &[T]) -> Option<Items> {
+        let p = self.o.sh.p;
+        let (parent, name) = (p.defs[def].parent, p.defs[def].name.as_str());
+        if !self.o.sh.is_std(def) || v.is_empty() {
+            return None;
+        }
+        if parent == self.o.sh.ids.iter {
+            let inner = self.items.get(&v[0])?.clone();
+            return Some(match name {
+                "enumerate" => Items::Enumerate(Box::new(inner)),
+                "zip" => Items::Zip(Box::new(inner), Box::new(self.items.get(&v[1]).cloned())),
+                "filter" | "take" | "skip" | "take_while" | "skip_while" | "step_by" | "inspect" | "dedup" => Items::Some(Box::new(inner)),
+                _ => return None,
+            });
+        }
+        let im = p.impls.get(&parent).filter(|i| matches!(i.of, ImplOf::Inherent))?;
+        let t = self.o.bare(if targs.is_empty() { im.ty } else { im.ty.subst(targs) });
+        match (t.kind(), name) {
+            (TyKind::Slice(_), "iter") => Some(Items::Elements(v[0])),
+            (TyKind::Slice(_), "rev") => Some(Items::Some(Box::new(Items::Elements(v[0])))),
+            (TyKind::Slice(_), "windows") => Some(Items::Windows(v[0], v[1])),
+            (TyKind::Slice(_), "chunks") => Some(Items::Chunks(v[0], v[1])),
+            (TyKind::Adt(d, a), "iter" | "rev" | "step_by") if d == self.o.sh.ids.range && self.o.bare(a[0]).is_int() => {
+                let k = self.o.kind(a[0]);
+                let r = Items::Range(self.o.ar.fld(0, 0, v[0], k), self.o.ar.fld(0, 1, v[0], k));
+                Some(if name == "iter" { r } else { Items::Some(Box::new(r)) })
+            }
+            _ => None,
+        }
+    }
+    fn item(&mut self, i: &Items) -> (T, Option<T>, Option<T>) {
+        let o = &mut *self.o;
+        let zero = o.ar.int(0);
+        let at = |o: &mut Ops, n: T| {
+            let j = o.ar.sym(K::MATH, sym::EMPTY);
+            let f = [o.ar.le(zero, j), o.ar.lt(j, n)];
+            let f = o.ar.and(&f);
+            o.fact(f);
+            j
+        };
+        match i {
+            Items::Range(lo, hi) => {
+                let n = o.ar.sub(*hi, *lo);
+                let j = at(o, n);
+                (o.ar.add(*lo, j), Some(j), Some(n))
+            }
+            Items::Elements(s) => {
+                let n = o.ar.seq_len(*s);
+                let j = at(o, n);
+                (o.element(*s, j), Some(j), Some(n))
+            }
+            Items::Windows(s, size) | Items::Chunks(s, size) => {
+                let n = o.ar.seq_len(*s);
+                let j = at(o, n);
+                let size = match i {
+                    Items::Chunks(..) => {
+                        let m = o.ar.sym(K::MATH, sym::EMPTY);
+                        let f = [o.ar.lt(zero, m), o.ar.le(m, *size)];
+                        let f = o.ar.and(&f);
+                        o.fact(f);
+                        m
+                    }
+                    _ => *size,
+                };
+                let end = o.ar.add(j, size);
+                let f = o.ar.le(end, n);
+                o.fact(f);
+                (o.ar.sub_seq(*s, j, end), matches!(i, Items::Windows(..)).then_some(j), Some(n))
+            }
+            Items::Enumerate(inner) => {
+                let (x, j, n) = self.item(inner);
+                let o = &mut *self.o;
+                let i = match (j, n) {
+                    (Some(j), _) => j,
+                    (None, Some(n)) => at(o, n),
+                    _ => o.ar.sym(K::int(IntTy::Usize), sym::EMPTY),
+                };
+                (o.ar.mk(0, 1, &[i, x]), Some(i), n)
+            }
+            Items::Some(inner) => {
+                let (x, _, n) = self.item(inner);
+                (x, None, n)
+            }
+            Items::Zip(a, b) => {
+                let (x, i, n) = self.item(a);
+                let y = match &**b {
+                    Some(b) => {
+                        let (y, j, _) = self.item(b);
+                        if let (Some(i), Some(j)) = (i, j) {
+                            let same = self.o.ar.eq(i, j);
+                            self.o.fact(same);
+                        }
+                        y
+                    }
+                    None => return (self.o.ar.sym(K::VAL, sym::EMPTY), i, n),
+                };
+                (self.o.ar.mk(0, 1, &[x, y]), i, n)
+            }
+        }
+    }
+    fn reads_contents(&self, t: T) -> bool {
+        matches!(self.o.ar.op(t), Op::Sel | Op::Sorted | Op::Perm | Op::Cnt | Op::Rank | Op::App | Op::Forall) || self.o.ar.op(t) == Op::Eq && self.o.ar.is_seq(self.o.ar.arg(t, 0)) || self.o.ar.args(t).iter().any(|a| self.reads_contents(*a))
+    }
+    fn trusted(&mut self, def: DefId, targs: Tys) -> bool {
+        let Some(sig) = self.o.sh.p.fns.get(&def) else { return true };
+        sig.generics.bounds.iter().all(|b| {
+            let total = b.trait_.def == self.o.sh.ids.ord;
+            !(total || b.trait_.def == self.o.sh.ids.eq) || self.o.order(b.ty.subst(targs), total).is_some()
+        })
+    }
+    fn dispatch(&mut self, method: DefId, args: Tys) -> (DefId, Tys) {
+        let p = self.o.sh.p;
+        let trait_ = p.defs[method].parent;
+        let n = p.traits[&trait_].generics.params.len();
+        let of = self.o.bare(args[0]);
+        match resolve::find_impl_in(p, &self.o.bounds, trait_, of, intern_tys(&args[1..n]), 0) {
+            Some((im, iargs)) => match p.impls[&im].methods.get(&p.defs[method].name) {
+                Some(f) => {
+                    let mut v = iargs.to_vec();
+                    v.extend_from_slice(&args[n..]);
+                    (*f, intern_tys(&v))
+                }
+                None => (method, args),
+            },
+            None => (method, args),
+        }
+    }
+    fn result(&mut self, callee: Callee, def: DefId, targs: Tys, vals: &[T], ty: Ty) -> T {
+        let p = self.o.sh.p;
+        if let Callee::Trait { method, args, .. } = callee {
+            let t = args[0];
+            if let Some(v) = self.o.comparison(p.defs[method].parent, p.defs[method].name, t, vals) {
+                return v;
+            }
+        }
+        let info = self.o.sh.info(def);
+        if !info.deterministic {
+            return self.o.fresh(ty, sym::EMPTY);
+        }
+        if let Some((t, im)) = self.o.sh.comparison_impl(def)
+            && let Some(v) = self.o.comparison(t, p.defs[def].name, im.ty.subst(targs), vals)
+        {
+            return v;
+        }
+        if info.inline && !info.recursive {
+            let (v, ok) = self.o.open(def, targs, vals);
+            self.assume(ok);
+            return v;
+        }
+        self.o.ghost_calls = true;
+        let r = self.o.call(def, targs, vals, ty);
+        self.o.ghost_calls = false;
+        r
+    }
+    fn model(&mut self, def: DefId, targs: Tys, v: &[T]) -> Option<(Option<T>, Option<T>)> {
+        let p = self.o.sh.p;
+        if !self.o.sh.is_std(def) || self.o.raw || v.is_empty() {
+            return None;
+        }
+        let im = p.impls.get(&p.defs[def].parent).filter(|i| matches!(i.of, ImplOf::Inherent))?;
+        let t = if targs.is_empty() { im.ty } else { im.ty.subst(targs) };
+        let name = p.defs[def].name.as_str();
+        let o = &mut *self.o;
+        if o.is_vec(t) {
+            let k = o.vec_kind(t);
+            let (s, one) = (o.get(v[0], Proj::VecSeq(k)), o.ar.int(1));
+            let new = match name {
+                "push" => {
+                    let x = o.ar.lit(&[v[1]], k);
+                    o.ar.cat(s, x)
+                }
+                "clear" => o.ar.lit(&[], k),
+                "pop" => {
+                    let (n, z) = (o.ar.seq_len(s), o.ar.int(0));
+                    let empty = o.ar.eq(n, z);
+                    let last = o.ar.sub(n, one);
+                    let x = o.ar.sel(s, last);
+                    let (none, some) = (o.ar.mk(0, 2, &[]), o.ar.mk(1, 2, &[x]));
+                    let r = o.ar.ite(empty, none, some);
+                    let rest = o.ar.sub_seq(s, z, last);
+                    let rest = o.ar.ite(empty, s, rest);
+                    let rep = o.ar.sym(K::VAL, sym::EMPTY);
+                    return Some((Some(o.ar.mk(0, 1, &[rest, rep])), Some(r)));
+                }
+                _ => return None,
+            };
+            let rep = o.ar.sym(K::VAL, sym::EMPTY);
+            let u = o.unit();
+            return Some((Some(o.ar.mk(0, 1, &[new, rep])), Some(u)));
+        }
+        if matches!(o.bare(t).kind(), TyKind::Slice(_)) && name == "swap" {
+            let (x, y) = (o.ar.sel(v[0], v[1]), o.ar.sel(v[0], v[2]));
+            let s = o.ar.store(v[0], v[1], y);
+            let s = o.ar.store(s, v[2], x);
+            let u = o.unit();
+            return Some((Some(s), Some(u)));
+        }
+        None
+    }
+
+    fn exit(&mut self, cells: &[Cell], value: T) -> Exit {
+        let cond = self.o.ar.sym(K::BOOL, sym::EMPTY);
+        let delta = cells.iter().map(|c| (c.local, self.fr.env[c.local.0 as usize])).collect();
+        Exit { cond, at: self.at, delta, value, plain: false }
+    }
+    fn cell(&mut self, c: Cell) -> T {
+        let v = self.fr.env[c.local.0 as usize];
+        match c.proj {
+            Some(p) => self.o.get(v, p),
+            None => v,
+        }
+    }
+    fn invariants(&mut self, index: Option<(PatId, T)>, list: &[ExprId], why: impl Fn(Span) -> Why) {
+        self.bind_counter(index);
+        self.fr.math = true;
+        for c in list {
+            let v = self.o.eval(&mut self.fr, *c);
+            self.oblige(v, why(self.fr.body.exprs[*c].span));
+        }
+    }
+    fn bind_counter(&mut self, index: Option<(PatId, T)>) {
+        if let Some((p, i)) = index {
+            self.o.pattern(&mut self.fr, p, i, None);
+        }
+    }
+    fn back_edge(&mut self, i: usize) {
+        self.flush();
+        let mark = self.fr.log.len();
+        let next = self.targets[i].step.map(|(v, by)| self.o.ar.add(v, by));
+        let counter = self.targets[i].counter.map(|c| (c.0, next.unwrap()));
+        let invariants = self.targets[i].invariants.clone();
+        self.invariants(counter, &invariants, Why::Preserved);
+        let decreases = self.targets[i].decreases.clone();
+        if let Some(first) = decreases.first() {
+            let span = self.fr.body.exprs[*first].span;
+            let now: Vec<T> = decreases.iter().map(|d| self.o.eval(&mut self.fr, *d)).collect();
+            let was = self.targets[i].measure.clone();
+            let mut goal = Arena::FALSE;
+            for (n, w) in now.iter().zip(&was).rev() {
+                let z = self.o.ar.int(0);
+                let less = [self.o.ar.lt(*n, *w), self.o.ar.le(z, *w)];
+                let (less, same) = (self.o.ar.and(&less), self.o.ar.eq(*n, *w));
+                let later = self.o.ar.and(&[same, goal]);
+                goal = self.o.ar.or(&[less, later]);
+            }
+            self.oblige(goal, Why::Decreases(span));
+        }
+        let cells = self.targets[i].cells.clone();
+        let mut vals: Vec<T> = cells.iter().map(|c| self.cell(*c)).collect();
+        vals.extend(next);
+        let at = self.at;
+        let l = self.targets[i].index;
+        self.loops[l].backs.push((at, vals));
+        self.undo(mark);
+    }
+    fn leaves(&mut self, v: T, t: Ty, depth: u32, out: &mut Vec<T>) {
+        match self.o.ar.sort(v) {
+            Sort::Int => out.push(v),
+            Sort::Bool => {}
+            Sort::Val if self.o.ar.is_seq(v) => {
+                let n = self.o.ar.seq_len(v);
+                if self.o.ar.op(n) == Op::Len {
+                    out.push(n)
+                }
+            }
+            Sort::Val => {
+                if self.o.is_vec(t) || matches!(self.o.bare(t).kind(), TyKind::Adt(d, _) if d == self.o.sh.ids.string) {
+                    let s = self.o.seq_of(v, t);
+                    let n = self.o.ar.seq_len(s);
+                    out.push(n);
+                } else if depth < 2 && self.o.variants(t) == 1 {
+                    for i in 0..self.o.field_count(t, 0).min(6) {
+                        let p = self.o.field_proj(t, 0, i);
+                        let (x, ft) = (self.o.get(v, p), self.o.field_ty(t, 0, i));
+                        self.leaves(x, ft, depth + 1, out);
+                    }
+                }
+            }
+        }
+    }
+    fn looped(&mut self, e: ExprId) -> T {
+        let b = self.fr.body;
+        let changes = match self.changes.take() {
+            Some(c) => c,
+            None => Changes::collect(b, b.value.0),
+        };
+        let changed = changes.of(e);
+        self.changes = Some(changes);
+        let mut spec = (LoopId(0), ExprId::NONE, vec![], vec![]);
+        let mut iter = None;
+        match b.exprs[e].kind {
+            ExprKind::Loop { id, body } => (spec.0, spec.1) = (id, body),
+            ExprKind::While { id, invariants, decreases, body, .. } => spec = (id, body, b.expr_lists[invariants].to_vec(), b.expr_lists[decreases].to_vec()),
+            ExprKind::For { id, pat, iter: it, source, mode, invariants, body } => {
+                spec = (id, body, b.expr_lists[invariants].to_vec(), vec![]);
+                let place = if mode == Mode::Mut || matches!(source, IterSource::Next { .. } | IterSource::Generator) { self.place(it) } else { None };
+                if self.dead {
+                    return JUNK;
+                }
+                let v = match &place {
+                    Some(p) => self.o.read(&self.fr, p),
+                    None => ev!(self, it),
+                };
+                iter = Some((pat, it, source, place, v));
+            }
+            _ => unreachable!(),
+        }
+        self.flush();
+        let zero = self.o.ar.int(0);
+        let mut counter = None;
+        if let Some((pat, it, source, _, v)) = &iter {
+            let t = self.fr.ty(*it);
+            match source {
+                IterSource::Range => {
+                    let et = self.o.field_ty(t, 0, 0);
+                    if self.o.bare(et).is_int() || self.o.bare(et) == Ty::CHAR {
+                        let k = self.o.kind(et);
+                        let (lo, hi) = (self.o.ar.fld(0, 0, *v, k), self.o.ar.fld(0, 1, *v, k));
+                        let inclusive = matches!(self.o.bare(t).kind(), TyKind::Adt(d, _) if d == self.o.sh.ids.range_inclusive);
+                        let hi = if inclusive { self.o.ar.add_k(hi, 1) } else { hi };
+                        counter = Some((lo, hi, Some(*pat), T::NONE));
+                    }
+                }
+                IterSource::Slice | IterSource::Array => {
+                    let n = self.o.length(*v, t, true);
+                    counter = Some((zero, n, None, self.o.seq_of(*v, t)));
+                }
+                _ => {}
+            }
+        }
+        let base = self.at;
+        let mut skipped = None;
+        if let Some((lo, hi, ..)) = counter {
+            let none = self.o.ar.lt(hi, lo);
+            let some = self.o.ar.not(none);
+            if none != Arena::FALSE {
+                self.assume(none);
+                skipped = Some(self.at);
+                self.at = base;
+            }
+            self.assume(some);
+        }
+        let entry_counter = counter.as_ref().and_then(|c| c.2.map(|p| (p, c.0)));
+        let mark = self.fr.log.len();
+        self.invariants(entry_counter, &spec.2, Why::Entry);
+        self.undo(mark);
+        let outer = self.fr.log.len();
+        let mut cells = vec![];
+        for (l, c) in changed {
+            if self.fr.env[l.0 as usize].is_none() {
+                continue;
+            }
+            let t = self.fr.local_ty(l);
+            let proj = match c {
+                Change::Field(i) => Some(self.o.field_proj(t, 0, i)),
+                Change::Elements if self.o.is_vec(t) => Some(Proj::VecSeq(self.o.vec_kind(t))),
+                _ => None,
+            };
+            cells.push((Cell { local: l, proj }, c, t));
+        }
+        let index = self.loops.len();
+        let before = self.at;
+        let entry: Vec<T> = cells.iter().map(|c| self.cell(c.0)).collect();
+        self.at = self.tree.push(self.at, NodeKind::Head(index as u32));
+        let first = T(self.o.ar.len() as u32);
+        for (cell, c, t) in &cells {
+            let cur = self.fr.env[cell.local.0 as usize];
+            let v = self.changed(cur, *t, *c);
+            self.fr.set(cell.local, v);
+        }
+        let mut heads: Vec<T> = cells.iter().map(|c| self.cell(c.0)).collect();
+        let mut entry = entry;
+        let mut hints = vec![];
+        let mut index_term = None;
+        if let Some((lo, hi, ..)) = counter {
+            let i = self.o.ar.sym(K::MATH, Symbol::intern("index"));
+            heads.push(i);
+            entry.push(lo);
+            index_term = Some(i);
+            let (above, below) = (self.o.ar.le(lo, i), self.o.ar.le(i, hi));
+            self.assume(above);
+            self.assume(below);
+        }
+        self.flush();
+        let mut leaves = vec![];
+        for ((_, _, t), h) in cells.iter().zip(&heads) {
+            self.leaves(*h, *t, 0, &mut leaves);
+        }
+        leaves.extend(index_term);
+        leaves.truncate(8);
+        self.loops.push(Loop { before, first, heads, entry, leaves, inner: 0, backs: vec![], obligations: (self.obligations.len() as u32, 0), hints: vec![], wanted: vec![], settled: false, kept: vec![] });
+        let named = counter.as_ref().and_then(|c| c.2.map(|p| (p, index_term.unwrap())));
+        let cells: Vec<Cell> = cells.into_iter().map(|c| c.0).collect();
+        let mark = self.fr.log.len();
+        self.bind_counter(named);
+        self.fr.math = true;
+        for c in &spec.2 {
+            let v = self.o.eval(&mut self.fr, *c);
+            self.assume(v);
+        }
+        let measure: Vec<T> = spec.3.iter().map(|d| self.o.eval(&mut self.fr, *d)).collect();
+        self.flush();
+        let top = self.at;
+        let one = self.o.ar.int(1);
+        self.targets.push(Target { id: spec.0, index, cells: cells.clone(), step: index_term.map(|i| (i, one)), invariants: spec.2, measure, decreases: spec.3, counter: named, exits: vec![] });
+        let mut done = None;
+        match b.exprs[e].kind {
+            ExprKind::While { cond, .. } => {
+                let c = self.ex(cond);
+                self.flush();
+                hints.push(c);
+                if !self.dead {
+                    let (at, n) = (self.at, self.o.ar.not(c));
+                    self.assume(n);
+                    done = Some(self.exit(&cells, JUNK));
+                    self.at = at;
+                    self.assume(c);
+                }
+            }
+            ExprKind::For { mode, .. } => {
+                let (pat, _, source, place, _) = iter.as_ref().unwrap();
+                match counter {
+                    Some((_, hi, named, seq)) => {
+                        let i = index_term.unwrap();
+                        let at = self.at;
+                        let over = self.o.ar.le(hi, i);
+                        self.assume(over);
+                        done = Some(self.exit(&cells, JUNK));
+                        self.at = at;
+                        let more = self.o.ar.not(over);
+                        self.assume(more);
+                        if named.is_none() {
+                            let seq = match place {
+                                Some(p) => self.o.read(&self.fr, p),
+                                None => seq,
+                            };
+                            let seq = if self.o.ar.is_seq(seq) { seq } else { self.o.seq_of(seq, self.fr.ty(iter.as_ref().unwrap().1)) };
+                            let x = self.o.element(seq, i);
+                            let pl = place.as_ref().map(|p| p.then(Proj::Index(i)));
+                            let c = self.o.pattern(&mut self.fr, *pat, x, if mode == Mode::Mut { pl.as_ref() } else { None });
+                            self.assume(c);
+                        }
+                    }
+                    None => {
+                        done = Some(self.exit(&cells, JUNK));
+                        let x = match self.items.get(&iter.as_ref().unwrap().4).cloned() {
+                            Some(i) => self.item(&i).0,
+                            None => self.o.fresh(self.fr.subst(b.pats[*pat].ty), sym::EMPTY),
+                        };
+                        self.flush();
+                        let c = self.o.pattern(&mut self.fr, *pat, x, None);
+                        self.assume(c);
+                        if let (IterSource::Next { .. }, Some(p)) = (source, place) {
+                            let n = self.o.fresh(self.fr.ty(iter.as_ref().unwrap().1), sym::EMPTY);
+                            self.o.write(&mut self.fr, p, n);
+                        }
+                        self.flush();
+                    }
+                }
+            }
+            _ => {}
+        }
+        if !self.dead {
+            self.ex(spec.1);
+            if !self.dead {
+                self.back_edge(self.targets.len() - 1);
+            }
+        }
+        self.dead = false;
+        self.undo(mark);
+        let t = self.targets.pop().unwrap();
+        self.loops[index].obligations.1 = self.obligations.len() as u32;
+        self.loops[index].inner = self.loops.len() as u32;
+        let from = self.loops[index].obligations.0 as usize;
+        hints.extend(self.obligations[from..].iter().filter(|o| matches!(o.why, Why::Check(..))).map(|o| o.goal).take(12));
+        self.loops[index].hints = hints;
+        self.loops[index].wanted = self.obligations[from..].iter().filter(|o| matches!(o.why, Why::Requires { .. } | Why::Assert(_) | Why::Preserved(_))).map(|o| o.goal).take(8).collect();
+        let mut exits = t.exits;
+        if let Some(mut d) = done {
+            d.value = self.o.unit();
+            exits.push(d);
+        }
+        self.at = top;
+        let Some(at) = skipped else { return self.merge(top, exits) };
+        let mut both = vec![];
+        let ran = self.merge(top, exits);
+        let delta = self.undo(outer);
+        if !std::mem::take(&mut self.dead) {
+            both.push(Exit { cond: self.o.ar.sym(K::BOOL, sym::EMPTY), at: self.at, delta, value: ran, plain: false });
+        }
+        let value = self.o.unit();
+        both.push(Exit { cond: Arena::TRUE, at, delta: vec![], value, plain: false });
+        self.merge(base, both)
+    }
+}
