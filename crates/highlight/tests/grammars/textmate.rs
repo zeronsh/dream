@@ -97,7 +97,7 @@ pub fn grammar() -> Json {
         one("\\bonce\\b(?=\\s+fn\\b)", Keyword),
         one("\\bview\\b(?=\\s+[\\w(\\[])", Keyword),
         one("\\bany\\b(?=\\s+[a-z_])", Contract),
-        one("\\bby\\b(?=\\s+[\\w{(])(?!\\s+as\\b)", Contract),
+        one("\\bby\\b(?=\\s+[\\w{(])(?!\\s+(?:as|in)\\b)", Contract),
         one("\\bexpect\\b(?=\\s+[^\\s.=})+*/%<>|&^])", Keyword),
         one(&format!("\\b(?:{})\\b(?=\\s*:(?!:))", any_of(&names)), Field),
     ]);

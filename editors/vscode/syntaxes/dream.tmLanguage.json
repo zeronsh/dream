@@ -302,7 +302,7 @@
         { "match": "\\bonce\\b(?=\\s+fn\\b)", "name": "keyword.control.dream" },
         { "match": "\\bview\\b(?=\\s+[\\w(\\[])", "name": "keyword.control.dream" },
         { "match": "\\bany\\b(?=\\s+[a-z_])", "name": "keyword.other.contract.dream" },
-        { "match": "\\bby\\b(?=\\s+[\\w{(])(?!\\s+as\\b)", "name": "keyword.other.contract.dream" },
+        { "match": "\\bby\\b(?=\\s+[\\w{(])(?!\\s+(?:as|in)\\b)", "name": "keyword.other.contract.dream" },
         { "match": "\\bexpect\\b(?=\\s+[^\\s.=})+*/%<>|&^])", "name": "keyword.control.dream" },
         {
           "match": "\\b(?:as|assert|assume|break|catch|comptime|const|continue|defer|else|ensures|enum|fail|fails|fn|for|ghost|if|impl|implies|in|invariant|is|let|loop|match|move|mut|needs|provide|pub|quote|requires|return|service|struct|trait|try|type|use|var|where|while|yield|forall|exists|decreases|macro)\\b(?=\\s*:(?!:))",
