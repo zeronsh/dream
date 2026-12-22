@@ -69,3 +69,86 @@ fn view_types() {
     let TyKind::Option(t) = a.tys[f.ret].kind else { panic!() };
     assert!(matches!(a.tys[t].kind, TyKind::View(_)));
 }
+
+#[test]
+fn whole_grammar() {
+    let a = ok(include_str!("../testdata/grammar.dream"));
+    assert_eq!(a.root.len(), 22);
+    let (stmts, tail) = {
+        let i = a.root.iter().find(|i| a.items[**i].name.sym.as_str() == "everything").unwrap();
+        let ItemKind::Fn(f) = a.items[*i].kind else { panic!() };
+        assert_eq!((f.needs.len(), f.fails.len(), f.requires.len(), f.ensures.len(), f.params.len(), f.generics.wheres.len()), (3, 2, 1, 2, 4, 1));
+        let ExprKind::Block { stmts, tail } = a.exprs[f.body].kind else { panic!() };
+        (stmts, tail)
+    };
+    assert!(matches!(a.exprs[tail].kind, ExprKind::Return(e) if matches!(a.exprs[e].kind, ExprKind::Propagate(_))));
+    assert_eq!(stmts.len(), 36);
+}
+
+fn first_error(src: &str) -> String {
+    let (_, d) = parse(src);
+    d.first().cloned().unwrap_or_default()
+}
+
+#[test]
+fn messages_explain() {
+    for (src, wanted) in [
+        ("fn f() { if a = b { c } }", "write `==` to compare"),
+        ("fn f() { a::b }", "written with `.`"),
+        ("fn f() { let x = &y }", "write `mut x` or `move x`"),
+        ("fn f() { x++ }", "write `x += 1`"),
+        ("fn f() { if a { b } elif c { d } }", "write `else if`"),
+        ("fn f() { let match = 1 }", "`match` is a keyword"),
+        ("func f() { }", "start with `fn`"),
+        ("fn f() { a < b < c }", "cannot be chained"),
+        ("fn f() { \"a}\" }", "write `\\}`"),
+        ("fn f() { \"{}\" }", "empty `{}`"),
+        ("fn f() { 0..= }", "needs an upper end"),
+        ("fn f() { 12xyz }", "not an integer type"),
+        ("fn f() { 0x }", "has no digits"),
+        ("fn f(x) { }", "expected `:` and a type"),
+        ("fn f() u32 { }", "a clause or the body"),
+        ("fn a() {\n  if x {\n    y\n}\nfn b() {}", "the indentation suggests"),
+    ] {
+        let e = first_error(src);
+        assert!(e.contains(wanted), "{src}: {e}");
+    }
+}
+
+#[test]
+fn one_mistake_one_error() {
+    for src in [
+        "fn f() {\n let x = = 3\n let y = 4\n y\n}\nfn g() {}",
+        "struct S {\n a: u32\n b c: u32\n d: u8\n}\nfn g() {}",
+        "enum E {\n A\n B(\n C\n}\nfn g() {}",
+        "fn f() {\n match x {\n  1 => 2\n  = 3\n  _ => 4\n }\n}",
+        "fn f() {\n foo(1 2)\n bar()\n}",
+        "impl T {\n fn a() {}\n b\n fn c() {}\n}",
+    ] {
+        let (_, d) = parse(src);
+        assert_eq!(d.len(), 1, "{src}\n{}", d.join("\n"));
+    }
+}
+
+#[test]
+fn lazy_bodies_match_eager_ones() {
+    let mut sm = SourceMap::default();
+    for text in [include_str!("../testdata/design.dream"), include_str!("../testdata/grammar.dream")] {
+        let id = sm.add("t.dream", "t", text);
+        let (eager, _) = crate::parse_file(id, sm.file(id));
+        let (lazy, _) = crate::parse_lazily(id, sm.file(id));
+        assert_eq!(eager.root.len(), lazy.root.len());
+        let mut skipped = 0;
+        for (&e, &l) in eager.root.iter().zip(&lazy.root) {
+            assert_eq!(eager.items[e].tokens, lazy.items[l].tokens);
+            if crate::is_unparsed(&lazy.items[l]) {
+                skipped += 1;
+                let b = crate::parse_body(&lazy, l);
+                assert!(b.diags.is_empty());
+                let (ItemKind::Fn(FnDecl { body, .. }) | ItemKind::Test { body }) = eager.items[e].kind else { panic!() };
+                assert_eq!(b.ast.exprs[b.root].span, eager.exprs[body].span);
+            }
+        }
+        assert!(skipped > 3);
+    }
+}

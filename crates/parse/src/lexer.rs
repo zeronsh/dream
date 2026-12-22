@@ -60,6 +60,8 @@ static SINGLE: [TokenKind; 256] = {
     t
 };
 
+const MAX_INTERPOLATION: u32 = 32;
+
 fn is_word(c: u8) -> bool {
     matches!(CLASS[c as usize], Class::Word | Class::Digit)
 }
@@ -68,6 +70,7 @@ pub struct Lexed {
     pub tokens: Vec<Token>,
     pub sites: Vec<u32>,
     pub diags: Vec<Diag>,
+    pub damaged: Span,
 }
 
 struct Lexer<'a> {
@@ -84,6 +87,7 @@ struct Lexer<'a> {
     buf: String,
     open: Vec<u32>,
     unbalanced: bool,
+    depth: u32,
     cache: Box<Cache>,
 }
 
@@ -103,17 +107,16 @@ pub fn lex(src: &str, base: u32) -> Lexed {
         buf: String::new(),
         open: Vec::with_capacity(64),
         unbalanced: false,
+        depth: 0,
         cache: Cache::take(),
     };
     l.run(false);
     l.nl = true;
     l.i = src.len();
     l.push(Eof, src.len(), sym::EMPTY);
-    if l.unbalanced || !l.open.is_empty() {
-        l.explain_brackets();
-    }
+    let damaged = if l.unbalanced || !l.open.is_empty() { l.explain_brackets() } else { Span::NONE };
     l.cache.give_back();
-    let lexed = Lexed { tokens: l.out, sites: l.sites, diags: l.diags };
+    let lexed = Lexed { tokens: l.out, sites: l.sites, diags: l.diags, damaged };
     scan::recycle(bytes);
     lexed
 }
@@ -148,18 +151,28 @@ impl Lexer<'_> {
         self.diags.push(Diag::error(code, sp, msg));
     }
     #[cold]
-    fn explain_brackets(&mut self) {
+    fn explain_brackets(&mut self) -> Span {
         let n = self.out.len();
-        let Some(i) = token::link_brackets(&mut self.out, 0..n) else { return };
+        let Some(i) = token::link_brackets(&mut self.out, 0..n) else { return Span::NONE };
         let t = self.out[i];
         if !t.kind.is_open() {
-            return self.diags.push(Diag::error("E0001", t.span(), format!("unmatched `{}`", t.kind.text())));
+            self.diags.push(Diag::error("E0001", t.span(), format!("unmatched `{}`", t.kind.text())));
+            let end = self.out[i + 1..].iter().find(|t| t.nl).map_or(t.hi, |t| t.lo);
+            return Span::new(t.lo, end);
         }
         let mut d = Diag::error("E0001", t.span(), format!("unclosed `{}`", t.kind.text()));
+        let mut end = u32::MAX;
         if let Some(j) = self.suspect_line(i) {
             d = d.label(self.out[j].span(), "the indentation suggests it should have been closed before this");
+            self.out[i].val = j as u32 - 1;
+            let mut k = j;
+            while self.out[k].kind.is_open() || !self.out[k].kind.is_close() && self.out[k].kind != Eof {
+                k = if self.out[k].kind.is_open() { self.out[k].close_index().min(n - 2) + 1 } else { k + 1 };
+            }
+            end = if self.out[k].kind == Eof { self.out[j].lo } else { self.out[k].hi };
         }
         self.diags.push(d);
+        Span::new(t.lo, end)
     }
     fn column(&self, t: Token) -> usize {
         let at = (t.lo - self.base) as usize;
@@ -266,11 +279,11 @@ impl Lexer<'_> {
                     let at = self.out.len() as u32;
                     emit!(kind, 1, sym::EMPTY.0);
                     match self.open.last() {
-                        Some(&o) if self.out[o as usize].kind.closer() == kind => {
+                        Some(&o) if self.open.len() > floor && self.out[o as usize].kind.closer() == kind => {
                             self.out[o as usize].val = at;
                             self.open.pop();
                         }
-                        _ => self.mismatch(kind),
+                        _ => self.mismatch(kind, floor),
                     }
                 }
                 Class::Quote => {
@@ -331,10 +344,10 @@ impl Lexer<'_> {
         }
     }
     #[cold]
-    fn mismatch(&mut self, kind: TokenKind) {
+    fn mismatch(&mut self, kind: TokenKind, floor: usize) {
         self.unbalanced = true;
-        if let Some(p) = self.open.iter().rposition(|o| self.out[*o as usize].kind.closer() == kind) {
-            self.open.truncate(p);
+        if let Some(p) = self.open[floor..].iter().rposition(|o| self.out[*o as usize].kind.closer() == kind) {
+            self.open.truncate(floor + p);
         }
     }
 
@@ -389,7 +402,8 @@ impl Lexer<'_> {
         }
         digits(self);
         let mut kind = Int;
-        if self.at(0) == b'.' && self.at(1).is_ascii_digit() {
+        let after_dot = self.out.last().is_some_and(|t| t.kind == Dot) && !self.ws && !self.nl;
+        if !after_dot && self.at(0) == b'.' && self.at(1).is_ascii_digit() {
             kind = Float;
             self.i += 1;
             digits(self);
@@ -544,13 +558,20 @@ impl Lexer<'_> {
                     break;
                 }
                 b'\\' => buf.push(self.escape(false)),
+                b'{' if self.depth == MAX_INTERPOLATION => {
+                    let at = self.i;
+                    self.i += 1;
+                    self.err(at, "E0016", "strings are nested too deeply here");
+                }
                 b'{' => {
                     self.i += 1;
                     let y = self.cache.any(&buf);
                     buf.clear();
                     self.push(if first { StrHead } else { StrMid }, seg, y);
                     first = false;
+                    self.depth += 1;
                     self.run(true);
+                    self.depth -= 1;
                     seg = self.i;
                     if self.at(0) == b'}' {
                         self.i += 1;

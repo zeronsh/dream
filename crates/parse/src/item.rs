@@ -87,6 +87,9 @@ impl Parser<'_> {
     }
 
     pub fn item(&mut self) -> R<ItemId> {
+        self.nested(Self::item_unguarded)
+    }
+    fn item_unguarded(&mut self) -> R<ItemId> {
         let start = self.i;
         let s = self.span();
         let attrs = self.attrs()?;
