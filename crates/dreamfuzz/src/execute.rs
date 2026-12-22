@@ -3,7 +3,7 @@ use crate::isolate::{LIMIT_CPU, LIMIT_FILE, Limit, SIGXFSZ, ends_within, memory_
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::process::ExitStatusExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -21,7 +21,7 @@ pub fn run(image: &[u8]) -> Behaviour {
     let (stdout, stderr) = (memory_file(), memory_file());
     let share = |f: &File| Stdio::from(f.try_clone().expect("a file can be shared"));
     let mut command = Command::new(format!("/proc/self/fd/{}", program.as_raw_fd()));
-    let mut child = command.env_clear().stdin(Stdio::null()).stdout(share(&stdout)).stderr(share(&stderr)).spawn().expect("the program starts");
+    let mut child = command.arg0("program").env_clear().stdin(Stdio::null()).stdout(share(&stdout)).stderr(share(&stderr)).spawn().expect("the program starts");
     for (what, most) in [(LIMIT_CPU, PROCESSOR_TIME), (LIMIT_FILE, MOST_OUTPUT)] {
         unsafe { prlimit(child.id() as i32, what, &Limit { soft: most, hard: most + 1 }, std::ptr::null_mut()) };
     }

@@ -27,7 +27,7 @@ fn programs_in(folder: &Path, found: &mut Vec<PathBuf>) {
 #[test]
 fn a_panic_ends_a_program_the_same_way_everywhere() {
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("over.dream");
-    for main in ["fn main() needs Out {", "fn main(args: [str]) needs Out { Out.println(\"{args.len}\")"] {
+    for main in ["fn main() needs Out {", "fn main(args: [str]) needs Out { Out.println(args[0])"] {
         std::fs::write(&file, format!("{main}\n    Out.println(\"before\")\n    panic(\"over\") }}\n")).unwrap();
         let said = text(&fuzzer(&[file.to_str().unwrap()]));
         assert!(said.ends_with(": agreed, Trap(Panic)\n"), "{said}");
