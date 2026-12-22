@@ -1,10 +1,12 @@
 use crate::cli::{Cache, Command, Emit, Engine, Options};
+use crate::library::Library;
 use crate::modules::{Loaded, Loader, Stamp};
 use crate::timing::Timings;
 use crate::{EXIT_FAILURE, EXIT_INTERNAL, bench, checks, diagnostics, fingerprint, format, generate, process};
 use dream_base::{Hash128, SourceMap};
 use dream_prove::ledger::Ledger;
 use dream_store::{Kind, Store};
+use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -126,11 +128,16 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
 
     let root = Stamp::of(&project.file);
     let files = project.files(o)?;
-    let mut loader = Loader::new(&project.modules_root, project.std.clone(), o.check_all);
+    let from_source = o.check_all || o.check_proofs || project.std.is_some() || std::env::var_os("DREAM_STD").is_some();
+    let library = if from_source { Library::default() } else { timings.phase("std", Library::std)? };
+    let names = ManuallyDrop::new(library.names);
+    let mut loader = Loader::new(&project.modules_root, project.std.clone(), library.loaded);
+    let main = loader.loaded.asts.len();
     timings.phase("parse", || loader.load(&files, &[]))?;
-    timings.work(loader.loaded.sources.files.iter().map(|f| f.text.lines().count()).sum(), "lines");
-    loader.loaded.stamps.push(root);
-    if let (Some(ast), Some(file)) = (loader.loaded.asts.first(), loader.loaded.sources.files.first()) {
+    let mut loaded = ManuallyDrop::new(loader.loaded);
+    timings.work(loaded.sources.files[main..].iter().map(|f| f.text.lines().count()).sum(), "lines");
+    loaded.stamps.push(root);
+    if let (Some(ast), Some(file)) = (loaded.asts.get(main), loaded.sources.files.get(main)) {
         if o.emit.contains(&Emit::Tokens) {
             print!("{}", dream_parse::dump::tokens(ast, file.base));
         }
@@ -138,30 +145,26 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
             print!("{}", dream_parse::dump::tree(ast, file.base));
         }
     }
-    let mut first = 0;
-    while first < loader.loaded.asts.len() {
-        if diagnostics::report(std::mem::take(&mut loader.loaded.diags), &loader.loaded.sources) {
-            return Ok(Built::Nothing);
-        }
-        let written = loader.loaded.asts[0].tokens.len();
-        let from = first;
-        let expanded = timings.phase("expand", || loader.expand_from(&mut first, o.command == Command::Expand))?;
-        timings.work(expanded.count, "macros");
-        let Loaded { asts, sources, .. } = &loader.loaded;
-        if o.command == Command::Expand && from == 0 {
-            print_expansions(o, &expanded.expansions, &asts[0], written, sources);
-        }
-        if diagnostics::report(expanded.diags, sources) {
-            return Ok(Built::Nothing);
-        }
+    if diagnostics::report(std::mem::take(&mut loaded.diags), &loaded.sources) {
+        return Ok(Built::Nothing);
+    }
+    let written_tokens = loaded.asts[main].tokens.len();
+    let Loaded { asts, sources, .. } = &mut *loaded;
+    let options = dream_expand::Options { record: o.command == Command::Expand, ..Default::default() };
+    let expanded = timings.phase("expand", || dream_expand::expand_with(asts, sources, &names, options));
+    timings.work(expanded.count, "macros");
+    if o.command == Command::Expand {
+        print_expansions(o, &expanded.expansions, &asts[main], written_tokens, sources);
+    }
+    if diagnostics::report(expanded.diags, sources) {
+        return Ok(Built::Nothing);
     }
     if o.command == Command::Expand {
         return Ok(Built::Printed);
     }
-    let mut loaded = loader.loaded;
     let ledger = project.modules_root.join("dream.assume");
     let read = Stamp::of(&ledger);
-    let built = build_program(o, &ledger, files.len(), &mut loaded, store.as_ref(), &output, timings)?;
+    let built = build_program(o, &ledger, files.len(), library.checked, &loaded, store.as_ref(), &output, timings)?;
     if !matches!(built, Built::Program(_)) {
         return Ok(built);
     }
@@ -224,34 +227,39 @@ impl dream_prove::ProofCache for Proofs<'_> {
     }
 }
 
-fn build_program(o: &Options, ledger: &Path, tested: usize, loaded: &mut Loaded, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<Built, String> {
-    let (mut program, diags) = timings.phase("check", || dream_sema::check(&loaded.asts, &loaded.sources, dream_sema::Options { check_all: o.check_all, tested_files: if o.command == Command::Test { tested } else { 0 }, ..Default::default() }));
-    timings.work(program.bodies.iter().flatten().count(), "bodies");
+fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema::Known, loaded: &Loaded, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<Built, String> {
+    let first = library.program().defs.len();
+    let options = dream_sema::Options { check_all: o.check_all, tested_files: if o.command == Command::Test { tested } else { 0 }, ..Default::default() };
+    let (checked, diags) = timings.phase("check", || dream_sema::check_after(library, &loaded.asts, &loaded.sources, options));
+    let mut checked = ManuallyDrop::new(checked);
+    let program = checked.program_mut();
+    let bodies = program.bodies.iter().skip(first).flatten().count();
+    timings.work(bodies, "bodies");
     if o.emit.contains(&Emit::Thir) {
-        print!("{}", dream_sema::print::user_program(&program, &loaded.sources));
+        print!("{}", dream_sema::print::user_program(program, &loaded.sources));
     }
     if diagnostics::report(diags, &loaded.sources) {
         return Ok(Built::Nothing);
     }
-    let diags = timings.phase("borrow", || dream_borrow::check(&program));
-    timings.work(program.bodies.iter().flatten().count(), "bodies");
+    let diags = timings.phase("borrow", || dream_borrow::check_from(program, first));
+    timings.work(bodies, "bodies");
     if diagnostics::report(diags, &loaded.sources) {
         return Ok(Built::Nothing);
     }
-    let options = dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine == Engine::Optimizing };
+    let options = dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine == Engine::Optimizing, first };
     let proofs = store.map(Proofs);
-    let (diags, assumptions, stats) = timings.phase("prove", || dream_prove::prove_all(&mut program, options, proofs.as_ref().map(|c| c as _)));
+    let (diags, assumptions, stats) = timings.phase("prove", || dream_prove::prove_all(program, options, proofs.as_ref().map(|c| c as _)));
     timings.work(stats.checks as usize, "checks");
-    if diagnostics::report(diags, &loaded.sources) || diagnostics::report(keep_ledger(ledger, &program, &assumptions, o)?, &loaded.sources) {
+    if diagnostics::report(diags, &loaded.sources) || diagnostics::report(keep_ledger(ledger, program, &assumptions, o)?, &loaded.sources) {
         return Ok(Built::Nothing);
     }
     if o.emit.contains(&Emit::Checks) {
-        print!("{}", checks::unproven(&program, &loaded.sources, o.check_all));
+        print!("{}", checks::unproven(program, &loaded.sources, o.check_all));
     }
     if o.command == Command::Check {
         return Ok(Built::Printed);
     }
-    let (mut module, diags) = timings.phase("lower", || dream_lower::lower(&program, &loaded.sources, dream_lower::Opts { tests: o.command == Command::Test, check_facts: o.check_facts, ..Default::default() }));
+    let (mut module, diags) = timings.phase("lower", || dream_lower::lower(program, &loaded.sources, dream_lower::Opts { tests: o.command == Command::Test, check_facts: o.check_facts, ..Default::default() }));
     timings.work(generate::instruction_count(&module), "insts");
     if diagnostics::report(diags, &loaded.sources) {
         return Ok(Built::Nothing);

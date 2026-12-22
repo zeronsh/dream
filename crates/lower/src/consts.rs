@@ -135,7 +135,7 @@ impl Shapes<'_, '_> {
 fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<ConstImage, String> {
     let child = Cx::child(cx);
     let (root, _) = child.inst(InstKey { def: key.0, part: Part::ConstEval(key.2), args: key.1 });
-    let bodies = crate::run_queue(&child, 1);
+    let bodies = crate::run_queue(&child);
     let failed = std::mem::take(&mut *child.diags.lock().unwrap());
     if !failed.is_empty() {
         cx.diags.lock().unwrap().extend(failed);

@@ -207,7 +207,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
         let ast = world.ast(r);
         let item = &ast.items[r.item];
         let mut c = Compiler::new(ev, ModId(r.file));
-        if let Some(i) = world.impl_of.get(&r)
+        if let Some(i) = world.impl_of(r)
             && let ItemKind::Impl { generics, ty, .. } = ast.items[i.item].kind
         {
             c.self_head = world.head(ast, c.module, &generics, ty);
@@ -389,9 +389,9 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 }
                 let path: Vec<Symbol> = segs.iter().map(|s| s.name.sym).collect();
                 match self.ev.world.resolve_path(self.module, &path) {
-                    Some(Def::Item(r)) => match self.ev.world.adt_of.get(&r) {
-                        Some(&AdtId::OPTION) => TyLite::Option(arg(0)),
-                        Some(a) => TyLite::Adt(*a),
+                    Some(Def::Item(r)) => match self.ev.world.adt_of(r) {
+                        Some(AdtId::OPTION) => TyLite::Option(arg(0)),
+                        Some(a) => TyLite::Adt(a),
                         None => match self.ev.world.item(r).kind {
                             ItemKind::TypeAlias { ty, .. } if ty.is_some() && r.file == self.module.0 => {
                                 let ast = self.ev.world.ast(r);
@@ -463,7 +463,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 if segs.len() == 1
                     && let Some(b) = StaticTy::builtin(segs[0].as_str())
                 {
-                    let in_std = |r: ItemRef| self.ev.world.modules[r.file as usize].name.starts_with("std");
+                    let in_std = |r: ItemRef| self.ev.world.module_of(r).name.starts_with("std");
                     if !matches!(def, Some(Def::Item(r)) if !in_std(r)) {
                         return Some(Target::Type(b));
                     }
@@ -487,8 +487,8 @@ impl<'c, 'w> Compiler<'c, 'w> {
         Some(match d {
             Def::Module(m) => Target::Module(m),
             Def::Variant(a, v) => Target::Variant(a, v),
-            Def::Item(r) => match self.ev.world.adt_of.get(&r) {
-                Some(a) => Target::Type(StaticTy::Adt(*a)),
+            Def::Item(r) => match self.ev.world.adt_of(r) {
+                Some(a) => Target::Type(StaticTy::Adt(a)),
                 None => Target::Item(r),
             },
         })
@@ -502,8 +502,8 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 _ => None,
             })
             .or_else(|| self.hints.iter().find_map(|a| of(*a)))
-            .or_else(|| (0..w.adts.len()).rev().map(|i| AdtId(i as u32)).filter(|a| w.adt(*a).item.is_some() && w.adt(*a).module == self.module).find_map(of))
-            .or_else(|| (0..w.adts.len()).map(|i| AdtId(i as u32)).find_map(of))
+            .or_else(|| (0..w.adt_count()).rev().map(|i| AdtId(i as u32)).filter(|a| w.adt(*a).item.is_some() && w.adt(*a).module == self.module).find_map(of))
+            .or_else(|| (0..w.adt_count()).map(|i| AdtId(i as u32)).find_map(of))
     }
 
     fn path_expr(&mut self, src: Src, e: ExprId, p: Path, want: Option<AdtId>) -> N {
@@ -974,12 +974,12 @@ impl<'c, 'w> Compiler<'c, 'w> {
             self.self_ty.map(|a| (a, None))
         } else {
             match w.resolve_path(self.module, &segs) {
-                Some(Def::Item(r)) => w.adt_of.get(&r).map(|a| (*a, None)),
+                Some(Def::Item(r)) => w.adt_of(r).map(|a| (a, None)),
                 Some(Def::Variant(a, v)) => Some((a, Some(v))),
                 _ => None,
             }
             .or_else(|| self.variant(name, want).map(|(a, v)| (a, Some(v))))
-            .or_else(|| (0..w.adts.len()).map(|i| AdtId(i as u32)).find(|a| !w.adt(*a).is_enum && w.adt(*a).name == name).map(|a| (a, None)))
+            .or_else(|| (0..w.adt_count()).map(|i| AdtId(i as u32)).find(|a| !w.adt(*a).is_enum && w.adt(*a).name == name).map(|a| (a, None)))
         };
         let Some((adt, variant)) = found else {
             return self.trap(path.span, format!("`{name}` is not known to the macro"));

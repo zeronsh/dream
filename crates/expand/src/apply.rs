@@ -281,7 +281,7 @@ fn find_derive(world: &World, here: ModId, segs: &[Symbol], name: Symbol) -> Opt
     };
     is_fn(world.lookup(here, name)).or_else(|| {
         let Some(Def::Item(t)) = world.resolve_path(here, segs) else { return None };
-        world.modules[t.file as usize].items.get(&name).and_then(|r| is_fn(Some(Def::Item(*r))))
+        world.module_of(t).items.get(&name).and_then(|r| is_fn(Some(Def::Item(*r))))
     })
 }
 

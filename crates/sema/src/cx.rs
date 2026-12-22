@@ -2,7 +2,7 @@ use dream_ast::{Ast, ExprId, ItemId, TyId};
 pub use dream_base::similar::Closest;
 use dream_base::{Diag, FxHashMap, IndexVec, SourceMap, Span, Symbol, newtype_index, sym};
 use dream_thir::{DefId, Program, Ty};
-use std::sync::OnceLock;
+use std::ops::{Deref, DerefMut};
 
 newtype_index!(pub struct ScopeId, "scope");
 
@@ -81,20 +81,82 @@ pub type MemberMap = FxHashMap<(u64, Symbol), Vec<(DefId, DefId)>>;
 pub struct Cx<'a> {
     pub asts: &'a [Ast],
     pub sm: &'a SourceMap,
+    pub known: State,
+}
+impl Deref for Cx<'_> {
+    type Target = State;
+    #[inline]
+    fn deref(&self) -> &State {
+        &self.known
+    }
+}
+impl DerefMut for Cx<'_> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut State {
+        &mut self.known
+    }
+}
+
+pub struct State {
     pub p: Program,
     pub src: IndexVec<DefId, Src>,
     pub scopes: IndexVec<ScopeId, Scope>,
+    pub modules: FxHashMap<Symbol, DefId>,
     pub module_scope: FxHashMap<DefId, ScopeId>,
     pub prelude: ScopeId,
     pub item_defs: Vec<FxHashMap<ItemId, DefId>>,
     pub block_scopes: Vec<FxHashMap<ExprId, ScopeId>>,
-    pub late_bodies: Vec<OnceLock<Box<dream_parse::Body>>>,
     pub thunks: FxHashMap<(u32, ExprId), DefId>,
     pub inherent: MemberMap,
     pub handler_methods: MemberMap,
     pub own_variants: FxHashMap<(DefId, Symbol), (DefId, u32)>,
     pub trait_methods: FxHashMap<Symbol, Vec<(DefId, DefId)>>,
     pub lang: LangIds,
+    pub old: Extent,
+}
+impl Default for State {
+    fn default() -> State {
+        State {
+            p: Program::default(),
+            src: IndexVec::new(),
+            scopes: IndexVec::new(),
+            modules: FxHashMap::default(),
+            module_scope: FxHashMap::default(),
+            prelude: ScopeId::NONE,
+            item_defs: vec![],
+            block_scopes: vec![],
+            thunks: FxHashMap::default(),
+            inherent: FxHashMap::default(),
+            handler_methods: FxHashMap::default(),
+            own_variants: FxHashMap::default(),
+            trait_methods: FxHashMap::default(),
+            lang: LangIds::NONE,
+            old: Extent::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Extent {
+    pub asts: usize,
+    pub defs: usize,
+    pub scopes: usize,
+    pub adts: usize,
+    pub fns: usize,
+    pub traits: usize,
+    pub impls: usize,
+}
+impl State {
+    pub fn extent(&self) -> Extent {
+        let p = &self.p;
+        Extent { asts: self.item_defs.len(), defs: p.defs.len(), scopes: self.scopes.len(), adts: p.adts.len(), fns: p.fns.len(), traits: p.traits.len(), impls: p.impls.len() }
+    }
+    pub fn is_old(&self, d: DefId) -> bool {
+        (d.0 as usize) < self.old.defs
+    }
+    pub fn new_defs(&self) -> impl Iterator<Item = DefId> + use<> {
+        (self.old.defs as u32..self.p.defs.len() as u32).map(DefId)
+    }
 }
 
 impl<'a> Cx<'a> {
@@ -104,13 +166,6 @@ impl<'a> Cx<'a> {
     pub fn item(&self, d: DefId) -> &'a dream_ast::Item {
         let s = self.src[d];
         &self.asts[s.ast as usize].items[s.item]
-    }
-    pub fn late_body(&self, d: DefId) -> &dream_parse::Body {
-        self.late_bodies[d.0 as usize].get_or_init(|| {
-            let body = dream_parse::parse_body(self.ast(d), self.src[d].item);
-            assert!(body.ast.items.is_empty(), "a function with items inside cannot be parsed late");
-            Box::new(body)
-        })
     }
     pub fn name(&self, d: DefId) -> Symbol {
         self.p.defs[d].name

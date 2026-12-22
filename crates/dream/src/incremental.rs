@@ -16,7 +16,7 @@ mod tests {
     }
 
     fn load(file: &Path) -> Loaded {
-        let mut loader = Loader::new(file.parent().unwrap(), None, false);
+        let mut loader = Loader::new(file.parent().unwrap(), None, Loaded::default());
         loader.load(&[(file.into(), "main".into())], &[]).unwrap();
         let Loaded { asts, sources, .. } = &mut loader.loaded;
         assert!(dream_expand::expand(asts, sources).is_empty());

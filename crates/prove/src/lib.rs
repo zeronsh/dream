@@ -33,6 +33,7 @@ pub use shared::Shared;
 pub struct Options {
     pub check_proofs: bool,
     pub optimize: bool,
+    pub first: usize,
 }
 
 #[derive(Debug, Default)]
@@ -175,10 +176,10 @@ impl Proof {
 }
 
 pub fn prove_all(p: &mut Program, options: Options, cache: Option<&dyn ProofCache>) -> (Vec<Diag>, Vec<Assumption>, Stats) {
-    let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.is_some()).map(|b| b.0).collect();
+    let work: Vec<DefId> = p.bodies.iter_enumerated().skip(options.first).filter(|b| b.1.is_some()).map(|b| b.0).collect();
     let sh = Shared::new(p);
     let work: Vec<DefId> = work.into_iter().filter(|d| options.optimize || !sh.is_std(*d) && sh.owes_proof(*d)).collect();
-    let cache = cache.filter(|_| !options.check_proofs);
+    let cache = cache.filter(|_| !options.check_proofs && !work.is_empty());
     let keys = cache.map_or(vec![], |_| keys::keys(&sh, &work, options.optimize as u64));
     let known = |prover: &mut Prover, i: usize| {
         let d = work[i];
@@ -200,7 +201,8 @@ pub fn prove_all(p: &mut Program, options: Options, cache: Option<&dyn ProofCach
     });
     let mut unlawful = FxHashSet::default();
     for (d, i) in p.impls.iter() {
-        if !sh.is_std(*d)
+        if d.0 as usize >= options.first
+            && !sh.is_std(*d)
             && matches!(i.of, ImplOf::Trait(t) if [sh.ids.ord, sh.ids.eq].contains(&t.def))
             && !law::lawful(&sh, *d)
         {

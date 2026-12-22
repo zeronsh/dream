@@ -57,19 +57,31 @@ pub struct Module {
     pub uses: FxHashMap<Symbol, Vec<Symbol>>,
 }
 
+#[derive(Default)]
+pub struct Layer {
+    modules: Vec<Module>,
+    by_name: FxHashMap<String, ModId>,
+    prelude: Option<ModId>,
+    adts: Vec<Adt>,
+    adt_of: FxHashMap<ItemRef, AdtId>,
+    methods: FxHashMap<(Head, Symbol), Vec<ItemRef>>,
+    impls: FxHashMap<Head, Vec<ItemRef>>,
+    impl_of: FxHashMap<ItemRef, ItemRef>,
+    std_adts: FxHashMap<Symbol, AdtId>,
+    heads: Heads,
+}
+
+impl Layer {
+    pub fn files(&self) -> usize {
+        self.modules.len()
+    }
+}
+
 pub struct World<'a> {
     pub asts: &'a [Ast],
     pub sm: &'a SourceMap,
-    pub modules: Vec<Module>,
-    pub by_name: FxHashMap<String, ModId>,
-    pub prelude: Option<ModId>,
-    pub adts: Vec<Adt>,
-    pub adt_of: FxHashMap<ItemRef, AdtId>,
-    pub methods: FxHashMap<(Head, Symbol), Vec<ItemRef>>,
-    pub impls: FxHashMap<Head, Vec<ItemRef>>,
-    pub impl_of: FxHashMap<ItemRef, ItemRef>,
-    std_adts: FxHashMap<Symbol, AdtId>,
-    pub heads: Heads,
+    old: &'a Layer,
+    new: Layer,
 }
 
 const BUILTIN_ADTS: [(&str, &[(&str, &[&str])]); 7] = [
@@ -84,6 +96,7 @@ const BUILTIN_ADTS: [(&str, &[(&str, &[&str])]); 7] = [
 
 macro_rules! heads {
     ($($f:ident = $name:literal),*) => {
+        #[derive(Clone, Copy)]
         pub struct Heads { $(pub $f: Head),* }
         impl Default for Heads {
             fn default() -> Heads {
@@ -101,23 +114,27 @@ heads! { string = "String", vec = "Vec", map = "Map", set = "Set", code = "Code"
 
 impl<'a> World<'a> {
     pub fn std_head(&self, name: Symbol) -> Head {
-        self.std_adts.get(&name).map_or(Head::Prim(name), |a| Head::Adt(*a))
+        self.std_adt(name).map_or(Head::Prim(name), Head::Adt)
     }
-    pub fn new(asts: &'a [Ast], sm: &'a SourceMap) -> World<'a> {
-        let mut w = World {
-            asts,
-            sm,
-            modules: Vec::with_capacity(asts.len()),
-            by_name: Default::default(),
-            prelude: None,
-            adts: vec![],
-            adt_of: Default::default(),
-            methods: Default::default(),
-            impls: Default::default(),
-            impl_of: Default::default(),
-            std_adts: Default::default(),
-            heads: Heads::default(),
-        };
+    fn std_adt(&self, name: Symbol) -> Option<AdtId> {
+        self.old.std_adts.get(&name).or_else(|| self.new.std_adts.get(&name)).copied()
+    }
+    pub fn new(asts: &'a [Ast], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
+        let mut w = World { asts, sm, old, new: Layer::default() };
+        if w.adt_count() == 0 {
+            w.add_builtin_adts();
+        }
+        let files = old.files() as u32..asts.len() as u32;
+        files.clone().for_each(|f| w.add_module(f));
+        w.new.prelude = w.module_named("std.prelude");
+        w.new.heads = if files.start == 0 { Heads::new(&w) } else { old.heads };
+        files.for_each(|f| w.add_impls(f));
+        w
+    }
+    pub fn into_layer(self) -> Layer {
+        self.new
+    }
+    fn add_builtin_adts(&mut self) {
         for (name, variants) in BUILTIN_ADTS {
             let variants = variants.iter().map(|(n, fields)| VariantShapeInfo {
                 name: Symbol::intern(n),
@@ -125,17 +142,8 @@ impl<'a> World<'a> {
                 names: fields.iter().map(|f| Symbol::intern(f)).collect(),
                 shape: if fields.is_empty() { VariantShape::Unit } else if matches!(*n, "MacroError" | "range") { VariantShape::Record } else { VariantShape::Tuple },
             });
-            w.adts.push(Adt { name: Symbol::intern(name), module: ModId(0), item: None, is_enum: !matches!(name, "MacroError" | "range"), variants: variants.collect() });
+            self.new.adts.push(Adt { name: Symbol::intern(name), module: ModId(0), item: None, is_enum: !matches!(name, "MacroError" | "range"), variants: variants.collect() });
         }
-        for file in 0..asts.len() as u32 {
-            w.add_module(file);
-        }
-        w.prelude = w.by_name.get("std.prelude").copied();
-        w.heads = Heads::new(&w);
-        for file in 0..asts.len() as u32 {
-            w.add_impls(file);
-        }
-        w
     }
     pub fn ast(&self, r: ItemRef) -> &'a Ast {
         &self.asts[r.file as usize]
@@ -144,15 +152,38 @@ impl<'a> World<'a> {
         &self.asts[r.file as usize].items[r.item]
     }
     pub fn module(&self, m: ModId) -> &Module {
-        &self.modules[m.0 as usize]
+        let i = m.0 as usize;
+        self.old.modules.get(i).unwrap_or_else(|| &self.new.modules[i - self.old.modules.len()])
+    }
+    pub fn module_of(&self, r: ItemRef) -> &Module {
+        self.module(ModId(r.file))
+    }
+    pub fn module_named(&self, name: &str) -> Option<ModId> {
+        self.old.by_name.get(name).or_else(|| self.new.by_name.get(name)).copied()
     }
     pub fn adt(&self, a: AdtId) -> &Adt {
-        &self.adts[a.0 as usize]
+        let i = a.0 as usize;
+        self.old.adts.get(i).unwrap_or_else(|| &self.new.adts[i - self.old.adts.len()])
+    }
+    pub fn adt_count(&self) -> usize {
+        self.old.adts.len() + self.new.adts.len()
+    }
+    pub fn adt_of(&self, r: ItemRef) -> Option<AdtId> {
+        self.old.adt_of.get(&r).or_else(|| self.new.adt_of.get(&r)).copied()
+    }
+    pub fn impl_of(&self, r: ItemRef) -> Option<ItemRef> {
+        self.old.impl_of.get(&r).or_else(|| self.new.impl_of.get(&r)).copied()
+    }
+    pub fn heads(&self) -> &Heads {
+        &self.new.heads
+    }
+    fn prelude(&self) -> Option<ModId> {
+        self.new.prelude
     }
 
     fn add_module(&mut self, file: u32) {
         let ast = &self.asts[file as usize];
-        let id = ModId(self.modules.len() as u32);
+        let id = ModId(file);
         let name = match ast.file.0 {
             f if (f.0 as usize) < self.sm.files.len() => self.sm.file(f).module.clone(),
             _ => format!("module{file}"),
@@ -174,8 +205,10 @@ impl<'a> World<'a> {
             }
             self.add_adt(id, r, name.starts_with("std."));
         }
-        self.by_name.entry(name).or_insert(id);
-        self.modules.push(m);
+        if self.module_named(&name).is_none() {
+            self.new.by_name.insert(name, id);
+        }
+        self.new.modules.push(m);
     }
     fn add_adt(&mut self, module: ModId, r: ItemRef, in_std: bool) {
         let ast = self.ast(r);
@@ -190,20 +223,21 @@ impl<'a> World<'a> {
             _ => return,
         };
         let adt = Adt { name: it.name.sym, module, item: Some(r), is_enum, variants };
-        let known = if in_std { self.adts[..BUILTIN_ADTS.len()].iter().position(|a| a.name == adt.name) } else { None };
+        let name = adt.name;
+        let known = if in_std && self.old.adts.is_empty() { self.new.adts[..BUILTIN_ADTS.len()].iter().position(|a| a.name == name) } else { None };
         let id = match known {
             Some(i) => {
-                self.adts[i] = adt;
+                self.new.adts[i] = adt;
                 i
             }
             None => {
-                self.adts.push(adt);
-                self.adts.len() - 1
+                self.new.adts.push(adt);
+                self.adt_count() - 1
             }
         };
-        self.adt_of.insert(r, AdtId(id as u32));
+        self.new.adt_of.insert(r, AdtId(id as u32));
         if in_std {
-            self.std_adts.entry(self.adts[id].name).or_insert(AdtId(id as u32));
+            self.new.std_adts.entry(name).or_insert(AdtId(id as u32));
         }
     }
 
@@ -214,11 +248,13 @@ impl<'a> World<'a> {
             let r = ItemRef { file, item: i };
             let ItemKind::Impl { generics, ty, items, .. } = ast.items[i].kind else { continue };
             let Some(head) = self.head(ast, m, &generics, ty) else { continue };
-            self.impls.entry(head).or_default().push(r);
+            let old = self.old;
+            self.new.impls.entry(head).or_insert_with(|| old.impls.get(&head).cloned().unwrap_or_default()).push(r);
             for &f in &ast.item_lists[items] {
                 let fr = ItemRef { file, item: f };
-                self.methods.entry((head, ast.items[f].name.sym)).or_default().push(fr);
-                self.impl_of.insert(fr, r);
+                let key = (head, ast.items[f].name.sym);
+                self.new.methods.entry(key).or_insert_with(|| old.methods.get(&key).cloned().unwrap_or_default()).push(fr);
+                self.new.impl_of.insert(fr, r);
             }
         }
     }
@@ -232,7 +268,7 @@ impl<'a> World<'a> {
                 }
                 let segs = ast.segs[p.segs].iter().map(|s| s.name.sym).collect::<Vec<_>>();
                 match self.resolve_path(m, &segs) {
-                    Some(Def::Item(r)) if self.adt_of.contains_key(&r) => Head::Adt(self.adt_of[&r]),
+                    Some(Def::Item(r)) => self.adt_of(r).map_or(Head::Prim(segs[0]), Head::Adt),
                     _ => Head::Prim(segs[0]),
                 }
             }
@@ -252,7 +288,7 @@ impl<'a> World<'a> {
     }
     pub fn alias(&self, name: Symbol) -> Option<(Symbol, ModId)> {
         let (base, home) = name.as_str().split_once('#')?;
-        Some((Symbol::intern(base), *self.by_name.get(home)?))
+        Some((Symbol::intern(base), self.module_named(home)?))
     }
     fn lookup_depth(&self, m: ModId, name: Symbol, depth: u32, outer: bool) -> Option<Def> {
         if depth > 16 {
@@ -270,13 +306,13 @@ impl<'a> World<'a> {
         if !outer {
             return None;
         }
-        if let Some(p) = self.prelude
+        if let Some(p) = self.prelude()
             && p != m
             && let Some(d) = self.lookup_depth(p, name, depth + 1, false)
         {
             return Some(d);
         }
-        let first = self.by_name.get(name.as_str()).copied();
+        let first = self.module_named(name.as_str());
         first.map(Def::Module)
     }
     pub fn absolute(&self, path: &[Symbol], depth: u32) -> Option<Def> {
@@ -287,8 +323,8 @@ impl<'a> World<'a> {
                 name.push('.');
             }
             name.push_str(s.as_str());
-            if let Some(m) = self.by_name.get(name.as_str()) {
-                best = Some((*m, i + 1));
+            if let Some(m) = self.module_named(&name) {
+                best = Some((m, i + 1));
             }
         }
         let (m, used) = best?;
@@ -299,10 +335,10 @@ impl<'a> World<'a> {
             d = match d {
                 Def::Module(m) => match self.lookup_depth(m, *s, depth + 1, false) {
                     Some(d) => d,
-                    None => Def::Module(*self.by_name.get(&format!("{}.{s}", self.module(m).name))?),
+                    None => Def::Module(self.module_named(&format!("{}.{s}", self.module(m).name))?),
                 },
                 Def::Item(r) => {
-                    let a = *self.adt_of.get(&r)?;
+                    let a = self.adt_of(r)?;
                     Def::Variant(a, self.adt(a).variant(*s)? as u32)
                 }
                 Def::Variant(..) => return None,
@@ -322,7 +358,7 @@ impl<'a> World<'a> {
         if let Some(r) = own(m) {
             return Some(r);
         }
-        for source in [Some(m), self.prelude].into_iter().flatten() {
+        for source in [Some(m), self.prelude()].into_iter().flatten() {
             if let Some(path) = self.module(source).uses.get(&name) {
                 if let Some(r) = self.exported_macro(path, 0) {
                     return Some(r);
@@ -363,7 +399,7 @@ impl<'a> World<'a> {
         match d {
             Def::Module(m) => self.module(m).path.clone(),
             Def::Item(r) => {
-                let mut p = self.modules[r.file as usize].path.clone();
+                let mut p = self.module_of(r).path.clone();
                 p.push(self.item(r).name.sym);
                 p
             }
@@ -376,10 +412,10 @@ impl<'a> World<'a> {
         }
     }
     pub fn find_methods(&self, head: Head, name: Symbol) -> &[ItemRef] {
-        self.methods.get(&(head, name)).map_or(&[], |v| v)
+        self.new.methods.get(&(head, name)).or_else(|| self.old.methods.get(&(head, name))).map_or(&[], |v| v)
     }
     pub fn trait_default(&self, head: Head, name: Symbol) -> Option<ItemRef> {
-        for r in self.impls.get(&head).into_iter().flatten() {
+        for r in self.new.impls.get(&head).or_else(|| self.old.impls.get(&head)).into_iter().flatten() {
             let ast = self.ast(*r);
             let ItemKind::Impl { of, .. } = self.item(*r).kind else { continue };
             if of.is_none() {

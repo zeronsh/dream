@@ -211,6 +211,7 @@ dependencies = [
  "dream-borrow",
  "dream-codegen",
  "dream-cpu",
+ "dream-expand",
  "dream-fast",
  "dream-interp",
  "dream-ir",

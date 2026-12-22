@@ -6,6 +6,9 @@ type Node = (DefId, u32);
 
 impl Cx<'_> {
     pub fn check_recursion(&self, diags: &mut Vec<Diag>) {
+        if self.p.adts.len() == self.old.adts {
+            return;
+        }
         let held = self.held_params();
         let mut inside: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
         for (d, _) in self.p.adts.iter() {
@@ -22,6 +25,9 @@ impl Cx<'_> {
         self.check_growth(diags);
     }
     pub fn check_super_cycles(&self, diags: &mut Vec<Diag>) {
+        if self.p.traits.len() == self.old.traits {
+            return;
+        }
         let above: FxHashMap<DefId, Vec<DefId>> = self.p.traits.iter().map(|(d, t)| (*d, t.supers.iter().map(|s| s.def).collect())).collect();
         for (d, _) in self.p.traits.iter() {
             if let Some(through) = way_back(*d, &above) {

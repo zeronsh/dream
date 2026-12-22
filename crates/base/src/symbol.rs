@@ -1,7 +1,8 @@
 
 use crate::hash::hash_bytes;
+use crate::image::{Root, Saved};
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(transparent)]
@@ -31,7 +32,7 @@ struct Interner {
     next: AtomicU32,
 }
 
-static INTERNER: LazyLock<Interner> = LazyLock::new(|| {
+static INTERNER: Root<Interner> = Root::new(|| {
     let i = Interner {
         shards: std::array::from_fn(|_| {
             Shard(Mutex::new(ShardInner { table: vec![0; 128], len: 0, chunk: std::ptr::null_mut(), left: 0 }))
@@ -45,6 +46,10 @@ static INTERNER: LazyLock<Interner> = LazyLock::new(|| {
     }
     i
 });
+
+pub fn saved() -> &'static dyn Saved {
+    &INTERNER
+}
 
 #[inline]
 fn locate(id: u32) -> (usize, usize) {
@@ -128,15 +133,15 @@ impl Interner {
 impl Symbol {
     #[inline]
     pub fn intern(s: &str) -> Symbol {
-        INTERNER.intern(s)
+        INTERNER.get().intern(s)
     }
     #[inline]
     pub fn as_str(self) -> &'static str {
-        INTERNER.entry(self.0).s
+        INTERNER.get().entry(self.0).s
     }
     #[inline]
     pub fn stable_hash(self) -> u64 {
-        INTERNER.entry(self.0).hash
+        INTERNER.get().entry(self.0).hash
     }
 }
 impl std::fmt::Debug for Symbol {

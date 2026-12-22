@@ -35,7 +35,7 @@ pub fn lower_with(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: O
     }
     let def = if opts.tests { DefId::NONE } else { p.main.unwrap() };
     let (root, _) = cx.inst(InstKey { def, part, args: &[] });
-    let bodies = run_queue(&cx, dream_base::par::threads());
+    let bodies = run_queue(&cx);
     let mut diags = std::mem::take(&mut *cx.diags.lock().unwrap());
     diags.sort_by(|a, b| (a.span, a.code, &a.msg).cmp(&(b.span, b.code, &b.msg)));
     diags.dedup_by(|a, b| a.span == b.span && a.code == b.code && a.msg == b.msg);
@@ -45,24 +45,18 @@ pub fn lower_with(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: O
     (assemble(&cx, bodies, root).0, diags)
 }
 
-pub(crate) fn run_queue(cx: &Cx, threads: usize) -> Vec<(FuncId, Compiled)> {
-    let work = || {
-        let mut out = vec![];
-        let mut cache = fx::Cache::default();
-        cx.queue.run(|id| {
-            let key = cx.inst_of(id).key;
-            let r = dream_base::crash::catch(|| entry::compile(cx, &mut cache, key));
-            match r {
-                Ok(c) => out.push((id, c)),
-                Err(why) => {
-                    let span = cx.p.defs.get(key.def).map_or(dream_base::Span::NONE, |d| d.span);
-                    cx.error("E0999", span, format!("internal compiler error while lowering `{}`: {why}", cx.name_of(&key)));
-                }
+pub(crate) fn run_queue(cx: &Cx) -> Vec<(FuncId, Compiled)> {
+    let done = cx.queue.run(Default::default, |(out, cache): &mut (Vec<(FuncId, Compiled)>, fx::Cache), id| {
+        let key = cx.inst_of(id).key;
+        match dream_base::crash::catch(|| entry::compile(cx, cache, key)) {
+            Ok(c) => out.push((id, c)),
+            Err(why) => {
+                let span = cx.p.defs.get(key.def).map_or(dream_base::Span::NONE, |d| d.span);
+                cx.error("E0999", span, format!("internal compiler error while lowering `{}`: {why}", cx.name_of(&key)));
             }
-        });
-        out
-    };
-    dream_base::par::par_map(threads.max(1), 1, |_| work()).into_iter().flatten().collect()
+        }
+    });
+    done.into_iter().flat_map(|(out, _)| out).collect()
 }
 
 pub(crate) fn assemble(cx: &Cx, bodies: Vec<(FuncId, Compiled)>, root: FuncId) -> (Module, Vec<FuncId>) {

@@ -30,7 +30,7 @@ pub fn load(name: &str, text: &str, all: bool) -> (Program, SourceMap, Vec<Diag>
             a
         })
         .collect();
-    let expanded = dream_expand::expand_with(&mut asts, &sm, dream_expand::Options::default());
+    let expanded = dream_expand::expand_with(&mut asts, &sm, &Default::default(), dream_expand::Options::default());
     diags.extend(expanded.diags);
     let (p, d) = dream_sema::check(&asts, &sm, dream_sema::Options { check_all: all, hashes: true, ..Default::default() });
     diags.extend(d);
@@ -84,7 +84,7 @@ pub fn run(name: &str, text: &str) -> (String, String) {
     let (mut p, sm, diags) = load(name, text, false);
     let rendered = |d: &[Diag]| d.iter().map(|d| d.render(&sm, false)).collect::<String>();
     assert!(diags.is_empty(), "{}", rendered(&diags));
-    let (mut diags, mut assumptions, _) = prove_all(&mut p, Options { check_proofs: true, optimize: true }, None);
+    let (mut diags, mut assumptions, _) = prove_all(&mut p, Options { check_proofs: true, optimize: true, ..Options::default() }, None);
     let user = |s: dream_base::Span| sm.loc(s.lo).is_some_and(|l| l.file.module == "main");
     diags.retain(|d| user(d.span));
     assumptions.retain(|a| user(a.span));
@@ -170,7 +170,7 @@ fn slowest() {
 fn std_is_proven_up_to_its_ledger() {
     let (mut p, sm, diags) = load("empty", "fn main() {}", true);
     assert!(diags.is_empty(), "{} errors in std", diags.len());
-    let (mut diags, assumptions, _) = prove_all(&mut p, Options { check_proofs: true, optimize: true }, None);
+    let (mut diags, assumptions, _) = prove_all(&mut p, Options { check_proofs: true, optimize: true, ..Options::default() }, None);
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/dream.assume");
     let mut ledger = Ledger { of_std: true, ..Ledger::parse(&std::fs::read_to_string(path).unwrap_or_default()).unwrap() };
     let before = ledger.render();

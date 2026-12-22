@@ -225,7 +225,7 @@ impl Evaluator<'_> {
                     name = Symbol::intern(base_name(last.name.sym));
                     let path: Vec<Symbol> = segs.iter().map(|s| Symbol::intern(base_name(s.name.sym))).collect();
                     if let Some(Def::Item(r)) = self.world.resolve_path(module, &path)
-                        && self.world.adt_of.contains_key(&r)
+                        && self.world.adt_of(r).is_some()
                     {
                         item = Some(r);
                     }

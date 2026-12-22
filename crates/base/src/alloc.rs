@@ -1,3 +1,4 @@
+use crate::image;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::UnsafeCell;
 use std::ptr::null_mut;
@@ -12,14 +13,30 @@ const CLASSES: usize = FINE_CLASSES + 4 * 7;
 const FIRST_CHUNK: usize = 128 << 10;
 const LAST_CHUNK: usize = 4 << 20;
 
-struct Heap {
+pub(crate) struct Heap {
     free: [*mut u8; CLASSES],
     at: *mut u8,
     left: usize,
     chunk: usize,
 }
 
-thread_local!(static HEAP: UnsafeCell<Heap> = const { UnsafeCell::new(Heap { free: [null_mut(); CLASSES], at: null_mut(), left: 0, chunk: FIRST_CHUNK }) });
+impl Heap {
+    const EMPTY: Heap = Heap { free: [null_mut(); CLASSES], at: null_mut(), left: 0, chunk: FIRST_CHUNK };
+}
+
+thread_local!(static HEAP: UnsafeCell<Heap> = const { UnsafeCell::new(Heap::EMPTY) });
+
+pub(crate) fn enter_heap(heap: Heap) -> Heap {
+    HEAP.with(|h| unsafe { std::mem::replace(&mut *h.get(), heap) })
+}
+pub(crate) fn leave_heap() -> Heap {
+    enter_heap(Heap::EMPTY)
+}
+
+#[inline]
+unsafe fn alloc_large(l: Layout) -> *mut u8 {
+    if image::is_recording() { image::alloc(l) } else { unsafe { System.alloc(l) } }
+}
 
 #[inline]
 fn class(size: usize) -> usize {
@@ -46,8 +63,8 @@ fn small(l: Layout) -> bool {
 impl Heap {
     #[cold]
     unsafe fn refill(&mut self, size: usize) -> *mut u8 {
-        let bytes = self.chunk.max(size);
-        let p = unsafe { System.alloc(Layout::from_size_align_unchecked(bytes, STEP)) };
+        let bytes = if image::is_recording() { FIRST_CHUNK } else { self.chunk.max(size) };
+        let p = unsafe { alloc_large(Layout::from_size_align_unchecked(bytes, STEP)) };
         if p.is_null() {
             return p;
         }
@@ -62,7 +79,7 @@ unsafe impl GlobalAlloc for ThreadHeap {
     #[inline]
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         if !small(l) {
-            return unsafe { System.alloc(l) };
+            return unsafe { alloc_large(l) };
         }
         HEAP.with(|h| unsafe {
             let h = &mut *h.get();
@@ -85,7 +102,10 @@ unsafe impl GlobalAlloc for ThreadHeap {
     #[inline]
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         if !small(l) {
-            return unsafe { System.dealloc(p, l) };
+            if !image::contains(p) {
+                unsafe { System.dealloc(p, l) };
+            }
+            return;
         }
         HEAP.with(|h| unsafe {
             let h = &mut *h.get();
@@ -96,7 +116,7 @@ unsafe impl GlobalAlloc for ThreadHeap {
     }
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
         if !small(l) {
-            return unsafe { System.alloc_zeroed(l) };
+            return if image::is_recording() { image::alloc(l) } else { unsafe { System.alloc_zeroed(l) } };
         }
         let p = unsafe { self.alloc(l) };
         if !p.is_null() {
@@ -107,7 +127,7 @@ unsafe impl GlobalAlloc for ThreadHeap {
     unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
         let new = unsafe { Layout::from_size_align_unchecked(size, l.align()) };
         match (small(l), small(new)) {
-            (false, false) => return unsafe { System.realloc(p, l, size) },
+            (false, false) if !image::contains(p) && !image::is_recording() => return unsafe { System.realloc(p, l, size) },
             (true, true) if class(l.size()) == class(size) => return p,
             _ => {}
         }

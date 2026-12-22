@@ -1,10 +1,11 @@
 use crate::program::DefId;
 use dream_base::hash::StableHasher;
+use dream_base::image::{Root, Saved};
 use dream_base::{FxHashMap, Symbol};
 use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(transparent)]
@@ -129,7 +130,7 @@ common! {
     F32 = TyKind::Float(FloatTy::F32), F64 = TyKind::Float(FloatTy::F64),
 }
 
-static INTERNER: LazyLock<Interner> = LazyLock::new(|| {
+static INTERNER: Root<Interner> = Root::new(|| {
     let i = Interner {
         shards: std::array::from_fn(|_| Mutex::default()),
         lists: std::array::from_fn(|_| Mutex::default()),
@@ -141,6 +142,13 @@ static INTERNER: LazyLock<Interner> = LazyLock::new(|| {
     }
     i
 });
+
+type FnTypes = Mutex<FxHashMap<u64, Vec<&'static FnTy>>>;
+static FNS: Root<FnTypes> = Root::new(Mutex::default);
+
+pub fn saved() -> [&'static dyn Saved; 2] {
+    [&INTERNER, &FNS]
+}
 
 const RECENT_SLOTS: usize = 512;
 struct Recent {
@@ -233,7 +241,7 @@ pub fn intern_tys(ts: &[Ty]) -> Tys {
         if l == ts {
             return l;
         }
-        let mut g = INTERNER.lists[h as usize >> 16 & (SHARDS - 1)].lock().unwrap();
+        let mut g = INTERNER.get().lists[h as usize >> 16 & (SHARDS - 1)].lock().unwrap();
         let l = match g.get_key_value(ts) {
             Some((k, _)) => *k,
             None => {
@@ -250,15 +258,15 @@ pub fn intern_tys(ts: &[Ty]) -> Tys {
 impl Ty {
     #[inline]
     pub fn new(k: TyKind) -> Ty {
-        INTERNER.intern(k)
+        INTERNER.get().intern(k)
     }
     #[inline]
     pub fn kind(self) -> TyKind {
-        INTERNER.entry(self.0).kind
+        INTERNER.get().entry(self.0).kind
     }
     #[inline]
     pub fn flags(self) -> u8 {
-        INTERNER.entry(self.0).flags
+        INTERNER.get().entry(self.0).flags
     }
     #[inline]
     pub fn has(self, f: u8) -> bool {
@@ -306,11 +314,10 @@ impl Ty {
         Ty::new(TyKind::Param(i, name))
     }
     pub fn func(kind: FnKind, params: &[(Mode, Ty)], ret: Ty, needs: &[Ty], fails: &[Ty]) -> Ty {
-        static FNS: LazyLock<Mutex<FxHashMap<u64, Vec<&'static FnTy>>>> = LazyLock::new(Mutex::default);
         let (needs, fails) = (intern_tys(needs), error_list(fails));
         let mut h = dream_base::hash::FxHasher::default();
         (kind, params, ret, needs, fails).hash(&mut h);
-        let mut g = FNS.lock().unwrap();
+        let mut g = FNS.get().lock().unwrap();
         let bucket = g.entry(h.finish()).or_default();
         let same = |f: &&&'static FnTy| f.kind == kind && f.params == params && f.ret == ret && f.needs == needs && f.fails == fails;
         let ft: &'static FnTy = match bucket.iter().find(same) {

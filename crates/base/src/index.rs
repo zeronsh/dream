@@ -235,6 +235,12 @@ pub struct BitSet {
     pub words: Vec<u64>,
 }
 impl BitSet {
+    pub fn fill_below(&mut self, n: usize) {
+        self.words[..n / 64].fill(!0);
+        if n % 64 != 0 {
+            self.words[n / 64] |= (1 << (n % 64)) - 1;
+        }
+    }
     pub fn new(bits: usize) -> Self {
         BitSet { words: vec![0; bits.div_ceil(64)] }
     }

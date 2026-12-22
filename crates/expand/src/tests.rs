@@ -30,7 +30,7 @@ fn run_within(modules: &[(&str, &str)], limits: Options) -> Run {
         assert!(diags.is_empty(), "{}", diags[0].render(&sm, false));
         asts.push(ast);
     }
-    let out = expand_with(&mut asts, &sm, Options { record: true, ..limits });
+    let out = expand_with(&mut asts, &sm, &Default::default(), Options { record: true, ..limits });
     Run { sm, asts, out }
 }
 
@@ -450,7 +450,7 @@ fn code_can_be_placed() {
 #[test]
 fn stops_runaway_macros() {
     let main = "\nfn main() { m! {} }";
-    let stops = |src: &str, msg: &str| fails_with(run_within(&[("main", src)], Options { first: 0, fuel: 20_000_000, memory: 64 << 20, record: false }), "E0310", msg, "m! {}");
+    let stops = |src: &str, msg: &str| fails_with(run_within(&[("main", src)], Options { fuel: 20_000_000, memory: 64 << 20, record: false }), "E0310", msg, "m! {}");
     stops(&format!("macro m(input: Tokens) -> Code {{ loop {{}}\n quote {{}} }}{main}"), "ran longer");
     stops(&format!("fn f(n: i32) -> i32 {{ f(n + 1) + 1 }}\nmacro m(input: Tokens) -> Code {{ f(0)\n quote {{}} }}{main}"), "recursed too deeply");
     stops(&format!("macro m(input: Tokens) -> Code {{ var v = [0]\n loop {{ v.extend(v) }}\n quote {{}} }}{main}"), "more memory");

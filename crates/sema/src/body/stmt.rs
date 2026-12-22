@@ -28,7 +28,7 @@ impl<'a> Fcx<'a> {
         let mark = self.undo.len();
         let services = self.services.len();
         let scope = self.scope;
-        if let Some(s) = self.block_scopes.and_then(|b| b.get(&e)) {
+        if let Some(s) = self.block_scopes.get(&e) {
             self.scope = *s;
         }
         let mut out = vec![];

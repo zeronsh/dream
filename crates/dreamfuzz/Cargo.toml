@@ -9,6 +9,7 @@ dream-base.workspace = true
 dream-thir.workspace = true
 dream-sema.workspace = true
 dream-borrow.workspace = true
+dream-expand.workspace = true
 dream-prove.workspace = true
 dream-lower.workspace = true
 dream-ir.workspace = true

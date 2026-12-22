@@ -1,46 +1,49 @@
+use std::any::Any;
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::time::Instant;
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+const STACK_SIZE: usize = 64 << 20;
+const WORTH_SHARING: usize = 100_000;
+const SHARE: usize = 40_000;
 
-struct Job {
-    f: *const (dyn Fn(usize) + Sync),
-    next: AtomicUsize,
-    n: usize,
-    grain: usize,
-    active: AtomicUsize,
-    panicked: AtomicBool,
+type Run<'a> = dyn Fn(&Team) + Sync + 'a;
+
+#[derive(Clone, Copy)]
+struct Posted(*const Run<'static>);
+unsafe impl Send for Posted {}
+
+struct Crew {
+    id: usize,
+    run: Posted,
+    invited: usize,
+    joined: usize,
+    active: usize,
+    failure: Option<Box<dyn Any + Send>>,
 }
-unsafe impl Send for Job {}
-unsafe impl Sync for Job {}
-impl Job {
-    fn run(&self) {
-        loop {
-            let s = self.next.fetch_add(self.grain, Ordering::Relaxed);
-            if s >= self.n {
-                return;
-            }
-            let f = unsafe { &*self.f };
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                for i in s..(s + self.grain).min(self.n) {
-                    f(i)
-                }
-            }));
-            if r.is_err() {
-                self.panicked.store(true, Ordering::Relaxed);
-                self.next.store(self.n, Ordering::Relaxed);
-            }
-        }
+
+struct Pool {
+    crews: Vec<Crew>,
+    founded: usize,
+    idle: usize,
+    spawned: usize,
+}
+impl Pool {
+    fn crew(&mut self, id: usize) -> Option<&mut Crew> {
+        self.crews.iter_mut().find(|c| c.id == id)
+    }
+    fn short_of_helpers(&mut self) -> Option<&mut Crew> {
+        self.crews.iter_mut().find(|c| c.joined < c.invited)
     }
 }
 
-struct PoolState {
-    jobs: Mutex<Vec<Arc<Job>>>,
-    wake: Condvar,
-    done: Condvar,
-}
-static POOL: OnceLock<&'static PoolState> = OnceLock::new();
+static POOL: Mutex<Pool> = Mutex::new(Pool { crews: vec![], founded: 0, idle: 0, spawned: 0 });
+static WAKE: Condvar = Condvar::new();
+static DONE: Condvar = Condvar::new();
 static THREADS: AtomicUsize = AtomicUsize::new(0);
-thread_local!(static IN_POOL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+thread_local!(static IN_POOL: Cell<bool> = const { Cell::new(false) });
 
 pub fn set_threads(n: usize) {
     THREADS.store(n.max(1), Ordering::Relaxed);
@@ -56,90 +59,303 @@ pub fn threads() -> usize {
     }
 }
 
-fn pool() -> &'static PoolState {
-    POOL.get_or_init(|| {
-        let p: &'static PoolState = Box::leak(Box::new(PoolState {
-            jobs: Mutex::new(vec![]),
-            wake: Condvar::new(),
-            done: Condvar::new(),
-        }));
-        for _ in 1..threads() {
-            std::thread::Builder::new()
-                .stack_size(64 << 20)
-                .spawn(move || {
-                    IN_POOL.set(true);
-                    let mut jobs = p.jobs.lock().unwrap();
-                    loop {
-                        let Some(job) = jobs.iter().find(|j| j.next.load(Ordering::Relaxed) < j.n).cloned() else {
-                            jobs = p.wake.wait(jobs).unwrap();
-                            continue;
-                        };
-                        job.active.fetch_add(1, Ordering::Relaxed);
-                        drop(jobs);
-                        job.run();
-                        jobs = p.jobs.lock().unwrap();
-                        job.active.fetch_sub(1, Ordering::Release);
-                        p.done.notify_all();
-                    }
-                })
-                .expect("spawn worker");
+fn rouse_one() {
+    let mut p = POOL.lock().unwrap();
+    if p.short_of_helpers().is_none() {
+        return;
+    }
+    if p.idle > 0 {
+        drop(p);
+        WAKE.notify_one();
+    } else if p.spawned + 1 < threads() {
+        p.spawned += 1;
+        drop(p);
+        std::thread::Builder::new().stack_size(STACK_SIZE).spawn(help).expect("a worker thread");
+    }
+}
+
+fn help() {
+    IN_POOL.set(true);
+    let mut p = POOL.lock().unwrap();
+    loop {
+        let Some(crew) = p.short_of_helpers() else {
+            p.idle += 1;
+            p = WAKE.wait(p).unwrap();
+            p.idle -= 1;
+            continue;
+        };
+        crew.joined += 1;
+        crew.active += 1;
+        let (id, posted) = (crew.id, crew.run);
+        drop(p);
+        rouse_one();
+        let result = catch_unwind(AssertUnwindSafe(|| unsafe { (*posted.0)(&Team { leads: false, id }) }));
+        p = POOL.lock().unwrap();
+        let crew = p.crew(id).expect("a crew stays until its helpers are done");
+        if let Err(why) = result {
+            crew.failure = Some(why);
         }
-        p
-    })
+        crew.active -= 1;
+        if crew.active == 0 {
+            DONE.notify_all();
+        }
+    }
+}
+
+pub struct Team {
+    pub leads: bool,
+    id: usize,
+}
+impl Team {
+    pub fn invite(&self, helpers: usize) {
+        let helpers = helpers.min(threads() - 1);
+        let mut p = POOL.lock().unwrap();
+        let Some(crew) = p.crew(self.id).filter(|c| c.invited < helpers) else { return };
+        crew.invited = helpers;
+        drop(p);
+        rouse_one();
+    }
+}
+
+pub fn team(run: impl Fn(&Team) + Sync) {
+    if threads() == 1 || IN_POOL.get() {
+        return run(&Team { leads: true, id: 0 });
+    }
+    let shared: &Run = &run;
+    let posted = Posted(unsafe { std::mem::transmute::<*const Run<'_>, *const Run<'static>>(shared) });
+    let id = {
+        let mut p = POOL.lock().unwrap();
+        p.founded += 1;
+        let id = p.founded;
+        p.crews.push(Crew { id, run: posted, invited: 0, joined: 0, active: 0, failure: None });
+        id
+    };
+    IN_POOL.set(true);
+    let mine = catch_unwind(AssertUnwindSafe(|| run(&Team { leads: true, id })));
+    IN_POOL.set(false);
+    let mut p = POOL.lock().unwrap();
+    p.crew(id).unwrap().invited = 0;
+    while p.crew(id).unwrap().active != 0 {
+        p = DONE.wait(p).unwrap();
+    }
+    let at = p.crews.iter().position(|c| c.id == id).unwrap();
+    let theirs = p.crews.swap_remove(at).failure;
+    drop(p);
+    if let Some(why) = mine.err().or(theirs) {
+        resume_unwind(why);
+    }
+}
+
+struct Pace {
+    start: Instant,
+    done: u32,
+}
+impl Pace {
+    fn new() -> Pace {
+        Pace { start: Instant::now(), done: 0 }
+    }
+    fn helpers(&mut self, left: usize) -> usize {
+        self.done += 1;
+        let ahead = self.start.elapsed().as_nanos() as usize / self.done as usize * left;
+        if ahead < WORTH_SHARING { 0 } else { left.min(ahead / SHARE) }
+    }
+}
+
+struct Abandon<F: Fn()>(F);
+impl<F: Fn()> Drop for Abandon<F> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            (self.0)();
+        }
+    }
+}
+
+fn share(tasks: usize, large: bool, run: impl Fn(usize) + Sync) {
+    if tasks <= 1 {
+        return (0..tasks).for_each(run);
+    }
+    let next = AtomicUsize::new(0);
+    team(|t| {
+        let _guard = Abandon(|| next.store(tasks, Ordering::Relaxed));
+        let mut alone = t.leads && threads() > 1;
+        if alone && large {
+            t.invite(tasks - 1);
+            alone = false;
+        }
+        let mut pace = Pace::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= tasks {
+                return;
+            }
+            run(i);
+            if alone {
+                let helpers = pace.helpers(tasks - 1 - i);
+                if helpers > 0 {
+                    t.invite(helpers);
+                    alone = false;
+                }
+            }
+        }
+    });
 }
 
 pub fn par_for(n: usize, grain: usize, f: impl Fn(usize) + Sync) {
     let grain = grain.max(1);
-    if n <= grain || threads() == 1 || IN_POOL.get() {
-        return (0..n).for_each(f);
-    }
-    let p = pool();
-    let fr: &(dyn Fn(usize) + Sync) = &f;
-    let job = Arc::new(Job {
-        f: unsafe { std::mem::transmute::<*const (dyn Fn(usize) + Sync + '_), *const (dyn Fn(usize) + Sync)>(fr) },
-        next: AtomicUsize::new(0),
-        n,
-        grain,
-        active: AtomicUsize::new(0),
-        panicked: AtomicBool::new(false),
-    });
-    p.jobs.lock().unwrap().push(job.clone());
-    p.wake.notify_all();
-    IN_POOL.set(true);
-    job.run();
-    IN_POOL.set(false);
-    let mut jobs = p.jobs.lock().unwrap();
-    jobs.retain(|j| !Arc::ptr_eq(j, &job));
-    while job.active.load(Ordering::Acquire) != 0 {
-        jobs = p.done.wait(jobs).unwrap();
-    }
-    drop(jobs);
-    if job.panicked.load(Ordering::Relaxed) {
-        panic!("a parallel job panicked");
-    }
+    share(n.div_ceil(grain), false, |t| (t * grain..n.min((t + 1) * grain)).for_each(&f));
 }
 
 pub fn par_map<T: Send>(n: usize, grain: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    struct Out<T>(*mut std::mem::MaybeUninit<T>);
+    let grain = grain.max(1);
+    collect(n, |put| share(n.div_ceil(grain), false, |t| (t * grain..n.min((t + 1) * grain)).for_each(|i| put(i, f(i)))))
+}
+
+pub fn par_map_large<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    collect(n, |put| share(n, true, |i| put(i, f(i))))
+}
+
+fn collect<T: Send>(n: usize, fill: impl FnOnce(&(dyn Fn(usize, T) + Sync))) -> Vec<T> {
+    struct Out<T>(*mut T);
     unsafe impl<T: Send> Sync for Out<T> {}
-    let mut v: Vec<std::mem::MaybeUninit<T>> = Vec::with_capacity(n);
+    let mut v: Vec<T> = Vec::with_capacity(n);
     let out = Out(v.as_mut_ptr());
     let o = &out;
-    par_for(n, grain, |i| unsafe { (*o.0.add(i)).write(f(i)); });
-    unsafe {
-        v.set_len(n);
-        std::mem::transmute::<Vec<std::mem::MaybeUninit<T>>, Vec<T>>(v)
+    fill(&|i, x| unsafe { o.0.add(i).write(x) });
+    unsafe { v.set_len(n) };
+    v
+}
+
+pub struct Queue<T> {
+    state: Mutex<Waiting<T>>,
+    wake: Condvar,
+}
+struct Waiting<T> {
+    items: Vec<T>,
+    active: usize,
+    asleep: usize,
+    stopped: bool,
+}
+impl<T> Default for Queue<T> {
+    fn default() -> Queue<T> {
+        Queue { state: Mutex::new(Waiting { items: vec![], active: 0, asleep: 0, stopped: false }), wake: Condvar::new() }
+    }
+}
+impl<T: Send> Queue<T> {
+    pub fn push(&self, item: T) {
+        let mut q = self.state.lock().unwrap();
+        q.items.push(item);
+        let asleep = q.asleep > 0;
+        drop(q);
+        if asleep {
+            self.wake.notify_one();
+        }
+    }
+    pub fn run<S: Send>(&self, make: impl Fn() -> S + Sync, work: impl Fn(&mut S, T) + Sync) -> Vec<S> {
+        let finished = Mutex::new(vec![]);
+        team(|t| {
+            let _guard = Abandon(|| self.stop());
+            let mut state = make();
+            let mut pace = Pace::new();
+            while let Some(item) = self.next() {
+                work(&mut state, item);
+                let backlog = self.finish();
+                if backlog > 0 && threads() > 1 {
+                    t.invite(pace.helpers(backlog));
+                }
+            }
+            finished.lock().unwrap().push(state);
+        });
+        let mut q = self.state.lock().unwrap();
+        q.stopped = false;
+        q.items.clear();
+        drop(q);
+        finished.into_inner().unwrap()
+    }
+    pub fn stop(&self) {
+        self.state.lock().unwrap().stopped = true;
+        self.wake.notify_all();
+    }
+    fn finish(&self) -> usize {
+        let mut q = self.state.lock().unwrap();
+        q.active -= 1;
+        q.items.len()
+    }
+    fn next(&self) -> Option<T> {
+        let mut q = self.state.lock().unwrap();
+        loop {
+            if q.stopped {
+                return None;
+            }
+            if let Some(item) = q.items.pop() {
+                q.active += 1;
+                return Some(item);
+            }
+            if q.active == 0 {
+                if q.asleep > 0 {
+                    self.wake.notify_all();
+                }
+                return None;
+            }
+            q.asleep += 1;
+            q = self.wake.wait(q).unwrap();
+            q.asleep -= 1;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn map() {
         for _ in 0..200 {
-            let v = super::par_map(1000, 7, |i| i * 2);
+            let v = par_map(1000, 7, |i| i * 2);
             assert!(v.iter().enumerate().all(|(i, x)| *x == i * 2));
+            assert_eq!(par_map_large(5, |i| i.to_string()), ["0", "1", "2", "3", "4"]);
         }
+    }
+
+    #[test]
+    fn slow_work_is_shared() {
+        let slow = |_| {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            std::thread::current().id()
+        };
+        let mut ids: Vec<String> = par_map(200, 1, slow).iter().map(|i| format!("{i:?}")).collect();
+        ids.sort();
+        ids.dedup();
+        assert!(threads() == 1 || ids.len() > 1);
+    }
+
+    #[test]
+    fn queues_run_what_their_work_adds() {
+        for _ in 0..200 {
+            let q = Queue::default();
+            q.push(1u32);
+            let sums = q.run(|| (0u64, 0u32), |s, n| {
+                s.0 += n as u64;
+                s.1 += 1;
+                [2 * n, 2 * n + 1].into_iter().filter(|m| *m < 2048).for_each(|m| q.push(m));
+            });
+            assert_eq!(sums.iter().map(|s| s.0).sum::<u64>(), 2047 * 1024);
+            assert_eq!(sums.iter().map(|s| s.1).sum::<u32>(), 2047);
+        }
+    }
+
+    #[test]
+    fn a_panic_reaches_the_caller_and_leaves_the_pool_usable() {
+        let quiet = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        for bad in [0, 57, 299] {
+            let r = catch_unwind(|| par_for(300, 1, |i| assert!(i != bad)));
+            assert!(r.is_err());
+            let q = Queue::default();
+            (0..300).for_each(|i| q.push(i));
+            assert!(catch_unwind(AssertUnwindSafe(|| q.run(|| (), |_, i| assert!(i != bad)))).is_err());
+            assert_eq!(par_map(300, 1, |i| i).len(), 300);
+        }
+        std::panic::set_hook(quiet);
     }
 
     #[test]

@@ -14,7 +14,7 @@ mod types;
 mod verify;
 mod vocabulary;
 
-use cx::Cx;
+use cx::{Cx, State};
 pub use session::Session;
 use dream_ast::Ast;
 use dream_base::{BitSet, Diag, SourceMap, sym};
@@ -28,20 +28,56 @@ pub struct Options {
 }
 
 pub fn check(asts: &[Ast], sm: &SourceMap, opts: Options) -> (Program, Vec<Diag>) {
-    let (mut cx, mut diags) = headers(asts, sm);
+    let (known, diags) = check_after(Known::default(), asts, sm, opts);
+    (known.0.p, diags)
+}
+
+#[derive(Default)]
+pub struct Known(State);
+impl Known {
+    pub fn program(&self) -> &Program {
+        &self.0.p
+    }
+    pub fn program_mut(&mut self) -> &mut Program {
+        &mut self.0.p
+    }
+    pub fn files(&self) -> usize {
+        self.0.item_defs.len()
+    }
+    pub fn prepare_for_more(&mut self) {
+        let s = &mut self.0;
+        s.p.impl_cache.forget_failures();
+        s.p.tests.clear();
+        let room = s.p.defs.len();
+        s.p.reserve(room);
+        s.src.raw.reserve(room);
+        s.scopes.raw.reserve(room);
+        s.item_defs.reserve(room);
+        s.block_scopes.reserve(room);
+        s.modules.reserve(s.modules.len());
+        s.module_scope.reserve(s.module_scope.len());
+        s.thunks.reserve(s.thunks.len());
+        s.inherent.reserve(s.inherent.len());
+        s.handler_methods.reserve(s.handler_methods.len());
+        s.own_variants.reserve(s.own_variants.len());
+        s.trait_methods.reserve(s.trait_methods.len());
+    }
+}
+
+pub fn check_after(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options) -> (Known, Vec<Diag>) {
+    let (mut cx, mut diags) = headers(asts, sm, known.0);
     check_bodies(&mut cx, asts, opts, &mut diags);
     if opts.hashes {
         hash_defs(&mut cx);
     }
     diags.sort_by_key(|d| (d.span, d.code));
-    (cx.p, once_per_file(diags, sm))
+    (Known(cx.known), once_per_file(diags, sm))
 }
 
-fn headers<'a>(asts: &'a [Ast], sm: &'a SourceMap) -> (Cx<'a>, Vec<Diag>) {
-    let (mut cx, mut diags) = collect::Collector::new(asts, sm).run();
+fn headers<'a>(asts: &'a [Ast], sm: &'a SourceMap, known: State) -> (Cx<'a>, Vec<Diag>) {
+    let (mut cx, mut diags) = collect::Collector::new(asts, sm, known).run();
     cx.build_headers(&mut diags);
     find_main(&mut cx, asts, &mut diags);
-    cx.late_bodies.resize_with(cx.p.defs.len(), Default::default);
     (cx, diags)
 }
 
@@ -69,11 +105,11 @@ fn once_per_file(diags: Vec<Diag>, sm: &SourceMap) -> Vec<Diag> {
 
 fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<Diag>) {
     let module = |a: &Ast| if a.file.0.is_none() { "main".to_string() } else { cx.sm.file(a.file.0).module.clone() };
-    let user = asts.iter().position(|a| {
+    let user = asts[cx.old.asts..].iter().position(|a| {
         let m = module(a);
         m != "std" && !m.starts_with("std.")
     });
-    let Some(user) = user else { return };
+    let Some(user) = user.map(|i| cx.old.asts + i) else { return };
     let found = asts[user].root.iter().find(|i| matches!(asts[user].items[**i].kind, dream_ast::ItemKind::Fn(_)) && asts[user].items[**i].name.sym == sym::MAIN);
     let Some(d) = found.and_then(|i| cx.item_defs[user].get(i)).copied() else { return };
     let sig = &cx.p.fns[&d];
@@ -117,15 +153,16 @@ fn start_handlers(cx: &Cx, mut wanted: Vec<Ty>, seen: &mut BitSet, work: &mut Ve
 fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<Diag>) {
     let n = cx.p.defs.len();
     let mut seen = BitSet::new(n);
+    seen.fill_below(cx.old.defs);
     let mut work: Vec<DefId> = vec![];
     let std = cx.std_root();
-    for (d, def) in cx.p.defs.iter_enumerated() {
-        let has_code = matches!(def.kind, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test);
+    for d in cx.new_defs() {
+        let has_code = matches!(cx.p.defs[d].kind, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test);
         if has_code && (opts.check_all || cx.package_of(d) != std) && seen.insert(d.0 as usize) {
             work.push(d);
         }
     }
-    for (ast, defs) in asts.iter().zip(&cx.item_defs).take(opts.tested_files) {
+    for (ast, defs) in asts.iter().zip(&cx.item_defs).skip(cx.old.asts).take(opts.tested_files) {
         let tests = ast.root.iter().filter(|i| matches!(ast.items[**i].kind, dream_ast::ItemKind::Test { .. }));
         work.extend(tests.map(|i| defs[i]).filter(|d| seen.insert(d.0 as usize)));
     }
@@ -141,7 +178,8 @@ fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<Diag>)
         lang.sort();
         work.extend(lang);
     }
-    let mut bodies = dream_base::IndexVec::from_raw((0..n).map(|_| None).collect());
+    let mut bodies = std::mem::take(&mut cx.p.bodies);
+    bodies.raw.resize_with(n, || None);
     let mut dispatched: Vec<(DefId, DefId)> = vec![];
     while !work.is_empty() {
         work.sort();

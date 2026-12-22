@@ -27,7 +27,7 @@ impl Memory {
     }
 }
 
-const OPTIMIZE: Options = Options { optimize: true, check_proofs: false };
+const OPTIMIZE: Options = Options { optimize: true, check_proofs: false, first: 0 };
 
 fn proven(cache: &Memory, text: &str) -> Option<Program> {
     let (mut p, _, diags) = load("main", text, false);

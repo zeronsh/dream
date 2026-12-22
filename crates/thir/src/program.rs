@@ -56,6 +56,10 @@ impl<T> DefMap<T> {
     pub fn get_mut(&mut self, d: &DefId) -> Option<&mut T> {
         self.slot(*d).map(|s| &mut self.entries[s].1)
     }
+    pub fn reserve(&mut self, ids: usize) {
+        self.slots.reserve(ids);
+        self.entries.reserve(self.entries.len());
+    }
     pub fn contains_key(&self, d: &DefId) -> bool {
         self.slot(*d).is_some()
     }
@@ -87,6 +91,9 @@ impl<T> DefMap<T> {
     }
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (&DefId, &T)> {
         self.entries.iter().map(|(d, t)| (d, t))
+    }
+    pub fn iter_from(&self, first: usize) -> impl ExactSizeIterator<Item = (&DefId, &T)> {
+        self.entries[first..].iter().map(|(d, t)| (d, t))
     }
     pub fn keys(&self) -> impl ExactSizeIterator<Item = &DefId> {
         self.entries.iter().map(|(d, _)| d)
@@ -125,6 +132,10 @@ impl ImplCache {
     }
     pub fn copyable(&self, t: Ty) -> Option<bool> {
         self.copyable[t.0 as usize % 16].lock().unwrap().get(&t).copied()
+    }
+    pub fn forget_failures(&mut self) {
+        self.shards.iter_mut().for_each(|s| s.get_mut().unwrap().retain(|_, answer| answer.is_some()));
+        self.copyable.iter_mut().for_each(|s| s.get_mut().unwrap().retain(|_, copyable| *copyable));
     }
     pub fn set_copyable(&self, t: Ty, v: bool) {
         self.copyable[t.0 as usize % 16].lock().unwrap().insert(t, v);
@@ -335,6 +346,21 @@ impl Bodies for Program {
 }
 
 impl Program {
+    pub fn reserve(&mut self, defs: usize) {
+        self.defs.raw.reserve(defs);
+        self.bodies.raw.reserve(defs);
+        self.adts.reserve(defs);
+        self.fns.reserve(defs);
+        self.traits.reserve(defs);
+        self.services.reserve(defs);
+        self.impls.reserve(defs);
+        self.impls_of_trait.reserve(defs);
+        self.impls_of_service.reserve(defs);
+        self.consts.reserve(defs);
+        self.laws.reserve(defs);
+        self.opaque.reserve(defs);
+        self.impl_index.reserve(self.impl_index.len());
+    }
     pub fn path(&self, d: DefId) -> String {
         let mut parts = vec![];
         let mut c = d;

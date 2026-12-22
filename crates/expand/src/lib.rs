@@ -18,7 +18,7 @@ use dream_base::{Diag, FileId, SourceMap, Span, Symbol};
 use eval::Evaluator;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, RwLock};
-use world::World;
+use world::{Layer, World};
 
 pub use eval::Limits;
 
@@ -30,11 +30,10 @@ pub struct Options {
     pub fuel: i64,
     pub memory: i64,
     pub record: bool,
-    pub first: usize,
 }
 impl Default for Options {
     fn default() -> Options {
-        Options { fuel: 400_000_000, memory: 1 << 29, record: false, first: 0 }
+        Options { fuel: 400_000_000, memory: 1 << 29, record: false }
     }
 }
 
@@ -58,12 +57,20 @@ pub struct Expanded {
 }
 
 pub fn expand(asts: &mut [Ast], sm: &SourceMap) -> Vec<Diag> {
-    expand_with(asts, sm, Options::default()).diags
+    expand_with(asts, sm, &Known::default(), Options::default()).diags
 }
 
-pub fn expand_with(asts: &mut [Ast], sm: &SourceMap, o: Options) -> Expanded {
+#[derive(Default)]
+pub struct Known(Layer);
+impl Known {
+    pub fn new(asts: &[Ast], sm: &SourceMap) -> Known {
+        Known(World::new(asts, sm, &Layer::default()).into_layer())
+    }
+}
+
+pub fn expand_with(asts: &mut [Ast], sm: &SourceMap, known: &Known, o: Options) -> Expanded {
     let mut out = Expanded::default();
-    let mut work: Vec<FileState> = (o.first..asts.len()).filter(|i| !asts[*i].sites.is_empty()).map(|i| FileState::first(i as u32, &asts[i])).filter(|s| !s.sites.is_empty()).collect();
+    let mut work: Vec<FileState> = (known.0.files()..asts.len()).filter(|i| !asts[*i].sites.is_empty()).map(|i| FileState::first(i as u32, &asts[i])).filter(|s| !s.sites.is_empty()).collect();
     let mut depth = 0;
     while !work.is_empty() {
         depth += 1;
@@ -81,7 +88,7 @@ pub fn expand_with(asts: &mut [Ast], sm: &SourceMap, o: Options) -> Expanded {
             break;
         }
         let results = {
-            let world = World::new(asts, sm);
+            let world = World::new(asts, sm, &known.0);
             on_workers(&world, work, depth, &o)
         };
         work = vec![];

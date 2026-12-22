@@ -1342,7 +1342,7 @@ impl<'w> Evaluator<'w> {
     }
 
     pub fn find_method(&self, v: &Value, name: Symbol) -> Option<ItemRef> {
-        let known = &self.world.heads;
+        let known = &self.world.heads();
         let heads: [Option<Head>; 2] = match v {
             Value::Struct(r) => [Some(Head::Adt(r.adt)), None],
             Value::Enum(e) => [Some(Head::Adt(e.adt)), None],

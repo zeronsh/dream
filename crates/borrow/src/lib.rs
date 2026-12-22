@@ -58,7 +58,10 @@ impl<'p> Borrow<'p> {
         })
     }
     pub fn check_all(&self) -> Vec<Diag> {
-        self.check_each(&(0..self.program.bodies.len()).map(|i| DefId(i as u32)).collect::<Vec<_>>())
+        self.check_from(0)
+    }
+    pub fn check_from(&self, first: usize) -> Vec<Diag> {
+        self.check_each(&(first..self.program.bodies.len()).map(|i| DefId(i as u32)).collect::<Vec<_>>())
     }
     pub fn check_each(&self, defs: &[DefId]) -> Vec<Diag> {
         let mut out: Vec<Vec<Diag>> = par_map(defs.len(), 16, |i| self.check(defs[i]).diags);
@@ -68,7 +71,11 @@ impl<'p> Borrow<'p> {
 }
 
 pub fn check(program: &Program) -> Vec<Diag> {
-    Borrow::new(program).check_all()
+    check_from(program, 0)
+}
+
+pub fn check_from(program: &Program, first: usize) -> Vec<Diag> {
+    Borrow::new(program).check_from(first)
 }
 
 #[derive(Default)]

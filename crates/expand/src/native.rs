@@ -61,7 +61,7 @@ impl Nat {
     }
 }
 pub fn function(world: &World, r: ItemRef) -> Option<Nat> {
-    if !world.modules[r.file as usize].name.starts_with("std.") {
+    if !world.module_of(r).name.starts_with("std.") {
         return None;
     }
     let n = find(world.item(r).name.sym);

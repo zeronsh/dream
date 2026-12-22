@@ -30,8 +30,10 @@ impl Ledger {
         for a in assumptions.iter().filter(|a| p.path(a.owner).starts_with("std.") == self.of_std) {
             found.entry(p.path(a.owner)).or_default().push(a);
         }
-        let known: FxHashSet<String> = p.defs.iter_enumerated().map(|(d, _)| d).filter(|d| p.body(*d).is_none()).map(|d| p.path(d)).collect();
-        self.sites.retain(|site, _| found.contains_key(site) || known.contains(site));
+        if self.sites.keys().any(|site| !found.contains_key(site)) {
+            let known: FxHashSet<String> = p.defs.iter_enumerated().map(|(d, _)| d).filter(|d| p.body(*d).is_none()).map(|d| p.path(d)).collect();
+            self.sites.retain(|site, _| found.contains_key(site) || known.contains(site));
+        }
         let mut diags = vec![];
         for (site, all) in found {
             let recorded = self.sites.get(&site).copied().unwrap_or(0);

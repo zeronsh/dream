@@ -29,7 +29,7 @@ impl Cx<'_> {
     }
 
     fn pass(&mut self, diags: &mut Vec<Diag>, want: impl Fn(DefKind) -> bool, thunks: bool) {
-        let ids: Vec<DefId> = self.p.defs.iter_enumerated().filter(|(d, x)| want(x.kind) && self.src[*d].thunk.is_some() == thunks).map(|(d, _)| d).collect();
+        let ids: Vec<DefId> = self.new_defs().filter(|d| want(self.p.defs[*d].kind) && self.src[*d].thunk.is_some() == thunks).collect();
         let this = &*self;
         let out = dream_base::par::par_map(ids.len(), 64, |i| {
             let mut ds = vec![];
@@ -543,26 +543,28 @@ impl Cx<'_> {
     }
 
     fn index_impls(&mut self, diags: &mut Vec<Diag>) {
-        let mut index = std::mem::take(&mut self.p.impl_index);
-        let mut by_trait = DefMap::default();
-        let mut by_service = DefMap::default();
-        for (d, i) in self.p.impls.iter() {
-            let target = match i.of {
-                ImplOf::Trait(t) => t.def,
-                ImplOf::Service(s, _) => s,
+        let State { p, old, .. } = &mut self.known;
+        let mut touched = vec![];
+        for (d, i) in p.impls.iter_from(old.impls) {
+            let (target, map) = match i.of {
+                ImplOf::Trait(t) => (t.def, &mut p.impls_of_trait),
+                ImplOf::Service(s, _) => (s, &mut p.impls_of_service),
                 ImplOf::Inherent => continue,
             };
-            let list = index.entry((target, head_key(i.ty).unwrap_or(0))).or_default();
-            list.push(*d);
-            let map: &mut DefMap<Vec<DefId>> = if matches!(i.of, ImplOf::Trait(_)) { &mut by_trait } else { &mut by_service };
-            map.or_default(target).push(*d);
+            p.impl_index.entry((target, head_key(i.ty).unwrap_or(0))).or_default().push(*d);
+            let impls = map.or_default(target);
+            if impls.last().is_none_or(|l| (l.0 as usize) < old.defs) {
+                touched.push(target);
+            }
+            impls.push(*d);
         }
-        self.p.impl_index = index;
-        self.p.impls_of_trait = by_trait;
-        self.p.impls_of_service = by_service;
-        for (_, impls) in self.p.impls_of_trait.iter().chain(self.p.impls_of_service.iter()) {
-            self.check_overlap(impls, diags);
+        let mut found = vec![];
+        for target in touched {
+            let impls = self.p.impls_of_trait.get(&target).or_else(|| self.p.impls_of_service.get(&target)).unwrap();
+            self.check_overlap(impls, &mut found);
         }
+        found.sort_by_key(|d| d.span);
+        diags.extend(found);
     }
     fn check_overlap(&self, impls: &[DefId], diags: &mut Vec<Diag>) {
         let mut groups: FxHashMap<u64, Vec<DefId>> = FxHashMap::default();
@@ -571,7 +573,7 @@ impl Cx<'_> {
         }
         let blanket = groups.remove(&0).unwrap_or_default();
         let mut report = |x: DefId, y: DefId| {
-            if self.overlaps(x, y) {
+            if !(self.is_old(x) && self.is_old(y)) && self.overlaps(x, y) {
                 let (first, second) = (x.min(y), x.max(y));
                 let what = match self.p.impls[&first].of {
                     ImplOf::Trait(t) => self.name(t.def),
@@ -590,7 +592,6 @@ impl Cx<'_> {
         for b in &blanket {
             groups.values().flatten().for_each(|x| report(*b, *x));
         }
-        diags.sort_by_key(|d| d.span);
     }
     fn overlaps(&self, x: DefId, y: DefId) -> bool {
         let (a, b) = (&self.p.impls[&x], &self.p.impls[&y]);
@@ -624,8 +625,8 @@ impl Cx<'_> {
     }
 
     fn index_members(&mut self, diags: &mut Vec<Diag>) {
-        let mut inherent: FxHashMap<(u64, Symbol), Vec<(DefId, DefId)>> = FxHashMap::default();
-        for (d, i) in self.p.impls.iter() {
+        let mut inherent = std::mem::take(&mut self.inherent);
+        for (d, i) in self.p.impls.iter_from(self.old.impls) {
             if i.of != ImplOf::Inherent || i.ty == Ty::ERROR {
                 continue;
             }
@@ -645,23 +646,22 @@ impl Cx<'_> {
             }
         }
         self.inherent = inherent;
-        for (d, i) in self.p.impls.iter() {
+        let State { p, old, handler_methods, trait_methods, .. } = &mut self.known;
+        for (d, i) in p.impls.iter_from(old.impls) {
             if let (ImplOf::Service(..), Some(head)) = (i.of, head_key(i.ty)) {
-                i.methods.iter().for_each(|(s, m)| self.handler_methods.entry((head, *s)).or_default().push((*d, *m)));
+                i.methods.iter().for_each(|(s, m)| handler_methods.entry((head, *s)).or_default().push((*d, *m)));
             }
         }
-        let mut tm: FxHashMap<Symbol, Vec<(DefId, DefId)>> = FxHashMap::default();
-        for (d, t) in self.p.traits.iter() {
+        for (d, t) in p.traits.iter_from(old.traits) {
             for (s, m) in &t.methods {
-                tm.entry(*s).or_default().push((*d, *m));
+                trait_methods.entry(*s).or_default().push((*d, *m));
             }
         }
-        self.trait_methods = tm;
     }
 
     fn settle_views(&mut self) {
         let settle = |p: &Program, env: &[Bound], t: Ty| crate::resolve::normalize_in(p, env, t);
-        let viewed: Vec<DefId> = self.p.fns.iter().filter(|(_, s)| s.ret.has(flags::VIEW) || s.params.iter().any(|q| q.ty.has(flags::VIEW)) || s.generator.is_some_and(|t| t.has(flags::VIEW))).map(|(d, _)| *d).collect();
+        let viewed: Vec<DefId> = self.p.fns.iter_from(self.old.fns).filter(|(_, s)| s.ret.has(flags::VIEW) || s.params.iter().any(|q| q.ty.has(flags::VIEW)) || s.generator.is_some_and(|t| t.has(flags::VIEW))).map(|(d, _)| *d).collect();
         for d in viewed {
             let s = &self.p.fns[&d];
             let env = &s.generics.bounds;
@@ -680,7 +680,7 @@ impl Cx<'_> {
     }
 
     fn validate(&mut self, diags: &mut Vec<Diag>) {
-        for (d, i) in self.p.impls.iter() {
+        for (d, i) in self.p.impls.iter_from(self.old.impls) {
             match i.of {
                 ImplOf::Trait(t) => self.check_conformance(*d, i, t.def, t.args, &self.p.traits[&t.def].methods, diags),
                 ImplOf::Service(s, args) => self.check_conformance(*d, i, s, args, &self.p.services[&s].methods, diags),
@@ -696,21 +696,21 @@ impl Cx<'_> {
         if self.p.adts.iter().all(|(_, a)| a.generics.bounds.is_empty()) {
             return;
         }
-        for (_, x) in self.p.adts.iter() {
+        for (_, x) in self.p.adts.iter_from(self.old.adts) {
             for f in x.variants.iter().flat_map(|v| &v.fields) {
                 self.bounds_hold(f.ty, &x.generics.bounds, f.span, diags);
             }
         }
-        for (d, i) in self.p.impls.iter() {
+        for (d, i) in self.p.impls.iter_from(self.old.impls) {
             self.bounds_hold(i.ty, &i.generics.bounds, self.impl_span(*d), diags);
         }
-        for (d, s) in self.p.fns.iter().filter(|(d, _)| self.src[**d].thunk.is_none()) {
+        for (d, s) in self.p.fns.iter_from(self.old.fns).filter(|(d, _)| self.src[**d].thunk.is_none()) {
             let known = self.container(*d).1;
             for t in s.params.iter().map(|p| p.ty).chain([s.ret]).filter(|t| Some(*t) != known) {
                 self.bounds_hold(t, &s.generics.bounds, def_span(self, *d), diags);
             }
         }
-        for (d, t) in self.p.consts.iter() {
+        for (d, t) in self.p.consts.iter().filter(|(d, _)| !self.is_old(**d)) {
             self.bounds_hold(*t, self.container(*d).0.map_or(&[], |g| &g.bounds), def_span(self, *d), diags);
         }
     }

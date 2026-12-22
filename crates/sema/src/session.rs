@@ -20,7 +20,7 @@ struct Late {
 
 impl<'a> Session<'a> {
     pub fn new(asts: &'a [Ast], sm: &'a SourceMap) -> (Session<'a>, Vec<Diag>) {
-        let (cx, diags) = headers(asts, sm);
+        let (cx, diags) = headers(asts, sm, Default::default());
         let checked = (0..cx.p.defs.len()).map(|_| OnceLock::new()).collect();
         let diags = once_per_file(diags, sm);
         (Session { cx, checked }, diags)

@@ -1,11 +1,12 @@
 use crate::abi::{self, FnAbi};
 use crate::layout::*;
 use dream_base::hash::StableHasher;
+use dream_base::par::Queue;
 use dream_base::{BitSet, Diag, FxHashMap, Hash128, SourceMap, Span, Symbol};
 use dream_ir::{FuncId, Global, GlobalId, Sym, Type};
 use dream_sema::resolve;
 use dream_thir::*;
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
@@ -63,12 +64,6 @@ pub struct Inst {
     pub abi: &'static FnAbi,
 }
 
-pub struct Queue {
-    items: Mutex<(Vec<FuncId>, usize)>,
-    wake: Condvar,
-    stopped: std::sync::atomic::AtomicBool,
-}
-
 const SHARDS: usize = 32;
 pub const TEST_TABLE: u32 = 1;
 
@@ -91,7 +86,7 @@ pub struct Cx<'a> {
     pub shared: Arc<Shared>,
     insts: [Mutex<FxHashMap<InstKey, FuncId>>; SHARDS],
     table: RwLock<Vec<&'static Inst>>,
-    pub queue: Queue,
+    pub queue: Queue<FuncId>,
     globals: Mutex<Globals>,
     consts: Mutex<FxHashMap<ConstKey, Option<GlobalId>>>,
     pub stack_needs: Mutex<Vec<(FuncId, GlobalId)>>,
@@ -142,7 +137,7 @@ impl<'a> Cx<'a> {
             shared,
             insts: Default::default(),
             table: RwLock::default(),
-            queue: Queue { items: Mutex::default(), wake: Condvar::new(), stopped: false.into() },
+            queue: Queue::default(),
             globals: Mutex::default(),
             consts: Mutex::default(),
             stack_needs: Mutex::default(),
@@ -628,40 +623,4 @@ fn endless(args: Tys) -> bool {
     }
     let mut left = SIZE;
     args.iter().any(|t| walk(*t, DEPTH, &mut left))
-}
-
-impl Queue {
-    pub fn push(&self, f: FuncId) {
-        if self.stopped.load(std::sync::atomic::Ordering::Relaxed) {
-            return;
-        }
-        let mut g = self.items.lock().unwrap();
-        g.0.push(f);
-        drop(g);
-        self.wake.notify_one();
-    }
-    pub fn stop(&self) {
-        self.stopped.store(true, std::sync::atomic::Ordering::Relaxed);
-        self.items.lock().unwrap().0.clear();
-    }
-    pub fn run(&self, mut work: impl FnMut(FuncId)) {
-        let mut g = self.items.lock().unwrap();
-        loop {
-            if let Some(f) = g.0.pop() {
-                g.1 += 1;
-                drop(g);
-                work(f);
-                g = self.items.lock().unwrap();
-                g.1 -= 1;
-                if g.1 == 0 && g.0.is_empty() {
-                    self.wake.notify_all();
-                }
-            } else if g.1 == 0 {
-                self.wake.notify_all();
-                return;
-            } else {
-                g = self.wake.wait(g).unwrap();
-            }
-        }
-    }
 }

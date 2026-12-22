@@ -1,13 +1,12 @@
 use crate::cx::*;
 use dream_ast as ast;
 use dream_ast::{Ast, ExprKind, ItemId, ItemKind, StmtKind};
-use dream_base::{Diag, FxHashMap, Hash128, IndexVec, SourceMap, Span, Symbol, sym};
-use dream_thir::{Def, DefId, DefKind, Program};
+use dream_base::{Diag, FxHashMap, Hash128, SourceMap, Span, Symbol, sym};
+use dream_thir::{Def, DefId, DefKind};
 
 pub struct Collector<'a> {
     pub cx: Cx<'a>,
     pub diags: Vec<Diag>,
-    modules: FxHashMap<Symbol, DefId>,
     uses: Vec<Use>,
 }
 struct Use {
@@ -23,42 +22,29 @@ const ATTRIBUTES: [dream_base::Symbol; 7] = [sym::INLINE, sym::COLD, sym::NOINLI
 const STD_ATTRIBUTES: [dream_base::Symbol; 6] = [sym::INTRINSIC, sym::LANG, sym::ROOT, sym::NATIVE, sym::INTERNAL, sym::SEALED];
 
 impl<'a> Collector<'a> {
-    pub fn new(asts: &'a [Ast], sm: &'a SourceMap) -> Self {
-        let cx = Cx {
-            asts,
-            sm,
-            p: Program::default(),
-            src: IndexVec::new(),
-            scopes: IndexVec::new(),
-            module_scope: FxHashMap::default(),
-            prelude: ScopeId::NONE,
-            item_defs: vec![FxHashMap::default(); asts.len()],
-            block_scopes: vec![FxHashMap::default(); asts.len()],
-            late_bodies: vec![],
-            thunks: FxHashMap::default(),
-            inherent: FxHashMap::default(),
-            handler_methods: FxHashMap::default(),
-            own_variants: FxHashMap::default(),
-            trait_methods: FxHashMap::default(),
-            lang: LangIds::NONE,
-        };
-        Collector { cx, diags: vec![], modules: FxHashMap::default(), uses: vec![] }
+    pub fn new(asts: &'a [Ast], sm: &'a SourceMap, mut known: State) -> Self {
+        known.old = known.extent();
+        known.item_defs.resize_with(asts.len(), Default::default);
+        known.block_scopes.resize_with(asts.len(), Default::default);
+        Collector { cx: Cx { asts, sm, known }, diags: vec![], uses: vec![] }
     }
 
     pub fn run(mut self) -> (Cx<'a>, Vec<Diag>) {
-        let modules: Vec<DefId> = self.cx.asts.iter().map(|a| self.module(&self.module_name(a))).collect();
-        self.cx.prelude = self.modules.get(&Symbol::intern("std.prelude")).map_or(ScopeId::NONE, |m| self.cx.module_scope[m]);
-        for (_, s) in self.cx.scopes.raw.iter_mut().enumerate().filter(|(i, _)| *i as u32 != self.cx.prelude.0) {
-            s.parent = self.cx.prelude;
+        let old = self.cx.old;
+        let modules: Vec<DefId> = self.cx.asts[old.asts..].iter().map(|a| self.module(&self.module_name(a))).collect();
+        self.cx.prelude = self.cx.modules.get(&Symbol::intern("std.prelude")).map_or(ScopeId::NONE, |m| self.cx.module_scope[m]);
+        let prelude = self.cx.prelude;
+        for (_, s) in self.cx.scopes.raw.iter_mut().enumerate().skip(old.scopes).filter(|(i, _)| *i as u32 != prelude.0) {
+            s.parent = prelude;
         }
-        for (i, m) in modules.iter().enumerate() {
+        for (i, m) in (old.asts..).zip(modules) {
             let ast = &self.cx.asts[i];
-            let scope = self.cx.module_scope[m];
+            let scope = self.cx.module_scope[&m];
             for &it in &ast.root {
-                self.item(i as u32, it, *m, scope);
+                self.item(i as u32, it, m, scope);
             }
             if ast.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Item(_))) {
-                self.local_items(i as u32, *m, scope);
+                self.local_items(i as u32, m, scope);
             }
         }
         self.cx.lang = LangIds::load(&self.cx.p);
@@ -71,7 +57,7 @@ impl<'a> Collector<'a> {
     }
     fn module(&mut self, path: &str) -> DefId {
         let key = Symbol::intern(path);
-        if let Some(m) = self.modules.get(&key) {
+        if let Some(m) = self.cx.modules.get(&key) {
             return *m;
         }
         let (parent, name) = match path.rsplit_once('.') {
@@ -83,10 +69,10 @@ impl<'a> Collector<'a> {
         let s = self.cx.scopes.push(Scope { parent: ScopeId::NONE, module: d, names: FxHashMap::default() });
         self.cx.src[d].scope = s;
         self.cx.module_scope.insert(d, s);
-        self.modules.insert(key, d);
+        self.cx.modules.insert(key, d);
         if parent.is_some() {
             let ps = self.cx.module_scope[&parent];
-            let n = self.cx.scopes[ps].names.entry(name).or_insert(Names::NONE);
+            let n = self.cx.known.scopes[ps].names.entry(name).or_insert(Names::NONE);
             n.module = d;
             n.exported |= MODULE;
         }
@@ -99,10 +85,10 @@ impl<'a> Collector<'a> {
     }
 
     fn bind(&mut self, scope: ScopeId, name: ast::Ident, d: DefId, ns: u8, exported: bool) {
-        let n = self.cx.scopes[scope].names.entry(name.sym).or_insert(Names::NONE);
+        let n = self.cx.known.scopes[scope].names.entry(name.sym).or_insert(Names::NONE);
         let slot = if ns == TY { &mut n.ty } else { &mut n.val };
         if slot.is_some() {
-            let old = self.cx.p.defs[*slot].span;
+            let old = self.cx.known.p.defs[*slot].span;
             self.diags.push(Diag::error("E0100", name.span, format!("`{}` is defined twice in this module", name.sym)).label(old, "first defined here"));
             return;
         }
@@ -302,7 +288,7 @@ impl<'a> Collector<'a> {
         let cx = &self.cx;
         let home = cx.scopes[u.scope].module;
         let first = u.prefix[0];
-        let mut cur = match self.modules.get(&first.sym) {
+        let mut cur = match self.cx.modules.get(&first.sym) {
             Some(m) => *m,
             None => {
                 let sibling = cx.p.defs[home].parent;
@@ -314,7 +300,7 @@ impl<'a> Collector<'a> {
                     return self.variant_use(n.ty, u, 1);
                 } else {
                     let mut c = Closest::new(first.sym.as_str());
-                    self.modules.keys().filter(|m| !m.as_str().contains('.')).for_each(|m| c.offer(*m));
+                    self.cx.modules.keys().filter(|m| !m.as_str().contains('.')).for_each(|m| c.offer(*m));
                     return Err(did_you_mean(Diag::error("E0101", first.span, format!("there is no module `{}`", first.sym)), c.get()));
                 }
             }

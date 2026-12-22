@@ -105,7 +105,7 @@ enum CoverKind {
 pub struct Fcx<'a> {
     pub cx: &'a Cx<'a>,
     ast: &'a Ast,
-    block_scopes: Option<&'a dream_base::FxHashMap<ast::ExprId, ScopeId>>,
+    block_scopes: &'a dream_base::FxHashMap<ast::ExprId, ScopeId>,
     scope: ScopeId,
     owner: DefId,
     generics: &'a Generics,
@@ -165,7 +165,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
     let mut f = Fcx {
         cx,
         ast,
-        block_scopes: Some(&cx.block_scopes[src.ast as usize]),
+        block_scopes: &cx.block_scopes[src.ast as usize],
         scope: src.scope,
         owner,
         generics,
@@ -229,7 +229,6 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
             f.enter(Ty::UNIT, &[], NO);
             f.provide_roots();
             f.start_services = f.services.len();
-            let body = f.open_body(body);
             let v = f.discard(body);
             f.done(v)
         }
@@ -304,7 +303,7 @@ impl<'a> Fcx<'a> {
             let refs = self.references();
             return self.close(refs, true);
         }
-        let body = self.open_body(d.body);
+        let body = d.body;
         let v = if ret == Ty::UNIT {
             self.discard(body)
         } else if let TyKind::Opaque(f, _) = ret.kind()
@@ -317,16 +316,6 @@ impl<'a> Fcx<'a> {
         self.done(v)
     }
 
-    fn open_body(&mut self, body: ast::ExprId) -> ast::ExprId {
-        if !dream_parse::is_unparsed(self.cx.item(self.owner)) {
-            return body;
-        }
-        let late = self.cx.late_body(self.owner);
-        self.diags.extend(late.diags.iter().cloned());
-        self.ast = &late.ast;
-        self.block_scopes = None;
-        late.root
-    }
     fn iterator_body(&mut self, e: ast::ExprId) -> ExprId {
         let v = self.expr(e, NO);
         self.reveal(v)

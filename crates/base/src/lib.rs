@@ -5,6 +5,7 @@ pub mod diag;
 pub mod render;
 pub mod similar;
 pub mod hash;
+pub mod image;
 pub mod index;
 pub mod map;
 pub mod par;

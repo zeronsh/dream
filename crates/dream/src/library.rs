@@ -1,0 +1,63 @@
+use crate::diagnostics;
+use crate::modules::{Loaded, Loader, all_of_std};
+use dream_base::image::{self, Saved};
+use dream_store::compiler_identity;
+use dream_thir::{DefId, FnFlavor};
+use std::path::{Path, PathBuf};
+
+#[derive(Default)]
+pub struct Library {
+    pub loaded: Loaded,
+    pub names: dream_expand::Known,
+    pub checked: dream_sema::Known,
+}
+
+impl Library {
+    pub fn std() -> Result<Library, String> {
+        let [types, functions] = dream_thir::ty::saved();
+        let roots: [&dyn Saved; 3] = [dream_base::symbol::saved(), types, functions];
+        let Some(identity) = compiler_identity() else { return Library::build() };
+        let paths = image_paths();
+        if let Some(at) = paths.iter().find_map(|p| image::load(p, identity, &roots).ok()) {
+            return Ok(unsafe { std::ptr::read(at as *const Library) });
+        }
+        let (built, recording) = image::record(&roots, || Library::build().map(|l| Box::into_raw(Box::new(l))));
+        let library = built?;
+        if let Some(recording) = recording {
+            let _ = paths.iter().find(|p| p.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && recording.save(p, identity, &roots, library as usize).is_ok());
+        }
+        Ok(unsafe { std::ptr::read(library) })
+    }
+
+    fn build() -> Result<Library, String> {
+        let mut loader = Loader::new(Path::new(""), None, Loaded::default());
+        loader.load(&[], &all_of_std())?;
+        let Loaded { mut sources, mut asts, mut diags, stamps } = loader.loaded;
+        diags.extend(dream_expand::expand(&mut asts, &sources));
+        let options = dream_sema::Options { check_all: true, ..Default::default() };
+        let (mut checked, found) = dream_sema::check_after(Default::default(), &asts, &sources, options);
+        diags.extend(found);
+        if !diags.iter().any(|d| d.is_error()) {
+            let p = checked.program();
+            let runs = |d: &DefId| !p.fns.get(d).is_some_and(|s| matches!(s.flavor, FnFlavor::Comptime | FnFlavor::Macro));
+            diags.extend(dream_borrow::Borrow::new(p).check_each(&p.defs.ids().filter(runs).collect::<Vec<_>>()));
+            diags.extend(dream_prove::prove_all(checked.program_mut(), dream_prove::Options { optimize: true, ..Default::default() }, None).0);
+        }
+        if diags.iter().any(|d| d.is_error()) {
+            diagnostics::report(diags, &sources);
+            return Err("the standard library in this compiler has errors".into());
+        }
+        checked.prepare_for_more();
+        asts.reserve(asts.len());
+        sources.files.reserve(sources.files.len());
+        let names = dream_expand::Known::new(&asts, &sources);
+        Ok(Library { loaded: Loaded { sources, asts, diags: vec![], stamps }, names, checked })
+    }
+}
+
+fn image_paths() -> Vec<PathBuf> {
+    let beside = std::env::current_exe().ok().map(|p| p.with_extension("std"));
+    let home = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache"));
+    let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(home);
+    beside.into_iter().chain(cache.map(|c| c.join("dream/std"))).collect()
+}

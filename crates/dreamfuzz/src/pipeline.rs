@@ -36,22 +36,19 @@ fn rejects(diags: &[Diag]) -> bool {
 }
 
 pub fn check(text: &str) -> Result<Checked, Rejected> {
-    let mut loader = Loader::new(Path::new("."), None, false);
+    let mut loader = Loader::new(Path::new("."), None, Loaded::default());
     let refused = |phase, diags, loaded: &mut Loaded| Rejected { phase, diags, sources: std::mem::take(&mut loaded.sources) };
     let internal = |message: String| panic!("the loader failed: {message}");
     loader.load_texts(vec![(FILE.into(), MODULE.into(), text.into())], &[]).unwrap_or_else(internal);
-    let mut first = 0;
-    while first < loader.loaded.asts.len() {
-        let diags = std::mem::take(&mut loader.loaded.diags);
-        if rejects(&diags) {
-            return Err(refused("parse", diags, &mut loader.loaded));
-        }
-        let expanded = loader.expand_from(&mut first, false).unwrap_or_else(|message| panic!("the loader failed: {message}"));
-        if rejects(&expanded.diags) {
-            return Err(refused("expand", expanded.diags, &mut loader.loaded));
-        }
-    }
     let loaded = &mut loader.loaded;
+    let diags = std::mem::take(&mut loaded.diags);
+    if rejects(&diags) {
+        return Err(refused("parse", diags, loaded));
+    }
+    let diags = dream_expand::expand(&mut loaded.asts, &loaded.sources);
+    if rejects(&diags) {
+        return Err(refused("expand", diags, loaded));
+    }
     let (program, diags) = dream_sema::check(&loaded.asts, &loaded.sources, Default::default());
     if rejects(&diags) {
         return Err(refused("check", diags, loaded));
@@ -68,7 +65,7 @@ impl Checked {
         Rejected { phase, diags, sources: std::mem::take(&mut self.sources) }
     }
     pub fn lower(&mut self, optimize: bool) -> Result<Module, Rejected> {
-        let (diags, _, _) = dream_prove::prove_all(&mut self.program, dream_prove::Options { check_proofs: false, optimize }, None);
+        let (diags, _, _) = dream_prove::prove_all(&mut self.program, dream_prove::Options { optimize, ..Default::default() }, None);
         if rejects(&diags) {
             return Err(self.refuse("prove", diags));
         }
