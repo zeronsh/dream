@@ -2,6 +2,8 @@ use crate::flow::Flow;
 use crate::frame::{Needs, is_short_tail};
 use crate::mir::*;
 use crate::resolve::Allocation;
+use std::cmp::{Ordering, Reverse};
+use std::collections::BinaryHeap;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Terminal {
@@ -241,6 +243,27 @@ fn redirect(f: &MFunc, nodes: &mut Vec<Node>, target: &mut [u32], n: usize, mut 
     };
     nodes[n].term = term;
 }
+struct Candidate {
+    weight: f32,
+    head: Reverse<u32>,
+    chain: u32,
+}
+impl Ord for Candidate {
+    fn cmp(&self, o: &Candidate) -> Ordering {
+        self.weight.total_cmp(&o.weight).then(self.head.cmp(&o.head))
+    }
+}
+impl PartialOrd for Candidate {
+    fn partial_cmp(&self, o: &Candidate) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl PartialEq for Candidate {
+    fn eq(&self, o: &Candidate) -> bool {
+        self.cmp(o).is_eq()
+    }
+}
+impl Eq for Candidate {}
 
 fn place(nodes: &[Node], edges: &[(f32, u32, u32)], reached: &[bool]) -> Vec<u32> {
     let n = nodes.len();
@@ -281,21 +304,27 @@ fn place(nodes: &[Node], edges: &[(f32, u32, u32)], reached: &[bool]) -> Vec<u32
             heads[find(&mut chain, i) as usize] = i;
         }
     }
-    let mut left: Vec<u32> = (0..n as u32).filter(|i| heads[*i as usize] != NONE).collect();
+    let candidate = |chain: u32, weight: f32| Candidate { weight, head: Reverse(heads[chain as usize]), chain };
+    let mut left: BinaryHeap<Candidate> = (0..n as u32).filter(|i| heads[*i as usize] != NONE).map(|i| candidate(i, 0.0)).collect();
+    let mut placed = vec![false; n];
     let mut order = Vec::with_capacity(n);
     let mut current = find(&mut chain, 0);
     loop {
-        left.retain(|c| *c != current);
+        placed[current as usize] = true;
         let mut i = heads[current as usize];
         while i != NONE {
             order.push(i);
             i = next[i as usize];
         }
         for &(w, c) in &out_edges[current as usize] {
-            weight[c as usize] += w;
+            if w > 0.0 && !placed[c as usize] {
+                weight[c as usize] += w;
+                left.push(candidate(c, weight[c as usize]));
+            }
         }
-        let Some(&best) = left.iter().max_by(|a, b| weight[**a as usize].total_cmp(&weight[**b as usize]).then(heads[**b as usize].cmp(&heads[**a as usize]))) else { break };
-        current = best;
+        let next = std::iter::from_fn(|| left.pop()).find(|c| !placed[c.chain as usize]);
+        let Some(best) = next else { break };
+        current = best.chain;
     }
     order
 }

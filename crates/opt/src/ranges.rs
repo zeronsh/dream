@@ -1,4 +1,5 @@
 use crate::facts::{Fact, transfer};
+use crate::fan::Fans;
 use crate::fold;
 use crate::pm::{Body, Change, Pass};
 use crate::simplify::is_leaf;
@@ -51,6 +52,7 @@ fn run(body: &mut Body) -> Change {
         }
     }
     let mut r = Ranges {
+        fans: Fans::of(&body.f, &sequence),
         f: &mut body.f,
         cfg: &cfg,
         seq,
@@ -118,6 +120,7 @@ struct Bound {
 struct Ranges<'a> {
     f: &'a mut Function,
     cfg: &'a Cfg,
+    fans: Fans,
     seq: Vec<u32>,
     home: Vec<Block>,
     at: Vec<Fact>,
@@ -299,9 +302,8 @@ impl Ranges<'_> {
                 Term::Br { cond, then, els, .. } if then.block != els.block => {
                     self.learn(cond, then.block == b);
                 }
-                Term::Switch { val, cases, default } if default.block != b => {
-                    let mut hits = self.f.cases[cases].iter().filter(|c| c.1.block == b);
-                    if let (Some(&(k, _)), None) = (hits.next(), hits.next()) {
+                Term::Switch { val, .. } => {
+                    if let Some(k) = self.fans.only_case(self.f, p, b) {
                         let ty = self.f.ty(val);
                         self.refine(val, Cc::Eq, &Fact::constant(ty, k as u64));
                     }

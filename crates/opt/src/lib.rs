@@ -4,6 +4,7 @@ pub mod control;
 pub mod dce;
 pub mod edit;
 pub mod facts;
+pub mod fan;
 pub mod fold;
 pub mod ipo;
 pub mod loops;

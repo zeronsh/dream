@@ -1,4 +1,5 @@
 use crate::clone::Cloner;
+use crate::fan::Fans;
 use crate::fold;
 use crate::pm::{Body, Change, ModCx, Pass};
 use crate::simplify::is_leaf;
@@ -138,10 +139,12 @@ fn bypass_empty(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
             if !direct && !t.args.is_empty() || invoke_lead(f, cx, p, b) > 0 {
                 continue;
             }
-            let mut twice = false;
-            f.successors(p, |s| twice |= s.block == t.block);
-            if twice && !t.args.is_empty() {
-                continue;
+            if !t.args.is_empty() {
+                let mut twice = false;
+                f.successors(p, |s| twice |= s.block == t.block);
+                if twice {
+                    continue;
+                }
             }
             let mut vals = std::mem::take(&mut f.vals);
             f.map_targets(p, |e| {
@@ -416,6 +419,7 @@ fn thread(body: &mut Body) -> Change {
     {
         let f = &body.f;
         let t = Threader { f, cfg: &cfg };
+        let fans = Fans::of(f, &cfg.rpo);
         for &b in &cfg.rpo[1..] {
             let bd = &f.blocks[b];
             let (val, depends) = match bd.term {
@@ -437,18 +441,13 @@ fn thread(body: &mut Body) -> Change {
                     continue;
                 }
                 last = p;
-                let mut index = 0;
                 let mut twice = 0;
-                f.successors(p, |s| twice += (s.block == b) as u32);
-                f.successors(p, |s| {
-                    index += 1;
-                    if s.block != b {
-                        return;
-                    }
-                    if twice > 1 {
-                        return;
-                    }
-                    let Known::Const(k) = t.known(val, b, s.args, p, 0) else { return };
+                fans.edges(f, p, b, |_| twice += 1);
+                if twice > 1 {
+                    continue;
+                }
+                fans.edges(f, p, b, |e| {
+                    let Known::Const(k) = t.known(val, b, e.target.args, p, 0) else { return };
                     let to = match bd.term {
                         Term::Br { then, els, .. } => if k & 1 != 0 { then } else { els },
                         Term::Switch { val, cases, default } => {
@@ -458,7 +457,7 @@ fn thread(body: &mut Body) -> Change {
                         _ => unreachable!(),
                     };
                     if to.block != b {
-                        edges.push((p, index - 1, to));
+                        edges.push((p, e.index, to));
                     }
                 });
             }

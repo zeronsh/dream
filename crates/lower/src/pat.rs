@@ -51,6 +51,7 @@ struct Match<'m> {
     pats: &'m [PatId],
     root: (Place, Lay),
     leaves: Vec<Leaf>,
+    leaves_of: FxHashMap<u32, Vec<u32>>,
     base: BaseMark,
     fail: Option<JoinId>,
 }
@@ -257,6 +258,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             pats,
             root: (p, l),
             leaves: vec![],
+            leaves_of: FxHashMap::default(),
             base,
             fail,
         };
@@ -628,9 +630,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         (0..first.len()).max_by_key(|i| (score(first[*i].0), std::cmp::Reverse(*i))).unwrap()
     }
     fn leaf(&mut self, m: &mut Match, r: &Row) -> JoinId {
-        if let Some(l) = m.leaves.iter().find(|l| l.arm == r.arm && l.choices == r.choices) {
+        let mine = m.leaves_of.entry(r.arm).or_default();
+        if let Some(l) = mine.iter().map(|l| &m.leaves[*l as usize]).find(|l| l.choices == r.choices) {
             return l.join;
         }
+        mine.push(m.leaves.len() as u32);
         let join = self.b.join_at(0, &m.base);
         m.leaves.push(Leaf { join, choices: r.choices.clone(), arm: r.arm });
         join

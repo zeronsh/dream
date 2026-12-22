@@ -20,7 +20,7 @@ const WITH_CLOSURE: u32 = 220;
 const FORCED: u32 = 400;
 const MAX_DEPTH: usize = 24;
 const MAX_SPLICES: u32 = 3000;
-const NESTED_SPLICES: u32 = 32;
+const NESTED_SPLICES: u32 = 12;
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn call(&mut self, e: ExprId, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {

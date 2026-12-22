@@ -2,6 +2,7 @@ mod rules;
 mod table;
 
 use crate::facts::{Fact, transfer};
+use crate::fan::Fans;
 use crate::fold;
 use crate::pm::{Body, Change, Pass};
 use dream_base::{BitSet, FxHashMap, List, Span};
@@ -32,6 +33,7 @@ pub struct Simplifier<'a> {
     pub m: &'a Module,
     pub f: &'a mut Function,
     cfg: Rc<Cfg>,
+    fans: Fans,
     repl: Vec<Value>,
     facts: Vec<Fact>,
     uses: Vec<u32>,
@@ -85,6 +87,7 @@ impl<'a> Simplifier<'a> {
         Simplifier {
             m,
             cfg,
+            fans: Fans::default(),
             repl: vec![Value::NONE; n],
             facts: Vec::with_capacity(n + n / 4),
             uses,
@@ -200,11 +203,7 @@ impl<'a> Simplifier<'a> {
                 open |= !cfg.dominates(b, p);
             }
             let into = if visited { &mut incoming } else { &mut pending };
-            self.f.successors(p, |t| {
-                if t.block == b {
-                    into.push(t.args);
-                }
-            });
+            self.fans.edges(self.f, p, b, |e| into.push(e.target.args));
         }
         if incoming.is_empty() && !open {
             return false;
@@ -256,9 +255,8 @@ impl<'a> Simplifier<'a> {
         if let [p] = cfg.preds[b] {
             match self.f.blocks[p].term {
                 Term::Br { cond, then, els, .. } if then.block != els.block => self.learn(cond, then.block == b),
-                Term::Switch { val, cases, default } if default.block != b => {
-                    let mut hits = self.f.cases[cases].iter().filter(|c| c.1.block == b);
-                    if let (Some(&(k, _)), None) = (hits.next(), hits.next()) {
+                Term::Switch { val, .. } => {
+                    if let Some(k) = self.fans.only_case(self.f, p, b) {
                         let ty = self.f.ty(val);
                         let c = self.konst(ty, k as u64);
                         self.assume_equal(val, c);
@@ -343,6 +341,7 @@ impl<'a> Simplifier<'a> {
             self.cfg_changed = true;
         } else {
             self.terminator(b);
+            self.fans.note(self.f, b);
         }
         let out = std::mem::take(&mut self.out);
         self.changed |= out.len() != insts.len() && b != Function::ENTRY;
