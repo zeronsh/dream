@@ -50,7 +50,12 @@ fn image(text: &str, form: Form, debug: bool, is_archive: bool) -> Vec<u8> {
 }
 
 fn output(c: &mut Command) -> (i32, String, String) {
-    let Output { status, stdout, stderr } = c.output().unwrap();
+    let mut ran = c.output();
+    while ran.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::ExecutableFileBusy) {
+        std::thread::yield_now();
+        ran = c.output();
+    }
+    let Output { status, stdout, stderr } = ran.unwrap();
     use std::os::unix::process::ExitStatusExt;
     (status.code().unwrap_or_else(|| -status.signal().unwrap()), String::from_utf8(stdout).unwrap(), String::from_utf8(stderr).unwrap())
 }
