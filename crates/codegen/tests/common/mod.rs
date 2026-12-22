@@ -71,6 +71,9 @@ const MOST_WITHHELD: u32 = 19;
 fn check_code(m: &Module, code: &[Option<Code>], _: &'static Cpu, report: &Report) -> Result<(), String> {
     check_debug_code(m, code, report)
 }
+pub fn frame_sizes(m: &Module) -> Vec<u32> {
+    compile_all(m, Target::host().baseline(), 0).iter().flatten().map(|c| c.frame_size).collect()
+}
 pub fn validate(m: &Module, report: &Report) -> Result<(), String> {
     let cpu = varied_cpu(m, 0);
     let code = compile_all(m, cpu, withheld(m));

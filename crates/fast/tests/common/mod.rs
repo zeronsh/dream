@@ -22,6 +22,9 @@ pub const BACKENDS: &[Execute<'static>] = &[&execute];
 fn compile_all(m: &Module) -> Vec<Option<Code>> {
     m.bodies.iter_enumerated().map(|(i, b)| b.as_ref().map(|b| dream_fast::compile_for(Target::host(), m, i, b))).collect()
 }
+pub fn frame_sizes(m: &Module) -> Vec<u32> {
+    compile_all(m).iter().flatten().map(|c| c.frame_size).collect()
+}
 pub fn validate(m: &Module, report: &Report) -> Result<(), String> {
     check_debug_code(m, &compile_all(m), report)
 }

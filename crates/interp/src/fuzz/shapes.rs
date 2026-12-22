@@ -108,7 +108,8 @@ impl Gen<'_> {
             }
             7 => {
                 let ty = self.int_ty();
-                let (x, y) = (self.operand(ty), self.operand(ty));
+                let x = self.operand(ty);
+                let y = if self.r.chance(30) { let k = self.r.pick(&[1, -1, 2, 127, 128, -128, -129, 0x7fff_ffff, -0x8000_0000]); self.iconst(ty, k) } else { self.operand(ty) };
                 let op = self.r.pick(CkOp::ALL);
                 let (v, o) = self.b().ins2(Inst::Ovf(op, x, y));
                 if self.r.chance(50) {
@@ -219,7 +220,7 @@ impl Gen<'_> {
     fn arithmetic_shape(&mut self) {
         let ty = self.int_ty();
         let bits = ty.scalar_bits();
-        let v = match self.r.below(13) {
+        let v = match self.r.below(14) {
             0 => {
                 let k = self.r.pick(&[0, 1, -1, 2, 3, 5, 9, 6, 10, 12, 18, 20, 24, 36, 40, 72, 15, 25, 27, 45, 81, 7, 11, 100, 128, 256, 1 << 16, 1 << 31, 1 << 40, i64::MIN, i64::MAX, 0x1_0000_0001, -3, 0x7fff_ffff]);
                 let k = if self.r.chance(80) { self.iconst(ty, k) } else { self.constant(ty) };
@@ -333,6 +334,13 @@ impl Gen<'_> {
                 let op = self.r.pick(&[UnOp::Neg, UnOp::Not, UnOp::Abs, UnOp::Clz, UnOp::Ctz, UnOp::Popcnt, UnOp::Bswap, UnOp::Bitrev]);
                 let x = self.operand(ty);
                 self.raw(Inst::Un(op, x))
+            }
+            12 => {
+                let x = self.operand(ty);
+                let k = self.r.pick(&[127, 128, -128, -129, 0x7fff_ffff, -0x7fff_ffff, -0x8000_0000, 0x8000_0000, -0x8000_0001]);
+                let k = self.iconst(ty, k);
+                let op = self.r.pick(&[BinOp::Sub, BinOp::Add]);
+                self.bin(op, x, k)
             }
             _ => {
                 let op = loop {

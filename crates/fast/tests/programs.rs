@@ -1,7 +1,7 @@
 #![cfg(any(all(target_arch = "x86_64", target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"), feature = "arm")))]
 
 mod common;
-use common::{GETPID, GUARDED, RESUME, SWITCH, UNMAPPED, agree, execute, execute_at, is_trap, on_threads, valid};
+use common::{GETPID, GUARDED, LEFT_BEHIND, RESUME, SWITCH, UNMAPPED, agree, execute, execute_at, frame_sizes, is_trap, on_threads, valid};
 use dream_fast::jit::Edge;
 use dream_base::Span;
 use dream_interp::diff::Native;
@@ -941,6 +941,13 @@ b2:
         total = total * 10 + previous;
     }
     assert_eq!(native(&text), Native::Returned(total));
+}
+
+#[test]
+fn a_change_of_stack_counts_what_it_leaves_behind() {
+    let m = parse_module("func @change(v0: ptr, v1: ptr) -> i64 {\nb0:\n  v2 = iconst.i64 0\n  v3 = switchstack v0, v1, v2\n  ret v3\n}\n").unwrap();
+    let frame = frame_sizes(&m)[0];
+    assert!(frame >= LEFT_BEHIND, "{frame}");
 }
 
 #[test]

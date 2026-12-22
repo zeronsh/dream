@@ -7,6 +7,7 @@ pub const UNMAPPED: u32 = 11;
 pub const GETPID: i64 = if cfg!(target_os = "macos") { 20 } else { 172 };
 pub const SWITCH: usize = 208;
 pub const RESUME: usize = 8;
+pub const LEFT_BEHIND: u32 = 160;
 
 pub fn is_trap(code: &[u8]) -> bool {
     u32::from_le_bytes(code[..4].try_into().unwrap()) >> 13 == 0xd43a_0000 >> 13

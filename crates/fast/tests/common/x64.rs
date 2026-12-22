@@ -7,6 +7,7 @@ pub const UNMAPPED: u32 = 11;
 pub const GETPID: i64 = 39;
 pub const SWITCH: usize = 104;
 pub const RESUME: usize = 48;
+pub const LEFT_BEHIND: u32 = 56;
 
 pub fn is_trap(code: &[u8]) -> bool {
     code.starts_with(&[0x0f, 0x0b])
