@@ -207,6 +207,8 @@ fn unmarked(f: &Function) -> Function {
         n.op = match n.op {
             Inst::Load(ty, p, o, m) => Inst::Load(ty, p, o, Mem { flags: m.flags & !Mem::VOLATILE, ..m }),
             Inst::Store(v, p, o, m) => Inst::Store(v, p, o, Mem { flags: m.flags & !Mem::VOLATILE, ..m }),
+            Inst::AtomicLoad(ty, p, _) => Inst::Load(ty, p, 0, Mem::align(1)),
+            Inst::AtomicStore(v, p, _) => Inst::Store(v, p, 0, Mem::align(1)),
             op => op,
         };
     }
