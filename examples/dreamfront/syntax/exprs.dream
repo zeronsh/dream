@@ -1017,22 +1017,23 @@ impl Parser {
         let declared = if self.eat(Colon) { self.type_node()? } else { TypeId.none() }
         var value = ExprId.none()
         var otherwise = ExprId.none()
+        let shape = self.ast.patterns.at(pattern)
+        let is_name = if shape.kind is Bind { inner, .. } { inner.is_none() } else { false }
+        let is_wild = shape.kind is Wild
+        let at = shape.span
         if self.eat(Eq) {
             value = self.expr_without_else()?
             if self.at(KwCatch) { value = self.handlers(value, false)? }
             if self.at(KwElse) {
-                let always = match self.ast.patterns.at(pattern).kind {
-                    Wild => true
-                    Bind { inner, .. } => inner.is_none()
-                    _ => false
-                }
-                if always {
+                if is_name || is_wild {
                     value = self.handlers(value, true)?
                 } else {
                     self.bump()
                     otherwise = self.block()?
                 }
             }
+        } else if !is_ghost && !is_name {
+            self.report(Diag.error(10, at, "a pattern takes a value apart, and here is none"))
         }
         Let { pattern, mutable, is_ghost, declared, value, otherwise }
     }
