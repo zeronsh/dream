@@ -74,7 +74,7 @@ impl Grow {
         self.f.budget = self.f.budget.saturating_sub(1);
         let d = d.min(3);
         let calm = self.f.calm > 0;
-        let made = match self.d.weighted(&[24, 16, 14, 9, 8, 5, 5, 11, 4, 6, 3, 3, 3, 2, if self.f.effects.io { 9 } else { 0 }, 2]) {
+        let made = match self.d.weighted(&[24, 16, 14, 9, 8, 5, 5, 11, 4, 6, 3, 3, 3, 2, if self.f.effects.io { 9 } else { 0 }, 2, 4]) {
             0 => Some(self.let_stmt(d)),
             1 => self.assign(d),
             2 => self.mutate(out, d),
@@ -102,6 +102,7 @@ impl Grow {
             13 => self.revive(),
             14 if self.d.chance(60) => Some(Stmt::Pause),
             15 => self.kernel(out),
+            16 => self.refill(out, d.min(2)),
             14 => {
                 let one = |g: &mut Self| Some(g.any_ty(1, false)).filter(|t| g.heapless(t));
                 let (a, b) = (one(self), one(self));
@@ -168,17 +169,34 @@ impl Grow {
         Some(Stmt::Let { pat, ty: None, init: e, mutable: false, otherwise: Some(Block { stmts: vec![leave], tail: None }) })
     }
 
+    fn is_replaceable(&self, l: usize) -> bool {
+        let l = &self.f.locals[l];
+        l.writable && l.hidden == 0 && l.frozen == 0 && l.block == self.f.block && l.turn == self.f.turn && l.region == self.f.region && !self.p.views(&l.ty)
+    }
     fn revive(&mut self) -> Option<Stmt> {
-        let gone = self.f.visible.iter().copied().filter(|l| {
-            let l = &self.f.locals[*l];
-            l.state == State::Moved && l.writable && l.hidden == 0 && l.frozen == 0 && l.block == self.f.block && l.turn == self.f.turn && l.region == self.f.region && !self.p.views(&l.ty)
-        });
-        let gone: Vec<usize> = gone.collect();
+        let gone: Vec<usize> = self.f.visible.iter().copied().filter(|l| self.f.locals[*l].state == State::Moved && self.is_replaceable(*l)).collect();
         let l = self.d.maybe(&gone)?;
+        Some(self.fill(l))
+    }
+    fn refill(&mut self, out: &mut Vec<Stmt>, d: usize) -> Option<Stmt> {
+        let full: Vec<usize> = self.f.visible.iter().copied().filter(|l| self.movable(*l) && self.is_replaceable(*l)).collect();
+        let l = self.d.maybe(&full)?;
+        let init = self.taken(l);
+        let ty = init.ty.clone();
+        let mutable = self.d.chance(50);
+        let pat = if !mutable && self.d.chance(50) { self.pattern(&ty, &[], false, 2).0 } else { Pat::Bind(self.declare(&ty, if mutable { Bind::Var } else { Bind::Let }, vec![])) };
+        let mutable = mutable && matches!(pat, Pat::Bind(_));
+        out.push(Stmt::Let { pat, ty: None, init, mutable, otherwise: None });
+        for _ in 0..self.d.below(3) {
+            self.stmt(out, d.saturating_sub(1));
+        }
+        (self.f.locals[l].state == State::Moved && self.is_replaceable(l)).then(|| self.fill(l))
+    }
+    fn fill(&mut self, l: usize) -> Stmt {
         let ty = self.f.locals[l].ty.clone();
         let value = self.own(&ty, true, 1);
         self.f.locals[l].state = State::Live;
-        Some(Stmt::Assign { place: node(&ty, Kind::Local(l)), op: None, value })
+        Stmt::Assign { place: node(&ty, Kind::Local(l)), op: None, value }
     }
 
     fn assign(&mut self, d: usize) -> Option<Stmt> {
