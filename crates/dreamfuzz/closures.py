@@ -75,7 +75,7 @@ class Gen:
         self.all = set(self.numbers) | {x for x in DECLARED if self.r.random() < 0.55}
         self.readable, self.writable, self.was_read = set(self.all), set(), set()
         self.names = 0
-        self.closures = []
+        self.callable = []
         self.program = []
         self.build()
 
@@ -95,12 +95,20 @@ class Gen:
             return ("number", self.r.randint(-9, 9))
         if k < 0.65:
             return ("read", self.pick(*self.reads(names)))
+        if self.callable and k < 0.75:
+            return ("call", self.pick(*self.callable), self.value(names, depth + 1))
         if k < 0.95:
             return ("both", self.pick("+", "-", "*"), self.value(names, depth + 1), self.value(names, depth + 1))
         return ("if", self.value(names, depth + 1), self.value(names, depth + 1), self.value(names, depth + 1))
 
+    def quiet(self, names, depth=0):
+        callable, self.callable = self.callable, []
+        out = self.value(names, depth)
+        self.callable = callable
+        return out
+
     def claim(self, names):
-        kept = ("read", self.pick(*names)) if names and self.r.random() < 0.6 else self.value(names, 2)
+        kept = ("read", self.pick(*names)) if names and self.r.random() < 0.6 else self.quiet(names, 2)
         return (self.pick("==", "<=", ">=", "!=", ">"), ("read", self.pick(*self.reads(names))), kept)
 
     def steps(self, names, closures, depth, inside, count):
@@ -110,7 +118,8 @@ class Gen:
         k = self.r.random()
         if closures and k < 0.42:
             how = self.pick("call", "call", "call", "apply", "twice", "each", "deep")
-            return ("run", self.pick(*closures), how, self.value(names), self.value(names))
+            value = self.value if how == "call" else self.quiet
+            return ("run", self.pick(*closures), how, value(names), value(names))
         if k < 0.5:
             return ("print", self.value(names))
         if k < 0.53:
@@ -144,15 +153,17 @@ class Gen:
             self.readable = self.writable | below | self.all - taken
             self.was_read = set()
             own = ["x"]
+            self.callable = inner
             body = self.steps(own, inner, 1, True, self.r.randint(1, 4))
             closure = (name, body, self.value(own))
             owned[name] = self.writable | below
             shared[name] = (self.was_read - owned[name]).union(*(shared[c] for c in inner))
-            self.readable, self.writable = set(self.all), set()
+            self.readable, self.writable, self.callable = set(self.all), set(), roots
             if roots:
                 self.program += self.steps(names, roots, 0, False, self.r.randint(0, 2))
             self.program.append(("closure", closure))
             roots = [c for c in roots if c not in inner] + [name]
+            self.callable = roots
         self.program += self.steps(names, roots, 0, False, self.r.randint(3, 9))
         self.program += [("print", ("read", x)) for x in self.reads([])]
 
@@ -168,6 +179,8 @@ def spelled(e):
             return str(n) if n >= 0 else f"({n})"
         case ("read", x):
             return x
+        case ("call", f, a):
+            return f"{f}({spelled(a)})"
         case ("both", op, a, b):
             return f"({spelled(a)} {op}% {spelled(b)})"
         case ("if", c, a, b):
@@ -251,6 +264,8 @@ class Model:
                 return n
             case ("read", x):
                 return self.read(x, names)
+            case ("call", f, a):
+                return self.call(f, self.value(a, names))
             case ("both", op, a, b):
                 a, b = self.value(a, names), self.value(b, names)
                 return wrapped(a + b if op == "+" else a - b if op == "-" else a * b)

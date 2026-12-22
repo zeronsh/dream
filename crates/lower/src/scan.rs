@@ -129,8 +129,7 @@ pub fn stmt_children(s: &Stmt, f: &mut dyn FnMut(ExprId)) {
             }
         }
         StmtKind::Ghost(_) => {}
-        StmtKind::Expr(e) | StmtKind::Defer(e) | StmtKind::Expect(e) | StmtKind::Assert { cond: e, .. } | StmtKind::Provide { value: e, .. } => f(e),
-        StmtKind::Assume(_) => {}
+        StmtKind::Expr(e) | StmtKind::Defer(e) | StmtKind::Expect(e) | StmtKind::Assume(e) | StmtKind::Assert { cond: e, .. } | StmtKind::Provide { value: e, .. } => f(e),
     }
 }
 

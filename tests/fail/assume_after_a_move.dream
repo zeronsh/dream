@@ -1,0 +1,12 @@
+fn taken(move xs: Vec<i64>) -> usize { xs.len }
+
+fn main()
+    needs Out, Alloc
+{
+    let xs = [1, 2, 3].to_vec()
+    Out.println("{taken(move xs)}")
+    assume xs.len == 3
+    let rows = [[1], [2]].to_vec()
+    assume rows[0].len == 1
+    Out.println("{rows.len}")
+}

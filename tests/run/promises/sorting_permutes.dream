@@ -1,0 +1,230 @@
+struct Dice {
+    state: u64
+}
+
+impl Dice {
+    fn roll(mut self, sides: usize) -> usize
+        requires sides > 0
+        ensures result < sides
+    {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) as usize % sides
+    }
+}
+
+trait Item: Ord {
+    fn made(key: usize, id: usize) -> Self
+        needs Alloc
+    fn key(self) -> usize
+    fn id(self) -> usize
+}
+
+struct Wide {
+    key: u32,
+    rest: [u64; 5],
+    id: u32,
+}
+
+impl Eq for Wide {
+    fn eq(self, other: Wide) -> bool { self.key == other.key }
+}
+
+impl Ord for Wide {
+    fn cmp(self, other: Wide) -> Ordering { self.key.cmp(other.key) }
+}
+
+impl Item for Wide {
+    fn made(key: usize, id: usize) -> Wide {
+        Wide { key: key as u32, rest: [id as u64; 5], id: id as u32 }
+    }
+    fn key(self) -> usize { self.key as usize }
+    fn id(self) -> usize {
+        assert self.rest == [self.id as u64; 5]
+        self.id as usize
+    }
+}
+
+struct Named {
+    name: String,
+    id: usize,
+}
+
+impl Eq for Named {
+    fn eq(self, other: Named) -> bool { self.name.len == other.name.len }
+}
+
+impl Ord for Named {
+    fn cmp(self, other: Named) -> Ordering { self.name.len.cmp(other.name.len) }
+}
+
+impl Item for Named {
+    fn made(key: usize, id: usize) -> Named
+        needs Alloc
+    {
+        Named { name: "x".repeat(key % 50), id }
+    }
+    fn key(self) -> usize { self.name.len }
+    fn id(self) -> usize { self.id }
+}
+
+struct Small {
+    both: u32
+}
+
+impl Eq for Small {
+    fn eq(self, other: Small) -> bool { self.key() == other.key() }
+}
+
+impl Ord for Small {
+    fn cmp(self, other: Small) -> Ordering { self.key().cmp(other.key()) }
+}
+
+impl Item for Small {
+    fn made(key: usize, id: usize) -> Small {
+        Small { both: (key % 1000) as u32 << 16 | id as u32 }
+    }
+    fn key(self) -> usize { (self.both >> 16) as usize }
+    fn id(self) -> usize { (self.both & 0xffff) as usize }
+}
+
+fn filled<T: Item>(mut d: Dice, n: usize) -> Vec<T>
+    needs Alloc
+{
+    let shape = d.roll(6)
+    let step = d.roll(40) + 1
+    var out: Vec<T> = []
+    for i in 0..n {
+        let key = match shape {
+            0 => d.roll(1000)
+            1 => d.roll(4)
+            2 => i
+            3 => n - i
+            4 => i % step
+            _ => if d.roll(20) == 0 { d.roll(1000) } else { i }
+        }
+        out.push(T.made(key, i))
+    }
+    out
+}
+
+fn all_there<T: Item>(xs: [T], n: usize)
+    needs Alloc
+{
+    assert xs.len == n
+    var seen: Vec<bool> = [false; n]
+    for x in xs {
+        assert x.id() < n && !seen[x.id()]
+        seen[x.id()] = true
+    }
+}
+
+fn in_order<T: Item>(xs: [T], stable: bool) {
+    for i in 1..xs.len {
+        assert xs[i - 1].key() <= xs[i].key()
+        if stable && xs[i - 1].key() == xs[i].key() { assert xs[i - 1].id() < xs[i].id() }
+    }
+}
+
+fn any_order(mut d: Dice) -> Ordering {
+    match d.roll(3) {
+        0 => Less
+        1 => Equal
+        _ => Greater
+    }
+}
+
+fn orders<T: Item>(mut d: Dice, n: usize)
+    needs Alloc
+{
+    for how in 0..15usize {
+        var xs: Vec<T> = filled(mut d, n)
+        match how {
+            0 => {
+                xs.sort()
+                in_order(xs, true)
+            }
+            1 => {
+                xs.sort_by(|a, b| a.key().cmp(b.key()))
+                in_order(xs, true)
+            }
+            2 => {
+                xs.sort_by_key(|x| x.key())
+                in_order(xs, true)
+            }
+            3 => {
+                xs.sort_unstable_by(|a, b| a.key().cmp(b.key()))
+                in_order(xs, false)
+            }
+            4 => {
+                xs.sort_unstable()
+                in_order(xs, false)
+            }
+            5 if n > 0 => {
+                let at = d.roll(n)
+                xs.select(at)
+                for x in xs[..at] { assert x.key() <= xs[at].key() }
+                for x in xs[at..] { assert x.key() >= xs[at].key() }
+            }
+            6 => {
+                let limit = d.roll(1000)
+                let left = xs.partition(|x| x.key() < limit)
+                for x in xs[..left] { assert x.key() < limit }
+                for x in xs[left..] { assert x.key() >= limit }
+            }
+            7 => xs.sort_by(|_, _| any_order(mut d))
+            8 => xs.sort_by_key(|_| d.roll(9))
+            9 => xs.sort_unstable_by(|_, _| any_order(mut d))
+            10 => {
+                let left = xs.partition(|_| d.roll(2) == 0)
+                assert left <= n
+            }
+            11 => xs.sort_by(|_, _| Less)
+            12 => xs.sort_unstable_by(|_, _| Less)
+            13 => xs.sort_unstable_by(|a, b| b.id().cmp(a.id()).then(a.key().cmp(b.key())))
+            _ => xs.sort_by(|_, _| Greater)
+        }
+        all_there(xs, n)
+    }
+}
+
+fn numbers<T: Ord + Copy>(mut d: Dice, n: usize, made: fn(u64) -> T)
+    needs Alloc
+{
+    var xs: Vec<T> = []
+    let narrow = d.roll(2) == 0
+    for _ in 0..n {
+        let high = d.roll(0x8000_0000) as u64 << 33
+        xs.push(made(if narrow { d.roll(7) as u64 } else { high ^ d.roll(0x8000_0000) as u64 }))
+    }
+    let before = xs.clone()
+    xs.sort()
+    for i in 1..xs.len { assert xs[i - 1] <= xs[i] }
+    var i = 0usize
+    while i < xs.len {
+        let x = xs[i]
+        let there = xs.iter().filter(|y| y == x).count()
+        assert there == before.iter().filter(|y| y == x).count()
+        i += max(there, 1)
+    }
+    var again = before.clone()
+    again.sort_unstable()
+    assert again == xs
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var d = Dice { state: 7 }
+    for n in [0, 1, 2, 3, 7, 20, 33, 64, 150, 300] {
+        orders<Wide>(mut d, n)
+        orders<Named>(mut d, n)
+        orders<Small>(mut d, n)
+        numbers(mut d, n, |x| x as u8)
+        numbers(mut d, n, |x| x as i16)
+        numbers(mut d, n, |x| x as u32)
+        numbers(mut d, n, |x| x as i64)
+        numbers(mut d, n, |x| x)
+        numbers(mut d, n, |x| (x as i32, x as u8))
+    }
+    Out.println("nothing lost")
+}

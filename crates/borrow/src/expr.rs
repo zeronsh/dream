@@ -533,7 +533,11 @@ impl<'a> Checker<'a> {
                 self.must_hold = false;
                 self.learn(cond, true);
             }
-            StmtKind::Assume(_) => {}
+            StmtKind::Assume(cond) => {
+                self.must_hold = true;
+                self.expr(cond);
+                self.must_hold = false;
+            }
         }
         self.end_text(base, s.span);
     }

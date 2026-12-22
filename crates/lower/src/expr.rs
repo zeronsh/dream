@@ -1067,7 +1067,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.require(cond, code, None);
                 }
             }
-            StmtKind::Assume(_) | StmtKind::Ghost(_) => {}
+            StmtKind::Assume(cond) => {
+                let relied_on = self.cx.opts.contracts && !self.cx.opts.check_facts && !self.cx.opts.tests;
+                if !relied_on && crate::scan::runs(self.cx.p, self.cx.bodies, self.body(), cond, &mut vec![]) {
+                    let said = self.cx.sources.written(self.body().exprs[cond].span);
+                    self.require(cond, TrapCode::Assert, Some(&format!("`assume {said}` does not hold")));
+                }
+            }
+            StmtKind::Ghost(_) => {}
             StmtKind::Expect(e) => self.expect(e, s.span),
         }
     }

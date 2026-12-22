@@ -3,8 +3,15 @@ fn peek(xs: [i64], i: usize) -> i64 {
     xs[i]
 }
 
-fn main() needs Out {
+fn last(xs: [i64], i: usize) -> i64 {
+    assume i < old(xs.len)
+    xs[i]
+}
+
+fn main(args: [str])
+    needs Out
+{
     let xs = [1, 2, 3]
-    Out.println("{peek(xs, 2)}")
-    Out.println("{peek(xs, 3)}")
+    Out.println("{peek(xs, 2)} {last(xs, 2)}")
+    Out.println("{if args.len > 1 { peek(xs, 3) } else { last(xs, 3) }}")
 }

@@ -1,18 +1,36 @@
 $ run --accept-assume --interp assumed.dream
 undefined behaviour: out-of-bounds access: 8 bytes at offset 24 of a 24-byte allocation (Slot)
-in peek at assumed.dream:3:5
+in last at assumed.dream:8:5
     xs[i]
 in main
 --- output
-3
+3 3
 --- exit status 102
-$ run assumed.dream
-panic: index out of bounds at assumed.dream:3:5
-in peek(xs = [1, 2, 3], i = 3) at assumed.dream:3:5
-    xs[i]
-in main() at assumed.dream:9:19
-    Out.println("{peek(xs, 3)}")
+$ run --accept-assume --interp assumed.dream x
+panic: `assume i < xs.len` does not hold at assumed.dream:2:5
+in peek at assumed.dream:2:5
+    assume i < xs.len
+in main
+--- output
+3 3
+--- exit status 101
+$ run assumed.dream x
+panic: `assume i < xs.len` does not hold at assumed.dream:2:5
+in peek(xs = [1, 2, 3], i = 3) at assumed.dream:2:5
+    assume i < xs.len
+in main(args = [".dream/run/assumed", "x"]) at assumed.dream:16:37
+    Out.println("{if args.len > 1 { peek(xs, 3) } else { last(xs, 3) }}")
   xs = [1, 2, 3]
 --- output
-3
+3 3
+--- exit status 101
+$ run assumed.dream
+panic: index out of bounds at assumed.dream:8:5
+in last(xs = [1, 2, 3], i = 3) at assumed.dream:8:5
+    xs[i]
+in main(args = [".dream/run/assumed"]) at assumed.dream:16:58
+    Out.println("{if args.len > 1 { peek(xs, 3) } else { last(xs, 3) }}")
+  xs = [1, 2, 3]
+--- output
+3 3
 --- exit status 101
