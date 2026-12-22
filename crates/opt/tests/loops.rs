@@ -206,16 +206,17 @@ fn full_pipeline_run_twice_preserves_behaviour() {
 
 #[test]
 fn narrow_results_are_computed_in_narrow_lanes() {
-    let text = include_str!("loops/narrow.ir");
-    let m = parse::parse_module(text).unwrap();
-    for id in m.bodies.ids() {
+    let fills = parse::parse_module(include_str!("loops/low-bits.ir")).unwrap();
+    let m = parse::parse_module(include_str!("loops/narrow.ir")).unwrap();
+    let fills = ["fill_with_the_counter", "fill_with_a_shifted_counter"].map(|name| (&fills, fills.find(name).unwrap()));
+    for (m, id) in m.bodies.ids().map(|id| (&m, id)).chain(fills) {
         let name = &m.decls[id].name;
         let mut f = m.bodies[id].clone().unwrap();
-        dream_opt::loops::optimize(&mut f, &m);
+        dream_opt::loops::optimize(&mut f, m);
         f.compact();
         let wide = |ty: Type| ty.is_vector() && ty.is_int() && ty.scalar_bits() > 16;
         let vectors = f.values.iter().filter(|v| v.ty.is_vector()).count();
-        assert!(vectors > 0 && !f.values.iter().any(|v| wide(v.ty)), "@{name}:\n{}", print::function(Some(&m), name, &f));
+        assert!(vectors > 0 && !f.values.iter().any(|v| wide(v.ty)), "@{name}:\n{}", print::function(Some(m), name, &f));
     }
 }
 

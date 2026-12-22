@@ -290,7 +290,7 @@ fn widths(f: &Function, p: &Plan) -> (u32, u32) {
     };
     for &v in &p.need {
         if f.ty(v) != Type::B1 {
-            note(p.slim.get(&v).copied().unwrap_or(f.ty(v)));
+            note(p.slim.get(&v).map_or(f.ty(v), |s| s.lane));
         }
     }
     for m in p.mem.values() {
@@ -408,13 +408,14 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32) -> Work<'a> {
     for &v in &p.need {
         let ty = f.ty(v);
         if p.polys.contains_key(&v) {
-            r.alu(split(cpu, vf, ty.scalar_bytes()));
+            let lane = p.slim.get(&v).map_or(ty, |s| s.lane);
+            r.alu(split(cpu, vf, lane.scalar_bytes()));
             continue;
         }
         match f.values[v].def {
             Def::Inst(i, _) => {
                 let op = f.insts[i].op;
-                if let Some(&lane) = p.slim.get(&v) {
+                if let Some(lane) = p.slim.get(&v).map(|s| s.lane) {
                     let n = split(cpu, vf, lane.scalar_bytes());
                     match op {
                         Inst::Cast(o, _, a) if f.ty(a).scalar_bytes() < lane.scalar_bytes() => vector_op(&mut r, f, &Inst::Cast(o, lane, a), lane, vf),

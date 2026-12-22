@@ -1,0 +1,208 @@
+func @fill_with_the_counter(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v7 = iconst.i64 8
+  v8 = iconst.i64 31
+  v9 = iconst.i64 3
+  v90 = iconst.i32 5
+  v91 = iconst.i32 9
+  v92 = iconst.i32 65535
+  jump b1(v3)
+b1(v5: i64):
+  v6 = cmp.ult v5, v2
+  br v6, b2, b3
+b2:
+  v10 = trunc.i8 v5
+  v100 = addr v0 + v5 * 1 + 0
+  store v10, v100 + 0 align 1
+  v120 = add v5, v4
+  jump b1(v120)
+b3:
+  ret
+}
+
+func @fill_with_a_shifted_counter(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v7 = iconst.i64 8
+  v8 = iconst.i64 31
+  v9 = iconst.i64 3
+  v90 = iconst.i32 5
+  v91 = iconst.i32 9
+  v92 = iconst.i32 65535
+  jump b1(v3)
+b1(v5: i64):
+  v6 = cmp.ult v5, v2
+  br v6, b2, b3
+b2:
+  v10 = mul v5, v8
+  v11 = lshr v5, v7
+  v12 = add v10, v11
+  v13 = trunc.i8 v12
+  v100 = addr v0 + v5 * 1 + 0
+  store v13, v100 + 0 align 1
+  v120 = add v5, v4
+  jump b1(v120)
+b3:
+  ret
+}
+
+func @bits_above_the_lane(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v7 = iconst.i64 8
+  v8 = iconst.i64 31
+  v9 = iconst.i64 3
+  v90 = iconst.i32 5
+  v91 = iconst.i32 9
+  v92 = iconst.i32 65535
+  jump b1(v3)
+b1(v5: i64):
+  v6 = cmp.ult v5, v2
+  br v6, b2, b3
+b2:
+  v10 = mul v5, v8
+  v11 = lshr v10, v7
+  v12 = lshr v11, v9
+  v13 = add v12, v5
+  v14 = trunc.i8 v13
+  v100 = addr v0 + v5 * 1 + 0
+  store v14, v100 + 0 align 1
+  v120 = add v5, v4
+  jump b1(v120)
+b3:
+  ret
+}
+
+func @one_shift_two_widths(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v7 = iconst.i64 8
+  v8 = iconst.i64 31
+  v9 = iconst.i64 3
+  v90 = iconst.i32 5
+  v91 = iconst.i32 9
+  v92 = iconst.i32 65535
+  jump b1(v3)
+b1(v5: i64):
+  v6 = cmp.ult v5, v2
+  br v6, b2, b3
+b2:
+  v50 = addr v1 + v5 * 4 + 0
+  v10 = load.i32 v50 + 0 align 4
+  v11 = lshr v10, v90
+  v12 = trunc.i8 v11
+  v13 = trunc.i16 v11
+  v14 = lshr v10, v91
+  v15 = trunc.i8 v14
+  v16 = add v11, v14
+  v17 = trunc.i16 v16
+  v100 = addr v0 + v5 * 1 + 0
+  store v12, v100 + 0 align 1
+  v101 = addr v0 + v5 * 2 + 512
+  store v13, v101 + 0 align 2
+  v102 = addr v0 + v5 * 1 + 1024
+  store v15, v102 + 0 align 1
+  v103 = addr v0 + v5 * 2 + 1400
+  store v17, v103 + 0 align 2
+  v120 = add v5, v4
+  jump b1(v120)
+b3:
+  ret
+}
+
+func @signed_shift_of_a_sum(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v7 = iconst.i64 8
+  v8 = iconst.i64 31
+  v9 = iconst.i64 3
+  v90 = iconst.i32 5
+  v91 = iconst.i32 9
+  v92 = iconst.i32 65535
+  jump b1(v3)
+b1(v5: i64):
+  v6 = cmp.ult v5, v2
+  br v6, b2, b3
+b2:
+  v50 = addr v1 + v5 * 2 + 0
+  v10 = load.i16 v50 + 0 align 2
+  v11 = sext.i32 v10
+  v12 = trunc.i32 v5
+  v13 = add v11, v12
+  v14 = ashr v13, v90
+  v15 = xor v14, v12
+  v16 = trunc.i8 v15
+  v17 = trunc.i16 v14
+  v100 = addr v0 + v5 * 1 + 0
+  store v16, v100 + 0 align 1
+  v101 = addr v0 + v5 * 2 + 512
+  store v17, v101 + 0 align 2
+  v120 = add v5, v4
+  jump b1(v120)
+b3:
+  ret
+}
+
+func @counter_used_twice(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v7 = iconst.i64 8
+  v8 = iconst.i64 31
+  v9 = iconst.i64 3
+  v90 = iconst.i32 5
+  v91 = iconst.i32 9
+  v92 = iconst.i32 65535
+  jump b1(v3)
+b1(v5: i64):
+  v6 = cmp.ult v5, v2
+  br v6, b2, b3
+b2:
+  v10 = trunc.i16 v5
+  v11 = mul v5, v5
+  v100 = addr v0 + v5 * 2 + 0
+  store v10, v100 + 0 align 2
+  v101 = addr v0 + v5 * 8 + 512
+  store v11, v101 + 0 align 8
+  v120 = add v5, v4
+  jump b1(v120)
+b3:
+  ret
+}
+
+func @shift_then_least(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v7 = iconst.i64 8
+  v8 = iconst.i64 31
+  v9 = iconst.i64 3
+  v90 = iconst.i32 5
+  v91 = iconst.i32 9
+  v92 = iconst.i32 65535
+  jump b1(v3)
+b1(v5: i64):
+  v6 = cmp.ult v5, v2
+  br v6, b2, b3
+b2:
+  v50 = addr v1 + v5 * 1 + 0
+  v10 = load.i8 v50 + 0 align 1
+  v11 = zext.i32 v10
+  v12 = trunc.i32 v5
+  v13 = mul v11, v12
+  v14 = lshr v13, v90
+  v15 = umin v14, v92
+  v16 = trunc.i8 v15
+  v100 = addr v0 + v5 * 1 + 0
+  store v16, v100 + 0 align 1
+  v120 = add v5, v4
+  jump b1(v120)
+b3:
+  ret
+}

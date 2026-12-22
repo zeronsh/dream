@@ -122,7 +122,7 @@ pub struct Plan {
     pub live_out: Vec<(usize, LiveOut)>,
     pub resumed: Option<(usize, Cc, Value)>,
     pub cycles: f64,
-    pub slim: FxHashMap<Value, Type>,
+    pub slim: FxHashMap<Value, super::slim::Slim>,
 }
 
 impl Plan {

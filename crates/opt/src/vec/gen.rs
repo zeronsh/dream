@@ -32,7 +32,7 @@ pub(super) struct Gen<'a> {
     block_masks: FxHashMap<(Block, u32), Option<Parts>>,
     edge_masks: FxHashMap<(Block, Block, u32), Option<Parts>>,
     group_loads: FxHashMap<(u32, u32), Value>,
-    ivs: FxHashMap<Value, Parts>,
+    ivs: FxHashMap<(Value, Type), Parts>,
     red_acc: Vec<Acc>,
     rec_phi: FxHashMap<Value, Value>,
     overflow: FxHashMap<u32, Parts>,
@@ -172,17 +172,17 @@ impl Gen<'_> {
         r
     }
 
-    fn vector_iv(&mut self, v: Value) -> Parts {
-        if let Some(p) = self.ivs.get(&v) {
+    pub(super) fn vector_iv(&mut self, v: Value, ty: Type) -> Parts {
+        if let Some(p) = self.ivs.get(&(v, ty)) {
             return p.clone();
         }
-        let ty = self.f.ty(v);
         let (_, step) = self.p.polys[&v];
         let step = step.as_const().unwrap();
         let (count, lanes) = self.split(ty.scalar_bytes());
         let Def::Param(b, k) = self.f.values[v].def else { unreachable!() };
         let init = edge_args(self.f, self.p.shape.pre, b)[k as usize];
         let start = self.hoisted(|g| {
+            let init = if g.f.ty(init) == ty { init } else { g.ins(Inst::Cast(CastOp::Trunc, ty, init)) };
             let s = g.splat(init, lanes);
             let c = g.emit(|e| e.vconst(ty.vec(lanes), widen::steps_bytes(ty, lanes, 0, step)));
             g.ins(Inst::Bin(BinOp::Add, s, c))
@@ -199,7 +199,7 @@ impl Gen<'_> {
         let next = self.ins(Inst::Bin(BinOp::Add, phi, c));
         self.in_pre = was;
         self.set_next(phi, next);
-        self.ivs.insert(v, parts.clone());
+        self.ivs.insert((v, ty), parts.clone());
         parts
     }
 
@@ -218,7 +218,7 @@ impl Gen<'_> {
         } else if let Some(&(op, x, y)) = self.p.minmax.get(&v) {
             self.lanewise(&[x, y], |g, a| g.ins(Inst::Bin(op, a[0], a[1])))
         } else if self.p.polys.contains_key(&v) {
-            self.vector_iv(v)
+            self.vector_iv(v, ty)
         } else {
             match self.f.values[v].def {
                 Def::Param(b, k) if b == self.p.shape.header => self.header_vec(v, k),
