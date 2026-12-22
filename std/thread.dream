@@ -67,7 +67,9 @@ pub fn first_block() -> ptr<usize> {
 @internal
 pub fn start_thread(code: usize, arg: usize) -> bool {
     let block_at = room_within_limits()
-    block_at != 0 && begin_or_end(block_at, code, arg)
+    if block_at == 0 || !begin_or_end(block_at, code, arg) { return false }
+    sys.never_wait_for_thread(block_at)
+    true
 }
 
 @internal
@@ -139,8 +141,10 @@ fn take_room() -> usize {
         return fresh
     }
     let block = int_to_ptr<usize>(block_at)
-    let (stack_bytes, scratch_bytes) =
-        (block.add(STACK_SIZE_WORD).load(), block.add(STACK_SIZE_WORD + 1).load())
+    let (stack_bytes, scratch_bytes) = (
+        block.add(STACK_SIZE_WORD).load(),
+        block.add(STACK_SIZE_WORD + 1).load()
+    )
     for i in 0..KEPT_BYTES / 8 { block.add(i).store(0) }
     furnish(block_at, stack_bytes, scratch_bytes)
     block_at
@@ -166,6 +170,19 @@ fn give_room(block_at: usize) {
     first.add(ROOMS_WORD).store(block_at)
     atomic_store(count, count.load() + 1)
     end_turn(turn)
+}
+
+@internal
+pub fn give_up_rooms() {
+    let first = thread_ptr()
+    var at = first.add(ROOMS_WORD).load()
+    first.add(ROOMS_WORD).store(0)
+    first.add(ROOMS_COUNT_WORD).store(0)
+    while at != 0 {
+        let block = int_to_ptr<usize>(at)
+        at = block.add(NEXT_WORD).load()
+        unmap_memory(block.add(MAPPED_WORD).load(), block.add(MAPPED_WORD + 1).load())
+    }
 }
 
 fn furnish(block_at: usize, stack_bytes: usize, scratch_bytes: usize) {

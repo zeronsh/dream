@@ -512,7 +512,6 @@ pub fn start_thread(stack: usize, block: usize, code: usize, arg: usize) -> bool
         var id = [0usize]
         c_call("pthread_attr_init", about, 0, 0, 0, 0, 0)
         c_call("pthread_attr_setstack", about, stack, block - stack, 0, 0, 0)
-        c_call("pthread_attr_setdetachstate", about, if on_macos() { 2 } else { 1 }, 0, 0, 0, 0)
         let result = c_call(
             "pthread_create",
             addr_of_mut(mut id).address(),
@@ -827,9 +826,15 @@ pub fn stop_waiting_for_end(timer: usize) {
     }
 }
 
+pub fn never_wait_for_thread(block: usize) {
+    if on_macos() || on_libc() {
+        c_call("pthread_detach", int_to_ptr<usize>(block).add(21).load(), 0, 0, 0, 0, 0)
+    }
+}
+
 pub fn wait_for_thread(block: usize) {
     let words = int_to_ptr<usize>(block)
-    if on_macos() {
+    if on_macos() || on_libc() {
         c_call("pthread_join", words.add(21).load(), 0, 0, 0, 0, 0)
     } else {
         let running = words.add(17).cast<u32>()

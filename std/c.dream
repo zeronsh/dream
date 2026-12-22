@@ -13,7 +13,7 @@ use std.string.String
 use std.sync.{futex_wait, futex_wake}
 use std.sys
 use std.task.{is_alone, wait_through}
-use std.thread.start_thread
+use std.thread.{give_up_rooms, start_thread}
 use std.traits.Eq
 
 pub service Foreign {}
@@ -346,6 +346,7 @@ fn variables() -> (usize, usize) {
 foreign fn detach(block: ptr<usize>) {
     give_up_chunks()
     dismiss_helpers()
+    give_up_rooms()
     let start = block.add(11).load()
     let end = block.add(2).load() + sys.guard_bytes()
     let bytes = block.add(BYTES_WORD).load()
