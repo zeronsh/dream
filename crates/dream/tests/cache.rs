@@ -54,3 +54,33 @@ fn cached_builds_are_byte_identical_to_clean_ones() {
         std::fs::remove_dir_all(&bench.dir).unwrap();
     });
 }
+
+#[test]
+fn a_changed_ledger_or_proof_option_is_never_answered_by_an_earlier_build() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ledger");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("main.dream");
+    let ledger = dir.join("dream.assume");
+    std::fs::write(&source, "fn half(n: i64) -> i64 {\n    assume n >= 0\n    n / 2\n}\n\nfn main() needs Out {\n    Out.println(\"{half(4)}\")\n}\n").unwrap();
+    let build = |options: &[&str]| {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        let run = Command::new(env!("CARGO_BIN_EXE_dream")).arg("build").arg(&source).args(options).arg("--time").arg("-o").arg(dir.join("program")).output().unwrap();
+        let text = String::from_utf8_lossy(&run.stderr).into_owned();
+        (run.status.success(), text.contains("prove"), text)
+    };
+    let (accepted, _, text) = build(&["--accept-assume"]);
+    assert!(accepted && ledger.is_file(), "{text}");
+    let recorded = std::fs::read_to_string(&ledger).unwrap();
+    assert!(build(&[]).0);
+    let (accepted, compiled, _) = build(&[]);
+    assert!(accepted && !compiled, "an unchanged program is compiled again");
+    let (accepted, compiled, _) = build(&["--check-proofs"]);
+    assert!(accepted && compiled, "proofs that were asked for were not checked");
+    std::fs::remove_file(&ledger).unwrap();
+    let (accepted, _, text) = build(&[]);
+    assert!(!accepted && text.contains("E0709"), "{text}");
+    std::fs::write(&ledger, recorded).unwrap();
+    assert!(build(&[]).0);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

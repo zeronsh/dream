@@ -12,6 +12,7 @@ const TIMESTAMP_GRANULARITY: Duration = Duration::from_millis(20);
 pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
     let mut h = StableHasher::default();
     h.u64(o.command as u64).u64((o.engine == Engine::Optimizing) as u64).u64(o.strip as u64).u64(o.debug_info.map_or(2, |d| d as u64));
+    h.u64(o.check_all as u64).u64(o.check_proofs as u64).u64(o.accept_assume as u64);
     for path in [std::env::current_dir().ok()?.as_path(), root, output] {
         h.bytes(path.as_os_str().as_bytes());
     }
@@ -50,18 +51,17 @@ pub fn is_current(store: &Store, key: Hash128) -> bool {
     store.get(key).and_then(unchanged).unwrap_or(false)
 }
 
-pub fn record(store: &Store, key: Hash128, sources: &[Stamp], output: &Path) {
-    record_at(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default(), store, key, sources, output);
+pub fn record(store: &Store, key: Hash128, sources: &[Stamp], written: &[Stamp]) {
+    record_at(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default(), store, key, sources, written);
 }
 
-fn record_at(now: Duration, store: &Store, key: Hash128, sources: &[Stamp], output: &Path) {
+fn record_at(now: Duration, store: &Store, key: Hash128, sources: &[Stamp], written: &[Stamp]) {
     let settled = |s: &Stamp| s.state.is_none_or(|f| Duration::new(f.modified.0.max(0) as u64, f.modified.1 as u32) + TIMESTAMP_GRANULARITY < now);
     if !sources.iter().all(settled) {
         return;
     }
     let mut data = vec![];
-    sources.iter().for_each(|s| put_stamp(&mut data, s));
-    put_stamp(&mut data, &Stamp { path: output.into(), state: FileState::of(output) });
+    sources.iter().chain(written).for_each(|s| put_stamp(&mut data, s));
     store.put(key, &data);
 }
 
@@ -81,8 +81,8 @@ mod tests {
         let written = || FileState::of(&source).map(|f| Duration::new(f.modified.0 as u64, f.modified.1 as u32)).unwrap();
         let build = |after: Duration| {
             let store = Store::open(dir.join("store"), id);
-            let stamps = [&source, &absent].map(|p| Stamp { path: p.clone(), state: FileState::of(p) });
-            record_at(written() + after, &store, id, &stamps, &output);
+            let stamps = [&source, &absent].map(|p| Stamp::of(p));
+            record_at(written() + after, &store, id, &stamps, &[Stamp::of(&output)]);
             store.commit().unwrap();
         };
         let changes: [&dyn Fn(); 5] = [&|| write(&source, "same"), &|| write(&source, "longer text"), &|| std::fs::remove_file(&source).unwrap(), &|| write(&absent, ""), &|| write(&output, "other")];

@@ -50,6 +50,10 @@ fn mum(a: u64, b: u64) -> u64 {
     (r as u64) ^ (r >> 64) as u64
 }
 #[inline]
+fn mix(a: u64, b: u64) -> u64 {
+    mum(a, b) ^ a ^ b
+}
+#[inline]
 fn rd8(b: &[u8]) -> u64 {
     u64::from_le_bytes(b[..8].try_into().unwrap())
 }
@@ -87,13 +91,13 @@ pub fn hash_bytes_seeded(b: &[u8], seed: u64) -> u64 {
     } else {
         let mut p = b;
         while p.len() > 16 {
-            s = mum(rd8(p) ^ P1, rd8(&p[8..]) ^ s);
+            s = mix(rd8(p) ^ P1, rd8(&p[8..]) ^ s);
             p = &p[16..];
         }
         x = rd8(&b[n - 16..]);
         y = rd8(&b[n - 8..]);
     }
-    mum(P1 ^ n as u64, mum(x ^ P1, y ^ s))
+    mum(P1 ^ n as u64, mix(x ^ P1, y ^ s))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -140,5 +144,32 @@ impl StableHasher {
     }
     pub fn finish(&self) -> Hash128 {
         Hash128(mum(self.a ^ self.n, P0), mum(self.b ^ self.n, P1 ^ self.a))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_word_of_the_input_hides_the_others() {
+        let digest = |words: &[u64]| {
+            let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let mut h = StableHasher::default();
+            h.bytes(&bytes);
+            (h.finish(), hash_bytes(&bytes))
+        };
+        for special in [0, P0, P1, P2, P0 ^ P1, P0 ^ P2, P1 ^ P2, !0] {
+            for at in 0..6 {
+                for changed in (0..6).filter(|c| *c != at) {
+                    let mut words = [11, 22, 33, 44, 55, 66];
+                    words[at] = special;
+                    let before = digest(&words);
+                    words[changed] ^= 1 << 40;
+                    let after = digest(&words);
+                    assert!(before.0 != after.0 && before.1 != after.1, "{special:x} at {at} hides word {changed}");
+                }
+            }
+        }
     }
 }

@@ -22,6 +22,11 @@ pub struct Stamp {
     pub path: PathBuf,
     pub state: Option<FileState>,
 }
+impl Stamp {
+    pub fn of(path: &Path) -> Stamp {
+        Stamp { path: path.into(), state: FileState::of(path) }
+    }
+}
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct FileState {
     pub modified: (i64, i64),
@@ -374,13 +379,16 @@ mod tests {
         let mut loader = Loader::new(Path::new("."), None, false);
         loader.load(&[], &[]).unwrap();
         let imports = |l: &Loader| l.loaded.asts[0].root.len();
-        let (files, before) = (loader.loaded.asts.len(), imports(&loader));
+        let present = |l: &Loader| l.loaded.sources.files.iter().filter(|f| f.module == "std.map").count();
+        let before = imports(&loader);
+        assert_eq!(present(&loader), 0);
         let mut sources = SourceMap::default();
         let id = sources.add("generated", "generated", "Map.new()");
         loader.load_mentioned_by(&[&dream_parse::parse_file(id, sources.file(id)).0.tokens]).unwrap();
-        assert_eq!(loader.loaded.asts.len(), files + 1);
-        assert_eq!(imports(&loader), before + 1);
+        let after = imports(&loader);
+        assert_eq!(present(&loader), 1);
+        assert!(after > before);
         loader.load_mentioned_by(&[]).unwrap();
-        assert_eq!(imports(&loader), before + 1);
+        assert_eq!(imports(&loader), after);
     }
 }

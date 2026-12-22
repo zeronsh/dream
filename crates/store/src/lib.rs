@@ -11,9 +11,7 @@ use dream_base::{Hash128, StableHasher};
 #[repr(u8)]
 pub enum Kind {
     Build = 1,
-    Check = 2,
-    Expansion = 3,
-    Code = 4,
+    Code = 2,
 }
 
 pub fn key(kind: Kind, content: Hash128) -> Hash128 {
@@ -22,12 +20,12 @@ pub fn key(kind: Kind, content: Hash128) -> Hash128 {
     h.finish()
 }
 
-pub fn compiler_identity() -> Hash128 {
+pub fn compiler_identity() -> Option<Hash128> {
     use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata("/proc/self/exe").ok()?;
     let mut h = StableHasher::default();
-    if let Ok(m) = std::fs::metadata("/proc/self/exe") {
-        h.u64(m.mtime() as u64).u64(m.mtime_nsec() as u64).u64(m.size()).u64(m.ino());
-    }
+    h.u64(m.dev()).u64(m.ino()).u64(m.size());
+    h.u64(m.mtime() as u64).u64(m.mtime_nsec() as u64).u64(m.ctime() as u64).u64(m.ctime_nsec() as u64);
     h.str(env!("CARGO_PKG_VERSION"));
-    h.finish()
+    Some(h.finish())
 }

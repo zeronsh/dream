@@ -1,5 +1,5 @@
 use crate::cli::{Cache, Command, Emit, Engine, Options};
-use crate::modules::{FileState, Loaded, Loader, Stamp};
+use crate::modules::{Loaded, Loader, Stamp};
 use crate::timing::Timings;
 use crate::{EXIT_FAILURE, EXIT_INTERNAL, bench, diagnostics, fingerprint, format, generate, process};
 use dream_base::SourceMap;
@@ -114,7 +114,7 @@ enum Built {
 fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let project = Project::locate(o)?;
     let output = project.output(o);
-    let store = project.cache_directory(o).map(|d| Store::open(d.join("store"), dream_store::compiler_identity()));
+    let store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
     let build_key = if o.emit.is_empty() && !matches!(o.command, Command::Check | Command::Expand) { fingerprint::build_key(o, &project.file, &output) } else { None };
     if let (Some(store), Some(key)) = (&store, build_key)
         && fingerprint::is_current(store, key)
@@ -122,7 +122,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         return Ok(Built::Program(output));
     }
 
-    let root = Stamp { path: project.file.clone(), state: FileState::of(&project.file) };
+    let root = Stamp::of(&project.file);
     let files = project.files(o)?;
     let mut loader = Loader::new(&project.modules_root, project.std.clone(), o.check_all);
     timings.phase("parse", || loader.load(&files, &[]))?;
@@ -157,11 +157,16 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         return Ok(Built::Printed);
     }
     let mut loaded = loader.loaded;
-    if !build_program(o, &project.modules_root.join("dream.assume"), files.len(), &mut loaded, store.as_ref(), &output, timings)? {
+    let ledger = project.modules_root.join("dream.assume");
+    let read = Stamp::of(&ledger);
+    if !build_program(o, &ledger, files.len(), &mut loaded, store.as_ref(), &output, timings)? {
         return Ok(Built::Nothing);
     }
     if let (Some(store), Some(key)) = (store, build_key) {
-        fingerprint::record(&store, key, &loaded.stamps, &output);
+        let mut written = vec![Stamp::of(&output)];
+        let kept = Stamp::of(&ledger);
+        if kept == read { &mut loaded.stamps } else { &mut written }.push(kept);
+        fingerprint::record(&store, key, &loaded.stamps, &written);
         store.commit().map_err(|e| format!("cannot write the definition store: {e}"))?;
     }
     Ok(Built::Program(output))

@@ -22,7 +22,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     if only_prints {
         return Ok(ExitCode::SUCCESS);
     }
-    let store = if let Cache::At(directory) = &o.cache { Some(Store::open(directory.join("store"), dream_store::compiler_identity())) } else { None };
+    let store = if let Cache::At(directory) = &o.cache { dream_store::compiler_identity().map(|id| Store::open(directory.join("store"), id)) } else { None };
     let output = o.output.clone().unwrap_or_else(|| std::env::temp_dir().join(format!("dream-ir-{}", std::process::id())));
     generate::executable(o, &module, &SourceMap::default(), store.as_ref(), &output, &mut timings)?;
     if let Some(store) = store {
