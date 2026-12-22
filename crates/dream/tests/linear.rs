@@ -50,6 +50,10 @@ fn long_sum(n: usize) -> Files {
 fn long_condition(n: usize) -> Files {
     main_of("", &format!("    let x = seed == 9{}\n    Out.println(\"{{x}}\")\n", many(n, |i| format!(" || seed == {}", i * 3 + 11))))
 }
+fn long_condition_with_a_name(n: usize) -> Files {
+    let more = many(n, |i| if i % 2 == 0 { format!(" && v != {i}") } else { format!(" && other(v, {i})") });
+    main_of("fn other(a: u32, b: u32) -> bool { a != b }\n", &format!("    let x = Some(seed)\n    if x is Some(v){more} {{ Out.println(\"{{v}}\") }}\n"))
+}
 fn long_chain(n: usize) -> Files {
     let before = "@derive(Eq)\nstruct Number { v: u32 }\nimpl Number { fn next(self, by: u32) -> Number { Number { v: self.v +% by } } }\n";
     main_of(before, &format!("    let x = Number {{ v: seed }}{}\n    Out.println(\"{{x.v}}\")\n", many(n, |i| format!(".next({i})"))))
@@ -330,7 +334,7 @@ macro_rules! shapes {
 }
 const SHAPES: &[Shape] = &shapes! {
     long_comment 40000 line_comments 40000 long_text 20000 long_line 1000 long_names 200 interpolations 200 parts_of_one_text 300
-    long_sum 50 long_condition 50 long_chain 50 else_ifs 250 list_of_numbers 2000 local_list 1000
+    long_sum 50 long_condition 50 long_condition_with_a_name 50 long_chain 50 else_ifs 250 list_of_numbers 2000 local_list 1000
     small_functions 500 call_chain 500 constants 100 derived_records 50 fields_of_a_record 200 fields_read 300
     variants 300 arms_of_numbers 800 arms_of_texts 300 arms_of_texts_alike 200 arms_of_ranges 300 arms_within_ranges 300 arms_with_guards 300 guards_between_arms 200 guards_within_ranges 200 arms_of_pairs 400 columns_of_a_match 8 uses_of_the_next_module 50 modules 100
     locals 1000 shadowed 1000 inferred_later 500 blocks_in_a_row 600 loops 200
