@@ -1,7 +1,8 @@
 use crate::alias::{Place, Pointers, meet, overlap_for_sure};
-use crate::loops::edit::{Subst, replace_uses};
+use crate::loops::edit::{Subst, push_args, remove_params, replace_uses};
 use crate::pm::{Body, Change, Pass};
 use dream_base::{FxHashMap, FxHashSet, Span};
+use dream_ir::cfg::Cfg;
 use dream_ir::*;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -14,13 +15,16 @@ const MOST_ACCESSES: usize = 512;
 const FEWEST_INT_LANES: usize = 4;
 const DEEPEST: u32 = 24;
 const PARTNERS: usize = 4;
+const PARAM_PARTNERS: usize = 6;
+const PARAM_DEPTH: u32 = 4;
 const BUDGET: usize = 40_000;
 const WORTH: f32 = 1.0;
+const FAR_APART: u32 = 160;
 
 fn run(body: &mut Body) -> Change {
     let cfg = body.cfg();
     let f = &body.f;
-    let seeds = |b: Block| f.blocks[b].insts.iter().filter(|i| matches!(f.insts[**i].op, Inst::Store(v, ..) if packable(f.ty(v))) || is_slow(&f.insts[**i].op)).nth(1).is_some();
+    let seeds = |b: Block| turning(f, &cfg, b).is_some() || f.blocks[b].insts.iter().filter(|i| matches!(f.insts[**i].op, Inst::Store(v, ..) if packable(f.ty(v))) || is_slow(&f.insts[**i].op)).nth(1).is_some();
     let blocks: Vec<Block> = cfg.rpo.iter().copied().filter(|b| f.blocks[*b].insts.len() <= LARGEST_BLOCK && seeds(*b)).collect();
     if blocks.is_empty() {
         return Change::None;
@@ -33,13 +37,14 @@ fn run(body: &mut Body) -> Change {
         f.term_operands(&f.blocks[b].term, |v| uses[v.0 as usize] += 1);
     }
     let pointers = Pointers::compute(f, &cfg, body.cx);
-    let plans: Vec<(Block, Packs)> = blocks.into_iter().filter_map(|b| Some((b, plan(f, &pointers, &uses, b)?))).collect();
+    let mut notes = Notes { lanes: vec![(u32::MAX, 0); f.values.len()], marks: vec![Mark::default(); f.values.len()], turn: 0 };
+    let plans: Vec<(Block, Packs)> = blocks.into_iter().filter_map(|b| Some((b, plan(f, &mut notes, &pointers, &uses, b, turning(f, &cfg, b))?))).collect();
     if plans.is_empty() {
         return Change::None;
     }
     let mut with = Subst::default();
     for (b, p) in &plans {
-        emit(&mut body.f, *b, p, &mut with);
+        emit(&mut body.f, *b, p, &cfg.preds[*b], &mut with);
     }
     replace_uses(&mut body.f, cfg.rpo.iter().copied(), &with);
     Change::Insts
@@ -47,6 +52,21 @@ fn run(body: &mut Body) -> Change {
 
 fn packable(ty: Type) -> bool {
     !ty.is_vector() && ty != Type::B1 && (ty.is_int() || ty.is_float())
+}
+fn turning(f: &Function, cfg: &Cfg, b: Block) -> Option<Vec<Value>> {
+    let params = &f.blocks[b].params;
+    let preds = &cfg.preds[b];
+    let twice = |p: &Block| preds.iter().filter(|q| *q == p).count() != 1;
+    if !preds.contains(&b) || preds.iter().any(twice) || params.iter().filter(|p| f.ty(**p).is_float()).nth(1).is_none() || preds.iter().any(|p| matches!(f.blocks[*p].term, Term::Invoke { .. })) {
+        return None;
+    }
+    let before = cfg.rpo.iter().take_while(|x| **x != b);
+    (before.filter(|x| preds.contains(x)).count() == preds.len() - 1).then(|| given(f, b, b))
+}
+fn given(f: &Function, from: Block, to: Block) -> Vec<Value> {
+    let mut args = vec![];
+    f.successors(from, |t| if t.block == to { args = f.vals[t.args].to_vec() });
+    args
 }
 fn is_slow(op: &Inst) -> bool {
     matches!(op, Inst::Bin(BinOp::FDiv, ..) | Inst::Un(UnOp::FSqrt, _))
@@ -57,6 +77,7 @@ enum Kind {
     Op,
     Load,
     Store,
+    Param,
     Dropped,
 }
 
@@ -69,6 +90,7 @@ struct Node {
 }
 
 struct Packs {
+    params: Vec<Value>,
     nodes: Vec<Node>,
     order: Vec<u32>,
     insts: Vec<InstId>,
@@ -84,7 +106,34 @@ enum Source {
     Gather,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Mark {
+    turn: u32,
+    taken: u32,
+    wanted: bool,
+}
+struct Notes {
+    lanes: Vec<(u32, u32)>,
+    marks: Vec<Mark>,
+    turn: u32,
+}
+impl Notes {
+    fn lane(&self, v: Value) -> Option<(usize, usize)> {
+        let (n, k) = self.lanes[v.0 as usize];
+        (n != u32::MAX).then_some((n as usize, k as usize))
+    }
+    fn mark(&mut self, v: Value) -> &mut Mark {
+        let m = &mut self.marks[v.0 as usize];
+        if m.turn != self.turn {
+            *m = Mark { turn: self.turn, taken: 0, wanted: false };
+        }
+        m
+    }
+}
+
 struct Packer<'a> {
+    notes: &'a mut Notes,
+    known: Option<f32>,
     f: &'a Function,
     uses: &'a [u32],
     insts: &'a [InstId],
@@ -92,16 +141,30 @@ struct Packer<'a> {
     places: Vec<Option<(Place, bool)>>,
     deps: Vec<Vec<u32>>,
     nodes: Vec<Node>,
-    by_lanes: FxHashMap<Vec<Value>, usize>,
-    lane_of: FxHashMap<Value, (usize, usize)>,
     node_at: Vec<u32>,
     spent: usize,
     careful: bool,
+    again: Vec<Value>,
+    param: FxHashMap<Value, usize>,
+    inside: FxHashMap<Value, u32>,
 }
 
-fn plan(f: &Function, pointers: &Pointers, uses: &[u32], b: Block) -> Option<Packs> {
+enum Seed {
+    At(Vec<u32>),
+    Params(Vec<Value>),
+}
+
+fn plan(f: &Function, notes: &mut Notes, pointers: &Pointers, uses: &[u32], b: Block, again: Option<Vec<Value>>) -> Option<Packs> {
     let insts = &f.blocks[b].insts;
+    let mut inside: FxHashMap<Value, u32> = FxHashMap::default();
+    if again.is_some() {
+        insts.iter().for_each(|i| f.operands(&f.insts[*i].op, |v| *inside.entry(v).or_default() += 1));
+        f.term_operands(&f.blocks[b].term, |v| *inside.entry(v).or_default() += 1);
+    }
+    let params: &[Value] = if again.is_some() { &f.blocks[b].params } else { &[] };
     let mut p = Packer {
+        notes,
+        known: None,
         f,
         uses,
         insts,
@@ -109,25 +172,31 @@ fn plan(f: &Function, pointers: &Pointers, uses: &[u32], b: Block) -> Option<Pac
         places: vec![None; insts.len()],
         deps: vec![vec![]; insts.len()],
         nodes: vec![],
-        by_lanes: FxHashMap::default(),
-        lane_of: FxHashMap::default(),
         node_at: vec![u32::MAX; insts.len()],
         spent: 0,
         careful: false,
+        again: again.unwrap_or_default(),
+        param: params.iter().enumerate().map(|(k, v)| (*v, k)).collect(),
+        inside,
     };
     p.order_of_effects(pointers)?;
     p.stores();
+    p.params(params);
     p.slow();
     p.drop_stalled();
-    if p.nodes.iter().all(|n| n.kind != Kind::Op) {
-        return None;
-    }
     let mut scalars = FxHashSet::default();
-    if p.cost(Some(&mut scalars)) > -WORTH {
+    if p.nodes.iter().all(|n| n.kind != Kind::Op) || p.cost(Some(&mut scalars)) > -WORTH {
+        p.undo(0);
+    }
+    let urgent = p.ahead_of_slow();
+    if p.nodes.is_empty() && urgent.is_none() {
         return None;
     }
-    let order = p.schedule()?;
-    Some(Packs { nodes: p.nodes, order, insts: insts.clone(), scalars, lane_of: p.lane_of })
+    let order = p.schedule(&urgent.unwrap_or_default());
+    let lane_of = p.nodes.iter().flat_map(|n| &n.lanes).filter_map(|v| Some((*v, p.notes.lane(*v)?))).collect();
+    p.nodes.iter().flat_map(|n| &n.lanes).for_each(|v| p.notes.lanes[v.0 as usize] = (u32::MAX, 0));
+    let nodes = std::mem::take(&mut p.nodes);
+    Some(Packs { params: params.to_vec(), nodes, order: order?, insts: insts.clone(), scalars, lane_of })
 }
 
 impl Packer<'_> {
@@ -168,7 +237,26 @@ impl Packer<'_> {
         (accesses <= MOST_ACCESSES).then_some(())
     }
 
-    fn schedule(&self) -> Option<Vec<u32>> {
+    fn ahead_of_slow(&self) -> Option<FxHashSet<u32>> {
+        let slow: Vec<u32> = (0..self.insts.len() as u32).filter(|at| is_slow(&self.op(*at))).collect();
+        let (first, last) = (*slow.first()?, *slow.last()?);
+        if last - first < FAR_APART {
+            return None;
+        }
+        let mut urgent: FxHashSet<u32> = FxHashSet::default();
+        let mut open = slow;
+        while let Some(at) = open.pop() {
+            if urgent.insert(at) {
+                open.extend(&self.deps[at as usize]);
+                if let Some(n) = self.nodes.get(self.node_at[at as usize] as usize) {
+                    open.extend(&n.at);
+                }
+            }
+        }
+        Some(urgent)
+    }
+
+    fn schedule(&self, urgent: &FxHashSet<u32>) -> Option<Vec<u32>> {
         let n = self.insts.len();
         let unit = |at: u32| match self.node_at[at as usize] {
             u32::MAX => at as usize,
@@ -180,7 +268,7 @@ impl Packer<'_> {
         let mut edges: Vec<(u32, u32)> = vec![];
         for at in 0..n as u32 {
             let u = unit(at);
-            key[u] = key[u].max(at);
+            key[u] = key[u].max(at + if urgent.is_empty() || urgent.contains(&at) { 0 } else { n as u32 });
             for d in &self.deps[at as usize] {
                 let from = unit(*d);
                 if from == u {
@@ -191,7 +279,7 @@ impl Packer<'_> {
                 heads[from] = edges.len() as u32 - 1;
             }
         }
-        let units: Vec<usize> = (0..n).filter(|at| self.node_at[*at] == u32::MAX).chain((0..self.nodes.len()).filter(|k| self.nodes[*k].kind != Kind::Dropped).map(|k| n + k)).collect();
+        let units: Vec<usize> = (0..n).filter(|at| self.node_at[*at] == u32::MAX).chain((0..self.nodes.len()).filter(|k| !matches!(self.nodes[*k].kind, Kind::Dropped | Kind::Param)).map(|k| n + k)).collect();
         let mut ready: BinaryHeap<Reverse<(u32, u32)>> = units.iter().filter(|u| waits[**u] == 0).map(|u| Reverse((key[*u], *u as u32))).collect();
         let mut order = Vec::with_capacity(units.len());
         while let Some(Reverse((_, u))) = ready.pop() {
@@ -232,7 +320,7 @@ impl Packer<'_> {
             let mut k = 0;
             while k < all.len() {
                 let run = (k + 1..all.len()).take_while(|j| all[*j].0 == all[j - 1].0 + size).count() + 1;
-                let found = WIDTHS.iter().map(|w| (*w as i64 / size) as usize).find(|n| *n <= run && self.tree(all[k..k + n].iter().map(|s| s.1).collect()));
+                let found = WIDTHS.iter().map(|w| (*w as i64 / size) as usize).find(|n| *n <= run && self.tree(Seed::At(all[k..k + n].iter().map(|s| s.1).collect())));
                 k += found.unwrap_or(1);
             }
         }
@@ -258,7 +346,7 @@ impl Packer<'_> {
                 for t in 0..tries {
                     let Some(partners) = rest.get(t..t + lanes - 1) else { break };
                     let group: Vec<u32> = std::iter::once(first).chain(partners.iter().map(|k| open[*k])).collect();
-                    if self.tree(group.clone()) {
+                    if self.tree(Seed::At(group.clone())) {
                         open.retain(|at| !group.contains(at));
                         break;
                     }
@@ -266,45 +354,105 @@ impl Packer<'_> {
             }
         }
     }
+    fn params(&mut self, params: &[Value]) {
+        for ty in [Type::F64, Type::F32] {
+            let all: Vec<Value> = params.iter().copied().filter(|p| self.f.ty(*p) == ty).collect();
+            let lanes = (16 / ty.bytes()) as usize;
+            for k in 0..all.len() {
+                if self.taken(all[k]) {
+                    continue;
+                }
+                let tries = if lanes == 2 { PARAM_PARTNERS } else { 1 };
+                let groups = (0..tries).map_while(|t| Some([&all[k..=k], all.get(k + 1 + t..k + t + lanes)?].concat()));
+                let free = groups.filter(|g| g.iter().all(|v| !self.taken(*v)));
+                let score = |g: &Vec<Value>| (1..lanes).map(|n| self.fit(self.after(g[0]), self.after(g[n]), n as i64, PARAM_DEPTH)).sum::<u32>();
+                let best = free.map(|g| (score(&g), g)).reduce(|a, b| if b.0 > a.0 { b } else { a });
+                if let Some((_, best)) = best {
+                    self.tree(Seed::Params(best));
+                }
+            }
+        }
+    }
+    fn after(&self, param: Value) -> Value {
+        self.again[self.param[&param]]
+    }
     fn result_ty(&self, at: u32) -> Type {
         self.f.ty(self.f.insts[self.insts[at as usize]].first)
     }
 
-    fn tree(&mut self, at: Vec<u32>) -> bool {
+    fn taken(&self, v: Value) -> bool {
+        self.notes.lane(v).is_some()
+    }
+    fn claim(&mut self, lanes: &[Value]) {
+        let n = self.nodes.len() as u32;
+        lanes.iter().enumerate().for_each(|(k, v)| self.notes.lanes[v.0 as usize] = (n, k as u32));
+    }
+    fn start(&mut self, seed: &Seed) -> bool {
+        match seed {
+            Seed::At(at) => self.node(at.clone(), DEEPEST),
+            Seed::Params(lanes) => self.param_node(lanes),
+        }
+    }
+    fn try_out(&mut self, seed: &Seed) -> Option<f32> {
         if self.spent > BUDGET {
+            return None;
+        }
+        let (mark, before) = (self.nodes.len(), self.cost(None));
+        self.careful = false;
+        let made = self.start(seed);
+        let cost = self.cost(None);
+        self.undo(mark);
+        (made && cost <= before - WORTH).then_some(cost)
+    }
+    fn tree(&mut self, seed: Seed) -> bool {
+        if self.try_out(&seed).is_none() {
             return false;
         }
         let (mark, before) = (self.nodes.len(), self.cost(None));
-        for careful in [false, true] {
-            self.careful = careful;
-            let good = self.node(at.clone(), DEEPEST) && self.cost(None) <= before - WORTH;
-            if good && careful {
-                return true;
-            }
+        self.careful = true;
+        let good = self.start(&seed) && self.cost(None) <= before - WORTH;
+        if !good {
             self.undo(mark);
-            if !good {
-                break;
-            }
         }
-        false
+        good
     }
     fn undo(&mut self, mark: usize) {
         for n in self.nodes.drain(mark..) {
             n.at.iter().for_each(|at| self.node_at[*at as usize] = u32::MAX);
-            n.lanes.iter().for_each(|v| _ = self.lane_of.remove(v));
-            self.by_lanes.remove(&n.lanes);
+            n.lanes.iter().for_each(|v| self.notes.lanes[v.0 as usize] = (u32::MAX, 0));
         }
+        self.known = None;
     }
 
     fn value_node(&mut self, lanes: &[Value], depth: u32) {
-        if depth == 0 || self.spent > BUDGET || self.by_lanes.contains_key(lanes) {
+        if depth == 0 || self.spent > BUDGET || matches!(self.source(lanes, self.f.ty(lanes[0])), Source::Node(_)) {
             return;
         }
-        let Some(at) = lanes.iter().map(|v| self.local.get(v).copied()).collect::<Option<Vec<u32>>>() else { return };
+        let at = lanes.iter().map(|v| self.local.get(v).copied()).collect::<Option<Vec<u32>>>();
+        if at.is_none() && !lanes.iter().all(|v| self.param.contains_key(v)) {
+            return;
+        }
         let (mark, before) = (self.nodes.len(), self.cost(None));
-        if self.node(at, depth) && self.cost(None) >= before {
+        let made = match at {
+            Some(at) => self.node(at, depth),
+            None => self.param_node(lanes),
+        };
+        if made && self.cost(None) >= before {
             self.undo(mark);
         }
+    }
+
+    fn param_node(&mut self, lanes: &[Value]) -> bool {
+        let ty = self.f.ty(lanes[0]);
+        if !ty.is_float() || lanes.iter().enumerate().any(|(k, v)| self.f.ty(*v) != ty || self.taken(*v) || lanes[..k].contains(v)) {
+            return false;
+        }
+        self.known = None;
+        self.claim(lanes);
+        let again: Vec<Value> = lanes.iter().map(|v| self.after(*v)).collect();
+        self.nodes.push(Node { kind: Kind::Param, lanes: lanes.to_vec(), at: vec![], ty, parts: vec![again.clone()] });
+        self.value_node(&again, DEEPEST);
+        true
     }
 
     fn node(&mut self, at: Vec<u32>, depth: u32) -> bool {
@@ -313,16 +461,12 @@ impl Packer<'_> {
         for a in &at {
             self.node_at[*a as usize] = k as u32;
         }
-        for (n, v) in node.lanes.iter().enumerate().filter(|_| node.kind != Kind::Store) {
-            self.lane_of.insert(*v, (k, n));
-        }
-        if node.kind != Kind::Store {
-            self.by_lanes.insert(node.lanes.clone(), k);
-        }
+        self.known = None;
+        self.claim(&node.lanes);
         self.nodes.push(node);
         if self.careful {
             self.spent += self.insts.len() / 8 + 1;
-            if self.schedule().is_none() {
+            if self.schedule(&FxHashSet::default()).is_none() {
                 self.undo(k);
                 return false;
             }
@@ -415,10 +559,13 @@ impl Packer<'_> {
         if first == other {
             return 3;
         }
-        if let (Some(a), Some(b)) = (self.lane_of.get(&first), self.lane_of.get(&other)) {
+        if let (Some(a), Some(b)) = (self.notes.lane(first), self.notes.lane(other)) {
             if a.0 == b.0 && b.1 as i64 == a.1 as i64 + k {
                 return 5;
             }
+        }
+        if self.param.contains_key(&first) && self.param.contains_key(&other) {
+            return 1;
         }
         let f = self.f;
         let (Some(x), Some(y)) = (f.def_inst(first), f.def_inst(other)) else { return 0 };
@@ -439,65 +586,75 @@ impl Packer<'_> {
     }
 
     fn source(&self, lanes: &[Value], ty: Type) -> Source {
-        source(self.f, &self.by_lanes, &self.lane_of, &self.nodes, lanes, ty)
+        source(self.f, |v| self.notes.lane(v), &self.nodes, lanes, ty)
     }
 
     fn cost(&mut self, scalars: Option<&mut FxHashSet<Value>>) -> f32 {
+        if let (Some(known), None) = (self.known, &scalars) {
+            return known;
+        }
         let f = self.f;
         let mut total = 0.0;
-        let mut taken: FxHashMap<Value, u32> = FxHashMap::default();
-        let mut wanted: FxHashSet<Value> = FxHashSet::default();
         let mut seen: FxHashSet<&[Value]> = FxHashSet::default();
         self.spent += self.nodes.len();
+        self.notes.turn += 1;
         for n in self.nodes.iter().filter(|n| n.kind != Kind::Dropped) {
-            let wide = n.at.len() as u32 * n.ty.bytes() > 16;
+            let wide = n.at.len().max(n.lanes.len()) as u32 * n.ty.bytes() > 16;
             for (k, a) in n.at.iter().enumerate() {
                 let op = f.insts[self.insts[*a as usize]].op;
                 total -= weight(&op, n.ty, 1);
                 match op {
-                    Inst::Load(_, p, ..) if k > 0 => *taken.entry(p).or_default() += 1,
+                    Inst::Load(_, p, ..) if k > 0 => self.notes.mark(p).taken += 1,
                     Inst::Store(v, p, ..) => {
-                        *taken.entry(v).or_default() += 1;
-                        *taken.entry(p).or_default() += (k > 0) as u32;
+                        self.notes.mark(v).taken += 1;
+                        self.notes.mark(p).taken += (k > 0) as u32;
                     }
                     Inst::Load(..) => {}
-                    op => f.operands(&op, |v| *taken.entry(v).or_default() += 1),
+                    op => f.operands(&op, |v| self.notes.mark(v).taken += 1),
                 }
             }
-            total += weight(&f.insts[self.insts[n.at[0] as usize]].op, n.ty, n.at.len() as u32);
+            match n.at.first() {
+                Some(at) => total += weight(&f.insts[self.insts[*at as usize]].op, n.ty, n.at.len() as u32),
+                None => n.parts[0].iter().for_each(|v| self.notes.mark(*v).taken += 1),
+            }
             let int = n.ty.is_int();
             for lanes in &n.parts {
-                if !seen.insert(lanes) {
+                let from = self.source(lanes, n.ty);
+                if matches!(from, Source::Node(_) | Source::Const) || !seen.insert(lanes) {
                     continue;
                 }
-                total += match self.source(lanes, n.ty) {
+                total += match from {
                     Source::Node(_) | Source::Const => 0.0,
                     Source::Splat => {
-                        wanted.insert(lanes[0]);
+                        self.notes.mark(lanes[0]).wanted = true;
                         1.0 + int as u32 as f32
                     }
                     Source::Shuffle(..) => 1.0 + wide as u32 as f32,
                     Source::Gather => {
-                        wanted.extend(lanes);
+                        lanes.iter().for_each(|v| self.notes.mark(*v).wanted = true);
                         lanes.len() as f32 * if int { 1.5 } else { 1.0 } - !int as u32 as f32 + 2.0 * wide as u32 as f32
                     }
                 };
             }
         }
+        let mut alone = FxHashSet::default();
         for n in self.nodes.iter().filter(|n| n.kind != Kind::Dropped) {
             for (k, v) in n.lanes.iter().enumerate() {
-                if self.uses[v.0 as usize] > taken.get(v).copied().unwrap_or(0) {
-                    wanted.insert(*v);
+                let Mark { taken, wanted, .. } = *self.notes.mark(*v);
+                let inside = if self.again.is_empty() { self.uses[v.0 as usize] } else { self.inside.get(v).copied().unwrap_or(0) };
+                let near = wanted || inside > taken;
+                if scalars.is_some() && (near || self.uses[v.0 as usize] > taken) {
+                    alone.insert(*v);
                 }
-                if wanted.contains(v) {
+                if near {
                     total += (k > 0) as u32 as f32 + (k as u32 * n.ty.bytes() >= 16) as u32 as f32 + n.ty.is_int() as u32 as f32;
                 }
             }
         }
         if let Some(s) = scalars {
-            wanted.retain(|v| self.lane_of.contains_key(v));
-            *s = wanted;
+            *s = alone;
         }
+        self.known = Some(total);
         total
     }
 
@@ -508,10 +665,10 @@ impl Packer<'_> {
             n.kind = Kind::Dropped;
             for (v, at) in n.lanes.iter().zip(&n.at) {
                 self.node_at[*at as usize] = u32::MAX;
-                self.lane_of.remove(v);
+                self.notes.lanes[v.0 as usize] = (u32::MAX, 0);
             }
-            self.by_lanes.remove(&n.lanes);
         }
+        self.known = None;
     }
     fn stalls(&self, n: &Node) -> bool {
         let whole = |at: &[u32]| {
@@ -540,9 +697,11 @@ fn weight(op: &Inst, ty: Type, lanes: u32) -> f32 {
     }
 }
 
-fn source(f: &Function, by_lanes: &FxHashMap<Vec<Value>, usize>, lane_of: &FxHashMap<Value, (usize, usize)>, nodes: &[Node], lanes: &[Value], ty: Type) -> Source {
-    if let Some(k) = by_lanes.get(lanes) {
-        return Source::Node(*k);
+fn source(f: &Function, lane: impl Fn(Value) -> Option<(usize, usize)>, nodes: &[Node], lanes: &[Value], ty: Type) -> Source {
+    if let Some((n, 0)) = lane(lanes[0])
+        && nodes[n].lanes == lanes
+    {
+        return Source::Node(n);
     }
     if lanes.iter().all(|v| bits(f, *v).is_some()) {
         return Source::Const;
@@ -552,9 +711,9 @@ fn source(f: &Function, by_lanes: &FxHashMap<Vec<Value>, usize>, lane_of: &FxHas
     }
     let mut from: Vec<usize> = vec![];
     for v in lanes {
-        let Some((n, _)) = lane_of.get(v) else { return Source::Gather };
-        if !from.contains(n) {
-            from.push(*n);
+        let Some((n, _)) = lane(*v) else { return Source::Gather };
+        if !from.contains(&n) {
+            from.push(n);
         }
     }
     if from.len() > 2 || from.iter().any(|n| nodes[*n].lanes.len() != lanes.len() || nodes[*n].ty != ty) {
@@ -573,31 +732,66 @@ fn bits(f: &Function, v: Value) -> Option<u64> {
 
 struct Emitter<'a> {
     f: &'a mut Function,
+    b: Block,
     p: &'a Packs,
     out: Vec<InstId>,
     vectors: Vec<Value>,
     made: FxHashMap<Vec<Value>, Value>,
-    by_lanes: FxHashMap<Vec<Value>, usize>,
 }
 
-fn emit(f: &mut Function, b: Block, p: &Packs, with: &mut Subst) {
-    let by_lanes = p.nodes.iter().enumerate().filter(|(_, n)| n.kind != Kind::Dropped && n.kind != Kind::Store).map(|(k, n)| (n.lanes.clone(), k)).collect();
-    let mut e = Emitter { f, p, out: vec![], vectors: vec![Value::NONE; p.nodes.len()], made: FxHashMap::default(), by_lanes };
+fn emit(f: &mut Function, b: Block, p: &Packs, preds: &[Block], with: &mut Subst) {
+    let mut e = Emitter { f, b, p, out: vec![], vectors: vec![Value::NONE; p.nodes.len()], made: FxHashMap::default() };
+    (0..p.nodes.len()).filter(|k| p.nodes[*k].kind == Kind::Param).for_each(|k| e.param(k, with));
     for &u in &p.order {
         match (u as usize).checked_sub(p.insts.len()) {
             None => e.out.push(p.insts[u as usize]),
             Some(k) => e.node(k, with),
         }
     }
+    let carried: Vec<&Node> = p.nodes.iter().filter(|n| n.kind == Kind::Param).collect();
+    let span = p.insts.first().map_or(Span::NONE, |i| e.f.spans[*i]);
+    let again: Vec<Value> = carried.iter().map(|n| e.part(&n.parts[0], n.ty, span)).collect();
     let out = e.out;
     f.blocks[b].insts = out;
+    if carried.is_empty() {
+        return;
+    }
+    for &from in preds.iter().filter(|p| **p != b) {
+        let args = given(f, from, b);
+        let mut added = vec![];
+        for n in &carried {
+            let lanes: Vec<Value> = n.lanes.iter().map(|v| args[p.params.iter().position(|q| q == v).unwrap()]).collect();
+            let mut out = std::mem::take(&mut f.blocks[from].insts);
+            added.push(together(f, &mut out, &lanes, n.ty, span));
+            f.blocks[from].insts = out;
+        }
+        push_args(f, from, b, &added);
+    }
+    push_args(f, b, b, &again);
+    let gone: Vec<bool> = f.blocks[b].params.iter().map(|v| p.params.contains(v) && carried.iter().any(|n| n.lanes.contains(v))).collect();
+    remove_params(f, b, preds, &gone);
+}
+
+fn put(f: &mut Function, out: &mut Vec<InstId>, op: Inst, ty: Type, span: Span) -> Value {
+    let i = f.make_inst(op, &[ty], span);
+    out.push(i);
+    f.insts[i].first
+}
+
+fn together(f: &mut Function, out: &mut Vec<InstId>, lanes: &[Value], ty: Type, span: Span) -> Value {
+    let wide = ty.vec(lanes.len() as u32);
+    if let Some(known) = lanes.iter().map(|v| bits(f, *v)).collect::<Option<Vec<u64>>>() {
+        let c = f.consts.push(known.iter().flat_map(|k| k.to_le_bytes()[..ty.bytes() as usize].to_vec()).collect());
+        return put(f, out, Inst::Vconst(wide, c), wide, span);
+    }
+    let first = put(f, out, Inst::Splat(wide, lanes[0]), wide, span);
+    let others = if lanes.iter().all(|v| *v == lanes[0]) { &[] } else { &lanes[1..] };
+    others.iter().enumerate().fold(first, |acc, (k, x)| put(f, out, Inst::Insert(acc, *x, k as u8 + 1), wide, span))
 }
 
 impl Emitter<'_> {
     fn ins(&mut self, op: Inst, ty: Type, span: Span) -> Value {
-        let i = self.f.make_inst(op, &[ty], span);
-        self.out.push(i);
-        self.f.insts[i].first
+        put(self.f, &mut self.out, op, ty, span)
     }
 
     fn node(&mut self, k: usize, with: &mut Subst) {
@@ -634,14 +828,23 @@ impl Emitter<'_> {
             self.out.push(i);
             return;
         }
-        let v = self.ins(op, ty, span);
-        self.vectors[k] = v;
+        self.vectors[k] = self.ins(op, ty, span);
+        self.lanes_alone(k, span, with);
+    }
+    fn lanes_alone(&mut self, k: usize, span: Span, with: &mut Subst) {
+        let n = &self.p.nodes[k];
         for (at, lane) in n.lanes.iter().enumerate() {
             if self.p.scalars.contains(lane) {
-                let x = self.ins(Inst::Extract(v, at as u8), n.ty, span);
+                let x = self.ins(Inst::Extract(self.vectors[k], at as u8), n.ty, span);
                 with.insert(*lane, x);
             }
         }
+    }
+    fn param(&mut self, k: usize, with: &mut Subst) {
+        let n = &self.p.nodes[k];
+        self.vectors[k] = self.f.add_param(self.b, n.ty.vec(n.lanes.len() as u32));
+        let span = self.p.insts.first().map_or(Span::NONE, |i| self.f.spans[*i]);
+        self.lanes_alone(k, span, with);
     }
 
     fn part(&mut self, lanes: &[Value], ty: Type, span: Span) -> Value {
@@ -649,23 +852,13 @@ impl Emitter<'_> {
             return *v;
         }
         let wide = ty.vec(lanes.len() as u32);
-        let v = match source(self.f, &self.by_lanes, &self.p.lane_of, &self.p.nodes, lanes, ty) {
+        let v = match source(self.f, |v| self.p.lane_of.get(&v).copied(), &self.p.nodes, lanes, ty) {
             Source::Node(k) => return self.vectors[k],
-            Source::Const => {
-                let size = ty.bytes() as usize;
-                let data = lanes.iter().flat_map(|v| bits(self.f, *v).unwrap().to_le_bytes()[..size].to_vec()).collect();
-                let c = self.f.consts.push(data);
-                self.ins(Inst::Vconst(wide, c), wide, span)
-            }
-            Source::Splat => self.ins(Inst::Splat(wide, lanes[0]), wide, span),
+            Source::Const | Source::Splat | Source::Gather => together(self.f, &mut self.out, lanes, ty, span),
             Source::Shuffle(a, b) => {
                 let picks = lanes.iter().map(|v| self.p.lane_of[v]).map(|(n, k)| (k + if n == a { 0 } else { lanes.len() }) as u8).collect();
                 let c = self.f.consts.push(picks);
                 self.ins(Inst::Shuffle(self.vectors[a], self.vectors[b], c), wide, span)
-            }
-            Source::Gather => {
-                let first = self.ins(Inst::Splat(wide, lanes[0]), wide, span);
-                lanes.iter().enumerate().skip(1).fold(first, |acc, (k, x)| self.ins(Inst::Insert(acc, *x, k as u8), wide, span))
             }
         };
         self.made.insert(lanes.to_vec(), v);

@@ -172,3 +172,28 @@ b0:
   store v10, v0 + 0 align 8
   ret
 }
+
+func @carried_pair(v0: i64, v1: f64, v2: f64, v3: f64) -> f64 {
+b0:
+  v4 = iconst.i64 0
+  v5 = splat.f64x2 v1
+  v6 = insert v5, v2, 1
+  v7 = splat.f64x2 v2
+  v8 = insert v7, v1, 1
+  jump b1(v4, v6, v8)
+b1(v9: i64, v10: f64x2, v11: f64x2):
+  v12 = splat.f64x2 v3
+  v13 = fmul v11, v12
+  v14 = fadd v10, v13
+  v15 = fmul v14, v12
+  v16 = fsub v11, v15
+  v17 = extract v16, 0
+  v18 = extract v16, 1
+  v19 = iconst.i64 1
+  v20 = add v9, v19
+  v21 = cmp.slt v20, v0
+  br v21, b1(v20, v14, v16), b2
+b2:
+  v22 = fadd v17, v18
+  ret v22
+}
