@@ -495,7 +495,8 @@ impl Whole<'_> {
         }
         self.show();
         verify(|| dream_ir::verify::module(&module))?;
-        let optimized = image::within(Zone::Scratch, || generate::optimize(o, &mut module, timings, keep));
+        let apart = if keep { Zone::Scratch } else { image::current() };
+        let optimized = image::within(apart, || generate::optimize(o, &mut module, timings, keep));
         if o.emit.contains(&Emit::Checks) && o.engine == Engine::Optimizing {
             print!("{}", checks::remaining(&module, sources));
         }
@@ -513,7 +514,7 @@ impl Whole<'_> {
             generate::executable(o, &module, sources, None, output, timings)?;
             return Ok((Built::Counted(counters.run(output, &o.program_args, sources)?), Lowered::Nothing));
         }
-        let (program, code, pieces) = image::within(Zone::Scratch, || generate::executable(o, &module, sources, store, output, timings))?;
+        let (program, code, pieces) = image::within(apart, || generate::executable(o, &module, sources, store, output, timings))?;
         let lowered = match lowered {
             Some(lowered) if keep => Lowered::Program(Box::new(Generated { module, code, pieces, lowered, optimized })),
             lowered => {

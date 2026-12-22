@@ -153,9 +153,12 @@ unsafe fn refill(all: *mut Heaps, size: usize) -> *mut u8 {
     follow();
     let h = unsafe { &mut (*all).now };
     if h.left < size {
-        let chunk = |bytes: usize| unsafe { Layout::from_size_align_unchecked(bytes, STEP) };
-        let bytes = if h.zone == Zone::System { h.chunk.max(size) } else { ZONE_CHUNK };
-        let p = if h.zone == Zone::System { unsafe { System.alloc(chunk(bytes)) } } else { image::alloc(h.zone, chunk(bytes)) };
+        let (p, bytes) = if h.zone == Zone::System {
+            let bytes = h.chunk.max(size);
+            (unsafe { System.alloc(Layout::from_size_align_unchecked(bytes, STEP)) }, bytes)
+        } else {
+            image::alloc_chunk(h.zone, ZONE_CHUNK)
+        };
         if p.is_null() {
             return p;
         }

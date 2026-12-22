@@ -124,9 +124,12 @@ pub(crate) fn extend(p: *mut u8, old: usize, new: usize) -> bool {
 }
 
 const SIZE_CLASSES: usize = 4 * ZONE_BITS as usize;
-struct Spare([[*mut u8; SIZE_CLASSES]; ZONES]);
+struct Spare {
+    lists: [[*mut u8; SIZE_CLASSES]; ZONES],
+    open: [(*mut u8, usize); ZONES],
+}
 unsafe impl Send for Spare {}
-static SPARE: Mutex<Spare> = Mutex::new(Spare([[null_mut(); SIZE_CLASSES]; ZONES]));
+static SPARE: Mutex<Spare> = Mutex::new(Spare { lists: [[null_mut(); SIZE_CLASSES]; ZONES], open: [(null_mut(), 0); ZONES] });
 
 pub(crate) fn hold_spare<T>(run: impl FnOnce() -> T) -> T {
     let _held = SPARE.lock().unwrap_or_else(|e| e.into_inner());
@@ -135,9 +138,33 @@ pub(crate) fn hold_spare<T>(run: impl FnOnce() -> T) -> T {
 
 pub(crate) fn wipe_spare(zone: Zone) {
     let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
-    for (class, list) in spare.0[zone as usize - 1].iter_mut().enumerate() {
+    for (class, list) in spare.lists[zone as usize - 1].iter_mut().enumerate() {
         unsafe { crate::alloc::wipe_list(list, large_size(class)) };
     }
+    let (start, left) = std::mem::replace(&mut spare.open[zone as usize - 1], (null_mut(), 0));
+    if left > 0 {
+        unsafe { start.write_bytes(0, left) };
+    }
+}
+
+pub(crate) fn alloc_chunk(zone: Zone, wanted: usize) -> (*mut u8, usize) {
+    let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+    let Spare { lists, open } = &mut *spare;
+    let (at, left) = &mut open[zone as usize - 1];
+    if *left == 0 {
+        let first = large_class(wanted).0;
+        let Some((class, list)) = lists[zone as usize - 1].iter_mut().enumerate().skip(first).find(|(_, l)| !l.is_null()) else {
+            drop(spare);
+            return (alloc(zone, unsafe { Layout::from_size_align_unchecked(wanted, 16) }), wanted);
+        };
+        (*at, *left) = (*list, large_size(class));
+        *list = unsafe { *(*list as *mut *mut u8) };
+    }
+    let (start, size) = (*at, if *left < 2 * wanted { *left } else { wanted });
+    (*at, *left) = (unsafe { start.add(size) }, *left - size);
+    drop(spare);
+    unsafe { start.write_bytes(0, size) };
+    (start, size)
 }
 
 fn large_size(class: usize) -> usize {
@@ -152,7 +179,7 @@ pub(crate) fn alloc_large(zone: Zone, l: Layout) -> (*mut u8, bool) {
     let (class, size) = large_class(l.size());
     if l.align() <= PAGE {
         let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
-        let slot = &mut spare.0[zone as usize - 1][class];
+        let slot = &mut spare.lists[zone as usize - 1][class];
         let p = *slot;
         if !p.is_null() && p as usize % l.align() == 0 {
             *slot = unsafe { *(p as *mut *mut u8) };
@@ -167,7 +194,7 @@ pub(crate) fn free_large(p: *mut u8, size: usize) {
         return;
     }
     let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
-    let slot = &mut spare.0[zone as usize - 1][large_class(size).0];
+    let slot = &mut spare.lists[zone as usize - 1][large_class(size).0];
     unsafe { *(p as *mut *mut u8) = *slot };
     *slot = p;
 }
