@@ -200,6 +200,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.append_parts(parts);
             return Self::unit();
         }
+        if def == self.cx.lang.string_push_str
+            && let ExprKind::Interp { parts, scratch: true } = self.kind(args[1].value)
+            && let Some(room) = self.room_for(parts)
+            && self.is_place(args[0].value)
+        {
+            let text = self.argument(args[0].value, Mode::Mut);
+            self.append_to(text, parts, room);
+            return Self::unit();
+        }
         let mut ops = self.arguments(args);
         let aside = self.frames[self.fr].states;
         if aside {

@@ -227,6 +227,27 @@ pub fn fmt_to_string(start: ptr<u8>) -> String
     s
 }
 
+@lang("fmt.begin_in")
+@inline
+pub fn fmt_begin_in(mut text: Vec<u8>, room: usize) -> usize
+    needs Alloc
+{
+    text.reserve(room)
+    let t = thread_ptr()
+    let outer = t.add(WRITE_WORD).load()
+    t.add(WRITE_WORD).store(text.spare().address())
+    outer
+}
+
+@lang("fmt.end_in")
+@inline
+pub fn fmt_end_in(mut text: Vec<u8>, outer: usize) {
+    let t = thread_ptr()
+    let end = t.add(WRITE_WORD).load()
+    t.add(WRITE_WORD).store(outer)
+    text.len +%= end -% text.spare().address()
+}
+
 @lang("fmt.lit")
 @inline
 pub fn fmt_lit(mut out: Fmt, text: str) {

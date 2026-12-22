@@ -1,0 +1,54 @@
+struct Page {
+    text: String
+    lines: u64
+}
+
+fn grow(mut p: Page) -> u64
+    needs Alloc
+{
+    p.text.push_str("[{p.lines}]")
+    p.lines += 1
+    p.lines
+}
+
+fn sum(s: str) -> u64 {
+    var sum = 0u64
+    for b in s.bytes() { sum = (sum * 31 + b as u64) % 1000003 }
+    sum
+}
+
+fn grown()
+    needs Out, Alloc
+{
+    var s: String = "abcdefghijklmnopqrstuvwxyz"
+    for i in 0..12 {
+        let v = s.as_str()
+        s.push_str("{v[0..20]}-{i}-{v[v.len - 6..]}")
+    }
+    Out.println("{s}")
+    var t: String = "0123456789"
+    for i in 0..12 { t.push_str("{t}{i}") }
+    Out.println("{t.len} {sum(t)}")
+    var u: String = "start"
+    for i in 0..200 {
+        let v = u.as_str()
+        let first: view u8 = v.bytes()[0]
+        let end = v[v.len..]
+        u.push_str("{first},{end}{i:>3}")
+    }
+    Out.println("{u.len} {sum(u)}")
+    var p = Page { text: "page".to_string(), lines: 0 }
+    for i in 0..30 { p.text.push_str("<{grow(mut p)}|{p.text}>{i}"); if p.text.len > 5000 { break } }
+    Out.println("{p.text.len} {sum(p.text)}")
+    var all: Vec<String> = ["one".to_string(), "two".to_string()]
+    for i in 0..20 { all[i % 2].push_str("{all[0]}{all[1].len}") }
+    Out.println("{all[0].len} {sum(all[0])} {all[1].len} {sum(all[1])}")
+}
+
+fn main()
+    needs Out, Alloc
+{
+    grown()
+    provide Alloc = Heap {}
+    grown()
+}

@@ -1,0 +1,37 @@
+fn row(mut out: String, i: usize, name: str, on: bool, low: i64)
+    needs Alloc
+{
+    out.push_str("[{i}|{name}|{on}|{low}|{low:>30}|{i:08x}|{i:#b}|{'é'}]")
+}
+
+struct Page { title: String, lines: Vec<String> }
+
+fn main()
+    needs Alloc, Out
+{
+    var text = String.new()
+    for i in 0..3usize { row(mut text, i * 1000, "ab{i}", i % 2 == 0, i64.MIN + i as i64) }
+    Out.println("{text}")
+    text.push_str("{text.len} {text.len + 1}")
+    Out.println("{text.len} {text[text.len - 7..]}")
+    var page = Page { title: "t".to_string(), lines: [] }
+    for k in 0..4u8 {
+        page.lines.push(String.new())
+        page.lines[k as usize].push_str("{k}{page.title}")
+        page.title.push_str("{page.lines[k as usize]}{page.lines.len}")
+    }
+    Out.println("{page.title} {page.lines:?}")
+    var long = String.new()
+    var sum = 0u64
+    for i in 0..5000u64 {
+        long.push_str("{i},{i * i:x};")
+        long.push_str("{"é".repeat((i % 7) as usize)}")
+        long.push_str("{i % 3 == 0}{u64.MAX - i:>64}{i:é^64}")
+    }
+    for b in long.bytes() { sum = sum *% 31 +% b as u64 }
+    Out.println("{long.len} {sum} {long[long.len - 40..]}")
+    let nested: String = "{text.len}"
+    var tight = String.with_capacity(3)
+    tight.push_str("{nested}{nested}{nested}")
+    Out.println("{tight} {tight.len}")
+}

@@ -810,6 +810,8 @@ std.fmt.encode_utf8: inside(to, 1)
 std.fmt.encode_utf8: inside(to, 1)
 std.fmt.encode_utf8: inside(to, 1)
 std.fmt.fmt_end: ready(start, end -% ptr_to_int(start))
+std.fmt.fmt_end_in: Vec keeps `inside(ptr, cap) && len <= cap` when left
+std.fmt.fmt_end_in: Vec keeps `ready(ptr, len)` when left
 std.fmt.put_digits: inside(ptr_add(to, at -% 1), 1)
 std.fmt.put_digits: within(to, at -% 1)
 std.fmt.put_digits: within(to, at -% 2)

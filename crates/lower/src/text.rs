@@ -3,12 +3,15 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{List, Symbol};
-use dream_ir::{BinOp as B, CastOp, Inst, Mem, Type, Value};
+use dream_ir::{BinOp as B, CastOp, Cc, Inst, Mem, Type, Value};
 use dream_thir::*;
 
 const WRITE_WORD: i32 = 1;
 const OTHER_WORD: i32 = 6;
 const INLINE_LITERAL: usize = 32;
+const LONGEST_DECIMAL: usize = 21;
+const LONGEST_INT: usize = 80;
+const MOST_PADDING: u64 = 64;
 const KIND_SHIFT: u32 = 26;
 const KIND: u64 = 0xff << KIND_SHIFT;
 const ONLY_WHERE: u64 = 0x1f_ffff | 3 << 21 | KIND | 0xffff << 34;
@@ -91,6 +94,95 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
         self.flush(&mut w);
+    }
+    pub fn room_for(&mut self, parts: List<InterpPart>) -> Option<usize> {
+        let parts = &self.body().interp[parts];
+        if parts.iter().all(|p| matches!(p, InterpPart::Lit(_))) {
+            return None;
+        }
+        parts.iter().try_fold(0, |room, p| {
+            Some(room + match *p {
+                InterpPart::Lit(s) => s.as_str().len(),
+                InterpPart::Expr { value, spec, .. } => self.longest_text(value, spec)?,
+            })
+        })
+    }
+    fn longest_text(&mut self, value: ExprId, spec: Symbol) -> Option<usize> {
+        let plain = spec == dream_base::sym::EMPTY;
+        let mut ty = self.lay_of(value).ty;
+        while let TyKind::View(t) = ty.kind() {
+            ty = t;
+        }
+        match ty.kind() {
+            TyKind::Int(_) => {
+                let width = if plain { 0 } else { format_spec(spec.as_str())? >> 34 & 0xffff };
+                (width <= MOST_PADDING).then_some(if plain { LONGEST_DECIMAL } else { LONGEST_INT + width as usize * 4 })
+            }
+            TyKind::Bool if plain => Some("false".len()),
+            TyKind::Char if plain => Some(4),
+            TyKind::Str if plain => Some(0),
+            _ if plain && self.is_string(ty) => Some(0),
+            _ => None,
+        }
+    }
+    pub fn append_to(&mut self, text: Operand, parts: List<InterpPart>, room: usize) {
+        let mut pieces = self.pieces(parts);
+        if self.b.dead() {
+            return;
+        }
+        let mut texts = vec![];
+        for p in &mut pieces {
+            if let Piece::Value { op, .. } = p {
+                let is_text = self.hold(op);
+                if is_text && let Place::Val(v) = &op.place {
+                    texts.push((v[0], v[1]));
+                }
+            }
+        }
+        let mut room = self.b.i64(room as i64);
+        for (_, n) in &texts {
+            room = self.b.bin(B::Add, room, *n);
+        }
+        let (place, lay) = self.field(text.place, text.lay, 0);
+        let bytes = Operand { place, lay, mode: Mode::Mut };
+        let (count, unit) = (self.lay(Ty::USIZE), self.lay(Ty::UNIT));
+        let number = |v| Operand { place: Place::Val(Vals::of(&[v])), lay: count, mode: Mode::Read };
+        let out = self.frames[self.fr].out;
+        let (before, len, _) = self.elements(place, lay);
+        let outer = self.call_def(self.cx.lang.fmt_begin_in, &[], vec![bytes, number(room)], count, None, out);
+        if self.b.dead() {
+            return;
+        }
+        let outer = self.read(outer, count)[0];
+        let after = self.elements(place, lay).0;
+        for p in &mut pieces {
+            if let Piece::Value { op, .. } = p
+                && op.lay.ty == Ty::STR
+                && let Place::Val(v) = &op.place
+            {
+                let (at, n) = (v[0], v[1]);
+                let (from, to) = (self.b.cast(CastOp::PtrToInt, Type::I64, before), self.b.cast(CastOp::PtrToInt, Type::I64, at));
+                let from_start = self.b.bin(B::Sub, to, from);
+                let own = self.b.cmp(Cc::Ult, from_start, len);
+                let moved = self.b.addr(after, from_start, 1, 0);
+                op.place = Place::Val(Vals::of(&[self.b.select(own, moved, at), n]));
+            }
+        }
+        self.append(pieces);
+        self.call_def(self.cx.lang.fmt_end_in, &[], vec![bytes, number(outer)], unit, None, out);
+    }
+    fn hold(&mut self, op: &mut Operand) -> bool {
+        let (p, l) = self.through(op.place, op.lay);
+        let is_text = l.ty == Ty::STR || self.is_string(l.ty);
+        let (vals, lay) = if self.is_string(l.ty) {
+            let (p, l) = self.field(p, l, 0);
+            let (at, n, _) = self.elements(p, l);
+            (Vals::of(&[at, n]), self.lay(Ty::STR))
+        } else {
+            (self.read(p, l), l)
+        };
+        *op = Operand { place: Place::Val(vals), lay, mode: Mode::Read };
+        is_text
     }
     pub fn writer(&mut self) -> Writer {
         let thread = self.b.ins(Inst::ThreadPtr);
