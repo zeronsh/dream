@@ -17,7 +17,7 @@ struct Layout {
 
 @sealed
 pub struct BTree<K, V> {
-    root: usize = 0
+    entries: ptr<(K, V)> = int_to_ptr<(K, V)>(0)
     height: usize = 0
     len: usize = 0
 }
@@ -45,6 +45,10 @@ impl<K, V> BTree<K, V> {
     pub fn is_empty(self) -> bool {
         self.len == 0
     }
+    @inline
+    fn root(self) -> usize { self.entries.address() }
+    @inline
+    fn set_root(mut self, node: usize) { self.entries = int_to_ptr<(K, V)>(node) }
     @inline
     fn keys_at(node: usize) -> ptr<K> {
         int_to_ptr<K>(node)
@@ -125,16 +129,16 @@ impl<K, V> BTree<K, V> {
     }
     fn start(self) -> Path {
         var path = Path { steps: [Step { node: 0, index: 0 }; 24], depth: 0 }
-        if self.root != 0 { self.descend_first(mut path, self.root, 0) }
+        if self.root() != 0 { self.descend_first(mut path, self.root(), 0) }
         path
     }
     pub fn iter(self) -> Iter<(view K, view V)> {
         for pair in self.walk(self.start()) { yield pair }
     }
     pub fn rev(self) -> Iter<(view K, view V)> {
-        if self.root == 0 { return }
+        if self.root() == 0 { return }
         var path = Path { steps: [Step { node: 0, index: 0 }; 24], depth: 0 }
-        self.descend_last(mut path, self.root, 0)
+        self.descend_last(mut path, self.root(), 0)
         for pair in self.walk_back(path) { yield pair }
     }
     pub fn into_iter(move self) -> Iter<(K, V)> {
@@ -154,7 +158,7 @@ impl<K, V> BTree<K, V> {
     }
     pub fn last(self) -> Option<(view K, view V)> {
         if self.len == 0 { return None }
-        var node = self.root
+        var node = self.root()
         for _ in 0..self.height { node = Self.children_at(node).add(Self.count_at(node).load()).load() }
         let i = Self.count_at(node).load() - 1
         Some((Self.keys_at(node).add(i).peek(), Self.values_at(node).add(i).peek()))
@@ -162,8 +166,8 @@ impl<K, V> BTree<K, V> {
     pub fn clear(mut self)
         needs Alloc
     {
-        if self.root != 0 { Self.free_below(self.root, self.height) }
-        self.root = 0
+        if self.root() != 0 { Self.free_below(self.root(), self.height) }
+        self.set_root(0)
         self.height = 0
         self.len = 0
     }
@@ -220,8 +224,8 @@ impl<K: Ord, V> BTree<K, V> {
         (i, false)
     }
     fn find(self, key: view K) -> Option<ptr<V>> {
-        if self.root == 0 { return None }
-        var node = self.root
+        if self.root() == 0 { return None }
+        var node = self.root()
         var height = self.height
         loop {
             let (i, found) = Self.search(node, key)
@@ -246,17 +250,17 @@ impl<K: Ord, V> BTree<K, V> {
     pub fn insert(mut self, move key: K, move value: V) -> Option<V>
         needs Alloc
     {
-        if self.root == 0 { self.root = Self.new_node(true) }
+        if self.root() == 0 { self.set_root(Self.new_node(true)) }
         var old: Option<V> = None
-        if Self.insert_below(self.root, self.height, move key, move value, mut old) is Some(split) {
+        if Self.insert_below(self.root(), self.height, move key, move value, mut old) is Some(split) {
             let Split { key: middle, value: held, right } = move split
             let top = Self.new_node(false)
             Self.keys_at(top).store(move middle)
             Self.values_at(top).store(move held)
-            Self.children_at(top).store(self.root)
+            Self.children_at(top).store(self.root())
             Self.children_at(top).add(1).store(right)
             Self.count_at(top).store(1)
-            self.root = top
+            self.set_root(top)
             self.height += 1
         }
         if old.is_none() { self.len += 1 }
@@ -310,9 +314,9 @@ impl<K: Ord, V> BTree<K, V> {
     pub fn remove(mut self, key: view K) -> Option<V>
         needs Alloc
     {
-        if self.root == 0 { return None }
+        if self.root() == 0 { return None }
         var taken: Option<(K, V)> = None
-        if !Self.remove_below(self.root, self.height, key, mut taken) { return None }
+        if !Self.remove_below(self.root(), self.height, key, mut taken) { return None }
         self.shrink()
         let (_, value) = taken.take()?
         Some(move value)
@@ -321,9 +325,9 @@ impl<K: Ord, V> BTree<K, V> {
         needs Alloc
     {
         self.len -= 1
-        if Self.count_at(self.root).load() == 0 {
-            let old = self.root
-            self.root = if self.height == 0 { 0 } else { Self.children_at(old).load() }
+        if Self.count_at(self.root()).load() == 0 {
+            let old = self.root()
+            self.set_root(if self.height == 0 { 0 } else { Self.children_at(old).load() })
             Self.free_node(old, self.height == 0)
             if self.height > 0 { self.height -= 1 }
         }
@@ -332,7 +336,7 @@ impl<K: Ord, V> BTree<K, V> {
         needs Alloc
     {
         if self.len == 0 { return None }
-        let taken = Self.remove_first(self.root, self.height)
+        let taken = Self.remove_first(self.root(), self.height)
         self.shrink()
         Some(move taken)
     }
@@ -340,7 +344,7 @@ impl<K: Ord, V> BTree<K, V> {
         needs Alloc
     {
         if self.len == 0 { return None }
-        let taken = Self.remove_last(self.root, self.height)
+        let taken = Self.remove_last(self.root(), self.height)
         self.shrink()
         Some(move taken)
     }
@@ -459,8 +463,8 @@ impl<K: Ord, V> BTree<K, V> {
     }
     fn seek(self, key: view K, after: bool) -> Path {
         var path = Path { steps: [Step { node: 0, index: 0 }; 24], depth: 0 }
-        if self.root == 0 { return path }
-        var node = self.root
+        if self.root() == 0 { return path }
+        var node = self.root()
         for d in 0..self.height + 1 {
             let (i, found) = Self.search(node, key)
             path.steps[d] = Step { node, index: i }
@@ -525,8 +529,8 @@ impl<K: Clone, V: Clone> Clone for BTree<K, V> {
     fn clone(self) -> BTree<K, V>
         needs Alloc
     {
-        if self.root == 0 { return BTree {} }
-        BTree { root: Self.clone_below(self.root, self.height), height: self.height, len: self.len }
+        if self.root() == 0 { return BTree {} }
+        BTree { entries: int_to_ptr<(K, V)>(Self.clone_below(self.root(), self.height)), height: self.height, len: self.len }
     }
 }
 

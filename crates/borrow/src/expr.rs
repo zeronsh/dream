@@ -437,8 +437,11 @@ impl<'a> Checker<'a> {
                     let seen = self.service_views(used);
                     val.top = self.union(val.top, seen);
                 }
-                self.check_provided_memory(service, value, val.home);
+                let known = self.diags.len();
                 self.check_provided_sharing(service, value, val);
+                if self.diags.len() == known {
+                    self.check_provided_memory(service, value, val.home);
+                }
                 self.declare(handler, Cell { val, ..Cell::default() });
                 self.provides.push((service, handler));
             }
