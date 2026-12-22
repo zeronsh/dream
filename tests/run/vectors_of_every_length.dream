@@ -1,0 +1,53 @@
+fn floats<const N: usize>(a: [f32], b: [f32])
+    needs Alloc, Out
+    requires a.len >= N && b.len >= N && N >= 1 && N <= 8
+{
+    let x: Simd<f32, N> = Simd.load(a)
+    let y: Simd<f32, N> = Simd.load(b)
+    let one: Simd<f32, N> = Simd.splat(1.0)
+    Out.println("{x:?} {x + y:?} {x - y:?} {x * y:?} {x / y:?} {x.sum()} {x.min(y):?} {x.max(y):?}")
+    Out.println("{x.mul_add(y, one):?} {x.lanes_eq(y).mask()} {x.lanes_lt(y).mask()} {x.lanes_gt(y).mask()}")
+    Out.println("{x.lanes_lt(y).select(x, y):?} {x.lane(N - 1)} {x.with_lane(N / 2, 9.5):?}")
+    Out.println("{(x & y).sum()} {(x | y).sum()} {x.and_not(y).sum()} {(x ^ x).sum()}")
+    var out = [0f32; 16]
+    x.store(mut out[1..])
+    Out.println("{out:?}")
+}
+
+fn whole<T: Debug + Copy + Display, const N: usize>(a: [T], b: [T], at: usize)
+    needs Alloc, Out
+    requires a.len >= N && b.len >= N && N >= 1
+{
+    let x: Simd<T, N> = Simd.load(a)
+    let y: Simd<T, N> = Simd.load(b)
+    Out.println("{x:?} {x + y:?} {x - y:?} {x * y:?} {x / y:?} {x.sum()} {x.min(y):?} {x.max(y):?}")
+    Out.println("{x.lanes_eq(y).mask()} {x.lanes_lt(y).mask()} {x.lanes_gt(y).mask()} {x.mask()}")
+    Out.println("{x.lanes_lt(y).select(x, y):?} {x.lane(at % N)} {x.with_lane(at % N, b[0]):?}")
+    Out.println("{x & y:?} {x | y:?} {x.and_not(y):?} {x ^ y:?} {x.lanes_eq(x):?}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let a = [1.5f32, -2.0, 0.25, 8.0, 3.0, 3.0, -0.0, 7.0]
+    let b = [2.5f32, -3.0, 0.25, 4.0, 1.0, 5.0, 1.0, -7.0]
+    floats<2>(a, b)
+    floats<4>(a, b)
+    floats<8>(a, b)
+    let c = [200u8, 3, 7, 255, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    let d = [100u8, 3, 9, 1, 128, 2, 9, 4, 1, 6, 1, 8, 200, 10, 1, 2]
+    whole<u8, 2>(c, d, 5)
+    whole<u8, 4>(c, d, 5)
+    whole<u8, 8>(c, d, 5)
+    whole<u8, 16>(c, d, 5)
+    let e = [-200i16, 3, 7, 255, -1, 2, 3, 4]
+    let f = [100i16, 3, 9, -1, 128, 2, 9, 4]
+    whole<i16, 2>(e, f, 5)
+    whole<i16, 4>(e, f, 5)
+    whole<i16, 8>(e, f, 5)
+    let g = [-200i64, 3, 7, 255]
+    let h = [100i64, 3, 9, -1]
+    whole<i64, 2>(g, h, 5)
+    whole<i64, 4>(g, h, 5)
+    whole<i32, 2>([5, 6], [6, 6], 5)
+}
