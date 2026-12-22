@@ -1059,7 +1059,7 @@ impl<'a> Fcx<'a> {
         };
         let v = if el == NO { self.expr(v, NO) } else { self.expr_to(v, el) };
         let env = self.env();
-        let count = self.cx.const_arg(self.ast, env, n, Ty::USIZE, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) });
+        let count = self.cx.array_length(self.ast, env, n, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) });
         let el = self.body.exprs[v].ty;
         let array = self.push(ExprKind::Repeat(v, count), Ty::new(TyKind::Array(el, count)), span);
         self.repeated.push(array);

@@ -73,7 +73,7 @@ impl Cx<'_> {
             A::Slice(e) => Ty::slice(self.inner_ty(a, env, e, s, depth)),
             A::Array(e, n) => {
                 let el = self.inner_ty(a, env, e, s, depth);
-                let n = self.const_arg(a, env, n, Ty::USIZE, s);
+                let n = self.array_length(a, env, n, s);
                 Ty::new(TyKind::Array(el, n))
             }
             A::Tuple(ts) => {
@@ -493,6 +493,14 @@ impl Cx<'_> {
             return self.const_path(a, env, p, want, s).unwrap_or(Ty::ERROR);
         }
         match self.const_int(a, env, e, want, 0) {
+    pub fn array_length(&self, a: &Ast, env: TyEnv, e: ast::ExprId, s: &mut Sink) -> Ty {
+        let n = self.const_arg(a, env, e, Ty::USIZE, s);
+        if n.as_const().is_some_and(|n| n > i64::MAX as i128) {
+            s.diags.push(Diag::error("E0222", a.exprs[e].span, format!("an array has at most {} elements", i64::MAX)));
+            return Ty::ERROR;
+        }
+        n
+    }
             Ok(n) => self.const_of(n, want, span, s),
             Err(d) => {
                 s.diags.push(d);

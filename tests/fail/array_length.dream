@@ -1,0 +1,10 @@
+fn get(a: [(); 18446744073709551615], xs: [i64], i: usize) -> i64 {
+    xs[i]
+}
+
+fn main()
+    needs Out
+{
+    let a = [(); 9223372036854775807 + 1]
+    Out.println("{a.len}")
+}

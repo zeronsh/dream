@@ -215,6 +215,11 @@ where
 
     fn too_large(&mut self, l: Lay) {
         let t = self.cx.p.ty_str(l.ty);
+        if l.has_endless_array() {
+            self.errors += 1;
+            self.cx.error("E0222", self.b.span, format!("`{t}` holds an array of more than {MOST_ELEMENTS} elements"));
+            return self.b.trap(TrapCode::Unreachable);
+        }
         self.unsupported(&format!("`{t}`, a type of 2 GiB or more,"));
     }
     pub fn unsupported_vector(&mut self, l: Lay) {

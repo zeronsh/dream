@@ -1,0 +1,14 @@
+fn get<const N: usize>(a: [(); N], xs: [i64], i: usize) -> i64 {
+    if a.len > 9223372036854775807 { xs[i] } else { 0 }
+}
+
+fn made<const N: usize>(xs: [i64], i: usize) -> i64 {
+    get([(); N], xs, i)
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{made<4>([1, 2, 3], 1000000)}")
+    Out.println("{made<9223372036854775808>([1, 2, 3], 1000000)}")
+}

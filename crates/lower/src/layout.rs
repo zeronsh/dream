@@ -5,6 +5,7 @@ use dream_thir::reads::Reads;
 pub const MAX_COMPS: usize = 6;
 pub const WIDEST_VECTOR: u64 = 32;
 pub const TOO_LARGE: u64 = 1 << 31;
+pub const MOST_ELEMENTS: u64 = i64::MAX as u64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Comp {
@@ -78,6 +79,15 @@ impl Layout {
     }
     pub fn lazy(&self) -> bool {
         self.size == u64::MAX
+    }
+    pub fn has_endless_array(&self) -> bool {
+        let any = |fields: &[FieldLay]| fields.iter().any(|f| f.lay.has_endless_array());
+        match &self.kind {
+            Kind::Scalar => false,
+            Kind::Struct(fields) => any(fields),
+            Kind::Enum { variants, .. } => variants.iter().any(|v| any(&v.fields)),
+            Kind::Array { elem, count } => *count > MOST_ELEMENTS || elem.has_endless_array(),
+        }
     }
     pub fn n(&self) -> usize {
         self.comps.len()
@@ -238,7 +248,7 @@ pub fn structure(ty: Ty, fields: &[Lay]) -> Layout {
 }
 
 pub fn array(ty: Ty, elem: Lay, count: u64) -> Layout {
-    let size = elem.size.saturating_mul(count).min(TOO_LARGE);
+    let size = if count > MOST_ELEMENTS { TOO_LARGE } else { elem.size.saturating_mul(count).min(TOO_LARGE) };
     let mut l = empty(ty, elem.dead && count > 0);
     l.size = size;
     l.align = elem.align;
