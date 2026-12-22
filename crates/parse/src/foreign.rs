@@ -139,8 +139,14 @@ impl Parser<'_> {
         self.mention_once(line, d);
     }
     fn written(&self, from: usize, to: usize) -> String {
+        self.written_up_to(from, to, usize::MAX)
+    }
+    fn written_up_to(&self, from: usize, to: usize, most: usize) -> String {
         let mut out = String::new();
         for i in from..to.min(self.end) {
+            if out.len() > most {
+                break;
+            }
             let t = self.toks[i];
             if i > from && (t.ws || t.nl) {
                 out.push(' ');
@@ -164,7 +170,7 @@ impl Parser<'_> {
         out
     }
     fn short(&self, from: usize, to: usize, otherwise: &str) -> String {
-        let text = self.written(from, to);
+        let text = self.written_up_to(from, to, 40);
         if text.is_empty() || text.len() > 40 { otherwise.into() } else { text }
     }
     fn expression_start(&self, end: usize) -> usize {
