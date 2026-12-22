@@ -1,6 +1,7 @@
 use crate::driver::{Results, now};
 use crate::modules::{Loaded, Stamp};
 use crate::outline::Outline;
+use dream_base::alloc::with_room;
 use dream_base::{Diag, FxHashSet, Hash128, Span, Symbol};
 use dream_base::image::{self, Zone};
 use dream_base::kept::{self, Belongs, Restart};
@@ -114,10 +115,10 @@ impl Generated {
         module.bodies = Default::default();
         dream_base::alloc::start_afresh();
         lowered.gather();
-        gather(&mut module.decls);
-        gather(&mut module.globals);
-        gather(code);
-        gather(pieces);
+        module.decls.raw = with_room(module.decls.iter().cloned());
+        module.globals.raw = with_room(module.globals.iter().cloned());
+        *code = with_room(code.iter().cloned());
+        pieces.gather();
     }
 }
 
@@ -197,10 +198,6 @@ fn forget_old_states(directory: &Path, except: &Path) {
             let _ = std::fs::remove_file(path);
         }
     }
-}
-
-fn gather<T: Clone>(x: &mut T) {
-    *x = x.clone();
 }
 
 pub enum Loading {

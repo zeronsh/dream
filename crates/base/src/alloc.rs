@@ -58,6 +58,12 @@ pub fn start_afresh() {
     })
 }
 
+pub fn with_room<T>(all: impl ExactSizeIterator<Item = T>) -> Vec<T> {
+    let mut to = Vec::with_capacity(all.len() + all.len() / 16 + 64);
+    to.extend(all);
+    to
+}
+
 unsafe impl Send for Heap {}
 static LEFT: Mutex<Vec<Heap>> = Mutex::new(vec![]);
 

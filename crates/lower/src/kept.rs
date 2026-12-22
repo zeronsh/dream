@@ -2,6 +2,7 @@ use crate::cx::{ConstKey, Cx, Globals, LangIds, Part, Shared, StackNeeds, Tables
 use crate::entry::{self, Compiled};
 use crate::{Opts, run_queue};
 use dream_obj::Target;
+use dream_base::alloc::with_room;
 use dream_base::{BitSet, FxHashMap, FxHashSet, SourceMap};
 use dream_ir::*;
 use dream_thir::reads::{Read, Reads, What};
@@ -18,6 +19,8 @@ pub struct Kept {
     starts: Vec<u32>,
     names: FxHashSet<String>,
     written: FxHashMap<FuncId, usize>,
+    twins: Vec<FuncId>,
+    twin_names: FxHashSet<String>,
     dependents: Vec<(Read, Dependent)>,
 }
 
@@ -175,7 +178,7 @@ impl Checked {
 impl Kept {
     pub(crate) fn new(cx: Cx, n: Numbering) -> Kept {
         let Cx { shared, t, .. } = cx;
-        Kept { shared, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, names: FxHashSet::default(), written: n.written, dependents: vec![] }
+        Kept { shared, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![] }
     }
 
     pub fn settle(&mut self, module: &Module) {
@@ -196,7 +199,7 @@ impl Kept {
                 settled[f.0 as usize] = Some(*inst);
             }
         }
-        *table = settled.into_iter().map(|i| i.expect("every function has an instance")).collect();
+        *table = with_room(settled.into_iter().map(|i| i.expect("every function has an instance")));
         for shard in &mut self.t.insts {
             shard.get_mut().unwrap().retain(|_, id| of_func(*id).inspect(|f| *id = *f).is_some());
         }
@@ -222,9 +225,10 @@ impl Kept {
         needs.iter().filter_map(|(f, g)| Some((of_func(f)?, of_global(g)?))).for_each(|(f, g)| moved.add(f, g));
         *needs = moved;
 
-        let mut names = FxHashSet::default();
-        names.extend(module.decls.iter_enumerated().map(|(f, d)| d.name[..self.written.get(&f).copied().unwrap_or(d.name.len())].to_owned()));
-        self.names = names;
+        let own_name = |f: FuncId| &module.decls[f].name[..self.written.get(&f).copied().unwrap_or(module.decls[f].name.len())];
+        self.twin_names = self.written.keys().map(|f| own_name(*f).to_owned()).collect();
+        self.twins = module.decls.ids().filter(|f| self.twin_names.contains(own_name(*f))).collect();
+        self.names = module.decls.ids().map(|f| own_name(f).to_owned()).collect();
         self.depend();
     }
 
@@ -233,6 +237,8 @@ impl Kept {
         gather(&mut self.uses);
         gather(&mut self.starts);
         gather(&mut self.names);
+        gather(&mut self.twins);
+        gather(&mut self.twin_names);
     }
 
     fn depend(&mut self) {
@@ -278,6 +284,9 @@ impl Kept {
         let mut drop_inst = |cx: &Cx, f: FuncId, stale: &mut BitSet| {
             stale.insert(f.0 as usize);
             gone.insert(f.0 as usize);
+            if module.entry != Some(f) {
+                self.names.remove(&std::mem::take(&mut module.decls[f].name));
+            }
             let key = cx.inst_of(f).key;
             cx.t.insts[Tables::shard(&key)].lock().unwrap().remove(&key);
         };
@@ -286,7 +295,6 @@ impl Kept {
                 let f = FuncId(i as u32);
                 if headers.contains(&cx.inst_of(f).key.def) {
                     drop_inst(&cx, f, &mut stale);
-                    self.names.remove(&std::mem::take(&mut module.decls[f].name));
                 }
             }
         }
@@ -332,28 +340,30 @@ impl Kept {
         }
 
         let count = cx.inst_count();
-        let mut renamed = !self.written.is_empty();
+        let mut clashes = false;
         for i in old..count {
             let inst = cx.inst_of(FuncId(i as u32));
             let name = cx.name_of(&inst.key);
-            renamed |= !self.names.insert(name.clone());
+            clashes |= self.twin_names.contains(&name) || !self.names.insert(name.clone());
             let span = p.defs.get(inst.key.def).map_or(dream_base::Span::NONE, |d| d.span);
             module.decls.push(FuncDecl { name, sig: inst.abi.sig.clone(), attrs: inst.abi.attrs, span });
         }
         let mut order = None;
+        let mut renamed = false;
         {
             let globals = &cx.t.globals.lock().unwrap().list;
             let needs = cx.t.stack_needs.lock().unwrap().clone();
-            if renamed || with_order {
+            if clashes || with_order || !self.twins.is_empty() {
                 let uses = |f: FuncId| made.get(&f).map_or_else(|| self.of(f), |m| &m.uses);
                 order = Some(crate::order(root, count, globals, &needs, |f, work| work.extend_from_slice(uses(f))));
             }
-            if renamed {
-                let mut seen: FxHashMap<String, u32> = FxHashMap::default();
-                for &f in &order.as_ref()?.0 {
-                    let name = &mut module.decls[f].name;
-                    name.truncate(self.written.get(&f).copied().unwrap_or(name.len()));
-                    *name = entry::number(&mut seen, std::mem::take(name));
+            let mut seen: FxHashMap<String, u32> = FxHashMap::default();
+            for &f in order.iter().flat_map(|o| &o.0).filter(|f| clashes || self.twins.binary_search(f).is_ok()) {
+                let old = &module.decls[f].name;
+                let new = entry::number(&mut seen, old[..self.written.get(&f).copied().unwrap_or(old.len())].to_owned());
+                if *old != new {
+                    module.decls[f].name = new;
+                    renamed = true;
                 }
             }
         }

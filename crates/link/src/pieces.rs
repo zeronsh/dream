@@ -2,6 +2,7 @@ use crate::debug;
 use crate::image::{Reachable, reachable};
 use crate::lines::{Cursor, LineIndex, Position};
 use crate::{LinkError, Program};
+use dream_base::alloc::with_room;
 use dream_base::par::par_map;
 use dream_ir::{FuncDecl, FuncId, Sym};
 use dream_obj::{Arch, Code, RelocTarget};
@@ -318,6 +319,11 @@ impl Pieces {
         let mut pieces = Pieces { of, shapes, moved: vec![], stores, with_debug_info, numbers: None, live: Err(LinkError::NoEntry) };
         pieces.live = reachable(p, &pieces);
         pieces
+    }
+
+    pub fn gather(&mut self) {
+        let (of, shapes, stores) = (with_room(self.of.iter().cloned()), with_room(self.shapes.iter().copied()), with_room(self.stores.iter().cloned()));
+        *self = Pieces { of, shapes, stores, moved: self.moved.clone(), numbers: self.numbers.clone(), live: self.live.clone(), ..*self };
     }
 
     pub fn update(&mut self, p: &Program<'_>, again: &[FuncId], edits: &[Edit], renamed: bool, numbers: Option<Vec<u32>>) {
