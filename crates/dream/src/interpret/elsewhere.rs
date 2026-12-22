@@ -1,13 +1,13 @@
 use super::*;
 use std::collections::BTreeMap;
 use std::ffi::{CStr, OsStr};
-use std::fs::{DirBuilder, File, Metadata, OpenOptions, ReadDir};
+use std::fs::{DirBuilder, File, FileTimes, Metadata, OpenOptions, Permissions, ReadDir};
 use std::io::{Error, Read as _, Result, Seek as _, SeekFrom, Write as _};
 use std::iter::Peekable;
 use std::mem::ManuallyDrop;
 use std::os::fd::{FromRawFd, IntoRawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, DirEntryExt, FileExt, FileTypeExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, DirEntryExt, FileExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
@@ -23,6 +23,8 @@ const TOO_SMALL: i64 = -34;
 const SAME_ON_EVERY_SYSTEM: i32 = 34;
 const HERE: i64 = -100;
 const NOT_THROUGH_LINKS: i64 = 0x100;
+const LEFT_AS_IT_IS: i64 = (1 << 30) - 2;
+const REMOVES_A_FOLDER: i64 = 0x200;
 const DAY: Duration = Duration::from_secs(86400);
 const ENTRY_HEADER: usize = 19;
 
@@ -145,7 +147,29 @@ fn clock(which: i64, into: i64) -> i64 {
     put(into, [now.as_secs(), now.subsec_nanos() as u64]) as i64
 }
 
-pub fn really(n: i64, [a, b, c, d]: [i64; 4]) -> i64 {
+fn change_times(path: PathBuf, times: i64, how: i64) -> i64 {
+    if how & NOT_THROUGH_LINKS != 0 && path.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+        return NOT_OFFERED;
+    }
+    let [read, read_nanos, changed, changed_nanos] = unsafe { (times as *const [i64; 4]).read_unaligned() };
+    let time = |seconds: i64, nanos: i64| match seconds {
+        0.. => SystemTime::UNIX_EPOCH + Duration::new(seconds as u64, nanos as u32),
+        _ => SystemTime::UNIX_EPOCH - Duration::from_secs(seconds.unsigned_abs()) + Duration::from_nanos(nanos as u64),
+    };
+    let mut wanted = FileTimes::new();
+    if read_nanos != LEFT_AS_IT_IS {
+        wanted = wanted.set_accessed(time(read, read_nanos));
+    }
+    if changed_nanos != LEFT_AS_IT_IS {
+        wanted = wanted.set_modified(time(changed, changed_nanos));
+    }
+    number(File::open(path).and_then(|f| f.set_times(wanted)).map(|()| 0))
+}
+
+pub fn really(n: i64, given: &[i64]) -> i64 {
+    let mut all = [0; 4];
+    all.iter_mut().zip(given).for_each(|(a, b)| *a = *b);
+    let [a, b, c, d] = all;
     let filled = |at: i64, len: i64| unsafe { std::slice::from_raw_parts_mut(at as *mut u8, len as usize) };
     let there = |folder: i64, at: i64, act: &dyn Fn(PathBuf) -> i64| path_at(folder, at).map_or(BAD_FILE, act);
     match n {
@@ -173,6 +197,24 @@ pub fn really(n: i64, [a, b, c, d]: [i64; 4]) -> i64 {
             NOT_PERMITTED if p.symlink_metadata().is_ok_and(|m| m.is_dir()) => IS_A_FOLDER,
             r => r,
         }),
+        UNLINKAT => there(a, b, &|p| number(if c & REMOVES_A_FOLDER != 0 { std::fs::remove_dir(p) } else { std::fs::remove_file(p) }.map(|()| 0))),
+        FCHMOD => with_file(a, |f| f.set_permissions(Permissions::from_mode(b as u32)).map(|()| 0)),
+        SYMLINKAT => {
+            let target = Path::new(OsStr::from_bytes(unsafe { CStr::from_ptr(a as *const _) }.to_bytes()));
+            there(b, c, &|p| number(symlink(target, p).map(|()| 0)))
+        }
+        READLINKAT => there(a, b, &|p| {
+            number(p.read_link().map(|target| {
+                let name = target.as_os_str().as_bytes();
+                let size = name.len().min(d as usize);
+                filled(c, d)[..size].copy_from_slice(&name[..size]);
+                size as u64
+            }))
+        }),
+        LINK => there(HERE, a, &|from| there(HERE, b, &|to| number(std::fs::hard_link(&from, to).map(|()| 0)))),
+        FCHMODAT => there(a, b, &|p| number(std::fs::set_permissions(p, Permissions::from_mode(c as u32)).map(|()| 0))),
+        UTIMENSAT => there(a, b, &|p| change_times(p, c, d)),
+        FALLOCATE if b == 0 => with_file(a, |f| if f.metadata()?.len() < (c + d) as u64 { f.set_len((c + d) as u64) } else { Ok(()) }.map(|()| 0)),
         MKDIR => there(HERE, a, &|p| number(DirBuilder::new().mode(b as u32).create(p).map(|()| 0))),
         RMDIR => there(HERE, a, &|p| number(std::fs::remove_dir(p).map(|()| 0))),
         RENAME => there(HERE, a, &|from| there(HERE, b, &|to| number(std::fs::rename(&from, to).map(|()| 0)))),

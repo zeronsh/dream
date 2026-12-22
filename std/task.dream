@@ -1189,7 +1189,7 @@ fn close_queue(queue: usize) {
 }
 
 @internal
-pub fn rest(wait: u64)
+pub fn pause(wait: u64)
     fails Cancelled
 {
     let l = active_loop()
@@ -1392,7 +1392,7 @@ pub service Io {
         fails Cancelled
     {
         Io.start()
-        rest(max(wait.nanos, 1) as u64)?
+        pause(max(wait.nanos, 1) as u64)?
     }
     fn now() -> Instant {
         Io.start()

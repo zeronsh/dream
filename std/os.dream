@@ -17,7 +17,7 @@ use std.rt.{blamed, c_str, env_block, keep_blame, map_memory, unmap_memory}
 use std.str.is_utf8
 use std.string.String
 use std.sys
-use std.task.{forget_fd, has_tasks, rest, wait_for, works_alone}
+use std.task.{forget_fd, has_tasks, pause, wait_for, works_alone}
 use std.time.{Duration, Instant, Time}
 use std.vec.Vec
 
@@ -499,12 +499,12 @@ pub service Fs {
     {
         fail NotSupported
     }
-    fn with_temporary_dir<T, E>(body: once fn(str) -> T fails E, name: str = "dream") -> T
+    fn with_temporary_dir<T, E>(body: once fn(String) -> T fails E, name: str = "dream") -> T
         needs Alloc
         fails E, IoError
     {
         let folder = Fs.create_temporary_dir(name)?
-        let done = try body(folder)
+        let done = try body(folder.clone())
         Fs.remove_all(folder) else {}
         done?
     }
@@ -1315,10 +1315,10 @@ impl Fs for OsFs {
             retrying(|| sys.lock_file(file.fd as usize, lock_of(shared)))?
             return
         }
-        var pause = FIRST_PAUSE
+        var turn = FIRST_PAUSE
         while !self.try_lock(file, shared)? {
-            rest(pause)?
-            pause = min(pause * 2, LONGEST_PAUSE)
+            pause(turn)?
+            turn = min(turn * 2, LONGEST_PAUSE)
         }
     }
     fn try_lock(self, file: File, shared: bool) -> bool

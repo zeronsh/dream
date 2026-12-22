@@ -3,7 +3,7 @@ use std.os.{FileKind, Info, IoError, OsFs, PathBuffer, blame, check}
 use std.path.{file_name, join, parent}
 use std.rt.c_str
 use std.sys
-use std.task.{Channel, TaskIo, close_file, rest, wait_ready, wait_ready_within}
+use std.task.{Channel, TaskIo, close_file, pause, wait_ready, wait_ready_within}
 use std.time.{Duration, Time, millis, seconds}
 
 @derive(Eq, Debug)
@@ -374,7 +374,7 @@ impl Changes for ChangesByLooking {
             let any = !watching.waiting.is_empty()
             let calm = quiet.nanos <= 0 || watching.waiting.len == before
             if any && calm { return watching.take() }
-            rest(max(if any { quiet.nanos } else { self.every.nanos }, 1) as u64)?
+            pause(max(if any { quiet.nanos } else { self.every.nanos }, 1) as u64)?
         }
     }
 }

@@ -26,6 +26,7 @@ const FORK: i64 = 57;
 const EXIT: i64 = 60;
 const WAIT_FOR_CHILD: i64 = 61;
 const FCNTL: i64 = 72;
+const FLOCK: i64 = 73;
 const FSYNC: i64 = 74;
 const FDATASYNC: i64 = 75;
 const FTRUNCATE: i64 = 77;
@@ -35,12 +36,16 @@ const MKDIR: i64 = 83;
 const RMDIR: i64 = 84;
 const LINK: i64 = 86;
 const UNLINK: i64 = 87;
+const FCHMOD: i64 = 91;
+const STATFS: i64 = 137;
 const AFFINITY: i64 = 204;
 const GETDENTS: i64 = 217;
 const CLOCK_GETTIME: i64 = 228;
 const EXIT_GROUP: i64 = 231;
 const OPENAT: i64 = 257;
+const FCHOWNAT: i64 = 260;
 const NEWFSTATAT: i64 = 262;
+const UNLINKAT: i64 = 263;
 const LINKAT: i64 = 265;
 const SYMLINKAT: i64 = 266;
 const READLINKAT: i64 = 267;
@@ -49,10 +54,13 @@ const UTIMENSAT: i64 = 280;
 const FALLOCATE: i64 = 285;
 const PWRITEV: i64 = 296;
 const LIMITS: i64 = 302;
+const RENAMEAT2: i64 = 316;
 const GETRANDOM: i64 = 318;
 const MEMFD_CREATE: i64 = 319;
+const COPY_FILE_RANGE: i64 = 326;
 const RING_SETUP: i64 = 425;
 const SIZE_OF_STAT: i64 = 144;
+const SIZE_OF_SPACE: i64 = 120;
 const SIZE_OF_TIME: i64 = 16;
 const SIZE_OF_PART: i64 = 16;
 const PAST_THE_CACHE: i64 = 0o40000;
@@ -144,9 +152,17 @@ fn path(mem: &mut dyn HostMem, at: i64) -> Res<Vec<u8>> {
 fn into(mem: &mut dyn HostMem, at: i64, size: i64, call: impl FnOnce(i64) -> i64) -> Res<i64> {
     let mut bytes = vec![0u8; size.max(0) as usize];
     let n = call(bytes.as_mut_ptr() as i64);
-    let written = if size == SIZE_OF_STAT || size == SIZE_OF_TIME && n == 0 { bytes.len() } else { n.max(0) as usize };
-    if n >= 0 && written > 0 {
-        mem.write(at as u64, &bytes[..written.min(bytes.len())])?;
+    if n > 0 {
+        mem.write(at as u64, &bytes[..(n as usize).min(bytes.len())])?;
+    }
+    Ok(n)
+}
+
+fn facts(mem: &mut dyn HostMem, at: i64, size: i64, call: impl FnOnce(i64) -> i64) -> Res<i64> {
+    let mut bytes = vec![0u8; size as usize];
+    let n = call(bytes.as_mut_ptr() as i64);
+    if n == 0 {
+        mem.write(at as u64, &bytes)?;
     }
     Ok(n)
 }
@@ -157,17 +173,17 @@ impl Host for Terminal {
         all.iter_mut().zip(args).for_each(|(a, b)| *a = *b);
         let [n, a, b, c, d, e, f] = all;
         Ok(match n {
-            READ | PREAD | GETDENTS => into(mem, b, c, |p| really(n, [a, p, c, d]))?,
-            GETRANDOM => into(mem, a, b, |p| really(n, [p, b, c, 0]))?,
-            GETCWD => into(mem, a, b, |p| really(n, [p, b, 0, 0]))?,
-            FSTAT => into(mem, b, SIZE_OF_STAT, |p| really(n, [a, p, 0, 0]))?,
-            CLOCK_GETTIME => into(mem, b, SIZE_OF_TIME, |p| really(n, [a, p, 0, 0]))?,
+            READ | PREAD | GETDENTS => into(mem, b, c, |p| really(n, &[a, p, c, d]))?,
+            GETRANDOM => into(mem, a, b, |p| really(n, &[p, b, c]))?,
+            GETCWD => into(mem, a, b, |p| really(n, &[p, b]))?,
+            FSTAT => facts(mem, b, SIZE_OF_STAT, |p| really(n, &[a, p]))?,
+            CLOCK_GETTIME => facts(mem, b, SIZE_OF_TIME, |p| really(n, &[a, p]))?,
             WRITE | PWRITE => {
                 let bytes = mem.read(b as u64, c as u64)?;
                 if a == 2 {
                     self.open_line.set(!bytes.ends_with(b"\n"));
                 }
-                really(n, [a, bytes.as_ptr() as i64, c, d])
+                really(n, &[a, bytes.as_ptr() as i64, c, d])
             }
             WRITEV | PWRITEV => {
                 let mut bytes = vec![];
@@ -177,57 +193,74 @@ impl Host for Terminal {
                     let size = u64::from_le_bytes(mem.read(at + 8, 8)?.try_into().unwrap());
                     bytes.extend(mem.read(start, size)?);
                 }
-                really(if n == WRITEV { WRITE } else { PWRITE }, [a, bytes.as_ptr() as i64, bytes.len() as i64, d])
+                really(if n == WRITEV { WRITE } else { PWRITE }, &[a, bytes.as_ptr() as i64, bytes.len() as i64, d])
             }
             NANOSLEEP => {
                 let time = mem.read(a as u64, SIZE_OF_TIME as u64)?;
-                really(n, [time.as_ptr() as i64, 0, 0, 0])
+                really(n, &[time.as_ptr() as i64])
             }
             OPENAT => {
                 let name = path(mem, b)?;
                 if name.starts_with(ABOUT_THE_INTERPRETER) {
                     return Ok(NOT_THERE);
                 }
-                really(n, [a, name.as_ptr() as i64, c & !PAST_THE_CACHE, d])
+                really(n, &[a, name.as_ptr() as i64, c & !PAST_THE_CACHE, d])
             }
             NEWFSTATAT => {
                 let name = path(mem, b)?;
-                into(mem, c, SIZE_OF_STAT, |p| really(n, [a, name.as_ptr() as i64, p, d]))?
+                facts(mem, c, SIZE_OF_STAT, |p| really(n, &[a, name.as_ptr() as i64, p, d]))?
             }
             UNLINK | MKDIR | RMDIR => {
                 let name = path(mem, a)?;
-                really(n, [name.as_ptr() as i64, b, 0, 0])
+                really(n, &[name.as_ptr() as i64, b])
             }
             RENAME => {
                 let (from, to) = (path(mem, a)?, path(mem, b)?);
-                really(n, [from.as_ptr() as i64, to.as_ptr() as i64, 0, 0])
+                really(n, &[from.as_ptr() as i64, to.as_ptr() as i64])
             }
+            STATFS => {
+                let name = path(mem, a)?;
+                facts(mem, b, SIZE_OF_SPACE, |p| really(n, &[name.as_ptr() as i64, p]))?
+            }
+            UNLINKAT => {
+                let name = path(mem, b)?;
+                really(n, &[a, name.as_ptr() as i64, c])
+            }
+            FCHOWNAT => {
+                let name = path(mem, b)?;
+                really(n, &[a, name.as_ptr() as i64, c, d, e])
+            }
+            RENAMEAT2 => {
+                let (from, to) = (path(mem, b)?, path(mem, d)?);
+                really(n, &[a, from.as_ptr() as i64, c, to.as_ptr() as i64, e])
+            }
+            COPY_FILE_RANGE if b == 0 && d == 0 => really(n, &[a, b, c, d, e, f]),
             FCHMODAT => {
                 let name = path(mem, b)?;
-                really(n, [a, name.as_ptr() as i64, c, d])
+                really(n, &[a, name.as_ptr() as i64, c, d])
             }
             UTIMENSAT => {
                 let (name, times) = (path(mem, b)?, mem.read(c as u64, 2 * SIZE_OF_TIME as u64)?);
-                really(n, [a, name.as_ptr() as i64, times.as_ptr() as i64, d])
+                really(n, &[a, name.as_ptr() as i64, times.as_ptr() as i64, d])
             }
             READLINKAT => {
                 let name = path(mem, b)?;
-                into(mem, c, d, |p| really(n, [a, name.as_ptr() as i64, p, d]))?
+                into(mem, c, d, |p| really(n, &[a, name.as_ptr() as i64, p, d]))?
             }
             SYMLINKAT => {
                 let (target, name) = (path(mem, a)?, path(mem, c)?);
-                really(n, [target.as_ptr() as i64, b, name.as_ptr() as i64, 0])
+                really(n, &[target.as_ptr() as i64, b, name.as_ptr() as i64])
             }
             LINKAT => {
                 let (from, to) = (path(mem, b)?, path(mem, d)?);
-                really(LINK, [from.as_ptr() as i64, to.as_ptr() as i64, 0, 0])
+                really(LINK, &[from.as_ptr() as i64, to.as_ptr() as i64])
             }
-            CLOSE | SEEK | GETPID | FCNTL | FSYNC | FDATASYNC | FTRUNCATE | FALLOCATE => really(n, [a, b, c, d]),
+            CLOSE | SEEK | GETPID | FLOCK | FCHMOD | FCNTL | FSYNC | FDATASYNC | FTRUNCATE | FALLOCATE => really(n, &[a, b, c, d]),
             MMAP => {
                 let at = mem.alloc(b as u64, PAGE)?;
                 let mut bytes = vec![0; b as usize];
                 if e as i32 != -1 {
-                    really(PREAD, [e, bytes.as_mut_ptr() as i64, b, f]);
+                    really(PREAD, &[e, bytes.as_mut_ptr() as i64, b, f]);
                 } else if d & MAP_SHARED != 0 {
                     let mut shared = self.shared.borrow_mut();
                     shared.bytes.resize(bytes.len(), 0);
@@ -298,7 +331,7 @@ fn write_pending(machine: &Machine, base: u64) -> Option<()> {
     write_pending(machine, word(base)?)?;
     let pending = word(base + 8)?;
     let bytes = machine.read(Val::ptr(word(pending)?), word(pending + 8)?).ok()?.0;
-    really(WRITE, [1, bytes.as_ptr() as i64, bytes.len() as i64, 0]);
+    really(WRITE, &[1, bytes.as_ptr() as i64, bytes.len() as i64]);
     Some(())
 }
 
