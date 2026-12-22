@@ -1,0 +1,251 @@
+use crate::*;
+use dream_base::{IndexVec, Span};
+use dream_ir::{FuncAttrs, FuncId, Global, GlobalId, Sig, Sym};
+use dream_x64::obj::{RelocKind, RelocTarget};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+const EXIT: [u8; 7] = [0xb8, 231, 0, 0, 0, 0x0f, 0x05];
+const UD2: [u8; 2] = [0x0f, 0x0b];
+
+#[derive(Default)]
+struct Case {
+    module: Module,
+    code: Vec<Option<Code>>,
+    sources: SourceMap,
+}
+impl Case {
+    fn function(&mut self, name: &str, bytes: &[&[u8]]) -> FuncId {
+        self.code.push(Some(Code { bytes: bytes.concat(), frame_size: 8, ..Default::default() }));
+        let id = self.module.declare(name, Sig::default(), FuncAttrs::default());
+        self.module.entry.get_or_insert(id);
+        id
+    }
+    fn at(&mut self, f: FuncId) -> &mut Code {
+        self.code[f.0 as usize].as_mut().unwrap()
+    }
+    fn reloc(&mut self, f: FuncId, offset: u32, kind: RelocKind, target: RelocTarget, addend: i64) {
+        self.at(f).relocs.push(Reloc { offset, kind, target, addend });
+    }
+    fn link(&self, options: Options) -> Result<Vec<u8>, LinkError> {
+        let code: Vec<_> = self.code.iter().map(|c| c.as_ref().map(CodeRef::from)).collect();
+        link(&Program { module: &self.module, code: &code, sources: &self.sources }, options)
+    }
+    fn run(&self) -> (i32, String, String) {
+        self.run_with(Options::default())
+    }
+    fn run_with(&self, options: Options) -> (i32, String, String) {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let image = self.link(options).unwrap();
+        let path = std::env::temp_dir().join(format!("dream-link-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        write_executable(&path, &image).unwrap();
+        let mut result = Command::new(&path).output();
+        while result.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::ExecutableFileBusy) {
+            result = Command::new(&path).output();
+        }
+        std::fs::remove_file(&path).unwrap();
+        let Output { status, stdout, stderr } = result.unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        let code = status.code().unwrap_or_else(|| -status.signal().unwrap());
+        (code, String::from_utf8(stdout).unwrap(), String::from_utf8(stderr).unwrap())
+    }
+}
+
+fn mov_edi(v: u32) -> Vec<u8> {
+    [&[0xbf][..], &v.to_le_bytes()].concat()
+}
+
+#[test]
+fn exits_with_status() {
+    let mut c = Case::default();
+    c.function("main", &[&mov_edi(42), &EXIT]);
+    assert_eq!(c.run(), (42, "".into(), "".into()));
+    assert_eq!(c.run_with(Options { symbols: false, debug_info: false }).0, 42);
+    assert_eq!(c.run_with(Options { symbols: true, debug_info: true }).0, 42);
+    assert!(c.link(Options { symbols: false, debug_info: false }).unwrap().len() < 2500);
+}
+
+fn hello(kind: RelocKind) -> Case {
+    let mut c = Case::default();
+    let lea: &[u8] = if kind == RelocKind::Pc32 { &[0x48, 0x8d, 0x35, 0, 0, 0, 0] } else { &[0xbe, 0, 0, 0, 0, 0x66, 0x90] };
+    let f = c.function("main", &[lea, &mov_edi(1), &[0xba, 6, 0, 0, 0, 0xb8, 1, 0, 0, 0, 0x0f, 0x05, 0x31, 0xff], &EXIT]);
+    let g = c.module.globals.push(Global { name: "msg".into(), data: b"hello\n".into(), ..Default::default() });
+    let (at, addend) = if kind == RelocKind::Pc32 { (3, -4) } else { (1, 0) };
+    c.reloc(f, at, kind, RelocTarget::Sym(Sym::Global(g)), addend);
+    c
+}
+
+#[test]
+fn addresses_globals() {
+    assert_eq!(hello(RelocKind::Pc32).run(), (0, "hello\n".into(), "".into()));
+    assert_eq!(hello(RelocKind::Abs32).run(), (0, "hello\n".into(), "".into()));
+}
+
+#[test]
+fn reports_traps_with_positions() {
+    let mut c = Case::default();
+    let first: std::sync::Arc<str> = "abc\n  def\n\n".into();
+    c.sources.add("src/one.dream", "one", first);
+    let long = "x\n".repeat(1000) + "    boom";
+    let base = c.sources.files[0].text.len() as u32 + 2;
+    c.sources.add("two.dream", "two", long);
+    let positions = [(1, "src/one.dream:1:1"), (7, "src/one.dream:2:3"), (base + 2004, "two.dream:1001:5"), (6, "src/one.dream:2:2"), (0, ""), (base + 300, "two.dream:151:1")];
+    let reasons = ["index out of bounds", "integer overflow", "division by zero", "assertion failed", "entered unreachable code", "explicit panic"];
+    let codes = [TrapCode::Bounds, TrapCode::Overflow, TrapCode::DivZero, TrapCode::Assert, TrapCode::Unreachable, TrapCode::Panic];
+    for wanted in 0..positions.len() {
+        for in_second_function in [false, true] {
+            let mut c = Case { sources: c.sources.clone(), ..Default::default() };
+            let mut code = vec![0xeb, 0];
+            let mut traps = vec![];
+            for (i, (pos, _)) in positions.iter().enumerate() {
+                code.resize(code.len() + i * 90, 0x90);
+                if i == wanted {
+                    code.splice(0..2, [0xe9, 0, 0, 0, 0]);
+                    let distance = code.len() as i32 - 5;
+                    code[1..5].copy_from_slice(&distance.to_le_bytes());
+                    traps.iter_mut().for_each(|t: &mut (u32, TrapCode, Span)| t.0 += 3);
+                }
+                traps.push((code.len() as u32, codes[i], if *pos == 0 { Span::NONE } else { Span::new(*pos, *pos + 1) }));
+                code.extend(UD2);
+            }
+            let caller = in_second_function.then(|| c.function("start", &[&[0xe8, 0, 0, 0, 0]]));
+            let f = c.function("main", &[&code]);
+            c.at(f).traps = traps;
+            if let Some(caller) = caller {
+                c.reloc(caller, 1, RelocKind::Pc32, RelocTarget::Sym(Sym::Func(f)), -4);
+                c.at(caller).traps = vec![(4, TrapCode::Shift, Span::new(3, 4))];
+            }
+            let at = if positions[wanted].0 == 0 { String::new() } else { format!(" at {}", positions[wanted].1) };
+            assert_eq!(c.run(), (101, "".into(), format!("panic: {}{at}\n", reasons[wanted])));
+        }
+    }
+}
+
+#[test]
+fn hardware_division_trap() {
+    let mut c = Case::default();
+    let f = c.function("main", &[&[0x31, 0xc9, 0x31, 0xd2, 0xf7, 0xf1], &EXIT]);
+    c.at(f).traps = vec![(4, TrapCode::DivZero, Span::NONE)];
+    assert_eq!(c.run(), (101, "".into(), "panic: division by zero\n".into()));
+}
+
+#[test]
+fn stack_overflow_is_reported() {
+    let mut c = Case::default();
+    let f = c.function("main", &[&[0x50, 0xe8, 0, 0, 0, 0]]);
+    c.reloc(f, 2, RelocKind::Pc32, RelocTarget::Sym(Sym::Func(f)), -4);
+    assert_eq!(c.run(), (101, "".into(), "panic: stack overflow\n".into()));
+}
+
+#[test]
+fn stray_faults_are_reported() {
+    let mut c = Case::default();
+    c.function("main", &[&[0x31, 0xc0, 0x8b, 0x80, 0x34, 0x12, 0, 0]]);
+    let (status, _, err) = c.run();
+    assert_eq!(status, 128 + 11);
+    assert!(err.starts_with("fatal: signal 11 at pc 0x0000000000401") && err.ends_with("address 0x0000000000001234\n"), "{err}");
+    let mut c = Case::default();
+    c.function("main", &[&UD2]);
+    assert_eq!(c.run().0, 128 + 4);
+}
+
+#[test]
+fn thread_block_and_scratch_stack() {
+    let mut c = Case::default();
+    let load_block = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0];
+    let same_pointer = [0x48, 0x3b, 0x00, 0x75, 0x1b];
+    let touch_both_ends = [0x48, 0x8b, 0x48, 0x08, 0x48, 0x8b, 0x50, 0x10, 0xc6, 0x01, 0x07, 0xc6, 0x42, 0xff, 0x09];
+    let below_stack = [0x48, 0x3b, 0x60, 0x28, 0x76, 0x06];
+    c.function("main", &[&load_block, &same_pointer, &touch_both_ends, &below_stack, &[0x31, 0xff, 0xeb, 0x02], &[0xb7, 0x01], &EXIT, &UD2]);
+    assert_eq!(c.run().0, 0);
+    let mut c = Case::default();
+    c.function("main", &[&load_block, &[0x48, 0x8b, 0x50, 0x10, 0xc6, 0x02, 0x07]]);
+    assert_eq!(c.run().0, 139);
+}
+
+#[test]
+fn jump_tables_and_writable_globals() {
+    for (kind, width) in [(RelocKind::Abs32, 4), (RelocKind::Abs64, 8)] {
+        let mut c = Case::default();
+        let scale = if width == 4 { 0x85 } else { 0xc5 };
+        let load: Vec<u8> = if width == 4 { vec![0x90, 0x8b, 0x04, scale] } else { vec![0x48, 0x8b, 0x04, scale] };
+        let store_counter = [0xc7, 0x04, 0x25, 0, 0, 0, 0, 5, 0, 0, 0, 0x8b, 0x3c, 0x25, 0, 0, 0, 0];
+        let f = c.function("main", &[&[0xb8, 1, 0, 0, 0], &load, &[0, 0, 0, 0, 0xff, 0xe0], &UD2, &store_counter, &EXIT]);
+        let counter = c.module.globals.push(Global { name: "counter".into(), zeroed: 1 << 20, writable: true, align_log2: 3, ..Default::default() });
+        c.reloc(f, 9, RelocKind::Abs32, RelocTarget::Rodata(0), 0);
+        c.reloc(f, 17 + 3, RelocKind::Abs32, RelocTarget::Sym(Sym::Global(counter)), 0);
+        c.reloc(f, 17 + 14, RelocKind::Abs32, RelocTarget::Sym(Sym::Global(counter)), 0);
+        let code = c.at(f);
+        code.rodata = vec![0; width * 2];
+        code.rodata_align = width as u32;
+        code.rodata_relocs = [15, 17].iter().enumerate().map(|(i, t)| Reloc { offset: (i * width) as u32, kind, target: RelocTarget::Code(*t), addend: 0 }).collect();
+        assert_eq!(c.run(), (5, "".into(), "".into()));
+    }
+}
+
+#[test]
+fn drops_unreachable_and_rejects_missing() {
+    let mut c = Case::default();
+    let main = c.function("main", &[&mov_edi(0), &EXIT, &[0xe8, 0, 0, 0, 0]]);
+    let small = c.link(Options::default()).unwrap().len();
+    let dead = c.function("dead", &[&[0x90; 5000]]);
+    assert_eq!(c.link(Options::default()).unwrap().len(), small);
+    c.module.decls[dead].attrs.export = true;
+    assert!(c.link(Options::default()).unwrap().len() > small + 5000);
+    c.code[dead.0 as usize] = None;
+    c.reloc(main, 13, RelocKind::Pc32, RelocTarget::Sym(Sym::Func(dead)), -4);
+    assert_eq!(c.link(Options::default()), Err(LinkError::MissingCode { function: "dead".into(), used_by: "main".into() }));
+    c.module.entry = None;
+    assert_eq!(c.link(Options::default()), Err(LinkError::NoEntry));
+}
+
+#[test]
+fn computes_stack_needs() {
+    let mut c = Case::default();
+    let graph: [(u32, &[u32], bool); 9] = [(8, &[1, 2], false), (24, &[3], false), (104, &[], false), (40, &[], false), (8, &[5], false), (8, &[4], false), (8, &[6], false), (8, &[], true), (16, &[7, 2], false)];
+    for (i, (frame, callees, indirect)) in graph.iter().enumerate() {
+        let f = c.function(&format!("f{i}"), &[&mov_edi(0), &EXIT]);
+        let code = c.at(f);
+        code.frame_size = *frame;
+        code.callees = callees.iter().map(|c| FuncId(*c)).collect();
+        code.has_indirect_calls = *indirect;
+    }
+    let code: Vec<_> = c.code.iter().map(|c| c.as_ref().map(CodeRef::from)).collect();
+    assert_eq!(stack_needs(&code), [Some(112), Some(64), Some(104), Some(40), None, None, None, None, None]);
+
+    let load_need = [0x8b, 0x3c, 0x25, 0, 0, 0, 0];
+    c.at(FuncId(0)).bytes = [&load_need[..], &EXIT].concat();
+    let need = c.module.globals.push(Global { name: format!("{STACK_NEED_PREFIX}f0"), data: vec![0; 8], writable: true, align_log2: 3, ..Default::default() });
+    c.reloc(FuncId(0), 3, RelocKind::Abs32, RelocTarget::Sym(Sym::Global(need)), 0);
+    assert_eq!(c.run().0, 112);
+}
+
+#[test]
+fn large_programs_link_identically_on_every_run() {
+    let mut c = Case { module: Module { globals: IndexVec::default(), ..Default::default() }, ..Default::default() };
+    c.sources.add("big.dream", "big", "line\n".repeat(4000));
+    let count = 3000;
+    for i in 0..count {
+        let f = c.function(&format!("f{i}"), &[&[0xe8, 0, 0, 0, 0], &vec![0x90; i % 300], &UD2]);
+        let end = c.at(f).bytes.len() as u32 - 2;
+        c.at(f).traps = vec![(end, TrapCode::Bounds, Span::new(1 + i as u32 * 5, 2 + i as u32 * 5))];
+        c.at(f).lines = vec![(0, Span::new(1 + i as u32 * 5, 2 + i as u32 * 5))];
+        c.at(f).rodata = vec![i as u8; 16];
+        c.at(f).rodata_align = 16;
+    }
+    for i in 0..count - 1 {
+        c.reloc(FuncId(i as u32), 1, RelocKind::Pc32, RelocTarget::Sym(Sym::Func(FuncId(i as u32 + 1))), -4);
+    }
+    let last = FuncId(count as u32 - 1);
+    c.at(last).bytes[0..5].fill(0x90);
+    let g = c.module.globals.push(Global { name: "table".into(), data: vec![0; 24], relocs: vec![(8, Sym::Func(FuncId(7)), 0), (16, Sym::Global(GlobalId(0)), 4)], ..Default::default() });
+    let after_trap = c.at(last).bytes.len() as u32;
+    c.at(last).bytes.extend([0; 4]);
+    c.reloc(last, after_trap, RelocKind::Abs32, RelocTarget::Sym(Sym::Global(g)), 0);
+    let options = Options { symbols: true, debug_info: true };
+    let image = c.link(options).unwrap();
+    for _ in 0..5 {
+        assert!(c.link(options).unwrap() == image);
+    }
+    assert_eq!(c.run(), (101, "".into(), format!("panic: index out of bounds at big.dream:{count}:1\n")));
+}
