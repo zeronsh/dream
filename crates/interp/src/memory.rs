@@ -36,6 +36,10 @@ pub trait HostMem {
     fn free(&mut self, addr: u64) -> Res<()>;
     fn read(&mut self, addr: u64, len: u64) -> Res<Vec<u8>>;
     fn write(&mut self, addr: u64, bytes: &[u8]) -> Res<()>;
+    fn carry(&mut self, from: u64, to: u64, len: u64) -> Res<()> {
+        let bytes = self.read(from, len)?;
+        self.write(to, &bytes)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -116,6 +120,8 @@ pub struct Memory {
     pub pure_since: u64,
     pub loaded_undefined: bool,
     pub split_nan: bool,
+    written: Vec<(u32, usize, usize)>,
+    growing: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -129,7 +135,7 @@ impl Memory {
         self.next += places;
     }
     pub fn new(limit: u64) -> Memory {
-        Memory { allocs: FxHashMap::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, fiber: 0, closed: 0, pure_since: u64::MAX, loaded_undefined: false, split_nan: false }
+        Memory { allocs: FxHashMap::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, fiber: 0, closed: 0, pure_since: u64::MAX, loaded_undefined: false, split_nan: false, written: vec![], growing: 0 }
     }
     pub fn allocate(&mut self, kind: Kind, size: u64, align_log2: u8, writable: bool) -> Res<Val> {
         if self.next >= INPUT_BASE {
@@ -222,7 +228,7 @@ impl Memory {
         self.touch_changing(id, at, len, tag, mode, &|_| true)
     }
     fn touch_changing(&mut self, id: u32, at: usize, len: usize, tag: u32, mode: Access, changes: &dyn Fn(usize) -> bool) -> Res<()> {
-        let Memory { allocs, tags, now, track_stamps, pure_since, fiber, closed, .. } = self;
+        let Memory { allocs, tags, now, track_stamps, pure_since, fiber, closed, written, growing, .. } = self;
         let a = allocs.get_mut(&id).unwrap();
         let write = mode == Access::Write;
         if write {
@@ -231,6 +237,9 @@ impl Memory {
             }
             if a.birth < *pure_since && *pure_since != u64::MAX {
                 return ub("a function marked pure writes memory");
+            }
+            if *growing > 0 && len > 0 {
+                written.push((id, at, len));
             }
             if *track_stamps {
                 if a.stamps.is_empty() {
@@ -492,14 +501,31 @@ impl Memory {
         self.split_nan |= overwritten(a, d, n);
         Ok(())
     }
-    pub fn forget(&mut self, p: &Val, len: u64) -> Res<()> {
+    pub fn start_growing(&mut self) -> usize {
+        self.growing += 1;
+        self.written.len()
+    }
+    pub fn end_growing(&mut self) {
+        self.growing -= 1;
+        if self.growing == 0 {
+            self.written.clear();
+        }
+    }
+    pub fn forget(&mut self, p: &Val, len: u64, written_since: usize) -> Res<()> {
         if self.base_pointer(p.w[0]).is_none() {
             return Ok(());
         }
         let (id, at) = self.locate(p, 0, len, 0)?;
-        let a = self.allocs.get_mut(&id).unwrap();
-        if a.writable {
-            a.undef[at..at + len as usize].fill(0xff);
+        let end = at + len as usize;
+        let Memory { allocs, written, .. } = self;
+        let a = allocs.get_mut(&id).unwrap();
+        if !a.writable {
+            return Ok(());
+        }
+        let kept: Vec<(usize, Vec<u8>)> = written[written_since..].iter().filter(|w| w.0 == id && w.1 < end && w.1 + w.2 > at).map(|w| (w.1, a.undef[w.1..w.1 + w.2].to_vec())).collect();
+        a.undef[at..end].fill(0xff);
+        for (from, was) in kept {
+            a.undef[from..from + was.len()].copy_from_slice(&was);
         }
         Ok(())
     }
@@ -582,6 +608,9 @@ fn overwritten(a: &mut Alloc, at: usize, n: usize) -> bool {
 }
 
 impl HostMem for Memory {
+    fn carry(&mut self, from: u64, to: u64, len: u64) -> Res<()> {
+        self.copy(&Val::ptr(to), &Val::ptr(from), len, 0, false)
+    }
     fn alloc(&mut self, size: u64, align: u64) -> Res<u64> {
         Ok(self.allocate(Kind::Heap, size, align.trailing_zeros() as u8, true)?.w[0])
     }

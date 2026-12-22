@@ -1,3 +1,5 @@
+use std.collections.{Deque, MinHeap}
+
 @noinline
 fn lists(n: usize) -> usize
     needs Alloc
@@ -55,6 +57,61 @@ fn large(n: usize) -> usize
     all[1]
 }
 
+struct Table {
+    name: usize
+    rows: Vec<usize>
+    index: Map<usize, usize>
+}
+
+@noinline
+fn table(n: usize) -> Table
+    needs Alloc
+{
+    var t = Table { name: n, rows: numbers(n), index: Map.new() }
+    for i in 0..60 { t.index.insert(i * n, i) }
+    t
+}
+
+@noinline
+fn structs(n: usize) -> usize
+    needs Alloc
+{
+    let t = table(n)
+    var nearest: MinHeap<usize> = MinHeap.new()
+    for i in 0..500 { nearest.push(n ^ i) }
+    var turn: Deque<usize> = Deque.new()
+    for i in 0..500 { turn.push_back(n + i) }
+    t.name +
+        t.rows[n / 2] +
+        t.index.len +
+        (nearest.pop() else { 0 }) +
+        (turn.pop_front() else { 0 })
+}
+
+@noinline
+fn walked(n: usize) -> usize
+    needs Alloc
+{
+    var t = 0
+    for x in numbers(n) { t += x }
+    t
+}
+
+@noinline
+fn grown(n: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<usize> = []
+    for i in 0..n { all.push(i) }
+    all[n - 1]
+}
+
+@noinline
+fn own_arena(n: usize) -> usize {
+    provide Alloc = Arena(64.kib)
+    grown(n)
+}
+
 fn main(args: [str])
     needs Out
 {
@@ -65,5 +122,9 @@ fn main(args: [str])
     if args[1] == "unnamed" { for i in 0..20000 { t += unnamed(1000 + i % 5) } }
     if args[1] == "read_once" { for i in 0..20000 { t += read_once(1000 + i % 5) } }
     if args[1] == "large" { for i in 0..1000 { t += large(1000000 + i) } }
+    if args[1] == "structs" { for i in 0..20000 { t += structs(1000 + i % 5) } }
+    if args[1] == "walked" { for i in 0..20000 { t += walked(1000 + i % 5) } }
+    if args[1] == "grown" { for i in 0..60 { t += grown(100000 << (i % 5)) } }
+    if args[1] == "own_arena" { for i in 0..60 { t += own_arena(100000 << (i % 5)) } }
     Out.println("{t}")
 }

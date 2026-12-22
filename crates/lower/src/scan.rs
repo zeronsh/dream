@@ -169,6 +169,8 @@ pub fn root_local(b: &Body, mut e: ExprId) -> Option<LocalId> {
     }
 }
 
+const MOST_NESTED: u32 = 3;
+
 struct Scan<'a> {
     b: &'a Body,
     needs: &'a [Ty],
@@ -261,6 +263,14 @@ impl Scan<'_> {
     fn is_buffer(&self, t: Ty) -> bool {
         matches!(t.kind(), TyKind::Adt(d, _) if self.is_lang(d, "Vec") || self.is_lang(d, "String"))
     }
+    fn holds_buffers(&self, t: Ty, depth: u32) -> bool {
+        let TyKind::Adt(d, args) = t.kind() else { return false };
+        if self.is_buffer(t) || self.is_lang(d, "Map") || self.is_lang(d, "Deque") {
+            return true;
+        }
+        let Some(a) = self.program.adts.get(&d) else { return false };
+        depth > 0 && !a.is_enum && !a.linear && a.variants.iter().flat_map(|v| &v.fields).any(|f| self.holds_buffers(f.ty.subst(args), depth - 1))
+    }
     fn lends_nothing(&self, t: Ty, owns: bool) -> bool {
         match t.kind() {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never => true,
@@ -304,7 +314,7 @@ impl Scan<'_> {
                 if let PatKind::Bind { local, sub } = self.b.pats[pat].kind
                     && sub.is_none()
                     && self.b.locals[local].kind == LocalKind::Var
-                    && (self.is_buffer(self.b.locals[local].ty) || !self.b.locals[local].mutable && self.b.locals[local].ty == Ty::STR && matches!(self.b.exprs[init].kind, ExprKind::Interp { scratch: false, .. }))
+                    && (self.holds_buffers(self.b.locals[local].ty, MOST_NESTED) || !self.b.locals[local].mutable && self.b.locals[local].ty == Ty::STR && matches!(self.b.exprs[init].kind, ExprKind::Interp { scratch: false, .. }))
                 {
                     self.info.released.insert(local.0 as usize);
                     self.owned.push(local);
@@ -348,8 +358,17 @@ impl Scan<'_> {
                 self.look(x, true);
                 self.loosen(x);
             }
+            ExprKind::Field(x, _) if self.looked.contains(e.0 as usize) || self.lends_nothing(b.exprs[e].ty, false) => self.look(x, false),
             ExprKind::Slice { base: x, .. } | ExprKind::Is(x, _) | ExprKind::Assign { place: x, .. } | ExprKind::AssignOp { place: x, .. } => self.look(x, false),
-            ExprKind::Match { scrut: x, mode, .. } | ExprKind::For { iter: x, mode, .. } if mode != Mode::Move => self.look(x, false),
+            ExprKind::Match { scrut: x, mode, .. } | ExprKind::For { iter: x, mode, .. } if mode != Mode::Move => {
+                self.look(x, false);
+                if let ExprKind::For { .. } = b.exprs[e].kind
+                    && let TyKind::Slice(t) | TyKind::Adt(_, &[t]) = b.exprs[x].ty.kind()
+                    && self.lends_nothing(t, false)
+                {
+                    self.loosen(x);
+                }
+            }
             ExprKind::Interp { parts, .. } => {
                 for p in &b.interp[parts] {
                     if let InterpPart::Expr { value, .. } = p {

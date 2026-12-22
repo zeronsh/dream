@@ -177,6 +177,8 @@ fn what_grows_keeps_the_elements_and_makes_the_room_it_is_asked_for() {
     is_ub(run(&src(16, &copies.replace("v2, v5", "v2, v2"), "v4"), &seven), "not promised");
     is_ub(run(&src(8, &copies, "v4"), &seven), "out-of-bounds");
     assert_ne!(run(&src(16, &copies, "v2"), &seven), Outcome::Returned(vec![Val::i64(7)]));
+    let reuses = copies.replace(" ret", " v7 = iconst.i64 9\n store v7, v1 + 0 align 8\n ret");
+    assert_eq!(run(&src(16, &reuses, "v2"), &seven), Outcome::Returned(vec![Val::i64(9)]));
 }
 
 #[test]

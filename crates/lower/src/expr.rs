@@ -950,12 +950,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let v = self.read(place, lay);
             (place, lay) = (Place::Val(Vals::of(&[v[0], v[1], v[1]])), self.lay(Ty::adt(self.cx.lang.vec, &[Ty::U8])));
         }
-        if !matches!(lay.ty.kind(), TyKind::Adt(d, _) if d == self.cx.lang.vec) {
-            (place, lay) = self.field(place, lay, 0);
-        }
-        let TyKind::Adt(_, args) = lay.ty.kind() else { unreachable!() };
+        let TyKind::Adt(d, args) = lay.ty.kind() else { return };
+        let lang = &self.cx.lang;
+        let drop = if d == lang.vec {
+            lang.vec_drop
+        } else if d == lang.map {
+            lang.map_drop
+        } else if d == lang.deque {
+            lang.deque_drop
+        } else {
+            let whole = self.cx.p.adts.get(&d).is_some_and(|a| !a.is_enum && !a.linear);
+            for k in 0..if whole { lay.fields().len() as u32 } else { 0 } {
+                let (place, lay) = self.field(place, lay, k);
+                if lay.ty != Ty::STR {
+                    self.give_back(Bind { place, lay });
+                }
+            }
+            return;
+        };
         let (unit, out) = (self.lay(Ty::UNIT), self.frames[self.fr].out);
-        self.call_def(self.cx.lang.vec_drop, args, vec![crate::call::Operand { place, lay, mode: Mode::Read }], unit, None, out);
+        self.call_def(drop, args, vec![crate::call::Operand { place, lay, mode: Mode::Read }], unit, None, out);
     }
     pub fn give_back_loose(&mut self, from: usize, r: Place, l: Lay, dst: Option<Addr>) -> Place {
         let loose = self.loose.split_off(from);

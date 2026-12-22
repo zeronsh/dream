@@ -189,11 +189,10 @@ impl Host for Terminal {
                 at as i64
             }
             MREMAP => {
-                let mut bytes = mem.read(a as u64, b.min(c) as u64)?;
-                bytes.resize(c as usize, 0);
-                mem.free(a as u64)?;
                 let at = mem.alloc(c as u64, PAGE)?;
-                mem.write(at, &bytes)?;
+                mem.write(at, &vec![0; c as usize])?;
+                mem.carry(a as u64, at, b.min(c) as u64)?;
+                mem.free(a as u64)?;
                 at as i64
             }
             MUNMAP => {

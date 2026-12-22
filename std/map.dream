@@ -402,6 +402,15 @@ impl<K: Debug, V: Debug> Debug for Map<K, V> {
     }
 }
 
+@lang("Map.drop")
+@inline
+@internal
+pub fn map_drop<K, V>(m: Map<K, V>)
+    needs Alloc
+{
+    if m.mask != 0 { m.release_block() }
+}
+
 @lang("Set")
 pub struct Set<K> {
     map: Map<K, ()>

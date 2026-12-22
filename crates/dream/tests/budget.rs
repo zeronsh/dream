@@ -15,10 +15,10 @@ struct Budget {
 }
 
 const BUDGETS: [Budget; 5] = [
-    Budget { name: "word_count", visits: 480_000, size: 76_600, instructions: 742_000_000 },
-    Budget { name: "sort_strings", visits: 327_000, size: 70_300, instructions: 525_000_000 },
+    Budget { name: "word_count", visits: 496_000, size: 76_600, instructions: 756_000_000 },
+    Budget { name: "sort_strings", visits: 345_000, size: 70_300, instructions: 525_000_000 },
     Budget { name: "json", visits: 736_000, size: 92_600, instructions: 985_000_000 },
-    Budget { name: "matmul", visits: 243_000, size: 20_300, instructions: 560_000_000 },
+    Budget { name: "matmul", visits: 262_000, size: 22_600, instructions: 570_000_000 },
     Budget { name: "many_functions", visits: 465_000, size: 50_800, instructions: 616_000_000 },
 ];
 

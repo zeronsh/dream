@@ -46,6 +46,7 @@ struct Growing {
     least: u64,
     size: u64,
     held: (Vec<u8>, Vec<u8>),
+    written_since: usize,
 }
 const MANY_READERS: u32 = u32::MAX;
 
@@ -273,7 +274,7 @@ impl<'m> Machine<'m> {
         self.mem.closed = closed;
         Ok(None)
     }
-    fn growing(&self, size: u64, args: &[Val]) -> Res<Option<Growing>> {
+    fn growing(&mut self, size: u64, args: &[Val]) -> Res<Option<Growing>> {
         let [_, old, len, cap, more] = *args else { return ub("a function that grows takes other parameters") };
         if [old, len, cap, more].iter().any(|v| v.is_undef()) {
             return ub("a function that grows is given an uninitialized value");
@@ -281,10 +282,16 @@ impl<'m> Machine<'m> {
         let (len, cap) = (len.w[0], cap.w[0]);
         let (Some(least), Some(bytes)) = (len.checked_add(more.w[0]), len.checked_mul(size)) else { return Ok(None) };
         let held = if bytes == 0 { (vec![], vec![]) } else { self.mem.peek(old.w[0], bytes)? };
-        Ok(Some(Growing { old, len, cap, least, size, held }))
+        let written_since = self.mem.start_growing();
+        Ok(Some(Growing { old, len, cap, least, size, held, written_since }))
     }
     fn grown(&mut self, rets: &[Val]) -> Res<()> {
         let Some(g) = self.frames.last_mut().unwrap().growing.take() else { return Ok(()) };
+        let kept = self.keeps_what_it_promised(&g, rets);
+        self.mem.end_growing();
+        kept
+    }
+    fn keeps_what_it_promised(&mut self, g: &Growing, rets: &[Val]) -> Res<()> {
         let [new, len, cap] = *rets else { return ub("a function that grows returns other values") };
         if [new, len, cap].iter().any(|v| v.is_undef()) || len.w[0] != g.len || cap.w[0] < g.least {
             return ub("a function that grows returns a length or a capacity it has not promised");
@@ -302,12 +309,15 @@ impl<'m> Machine<'m> {
             return ub("a function that grows returns other elements");
         }
         if new.w[0] != g.old.w[0] && g.cap != 0 {
-            self.mem.forget(&g.old, g.cap.saturating_mul(g.size))?;
+            self.mem.forget(&g.old, g.cap.saturating_mul(g.size), g.written_since)?;
         }
         Ok(())
     }
     fn leave(&mut self) -> Res<()> {
         let fr = self.frames.pop().unwrap();
+        if fr.growing.is_some() {
+            self.mem.end_growing();
+        }
         for id in &fr.guarded {
             self.mem.unprotect(fr.uid, *id);
         }

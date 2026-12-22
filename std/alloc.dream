@@ -1,5 +1,5 @@
 use std.intrinsics.{
-    atomic_cas, atomic_load, atomic_store, int_to_ptr, ptr_set, slice_ptr, thread_ptr
+    addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, ptr_set, slice_ptr, thread_ptr
 }
 use std.rt.{map_memory, out_of_memory, remap_memory, unmap_memory}
 use std.memory.{carried, inside, owned}
@@ -26,6 +26,10 @@ const CHUNK_HEADER: usize = 64
 const FIRST_CHUNK: usize = 65536
 const LARGEST_STEP: usize = 67108864
 const DEDICATED: usize = 1048576
+const LARGEST_KEPT: usize = 4194304
+const LARGE_PAGE: usize = 2097152
+const SMALLEST_HOLE: usize = 16
+const MOST_PASSED: usize = 4
 const CACHED_CLASSES: usize = 11
 const CACHE_WORD: usize = 8
 const LINE: usize = 64
@@ -34,8 +38,8 @@ const SPARE: usize = 2
 const LARGEST_SPARE: usize = 67108864
 
 fn add_dedicated(first: ptr<usize>, needed: usize, align: usize) -> ptr<u8> {
-    let bytes = (needed + 4095) & ~4095
-    let chunk = map_memory(bytes)
+    let bytes = dedicated_size_for(needed)
+    let chunk = take_chunk(bytes)
     let header = int_to_ptr<usize>(chunk)
     header.store(first.load())
     header.add(1).store(bytes)
@@ -62,9 +66,9 @@ fn before_dedicated(first: usize, p: ptr<u8>) -> Option<ptr<usize>> {
 
 fn grow_dedicated(previous: ptr<usize>, new: usize) -> ptr<u8> {
     let chunk = previous.load()
-    let bytes = (new + CHUNK_HEADER + 4095) & ~4095
     let had = int_to_ptr<usize>(chunk).add(1).load()
-    if bytes <= had { return int_to_ptr<u8>(chunk + CHUNK_HEADER) }
+    if new <= had - CHUNK_HEADER { return int_to_ptr<u8>(chunk + CHUNK_HEADER) }
+    let bytes = dedicated_size_for(new + CHUNK_HEADER)
     let moved = remap_memory(chunk, had, bytes)
     int_to_ptr<usize>(moved).add(1).store(bytes)
     previous.store(moved)
@@ -74,7 +78,7 @@ fn grow_dedicated(previous: ptr<usize>, new: usize) -> ptr<u8> {
 fn drop_dedicated(previous: ptr<usize>) {
     let header = int_to_ptr<usize>(previous.load())
     previous.store(header.load())
-    unmap_memory(header.address(), header.add(1).load())
+    give_large(header.address(), header.add(1).load())
 }
 
 fn before_spare(first: usize) -> Option<ptr<usize>> {
@@ -106,6 +110,11 @@ fn give_dedicated(first: ptr<usize>, previous: ptr<usize>) {
     }
 }
 
+struct Hole {
+    from: usize
+    to: usize
+}
+
 @lang("Arena")
 @sealed
 pub struct Arena {
@@ -113,6 +122,7 @@ pub struct Arena {
     end: usize = 64
     chunk: usize = 0
     step: usize = 65536
+    hole: Hole = Hole { from: 0, to: 0 }
 }
 
 impl Arena {
@@ -123,13 +133,16 @@ impl Arena {
     @noinline
     fn refill(mut self, size: usize, align: usize) -> ptr<u8> {
         if size > 1 << 46 || align > 4096 { out_of_memory(size) }
-        let line = (self.pos +% (LINE - 1)) & ~(LINE - 1)
-        if align <= LINE && size <= self.end -% line {
+        let unused = (self.pos +% 7) & ~7
+        var line = (self.pos +% (LINE - 1)) & ~(LINE - 1)
+        if line != self.pos && line -% unused < SMALLEST_HOLE { line += LINE }
+        if align <= LINE && size <= self.end -% line && line <= self.end {
+            if line != self.pos { self.bury(unused, line) }
             self.pos = line +% size
             return int_to_ptr<u8>(line)
         }
         let needed = size + align + CHUNK_HEADER
-        if needed > self.step && needed >= DEDICATED && self.chunk != 0 {
+        if needed >= DEDICATED && self.chunk != 0 {
             return add_dedicated(int_to_ptr<usize>(self.chunk), needed, align)
         }
         let bytes = chunk_size_for(if needed > self.step { needed } else { self.step })
@@ -140,6 +153,7 @@ impl Arena {
         header.add(2).store(0)
         self.chunk = chunk
         self.end = chunk + bytes
+        self.hole = Hole { from: 0, to: 0 }
         if self.step < LARGEST_STEP { self.step = self.step * 2 }
         let p = (chunk + CHUNK_HEADER + align - 1) & ~(align - 1)
         self.pos = p + size
@@ -151,11 +165,59 @@ impl Arena {
     @cold
     fn grow_slow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         if old >= DEDICATED && align <= CHUNK_HEADER && self.before_dedicated(p) is Some(previous) {
-            return grow_dedicated(previous, new)
+            let bytes = dedicated_size_for(new + CHUNK_HEADER)
+            let had = int_to_ptr<usize>(previous.load()).add(1).load()
+            if bytes <= had || bytes > LARGEST_KEPT || !has_chunk(bytes) {
+                return grow_dedicated(previous, new)
+            }
         }
         let q = self.alloc(new, align)
         q.copy_from(p, old)
+        self.free(p, old, align)
         q
+    }
+    @noinline
+    fn free_inside(mut self, p: ptr<u8>, size: usize) {
+        let at = p.address()
+        if at +% size == self.pos {
+            self.pos = self.hole.from
+            self.hole = int_to_ptr<Hole>(self.hole.from).load()
+            return
+        }
+        if at > self.chunk && at < self.pos {
+            self.bury(at, at +% size)
+        } else if size >= DEDICATED {
+            self.free_dedicated(p)
+        }
+    }
+    @noinline
+    fn bury(mut self, from: usize, to: usize) {
+        var link = addr_of_mut(mut self.hole)
+        var above = link
+        var below = link.load()
+        for _ in 0..MOST_PASSED {
+            if from > below.from { break }
+            above = link
+            link = int_to_ptr<Hole>(below.from)
+            below = link.load()
+        }
+        if from < below.from { return }
+        let joins = to == link.address()
+        if from == below.to {
+            if joins {
+                above.store(Hole { from: below.from, to: above.load().to })
+            } else {
+                link.store(Hole { from: below.from, to })
+            }
+            return
+        }
+        if from % 8 != 0 || !joins && to - from < SMALLEST_HOLE { return }
+        int_to_ptr<Hole>(from).store(below)
+        if joins {
+            above.store(Hole { from, to: above.load().to })
+        } else {
+            link.store(Hole { from, to })
+        }
     }
     @cold
     @noinline
@@ -167,12 +229,18 @@ impl Arena {
         while chunk != 0 {
             let header = int_to_ptr<usize>(chunk)
             let next = header.load()
-            give_chunk(chunk, header.add(1).load())
+            let bytes = header.add(1).load()
+            if header.add(2).load() == 1 {
+                give_large(chunk, bytes)
+            } else {
+                give_chunk(chunk, bytes)
+            }
             chunk = next
         }
         self.chunk = 0
         self.pos = 64
         self.end = 64
+        self.hole = Hole { from: 0, to: 0 }
     }
 }
 
@@ -198,10 +266,11 @@ impl Alloc for Arena {
     }
     @inline
     fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
-        if p.address() +% size == self.pos {
-            self.pos = p.address()
-        } else if size >= DEDICATED {
-            self.free_dedicated(p)
+        let at = p.address()
+        if at +% size == self.pos && at != self.hole.to {
+            self.pos = at
+        } else {
+            self.free_inside(p, size)
         }
     }
 }
@@ -221,13 +290,21 @@ fn chunk_size_for(size: usize) -> usize {
     if size <= FIRST_CHUNK { FIRST_CHUNK } else { size.next_power_of_two() }
 }
 
+fn dedicated_size_for(size: usize) -> usize {
+    if size <= LARGEST_KEPT {
+        size.next_power_of_two()
+    } else {
+        (size + LARGE_PAGE - 1) & ~(LARGE_PAGE - 1)
+    }
+}
+
 fn cache_slot(bytes: usize) -> usize {
     (bytes / FIRST_CHUNK).trailing_zeros() as usize
 }
 
 fn take_chunk(bytes: usize) -> usize {
     let class = cache_slot(bytes)
-    if class < CACHED_CLASSES {
+    if class < CACHED_CLASSES && bytes.is_power_of_two() {
         let table = thread_ptr().add(CACHE_WORD).load()
         if table != 0 {
             let head = int_to_ptr<usize>(table).add(class)
@@ -239,6 +316,15 @@ fn take_chunk(bytes: usize) -> usize {
         }
     }
     map_memory(bytes)
+}
+
+fn has_chunk(bytes: usize) -> bool {
+    let table = thread_ptr().add(CACHE_WORD).load()
+    table != 0 && int_to_ptr<usize>(table).add(cache_slot(bytes)).load() != 0
+}
+
+fn give_large(chunk: usize, bytes: usize) {
+    if bytes <= LARGEST_KEPT { give_chunk(chunk, bytes) } else { unmap_memory(chunk, bytes) }
 }
 
 fn give_chunk(chunk: usize, bytes: usize) {
@@ -627,6 +713,33 @@ struct Block {
     mark: u8
 }
 
+fn exercise_neighbours()
+    needs Alloc
+{
+    var blocks: Vec<Block> = Vec.with_capacity(64)
+    var seed = 99u64
+    for turn in 0..60000usize {
+        seed = seed *% 6364136223846793005 +% 1442695040888963407
+        let pick = (seed >> 33) as usize
+        let mark = (turn % 251) as u8
+        if blocks.len < 2 || blocks.len < 60 && pick % 2 == 0 {
+            let size = if pick % 5 == 0 { 1000 + pick % 101 } else { 1 + pick / 2 % 60 }
+            let at = Alloc.alloc(size, 1 << (mark % 5))
+            ptr_set(at, mark, size)
+            blocks.push(Block { at, size, mark })
+        } else {
+            let old = blocks.swap_remove(pick / 2 % blocks.len)
+            for i in 0..old.size { expect old.at.add(i).load() == old.mark }
+            Alloc.free(old.at, old.size, 1 << (old.mark % 5))
+        }
+    }
+}
+
+test "neighbours in an arena never overlap" {
+    provide Alloc = Arena(1.kib)
+    exercise_neighbours()
+}
+
 fn exercise_blocks(turns: usize, alive: usize, often: usize, longest: usize, step: usize)
     needs Alloc
 {
@@ -677,6 +790,113 @@ test "long blocks of shared arenas and arenas never overlap" {
     }
     provide Alloc = Arena(1.kib)
     exercise_blocks(2000, 24, 5, 3000000, 1021)
+}
+
+test "an arena takes back what died in any order" {
+    provide Alloc = Arena(1.kib)
+    let first = Alloc.alloc(96, 8)
+    let a = Alloc.alloc(96, 8)
+    let b = Alloc.alloc(200, 8)
+    let c = Alloc.alloc(400, 8)
+    Alloc.free(a, 96, 8)
+    Alloc.free(b, 200, 8)
+    Alloc.free(c, 400, 8)
+    let d = Alloc.alloc(296, 8)
+    expect d.address() == a.address()
+    let e = Alloc.alloc(48, 8)
+    Alloc.free(e, 48, 8)
+    let f = Alloc.alloc(48, 8)
+    expect f.address() == d.address() + 296
+    let g = Alloc.alloc(504, 8)
+    let h = Alloc.alloc(600, 8)
+    Alloc.free(first, 96, 8)
+    Alloc.free(f, 48, 8)
+    Alloc.free(d, 296, 8)
+    Alloc.free(h, 600, 8)
+    expect Alloc.alloc(10, 8).address() == h.address()
+    Alloc.free(h, 10, 8)
+    Alloc.free(g, 504, 8)
+    expect Alloc.alloc(10, 8).address() == first.address()
+}
+
+test "a large block never gets a chunk that is too small" {
+    for _ in 0..3 {
+        provide Alloc = Arena(1.kib)
+        for _ in 0..40 { Alloc.alloc(300000, 8) }
+        for size in 16..100 {
+            let bytes = size * 65536 + 100
+            var at = Alloc.alloc(bytes, 8)
+            at.store(1)
+            at.add(bytes - 1).store(2)
+            at = Alloc.grow(at, bytes, bytes * 2, 8)
+            expect at.load() == 1 && at.add(bytes - 1).load() == 2
+            at.add(bytes * 2 - 1).store(3)
+            if size % 3 != 0 { Alloc.free(at, bytes * 2, 8) }
+        }
+    }
+}
+
+test "an arena takes back what it skipped to align a long block" {
+    for before in 1..100usize {
+        provide Alloc = Arena(1.kib)
+        let small = Alloc.alloc(8 * before, 8)
+        let long = Alloc.alloc(2000, 8)
+        let last = Alloc.alloc(3000, 8)
+        Alloc.free(small, 8 * before, 8)
+        Alloc.free(long, 2000, 8)
+        Alloc.free(last, 3000, 8)
+        expect Alloc.alloc(8, 8).address() == small.address()
+    }
+}
+
+test "an arena takes back what died under a younger hole" {
+    provide Alloc = Arena(1.kib)
+    var all: Vec<ptr<u8>> = Vec.with_capacity(8)
+    for _ in 0..8 { all.push(Alloc.alloc(64, 8)) }
+    for i in [6, 4, 2, 0, 3, 5, 1, 7] { Alloc.free(all[i], 64, 8) }
+    expect Alloc.alloc(512, 8).address() == all[0].address()
+}
+
+test "a long block does not start behind the end of its chunk" {
+    for left in 1..=16usize {
+        provide Alloc = Arena(1.kib)
+        let first = Alloc.alloc(8, 8)
+        for _ in 0..63 { Alloc.alloc(1000, 8) }
+        let used = Alloc.alloc(8, 8).address() + 8 - first.address()
+        Alloc.alloc(65536 - 64 - used - left * 8, 8)
+        let last = Alloc.alloc(8, 8)
+        let long = Alloc.alloc(2000, 8)
+        expect long.address() < first.address() || long.address() >= first.address() + 65536
+        last.store(1)
+        long.store(2)
+        expect last.load() == 1
+    }
+}
+
+test "a long block that was used in part moves as a whole" {
+    provide Alloc = Arena(1.kib)
+    Alloc.alloc(8, 8)
+    var at = Alloc.alloc(5000000, 8)
+    at.store(1)
+    at.add(4999999).store(2)
+    at = Alloc.grow(at, 5000000, 9000000, 8)
+    expect at.load() == 1 && at.add(4999999).load() == 2
+}
+
+test "an arena that starts over forgets what died in it" {
+    var arena = Arena(1.kib)
+    for _ in 0..12 {
+        arena.alloc(96, 8)
+        arena.reset()
+    }
+    let first = arena.alloc(96, 8)
+    let second = arena.alloc(96, 8)
+    arena.free(first, 96, 8)
+    arena.reset()
+    expect arena.alloc(96, 8).address() == first.address()
+    expect arena.alloc(96, 8).address() == second.address()
+    arena.free(second, 96, 8)
+    expect arena.alloc(96, 8).address() == second.address()
 }
 
 test "arenas inside arenas" {

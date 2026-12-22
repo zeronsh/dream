@@ -5,7 +5,7 @@ use std.intrinsics.{
 }
 use std.sys
 
-const HUGE_THRESHOLD: usize = 4194304
+const HUGE_THRESHOLD: usize = 2097152
 const PENDING_WORD: usize = 7
 const TEST_WORD: usize = 9
 const ENTRY_STACK_WORD: usize = 10

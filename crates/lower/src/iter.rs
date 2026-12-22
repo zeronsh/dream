@@ -26,12 +26,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match source {
             IterSource::Range => self.for_range(c, iter),
             IterSource::Slice | IterSource::Array => {
+                let loose = self.loose.len();
                 let (p, l) = match mode {
                     Mode::Mut => self.changeable_sequence(iter),
                     _ => self.sequence(iter),
                 };
                 let adopts = self.adopts(iter, mode, p);
-                self.for_elements(c, p, l, adopts)
+                self.for_elements(c, p, l, adopts);
+                let unit = self.lay(Ty::UNIT);
+                self.give_back_loose(loose, Self::unit(), unit, None);
             }
             IterSource::Generator | IterSource::Next { .. } => {
                 let l = self.lay_of(iter);
