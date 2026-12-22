@@ -98,6 +98,7 @@ pub struct Lifter<'a> {
     incoming: i64,
     aligned_at: Option<(i64, i64)>,
     strays: bool,
+    leaving: Vec<(Slot, i64)>,
     deepest: i64,
     pub written: RegSet,
     called: FxHashSet<FuncId>,
@@ -156,6 +157,23 @@ fn strays(f: &Function) -> bool {
         Inst::Store(v, p, o, _) | Inst::MaskStore(v, _, p, o, _) => outside(p, o, f.ty(v).bytes()),
         _ => false,
     })
+}
+
+fn leaving(f: &Function) -> Vec<(Slot, i64)> {
+    let start = |mut p: Value| {
+        let mut at = 0;
+        loop {
+            match f.def_inst(p)? {
+                Inst::Addr { base, disp, .. } => {
+                    at += disp as i64;
+                    p = base;
+                }
+                Inst::SlotAddr(s, o) => return Some((s, at + o as i64)).filter(|(s, at)| *at < 0 || *at >= f.slots[*s].size as i64),
+                _ => return None,
+            }
+        }
+    };
+    f.blocks.iter().flat_map(|b| &b.insts).filter(|i| matches!(f.insts[**i].op, Inst::Addr { .. })).filter_map(|i| start(f.insts[*i].first)).collect()
 }
 
 pub fn lift(t: &Target, flow: &Flow, sites: &Sites, marks: &Marks) -> Res<Lifted> {
@@ -217,6 +235,7 @@ impl<'a> Lifter<'a> {
             incoming: abi::args(&t.f.sig.params).stack as i64,
             aligned_at: None,
             strays: strays(t.f),
+            leaving: leaving(t.f),
             deepest: 0,
             written: RegSet::default(),
             called: FxHashSet::default(),
@@ -708,6 +727,7 @@ impl<'a> Lifter<'a> {
     }
     pub fn slot_address(&mut self, f: Frame) -> Res<Value> {
         let (s, o) = self.slot_offset(f)?;
+        self.guessed |= self.leaving.iter().any(|(x, at)| *x != s && self.t.code.slots[x.0 as usize].is_some_and(|a| a as i64 + at == f.off));
         Ok(self.ins(Inst::SlotAddr(s, o as i32)))
     }
 

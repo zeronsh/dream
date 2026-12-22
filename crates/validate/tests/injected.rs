@@ -392,3 +392,18 @@ fn a_realigned_frame_needs_its_room() {
         assert_ne!(judged(&wrong), Verdict::Proven, "optimizing: {optimizing}");
     }
 }
+
+#[test]
+fn an_address_in_the_slot_below_belongs_to_the_next() {
+    let text = "func @f(v0: i64) -> i64 {\n  slot s0 128 align 32\n  slot s1 32 align 32\nb0:\n  v1 = slotaddr s0+0\n  v2 = iconst.i8 1\n  v3 = iconst.i64 128\n  memset v1, v2, v3 align 8\n  v4 = slotaddr s1+0\n  v5 = iconst.i64 32\n  memset v4, v2, v5 align 8\n  v6 = iconst.i64 1\n  v7 = and v0, v6\n  v8 = iconst.i64 5\n  v9 = add v7, v8\n  v10 = addr v4 + v9 * 7 + -35\n  v11 = load.i64 v10 + 0 align 1\n  v12 = load.i64 v1 + 8 align 8\n  v13 = add v11, v12\n  ret v13\n}\n";
+    let m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));
+    let id = m.find("f").unwrap();
+    let body = m.bodies[id].as_ref().unwrap();
+    for optimizing in [false, true] {
+        let code = compile(&m, optimizing)[id.0 as usize].take().unwrap();
+        let expanded = if optimizing { dream_codegen::expand(body, dream_codegen::Ctx::default().cpu) } else { dream_fast::expand(body) };
+        let helpers = if optimizing { vec![] } else { dream_fast::helpers() };
+        let v = check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code: &code, clobbers: &|_| CALLER_SAVED, helpers: &helpers });
+        assert!(!matches!(v, Verdict::Failed(_)), "optimizing: {optimizing}: {v:?}");
+    }
+}
