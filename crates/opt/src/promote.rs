@@ -1,5 +1,6 @@
 use crate::edit::{Emitter, append_args};
 use crate::pm::{Body, Change, Pass};
+use dream_base::FxHashMap;
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
 
@@ -12,7 +13,16 @@ const MAX_COPY: u32 = 128;
 enum Origin {
     Other,
     At(Slot, i64),
+    Indexed { slot: Slot, at: i64, index: Value, scale: u32 },
     Within(Slot),
+}
+impl Origin {
+    fn slot(self) -> Option<Slot> {
+        match self {
+            Origin::At(slot, _) | Origin::Indexed { slot, .. } | Origin::Within(slot) => Some(slot),
+            Origin::Other => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -38,6 +48,7 @@ struct Cell {
 
 #[derive(Clone, Default)]
 struct SlotInfo {
+    kept: Vec<(u32, u32)>,
     blocked: bool,
     escaped: bool,
     read: bool,
@@ -46,8 +57,17 @@ struct SlotInfo {
     cells: Vec<Cell>,
 }
 
+impl SlotInfo {
+    fn keeps(&self, lo: u32, hi: u32) -> bool {
+        self.kept.iter().any(|k| k.0 < hi && lo < k.1)
+    }
+}
+
 struct Promoter<'a> {
     f: &'a mut Function,
+    cfg: &'a Cfg,
+    limits: FxHashMap<Value, Vec<(Block, u64)>>,
+    sets: Vec<(Slot, u32, u32)>,
     origin: Vec<Origin>,
     slots: Vec<SlotInfo>,
     scalars: Vec<Scalar>,
@@ -61,17 +81,17 @@ fn run(b: &mut Body) -> Change {
     }
     let cfg = b.cfg();
     let n = b.f.slots.len();
-    let mut p = Promoter { origin: vec![Origin::Other; b.f.values.len()], slots: vec![SlotInfo::default(); n], scalars: vec![], copies: vec![], var_types: vec![], f: &mut b.f };
-    p.scan(&cfg);
+    let mut p = Promoter { origin: vec![Origin::Other; b.f.values.len()], slots: vec![SlotInfo::default(); n], scalars: vec![], copies: vec![], var_types: vec![], limits: FxHashMap::default(), sets: vec![], cfg: &cfg, f: &mut b.f };
+    p.scan();
     if p.slots.iter().all(|s| !s.touched) {
         return Change::None;
     }
     p.partition();
-    let dead_writes = p.remove_write_only(&cfg);
+    let dead_writes = p.remove_write_only();
     if p.var_types.is_empty() {
         return Change::insts(dead_writes);
     }
-    p.rewrite(&cfg);
+    p.rewrite();
     Change::Insts
 }
 
@@ -80,16 +100,72 @@ impl Promoter<'_> {
         self.origin[v.0 as usize]
     }
     fn escape(&mut self, v: Value) {
-        if let Origin::At(s, _) | Origin::Within(s) = self.at(v) {
+        if let Some(s) = self.at(v).slot() {
             let s = &mut self.slots[s.0 as usize];
             s.escaped = true;
             s.blocked = true;
         }
     }
-    fn range(&mut self, p: Value, off: i64, len: u32, read: bool) -> Option<(Slot, u32)> {
+    fn at_most(&self, v: Value, b: Block, depth: u32) -> u64 {
+        let ty = self.f.ty(v);
+        if !ty.is_int() || ty.is_vector() {
+            return u64::MAX;
+        }
+        let whole = u64::MAX >> (64 - ty.scalar_bits().min(64));
+        let known = self.limits.get(&v).into_iter().flatten().filter(|(d, _)| self.cfg.dominates(*d, b)).map(|l| l.1).min().unwrap_or(whole);
+        if depth == 0 {
+            return known;
+        }
+        let of = |x: Value| self.at_most(x, b, depth - 1);
+        let constant = |x: Value| self.f.as_iconst(x).map(|k| k as u64 & whole);
+        let fits = |x: Option<u64>| x.filter(|x| *x <= whole).unwrap_or(whole);
+        let made = match self.f.def_inst(v) {
+            Some(Inst::Iconst(..)) => constant(v).unwrap_or(whole),
+            Some(Inst::Cast(CastOp::Zext, _, x)) => of(x),
+            Some(Inst::Bin(BinOp::And, x, y)) => of(x).min(of(y)),
+            Some(Inst::Bin(BinOp::Add, x, y) | Inst::Ck(CkOp::UAdd, x, y)) => fits(of(x).checked_add(of(y))),
+            Some(Inst::Bin(BinOp::Mul, x, y) | Inst::Ck(CkOp::UMul, x, y)) => fits(of(x).checked_mul(of(y))),
+            Some(Inst::Bin(BinOp::Shl, x, y)) => fits(constant(y).filter(|k| *k < 64).and_then(|k| of(x).checked_mul(1 << k))),
+            Some(Inst::Bin(BinOp::LShr, x, y)) => constant(y).filter(|k| *k < ty.scalar_bits() as u64).map_or(whole, |k| of(x) >> k),
+            Some(Inst::Bin(BinOp::URem, _, y)) => constant(y).filter(|k| *k > 0).map_or(whole, |k| k - 1),
+            Some(Inst::Select(_, x, y)) => of(x).max(of(y)),
+            _ => whole,
+        };
+        made.min(known)
+    }
+    fn limit(&mut self, cond: Value, holds: bool, b: Block) {
+        let Some(Inst::Cmp(op, x, y)) = self.f.def_inst(cond) else { return };
+        let Some(k) = self.f.as_iconst(y).filter(|_| self.f.ty(y).is_int()) else { return };
+        let k = k as u64 & u64::MAX >> (64 - self.f.ty(y).scalar_bits().min(64));
+        let most = match (op, holds) {
+            (Cc::Ult, true) | (Cc::Uge, false) if k > 0 => k - 1,
+            (Cc::Ule, true) | (Cc::Ugt, false) => k,
+            _ => return,
+        };
+        self.limits.entry(x).or_default().push((b, most));
+    }
+    fn keep(&mut self, b: Block, s: Slot, at: i64, index: Value, scale: u32, len: u32) -> Option<()> {
+        let reach = self.at_most(index, b, 4).checked_mul(scale as u64)?.checked_add(len as u64)?;
+        let end = u64::try_from(at).ok()?.checked_add(reach)?;
+        if end > self.f.slots[s].size as u64 {
+            return None;
+        }
+        self.slots[s.0 as usize].kept.push((at as u32, end as u32));
+        Some(())
+    }
+    fn range(&mut self, b: Block, p: Value, off: i64, len: u32, read: bool) -> Option<(Slot, u32)> {
         let (s, at) = match self.at(p) {
             Origin::Other => return None,
             Origin::Within(s) => (s, None),
+            Origin::Indexed { slot, at, index, scale } => {
+                let info = &mut self.slots[slot.0 as usize];
+                info.touched = true;
+                info.read |= read;
+                if !info.blocked && self.keep(b, slot, at + off, index, scale, len).is_none() {
+                    self.slots[slot.0 as usize].blocked = true;
+                }
+                return None;
+            }
             Origin::At(s, o) => (s, Some(o + off)),
         };
         let size = self.f.slots[s].size as i64;
@@ -105,17 +181,20 @@ impl Promoter<'_> {
         }
     }
 
-    fn scan(&mut self, cfg: &Cfg) {
+    fn scan(&mut self) {
+        let cfg = self.cfg;
         for &b in &cfg.rpo {
             for k in 0..self.f.blocks[b].insts.len() {
                 let node = self.f.insts[self.f.blocks[b].insts[k]];
                 let first = node.first.0 as usize;
                 match node.op {
                     Inst::SlotAddr(s, o) => self.origin[first] = Origin::At(s, o as i64),
-                    Inst::Addr { base, index, disp, .. } => {
+                    Inst::Addr { base, index, disp, scale } => {
                         self.origin[first] = match self.at(base) {
                             Origin::At(s, o) if index.is_none() => Origin::At(s, o + disp as i64),
-                            Origin::At(s, _) | Origin::Within(s) => Origin::Within(s),
+                            Origin::At(slot, o) => Origin::Indexed { slot, at: o + disp as i64, index, scale },
+                            Origin::Indexed { slot, at, index: i, scale } if index.is_none() => Origin::Indexed { slot, at: at + disp as i64, index: i, scale },
+                            Origin::Indexed { slot: s, .. } | Origin::Within(s) => Origin::Within(s),
                             Origin::Other => Origin::Other,
                         }
                     }
@@ -125,20 +204,20 @@ impl Promoter<'_> {
                         self.escape(v);
                     }
                     Inst::Load(ty, p, off, _) => {
-                        if let Some((slot, lo)) = self.range(p, off as i64, ty.bytes(), true) {
+                        if let Some((slot, lo)) = self.range(b, p, off as i64, ty.bytes(), true) {
                             self.scalars.push(Scalar { slot, lo, ty });
                         }
                     }
                     Inst::Store(v, p, off, _) => {
                         self.escape(v);
                         let ty = self.f.ty(v);
-                        if let Some((slot, lo)) = self.range(p, off as i64, ty.bytes(), false) {
+                        if let Some((slot, lo)) = self.range(b, p, off as i64, ty.bytes(), false) {
                             self.scalars.push(Scalar { slot, lo, ty });
                         }
                     }
                     Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) => {
                         let len = self.f.as_iconst(n).filter(|n| *n >= 0 && *n <= u32::MAX as i64).map(|n| n as u32);
-                        let (dst, src) = (self.range(d, 0, len.unwrap_or(u32::MAX), false), self.range(s, 0, len.unwrap_or(u32::MAX), true));
+                        let (dst, src) = (self.range(b, d, 0, len.unwrap_or(u32::MAX), false), self.range(b, s, 0, len.unwrap_or(u32::MAX), true));
                         let same = matches!((dst, src), (Some(d), Some(s)) if d.0 == s.0);
                         if same || len.is_none_or(|l| l > MAX_COPY) {
                             for (s, _) in [dst, src].into_iter().flatten() {
@@ -153,14 +232,14 @@ impl Promoter<'_> {
                     }
                     Inst::MemSet(d, _, n, _) => {
                         let len = self.f.as_iconst(n).filter(|n| *n >= 0 && *n <= u32::MAX as i64).map_or(u32::MAX, |n| n as u32);
-                        self.range(d, 0, len, false);
-                        if let Origin::At(s, _) = self.at(d) {
-                            self.slots[s.0 as usize].bulk = true;
+                        if let Some((s, lo)) = self.range(b, d, 0, len, false) {
+                            self.sets.push((s, lo, lo + len));
                         }
                     }
+                    Inst::Check(cond, _) => self.limit(cond, true, b),
                     Inst::MemEq(x, y, _) | Inst::MemCmp(x, y, _) => {
-                        self.range(x, 0, u32::MAX, true);
-                        self.range(y, 0, u32::MAX, true);
+                        self.range(b, x, 0, u32::MAX, true);
+                        self.range(b, y, 0, u32::MAX, true);
                     }
                     Inst::Valid(p, ..) if self.at(p) != Origin::Other => {
                         let i = self.f.blocks[b].insts[k];
@@ -192,10 +271,50 @@ impl Promoter<'_> {
                 }
             });
             used.into_iter().for_each(|v| self.escape(v));
+            if let Term::Br { cond, then, els, .. } = self.f.blocks[b].term
+                && then.block != els.block
+            {
+                for (t, holds) in [(then.block, true), (els.block, false)] {
+                    if cfg.preds[t].len() == 1 {
+                        self.limit(cond, holds, t);
+                    }
+                }
+            }
+        }
+    }
+
+    fn settle_kept(&mut self) {
+        for s in 0..self.slots.len() {
+            if self.slots[s].blocked || self.slots[s].kept.is_empty() {
+                continue;
+            }
+            let mine = |x: &Slot| x.0 as usize == s;
+            let mut spans: Vec<(u32, u32, bool)> = self.slots[s].kept.iter().map(|k| (k.0, k.1, true)).collect();
+            spans.extend(self.scalars.iter().filter(|a| mine(&a.slot)).map(|a| (a.lo, a.lo + a.ty.bytes(), false)));
+            spans.extend(self.sets.iter().filter(|a| mine(&a.0)).map(|a| (a.1, a.2, false)));
+            spans.sort_unstable();
+            let mut kept: Vec<(u32, u32, bool)> = vec![];
+            for (lo, hi, k) in spans {
+                match kept.last_mut() {
+                    Some(l) if lo < l.1 => *l = (l.0, l.1.max(hi), l.2 | k),
+                    _ => kept.push((lo, hi, k)),
+                }
+            }
+            let info = &mut self.slots[s];
+            info.kept = kept.into_iter().filter(|k| k.2).map(|k| (k.0, k.1)).collect();
+            let copied = self.copies.iter().flat_map(|c| [c.dst, c.src].into_iter().flatten().map(|(x, lo)| (x, lo, lo + c.len)));
+            info.blocked = copied.into_iter().any(|(x, lo, hi)| mine(&x) && info.keeps(lo, hi));
+        }
+        let slots = &mut self.slots;
+        self.scalars.retain(|a| !slots[a.slot.0 as usize].keeps(a.lo, a.lo + a.ty.bytes()));
+        for &(s, lo, hi) in &self.sets {
+            let info = &mut slots[s.0 as usize];
+            info.bulk |= !info.keeps(lo, hi);
         }
     }
 
     fn partition(&mut self) {
+        self.settle_kept();
         let mut regions: Vec<Vec<(u32, u32)>> = vec![vec![]; self.slots.len()];
         for a in &self.scalars {
             if !self.slots[a.slot.0 as usize].blocked {
@@ -317,7 +436,8 @@ impl Promoter<'_> {
         }
     }
 
-    fn remove_write_only(&mut self, cfg: &Cfg) -> bool {
+    fn remove_write_only(&mut self) -> bool {
+        let cfg = self.cfg;
         let dead: Vec<bool> = self.slots.iter().map(|s| s.touched && !s.read && !s.escaped).collect();
         if !dead.iter().any(|d| *d) {
             return false;
@@ -326,7 +446,7 @@ impl Promoter<'_> {
         for &b in &cfg.rpo {
             let Function { blocks, insts, .. } = &mut *self.f;
             let origin = &self.origin;
-            let gone = |p: Value| matches!(origin[p.0 as usize], Origin::At(s, _) | Origin::Within(s) if dead[s.0 as usize]);
+            let gone = |p: Value| origin[p.0 as usize].slot().is_some_and(|s| dead[s.0 as usize]);
             let n = blocks[b].insts.len();
             blocks[b].insts.retain(|i| match insts[*i].op {
                 Inst::Store(_, p, ..) | Inst::MemSet(p, ..) | Inst::MemCopy(p, ..) | Inst::MemMove(p, ..) => !gone(p),
@@ -337,7 +457,8 @@ impl Promoter<'_> {
         changed
     }
 
-    fn rewrite(&mut self, cfg: &Cfg) {
+    fn rewrite(&mut self) {
+        let cfg = self.cfg;
         let nb = self.f.blocks.len();
         let nv = self.var_types.len();
         let words = nv.div_ceil(64);
@@ -411,6 +532,7 @@ impl Promoter<'_> {
         let children = cfg.dom_children();
         let mut r = Renamer {
             cells: self.slots.iter().map(|s| s.cells.clone()).collect(),
+            kept: self.slots.iter_mut().map(|s| std::mem::take(&mut s.kept)).collect(),
             origin: std::mem::take(&mut self.origin),
             types: std::mem::take(&mut self.var_types),
             e: Emitter::new(self.f),
@@ -511,6 +633,7 @@ fn fill_gaps(r: &mut Vec<(u32, u32)>, lo: u32, hi: u32) -> bool {
 struct Renamer<'a> {
     e: Emitter<'a>,
     cells: Vec<Vec<Cell>>,
+    kept: Vec<Vec<(u32, u32)>>,
     origin: Vec<Origin>,
     types: Vec<Type>,
     repl: Vec<Value>,
@@ -603,7 +726,7 @@ impl Renamer<'_> {
                     for c in &cells {
                         self.fill(*c, base, len, byte);
                     }
-                    if self.promoted(d) {
+                    if self.promoted(d) && !self.kept(d, base) {
                         continue;
                     }
                 }
@@ -644,6 +767,10 @@ impl Renamer<'_> {
 
     fn promoted(&self, p: Value) -> bool {
         matches!(self.origin.get(p.0 as usize), Some(Origin::At(s, _)) if !self.cells[s.0 as usize].is_empty())
+    }
+
+    fn kept(&self, p: Value, at: u32) -> bool {
+        self.origin.get(p.0 as usize).and_then(|o| o.slot()).is_some_and(|s| self.kept[s.0 as usize].iter().any(|k| k.0 <= at && at < k.1))
     }
 
     fn fill(&mut self, c: Cell, base: u32, len: u32, byte: Value) {

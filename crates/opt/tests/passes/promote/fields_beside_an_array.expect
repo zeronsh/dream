@@ -1,0 +1,203 @@
+
+func @checked(v0: i64, v1: i32, v2: i64) -> i64 export {
+  slot s0 32 align 8
+b0:
+  v3 = slotaddr s0+0
+  v4 = iconst.i8 0
+  v5 = iconst.i64 16
+  v6 = iconst.i64 4
+  v7 = slotaddr s0+8
+  memset v7, v4, v5 align 4
+  v8 = cmp.ult v0, v6
+  check.bounds v8
+  v9 = addr v7 + v0 * 4 + 0
+  store v1, v9 + 0 align 4
+  v10 = load.i32 v7 + 4 align 4
+  v11 = zext.i64 v10
+  v12 = add v11, v2
+  v13 = add v12, v0
+  ret v13
+}
+
+func @masked(v0: i32, v1: i32, v2: i64) -> i64 export {
+  slot s0 24 align 8
+b0:
+  v3 = slotaddr s0+0
+  v4 = iconst.i32 3
+  v5 = and v0, v4
+  v6 = zext.i64 v5
+  v7 = addr v3 + v6 * 4 + 8
+  store v1, v7 + 0 align 4
+  v8 = load.i32 v3 + 12 align 4
+  v9 = zext.i64 v8
+  v10 = add v9, v2
+  ret v10
+}
+
+func @branched(v0: i64, v1: i64, v2: i64) -> i64 export {
+  slot s0 48 align 8
+b0:
+  v3 = slotaddr s0+0
+  v4 = iconst.i64 4
+  v5 = cmp.uge v0, v4
+  br v5, b1, b2
+b1:
+  ret v2
+b2:
+  v6 = addr v3 + v0 * 8 + 8
+  store v1, v6 + 0 align 8
+  v7 = load.i64 v3 + 8 align 8
+  v8 = add v7, v2
+  ret v8
+}
+
+func @checked_too_late(v0: i64, v1: i64, v2: i64) -> i64 export {
+  slot s0 24 align 8
+b0:
+  v3 = slotaddr s0+0
+  v4 = iconst.i64 2
+  store v2, v3 + 16 align 8
+  v5 = addr v3 + v0 * 8 + 0
+  store v1, v5 + 0 align 8
+  v6 = cmp.ult v0, v4
+  check.bounds v6
+  v7 = load.i64 v3 + 16 align 8
+  ret v7
+}
+
+func @checked_on_one_way(v0: i64, v1: i64, v2: b1) -> i64 export {
+  slot s0 24 align 8
+b0:
+  v3 = slotaddr s0+0
+  v4 = iconst.i64 2
+  store v1, v3 + 16 align 8
+  br v2, b1, b2
+b1:
+  v5 = cmp.ult v0, v4
+  check.bounds v5
+  jump b2
+b2:
+  v6 = addr v3 + v0 * 8 + 0
+  store v0, v6 + 0 align 8
+  v7 = load.i64 v3 + 16 align 8
+  ret v7
+}
+
+func @reaches_the_next_field(v0: i64, v1: i64, v2: i64) -> i64 export {
+  slot s0 32 align 8
+b0:
+  v3 = slotaddr s0+0
+  v4 = iconst.i64 2
+  store v2, v3 + 16 align 8
+  v5 = cmp.ule v0, v4
+  check.bounds v5
+  v6 = addr v3 + v0 * 8 + 0
+  store v1, v6 + 0 align 8
+  v7 = load.i64 v3 + 16 align 8
+  v8 = add v7, v2
+  ret v8
+}
+
+func @wide_access(v0: i64, v1: i64, v2: i64x2) -> i64 export {
+  slot s0 32 align 16
+b0:
+  v3 = slotaddr s0+0
+  v4 = iconst.i64 2
+  store v1, v3 + 16 align 8
+  v5 = cmp.ult v0, v4
+  check.bounds v5
+  v6 = addr v3 + v0 * 8 + 0
+  store v2, v6 + 0 align 8
+  v7 = load.i64 v3 + 16 align 8
+  v8 = add v7, v1
+  ret v8
+}
+
+func @signed_is_no_limit(v0: i64, v1: i64) -> i64 export {
+  slot s0 24 align 8
+b0:
+  v2 = slotaddr s0+0
+  v3 = iconst.i64 2
+  store v1, v2 + 0 align 8
+  v4 = cmp.slt v0, v3
+  check.bounds v4
+  v5 = addr v2 + v0 * 8 + 8
+  store v0, v5 + 0 align 8
+  v6 = load.i64 v2 + 0 align 8
+  ret v6
+}
+
+func @sum_that_wraps(v0: i32, v1: i64) -> i64 export {
+  slot s0 48 align 8
+b0:
+  v2 = slotaddr s0+0
+  v3 = iconst.i32 4
+  v4 = iconst.i32 -4
+  store v1, v2 + 40 align 8
+  v5 = cmp.ult v0, v3
+  check.bounds v5
+  v6 = add v0, v4
+  v7 = zext.i64 v6
+  v8 = addr v2 + v7 * 8 + 0
+  store v1, v8 + 0 align 8
+  v9 = load.i64 v2 + 40 align 8
+  ret v9
+}
+
+func @cleared_together(v0: i64, v1: i64) -> i64 export {
+  slot s0 32 align 8
+b0:
+  v2 = slotaddr s0+0
+  v3 = iconst.i8 0
+  v4 = iconst.i64 24
+  v5 = iconst.i64 2
+  memset v2, v3, v4 align 8
+  v6 = cmp.ult v0, v5
+  check.bounds v6
+  v7 = addr v2 + v0 * 8 + 0
+  store v1, v7 + 0 align 8
+  v8 = load.i64 v2 + 16 align 8
+  v9 = load.i64 v2 + 0 align 8
+  v10 = add v8, v1
+  v11 = add v10, v9
+  ret v11
+}
+
+func @copied_whole(v0: i64, v1: i64) -> i64 export {
+  slot s0 24 align 8
+  slot s1 24 align 8
+b0:
+  v2 = slotaddr s0+0
+  v3 = slotaddr s1+0
+  v4 = iconst.i64 24
+  v5 = iconst.i64 2
+  store v1, v3 + 0 align 8
+  store v1, v3 + 8 align 8
+  store v1, v3 + 16 align 8
+  v6 = cmp.ult v0, v5
+  check.bounds v6
+  v7 = addr v3 + v0 * 8 + 0
+  v8 = load.i64 v7 + 0 align 8
+  v9 = load.i64 v3 + 16 align 8
+  v10 = add v8, v9
+  ret v10
+}
+
+func @copied_beside(v0: i64, v1: i64) -> i64 export {
+  slot s0 32 align 8
+  slot s1 16 align 8
+b0:
+  v2 = slotaddr s0+0
+  v3 = slotaddr s1+0
+  v4 = iconst.i64 16
+  v5 = iconst.i64 2
+  v6 = slotaddr s0+16
+  store v1, v2 + 0 align 8
+  store v1, v2 + 8 align 8
+  v7 = cmp.ult v0, v5
+  check.bounds v7
+  v8 = addr v2 + v0 * 8 + 0
+  v9 = load.i64 v8 + 0 align 8
+  v10 = add v9, v0
+  ret v10
+}
