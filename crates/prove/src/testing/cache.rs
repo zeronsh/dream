@@ -77,29 +77,31 @@ fn cached_proofs_agree_with_fresh_ones_after_edits() {
     let mut files: Vec<_> = std::fs::read_dir(root().join("tests/prove")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
     files.sort();
     let cache = Memory::default();
-    let compared: usize = par_map(files.len(), 1, |i| {
-        let text = std::fs::read_to_string(&files[i]).unwrap();
+    let texts: Vec<String> = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
+    let mut edited: Vec<(usize, String)> = vec![];
+    for (i, text) in texts.iter().enumerate() {
         let mut edits: Vec<String> = EDITS.iter().flat_map(|(from, to)| text.match_indices(from).map(|(at, _)| format!("{}{to}{}", &text[..at], &text[at + from.len()..])).collect::<Vec<_>>()).collect();
         let step = edits.len().div_ceil(count).max(1);
         edits.truncate(edits.len() - start % step);
-        edits = edits.into_iter().rev().step_by(step).collect();
-        edits.insert(0, text);
+        edited.extend(edits.into_iter().rev().step_by(step).map(|t| (i, t)));
+    }
+    let agree = |i: usize, t: &str| {
+        let Some(p) = proven(&cache, t) else { return 0 };
+        let sh = Shared::new(&p);
+        let mut prover = Prover::new(&sh, OPTIMIZE);
         let mut compared = 0;
-        for t in &edits {
-            let Some(p) = proven(&cache, t) else { continue };
-            let sh = Shared::new(&p);
-            let mut prover = Prover::new(&sh, OPTIMIZE);
-            for (d, b) in p.bodies.iter_enumerated() {
-                let Some(b) = b.as_ref().filter(|_| !sh.is_std(d)) else { continue };
-                let fresh = prover.prove(d);
-                assert!(fresh.facts == b.facts, "{}: facts of {} differ in\n{t}", files[i].display(), p.path(d));
-                compared += 1;
-            }
+        for (d, b) in p.bodies.iter_enumerated() {
+            let Some(b) = b.as_ref().filter(|_| !sh.is_std(d)) else { continue };
+            let fresh = prover.prove(d);
+            assert!(fresh.facts == b.facts, "{}: facts of {} differ in\n{t}", files[i].display(), p.path(d));
+            compared += 1;
         }
         compared
-    })
-    .into_iter()
-    .sum();
+    };
+    let whole = par_map(texts.len(), 1, |i| agree(i, &texts[i]));
+    let after_edits = par_map(edited.len(), 1, |k| agree(edited[k].0, &edited[k].1));
+    let compared: usize = whole.iter().chain(&after_edits).sum();
+    eprintln!("{} edits, {compared} compared", edited.len());
     let (found, all) = cache.counts();
     assert!(compared > 100 && found > all, "{compared} compared, {found} found of {all}");
 }
