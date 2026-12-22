@@ -10,4 +10,6 @@ dream-sema.workspace = true
 [lints]
 workspace = true
 [dev-dependencies]
+dream-ast.workspace = true
+dream-expand.workspace = true
 dream-parse.workspace = true

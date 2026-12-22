@@ -41,7 +41,9 @@ version = "0.1.0"
 name = "dream-borrow"
 version = "0.1.0"
 dependencies = [
+ "dream-ast",
  "dream-base",
+ "dream-expand",
  "dream-parse",
  "dream-sema",
  "dream-thir",
