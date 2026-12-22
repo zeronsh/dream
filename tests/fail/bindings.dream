@@ -1,0 +1,13 @@
+enum Letter { A(i64, i64)
+    B(i64, i64) }
+struct Point { x: i64
+    y: i64 }
+fn twice(e: (i64, i64)) -> i64 { match e { (a, a) => a } }
+fn alternative(e: Letter) -> i64 { match e { A(n, _) | B(n, n) => n } }
+fn fields(p: Point) -> i64 { let Point { x: a, y: a } = p
+    a }
+fn call(f: fn(i64, i64) -> i64) -> i64 { f(1, 2) }
+fn parameters() -> i64 { call(|x, x| x) }
+fn rests() { let (.., b, ..) = (1, 2, 3) }
+fn alone(x: i64) -> i64 { match x { .. => 1 } }
+fn main() {}

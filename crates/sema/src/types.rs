@@ -557,6 +557,7 @@ impl Cx<'_> {
             ExprKind::Int { .. } | ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::Cast(..) if want == Ty::BOOL || want == Ty::CHAR => Err(wrong(Ty::I64)),
             ExprKind::Int { value, .. } => Ok(value as i128),
             ExprKind::Paren(e) | ExprKind::Comptime(e) | ExprKind::Cast(e, _) => go(e),
+            ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_some() => go(tail),
             ExprKind::Unary(UnOp::Neg, e) => Ok(-go(e)?),
             ExprKind::Path(p) => self.const_path_int(a, env, p, want, depth),
             ExprKind::Field(..) => {

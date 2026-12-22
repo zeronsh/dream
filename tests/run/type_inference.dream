@@ -1,0 +1,78 @@
+struct Wrap<T> { inner: T }
+struct Pair<T> { a: T
+    b: T }
+
+fn dup<T: Copy>(t: T) -> (T, T) { (t, t) }
+fn swapped<A: Copy, B: Copy>(p: (A, B)) -> (B, A) { (p.1, p.0) }
+fn made<T: Default>() -> T { T.default() }
+fn plus_one(x: u8) -> u8 { x + 1 }
+
+struct Table<K, V> { keys: Vec<K>
+    values: Vec<V> }
+impl<K: Eq + Copy, V: Copy> Table<K, V> {
+    fn new() -> Table<K, V> { Table { keys: [], values: [] } }
+    fn get_or(mut self, k: K, make: fn(K) -> V) -> V
+        needs Alloc
+    {
+        for i in 0..self.keys.len { if self.keys[i] == k { return self.values[i] } }
+        let v = make(k)
+        self.keys.push(k)
+        self.values.push(v)
+        v
+    }
+    fn change<W>(self, f: fn(K, V) -> W) -> Table<K, W>
+        needs Alloc
+    {
+        var t = Table { keys: [], values: [] }
+        for i in 0..self.keys.len {
+            t.keys.push(self.keys[i])
+            t.values.push(f(self.keys[i], self.values[i]))
+        }
+        t
+    }
+}
+
+fn dropped_result(k: i64)
+    needs Alloc
+{
+    var o = None
+    match k { 0 => o.insert(5u8), _ => o.insert(6) }
+    o.insert(7)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let (a, b) = dup(Wrap { inner: 1 })
+    let (c, _) = dup((Wrap { inner: Wrap { inner: 2.5 } }, 'x'))
+    let single: f32 = dup(Wrap { inner: 0.5 }).0.inner
+    Out.println("{a.inner + b.inner} {c.0.inner.inner} {single}")
+
+    var late = Vec.new()
+    late.push(dup(None).0)
+    late.push(Some(3u8))
+    Out.println("{late:?}")
+
+    var kept = None
+    for i in 0..3 { kept.insert(i) }
+    dropped_result(0)
+    Out.println("{kept:?}")
+
+    var calls = 0
+    var table = Table.new()
+    for k in [1u8, 2, 1] {
+        table.get_or(k, |x| { calls += 1
+            x as i64 * 100 })
+    }
+    Out.println("{calls} {table.values:?} {table.change(|k, v| (k, v > 100)).values:?}")
+
+    let (word, small): (str, u8) = swapped((3, "x"))
+    let later = 200
+    Out.println("{word}{small} {plus_one(later)} {made() + 1u16} {made<Option<i32>>():?}")
+
+    let x = 1
+    let x = (x, x + 1)
+    let x = Some(x)
+    if x is Some((a, b)) { let x = a + b
+        Out.println("{x} {Pair { a: x, b: 4 }.b}") }
+}

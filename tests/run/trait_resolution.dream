@@ -1,0 +1,76 @@
+trait Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+trait Twice: Source { fn both(self) -> (Self.Item, Self.Item) { (self.get(), self.get()) } }
+struct Num { n: i32 }
+struct Tagged<S> { inner: S }
+impl Source for Num { type Item = i32
+    fn get(self) -> i32 { self.n } }
+impl Twice for Num {}
+impl<S: Source> Source for Tagged<S> { type Item = (S.Item, bool)
+    fn get(self) -> (S.Item, bool) { (self.inner.get(), true) } }
+impl<S: Source> Twice for Tagged<S> {}
+fn pull<W: Twice>(w: W) -> (W.Item, W.Item) { w.both() }
+
+trait Base { fn id(self) -> i64 }
+trait Left: Base { fn left(self) -> i64 { self.id() * 2 } }
+trait Right: Base { fn right(self) -> i64 { self.id() * 3 } }
+trait Bottom: Left + Right { fn sum(self) -> i64 { self.left() + self.right() + self.id() } }
+struct Node { v: i64 }
+impl Base for Node { fn id(self) -> i64 { self.v } }
+impl Left for Node {}
+impl Right for Node { fn right(self) -> i64 { 100 } }
+impl Bottom for Node {}
+fn climb<T: Bottom + Base>(t: T) -> i64 { t.sum() + t.id() }
+
+trait Speak { fn speak(self) -> i64 }
+trait Loud { fn loud(self) -> i64 }
+impl<T: Speak> Loud for T { fn loud(self) -> i64 { self.speak() * 10 } }
+impl Speak for i32 { fn speak(self) -> i64 { self as i64 } }
+impl<T: Speak> Speak for Vec<T> { fn speak(self) -> i64 { var s = 0
+    for x in self { s += x.speak() }
+    s } }
+fn shout<T: Speak>(t: T) -> i64 { t.loud() + 1 }
+
+trait Convert<T> { fn convert(self) -> T }
+impl Convert<i64> for i32 { fn convert(self) -> i64 { self as i64 + 1 } }
+impl Convert<bool> for i32 { fn convert(self) -> bool { self > 0 } }
+fn converted<T: Convert<i64> + Convert<bool>>(t: T) -> i64 {
+    let n: i64 = t.convert()
+    let b: bool = t.convert()
+    if b { n } else { -n }
+}
+
+trait First { fn name(self) -> i64 }
+trait Second { fn name(self) -> i64 }
+impl First for Node { fn name(self) -> i64 { 1 } }
+impl Second for Node { fn name(self) -> i64 { 2 } }
+impl Node { fn name(self) -> i64 { 3 } }
+fn named<T: First + Second>(t: T) -> i64 { First.name(t) * 10 + Second.name(t) }
+
+struct Bounded<T: Speak> { t: T }
+impl<T: Speak> Bounded<T> { fn go(self) -> i64 { self.t.speak() } }
+@derive(Eq, Debug, Clone)
+enum Choice<T: Ord> { One(T)
+    Many { a: T
+        b: Vec<T> } }
+
+struct Holder<T> { t: T }
+impl Holder<i32> { fn kind(self) -> i64 { 1 } }
+impl Holder<str> { fn kind(self) -> i64 { 2 } }
+impl<T> Holder<Option<T>> { fn kind(self) -> i64 { 3 } }
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{pull(Num { n: 3 }):?} {pull(Tagged { inner: Tagged { inner: Num { n: 4 } } }).1:?}")
+    Out.println("{climb(Node { v: 5 })}")
+    let v: Vec<i32> = [1, 2]
+    Out.println("{shout(3i32)} {shout(v)} {5i32.loud()}")
+    Out.println("{converted(4i32)} {converted(-4i32)}")
+    let n = Node { v: 1 }
+    Out.println("{n.name()} {First.name(n)} {named(n)}")
+    Out.println("{Bounded { t: 7i32 }.go()} {Choice.Many { a: 1, b: [2] }.clone():?} {Choice.One(1) == Choice.One(2)}")
+    Out.println("{Holder { t: "a" }.kind()}{Holder { t: Some(1) }.kind()}{Holder { t: 5 }.kind()}")
+}

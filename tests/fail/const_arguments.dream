@@ -1,0 +1,9 @@
+fn flag<const B: bool>() -> i64 { 1 }
+fn small<const N: u8>() -> i64 { 1 }
+fn sized<const N: usize>(a: [i32; N]) -> i64 { 1 }
+fn a() -> i64 { flag<1>() }
+fn b() -> i64 { small<300>() }
+fn c() -> i64 { small<true>() }
+fn d<const N: u8>() -> i64 { sized<N>([1]) }
+fn e() { let x: [i32; -1] = [] }
+fn main() {}

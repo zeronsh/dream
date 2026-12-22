@@ -1,0 +1,9 @@
+fn nested(n: i64, f: fn(i64) -> i64) -> i64 {
+    if n == 0 { f(1) } else { nested(n - 1, |x| f(x) + 1) }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{nested(3, |x| x)}")
+}

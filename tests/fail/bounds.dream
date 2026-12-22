@@ -1,0 +1,9 @@
+trait Named { fn name(self) -> i64 }
+trait Other { fn name(self) -> i64 }
+trait Sub: Named { fn name(self) -> i64 }
+struct Holder<T: Named> { t: T }
+struct Field<T> { h: Holder<T> }
+impl<T> Holder<T> { fn go(self) -> i64 { 1 } }
+fn takes<T>(h: Vec<Holder<T>>) {}
+fn fixed(h: Holder<i32>) {}
+fn main() {}

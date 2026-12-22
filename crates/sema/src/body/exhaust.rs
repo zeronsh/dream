@@ -228,7 +228,7 @@ impl<'a> Coverer<'a> {
 
     fn live(&self, ty: Ty) -> Vec<Ctor> {
         let Some((d, args)) = ty.as_adt() else { return vec![] };
-        let live = |v: &Variant| !v.fields.iter().any(|f| f.ty.subst(args) == Ty::NEVER);
+        let live = |v: &Variant| !v.fields.iter().any(|f| self.has_no_value(f.ty.subst(args)));
         self.p.adts[&d].variants.iter().enumerate().filter(|(_, v)| live(v)).map(|(i, _)| Ctor::Variant(i as u32)).collect()
     }
     fn closed(&self, ty: Ty, longest: u32) -> Option<Vec<Ctor>> {
@@ -248,21 +248,29 @@ impl<'a> Coverer<'a> {
             _ => return None,
         })
     }
+    fn has_no_value(&self, ty: Ty) -> bool {
+        ty == Ty::NEVER || ty.as_adt().is_some_and(|(d, _)| self.p.adts.get(&d).is_some_and(|a| a.is_enum && a.variants.is_empty()))
+    }
     fn is_sequence(&self, ty: Ty) -> bool {
         ty.as_adt().is_some_and(|(d, _)| self.p.lang.items.get(&sym::VEC) == Some(&d))
     }
 
     fn groups(&self, rows: &[Row], ty: Ty) -> Vec<Group> {
-        let mut longest = 0;
+        let (mut before_most, mut after_most, mut fixed) = (0, 0, 0);
         let (mut literals, mut numbers) = (false, matches!(ty.kind(), TyKind::Int(_) | TyKind::Char));
         for r in rows {
             match r.todo.last().unwrap() {
-                Shape::Seq { before, rest, after } => longest = longest.max((before.len() + after.len() + !*rest as usize) as u32),
+                Shape::Seq { before, rest: true, after } => {
+                    before_most = before_most.max(before.len() as u32);
+                    after_most = after_most.max(after.len() as u32);
+                }
+                Shape::Seq { before, after, .. } => fixed = fixed.max((before.len() + after.len() + 1) as u32),
                 Shape::Ctor(Ctor::Str(_) | Ctor::Float(_), _) => literals = true,
                 Shape::Ctor(Ctor::Range(..), _) => numbers = true,
                 _ => {}
             }
         }
+        let longest = fixed.max(before_most + after_most);
         let mut groups: Vec<Group> = vec![];
         let mut index: FxHashMap<Ctor, usize> = FxHashMap::default();
         let mut starts = vec![];
