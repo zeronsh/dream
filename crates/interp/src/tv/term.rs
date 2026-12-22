@@ -563,6 +563,30 @@ impl Terms {
         all
     }
 
+    pub fn divides(&mut self, a: T, b: T, signed: bool) -> T {
+        let ty = self.ty(b).scalar();
+        let (none, ones, least) = (self.int(ty, 0), self.int(ty, u64::MAX), self.int(ty, 1 << (ty.scalar_bits() - 1)));
+        let mut all = self.bool(true);
+        let mut seen = vec![];
+        for k in 0..self.ty(b).lanes() {
+            let (x, y) = (self.lane(a, k), self.lane(b, k));
+            if seen.contains(&(x, y)) {
+                continue;
+            }
+            seen.push((x, y));
+            let zero = self.eq(y, none);
+            let some = self.not(zero);
+            all = self.and(all, some);
+            if signed {
+                let (p, q) = (self.eq(x, least), self.eq(y, ones));
+                let both = self.and(p, q);
+                let fits = self.not(both);
+                all = self.and(all, fits);
+            }
+        }
+        all
+    }
+
     fn binary(&mut self, o: BinOp, ty: Type, a: T, b: T) -> T {
         use BinOp::*;
         let ones = all_ones(ty);

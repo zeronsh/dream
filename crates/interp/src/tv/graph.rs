@@ -689,17 +689,8 @@ impl Run<'_, '_> {
             Bin(op, x, _) if op.is_div() => {
                 self.need_defined(a[1]);
                 let ty = f.ty(x);
-                let z = self.t.int(ty, 0);
-                let bad = self.t.eq(a[1], z);
-                let ok = self.t.not(bad);
-                self.need(ok);
-                if matches!(op, BinOp::SDiv | BinOp::SRem) {
-                    let (lo, m) = (self.t.int(ty, 1 << (ty.scalar_bits() - 1)), self.t.int(ty, u64::MAX));
-                    let (p, q) = (self.t.eq(a[0], lo), self.t.eq(a[1], m));
-                    let both = self.t.and(p, q);
-                    let ok = self.t.not(both);
-                    self.need(ok);
-                }
+                let divides = self.t.divides(a[0], a[1], matches!(op, BinOp::SDiv | BinOp::SRem));
+                self.need(divides);
                 self.t.from_inst(f, &n.op, ty, 0, a)
             }
             Cast(CastOp::IntToPtr, ..) => {

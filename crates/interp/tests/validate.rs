@@ -697,6 +697,27 @@ b0:
 }
 
 #[test]
+fn a_division_is_checked_lane_by_lane() {
+    let f = "func @f(v0: i32x4, v1: i32) -> i32x4 {
+b0:
+  v2 = vconst.i32x4 x01000000020000000300000004000000
+  v3 = vconst.i32x4 x01000000000000000300000004000000
+  v4 = vconst.i32x4 x01000000ffffffff0300000004000000
+  v5 = splat.i32x4 v1
+  v6 = sdiv v0, v2
+  ret v6
+}";
+    proven(f, f);
+    refuted(f, &altered(f, "sdiv v0, v2", "sdiv v0, v3"));
+    refuted(f, &altered(f, "sdiv v0, v2", "sdiv v0, v4"));
+    let unsigned = altered(f, "sdiv v0, v2", "udiv v0, v4");
+    proven(&unsigned, &unsigned);
+    let by = altered(f, "sdiv v0, v2", "udiv v0, v5");
+    proven(&by, &by);
+    refuted(&by, &altered(&by, "udiv v0, v5", "udiv v0, v3"));
+}
+
+#[test]
 fn a_tail_call_ends_the_slots() {
     let f = |end: &str| {
         format!(

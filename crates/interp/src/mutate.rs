@@ -46,9 +46,11 @@ fn promise(m: &mut Module, id: FuncId, r: &mut Rng) -> bool {
         return false;
     }
     let p = &mut sig.params[r.pick(&places)];
-    match r.below(3) {
+    match r.below(5) {
         0 => p.flags ^= Param::NOALIAS,
         1 => p.flags ^= Param::READONLY,
+        2 => p.flags ^= Param::NONNULL,
+        3 => p.align_log2 = r.below(6) as u8,
         _ => p.deref = r.pick(&[0, 8, 16, 64]),
     }
     let sig = sig.clone();
@@ -59,6 +61,13 @@ fn promise(m: &mut Module, id: FuncId, r: &mut Rng) -> bool {
 fn terminator(f: &mut Function, b: Block, r: &mut Rng) -> bool {
     match &mut f.blocks[b].term {
         Term::Br { then, els, .. } if r.chance(30) => std::mem::swap(then, els),
+        Term::Switch { cases, .. } if r.chance(40) && !f.cases[*cases].is_empty() => {
+            let mut arms = f.cases[*cases].to_vec();
+            let (k, j) = (r.below(arms.len()), r.below(arms.len()));
+            let to = arms[j].1;
+            arms[k].1 = to;
+            *cases = f.cases.extend(arms);
+        }
         Term::Jump(to) if !to.args.is_empty() && r.chance(50) => {
             let to = *to;
             return two_ways(f, b, to, r);
@@ -142,6 +151,31 @@ fn instruction(f: &mut Function, b: Block, r: &mut Rng) -> bool {
 
 fn edit(f: &mut Function, i: InstId, r: &mut Rng) -> bool {
     match &mut f.insts[i].op {
+        Inst::Vconst(ty, c) => {
+            let ty = *ty;
+            let mut bytes = f.consts[*c].to_vec();
+            let n = ty.scalar_bytes() as usize;
+            let at = n * r.below(bytes.len() / n);
+            let value = if r.chance(50) { extreme(r, ty.scalar()) } else { r.pick(&LIMITS) as u64 };
+            bytes[at..at + n].copy_from_slice(&value.to_le_bytes()[..n]);
+            *c = f.consts.push(bytes.into());
+            return true;
+        }
+        Inst::Shuffle(a, _, c) => {
+            let from = 2 * f.values[*a].ty.lanes() as usize;
+            let mut picks = f.consts[*c].to_vec();
+            let k = r.below(picks.len());
+            picks[k] = r.below(from) as u8;
+            *c = f.consts.push(picks.into());
+            return true;
+        }
+        _ => {}
+    }
+    if r.chance(6) && f.insts[i].count == 0 {
+        f.insts[i].op = Inst::Nop;
+        return true;
+    }
+    match &mut f.insts[i].op {
         Inst::Iconst(ty, c) if ty.scalar_bits() > 1 => {
             let to = match r.below(5) {
                 0 => c.wrapping_add(1),
@@ -159,6 +193,48 @@ fn edit(f: &mut Function, i: InstId, r: &mut Rng) -> bool {
         Inst::Load(_, _, off, m) => return access(off, m, true, r),
         Inst::Store(_, _, off, m) => return access(off, m, false, r),
         Inst::Addr { disp, .. } => *disp += r.pick(&[1, -1, 4, -4, 8, -8, 16, 32]),
+        Inst::Fconst(ty, bits) => *bits = if r.chance(50) { extreme(r, *ty) } else { *bits ^ 1 << r.below(ty.scalar_bits() as usize) },
+        Inst::Bin(op, a, b) if !op.is_float() => match r.below(3) {
+            0 => std::mem::swap(a, b),
+            _ => *op = r.pick(&[BinOp::SDiv, BinOp::UDiv, BinOp::SRem, BinOp::URem]),
+        },
+        Inst::Bin(op, a, b) => match r.below(3) {
+            0 => std::mem::swap(a, b),
+            _ => *op = r.pick(&BinOp::ALL.iter().copied().filter(|o| o.is_float()).collect::<Vec<_>>()),
+        },
+        Inst::Un(op, _) if *op != UnOp::MoveMask => {
+            let (first, last) = if *op >= UnOp::FNeg { (UnOp::FNeg, UnOp::FRound) } else { (UnOp::Neg, UnOp::Bitrev) };
+            *op = r.pick(&UnOp::ALL.iter().copied().filter(|o| (first..=last).contains(o)).collect::<Vec<_>>());
+        }
+        Inst::Cast(op @ (CastOp::FpToSi | CastOp::FpToUi), ..) => *op = if *op == CastOp::FpToSi { CastOp::FpToUi } else { CastOp::FpToSi },
+        Inst::Cast(op @ (CastOp::SiToFp | CastOp::UiToFp), ..) => *op = if *op == CastOp::SiToFp { CastOp::UiToFp } else { CastOp::SiToFp },
+        Inst::Fcmp(cc, a, b) => match r.below(3) {
+            0 => std::mem::swap(a, b),
+            _ => *cc = r.pick(Fcc::ALL),
+        },
+        Inst::Select(_, a, b) => std::mem::swap(a, b),
+        Inst::MulWide(signed, ..) => *signed = !*signed,
+        Inst::Extract(v, k) | Inst::Insert(v, _, k) => *k = r.below(f.values[*v].ty.lanes() as usize) as u8,
+        Inst::ShuffleBytes(a, b) => std::mem::swap(a, b),
+        Inst::Reduce(op, v) => {
+            let floats = f.values[*v].ty.scalar().is_float();
+            *op = r.pick(&RedOp::ALL.iter().copied().filter(|o| (*o >= RedOp::FAdd) == floats).collect::<Vec<_>>());
+        }
+        Inst::MaskLoad(_, _, _, off, m) => return access(off, m, true, r),
+        Inst::MaskStore(_, _, _, off, m) => return access(off, m, false, r),
+        Inst::MemCopy(d, s, n, a) | Inst::MemMove(d, s, n, a) => {
+            let (d, s, n, a) = (*d, *s, *n, *a);
+            f.insts[i].op = match r.below(4) {
+                0 => Inst::MemCopy(s, d, n, a),
+                1 => Inst::MemCopy(d, s, n, a),
+                2 => Inst::MemMove(d, s, n, a),
+                _ => Inst::MemCopy(d, s, n, r.below(5) as u8),
+            }
+        }
+        Inst::MemSet(.., a) => *a = r.below(5) as u8,
+        Inst::MemCmp(a, b, _) => std::mem::swap(a, b),
+        Inst::SlotAddr(_, off) | Inst::GlobalAddr(_, off) => *off += r.pick(&[1, -1, 4, -4, 8, -8, 16, 32]),
+        Inst::AtomicRmw(op, ..) => *op = r.pick(RmwOp::ALL),
         Inst::Valid(_, _, size) => *size = r.pick(&[1, 2, 4, 8, 16]),
         _ => return false,
     }
@@ -169,8 +245,9 @@ fn access(off: &mut i32, m: &mut Mem, load: bool, r: &mut Rng) -> bool {
     match r.below(8) {
         0 | 1 => *off += r.pick(&[1, -1, 4, -4, 8, -8, 16, 32]),
         2 => m.align_log2 = 0,
-        3..=5 if load => m.flags ^= Mem::INVARIANT,
-        6 if m.flags == 0 && !m.alias.is_some() => m.flags = if r.chance(30) { Mem::VOLATILE } else { Mem::APART },
+        3 | 4 if load => m.flags ^= Mem::INVARIANT,
+        5 if load => m.flags ^= Mem::AHEAD,
+        6 if m.flags == 0 && !m.alias.is_some() => m.flags = r.pick(&[Mem::VOLATILE, Mem::APART, Mem::PLAIN, Mem::HEADER]),
         _ if m.alias.is_some() => m.alias = AliasId::NONE,
         _ => return false,
     }
