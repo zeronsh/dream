@@ -10,9 +10,27 @@ use std::time::Duration;
 pub const PROCESSOR_TIME: u64 = 3;
 pub const PROCESSOR_TIME_TO_COMPARE: u64 = 4 * PROCESSOR_TIME;
 const WAIT_AT_MOST: u32 = 5;
+const STILL: Duration = Duration::from_secs(5);
+const MOST_LOOKS: u32 = 12;
 const MOST_OUTPUT: u64 = 8 << 20;
 const SIGXCPU: i32 = 24;
 const SIGKILL: i32 = 9;
+
+fn sleeps(process: u32) -> bool {
+    let worked = || std::fs::read_to_string(format!("/proc/{process}/schedstat")).ok().and_then(|s| s.split(' ').next().map(str::to_owned));
+    let mut before = worked();
+    for _ in 0..MOST_LOOKS {
+        if ends_within(process, STILL) {
+            return false;
+        }
+        let now = worked();
+        if now == before {
+            return true;
+        }
+        before = now;
+    }
+    true
+}
 
 pub fn run(image: &[u8], processor_time: u64) -> Behaviour {
     let mut writer = memory_file();
@@ -26,7 +44,7 @@ pub fn run(image: &[u8], processor_time: u64) -> Behaviour {
     for (what, most) in [(LIMIT_CPU, processor_time), (LIMIT_FILE, MOST_OUTPUT)] {
         unsafe { prlimit(child.id() as i32, what, &Limit { soft: most, hard: most + 1 }, std::ptr::null_mut()) };
     }
-    let waits = !ends_within(child.id(), WAIT_AT_MOST * Duration::from_secs(processor_time));
+    let waits = !ends_within(child.id(), WAIT_AT_MOST * Duration::from_secs(processor_time)) && sleeps(child.id());
     if waits {
         child.kill().expect("the program can be stopped");
     }
