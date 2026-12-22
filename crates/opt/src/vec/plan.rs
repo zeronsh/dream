@@ -14,6 +14,7 @@ const EXTENT_CLAMP: u64 = 1 << 40;
 const MAX_STRIDE: u64 = 1 << 20;
 const MAX_LIMITS: usize = 16;
 const NEAR: i64 = 1 << 20;
+const STORE_WINDOW: u32 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CountSrc {
@@ -1037,6 +1038,7 @@ impl<'a> Planner<'a, '_> {
     fn dependences(&mut self, p: &mut Plan) -> Option<u32> {
         let f = self.f();
         let mut max = 128u32;
+        let mut reused: Vec<(u32, u32)> = vec![];
         let mut ops: Vec<MemOp> = p.mem.values().copied().collect();
         ops.sort_by_key(|m| m.order);
         let mut spans: Vec<Span32> = vec![];
@@ -1090,6 +1092,9 @@ impl<'a> Planner<'a, '_> {
                         let first = (1..128).find(|k| hits(*k));
                         if let Some(k) = first {
                             max = max.min(k as u32);
+                            if load_first && a.stride == sb && sa == sb {
+                                reused.push((k as u32, VBYTES / sa as u32));
+                            }
                         }
                     } else if !both {
                         let first = (0..128).find(|k| hits(-*k));
@@ -1111,6 +1116,11 @@ impl<'a> Planner<'a, '_> {
                 }
             }
         }
+        max = if max.is_power_of_two() { max } else { max.next_power_of_two() / 2 };
+        let forwarded = |vf: u32| reused.iter().all(|(k, lanes)| k % vf.min(*lanes) == 0 || *k >= STORE_WINDOW * vf);
+        while max > 1 && !forwarded(max) {
+            max /= 2;
+        }
         if max < 2 {
             no!("dependence distance {max}");
         }
@@ -1121,7 +1131,7 @@ impl<'a> Planner<'a, '_> {
             p.clamp = Some(p.clamp.unwrap_or(EXTENT_CLAMP).min(EXTENT_CLAMP));
         }
         p.conflicts = pairs.into_iter().map(|(i, j)| (spans[i], spans[j])).collect();
-        Some(if max.is_power_of_two() { max } else { max.next_power_of_two() / 2 })
+        Some(max)
     }
 
     fn speculable(&mut self, p: &Plan, m: &MemOp) -> bool {

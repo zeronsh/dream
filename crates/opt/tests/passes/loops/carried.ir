@@ -1,0 +1,58 @@
+func @three_of_a_known_loop(v0: ptr, v1: i64) {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 40
+  jump b2(v2)
+b2(v5: i64):
+  v6 = addr v0 + v5 * 8 + 64
+  v7 = load.i64 v6 + -24 align 8
+  v8 = iconst.i64 3
+  v9 = mul v7, v8
+  store v9, v6 + 0 align 8
+  v10 = add v5, v3
+  v11 = cmp.ult v10, v4
+  br v11, b2(v10), b9
+b9:
+  ret
+}
+
+func @overwritten_later(v0: ptr, v1: i64) {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 40
+  jump b2(v2)
+b2(v5: i64):
+  v6 = addr v0 + v5 * 4 + 32
+  v7 = load.i32 v6 + -8 align 4
+  v8 = iconst.i32 3
+  v9 = add v7, v8
+  store v9, v6 + 4 align 1
+  store v9, v6 + 0 align 4
+  v10 = add v5, v3
+  v11 = cmp.ult v10, v4
+  br v11, b2(v10), b9
+b9:
+  ret
+}
+
+func @partly_overwritten(v0: ptr, v1: i64) {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 40
+  jump b2(v2)
+b2(v5: i64):
+  v6 = addr v0 + v5 * 4 + 32
+  v7 = load.i32 v6 + -8 align 4
+  v8 = iconst.i32 3
+  v9 = add v7, v8
+  store v9, v6 + 2 align 1
+  store v9, v6 + 0 align 4
+  v10 = add v5, v3
+  v11 = cmp.ult v10, v4
+  br v11, b2(v10), b9
+b9:
+  ret
+}

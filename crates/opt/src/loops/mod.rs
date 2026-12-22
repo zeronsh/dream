@@ -1,6 +1,7 @@
 pub mod alias;
 pub mod bounds;
 pub mod canon;
+pub mod carry;
 pub mod checks;
 pub mod edit;
 pub mod forms;
@@ -57,6 +58,7 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     c |= !done.is_empty();
     c |= canon::simplify(f, k);
     c |= records::branches(f, k, &done);
+    c |= carry::run(f, k, m, &done);
     if bounds::split(f, k, &mut done, cpu) {
         c = true;
         canon::simplify(f, k);

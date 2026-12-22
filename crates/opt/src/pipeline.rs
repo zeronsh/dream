@@ -2,7 +2,7 @@ use crate::ipo::summarize::Cost;
 use crate::ipo::{inline, summarize, tail};
 use crate::pm::{Body, ModCx, Pass};
 use crate::summary::Summary;
-use crate::{bits, control, dce, laws, leaps, loops, memory, nests, promote, ranges, settle, simplify, sink, states, steps};
+use crate::{balance, bits, bytes, control, dce, laws, leaps, loops, memory, nests, promote, ranges, settle, simplify, sink, states, steps};
 use dream_ir::*;
 
 pub const ALL: &[Pass] = &[
@@ -24,6 +24,8 @@ pub const ALL: &[Pass] = &[
     tail::TAIL_RECURSION,
     tail::TAIL_CALLS,
     bits::BIT_ORDERS,
+    bytes::JOIN_LOADS,
+    balance::BALANCE,
     nests::JOIN_NESTS,
     settle::SETTLE_STATES,
     leaps::LEAP,
@@ -63,6 +65,7 @@ const LATE: &[Pass] = &[
     promote::PROMOTE,
     memory::MEMORY,
     simplify::SIMPLIFY,
+    bytes::JOIN_LOADS,
     control::CLEAN_CFG,
     control::IF_CONVERT_LATE,
     control::FORM_SWITCHES,
@@ -70,6 +73,7 @@ const LATE: &[Pass] = &[
     dce::DROP_FACTS,
     simplify::SIMPLIFY,
     simplify::SIMPLIFY_LATE,
+    balance::BALANCE,
     control::MERGE_TAILS,
     control::CLEAN_CFG,
     sink::SINK,
@@ -129,7 +133,7 @@ pub fn middle(cx: &ModCx, id: FuncId, f: Function) -> (Function, Summary, Cost) 
         b.run_all(EARLY);
         b.run_all(SCALAR);
     }
-    if b.run(bits::BIT_ORDERS) {
+    if b.run(bits::BIT_ORDERS) | b.run(bytes::JOIN_LOADS) {
         b.run_all(EARLY);
     }
     if b.run(nests::JOIN_NESTS) | b.run(settle::SETTLE_STATES) {

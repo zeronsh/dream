@@ -406,6 +406,28 @@ impl Kernel<'_> {
         let v = self.val(ty);
         self.b.store(v, p, off);
     }
+    fn recur(&mut self) {
+        let ks: Vec<usize> = (0..REGIONS).filter(|k| self.writes[*k] && self.tys[*k] != Type::B1).collect();
+        if ks.is_empty() {
+            return self.load();
+        }
+        let k = self.r.pick(&ks);
+        let (ty, w) = (self.tys[k], self.tys[k].bytes());
+        let far = self.r.pick(&[1i32, 1, 2, 2, 3, 4, 5, 8, 16]) * w as i32;
+        let (ahead, off) = (self.r.chance(50), if self.r.chance(30) { w as i32 } else { 0 });
+        let p = self.b.addr(self.ptrs[k], self.i, w, 0);
+        let odd = if self.r.chance(8) { 1 } else { 0 };
+        let v = self.b.load(ty, p, if ahead { off } else { off - far } + odd * (w as i32 / 2));
+        self.vals.push((ty, v));
+        for _ in 0..self.r.below(3) {
+            self.arith();
+        }
+        if self.r.chance(10) {
+            self.store();
+        }
+        let v = self.val(ty);
+        self.b.store(v, p, if ahead { off + far } else { off });
+    }
     fn arith(&mut self) {
         let ty = self.some_ty();
         if ty == Type::B1 {
@@ -581,6 +603,7 @@ impl Kernel<'_> {
         match self.r.below(16) {
             0..=3 => self.load(),
             4 if self.r.chance(60) => self.wide_tree(),
+            5 if self.r.chance(50) => self.recur(),
             4..=8 => self.arith(),
             9 | 10 => self.branch(),
             11 | 12 => self.store(),
@@ -671,9 +694,14 @@ impl Kernel<'_> {
         let shape = self.r.below(3);
         let (head, exit) = (self.b.block(), self.b.block());
         self.exit_block = exit;
-        let carried = self.r.below(4);
+        let turned = self.r.chance(8);
+        let carried = if turned { 3 + self.r.below(5) } else { self.r.below(4) };
         let mut tys: Vec<Type> = vec![Type::I64];
         for _ in 0..carried {
+            if turned && tys.len() > 1 {
+                tys.push(tys[1]);
+                continue;
+            }
             let k = self.r.below(REGIONS);
             tys.push(if self.tys[k].is_float() && self.r.chance(60) { self.r.pick(&[Type::I64, Type::I32]) } else { self.tys[k] });
         }
@@ -746,8 +774,12 @@ impl Kernel<'_> {
             self.statement(&carried);
         }
         let mut next = vec![];
-        for p in &ps[1..] {
-            let v = self.reduce(*p);
+        for (k, p) in ps[1..].iter().enumerate() {
+            let v = match ps.get(k + 2) {
+                Some(q) if turned && self.r.chance(80) => *q,
+                None if turned && self.r.chance(20) => ps[1],
+                _ => self.reduce(*p),
+            };
             next.push(v);
         }
         if next.is_empty() || self.r.chance(50) {

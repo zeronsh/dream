@@ -12,6 +12,9 @@ const FULL_VECTOR_SIZE: usize = 256;
 const FULL_CALL_SIZE: usize = 48;
 const MAX_COPIES: u64 = 64;
 const PARTIAL_FACTOR: usize = 4;
+const TURNED_FACTOR: usize = 8;
+const TURNED_SIZE: usize = 400;
+const WORTH_HANDED: usize = 25;
 const FRESH_CLASSES: usize = 256;
 
 fn weight(f: &Function, i: InstId) -> usize {
@@ -236,6 +239,29 @@ pub fn is_bound_by_latency(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu) -> bool
     critical * 2 >= size.div_ceil(cpu.dispatch as usize).max(1) * 3 && critical > 1 && !lp.blocks.iter().any(|b| f.blocks[*b].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..))))
 }
 
+fn turns_until_new(f: &Function, shape: &LoopShape, size: usize) -> usize {
+    let params = &f.blocks[shape.header].params;
+    let next = edge_args(f, shape.latch, shape.header);
+    let source: Vec<Option<usize>> = next.iter().map(|v| params.iter().position(|p| p == v)).collect();
+    let handed = source.iter().enumerate().filter(|(k, s)| s.is_some_and(|s| s != *k)).count();
+    if handed == 0 || handed * WORTH_HANDED < size {
+        return 1;
+    }
+    let settled = |turns: usize| {
+        (0..params.len()).all(|k| {
+            let mut at = k;
+            (0..turns).any(|_| match source[at] {
+                Some(s) => {
+                    at = s;
+                    false
+                }
+                None => true,
+            }) || at == k
+        })
+    };
+    [2, 4, TURNED_FACTOR].into_iter().take_while(|u| u * size <= TURNED_SIZE).find(|u| settled(*u)).unwrap_or(1)
+}
+
 pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) -> usize {
     let lp = &n.loops.loops[l];
     let shape = n.shape[l].as_ref().unwrap();
@@ -272,7 +298,7 @@ pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) 
     let issue = cpu.dispatch as usize;
     let cycles = (size + issue).div_ceil(issue);
     if critical >= cycles.max(2) {
-        return 1;
+        return turns_until_new(f, shape, size);
     }
     let mut u = PARTIAL_FACTOR;
     while u > 1 && u * size > cpu.loop_ops as usize * 3 / 4 {

@@ -1,0 +1,98 @@
+func @or_or(v0: i32, v1: i32, v2: i32) -> i32 {
+b0:
+  v3 = and v0, v1
+  v4 = or v0, v1
+  v5 = and v4, v2
+  v6 = or v3, v5
+  ret v6
+}
+
+func @or_xor(v0: i64, v1: i64, v2: i64) -> i64 {
+b0:
+  v3 = and v0, v1
+  v4 = xor v0, v1
+  v5 = and v4, v2
+  v6 = or v3, v5
+  ret v6
+}
+
+func @xor_xor(v0: i32, v1: i32, v2: i32) -> i32 {
+b0:
+  v3 = and v0, v1
+  v4 = xor v0, v1
+  v5 = and v4, v2
+  v6 = xor v3, v5
+  ret v6
+}
+
+func @three_products_xor(v0: i32, v1: i32, v2: i32) -> i32 {
+b0:
+  v3 = and v0, v1
+  v4 = and v0, v2
+  v5 = and v1, v2
+  v6 = xor v3, v4
+  v7 = xor v6, v5
+  ret v7
+}
+
+func @three_products_or(v0: i32, v1: i32, v2: i32) -> i32 {
+b0:
+  v3 = and v0, v1
+  v4 = and v0, v2
+  v5 = and v1, v2
+  v6 = or v3, v4
+  v7 = or v6, v5
+  ret v7
+}
+
+func @lanes(v0: i32x4, v1: i32x4, v2: i32x4) -> i32x4 {
+b0:
+  v3 = and v0, v1
+  v4 = or v0, v1
+  v5 = and v4, v2
+  v6 = or v3, v5
+  ret v6
+}
+
+func @not_a_majority(v0: i32, v1: i32, v2: i32) -> i32 {
+b0:
+  v3 = and v0, v1
+  v4 = or v0, v1
+  v5 = and v4, v2
+  v6 = xor v3, v5
+  ret v6
+}
+
+func @sum(v0: i32, v1: i32, v2: i32) -> i32 {
+b0:
+  v3 = and v0, v1
+  v4 = or v0, v1
+  v5 = and v4, v2
+  v6 = add v3, v5
+  ret v6
+}
+
+func @shared_factor_or(v0: i32, v1: i32, v2: i32) -> i32 {
+b0:
+  v3 = and v1, v0
+  v4 = and v0, v2
+  v5 = or v3, v4
+  ret v5
+}
+
+func @shared_factor_xor(v0: i16, v1: i16, v2: i16) -> i16 {
+b0:
+  v3 = and v1, v0
+  v4 = and v0, v2
+  v5 = xor v3, v4
+  ret v5
+}
+
+func @factor_used_elsewhere(v0: i32, v1: i32, v2: i32) -> i32 {
+b0:
+  v3 = and v1, v0
+  v4 = and v0, v2
+  v5 = or v3, v4
+  v6 = add v5, v3
+  ret v6
+}

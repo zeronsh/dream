@@ -14,6 +14,8 @@ const ANY: &[&str] = &[
     "or shl a n lshr a n'", "or lshr a n' shl a n", "or lshr a n shl a n'", "or shl a n lshr a n2", "or shl a b lshr a neg b", "or shl a b lshr a sub w b", "or shl a neg b lshr a b",
     "or shl a sub wz b lshr a b", "or shl a b lshr a c", "or and a c andnot b c", "or and c a andnot b c", "or andnot b c and a c", "or and a b andnot b c",
     "xor a a", "xor a 0", "xor a -1", "xor not a k", "xor xor a b b", "xor a xor a b", "xor not a b", "xor and a b or a b", "xor or a b and b a", "xor and a b or b c",
+    "or and a b and a c", "xor and a b and a c", "xor and b a and c a", "or and a b and a k", "xor xor and a b and a c and b c", "or or and a b and a c and b c",
+    "or and a b and c or a b", "or and a b and c xor a b", "xor and a b and c xor a b", "xor and a b and c or a b", "add and a b and c xor a b", "or and or a b c and b a",
     "@S a and b wm", "@S a add b wz", "@S a sub wz b", "@S a sub k b", "@S a 0", "@S a wn", "@S 0 a", "@S -1 a", "@S @S a n n2", "@S @S a n n", "@S a n",
     "rotl a neg b", "rotr a neg b", "rotr a n", "rotl rotl a n n2", "rotl rotr a n n2",
     "shl lshr a n n", "shl ashr a n n", "lshr shl a n n", "ashr shl a n n", "ashr ashr a n n2", "shl shl a n n2", "lshr shl a n n2", "shl lshr a n n2", "shl ashr a n n2", "lshr lshr a n n2",
@@ -425,6 +427,9 @@ impl Gen<'_> {
     fn pointer_idiom(&mut self) {
         let Some(r) = self.region(false, 24) else { return };
         let ty = self.r.pick(&[Type::I64, Type::I32, Type::I8]);
+        if self.r.chance(12) {
+            return self.joined_idiom(r);
+        }
         let last = ((r.size - ty.bytes()) / ty.bytes()) as usize;
         let at = (self.r.below(last + 1) as u32 * ty.bytes()) as i64;
         let int = |g: &mut Self, p: Value| g.raw(Inst::Cast(CastOp::PtrToInt, Type::I64, p));
@@ -519,6 +524,47 @@ impl Gen<'_> {
         } else {
             self.ins(Inst::Load(ty, p, off as i32, any));
         }
+    }
+
+    fn joined_idiom(&mut self, r: Region) {
+        let part = self.r.pick(&[Type::I8, Type::I8, Type::I8, Type::I16, Type::I32]);
+        let whole = self.r.pick(&[Type::I16, Type::I32, Type::I32, Type::I64, Type::I64]);
+        let (step, size) = (part.bytes(), whole.bytes());
+        if step >= size || size + 1 > r.size {
+            return;
+        }
+        let parts = size / step;
+        let used = if self.r.chance(25) { (parts / 2).max(1) } else { parts };
+        let at = self.r.below((r.size - size) as usize) as u32;
+        let (backwards, defect) = (self.r.chance(50), if self.r.chance(30) { self.r.below(used as usize) as u32 } else { u32::MAX });
+        let kind = self.r.below(4);
+        let any = Mem::align(1);
+        let mut total = Value::NONE;
+        for k in 0..used {
+            let bad = k == defect;
+            let place = if backwards { (used - 1 - k) * step } else { k * step } + (bad && kind == 0) as u32;
+            if bad && kind == 1 && r.writable {
+                let v = self.val(Type::I8);
+                let hit = at + self.r.below(size as usize) as u32;
+                self.eff(Inst::Store(v, r.ptr, hit as i32, any));
+                self.wrote(r);
+            }
+            let x = self.raw(Inst::Load(part, r.ptr, (at + place) as i32, any));
+            let x = self.raw(Inst::Cast(if bad && kind == 2 { CastOp::Sext } else { CastOp::Zext }, whole, x));
+            let by = (k * step * 8 + (bad && kind == 3) as u32) as i64;
+            let by = self.iconst(whole, by);
+            let x = if k == 0 && self.r.chance(70) { x } else { self.raw(Inst::Bin(BinOp::Shl, x, by)) };
+            total = if total.is_none() {
+                x
+            } else {
+                let op = self.r.pick(&[BinOp::Or, BinOp::Or, BinOp::Or, BinOp::Xor, BinOp::Add]);
+                self.raw(Inst::Bin(op, total, x))
+            };
+            if self.r.chance(4) {
+                self.vals.push((whole, total));
+            }
+        }
+        self.vals.push((whole, total));
     }
 
     fn forwarding_idiom(&mut self, r: Region) {

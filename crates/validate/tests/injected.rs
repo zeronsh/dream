@@ -10,8 +10,9 @@ use dream_opt::ipo::CallGraph;
 use dream_validate::{Report, Target, Verdict, check, source};
 use dream_x64::abi::{CALLER_SAVED, Reg, RegSet};
 use dream_x64::asm::Alu;
-use dream_x64::decode::{Arg, Decoded, Op, decode, disassemble};
+use dream_x64::decode::{Arg, Decoded, Op, decode};
 use dream_x64::obj::{Code, RelocTarget};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 const PER_FUNCTION: usize = 14;
@@ -36,6 +37,24 @@ fn compile(m: &Module, optimizing: bool) -> Vec<Option<Code>> {
         done[id.0 as usize] = Some(code);
     }
     done
+}
+
+fn reached(c: &Code) -> Result<Vec<Decoded>, String> {
+    let tables = c.rodata_relocs.iter().chain(&c.relocs).filter_map(|r| if let RelocTarget::Code(to) = r.target { Some(to) } else { None });
+    let mut found = BTreeMap::new();
+    let mut work: Vec<u32> = std::iter::once(0).chain(tables).collect();
+    while let Some(mut at) = work.pop() {
+        while !found.contains_key(&at) && (at as usize) < c.bytes.len() {
+            let d = decode(&c.bytes, at)?;
+            found.insert(at, d);
+            work.extend(d.args().iter().filter_map(|a| if let Arg::Code(to) = a.0 { (0..c.bytes.len() as i64).contains(&to).then_some(to as u32) } else { None }));
+            if matches!(d.op, Op::Jmp | Op::Ret | Op::Ud2) {
+                break;
+            }
+            at = d.end();
+        }
+    }
+    Ok(found.into_values().collect())
 }
 
 fn on_the_stack(a: Arg) -> bool {
@@ -267,7 +286,7 @@ fn inject(c: &Case, optimizing: bool, report: &Report) -> Result<(), String> {
         let expanded = if optimizing { dream_codegen::expand(body, dream_codegen::Ctx::default().cpu) } else { dream_fast::expand(body) };
         let f = source(body, expanded.as_ref());
         let judged = |code: &Code, seen: &dyn Fn(&Target) -> Verdict| seen(&Target { m, id, f, code, clobbers: &clobbers, helpers: &helpers });
-        let Ok(all) = disassemble(&right.bytes) else { continue };
+        let all = reached(right)?;
         if judged(right, &check) != Verdict::Proven {
             continue;
         }
@@ -277,7 +296,7 @@ fn inject(c: &Case, optimizing: bool, report: &Report) -> Result<(), String> {
                 continue;
             }
             let shown = |why: &str| {
-                let text = |c: &Code| disassemble(&c.bytes).map_or_else(|e| e, |l| l.iter().map(|d| format!("  {:4x}  {d}\n", d.at)).collect());
+                let text = |c: &Code| reached(c).map_or_else(|e| e, |l| l.iter().map(|d| format!("  {:4x}  {d}\n", d.at)).collect());
                 format!("a wrong @{} is proven ({}): {why}\n{}changed to\n{}", m.decls[id].name, wrong.kind, text(right), text(&wrong.code))
             };
             if ALWAYS_WRONG.contains(&wrong.kind) {
@@ -386,7 +405,7 @@ fn a_realigned_frame_needs_its_room() {
         let f = source(body, expanded.as_ref());
         let judged = |code: &Code| check(&Target { m: &m, id, f, code, clobbers: &|_| CALLER_SAVED, helpers: &helpers });
         assert_eq!(judged(&right), Verdict::Proven);
-        let reserve = disassemble(&right.bytes).unwrap().into_iter().find(|d| d.op == Op::Alu(Alu::Sub) && d.arg(0) == Arg::R(Reg::RSP)).unwrap();
+        let reserve = reached(&right).unwrap().into_iter().find(|d| d.op == Op::Alu(Alu::Sub) && d.arg(0) == Arg::R(Reg::RSP)).unwrap();
         let mut wrong = right.clone();
         wrong.bytes[reserve.at as usize..reserve.end() as usize].fill(0x90);
         assert_ne!(judged(&wrong), Verdict::Proven, "optimizing: {optimizing}");

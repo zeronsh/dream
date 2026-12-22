@@ -590,7 +590,7 @@ impl Simplifier<'_> {
         if ty == Type::B1 {
             return self.join_compares(a, b, false);
         }
-        self.byte_permutation(a, b, ty)
+        self.byte_permutation(a, b, ty).or_else(|| self.majority(Or, a, b)).or_else(|| self.common_and(Or, a, b))
     }
 
     fn rotate(&mut self, x: Value, left: Value, right: Value, w: u32) -> Option<Value> {
@@ -722,7 +722,34 @@ impl Simplifier<'_> {
                 return Some(self.bin(Xor, p, q));
             }
         }
-        None
+        self.majority(Xor, a, b).or_else(|| self.common_and(Xor, a, b))
+    }
+
+    fn common_and(&mut self, o: BinOp, a: Value, b: Value) -> Option<Value> {
+        let (Inst::Bin(BinOp::And, p, q), Inst::Bin(BinOp::And, r, s)) = (self.def(a), self.def(b)) else { return None };
+        if self.is_constant(q) || self.is_constant(s) || !self.single(a) || !self.single(b) {
+            return None;
+        }
+        let (shared, x, y) = [(p, q, r, s), (p, q, s, r), (q, p, r, s), (q, p, s, r)].into_iter().find(|t| t.0 == t.2).map(|t| (t.0, t.1, t.3))?;
+        let inner = self.bin(o, x, y);
+        Some(self.bin(BinOp::And, shared, inner))
+    }
+
+    fn majority(&mut self, o: BinOp, a: Value, b: Value) -> Option<Value> {
+        let (Inst::Bin(BinOp::And, p, q), Inst::Bin(BinOp::And, r, s)) = (self.def(a), self.def(b)) else { return None };
+        if !self.single(a) || !self.single(b) {
+            return None;
+        }
+        let mut votes = [(p, q, r, s), (q, p, r, s), (r, s, p, q), (s, r, p, q)].into_iter().find_map(|(alone, mixed, r, s)| {
+            let Inst::Bin(inner, t, u) = self.def(mixed) else { return None };
+            let fits = inner == BinOp::Xor || inner == BinOp::Or && o == BinOp::Or;
+            (fits && ((t, u) == (r, s) || (t, u) == (s, r)) && self.single(mixed)).then_some([alone, r, s])
+        })?;
+        votes.sort();
+        let [first, middle, last] = votes;
+        let (x, y) = (self.bin(BinOp::Xor, first, middle), self.bin(BinOp::Xor, middle, last));
+        let differ = self.bin(BinOp::And, x, y);
+        Some(self.bin(BinOp::Xor, middle, differ))
     }
 
     fn shift(&mut self, o: BinOp, a: Value, b: Value, kb: Option<u64>, ty: Type) -> Option<Value> {
