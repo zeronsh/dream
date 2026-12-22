@@ -698,7 +698,8 @@ impl<'a> Checker<'a> {
             if let Some(sink) = sink && self.is_shared(t) {
                 let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
                 let sink = sink.map(|s| s & !own);
-                let v = self.gather_all(&sink, crate::shared::content(t), &site, false);
+                let stored = crate::shared::storable(self.p, &mut self.s.props, t);
+                let v = if self.props(stored) & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&sink, crate::shared::content(t), &site, false) };
                 self.share(i, v, self.span(e));
             }
         }

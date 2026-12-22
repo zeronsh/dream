@@ -1,0 +1,40 @@
+use std.task.{Cancelled, Channel, SendError}
+
+struct Two { a: Channel<u32>, b: Channel<(i64, bool)>, name: String }
+
+fn feed(c: Channel<u32>)
+    needs Io, Alloc
+    fails SendError
+{
+    let v: Vec<u32> = [1, 2]
+    for x in v { c.send(x)? }
+}
+fn both(t: Two)
+    needs Io, Alloc
+    fails SendError
+{
+    feed(t.a)?
+    t.b.send((3, true))?
+}
+fn give<T>(c: Channel<T>, move x: T)
+    needs Io, Alloc
+    fails SendError
+{
+    c.send(move x)?
+}
+
+fn main()
+    needs Out, Io, Alloc
+    fails Cancelled, SendError
+{
+    let c = Channel<u32>.new(4)
+    let t = Two { a: Channel.new(4), b: Channel.new(4), name: "two".to_string() }
+    {
+        provide Alloc = Arena(1.kib)
+        feed(c)?
+        both(t)?
+        give(c, 7)?
+    }
+    Out.println("{c.receive()?:?} {c.receive()?:?} {c.receive()?:?}")
+    Out.println("{t.name} {t.a.receive()?:?} {t.b.receive()?:?}")
+}

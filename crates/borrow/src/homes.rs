@@ -19,10 +19,8 @@ impl<'a> Checker<'a> {
         if self.props(t) & (props::SHARED | props::GROWS) != props::SHARED | props::GROWS {
             return false;
         }
-        match crate::shared::content(t).kind() {
-            TyKind::Adt(d, args) if !args.is_empty() && self.p.defs[d].sealed => args.iter().any(|a| self.props(*a) & props::GROWS != 0),
-            _ => true,
-        }
+        let stored = crate::shared::storable(self.p, &mut self.s.props, t);
+        self.props(stored) & props::GROWS != 0
     }
     fn home_of(&mut self, op: &Operand) -> Set {
         if op.mode != Mode::Read || !self.shares_grown(op.ty) {

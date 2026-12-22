@@ -508,9 +508,13 @@ impl Builder<'_> {
                     s
                 }
                 _ if !sig.in_callback && fn_types[i].is_none() && self.props.of(self.p, *t) & props::SHARED != 0 => {
-                    let s = sink(&self.shape(&cx, crate::shared::content(*t)), Some(i), [0; 3], true);
+                    let content = crate::shared::storable(self.p, self.props, *t);
+                    let shape = self.shape(&cx, content);
+                    let s = sink(&shape, Some(i), [0; 3], true);
                     let own = source(i, OWNED) | source(i, TOP) | source(i, DEEP) | source(i, PLACE);
-                    s.map(|x| (x | own) & !SERVICES)
+                    let open = if shape.generics() == 0 { 0 } else { PARAMETRIC };
+                    let views = (s[TOP] | s[DEEP]) & !PARAMETRIC | s[TOP] & s[DEEP] & open;
+                    [s[OWNED] & (!PARAMETRIC | open), views, views].map(|x| (x | own) & !SERVICES)
                 }
                 _ => [0; 3],
             });

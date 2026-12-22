@@ -1,6 +1,6 @@
 use crate::check::{Checker, NOT_A_PARAM, Operand};
 use crate::flow::{Builder, DEEP, OWNED, PLACE, TOP};
-use crate::props;
+use crate::props::{self, Props};
 use crate::sets::Set;
 use crate::state::Val;
 use crate::token::Token;
@@ -230,5 +230,27 @@ pub fn content(t: Ty) -> Ty {
     match t.kind() {
         TyKind::View(x) | TyKind::Slice(x) | TyKind::MutRef(x) => content(x),
         _ => t,
+    }
+}
+pub fn storable(p: &Program, props: &mut Props, t: Ty) -> Ty {
+    let mut parts = vec![];
+    if !gather_content(p, props, t, 0, &mut parts) {
+        return content(t);
+    }
+    Ty::tuple(&parts)
+}
+fn gather_content(p: &Program, props: &mut Props, t: Ty, depth: u32, parts: &mut Vec<Ty>) -> bool {
+    if props.of(p, t) & props::SHARED == 0 {
+        return true;
+    }
+    match t.kind() {
+        TyKind::View(x) | TyKind::Slice(x) | TyKind::MutRef(x) | TyKind::Array(x, _) => gather_content(p, props, x, depth, parts),
+        TyKind::Tuple(ts) => ts.iter().all(|x| gather_content(p, props, *x, depth, parts)),
+        TyKind::Adt(d, args) if p.defs[d].sealed && !args.is_empty() => {
+            parts.extend_from_slice(args);
+            args.iter().all(|x| gather_content(p, props, *x, depth, parts))
+        }
+        TyKind::Adt(d, args) if depth < 8 && !p.defs[d].sealed => p.adts[&d].variants.iter().flat_map(|v| &v.fields).all(|f| gather_content(p, props, f.ty.subst(args), depth + 1, parts)),
+        _ => false,
     }
 }

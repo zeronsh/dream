@@ -1,0 +1,96 @@
+use std.task.{Channel, SendError}
+
+struct Two { a: Channel<u32>, b: Channel<String> }
+enum Maybe { Nothing, Just(Channel<Vec<u32>>) }
+struct Node { c: Channel<str>, next: Vec<Node> }
+
+fn text(c: Channel<String>)
+    needs Io, Alloc
+    fails SendError
+{
+    c.send("abc")?
+}
+fn in_a_struct(t: Two)
+    needs Io, Alloc
+    fails SendError
+{
+    t.b.send("abc")?
+}
+fn in_an_enum(m: Maybe)
+    needs Io, Alloc
+    fails SendError
+{
+    if m is Just(c) { c.send([1])? }
+}
+fn channels(c: Channel<Channel<u32>>)
+    needs Io, Alloc
+    fails SendError
+{
+    c.send(Channel.new(1))?
+}
+fn anything<T>(c: Channel<T>, move x: T)
+    needs Io, Alloc
+    fails SendError
+{
+    c.send(move x)?
+}
+fn view(c: Channel<str>, s: str)
+    needs Io
+    fails SendError
+{
+    c.send(s)?
+}
+fn view_behind(n: Node, s: str)
+    needs Io
+    fails SendError
+{
+    n.next[0].c.send(s)?
+}
+
+fn a(c: Channel<String>)
+    needs Io
+    fails SendError
+{
+    provide Alloc = Arena(1.kib)
+    text(c)?
+}
+fn b()
+    needs Io, Alloc
+    fails SendError
+{
+    let t = Two { a: Channel.new(4), b: Channel.new(4) }
+    {
+        provide Alloc = Arena(1.kib)
+        in_a_struct(t)?
+    }
+}
+fn c()
+    needs Io, Alloc
+    fails SendError
+{
+    let m = Just(Channel.new(4))
+    {
+        provide Alloc = Arena(1.kib)
+        in_an_enum(m)?
+    }
+}
+fn d()
+    needs Io, Alloc
+    fails SendError
+{
+    let c = Channel<Channel<u32>>.new(4)
+    {
+        provide Alloc = Arena(1.kib)
+        channels(c)?
+    }
+}
+fn e()
+    needs Io, Alloc
+    fails SendError
+{
+    let c = Channel<String>.new(4)
+    {
+        provide Alloc = Arena(1.kib)
+        anything(c, "a")?
+    }
+}
