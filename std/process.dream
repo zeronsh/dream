@@ -327,7 +327,7 @@ fn ended_by_zero(text: [u8]) -> usize
     fails IoError
 {
     if text.contains(0) {
-        blame(text)
+        blame(text, BadPath)
         fail BadPath
     }
     var whole: Vec<u8> = Vec.with_capacity(text.len + 1)
@@ -367,7 +367,7 @@ fn block_of(environment: Environment) -> Vec<usize>
     }
     for (key, value) in changes {
         if key.is_empty() || key.contains('=') {
-            blame(key.bytes())
+            blame(key.bytes(), BadPath)
             fail BadPath
         }
         let whole: String = "{key}={value}"
@@ -428,12 +428,13 @@ fn explain_failure(plan: sys.Launch, error: isize, command: [[u8]], folder: str)
     fails IoError
 {
     if error >= 0 { return }
+    let problem = IoError.from_errno(-error as i32)
     match plan.step {
-        Entering => blame(folder.bytes())
-        Running => blame(command[0])
+        Entering => blame(folder.bytes(), problem)
+        Running => blame(command[0], problem)
         Preparing => {}
     }
-    fail IoError.from_errno(-error as i32)
+    fail problem
 }
 
 struct Ends {
@@ -718,7 +719,7 @@ impl Proc for OsProc {
             }
             Ok(None) => {
                 finish(number, false, 0)
-                blame(command[0])
+                blame(command[0], TimedOut)
                 fail TimedOut
             }
             Err(e) => {

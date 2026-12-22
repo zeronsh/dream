@@ -1260,6 +1260,178 @@ pub fn set_times(path: usize, at: usize) -> isize {
     }
 }
 
+pub fn set_owner(path: usize, user: u32, group: u32, of_link: bool) -> isize {
+    if on_macos() {
+        const OF_LINK: usize = 0x20
+        let how = if of_link { OF_LINK } else { 0 }
+        short(c_call("fchownat", HERE_ON_MACOS, path, user as usize, group as usize, how, 0))
+    } else {
+        let how = if of_link { 0x100usize } else { 0 }
+        linux(260, HERE, path, user as usize, group as usize, how, 0)
+    }
+}
+
+pub fn set_mode_of_file(fd: usize, mode: u32) -> isize {
+    if on_macos() {
+        short(c_call("fchmod", fd, mode as usize, 0, 0, 0, 0))
+    } else {
+        linux(91, fd, mode as usize, 0, 0, 0, 0)
+    }
+}
+
+pub fn space_at(path: usize, into: usize) -> isize {
+    let facts = int_to_ptr<[u64; 4]>(into)
+    if on_macos() {
+        var about = [0u64; 280]
+        let at = addr_of_mut(mut about).address()
+        let result = short(c_call("statfs", path, at, 0, 0, 0, 0))
+        facts.store([about[0] & 0xffff_ffff, about[1], about[2], about[3]])
+        return result
+    }
+    var about = [0u64; 16]
+    let result = linux(137, path, addr_of_mut(mut about).address(), 0, 0, 0, 0)
+    let block = if about[9] != 0 { about[9] } else { about[1] }
+    facts.store([block, about[2], about[3], about[4]])
+    result
+}
+
+pub fn is_missing_attribute(result: isize) -> bool {
+    result == if on_macos() { -93 } else { -61 }
+}
+
+pub fn read_attribute(path: usize, name: usize, into: usize, len: usize) -> isize {
+    if on_macos() {
+        long(c_call("getxattr", path, name, into, len, 0, 0))
+    } else {
+        linux(191, path, name, into, len, 0, 0)
+    }
+}
+
+pub fn write_attribute(path: usize, name: usize, from: usize, len: usize) -> isize {
+    if on_macos() {
+        short(c_call("setxattr", path, name, from, len, 0, 0))
+    } else {
+        linux(188, path, name, from, len, 0, 0)
+    }
+}
+
+pub fn remove_attribute(path: usize, name: usize) -> isize {
+    if on_macos() {
+        short(c_call("removexattr", path, name, 0, 0, 0, 0))
+    } else {
+        linux(197, path, name, 0, 0, 0, 0)
+    }
+}
+
+pub fn list_attributes(path: usize, into: usize, len: usize) -> isize {
+    if on_macos() {
+        long(c_call("listxattr", path, into, len, 0, 0, 0))
+    } else {
+        linux(194, path, into, len, 0, 0, 0)
+    }
+}
+
+pub const LOCK_SHARED: usize = 1
+pub const LOCK_ALONE: usize = 2
+pub const LOCK_AT_ONCE: usize = 4
+pub const LOCK_END: usize = 8
+
+pub fn lock_file(fd: usize, how: usize) -> isize {
+    if on_macos() {
+        short(c_call("flock", fd, how, 0, 0, 0, 0))
+    } else {
+        linux(73, fd, how, 0, 0, 0, 0)
+    }
+}
+
+pub fn make_hole(fd: usize, from: usize, len: usize) -> isize {
+    if !on_macos() { return linux(285, fd, 3, from, len, 0, 0) }
+    const BLOCK: usize = 4096
+    const MAKE_HOLE: usize = 99
+    let nothing = [0u8; 4096]
+    var stat = [0u64; 18]
+    let into = addr_of_mut(mut stat)
+    let described = describe_file(fd, into.address())
+    if described < 0 { return described }
+    let end = min(from +| len, size_of_file(into.load()) as usize)
+    var at = from
+    while at < end {
+        let next = min((at / BLOCK + 1) * BLOCK, end)
+        if at % BLOCK == 0 && end - at >= BLOCK {
+            let whole = (end - at) / BLOCK * BLOCK
+            let plan = [0, at, whole]
+            let result = short(c_call("fcntl", fd, MAKE_HOLE, slice_ptr(plan).address(), 0, 0, 0))
+            if result < 0 { return result }
+            at += whole
+        } else {
+            let result = write_to(fd, slice_ptr(nothing).address(), next - at, at)
+            if result < 0 { return result }
+            at += result as usize
+        }
+    }
+    0
+}
+
+pub fn next_stretch(fd: usize, from: usize, of_data: bool) -> isize {
+    let what = if of_data == on_macos() { 4usize } else { 3 }
+    if on_macos() {
+        long(c_call("lseek", fd, from, what, 0, 0, 0))
+    } else {
+        linux(8, fd, from, what, 0, 0, 0)
+    }
+}
+
+pub fn is_past_the_last(result: isize) -> bool { result == -6 }
+
+pub fn copy_between(from: usize, to: usize, len: usize) -> isize {
+    if on_macos() {
+        const ONLY_DATA: usize = 8
+        let result = short(c_call("fcopyfile", from, to, 0, ONLY_DATA, 0, 0))
+        return if result < 0 { result } else { 0 }
+    }
+    linux(326, from, 0, to, 0, len, 0)
+}
+
+pub fn cannot_copy_between(result: isize) -> bool {
+    result == -18 || result == -22 || result == -95 || result == -38 || result == -1 || result == -45
+}
+
+pub fn clone_file(from: usize, to: usize) -> isize {
+    if on_macos() { short(c_call("clonefile", from, to, 0, 0, 0, 0)) } else { -38 }
+}
+
+pub fn rename_to_free(from: usize, to: usize) -> isize {
+    if on_macos() {
+        short(c_call("renamex_np", from, to, 4, 0, 0, 0))
+    } else {
+        linux(316, HERE, from, HERE, to, 1, 0)
+    }
+}
+
+pub fn open_nameless(folder: usize) -> isize {
+    const NAMELESS: usize = 0o20000000
+    if on_macos() { return -95 }
+    let only_folders = if on_arm() { 0o40000usize } else { 0o200000 }
+    linux(257, HERE, folder, NAMELESS | only_folders | 0o2000002, 0o600, 0, 0)
+}
+
+pub fn has_no_nameless(result: isize) -> bool {
+    result == -95 || result == IS_A_FOLDER || result == -22 || result == -2
+}
+
+pub fn remove_inside(folder: usize, name: usize, is_folder: bool) -> isize {
+    if on_macos() {
+        let how = if is_folder { 0x80usize } else { 0 }
+        let result = short(c_call("unlinkat", folder, name, how, 0, 0, 0))
+        return if result == NOT_PERMITTED && !is_folder { IS_A_FOLDER } else { result }
+    }
+    linux(263, folder, name, if is_folder { 0x200 } else { 0 }, 0, 0, 0)
+}
+
+pub fn open_folder_inside(folder: usize, name: usize) -> isize {
+    open_inside(folder, name, 0o2600000, 0o2140000)
+}
+
 @inline
 pub fn remove(path: usize) -> isize {
     if on_macos() {
@@ -1284,13 +1456,13 @@ pub fn rename(from: usize, to: usize) -> isize {
 }
 
 @inline
-pub fn create_folder(path: usize) -> isize {
+pub fn create_folder(path: usize, mode: usize) -> isize {
     if on_macos() {
-        short(c_call("mkdir", path, 0o777, 0, 0, 0, 0))
+        short(c_call("mkdir", path, mode, 0, 0, 0, 0))
     } else if on_arm() {
-        syscall(34, HERE, path, 0o777, 0, 0, 0)
+        syscall(34, HERE, path, mode, 0, 0, 0)
     } else {
-        syscall(83, path, 0o777, 0, 0, 0, 0)
+        syscall(83, path, mode, 0, 0, 0, 0)
     }
 }
 

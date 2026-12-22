@@ -1189,6 +1189,25 @@ fn close_queue(queue: usize) {
 }
 
 @internal
+pub fn rest(wait: u64)
+    fails Cancelled
+{
+    let l = active_loop()
+    if l.address() == 0 {
+        let time = [wait / 1_000_000_000, wait % 1_000_000_000]
+        sys.sleep(slice_ptr(time).address(), 0)
+        return
+    }
+    stop_if_cancelled()?
+    var timer = Timer { deadline: l.peek().now() +| max(wait, 1), fiber: current() }
+    let at = addr_of_mut(mut timer)
+    l.change(|mut s| s.add_timer(at.address()))
+    while at.peek().deadline != 0 && !is_cancelled() { suspend() }
+    l.change(|mut s| s.drop_timer(at.address()))
+    stop_if_cancelled()?
+}
+
+@internal
 pub fn has_tasks() -> bool { active_loop().address() != 0 }
 
 @internal
@@ -1373,17 +1392,7 @@ pub service Io {
         fails Cancelled
     {
         Io.start()
-        stop_if_cancelled()?
-        let l = active_loop()
-        var timer = Timer {
-            deadline: l.peek().now() +| max(wait.nanos, 1) as u64,
-            fiber: current()
-        }
-        let at = addr_of_mut(mut timer)
-        l.change(|mut s| s.add_timer(at.address()))
-        while at.peek().deadline != 0 && !is_cancelled() { suspend() }
-        l.change(|mut s| s.drop_timer(at.address()))
-        stop_if_cancelled()?
+        rest(max(wait.nanos, 1) as u64)?
     }
     fn now() -> Instant {
         Io.start()

@@ -1,0 +1,102 @@
+use std.intrinsics.on_macos
+use std.path.join
+
+fn absolute(name: str) -> Option<str>
+    needs Env
+{
+    let place = Env.get(name)?
+    if place.starts_with("/") { Some(place) } else { None }
+}
+
+fn below(folder: str, program: str) -> String
+    needs Alloc
+{
+    if program == "" { folder.to_string() } else { join(folder, program) }
+}
+
+fn usual(variable: str, linux: str, macos: str, program: str) -> Option<String>
+    needs Env, Alloc
+{
+    if !on_macos() && absolute(variable) is Some(place) { return Some(below(place, program)) }
+    let folder = join(absolute("HOME")?, if on_macos() { macos } else { linux })
+    Some(below(folder, program))
+}
+
+pub fn home() -> Option<String>
+    needs Env, Alloc
+{
+    Some(absolute("HOME")?.to_string())
+}
+
+pub fn config(program: str = "") -> Option<String>
+    needs Env, Alloc
+{
+    usual("XDG_CONFIG_HOME", ".config", "Library/Application Support", program)
+}
+
+pub fn data(program: str = "") -> Option<String>
+    needs Env, Alloc
+{
+    usual("XDG_DATA_HOME", ".local/share", "Library/Application Support", program)
+}
+
+pub fn state(program: str = "") -> Option<String>
+    needs Env, Alloc
+{
+    usual("XDG_STATE_HOME", ".local/state", "Library/Application Support", program)
+}
+
+pub fn cache(program: str = "") -> Option<String>
+    needs Env, Alloc
+{
+    usual("XDG_CACHE_HOME", ".cache", "Library/Caches", program)
+}
+
+pub fn runtime(program: str = "") -> Option<String>
+    needs Env, Alloc
+{
+    let folder = absolute(if on_macos() { "TMPDIR" } else { "XDG_RUNTIME_DIR" })?
+    Some(below(folder, program))
+}
+
+pub fn temporary() -> String
+    needs Env, Alloc
+{
+    let place = absolute("TMPDIR").or("/tmp")
+    (if place.len > 1 { place.strip_suffix("/").or(place) } else { place }).to_string()
+}
+
+struct GivenEnv {
+    given: [(str, str)]
+}
+
+impl Env for GivenEnv {
+    fn get(self, name: str) -> Option<str> {
+        for (key, value) in self.given { if key == name { return Some(value) } }
+        None
+    }
+    fn all(self) -> Iter<(str, str)> { for pair in self.given { yield pair } }
+}
+
+test "places of a user" {
+    provide Env = GivenEnv { given: [
+        ("HOME", "/home/ann"),
+        ("XDG_CONFIG_HOME", "relative"),
+        ("XDG_CACHE_HOME", "/fast/cache"),
+        ("TMPDIR", "/var/tmp/")
+    ] }
+    expect home() == Some("/home/ann") && temporary() == "/var/tmp"
+    if on_macos() {
+        expect config("tool") == Some("/home/ann/Library/Application Support/tool")
+        expect cache() == Some("/home/ann/Library/Caches")
+    } else {
+        expect config("tool") == Some("/home/ann/.config/tool")
+        expect cache("tool") == Some("/fast/cache/tool")
+        expect state() == Some("/home/ann/.local/state") && runtime() is None
+    }
+}
+
+test "without a home there are no places" {
+    provide Env = GivenEnv { given: [] }
+    expect home() is None && config("tool") is None && temporary() == "/tmp"
+}

@@ -66,17 +66,28 @@ const MOST_BLAME: usize = 1024
 @internal
 @cold
 @noinline
-pub fn keep_blame(path: [u8]) {
+pub fn keep_blame(path: [u8], problem: str) {
     let word = thread_ptr().add(BLAME_WORD)
     let n = min(path.len, MOST_BLAME)
     word.store(n)
-    word.add(1).cast<u8>().copy_from(slice_ptr(path), n)
+    word.add(1).cast<str>().store(problem)
+    word.add(3).cast<u8>().copy_from(slice_ptr(path), n)
 }
 
 @internal
 pub fn blamed() -> [u8] {
     let word = thread_ptr().add(BLAME_WORD)
-    slice_from_raw(word.add(1).cast<u8>(), word.load())
+    slice_from_raw(word.add(3).cast<u8>(), word.load())
+}
+
+fn write_failure(said: str) {
+    let word = thread_ptr().add(BLAME_WORD)
+    let path = blamed()
+    if path.len > 0 && said.starts_with(word.add(1).cast<str>().load()) {
+        write_err("error: {str_from_bytes(path)}: {said}\n")
+    } else {
+        write_err("error: {said}\n")
+    }
 }
 
 @internal
@@ -164,7 +175,7 @@ pub fn env_block() -> ptr<usize> {
 
 @lang("rt.fail_display")
 pub fn fail_display<E: Display>(e: E) {
-    write_err("error: {e}\n")
+    write_failure("{e}")
 }
 
 @lang("rt.fail_debug")
