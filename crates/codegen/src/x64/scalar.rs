@@ -1273,10 +1273,47 @@ impl Isel<'_, X64> {
         }
     }
 
+    fn masked_part(&mut self, d: VReg, v: Value, mask: i64) -> bool {
+        let bytes = match mask {
+            1..=0xff => 1,
+            0x100..=0xffff => 2,
+            0x1_0000..=0xffff_ffff => 4,
+            _ => return false,
+        };
+        let Some((x, from)) = self.moved_down(v) else { return false };
+        let ty = self.ty(x);
+        let s = if let Some(m) = self.fold_part_of_load(x, from, bytes) {
+            Src::M(m)
+        } else if !self.single(x) && from as u32 + mask.ilog2() < ty.scalar_bits() {
+            let (t, x) = (self.gpr(), self.reg(x));
+            self.push(MInst { imm: from as i32, ..MInst::new(Op::Rorx, ty.bytes() as u8) }, &[Opnd::reg(t)], &[Opnd::reg(x)]);
+            Src::R(t)
+        } else {
+            return false;
+        };
+        if mask.count_ones() == 8 * bytes as u32 {
+            self.movzx(bytes, d, s);
+            return true;
+        }
+        let whole = match s {
+            Src::R(r) => r,
+            _ => {
+                let t = self.gpr();
+                self.movzx(bytes, t, s);
+                t
+            }
+        };
+        self.alu_ri(Alu::And, 4, d, whole, mask as i32);
+        true
+    }
+
     fn and(&mut self, r: Value, a: Value, b: Value, size: u8) {
         let d = self.reg(r);
         if let Some(k) = self.iconst(b) {
             let n = self.ty(a).bytes() as u8;
+            if self.masked_part(d, a, k) {
+                return;
+            }
             match k {
                 0xff if n > 1 => {
                     let s = if self.load_foldable(a) { Src::M(self.fold_load(a).unwrap()) } else { Src::R(self.reg(a)) };
@@ -1407,6 +1444,12 @@ impl Isel<'_, X64> {
             let c = self.reg(b);
             self.push(MInst { sub, ..MInst::new(Op::ShiftCl, n) }, &[Opnd::tied(d, 1)], &[Opnd::reg(x), Opnd::fixed(c, Reg::RCX).late()]);
             return;
+        }
+        if o == BinOp::LShr
+            && let Some(from) = k.filter(|k| *k > 0 && matches!(bits - k, 8 | 16 | 32))
+            && let Some(m) = self.fold_part_of_load(a, from as i64, ((bits - from) / 8) as u8)
+        {
+            return self.movzx(((bits - from) / 8) as u8, d, Src::M(m));
         }
         let x = match o {
             BinOp::Shl => self.reg(a),
@@ -1799,6 +1842,8 @@ impl Isel<'_, X64> {
                     let n = to.bytes() as u8;
                     let op = if n < 4 { Op::Movzx } else { Op::Load };
                     self.push_mem(MInst { flags: MInst::READS, ..MInst::new(op, n) }, &[Opnd::reg(d)], &[], m);
+                } else if let Some(m) = self.moved_down(a).and_then(|(x, from)| self.fold_part_of_load(x, from, to.bytes() as u8)) {
+                    self.movzx(to.bytes() as u8, d, Src::M(m));
                 } else {
                     let x = self.reg(a);
                     self.copy(d, x);

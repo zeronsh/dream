@@ -1,0 +1,38 @@
+@noinline
+fn counted(a: [u32], mut counts: [u32; 256]) {
+    for x in a { counts[(x >> 8 & 255) as usize] += 1 }
+}
+
+@noinline
+fn high_halves(a: [u64], mut b: [u32; 64]) -> u64 {
+    var sum = 0u64
+    for x in a {
+        sum = sum *% 31 +% (x >> 32)
+        b[(sum & 63) as usize] ^= 1
+    }
+    sum
+}
+
+@noinline
+fn spread(a: [u32], mut heads: [u32; 256]) {
+    for x in a { heads[(x >> 16 & 255) as usize] = x }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    var (a, b) = ([0u32; 1000], [0u64; 1000])
+    for i in 0..1000usize {
+        a[i] = (i * 7919 + args.len) as u32 *% 2654435761
+        b[i] = (i + args.len) as u64 *% 0x9E3779B97F4A7C15
+    }
+    var (counts, heads, bits) = ([0u32; 256], [0u32; 256], [0u32; 64])
+    counted(a, mut counts)
+    spread(a, mut heads)
+    let sum = high_halves(b, mut bits)
+    var all = 0u64
+    for x in counts { all = all *% 31 +% x as u64 }
+    for x in heads { all = all *% 31 +% x as u64 }
+    for x in bits { all = all *% 31 +% x as u64 }
+    Out.println("{sum} {all}")
+}

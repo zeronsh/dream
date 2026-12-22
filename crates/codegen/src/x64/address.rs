@@ -302,6 +302,25 @@ impl Isel<'_, X64> {
         let m = self.memory_of(i);
         Some(self.amode(p, off).within(m))
     }
+    pub fn fold_part_of_load(&mut self, v: Value, from: i64, bytes: u8) -> Option<Am> {
+        if from % 8 != 0 || from / 8 + bytes as i64 > self.ty(v).bytes() as i64 {
+            return None;
+        }
+        let (i, p, off) = self.load_source(v)?;
+        let off = off.checked_add(from as i32 / 8)?;
+        self.done.insert(i.0 as usize);
+        let m = self.memory_of(i);
+        Some(self.amode(p, off).within(m))
+    }
+    pub fn moved_down(&self, v: Value) -> Option<(Value, i64)> {
+        match self.def(v)? {
+            Inst::Bin(BinOp::LShr, x, n) if self.single(v) && !self.needed(v) && self.ty(x).bytes() >= 4 => {
+                let n = self.iconst(n).filter(|n| (1..self.ty(x).scalar_bits() as i64).contains(n))?;
+                Some((x, n))
+            }
+            _ => None,
+        }
+    }
 
     fn cmp_imm(&mut self, x: VReg, size: u8, c: i64) {
         if c == 0 {

@@ -1,10 +1,4 @@
-std.aes.Aes.decrypt: ready(ptr_cast(ptr_add(slice_ptr(self.backward), r * 4)), N)
-std.aes.Aes.decrypt: within(slice_ptr(self.backward), r * 4)
-std.aes.Aes.encrypt: ready(ptr_cast(ptr_add(slice_ptr(self.forward), r * 4)), N)
-std.aes.Aes.encrypt: within(slice_ptr(self.forward), r * 4)
 std.aes.Aes.new: aligned(ptr_to_int(ptr_add(slice_ptr(key), i * 4)))
-std.aes.bytes_of: aligned(ptr_to_int(slice_ptr(out)))
-std.aes.words_of: aligned(ptr_to_int(slice_ptr(block)))
 std.alloc.Arena.alloc: ensures inside(result, size) && ptr_to_int(result) % align == 0
 std.alloc.Arena.alloc: ensures inside(result, size) && ptr_to_int(result) % align == 0
 std.alloc.Arena.alloc: ensures owned(result, size)

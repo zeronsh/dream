@@ -1,0 +1,643 @@
+@noinline
+fn part0(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 1 & 255) as u64
+}
+
+@noinline
+fn part2(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 1 & 4294967295) as u64
+}
+
+@noinline
+fn part3(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 1 & 32769) as u64
+}
+
+@noinline
+fn part5(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 4 & 4294967295) as u64 +% x as u64
+}
+
+@noinline
+fn part7(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 4 & 130816) as u64 +% x as u64
+}
+
+@noinline
+fn part8(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 8 & 255) as u64 +% x as u64
+}
+
+@noinline
+fn part10(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 8 & 1792) as u64
+}
+
+@noinline
+fn part12(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 8 & 130816) as u64 +% x as u64
+}
+
+@noinline
+fn part13(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 12 & 255) as u64
+}
+
+@noinline
+fn part15(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 16 & 255) as u64 +% x as u64
+}
+
+@noinline
+fn part17(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 16 & 63) as u64
+}
+
+@noinline
+fn part18(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 16 & 2147483648) as u64 +% x as u64
+}
+
+@noinline
+fn part20(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 20 & 255) as u64
+}
+
+@noinline
+fn part22(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 20 & 63) as u64 +% x as u64
+}
+
+@noinline
+fn part23(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 20 & 2147483648) as u64 +% x as u64
+}
+
+@noinline
+fn part25(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 24 & 255) as u64 +% x as u64
+}
+
+@noinline
+fn part27(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 24 & 1792) as u64
+}
+
+@noinline
+fn part28(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 24 & 32769) as u64 +% x as u64
+}
+
+@noinline
+fn part30(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 32 & 255) as u64
+}
+
+@noinline
+fn part32(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 40 & 255) as u64
+}
+
+@noinline
+fn part33(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 40 & 63) as u64
+}
+
+@noinline
+fn part35(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 48 & 4294967295) as u64 +% x as u64
+}
+
+@noinline
+fn part37(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 48 & 32769) as u64
+}
+
+@noinline
+fn part38(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 48 & 2147483648) as u64
+}
+
+@noinline
+fn part40(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 56 & 1792) as u64
+}
+
+@noinline
+fn part42(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 56 & 130816) as u64
+}
+
+@noinline
+fn part43(a: [u64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 63 & 1792) as u64
+}
+
+@noinline
+fn part45(a: [u64], i: usize) -> u64 { (a[i] >> 32) as u64 }
+
+@noinline
+fn part47(a: [u64], i: usize) -> u64 { (a[i] >> 56) as u64 }
+
+@noinline
+fn part48(a: [u64], i: usize) -> u64 { (a[i] >> 56) as u8 as u64 }
+
+@noinline
+fn part50(a: [u32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 1 & 63) as u64
+}
+
+@noinline
+fn part52(a: [u32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 1 & 32769) as u64 +% x as u64
+}
+
+@noinline
+fn part53(a: [u32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 4 & 65535) as u64
+}
+
+@noinline
+fn part55(a: [u32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 4 & 1792) as u64 +% x as u64
+}
+
+@noinline
+fn part57(a: [u32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 8 & 255) as u64
+}
+
+@noinline
+fn part58(a: [u32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 8 & 65535) as u64 +% x as u64
+}
+
+@noinline
+fn part60(a: [u32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 8 & 32769) as u64
+}
+
+@noinline
+fn part62(a: [u32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 12 & 63) as u64
+}
+
+@noinline
+fn part63(a: [u32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 12 & 32769) as u64
+}
+
+@noinline
+fn part65(a: [u32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 16 & 65535) as u64
+}
+
+@noinline
+fn part67(a: [u32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 16 & 1792) as u64 +% x as u64
+}
+
+@noinline
+fn part68(a: [u32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 16 & 130816) as u64 +% x as u64
+}
+
+@noinline
+fn part70(a: [u32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 24 & 1792) as u64
+}
+
+@noinline
+fn part72(a: [u32], i: usize) -> u64 { (a[i] >> 16) as u8 as u64 }
+
+@noinline
+fn part73(a: [u32], i: usize) -> u64 { (a[i] >> 24) as u64 }
+
+@noinline
+fn part75(a: [u16], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 1 & 1792) as u64 +% x as u64
+}
+
+@noinline
+fn part77(a: [u16], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 8 & 63) as u64
+}
+
+@noinline
+fn part78(a: [u16], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 8 & 1792) as u64 +% x as u64
+}
+
+@noinline
+fn part80(a: [u16], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 12 & 63) as u64 +% x as u64
+}
+
+@noinline
+fn part82(a: [u16], i: usize) -> u64 { (a[i] >> 8) as u8 as u64 }
+
+@noinline
+fn part83(a: [u16], i: usize) -> u64 { (a[i] >> 8) as u64 }
+
+@noinline
+fn part85(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 1 & 65535) as u64
+}
+
+@noinline
+fn part87(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 1 & 63) as u64
+}
+
+@noinline
+fn part88(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 1 & 2147483648) as u64
+}
+
+@noinline
+fn part90(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 4 & 1792) as u64
+}
+
+@noinline
+fn part92(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 8 & 1792) as u64 +% x as u64
+}
+
+@noinline
+fn part93(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 8 & 32769) as u64
+}
+
+@noinline
+fn part95(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 8 & 130816) as u64 +% x as u64
+}
+
+@noinline
+fn part97(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 12 & 130816) as u64
+}
+
+@noinline
+fn part98(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 16 & 63) as u64
+}
+
+@noinline
+fn part100(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 16 & 130816) as u64
+}
+
+@noinline
+fn part102(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 20 & 65535) as u64 +% x as u64
+}
+
+@noinline
+fn part103(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 20 & 63) as u64 +% x as u64
+}
+
+@noinline
+fn part105(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 20 & 2147483648) as u64
+}
+
+@noinline
+fn part107(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 32 & 255) as u64
+}
+
+@noinline
+fn part108(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 32 & 63) as u64
+}
+
+@noinline
+fn part110(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 32 & 32769) as u64
+}
+
+@noinline
+fn part112(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 40 & 255) as u64 +% x as u64
+}
+
+@noinline
+fn part113(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 40 & 65535) as u64
+}
+
+@noinline
+fn part115(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 40 & 1792) as u64 +% x as u64
+}
+
+@noinline
+fn part117(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 40 & 130816) as u64 +% x as u64
+}
+
+@noinline
+fn part118(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 48 & 1792) as u64
+}
+
+@noinline
+fn part120(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 56 & 255) as u64
+}
+
+@noinline
+fn part122(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 56 & 63) as u64 +% x as u64
+}
+
+@noinline
+fn part123(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 56 & 1792) as u64
+}
+
+@noinline
+fn part125(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 56 & 2147483648) as u64 +% x as u64
+}
+
+@noinline
+fn part127(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 63 & 255) as u64
+}
+
+@noinline
+fn part128(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 63 & 1792) as u64 +% x as u64
+}
+
+@noinline
+fn part130(a: [i64], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 63 & 130816) as u64 +% x as u64
+}
+
+@noinline
+fn part132(a: [i64], i: usize) -> u64 { (a[i] >> 32) as u8 as u64 }
+
+@noinline
+fn part133(a: [i64], i: usize) -> u64 { (a[i] >> 56) as u64 }
+
+@noinline
+fn part135(a: [i32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 1 & 65535) as u64 +% x as u64
+}
+
+@noinline
+fn part137(a: [i32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 4 & 65535) as u64
+}
+
+@noinline
+fn part138(a: [i32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 4 & 1792) as u64
+}
+
+@noinline
+fn part140(a: [i32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 8 & 130816) as u64
+}
+
+@noinline
+fn part142(a: [i32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 12 & 63) as u64
+}
+
+@noinline
+fn part143(a: [i32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 16 & 65535) as u64
+}
+
+@noinline
+fn part145(a: [i32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 20 & 32769) as u64 +% x as u64
+}
+
+@noinline
+fn part147(a: [i32], i: usize) -> u64 {
+    let x = a[i]
+    (x >> 24 & 130816) as u64
+}
+
+@noinline
+fn part148(a: [i32], i: usize) -> u64 { (a[i] >> 16) as u64 }
+
+@noinline
+fn part150(a: [i32], i: usize) -> u64 { (a[i] >> 24) as u64 }
+
+fn main()
+    needs Out
+{
+    var u64s = [0u64; 5]
+    var u32s = [0u32; 5]
+    var u16s = [0u16; 5]
+    var i64s = [0i64; 5]
+    var i32s = [0i32; 5]
+    var seed = 0x9E3779B97F4A7C15u64
+    for i in 0..5usize {
+        seed = (seed ^ seed >> 29) *% 0xBF58476D1CE4E5B9
+        u64s[i] = (seed >> 0) as u64
+        u32s[i] = (seed >> 7) as u32
+        u16s[i] = (seed >> 13) as u16
+        i64s[i] = (seed >> 0) as i64
+        i32s[i] = (seed >> 9) as i32
+    }
+    var sum = 0u64
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part0(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part2(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part3(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part5(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part7(u64s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part8(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part10(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part12(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part13(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part15(u64s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part17(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part18(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part20(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part22(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part23(u64s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part25(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part27(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part28(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part30(u64s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part32(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part33(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part35(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part37(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part38(u64s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part40(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part42(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part43(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part45(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part47(u64s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part48(u64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part50(u32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part52(u32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part53(u32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part55(u32s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part57(u32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part58(u32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part60(u32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part62(u32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part63(u32s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part65(u32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part67(u32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part68(u32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part70(u32s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part72(u32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part73(u32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part75(u16s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part77(u16s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part78(u16s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part80(u16s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part82(u16s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part83(u16s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part85(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part87(i64s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part88(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part90(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part92(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part93(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part95(i64s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part97(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part98(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part100(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part102(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part103(i64s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part105(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part107(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part108(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part110(i64s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part112(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part113(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part115(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part117(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part118(i64s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part120(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part122(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part123(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part125(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part127(i64s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part128(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part130(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part132(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part133(i64s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part135(i32s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part137(i32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part138(i32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part140(i32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part142(i32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part143(i32s, i) }
+    Out.println("{sum}")
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part145(i32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part147(i32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part148(i32s, i) }
+    for i in 0..5usize { sum = sum *% 1099511628211 ^ part150(i32s, i) }
+    Out.println("{sum}")
+    Out.println("{sum}")
+}

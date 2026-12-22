@@ -1,0 +1,9 @@
+== release asm parts_of_loads.counted
+has +rax*4+0x1]
+lacks shr
+== release asm parts_of_loads.spread
+has rorx
+lacks shr
+== release asm parts_of_loads.high_halves
+has +rax*8+0x4]
+lacks shr
