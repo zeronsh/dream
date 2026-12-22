@@ -6,6 +6,9 @@ use dream_opt::{Opts, loops, optimize, optimize_with, pipeline};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+#[global_allocator]
+static HEAP: dream_base::alloc::ThreadHeap = dream_base::alloc::ThreadHeap;
+
 const USAGE: &str = "usage: optfuzz whole|loops|passes|all programs|kernels|edges|laws|corners|mutants|all COUNT [FIRST]";
 
 fn main() {

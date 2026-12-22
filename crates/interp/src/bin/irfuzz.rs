@@ -7,6 +7,9 @@ use dream_ir::{parse::parse_module, verify};
 use std::sync::Mutex;
 use std::time::Instant;
 
+#[global_allocator]
+static HEAP: dream_base::alloc::ThreadHeap = dream_base::alloc::ThreadHeap;
+
 const USAGE: &str = "usage: irfuzz gen SEED | mutant SEED | run SEED | stats COUNT [FIRST] | self COUNT [FIRST] | fast COUNT [FIRST] | mutants COUNT [FIRST] | explore COUNT [FIRST] | prove COUNT [FIRST] | bench FILE [N]";
 
 fn main() {
