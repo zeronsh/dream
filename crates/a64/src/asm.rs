@@ -312,20 +312,21 @@ impl Asm {
         if self.literals.is_empty() {
             return;
         }
-        let mut literals = std::mem::take(&mut self.literals);
-        let total: usize = literals.iter().map(|l| l.size as usize / 4).sum();
-        self.room(total + 4);
         for size in [16, 8, 4] {
-            for l in literals.iter().filter(|l| l.size == size) {
+            for k in 0..self.literals.len() {
+                let l = self.literals[k];
+                if l.size != size {
+                    continue;
+                }
+                self.room(8);
                 while (self.buf.len() - start) % (size as usize / 4) != 0 {
                     self.word(0);
                 }
                 self.bind(Label(l.label));
-                self.literal_words(l);
+                self.literal_words(&l);
             }
         }
-        literals.clear();
-        self.literals = literals;
+        self.literals.clear();
     }
 
     pub fn finish(&mut self) -> Code {

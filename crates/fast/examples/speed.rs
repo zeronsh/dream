@@ -2,6 +2,7 @@ use dream_base::Span;
 use dream_interp::fuzz::{Config, generate};
 use dream_interp::rng::Rng;
 use dream_ir::*;
+use dream_obj::Target;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
@@ -199,6 +200,12 @@ fn typical(functions: usize) -> Module {
 }
 
 fn measure(name: &str, modules: &[Module], limit: Duration) {
+    let only = std::env::args().nth(2);
+    for t in [Target::X64_LINUX, Target::A64_MACOS].into_iter().filter(|t| only.as_ref().is_none_or(|n| *n == t.name())) {
+        measure_for(t, name, modules, limit);
+    }
+}
+fn measure_for(target: Target, name: &str, modules: &[Module], limit: Duration) {
     let (mut insts, mut functions) = (0, 0);
     for f in modules.iter().flat_map(|m| m.bodies.iter().flatten()) {
         functions += 1;
@@ -212,7 +219,7 @@ fn measure(name: &str, modules: &[Module], limit: Duration) {
         bytes = 0;
         for m in modules {
             for (id, f) in m.bodies.iter_enumerated().filter_map(|(i, f)| Some((i, f.as_ref()?))) {
-                bytes += black_box(dream_fast::compile(m, id, f)).bytes.len();
+                bytes += black_box(dream_fast::compile_for(target, m, id, f)).bytes.len();
             }
         }
         best = best.min(t.elapsed());
@@ -222,7 +229,7 @@ fn measure(name: &str, modules: &[Module], limit: Duration) {
     }
     let s = best.as_secs_f64();
     println!(
-        "{name}: {functions} functions, {insts} instructions, {bytes} bytes in {:.2} ms: {:.1} M instructions/s, {:.1} MB/s, {:.1} ns and {:.2} bytes per instruction",
+        "{name}, {target}: {functions} functions, {insts} instructions, {bytes} bytes in {:.2} ms: {:.1} M instructions/s, {:.1} MB/s, {:.1} ns and {:.2} bytes per instruction",
         s * 1e3,
         insts as f64 / s / 1e6,
         bytes as f64 / s / 1e6,

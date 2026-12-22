@@ -1120,3 +1120,22 @@ b1:
 ",
     );
 }
+
+#[test]
+fn functions_beyond_the_reach_of_short_branches() {
+    let blocks = 9000;
+    let mut text = String::from("func @main(v0: ptr) -> i64 {\nb0:\n  v1 = load.i64 v0 + 0 align 8\n  v2 = iconst.i64 0\n  v3 = iconst.i64 1\n  jump b1(v2, v1)\nb1(v4: i64, v5: i64):\n  v6 = add v4, v3\n  v7 = and v5, v3\n  v8 = cmp.eq v7, v2\n  br v8, b2(v5), b3(v5)\n");
+    let (first, after) = (3, 3 + 2 * blocks);
+    let mut n = 100;
+    text += &format!("b2(v9: i64):\n  jump b{}(v9)\n", first + blocks);
+    for k in 0..2 * blocks {
+        let leave = if k < blocks { "sadd" } else { "smul" };
+        text += &format!("b{}(v{n}: i64):\n  v{} = iconst.i64 {}\n  v{} = xor v{n}, v{}\n  v{} = fconst.f64 {:#x}\n  v{} = bitcast.i64 v{}\n  v{} = lshr v{}, v3\n  v{} = iconst.i64 {}\n  v{} = ck.{leave} v{}, v{}\n", first + k, n + 1, k as i64 * 0x1234_5678_9abc, n + 2, n + 1, n + 3, (1.5f64 + k as f64).to_bits(), n + 4, n + 3, n + 5, n + 2, n + 6, k % 7, n + 7, n + 6, n + 6);
+        text += &format!("  v{} = xor v{}, v{}\n  v{} = xor v{}, v{}\n  v{} = load.i8 v0 + {} align 1\n  v{} = iconst.i8 {}\n  v{} = cmp.eq v{}, v{}\n", n + 8, n + 5, n + 4, n + 9, n + 8, n + 7, n + 10, k % 1000, n + 11, k % 256, n + 12, n + 10, n + 11);
+        let next = if k + 1 == blocks || k + 1 == 2 * blocks { after } else { first + k + 1 };
+        text += &format!("  br v{}, b{after}(v{}), b{next}(v{})\n", n + 12, n + 9, n + 9);
+        n += 20;
+    }
+    text += &format!("b{after}(v10: i64):\n  v11 = iconst.i64 40\n  v12 = cmp.ult v6, v11\n  br v12, b1(v6, v10), b{}\nb{}:\n  store v10, v0 + 8 align 8\n  ret v10\n}}\n", after + 1, after + 1);
+    agrees(&text);
+}

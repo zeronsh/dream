@@ -240,3 +240,24 @@ fn skipped_words_leave_no_trace() {
     let m = run(&code);
     assert_eq!((m.q[0], m.q[1]), (u128::from_le_bytes([7; 16]), u128::from_le_bytes([9; 16])));
 }
+
+#[test]
+fn pools_larger_than_the_reach_of_a_load() {
+    let mut a = Asm::new();
+    let mut constants = vec![];
+    for k in 0..70_000u64 {
+        let v = (k as u128 * 0x9e37_79b9_7f4a_7c15) << 40 | k as u128;
+        let size = [4, 8, 16][k as usize % 3];
+        a.load_literal(Reg::v(5), &v.to_le_bytes()[..size]);
+        constants.push((a.pos() - 4, v & u128::MAX >> (128 - 8 * size)));
+    }
+    a.brk(END);
+    let code = a.finish();
+    let mut m = run(&code);
+    for (at, v) in constants {
+        let d = decode(m.word(at as u64)).unwrap();
+        let Arg::Target(t) = d.args[1] else { panic!("{d}") };
+        m.load(&d, at as u64 + t as u64);
+        assert_eq!(m.q[5], v);
+    }
+}
