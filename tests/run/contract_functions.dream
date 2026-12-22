@@ -1,0 +1,28 @@
+fn clamp_index(i: usize, n: usize) -> usize
+    requires n > 0
+    ensures result < n
+{
+    if i < n { i } else { n - 1 }
+}
+
+fn sum(xs: [u32]) -> u64 {
+    var total = 0u64
+    var i = 0usize
+    while i < xs.len
+        invariant i <= xs.len
+        decreases xs.len - i
+    {
+        total += xs[i] as u64
+        i += 1
+    }
+    total
+}
+
+fn ratio(num: i32, den: i32) -> i32
+    requires den > 0
+{ num / den }
+
+fn main() needs Out {
+    Out.println("{clamp_index(9, 4)} {sum([1, 2, 3])}")
+    Out.println("{ratio(9, 3)}")
+}

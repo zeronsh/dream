@@ -1,0 +1,23 @@
+comptime fn squares(n: usize) -> Vec<u32> {
+    var v: Vec<u32> = []
+    for i in 0..n { v.push((i * i) as u32) }
+    v
+}
+const TABLE: [u32; 8] = {
+    var t = [0u32; 8]
+    for i in 0..8usize { t[i] = (i * i * i) as u32 }
+    t
+}
+const NAMES: [str] = ["zero", "one", "two"]
+const LIMIT: usize = TABLE.len * 2
+fn crc(b: u8) -> u32 {
+    var c = b as u32
+    for _ in 0..8 { c = if c & 1 != 0 { 0xEDB88320 ^ (c >> 1) } else { c >> 1 } }
+    c
+}
+fn main() needs Out {
+    let sq = comptime squares(5)
+    Out.println("{TABLE[3]} {NAMES[2]} {LIMIT} {sq.len} {sq[4]}")
+    let x = comptime crc(200)
+    Out.println("{x == crc(200)}")
+}

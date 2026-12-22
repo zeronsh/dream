@@ -1,0 +1,36 @@
+@derive(Debug, Clone, Eq, Ord, Hash)
+enum Kind { Tool, Part(u32), Kit { parts: Vec<u32>, name: String } }
+
+@derive(Debug, Clone)
+struct Item { kind: Kind, price: f64, tags: Set<String> }
+
+fn classify(k: Kind) -> str {
+    match k {
+        Tool => "tool"
+        Part(0) => "zero part"
+        Part(n) if n % 2 == 0 => "even part"
+        Part(1 | 3 | 5) => "small odd"
+        Part(_) => "odd part"
+        Kit { parts: [], .. } => "empty kit"
+        Kit { parts: [only], name } if name == "solo" => if only > 5 { "big solo" } else { "solo" }
+        Kit { parts: [first, .., last], .. } if first == last => "round kit"
+        Kit { .. } => "kit"
+    }
+}
+
+fn main() needs Out, Alloc {
+    let kinds: Vec<Kind> = [Tool, Part(0), Part(4), Part(3), Part(9), Kit { parts: [], name: "x" }, Kit { parts: [7], name: "solo" }, Kit { parts: [1, 2, 1], name: "r" }, Kit { parts: [1, 2], name: "k" }]
+    for k in kinds { Out.println("{classify(k)}: {k:?}") }
+    var sorted = kinds.clone()
+    sorted.sort()
+    Out.println("{sorted[0]:?} {sorted[sorted.len - 1]:?}")
+    var by_kind: Map<Kind, u32> = Map.new()
+    for k in kinds { by_kind.update(k.clone(), 0) |n| { n += 1 } }
+    Out.println("{by_kind.len} {by_kind.get(Part(4)):?}")
+    let tags: Vec<String> = ["a".to_string()]
+    let item = Item { kind: Tool, price: 2.5, tags: Set.from_iter(tags.into_iter()) }
+    let copy = item.clone()
+    Out.println("{copy:?}")
+    let cheap = kinds.iter().filter(|k| k is Part(_)).count()
+    Out.println("{cheap}")
+}

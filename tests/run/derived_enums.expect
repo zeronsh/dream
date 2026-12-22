@@ -1,0 +1,13 @@
+tool: Tool
+zero part: Part(0)
+even part: Part(4)
+small odd: Part(3)
+odd part: Part(9)
+empty kit: Kit { parts: [], name: "x" }
+big solo: Kit { parts: [7], name: "solo" }
+round kit: Kit { parts: [1, 2, 1], name: "r" }
+kit: Kit { parts: [1, 2], name: "k" }
+Tool Kit { parts: [7], name: "solo" }
+9 Some(1)
+Item { kind: Tool, price: 2.5, tags: {"a"} }
+4
