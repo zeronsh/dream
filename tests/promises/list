@@ -84,6 +84,7 @@ checked std.string.String.remove by tests/promises/broken_requirements.dream
 checked std.string.String.replace_range by tests/promises/broken_requirements.dream
 checked std.vec.Vec<T>.drain by tests/promises/broken_requirements.dream
 checked std.vec.Vec<T>.drain_front by tests/promises/broken_requirements.dream
+checked std.vec.Vec<T>.extend_within by tests/promises/broken_requirements.dream, tests/run/promises/vec_and_iterators_as_proven.dream
 checked std.vec.Vec<T>.insert by tests/promises/broken_requirements.dream
 checked std.vec.Vec<T>.insert_all by tests/promises/broken_requirements.dream
 checked std.vec.Vec<T>.remove by tests/promises/broken_requirements.dream

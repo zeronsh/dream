@@ -87,6 +87,36 @@ fn changes<T: Made>(mut d: Dice)
     }
 }
 
+fn repeats_itself<T: Made + Copy>(mut d: Dice)
+    needs Alloc
+{
+    var v: Vec<T> = Vec.with_capacity(d.roll(9))
+    var model = [0usize; 300]
+    var len = 0usize
+    for step in 0..60usize {
+        if d.roll(3) == 0 && len < 300 {
+            v.push(T.made(step))
+            model[len] = step
+            len += 1
+        } else if d.roll(9) == 0 {
+            v.clear()
+            len = 0
+        } else {
+            assert v.len == len
+            let to = d.roll(len + 1)
+            let from = d.roll(to + 1)
+            if len + to - from <= 300 {
+                v.extend_within(from, to)
+                assert v.len == len + to - from
+                for i in from..to { model[len + i - from] = model[i] }
+                len += to - from
+            }
+        }
+        assert v.len == len
+        for i in 0..len { assert v[i] == T.made(model[i]) }
+    }
+}
+
 fn walks<T: Made>(xs: [T], ys: [T], size: usize, some: usize)
     requires size > 0
 {
@@ -377,6 +407,9 @@ fn round(seed: u64)
     all_of<()>(mut d)
     all_of<(u64, u8, u64)>(mut d)
     all_of<String>(mut d)
+    repeats_itself<u8>(mut d)
+    repeats_itself<()>(mut d)
+    repeats_itself<(u64, u8, u64)>(mut d)
     for _ in 0..20 {
         numbers(d.roll(20) as i32 - 10, d.roll(20) as i32 - 10, 1 + (d.roll(4) as i32 & 3))
     }

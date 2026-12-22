@@ -48,6 +48,9 @@ fn broken(which: usize, one: usize)
         35 => copy_over([7; 40], 0, mut b, one, 9)
         36 => copy_back(mut b, one, one, 9)
         37 => { let _ = Cells.new(big - 1, 5).at(big - 1) }
+        38 => v.extend_within(one + 1, one)
+        39 => v.extend_within(one, big)
+        40 => v.extend_within(0, huge)
         _ => { Out.println("none left"); return }
     }
     Out.println("it went on")
