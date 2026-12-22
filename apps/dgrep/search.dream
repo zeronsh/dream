@@ -5,12 +5,15 @@ use json.Counts
 use packed.Packing
 use std.gzip.Gunzip
 use std.zstd.Unzstd
-use printer.{FULL, Line, Look, Printer, count_of, end_of, push_number}
+use printer.{FULL, Line, Look, Printer, end_of, push_number}
 use std.os.{File, IoError}
 use std.pattern.{Cache, Matcher}
+use std.str.count_byte
 use std.time.{Instant, micros}
 
 pub const FIRST_BLOCK: usize = 65536
+pub const SHARE: usize = 1 << 20
+const LARGE: u64 = 2 << 20
 
 pub struct Job {
     matcher: Matcher
@@ -28,8 +31,15 @@ pub struct Job {
     first_only: bool = false
 }
 
+pub enum Task {
+    Zeros
+    Lines
+    Search
+}
+
 pub struct Worker {
-    cache: Cache
+    cache: Cache = Cache.none()
+    ready: bool = false
     printer: Printer = Printer {}
     block: Vec<u8> = []
     decoded: Vec<u8> = []
@@ -49,16 +59,43 @@ pub struct Worker {
     binary_at: Option<u64> = None
     whole: bool = false
     far: usize = 0
+    begins: usize = 0
+    end: usize = 0
+    region: Vec<u8> = []
+    filled: usize = 0
+    fetched: bool = false
+    trouble: Option<IoError> = None
+    lost: bool = false
+    pub puts_off: bool = false
+    put_off: bool = false
+    size: u64 = 0
 }
 
 impl Worker {
-    fn start(mut self, job: Job, binary: Binary, whole: bool) {
+    fn warm(mut self, job: Job)
+        needs Alloc
+    {
+        if !self.ready {
+            self.cache = job.matcher.cache()
+            self.ready = true
+        }
+    }
+
+    fn start(mut self, job: Job, binary: Binary, whole: bool)
+        needs Alloc
+    {
+        self.warm(job)
+        self.begin(binary, whole)
+        if job.pass_all { self.left = usize.MAX }
+    }
+
+    fn begin(mut self, binary: Binary, whole: bool) {
         self.base = 0
         self.at = 0
         self.shown = 0
         self.counted = 0
         self.number = 1
-        self.left = if job.pass_all { usize.MAX } else { 0 }
+        self.left = 0
         self.sunk = false
         self.hits = 0
         self.binary = binary
@@ -80,7 +117,7 @@ impl Worker {
 
     fn number_at(mut self, job: Job, text: [u8], at: usize) {
         if !job.counts_lines { return }
-        self.number += count_of(text[self.counted..at], job.look.end) as u64
+        self.number += count_byte(text[self.counted..at], job.look.end) as u64
         self.counted = at
     }
 
@@ -367,7 +404,7 @@ impl Worker {
                         look.zero_counts && !(self.binary_at is Some(_) && self.binary is Skip))
                 {
                     if look.names {
-                        self.printer.path(look, path)
+                        self.printer.linked_path(look, path)
                         if look.zero_after_name {
                             self.printer.out.push(0)
                         } else {
@@ -382,7 +419,7 @@ impl Worker {
                 let skipped = self.binary_at is Some(_) && self.binary is Skip
                 let listed = !skipped && (lines > 0) == (look.show is With)
                 if listed && !look.quiet {
-                    self.printer.path(look, path)
+                    self.printer.linked_path(look, path)
                     if look.zero_after_name {
                         self.printer.out.push(0)
                     } else {
@@ -400,7 +437,7 @@ impl Worker {
         needs Alloc
     {
         if look.names {
-            self.printer.path(look, path)
+            self.printer.linked_path(look, path)
             self.printer.out.extend(": ".bytes())
         }
         let text = if self.binary is Skip {
@@ -436,10 +473,170 @@ impl Worker {
         needs Alloc, Fs, Out, Clock
         fails IoError
     {
-        self.search_with(job, path, binary, first, |mut into| Fs.read(file, mut into)?)?
+        let may = replace(mut self.puts_off, false)
+        var size = 0u64
+        self.search_with(
+            job,
+            path,
+            binary,
+            first,
+            || {
+                if may { size = Fs.size(file) else { 0 } }
+                size >= LARGE
+            },
+            |mut into| Fs.read(file, mut into)?
+        )?
+        self.size = size
     }
 
-    pub fn gave_up(mut self) -> bool { self.cache.gave_up() }
+    pub fn gave_up(mut self) -> bool { replace(mut self.lost, false) || self.cache.gave_up() }
+
+    pub fn assign(mut self, from: usize, to: usize) {
+        self.begins = from
+        self.end = to
+        self.fetched = false
+        self.binary_at = None
+    }
+
+    fn fetch(mut self, file: File, end: u8)
+        needs Alloc, Fs
+        fails IoError
+    {
+        let start = self.begins -| 1
+        var wanted = self.end - start
+        var filled = 0usize
+        loop {
+            if self.region.len < wanted { self.region.resize(wanted, 0) }
+            while filled < wanted {
+                let n =
+                    Fs.read_from(file, (start + filled) as u64, mut self.region[filled..wanted])?
+                if n == 0 { break }
+                filled += n
+            }
+            if filled < wanted { break }
+            if self.region[self.end - start - 1..filled].find(end) is Some(i) {
+                filled = self.end - start + i
+                break
+            }
+            wanted += FIRST_BLOCK
+        }
+        self.filled = filled
+        self.at = if self.begins == 0 {
+            0
+        } else {
+            match self.region[..filled].find(end) {
+                Some(i) => i + 1
+                None => filled
+            }
+        }
+        self.base = start as u64
+        self.shown = self.at
+        self.counted = self.at
+        self.fetched = true
+    }
+
+    fn seek_zero(mut self, file: File)
+        needs Alloc, Fs
+        fails IoError
+    {
+        if self.region.len < SHARE / 4 { self.region.resize(SHARE / 4, 0) }
+        var place = self.begins
+        while place < self.end {
+            let most = min(self.region.len, self.end - place)
+            let n = Fs.read_from(file, place as u64, mut self.region[..most])?
+            if n == 0 { return }
+            if self.region[..n].find(0) is Some(i) {
+                self.binary_at = Some((place + i) as u64)
+                return
+            }
+            place += n
+        }
+    }
+
+    pub fn do_share(mut self, job: Job, path: [u8], file: File, task: Task)
+        needs Alloc, Fs, Out, Clock
+    {
+        if task is Zeros {
+            self.seek_zero(file) catch { e => self.trouble = Some(e) }
+            return
+        }
+        if !self.fetched {
+            self.fetch(file, job.look.end) catch {
+                e => {
+                    self.trouble = Some(e)
+                    self.filled = 0
+                    self.at = 0
+                    self.counted = 0
+                    self.fetched = true
+                }
+            }
+        }
+        if task is Lines {
+            self.number = count_byte(self.region[self.at..self.filled], job.look.end) as u64
+        } else if self.at < self.filled {
+            self.warm(job)
+            let region = take(mut self.region)
+            self.scan(job, path, region[..self.filled])
+            self.region = move region
+        }
+    }
+
+    pub fn was_put_off(mut self) -> bool { replace(mut self.put_off, false) }
+
+    pub fn search_shared(
+        mut self,
+        job: Job,
+        path: [u8],
+        first: [u8],
+        size: usize,
+        binary: Binary,
+        mut helpers: Vec<Worker>,
+        each: fn(mut Vec<Worker>, Task)
+    ) -> Option<IoError>
+        needs Alloc, Out, Clock
+    {
+        let began = if job.look.stats { Clock.now() } else { Instant { nanos: 0 } }
+        self.start(job, binary, true)
+        let share = min(max(size / helpers.len + 1, SHARE / 4), SHARE)
+        var trouble: Option<IoError> = None
+        var next = 0usize
+        if self.detects(first, 0, first.len) { next = size }
+        while next < size {
+            for mut helper in mut helpers {
+                helper.begin(binary, true)
+                helper.printer.hold(self.printer.target)
+                let to = min(next + share, size)
+                helper.assign(next, to)
+                helper.binary_at = self.binary_at
+                next = to
+            }
+            if job.counts_lines {
+                each(mut helpers, Lines)
+                for mut helper in mut helpers {
+                    self.number += replace(mut helper.number, self.number)
+                }
+            }
+            each(mut helpers, Search)
+            for mut helper in mut helpers {
+                self.lost = self.lost || helper.gave_up()
+                if helper.trouble is Some(_) { trouble = replace(mut helper.trouble, None) }
+                if helper.begins < helper.end {
+                    self.base = helper.base
+                    self.at = helper.at
+                    self.far = helper.far
+                }
+                if self.binary_at is None { self.binary_at = helper.binary_at }
+                self.printer.join(job.look, path, helper.printer)
+                let stops = self.is_noted(job) && self.printer.lines > 0
+                if stops || self.binary is Skip && self.binary_at is Some(_) {
+                    next = size
+                    break
+                }
+            }
+        }
+        self.finish(job, path, began)
+        trouble
+    }
 
     pub fn search_packed(
         mut self,
@@ -455,7 +652,7 @@ impl Worker {
         match packing {
             Gzip => {
                 var from = Gunzip.new(data)
-                self.search_with(job, path, binary, usize.MAX, |mut into| {
+                self.search_with(job, path, binary, usize.MAX, || false, |mut into| {
                     from.read(mut into) catch {
                         e => {
                             trouble = Some("{e}")
@@ -466,7 +663,7 @@ impl Worker {
             }
             Zstd => {
                 var from = Unzstd.new(data)
-                self.search_with(job, path, binary, usize.MAX, |mut into| {
+                self.search_with(job, path, binary, usize.MAX, || false, |mut into| {
                     from.read(mut into) catch {
                         e => {
                             trouble = Some("{e}")
@@ -495,7 +692,7 @@ impl Worker {
         needs Alloc, Out, Clock
     {
         var at = 0usize
-        self.search_with(job, path, binary, usize.MAX, |mut into| {
+        self.search_with(job, path, binary, usize.MAX, || false, |mut into| {
             let n = min(into.len, bytes.len - at)
             into[..n].copy_from(bytes[at..at + n])
             at += n
@@ -509,6 +706,7 @@ impl Worker {
         path: [u8],
         binary: Binary,
         first: usize,
+        is_large: fn() -> bool,
         read: fn(mut [u8]) -> usize fails IoError
     )
         needs Alloc, Out, Clock
@@ -519,6 +717,14 @@ impl Worker {
         self.start(job, binary, job.blocks)
         var n = read(mut self.block[..min(first, self.block.len)])?
         let form = form_of(self.block[..n], job.coding)
+        if n >= FIRST_BLOCK &&
+            form is Plain { skip: 0 } &&
+            is_large() &&
+            (binary is Text || self.block[..n].find(0) is None)
+        {
+            self.put_off = true
+            return
+        }
         if job.blocks || !(form is Plain { .. }) || job.byte_limit < u64.MAX {
             var raw = self.block[..n].to_vec()
             while n > 0 && raw.len as u64 <= job.byte_limit {

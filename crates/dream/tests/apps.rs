@@ -227,6 +227,46 @@ fn dgrep_answers_as_recorded() {
 }
 
 #[test]
+fn dgrep_shares_a_large_file_among_threads() {
+    let place = scratch();
+    let dgrep = place.join("dgrep-shares");
+    dream(&["build", "--release", "apps/dgrep/main.dream", "-o", dgrep.to_str().unwrap()]);
+    let mut text = Vec::new();
+    for i in 0..400_000u32 {
+        text.extend_from_slice(match i.wrapping_mul(2_654_435_761) >> 26 {
+            0 => format!("{i} needle and needle\r\n"),
+            1..=5 => format!("  é {i} Needle\n"),
+            6 => "\n".to_string(),
+            _ => format!("{i} some other words of a line\n"),
+        }.as_bytes());
+    }
+    text.truncate(text.len() - 1);
+    let whole = place.join("whole.txt");
+    std::fs::write(&whole, &text).unwrap();
+    let at = text.len() * 2 / 3;
+    text[at] = 0;
+    text.extend_from_slice(b"\0needle");
+    let binary = place.join("binary.txt");
+    std::fs::write(&binary, &text).unwrap();
+    text[100] = 0;
+    let early = place.join("early.txt");
+    std::fs::write(&early, &text).unwrap();
+    let long = place.join("long.txt");
+    std::fs::write(&long, [&b"needle\n"[..], &b"some needle ".repeat(500_000), b"\nneedle\n", &b"\n".repeat(700_000), b"needle"].concat()).unwrap();
+    let cases = [
+        "-n needle", "-c needle", "-in needle", "-v -c e", "-b -o [a-z]+dle", "-H --heading -n needle", "--count-matches needle", "-n --column --color=always needle",
+        "-n --crlf needle$", "-x -n .*Needle", "-n ^$", "-c \\z", "-n -P (?<=and.)needle", "-n -r <$0> [0-9]+.needle", "-a -n needle", "-l needle", "-m3 needle", "-A1 -n needle", "-n zzz", "-vn .",
+    ];
+    par_for(cases.len(), 1, |i| {
+        for file in [&whole, &binary, &early, &long] {
+            let ran = |threads: &str| Command::new(&dgrep).arg(threads).args(cases[i].split(' ')).arg(file).output().unwrap();
+            let (one, many) = (ran("-j1"), ran("-j5"));
+            assert!(one.status == many.status && one.stdout == many.stdout, "{} {}", cases[i], file.display());
+        }
+    });
+}
+
+#[test]
 fn dfd_answers_as_recorded() {
     answers_as_recorded("dfd");
 }

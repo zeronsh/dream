@@ -1,0 +1,159 @@
+const NAMES: [(str, str); 12] = [
+    ("default", "file://\{host\}\{path\}"),
+    ("none", ""),
+    ("cursor", "cursor://file\{path\}:\{line\}:\{column\}"),
+    ("file", "file://\{host\}\{path\}"),
+    ("grep+", "grep+://\{path\}:\{line\}"),
+    ("kitty", "file://\{host\}\{path\}#\{line\}"),
+    ("macvim", "mvim://open?url=file://\{path\}&line=\{line\}&column=\{column\}"),
+    ("textmate", "txmt://open?url=file://\{path\}&line=\{line\}&column=\{column\}"),
+    ("vscode", "vscode://file\{path\}:\{line\}:\{column\}"),
+    ("vscode-insiders", "vscode-insiders://file\{path\}:\{line\}:\{column\}"),
+    ("vscodium", "vscodium://file\{path\}:\{line\}:\{column\}"),
+    ("zed", "zed://file\{path\}:\{line\}:\{column\}"),
+]
+
+enum Piece {
+    Text(Vec<u8>)
+    Path
+    Line
+    Column
+}
+
+pub struct Link {
+    pieces: Vec<Piece> = []
+    by_line: bool = false
+}
+
+pub enum LinkError {
+    NoPath
+    NoLine
+    NoScheme
+    Unclosed
+    Unopened
+    Unknown { name: String }
+}
+
+impl Display for LinkError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            NoPath => out.write("it needs a \{path\}, or is one of the known names")
+            NoLine => out.write("a \{column\} needs a \{line\}")
+            NoScheme => out.write("it must begin with a scheme like file:")
+            Unclosed => out.write("a \{ is not closed")
+            Unopened => out.write("a \} closes nothing")
+            Unknown { name } => out.write("\{{name}\} is not known, there are path, line, column, host and wslprefix")
+        }
+    }
+}
+
+pub fn link_of(written: str, host: str) -> Link
+    needs Alloc
+    fails LinkError
+{
+    var text = written
+    for (name, format) in NAMES { if name == written { text = format } }
+    if text.is_empty() { return Link {} }
+    var link = Link {}
+    var plain: Vec<u8> = []
+    let bytes = text.bytes()
+    var (at, has_path, has_line, has_column) = (0usize, false, false, false)
+    while at < bytes.len {
+        let b = bytes[at]
+        at += 1
+        if b == b'\}' { fail Unopened }
+        if b != b'\{' {
+            plain.push(b)
+            continue
+        }
+        let size = bytes[at..].find(b'\}') else { fail Unclosed }
+        let name = text[at..at + size]
+        at += size + 1
+        if name == "host" {
+            plain.extend(host.bytes())
+            continue
+        }
+        if name == "wslprefix" { continue }
+        if !plain.is_empty() { link.pieces.push(Text(replace(mut plain, []))) }
+        match name {
+            "path" => {
+                has_path = true
+                link.pieces.push(Path)
+            }
+            "line" => {
+                has_line = true
+                link.pieces.push(Line)
+            }
+            "column" => {
+                has_column = true
+                link.pieces.push(Column)
+            }
+            _ => fail Unknown { name: name.to_string() }
+        }
+    }
+    if !plain.is_empty() { link.pieces.push(Text(move plain)) }
+    if !has_path { fail NoPath }
+    if has_column && !has_line { fail NoLine }
+    let scheme =
+        bytes.iter().take_while(|b| b.is_alnum() || b == b'+' || b == b'-' || b == b'.').count()
+    if scheme == 0 || scheme >= bytes.len || bytes[scheme] != b':' { fail NoScheme }
+    link.by_line = has_line
+    link
+}
+
+impl Link {
+    pub fn is_none(self) -> bool { self.pieces.is_empty() }
+
+    pub fn write(self, path: [u8], line: u64, column: u64, mut out: Vec<u8>)
+        needs Alloc
+    {
+        for piece in self.pieces {
+            match piece {
+                Text(text) => out.extend(text)
+                Path => out.extend(path)
+                Line => out.extend("{line}".bytes())
+                Column => out.extend("{column}".bytes())
+            }
+        }
+    }
+}
+
+pub fn encoded(path: [u8]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    let valid = str.from_utf8(path) is Some(_)
+    for b in path {
+        let kept = b.is_alnum() || "/:-._~".bytes().contains(b) || valid && b >= 128
+        if kept {
+            out.push(b)
+        } else {
+            let digits = "0123456789ABCDEF".bytes()
+            out.extend([b'%', digits[(b >> 4) as usize], digits[(b & 15) as usize]])
+        }
+    }
+    out
+}
+
+fn written(format: str) -> String
+    needs Alloc
+    fails LinkError
+{
+    let link = link_of(format, "box")?
+    var out: Vec<u8> = []
+    link.write(encoded("/a b/é%.c".bytes()), 3, 7, mut out)
+    str.from_utf8(out).or("").to_string()
+}
+
+test "links to places in files" {
+    expect (try written("default")) is Ok("file://box/a%20b/é%25.c")
+    expect (try written("vscode")) is Ok("vscode://file/a%20b/é%25.c:3:7")
+    expect (try written("x-1:\{path\}#\{line\}")) is Ok("x-1:/a%20b/é%25.c#3")
+    expect (try written("none")) is Ok("")
+    expect (try written("x:\{line\}")) is Err(NoPath)
+    expect (try written("\{path\}")) is Err(NoScheme)
+    expect (try written("x:\{path\}\{column\}")) is Err(NoLine)
+    expect (try written("x:\{path")) is Err(Unclosed)
+    expect (try written("x:\{path\}\}")) is Err(Unopened)
+    expect (try written("x:\{foo\}")) is Err(Unknown { name: "foo" })
+}

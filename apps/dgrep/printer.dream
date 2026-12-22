@@ -1,10 +1,13 @@
 use flags.Show
 use json
+use link.Link
 use std.pattern.{Cache, Matcher}
+use std.str.count_byte
 use std.sync.Atomic
 use std.time.micros
 
 pub const FULL: usize = 32768
+const CLOSED: str = "\x1b]8;;\x1b\\"
 
 pub struct Styles {
     path: Vec<u8> = []
@@ -34,7 +37,7 @@ pub struct Look {
     path_separator: Option<u8> = None
     colored: bool = false
     styles: Styles = Styles {}
-    link: Vec<u8> = []
+    link: Link = Link {}
     quiet: bool = false
     stats: bool = false
     zero_counts: bool = false
@@ -89,6 +92,8 @@ pub struct Printer {
     wrote: bool = false
     omitted: bool = false
     aside: bool = false
+    pub target: Vec<u8> = []
+    holds: bool = false
 }
 
 pub fn push_number(mut out: Vec<u8>, value: u64)
@@ -104,12 +109,6 @@ pub fn push_number(mut out: Vec<u8>, value: u64)
         if rest == 0 { break }
     }
     out.extend(digits[at..])
-}
-
-pub fn count_of(text: [u8], wanted: u8) -> usize {
-    var count = 0usize
-    for b in text { count += (b == wanted) as usize }
-    count
 }
 
 pub fn end_of(text: [u8], end: u8, crlf: bool) -> usize {
@@ -170,6 +169,31 @@ impl Printer {
         self.opened = false
     }
 
+    pub fn hold(mut self, target: [u8])
+        needs Alloc
+    {
+        self.start()
+        self.out.clear()
+        self.target.clear()
+        self.target.extend(target)
+        self.mark = 0
+        self.named = true
+        self.holds = true
+    }
+
+    pub fn join(mut self, look: Look, path: [u8], other: Printer)
+        needs Alloc, Out, Clock
+    {
+        if other.rows > 0 && look.names && look.heading { self.head(look, path) }
+        self.out.extend(other.out)
+        self.rows += other.rows
+        self.lines += other.lines
+        self.matches += other.matches
+        self.counted += other.counted
+        self.unseen += other.unseen
+        self.passes_on(look)
+    }
+
     pub fn separate(mut self, look: Look)
         needs Alloc
     {
@@ -201,7 +225,7 @@ impl Printer {
     pub fn passes_on(mut self, look: Look)
         needs Alloc, Out, Clock
     {
-        if !look.alone || self.out.len < FULL && !look.by_line { return }
+        if self.holds || !look.alone || self.out.len < FULL && !look.by_line { return }
         self.separate(look)
         self.sent += self.out.len - self.mark
         self.flush(look)
@@ -213,6 +237,26 @@ impl Printer {
     {
         self.unseen += code.len
         self.out.extend(code)
+    }
+
+    fn open_link(mut self, look: Look, line: u64, column: u64) -> bool
+        needs Alloc
+    {
+        if look.link.is_none() || self.target.is_empty() { return false }
+        let before = self.out.len
+        self.out.extend("\x1b]8;;".bytes())
+        look.link.write(self.target, line, column, mut self.out)
+        self.out.extend("\x1b\\".bytes())
+        self.unseen += self.out.len - before
+        true
+    }
+
+    pub fn linked_path(mut self, look: Look, path: [u8])
+        needs Alloc
+    {
+        let opened = self.open_link(look, 1, 1)
+        self.path(look, path)
+        if opened { self.escape(CLOSED.bytes()) }
     }
 
     pub fn path(mut self, look: Look, path: [u8])
@@ -248,24 +292,40 @@ impl Printer {
         needs Alloc
     {
         self.rows += 1
-        if look.names {
-            if look.heading {
-                self.head(look, path)
-            } else {
-                self.path(look, path)
-                if look.zero_after_name { self.out.push(0) } else { self.out.extend(separator) }
-            }
+        if look.names && look.heading { self.head(look, path) }
+        let named = look.names && !look.heading
+        let opened = (named || look.names && look.link.by_line) &&
+            self.open_link(look, if look.numbers { number } else { 1 }, column.or(1) as u64)
+        var fields = 0usize
+        if named {
+            self.path(look, path)
+            fields = 1
         }
         if look.numbers {
+            if fields > 0 { self.between(look, separator, fields == 1 && named) }
             self.number(look, look.styles.line, number)
-            self.out.extend(separator)
+            fields += 1
         }
         if look.columns && column is Some(at) {
+            if fields > 0 { self.between(look, separator, fields == 1 && named) }
             self.number(look, look.styles.column, at as u64)
-            self.out.extend(separator)
+            fields += 1
         }
         if look.offsets {
+            if fields > 0 { self.between(look, separator, fields == 1 && named) }
             self.number(look, look.styles.column, offset)
+            fields += 1
+        }
+        if opened { self.escape(CLOSED.bytes()) }
+        if fields > 0 { self.between(look, separator, fields == 1 && named) }
+    }
+
+    fn between(mut self, look: Look, separator: [u8], after_name: bool)
+        needs Alloc
+    {
+        if after_name && look.zero_after_name {
+            self.out.push(0)
+        } else {
             self.out.extend(separator)
         }
     }
@@ -275,7 +335,7 @@ impl Printer {
     {
         if self.named { return }
         self.named = true
-        self.path(look, path)
+        self.linked_path(look, path)
         if look.zero_after_name { self.out.push(0) } else { self.finish_line(look) }
     }
 
@@ -552,7 +612,7 @@ impl Printer {
                 self.ends,
                 self.replaced
             )
-            if look.multi_line { number += count_of(text[from..to], look.end) as u64 }
+            if look.multi_line { number += count_byte(text[from..to], look.end) as u64 }
             first = next
             from = to
         }
@@ -572,7 +632,7 @@ impl Printer {
         if look.only && spans.len > 0 {
             for (a, b) in spans {
                 var number = line.number
-                if look.multi_line { number += count_of(text[..a], look.end) as u64 }
+                if look.multi_line { number += count_byte(text[..a], look.end) as u64 }
                 let column = Some(a + 1)
                 let offset = line.offset + a as u64
                 self.passes_on(look)
@@ -754,7 +814,7 @@ fn is_name(b: u8) -> bool {
 }
 
 pub fn rows(text: [u8], end: u8) -> usize {
-    count_of(text, end) + (text.len > 0 && text[text.len - 1] != end) as usize
+    count_byte(text, end) + (text.len > 0 && text[text.len - 1] != end) as usize
 }
 
 fn lines_of(text: [u8], end: u8) -> Iter<(usize, usize)> {
