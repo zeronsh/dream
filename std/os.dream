@@ -727,6 +727,15 @@ impl Fs for OsFs {
     }
 }
 
+pub fn number_of_account(name: str, is_group: bool) -> Option<u32>
+    needs Fs
+{
+    if !Fs.on_disk() { return None }
+    let buffer = PathBuffer.of(name) else { return None }
+    let number = sys.number_of_account(buffer.address(), is_group)
+    if number < 0 { None } else { Some(number as u32) }
+}
+
 fn add_entry(folder: usize, name_at: usize, number: u8, mut found: Vec<DirEntry>)
     needs Alloc
 {

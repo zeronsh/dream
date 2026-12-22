@@ -517,6 +517,17 @@ pub fn open_inside(folder: usize, name: usize, x64: usize, arm: usize) -> isize 
     }
 }
 
+pub fn number_of_account(name: usize, is_group: bool) -> isize {
+    if !on_macos() { return -2 }
+    let found = if is_group {
+        c_call("getgrnam", name, 0, 0, 0, 0, 0)
+    } else {
+        c_call("getpwnam", name, 0, 0, 0, 0, 0)
+    }
+    if found == 0 { return -2 }
+    int_to_ptr<u32>(found as usize + 16).load() as isize
+}
+
 fn seen_from(folder: usize) -> usize {
     if folder == HERE { HERE_ON_MACOS } else { folder }
 }
@@ -524,45 +535,137 @@ fn seen_from(folder: usize) -> usize {
 @inline
 pub fn read_folder(fd: usize, into: usize, len: usize) -> isize {
     if on_macos() {
-        list_as_linux_does(fd, into, len)
+        var place = [0u64]
+        long(c_call("__getdirentries64", fd, into, len, addr_of_mut(mut place).address(), 0, 0))
     } else {
         linux(217, fd, into, len, 0, 0, 0)
     }
 }
 
-fn list_as_linux_does(fd: usize, into: usize, len: usize) -> isize {
-    const NAME_KIND_AND_NUMBER: u64 = 0x8200_0009
-    const LEAVE_NOTHING_OUT: usize = 8
-    let wanted = [5 | NAME_KIND_AND_NUMBER << 32, 0u64, 0]
+@inline
+pub fn was_the_end(into: usize, len: usize) -> bool {
+    on_macos() && int_to_ptr<u32>(into + len - 4).load() & 1 != 0
+}
+
+@inline
+pub fn size_of_entry(entry: usize) -> usize { int_to_ptr<u16>(entry + 16).load() as usize }
+
+@inline
+pub fn kind_of_entry(entry: usize) -> u8 {
+    int_to_ptr<u8>(entry + if on_macos() { 20 } else { 18 }).load()
+}
+
+@inline
+pub fn name_of_entry(entry: usize) -> usize {
+    entry + if on_macos() { 21 } else { 19 }
+}
+
+@inline
+pub fn least_length_of_name(entry: usize) -> usize {
+    if on_macos() { return int_to_ptr<u16>(entry + 18).load() as usize }
+    let size = size_of_entry(entry)
+    if size < 32 { 0 } else { size -% 27 }
+}
+
+@inline
+pub fn is_left_empty(entry: usize) -> bool {
+    on_macos() && int_to_ptr<u64>(entry).load() == 0
+}
+
+@inline
+pub fn facts_of_entry(entry: usize) -> usize {
+    let distance = int_to_ptr<u64>(entry + 8).load() as usize
+    if distance == 0 { 0 } else { entry + distance }
+}
+
+fn in_halves(at: usize) -> u64 {
+    int_to_ptr<u32>(at).load() as u64 | (int_to_ptr<u32>(at + 4).load() as u64) << 32
+}
+
+const ALL_THAT_ENTRIES_SHARE: u32 = 0x8207_9e0b
+const ALL_OF_A_FOLDER: u32 = 0x2e
+const ALL_OF_A_FILE: u32 = 0x205
+
+pub fn read_folder_fully(fd: usize, into: usize, len: usize) -> isize {
+    const MISTAKE: u32 = 0x2000_0000
+    let shared = (ALL_THAT_ENTRIES_SHARE | MISTAKE) as u64
+    let wanted = [5 | shared << 32, (ALL_OF_A_FOLDER as u64) << 32, ALL_OF_A_FILE as u64]
     let at = slice_ptr(wanted).address()
-    let entries = short(c_call("getattrlistbulk", fd, at, into, len, LEAVE_NOTHING_OUT, 0))
+    let entries = short(c_call("getattrlistbulk", fd, at, into, len, 0, 0))
     if entries <= 0 { return entries }
     var entry = into
     for _ in 0..entries as usize {
         let size = int_to_ptr<u32>(entry).load() as usize
-        let name = entry + 24 + int_to_ptr<u32>(entry + 24).load() as usize
-        let bytes = int_to_ptr<u32>(entry + 28).load() as usize
-        let kind = match int_to_ptr<u32>(entry + 32).load() {
-            1 => 8u8
-            2 => 4
-            3 => 6
-            4 => 2
-            5 => 10
-            6 => 12
-            7 => 1
-            _ => 0
-        }
-        let low = int_to_ptr<u32>(entry + 36).load() as u64
-        let high = int_to_ptr<u32>(entry + 40).load() as u64
-        int_to_ptr<u64>(entry).store(low | high << 32)
-        int_to_ptr<u16>(entry + 16).store(size as u16)
-        int_to_ptr<u8>(entry + 18).store(kind)
-        for i in 0..bytes {
-            int_to_ptr<u8>(entry + 19 + i).store(int_to_ptr<u8>(name + i).load())
-        }
+        rewrite_entry(entry, size)
         entry += size
     }
     (entry - into) as isize
+}
+
+fn rewrite_entry(entry: usize, size: usize) {
+    const MOVED_ELSEWHERE: u32 = 0x80_0000
+    let shared = int_to_ptr<u32>(entry + 4).load()
+    var kind = 0u8
+    var number = 0u64
+    var facts = [0u64; 13]
+    var is_known = shared == ALL_THAT_ENTRIES_SHARE
+    let name_at = entry + if shared & 0x2000_0000 != 0 { 28 } else { 24 }
+    let name = name_at + int_to_ptr<u32>(name_at).load() as usize
+    let bytes = int_to_ptr<u32>(name_at + 4).load() as usize -| 1
+    if is_known {
+        kind = kind_of_object(int_to_ptr<u32>(entry + 36).load())
+        number = in_halves(entry + 120)
+        let word = |distance: usize| int_to_ptr<u32>(entry + distance).load() as u64
+        facts[0] = word(32) | (word(112) & 0o7777 | (kind as u64) << 12) << 32
+        facts[1] = word(104) | word(108) << 32
+        for i in 0..8 { facts[5 + i] = in_halves(entry + 40 + i * 8) }
+        if kind == 4 {
+            is_known = int_to_ptr<u32>(entry + 12).load() == ALL_OF_A_FOLDER &&
+                word(132) == 0 &&
+                word(116) as u32 & MOVED_ELSEWHERE == 0
+            facts[2] = word(128) + 2
+            facts[3] = in_halves(entry + 144)
+            facts[4] = in_halves(entry + 136) / 512
+        } else {
+            is_known = int_to_ptr<u32>(entry + 16).load() == ALL_OF_A_FILE
+            facts[2] = word(128)
+            facts[3] = in_halves(entry + 140)
+            facts[4] = in_halves(entry + 132) / 512
+        }
+    } else {
+        var at = name_at + 8
+        for i in 1..32 {
+            let bit = 1u32 << i as u32
+            if shared & bit == 0 { continue }
+            if bit == 8 { kind = kind_of_object(int_to_ptr<u32>(at).load()) }
+            if bit == 0x200_0000 { number = in_halves(at) }
+            at += if bit & 0x1e00 != 0 { 16 } else if bit == 0x200_0000 { 8 } else { 4 }
+        }
+    }
+    int_to_ptr<u64>(entry).store(max(number, 1))
+    int_to_ptr<u16>(entry + 16).store(size as u16)
+    int_to_ptr<u16>(entry + 18).store(bytes as u16)
+    int_to_ptr<u8>(entry + 20).store(kind)
+    for i in 0..bytes {
+        int_to_ptr<u8>(entry + 21 + i).store(int_to_ptr<u8>(name + i).load())
+    }
+    int_to_ptr<u8>(entry + 21 + bytes).store(0)
+    let distance = (29 + bytes) & ~7
+    int_to_ptr<u64>(entry + 8).store(if is_known { distance as u64 } else { 0 })
+    if is_known { int_to_ptr<[u64; 13]>(entry + distance).store(facts) }
+}
+
+fn kind_of_object(number: u32) -> u8 {
+    match number {
+        1 => 8
+        2 => 4
+        3 => 6
+        4 => 2
+        5 => 10
+        6 => 12
+        7 => 1
+        _ => 0
+    }
 }
 
 @inline

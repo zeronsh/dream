@@ -7,7 +7,7 @@ use std.intrinsics.{
 }
 use std.option.Option
 use std.os.{DirEntry, File, Fs, Info, IoError, MemFs, OsFs, OsProc}
-use std.rt.{map_memory, unmap_memory}
+use std.rt.{cpu_count, map_memory, unmap_memory}
 use std.string.String
 use std.sync.{futex_wait, futex_wake}
 use std.sys
@@ -25,6 +25,9 @@ const SPINS: usize = 400
 const EVERYONE: usize = 1 << 20
 const NO_FOLDER: isize = -1
 const OPEN_AT_ONCE: usize = 4096
+const ENOUGH_FOR_MACOS: usize = 4
+const OPENING_ON_MACOS: u32 = 3
+const TRIES_AT_THE_GATE: usize = 400
 
 @derive(Eq, Debug)
 pub enum Kind {
@@ -53,6 +56,7 @@ pub enum Action {
     Looping
 }
 
+@derive(Debug)
 pub struct Stat {
     kind: Kind = Unknown
     mode: u32 = 0
@@ -96,6 +100,8 @@ pub struct Entry {
     at: isize
     place: usize
     held: usize
+    facts: usize
+    gate: usize
     bytes: [u8]
 }
 
@@ -119,6 +125,8 @@ impl Entry {
             at: sys.HERE as isize,
             place: slice_ptr(path).address(),
             held: 0,
+            facts: 0,
+            gate: 0,
             bytes: []
         }
     }
@@ -152,6 +160,7 @@ impl Entry {
         fails IoError
     {
         if self.held != 0 { return int_to_ptr<Stat>(self.held).load() }
+        if on_macos() && self.facts != 0 { return int_to_ptr<Stat>(self.facts).load() }
         describe(self.at, self.place, self.linked) catch { code => fail IoError.from_errno(code) }
     }
 
@@ -159,6 +168,9 @@ impl Entry {
         fails IoError
     {
         if self.held != 0 { return int_to_ptr<Stat>(self.held).load() }
+        if on_macos() && self.facts != 0 && !(self.sort is Link) {
+            return int_to_ptr<Stat>(self.facts).load()
+        }
         describe(self.at, self.place, true) catch { code => fail IoError.from_errno(code) }
     }
 
@@ -182,9 +194,9 @@ impl Entry {
         var at = addr_of_mut(mut block).address()
         let end = at + n as usize
         while at < end {
-            let name = c_bytes(at + 19)
-            if name != b"." && name != b".." { return false }
-            at += int_to_ptr<u16>(at + 16).load() as usize
+            let name = c_bytes(sys.name_of_entry(at))
+            if name != b"." && name != b".." && !sys.is_left_empty(at) { return false }
+            at += sys.size_of_entry(at)
         }
         true
     }
@@ -193,7 +205,9 @@ impl Entry {
         fails IoError
     {
         if self.held != 0 { fail NotFound }
+        pass_gate(self.gate)
         let fd = sys.open_inside(self.at as usize, self.place, 0o2000000, 0o2000000)
+        leave_gate(self.gate)
         if fd < 0 { fail IoError.from_errno(-fd as i32) }
         File { fd: fd as i32 }
     }
@@ -243,6 +257,47 @@ pub struct Walk {
     one_device: bool = false
     sorted: bool = false
     load_files: bool = false
+    wants_facts: bool = false
+}
+
+pub fn usual_workers() -> usize {
+    min(cpu_count(), if on_macos() { ENOUGH_FOR_MACOS } else { 64 })
+}
+
+struct Gate {
+    inside: u32 = 0
+    outside: u32 = 0
+}
+
+fn pass_gate(at: usize) {
+    if !on_macos() || at == 0 { return }
+    let inside = addr_of(int_to_ptr<Gate>(at).place().inside)
+    let outside = addr_of(int_to_ptr<Gate>(at).place().outside)
+    var tries = 0usize
+    loop {
+        let now = atomic_load(inside)
+        if now < OPENING_ON_MACOS {
+            if atomic_cas(inside, now, now + 1).1 { return }
+            continue
+        }
+        tries += 1
+        if tries < TRIES_AT_THE_GATE { continue }
+        tries = 0
+        atomic_add(outside, 1u32)
+        fence()
+        futex_wait(inside, now)
+        atomic_sub(outside, 1u32)
+    }
+}
+
+fn leave_gate(at: usize) {
+    if !on_macos() || at == 0 { return }
+    let gate = int_to_ptr<Gate>(at)
+    atomic_sub(addr_of(gate.place().inside), 1u32)
+    fence()
+    if atomic_load(addr_of(gate.place().outside)) > 0 {
+        futex_wake(addr_of(gate.place().inside), 1)
+    }
 }
 
 struct Kept {
@@ -357,6 +412,8 @@ struct Shared {
     next_id: u64
     open: u32
     after: [u64; 8]
+    gate: Gate
+    last: [u64; 8]
 }
 
 struct Rest {
@@ -428,6 +485,28 @@ fn describe(folder: isize, place: usize, follow: bool) -> Stat
         created: time(10),
         changed: time(12),
         modified: time(14)
+    }
+}
+
+fn told(facts: usize, inode: u64) -> Stat {
+    let w = int_to_ptr<[u64; 13]>(facts).load()
+    let time = |i: usize| Time { seconds: w[i] as i64, nanos: w[i + 1] as u32 }
+    let mode = (w[0] >> 32) as u32
+    let device = w[0] & 0xffff_ffff
+    Stat {
+        kind: kind_of(mode >> 12),
+        mode,
+        size: w[3],
+        blocks: w[4],
+        links: w[2] as u32,
+        owner: w[1] as u32,
+        group: (w[1] >> 32) as u32,
+        inode,
+        device: device_number(device >> 8 & 0xfff | (device & 0xff | device >> 20 << 8) << 32),
+        accessed: time(11),
+        modified: time(7),
+        changed: time(9),
+        created: time(5)
     }
 }
 
@@ -1063,7 +1142,12 @@ impl Worker {
             var ended = false
             var problem = 0isize
             while BLOCK_BYTES - filled >= 4096 {
-                let n = sys.read_folder(fd as usize, self.block + filled, BLOCK_BYTES - filled)
+                let (into, room) = (self.block + filled, BLOCK_BYTES - filled)
+                let n = if on_macos() && walk.wants_facts {
+                    sys.read_folder_fully(fd as usize, into, room)
+                } else {
+                    sys.read_folder(fd as usize, into, room)
+                }
                 if n == sys.INTERRUPTED { continue }
                 if n <= 0 {
                     ended = true
@@ -1071,6 +1155,10 @@ impl Worker {
                     break
                 }
                 filled += n as usize
+                if !walk.wants_facts && sys.was_the_end(into, room) {
+                    ended = true
+                    break
+                }
             }
             if fresh {
                 fresh = false
@@ -1120,11 +1208,11 @@ impl Worker {
                 var at = self.block
                 let end = at + filled
                 while at < end {
-                    let name = int_to_ptr<u8>(at + 19)
+                    let name = int_to_ptr<u8>(sys.name_of_entry(at))
                     if all || name.load() == b'.' {
                         walk.notice(mut seen, c_bytes(name.address()))
                     }
-                    at += int_to_ptr<u16>(at + 16).load() as usize
+                    at += sys.size_of_entry(at)
                 }
             } else {
                 seen = walk.probe(fd)
@@ -1167,20 +1255,24 @@ impl Worker {
                 } else if atomic_load(idle) > 0 {
                     let middle = at + (end - at) / 2
                     var cut = at
-                    while cut < middle { cut += int_to_ptr<u16>(cut + 16).load() as usize }
+                    while cut < middle { cut += sys.size_of_entry(cut) }
                     if cut < end {
                         self.hand_over(node, turn, cut - self.block, end - self.block)
                         end = cut
                     }
                 }
             }
-            let size = int_to_ptr<u16>(at + 16).load() as usize
-            let name_at = int_to_ptr<u8>(at + 19)
-            let number = int_to_ptr<u8>(at + 18).load()
+            let size = sys.size_of_entry(at)
+            let name_at = int_to_ptr<u8>(sys.name_of_entry(at))
+            let number = sys.kind_of_entry(at)
             let inode = int_to_ptr<u64>(at).load()
+            var len = sys.least_length_of_name(at)
+            let facts = if on_macos() && walk.wants_facts { sys.facts_of_entry(at) } else { 0 }
+            if sys.is_left_empty(at) {
+                at +%= size
+                continue
+            }
             at +%= size
-            var len = size -% 27
-            if size < 32 || on_macos() { len = 0 }
             while name_at.add(len).load() != 0 { len +%= 1 }
             if name_at.load() == b'.' && (len == 1 || len == 2 && name_at.add(1).load() == b'.') {
                 continue
@@ -1189,6 +1281,7 @@ impl Worker {
             var linked = false
             var endless = false
             var target = Stat {}
+            if on_macos() && facts != 0 { target = told(facts, inode) }
             if kind is Unknown {
                 kind = (describe(fd, name_at.address(), false) catch { _ => Stat {} }).kind
             }
@@ -1238,7 +1331,11 @@ impl Worker {
                 continue
             }
             if walk.max_size != u64.MAX && kind is File {
-                let stat = describe(fd, name_at.address(), linked) catch { _ => Stat {} }
+                let stat = if on_macos() && facts != 0 {
+                    target
+                } else {
+                    describe(fd, name_at.address(), linked) catch { _ => Stat {} }
+                }
                 if stat.size > walk.max_size { continue }
             }
             let id = if folder { atomic_add(addr_of(s.place().next_id), 1u64) } else { 0 }
@@ -1256,6 +1353,12 @@ impl Worker {
                 at: fd,
                 place: name_at.address(),
                 held: 0,
+                facts: if on_macos() && (facts != 0 || linked) {
+                    addr_of(target).address()
+                } else {
+                    0
+                },
+                gate: addr_of(s.place().gate).address(),
                 bytes: []
             })
             if step is Stop {
@@ -1520,7 +1623,9 @@ impl Walk {
             stopped: 0,
             next_id: 1,
             open: 0,
-            after: [0; 8]
+            after: [0; 8],
+            gate: Gate {},
+            last: [0; 8]
         })
         defer unmap_memory(s.address(), bytes)
         if self.sorted || !Fs.on_disk() {
@@ -1616,6 +1721,8 @@ impl Walk {
                 at: sys.HERE as isize,
                 place,
                 held: 0,
+                facts: 0,
+                gate: 0,
                 bytes: []
             })
             if step is Stop {
@@ -1781,6 +1888,8 @@ impl Walk {
                 at: sys.HERE as isize,
                 place: slice_ptr(place).address(),
                 held: if known { 0 } else { addr_of(stat).address() },
+                facts: 0,
+                gate: 0,
                 bytes
             })
             if step is Stop {
@@ -2140,4 +2249,33 @@ test "what is known of an entry" {
         Continue
     }
     expect states.iter().sum() == 2
+}
+
+test "facts that come with the entries are those of a look at each" {
+    provide Fs = OsFs {}
+    let root = "/tmp/dream-std-walk-facts-{OsProc {}.id()}"
+    shell("mkdir -p {root}/a/b; cd {root}; printf hello > f; chmod 640 f; ln f a/h; ln -s nowhere l; ln -s f k; mkfifo p; touch -t 202001010000 a/b/{"é".repeat(120)}")?
+    defer shell("rm -rf {root}") else {}
+    provide Alloc = SharedArena.new()
+    var states: Vec<(usize, usize)> = [(0, 0); 2]
+    for follow in [false, true] {
+        Walk { roots: [root], follow, wants_facts: true }.run(
+            mut states,
+            |mut n, f| {}
+        ) |mut n, entry| {
+            n.0 += 1
+            var place = entry.path.to_vec()
+            place.push(0)
+            let here = sys.HERE as isize
+            let at = slice_ptr(place).address()
+            let told = entry.stat() else { Stat {} }
+            let seen = describe(here, at, entry.through_link) catch { _ => Stat {} }
+            let whole = entry.target() else { Stat {} }
+            let end = describe(here, at, true) catch { _ => Stat {} }
+            if "{told:?}" == "{seen:?}" && "{whole:?}" == "{end:?}" && told.inode != 0 { n.1 += 1 }
+            Continue
+        }
+    }
+    let (all, right) = (states.iter().map(|n| n.0).sum(), states.iter().map(|n| n.1).sum())
+    expect all == 18 && right == 18
 }
