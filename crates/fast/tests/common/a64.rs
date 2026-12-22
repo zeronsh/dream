@@ -2,9 +2,9 @@ use dream_ir::Module;
 use dream_obj::Code;
 use dream_validate::Report;
 
-pub const GUARDED: u32 = 10;
+pub const GUARDED: u32 = if cfg!(target_os = "macos") { 10 } else { 11 };
 pub const UNMAPPED: u32 = 11;
-pub const GETPID: i64 = 20;
+pub const GETPID: i64 = if cfg!(target_os = "macos") { 20 } else { 172 };
 pub const SWITCH: usize = 208;
 pub const RESUME: usize = 8;
 

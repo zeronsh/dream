@@ -47,7 +47,7 @@ fn disassembled(code: &[u8]) -> String {
     let path = std::env::temp_dir().join(format!("dream-tool-{}", std::process::id()));
     let printed = |c: &mut Command| String::from_utf8(c.output().unwrap().stdout).unwrap();
     let (text, skipped) = if cfg!(target_arch = "aarch64") {
-        let words: String = code.as_chunks::<4>().0.iter().map(|w| format!(".long {}\n", u32::from_le_bytes(*w))).collect();
+        let words: String = code.as_chunks::<4>().0.iter().map(|w| format!(".inst {}\n", u32::from_le_bytes(*w))).collect();
         let source = path.with_extension("s");
         std::fs::write(&source, words).unwrap();
         printed(Command::new("cc").args(["-c", "-o"]).arg(&path).arg(&source));

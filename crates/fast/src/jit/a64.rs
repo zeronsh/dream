@@ -1,0 +1,194 @@
+use super::{Shape, Stop};
+pub use dream_a64::abi::Assigner;
+use dream_a64::abi::{CTX, Reg};
+use std::arch::{asm, naked_asm};
+use std::cell::Cell;
+use std::sync::Once;
+use std::time::Duration;
+use system::{SIGNALS, SYSTEM_CALL, Timer};
+pub use system::{Mapping, PAGE, map_between_guards, unmap};
+
+#[cfg(target_os = "linux")]
+#[path = "a64_linux.rs"]
+mod system;
+#[cfg(target_os = "macos")]
+#[path = "a64_macos.rs"]
+mod system;
+
+pub const MISSING: usize = 16;
+pub const TRAP: u64 = 5;
+const SIGALRM: i32 = 14;
+const HELD_CALL: u32 = 0xd420_0000 | 0x5ca1 << 5;
+const FORBIDDEN_CALL: u64 = 12;
+const FIRST_MISSING_CALL: u64 = 1 << 20;
+const NO_SUCH_CALL: u64 = 38;
+const LEFT: u64 = u64::MAX;
+const SAVED_PC: usize = 32;
+const SAVED_FLAGS: usize = 33;
+
+fn hold_system_calls(code: &mut [u8]) {
+    for w in code.chunks_exact_mut(4) {
+        if *w == SYSTEM_CALL.to_le_bytes() {
+            w.copy_from_slice(&HELD_CALL.to_le_bytes());
+        }
+    }
+}
+#[repr(C, align(16))]
+pub struct Frame {
+    vecs: [[u64; 2]; 32],
+    ints: [u64; 8],
+    ctx: u64,
+    thread: u64,
+    target: u64,
+    stack: *const u8,
+    stack_bytes: u64,
+    saved_sp: u64,
+    failed: u64,
+    damage: u64,
+    signal: u64,
+    fault: u64,
+}
+
+thread_local!(static ACTIVE: Cell<*mut Frame> = const { Cell::new(std::ptr::null_mut()) });
+
+#[unsafe(naked)]
+unsafe extern "C" fn enter(frame: *mut Frame) {
+    naked_asm!(
+        "stp x29, x30, [sp, #-160]!",
+        "stp x19, x20, [sp, #16]", "stp x21, x22, [sp, #32]", "stp x23, x24, [sp, #48]", "stp x25, x26, [sp, #64]", "stp x27, x28, [sp, #80]",
+        "stp d8, d9, [sp, #96]", "stp d10, d11, [sp, #112]", "stp d12, d13, [sp, #128]", "stp d14, d15, [sp, #144]",
+        "mov x19, x0",
+        "mov x9, sp",
+        "str x9, [x19, #616]",
+        "sub sp, sp, #8, lsl #12",
+        "ldr x10, [x19, #600]", "ldr x11, [x19, #608]",
+        "sub sp, sp, x11",
+        "mov x12, sp",
+        "2:", "cbz x11, 3f",
+        "ldp x13, x14, [x10], #16", "stp x13, x14, [x12], #16", "sub x11, x11, #16", "b 2b",
+        "3:",
+        "ldp q0, q1, [x19]", "ldp q2, q3, [x19, #32]", "ldp q4, q5, [x19, #64]", "ldp q6, q7, [x19, #96]",
+        "ldp q16, q17, [x19, #256]", "ldp q18, q19, [x19, #288]", "ldp q20, q21, [x19, #320]", "ldp q22, q23, [x19, #352]",
+        "mov x20, #0x2020", "mov x21, #0x2121", "mov x22, #0x2222", "mov x23, #0x2323", "mov x24, #0x2424", "mov x25, #0x2525", "mov x26, #0x2626",
+        "fmov d8, x20", "fmov d9, x21", "fmov d10, x22", "fmov d11, x23", "fmov d12, x24", "fmov d13, x25", "fmov d14, x26", "fmov d15, x20",
+        "add x9, x19, #512",
+        "ldp x0, x1, [x9]", "ldp x2, x3, [x9, #16]", "ldp x4, x5, [x9, #32]", "ldp x6, x7, [x9, #48]",
+        "ldp x28, x27, [x9, #64]",
+        "ldr x16, [x9, #80]",
+        "add x29, sp, #8, lsl #12",
+        "mov x8, #0x808", "mov x10, #0xa0a", "mov x11, #0xb0b", "mov x12, #0xc0c", "mov x13, #0xd0d", "mov x14, #0xe0e", "mov x15, #0xf0f",
+        "isb",
+        "blr x16",
+        "add x9, x19, #512",
+        "stp x0, x1, [x9]", "stp x2, x3, [x9, #16]", "stp x4, x5, [x9, #32]", "stp x6, x7, [x9, #48]",
+        "cset x10, hs", "str x10, [x19, #624]",
+        "stp q0, q1, [x19]", "stp q2, q3, [x19, #32]", "stp q4, q5, [x19, #64]", "stp q6, q7, [x19, #96]",
+        "stp q16, q17, [x19, #256]", "stp q18, q19, [x19, #288]", "stp q20, q21, [x19, #320]", "stp q22, q23, [x19, #352]",
+        "add x10, sp, #8, lsl #12", "eor x10, x10, x29",
+        "mov x11, #0x2020", "eor x12, x11, x20", "orr x10, x10, x12", "fmov x13, d8", "eor x12, x11, x13", "orr x10, x10, x12", "fmov x13, d15", "eor x12, x11, x13", "orr x10, x10, x12",
+        "mov x11, #0x2121", "eor x12, x11, x21", "orr x10, x10, x12", "fmov x13, d9", "eor x12, x11, x13", "orr x10, x10, x12",
+        "mov x11, #0x2222", "eor x12, x11, x22", "orr x10, x10, x12", "fmov x13, d10", "eor x12, x11, x13", "orr x10, x10, x12",
+        "mov x11, #0x2323", "eor x12, x11, x23", "orr x10, x10, x12", "fmov x13, d11", "eor x12, x11, x13", "orr x10, x10, x12",
+        "mov x11, #0x2424", "eor x12, x11, x24", "orr x10, x10, x12", "fmov x13, d12", "eor x12, x11, x13", "orr x10, x10, x12",
+        "mov x11, #0x2525", "eor x12, x11, x25", "orr x10, x10, x12", "fmov x13, d13", "eor x12, x11, x13", "orr x10, x10, x12",
+        "mov x11, #0x2626", "eor x12, x11, x26", "orr x10, x10, x12", "fmov x13, d14", "eor x12, x11, x13", "orr x10, x10, x12",
+        "ldp x11, x12, [x9, #64]", "eor x11, x11, x28", "eor x12, x12, x27", "orr x10, x10, x11", "orr x10, x10, x12",
+        "ldp x11, x12, [x9, #96]", "sub x12, x12, x11", "sub x12, x12, #8, lsl #12", "mov x13, sp", "sub x12, x12, x13", "orr x10, x10, x12",
+        "str x10, [x19, #632]",
+        "b {leave}",
+        leave = sym leave,
+    )
+}
+
+#[unsafe(naked)]
+unsafe extern "C" fn leave() {
+    naked_asm!(
+        "ldr x9, [x19, #616]",
+        "mov sp, x9",
+        "ldp d14, d15, [sp, #144]", "ldp d12, d13, [sp, #128]", "ldp d10, d11, [sp, #112]", "ldp d8, d9, [sp, #96]",
+        "ldp x27, x28, [sp, #80]", "ldp x25, x26, [sp, #64]", "ldp x23, x24, [sp, #48]", "ldp x21, x22, [sp, #32]", "ldp x19, x20, [sp, #16]",
+        "ldp x29, x30, [sp], #160",
+        "ret",
+    )
+}
+
+pub unsafe fn leave_with(status: i64) -> ! {
+    let frame = ACTIVE.get();
+    assert!(!frame.is_null(), "no generated code is running");
+    unsafe {
+        (*frame).signal = LEFT;
+        (*frame).fault = status as u64;
+        asm!("mov x19, {frame}", "b {leave}", frame = in(reg) frame, leave = sym leave, options(noreturn))
+    }
+}
+
+unsafe extern "C" fn on_signal(signal: i32, info: *mut u8, context: *mut u8) {
+    unsafe {
+        let frame = ACTIVE.get();
+        if signal == SIGALRM && system::is_late(info, frame.is_null()) {
+            return;
+        }
+        if frame.is_null() {
+            return system::pass_on(signal, info, context);
+        }
+        let x = system::registers(context);
+        let pc = x.add(SAVED_PC);
+        let held = signal as u64 == TRAP && *(*pc as *const u32) == HELD_CALL;
+        if held && system::answer_call(x) {
+            *pc += 4;
+            return;
+        }
+        (*frame).signal = if held { FORBIDDEN_CALL } else { signal as u64 };
+        (*frame).fault = *pc;
+        *pc = leave as *const () as u64;
+        *x.add(19) = frame as u64;
+    }
+}
+pub fn prepare() {
+    static DONE: Once = Once::new();
+    DONE.call_once(|| SIGNALS.iter().for_each(|s| system::install(*s, on_signal)));
+}
+
+impl Frame {
+    pub fn new(target: u64) -> Frame {
+        Frame {
+            vecs: [[0; 2]; 32],
+            ints: [0; 8],
+            ctx: 0x5a5a_5a5a,
+            thread: 0,
+            target,
+            stack: std::ptr::null(),
+            stack_bytes: 0,
+            saved_sp: 0,
+            failed: 0,
+            damage: 0,
+            signal: 0,
+            fault: 0,
+        }
+    }
+    pub fn word(&mut self, r: Reg, k: usize) -> &mut u64 {
+        match r {
+            CTX => &mut self.ctx,
+            r if r.is_vec() => &mut self.vecs[r.enc() as usize][k],
+            r => &mut self.ints[r.enc() as usize],
+        }
+    }
+    pub unsafe fn run(&mut self, stack: &[u8], limit: Option<Duration>) -> Stop {
+        self.stack = stack.as_ptr();
+        self.thread = &raw const self.thread as u64;
+        self.stack_bytes = stack.len() as u64;
+        let timer = Timer::start(limit);
+        let outer = ACTIVE.replace(self);
+        unsafe { enter(self) };
+        ACTIVE.set(outer);
+        drop(timer);
+        let (signal, at) = unsafe { (std::ptr::read_volatile(&raw const self.signal), std::ptr::read_volatile(&raw const self.fault)) };
+        match signal {
+            LEFT => Stop::Left(at as i64),
+            0 if self.damage != 0 => Stop::Damaged,
+            0 => Stop::Done { failed: self.failed != 0 },
+            _ if signal == SIGALRM as u64 => Stop::TimedOut,
+            number => Stop::Signal { number, at },
+        }
+    }
+}
