@@ -84,6 +84,7 @@ impl FnCtx<'_> {
             MulWide(s, a, b) => format!("mulwide.{} {a}, {b}", if s { "s" } else { "u" }),
             Check(c, t) => format!("check.{t} {c}"),
             Assume(c) => format!("assume {c}"),
+            Valid(p, n) => format!("valid {p}, {n}"),
             Addr { base, index, scale, disp } => {
                 if index.is_none() { format!("addr {base} + {disp}") } else { format!("addr {base} + {index} * {scale} + {disp}") }
             }

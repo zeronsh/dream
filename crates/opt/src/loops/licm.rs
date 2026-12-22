@@ -100,7 +100,7 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
                     && match op {
                         Inst::Check(_, c) => must && trap_ok && code.is_none_or(|x| x == c),
                         Inst::Ck(..) => must && trap_ok && code.is_none_or(|x| x == TrapCode::Overflow),
-                        Inst::Assume(_) => must && ub_ok,
+                        Inst::Assume(_) | Inst::Valid(..) => must && ub_ok,
                         Inst::Load(_, _, _, mem) if !mem.has(Mem::VOLATILE) => {
                             let Effect::Access([Some(a), _]) = effect_of(f, &op) else { unreachable!() };
                             let loc = alias.loc(&mut s, &a);
@@ -139,7 +139,7 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
                         trap_ok &= code.is_none_or(|x| x == TrapCode::Overflow);
                         code = Some(TrapCode::Overflow);
                     }
-                    _ if op.has_effect() && !matches!(op, Inst::Store(_, _, _, mem) if !mem.has(Mem::VOLATILE)) && !matches!(op, Inst::Assume(_) | Inst::Prefetch(_) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..)) => {
+                    _ if op.has_effect() && !matches!(op, Inst::Store(_, _, _, mem) if !mem.has(Mem::VOLATILE)) && !matches!(op, Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..)) => {
                         ub_ok = false;
                         trap_ok = false;
                     }

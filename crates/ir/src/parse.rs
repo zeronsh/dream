@@ -652,6 +652,7 @@ impl P {
                 Check(v!(), c)
             }
             "assume" => Assume(v!()),
+            "valid" => Valid(v!(), v!(,)),
             "addr" => {
                 let base = v!();
                 self.expect('+')?;

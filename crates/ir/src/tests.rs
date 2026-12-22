@@ -43,6 +43,8 @@ func @main(v0: ptr ctx) -> i64 noinline export {
   alias a0 domain 1
 b0:
   v1 = slotaddr s0+8
+  v31 = iconst.i64 8
+  valid v1, v31
   v2 = fconst.f64 0x3ff8000000000000
   store v2, v1 + 0 align 8 alias a0
   v3 = iconst.i64 10

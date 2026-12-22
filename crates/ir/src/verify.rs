@@ -175,6 +175,10 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
             )
         }
         Check(c, _) | Assume(c) => want(t(c) == Type::B1, "expected b1"),
+        Valid(p, n) => {
+            ptr(p)?;
+            i64_(n)
+        }
         Addr { base, index, scale, .. } => {
             ptr(base)?;
             want(scale > 0, "zero scale")?;

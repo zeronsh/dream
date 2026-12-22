@@ -235,6 +235,7 @@ pub enum Inst {
     MulWide(bool, Value, Value),
     Check(Value, TrapCode),
     Assume(Value),
+    Valid(Value, Value),
     Addr { base: Value, index: Value, scale: u32, disp: i32 },
     Load(Type, Value, i32, Mem),
     Store(Value, Value, i32, Mem),
@@ -441,7 +442,7 @@ impl Inst {
         match self {
             Store(..) | MemCopy(..) | MemMove(..) | MemSet(..) | Call(..) | AtomicLoad(..) | AtomicStore(..)
             | AtomicRmw(..) | CmpXchg(..) | Fence(_) | Syscall(_) | Prefetch(_) | BlackBox(_) | SwitchStack { .. }
-            | Check(..) | Ck(..) | Assume(_) | CycleCount => true,
+            | Check(..) | Ck(..) | Assume(_) | Valid(..) | CycleCount => true,
             Load(_, _, _, m) => m.has(Mem::VOLATILE),
             _ => false,
         }
@@ -525,7 +526,7 @@ impl Function {
             AtomicRmw(_, _, v, _) => ResultTys::one(t(v)),
             CmpXchg(_, e, ..) => ResultTys::two(t(e), Type::B1),
             Syscall(_) | CycleCount | SwitchStack { .. } => ResultTys::one(Type::I64),
-            Check(..) | Assume(_) | Store(..) | MemCopy(..) | MemMove(..) | MemSet(..) | AtomicStore(..) | Fence(_) | Prefetch(_) | Nop => ResultTys::none(),
+            Check(..) | Assume(_) | Valid(..) | Store(..) | MemCopy(..) | MemMove(..) | MemSet(..) | AtomicStore(..) | Fence(_) | Prefetch(_) | Nop => ResultTys::none(),
             Call(..) => return None,
         })
     }
@@ -636,7 +637,7 @@ pub fn visit_direct(op: &mut Inst, mut f: impl FnMut(&mut Value)) -> Option<List
     match op {
         Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | ThreadPtr | Fence(_) | CycleCount | Nop => {}
         Bin(_, a, b) | Cmp(_, a, b) | Fcmp(_, a, b) | Ck(_, a, b) | Ovf(_, a, b) | MulWide(_, a, b) | Store(a, b, ..)
-        | Insert(a, b, _) | Shuffle(a, b, _) | ShuffleBytes(a, b) | AtomicStore(a, b, _) | AtomicRmw(_, a, b, _) => {
+        | Insert(a, b, _) | Shuffle(a, b, _) | ShuffleBytes(a, b) | AtomicStore(a, b, _) | AtomicRmw(_, a, b, _) | Valid(a, b) => {
             f(a);
             f(b);
         }

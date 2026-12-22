@@ -215,3 +215,11 @@ fn globals_and_indirect_calls() {
     assert_eq!(run(src, &[Val::i64(20)]), Outcome::Returned(vec![Val::i64(42)]));
     is_ub(run("global $n align 4 x01000000\nfunc @f() {\nb0:\n v0 = global $n+0\n v1 = iconst.i32 1\n store v1, v0 + 0 align 4\n ret\n}", &[]), "read-only");
 }
+
+#[test]
+fn valid_checks_the_whole_range() {
+    let src = "func @f(v0: i64) {\n slot s0 16 align 8\nb0:\n v1 = slotaddr s0+4\n valid v1, v0\n ret\n}";
+    assert_eq!(run(src, &[Val::i64(12)]), Outcome::Returned(vec![]));
+    assert_eq!(run(src, &[Val::i64(0)]), Outcome::Returned(vec![]));
+    is_ub(run(src, &[Val::i64(13)]), "out-of-bounds");
+}

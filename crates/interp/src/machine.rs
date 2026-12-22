@@ -497,6 +497,16 @@ impl<'m> Machine<'m> {
                 }
                 return Ok(Flow::Next);
             }
+            Valid(p, n) => {
+                let (p, n) = (self.get(p), self.get(n));
+                if n.is_undef() {
+                    return ub("uninitialized length in `valid`");
+                }
+                if n.w[0] != 0 {
+                    self.mem.check_deref(&p, n.w[0], 0)?;
+                }
+                return Ok(Flow::Next);
+            }
             Addr { base, index, scale, disp } => {
                 let mut p = self.get(base);
                 let mut d = disp as i64 as u64;
