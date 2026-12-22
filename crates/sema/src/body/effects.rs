@@ -154,7 +154,9 @@ impl<'a> Fcx<'a> {
                 }
             }
         }
-        if t.has(flags::ERROR) {
+        let resolved = self.cx.p.fns.get(&self.owner).map_or(0, |s| s.fails.len());
+        let is_unclear = matches!(self.cx.item(self.owner).kind, ast::ItemKind::Fn(f) if self.ast.ty_lists[f.fails].len() > resolved);
+        if t.has(flags::ERROR) || is_unclear {
             return None;
         }
         let name = self.show(t);

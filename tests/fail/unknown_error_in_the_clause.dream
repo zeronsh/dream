@@ -1,0 +1,15 @@
+struct Known {}
+
+fn known()
+    fails Known
+{
+    fail Known {}
+}
+
+fn calls()
+    fails Knwon
+{
+    known()?
+}
+
+fn main() {}

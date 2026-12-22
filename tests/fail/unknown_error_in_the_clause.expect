@@ -1,0 +1,8 @@
+error[E0110]: there is no type `Knwon` in scope
+  --> tests/fail/unknown_error_in_the_clause.dream:10:11
+   |
+10 |     fails Knwon
+   |           ^^^^^ did you mean `Known`?
+   = try: fails Known
+
+1 error; `dream explain E0110` tells more
