@@ -35,7 +35,7 @@ impl Shared<'_> {
         }
     }
     pub fn holds_ghosts(&self, t: Ty) -> bool {
-        self.any_ghost && leads(vec![t], &mut |t, out| self.parts(t, out), |t| self.ghost(t).is_some())
+        self.any_ghost() && leads(vec![t], &mut |t, out| self.parts(t, out), |t| self.ghost(t).is_some())
     }
     fn hides_its_parts(&self, d: DefId) -> bool {
         let points = |f: &Field| f.ty.any(&mut |t| matches!(t.kind(), TyKind::Ptr(_)));

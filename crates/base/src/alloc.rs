@@ -259,14 +259,3 @@ mod tests {
         }
     }
 }
-
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-pub fn one_system_heap() {
-    unsafe extern "C" {
-        fn mallopt(what: i32, value: i32) -> i32;
-    }
-    const MOST_ARENAS: i32 = -8;
-    unsafe { mallopt(MOST_ARENAS, 1) };
-}
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-pub fn one_system_heap() {}

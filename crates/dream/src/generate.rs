@@ -4,7 +4,6 @@ use crate::modules::{FileState, Stamp};
 use crate::process;
 use crate::timing::Timings;
 use dream_base::SourceMap;
-use dream_cpu::CpuName;
 use dream_ir::Module;
 use dream_obj::{Arch, Target};
 use dream_opt::Kept;

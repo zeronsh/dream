@@ -12,6 +12,7 @@ const HUGE_PAGES: i32 = 14;
 const M_TRIM_THRESHOLD: i32 = -1;
 const M_TOP_PAD: i32 = -2;
 const M_MMAP_THRESHOLD: i32 = -3;
+const M_ARENA_MAX: i32 = -8;
 const HEAP_GROWTH: i32 = 4 << 20;
 const SEPARATELY_MAPPED: i32 = 16 << 20;
 
@@ -23,6 +24,10 @@ unsafe extern "C" {
 
 pub(crate) fn prefer_huge_pages(at: usize, len: usize) {
     unsafe { madvise(at as *mut u8, len, HUGE_PAGES) };
+}
+
+pub fn share_one_heap() {
+    unsafe { mallopt(M_ARENA_MAX, 1) };
 }
 
 pub fn grow_heaps_in_large_steps() {

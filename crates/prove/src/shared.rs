@@ -3,7 +3,7 @@ use crate::visit::children;
 use dream_base::{FxHashMap, FxHashSet, Slots, Symbol, sym};
 use dream_thir::reads::{Reads, separately};
 use dream_thir::*;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 pub struct Ids {
     pub vec: DefId,
@@ -57,7 +57,7 @@ pub struct Shared<'p> {
     pub lawful: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub terminates: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub any_invariant: bool,
-    pub any_ghost: bool,
+    any_ghost: OnceLock<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -108,8 +108,11 @@ impl<'p> Shared<'p> {
             permutation: id(sym::PERMUTATION),
         };
         let any_invariant = p.adts.iter().any(|a| a.1.invariant.is_some());
-        let any_ghost = p.adts.iter().any(|a| a.1.variants.iter().any(|v| v.fields.iter().any(|f| f.ty.as_adt().is_some_and(|x| x.0 == ids.ghost && ids.ghost.is_some()))));
-        Shared { p, any_invariant, any_ghost, ids, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), before: None }
+        Shared { p, any_invariant, any_ghost: OnceLock::new(), ids, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), before: None }
+    }
+    pub fn any_ghost(&self) -> bool {
+        let ghost = self.ids.ghost;
+        *self.any_ghost.get_or_init(|| self.p.adts.iter().any(|a| a.1.variants.iter().any(|v| v.fields.iter().any(|f| f.ty.as_adt().is_some_and(|x| x.0 == ghost && ghost.is_some())))))
     }
     pub fn settled(&self) -> Option<&'p Settled> {
         self.before.as_ref().map(|b| b.settled).filter(|s| s.paths.len() == self.p.defs.len())

@@ -93,7 +93,7 @@ fn rouse_one() {
         p.spawned += 1;
         drop(p);
         if !STAFFED.swap(true, Ordering::Relaxed) {
-            crate::alloc::one_system_heap();
+            crate::system::share_one_heap();
         }
         std::thread::Builder::new().stack_size(STACK_SIZE).spawn(help).expect("a worker thread");
     }

@@ -176,9 +176,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         }
     }
     let began = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
-    if place.is_some() {
-        image::begin();
-    }
+    image::begin();
     let names = ManuallyDrop::new(library.names);
     let mut loader = Loader::new(&project.modules_root, project.std.clone(), library.loaded);
     let main = loader.loaded.asts.len();
