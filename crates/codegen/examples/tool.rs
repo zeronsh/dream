@@ -31,11 +31,11 @@ fn soak(limit: Duration, first: u64, step: u64, pressure: bool) {
         functions += functions_of(&c);
         let mut failed = campaign.run(&|c| check_natives(c, &BACKENDS));
         if k % 2 == 0 {
-            dream_opt::optimize(&mut c.module, &dream_opt::Opts::default());
+            dream_opt::optimize(&mut c.module, &options());
             functions += functions_of(&c);
             failed.extend(campaign.run(&|c| {
                 let mut c = c.clone();
-                dream_opt::optimize(&mut c.module, &dream_opt::Opts::default());
+                dream_opt::optimize(&mut c.module, &options());
                 check_natives(&c, &BACKENDS)
             }));
         }
@@ -65,6 +65,10 @@ fn disassembled(code: &[u8]) -> String {
     text.lines().skip(skipped).map(|l| format!("{l}\n")).collect()
 }
 
+fn options() -> dream_opt::Opts<'static> {
+    dream_opt::Opts { cpu: Target::host().baseline(), ..dream_opt::Opts::default() }
+}
+
 fn main() {
     let cpu = Cpu::named(&std::env::var("DREAM_CPU").unwrap_or(Target::host().baseline().name.clone())).expect("DREAM_CPU names a known CPU");
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -83,7 +87,7 @@ fn main() {
             let f = c.run(&|c| {
                 let mut c = c.clone();
                 if has("opt") {
-                    dream_opt::optimize(&mut c.module, &dream_opt::Opts::default());
+                    dream_opt::optimize(&mut c.module, &options());
                 }
                 check_natives(&c, &BACKENDS)
             });
@@ -94,15 +98,15 @@ fn main() {
         Some("asm") => {
             let mut m = parse_module(&std::fs::read_to_string(&args[1]).unwrap()).unwrap();
             if args.last().is_some_and(|a| a == "opt") {
-                dream_opt::optimize(&mut m, &dream_opt::Opts::default());
+                dream_opt::optimize(&mut m, &options());
             }
             if args.last().is_some_and(|a| a == "ir") {
-                dream_opt::optimize(&mut m, &dream_opt::Opts::default());
+                dream_opt::optimize(&mut m, &options());
                 print!("{m}");
                 return;
             }
             let wanted = |name: &str| args.len() < 4 || args[2..args.len() - 1].iter().any(|a| a == name);
-            for (i, c) in common::compile_all(&m, cpu, 0).iter().enumerate() {
+            for (i, c) in common::compile_all(&m, cpu, std::env::var("DREAM_WITHHELD").map_or(0, |k| k.parse().unwrap())).iter().enumerate() {
                 let name = &m.decls[dream_ir::FuncId(i as u32)].name;
                 let Some(c) = c.as_ref().filter(|_| wanted(name)) else { continue };
                 println!("@{} frame {} clobbers {:x}", name, c.frame_size, c.clobbers);

@@ -4,7 +4,7 @@ use super::compare::{BY_MASK, CLEAR, NOT_ZERO, ZERO};
 use super::{A64, ALWAYS, FAR, MInst, Op, V31};
 use crate::emit::{Assembler, Emit};
 use crate::frame::Frame;
-use crate::mir::{Class, ConstLoad, MSym, Machine, NO_OPND, Remat};
+use crate::mir::{Class, ConstLoad, MSym, Machine, NO_OPND, Remat, VReg};
 use crate::resolve::{Loc, Step, Tie, tie};
 use dream_a64::abi::{self, Reg, SAVED_PAIRS, SWITCH_IMAGE, UNWIND_FRAME, UNWIND_FRAMELESS, UNWIND_PAIRS};
 use dream_a64::op::*;
@@ -95,9 +95,19 @@ fn reg(l: Loc) -> Option<Reg> {
 
 impl Emit<A64> for Emitter<'_> {
     fn begin(&mut self) {
-        for i in &self.f.insts {
-            if i.op == Op::Store && i.msym == MSym::None && i.mindex == NO_OPND {
-                self.notes.0 |= Stored::field(i.disp);
+        let f = self.f;
+        let mut moved: Vec<VReg> = vec![];
+        for b in &f.blocks.raw {
+            moved.clear();
+            for i in &f.insts[b.insts.start as usize..b.insts.end as usize] {
+                if i.op == Op::Store && i.msym == MSym::None && i.mindex == NO_OPND {
+                    let whole = i.size == 16 && i.mbase != NO_OPND && moved.contains(&f.opnds(i)[i.mbase as usize].v);
+                    if !whole {
+                        self.notes.0 |= Stored::field(i.disp);
+                    }
+                } else if i.op == Op::Plain && b.freq > 1.0 && i.ndefs == 1 && f.class(f.opnds(i)[0].v) == Class::Gpr && moved.len() < 32 {
+                    moved.push(f.opnds(i)[0].v);
+                }
             }
         }
     }

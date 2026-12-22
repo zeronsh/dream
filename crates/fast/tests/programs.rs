@@ -1390,3 +1390,42 @@ b0:
         ));
     }
 }
+
+#[test]
+fn halves_that_are_narrowed_and_widened() {
+    let mask = |lanes: &mut dyn Iterator<Item = u32>| format!("x{}", lanes.map(|k| format!("{k:02x}")).collect::<Vec<_>>().into_iter().rev().collect::<String>());
+    let concat = |n: u32| mask(&mut (0..n));
+    let high = |n: u32| mask(&mut (n..2 * n));
+    let even = |n: u32| mask(&mut (0..n).map(|k| 2 * k));
+    let mut bodies = vec![];
+    for (wide, narrow, whole, lanes) in [("i16x8", "i8x8", "i8x16", 8), ("i32x4", "i16x4", "i16x8", 4), ("i64x2", "i32x2", "i32x4", 2)] {
+        let all = concat(2 * lanes);
+        let bits = 128 / lanes;
+        for shift in [0, 1, 3, bits / 2, bits / 2 + 1] {
+            for by in ["lshr", "ashr"] {
+                let splat = wide.split('x').next().unwrap();
+                bodies.push(format!(
+                    "  v1 = load.{wide} v0 + 0 align 1\n  v2 = load.{wide} v0 + 16 align 1\n  v3 = iconst.{splat} {shift}\n  v4 = splat.{wide} v3\n  v5 = {by} v1, v4\n  v6 = {by} v2, v4\n  v7 = trunc.{narrow} v5\n  v8 = trunc.{narrow} v6\n  v9 = shuffle v7, v8, {all}\n"
+                ));
+                bodies.push(format!(
+                    "  v1 = load.{wide} v0 + 0 align 1\n  v2 = load.{wide} v0 + 16 align 1\n  v3 = iconst.{splat} {shift}\n  v4 = splat.{wide} v3\n  v5 = {by} v1, v4\n  v6 = {by} v2, v4\n  v7 = bitcast.{whole} v5\n  v8 = bitcast.{whole} v6\n  v9 = shuffle v7, v8, {}\n",
+                    even(2 * lanes)
+                ));
+                bodies.push(format!(
+                    "  v1 = load.{wide} v0 + 0 align 1\n  v2 = load.{wide} v0 + 16 align 1\n  v3 = iconst.{splat} {shift}\n  v4 = splat.{wide} v3\n  v5 = {by} v1, v4\n  v9 = add v2, v5\n"
+                ));
+            }
+        }
+        for how in ["zext", "sext"] {
+            bodies.push(format!(
+                "  v1 = load.{whole} v0 + 0 align 1\n  v2 = shuffle v1, v1, {}\n  v3 = shuffle v1, v1, {}\n  v4 = {how}.{wide} v2\n  v5 = {how}.{wide} v3\n  v6 = mul v4, v4\n  v7 = sub v6, v5\n  v8 = mul v5, v5\n  v9 = add v7, v8\n",
+                concat(lanes),
+                high(lanes)
+            ));
+        }
+    }
+    bodies.push("  v1 = load.f64x2 v0 + 0 align 1\n  v2 = load.f64x2 v0 + 16 align 1\n  v3 = fptrunc.f32x2 v1\n  v4 = fptrunc.f32x2 v2\n  v5 = shuffle v3, v4, x03020100\n  v6 = shuffle v5, v5, x0302\n  v7 = fpext.f64x2 v6\n  v8 = shuffle v5, v5, x0100\n  v10 = fpext.f64x2 v8\n  v9 = fsub v7, v10\n".to_string());
+    for b in bodies {
+        agrees(&format!("func @main(v0: ptr) -> i64 export {{\nb0:\n{b}  store v9, v0 + 64 align 1\n  v90 = iconst.i64 0\n  ret v90\n}}\n"));
+    }
+}

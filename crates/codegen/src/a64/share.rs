@@ -10,6 +10,17 @@ pub fn share(f: &mut MFunc<A64>) {
     for b in 0..f.blocks.len() {
         for k in f.blocks[MBlock(b as u32)].insts.clone() {
             let i = &f.insts[k as usize];
+            if i.op == Op::Copy && i.flags == 0 {
+                let r = i.ops as usize;
+                let from = known(&same, f.ops[r + 1].v);
+                let (d, s) = (f.ops[r], f.ops[r + 1]);
+                let plain = d.con == Con::Reg && s.con == Con::Reg && !f.vregs[d.v].is_remat() && !f.vregs[from].is_remat();
+                if plain && f.class(d.v) == f.class(from) && f.vregs[from].bytes >= f.vregs[d.v].bytes {
+                    same.push((d.v, from));
+                    gone.push(k);
+                }
+                continue;
+            }
             if i.op != Op::Plain || i.ndefs != 1 || i.flags != 0 {
                 continue;
             }
@@ -41,7 +52,7 @@ pub fn share(f: &mut MFunc<A64>) {
     }
     let mut now: Vec<VReg> = f.vregs.ids().collect();
     for (v, to) in same {
-        now[v.0 as usize] = to;
+        now[v.0 as usize] = now[to.0 as usize];
     }
     let renamed = |v: VReg| if v.is_some() { now[v.0 as usize] } else { v };
     f.ops.iter_mut().for_each(|o| o.v = renamed(o.v));

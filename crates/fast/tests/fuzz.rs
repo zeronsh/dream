@@ -4,6 +4,7 @@ mod common;
 use common::BACKENDS;
 use dream_interp::diff::{Campaign, check_natives, guarded};
 use dream_interp::fuzz::Case;
+use dream_obj::Target;
 use dream_opt::{Opts, optimize};
 
 fn setting(name: &str, default: u64) -> u64 {
@@ -25,7 +26,7 @@ fn plain(c: &Case) -> Result<(), String> {
 fn after_optimizing(c: &Case) -> Result<Case, String> {
     guarded("the optimizer", || {
         let mut c = c.clone();
-        optimize(&mut c.module, &Opts::default());
+        optimize(&mut c.module, &Opts { cpu: Target::host().baseline(), ..Opts::default() });
         c
     })
 }

@@ -325,6 +325,15 @@ impl Isel<'_, A64> {
             let (x, y) = (self.reg(p), self.reg(q));
             return self.put(Kind::VPack, word(|e| e.permute(UZP1, arr(ty), V, V, V)), d, &[x, y]);
         }
+        if a != b && n == 16 && from.bytes() == 8 && wanted.iter().enumerate().all(|(k, w)| *w == (k as u32 / 8, k as u32 % 8)) && self.upper_half(d, a, b) {
+            return;
+        }
+        if n == 16
+            && let Some((x, y)) = self.odd_halves(a, b, mask)
+        {
+            let (x, y) = (self.reg(x), self.reg(y));
+            return self.put(Kind::VPack, word(|e| e.permute(UZP2, arr(ty), V, V, V)), d, &[x, y]);
+        }
         if let Some((turn, arr, x, y)) = turned(&wanted, from.bytes()) {
             let pick = |s: &mut Self, k: u32| s.reg(if k == 0 { a } else { b });
             let x = pick(self, x);
@@ -368,6 +377,41 @@ impl Isel<'_, A64> {
             let (y, t) = (self.reg(y), table(self, 1 - first));
             self.change(Kind::VShufB, word(|e| e.tbl(true, true, V, V, 1, V)), d, out, &[y, t]);
         }
+    }
+    fn upper_half(&mut self, d: VReg, a: Value, b: Value) -> bool {
+        let Some(op) = self.takes(b) else { return false };
+        let narrow = lane_log2(self.ty(b));
+        let (kind, code, x) = match op {
+            Inst::Cast(CastOp::FpTrunc, _, x) => (Kind::FConvertNarrow, word(|e| e.v2(FCVTN, Arr::S4, V, V)), x),
+            Inst::Cast(CastOp::Trunc, _, x) if self.ty(b).scalar() != Type::B1 && lane_log2(self.ty(x)) == narrow + 1 => {
+                let shifted = match self.takes(x) {
+                    Some(Inst::Bin(BinOp::LShr | BinOp::AShr, y, k)) => self.splat_bits(k).map(|k| k as u32 & 0xff).filter(|k| (1..=8 << narrow).contains(k)).map(|k| (y, k)),
+                    _ => None,
+                };
+                match shifted {
+                    Some((y, k)) => (Kind::VShiftImm, word(|e| e.v_shr(SHRN, Arr::new(narrow, true), V, V, k)), y),
+                    None => (Kind::VPack, word(|e| e.v2(XTN, Arr::new(narrow, true), V, V)), x),
+                }
+            }
+            _ => return false,
+        };
+        let (low, x) = (self.reg(a), self.reg(x));
+        self.change(kind, code, d, low, &[x]);
+        true
+    }
+    fn odd_halves(&self, a: Value, b: Value, mask: &[u8]) -> Option<(Value, Value)> {
+        let ty = self.ty(a);
+        if !mask.iter().enumerate().all(|(k, m)| *m as usize == 2 * k) || ty.bytes() != 16 {
+            return None;
+        }
+        let shifted = |v: Value| match self.takes(v)? {
+            Inst::Cast(CastOp::Bitcast, _, x) => match self.takes(x)? {
+                Inst::Bin(BinOp::LShr | BinOp::AShr, y, k) if self.ty(y).scalar_bytes() == 2 * ty.scalar_bytes() && self.splat_bits(k)? as u32 & 0xff == 8 * ty.scalar_bytes() => Some(y),
+                _ => None,
+            },
+            _ => None,
+        };
+        Some((shifted(a)?, shifted(b)?))
     }
     pub fn shuffle_bytes(&mut self, r: Value, a: Value, b: Value) {
         let d = self.reg(r);
@@ -533,6 +577,16 @@ impl Isel<'_, A64> {
                         let (p, x) = (self.reg(p), self.reg(x));
                         return self.put(Kind::VAdd, word(|e| e.long3(long, narrow, V, V, V)), d, &[p, x]);
                     }
+                }
+            }
+        }
+        if o == Add {
+            for (p, q) in [(a, b), (b, a)] {
+                if let Some(Inst::Bin(s @ (LShr | AShr), x, k)) = self.takes(q)
+                    && let Some(k) = self.splat_bits(k).map(|k| k as u32 & (bits - 1)).filter(|k| *k > 0)
+                {
+                    let (base, x) = (self.reg(p), self.reg(x));
+                    return self.change(Kind::VMadd, word(|e| e.v_shr(if s == LShr { USRA } else { SSRA }, arr, V, V, k)), d, base, &[x]);
                 }
             }
         }
@@ -818,6 +872,10 @@ impl Isel<'_, A64> {
                 } else if cur != d {
                     self.copy(d, cur);
                 }
+            }
+            FpExt if let Some(h) = self.high_half(a) => {
+                let x = self.reg(h);
+                self.v2(Kind::FConvertWiden, FCVTL, Arr::S4, d, x);
             }
             FpExt => {
                 let x = self.reg(a);
