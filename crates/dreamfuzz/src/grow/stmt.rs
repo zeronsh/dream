@@ -74,7 +74,7 @@ impl Grow {
         self.f.budget = self.f.budget.saturating_sub(1);
         let d = d.min(3);
         let calm = self.f.calm > 0;
-        let made = match self.d.weighted(&[24, 16, 14, 9, 8, 5, 5, 11, 4, 6, 3, 3, 3, 2, if self.f.effects.io { 9 } else { 0 }, 2, 4]) {
+        let made = match self.d.weighted(&[24, 16, 14, 9, 8, 5, 5, 11, 4, 6, 3, 3, 3, 2, if self.f.effects.io { 9 } else { 0 }, 2, 4, 5]) {
             0 => Some(self.let_stmt(d)),
             1 => self.assign(d),
             2 => self.mutate(out, d),
@@ -108,6 +108,7 @@ impl Grow {
             14 if self.d.chance(60) => Some(Stmt::Pause),
             15 => self.kernel(out),
             16 => self.refill(out, d.min(2)),
+            17 => self.changed_copy(out),
             14 => {
                 let one = |g: &mut Self| Some(g.any_ty(1, false)).filter(|t| g.heapless(t));
                 let (a, b) = (one(self), one(self));
@@ -227,6 +228,32 @@ impl Grow {
         }
         self.changed(p.root);
         Some(Stmt::Assign { place, op, value })
+    }
+
+    fn changed_copy(&mut self, out: &mut Vec<Stmt>) -> Option<Stmt> {
+        let places = self.paths(false, &|t| matches!(t, Ty::Array(..) | Ty::Tuple(_) | Ty::Named(..)) && self.p.copies(t) && !self.p.views(t) && self.heapless(t));
+        let from = self.d.maybe(&places)?;
+        let l = self.copy_and_change(out, &from);
+        let shown = self.f.effects.out && self.f.calm == 0 && self.p.shown(&from.ty);
+        let pieces = |g: &mut Self| vec![Piece::Show(g.place(&from), Spec::Debug), Piece::Lit(" ".into()), Piece::Show(node(&from.ty, Kind::Local(l)), Spec::Debug)];
+        shown.then(|| Stmt::Print(pieces(self)))
+    }
+    pub fn changed_copy_of(&mut self, out: &mut Vec<Stmt>, root: usize) -> usize {
+        let from = Path { root, steps: vec![], ty: self.f.locals[root].ty.clone() };
+        self.copy_and_change(out, &from)
+    }
+    fn copy_and_change(&mut self, out: &mut Vec<Stmt>, from: &Path) -> usize {
+        let init = self.calmly(|g| g.place(from));
+        let l = self.declare(&from.ty, Bind::Var, vec![]);
+        out.push(Stmt::Let { pat: Pat::Bind(l), ty: None, init, mutable: true, otherwise: None });
+        for _ in 0..1 + self.d.below(3) {
+            let parts: Vec<Path> = self.paths(true, &|t| self.heapless(t) && !matches!(t, Ty::Slice(_))).into_iter().filter(|p| p.root == l).collect();
+            let Some(part) = self.d.maybe(&parts) else { break };
+            let place = self.calmly(|g| g.place(&part));
+            let value = self.leaf(&part.ty, true);
+            out.push(Stmt::Assign { place, op: None, value });
+        }
+        l
     }
 
     fn mutate(&mut self, out: &mut Vec<Stmt>, d: usize) -> Option<Stmt> {

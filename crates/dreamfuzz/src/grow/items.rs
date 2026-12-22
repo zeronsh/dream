@@ -255,7 +255,36 @@ impl Grow {
         all
     }
 
+    fn small_function(&mut self) -> Function {
+        self.enter(Effects::default(), vec![], 10);
+        let params: Vec<ParamDef> = (0..self.d.between(1, 2))
+            .map(|_| {
+                let ty = match self.d.below(3) {
+                    0 => self.plain_ty(),
+                    1 => Ty::Array(Box::new(self.scalar()), self.d.between(1, 6)),
+                    _ => Ty::Tuple(vec![self.plain_ty(), self.plain_ty()]),
+                };
+                let mode = self.d.pick(&[Mode::Read, Mode::Read, Mode::Mut]);
+                self.param(&ty, mode)
+            })
+            .collect();
+        let ty = params[0].ty.clone();
+        let ret = Ty::Tuple(vec![ty.clone(), ty.clone()]);
+        self.f.ret = Some(ret.clone());
+        let body = self.scoped(|g| {
+            let mut stmts = vec![];
+            let own = g.changed_copy_of(&mut stmts, params[0].local);
+            let parts = vec![super::expr::node(&ty, Kind::Local(params[0].local)), super::expr::node(&ty, Kind::Local(own))];
+            Block { stmts, tail: Some(Box::new(super::expr::node(&ret, Kind::Tuple(parts)))) }
+        });
+        let attribute = Some("inline").filter(|_| self.d.chance(70));
+        Function { attribute, ..self.done(params, ret, body, false) }
+    }
+
     fn function(&mut self, _: usize) -> Function {
+        if self.d.chance(25) {
+            return self.small_function();
+        }
         let generics = if self.d.chance(22) { self.d.between(1, 2) } else { 0 };
         let traits = self.p.traits.len();
         let bounds: Vec<Bounds> = (0..generics).map(|_| Bounds { traits: (0..traits).filter(|_| self.d.chance(50)).map(|t| 1 << t).sum(), ordered: self.d.chance(40) }).collect();
