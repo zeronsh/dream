@@ -152,6 +152,8 @@ impl Cond {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct Label(pub u32);
 
+const STACK_PAGE: i32 = 4096;
+const UNROLLED_PROBES: i32 = 4;
 const NO_REG: u8 = 0xff;
 const RIP: u8 = 0xfe;
 
@@ -737,6 +739,25 @@ impl Asm {
         self.legacy(0xf6 | Self::wide_op(sz), sz, ByteRegs::rm(sz), 0, a, imm as i64, Self::imm_size(sz));
     }
 
+    pub fn probe_stack(&mut self, reserved: i32, below: i32) {
+        let pages = (reserved + below) / STACK_PAGE;
+        if pages <= UNROLLED_PROBES {
+            for k in 1..=pages {
+                self.test(Sz::D, Mem::base(Reg::RSP, reserved - k * STACK_PAGE), Reg::RSP);
+            }
+            return;
+        }
+        let kept = Mem::base(Reg::RSP, reserved - 8);
+        self.mov_store(Sz::Q, kept, Reg::RAX);
+        self.mov_imm(Reg::RAX, (reserved - STACK_PAGE) as i64);
+        let again = self.pos();
+        self.test(Sz::D, Mem::base_index(Reg::RSP, Reg::RAX, 1, 0), Reg::RSP);
+        self.alu_imm(Alu::Sub, Sz::Q, Reg::RAX, STACK_PAGE);
+        self.alu_imm(Alu::Cmp, Sz::Q, Reg::RAX, reserved - pages * STACK_PAGE);
+        let back = again as i32 - (self.pos() as i32 + 2);
+        self.bytes(&[0x70 | Cond::Ge as u8, back as i8 as u8]);
+        self.mov(Sz::Q, Reg::RAX, kept);
+    }
     #[inline]
     pub fn mov(&mut self, sz: Sz, dst: Reg, src: impl Into<Rm>) {
         self.legacy(0x8a | Self::wide_op(sz), sz, ByteRegs::both(sz), dst.0, src.into(), 0, 0);

@@ -537,6 +537,60 @@ b2:
 }
 
 #[test]
+fn frames_never_step_over_a_guard_page() {
+    let run = |frame: usize, align: usize, stack: usize| {
+        let (switch, entry) = (stack - 104, stack - 56);
+        let text = format!(
+            "global $back align 8 writable x0000000000000000
+global $here align 8 writable x0000000000000000
+func @deep(v0: i64, v1: i64) -> i64 noinline {{
+  slot s0 {frame} align {align}
+b0:
+  v2 = slotaddr s0+0
+  v3 = ptrtoint.i64 v2
+  v4 = iconst.i64 {align}
+  v5 = urem v3, v4
+  v6 = add v0, v5
+  v7 = mul v6, v1
+  ret v7
+}}
+func @worker(v0: i64) noinline {{
+b0:
+  v1 = global $back+0
+  v2 = global $here+0
+  v3 = load.ptr v1 + 0 align 8
+  v4 = iconst.i64 6
+  v5 = call @deep(v0, v4)
+  v6 = switchstack v2, v3, v5
+  unreachable
+}}
+func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = addr v0 + {entry}
+  v2 = funcaddr @worker
+  store v2, v1 + 0 align 8
+  v3 = addr v0 + {switch}
+  v4 = global $back+0
+  v5 = iconst.i64 7
+  v6 = switchstack v4, v3, v5
+  ret v6
+}}
+"
+        );
+        let (m, main) = module(&text);
+        execute_at(&m, main, &mut vec![0; stack], Edge::Start)
+    };
+    for align in [8, 64, 4096] {
+        for frame in [4096usize, 5000, 9000, 20000, 24576, 70000, 1 << 20] {
+            let enough = (frame + 2 * align).next_multiple_of(4096) + 4096;
+            assert_eq!(run(frame, align, enough), Native::Returned(42), "{frame} align {align}");
+            let short = (frame - 1) / 4096 * 4096;
+            assert!(matches!(run(frame, align, short.max(4096)), Native::Crashed(s) if s.starts_with("signal 11 at @deep")), "{frame} align {align} on {short}");
+        }
+    }
+}
+
+#[test]
 fn machine_operations() {
     let pid = native("func @main(v0: ptr) -> i64 {\nb0:\n  v1 = iconst.i64 39\n  v2 = syscall(v1)\n  ret v2\n}\n");
     assert_eq!(pid, Native::Returned(std::process::id() as i64));

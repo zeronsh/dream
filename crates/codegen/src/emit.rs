@@ -83,8 +83,8 @@ pub fn emit(f: &MFunc, fl: &Flow, a: &Allocation, cpu: &Cpu, asm: &mut Asm) -> C
         indirect: false,
     };
     e.run(&lay);
-    let saves = 8 * e.frame.saved.len() as u32;
-    let (frame_size, mut callees, indirect) = (e.frame.size + saves, e.callees, e.indirect);
+    let return_address_and_saves = 8 + 8 * e.frame.saved.len() as u32;
+    let (frame_size, mut callees, indirect) = (e.frame.size + return_address_and_saves, e.callees, e.indirect);
     callees.sort();
     callees.dedup();
     let mut c = asm.finish(true);
@@ -152,6 +152,7 @@ impl Emitter<'_> {
         }
         if self.frame.size > 0 {
             self.asm.alu_imm(Alu::Sub, Sz::Q, Reg::RSP, self.frame.size as i32);
+            self.asm.probe_stack(self.frame.size as i32, 0);
         }
         self.framed = true;
     }

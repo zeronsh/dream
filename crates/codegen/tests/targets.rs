@@ -105,3 +105,11 @@ fn independent_chains_are_interleaved() {
         assert!((estimate.cycles / chain as f64 - 1.0).abs() < 0.05, "{name}: {estimate:?} for a chain of {chain}");
     }
 }
+
+#[test]
+fn frame_sizes_include_the_return_address() {
+    let text = "func @leaf(v0: i64) -> i64 {\nb0:\n  ret v0\n}\nfunc @slots(v0: i64) -> i64 {\n  slot s0 64 align 8\nb0:\n  v1 = slotaddr s0+0\n  store v0, v1 + 0 align 8 volatile\n  ret v0\n}\n";
+    let m = parse_module(text).unwrap();
+    let sizes: Vec<u32> = compile_all(&m, Cpu::baseline(), 0).iter().flatten().map(|c| c.frame_size).collect();
+    assert_eq!(sizes, [8, 72]);
+}

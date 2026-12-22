@@ -9,7 +9,7 @@ use dream_x64::*;
 use dream_x64::Mem;
 
 const PUSH_ORDER: [Reg; 6] = [Reg::RBX, Reg::RBP, Reg::R12, Reg::R13, Reg::R14, Reg::R15];
-pub const PROLOGUE_ROOM: usize = 64;
+pub const PROLOGUE_ROOM: usize = 96;
 const EPILOGUE_ROOM: usize = 32;
 const SYSCALL_CLOBBERS: RegSet =
     RegSet::of(&[Reg::RAX, Reg::RCX, Reg::R11, Reg::RDI, Reg::RSI, Reg::RDX, Reg::R10, Reg::R8, Reg::R9]);
@@ -129,6 +129,7 @@ impl<'a> Compiler<'a> {
         if size != 0 {
             self.a.alu_imm(Alu::Sub, Sz::Q, Reg::RSP, size);
         }
+        self.a.probe_stack(size, self.realign);
         if self.realign != 0 {
             self.a.alu_imm(Alu::And, Sz::Q, Reg::RSP, -self.realign);
         }
