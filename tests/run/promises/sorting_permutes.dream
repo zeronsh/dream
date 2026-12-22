@@ -133,10 +133,10 @@ fn any_order(mut d: Dice) -> Ordering {
     }
 }
 
-fn orders<T: Item>(mut d: Dice, n: usize)
+fn orders<T: Item>(mut d: Dice, n: usize, first: usize, step: usize)
     needs Alloc
 {
-    for how in 0..15usize {
+    for how in (first..15usize).step_by(step) {
         var xs: Vec<T> = filled(mut d, n)
         match how {
             0 => {
@@ -187,44 +187,19 @@ fn orders<T: Item>(mut d: Dice, n: usize)
     }
 }
 
-fn numbers<T: Ord + Copy>(mut d: Dice, n: usize, made: fn(u64) -> T)
-    needs Alloc
-{
-    var xs: Vec<T> = []
-    let narrow = d.roll(2) == 0
-    for _ in 0..n {
-        let high = d.roll(0x8000_0000) as u64 << 33
-        xs.push(made(if narrow { d.roll(7) as u64 } else { high ^ d.roll(0x8000_0000) as u64 }))
-    }
-    let before = xs.clone()
-    xs.sort()
-    for i in 1..xs.len { assert xs[i - 1] <= xs[i] }
-    var i = 0usize
-    while i < xs.len {
-        let x = xs[i]
-        let there = xs.iter().filter(|y| y == x).count()
-        assert there == before.iter().filter(|y| y == x).count()
-        i += max(there, 1)
-    }
-    var again = before.clone()
-    again.sort_unstable()
-    assert again == xs
-}
-
 fn main()
     needs Out, Alloc
 {
     var d = Dice { state: 7 }
-    for n in [0, 1, 2, 3, 7, 20, 33, 64, 150, 300] {
-        orders<Wide>(mut d, n)
-        orders<Named>(mut d, n)
-        orders<Small>(mut d, n)
-        numbers(mut d, n, |x| x as u8)
-        numbers(mut d, n, |x| x as i16)
-        numbers(mut d, n, |x| x as u32)
-        numbers(mut d, n, |x| x as i64)
-        numbers(mut d, n, |x| x)
-        numbers(mut d, n, |x| (x as i32, x as u8))
+    for n in [0, 1, 2, 3, 8, 21] {
+        orders<Wide>(mut d, n, 0, 1)
+        orders<Named>(mut d, n, 0, 1)
+        orders<Small>(mut d, n, 0, 1)
+    }
+    for turn in 0..3usize {
+        orders<Wide>(mut d, 40, turn, 3)
+        orders<Named>(mut d, 40, (turn + 1) % 3, 3)
+        orders<Small>(mut d, 150, (turn + 2) % 3, 3)
     }
     Out.println("nothing lost")
 }

@@ -794,7 +794,11 @@ class Gen:
         source = r.choice([f"{base}.iter(){over}", f"{base}.iter(){over}", f"{base}.rev(){over}"])
         inside = self.again(how) if r.random() < 0.4 else ""
         checks = [self.told(f"{n} < {base}.len", f"{base}[{n}]"), self.told(f"{n} < {base}.len && {base}[{n}] == {x}"), self.told(f"{n} +% 1 < {base}.len")]
-        k = r.randrange(5)
+        k = r.randrange(6)
+        if k == 5:
+            it = self.fresh("it")
+            ahead = r.choice([f"{it}.next()", f"{it}.next()", f"if {self.simple()} {{ {it}.next() }}", f"for _ in 0..k % 3 {{ {it}.next() }}"])
+            return self.line(f"var {it} = {r.choice([source, base + '.iter()'])}\n{ahead}\nfor ({n}, {x}) in {it}.enumerate() {{\n", inside, "\n".join(r.sample(checks, 2)), "\n}")
         if k < 3:
             return self.line(f"for ({n}, {x}) in {source}.enumerate() {{\n", inside, "\n".join(r.sample(checks, 2)), "\n}")
         if k == 3:
