@@ -2,6 +2,8 @@ use crate::cli::{Cache, Emit, Engine, Options};
 use crate::timing::Timings;
 use crate::{generate, interpret, process};
 use dream_base::SourceMap;
+use dream_ir::{Inst, Module};
+use dream_obj::Os;
 use dream_store::Store;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -22,6 +24,9 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     let only_prints = !o.emit.is_empty() && !o.emit.contains(&Emit::Asm) && !o.run && o.output.is_none();
     if only_prints {
         return Ok(ExitCode::SUCCESS);
+    }
+    if o.target.os == Os::MacOs && has_system_calls(&module) {
+        return Err(format!("{} makes system calls by the numbers of Linux, which mean other calls on macOS; use `--interp` or `--target=x86_64-linux`", input.display()));
     }
     let store = if let Cache::At(directory) = &o.cache { dream_store::compiler_identity().map(|id| Store::open(directory.join("store"), id)) } else { None };
     let output = o.output.clone().unwrap_or_else(|| std::env::temp_dir().join(format!("dream-ir-{}", std::process::id())));
@@ -48,4 +53,8 @@ fn finish(o: &Options, timings: &Timings) -> Result<ExitCode, String> {
         eprint!("{}", timings.table());
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn has_system_calls(module: &Module) -> bool {
+    module.bodies.iter().flatten().any(|f| f.insts.iter().any(|i| matches!(i.op, Inst::Syscall(_))))
 }

@@ -13,9 +13,11 @@ const TIME_LIMIT: Duration = Duration::from_secs(3);
 struct Usage {
     user: [i64; 2],
     system: [i64; 2],
-    peak_kilobytes: i64,
+    peak: i64,
     rest: [i64; 13],
 }
+const PEAK_IN_A_KILOBYTE: i64 = if cfg!(target_os = "macos") { 1024 } else { 1 };
+
 unsafe extern "C" {
     fn wait4(process: i32, status: *mut i32, options: i32, usage: *mut Usage) -> i32;
 }
@@ -45,7 +47,7 @@ fn measure(command: &mut Command) -> Result<Run, String> {
         });
     }
     let time = |t: [i64; 2]| Duration::new(t[0] as u64, t[1] as u32 * 1000);
-    Ok(Run { wall, user: time(usage.user), system: time(usage.system), peak_kilobytes: usage.peak_kilobytes })
+    Ok(Run { wall, user: time(usage.user), system: time(usage.system), peak_kilobytes: usage.peak / PEAK_IN_A_KILOBYTE })
 }
 
 fn row(name: &str, mut times: Vec<Duration>) -> String {

@@ -7,9 +7,11 @@ use std::time::{Duration, Instant};
 struct Usage {
     user: [i64; 2],
     system: [i64; 2],
-    peak_kilobytes: i64,
+    peak: i64,
     rest: [i64; 13],
 }
+const PEAK_IN_A_KILOBYTE: i64 = if cfg!(target_os = "macos") { 1024 } else { 1 };
+
 unsafe extern "C" {
     fn wait4(process: i32, status: *mut i32, options: i32, usage: *mut Usage) -> i32;
 }
@@ -47,5 +49,5 @@ pub fn run(command: &mut Command, output: &Path) -> Result<Cost, String> {
     }
     let time = |t: [i64; 2]| Duration::new(t[0] as u64, t[1] as u32 * 1000);
     let user = time(usage.user);
-    Ok(Cost { wall, user, total: user + time(usage.system), peak_kilobytes: usage.peak_kilobytes })
+    Ok(Cost { wall, user, total: user + time(usage.system), peak_kilobytes: usage.peak / PEAK_IN_A_KILOBYTE })
 }
