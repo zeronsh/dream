@@ -213,7 +213,7 @@ impl Grow {
         let ty = p.ty.clone();
         let op = match &ty {
             Ty::Int(_) if self.d.chance(65) => Some(self.d.pick(&[BinOp::Add, BinOp::WrapAdd, BinOp::WrapMul, BinOp::Xor, BinOp::Sub, BinOp::WrapSub, BinOp::Or, BinOp::And, BinOp::Mul, BinOp::Rem])),
-            Ty::Float if self.d.chance(60) => Some(self.d.pick(&[BinOp::Add, BinOp::Mul, BinOp::Sub])),
+            Ty::Float | Ty::Single if self.d.chance(60) => Some(self.d.pick(&[BinOp::Add, BinOp::Mul, BinOp::Sub])),
             _ => None,
         };
         let mut value = self.own(&ty, true, d);
@@ -602,7 +602,7 @@ impl Grow {
     }
 
     pub fn digest(&mut self, out: &mut Vec<Stmt>) {
-        let shown = self.paths(false, &|t| !matches!(t, Ty::Param(_)) && (self.p.shown(t) || matches!(t, Ty::Float)));
+        let shown = self.paths(false, &|t| !matches!(t, Ty::Param(_)) && (self.p.shown(t) || t.floats()));
         let mut said: Vec<super::scope::Path> = vec![];
         for p in shown {
             let covered = said.iter().any(|q| q.root == p.root && self.p.shown(&q.ty) && q.steps.len() <= p.steps.len());
@@ -610,7 +610,7 @@ impl Grow {
                 continue;
             }
             let e = self.place(&p);
-            let e = if p.ty == Ty::Float { std(Std::FloatBits, &Ty::U64, vec![Arg::Read(e)]) } else { e };
+            let e = if p.ty.floats() { super::bits(e) } else { e };
             out.push(Stmt::Print(vec![Piece::Lit(format!("v{} ", p.root)), Piece::Show(e, Spec::Debug)]));
             said.push(p);
         }

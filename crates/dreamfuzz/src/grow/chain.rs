@@ -139,7 +139,7 @@ impl Grow {
                 let inner = self.turning(|g| {
                     g.scoped(|g| {
                         let l = g.declare(&flow.item, Bind::View, flow.origins.clone());
-                        if !matches!(flow.item, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float) {
+                        if !matches!(flow.item, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float | Ty::Single) {
                             g.hold_hidden(l);
                         }
                         let inner = g.calmly(|g| {

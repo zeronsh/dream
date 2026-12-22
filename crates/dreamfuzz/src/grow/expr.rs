@@ -72,7 +72,7 @@ impl Grow {
                 Ty::Int(_) => Kind::Int(0, !demand),
                 Ty::Bool => Kind::Bool(false),
                 Ty::Char => Kind::Char('a' as u32),
-                Ty::Float => Kind::Float(0),
+                Ty::Float | Ty::Single => Kind::Float(0),
                 Ty::Str => Kind::Str(String::new()),
                 Ty::Text => Kind::Std(Std::ToText, vec![read(node(&Ty::Str, Kind::Str("t".into())))]),
                 Ty::Unit => Kind::Unit,
@@ -242,6 +242,10 @@ impl Grow {
             Ty::Bool => node(ty, Kind::Bool(self.d.chance(50))),
             Ty::Char => node(ty, Kind::Char(self.d.pick(&CHARS) as u32)),
             Ty::Float => node(ty, Kind::Float(self.float().to_bits())),
+            Ty::Single => {
+                let x = Some(self.float() as f32).filter(|x| x.is_finite()).unwrap_or(f32::MAX);
+                node(ty, Kind::Float((x as f64).to_bits()))
+            }
             Ty::Str => node(ty, Kind::Str(self.text())),
             Ty::Text if self.d.chance(80) => {
                 let s = self.text();
@@ -259,6 +263,9 @@ impl Grow {
         }
     }
 
+    pub fn float_ty(&mut self) -> Ty {
+        if self.d.chance(40) { Ty::Single } else { Ty::Float }
+    }
     fn float(&mut self) -> f64 {
         match self.d.below(6) {
             0 => self.d.below(20) as f64,
@@ -682,7 +689,7 @@ impl Grow {
     pub fn in_order(&mut self, items: &mut [Expr], demand: bool) {
         let uses: Vec<Uses> = items.iter().map(Uses::of).collect();
         for j in 1..items.len() {
-            let clash = (0..j).any(|i| !matches!(items[i].ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float | Ty::Unit) && uses[i].named.iter().any(|l| uses[j].takes(*l)));
+            let clash = (0..j).any(|i| !matches!(items[i].ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float | Ty::Single | Ty::Unit) && uses[i].named.iter().any(|l| uses[j].takes(*l)));
             if clash {
                 items[j] = self.simplest(&items[j].ty.clone(), demand);
             }
@@ -890,7 +897,7 @@ impl Grow {
             return None;
         }
         let args = self.args(&params, matches!(callee, Callee::Method(..)), d)?;
-        let passing = |a: &Arg| matches!(a, Arg::Read(e) if !matches!(e.ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float | Ty::Unit | Ty::Str | Ty::Slice(_)) && !matches!(e.kind, Kind::Local(_) | Kind::Field(..) | Kind::Index(..)));
+        let passing = |a: &Arg| matches!(a, Arg::Read(e) if !matches!(e.ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float | Ty::Single | Ty::Unit | Ty::Str | Ty::Slice(_)) && !matches!(e.kind, Kind::Local(_) | Kind::Field(..) | Kind::Index(..)));
         if self.p.views(&ret) && args.iter().any(|a| Uses::ends_with_the_statement(a) || passing(a)) {
             return None;
         }
@@ -1038,9 +1045,10 @@ impl Grow {
         Some(match ty {
             Ty::Int(t) => return self.special_int(*t, ty, demand, d),
             Ty::Bool => return Some(self.special_bool(d)),
-            Ty::Float => match self.d.below(8) {
+            Ty::Float | Ty::Single => match self.d.below(8) {
                 0 => {
-                    let from = self.int_ty();
+                    let other = if *ty == Ty::Single { Ty::Float } else { Ty::Single };
+                    let from = if self.d.chance(30) { other } else { self.int_ty() };
                     let e = self.own(&from, false, d);
                     node(ty, Kind::Cast(Box::new(e)))
                 }
@@ -1157,7 +1165,7 @@ impl Grow {
                 let from = match self.d.below(8) {
                     0 => Ty::Bool,
                     1 => Ty::Char,
-                    2 => Ty::Float,
+                    2 => self.float_ty(),
                     _ => self.int_ty(),
                 };
                 let e = self.own(&from, false, d);
@@ -1172,8 +1180,9 @@ impl Grow {
                 std(f, ty, vec![read(e)])
             }
             5 if t == IntTy::U64 => {
-                let e = self.own(&Ty::Float, true, d);
-                std(Std::FloatBits, ty, vec![read(e)])
+                let of = self.float_ty();
+                let e = self.own(&of, true, d);
+                super::bits(e)
             }
             5 if t == IntTy::I64 => {
                 let other = self.ordered_ty();
@@ -1234,7 +1243,7 @@ impl Grow {
             0 => {
                 let of = match self.d.below(5) {
                     0 => self.ordered_ty(),
-                    1 => Ty::Float,
+                    1 => self.float_ty(),
                     _ => self.int_ty(),
                 };
                 let op = self.d.pick(&[BinOp::Eq, BinOp::Ne, BinOp::Lt, BinOp::Le, BinOp::Gt, BinOp::Ge]);

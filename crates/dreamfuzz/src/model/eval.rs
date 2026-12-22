@@ -683,12 +683,15 @@ impl<'p> Eval<'p> {
             (Le, ..) => Value::Bool(a.compare(&b).is_le()),
             (Gt, ..) => Value::Bool(a.compare(&b).is_gt()),
             (Ge, ..) => Value::Bool(a.compare(&b).is_ge()),
-            (_, Value::Float(x), Value::Float(y)) => Value::Float(match op {
-                Add => x + y,
-                Sub => x - y,
-                Mul => x * y,
-                _ => x / y,
-            }),
+            (_, Value::Float(x), Value::Float(y)) => {
+                let exact = match op {
+                    Add => x + y,
+                    Sub => x - y,
+                    Mul => x * y,
+                    _ => x / y,
+                };
+                fitted(ty, exact)
+            }
             (And, Value::Bool(x), Value::Bool(y)) => Value::Bool(x & y),
             (Or, Value::Bool(x), Value::Bool(y)) => Value::Bool(x | y),
             (Xor, Value::Bool(x), Value::Bool(y)) => Value::Bool(x ^ y),
@@ -746,7 +749,7 @@ impl<'p> Eval<'p> {
                     Value::Int(x) => x,
                     Value::Bool(b) => b as i128,
                     Value::Char(c) => c as i128,
-                    Value::Float(f) if e.ty == Ty::Float => return Ok(Value::Float(f)),
+                    Value::Float(f) if e.ty.floats() => return Ok(fitted(&e.ty, f)),
                     Value::Float(f) => {
                         let t = int_of(&e.ty);
                         return Ok(Value::Int((f as i128).clamp(t.min(), t.max())));
@@ -755,6 +758,7 @@ impl<'p> Eval<'p> {
                 };
                 match &e.ty {
                     Ty::Float => Value::Float(x as f64),
+                    Ty::Single => Value::Float(x as f32 as f64),
                     Ty::Char => Value::Char(x as u32),
                     t => Value::Int(int_of(t).wrap(x)),
                 }
@@ -1267,6 +1271,9 @@ impl<'p> Eval<'p> {
     }
 }
 
+pub fn fitted(ty: &Ty, x: f64) -> Value {
+    Value::Float(if *ty == Ty::Single { x as f32 as f64 } else { x })
+}
 fn value_type(op: &BinOp, value: &Expr, s: &Stmt) -> Ty {
     let Stmt::Assign { place, .. } = s else { unreachable!("only assignments ask") };
     if matches!(op, BinOp::Shl | BinOp::Shr) { place.ty.clone() } else { value.ty.clone() }

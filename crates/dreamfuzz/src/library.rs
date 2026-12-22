@@ -237,7 +237,7 @@ pub fn run(f: Std, v: &mut Vec<Value>, first: &Ty, ty: &Ty) -> Result<Value, Tra
             let x = v[0].float();
             Value::Int(if x.is_nan() { 0 } else { x.to_bits() as i128 })
         }
-        Std::Sqrt => Value::Float(v[0].float().sqrt()),
+        Std::Sqrt => crate::model::eval::fitted(first, v[0].float().sqrt()),
         Std::Compare => Value::Int(v[0].compare(&v[1]) as i128),
     })
 }

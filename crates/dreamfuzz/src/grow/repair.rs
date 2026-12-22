@@ -93,7 +93,7 @@ impl Visit for Repair<'_> {
             && args.iter_mut().any(|a| if let Arg::Mut(p) = a { empty_index(p, self.at) } else { false })
         {
             if let Some(new) = super::plain(&self.types, &e.ty) {
-                let settled = matches!(e.ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float | Ty::Str | Ty::Unit);
+                let settled = matches!(e.ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float | Ty::Single | Ty::Str | Ty::Unit);
                 let ty = e.ty.clone();
                 let only = |e| Block { stmts: vec![], tail: Some(Box::new(e)) };
                 let old = std::mem::replace(e, new);
@@ -115,7 +115,7 @@ impl Visit for Repair<'_> {
             Ty::Int(_) => Some(Kind::Int(self.d.below(9) as i128, true)),
             Ty::Bool => Some(Kind::Bool(true)),
             Ty::Char => Some(Kind::Char('q' as u32)),
-            Ty::Float => Some(Kind::Float(1.5f64.to_bits())),
+            Ty::Float | Ty::Single => Some(Kind::Float(1.5f64.to_bits())),
             Ty::Str => Some(Kind::Str("none".into())),
             _ => None,
         };

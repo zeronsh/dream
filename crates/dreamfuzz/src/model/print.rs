@@ -210,6 +210,7 @@ impl Printer<'_> {
             Ty::Bool => "bool".into(),
             Ty::Char => "char".into(),
             Ty::Float => "f64".into(),
+            Ty::Single => "f32".into(),
             Ty::Str => "str".into(),
             Ty::Text => "String".into(),
             Ty::Unit => "()".into(),
@@ -923,7 +924,12 @@ impl Printer<'_> {
                 let _ = write!(self.out, "{b}");
             }
             Kind::Char(c) => self.out.push_str(&char_literal(*c)),
-            Kind::Float(bits) => self.out.push_str(&float_literal(*bits)),
+            Kind::Float(bits) => {
+                self.out.push_str(&float_literal(*bits));
+                if e.ty == Ty::Single {
+                    self.out.push_str("f32");
+                }
+            }
             Kind::Str(s) => {
                 let _ = write!(self.out, "\"{}\"", text_literal(s));
             }

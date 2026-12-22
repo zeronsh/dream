@@ -33,7 +33,7 @@ impl Grow {
         if !self.f.effects.alloc || !self.f.effects.out || self.f.calm > 0 || self.f.yields.is_some() {
             return None;
         }
-        let number = |g: &mut Self| if g.d.chance(25) { Ty::Float } else { g.int_ty() };
+        let number = |g: &mut Self| if g.d.chance(30) { g.float_ty() } else { g.int_ty() };
         let (ty, second) = (number(self), number(self));
         let len = self.d.pick(&[3, 5, 8, 9, 16, 17, 31, 33, 48, 64, 70]);
         let mut lanes = Lanes { ty: ty.clone(), len, lists: vec![], others: vec![] };
@@ -49,8 +49,8 @@ impl Grow {
         let shown = lanes.lists.iter().map(|l| local(&ty.clone().vec(), *l));
         let mut pieces = vec![];
         for e in shown {
-            if ty == Ty::Float {
-                let bits = self.bits_of(e);
+            if ty.floats() {
+                let bits = self.bits_of(e, &ty);
                 pieces.push(Piece::Show(bits, Spec::Debug));
             } else {
                 pieces.push(Piece::Show(e, Spec::Debug));
@@ -59,10 +59,10 @@ impl Grow {
         Some(Stmt::Print(pieces))
     }
 
-    fn bits_of(&mut self, list: Expr) -> Expr {
-        let l = self.hidden(&Ty::Float);
-        let body = only(std(Std::FloatBits, &Ty::U64, vec![read(local(&Ty::Float, l))]));
-        let map = Adapter::Map(Rc::new(Lambda { params: vec![(Mode::Read, l, Ty::Float)], body, annotated: false }));
+    fn bits_of(&mut self, list: Expr, ty: &Ty) -> Expr {
+        let l = self.hidden(ty);
+        let body = only(super::bits(local(ty, l)));
+        let map = Adapter::Map(Rc::new(Lambda { params: vec![(Mode::Read, l, ty.clone())], body, annotated: false }));
         let chain = Chain { source: Source::Elements(Box::new(list)), adapters: vec![map] };
         node(&Ty::U64, Kind::Chain(Box::new(chain), Box::new(Sink::Fold(node(&Ty::U64, Kind::Int(0, true)), self.mixing()))))
     }
@@ -82,7 +82,7 @@ impl Grow {
         let i = self.hidden(&Ty::USIZE);
         let cast = node(ty, Kind::Cast(Box::new(local(&Ty::USIZE, i))));
         let (scale, offset) = (self.lane_constant(ty), self.lane_constant(ty));
-        let floats = *ty == Ty::Float;
+        let floats = ty.floats();
         let scaled = binary(if floats { BinOp::Mul } else { BinOp::WrapMul }, ty, cast, scale);
         let body = only(binary(if floats { BinOp::Add } else { self.d.pick(&[BinOp::WrapAdd, BinOp::Xor]) }, ty, scaled, offset));
         let map = Adapter::Map(Rc::new(Lambda { params: vec![(Mode::Read, i, Ty::USIZE)], body, annotated: false }));
@@ -114,7 +114,7 @@ impl Grow {
                     let l = x.others[0];
                     let Ty::Vec(other) = self.f.locals[l].ty.clone() else { unreachable!() };
                     let e = element(&other, l, at.clone());
-                    if *other == Ty::Float { element(ty, x.lists[0], at.clone()) } else { node(ty, Kind::Cast(Box::new(e))) }
+                    if other.floats() && !ty.floats() { element(ty, x.lists[0], at.clone()) } else { node(ty, Kind::Cast(Box::new(e))) }
                 }
                 _ => self.lane_constant(ty),
             };
@@ -125,7 +125,7 @@ impl Grow {
             let c = self.lane_condition(x, at);
             return node(ty, Kind::If(Box::new(c), only(a), Some(only(b))));
         }
-        if *ty == Ty::Float {
+        if ty.floats() {
             let b = self.lane(x, at, d - 1);
             return binary(self.d.pick(&[BinOp::Add, BinOp::Sub, BinOp::Mul]), ty, a, b);
         }
@@ -173,7 +173,7 @@ impl Grow {
 
     fn lane_loop(&mut self, x: &Lanes, second: &Ty, out: &mut Vec<Stmt>) {
         let ty = x.ty.clone();
-        let floats = ty == Ty::Float;
+        let floats = ty.floats();
         let target = self.d.pick(&x.lists);
         let op = if floats { self.d.pick(&[BinOp::Add, BinOp::Mul, BinOp::Sub]) } else { self.d.pick(&[BinOp::WrapAdd, BinOp::Xor, BinOp::WrapMul, BinOp::Or, BinOp::And]) };
         let len = std(Std::Len, &Ty::USIZE, vec![Arg::Read(local(&ty.clone().vec(), target))]);
@@ -183,7 +183,7 @@ impl Grow {
         if kind == 1 || kind == 2 {
             let sum = if kind == 1 { ty.clone() } else { second.clone() };
             let l = self.declare(&sum, Bind::Var, vec![]);
-            let zero = if sum == Ty::Float { Kind::Float(0) } else { Kind::Int(0, true) };
+            let zero = if sum.floats() { Kind::Float(0) } else { Kind::Int(0, true) };
             out.push(Stmt::Let { pat: Pat::Bind(l), ty: None, init: node(&sum, zero), mutable: true, otherwise: None });
             total = Some((l, sum));
         }
@@ -202,8 +202,8 @@ impl Grow {
             }
             2 => {
                 let (l, sum) = total.clone().expect("a sum");
-                let one = if sum == Ty::Float { node(&sum, Kind::Float(1.5f64.to_bits())) } else { node(&sum, Kind::Int(1, false)) };
-                let step = assign(local(&sum, l), Some(if sum == Ty::Float { BinOp::Add } else { BinOp::WrapAdd }), one);
+                let one = if sum.floats() { node(&sum, Kind::Float(1.5f64.to_bits())) } else { node(&sum, Kind::Int(1, false)) };
+                let step = assign(local(&sum, l), Some(if sum.floats() { BinOp::Add } else { BinOp::WrapAdd }), one);
                 let c = self.lane_condition(x, &at);
                 (0, end, Stmt::Expr(node(&Ty::Unit, Kind::If(Box::new(c), Block { stmts: vec![step], tail: None }, None))))
             }
@@ -245,7 +245,7 @@ impl Grow {
         out.push(Stmt::For { pat: Pat::Bind(i), over, body: Block { stmts: vec![inner], tail: None }, label: None });
         if let Some((l, sum)) = total {
             let e = local(&sum, l);
-            let e = if sum == Ty::Float { std(Std::FloatBits, &Ty::U64, vec![Arg::Read(e)]) } else { e };
+            let e = if sum.floats() { super::bits(e) } else { e };
             out.push(Stmt::Print(vec![Piece::Lit("total ".into()), Piece::Show(e, Spec::Plain)]));
         }
     }

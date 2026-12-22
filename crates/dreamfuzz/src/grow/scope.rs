@@ -323,12 +323,12 @@ impl Program {
     }
     pub fn ordered(&self, ty: &Ty) -> bool {
         self.parts_all(ty, &|t| match t {
-            Ty::Float | Ty::Map(..) | Ty::Callback(..) | Ty::Param(_) | Ty::This => false,
+            Ty::Float | Ty::Single | Ty::Map(..) | Ty::Callback(..) | Ty::Param(_) | Ty::This => false,
             Ty::Named(id, _) => self.types.get(*id).is_some_and(|t| t.ordered),
             _ => true,
         })
     }
     pub fn shown(&self, ty: &Ty) -> bool {
-        self.parts_all(ty, &|t| !matches!(t, Ty::Float | Ty::Map(..) | Ty::Callback(..) | Ty::This))
+        self.parts_all(ty, &|t| !matches!(t, Ty::Float | Ty::Single | Ty::Map(..) | Ty::Callback(..) | Ty::This))
     }
 }

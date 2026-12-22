@@ -97,7 +97,7 @@ impl Grow {
         let below = d.saturating_sub(1);
         match self.d.weighted(&[38, 5, if d > 0 { 40 } else { 0 }, 14]) {
             0 => self.scalar(),
-            1 => Ty::Float,
+            1 => self.float_ty(),
             2 => match self.d.weighted(&[14, 14, 14, if alloc { 26 } else { 0 }, if alloc { 12 } else { 0 }, if alloc { 6 } else { 0 }, if views { 10 } else { 0 }, if views { 5 } else { 0 }]) {
                 0 => {
                     let n = self.d.between(1, 3);
@@ -122,13 +122,18 @@ impl Grow {
     }
 }
 
+pub fn bits(e: Expr) -> Expr {
+    let e = if e.ty == Ty::Single { Expr { ty: Ty::Float, kind: Kind::Cast(Box::new(e)) } } else { e };
+    Expr { ty: Ty::U64, kind: Kind::Std(Std::FloatBits, vec![Arg::Read(e)]) }
+}
+
 pub fn plain(types: &[TypeDef], ty: &Ty) -> Option<Expr> {
     let all = |ts: &[Ty]| ts.iter().map(|t| plain(types, t)).collect::<Option<Vec<_>>>();
     let kind = match ty {
         Ty::Int(_) => Kind::Int(0, true),
         Ty::Bool => Kind::Bool(false),
         Ty::Char => Kind::Char('a' as u32),
-        Ty::Float => Kind::Float(0),
+        Ty::Float | Ty::Single => Kind::Float(0),
         Ty::Str => Kind::Str(String::new()),
         Ty::Unit => Kind::Unit,
         Ty::Tuple(ts) => Kind::Tuple(all(ts)?),

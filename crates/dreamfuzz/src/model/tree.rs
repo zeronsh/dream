@@ -61,6 +61,7 @@ pub enum Ty {
     Bool,
     Char,
     Float,
+    Single,
     Str,
     Text,
     Unit,
@@ -81,6 +82,9 @@ impl Ty {
     pub const USIZE: Ty = Ty::Int(IntTy::Usize);
     pub const U32: Ty = Ty::Int(IntTy::U32);
     pub const U64: Ty = Ty::Int(IntTy::U64);
+    pub fn floats(&self) -> bool {
+        matches!(self, Ty::Float | Ty::Single)
+    }
     pub fn option(self) -> Ty {
         Ty::Option(Box::new(self))
     }
