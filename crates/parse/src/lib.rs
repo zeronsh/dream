@@ -1,6 +1,7 @@
 mod expr;
 mod item;
 pub mod lexer;
+pub mod packed;
 mod pattern;
 mod scan;
 #[cfg(test)]
@@ -20,7 +21,11 @@ pub fn parse_lazily(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
 }
 
 fn parse_with(id: FileId, file: &SourceFile, lazy: bool) -> (Ast, Vec<Diag>) {
-    let lexer::Lexed { tokens, sites, mut diags, damaged } = lexer::lex(&file.text, file.base);
+    parse_lexed(id, lexer::lex(&file.text, file.base), lazy)
+}
+
+pub fn parse_lexed(id: FileId, lexed: lexer::Lexed, lazy: bool) -> (Ast, Vec<Diag>) {
+    let lexer::Lexed { tokens, sites, mut diags, damaged } = lexed;
     let n = tokens.len();
     let mut ast = Ast { file: FileIdOpt(id), sites, ..Default::default() };
     let scale = if lazy { 8 } else { 1 };

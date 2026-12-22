@@ -51,6 +51,11 @@ pub enum TokenKind {
 pub const KEYWORD_COUNT: u32 = 50;
 
 impl TokenKind {
+    #[inline]
+    pub fn from_code(code: u8) -> TokenKind {
+        assert!(code <= TokenKind::Eof as u8, "no token kind has the code {code}");
+        unsafe { std::mem::transmute::<u8, TokenKind>(code) }
+    }
     pub fn keyword(sym: Symbol) -> Option<TokenKind> {
         const KW: [TokenKind; KEYWORD_COUNT as usize] = {
             use TokenKind::*;

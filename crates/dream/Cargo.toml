@@ -21,5 +21,9 @@ dream-fast.workspace = true
 dream-codegen.workspace = true
 dream-link.workspace = true
 dream-store.workspace = true
+[build-dependencies]
+dream-base.workspace = true
+dream-ast.workspace = true
+dream-parse.workspace = true
 [lints]
 workspace = true

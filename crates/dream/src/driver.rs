@@ -100,7 +100,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     }
 
     let root = Stamp { path: project.file.clone(), state: FileState::of(&project.file) };
-    let mut loaded = timings.phase("parse", || Loader::new(&project.modules_root).load(&[(project.file.clone(), project.module.clone())], &[]))?;
+    let mut loaded = timings.phase("parse", || Loader::new(&project.modules_root, o.check_all).load(&[(project.file.clone(), project.module.clone())], &[]))?;
     timings.work(loaded.sources.files.iter().map(|f| f.text.lines().count()).sum(), "lines");
     loaded.stamps.push(root);
     if o.emit.contains(&Emit::Ast) {
