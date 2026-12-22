@@ -305,7 +305,7 @@ impl Page {
         let from = self.at
         let inner = self.braces()?
         if inner.is_empty() { fail self.error("there is no value between these braces", from, self.at) }
-        out.add(quote { out.add($(whole_expr(inner)?)) })
+        out.add(quote { out.add($(whole_expr(inner)?)) }.at(inner.span()))
     }
 
     comptime fn words(mut self, mut out: Output)
@@ -469,7 +469,7 @@ impl Page {
         if self.byte(0) == b'\{' {
             let inner = self.braces()?
             if inner.is_empty() { fail self.error("there is no value between these braces", from, self.at) }
-            out.add(quote { out.add_attribute($name, $(whole_expr(inner)?)) })
+            out.add(quote { out.add_attribute($name, $(whole_expr(inner)?)) }.at(inner.span()))
             return
         }
         let mark = self.byte(0)

@@ -60,6 +60,14 @@ fn source_span(t: &Tokens) -> Option<Span> {
     let whole = !a.span().is_none() && items.windows(2).all(|w| w[0].hi <= w[1].lo) && b.hi - a.lo < 1 << 26;
     whole.then(|| a.span().to(b.span()))
 }
+pub fn located(c: &Code, span: Span) -> Code {
+    let pieces = c.rc.iter().map(|p| match p {
+        Piece::Quoted(t) => Piece::Token(Token { lo: span.lo, hi: span.hi, ..*t }),
+        Piece::Code(c, lead) => Piece::Code(located(c, span), *lead),
+        p => p.clone(),
+    });
+    Code::new(pieces.collect())
+}
 pub fn write_token(o: &mut String, t: &Token) {
     use TokenKind::*;
     let s = token_text(t);

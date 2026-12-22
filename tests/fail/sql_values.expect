@@ -1,0 +1,7 @@
+error[E0240]: `Point` does not implement `Bind`
+ --> tests/fail/sql_values.dream:9:20
+  |
+9 |         WHERE c = {p}
+  |                    ^
+
+1 error; `dream explain E0240` tells more

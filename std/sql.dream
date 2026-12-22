@@ -206,7 +206,7 @@ impl Statement {
         }
         let last = text.trim_end().to_string()
         if self.lists.is_empty() {
-            return quote { Query { text: $(Code.str(last)), args: [$for p in self.params { bind_value($p), }] } }
+            return quote { Query { text: $(Code.str(last)), args: [$for p in self.params { $(quote { bind_value($p) }.at(p.span())), }] } }
         }
         quote {
             var text = String.new()
@@ -222,7 +222,7 @@ impl Statement {
                     }
                     text.push_str(if args.len == before { "(SELECT NULL WHERE 1 = 0)" } else { ")" })
                 } else {
-                    args.push(bind_value($p))
+                    args.push($(quote { bind_value($p) }.at(p.span())))
                     placeholder(mut text, args.len)
                 }
             }

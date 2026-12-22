@@ -414,6 +414,40 @@ fn main() { bad! { abcdef } }
 }
 
 #[test]
+fn reads_and_changes_places() {
+    expands(
+        r#"
+struct Line { text: String, at: [u8] }
+macro results(input: Tokens) -> Code {
+    var out: Vec<str> = []
+    out.push(input[0].text[1..].replace("<", "["))
+    var calls = 0
+    let next = || {
+        calls += 1
+        0
+    }
+    var lines = [Line { text: "a-b".to_string(), at: [1, 2, 3] }]
+    out.push("{lines[next()].at[1..].len} {calls}")
+    out.push(lines[next()].text.replace("-", "+"))
+    lines[next()].text.push_str("!")
+    out.push("{lines[0].text} {calls}")
+    quote { [$out] }
+}
+fn main() { let a = results! { "x<y" } }
+"#,
+        &[r#"["[y", "2 1", "a+b", "a-b! 3"]"#],
+    );
+}
+
+#[test]
+fn code_can_be_placed() {
+    let r = run(&[("main", "macro m(input: Tokens) -> Code { quote { f(1); $(quote { g($input) }.at(input[1].span)) } }\nfn f(x: i32) {}\nfn g(x: i32) {}\nfn main() { m! { 1 + 2 } }\n")]).ok();
+    let e = r.out.expansions.iter().find(|e| e.file == FileId(0)).unwrap();
+    let at = |name: &str| e.tokens.iter().find(|t| t.kind == dream_ast::TokenKind::Ident && t.sym().as_str().starts_with(name)).map(|t| r.sm.text(t.span()).to_owned()).unwrap();
+    assert_eq!((at("f").as_str(), at("g").as_str()), ("m! { 1 + 2 }", "+"));
+}
+
+#[test]
 fn stops_runaway_macros() {
     let main = "\nfn main() { m! {} }";
     let stops = |src: &str, msg: &str| fails_with(run_within(&[("main", src)], Options { first: 0, fuel: 20_000_000, memory: 64 << 20, record: false }), "E0310", msg, "m! {}");

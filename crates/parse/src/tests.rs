@@ -34,6 +34,13 @@ fn newlines() {
 }
 
 #[test]
+fn quotes_in_macro_input_are_prose() {
+    ok("fn f() { page! { don't say '\\201C' or 'a' } }");
+    let (_, diags) = parse("fn f() { say('\\201C') }");
+    assert_eq!(diags.len(), 1, "{diags:?}");
+}
+
+#[test]
 fn addresses_in_macro_input_are_not_comments() {
     let text = "fn f() {\n    page! { <a href=http://x.org/a> }\n    let y: u8 = 1 // a: //b\n    page! {\n        http: // gone\n    }\n}\n";
     let (ast, diags) = parse(text);

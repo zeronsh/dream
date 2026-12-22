@@ -62,7 +62,7 @@ pub struct Evaluator<'w> {
 }
 
 pub enum Step {
-    Field(Symbol),
+    Field(Symbol, Nat),
     Index(Value),
 }
 pub struct Place {
@@ -410,9 +410,9 @@ impl<'w> Evaluator<'w> {
         Ok(match &f.nodes[n as usize] {
             Node::Local(s) => Some(Place { root: self.base() + *s as usize, path: vec![] }),
             Node::Up(d, s) => Some(Place { root: self.up(*d) + *s as usize, path: vec![] }),
-            Node::Field(b, name, _) => match self.place(f, *b)? {
+            Node::Field(b, name, nat) => match self.place(f, *b)? {
                 Some(mut p) => {
-                    p.path.push(Step::Field(*name));
+                    p.path.push(Step::Field(*name, *nat));
                     Some(p)
                 }
                 None => None,
@@ -440,6 +440,18 @@ impl<'w> Evaluator<'w> {
         let hi = hi.map_or(len, |h| h + inclusive as usize);
         (lo <= hi && hi <= len).then_some((lo, hi))
     }
+    fn read(&mut self, f: &Rc<Func>, p: &Place) -> R<(Value, bool)> {
+        let mut v = self.stack[p.root].clone();
+        let mut inside = true;
+        for s in &p.path {
+            inside &= matches!(v, Value::Struct(_) | Value::Tuple(_) | Value::List(_) | Value::Map(_));
+            v = match s {
+                Step::Field(n, nat) => self.field(f, v, *n, *nat)?,
+                Step::Index(i) => self.index(v, i.clone())?,
+            };
+        }
+        Ok((v, inside))
+    }
     fn walk(&mut self, p: &Place) -> R<&mut Value> {
         let world = self.world;
         let mut cur: *mut Value = &mut self.stack[p.root];
@@ -447,11 +459,11 @@ impl<'w> Evaluator<'w> {
             let v = unsafe { &mut *cur };
             let what = v.describe();
             let next = match (v, s) {
-                (Value::Struct(r), Step::Field(n)) => match world.adt(r.adt).field_index(*n) {
+                (Value::Struct(r), Step::Field(n, _)) => match world.adt(r.adt).field_index(*n) {
                     Some(i) => Some(&mut Rc::make_mut(r).fields[i]),
                     None => return self.trapped(format!("there is no field `{n}` here")),
                 },
-                (Value::Tuple(l), Step::Field(n)) => n.as_str().parse::<usize>().ok().and_then(|i| Rc::make_mut(l).get_mut(i)),
+                (Value::Tuple(l), Step::Field(n, _)) => n.as_str().parse::<usize>().ok().and_then(|i| Rc::make_mut(l).get_mut(i)),
                 (Value::List(l), Step::Index(Value::Int(i))) => {
                     let len = l.len();
                     let i = i.wide();
@@ -485,7 +497,7 @@ impl<'w> Evaluator<'w> {
     }
     fn peek(&mut self, p: &Place, drop: usize) -> R<Value> {
         let q = Place { root: p.root, path: p.path[..p.path.len() - drop].iter().map(|s| match s {
-            Step::Field(n) => Step::Field(*n),
+            Step::Field(n, nat) => Step::Field(*n, *nat),
             Step::Index(v) => Step::Index(v.clone()),
         }).collect() };
         Ok(self.walk(&q)?.clone())
@@ -498,7 +510,7 @@ impl<'w> Evaluator<'w> {
                 w.splice(lo..hi, part.items().iter().cloned());
             });
             let q = Place { root: p.root, path: p.path[..p.path.len() - 1].iter().map(|s| match s {
-                Step::Field(n) => Step::Field(*n),
+                Step::Field(n, nat) => Step::Field(*n, *nat),
                 Step::Index(v) => Step::Index(v.clone()),
             }).collect() };
             *self.walk(&q)? = Value::List(whole);
@@ -1324,16 +1336,12 @@ impl<'w> Evaluator<'w> {
 
     fn method(&mut self, f: &Rc<Func>, n: N, recv: N, name: Symbol, nat: Nat, args: &[ArgN]) -> R<Value> {
         let span = f.spans[n as usize];
-        let place = self.place(f, recv)?;
-        let v = match &place {
-            Some(p) if Self::split_range(p).is_none() => match self.walk(p) {
-                Ok(v) => v.clone(),
-                Err(_) => {
-                    self.trap = None;
-                    self.eval(f, recv)?
-                }
-            },
-            _ => self.eval(f, recv)?,
+        let (v, place) = match self.place(f, recv)? {
+            Some(p) => {
+                let (v, inside) = self.read(f, &p)?;
+                (v, inside.then_some(p))
+            }
+            None => (self.eval(f, recv)?, None),
         };
         self.where_ = span;
         if nat.known() && Self::is_builtin(&v) {
@@ -1345,8 +1353,15 @@ impl<'w> Evaluator<'w> {
                 self.fallible = false;
                 let r = self.native_mut(nat, &mut v, &mut vals);
                 self.put(p, v)?;
+                let r = r?;
+                if r.is_none() {
+                    let v = self.read(f, p)?.0;
+                    if let Some(r) = self.native(nat, &v, &mut vals)? {
+                        return Ok(r);
+                    }
+                }
                 self.write_back(f, args, vals)?;
-                if let Some(r) = r? {
+                if let Some(r) = r {
                     return Ok(r);
                 }
                 return self.trapped(format!("there is no `{name}` here at compile time"));

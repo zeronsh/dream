@@ -297,7 +297,7 @@ impl Lexer<'_> {
                 }
                 Class::Tick => slowly!(self.quote_char(i, false)),
                 Class::Slash => match byte!(i + 1) {
-                    b'/' if !ws && self.after_colon_in_macro() => {
+                    b'/' if !ws && self.out.last().is_some_and(|t| t.kind == Colon) && self.in_macro() => {
                         emit!(Slash, 1, sym::EMPTY.0);
                         emit!(Slash, 1, sym::EMPTY.0);
                     }
@@ -330,9 +330,8 @@ impl Lexer<'_> {
         self.ws = ws;
     }
     #[cold]
-    fn after_colon_in_macro(&self) -> bool {
-        let of_macro = |o: &u32| *o > 0 && self.out[*o as usize].kind == LBrace && self.out[*o as usize - 1].kind == Bang;
-        self.out.last().is_some_and(|t| t.kind == Colon) && self.open.iter().any(of_macro)
+    fn in_macro(&self) -> bool {
+        self.open.iter().any(|o| *o > 0 && self.out[*o as usize].kind == LBrace && self.out[*o as usize - 1].kind == Bang)
     }
     fn format_spec(&mut self) {
         self.i += 1;
@@ -612,9 +611,19 @@ impl Lexer<'_> {
 
     fn quote_char(&mut self, start: usize, byte: bool) {
         let save = self.i;
+        let told = self.diags.len();
         self.i += 1;
         let c = if self.at(0) == b'\\' {
-            Some(self.escape(byte))
+            let c = self.escape(byte);
+            let wrong = self.diags.len() > told;
+            if wrong && self.in_macro() {
+                self.diags.truncate(told);
+                None
+            } else {
+                let rest = self.src[self.i..].bytes().take(8).position(|b| b == b'\'');
+                self.i += rest.filter(|_| wrong).unwrap_or(0);
+                Some(c)
+            }
         } else {
             let c = self.src[self.i..].chars().next();
             self.i += c.map_or(0, |c| c.len_utf8());

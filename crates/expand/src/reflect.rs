@@ -545,7 +545,7 @@ impl Evaluator<'_> {
                 let diag = p.diags.first().cloned();
                 self.burn(used)?;
                 if !ok || diag.is_some() {
-                    let (msg, span) = diag.map_or(("this does not parse".to_owned(), here(&t)), |d| (d.msg, if d.span.is_none() { here(&t) } else { d.span }));
+                    let (msg, span) = diag.map_or(("this does not parse".to_owned(), here(&t)), |d| (d.msg.replace("the end of the file", "the end of the input"), if d.span.is_none() { here(&t) } else { d.span }));
                     let e = self.failure(msg, span);
                     return self.fail_with(e);
                 }

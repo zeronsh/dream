@@ -1,7 +1,7 @@
 pub use std.alloc.{Alloc, Arena, Fixed, Heap}
 pub use std.char
 pub use std.float
-pub use std.derive.{derive_clone, derive_debug, derive_default, derive_eq, derive_hash, derive_ord}
+pub use std.derive.{derive_clone, derive_debug, derive_default, derive_display, derive_eq, derive_hash, derive_ord}
 pub use std.fmt.{Debug, Display, Fmt, to_string}
 pub use std.hash.{Hash, Hasher}
 pub use std.io.{Err, Out}

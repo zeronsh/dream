@@ -145,6 +145,8 @@ impl Code {
     pub fn is_empty(self) -> bool
     @native
     pub fn span(self) -> Span
+    @native
+    pub fn at(self, span: Span) -> Code
 }
 
 impl Add<Code> for Code {

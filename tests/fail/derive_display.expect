@@ -1,0 +1,13 @@
+error[E0311]: say how `Pair` is shown with `@display("..")`
+ --> tests/fail/derive_display.dream:2:8
+  |
+2 | struct Pair {
+  |        ^^^^
+
+error[E0311]: expected `@display("..")`
+ --> tests/fail/derive_display.dream:8:6
+  |
+8 |     @display(3)
+  |      ^^^^^^^
+
+2 errors; `dream explain E0311` tells more

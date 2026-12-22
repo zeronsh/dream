@@ -226,6 +226,10 @@ impl Evaluator<'_> {
             Value::Code(c) => match n {
                 Nat::is_empty => Some(Value::Bool(c.is_empty())),
                 Nat::span => Some(Value::Span(self.code_span(c))),
+                Nat::at => match arg(a, 0) {
+                    Value::Span(s) => Some(Value::Code(crate::quote::located(c, s))),
+                    _ => return self.trapped("`at` needs a span"),
+                },
                 _ => None,
             },
             Value::Tokens(t) => match self.native_meta(n, v, a)? {

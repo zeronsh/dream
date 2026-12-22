@@ -1,5 +1,6 @@
-use std.fmt.{Debug, Fmt}
+use std.fmt.{Debug, Display, Fmt}
 use std.hash.{Hash, Hasher, hash_of}
+use std.macros.{Attr, Code, Field, MacroError, Span, TokenKind, Tokens, Type, Variant}
 use std.traits.{Clone, Default, Eq, Ord, Ordering}
 
 pub comptime fn variant_pattern(v: Variant, prefix: str) -> Code {
@@ -162,6 +163,56 @@ pub comptime fn derive_debug(t: Type) -> Code {
         impl Debug for $t {
             fn debug(self, mut out: Fmt) {
                 $(debug_fields(t.name, t.fields, |f| quote { self.$(Code.ident(f.name)) }))
+            }
+        }
+    }
+}
+
+comptime fn with_fields(value: Tokens, fields: [Field], place: fn(Field) -> Code) -> Code {
+    var out = Code.empty()
+    for i in 0..value.len {
+        let t = value[i]
+        let named = i > 0 && t.kind == TokenKind.Int && value[i - 1].raw.ends_with('{') || t.kind == TokenKind.Name && !value[i - 1].is(".")
+        out = out + match fields.iter().find(|f| named && f.name == t.text) {
+            Some(f) => place(f)
+            None => value[i..i + 1].code()
+        }
+    }
+    out
+}
+
+comptime fn shown(attr: Option<Attr>, name: str, fields: [Field], span: Span, place: fn(Field) -> Code) -> Code
+    fails MacroError
+{
+    let Some(attr) = attr else {
+        if fields.len == 0 { return quote { out.write($name) } }
+        if fields.len == 1 { return quote { $(place(fields[0])).fmt(mut out) } }
+        fail MacroError { msg: "say how `{name}` is shown with `@display(\"..\")`", span: span }
+    }
+    if attr.args.len == 0 || attr.args[0].kind != TokenKind.Str { fail MacroError { msg: "expected `@display(\"..\")`", span: attr.span } }
+    quote { out.write($(with_fields(attr.args, fields, place))) }
+}
+
+pub comptime fn derive_display(t: Type) -> Code
+    fails MacroError
+{
+    if t.kind is Enum {
+        return quote {
+            impl Display for $t {
+                fn fmt(self, mut out: Fmt) {
+                    match self {
+                        $for v in t.variants {
+                            $(variant_pattern(v, "a")) => { $(shown(v.attr("display"), v.name, v.fields, v.span, |f| Code.ident("a{f.index}"))?) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    quote {
+        impl Display for $t {
+            fn fmt(self, mut out: Fmt) {
+                $(shown(t.attr("display"), t.name, t.fields, t.span, |f| quote { self.$(Code.ident(f.name)) })?)
             }
         }
     }
