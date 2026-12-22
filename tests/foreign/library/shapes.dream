@@ -94,3 +94,16 @@ pub foreign fn variable(name: CStr, folder: CStr) -> usize
     if try Proc.enter(folder.text().or("/")) is Ok(_) { return 0 }
     Env.get(name.text().or("")).or("").len
 }
+
+pub foreign fn time_goes_on(count: usize) -> bool
+    needs Clock
+{
+    let start = Clock.now()
+    var last = start
+    for _ in 0..count {
+        let now = Clock.now()
+        if now < last { return false }
+        last = now
+    }
+    last > start
+}

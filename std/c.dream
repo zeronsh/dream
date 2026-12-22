@@ -326,11 +326,16 @@ pub fn attach() {
     for i in 0..count {
         block.add(FIRST_FREE_WORD + 2 + i).store(int_to_ptr<usize>(known).add(i).load())
     }
-    block.add(FIRST_FREE_WORD + 3 + count).store(KERNEL_LIBRARY)
-    block.add(FIRST_FREE_WORD + 4 + count).store(getauxval(KERNEL_LIBRARY))
     let was_used = set_block(Some(block))
     block.add(14).store(if was_used == 0 { 0 } else { 1 })
     detach_at_end(block)
+    tell_where_the_clock_is(block.add(FIRST_FREE_WORD + 3 + count))
+}
+
+@noinline
+fn tell_where_the_clock_is(at: ptr<usize>) {
+    at.add(1).store(getauxval(KERNEL_LIBRARY))
+    at.store(KERNEL_LIBRARY)
 }
 
 @noinline
