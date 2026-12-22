@@ -19,11 +19,16 @@ def cond(r,t,flags,d=2):
 def flags(r,k):
     t=r.choice(INTS+['f32','f64']); fl=t[0]=='f'; names=['p','q'][:r.choice([1,1,2])]
     state=[f'    var {n} = {r.choice(["true","false"])}' for n in names]+['    var times = 0usize','    var sum: '+t+' = 0'+('.0' if fl else '')]
-    body=[f'times += {cond(r,t,names)} as usize']
-    if not fl and r.random()<0.5: body.append(f'if {cond(r,t,names)} {{ sum = sum +% y }}')
-    if r.random()<0.4: body.append(f'd[i] = if {cond(r,t,names)} {{ x }} else {{ {r.choice(["y","c"])} }}')
-    if r.random()<0.15: body.append(f'if {cond(r,t,names,1)} {{ break }}')
-    body+=[f'let {n}2 = {cond(r,t,[m for m in names if m!=n] if r.random()<0.8 else names)}' for n in names]+[f'{n} = {n}2' for n in names]
+    gathers=r.random()<0.5; seen=[] if gathers and r.random()<0.7 else names
+    body=[f'times += {cond(r,t,seen)} as usize']
+    if not fl and r.random()<0.5: body.append(f'if {cond(r,t,seen)} {{ sum = sum +% y }}')
+    if r.random()<0.4: body.append(f'd[i] = if {cond(r,t,seen)} {{ x }} else {{ {r.choice(["y","c"])} }}')
+    if r.random()<0.15: body.append(f'if {cond(r,t,seen,1)} {{ break }}')
+    def next(n):
+        if not gathers: return cond(r,t,[m for m in names if m!=n] if r.random()<0.8 else names)
+        parts=[n]+[cond(r,t,[],1) for _ in range(r.choice([1,1,2,3]))]; r.shuffle(parts); o=r.choice(['|','&'])
+        return f' {o} '.join(f'({x})' for x in parts) if r.random()<0.8 else f'({parts[0]} | {parts[1]})'+''.join(f' & ({x})' for x in parts[2:])
+    body+=[f'let {n}2 = {next(n)}' for n in names]+[f'{n} = {n}2' for n in names]
     loop='\n'.join('        '+x for x in body)
     return t,f'''@noinline
 fn f{k}(a: [{t}], b: [{t}], mut d: [{t}], c: {t}) -> String

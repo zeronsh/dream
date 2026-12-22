@@ -392,3 +392,11 @@ fn what_is_added_only_sometimes_is_kept_where_it_is_added() {
     let equal = has(&|i| matches!(i, dream_ir::Inst::Cmp(dream_ir::Cc::Eq, a, _) if f.ty(*a).is_vector()));
     assert!(equal && !turned, "{}", print::function(Some(&m), "even_elements", &f));
 }
+
+#[test]
+fn a_condition_that_is_collected_is_a_vector_of_masks() {
+    let m = parse::parse_module(include_str!("loops/flags.ir")).unwrap();
+    for name in ["any_or_all", "one_of_sixteen"] {
+        assert!(most_lanes(&m, name) >= Some(4), "@{name}:\n{}", print::function(Some(&m), name, &optimized(&m, name)));
+    }
+}
