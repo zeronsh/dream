@@ -1,0 +1,57 @@
+service S { fn s() -> usize }
+struct H { f: usize }
+
+impl S for H {
+    fn s(self) -> usize
+        needs Alloc
+    {
+        "ab{self.f}".to_string().len + self.f
+    }
+}
+
+service Q { fn q() -> usize }
+struct K { f: usize }
+
+impl Q for K {
+    fn q(self) -> usize
+        needs S, Alloc
+    {
+        S.s() + "{self.f}".to_string().len
+    }
+}
+
+fn none_is_used() -> usize
+    needs Alloc, Io
+{
+    provide S = H { f: 3 }
+    let t = Io.spawn(|| {
+        provide Alloc = Arena(64)
+        var n = 0
+        [1, 2].iter().each(|x| { n += "a".to_string().len })
+        n
+    })
+    Io.wait(move t)
+}
+
+fn all_are_used() -> usize
+    needs Alloc, Io
+{
+    provide S = H { f: 3 }
+    let t = Io.spawn(|| {
+        provide Q = K { f: 4 }
+        provide Alloc = Arena(64)
+        provide S = H { f: 5 }
+        var n = 0
+        [1usize, 2].iter().each(|x| {
+            n += "a".to_string().len + Q.q() * x + [S.s()].iter().map(|y| y + Q.q()).sum()
+        })
+        n
+    })
+    Io.wait(move t)
+}
+
+fn main()
+    needs Alloc, Io, Out
+{
+    Out.println("{none_is_used()} {all_are_used()}")
+}

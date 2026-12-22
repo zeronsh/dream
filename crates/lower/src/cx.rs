@@ -670,19 +670,21 @@ impl<'a> Cx<'a> {
             .iter()
             .map(|(service, src)| match src {
                 crate::scan::EnvSource::Local(provides) => {
-                    let mut env: Vec<(Ty, Ty)> = self.needs(d, args).into_iter().zip(args[n..].iter().copied()).collect();
-                    for (s, h) in provides {
-                        let s = self.mono(*s, args);
-                        let h = self.mono(*h, args);
-                        let t = self.handler_type(s, h, &|need| env.iter().rev().find(|e| e.0 == need).map(|e| e.1));
-                        env.push((s, t));
-                    }
+                    let provides: Vec<(Ty, Ty)> = provides.iter().map(|(s, h)| (self.mono(*s, args), self.mono(*h, args))).collect();
+                    let given = |need: Ty| self.needs(d, args).into_iter().zip(args[n..].iter().copied()).find(|e| e.0 == need).map(|e| e.1);
                     let want = self.mono(*service, args);
-                    env.iter().rev().find(|e| e.0 == want).map(|e| e.1).unwrap_or_else(|| panic!("no handler for {} in a closure", self.p.ty_str(want)))
+                    self.handler_among(want, &provides, &given).unwrap_or_else(|| panic!("no handler for {} in a closure", self.p.ty_str(want)))
                 }
                 crate::scan::EnvSource::Need(k) => args[n + *k as usize],
             })
             .collect()
+    }
+
+    fn handler_among(&self, want: Ty, provides: &[(Ty, Ty)], given: &dyn Fn(Ty) -> Option<Ty>) -> Option<Ty> {
+        match provides.iter().rposition(|p| p.0 == want) {
+            Some(i) => Some(self.handler_type(want, provides[i].1, &|need| self.handler_among(need, &provides[..i], given))),
+            None => given(want),
+        }
     }
 
     pub fn mono_in_closure(&self, d: DefId, id: u32, t: Ty, args: Tys) -> Ty {
