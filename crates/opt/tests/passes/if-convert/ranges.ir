@@ -1,0 +1,50 @@
+func @between(v0: i8, v1: i32, v2: i32) -> i32 {
+b0:
+  v3 = iconst.i8 97
+  v4 = iconst.i8 122
+  v5 = cmp.uge v0, v3
+  br v5, b1, b2
+b1:
+  v6 = cmp.ule v0, v4
+  br v6, b3, b2
+b2:
+  v7 = mul v1, v2
+  ret v7
+b3:
+  v8 = sdiv v1, v2
+  ret v8
+}
+
+func @outside(v0: i32, v1: i32, v2: i32) -> i32 {
+b0:
+  v3 = iconst.i32 -5
+  v4 = iconst.i32 9
+  v5 = cmp.slt v0, v3
+  br v5, b2, b1
+b1:
+  v6 = cmp.sgt v0, v4
+  br v6, b2, b3
+b2:
+  v7 = mul v1, v2
+  ret v7
+b3:
+  v8 = sdiv v1, v2
+  ret v8
+}
+
+func @two_pieces(v0: i32, v1: i32, v2: i32) -> i32 {
+b0:
+  v3 = iconst.i32 5
+  v4 = iconst.i32 9
+  v5 = cmp.ne v0, v3
+  br v5, b1, b2
+b1:
+  v6 = cmp.ult v0, v4
+  br v6, b3, b2
+b2:
+  v7 = mul v1, v2
+  ret v7
+b3:
+  v8 = sdiv v1, v2
+  ret v8
+}

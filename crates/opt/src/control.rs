@@ -662,10 +662,107 @@ fn hoist_common(f: &mut Function, cfg: &Cfg) -> bool {
     true
 }
 
+#[derive(Clone, Copy)]
+struct Ring {
+    from: u64,
+    more: u64,
+}
+
+fn ring_of(f: &Function, c: Value, truth: bool) -> Option<(Value, Ring)> {
+    let Some(Inst::Cmp(cc, x, k)) = f.def_inst(c) else { return None };
+    let ty = f.ty(x);
+    if ty.is_vector() || !ty.is_int() || ty == Type::B1 {
+        return None;
+    }
+    let all = u64::MAX >> (64 - ty.scalar_bits());
+    let k = f.as_iconst(k)? as u64 & all;
+    let least = (all >> 1) + 1;
+    let cc = if truth { cc } else { cc.negate() };
+    let between = |from: u64, to: u64| Ring { from: from & all, more: to.wrapping_sub(from) & all };
+    let r = match cc {
+        Cc::Eq => between(k, k),
+        Cc::Ne => between(k.wrapping_add(1), k.wrapping_sub(1)),
+        Cc::Ult if k > 0 => between(0, k - 1),
+        Cc::Ule => between(0, k),
+        Cc::Ugt if k < all => between(k + 1, all),
+        Cc::Uge => between(k, all),
+        Cc::Slt if k != least => between(least, k.wrapping_sub(1)),
+        Cc::Sle => between(least, k),
+        Cc::Sgt if k != least - 1 => between(k.wrapping_add(1), least - 1),
+        Cc::Sge => between(k, least - 1),
+        _ => return None,
+    };
+    Some((x, r))
+}
+
+fn common_ring(a: Ring, b: Ring, all: u64) -> Option<Ring> {
+    let p = b.from.wrapping_sub(a.from) & all;
+    let q = p.wrapping_add(b.more) & all;
+    let (p, q) = match p <= q {
+        true if p <= a.more => (p, q.min(a.more)),
+        false if p > a.more => (0, q.min(a.more)),
+        _ => return None,
+    };
+    Some(Ring { from: a.from.wrapping_add(p) & all, more: q - p })
+}
+
+fn branches_to_ranges(f: &mut Function, cfg: &Cfg) -> bool {
+    let mut changed = false;
+    for &b in cfg.rpo.iter().rev() {
+        let Term::Br { cond, then, els, hint: Hint::None } = f.blocks[b].term else { continue };
+        for (into, other, truth) in [(then, els, true), (els, then, false)] {
+            let m = into.block;
+            let Term::Br { cond: second, then: t, els: e, hint: Hint::None } = f.blocks[m].term else { continue };
+            if m == b || cfg.preds[m] != [b] || !f.blocks[m].params.is_empty() {
+                continue;
+            }
+            let same = |x: Target| x.block == other.block && f.vals[x.args] == f.vals[other.args];
+            let (goes, on) = if same(e) { (t, true) } else if same(t) { (e, false) } else { continue };
+            let made_here = |i: &InstId| is_leaf(&f.insts[*i].op) || f.insts[*i].first == second;
+            let (Some((x, r)), Some((y, s))) = (ring_of(f, cond, truth), ring_of(f, second, on)) else { continue };
+            if x != y || goes.block == other.block || r.more == 0 && s.more == 0 || !f.blocks[m].insts.iter().all(made_here) {
+                continue;
+            }
+            let ty = f.ty(x);
+            let all = u64::MAX >> (64 - ty.scalar_bits());
+            if r.more >= all - 1 && s.more >= all - 1 {
+                continue;
+            }
+            let Some(r) = common_ring(r, s, all) else { continue };
+            let span = f.blocks[b].term_span;
+            let moved = std::mem::take(&mut f.blocks[m].insts);
+            f.blocks[b].insts.extend(moved);
+            let mut put = |op: Inst, ty: Type| {
+                let i = f.make_inst(op, &[ty], span);
+                f.blocks[b].insts.push(i);
+                f.insts[i].first
+            };
+            let extended = |k: u64| (k << (64 - ty.scalar_bits())) as i64 >> (64 - ty.scalar_bits());
+            let mut v = x;
+            if r.from != 0 {
+                let k = put(Inst::Iconst(ty, extended(r.from.wrapping_neg() & all)), ty);
+                v = put(Inst::Bin(BinOp::Add, x, k), ty);
+            }
+            let k = put(Inst::Iconst(ty, extended(r.more)), ty);
+            let c = put(Inst::Cmp(Cc::Ule, v, k), Type::B1);
+            f.blocks[b].term = Term::Br { cond: c, then: goes, els: other, hint: Hint::None };
+            f.blocks[m].term = Term::Unreachable;
+            changed = true;
+            break;
+        }
+    }
+    changed
+}
+
 fn if_convert(body: &mut Body, last: bool) -> Change {
     let cfg = body.cfg();
+    let joined = branches_to_ranges(&mut body.f, &cfg);
+    if joined {
+        body.invalidate(Change::Cfg);
+    }
+    let cfg = body.cfg();
     let f = &mut body.f;
-    let mut changed = hoist_common(f, &cfg);
+    let mut changed = hoist_common(f, &cfg) | joined;
     let mut consumed = BitSet::new(f.blocks.len());
     for &b in cfg.rpo.iter().rev() {
         if consumed.contains(b.0 as usize) {
