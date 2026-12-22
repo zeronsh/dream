@@ -67,6 +67,8 @@ pub struct Terms {
     pub loads: FxHashMap<(T, T, Type), T>,
     pub divisions: FxHashSet<(T, u64, bool)>,
     pub soft: FxHashSet<T>,
+    bounds: Vec<u64>,
+    converted: FxHashMap<(CastOp, Type, T), T>,
     pub doubts: FxHashMap<T, bool>,
 }
 
@@ -94,6 +96,7 @@ impl Terms {
         let t = self.nodes.len() as T;
         self.sigs.push(n.args.iter().fold(bit(t), |s, a| s | self.sigs[*a as usize]));
         self.nodes.push(n.clone());
+        self.bounds.push(self.find_bound(t));
         self.index.insert(n, t);
         t
     }
@@ -565,6 +568,12 @@ impl Terms {
                 let c = self.int(ty, k);
                 return self.keep(Inst::Bin(o, V[0], V[1]), ty, &[a, c]);
             }
+            (Shl | LShr | AShr | Rotl | Rotr, None) if bits >= 8 => {
+                let n = self.count(b, ty);
+                if n != b {
+                    return self.binary(o, ty, a, n);
+                }
+            }
             (UDiv | URem | SDiv | SRem, Some(k)) if k != 0 => return self.divide(o, ty, a, k),
             _ => {}
         }
@@ -587,6 +596,9 @@ impl Terms {
     }
 
     pub fn bound(&self, t: T) -> u64 {
+        self.bounds[t as usize]
+    }
+    fn find_bound(&self, t: T) -> u64 {
         let ty = self.ty(t);
         let top = all_ones(ty);
         let n = &self.nodes[t as usize];
@@ -786,6 +798,14 @@ impl Terms {
     }
 
     fn convert(&mut self, o: CastOp, ty: Type, a: T) -> T {
+        if let Some(t) = self.converted.get(&(o, ty, a)) {
+            return *t;
+        }
+        let t = self.simplified_cast(o, ty, a);
+        self.converted.insert((o, ty, a), t);
+        t
+    }
+    fn simplified_cast(&mut self, o: CastOp, ty: Type, a: T) -> T {
         let from = self.ty(a);
         if from == ty && matches!(o, CastOp::Bitcast) {
             return a;
@@ -967,9 +987,65 @@ impl Terms {
                     _ => {}
                 }
             }
+            if let Some(m) = self.extreme(ty, c, a, b) {
+                return m;
+            }
             return self.intern(Op::Pure(Inst::Select(V[0], V[1], V[2])), ty, &[c, a, b]);
         }
         self.keep(Inst::Select(V[0], V[1], V[2]), ty, &[c, a, b])
+    }
+
+    fn extreme(&mut self, ty: Type, c: T, a: T, b: T) -> Option<T> {
+        use BinOp::*;
+        let Op::Pure(Inst::Cmp(cc, ..)) = self.op(c) else { return None };
+        let (x, y) = (self.arg(c, 0), self.arg(c, 1));
+        if self.ty(x) != ty || !Self::linear(ty) {
+            return None;
+        }
+        let top = all_ones(ty);
+        let (x, y, low, high) = match cc {
+            Cc::Ult => (x, y, UMin, UMax),
+            Cc::Slt => (x, y, SMin, SMax),
+            Cc::Eq if self.is_int(y, 0) => (x, self.int(ty, 1), UMin, UMax),
+            _ => return None,
+        };
+        if (a, b) == (x, y) {
+            return Some(self.binary(low, ty, x, y));
+        }
+        if (a, b) == (y, x) {
+            return Some(self.binary(high, ty, x, y));
+        }
+        if let (Some(k), true) = (self.as_int(y), low == UMin) {
+            let under = self.int(ty, k.wrapping_sub(1));
+            if k != 0 && (a, b) == (x, under) {
+                return Some(self.binary(UMin, ty, x, under));
+            }
+            if k != 0 && (a, b) == (under, x) {
+                return Some(self.binary(UMax, ty, x, under));
+            }
+            let left = self.lin(ty, 0, [(under, 1), (x, top)]);
+            if k != 0 && a == left && self.is_int(b, 0) {
+                return Some(self.binary(USubSat, ty, under, x));
+            }
+        }
+        if low == UMin && self.is_int(a, 0) && b == self.lin(ty, 0, [(x, 1), (y, top)]) {
+            return Some(self.binary(USubSat, ty, x, y));
+        }
+        None
+    }
+
+    fn count(&mut self, t: T, ty: Type) -> T {
+        let need = ty.scalar_bits() as u64 - 1;
+        let mut x = t;
+        loop {
+            x = match self.op(x) {
+                Op::Pure(Inst::Bin(BinOp::And, ..)) if self.as_int(self.arg(x, 1)).is_some_and(|k| k & need == need) => self.arg(x, 0),
+                Op::Pure(Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, ..)) if self.ty(self.arg(x, 0)).scalar_bits() >= 8 && self.ty(x).scalar_bits() >= 8 => self.arg(x, 0),
+                _ => break,
+            };
+        }
+        let (from, to) = (self.ty(x).scalar_bits(), ty.scalar_bits());
+        if from == to { x } else { self.cast(if from < to { CastOp::Zext } else { CastOp::Trunc }, ty, x) }
     }
 
     pub fn rebuild(&mut self, t: T, args: &[T]) -> T {
@@ -1030,14 +1106,18 @@ impl Terms {
         v
     }
     pub fn show(&self, t: T, depth: u32) -> String {
+        self.describe(t, depth, &mut 200)
+    }
+    fn describe(&self, t: T, depth: u32, room: &mut u32) -> String {
         let n = &self.nodes[t as usize];
         if let Op::Const(w) = n.op {
             return if n.ty.is_vector() { format!("{:?}{w:x?}", n.ty) } else { format!("{}", sem::sx(w[0], n.ty.scalar_bits().max(2))) };
         }
-        if depth == 0 {
+        if depth == 0 || *room == 0 {
             return format!("t{t}");
         }
-        let args: Vec<String> = n.args.iter().map(|a| self.show(*a, depth - 1)).collect();
+        *room -= 1;
+        let args: Vec<String> = n.args.iter().map(|a| self.describe(*a, depth - 1, room)).collect();
         match n.op {
             Op::Lin(c) => {
                 let mut s: Vec<String> = args.iter().zip(&n.coefs).map(|(a, k)| if *k == 1 { a.clone() } else { format!("{}*{a}", sx(*k, n.ty.scalar_bits())) }).collect();

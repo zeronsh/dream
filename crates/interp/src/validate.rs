@@ -19,6 +19,10 @@ pub fn prove(m: &Module, before: &Function, after: &Function) -> Result<(), Stri
     tv::prove(m, before, after)
 }
 
+pub fn prove_same_slots(m: &Module, before: &Function, after: &Function) -> Result<(), String> {
+    tv::prove_same_slots(m, before, after)
+}
+
 pub fn validate(m: &Module, id: FuncId, before: &Function, after: &Function) -> Verdict {
     if prove(m, before, after).is_ok() { Verdict::Proven } else { test(m, id, before, after) }
 }

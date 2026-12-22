@@ -132,13 +132,24 @@ fn objects(m: &Module, a: &Function, b: &Function, map: &[u32]) -> Objects {
 }
 
 pub fn prove(m: &Module, before: &Function, after: &Function) -> Result<(), String> {
+    prove_with(m, before, after, slot_map(before, after))
+}
+
+pub fn prove_same_slots(m: &Module, before: &Function, after: &Function) -> Result<(), String> {
+    if before.slots.raw != after.slots.raw {
+        return Err("the slots differ".into());
+    }
+    prove_with(m, before, after, (0..before.slots.len() as u32).collect())
+}
+
+fn prove_with(m: &Module, before: &Function, after: &Function, map: Vec<u32>) -> Result<(), String> {
     let size = |f: &Function| f.blocks.iter().map(|b| b.insts.len() + 1).sum::<usize>();
     if size(before).max(size(after)) > 6000 {
         return Err("the function is too large".into());
     }
     std::thread::scope(|s| {
         let work = std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, || {
-            let mut p = Prover::new(m, before, after, (headers(before), headers(after)));
+            let mut p = Prover::new(m, before, after, (headers(before), headers(after)), map);
             if [&p.a, &p.b].into_iter().any(|s| redefines(s.f, &s.cuts, &s.live)) {
                 return Err("a value is defined again between two loop heads".into());
             }
@@ -152,8 +163,7 @@ pub fn prove(m: &Module, before: &Function, after: &Function) -> Result<(), Stri
 }
 
 impl<'a> Prover<'a> {
-    fn new(m: &'a Module, before: &'a Function, after: &'a Function, cuts: (BitSet, BitSet)) -> Self {
-        let map = slot_map(before, after);
+    fn new(m: &'a Module, before: &'a Function, after: &'a Function, cuts: (BitSet, BitSet), map: Vec<u32>) -> Self {
         let mut e = Engine::default();
         e.t.objects = objects(m, before, after, &map);
         let side = |f: &'a Function, first, slots, cuts| Side { m, f, first, slots, cuts, live: liveness(f), classes: FxHashSet::default(), invariant: FxHashSet::default(), apart: FxHashSet::default() };
@@ -406,6 +416,12 @@ impl<'a> Prover<'a> {
             (Out::If(q, t, e), _) => return self.split(p, *q, c, (*t, b), (*e, b)),
             (Out::Goto(..), Out::Goto(..)) => return self.meet(p, a, b, c),
             (Out::Goto(..), y) if !matches!(y, Out::If(_, u, f) if !ub(self, *u) && !ub(self, *f)) => {
+                if let Out::If(r, u, f) = *y {
+                    let (need, next) = if ub(self, f) { (r, u) } else { (self.e.t.not(r), f) };
+                    if let Some(m) = self.e.prove(c, need) {
+                        return self.walk(p, a, next, c).map(|n| m.or(n));
+                    }
+                }
                 if let Some(a) = self.step(true, a, c) {
                     return self.walk(p, a, b, c);
                 }
@@ -613,7 +629,7 @@ impl<'a> Prover<'a> {
             if t.is_private(at) && seen.insert((at, ty)) && matches!(t.split(at).1[..], [(_, 1)]) {
                 let (s, off) = (t.slot_of(at).unwrap(), t.split(at).0);
                 let n = ty.bytes() as u64;
-                if !spans.iter().any(|(r, lo, hi)| *r == s && off < *hi && *lo < off + n) {
+                if off.checked_add(n).is_some_and(|end| !spans.iter().any(|(r, lo, hi)| *r == s && off < *hi && *lo < end)) {
                     spans.push((s, off, off + n));
                     out.push((at, ty));
                 }
@@ -835,6 +851,7 @@ impl<'a> Prover<'a> {
             self.find_strides(p);
             let mut added = self.relate_strides(p);
             added |= self.guess_bounds(p);
+            added |= self.guess_parts(p);
             if !self.pairs[p].exact {
                 let cells = self.steady_places(p);
                 added |= !cells.is_empty();
@@ -924,6 +941,38 @@ impl<'a> Prover<'a> {
             c.templated = true;
             any = true;
         }
+        any
+    }
+
+    fn guess_parts(&mut self, p: usize) -> bool {
+        let q = &self.pairs[p];
+        let na = q.counts.0;
+        let symbols: Vec<(usize, T, T)> = q.classes.iter().enumerate().filter(|(_, c)| c.symbol == Some(c.val)).map(|(k, c)| (k, c.val, c.first)).collect();
+        let first_side = |k: usize| q.of[..na].contains(&k);
+        let mut pairs = vec![];
+        for &(k, narrow, before) in symbols.iter().filter(|s| first_side(s.0)) {
+            for &(j, wide, start) in &symbols {
+                if j != k && !first_side(j) {
+                    pairs.push((narrow, before, wide, start));
+                }
+            }
+        }
+        let mut found = vec![];
+        for (narrow, before, wide, start) in pairs {
+            let (x, y) = (self.e.t.ty(narrow), self.e.t.ty(wide));
+            let plain = |t: Type| t.is_int() && !t.is_vector();
+            if !plain(x) || !plain(y) || x.scalar_bits() >= y.scalar_bits() || found.len() >= 24 {
+                continue;
+            }
+            let mut low = |v: T| self.e.t.pure(Inst::Cast(CastOp::Trunc, x, Value(0)), x, &[v]);
+            let (a, b) = (low(start), low(wide));
+            if a == before {
+                found.push((self.e.t.eq(narrow, b), true));
+            }
+        }
+        found.retain(|f| self.e.t.as_int(f.0).is_none() && !self.pairs[p].facts.contains(f));
+        let any = !found.is_empty();
+        self.pairs[p].facts.extend(found);
         any
     }
 

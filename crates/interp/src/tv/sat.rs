@@ -111,7 +111,9 @@ impl Solver {
                     continue;
                 }
                 let c = &self.clauses[k as usize];
-                if let Some(j) = (2..c.len()).find(|&j| self.val(c[j]) != 0) {
+                let free = (2..c.len()).find(|&j| self.val(c[j]) != 0);
+                self.spent += free.unwrap_or(c.len()) as u64 / 8;
+                if let Some(j) = free {
                     self.clauses[k as usize].swap(1, j);
                     let w = self.clauses[k as usize][1];
                     self.watches[neg(w) as usize].push(k);
@@ -187,6 +189,7 @@ impl Solver {
     }
     fn analyze(&mut self, conflict: u32) -> (Vec<Lit>, u32) {
         let mut seen = vec![false; self.value.len()];
+        self.spent += self.value.len() as u64 / 64;
         let mut out = vec![0];
         let mut open = 0;
         let mut at = self.trail.len();
@@ -194,6 +197,7 @@ impl Solver {
         let here = self.marks.len() as u32;
         let mut pivot = NONE;
         loop {
+            self.spent += 1 + self.clauses[clause as usize].len() as u64;
             for l in self.clauses[clause as usize].clone() {
                 let v = l / 2;
                 if l == pivot || seen[v as usize] || self.level[v as usize] == 0 {

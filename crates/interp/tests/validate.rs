@@ -463,6 +463,33 @@ fn wrong_functions_that_were_once_proven() {
 }
 
 #[test]
+fn values_that_are_used_many_times_take_no_longer() {
+    let mut chain = String::new();
+    let mut last = 1;
+    for k in 0..60 {
+        let v = 100 + 10 * k;
+        chain += &format!("  v{} = iconst.i64 {}\n  v{} = cmp.eq v0, v{v}\n", v, k + 3, v + 1);
+        chain += &format!("  v{} = lshr v{last}, v2\n  v{} = select v{}, v{last}, v{}\n", v + 2, v + 3, v + 1, v + 2);
+        chain += &format!("  v{} = trunc.i16 v{}\n  v{} = zext.i64 v{}\n  v{} = add v{}, v{}\n", v + 4, v + 3, v + 5, v + 4, v + 6, v + 5, v + 3);
+        last = v + 6;
+    }
+    let mut wide = String::new();
+    for k in 0..12 {
+        let v = 1000 + 100 * k;
+        for j in 0..20 {
+            wide += &format!("  v{} = iconst.i64 {}\n  v{} = xor v{last}, v{}\n", v + 3 * j, 2 * j + 3, v + 3 * j + 1, v + 3 * j);
+            wide += &format!("  v{} = {}\n", v + 3 * j + 2, if j == 0 { format!("add v{}, v2", v + 1) } else { format!("add v{}, v{}", v + 3 * j - 1, v + 3 * j + 1) });
+        }
+        last = v + 59;
+    }
+    let text = format!("func @main(v0: i64, v1: i64) -> i64 {{\nb0:\n  v2 = iconst.i64 1\n{chain}{wide}  v5000 = add v{last}, v2\n  ret v5000\n}}\n");
+    let (m, a, b) = both(&text, &text.replace("add v2159, v2\n  ret", "sub v2159, v2\n  ret"));
+    assert!(prove(&m, &a, &a).is_ok());
+    let why = prove(&m, &a, &b).unwrap_err();
+    assert!(why.len() < 100_000, "{} bytes", why.len());
+}
+
+#[test]
 fn verdicts_and_reports() {
     let (m, a, b) = both(SUM, &SUM.replace("add v5, v8", "sub v5, v8"));
     let r = Report::default();
