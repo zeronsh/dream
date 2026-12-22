@@ -106,14 +106,12 @@ fn take_in(state: &State, changed: &[(usize, Arc<str>)], by_units: bool) -> Opti
     for i in *first_file..files.len() {
         let new_index = asts.len() + out.asts.len();
         let edited = Edited { id: FileId(i as u32), outline: &outlines[i - *first_file], old: &sources.files[i], old_ast: &asts[i], old_index: i, new_index, diags: &found.parsed, new: files[i].text.clone(), new_base: files[i].base };
-        let (Change { ast, bodies, edit, diags, region, units }, end) = edited.change(next, &mut moves, by_units)?;
+        let (Change { ast, bodies, edits, diags, regions, units }, end) = edited.change(next, &mut moves, by_units)?;
         next = end;
-        out.edits.extend(edit);
+        out.edits.extend(edits);
         let is_read = !bodies.is_empty() || units.is_some() || !diags.is_empty();
         out.parsed.extend(diags);
-        if !region.is_none() {
-            out.regions.push(region);
-        }
+        out.regions.extend(regions);
         out.bodies.extend(bodies.into_iter().map(|w| Rewritten { def: w.def, ast: new_index, item: w.item, header: w.header }));
         out.shape[i - *first_file] = units;
         if is_read {
@@ -407,6 +405,10 @@ fn front(o: &Options, project: &Project, state: &mut State, stamps: &mut Vec<Sta
             changed
         };
         timings.work(changed.len(), "bodies");
+        let is_same = |u: &Unit| matches!(u.was, Was::Same(..));
+        state.edited.items = taken.bodies.len() + taken.shape.iter().flatten().flatten().filter(|u| !is_same(u)).count();
+        state.edited.bytes = taken.regions.iter().map(|r| (r.hi - r.lo) as usize).sum();
+        let found = &mut state.found;
         let in_region = |d: &Diag| taken.regions.iter().any(|r| r.lo <= d.span.lo && (d.span.lo < r.hi || d.span.lo == r.hi && before.files.iter().any(|f| f.base + f.text.len() as u32 == r.hi)));
         found.parsed.retain(|d| !in_region(d));
         found.parsed.extend(std::mem::take(&mut taken.parsed));

@@ -25,6 +25,12 @@ pub fn restart_with(name: &str) -> Option<Restart> {
     Restart::new(&program, std::env::args_os(), environment)
 }
 
+pub fn start_beside(name: &str, value: &str, input: std::fs::File) {
+    let nothing = std::process::Stdio::null;
+    let started = std::env::current_exe().and_then(|program| Command::new(program).args(std::env::args_os().skip(1)).env(name, value).stdin(input).stdout(nothing()).stderr(nothing()).process_group(0).spawn());
+    drop(started);
+}
+
 pub fn start_over(with: &str) -> String {
     start_over_as(with, "1")
 }

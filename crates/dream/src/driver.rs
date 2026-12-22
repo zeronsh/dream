@@ -5,7 +5,7 @@ use crate::library::Library;
 use crate::modules::{Loaded, Loader, Stamp, package_of};
 use crate::timing::Timings;
 use crate::front::{Judge, Judged};
-use crate::state::{Found, Generated, Loading, Lowered, Macros, State};
+use crate::state::{Edited, Found, Generated, Loading, Lowered, Macros, State};
 use crate::{debugger, EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, format, generate, highlight, interpret, lsp, process, query, rebuild, reduce, state};
 use dream_base::image::{self, Zone};
 use dream_base::{Diag, Hash128, SourceMap, Span};
@@ -13,7 +13,9 @@ use dream_obj::Target;
 use dream_prove::ledger::Ledger;
 use dream_store::{Kind, Store};
 use dream_thir::DefId;
+use std::fs::File;
 use std::mem::ManuallyDrop;
+use std::os::fd::FromRawFd;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
@@ -164,7 +166,11 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let mut store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
     let began = now();
     let build_key = if o.emit.is_empty() && o.engine != Engine::Interpreter && !o.count_checks && !o.validate && o.command != Command::Expand { fingerprint::build_key(o, &project.file, &output) } else { None };
-    if let (Some(store), Some(key)) = (&store, build_key)
+    let (always, refresh) = match std::env::var_os(REFRESH) {
+        Some(when) if when == ALWAYS => (true, None),
+        refresh => (false, refresh),
+    };
+    if let (Some(store), Some(key), None) = (&store, build_key, &refresh)
         && let Some(shown) = fingerprint::current(store, key)
         && (o.command != Command::Fix || shown.text.is_empty())
     {
@@ -181,10 +187,17 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::std)? };
     let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| o.engine == Engine::Fast || generate::opt_options(o).are_plain()).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
     let ledger = project.modules_root.join("dream.assume");
+    let (output, ledger_kept) = match refresh {
+        Some(_) => {
+            dream_base::system::give_way();
+            (PathBuf::from("/dev/null"), None)
+        }
+        None => (output, Some(&*ledger)),
+    };
     let whole = unsafe {
         let asked = std::env::var_os(WHOLE_BUILD).is_some();
         std::env::remove_var(WHOLE_BUILD);
-        asked
+        asked || refresh.is_some()
     };
     if let (Some(place), true, false) = (&place, store.is_some(), whole)
         && let Some(restart) = process::restart_with(WHOLE_BUILD)
@@ -199,7 +212,13 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
                 let job = rebuild::Job { o, project: &project, ledger: Some(&ledger), store: store.as_ref(), output: &output };
                 let Some(built) = rebuild::rebuild(&job, &mut *state, timings, &mut stamps)? else { return Err(process::start_over(WHOLE_BUILD)) };
                 stamps.extend(state.loaded.sources.package.stamps());
-                return finish(o, built, store.take().unwrap(), build_key, stamps, &ledger, read, began);
+                let succeeded = !matches!(built, Built::Nothing);
+                let is_far = state.is_far(began, succeeded);
+                let built = finish(o, built, store.take().unwrap(), build_key, stamps, &ledger, read, began)?;
+                if (is_far || always) && let Some(next) = place.reserve_next() {
+                    process::start_beside(REFRESH, if succeeded { SUCCESS } else { "" }, next);
+                }
+                return Ok(built);
             }
         }
     }
@@ -237,17 +256,29 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let read = Stamp::of(&ledger);
     let mut results = None;
     let whole = Whole { o, tested: files.len(), loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some(), shows_at_once: true };
-    let built = whole.build(&ledger, library.checked, judge, timings, found, &mut results);
+    let built = whole.build(ledger_kept, library.checked, judge, timings, found, &mut results);
     let Some(store) = store else { return built };
+    if refresh.as_ref().is_some_and(|wanted| wanted == SUCCESS && matches!(built, Err(_) | Ok(Built::Nothing))) {
+        return built;
+    }
+    let (built, store) = if refresh.is_some() { (built, None) } else { (built, Some(store)) };
     let stamps = loaded.stamps.iter().cloned().chain(loaded.sources.package.stamps()).collect();
-    let built = finish(o, built?, store, build_key, stamps, &ledger, read, began)?;
+    let built = match store {
+        Some(store) => finish(o, built?, store, build_key, stamps, &ledger, read, began)?,
+        None => built?,
+    };
     if let (Some(results), Some(place), false) = (results, place, diagnostics::found_internal_error()) {
         let Results { checked, found, left_out, borrows, proofs, lowered } = results;
         let (more, missed) = checked.looked_into();
         let macros = Macros { looked_into: [&expanded.looked_into[..], more].concat(), missed: expanded.missed || missed, read: expanded.looked_up, ..Macros::default() };
         loaded.sources.package.forget_contents();
-        let state = State { loaded, checked, first_file: main, names, macros, outlines: vec![], found, left_out, borrows, proofs, lowered, began };
-        timings.phase("keep", || place.save(state, o.command != Command::Build, |state| rebuild::try_out(o, &project, state)));
+        let state = State { loaded, checked, first_file: main, names, macros, outlines: vec![], found, left_out, borrows, proofs, lowered, began, took: now().saturating_sub(began), edited: Edited::default() };
+        let try_out = |state: &mut State| rebuild::try_out(o, &project, state);
+        if refresh.is_some() {
+            place.save_next(unsafe { File::from_raw_fd(0) }, state, try_out);
+            std::process::exit(0);
+        }
+        timings.phase("keep", || place.save(state, o.command != Command::Build, try_out));
     }
     Ok(built)
 }
@@ -257,6 +288,9 @@ pub fn now() -> Duration {
 }
 
 const WHOLE_BUILD: &str = "DREAM_WHOLE_BUILD";
+const REFRESH: &str = "DREAM_REFRESH";
+const SUCCESS: &str = "success";
+const ALWAYS: &str = "always";
 
 #[allow(clippy::too_many_arguments)]
 fn finish(o: &Options, built: Built, store: Store, key: Option<Hash128>, mut stamps: Vec<Stamp>, ledger: &Path, ledger_read: Stamp, began: Duration) -> Result<Built, String> {
@@ -359,7 +393,7 @@ pub struct Whole<'a> {
 }
 
 impl Whole<'_> {
-    fn build(&self, ledger: &Path, library: dream_sema::Known, mut judge: Judge, timings: &mut Timings, mut found: Found, results: &mut Option<Results>) -> Result<Built, String> {
+    fn build(&self, ledger: Option<&Path>, library: dream_sema::Known, mut judge: Judge, timings: &mut Timings, mut found: Found, results: &mut Option<Results>) -> Result<Built, String> {
         let Whole { o, tested, loaded, store, keep, .. } = *self;
         let sources = &loaded.sources;
         let first = judge.first;
@@ -401,7 +435,7 @@ impl Whole<'_> {
         );
         let Judged { failed, left_out } = judged.expect("everything was done");
         let timings = timings.into_inner();
-        let (built, lowered) = if failed || diagnostics::hold(keep_ledger(ledger, program, &found.assumptions, o)?, sources) { (Built::Nothing, Lowered::Nothing) } else { self.lower(program, sources, first, timings)? };
+        let (built, lowered) = if failed || diagnostics::hold(ledger.map_or(Ok(vec![]), |ledger| keep_ledger(ledger, program, &found.assumptions, o))?, sources) { (Built::Nothing, Lowered::Nothing) } else { self.lower(program, sources, first, timings)? };
         if keep {
             *results = Some(Results { checked, found, left_out, borrows, proofs, lowered });
         }

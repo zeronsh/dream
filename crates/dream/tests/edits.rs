@@ -199,6 +199,7 @@ fn edit_body(r: &mut Rng, text: &str) -> String {
     [&lines[..i], &[&line], &lines[i + 1..]].concat().join("\n")
 }
 
+const WITHOUT_MACROS: usize = 24;
 const NEW_ITEMS: [&str; 35] = [
     "fn new_#(a: u32) -> u32 { a +% # }",
     "pub fn new_#<T: Eq>(a: T, b: T) -> bool { a == b }",
@@ -220,6 +221,10 @@ const NEW_ITEMS: [&str; 35] = [
     "impl Clone for New# {\n    fn clone(self) -> New# { New# { a: self.a +% 1 } }\n}",
     "service Asks# {\n    fn ask(n: u32) -> u32\n}\nstruct Answers# {}\nimpl Asks# for Answers# {\n    fn ask(self, n: u32) -> u32 { n +% # }\n}\nfn new_#() -> u32 {\n    provide Asks# = Answers# {}\n    Asks#.ask(1)\n}",
     "trait New# {\n    fn new_#(self) -> u32 { # }\n}\nimpl<T: Clone> New# for Vec<T> {}\nfn makes_#(xs: Vec<u8>) -> u32 { xs.new_#() }",
+    "fn size_#() -> usize { # + 1 }",
+    "struct Room# { a: [u8; size_#() * 2] }",
+    "fn room_#() -> u8 {\n    let all = [7u8; size_#() + 1]\n    all[0]\n}",
+    "@derive(Debug, Eq)\nstruct Holds# { a: New#, b: Vec<u32> }",
     "comptime fn derive_new#(t: Type) -> Code { quote { impl $t { fn derived_#(self) -> u32 { # } } } }",
     "@derive(New#)\nstruct Derives# { a: u32 }",
     "macro made_#(input: Tokens) -> Code { quote { ($input) + # } }",
@@ -231,10 +236,6 @@ const NEW_ITEMS: [&str; 35] = [
     "macro kept_#(args: Tokens, item: Item) -> Item {\n    let table = Code.ident(\"Kept#\")\n    item.beside(quote { struct $table { n: u32 } })\n}",
     "@kept_#\nfn new_#() -> u32 { # }",
     "fn keeps_#() -> u32 { Kept# { n: # }.n }",
-    "fn size_#() -> usize { # + 1 }",
-    "struct Room# { a: [u8; size_#() * 2] }",
-    "fn room_#() -> u8 {\n    let all = [7u8; size_#() + 1]\n    all[0]\n}",
-    "@derive(Debug, Eq)\nstruct Holds# { a: New#, b: Vec<u32> }",
 ];
 
 fn declared_names(text: &str) -> Vec<&str> {
@@ -276,7 +277,8 @@ fn edit_items(r: &mut Rng, sources: &mut Sources) {
     };
     match r.below(16) {
         0 | 1 => {
-            let item = NEW_ITEMS[r.below(NEW_ITEMS.len())].replace('#', &r.below(4).to_string());
+            let some = if r.chance(70) { WITHOUT_MACROS } else { NEW_ITEMS.len() };
+            let item = NEW_ITEMS[r.below(some)].replace('#', &r.below(4).to_string());
             sources[file].1 = insert(r, &text, &item);
         }
         2 => sources[file].1 = without(picked),

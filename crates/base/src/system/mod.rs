@@ -7,7 +7,14 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 
+pub fn give_way() {
+    const THIS_PROCESS: i32 = 0;
+    const LEAST: i32 = 19;
+    unsafe { setpriority(THIS_PROCESS, 0, LEAST) };
+}
+
 unsafe extern "C" {
+    fn setpriority(which: i32, who: u32, priority: i32) -> i32;
     pub(crate) fn mmap(at: *mut u8, len: usize, protection: i32, flags: i32, file: i32, offset: i64) -> *mut u8;
     pub(crate) fn munmap(at: *mut u8, len: usize) -> i32;
 }

@@ -53,6 +53,14 @@ pub struct State {
     pub proofs: dream_prove::Kept,
     pub lowered: Lowered,
     pub began: Duration,
+    pub took: Duration,
+    pub edited: Edited,
+}
+
+#[derive(Default)]
+pub struct Edited {
+    pub items: usize,
+    pub bytes: usize,
 }
 
 #[derive(Default)]
@@ -114,6 +122,12 @@ impl State {
             Lowered::Program(generated) => generated.settle(),
         }
     }
+    pub fn is_far(&self, now: Duration, succeeded: bool) -> bool {
+        let pays = now.saturating_sub(self.began) > (self.took * WORTH_WAITING_FOR).min(LONGEST_WAIT);
+        let is_far = self.edited.items > MANY_ITEMS || self.edited.bytes > MANY_BYTES;
+        let is_broken = matches!(self.lowered, Lowered::Nothing);
+        pays && if succeeded { is_far || is_broken } else { is_far && is_broken }
+    }
     pub fn may_have_changed(&self, s: &Stamp) -> bool {
         !s.is_current() || s.state.is_some_and(|f| !f.is_settled(self.began))
     }
@@ -122,13 +136,24 @@ impl State {
 const UNPACKED_AT_ONCE: &str = "DREAM_UNPACKED_AT_ONCE";
 const PREFIX: &str = "state-";
 const OTHER_STATES: usize = 3;
+const MOST_BYTES: u64 = 512 << 20;
+const NEXT: &str = "next";
+const WORTH_WAITING_FOR: u32 = 20;
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+const MANY_ITEMS: usize = 8;
+const MANY_BYTES: usize = 64 << 10;
 
-fn forget_old_states(directory: &Path) {
+fn forget_old_states(directory: &Path, except: &Path) {
     let states = std::fs::read_dir(directory).into_iter().flatten().flatten().filter(|e| e.file_name().as_encoded_bytes().starts_with(PREFIX.as_bytes()));
-    let mut states: Vec<_> = states.filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+    let mut states: Vec<_> = states.filter_map(|e| e.metadata().ok().and_then(|m| Some((m.modified().ok()?, e.path(), m.len())))).filter(|s| s.1 != except).collect();
     states.sort();
-    let old = states.len().saturating_sub(OTHER_STATES);
-    states[..old].iter().for_each(|s| _ = std::fs::remove_file(&s.1));
+    let mut left = MOST_BYTES.saturating_sub(std::fs::metadata(except).map_or(0, |m| m.len()));
+    for (i, (_, path, len)) in states.into_iter().rev().enumerate() {
+        left = left.saturating_sub(len);
+        if i >= OTHER_STATES || left == 0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 fn gather<T: Clone>(x: &mut T) {
@@ -149,6 +174,7 @@ unsafe extern "C" {
 }
 const SHARED: i32 = 1;
 const EXCLUSIVE: i32 = 2;
+const WITHOUT_WAITING: i32 = 4;
 const UNLOCK: i32 = 8;
 const KEPT_FILE: i32 = 3;
 
@@ -179,11 +205,10 @@ impl Place {
         if image::current() != Zone::Kept {
             return;
         }
-        let state = Box::into_raw(Box::new(state));
         let directory = self.path.parent().expect("a state lies in a directory");
         let _ = std::fs::create_dir_all(directory);
         let _ = std::fs::remove_file(&self.path);
-        forget_old_states(directory);
+        forget_old_states(directory, &self.path);
         let Ok(file) = File::options().read(true).write(true).create_new(true).open(&self.path) else { return };
         if unsafe { flock(file.as_raw_fd(), EXCLUSIVE) } != 0 {
             return;
@@ -209,19 +234,45 @@ impl Place {
             }
             dream_base::system::close_files_from(KEPT_FILE + 1);
             let file: File = std::os::fd::FromRawFd::from_raw_fd(KEPT_FILE);
-            (*state).settle();
-            dream_base::alloc::wipe_freed();
-            match kept::write_state(&file, &self.belongs, state as usize) {
-                Ok(written) => {
-                    flock(file.as_raw_fd(), UNLOCK);
-                    written.note_what_is_near(&file, || try_out(&mut *state));
-                }
-                Err(_) => {
-                    let _ = file.set_len(0);
-                    let _ = std::fs::remove_file(&self.path);
-                }
-            }
+            self.write(&file, &self.path, state, try_out);
             _exit(0);
+        }
+    }
+
+    fn write(&self, file: &File, path: &Path, state: State, try_out: impl FnOnce(&mut State)) -> bool {
+        let state = Box::leak(Box::new(state));
+        state.settle();
+        dream_base::alloc::wipe_freed();
+        match kept::write_state(file, &self.belongs, &raw const *state as usize) {
+            Ok(written) => {
+                forget_old_states(path.parent().unwrap_or(Path::new(".")), path);
+                if path == self.path {
+                    unsafe { flock(file.as_raw_fd(), UNLOCK) };
+                }
+                written.note_what_is_near(file, || try_out(state));
+                true
+            }
+            Err(_) => {
+                let _ = file.set_len(0);
+                let _ = std::fs::remove_file(path);
+                false
+            }
+        }
+    }
+
+    fn next(&self) -> PathBuf {
+        self.path.with_extension(NEXT)
+    }
+
+    pub fn reserve_next(&self) -> Option<File> {
+        let file = File::options().read(true).write(true).create(true).truncate(false).open(self.next()).ok()?;
+        (unsafe { flock(file.as_raw_fd(), EXCLUSIVE | WITHOUT_WAITING) } == 0).then_some(file)
+    }
+
+    pub fn save_next(&self, file: File, state: State, try_out: impl FnOnce(&mut State)) {
+        let next = self.next();
+        if image::current() == Zone::Kept && file.set_len(0).is_ok() && self.write(&file, &next, state, try_out) {
+            let _ = std::fs::rename(&next, &self.path);
         }
     }
 }
