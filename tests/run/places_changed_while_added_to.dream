@@ -1,0 +1,32 @@
+@noinline
+fn small(k: u8) -> bool {
+    var x = k
+    if x >= 10 { return true }
+    x +%= {
+        x = 200
+        7
+    }
+    x < 17
+}
+
+@noinline
+fn read(xs: [i64; 4], k: usize) -> i64 {
+    var i = k
+    if i < 2 {
+        i += {
+            i = 1000000
+            1
+        }
+        return xs[i]
+    }
+    0
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len - args.len
+    Out.println("{small(n as u8)}")
+    Out.println("{read([1, 2, 3, 4], n + 2)}")
+    Out.println("{read([1, 2, 3, 4], n)}")
+}

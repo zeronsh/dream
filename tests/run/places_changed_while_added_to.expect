@@ -1,0 +1,6 @@
+== exit 101
+== stderr panic: index out of bounds at
+== stderr places_changed_while_added_to.dream:20:
+== stdout
+false
+0

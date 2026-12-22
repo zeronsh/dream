@@ -456,26 +456,6 @@ impl<'a, 'p> Exec<'a, 'p> {
         });
         Some((v, l, h, n))
     }
-    fn assign(&mut self, place: ExprId, f: impl FnOnce(&mut Self, Option<&Place>, T) -> T) -> T {
-        let p = self.place(place);
-        if self.dead {
-            return JUNK;
-        }
-        let old = match &p {
-            Some(p) => self.o.read(&self.fr, p),
-            None => ev!(self, place),
-        };
-        let v = f(self, p.as_ref(), old);
-        if self.dead {
-            return JUNK;
-        }
-        if let Some(p) = &p {
-            self.o.write(&mut self.fr, p, v);
-        }
-        self.flush();
-        self.o.unit()
-    }
-
     pub fn ex(&mut self, e: ExprId) -> T {
         let b = self.fr.body;
         let x = b.exprs[e];
@@ -868,10 +848,24 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
             ExprKind::AssignOp { op, ov, place, value } => {
                 let t = self.fr.ty(place);
-                self.assign(place, |s, _, old| {
-                    let v = ev!(s, value);
-                    s.operate(e, op, ov, old, v, t, t)
-                })
+                let p = self.place(place);
+                if self.dead {
+                    return JUNK;
+                }
+                let by = ev!(self, value);
+                let old = match &p {
+                    Some(p) => self.o.read(&self.fr, p),
+                    None => ev!(self, place),
+                };
+                let v = self.operate(e, op, ov, old, by, t, t);
+                if self.dead {
+                    return JUNK;
+                }
+                if let Some(p) = &p {
+                    self.o.write(&mut self.fr, p, v);
+                }
+                self.flush();
+                self.o.unit()
             }
         }
     }
