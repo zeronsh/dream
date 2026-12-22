@@ -47,6 +47,7 @@ struct Affinity {
     a: u32,
     b: u32,
     weight: f32,
+    firm: bool,
 }
 
 struct Unit {
@@ -137,7 +138,7 @@ impl Colorer<'_> {
                         let each = 0.9 / o.arg.count_ones() as f32;
                         for j in 0..ins.nuses as usize {
                             if o.arg >> j & 1 != 0 && self.p.op_frag[base + nd + j] != MEM {
-                                aff.push(Affinity { a: self.p.op_frag[base + nd + j], b: self.p.op_frag[base + k], weight: w * each });
+                                aff.push(Affinity { a: self.p.op_frag[base + nd + j], b: self.p.op_frag[base + k], weight: w * each, firm: true });
                             }
                         }
                     }
@@ -146,7 +147,7 @@ impl Colorer<'_> {
                     for j in 0..ins.nuses as usize {
                         let u = self.p.op_frag[base + 1 + j];
                         if u != MEM && ops[0].con == Con::Reg {
-                            aff.push(Affinity { a: u, b: self.p.op_frag[base], weight: if ins.op == Op::Copy { w } else { w * 0.3 } });
+                            aff.push(Affinity { a: u, b: self.p.op_frag[base], weight: if ins.op == Op::Copy { w } else { w * 0.3 }, firm: ins.op == Op::Copy });
                         }
                     }
                 }
@@ -165,7 +166,7 @@ impl Colorer<'_> {
                     };
                     if let Some(&(_, a)) = from.iter().find(|e| e.0 == src) {
                         self.hot[a as usize] = self.hot[a as usize].max(if src == v { 0.0 } else { w });
-                        aff.push(Affinity { a, b: t, weight: if src == v { w * 1.1 } else { w } });
+                        aff.push(Affinity { a, b: t, weight: if src == v { w * 1.1 } else { w }, firm: true });
                     }
                 }
             }
@@ -198,7 +199,7 @@ impl Colorer<'_> {
     }
 
     fn coalesce(&mut self, aff: &[Affinity]) {
-        let mut order: Vec<u32> = (0..aff.len() as u32).collect();
+        let mut order: Vec<u32> = (0..aff.len() as u32).filter(|i| aff[*i as usize].firm).collect();
         order.sort_by(|a, b| aff[*b as usize].weight.total_cmp(&aff[*a as usize].weight));
         for i in order {
             let a = &aff[i as usize];

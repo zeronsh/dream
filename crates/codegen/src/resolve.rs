@@ -240,36 +240,102 @@ impl Resolver<'_> {
     fn edge_moves(&mut self) {
         let f = self.f;
         self.out.edges = vec![(0, 0); f.succs.raw.len()];
+        let mut hoisted: Vec<(u32, Vec<Step>)> = vec![];
         for (b, d) in f.blocks.iter_enumerated() {
-            for k in d.succs.range() {
-                let s = f.succs.raw[k];
-                let t = &f.blocks[s.block];
-                let (end, start) = (2 * d.insts.end - 1, 2 * t.insts.start);
-                let params = &f.regs[t.params];
-                let args = &f.regs[s.args];
-                let locate = |v: VReg| match self.p.exit[b.0 as usize].iter().find(|e| e.0 == v) {
-                    Some(&(_, frag)) => Loc::Reg(self.c.at(frag, end)),
-                    None => self.memory(v),
-                };
-                let mut group = vec![];
-                for &(v, frag) in &self.p.entry[s.block.0 as usize] {
-                    let src = match params.iter().position(|p| *p == v) {
-                        Some(k) => args[k],
-                        None => v,
-                    };
-                    group.push(self.step(v, Loc::Reg(self.c.at(frag, start)), locate(src)));
-                }
-                for (&p, &a) in params.iter().zip(args) {
-                    if self.p.born_in_memory[p.0 as usize] {
-                        group.push(self.step(p, self.memory(p), locate(a)));
-                    }
-                }
-                let busy = self.c.occ[end as usize] | self.c.occ[start as usize];
+            let mut edges: Vec<(usize, u32, Vec<Step>)> = d.succs.range().map(|k| self.edge(b, k)).collect();
+            if d.succs.range().len() == 2 {
+                self.hoist(d, &mut edges, &mut hoisted);
+            }
+            for (k, _, steps) in edges {
                 let from = self.out.steps.len() as u32;
-                self.sequence(group, busy);
+                self.out.steps.extend(steps);
                 self.out.edges[k] = (from, self.out.steps.len() as u32);
             }
         }
+        for (at, steps) in hoisted {
+            let k = self.out.before.partition_point(|b| b.0 < at);
+            let from = self.out.steps.len() as u32;
+            if self.out.before.get(k).is_some_and(|b| b.0 == at) {
+                let (_, a, b) = self.out.before[k];
+                self.out.steps.extend_from_within(a as usize..b as usize);
+                self.out.steps.extend(steps);
+                self.out.before[k] = (at, from, self.out.steps.len() as u32);
+            } else {
+                self.out.steps.extend(steps);
+                self.out.before.insert(k, (at, from, self.out.steps.len() as u32));
+            }
+        }
+    }
+
+    fn edge(&mut self, b: MBlock, k: usize) -> (usize, u32, Vec<Step>) {
+        let f = self.f;
+        let s = f.succs.raw[k];
+        let t = &f.blocks[s.block];
+        let (end, start) = (2 * f.blocks[b].insts.end - 1, 2 * t.insts.start);
+        let params = &f.regs[t.params];
+        let args = &f.regs[s.args];
+        let locate = |v: VReg| match self.p.exit[b.0 as usize].iter().find(|e| e.0 == v) {
+            Some(&(_, frag)) => Loc::Reg(self.c.at(frag, end)),
+            None => self.memory(v),
+        };
+        let mut group = vec![];
+        for &(v, frag) in &self.p.entry[s.block.0 as usize] {
+            let src = match params.iter().position(|p| *p == v) {
+                Some(k) => args[k],
+                None => v,
+            };
+            group.push(self.step(v, Loc::Reg(self.c.at(frag, start)), locate(src)));
+        }
+        for (&p, &a) in params.iter().zip(args) {
+            if self.p.born_in_memory[p.0 as usize] {
+                group.push(self.step(p, self.memory(p), locate(a)));
+            }
+        }
+        let needs = group.iter().fold(0, |m, s| if let Loc::Reg(r) = s.src { m | 1 << r.0 } else { m });
+        let busy = self.c.occ[end as usize] | self.c.occ[start as usize];
+        let from = self.out.steps.len();
+        self.sequence(group, busy);
+        (k, needs, self.out.steps.split_off(from))
+    }
+
+    fn hoist(&self, d: &MBlockData, edges: &mut [(usize, u32, Vec<Step>)], out: &mut Vec<(u32, Vec<Step>)>) {
+        let f = self.f;
+        let branch = d.insts.end - 1;
+        if f.insts[branch as usize].op != Op::Jcc {
+            return;
+        }
+        let mut moved = vec![];
+        while let (Some(a), Some(b)) = (edges[0].2.first(), edges[1].2.first()) {
+            if (a.swap, a.dst, a.src, a.class) != (b.swap, b.dst, b.src, b.class) || !a.dst.is_reg() {
+                break;
+            }
+            let bytes = a.bytes.max(b.bytes);
+            edges[1].2.remove(0);
+            moved.push(Step { bytes, ..edges[0].2.remove(0) });
+        }
+        if moved.is_empty() {
+            let likely = if f.succs.raw[edges[0].0].prob >= f.succs.raw[edges[1].0].prob { 0 } else { 1 };
+            let needed_elsewhere = edges[1 - likely].1;
+            let steps = &mut edges[likely].2;
+            let n = steps.iter().take_while(|s| !s.swap && matches!(s.dst, Loc::Reg(r) if needed_elsewhere >> r.0 & 1 == 0)).count();
+            if n == steps.len() {
+                moved.append(steps);
+            }
+        }
+        if moved.is_empty() {
+            return;
+        }
+        let mut at = branch;
+        let first = d.insts.start;
+        if branch > first && self.out.before.binary_search_by_key(&branch, |b| b.0).is_err() {
+            let test = &f.insts[branch as usize - 1];
+            let touched = test.range().fold(0u32, |m, j| if let Loc::Reg(r) = self.out.loc[j] { m | 1 << r.0 } else { m });
+            let clash = moved.iter().any(|s| matches!(s.dst, Loc::Reg(r) if touched >> r.0 & 1 != 0) || s.swap);
+            if test.ndefs == 0 && matches!(test.op, Op::Cmp | Op::CmpImm | Op::MCmp | Op::Test | Op::TestImm | Op::Bt | Op::BtImm | Op::VCmp) && !clash {
+                at = branch - 1;
+            }
+        }
+        out.push((at, moved));
     }
 
     fn sequence(&mut self, mut m: Vec<Step>, busy: u32) {
