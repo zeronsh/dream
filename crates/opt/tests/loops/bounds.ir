@@ -139,3 +139,48 @@ b1(v7: i64, v12: i64):
 b2:
   ret v14
 }
+
+func @claims_of_a_dead_remainder(v0: ptr nonnull deref 256 align 32) export {
+  alias a0 domain 7 class 3
+  alias a1 domain 7 class 4
+b0:
+  v1 = iconst.i64 0
+  v2 = addr v0 + 64
+  v3 = iconst.i64 1
+  v4 = iconst.i64 32
+  v5 = iconst.i64 4
+  jump b1(v1)
+b1(v6: i64):
+  jump b2(v1)
+b2(v7: i64):
+  v8 = addr v0 + v7 * 2 + 0
+  v9 = load.i16 v8 + 0 align 2 alias a0
+  store v9, v2 + 0 align 1 alias a1
+  v10 = add v7, v3
+  v11 = cmp.ult v10, v4
+  br v11, b2(v10), b3
+b3:
+  v12 = add v6, v3
+  v13 = cmp.ult v12, v5
+  br v13, b1(v12), b4
+b4:
+  ret
+}
+
+func @narrow_sum_checked(v0: i64, v1: i32) -> i32 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i32 1
+  v4 = iconst.i64 1
+  jump b1(v2, v3)
+b1(v5: i64, v6: i32):
+  v7 = cmp.ult v5, v0
+  br v7, b2, b3
+b2:
+  v8 = ck.uadd v6, v1
+  v9 = ck.sadd v6, v3
+  v10 = add v5, v4
+  jump b1(v10, v9)
+b3:
+  ret v6
+}

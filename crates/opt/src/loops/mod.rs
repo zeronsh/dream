@@ -6,6 +6,7 @@ pub mod edit;
 pub mod licm;
 pub mod poly;
 pub mod scev;
+pub mod unroll;
 
 use crate::pm::{Body, Change, Pass};
 use dream_base::FxHashSet;
@@ -34,6 +35,11 @@ pub fn main(f: &mut Function, m: &Module) -> bool {
     if bounds::split(f, &mut done) {
         c = true;
         canon::simplify(f);
+    }
+    if unroll::full(f) {
+        c = true;
+        canon::run(f);
+        licm::run(f, m);
     }
     c
 }

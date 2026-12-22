@@ -10,7 +10,32 @@ b1(v5: i64):
   v6 = ck.usub v5, v2
   v7 = add v5, v3
   v8 = cmp.ne v7, v4
-  br v8, b1(v7), b2
-b2:
+  jump b2(v7)
+b2(v9: i64):
+  v10 = ck.usub v9, v2
+  v11 = add v9, v3
+  v12 = cmp.ne v11, v4
+  jump b3(v11)
+b3(v13: i64):
+  v14 = ck.usub v13, v2
+  v15 = add v13, v3
+  v16 = cmp.ne v15, v4
+  jump b4(v15)
+b4(v17: i64):
+  v18 = ck.usub v17, v2
+  v19 = add v17, v3
+  v20 = cmp.ne v19, v4
+  jump b5(v19)
+b5(v21: i64):
+  v22 = ck.usub v21, v2
+  v23 = add v21, v3
+  v24 = cmp.ne v23, v4
+  jump b6(v23)
+b6(v25: i64):
+  v26 = ck.usub v25, v2
+  v27 = add v25, v3
+  v28 = cmp.ne v27, v4
+  jump b7
+b7:
   ret v0
 }

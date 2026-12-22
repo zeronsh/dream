@@ -4,6 +4,7 @@ use super::edit::*;
 use super::licm::finite;
 use super::poly::Poly;
 use super::scev::*;
+use super::unroll::{factor, follow, replicate};
 use crate::clone::Cloner;
 use dream_base::{FxHashSet, Span};
 use dream_ir::cfg::LoopId;
@@ -157,7 +158,7 @@ fn conditions(f: &mut Function, pre: Block, safe: &Safe, trip: &Trip, span: Span
 
 pub fn split(f: &mut Function, skip: &mut FxHashSet<Block>) -> bool {
     let n = Nest::compute(f);
-    let mut work: Vec<(LoopId, Survey)> = vec![];
+    let mut work: Vec<(LoopId, Survey, usize)> = vec![];
     {
         let mut s = Scev::new(f, &n);
         for l in n.loops.loops.ids() {
@@ -170,25 +171,23 @@ pub fn split(f: &mut Function, skip: &mut FxHashSet<Block>) -> bool {
             s.focus(l);
             let Some(v) = survey(&mut s, l) else { continue };
             let gain = v.items.iter().filter(|x| x.safe.limit().is_some()).count();
-            if gain == 0 || v.items.iter().any(|x| matches!(x.safe, Safe::Always)) && gain == 0 {
-                continue;
-            }
             let Some((_, trip)) = &v.trip else { continue };
-            if trip.known.is_some_and(|k| k < 8) {
+            let copies = if v.items.len() == gain && !v.barrier { factor(f, &n, l, &v.items.iter().map(|x| x.inst).collect::<Vec<_>>()) } else { 1 };
+            if gain == 0 && copies == 1 || trip.known.is_some_and(|k| k < 8.max(3 * copies as u64)) {
                 continue;
             }
-            work.push((l, v));
+            work.push((l, v, copies));
         }
     }
-    for (l, v) in &work {
-        let header = split_loop(f, &n, *l, v);
+    for (l, v, copies) in &work {
+        let header = split_loop(f, &n, *l, v, *copies);
         skip.insert(v.shape.header);
         skip.remove(&header);
     }
     !work.is_empty()
 }
 
-fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey) -> Block {
+fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey, copies: usize) -> Block {
     let sh = &v.shape;
     let h = sh.header;
     let span = f.blocks[sh.latch].term_span;
@@ -203,8 +202,11 @@ fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey) -> Block {
         let room = e.bini(BinOp::Add, room, -1);
         count = e.bin(BinOp::UMin, count, room);
     }
-    let few = e.iconst(Type::I64, 4);
+    let few = e.iconst(Type::I64, 4.max(copies as i64));
     let ok = e.cmp(Cc::Uge, count, few);
+    if copies > 1 {
+        count = e.bini(BinOp::And, count, -(copies as i64));
+    }
     e.append_to(sh.pre);
     let mut cl = Cloner::default();
     cl.region(f, &n.loops.loops[l].blocks);
@@ -214,6 +216,10 @@ fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey) -> Block {
         unchecked(f, twin[at]);
     }
     let (ch, latch) = (cl.block(h), cl.block(sh.latch));
+    if !at_latch && let Term::Br { then, els, .. } = f.blocks[cl.block(*counted)].term {
+        let stays = cl.blocks.values().any(|b| *b == then.block);
+        f.blocks[cl.block(*counted)].term = Term::Jump(if stays { then } else { els });
+    }
     let latch = if at_latch || matches!(f.blocks[latch].term, Term::Jump(_)) {
         latch
     } else {
@@ -255,9 +261,13 @@ fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey) -> Block {
     let params: Vec<Value> = tys.iter().map(|t| f.add_param(rest, *t)).collect();
     let exit = at_latch.then(|| sh.exits.iter().find(|x| x.0 == sh.latch).unwrap().1);
     let outs = exit.map(|x| edge_args(f, latch, x).to_vec());
+    let mut carried = back.clone();
+    carried.extend(outs.iter().flatten());
+    let arrived: Vec<Value> = carried.iter().map(|v| f.add_param(middle, f.ty(*v))).collect();
+    let outs = outs.map(|_| arrived[back.len()..].to_vec());
     let mut e = Emit::new(f, span);
-    let (t, m) = (e.target(ch, &again), e.target(middle, &[]));
-    let to_rest = e.target(rest, &back);
+    let (t, m) = (e.target(ch, &again), e.target(middle, &carried));
+    let to_rest = e.target(rest, &arrived[..back.len()]);
     let into = e.target(h, &params);
     let (go, stay) = (e.target(ch, &first), e.target(rest, &entry));
     let done = exit.zip(outs).map(|(x, a)| e.target(x, &a));
@@ -273,6 +283,17 @@ fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey) -> Block {
     };
     for b in [rest, middle, latch] {
         f.blocks[b].term_span = span;
+    }
+    if copies > 1 {
+        let mut blocks: Vec<Block> = n.loops.loops[l].blocks.iter().map(|b| cl.block(*b)).collect();
+        if !blocks.contains(&latch) {
+            blocks.push(latch);
+        }
+        let made = replicate(f, &blocks, ch, latch, copies, n.loops.loops[l].depth);
+        let latches: Vec<Block> = std::iter::once(latch).chain(made.iter().map(|c| c.block(latch))).collect();
+        for b in &latches[..copies - 1] {
+            follow(f, *b, |t| t != middle);
+        }
     }
     ch
 }

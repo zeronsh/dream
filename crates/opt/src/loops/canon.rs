@@ -14,13 +14,30 @@ struct Canon<'a> {
     changed: bool,
 }
 
+fn fold_branches(f: &mut Function, cfg: &Cfg) -> bool {
+    let mut changed = false;
+    for &b in &cfg.rpo {
+        if let Term::Br { cond, then, els, .. } = f.blocks[b].term
+            && let Some(c) = const_cond(f, cond)
+        {
+            f.blocks[b].term = Term::Jump(if c { then } else { els });
+            changed = true;
+        }
+    }
+    changed
+}
+
 pub fn run(f: &mut Function) -> bool {
-    let cfg = Cfg::compute(f);
+    let mut cfg = Cfg::compute(f);
+    let folded = fold_branches(f, &cfg);
+    if folded {
+        cfg = Cfg::compute(f);
+    }
     let loops = Loops::compute(f, &cfg);
     if loops.loops.is_empty() {
-        return false;
+        return folded;
     }
-    let mut c = Canon { f, loops, preds: edges(&cfg), ends: vec![], changed: false };
+    let mut c = Canon { f, loops, preds: edges(&cfg), ends: vec![], changed: folded };
     c.entries_and_latches();
     c.rotate();
     let mut changed = c.changed;

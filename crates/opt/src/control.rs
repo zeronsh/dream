@@ -629,7 +629,8 @@ fn form_switches(body: &mut Body) -> Change {
         }
         for a in absorbed {
             gone.insert(a.0 as usize);
-            f.blocks[a].insts.clear();
+            let tests = std::mem::take(&mut f.blocks[a].insts);
+            f.blocks[b].insts.extend(tests);
             f.blocks[a].term = Term::Unreachable;
         }
         let cases = f.cases.extend(cases);

@@ -1,0 +1,216 @@
+use super::edit::*;
+use super::scev::*;
+use crate::clone::Cloner;
+use dream_base::{FxHashMap, FxHashSet};
+use dream_ir::cfg::LoopId;
+use dream_ir::*;
+
+const FULL_SIZE: usize = 128;
+const FULL_VECTOR_SIZE: usize = 256;
+const FULL_CALL_SIZE: usize = 48;
+const MAX_COPIES: u64 = 64;
+const PARTIAL_SIZE: usize = 48;
+const PARTIAL_FACTOR: usize = 4;
+const ISSUE_WIDTH: usize = 5;
+const FRESH_CLASSES: usize = 256;
+
+fn weight(f: &Function, i: InstId) -> usize {
+    match f.insts[i].op {
+        Inst::Iconst(..) | Inst::Fconst(..) | Inst::Vconst(..) | Inst::Addr { .. } | Inst::SlotAddr(..) | Inst::GlobalAddr(..) | Inst::Assume(_) | Inst::Valid(..) | Inst::Nop | Inst::Cast(CastOp::PtrToInt | CastOp::IntToPtr, ..) => 0,
+        Inst::Call(..) | Inst::Syscall(_) => 8,
+        Inst::Ck(..) => 2,
+        _ => 1,
+    }
+}
+
+fn mem_of(op: &mut Inst) -> Option<&mut Mem> {
+    match op {
+        Inst::Load(.., m) | Inst::Store(.., m) => Some(m),
+        _ => None,
+    }
+}
+
+struct Copies<'a> {
+    depth: u32,
+    used: &'a [AliasId],
+}
+impl Copies<'_> {
+    fn local(&self, f: &Function, a: AliasId) -> bool {
+        f.alias_chain(a).any(|c| c.depth >= self.depth)
+    }
+    fn outer(&self, f: &Function, mut a: AliasId) -> AliasId {
+        while a.is_some() && self.local(f, a) {
+            a = f.alias[a].parent;
+        }
+        a
+    }
+    fn fresh(&self, f: &mut Function, a: AliasId, map: &mut FxHashMap<AliasId, AliasId>, domains: &mut FxHashMap<u32, u32>) -> AliasId {
+        if a.is_none() || !self.local(f, a) {
+            return a;
+        }
+        if let Some(b) = map.get(&a) {
+            return *b;
+        }
+        let c = f.alias[a];
+        let parent = self.fresh(f, c.parent, map, domains);
+        let domain = if c.depth >= self.depth {
+            let next = f.alias.iter().map(|c| c.domain + 1).max().unwrap_or(0);
+            *domains.entry(c.domain).or_insert(next)
+        } else {
+            c.domain
+        };
+        let b = f.alias.push(AliasClass { domain, parent, ..c });
+        map.insert(a, b);
+        b
+    }
+    fn renew(&self, f: &mut Function, blocks: &[Block], copies: usize) {
+        let renew = self.used.iter().any(|a| self.local(f, *a));
+        if !renew {
+            return;
+        }
+        let few = copies * self.used.len() <= FRESH_CLASSES;
+        let (mut map, mut domains) = (FxHashMap::default(), FxHashMap::default());
+        for b in blocks {
+            for k in 0..f.blocks[*b].insts.len() {
+                let i = f.blocks[*b].insts[k];
+                let mut op = f.insts[i].op;
+                if let Some(m) = mem_of(&mut op) {
+                    m.alias = if few { self.fresh(f, m.alias, &mut map, &mut domains) } else { self.outer(f, m.alias) };
+                }
+                f.insts[i].op = op;
+            }
+        }
+    }
+}
+
+pub fn replicate(f: &mut Function, blocks: &[Block], header: Block, latch: Block, copies: usize, depth: u32) -> Vec<Cloner> {
+    let mut used: Vec<AliasId> = vec![];
+    for b in blocks {
+        for i in &f.blocks[*b].insts {
+            let mut op = f.insts[*i].op;
+            used.extend(mem_of(&mut op).map(|m| m.alias).filter(|a| a.is_some()));
+        }
+    }
+    used.sort_unstable();
+    used.dedup();
+    let renewal = Copies { depth, used: &used };
+    let mut out = vec![];
+    for _ in 1..copies {
+        let mut c = Cloner::default();
+        c.region(f, blocks);
+        let cloned: Vec<Block> = blocks.iter().map(|b| c.block(*b)).collect();
+        renewal.renew(f, &cloned, copies);
+        out.push(c);
+    }
+    let ends: Vec<(Block, Block)> = std::iter::once((header, latch)).chain(out.iter().map(|c| (c.block(header), c.block(latch)))).collect();
+    for k in 0..ends.len() {
+        retarget(f, ends[k].1, ends[k].0, ends[(k + 1) % ends.len()].0);
+    }
+    out
+}
+
+pub fn follow(f: &mut Function, b: Block, taken: impl Fn(Block) -> bool) {
+    if let Term::Br { then, els, .. } = f.blocks[b].term {
+        f.blocks[b].term = Term::Jump(if taken(then.block) { then } else { els });
+    }
+}
+
+pub fn full(f: &mut Function) -> bool {
+    let n = Nest::compute(f);
+    let mut work: Vec<(LoopId, Block, usize)> = vec![];
+    {
+        let mut s = Scev::new(f, &n);
+        for l in n.loops.loops.ids() {
+            let Some(shape) = n.shape[l].clone() else { continue };
+            if !shape.innermost {
+                continue;
+            }
+            let insts = || n.loops.loops[l].blocks.iter().flat_map(|b| &f.blocks[*b].insts);
+            let size: usize = insts().map(|i| weight(f, *i)).sum();
+            if size > FULL_VECTOR_SIZE && !matches!(f.blocks[shape.latch].term, Term::Br { .. }) {
+                continue;
+            }
+            s.focus(l);
+            let trips = shape.exits.iter().filter_map(|e| Some((e.0, s.exit_trip(l, e.0)?.known?)));
+            let Some((at, k)) = trips.min_by_key(|t| t.1) else { continue };
+            let vector = insts().any(|i| f.insts[*i].first.is_some() && f.ty(f.insts[*i].first).is_vector());
+            let calls = insts().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_))) || n.loops.loops[l].blocks.iter().any(|b| matches!(f.blocks[*b].term, Term::Invoke { .. }));
+            let limit = if n.cold.contains(shape.header.0 as usize) {
+                0
+            } else if calls {
+                FULL_CALL_SIZE
+            } else if vector {
+                FULL_VECTOR_SIZE
+            } else {
+                FULL_SIZE
+            };
+            if k == 1 || k > 0 && k <= MAX_COPIES && size.saturating_sub(2) * k as usize <= limit {
+                work.push((l, at, k as usize));
+            }
+        }
+    }
+    for &(l, at, k) in &work {
+        let shape = n.shape[l].clone().unwrap();
+        let lp = &n.loops.loops[l];
+        let copies = replicate(f, &lp.blocks, shape.header, shape.latch, k, lp.depth);
+        let inside: FxHashSet<Block> = lp.blocks.iter().copied().chain(copies.iter().flat_map(|c| c.blocks.values().copied())).collect();
+        for j in 0..k {
+            let b = if j == 0 { at } else { copies[j - 1].block(at) };
+            follow(f, b, |t| inside.contains(&t) == (j + 1 < k));
+        }
+        if at != shape.latch {
+            let last = copies.last().map_or(shape.latch, |c| c.block(shape.latch));
+            f.blocks[last].term = Term::Unreachable;
+        }
+    }
+    !work.is_empty()
+}
+
+pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId]) -> usize {
+    let lp = &n.loops.loops[l];
+    let shape = n.shape[l].as_ref().unwrap();
+    if lp.blocks.len() > 3 {
+        return 1;
+    }
+    let insts: Vec<InstId> = lp.blocks.iter().flat_map(|b| f.blocks[*b].insts.iter().copied()).filter(|i| !matches!(f.insts[*i].op, Inst::Check(..)) || !removed.contains(i)).collect();
+    if insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) | Inst::Check(..) | Inst::Ck(..))) {
+        return 1;
+    }
+    let size: usize = insts.iter().map(|i| weight(f, *i)).sum();
+    let mut depth: FxHashMap<Value, usize> = FxHashMap::default();
+    let next = edge_args(f, shape.latch, shape.header);
+    let params = &f.blocks[shape.header].params;
+    params.iter().for_each(|p| {
+        depth.insert(*p, 0);
+    });
+    for i in &insts {
+        let mut d: Option<usize> = None;
+        f.operands(&f.insts[*i].op, |v| {
+            if let Some(x) = depth.get(&v) {
+                d = Some(d.map_or(*x, |d| d.max(*x)));
+            }
+        });
+        let latency = match f.insts[*i].op {
+            Inst::Load(..) => 4,
+            Inst::Bin(BinOp::Mul, ..) | Inst::Fma(..) => 3,
+            Inst::Bin(o, ..) if o.is_div() || o == BinOp::FDiv => 10,
+            Inst::Bin(o, ..) if o.is_float() => 3,
+            _ => weight(f, *i),
+        };
+        if let Some(d) = d {
+            f.insts[*i].results().for_each(|r| {
+                depth.insert(r, d + latency);
+            });
+        }
+    }
+    let critical = next.iter().map(|v| depth.get(v).copied().unwrap_or(0)).max().unwrap_or(0);
+    let cycles = (size + ISSUE_WIDTH).div_ceil(ISSUE_WIDTH);
+    if critical >= cycles.max(2) {
+        return 1;
+    }
+    let mut u = PARTIAL_FACTOR;
+    while u > 1 && u * size > PARTIAL_SIZE {
+        u /= 2;
+    }
+    u
+}

@@ -67,10 +67,15 @@ fn collect_writes(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Writes> {
     Some(w)
 }
 
+fn speculative(mem: Mem) -> Mem {
+    Mem { align_log2: 0, flags: mem.flags & !Mem::INVARIANT, alias: AliasId::NONE }
+}
+
 fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
     let shape = n.shape[l].clone().unwrap();
     let blocks = n.loops.loops[l].blocks.clone();
     let mut moved: Vec<(Block, InstId)> = vec![];
+    let mut speculated: Vec<InstId> = vec![];
     let mut out: BitSet = BitSet::new(f.values.len());
     {
         let mut s = Scev::new(f, n);
@@ -107,7 +112,7 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
                             let loc = alias.loc(&mut s, &a);
                             (must && ub_ok || ty.scalar() != Type::B1 && (mem.has(Mem::DEREF) || alias.dereferenceable(f, &loc))) && (loc.frozen || {
                                 let w = writes.get_or_insert_with(|| collect_writes(&mut s, alias, l));
-                                w.as_ref().is_some_and(|w| unwritten(f, alias, w, &loc))
+                                w.as_ref().is_some_and(|w| unwritten(f, n, l, alias, w, &loc))
                             })
                         }
                         Inst::Bin(o, _, d) if o.is_div() => must && ub_ok || f.as_iconst(d).is_some_and(|c| c != 0 && c != -1),
@@ -116,7 +121,7 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
                             must && ub_ok && {
                                 let locs: Vec<Loc> = a.iter().flatten().map(|a| alias.loc(&mut s, a)).collect();
                                 let w = writes.get_or_insert_with(|| collect_writes(&mut s, alias, l));
-                                w.as_ref().is_some_and(|w| locs.iter().all(|x| x.frozen || unwritten(f, alias, w, x)))
+                                w.as_ref().is_some_and(|w| locs.iter().all(|x| x.frozen || unwritten(f, n, l, alias, w, x)))
                             }
                         }
                         Inst::CycleCount => false,
@@ -127,6 +132,9 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
                         out.insert(r.0 as usize);
                     }
                     moved.push((b, i));
+                    if matches!(op, Inst::Load(..)) && !(must && ub_ok) {
+                        speculated.push(i);
+                    }
                     continue;
                 }
                 match op {
@@ -156,6 +164,11 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
     if moved.is_empty() {
         return false;
     }
+    for i in speculated {
+        if let Inst::Load(.., mem) = &mut f.insts[i].op {
+            *mem = speculative(*mem);
+        }
+    }
     let mut gone = BitSet::new(f.insts.len());
     let mut from: Vec<Block> = moved.iter().map(|x| x.0).collect();
     from.dedup();
@@ -177,14 +190,10 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
     true
 }
 
-fn unwritten(f: &Function, alias: &Alias, w: &Writes, l: &Loc) -> bool {
-    w.locs.iter().all(|x| alias.never_overlap(f, x, l) || !varying(x) && alias.disjoint_now(f, x, l))
+fn unwritten(f: &Function, n: &Nest, at: LoopId, alias: &Alias, w: &Writes, l: &Loc) -> bool {
+    w.locs.iter().all(|x| alias.never_overlap(f, x, l) || n.invariant(at, &x.addr) && n.invariant(at, &l.addr) && alias.disjoint_now(f, x, l))
         && w.opaque.iter().all(|op| !alias.opaque_touches(f, op, l).1)
         && w.invokes.iter().all(|(c, a)| !alias.call_touches(f, *c, *a, l).1)
-}
-
-fn varying(l: &Loc) -> bool {
-    !l.addr.all_factors(|x| !matches!(x.kind(), super::poly::FacKind::Iter(_)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -201,6 +210,7 @@ struct Cell {
     off: i32,
     mem: Mem,
     root: Root,
+    same_claims: bool,
     events: Vec<(Block, u32, Event)>,
 }
 
@@ -270,7 +280,7 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
             let addr = s.poly(ptr).plus(off as i64);
             if !cells.iter().any(|c| c.addr == addr && c.ty == ty) && cells.len() < 16 {
                 let root = alias.root.get(ptr).copied().unwrap_or(Root::Foreign);
-                cells.push(Cell { addr, ty, ptr, off, mem, root, events: vec![] });
+                cells.push(Cell { addr, ty, ptr, off, mem, root, same_claims: true, events: vec![] });
             }
         }
         if let Term::Invoke { callee, args, .. } = f.blocks[b].term {
@@ -295,12 +305,14 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
             let (b, k) = (o.0, o.1);
             let first = f.insts[f.blocks[b].insts[k as usize]].first;
             match o.3 {
-                Inst::Load(ty, ..) if ty == c.ty && ls.first().is_some_and(|x| x.addr == c.addr) => {
+                Inst::Load(ty, _, _, mem) if ty == c.ty && ls.first().is_some_and(|x| x.addr == c.addr) => {
+                    c.same_claims &= mem == c.mem;
                     hits += 1;
                     c.events.push((b, k, Event::Load(first)));
                     continue;
                 }
-                Inst::Store(v, _, _, _) if f.ty(v) == c.ty && ls.first().is_some_and(|x| x.addr == c.addr) => {
+                Inst::Store(v, _, _, mem) if f.ty(v) == c.ty && ls.first().is_some_and(|x| x.addr == c.addr) => {
+                    c.same_claims &= mem == c.mem;
                     hits += 1;
                     c.events.push((b, k, Event::Store(v)));
                     continue;
@@ -310,7 +322,7 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
             let (mut reads, mut writes) = (false, false);
             if let Effect::Access(acc) = &o.2 {
                 for (a, x) in acc.iter().flatten().zip(ls) {
-                    if alias.never_overlap(f, x, &me) || !varying(x) && !varying(&me) && alias.disjoint_now(f, x, &me) {
+                    if alias.never_overlap(f, x, &me) || n.invariant(l, &x.addr) && n.invariant(l, &me.addr) && alias.disjoint_now(f, x, &me) {
                         continue;
                     }
                     reads = true;
@@ -339,6 +351,7 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
 struct Flow {
     may: FxHashMap<Block, (bool, bool)>,
     has_store: bool,
+    guaranteed: bool,
 }
 
 impl Flow {
@@ -464,7 +477,7 @@ impl Flow {
                 return None;
             }
         }
-        Some(Flow { may, has_store })
+        Some(Flow { may, has_store, guaranteed })
     }
 }
 
@@ -483,6 +496,7 @@ fn apply(
     repl: &mut Subst,
 ) {
     let mem = Mem { flags: c.mem.flags & (Mem::DEREF | Mem::INVARIANT), ..c.mem };
+    let mem = if flow.guaranteed && c.same_claims { mem } else { speculative(mem) };
     let mut seq = inserts.values().map(|v| v.len() as u32).sum::<u32>();
     let mut place = |b: Block, at: u32, i: InstId| {
         seq += 1;

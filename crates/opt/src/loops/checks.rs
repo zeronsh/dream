@@ -53,7 +53,7 @@ pub fn stays_exact(s: &mut Scev, l: LoopId, a: Value, b: Value, op: CkOp, trip: 
         return Safe::Always;
     }
     let (x, y) = (s.ext(a, signed), s.ext(b, signed));
-    let sum = matches!(op, CkOp::UAdd).then(|| growing_sum(s, l, &x, &y, trip)).flatten();
+    let sum = (matches!(op, CkOp::UAdd) && ty.scalar_bits() == 64).then(|| growing_sum(s, l, &x, &y, trip)).flatten();
     if let Some(r) = sum {
         return r;
     }
