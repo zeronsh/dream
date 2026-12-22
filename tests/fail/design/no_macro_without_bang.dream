@@ -1,0 +1,5 @@
+macro one(input: Tokens) -> Code { quote { 1 } }
+
+fn main() {
+    let x = one("a")
+}

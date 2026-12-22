@@ -1,0 +1,13 @@
+service Log { fn warn(msg: str) }
+
+fn work()
+    needs Log
+{
+    Log.warn("x")
+}
+
+fn caller() {
+    work()
+}
+
+fn main() {}

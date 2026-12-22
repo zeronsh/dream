@@ -1,0 +1,8 @@
+fn both(mut a: [i64], b: [i64]) {
+    if a.len > 0 && b.len > 0 { a[0] = b[0] }
+}
+
+fn main() {
+    var xs = [1, 2, 3]
+    both(mut xs, xs)
+}

@@ -1,0 +1,45 @@
+struct Tree {
+    text: String
+    depth: usize = 0
+}
+
+impl Tree {
+    fn node(mut self, name: str, body: once fn(mut Tree))
+        needs Alloc
+    {
+        self.leaf(name)
+        self.depth += 1
+        body(mut self)
+        self.depth -= 1
+    }
+    fn leaf(mut self, name: str)
+        needs Alloc
+    {
+        for _ in 0..self.depth { self.text.push_str("  ") }
+        self.text.push_str(name)
+        self.text.push_str("\n")
+    }
+    fn pair(mut self, a: str, b: str)
+        needs Alloc
+    {
+        self.node(a) {
+            self.leaf(b)
+        }
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var t = Tree { text: "" }
+    let last = "end"
+    t.node("root") {
+        t.leaf("one")
+        t.node("two") {
+            t.leaf("three")
+            t.pair("x", "y")
+        }
+        t.node("four") |mut inner| { inner.leaf(last) }
+    }
+    Out.print(t.text)
+}

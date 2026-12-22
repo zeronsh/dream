@@ -1,0 +1,5 @@
+struct Queue {
+    job: fn() -> i64
+}
+
+fn main() {}

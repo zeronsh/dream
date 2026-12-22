@@ -1,0 +1,11 @@
+fn shown(x: i64) {
+    Out.println("{x}")
+}
+
+fn read(path: str) -> usize {
+    let file = Fs.open(path) else { return 0 }
+    Fs.close(move file)
+    1
+}
+
+fn main() {}

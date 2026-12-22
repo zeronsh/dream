@@ -1,0 +1,49 @@
+fn sort<T: Ord>(mut xs: [T])
+    ensures sorted(xs)
+    ensures permutation(old(xs), xs)
+{
+    for i in 1..xs.len
+        invariant sorted(xs[..i])
+        invariant permutation(old(xs), xs)
+    {
+        var j = i
+        while j > 0 && xs[j] < xs[j - 1]
+            invariant j <= i
+            invariant sorted(xs[..j])
+            invariant sorted(xs[j..i + 1])
+            invariant forall a in 0..j: forall b in j + 1..i + 1: xs[a] <= xs[b]
+            invariant permutation(old(xs), xs)
+        {
+            xs.swap(j - 1, j)
+            j -= 1
+        }
+    }
+}
+
+fn search<T: Ord>(xs: [T], key: T) -> Option<usize>
+    requires sorted(xs)
+    ensures result is Some(i) implies xs[i] == key
+{
+    var lo = 0
+    var hi = xs.len
+    while lo < hi
+        invariant hi <= xs.len
+    {
+        let mid = lo + (hi - lo) / 2
+        match xs[mid].cmp(key) {
+            Less => lo = mid + 1
+            Greater => hi = mid
+            Equal => return Some(mid)
+        }
+    }
+    None
+}
+
+fn main()
+    needs Out
+{
+    var items = [31, 42, 8, 15, 4, 23, 16]
+    sort(mut items)
+    let found = search(items, 42)
+    Out.println("{items:?} {found:?}")
+}

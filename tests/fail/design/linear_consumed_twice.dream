@@ -1,0 +1,10 @@
+linear struct File { fd: i32 }
+
+fn open() -> File { File { fd: 3 } }
+fn close(move f: File) { let File { fd } = move f }
+
+fn main() {
+    let f = open()
+    defer close(move f)
+    close(move f)
+}

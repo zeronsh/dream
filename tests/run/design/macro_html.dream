@@ -1,0 +1,80 @@
+struct User { name: str }
+
+struct Tree { parts: Vec<Code> }
+
+comptime fn parse_nodes(mut p: Parser, mut tree: Tree)
+    needs Alloc
+    fails MacroError
+{
+    while !p.is_empty {
+        if p.at("<") && p.peek_at(1) is Some(t) && t.is("/") { return }
+        if p.eat("for") {
+            let item = p.ident()?
+            p.expect("in")?
+            let from = p.until("\{")?
+            var inner = Tree { parts: [] }
+            var body = Parser.new(p.group()?)
+            parse_nodes(mut body, mut inner)?
+            let loop_code = quote { for $item in $(from.code()) { $(inner.parts.join("\n")) } }
+            tree.parts.push(loop_code)
+        } else if p.at("\{") {
+            var inside = Parser.new(p.group()?)
+            let e = inside.expr()?
+            tree.parts.push(quote { page.push_str("{$e}") })
+        } else {
+            let start = p.rest()
+            p.expect("<")?
+            let name = p.ident()?
+            let attrs = p.until(">")?
+            p.expect(">")?
+            let head = "<{name.text}{if attrs.len > 0 { " " } else { "" }}{attrs.raw()}>"
+            tree.parts.push(quote { page.push_str($head) })
+            parse_nodes(mut p, mut tree)?
+            p.expect("<")?
+            p.expect("/")?
+            let close = p.ident()?
+            if close.text != name.text { fail MacroError { msg: "expected </{name.text}>", span: close.span } }
+            p.expect(">")?
+            let tail = "</{name.text}>"
+            tree.parts.push(quote { page.push_str($tail) })
+        }
+    }
+}
+
+comptime fn parse_html(input: Tokens) -> Tree
+    fails MacroError
+{
+    var tree = Tree { parts: [] }
+    var p = Parser.new(input)
+    parse_nodes(mut p, mut tree)?
+    tree
+}
+
+comptime fn lower_to_writes(tree: Tree) -> Code {
+    quote {
+        {
+            var page: String = ""
+            $(tree.parts.join("\n"))
+            page
+        }
+    }
+}
+
+macro html(input: Tokens) -> Code
+    fails MacroError
+{
+    let tree = parse_html(input)?
+    lower_to_writes(tree)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let users = [User { name: "ada" }, User { name: "bob" }]
+    let page = html! {
+        <ul class="users">
+            for u in users { <li>{u.name}</li> }
+        </ul>
+    }
+    Out.println(page)
+}

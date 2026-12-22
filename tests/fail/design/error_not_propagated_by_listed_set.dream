@@ -1,0 +1,16 @@
+struct Bad
+struct Worse
+
+fn work() -> i64
+    fails Bad, Worse
+{
+    fail Bad
+}
+
+fn caller() -> i64
+    fails Bad
+{
+    work()?
+}
+
+fn main() {}

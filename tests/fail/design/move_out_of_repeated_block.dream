@@ -1,0 +1,8 @@
+fn eat(move s: String) {}
+fn each(n: u32, f: fn()) { for _ in 0..n { f() } }
+
+fn caller(move s: String) {
+    each(3) || { eat(move s) }
+}
+
+fn main() {}

@@ -1,0 +1,11 @@
+fn get<T>(xs: [T], i: usize) -> T
+    requires i < xs.len
+{
+    xs[i]
+}
+
+fn caller(xs: [i64], k: usize) -> i64 {
+    get(xs, k)
+}
+
+fn main() {}

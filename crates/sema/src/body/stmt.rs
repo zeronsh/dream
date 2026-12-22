@@ -179,6 +179,7 @@ impl<'a> Fcx<'a> {
     fn provide(&mut self, service: ast::TyId, value: ast::ExprId) -> Option<StmtKind> {
         let env = self.env();
         let s = self.cx.lower_service(self.ast, env, service, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) });
+        self.handler_value = value;
         let v = self.expr(value, NO);
         self.settle();
         let t = self.shallow_ty(v);

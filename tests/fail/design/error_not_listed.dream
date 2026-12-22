@@ -1,0 +1,8 @@
+struct Bad
+
+fn work(x: i64) -> i64 {
+    if x > 3 { fail Bad }
+    x
+}
+
+fn main() {}

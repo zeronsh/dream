@@ -1,0 +1,8 @@
+macro peeks(input: Tokens) -> Code {
+    quote { secret + 1 }
+}
+
+fn main() {
+    let secret = 3
+    let x = peeks! { }
+}

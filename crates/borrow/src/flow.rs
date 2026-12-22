@@ -562,11 +562,15 @@ pub struct Flows<'p> {
     pub bodies: &'p dyn Bodies,
     of_def: Vec<OnceLock<Box<Flow>>>,
     pinned: Vec<OnceLock<bool>>,
+    skipped: Vec<OnceLock<u64>>,
     handlers: OnceLock<Handlers>,
 }
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
-        Flows { bodies, of_def: (0..p.defs.len()).map(|_| OnceLock::new()).collect(), pinned: (0..p.defs.len()).map(|_| OnceLock::new()).collect(), handlers: OnceLock::new() }
+        fn slots<T>(p: &Program) -> Vec<OnceLock<T>> {
+            (0..p.defs.len()).map(|_| OnceLock::new()).collect()
+        }
+        Flows { bodies, of_def: slots(p), pinned: slots(p), skipped: slots(p), handlers: OnceLock::new() }
     }
     pub fn handlers(&self, p: &Program) -> &Handlers {
         self.handlers.get_or_init(|| Handlers::new(p))
@@ -576,6 +580,9 @@ impl<'p> Flows<'p> {
     }
     pub fn set_pinned(&self, d: DefId, pinned: bool) {
         let _ = self.pinned[d.0 as usize].set(pinned);
+    }
+    pub fn skipped(&self, d: DefId) -> &OnceLock<u64> {
+        &self.skipped[d.0 as usize]
     }
     pub fn contract(p: &Program, d: DefId) -> (DefId, bool) {
         let Some(i) = p.impls.get(&p.defs[d].parent) else { return (d, false) };

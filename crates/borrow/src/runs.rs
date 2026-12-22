@@ -1,0 +1,70 @@
+use crate::check::{Checker, Shared};
+use crate::flow;
+use crate::path::Path;
+use dream_thir::*;
+use std::cell::RefCell;
+
+thread_local! {
+    static OPEN: RefCell<Vec<DefId>> = const { RefCell::new(vec![]) };
+}
+
+pub fn once_params(sig: Option<&FnSig>) -> u64 {
+    let Some(s) = sig.filter(|s| s.params.len() <= 64) else { return 0 };
+    s.params.iter().enumerate().filter(|(_, q)| flow::callback_type(q.ty, &s.generics).is_some_and(|ft| ft.kind == FnKind::Once)).fold(0, |m, (i, _)| m | 1 << i)
+}
+
+impl Checker<'_> {
+    pub fn always_runs(&self, callee: Callee, param: usize) -> bool {
+        let Callee::Fn { def, .. } = callee else { return false };
+        let sig = self.p.sig(def);
+        if once_params(Some(sig)) >> param & 1 == 0 || sig.generator.is_some() {
+            return false;
+        }
+        if let Some(known) = self.flows.skipped(def).get() {
+            return known >> param & 1 == 0;
+        }
+        let Some(body) = self.flows.bodies.body(def) else { return false };
+        if OPEN.with_borrow(|o| o.contains(&def)) {
+            return false;
+        }
+        OPEN.with_borrow_mut(|o| o.push(def));
+        let skipped = crate::check_body(self.p, self.flows, &mut Shared::default(), def, body).skipped;
+        let outermost = OPEN.with_borrow_mut(|o| {
+            o.pop();
+            o.is_empty()
+        });
+        if skipped == 0 || outermost {
+            let _ = self.flows.skipped(def).set(skipped);
+        }
+        skipped >> param & 1 == 0
+    }
+
+    pub fn note_skipped_callbacks(&mut self) {
+        for i in flow::bits(self.once_params & !self.skipped) {
+            let c = self.s.state.cells[self.b.params[i].0 as usize];
+            let finished = self.s.sets.get(c.done).iter().any(|d| self.s.tokens.paths[*d as usize] == Path::ROOT);
+            let run = self.s.sets.get(c.gone).iter().all(|g| self.ran.contains(&self.s.tokens.gone[*g as usize].span));
+            if !finished || !run {
+                self.skipped |= 1 << i;
+            }
+        }
+    }
+
+    pub fn rejects_only_plain(&mut self, pat: PatId) -> bool {
+        let q = self.b.pats[pat];
+        let PatKind::Variant { variant, fields } = q.kind else { return false };
+        let TyKind::Adt(d, args) = q.ty.kind() else { return false };
+        let adt = &self.p.adts[&d];
+        let others_plain = adt.variants.iter().enumerate().all(|(i, v)| i as u32 == variant || v.fields.iter().all(|f| !self.is_linear(f.ty.subst(args))));
+        others_plain && self.b.field_pats[fields].iter().all(|f| self.is_irrefutable(f.1))
+    }
+    fn is_irrefutable(&self, pat: PatId) -> bool {
+        match self.b.pats[pat].kind {
+            PatKind::Wild => true,
+            PatKind::Bind { sub, .. } => sub.is_none() || self.is_irrefutable(sub),
+            PatKind::Struct { fields } => self.b.field_pats[fields].iter().all(|f| self.is_irrefutable(f.1)),
+            PatKind::Tuple(l) => self.b.pat_lists[l].iter().all(|x| self.is_irrefutable(*x)),
+            _ => false,
+        }
+    }
+}

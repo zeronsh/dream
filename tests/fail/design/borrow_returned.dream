@@ -1,0 +1,13 @@
+fn local() -> str
+    needs Alloc
+{
+    let s = "ab".to_string()
+    s.as_str()
+}
+
+fn slice() -> [i64] {
+    let xs = [1, 2, 3]
+    xs[..]
+}
+
+fn main() {}

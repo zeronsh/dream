@@ -100,7 +100,7 @@ impl<'a> Fcx<'a> {
             E::Call { callee, args } => self.call_expr(e, callee, args, want),
             E::Method { recv, name, targs, args } => self.method_call(e, recv, name, targs, args, want),
             E::Range { lo, hi, inclusive } => self.range(lo, hi, inclusive, want, span),
-            E::Struct { path, fields, base } => self.struct_lit(path, fields, base, want, span),
+            E::Struct { path, fields, base } => self.struct_lit(path, fields, base, want, span, e),
             E::Tuple(es) => {
                 let hints: Tys = match self.hint_kind(want) {
                     Some(TyKind::Tuple(ts)) if ts.len() == es.len() => ts,
@@ -206,7 +206,7 @@ impl<'a> Fcx<'a> {
                     Some(TyKind::Fn(f)) => Some(f),
                     _ => None,
                 };
-                self.closure(e, expected)
+                self.closure(e, expected, None)
             }
             E::Comptime(x) => {
                 let early = self.early.replace(self.body.locals.len());
@@ -548,8 +548,11 @@ impl<'a> Fcx<'a> {
         let t = self.see_through(self.shallow_ty(ids[0]));
         let n = self.cx.p.traits[&tr].generics.params.len() - 1;
         let args: Vec<Ty> = (0..n).map(|i| if i == 0 && ids.len() > 1 { self.see_through(self.shallow_ty(ids[1])) } else { self.s.infer.fresh(Kind::Any, span) }).collect();
-        if matches!(self.select(t, TraitRef { def: tr, args: intern_tys(&args) }), Sel::None) {
-            return None;
+        let wanted = TraitRef { def: tr, args: intern_tys(&args) };
+        match self.select(t, wanted) {
+            Sel::None => return None,
+            Sel::Unknown => self.pending.push(Obligation { ty: t, trait_: wanted, span }),
+            _ => {}
         }
         let target = self.trait_target(tr, m, t, Some(args), span);
         let sig = &self.cx.p.fns[&target.def];
@@ -1063,7 +1066,8 @@ impl<'a> Fcx<'a> {
         e
     }
 
-    fn struct_lit(&mut self, path: ast::Path, fields: List<ast::FieldInit>, base: ast::ExprId, want: Ty, span: Span) -> ExprId {
+    fn struct_lit(&mut self, path: ast::Path, fields: List<ast::FieldInit>, base: ast::ExprId, want: Ty, span: Span, e: ast::ExprId) -> ExprId {
+        let is_handler = std::mem::replace(&mut self.handler_value, ast::ExprId::NONE) == e;
         let Some((ty, variant)) = self.struct_target(path, want) else {
             for f in &self.ast.field_inits[fields] {
                 self.expr(f.value, NO);
@@ -1100,12 +1104,18 @@ impl<'a> Fcx<'a> {
                 if mode != Mode::Mut {
                     self.diags.push(Diag::error("E0205", self.ast.exprs[f.value].span, format!("field `{0}` borrows exclusively: write `{0}: mut ..`", f.name.sym)));
                 }
+                if !is_handler {
+                    self.diags.push(Diag::error("E0253", self.ast.exprs[f.value].span, "a borrow can only be stored in a handler, for as long as its `provide` lasts").note(format!("write `provide .. = {} {{ .. }}`, or pass the value down as a `mut` argument", v.name)));
+                }
                 self.expr_to(f.value, x)
             } else {
                 if mode == Mode::Mut {
                     self.diags.push(Diag::error("E0205", self.ast.exprs[f.value].span, format!("field `{}` holds a value, not a borrow: remove the `mut`", f.name.sym)));
                 }
                 mode = Mode::Move;
+                if is_handler {
+                    self.handler_value = f.value;
+                }
                 if f.mode == ast::Mode::Move { self.expr_to(f.value, ft) } else { self.give(f.value, ft) }
             };
             out.push(FieldInit { field: i as u32, mode, value });

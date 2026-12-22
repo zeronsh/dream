@@ -130,6 +130,7 @@ impl<'a> Checker<'a> {
         let mut closures = false;
         if let Callee::Value(f) = callee {
             let v = self.callee_value(f);
+            self.ran.push(self.span(f));
             self.hold(v, f);
             self.pending.last_mut().unwrap().linear = false;
         }
@@ -156,6 +157,9 @@ impl<'a> Checker<'a> {
             } else if wanted == Some(FnKind::Once) {
                 self.check_given_callback(a.value, false, overlap, entered);
                 let v = self.callee_value(a.value);
+                if self.once_params != 0 && self.always_runs(callee, i) {
+                    self.ran.push(self.span(a.value));
+                }
                 self.hold(v, a.value);
             } else {
                 if wanted.is_some() {
@@ -175,7 +179,7 @@ impl<'a> Checker<'a> {
                 if let Some((c, owned)) = self.closure_in(a.value) {
                     let homes = self.homes_given(callee, &contract, sig, targs, list, first);
                     let cb = contract.callbacks.get(i).and_then(|c| c.as_ref()).cloned();
-                    let (mut v, err) = self.closure(a.value, c, cb.map(|cb| (cb, first)), (overlap, entered, homes));
+                    let (mut v, err) = self.closure(a.value, c, cb.map(|cb| (cb, first)), (overlap, entered, homes), Some((callee, i)));
                     if owned && !(v.is_none() && self.b.closures[c].captures.is_empty()) {
                         let region = self.allocate(self.span(a.value));
                         v.owned = self.union(v.owned, region);
@@ -668,7 +672,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, usize)>, (overlap, entered, homes): (Callbacks, Option<Entered>, Set)) -> (Val, Val) {
+    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, usize)>, (overlap, entered, homes): (Callbacks, Option<Entered>, Set), passed: Option<(Callee, usize)>) -> (Val, Val) {
         let closure = &self.b.closures[c];
         let owned = closure.moves;
         let mut captured = Val::NONE;
@@ -756,6 +760,14 @@ impl<'a> Checker<'a> {
                 self.single_use.insert(c.0 as usize);
             }
             let once = closure.kind == FnKind::Once || self.single_use.contains(c.0 as usize);
+            if closure.kind == FnKind::Once
+                && let Some(d) = &r.returns
+                && self.s.state.moves_older(d, r.born, &self.s.sets)
+                && passed.is_some_and(|(callee, i)| self.always_runs(callee, i))
+            {
+                self.s.state.apply(r.returns.unwrap());
+                break;
+            }
             let grew = r.returns.is_some_and(|d| self.s.state.widen(d, &mut self.s.sets));
             if !grew || once {
                 break;
@@ -873,7 +885,7 @@ impl<'a> Checker<'a> {
         for (slot, set) in [v.owned, v.top, v.deep].into_iter().enumerate() {
             let shown = if sink[slot] & PARAMETRIC != 0 && !self.checks_contract { sink[TOP] } else { 0 };
             if let Some(t) = self.first_forbidden(set, sink[slot] | shown, false) {
-                return self.report_escape(t, self.span(e), if failing { "the error" } else { "the result" });
+                return self.report_escape(t, self.result_span(e), if failing { "the error" } else { "the result" });
             }
         }
     }
@@ -882,7 +894,7 @@ impl<'a> Checker<'a> {
         let sink = if failing { [0; 3] } else { r.body.result };
         for (slot, set) in [v.owned, v.top, v.deep].into_iter().enumerate() {
             if let Some(t) = self.first_forbidden(set, sink[slot], true) {
-                return self.report_escape(t, self.span(e), if failing { "the error" } else { "the closure's result" });
+                return self.report_escape(t, self.result_span(e), if failing { "the error" } else { "the closure's result" });
             }
         }
     }

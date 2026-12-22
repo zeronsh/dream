@@ -1,0 +1,17 @@
+enum ParseError {
+    Truncated
+    BadNumber { text: str }
+}
+
+fn parse(x: str) -> u32
+    fails ParseError
+{
+    if x.len == 0 { fail Truncated }
+    fail BadNumber { text: x }
+}
+
+fn caller() -> u32 {
+    parse("") catch { Truncated => 0 }
+}
+
+fn main() {}

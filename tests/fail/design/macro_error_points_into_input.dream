@@ -1,0 +1,15 @@
+macro even(input: Tokens) -> Code
+    fails MacroError
+{
+    for t in input {
+        if t.text == "bad" { fail MacroError { msg: "`bad` is not allowed", span: t.span } }
+    }
+    quote { 2 }
+}
+
+fn main() {
+    let x = even! {
+        fine
+        also bad
+    }
+}

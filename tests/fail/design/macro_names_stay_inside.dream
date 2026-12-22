@@ -1,0 +1,10 @@
+macro hides(input: Tokens) -> Code {
+    quote { let inner = 3 }
+}
+
+fn main()
+    needs Out
+{
+    hides! { }
+    Out.println("{inner}")
+}

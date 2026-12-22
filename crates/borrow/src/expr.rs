@@ -162,7 +162,7 @@ impl<'a> Checker<'a> {
                 let ok = self.mask(v, x.ty);
                 self.otherwise(value, ok, block)
             }
-            ExprKind::Closure(c) => self.closure(e, c, None, (Callbacks::InTurn, None, Set::EMPTY)).0,
+            ExprKind::Closure(c) => self.closure(e, c, None, (Callbacks::InTurn, None, Set::EMPTY), None).0,
             ExprKind::Assign { place, value } => self.assign(place, value, x.span),
             ExprKind::AssignOp { place, value, .. } => {
                 let pl = self.place(place);
@@ -461,7 +461,9 @@ impl<'a> Checker<'a> {
         if els.is_some() {
             let v = self.expr(init);
             self.hold(v, init);
-            self.pending.last_mut().unwrap().linear = false;
+            if self.rejects_only_plain(pat) {
+                self.pending.last_mut().unwrap().linear = false;
+            }
             self.maybe(|c| c.expr(els));
             let op = self.pending.pop().unwrap();
             self.check_operand(&op);
@@ -906,7 +908,7 @@ impl<'a> Checker<'a> {
         }
         let scope = self.runs.last().map_or(0, |r| r.scope as usize);
         let base = self.runs.last().map_or(0, |r| r.pending as usize);
-        let quiet = value.is_none() && self.defers.len() == self.scopes[scope].defers as usize && self.linears.len() == self.scopes[scope].linears as usize && self.provides.len() == self.scopes[scope].provides as usize && self.runs.is_empty();
+        let quiet = value.is_none() && self.once_params == 0 && self.defers.len() == self.scopes[scope].defers as usize && self.linears.len() == self.scopes[scope].linears as usize && self.provides.len() == self.scopes[scope].provides as usize && self.runs.is_empty();
         if quiet && !self.pending[base..].iter().any(|o| o.linear) {
             return;
         }
@@ -926,6 +928,7 @@ impl<'a> Checker<'a> {
                 self.pending.last_mut().unwrap().linear = false;
                 let n = self.pending.len() - 1;
                 self.leave_with_value(0, 0, n, span);
+                self.note_skipped_callbacks();
                 if let Some(f) = self.flow {
                     self.check_sink(v, if failing { f.error } else { f.result }, e, failing);
                 }

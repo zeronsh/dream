@@ -1,0 +1,9 @@
+struct Queue { jobs: Vec<move fn() -> i64> }
+
+fn add(mut q: Queue, x: i64)
+    needs Alloc
+{
+    q.jobs.push(|| x)
+}
+
+fn main() {}

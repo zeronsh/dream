@@ -1,0 +1,7 @@
+fn eat(move s: String) {}
+
+fn caller(s: String) {
+    eat(move s)
+}
+
+fn main() {}

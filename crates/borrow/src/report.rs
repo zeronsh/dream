@@ -207,6 +207,14 @@ impl<'a> Checker<'a> {
         let _ = call;
         self.report(d);
     }
+    pub fn result_span(&self, mut e: ExprId) -> Span {
+        while let ExprKind::Block { tail, .. } | ExprKind::Coerce(_, tail) = self.b.exprs[e].kind
+            && tail.is_some()
+        {
+            e = tail;
+        }
+        self.span(e)
+    }
     pub fn report_escape(&mut self, t: u32, span: Span, what: &str) {
         let d = match self.s.tokens.all[t as usize] {
             Token::Loan { root, path, site, .. } => {

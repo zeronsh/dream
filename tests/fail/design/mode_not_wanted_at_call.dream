@@ -1,0 +1,10 @@
+struct Stats { count: u64 = 0 }
+
+fn show(s: Stats) -> u64 { s.count }
+
+fn caller() {
+    var s = Stats {}
+    show(mut s)
+}
+
+fn main() {}

@@ -1,0 +1,103 @@
+use std.json.Json
+use std.os.IoError
+
+struct Usage
+
+struct Stderr {}
+
+struct Collect {
+    into: mut Vec<str>
+}
+
+impl Display for Usage {
+    fn fmt(self, mut out: Fmt) { out.write("usage: stats FILE") }
+}
+
+impl Display for ParseError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Truncated => out.write("truncated")
+            BadNumber { text } => out.write("bad number {text}")
+        }
+    }
+}
+
+impl Log for Stderr {
+    fn warn(self, msg: str)
+        needs Fs
+    {
+        let out = Fs.open("/dev/stderr", Write) else { return }
+        Fs.write_all(out, msg.bytes()) else {}
+        Fs.close(move out)
+    }
+}
+
+impl Log for Collect {
+    fn warn(mut self, msg: str)
+        needs Alloc
+    {
+        self.into.push("{msg}")
+    }
+}
+
+@derive(Eq, Json)
+struct Stats {
+    count: u64 = 0
+    max_ms: u32 = 0
+}
+
+enum ParseError {
+    Truncated
+    BadNumber { text: str }
+}
+
+service Log {
+    fn warn(msg: str)
+}
+
+fn add(mut s: Stats, ms: u32) {
+    s.count += 1
+    s.max_ms = max(s.max_ms, ms)
+}
+
+fn lines(text: str) -> Iter<str> {
+    for part in text.split('\n') { yield part }
+}
+
+fn parse_ms(line: str) -> u32
+    fails ParseError
+{
+    let [_, _, ms] = line.split(' ', 3) else { fail Truncated }
+    ms.to_u32() else { fail BadNumber { text: ms } }
+}
+
+fn analyze(text: str) -> Stats
+    needs Log
+{
+    var s = Stats {}
+    for line in lines(text) {
+        let ms = parse_ms(line) catch { e => { Log.warn("skip {e}"); continue } }
+        add(mut s, ms)
+    }
+    s
+}
+
+fn main(args: [str])
+    needs Fs, Out, Io
+    fails IoError, Usage
+{
+    provide Alloc = Arena(1.mib)
+    provide Log = Stderr {}
+
+    let path = args.at(1) else { fail Usage }
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+
+    Out.print(analyze(Fs.read_all(file)?).to_json())
+}
+
+test "bad lines are skipped" {
+    var seen: Vec<str> = []
+    provide Log = Collect { into: mut seen }
+    expect analyze("a b 12\njunk").count == 1
+}

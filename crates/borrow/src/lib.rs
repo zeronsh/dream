@@ -10,6 +10,7 @@ mod pin;
 mod place;
 mod props;
 mod report;
+mod runs;
 mod sets;
 mod state;
 mod token;
@@ -82,6 +83,7 @@ pub fn check_from(program: &Program, first: usize) -> Vec<Diag> {
 struct Outcome {
     diags: Vec<Diag>,
     pinned: bool,
+    skipped: u64,
 }
 
 fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body) -> Outcome {
@@ -105,5 +107,5 @@ fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
         c.leave_fn(v, value, false);
     }
     c.warn_unused();
-    Outcome { diags: std::mem::take(&mut c.diags), pinned: c.pinned }
+    Outcome { diags: std::mem::take(&mut c.diags), pinned: c.pinned, skipped: c.skipped }
 }

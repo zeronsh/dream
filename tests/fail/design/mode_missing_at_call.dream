@@ -1,0 +1,12 @@
+struct Stats { count: u64 = 0 }
+
+fn add(mut s: Stats) { s.count += 1 }
+fn eat(move s: String) {}
+
+fn caller(move t: String) {
+    var s = Stats {}
+    add(s)
+    eat(t)
+}
+
+fn main() {}

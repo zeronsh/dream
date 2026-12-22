@@ -1,0 +1,7 @@
+struct Stats { count: u64 = 0 }
+
+fn add(s: Stats) {
+    s.count += 1
+}
+
+fn main() {}

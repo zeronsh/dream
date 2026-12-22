@@ -1,0 +1,20 @@
+fn get<T>(xs: [T], i: usize) -> T
+    requires i < xs.len
+{
+    xs[i]
+}
+
+fn use(x: i64) -> i64 { x * 10 }
+
+fn run(xs: [i64], k: usize) -> i64 {
+    var total = 0
+    for i in 0..xs.len { total += get(xs, i) }
+    if k < xs.len { total += use(get(xs, k)) }
+    total
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{run([1, 2, 3], 1)} {run([1, 2, 3], 3)}")
+}

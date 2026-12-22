@@ -1,0 +1,7 @@
+struct Names { last: str = "" }
+
+fn keep(mut n: Names, s: str) {
+    n.last = s
+}
+
+fn main() {}

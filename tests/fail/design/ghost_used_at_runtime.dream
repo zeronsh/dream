@@ -1,0 +1,7 @@
+ghost fn half(x: i64) -> i64 { x / 2 }
+
+fn main()
+    needs Out
+{
+    Out.println("{half(4)}")
+}

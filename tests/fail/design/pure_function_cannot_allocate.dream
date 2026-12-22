@@ -1,0 +1,23 @@
+fn numbers() -> Vec<i64> {
+    [1, 2, 3]
+}
+
+fn joined(a: str) -> String {
+    "{a}{a}"
+}
+
+fn grown(mut v: Vec<i64>) {
+    v.push(1)
+}
+
+fn callback() -> move fn() -> i64 {
+    let x = 3
+    move { x }
+}
+
+fn callback_in_place(x: i64) -> i64 {
+    let f: move fn() -> i64 = move { x }
+    f()
+}
+
+fn main() {}

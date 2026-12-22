@@ -193,6 +193,10 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0204", span, format!("`{}` cannot be called", self.cx.name(t.def))));
             return self.error(span);
         };
+        if !self.spec && self.runs_too_late(t.def, name_span) {
+            self.check_args_loosely(args);
+            return self.error(span);
+        }
         let mut inst = t.inst;
         for _ in inst.len()..sig.generics.params.len() {
             let v = self.s.infer.fresh(Kind::Any, span);
@@ -224,6 +228,7 @@ impl<'a> Fcx<'a> {
             }
         }
         let mut hidden: Vec<Ty> = vec![];
+        let receiver = recv.filter(|_| sig.params[0].mode == Mode::Mut);
         for pass in 0..2 {
             for i in skip..sig.params.len() {
                 let at = if simple { i - skip } else { slots[i] as usize };
@@ -244,7 +249,7 @@ impl<'a> Fcx<'a> {
                     Some((slot, bound)) if is_callback => {
                         let bound = self.normalize(bound.subst(&inst));
                         let TyKind::Fn(ft) = bound.kind() else { unreachable!() };
-                        self.callback(g.value, ft, inst[slot], &mut hidden)
+                        self.callback(g.value, ft, inst[slot], &mut hidden, receiver)
                     }
                     Some((slot, bound)) => {
                         let v = self.expr(g.value, NO);
@@ -621,11 +626,14 @@ impl<'a> Fcx<'a> {
         self.push(ExprKind::Adt { variant, fields, base: ExprId::NONE }, ty, span)
     }
 
-    pub fn callback(&mut self, e: ast::ExprId, ft: &'static FnTy, slot: Ty, hidden: &mut Vec<Ty>) -> ExprId {
+    pub fn callback(&mut self, e: ast::ExprId, ft: &'static FnTy, slot: Ty, hidden: &mut Vec<Ty>, receiver: Option<ExprId>) -> ExprId {
         let span = self.ast.exprs[e].span;
         let v = match self.ast.exprs[e].kind {
-            ast::ExprKind::Paren(x) => return self.callback(x, ft, slot, hidden),
-            ast::ExprKind::Closure { .. } => self.closure(e, Some(ft)),
+            ast::ExprKind::Paren(x) => return self.callback(x, ft, slot, hidden, receiver),
+            ast::ExprKind::Closure { .. } => {
+                let lent = receiver.and_then(|r| self.receiver_lent_to_block(e, ft, r));
+                self.closure(e, Some(ft), lent)
+            }
             _ => match self.function_value(e) {
                 Some(f) => self.eta(f, ft, span),
                 None => self.expr(e, NO),
@@ -782,7 +790,13 @@ impl<'a> Fcx<'a> {
         self.end_closure(id, ft.kind, params, v, span)
     }
 
-    pub fn closure(&mut self, e: ast::ExprId, expected: Option<&'static FnTy>) -> ExprId {
+    fn receiver_lent_to_block(&self, e: ast::ExprId, ft: &FnTy, receiver: ExprId) -> Option<LocalId> {
+        let ast::Expr { kind: ast::ExprKind::Closure { params, body, trailing: true, .. }, span } = self.ast.exprs[e] else { return None };
+        let (ExprKind::Local(l), [(Mode::Mut, t)]) = (self.body.exprs[receiver].kind, ft.params) else { return None };
+        let bare = params.is_empty() && self.ast.exprs[body].span == span;
+        (bare && self.zonk(*t) == self.zonk(self.body.locals[l].ty)).then_some(l)
+    }
+    pub fn closure(&mut self, e: ast::ExprId, expected: Option<&'static FnTy>, lent: Option<LocalId>) -> ExprId {
         let ast::Expr { kind: ast::ExprKind::Closure { params, body, owned, .. }, span } = self.ast.exprs[e] else { unreachable!() };
         let kind = match expected {
             Some(f) => f.kind,
@@ -797,7 +811,7 @@ impl<'a> Fcx<'a> {
         }
         let given = &self.ast.closure_params[params];
         if let Some(f) = expected
-            && f.params.len() != given.len()
+            && f.params.len() != given.len() + lent.is_some() as usize
         {
             let plural = if f.params.len() == 1 { "" } else { "s" };
             self.diags.push(Diag::error("E0203", span, format!("this callback gets {} argument{plural}, found {} parameter{}", f.params.len(), given.len(), if given.len() == 1 { "" } else { "s" })));
@@ -807,6 +821,12 @@ impl<'a> Fcx<'a> {
         let mark = self.undo.len();
         let mut ps = vec![];
         let mut patterns = vec![];
+        if let Some(l) = lent {
+            let (name, ty) = (self.body.locals[l].name, self.body.locals[l].ty);
+            let local = self.local(name, ty, true, LocalKind::Param(Mode::Mut), span);
+            self.bind(name, local);
+            ps.push(ClosureParam { mode: Mode::Mut, local, pat: PatId::NONE });
+        }
         for (i, p) in given.iter().enumerate() {
             let pspan = self.ast.pats[p.pat].span;
             let mut mode = crate::types::mode(p.mode);
@@ -898,6 +918,9 @@ impl<'a> Fcx<'a> {
     fn end_closure(&mut self, id: ClosureId, kind: FnKind, params: Vec<ClosureParam>, body: ExprId, span: Span) -> ExprId {
         let f = self.frames.pop().unwrap();
         self.closure_ranges[id.0 as usize].1 = self.body.exprs.len() as u32;
+        if kind == FnKind::Owned && self.captures_anything(id) {
+            self.need_alloc(span, "an owned callback that captures");
+        }
         self.services.truncate(f.services_base);
         let mut fails = f.fails.to_vec();
         fails.extend(f.raised);
@@ -906,6 +929,10 @@ impl<'a> Fcx<'a> {
         let args: Vec<Ty> = self.generics.params.iter().enumerate().map(|(i, p)| Ty::param(i as u32, p.name)).collect();
         let ty = Ty::new(TyKind::Closure(self.owner, id.0, intern_tys(&args)));
         self.push(ExprKind::Closure(id), ty, span)
+    }
+    fn captures_anything(&self, id: ClosureId) -> bool {
+        let (from, to) = self.closure_ranges[id.0 as usize];
+        self.body.exprs.raw[from as usize..to as usize].iter().any(|x| matches!(x.kind, ExprKind::Local(l) if !self.inside(self.owners[l.0 as usize], id)))
     }
     pub fn own_closure(&mut self, e: ExprId, id: ClosureId, f: &'static FnTy, to: Ty, span: Span) -> ExprId {
         let c = &self.body.closures[id];

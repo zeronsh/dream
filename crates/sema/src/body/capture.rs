@@ -104,7 +104,7 @@ impl<'a> Fcx<'a> {
             c.captures = f;
         }
     }
-    fn inside(&self, mut owner: ClosureId, c: ClosureId) -> bool {
+    pub fn inside(&self, mut owner: ClosureId, c: ClosureId) -> bool {
         while owner.is_some() {
             if owner == c {
                 return true;

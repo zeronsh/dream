@@ -1,0 +1,8 @@
+fn eat(move s: String) {}
+
+fn caller(move s: String) -> usize {
+    eat(move s)
+    s.len
+}
+
+fn main() {}

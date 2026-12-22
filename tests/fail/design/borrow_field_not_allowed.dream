@@ -1,0 +1,9 @@
+struct Holder {
+    into: mut Vec<i64>
+}
+
+fn make(mut v: Vec<i64>) -> Holder {
+    Holder { into: mut v }
+}
+
+fn main() {}

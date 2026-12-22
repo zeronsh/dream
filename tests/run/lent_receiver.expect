@@ -1,0 +1,8 @@
+root
+  one
+  two
+    three
+    x
+      y
+  four
+    end

@@ -160,3 +160,96 @@ fn opened_or_not(path: str) -> usize
     Fs.close(move other)
     3
 }
+struct Lock { held: bool }
+fn lock<T>(mut l: Lock, body: once fn() -> T) -> T {
+    l.held = true
+    defer unlock(mut l)
+    body()
+}
+fn unlock(mut l: Lock) { l.held = false }
+fn lock_twice_nested<T>(mut a: Lock, mut b: Lock, body: once fn() -> T) -> T {
+    lock(mut a, || lock(mut b, body))
+}
+fn try_lock(l: Lock, body: once fn()) {
+    if l.held { return }
+    body()
+}
+fn lock_or_fail(l: Lock, body: once fn())
+    fails Bad
+{
+    let n = work(l.held as u32)?
+    body()
+}
+fn forwards_to_try(l: Lock, body: once fn()) { try_lock(l, body) }
+fn passes_on(mut l: Lock, body: once fn()) { lock(mut l, body) }
+fn never_ends(body: once fn()) {
+    loop {}
+}
+fn consumed_in_a_block_that_always_runs(mut l: Lock) {
+    let h = open(1)
+    lock(mut l) { close(move h) }
+}
+fn consumed_through_another_function(mut l: Lock) {
+    let h = open(1)
+    passes_on(mut l) { close(move h) }
+}
+fn consumed_in_nested_blocks(mut l: Lock, mut m: Lock) {
+    let h = open(1)
+    lock(mut l) {
+        let g = open(2)
+        lock(mut m) {
+            close(move g)
+            close(move h)
+        }
+    }
+}
+fn result_moves_out(mut l: Lock) {
+    let h = open(1)
+    let again = lock(mut l) { move h }
+    close(move again)
+}
+fn e0508_block_may_not_run(l: Lock) {
+    let h = open(1)
+    try_lock(l) { close(move h) }
+}
+fn e0508_block_may_not_run_further_down(l: Lock) {
+    let h = open(1)
+    forwards_to_try(l) { close(move h) }
+}
+fn e0508_block_not_run_on_failure(l: Lock) fails Bad {
+    let h = open(1)
+    lock_or_fail(l, || close(move h))?
+}
+fn e0508_block_leaves_early(mut l: Lock, c: bool) {
+    let h = open(1)
+    lock(mut l) {
+        if c { return }
+        close(move h)
+    }
+}
+fn e0500_used_after_the_block(mut l: Lock) {
+    let h = open(1)
+    lock(mut l) { close(move h) }
+    close(move h)
+}
+fn opened_or_left(id: u32) {
+    let h = try_open(id) else { return }
+    close(move h)
+}
+fn opened_or_failed(id: u32) fails Bad {
+    let h = try_open(id) catch { b => fail b }
+    close(move h)
+}
+fn maybe_open(id: u32) -> Option<Handle> {
+    if id == 0 { return None }
+    Some(open(id))
+}
+fn matched_or_left(id: u32) {
+    let Some(h) = maybe_open(id) else { return }
+    close(move h)
+}
+enum Either { Left(Handle), Right(Handle) }
+fn e0508_other_side_lost(move e: Either) {
+    let Left(h) = move e else { return }
+    close(move h)
+}

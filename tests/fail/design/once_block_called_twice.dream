@@ -1,0 +1,6 @@
+fn twice(f: once fn()) {
+    f()
+    f()
+}
+
+fn main() {}

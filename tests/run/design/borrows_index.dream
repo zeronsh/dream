@@ -1,0 +1,30 @@
+struct Token {
+    start: usize
+    end: usize
+}
+
+struct Lexer { pos: usize }
+
+fn next(mut lx: Lexer, src: str) -> Option<Token>
+    ensures result is Some(t) implies t.end <= src.len
+{
+    while lx.pos < src.len && src[lx.pos] == b' ' { lx.pos += 1 }
+    if lx.pos >= src.len { return None }
+    let start = lx.pos
+    while lx.pos < src.len && src[lx.pos] != b' ' { lx.pos += 1 }
+    Some(Token { start, end: lx.pos })
+}
+
+fn word(mut lx: Lexer, src: str) -> Option<str> {
+    let tok = next(mut lx, src)?
+    let text = src[tok.start..tok.end]
+    Some(text)
+}
+
+fn main()
+    needs Out
+{
+    let src = " let  x = 42 "
+    var lx = Lexer { pos: 0 }
+    while word(mut lx, src) is Some(w) { Out.println(w) }
+}

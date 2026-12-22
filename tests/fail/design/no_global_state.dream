@@ -1,0 +1,3 @@
+var counter: i64 = 0
+
+fn main() {}

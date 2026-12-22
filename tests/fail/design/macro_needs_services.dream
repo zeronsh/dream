@@ -1,0 +1,7 @@
+macro shout(input: Tokens) -> Code
+    needs Out
+{
+    quote { 1 }
+}
+
+fn main() {}

@@ -1,0 +1,22 @@
+@derive(Eq)
+struct Stats {
+    count: u64 = 0
+    max_ms: u32 = 0
+}
+
+fn merge(a: Stats, b: Stats) -> Stats {
+    Stats { count: a.count +% b.count, max_ms: max(a.max_ms, b.max_ms) }
+}
+
+law merge_monoid {
+    any a: Stats, b: Stats, c: Stats
+    merge(merge(a, b), c) == merge(a, merge(b, c))
+    merge(Stats {}, a) == a
+}
+
+fn main()
+    needs Out
+{
+    let m = merge(Stats { count: 2, max_ms: 5 }, Stats { count: 1, max_ms: 9 })
+    Out.println("{m.count} {m.max_ms}")
+}

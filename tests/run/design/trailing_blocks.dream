@@ -1,0 +1,62 @@
+linear struct File { fd: i32 }
+
+struct Mutex { held: bool = false, uses: u32 = 0 }
+
+struct Flaky { at: u32 }
+
+struct Queue { jobs: Vec<move fn() -> i64> }
+
+fn lock<T>(mut m: Mutex, body: once fn() -> T) -> T {
+    m.held = true
+    m.uses += 1
+    let r = body()
+    m.held = false
+    r
+}
+
+fn each<T>(xs: [T], body: fn(T)) {
+    for x in xs { body(x) }
+}
+
+fn retry<T, E>(n: u32, body: fn() -> T fails E) -> T
+    fails E
+{
+    for _ in 1..n {
+        if try body() is Ok(v) { return v }
+    }
+    body()?
+}
+
+fn close(move f: File) -> i32 {
+    let File { fd } = move f
+    fd
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var m = Mutex {}
+    let f = File { fd: 7 }
+    let fd = lock(mut m) { close(move f) }
+    Out.println("{fd} {m.uses} {m.held}")
+
+    var sum = 0
+    let xs = [1, 2, 3]
+    each(xs) |x| { sum += x }
+    Out.println("{sum}")
+
+    var tries = 0u32
+    let v = retry(3) || {
+        tries += 1
+        if tries < 3 { fail Flaky { at: tries } }
+        tries * 100
+    } else { 0 }
+    Out.println("{v} {tries}")
+
+    var q = Queue { jobs: [] }
+    let name = "job".to_string()
+    let base = 40
+    q.jobs.push(move { base + name.len as i64 })
+    q.jobs.push(move { base * 2 })
+    for job in q.jobs { Out.println("{job()}") }
+}

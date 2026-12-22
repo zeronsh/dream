@@ -1,0 +1,4 @@
+== args tests/run/design/everyday_syntax.txt
+== stderr skip bad number 40x
+== stdout
+{"count":2,"max_ms":12}

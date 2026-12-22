@@ -1,0 +1,12 @@
+macro broken(input: Tokens) -> Code {
+    quote { 1 + "a" }
+}
+
+macro allocates(input: Tokens) -> Code {
+    quote { "a".to_string() }
+}
+
+fn main() {
+    let x = broken! { }
+    let y = allocates! { }
+}

@@ -1,0 +1,7 @@
+fn half(x: u32) -> u32
+    ensures result > 0
+{
+    x / 2
+}
+
+fn main() {}

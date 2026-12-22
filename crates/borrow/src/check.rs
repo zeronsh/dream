@@ -2,6 +2,7 @@ use crate::call::Entered;
 use crate::flow::{self, Flow, Flows, Sources};
 use crate::path::{Path, Step};
 use crate::props::{self, LENDS, Props, is_scalar};
+use crate::runs::once_params;
 use crate::sets::{Set, Sets};
 use crate::state::{Cell, Delta, Mark, State, Val};
 use crate::token::{Death, Event, Gone, ITSELF, NOWHERE, Token, Tokens};
@@ -127,6 +128,9 @@ pub struct Checker<'a> {
     pub callbacks: Callbacks,
     pub joining: bool,
     pub pinned: bool,
+    pub once_params: u64,
+    pub ran: Vec<Span>,
+    pub skipped: u64,
     pub callee: DefId,
     pub diags: Vec<Diag>,
     pub reported: FxHashSet<(&'static str, Span)>,
@@ -176,6 +180,9 @@ impl<'a> Checker<'a> {
             callbacks: p.fns.get(&Flows::contract(p, def).0).map_or(Callbacks::InTurn, |s| s.callbacks),
             joining: false,
             pinned: false,
+            once_params: once_params(sig),
+            ran: vec![],
+            skipped: 0,
             callee: DefId::NONE,
             diags: vec![],
             reported: FxHashSet::default(),

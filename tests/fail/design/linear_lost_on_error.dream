@@ -1,0 +1,22 @@
+linear struct File { fd: i32 }
+struct Bad
+
+fn open() -> File { File { fd: 3 } }
+fn close(move f: File) { let File { fd } = move f }
+fn read(f: File) -> i32
+    fails Bad
+{
+    if f.fd < 0 { fail Bad }
+    1
+}
+
+fn caller() -> i32
+    fails Bad
+{
+    let f = open()
+    let n = read(f)?
+    close(move f)
+    n
+}
+
+fn main() {}

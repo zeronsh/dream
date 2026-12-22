@@ -1,0 +1,57 @@
+trait Json {
+    fn write(self, mut out: Writer)
+        needs Alloc
+}
+
+struct Writer { text: String }
+
+impl Writer {
+    fn object(mut self, body: once fn(mut Writer)) needs Alloc {
+        self.text.push_str("\{")
+        body(mut self)
+        self.text.push_str("\}")
+    }
+    fn field<T: Json>(mut self, name: str, value: T) needs Alloc {
+        if self.text.as_str().ends_with("\{") { } else { self.text.push_str(",") }
+        self.text.push_str("\"{name}\":")
+        value.write(mut self)
+    }
+}
+
+impl Json for u32 {
+    fn write(self, mut out: Writer) needs Alloc { out.text.push_str("{self}") }
+}
+
+comptime fn derive_json(t: Type) -> Code {
+    quote {
+        impl Json for $t {
+            fn write(self, mut out: Writer)
+                needs Alloc
+            {
+                out.object {
+                    $for f in t.fields { out.field($f.name, self.$f) }
+                }
+            }
+        }
+    }
+}
+
+@derive(Json)
+struct Point {
+    x: u32
+    y: u32
+}
+
+@derive(Json)
+struct Line {
+    from: Point
+    to: Point
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var w = Writer { text: "" }
+    Line { from: Point { x: 1, y: 2 }, to: Point { x: 3, y: 4 } }.write(mut w)
+    Out.println(w.text)
+}
