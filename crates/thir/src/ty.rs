@@ -1,6 +1,7 @@
 use crate::program::DefId;
 use dream_base::hash::StableHasher;
 use dream_base::{FxHashMap, Symbol};
+use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -108,7 +109,7 @@ const SHARDS: usize = 32;
 const BASE: usize = 1024;
 struct Interner {
     shards: [Mutex<FxHashMap<TyKind, Ty>>; SHARDS],
-    lists: Mutex<FxHashMap<Tys, ()>>,
+    lists: [Mutex<FxHashMap<Tys, ()>>; SHARDS],
     chunks: [AtomicPtr<Entry>; 22],
     next: AtomicU32,
 }
@@ -117,7 +118,7 @@ macro_rules! common {
         #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
         #[repr(u32)]
         enum CommonIdx { $($name),* }
-        impl Ty { $(pub const $name: Ty = Ty(CommonIdx::$name as u32);)* }
+        impl Ty { $(pub const $name: Ty = Ty((CommonIdx::$name as u32) << 1 | (CommonIdx::$name as u32 == 0) as u32);)* }
         const COMMON: &[TyKind] = &[$($kind),*];
     };
 }
@@ -131,16 +132,30 @@ common! {
 static INTERNER: LazyLock<Interner> = LazyLock::new(|| {
     let i = Interner {
         shards: std::array::from_fn(|_| Mutex::default()),
-        lists: Mutex::default(),
+        lists: std::array::from_fn(|_| Mutex::default()),
         chunks: std::array::from_fn(|_| AtomicPtr::new(std::ptr::null_mut())),
         next: AtomicU32::new(0),
     };
     for (n, k) in COMMON.iter().enumerate() {
-        assert_eq!(i.intern(*k).0 as usize, n);
+        assert_eq!(i.intern_shared(*k, hash_of(k)).0 as usize >> 1, n);
     }
     i
 });
 
+const RECENT_SLOTS: usize = 512;
+struct Recent {
+    kinds: [Cell<Ty>; RECENT_SLOTS],
+    lists: [Cell<Tys>; RECENT_SLOTS],
+}
+thread_local! {
+    static RECENT: Recent = const { Recent { kinds: [const { Cell::new(Ty::ERROR) }; RECENT_SLOTS], lists: [const { Cell::new(&[]) }; RECENT_SLOTS] } };
+}
+
+fn hash_of(k: &TyKind) -> u64 {
+    let mut h = dream_base::hash::FxHasher::default();
+    k.hash(&mut h);
+    h.finish()
+}
 fn locate(id: u32) -> (usize, usize) {
     let v = id as usize / BASE + 1;
     let k = usize::BITS as usize - 1 - v.leading_zeros() as usize;
@@ -150,13 +165,24 @@ fn locate(id: u32) -> (usize, usize) {
 impl Interner {
     #[inline]
     fn entry(&self, id: u32) -> &'static Entry {
-        let (k, o) = locate(id);
+        let (k, o) = locate(id >> 1);
         unsafe { &*self.chunks[k].load(Ordering::Acquire).add(o) }
     }
     fn intern(&self, kind: TyKind) -> Ty {
-        let mut h = dream_base::hash::FxHasher::default();
-        kind.hash(&mut h);
-        let mut g = self.shards[h.finish() as usize >> 7 & (SHARDS - 1)].lock().unwrap();
+        let h = hash_of(&kind);
+        RECENT.with(|r| {
+            let slot = &r.kinds[h as usize >> 7 & (RECENT_SLOTS - 1)];
+            let t = slot.get();
+            if self.entry(t.0).kind == kind {
+                return t;
+            }
+            let t = self.intern_shared(kind, h);
+            slot.set(t);
+            t
+        })
+    }
+    fn intern_shared(&self, kind: TyKind, h: u64) -> Ty {
+        let mut g = self.shards[h as usize >> 17 & (SHARDS - 1)].lock().unwrap();
         if let Some(t) = g.get(&kind) {
             return *t;
         }
@@ -172,8 +198,9 @@ impl Interner {
             };
         }
         unsafe { p.add(o).write(Entry { kind, flags }) };
-        g.insert(kind, Ty(id));
-        Ty(id)
+        let t = Ty(id << 1 | (flags != 0) as u32);
+        g.insert(kind, t);
+        t
     }
     fn flags_of(&self, k: &TyKind) -> u8 {
         let f = |t: Ty| self.entry(t.0).flags;
@@ -199,13 +226,25 @@ pub fn intern_tys(ts: &[Ty]) -> Tys {
     if ts.is_empty() {
         return &[];
     }
-    let mut g = INTERNER.lists.lock().unwrap();
-    if let Some((k, _)) = g.get_key_value(ts) {
-        return k;
-    }
-    let l: Tys = Box::leak(ts.to_vec().into_boxed_slice());
-    g.insert(l, ());
-    l
+    let h = ts.iter().fold(ts.len() as u64, |h, t| (h.rotate_left(5) ^ t.0 as u64).wrapping_mul(0x517c_c1b7_2722_0a95)) >> 32;
+    RECENT.with(|r| {
+        let slot = &r.lists[h as usize & (RECENT_SLOTS - 1)];
+        let l = slot.get();
+        if l == ts {
+            return l;
+        }
+        let mut g = INTERNER.lists[h as usize >> 16 & (SHARDS - 1)].lock().unwrap();
+        let l = match g.get_key_value(ts) {
+            Some((k, _)) => *k,
+            None => {
+                let l: Tys = Box::leak(ts.to_vec().into_boxed_slice());
+                g.insert(l, ());
+                l
+            }
+        };
+        slot.set(l);
+        l
+    })
 }
 
 impl Ty {
@@ -221,8 +260,9 @@ impl Ty {
     pub fn flags(self) -> u8 {
         INTERNER.entry(self.0).flags
     }
+    #[inline]
     pub fn has(self, f: u8) -> bool {
-        self.flags() & f != 0
+        self.0 & 1 != 0 && self.flags() & f != 0
     }
     pub fn slice(t: Ty) -> Ty {
         Ty::new(TyKind::Slice(t))

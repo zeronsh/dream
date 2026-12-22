@@ -27,6 +27,35 @@ pub struct Scratch<'a> {
     infer: Infer<'a>,
     ty_bufs: Vec<Vec<Ty>>,
     id_bufs: Vec<Vec<ExprId>>,
+    body: Body,
+    owners: Vec<ClosureId>,
+    undo: Vec<(Symbol, u32)>,
+    given: Vec<(ExprId, Span)>,
+}
+
+fn exact<T: Clone>(work: &mut Vec<T>) -> Vec<T> {
+    let out = work.clone();
+    work.clear();
+    out
+}
+fn exact_body(w: &mut Body) -> Box<Body> {
+    let mut out = Box::new(Body { result_local: std::mem::take(&mut w.result_local), value: std::mem::take(&mut w.value), ..Body::default() });
+    out.exprs.raw = exact(&mut w.exprs.raw);
+    out.pats.raw = exact(&mut w.pats.raw);
+    out.locals.raw = exact(&mut w.locals.raw);
+    out.closures.raw = std::mem::take(&mut w.closures.raw);
+    out.stmts.raw = exact(&mut w.stmts.raw);
+    out.expr_lists.raw = exact(&mut w.expr_lists.raw);
+    out.pat_lists.raw = exact(&mut w.pat_lists.raw);
+    out.args.raw = exact(&mut w.args.raw);
+    out.arms.raw = exact(&mut w.arms.raw);
+    out.field_inits.raw = exact(&mut w.field_inits.raw);
+    out.field_pats.raw = exact(&mut w.field_pats.raw);
+    out.interp.raw = exact(&mut w.interp.raw);
+    out.params = std::mem::take(&mut w.params);
+    out.requires = std::mem::take(&mut w.requires);
+    out.ensures = std::mem::take(&mut w.ensures);
+    out
 }
 
 pub struct Checked<'a> {
@@ -131,12 +160,11 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         owner,
         generics,
         self_ty,
-        body: Body::default(),
-        owners: vec![],
+        body: std::mem::take(&mut s.body),
+        owners: std::mem::take(&mut s.owners),
         closure_parents: vec![],
         closure_ranges: vec![],
-        s,
-        undo: vec![],
+        undo: std::mem::take(&mut s.undo),
         diags: vec![],
         loops: vec![],
         next_loop: 0,
@@ -146,7 +174,8 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         coverage: vec![],
         interps: vec![],
         deferred: vec![],
-        given: vec![],
+        given: std::mem::take(&mut s.given),
+        s,
         handlers: vec![],
         missing: vec![],
         no_fails: Ty::error_set(&[]),
@@ -196,7 +225,15 @@ impl<'a> Fcx<'a> {
         self.frames.push(Frame { closure: ClosureId::NONE, ret, item, fails, raised: vec![], used: vec![], services_base: 0, loops_base: 0 });
     }
     fn nothing(self) -> Checked<'a> {
-        Checked { scratch: self.s, body: None, diags: self.diags, refs: vec![], hidden: None }
+        self.close(vec![], false)
+    }
+    fn close(mut self, refs: Vec<DefId>, keep: bool) -> Checked<'a> {
+        let body = exact_body(&mut self.body);
+        self.owners.clear();
+        self.undo.clear();
+        self.given.clear();
+        let scratch = Scratch { body: self.body, owners: self.owners, undo: self.undo, given: self.given, ..self.s };
+        Checked { scratch, body: keep.then_some(body), diags: self.diags, refs, hidden: self.hidden }
     }
 
     fn function(mut self, sig: &'a FnSig, d: ast::FnDecl) -> Checked<'a> {
@@ -246,9 +283,8 @@ impl<'a> Fcx<'a> {
         }
         if !has_body {
             self.finish();
-            let hidden = self.hidden;
             let refs = self.references();
-            return Checked { scratch: self.s, body: Some(Box::new(self.body)), diags: self.diags, refs, hidden };
+            return self.close(refs, true);
         }
         let body = self.open_body(d.body);
         let v = if ret == Ty::UNIT {
@@ -341,8 +377,8 @@ impl<'a> Fcx<'a> {
         self.body.value = ExprIdOpt(v);
         self.finish();
         let refs = self.references();
-        let body = if self.quotes { None } else { Some(Box::new(self.body)) };
-        Checked { scratch: self.s, body, diags: self.diags, refs, hidden: self.hidden }
+        let keep = !self.quotes;
+        self.close(refs, keep)
     }
 
     fn contract(&mut self, e: ast::ExprId) -> ExprId {
