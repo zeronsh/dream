@@ -1,3 +1,4 @@
+use help.HELP
 use flags.{unescaped, Binary, Flags, Order, Problem, Show, Source, When}
 use json
 use packed.packing_of
@@ -498,10 +499,6 @@ fn separator(given: Option<String>, usual: str) -> Vec<u8>
     }
 }
 
-fn help() -> str {
-    "dgrep searches folders for lines that match a pattern\n\n  dgrep [FLAGS] PATTERN [PATH ..]\n  dgrep [FLAGS] -e PATTERN .. | -f FILE .. [PATH ..]\n  dgrep [FLAGS] --files [PATH ..]\n\nThe flags are those of ripgrep 16.\n"
-}
-
 fn main(args: [str])
     needs Fs, In, Out, Err, Proc, Env, Clock
 {
@@ -515,7 +512,7 @@ fn main(args: [str])
     var flags = Flags {}
     flags.read(words) catch { e => refuse("{e}") }
     if flags.help {
-        Out.print(help())
+        Out.print(HELP)
         return
     }
     if flags.version {
