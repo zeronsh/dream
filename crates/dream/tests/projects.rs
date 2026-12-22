@@ -134,9 +134,13 @@ fn cached_programs_are_byte_identical_to_clean_ones() {
             std::fs::read(dir.join(output)).unwrap()
         };
         let added = format!("fn added_before(x: i64) -> i64 {{ x * 3 + 1 }}\n\n{text}");
-        for version in [&text, &text, &added, &text] {
+        let build_text = |version: &str, cache: &str, output: &str| {
             std::fs::write(dir.join("main.dream"), version).unwrap();
-            assert!(build("--cache=store", "cached") == build("--no-cache", "clean"), "{name}");
+            build(cache, output)
+        };
+        let clean = [&text, &added].map(|version| build_text(version, "--no-cache", "clean"));
+        for (version, expected) in [(&text, &clean[0]), (&text, &clean[0]), (&added, &clean[1]), (&text, &clean[0])] {
+            assert!(build_text(version, "--cache=store", "cached") == *expected, "{name}");
         }
     });
 }
