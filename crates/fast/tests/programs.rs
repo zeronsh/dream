@@ -1563,3 +1563,31 @@ fn switches_on_loaded_keys_look_at_every_bit() {
         }
     }
 }
+
+#[test]
+fn a_reduced_condition_is_one_bit() {
+    let uses = [
+        "v5 = sitofp.f32 v4\n  v6 = bitcast.i32 v5\n  v7 = zext.i64 v6",
+        "v5 = uitofp.f32 v4\n  v6 = bitcast.i32 v5\n  v7 = zext.i64 v6",
+        "v5 = sitofp.f64 v4\n  v7 = bitcast.i64 v5",
+        "v5 = uitofp.f64 v4\n  v7 = bitcast.i64 v5",
+        "v7 = zext.i64 v4",
+        "v7 = sext.i64 v4",
+        "v5 = sext.i16 v4\n  v7 = zext.i64 v5",
+        "v5 = iconst.i64 5\n  v6 = iconst.i64 9\n  v7 = select v4, v5, v6",
+        "v5 = iconst.b1 1\n  v6 = cmp.slt v4, v5\n  v7 = zext.i64 v6",
+        "v5 = iconst.b1 1\n  v6 = cmp.eq v4, v5\n  v7 = zext.i64 v6",
+        "store v4, v0 + 0 align 1\n  v7 = load.i64 v0 + 0 align 1",
+    ];
+    for lanes in [2, 4, 8, 16] {
+        for op in ["xor", "and", "or"] {
+            for user in uses {
+                for bytes in [0i64, 1, 0x0100, 0x0101_0101_0101_0101, 0x0001_0001_0101_0000, 0x0101_0001_0101_0100] {
+                    agrees(&format!(
+                        "func @main(v0: ptr) -> i64 export {{\nb0:\n  v9 = iconst.i64 {bytes}\n  store v9, v0 + 0 align 8\n  store v9, v0 + 8 align 8\n  v2 = load.i8x{lanes} v0 + 0 align 1\n  v3 = trunc.b1x{lanes} v2\n  v4 = reduce.{op} v3\n  {user}\n  ret v7\n}}\n"
+                    ));
+                }
+            }
+        }
+    }
+}

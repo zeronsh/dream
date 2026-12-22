@@ -140,8 +140,8 @@ impl Isel<'_, A64> {
             return self.put(Kind::FConvert, word(|e| e.s2(o, form.log2(), V, V)), d, &[t]);
         }
         let x = if signed && from == Type::B1 {
-            let (b, n) = (self.reg(a), self.gpr());
-            self.put_from_zero(Kind::Alu, word(|e| e.alu(SUB, Width::W, O, O, O)), n, b);
+            let n = self.gpr();
+            self.extend_to(a, true, 4, n);
             n
         } else {
             self.ext(a, signed)
