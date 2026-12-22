@@ -206,7 +206,10 @@ impl<T> Pool<T> {
     pub fn extend(&mut self, it: impl IntoIterator<Item = T>) -> List<T> {
         let s = self.raw.len() as u32;
         self.raw.extend(it);
-        List::new(s, self.raw.len() as u32 - s)
+        match self.raw.len() as u32 - s {
+            0 => List::EMPTY,
+            n => List::new(s, n),
+        }
     }
     #[inline]
     pub fn commit(&mut self, scratch: &mut Vec<T>, from: usize) -> List<T> {

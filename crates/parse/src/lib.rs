@@ -6,6 +6,7 @@ mod item;
 pub mod lexer;
 pub mod packed;
 mod pattern;
+mod pieces;
 mod scan;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,17 @@ use token::TokenKind::{self, *};
 pub use expr::binding_strength;
 
 pub fn parse_file(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
+    match pieces::parse(id, &file.text, file.base, pieces::worth_making(file.text.len())) {
+        Some(ast) => (ast, vec![]),
+        None => parse_with(id, file, false),
+    }
+}
+
+pub fn parse_in_pieces(id: FileId, file: &SourceFile, pieces: usize) -> Option<Ast> {
+    pieces::parse(id, &file.text, file.base, pieces)
+}
+
+pub fn parse_whole(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
     parse_with(id, file, false)
 }
 

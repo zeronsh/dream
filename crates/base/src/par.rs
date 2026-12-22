@@ -246,6 +246,36 @@ fn collect<T: Send>(n: usize, fill: impl FnOnce(&(dyn Fn(usize, T) + Sync))) -> 
     v
 }
 
+pub struct Gather<T> {
+    items: Vec<T>,
+    at: *mut T,
+    len: usize,
+    filled: AtomicUsize,
+}
+unsafe impl<T: Send> Sync for Gather<T> {}
+unsafe impl<T: Send> Send for Gather<T> {}
+impl<T: Copy> Gather<T> {
+    pub fn new(len: usize) -> Gather<T> {
+        let mut items = Vec::with_capacity(len);
+        Gather { at: items.as_mut_ptr(), items, len, filled: AtomicUsize::new(0) }
+    }
+    pub fn put(&self, first: usize, part: impl ExactSizeIterator<Item = T>) {
+        let n = part.len();
+        assert!(first + n <= self.len, "a part lies outside the whole");
+        let mut written = 0;
+        for x in part.take(n) {
+            unsafe { self.at.add(first + written).write(x) };
+            written += 1;
+        }
+        self.filled.fetch_add(written, Ordering::Release);
+    }
+    pub fn finish(mut self) -> Vec<T> {
+        assert!(self.filled.into_inner() == self.len, "parts are missing");
+        unsafe { self.items.set_len(self.len) };
+        self.items
+    }
+}
+
 pub struct Queue<T> {
     state: Mutex<Waiting<T>>,
     wake: Condvar,

@@ -1,0 +1,204 @@
+use crate::*;
+use dream_base::index::Idx;
+use dream_base::par::{Gather, par_map_large};
+
+macro_rules! arenas {
+    ($($arena:ident: $t:ty),* $(,)?) => {
+        #[derive(Clone, Copy, Default)]
+        struct Offsets { tokens: u32, $($arena: u32),* }
+
+        impl Offsets {
+            fn after(self, a: &Ast) -> Offsets {
+                Offsets { tokens: self.tokens + a.tokens.len() as u32 - 1, $($arena: self.$arena + a.$arena.raw.len() as u32),* }
+            }
+        }
+
+        struct Whole { tokens: Gather<Token>, $($arena: Gather<$t>),* }
+
+        impl Whole {
+            fn new(len: &Offsets) -> Whole {
+                Whole { tokens: Gather::new(len.tokens as usize + 1), $($arena: Gather::new(len.$arena as usize)),* }
+            }
+            fn put(&self, a: &Ast, by: &Offsets, is_last: bool) {
+                let tokens = &a.tokens[..a.tokens.len() - !is_last as usize];
+                self.tokens.put(by.tokens as usize, tokens.iter().map(|t| if t.kind.is_open() { Token { val: t.val + by.tokens, ..*t } } else { *t }));
+                $(self.$arena.put(by.$arena as usize, a.$arena.raw.iter().map(|x| x.moved(by)));)*
+            }
+            fn finish(self, file: FileIdOpt, sites: Vec<u32>, root: Vec<ItemId>) -> Ast {
+                Ast { file, sites, root, tokens: self.tokens.finish(), $($arena: from_raw(self.$arena.finish())),* }
+            }
+        }
+    };
+}
+
+trait Arena<T> {
+    fn of(raw: Vec<T>) -> Self;
+}
+impl<I: Idx, T> Arena<T> for IndexVec<I, T> {
+    fn of(raw: Vec<T>) -> Self {
+        IndexVec::from_raw(raw)
+    }
+}
+impl<T> Arena<T> for Pool<T> {
+    fn of(raw: Vec<T>) -> Self {
+        Pool { raw }
+    }
+}
+fn from_raw<T, A: Arena<T>>(raw: Vec<T>) -> A {
+    A::of(raw)
+}
+
+arenas! {
+    items: Item, exprs: Expr, pats: Pat, tys: Ty, stmts: Stmt, expr_lists: ExprId, pat_lists: PatId, ty_lists: TyId, item_lists: ItemId, segs: PathSeg,
+    generic_args: GenericArg, generic_params: GenericParam, args: Arg, params: Param, fn_ty_params: FnTyParam, closure_params: ClosureParam, fields: FieldDecl,
+    variants: VariantDecl, field_inits: FieldInit, field_pats: FieldPat, arms: Arm, interp: InterpPart, attrs: Attr, wheres: WhereClause, loop_specs: LoopSpec,
+    uses: UseTree, idents: Ident,
+}
+
+trait Moved {
+    fn moved(self, by: &Offsets) -> Self;
+}
+
+macro_rules! ids {
+    ($($t:ident $arena:ident)*) => {$(
+        impl Moved for $t {
+            #[inline(always)]
+            fn moved(self, by: &Offsets) -> $t { if self.is_none() { self } else { $t(self.0 + by.$arena) } }
+        }
+    )*};
+}
+ids!(ItemId items ExprId exprs PatId pats TyId tys);
+
+macro_rules! lists {
+    ($($t:ident $arena:ident)*) => {$(
+        impl Moved for List<$t> {
+            #[inline(always)]
+            fn moved(self, by: &Offsets) -> Self { if self.is_empty() { self } else { List::new(self.start + by.$arena, self.len) } }
+        }
+    )*};
+}
+lists! {
+    Stmt stmts ExprId expr_lists PatId pat_lists TyId ty_lists ItemId item_lists PathSeg segs GenericArg generic_args GenericParam generic_params Arg args
+    Param params FnTyParam fn_ty_params ClosureParam closure_params FieldDecl fields VariantDecl variants FieldInit field_inits FieldPat field_pats Arm arms
+    InterpPart interp Attr attrs WhereClause wheres LoopSpec loop_specs UseTree uses Ident idents
+}
+
+macro_rules! same {
+    ($($t:ty)*) => {$(
+        impl Moved for $t {
+            #[inline(always)]
+            fn moved(self, _: &Offsets) -> $t { self }
+        }
+    )*};
+}
+same!(Ident Span Symbol Mode bool u8 u32 u64 UnOp BinOp FnTyKind FnFlavor VariantShape);
+
+impl<T: Moved> Moved for Option<T> {
+    #[inline(always)]
+    fn moved(self, by: &Offsets) -> Self {
+        self.map(|x| x.moved(by))
+    }
+}
+impl Moved for TokenRange {
+    #[inline(always)]
+    fn moved(self, by: &Offsets) -> TokenRange {
+        if self.end == 0 { self } else { TokenRange { start: self.start + by.tokens, end: self.end + by.tokens } }
+    }
+}
+
+macro_rules! structs {
+    ($($t:ident { $($f:ident),* })*) => {$(
+        impl Moved for $t {
+            #[inline(always)]
+            fn moved(self, by: &Offsets) -> $t {
+                let $t { $($f),* } = self;
+                $t { $($f: $f.moved(by)),* }
+            }
+        }
+    )*};
+}
+structs! {
+    Path { segs, span }
+    PathSeg { name, args }
+    GenericParam { name, bounds, const_ty }
+    WhereClause { ty, bounds }
+    Ty { kind, span }
+    FnTyParam { mode, ty }
+    Attr { name, args, span }
+    Item { kind, name, span, is_pub, attrs, tokens }
+    Generics { params, wheres }
+    FnDecl { flavor, generics, params, ret, needs, fails, requires, ensures, body, body_tokens }
+    Param { name, mode, ty, default }
+    FieldDecl { name, ty, default, attrs }
+    VariantDecl { name, fields, shape, attrs }
+    UseTree { path, alias, children, braced }
+    Pat { kind, span }
+    FieldPat { name, pat }
+    Expr { kind, span }
+    Arg { name, mode, value }
+    FieldInit { name, mode, value }
+    ClosureParam { pat, mode, ty }
+    Arm { pat, guard, body }
+    Stmt { kind, span }
+}
+
+macro_rules! enums {
+    ($($t:ident { $($unit:ident)* } { $($tuple:ident($($x:ident),*))* } { $($record:ident { $($f:ident),* })* })*) => {$(
+        impl Moved for $t {
+            #[inline(always)]
+            fn moved(self, by: &Offsets) -> $t {
+                match self {
+                    $($t::$unit => $t::$unit,)*
+                    $($t::$tuple($($x),*) => $t::$tuple($($x.moved(by)),*),)*
+                    $($t::$record { $($f),* } => $t::$record { $($f: $f.moved(by)),* },)*
+                }
+            }
+        }
+    )*};
+}
+enums! {
+    GenericArg {} { Ty(a) Const(a) } {}
+    LoopSpec {} { Invariant(a) Decreases(a) } {}
+    InterpPart {} { Lit(a) } { Expr { value, spec } }
+    TyKind { Error Infer } { Path(a) Slice(a) Array(a, b) Tuple(a) Option(a) Mut(a) View(a) } { Fn { kind, params, ret, needs, fails } MacroCall { path, tokens } }
+    ItemKind { Error } { Fn(a) Use(a) } {
+        Struct { generics, fields, linear, tuple } Enum { generics, variants } TypeAlias { generics, ty, bounds } Const { ty, value } Trait { generics, supers, items }
+        Service { generics, items } Impl { generics, of, ty, items } Law { params, body } Test { body } MacroCall { path, tokens }
+    }
+    PatKind { Error Wild } { Lit(a) Tuple(a) Path(a) Or(a) } {
+        Bind { name, mode, sub } Range { lo, hi, inclusive } Seq { before, rest, after } TupleVariant { path, pats } Record { path, fields, rest } MacroCall { path, tokens }
+    }
+    StmtKind {} { Expr(a) Defer(a) Assume(a) Expect(a) Item(a) } { Let { pat, mutable, ty, init, els } Provide { service, value } Assert { cond, by } Step { goal, by } }
+    ExprKind { Error } {
+        Bool(a) Char(a) Byte(a) Str(a) ByteStr(a) Interp(a) Path(a) Unary(a, b) Binary(a, b, c) Cast(a, b) Is(a, b) Field(a, b) Index(a, b) Tuple(a) Array(a) Repeat(a, b)
+        Paren(a) Move(a) Return(a) Fail(a) Yield(a) Propagate(a) ToResult(a) Comptime(a) Quote(a)
+    } {
+        Int { value, suffix } Float { bits, single, suffix } Assign { op, place, value } Call { callee, args } Method { recv, name, targs, args } Range { lo, hi, inclusive }
+        Struct { path, fields, base } Block { stmts, tail } If { cond, then, els } Match { scrut, mode, arms } Loop { label, specs, body } While { label, cond, specs, body }
+        For { label, pat, iter, mode, specs, body } Break { label, value } Continue { label } Catch { value, arms } Else { value, block }
+        Closure { params, body, owned, trailing } MacroCall { path, tokens } Quant { forall, var, range, body }
+    }
+}
+
+impl Ast {
+    pub fn join(parts: Vec<Ast>) -> Ast {
+        let mut at = vec![Offsets::default()];
+        for p in &parts {
+            at.push(at[at.len() - 1].after(p));
+        }
+        let whole = Whole::new(&at[parts.len()]);
+        let (mut sites, mut root) = (vec![], vec![]);
+        for (p, by) in parts.iter().zip(&at) {
+            sites.extend(p.sites.iter().map(|s| s + by.tokens));
+            root.extend(p.root.iter().map(|i| i.moved(by)));
+        }
+        let file = parts[0].file;
+        let last = parts.len() - 1;
+        let parts: Vec<std::sync::Mutex<Option<Ast>>> = parts.into_iter().map(|p| std::sync::Mutex::new(Some(p))).collect();
+        par_map_large(parts.len(), |i| {
+            let part = parts[i].lock().unwrap().take().expect("a part is joined once");
+            whole.put(&part, &at[i], i == last);
+        });
+        whole.finish(file, sites, root)
+    }
+}

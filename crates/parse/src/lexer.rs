@@ -73,6 +73,12 @@ pub struct Lexed {
     pub damaged: Span,
 }
 
+impl Lexed {
+    pub fn is_whole(&self) -> bool {
+        self.diags.is_empty() && self.damaged.is_none()
+    }
+}
+
 struct Lexer<'a> {
     src: &'a str,
     b: &'a [u8],

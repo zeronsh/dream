@@ -1,3 +1,4 @@
+mod join;
 pub mod token;
 
 use dream_base::{FileId, IndexVec, List, Pool, Span, Symbol, newtype_index};

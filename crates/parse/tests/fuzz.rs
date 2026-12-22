@@ -35,6 +35,12 @@ fn check(src: &str) {
         for d in &diags {
             d.render(&sm, false);
         }
+        for pieces in 2..6 {
+            if let Some(joined) = dream_parse::parse_in_pieces(id, sm.file(id), pieces) {
+                assert!(diags.is_empty());
+                assert!(joined.same_tree(&ast) && joined.tokens == ast.tokens && joined.sites == ast.sites, "{pieces} pieces differ from the whole");
+            }
+        }
         let (lazy, lazy_diags) = dream_parse::parse_lazily(id, sm.file(id));
         assert!(lazy_diags.len() <= diags.len());
         let mut late = 0;
