@@ -163,6 +163,7 @@ impl Isel<'_, A64> {
         if negated { c.negate() } else { c }
     }
     fn condition(&mut self, v: Value, under: Option<&dyn Fn(Cond) -> Under>) -> Cnd {
+        self.keep_operands(v);
         self.mark_folding(v);
         match self.def(v) {
             Some(Inst::Cmp(k, a, b)) => self.compare(k, a, b, under),
@@ -171,18 +172,22 @@ impl Isel<'_, A64> {
         }
     }
 
-    pub fn cond(&mut self, v: Value) -> Cnd {
-        if self.needed(v) && !matches!(self.def(v), Some(Inst::Cmp(..) | Inst::Iconst(..))) {
-            return self.truth(v);
-        }
+    fn keep_operands(&mut self, v: Value) {
         if (self.needed(v) || !self.single(v))
             && let Some(op) = self.def(v)
-            && matches!(op, Inst::Cmp(..) | Inst::Fcmp(..) | Inst::Un(UnOp::Not, _) | Inst::Bin(BinOp::Xor, ..))
         {
             let f = self.f;
             f.operands(&op, |x| {
                 self.reg(x);
             });
+        }
+    }
+    pub fn cond(&mut self, v: Value) -> Cnd {
+        if self.needed(v) && !matches!(self.def(v), Some(Inst::Cmp(..) | Inst::Iconst(..))) {
+            return self.truth(v);
+        }
+        if matches!(self.def(v), Some(Inst::Un(UnOp::Not, _) | Inst::Bin(BinOp::Xor, ..))) {
+            self.keep_operands(v);
         }
         match self.def(v) {
             Some(Inst::Iconst(_, k)) => return Cnd::Known(k & 1 != 0),

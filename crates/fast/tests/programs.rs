@@ -1259,3 +1259,29 @@ fn functions_beyond_the_reach_of_short_branches() {
     text += &format!("b{after}(v10: i64):\n  v11 = iconst.i64 40\n  v12 = cmp.ult v6, v11\n  br v12, b1(v6, v10), b{}\nb{}:\n  store v10, v0 + 8 align 8\n  ret v10\n}}\n", after + 1, after + 1);
     agrees(&text);
 }
+
+#[test]
+fn a_comparison_repeated_within_a_chain() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+  slot s0 32 align 8
+b0:
+  v1 = slotaddr s0+0
+  v20 = iconst.i16 3
+  store v20, v1 + 10 align 2
+  store v20, v1 + 12 align 2
+  v2 = iconst.i8 1
+  v3 = load.i8 v0 + 0 align 1
+  v4 = cmp.sgt v2, v3
+  v7 = zext.i64 v4
+  v8 = addr v1 + v7 * 2 + 10
+  v9 = load.i16 v8 + 0 align 2
+  v10 = iconst.i16 0
+  v11 = cmp.ne v9, v10
+  v13 = or v4, v11
+  v14 = zext.i64 v13
+  ret v14
+}
+",
+    );
+}
