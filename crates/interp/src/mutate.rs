@@ -59,6 +59,10 @@ fn promise(m: &mut Module, id: FuncId, r: &mut Rng) -> bool {
 fn terminator(f: &mut Function, b: Block, r: &mut Rng) -> bool {
     match &mut f.blocks[b].term {
         Term::Br { then, els, .. } if r.chance(30) => std::mem::swap(then, els),
+        Term::Jump(to) if !to.args.is_empty() && r.chance(50) => {
+            let to = *to;
+            return two_ways(f, b, to, r);
+        }
         _ => {
             let mut values = vec![];
             f.term_operands(&f.blocks[b].term.clone(), |v| values.push(v));
@@ -70,6 +74,37 @@ fn terminator(f: &mut Function, b: Block, r: &mut Rng) -> bool {
             f.map_term_operands(b, |v| if v == from { to } else { v });
         }
     }
+    true
+}
+
+fn two_ways(f: &mut Function, b: Block, to: Target, r: &mut Rng) -> bool {
+    let end = f.blocks[b].insts.len();
+    let mut args = f.vals[to.args].to_vec();
+    let k = r.below(args.len());
+    let Some(other) = another(f, b, end, args[k], r) else { return false };
+    let from = args[k];
+    args[k] = other;
+    let near: Vec<Value> = f.blocks[b].params.iter().copied().chain(f.blocks[b].insts.iter().flat_map(|i| f.insts[*i].results())).collect();
+    let truths: Vec<Value> = near.iter().copied().filter(|v| f.ty(*v) == Type::B1).collect();
+    let cond = if !truths.is_empty() && r.chance(60) {
+        r.pick(&truths)
+    } else {
+        let numbers: Vec<Value> = near.into_iter().chain([from, other]).filter(|v| f.ty(*v).is_int() && f.ty(*v) != Type::B1).collect();
+        if numbers.is_empty() {
+            return false;
+        }
+        let x = r.pick(&numbers);
+        let same: Vec<Value> = numbers.into_iter().filter(|v| f.ty(*v) == f.ty(x)).collect();
+        let i = f.make_inst(Inst::Cmp(r.pick(Cc::ALL), x, r.pick(&same)), &[Type::B1], Default::default());
+        f.blocks[b].insts.push(i);
+        f.insts[i].first
+    };
+    let args = f.vals.extend(args);
+    let mut ways = [to, Target { block: to.block, args }];
+    if r.chance(50) {
+        ways.reverse();
+    }
+    f.blocks[b].term = Term::Br { cond, then: ways[0], els: ways[1], hint: Hint::None };
     true
 }
 

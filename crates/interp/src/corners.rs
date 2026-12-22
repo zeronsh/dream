@@ -7,7 +7,7 @@ use std::fmt::Write;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 24] = [
+pub const KINDS: [(&str, fn(&mut Text)); 26] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -32,6 +32,8 @@ pub const KINDS: [(&str, fn(&mut Text)); 24] = [
     ("narrow", narrow),
     ("arms", arms),
     ("fenced", fenced),
+    ("stated", stated),
+    ("far", far),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -1546,5 +1548,126 @@ fn fenced(t: &mut Text) {
         t.hidden(c, 90)
     });
     let r = t.v(format_args!("call @f(v0, {x}, {n})"));
+    t.end(&r);
+}
+
+fn stated(t: &mut Text) {
+    let ty = t.r.pick(&["i8", "i32", "i64"]);
+    let (inner, how) = (t.r.range(2, 5) as i64, t.callee());
+    let a = t.apart(50);
+    t.func("f", &[("ptr", a), ("i64", String::new()), ("i64", String::new())], "i64", how, "");
+    let (zero, one, turns) = (t.i64(0), t.i64(1), t.i64(inner));
+    let states: Vec<String> = (0..4).map(|k| t.int(ty, k)).collect();
+    let state = |t: &mut Text| states[t.r.below(4)].clone();
+    let [outer, body, chosen, yes, latch, next, out] = t.labels();
+    let [i, sum, j, s, found, z, last, kept] = t.names();
+    let first = state(t);
+    t.line(format_args!("jump {outer}({zero}, {zero})"));
+    t.open_with(&outer, &[(&i, "i64"), (&sum, "i64")]);
+    let row = t.v(format_args!("mul {i}, {turns}"));
+    t.line(format_args!("jump {body}({zero}, {first}, {sum})"));
+    t.open_with(&body, &[(&j, "i64"), (&s, ty), (&found, "i64")]);
+    let at = t.add(&row, &j);
+    let p = t.v(format_args!("addr v0 + {at} * 8"));
+    let x = t.v(format_args!("load.i64 {p} + 0 align 8"));
+    let k = t.r.pick(&[1, 2, 3]);
+    let k = t.i64(k);
+    let side = if t.r.chance(70) { &x } else { &j };
+    let cc = t.r.pick(&["ult", "eq", "ne", "ugt"]);
+    let c = t.v(format_args!("cmp.{cc} {side}, {k}"));
+    let ways: [String; 3] = std::array::from_fn(|_| if t.r.chance(30) { s.clone() } else { state(t) });
+    match t.r.below(3) {
+        0 | 1 => t.line(format_args!("br {c}, {chosen}({}), {chosen}({})", ways[0], ways[1])),
+        _ => t.line(format_args!("switch {side} [0: {chosen}({}), 2: {chosen}({}), else {chosen}({})]", ways[0], ways[1], ways[2])),
+    }
+    t.open_with(&chosen, &[(&z, ty)]);
+    let k = state(t);
+    let cc = t.r.pick(&["eq", "ne", "ult", "ugt", "sge"]);
+    let c = t.v(format_args!("cmp.{cc} {z}, {k}"));
+    let by = if t.r.chance(70) { &x } else { &one };
+    let more = t.add(&found, by);
+    if t.r.chance(50) {
+        t.line(format_args!("br {c}, {yes}, {latch}({found})"));
+        t.open(&yes);
+        if t.r.chance(30) {
+            t.line(format_args!("store {more}, {p} + 0 align 8"));
+        }
+        t.line(format_args!("jump {latch}({more})"));
+    } else {
+        let v = t.v(format_args!("select {c}, {more}, {found}"));
+        t.line(format_args!("jump {latch}({v})"));
+    }
+    t.open_with(&latch, &[(&kept, "i64")]);
+    let j = t.add(&j, &one);
+    let c = t.v(format_args!("cmp.ult {j}, {turns}"));
+    let then = if t.r.chance(60) { z.clone() } else { state(t) };
+    t.line(format_args!("br {c}, {body}({j}, {then}, {kept}), {next}"));
+    t.open(&next);
+    let i = t.add(&i, &one);
+    let c = t.v(format_args!("cmp.ult {i}, v1"));
+    t.line(format_args!("br {c}, {outer}({i}, {kept}), {out}({kept})"));
+    t.open_with(&out, &[(&last, "i64")]);
+    t.end(&last);
+    t.main("");
+    let n = t.r.pick(&[1, 5, 8, 16, 20]);
+    let n = t.i64(n);
+    let n = t.hidden(n, 80);
+    let r = t.v(format_args!("call @f(v0, {n}, {n})"));
+    t.end(&r);
+}
+
+fn far(t: &mut Text) {
+    let round = t.r.chance(50);
+    let near = |t: &mut Text| {
+        let by = t.r.range(0, 6) as i64 - 3;
+        if round {
+            return i64::MAX - by.abs();
+        }
+        t.r.pick(&[0, i64::MAX, i64::MAX / 2, i64::MAX / 4]).wrapping_add(by)
+    };
+    let how = t.callee();
+    let size = t.r.pick(&[1, 1, 2, 8]);
+    t.func("f", &[("ptr", String::new()), ("i64", String::new()), ("i64", String::new())], "i64", how, "");
+    if t.r.chance(85) {
+        t.line(format_args!("valid v0, v1 * {size}"));
+    }
+    let (zero, one, more, step) = (t.i64(0), t.i64(1), near(t), near(t));
+    let (more, step) = (t.i64(more), t.i64(step));
+    let limit = t.add("v1", &more);
+    let first = if t.r.chance(50) { "v2".to_string() } else { t.r.pick(&[&zero, &one]).clone() };
+    let [top, out] = t.labels();
+    let [i, sum, k, last] = t.names();
+    let most = t.r.pick(&[7, 20, 40]);
+    let most = t.i64(most);
+    t.line(format_args!("jump {top}({first}, {zero}, {zero})"));
+    t.open_with(&top, &[(&i, "i64"), (&sum, "i64"), (&k, "i64")]);
+    let found = match t.r.below(4) {
+        0 => t.add(&sum, &one),
+        1 | 2 => t.add(&sum, &i),
+        _ => {
+            let mixed = t.v(format_args!("xor {sum}, {i}"));
+            t.add(&mixed, &one)
+        }
+    };
+    let next = t.add(&i, &step);
+    let turns = t.add(&k, &one);
+    let cc = if round { "ult" } else { t.r.pick(&["ult", "ult", "ule", "ugt", "slt", "ne"]) };
+    let c = t.v(format_args!("cmp.{cc} {next}, {limit}"));
+    let c = if t.r.chance(if round { 90 } else { 60 }) {
+        c
+    } else {
+        let d = t.v(format_args!("cmp.ult {turns}, {most}"));
+        t.v(format_args!("and {c}, {d}"))
+    };
+    t.line(format_args!("br {c}, {top}({next}, {found}, {turns}), {out}({found})"));
+    t.open_with(&out, &[(&last, "i64")]);
+    let all = t.add(&last, &turns);
+    t.end(&all);
+    t.main("");
+    let n = t.r.pick(&[0, 1, 3, 10, 100, 128]);
+    let from = if round { t.r.range(0, 12) as i64 } else { near(t) };
+    let (n, from) = (t.i64(n), t.i64(from));
+    let (n, from) = (t.hidden(n, 90), t.hidden(from, 80));
+    let r = t.v(format_args!("call @f(v0, {n}, {from})"));
     t.end(&r);
 }
