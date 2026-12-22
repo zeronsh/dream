@@ -1,0 +1,27 @@
+global $start align 8 writable xffffffffffffffff
+func @edge(v0: i16) -> i16 noinline {
+b0:
+  v16 = iconst.i16 -2
+  v17 = umin v0, v16
+  v18 = iconst.i16 0
+  jump b1(v17)
+b1(v19: i16):
+  v20 = iconst.i16 1
+  v21 = ck.uadd v19, v20
+  v22 = cmp.sle v21, v18
+  br v22, b1(v21), b2
+b2:
+  ret v21
+}
+
+func @main(v0: ptr) {
+b0:
+  v6 = global $start+0
+  v1 = load.i16 v6 + 0 align 2 volatile
+  v2 = call @edge(v1)
+  v3 = iconst.i64 231
+  v4 = zext.i64 v2
+  v5 = syscall(v3, v4)
+  unreachable
+}
+entry @main
