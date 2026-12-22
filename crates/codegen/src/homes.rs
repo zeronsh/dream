@@ -141,8 +141,17 @@ impl Homes {
         if !born_in_memory.contains(&true) {
             return;
         }
-        let mut pairs = passed(f);
-        pairs.retain(|&(a, p, _)| a != p && born_in_memory[p.0 as usize] && housed(a) && housed(p) && alike(f, a, p));
+        let mut pairs = vec![];
+        for d in f.blocks.iter() {
+            for s in &f.succs[d.succs] {
+                let params = &f.regs[f.blocks[s.block].params];
+                for (&a, &p) in f.regs[s.args].iter().zip(params) {
+                    if a != p && born_in_memory[p.0 as usize] && housed(a) && housed(p) && alike(f, a, p) && !(self.of(a) == self.of(p) && self.parent.contains_key(&a)) {
+                        pairs.push((a, p, d.freq * s.prob));
+                    }
+                }
+            }
+        }
         if pairs.is_empty() || pairs.len() * f.blocks.len() > MOST_BITS {
             return;
         }

@@ -338,8 +338,7 @@ impl<M: Machine> Spiller<'_, M> {
         let params = &f.regs[f.blocks[b].params];
         let mut picks: [Vec<(VReg, u32)>; CLASSES] = Default::default();
         let live = self.live.at(b);
-        let repeats = self.fl.preds(b).iter().any(|(p, _)| *p >= b);
-        let at_home: Vec<VReg> = if repeats || !self.homes_in_loops {
+        let at_home: Vec<VReg> = if !self.homes_in_loops || params.is_empty() || self.fl.preds(b).iter().any(|(p, _)| *p >= b) {
             vec![]
         } else {
             let homes = &mut self.plan.homes;

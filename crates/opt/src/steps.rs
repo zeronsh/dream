@@ -1,6 +1,6 @@
 use crate::fold;
 use crate::pm::{Body, Change, Pass};
-use dream_base::{FxHashMap, Span};
+use dream_base::Span;
 use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::*;
 
@@ -26,16 +26,8 @@ fn go_on_from_the_next(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
     if loops.loops.is_empty() {
         return false;
     }
-    let mut home = vec![Block::NONE; f.insts.len()];
-    for b in &cfg.rpo {
-        f.blocks[*b].insts.iter().for_each(|i| home[i.0 as usize] = *b);
-    }
-    let lies_in = |f: &Function, v: Value| match f.values[v].def {
-        Def::Inst(i, _) => home[i.0 as usize],
-        Def::Param(b, _) => b,
-    };
     let mut counters: Vec<Counter> = vec![];
-    let mut tied: FxHashMap<Value, usize> = FxHashMap::default();
+    let mut held: Vec<Value> = vec![];
     for (l, data) in loops.loops.iter_enumerated() {
         let mut again = cfg.preds[data.header].iter().filter(|p| loops.contains(l, **p));
         let (Some(latch), None) = (again.next(), again.next()) else { continue };
@@ -56,48 +48,63 @@ fn go_on_from_the_next(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
                 Some(Inst::Addr { base, index, disp, .. }) if base == *p && index.is_none() => Some(disp),
                 _ => None,
             };
-            let made_in = lies_in(f, *next);
-            if let Some(step) = step.filter(|_| loops.contains(l, made_in)) {
-                tied.insert(*p, counters.len());
-                counters.push(Counter { lives_in: l, next: *next, made_in, step, users: vec![], stays: false });
+            if let Some(step) = step {
+                held.push(*p);
+                counters.push(Counter { lives_in: l, next: *next, made_in: Block::NONE, step, users: vec![], stays: false });
             }
         }
     }
     if counters.is_empty() {
         return false;
     }
-    let params = tied.clone();
-    let counter_of = |f: &Function, op: &Inst| {
+    let mut home = vec![Block::NONE; f.insts.len()];
+    for b in &cfg.rpo {
+        f.blocks[*b].insts.iter().for_each(|i| home[i.0 as usize] = *b);
+    }
+    let lies_in = |f: &Function, v: Value| match f.values[v].def {
+        Def::Inst(i, _) => home[i.0 as usize],
+        Def::Param(b, _) => b,
+    };
+    for c in &mut counters {
+        c.made_in = lies_in(f, c.next);
+        c.stays = !loops.contains(c.lives_in, c.made_in);
+    }
+    const FREE: u32 = u32::MAX;
+    let mut tied = vec![FREE; f.values.len()];
+    held.iter().enumerate().for_each(|(k, p)| tied[p.0 as usize] = k as u32);
+    let tie = |tied: &[u32], v: Value| tied.get(v.0 as usize).copied().filter(|k| *k != FREE).map(|k| k as usize);
+    let counter_of = |f: &Function, tied: &[u32], op: &Inst| {
         let Inst::Addr { base, index, .. } = *op else { return None };
-        let (c, other) = match (params.get(&base), params.get(&index)) {
-            (Some(c), None) => (*c, index),
-            (None, Some(c)) => (*c, base),
+        let of = |v: Value| tie(tied, v).filter(|_| matches!(f.values[v].def, Def::Param(..)));
+        let (c, other) = match (of(base), of(index)) {
+            (Some(c), None) => (c, index),
+            (None, Some(c)) => (c, base),
             _ => return None,
         };
         (other.is_none() || !loops.contains(counters[c].lives_in, lies_in(f, other))).then_some(c)
     };
     for b in &cfg.rpo {
         for i in &f.blocks[*b].insts {
-            if let Some(c) = counter_of(f, &f.insts[*i].op).filter(|c| loops.contains(counters[*c].lives_in, *b)) {
-                tied.insert(f.insts[*i].first, c);
+            if let Some(c) = counter_of(f, &tied, &f.insts[*i].op).filter(|c| loops.contains(counters[*c].lives_in, *b)) {
+                tied[f.insts[*i].first.0 as usize] = c as u32;
             }
         }
     }
     let mut found: Vec<(usize, Option<(Block, InstId)>)> = vec![];
     for b in &cfg.rpo {
-        let is_after = |v: Value| tied.get(&v).copied().filter(|c| !loops.contains(counters[*c].lives_in, *b));
+        let is_after = |v: Value| tie(&tied, v).filter(|c| !loops.contains(counters[*c].lives_in, *b));
         for i in &f.blocks[*b].insts {
             let op = &f.insts[*i].op;
             let through = match *op {
                 Inst::Load(_, p, ..) => Some(p),
                 Inst::Store(v, p, ..) if v != p => Some(p),
-                Inst::Addr { base, index, .. } if index != base => counter_of(f, op).map(|c| if params.get(&base) == Some(&c) { base } else { index }),
+                Inst::Addr { base, index, .. } if index != base => counter_of(f, &tied, op).map(|c| if held[c] == base { base } else { index }),
                 _ => None,
             };
             f.operands(op, |v| {
                 if let Some(c) = is_after(v) {
                     let direct = matches!(op, Inst::Addr { .. });
-                    let fits = through == Some(v) && direct == params.contains_key(&v) && cfg.dominates(counters[c].made_in, *b);
+                    let fits = through == Some(v) && direct == matches!(f.values[v].def, Def::Param(..)) && cfg.dominates(counters[c].made_in, *b);
                     found.push((c, fits.then_some((*b, *i))));
                 }
             });
@@ -115,10 +122,10 @@ fn go_on_from_the_next(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
         }
     }
     let mut changed = false;
-    for c in counters.iter().filter(|c| !c.stays) {
+    for (p, c) in held.iter().zip(&counters).filter(|c| !c.1.stays) {
         let onward = |f: &Function, op: Inst| {
             let Inst::Addr { base, index, scale, disp } = op else { return None };
-            let is_base = params.get(&base).is_some_and(|k| counters[*k].next == c.next);
+            let is_base = base == *p;
             let back = if is_base { c.step } else { c.step.checked_mul(scale as i32)? };
             let disp = disp.checked_sub(back)?;
             let next = c.next;
