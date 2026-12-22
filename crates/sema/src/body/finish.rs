@@ -1,4 +1,4 @@
-use super::exhaust::{Coverer, Gap};
+use super::exhaust::{Coverer, Gap, MOST_NAMED};
 use super::select::Sel;
 use super::*;
 use crate::types::{int_max, int_min};
@@ -403,7 +403,15 @@ impl<'a> Fcx<'a> {
                     let (gap, dead) = v.arms(arms, ty);
                     match gap {
                         Gap::None => {}
-                        Gap::Witness(w) => out.push(Diag::error("E0250", c.span, format!("not every case is handled: `{w}` is missing")).note("add an arm for it, or `_ => ..` for everything else")),
+                        Gap::Witness(w) => {
+                            let shown = w.iter().take(MOST_NAMED).map(|w| format!("`{w}`")).collect::<Vec<_>>().join(", ");
+                            let (more, verb, them) = match w.len() {
+                                1 => (String::new(), "is", "it"),
+                                n if n > MOST_NAMED => (format!(" and {} more", n - MOST_NAMED), "are", "them"),
+                                _ => (String::new(), "are", "them"),
+                            };
+                            out.push(Diag::error("E0250", c.span, format!("not every case is handled: {shown}{more} {verb} missing")).note(format!("add an arm for {them}, or `_ => ..` for everything else")))
+                        }
                         Gap::TooComplex => out.push(Diag::error("E0251", c.span, "these patterns are too complex to check; add a final `_` arm")),
                     }
                     for i in dead {

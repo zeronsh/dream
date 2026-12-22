@@ -64,9 +64,6 @@ fn all_of_std() {
 fn programs_and_examples() {
     for dir in ["tests/run", "examples"] {
         for (path, text) in programs(dir) {
-            if path.ends_with("log_stats.dream") {
-                continue;
-            }
             println!("{path}");
             run(&[("main", &text)], Options::default()).ok();
         }
@@ -334,4 +331,196 @@ fn prints_thir() {
         return;
     }
     assert!(have == want, "{have}");
+}
+
+mod matches {
+    use super::*;
+
+    #[derive(Clone)]
+    enum Kind {
+        Bool,
+        Byte,
+        Enum(&'static str, Vec<(&'static str, Vec<Kind>)>),
+        Tuple(Vec<Kind>),
+        List(Box<Kind>),
+    }
+    #[derive(Clone)]
+    enum Value {
+        Number(u32),
+        Parts(usize, Vec<Value>),
+    }
+    enum Pattern {
+        Any,
+        Between(u32, u32),
+        Parts(usize, Vec<Pattern>),
+        Ends(Vec<Pattern>, bool, Vec<Pattern>),
+        Or(Vec<Pattern>),
+    }
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 20) as usize % n
+        }
+        fn pattern(&mut self, k: &Kind, depth: u32) -> Pattern {
+            if self.below(10) < 3 {
+                return Pattern::Any;
+            }
+            if depth > 0 && self.below(8) == 0 {
+                return Pattern::Or((0..2 + self.below(2)).map(|_| self.pattern(k, depth - 1)).collect());
+            }
+            let all = |r: &mut Random, ks: &[Kind]| ks.iter().map(|k| r.pattern(k, depth.saturating_sub(1))).collect::<Vec<_>>();
+            match k {
+                Kind::Bool => {
+                    let b = self.below(2) as u32;
+                    Pattern::Between(b, b)
+                }
+                Kind::Byte => {
+                    let a = self.below(8) as u32;
+                    match self.below(4) {
+                        0 => Pattern::Between(a, 255),
+                        1 => Pattern::Between(0, a),
+                        2 => Pattern::Between(a, a + self.below(3) as u32),
+                        _ => Pattern::Between(a, a),
+                    }
+                }
+                Kind::Enum(_, variants) => {
+                    let i = self.below(variants.len());
+                    Pattern::Parts(i, all(self, &variants[i].1))
+                }
+                Kind::Tuple(ks) => Pattern::Parts(0, all(self, ks)),
+                Kind::List(k) => {
+                    let mut some = |n: usize| (0..self.below(n)).map(|_| self.pattern(k, 0)).collect::<Vec<_>>();
+                    let (before, after) = (some(3), some(2));
+                    if self.below(2) == 0 { Pattern::Ends(before, true, after) } else { Pattern::Ends(before, false, vec![]) }
+                }
+            }
+        }
+    }
+
+    fn values(k: &Kind) -> Vec<Value> {
+        fn product(ks: &[Kind]) -> Vec<Vec<Value>> {
+            ks.iter().fold(vec![vec![]], |rows, k| {
+                let vs = values(k);
+                rows.iter().flat_map(|r| vs.iter().map(move |v| [&r[..], &[v.clone()]].concat())).collect()
+            })
+        }
+        match k {
+            Kind::Bool => (0..2).map(Value::Number).collect(),
+            Kind::Byte => (0..=10).chain([255]).map(Value::Number).collect(),
+            Kind::Enum(_, variants) => variants.iter().enumerate().flat_map(|(i, v)| product(&v.1).into_iter().map(move |f| Value::Parts(i, f))).collect(),
+            Kind::Tuple(ks) => product(ks).into_iter().map(|f| Value::Parts(0, f)).collect(),
+            Kind::List(k) => (0..=4).flat_map(|n| product(&vec![(**k).clone(); n]).into_iter().map(|f| Value::Parts(0, f))).collect(),
+        }
+    }
+    fn fits(p: &Pattern, v: &Value) -> bool {
+        match (p, v) {
+            (Pattern::Any, _) => true,
+            (Pattern::Or(ps), _) => ps.iter().any(|p| fits(p, v)),
+            (Pattern::Between(a, b), Value::Number(n)) => a <= n && n <= b,
+            (Pattern::Parts(i, ps), Value::Parts(j, vs)) => i == j && ps.iter().zip(vs).all(|(p, v)| fits(p, v)),
+            (Pattern::Ends(before, open, after), Value::Parts(_, vs)) => {
+                let n = before.len() + after.len();
+                (vs.len() == n || *open && vs.len() > n) && before.iter().zip(vs).all(|(p, v)| fits(p, v)) && after.iter().rev().zip(vs.iter().rev()).all(|(p, v)| fits(p, v))
+            }
+            _ => false,
+        }
+    }
+    fn kind_text(k: &Kind) -> String {
+        match k {
+            Kind::Bool => "bool".into(),
+            Kind::Byte => "u8".into(),
+            Kind::Enum(name, _) => name.to_string(),
+            Kind::Tuple(ks) => format!("({})", ks.iter().map(kind_text).collect::<Vec<_>>().join(", ")),
+            Kind::List(k) => format!("[{}]", kind_text(k)),
+        }
+    }
+    fn text(p: &Pattern, k: &Kind) -> String {
+        let all = |ps: &[Pattern], ks: &[Kind]| ps.iter().zip(ks).map(|(p, k)| text(p, k)).collect::<Vec<_>>().join(", ");
+        match (p, k) {
+            (Pattern::Any, _) => "_".into(),
+            (Pattern::Or(ps), _) => format!("({})", ps.iter().map(|p| text(p, k)).collect::<Vec<_>>().join(" | ")),
+            (Pattern::Between(a, _), Kind::Bool) => (*a == 1).to_string(),
+            (Pattern::Between(a, b), _) if a == b => a.to_string(),
+            (Pattern::Between(a, 255), _) => format!("{a}.."),
+            (Pattern::Between(a, b), _) => format!("{a}..={b}"),
+            (Pattern::Parts(i, ps), Kind::Enum(_, variants)) => match &variants[*i] {
+                (name, ks) if ks.is_empty() => name.to_string(),
+                (name, ks) => format!("{name}({})", all(ps, ks)),
+            },
+            (Pattern::Parts(_, ps), Kind::Tuple(ks)) => format!("({})", all(ps, ks)),
+            (Pattern::Ends(before, open, after), Kind::List(k)) => {
+                let one = |p: &Pattern| text(p, k);
+                format!("[{}]", before.iter().map(one).chain(open.then(|| "..".into())).chain(after.iter().map(one)).collect::<Vec<_>>().join(", "))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn agree_with_trying_every_value() {
+        let leaf = Kind::Enum("Leaf", vec![("A", vec![]), ("B", vec![Kind::Bool]), ("C", vec![Kind::Bool, Kind::Bool])]);
+        let node = Kind::Enum("Node", vec![("Empty", vec![]), ("One", vec![leaf.clone()]), ("Two", vec![Kind::Byte, Kind::Bool])]);
+        let kinds = [Kind::Byte, node.clone(), Kind::Tuple(vec![Kind::Bool, leaf.clone(), Kind::Byte]), Kind::Tuple(vec![node.clone(), leaf.clone()]), Kind::List(Box::new(Kind::Bool)), Kind::Tuple(vec![Kind::List(Box::new(Kind::Bool)), Kind::Bool])];
+        let mut r = Random(0x9e37_79b9_7f4a_7c15);
+        let mut source = "enum Leaf { A, B(bool), C(bool, bool) }\nenum Node { Empty, One(Leaf), Two(u8, bool) }\nfn perhaps() -> bool { true }\nfn main() {}\n".to_string();
+        let mut line = 5;
+        let mut expected: Vec<(&str, u32)> = vec![];
+        for i in 0..600 {
+            let k = &kinds[i % kinds.len()];
+            let all = values(k);
+            let mut open = vec![true; all.len()];
+            source += &format!("fn f{i}(x: {}) -> u32 {{ match x {{\n", kind_text(k));
+            let head = line;
+            let mut dead = vec![];
+            for _ in 0..1 + r.below(7) {
+                line += 1;
+                let p = r.pattern(k, 2);
+                let guarded = r.below(6) == 0;
+                source += &format!("{}{} => 1\n", text(&p, k), if guarded { " if perhaps()" } else { "" });
+                let mut reached = false;
+                for (v, open) in all.iter().zip(&mut open) {
+                    if *open && fits(&p, v) {
+                        reached = true;
+                        *open = guarded;
+                    }
+                }
+                if !reached {
+                    dead.push(("W0250", line));
+                }
+            }
+            if open.contains(&true) {
+                expected.push(("E0250", head));
+            }
+            expected.append(&mut dead);
+            source += "} }\n";
+            line += 2;
+        }
+        let c = run(&[("main", &source)], Options::default());
+        let mut got: Vec<(&str, u32)> = c.diags.iter().map(|d| (d.code, c.sm.loc(d.span.lo).unwrap().line)).collect();
+        got.sort_by_key(|g| g.1);
+        expected.sort_by_key(|e| e.1);
+        let lines: Vec<&str> = source.lines().collect();
+        let differing: Vec<String> = got.iter().filter(|g| !expected.contains(g)).map(|g| format!("unexpected {g:?}: {}", lines[g.1 as usize - 1])).chain(expected.iter().filter(|e| !got.contains(e)).map(|e| format!("missing {e:?}: {}", lines[e.1 as usize - 1]))).collect();
+        assert!(differing.is_empty(), "{}", differing.join("\n"));
+        assert!(expected.len() > 200 && expected.iter().filter(|e| e.0 == "E0250").count() < 550);
+    }
+}
+
+#[test]
+fn large_matches_are_checked() {
+    let n = 600;
+    let list = |f: &dyn Fn(usize) -> String| (0..n).map(f).collect::<String>();
+    let source = format!(
+        "enum E {{ {} }}\nfn pair(a: E, b: E) -> u32 {{ match (a, b) {{\n{}_ => 1 }} }}\nfn one(a: E) -> u32 {{ match a {{\n{} }} }}\nfn number(x: u32) -> u32 {{ match x {{\n{}_ => 1 }} }}\nfn main() {{}}",
+        list(&|i| format!("V{i}, ")),
+        list(&|i| format!("(V{i}, V{i}) => {i}\n")),
+        list(&|i| if i == 77 { String::new() } else { format!("V{i} => {i}\n") }),
+        list(&|i| format!("{i} => {i}\n")),
+    );
+    let c = run(&[("main", &source)], Options::default());
+    assert_eq!(c.diags.iter().map(|d| (d.code, d.msg.contains("`V77`"))).collect::<Vec<_>>(), [("E0250", true)]);
 }

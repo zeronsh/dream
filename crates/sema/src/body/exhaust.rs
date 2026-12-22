@@ -1,7 +1,6 @@
 use crate::types::{int_max, int_min};
-use dream_base::{BitSet, FxHashSet, Symbol, sym};
+use dream_base::{FxHashMap, Symbol, sym};
 use dream_thir::*;
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Ctor {
@@ -15,7 +14,6 @@ enum Ctor {
     AtLeast(u32),
     Error(Ty),
     Unique(u32),
-    Missing,
 }
 #[derive(Clone, Debug)]
 enum Shape {
@@ -26,22 +24,36 @@ enum Shape {
 }
 static WILD: Shape = Shape::Wild;
 
+#[derive(Clone)]
+struct Row<'s> {
+    arm: usize,
+    guarded: bool,
+    todo: Vec<&'s Shape>,
+}
+#[derive(Default)]
+struct Group {
+    ctor: Option<Ctor>,
+    rows: Vec<usize>,
+}
+
 pub struct Coverer<'a> {
     pub p: &'a Program,
     pub b: &'a Body,
-    steps: u32,
+    work: usize,
+    useful: Vec<bool>,
 }
-const BUDGET: u32 = 200_000;
+const MOST_WORK: usize = 2_000_000;
+pub const MOST_NAMED: usize = 4;
 
 pub enum Gap {
     None,
-    Witness(String),
+    Witness(Vec<String>),
     TooComplex,
 }
 
 impl<'a> Coverer<'a> {
     pub fn new(p: &'a Program, b: &'a Body) -> Self {
-        Coverer { p, b, steps: 0 }
+        Coverer { p, b, work: 0, useful: vec![] }
     }
 
     pub fn irrefutable(&self, p: PatId) -> bool {
@@ -75,43 +87,18 @@ impl<'a> Coverer<'a> {
     fn quick(&self, arms: &[Arm], ty: Ty) -> Option<bool> {
         let (d, _) = ty.as_adt()?;
         let a = self.p.adts.get(&d)?;
-        if !a.is_enum {
+        if !a.is_enum || a.variants.len() > 64 {
             return None;
         }
-        let mut seen = BitSet::new(a.variants.len());
+        let mut seen = 0u64;
         for arm in arms {
             let PatKind::Variant { variant, fields } = self.b.pats[arm.pat].kind else { return None };
-            if arm.guard.is_some() || !seen.insert(variant as usize) || !self.b.field_pats[fields].iter().all(|f| self.irrefutable(f.1)) {
+            if arm.guard.is_some() || seen >> variant & 1 != 0 || !self.b.field_pats[fields].iter().all(|f| self.irrefutable(f.1)) {
                 return None;
             }
+            seen |= 1 << variant;
         }
-        (arms.len() == a.variants.len()).then_some(true)
-    }
-
-    fn numbers(&self, arms: &[Arm], shapes: &[Shape], ty: Ty) -> Option<(Gap, Vec<usize>)> {
-        if !matches!(ty.kind(), TyKind::Int(_) | TyKind::Char) {
-            return None;
-        }
-        let (min, max) = bounds(ty);
-        let mut covered = Covered::default();
-        let mut dead = vec![];
-        let mut ranges = vec![];
-        for (i, (arm, shape)) in arms.iter().zip(shapes).enumerate() {
-            ranges.clear();
-            if !ranges_of(shape, (min, max), &mut ranges) {
-                return None;
-            }
-            if ranges.iter().all(|r| covered.contains(*r)) {
-                dead.push(i);
-            }
-            if arm.guard.is_none() {
-                ranges.iter().for_each(|r| covered.add(*r));
-            }
-        }
-        Some(match covered.gap(min, max) {
-            Some((a, b)) => (Gap::Witness(self.describe(Ctor::Range(a, b), ty, vec![])), dead),
-            None => (Gap::None, dead),
-        })
+        (seen.count_ones() as usize == a.variants.len()).then_some(true)
     }
 
     pub fn arms(&mut self, arms: &[Arm], ty: Ty) -> (Gap, Vec<usize>) {
@@ -120,36 +107,49 @@ impl<'a> Coverer<'a> {
             return (Gap::None, vec![]);
         }
         let shapes: Vec<Shape> = arms.iter().map(|a| self.shape(a.pat)).collect();
-        if let Some(answer) = self.numbers(arms, &shapes, ty) {
-            return answer;
+        let rows = arms.iter().zip(&shapes).enumerate().map(|(arm, (a, s))| Row { arm, guarded: a.guard.is_some(), todo: vec![s] }).collect();
+        self.useful = vec![false; arms.len()];
+        let gap = self.uncovered(rows, &[ty]);
+        if self.work >= MOST_WORK {
+            let caught = arms.iter().any(|a| a.guard.is_none() && self.irrefutable(a.pat));
+            return (if caught { Gap::None } else { Gap::TooComplex }, vec![]);
         }
-        let mut rows: Vec<Vec<&Shape>> = vec![];
-        let mut dead = vec![];
-        for (i, a) in arms.iter().enumerate() {
-            let row = vec![&shapes[i]];
-            if self.useful(&rows, &row, &[ty]).is_none() && self.steps < BUDGET {
-                dead.push(i);
-            }
-            if a.guard.is_none() {
-                rows.push(row);
-            }
-        }
-        let gap = self.useful(&rows, &[&WILD], &[ty]);
-        if self.steps >= BUDGET {
-            return (Gap::TooComplex, vec![]);
-        }
+        let dead = self.useful.iter().enumerate().filter(|(_, u)| !**u).map(|(i, _)| i).collect();
         match gap {
-            Some(w) => (Gap::Witness(w[0].clone()), dead),
+            Some(_) => (Gap::Witness(self.missing(arms, ty, gap)), dead),
             None => (Gap::None, dead),
         }
+    }
+    fn missing(&self, arms: &[Arm], ty: Ty, gap: Option<Vec<String>>) -> Vec<String> {
+        let mut all: Vec<String> = gap.into_iter().flatten().collect();
+        let Some((d, _)) = ty.as_adt().filter(|(d, _)| self.p.adts[d].is_enum) else { return all };
+        let mut named = vec![false; self.p.adts[&d].variants.len()];
+        let mut work: Vec<PatId> = arms.iter().map(|a| a.pat).collect();
+        while let Some(p) = work.pop() {
+            match self.b.pats[p].kind {
+                PatKind::Variant { variant, .. } => named[variant as usize] = true,
+                PatKind::Or(ps) => work.extend_from_slice(&self.b.pat_lists[ps]),
+                PatKind::Bind { sub, .. } if sub.is_some() => work.push(sub),
+                _ => return all,
+            }
+        }
+        let live = self.live(ty);
+        for c in live.into_iter().filter(|c| matches!(c, Ctor::Variant(i) if !named[*i as usize])) {
+            let w = self.describe(c, ty, vec!["_".into(); self.field_tys(c, ty).len()]);
+            if !all.contains(&w) {
+                all.push(w);
+            }
+        }
+        all
     }
     pub fn refutation(&mut self, p: PatId) -> Option<String> {
         if self.irrefutable(p) {
             return None;
         }
         let s = self.shape(p);
-        let r = self.useful(&[vec![&s]], &[&WILD], &[self.b.pats[p].ty.erase_views()]);
-        r.map(|w| w[0].clone())
+        self.useful = vec![false];
+        let w = self.uncovered(vec![Row { arm: 0, guarded: false, todo: vec![&s] }], &[self.b.pats[p].ty.erase_views()]);
+        w.map(|mut w| w.pop().unwrap())
     }
 
     fn int(&self, e: ExprId, none: i128) -> Option<i128> {
@@ -226,160 +226,185 @@ impl<'a> Coverer<'a> {
         }
     }
 
-    fn specialize<'s>(&self, c: Ctor, arity: usize, row: &[&'s Shape], out: &mut Vec<Vec<&'s Shape>>) {
-        let rest = &row[1..];
-        let mut push = |fields: Vec<&'s Shape>| {
-            let mut v = fields;
-            v.extend_from_slice(rest);
-            out.push(v);
-        };
-        match row[0] {
-            Shape::Wild => push(vec![&WILD; arity]),
-            Shape::Or(ps) => {
-                for p in ps {
-                    let mut r = vec![p];
-                    r.extend_from_slice(rest);
-                    self.specialize(c, arity, &r, out);
-                }
-            }
-            Shape::Ctor(d, fs) => {
-                let covers = match (*d, c) {
-                    (Ctor::Range(a, b), Ctor::Range(x, y)) => a <= x && y <= b,
-                    (a, b) => a == b,
-                };
-                if covers {
-                    push(fs.iter().collect());
-                }
-            }
-            Shape::Seq { before, rest: open, after } => {
-                let n = match c {
-                    Ctor::Len(n) | Ctor::AtLeast(n) => n as usize,
-                    _ => return,
-                };
-                let have = before.len() + after.len();
-                if have > n || !open && (have != n || matches!(c, Ctor::AtLeast(_))) {
-                    return;
-                }
-                let mut v: Vec<&Shape> = before.iter().collect();
-                v.resize(n - after.len(), &WILD);
-                v.extend(after.iter());
-                push(v);
-            }
-        }
+    fn live(&self, ty: Ty) -> Vec<Ctor> {
+        let Some((d, args)) = ty.as_adt() else { return vec![] };
+        let live = |v: &Variant| !v.fields.iter().any(|f| f.ty.subst(args) == Ty::NEVER);
+        self.p.adts[&d].variants.iter().enumerate().filter(|(_, v)| live(v)).map(|(i, _)| Ctor::Variant(i as u32)).collect()
     }
-
-    fn heads(&self, rows: &[Vec<&Shape>], q: &Shape, out: &mut Vec<Ctor>, longest: &mut u32) {
-        fn add(s: &Shape, seen: &mut FxHashSet<Ctor>, out: &mut Vec<Ctor>, longest: &mut u32) {
-            match s {
-                Shape::Wild => {}
-                Shape::Ctor(c, _) => {
-                    if seen.insert(*c) {
-                        out.push(*c)
-                    }
-                }
-                Shape::Seq { before, rest, after } => *longest = (*longest).max((before.len() + after.len() + !*rest as usize) as u32),
-                Shape::Or(ps) => ps.iter().for_each(|p| add(p, seen, out, longest)),
-            }
-        }
-        let mut seen = FxHashSet::default();
-        rows.iter().for_each(|r| add(r[0], &mut seen, out, longest));
-        add(q, &mut seen, out, longest);
-    }
-
-    fn split(&self, ty: Ty, heads: &[Ctor], longest: u32) -> (Vec<Ctor>, bool) {
-        match ty.kind() {
-            TyKind::Never => (vec![], true),
-            TyKind::Bool => (vec![Ctor::Bool(true), Ctor::Bool(false)], true),
-            TyKind::Tuple(_) => (vec![Ctor::Whole], true),
-            TyKind::Adt(d, _) if self.is_sequence(ty) => {
-                let _ = d;
-                (lengths(longest), true)
-            }
-            TyKind::Adt(d, args) => {
-                let a = &self.p.adts[&d];
-                if !a.is_enum {
-                    return if heads.iter().any(|h| matches!(h, Ctor::Str(_))) { (vec![], false) } else { (vec![Ctor::Whole], true) };
-                }
-                let live = |v: &Variant| !v.fields.iter().any(|f| f.ty.subst(args) == Ty::NEVER);
-                (a.variants.iter().enumerate().filter(|(_, v)| live(v)).map(|(i, _)| Ctor::Variant(i as u32)).collect(), true)
-            }
-            TyKind::ErrorSet(ts) => (ts.iter().map(|t| Ctor::Error(*t)).collect(), true),
-            TyKind::Slice(_) => (lengths(longest), true),
+    fn closed(&self, ty: Ty, longest: u32) -> Option<Vec<Ctor>> {
+        Some(match ty.kind() {
+            TyKind::Never => vec![],
+            TyKind::Bool => vec![Ctor::Bool(true), Ctor::Bool(false)],
+            TyKind::Tuple(_) => vec![Ctor::Whole],
+            TyKind::Adt(..) if self.is_sequence(ty) => lengths(longest),
+            TyKind::Adt(d, _) if self.p.adts[&d].is_enum => self.live(ty),
+            TyKind::Adt(..) => vec![Ctor::Whole],
+            TyKind::ErrorSet(ts) => ts.iter().map(|t| Ctor::Error(*t)).collect(),
+            TyKind::Slice(_) => lengths(longest),
             TyKind::Array(_, n) => match n.as_const() {
-                Some(n) if n <= 4096 => (vec![Ctor::Len(n as u32)], true),
-                _ => (lengths(longest), true),
+                Some(n) if n <= 4096 => vec![Ctor::Len(n as u32)],
+                _ => lengths(longest),
             },
-            TyKind::Int(_) | TyKind::Char => {
-                let (min, max) = bounds(ty);
-                let mut cuts = vec![min, max + 1];
-                for h in heads {
-                    if let Ctor::Range(a, b) = h {
-                        cuts.push((*a).clamp(min, max + 1));
-                        cuts.push((*b + 1).clamp(min, max + 1));
-                    }
-                }
-                cuts.sort();
-                cuts.dedup();
-                (cuts.windows(2).map(|w| Ctor::Range(w[0], w[1] - 1)).collect(), true)
-            }
-            _ => (vec![], false),
-        }
+            _ => return None,
+        })
     }
     fn is_sequence(&self, ty: Ty) -> bool {
         ty.as_adt().is_some_and(|(d, _)| self.p.lang.items.get(&sym::VEC) == Some(&d))
     }
 
-    fn useful(&mut self, rows: &[Vec<&Shape>], q: &[&Shape], tys: &[Ty]) -> Option<Vec<String>> {
-        self.steps += 1;
-        if self.steps >= BUDGET {
-            return None;
-        }
-        if q.is_empty() {
-            return rows.is_empty().then(Vec::new);
-        }
-        let ty = tys[0];
-        if let Shape::Or(ps) = q[0] {
-            for p in ps {
-                let mut r = vec![p];
-                r.extend_from_slice(&q[1..]);
-                if let Some(w) = self.useful(rows, &r, tys) {
-                    return Some(w);
-                }
-            }
-            return None;
-        }
-        let mut heads = vec![];
+    fn groups(&self, rows: &[Row], ty: Ty) -> Vec<Group> {
         let mut longest = 0;
-        self.heads(rows, q[0], &mut heads, &mut longest);
-        let only_wild = heads.is_empty() && longest == 0;
-        let (mut all, closed) = if only_wild && !matches!(ty.kind(), TyKind::Never) { (vec![Ctor::Missing], true) } else { self.split(ty, &heads, longest) };
-        if !closed || heads.iter().any(|h| matches!(h, Ctor::Unique(_))) {
-            all.extend(heads.iter().filter(|h| !all.contains(h)).copied().collect::<Vec<_>>());
-            all.push(Ctor::Missing);
+        let (mut literals, mut numbers) = (false, matches!(ty.kind(), TyKind::Int(_) | TyKind::Char));
+        for r in rows {
+            match r.todo.last().unwrap() {
+                Shape::Seq { before, rest, after } => longest = longest.max((before.len() + after.len() + !*rest as usize) as u32),
+                Shape::Ctor(Ctor::Str(_) | Ctor::Float(_), _) => literals = true,
+                Shape::Ctor(Ctor::Range(..), _) => numbers = true,
+                _ => {}
+            }
         }
-        for c in all {
-            let mut arity_tys = self.field_tys(c, ty);
-            let arity = arity_tys.len();
-            let mut qs = vec![];
-            self.specialize(c, arity, q, &mut qs);
-            if qs.is_empty() {
-                continue;
-            }
-            let mut sub = vec![];
+        let mut groups: Vec<Group> = vec![];
+        let mut index: FxHashMap<Ctor, usize> = FxHashMap::default();
+        let mut starts = vec![];
+        let mut open = true;
+        if numbers {
+            let (min, max) = bounds(ty);
+            starts = vec![min, max + 1];
             for r in rows {
-                self.specialize(c, arity, r, &mut sub);
-            }
-            arity_tys.extend_from_slice(&tys[1..]);
-            for r in qs {
-                if let Some(mut w) = self.useful(&sub, &r, &arity_tys) {
-                    let tail = w.split_off(arity);
-                    let mut out = vec![self.describe(c, ty, w)];
-                    out.extend(tail);
-                    return Some(out);
+                if let Shape::Ctor(Ctor::Range(a, b), _) = r.todo.last().unwrap() {
+                    starts.push((*a).clamp(min, max + 1));
+                    starts.push((*b + 1).clamp(min, max + 1));
                 }
             }
+            starts.sort();
+            starts.dedup();
+            groups.extend(starts.windows(2).map(|w| Group { ctor: Some(Ctor::Range(w[0], w[1] - 1)), rows: vec![] }));
+            open = false;
+        } else if !literals && let Some(all) = self.closed(ty, longest) {
+            index.extend(all.iter().enumerate().map(|(i, c)| (*c, i)));
+            groups.extend(all.into_iter().map(|c| Group { ctor: Some(c), rows: vec![] }));
+            open = false;
         }
-        None
+        let known = groups.len();
+        let mut seen = vec![false; known];
+        for r in rows {
+            match r.todo.last().unwrap() {
+                Shape::Ctor(Ctor::Range(a, b), _) => {
+                    let from = starts.partition_point(|s| s < a);
+                    let to = starts.partition_point(|s| s <= b);
+                    seen[from.min(known)..to.min(known)].fill(true);
+                }
+                Shape::Ctor(c, _) => match index.get(c) {
+                    Some(i) if *i < known => seen[*i] = true,
+                    Some(_) => {}
+                    None if literals || matches!(c, Ctor::Unique(_)) => {
+                        index.insert(*c, groups.len());
+                        groups.push(Group { ctor: Some(*c), rows: vec![] });
+                    }
+                    None => {}
+                },
+                Shape::Seq { .. } => seen.fill(true),
+                Shape::Wild | Shape::Or(_) => {}
+            }
+        }
+        let first_unseen = seen.iter().position(|s| !*s);
+        let mut kept: Vec<Group> = vec![];
+        let mut place = vec![usize::MAX; groups.len()];
+        for (i, g) in groups.into_iter().enumerate() {
+            if i >= known || seen[i] || first_unseen == Some(i) {
+                place[i] = kept.len();
+                kept.push(g);
+            }
+        }
+        if open {
+            kept.push(Group::default());
+        }
+        for (at, r) in rows.iter().enumerate() {
+            match r.todo.last().unwrap() {
+                Shape::Ctor(Ctor::Range(a, b), _) => {
+                    let from = starts.partition_point(|s| s < a).min(known);
+                    let to = starts.partition_point(|s| s <= b).min(known);
+                    for i in from..to {
+                        kept[place[i]].rows.push(at);
+                    }
+                }
+                Shape::Ctor(c, _) => {
+                    if let Some(i) = index.get(c) {
+                        kept[place[*i]].rows.push(at);
+                    }
+                }
+                Shape::Seq { before, rest, after } => {
+                    let have = (before.len() + after.len()) as u32;
+                    for g in &mut kept {
+                        if matches!(g.ctor, Some(Ctor::Len(n)) if n == have || *rest && n > have) || matches!(g.ctor, Some(Ctor::AtLeast(n)) if *rest && n >= have) {
+                            g.rows.push(at);
+                        }
+                    }
+                }
+                Shape::Wild | Shape::Or(_) => kept.iter_mut().for_each(|g| g.rows.push(at)),
+            }
+        }
+        kept
+    }
+
+    fn uncovered(&mut self, rows: Vec<Row>, tys: &[Ty]) -> Option<Vec<String>> {
+        self.work += 1 + rows.len() * (tys.len() + 1);
+        if self.work >= MOST_WORK {
+            return None;
+        }
+        let Some((ty, below)) = tys.split_last() else {
+            for r in &rows {
+                self.useful[r.arm] = true;
+                if !r.guarded {
+                    return None;
+                }
+            }
+            return Some(vec![]);
+        };
+        let ty = *ty;
+        if ty != Ty::NEVER && rows.iter().all(|r| matches!(r.todo.last(), Some(Shape::Wild))) {
+            let mut rows = rows;
+            rows.iter_mut().for_each(|r| {
+                r.todo.pop();
+            });
+            let mut w = self.uncovered(rows, below)?;
+            w.push("_".into());
+            return Some(w);
+        }
+        let rows = if rows.iter().any(|r| matches!(r.todo.last(), Some(Shape::Or(_)))) { alternatives(rows) } else { rows };
+        let mut found = None;
+        for g in self.groups(&rows, ty) {
+            let fields = g.ctor.map_or(vec![], |c| self.field_tys(c, ty));
+            let arity = fields.len();
+            let mut next = below.to_vec();
+            next.extend(fields.iter().rev());
+            let narrowed = g.rows.iter().map(|i| {
+                let r = &rows[*i];
+                let (first, rest) = r.todo.split_last().unwrap();
+                let mut todo = Vec::with_capacity(rest.len() + arity);
+                todo.extend_from_slice(rest);
+                match first {
+                    Shape::Ctor(_, fs) => todo.extend(fs.iter().rev()),
+                    Shape::Seq { before, after, .. } => {
+                        todo.extend(after.iter().rev());
+                        todo.resize(rest.len() + arity - before.len(), &WILD);
+                        todo.extend(before.iter().rev());
+                    }
+                    Shape::Wild | Shape::Or(_) => todo.resize(rest.len() + arity, &WILD),
+                }
+                Row { todo, ..*r }
+            });
+            let gap = self.uncovered(narrowed.collect(), &next);
+            if found.is_none()
+                && let Some(mut w) = gap
+            {
+                let mut fields = w.split_off(below.len());
+                fields.reverse();
+                w.push(g.ctor.map_or("_".into(), |c| self.describe(c, ty, fields)));
+                found = Some(w);
+            }
+        }
+        found
     }
 
     fn describe(&self, c: Ctor, ty: Ty, fields: Vec<String>) -> String {
@@ -423,42 +448,21 @@ impl<'a> Coverer<'a> {
         }
     }
 }
-#[derive(Default)]
-struct Covered {
-    ends: BTreeMap<i128, i128>,
+fn alternatives(rows: Vec<Row>) -> Vec<Row> {
+    let mut out = Vec::with_capacity(rows.len());
+    for mut r in rows {
+        let first = r.todo.pop().unwrap();
+        spread(first, &r, &mut out);
+    }
+    out
 }
-impl Covered {
-    fn contains(&self, (a, b): (i128, i128)) -> bool {
-        self.ends.range(..=a).next_back().is_some_and(|(_, end)| *end >= b)
+fn spread<'s>(s: &'s Shape, r: &Row<'s>, out: &mut Vec<Row<'s>>) {
+    if let Shape::Or(ps) = s {
+        return ps.iter().for_each(|p| spread(p, r, out));
     }
-    fn add(&mut self, (mut a, mut b): (i128, i128)) {
-        while let Some((&start, &end)) = self.ends.range(..=b + 1).next_back()
-            && end + 1 >= a
-        {
-            self.ends.remove(&start);
-            (a, b) = (a.min(start), b.max(end));
-        }
-        self.ends.insert(a, b);
-    }
-    fn gap(&self, min: i128, max: i128) -> Option<(i128, i128)> {
-        let mut free = min;
-        for (&a, &b) in &self.ends {
-            if a > free {
-                return Some((free, a - 1));
-            }
-            free = free.max(b + 1);
-        }
-        (free <= max).then_some((free, max))
-    }
-}
-fn ranges_of(s: &Shape, whole: (i128, i128), out: &mut Vec<(i128, i128)>) -> bool {
-    match s {
-        Shape::Wild => out.push(whole),
-        Shape::Ctor(Ctor::Range(a, b), _) if *a >= whole.0 && *b <= whole.1 => out.push((*a, *b)),
-        Shape::Or(ps) => return ps.iter().all(|p| ranges_of(p, whole, out)),
-        _ => return false,
-    }
-    true
+    let mut r = r.clone();
+    r.todo.push(s);
+    out.push(r);
 }
 fn lengths(longest: u32) -> Vec<Ctor> {
     (0..longest).map(Ctor::Len).chain([Ctor::AtLeast(longest)]).collect()

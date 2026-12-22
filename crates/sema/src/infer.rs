@@ -11,6 +11,7 @@ pub enum Kind {
 struct Var {
     value: Ty,
     kind: Kind,
+    rank: u8,
     span: Span,
 }
 const OPEN: Ty = Ty(u32::MAX);
@@ -42,7 +43,7 @@ impl<'a> Infer<'a> {
     }
     pub fn fresh(&mut self, kind: Kind, span: Span) -> Ty {
         let i = self.vars.len();
-        self.vars.push(Var { value: OPEN, kind, span });
+        self.vars.push(Var { value: OPEN, kind, rank: 0, span });
         if i == self.tys.len() {
             self.tys.push(Ty::new(TyKind::Infer(i as u32)));
         }
@@ -159,10 +160,12 @@ impl<'a> Infer<'a> {
                 (Kind::Float, _) | (_, Kind::Float) => Kind::Float,
                 _ => Kind::Int,
             };
-            if kind != w.kind {
-                self.set(j, Var { kind, ..w });
+            let (child, root, held, kept, to) = if v.rank > w.rank { (j, i, w, v, self.tys[i as usize]) } else { (i, j, v, w, t) };
+            let rank = kept.rank + (v.rank == w.rank) as u8;
+            if kind != kept.kind || rank != kept.rank {
+                self.set(root, Var { kind, rank, ..kept });
             }
-            self.set(i, Var { value: t, ..v });
+            self.set(child, Var { value: to, ..held });
             return true;
         }
         let ok = match v.kind {
