@@ -33,10 +33,14 @@ dream_start_begin:
     ud2
 .Lscratch_reserved:
     mov qword ptr [rbp + 8], rax
+    mov qword ptr [rbp + 88], rax
     mov rdi, r12
     shr rdi, 1
     add rdi, rax
     mov qword ptr [rbp + 48], rdi
+    mov qword ptr [rbp + 96], rdi
+    lea rdi, [rip + .Lstart_thread]
+    mov qword ptr [rbp + 104], rdi
     mov qword ptr [rbp + 80], rbx
     lea rdi, [rax + r12 - 4096]
     mov qword ptr [rbp + 16], rdi
@@ -90,6 +94,23 @@ dream_start_begin:
     mov eax, dword ptr [rip + .Lentry]
     and rsp, -16
     xor ebp, ebp
+    call rax
+    ud2
+
+.Lstart_thread:
+    mov rsi, qword ptr [rdi]
+    mov r8, qword ptr [rdi + 8]
+    mov r10, qword ptr [rdi + 16]
+    xor edx, edx
+    mov edi, 0x2d0f00
+    mov eax, 56
+    syscall
+    test rax, rax
+    jz .Lin_thread
+    ret
+.Lin_thread:
+    pop rax
+    pop rdi
     call rax
     ud2
 
