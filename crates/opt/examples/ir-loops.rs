@@ -17,7 +17,7 @@ fn main() {
             "canon" => loops::canon::run(&mut f, &mut Default::default()),
             "early" => loops::early(&mut f, &mut Default::default(), &m),
             "twice" => loops::optimize(&mut f, &m) | loops::optimize(&mut f, &m),
-            _ => loops::optimize(&mut f, &m),
+            _ => loops::optimize_for(&mut f, &m, dream_opt::Opts::from_env().cpu),
         };
         valid(&m, id, &f);
         f.compact();

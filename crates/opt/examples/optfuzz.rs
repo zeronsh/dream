@@ -1,3 +1,4 @@
+use dream_cpu::Cpu;
 use dream_interp::diff::*;
 use dream_interp::fuzz::Case;
 use dream_interp::rng::Rng;
@@ -31,11 +32,12 @@ fn main() {
             let mut bad = 0;
             let mut at = first;
             while at < first + share {
-                let n = way.chunk.min(first + share - at);
+                let n = (CHUNK - at % CHUNK).min(first + share - at);
                 let c = Campaign { source: *kind, known: known.clone(), ..Campaign::new(at, n) };
-                for f in c.run(&|c| test(*kind, way, at, c, &defined)) {
+                let turn = at / CHUNK;
+                for f in c.run(&|c| test(*kind, way, turn, c, &defined)) {
                     bad += 1;
-                    println!("{} {source} culprit: {}\n{f}\n", way.name, culprit(*kind, way, at, &f.reduced));
+                    println!("{} {source} {} culprit: {}\n{f}\n", way.name, options(turn).cpu.name, culprit(*kind, way, turn, &f.reduced));
                 }
                 at += n;
             }
@@ -60,21 +62,30 @@ const SOURCES: [(&str, Source); 6] =
 #[derive(Clone, Copy)]
 struct Way {
     name: &'static str,
-    chunk: u64,
     run: fn(&mut Module, u64, &Opts),
 }
+const CHUNK: u64 = 256;
 const WAYS: [Way; 3] = [
-    Way { name: "whole", chunk: 200_000, run: |m, _, o| drop(optimize(m, o)) },
-    Way { name: "loops", chunk: 200_000, run: |m, _, _| only_loops(m) },
-    Way { name: "passes", chunk: 256, run: some_passes },
+    Way { name: "whole", run: |m, _, o| drop(optimize(m, o)) },
+    Way { name: "loops", run: |m, _, o| only_loops(m, o.cpu) },
+    Way { name: "passes", run: some_passes },
 ];
 
-fn only_loops(m: &mut Module) {
+fn options(turn: u64) -> Opts<'static> {
+    const CPUS: [&str; 4] = ["x86-64-v3", "znver5", "x86-64-v3", "apple-m1"];
+    let mut o = Opts { verify: true, ..Opts::from_env() };
+    if std::env::var_os("DREAM_CPU").is_none() {
+        o.cpu = Cpu::named(CPUS[turn as usize % CPUS.len()]).unwrap();
+    }
+    o
+}
+
+fn only_loops(m: &mut Module, cpu: &Cpu) {
     let before = m.clone();
     for id in before.bodies.ids() {
         let Some(mut f) = m.bodies[id].take() else { continue };
         for _ in 0..2 {
-            loops::optimize(&mut f, &before);
+            loops::optimize_for(&mut f, &before, cpu);
             f.compact();
         }
         m.bodies[id] = Some(f);
@@ -87,16 +98,16 @@ fn some_passes(m: &mut Module, seed: u64, opts: &Opts) {
     optimize_with(m, opts, &passes);
 }
 
-fn test(source: Source, way: &Way, at: u64, c: &Case, defined: &AtomicU64) -> Result<(), String> {
+fn test(source: Source, way: &Way, turn: u64, c: &Case, defined: &AtomicU64) -> Result<(), String> {
     let Ok(before) = source.expected(c) else { return Ok(()) };
     defined.fetch_add(1, Ordering::Relaxed);
     let mut m = c.module.clone();
-    (way.run)(&mut m, at, &Opts { verify: true, ..Opts::from_env() });
+    (way.run)(&mut m, turn, &options(turn));
     dream_ir::verify::module(&m).map_err(|e| format!("the transformed module is malformed: {e}"))?;
     source.compare(&before, &run(&m, c.entry, &c.mem, FUZZ_LIMITS))
 }
 
-fn culprit(source: Source, way: &Way, at: u64, c: &Case) -> String {
+fn culprit(source: Source, way: &Way, turn: u64, c: &Case) -> String {
     let step = |m: &Module, id: FuncId, _: &str, before: &Function, after: &Function| {
         let with = |f: &Function| {
             let mut m = m.clone();
@@ -105,8 +116,8 @@ fn culprit(source: Source, way: &Way, at: u64, c: &Case) -> String {
         };
         source.compare(&with(before), &with(after))
     };
-    let opts = Opts { verify: true, validate: Some(&step), ..Opts::from_env() };
-    match guarded("the optimizer", || (way.run)(&mut c.module.clone(), at, &opts)) {
+    let opts = Opts { validate: Some(&step), ..options(turn) };
+    match guarded("the optimizer", || (way.run)(&mut c.module.clone(), turn, &opts)) {
         Err(e) => e.lines().next().unwrap_or_default().to_string(),
         Ok(()) => format!("no single pass of `{}`", way.name),
     }
