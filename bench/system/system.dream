@@ -1,0 +1,270 @@
+use std.address.Address
+use std.os.{File, Mapped, Reader, Writer}
+use std.rand.system_random
+
+fn below(path: str, name: str) -> String
+    needs Alloc
+{
+    "{path}/{name}"
+}
+
+fn in_blocks(path: str) -> u64
+    needs Fs, Alloc
+    fails IoError
+{
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    var bytes: Vec<u8> = []
+    var sum = 0u64
+    while Fs.read_more(file, mut bytes)? > 0 {
+        sum += bytes.len as u64
+        bytes.clear()
+    }
+    sum
+}
+
+fn whole(path: str) -> Mapped
+    needs Fs
+    fails IoError
+{
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    Mapped.open(file)?
+}
+
+fn done(move file: File?)
+    needs Fs
+{
+    match move file {
+        Some(it) => Fs.close(move it)
+        None => {}
+    }
+}
+
+fn files(what: str, reps: usize, folder: str) -> u64
+    needs Fs, Alloc
+    fails IoError
+{
+    let (small, large, made) = (
+        below(folder, "small"),
+        below(folder, "large"),
+        below(folder, "made.dream")
+    )
+    let inner = below(folder, "folder.dream")
+    var sum = 0u64
+    match what {
+        "open_close" => for _ in 0..reps {
+            let file = Fs.open(small)?
+            Fs.close(move file)
+        }
+        "stat" => for _ in 0..reps { sum += Fs.info(small)?.size }
+        "stat_missing" => for _ in 0..reps { if Fs.exists("/no/such/file") { sum += 1 } }
+        "stat_open" => {
+            let file = Fs.open(small)?
+            defer Fs.close(move file)
+            for _ in 0..reps { sum += Fs.size(file)? }
+        }
+        "read_at_64" => {
+            let file = Fs.open(large)?
+            defer Fs.close(move file)
+            var bytes = [0u8; 64]
+            for i in 0..reps {
+                sum += Fs.read_from(file, (i % 1000 * 64) as u64, mut bytes)? as u64
+            }
+        }
+        "read_blocks" => for _ in 0..reps { sum += in_blocks(large)? }
+        "load_small" => for _ in 0..reps {
+            provide Alloc = Arena.new(4096)
+            sum += Fs.load(small)?.len as u64
+        }
+        "load_large" => for _ in 0..reps {
+            provide Alloc = Arena.new(4096)
+            sum += Fs.load(large)?.len as u64
+        }
+        "save_small" => for _ in 0..reps { Fs.save(made, b"twenty bytes of text")? }
+        "save_large" => {
+            let bytes = Fs.load(large)?
+            for _ in 0..reps { Fs.save(made, bytes)? }
+        }
+        "copy_small" => for _ in 0..reps { Fs.copy(small, made)? }
+        "copy_large" => for _ in 0..reps { Fs.copy(large, made)? }
+        "map_large" => for _ in 0..reps {
+            let mapped = whole(large)?
+            var i = 0usize
+            let bytes = mapped.bytes()
+            while i < bytes.len {
+                sum += bytes[i] as u64
+                i += 4096
+            }
+            mapped.close()
+        }
+        "create_remove" => for _ in 0..reps {
+            let file = Fs.create(made)?
+            Fs.close(move file)
+            Fs.remove(made)?
+        }
+        "rename" => {
+            let other = below(folder, "other.dream")
+            Fs.save(made, b"x")?
+            for _ in 0..reps {
+                Fs.rename(made, other)?
+                Fs.rename(other, made)?
+            }
+        }
+        "folder" => for _ in 0..reps {
+            Fs.create_dir(inner)?
+            Fs.remove_dir(inner)?
+        }
+        "list" => {
+            let many = below(folder, "many")
+            for _ in 0..reps {
+                provide Alloc = Arena.new(4096)
+                sum += Fs.entries(many)?.len as u64
+            }
+        }
+        "walk" => {
+            let tree = below(folder, "tree")
+            for _ in 0..reps {
+                provide Alloc = Arena.new(4096)
+                sum += Fs.walk(tree)?.len as u64
+            }
+        }
+        "read_lines" => {
+            let lines = below(folder, "lines")
+            for _ in 0..reps {
+                var from = Reader.open(lines)?
+                defer from.close()
+                var line = String.new()
+                while from.read_line(mut line)? { sum += line.len as u64 }
+            }
+        }
+        "write_lines" => for _ in 0..reps {
+            var out = Writer.create(made)?
+            {
+                defer out.close() else {}
+                for _ in 0..100000 { out.write("a line of text of forty bytes, no more.\n")? }
+            }
+        }
+        _ => panic("no operation {what}")
+    }
+    sum
+}
+
+fn network(what: str, reps: usize) -> u64
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    var sum = 0u64
+    match what {
+        "tcp_accept" => {
+            let listener = Net.listen(Address.local(0))?
+            defer Net.unlisten(move listener)
+            let at = Net.listens_at(listener)?
+            for _ in 0..reps {
+                let near = Net.connect(at)?
+                defer Net.close(move near)
+                let far = Net.accept(listener)?
+                Net.close(move far)
+            }
+        }
+        "tcp_echo" | "tcp_bulk" => {
+            let listener = Net.listen(Address.local(0))?
+            defer Net.unlisten(move listener)
+            let near = Net.connect(Net.listens_at(listener)?)?
+            defer Net.close(move near)
+            let far = Net.accept(listener)?
+            defer Net.close(move far)
+            if what == "tcp_echo" {
+                var bytes = [7u8; 64]
+                for _ in 0..reps {
+                    Net.write_all(near, bytes)?
+                    Net.read_exact(far, mut bytes)?
+                    Net.write_all(far, bytes)?
+                    Net.read_exact(near, mut bytes)?
+                    sum += bytes[0] as u64
+                }
+            } else {
+                var bytes: Vec<u8> = []
+                bytes.resize(65536, 7)
+                for _ in 0..reps {
+                    Net.write_all(near, bytes)?
+                    Net.read_exact(far, mut bytes)?
+                    sum += bytes[0] as u64
+                }
+            }
+        }
+        "udp_echo" => {
+            let near = Net.bind(Address.local(0))?
+            defer Net.unbind(move near)
+            let far = Net.bind(Address.local(0))?
+            defer Net.unbind(move far)
+            let to = Net.bound_at(far)?
+            var bytes = [7u8; 64]
+            for _ in 0..reps {
+                Net.send(near, bytes, to)?
+                let (_, from) = Net.receive(far, mut bytes)?
+                Net.send(far, bytes, from)?
+                sum += Net.receive(near, mut bytes)?.0 as u64
+            }
+        }
+        _ => panic("no operation {what}")
+    }
+    sum
+}
+
+fn main(args: [str])
+    needs Fs, Out, Err, Clock, Rand, Env, Proc, Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    let (what, reps, folder) = (args[1], args[2].to_u64().unwrap() as usize, args[3])
+    var sum = 0u64
+    match what {
+        "none" => {}
+        "now" => for _ in 0..reps { sum +%= Clock.now().nanos }
+        "time" => for _ in 0..reps { sum +%= Clock.time().nanos as u64 }
+        "recent" => for _ in 0..reps { sum +%= Clock.recent().nanos }
+        "random_16" => {
+            var bytes = [0u8; 16]
+            for _ in 0..reps {
+                system_random(mut bytes)
+                sum +%= bytes[0] as u64
+            }
+        }
+        "rand" => for _ in 0..reps { sum +%= Rand.next() }
+        "env" => for _ in 0..reps { sum +%= Env.get("PATH").or("").len as u64 }
+        "print_lines" => for _ in 0..reps { Out.println("a line of text of forty bytes, no more.") }
+        "error_lines" => for _ in 0..reps { Err.println("a line of text of forty bytes, no more.") }
+        "run_true" => for _ in 0..reps { sum += Proc.run(["/bin/true"])?.code as u64 }
+        "start_true" => for _ in 0..reps {
+            let Child { id, input, out } = Proc.start(["/bin/true"])?
+            done(move input)
+            done(move out)
+            if Proc.wait(id)? is Code(0) { sum += 1 }
+        }
+        "capture_echo" => for _ in 0..reps {
+            sum += Proc.run(["/bin/echo", "hello"])?.out.len as u64
+        }
+        "parallel" => {
+            let numbers = (0..64u64).iter().collect()
+            for i in 0..reps {
+                provide Alloc = Arena.new(4096)
+                sum +%= numbers.par_map(|x| x +% i as u64)[63]
+            }
+        }
+        "memory_1m" => for i in 0..reps {
+            provide Alloc = Arena.new(4096)
+            var bytes: Vec<u8> = []
+            bytes.resize(1 << 20, i as u8)
+            sum +%= bytes[bytes.len / 2] as u64
+        }
+        "memory_64m" => for i in 0..reps {
+            provide Alloc = Arena.new(4096)
+            var bytes: Vec<u8> = []
+            bytes.resize(1 << 26, i as u8)
+            sum +%= bytes[bytes.len / 2] as u64
+        }
+        "tcp_accept" | "tcp_echo" | "tcp_bulk" | "udp_echo" => sum = network(what, reps)?
+        _ => sum = files(what, reps, folder)?
+    }
+    if sum == 1 { Err.println("one") }
+}
