@@ -328,6 +328,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
         let known = ops.iter().any(|o| matches!(o.place, Place::Known(_)));
+        let strays = |p: &LocalId, o: &Operand| info.kept.contains(p.0 as usize) && self.changes_homeless(o.place);
+        if known && self.cx.bodies.contract(def).is_some_and(|b| b.params.iter().zip(ops).any(|(p, o)| strays(p, o))) {
+            return false;
+        }
         if known && info.size <= WITH_CLOSURE {
             return info.size <= WORTH_SHARING || sig.inline == InlineHint::Always || !self.spliced.contains(&(def, args));
         }
@@ -336,6 +340,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let forced = sig.inline == InlineHint::Always && info.size <= FORCED;
         forced || info.size <= TINY && info.loops == 0 && (self.small_depth == 0 || self.small_splices < NESTED_SPLICES)
+    }
+
+    fn changes_homeless(&self, p: Place) -> bool {
+        let Place::Known(k) = p else { return false };
+        match &self.known[k as usize] {
+            Known::Closure { frame, id, .. } => {
+                let f = &self.frames[*frame];
+                f.body.closures[*id].captures.iter().filter_map(|c| Some((c.mode, f.binds[c.local.0 as usize].as_ref()?.place))).any(|(mode, place)| mode == Mode::Mut && matches!(place, Place::Vars(_) | Place::Packed(..)) || self.changes_homeless(place))
+            }
+            Known::Iter { params, .. } => params.iter().any(|(b, mode)| *mode == Mode::Mut && matches!(b.place, Place::Vars(_) | Place::Packed(..)) || self.changes_homeless(b.place)),
+        }
     }
 
     pub fn new_frame(&mut self, def: DefId, args: Tys, env: u32, ret: usize, fail: usize) -> usize {

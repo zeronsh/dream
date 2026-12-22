@@ -11,6 +11,7 @@ pub enum EnvSource {
 pub struct Info {
     pub closure_env: Vec<Vec<(Ty, EnvSource)>>,
     pub pinned: BitSet,
+    pub kept: BitSet,
     pub size: u32,
     pub yields: u32,
     pub calls: u32,
@@ -248,6 +249,7 @@ impl Scan<'_> {
                 return text;
             }
             ExprKind::Local(l) if !self.lent.contains(e.0 as usize) => {
+                self.info.kept.insert(l.0 as usize);
                 self.keep_named(l);
             }
             ExprKind::Closure(c) => {

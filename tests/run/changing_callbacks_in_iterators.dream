@@ -1,0 +1,62 @@
+fn second(move self: Iter<i64>) -> i64 {
+    var it = move self
+    it.next() else { return -1 }
+    it.next() else { -2 }
+}
+
+fn twice(f: fn(i64) -> i64) -> i64 {
+    let g = f
+    g(1) + g(2)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let xs = [3, 1, 2]
+    var n = 0
+    var seen: Vec<i64> = []
+    let most = xs.iter()
+        .map(|x| {
+            n += x
+            x
+        })
+        .max()
+    let least = xs.rev()
+        .filter(|x| {
+            seen.push(x)
+            x > 1
+        })
+        .map(|x| x + n)
+        .min()
+    Out.println("{most:?} {least:?} {n} {seen:?}")
+    let by = xs.iter().max_by_key(|x| {
+        n += 1
+        -x
+    })
+    Out.println("{by:?} {n}")
+    let s = second(
+        xs.iter().map(|x| {
+            n *= 2
+            x
+        })
+    )
+    Out.println("{s} {n}")
+    let t = twice(|x| {
+        n += x
+        n
+    })
+    Out.println("{t} {n}")
+    let inner = xs.iter()
+        .map(|x| {
+            let m = (0..x)
+                .iter()
+                .map(|y| {
+                    n += y
+                    y
+                })
+                .max()
+            m else { 0 }
+        })
+        .max()
+    Out.println("{inner:?} {n}")
+}
