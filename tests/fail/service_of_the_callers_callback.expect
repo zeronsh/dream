@@ -1,8 +1,18 @@
-error[E0300]: a callback cannot use the service `Alloc` of the function that calls it
+error[E0300]: a callback type does not list services
+ --> tests/fail/service_of_the_callers_callback.dream:1:49
+  |
+1 | fn group(n: usize, work: fn(usize) -> u64 needs Alloc) -> u64 {
+  |                                                 ^^^^^
+  = a callback uses the services of the function it is written in: leave `needs` out
+
+error[E0300]: `ones` needs the service `Alloc`, which is not available here
   --> tests/fail/service_of_the_callers_callback.dream:16:32
    |
+13 | fn main()
+   |    ---- add `needs Alloc` to this function, or `provide Alloc = ..` before the call
+...
 16 |     Out.println("{group(3, |n| ones(n))}")
    |                                ^^^^
-   = leave `needs Alloc` out of the callback type: the callback then uses the `Alloc` of the function it is written in
+   = try: needs Out, Alloc
 
-1 error; `dream explain E0300` tells more
+2 errors; `dream explain E0300` tells more

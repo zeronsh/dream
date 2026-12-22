@@ -29,6 +29,6 @@ intrinsics! {
     AtomicLoad = "atomic_load", AtomicStore = "atomic_store", AtomicAdd = "atomic_add", AtomicSub = "atomic_sub", AtomicAnd = "atomic_and", AtomicOr = "atomic_or", AtomicXchg = "atomic_xchg", AtomicCas = "atomic_cas", Fence = "fence", Publish = "publish",
     Syscall = "syscall", CCall = "c_call", OnMacos = "on_macos", OnArm = "on_arm", ThreadPtr = "thread_ptr", SwitchStack = "switch_stack", FnAddr = "fn_addr", CallAddr = "call_addr", StackNeed = "stack_need", EntryStack = "entry_stack",
     Trap = "trap", Unreachable = "unreachable", Likely = "likely", Unlikely = "unlikely", Prefetch = "prefetch", CycleCount = "cycle_count", BlackBox = "black_box",
-    ServiceData = "service_data", SpentBuffer = "spent_buffer", IsAssociative = "is_associative",
+    ServiceData = "service_data", SpentBuffer = "spent_buffer", IsAssociative = "is_associative", Zeroed = "zeroed",
     TypeInfo = "type_info", TokenOp = "token_op", CodeOp = "code_op",
 }

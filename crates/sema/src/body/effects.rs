@@ -52,15 +52,6 @@ impl<'a> Fcx<'a> {
             self.diags.push(d);
             return;
         };
-        if self.frames.iter().any(|f| (f.services_base..f.services_base + f.services_given).contains(&i)) {
-            if !self.missing.contains(&want) {
-                self.missing.push(want);
-                let name = self.show(want);
-                let d = Diag::error("E0300", span, format!("a callback cannot use the service `{name}` of the function that calls it"));
-                self.diags.push(d.note(format!("leave `needs {name}` out of the callback type: the callback then uses the `{name}` of the function it is written in")));
-            }
-            return;
-        }
         let is_test = self.cx.p.defs[self.owner].kind == DefKind::Test;
         for f in &mut self.frames {
             let from_outside = if f.closure.is_some() { i < f.services_base } else { is_test && i < self.start_services };

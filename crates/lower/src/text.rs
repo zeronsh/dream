@@ -10,6 +10,8 @@ const WRITE_WORD: i32 = 1;
 const OTHER_WORD: i32 = 6;
 const INLINE_LITERAL: usize = 32;
 const KIND_SHIFT: u32 = 26;
+const KIND: u64 = 0xff << KIND_SHIFT;
+const ONLY_WHERE: u64 = 0x1f_ffff | 3 << 21 | KIND | 0xffff << 34;
 
 pub struct Writer {
     thread: Value,
@@ -180,12 +182,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             (false, None) => self.find_method(display, "fmt", l.ty).or_else(|| self.find_method(dbg, "debug", l.ty)),
             (false, Some(_)) => self.find_method(display, "fmt_with", l.ty),
             (true, None) => self.find_method(dbg, "debug", l.ty),
+            (true, Some(s)) if matches!(l.ty.kind(), TyKind::Int(_) | TyKind::Float(_)) => return self.show(w, p, l, false, Some(s & !KIND)),
+            (true, Some(s)) if s & !ONLY_WHERE == 0 => return self.show_padded(w, p, l, s),
             (true, Some(_)) => None,
         };
         let unit = self.lay(Ty::UNIT);
         let Some((def, args)) = found else {
             if spec.is_some() {
-                return self.unsupported("a width or precision for this type");
+                return self.unsupported("this way to show a value of this type");
             }
             return self.show_structure(w, p, l, debug);
         };
@@ -199,6 +203,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let out = self.frames[self.fr].out;
         self.call_def(def, args, ops, unit, None, out);
+    }
+    fn show_padded(&mut self, w: &mut Writer, p: Place, l: Lay, spec: u64) {
+        self.flush(w);
+        let start = self.thread_word(WRITE_WORD);
+        self.show(w, p, l, true, None);
+        self.flush(w);
+        let (unit, fmt, count, how) = (self.lay(Ty::UNIT), self.lay(Ty::adt(self.cx.lang.fmt, &[])), self.lay(Ty::USIZE), self.lay(Ty::adt(self.cx.lang.spec, &[])));
+        let spec = self.b.i64(spec as i64);
+        let ops = vec![
+            Operand { place: Self::unit(), lay: fmt, mode: Mode::Mut },
+            Operand { place: Place::Val(Vals::of(&[start])), lay: count, mode: Mode::Read },
+            Operand { place: Place::Val(Vals::of(&[spec])), lay: how, mode: Mode::Read },
+        ];
+        let out = self.frames[self.fr].out;
+        self.call_def(self.cx.lang.fmt_pad_left, &[], ops, unit, None, out);
     }
     fn show_structure(&mut self, w: &mut Writer, p: Place, l: Lay, debug: bool) {
         let program = self.cx.p;

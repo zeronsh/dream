@@ -148,6 +148,8 @@ impl Fmt {
         }
         self.repeat(fill, missing - before)
     }
+    @lang("Fmt.pad_left")
+    fn pad_left(mut self, start: usize, spec: Spec) { self.pad(start, spec, Left) }
     pub fn list<T: Debug>(mut self, open: str, items: [T], close: str) {
         self.write(open)
         var first = true

@@ -805,7 +805,7 @@ impl<'a> Fcx<'a> {
             _ => None,
         }
     }
-    fn eta(&mut self, f: Value, ft: &'static FnTy, span: Span) -> ExprId {
+    pub fn eta(&mut self, f: Value, ft: &'static FnTy, span: Span) -> ExprId {
         let id = self.begin_closure(ft.kind, ft.kind == FnKind::Owned);
         let mut params = vec![];
         let mut ids = vec![];
@@ -987,17 +987,15 @@ impl<'a> Fcx<'a> {
         self.closure_parents.push(parent);
         self.closure_ranges.push((self.body.exprs.len() as u32, 0));
         let id = self.body.closures.push(Closure { kind, moves, params: vec![], captures: vec![], body: ExprId::NONE, ret: Ty::UNIT, needs: vec![], fails: vec![] });
-        self.frames.push(Frame { closure: id, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: self.services.len(), services_given: 0, loops_base: self.loops.len(), defer: None });
+        self.frames.push(Frame { closure: id, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: self.services.len(), loops_base: self.loops.len(), defer: None });
         id
     }
     fn enter_closure(&mut self, id: ClosureId, ft: &FnTy, ret: Ty) {
         debug_assert_eq!(self.frames.last().unwrap().closure, id);
-        self.services.extend_from_slice(ft.needs);
         let fails: Vec<Ty> = ft.fails.iter().map(|f| self.zonk(*f)).filter(|f| !f.has(flags::INFER)).collect();
         let f = self.frames.last_mut().unwrap();
         f.ret = ret;
         f.fails = intern_tys(&fails);
-        f.services_given = ft.needs.len();
     }
     fn end_closure(&mut self, id: ClosureId, kind: FnKind, params: Vec<ClosureParam>, body: ExprId, span: Span) -> ExprId {
         let f = self.frames.pop().unwrap();
@@ -1028,7 +1026,7 @@ impl<'a> Fcx<'a> {
             self.mismatch(span, to, got);
             return self.error(span);
         }
-        if self.body.closures[id].kind != FnKind::Owned {
+        if self.body.closures[id].kind != FnKind::Owned && self.body.closures[id].needs.is_empty() {
             self.diags.push(Diag::error("E0206", span, "an owned callback must capture by move: write `move` before it"));
         }
         let extra: Vec<Ty> = self.body.closures[id].fails.iter().copied().filter(|t| !f.fails.contains(t)).collect();
@@ -1036,7 +1034,7 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0301", span, format!("this callback can fail with `{}`, which its type `{}` does not allow", self.show(*t), self.show(to))));
         }
         if let Some(s) = self.body.closures[id].needs.first() {
-            self.diags.push(Diag::error("E0300", span, format!("an owned callback cannot capture the service `{}`", self.show(*s))).note("list it in the callback type with `needs`"));
+            self.diags.push(Diag::error("E0300", span, format!("an owned callback cannot capture the service `{}`", self.show(*s))).note("it may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which may use the services of the function it is written in"));
         }
         self.push(ExprKind::Coerce(Coercion::Closure, e), to, span)
     }

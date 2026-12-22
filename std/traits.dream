@@ -159,6 +159,11 @@ pub trait Default {
     fn default() -> Self
 }
 
+@lang("default_of")
+@internal
+@inline
+pub fn default_of<T: Default>() -> T { T.default() }
+
 @lang("Clone")
 pub trait Clone {
     fn clone(self) -> Self

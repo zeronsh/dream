@@ -2,12 +2,13 @@ use std.alloc.Alloc
 use std.hash.{Hash, Hasher}
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, int_to_ptr, is_copy, loose_cast, mut_slice_from_raw,
-    ptr_cmp_bytes, ptr_eq_bytes, prefetch, ptr_cast, ptr_to_int, size_of, slice_from_raw, slice_ptr
+    ptr_cmp_bytes, ptr_eq_bytes, prefetch, ptr_cast, ptr_to_int, size_of, slice_from_raw,
+    slice_ptr, zeroed
 }
 use std.mem.Plain
 use std.num.Int
 use std.option.Option
-use std.traits.{Clone, Copy, Eq, Ord, Ordering, min}
+use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering, min}
 use std.vec.{Vec, vec_with_len}
 
 impl<T> [T] {
@@ -369,6 +370,14 @@ impl<T: Clone, const N: usize> Clone for [T; N] {
             for i in 0..N { addr_of_mut(mut copy[i]).store(self[i].clone()) }
         }
         copy
+    }
+}
+
+impl<T: Default, const N: usize> Default for [T; N] {
+    fn default() -> [T; N] {
+        var made: [T; N] = zeroed()
+        for i in 0..N { addr_of_mut(mut made[i]).store(T.default()) }
+        made
     }
 }
 

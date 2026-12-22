@@ -1,0 +1,25 @@
+@derive(Default, Debug)
+struct A { x: [u8; 4], y: i64, z: [[i32; 2]; 2], w: Option<[bool; 1]> }
+
+@derive(Clone, Debug, Eq)
+struct B { x: [i64; 3], y: Option<[bool; 1]>, z: Vec<[u8; 2]> }
+
+@derive(Default, Debug)
+struct G<T> { x: [T; 2], n: T }
+
+fn main()
+    needs Out, Alloc
+{
+    let a = A.default()
+    let b = B { x: [1, 2, 3], y: Some([true]), z: [[1, 2]] }
+    let c = b.clone()
+    Out.println("{a.x:?} {a.y} {c:?} {b == c} {a:?}")
+    let g: G<i64> = G.default()
+    Out.println("{g:?}")
+    let v = [1, 2]
+    let w: Vec<i64> = [1, 2, 3]
+    let e: Vec<i64> = []
+    Out.println("[{v:>10?}] [{Some(3):8?}] [{"ab":>7?}] [{w:-^13?}] [{7:4?}] [{1.5:.3?}] [{e:3?}] [{"é":*<5?}] [{b:>50?}] [{(1, "x"):2?}] [{'c':>5?}]")
+    let s: String = "<{v:>8?}>"
+    Out.println(s)
+}

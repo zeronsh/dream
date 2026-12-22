@@ -376,6 +376,9 @@ pub fn cycle_count() -> u64
 @intrinsic("black_box")
 pub fn black_box<T>(x: T) -> T
 
+@intrinsic("zeroed")
+pub fn zeroed<T>() -> T
+
 @intrinsic("service_data")
 pub fn service_data<S>() -> usize
 

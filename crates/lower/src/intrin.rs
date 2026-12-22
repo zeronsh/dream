@@ -43,6 +43,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.copy_as(d, Addr::ptr(p), l, 1, false);
                 return Place::Mem(d);
             }
+            I::Zeroed => {
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                if l.ssa {
+                    return Place::Val(l.comps.iter().map(|c| self.zero_of(c.ty)).collect());
+                }
+                let d = dst.unwrap_or_else(|| self.temp(l));
+                let to = self.pointer(d);
+                let (zero, bytes) = (self.b.iconst(Type::I8, 0), self.b.i64(l.size as i64));
+                self.b.emit(Inst::MemSet(to, zero, bytes, l.align.trailing_zeros() as u8));
+                return Place::Mem(d);
+            }
             I::PtrPeek => {
                 let p = self.scalar(args[0]);
                 let shown = self.viewed(l);
@@ -444,7 +457,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::FnAddr | I::StackNeed | I::CCall => unreachable!(),
+            I::Zeroed | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::FnAddr | I::StackNeed | I::CCall => unreachable!(),
         };
         one(r)
     }

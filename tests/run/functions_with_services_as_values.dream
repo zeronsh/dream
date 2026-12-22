@@ -1,0 +1,50 @@
+fn say(x: i64)
+    needs Out
+{
+    Out.println("{x}")
+}
+
+fn show<T: Display>(x: T, y: i64) -> i64
+    needs Out
+{
+    Out.println("{x} {y}");
+    y + 1
+}
+
+fn grown(move v: Vec<i64>, x: i64) -> Vec<i64>
+    needs Alloc
+{
+    var v = move v;
+    v.push(x);
+    v
+}
+
+fn both(f: fn(i64)) { f(1); f(2) }
+struct Bad { why: str }
+
+fn risky(x: i64) -> i64
+    needs Out
+    fails Bad
+{
+    if x > 2 { fail Bad { why: "big" } };
+    Out.println("fine {x}");
+    x
+}
+
+fn main()
+    needs Out, Alloc
+{
+    both(say)
+    let f = say
+    f(3)
+    both(f)
+    let g = show
+    let n = g("abc", 4)
+    let h = grown
+    let v = h(h([], n), 7)
+    Out.println("{v:?}")
+    let r = risky
+    for i in 1..4 {
+        match try r(i) { Ok(x) => Out.println("ok {x}"), Err(e) => Out.println(e.why) }
+    }
+}

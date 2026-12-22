@@ -1,0 +1,32 @@
+fn kind(x: Option<i64>) -> str {
+    match x { Some(n) if n > 5 => "big", Some(_) => "small", None => "none" }
+}
+
+fn checked(x: Option<i64>) -> i64 {
+    match x {
+        Some(n) => {
+            assert n == n
+            n
+        }
+        None => expect false
+    }
+    3
+}
+
+test "arms" {
+    match kind(Some(7)) { "big" => expect 1 + 1 == 2, "small" => expect false, _ => expect (false) }
+    match kind(None) {
+        "none" => assert true
+        _ => expect false
+    }
+    let expect = 5
+    let n = match kind(None) { "none" => expect, _ => 0 }
+    expect n == expect
+}
+
+fn main()
+    needs Out
+{
+    match kind(None) { "none" => expect kind(Some(9)) == "big", _ => assert true }
+    Out.println("{checked(Some(1))}")
+}

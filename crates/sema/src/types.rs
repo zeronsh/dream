@@ -89,14 +89,18 @@ impl Cx<'_> {
             A::Fn { kind, params, ret, needs, fails } => {
                 let ps: Vec<(Mode, Ty)> = a.fn_ty_params[params].iter().map(|p| (mode(p.mode), self.inner_ty(a, env, p.ty, s, depth))).collect();
                 let ret = if ret.is_some() { self.callback_result(a, env, ret, s, depth) } else { Ty::UNIT };
-                let needs = self.lower_needs(a, env, needs, s);
+                if let Some(n) = a.ty_lists[needs].first() {
+                    let borrowed = "a callback uses the services of the function it is written in: leave `needs` out";
+                    let owned = "an owned callback may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which uses the services of the function it is written in";
+                    s.diags.push(Diag::error("E0300", a.tys[*n].span, "a callback type does not list services").note(if kind == ast::FnTyKind::Owned { owned } else { borrowed }));
+                }
                 let fails = self.lower_fails(a, env, fails, s);
                 let kind = match kind {
                     ast::FnTyKind::Many => FnKind::Many,
                     ast::FnTyKind::Once => FnKind::Once,
                     ast::FnTyKind::Owned => FnKind::Owned,
                 };
-                Ty::func(kind, &ps, ret, &needs, &fails)
+                Ty::func(kind, &ps, ret, &[], &fails)
             }
         }
     }

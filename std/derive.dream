@@ -1,7 +1,7 @@
 use std.fmt.{Debug, Display, Fmt}
 use std.hash.{Hash, Hasher, hash_of}
 use std.macros.{Attr, Code, Field, MacroError, Span, TokenKind, Tokens, Type, Variant}
-use std.traits.{Clone, Default, Eq, Ord, Ordering}
+use std.traits.{Clone, Default, Eq, Ord, Ordering, default_of}
 
 pub comptime fn variant_pattern(v: Variant, prefix: str) -> Code {
     let name = Code.ident(v.name)
@@ -269,7 +269,7 @@ pub comptime fn derive_default(t: Type) -> Code {
     quote {
         impl Default for $t {
             fn default() -> $t {
-                $t { $for f in t.fields { $if f.default is None { $(Code.ident(f.name)): $(f.ty).default(), } } }
+                $t { $for f in t.fields { $if f.default is None { $(Code.ident(f.name)): default_of(), } } }
             }
         }
     }

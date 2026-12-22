@@ -82,7 +82,6 @@ struct Frame {
     raised: Vec<Ty>,
     used: Vec<Ty>,
     services_base: usize,
-    services_given: usize,
     loops_base: usize,
     defer: Option<usize>,
 }
@@ -280,7 +279,7 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
 
 impl<'a> Fcx<'a> {
     fn enter(&mut self, ret: Ty, fails: Tys, item: Ty) {
-        self.frames.push(Frame { closure: ClosureId::NONE, ret, item, fails, raised: vec![], used: vec![], services_base: 0, services_given: 0, loops_base: 0, defer: None });
+        self.frames.push(Frame { closure: ClosureId::NONE, ret, item, fails, raised: vec![], used: vec![], services_base: 0, loops_base: 0, defer: None });
     }
     fn nothing(self) -> Checked<'a> {
         self.close(vec![], false)

@@ -1,0 +1,36 @@
+error[E0300]: a callback type does not list services
+ --> tests/fail/services_in_a_callback_type.dream:2:31
+  |
+2 |     press: move fn(i64) needs Out
+  |                               ^^^
+  = an owned callback may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which uses the services of the function it is written in
+
+error[E0300]: a callback type does not list services
+ --> tests/fail/services_in_a_callback_type.dream:4:27
+  |
+4 | fn twice(f: fn(i64) needs Out)
+  |                           ^^^
+  = a callback uses the services of the function it is written in: leave `needs` out
+
+error[E0300]: an owned callback cannot capture the service `Out`
+  --> tests/fail/services_in_a_callback_type.dream:20:15
+   |
+20 |     keep(move || Out.println("later"))
+   |               ^^^^^^^^^^^^^^^^^^^^^^^
+   = it may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which may use the services of the function it is written in
+
+error[E0300]: an owned callback cannot capture the service `Out`
+  --> tests/fail/services_in_a_callback_type.dream:21:10
+   |
+21 |     keep(say)
+   |          ^^^
+   = it may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which may use the services of the function it is written in
+
+error[E0300]: an owned callback cannot capture the service `Out`
+  --> tests/fail/services_in_a_callback_type.dream:23:15
+   |
+23 |     keep(move f)
+   |               ^
+   = it may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which may use the services of the function it is written in
+
+5 errors; `dream explain E0300` tells more

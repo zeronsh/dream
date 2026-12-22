@@ -753,9 +753,28 @@ impl Parser<'_> {
             if !p.eat(FatArrow) {
                 p.arm_arrow(start)?;
             }
-            Ok(Arm { pat, guard, body: p.expr()? })
+            Ok(Arm { pat, guard, body: p.arm_body()? })
         }, |p, a| p.arms.push(a))?;
         Ok(self.ast.arms.commit(&mut self.arms, from))
+    }
+    fn arm_body(&mut self) -> R<ExprId> {
+        let s = self.span();
+        let kind = if self.at_expect() {
+            self.bump();
+            StmtKind::Expect(self.expr()?)
+        } else if matches!(self.peek(), KwAssert | KwAssume) {
+            self.stmt()?.kind
+        } else {
+            return self.expr();
+        };
+        let from = self.stmts.len();
+        self.stmts.push(Stmt { kind, span: self.spanning(s) });
+        let stmts = self.ast.stmts.commit(&mut self.stmts, from);
+        Ok(self.mk(ExprKind::Block { stmts, tail: ExprId::NONE }, s))
+    }
+    fn at_expect(&self) -> bool {
+        let (t, next) = (self.tok(), self.nth(1));
+        t.kind == Ident && t.sym() == word::EXPECT && (!next.nl && !matches!(next.kind, Dot | Eq | LParen | RBrace | Comma) || next.kind == LParen && next.ws)
     }
     fn loop_expr(&mut self, label: Name) -> R<ExprKind> {
         if !matches!(self.peek(), KwLoop | KwWhile | KwFor) {
@@ -964,17 +983,14 @@ impl Parser<'_> {
                 self.bump();
                 StmtKind::Assume(self.expr()?)
             }
-            Ident if t.sym() == word::EXPECT && !self.nth(1).nl && !matches!(self.nth(1).kind, Dot | Eq | LParen | RBrace | Comma) => {
+            _ if self.at_expect() => {
+                let called = self.nth(1).kind == LParen;
                 self.bump();
                 let checked = self.expr()?;
-                if self.at(Comma) && self.nth(1).kind == Str {
+                if !called && self.at(Comma) && self.nth(1).kind == Str {
                     self.message_of_expect();
                 }
                 StmtKind::Expect(checked)
-            }
-            Ident if t.sym() == word::EXPECT && self.nth(1).kind == LParen && self.nth(1).ws => {
-                self.bump();
-                StmtKind::Expect(self.expr()?)
             }
             k if ((k < Ident || matches!(k, At | Ident)) && self.at_item()) => StmtKind::Item(self.item()?),
             _ => {
