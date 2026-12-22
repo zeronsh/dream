@@ -100,6 +100,12 @@ fn loop_back(body: &mut Body) -> Change {
     if found.is_empty() {
         return Change::None;
     }
+    let own = &body.f.blocks[Function::ENTRY].params;
+    let promised = |k: usize| body.f.sig.params[k].has(Param::NOALIAS | Param::READONLY);
+    let changes = |s: &Site| body.f.vals[s.args].iter().zip(own).enumerate().any(|(k, (v, p))| v != p && promised(k));
+    if found.iter().any(|s| matches!(body.f.blocks[s.block].term, Term::TailCall(..)) && changes(s)) {
+        return Change::None;
+    }
     let cfg = body.cfg();
     let ptrs = Pointers::compute(&body.f, &cfg, body.cx);
     classify(&mut body.f, &cfg, &ptrs);

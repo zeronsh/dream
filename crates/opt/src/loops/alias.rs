@@ -217,6 +217,9 @@ impl<'a> Alias<'a> {
     fn noalias(&self, f: &Function, r: Root) -> bool {
         matches!(r, Root::Param(k) if f.sig.params[k as usize].has(Param::NOALIAS))
     }
+    pub fn exclusive(&self, f: &Function, r: Root) -> bool {
+        matches!(r, Root::Param(k) if f.sig.params[k as usize].has(Param::NOALIAS) && !f.sig.params[k as usize].has(Param::READONLY))
+    }
     pub fn roots_disjoint(&self, f: &Function, a: Root, b: Root) -> bool {
         if a == b {
             return false;

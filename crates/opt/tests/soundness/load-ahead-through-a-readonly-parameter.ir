@@ -1,0 +1,36 @@
+func @f(v0: ptr readonly, v1: ptr, v2: i64, v3: b1) -> i64 noinline {
+b0:
+  v4 = iconst.i64 0
+  v5 = iconst.i64 1
+  v30 = iconst.i64 8
+  valid v0, v30
+  jump b1(v4, v4)
+b1(v6: i64, v7: i64):
+  br v3, b2, b3
+b2:
+  v8 = load.i64 v0 + 0 align 8
+  jump b4(v8)
+b3:
+  jump b4(v5)
+b4(v9: i64):
+  v10 = add v7, v9
+  v11 = addr v1 + v6*8
+  v14 = load.i64 v11 + 0 align 8
+  v15 = add v10, v14
+  store v15, v11 + 0 align 8
+  v12 = add v6, v5
+  v13 = cmp.ult v12, v2
+  br v13, b1(v12, v15), b5
+b5:
+  ret v15
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 4
+  v2 = load.i64 v0 + 0 align 8
+  v3 = iconst.i64 77
+  v4 = cmp.eq v2, v3
+  v5 = addr v0 + 0
+  v6 = call @f(v0, v5, v1, v4)
+  ret v6
+}

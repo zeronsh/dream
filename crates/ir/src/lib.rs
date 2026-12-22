@@ -190,6 +190,7 @@ impl Mem {
     pub const DEREF: u8 = 4;
     pub const NONTEMPORAL: u8 = 8;
     pub const APART: u8 = 16;
+    pub const AHEAD: u8 = 32;
     pub const fn align(bytes: u32) -> Mem {
         Mem { align_log2: bytes.trailing_zeros() as u8, flags: 0, alias: AliasId::NONE }
     }
@@ -236,7 +237,7 @@ pub enum Inst {
     MulWide(bool, Value, Value),
     Check(Value, TrapCode),
     Assume(Value),
-    Valid(Value, Value),
+    Valid(Value, Value, u32),
     Addr { base: Value, index: Value, scale: u32, disp: i32 },
     Load(Type, Value, i32, Mem),
     Store(Value, Value, i32, Mem),
@@ -359,6 +360,7 @@ pub struct AliasClass {
     pub class: u32,
     pub depth: u32,
     pub parent: AliasId,
+    pub owned: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -542,7 +544,7 @@ impl Function {
     }
     pub fn add_alias(&mut self, domain: u32) -> AliasId {
         let class = self.alias.len() as u32;
-        self.alias.push(AliasClass { domain, class, depth: 0, parent: AliasId::NONE })
+        self.alias.push(AliasClass { domain, class, depth: 0, parent: AliasId::NONE, owned: false })
     }
     pub fn alias_chain(&self, a: AliasId) -> impl Iterator<Item = AliasClass> + '_ {
         std::iter::successors(self.alias.get(a).copied(), |c| self.alias.get(c.parent).copied())
@@ -702,7 +704,7 @@ pub fn visit_direct(op: &mut Inst, mut f: impl FnMut(&mut Value)) -> Option<List
     match op {
         Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | ThreadPtr | Fence(_) | CycleCount | Nop => {}
         Bin(_, a, b) | Cmp(_, a, b) | Fcmp(_, a, b) | Ck(_, a, b) | Ovf(_, a, b) | MulWide(_, a, b) | Store(a, b, ..)
-        | Insert(a, b, _) | Shuffle(a, b, _) | ShuffleBytes(a, b) | AtomicStore(a, b, _) | AtomicRmw(_, a, b, _) | Valid(a, b) => {
+        | Insert(a, b, _) | Shuffle(a, b, _) | ShuffleBytes(a, b) | AtomicStore(a, b, _) | AtomicRmw(_, a, b, _) | Valid(a, b, _) => {
             f(a);
             f(b);
         }

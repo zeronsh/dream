@@ -448,6 +448,7 @@ impl P {
                 if self.eat_id("depth") {
                     f.alias[a].depth = self.int()? as u32;
                 }
+                f.alias[a].owned = self.eat_id("owned");
                 if self.eat_id("in") {
                     let p = self.id()?;
                     f.alias[a].parent = p.strip_prefix('a').and_then(|n| n.parse().ok()).map_or_else(|| self.err("expected aN"), |n| Ok(AliasId(n)))?;
@@ -582,6 +583,8 @@ impl P {
                 m.flags |= Mem::NONTEMPORAL;
             } else if self.eat_id("apart") {
                 m.flags |= Mem::APART;
+            } else if self.eat_id("ahead") {
+                m.flags |= Mem::AHEAD;
             } else if self.eat_id("alias") {
                 let a = self.id()?;
                 m.alias = a.strip_prefix('a').and_then(|n| n.parse().ok()).map_or_else(|| self.err("expected aN"), |n| Ok(AliasId(n)))?;
@@ -691,7 +694,11 @@ impl P {
                 Check(v!(), c)
             }
             "assume" => Assume(v!()),
-            "valid" => Valid(v!(), v!(,)),
+            "valid" => {
+                let (p, n) = (v!(), v!(,));
+                let size = if self.eat('*') { self.int()? as u32 } else { 1 };
+                Valid(p, n, size)
+            }
             "addr" => {
                 let base = v!();
                 self.expect('+')?;

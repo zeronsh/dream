@@ -80,9 +80,7 @@ pub fn generate(seed: u64) -> Case {
             let most = g.b.i64((SIDE + 2) * SIDE);
             let room = g.b.bin(BinOp::UMin, len, most);
             for (k, t) in tys.iter().enumerate() {
-                let w = g.b.i64(t.bytes() as i64);
-                let bytes = g.b.bin(BinOp::Mul, room, w);
-                g.b.emit(Inst::Valid(g.ptrs[k], bytes));
+                g.b.emit(Inst::Valid(g.ptrs[k], room, t.bytes()));
             }
         }
         g.level(&writes);

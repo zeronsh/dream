@@ -1,6 +1,6 @@
 use crate::val::*;
 use dream_base::FxHashMap;
-use dream_ir::{FuncId, GlobalId, Type};
+use dream_ir::{FuncId, GlobalId, Param, Type};
 use std::collections::BTreeMap;
 
 pub const INPUT_BASE: u32 = 0x4000_0000;
@@ -41,6 +41,8 @@ pub trait HostMem {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum GuardKind {
     NoAlias,
+    Exclusive,
+    Context,
     ReadOnly,
     Invariant,
 }
@@ -229,7 +231,17 @@ impl Memory {
         for g in &mut a.guards {
             let child = tag != 0 && Self::descends(tags, tag, g.tag);
             match g.kind {
-                GuardKind::NoAlias if tag != 0 => {
+                GuardKind::Context if child => {
+                    if at < g.base || at + len > g.base + g.state.len() {
+                        return ub("an access through the context parameter leaves its promised bytes");
+                    }
+                }
+                GuardKind::NoAlias | GuardKind::Exclusive if tag != 0 => {
+                    let alone = g.kind == GuardKind::Exclusive;
+                    if alone && child && !a.writable {
+                        return ub("a noalias parameter that is not readonly leads to read-only memory");
+                    }
+                    let write = write || alone && child;
                     let bit = match (child, write) {
                         (true, false) => CHILD_READ,
                         (true, true) => CHILD_WRITE,
@@ -282,21 +294,49 @@ impl Memory {
         Ok(())
     }
 
-    pub fn protect(&mut self, frame: u64, p: &mut Val, noalias: bool, readonly: bool, deref: u32) -> Option<u32> {
+    pub fn protect(&mut self, frame: u64, p: &mut Val, flags: u8, deref: u32) -> Res<Option<u32>> {
         let id = (p.w[0] >> 32) as u32;
-        let a = self.allocs.get_mut(&id)?;
+        let Some(a) = self.allocs.get_mut(&id) else { return Ok(None) };
         let parent = if p.prov == 0 { a.tag } else { p.prov };
         let tag = self.tags.len() as u32;
         self.tags.push(Tag { alloc: id, parent });
         p.prov = tag;
         let at = (p.w[0] & 0xffff_ffff).wrapping_sub(1 << a.align_log2) as usize;
-        for (on, kind) in [(noalias, GuardKind::NoAlias), (readonly, GuardKind::ReadOnly)] {
+        let has = |f: u8| flags & f != 0;
+        let alone = has(Param::NOALIAS) && !has(Param::READONLY);
+        if alone && deref > 0 && !a.writable {
+            return ub("a noalias parameter that is not readonly points to read-only memory");
+        }
+        for (on, kind) in [(alone, GuardKind::Exclusive), (has(Param::NOALIAS) && !alone, GuardKind::NoAlias), (has(Param::READONLY), GuardKind::ReadOnly), (has(Param::CTX), GuardKind::Context)] {
             if on {
-                let state = vec![CHILD_READ; deref as usize];
+                let state = vec![if alone { CHILD_WRITE } else { CHILD_READ }; deref as usize];
                 a.guards.push(Guard { frame, fiber: self.fiber, kept: FxHashMap::default(), tag, kind, base: at, state });
             }
         }
-        Some(id)
+        Ok(Some(id))
+    }
+    pub fn writable(&self, p: &Val, off: i64) -> bool {
+        self.allocs.get(&((p.w[0].wrapping_add(off as u64) >> 32) as u32)).is_some_and(|a| a.writable)
+    }
+    pub fn claim(&mut self, p: &Val, len: u64) -> Res<()> {
+        let (id, at) = self.locate(p, 0, len, 0)?;
+        let Memory { allocs, tags, .. } = self;
+        let a = allocs.get_mut(&id).unwrap();
+        for g in a.guards.iter_mut().filter(|g| g.kind == GuardKind::Exclusive) {
+            if p.prov == 0 || !Self::descends(tags, p.prov, g.tag) {
+                continue;
+            }
+            if !a.writable {
+                return ub("a noalias parameter that is not readonly leads to read-only memory");
+            }
+            for s in g.window(at, len as usize) {
+                *s |= CHILD_WRITE;
+                if *s & (FOREIGN_READ | FOREIGN_WRITE) != 0 {
+                    return ub("noalias violated: memory of a noalias parameter is accessed through another pointer during the call");
+                }
+            }
+        }
+        Ok(())
     }
     pub fn unprotect(&mut self, frame: u64, id: u32) {
         if let Some(a) = self.allocs.get_mut(&id) {
@@ -323,10 +363,12 @@ impl Memory {
         self.locate(p, 0, len, align_log2).map(|_| ())
     }
 
-    pub fn load(&mut self, ty: Type, p: &Val, off: i64, align_log2: u8) -> Res<Val> {
+    pub fn load(&mut self, ty: Type, p: &Val, off: i64, align_log2: u8, ahead: bool) -> Res<Val> {
         let n = ty.bytes() as usize;
         let (id, at) = self.locate(p, off, n as u64, align_log2)?;
-        self.touch(id, at, n, p.prov, Access::Read)?;
+        if !ahead {
+            self.touch(id, at, n, p.prov, Access::Read)?;
+        }
         let a = &self.allocs[&id];
         let mut v = Val::from_bytes(ty, &a.data[at..at + n]);
         if a.undef[at..at + n].iter().any(|u| *u != 0) {

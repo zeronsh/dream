@@ -16,7 +16,7 @@ b2:
   store v7, v2 + 8 align 8
   call @rebuild(v2)
   v9 = load.i64 v2 + 0 align 8
-  v10 = load.i64 v2 + 8 align 8
+  v10 = load.i64 v2 + 8 align 1 ahead
   jump b3(v9, v10)
 b3(v11: i64, v12: i64):
   v13 = cmp.eq v11, v3

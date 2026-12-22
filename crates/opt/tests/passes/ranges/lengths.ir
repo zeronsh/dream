@@ -1,8 +1,6 @@
 func @elements(v0: ptr, v1: i64, v2: i64) -> i64 export {
 b0:
-  v3 = iconst.i64 3
-  v4 = shl v1, v3
-  valid v0, v4
+  valid v0, v1 * 8
   v5 = iconst.i64 4
   v6 = uaddsat v1, v5
   v7 = uaddsat v1, v2

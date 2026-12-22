@@ -1,0 +1,21 @@
+func @f(v0: ptr noalias, v1: ptr, v2: i64) -> i64 noinline {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = load.i64 v0 + 0 align 8
+  v6 = add v5, v4
+  store v6, v0 + 0 align 8
+  v7 = cmp.eq v2, v3
+  br v7, b1, b2
+b1:
+  ret v6
+b2:
+  v8 = sub v2, v4
+  tailcall @f(v1, v0, v8)
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 3
+  v2 = call @f(v0, v0, v1)
+  ret v2
+}

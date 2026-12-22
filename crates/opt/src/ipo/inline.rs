@@ -173,6 +173,7 @@ fn splice(f: &mut Function, g: &Function, s: &Site, claims_hold: bool) {
             domain: a.domain + domains,
             class: a.class,
             depth: a.depth + s.depth,
+            owned: a.owned,
             parent: if a.parent.is_some() { AliasId(a.parent.0 + abase) } else { a.parent },
         }));
     }

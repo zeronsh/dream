@@ -1,0 +1,30 @@
+func @find(v0: ptr, v1: i64) -> i64 noinline {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 4
+  v5 = iconst.i32 1
+  v6 = mul v1, v4
+  valid v0, v6
+  jump b1(v2)
+b1(v7: i64):
+  v8 = cmp.ult v7, v1
+  br v8, b2, b4
+b2:
+  v9 = addr v0 + v7 * 4 + 0
+  v10 = load.i32 v9+0 align 4
+  v11 = cmp.eq v10, v5
+  v12 = add v7, v3
+  br v11, b4, b1(v12)
+b4:
+  ret v7
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = addr v0 + 508
+  v2 = iconst.i64 4611686018427387905
+  v3 = iconst.i32 1
+  store v3, v1+0 align 4
+  v4 = call @find(v1, v2)
+  ret v4
+}

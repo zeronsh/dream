@@ -1,6 +1,6 @@
 use super::plan::*;
 use crate::loops::edit::*;
-use crate::loops::licm::speculative;
+use crate::loops::licm::{speculative, unclaimed};
 use crate::loops::poly::Poly;
 use crate::loops::scev::*;
 use dream_base::{FxHashMap, FxHashSet, List, Span};
@@ -538,7 +538,7 @@ impl Gen<'_> {
     fn mem_flags(&self, m: &MemOp) -> Mem {
         let more = m.store.is_none() && (self.p.ahead || matches!(m.shape, Shape::Strided { .. }));
         if more || !self.n.cfg.dominates(m.block, self.p.shape.latch) {
-            return speculative(m.mem);
+            return if m.store.is_some() { unclaimed(m.mem) } else { speculative(m.mem) };
         }
         Mem { align_log2: m.mem.align_log2.min(m.ty.bytes().trailing_zeros() as u8), ..m.mem }
     }
@@ -974,7 +974,7 @@ impl Gen<'_> {
                 let (p, o) = self.part_addr(&m, shift);
                 if let Some(k) = &mask {
                     let ty = self.f.ty(x);
-                    let old = self.ins(Inst::Load(ty, p, o, mem));
+                    let old = self.ins(Inst::Load(ty, p, o, speculative(m.mem)));
                     x = self.ins(Inst::Select(k[j as usize], x, old));
                 }
                 self.ins_store(x, p, o, mem);

@@ -1,6 +1,7 @@
 use crate::alias::{Overlaps, Place, Pointers, Root, UNBOUNDED};
 use crate::edit::{Emitter, append_args};
 use crate::pm::{Body, Change, Pass};
+use crate::loops::licm::speculative;
 use dream_base::{BitSet, FxHashMap, List};
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
@@ -502,6 +503,7 @@ impl Memory<'_> {
             if !matches!(self.f.blocks[p].term, Term::Jump(_)) || cfg.dominates(b, p) || !cfg.dominates(home, p) {
                 continue;
             }
+            let mem = if early && b == user { mem } else { speculative(mem) };
             let n = self.f.make_inst(Inst::Load(ty, ptr, off, mem), &[ty], self.f.spans[i]);
             inserted.entry(p).or_default().push((n, l));
             set(&mut self.made[p.0 as usize * self.words..], l);

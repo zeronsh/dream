@@ -156,7 +156,7 @@ impl<'a> Lifter<'a> {
     fn new(t: &'a Target<'a>, flow: &'a Flow, sites: &'a Sites, narrow: &'a Narrow, types: &'a Types, marks: &'a Marks) -> Lifter<'a> {
         let mut f = Function { sig: t.f.sig.clone(), attrs: t.f.attrs, slots: t.f.slots.clone(), ..Function::default() };
         for p in &mut f.sig.params {
-            *p = Param { flags: p.flags & Param::CTX, ..Param::new(p.ty) };
+            *p = Param { flags: p.flags & Param::CTX, deref: if p.has(Param::CTX) { p.deref } else { 0 }, ..Param::new(p.ty) };
         }
         for _ in 0..=flow.nodes.len() {
             f.add_block();

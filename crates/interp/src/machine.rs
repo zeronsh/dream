@@ -229,8 +229,8 @@ impl<'m> Machine<'m> {
             if p.deref > 0 {
                 self.mem.check_deref(a, p.deref as u64, p.align_log2)?;
             }
-            if p.flags & (Param::NOALIAS | Param::READONLY) != 0 {
-                guarded.extend(self.mem.protect(self.uid, a, p.has(Param::NOALIAS), p.has(Param::READONLY), p.deref));
+            if p.has(Param::NOALIAS | Param::READONLY | Param::CTX) {
+                guarded.extend(self.mem.protect(self.uid, a, p.flags, p.deref)?);
             }
         }
         let regs = self.regs.len();
@@ -444,6 +444,9 @@ impl<'m> Machine<'m> {
         if mem.alias.is_none() {
             return Ok(());
         }
+        if f.alias_chain(mem.alias).any(|c| c.owned) && !self.mem.writable(p, off) {
+            return ub("an access of an owned class touches read-only memory");
+        }
         let at = self.mem.absolute(p, off);
         let log = &mut self.frames.last_mut().unwrap().alias_log;
         for class in f.alias_chain(mem.alias).filter(|c| c.depth == 0) {
@@ -494,19 +497,22 @@ impl<'m> Machine<'m> {
                 }
                 return Ok(Flow::Next);
             }
-            Valid(p, n) => {
+            Valid(p, n, size) => {
                 let (p, n) = (self.get(p), self.get(n));
                 if n.is_undef() {
                     return ub("uninitialized length in `valid`");
                 }
-                if n.w[0] != 0 {
-                    self.mem.check_deref(&p, n.w[0], 0)?;
+                let Some(bytes) = n.w[0].checked_mul(size as u64) else {
+                    return ub("more valid elements than there can be");
+                };
+                if bytes != 0 {
+                    self.mem.claim(&p, bytes)?;
                 }
                 return Ok(Flow::Next);
             }
             Load(ty, p, o, m) => {
                 let p = self.get(p);
-                let v = self.mem.load(ty, &p, o as i64, m.align_log2)?;
+                let v = self.mem.load(ty, &p, o as i64, m.align_log2, m.has(Mem::AHEAD))?;
                 if self.watch_pointers && ty.is_ptr() && v.prov == 0 {
                     if let Some(at) = self.mem.unwritten_input(&p, o as i64) {
                         self.wanted.push(at);
@@ -564,7 +570,7 @@ impl<'m> Machine<'m> {
                 }
             }
             Call(c, args) => return Ok(Flow::Enter(self.resolve(c)?, self.list(f, args))),
-            AtomicLoad(ty, p, _) => self.mem.load(ty, &self.get(p), 0, natural(ty))?,
+            AtomicLoad(ty, p, _) => self.mem.load(ty, &self.get(p), 0, natural(ty), false)?,
             AtomicStore(v, p, _) => {
                 let v = self.get(v);
                 self.mem.store(&v, &self.get(p), 0, natural(v.ty))?;
@@ -572,7 +578,7 @@ impl<'m> Machine<'m> {
             }
             AtomicRmw(op, p, v, _) => {
                 let (p, v) = (self.get(p), self.get(v));
-                let old = self.mem.load(ty, &p, 0, natural(ty))?;
+                let old = self.mem.load(ty, &p, 0, natural(ty), false)?;
                 let u = whole(ty, old.undef[0] | v.undef[0]);
                 let mut new = Val::build(ty, |_| (sem::rmw(op, ty.scalar_bits(), old.w[0], v.w[0]), if op == RmwOp::Xchg { v.undef[0] } else { u }));
                 if op == RmwOp::Xchg {
@@ -583,7 +589,7 @@ impl<'m> Machine<'m> {
             }
             CmpXchg(p, e, x, _) => {
                 let (p, e, x) = (self.get(p), self.get(e), self.get(x));
-                let old = self.mem.load(ty, &p, 0, natural(ty))?;
+                let old = self.mem.load(ty, &p, 0, natural(ty), false)?;
                 if old.is_undef() || e.is_undef() {
                     return ub("cmpxchg on an uninitialized value");
                 }
@@ -659,12 +665,12 @@ impl<'m> Machine<'m> {
             return Ok(());
         }
         for k in 0..6 {
-            let w = self.mem.load(Type::I64, &to, k * 8, 3)?;
+            let w = self.mem.load(Type::I64, &to, k * 8, 3, false)?;
             if w.is_undef() || w.w[0] != 0 {
                 return ub("switch to a stack that was not prepared");
             }
         }
-        let entry = self.mem.load(Type::PTR, &to, 48, 3)?;
+        let entry = self.mem.load(Type::PTR, &to, 48, 3, false)?;
         let Some(f) = addr_func(entry.w[0]).filter(|f| !entry.is_undef() && (f.0 as usize) < self.m.decls.len()) else { return ub("a prepared stack does not hold a function address") };
         let ps = &self.m.decls[f].sig.params;
         let [p] = &ps[..] else { return ub("the entry function of a switched stack takes one argument") };

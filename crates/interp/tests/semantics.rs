@@ -219,3 +219,47 @@ fn accesses_apart_from_the_context() {
     is_ub(run(&main("v0"), &[]), "apart from the context");
     assert_eq!(run(&main("v1"), &[]), Outcome::Returned(vec![Val::i64(3)]));
 }
+
+#[test]
+fn valid_elements_do_not_wrap() {
+    let src = "func @f(v0: i64) {\n slot s0 16 align 8\nb0:\n v1 = slotaddr s0+0\n valid v1, v0 * 8\n ret\n}";
+    assert_eq!(run(src, &[Val::i64(2)]), Outcome::Returned(vec![]));
+    is_ub(run(src, &[Val::i64(3)]), "out-of-bounds");
+    is_ub(run(src, &[Val::i64(1 << 61)]), "more valid elements");
+}
+
+#[test]
+fn a_parameter_without_other_ways_to_its_memory_owns_it() {
+    let src = |flags: &str, first: &str, second: &str, global: &str| {
+        format!(
+            "global $g align 8 {global}x0100000000000000\nfunc @g(v0: ptr {flags}, v1: ptr) {{\nb0:\n {first}\n {second}\n ret\n}}\nfunc @f() {{\nb0:\n v0 = global $g+0\n call @g(v0, v0)\n ret\n}}"
+        )
+    };
+    let load = |v: u32, p: u32, more: &str| format!("v{v} = load.i64 v{p} + 0 align 8{more}");
+    let (mine, other) = (load(2, 0, ""), load(3, 1, ""));
+    assert_eq!(run(&src("", &mine, &other, "writable "), &[]), Outcome::Returned(vec![]));
+    assert_eq!(run(&src("noalias readonly", &mine, &other, ""), &[]), Outcome::Returned(vec![]));
+    assert_eq!(run(&src("noalias", &mine, "", "writable "), &[]), Outcome::Returned(vec![]));
+    is_ub(run(&src("noalias", &mine, &other, "writable "), &[]), "noalias");
+    is_ub(run(&src("noalias deref 8", "", &other, "writable "), &[]), "noalias");
+    is_ub(run(&src("noalias", &mine, "", ""), &[]), "read-only");
+    is_ub(run(&src("noalias deref 8", "", "", ""), &[]), "read-only");
+    is_ub(run(&src("noalias", "v2 = iconst.i64 8\n valid v0, v2 * 1", &other, "writable "), &[]), "noalias");
+    assert_eq!(run(&src("noalias", &load(2, 0, " ahead"), &other, "writable "), &[]), Outcome::Returned(vec![]));
+    assert_eq!(run(&src("noalias", &load(2, 0, " ahead"), "", ""), &[]), Outcome::Returned(vec![]));
+}
+
+#[test]
+fn a_load_made_ahead_claims_nothing() {
+    let src = |more: &str, at: u32| format!("func @g(v0: ptr readonly, v1: ptr) -> i64 {{\nb0:\n v2 = load.i64 v0 + {at} align 8{more}\n store v2, v1 + 0 align 8\n ret v2\n}}\nfunc @f(v0: i64) -> i64 {{\n slot s0 8 align 8\nb0:\n v1 = slotaddr s0+0\n store v0, v1 + 0 align 8\n v2 = call @g(v1, v1)\n ret v2\n}}");
+    is_ub(run(&src("", 0), &[Val::i64(5)]), "readonly");
+    assert_eq!(run(&src(" ahead", 0), &[Val::i64(5)]), Outcome::Returned(vec![Val::i64(5)]));
+    is_ub(run(&src(" ahead", 8), &[Val::i64(5)]), "out-of-bounds");
+}
+
+#[test]
+fn what_leads_from_the_context_stays_in_it() {
+    let src = |at: u32| format!("func @g(v0: ptr ctx deref 8) -> i64 {{\nb0:\n v1 = addr v0 + {at}\n v2 = load.i64 v1 + 0 align 8\n ret v2\n}}\nfunc @f(v0: i64) -> i64 {{\n slot s0 16 align 8\nb0:\n v1 = slotaddr s0+0\n store v0, v1 + 0 align 8\n store v0, v1 + 8 align 8\n v2 = call @g(v1)\n ret v2\n}}");
+    assert_eq!(run(&src(0), &[Val::i64(5)]), Outcome::Returned(vec![Val::i64(5)]));
+    is_ub(run(&src(8), &[Val::i64(5)]), "context");
+}

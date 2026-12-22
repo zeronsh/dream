@@ -684,9 +684,10 @@ impl Gen<'_> {
     fn place(&mut self, r: Region, bytes: u32, align: u32) -> (Value, i32, u32, bool) {
         let base = self.base(r);
         if self.r.chance(4) {
-            let n = self.r.below(r.size as usize + 1) as i64;
+            let size = 1 + self.r.below(16) as u32;
+            let n = self.r.below((r.size / size) as usize + 1) as i64;
             let n = self.iconst(Type::I64, n);
-            self.eff(Inst::Valid(base, n));
+            self.eff(Inst::Valid(base, n, size));
         }
         let align = align.min(r.align);
         let last = (r.size - bytes) / align;
@@ -1488,7 +1489,7 @@ impl Gen<'_> {
                     p.flags |= Param::CTX;
                 }
                 p.align_log2 = align.trailing_zeros() as u8;
-                p.deref = if self.r.chance(70) { size } else { 0 };
+                p.deref = if self.r.chance(70) || p.has(Param::CTX) { size } else { 0 };
                 sig.params.push(p);
                 regions.push(Some(RegionParam { size, align, writable, exclusive }));
             } else {

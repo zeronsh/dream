@@ -49,7 +49,7 @@ impl FnCtx<'_> {
     }
     fn mem(&self, m: Mem) -> String {
         let mut s = format!(" align {}", 1u32 << m.align_log2);
-        for (bit, n) in [(Mem::VOLATILE, " volatile"), (Mem::INVARIANT, " invariant"), (Mem::DEREF, " deref"), (Mem::NONTEMPORAL, " nontemporal"), (Mem::APART, " apart")] {
+        for (bit, n) in [(Mem::VOLATILE, " volatile"), (Mem::INVARIANT, " invariant"), (Mem::DEREF, " deref"), (Mem::NONTEMPORAL, " nontemporal"), (Mem::APART, " apart"), (Mem::AHEAD, " ahead")] {
             if m.has(bit) {
                 s += n;
             }
@@ -84,7 +84,7 @@ impl FnCtx<'_> {
             MulWide(s, a, b) => format!("mulwide.{} {a}, {b}", if s { "s" } else { "u" }),
             Check(c, t) => format!("check.{t} {c}"),
             Assume(c) => format!("assume {c}"),
-            Valid(p, n) => format!("valid {p}, {n}"),
+            Valid(p, n, size) => format!("valid {p}, {n} * {size}"),
             Addr { base, index, scale, disp } => {
                 if index.is_none() { format!("addr {base} + {disp}") } else { format!("addr {base} + {index} * {scale} + {disp}") }
             }
@@ -218,6 +218,9 @@ pub fn function(m: Option<&Module>, fname: &str, f: &Function) -> String {
         }
         if d.depth != 0 {
             let _ = write!(o, " depth {}", d.depth);
+        }
+        if d.owned {
+            let _ = write!(o, " owned");
         }
         if d.parent.is_some() {
             let _ = write!(o, " in {}", d.parent);

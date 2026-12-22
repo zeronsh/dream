@@ -166,12 +166,10 @@ impl Kernel<'_> {
         if self.r.chance(60) {
             for k in 0..REGIONS {
                 if self.r.chance(80) {
-                    let w = self.b.i64(self.tys[k].bytes() as i64);
                     let most = self.b.i64(MAX_TRIP);
                     let c = self.b.cmp(Cc::Ule, self.n, most);
                     self.b.emit(Inst::Assume(c));
-                    let bytes = self.b.bin(BinOp::Mul, self.n, w);
-                    self.b.emit(Inst::Valid(self.ptrs[k], bytes));
+                    self.b.emit(Inst::Valid(self.ptrs[k], self.n, self.tys[k].bytes()));
                 }
             }
         }

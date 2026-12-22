@@ -680,9 +680,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if el.zero() || self.b.dead() || self.b.as_const(n).is_some() {
             return;
         }
-        let size = self.b.i64(el.size as i64);
-        let bytes = self.b.bin(B::Mul, n, size);
-        self.b.emit(dream_ir::Inst::Valid(ptr, bytes));
+        self.b.emit(dream_ir::Inst::Valid(ptr, n, el.size as u32));
     }
     fn vec_parts(&mut self, p: Place, l: Lay) -> (Value, Value) {
         let (a, al) = self.field(p, l, 0);

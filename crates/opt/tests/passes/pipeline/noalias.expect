@@ -2,7 +2,7 @@
 declare @bump(ptr noalias, ptr) -> i64
 
 func @caller(v0: ptr, v1: i64) -> i64 export {
-  alias a0 domain 0
+  alias a0 domain 0 owned
   alias a1 domain 0 class 2
 b0:
   v2 = iconst.i64 1

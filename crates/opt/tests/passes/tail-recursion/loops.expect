@@ -53,8 +53,8 @@ b3:
 }
 
 func @halves(v0: ptr noalias, v1: ptr noalias, v2: i64) export {
-  alias a0 domain 0 depth 1
-  alias a1 domain 0 depth 1
+  alias a0 domain 0 depth 1 owned
+  alias a1 domain 0 depth 1 owned
 b0:
   jump b1(v0, v1, v2)
 b1(v3: ptr, v4: ptr, v5: i64):

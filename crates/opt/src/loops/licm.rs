@@ -77,7 +77,10 @@ fn collect_writes(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Writes> {
 }
 
 pub fn speculative(mem: Mem) -> Mem {
-    Mem { align_log2: 0, flags: mem.flags & !(Mem::INVARIANT | Mem::APART), alias: AliasId::NONE }
+    unclaimed(mem).with(Mem::AHEAD)
+}
+pub fn unclaimed(mem: Mem) -> Mem {
+    Mem { align_log2: 0, flags: mem.flags & !(Mem::INVARIANT | Mem::APART | Mem::AHEAD), alias: AliasId::NONE }
 }
 
 fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
@@ -119,7 +122,7 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
                         Inst::Load(ty, _, _, mem) if !mem.has(Mem::VOLATILE) => {
                             let Effect::Access([Some(a), _]) = effect_of(f, &op) else { unreachable!() };
                             let loc = alias.loc(&mut s, &a);
-                            (must && ub_ok || ty.scalar() != Type::B1 && (mem.has(Mem::DEREF) || alias.dereferenceable(f, &loc) || s.mapped(l, &loc.addr, &loc.addr.plus(ty.bytes() as i64)))) && (loc.frozen || {
+                            (must && ub_ok || ty.scalar() != Type::B1 && (mem.has(Mem::DEREF) || alias.dereferenceable(f, &loc) || s.mapped(l, &loc.addr, &loc.addr, None, ty.bytes()).is_some())) && (loc.frozen || {
                                 let w = writes.get_or_insert_with(|| collect_writes(&mut s, alias, l));
                                 w.as_ref().is_some_and(|w| unwritten(f, n, l, alias, w, &loc))
                             })
@@ -238,7 +241,7 @@ fn promote(f: &mut Function, n: &mut Nest, alias: &mut Alias, l: LoopId) -> bool
         if c.events.iter().any(moved) {
             continue;
         }
-        let reach = !n.valid.is_empty() && Scev::new(f, n).mapped(l, &c.addr, &c.addr.plus(c.ty.bytes() as i64));
+        let reach = if n.valid.is_empty() { None } else { Scev::new(f, n).mapped(l, &c.addr, &c.addr, None, c.ty.bytes()) };
         let Some(flow) = Flow::solve(f, n, alias, l, &shape, &c, reach) else { continue };
         changed = true;
         apply(f, n, alias, l, &shape, &blocks, &c, &flow, &mut removed, &mut inserts, &mut repl);
@@ -328,7 +331,7 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
             let first = f.insts[f.blocks[b].insts[k as usize]].first;
             match o.3 {
                 Inst::Load(ty, _, _, mem) if ty == c.ty && ls.first().is_some_and(|x| x.addr == c.addr) => {
-                    c.same_claims &= mem == c.mem;
+                    c.same_claims &= mem == c.mem && !mem.has(Mem::AHEAD);
                     hits += 1;
                     c.events.push((b, k, Event::Load(first)));
                     continue;
@@ -377,7 +380,7 @@ struct Flow {
 }
 
 impl Flow {
-    fn solve(f: &Function, n: &Nest, alias: &Alias, l: LoopId, shape: &LoopShape, c: &Cell, mapped: bool) -> Option<Flow> {
+    fn solve(f: &Function, n: &Nest, alias: &Alias, l: LoopId, shape: &LoopShape, c: &Cell, mapped: Option<Value>) -> Option<Flow> {
         let blocks = &n.loops.loops[l].blocks;
         let base_depth = n.loops.loops[l].depth;
         let weight = |b: Block| {
@@ -386,11 +389,6 @@ impl Flow {
         };
         let has_store = c.events.iter().any(|e| matches!(e.2, Event::Store(_)));
         let me = Loc { addr: c.addr, size: Some(c.ty.bytes() as u64), root: c.root, alias: c.mem.alias, frozen: false, apart: c.mem.has(Mem::APART) };
-        let owned = match c.root {
-            Root::Slot(_) => true,
-            Root::Param(k) => f.sig.params[k as usize].has(Param::NOALIAS | Param::UNSHARED),
-            _ => false,
-        };
         let lasting = matches!(c.root, Root::Slot(_) | Root::Global(_)) || c.mem.has(Mem::DEREF) || alias.dereferenceable(f, &me);
         let mut gen_kill: FxHashMap<Block, (Option<bool>, bool)> = FxHashMap::default();
         let mut gain = 0.0;
@@ -404,14 +402,20 @@ impl Flow {
         for &b in blocks {
             let must = n.cfg.dominates(b, shape.latch) && shape.exits.iter().all(|(x, _)| n.cfg.dominates(b, *x));
             for &i in &f.blocks[b].insts {
-                if must && !poisoned && c.events.iter().any(|e| e.0 == b && f.blocks[b].insts[e.1.min(f.blocks[b].insts.len() as u32 - 1) as usize] == i && matches!(e.2, Event::Load(_) | Event::Store(_))) {
+                if must && !poisoned && c.events.iter().any(|e| e.0 == b && f.blocks[b].insts[e.1.min(f.blocks[b].insts.len() as u32 - 1) as usize] == i && matches!(e.2, Event::Load(_) | Event::Store(_))) && !matches!(f.insts[i].op, Inst::Load(.., m) if m.has(Mem::AHEAD)) {
                     guaranteed = true;
                 }
                 poisoned |= f.insts[i].op.may_trap() || matches!(f.insts[i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. });
             }
             poisoned |= matches!(f.blocks[b].term, Term::Invoke { .. }) || n.loops.of[b] != l;
         }
-        if !guaranteed && (narrow || !mapped && !alias.dereferenceable(f, &me) && !c.mem.has(Mem::DEREF)) {
+        let owned = match c.root {
+            Root::Slot(_) => guaranteed || !alias.is_captured(c.root),
+            Root::Param(k) if f.sig.params[k as usize].has(Param::UNSHARED) => true,
+            Root::Param(_) if alias.exclusive(f, c.root) => guaranteed || alias.dereferenceable(f, &me) || mapped.is_some_and(|p| alias.root[p] == c.root),
+            _ => false,
+        };
+        if !guaranteed && (narrow || mapped.is_none() && !alias.dereferenceable(f, &me) && !c.mem.has(Mem::DEREF)) {
             return None;
         }
         for &(b, k, e) in &c.events {
@@ -524,6 +528,7 @@ fn apply(
 ) {
     let mem = Mem { flags: c.mem.flags & (Mem::DEREF | Mem::INVARIANT | Mem::APART), ..c.mem };
     let mem = if flow.guaranteed && c.same_claims { mem } else { speculative(mem) };
+    let stored = Mem { flags: mem.flags & !Mem::AHEAD, ..mem };
     let mut seq = inserts.values().map(|v| v.len() as u32).sum::<u32>();
     let mut place = |b: Block, at: u32, i: InstId| {
         seq += 1;
@@ -577,7 +582,7 @@ fn apply(
                 Event::Clobber { writes, .. } => {
                     if dirty {
                         let v = cur.unwrap_or(Value::NONE);
-                        let i = f.make_inst(Inst::Store(v, c.ptr, c.off, mem), &[], Span::NONE);
+                        let i = f.make_inst(Inst::Store(v, c.ptr, c.off, stored), &[], Span::NONE);
                         if v.is_none() {
                             fix.read_start(b, Site::Extra(pending.len() as u32));
                             pending.push(Want::Store(i));
@@ -623,7 +628,7 @@ fn apply(
             if shape.exits.iter().filter(|x| x.1 == e).any(|x| out_dirty(flow, c, x.0)) {
                 let p = f.add_param(e, c.ty);
                 note_new(f, n, alias, p, e);
-                let i = f.make_inst(Inst::Store(p, c.ptr, c.off, mem), &[], Span::NONE);
+                let i = f.make_inst(Inst::Store(p, c.ptr, c.off, stored), &[], Span::NONE);
                 place(e, 0, i);
                 let mut froms: Vec<Block> = cfg.preds[e].to_vec();
                 froms.sort();

@@ -21,7 +21,7 @@ pub struct Nest {
     pub shape: IndexVec<LoopId, Option<LoopShape>>,
     pub home: IndexVec<Value, Block>,
     pub facts: Vec<(Block, Value)>,
-    pub valid: Vec<(Block, Value, Value)>,
+    pub valid: Vec<(Block, Value, Value, u32)>,
     pub cold: BitSet,
     trips: RefCell<FxHashMap<(LoopId, Block), Option<Trip>>>,
     entry: RefCell<FxHashMap<LoopId, Rc<Vec<Fact>>>>,
@@ -49,8 +49,8 @@ impl Nest {
                 if let Inst::Assume(c) | Inst::Check(c, _) = n.op {
                     facts.push((b, c));
                 }
-                if let Inst::Valid(p, len) = n.op {
-                    valid.push((b, p, len));
+                if let Inst::Valid(p, count, size) = n.op {
+                    valid.push((b, p, count, size));
                 }
             }
         }
@@ -924,26 +924,40 @@ impl<'a> Scev<'a> {
         false
     }
 
-    pub fn mapped(&mut self, l: LoopId, lo: &Poly, hi: &Poly) -> bool {
-        let (n, Some(shape)) = (self.n, &self.n.shape[l]) else { return false };
-        n.valid.iter().any(|&(b, ptr, len)| {
+    pub fn mapped(&mut self, l: LoopId, lo: &Poly, hi: &Poly, run: Option<(u64, &Trip)>, bytes: u32) -> Option<Value> {
+        let (n, Some(shape)) = (self.n, &self.n.shape[l]) else { return None };
+        let hit = n.valid.iter().find(|&&(b, ptr, count, size)| {
             if !n.cfg.dominates(b, shape.pre) {
                 return false;
             }
-            let (start, len) = (self.poly(ptr), self.poly(len));
-            let (Some(before), Some(after)) = (lo.sub(&start), start.add(&len).and_then(|e| e.sub(hi))) else { return false };
-            self.not_negative(l, &before) && self.not_negative(l, &after)
-        })
+            let start = self.poly(ptr);
+            let (Some(lo), Some(hi)) = (lo.sub(&start), hi.sub(&start)) else { return false };
+            let stride = run.map_or(0, |r| r.0);
+            let unit = lo.terms().iter().chain(hi.terms()).map(|t| t.k.unsigned_abs()).fold(gcd(size as u64, stride), gcd) as i64;
+            let within = |c: i64| c.rem_euclid(unit);
+            if unit <= 0 || within(lo.c) != within(hi.c) {
+                return false;
+            }
+            let place = |p: &Poly| divide(&p.plus(-within(p.c)), unit);
+            let units = (within(lo.c) + bytes as i64 + unit - 1) / unit;
+            let (first, last) = (place(&lo), place(&hi));
+            let end = self.poly(count).scale(size as i64 / unit);
+            let fits = |s: &mut Self, p: &Poly| s.below(l, p, &end);
+            if !fits(self, &first) || !fits(self, &last.plus(units)) {
+                return false;
+            }
+            let Some((_, trip)) = run else { return true };
+            let apart = stride / unit as u64;
+            let short = match trip.known {
+                Some(k) => k as u128 * apart as u128 <= 1 << 62,
+                None => apart <= 1 || trip.den == 1 && trip.clamp.is_none() && fits(self, &trip.num),
+            };
+            short && (self.prove(l, Cc::Ule, &first.plus(units), &last.plus(units)) || units == 1 && self.prove(l, Cc::Ult, &first, &last.plus(1)))
+        });
+        hit.map(|v| v.1)
     }
-    fn not_negative(&mut self, l: LoopId, q: &Poly) -> bool {
-        if let Some(c) = q.as_const() {
-            return c >= 0;
-        }
-        if self.poly_range(q, true).0 >= 0 {
-            return true;
-        }
-        let k = q.terms().iter().map(|t| t.k.unsigned_abs()).fold(q.c.unsigned_abs(), gcd) as i64;
-        k > 0 && signs(&divide(q, k)).is_some_and(|(neg, pos)| self.prove(l, Cc::Ule, &neg, &pos))
+    fn below(&mut self, l: LoopId, a: &Poly, end: &Poly) -> bool {
+        self.prove(l, Cc::Ule, a, end) || (self.poly_range(a, true).0 >= 0 || self.prove(l, Cc::Sle, &Poly::konst(0), a)) && self.prove(l, Cc::Sle, a, end)
     }
 
     pub fn resumption(&mut self, l: LoopId) -> Option<(usize, Cc, Value)> {

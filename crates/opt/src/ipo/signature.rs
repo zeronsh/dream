@@ -424,6 +424,17 @@ impl Edit<'_> {
                 }
             }
         }
+        if slots.iter().any(|s| s.is_some()) {
+            for k in self.f.insts.ids() {
+                let Inst::Load(_, mut p, ..) = self.f.insts[k].op else { continue };
+                while let Some(Inst::Addr { base, .. }) = self.f.def_inst(p) {
+                    p = base;
+                }
+                if let (true, Inst::Load(.., m)) = (self.repl.contains_key(&p), &mut self.f.insts[k].op) {
+                    m.flags &= !Mem::INVARIANT;
+                }
+            }
+        }
         for b in self.f.blocks.ids() {
             let (l, failed) = match self.f.blocks[b].term {
                 Term::Ret(l) => (l, false),

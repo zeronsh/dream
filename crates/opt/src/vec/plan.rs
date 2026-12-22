@@ -690,19 +690,15 @@ impl<'a> Planner<'a, '_> {
                 continue;
             }
             let same = |o: &&MemOp| o.base == m.base && o.stride == m.stride && o.ty.bytes() >= m.ty.bytes() && o.shape != Shape::Gather && self.unconditional(p, o.block);
-            let witness = all.iter().find(same).is_some();
-            let written = all.iter().filter(same).any(|o| o.store.is_some());
+            let read = all.iter().any(|o| same(&o));
             if m.store.is_none() {
-                if !witness && !self.speculable(p, m) {
+                if !read && !self.speculable(p, m) {
                     no!("conditional load {}", f.insts[m.inst].first);
                 }
             } else {
-                let owned = match m.loc.root {
-                    Root::Param(k) => f.sig.params[k as usize].has(Param::NOALIAS),
-                    Root::Slot(_) => true,
-                    _ => m.loc.alias.is_some(),
-                };
-                if !(written || owned && (witness || self.speculable(p, m))) || m.shape != Shape::Consecutive {
+                let witness = all.iter().filter(same).any(|o| !o.mem.has(Mem::AHEAD) && self.owns(p, o));
+                let kept = |s: &Self, r: Root| s.alias.exclusive(f, r) || matches!(r, Root::Slot(_)) && !s.alias.is_captured(r);
+                if !(witness || self.covers(p, m).is_some_and(|r| r == m.loc.root && kept(self, r))) || m.shape != Shape::Consecutive {
                     no!("conditional store {}", m.inst);
                 }
             }
@@ -1101,27 +1097,40 @@ impl<'a> Planner<'a, '_> {
     }
 
     fn speculable(&mut self, p: &Plan, m: &MemOp) -> bool {
-        if m.mem.has(Mem::DEREF) {
-            return true;
-        }
+        m.mem.has(Mem::DEREF) && m.shape == Shape::Uniform || self.covers(p, m).is_some()
+    }
+    fn covers(&mut self, p: &Plan, m: &MemOp) -> Option<Root> {
         if m.shape == Shape::Gather && m.stride == 0 {
-            return false;
+            return None;
         }
-        let size = m.ty.bytes() as i64;
         if let Some(k) = p.trip.known {
             if m.stride.unsigned_abs() as u128 * k as u128 > i64::MAX as u128 {
-                return false;
+                return None;
             }
             let mut ends = [m.loc, m.loc];
             ends[0].addr = m.base;
             ends[1].addr = m.base.plus(m.stride.wrapping_mul(k as i64 - 1));
             if ends.iter().all(|e| self.alias.dereferenceable(self.f(), e)) {
-                return true;
+                return Some(m.loc.root);
             }
         }
-        let Some(last) = last_value(&m.base, m.stride, &p.trip) else { return false };
-        let (lo, hi) = if m.stride >= 0 { (m.base, last.plus(size)) } else { (last, m.base.plus(size)) };
-        self.s.mapped(self.l, &lo, &hi)
+        let last = last_value(&m.base, m.stride, &p.trip)?;
+        let (lo, hi) = if m.stride >= 0 { (m.base, last) } else { (last, m.base) };
+        let ptr = self.s.mapped(self.l, &lo, &hi, Some((m.stride.unsigned_abs(), &p.trip)), m.ty.bytes())?;
+        Some(self.alias.root[ptr])
+    }
+    fn owns(&self, p: &Plan, m: &MemOp) -> bool {
+        let f = self.f();
+        let depth = self.s.n.loops.loops[self.l].depth;
+        self.alias.exclusive(f, m.loc.root)
+            || match m.loc.root {
+                Root::Slot(_) => true,
+                Root::Global(g) => self.alias.m.globals[g].writable,
+                Root::Param(k) => f.sig.params[k as usize].has(Param::UNSHARED),
+                Root::Foreign => false,
+            }
+            || f.alias_chain(m.mem.alias).any(|c| c.owned && c.depth < depth)
+            || p.mem.values().any(|o| o.store.is_some() && o.base == m.base && o.stride == m.stride && self.unconditional(p, o.block))
     }
     fn starts_with(&self, p: &Plan, m: &MemOp) -> bool {
         let f = self.f();

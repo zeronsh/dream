@@ -246,7 +246,7 @@ pub fn classify(f: &mut Function, cfg: &Cfg, ptrs: &Pointers) {
         for k in 0..f.blocks[b].insts.len() {
             let i = f.blocks[b].insts[k];
             let (p, m, write) = match f.insts[i].op {
-                Inst::Load(_, p, _, m) => (p, m, false),
+                Inst::Load(_, p, _, m) if !m.has(Mem::AHEAD) => (p, m, false),
                 Inst::Store(_, p, _, m) => (p, m, true),
                 _ => continue,
             };
@@ -275,7 +275,8 @@ pub fn classify(f: &mut Function, cfg: &Cfg, ptrs: &Pointers) {
                     let mut id = m.alias;
                     for (domain, class) in [(fresh, owner), (fresh + 1, access), (fresh + 2, side)] {
                         if class != NONE {
-                            id = f.alias.push(AliasClass { domain, class, depth: 0, parent: id });
+                            let owned = domain == fresh && f.sig.params.get(class as usize).is_some_and(|p| !p.has(Param::READONLY));
+                            id = f.alias.push(AliasClass { domain, class, depth: 0, parent: id, owned });
                         }
                     }
                     made.push((key, id));

@@ -407,7 +407,7 @@ impl Ranges<'_> {
                 }
                 None => self.learn(c, true),
             },
-            Inst::Valid(_, len) => self.mapped(len),
+            Inst::Valid(_, n, size) => self.refine(n, Cc::Ule, &Fact::constant(Type::I64, i64::MAX as u64 / size as u64)),
             Inst::Ck(o, a, b) if self.apply => {
                 let ty = self.f.ty(a);
                 let safe = Fact::overflows(o, ty, &self.fact(a), &self.fact(b)) == Some(false) || o == CkOp::USub && self.prove(b, a, 0, false);
@@ -621,17 +621,6 @@ impl Ranges<'_> {
             }
         }
         true
-    }
-
-    fn mapped(&mut self, len: Value) -> bool {
-        let most = i64::MAX as u64;
-        let count = match self.f.def_inst(len) {
-            Some(Inst::Bin(BinOp::Shl, n, k)) => self.f.as_iconst(k).filter(|k| (0..64).contains(k)).map(|k| (n, most >> k)),
-            Some(Inst::Bin(BinOp::Mul, n, k)) => self.f.as_iconst(k).filter(|k| *k > 0).map(|k| (n, most / k as u64)),
-            _ => None,
-        };
-        let within = |r: &mut Self, v: Value, most: u64| r.refine(v, Cc::Ule, &Fact::constant(Type::I64, most));
-        within(self, len, most) && count.is_none_or(|(n, most)| within(self, n, most))
     }
 
     fn learn(&mut self, c: Value, truth: bool) -> bool {

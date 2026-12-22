@@ -97,14 +97,14 @@ fn arguments_on_the_stack() {
 #[test]
 fn context_parameters() {
     agrees(
-        "func @leaf(v0: i64, v1: ptr ctx) -> i64 {
+        "func @leaf(v0: i64, v1: ptr ctx deref 8) -> i64 {
 b0:
   v2 = load.i64 v1 + 0 align 8
   v3 = add v2, v0
   store v3, v1 + 0 align 8
   ret v3
 }
-func @other(v0: ptr ctx, v1: ptr) -> i64 {
+func @other(v0: ptr ctx deref 8, v1: ptr) -> i64 {
 b0:
   v2 = load.i64 v0 + 0 align 8
   v3 = call @leaf(v2, v1)
@@ -115,11 +115,11 @@ b0:
   v8 = add v6, v7
   ret v8
 }
-func @swap(v0: ptr ctx, v1: ptr) -> i64 {
+func @swap(v0: ptr ctx deref 8, v1: ptr) -> i64 {
 b0:
   tailcall @other(v1, v0)
 }
-func @keep(v0: ptr ctx, v1: ptr) -> i64 {
+func @keep(v0: ptr ctx deref 8, v1: ptr) -> i64 {
 b0:
   tailcall @other(v0, v1)
 }
@@ -189,7 +189,7 @@ b0:
 #[test]
 fn call_targets_survive_calls_with_many_results() {
     for results in 1..=8 {
-        for context in ["ptr nonnull ctx", "ptr nonnull"] {
+        for context in ["ptr nonnull ctx deref 24", "ptr nonnull"] {
             let types = vec!["i64"; results].join(", ");
             let mut text = format!("sig 0 ({context}, i64) -> {types}\nfunc @many(v0: {context}, v1: i64) -> {types} noinline {{\nb0:\n  v2 = load.i64 v0 + 16 align 8\n");
             (0..results).for_each(|k| text += &format!("  v{} = iconst.i64 {}\n  v{} = mul v1, v{}\n  v{} = add v{}, v2\n", 10 + k, 2 * k + 3, 20 + k, 10 + k, 30 + k, 20 + k));

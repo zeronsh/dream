@@ -505,7 +505,14 @@ impl Run<'_, '_> {
                 return;
             }
             Assume(_) => return self.need(a[0]),
-            Valid(..) => return self.range(a[0], a[1], 0, false),
+            Valid(_, _, size) => {
+                let most = self.t.int(Type::I64, i64::MAX as u64 / size as u64);
+                let more = self.t.ult(most, a[1]);
+                let fits = self.t.not(more);
+                self.need(fits);
+                let bytes = self.t.lin(Type::I64, 0, [(a[1], size as u64)]);
+                return self.range(a[0], bytes, 0, false);
+            }
             Ck(op, ..) => {
                 let v = self.t.from_inst(f, &n.op, ty, 0, a);
                 let o = self.t.from_inst(f, &Ovf(op, Value(0), Value(1)), Type::B1, 1, a);

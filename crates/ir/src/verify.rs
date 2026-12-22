@@ -201,8 +201,9 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
             )
         }
         Check(c, _) | Assume(c) => want(t(c) == Type::B1, "expected b1"),
-        Valid(p, n) => {
+        Valid(p, n, size) => {
             ptr(p)?;
+            want(size > 0, "elements without a size")?;
             i64_(n)
         }
         Addr { base, index, scale, .. } => {
@@ -212,10 +213,12 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
         }
         Load(_, p, _, a) => {
             ptr(p)?;
+            want(!a.has(Mem::AHEAD) || a.alias.is_none() && !a.has(Mem::INVARIANT | Mem::APART | Mem::VOLATILE), "a load made ahead claims something")?;
             want(a.alias.is_none() || (a.alias.0 as usize) < f.alias.len(), "unknown alias class")
         }
         Store(_, p, _, a) => {
             ptr(p)?;
+            want(!a.has(Mem::AHEAD), "a store made ahead")?;
             want(a.alias.is_none() || (a.alias.0 as usize) < f.alias.len(), "unknown alias class")
         }
         MemCopy(a, b, n, _) | MemMove(a, b, n, _) | MemEq(a, b, n) | MemCmp(a, b, n) => {
