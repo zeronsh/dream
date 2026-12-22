@@ -2,7 +2,17 @@ use crate::build::Builder;
 use crate::cfg::reverse_postorder;
 use crate::*;
 
-const LARGEST: u32 = 32;
+pub const LARGEST: u32 = 32;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    Inst(InstId),
+    Term(Block),
+}
+pub struct Sources {
+    pub insts: IndexVec<InstId, InstId>,
+    pub terms: IndexVec<Block, Source>,
+}
 
 impl Function {
     pub fn has_wide_or_masked(&self) -> bool {
@@ -22,9 +32,13 @@ impl Function {
         self.halved_to(LARGEST, split, masked)
     }
     pub fn halved_to(&self, part: u32, split: bool, masked: &dyn Fn(Type) -> bool) -> Function {
+        self.halved_with_sources(part, split, masked).0
+    }
+    pub fn halved_with_sources(&self, part: u32, split: bool, masked: &dyn Fn(Type) -> bool) -> (Function, Sources) {
         let halves = IndexVec::from_elem([Value::NONE; 2], self.values.len());
         let tails = IndexVec::from_raw(self.blocks.ids().collect());
-        let mut s = Splitter { f: self.clone(), halves, tails, part, split, masked };
+        let sources = Sources { insts: IndexVec::from_raw(self.insts.ids().collect()), terms: IndexVec::from_raw(self.blocks.ids().map(Source::Term).collect()) };
+        let mut s = Splitter { f: self.clone(), halves, tails, part, split, masked, sources };
         let rpo = reverse_postorder(self);
         for &b in &rpo {
             s.params(b);
@@ -47,7 +61,7 @@ impl Function {
             }
             s.signature();
         }
-        s.f
+        (s.f, s.sources)
     }
 }
 
@@ -71,6 +85,7 @@ struct Splitter<'a> {
     part: u32,
     split: bool,
     masked: &'a dyn Fn(Type) -> bool,
+    sources: Sources,
 }
 
 impl Splitter<'_> {
@@ -135,7 +150,14 @@ impl Splitter<'_> {
         for i in insts {
             x.b.span = x.b.f.spans[i];
             let InstNode { op, first, count } = x.b.f.insts[i];
-            match x.lower(op, first, count) {
+            let from = x.b.cur;
+            let lowered = x.lower(op, first, count);
+            self.sources.insts.raw.resize(x.b.f.insts.len(), i);
+            if x.b.cur != from {
+                self.sources.terms[from] = Source::Inst(i);
+                self.sources.terms.raw.resize(x.b.f.blocks.len(), Source::Inst(i));
+            }
+            match lowered {
                 Out::Same => {}
                 Out::Gone => {
                     x.b.f.insts[i].op = Inst::Nop;
@@ -153,6 +175,7 @@ impl Splitter<'_> {
         }
         let last = x.b.cur;
         self.tails[b] = last;
+        self.sources.terms[last] = Source::Term(b);
         let d = &mut self.f.blocks[last];
         d.term = term;
         d.term_span = span;

@@ -1,5 +1,6 @@
 use crate::Compiler;
 use crate::analyze::Kind;
+use dream_ir::legalize::{LARGEST, Source};
 use dream_ir::*;
 use crate::machine::*;
 use crate::x64::X64;
@@ -37,10 +38,23 @@ pub fn compile_with_origins(m: &Module, id: FuncId, f: &Function) -> (Code, Orig
     if f.frame_never_fits() {
         return compile_with_origins(m, id, &f.overflowing());
     }
-    let mut c = Compiler::<X64>::new(m, id, f);
+    let split = f.has_wide_or_masked().then(|| f.halved_with_sources(LARGEST, true, &|_| false));
+    let mut c = Compiler::<X64>::new(m, id, split.as_ref().map_or(f, |s| &s.0));
     c.origins = Some(Box::default());
     let code = c.run();
-    (code, *c.origins.take().unwrap())
+    let mut origins = *c.origins.take().unwrap();
+    if let Some((_, from)) = &split {
+        for (_, origin) in &mut origins.places {
+            *origin = match *origin {
+                Origin::Inst(i) => Origin::Inst(from.insts[i]),
+                Origin::Term(b) => match from.terms[b] {
+                    Source::Inst(i) => Origin::Inst(i),
+                    Source::Term(b) => Origin::Term(b),
+                },
+            };
+        }
+    }
+    (code, origins)
 }
 
 impl<M: Machine> Compiler<'_, M>
