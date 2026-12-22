@@ -1,0 +1,19 @@
+fn clear(mut v: Vec<String>) -> usize needs Alloc { v.clear(); v.push("zzzzzzzzzz".to_string()); 0 }
+fn main()
+    needs Alloc, Out
+{
+    var names: Vec<String> = ["xxxxxxxxxx".to_string()]
+    var firsts: Vec<str> = [""]
+    firsts[clear(mut names)] = names[0].as_str()
+    Out.println("{firsts[0]}")
+}
+fn take(mut v: Vec<i64>) -> usize { v.pop(); 0 }
+fn moved()
+    needs Alloc
+{
+    var v: Vec<i64> = [1, 2]
+    var a: Vec<Vec<i64>> = [[]]
+    a[take(mut v)] = move v
+}
+fn both(mut v: Vec<usize>) { v[take_index(mut v)] = 1 }
+fn take_index(mut v: Vec<usize>) -> usize { v.pop() else { 0 } }

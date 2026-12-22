@@ -1,0 +1,25 @@
+error[E0503]: this value is passed to a call that also changes what it points into
+ --> tests/fail/assignment_index_changes_the_value.dream:7:32
+  |
+7 |     firsts[clear(mut names)] = names[0].as_str()
+  |                      -----     ^^^^^^^^^^^^^^^^^
+  |                      |         |
+  |                      |         this value points into `names[0]` since here
+  |                      `clear` may change `names[0]` here
+  = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0500]: `v` was moved and can no longer be used
+  --> tests/fail/assignment_index_changes_the_value.dream:16:16
+   |
+16 |     a[take(mut v)] = move v
+   |                ^          - `v` moved here
+   = pass `v` without `move` if the callee only reads it, or use `v.clone()` for a second copy
+
+error[E0503]: `v` changes while the expression around it is still being evaluated
+  --> tests/fail/assignment_index_changes_the_value.dream:18:30
+   |
+18 | fn both(mut v: Vec<usize>) { v[take_index(mut v)] = 1 }
+   |                              ^                - `take_index` may change `v` here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+3 errors; `dream explain E0503` tells more

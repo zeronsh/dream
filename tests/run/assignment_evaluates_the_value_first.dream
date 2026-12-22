@@ -1,0 +1,16 @@
+struct S { stack: Vec<i64>, values: Vec<i64>, names: Vec<String>, i: usize }
+impl S {
+    fn pop(mut self) -> i64 { self.stack.pop() else { 0 } }
+    fn next(mut self) -> usize { self.i += 1; self.i - 1 }
+    fn one(mut self) { self.values[0] = self.pop() }
+    fn grow(mut self) -> i64 needs Alloc { for i in 0..100 { self.values.push(i) }; 7 }
+    fn three(mut self) needs Alloc { self.values[1] = self.grow() }
+}
+fn main()
+    needs Alloc, Out
+{
+    var s = S { stack: [1, 2, 3], values: [0, 0], names: ["a".to_string()], i: 0 }
+    s.one()
+    s.three()
+    Out.println("{s.values[0]} {s.values[1]} {s.values.len}")
+}
