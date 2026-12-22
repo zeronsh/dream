@@ -1,7 +1,7 @@
 use crate::Stop;
 use dream_base::FxHashMap;
 use dream_ir::{Sym, TrapCode};
-use dream_x64::{Alu, Cond, Reg, Sz};
+use dream_x64::{Alu, Cond, Reg, Sz, Un1};
 use dream_x64::decode::{Address, Arg, Decoded, Op, decode};
 use dream_x64::obj::{Code, Reloc, RelocKind, RelocTarget};
 
@@ -29,7 +29,7 @@ impl Piece {
     }
     fn keeps_flags(&self) -> bool {
         let n = self.insts.len();
-        self.insts[..n - 1].iter().all(|d| matches!(d.op, Op::Mov | Op::MovAbs | Op::Movzx | Op::Movsx | Op::Lea | Op::Push | Op::Pop | Op::Nop | Op::Vzeroupper | Op::Vec(_) | Op::VecShift(_)) && !compares(d))
+        self.insts[..n - 1].iter().all(|d| matches!(d.op, Op::Mov | Op::MovAbs | Op::Movzx | Op::Movsx | Op::Lea | Op::Xchg | Op::Bswap | Op::Unary(Un1::Not) | Op::Set(_) | Op::Cmov(_) | Op::Push | Op::Pop | Op::Nop | Op::Vzeroupper | Op::Vec(_) | Op::VecShift(_)) && !compares(d))
     }
 }
 fn compares(d: &Decoded) -> bool {
