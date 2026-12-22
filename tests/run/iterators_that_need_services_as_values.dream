@@ -1,0 +1,127 @@
+service Tell { fn tell(n: i64) }
+struct Kept { log: Vec<i64>, name: i64 }
+
+impl Tell for Kept {
+    fn tell(mut self, n: i64) { self.log[0] += n * self.name }
+}
+
+fn told(n: i64) -> Iter<i64>
+    needs Tell
+{
+    for x in 0..n { Tell.tell(x); yield x }
+}
+
+fn gives(n: i64) -> Iter<i64>
+    needs Alloc
+{
+    var v: Vec<i64> = []
+    for i in 0..n {
+        v.push(i * n)
+        yield v[i as usize]
+    }
+}
+
+fn loud(n: i64) -> Iter<i64>
+    needs Alloc, Out
+{
+    defer Out.print("<end {n}>")
+    for x in gives(n) {
+        Out.print("[{x}]")
+        yield x
+    }
+}
+
+fn one(n: i64) -> Iter<i64>
+    needs Tell
+{
+    (0..n).iter().flat_map(|a| told(a))
+}
+
+fn both(n: i64) -> Iter<i64>
+    needs Tell, Alloc
+{
+    for x in told(n) {
+        for y in gives(x) { yield y }
+    }
+}
+
+fn drain(move it: Iter<i64>) -> i64 {
+    var s = 0
+    for x in move it { s += x }
+    s
+}
+
+fn twice(f: fn() -> i64) -> i64 {
+    f() + f()
+}
+
+fn under_two_handlers() -> i64
+    needs Alloc, Tell
+{
+    var a = one(3)
+    var r = drain(told(3).map(|x| x + 1)) + drain(both(3))
+    {
+        provide Tell = Kept { log: [1, 1, 2], name: 7 }
+        provide Alloc = Arena(1.mib)
+        var b = both(4)
+        Tell.tell(3)
+        while b.next() is Some(x) {
+            r += x
+            Tell.tell(x)
+        }
+        r += drain(one(4))
+    }
+    r * 100 +
+        (a.next() else { 9 }) +
+        (a.next() else { 9 }) +
+        (a.next() else { 9 }) +
+        (a.next() else { 9 })
+}
+
+fn captured(flag: bool) -> i64
+    needs Alloc
+{
+    var a = gives(3)
+    let plain = || if flag { 1 } else { 0 }
+    var r = plain()
+    {
+        provide Alloc = Arena(1.mib)
+        var b = gives(5)
+        let f = || {
+            let x = b.next() else { 0 }
+            let y = a.next() else { 0 }
+            x + y
+        }
+        r += f() + f()
+        let g = |k: i64| f() * k
+        r += g(100)
+        r += g(3)
+    }
+    r
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Tell = Kept { log: [0], name: 1 }
+    Out.println("{under_two_handlers()} {captured(true)}")
+    let later = gives(3)
+    let run = move || drain(move later)
+    Out.println("{run()}")
+    var it = loud(4)
+    let step = || it.next() else { 0 }
+    Out.println("{step()} {step()} {twice(step)}")
+    {
+        provide Alloc = Arena(1.mib)
+        var jt = gives(5)
+        let next = || jt.next() else { -1 }
+        Out.println("{twice(|| next() + 1)}")
+        let kt = gives(6)
+        let all = move || drain(move kt)
+        let deeper = move || all() + 1
+        Out.println("{deeper()}")
+    }
+    var many = (0..3i64).iter().map(|a| gives(a))
+    if many.next() is Some(move g) { Out.println("{drain(move g)}") }
+    if many.nth(1) is Some(move g) { Out.println("{drain(move g)}") }
+}

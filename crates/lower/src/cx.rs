@@ -478,15 +478,15 @@ impl<'a> Cx<'a> {
     }
     pub fn closure_fields(&self, d: DefId, id: u32, args: Tys) -> Vec<Ty> {
         let c = &self.bodies.body(d).unwrap().closures[ClosureId(id)];
-        let mut out: Vec<Ty> = c.captures.iter().map(|c| self.capture_type(d, c, args)).collect();
+        let mut out: Vec<Ty> = c.captures.iter().map(|c| self.capture_type(d, id, c, args)).collect();
         out.extend(self.closure_handlers(d, id, args).iter().map(|h| if self.layout(*h).zero() { Ty::UNIT } else { Ty::mut_ref(*h) }));
         out
     }
-    fn capture_type(&self, d: DefId, c: &Capture, args: Tys) -> Ty {
+    fn capture_type(&self, d: DefId, id: u32, c: &Capture, args: Tys) -> Ty {
         if c.ghost {
             return Ty::UNIT;
         }
-        let t = self.mono(c.ty, args);
+        let t = self.mono_in_closure(d, id, c.ty, args);
         if c.mode == Mode::Mut && c.ty.as_adt().is_some_and(|x| x.0 == self.lang.ghost) {
             return t;
         }
@@ -585,11 +585,21 @@ impl<'a> Cx<'a> {
                 if a.len() > n {
                     return Ty::new(TyKind::Closure(d, id, full));
                 }
-                if self.info(d).closure_env[id as usize].is_empty() {
+                let mut held = vec![];
+                for (iterator, generics) in self.open_iterators(d, id, args) {
+                    match fill(iterator, generics) {
+                        Some(all) => held.extend_from_slice(&all[generics.len()..]),
+                        None => {
+                            held.clear();
+                            break;
+                        }
+                    }
+                }
+                if held.is_empty() && self.info(d).closure_env[id as usize].is_empty() {
                     return Ty::new(TyKind::Closure(d, id, full));
                 }
                 let handlers = if args.len() == n { &[] } else { &args[n..n + self.needs(d, args).len()] };
-                Ty::new(TyKind::Closure(d, id, intern_tys(&[full, handlers].concat())))
+                Ty::new(TyKind::Closure(d, id, intern_tys(&[full, handlers, &held].concat())))
             }
             TyKind::View(x) => {
                 let x = self.mono_with(x, args, fill);
@@ -652,6 +662,44 @@ impl<'a> Cx<'a> {
                 crate::scan::EnvSource::Need(k) => args[n + *k as usize],
             })
             .collect()
+    }
+
+    pub fn mono_in_closure(&self, d: DefId, id: u32, t: Ty, args: Tys) -> Ty {
+        if !t.has(flags::OPAQUE | flags::CLOSURE) {
+            return self.mono(t, args);
+        }
+        let held = self.held_in_closure(d, id, args);
+        self.mono_with(t, args, &|iterator, generics| held.iter().find(|h| h.0 == (iterator, generics)).map(|h| h.1))
+    }
+    pub fn held_in_closure(&self, d: DefId, id: u32, args: Tys) -> Vec<((DefId, Tys), Tys)> {
+        let mut handlers = args.get(self.generic_count(d) + self.needs(d, args).len()..).unwrap_or(&[]);
+        let mut out = vec![];
+        if handlers.is_empty() {
+            return out;
+        }
+        for (iterator, generics) in self.open_iterators(d, id, args) {
+            let count = self.needs(iterator, generics).len();
+            let Some((own, rest)) = handlers.split_at_checked(count) else { break };
+            handlers = rest;
+            out.push(((iterator, generics), intern_tys(&[generics, own].concat())));
+        }
+        out
+    }
+    fn open_iterators(&self, d: DefId, id: u32, args: Tys) -> Vec<(DefId, Tys)> {
+        let body = self.bodies.body(d).unwrap();
+        let c = &body.closures[ClosureId(id)];
+        let mentioned = c.captures.iter().map(|q| q.ty).chain(c.params.iter().map(|p| body.locals[p.local].ty)).chain([c.ret]);
+        let found = std::cell::RefCell::new(vec![]);
+        for t in mentioned.filter(|t| t.has(flags::OPAQUE | flags::CLOSURE)) {
+            self.mono_with(t, args, &|iterator, generics| {
+                let mut found = found.borrow_mut();
+                if !found.contains(&(iterator, generics)) {
+                    found.push((iterator, generics));
+                }
+                None
+            });
+        }
+        found.into_inner()
     }
 
     pub fn handler_needs(&self, service: Ty, h: Ty) -> Vec<Ty> {

@@ -838,13 +838,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn open_closure(&mut self, d: DefId, id: u32, args: Tys, env: Place, el: Lay) {
+        self.frames[self.fr].held.borrow_mut().extend(self.cx.held_in_closure(d, id, args));
         let c = &self.cx.bodies.body(d).unwrap().closures[ClosureId(id)];
         for (i, cap) in c.captures.iter().enumerate() {
             if cap.ghost {
                 continue;
             }
             let (p, fl) = self.field(env, el, i as u32);
-            let t = self.cx.mono(cap.ty, args);
+            let t = self.cx.mono_in_closure(d, id, cap.ty, args);
             let cl = self.lay(t);
             let place = if matches!(fl.ty.kind(), TyKind::MutRef(_)) && fl.ty != t {
                 self.through(p, fl).0
@@ -877,8 +878,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn owned_closure(&mut self, id: ClosureId) -> Place {
         let (def, args) = (self.frames[self.fr].def, self.frames[self.fr].args);
         let n = self.cx.generic_count(def);
-        let ty = Ty::new(TyKind::Closure(def, id.0, intern_tys(&args[..n])));
-        let ty = self.cx.mono(ty, args);
+        let ty = self.mono(Ty::new(TyKind::Closure(def, id.0, intern_tys(&args[..n]))));
         let TyKind::Closure(_, _, full) = ty.kind() else { unreachable!() };
         let cl = self.lay(ty);
         let env = self.frames[self.fr].env;

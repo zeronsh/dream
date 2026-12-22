@@ -189,10 +189,6 @@ fn role(cx: &Cx, d: DefId, declared: Ty, local: Option<&LocalId>) -> Role {
     }
 }
 
-pub fn closure_param_type(cx: &Cx, d: DefId, p: &ClosureParam, args: Tys) -> Ty {
-    cx.mono(cx.bodies.body(d).unwrap().locals[p.local].ty, args)
-}
-
 pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
     let n = cx.generic_count(k.def);
     match k.part {
@@ -224,14 +220,16 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let env = Ty::new(TyKind::Closure(k.def, id, k.args));
             let c = &cx.bodies.body(k.def).unwrap().closures[ClosureId(id)];
             let mut params = vec![(Mode::Read, env, Role::Plain)];
-            params.extend(c.params.iter().map(|p| (p.mode, closure_param_type(cx, k.def, p, k.args), role(cx, k.def, cx.bodies.body(k.def).unwrap().locals[p.local].ty, Some(&p.local)))));
+            let locals = &cx.bodies.body(k.def).unwrap().locals;
+            params.extend(c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, locals[p.local].ty, k.args), role(cx, k.def, locals[p.local].ty, Some(&p.local)))));
             let attrs = FuncAttrs { inline: Inline::Auto, ..FuncAttrs::default() };
-            build(cx, Shape { params: &params, ret: cx.mono(c.ret, k.args), errs: Ty::error_set(&closure_errors(cx, env)), needs: &[] }, attrs)
+            build(cx, Shape { params: &params, ret: cx.mono_in_closure(k.def, id, c.ret, k.args), errs: Ty::error_set(&closure_errors(cx, env)), needs: &[] }, attrs)
         }
         Part::OwnedCode(id) => {
             let c = &cx.bodies.body(k.def).unwrap().closures[ClosureId(id)];
-            let params: Vec<_> = c.params.iter().map(|p| (p.mode, closure_param_type(cx, k.def, p, k.args))).collect();
-            owned(cx, &params, cx.mono(c.ret, k.args), &flat_errors(cx, &c.fails, k.args))
+            let locals = &cx.bodies.body(k.def).unwrap().locals;
+            let params: Vec<_> = c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, locals[p.local].ty, k.args))).collect();
+            owned(cx, &params, cx.mono_in_closure(k.def, id, c.ret, k.args), &flat_errors(cx, &c.fails, k.args))
         }
         Part::ItemCode => {
             let sig = cx.p.sig(k.def);
