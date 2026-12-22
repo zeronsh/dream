@@ -152,7 +152,8 @@ fn realigned(all: &[Decoded]) -> bool {
 }
 
 fn misaligned(c: &Code, all: &[Decoded]) -> Option<Mutant> {
-    if !all.iter().any(|d| d.op == Op::Call) || realigned(all) {
+    let leaves = |d: &Decoded| d.op == Op::Call && (touched(c, d) || !matches!(d.arg(0), Arg::Code(_)));
+    if !all.iter().any(leaves) || realigned(all) {
         return None;
     }
     let mut code = c.clone();
