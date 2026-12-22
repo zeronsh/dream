@@ -755,8 +755,9 @@ fn called(t: &mut Text) {
     t.open_with(&top, &[(&i, "i64"), (&sum, "i64")]);
     let mut found = sum.clone();
     let mut last = None;
-    for _ in 0..t.r.range(3, 7) {
-        match t.r.below(8) {
+    let guarded = t.r.chance(30);
+    for k in 0..t.r.range(3, 7) {
+        match if guarded { 4 * k.min(1) } else { t.r.below(8) } {
             way @ 0..=2 => {
                 let c = match t.r.below(5) {
                     0 => t.v(format_args!("cmp.ne v2, {zero}")),
@@ -785,7 +786,7 @@ fn called(t: &mut Text) {
                 let args = match last.clone().filter(|_| t.r.chance(50)) {
                     Some(a) => a,
                     None => {
-                        let args = [t.r.pick(&["v2", "v2", "v2", "v3", &i]).to_string(), t.r.pick(&["v3", "v3", "v2", &one]).to_string(), t.r.pick(&["v0", "v4"]).to_string()];
+                        let args = [t.r.pick(&["v2", "v2", "v3", "v3", &i]).to_string(), t.r.pick(&["v3", "v3", "v2", &one]).to_string(), t.r.pick(&["v0", "v4"]).to_string()];
                         last = Some(args.clone());
                         args
                     }
