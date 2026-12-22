@@ -1,0 +1,23 @@
+
+fn run(name: str, xs: [i64], ys: [i64], rounds: i64) -> i64 {
+    var total = 0
+    match name {
+        CASES
+        _ => panic("unknown")
+    }
+    total
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let size = args[2].to_i64().unwrap()
+    let rounds = args[3].to_i64().unwrap()
+    var xs: Vec<i64> = []
+    var ys: Vec<i64> = []
+    for i in 0..size {
+        xs.push(i * 37 % 64 + i)
+        ys.push(i / 3 + 1)
+    }
+    Out.println("{run(args[1], xs, ys, rounds)}")
+}

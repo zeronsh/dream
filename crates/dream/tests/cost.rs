@@ -1,0 +1,132 @@
+use dream_base::par::par_map;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const SMALL: u64 = 96;
+const LARGE: u64 = 224;
+const ENTRY_ALLOWANCE: f64 = 12.0;
+const EXACTNESS: f64 = 0.01;
+const TRACE_ME: i64 = 0;
+const PEEK_TEXT: i64 = 1;
+const PEEK_USER: i64 = 3;
+const SINGLE_STEP: i64 = 9;
+const INSTRUCTION_POINTER: usize = 16 * 8;
+
+unsafe extern "C" {
+    fn ptrace(request: i64, pid: i32, address: usize, data: usize) -> i64;
+    fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+}
+
+fn is_padding(code: [u8; 8]) -> bool {
+    let opcode = code.iter().position(|b| ![0x66, 0x2e].contains(b)).unwrap_or(0);
+    code[opcode] == 0x90 || code[opcode..].starts_with(&[0x0f, 0x1f])
+}
+
+fn instructions(program: &Path, name: &str, size: u64, rounds: u64) -> u64 {
+    let mut command = Command::new(program);
+    command.args([name, &size.to_string(), &rounds.to_string()]).stdout(Stdio::null());
+    unsafe {
+        command.pre_exec(|| if ptrace(TRACE_ME, 0, 0, 0) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
+    }
+    let pid = command.spawn().unwrap().id() as i32;
+    let mut steps = 0;
+    loop {
+        let mut raw = 0;
+        assert_eq!(unsafe { waitpid(pid, &mut raw, 0) }, pid);
+        let status = std::process::ExitStatus::from_raw(raw);
+        if status.stopped_signal().is_none() {
+            assert!(status.success(), "{} {name} {size} {rounds}: {status}", program.display());
+            return steps;
+        }
+        let at = unsafe { ptrace(PEEK_USER, pid, INSTRUCTION_POINTER, 0) };
+        let code = unsafe { ptrace(PEEK_TEXT, pid, at as usize, 0) };
+        steps += !is_padding(code.to_le_bytes()) as u64;
+        assert_eq!(unsafe { ptrace(SINGLE_STEP, pid, 0, 0) }, 0);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Cost {
+    element: f64,
+    entry: f64,
+    large: f64,
+}
+
+fn cost(program: &Path, name: &str) -> Cost {
+    let call = |size| (instructions(program, name, size, 3) - instructions(program, name, size, 1)) as f64 / 2.0;
+    let (small, large) = (call(SMALL), call(LARGE));
+    let element = (large - small) / (LARGE - SMALL) as f64;
+    Cost { element, entry: small - element * SMALL as f64, large }
+}
+
+fn functions(source: &str) -> Vec<&str> {
+    source.lines().filter_map(|l| l.strip_prefix("fn ")?.split_once('(').map(|f| f.0)).filter(|f| f.ends_with("_chain") || f.ends_with("_loop")).collect()
+}
+
+fn with_driver(source: &str) -> String {
+    let mut text = String::new();
+    for line in source.lines() {
+        if functions(line).len() == 1 {
+            text.push_str("@noinline\n");
+        }
+        text.push_str(line);
+        text.push('\n');
+    }
+    text.push_str(include_str!("cost/driver.dream"));
+    let arms: String = functions(source).iter().map(|f| format!("        \"{f}\" => for r in 0..rounds {{ total = total *% 7 +% {f}(xs, ys, r + 3) }}\n")).collect();
+    text.replace("        CASES\n", &arms)
+}
+
+fn build(source: &Path, mode: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cost");
+    std::fs::create_dir_all(&dir).unwrap();
+    let name = source.file_stem().unwrap().to_str().unwrap();
+    let (file, output) = (dir.join(format!("{name}{mode}.dream")), dir.join(format!("{name}{mode}")));
+    std::fs::write(&file, with_driver(&std::fs::read_to_string(source).unwrap())).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache", "-o"]).arg(&output).arg(&file).output().unwrap();
+    assert!(built.status.success(), "{} {mode} does not compile\n{}", source.display(), String::from_utf8_lossy(&built.stderr));
+    output
+}
+
+fn answer(program: &Path, name: &str) -> String {
+    let ran = Command::new(program).args([name, "300", "4"]).output().unwrap();
+    assert!(ran.status.success(), "{} {name}: {}\n{}", program.display(), ran.status, String::from_utf8_lossy(&ran.stderr));
+    String::from_utf8(ran.stdout).unwrap()
+}
+
+#[test]
+fn chains_cost_what_loops_cost() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cost");
+    let mut sources: Vec<PathBuf> = std::fs::read_dir(root).unwrap().map(|e| e.unwrap().path()).collect();
+    sources.sort();
+    let filter = std::env::var("DREAM_TEST").unwrap_or_default();
+    let programs = par_map(sources.len(), 1, |i| (build(&sources[i], "--debug"), build(&sources[i], "--release")));
+    let mut pairs = vec![];
+    for (source, program) in sources.iter().zip(&programs) {
+        let text = std::fs::read_to_string(source).unwrap();
+        let names = functions(&text);
+        assert_eq!(names.len() % 2, 0, "{}: a function has no partner", source.display());
+        for pair in names.chunks(2) {
+            let name = pair[0].strip_suffix("_chain").unwrap_or_else(|| panic!("{} comes before its chain", pair[0]));
+            assert_eq!(pair[1].strip_suffix("_loop"), Some(name), "{}: `{name}` has no loop", source.display());
+            if name.contains(&filter) {
+                pairs.push((name.to_owned(), program));
+            }
+        }
+    }
+    let rows = par_map(pairs.len(), 1, |i| {
+        let (name, (debug, release)) = &pairs[i];
+        let (chain, by_hand) = (format!("{name}_chain"), format!("{name}_loop"));
+        let expected = answer(debug, &by_hand);
+        let wrong = [(debug, &chain), (release, &chain), (release, &by_hand)].iter().any(|(p, n)| answer(p, n) != expected);
+        let (a, b) = (cost(release, &chain), cost(release, &by_hand));
+        let slower = a.element > b.element * (1.0 + EXACTNESS) || a.entry > b.entry + ENTRY_ALLOWANCE && a.large > b.large;
+        let verdict = if wrong { "WRONG" } else if slower { "SLOWER" } else { "" };
+        (format!("{name:<24} {:>8.2} {:>8.2} {:>8.1} {:>8.1} {verdict}", a.element, b.element, a.entry, b.entry), !verdict.is_empty())
+    });
+    let table: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    let table = format!("{:<24} {:>17} {:>17}\n{}", "instructions", "per element", "per call", table.join("\n"));
+    println!("{table}");
+    assert!(rows.iter().all(|r| !r.1), "a chain is wrong or costs more than its loop\n{table}");
+}

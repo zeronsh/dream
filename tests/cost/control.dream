@@ -1,0 +1,206 @@
+enum Stop {
+    Negative { at: i64 }
+}
+
+fn every_third(xs: [i64]) -> Iter<i64> {
+    var i = 0usize
+    while i < xs.len {
+        yield xs[i]
+        i += 3
+    }
+}
+
+fn even_then_odd(xs: [i64]) -> Iter<i64> {
+    for x in xs {
+        if x & 1 == 0 { yield x }
+    }
+    for x in xs {
+        if x & 1 == 1 { yield x }
+    }
+}
+
+fn running(xs: [i64]) -> Iter<i64> {
+    var sum = 0
+    for x in xs {
+        sum = sum +% x
+        yield sum
+    }
+}
+
+fn each_index(n: usize, body: fn(usize)) {
+    for i in 0..n { body(i) }
+}
+
+fn guarded<T>(open: bool, body: once fn() -> T) -> Option<T> {
+    if open { Some(body()) } else { None }
+}
+
+fn generator_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in every_third(xs) { h = (h ^ x) *% 31 }
+    h
+}
+fn generator_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var i = 0usize
+    while i < xs.len {
+        h = (h ^ xs[i]) *% 31
+        i += 3
+    }
+    h
+}
+
+fn two_yields_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in even_then_odd(xs) { h = (h ^ x) *% 31 }
+    h
+}
+fn two_yields_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs {
+        if x & 1 == 0 { h = (h ^ x) *% 31 }
+    }
+    for x in xs {
+        if x & 1 == 1 { h = (h ^ x) *% 31 }
+    }
+    h
+}
+
+fn held_state_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    running(xs).map(|x| x ^ k).filter(|x| x & 3 != 0).fold(0, |a, x| (a ^ x) *% 31)
+}
+fn held_state_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = 0
+    var sum = 0
+    for x in xs {
+        sum = sum +% x
+        let y = sum ^ k
+        if y & 3 != 0 { h = (h ^ y) *% 31 }
+    }
+    h
+}
+
+fn early_break_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for (i, x) in xs.iter().enumerate() {
+        if x > 100000 { break }
+        if i & 1 == 0 { continue }
+        h = (h ^ x) *% 31
+    }
+    h
+}
+fn early_break_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for i in 0..xs.len {
+        let x = xs[i]
+        if x > 100000 { break }
+        if i & 1 == 0 { continue }
+        h = (h ^ x) *% 31
+    }
+    h
+}
+
+fn mix_positive(xs: [i64], k: i64) -> i64
+    fails Stop
+{
+    var h = k
+    for x in xs.iter().map(|x| x +% k) {
+        if x < 0 { fail Negative { at: x } }
+        h = (h ^ x) *% 31
+    }
+    h
+}
+fn failing_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    mix_positive(xs, k) catch { Negative { at } => at }
+}
+fn failing_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs {
+        let y = x +% k
+        if y < 0 { return y }
+        h = (h ^ y) *% 31
+    }
+    h
+}
+
+fn return_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    for w in xs.windows(2) {
+        if w[0] +% w[1] == -k { return w[0] }
+    }
+    k
+}
+fn return_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var i = 0usize
+    while i + 2 <= xs.len {
+        if xs[i] +% xs[i + 1] == -k { return xs[i] }
+        i += 1
+    }
+    k
+}
+
+fn deferred_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var left = 0
+    for x in xs.iter() {
+        defer left = left +% x
+        if x & 3 == 1 { continue }
+        h = (h ^ x) *% 31
+    }
+    h ^ left
+}
+fn deferred_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var left = 0
+    for x in xs {
+        if x & 3 != 1 { h = (h ^ x) *% 31 }
+        left = left +% x
+    }
+    h ^ left
+}
+
+fn trailing_block_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    each_index(xs.len) |i| { if i < xs.len { h = (h ^ xs[i]) *% 31 } }
+    h
+}
+fn trailing_block_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for i in 0..xs.len { h = (h ^ xs[i]) *% 31 }
+    h
+}
+
+fn once_block_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs {
+        guarded(x & 7 != k) { h = (h ^ x) *% 31 }
+    }
+    h
+}
+fn once_block_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs {
+        if x & 7 != k { h = (h ^ x) *% 31 }
+    }
+    h
+}
+
+fn peekable_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var it = xs.iter().peekable()
+    var h = k
+    while it.next() is Some(x) {
+        let y = it.peek() else { 0 }
+        h = (h ^ (x +% y)) *% 31
+    }
+    h
+}
+fn peekable_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    if xs.len == 0 { return k }
+    var h = k
+    var x = xs[0]
+    for i in 1..xs.len {
+        let y = xs[i]
+        h = (h ^ (x +% y)) *% 31
+        x = y
+    }
+    (h ^ x) *% 31
+}
