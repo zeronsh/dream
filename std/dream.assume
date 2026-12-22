@@ -530,19 +530,22 @@ std.float.write_padded: inside(to, width)
 std.float.write_scientific: inside(to, 1)
 std.float.write_scientific: inside(to, n as usize + 1)
 std.float.write_scientific: ready(ptr_add(to, 1), 1)
-std.float.write_scientific_exact: inside(ptr_add(text, 2), precision)
-std.float.write_scientific_exact: inside(text, 2)
-std.float.write_scientific_exact: inside(text, i)
-std.float.write_scientific_exact: inside(text, i)
-std.float.write_scientific_exact: inside(text, keep)
-std.float.write_scientific_exact: inside(text, n)
-std.float.write_scientific_exact: inside(text, whole)
-std.float.write_scientific_exact: ready(ptr_add(text, 1), precision)
-std.float.write_scientific_exact: ready(ptr_add(text, i), 1)
-std.float.write_scientific_exact: ready(ptr_add(text, i), 1)
-std.float.write_scientific_exact: ready(ptr_add(text, keep - 1), 1)
-std.float.write_scientific_exact: ready(ptr_add(text, keep), 1)
-std.float.write_scientific_exact: ready(ptr_add(text, whole), 1)
+std.float.write_scientific_exact: inside(to, 1)
+std.float.write_scientific_exact: inside(to, if precision > 0 { precision + 2 } else { 1 })
+std.float.write_scientific_exact: ready(ptr_add(to, 1), 1)
+std.float.write_scientific_slowly: inside(ptr_add(text, 2), precision)
+std.float.write_scientific_slowly: inside(text, 2)
+std.float.write_scientific_slowly: inside(text, i)
+std.float.write_scientific_slowly: inside(text, i)
+std.float.write_scientific_slowly: inside(text, keep)
+std.float.write_scientific_slowly: inside(text, n)
+std.float.write_scientific_slowly: inside(text, whole)
+std.float.write_scientific_slowly: ready(ptr_add(text, 1), precision)
+std.float.write_scientific_slowly: ready(ptr_add(text, i), 1)
+std.float.write_scientific_slowly: ready(ptr_add(text, i), 1)
+std.float.write_scientific_slowly: ready(ptr_add(text, keep - 1), 1)
+std.float.write_scientific_slowly: ready(ptr_add(text, keep), 1)
+std.float.write_scientific_slowly: ready(ptr_add(text, whole), 1)
 std.float.write_shortest: inside(to, 1)
 std.float.write_shortest: inside(to, n as usize + 1)
 std.float.write_shortest: inside(to, point as usize)
@@ -583,6 +586,8 @@ std.fmt.write_u64: inside(to, n)
 std.fmt.zero_fill: inside(from, missing)
 std.fmt.zero_fill: inside(ptr_add(from, missing), end - digits)
 std.fmt.zero_fill: ready(from, end - digits)
+std.glob.hash_of: aligned(ptr_to_int(at))
+std.glob.hash_of: aligned(ptr_to_int(ptr_add(at, key.len - 8)))
 std.hash.Hasher.bytes: inside(p, at)
 std.hash.Hasher.bytes: inside(p, at)
 std.hash.Hasher.bytes: inside(q, 16)
@@ -662,6 +667,8 @@ std.map.Map<K, V>.update: alone(p, 1)
 std.map.Map<K, V>.values: inside(self.slots, i)
 std.map.Map<K, V>.values: ready(ptr_add(self.slots, i), 1)
 std.net.OsNet.receive: aligned(ptr_to_int(addr_of(message)))
+std.os.Files.at: aligned(ptr_to_int(ptr_add(slice_ptr(self.fds), place)))
+std.os.Files.at: ready(ptr_cast(ptr_add(slice_ptr(self.fds), place)), 1)
 std.os.Mapped.bytes: ready(self.at, self.len)
 std.os.OsEnv.all: inside(block, i)
 std.os.OsEnv.all: ready(ptr_add(block, i), 1)
@@ -672,6 +679,46 @@ std.os.read_entries: aligned(base + at + 16)
 std.os.read_entries: ready(int_to_ptr(base + at + 16), 1)
 std.os.read_entries: ready(int_to_ptr(base + at + 18), 1)
 std.os.read_listing: ready(int_to_ptr(entry + 20), 1)
+std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when left
+std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when left
+std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when left
+std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
+std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
+std.pattern.Matcher.run_forward: inside(classes, ptr_load(ptr_add(text, i)) as usize)
+std.pattern.Matcher.run_forward: inside(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize)) as usize)
+std.pattern.Matcher.run_forward: ready(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize), 1)
+std.pattern.Matcher.run_forward: ready(ptr_add(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize)) as usize), 1)
+std.pattern.put: inside(into.spare(), 1)
+std.patternliterals.Finder.next_masked: inside(p, at)
+std.patternliterals.Finder.next_masked: ready(ptr_add(p, at), N)
+std.patternliterals.Finder.next_pair: inside(p, at + pair.first_at)
+std.patternliterals.Finder.next_pair: inside(p, at + pair.second_at)
+std.patternliterals.Finder.next_pair: ready(ptr_add(p, at + pair.first_at), N)
+std.patternliterals.Finder.next_pair: ready(ptr_add(p, at + pair.second_at), N)
 std.ptr.ptr<T>.change: alone(self, 1)
 std.regex.class_of: inside(slice_ptr(classes), byte as usize)
 std.regex.class_of: ready(ptr_add(slice_ptr(classes), byte as usize), 1)
@@ -1149,6 +1196,7 @@ std.sys.forbid: agreed()
 std.sys.fork: agreed()
 std.sys.fork: agreed()
 std.sys.fork: agreed()
+std.sys.give_way: agreed()
 std.sys.hidden_file: agreed()
 std.sys.hidden_file: agreed()
 std.sys.last_error: agreed()
@@ -1648,6 +1696,12 @@ std.thread.par_ranges: inside(shares, i)
 std.thread.par_ranges: ready(p, 1)
 std.thread.par_ranges: ready(pool_at, 1)
 std.thread.par_ranges: ready(ptr_add(p, 1), 1)
+std.thread.par_workers: aligned(ptr_load(ptr_add(thread_ptr(), PIECE_WORD)))
+std.thread.par_workers: aligned(ptr_to_int(addr_of(memory)) + 63 &% ~63)
+std.thread.par_workers: inside(posts, i)
+std.thread.par_workers: inside(ptr_add(posts, i), 1)
+std.thread.par_workers: ready(int_to_ptr(ptr_load(ptr_add(thread_ptr(), PIECE_WORD))), 1)
+std.thread.par_workers: ready(pool_at, 1)
 std.thread.pool: aligned(map_memory(4096))
 std.thread.pool: aligned(ptr_load(word))
 std.thread.pool: alone(p, 1)
@@ -1663,6 +1717,12 @@ std.thread.run_everywhere: alone(p, 1)
 std.thread.run_everywhere: alone(p, 1)
 std.thread.run_everywhere: ready(left, 1)
 std.thread.run_everywhere: ready(p, 1)
+std.thread.run_post: agreed()
+std.thread.run_post: aligned(at)
+std.thread.run_post: aligned(ptr_peek(me).body)
+std.thread.run_post: ready(body, 1)
+std.thread.run_post: ready(me, 1)
+std.thread.run_post: ready(ptr_add(body, 1), 1)
 std.thread.run_share: agreed()
 std.thread.run_share: aligned(at)
 std.thread.run_share: aligned(ptr_peek(me).body)
@@ -1712,3 +1772,363 @@ std.vec.Vec<T>.spare_slice: alone(ptr_add(self.ptr, self.len), self.cap - self.l
 std.vec.Vec<T>.spare_slice: ready(ptr_add(self.ptr, self.len), self.cap - self.len)
 std.vec.Vec<T>.swap_remove: ready(ptr_add(self.ptr, self.len), 1)
 std.vec.vec_with_len: Vec keeps `ready(ptr, len)` when built
+std.walk.Bytes.put: apart(to, slice_ptr(name), name.len)
+std.walk.Bytes.put: inside(ptr_add(to, name.len), 1)
+std.walk.Bytes.put: inside(self.start(), self.len)
+std.walk.Bytes.put: inside(to, name.len)
+std.walk.Bytes.reserve: apart(int_to_ptr(at), int_to_ptr(self.at), self.len)
+std.walk.Bytes.reserve: inside(int_to_ptr(at), self.len)
+std.walk.Bytes.reserve: ready(int_to_ptr(self.at), self.len)
+std.walk.Bytes.view_of: ready(self.start(), len)
+std.walk.Entry.name: inside(slice_ptr(self.whole), self.start)
+std.walk.Entry.name: ready(ptr_add(slice_ptr(self.whole), self.start), self.whole.len -% self.start)
+std.walk.Entry.stat: aligned(self.held)
+std.walk.Entry.stat: ready(int_to_ptr(self.held), 1)
+std.walk.Kept.alloc: aligned(self.arena)
+std.walk.Kept.alloc: alone(int_to_ptr(self.arena), 1)
+std.walk.Kept.alloc: ready(int_to_ptr(self.arena), 1)
+std.walk.Kept.free: aligned(self.arena)
+std.walk.Kept.free: alone(int_to_ptr(self.arena), 1)
+std.walk.Kept.free: ready(int_to_ptr(self.arena), 1)
+std.walk.Kept.grow: aligned(self.arena)
+std.walk.Kept.grow: alone(int_to_ptr(self.arena), 1)
+std.walk.Kept.grow: ensures carried(result, p, old)
+std.walk.Kept.grow: ready(int_to_ptr(self.arena), 1)
+std.walk.Shared.queue: aligned(self.queues)
+std.walk.Shared.queue: inside(int_to_ptr(self.queues), i)
+std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
+std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
+std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
+std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
+std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
+std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
+std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
+std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
+std.walk.Walk.level_for: aligned(above)
+std.walk.Walk.level_for: alone(int_to_ptr(above), 1)
+std.walk.Walk.level_for: alone(level, 1)
+std.walk.Walk.level_for: alone(level, 1)
+std.walk.Walk.level_for: alone(level, 1)
+std.walk.Walk.level_for: alone(level, 1)
+std.walk.Walk.level_for: alone(level, 1)
+std.walk.Walk.level_for: ready(int_to_ptr(above), 1)
+std.walk.Walk.level_for: ready(level, 1)
+std.walk.Walk.level_for: ready(level, 1)
+std.walk.Walk.level_for: ready(level, 1)
+std.walk.Walk.level_for: ready(level, 1)
+std.walk.Walk.level_from: alone(level, 1)
+std.walk.Walk.level_from: alone(level, 1)
+std.walk.Walk.level_from: alone(level, 1)
+std.walk.Walk.level_from: alone(level, 1)
+std.walk.Walk.level_from: alone(level, 1)
+std.walk.Walk.level_from: alone(level, 1)
+std.walk.Walk.level_from: ready(level, 1)
+std.walk.Walk.level_from: ready(level, 1)
+std.walk.Walk.level_from: ready(level, 1)
+std.walk.Walk.level_from: ready(level, 1)
+std.walk.Walk.outside: aligned(next)
+std.walk.Walk.outside: alone(int_to_ptr(next), 1)
+std.walk.Walk.outside: ready(int_to_ptr(next), 1)
+std.walk.Walk.root: aligned(at)
+std.walk.Walk.root: ready(int_to_ptr(at), 1)
+std.walk.Walk.run: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.run: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.run: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.run: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.run: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.run: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.run: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.run: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.run: Vec keeps `ready(ptr, len)` when passed
+std.walk.Walk.run: Vec keeps `ready(ptr, len)` when passed
+std.walk.Walk.run: Vec keeps `ready(ptr, len)` when passed
+std.walk.Walk.run: Vec keeps `ready(ptr, len)` when passed
+std.walk.Walk.run: aligned(map_memory(bytes))
+std.walk.Walk.run: aligned(ptr_peek(s).roots)
+std.walk.Walk.run: aligned(queues)
+std.walk.Walk.run: alone(ptr_add(state_at, i), 1)
+std.walk.Walk.run: alone(ptr_add(worker_at, i), 1)
+std.walk.Walk.run: alone(ptr_add(worker_at, i), 1)
+std.walk.Walk.run: alone(s, 1)
+std.walk.Walk.run: alone(s, 1)
+std.walk.Walk.run: alone(s, 1)
+std.walk.Walk.run: alone(s, 1)
+std.walk.Walk.run: alone(state_at, 1)
+std.walk.Walk.run: alone(state_at, 1)
+std.walk.Walk.run: alone(state_at, 1)
+std.walk.Walk.run: alone(state_at, 1)
+std.walk.Walk.run: alone(state_at, 1)
+std.walk.Walk.run: alone(w, 1)
+std.walk.Walk.run: alone(worker_at, 1)
+std.walk.Walk.run: alone(worker_at, 1)
+std.walk.Walk.run: alone(worker_at, 1)
+std.walk.Walk.run: inside(int_to_ptr(ptr_peek(s).roots), i)
+std.walk.Walk.run: inside(int_to_ptr(queues), i)
+std.walk.Walk.run: inside(ptr_add(int_to_ptr(queues), i), 1)
+std.walk.Walk.run: inside(s, 1)
+std.walk.Walk.run: inside(state_at, i)
+std.walk.Walk.run: inside(worker_at, i)
+std.walk.Walk.run: ready(ptr_add(int_to_ptr(ptr_peek(s).roots), i), 1)
+std.walk.Walk.run: ready(ptr_add(state_at, i), 1)
+std.walk.Walk.run: ready(ptr_add(worker_at, i), 1)
+std.walk.Walk.run: ready(ptr_peek(s).queue(i), 1)
+std.walk.Walk.run: ready(s, 1)
+std.walk.Walk.run: ready(s, 1)
+std.walk.Walk.run: ready(s, 1)
+std.walk.Walk.run: ready(state_at, 1)
+std.walk.Walk.run: ready(worker_at, 1)
+std.walk.Walk.start: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.start: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Walk.start: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.start: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Walk.start: Vec keeps `ready(ptr, len)` when passed
+std.walk.Walk.start: alone(node, 1)
+std.walk.Walk.start: alone(node, 1)
+std.walk.Walk.start: alone(s, 1)
+std.walk.Walk.start: alone(s, 1)
+std.walk.Walk.start: ready(node, 1)
+std.walk.Walk.start: ready(s, 1)
+std.walk.Walk.start: ready(s, 1)
+std.walk.Worker.drop_node: aligned(at)
+std.walk.Worker.drop_node: alone(node, 1)
+std.walk.Worker.drop_node: owned(ptr_cast(node), 96 + ptr_peek(node).name_len as usize + 1)
+std.walk.Worker.drop_node: ready(node, 1)
+std.walk.Worker.enter: aligned(at)
+std.walk.Worker.enter: aligned(parent)
+std.walk.Worker.enter: aligned(ptr_peek(step).parent)
+std.walk.Worker.enter: aligned(ptr_peek(step).parent)
+std.walk.Worker.enter: alone(node, 1)
+std.walk.Worker.enter: apart(ptr_add(self.path.start(), base), slice_ptr(name), name.len)
+std.walk.Worker.enter: inside(ptr_add(self.path.start(), base), name.len)
+std.walk.Worker.enter: inside(ptr_add(self.path.start(), end - 1), 1)
+std.walk.Worker.enter: inside(ptr_add(self.path.start(), self.path.len), 1)
+std.walk.Worker.enter: inside(self.path.start(), base)
+std.walk.Worker.enter: inside(self.path.start(), end - 1)
+std.walk.Worker.enter: inside(self.path.start(), self.path.len)
+std.walk.Worker.enter: ready(int_to_ptr(at), 1)
+std.walk.Worker.enter: ready(int_to_ptr(at), 1)
+std.walk.Worker.enter: ready(int_to_ptr(parent), 1)
+std.walk.Worker.enter: ready(int_to_ptr(ptr_peek(step).parent), 1)
+std.walk.Worker.enter: ready(node, 1)
+std.walk.Worker.enter: ready(node, 1)
+std.walk.Worker.enter: ready(step, 1)
+std.walk.Worker.find_rules: aligned(at + 16)
+std.walk.Worker.find_rules: aligned(parent)
+std.walk.Worker.find_rules: alone(node, 1)
+std.walk.Worker.find_rules: ready(int_to_ptr(at + 16), 1)
+std.walk.Worker.find_rules: ready(int_to_ptr(parent), 1)
+std.walk.Worker.find_rules: ready(name, 1)
+std.walk.Worker.find_rules: ready(node, 1)
+std.walk.Worker.find_rules: ready(node, 1)
+std.walk.Worker.find_rules: ready(node, 1)
+std.walk.Worker.find_rules: ready(self.root_of(node), 1)
+std.walk.Worker.folder_path: ready(node, 1)
+std.walk.Worker.new_node: aligned(ptr_to_int(self.heap.alloc(size, 8)))
+std.walk.Worker.new_node: inside(node, 1)
+std.walk.Worker.new_node: inside(ptr_add(text, name.len), 1)
+std.walk.Worker.new_node: inside(text, name.len)
+std.walk.Worker.open_node: aligned(parent)
+std.walk.Worker.open_node: ready(int_to_ptr(parent), 1)
+std.walk.Worker.open_node: ready(node, 1)
+std.walk.Worker.process: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Worker.process: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Worker.process: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Worker.process: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Worker.process: Vec keeps `ready(ptr, len)` when passed
+std.walk.Worker.process: Vec keeps `ready(ptr, len)` when passed
+std.walk.Worker.process: aligned(item &% ~1)
+std.walk.Worker.process: aligned(parent)
+std.walk.Worker.process: aligned(parent)
+std.walk.Worker.process: alone(node, 1)
+std.walk.Worker.process: alone(node, 1)
+std.walk.Worker.process: alone(node, 1)
+std.walk.Worker.process: alone(node, 1)
+std.walk.Worker.process: alone(node, 1)
+std.walk.Worker.process: alone(s, 1)
+std.walk.Worker.process: alone(s, 1)
+std.walk.Worker.process: alone(s, 1)
+std.walk.Worker.process: alone(self.root_of(node), 1)
+std.walk.Worker.process: ready(node, 1)
+std.walk.Worker.process: ready(node, 1)
+std.walk.Worker.process: ready(node, 1)
+std.walk.Worker.process: ready(node, 1)
+std.walk.Worker.process: ready(node, 1)
+std.walk.Worker.process: ready(s, 1)
+std.walk.Worker.process: ready(s, 1)
+std.walk.Worker.process: ready(self.root_of(node), 1)
+std.walk.Worker.push: alone(s, 1)
+std.walk.Worker.push: ready(s, 1)
+std.walk.Worker.read_block: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Worker.read_block: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Worker.read_block: Vec keeps `ready(ptr, len)` when passed
+std.walk.Worker.read_block: aligned(at + 16)
+std.walk.Worker.read_block: aligned(at)
+std.walk.Worker.read_block: alone(child, 1)
+std.walk.Worker.read_block: alone(node, 1)
+std.walk.Worker.read_block: alone(node, 1)
+std.walk.Worker.read_block: alone(s, 1)
+std.walk.Worker.read_block: inside(name_at, len)
+std.walk.Worker.read_block: ready(child, 1)
+std.walk.Worker.read_block: ready(int_to_ptr(at + 16), 1)
+std.walk.Worker.read_block: ready(int_to_ptr(at + 18), 1)
+std.walk.Worker.read_block: ready(int_to_ptr(at), 1)
+std.walk.Worker.read_block: ready(name_at, 1)
+std.walk.Worker.read_block: ready(name_at, 1)
+std.walk.Worker.read_block: ready(name_at, len)
+std.walk.Worker.read_block: ready(name_at, len)
+std.walk.Worker.read_block: ready(name_at, len)
+std.walk.Worker.read_block: ready(node, 1)
+std.walk.Worker.read_block: ready(node, 1)
+std.walk.Worker.read_block: ready(node, 1)
+std.walk.Worker.read_block: ready(node, 1)
+std.walk.Worker.read_block: ready(ptr_add(name_at, 1), 1)
+std.walk.Worker.read_block: ready(ptr_add(name_at, len), 1)
+std.walk.Worker.read_block: ready(s, 1)
+std.walk.Worker.read_block: ready(s, 1)
+std.walk.Worker.read_block: ready(self.root_of(node), 1)
+std.walk.Worker.root_of: aligned(ptr_peek(self.shared()).roots)
+std.walk.Worker.root_of: inside(int_to_ptr(ptr_peek(self.shared()).roots), ptr_peek(node).root as usize)
+std.walk.Worker.root_of: ready(node, 1)
+std.walk.Worker.root_of: ready(self.shared(), 1)
+std.walk.Worker.run: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.Worker.run: Vec keeps `owned(ptr, cap)` when passed
+std.walk.Worker.run: Vec keeps `ready(ptr, len)` when passed
+std.walk.Worker.run: alone(s, 1)
+std.walk.Worker.run: ready(s, 1)
+std.walk.Worker.shared: aligned(self.shared)
+std.walk.Worker.widen: inside(self.path.start(), start)
+std.walk.Worker.widen: ready(ptr_add(self.path.start(), start), self.path.len - start)
+std.walk.add_excludes: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.add_excludes: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.add_excludes: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.add_excludes: Vec keeps `owned(ptr, cap)` when passed
+std.walk.add_excludes: Vec keeps `owned(ptr, cap)` when passed
+std.walk.add_excludes: Vec keeps `owned(ptr, cap)` when passed
+std.walk.add_excludes: Vec keeps `ready(ptr, len)` when passed
+std.walk.add_excludes: alone(level, 1)
+std.walk.add_excludes: alone(level, 1)
+std.walk.add_excludes: alone(level, 1)
+std.walk.add_excludes: is_text(link[8..])
+std.walk.add_excludes: ready(level, 1)
+std.walk.add_file: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.add_file: Vec keeps `owned(ptr, cap)` when passed
+std.walk.add_file: alone(level, 1)
+std.walk.add_file: ready(level, 1)
+std.walk.add_from: alone(level, 1)
+std.walk.add_from: ready(level, 1)
+std.walk.add_text: inside(at, 1)
+std.walk.add_text: ready(at, 1)
+std.walk.c_bytes: inside(p, n)
+std.walk.c_bytes: ready(p, n)
+std.walk.c_bytes: ready(ptr_add(p, n), 1)
+std.walk.check: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.check: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.check: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.check: Vec keeps `owned(ptr, cap)` when passed
+std.walk.check: Vec keeps `owned(ptr, cap)` when passed
+std.walk.check: Vec keeps `owned(ptr, cap)` when passed
+std.walk.check: Vec keeps `ready(ptr, len)` when passed
+std.walk.drop_handle: alone(node, 1)
+std.walk.drop_handle: alone(s, 1)
+std.walk.drop_handle: ready(node, 1)
+std.walk.drop_handle: ready(s, 1)
+std.walk.find_work: ready(s, 1)
+std.walk.find_work: ready(s, 1)
+std.walk.find_work: ready(s, 1)
+std.walk.has_work: alone(ptr_peek(s).queue(i), 1)
+std.walk.has_work: ready(ptr_peek(s).queue(i), 1)
+std.walk.has_work: ready(s, 1)
+std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
+std.walk.judge: Vec keeps `ready(ptr, len)` when passed
+std.walk.judge: aligned(at)
+std.walk.judge: aligned(first)
+std.walk.judge: aligned(ptr_peek(s).explicit)
+std.walk.judge: aligned(ptr_peek(s).global)
+std.walk.judge: ready(int_to_ptr(at), 1)
+std.walk.judge: ready(int_to_ptr(first), 1)
+std.walk.judge: ready(int_to_ptr(ptr_peek(s).explicit), 1)
+std.walk.judge: ready(int_to_ptr(ptr_peek(s).global), 1)
+std.walk.judge: ready(s, 1)
+std.walk.judge: ready(s, 1)
+std.walk.leave_level: aligned(above)
+std.walk.leave_level: aligned(at)
+std.walk.leave_level: alone(level, 1)
+std.walk.leave_level: alone(level, 1)
+std.walk.leave_level: ready(level, 1)
+std.walk.lock: alone(q, 1)
+std.walk.lock: ready(q, 1)
+std.walk.loops: aligned(at)
+std.walk.loops: ready(int_to_ptr(at), 1)
+std.walk.name_of: inside(node, 1)
+std.walk.name_of: ready(node, 1)
+std.walk.name_of: ready(ptr_cast(ptr_add(node, 1)), ptr_peek(node).name_len as usize)
+std.walk.name_of_address: inside(node, 1)
+std.walk.new_level: aligned(above)
+std.walk.new_level: aligned(above)
+std.walk.new_level: aligned(map_memory(4096))
+std.walk.new_level: alone(int_to_ptr(above), 1)
+std.walk.new_level: inside(level, 1)
+std.walk.new_level: ready(int_to_ptr(above), 1)
+std.walk.new_level: ready(int_to_ptr(above), 1)
+std.walk.put: aligned(at)
+std.walk.put: alone(q, 1)
+std.walk.put: alone(q, 1)
+std.walk.put: alone(q, 1)
+std.walk.put: alone(q, 1)
+std.walk.put: inside(int_to_ptr(at), i &% wider - 1)
+std.walk.put: inside(ptr_add(int_to_ptr(at), i &% wider - 1), 1)
+std.walk.put: inside(queue_word(q, last), 1)
+std.walk.put: ready(q, 1)
+std.walk.put: ready(q, 1)
+std.walk.put: ready(q, 1)
+std.walk.put: ready(queue_word(q, i), 1)
+std.walk.queue_word: aligned(queue.buffer)
+std.walk.queue_word: inside(int_to_ptr(queue.buffer), i &% queue.room -% 1)
+std.walk.queue_word: ready(q, 1)
+std.walk.stop: alone(s, 1)
+std.walk.stop: ready(s, 1)
+std.walk.take_first: alone(q, 1)
+std.walk.take_first: alone(q, 1)
+std.walk.take_first: alone(q, 1)
+std.walk.take_first: ready(q, 1)
+std.walk.take_first: ready(q, 1)
+std.walk.take_first: ready(queue_word(q, first), 1)
+std.walk.take_last: alone(q, 1)
+std.walk.take_last: alone(q, 1)
+std.walk.take_last: alone(q, 1)
+std.walk.take_last: ready(q, 1)
+std.walk.take_last: ready(q, 1)
+std.walk.take_last: ready(queue_word(q, last - 1), 1)
+std.walk.unlock: alone(q, 1)
+std.walk.unlock: ready(q, 1)
+std.walk.wait_for_work: alone(s, 1)
+std.walk.wait_for_work: alone(s, 1)
+std.walk.wait_for_work: alone(s, 1)
+std.walk.wait_for_work: ready(s, 1)
+std.walk.wake_all: alone(s, 1)
+std.walk.wake_all: alone(s, 1)
+std.walk.wake_all: ready(s, 1)
+std.walk.wake_one: alone(s, 1)
+std.walk.wake_one: alone(s, 1)
+std.walk.wake_one: ready(s, 1)

@@ -87,6 +87,8 @@ parallel std.thread.[T].par_change by std/thread.dream
 parallel std.thread.[T].par_each by std/thread.dream
 parallel std.thread.[T].par_map by std/thread.dream
 parallel std.thread.[T].par_reduce by tests/run/parallel_reduce.dream
+parallel std.thread.par_workers by std/walk.dream
+parallel std.walk.Walk.run by std/walk.dream
 sealed std.alloc.Alloc by std/alloc.dream
 sealed std.alloc.Arena by std/alloc.dream
 sealed std.alloc.Heap by std/alloc.dream
@@ -106,11 +108,16 @@ sealed std.net.Post by tests/std/dns.dream
 sealed std.net.Socket by tests/std/net.dream
 sealed std.num.Float by std/num.dream
 sealed std.num.Int by std/num.dream
+sealed std.os.ChildId by std/os.dream
 sealed std.os.File by std/os.dream
+sealed std.os.Files by std/os.dream
 sealed std.os.Mapped by std/os.dream
 sealed std.os.OsIn by std/os.dream
 sealed std.os.Reader by tests/run/buffers_a_handler_may_read.dream
 sealed std.os.Writer by std/os.dream
+sealed std.pattern.Cache by std/pattern.dream
+sealed std.pattern.Matcher by std/pattern.dream
+sealed std.patternliterals.Finder by std/patternliterals.dream
 sealed std.regex.Dfa by std/regex.dream
 sealed std.regex.Regex by tests/run/regex_like_python.dream
 sealed std.regex.Skip by std/regex.dream
@@ -124,3 +131,4 @@ sealed std.task.Task by tests/run/promises/linear_values_come_out_once.dream
 sealed std.task.TaskIo by std/task.dream
 sealed std.task.Tasks by std/task.dream
 sealed std.vec.Vec by tests/run/promises/vec_and_iterators_as_proven.dream, tests/run/collection_models.dream
+sealed std.walk.Entry by std/walk.dream

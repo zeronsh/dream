@@ -1,0 +1,1077 @@
+use std.hash.Hasher
+use std.intrinsics.{ctz, simd_eq, simd_load, simd_mask, simd_splat, slice_ptr}
+use std.option.Option
+use std.patternliterals.{ByteSet, Finder, finder_of_first, literals_of}
+use std.patternsteps.{
+    BROKEN, EDGE, KINDS, NEWLINE, OTHER, Program, RETURN, Step, WIDE_OTHER, WIDE_WORD, WORD, Walker,
+    holds, program_of
+}
+pub use std.patternsyntax.{Options, PatternError, Trouble, Whole}
+use std.patternsyntax.{FOREVER, Part, Tree, parse}
+use std.rand.{Rand, Random}
+
+const UNKNOWN: u32 = 0x8000_0000
+const DEAD: u32 = 0x4000_0000
+const MATCHED: u32 = 0x2000_0000
+const DECODE: u32 = 0x1000_0000
+const RESTING: u32 = 0x0800_0000
+const PLACE: u32 = 0x07ff_ffff
+const SPECIAL: u32 = RESTING
+const BETWEEN: u32 = u32.MAX
+const MOST_STATES: usize = 16384
+const INDEX: usize = 32768
+const NO_CLASS: u16 = u16.MAX
+
+@sealed
+pub struct Matcher {
+    forward: Program
+    backward: Program
+    names: Vec<String>
+    classes: Vec<u16>
+    samples: Vec<(u8, u8)>
+    width: Option<usize>
+    prefix: Option<Finder>
+    inner: Option<Finder>
+    first: Option<Finder>
+    exact: bool
+    longest: bool
+    line_end: u8
+    crlf: bool
+    memory: usize
+    groups: Option<Program>
+    folds: bool
+}
+
+struct State {
+    first: u32
+    count: u32
+    kind: u8
+    searching: bool
+    matched: bool
+    resting: bool
+}
+
+struct Automaton {
+    table: Vec<u32>
+    states: Vec<State>
+    lists: Vec<u32>
+    index: Vec<u32>
+    starts: [u32; 16]
+    shift: u32
+    most_entries: usize
+    most_items: usize
+    now: Vec<u32>
+    now_len: usize
+    next: Vec<u32>
+    next_len: usize
+    seen: Vec<u32>
+    round: u32
+    pending: Vec<u32>
+    flushes: usize
+}
+
+@sealed
+pub struct Cache {
+    classes: Vec<u16>
+    forward: Automaton
+    backward: Automaton
+    walkers: Vec<Walker>
+    reached_end: bool
+}
+
+fn put<T: Copy>(mut into: Vec<T>, value: T) {
+    let n = into.len
+    if n >= into.cap { panic("the cache of a pattern is full") }
+    into.spare().store(value)
+    into.set_len(n + 1)
+}
+
+fn lengths(tree: Tree, part: u32) -> (usize, usize) {
+    match tree.parts[part as usize] {
+        Empty | Look(_, _) => (0, 0)
+        Never => (0, usize.MAX)
+        Byte(_) => (1, 1)
+        Bytes(_) => (1, 1)
+        Char(c) => {
+            let n = utf8_width(c)
+            (n, n)
+        }
+        Chars(set) => {
+            let ranges = tree.sets[set as usize].as_slice()
+            if ranges.len == 0 { return (0, usize.MAX) }
+            (utf8_width(ranges[0].0), utf8_width(ranges[ranges.len - 1].1))
+        }
+        Sequence(first, count) => {
+            var (least, most) = (0usize, 0usize)
+            for item in tree.items(first, count) {
+                let (a, b) = lengths(tree, item)
+                least = least +| a
+                most = most +| b
+            }
+            (least, most)
+        }
+        Choice(first, count) => {
+            var (least, most) = (usize.MAX, 0usize)
+            for item in tree.items(first, count) {
+                let (a, b) = lengths(tree, item)
+                least = min(least, a)
+                most = max(most, b)
+            }
+            (least, most)
+        }
+        Repeat { inner, least, most, .. } => {
+            let (a, b) = lengths(tree, inner)
+            let end = if b == 0 {
+                0usize
+            } else if most == FOREVER || b == usize.MAX {
+                usize.MAX
+            } else {
+                b.checked_mul(most as usize) else { usize.MAX }
+            }
+            (a.checked_mul(least as usize) else { usize.MAX }, end)
+        }
+        Group(inner, _) => lengths(tree, inner)
+    }
+}
+
+fn utf8_width(c: u32) -> usize {
+    if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+}
+
+struct Alphabet {
+    classes: Vec<u16>
+    samples: Vec<(u8, u8)>
+}
+
+fn alphabet_of(program: Program) -> Alphabet
+    needs Alloc
+{
+    var edges = [false; 257]
+    let mark = |low: u8, high: u8, mut edges: [bool; 257]| {
+        edges[low as usize] = true
+        edges[high as usize + 1] = true
+    }
+    for step in program.steps {
+        if step is Range { low, high, .. } { mark(low, high, mut edges) }
+    }
+    for arc in program.arcs { mark(arc.low, arc.high, mut edges) }
+    if program.looks {
+        for (low, high) in [
+            (b'0', b'9'),
+            (b'A', b'Z'),
+            (b'_', b'_'),
+            (b'a', b'z'),
+            (10u8, 10u8),
+            (13u8, 13u8),
+            (program.line_end, program.line_end),
+            (128u8, 255u8),
+            (192u8, 255u8)
+        ] {
+            mark(low, high, mut edges)
+        }
+    }
+    var classes: Vec<u16> = [NO_CLASS; 1024]
+    var samples: Vec<(u8, u8)> = []
+    for b in 0..256usize {
+        if b == 0 || edges[b] { samples.push((b as u8, program.kind_of(b as u8))) }
+        classes[b] = (samples.len - 1) as u16
+    }
+    if program.wide_looks {
+        for (group, kind) in [(1usize, WIDE_WORD), (2, WIDE_OTHER)] {
+            for b in 128..256usize {
+                if b == 128 || edges[b] { samples.push((b as u8, kind)) }
+                classes[group * 256 + b] = (samples.len - 1) as u16
+            }
+        }
+        for b in 128..256usize { classes[768 + b] = classes[b] }
+    }
+    Alphabet { classes: move classes, samples: move samples }
+}
+
+impl Matcher {
+    pub fn new(text: str, options: Options = Options {}) -> Matcher
+        needs Alloc
+        fails PatternError
+    {
+        Matcher.any_of([text], options)?
+    }
+
+    pub fn any_of(texts: [str], options: Options = Options {}) -> Matcher
+        needs Alloc
+        fails PatternError
+    {
+        let tree = parse(texts, options)?
+        let line_end = options.line_end.or(10u8)
+        let forward = program_of(tree, false, false, line_end)?
+        let backward = program_of(tree, true, false, line_end)?
+        let (least, most) = lengths(tree, tree.root)
+        var literals = literals_of(tree, forward.looks)
+        let alphabet = alphabet_of(forward)
+        let first = if literals.prefix is None { first_bytes(forward) } else { None }
+        let groups = if tree.names.len > 1 && options.groups {
+            Some(program_of(tree, false, true, line_end)?)
+        } else {
+            None
+        }
+        Matcher {
+            forward: move forward
+            backward: move backward
+            names: tree.names.clone()
+            classes: alphabet.classes.clone()
+            samples: alphabet.samples.clone()
+            width: if least == most { Some(least) } else { None }
+            exact: literals.exact && !options.longest
+            prefix: take(mut literals.prefix)
+            inner: take(mut literals.inner)
+            first: move first
+            longest: options.longest
+            line_end
+            crlf: options.crlf
+            memory: clamp(options.memory, 65536, 1 << 28)
+            groups: move groups
+            folds: tree.ignore_case
+        }
+    }
+
+    pub fn cache(self) -> Cache
+        needs Alloc
+    {
+        Cache {
+            classes: self.classes.clone()
+            forward: Automaton.new(self.forward, self.samples.len + 1, self.memory)
+            backward: Automaton.new(self.backward, self.samples.len + 1, self.memory)
+            walkers: match self.groups {
+                Some(program) => [Walker.new(program)]
+                None => []
+            }
+            reached_end: false
+        }
+    }
+
+    pub fn ignores_case(self) -> bool { self.folds }
+
+    pub fn group_count(self) -> usize { self.names.len }
+
+    pub fn group_names(self) -> [String] { self.names }
+
+    pub fn group_named(self, name: str) -> Option<usize> {
+        if name.is_empty() { return None }
+        self.names.iter().position(|n| n == name)
+    }
+}
+
+fn clamp(x: usize, low: usize, high: usize) -> usize { max(low, min(x, high)) }
+
+fn first_bytes(program: Program) -> Option<Finder>
+    needs Alloc
+{
+    var starts = ByteSet {}
+    var seen: Vec<bool> = [false; program.steps.len]
+    var pending: Vec<u32> = [program.start]
+    while pending.pop() is Some(s) {
+        if replace(mut seen[s as usize], true) { continue }
+        match program.steps[s as usize] {
+            Accept => return None
+            Never => {}
+            Range { low, high, .. } => {
+                for b in low..=high { starts.add(b) }
+            }
+            Table { first, count } => {
+                for arc in program.arcs_of(first, count) {
+                    for b in arc.low..=arc.high { starts.add(b) }
+                }
+            }
+            Fork { first, count } => pending.extend(program.ways(first, count))
+            Look { next, .. } => pending.push(next)
+            Mark { next, .. } => pending.push(next)
+        }
+    }
+    finder_of_first(starts)
+}
+
+impl Automaton {
+    fn new(program: Program, classes: usize, memory: usize) -> Automaton
+        needs Alloc
+    {
+        var shift = 0u32
+        while (1usize << shift) < classes { shift += 1 }
+        let states = clamp((memory / 4) >> shift, 64, MOST_STATES)
+        let items = max(memory / 8, program.steps.len * 8 + 64)
+        var a = Automaton {
+            table: Vec.with_capacity(states << shift)
+            states: Vec.with_capacity(states)
+            lists: Vec.with_capacity(items)
+            index: [0; INDEX]
+            starts: [UNKNOWN; 16]
+            shift
+            most_entries: states << shift
+            most_items: items
+            now: [0; 2 * program.steps.len + 2]
+            now_len: 0
+            next: [0; 2 * program.steps.len + 2]
+            next_len: 0
+            seen: [0; program.steps.len]
+            round: 0
+            pending: [0; program.forks.len + program.steps.len + 2]
+            flushes: 0
+        }
+        a.clear()
+        a
+    }
+
+    fn clear(mut self) {
+        self.table.clear()
+        self.states.clear()
+        self.lists.clear()
+        self.index.fill(0)
+        self.starts = [UNKNOWN; 16]
+    }
+
+    fn begin_round(mut self) {
+        if self.round == u32.MAX {
+            self.seen.fill(0)
+            self.round = 0
+        }
+        self.round += 1
+    }
+
+    fn enter(mut self, program: Program, root: u32) {
+        if !program.looks { return self.explore(program, root, (0, 0), false) }
+        if self.seen[root as usize] == self.round { return }
+        self.seen[root as usize] = self.round
+        self.next[self.next_len] = root
+        self.next_len += 1
+    }
+
+    fn explore(mut self, program: Program, from: u32, kinds: (u8, u8), into_now: bool) {
+        self.pending[0] = from
+        var waiting = 1usize
+        while waiting > 0 {
+            waiting -= 1
+            let state = self.pending[waiting]
+            if self.seen[state as usize] == self.round { continue }
+            self.seen[state as usize] = self.round
+            var kept = false
+            match program.steps[state as usize] {
+                Accept | Range { .. } | Table { .. } => kept = true
+                Never => {}
+                Fork { first, count } => {
+                    for way in program.ways(first, count).rev() {
+                        self.pending[waiting] = way
+                        waiting += 1
+                    }
+                }
+                Look { look, unicode, next } => {
+                    if holds(look, unicode, kinds.0, kinds.1) {
+                        self.pending[waiting] = next
+                        waiting += 1
+                    }
+                }
+                Mark { next, .. } => {
+                    self.pending[waiting] = next
+                    waiting += 1
+                }
+            }
+            if !kept { continue }
+            if into_now {
+                self.now[self.now_len] = state
+                self.now_len += 1
+            } else {
+                self.next[self.next_len] = state
+                self.next_len += 1
+            }
+        }
+    }
+
+    fn end_group(mut self, from: usize) {
+        if self.next_len > from {
+            self.next[from..self.next_len].sort_unstable()
+            self.next[self.next_len] = BETWEEN
+            self.next_len += 1
+        }
+    }
+
+    fn intern(mut self, kind: u8, searching: bool, matched: bool, resting: bool) -> u32 {
+        while self.next_len > 0 && self.next[self.next_len - 1] == BETWEEN { self.next_len -= 1 }
+        let count = self.next_len
+        if count == 0 && !searching { return if matched { DEAD | MATCHED } else { DEAD } }
+        var h = Hasher {}
+        h.word((kind as u64) << 2 | (searching as u64) << 1 | matched as u64)
+        for item in self.next[..count] { h.word(item as u64) }
+        var slot = h.finish() as usize & (INDEX - 1)
+        while self.index[slot] != 0 {
+            let known = self.index[slot] as usize - 1
+            let s = self.states[known]
+            if s.kind == kind &&
+                s.searching == searching &&
+                s.matched == matched &&
+                s.count as usize == count &&
+                self.lists[s.first as usize..s.first as usize + count] == self.next[..count]
+            {
+                return self.entry(known)
+            }
+            slot = (slot + 1) & (INDEX - 1)
+        }
+        let row = 1usize << self.shift
+        if self.states.len >= self.states.capacity() ||
+            self.table.len + row > self.most_entries ||
+            self.lists.len + count > self.most_items
+        {
+            self.clear()
+            self.flushes += 1
+            return self.intern(kind, searching, matched, resting)
+        }
+        self.index[slot] = self.states.len as u32 + 1
+        let first = self.lists.len as u32
+        for i in 0..count { put(mut self.lists, self.next[i]) }
+        put(mut self.states, State {
+            first,
+            count: count as u32,
+            kind,
+            searching,
+            matched,
+            resting
+        })
+        for _ in 0..row { put(mut self.table, UNKNOWN) }
+        self.entry(self.states.len - 1)
+    }
+
+    fn entry(self, index: usize) -> u32 {
+        let s = self.states[index]
+        (index << self.shift) as u32 |
+            (if s.matched { MATCHED } else { 0 }) |
+            (if s.resting { RESTING } else { 0 })
+    }
+
+    fn start(
+        mut self,
+        program: Program,
+        kind: u8,
+        searching: bool,
+        longest: bool,
+        rests: bool
+    ) -> u32 {
+        let kind = if program.looks { kind } else { 0 }
+        let slot = kind as usize * 2 + searching as usize
+        if self.starts[slot] != UNKNOWN { return self.starts[slot] }
+        self.next_len = 0
+        self.begin_round()
+        self.enter(program, program.start)
+        if longest { self.end_group(0) }
+        let entry = self.intern(kind, searching, false, searching && rests)
+        self.starts[slot] = entry
+        entry
+    }
+
+    fn follow(
+        mut self,
+        program: Program,
+        from: u32,
+        sample: Option<(u8, u8)>,
+        class: usize,
+        longest: bool,
+        rests: bool
+    ) -> u32 {
+        let state = self.states[(from >> self.shift) as usize]
+        let (byte, own) = sample.or((0u8, EDGE))
+        let is_front = byte >= 192 && !program.backward || byte < 192 && program.backward
+        let (facing, behind) = if !program.wide_looks || byte < 128 {
+            (own, own)
+        } else if is_front {
+            (own, BROKEN)
+        } else {
+            (BROKEN, own)
+        }
+        let kinds = if program.backward { (facing, state.kind) } else { (state.kind, facing) }
+        self.now_len = 0
+        self.begin_round()
+        for i in state.first as usize..state.first as usize + state.count as usize {
+            let item = self.lists[i]
+            if item == BETWEEN {
+                self.now[self.now_len] = BETWEEN
+                self.now_len += 1
+            } else if program.looks {
+                self.explore(program, item, kinds, true)
+            } else {
+                self.now[self.now_len] = item
+                self.now_len += 1
+            }
+        }
+        self.next_len = 0
+        self.begin_round()
+        var matched = false
+        var group = 0usize
+        for i in 0..self.now_len {
+            let item = self.now[i]
+            if item == BETWEEN {
+                if matched { break }
+                self.end_group(group)
+                group = self.next_len
+                continue
+            }
+            if item == 0 {
+                matched = true
+                if longest { continue }
+                break
+            }
+            if sample is None { continue }
+            if program.step(item, byte) is Some(to) { self.enter(program, to) }
+        }
+        if longest { self.end_group(group) }
+        let searching = state.searching && !matched && sample is Some(_)
+        let alone = self.next_len == 0
+        if searching {
+            let begun = self.next_len
+            self.enter(program, program.start)
+            if longest { self.end_group(begun) }
+        }
+        let kind = if program.looks && sample is Some(_) { behind } else { 0 }
+        let flushes = self.flushes
+        let entry = self.intern(kind, searching, matched, searching && alone && rests)
+        if flushes == self.flushes { self.table[(from as usize) + class] = entry }
+        entry
+    }
+}
+
+struct Run {
+    searching: bool
+    earliest: bool
+    filter: bool
+}
+
+impl Matcher {
+    fn kinds_of(self, kind: u8) -> usize {
+        match kind {
+            WIDE_WORD => 256
+            WIDE_OTHER => 512
+            _ => 768
+        }
+    }
+
+    @inline
+    fn class_of(self, cache: Cache, bytes: [u8], at: usize) -> usize {
+        let b = bytes[at]
+        if b < 128 || !self.forward.wide_looks { return cache.classes[b as usize] as usize }
+        cache.classes[self.kinds_of(self.forward.wide_kind(bytes, at)) + b as usize] as usize
+    }
+
+    fn filter(self) -> Option<view Finder> {
+        if self.prefix is Some(f) { return Some(f) }
+        if self.first is Some(f) { return Some(f) }
+        None
+    }
+
+    fn line_filter(self) -> Option<view Finder> {
+        if self.inner is Some(f) { return Some(f) }
+        if self.prefix is Some(f) { return Some(f) }
+        None
+    }
+
+    fn run_forward(self, mut cache: Cache, bytes: [u8], from: usize, run: Run) -> Option<usize> {
+        let program = self.forward
+        let filter = self.filter()
+        var filtering = run.filter && run.searching && filter is Some(_)
+        let rests = filter is Some(_)
+        let end_class = self.samples.len
+        var i = from
+        cache.reached_end = false
+        var entry = cache.forward.start(
+            program,
+            program.kind_before(bytes, i),
+            run.searching,
+            self.longest,
+            rests
+        )
+        var last: Option<usize> = None
+        var (jumps, skipped) = (0usize, 0usize)
+        let wide = program.wide_looks
+        loop {
+            if entry >= SPECIAL {
+                if entry & MATCHED != 0 {
+                    last = Some(i - 1)
+                    if run.earliest { return last }
+                }
+                if entry & DEAD != 0 { return last }
+                if filtering && entry & RESTING != 0 && last is None {
+                    if filter is Some(finder) {
+                        let Some((at, _)) = finder.next(bytes, i) else { return None }
+                        jumps += 1
+                        skipped += at - i
+                        if jumps >= 40 && skipped < jumps * 16 { filtering = false }
+                        if at > i {
+                            i = at
+                            if program.looks {
+                                entry = cache.forward.start(
+                                    program,
+                                    program.kind_before(bytes, i),
+                                    true,
+                                    self.longest,
+                                    rests
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            var state = entry & PLACE
+            if i < bytes.len && !wide {
+                let table = slice_ptr(cache.forward.table)
+                let classes = slice_ptr(cache.classes)
+                let text = slice_ptr(bytes)
+                let limit = if filtering { SPECIAL } else { DECODE }
+                while i < bytes.len {
+                    entry = table
+                        .add(
+                            state as usize +
+                                classes.add(text.add(i).load() as usize).load() as usize
+                        )
+                        .load()
+                    if entry >= limit { break }
+                    state = entry & PLACE
+                    i += 1
+                }
+                if i < bytes.len {
+                    if entry & UNKNOWN != 0 {
+                        let class = cache.classes[bytes[i] as usize] as usize
+                        entry = cache.forward.follow(
+                            program,
+                            state,
+                            Some(self.samples[class]),
+                            class,
+                            self.longest,
+                            rests
+                        )
+                    }
+                    i += 1
+                    continue
+                }
+            } else if i < bytes.len {
+                let class = self.class_of(cache, bytes, i)
+                entry = cache.forward.table[state as usize + class]
+                if entry & UNKNOWN != 0 {
+                    entry = cache.forward.follow(
+                        program,
+                        state,
+                        Some(self.samples[class]),
+                        class,
+                        self.longest,
+                        rests
+                    )
+                }
+                i += 1
+                continue
+            }
+            cache.reached_end = true
+            entry = cache.forward.table[state as usize + end_class]
+            if entry & UNKNOWN != 0 {
+                entry = cache.forward.follow(program, state, None, end_class, self.longest, rests)
+            }
+            return if entry & MATCHED != 0 { Some(bytes.len) } else { last }
+        }
+    }
+
+    fn run_backward(self, mut cache: Cache, bytes: [u8], from: usize, to: usize) -> Option<usize> {
+        let program = self.backward
+        let end_class = self.samples.len
+        var i = from
+        var entry = cache.backward.start(program, program.kind_after(bytes, i), false, true, false)
+        var first: Option<usize> = None
+        loop {
+            if entry & MATCHED != 0 { first = Some(i + 1) }
+            if entry & DEAD != 0 { return first }
+            let state = entry & PLACE
+            let (sample, class) = if i > 0 {
+                let class = self.class_of(cache, bytes, i - 1)
+                (Some(self.samples[class]), class)
+            } else {
+                (None, end_class)
+            }
+            entry = cache.backward.table[state as usize + class]
+            if entry & UNKNOWN != 0 {
+                entry = cache.backward.follow(program, state, sample, class, true, false)
+            }
+            if i <= to { return if entry & MATCHED != 0 { Some(i) } else { first } }
+            i -= 1
+        }
+    }
+
+    pub fn is_match(self, mut cache: Cache, bytes: [u8], from: usize = 0) -> bool {
+        if from > bytes.len { return false }
+        if self.exact && self.prefix is Some(f) { return f.next(bytes, from) is Some(_) }
+        if self.inner is Some(f) && f.next(bytes, from) is None { return false }
+        self.run_forward(mut cache, bytes, from, Run {
+            searching: true,
+            earliest: true,
+            filter: true
+        }) is Some(_)
+    }
+
+    pub fn find(self, mut cache: Cache, bytes: [u8], from: usize = 0) -> Option<(usize, usize)> {
+        if from > bytes.len { return None }
+        if self.exact && self.prefix is Some(f) {
+            cache.reached_end = true
+            let (at, which) = f.next(bytes, from)?
+            return Some((at, at + f.len_of(which)))
+        }
+        let end = self.run_forward(mut cache, bytes, from, Run {
+            searching: true,
+            earliest: false,
+            filter: true
+        })?
+        if self.width is Some(n) { return Some((end - n, end)) }
+        let start = self.run_backward(mut cache, bytes, end, from)?
+        Some((start, end))
+    }
+
+    pub fn match_at(self, mut cache: Cache, bytes: [u8], from: usize) -> Option<usize> {
+        if from > bytes.len { return None }
+        self.run_forward(mut cache, bytes, from, Run {
+            searching: false,
+            earliest: false,
+            filter: false
+        })
+    }
+
+    pub fn find_groups(
+        self,
+        mut cache: Cache,
+        bytes: [u8],
+        from: usize,
+        mut slots: [usize]
+    ) -> bool {
+        let Some((start, end)) = self.find(mut cache, bytes, from) else { return false }
+        if self.groups is Some(program) {
+            if cache.walkers.len > 0 {
+                return cache.walkers[0].fill(program, bytes, start, end, mut slots)
+            }
+        }
+        slots.fill(usize.MAX)
+        if slots.len > 1 {
+            slots[0] = start
+            slots[1] = end
+        }
+        true
+    }
+
+    pub fn find_line(
+        self,
+        mut cache: Cache,
+        bytes: [u8],
+        from: usize = 0
+    ) -> Option<(usize, usize)> {
+        if from >= bytes.len { return None }
+        if self.exact && self.prefix is Some(f) {
+            let (at, _) = f.next(bytes, from)?
+            return Some(self.line_around(bytes, from, at))
+        }
+        var at = from
+        let finder = self.line_filter()
+        let is_inner = self.inner is Some(_)
+        if finder is Some(f) {
+            var (tries, skipped) = (0usize, 0usize)
+            while at < bytes.len {
+                let (place, _) = f.next(bytes, at)?
+                let (start, end) = self.line_around(bytes, at, place)
+                tries += 1
+                skipped += place - at
+                let found = self.run_forward(
+                    mut cache,
+                    self.text_of_line(bytes[start..end]),
+                    if is_inner { 0 } else { place - start },
+                    Run { searching: true, earliest: true, filter: false }
+                )
+                if found is Some(_) { return Some((start, end)) }
+                at = end + 1
+                if tries >= 16 && skipped < tries * 64 { break }
+            }
+            if at >= bytes.len { return None }
+        }
+        let place = self.run_forward(mut cache, bytes, at, Run {
+            searching: true,
+            earliest: true,
+            filter: finder is None
+        })?
+        if place == bytes.len && bytes[place - 1] == self.line_end { return None }
+        Some(self.line_around(bytes, at, place))
+    }
+
+    fn text_of_line(self, line: [u8]) -> [u8] {
+        if self.crlf && line.len > 0 && line[line.len - 1] == 13 {
+            line[..line.len - 1]
+        } else {
+            line
+        }
+    }
+
+    fn line_around(self, bytes: [u8], floor: usize, at: usize) -> (usize, usize) {
+        let start = match last_byte(bytes, floor, at, self.line_end) {
+            Some(i) => i + 1
+            None => floor
+        }
+        let end = match bytes[at..].find(self.line_end) {
+            Some(i) => at + i
+            None => bytes.len
+        }
+        (start, end)
+    }
+}
+
+fn last_byte(bytes: [u8], from: usize, to: usize, wanted: u8) -> Option<usize> {
+    let p = slice_ptr(bytes)
+    let all: Simd<u8, 32> = simd_splat(wanted)
+    if from > to || to > bytes.len { return None }
+    var i = to
+    while i - from >= 32 {
+        i -= 32
+        let hits = simd_mask(simd_eq(simd_load<u8, 32>(p.add(i)), all))
+        if hits != 0 { return Some(i + 31 - hits.leading_zeros() as usize) }
+    }
+    while i > from {
+        i -= 1
+        if bytes[i] == wanted { return Some(i) }
+    }
+    None
+}
+
+impl Cache {
+    pub fn reached_end(self) -> bool { self.reached_end }
+    pub fn flushes(self) -> usize { self.forward.flushes + self.backward.flushes }
+}
+
+fn agree(text: str, options: Options, input: [u8], matcher: Matcher, mut cache: Cache)
+    needs Alloc
+{
+    let (found, right) = (all_found(matcher, mut cache, input), all_slowly(matcher, input))
+    if found != right {
+        panic("{text} in {str.from_utf8(input):?} {input:?}: {found:?} instead of {right:?}")
+    }
+    if matcher.is_match(mut cache, input) != (right.len > 0) { panic("is_match: {text} {input:?}") }
+}
+
+fn all_found(matcher: Matcher, mut cache: Cache, input: [u8]) -> Vec<(usize, usize)>
+    needs Alloc
+{
+    var found: Vec<(usize, usize)> = []
+    var at = 0usize
+    while matcher.find(mut cache, input, at) is Some((start, end)) {
+        found.push((start, end))
+        at = if end > at { end } else { at + 1 }
+    }
+    found
+}
+
+fn all_slowly(matcher: Matcher, input: [u8]) -> Vec<(usize, usize)>
+    needs Alloc
+{
+    var walker = Walker.new(matcher.forward)
+    var found: Vec<(usize, usize)> = []
+    var at = 0usize
+    while at <= input.len {
+        var next: Option<(usize, usize)> = None
+        for start in at..=input.len {
+            if walker.first_end(matcher.forward, input, start, matcher.longest) is Some(end) {
+                next = Some((start, end))
+                break
+            }
+        }
+        let (start, end) = next else { break }
+        found.push((start, end))
+        at = if end > at { end } else { at + 1 }
+    }
+    found
+}
+
+fn random_pattern(depth: u32, mut out: String)
+    needs Alloc, Rand
+{
+    let choice = Rand.below(if depth == 0 { 8 } else { 16 })
+    match choice {
+        0..=3 => out.push((b'a' + Rand.below(3) as u8) as char)
+        4 => out.push_str(
+            ["[ab]", "[^a]", ".", "[b-c]", "\\w", "é", "[é-ü]", "\\W"][Rand.below(8) as usize]
+        )
+        5 => out.push_str(
+            ["^", "$", "\\b", "\\B", "\\<", "\\>", "(?m:^)", "(?m:$)"][Rand.below(8) as usize]
+        )
+        6 => out.push_str(["ab", "abc", "ca", "bb", " a"][Rand.below(5) as usize])
+        7 => out.push_str("()")
+        8 | 9 => {
+            out.push_str("(?:")
+            random_pattern(depth - 1, mut out)
+            out.push('|')
+            random_pattern(depth - 1, mut out)
+            out.push(')')
+        }
+        10 | 11 => {
+            out.push('(')
+            random_pattern(depth - 1, mut out)
+            out.push(')')
+            out.push_str(
+                ["*", "+", "?", "*?", "+?", "??", r"{2}", r"{1,2}", r"{0,2}?", r"{2,}"][Rand.below(
+                    10
+                ) as usize]
+            )
+        }
+        _ => {
+            random_pattern(depth - 1, mut out)
+            random_pattern(depth - 1, mut out)
+        }
+    }
+}
+
+fn random_text(limit: u64) -> String
+    needs Alloc, Rand
+    requires limit > 0
+{
+    var out = String.new()
+    for _ in 0..Rand.below(limit) {
+        out.push_str(
+            ["a", "b", "c", "a", "b", " ", "\n", "é", "_", "ß", "€", "ab", "\r\n", "A"][Rand.below(
+                14
+            ) as usize]
+        )
+    }
+    out
+}
+
+fn compare_at_random(seed: u64, rounds: usize) {
+    provide Rand = Random.new(seed)
+    for _ in 0..rounds {
+        provide Alloc = Arena.new(65536)
+        var text = String.new()
+        random_pattern(4, mut text)
+        let options = Options {
+            longest: Rand.below(3) == 0
+            ignore_case: Rand.below(4) == 0
+            unicode: Rand.below(5) != 0
+            multi_line: Rand.below(4) == 0
+            crlf: Rand.below(6) == 0
+            whole: match Rand.below(10) { 0 => Words, 1 => Lines, _ => Anywhere }
+        }
+        let matcher = Matcher.new(text, options) else { continue }
+        var cache = matcher.cache()
+        for _ in 0..12 {
+            let input = random_text(if Rand.below(4) == 0 { 200 } else { 30 })
+            agree(text, options, input.bytes(), matcher, mut cache)
+        }
+        var broken = random_text(20).into_bytes()
+        for _ in 0..3 {
+            if broken.len > 0 {
+                broken[Rand.below(broken.len as u64) as usize] = Rand.below(256) as u8
+            }
+        }
+        agree(text, options, broken, matcher, mut cache)
+        if !options.crlf {
+            compare_lines(text, Options { multi_line: true, line_end: Some(10), ..options })
+        }
+    }
+}
+
+fn compare_lines(text: str, options: Options)
+    needs Alloc, Rand
+{
+    let matcher = Matcher.new(text, options) else { return }
+    var cache = matcher.cache()
+    for _ in 0..4 {
+        let input = random_text(300)
+        var walker = Walker.new(matcher.forward)
+        var at = 0usize
+        while at < input.len {
+            let end = match input.bytes()[at..].find(10) {
+                Some(i) => at + i
+                None => input.len
+            }
+            var right = false
+            let line = matcher.text_of_line(input[at..end].bytes())
+            for start in 0..=line.len {
+                if walker.first_end(matcher.forward, line, start, false) is Some(_) {
+                    right = true
+                    break
+                }
+            }
+            let found = matcher.find_line(mut cache, input.bytes(), at)
+            if (found == Some((at, end))) != right {
+                panic("line {at}..{end}: {text} {options.crlf} {options.whole:?} in {input:?}: {found:?}")
+            }
+            at = end + 1
+        }
+    }
+}
+
+test "matches are those of a slow search" { compare_at_random(1, 300) }
+
+fn found(text: str, input: str, options: Options = Options {}) -> String
+    needs Alloc
+    fails PatternError
+{
+    let matcher = Matcher.new(text, options)?
+    var cache = matcher.cache()
+    let all: Vec<str> =
+        all_found(matcher, mut cache, input.bytes()).iter().map(|(a, b)| input[a..b]).collect()
+    all.join("|")
+}
+
+test "what is found" {
+    expect found("a+b?", "aab ab b a")? == "aab|ab|a"
+    expect found("ab|abc", "abc")? == "ab" &&
+        found("ab|abc", "abc", Options { longest: true })? == "abc"
+    expect found(r"\bfn\b", "fn afn fnä fn")? == "fn|fn"
+    expect found(r"\w+", "Grüße, Welt")? == "Grüße|Welt"
+    expect found("(?i)STRASSE|größe", "strasse GRÖßE")? == "strasse|GRÖßE"
+    expect found(r"[0-9]{4}-[0-9]{2}", "on 2026-12-22")? == "2026-12"
+    expect found("foo|bar|quux", "a bar, a foo and a quux")? == "bar|foo|quux"
+    expect found("^b", "ab")? == "" && found("(?m)^b$", "a\nb\nc")? == "b"
+}
+
+test "groups" {
+    let matcher = Matcher.new(r"(?P<y>\d+)-(\d+)|(x)", Options { groups: true })?
+    var cache = matcher.cache()
+    var slots = [0usize; 8]
+    expect matcher.find_groups(mut cache, b"on 2026-12", 0, mut slots)
+    expect slots == [3, 10, 3, 7, 8, 10, usize.MAX, usize.MAX]
+    expect matcher.group_named("y") == Some(1) && matcher.group_count() == 4
+    expect !matcher.find_groups(mut cache, b"on", 0, mut slots)
+}
+
+test "lines" {
+    for (text, lines) in [
+        ("beta", "beta 42|beta"),
+        ("^beta$", "beta"),
+        ("[0-9]+", "beta 42"),
+        ("a$", "alpha|beta"),
+        ("^$", ""),
+        (r"ma\s\w+y$", "gamma ray"),
+        ("ray.", "-")
+    ] {
+        let input = "alpha\nbeta 42\n\ngamma ray\nbeta"
+        let matcher = Matcher.new(text, Options { multi_line: true, line_end: Some(10) })?
+        var cache = matcher.cache()
+        var got: Vec<str> = []
+        var at = 0usize
+        while matcher.find_line(mut cache, input.bytes(), at) is Some((start, end)) {
+            got.push(input[start..end])
+            at = end + 1
+        }
+        expect (if got.is_empty() { "-".to_string() } else { got.join("|") }) == lines
+    }
+}
+
+test "the end of the text is told" {
+    let matcher = Matcher.new("ab*")?
+    var cache = matcher.cache()
+    expect matcher.find(mut cache, b"xabb", 0) == Some((1, 4)) && cache.reached_end()
+    expect matcher.find(mut cache, b"xabbc", 0) == Some((1, 4)) && !cache.reached_end()
+}
+
+test "a small cache is emptied and goes on" {
+    let matcher = Matcher.new(r"[ab]*a[ab]{12}c", Options { memory: 65536 })?
+    var cache = matcher.cache()
+    provide Rand = Random.new(3)
+    var input: Vec<u8> = []
+    for _ in 0..100000 { input.push(b'a' + Rand.below(2) as u8) }
+    expect matcher.find(mut cache, input, 0) is None
+    expect cache.flushes() > 3
+    input[90000] = b'a'
+    input[90013] = b'c'
+    expect matcher.find(mut cache, input, 0) == Some((0, 90014))
+}
