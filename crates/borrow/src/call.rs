@@ -237,7 +237,7 @@ impl<'a> Checker<'a> {
             }
         }
     }
-    fn check_shared_by_threads(&mut self, targs: Tys, span: Span) {
+    pub fn check_shared_by_threads(&mut self, targs: Tys, span: Span) {
         let mut seen = vec![];
         let mut work: Vec<(Ty, LocalId)> = targs.iter().map(|t| (*t, LocalId::NONE)).collect();
         while let Some((t, holder)) = work.pop() {

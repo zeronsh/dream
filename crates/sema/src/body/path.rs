@@ -308,6 +308,21 @@ impl<'a> Fcx<'a> {
             return self.error(span);
         }
         let sig = &self.cx.p.fns[&d];
+        let borrows_callback = |t: Ty| {
+            let bound = match t.kind() {
+                TyKind::Param(i, _) => match sig.generics.params[i as usize].kind {
+                    GenericKind::Implicit(b) => b,
+                    _ => t,
+                },
+                _ => t,
+            };
+            matches!(bound.kind(), TyKind::Fn(f) if f.kind != FnKind::Owned)
+        };
+        if sig.params.iter().any(|q| borrows_callback(q.ty)) {
+            let name = self.cx.name(d);
+            self.diags.push(Diag::error("E0212", span, format!("`{name}` takes a borrowed callback, so it can be called but not used as a value")).note(format!("write a closure that calls it: `|..| {name}(..)`")));
+            return self.error(span);
+        }
         let mut inst = self.fresh_args(&sig.generics);
         self.explicit_args(d, sig, &mut inst, targs, span);
         let ps: Vec<(Mode, Ty)> = sig.params.iter().map(|p| (p.mode, p.ty.subst(&inst))).collect();

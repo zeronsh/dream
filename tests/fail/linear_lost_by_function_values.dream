@@ -1,0 +1,17 @@
+linear struct Ticket { id: u32 }
+
+fn forget<T>(move x: T) {}
+fn hand_back<T>(move x: T) -> T { x }
+fn finish(move t: Ticket) { let Ticket { .. } = move t }
+fn call<T>(f: fn(move T), move x: T) { f(move x) }
+
+fn main() {
+    let lost: fn(move Ticket) = forget
+    lost(Ticket { id: 1 })
+    let kept: fn(move Ticket) -> Ticket = hand_back
+    finish(kept(Ticket { id: 2 }))
+    call(forget, Ticket { id: 3 })
+    call(finish, Ticket { id: 4 })
+    let harmless: fn(move u32) = forget
+    harmless(5)
+}

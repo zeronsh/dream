@@ -15,7 +15,16 @@ impl<'a> Checker<'a> {
         match x.kind {
             ExprKind::Error | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) => Val::NONE,
             ExprKind::Const(..) if !self.is_copy(x.ty) => self.place_value(e),
-            ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::FnItem(..) | ExprKind::Quant { .. } | ExprKind::Old(_) => Val::NONE,
+            ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::Quant { .. } | ExprKind::Old(_) => Val::NONE,
+            ExprKind::FnItem(def, args) => {
+                let of_trait = self.p.traits.contains_key(&self.p.defs[def].parent);
+                let callee = if of_trait { Callee::Trait { method: def, self_ty: args[0], args } } else { Callee::Fn { def, args } };
+                self.check_linear_arguments(callee, x.span);
+                if self.p.sig(def).callbacks == Callbacks::Parallel {
+                    self.check_shared_by_threads(args, x.span);
+                }
+                Val::NONE
+            }
             ExprKind::Comptime(e) => {
                 self.expr(e);
                 Val::NONE

@@ -1,0 +1,25 @@
+use std.thread.par_ranges
+
+@overlapping
+fn both(f: fn(), g: fn())
+    needs Io
+{
+    f()
+    g()
+}
+fn thrice(f: fn(u32)) { for i in 0..3u32 { f(i) } }
+fn kept(f: move fn(u32) -> u32) -> u32 { f(1) }
+
+fn main()
+    needs Out, Io
+{
+    let all = par_ranges
+    let two = both
+    let some = [thrice]
+    let one = kept
+    var n = 0usize
+    all(1000000, 10, |a, b| { n += b - a })
+    two(|| { n += 1 }, || { n = 0 })
+    some[0](|i| { n += 1 })
+    thrice(|i| { n += 1 })
+}

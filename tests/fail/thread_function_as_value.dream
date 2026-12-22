@@ -1,0 +1,16 @@
+trait Look { fn look(self, i: u32) }
+impl Look for Channel<u32> { fn look(self, i: u32) { let n = self.len } }
+impl Look for u32 { fn look(self, i: u32) {} }
+
+@parallel
+fn everywhere<T: Look>(x: T) { [1u32, 2, 3].par_each(|i| x.look(i)) }
+
+fn main()
+    needs Alloc
+{
+    let c = Channel<u32>.new(5)
+    let shared: fn(Channel<u32>) = everywhere
+    shared(c)
+    let fine: fn(u32) = everywhere
+    fine(1)
+}
