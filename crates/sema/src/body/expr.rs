@@ -183,6 +183,7 @@ impl<'a> Fcx<'a> {
                     return self.push(ExprKind::Error, Ty::UNIT, span);
                 }
                 let v = self.expr_to(x, item);
+                self.yields += 1;
                 self.push(ExprKind::Yield(v), Ty::UNIT, span)
             }
             E::Propagate(x) => self.propagate_expr(x, want, span),
@@ -1063,7 +1064,26 @@ impl<'a> Fcx<'a> {
         let ty = if owned && !scratch { Ty::adt(self.cx.lang.string, &[]) } else { Ty::STR };
         let e = self.push(ExprKind::Interp { parts, scratch }, ty, span);
         self.interps.push(e);
+        if scratch {
+            let alloc = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
+            self.open_text.push((e, self.services.contains(&alloc)));
+        }
         e
+    }
+    pub fn end_text(&mut self, (from, yields): (usize, u32)) {
+        if yields == self.yields {
+            self.open_text.truncate(from);
+            return;
+        }
+        for (e, can_allocate) in self.open_text.split_off(from) {
+            let ExprKind::Interp { scratch, .. } = &mut self.body.exprs[e].kind else { continue };
+            *scratch = false;
+            if !can_allocate {
+                let services = std::mem::take(&mut self.services);
+                self.need_alloc(self.body.exprs[e].span, "text in a statement that yields");
+                self.services = services;
+            }
+        }
     }
 
     fn struct_lit(&mut self, path: ast::Path, fields: List<ast::FieldInit>, base: ast::ExprId, want: Ty, span: Span, e: ast::ExprId) -> ExprId {

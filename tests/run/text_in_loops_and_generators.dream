@@ -1,0 +1,63 @@
+fn same(text: str) -> str {
+    text
+}
+
+fn word(text: str, n: u32) -> Option<str> {
+    if n > 3 { return None }
+    Some(text)
+}
+
+fn length(text: str, extra: u32) -> u32 {
+    text.len as u32 * 100 + extra
+}
+
+fn numbers(n: u32) -> Iter<u32>
+    needs Alloc
+{
+    for part in same("{n},{n + 1},{n + 2}").split(',') { yield part.to_u32() else { 0 } }
+}
+
+fn lengths(n: u32) -> Iter<u32>
+    needs Alloc
+{
+    yield length({ yield 1; "{n}" }, 2)
+    while length("{n}", 5) > 100 { yield 7; break }
+    match length("{n}", 5) { k => { yield k } }
+    if n > 100 { length("{n}", 1) } else { yield 8 }
+}
+
+fn line(a: str, n: Option<u32>, b: str)
+    needs Out
+{
+    Out.println("{a} {n:?} {b}")
+}
+
+fn measured(n: u32) -> u32 {
+    length("{n}{n}", 1)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var n = 0u32
+    while word("{n + 100}-{n}", n) is Some(text) {
+        n += 1
+        if n == 2 { continue }
+        Out.println("{n}={text}={text}")
+    }
+    while word("{n * 2}", n - 2) is Some(text) && text.len > 0 {
+        n += 1
+        Out.println("{n}:{text}")
+        if n == 5 { break }
+    }
+    var some = numbers(100)
+    var others = numbers(700)
+    for i in 0..3u32 { Out.println("{i}: {some.next():?} {others.next():?}") }
+    let x = 12345u32
+    var it = lengths(77)
+    it.next()
+    for _ in 0..4u32 { line("{x}", it.next(), "{x + 1}") }
+    var sum = 0u64
+    for i in 0..100000u32 { sum += measured(i) as u64 }
+    Out.println("{sum}")
+}

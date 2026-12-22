@@ -19,6 +19,7 @@ const HUGE_THRESHOLD: usize = 4194304
 const PENDING_WORD: usize = 7
 const TEST_WORD: usize = 9
 const ENTRY_STACK_WORD: usize = 10
+const SCRATCH_START_WORD: usize = 11
 
 @lang("rt.exit")
 pub fn exit(code: i32) -> never {
@@ -110,6 +111,7 @@ pub fn args() -> [str] {
     let scratch = thread_ptr().add(1)
     let list = int_to_ptr<str>((scratch.load() + 15) & ~15)
     scratch.store(list.address() + count * 16)
+    thread_ptr().add(SCRATCH_START_WORD).store(list.address() + count * 16)
     for i in 0..count { list.add(i).store(c_str(stack.add(i + 1).load())) }
     slice_from_raw(list, count)
 }

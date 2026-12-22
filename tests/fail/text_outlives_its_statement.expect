@@ -1,0 +1,45 @@
+error[E0502]: `last` points into memory that no longer exists
+  --> tests/fail/text_outlives_its_statement.dream:23:26
+   |
+23 |         Out.println("{n}{last}")
+   |                          ^^^^
+...
+26 |         last = same("{n + 1000}")
+   |         -------------------------
+   |         |           |
+   |         |           `last` points into `this temporary value` since here
+   |         the interpolated text is freed at the end of this statement
+   = bind the text with `let` first, or store it with `.to_string()`
+
+error[E0502]: `last` points into memory that no longer exists
+  --> tests/fail/text_outlives_its_statement.dream:36:26
+   |
+36 |         Out.println("{n}{last}")
+   |                          ^^^^
+37 |         n += 1
+38 |         last = same("{n + 1000}")
+   |         -------------------------
+   |         |           |
+   |         |           `last` points into `this temporary value` since here
+   |         the interpolated text is freed at the end of this statement
+   = bind the text with `let` first, or store it with `.to_string()`
+
+error[E0502]: `last` points into memory that no longer exists
+  --> tests/fail/text_outlives_its_statement.dream:48:26
+   |
+47 |     while same("{n + 1000}") is text && n < 4 {
+   |                ------------ `last` points into `this temporary value` since here
+48 |         Out.println("{n}{last}")
+   |                          ^^^^
+   = bind the text with `let` first, or store it with `.to_string()`
+
+error[E0504]: the loop would point into `this temporary value`, which ends here
+  --> tests/fail/text_outlives_its_statement.dream:57:17
+   |
+57 |     show(loop { break same("{n + 2000}") }, same("{n + 3000}"))
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^
+   |                            |
+   |                            borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+4 errors; `dream explain E0502` tells more

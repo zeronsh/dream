@@ -1,0 +1,9 @@
+error[E0300]: text in a statement that yields allocates, which needs the service `Alloc`
+  --> tests/fail/text_in_a_statement_that_yields.dream:10:22
+   |
+ 9 | fn lengths(n: u32) -> Iter<u32> {
+   |    ------- add `needs Alloc` to this function, or `provide Alloc = ..` before the call
+10 |     for word in same("{n} {n + 1}").split(' ') { yield word.len as u32 }
+   |                      ^^^^^^^^^^^^^
+
+1 error; `dream explain E0300` tells more

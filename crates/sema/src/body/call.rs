@@ -891,7 +891,9 @@ impl<'a> Fcx<'a> {
         self.end_closure(id, kind, ps, v, span)
     }
     fn closure_body(&mut self, body: ast::ExprId, ret: Ty) -> ExprId {
+        let text = self.open_text.len();
         let v = self.expr(body, ret);
+        self.open_text.truncate(text);
         let t = self.shallow_ty(v);
         if t == Ty::NEVER && self.s.infer.kind(ret) == Some(Kind::Any) && self.s.infer.shallow(ret) == ret {
             return v;

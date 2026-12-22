@@ -1,0 +1,19 @@
+fn same(text: str) -> str {
+    text
+}
+
+fn length(text: str, extra: u32) -> u32 {
+    text.len as u32 + extra
+}
+
+fn lengths(n: u32) -> Iter<u32> {
+    for word in same("{n} {n + 1}").split(' ') { yield word.len as u32 }
+    yield length("{n}", { yield 1; 2 })
+    yield length({ yield 3; "a" }, length("{n}", 4))
+}
+
+fn main()
+    needs Out
+{
+    for n in lengths(5) { Out.println("{n}") }
+}

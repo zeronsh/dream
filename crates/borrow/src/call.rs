@@ -782,6 +782,7 @@ impl<'a> Checker<'a> {
                 scope: self.scopes.len() as u32,
                 pending: self.pending.len() as u32,
                 log: std::mem::take(&mut log),
+                scratch: self.scratch.len() as u32,
                 returns: None,
                 value: Val::NONE,
                 error: Val::NONE,
@@ -818,6 +819,7 @@ impl<'a> Checker<'a> {
             self.reach = false;
             self.close(Span::NONE);
             let r = self.runs.pop().unwrap();
+            self.scratch.truncate(r.scratch as usize);
             log = r.log;
             value = self.join(value, r.value);
             error = self.join(error, r.error);

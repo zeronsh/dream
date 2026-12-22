@@ -63,6 +63,7 @@ pub struct Loop {
     pub mark: Mark,
     pub scope: u32,
     pub pending: u32,
+    pub scratch: u32,
     pub breaks: Option<Delta>,
     pub continues: Option<Delta>,
     pub value: Val,
@@ -78,6 +79,7 @@ pub struct Run {
     pub scope: u32,
     pub pending: u32,
     pub log: Vec<(u32, Path, bool)>,
+    pub scratch: u32,
     pub returns: Option<Delta>,
     pub value: Val,
     pub error: Val,
@@ -266,6 +268,16 @@ impl<'a> Checker<'a> {
         };
         if scratch { self.scratch.push(r) } else { self.locals.push(r) }
         r
+    }
+
+    pub fn free_text(&mut self, from: usize, span: Span) {
+        for i in from..self.scratch.len() {
+            self.kill(self.scratch[i], Path::ROOT, Death::StatementEnd, span);
+        }
+    }
+    pub fn end_text(&mut self, from: usize, span: Span) {
+        self.free_text(from, span);
+        self.scratch.truncate(from);
     }
 
     pub fn borrow(&mut self, pl: &Place, exclusive: bool) -> Set {

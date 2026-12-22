@@ -286,21 +286,22 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.loop_begin();
                 let cont = self.b.join(0);
                 let enter = self.b.join(0);
-                if self.uses_scratch(cond) {
+                let start = self.uses_scratch(cond).then(|| self.scratch_mark());
+                if let Some(start) = start {
                     let leave = self.b.join(0);
-                    let mark = self.scratch_mark();
                     self.cond(cond, enter, leave);
                     self.b.seal(leave);
-                    self.release_scratch(mark);
+                    self.release_scratch(start);
                     self.b.goto(brk, &[]);
-                    self.b.seal(enter);
-                    self.release_scratch(mark);
                 } else {
                     self.cond(cond, enter, brk);
-                    self.b.seal(enter);
                 }
+                self.b.seal(enter);
                 self.scopes.push(Scope::Loop { frame: self.fr, id, brk: Some(brk), cont: Some(cont), dst: None, lay: l });
+                let depth = self.scopes.len();
+                self.scopes.extend(start.map(|start| Scope::Scratch { start }));
                 self.with_scratch(inner, |s| s.eval(inner, None));
+                self.close_scopes(depth);
                 self.b.goto(cont, &[]);
                 self.scopes.pop();
                 self.b.seal(cont);
@@ -800,7 +801,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.enter(s.span);
             self.stmt(s);
         }
-        let mut r = if tail.is_some() && !self.b.dead() { if self.lay_of(tail).zero() { self.with_scratch(tail, |s| s.eval(tail, d)) } else { self.eval(tail, d) } } else if self.b.dead() { self.dead_place(l) } else { Self::unit() };
+        let mut r = if tail.is_some() && !self.b.dead() { if self.lay_of(tail).zero() || scan::holds_no_text(body.exprs[tail].ty) { self.with_scratch(tail, |s| s.eval(tail, d)) } else { self.eval(tail, d) } } else if self.b.dead() { self.dead_place(l) } else { Self::unit() };
         if self.scopes.len() > depth {
             if !self.b.dead() {
                 r = self.settle(r, l);

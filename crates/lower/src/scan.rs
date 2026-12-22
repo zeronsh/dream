@@ -204,9 +204,6 @@ impl Scan<'_> {
             self.lend(init);
         }
     }
-    fn holds_no_text(&self, e: ExprId) -> bool {
-        matches!(self.b.exprs[e].ty.kind(), TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never | TyKind::Tuple([]))
-    }
     fn expr(&mut self, e: ExprId) -> bool {
         let text = self.visit(e);
         if text {
@@ -239,7 +236,7 @@ impl Scan<'_> {
                         self.provides.push((service, b.locals[handler].ty));
                     }
                 }
-                let text = tail.is_some() && self.expr(tail) && !self.holds_no_text(tail);
+                let text = tail.is_some() && self.expr(tail) && !holds_no_text(b.exprs[tail].ty);
                 self.provides.truncate(depth);
                 return text;
             }
@@ -327,6 +324,9 @@ impl Scan<'_> {
         }
         self.all(e)
     }
+}
+pub fn holds_no_text(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never | TyKind::Tuple([]))
 }
 fn strip(b: &Body, e: ExprId) -> ExprKind {
     match b.exprs[e].kind {

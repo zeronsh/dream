@@ -34,13 +34,15 @@ impl<'a> Fcx<'a> {
         let mut out = vec![];
         let mut diverges = false;
         for s in &self.ast.stmts[stmts] {
-            let from = out.len();
+            let (from, text) = (out.len(), (self.open_text.len(), self.yields));
             self.stmt(s, &mut out);
+            self.end_text(text);
             diverges |= out[from..].iter().any(|s| self.stmt_diverges(s));
         }
         let mut t = NO;
         let mut end = ExprId::NONE;
         if tail.is_some() {
+            let text = (self.open_text.len(), self.yields);
             if want != NO && self.s.infer.shallow(want) == Ty::UNIT {
                 end = self.discard(tail);
             } else if exact {
@@ -49,6 +51,9 @@ impl<'a> Fcx<'a> {
                 end = self.expr(tail, want);
             }
             t = self.shallow_ty(end);
+            if t == Ty::UNIT {
+                self.end_text(text);
+            }
         }
         self.unbind(mark);
         self.services.truncate(services);

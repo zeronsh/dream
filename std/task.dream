@@ -64,6 +64,7 @@ struct Fiber {
     scratch_start: [usize; 2]
     kept: [usize; 2]
     kept_size: [usize; 2]
+    kept_room: [usize; 2]
 }
 
 const NOT_CUT: u32 = 0xffff_ffff
@@ -322,9 +323,8 @@ fn keep_scratch(at: usize) {
         addr_of(f.place().scratch_start).cast<usize>().add(i).store(start)
         let size = end - start
         if size > 0 {
-            let copy = map_memory(size)
-            int_to_ptr<u8>(copy).copy_from(int_to_ptr<u8>(start), size)
-            addr_of(f.place().kept).cast<usize>().add(i).store(copy)
+            if size > f.peek().kept_room[i] { make_room(at, i, size) }
+            int_to_ptr<u8>(f.peek().kept[i]).copy_from(int_to_ptr<u8>(start), size)
         }
         addr_of(f.place().kept_size).cast<usize>().add(i).store(size)
     }
@@ -335,10 +335,24 @@ fn restore_scratch(at: usize) {
     for i in 0..2usize {
         thread_ptr().add(1 + i * 5).store(f.peek().scratch[i])
         let size = f.peek().kept_size[i]
-        if size > 0 {
-            int_to_ptr<u8>(f.peek().scratch_start[i]).copy_from(int_to_ptr<u8>(f.peek().kept[i]), size)
-            unmap_memory(f.peek().kept[i], size)
-        }
+        if size > 0 { int_to_ptr<u8>(f.peek().scratch_start[i]).copy_from(int_to_ptr<u8>(f.peek().kept[i]), size) }
+    }
+}
+
+@cold
+fn make_room(at: usize, i: usize, size: usize) {
+    let f = fiber_at(at)
+    if f.peek().kept_room[i] > 0 { unmap_memory(f.peek().kept[i], f.peek().kept_room[i]) }
+    let room = (size + size / 2 + 4095) & ~4095
+    addr_of(f.place().kept).cast<usize>().add(i).store(map_memory(room))
+    addr_of(f.place().kept_room).cast<usize>().add(i).store(room)
+}
+
+fn drop_room(at: usize) {
+    let f = fiber_at(at)
+    for i in 0..2usize {
+        if f.peek().kept_room[i] > 0 { unmap_memory(f.peek().kept[i], f.peek().kept_room[i]) }
+        addr_of(f.place().kept_room).cast<usize>().add(i).store(0)
     }
 }
 
@@ -379,6 +393,7 @@ fn begin_with(group: ptr<Group>, code: usize, env: usize, need: usize, kept: usi
     int_to_ptr<u8>(at - room).copy_from(int_to_ptr<u8>(kept), kept_len)
     let f = fiber_at(at)
     let (word, other) = (thread_ptr().add(1).load(), thread_ptr().add(6).load())
+    let lent = fiber_at(current()).peek().scratch_start
     let head = if group.address() == 0 { 0 } else { group.peek().first }
     f.store(Fiber {
         stack_at: info_at - 64
@@ -399,9 +414,10 @@ fn begin_with(group: ptr<Group>, code: usize, env: usize, need: usize, kept: usi
         outcome: info_at
         memory
         scratch: [word, other]
-        scratch_start: [word, other]
+        scratch_start: [min(lent[0], word), min(lent[1], other)]
         kept: [0, 0]
         kept_size: [0, 0]
+        kept_room: [0, 0]
     })
     if head != 0 { addr_of(fiber_at(head).place().group_previous).store(at) }
     if group.address() != 0 {
@@ -439,6 +455,7 @@ fn enter_task(at: usize) -> usize {
         l.change(|mut s| s.wake_all(addr_of(group.place().waiting)))
     }
     let next_fiber = next_ready(l)
+    drop_room(at)
     l.change(|mut s| s.free_stack(f.peek().memory, f.peek().class))
     thread_ptr().add(CURRENT_WORD).store(next_fiber)
     switch_stack(addr_of(f.place().stack_at), fiber_at(next_fiber).peek().stack_at, 0)
@@ -782,7 +799,7 @@ pub struct TaskIo {
     active: bool = false
     before: [usize; 2] = [0, 0]
     tasks: Loop = Loop {}
-    root: Fiber = Fiber { stack_at: 0, next: 0, previous: 0, queue: 0, deadline: 0, left: 0, right: 0, up: 0, group_next: 0, group_previous: 0, cut: NOT_CUT, depth: 0, class: 0, finished: 0, waiter: 0, outcome: 0, memory: 0, scratch: [0, 0], scratch_start: [0, 0], kept: [0, 0], kept_size: [0, 0] }
+    root: Fiber = Fiber { stack_at: 0, next: 0, previous: 0, queue: 0, deadline: 0, left: 0, right: 0, up: 0, group_next: 0, group_previous: 0, cut: NOT_CUT, depth: 0, class: 0, finished: 0, waiter: 0, outcome: 0, memory: 0, scratch: [0, 0], scratch_start: [0, 0], kept: [0, 0], kept_size: [0, 0], kept_room: [0, 0] }
 }
 
 impl TaskIo {
@@ -805,7 +822,7 @@ impl TaskIo {
         if self.active { panic("tasks of one `Io` handler cannot be used while another one is running") }
         self.active = true
         self.before = [thread_ptr().add(LOOP_WORD).load(), thread_ptr().add(CURRENT_WORD).load()]
-        self.root.scratch_start = if self.before[0] == 0 { [thread_ptr().add(11).load(), thread_ptr().add(12).load()] } else { [thread_ptr().add(1).load(), thread_ptr().add(6).load()] }
+        self.root.scratch_start = if self.before[0] == 0 { [thread_ptr().add(11).load(), thread_ptr().add(12).load()] } else { fiber_at(self.before[1]).peek().scratch_start }
         thread_ptr().add(LOOP_WORD).store(addr_of(self.tasks).address())
         thread_ptr().add(CURRENT_WORD).store(addr_of(self.root).address())
         publish()
@@ -819,6 +836,7 @@ impl Release for TaskIo {
         thread_ptr().add(LOOP_WORD).store(self.before[0])
         thread_ptr().add(CURRENT_WORD).store(self.before[1])
         publish()
+        drop_room(addr_of(self.root).address())
         self.tasks.release()
     }
 }

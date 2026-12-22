@@ -1,0 +1,67 @@
+fn same(text: str) -> str {
+    text
+}
+
+fn thrice(f: fn()) {
+    f()
+    f()
+    f()
+}
+
+fn show(a: str, b: str)
+    needs Out
+{
+    Out.println("{a} {b}")
+}
+
+fn next_pass()
+    needs Out
+{
+    var last = ""
+    var n = 0u32
+    loop {
+        Out.println("{n}{last}")
+        n += 1
+        if n > 4 { break }
+        last = same("{n + 1000}")
+    }
+}
+
+fn next_run()
+    needs Out
+{
+    var last = ""
+    var n = 0u32
+    thrice(|| {
+        Out.println("{n}{last}")
+        n += 1
+        last = same("{n + 1000}")
+    })
+}
+
+fn kept_from_condition()
+    needs Out
+{
+    var last = ""
+    var n = 0u32
+    while same("{n + 1000}") is text && n < 4 {
+        Out.println("{n}{last}")
+        last = text
+        n += 1
+    }
+}
+
+fn broken_out(n: u32)
+    needs Out
+{
+    show(loop { break same("{n + 2000}") }, same("{n + 3000}"))
+}
+
+fn main()
+    needs Out
+{
+    next_pass()
+    next_run()
+    kept_from_condition()
+    broken_out(1)
+}

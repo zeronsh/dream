@@ -1,0 +1,64 @@
+use std.task.TaskIo
+use std.time.seconds
+
+fn first_and_sixth(text: str) -> usize
+    needs Io
+{
+    let task = Io.spawn(|| {
+        for _ in 0..3 { Io.yield() else {} }
+        text.bytes()[0] as usize * 1000 + text.bytes()[5] as usize
+    })
+    Io.wait(move task)
+}
+
+fn first(text: str) -> usize
+    needs Io
+{
+    Io.yield() else {}
+    text.bytes()[0] as usize
+}
+
+fn deeper(text: str, n: usize) -> usize
+    needs Io
+{
+    let task = Io.spawn(|| {
+        Io.yield() else {}
+        let below = if n == 0 { 0 } else { deeper("{text}{n}", n - 1) }
+        Io.yield() else {}
+        text.len + below + first(text)
+    })
+    Io.yield() else {}
+    Io.wait(move task)
+}
+
+fn beside() -> usize
+    needs Io
+{
+    var sum = 0usize
+    for i in 0..20usize { sum += first("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz{i}") }
+    sum
+}
+
+fn inner(text: str) -> usize {
+    provide Io = TaskIo.with_fake_time()
+    let noise = Io.spawn(|| beside())
+    let n = first_and_sixth(text) + first_and_sixth("{text}b")
+    Io.wait(move noise) + n
+}
+
+fn main(args: [str])
+    needs Io, Out
+{
+    let x = args.len + 5
+    let noise = Io.spawn(|| beside())
+    Out.println("{first_and_sixth("aaaaaaaaa{x}")}")
+    Out.println("{deeper("abc{x}", 4)}")
+    Out.println("{Io.wait(move noise)}")
+    let (a, b) = Io.both(|| { Io.yield() else {}; first_and_sixth("cccccccc{x}") }, || beside())
+    Out.println("{a} {b}")
+    let other = Io.spawn(|| beside())
+    Out.println("{inner("dddddddd{x}")}")
+    Out.println("{Io.wait(move other)} {args.len}")
+    let limit = Io.within(seconds(1), || first_and_sixth("eeeeeeee{x}")) else { None }
+    Out.println("{limit:?}")
+}

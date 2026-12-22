@@ -99,8 +99,13 @@ impl<'a> Checker<'a> {
             }),
             ExprKind::While { id, cond, body, .. } => self.run_loop(id, |c, m| {
                 c.open();
+                let from = c.scratch.len();
                 c.expr(cond);
+                let ended = c.s.state.mark();
+                c.free_text(from, c.span(cond));
                 let out = c.reach.then(|| c.s.state.capture(m));
+                c.s.state.undo(ended);
+                c.s.state.unmark();
                 c.expr(body);
                 c.close(Span::NONE);
                 out
@@ -392,7 +397,7 @@ impl<'a> Checker<'a> {
         for s in &self.b.stmts[stmts] {
             self.stmt(s);
         }
-        let v = if tail.is_some() { self.expr(tail) } else { Val::NONE };
+        let v = if tail.is_some() { self.tail(tail) } else { Val::NONE };
         if is_body || v.is_none() && !(tail.is_some() && self.is_linear(self.ty(tail))) {
             self.close(if tail.is_some() { self.span(tail) } else { Span::NONE });
             return v;
@@ -402,6 +407,14 @@ impl<'a> Checker<'a> {
         let op = self.pending.pop().unwrap();
         self.check_operand(&op);
         if op.poison != 0 { Val::NONE } else { v }
+    }
+    fn tail(&mut self, tail: ExprId) -> Val {
+        let from = self.scratch.len();
+        let v = self.expr(tail);
+        if self.props(self.ty(tail)) & props::SLOTS == 0 {
+            self.end_text(from, self.span(tail));
+        }
+        v
     }
     fn stmt(&mut self, s: &Stmt) {
         let base = self.scratch.len();
@@ -425,11 +438,7 @@ impl<'a> Checker<'a> {
             }
             StmtKind::Assume(_) => {}
         }
-        for i in base..self.scratch.len() {
-            let r = self.scratch[i];
-            self.kill(r, Path::ROOT, Death::StatementEnd, s.span);
-        }
-        self.scratch.truncate(base);
+        self.end_text(base, s.span);
     }
     pub fn discard(&mut self, e: ExprId) {
         if self.is_place(e) {
@@ -518,7 +527,9 @@ impl<'a> Checker<'a> {
                 let (e, at) = self.defers[d];
                 self.end_provides(at, kill, span);
                 let tail = self.defers.split_off(d);
+                let from = self.scratch.len();
                 self.discard(e);
+                self.end_text(from, self.span(e));
                 self.defers.extend(tail);
             }
             self.end_provides(s.provides, kill, span);
@@ -589,7 +600,7 @@ impl<'a> Checker<'a> {
 
     fn run_loop(&mut self, id: LoopId, mut once: impl FnMut(&mut Self, Mark) -> Option<Delta>) -> Val {
         if !self.reach {
-            self.loops.push(Loop { id, mark: Mark { trail: 0, born: 0 }, scope: self.scopes.len() as u32, pending: self.pending.len() as u32, breaks: None, continues: None, value: Val::NONE });
+            self.loops.push(Loop { id, mark: Mark { trail: 0, born: 0 }, scope: self.scopes.len() as u32, pending: self.pending.len() as u32, scratch: self.scratch.len() as u32, breaks: None, continues: None, value: Val::NONE });
             let m = self.s.state.mark();
             once(self, m);
             self.s.state.undo(m);
@@ -608,9 +619,10 @@ impl<'a> Checker<'a> {
         let mut grew_ever = false;
         let done = loop {
             let head = self.s.state.here(m);
-            self.loops.push(Loop { id, mark: head, scope: self.scopes.len() as u32, pending: self.pending.len() as u32, breaks: None, continues: None, value: Val::NONE });
+            self.loops.push(Loop { id, mark: head, scope: self.scopes.len() as u32, pending: self.pending.len() as u32, scratch: self.scratch.len() as u32, breaks: None, continues: None, value: Val::NONE });
             let exit = once(self, head);
             let l = self.loops.pop().unwrap();
+            self.end_text(l.scratch as usize, Span::NONE);
             let back = self.reach.then(|| self.s.state.capture(head));
             let back = self.s.state.merge(back, l.continues, &mut self.s.sets);
             self.s.state.undo(head);
@@ -644,8 +656,9 @@ impl<'a> Checker<'a> {
         let (scope, pending, mark) = (self.loops[i].scope as usize, self.loops[i].pending as usize, self.loops[i].mark);
         self.leave_scopes(scope, pending, true, span);
         if let Some(v) = value {
-            self.check_break_value(v, scope, span);
+            self.check_break_value(v, scope, self.loops[i].scratch as usize, span);
         }
+        self.free_text(self.loops[i].scratch as usize, span);
         let d = self.s.state.capture(mark);
         let l = &mut self.loops[i];
         match value {
@@ -657,12 +670,12 @@ impl<'a> Checker<'a> {
         }
         self.reach = false;
     }
-    fn check_break_value(&mut self, v: Val, scope: usize, span: Span) {
+    fn check_break_value(&mut self, v: Val, scope: usize, text: usize, span: Span) {
         let from = self.scopes.get(scope).map_or(self.locals.len(), |s| s.locals as usize);
         let all = v.all(&mut self.s.sets);
         let escaping = self.s.sets.get(all).iter().copied().find(|t| {
             let r = self.s.tokens.root(*t);
-            r != NOWHERE && self.kind_of(r) != Some(LocalKind::MutBorrow) && self.locals[from..].contains(&r)
+            r != NOWHERE && self.kind_of(r) != Some(LocalKind::MutBorrow) && (self.locals[from..].contains(&r) || self.scratch[text..].contains(&r))
         });
         if let Some(t) = escaping {
             self.report_escape(t, span, "the loop");
@@ -935,10 +948,11 @@ impl<'a> Checker<'a> {
                 }
             }
             Some(r) => {
-                let (scope, pending, mark) = (r.scope as usize, r.pending as usize, r.mark);
+                let (scope, pending, mark, text) = (r.scope as usize, r.pending as usize, r.mark, r.scratch as usize);
                 let v = self.without_copied_numbers(v, e);
                 self.check_closure_exit(v, e, failing);
                 self.leave_scopes(scope, pending, true, span);
+                self.free_text(text, span);
                 self.check_filled_params(span);
                 let d = self.s.state.capture(mark);
                 let r = self.runs.last_mut().unwrap();
