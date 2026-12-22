@@ -375,6 +375,8 @@ std.btree.close_gap: ready(ptr_add(items, index), 1)
 std.btree.open_gap: inside(items, index + 1)
 std.btree.open_gap: inside(ptr_add(items, index + 1), count - index)
 std.btree.open_gap: ready(ptr_add(items, index), count - index)
+std.bytes.copy_back: inside(source, k)
+std.bytes.copy_back: ready(ptr_add(source, k), N)
 std.checksum.by_tables: aligned(ptr_to_int(ptr_add(p, i)))
 std.checksum.by_words: aligned(ptr_to_int(ptr_add(p, i)))
 std.checksum.folded: aligned(ptr_to_int(ptr_add(p, i)))
@@ -2157,7 +2159,10 @@ std.walk.has_work: alone(ptr_peek(s).queue(i), 1)
 std.walk.has_work: ready(ptr_peek(s).queue(i), 1)
 std.walk.has_work: ready(s, 1)
 std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
+std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
+std.walk.judge: Vec keeps `ready(ptr, len)` when passed
 std.walk.judge: Vec keeps `ready(ptr, len)` when passed
 std.walk.judge: aligned(at)
 std.walk.judge: aligned(first)

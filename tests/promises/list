@@ -52,6 +52,8 @@ callback std.task.Io.spawn by tests/run/promises/linear_values_come_out_once.dre
 callback std.task.Tasks<E>.spawn by std/task.dream
 callback std.thread.par_ranges by std/thread.dream
 callback std.thread.par_workers by std/walk.dream
+checked std.bytes.copy_back by tests/promises/broken_requirements.dream
+checked std.bytes.copy_over by tests/promises/broken_requirements.dream
 checked std.http.Block.after by std/http.dream
 checked std.http.Block.put_at by std/http.dream
 checked std.http.Reply.status by tests/std/http.dream

@@ -234,6 +234,7 @@ pub struct Walk {
     ignore_files: [str] = []
     chosen: Option<view Rules> = None
     chosen_base: str = "."
+    file_names: Option<view Rules> = None
     max_depth: usize = usize.MAX
     max_size: u64 = u64.MAX
     follow: bool = false
@@ -802,6 +803,10 @@ fn judge(
     if result is Unknown && s.peek().explicit != 0 {
         result =
             int_to_ptr<Rules>(s.peek().explicit).peek().decide(without_here(path), name, folder)
+    }
+    if !folder && !(result is Ignored) && walk.file_names is Some(rules) {
+        let verdict = rules.choose(name, name, false)
+        if !(verdict is Unknown) { result = verdict }
     }
     if result is Unknown && !walk.hidden && name.len > 0 && name[0] == b'.' {
         result = Ignored
@@ -1423,7 +1428,7 @@ impl Walk {
             global: if global.is_empty() { 0 } else { addr_of(global).address() },
             explicit: if explicit.is_empty() { 0 } else { addr_of(explicit).address() },
             budget: (most_open * 3 / 4) as u32,
-            rules: self.chosen is Some(_) || !global.is_empty() || !explicit.is_empty(),
+            rules: self.chosen is Some(_) || self.file_names is Some(_) || !global.is_empty() || !explicit.is_empty(),
             pending: 0,
             padding: [0; 8],
             signal: 0,
@@ -1666,7 +1671,7 @@ impl Walk {
                     continue
                 }
             }
-            if self.max_size != u64.MAX && kind is File {
+            if self.max_size != u64.MAX && kind is File && depth > 0 {
                 if known {
                     let at = slice_ptr(place).address()
                     stat = describe(sys.HERE as isize, at, linked) catch { _ => Stat {} }

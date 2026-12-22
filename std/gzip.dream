@@ -1,0 +1,588 @@
+use std.checksum.from_base64
+use std.alloc.Alloc
+use std.bytes.{copy_back}
+use std.checksum.crc32_more
+use std.fmt.{Display, Fmt}
+use std.option.Option
+use std.vec.Vec
+
+const WINDOW: usize = 32768
+const ROOM: usize = 131072
+const SLACK: usize = 320
+const LITERAL_BITS: u32 = 11
+const DISTANCE_BITS: u32 = 8
+const LITERAL_SLOTS: usize = 4096
+const DISTANCE_SLOTS: usize = 1024
+
+const LITERAL: u32 = 0x80
+const PAIR: u32 = 0x40
+const SPECIAL: u32 = 0x2000
+const LONGER: u32 = 0x4000
+const END: u32 = 0x8000
+
+const LENGTH_BASE: [u16; 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+    163, 195, 227, 258
+]
+
+const LENGTH_EXTRA: [u8; 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
+]
+
+const DISTANCE_BASE: [u16; 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049,
+    3073, 4097, 6145, 8193, 12289, 16385, 24577
+]
+
+const DISTANCE_EXTRA: [u8; 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
+]
+
+const CODE_ORDER: [u8; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+pub enum GzipError {
+    NotGzip
+    Truncated
+    BadBlock
+    BadCode
+    BadDistance
+    BadChecksum
+}
+
+impl Display for GzipError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            NotGzip => out.write("not a gzip file")
+            Truncated => out.write("the gzip data ends too early")
+            BadBlock => out.write("invalid block in gzip data")
+            BadCode => out.write("invalid code in gzip data")
+            BadDistance => out.write("a copy in gzip data starts before the text")
+            BadChecksum => out.write("the checksum of the gzip data does not match")
+        }
+    }
+}
+
+@derive(Eq)
+enum Part {
+    Member
+    Block
+    Stored
+    Coded
+    Trailer
+    Done
+}
+
+struct Bits {
+    at: usize = 0
+    held: u64 = 0
+    count: u32 = 0
+}
+
+impl Bits {
+    @inline
+    fn refill(mut self, data: [u8]) {
+        if data.len - min(self.at, data.len) >= 8 {
+            self.held |= data.read<u64>(self.at) << (self.count & 63)
+            self.at += ((63 -% self.count) >> 3) as usize
+            self.count |= 56
+            return
+        }
+        while self.count <= 56 && self.at < data.len {
+            self.held |= (data[self.at] as u64) << self.count
+            self.at += 1
+            self.count += 8
+        }
+    }
+
+    @inline
+    fn drop(mut self, n: u32)
+        fails GzipError
+    {
+        if n > self.count { fail Truncated }
+        self.held >>= n & 63
+        self.count -= n
+    }
+
+    fn take(mut self, data: [u8], n: u32) -> u32
+        fails GzipError
+    {
+        if self.count < n { self.refill(data) }
+        let value = self.held as u32 & ((1u32 << (n & 31)) -% 1)
+        self.drop(n)?
+        value
+    }
+
+    fn to_byte(mut self) -> usize {
+        let start = self.at -| (self.count / 8) as usize
+        self.held = 0
+        self.count = 0
+        self.at = start
+        start
+    }
+}
+
+@inline
+fn low_bits(n: u32) -> u64 { (1u64 << (n & 63)) -% 1 }
+
+fn shape_of(symbol: usize, far: bool) -> u32 {
+    if far {
+        if symbol >= 30 { return SPECIAL }
+        return (DISTANCE_BASE[symbol] as u32) << 16 | DISTANCE_EXTRA[symbol] as u32
+    }
+    if symbol < 256 { return (symbol as u32) << 16 | LITERAL }
+    if symbol == 256 { return SPECIAL | END }
+    if symbol >= 286 { return SPECIAL }
+    (LENGTH_BASE[symbol - 257] as u32) << 16 | LENGTH_EXTRA[symbol - 257] as u32
+}
+
+fn build(lengths: [u8], mut table: [u32], first: u32, kind: u32)
+    fails GzipError
+{
+    var counts = [0u32; 16]
+    for len in lengths { counts[(len & 15) as usize] += 1 }
+    let used = lengths.len as u32 - counts[0]
+    counts[0] = 0
+    var next = [0u32; 16]
+    var left = 1i32
+    for len in 1..16usize {
+        left = left * 2 - counts[len] as i32
+        if left < 0 { fail BadCode }
+        next[len] = (next[len - 1] + counts[len - 1]) << 1
+    }
+    if left > 0 && (kind != 1 || used > 1) { fail BadCode }
+    let size = 1usize << (first & 15)
+    table[..size].fill(SPECIAL)
+    var longest = [0u8; 2048]
+    if lengths.iter().any(|len| len as u32 > first) {
+        var place = next
+        for len in lengths {
+            if len == 0 { continue }
+            let slot = (len & 15) as usize
+            let code = place[slot].reverse_bits() >> ((32 - len as u32) & 31)
+            place[slot] += 1
+            if len as u32 > first {
+                let root = code as usize & (size - 1) & 2047
+                longest[root] = max(longest[root], len)
+            }
+        }
+    }
+    var free = size
+    for (symbol, len) in lengths.iter().enumerate() {
+        if len == 0 { continue }
+        let slot = (len & 15) as usize
+        let code = (next[slot].reverse_bits() >> ((32 - len as u32) & 31)) as usize
+        next[slot] += 1
+        let shape = if kind == 2 { (symbol as u32) << 16 } else { shape_of(symbol, kind == 1) }
+        let bits = if shape & (LITERAL | SPECIAL) != 0 {
+            len as u32
+        } else {
+            (shape & 31) + len as u32
+        }
+        let entry = shape & ~31 | bits | if shape & LITERAL != 0 { 0 } else { (len as u32) << 8 }
+        if len as u32 <= first {
+            var at = code
+            while at < size {
+                table[at] = entry
+                at += 1usize << slot
+            }
+            continue
+        }
+        let root = code & (size - 1)
+        let extra = longest[root & 2047] as u32 - min(first, longest[root & 2047] as u32)
+        if table[root] & LONGER == 0 {
+            table[root] = (free as u32) << 16 | extra << 8 | SPECIAL | LONGER
+            if free + (1usize << (extra & 15)) > table.len { fail BadCode }
+            table[free..free + (1usize << (extra & 15))].fill(SPECIAL)
+            free += 1usize << (extra & 15)
+        }
+        var at = code >> (first & 15)
+        let base = (table[root] >> 16) as usize
+        while at < 1usize << (extra & 15) {
+            table[base + at] = entry
+            at += 1usize << ((slot as u32 - min(first, slot as u32)) & 15)
+        }
+    }
+    if kind == 0 {
+        for i in (0..size).rev() {
+            let one = table[i]
+            if one & LITERAL == 0 { continue }
+            let spent = one & 15
+            let two = table[i >> spent]
+            if two & LITERAL != 0 && two & PAIR == 0 && spent + (two & 15) <= first {
+                table[i] = one & 0x00ff_0000 |
+                    (two & 0x00ff_0000) << 8 |
+                    LITERAL |
+                    PAIR |
+                    (spent + (two & 15))
+            }
+        }
+    }
+}
+
+fn fixed_lengths() -> [u8; 288] {
+    var lengths = [8u8; 288]
+    for i in 144..256usize { lengths[i] = 9 }
+    for i in 256..280usize { lengths[i] = 7 }
+    lengths
+}
+
+const FIXED_LENGTHS: [u8; 288] = comptime fixed_lengths()
+
+pub struct Gunzip {
+    data: [u8]
+    bits: Bits = Bits {}
+    out: Vec<u8> = []
+    to: usize = 0
+    summed: usize = 0
+    part: Part = Member
+    last: bool = false
+    left: usize = 0
+    checksum: u32 = 0
+    size: u32 = 0
+    literals: Vec<u32> = []
+    distances: Vec<u32> = []
+    trouble: Option<GzipError> = None
+    given: usize = 0
+}
+
+pub fn is_gzip(data: [u8]) -> bool { data.len >= 3 && data[0] == 0x1f && data[1] == 0x8b }
+
+impl Gunzip {
+    pub fn new(data: [u8]) -> Gunzip
+        needs Alloc
+    {
+        Gunzip {
+            data
+            out: [0; WINDOW + ROOM + SLACK]
+            literals: [0; LITERAL_SLOTS]
+            distances: [0; DISTANCE_SLOTS]
+        }
+    }
+
+    pub fn next(mut self) -> [u8]
+        fails GzipError
+    {
+        if self.to > WINDOW {
+            self.out.copy_within(self.to - WINDOW, WINDOW, 0)
+            self.to = WINDOW
+            self.summed = WINDOW
+        }
+        let start = self.to
+        if self.trouble is Some(e) { fail e }
+        while !(self.part is Done) && self.to < WINDOW + ROOM {
+            self.step() catch {
+                e => {
+                    if self.to == start { fail e }
+                    self.trouble = Some(e)
+                    break
+                }
+            }
+        }
+        self.sum()
+        self.given = self.to
+        self.out[start..self.to]
+    }
+
+    pub fn read(mut self, mut into: [u8]) -> usize
+        fails GzipError
+    {
+        if self.given == self.to {
+            let n = self.next()?.len
+            self.given = self.to - n
+        }
+        let n = min(into.len, self.to - self.given)
+        into[..n].copy_from(self.out[self.given..self.given + n])
+        self.given += n
+        n
+    }
+
+    fn sum(mut self) {
+        let fresh = self.out[self.summed..self.to]
+        self.checksum = crc32_more(self.checksum, fresh)
+        self.size +%= fresh.len as u32
+        self.summed = self.to
+    }
+
+    fn step(mut self)
+        fails GzipError
+    {
+        match self.part {
+            Member => self.member()?
+            Block => self.block()?
+            Stored => {
+                let n = min(self.left, WINDOW + ROOM - self.to)
+                if self.data.len - min(self.bits.at, self.data.len) < n { fail Truncated }
+                self.out[self.to..self.to + n].copy_from(self.data[self.bits.at..self.bits.at + n])
+                self.to += n
+                self.bits.at += n
+                self.left -= n
+                if self.left == 0 { self.part = if self.last { Trailer } else { Block } }
+            }
+            Coded => if self.coded()? { self.part = if self.last { Trailer } else { Block } }
+            Trailer => {
+                self.sum()
+                let at = self.bits.to_byte()
+                if self.data.len - min(at, self.data.len) < 8 { fail Truncated }
+                if self.data.read<u32>(at) != self.checksum ||
+                    self.data.read<u32>(at + 4) != self.size
+                {
+                    fail BadChecksum
+                }
+                self.bits.at = at + 8
+                self.part = if self.data[min(at + 8, self.data.len)..].iter().all(|b| b == 0) {
+                    Done
+                } else {
+                    Member
+                }
+            }
+            Done => {}
+        }
+    }
+
+    fn member(mut self)
+        fails GzipError
+    {
+        let head = self.data[min(self.bits.at, self.data.len)..]
+        if !is_gzip(head) || head[2] != 8 { fail NotGzip }
+        if head.len < 18 { fail Truncated }
+        let flags = head[3]
+        var at = 10usize
+        if flags & 4 != 0 { at += 2 + head[10] as usize + head[11] as usize * 256 }
+        for flag in [8u8, 16] {
+            if flags & flag == 0 { continue }
+            let rest = head[min(at, head.len)..]
+            let Some(end) = rest.find(0) else { fail Truncated }
+            at += end + 1
+        }
+        if flags & 2 != 0 { at += 2 }
+        self.bits = Bits { at: self.bits.at + at }
+        self.checksum = 0
+        self.size = 0
+        self.part = Block
+    }
+
+    fn block(mut self)
+        fails GzipError
+    {
+        self.last = self.bits.take(self.data, 1)? == 1
+        match self.bits.take(self.data, 2)? {
+            0 => {
+                let at = self.bits.to_byte()
+                if self.data.len - min(at, self.data.len) < 4 { fail Truncated }
+                let word = self.data.read<u32>(at)
+                if word & 0xffff != ~word >> 16 { fail BadBlock }
+                self.left = (word & 0xffff) as usize
+                self.bits.at = at + 4
+                self.part = Stored
+            }
+            1 => {
+                build(FIXED_LENGTHS, mut self.literals, LITERAL_BITS, 0)?
+                build([5; 32], mut self.distances, DISTANCE_BITS, 1)?
+                self.part = Coded
+            }
+            2 => {
+                self.codes()?
+                self.part = Coded
+            }
+            _ => fail BadBlock
+        }
+    }
+
+    fn codes(mut self)
+        fails GzipError
+    {
+        let data = self.data
+        let near = self.bits.take(data, 5)? as usize + 257
+        let far = self.bits.take(data, 5)? as usize + 1
+        let count = self.bits.take(data, 4)? as usize + 4
+        var lengths = [0u8; 19]
+        for i in 0..count { lengths[CODE_ORDER[i] as usize] = self.bits.take(data, 3)? as u8 }
+        var table = [0u32; 128]
+        build(lengths, mut table, 7, 2)?
+        var all = [0u8; 336]
+        var i = 0usize
+        let total = near + far
+        while i < total {
+            self.bits.refill(data)
+            let entry = table[(self.bits.held & 127) as usize]
+            if entry & SPECIAL != 0 { fail BadCode }
+            self.bits.drop(entry & 15)?
+            let symbol = entry >> 16
+            if symbol < 16 {
+                all[i] = symbol as u8
+                i += 1
+                continue
+            }
+            if symbol == 16 && i == 0 { fail BadCode }
+            let (value, times) = match symbol {
+                16 => (all[i - 1], self.bits.take(data, 2)? as usize + 3)
+                17 => (0u8, self.bits.take(data, 3)? as usize + 3)
+                _ => (0u8, self.bits.take(data, 7)? as usize + 11)
+            }
+            if times > total - i { fail BadCode }
+            for _ in 0..times {
+                all[i] = value
+                i += 1
+            }
+        }
+        if near > 286 || all[256] == 0 { fail BadCode }
+        build(all[..near], mut self.literals, LITERAL_BITS, 0)?
+        build(all[near..total], mut self.distances, DISTANCE_BITS, 1)?
+    }
+
+    fn stop(mut self, bits: Bits, to: usize, error: GzipError) -> GzipError {
+        self.bits = bits
+        self.to = to
+        error
+    }
+
+    fn coded(mut self) -> bool
+        fails GzipError
+    {
+        let data = self.data
+        var bits = self.bits
+        var to = self.to
+        let literals = self.literals[..LITERAL_SLOTS]
+        let distances = self.distances[..DISTANCE_SLOTS]
+        let limit = WINDOW + ROOM
+        while to < limit {
+            bits.refill(data)
+            var entry = literals[(bits.held & 2047) as usize]
+            if entry & LITERAL != 0 && bits.count >= 44 {
+                self.out[..].write<u16>(to, (entry >> 16) as u16)
+                to += 1 + (entry >> 6 & 1) as usize
+                bits.held >>= entry & 15
+                bits.count -= entry & 15
+                entry = literals[(bits.held & 2047) as usize]
+                if entry & LITERAL != 0 {
+                    self.out[..].write<u16>(to, (entry >> 16) as u16)
+                    to += 1 + (entry >> 6 & 1) as usize
+                    bits.held >>= entry & 15
+                    bits.count -= entry & 15
+                    entry = literals[(bits.held & 2047) as usize]
+                    if entry & LITERAL != 0 {
+                        self.out[..].write<u16>(to, (entry >> 16) as u16)
+                        to += 1 + (entry >> 6 & 1) as usize
+                        bits.held >>= entry & 15
+                        bits.count -= entry & 15
+                        continue
+                    }
+                }
+                bits.refill(data)
+            }
+            if entry & SPECIAL != 0 {
+                if entry & LONGER != 0 {
+                    let more = bits.held >> 11 & low_bits(entry >> 8 & 15)
+                    entry = literals[((entry >> 16) as usize + more as usize) & (LITERAL_SLOTS - 1)]
+                }
+                if entry & END != 0 {
+                    if entry & 31 > bits.count { fail self.stop(bits, to, Truncated) }
+                    bits.drop(entry & 31)?
+                    self.bits = bits
+                    self.to = to
+                    return true
+                }
+                if entry & SPECIAL != 0 {
+                    fail self.stop(bits, to, if bits.count < 15 { Truncated } else { BadCode })
+                }
+            }
+            if entry & LITERAL != 0 {
+                if entry & 31 > bits.count { fail self.stop(bits, to, Truncated) }
+                bits.drop(entry & 31)?
+                self.out[..].write<u16>(to, (entry >> 16) as u16)
+                to += 1 + (entry >> 6 & 1) as usize
+                continue
+            }
+            let len = (entry >> 16) as usize +
+                ((bits.held & low_bits(entry & 31)) >> (entry >> 8 & 15)) as usize
+            if entry & 31 > bits.count { fail self.stop(bits, to, Truncated) }
+            bits.drop(entry & 31)?
+            var place = distances[(bits.held & 255) as usize]
+            if place & LONGER != 0 {
+                let more = bits.held >> 8 & low_bits(place >> 8 & 15)
+                place = distances[((place >> 16) as usize + more as usize) & (DISTANCE_SLOTS - 1)]
+            }
+            if place & SPECIAL != 0 {
+                fail self.stop(bits, to, if bits.count < 15 { Truncated } else { BadCode })
+            }
+            let distance = (place >> 16) as usize +
+                ((bits.held & low_bits(place & 31)) >> (place >> 8 & 15)) as usize
+            if place & 31 > bits.count { fail self.stop(bits, to, Truncated) }
+            bits.drop(place & 31)?
+            if distance > to || distance == 0 { fail self.stop(bits, to, BadDistance) }
+            copy_back(mut self.out, to, distance, min(len, 258))
+            to += min(len, 258)
+        }
+        self.bits = bits
+        self.to = to
+        false
+    }
+}
+
+pub fn gunzip(data: [u8]) -> Vec<u8>
+    needs Alloc
+    fails GzipError
+{
+    var from = Gunzip.new(data)
+    var out: Vec<u8> = []
+    loop {
+        let part = from.next()?
+        if part.len == 0 { return out }
+        out.extend(part)
+    }
+}
+
+fn sample() -> Vec<u8>
+    needs Alloc
+{
+    var seed = 7u64
+    var text: Vec<u8> = []
+    for i in 0..700usize {
+        seed = (seed *% 1103515245 +% 12345) & 0x7fff_ffff
+        if i % 100 < 40 {
+            text.push(97 + ((seed >> 16) % 11) as u8)
+        } else {
+            text.extend("{i / 9} ".bytes())
+        }
+    }
+    text
+}
+
+fn of_text(text: str) -> Vec<u8>
+    needs Alloc
+{
+    from_base64(text).or([])
+}
+
+test "gzip data of every kind of block" {
+    let packed = of_text("H4sIAAAAAAACA3XUS27EIBAE0Kv4CMZ/H6fpP9x/H0aaaJR4SvU2iA2oWu1Gop2pV83gKj4OvSV3E86QIB5Hkr5Nv9kfOR45H7keuR8pM1amRuaqVKXl67UhLGo5nkZVzdichbVlln36OLATu7AbWmasYMtL1u4aRN1HFRxVew8zT4uWmikezcOIlmN6O7ELu6F1xgq2YOubG6eP0kTCR2lqrYVzcDhFmLfmWRtXXc/p5cJuaJuxgi3Yim0frSY7j6kU7ilduWbv7FprSkitrTfmFrxd03ZD+4wVbMFWbMP2P4hMvY8RDPfRVaYns4pVkzGgRM37uJA45gkq2IKt2Ibt2PFfV20yPuSv3saqU/dM89GYiXOOTSg13egs03cLtmIbtmMHdn7xAx0OKI3SBQAA")
+    expect (try gunzip(packed)) is Ok(text) && text == sample()
+    var two = of_text("H4sIAAAAAAACA8tIzcnJV8hAkACAiPnlEQAAAA==")
+    expect (try gunzip(two)) is Ok(text) && text == "hello hello hello".bytes()
+    two.extend(of_text("H4sIAAAAAAAEAwEGAPn/c3RvcmVkC/lDVgYAAAA="))
+    expect (try gunzip(two)) is Ok(text) && text == "hello hello hellostored".bytes()
+    expect !is_gzip([]) && is_gzip(two) && (try gunzip("text".bytes())) is Err(NotGzip)
+    var from = Gunzip.new(packed)
+    var piece = [0u8; 7]
+    var whole: Vec<u8> = []
+    loop {
+        let n = from.read(mut piece) catch { _ => 0 }
+        if n == 0 { break }
+        whole.extend(piece[..n])
+    }
+    expect whole == sample()
+}
+
+test "damaged gzip data is an error" {
+    let packed = of_text("H4sIAAAAAAACA3XUS27EIBAE0Kv4CMZ/H6fpP9x/H0aaaJR4SvU2iA2oWu1Gop2pV83gKj4OvSV3E86QIB5Hkr5Nv9kfOR45H7keuR8pM1amRuaqVKXl67UhLGo5nkZVzdichbVlln36OLATu7AbWmasYMtL1u4aRN1HFRxVew8zT4uWmikezcOIlmN6O7ELu6F1xgq2YOubG6eP0kTCR2lqrYVzcDhFmLfmWRtXXc/p5cJuaJuxgi3Yim0frSY7j6kU7ilduWbv7FprSkitrTfmFrxd03ZD+4wVbMFWbMP2P4hMvY8RDPfRVaYns4pVkzGgRM37uJA45gkq2IKt2Ibt2PFfV20yPuSv3saqU/dM89GYiXOOTSg13egs03cLtmIbtmMHdn7xAx0OKI3SBQAA")
+    let text = sample()
+    for n in 0..packed.len { expect n == 0 || (try gunzip(packed[..n])) is Err(_) }
+    for at in 0..packed.len {
+        for bit in 0..8u32 {
+            provide Alloc = Arena {}
+            var other = packed.clone()
+            other[at] = other[at] ^ 1 << bit
+            if (try gunzip(other)) is Ok(got) { expect got == text }
+        }
+    }
+}

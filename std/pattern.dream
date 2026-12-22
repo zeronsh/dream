@@ -254,6 +254,22 @@ impl Matcher {
 
     pub fn ignores_case(self) -> bool { self.folds }
 
+    pub fn can_take(self, byte: u8) -> bool {
+        self.forward.arcs.iter().any(|arc| arc.low <= byte && byte <= arc.high) ||
+            self.forward.steps.iter().any(|step| match step {
+                Range { low, high, next: _ } => low <= byte && byte <= high
+                _ => false
+            })
+    }
+
+    pub fn looks_at_lines(self) -> bool {
+        self.forward.steps.iter().any(|step| match step {
+            Look { look, unicode: _, next: _ } =>
+                look is LineStart || look is LineEnd || look is LineStartCrlf || look is LineEndCrlf
+            _ => false
+        })
+    }
+
     pub fn group_count(self) -> usize { self.names.len }
 
     pub fn group_names(self) -> [String] { self.names }

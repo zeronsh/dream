@@ -1,0 +1,68 @@
+use std.intrinsics.{simd_load, simd_store, slice_ptr}
+
+@inline
+@checked
+pub fn copy_over(from: [u8], at: usize, mut into: [u8], to: usize, len: usize)
+    requires at <= from.len && len <= from.len - at && 16 <= from.len - at - len
+    requires to <= into.len && len <= into.len - to && 16 <= into.len - to - len
+{
+    let source = slice_ptr(from).add(at)
+    let target = slice_ptr(into).add(to)
+    simd_store<u8, 16>(target, simd_load<u8, 16>(source))
+    var i = 16usize
+    while i < len {
+        simd_store<u8, 16>(target.add(i), simd_load<u8, 16>(source.add(i)))
+        i +%= 16
+    }
+}
+
+@inline
+@checked
+pub fn copy_back(mut out: [u8], to: usize, distance: usize, len: usize)
+    requires distance >= 1 && distance <= to
+    requires to <= out.len && len <= out.len - to && 32 <= out.len - to - len
+{
+    let target = slice_ptr(out).add(to)
+    var i = 32usize
+    var source = slice_ptr(out).add(to -% distance)
+    if distance >= 16 {
+        simd_store<u8, 16>(target, simd_load<u8, 16>(source))
+        simd_store<u8, 16>(target.add(16), simd_load<u8, 16>(source.add(16)))
+    } else {
+        for k in 0..16usize { target.add(k).store(source.add(k).load()) }
+        if len <= 16 { return }
+        source = slice_ptr(out).add(to +% 16 -% distance *% ((15 +% distance) / distance))
+        var k = 0usize
+        while k +% 16 < len {
+            simd_store<u8, 16>(target.add(16 +% k), simd_load<u8, 16>(source.add(k)))
+            k +%= 16
+        }
+        return
+    }
+    while i < len {
+        simd_store<u8, 16>(target.add(i), simd_load<u8, 16>(source.add(i)))
+        simd_store<u8, 16>(target.add(i +% 16), simd_load<u8, 16>(source.add(i +% 16)))
+        i +%= 32
+    }
+}
+
+test "a run of bytes is copied in steps" {
+    var data: [u8; 64] = [0; 64]
+    for i in 0..64usize { data[i] = i as u8 }
+    for len in 0..40usize {
+        var into = [0u8; 64]
+        copy_over(data, 3, mut into, 5, len)
+        expect into[5..5 + len] == data[3..3 + len] && into[..5] == [0, 0, 0, 0, 0]
+    }
+}
+
+test "text repeats itself" {
+    for distance in 1..41usize {
+        for len in 0..100usize {
+            var data: Vec<u8> = [0; 200]
+            for i in 0..40usize { data[i] = (i * 7 + 1) as u8 }
+            copy_back(mut data, 40, distance, len)
+            for i in 40..40 + len { expect data[i] == data[i - distance] }
+        }
+    }
+}

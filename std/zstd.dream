@@ -1,0 +1,943 @@
+use std.checksum.from_base64
+use std.alloc.Alloc
+use std.bytes.{copy_back, copy_over}
+use std.fmt.{Display, Fmt}
+use std.option.Option
+use std.vec.Vec
+
+const BLOCK: usize = 131072
+const SLACK: usize = 64
+const EDGE: usize = 32
+const BATCH: usize = 512
+const MOST_WINDOW: u64 = 1 << 31
+const HUFFMAN_BITS: u32 = 11
+const HUFFMAN_SLOTS: usize = 2048
+const STATES: usize = 512
+
+const LITERAL_BASE: [u32; 36] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 40, 48, 64,
+    128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536
+]
+
+const LITERAL_EXTRA: [u8; 36] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11,
+    12, 13, 14, 15, 16
+]
+
+const MATCH_BASE: [u32; 53] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+    29, 30, 31, 32, 33, 34, 35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99, 131, 259, 515, 1027, 2051,
+    4099, 8195, 16387, 32771, 65539
+]
+
+const MATCH_EXTRA: [u8; 53] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
+]
+
+const LITERAL_USUAL: [i16; 36] = [
+    4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1,
+    -1, -1, -1, -1
+]
+
+const MATCH_USUAL: [i16; 53] = [
+    1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1
+]
+
+const OFFSET_USUAL: [i16; 29] = [
+    1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1
+]
+
+pub enum ZstdError {
+    NotZstd
+    Truncated
+    Damaged
+    NeedsDictionary
+    WindowTooLarge
+    BadChecksum
+}
+
+impl Display for ZstdError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            NotZstd => out.write("not a zstd file")
+            Truncated => out.write("the zstd data ends too early")
+            Damaged => out.write("invalid zstd data")
+            NeedsDictionary => out.write("the zstd data needs a dictionary")
+            WindowTooLarge => out.write("the zstd data needs too much memory")
+            BadChecksum => out.write("the checksum of the zstd data does not match")
+        }
+    }
+}
+
+@inline
+fn low_bits(n: u32) -> u64 { (1u64 << (n & 63)) -% 1 }
+
+@inline
+fn high_bit(x: u32) -> u32 { 31 -% x.leading_zeros() }
+
+struct Backward {
+    held: u64 = 0
+    at: usize = 0
+    left: u32 = 0
+    low: usize = 0
+}
+
+impl Backward {
+    fn new(data: [u8], from: usize, to: usize) -> Backward
+        fails ZstdError
+    {
+        if from >= to || to > data.len || to < 8 || data[to - 1] == 0 { fail Damaged }
+        let left = 56 + high_bit(data[to - 1] as u32)
+        Backward { held: data.read<u64>(to - 8), at: to - 8, left, low: from * 8 }
+    }
+
+    @inline
+    fn refill(mut self, data: [u8]) {
+        let step = min(((64 -% self.left) >> 3) as usize, self.at)
+        self.at -%= step
+        self.left +%= (step as u32) << 3
+        self.held = data.read<u64>(self.at)
+    }
+
+    @inline
+    fn read(mut self, n: u32) -> u64 {
+        self.left -%= n
+        self.held >> (self.left & 63) & low_bits(n)
+    }
+
+    @inline
+    fn drop(mut self, n: u32) { self.left -%= n }
+
+    @inline
+    fn top(self) -> usize {
+        (self.held >> ((self.left -% HUFFMAN_BITS) & 63)) as usize & (HUFFMAN_SLOTS - 1)
+    }
+
+    @inline
+    fn place(self) -> usize { (self.at << 3) +% self.left as usize }
+
+    @inline
+    fn is_short(self) -> bool { self.place() < self.low }
+}
+
+struct Forward {
+    at: usize
+    bit: usize = 0
+}
+
+impl Forward {
+    fn peek(self, data: [u8], n: u32) -> u32 {
+        var word = 0u64
+        for i in 0..4usize {
+            let at = self.at + (self.bit >> 3) + i
+            if at < data.len { word |= (data[at] as u64) << (i as u32 * 8) }
+        }
+        (word >> (self.bit & 7) as u32 & low_bits(n)) as u32
+    }
+}
+
+struct States {
+    slots: Vec<u64> = []
+    log: u32 = 0
+    known: bool = false
+}
+
+fn read_shares(
+    data: [u8],
+    start: usize,
+    end: usize,
+    most_log: u32,
+    mut shares: [i16]
+) -> (u32, usize)
+    fails ZstdError
+{
+    var bits = Forward { at: start }
+    let log = bits.peek(data, 4) + 5
+    bits.bit += 4
+    if log > most_log { fail Damaged }
+    var left = 1i32 << (log & 15)
+    var symbol = 0usize
+    shares.fill(0)
+    while left > 0 {
+        if symbol >= shares.len { fail Damaged }
+        let wide = high_bit(left as u32 + 1) + 1
+        var value = bits.peek(data, wide) as i32
+        let lower = (1i32 << ((wide - 1) & 15)) - 1
+        let edge = (1i32 << (wide & 15)) - 1 - (left + 1)
+        if value & lower < edge {
+            bits.bit += wide as usize - 1
+            value &= lower
+        } else {
+            bits.bit += wide as usize
+            if value > lower { value -= edge }
+        }
+        let share = value - 1
+        left -= if share < 0 { 1 } else { share }
+        if left < 0 { fail Damaged }
+        shares[symbol] = share as i16
+        symbol += 1
+        if share == 0 {
+            loop {
+                let more = bits.peek(data, 2) as usize
+                bits.bit += 2
+                symbol += more
+                if more != 3 { break }
+            }
+        }
+    }
+    let next = start + (bits.bit + 7) / 8
+    if next > end { fail Truncated }
+    (log, next)
+}
+
+fn spread(shares: [i16], log: u32, mut symbols: [u8; 512], mut moves: [u32; 512])
+    fails ZstdError
+{
+    let size = 1usize << (log & 15)
+    if size > 512 { fail Damaged }
+    var high = size
+    var counts = [0u32; 256]
+    for (symbol, share) in shares.iter().enumerate() {
+        if share == -1 && high > 0 {
+            high -= 1
+            symbols[high] = symbol as u8
+            counts[symbol & 255] = 1
+        }
+    }
+    let step = (size >> 1) + (size >> 3) + 3
+    var at = 0usize
+    for (symbol, share) in shares.iter().enumerate() {
+        if share <= 0 { continue }
+        counts[symbol & 255] = share as u32
+        for _ in 0..share {
+            symbols[at & 511] = symbol as u8
+            loop {
+                at = (at + step) & (size - 1)
+                if at < high || high == 0 { break }
+            }
+        }
+    }
+    for i in 0..size {
+        let symbol = symbols[i] as usize
+        let next = counts[symbol]
+        counts[symbol] = next +% 1
+        if next == 0 { fail Damaged }
+        let bits = log -% high_bit(next)
+        moves[i] = ((next << (bits & 31)) -% size as u32) & 0xffff | bits << 16
+    }
+}
+
+@derive(Eq)
+enum Kind {
+    Literals
+    Offsets
+    Matches
+}
+
+fn shape_of(kind: Kind, symbol: usize) -> u64
+    fails ZstdError
+{
+    let (base, extra) = match kind {
+        Literals => {
+            if symbol >= 36 { fail Damaged }
+            (LITERAL_BASE[symbol], LITERAL_EXTRA[symbol] as u32)
+        }
+        Matches => {
+            if symbol >= 53 { fail Damaged }
+            (MATCH_BASE[symbol], MATCH_EXTRA[symbol] as u32)
+        }
+        Offsets => {
+            if symbol >= 32 { fail Damaged }
+            (1u32 << (symbol as u32 & 31), symbol as u32)
+        }
+    }
+    base as u64 | (extra as u64) << 56
+}
+
+impl States {
+    fn fill(mut self, kind: Kind, shares: [i16], log: u32)
+        needs Alloc
+        fails ZstdError
+    {
+        var symbols = [0u8; 512]
+        var moves = [0u32; 512]
+        spread(shares, log, mut symbols, mut moves)?
+        if self.slots.len < STATES { self.slots.resize(STATES, 0) }
+        for i in 0..1usize << (log & 15) {
+            let shape = shape_of(kind, symbols[i & 511] as usize)?
+            self.slots[i] = shape | (moves[i & 511] as u64) << 32
+        }
+        self.log = log
+        self.known = true
+    }
+
+    fn read(mut self, kind: Kind, mode: u8, data: [u8], at: usize, end: usize) -> usize
+        needs Alloc
+        fails ZstdError
+    {
+        match mode & 3 {
+            0 => {
+                match kind {
+                    Literals => self.fill(kind, LITERAL_USUAL, 6)?
+                    Offsets => self.fill(kind, OFFSET_USUAL, 5)?
+                    Matches => self.fill(kind, MATCH_USUAL, 6)?
+                }
+                at
+            }
+            1 => {
+                if at >= end || at >= data.len { fail Truncated }
+                if self.slots.len < STATES { self.slots.resize(STATES, 0) }
+                self.slots[0] = shape_of(kind, data[at] as usize)?
+                self.log = 0
+                self.known = true
+                at + 1
+            }
+            2 => {
+                var shares = [0i16; 53]
+                let (most_symbols, most_log) = match kind {
+                    Literals => (36usize, 9u32)
+                    Offsets => (32, 8)
+                    Matches => (53, 9)
+                }
+                let (log, next) = read_shares(data, at, end, most_log, mut shares[..most_symbols])?
+                self.fill(kind, shares[..most_symbols], log)?
+                next
+            }
+            _ => {
+                if !self.known { fail Damaged }
+                at
+            }
+        }
+    }
+}
+
+fn copy_old(mut out: [u8], to: usize, old_end: usize, window: usize, distance: usize, len: usize)
+    fails ZstdError
+{
+    let back = distance - (to - EDGE)
+    if back > old_end - EDGE || distance > window { fail Damaged }
+    let from = old_end - back
+    let first = min(len, back)
+    out.copy_within(from, first, to)
+    if first < len { copy_back(mut out, to + first, to + first - EDGE, len - first) }
+}
+
+struct Step {
+    sizes: u64
+    far: u64
+}
+
+pub struct Unzstd {
+    data: [u8]
+    at: usize = 0
+    in_frame: bool = false
+    out: Vec<u8> = []
+    to: usize = 0
+    old_end: usize = 0
+    window: usize = 0
+    summed: usize = 0
+    checked: bool = false
+    most: usize = 0
+    size: Option<u64> = None
+    given_out: u64 = 0
+    lanes: [u64; 4] = [0; 4]
+    total: u64 = 0
+    literals: Vec<u8> = []
+    literal_count: usize = 0
+    huffman: Vec<u16> = []
+    has_huffman: bool = false
+    literal_states: States = States {}
+    offset_states: States = States {}
+    match_states: States = States {}
+    recent: [usize; 3] = [1, 4, 8]
+    steps: Vec<Step> = []
+    given: usize = 0
+}
+
+pub fn is_zstd(data: [u8]) -> bool {
+    data.len >= 4 && (data.read<u32>(0) == 0xfd2fb528 || data.read<u32>(0) >> 4 == 0x184d2a5)
+}
+
+impl Unzstd {
+    pub fn new(data: [u8]) -> Unzstd { Unzstd { data } }
+
+    pub fn next(mut self) -> [u8]
+        needs Alloc
+        fails ZstdError
+    {
+        var start = self.to
+        loop {
+            if !self.in_frame {
+                if self.at >= self.data.len {
+                    self.given = self.to
+                    return []
+                }
+                self.frame()?
+                if !self.in_frame { continue }
+            }
+            self.make_room()
+            start = self.to
+            self.block()?
+            if self.to > start { break }
+        }
+        self.given = self.to
+        self.out[start..self.to]
+    }
+
+    pub fn read(mut self, mut into: [u8]) -> usize
+        needs Alloc
+        fails ZstdError
+    {
+        if self.given == self.to {
+            let n = self.next()?.len
+            self.given = self.to - n
+        }
+        let n = min(into.len, self.to - self.given)
+        into[..n].copy_from(self.out[self.given..self.given + n])
+        self.given += n
+        n
+    }
+
+    fn frame(mut self)
+        needs Alloc
+        fails ZstdError
+    {
+        let data = self.data
+        let at = self.at
+        if data.len - at < 4 { fail NotZstd }
+        let magic = data.read<u32>(at)
+        if magic >> 4 == 0x184d2a5 {
+            if data.len - at < 8 { fail Truncated }
+            let size = data.read<u32>(at + 4) as usize
+            if data.len - at - 8 < size { fail Truncated }
+            self.at = at + 8 + size
+            return
+        }
+        if magic != 0xfd2fb528 { fail NotZstd }
+        if data.len - at < 9 { fail Truncated }
+        let flags = data[at + 4]
+        if flags & 8 != 0 { fail Damaged }
+        let single = flags & 32 != 0
+        var next = at + 5
+        var window = 0u64
+        if !single {
+            let word = data[next] as u64
+            let base = 1u64 << (10 + (word >> 3) as u32)
+            window = base + base / 8 * (word & 7)
+            next += 1
+        }
+        let naming = [0usize, 1, 2, 4][(flags & 3) as usize]
+        let sizing = if flags >> 6 == 0 { single as usize } else { 1usize << (flags >> 6) as u32 }
+        if data.len - next < naming + sizing + 3 { fail Truncated }
+        for i in 0..naming { if data[next + i] != 0 { fail NeedsDictionary } }
+        next += naming
+        var size = 0u64
+        for i in 0..sizing { size |= (data[next + i] as u64) << (i as u32 * 8 & 63) }
+        if sizing == 2 { size += 256 }
+        next += sizing
+        if single { window = size }
+        if window > MOST_WINDOW { fail WindowTooLarge }
+        let window = window as usize
+        var room = window + BLOCK
+        if sizing > 0 && size < room as u64 { room = size as usize }
+        let wanted = EDGE + room + BLOCK + SLACK
+        if self.out.len < wanted { self.out.resize(wanted, 0) }
+        self.window = window
+        self.most = min(window, BLOCK)
+        self.size = if sizing > 0 { Some(size) } else { None }
+        self.given_out = 0
+        self.to = EDGE
+        self.old_end = EDGE
+        self.summed = EDGE
+        self.total = 0
+        self.checked = flags & 4 != 0
+        self.lanes = [P1 +% P2, P2, 0, 0u64 -% P1]
+        self.recent = [1, 4, 8]
+        self.has_huffman = false
+        self.literal_states.known = false
+        self.offset_states.known = false
+        self.match_states.known = false
+        self.at = next
+        self.in_frame = true
+    }
+
+    fn make_room(mut self) {
+        if self.out.len - self.to >= BLOCK + SLACK { return }
+        let rest = self.to - self.summed
+        self.old_end = self.to
+        self.out.copy_within(self.to - EDGE, EDGE, 0)
+        self.to = EDGE
+        if self.checked { self.summed = EDGE - rest }
+    }
+
+    fn block(mut self)
+        needs Alloc
+        fails ZstdError
+    {
+        let data = self.data
+        if data.len - self.at < 3 { fail Truncated }
+        let head = data.read<u16>(self.at) as u32 | (data[self.at + 2] as u32) << 16
+        let size = (head >> 3) as usize
+        let before = self.to
+        self.at += 3
+        match head >> 1 & 3 {
+            0 => {
+                if data.len - self.at < size { fail Truncated }
+                if size > BLOCK { fail Damaged }
+                self.out[self.to..self.to + size].copy_from(data[self.at..self.at + size])
+                self.at += size
+                self.to += size
+            }
+            1 => {
+                if data.len == self.at { fail Truncated }
+                if size > BLOCK { fail Damaged }
+                self.out[self.to..self.to + size].fill(data[self.at])
+                self.at += 1
+                self.to += size
+            }
+            2 => {
+                if data.len - self.at < size { fail Truncated }
+                let end = self.at + size
+                let next = self.read_literals(end)?
+                self.sequences(next, end)?
+                self.at = end
+            }
+            _ => fail Damaged
+        }
+        if self.to - before > self.most { fail Damaged }
+        self.given_out += (self.to - before) as u64
+        if self.checked { self.sum() }
+        if head & 1 == 1 {
+            if self.size is Some(size) && size != self.given_out { fail Damaged }
+            if self.checked {
+                if data.len - self.at < 4 { fail Truncated }
+                if data.read<u32>(self.at) != self.digest() as u32 { fail BadChecksum }
+                self.at += 4
+            }
+            self.in_frame = false
+        }
+    }
+
+    fn read_literals(mut self, end: usize) -> usize
+        needs Alloc
+        fails ZstdError
+    {
+        let data = self.data
+        let at = self.at
+        if end - at < 2 { fail Damaged }
+        let kind = data[at] & 3
+        let form = data[at] >> 2 & 3
+        var word = 0u64
+        for i in 0..min(5usize, end - at) { word |= (data[at + i] as u64) << (i as u32 * 8) }
+        if self.literals.len == 0 { self.literals.resize(BLOCK + SLACK, 0) }
+        if kind < 2 {
+            let (head, size) = match form {
+                1 => (2usize, (word >> 4 & 0xfff) as usize)
+                3 => (3, (word >> 4 & 0xfffff) as usize)
+                _ => (1, (word >> 3 & 31) as usize)
+            }
+            if size > BLOCK || end - at < head { fail Damaged }
+            self.literal_count = size
+            if kind == 1 {
+                if end - at - head < 1 { fail Damaged }
+                self.literals[..size].fill(data[at + head])
+                return at + head + 1
+            }
+            if end - at - head < size { fail Damaged }
+            self.literals[..size].copy_from(data[at + head..at + head + size])
+            return at + head + size
+        }
+        let (head, size, packed) = match form {
+            0 | 1 => (3usize, (word >> 4 & 0x3ff) as usize, (word >> 14 & 0x3ff) as usize)
+            2 => (4, (word >> 4 & 0x3fff) as usize, (word >> 18 & 0x3fff) as usize)
+            _ => (5, (word >> 4 & 0x3ffff) as usize, (word >> 22 & 0x3ffff) as usize)
+        }
+        if size > BLOCK || end - at < head || end - at - head < packed { fail Damaged }
+        self.literal_count = size
+        let start = at + head
+        let stop = start + packed
+        let first = if kind == 2 {
+            self.tree(start, stop)?
+        } else {
+            if !self.has_huffman { fail Damaged }
+            start
+        }
+        if form == 0 {
+            var bits = Backward.new(data, first, stop)?
+            self.one_stream(mut bits, 0, size)?
+        } else {
+            self.four_streams(first, stop, size)?
+        }
+        stop
+    }
+
+    fn tree(mut self, start: usize, stop: usize) -> usize
+        needs Alloc
+        fails ZstdError
+    {
+        let data = self.data
+        if start >= stop || stop > data.len { fail Damaged }
+        let head = data[start] as usize
+        var weights = [0u8; 256]
+        var count = 0usize
+        var next = start + 1
+        if head >= 128 {
+            count = head - 127
+            next += (count + 1) / 2
+            if next > stop { fail Damaged }
+            for i in 0..count {
+                let pair = data[start + 1 + i / 2]
+                weights[i] = if i % 2 == 0 { pair >> 4 } else { pair & 15 }
+            }
+        } else {
+            next += head
+            if next > stop { fail Damaged }
+            var shares = [0i16; 16]
+            let (log, body) = read_shares(data, start + 1, next, 6, mut shares)?
+            var symbols = [0u8; 512]
+            var moves = [0u32; 512]
+            spread(shares, log, mut symbols, mut moves)?
+            var bits = Backward.new(data, body, next)?
+            var (a, b) = (bits.read(log) as usize & 511, bits.read(log) as usize & 511)
+            loop {
+                if count >= 254 { fail Damaged }
+                weights[count] = symbols[a]
+                count += 1
+                bits.refill(data)
+                let from = moves[a]
+                if bits.place() -| bits.low < (from >> 16) as usize {
+                    weights[count] = symbols[b]
+                    count += 1
+                    break
+                }
+                a = ((from & 0xffff) as usize + bits.read(from >> 16) as usize) & 511
+                swap(mut a, mut b)
+            }
+        }
+        var sum = 0u32
+        for weight in weights[..count] {
+            if weight > HUFFMAN_BITS as u8 { fail Damaged }
+            if weight > 0 { sum += 1u32 << (weight as u32 - 1) }
+        }
+        if sum == 0 { fail Damaged }
+        let deep = high_bit(sum) + 1
+        let rest = (1u32 << (deep & 31)) - sum
+        if deep > HUFFMAN_BITS || rest & (rest - 1) != 0 || count > 255 { fail Damaged }
+        weights[count] = high_bit(rest) as u8 + 1
+        count += 1
+        if self.huffman.len == 0 { self.huffman.resize(HUFFMAN_SLOTS, 0) }
+        var at = 0usize
+        for weight in 1..=deep {
+            let len = deep + 1 - weight
+            let span = 1usize << (HUFFMAN_BITS - len)
+            for symbol in 0..count {
+                if weights[symbol] as u32 != weight { continue }
+                if at + span > HUFFMAN_SLOTS { fail Damaged }
+                self.huffman[at..at + span].fill(symbol as u16 | (len as u16) << 8)
+                at += span
+            }
+        }
+        if at != HUFFMAN_SLOTS { fail Damaged }
+        self.has_huffman = true
+        next
+    }
+
+    fn one_stream(mut self, mut bits: Backward, from: usize, to: usize)
+        fails ZstdError
+    {
+        let data = self.data
+        let table = self.huffman[..HUFFMAN_SLOTS]
+        var at = from
+        while at < to {
+            bits.refill(data)
+            for _ in 0..min(5, to - at) {
+                let entry = table[bits.top()]
+                self.literals[at] = entry as u8
+                bits.drop((entry >> 8) as u32)
+                at += 1
+            }
+            if bits.is_short() { fail Damaged }
+        }
+        if bits.place() != bits.low { fail Damaged }
+    }
+
+    fn four_streams(mut self, start: usize, stop: usize, size: usize)
+        fails ZstdError
+    {
+        let data = self.data
+        if stop - min(start, stop) < 10 || size < 6 { fail Damaged }
+        let one = start + 6
+        let two = one + data.read<u16>(start) as usize
+        let three = two + data.read<u16>(start + 2) as usize
+        let four = three + data.read<u16>(start + 4) as usize
+        if four >= stop { fail Damaged }
+        var a = Backward.new(data, one, two)?
+        var b = Backward.new(data, two, three)?
+        var c = Backward.new(data, three, four)?
+        var d = Backward.new(data, four, stop)?
+        let part = (size + 3) / 4
+        if part * 3 > size { fail Damaged }
+        let table = self.huffman[..HUFFMAN_SLOTS]
+        let rounds = (size - part * 3) / 5
+        for round in 0..rounds {
+            a.refill(data)
+            b.refill(data)
+            c.refill(data)
+            d.refill(data)
+            let at = round * 5
+            for i in 0..5usize {
+                let (x, y, z, w) = (table[a.top()], table[b.top()], table[c.top()], table[d.top()])
+                self.literals[at + i] = x as u8
+                self.literals[at + part + i] = y as u8
+                self.literals[at + part * 2 + i] = z as u8
+                self.literals[at + part * 3 + i] = w as u8
+                a.drop((x >> 8) as u32)
+                b.drop((y >> 8) as u32)
+                c.drop((z >> 8) as u32)
+                d.drop((w >> 8) as u32)
+            }
+            if a.is_short() || b.is_short() || c.is_short() || d.is_short() { fail Damaged }
+        }
+        let done = rounds * 5
+        self.one_stream(mut a, done, part)?
+        self.one_stream(mut b, part + done, part * 2)?
+        self.one_stream(mut c, part * 2 + done, part * 3)?
+        self.one_stream(mut d, part * 3 + done, size)?
+    }
+
+    fn sequences(mut self, start: usize, end: usize)
+        needs Alloc
+        fails ZstdError
+    {
+        let data = self.data
+        if start >= end || end > data.len { fail Damaged }
+        var at = start + 1
+        var count = data[start] as usize
+        if count >= 128 {
+            if end - at < 2 { fail Damaged }
+            if count == 255 {
+                count = data.read<u16>(at) as usize + 0x7f00
+                at += 2
+            } else {
+                count = ((count - 128) << 8) + data[at] as usize
+                at += 1
+            }
+        }
+        var to = self.to
+        var used = 0usize
+        if count > 0 {
+            if at >= end { fail Damaged }
+            let modes = data[at]
+            if modes & 3 != 0 { fail Damaged }
+            at = self.literal_states.read(Literals, modes >> 6, data, at + 1, end)?
+            at = self.offset_states.read(Offsets, modes >> 4, data, at, end)?
+            at = self.match_states.read(Matches, modes >> 2, data, at, end)?
+            var bits = Backward.new(data, at, end)?
+            var run_at = bits.read(self.literal_states.log) as usize
+            var offset_at = bits.read(self.offset_states.log) as usize
+            var match_at = bits.read(self.match_states.log) as usize
+            if bits.is_short() { fail Damaged }
+            if self.steps.len == 0 { self.steps.resize(BATCH, Step { sizes: 0, far: 0 }) }
+            var left = count
+            while left > 0 {
+                let batch = min(left, BATCH)
+                let runs = self.literal_states.slots[..STATES]
+                let offsets = self.offset_states.slots[..STATES]
+                let matches = self.match_states.slots[..STATES]
+                for i in 0..batch {
+                    let run_slot = runs[run_at & (STATES - 1)]
+                    let offset_slot = offsets[offset_at & (STATES - 1)]
+                    let match_slot = matches[match_at & (STATES - 1)]
+                    bits.refill(data)
+                    let far = offset_slot as u32 as u64 +% bits.read((offset_slot >> 56) as u32)
+                    let len = match_slot as u32 as u64 +% bits.read((match_slot >> 56) as u32)
+                    if bits.left < (run_slot >> 56) as u32 +% 26 { bits.refill(data) }
+                    let run = run_slot as u32 as u64 +% bits.read((run_slot >> 56) as u32)
+                    self.steps[i] = Step { sizes: run | len << 32, far }
+                    if i +% 1 == left { break }
+                    let a = (run_slot >> 32) as u32
+                    let b = (match_slot >> 32) as u32
+                    let c = (offset_slot >> 32) as u32
+                    run_at = (a & 0xffff) as usize +% bits.read(a >> 16 & 255) as usize
+                    match_at = (b & 0xffff) as usize +% bits.read(b >> 16 & 255) as usize
+                    offset_at = (c & 0xffff) as usize +% bits.read(c >> 16 & 255) as usize
+                    if bits.is_short() { fail Damaged }
+                }
+                left -= batch
+                (to, used) = self.follow(batch, to, used)?
+            }
+            if bits.place() != bits.low { fail Damaged }
+        } else if at != end {
+            fail Damaged
+        }
+        let rest = self.literal_count - used
+        if rest > self.out.len - to { fail Damaged }
+        self.out[to..to + rest].copy_from(self.literals[used..used + rest])
+        to += rest
+        if to - self.to > BLOCK { fail Damaged }
+        self.to = to
+    }
+
+    fn follow(mut self, count: usize, start: usize, from: usize) -> (usize, usize)
+        fails ZstdError
+    {
+        var to = start
+        var used = from
+        var (first, second, third) = (self.recent[0], self.recent[1], self.recent[2])
+        let most = self.literal_count
+        let limit = self.out.len
+        for step in self.steps[..count] {
+            let run = step.sizes as u32 as usize
+            let len = (step.sizes >> 32) as usize
+            if step.far > 3 {
+                third = second
+                second = first
+                first = step.far as usize - 3
+            } else {
+                let which = step.far as usize -% 1 +% (run == 0) as usize
+                if which > 0 {
+                    let chosen = match which {
+                        1 => second
+                        2 => third
+                        _ => first -| 1
+                    }
+                    if which > 1 { third = second }
+                    second = first
+                    first = chosen
+                }
+            }
+            if run > most - used || run + len + SLACK > limit - to { fail Damaged }
+            copy_over(self.literals, used, mut self.out, to, run)
+            used += run
+            to += run
+            if first <= to - EDGE {
+                if first == 0 { fail Damaged }
+                copy_back(mut self.out, to, first, len)
+            } else {
+                copy_old(mut self.out, to, self.old_end, self.window, first, len)?
+            }
+            to += len
+        }
+        self.recent = [first, second, third]
+        (to, used)
+    }
+
+    fn sum(mut self) {
+        var (a, b, c, d) = (self.lanes[0], self.lanes[1], self.lanes[2], self.lanes[3])
+        var at = self.summed
+        while self.to - at >= 32 {
+            a = mixed(a, self.out[..].read<u64>(at))
+            b = mixed(b, self.out[..].read<u64>(at + 8))
+            c = mixed(c, self.out[..].read<u64>(at + 16))
+            d = mixed(d, self.out[..].read<u64>(at + 24))
+            at += 32
+        }
+        self.total += (at - self.summed) as u64
+        self.summed = at
+        self.lanes = [a, b, c, d]
+    }
+
+    fn digest(self) -> u64 {
+        let rest = self.out[self.summed..self.to]
+        let total = self.total + rest.len as u64
+        var h = P5
+        if self.total >= 32 {
+            let (a, b, c, d) = (self.lanes[0], self.lanes[1], self.lanes[2], self.lanes[3])
+            h = a.rotate_left(1) +% b.rotate_left(7) +% c.rotate_left(12) +% d.rotate_left(18)
+            for lane in [a, b, c, d] { h = (h ^ mixed(0, lane)) *% P1 +% P4 }
+        }
+        h +%= total
+        var at = 0usize
+        while rest.len - at >= 8 {
+            h = (h ^ mixed(0, rest.read<u64>(at))).rotate_left(27) *% P1 +% P4
+            at += 8
+        }
+        if rest.len - at >= 4 {
+            h = (h ^ (rest.read<u32>(at) as u64 *% P1)).rotate_left(23) *% P2 +% P3
+            at += 4
+        }
+        while at < rest.len {
+            h = (h ^ (rest[at] as u64 *% P5)).rotate_left(11) *% P1
+            at += 1
+        }
+        h = (h ^ h >> 33) *% P2
+        h = (h ^ h >> 29) *% P3
+        h ^ h >> 32
+    }
+}
+
+const P1: u64 = 0x9e3779b185ebca87
+const P2: u64 = 0xc2b2ae3d27d4eb4f
+const P3: u64 = 0x165667b19e3779f9
+const P4: u64 = 0x85ebca77c2b2ae63
+const P5: u64 = 0x27d4eb2f165667c5
+
+@inline
+fn mixed(lane: u64, word: u64) -> u64 { (lane +% word *% P2).rotate_left(31) *% P1 }
+
+pub fn unzstd(data: [u8]) -> Vec<u8>
+    needs Alloc
+    fails ZstdError
+{
+    var from = Unzstd.new(data)
+    var out: Vec<u8> = []
+    loop {
+        let part = from.next()?
+        if part.len == 0 { return out }
+        out.extend(part)
+    }
+}
+
+fn sample() -> Vec<u8>
+    needs Alloc
+{
+    var seed = 7u64
+    var text: Vec<u8> = []
+    for i in 0..700usize {
+        seed = (seed *% 1103515245 +% 12345) & 0x7fff_ffff
+        if i % 100 < 40 {
+            text.push(97 + ((seed >> 16) % 11) as u8)
+        } else {
+            text.extend("{i / 9} ".bytes())
+        }
+    }
+    text
+}
+
+fn of_text(text: str) -> Vec<u8>
+    needs Alloc
+{
+    from_base64(text).or([])
+}
+
+test "zstd data of every kind of block" {
+    let text = sample()
+    expect (try unzstd(of_text("KLUv/WTSBG0IACZWNQ+ge4xsssv/G9M0TQr/XxEvADAAMQBLMZEXd/Xs03w1MVvvzVeeqfLaAiIIldAxoHzaekTrbMfcR1+Pr5yH7Xpv+Jq2HI2N3GutYjZ3pq9kx2UyRCAqIXCG2Tav5nRXX73Ou/2v12j4/Gat/OdDhKESOsAI99y9/qxrZgoZIhhVQCrYC3H9ustOv1PGfz/UT39MU0VGv1XIEKGoBBDRw3XOa/F2GwfomEIGEMiW/RLbHTn3LnndmTX3/THZ2XOp/jGFDAHC6Wzm52Wm17m3qYjO7sbNATSoETBf/r8H4McRMAQNQmAIiZA4AiIkQucHR3Ywde/w5y/v2ootWQCfBSg8JVPJL/ONYtMfOIjLTA=="))) is Ok(got) &&
+        got == text
+    var two = of_text("KLUv/QAIVQkAphY3EpA3DyQSrhB31woREbtbEzIjejAAMgAyALuMdva0TCzqo008O8VqWr4ixCfxIAApiEEIxukjbjPS07XLtuW2xl+ZLlaTNR7lA2pqV+ZEO73eLd/X8qYQwBTEMIRClHrW3y4ua+4ztRtLjazfRIrv2lHKKAQoBTEIIyABmtvHJAqOKQQIijOIY8pm3Fx1eluFt+4tw75tO0K02xYfUwhwCsKMwYzBYBnXnvmpSg+DEBxTBhkov3Wmu/bLqnvu/njZ23bf7zFiC8ExhQxA0NO/z0RYell5aLbfpeuvATIg4MeJ2GczW+yz2RSNiH02s8U+m23Rh9hnM1vsy8ZdZRP7bGYLGxcGdrtin83stoh9loG7bWHjwthin2UVsNZus8w3s1nmvOpNZQ==")
+    expect (try unzstd(two)) is Ok(got) && got == text
+    two.extend([0x53, 0x2a, 0x4d, 0x18, 2, 0, 0, 0, 1, 1])
+    two.extend(of_text("KLUv/SADGQAAcmF3"))
+    expect (try unzstd(two)) is Ok(got) &&
+        got[..text.len] == text &&
+        got[text.len..] == "raw".bytes()
+    let zeros = [0u8; 3000]
+    expect (try unzstd(of_text("KLUv/WS4Ck0AABAAAAEAs/MBFr3by08="))) is Ok(got) && got == zeros
+    expect !is_zstd([]) && is_zstd(two) && (try unzstd("text".bytes())) is Err(NotZstd)
+}
+
+test "damaged zstd data is an error" {
+    let packed = of_text("KLUv/WTSBG0IACZWNQ+ge4xsssv/G9M0TQr/XxEvADAAMQBLMZEXd/Xs03w1MVvvzVeeqfLaAiIIldAxoHzaekTrbMfcR1+Pr5yH7Xpv+Jq2HI2N3GutYjZ3pq9kx2UyRCAqIXCG2Tav5nRXX73Ou/2v12j4/Gat/OdDhKESOsAI99y9/qxrZgoZIhhVQCrYC3H9ustOv1PGfz/UT39MU0VGv1XIEKGoBBDRw3XOa/F2GwfomEIGEMiW/RLbHTn3LnndmTX3/THZ2XOp/jGFDAHC6Wzm52Wm17m3qYjO7sbNATSoETBf/r8H4McRMAQNQmAIiZA4AiIkQucHR3Ywde/w5y/v2ootWQCfBSg8JVPJL/ONYtMfOIjLTA==")
+    let text = sample()
+    for n in 1..packed.len { expect (try unzstd(packed[..n])) is Err(_) }
+    for at in 0..packed.len {
+        for bit in 0..8u32 {
+            provide Alloc = Arena {}
+            var other = packed.clone()
+            other[at] = other[at] ^ 1 << bit
+            if (try unzstd(other)) is Ok(got) { expect got == text || at < 13 }
+        }
+    }
+}
