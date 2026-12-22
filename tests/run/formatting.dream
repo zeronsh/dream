@@ -1,0 +1,19 @@
+struct Money {
+    cents: i64
+}
+
+impl Display for Money {
+    fn fmt(self, mut out: Fmt) {
+        out.write("${self.cents / 100}.{self.cents % 100:02}")
+    }
+}
+
+fn main()
+    needs Out
+{
+    let m = Money { cents: 12305 }
+    Out.println("[{m}] [{m:>10}] [{m:<10}] [{m:*^10}]")
+    Out.println("{255:x} {255:#x} {255:08b} {-5:4}| {5:+} {1234567}")
+    Out.println("{"ab":>4}{"ab":<4}| {'q'} {true} {3u8:03}")
+    Out.println("{"a\tb":?} {'\n':?} {Some("x"):?} {[1, 2, 3]:?} {(1, true):?}")
+}

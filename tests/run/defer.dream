@@ -1,0 +1,32 @@
+struct Stop {}
+
+fn steps(fail_at: u32)
+    needs Out
+    fails Stop
+{
+    defer Out.println("last")
+    for i in 0..3u32 {
+        defer Out.println("leave {i}")
+        if i == fail_at { fail Stop {} }
+        if i == 1 { continue }
+        Out.println("step {i}")
+    }
+    defer Out.println("first")
+    Out.println("end")
+}
+
+fn early(n: i32) -> i32
+    needs Out
+{
+    defer Out.println("bye {n}")
+    if n > 1 { return n * 2 }
+    n
+}
+
+fn main()
+    needs Out
+{
+    steps(9) else {}
+    steps(1) else { Out.println("stopped") }
+    Out.println("{early(1) + early(4)}")
+}

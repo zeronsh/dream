@@ -1,0 +1,57 @@
+struct Point {
+    x: i64
+    y: i64 = 7
+}
+
+struct Rect {
+    min: Point
+    max: Point
+}
+
+struct Pair(i32, bool)
+
+impl Point {
+    const ORIGIN: Point = Point { x: 0, y: 0 }
+
+    fn new(x: i64, y: i64) -> Point {
+        Point { x, y }
+    }
+    fn plus(self, other: Point) -> Point {
+        Point { x: self.x + other.x, y: self.y + other.y }
+    }
+    fn shift(mut self, by: i64) {
+        self.x += by
+        self.y += by
+    }
+}
+
+impl Rect {
+    fn area(self) -> i64 {
+        (self.max.x - self.min.x) * (self.max.y - self.min.y)
+    }
+}
+
+fn grow(mut r: Rect, by: i64) {
+    r.max.shift(by)
+    r.min.shift(-by)
+}
+
+fn main()
+    needs Out
+{
+    let a = Point { x: 1 }
+    let b = Point.new(3, 4).plus(a)
+    Out.println("{a.x},{a.y} {b.x},{b.y} {Point.ORIGIN.x}")
+    var r = Rect { min: Point.ORIGIN, max: b }
+    Out.println("{r.area()}")
+    grow(mut r, 1)
+    Out.println("{r.area()} {r.min.x} {r.max.y}")
+    let moved = Point { x: 100, ..b }
+    Out.println("{moved.x} {moved.y}")
+    var p = Pair(5, true)
+    p.0 += 1
+    let Pair(n, flag) = p
+    Out.println("{n} {flag}")
+    let t = (1u8, "two", 3.5)
+    Out.println("{t.0} {t.1} {t.2}")
+}

@@ -1,0 +1,36 @@
+struct Low {
+    code: i32
+}
+
+struct High {
+    code: i32
+    context: str
+}
+
+impl From<Low> for High {
+    fn from(move e: Low) -> High {
+        High { code: e.code, context: "converted" }
+    }
+}
+
+fn low(n: i32) -> i32
+    fails Low
+{
+    if n > 2 { fail Low { code: n } }
+    n * 10
+}
+
+fn high(n: i32) -> i32
+    fails High
+{
+    low(n)? + 1
+}
+
+fn main()
+    needs Out
+{
+    for n in 1..5 {
+        let v = high(n) catch e { Out.print("{e.context} {e.code}; "); -1 }
+        Out.println("{v}")
+    }
+}

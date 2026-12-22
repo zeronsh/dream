@@ -1,0 +1,23 @@
+const CRC: [u32; 256] = comptime crc_table()
+
+comptime fn crc_table() -> [u32; 256] {
+    var table = [0u32; 256]
+    for i in 0..256usize {
+        var c = i as u32
+        for _ in 0..8 { c = if c & 1 == 1 { 0xedb8_8320 ^ c >> 1 } else { c >> 1 } }
+        table[i] = c
+    }
+    table
+}
+
+fn crc32(data: [u8]) -> u32 {
+    var c = 0xffff_ffffu32
+    for b in data { c = CRC[((c ^ b as u32) & 255) as usize] ^ c >> 8 }
+    ~c
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{crc32(b"123456789"):08x}")
+}

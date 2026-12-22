@@ -1,0 +1,19 @@
+fn collatz(start: u64) -> u32 {
+    var n = start
+    var steps = 0u32
+    while n != 1 {
+        n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 }
+        steps += 1
+    }
+    steps
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{7 / 2} {-7 / 2} {-7 % 3} {7 % -3}")
+    Out.println("{200u8 +% 100} {200u8 +| 100} {5u8 -| 9} {-128i8 -% 1} {i32.MAX *% 2}")
+    Out.println("{1u32 << 31} {-16i32 >> 2} {0xf0u8 >> 4} {~0u16} {6 & 3 | 8 ^ 1}")
+    Out.println("{300 as u8} {-1i8 as u32} {3.99 as i32} {-5.5 as u8} {1e20 as i32} {200u8 as i8}")
+    Out.println("{collatz(27)} {2 + 3 * 4 - 10 / 5} {-(3 - 5)}")
+}

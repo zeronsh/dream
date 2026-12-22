@@ -1,0 +1,13 @@
+fn double(x: i32) -> i32 {
+    x * 2
+}
+
+fn main(args: [str])
+    needs Out
+{
+    var x = args.len as i32 + 1000000
+    loop {
+        x = double(x)
+        Out.println("{x > 0}")
+    }
+}

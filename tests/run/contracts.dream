@@ -1,0 +1,36 @@
+fn get<T>(xs: [T], i: usize) -> T
+    requires i < xs.len
+{
+    xs[i]
+}
+
+fn search<T: Ord>(xs: [T], key: T) -> Option<usize>
+    requires sorted(xs)
+    ensures result is Some(i) implies xs[i] == key
+{
+    var lo = 0
+    var hi = xs.len
+    while lo < hi
+        invariant hi <= xs.len
+    {
+        let mid = lo + (hi - lo) / 2
+        match xs[mid].cmp(key) {
+            Less => lo = mid + 1
+            Greater => hi = mid
+            Equal => return Some(mid)
+        }
+    }
+    None
+}
+
+fn main()
+    needs Out
+{
+    let xs = [2, 3, 5, 7, 11, 13]
+    var total = 0
+    for i in 0..xs.len { total += get(xs, i) }
+    Out.println("{total}")
+    assert sorted(xs)
+    if search(xs, 11) is Some(i) { Out.println("{i}") }
+    Out.println("{search(xs, 4).is_none}")
+}

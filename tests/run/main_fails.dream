@@ -1,0 +1,19 @@
+enum Trouble {
+    Missing { name: str }
+}
+
+impl Display for Trouble {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Missing { name } => out.write("{name} is missing")
+        }
+    }
+}
+
+fn main()
+    needs Out
+    fails Trouble
+{
+    Out.println("before")
+    fail Missing { name: "config" }
+}

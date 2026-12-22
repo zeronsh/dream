@@ -1,0 +1,18 @@
+const LIMIT: usize = 4
+const SQUARES: [u32; LIMIT] = comptime squares()
+const GREETING: str = "hey"
+const MASK: u32 = (1 << LIMIT) - 1
+
+comptime fn squares() -> [u32; LIMIT] {
+    var out = [0u32; LIMIT]
+    for i in 0..LIMIT { out[i] = (i * i) as u32 }
+    out
+}
+
+fn main()
+    needs Out
+{
+    var sum = 0
+    for s in SQUARES { sum += s }
+    Out.println("{sum} {GREETING} {MASK} {comptime SQUARES[3] + 1}")
+}

@@ -1,0 +1,57 @@
+enum Kind {
+    Number
+    Word
+    Symbol
+}
+
+struct Token {
+    kind: Kind
+    start: usize
+    end: usize
+}
+
+struct Lexer { pos: usize }
+
+fn next(mut lx: Lexer, src: str) -> Option<Token>
+    ensures result is Some(t) implies t.start <= t.end && t.end <= src.len
+{
+    while lx.pos < src.len && src[lx.pos] == b' ' { lx.pos += 1 }
+    if lx.pos >= src.len { return None }
+    let start = lx.pos
+    let first = src[start] as char
+    lx.pos += 1
+    let kind = if first.is_digit() {
+        while lx.pos < src.len && (src[lx.pos] as char).is_digit()
+            invariant start <= lx.pos && lx.pos <= src.len
+        {
+            lx.pos += 1
+        }
+        Number
+    } else if first.is_ascii_alpha() {
+        while lx.pos < src.len && (src[lx.pos] as char).is_ascii_alnum()
+            invariant start <= lx.pos && lx.pos <= src.len
+        {
+            lx.pos += 1
+        }
+        Word
+    } else {
+        Symbol
+    }
+    Some(Token { kind, start, end: lx.pos })
+}
+
+fn main()
+    needs Out
+{
+    let src = "let x1 = 40 + 2"
+    var lx = Lexer { pos: 0 }
+    while next(mut lx, src) is Some(tok) {
+        let text = src[tok.start..tok.end]
+        let name = match tok.kind {
+            Number => "number"
+            Word => "word"
+            Symbol => "symbol"
+        }
+        Out.println("{name:<7}{text}")
+    }
+}

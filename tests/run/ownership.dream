@@ -1,0 +1,46 @@
+struct Counter {
+    hits: u32 = 0
+}
+
+struct Holder {
+    items: Vec<i32>
+    name: String
+}
+
+fn bump(mut c: Counter, by: u32) {
+    c.hits += by
+}
+
+fn both(mut a: u32, mut b: u32) {
+    let sum = a + b
+    a = sum
+    b = sum * 2
+}
+
+fn consume(move h: Holder) -> usize {
+    h.items.len + h.name.len
+}
+
+fn swap_ends(mut xs: [i32]) {
+    let last = xs.len - 1
+    xs.swap(0, last)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var c = Counter {}
+    bump(mut c, 2)
+    bump(mut c, 3)
+    Out.println("{c.hits}")
+    var pair = (1u32, 2u32)
+    both(mut pair.0, mut pair.1)
+    Out.println("{pair.0} {pair.1}")
+    var h = Holder { items: [1, 2, 3], name: "abc" }
+    h.items.push(9)
+    swap_ends(mut h.items)
+    Out.println("{h.items[0]} {h.items[3]}")
+    for mut x in mut h.items { x *= 2 }
+    Out.println("{h.items.iter().sum()}")
+    Out.println("{consume(move h)}")
+}

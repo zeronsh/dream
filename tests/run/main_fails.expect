@@ -1,0 +1,4 @@
+== exit 1
+== stderr error: config is missing
+== stdout
+before

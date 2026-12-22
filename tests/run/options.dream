@@ -1,0 +1,26 @@
+fn half(n: u32) -> u32? {
+    if n % 2 == 0 { Some(n / 2) } else { None }
+}
+
+fn quarter(n: u32) -> u32? {
+    let h = half(n)?
+    half(h)
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{quarter(12) else { 0 }} {quarter(6) else { 99 }}")
+    let Some(q) = quarter(20) else { panic("no quarter") }
+    Out.println("{q}")
+    var slot = Some(4)
+    if slot is Some(n) { Out.println("{n}") }
+    let old = slot.take()
+    Out.println("{old.is_some} {slot.is_none} {old.map(|n| n * 2).or(1)}")
+    match half(7) {
+        Some(n) => Out.println("half {n}")
+        None => Out.println("odd")
+    }
+    Out.println("{Some(3) == Some(3)} {Some(3) == None} {Some(1) < Some(2)} {None < Some(0)}")
+    Out.println("{Some(5).filter(|n| n > 9).is_some} {half(8).and_then(half).unwrap()}")
+}

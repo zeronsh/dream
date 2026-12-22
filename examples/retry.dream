@@ -1,0 +1,31 @@
+struct Unlucky {
+    roll: u32
+}
+
+fn retry<T, E>(times: u32, attempt: fn() -> T fails E) -> T
+    fails E
+{
+    for _ in 1..times {
+        if try attempt() is Ok(v) { return v }
+    }
+    attempt()?
+}
+
+fn each<T: Copy>(xs: [T], body: fn(T)) {
+    for x in xs { body(x) }
+}
+
+fn main()
+    needs Out
+{
+    var rolls = 0u32
+    let v = retry(3) || {
+        rolls += 1
+        if rolls < 3 { fail Unlucky { roll: rolls } }
+        rolls * 7
+    } else { 0 }
+    Out.println("{v}")
+    var sum = 0
+    each([1, 2, 3]) |x| { sum += x }
+    Out.println("{sum}")
+}

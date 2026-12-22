@@ -1,0 +1,37 @@
+struct Node {
+    left: Option<u32>
+    right: Option<u32>
+}
+
+fn build(mut nodes: Vec<Node>, depth: u32) -> u32
+    needs Alloc
+{
+    var node = Node { left: None, right: None }
+    if depth > 0 {
+        node.left = Some(build(mut nodes, depth - 1))
+        node.right = Some(build(mut nodes, depth - 1))
+    }
+    nodes.push(node)
+    nodes.len as u32 - 1
+}
+
+fn count(nodes: [Node], at: u32) -> u32 {
+    let n = nodes[at as usize]
+    var total = 1
+    if n.left is Some(l) { total += count(nodes, l) }
+    if n.right is Some(r) { total += count(nodes, r) }
+    total
+}
+
+fn main()
+    needs Out
+{
+    var sum = 0u32
+    for depth in 1..12u32 {
+        provide Alloc = Arena(4.kib)
+        var nodes: Vec<Node> = []
+        let root = build(mut nodes, depth)
+        sum += count(nodes, root)
+    }
+    Out.println("{sum}")
+}

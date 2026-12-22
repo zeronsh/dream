@@ -1,0 +1,19 @@
+fn main()
+    needs Out, Alloc
+{
+    let line = "  GET /index.html HTTP/1.1  "
+    let [method, path, version] = line.trim().split(' ') else { panic("bad request") }
+    Out.println("{method}|{path}|{version}")
+    Out.println("{path[1..].split_once('.').unwrap().1} {version.strip_prefix("HTTP/") else { "?" }}")
+    var words: Vec<str> = []
+    for w in "the quick  brown fox".words() { words.push(w) }
+    Out.println("{words.len} {words.join("-")}")
+    let shout = words[1].to_upper()
+    Out.println("{shout} {shout.len} {"na".repeat(3)}")
+    var s = String.new()
+    for c in "h\u{e9}llo".chars() { s.push(c); s.push('.') }
+    Out.println(s)
+    Out.println("{"a,b,,c".split(',').count()} {"x" < "y"} {"same" == "same"} {"abc".find('c') == Some(2)}")
+    Out.println("{"123".to_i32().unwrap() + 1} {"12a".to_i32().is_none} {"-9".to_i64().unwrap()}")
+    Out.println("tab\there \"quoted\" \{braces\}")
+}

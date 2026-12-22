@@ -1,0 +1,11 @@
+fn at(xs: [i32], i: usize) -> i32 {
+    xs[i]
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let xs = [1, 2, 3]
+    Out.println("{at(xs, 2)}")
+    Out.println("{at(xs, args.len + 7)}")
+}

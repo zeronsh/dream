@@ -1,0 +1,51 @@
+fn count_to(n: u32) -> Iter<u32> {
+    var i = 0
+    while i < n {
+        yield i
+        i += 1
+    }
+}
+
+fn squares(move it: Iter<u32>) -> Iter<u32> {
+    for x in move it { yield x * x }
+}
+
+fn fibonacci() -> Iter<u64> {
+    var (a, b) = (0u64, 1u64)
+    loop {
+        yield a
+        let next = a + b
+        a = b
+        b = next
+    }
+}
+
+fn walk(depth: u32) -> Iter<u32> {
+    for i in 0..depth {
+        yield i
+        if i == 2 { return }
+        for j in 0..i { yield 10 + j }
+    }
+}
+
+fn main()
+    needs Out
+{
+    for x in squares(count_to(5)) { Out.print("{x} ") }
+    Out.println("")
+    for f in fibonacci() {
+        if f > 50 { break }
+        if f % 2 == 1 { continue }
+        Out.print("{f} ")
+    }
+    Out.println("")
+    for x in walk(9) { Out.print("{x} ") }
+    Out.println("")
+    var it = count_to(3)
+    Out.println("{it.next() == Some(0)} {it.next() == Some(1)} {it.next() == Some(2)} {it.next() == None} {it.next() == None}")
+    let [a, b, c] = count_to(3) else { panic("three") }
+    Out.println("{a}{b}{c}")
+    if count_to(4) is [_, _] { Out.println("two") } else { Out.println("not two") }
+    let n = count_to(100).filter(|x| x % 7 == 0).map(|x| x + 1).skip(2).take(3).sum()
+    Out.println("{n}")
+}

@@ -1,0 +1,43 @@
+fn apply(n: i64, f: fn(i64) -> i64) -> i64 {
+    f(f(n))
+}
+
+fn repeat(times: usize, body: fn(usize)) {
+    for i in 0..times { body(i) }
+}
+
+fn once_with(x: i64, body: once fn(i64) -> i64) -> i64 {
+    body(x)
+}
+
+fn attempt<E>(tries: u32, f: fn(u32) -> u32 fails E) -> u32
+    fails E
+{
+    var i = 0
+    while i + 1 < tries {
+        if try f(i) is Ok(v) { return v }
+        i += 1
+    }
+    f(i)?
+}
+
+struct Nope {
+    at: u32
+}
+
+fn main()
+    needs Out
+{
+    let k = 10
+    Out.println("{apply(1, |x| x * k + 1)}")
+    var log = 0
+    repeat(4) |i| { log = log * 10 + i as i64 }
+    Out.println("{log}")
+    Out.println("{once_with(5) |x| { x - 1 }}")
+    let r = attempt(5, |i| { if i < 3 { fail Nope { at: i } }; i * 100 }) else { 0 }
+    Out.println("{r}")
+    let s = attempt(2, |i| { if i < 3 { fail Nope { at: i } }; i }) catch { Nope { at } => at + 50 }
+    Out.println("{s}")
+    repeat(3) |i| { Out.print("{i};") }
+    Out.println("")
+}

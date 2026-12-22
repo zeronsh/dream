@@ -1,0 +1,8 @@
+GET|/index.html|HTTP/1.1
+html 1.1
+4 the-quick-brown-fox
+QUICK 5 nanana
+h.é.l.l.o.
+4 true true true
+124 true -9
+tab	here "quoted" {braces}

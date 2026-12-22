@@ -1,0 +1,54 @@
+enum ParseError {
+    Empty
+    BadDigit { at: usize }
+}
+
+struct TooBig {
+    limit: u64
+}
+
+fn parse(text: str) -> u64
+    fails ParseError
+{
+    if text.len == 0 { fail Empty }
+    var n = 0u64
+    for i in 0..text.len {
+        let d = text[i] -% 48
+        if d > 9 { fail BadDigit { at: i } }
+        n = n * 10 + d as u64
+    }
+    n
+}
+
+fn checked(text: str, limit: u64) -> u64
+    fails ParseError, TooBig
+{
+    let n = parse(text)?
+    if n > limit { fail TooBig { limit } }
+    n
+}
+
+fn report(text: str)
+    needs Out
+{
+    let n = checked(text, 100) catch {
+        Empty => { Out.println("empty"); return }
+        BadDigit { at } => { Out.println("bad digit at {at}"); 0 }
+        TooBig { limit } => limit
+    }
+    Out.println("{n}")
+}
+
+fn main()
+    needs Out
+{
+    for text in ["42", "", "4x", "777"] { report(text) }
+    Out.println("{parse("12") else { 1 }} {parse("z") else { 1 }}")
+    let r = try parse("55")
+    if r is Ok(n) { Out.println("ok {n}") }
+    match try parse("5b") {
+        Ok(n) => Out.println("{n}")
+        Err(BadDigit { at }) => Out.println("err {at}")
+        Err(Empty) => Out.println("empty")
+    }
+}

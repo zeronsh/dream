@@ -1,0 +1,6 @@
+word   let
+word   x1
+symbol =
+number 40
+symbol +
+number 2

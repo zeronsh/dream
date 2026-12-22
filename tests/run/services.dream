@@ -1,0 +1,80 @@
+service Log {
+    fn warn(msg: str)
+    fn note(msg: str) {
+        Log.warn("note: {msg}")
+    }
+}
+
+service Store {
+    fn get(key: u32) -> u32
+        fails Missing
+    fn put(key: u32, value: u32)
+}
+
+struct Missing {
+    key: u32
+}
+
+struct Lines {
+    seen: u32 = 0
+}
+
+struct Table {
+    slots: [u32; 4] = [0; 4]
+}
+
+struct Tee {
+    count: mut u32
+}
+
+impl Log for Lines {
+    fn warn(mut self, msg: str)
+        needs Out
+    {
+        self.seen += 1
+        Out.println("{self.seen}: {msg}")
+    }
+}
+
+impl Log for Tee {
+    fn warn(mut self, msg: str) {
+        self.count += msg.len as u32
+    }
+}
+
+impl Store for Table {
+    fn get(self, key: u32) -> u32
+        fails Missing
+    {
+        if key >= 4 { fail Missing { key } }
+        self.slots[key as usize]
+    }
+    fn put(mut self, key: u32, value: u32) {
+        self.slots[key as usize] = value
+    }
+}
+
+fn work(n: u32) -> u32
+    needs Log, Store
+{
+    Store.put(n, n * n)
+    let v = Store.get(n + 1) catch { e => { Log.warn("no {e.key}"); 7 } }
+    Log.note("got {v}")
+    v + (Store.get(n) else { 0 })
+}
+
+fn main()
+    needs Out
+{
+    provide Log = Lines {}
+    provide Store = Table {}
+    Out.println("{work(2)}")
+    Out.println("{work(3)}")
+    var letters = 0u32
+    {
+        provide Log = Tee { count: mut letters }
+        work(1)
+    }
+    Out.println("{letters}")
+    Log.warn("done")
+}

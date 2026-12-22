@@ -1,0 +1,61 @@
+trait Area {
+    fn area(self) -> i64
+    fn twice(self) -> i64 {
+        self.area() * 2
+    }
+}
+
+struct Square {
+    side: i64
+}
+
+struct Strip<T> {
+    inner: T
+    count: i64
+}
+
+impl Area for Square {
+    fn area(self) -> i64 {
+        self.side * self.side
+    }
+}
+
+impl<T: Area> Area for Strip<T> {
+    fn area(self) -> i64 {
+        self.inner.area() * self.count
+    }
+    fn twice(self) -> i64 {
+        -1
+    }
+}
+
+fn total<A: Area, B: Area>(a: A, b: B) -> i64 {
+    a.area() + b.area()
+}
+
+fn largest<T: Ord>(xs: [T]) -> T {
+    var best = xs[0]
+    for x in xs {
+        if x > best { best = x }
+    }
+    best
+}
+
+fn sum_all<const N: usize>(xs: [i64; N]) -> i64 {
+    var sum = 0
+    for i in 0..N { sum += xs[i] }
+    sum + N as i64 * 100
+}
+
+fn main()
+    needs Out
+{
+    let s = Square { side: 3 }
+    let strip = Strip { inner: Square { side: 2 }, count: 5 }
+    Out.println("{total(s, strip)} {s.twice()} {strip.twice()}")
+    let nested = Strip { inner: strip, count: 2 }
+    Out.println("{nested.area()}")
+    Out.println("{largest([3, 9, 4])} {largest(["pear", "zoo", "apple"])} {largest([1.5, 0.25])}")
+    Out.println("{sum_all([1, 2, 3])} {sum_all([7])}")
+    Out.println("{max(3, 8)} {min("a", "b")} {5.clamp(7, 9)}")
+}

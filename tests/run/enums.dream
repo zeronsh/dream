@@ -1,0 +1,59 @@
+enum Shape {
+    Circle { r: i64 }
+    Square(i64)
+    Rect(i64, i64)
+    Empty
+}
+
+enum Level {
+    Low
+    Mid
+    High
+}
+
+impl Shape {
+    fn area(self) -> i64 {
+        match self {
+            Circle { r } => 3 * r * r
+            Square(s) => s * s
+            Rect(w, h) if w == h => -1
+            Rect(w, h) => w * h
+            Empty => 0
+        }
+    }
+}
+
+fn rank(l: Level) -> u8 {
+    match l {
+        Low | Mid => 1
+        High => 2
+    }
+}
+
+fn describe(n: i32) -> str {
+    match n {
+        0 => "zero"
+        1..=9 => "digit"
+        -5 | -3 => "odd"
+        i32.MIN..0 => "negative"
+        _ => "big"
+    }
+}
+
+fn main()
+    needs Out
+{
+    let shapes = [Shape.Circle { r: 2 }, Shape.Square(5), Shape.Rect(2, 3), Shape.Rect(4, 4), Shape.Empty]
+    for s in shapes { Out.print("{s.area()} ") }
+    Out.println("{rank(Low)} {rank(High)} {rank(Mid)}")
+    for n in [0, 4, -3, -4, 10] { Out.print("{describe(n)} ") }
+    Out.println("")
+    if shapes[1] is Square(n) && n > 4 { Out.println("square {n}") }
+    let Rect(w, _) = shapes[2] else { panic("no") }
+    Out.println("{w}")
+    let pair = (3, Some("x"))
+    match pair {
+        (n @ 1..=3, Some(s)) => Out.println("{n}{s}")
+        _ => Out.println("other")
+    }
+}

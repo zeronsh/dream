@@ -1,0 +1,7 @@
+fn main(args: [str])
+    needs Out
+{
+    for i in 1..args.len { Out.println("{i} {args[i]}") }
+    let name = args.at(1) else { "nobody" }
+    Out.println("hi {name}")
+}

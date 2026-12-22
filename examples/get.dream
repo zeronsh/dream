@@ -1,0 +1,19 @@
+fn get<T>(xs: [T], i: usize) -> T
+    requires i < xs.len
+{
+    xs[i]
+}
+
+fn total(xs: [i64], k: usize) -> i64 {
+    var total = 0
+    for i in 0..xs.len { total += get(xs, i) }
+    if k < xs.len { total += get(xs, k) }
+    total
+}
+
+fn main()
+    needs Out
+{
+    let xs = [1, 2, 3, 4]
+    Out.println("{total(xs, 2)} {total(xs, 9)}")
+}
