@@ -1,5 +1,6 @@
 pub mod abi;
 pub mod asm;
+pub mod decode;
 pub mod obj;
 
 pub use abi::{Reg, RegSet};

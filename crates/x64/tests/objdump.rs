@@ -32,6 +32,7 @@ impl T {
             }
         }
         assert_eq!(bad, 0, "{bad} of {} encodings are wrong", self.cases.len());
+        check_decoder(&self.a.buf, &got);
     }
 }
 
@@ -53,6 +54,21 @@ fn disassemble(name: &str, bytes: &[u8]) -> Option<Vec<(u32, String)>> {
         v.push((addr, ins.split_whitespace().collect::<Vec<_>>().join(" ")));
     }
     Some(v)
+}
+
+fn check_decoder(bytes: &[u8], want: &[(u32, String)]) {
+    let mut bad = 0;
+    for (i, (at, text)) in want.iter().enumerate().filter(|(_, w)| !w.1.contains("gather")) {
+        let next = want.get(i + 1).map_or(bytes.len() as u32, |n| n.0);
+        let got = decode::decode(bytes, *at);
+        if got.as_ref().map(|d| (d.end(), d.to_string())) != Ok((next, text.clone())) {
+            bad += 1;
+            if bad <= 40 {
+                eprintln!("want `{text}` until {next:#x}\n got {:?}", got.map(|d| (d.end(), d.to_string())));
+            }
+        }
+    }
+    assert_eq!(bad, 0, "{bad} of {} instructions are decoded wrong", want.len());
 }
 
 const SZ: [Sz; 4] = [Sz::B, Sz::W, Sz::D, Sz::Q];

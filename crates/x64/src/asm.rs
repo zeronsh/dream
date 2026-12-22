@@ -297,10 +297,20 @@ macro_rules! vops {
             use super::{Vop, NP, P66, PF2, PF3, M0F, M38, M3A};
             $(pub const $name: Vop = Vop::new($pp, $map, $w, $op)$(.$evex())?;)*
         }
+        impl Vop {
+            pub fn name(self) -> Option<&'static str> {
+                match self {
+                    $(vop::$name => Some(stringify!($name)),)*
+                    _ => None,
+                }
+            }
+        }
         impl std::fmt::Debug for Vop {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                $(if *self == vop::$name { return f.write_str(stringify!($name)); })*
-                write!(f, "Vop({:#x})", self.0)
+                match self.name() {
+                    Some(name) => f.write_str(name),
+                    None => write!(f, "Vop({:#x})", self.0),
+                }
             }
         }
     };
