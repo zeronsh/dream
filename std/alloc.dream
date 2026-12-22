@@ -328,7 +328,7 @@ test "arena grows in place and across chunks" {
     expect f.add(4999999).load() == 9 && e.address() % 64 == 0
 }
 
-test "size classes turn up tightly" {
+test "size classes grow tightly" {
     for size in 1..=32768usize {
         let class = size_class(size, 8)
         expect class < SIZE_CLASSES
