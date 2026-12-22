@@ -1,5 +1,5 @@
 use crate::check::{Access, Checker, Operand, Place, Reach, Run};
-use crate::flow::{self, ALLOC, Builder, Callback, DEEP, Flow, Flows, OWNED, PARAMETRIC, PLACE, PRODUCED, SERVICES, Sink, Sources, TOP, source};
+use crate::flow::{self, ALLOC, ANYWHERE, Builder, CALLEE, Callback, DEEP, Flow, Flows, MAX_PARAMS, OWNED, PLACE, PRODUCED, PARAMETRIC, SERVICES, Sink, Sources, TOP, source};
 use crate::path::Path;
 use crate::place::{content_of, is_view};
 use crate::props::{self, is_scalar};
@@ -503,20 +503,19 @@ impl<'a> Checker<'a> {
     }
     fn gather(&mut self, from: Sources, into: usize, shares: bool, cx: &Site, places: bool) -> Set {
         let mut out = Set::EMPTY;
-        let mut m = from & !(ALLOC | SERVICES | PARAMETRIC);
-        while m != 0 {
-            let bit = m.trailing_zeros() as usize;
-            m &= m - 1;
-            let (i, slot) = (bit / 4, bit % 4);
-            if 1 << bit & PRODUCED != 0 {
-                if cx.has_callee {
-                    let op = self.pending[cx.first - 1];
+        if from & PRODUCED != 0 && cx.has_callee {
+            let op = self.pending[cx.first - 1];
+            for slot in [OWNED, DEEP] {
+                if from & PRODUCED & source(CALLEE, slot) != 0 {
                     let s = self.slot(&op, slot, false, false);
                     out = self.union(out, s);
                 }
-                continue;
             }
-            if cx.first + i >= self.pending.len() {
+        }
+        let anywhere = from & ANYWHERE != 0;
+        let given = self.pending.len() - cx.first;
+        for (i, slot) in (0..if anywhere { given } else { given.min(MAX_PARAMS) }).flat_map(|i| (OWNED..=PLACE).map(move |slot| (i, slot))) {
+            if !anywhere && from & source(i, slot) == 0 {
                 continue;
             }
             let op = self.pending[cx.first + i];
@@ -526,7 +525,7 @@ impl<'a> Checker<'a> {
             if into == OWNED && !shares && self.only_reads(&op, slot) {
                 continue;
             }
-            let s = self.slot(&op, slot, cx.wraps >> i & 1 != 0, cx.exclusive);
+            let s = self.slot(&op, slot, cx.wraps.checked_shr(i as u32).is_some_and(|w| w & 1 != 0), cx.exclusive);
             out = self.union(out, s);
         }
         if from & ALLOC != 0 {

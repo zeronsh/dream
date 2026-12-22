@@ -14,7 +14,9 @@ pub const DEEP: usize = 2;
 pub const PLACE: usize = 3;
 
 pub const MAX_PARAMS: usize = 28;
-const CALLEE: usize = 29;
+pub const CALLEE: usize = 29;
+const BEYOND: usize = 30;
+pub const ANYWHERE: Sources = source(BEYOND, OWNED);
 const MOST_TYPES: usize = 64;
 pub const PARAMETRIC: Sources = 1 << 125;
 pub const ALLOC: Sources = 1 << 126;
@@ -48,7 +50,7 @@ const REGIONS: Sources = ALL_OWNED | SERVICES | {
 
 #[inline]
 pub const fn source(param: usize, slot: usize) -> Sources {
-    1 << (param * 4 + slot)
+    1 << (if param < BEYOND { param } else { BEYOND } * 4 + slot)
 }
 
 const VIEWS: u8 = 1 << TOP | 1 << DEEP;
@@ -371,7 +373,12 @@ impl Builder<'_> {
         let n = sig.params.len();
         if n > MAX_PARAMS {
             let open = [!0; 3];
-            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks: vec![None; n], wraps: 0, fresh: !0, hands_out: false, places_as_views: true };
+            let callbacks = sig.params.iter().map(|q| {
+                let ft = callback_type(q.1, generics)?;
+                Some(Callback { params: vec![Argument { explicit: 0b111, from: open }; ft.params.len()], body: Box::new(self.of_callback(ft, generics)) })
+            });
+            let callbacks = callbacks.collect();
+            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, fresh: !0, hands_out: false, places_as_views: true };
         }
         if generics.params.is_empty() && sig.handler.is_none() && self.carries_nothing(sig) {
             return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, hands_out: false, places_as_views: false };
