@@ -1,1 +1,43 @@
-fn main() { println!("dream"); }
+mod backend;
+mod cli;
+mod ir_command;
+mod process;
+mod timing;
+
+use std::process::ExitCode;
+
+pub const EXIT_FAILURE: u8 = 1;
+pub const EXIT_USAGE: u8 = 2;
+pub const EXIT_INTERNAL: i32 = 70;
+
+fn main() -> ExitCode {
+    std::panic::set_hook(Box::new(|info| {
+        eprintln!("internal compiler error: {info}");
+        std::process::exit(EXIT_INTERNAL);
+    }));
+    let options = match cli::parse(std::env::args_os().skip(1)) {
+        Ok(cli::Request::Run(options)) => options,
+        Ok(cli::Request::Print(text)) => {
+            print!("{text}");
+            return ExitCode::SUCCESS;
+        }
+        Err(message) => {
+            eprintln!("error: {message}\n\nrun `dream help` for usage");
+            return ExitCode::from(EXIT_USAGE);
+        }
+    };
+    if let Some(jobs) = options.jobs {
+        dream_base::par::set_threads(jobs);
+    }
+    let result = match options.command {
+        cli::Command::Ir => ir_command::run(&options),
+        command => Err(format!("`dream {}` needs the front end, which is not part of this compiler yet", command.name())),
+    };
+    match result {
+        Ok(code) => code,
+        Err(message) => {
+            eprintln!("error: {message}");
+            ExitCode::from(EXIT_FAILURE)
+        }
+    }
+}

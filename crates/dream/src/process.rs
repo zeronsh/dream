@@ -1,0 +1,27 @@
+use std::ffi::OsString;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+fn with_directory(program: &Path) -> PathBuf {
+    if program.components().count() == 1 { Path::new(".").join(program) } else { program.into() }
+}
+
+pub fn replace_with(program: &Path, args: &[OsString]) -> String {
+    let error = Command::new(with_directory(program)).args(args).exec();
+    format!("cannot run {}: {error}", program.display())
+}
+
+pub fn disassemble(program: &Path) -> Result<String, String> {
+    let output = Command::new("objdump").args(["-d", "-M", "intel", "--no-show-raw-insn"]).arg(program).output();
+    let output = output.map_err(|e| format!("`--emit=asm` prints through objdump, which failed to start: {e}"))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text.split("\n\n").filter(|part| part.contains(">:\n") && !part.contains("<_start>:")).map(|part| format!("{}\n", part.trim_end())).collect::<Vec<_>>().join("\n"))
+}
+
+pub fn run_once(program: &Path, args: &[OsString]) -> Result<ExitCode, String> {
+    let status = Command::new(with_directory(program)).args(args).status();
+    std::fs::remove_file(program).map_err(|e| format!("cannot remove {}: {e}", program.display()))?;
+    let status = status.map_err(|e| format!("cannot run {}: {e}", program.display()))?;
+    Ok(ExitCode::from(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)) as u8))
+}
