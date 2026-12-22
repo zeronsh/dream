@@ -3,7 +3,7 @@ use super::expr::{node, read, std};
 use super::scope::{Bind, Path, State, Step};
 use crate::helpers::HELPERS;
 use crate::model::tree::*;
-use crate::model::walk::{Uses, departs, has_chains, leaves, root};
+use crate::model::walk::{Uses, departs, has_chains, leaves, root, speaks_of_parts};
 
 fn usize(kind: Kind) -> Expr {
     node(&Ty::USIZE, kind)
@@ -96,7 +96,12 @@ impl Grow {
                 let provided = std::mem::take(&mut self.f.provided);
                 let e = self.calmly(|g| g.condition(1));
                 (self.f.effects, self.f.provided) = (effects, provided);
-                Some(Stmt::Assert(e))
+                if !speaks_of_parts(&e) {
+                    return out.push(Stmt::Assert(e));
+                }
+                let l = self.declare(&Ty::Bool, Bind::Let, vec![]);
+                out.push(Stmt::Let { pat: Pat::Bind(l), ty: None, init: e, mutable: false, otherwise: None });
+                Some(Stmt::Assert(node(&Ty::Bool, Kind::Local(l))))
             }
             12 if !calm => self.each(d.min(1)).map(Stmt::Expr),
             13 => self.revive(),
@@ -216,7 +221,8 @@ impl Grow {
         if callers || self.p.views(&ty) && (!self.origins(&value).is_empty() || Uses::has_temporaries(&value)) {
             value = self.simplest(&ty, true);
         }
-        if Uses::of(&value).takes(p.root) || !self.changeable(p.root) && p.root != 0 {
+        let used = Uses::of(&value);
+        if used.takes(p.root) || Uses::of(&place).named.iter().any(|l| used.takes(*l)) || !self.changeable(p.root) && p.root != 0 {
             return None;
         }
         self.changed(p.root);

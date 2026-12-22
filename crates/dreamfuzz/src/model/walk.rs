@@ -281,6 +281,17 @@ impl Visit for Chains {
         self.0 = true;
     }
 }
+pub fn speaks_of_parts(e: &Expr) -> bool {
+    let mut p = Parts(false);
+    expr(&mut e.clone(), &mut p);
+    p.0
+}
+struct Parts(bool);
+impl Visit for Parts {
+    fn expr(&mut self, e: &mut Expr) {
+        self.0 |= matches!(e.kind, Kind::Index(..) | Kind::Slice(..) | Kind::Call(..) | Kind::Std(..) | Kind::Chain(..) | Kind::Binary(BinOp::Div | BinOp::Rem | BinOp::Shl | BinOp::Shr, ..));
+    }
+}
 struct Temporary(bool);
 impl Visit for Temporary {
     fn expr(&mut self, e: &mut Expr) {
