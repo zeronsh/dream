@@ -12,15 +12,34 @@ pub enum Root {
     Global(GlobalId),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Place {
     pub ptr: Value,
     pub off: i64,
     pub size: u64,
     pub alias: AliasId,
     pub frozen: bool,
+    pub private: bool,
+    noalias: bool,
+    fixed: bool,
+    scale: u32,
+    root: Root,
+    base: Value,
+    index: Value,
+    at: i64,
+    from_root: i64,
 }
 pub const UNBOUNDED: u64 = u64::MAX;
+
+fn apart(a: i64, an: u64, b: i64, bn: u64) -> bool {
+    if a <= b { b.wrapping_sub(a) as u64 >= an } else { a.wrapping_sub(b) as u64 >= bn }
+}
+
+pub struct Effects {
+    reads: Touch,
+    writes: Touch,
+    args: Vec<(usize, Place)>,
+}
 
 #[derive(Clone, Copy)]
 struct Info {
@@ -122,14 +141,30 @@ impl<'a> Pointers<'a> {
     pub fn offset(&self, v: Value) -> Option<i64> {
         self.info.get(v.0 as usize).and_then(|i| i.off)
     }
-    pub fn place(&self, ptr: Value, off: i32, size: u64, mem: Mem) -> Place {
+    pub fn place(&self, f: &Function, ptr: Value, off: i64, size: u64, mem: Mem) -> Place {
+        let root = self.root(ptr);
         let frozen = mem.has(Mem::INVARIANT)
-            || match self.root(ptr) {
+            || match root {
                 Root::Param(k) => k < 64 && self.readonly >> k & 1 != 0,
                 Root::Global(g) => !self.cx.m.globals[g].writable,
                 _ => false,
             };
-        Place { ptr, off: off as i64, size, alias: mem.alias, frozen }
+        let (mut base, mut index, mut scale, mut at) = (ptr, Value::NONE, 1, off);
+        while let Some(Inst::Addr { base: b, index: i, scale: s, disp }) = f.def_inst(base) {
+            if i.is_some() {
+                if index.is_some() {
+                    break;
+                }
+                (index, scale) = (i, s);
+            }
+            base = b;
+            at += disp as i64;
+        }
+        let from_root = self.offset(ptr);
+        Place { ptr, off, size, alias: mem.alias, frozen, private: self.private(root), noalias: self.is_noalias(root), fixed: from_root.is_some(), scale, root, base, index, at, from_root: from_root.unwrap_or(0) + off }
+    }
+    pub fn anywhere(&self, f: &Function, ptr: Value) -> Place {
+        self.place(f, ptr, i64::MIN / 4, UNBOUNDED / 2, Mem::align(1))
     }
     pub fn is_captured(&self, r: Root) -> bool {
         match r {
@@ -144,84 +179,47 @@ impl<'a> Pointers<'a> {
     pub fn private(&self, r: Root) -> bool {
         (matches!(r, Root::Slot(_)) || self.is_noalias(r)) && !self.is_captured(r)
     }
-    fn roots_disjoint(&self, a: Root, b: Root) -> bool {
-        if a == b {
-            return false;
-        }
-        for (x, y) in [(a, b), (b, a)] {
-            match (x, y) {
-                (Root::Slot(_), Root::Slot(_) | Root::Global(_) | Root::Param(_)) | (Root::Global(_), Root::Global(_)) => return true,
-                _ => {}
-            }
-            if self.private(x) || self.is_noalias(x) && y != Root::Unknown {
-                return true;
-            }
-        }
-        false
-    }
-
     pub fn may_overlap(&self, f: &Function, a: &Place, b: &Place) -> bool {
-        if f.alias_disjoint(a.alias, b.alias, 0) {
+        if a.root != b.root {
+            let owned = |x: &Place, y: &Place| {
+                x.private || x.noalias && y.root != Root::Unknown || matches!((x.root, y.root), (Root::Slot(_), Root::Slot(_) | Root::Global(_) | Root::Param(_)) | (Root::Global(_), Root::Global(_)))
+            };
+            if owned(a, b) || owned(b, a) {
+                return false;
+            }
+        } else if a.root != Root::Unknown && a.fixed && b.fixed {
+            return !apart(a.from_root, a.size, b.from_root, b.size);
+        }
+        if a.base == b.base && a.index == b.index && a.scale == b.scale && apart(a.at, a.size, b.at, b.size) {
             return false;
         }
-        let apart = |ao: i64, bo: i64| ao as i128 + a.size as i128 <= bo as i128 || bo as i128 + b.size as i128 <= ao as i128;
-        if a.ptr == b.ptr {
-            return !apart(a.off, b.off);
-        }
-        let (ra, rb) = (self.root(a.ptr), self.root(b.ptr));
-        if ra == rb && ra != Root::Unknown {
-            return match (self.offset(a.ptr), self.offset(b.ptr)) {
-                (Some(x), Some(y)) => !apart(x + a.off, y + b.off),
-                _ => true,
-            };
-        }
-        if let (Inst::Addr { base: x, index: i, scale: s, disp: p }, Inst::Addr { base: y, index: j, scale: t, disp: q }) = (def(f, a.ptr), def(f, b.ptr)) {
-            if x == y && i == j && s == t {
-                return !apart(p as i64 + a.off, q as i64 + b.off);
-            }
-        }
-        for (p, q, po, qo) in [(a, b, a.off, b.off), (b, a, b.off, a.off)] {
-            if let Inst::Addr { base, index: Value::NONE, disp, .. } = def(f, p.ptr) {
-                if base == q.ptr {
-                    let (x, y) = (disp as i64 + po, qo);
-                    return !(x as i128 + p.size as i128 <= y as i128 || y as i128 + q.size as i128 <= x as i128);
-                }
-            }
-        }
-        !self.roots_disjoint(ra, rb)
+        a.alias.is_none() || b.alias.is_none() || !f.alias_disjoint(a.alias, b.alias, 0)
     }
 
-    fn touches(&self, f: &Function, t: Touch, args: List<Value>, p: &Place) -> bool {
-        let root = self.root(p.ptr);
-        let passed = |mask: u64| {
-            f.vals[args].iter().enumerate().any(|(k, v)| {
-                (k >= 64 || mask >> k & 1 != 0) && f.ty(*v).is_ptr() && {
-                    let whole = Place { ptr: *v, off: i64::MIN / 4, size: UNBOUNDED / 2, alias: AliasId::NONE, frozen: false };
-                    self.may_overlap(f, &whole, p)
-                }
-            })
-        };
+    fn touches(&self, f: &Function, t: Touch, args: &[(usize, Place)], p: &Place) -> bool {
+        let passed = |mask: u64| args.iter().any(|(k, whole)| (*k >= 64 || mask >> k & 1 != 0) && self.may_overlap(f, whole, p));
         match t {
             Touch::Nothing => false,
             Touch::Params(mask) => passed(mask),
-            Touch::Anything => !self.private(root) || passed(u64::MAX),
+            Touch::Anything => !p.private || passed(u64::MAX),
         }
     }
-    pub fn call_reads(&self, f: &Function, c: Callee, args: List<Value>, p: &Place) -> bool {
-        self.touches(f, self.effects(c).0, args, p)
+    pub fn reads(&self, f: &Function, e: &Effects, p: &Place) -> bool {
+        self.touches(f, e.reads, &e.args, p)
     }
-    pub fn call_writes(&self, f: &Function, c: Callee, args: List<Value>, p: &Place) -> bool {
-        !p.frozen && self.touches(f, self.effects(c).1, args, p)
+    pub fn writes(&self, f: &Function, e: &Effects, p: &Place) -> bool {
+        !p.frozen && self.touches(f, e.writes, &e.args, p)
     }
-    fn effects(&self, c: Callee) -> (Touch, Touch) {
-        match c {
+    pub fn effects(&self, f: &Function, c: Callee, args: List<Value>) -> Effects {
+        let (reads, writes) = match c {
             Callee::Func(g) => {
                 let s = self.cx.summary(g);
-                let writes = if self.cx.m.decls[g].attrs.pure_ { Touch::Nothing } else { s.writes };
-                (s.reads, writes)
+                (s.reads, if self.cx.m.decls[g].attrs.pure_ { Touch::Nothing } else { s.writes })
             }
             Callee::Indirect(..) => (Touch::Anything, Touch::Anything),
-        }
+        };
+        let args = if (reads, writes) == (Touch::Nothing, Touch::Nothing) { vec![] } else { f.vals[args].iter().enumerate().filter(|(_, v)| f.ty(**v).is_ptr()).map(|(k, v)| (k, self.anywhere(f, *v))).collect() };
+        Effects { reads, writes, args }
     }
 
     pub fn dereferenceable(&self, f: &Function, ptr: Value, off: i64, size: u64) -> bool {
@@ -234,8 +232,4 @@ impl<'a> Pointers<'a> {
         };
         o + off >= 0 && (o + off) as u64 + size <= limit
     }
-}
-
-fn def(f: &Function, v: Value) -> Inst {
-    f.def_inst(v).unwrap_or(Inst::Nop)
 }

@@ -105,7 +105,7 @@ fn clear(row: &mut [u64], l: u32) {
 impl Memory<'_> {
     fn loc(&mut self, ptr: Value, off: i32, ty: Type, mem: Mem, load: bool) -> Option<u32> {
         let size = ty.bytes() as u64;
-        let place = self.ptrs.place(ptr, off, size, mem);
+        let place = self.ptrs.place(self.f, ptr, off as i64, size, mem);
         if let Some(&l) = self.ids.get(&(ptr, off as i64, size)) {
             let known = &mut self.locs[l as usize];
             known.loaded |= load;
@@ -188,25 +188,13 @@ impl Memory<'_> {
     }
 
     fn row(&mut self, p: &Place, writes: bool) -> u32 {
-        let id = (self.rows.len() / self.words) as u32;
-        let at = self.rows.len();
-        self.rows.resize(at + self.words, 0);
-        for l in 0..self.locs.len() {
-            let q = &self.locs[l].place;
-            if !(writes && q.frozen) && self.ptrs.may_overlap(self.f, p, q) {
-                set(&mut self.rows[at..], l as u32);
-            }
-        }
-        id
+        self.row_of(|m, q| !(writes && q.frozen) && m.ptrs.may_overlap(m.f, p, q))
     }
     fn row_of(&mut self, hit: impl Fn(&Self, &Place) -> bool) -> u32 {
         let id = (self.rows.len() / self.words) as u32;
-        let at = self.rows.len();
-        self.rows.resize(at + self.words, 0);
-        for l in 0..self.locs.len() {
-            if hit(self, &self.locs[l].place) {
-                set(&mut self.rows[at..], l as u32);
-            }
+        for group in self.locs.chunks(64) {
+            let word = group.iter().enumerate().fold(0, |w, (k, l)| w | (hit(self, &l.place) as u64) << k);
+            self.rows.push(word);
         }
         id
     }
@@ -217,7 +205,9 @@ impl Memory<'_> {
         }
     }
     fn empty_row(&mut self) -> u32 {
-        self.row_of(|_, _| false)
+        let id = (self.rows.len() / self.words) as u32;
+        self.rows.resize(self.rows.len() + self.words, 0);
+        id
     }
     fn bits(&self, row: u32) -> &[u64] {
         &self.rows[row as usize * self.words..(row as usize + 1) * self.words]
@@ -226,12 +216,12 @@ impl Memory<'_> {
     fn event(&mut self, i: InstId) {
         let op = self.f.insts[i].op;
         let len = |f: &Function, n: Value| f.as_iconst(n).map_or(UNBOUNDED / 2, |n| n as u64);
-        let bulk = |p: Value, n: u64| Place { ptr: p, off: 0, size: n, alias: AliasId::NONE, frozen: false };
+        let bulk = |m: &Self, p: Value, n: u64| m.ptrs.place(m.f, p, 0, n, Mem::align(1));
         let e = match op {
             Inst::Load(ty, p, off, m) if !m.has(Mem::VOLATILE) => match self.ids.get(&(p, off as i64, ty.bytes() as u64)) {
                 Some(&l) => Event::Load(l, i),
                 None => {
-                    let place = self.ptrs.place(p, off, ty.bytes() as u64, m);
+                    let place = self.ptrs.place(self.f, p, off as i64, ty.bytes() as u64, m);
                     let (r, w) = (self.row(&place, false), self.empty_row());
                     Event::Effect(r, w)
                 }
@@ -241,7 +231,7 @@ impl Memory<'_> {
                 match self.ids.get(&(p, off as i64, size)) {
                     Some(&l) => Event::Store(l, i),
                     None => {
-                        let place = self.ptrs.place(p, off, size, m);
+                        let place = self.ptrs.place(self.f, p, off as i64, size, m);
                         let (r, w) = (self.empty_row(), self.row(&place, true));
                         Event::Effect(r, w)
                     }
@@ -249,7 +239,8 @@ impl Memory<'_> {
             }
             Inst::MemSet(d, byte, n, _) => {
                 let n = len(self.f, n);
-                let w = self.row(&bulk(d, n), true);
+                let place = bulk(self, d, n);
+                let w = self.row(&place, true);
                 match self.f.as_iconst(byte) {
                     Some(k) => Event::Fill(w, k as u8 as u32, n, i),
                     None => {
@@ -260,13 +251,15 @@ impl Memory<'_> {
             }
             Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) => {
                 let n = len(self.f, n);
-                let (r, w) = (self.row(&bulk(s, n), false), self.row(&bulk(d, n), true));
+                let (from, to) = (bulk(self, s, n), bulk(self, d, n));
+                let (r, w) = (self.row(&from, false), self.row(&to, true));
                 let known = if n < UNBOUNDED / 2 { n.min(u32::MAX as u64) as u32 } else { 0 };
                 Event::Copy(r, w, known, i)
             }
             Inst::MemEq(a, b, n) | Inst::MemCmp(a, b, n) => {
                 let n = len(self.f, n);
-                let (x, y, w) = (self.row(&bulk(a, n), false), self.row(&bulk(b, n), false), self.empty_row());
+                let (a, b) = (bulk(self, a, n), bulk(self, b, n));
+                let (x, y, w) = (self.row(&a, false), self.row(&b, false), self.empty_row());
                 self.events.push(Event::Effect(x, w));
                 Event::Effect(y, w)
             }
@@ -276,10 +269,8 @@ impl Memory<'_> {
                 let mut used = vec![];
                 self.f.operands(&op, |v| used.push(v));
                 used.retain(|v| self.f.ty(*v).is_ptr());
-                let row = self.row_of(|m, q| {
-                    let anywhere = |v: &Value| Place { ptr: *v, off: i64::MIN / 4, size: UNBOUNDED / 2, alias: AliasId::NONE, frozen: false };
-                    !m.ptrs.private(m.ptrs.root(q.ptr)) || used.iter().any(|v| m.ptrs.may_overlap(m.f, &anywhere(v), q))
-                });
+                let used: Vec<Place> = used.iter().map(|v| self.ptrs.anywhere(self.f, *v)).collect();
+                let row = self.row_of(|m, q| !q.private || used.iter().any(|p| m.ptrs.may_overlap(m.f, p, q)));
                 self.events.push(Event::Barrier);
                 Event::Effect(row, row)
             }
@@ -288,8 +279,9 @@ impl Memory<'_> {
         self.events.push(e);
     }
     fn call(&mut self, c: Callee, args: List<Value>) {
-        let r = self.row_of(|m, q| m.ptrs.call_reads(m.f, c, args, q));
-        let w = self.row_of(|m, q| m.ptrs.call_writes(m.f, c, args, q));
+        let e = self.ptrs.effects(self.f, c, args);
+        let r = self.row_of(|m, q| m.ptrs.reads(m.f, &e, q));
+        let w = self.row_of(|m, q| m.ptrs.writes(m.f, &e, q));
         self.events.push(Event::Barrier);
         self.events.push(Event::Effect(r, w));
     }

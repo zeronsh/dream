@@ -36,7 +36,6 @@ const SCALAR: &[Pass] = &[
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
     memory::MEMORY,
-    simplify::SIMPLIFY,
     ranges::RANGES,
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
@@ -106,6 +105,7 @@ pub fn run(m: &mut Module, opts: &Opts, timing: &mut Timing) {
     });
     let mut bodies: Bodies = cx.shared.take().unwrap().bodies.into_iter().map(OnceLock::into_inner).collect();
     let (mut summaries, mut spent) = (cx.summaries, cx.timing);
+    let stale: Vec<AtomicBool> = (0..n).map(|_| AtomicBool::new(false)).collect();
     for _ in 0..SIGNATURE_ROUNDS {
         let live = reachable(m, &bodies);
         bodies.iter_mut().enumerate().filter(|(i, _)| !live.contains(*i)).for_each(|(_, b)| *b = None);
@@ -134,15 +134,16 @@ pub fn run(m: &mut Module, opts: &Opts, timing: &mut Timing) {
             }
             let mut b = Body::new(&cx, id, f);
             b.run_all(EARLY);
-            b.run_all(SCALAR);
             b.f.compact();
             b.finish()
         });
+        stale.iter().zip(&touched).filter(|(_, t)| t.load(Ordering::Relaxed)).for_each(|(s, _)| s.store(true, Ordering::Relaxed));
         (summaries, spent) = (cx.summaries, cx.timing);
     }
     let cx = ModCx { m, opts, reference: reference.as_ref(), timing: spent, summaries, shared: None };
     bodies = each(bodies, |id, f| {
-        let mut b = Body::after(&cx, id, f, SCALAR);
+        let mut b = if stale[id.0 as usize].load(Ordering::Relaxed) { Body::new(&cx, id, f) } else { Body::after(&cx, id, f, SCALAR) };
+        b.run_all(SCALAR);
         b.run_all(LATE);
         b.f.compact();
         b.finish()
