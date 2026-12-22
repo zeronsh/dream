@@ -446,6 +446,14 @@ impl Machine {
         }
         self.cells[i] = Number(x)
     }
+    @inline
+    fn count_up(mut self, i: usize) {
+        if self.cells[i] is Number(x) {
+            self.cells[i] = Number(x + 1.0)
+            return
+        }
+        self.put_new(i, self.number(self.cells[i]) + 1.0)
+    }
     @noinline
     fn drop_slowly(mut self, c: Cell) { self.texts.drop_cell(c) }
     @inline
@@ -572,7 +580,7 @@ impl Machine {
     fn has_marks(mut self) -> bool
         needs Alloc
     {
-        if self.owned || self.splitting.lines { return false }
+        if self.owned || self.splitting.lines && !(self.splitting.by is Blanks) { return false }
         match self.splitting.by {
             Blanks => if self.main.fields.done < self.main.filled {
                 self.main.fields.find_edges(self.main.buffer, self.main.filled)
@@ -1287,10 +1295,8 @@ impl Machine {
             self.cases.put(mut self.spare, text, upper)
             swap(mut self.built, mut self.spare)
         } else {
-            for mut b in mut self.built {
-                if upper && b >= b'a' && b <= b'z' { b -= 32 }
-                if !upper && b >= b'A' && b <= b'Z' { b += 32 }
-            }
+            let first = if upper { b'a' } else { b'A' }
+            for mut b in mut self.built { b ^= if b -% first < 26 { 32 } else { 0 } }
         }
         self.put_built(to)
     }
@@ -2279,6 +2285,21 @@ impl Machine {
                 }
                 UnlessInFields { a, by } => if !self.in_fields(at(a, base)) { pc = step(pc, by) }
                 IfInFields { a, by } => if self.in_fields(at(a, base)) { pc = step(pc, by) }
+                UpIfLess { a, b, by } => {
+                    let i = at(a, base)
+                    self.count_up(i)
+                    if self.less(i, at(b, base)) { pc = step(pc, by) }
+                }
+                UpIfAtMost { a, b, by } => {
+                    let i = at(a, base)
+                    self.count_up(i)
+                    if self.at_most(i, at(b, base)) { pc = step(pc, by) }
+                }
+                UpIfInFields { a, by } => {
+                    let i = at(a, base)
+                    self.count_up(i)
+                    if self.in_fields(i) { pc = step(pc, by) }
+                }
                 UnlessMatch { a, b, by } => if !self.matches(at(a, base), at(b, base))? {
                     pc = step(pc, by)
                 }

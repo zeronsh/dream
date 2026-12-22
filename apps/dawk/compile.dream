@@ -180,11 +180,22 @@ impl Compiler {
                 a,
                 by
             }
+            (Add { to, a: x, b: one }, IfLess { a, b, by }) if self.counts(to, x, one, a) &&
+                b != a => UpIfLess { a, b, by }
+            (Add { to, a: x, b: one }, IfAtMost { a, b, by }) if self.counts(to, x, one, a) &&
+                b != a => UpIfAtMost { a, b, by }
+            (Add { to, a: x, b: one }, Op.IfInFields { a, by }) if self.counts(to, x, one, a) => Op.UpIfInFields {
+                a,
+                by
+            }
             _ => return op
         }
         self.code.pop()
         self.lines.pop()
-        both
+        self.joined(both)
+    }
+    fn counts(self, to: u16, x: u16, one: u16, a: u16) -> bool {
+        to == x && to == a && self.numbers.get((1.0).to_bits()) == Some(one)
     }
     fn here(self) -> usize { self.code.len }
     fn temp(mut self) -> u16
@@ -270,6 +281,9 @@ impl Compiler {
             UnlessMatch { a, b, .. } if near => UnlessMatch { a, b, by }
             UnlessInFields { a, .. } if near => UnlessInFields { a, by }
             IfInFields { a, .. } if near => IfInFields { a, by }
+            UpIfLess { a, b, .. } if near => UpIfLess { a, b, by }
+            UpIfAtMost { a, b, .. } if near => UpIfAtMost { a, b, by }
+            UpIfInFields { a, .. } if near => UpIfInFields { a, by }
             _ => fail SyntaxError { line: self.line, problem: TooLarge, from: TOO_FAR, to: 0 }
         }
     }

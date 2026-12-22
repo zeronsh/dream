@@ -18,6 +18,7 @@ enum State {
     Gone
     Whole
     Word
+    Short
 }
 
 pub struct Table {
@@ -62,6 +63,35 @@ fn hash_word(text: [u8]) -> u32 {
     h.finish() as u32
 }
 
+@inline
+fn short_key(text: [u8]) -> Option<i64> {
+    let n = text.len
+    if n == 0 || n > 8 || text[n - 1] == 0 { return None }
+    if n >= 4 {
+        let low = text.read<u32>(0) as u64
+        let high = text.read<u32>(n - 4) as u64
+        return Some((low | high << (n as u32 * 8 - 32)) as i64)
+    }
+    let middle = n / 2
+    let word = text[0] as u64 |
+        (text[middle] as u64) << (middle as u32 * 8) |
+        (text[n - 1] as u64) << (n as u32 * 8 - 8)
+    Some(word as i64)
+}
+
+fn put_short(mut out: Vec<u8>, key: i64)
+    needs Alloc
+{
+    var left = key as u64
+    while left != 0 {
+        out.push(left as u8)
+        left >>= 8
+    }
+}
+
+@inline
+fn hash_short(k: i64) -> u32 { hash_whole(k ^ 0x5bd1_e995_7f4a_7c15) }
+
 impl Table {
     fn find_slot(self, hash: u32, matches: fn(Entry) -> bool) -> Option<usize> {
         if self.slots.len == 0 { return None }
@@ -85,6 +115,9 @@ impl Table {
     }
     @inline
     fn find_word(self, texts: Texts, word: [u8]) -> Option<usize> {
+        if short_key(word) is Some(k) {
+            return self.find_slot(hash_short(k), |e| e.key == k && e.state == Short)
+        }
         self.find_slot(hash_word(word), |e| e.state == Word && texts.get(e.key as u32) == word)
     }
     @inline
@@ -165,6 +198,9 @@ impl Table {
     {
         if self.find_word(texts, word) is Some(slot) { return self.entry_at(slot) | FAR }
         self.live += 1
+        if short_key(word) is Some(k) {
+            return self.add(Entry { value: Empty, key: k, hash: hash_short(k), state: Short }) | FAR
+        }
         let key = texts.make(word)
         self.add(Entry { value: Empty, key: key as i64, hash: hash_word(word), state: Word }) | FAR
     }
@@ -257,6 +293,7 @@ impl Table {
         needs Alloc
     {
         into.reserve(self.live)
+        var word: Vec<u8> = []
         for i in 0..self.dense.len {
             if !(self.dense[i] is Absent) { into.push(Digits((i + 1) as f64)) }
         }
@@ -264,6 +301,11 @@ impl Table {
             match e.state {
                 Gone => {}
                 Whole => into.push(Digits(e.key as f64))
+                Short => {
+                    word.clear()
+                    put_short(mut word, e.key)
+                    into.push(Text(texts.make(word)))
+                }
                 Word => {
                     texts.keep(e.key as u32)
                     into.push(Text(e.key as u32))
@@ -298,6 +340,17 @@ test "whole and written keys" {
     for k in [3, 1, 2, 100, -5] {
         let at = t.place_whole(k)
         t.put(at, Number(k as f64))
+    }
+    for text in [
+        "a", "ab", "abc", "abcd", "abcde", "abcdefgh", "abcdefghi", "a\x00", "\x00a", "é"
+    ] {
+        var out: Vec<u8> = []
+        if short_key(text.bytes()) is Some(k) {
+            put_short(mut out, k)
+            expect out.as_slice() == text.bytes()
+        } else {
+            expect text.len > 8 || text == "a\x00"
+        }
     }
     let at = t.place_word(mut texts, b"abc")
     t.put(at, Number(7.0))

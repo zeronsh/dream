@@ -320,7 +320,19 @@ impl Streams {
     pub fn settle(mut self)
         needs Fs
     {
-        if self.out.len >= BLOCK { self.flush_out() }
+        if self.out.len >= BLOCK { self.flush_blocks() }
+    }
+    @noinline
+    fn flush_blocks(mut self)
+        needs Fs
+    {
+        let full = self.out.len / BLOCK * BLOCK
+        let rest = self.out.len - full
+        if !self.out_failed {
+            Fs.write_all(self.files.at(0), self.out[..full]) else { self.out_failed = true }
+        }
+        self.out.copy_within(full, rest, 0)
+        self.out.truncate(rest)
     }
     pub fn flush_output(mut self, i: usize)
         needs Fs

@@ -37,6 +37,9 @@ pub enum Op {
     UnlessMatch { a: u16, b: u16, by: i16 }
     UnlessInFields { a: u16, by: i16 }
     IfInFields { a: u16, by: i16 }
+    UpIfLess { a: u16, b: u16, by: i16 }
+    UpIfAtMost { a: u16, b: u16, by: i16 }
+    UpIfInFields { a: u16, by: i16 }
     Matches { to: u16, a: u16, b: u16 }
     Concat { to: u16, count: u16 }
     AppendTo { to: u16, count: u16 }
