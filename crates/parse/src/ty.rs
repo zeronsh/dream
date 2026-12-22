@@ -194,7 +194,8 @@ impl Parser<'_> {
                 Gt => depth -= 1,
                 Shr => depth -= 2,
                 LBracket | LParen | GroupOpen => j = t.close_index(),
-                Ident | Comma | Dot | Question | Int | KwFn | KwMut | KwMove | Arrow | KwNeeds | KwFails => {}
+                LBrace if matches!(self.toks[j - 1].kind, Lt | Comma) => j = t.close_index(),
+                Ident | Comma | Dot | Question | Int | KwTrue | KwFalse | KwFn | KwMut | KwMove | Arrow | KwNeeds | KwFails => {}
                 _ => return false,
             }
             if depth <= 0 {

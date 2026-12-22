@@ -90,6 +90,7 @@ struct Obligation {
     ty: Ty,
     trait_: TraitRef,
     span: Span,
+    depth: u32,
 }
 struct Coverage {
     kind: CoverKind,
@@ -130,6 +131,8 @@ pub struct Fcx<'a> {
     handlers: Vec<DefId>,
     missing: Vec<Ty>,
     cause: Span,
+    depth: u32,
+    bound_from: Option<usize>,
     dropped: Vec<Ty>,
     no_fails: Ty,
     early: Option<usize>,
@@ -188,6 +191,8 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         handlers: vec![],
         missing: vec![],
         cause: Span::NONE,
+        depth: 0,
+        bound_from: None,
         dropped: vec![],
         no_fails: Ty::error_set(&[]),
         early: None,
@@ -468,7 +473,9 @@ impl<'a> Fcx<'a> {
     }
     fn lower_ty(&mut self, t: ast::TyId) -> Ty {
         let env = self.env();
-        self.cx.lower_ty(self.ast, env, t, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) })
+        let ty = self.cx.lower_ty(self.ast, env, t, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) });
+        self.well_formed(ty, self.ast.tys[t].span);
+        ty
     }
 
     fn quoted(&self, t: Ty) -> String {

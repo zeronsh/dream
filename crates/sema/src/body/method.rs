@@ -38,7 +38,7 @@ impl<'a> Fcx<'a> {
     }
     fn trait_method(&mut self, t: Ty, name: Symbol, span: Span) -> Option<Target> {
         let list = self.cx.trait_methods.get(&name)?;
-        let mut hits = vec![];
+        let (mut hits, mut bounded) = (vec![], vec![]);
         for &(tr, m) in list {
             let snap = self.s.infer.snapshot();
             let pending = self.pending.len();
@@ -47,13 +47,14 @@ impl<'a> Fcx<'a> {
             self.pending.truncate(pending);
             self.s.infer.rollback(snap);
             match r {
-                Sel::Env => {
-                    hits = vec![(tr, m)];
-                    break;
-                }
+                Sel::Env => bounded.push((tr, m)),
+                Sel::Unknown if self.bound_on(t, tr) => bounded.push((tr, m)),
                 Sel::None => {}
                 _ => hits.push((tr, m)),
             }
+        }
+        if !bounded.is_empty() {
+            hits = bounded;
         }
         if hits.len() > 1 {
             let names: Vec<String> = hits.iter().map(|h| format!("`{}`", self.cx.name(h.0))).collect();
@@ -61,6 +62,9 @@ impl<'a> Fcx<'a> {
         }
         let (tr, m) = *hits.first()?;
         Some(self.trait_target(tr, m, t, None, span))
+    }
+    fn bound_on(&self, t: Ty, tr: DefId) -> bool {
+        self.generics.bounds.iter().any(|b| b.ty == t && b.trait_.def == tr)
     }
     pub fn trait_target(&mut self, tr: DefId, m: DefId, t: Ty, args: Option<Vec<Ty>>, span: Span) -> Target {
         let args = args.unwrap_or_else(|| self.cx.p.traits[&tr].generics.params[1..].iter().map(|_| self.s.infer.fresh(Kind::Any, span)).collect());

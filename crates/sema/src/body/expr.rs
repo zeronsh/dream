@@ -998,7 +998,7 @@ impl<'a> Fcx<'a> {
         };
         let v = if el == NO { self.expr(v, NO) } else { self.expr_to(v, el) };
         let env = self.env();
-        let count = self.cx.const_arg(self.ast, env, n, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) });
+        let count = self.cx.const_arg(self.ast, env, n, Ty::USIZE, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) });
         let el = self.body.exprs[v].ty;
         let array = self.push(ExprKind::Repeat(v, count), Ty::new(TyKind::Array(el, count)), span);
         self.repeated.push(array);
@@ -1078,6 +1078,7 @@ impl<'a> Fcx<'a> {
             let snap = self.s.infer.snapshot();
             if self.s.infer.unify(ty, want) { self.s.infer.commit(snap) } else { self.s.infer.rollback(snap) }
         }
+        self.well_formed(ty, path.span);
         let TyKind::Adt(_, inst) = ty.kind() else { unreachable!() };
         let mut out: Vec<FieldInit> = vec![];
         let mut seen = vec![false; v.fields.len()];

@@ -149,6 +149,14 @@ pub enum GenericKind {
     Implicit(Ty),
     Errors,
 }
+impl GenericKind {
+    pub fn constant(self) -> Option<Ty> {
+        match self {
+            GenericKind::Const(t) => Some(t),
+            _ => None,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Bound {
     pub ty: Ty,

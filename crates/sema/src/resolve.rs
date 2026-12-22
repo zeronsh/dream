@@ -2,7 +2,7 @@ use crate::cx::head_key;
 use dream_base::{Symbol, sym};
 use dream_thir::*;
 
-const DEPTH: u32 = 32;
+pub const DEPTH: u32 = 32;
 
 pub fn match_ty(pat: Ty, t: Ty, binds: &mut [Ty]) -> bool {
     if !pat.has(flags::PARAM) {
@@ -85,7 +85,7 @@ pub fn find_impl_in(p: &Program, env: &[Bound], trait_: DefId, self_ty: Ty, args
             break;
         }
     }
-    if cacheable {
+    if cacheable && (answer.is_some() || depth == 0) {
         p.impl_cache.put(key, answer);
     }
     answer

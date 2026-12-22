@@ -71,7 +71,7 @@ impl<'a> Fcx<'a> {
         if !targs.is_empty() {
             let env = self.env();
             let mut s = Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) };
-            let given: Vec<Ty> = self.ast.generic_args[targs].iter().zip(&adt.generics.params).map(|(g, p)| self.cx.generic_arg(self.ast, env, *g, matches!(p.kind, GenericKind::Const(_)), &mut s, 0)).collect();
+            let given: Vec<Ty> = self.ast.generic_args[targs].iter().zip(&adt.generics.params).map(|(g, p)| self.cx.generic_arg(self.ast, env, *g, p.kind.constant(), &mut s, 0)).collect();
             if given.len() == adt.generics.params.len() {
                 t = Ty::adt(d, &given);
             }
@@ -181,8 +181,8 @@ impl<'a> Fcx<'a> {
         }
         let env = self.env();
         for (i, g) in given.iter().enumerate() {
-            let is_const = matches!(own[i].kind, GenericKind::Const(_));
-            let t = self.cx.generic_arg(self.ast, env, *g, is_const, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) }, 0);
+            let t = self.cx.generic_arg(self.ast, env, *g, own[i].kind.constant(), &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) }, 0);
+            self.well_formed(t, span);
             self.s.infer.unify(inst[from + i], t);
         }
     }
@@ -207,7 +207,7 @@ impl<'a> Fcx<'a> {
             let p = &sig.params[0];
             ids[0] = self.receiver(r, p, sig, &inst);
         }
-        if want != NO && sig.ret.has(flags::PARAM) && !matches!(sig.ret.kind(), TyKind::Param(..) if self.s.infer.kind(want) == Some(Kind::Any)) {
+        if want != NO && self.s.infer.shallow(want) != Ty::UNIT && sig.ret.has(flags::PARAM) && !matches!(sig.ret.kind(), TyKind::Param(..) if self.s.infer.kind(want) == Some(Kind::Any)) {
             let ret = sig.ret.subst(&inst);
             let snap = self.s.infer.snapshot();
             if ret.has(flags::ASSOC) || !self.s.infer.unify(ret, want) { self.s.infer.rollback(snap) } else { self.s.infer.commit(snap) }
@@ -589,6 +589,7 @@ impl<'a> Fcx<'a> {
             let snap = self.s.infer.snapshot();
             if self.s.infer.unify(ty, want) { self.s.infer.commit(snap) } else { self.s.infer.rollback(snap) }
         }
+        self.well_formed(ty, span);
         let given = &self.ast.args[args];
         if !v.tuple || given.len() != v.fields.len() {
             let msg = if v.fields.is_empty() {
@@ -827,6 +828,7 @@ impl<'a> Fcx<'a> {
             match self.ast.pats[p.pat].kind {
                 ast::PatKind::Bind { name, sub: ast::PatId::NONE, .. } => {
                     let l = self.local(name.sym, ty, mode == Mode::Mut, LocalKind::Param(mode), pspan);
+                    self.once(name, mark);
                     self.bind(name.sym, l);
                     ps.push(ClosureParam { mode, local: l, pat: PatId::NONE });
                 }
@@ -847,7 +849,9 @@ impl<'a> Fcx<'a> {
                 Mode::Mut => pat::By::Mut,
                 Mode::Move => pat::By::Value,
             };
+            self.bound_from = Some(mark);
             let q = self.pattern(p, ty, by);
+            self.bound_from = None;
             self.coverage.push(Coverage { kind: CoverKind::Irrefutable(q, "a callback parameter"), span: self.ast.pats[p].span, ty });
             ps[i].pat = q;
         }

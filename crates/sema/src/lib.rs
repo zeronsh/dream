@@ -3,6 +3,7 @@ mod collect;
 mod cx;
 mod headers;
 mod infer;
+mod recursion;
 pub mod print;
 pub mod resolve;
 mod session;

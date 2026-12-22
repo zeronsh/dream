@@ -90,8 +90,17 @@ impl<'a> Fcx<'a> {
             let yields = t.def == self.cx.lang.iter && self.iter_item_direct(ty) == Some(t.args[0]);
             return if yields || resolve::builtin(p, &self.generics.bounds, ty, t) { Sel::Builtin } else { Sel::None };
         }
-        if self.unify_env(ty, t) {
-            return Sel::Env;
+        match self.unify_env(ty, t) {
+            Some(true) => return Sel::Env,
+            Some(false) => return Sel::Unknown,
+            None => {}
+        }
+        if t.def == self.cx.lang.copy {
+            return match self.s.infer.settles_copy(ty) {
+                Some(true) => Sel::Builtin,
+                Some(false) => Sel::None,
+                None => Sel::Unknown,
+            };
         }
         let mut found: Vec<(DefId, bool)> = vec![];
         for d in resolve::candidates(p, t.def, ty) {
@@ -112,7 +121,7 @@ impl<'a> Fcx<'a> {
                 for b in &p.impls[&d].generics.bounds {
                     let ty = b.ty.subst(&args);
                     let trait_ = TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, &args) };
-                    self.pending.push(Obligation { ty, trait_, span: self.cause });
+                    self.pending.push(Obligation { ty, trait_, span: self.cause, depth: self.depth + 1 });
                 }
                 Sel::Impl(d, args)
             }
@@ -123,7 +132,7 @@ impl<'a> Fcx<'a> {
                     self.s.infer.unify(t.args[0], i);
                     return Sel::Builtin;
                 }
-                if t.def == self.cx.lang.copy && matches!(ty.kind(), TyKind::Slice(_) | TyKind::Array(..) | TyKind::Tuple(_)) { Sel::Unknown } else { Sel::None }
+                Sel::None
             }
             _ => Sel::Unknown,
         }
@@ -154,44 +163,66 @@ impl<'a> Fcx<'a> {
     pub fn fresh_args(&mut self, g: &Generics) -> Vec<Ty> {
         g.params.iter().map(|_| self.s.infer.fresh(Kind::Any, Span::NONE)).collect()
     }
-    fn unify_env(&mut self, ty: Ty, t: TraitRef) -> bool {
+    fn unify_env(&mut self, ty: Ty, t: TraitRef) -> Option<bool> {
         let g = self.generics;
+        let mut found = vec![];
         for b in &g.bounds {
-            if self.unify_supers(b.ty, b.trait_, ty, t, 0) {
-                return true;
-            }
+            self.matching_supers(b.ty, b.trait_, ty, t, 0, &mut found);
         }
-        false
+        match found[..] {
+            [] => None,
+            [(have, args)] => Some(self.matches_bound(have, args, ty, t)),
+            _ => Some(false),
+        }
     }
-    fn unify_supers(&mut self, have_ty: Ty, have: TraitRef, ty: Ty, t: TraitRef, depth: u32) -> bool {
-        if have.def == t.def {
+    fn matches_bound(&mut self, have: Ty, args: Tys, ty: Ty, t: TraitRef) -> bool {
+        self.s.infer.unify(have, ty) && args.iter().zip(t.args).all(|(a, b)| self.s.infer.unify(*a, *b))
+    }
+    fn matching_supers(&mut self, have_ty: Ty, have: TraitRef, ty: Ty, t: TraitRef, depth: u32, found: &mut Vec<(Ty, Tys)>) {
+        if have.def == t.def && !found.contains(&(have_ty, have.args)) {
             let snap = self.s.infer.snapshot();
-            if self.s.infer.unify(have_ty, ty) && have.args.iter().zip(t.args).all(|(a, b)| self.s.infer.unify(*a, *b)) {
-                self.s.infer.commit(snap);
-                return true;
+            if self.matches_bound(have_ty, have.args, ty, t) {
+                found.push((have_ty, have.args));
             }
             self.s.infer.rollback(snap);
         }
         if depth > 16 {
-            return false;
+            return;
         }
         let mut args = vec![have_ty];
         args.extend_from_slice(have.args);
         let supers = &self.cx.p.traits[&have.def].supers;
-        supers.iter().any(|s| self.unify_supers(have_ty, TraitRef { def: s.def, args: subst_tys(s.args, &args) }, ty, t, depth + 1))
+        for s in supers {
+            self.matching_supers(have_ty, TraitRef { def: s.def, args: subst_tys(s.args, &args) }, ty, t, depth + 1, found);
+        }
     }
 
     pub fn require(&mut self, ty: Ty, trait_: TraitRef, span: Span) {
         let ty = self.zonk(ty);
         self.cause = span;
+        self.depth = 0;
         if matches!(ty.kind(), TyKind::Infer(_)) {
-            self.pending.push(Obligation { ty, trait_, span });
+            self.pending.push(Obligation { ty, trait_, span, depth: 0 });
             return;
         }
         match self.select(ty, trait_) {
-            Sel::Unknown => self.pending.push(Obligation { ty, trait_, span }),
+            Sel::Unknown => self.pending.push(Obligation { ty, trait_, span, depth: 0 }),
             Sel::None => self.unsatisfied(ty, trait_, span),
             _ => {}
+        }
+    }
+    pub fn well_formed(&mut self, t: Ty, span: Span) {
+        let mut found = vec![];
+        t.any(&mut |x| {
+            if let TyKind::Adt(d, args) = x.kind()
+                && let Some(a) = self.cx.p.adts.get(&d)
+            {
+                found.extend(a.generics.bounds.iter().map(|b| (b, args)));
+            }
+            false
+        });
+        for (b, args) in found {
+            self.require(b.ty.subst(args), TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, args) }, span);
         }
     }
     fn unsatisfied(&mut self, ty: Ty, t: TraitRef, span: Span) {
@@ -221,6 +252,11 @@ impl<'a> Fcx<'a> {
             for o in work {
                 let ty = self.zonk(o.ty);
                 self.cause = o.span;
+                self.depth = o.depth;
+                if o.depth > resolve::DEPTH {
+                    self.unsatisfied(ty, o.trait_, o.span);
+                    continue;
+                }
                 match if matches!(ty.kind(), TyKind::Infer(_)) { Sel::Unknown } else { self.select(ty, o.trait_) } {
                     Sel::Unknown => self.pending.push(o),
                     Sel::None => {

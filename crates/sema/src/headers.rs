@@ -687,43 +687,46 @@ impl Cx<'_> {
                 ImplOf::Inherent => {}
             }
         }
-        for (d, _) in self.p.adts.iter() {
-            let mut path = vec![*d];
-            if self.contains_itself(*d, *d, &mut path) {
-                let through = if path.len() > 1 { format!(" through `{}`", self.name(path[1])) } else { String::new() };
-                diags.push(Diag::error("E0234", def_span(self, *d), format!("`{}` contains itself{through}, so its size would be infinite", self.name(*d))).note("store an index, or put the recursive part in a `Vec`"));
+        self.check_recursion(diags);
+        self.check_bounds(diags);
+    }
+
+    fn check_bounds(&self, diags: &mut Vec<Diag>) {
+        if self.p.adts.iter().all(|(_, a)| a.generics.bounds.is_empty()) {
+            return;
+        }
+        for (_, x) in self.p.adts.iter() {
+            for f in x.variants.iter().flat_map(|v| &v.fields) {
+                self.bounds_hold(f.ty, &x.generics.bounds, f.span, diags);
             }
+        }
+        for (d, i) in self.p.impls.iter() {
+            self.bounds_hold(i.ty, &i.generics.bounds, self.impl_span(*d), diags);
+        }
+        for (d, s) in self.p.fns.iter().filter(|(d, _)| self.src[**d].thunk.is_none()) {
+            let known = self.container(*d).1;
+            for t in s.params.iter().map(|p| p.ty).chain([s.ret]).filter(|t| Some(*t) != known) {
+                self.bounds_hold(t, &s.generics.bounds, def_span(self, *d), diags);
+            }
+        }
+        for (d, t) in self.p.consts.iter() {
+            self.bounds_hold(*t, self.container(*d).0.map_or(&[], |g| &g.bounds), def_span(self, *d), diags);
         }
     }
-    fn contains_itself(&self, target: DefId, at: DefId, path: &mut Vec<DefId>) -> bool {
-        if path.len() > 32 {
-            return false;
-        }
-        let Some(a) = self.p.adts.get(&at) else { return false };
-        let mut stack: Vec<Ty> = a.variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty)).collect();
-        while let Some(t) = stack.pop() {
-            match t.kind() {
-                TyKind::Array(e, _) => stack.push(e),
-                TyKind::Tuple(ts) => stack.extend_from_slice(ts),
-                TyKind::Adt(d, args) => {
-                    if d == target {
-                        return true;
-                    }
-                    if self.p.adts.get(&d).is_some_and(|x| x.variants.iter().flat_map(|v| &v.fields).any(|f| matches!(f.ty.kind(), TyKind::Param(..)))) {
-                        stack.extend_from_slice(args);
-                    }
-                    if !path.contains(&d) {
-                        path.push(d);
-                        if self.contains_itself(target, d, path) {
-                            return true;
-                        }
-                        path.pop();
-                    }
+    fn bounds_hold(&self, t: Ty, env: &[Bound], span: Span, diags: &mut Vec<Diag>) {
+        t.any(&mut |x| {
+            let TyKind::Adt(d, args) = x.kind() else { return false };
+            let bounds = self.p.adts.get(&d).map_or(&[][..], |a| &a.generics.bounds);
+            for b in bounds {
+                let ty = crate::resolve::normalize_in(&self.p, env, b.ty.subst(args));
+                let want = TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, args) };
+                if !ty.has(flags::ERROR) && !crate::resolve::holds(&self.p, env, ty, want) {
+                    let d = Diag::error("E0240", span, format!("`{}` needs `{}: {}`", self.show(x), self.show(ty), self.name(want.def)));
+                    diags.push(if let TyKind::Param(_, n) = ty.kind() { d.note(format!("add the bound `{n}: {}`", self.name(want.def))) } else { d });
                 }
-                _ => {}
             }
-        }
-        false
+            false
+        });
     }
 
     fn check_conformance(&self, d: DefId, i: &Impl, target: DefId, args: Tys, wanted: &[(Symbol, DefId)], diags: &mut Vec<Diag>) {

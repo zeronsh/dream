@@ -140,6 +140,7 @@ impl<'a> Fcx<'a> {
             };
             self.body.locals.iter().filter(|l| l.ty.has(flags::INFER)).for_each(|l| used(l.ty));
             self.body.exprs.iter().filter(|e| e.ty.has(flags::INFER)).for_each(|e| used(e.ty));
+            self.body.exprs.iter().for_each(|e| self.chosen_args(e.kind).for_each(&mut used));
         }
         for i in open {
             if !reported && sure.contains(&i) {
@@ -148,7 +149,8 @@ impl<'a> Fcx<'a> {
                     Some(l) => l.span,
                     None => {
                         let at = self.body.exprs.iter().find(|e| self.s.infer.zonk(e.ty).any(&mut |x| x.kind() == TyKind::Infer(i)));
-                        at.map_or(self.s.infer.span(i), |e| e.span)
+                        let called = || self.body.exprs.iter().find(|e| self.chosen_args(e.kind).any(|t| self.s.infer.zonk(t).any(&mut |x| x.kind() == TyKind::Infer(i))));
+                        at.or_else(called).map_or(self.s.infer.span(i), |e| e.span)
                     }
                 };
                 let d = match local {
@@ -190,6 +192,14 @@ impl<'a> Fcx<'a> {
         }
     }
 
+    fn chosen_args(&self, k: ExprKind) -> impl Iterator<Item = Ty> + use<'a> {
+        let (d, args) = match k {
+            ExprKind::Call { callee: Callee::Fn { def, args } | Callee::Trait { method: def, args, .. } | Callee::Service { method: def, args, .. }, .. } | ExprKind::FnItem(def, args) => (def, args),
+            _ => (DefId::NONE, &[][..]),
+        };
+        let params = self.cx.p.fns.get(&d).map_or(&[][..], |s| &s.generics.params);
+        args.iter().zip(params).filter(|(a, p)| a.has(flags::INFER) && p.kind != GenericKind::Errors).map(|(a, _)| *a)
+    }
     fn check_given(&mut self) {
         for (v, span) in std::mem::take(&mut self.given) {
             let t = self.body.exprs[v].ty;

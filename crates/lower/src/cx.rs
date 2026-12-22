@@ -66,6 +66,7 @@ pub struct Inst {
 pub struct Queue {
     items: Mutex<(Vec<FuncId>, usize)>,
     wake: Condvar,
+    stopped: std::sync::atomic::AtomicBool,
 }
 
 const SHARDS: usize = 32;
@@ -141,7 +142,7 @@ impl<'a> Cx<'a> {
             shared,
             insts: Default::default(),
             table: RwLock::default(),
-            queue: Queue { items: Mutex::default(), wake: Condvar::new() },
+            queue: Queue { items: Mutex::default(), wake: Condvar::new(), stopped: false.into() },
             globals: Mutex::default(),
             consts: Mutex::default(),
             stack_needs: Mutex::default(),
@@ -239,6 +240,13 @@ impl<'a> Cx<'a> {
         };
         s.insert(key, id);
         drop(s);
+        if endless(key.args) {
+            let d = &self.p.defs[key.def];
+            let msg = format!("compiling `{}` never ends: it keeps calling itself with ever larger types", d.name);
+            self.diags.lock().unwrap().push(Diag::error("E0905", d.span, msg).note("a function that calls itself with a new closure or a wrapped type needs a new copy of itself each time; pass the same callback on, or take a `move fn(..)`"));
+            self.queue.stop();
+            return (id, abi);
+        }
         self.queue.push(id);
         (id, abi)
     }
@@ -600,12 +608,41 @@ impl<'a> Cx<'a> {
     }
 }
 
+fn endless(args: Tys) -> bool {
+    const DEPTH: u32 = 64;
+    const SIZE: u32 = 1 << 16;
+    fn walk(t: Ty, depth: u32, left: &mut u32) -> bool {
+        if depth == 0 || *left == 0 {
+            return true;
+        }
+        *left -= 1;
+        let mut over = false;
+        let mut part = |x: Ty| over = over || walk(x, depth - 1, left);
+        match t.kind() {
+            TyKind::Slice(x) | TyKind::MutRef(x) | TyKind::View(x) | TyKind::Ptr(x) | TyKind::Array(x, _) | TyKind::Simd(x, _) => part(x),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) | TyKind::Adt(_, ts) | TyKind::Closure(_, _, ts) | TyKind::Opaque(_, ts) | TyKind::Service(_, ts) => ts.iter().copied().for_each(part),
+            TyKind::Fn(f) => f.params.iter().map(|p| p.1).chain([f.ret]).chain(f.fails.iter().copied()).for_each(part),
+            _ => {}
+        }
+        over
+    }
+    let mut left = SIZE;
+    args.iter().any(|t| walk(*t, DEPTH, &mut left))
+}
+
 impl Queue {
     pub fn push(&self, f: FuncId) {
+        if self.stopped.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
         let mut g = self.items.lock().unwrap();
         g.0.push(f);
         drop(g);
         self.wake.notify_one();
+    }
+    pub fn stop(&self) {
+        self.stopped.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.items.lock().unwrap().0.clear();
     }
     pub fn run(&self, mut work: impl FnMut(FuncId)) {
         let mut g = self.items.lock().unwrap();

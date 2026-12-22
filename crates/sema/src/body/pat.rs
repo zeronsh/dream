@@ -28,6 +28,25 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn pattern(&mut self, p: ast::PatId, ty: Ty, by: By) -> PatId {
+        if self.bound_from.is_some() {
+            return self.pattern_part(p, ty, by);
+        }
+        self.bound_from = Some(self.undo.len());
+        let id = self.pattern_part(p, ty, by);
+        self.bound_from = None;
+        id
+    }
+    pub fn once(&mut self, name: ast::Ident, from: usize) {
+        if name.sym != sym::UNDERSCORE && self.undo[from..].iter().any(|u| u.0 == name.sym) {
+            let d = Diag::error("E0100", name.span, format!("`{}` is bound twice in the same pattern or parameter list", name.sym));
+            let first = self.find_local(name.sym).map(|l| self.body.locals[l].span);
+            self.diags.push(match first {
+                Some(s) => d.label(s, "first bound here"),
+                None => d,
+            });
+        }
+    }
+    fn pattern_part(&mut self, p: ast::PatId, ty: Ty, by: By) -> PatId {
         let ast::Pat { kind, span } = self.ast.pats[p];
         let t = self.s.infer.shallow(ty);
         let inner = self.see_through(t);
@@ -48,6 +67,10 @@ impl<'a> Fcx<'a> {
                 let v = self.literal(e, inner);
                 self.mkp(PatKind::Lit(v), t, span)
             }
+            P::Range { lo, hi, .. } if lo.is_none() && hi.is_none() => {
+                self.diags.push(Diag::error("E0200", span, "`..` stands for the remaining values inside `(..)` or `[..]`; it is not a pattern of its own").note("write `_` to match anything"));
+                self.mkp(PatKind::Error, t, span)
+            }
             P::Range { lo, hi, inclusive } => {
                 let lo = if lo.is_some() { self.literal(lo, t) } else { ExprId::NONE };
                 let hi = if hi.is_some() { self.literal(hi, t) } else { ExprId::NONE };
@@ -59,6 +82,10 @@ impl<'a> Fcx<'a> {
             }
             P::Tuple(ps) => {
                 let ps = &self.ast.pat_lists[ps];
+                let ps = match inner.kind() {
+                    TyKind::Tuple(ts) => self.spread(ps, ts.len()),
+                    _ => ps.to_vec(),
+                };
                 let ts: Vec<Ty> = match inner.kind() {
                     TyKind::Tuple(ts) if ts.len() == ps.len() => ts.iter().map(|t| self.part(*t, viewed)).collect(),
                     TyKind::Infer(_) => {
@@ -69,7 +96,10 @@ impl<'a> Fcx<'a> {
                     TyKind::Error => vec![Ty::ERROR; ps.len()],
                     _ => {
                         self.diags.push(Diag::error("E0200", span, format!("this pattern has {} elements, but the value is a `{}`", ps.len(), self.show(t))));
-                        vec![Ty::ERROR; ps.len()]
+                        for p in ps {
+                            self.pattern(p, Ty::ERROR, by);
+                        }
+                        return self.mkp(PatKind::Error, t, span);
                     }
                 };
                 let each = |i: usize| match within {
@@ -77,7 +107,7 @@ impl<'a> Fcx<'a> {
                     By::Each(_) => By::Value,
                     by => by,
                 };
-                let ids: Vec<PatId> = ps.iter().zip(&ts).enumerate().map(|(i, (p, t))| self.pattern(*p, *t, each(i))).collect();
+                let ids: Vec<PatId> = ps.iter().zip(&ts).enumerate().map(|(i, (p, t))| self.pattern_or_rest(*p, *t, each(i), span)).collect();
                 let l = self.body.pat_lists.extend(ids);
                 self.mkp(PatKind::Tuple(l), t, span)
             }
@@ -107,9 +137,24 @@ impl<'a> Fcx<'a> {
         }
     }
 
+    fn spread(&self, ps: &[ast::PatId], n: usize) -> Vec<ast::PatId> {
+        let rest = |p: &ast::PatId| matches!(self.ast.pats[*p].kind, P::Range { lo, hi, inclusive: false } if lo.is_none() && hi.is_none());
+        let mut out = ps.to_vec();
+        if ps.iter().filter(|p| rest(p)).count() == 1
+            && ps.len() <= n + 1
+            && let Some(at) = ps.iter().position(rest)
+        {
+            out.splice(at..at + 1, std::iter::repeat_n(ast::PatId::NONE, n + 1 - ps.len()));
+        }
+        out
+    }
+    fn pattern_or_rest(&mut self, p: ast::PatId, t: Ty, by: By, span: Span) -> PatId {
+        if p.is_some() { self.pattern(p, t, by) } else { self.mkp(PatKind::Wild, t, span) }
+    }
     fn or_pattern(&mut self, ps: List<ast::PatId>, t: Ty, by: By, span: Span) -> PatId {
-        let outer = std::mem::take(&mut self.alternatives);
-        let was = std::mem::replace(&mut self.in_alternative, false);
+        let outer = self.alternatives.clone();
+        let was = self.in_alternative;
+        let started = self.bound_from;
         let mut ids = vec![];
         let mark = self.undo.len();
         let mut names: Vec<(Symbol, LocalId)> = vec![];
@@ -117,11 +162,14 @@ impl<'a> Fcx<'a> {
             if i == 0 {
                 ids.push(self.pattern(*p, t, by));
                 names = self.undo[mark..].iter().filter_map(|(n, _)| self.find_local(*n).map(|l| (*n, l))).collect();
-                self.alternatives = names.clone();
-                self.in_alternative = true;
+                if !was {
+                    self.alternatives = names.clone();
+                    self.in_alternative = true;
+                }
                 continue;
             }
             let from = self.undo.len();
+            self.bound_from = Some(from);
             ids.push(self.pattern(*p, t, by));
             let pspan = self.ast.pats[*p].span;
             for (n, _) in &names {
@@ -130,6 +178,7 @@ impl<'a> Fcx<'a> {
                 }
             }
         }
+        self.bound_from = started;
         self.alternatives = outer;
         self.in_alternative = was;
         let l = self.body.pat_lists.extend(ids);
@@ -137,6 +186,7 @@ impl<'a> Fcx<'a> {
     }
 
     fn pattern_local(&mut self, name: ast::Ident, mode: ast::Mode, t: Ty, by: By) -> LocalId {
+        self.once(name, self.bound_from.unwrap_or(self.undo.len()));
         if self.in_alternative {
             match self.alternatives.iter().find(|a| a.0 == name.sym).copied() {
                 Some((_, l)) => {
@@ -290,6 +340,7 @@ impl<'a> Fcx<'a> {
     fn tuple_fields(&mut self, path: ast::Path, t: Ty, i: u32, ps: &[ast::PatId], (by, viewed): (By, bool), span: Span) -> PatId {
         let TyKind::Adt(d, args) = t.kind() else { unreachable!() };
         let v = &self.cx.p.adts[&d].variants[i as usize];
+        let ps = &self.spread(ps, v.fields.len())[..];
         if !v.tuple || v.fields.len() != ps.len() {
             let msg = if v.fields.is_empty() {
                 format!("`{}` carries no data", v.name)
@@ -308,7 +359,7 @@ impl<'a> Fcx<'a> {
         for (k, (p, f)) in ps.iter().zip(&v.fields).enumerate() {
             let ft = self.normalize(f.ty.subst(args));
             let ft = self.part(ft, viewed);
-            fields.push((k as u32, self.pattern(*p, ft, by)));
+            fields.push((k as u32, self.pattern_or_rest(*p, ft, by, span)));
         }
         self.wrap_fields(t, i, fields, viewed, span)
     }

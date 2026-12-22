@@ -78,7 +78,7 @@ impl<'a> Fcx<'a> {
             TypeRes::Def(d) if self.cx.p.defs[d].kind == DefKind::Trait && d != self.cx.lang.iter => Base::Trait(d),
             TypeRes::Def(d) if self.cx.p.defs[d].kind == DefKind::Service => {
                 let mut s = Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) };
-                let args: Vec<Ty> = self.ast.generic_args[self.ast.segs[p.segs].last().unwrap().args].iter().map(|g| self.cx.generic_arg(self.ast, env, *g, false, &mut s, 0)).collect();
+                let args: Vec<Ty> = self.ast.generic_args[self.ast.segs[p.segs].last().unwrap().args].iter().map(|g| self.cx.generic_arg(self.ast, env, *g, None, &mut s, 0)).collect();
                 Base::Service(Ty::new(TyKind::Service(d, intern_tys(&args))))
             }
             TypeRes::Error => {
@@ -316,6 +316,7 @@ impl<'a> Fcx<'a> {
     }
     pub fn construct_unit(&mut self, d: DefId, variant: u32, want: Ty, span: Span) -> ExprId {
         let ty = self.adt_instance(d, want);
+        self.well_formed(ty, span);
         self.push(ExprKind::Adt { variant, fields: List::EMPTY, base: ExprId::NONE }, ty, span)
     }
     pub fn adt_instance(&mut self, d: DefId, want: Ty) -> Ty {
@@ -362,6 +363,7 @@ impl<'a> Fcx<'a> {
             if !self.cx.p.adts[&d].variants[v as usize].fields.is_empty() {
                 return self.value(Value::Variant(d, v), List::EMPTY, want, span);
             }
+            self.well_formed(t, span);
             return self.push(ExprKind::Adt { variant: v, fields: List::EMPTY, base: ExprId::NONE }, t, span);
         }
         match self.find_static(t, name.sym) {

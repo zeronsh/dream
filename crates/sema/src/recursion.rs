@@ -1,0 +1,117 @@
+use crate::cx::{Cx, def_span};
+use dream_base::{Diag, FxHashMap, FxHashSet};
+use dream_thir::*;
+
+type Node = (DefId, u32);
+
+impl Cx<'_> {
+    pub fn check_recursion(&self, diags: &mut Vec<Diag>) {
+        let held = self.held_params();
+        let mut inside: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+        for (d, _) in self.p.adts.iter() {
+            let mut out = vec![];
+            self.field_types(*d).for_each(|t| held_types(t, &held, &mut out));
+            inside.insert(*d, out);
+        }
+        for (d, _) in self.p.adts.iter() {
+            if let Some(through) = way_back(*d, &inside) {
+                let through = if through == *d { String::new() } else { format!(" through `{}`", self.name(through)) };
+                diags.push(Diag::error("E0234", def_span(self, *d), format!("`{}` contains itself{through}, so its size would be infinite", self.name(*d))).note("store an index, or put the recursive part in a `Vec`"));
+            }
+        }
+        self.check_growth(diags);
+    }
+    fn field_types(&self, d: DefId) -> impl Iterator<Item = Ty> + '_ {
+        self.p.adts[&d].variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty))
+    }
+
+    fn held_params(&self) -> FxHashMap<DefId, Vec<bool>> {
+        let mut held: FxHashMap<DefId, Vec<bool>> = self.p.adts.iter().map(|(d, a)| (*d, vec![false; a.generics.params.len()])).collect();
+        let generic: Vec<DefId> = self.p.adts.iter().filter(|(_, a)| !a.generics.params.is_empty()).map(|(d, _)| *d).collect();
+        loop {
+            let mut changed = false;
+            for d in &generic {
+                for i in 0..held[d].len() {
+                    if !held[d][i] && self.field_types(*d).any(|t| holds_param(t, i as u32, &held)) {
+                        held.get_mut(d).unwrap()[i] = true;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                return held;
+            }
+        }
+    }
+
+    fn check_growth(&self, diags: &mut Vec<Diag>) {
+        let mut edges: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
+        let mut growing: Vec<(Node, Node)> = vec![];
+        for (d, a) in self.p.adts.iter().filter(|(_, a)| !a.generics.params.is_empty()) {
+            for t in a.variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty)) {
+                t.any(&mut |x| {
+                    if let TyKind::Adt(to, args) = x.kind() {
+                        for (k, arg) in args.iter().enumerate().filter(|(_, x)| x.has(flags::PARAM)) {
+                            arg.any(&mut |y| {
+                                if let TyKind::Param(i, _) = y.kind() {
+                                    edges.entry((*d, i)).or_default().push((to, k as u32));
+                                    if y != *arg {
+                                        growing.push(((*d, i), (to, k as u32)));
+                                    }
+                                }
+                                false
+                            });
+                        }
+                    }
+                    false
+                });
+            }
+        }
+        let mut told = FxHashSet::default();
+        for (from, to) in growing {
+            if !told.contains(&from.0) && reaches(to, from, |n| edges.get(&n).map_or(&[][..], |v| &v[..])) {
+                told.insert(from.0);
+                diags.push(Diag::error("E0234", def_span(self, from.0), format!("`{}` leads back to itself with ever larger type arguments", self.name(from.0))).note("use the same type arguments again, or wrap the values instead of the type"));
+            }
+        }
+    }
+}
+
+fn holds_param(t: Ty, i: u32, held: &FxHashMap<DefId, Vec<bool>>) -> bool {
+    match t.kind() {
+        TyKind::Param(k, _) => k == i,
+        TyKind::Array(e, _) | TyKind::View(e) => holds_param(e, i, held),
+        TyKind::Tuple(ts) => ts.iter().any(|t| holds_param(*t, i, held)),
+        TyKind::Adt(d, args) => held.get(&d).is_some_and(|h| args.iter().zip(h).any(|(a, h)| *h && holds_param(*a, i, held))),
+        _ => false,
+    }
+}
+fn held_types(t: Ty, held: &FxHashMap<DefId, Vec<bool>>, out: &mut Vec<DefId>) {
+    match t.kind() {
+        TyKind::Array(e, _) | TyKind::View(e) => held_types(e, held, out),
+        TyKind::Tuple(ts) => ts.iter().for_each(|t| held_types(*t, held, out)),
+        TyKind::Adt(d, args) => {
+            out.push(d);
+            if let Some(h) = held.get(&d) {
+                args.iter().zip(h).filter(|x| *x.1).for_each(|(a, _)| held_types(*a, held, out));
+            }
+        }
+        _ => {}
+    }
+}
+fn way_back(d: DefId, inside: &FxHashMap<DefId, Vec<DefId>>) -> Option<DefId> {
+    inside[&d].iter().copied().find(|x| reaches(*x, d, |n| inside.get(&n).map_or(&[][..], |v| &v[..])))
+}
+fn reaches<'a, N: Copy + Eq + std::hash::Hash + 'a>(from: N, to: N, next: impl Fn(N) -> &'a [N]) -> bool {
+    let mut seen = FxHashSet::default();
+    let mut work = vec![from];
+    while let Some(n) = work.pop() {
+        if n == to {
+            return true;
+        }
+        if seen.insert(n) {
+            work.extend_from_slice(next(n));
+        }
+    }
+    false
+}

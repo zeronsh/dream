@@ -84,6 +84,17 @@ impl<'a> Infer<'a> {
         let t = self.with_defaults(t);
         self.known.is_some_and(|(p, env)| crate::resolve::is_copy_in(p, env, t))
     }
+    pub fn settles_copy(&self, t: Ty) -> Option<bool> {
+        let t = self.with_defaults(t);
+        let holds = |t: Ty| self.known.is_some_and(|(p, env)| crate::resolve::is_copy_in(p, env, t));
+        if holds(t) {
+            return Some(true);
+        }
+        fn at_best(t: Ty) -> Ty {
+            if matches!(t.kind(), TyKind::Infer(_)) { Ty::UNIT } else { t.map(&mut at_best) }
+        }
+        if holds(at_best(t)) { None } else { Some(false) }
+    }
     fn with_defaults(&self, t: Ty) -> Ty {
         let t = self.zonk(t);
         if !t.has(flags::INFER) {

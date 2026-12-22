@@ -78,7 +78,7 @@ impl Cx<'_> {
             A::Slice(e) => Ty::slice(self.inner_ty(a, env, e, s, depth)),
             A::Array(e, n) => {
                 let el = self.inner_ty(a, env, e, s, depth);
-                let n = self.const_arg(a, env, n, s);
+                let n = self.const_arg(a, env, n, Ty::USIZE, s);
                 Ty::new(TyKind::Array(el, n))
             }
             A::Tuple(ts) => {
@@ -336,12 +336,16 @@ impl Cx<'_> {
             s.diags.push(Diag::error("E0216", span, format!("`{}` takes {} type argument{plural}, found {}", self.name(d), params.len(), given.len())).label(def_span(self, d), "defined here"));
             return vec![Ty::ERROR; params.len()];
         }
-        given.iter().zip(params).map(|(g, p)| self.generic_arg(a, env, *g, p.const_ty.is_some(), s, depth)).collect()
+        given.iter().zip(params).map(|(g, p)| self.generic_arg(a, env, *g, self.const_param_ty(d, p), s, depth)).collect()
     }
-    pub fn generic_arg(&self, a: &Ast, env: TyEnv, g: GenericArg, is_const: bool, s: &mut Sink, depth: u32) -> Ty {
+    fn const_param_ty(&self, d: DefId, p: &ast::GenericParam) -> Option<Ty> {
+        let env = TyEnv { scope: self.src[d].scope, generics: &crate::headers::EMPTY, self_ty: None };
+        p.const_ty.is_some().then(|| self.lower_ty(self.ast(d), env, p.const_ty, &mut Sink { diags: &mut vec![], infer: None }))
+    }
+    pub fn generic_arg(&self, a: &Ast, env: TyEnv, g: GenericArg, constant: Option<Ty>, s: &mut Sink, depth: u32) -> Ty {
         match g {
-            GenericArg::Ty(t) if is_const => match a.tys[t].kind {
-                A::Path(p) => self.const_path(a, env, p, s).unwrap_or(Ty::ERROR),
+            GenericArg::Ty(t) if let Some(want) = constant => match a.tys[t].kind {
+                A::Path(p) => self.const_path(a, env, p, want, s).unwrap_or(Ty::ERROR),
                 A::Infer => self.ty_at(a, env, t, s, depth),
                 _ => {
                     s.diags.push(Diag::error("E0217", a.tys[t].span, "expected a constant here, found a type"));
@@ -349,7 +353,7 @@ impl Cx<'_> {
                 }
             },
             GenericArg::Ty(t) => self.inner_ty(a, env, t, s, depth),
-            GenericArg::Const(e) if is_const => self.const_arg(a, env, e, s),
+            GenericArg::Const(e) if let Some(want) = constant => self.const_arg(a, env, e, want, s),
             GenericArg::Const(e) => {
                 s.diags.push(Diag::error("E0217", a.exprs[e].span, "expected a type here, found a constant"));
                 Ty::ERROR
@@ -386,10 +390,10 @@ impl Cx<'_> {
                         let (el, n) = (fresh_arg(s, p.span), fresh_arg(s, p.span));
                         Ty::new(TyKind::Simd(el, n))
                     }
-                    (sym::PTR, [t]) => Ty::ptr(self.generic_arg(a, env, *t, false, s, depth)),
+                    (sym::PTR, [t]) => Ty::ptr(self.generic_arg(a, env, *t, None, s, depth)),
                     (sym::SIMD, [t, n]) => {
-                        let el = self.generic_arg(a, env, *t, false, s, depth);
-                        let n = self.generic_arg(a, env, *n, true, s, depth);
+                        let el = self.generic_arg(a, env, *t, None, s, depth);
+                        let n = self.generic_arg(a, env, *n, Some(Ty::USIZE), s, depth);
                         Ty::new(TyKind::Simd(el, n))
                     }
                     _ => {
@@ -477,37 +481,53 @@ impl Cx<'_> {
         }
     }
 
-    pub fn const_arg(&self, a: &Ast, env: TyEnv, e: ast::ExprId, s: &mut Sink) -> Ty {
-        if let ExprKind::Path(p) = a.exprs[e].kind {
-            return self.const_path(a, env, p, s).unwrap_or(Ty::ERROR);
+    pub fn const_arg(&self, a: &Ast, env: TyEnv, e: ast::ExprId, want: Ty, s: &mut Sink) -> Ty {
+        let ast::Expr { kind, span } = a.exprs[e];
+        if let ExprKind::Path(p) = kind {
+            return self.const_path(a, env, p, want, s).unwrap_or(Ty::ERROR);
         }
-        match self.const_int(a, env, e, 0) {
-            Ok(n) => Ty::const_int(n),
+        match self.const_int(a, env, e, want, 0) {
+            Ok(n) => self.const_of(n, want, span, s),
             Err(d) => {
                 s.diags.push(d);
                 Ty::ERROR
             }
         }
     }
-    fn const_path(&self, a: &Ast, env: TyEnv, p: ast::Path, s: &mut Sink) -> Option<Ty> {
+    fn const_of(&self, n: i128, want: Ty, span: Span, s: &mut Sink) -> Ty {
+        let fits = match want.kind() {
+            TyKind::Int(i) => (int_min(i)..=int_max(i)).contains(&n),
+            _ => true,
+        };
+        if !fits {
+            s.diags.push(Diag::error("E0200", span, format!("the constant {n} does not fit in `{}`", self.show(want))));
+            return Ty::ERROR;
+        }
+        Ty::const_int(n)
+    }
+    fn const_path(&self, a: &Ast, env: TyEnv, p: ast::Path, want: Ty, s: &mut Sink) -> Option<Ty> {
         if let Some(i) = a.single_ident(p)
             && let Some(k) = self.param_index(env, i.sym)
         {
-            if let GenericKind::Const(_) = env.generics.params[k as usize].kind {
+            if let GenericKind::Const(own) = env.generics.params[k as usize].kind {
+                if own != want && own != Ty::ERROR && want != Ty::ERROR {
+                    s.diags.push(Diag::error("E0200", p.span, format!("expected a constant of type `{}`, found `{}`", self.show(want), self.show(own))));
+                    return None;
+                }
                 return Some(Ty::param(k, i.sym));
             }
             s.diags.push(Diag::error("E0217", p.span, format!("`{}` is a type, a constant is needed here", i.sym)));
             return None;
         }
-        match self.const_path_int(a, env, p, 0) {
-            Ok(n) => Some(Ty::const_int(n)),
+        match self.const_path_int(a, env, p, want, 0) {
+            Ok(n) => Some(self.const_of(n, want, p.span, s)),
             Err(d) => {
                 s.diags.push(d);
                 None
             }
         }
     }
-    fn const_path_int(&self, a: &Ast, env: TyEnv, p: ast::Path, depth: u32) -> Result<i128, Diag> {
+    fn const_path_int(&self, a: &Ast, env: TyEnv, p: ast::Path, want: Ty, depth: u32) -> Result<i128, Diag> {
         let segs = &a.segs[p.segs];
         let bad = || Diag::error("E0221", p.span, format!("`{}` is not a constant integer", a.path_string(p)));
         let mut sink = vec![];
@@ -523,17 +543,22 @@ impl Cx<'_> {
             return Err(bad());
         }
         let g = Generics::default();
-        self.const_int(self.ast(d), TyEnv { scope: self.src[d].scope, generics: &g, self_ty: None }, value, depth + 1)
+        self.const_int(self.ast(d), TyEnv { scope: self.src[d].scope, generics: &g, self_ty: None }, value, want, depth + 1)
     }
-    pub fn const_int(&self, a: &Ast, env: TyEnv, e: ast::ExprId, depth: u32) -> Result<i128, Diag> {
+    pub fn const_int(&self, a: &Ast, env: TyEnv, e: ast::ExprId, want: Ty, depth: u32) -> Result<i128, Diag> {
         let x = a.exprs[e];
         let bad = || Diag::error("E0221", x.span, "this length must be a constant integer expression").note("literals, constants and the arithmetic operators can be used here");
-        let go = |e| self.const_int(a, env, e, depth);
+        let wrong = |t: Ty| Diag::error("E0200", x.span, format!("expected a constant of type `{}`, found `{}`", self.show(want), self.show(t)));
+        let go = |e| self.const_int(a, env, e, want, depth);
         match x.kind {
+            ExprKind::Bool(b) if want == Ty::BOOL => Ok(b as i128),
+            ExprKind::Char(c) if want == Ty::CHAR => Ok(c as i128),
+            ExprKind::Bool(_) | ExprKind::Char(_) => Err(wrong(if matches!(x.kind, ExprKind::Bool(_)) { Ty::BOOL } else { Ty::CHAR })),
+            ExprKind::Int { .. } | ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::Cast(..) if want == Ty::BOOL || want == Ty::CHAR => Err(wrong(Ty::I64)),
             ExprKind::Int { value, .. } => Ok(value as i128),
             ExprKind::Paren(e) | ExprKind::Comptime(e) | ExprKind::Cast(e, _) => go(e),
             ExprKind::Unary(UnOp::Neg, e) => Ok(-go(e)?),
-            ExprKind::Path(p) => self.const_path_int(a, env, p, depth),
+            ExprKind::Path(p) => self.const_path_int(a, env, p, want, depth),
             ExprKind::Field(..) => {
                 let mut segs = vec![];
                 let mut cur = e;
@@ -567,7 +592,7 @@ impl Cx<'_> {
                 }
                 let ItemKind::Const { value, .. } = self.item(n).kind else { return Err(bad()) };
                 let g = Generics::default();
-                self.const_int(self.ast(n), TyEnv { scope: self.src[n].scope, generics: &g, self_ty: None }, value, depth + 1)
+                self.const_int(self.ast(n), TyEnv { scope: self.src[n].scope, generics: &g, self_ty: None }, value, want, depth + 1)
             }
             ExprKind::Binary(op, l, r) => {
                 let (l, r) = (go(l)?, go(r)?);
