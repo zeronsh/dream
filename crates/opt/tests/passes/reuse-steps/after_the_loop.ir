@@ -1,0 +1,72 @@
+func @by_index(v0: ptr, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 2
+  jump b1(v2, v2)
+b1(v4: i64, v5: i64):
+  v6 = addr v0 + v4 * 8 + 0
+  v7 = load.i64 v6 + 0 align 8
+  v8 = load.i64 v6 + 8 align 8
+  v9 = add v5, v7
+  v10 = xor v9, v8
+  v11 = add v4, v3
+  v12 = cmp.ult v11, v1
+  br v12, b1(v11, v10), b2
+b2:
+  v13 = load.i64 v6 + 16 align 8
+  v14 = addr v0 + v4 * 8 + 32
+  store v13, v14 + 8 align 8
+  v15 = add v13, v10
+  ret v15
+}
+
+func @by_pointer(v0: ptr, v1: ptr) -> i64 export {
+b0:
+  jump b1(v0)
+b1(v2: ptr):
+  v3 = load.i64 v2 + 0 align 8
+  store v3, v2 + 8 align 8
+  v4 = addr v2 + 24
+  v5 = cmp.ult v4, v1
+  br v5, b1(v4), b2
+b2:
+  v6 = addr v2 + 32
+  v7 = load.i64 v6 + 0 align 8
+  ret v7
+}
+
+func @left_before_the_step(v0: ptr, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 2
+  jump b1(v2)
+b1(v4: i64):
+  v5 = addr v0 + v4 * 8 + 0
+  v6 = load.i64 v5 + 0 align 8
+  v7 = cmp.eq v6, v2
+  br v7, b3, b2
+b2:
+  v8 = add v4, v3
+  v9 = cmp.ult v8, v1
+  br v9, b1(v8), b3
+b3:
+  v10 = load.i64 v5 + 16 align 8
+  ret v10
+}
+
+func @used_itself(v0: ptr, v1: i64) -> i64, i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 2
+  jump b1(v2)
+b1(v4: i64):
+  v5 = addr v0 + v4 * 8 + 0
+  v6 = load.i64 v5 + 0 align 8
+  store v6, v5 + 8 align 8
+  v7 = add v4, v3
+  v8 = cmp.ult v7, v1
+  br v8, b1(v7), b2
+b2:
+  v9 = load.i64 v5 + 16 align 8
+  ret v9, v4
+}
