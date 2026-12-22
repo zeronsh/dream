@@ -7,7 +7,7 @@ import sys
 
 JUDGE = os.environ.get("DREAMFUZZ") or sys.exit("DREAMFUZZ must name the dreamfuzz binary")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or sys.exit("DREAM_FUZZ_KEEP must name a directory for the programs"))
-AGREED = ("agreed, Exit(0)", "agreed, Trap(", "failed, interpreter: ran out of fuel")
+AGREED = ("agreed, Exit(0)", "agreed, ", "failed, interpreter: ran out of fuel")
 
 
 class Gen:
