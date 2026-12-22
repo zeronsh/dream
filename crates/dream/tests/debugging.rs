@@ -135,3 +135,12 @@ fn a_program_is_shrunk_while_it_fails_the_same_way() {
     let said = ran(&dir, "reduce tests.dream --says 1:21 -- dream check tests.dream");
     assert!(said.contains("does not contain the text"), "{said}");
 }
+
+#[test]
+fn a_type_too_large_that_only_std_handles_is_an_error_not_a_crash() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("too_large");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("large.dream"), "fn main()\n    needs Alloc, Out\n{\n    let a: Vec<[isize; 2147483648]> = []\n    let b = a.clone()\n    Out.println(\"{b.len}\")\n}\n").unwrap();
+    let said = ran(&dir, "build large.dream");
+    assert!(said.contains("error E0900: `[isize; 2147483648]`, a type of 2 GiB or more") && !said.contains("internal"), "{said}");
+}

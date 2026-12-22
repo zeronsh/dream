@@ -757,7 +757,12 @@ impl Ssa {
         }
     }
 
-    pub fn emit(&mut self, op: Inst) -> InstId {
+    pub fn emit(&mut self, op: Inst) {
+        if !self.dead() {
+            self.add(op);
+        }
+    }
+    fn add(&mut self, op: Inst) -> InstId {
         debug_assert!(!self.dead());
         let tys = self.f.result_types(&op).expect("calls have their own function");
         let i = self.f.make_inst(op, tys.as_slice(), self.span);
@@ -769,14 +774,14 @@ impl Ssa {
         if self.dead() {
             return Value::NONE;
         }
-        let i = self.emit(op);
+        let i = self.add(op);
         self.f.insts[i].first
     }
     pub fn ins2(&mut self, op: Inst) -> (Value, Value) {
         if self.dead() {
             return (Value::NONE, Value::NONE);
         }
-        let i = self.emit(op);
+        let i = self.add(op);
         let v = self.f.insts[i].first;
         (v, Value(v.0 + 1))
     }
