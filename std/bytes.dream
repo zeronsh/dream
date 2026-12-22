@@ -9,14 +9,26 @@ use std.str.{
 
 impl [u8] {
     pub fn is_ascii(self) -> bool {
-        scan(self, 0, |v| v, |b| b >= 0x80) == self.len
+        let n = self.len
+        if n >= 32 { return scan(self, 0, |v| v, |b| b >= 0x80) == n }
+        if n >= 8 {
+            var all = self.read_be<u64>(n - 8) | self.read_be<u64>(0)
+            if n > 16 { all |= self.read_be<u64>(8) | self.read_be<u64>(n - 16) }
+            return all & 0x8080_8080_8080_8080 == 0
+        }
+        if n >= 4 {
+            return (self.read_be<u32>(0) | self.read_be<u32>(n - 4)) & 0x8080_8080 == 0
+        }
+        var all = 0u8
+        for b in self { all |= b }
+        all < 0x80
     }
     pub fn is_utf8(self) -> bool {
         is_utf8(self)
     }
     pub fn char_count(self) -> usize {
+        if self.is_ascii() { return self.len }
         let start = scan(self, 0, |v| v, |b| b >= 0x80)
-        if start == self.len { return start }
         let rest = self[start..]
         if is_utf8(rest) { return start + count_starts(rest) }
         var n = start
@@ -33,8 +45,8 @@ impl [u8] {
         ensures result.len <= self.len
     {
         let near = self[..min(count, self.len)]
+        if near.is_ascii() { return near }
         let start = scan(near, 0, |v| v, |b| b >= 0x80)
-        if start == near.len { return near }
         let rest = self[start..min(self.len, count.saturating_mul(4))]
         if count >= 32 {
             var whole = rest
@@ -369,5 +381,17 @@ test "characters among bytes that begin none" {
     let wide: Vec<u8> = "\u{1f600}".repeat(100).bytes().to_vec()
     for count in 0..=100usize {
         expect wide.first_chars(count).len == 4 * count
+    }
+}
+
+test "one byte above 127 in a short text" {
+    for size in 0..70usize {
+        var bytes: Vec<u8> = [b'a'; size]
+        expect bytes.is_ascii() && bytes.char_count() == size
+        for i in 0..size {
+            bytes[i] = 0x80
+            expect !bytes.is_ascii()
+            bytes[i] = 0x7f
+        }
     }
 }

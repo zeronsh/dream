@@ -397,6 +397,10 @@ fn width_of(x: u64) -> usize {
 fn put_number(mut out: Vec<u8>, x: i64, digits: usize, pad: u8, s: Style)
     needs Alloc
 {
+    if s.pad == 0 && s.width == 0 && digits == 2 && pad == b'0' && x >= 0 && x < 100 {
+        out.extend([b'0' + (x / 10) as u8, b'0' + (x % 10) as u8])
+        return
+    }
     let fill = match if s.pad == 0 { pad } else { s.pad } {
         b'_' => b' '
         b'-' => if s.width > 0 { b' ' } else { 0 }
@@ -474,6 +478,10 @@ fn write_time(mut out: Vec<u8>, form: [u8], m: Moment, seconds: i64, zone: str, 
             continue
         }
         let inner = whole_form(kind)
+        if inner.len > 0 && s.width == 0 {
+            write_time(mut out, inner, m, seconds, zone, s)
+            continue
+        }
         if inner.len > 0 {
             var text: Vec<u8> = []
             write_time(mut text, inner, m, seconds, zone, s)

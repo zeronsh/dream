@@ -110,22 +110,22 @@ impl Debug for Instant { fn debug(self, mut out: Fmt) { out.write("Instant({self
 pub fn days_of(year: i64, month: i64, day: i64) -> i64 {
     let months = month + 9
     let y = year + months.div_floor(12) - 1
-    let era = y.div_floor(400)
-    let of_era = y - era * 400
-    let of_year = (153 * months.rem_floor(12) + 2) / 5
-    era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year + day - 719469
+    let of_era = y.rem_floor(400) as u32
+    let of_year = (153 * (months.rem_floor(12) as u32) + 2) / 5
+    let inside = of_era * 365 + of_era / 4 - of_era / 100 + of_year
+    y.div_floor(400) * 146097 + inside as i64 + day - 719469
 }
 
 pub fn day_of_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719468
-    let era = z.div_floor(146097)
-    let of_era = z - era * 146097
+    let of_era = z.rem_floor(146097) as u32
     let year_of_era = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
     let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
     let m = (5 * of_year + 2) / 153
     let day = of_year - (153 * m + 2) / 5 + 1
     let month = if m < 10 { m + 3 } else { m - 9 }
-    (year_of_era + era * 400 + (month <= 2) as i64, month, day)
+    let year = z.div_floor(146097) * 400 + (year_of_era + (month <= 2) as u32) as i64
+    (year, month as i64, day as i64)
 }
 
 pub fn days_from_civil(date: Date) -> i64 {
