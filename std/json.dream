@@ -1,9 +1,10 @@
 use std.derive.{rebuild, variant_pattern}
-use std.float.parse_f64_prefix
+use std.float.{digits, f64_from_decimal, more_digits, parse_f64_prefix}
 use std.fmt.{Debug, Display, Fmt}
+use std.intrinsics.str_from_bytes
 use std.map.Map
 use std.simd.scan
-use std.str.parse_int
+use std.str.{fit_int, parse_int}
 
 const DEEPEST: u32 = 512
 
@@ -65,10 +66,10 @@ pub fn parse<T: Json>(text: str) -> T
     needs Alloc
     fails JsonError
 {
-    var from = Reader { bytes: text.bytes() }
+    var from = Reader { text }
     let value = T.read(mut from)?
     from.skip_space()
-    if from.at < from.bytes.len { fail TrailingData { at: from.at } }
+    if from.at < from.text.len { fail TrailingData { at: from.at } }
     value
 }
 
@@ -219,36 +220,68 @@ fn plain_end(b: [u8], from: usize) -> usize
     )
 }
 
+struct Number {
+    digits: u64
+    exponent: i64
+    negative: bool
+    whole: bool
+    exact: bool
+    end: usize
+}
+
+@inline
+fn is_space(b: u8) -> bool {
+    b == b' ' || b == b'\n' || b == b'\r' || b == b'\t'
+}
+
 pub struct Reader {
-    bytes: [u8]
+    text: str
     at: usize = 0
     depth: u32 = 0
     fresh: bool = false
-    invariant at <= bytes.len
+    invariant at <= text.len
 }
 
 impl Reader {
     @inline
     pub fn skip_space(mut self) {
-        while self.at < self.bytes.len {
-            let b = self.bytes[self.at]
-            if b > 32 || (b != b' ' && b != b'\n' && b != b'\r' && b != b'\t') { return }
-            self.at += 1
+        if self.at < self.text.len && self.text.bytes()[self.at] <= 32 { self.skip_run() }
+    }
+    @noinline
+    fn skip_run(mut self)
+        requires self.at < self.text.len
+        ensures self.at <= self.text.len
+    {
+        let start = self.at + is_space(self.text.bytes()[self.at]) as usize
+        if start == self.at { return }
+        if start < self.text.len && self.text.bytes()[start] > 32 {
+            self.at = start
+            return
         }
+        self.at = scan(
+            self.text.bytes(),
+            start,
+            |v| {
+                let blank = v.lanes_eq(Simd.splat(b' ')) | v.lanes_eq(Simd.splat(b'\n'))
+                let other = v.lanes_eq(Simd.splat(b'\r')) | v.lanes_eq(Simd.splat(b'\t'))
+                (blank | other).lanes_eq(Simd.splat(0))
+            },
+            |x| !is_space(x)
+        )
     }
     @inline
     pub fn peek(mut self) -> u8
         fails JsonError
-        ensures self.at < self.bytes.len
+        ensures self.at < self.text.len
     {
         self.skip_space()
-        if self.at == self.bytes.len { fail UnexpectedEnd { at: self.at } }
-        self.bytes[self.at]
+        if self.at >= self.text.len { fail UnexpectedEnd { at: self.at } }
+        self.text.bytes()[self.at]
     }
     @inline
     fn expect_byte(mut self, wanted: u8, name: str)
         fails JsonError
-        ensures self.at <= self.bytes.len
+        ensures self.at <= self.text.len
     {
         if self.peek()? != wanted { fail Unexpected { at: self.at, wanted: name } }
         self.at += 1
@@ -286,7 +319,7 @@ impl Reader {
     }
     @inline
     fn separate(mut self, b: u8)
-        requires self.at < self.bytes.len
+        requires self.at < self.text.len
         fails JsonError
     {
         if self.fresh {
@@ -319,17 +352,17 @@ impl Reader {
     {
         self.expect_byte(b'"', "a string")?
         let start = self.at
-        let end = plain_end(self.bytes, start)
-        if end == self.bytes.len { fail UnexpectedEnd { at: end } }
-        if self.bytes[end] == b'"' {
+        let end = plain_end(self.text.bytes(), start)
+        if end == self.text.len { fail UnexpectedEnd { at: end } }
+        if self.text.bytes()[end] == b'"' {
             self.at = end + 1
-            return str.from_utf8(self.bytes[start..end]) else { fail BadText { at: start } }
+            return str_from_bytes(self.text.bytes()[start..end])
         }
         self.escaped(start, end)?
     }
     @cold
     fn escaped(mut self, start: usize, first: usize) -> str
-        requires start <= first && first <= self.bytes.len
+        requires start <= first && first <= self.text.len
         needs Alloc
         fails JsonError
     {
@@ -337,27 +370,26 @@ impl Reader {
         var from = start
         var end = first
         loop
-            invariant from <= end && end <= self.bytes.len
+            invariant from <= end && end <= self.text.len
         {
-            let piece = str.from_utf8(self.bytes[from..end]) else { fail BadText { at: from } }
-            text.push_str(piece)
+            text.push_str(str_from_bytes(self.text.bytes()[from..end]))
             self.at = end
-            if end == self.bytes.len { fail UnexpectedEnd { at: end } }
-            let b = self.bytes[end]
+            if end == self.text.len { fail UnexpectedEnd { at: end } }
+            let b = self.text.bytes()[end]
             self.at += 1
             if b == b'"' { return text.leak() }
             if b != b'\\' { fail BadText { at: end } }
             text.push(self.escape()?)
             from = self.at
-            end = plain_end(self.bytes, from)
+            end = plain_end(self.text.bytes(), from)
         }
     }
     fn escape(mut self) -> char
         fails JsonError
-        ensures self.at <= self.bytes.len
+        ensures self.at <= self.text.len
     {
-        if self.at == self.bytes.len { fail UnexpectedEnd { at: self.at } }
-        let b = self.bytes[self.at]
+        if self.at == self.text.len { fail UnexpectedEnd { at: self.at } }
+        let b = self.text.bytes()[self.at]
         self.at += 1
         match b {
             b'"' => '"'
@@ -373,7 +405,7 @@ impl Reader {
                 if first < 0xd800 || first >= 0xe000 {
                     return char.from_u32(first) else { fail BadText { at: self.at } }
                 }
-                if first >= 0xdc00 || !self.bytes[self.at..].starts_with(b"\\u") {
+                if first >= 0xdc00 || !self.text.bytes()[self.at..].starts_with(b"\\u") {
                     fail BadText { at: self.at }
                 }
                 self.at += 2
@@ -388,11 +420,11 @@ impl Reader {
     }
     fn hex(mut self) -> u32
         fails JsonError
-        ensures self.at <= self.bytes.len
+        ensures self.at <= self.text.len
     {
-        if self.bytes.len - self.at < 4 { fail UnexpectedEnd { at: self.bytes.len } }
+        if self.text.len - self.at < 4 { fail UnexpectedEnd { at: self.text.len } }
         var x = 0u32
-        for b in self.bytes[self.at..self.at + 4] {
+        for b in self.text.bytes()[self.at..self.at + 4] {
             let digit = (b as char).digit(16) else { fail BadText { at: self.at } }
             x = x << 4 | digit
         }
@@ -401,73 +433,93 @@ impl Reader {
     }
     pub fn literal(mut self, word: str) -> bool {
         self.skip_space()
-        if !self.bytes[self.at..].starts_with(word.bytes()) { return false }
+        if !self.text.bytes()[self.at..].starts_with(word.bytes()) { return false }
         self.at += word.len
         true
     }
-    fn number_end(self) -> (usize, bool)
+    fn number(self) -> Number
         fails JsonError
-        ensures self.at <= result.0 && result.0 <= self.bytes.len
+        requires self.at < self.text.len
+        ensures self.at < result.end && result.end <= self.text.len
     {
-        let b = self.bytes
-        var i = self.at
-        if i < b.len && b[i] == b'-' { i += 1 }
-        let digits = i
-        while i < b.len && b[i].is_digit()
-            invariant digits <= i && i <= b.len
-        {
-            i += 1
-        }
-        if i == digits || (b[digits] == b'0' && i > digits + 1) { fail BadNumber { at: self.at } }
-        var whole = true
-        if i < b.len && b[i] == b'.' {
-            whole = false
-            i += 1
-            let fraction = i
-            while i < b.len && b[i].is_digit()
-                invariant fraction <= i && i <= b.len
-            {
-                i += 1
+        let b = self.text.bytes()
+        let negative = b[self.at] == b'-'
+        let first = self.at + negative as usize
+        let (whole, end) = digits(b, first, 0)
+        if end == first || (end > first + 1 && b[first] == b'0') { fail BadNumber { at: self.at } }
+        var n = Number { digits: whole, exponent: 0, negative, whole: true, exact: end - first <= 19, end }
+        if n.end < b.len && b[n.end] == b'.' {
+            let point = n.end + 1
+            let (all, end) = more_digits(b, point, whole)
+            if end == point { fail BadNumber { at: self.at } }
+            n = Number {
+                digits: all,
+                exponent: -((end - point) as i64),
+                negative,
+                whole: false,
+                exact: end - first <= 20,
+                end
             }
-            if i == fraction { fail BadNumber { at: self.at } }
         }
-        if i < b.len && (b[i] | 32) == b'e' {
-            whole = false
-            i += 1
+        if n.end < b.len && b[n.end] | 32 == b'e' {
+            var i = n.end + 1
+            let minus = i < b.len && b[i] == b'-'
             if i < b.len && (b[i] == b'+' || b[i] == b'-') { i += 1 }
-            let exponent = i
-            while i < b.len && b[i].is_digit()
-                invariant exponent <= i && i <= b.len
-            {
-                i += 1
-            }
-            if i == exponent { fail BadNumber { at: self.at } }
+            let (e, end) = digits(b, i, 0)
+            if end == i { fail BadNumber { at: self.at } }
+            n.exponent += if minus { -(e as i64) } else { e as i64 }
+            n.exact = n.exact && end - i <= 9
+            n.whole = false
+            n.end = end
         }
-        (i, whole)
+        n
+    }
+    @inline
+    fn start_of_number(mut self)
+        fails JsonError
+        ensures self.at < self.text.len
+    {
+        let b = self.peek()?
+        if !b.is_digit() && b != b'-' { fail Unexpected { at: self.at, wanted: "a number" } }
     }
     pub fn int<T: Int>(mut self) -> T
         fails JsonError
     {
-        let b = self.peek()?
-        if !b.is_digit() && b != b'-' { fail Unexpected { at: self.at, wanted: "a number" } }
-        let (end, whole) = self.number_end()?
-        if !whole { fail Unexpected { at: self.at, wanted: "a whole number" } }
-        let text = str.from_utf8(self.bytes[self.at..end]) else { fail BadNumber { at: self.at } }
-        let x = parse_int<T>(text) else { fail BadNumber { at: self.at } }
-        self.at = end
+        self.start_of_number()?
+        let n = self.number()?
+        if !n.whole { fail Unexpected { at: self.at, wanted: "a whole number" } }
+        let x = self.as_int<T>(n) else { fail BadNumber { at: self.at } }
+        self.at = n.end
         x
+    }
+    @inline
+    fn as_int<T: Int>(self, n: Number) -> Option<T>
+        requires n.end <= self.text.len && self.at <= n.end
+    {
+        if !n.exact { return parse_int<T>(str_from_bytes(self.text.bytes()[self.at..n.end])) }
+        fit_int<T>(n.digits, n.negative)
     }
     pub fn float(mut self) -> f64
         fails JsonError
     {
-        let b = self.peek()?
-        if !b.is_digit() && b != b'-' { fail Unexpected { at: self.at, wanted: "a number" } }
-        let (end, _) = self.number_end()?
-        let Some((x, _)) = parse_f64_prefix(self.bytes[..end], self.at) else {
-            fail BadNumber { at: self.at }
+        self.start_of_number()?
+        let n = self.number()?
+        self.finish_float(n)?
+    }
+    @inline
+    fn finish_float(mut self, n: Number) -> f64
+        fails JsonError
+        requires n.end <= self.text.len && self.at <= n.end
+    {
+        let x = if n.exact {
+            f64_from_decimal(n.digits, n.exponent, n.negative)
+        } else if parse_f64_prefix(self.text.bytes()[..n.end], self.at) is Some((x, _)) {
+            x
+        } else {
+            f64.NAN
         }
         if !x.is_finite() { fail BadNumber { at: self.at } }
-        self.at = end
+        self.at = n.end
         x
     }
     pub fn skip_value(mut self)
@@ -475,7 +527,14 @@ impl Reader {
         fails JsonError
     {
         match self.peek()? {
-            b'"' => { self.string()? }
+            b'"' => {
+                let end = plain_end(self.text.bytes(), self.at + 1)
+                if end < self.text.len && self.text.bytes()[end] == b'"' {
+                    self.at = end + 1
+                } else {
+                    self.string()?
+                }
+            }
             b'\{' => {
                 self.begin_object()?
                 while self.next_key()? is Some(_) { self.skip_value()? }
@@ -613,12 +672,13 @@ impl Json for Value {
                 Null
             }
             _ => {
-                let (_, whole) = from.number_end()?
-                if whole {
-                    let x = try from.int<i64>()
-                    if x is Ok(n) { return Int(n) }
+                from.start_of_number()?
+                let n = from.number()?
+                if n.whole && from.as_int<i64>(n) is Some(x) {
+                    from.at = n.end
+                    return Int(x)
                 }
-                Number(from.float()?)
+                Number(from.finish_float(n)?)
             }
         }
     }
@@ -1087,6 +1147,38 @@ test "floats stay floats" {
         100000.0.to_json() == "100000.0" &&
         f64.INFINITY.to_json() == "null"
     expect try parse<f32>("1e300") is Err(BadNumber { .. })
+}
+
+test "numbers of every length" {
+    for (text, bits) in [
+        ("0.12345678", 0x3fbf_9add_1091_c895u64), ("0.123456789012345678", 0x3fbf_9add_3746_f65f),
+        ("12345678901234567890.5", 0x43e5_6a95_319d_63e1), ("-1234567.12345678901e-3", 0xc093_4a44_bc02_eed0),
+        ("0.00000000000000000000000012345678901", 0x3ac3_1aa0_94de_e6da)
+    ] {
+        expect Value.parse(text)?.as_f64()?.to_bits() == bits
+        expect Value.parse("[{text}]")?.at(0)?.as_f64()?.to_bits() == bits
+    }
+    expect Value.parse("9223372036854775807")?.as_i64() == Some(i64.MAX) &&
+        Value.parse("-9223372036854775808")?.as_i64() == Some(i64.MIN) &&
+        Value.parse("9223372036854775808")?.as_i64() == None &&
+        parse<u64>("18446744073709551615")? == u64.MAX
+    for text in ["1.12345678x", "1.1234567:", "1.12345678e", "1.1234567/9"] {
+        expect try Value.parse(text) is Err(_)
+    }
+}
+
+test "blanks and skipped values" {
+    for n in 0..70 {
+        let blank = " \n\t\r".repeat(n)[..n]
+        let v = Value.parse("{blank}[{blank}1{blank},{blank}\"a b\"{blank}]{blank}")?
+        expect v.at(0)?.as_i64() == Some(1) && v.at(1)?.as_str() == Some("a b")
+        expect try Value.parse("[1,{blank}\u{b}2]") is Err(Unexpected { .. })
+    }
+    let c = parse<Config>("\{\"x\":\"\\\"\\n]\",\"y\":[\"a\",-1.5e3,\{\"z\":null\}],\"name\":\"n\"\}")?
+    expect c.name == "n"
+    for wrong in ["\"\\q\"", "\"a", "01", "[1,]", "tru"] {
+        expect try parse<Config>("\{\"x\":{wrong},\"name\":\"n\"\}") is Err(_)
+    }
 }
 
 test "bad documents" {

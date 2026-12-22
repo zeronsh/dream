@@ -472,7 +472,7 @@ pub fn parse_int<T: Int>(text: str) -> Option<T> {
     fit_int<T>(x, negative)
 }
 
-fn fit_int<T: Int>(magnitude: u64, negative: bool) -> Option<T> {
+pub fn fit_int<T: Int>(magnitude: u64, negative: bool) -> Option<T> {
     if negative {
         if magnitude > T.min_value().magnitude() { return None }
         return Some(T.wrap_from(0 -% magnitude))

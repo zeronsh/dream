@@ -1,5 +1,5 @@
 use std.fmt.{Align, Debug, Display, Fmt, Spec, digit_count, put_digits, write_u64, zero_fill}
-use std.intrinsics.{int_to_ptr, mul_wide, ptr_set, slice_ptr}
+use std.intrinsics.{int_to_ptr, mul_wide, ptr_cast, ptr_set, slice_ptr}
 use std.option.Option
 use std.pow10.{HIGHEST, LOWEST, POWERS_OF_FIVE}
 
@@ -622,21 +622,112 @@ struct Number {
     end: usize
 }
 
-fn scan_number(b: [u8], from: usize) -> Option<Number> {
+@inline
+pub fn digits(b: [u8], from: usize, start: u64) -> (u64, usize)
+    requires from <= b.len
+    ensures from <= result.1 && result.1 <= b.len
+{
+    var x = start
     var i = from
-    let negative = i < b.len && b[i] == b'-'
-    if i < b.len && (b[i] == b'-' || b[i] == b'+') { i += 1 }
-    let first = i
+    while i < b.len
+        invariant from <= i
+    {
+        let d = b[i] -% 48
+        if d > 9 { break }
+        x = x *% 10 +% d as u64
+        i += 1
+    }
+    (x, i)
+}
+
+@inline
+fn eight_digits(b: [u8], i: usize) -> Option<u64>
+    requires i < b.len && b.len - i >= 8
+{
+    let x = ptr_cast<u8, u64>(slice_ptr(b).add(i)).load()
+    let high = 0xf0f0_f0f0_f0f0_f0f0u64
+    if x & high | ((x +% 0x0606_0606_0606_0606) & high) >> 4 != 0x3333_3333_3333_3333 { return None }
+    let ones = x & 0x0f0f_0f0f_0f0f_0f0f
+    let pairs = (ones *% 2561) >> 8 & 0x00ff_00ff_00ff_00ff
+    let fours = (pairs *% 6553601) >> 16 & 0x0000_ffff_0000_ffff
+    Some((fours *% 42949672960001) >> 32)
+}
+
+@inline
+pub fn more_digits(b: [u8], from: usize, start: u64) -> (u64, usize)
+    requires from <= b.len
+    ensures from <= result.1 && result.1 <= b.len
+{
+    var x = start
+    var i = from
+    while b.len - i >= 8
+        invariant from <= i && i <= b.len
+    {
+        let eight = eight_digits(b, i) else { break }
+        x = x *% 100000000 +% eight
+        i += 8
+    }
+    digits(b, i, x)
+}
+
+fn scan_number(b: [u8], from: usize) -> Option<Number>
+    requires from <= b.len
+{
+    var first = from
+    let negative = first < b.len && b[first] == b'-'
+    if first < b.len && (negative || b[first] == b'+') { first += 1 }
+    var (value, last) = digits(b, first, 0)
+    var fraction = 0usize
+    var most = 19usize
+    if last < b.len && b[last] == b'.' {
+        let point = last + 1
+        most = 20
+        (value, last) = more_digits(b, point, value)
+        fraction = last - point
+        if last == first + 1 { return None }
+    }
+    if last == first { return None }
+    if last - first > most { return scan_long_number(b, first, negative) }
+    let (exponent, end) = scan_exponent(b, last)
+    Some(Number { digits: value, exponent: exponent - fraction as i64, negative, truncated: false, first, last, end })
+}
+
+@inline
+fn scan_exponent(b: [u8], last: usize) -> (i64, usize)
+    requires last <= b.len
+    ensures last <= result.1 && result.1 <= b.len
+{
+    if last == b.len || b[last] | 32 != b'e' { return (0, last) }
+    var j = last + 1
+    let minus = j < b.len && b[j] == b'-'
+    if j < b.len && (b[j] == b'-' || b[j] == b'+') { j += 1 }
+    let start = j
+    var e = 0i64
+    while j < b.len && b[j] -% 48 < 10
+        invariant start <= j && j <= b.len
+    {
+        if e < 100000 { e = e * 10 + (b[j] - 48) as i64 }
+        j += 1
+    }
+    if j == start { return (0, last) }
+    (if minus { -e } else { e }, j)
+}
+
+@cold
+fn scan_long_number(b: [u8], first: usize, negative: bool) -> Option<Number>
+    requires first <= b.len
+{
+    var i = first
     var digits = 0u64
     var count = 0usize
-    var seen = 0usize
     var exponent = 0i64
     var point = false
     var truncated = false
-    while i < b.len {
+    while i < b.len
+        invariant first <= i
+    {
         let d = b[i] -% 48
         if d < 10 {
-            seen += 1
             if count < 19 {
                 digits = digits *% 10 +% d as u64
                 if digits != 0 { count += 1 }
@@ -652,24 +743,8 @@ fn scan_number(b: [u8], from: usize) -> Option<Number> {
         }
         i += 1
     }
-    if seen == 0 { return None }
-    let last = i
-    if i < b.len && b[i] | 32 == b'e' {
-        var j = i + 1
-        let minus = j < b.len && b[j] == b'-'
-        if j < b.len && (b[j] == b'-' || b[j] == b'+') { j += 1 }
-        let start = j
-        var e = 0i64
-        while j < b.len && b[j] -% 48 < 10 {
-            if e < 100000 { e = e * 10 + (b[j] - 48) as i64 }
-            j += 1
-        }
-        if j > start {
-            exponent += if minus { -e } else { e }
-            i = j
-        }
-    }
-    Some(Number { digits, exponent, negative, truncated, first, last, end: i })
+    let (written, end) = scan_exponent(b, i)
+    Some(Number { digits, exponent: exponent + written, negative, truncated, first, last: i, end })
 }
 
 fn exact(b: [u8], n: Number, low: Binary, format: Format) -> bool {
@@ -740,21 +815,28 @@ const EXACT_POWERS: [f64; 23] = [
 ]
 
 fn to_double(b: [u8], n: Number) -> f64 {
-    if !n.truncated && n.digits <= 1 << 53 && n.exponent >= -22 && n.exponent <= 22 {
-        let x = n.digits as f64
-        let y = if n.exponent < 0 {
-            x / EXACT_POWERS[-n.exponent as usize]
-        } else {
-            x * EXACT_POWERS[n.exponent as usize]
-        }
-        return if n.negative { -y } else { y }
-    }
+    if !n.truncated { return f64_from_decimal(n.digits, n.exponent, n.negative) }
     f64.from_bits(assemble(b, n, DOUBLE) | n.negative as u64 << 63)
 }
 
-pub fn parse_f64_prefix(b: [u8], from: usize) -> Option<(f64, usize)> {
+pub fn parse_f64_prefix(b: [u8], from: usize) -> Option<(f64, usize)>
+    requires from <= b.len
+{
     let n = scan_number(b, from)?
     Some((to_double(b, n), n.end))
+}
+
+pub fn f64_from_decimal(digits: u64, exponent: i64, negative: bool) -> f64 {
+    if digits <= 1 << 53 && exponent >= -22 && exponent <= 22 {
+        let x = digits as f64
+        let y = if exponent < 0 {
+            x / EXACT_POWERS[-exponent as usize]
+        } else {
+            x * EXACT_POWERS[exponent as usize]
+        }
+        return if negative { -y } else { y }
+    }
+    f64.from_bits(nearest(digits, exponent, DOUBLE).bits(DOUBLE) | negative as u64 << 63)
 }
 
 fn special(text: str) -> Option<f64> {
@@ -875,6 +957,23 @@ test "parsing floats" {
     expect "2.4703282292062327208e-324".to_f64().unwrap().to_bits() == 0
     expect "2.4703282292062327209e-324".to_f64().unwrap().to_bits() == 1
     expect "1.17549435e-38".to_f32().unwrap().to_bits() == 0x80_0000 && "0.1".to_f32() == Some(0.1)
+}
+
+test "floats of every length" {
+    for text in [
+        "0.12345678", "0.1234567891234567", "12345678.12345678", "0.00012345678901234567",
+        "1234567890123456789", "1.234567890123456789", "12345678901234567890", "0.12345678901234567890",
+        "00000000000000000000.5", "5.00000000000000000000000001"
+    ] {
+        let x = text.to_f64().unwrap()
+        let y = "{text}e0".to_f64().unwrap()
+        let z = "0{text}000000000000000000000e-1".replace(".", "").to_f64().unwrap()
+        expect x == y && x.is_finite() && z > 0.0
+        expect "{text}:".to_f64() == None && "{text}..".to_f64() == None && "-{text}".to_f64() == Some(-x)
+    }
+    expect "0.12345678901234567890".to_f64() == Some(0.12345678901234568) &&
+        "12345678901234567890".to_f64() == Some(12345678901234567000.0) &&
+        "-.".to_f64() == None && "+".to_f64() == None && "1.5e".to_f64() == None
 }
 
 test "floats survive a round trip" {
