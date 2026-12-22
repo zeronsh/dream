@@ -854,16 +854,21 @@ fn grown(t: &mut Text) {
     let (zero, one) = (t.i64(0), t.i64(1));
     let [top, full, push, join, out, sums, done] = t.labels();
     let zero_of = t.int(ty, 0);
-    t.line(format_args!("jump {top}({zero}, v1, v2, v3)"));
-    let [i, p, len, cap] = t.names();
-    t.open_with(&top, &[(&i, "i64"), (&p, "ptr"), (&len, "i64"), (&cap, "i64")]);
+    let start = t.r.pick(&["v1", "v5"]);
+    t.line(format_args!("jump {top}({zero}, v1, v2, v3, {start})"));
+    let [i, p, len, cap, copy] = t.names();
+    t.open_with(&top, &[(&i, "i64"), (&p, "ptr"), (&len, "i64"), (&cap, "i64"), (&copy, "ptr")]);
     let mut value = if ty == "i64" { i.clone() } else { t.v(format_args!("trunc.{ty} {i}")) };
     if t.r.chance(60) {
         let q = t.v(format_args!("addr v5 + {i} * {size}"));
         let x = t.v(format_args!("load.{ty} {q} + 0 align {size}"));
         value = t.add(&value, &x);
     }
-    let reads_back = t.r.chance(25);
+    let (reads_back, reads_copy) = (t.r.chance(25), t.r.chance(15));
+    if reads_copy {
+        let x = t.v(format_args!("load.{ty} {copy} + 0 align {size}"));
+        value = t.add(&value, &x);
+    }
     if reads_back {
         let x = t.v(format_args!("load.{ty} {p} + 0 align {size}"));
         value = t.add(&value, &x);
@@ -881,31 +886,34 @@ fn grown(t: &mut Text) {
     } else {
         let bit = t.v(format_args!("and {i}, {one}"));
         let c = t.v(format_args!("cmp.eq {bit}, {zero}"));
-        t.line(format_args!("br {c}, {push}, {join}({p}, {len}, {cap})"));
+        t.line(format_args!("br {c}, {push}, {join}({p}, {len}, {cap}, {copy})"));
     }
     t.open(&push);
     let c = t.v(format_args!("cmp.eq {len}, {cap}"));
-    t.line(format_args!("br {c}, {grow}, {full}({p}, {cap}) unlikely"));
+    t.line(format_args!("br {c}, {grow}, {full}({p}, {cap}, {copy}) unlikely"));
     t.open(&grow);
     let more_of = if by_two { t.i64(2) } else { one.clone() };
     let [new, same, more] = t.names();
     t.line(format_args!("{new}, {same}, {more} = call @grow(v0, {p}, {len}, {cap}, {more_of})"));
-    t.line(format_args!("jump {full}({new}, {more})"));
-    let [to, room] = t.names();
-    t.open_with(&full, &[(&to, "ptr"), (&room, "i64")]);
+    t.line(format_args!("jump {full}({new}, {more}, {new})"));
+    let [to, room, copied] = t.names();
+    t.open_with(&full, &[(&to, "ptr"), (&room, "i64"), (&copied, "ptr")]);
     let q = t.v(format_args!("addr {to} + {len} * {size}"));
     t.line(format_args!("store {value}, {q} + 0 align {size}"));
-    let step = if by_two { t.i64(2) } else { one.clone() };
+    let step = if by_two && t.r.chance(50) { t.i64(2) } else { one.clone() };
     if by_two {
         t.line(format_args!("store {value}, {q} + {size} align {size}"));
     }
-    let longer = t.add(&len, &step);
-    t.line(format_args!("jump {join}({to}, {longer}, {room})"));
-    let [p, len, cap] = t.names();
-    t.open_with(&join, &[(&p, "ptr"), (&len, "i64"), (&cap, "i64")]);
+    let mut longer = t.add(&len, &step);
+    if by_two && step == one {
+        longer = t.add(&longer, &one);
+    }
+    t.line(format_args!("jump {join}({to}, {longer}, {room}, {copied})"));
+    let [p, len, cap, copy] = t.names();
+    t.open_with(&join, &[(&p, "ptr"), (&len, "i64"), (&cap, "i64"), (&copy, "ptr")]);
     let next = t.add(&i, &one);
     let c = t.v(format_args!("cmp.ult {next}, v4"));
-    t.line(format_args!("br {c}, {top}({next}, {p}, {len}, {cap}), {out}({p}, {len})"));
+    t.line(format_args!("br {c}, {top}({next}, {p}, {len}, {cap}, {copy}), {out}({p}, {len})"));
     let [p, len] = t.names();
     t.open_with(&out, &[(&p, "ptr"), (&len, "i64")]);
     let c = t.v(format_args!("cmp.ne {len}, {zero}"));
@@ -926,7 +934,7 @@ fn grown(t: &mut Text) {
     let sum = t.v(format_args!("xor {sum}, {len}"));
     t.end(&sum);
     t.main("");
-    let len = if by_two { slots - 2 * t.r.range(0, (slots / 2) as usize) as i64 } else { t.r.range(reads_back as usize, slots as usize) as i64 };
+    let len = if by_two { slots - 2 * t.r.range(0, (slots / 2) as usize) as i64 } else { t.r.range((reads_back || reads_copy) as usize, slots as usize) as i64 };
     let n = t.r.range(1, 40) as i64;
     let [len, cap, n] = [len, slots, n].map(|c| {
         let c = t.i64(c);
