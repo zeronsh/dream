@@ -280,8 +280,9 @@ pub fn conditions_of_trusted(p: &Program) -> Conditions {
         return Conditions::default();
     }
     let mut all = conditions(p, |d| p.is_trusted(d));
-    let shared = p.defs.iter_enumerated().filter(|(d, x)| x.shared && p.is_trusted(*d));
-    all.assumed.extend(shared.map(|(owner, x)| Assumption { span: x.span, owner, what: dream_base::Symbol::intern("several threads may use it at once"), raw: true }));
+    let mut shared: Vec<DefId> = p.adts.keys().copied().filter(|d| p.defs[*d].shared && p.is_trusted(*d)).collect();
+    shared.sort();
+    all.assumed.extend(shared.into_iter().map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("several threads may use it at once"), raw: true }));
     all
 }
 pub fn conditions(p: &Program, of: impl Fn(DefId) -> bool) -> Conditions {

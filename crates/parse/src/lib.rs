@@ -71,6 +71,19 @@ fn parse_tokens(id: FileId, lexed: lexer::Lexed, lazy: bool, source: (&str, u32)
     (ast, diags)
 }
 
+pub fn mark(text: &str) -> &str {
+    fn past_blanks(text: &str) -> &str {
+        let mut rest = text.trim_start();
+        while let Some(comment) = rest.strip_prefix("//") {
+            rest = comment.split_once('\n').map_or("", |c| c.1).trim_start();
+        }
+        rest
+    }
+    let after = past_blanks(text).strip_prefix('@').and_then(|rest| past_blanks(rest).strip_prefix(sym::TRUSTED.as_str()));
+    let after = after.filter(|after| !after.starts_with(|c: char| c == '_' || c.is_alphanumeric()));
+    after.map_or("", |after| &text[..text.len() - after.len()])
+}
+
 pub struct Body {
     pub ast: Ast,
     pub root: ExprId,

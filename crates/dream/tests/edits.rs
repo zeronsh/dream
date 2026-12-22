@@ -705,7 +705,7 @@ fn edit_trust(r: &mut Rng, sources: &mut Sources) {
 fn builds_after_edits_of_trusted_modules_equal_clean_builds() {
     let pool: Sources = files_in("tests/programs/trusted/allocators").iter().map(|p| (p.file_name().unwrap().to_str().unwrap().to_owned(), std::fs::read_to_string(p).unwrap())).collect();
     let wrong = files_in("tests/trusted");
-    campaign("edits-trusted", 40, 16, &MODES, edit_trust, |i| if i % 4 != 0 { pool.clone() } else { vec![("main.dream".into(), std::fs::read_to_string(&wrong[i % wrong.len()]).unwrap())] });
+    campaign("edits-trusted", 40, 16, &[MODES[0], MODES[1], MODES[2], EDITOR], edit_trust, |i| if i % 4 != 0 { pool.clone() } else { vec![("main.dream".into(), std::fs::read_to_string(&wrong[i % wrong.len()]).unwrap())] });
 }
 
 #[test]

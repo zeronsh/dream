@@ -101,6 +101,9 @@ fn take_in(state: &State, changed: &[(usize, Arc<str>)], by_units: bool) -> Opti
     let Loaded { sources, asts, .. } = &**loaded;
     let mut files = sources.files.clone();
     for (i, text) in changed {
+        if dream_parse::mark(&files[*i].text) != dream_parse::mark(text) {
+            return None;
+        }
         files[*i].text = text.clone();
     }
     let old_end = sources.end();
@@ -323,7 +326,7 @@ fn take_files(state: &mut State, taken: &mut Taken, listed: Listed, first_piece:
         }
         a.file.0 = FileId(file);
     }
-    asts.splice(first_piece..first_piece, added.iter().map(|file| Ast { file: FileIdOpt(*file), ..Ast::default() }));
+    asts.splice(first_piece..first_piece, added.iter().zip(&fresh).map(|(file, (a, _))| Ast { file: FileIdOpt(*file), trusted: a.trusted, ..Ast::default() }));
     outlines.extend(added.iter().map(|_| Outline::default()));
     for i in (first_file..before.len()).filter(|i| numbers[*i] == u32::MAX) {
         let (start, end) = (old[i].base, old[i].base + old[i].text.len() as u32);

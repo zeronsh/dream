@@ -190,7 +190,8 @@ Build with `-O`; `--cpu=native` uses all that this machine has. Bounds and overf
 `std.refs.Ref<T>` is a pointer to a cell in the current region: no check, no count, cycles allowed; `Cells` are many neighbouring ones, `Slots` with `Key` frees one by one.
 `std.room.Room<T, N>` has room for N values without writing them first and without `Alloc`. `Simd<T, N>` gives the same lanes on every machine. A `match` on an opcode in a
 `loop` jumps from each arm straight to the next. `@ordered` keeps the order of fields, `@align(64)` raises the alignment, `std.mem.Plain` data is viewed as bytes and back;
-`bytes.read<u32>(at)` checks once. `std.cpu.{likely, unlikely}`, `xs.prefetch(i)`, `Atomic` with `publish`, `observe`, `peek` and `put` for weaker orders than `load` and `store`.
+`bytes.read<u32>(at)` checks once. `std.cpu.{likely, unlikely}`, `xs.prefetch(i)`, `Atomic` with `publish`, `observe`, `peek` and `put` for weaker orders than `load` and `store`,
+`std.cpu.pause()` in a loop that waits for another thread.
 Modules that begin with `@trusted` may use raw pointers: `dream guide raw`.", [
         ("next: Ref<Node>?", "8 bytes, None is zero"),
         ("Cells.new(", "one check in `at`, none when a `Ref` is followed"),
