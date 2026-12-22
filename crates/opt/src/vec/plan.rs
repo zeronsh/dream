@@ -781,7 +781,8 @@ impl<'a> Planner<'a, '_> {
         if p.limits.len() > 6 {
             no!("too many bounds");
         }
-        p.deferred = p.stores.is_empty() && p.bails.is_empty();
+        let short = p.clamp.is_some() || trip.known.is_some_and(|k| k <= TRIP_CLAMP) || p.mem.values().any(|m| m.shape != Shape::Uniform);
+        p.deferred = p.stores.is_empty() && p.bails.is_empty() && short;
         if !p.deferred && p.reds.iter().any(|r| matches!(r.overflow, Overflow::Magnitude | Overflow::AbsSum)) {
             no!("checked reduction next to stores or early exits");
         }

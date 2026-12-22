@@ -1,0 +1,16 @@
+func @count(v0: ptr noalias, v1: i64) {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  jump b1(v2)
+b1(v4: i64):
+  v5 = load.i64 v0 + 0 align 8
+  v6 = add v5, v3
+  store v6, v0 + 0 align 8
+  fence release
+  v7 = ck.uadd v4, v3
+  v8 = cmp.ult v7, v1
+  br v8, b1(v7), b2
+b2:
+  ret
+}

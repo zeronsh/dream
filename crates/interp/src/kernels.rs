@@ -136,6 +136,7 @@ pub fn generate(seed: u64) -> Case {
         let ty = tys[k];
         for c in area.chunks_mut(ty.bytes() as usize) {
             let v = match ty {
+                t if t.is_float() && extremes && r.chance(20) => crate::edges::extreme(&mut r, t),
                 Type::F32 => (((r.below(400) as f32) - 150.0) * 0.25).to_bits() as u64,
                 Type::F64 => (((r.below(400) as f64) - 150.0) * 0.25).to_bits(),
                 _ if extremes && r.chance(30) => r.int(ty.scalar_bits()),

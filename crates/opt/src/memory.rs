@@ -112,7 +112,7 @@ impl Memory<'_> {
             if known.ty == Type::B1 {
                 known.ty = ty;
             }
-            known.place.frozen |= place.frozen;
+            known.place.frozen &= place.frozen;
             if known.place.alias != place.alias {
                 known.place.alias = AliasId::NONE;
             }
@@ -266,13 +266,15 @@ impl Memory<'_> {
             Inst::Call(c, l) => return self.call(c, l),
             Inst::Check(..) | Inst::Ck(..) => Event::Barrier,
             Inst::Load(..) | Inst::Store(..) | Inst::AtomicLoad(..) | Inst::AtomicStore(..) | Inst::AtomicRmw(..) | Inst::CmpXchg(..) | Inst::Fence(_) | Inst::Syscall(_) | Inst::SwitchStack { .. } => {
+                let published = matches!(op, Inst::Fence(_));
                 let mut used = vec![];
                 self.f.operands(&op, |v| used.push(v));
                 used.retain(|v| self.f.ty(*v).is_ptr());
                 let used: Vec<Place> = used.iter().map(|v| self.ptrs.anywhere(self.f, *v)).collect();
                 let row = self.row_of(|m, q| !q.private || used.iter().any(|p| m.ptrs.may_overlap(m.f, p, q)));
+                let seen = if published { self.row_of(|m, q| !q.private || matches!(m.ptrs.root(q.ptr), Root::Param(_))) } else { row };
                 self.events.push(Event::Barrier);
-                Event::Effect(row, row)
+                Event::Effect(seen, row)
             }
             _ => return,
         };

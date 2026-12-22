@@ -1,0 +1,29 @@
+func @bump(v0: ptr) noinline {
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = iconst.i64 5
+  v3 = add v1, v2
+  store v3, v0 + 0 align 8
+  ret
+}
+func @pick(v0: ptr, v1: b1) -> i64 noinline {
+b0:
+  br v1, b1, b2
+b1:
+  v2 = load.i64 v0 + 0 align 8 invariant
+  ret v2
+b2:
+  v3 = load.i64 v0 + 0 align 8
+  call @bump(v0)
+  v4 = load.i64 v0 + 0 align 8
+  v5 = mul v3, v4
+  ret v5
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64 v0 + 8 align 8
+  v2 = iconst.i64 3
+  v3 = cmp.eq v1, v2
+  v4 = call @pick(v0, v3)
+  ret v4
+}

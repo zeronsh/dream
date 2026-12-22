@@ -278,7 +278,11 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
                 continue;
             }
             let addr = s.poly(ptr).plus(off as i64);
-            if !cells.iter().any(|c| c.addr == addr && c.ty == ty) && cells.len() < 16 {
+            if let Some(c) = cells.iter_mut().find(|c| c.addr == addr && c.ty == ty) {
+                if c.mem.alias != mem.alias {
+                    c.mem.alias = AliasId::NONE;
+                }
+            } else if cells.len() < 16 {
                 let root = alias.root.get(ptr).copied().unwrap_or(Root::Foreign);
                 cells.push(Cell { addr, ty, ptr, off, mem, root, same_claims: true, events: vec![] });
             }
@@ -369,7 +373,7 @@ impl Flow {
             Root::Param(k) => f.sig.params[k as usize].has(Param::NOALIAS),
             _ => false,
         };
-        let lasting = !matches!(c.root, Root::Foreign);
+        let lasting = matches!(c.root, Root::Slot(_) | Root::Global(_)) || c.mem.has(Mem::DEREF) || alias.dereferenceable(f, &me);
         let mut gen_kill: FxHashMap<Block, (Option<bool>, bool)> = FxHashMap::default();
         let mut gain = 0.0;
         let mut guaranteed = false;

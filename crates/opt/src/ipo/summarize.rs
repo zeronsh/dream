@@ -27,7 +27,7 @@ pub fn finish(body: &mut Body) -> (Summary, Cost) {
     let cfg = body.cfg();
     let loops = body.loops();
     let ptrs = Pointers::compute(&body.f, &cfg, body.cx);
-    let summary = summarize(body, &cfg, &ptrs, !loops.loops.is_empty());
+    let summary = summarize(body, &cfg, &ptrs, !loops.loops.is_empty() || cfg.has_loops_with_several_entries());
     let mut cost = measure(&body.f);
     cost.recursive = calls_unfinished(body);
     if cost.size <= MAX_INLINE_SIZE {

@@ -1,6 +1,6 @@
 use crate::fast::Vm;
 use crate::fuzz::{Case, Config, MEM_ALIGN, generate};
-use crate::kernels;
+use crate::{edges, kernels};
 use crate::machine::{Event, Machine, NoHost};
 use crate::reduce::reduce;
 use crate::val::*;
@@ -177,6 +177,13 @@ pub fn failure_kind(message: &str) -> String {
     message[..end].chars().take(60).collect()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    Programs,
+    Kernels,
+    Edges,
+}
+
 #[derive(Clone, Debug)]
 pub struct Campaign {
     pub first: u64,
@@ -184,20 +191,24 @@ pub struct Campaign {
     pub max_failures: usize,
     pub reduce: bool,
     pub config: Option<Config>,
-    pub kernels: bool,
+    pub source: Source,
 }
 impl Campaign {
     pub fn new(first: u64, count: u64) -> Campaign {
-        Campaign { first, count, max_failures: 5, reduce: true, config: None, kernels: false }
+        Campaign { first, count, max_failures: 5, reduce: true, config: None, source: Source::Programs }
     }
     pub fn kernels(first: u64, count: u64) -> Campaign {
-        Campaign { kernels: true, ..Campaign::new(first, count) }
+        Campaign { source: Source::Kernels, ..Campaign::new(first, count) }
+    }
+    pub fn edges(first: u64, count: u64) -> Campaign {
+        Campaign { source: Source::Edges, ..Campaign::new(first, count) }
     }
     pub fn case(&self, seed: u64) -> Case {
-        if self.kernels {
-            return kernels::generate(seed);
+        match self.source {
+            Source::Programs => generate(seed, &self.config.clone().unwrap_or_else(|| Config::varied(seed))),
+            Source::Kernels => kernels::generate(seed),
+            Source::Edges => edges::generate(seed),
         }
-        generate(seed, &self.config.clone().unwrap_or_else(|| Config::varied(seed)))
     }
     pub fn run(&self, test: &(dyn Fn(&Case) -> Result<(), String> + Sync)) -> Vec<Failure> {
         let found = Mutex::new(vec![]);

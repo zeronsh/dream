@@ -1,0 +1,42 @@
+func @step(v0: ptr noalias, v1: ptr noalias, v2: b1, v3: i64) -> i64 {
+b0:
+  br v2, b1, b2
+b1:
+  store v3, v0 + 0 align 8
+  ret v3
+b2:
+  v4 = load.i64 v1 + 0 align 8
+  ret v4
+}
+func @walk(v0: ptr, v1: i64, v2: b1) -> i64 noinline {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = addr v0 + 8
+  br v2, b1(v3, v3), b2(v3, v3)
+b1(v6: i64, v7: i64):
+  v8 = and v6, v4
+  v9 = cmp.eq v8, v3
+  v10 = iconst.i64 100
+  v11 = add v6, v10
+  v12 = select v9, v5, v0
+  v13 = call @step(v0, v12, v9, v11)
+  v14 = add v7, v13
+  jump b2(v6, v14)
+b2(v15: i64, v16: i64):
+  v17 = add v15, v4
+  v18 = cmp.ult v17, v1
+  br v18, b1(v17, v16), b3
+b3:
+  store v4, v0 + 0 align 8
+  ret v16
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 6
+  v2 = load.i64 v0 + 16 align 8
+  v3 = iconst.i64 0
+  v4 = cmp.ne v2, v3
+  v5 = call @walk(v0, v1, v4)
+  ret v5
+}

@@ -1,0 +1,11 @@
+
+func @say(v0: ptr noalias, v1: b1) {
+b0:
+  v2 = iconst.i64 1
+  store v2, v0 + 0 align 8
+  fence release
+  check.assert v1
+  v3 = iconst.i64 2
+  store v3, v0 + 0 align 8
+  ret
+}

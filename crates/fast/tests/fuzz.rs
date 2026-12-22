@@ -38,3 +38,11 @@ fn loop_kernels() {
 fn optimized_loop_kernels() {
     Campaign::kernels(first(), count(1500)).expect_clean(&optimized);
 }
+#[test]
+fn edge_cases() {
+    Campaign::edges(first(), count(3000)).expect_clean(&|c| check_native(c, &execute));
+}
+#[test]
+fn optimized_edge_cases() {
+    Campaign::edges(first(), count(1500)).expect_clean(&optimized);
+}

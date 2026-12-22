@@ -60,8 +60,9 @@ fn run(body: &mut Body) -> Change {
     if sites.is_empty() {
         return Change::None;
     }
+    let claims_hold = !cfg.has_loops_with_several_entries();
     for s in sites.iter().rev() {
-        splice(&mut body.f, shared.bodies[s.callee.0 as usize].get().unwrap(), s);
+        splice(&mut body.f, shared.bodies[s.callee.0 as usize].get().unwrap(), s, claims_hold);
     }
     Change::Cfg
 }
@@ -106,7 +107,7 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
     }
 }
 
-fn splice(f: &mut Function, g: &Function, s: &Site) {
+fn splice(f: &mut Function, g: &Function, s: &Site, claims_hold: bool) {
     let np = g.blocks[Function::ENTRY].params.len() as u32;
     let bd = &mut f.blocks[s.block];
     let (term, term_span, cold) = (bd.term, bd.term_span, bd.cold);
@@ -146,7 +147,7 @@ fn splice(f: &mut Function, g: &Function, s: &Site) {
     f.cases.raw.extend(g.cases.raw.iter().map(|(k, t)| (*k, target(*t))));
     f.consts.raw.extend(g.consts.iter().cloned());
     f.slots.raw.extend(g.slots.iter().copied());
-    if !g.alias.is_empty() {
+    if claims_hold && !g.alias.is_empty() {
         let domains = f.alias.iter().map(|a| a.domain + 1).max().unwrap_or(0);
         f.alias.raw.extend(g.alias.iter().map(|a| AliasClass {
             domain: a.domain + domains,
@@ -171,7 +172,9 @@ fn splice(f: &mut Function, g: &Function, s: &Site) {
             Inst::SlotAddr(slot, _) => slot.0 += sbase,
             Inst::Load(.., m) | Inst::Store(.., m) => {
                 m.flags &= !(Mem::INVARIANT | Mem::DEREF);
-                if m.alias.is_some() {
+                if !claims_hold {
+                    m.alias = AliasId::NONE;
+                } else if m.alias.is_some() {
                     m.alias.0 += abase;
                 }
             }

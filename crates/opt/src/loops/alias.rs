@@ -239,7 +239,7 @@ impl<'a> Alias<'a> {
             }
             Inst::Fence(_) => {
                 let touched = self.reachable(f, l) || self.hand(l.root).is_some_and(|h| self.handed.contains(h));
-                (touched, touched && !l.frozen)
+                (touched || matches!(l.root, Root::Param(_)), touched && !l.frozen)
             }
             _ => {
                 let mut touched = self.reachable(f, l);

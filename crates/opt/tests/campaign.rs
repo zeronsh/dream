@@ -8,8 +8,11 @@ fn setting(name: &str, default: u64) -> u64 {
 fn programs(first: u64, count: u64) -> Campaign {
     Campaign { reduce: setting("DREAM_FUZZ_REDUCE", 1) != 0, ..Campaign::new(first, count) }
 }
+fn edges(first: u64, count: u64) -> Campaign {
+    Campaign { source: Source::Edges, ..programs(first, count) }
+}
 fn kernels(first: u64, count: u64) -> Campaign {
-    Campaign { kernels: true, ..programs(first, count) }
+    Campaign { source: Source::Kernels, ..programs(first, count) }
 }
 
 #[test]
@@ -30,6 +33,29 @@ fn generated_kernels_survive_the_optimizer() {
             optimize(m, &Opts { verify: true, ..Opts::from_env() });
         })
     });
+}
+
+#[test]
+fn generated_edge_cases_survive_the_optimizer() {
+    let c = edges(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 3000));
+    c.expect_clean(&|c| {
+        check_transform(c, &|m| {
+            optimize(m, &Opts { verify: true, ..Opts::from_env() });
+        })
+    });
+}
+
+#[test]
+fn generated_edge_cases_are_worth_running() {
+    let c = Campaign::edges(0, 2000);
+    let runs: Vec<Run> = (0..c.count).map(|seed| c.case(seed)).map(|c| run(&c.module, c.entry, &c.mem, FUZZ_LIMITS)).collect();
+    let count = |f: &dyn Fn(&Run) -> bool| runs.iter().filter(|r| f(r)).count();
+    let returned = count(&|r| matches!(r.outcome, dream_interp::Outcome::Returned(_)));
+    let trapped = count(&|r| matches!(r.outcome, dream_interp::Outcome::Trapped(..)));
+    let seen_before_a_trap = count(&|r| matches!(r.outcome, dream_interp::Outcome::Trapped(..)) && !r.trace.is_empty());
+    let undefined = runs.iter().enumerate().find(|r| r.1.outcome.is_ub());
+    assert!(undefined.is_none(), "{:?}", undefined.map(|(seed, r)| (seed, r.outcome.clone(), r.at.clone())));
+    assert!(returned > 1000 && trapped > 60 && seen_before_a_trap > 10, "{returned} returned, {trapped} trapped, {seen_before_a_trap} after an event");
 }
 
 #[test]
@@ -84,7 +110,7 @@ fn chosen_seeds_survive_every_single_pass() {
     if seed == u64::MAX {
         return;
     }
-    for c in [Campaign::new(seed, 1), Campaign::kernels(seed, 1)] {
+    for c in [Campaign::new(seed, 1), Campaign::kernels(seed, 1), Campaign::edges(seed, 1)] {
         let case = c.case(seed);
         if well_defined(&case).is_err() {
             continue;

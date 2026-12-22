@@ -154,6 +154,9 @@ impl Cfg {
     pub fn reachable(&self, b: Block) -> bool {
         self.order[b] != u32::MAX
     }
+    pub fn has_loops_with_several_entries(&self) -> bool {
+        self.rpo.iter().any(|&b| self.preds[b].iter().any(|&p| self.order[p] >= self.order[b] && !self.dominates(b, p)))
+    }
     #[inline]
     pub fn dominates(&self, a: Block, b: Block) -> bool {
         self.dom_in[a] <= self.dom_in[b] && self.dom_in[b] < self.dom_out[a]

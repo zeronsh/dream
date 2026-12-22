@@ -1,0 +1,22 @@
+func @main(v0: ptr) -> i32 export {
+b0:
+  v1 = iconst.i32 1
+  v2 = iconst.i64 0
+  v3 = load.i64 v0 align 8
+  v4 = iconst.i64 -7
+  v5 = mul v3, v4
+  v6 = lshr v5, v3
+  jump b1(v2, v1)
+b1(v7: i64, v8: i32):
+  v9 = trunc.i32 v7
+  v10 = iconst.i32 2147483000
+  v11 = ck.uadd v9, v10
+  v12 = ck.uadd v11, v10
+  v13 = xor v12, v8
+  v14 = iconst.i64 1
+  v15 = add v7, v14
+  v16 = cmp.ult v15, v6
+  br v16, b1(v15, v13), b2
+b2:
+  ret v13
+}
