@@ -1,0 +1,419 @@
+use crate::abi::{Reg, STACK_PAGE, TRAP};
+use crate::obj::{Code, Label, Reloc, RelocKind, RelocTarget};
+use crate::op::{self, Access, Cond, Extend, Mem, Width};
+use dream_base::Span;
+use dream_ir::{Sym, TrapCode};
+
+const UNBOUND: u32 = u32::MAX;
+const NEVER: usize = usize::MAX;
+const NEAR: usize = 1 << 13;
+const FAR: usize = 1 << 18;
+const NEAR_MARGIN: usize = 32;
+const FAR_MARGIN: usize = 4 * NEAR;
+const FAR_WINDOW: usize = NEAR / 8;
+const LITERAL_WINDOW: usize = 16;
+const UNROLLED_PROBES: u32 = 4;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Reach {
+    Near,
+    Far,
+    Literal,
+    Address,
+    Whole,
+    Table(u32),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Fix {
+    at: u32,
+    label: u32,
+    reach: Reach,
+}
+
+#[derive(Clone, Copy)]
+struct Literal {
+    bytes: [u8; 16],
+    size: u8,
+    label: u32,
+}
+
+#[derive(Default)]
+pub struct Asm {
+    pub buf: Vec<u32>,
+    limit: usize,
+    deadline: usize,
+    labels: Vec<u32>,
+    fixes: Vec<Fix>,
+    literals: Vec<Literal>,
+    pub relocs: Vec<Reloc>,
+    pub traps: Vec<(u32, TrapCode, Span)>,
+    pub lines: Vec<(u32, Span)>,
+}
+
+impl Asm {
+    pub fn new() -> Asm {
+        Asm { deadline: NEVER, ..Asm::default() }
+    }
+    pub fn clear(&mut self) {
+        self.buf.clear();
+        self.deadline = NEVER;
+        self.limit = self.buf.capacity();
+        self.labels.clear();
+        self.fixes.clear();
+        self.literals.clear();
+        self.relocs.clear();
+        self.traps.clear();
+        self.lines.clear();
+    }
+
+    #[inline(always)]
+    pub fn word(&mut self, w: u32) {
+        if self.buf.len() >= self.limit {
+            self.make_room(1);
+        }
+        unsafe {
+            let n = self.buf.len();
+            *self.buf.as_mut_ptr().add(n) = w;
+            self.buf.set_len(n + 1);
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn make_room(&mut self, words: usize) {
+        if self.buf.len() + words > self.deadline {
+            self.island(words);
+        }
+        self.buf.reserve(words.max(256));
+        self.limit = self.buf.capacity().min(self.deadline);
+    }
+    pub fn room(&mut self, words: usize) {
+        if self.buf.len() + words > self.limit {
+            self.make_room(words);
+        }
+    }
+    #[inline]
+    pub fn pos(&self) -> u32 {
+        self.buf.len() as u32 * 4
+    }
+
+    #[inline]
+    pub fn label(&mut self) -> Label {
+        self.labels.push(UNBOUND);
+        Label(self.labels.len() as u32 - 1)
+    }
+    pub fn labels(&mut self, n: usize) -> Label {
+        let first = self.labels.len() as u32;
+        self.labels.resize(first as usize + n, UNBOUND);
+        Label(first)
+    }
+    #[inline]
+    pub fn bind(&mut self, l: Label) {
+        debug_assert_eq!(self.labels[l.0 as usize], UNBOUND, "label bound twice");
+        self.labels[l.0 as usize] = self.buf.len() as u32;
+    }
+
+    #[inline]
+    fn refer(&mut self, label: Label, reach: Reach) {
+        let at = self.buf.len();
+        self.fixes.push(Fix { at: at as u32, label: label.0, reach });
+        let deadline = due(at, reach);
+        if deadline < self.deadline {
+            self.deadline = deadline;
+            self.limit = self.limit.min(deadline);
+        }
+    }
+    #[inline]
+    fn branch(&mut self, w: u32, l: Label, reach: Reach) {
+        self.room(4);
+        let to = self.labels[l.0 as usize];
+        if to == UNBOUND {
+            self.refer(l, reach);
+            return self.word(w);
+        }
+        let distance = to as i64 - self.buf.len() as i64;
+        let span = match reach {
+            Reach::Near => NEAR,
+            Reach::Far => FAR,
+            _ => 1 << 25,
+        };
+        if distance >= -(span as i64) {
+            return self.word(w | place(reach, distance));
+        }
+        assert!(reach != Reach::Whole, "a function is too large for its jumps");
+        self.word(opposite(w) | place(reach, 2));
+        self.word(0x1400_0000 | place(Reach::Whole, distance - 1));
+    }
+    #[inline]
+    pub fn b(&mut self, l: Label) {
+        self.branch(0x1400_0000, l, Reach::Whole);
+    }
+    #[inline]
+    pub fn b_if(&mut self, c: Cond, l: Label) {
+        self.branch(0x5400_0000 | c as u32, l, Reach::Far);
+    }
+    #[inline]
+    pub fn cbz(&mut self, w: Width, r: Reg, l: Label) {
+        self.branch(0x3400_0000 | w.sf() | r.enc(), l, Reach::Far);
+    }
+    #[inline]
+    pub fn cbnz(&mut self, w: Width, r: Reg, l: Label) {
+        self.branch(0x3500_0000 | w.sf() | r.enc(), l, Reach::Far);
+    }
+    #[inline]
+    pub fn tbz(&mut self, r: Reg, bit: u32, l: Label) {
+        self.branch(0x3600_0000 | (bit >> 5) << 31 | (bit & 31) << 19 | r.enc(), l, Reach::Near);
+    }
+    #[inline]
+    pub fn tbnz(&mut self, r: Reg, bit: u32, l: Label) {
+        self.branch(0x3700_0000 | (bit >> 5) << 31 | (bit & 31) << 19 | r.enc(), l, Reach::Near);
+    }
+    pub fn bl(&mut self, l: Label) {
+        self.branch(0x9400_0000, l, Reach::Whole);
+    }
+    pub fn adr(&mut self, d: Reg, l: Label) {
+        self.room(4);
+        let to = self.labels[l.0 as usize];
+        let w = 0x1000_0000 | d.enc();
+        if to == UNBOUND {
+            self.refer(l, Reach::Address);
+            return self.word(w);
+        }
+        let distance = to as i64 - self.buf.len() as i64;
+        assert!(distance >= -(FAR as i64), "an address is out of reach");
+        self.word(w | place(Reach::Address, distance));
+    }
+
+    fn sym(&mut self, w: u32, kind: RelocKind, target: RelocTarget, addend: i64) {
+        self.word(w);
+        self.relocs.push(Reloc { offset: self.pos() - 4, kind, target, addend });
+    }
+    pub fn bl_sym(&mut self, s: Sym) {
+        self.sym(0x9400_0000, RelocKind::Branch26, RelocTarget::Sym(s), 0);
+    }
+    pub fn b_sym(&mut self, s: Sym) {
+        self.sym(0x1400_0000, RelocKind::Branch26, RelocTarget::Sym(s), 0);
+    }
+    pub fn adrp(&mut self, d: Reg, target: RelocTarget, addend: i64) {
+        self.sym(0x9000_0000 | d.enc(), RelocKind::Page21, target, addend);
+    }
+    pub fn add_low(&mut self, d: Reg, n: Reg, target: RelocTarget, addend: i64) {
+        self.sym(0x9100_0000 | n.enc() << 5 | d.enc(), RelocKind::Low12, target, addend);
+    }
+    pub fn access_low(&mut self, a: Access, t: Reg, n: Reg, target: RelocTarget, addend: i64) {
+        self.sym(0x3900_0000 | a.0 | n.enc() << 5 | t.enc(), RelocKind::Low12, target, addend);
+    }
+    pub fn address(&mut self, d: Reg, s: Sym, addend: i64) {
+        self.adrp(d, RelocTarget::Sym(s), addend);
+        self.add_low(d, d, RelocTarget::Sym(s), addend);
+    }
+
+    pub fn literal(&mut self, bytes: &[u8]) -> Label {
+        let mut full = [0; 16];
+        full[..bytes.len()].copy_from_slice(bytes);
+        let size = literal_size(bytes);
+        let recent = self.literals.len().saturating_sub(LITERAL_WINDOW);
+        if let Some(l) = self.literals[recent..].iter().find(|l| l.size == size && l.bytes == full && self.labels[l.label as usize] == UNBOUND) {
+            return Label(l.label);
+        }
+        let label = self.label();
+        self.literals.push(Literal { bytes: full, size, label: label.0 });
+        label
+    }
+    pub fn load_literal(&mut self, t: Reg, bytes: &[u8]) {
+        self.room(4);
+        let l = self.literal(bytes);
+        let form = match (t.is_vec(), literal_size(bytes)) {
+            (false, 4) => 0x1800_0000,
+            (false, _) => 0x5800_0000,
+            (true, 4) => 0x1c00_0000,
+            (true, 8) => 0x5c00_0000,
+            _ => 0x9c00_0000,
+        };
+        self.refer(l, Reach::Literal);
+        self.word(form | t.enc());
+    }
+    pub fn jump_table(&mut self, targets: impl ExactSizeIterator<Item = Label>) {
+        self.room(targets.len() + 4);
+        let table = self.buf.len() as u32;
+        for l in targets {
+            let to = self.labels[l.0 as usize];
+            if to == UNBOUND {
+                self.fixes.push(Fix { at: self.buf.len() as u32, label: l.0, reach: Reach::Table(table) });
+            }
+            self.word((to.wrapping_sub(table) as i32).wrapping_mul(4) as u32);
+        }
+    }
+
+    fn island(&mut self, words: usize) {
+        let horizon = self.buf.len() + words;
+        let mut fixes = std::mem::take(&mut self.fixes);
+        self.deadline = NEVER;
+        self.limit = self.buf.capacity();
+        let over = self.buf.len();
+        self.word(0x1400_0000);
+        let start = self.buf.len();
+        let mut bridges: Vec<(u32, u32)> = vec![];
+        for near in [true, false] {
+            for f in fixes.iter_mut() {
+                let to = self.labels[f.label as usize];
+                if to != UNBOUND {
+                    if !matches!(f.reach, Reach::Table(_)) {
+                        self.buf[f.at as usize] |= place(f.reach, to as i64 - f.at as i64);
+                        f.at = UNBOUND;
+                    }
+                    continue;
+                }
+                let end = due(f.at as usize, f.reach);
+                if end == NEVER || (f.reach == Reach::Near) != near || end > horizon + if near { NEAR_MARGIN } else { FAR_WINDOW } {
+                    continue;
+                }
+                assert!(f.reach != Reach::Address, "an address is out of reach");
+                let here = match bridges.iter().rev().take(LITERAL_WINDOW).find(|b| b.0 == f.label) {
+                    Some(b) => b.1,
+                    None if f.reach == Reach::Literal => {
+                        let l = *self.literals.iter().find(|l| l.label == f.label).unwrap();
+                        let words = l.size as usize / 4;
+                        while self.buf.len() % words != 0 {
+                            self.word(0);
+                        }
+                        let here = self.buf.len() as u32;
+                        self.literal_words(&l);
+                        here
+                    }
+                    None => self.buf.len() as u32,
+                };
+                if here == self.buf.len() as u32 {
+                    self.fixes.push(Fix { at: here, label: f.label, reach: Reach::Whole });
+                    self.word(0x1400_0000);
+                }
+                bridges.push((f.label, here));
+                self.buf[f.at as usize] |= place(f.reach, here as i64 - f.at as i64);
+                f.at = UNBOUND;
+            }
+            fixes.retain(|f| f.at != UNBOUND);
+        }
+        if self.buf.len() == start {
+            self.buf.pop();
+        } else {
+            self.buf[over] |= place(Reach::Whole, (self.buf.len() - over) as i64);
+        }
+        fixes.append(&mut self.fixes);
+        self.deadline = fixes.iter().map(|f| due(f.at as usize, f.reach)).min().unwrap_or(NEVER);
+        self.fixes = fixes;
+        assert!(self.buf.len() + words <= self.deadline, "a block of {words} instructions does not fit between branch islands");
+    }
+    fn literal_words(&mut self, l: &Literal) {
+        for w in l.bytes[..l.size as usize].chunks(4) {
+            self.word(u32::from_le_bytes(w.try_into().unwrap()));
+        }
+    }
+    fn finish_literals(&mut self, start: usize) {
+        if self.literals.is_empty() {
+            return;
+        }
+        let mut literals = std::mem::take(&mut self.literals);
+        let total: usize = literals.iter().map(|l| l.size as usize / 4).sum();
+        self.room(total + 4);
+        for size in [16, 8, 4] {
+            for l in literals.iter().filter(|l| l.size == size) {
+                while (self.buf.len() - start) % (size as usize / 4) != 0 {
+                    self.word(0);
+                }
+                self.bind(Label(l.label));
+                self.literal_words(l);
+            }
+        }
+        literals.clear();
+        self.literals = literals;
+    }
+
+    pub fn finish(&mut self) -> Code {
+        self.finish_from(0)
+    }
+    pub fn finish_from(&mut self, skip: u32) -> Code {
+        self.finish_literals(skip as usize / 4);
+        for f in &self.fixes {
+            let to = self.labels[f.label as usize];
+            assert!(to != UNBOUND, "label {} was never bound", f.label);
+            let w = &mut self.buf[f.at as usize];
+            match f.reach {
+                Reach::Table(table) => *w = (to as i32 - table as i32) as u32 * 4,
+                reach => *w |= place(reach, to as i64 - f.at as i64),
+            }
+        }
+        self.relocs.iter_mut().for_each(|r| r.offset -= skip);
+        self.traps.iter_mut().for_each(|t| t.0 -= skip);
+        self.lines.iter_mut().for_each(|t| t.0 -= skip.min(t.0));
+        let words = &self.buf[skip as usize / 4..];
+        let bytes = unsafe { std::slice::from_raw_parts(words.as_ptr() as *const u8, words.len() * 4) };
+        let code = Code {
+            bytes: bytes.into(),
+            rodata_align: 1,
+            relocs: self.relocs.as_slice().into(),
+            traps: self.traps.as_slice().into(),
+            lines: self.lines.as_slice().into(),
+            ..Code::default()
+        };
+        self.clear();
+        code
+    }
+
+    pub fn trap(&mut self, code: TrapCode, span: Span) {
+        self.traps.push((self.pos(), code, span));
+        self.brk(TRAP + code as u32);
+        self.traps.last_mut().unwrap().0 = self.pos() - 4;
+    }
+    #[inline]
+    pub fn line(&mut self, span: Span) {
+        let at = self.pos();
+        match self.lines.last_mut() {
+            Some(l) if l.1 == span => {}
+            Some(l) if l.0 == at => l.1 = span,
+            _ => self.lines.push((at, span)),
+        }
+    }
+    pub fn probe_stack(&mut self, size: u32) {
+        let pages = size / STACK_PAGE;
+        if pages <= UNROLLED_PROBES {
+            for k in 1..=pages {
+                self.load(op::LDR_X, Reg::ZR, Mem::Off(Reg::SP, (size - k * STACK_PAGE) as i32));
+            }
+            return;
+        }
+        let again = self.label();
+        self.mov_imm(Reg::X16, (size - STACK_PAGE) as u64);
+        self.mov_imm(Reg::X17, (size % STACK_PAGE) as u64);
+        self.bind(again);
+        self.load(op::LDR_X, Reg::ZR, Mem::Index(Reg::SP, Reg::X16, Extend::Uxtx, false));
+        self.alu_imm12(op::SUB, Width::X, Reg::X16, Reg::X16, 1 << 12 | STACK_PAGE >> 12);
+        self.alu(op::SUBS, Width::X, Reg::ZR, Reg::X16, Reg::X17);
+        self.b_if(Cond::Ge, again);
+    }
+}
+
+fn literal_size(bytes: &[u8]) -> u8 {
+    bytes.len().next_power_of_two().max(4) as u8
+}
+fn due(at: usize, reach: Reach) -> usize {
+    match reach {
+        Reach::Near => at + NEAR - NEAR_MARGIN,
+        Reach::Far | Reach::Literal | Reach::Address => at + FAR - FAR_MARGIN,
+        Reach::Whole | Reach::Table(_) => NEVER,
+    }
+}
+fn place(reach: Reach, distance: i64) -> u32 {
+    let field = |bits: u32| {
+        assert!((-(1i64 << (bits - 1))..1 << (bits - 1)).contains(&distance), "a branch does not reach its target");
+        distance as u32 & ((1 << bits) - 1)
+    };
+    match reach {
+        Reach::Near => field(14) << 5,
+        Reach::Far | Reach::Literal | Reach::Address => field(19) << 5,
+        Reach::Whole => field(26),
+        Reach::Table(_) => unreachable!(),
+    }
+}
+fn opposite(w: u32) -> u32 {
+    if w >> 24 == 0x54 { w ^ 1 } else { w ^ 1 << 24 }
+}

@@ -26,6 +26,7 @@ dream-opt = { path = "crates/opt" }
 dream-cpu = { path = "crates/cpu" }
 dream-obj = { path = "crates/obj" }
 dream-x64 = { path = "crates/x64" }
+dream-a64 = { path = "crates/a64" }
 dream-fast = { path = "crates/fast" }
 dream-codegen = { path = "crates/codegen" }
 dream-link = { path = "crates/link" }

@@ -32,6 +32,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dream-a64"
+version = "0.1.0"
+dependencies = [
+ "dream-base",
+ "dream-ir",
+ "dream-obj",
+]
+
+[[package]]
 name = "dream-ast"
 version = "0.1.0"
 dependencies = [
