@@ -1230,6 +1230,24 @@ test "clocks" {
     expect real.now().since(t).nanos >= 0 && real.time().seconds > 1_700_000_000
 }
 
+test "all of the input" {
+    provide In = TextIn { text: "a\nb" }
+    expect In.read_all()? == "a\nb"
+}
+
+test "environment" {
+    let fake = FakeEnv { entries: [("HOME", "/root"), ("EMPTY", "")] }
+    expect fake.get("HOME") == Some("/root") && fake.get("EMPTY") == Some("") && fake.get("HOM") is None
+    expect fake.all().map(|e| e.0).collect() == ["HOME", "EMPTY"]
+    for (name, value) in (OsEnv {}).all() { expect !name.is_empty() && (OsEnv {}).get(name) is Some(_) && value.len < 1 << 20 }
+    expect (OsEnv {}).get("NO=SUCH") is None
+}
+
+test "a missing command" {
+    expect (OsProc {}).run(["/no/such/program"], "")?.code == 127 && (OsProc {}).run(["no-such-program"], "")?.code == 127
+    expect (OsProc {}).folder()?.starts_with("/") && (OsProc {}).id() > 0
+}
+
 test "running commands" {
     let done = OsProc {}.run(["/bin/cat"], "through the pipe")?
     expect done.code == 0 && done.out == "through the pipe" && done.err == ""

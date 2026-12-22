@@ -356,3 +356,66 @@ test "fixed buffers do not touch the system" {
     for x in v { w.push(x) }
     expect w == [1, 2, 3]
 }
+
+struct Block {
+    at: ptr<u8>
+    size: usize
+    mark: u8
+}
+
+fn exercise_blocks()
+    needs Alloc
+{
+    var blocks: Vec<Block> = []
+    var seed = 12345u64
+    for round in 0..3000usize {
+        seed = seed *% 6364136223846793005 +% 1442695040888963407
+        let pick = (seed >> 33) as usize
+        let size = 1 + pick % if round % 50 == 0 { 100000 } else { 300 }
+        let mark = (round % 251) as u8
+        if blocks.len < 64 {
+            let at = Alloc.alloc(size, 8)
+            ptr_set(at, mark, size)
+            blocks.push(Block { at, size, mark })
+            continue
+        }
+        let old = blocks.swap_remove(pick % blocks.len)
+        for i in 0..old.size { expect old.at.add(i).load() == old.mark }
+        if round % 3 == 0 {
+            Alloc.free(old.at, old.size, 8)
+        } else {
+            let at = Alloc.grow(old.at, old.size, old.size + size, 8)
+            for i in 0..old.size { expect at.add(i).load() == old.mark }
+            ptr_set(at, mark, old.size + size)
+            blocks.push(Block { at, size: old.size + size, mark })
+        }
+    }
+    for b in blocks {
+        for i in 0..b.size { expect b.at.add(i).load() == b.mark }
+    }
+}
+
+test "blocks of a heap never overlap" {
+    provide Alloc = Heap {}
+    exercise_blocks()
+}
+
+test "blocks of an arena never overlap" {
+    provide Alloc = Arena(1.kib)
+    exercise_blocks()
+}
+
+test "arenas inside arenas" {
+    provide Alloc = Arena(1.kib)
+    var kept: Vec<String> = []
+    for i in 0..200 {
+        let text = {
+            provide Alloc = Arena(1.kib)
+            var parts: Vec<String> = []
+            for k in 0..50 { parts.push("{i}.{k}") }
+            parts.len
+        }
+        kept.push("{i}:{text}")
+    }
+    expect kept[0] == "0:50" && kept[199] == "199:50"
+}

@@ -1,0 +1,9 @@
+== args /dev/stdin
+== stdin
+mon GET 12
+tue GET 40
+junk
+wed GET soon
+== stderr skip bad number "soon"
+== stdout
+{"count":2,"max_ms":40}

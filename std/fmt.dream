@@ -458,3 +458,11 @@ test "nested interpolation" {
 test "debug" {
     expect "{"a\"\n":?} {'x':?} {[1, 2]:?} {(1, "b"):?} {Some(3):?}" == "\"a\\\"\\n\" 'x' [1, 2] (1, \"b\") Some(3)"
 }
+
+test "other values with a width" {
+    expect "[{true:>6}] [{'x':>3}] [{1.5:8.2}] [{1.005:.1}] [{Point { x: 3, y: 4 }:^10}]" == "[  true] [  x] [    1.50] [1.0] [  (3, 4)  ]"
+}
+
+test "characters and text are escaped" {
+    expect "{"tab\t nul\0 back\\":?}" == "\"tab\\t nul\\0 back\\\\\"" && "{'\n':?}{'\'':?}" == "'\\n''\\''"
+}

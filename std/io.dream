@@ -1,8 +1,9 @@
+use std.alloc.Alloc
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{addr_of, int_to_ptr, publish, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr}
 use std.rt.{exit, map_memory, write_all}
+use std.string.String
 use std.traits.{Eq, Release}
-use std.vec.Vec
 
 @lang("Out")
 pub service Out {
@@ -86,11 +87,45 @@ impl Err for OsErr {
 }
 
 pub struct CollectOut {
-    into: mut Vec<u8>
+    into: mut String
 }
 
-impl CollectOut {
-    pub fn text(self) -> str {
-        str_from_bytes(self.into)
+impl Out for CollectOut {
+    fn print(mut self, text: str)
+        needs Alloc
+    {
+        self.into.push_str(text)
     }
+}
+
+pub struct CollectErr {
+    into: mut String
+}
+
+impl Err for CollectErr {
+    fn print(mut self, text: str)
+        needs Alloc
+    {
+        self.into.push_str(text)
+    }
+}
+
+fn greet(name: str)
+    needs Out, Err
+{
+    if name.is_empty() { Err.println("nobody to greet") } else { Out.println("hello {name}") }
+    Out.flush()
+}
+
+test "collected output" {
+    var out = String.new()
+    var err = String.new()
+    {
+        provide Out = CollectOut { into: mut out }
+        provide Err = CollectErr { into: mut err }
+        greet("ann")
+        greet("")
+        greet("bob")
+    }
+    expect out == "hello ann\nhello bob\n" && err == "nobody to greet\n"
 }
