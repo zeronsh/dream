@@ -70,6 +70,7 @@ pub struct State {
 pub struct Read {
     pub names: Vec<Name>,
     pub errors: Vec<(DefId, DefId)>,
+    pub moves: Vec<(DefId, Span)>,
     pub renewed: Renewed,
 }
 
@@ -80,6 +81,8 @@ pub struct Renewed {
     pub changed: Vec<DefId>,
     pub headers: Vec<DefId>,
     pub regions: Vec<Span>,
+    pub borrowed: Vec<DefId>,
+    pub moves: Vec<(DefId, Span)>,
 }
 
 #[derive(Default)]

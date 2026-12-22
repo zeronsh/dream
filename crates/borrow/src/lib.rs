@@ -99,7 +99,7 @@ impl Kept {
         self.dependents = std::mem::take(&mut self.reads).iter().flat_map(|(d, reads)| reads.iter().map(|r| (*r, *d))).collect();
         self.dependents.sort_unstable();
     }
-    pub fn redo(&self, program: &Program, changed: &[DefId]) -> (Vec<DefId>, Vec<(DefId, Diag)>) {
+    pub fn redo(&self, program: &Program, changed: &[DefId]) -> (Vec<DefId>, Tracked) {
         let mut again = changed.to_vec();
         for d in changed {
             let r = Read::body(*d);
@@ -108,21 +108,30 @@ impl Kept {
         }
         again.sort_unstable();
         again.dedup();
-        let found = check_tracked(program, &again).0;
+        let found = check_tracked(program, &again);
         (again, found)
     }
 }
 
-pub fn check_tracked(program: &Program, defs: &[DefId]) -> (Vec<(DefId, Diag)>, Kept) {
+#[derive(Default)]
+pub struct Tracked {
+    pub diags: Vec<(DefId, Diag)>,
+    pub moves: Vec<(DefId, Span)>,
+    pub kept: Kept,
+}
+
+pub fn check_tracked(program: &Program, defs: &[DefId]) -> Tracked {
     let borrow = Borrow::new(program);
-    let out = par_map(defs.len(), 16, |i| separately(|| borrow.check(defs[i]).diags));
+    let out = par_map(defs.len(), 16, |i| separately(|| borrow.check(defs[i])));
     SHARED.with_borrow_mut(|s| s.0 = 0);
-    let (mut found, mut reads) = (vec![], Vec::with_capacity(defs.len()));
-    for (d, (diags, read)) in defs.iter().zip(out) {
-        found.extend(diags.into_iter().map(|x| (*d, x)));
-        reads.push((*d, read));
+    let mut found = Tracked::default();
+    found.kept.reads.reserve(defs.len());
+    for (d, (Checked { diags, moves }, read)) in defs.iter().zip(out) {
+        found.diags.extend(diags.into_iter().map(|x| (*d, x)));
+        found.moves.extend(moves.into_iter().map(|m| (*d, m)));
+        found.kept.reads.push((*d, read));
     }
-    (found, Kept { reads, dependents: vec![] })
+    found
 }
 
 pub fn check_places(program: &Program, defs: &[DefId]) -> Checked {

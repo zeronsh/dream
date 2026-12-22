@@ -429,7 +429,7 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
         found.parsed.retain(|d| !in_region(d));
         found.parsed.extend(std::mem::take(&mut taken.parsed));
         if let (Some(read), Some(new)) = (&mut state.read, noting) {
-            read.renewed = Renewed { names: new.take_names(), gone: lost, changed: changed.clone(), headers: headers.clone(), regions: if is_reshaped { std::mem::take(&mut taken.regions) } else { vec![] } };
+            read.renewed = Renewed { names: new.take_names(), gone: lost, changed: changed.clone(), headers: headers.clone(), regions: if is_reshaped { std::mem::take(&mut taken.regions) } else { vec![] }, ..Renewed::default() };
         }
         return Some((Remade { changed, reads_names: headers, is_reshaped }, taken));
     }
@@ -501,7 +501,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     dream_thir::ty::rank_from(state.checked.program().changeable.first, state.ranks.clone());
     let (had_main, defs_before, had_tests) = (state.checked.program().main, state.checked.program().defs.len(), state.checked.program().tests.clone());
     let Some((Remade { mut changed, reads_names: headers, is_reshaped }, Taken { edits, numbers, .. })) = front(job, state, stamps, &texts, timings) else { return Ok(None) };
-    let State { loaded, checked, found, borrows, proofs, lowered, first_file, unfinished, .. } = state;
+    let State { loaded, checked, found, borrows, proofs, lowered, first_file, unfinished, read, .. } = state;
     let (asts, sources) = (&loaded.asts, &loaded.sources);
     old.made = sources.made.clone();
     let real = SourceMap { files: sources.files.clone(), ..SourceMap::default() };
@@ -525,9 +525,12 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         Some(&looked_at),
         |program, left_out| {
             let mut t = timings.borrow_mut();
-            let (again, diags) = t.phase("borrow", || borrows.redo(program, &with(left_out)));
+            let (again, new) = t.phase("borrow", || borrows.redo(program, &with(left_out)));
             t.work(again.len(), "bodies");
-            replace(&mut borrowed, &again, diags);
+            replace(&mut borrowed, &again, new.diags);
+            if let Some(read) = read {
+                (read.renewed.borrowed, read.renewed.moves) = (again, new.moves);
+            }
             borrowed
         },
         |program, left_out, found| {

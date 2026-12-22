@@ -396,7 +396,7 @@ pub struct Results {
 #[derive(Default)]
 pub struct Listener<'a> {
     pub uses: Option<&'a Uses>,
-    pub before_proofs: Option<&'a dyn Fn(&dream_thir::Program)>,
+    pub before_proofs: Option<&'a dyn Fn(&dream_thir::Program, Vec<(DefId, dream_base::Span)>)>,
 }
 
 pub fn lower_options(o: &Options, program: &dream_thir::Program) -> dream_lower::Opts {
@@ -436,6 +436,7 @@ impl Whole<'_> {
         }
         let users: Vec<DefId> = program.defs.ids().skip(first).collect();
         let (mut borrows, mut proofs) = (dream_borrow::Kept::default(), dream_prove::Kept::default());
+        let moves = std::cell::Cell::new(vec![]);
         let timings = std::cell::RefCell::new(timings);
         let judged = judge.bodies(
             program,
@@ -443,14 +444,15 @@ impl Whole<'_> {
             None,
             |program, _| {
                 let mut t = timings.borrow_mut();
-                let (diags, kept) = t.phase("borrow", || dream_borrow::check_tracked(program, &users));
+                let found = t.phase("borrow", || dream_borrow::check_tracked(program, &users));
                 t.work(bodies, "bodies");
-                borrows = kept;
-                diags
+                borrows = found.kept;
+                moves.set(found.moves);
+                found.diags
             },
             |program, _, found| {
                 if let Some(tell) = listener.before_proofs {
-                    tell(program);
+                    tell(program, moves.take());
                 }
                 let mut t = timings.borrow_mut();
                 let cache = store.map(Proofs);

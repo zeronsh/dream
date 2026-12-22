@@ -141,8 +141,8 @@ impl Check<'_> {
         judge.text(&found);
         let uses = Uses::default();
         let read: RefCell<Option<Read>> = RefCell::new(None);
-        let before_proofs = |program: &Program| {
-            let new = Read { names: uses.take_names(), errors: dream_highlight::failures(program, program.defs.ids()), renewed: Renewed::default() };
+        let before_proofs = |program: &Program, moves| {
+            let new = Read { names: uses.take_names(), errors: dream_highlight::failures(program, program.defs.ids()), moves, renewed: Renewed::default() };
             self.color(program, DefId(first as u32), sources, &new, |path| sources.files.iter().rfind(|f| f.path == path).map(range_of));
             self.reports.found(diagnostics::held_so_far(), sources, first_file, false);
             read.replace(Some(new));
@@ -177,7 +177,7 @@ fn range_of(f: &SourceFile) -> Range<u32> {
 fn colors(program: &Program, first: DefId, sources: &SourceMap, read: &Read, before: Range<u32>, id: dream_base::FileId) -> Vec<Piece> {
     let file = sources.file(id);
     let inside = range_of(file);
-    let Renewed { names, gone, changed, headers, regions } = &read.renewed;
+    let Renewed { names, gone, changed, headers, regions, borrowed, moves } = &read.renewed;
     let place = |at: u32| Some(at).filter(|at| !is_made(*at)).map(|at| sources.settled(at)).filter(|at| inside.contains(at));
     let settled = |n: &Name| Some((place(n.at)?, n.meaning));
     let mut now: Vec<(u32, Meaning)> = names.iter().filter_map(settled).collect();
@@ -195,13 +195,13 @@ fn colors(program: &Program, first: DefId, sources: &SourceMap, read: &Read, bef
     let is_new = |at: u32| now.get(now.partition_point(|n| n.0 < at)).is_some_and(|n| n.0 == at);
     let kept: Vec<(u32, Meaning)> = read.names[old].iter().filter(stays).filter_map(|n| settled(n).filter(|s| n.reader != Reader::Import || !is_new(s.0))).collect();
     let all = (first.0..program.defs.len() as u32).map(DefId);
-    let own: Vec<(u32, DefId)> = all.filter(|d| !is_gone(d) && !program.defs[*d].span.is_none()).filter_map(|d| Some((place(program.defs[d].span.lo)?, d))).collect();
+    let own = all.filter(|d| !is_gone(d) && !program.defs[*d].span.is_none()).filter_map(|d| Some((place(program.defs[d].span.lo)?, Meaning::Def(d))));
     now.extend(kept);
-    now.extend(own.iter().map(|(at, d)| (*at, Meaning::Def(*d))));
+    now.extend(own);
     now.sort_unstable();
     now.dedup();
-    let own: Vec<DefId> = own.into_iter().map(|o| o.1).collect();
-    let moves: Vec<Span> = dream_borrow::check_places(program, &own).moves.into_iter().filter(|m| !is_made(m.lo)).map(|m| sources.settled_span(m)).collect();
+    let as_before = read.moves.iter().filter(|m| !is_gone(&m.0) && borrowed.binary_search(&m.0).is_err());
+    let moves: Vec<Span> = as_before.chain(moves).filter(|m| !is_made(m.1.lo)).map(|m| sources.settled_span(m.1)).filter(|m| inside.contains(&m.lo)).collect();
     let is_known = |d: &DefId| !is_gone(d) && changed.binary_search(d).is_err();
     let failures: Vec<(DefId, DefId)> = read.errors.iter().filter(|f| is_known(&f.1)).copied().chain(dream_highlight::failures(program, changed.iter().copied())).collect();
     let (ast, _) = dream_parse::parse_file(id, file);
