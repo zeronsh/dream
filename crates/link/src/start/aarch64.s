@@ -46,6 +46,62 @@ Lstart:
     ldrsw x27, [x26, #THREAD_BLOCK]
     add x27, x25, x27
     str x27, [x27]
+    cbnz w24, Lcpu_is_sufficient
+
+    ldr x9, [x19]
+    add x9, x19, x9, lsl #3
+    add x9, x9, #16
+Lnext_variable:
+    ldr x10, [x9], #8
+    cbnz x10, Lnext_variable
+Lnext_auxiliary:
+    ldp x10, x11, [x9], #16
+    cmp x10, #16
+    b.eq Lfeatures_known
+    cbnz x10, Lnext_auxiliary
+    mov x11, #0
+Lfeatures_known:
+    sub sp, sp, #512
+    mov x28, sp
+    mov w12, #0
+    adr x20, Lneeds
+    mov x1, x20
+Lnext_text_of_needs:
+    ldrb w9, [x1], #1
+    cbnz w9, Lnext_text_of_needs
+    ldrb w9, [x1]
+    cmp w9, #255
+    b.eq Lneeds_checked
+    ldrb w9, [x1, #1]
+    add x1, x1, #2
+    lsr x9, x11, x9
+    tbnz w9, #0, Lnext_text_of_needs
+    mov x13, x1
+    adr x1, Lalso_needs
+    add w12, w12, #1
+    cmp w12, #1
+    b.ne Lbefore_name
+    adr x1, Lcompiled_for
+    bl Lput_text
+    mov x1, x20
+    bl Lput_text
+    adr x1, Land_needs
+Lbefore_name:
+    bl Lput_text
+    mov x1, x13
+    bl Lput_text
+    mov x1, x13
+    b Lnext_text_of_needs
+Lneeds_checked:
+    cbz w12, Lfeatures_checked
+    adr x1, Lmissing_here
+    bl Lput_text
+    mov x20, sp
+    mov w19, #132
+    b Lno_pending_output
+Lfeatures_checked:
+    add sp, sp, #512
+Lcpu_is_sufficient:
 
     ldr x20, [x26, #SCRATCH_SIZE]
 Lreserve_scratch:
@@ -419,6 +475,14 @@ Lsignals_of_linux:
     .byte 4, 5, 7, 8, 11, 0
 Lsignals_of_macos:
     .byte 4, 5, 8, 10, 11, 0
+Lcompiled_for:
+    .asciz "fatal: this program was compiled for "
+Land_needs:
+    .asciz " and needs "
+Lalso_needs:
+    .asciz ", "
+Lmissing_here:
+    .asciz ", which this CPU does not have\n"
 Lpanic:
     .asciz "panic: "
 Lat:
@@ -454,6 +518,8 @@ Lparams:
     .long 0
     .long 0
     .quad 0
+Lneeds:
+    .zero 96
 Lend:
 .p2align 3
 .globl _dream_start_sizes

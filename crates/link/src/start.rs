@@ -1,5 +1,5 @@
 use crate::Options;
-use dream_cpu::{Feature, Features, Leaf};
+use dream_cpu::{Feature, Leaf};
 use dream_obj::{Arch, Os, Target};
 
 static X86_64: &[u8] = include_bytes!("start/x86_64.bin");
@@ -12,14 +12,14 @@ pub const IMPORTS: [&str; 7] = ["mmap", "mprotect", "getrlimit", "sigaltstack", 
 
 const NEEDS_SIZE: usize = 384;
 const X86_64_PARAMS: usize = 32 + NEEDS_SIZE;
-const AARCH64_PARAMS: usize = 40;
+const AARCH64_PARAMS: usize = 40 + 96;
 const SAVED_REGISTERS: u8 = 6;
 const YMM_SAVED: u8 = 2;
 const ZMM_SAVED: u8 = 7;
 const END: u8 = 255;
 
-pub const SYSTEM_ON_ARM: u64 = 388;
-pub const LEAVE_ON_ARM: u64 = 920;
+pub const SYSTEM_ON_ARM: u64 = 576;
+pub const LEAVE_ON_ARM: u64 = 1108;
 pub const CALL_WRITE_ON_ARM: u64 = 5;
 
 pub struct Places {
@@ -47,7 +47,7 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
         Arch::X64 => {
             let mut params = SCRATCH_SIZE.to_le_bytes().to_vec();
             params.extend([p.thread_block, signal_stack, p.entry, p.text, p.trap_table, p.file_names].map(|v| (v as u32).to_le_bytes()).concat());
-            params.extend(needs(options.compiled_for, options.needs));
+            params.extend(needs(target.arch, options));
             assert!(params.len() <= X86_64_PARAMS);
             params.resize(X86_64_PARAMS, 0);
             params
@@ -58,15 +58,18 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
             let words = [is_macos, from_text(p.thread_block), from_text(signal_stack), from_text(p.entry), p.text_size as i32, from_text(p.trap_table), from_text(p.file_names), from_text(p.imports)];
             let mut params = words.map(i32::to_le_bytes).concat();
             params.extend(SCRATCH_SIZE.to_le_bytes());
-            assert_eq!(params.len(), AARCH64_PARAMS);
+            params.extend(needs(target.arch, options));
+            assert!(params.len() <= AARCH64_PARAMS);
+            params.resize(AARCH64_PARAMS, 0);
             params
         }
     };
     out[code.len() - params.len()..].copy_from_slice(&params);
 }
 
-fn needs(compiled_for: &str, features: Features) -> Vec<u8> {
-    let mut out = compiled_for.as_bytes().to_vec();
+fn needs(arch: Arch, options: &Options) -> Vec<u8> {
+    let features = options.needs;
+    let mut out = options.compiled_for.as_bytes().to_vec();
     out.push(0);
     let mut need = |word: u8, bit: u8, name: &str| {
         out.extend([word, bit]);
@@ -75,12 +78,18 @@ fn needs(compiled_for: &str, features: Features) -> Vec<u8> {
     };
     for f in features.iter() {
         let (leaf, bit) = f.place();
-        assert!(!matches!(leaf, Leaf::Extended1 | Leaf::Arm), "the start-up code does not read this leaf");
+        match arch {
+            Arch::X64 => assert!(!matches!(leaf, Leaf::Extended1 | Leaf::Arm), "the start-up code does not read this leaf"),
+            Arch::A64 if leaf != Leaf::Arm => continue,
+            Arch::A64 => {}
+        }
         need(leaf as u8, bit, f.name());
     }
-    need(SAVED_REGISTERS, YMM_SAVED, "a system that saves the AVX registers");
-    if features.has(Feature::Avx512f) {
-        need(SAVED_REGISTERS, ZMM_SAVED, "a system that saves the AVX-512 registers");
+    if arch == Arch::X64 {
+        need(SAVED_REGISTERS, YMM_SAVED, "a system that saves the AVX registers");
+        if features.has(Feature::Avx512f) {
+            need(SAVED_REGISTERS, ZMM_SAVED, "a system that saves the AVX-512 registers");
+        }
     }
     out.push(END);
     out

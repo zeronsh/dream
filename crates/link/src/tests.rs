@@ -5,6 +5,8 @@ use dream_obj::{Reloc, RelocKind, RelocTarget};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+#[cfg(all(target_arch = "aarch64", target_os = "linux"))]
+mod arm_linux;
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 mod macos;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
