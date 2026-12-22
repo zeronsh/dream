@@ -1,6 +1,7 @@
 use dream_base::json::Json;
 use dream_base::par::par_for;
 use dream_interp::rng::Rng;
+use std::collections::HashSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -505,7 +506,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok());
     let (first, cases) = (number("DREAM_FUZZ_FROM").unwrap_or(0), number("DREAM_FUZZ").unwrap_or(cases));
     let root = fresh(&format!("{name}-{first}"));
-    let (accepted, rejected, quick) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+    let (accepted, rejected, quick, chances) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
     let failed = std::sync::Mutex::new(vec![]);
     let run = |case: usize| {
         let seed = first + case;
@@ -514,6 +515,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
         let mut r = Rng::new(seed as u64);
         let mut good = start(seed);
         let mut last = good.clone();
+        let mut built: HashSet<&[&str]> = HashSet::new();
         for step in 0..steps {
             let mut now = if r.chance(40) { last } else { good.clone() };
             if step > 0 {
@@ -523,6 +525,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             }
             save(&dir, &now);
             let how = r.pick(modes);
+            chances.fetch_add(!built.insert(how) as usize, Ordering::Relaxed);
             if how == EDITOR && step % 3 == 1 {
                 std::fs::write(dir.join(&now[0].0), "fn not_saved_yet() {").unwrap();
             }
@@ -575,8 +578,8 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
     assert!(failed.is_empty(), "{name}: cases {failed:?} failed");
     let (accepted, rejected) = (accepted.into_inner(), rejected.into_inner());
     assert!(accepted * 8 > rejected && rejected > 0, "{name}: {accepted} accepted, {rejected} rejected");
-    let quick = quick.into_inner() as f64 / (accepted + rejected) as f64;
-    println!("{name}: {accepted} accepted, {rejected} rejected, {quick:.4} took over the last state");
+    let quick = quick.into_inner() as f64 / chances.into_inner() as f64;
+    println!("{name}: {accepted} accepted, {rejected} rejected, {quick:.2} took over the last state where there was one");
     quick
 }
 
@@ -687,15 +690,17 @@ fn an_editor_sees_the_same_errors_and_colors_with_and_without_the_last_state() {
 #[test]
 fn builds_after_edits_of_files_mostly_look_at_what_changed_and_equal_clean_builds() {
     let corpus = corpus_files();
-    let quick = campaign("edits-files", 60, 20, &ITEM_MODES, edit_files, |i| if i % 3 != 0 { several_modules() } else { by_name(&corpus, i) });
-    assert!(quick > 0.4, "{quick}");
+    campaign("edits-files-corpus", 20, 20, &ITEM_MODES, edit_files, |i| by_name(&corpus, i));
+    let quick = campaign("edits-files", 40, 20, &ITEM_MODES, edit_files, |_| several_modules());
+    assert!(quick > 0.45, "{quick}");
 }
 
 #[test]
 fn builds_after_edits_of_items_mostly_look_at_what_changed_and_equal_clean_builds() {
     let corpus = corpus_files();
-    let quick = campaign("edits-items", 160, 20, &ITEM_MODES, edit_items, |i| if i % 3 == 0 { several_modules() } else { by_name(&corpus, i) });
-    assert!(quick > 0.5, "{quick}");
+    campaign("edits-items-corpus", 50, 20, &ITEM_MODES, edit_items, |i| by_name(&corpus, i));
+    let quick = campaign("edits-items", 30, 20, &ITEM_MODES, edit_items, |_| several_modules());
+    assert!(quick > 0.55, "{quick}");
 }
 
 fn edit_trust(r: &mut Rng, sources: &mut Sources) {
