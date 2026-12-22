@@ -165,6 +165,21 @@ fn readonly_and_invariant() {
 }
 
 #[test]
+fn what_grows_keeps_the_elements_and_makes_the_room_it_is_asked_for() {
+    let src = |room: u32, body: &str, after: &str| {
+        format!(
+            "func @g(v0: ptr, v1: ptr, v2: i64, v3: i64, v4: i64) -> ptr, i64, i64 grows 8 {{\nb0:\n v5 = add v2, v4\n{body}\n}}\nfunc @f(v0: i64) -> i64 {{\n slot s0 {room} align 8\n slot s1 8 align 8\nb0:\n v1 = slotaddr s0+0\n v2 = slotaddr s1+0\n store v0, v2 + 0 align 8\n v3 = iconst.i64 1\n v4, v5, v6 = call @g(v1, v2, v3, v3, v3)\n v7 = load.i64 {after} + 0 align 8\n ret v7\n}}"
+        )
+    };
+    let (copies, seven) = (" v6 = iconst.i64 8\n memcopy v0, v1, v6 align 8\n ret v0, v2, v5", [Val::i64(7)]);
+    assert_eq!(run(&src(16, &copies, "v4"), &seven), Outcome::Returned(vec![Val::i64(7)]));
+    is_ub(run(&src(16, " ret v0, v2, v5", "v4"), &seven), "other elements");
+    is_ub(run(&src(16, &copies.replace("v2, v5", "v2, v2"), "v4"), &seven), "not promised");
+    is_ub(run(&src(8, &copies, "v4"), &seven), "out-of-bounds");
+    assert_ne!(run(&src(16, &copies, "v2"), &seven), Outcome::Returned(vec![Val::i64(7)]));
+}
+
+#[test]
 fn alias_classes() {
     let src = |o: i32| format!("func @f(v0: i64) -> i64 {{\n slot s0 16 align 8\n alias a0 domain 1\n alias a1 domain 1\nb0:\n v1 = slotaddr s0+0\n store v0, v1 + 0 align 8 alias a0\n store v0, v1 + {o} align 8 alias a1\n ret v0\n}}");
     is_ub(run(&src(0), &[Val::i64(1)]), "alias");

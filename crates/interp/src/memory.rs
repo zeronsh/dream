@@ -472,6 +472,14 @@ impl Memory {
         overwritten(a, d, n);
         Ok(())
     }
+    pub fn forget(&mut self, p: &Val, len: u64) -> Res<()> {
+        let (id, at) = self.locate(p, 0, len, 0)?;
+        let a = self.allocs.get_mut(&id).unwrap();
+        if a.writable {
+            a.undef[at..at + len as usize].fill(0xff);
+        }
+        Ok(())
+    }
     pub fn compare(&mut self, x: &Val, y: &Val, len: u64) -> Res<Option<std::cmp::Ordering>> {
         if len == 0 {
             return Ok(Some(std::cmp::Ordering::Equal));

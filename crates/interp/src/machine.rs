@@ -37,6 +37,15 @@ struct Frame {
     alias_log: FxHashMap<(u32, u64), u32>,
     pure_before: u64,
     closed: u64,
+    growing: Option<Growing>,
+}
+struct Growing {
+    old: Val,
+    len: u64,
+    cap: u64,
+    least: u64,
+    size: u64,
+    held: (Vec<u8>, Vec<u8>),
 }
 const MANY_READERS: u32 = u32::MAX;
 
@@ -254,14 +263,48 @@ impl<'m> Machine<'m> {
         for s in f.slots.iter() {
             slots.push(self.mem.allocate(Kind::Slot, s.size as u64, s.align_log2, true)?);
         }
+        let growing = if f.attrs.grows == 0 { None } else { self.growing(f.attrs.grows as u64, &args)? };
         let closed = if f.attrs.inline == Inline::Never { self.uid } else { self.frames.last().map_or(0, |fr| fr.closed) };
         self.regs.resize(regs + f.values.len(), Val::new(Type::B1, 0));
         for (v, a) in f.blocks[Function::ENTRY].params.iter().zip(&args) {
             self.regs[regs + v.0 as usize] = *a;
         }
-        self.frames.push(Frame { func: id, block: Function::ENTRY, ip: 0, regs, uid: self.uid, slots, guarded, alias_log: FxHashMap::default(), pure_before, closed });
+        self.frames.push(Frame { func: id, block: Function::ENTRY, ip: 0, regs, uid: self.uid, slots, guarded, alias_log: FxHashMap::default(), pure_before, closed, growing });
         self.mem.closed = closed;
         Ok(None)
+    }
+    fn growing(&self, size: u64, args: &[Val]) -> Res<Option<Growing>> {
+        let [_, old, len, cap, more] = *args else { return ub("a function that grows takes other parameters") };
+        if [old, len, cap, more].iter().any(|v| v.is_undef()) {
+            return ub("a function that grows is given an uninitialized value");
+        }
+        let (len, cap) = (len.w[0], cap.w[0]);
+        let (Some(least), Some(bytes)) = (len.checked_add(more.w[0]), len.checked_mul(size)) else { return Ok(None) };
+        let held = if bytes == 0 { (vec![], vec![]) } else { self.mem.peek(old.w[0], bytes)? };
+        Ok(Some(Growing { old, len, cap, least, size, held }))
+    }
+    fn grown(&mut self, rets: &[Val]) -> Res<()> {
+        let Some(g) = self.frames.last_mut().unwrap().growing.take() else { return Ok(()) };
+        let [new, len, cap] = *rets else { return ub("a function that grows returns other values") };
+        if [new, len, cap].iter().any(|v| v.is_undef()) || len.w[0] != g.len || cap.w[0] < g.least {
+            return ub("a function that grows returns a length or a capacity it has not promised");
+        }
+        let Some(bytes) = cap.w[0].checked_mul(g.size) else { return ub("a function that grows returns more than there is") };
+        if bytes == 0 {
+            return Ok(());
+        }
+        self.mem.check_deref(&new, bytes, 0)?;
+        if !self.mem.writable(&new, 0) {
+            return ub("a function that grows returns read-only memory");
+        }
+        let (data, undef) = self.mem.peek(new.w[0], g.held.0.len() as u64)?;
+        if (0..data.len()).any(|k| g.held.1[k] == 0 && (undef[k] != 0 || data[k] != g.held.0[k])) {
+            return ub("a function that grows returns other elements");
+        }
+        if new.w[0] != g.old.w[0] && g.cap != 0 {
+            self.mem.forget(&g.old, g.cap.saturating_mul(g.size))?;
+        }
+        Ok(())
     }
     fn leave(&mut self) -> Res<()> {
         let fr = self.frames.pop().unwrap();
@@ -378,6 +421,7 @@ impl<'m> Machine<'m> {
                 }
                 Term::Ret(l) => {
                     let v = self.list(f, l);
+                    self.grown(&v)?;
                     self.leave()?;
                     if let Some(o) = self.deliver(Ok(v))? {
                         return Ok(o);

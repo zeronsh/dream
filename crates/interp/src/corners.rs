@@ -7,7 +7,7 @@ use std::fmt::Write;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 19] = [
+pub const KINDS: [(&str, fn(&mut Text)); 21] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -27,6 +27,8 @@ pub const KINDS: [(&str, fn(&mut Text)); 19] = [
     ("between", between),
     ("rings", rings),
     ("carried", carried),
+    ("called", called),
+    ("grown", grown),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -694,6 +696,233 @@ fn carried(t: &mut Text) {
         sum = t.add(&twice, &x);
     }
     t.end(&sum);
+}
+
+fn called(t: &mut Text) {
+    let many = t.r.range(1, 4);
+    let table: String = (0..many).map(|k| format!("{:02x}00000000000000", k * 37 + 5)).collect();
+    t.globals = format!("global $t0 align 8 x{table}\n");
+    let (reads, how) = (t.r.chance(35), t.r.pick(&["noinline", "noinline", "noinline", ""]));
+    let given = t.r.pick(&["", " readonly"]);
+    t.func("g", &[("i64", String::new()), ("i64", String::new()), ("ptr", given.into())], "i64", how, "");
+    let k = t.r.pick(&[1000, -7, 3]);
+    let k = t.i64(k);
+    let mut x = match t.r.below(8) {
+        0 => t.v(format_args!("udiv {k}, v0")),
+        1 => t.v(format_args!("sdiv {k}, v0")),
+        2 => t.v(format_args!("urem v1, v0")),
+        3 => {
+            let p = t.v("global $t0+0");
+            let p = t.v(format_args!("addr {p} + v0 * 8 + 0"));
+            t.v(format_args!("load.i64 {p} + 0 align 8"))
+        }
+        4 => t.v("ck.umul v0, v1"),
+        5 => {
+            let c = t.v("cmp.ult v0, v1");
+            t.line(format_args!("check.bounds {c}"));
+            t.v(format_args!("udiv {k}, v1"))
+        }
+        6 => {
+            let [top, out] = t.labels();
+            let (zero, one) = (t.i64(0), t.i64(1));
+            t.line(format_args!("jump {top}({zero}, {k})"));
+            let [i, sum] = t.names();
+            t.open_with(&top, &[(&i, "i64"), (&sum, "i64")]);
+            let more = t.v(format_args!("mul {sum}, {k}"));
+            let next = t.add(&i, &one);
+            let c = t.v(format_args!("cmp.ult {next}, v0"));
+            t.line(format_args!("br {c}, {top}({next}, {more}), {out}"));
+            t.open(&out);
+            more
+        }
+        _ => t.v("mul v0, v1"),
+    };
+    if reads {
+        let y = t.v("load.i64 v2 + 0 align 8");
+        x = t.add(&x, &y);
+    }
+    t.end(&x);
+    let how = t.callee();
+    t.func("f", &[("ptr", String::new()), ("i64", String::new()), ("i64", String::new()), ("i64", String::new()), ("ptr", String::new())], "i64", how, "");
+    let (zero, one) = (t.i64(0), t.i64(1));
+    let [top, out] = t.labels();
+    t.line(format_args!("jump {top}({zero}, {zero})"));
+    let [i, sum] = t.names();
+    t.open_with(&top, &[(&i, "i64"), (&sum, "i64")]);
+    let mut found = sum.clone();
+    let mut last = None;
+    for _ in 0..t.r.range(3, 7) {
+        match t.r.below(8) {
+            way @ 0..=2 => {
+                let c = match t.r.below(5) {
+                    0 => t.v(format_args!("cmp.ne v2, {zero}")),
+                    1 => t.v(format_args!("cmp.ult {i}, v2")),
+                    2 => t.v("cmp.ult v2, v3"),
+                    3 => t.v(format_args!("cmp.ult {i}, v3")),
+                    _ => t.v(format_args!("cmp.ult v2, {one}")),
+                };
+                if way == 0 {
+                    let code = t.r.pick(&["bounds", "bounds", "assert"]);
+                    t.line(format_args!("check.{code} {c}"));
+                } else {
+                    let [next] = t.labels();
+                    let (yes, no) = (format!("{next}"), format!("{out}({found})"));
+                    t.line(if way == 1 { format!("br {c}, {yes}, {no}") } else { format!("br {c}, {no}, {yes}") });
+                    t.open(&next);
+                }
+            }
+            3 => {
+                let p = t.r.pick(&["v0", "v4"]);
+                let p = if t.r.chance(50) { t.v(format_args!("addr {p} + {i} * 8")) } else { p.into() };
+                let x = t.r.pick(&[&found, &i]);
+                t.line(format_args!("store {x}, {p} + 0 align 8"));
+            }
+            _ => {
+                let args = match last.clone().filter(|_| t.r.chance(50)) {
+                    Some(a) => a,
+                    None => {
+                        let args = [t.r.pick(&["v2", "v2", "v2", "v3", &i]).to_string(), t.r.pick(&["v3", "v3", "v2", &one]).to_string(), t.r.pick(&["v0", "v4"]).to_string()];
+                        last = Some(args.clone());
+                        args
+                    }
+                };
+                let r = t.v(format_args!("call @g({})", args.join(", ")));
+                found = t.add(&found, &r);
+            }
+        }
+    }
+    let next = t.add(&i, &one);
+    let more = t.v(format_args!("cmp.ult {next}, v1"));
+    t.line(format_args!("br {more}, {top}({next}, {found}), {out}({found})"));
+    let [all] = t.names();
+    t.open_with(&out, &[(&all, "i64")]);
+    t.end(&all);
+    t.main("");
+    let n = t.r.range(1, 7) as i64;
+    let n = t.i64(n);
+    let [x, y] = [70, 50].map(|percent| {
+        let c = t.r.pick(&[0, 0, 1, 1, 2, 3, 4, 9]);
+        let c = t.i64(c);
+        t.hidden(c, percent)
+    });
+    let far = t.r.pick(&[0, 8, 64]);
+    let p = t.v(format_args!("addr v0 + {far}"));
+    let r = t.v(format_args!("call @f(v0, {n}, {x}, {y}, {p})"));
+    let z = t.v(format_args!("load.i64 {p} + 0 align 8"));
+    let all = t.add(&r, &z);
+    t.end(&all);
+}
+
+fn grown(t: &mut Text) {
+    let ty = t.r.pick(&INTS);
+    let size = bytes(ty) as i64;
+    t.globals = "global $room align 32 writable x00 zero 65536\nglobal $used align 8 writable x00 zero 8\nglobal $first align 32 writable x010203040506070809 zero 512\n".into();
+    t.func("grow", &[("ptr", String::new()), ("ptr", String::new()), ("i64", String::new()), ("i64", String::new()), ("i64", String::new())], "ptr, i64, i64", &format!("noinline cold grows {size}"), "");
+    let need = t.v("add v2, v4");
+    let two = t.i64(2);
+    let twice = t.v(format_args!("mul v3, {two}"));
+    let cap = t.v(format_args!("umax {need}, {twice}"));
+    let used = t.v("global $used+0");
+    let at = t.v(format_args!("load.i64 {used} + 0 align 8"));
+    let bytes_ = t.v(format_args!("iconst.i64 {size}"));
+    let taken = t.v(format_args!("mul {cap}, {bytes_}"));
+    let (pad, mask) = (t.i64(31), t.i64(-32));
+    let end = t.add(&at, &taken);
+    let end = t.add(&end, &pad);
+    let end = t.v(format_args!("and {end}, {mask}"));
+    let most = t.i64(65536);
+    let c = t.v(format_args!("cmp.ule {end}, {most}"));
+    t.line(format_args!("check.assert {c}"));
+    t.line(format_args!("store {end}, {used} + 0 align 8"));
+    let room = t.v("global $room+0");
+    let new = t.v(format_args!("addr {room} + {at} * 1"));
+    let old = t.v(format_args!("mul v2, {bytes_}"));
+    t.line(format_args!("memcopy {new}, v1, {old} align {size}"));
+    t.line(format_args!("ret {new}, v2, {cap}"));
+    t.out.push_str("}\n");
+    let how = t.callee();
+    t.func("f", &[("ptr", String::new()), ("ptr", String::new()), ("i64", String::new()), ("i64", String::new()), ("i64", String::new()), ("ptr", String::new())], "i64", how, "");
+    let (zero, one) = (t.i64(0), t.i64(1));
+    let [top, full, push, join, out, sums, done] = t.labels();
+    let zero_of = t.int(ty, 0);
+    t.line(format_args!("jump {top}({zero}, v1, v2, v3)"));
+    let [i, p, len, cap] = t.names();
+    t.open_with(&top, &[(&i, "i64"), (&p, "ptr"), (&len, "i64"), (&cap, "i64")]);
+    let mut value = if ty == "i64" { i.clone() } else { t.v(format_args!("trunc.{ty} {i}")) };
+    if t.r.chance(60) {
+        let q = t.v(format_args!("addr v5 + {i} * {size}"));
+        let x = t.v(format_args!("load.{ty} {q} + 0 align {size}"));
+        value = t.add(&value, &x);
+    }
+    let reads_back = t.r.chance(25);
+    if reads_back {
+        let x = t.v(format_args!("load.{ty} {p} + 0 align {size}"));
+        value = t.add(&value, &x);
+    }
+    if t.r.chance(15) {
+        let c = t.v(format_args!("cmp.ult {i}, v3"));
+        t.line(format_args!("check.bounds {c}"));
+    }
+    if t.r.chance(15) {
+        t.line(format_args!("store {value}, {p} + 0 align {size}"));
+    }
+    let (grow, often) = (t.labels::<1>()[0].clone(), t.r.chance(75));
+    if often {
+        t.line(format_args!("jump {push}"));
+    } else {
+        let bit = t.v(format_args!("and {i}, {one}"));
+        let c = t.v(format_args!("cmp.eq {bit}, {zero}"));
+        t.line(format_args!("br {c}, {push}, {join}({p}, {len}, {cap})"));
+    }
+    t.open(&push);
+    let c = t.v(format_args!("cmp.eq {len}, {cap}"));
+    t.line(format_args!("br {c}, {grow}, {full}({p}, {cap}) unlikely"));
+    t.open(&grow);
+    let [new, same, more] = t.names();
+    t.line(format_args!("{new}, {same}, {more} = call @grow(v0, {p}, {len}, {cap}, {one})"));
+    t.line(format_args!("jump {full}({new}, {more})"));
+    let [to, room] = t.names();
+    t.open_with(&full, &[(&to, "ptr"), (&room, "i64")]);
+    let q = t.v(format_args!("addr {to} + {len} * {size}"));
+    t.line(format_args!("store {value}, {q} + 0 align {size}"));
+    let longer = t.add(&len, &one);
+    t.line(format_args!("jump {join}({to}, {longer}, {room})"));
+    let [p, len, cap] = t.names();
+    t.open_with(&join, &[(&p, "ptr"), (&len, "i64"), (&cap, "i64")]);
+    let next = t.add(&i, &one);
+    let c = t.v(format_args!("cmp.ult {next}, v4"));
+    t.line(format_args!("br {c}, {top}({next}, {p}, {len}, {cap}), {out}({p}, {len})"));
+    let [p, len] = t.names();
+    t.open_with(&out, &[(&p, "ptr"), (&len, "i64")]);
+    let c = t.v(format_args!("cmp.ne {len}, {zero}"));
+    t.line(format_args!("br {c}, {sums}({zero}, {zero_of}), {done}({zero_of})"));
+    let [k, sum] = t.names();
+    t.open_with(&sums, &[(&k, "i64"), (&sum, ty)]);
+    let q = t.v(format_args!("addr {p} + {k} * {size}"));
+    let x = t.v(format_args!("load.{ty} {q} + 0 align {size}"));
+    let three = t.int(ty, 3);
+    let y = t.v(format_args!("mul {sum}, {three}"));
+    let sum = t.add(&x, &y);
+    let next = t.add(&k, &one);
+    let c = t.v(format_args!("cmp.ult {next}, {len}"));
+    t.line(format_args!("br {c}, {sums}({next}, {sum}), {done}({sum})"));
+    let [sum] = t.names();
+    t.open_with(&done, &[(&sum, ty)]);
+    let sum = t.wide(ty, &sum);
+    let sum = t.v(format_args!("xor {sum}, {len}"));
+    t.end(&sum);
+    t.main("");
+    let cap = t.r.range(1, 20) as i64;
+    let len = t.r.range(reads_back as usize, cap as usize) as i64;
+    let n = t.r.range(1, 40) as i64;
+    let [len, cap, n] = [len, cap, n].map(|c| {
+        let c = t.i64(c);
+        t.hidden(c, 60)
+    });
+    let far = t.v("addr v0 + 256");
+    let first = t.v("global $first+0");
+    let r = t.v(format_args!("call @f(v0, {first}, {len}, {cap}, {n}, {far})"));
+    t.end(&r);
 }
 
 fn rings(t: &mut Text) {

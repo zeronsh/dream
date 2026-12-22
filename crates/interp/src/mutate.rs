@@ -6,6 +6,9 @@ const TRIES: usize = 6;
 const LIMITS: [i64; 9] = [0, 1, 2, 7, 8, 20, 64, 100, 1000];
 
 pub fn mutate(m: &mut Module, r: &mut Rng, changes: usize) {
+    if m.decls.iter().any(|d| d.attrs.grows != 0) {
+        return;
+    }
     for i in m.bodies.iter_mut().flatten().flat_map(|f| f.insts.iter_mut()) {
         if let Inst::Load(.., m) = &mut i.op {
             m.flags &= !Mem::DEREF;

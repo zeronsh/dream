@@ -74,7 +74,7 @@ impl Reducer<'_> {
             }
         }
         for f in self.best.module.bodies.ids().rev() {
-            if self.body(f).is_none() {
+            if self.body(f).is_none_or(|b| b.attrs.grows != 0) {
                 continue;
             }
             if f != self.best.entry {
