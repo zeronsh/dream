@@ -40,7 +40,7 @@ fn sha_rounds(cdgh: [u32; 4], abef: [u32; 4], wk: [u32; 4]) -> [u32; 4] {
     [f, e, b, a]
 }
 
-fn times(mut a: u8, mut b: u8) -> u8 {
+const fn times(mut a: u8, mut b: u8) -> u8 {
     let mut r = 0;
     while b != 0 {
         r ^= a & 0u8.wrapping_sub(b & 1);
@@ -49,13 +49,28 @@ fn times(mut a: u8, mut b: u8) -> u8 {
     }
     r
 }
-fn substitute(x: u8) -> u8 {
-    let inverse = (0..254).fold(1, |r, _| times(r, x));
-    (1..5).fold(inverse, |r, k| r ^ inverse.rotate_left(k)) ^ 0x63
+const fn substitute(x: u8) -> u8 {
+    let square = times(x, x);
+    let (mut inverse, mut power, mut k) = (1, square, 0);
+    while k < 7 {
+        inverse = times(inverse, power);
+        power = times(power, power);
+        k += 1;
+    }
+    inverse ^ inverse.rotate_left(1) ^ inverse.rotate_left(2) ^ inverse.rotate_left(3) ^ inverse.rotate_left(4) ^ 0x63
 }
-fn restore(x: u8) -> u8 {
-    (0..=255).find(|y| substitute(*y) == x).unwrap()
+const fn tables() -> [[u8; 256]; 2] {
+    let mut all = [[0; 256]; 2];
+    let mut x = 0;
+    while x < 256 {
+        let y = substitute(x as u8);
+        all[0][x] = y;
+        all[1][y as usize] = x as u8;
+        x += 1;
+    }
+    all
 }
+static TABLES: [[u8; 256]; 2] = tables();
 
 fn aes_round(op: DigestOp, state: [u8; 16], key: [u8; 16]) -> [u8; 16] {
     let backwards = matches!(op, DigestOp::AesDec | DigestOp::AesDecLast);
@@ -64,7 +79,7 @@ fn aes_round(op: DigestOp, state: [u8; 16], key: [u8; 16]) -> [u8; 16] {
         let (column, row) = (i / 4, i % 4);
         let from = if backwards { column + 4 - row } else { column + row } % 4;
         let x = state[from * 4 + row];
-        if backwards { restore(x) } else { substitute(x) }
+        TABLES[backwards as usize][x as usize]
     });
     let by = if backwards { [14, 11, 13, 9] } else { [2, 3, 1, 1] };
     std::array::from_fn(|i| {
@@ -128,7 +143,12 @@ mod tests {
     #[test]
     fn agrees_with_published_values() {
         assert_eq!(!(0..4).fold(!0u32 as u64, |c, _| crc32c(c, 0)) as u32, 0x8a91_36aa);
-        assert_eq!((substitute(0), substitute(0x53), restore(0xed)), (0x63, 0xed, 0x53));
+        let slow = |x: u8| {
+            let inverse = (0..254).fold(1, |r, _| times(r, x));
+            (1..5).fold(inverse, |r, k| r ^ inverse.rotate_left(k)) ^ 0x63
+        };
+        assert!((0..=255).all(|x| TABLES[0][x as usize] == slow(x) && TABLES[1][slow(x) as usize] == x));
+        assert_eq!((TABLES[0][0], TABLES[0][0x53], TABLES[1][0xed]), (0x63, 0xed, 0x53));
         assert_eq!(clmul(3, 3), [5, 0]);
         assert_eq!(clmul(1 << 63, 2), [0, 1]);
         let state = u128::from_be_bytes(*b"\x19\x3d\xe3\xbe\xa0\xf4\xe2\x2b\x9a\xc6\x8d\x2a\xe9\xf8\x48\x08").to_be_bytes();
