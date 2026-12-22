@@ -50,10 +50,10 @@ error[E0249]: this type is too large: it is made of more than 10000 parts
    = a type that holds the one before it twice doubles at every step; declare a `struct` for the repeated part, or keep the values in a list
 
 error[E0249]: this type is too large: it is made of more than 10000 parts
-   --> tests/fail/types_that_double.dream:100:68
+   --> tests/fail/types_that_double.dream:100:53
     |
 100 |             both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(
-    |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = a type that holds the one before it twice doubles at every step; declare a `struct` for the repeated part, or keep the values in a list
 
 9 errors; `dream explain E0219` tells more

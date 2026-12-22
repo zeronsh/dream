@@ -140,7 +140,7 @@ impl<'a> Infer<'a> {
             _ if self.outgrown.get() => Ty::ERROR,
             _ => {
                 let t = t.map(&mut |x| self.zonk(x));
-                if t.size() <= LARGEST {
+                if t.size() <= 10 * LARGEST {
                     return t;
                 }
                 self.outgrown.set(true);
