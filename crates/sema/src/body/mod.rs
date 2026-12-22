@@ -232,7 +232,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         (DefKind::Fn, ItemKind::Fn(d)) => f.function(sig.unwrap(), d),
         (DefKind::Const, ItemKind::Const { value, .. }) => {
             let ty = cx.p.consts[&owner];
-            f.enter(ty, &[], NO);
+            f.enter(NO, &[], NO);
             if value.is_none() {
                 return f.nothing();
             }

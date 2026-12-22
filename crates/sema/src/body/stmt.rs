@@ -347,7 +347,7 @@ impl<'a> Fcx<'a> {
         }
         let ret = self.frames.last().unwrap().ret;
         if ret == NO {
-            self.diags.push(Diag::error("E0305", span, "`return` cannot leave a `comptime` expression"));
+            self.diags.push(Diag::error("E0305", span, "`return` cannot leave a constant or a `comptime` expression"));
             if x.is_some() {
                 self.expr(x, NO);
             }

@@ -376,6 +376,8 @@ fn rejects_what_only_fails_later() {
         ("struct A { x: i64 }\nfn less<T: Ord>(a: T, b: T) -> bool { a < b }\nfn f() { let g = less\n g(A { x: 1 }, A { x: 2 }) }", &[("E0240", 3, "`Ord`")]),
         ("ghost fn g(x: i64) -> bool { x > 1 }\nfn f() -> bool { let h = g\n h(3) }", &[("E0305", 2, "ghost")]),
         ("fn f() { let x: i64 = comptime { return 5 } }", &[("E0305", 1, "`return`")]),
+        ("const X: i64 = { if true { return 5 }\n 6 }", &[("E0305", 1, "`return`")]),
+        ("const Y: i64? = { let y: i64? = None\n Some(y? + 1) }", &[("E0304", 2, "")]),
         ("fn f() -> i64? { comptime { let y: i64? = None\n Some(y? + 1) } }", &[("E0304", 2, "")]),
         ("trait Bar { fn bar(self) -> i64 }\ntrait Baz { fn baz(self) -> i64 }\nstruct Foo {}\nimpl<T: Bar> Baz for T { fn baz(self) -> i64 { self.bar() } }\nfn need<T: Baz>(t: T) -> i64 { t.baz() }\nfn first(f: Foo) -> i64 where Foo: Bar { need(f) }\nfn second(f: Foo) -> i64 { need(f) }", &[("E0240", 7, "`Baz`")]),
     ]);
