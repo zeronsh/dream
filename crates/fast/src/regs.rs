@@ -274,10 +274,21 @@ impl<'a> Compiler<'a> {
                 }
             }
             Kind::SlotAddr => {
-                let m = self.slot_mem(Slot((i.aux >> 32) as u32), i.aux as i32);
-                self.a.lea(Sz::Q, r, m);
+                let (slot, off) = (Slot((i.aux >> 32) as u32), i.aux as i32);
+                let near = fits_disp(off as i64);
+                self.a.lea(Sz::Q, r, self.slot_mem(slot, if near { off } else { 0 }));
+                if !near {
+                    self.a.lea(Sz::Q, r, Mem::base(r, off));
+                }
             }
-            Kind::GlobalAddr => self.a.mov_addr(r, obj::RelocTarget::Sym(Sym::Global(GlobalId((i.aux >> 32) as u32))), i.aux as i32 as i64),
+            Kind::GlobalAddr => {
+                let (global, off) = (GlobalId((i.aux >> 32) as u32), i.aux as i32);
+                let close = near(off, 0);
+                self.a.mov_addr(r, obj::RelocTarget::Sym(Sym::Global(global)), close.unwrap_or(0) as i64);
+                if close.is_none() {
+                    self.a.lea(Sz::Q, r, Mem::base(r, off));
+                }
+            }
             Kind::FuncAddr => self.a.mov_addr(r, obj::RelocTarget::Sym(Sym::Func(FuncId(i.aux as u32))), 0),
             Kind::Ctx => self.a.mov(Sz::Q, r, CTX),
             Kind::Load => {
@@ -502,13 +513,19 @@ impl<'a> Compiler<'a> {
     }
 
     pub fn addr_of(&mut self, p: Value, off: i32) -> Mem {
+        if !fits_disp(off as i64) {
+            let base = self.reg(p);
+            let t = self.gpr_temp();
+            self.a.mov_imm(t, off as i64);
+            return Mem::base_index(t, base, 1, 0);
+        }
         if let Some(r) = self.reg_of(p) {
             self.lock(r);
             return Mem::base(r, off);
         }
         let i = *self.inf(p);
         match i.kind {
-            Kind::SlotAddr => match (i.aux as i32).checked_add(off) {
+            Kind::SlotAddr => match (i.aux as i32).checked_add(off).filter(|o| fits_disp(*o as i64)) {
                 Some(o) => self.slot_mem(Slot((i.aux >> 32) as u32), o),
                 None => Mem::base(self.reg(p), off),
             },

@@ -10,14 +10,14 @@ type CompileFunction = fn(&Module, FuncId, &Function) -> Code;
 
 fn code_generator(engine: Engine) -> Result<CompileFunction, String> {
     match engine {
-        Engine::Fast => Ok(dream_fast::compile),
-        Engine::Optimizing => Err("the optimizing backend is not part of this compiler yet".into()),
+        Engine::Fast | Engine::Optimizing => Ok(dream_fast::compile),
         Engine::Interpreter => Err("the interpreter does not produce code".into()),
     }
 }
 
 pub fn compile(module: &Module, engine: Engine, store: Option<&Store>) -> Result<Vec<Option<Code>>, String> {
     let generate = code_generator(engine)?;
+    let store = store.filter(|_| engine == Engine::Optimizing);
     Ok(par_map(module.bodies.len(), FUNCTIONS_PER_TASK, |i| {
         let id = FuncId(i as u32);
         let f = module.bodies[id].as_ref()?;
