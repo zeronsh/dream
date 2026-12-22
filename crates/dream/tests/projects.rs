@@ -183,3 +183,32 @@ fn generated_code_is_validated_on_request() {
         assert!(counts[1].parse::<u32>().unwrap() > 0 && counts[4] == "0", "{report}");
     }
 }
+
+#[test]
+fn tests_are_built_without_running_for_every_machine() {
+    let dir = fresh("tests-built");
+    std::fs::write(dir.join("main.dream"), "test \"holds\" { expect 1 + 1 == 2 }\ntest \"does not\" { expect 1 + 1 == 3 }\nfn main() {}\n").unwrap();
+    for (target, machine) in [("x86_64-linux", 62), ("aarch64-linux", 183)] {
+        let built = dream(&dir, &["test", "main.dream", "--no-run", "--debug", &format!("--target={target}"), "-o", target]);
+        assert!(built.status.success() && built.stdout.is_empty(), "{target}: {}", String::from_utf8_lossy(&built.stderr));
+        assert_eq!(std::fs::read(dir.join(target)).unwrap()[18], machine);
+    }
+    assert!(!dream(&dir, &["test", "main.dream", "--debug", "--target=aarch64-macos", "--no-run", "--run"]).status.success());
+    if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+        let run = Command::new(dir.join("x86_64-linux")).output().unwrap();
+        assert!(!run.status.success() && String::from_utf8_lossy(&[run.stdout, run.stderr].concat()).contains("1 passed, 1 failed"));
+        assert!(!dream(&dir, &["test", "main.dream", "--target=aarch64-linux"]).status.success());
+    }
+    assert!(!dream(&dir, &["run", "--no-run", "main.dream"]).status.success());
+}
+
+#[test]
+fn a_test_that_fails_and_then_panics_shows_both() {
+    let dir = fresh("tests-both");
+    std::fs::write(dir.join("main.dream"), "fn twice(f: fn()) { f(); f() }\ntest \"both\" {\n    let n = 3\n    twice(|| { expect n == 4 })\n    panic(\"the end\")\n}\nfn main() {}\n").unwrap();
+    for mode in modes(&["--debug", "--release"]) {
+        let run = dream(&dir, &["test", "main.dream", &mode]);
+        let shown = String::from_utf8_lossy(&run.stderr);
+        assert!(!run.status.success() && shown.matches("expected n == 4").count() == 2 && shown.contains("the end") && shown.contains("0 passed, 1 failed"), "{mode}: {shown}");
+    }
+}

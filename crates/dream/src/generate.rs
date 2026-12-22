@@ -24,7 +24,7 @@ pub fn check_target(o: &Options) -> Result<(), String> {
     if target.arch == Arch::A64 && o.validate {
         return Err(format!("`--validate` does not know the machine code of {target} yet"));
     }
-    let runs = matches!(o.command, Command::Run | Command::Test | Command::Bench) || o.run;
+    let runs = matches!(o.command, Command::Run | Command::Test | Command::Bench) && !o.no_run || o.run;
     if runs && target != Target::host() {
         return Err(format!("programs for {target} do not run on this machine ({}); `dream build --target={target}` writes one", Target::host()));
     }

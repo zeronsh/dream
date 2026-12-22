@@ -122,7 +122,7 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
     diagnostics::summarize();
     match (result?, o.command) {
         (Built::Program(program), Command::Bench) => bench::run(&program.path, &o.program_args),
-        (Built::Program(program), Command::Run | Command::Test) => debugger::run(o, &program.path),
+        (Built::Program(program), Command::Run | Command::Test) if !o.no_run => debugger::run(o, &program.path),
         (Built::Counted(status), _) => Ok(status),
         (Built::Nothing, _) => Ok(ExitCode::from(if diagnostics::found_internal_error() { EXIT_INTERNAL } else { EXIT_FAILURE })),
         _ => Ok(ExitCode::SUCCESS),

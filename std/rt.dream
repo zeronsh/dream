@@ -271,7 +271,10 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
             let end = end_of_file(logs[w])
             for i in 0..names.len {
                 let place = all.logs.add(i * 3)
-                if all.status.add(i).load() == TEST_RUNNING && place.load() == logs[w] {
+                let state = all.status.add(i).load()
+                let unfinished =
+                    state == TEST_RUNNING || state == TEST_FAILED && place.add(2).load() == 0
+                if unfinished && place.load() == logs[w] {
                     all.status.add(i).store(TEST_FAILED)
                     place.add(2).store(end)
                 }

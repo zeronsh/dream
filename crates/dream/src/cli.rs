@@ -149,6 +149,7 @@ pub struct Options {
     pub output: Option<PathBuf>,
     pub emit: Vec<Emit>,
     pub run: bool,
+    pub no_run: bool,
     pub jobs: Option<usize>,
     pub time: bool,
     pub debug_info: Option<bool>,
@@ -228,6 +229,7 @@ const MORE_OPTIONS: &str = "more options:
                     which only a wrong `assume` or a bug of the compiler can cause (exit status 102)
   --fast --opt --interp   for `ir`: the debug backend, the optimizer and optimizing backend, or the interpreter
   --run             for `ir`: run the program after building it
+  --no-run          for `test`: only build the program that runs the tests, also for another machine
 ";
 const EXIT_STATUS: &str = "exit status:
   0    success
@@ -332,6 +334,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         output: None,
         emit: vec![],
         run: false,
+        no_run: false,
         jobs: None,
         time: false,
         debug_info: None,
@@ -430,6 +433,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             }
             "-h" | "--help" => return Ok(Request::Print(help_for(command))),
             "--run" => o.run = true,
+            "--no-run" if command == Command::Test => o.no_run = true,
             "--time" => o.time = true,
             "-g" => o.debug_info = Some(true),
             "--no-debug" => o.debug_info = Some(false),

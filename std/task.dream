@@ -1589,13 +1589,15 @@ test "operations that never wait take one turn for each of a task that gives way
     l.change(|mut s| s.prefers_epoll = true)
     l.change(|mut s| s.start_driver())
     let no_socket = l.peek().events as i32 - 1
+    let byte = [0u8]
+    let request = Request { code: SEND, fd: no_socket, at: slice_ptr(byte).address(), len: 1 }
     let refused = if on_macos() { -38 } else { -88 }
     let ended = Channel<bool>.new(1)
     let (operations, _) = Io.both(
         || {
             var n = 0
             while ended.len() == 0 {
-                expect perform(Request { code: SEND, fd: no_socket }) == refused
+                expect perform(request) == refused
                 n += 1
             }
             n
