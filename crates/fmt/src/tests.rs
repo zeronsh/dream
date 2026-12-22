@@ -99,6 +99,12 @@ fn spacing() {
 }
 
 #[test]
+fn a_signature_without_a_body_keeps_the_braces_of_its_patterns() {
+    becomes("{{}}fn t(p:p)->u requires p is J{o,..}implies o", "{{}}\n\nfn t(p: p) -> u\n    requires p is J { o, .. } implies o\n");
+    stays("trait T {\n    fn f(p: Op)\n        requires p is Jump { to } implies to > 0\n}\n");
+}
+
+#[test]
 fn text_is_never_touched() {
     stays("fn a() { f(r\"a  b\", b\"x\\n\", '\\'') }\n");
     becomes("fn a() {\nlet s = \"one\n  two {x}\n three\"\nb\n}\n", "fn a() {\n    let s = \"one\n  two {x}\n three\"\n    b\n}\n");

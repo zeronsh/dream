@@ -1,0 +1,27 @@
+enum Op {
+    Push(u32)
+    Jump { to: usize, back: bool }
+}
+
+trait Machine {
+    fn step(self, op: Op) -> usize
+        requires op is Jump { to, .. } implies to < 10
+}
+
+struct Plain { size: usize }
+
+impl Machine for Plain {
+    fn step(self, op: Op) -> usize {
+        match op {
+            Jump { to, back } => if back { self.size } else { to }
+            Push(n) => n as usize
+        }
+    }
+}
+
+fn main()
+    needs Out
+{
+    let m = Plain { size: 4 }
+    Out.println("{m.step(Jump { to: 3, back: false })} {m.step(Jump { to: 9, back: true })} {m.step(Push(70))}")
+}
