@@ -113,7 +113,9 @@ impl Engine {
                 if contract {
                     failures.push(Failure { obligation: ob.clone(), part, model });
                 }
-                break;
+                if !matches!(ob.why, Why::Law(_)) {
+                    break;
+                }
             }
         }
         failures

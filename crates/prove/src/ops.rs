@@ -887,6 +887,9 @@ impl<'p> Ops<'p> {
             let mark = self.side.len();
             let f = self.promise(def, targs, args, r);
             self.side.truncate(mark);
+            let path = if self.proving == Some(def) { self.path.clone() } else { vec![] };
+            let path = self.ar.and(&path);
+            let f = self.ar.implies(path, f);
             self.fact(f);
         }
         r

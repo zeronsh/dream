@@ -44,3 +44,6 @@
 265: E0706 cannot prove this `assert`, and it cannot be checked at runtime
 265: open assert
 277: E0700 cannot prove what `lent_and_changed_later` requires
+282: law open
+284: E0704 cannot prove this law
+290: E0701 cannot prove this `ensures`

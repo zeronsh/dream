@@ -276,3 +276,18 @@ fn changed_by_a_later_argument() -> usize {
     var i = 0
     lent_and_changed_later(mut i, { i = 9; 1 })
 }
+
+ghost fn up_to(n: i64) -> i64 { if n <= 0 { 0 } else { up_to(n - 1) + n } }
+
+law first_half_by_induction {
+    any n: i64
+    up_to(n) >= 0 && up_to(n) == 5
+}
+
+struct Tree { kids: Vec<Tree> }
+
+ghost fn leaf_by_a_child_it_lacks(t: Tree) -> i64
+    ensures result == 7
+{
+    if t.kids.len > 0 { leaf_by_a_child_it_lacks(t.kids[0]) } else { 0 }
+}

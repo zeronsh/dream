@@ -304,6 +304,7 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<F
             !valid(engine, o, &facts, f.part)
         });
     }
+    failures.dedup_by(|b, a| matches!(a.obligation.why, Why::Law(_)) && a.obligation.why == b.obligation.why);
     let mut shapes: Vec<LawShape> = vec![];
     for (e, span) in stated {
         if !failures.iter().any(|f| f.obligation.why == Why::Law(span))
