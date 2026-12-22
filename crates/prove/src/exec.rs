@@ -1379,7 +1379,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
         }
         let info = self.o.sh.info(def);
-        if !info.deterministic {
+        if !info.deterministic || !self.o.runs(def, targs) {
             return self.o.fresh(ty, sym::EMPTY);
         }
         if let Some((t, im)) = self.o.sh.comparison_impl(def)

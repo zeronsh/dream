@@ -905,9 +905,20 @@ impl<'p> Ops<'p> {
         self.order(t, true)?;
         Some(self.ordered(op, a[0], a[1], t))
     }
+    pub fn runs(&self, def: DefId, targs: Tys) -> bool {
+        let p = self.sh.p;
+        let (parent, name) = (p.defs[def].parent, p.defs[def].name);
+        if p.services.contains_key(&parent) {
+            return false;
+        }
+        let Some(t) = p.traits.get(&parent) else { return true };
+        let n = t.generics.params.len();
+        let found = resolve::find_impl_in(p, &self.bounds, parent, self.bare(targs[0]), intern_tys(&targs[1..n]), 0);
+        found.is_some_and(|(im, _)| !p.impls[&im].methods.contains_key(&name))
+    }
     pub fn inline(&mut self, def: DefId, targs: Tys, args: &[T]) -> Option<T> {
         let info = self.sh.info(def);
-        if !info.inline || info.recursive || self.depth >= INLINE_DEPTH {
+        if !info.inline || info.recursive || self.depth >= INLINE_DEPTH || !self.runs(def, targs) {
             return None;
         }
         let (v, ok) = self.open(def, targs, args);
@@ -969,7 +980,7 @@ impl Unfold for Unfolder<'_, '_> {
         let Key::Fn(def, targs) = *self.ops.keys.get((ar.payload(app) as usize).checked_sub(16)?)? else { return None };
         let sig = self.sh.p.fns.get(&def)?;
         let info = self.sh.info(def);
-        if !info.recursive || !info.deterministic || !crate::law::terminates(self.sh, def) {
+        if !info.recursive || !info.deterministic || !crate::law::terminates(self.sh, def) || !self.ops.runs(def, targs) {
             return None;
         }
         let args = ar.args(app).to_vec();

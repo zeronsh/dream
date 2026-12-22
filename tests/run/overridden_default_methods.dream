@@ -1,0 +1,39 @@
+trait Sized {
+    fn big(self) -> bool { false }
+    fn at(self) -> usize { 1 }
+    fn down(self, n: usize) -> usize { if n == 0 { self.at() } else { self.down(n - 1) } }
+    fn twice(self) -> usize { self.at() * 2 }
+}
+
+impl Sized for i64 {}
+
+impl Sized for u8 {
+    fn big(self) -> bool { true }
+    fn at(self) -> usize { 9 }
+}
+
+impl Sized for bool {
+    fn down(self, n: usize) -> usize { 12 }
+}
+
+struct Pair<A> { a: A }
+
+impl<A: Sized> Sized for Pair<A> {
+    fn at(self) -> usize { self.a.at() }
+}
+
+fn chosen<T: Sized>(v: T) -> i32 { if v.big() { 1 } else { 2 } }
+
+fn index<T: Sized>(v: T, xs: [i32; 4]) -> i32 { xs[v.at()] }
+fn double<T: Sized>(v: T, xs: [i32; 4]) -> i32 { xs[v.twice()] }
+fn deep<T: Sized>(v: T, xs: [i32; 4]) -> i32 { xs[v.down(0)] }
+fn within<T: Sized>(v: Pair<T>, xs: [i32; 4]) -> i32 { xs[v.at()] }
+
+fn main()
+    needs Out
+{
+    let xs = [1, 2, 3, 4]
+    Out.println("{chosen<i64>(1)} {chosen<u8>(1)}")
+    Out.println("{index<i64>(1, xs)} {double<i64>(1, xs)} {deep<i64>(1, xs)} {within(Pair<i64> { a: 1 }, xs)}")
+    Out.println("{index<u8>(1, xs)}")
+}
