@@ -223,6 +223,7 @@ pub fn spaced(toks: &[Token], roles: &[Role], i: usize) -> bool {
     let operand = (ends_operand(p.kind) || keyword_as_name(toks, i - 1) || was == Role::AngleClose) && was != Role::Word;
     match t.kind {
         _ if role == Role::AngleOpen => return false,
+        Pipe if role == Role::PipeClose && was == Role::PipeOpen => return true,
         _ if matches!(role, Role::AngleClose | Role::ImplClose | Role::PipeClose) && t.kind != PipePipe => return false,
         Comma | Semi | RParen | RBracket | Question | Colon => return false,
         Dot if p.kind == Int && toks[i + 1].kind == Int && (i < 2 || toks[i - 2].kind != Dot) => return true,
