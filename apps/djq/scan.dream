@@ -1,4 +1,5 @@
 use number.{double_of, parse_number}
+use std.alloc.Heap as Pages
 use std.simd.scan
 use strict.{decode_text, is_blank}
 use value.{FALSE, hash_bytes, Heap, NULL, TAG_RAW, TAG_WINDOW, TRUE, tag}
@@ -295,6 +296,11 @@ impl Scanner {
         at = past_blanks(b, end)?
         if b[at] != b':' { fail Odd }
         at = past_blanks(b, at + 1)?
+        let known = self.known_after(m, b[from..at])
+        if known != NONE {
+            h.text.truncate(mark)
+            return Met { member: known, at }
+        }
         let is_tight = at == from + 1 + (end - start) + 1
         if !is_tight { self.is_tight = false }
         let made = self.learn(b[from..at], m, want, mark, mut h)
@@ -308,6 +314,21 @@ impl Scanner {
         self.key = h.text_value(mark)
         self.want = self.wanted(want, self.key, h)
         Met { member: ANONYMOUS, at }
+    }
+
+    fn known_after(self, m: u32, segment: [u8]) -> u32 {
+        if segment.len > WIDE { return NONE }
+        var at = self.members[m as usize].next
+        while at != NONE {
+            let from = at as usize * WIDE
+            if self.members[at as usize].len as usize == segment.len &&
+                self.heads[from..from + segment.len] == segment
+            {
+                return at
+            }
+            at = self.members[at as usize].sibling
+        }
+        NONE
     }
 
     fn wanted(self, want: u32, key: u64, h: Heap) -> u32 {
@@ -959,4 +980,18 @@ fn escape_end(b: [u8], at: usize) -> (usize, bool)
         }
         _ => fail Odd
     }
+}
+
+test "a key at the end of the window is learned once" {
+    provide Alloc = Pages {}
+    var h = Heap {}
+    var s = Scanner { root: FULL }
+    s.prepare(mut h)
+    for i in 0..2000usize {
+        let line: String = "\{\"a\":{i % 10},\"b\":[1]\}\n"
+        defer line.free()
+        let (v, end) = s.next(line.bytes(), 0, mut h, false) else { panic("a record was refused") }
+        expect end == line.len && h.len(v) == 2
+    }
+    expect s.members.len < 10
 }
