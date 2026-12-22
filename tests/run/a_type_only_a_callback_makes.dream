@@ -1,0 +1,16 @@
+fn refilled<A: Copy>(first: A, make: fn() -> A) -> Vec<A>
+    needs Alloc
+{
+    var all: Vec<A> = [first, make()]
+    all = all.windows(1).map(|_| first).collect()
+    all = all.windows(1).map(|w| w.first() else { make() }).collect()
+    all.push(make())
+    move all
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let word = "made".to_string()
+    Out.println("{refilled("given", || word.as_str()):?} {refilled(1, || 2):?}")
+}

@@ -95,6 +95,7 @@ pub struct Flow {
     pub callbacks: Vec<Option<Callback>>,
     pub wraps: u32,
     pub fresh: u64,
+    pub built: u64,
     pub hands_out: bool,
     pub places_as_views: bool,
     pub refs: u32,
@@ -446,10 +447,10 @@ impl Builder<'_> {
                 Some(Callback { params: vec![Argument { explicit: 0b111, from: open }; ft.params.len()], body: Box::new(self.of_callback(ft, generics)) })
             });
             let callbacks = callbacks.collect();
-            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, fresh: !0, hands_out: false, places_as_views: true, refs: !0, unnamed: 0 };
+            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, refs: !0, unnamed: 0 };
         }
         if generics.params.is_empty() && sig.handler.is_none() && self.carries_nothing(sig) {
-            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, hands_out: false, places_as_views: false, refs: 0, unnamed: 0 };
+            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, built: 0, hands_out: false, places_as_views: false, refs: 0, unnamed: 0 };
         }
         let mut cx = self.context(generics);
         let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.clone()));
@@ -524,8 +525,8 @@ impl Builder<'_> {
         let opaque = |s: &Shape| s.explicit == 0 && !s.wraps && s.generics() != 0 && s.generics() & !sealed_in == 0;
         let unnamed = shapes.iter().enumerate().take(MAX_PARAMS).filter(|(_, s)| opaque(s)).fold(0u32, |a, (i, _)| a | 1 << i);
         let opaque = bits(unnamed as u64).fold(0, |a, i| a | source(i, OWNED) | source(i, DEEP));
-        let mut fresh = 0;
-        let generic: Vec<Sink> = (0..generics.params.len()).map(|g| generic_sink(g, &cx, &shapes, all, sig.ambient, &mut fresh)).collect();
+        let mut made = Made::default();
+        let generic: Vec<Sink> = (0..generics.params.len()).map(|g| generic_sink(g, &cx, &shapes, all, sig.ambient, &mut made)).collect();
         let sink = |s: &Shape, own: Option<usize>, unable: [Sources; 3], shares: bool| -> Sink {
             let explicit = |slot: usize| match own {
                 Some(i) if slot == OWNED && s.top != 0 => source(i, OWNED) | handed_over,
@@ -644,7 +645,7 @@ impl Builder<'_> {
             }));
         }
         let wraps = shapes.iter().enumerate().fold(0, |a, (i, s)| a | (s.wraps as u32) << i);
-        Flow { result, error, item, params, callbacks, wraps, fresh, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), refs, unnamed }
+        Flow { result, error, item, params, callbacks, wraps, fresh: made.fresh, built: made.built, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), refs, unnamed }
     }
 }
 
@@ -662,7 +663,13 @@ pub fn callback_type(t: Ty, generics: &Generics) -> Option<&'static FnTy> {
     }
 }
 
-fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, ambient: Sources, fresh: &mut u64) -> Sink {
+#[derive(Default)]
+struct Made {
+    fresh: u64,
+    built: u64,
+}
+
+fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, ambient: Sources, made: &mut Made) -> Sink {
     let everything = [all & REGIONS, all & !PLACES, all & !PLACES];
     if g >= 64 {
         return everything;
@@ -681,9 +688,10 @@ fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, ambient:
         }
     }
     if need.explicit || need.callee != 0 {
-        *fresh |= 1 << g;
+        made.fresh |= 1 << g;
     }
     if need.explicit {
+        made.built |= 1 << g;
         return everything;
     }
     let mut r = [need.callee & ALL_OWNED, need.callee & !ALL_OWNED, need.callee & !ALL_OWNED];
@@ -811,7 +819,8 @@ impl<'p> Flows<'p> {
             let mut builder = Builder { p, props };
             let mut flow = builder.of_fn(p.sig(contract), handler, allocates);
             if contract != d {
-                flow.fresh = builder.of_fn(p.sig(d), None, false).fresh;
+                let own = builder.of_fn(p.sig(d), None, false);
+                (flow.fresh, flow.built) = (own.fresh, own.built);
             }
             Box::new(flow)
         })

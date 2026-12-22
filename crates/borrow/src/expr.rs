@@ -953,8 +953,8 @@ impl<'a> Checker<'a> {
         Val { top, deep, ..v }
     }
     fn may_view_anything(&self, open: &[Ty]) -> bool {
-        let fresh = self.flow.map_or(!0, |f| f.fresh);
-        open.iter().any(|t| !matches!(t.kind(), TyKind::Param(i, _) if i < 64 && fresh >> i & 1 == 0))
+        let built = self.flow.map_or(!0, |f| f.built);
+        open.iter().any(|t| !matches!(t.kind(), TyKind::Param(i, _) if i < 64 && built >> i & 1 == 0))
     }
     fn supplying(&mut self, from: Set, wanted: &[Ty], open: &[Ty]) -> Set {
         if self.may_view_anything(open) {
