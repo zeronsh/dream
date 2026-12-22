@@ -48,7 +48,7 @@ const BROKEN_BY_HAND: &[Broken] = &[
 
 const BROKEN_BY_RULES: &[Broken] = &[
     ("                        $if r.kid.contains(v) { n.loose = true }\n                    }\n                }\n            } else {", "                    }\n                }\n            } else {", "place_at("),
-    ("                        $for w in r.readers(u, \"u\", false) { n.$(r.id(\"stale_\", w, \"\")) = true }\n", "", "`n.size == size_of(n.style, n.totals)`"),
+    ("                        $for w in r.readers(u, \"u\", false) { n.$(r.id(\"stale_\", w, \"\")) = true }\n", "", "n.made_size == old(n).made_size + one("),
     ("n.kids[i].loose || n.kids[i].loose_below || n.kids[i].place != next", "n.kids[i].loose || n.kids[i].loose_below", "`n.kids[k].place == place_at("),
     ("                        $for u in r.readers(v, \"u\", false) { n.$(r.id(\"stale_\", u, \"\")) = true }\n", "", "`n.totals == totals_in(n.style, n.kids)` unless `n.stale_totals`"),
     ("                            $for u in r.readers(v, \"f\", true) { n.$(r.id(\"stale_\", u, \"\")) = true }\n                            $if", "                            $if", "`n.totals == totals_in(n.style, n.kids)` unless `n.stale_totals`"),
@@ -82,6 +82,114 @@ fn a_broken_engine_is_not_proven() {
 #[test]
 fn a_macro_that_writes_a_broken_engine_is_not_believed() {
     not_proven("rules", by_rules(), BROKEN_BY_RULES);
+}
+
+const BOX: &str = "\
+use rules.layout
+
+@derive(Eq)
+struct Style { width: i64, gap: i64 }
+
+layout! {
+    Box {
+        style: Style
+        up total: i64 = 0, total + kid.size + style.gap
+        up size: i64 = total + style.width
+        run at: i64 = 0, at + kid.w
+        down w: i64 = w - total + kid.size
+        down x: i64 = at
+    }
+}
+
+fn leaf(width: i64) -> Box { Box.new(Style { width, gap: 1 }, []) }
+
+fn main()
+    needs Alloc, Out
+{
+    var all = BoxLayout.new(Box.new(Style { width: 2, gap: 3 }, [leaf(5), leaf(7)]), BoxPlace { w: 100, x: 0 })
+    all.update()
+    Out.println(\"{all.root.size} {all.root.kids[1].place.w} {all.root.kids[1].place.x}\")
+    all.change([0], SetStyle(Style { width: 6, gap: 1 }))
+    all.update()
+    Out.println(\"{all.root.size} {all.root.kids[1].place.w} {all.root.kids[1].place.x}\")
+}
+";
+
+const FOLDER: &str = "\
+use rules.layout
+
+layout! {
+    Folder {
+        bytes: i64
+        hidden: bool
+        up all: i64 = bytes, all + (if kid.hidden { 0 } else { kid.all })
+        up most: i64 = bytes, if kid.most > most { kid.most } else { most }
+        up mean: i64 = (all + most) / 2
+    }
+}
+
+fn file(bytes: i64) -> Folder { Folder.new(bytes, false, []) }
+
+fn main()
+    needs Alloc, Out
+{
+    let docs = Folder.new(1, false, [file(10), file(20)])
+    var all = FolderLayout.new(Folder.new(2, false, [move docs, file(40)]), Default.default())
+    all.update()
+    Out.println(\"{all.root.all} {all.root.most} {all.root.mean}\")
+    all.change([0, 1], SetBytes(50))
+    all.change([1], SetHidden(true))
+    all.change([0], Insert(0, file(5)))
+    all.update()
+    Out.println(\"{all.root.all} {all.root.most} {all.root.mean}\")
+}
+";
+
+const LINE: &str = "\
+use rules.layout
+
+layout! {
+    Line {
+        text: i64
+        run number: i64 = first, number + 1
+        down first: i64 = number * 100
+        down depth: i64 = depth + 1
+    }
+}
+
+fn line(text: i64) -> Line { Line.new(text, []) }
+
+fn main()
+    needs Alloc, Out
+{
+    var all = LineLayout.new(Line.new(0, [line(1), Line.new(2, [line(3), line(4)])]), Default.default())
+    all.update()
+    let last = all.root.kids[1].kids[1].place
+    Out.println(\"{last.first} {last.depth}\")
+    all.change([], Insert(0, line(5)))
+    all.update()
+    let last = all.root.kids[2].kids[1].place
+    Out.println(\"{last.first} {last.depth}\")
+}
+";
+
+#[test]
+fn an_engine_is_proven_for_quite_different_rules() {
+    let missed = ("            n.place = place\n", "", "n.place == place");
+    let stale = ("                        $for w in r.readers(u, \"u\", false) { n.$(r.id(\"stale_\", w, \"\")) = true }\n", "", "n.made_mean == old(n).made_mean + one(");
+    let wrong = ("ensures $t.laid_out(self.root, self.place) &&", "ensures 1 == 2 && $t.laid_out(self.root, self.place) &&", "1 == 2");
+    let rules = [("box", BOX, "20 89 87\n21 88 87\n", wrong), ("folder", FOLDER, "73 40 56\n68 50 59\n", stale), ("line", LINE, "10100 2\n20100 2\n", missed)];
+    let failed = par_map(rules.len(), 3, |i| {
+        let (name, main, printed, broken) = rules[i];
+        let files = vec![("rules.dream", example("layout/rules.dream")), ("main.dream", main.to_string())];
+        not_proven(name, files.clone(), &[broken]);
+        let folder = written(name, &files);
+        let (passed, told) = compiler(&["check", "--check-proofs", "--no-cache"], &folder);
+        let (ran, output) = compiler(&["run", "--check-facts"], &folder);
+        (!passed || !ran || output != printed).then(|| format!("{name}: {told}{output}"))
+    });
+    let failed: Vec<String> = failed.into_iter().flatten().collect();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 #[test]

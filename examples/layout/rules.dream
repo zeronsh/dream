@@ -175,6 +175,10 @@ comptime fn both(tests: [Code]) -> Code {
     quote { $for t in tests[..last] { $t && } $(tests[last]) }
 }
 
+comptime fn provided(tests: [Code]) -> Code {
+    if tests.len == 0 { Code.empty() } else { quote { $(both(tests)) implies } }
+}
+
 comptime fn either(tests: [Code]) -> Code {
     if tests.len == 0 { return quote { false } }
     let last = tests.len - 1
@@ -611,13 +615,14 @@ comptime fn reasons(
     out
 }
 
+comptime fn once(r: Rules, u: usize, a: Code, b: Code) -> Code {
+    quote {
+        $b.$(r.id("made_", u, "")) == $a.$(r.id("made_", u, "")) + $(r.made("", "")).one($(either(reasons(r, r.all[u].own, r.all[u].kid, r.id("stale_", u, ""), a, b))))
+    }
+}
+
 comptime fn counted(r: Rules, a: Code, b: Code) -> Code {
-    both(each(
-        r.ups,
-        |u| quote {
-            $b.$(r.id("made_", u, "")) == $a.$(r.id("made_", u, "")) + $(r.made("", "")).one($(either(reasons(r, r.all[u].own, r.all[u].kid, r.id("stale_", u, ""), a, b))))
-        }
-    ))
+    both(each(r.ups, |u| once(r, u, a, b)))
 }
 
 comptime fn pass_items(r: Rules) -> Code {
@@ -673,7 +678,7 @@ comptime fn engine_items(r: Rules) -> Code {
     let before = quote { old(n) }
     let of_n = r.parts(n, r.own)
     let seen_ups = r.among(r.seen, "u")
-    let quiet = |names: [usize]| both(each(names, |v| quote { !$(r.id("grew_", v, "")) }))
+    let quiet = |names: [usize]| provided(each(names, |v| quote { !$(r.id("grew_", v, "")) }))
     let same_ups = |mine: fn(usize) -> Code| quote { $for u in r.folds {
         assert $(mine(u)) $(r.up("", u, n, quote { n.kids })) == $(r.up("", u, n, quote { old(n).kids })) by $(r.call("same_", u, ""))($(r.parts(n, r.all[u].own)) n.kids, old(n).kids)
     } }
@@ -702,8 +707,9 @@ comptime fn engine_items(r: Rules) -> Code {
                     }
                 }
                 n.stale_below = false
-                $(same_ups(|u| quote { $(quiet(r.among(r.all[u].kid, "u"))) implies }))
-                assert $(quiet(r.among(r.kid, "u"))) implies $same_places
+                $for v in seen_ups { assert $(r.id("grew_", v, "")) == $(grew(r, v, before, n)) }
+                $(same_ups(|u| quote { $(quiet(r.among(r.all[u].kid, "u"))) }))
+                assert $(quiet(r.among(r.kid, "u"))) $same_places
                 $for v in seen_ups {
                     if $(r.id("grew_", v, "")) {
                         $for u in r.readers(v, "f", true) { n.$(r.id("stale_", u, "")) = true }
@@ -724,7 +730,9 @@ comptime fn engine_items(r: Rules) -> Code {
                         $if r.own.contains(u) { n.loose = true }
                     }
                 }
+                assert $(once(r, u, before, n))
             }
+            assert forall i in 0..n.kids.len: $t.up_pass(old(n).kids[i], n.kids[i])
         }
 
         fn arrange(mut n: $t, place: $place)
@@ -922,7 +930,7 @@ comptime fn edit_items(r: Rules) -> Code {
     let of_n = r.parts(n, r.own)
     let seen = r.among(r.seen, "i")
     let unseen =
-        |names: [usize]| both(each(r.among(names, "i"), |v| quote { !$(r.id("seen_", v, "")) }))
+        |names: [usize]| provided(each(r.among(names, "i"), |v| quote { !$(r.id("seen_", v, "")) }))
     let is_set = |v: usize| quote { change is $(setter(r, v))(_) }
     let restructured = quote {
         $for u in r.folds { n.$(r.id("stale_", u, "")) = true }
@@ -949,9 +957,9 @@ comptime fn edit_items(r: Rules) -> Code {
                     $t.change(mut n.kids[i], path[1..], move change)
                     assert $t.marks_in(n.kids) == $t.marks_in(old(n).kids) - $t.marks(old(n).kids[i]) + $t.marks(n.kids[i]) by $t.one_kid(old(n).kids, n.kids, i)
                     $for u in r.folds {
-                        assert $(unseen(r.all[u].kid)) implies $(r.up("", u, n, quote { n.kids })) == $(r.up("", u, n, quote { old(n).kids })) by $(r.call("same_", u, ""))($(r.parts(n, r.all[u].own)) n.kids, old(n).kids)
+                        assert $(unseen(r.all[u].kid)) $(r.up("", u, n, quote { n.kids })) == $(r.up("", u, n, quote { old(n).kids })) by $(r.call("same_", u, ""))($(r.parts(n, r.all[u].own)) n.kids, old(n).kids)
                     }
-                    assert $(unseen(r.kid)) implies (forall i in 0..n.kids.len: $t.place_at($of_n n.kids, i) == $t.place_at($of_n old(n).kids, i)) by $t.same_places($of_n n.kids, old(n).kids)
+                    assert $(unseen(r.kid)) (forall i in 0..n.kids.len: $t.place_at($of_n n.kids, i) == $t.place_at($of_n old(n).kids, i)) by $t.same_places($of_n n.kids, old(n).kids)
                     n.stale_below = true
                     n.loose_below = true
                     $for v in seen {
