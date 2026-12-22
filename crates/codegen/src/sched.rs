@@ -28,9 +28,10 @@ pub fn schedule<M: Machine>(f: &mut MFunc<M>, fl: &Flow, live: &Live, pressure: 
     let nv = f.vregs.len();
     let mut s = Scheduler { stamp: vec![0; nv], epoch: 0, def_unit: vec![u32::MAX; nv], out: vec![] };
     let mut changed = false;
+    let most = f.pressure();
     for b in f.blocks.ids() {
         let p = pressure.block[b.0 as usize];
-        let relieved = (p[0] > M::PRESSURE[0] || p[1] > M::PRESSURE[1]) && s.relieve(f, live, b, p);
+        let relieved = (0..CLASSES).any(|c| p[c] > most[c]) && s.relieve(f, live, b, p);
         changed |= relieved;
         if !relieved && (fl.depth(b) > 0 || f.blocks[b].freq >= 0.9) {
             changed |= s.balance(f, live, b, p, cpu);
@@ -174,6 +175,7 @@ impl<M: Machine> Scheduler<M> {
     }
 
     fn balance(&mut self, f: &mut MFunc<M>, live: &Live, b: MBlock, before: [u32; CLASSES], cpu: &Cpu) -> bool {
+        let most = f.pressure();
         let range = f.blocks[b].insts.clone();
         let insts = &f.insts[range.start as usize..range.end as usize];
         if !BALANCED_BLOCK.contains(&insts.len()) || insts.iter().any(|i| i.op.is_call() || i.op == M::Op::SYSCALL) {
@@ -210,7 +212,7 @@ impl<M: Machine> Scheduler<M> {
                 now[f.class(l) as usize] += 1;
             }
         }
-        let limit: [i32; CLASSES] = std::array::from_fn(|c| M::PRESSURE[c].max(before[c]) as i32);
+        let limit: [i32; CLASSES] = std::array::from_fn(|c| most[c].max(before[c]) as i32);
         let mut starts = vec![0u32; n];
         let mut ready: Vec<u32> = (0..n as u32).filter(|u| left[*u as usize] == 0).collect();
         let (mut order, mut cycle, mut room) = (Vec::with_capacity(insts.len()), 0u32, cpu.dispatch);
@@ -264,7 +266,7 @@ impl<M: Machine> Scheduler<M> {
         self.out.clear();
         self.out.extend(order.iter().map(|i| insts[*i as usize]));
         let after = self.peak(f, live, b, &order, range.start);
-        if (f.classes()).any(|c| after[c] > M::PRESSURE[c].max(before[c])) || time(&body.reordered(&order)) > time(&body) {
+        if (f.classes()).any(|c| after[c] > most[c].max(before[c])) || time(&body.reordered(&order)) > time(&body) {
             return false;
         }
         f.insts[range.start as usize..range.end as usize].copy_from_slice(&self.out);
@@ -312,6 +314,7 @@ impl<M: Machine> Scheduler<M> {
     }
 
     fn relieve(&mut self, f: &mut MFunc<M>, live: &Live, b: MBlock, before: [u32; CLASSES]) -> bool {
+        let most = f.pressure();
         let range = f.blocks[b].insts.clone();
         let insts = &f.insts[range.start as usize..range.end as usize];
         if insts.len() < 4 || insts.len() > LARGEST_BLOCK {
@@ -332,7 +335,7 @@ impl<M: Machine> Scheduler<M> {
         let mut max = now;
         let mut ready = vec![n as u32 - 1];
         let mut order = Vec::with_capacity(n);
-        let tight: [bool; CLASSES] = std::array::from_fn(|c| before[c] > M::PRESSURE[c]);
+        let tight: [bool; CLASSES] = std::array::from_fn(|c| before[c] > most[c]);
         let mut fresh: Vec<VReg> = vec![];
         while !ready.is_empty() {
             let mut best: Option<((i32, bool, i64), usize)> = None;
@@ -371,7 +374,7 @@ impl<M: Machine> Scheduler<M> {
                 }
             }
         }
-        let over = |p: [u32; CLASSES]| (f.classes()).map(|c| p[c].saturating_sub(M::PRESSURE[c])).sum::<u32>();
+        let over = |p: [u32; CLASSES]| (f.classes()).map(|c| p[c].saturating_sub(most[c])).sum::<u32>();
         if over(max) >= over(before) {
             return false;
         }

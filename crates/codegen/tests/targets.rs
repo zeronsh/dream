@@ -9,6 +9,7 @@ use dream_interp::fuzz::{Config, generate};
 use dream_ir::parse::parse_module;
 use dream_ir::{BinOp, FuncId, Module};
 use dream_opt::{Opts, optimize};
+use std::cmp::Ordering;
 use std::process::Command;
 
 const BEYOND_AVX2: [&str; 10] = ["zmm", "{k", "vprol", "vpror", "vpternlog", "vpmullq", "vpsraq", "vpopcnt", "vpabsq", "vpsravw"];
@@ -103,6 +104,32 @@ fn masked_operations() -> Module {
         for f in picks {
             add(&ty, &format!("  v9 = shuffle v1, v2, x{}\n", hex(f)));
         }
+        let run = |from: u32, n: u32| (from..from + n).map(|k| format!("{k:02x}")).collect::<String>();
+        let (half, bits) = (lanes / 2, one[1..].parse::<u32>().unwrap());
+        for (from, n) in [(0, half), (half, half), (half / 2, half), (lanes / 4, lanes / 4), (lanes + half, half), (lanes - 2, 2)] {
+            for to in [8, 16, 32, 64].into_iter().filter(|to| to * n >= 128 && to * n <= 512) {
+                let take = format!("  v4 = cmp.slt v1, v3\n  v5 = cmp.ne v2, v3\n  v6 = shuffle v4, v5, x{}\n", run(from, n));
+                let mask = match to.cmp(&bits) {
+                    Ordering::Less => format!("  v7 = trunc.i{to}x{n} v6\n"),
+                    Ordering::Equal => "  v80 = not v6\n  v7 = not v80\n".into(),
+                    Ordering::Greater => format!("  v7 = sext.i{to}x{n} v6\n"),
+                };
+                let loads = format!("  v20 = load.i{to}x{n} v0 + 3 align 1\n  v21 = load.i{to}x{n} v0 + 40 align 1\n");
+                add(&ty, &format!("{take}{mask}{loads}  v22 = add v20, v21\n  v9 = select v7, v22, v20\n"));
+                add(&ty, &format!("{take}{mask}  v9 = maskload.i{to}x{n} v7, v0 + 8 align 1\n"));
+            }
+        }
+        for flip in [false, true] {
+            let (x, y) = if flip { ("v8", "v7") } else { ("v7", "v8") };
+            let parts = format!("  v4 = shuffle v1, v1, x{}\n  v5 = shuffle v3, v3, x{}\n  v6 = shuffle v2, v2, x{}\n", run(0, half), run(half, half), run(0, half));
+            add(&ty, &format!("{parts}  v7 = cmp.slt v4, v5\n  v8 = cmp.ugt v6, v5\n  v10 = shuffle {x}, {y}, x{}\n  v11 = sub v1, v2\n  v9 = select v10, v11, v3\n", run(0, lanes)));
+        }
+    }
+    for from in [0, 4, 8] {
+        let half = (from..from + 8).map(|k| format!("{k:02x}")).collect::<String>();
+        let take = format!("  v4 = cmp.slt v1, v3\n  v5 = shuffle v4, v4, x{half}\n");
+        add("i8x16", &format!("{take}  v6 = maskload.i8x8 v5, v0 + 8 align 1\n  v7 = load.i8x8 v0 + 16 align 1\n  v9 = add v6, v7\n"));
+        add("i8x16", &format!("{take}  v7 = load.i8x8 v0 + 16 align 1\n  maskstore v7, v5, v0 + 70 align 1\n  v9 = and v7, v5\n"));
     }
     parse_module(&text).unwrap()
 }
@@ -160,6 +187,50 @@ fn no_cpu_gets_instructions_it_does_not_have() {
         for (what, feature) in ONLY_WITH {
             assert!(cpu.features.has(feature) == text.contains(what), "{name} {what}");
         }
+    }
+}
+
+fn listing(what: &str, cpu: &str, text: &str) -> Option<String> {
+    let m = parse_module(text).unwrap();
+    let code = compile_all(&m, Cpu::named(cpu).unwrap(), 0);
+    disassembly(&format!("{what}-{cpu}"), &code[0].as_ref().unwrap().bytes)
+}
+
+#[test]
+fn halves_of_a_mask_stay_in_mask_registers() {
+    let (low, high, both) = ("x0001020304050607", "x08090a0b0c0d0e0f", "x000102030405060708090a0b0c0d0e0f");
+    let halved = format!("func @f(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.i32x16 v0 + 0 align 4\n  v2 = load.i32x16 v0 + 64 align 4\n  v3 = cmp.slt v1, v2\n  v4 = shuffle v3, v3, {low}\n  v5 = shuffle v3, v3, {high}\n  v6 = sext.i64x8 v4\n  v7 = sext.i64x8 v5\n  v8 = load.i64x8 v0 + 128 align 8\n  v9 = load.i64x8 v0 + 192 align 8\n  v10 = select v6, v8, v9\n  v11 = select v7, v9, v8\n  store v10, v0 + 0 align 8\n  store v11, v0 + 64 align 8\n  v12 = iconst.i64 0\n  ret v12\n}}\n");
+    let joined = format!("func @f(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.i64x8 v0 + 0 align 8\n  v2 = load.i64x8 v0 + 64 align 8\n  v3 = cmp.slt v1, v2\n  v4 = cmp.eq v1, v2\n  v5 = trunc.i32x8 v3\n  v6 = trunc.i32x8 v4\n  v7 = shuffle v5, v6, {both}\n  v8 = load.i32x16 v0 + 128 align 4\n  v9 = load.i32x16 v0 + 192 align 4\n  v10 = select v7, v8, v9\n  store v10, v0 + 0 align 4\n  v11 = iconst.i64 0\n  ret v11\n}}\n");
+    let part = |k: usize, half: &str, narrow: bool| {
+        let masked = if narrow { "  vK4 = and vK1, vK2\n  vK5 = sext.i64x8 vK4\n" } else { "  vK3 = sext.i64x8 vK2\n  vK4 = sext.i64x8 vK1\n  vK5 = and vK4, vK3\n" };
+        let at = 128 + 64 * k;
+        let lines = format!("  vK1 = load.i32x8 v0 + {} align 4\n  vK2 = shuffle v3, v3, {half}\n{masked}  vK6 = load.i64x8 v0 + {at} align 8\n  vK7 = add vK6, vK5\n  store vK7, v0 + {at} align 8\n", 32 * k);
+        lines.replace('K', &(k + 2).to_string())
+    };
+    let added = |narrow: bool| {
+        let parts = part(0, low, narrow) + &part(1, high, narrow);
+        format!("func @f(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.i32x16 v0 + 0 align 4\n  v2 = load.i32x16 v0 + 64 align 4\n  v3 = cmp.eq v1, v2\n{parts}  v12 = iconst.i64 0\n  ret v12\n}}\n")
+    };
+    for (text, needed, most) in [(&halved, "kshiftr", 1), (&joined, "kunpck", 1), (&added(true), "kshiftr", 1), (&added(false), "kshiftr", 1)] {
+        for cpu in ["znver4", "znver5", "cascadelake", "sapphirerapids"] {
+            let Some(code) = listing("halves", cpu, text) else { return };
+            assert_eq!(code.matches(needed).count(), most, "{cpu}\n{code}");
+            for away in ["vpmovm2", "2m ", "vextracti", "vinserti", "vpand", "kmov"].into_iter().chain((needed == "kunpck" || text == &halved).then_some("vpmovsx")) {
+                assert!(!code.contains(away), "{cpu} {away}\n{code}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_instruction_that_reaches_16_registers_leaves_the_others_to_the_rest() {
+    let n = 24;
+    let loads: String = (0..n).map(|k| format!("  v{} = load.i32x16 v0 + {} align 4\n", 10 + k, 64 * k)).collect();
+    let sums: String = (0..n).map(|k| format!("  v{} = mul v{}, v{}\n  store v{}, v0 + {} align 4\n", 50 + k, 10 + k, 10 + (k + 7) % n, 50 + k, 64 * k)).collect();
+    let text = format!("func @f(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.f64 v0 + 0 align 8\n  v2 = load.f64 v0 + 8 align 8\n  v3 = fptosi.i32 v1\n  v4 = fptosi.i32 v2\n{loads}{sums}  store v3, v0 + 0 align 4\n  store v4, v0 + 8 align 4\n  v6 = iconst.i64 0\n  ret v6\n}}\n");
+    for cpu in ["znver4", "znver5", "cascadelake", "sapphirerapids"] {
+        let Some(code) = listing("scalar", cpu, &text) else { return };
+        assert!(code.contains("vcmp") && code.contains("zmm20") && !code.contains("[rsp"), "{cpu}\n{code}");
     }
 }
 

@@ -1,4 +1,4 @@
-use dream_base::{IndexVec, List, Pool, Span, newtype_index};
+use dream_base::{BitSet, IndexVec, List, Pool, Span, newtype_index};
 use dream_ir::{FuncId, GlobalId, TrapCode};
 
 pub use crate::machine::{Machine, Place, Operation, Reg, RegSet};
@@ -235,6 +235,7 @@ pub struct MFunc<M: Machine> {
     pub ctx: Option<VReg>,
     pub fallible: bool,
     pub wide: bool,
+    pub low: BitSet,
 }
 impl<M: Machine> MFunc<M> {
     pub fn vreg(&mut self, class: Class, bytes: u8) -> VReg {
@@ -245,6 +246,20 @@ impl<M: Machine> MFunc<M> {
     }
     pub fn class(&self, v: VReg) -> Class {
         self.vregs[v].class
+    }
+    pub fn registers(&self, v: VReg) -> RegSet {
+        let all = M::registers(self.class(v));
+        if self.low.contains(v.0 as usize) { all.minus(M::HIGH_VECS) } else { all }
+    }
+    pub fn low_registers(&self) -> BitSet {
+        let mut low = BitSet::new(self.vregs.len());
+        for i in self.insts.iter().filter(|i| !M::reaches_high_registers(i)) {
+            self.opnds(i).iter().for_each(|o| _ = low.insert(o.v.0 as usize));
+        }
+        low
+    }
+    pub fn pressure(&self) -> [u32; CLASSES] {
+        if self.wide { M::WIDE_PRESSURE } else { M::PRESSURE }
     }
     pub fn remat(&self, v: VReg) -> Option<Remat> {
         self.remats.get(self.vregs[v].remat as usize).copied()

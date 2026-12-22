@@ -4,6 +4,7 @@ use dream_ir::*;
 use dream_x64::abi::Reg;
 use dream_x64::decode::{Arg, Decoded, Op};
 use dream_x64::{Masking, Vop, vop::*};
+use std::cmp::Ordering;
 
 fn lane(o: Vop) -> Option<Type> {
     if matches!(o, VPUNPCKLDQ | VPUNPCKHDQ | VCVTPS2DQ | VCVTTPS2DQ | VCVTTPD2DQ | VCVTPD2DQ) {
@@ -142,7 +143,11 @@ impl Lifter<'_> {
 
     fn fits(&mut self, m: Value, ty: Type) -> Value {
         let to = Type::int_of_bytes(ty.bytes()).vec(self.f.ty(m).lanes());
-        if self.f.ty(m) == to { m } else { self.cast(CastOp::Sext, to, m) }
+        match self.f.ty(m).bytes().cmp(&to.bytes()) {
+            Ordering::Equal => m,
+            Ordering::Less => self.cast(CastOp::Sext, to, m),
+            Ordering::Greater => self.cast(CastOp::Trunc, to, m),
+        }
     }
     fn chosen(&mut self, k: Reg, ty: Type, new: Parts, old: Option<Parts>) -> Res<Parts> {
         let one = ty.bytes() as u8;
@@ -351,6 +356,28 @@ impl Lifter<'_> {
                 let (x, y) = (self.mask_value(a, lanes)?, self.mask_value(b, lanes)?);
                 let m = self.bin(op, x, y);
                 let m = if inverted { self.ins(Inst::Un(UnOp::Not, m)) } else { m };
+                self.set_mask(r, m);
+                Ok(())
+            }
+            KSHIFTRB | KSHIFTRW | KSHIFTRD | KSHIFTRQ | KSHIFTLB | KSHIFTLW | KSHIFTLD | KSHIFTLQ => {
+                let (Arg::R(r), Arg::R(k), Arg::I(by)) = (d.arg(0), d.arg(1), d.arg(2)) else { unreachable!() };
+                let (m, by) = (self.mask_value(k, n)?, by as u8 as u32);
+                let zero = self.pattern(self.f.ty(m), |_| 0);
+                let left = o.name().unwrap().starts_with("KSHIFTL");
+                let pick = |i: u32| if left { i.checked_sub(by) } else { Some(i + by).filter(|i| *i < n) };
+                let c = self.f.consts.push((0..n).map(|i| pick(i).unwrap_or(n) as u8).collect::<Vec<u8>>().into());
+                let m = self.ins(Inst::Shuffle(m, zero, c));
+                self.set_mask(r, m);
+                Ok(())
+            }
+            KUNPCKBW | KUNPCKWD | KUNPCKDQ => {
+                let (Arg::R(r), Arg::R(high), Arg::R(low)) = (d.arg(0), d.arg(1), d.arg(2)) else { unreachable!() };
+                let (x, y) = (self.mask_value(low, n / 2)?, self.mask_value(high, n / 2)?);
+                let each = [x, y].map(|m| self.f.ty(m).scalar_bytes()).into_iter().fold(64 / n, u32::min);
+                let to = Type::int_of_bytes(each).vec(n / 2);
+                let [x, y] = [x, y].map(|m| self.fits(m, to.scalar()));
+                let c = self.f.consts.push((0..n as u8).collect::<Vec<u8>>().into());
+                let m = self.ins(Inst::Shuffle(x, y, c));
                 self.set_mask(r, m);
                 Ok(())
             }

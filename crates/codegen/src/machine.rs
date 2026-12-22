@@ -118,6 +118,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const MASK_REGS: RegSet;
     const MASK_TEMP: RegSet;
     const PRESSURE: [u32; CLASSES];
+    const WIDE_PRESSURE: [u32; CLASSES] = Self::PRESSURE;
     const RETURN_ADDRESS: u32;
     const EXCHANGES_VECTORS: bool;
     const MASKS: bool;

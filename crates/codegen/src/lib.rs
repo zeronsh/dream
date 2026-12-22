@@ -102,6 +102,9 @@ where
         pressure = spill::pressure(&f, &live);
     }
     live.distances(&f, &fl);
+    if wide {
+        f.low = f.low_registers();
+    }
     Selected { f, fl, live, pressure }
 }
 
@@ -132,8 +135,8 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
     let first = (wanted, cx.withheld_registers);
     let mut attempts = vec![first];
     attempts.extend((0..=SHRINK_LIMIT).map(|s| (most, s)).filter(|a| *a != first));
-    let high = f.wide && f.insts.iter().all(M::reaches_high_registers);
-    for (saved, shrink) in attempts {
+    let high: &[bool] = if f.wide { &[true, false] } else { &[false] };
+    for (high, (saved, shrink)) in high.iter().flat_map(|h| attempts.iter().map(|a| (*h, *a))) {
         let avail = spill::available::<M>(saved, f.ctx.is_some(), high);
         let Some(plan) = spill::plan(f, fl, live, pressure, avail, [shrink, shrink, shrink.min(3)]) else { continue };
         if (saved, shrink) == first && saved < most && plan.worth_more_registers(f, most - saved) {

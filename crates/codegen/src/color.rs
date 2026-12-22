@@ -551,13 +551,13 @@ impl<M: Machine> Colorer<'_, M> {
     }
 
     fn class_mask(&self, frag: u32) -> u64 {
-        self.p.avail.inter(M::registers(self.f.class(self.frag(frag).v))).0
+        self.p.avail.inter(self.f.registers(self.frag(frag).v)).0
     }
 
     fn free_mask(&mut self, frags: &[u32], fixed: &[u32]) -> u64 {
         self.exempt(frags, fixed, true);
         let mut m = 0;
-        let want = self.class_mask(frags[0]);
+        let want = frags.iter().fold(u64::MAX, |m, &i| m & self.class_mask(i));
         for &i in frags {
             let fr = *self.frag(i);
             m |= self.busy_for(i, fr.start, fr.end);

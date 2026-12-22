@@ -68,6 +68,29 @@ fn constant_mask(f: &Function, v: Value) -> Option<u64> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Taken {
+    Lanes(Value, u32),
+    Halves(Value, Value),
+}
+
+fn taken(f: &Function, a: Value, b: Value, picks: &[u8]) -> Option<Taken> {
+    let n = f.ty(a).lanes() as usize;
+    let whole = |p: &[u8]| {
+        let (first, last) = (p[0] as usize, p[0] as usize + p.len() - 1);
+        let row = p.iter().enumerate().all(|(k, x)| *x as usize == first + k);
+        (row && first / n == last / n).then_some((if first < n { a } else { b }, (first % n) as u32))
+    };
+    if let Some((v, at)) = whole(picks) {
+        return Some(Taken::Lanes(v, at));
+    }
+    if picks.len() != 2 * n {
+        return None;
+    }
+    let (low, high) = (whole(&picks[..n])?, whole(&picks[n..])?);
+    Some(Taken::Halves(low.0, high.0))
+}
+
 pub fn mask_values(f: &Function) -> BitSet {
     let n = f.values.len();
     let mut incoming: Vec<Vec<Value>> = vec![vec![]; n];
@@ -97,6 +120,11 @@ pub fn mask_values(f: &Function) -> BitSet {
             Inst::Select(k, a, b) => f.ty(k).is_vector() && is(a) && is(b),
             Inst::Cast(CastOp::Sext, _, a) => is(a),
             Inst::Cast(CastOp::Trunc, _, a) => boolean || is(a),
+            Inst::Shuffle(a, b, m) => match taken(f, a, b, &f.consts[m]) {
+                Some(Taken::Lanes(v, _)) => is(v),
+                Some(Taken::Halves(x, y)) => is(x) && is(y),
+                None => false,
+            },
             _ => false,
         }
     };
@@ -180,10 +208,33 @@ impl Isel<'_, X64> {
         }
         let r = match constant_mask(self.f, v) {
             Some(bits) => self.mask_const(bits, self.ty(v).lanes()),
-            None => self.knew(),
+            None => match self.same_mask(v) {
+                Some(x) => self.mask(x),
+                None => self.knew(),
+            },
         };
         self.kmap[v.0 as usize] = r;
         r
+    }
+    fn same_mask(&self, v: Value) -> Option<Value> {
+        let x = match self.def(v).filter(|_| self.is_mask(v))? {
+            Inst::Cast(_, _, a) => a,
+            Inst::Shuffle(a, b, m) if self.ty(v).lanes() >= 8 => match taken(self.f, a, b, &self.f.consts[m])? {
+                Taken::Lanes(x, 0) => x,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        self.is_mask(x).then_some(x)
+    }
+    fn mask_of_access(&mut self, m: Value, ty: Type) -> VReg {
+        let k = self.mask(m);
+        if ty.bytes() >= 16 || ty.lanes() < 8 {
+            return k;
+        }
+        let (d, all) = (self.knew(), self.mask_const(ones(ty.lanes()), ty.lanes()));
+        self.k3(Logic::And, ty.lanes(), d, k, all);
+        d
     }
     fn k3(&mut self, o: Logic, lanes: u32, d: VReg, a: VReg, b: VReg) {
         let ops = match o {
@@ -202,6 +253,18 @@ impl Isel<'_, X64> {
             return self.k3(Logic::AndNot, lanes, d, all, a);
         }
         self.v2(by_lanes([KNOTB, KNOTW, KNOTD, KNOTQ], lanes), 16, d, a);
+    }
+    fn take_lanes(&mut self, d: VReg, k: VReg, from: u32, at: u32, lanes: u32) {
+        if lanes >= 8 || at + lanes == from {
+            return self.v2i(by_lanes([KSHIFTRB, KSHIFTRW, KSHIFTRD, KSHIFTRQ], from), 16, d, k, at as u8);
+        }
+        let all = self.mask_const(ones(lanes), lanes);
+        if at == 0 {
+            return self.k3(Logic::And, lanes, d, k, all);
+        }
+        let t = self.knew();
+        self.v2i(by_lanes([KSHIFTRB, KSHIFTRW, KSHIFTRD, KSHIFTRQ], from), 16, t, k, at as u8);
+        self.k3(Logic::And, lanes, d, t, all);
     }
     fn within(&mut self, ty: Type) -> Option<VReg> {
         (ty.bytes() < 16).then(|| self.mask_const(ones(ty.lanes()), ty.lanes()))
@@ -376,7 +439,9 @@ impl Isel<'_, X64> {
         if results.len() == 1 && self.is_mask(r) {
             if constant_mask(self.f, r).is_none() {
                 let d = self.mask(r);
-                self.mask_inst(d, r, node.op);
+                if self.same_mask(r).is_none() {
+                    self.mask_inst(d, r, node.op);
+                }
                 self.convert(r);
             }
             return;
@@ -569,10 +634,6 @@ impl Isel<'_, X64> {
                 self.k3(Logic::AndNot, lanes, t, y, k);
                 self.k3(Logic::Or, lanes, d, s, t);
             }
-            Inst::Cast(_, _, a) if self.is_mask(a) => {
-                let k = self.mask(a);
-                self.copy(d, k);
-            }
             Inst::Cast(CastOp::Trunc, _, a) => {
                 let ty = self.ty(a);
                 let (w, sb) = (self.width(ty), ty.scalar_bytes());
@@ -581,6 +642,22 @@ impl Isel<'_, X64> {
                 let within = self.within(ty);
                 self.compare_op(d, MInst { vop: lane_op(ANY_BIT, sb), ..MInst::new(Op::V3, w) }, x, Src::R(one), within);
             }
+            Inst::Shuffle(a, b, m) => match taken(self.f, a, b, &self.f.consts[m]).unwrap() {
+                Taken::Lanes(v, at) => {
+                    let k = self.mask(v);
+                    self.take_lanes(d, k, self.ty(v).lanes(), at, lanes);
+                }
+                Taken::Halves(x, y) => {
+                    let (x, y) = (self.mask(x), self.mask(y));
+                    if lanes > 8 {
+                        let vop = by_lanes([KUNPCKBW, KUNPCKBW, KUNPCKWD, KUNPCKDQ], lanes);
+                        return self.push(MInst { vop, ..MInst::new(Op::V3, 32) }, &[Opnd::reg(d)], &[Opnd::reg(y), Opnd::reg(x)]);
+                    }
+                    let t = self.knew();
+                    self.v2i(KSHIFTLB, 16, t, y, lanes as u8 / 2);
+                    self.k3(Logic::Or, lanes, d, x, t);
+                }
+            },
             op => unreachable!("{op:?} is not a mask"),
         }
     }
@@ -611,14 +688,14 @@ impl Isel<'_, X64> {
         match op {
             Inst::MaskLoad(ty, m, p, off, _) => {
                 let d = self.reg(r);
-                let k = self.mask(m);
+                let k = self.mask_of_access(m, ty);
                 let am = self.amode(p, off);
                 self.blend_by(ty.scalar_bytes(), self.width(ty), d, k, None, Src::M(am));
             }
             Inst::MaskStore(v, m, p, off, _) => {
                 let ty = self.ty(v);
                 let x = self.reg(v);
-                let k = self.mask(m);
+                let k = self.mask_of_access(m, ty);
                 let am = self.amode(p, off);
                 let i = MInst { vop: lane_op(MOVE_TO_MEMORY, ty.scalar_bytes()), flags: MInst::WRITES, ..MInst::new(Op::VStore, self.width(ty)) };
                 self.push_mem(i, &[], &[Opnd::reg(x)], am);

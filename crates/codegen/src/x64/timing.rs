@@ -37,6 +37,8 @@ fn vector_kind(v: Vop, narrow: bool) -> Kind {
         KMOVB_TO_GPR | KMOVW_TO_GPR | KMOVD_TO_GPR | KMOVQ_TO_GPR => Kind::KToGpr,
         KORTESTB | KORTESTW | KORTESTD | KORTESTQ => Kind::KTest,
         KANDQ | KANDNQ | KORQ | KXORQ | KXNORQ | KNOTQ => Kind::KLogic64,
+        KSHIFTRB | KSHIFTRW | KSHIFTRD | KSHIFTRQ | KSHIFTLB | KSHIFTLW | KSHIFTLD | KSHIFTLQ => Kind::KShift,
+        KUNPCKBW | KUNPCKWD | KUNPCKDQ => Kind::KUnpack,
         v if v.is_mask_op() => Kind::KLogic,
         VPMOVWB_ST | VPMOVDB_ST | VPMOVQB_ST | VPMOVDW_ST | VPMOVQW_ST | VPMOVQD_ST => Kind::VTrunc,
         VPERMB => Kind::VPermB,
@@ -171,7 +173,7 @@ pub fn kind(i: &MInst) -> Option<Kind> {
 
 pub fn reaches_high_registers(i: &MInst) -> bool {
     match i.op {
-        Op::V2 | Op::V3 | Op::VStore | Op::VTernary | Op::VCmp => i.vop.evex_form().is_some(),
+        Op::V2 | Op::V3 | Op::VStore | Op::VTernary | Op::VCmp => i.vop.is_mask_op() || i.vop.evex_form().is_some(),
         Op::V4 | Op::Sha => false,
         _ => true,
     }
