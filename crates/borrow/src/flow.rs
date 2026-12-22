@@ -714,13 +714,23 @@ impl Viewed {
             _ => return parts(p, t, &mut |x| self.walk(p, x, behind, true)),
         };
         let out = if behind { &mut self.deep } else { &mut self.top };
-        if !out.contains(&content) {
-            out.push(content);
+        let headed = if matches!(t.kind(), TyKind::View(_)) { sequence_of(p, content) } else { None };
+        for memory in [content].into_iter().chain(headed) {
+            if !out.contains(&memory) {
+                out.push(memory);
+            }
         }
         if content != Ty::ERROR {
             self.walk(p, element(content), true, true);
         }
     }
+}
+fn sequence_of(p: &Program, owner: Ty) -> Option<Ty> {
+    let (d, args) = owner.as_adt()?;
+    if p.lang.items.get(&sym::VEC) == Some(&d) {
+        return Some(Ty::slice(args[0]));
+    }
+    (p.lang.items.get(&sym::STRING) == Some(&d)).then(|| Ty::slice(Ty::U8))
 }
 fn element(memory: Ty) -> Ty {
     if let TyKind::Slice(x) = memory.kind() { x } else { memory }

@@ -1,0 +1,15 @@
+fn same(x: view Vec<i64>) -> view Vec<i64> { x }
+fn same_text(x: view String) -> view String { x }
+fn changed() -> i64 {
+    var xs = [1, 2, 3]
+    let s: [i64] = xs
+    let v = same(s)
+    xs[0] = 9
+    v[0]
+}
+fn escapes() -> view Vec<i64> {
+    let xs = [1, 2, 3]
+    let s: [i64] = xs
+    same(s)
+}
+fn main() {}
