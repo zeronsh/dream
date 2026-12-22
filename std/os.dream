@@ -145,9 +145,14 @@ impl PathBuffer {
     fn of(path: str) -> PathBuffer
         fails IoError
     {
-        if path.len >= LONGEST_PATH || path.bytes().contains(0) { fail BadPath }
+        PathBuffer.raw(path.bytes())?
+    }
+    fn raw(path: [u8]) -> PathBuffer
+        fails IoError
+    {
+        if path.len >= LONGEST_PATH || path.contains(0) { fail BadPath }
         var buffer = PathBuffer { bytes: [0u8; 4096] }
-        buffer.bytes[..path.len].copy_from(path.bytes())
+        buffer.bytes[..path.len].copy_from(path)
         buffer
     }
     fn address(self) -> usize {
@@ -221,10 +226,27 @@ pub enum FileKind {
     Special
 }
 
+@derive(Debug)
 pub struct Info {
     size: u64
     kind: FileKind
     modified: Time
+    accessed: Time = Time.EPOCH
+    changed: Time = Time.EPOCH
+    mode: u32 = 0
+    links: u64 = 1
+    owner: u32 = 0
+    group: u32 = 0
+    device: u64 = 0
+    inode: u64 = 0
+    blocks: u64 = 0
+}
+
+impl Info {
+    pub fn is_same_file(self, other: Info) -> bool {
+        self.inode == other.inode && self.device == other.device && self.inode != 0
+    }
+    pub fn space(self) -> u64 { self.blocks * 512 }
 }
 
 @derive(Eq, Debug)
@@ -232,6 +254,14 @@ pub struct DirEntry {
     name: String
     kind: FileKind
 }
+
+@derive(Eq, Debug)
+pub struct RawEntry {
+    name: Vec<u8>
+    kind: FileKind
+}
+
+const UNSUPPORTED: IoError = Other(95)
 
 fn zeroed_from_file(file: File, mut spare: [u8], most: usize) -> usize
     needs Fs
@@ -251,6 +281,12 @@ fn zeroed_from_input(mut spare: [u8], most: usize) -> usize
     let part = min(most, spare.len)
     spare[..part].fill(0)
     In.read(mut spare[..part])?
+}
+
+fn named(path: [u8]) -> str
+    fails IoError
+{
+    str.from_utf8(path) else { fail NotText }
 }
 
 @lang("Fs")
@@ -279,8 +315,44 @@ pub service Fs {
         fails IoError
     fn info(path: str) -> Info
         fails IoError
+    fn link_info(path: str) -> Info
+        fails IoError
+    {
+        Fs.info(path)?
+    }
     fn size(file: File) -> u64
         fails IoError
+    fn info_of(file: File) -> Info
+        fails IoError
+    {
+        Info { size: Fs.size(file)?, kind: Regular, modified: Time.EPOCH }
+    }
+    fn set_mode(path: str, mode: u32)
+        fails IoError
+    {
+        fail UNSUPPORTED
+    }
+    fn set_times(path: str, accessed: Time, modified: Time)
+        fails IoError
+    {
+        fail UNSUPPORTED
+    }
+    fn read_link(path: str) -> String
+        needs Alloc
+        fails IoError
+    {
+        fail UNSUPPORTED
+    }
+    fn create_link(path: str, target: str)
+        fails IoError
+    {
+        fail UNSUPPORTED
+    }
+    fn create_hard_link(path: str, existing: str)
+        fails IoError
+    {
+        fail UNSUPPORTED
+    }
     fn sync(file: File)
         fails IoError
     fn remove(path: str)
@@ -295,6 +367,41 @@ pub service Fs {
         needs Alloc
         fails IoError
 
+    fn open_raw(path: [u8], mode: Mode = Read) -> File
+        fails IoError
+    {
+        Fs.open(named(path)?, mode)?
+    }
+    fn info_raw(path: [u8]) -> Info
+        fails IoError
+    {
+        Fs.info(named(path)?)?
+    }
+    fn link_info_raw(path: [u8]) -> Info
+        fails IoError
+    {
+        Fs.link_info(named(path)?)?
+    }
+    fn remove_raw(path: [u8])
+        fails IoError
+    {
+        Fs.remove(named(path)?)?
+    }
+    fn remove_dir_raw(path: [u8])
+        fails IoError
+    {
+        Fs.remove_dir(named(path)?)?
+    }
+    fn entries_raw(path: [u8]) -> Vec<RawEntry>
+        needs Alloc
+        fails IoError
+    {
+        var all: Vec<RawEntry> = []
+        for entry in Fs.entries(named(path)?)?.into_iter() {
+            all.push(RawEntry { name: entry.name.bytes().to_vec(), kind: entry.kind })
+        }
+        all
+    }
     fn list(path: str) -> Vec<String>
         needs Alloc
         fails IoError
@@ -429,17 +536,25 @@ pub service Fs {
         needs Alloc
         fails IoError
     {
-        match try Fs.remove_dir(path) {
+        Fs.remove_all_raw(path.bytes())?
+    }
+    fn remove_all_raw(path: [u8])
+        needs Alloc
+        fails IoError
+    {
+        match try Fs.remove_dir_raw(path) {
             Ok(_) => return
-            Err(NotADirectory) => return Fs.remove(path)?
+            Err(NotADirectory) => return Fs.remove_raw(path)?
             Err(NotEmpty) => {}
             Err(e) => fail e
         }
-        for entry in Fs.entries(path)? {
-            let inner: String = "{path}/{entry.name}"
-            if entry.kind is Directory { Fs.remove_all(inner)? } else { Fs.remove(inner)? }
+        for entry in Fs.entries_raw(path)? {
+            var inner = path.to_vec()
+            inner.push(b'/')
+            inner.extend(entry.name)
+            if entry.kind is Directory { Fs.remove_all_raw(inner)? } else { Fs.remove_raw(inner)? }
         }
-        Fs.remove_dir(path)?
+        Fs.remove_dir_raw(path)?
     }
     fn walk(path: str) -> Vec<String>
         needs Alloc
@@ -615,9 +730,22 @@ fn kind_at(folder: usize, name: usize) -> FileKind {
 }
 
 fn parse_info(stat: [u64; 18]) -> Info {
-    let kind = kind_of_entry((sys.mode_of(stat) >> 12 & 15) as u8) else { Special }
-    let (seconds, nanos) = sys.modified_at(stat)
-    Info { size: sys.size_of_file(stat), kind, modified: Time { seconds, nanos } }
+    let time = |t: (i64, u32)| Time { seconds: t.0, nanos: t.1 }
+    let facts = sys.facts_in(stat)
+    Info {
+        size: facts.size,
+        kind: kind_of_entry((facts.mode >> 12 & 15) as u8).or(Special),
+        modified: time(facts.modified),
+        accessed: time(facts.accessed),
+        changed: time(facts.changed),
+        mode: facts.mode & 0o7777,
+        links: facts.links,
+        owner: facts.owner,
+        group: facts.group,
+        device: facts.device,
+        inode: facts.inode,
+        blocks: facts.blocks
+    }
 }
 
 @root
@@ -637,6 +765,11 @@ impl Fs for OsFs {
     fn open(self, path: str, mode: Mode) -> File
         fails IoError
     {
+        self.open_raw(path.bytes(), mode)?
+    }
+    fn open_raw(self, path: [u8], mode: Mode) -> File
+        fails IoError
+    {
         let (linux, macos) = match mode {
             Read => (0usize, 0usize)
             Write => (0o1101, 0x601)
@@ -644,7 +777,7 @@ impl Fs for OsFs {
             ReadWrite => (0o102, 0x202)
             CreateNew => (0o302, 0xa02)
         }
-        let buffer = PathBuffer.of(path)?
+        let buffer = PathBuffer.raw(path)?
         let flags = linux | 0o2000000
         File {
             fd: retrying(
@@ -690,11 +823,78 @@ impl Fs for OsFs {
     fn info(self, path: str) -> Info
         fails IoError
     {
-        let buffer = PathBuffer.of(path)?
+        self.info_raw(path.bytes())?
+    }
+    fn info_raw(self, path: [u8]) -> Info
+        fails IoError
+    {
+        let buffer = PathBuffer.raw(path)?
         var stat = [0u64; 18]
         let into = addr_of_mut(mut stat)
         retrying(|| sys.describe_path(buffer.address(), into.address()))?
         parse_info(into.load())
+    }
+    fn link_info(self, path: str) -> Info
+        fails IoError
+    {
+        self.link_info_raw(path.bytes())?
+    }
+    fn link_info_raw(self, path: [u8]) -> Info
+        fails IoError
+    {
+        let buffer = PathBuffer.raw(path)?
+        var stat = [0u64; 18]
+        let into = addr_of_mut(mut stat)
+        retrying(|| sys.describe_entry(sys.HERE, buffer.address(), into.address()))?
+        parse_info(into.load())
+    }
+    fn info_of(self, file: File) -> Info
+        fails IoError
+    {
+        var stat = [0u64; 18]
+        let into = addr_of_mut(mut stat)
+        retrying(|| sys.describe_file(file.fd as usize, into.address()))?
+        parse_info(into.load())
+    }
+    fn set_mode(self, path: str, mode: u32)
+        fails IoError
+    {
+        let buffer = PathBuffer.of(path)?
+        retrying(|| sys.set_mode(buffer.address(), mode))?
+    }
+    fn set_times(self, path: str, accessed: Time, modified: Time)
+        fails IoError
+    {
+        let buffer = PathBuffer.of(path)?
+        let times = [
+            accessed.seconds,
+            accessed.nanos as i64,
+            modified.seconds,
+            modified.nanos as i64
+        ]
+        retrying(|| sys.set_times(buffer.address(), times))?
+    }
+    fn read_link(self, path: str) -> String
+        needs Alloc
+        fails IoError
+    {
+        let buffer = PathBuffer.of(path)?
+        var place = [0u8; 4096]
+        let into = addr_of_mut(mut place).address()
+        let size = retrying(|| sys.target_of_link(buffer.address(), into, 4096))?
+        String.from_utf8(place[..min(size, place.len)].to_vec()) else { fail NotText }
+    }
+    fn create_link(self, path: str, target: str)
+        fails IoError
+    {
+        let (from, to) = (PathBuffer.of(target)?, PathBuffer.of(path)?)
+        retrying(|| sys.make_link(from.address(), to.address()))?
+    }
+    fn create_hard_link(self, path: str, existing: str)
+        fails IoError
+    {
+        let (from, to) = (PathBuffer.of(existing)?, PathBuffer.of(path)?)
+        retrying(|| sys.make_name(from.address(), to.address()))?
     }
     fn size(self, file: File) -> u64
         fails IoError
@@ -712,7 +912,12 @@ impl Fs for OsFs {
     fn remove(self, path: str)
         fails IoError
     {
-        let buffer = PathBuffer.of(path)?
+        self.remove_raw(path.bytes())?
+    }
+    fn remove_raw(self, path: [u8])
+        fails IoError
+    {
+        let buffer = PathBuffer.raw(path)?
         retrying(|| sys.remove(buffer.address()))?
     }
     fn rename(self, from: str, to: str)
@@ -730,16 +935,31 @@ impl Fs for OsFs {
     fn remove_dir(self, path: str)
         fails IoError
     {
-        let buffer = PathBuffer.of(path)?
+        self.remove_dir_raw(path.bytes())?
+    }
+    fn remove_dir_raw(self, path: [u8])
+        fails IoError
+    {
+        let buffer = PathBuffer.raw(path)?
         retrying(|| sys.remove_folder(buffer.address()))?
     }
     fn entries(self, path: str) -> Vec<DirEntry>
         needs Alloc
         fails IoError
     {
-        let buffer = PathBuffer.of(path)?
-        let fd = retrying(|| sys.open(buffer.address(), 0o2200000, 0o2040000, 0x110_0000, 0))?
         var found: Vec<DirEntry> = []
+        for entry in self.entries_raw(path.bytes())?.into_iter() {
+            found.push(DirEntry { name: String.from_utf8_lossy(move entry.name), kind: entry.kind })
+        }
+        found
+    }
+    fn entries_raw(self, path: [u8]) -> Vec<RawEntry>
+        needs Alloc
+        fails IoError
+    {
+        let buffer = PathBuffer.raw(path)?
+        let fd = retrying(|| sys.open(buffer.address(), 0o2200000, 0o2040000, 0x110_0000, 0))?
+        var found: Vec<RawEntry> = []
         if on_macos() {
             read_listing(fd, mut found)?
         } else {
@@ -760,16 +980,16 @@ pub fn number_of_account(name: str, is_group: bool) -> Option<u32>
     if number < 0 { None } else { Some(number as u32) }
 }
 
-fn add_entry(folder: usize, name_at: usize, number: u8, mut found: Vec<DirEntry>)
+fn add_entry(folder: usize, name_at: usize, number: u8, mut found: Vec<RawEntry>)
     needs Alloc
 {
     let name = c_str(name_at)
     if name == "." || name == ".." { return }
     let kind = kind_of_entry(number) else { kind_at(folder, name_at) }
-    found.push(DirEntry { name: name.to_string(), kind })
+    found.push(RawEntry { name: name.bytes().to_vec(), kind })
 }
 
-fn read_entries(fd: usize, mut found: Vec<DirEntry>)
+fn read_entries(fd: usize, mut found: Vec<RawEntry>)
     needs Alloc
     fails IoError
 {
@@ -786,7 +1006,7 @@ fn read_entries(fd: usize, mut found: Vec<DirEntry>)
     }
 }
 
-fn read_listing(fd: usize, mut found: Vec<DirEntry>)
+fn read_listing(fd: usize, mut found: Vec<RawEntry>)
     needs Alloc
     fails IoError
 {
@@ -1851,4 +2071,47 @@ test "buffered files" {
 test "buffered files in memory" {
     provide Fs = MemFs {}
     exercise_buffers("big.txt")?
+}
+
+test "links, modes and times" {
+    provide Fs = OsFs {}
+    let folder = "/tmp/dream-std-links-{OsProc {}.id()}"
+    Fs.create_dir(folder)?
+    defer Fs.remove_all(folder) else {}
+    let (file, link, second) = ("{folder}/file", "{folder}/link", "{folder}/second")
+    Fs.write_text(file, "four")?
+    Fs.create_link(link, "file")?
+    Fs.create_hard_link(second, file)?
+    expect Fs.read_link(link)? == "file" && try Fs.read_link(file) is Err(_)
+    let (one, two, itself) = (Fs.info(file)?, Fs.info(second)?, Fs.link_info(link)?)
+    expect one.is_same_file(two) && one.links == 2 && Fs.info(link)?.is_same_file(one)
+    expect itself.kind is Link && itself.size == 4 && !itself.is_same_file(one)
+    expect one.device != 0 && one.device == itself.device && one.space() >= 0
+    Fs.set_mode(file, 0o640)?
+    expect Fs.info(file)?.mode == 0o640
+    let (seen, made) = (Time { seconds: 1_000_000_000, nanos: 5 }, Time { seconds: -7, nanos: 250 })
+    Fs.set_times(file, seen, made)?
+    let opened = Fs.open(file)?
+    defer Fs.close(move opened)
+    let now = Fs.info_of(opened)?
+    expect now.accessed == seen && now.modified == made && now.changed.seconds > 1_700_000_000
+    expect now.owner == Fs.info(folder)?.owner && now.mode == 0o640
+}
+
+test "names that are no text" {
+    provide Fs = OsFs {}
+    let folder = "/tmp/dream-std-names-{OsProc {}.id()}"
+    Fs.create_dir(folder)?
+    var name = "{folder}/a".bytes().to_vec()
+    name.push(0xff)
+    let file = Fs.open_raw(name, Write) else { return }
+    Fs.write_all(file, b"x")?
+    Fs.close(move file)
+    expect Fs.entries_raw(folder.bytes())? == [RawEntry { name: b"a\xff".to_vec(), kind: Regular }]
+    expect Fs.list(folder)? == ["a\u{fffd}"] && Fs.info_raw(name)?.size == 1
+    expect try Fs.open("{folder}/a\u{fffd}") is Err(NotFound)
+    Fs.remove_all(folder)?
+    expect !Fs.exists(folder)
+    provide Fs = MemFs {}
+    expect try Fs.open_raw(name) is Err(NotText) && try Fs.read_link("x") is Err(Other(95))
 }

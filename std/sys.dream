@@ -70,8 +70,12 @@ fn number_on_arm(number: usize) -> usize {
         233 => 21
         257 => 56
         262 => 79
+        265 => 37
+        266 => 36
         267 => 78
+        268 => 53
         271 => 73
+        280 => 88
         269 => 48
         288 => 242
         291 => 20
@@ -499,7 +503,7 @@ fn is_folder(path: usize) -> bool {
 @inline
 pub fn describe_entry(folder: usize, name: usize, into: usize) -> isize {
     if on_macos() {
-        short(c_call("fstatat", folder, name, into, 0x20, 0, 0))
+        short(c_call("fstatat", seen_from(folder), name, into, 0x20, 0, 0))
     } else {
         linux(262, folder, name, into, 0x100, 0, 0)
     }
@@ -858,12 +862,79 @@ pub fn size_of_file(stat: [u64; 18]) -> u64 {
     if on_macos() { stat[12] } else { stat[6] }
 }
 
-@inline
-pub fn modified_at(stat: [u64; 18]) -> (i64, u32) {
-    if on_macos() {
-        (stat[6] as i64, stat[7] as u32)
+pub struct Facts {
+    mode: u32
+    links: u64
+    owner: u32
+    group: u32
+    device: u64
+    inode: u64
+    size: u64
+    blocks: u64
+    accessed: (i64, u32)
+    modified: (i64, u32)
+    changed: (i64, u32)
+}
+
+pub fn facts_in(stat: [u64; 18]) -> Facts {
+    let time = |i: usize| (stat[i] as i64, stat[i + 1] as u32)
+    let (accessed, modified, changed) = if on_macos() {
+        (4usize, 6usize, 8usize)
     } else {
-        (stat[11] as i64, stat[12] as u32)
+        (9, 11, 13)
+    }
+    let (links, owners) = if on_macos() {
+        (stat[0] >> 48, stat[2])
+    } else if on_arm() {
+        (stat[2] >> 32, stat[3])
+    } else {
+        (stat[2], stat[3] >> 32 | stat[4] << 32)
+    }
+    Facts {
+        mode: mode_of(stat),
+        links,
+        owner: owners as u32,
+        group: (owners >> 32) as u32,
+        device: if on_macos() { stat[0] & 0xffff_ffff } else { stat[0] },
+        inode: stat[1],
+        size: size_of_file(stat),
+        blocks: if on_macos() { stat[13] } else { stat[8] },
+        accessed: time(accessed),
+        modified: time(modified),
+        changed: time(changed)
+    }
+}
+
+pub fn make_link(target: usize, path: usize) -> isize {
+    if on_macos() {
+        short(c_call("symlink", target, path, 0, 0, 0, 0))
+    } else {
+        linux(266, target, HERE, path, 0, 0, 0)
+    }
+}
+
+pub fn make_name(from: usize, to: usize) -> isize {
+    if on_macos() {
+        short(c_call("link", from, to, 0, 0, 0, 0))
+    } else {
+        linux(265, HERE, from, HERE, to, 0, 0)
+    }
+}
+
+pub fn set_mode(path: usize, mode: u32) -> isize {
+    if on_macos() {
+        short(c_call("chmod", path, mode as usize, 0, 0, 0, 0))
+    } else {
+        linux(268, HERE, path, mode as usize, 0, 0, 0)
+    }
+}
+
+pub fn set_times(path: usize, times: [i64; 4]) -> isize {
+    let at = slice_ptr(times).address()
+    if on_macos() {
+        short(c_call("utimensat", HERE_ON_MACOS, path, at, 0, 0, 0))
+    } else {
+        linux(280, HERE, path, at, 0, 0, 0)
     }
 }
 
