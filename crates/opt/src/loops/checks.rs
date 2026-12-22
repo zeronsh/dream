@@ -92,7 +92,9 @@ pub fn stays_exact(s: &mut Scev, l: LoopId, a: Value, b: Value, op: CkOp, trip: 
             (true, false) => Cc::Sle,
             (false, false) => Cc::Ule,
         };
-        if s.prove(l, cc, &last.plus(c as i64), &a0) {
+        let (first, last) = (a0.plus(c as i64), last.plus(c as i64));
+        let near = c.unsigned_abs() == 1 || s.prove(l, Cc::Ule, &t.num.plus(-1), &Poly::konst(-1 - c.unsigned_abs() as i64));
+        if near && s.prove(l, cc, &last, &a0) || start_ok && s.prove(l, cc, &last, &first) {
             return Safe::Always;
         }
     }

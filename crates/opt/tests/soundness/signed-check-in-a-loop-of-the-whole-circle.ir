@@ -1,0 +1,17 @@
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64 v0+0 align 8
+  v2 = iconst.i64 1
+  v3 = iconst.i64 0
+  v4 = iconst.i64 -9223372036854775808
+  v12 = iconst.i64 -1
+  jump b1(v4, v3)
+b1(v6: i64, v7: i64):
+  v8 = ck.sadd v6, v12
+  v9 = add v7, v8
+  v10 = sub v6, v2
+  v11 = cmp.sgt v10, v4
+  br v11, b1(v10, v9), b2
+b2:
+  ret v9
+}

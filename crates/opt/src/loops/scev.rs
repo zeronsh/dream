@@ -1117,9 +1117,14 @@ impl<'a> Scev<'a> {
             let known = num.as_const().map(|c| (c as u64 - 1) / step + 1);
             return Some(Trip { num, den: step, clamp: None, known });
         }
-        if self.prove(l, cc, &t0, &n) {
-            if step == 1 {
-                let known = num.as_const().and_then(|c| (c as u64).checked_add(1));
+        if step == 1 {
+            let limit = self.poly_range(&n, signed);
+            let most = if d > 0 { limit.1 - r.0 } else { r.1 - limit.0 };
+            if most >= u64::MAX as i128 {
+                return None;
+            }
+            if self.prove(l, cc, &t0, &n) {
+                let known = num.as_const().map(|c| c as u64 + 1);
                 return Some(Trip { num: num.plus(1), den: 1, clamp: None, known });
             }
         }
