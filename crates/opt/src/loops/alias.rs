@@ -221,7 +221,11 @@ impl<'a> Alias<'a> {
                 let passed = f.vals[args].iter().any(|v| self.root[*v] == l.root || self.root[*v] == Root::Foreign);
                 (passed || self.reachable(f, l), (passed || self.reachable(f, l)) && !l.frozen)
             }
-            _ => (self.reachable(f, l), self.reachable(f, l) && !l.frozen),
+            _ => {
+                let mut touched = self.reachable(f, l);
+                f.operands(op, |v| touched |= f.ty(v).is_ptr() && self.root[v] == l.root);
+                (touched, touched && !l.frozen)
+            }
         }
     }
     fn reachable(&self, f: &Function, l: &Loc) -> bool {

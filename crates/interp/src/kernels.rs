@@ -1,0 +1,601 @@
+use crate::fuzz::{Case, MEM_ALIGN};
+use crate::rng::Rng;
+use dream_ir::build::Builder;
+use dream_ir::*;
+
+const REGIONS: usize = 4;
+const REGION: usize = 2304;
+const BASE: usize = 128;
+const RESULTS: usize = 256;
+const MAX_TRIP: i64 = 70;
+const INTS: [Type; 4] = [Type::I8, Type::I16, Type::I32, Type::I64];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Up(i64),
+    Down,
+}
+
+struct Kernel<'a> {
+    r: Rng,
+    b: Builder<'a>,
+    ptrs: Vec<Value>,
+    tys: [Type; REGIONS],
+    n: Value,
+    len: Value,
+    vals: Vec<(Type, Value)>,
+    i: Value,
+    top: Value,
+    fixed: Vec<(Type, Value)>,
+    writes: [bool; REGIONS],
+    exit_block: Block,
+    traps: bool,
+    size: usize,
+}
+
+pub fn generate(seed: u64) -> Case {
+    let mut r = Rng::new(seed ^ 0x6b65_726e);
+    let floats = r.chance(40);
+    let narrow = r.chance(50);
+    let main_ty = if floats { r.pick(&[Type::F32, Type::F64]) } else { r.pick(&INTS) };
+    let mut tys = [main_ty; REGIONS];
+    for t in &mut tys {
+        if r.chance(if narrow { 20 } else { 40 }) {
+            *t = r.pick(&[Type::I8, Type::I16, Type::I32, Type::I64, Type::F32, Type::F64, Type::I32, Type::I8]);
+        }
+    }
+    let overlap = r.chance(25);
+    let readonly = [r.chance(60), r.chance(60), false, false];
+    let mut at = [0usize; REGIONS];
+    for (k, a) in at.iter_mut().enumerate() {
+        *a = RESULTS + k * REGION + BASE;
+    }
+    if overlap {
+        let shift = r.pick(&[0usize, 8, 16, 32, 64, 128, 512]);
+        at[1] = at[2] + shift;
+        tys[1] = tys[2];
+    }
+    let mut params = vec![];
+    for k in 0..REGIONS {
+        let mut p = Param::new(Type::PTR);
+        p.flags = Param::NONNULL;
+        if !(overlap && (k == 1 || k == 2)) {
+            if readonly[k] {
+                p.flags |= Param::READONLY;
+            }
+            if r.chance(70) {
+                p.flags |= Param::NOALIAS;
+            }
+        }
+        params.push(p);
+    }
+    params.push(Param::new(Type::I64));
+    params.push(Param::new(Type::I64));
+    let extra = [r.pick(&INTS), Type::I32, Type::I64, main_ty];
+    params.extend(extra.iter().map(|t| Param::new(*t)));
+    let mut m = Module::default();
+    let mut f = Function { sig: Sig { params: params.clone(), rets: vec![], errs: None }, ..Function::default() };
+    let rets = {
+        let b = Builder::start(&mut f);
+        let ptrs = (0..REGIONS).map(|k| b.param(k)).collect();
+        let (n, len) = (b.param(REGIONS), b.param(REGIONS + 1));
+        let fixed: Vec<(Type, Value)> = extra.iter().enumerate().map(|(k, t)| (*t, b.param(REGIONS + 2 + k))).collect();
+        let writes = std::array::from_fn(|k| !readonly[k] || overlap && k == 1);
+        let traps = r.chance(45);
+        let mut g = Kernel { r: Rng::new(seed), b, ptrs, tys, n, len, vals: vec![], i: Value::NONE, top: n, fixed, writes, exit_block: Block::NONE, traps, size: 0 };
+        g.kernel()
+    };
+    f.sig.rets = rets.clone();
+    let sig = f.sig.clone();
+    let id = m.declare("kernel", sig, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() });
+    f.attrs = m.decls[id].attrs;
+    m.define(id, f);
+    let mut p = Param::new(Type::PTR);
+    let size = RESULTS + REGIONS * REGION;
+    p.flags = Param::NONNULL;
+    p.deref = size as u32;
+    p.align_log2 = MEM_ALIGN.trailing_zeros() as u8;
+    let mut f = Function { sig: Sig { params: vec![p], rets: vec![], errs: None }, ..Function::default() };
+    let len = if r.chance(70) { MAX_TRIP } else { r.range(1, MAX_TRIP as usize) as i64 };
+    let n = match r.below(10) {
+        0 => r.below(4) as i64,
+        1 => len + r.below(3) as i64 - 1,
+        2 => MAX_TRIP,
+        3 => r.pick(&[4, 8, 16, 32, 64]),
+        _ => r.range(1, MAX_TRIP as usize) as i64,
+    }
+    .clamp(0, MAX_TRIP);
+    {
+        let mut b = Builder::start(&mut f);
+        let mem = b.param(0);
+        let mut args: Vec<Value> = at.iter().map(|a| b.addr(mem, Value::NONE, 1, *a as i32)).collect();
+        args.push(b.i64(n));
+        args.push(b.i64(len));
+        for t in extra {
+            let c = r.below(40) as i64 - 10;
+            args.push(match t {
+                Type::F32 => b.f32(c as f32 * 0.5),
+                Type::F64 => b.f64(c as f64 * 0.5),
+                t => b.iconst(t, c),
+            });
+        }
+        let out = b.call(Callee::Func(id), &rets, &args);
+        for (k, v) in out.into_iter().enumerate() {
+            b.store(v, mem, k as i32 * 8);
+        }
+        b.ret(&[]);
+    }
+    let sig = f.sig.clone();
+    let entry = m.declare("main", sig, FuncAttrs { export: true, inline: Inline::Never, ..FuncAttrs::default() });
+    f.attrs = m.decls[entry].attrs;
+    m.define(entry, f);
+    let mut mem = vec![0u8; size];
+    let extremes = r.chance(25);
+    for k in 0..REGIONS {
+        let area = &mut mem[RESULTS + k * REGION..RESULTS + (k + 1) * REGION];
+        let ty = tys[k];
+        for c in area.chunks_mut(ty.bytes() as usize) {
+            let v = match ty {
+                Type::F32 => (((r.below(400) as f32) - 150.0) * 0.25).to_bits() as u64,
+                Type::F64 => (((r.below(400) as f64) - 150.0) * 0.25).to_bits(),
+                _ if extremes && r.chance(30) => r.int(ty.scalar_bits()),
+                _ if extremes => r.next(),
+                _ => r.below(60) as u64,
+            };
+            let n = c.len();
+            c.copy_from_slice(&v.to_le_bytes()[..n]);
+        }
+    }
+    Case { module: m, entry, mem }
+}
+
+impl Kernel<'_> {
+    fn kernel(&mut self) -> Vec<Type> {
+        let zero = self.b.i64(0);
+        if self.r.chance(60) {
+            for k in 0..REGIONS {
+                if self.r.chance(80) {
+                    let w = self.b.i64(self.tys[k].bytes() as i64);
+                    let most = self.b.i64(MAX_TRIP);
+                    let c = self.b.cmp(Cc::Ule, self.n, most);
+                    self.b.emit(Inst::Assume(c));
+                    let bytes = self.b.bin(BinOp::Mul, self.n, w);
+                    self.b.emit(Inst::Valid(self.ptrs[k], bytes));
+                }
+            }
+        }
+        let outer = self.r.chance(12);
+        if !outer {
+            return self.finish();
+        }
+        let (head, body, done) = (self.b.block(), self.b.block(), self.b.block());
+        self.b.jump(head, &[zero]);
+        self.b.switch_to(head);
+        let j = self.b.f.add_param(head, Type::I64);
+        let times = self.b.i64(3);
+        let c = self.b.cmp(Cc::Ult, j, times);
+        self.b.br(c, body, &[], done, &[]);
+        self.b.switch_to(body);
+        self.fixed.push((Type::I64, j));
+        let old = self.ptrs.clone();
+        for k in 0..REGIONS {
+            if self.r.chance(50) {
+                let w = self.tys[k].bytes();
+                let back = self.b.addr(old[k], j, w, 0);
+                self.ptrs[k] = back;
+            }
+        }
+        self.inner();
+        let one = self.b.i64(1);
+        let next = self.b.bin(BinOp::Add, j, one);
+        self.b.jump(head, &[next]);
+        self.b.switch_to(done);
+        self.b.ret(&[]);
+        vec![]
+    }
+    fn finish(&mut self) -> Vec<Type> {
+        let (out, tys) = self.inner();
+        self.b.ret(&out);
+        tys
+    }
+    fn constant(&mut self, ty: Type) -> Value {
+        let c = self.r.pick(&[0i64, 1, 2, 3, -1, 5, 7, 16, 100, -20]);
+        match ty {
+            Type::F32 => self.b.f32(c as f32 * 0.5),
+            Type::F64 => self.b.f64(c as f64 * 0.5),
+            t => self.b.iconst(t, c),
+        }
+    }
+    fn val(&mut self, ty: Type) -> Value {
+        let same: Vec<Value> = self.vals.iter().filter(|x| x.0 == ty).map(|x| x.1).collect();
+        if !same.is_empty() && self.r.chance(80) {
+            let k = same.len() - 1 - self.r.below(same.len()).min(self.r.below(same.len()));
+            return same[k];
+        }
+        let outer: Vec<Value> = self.fixed.iter().filter(|x| x.0 == ty).map(|x| x.1).collect();
+        if !outer.is_empty() && self.r.chance(35) {
+            return self.r.pick(&outer);
+        }
+        let others: Vec<(Type, Value)> = self.vals.iter().copied().filter(|x| x.0 != ty && x.0.is_int() == ty.is_int() && x.0 != Type::B1).collect();
+        if !others.is_empty() && ty != Type::B1 && self.r.chance(70) {
+            let (from, v) = self.r.pick(&others);
+            let op = match (from.scalar_bits() < ty.scalar_bits(), ty.is_float()) {
+                (true, false) => self.r.pick(&[CastOp::Zext, CastOp::Sext]),
+                (false, false) => CastOp::Trunc,
+                (true, true) => CastOp::FpExt,
+                (false, true) => CastOp::FpTrunc,
+            };
+            return self.b.cast(op, ty, v);
+        }
+        if ty.is_float() && self.r.chance(30) {
+            let x = self.val(Type::I32);
+            return self.b.cast(CastOp::SiToFp, ty, x);
+        }
+        self.constant(ty)
+    }
+    fn some_ty(&mut self) -> Type {
+        if self.vals.is_empty() || self.r.chance(10) {
+            let k = self.r.below(REGIONS);
+            return self.tys[k];
+        }
+        let k = self.r.below(self.vals.len());
+        self.vals[k].0
+    }
+    fn cond(&mut self) -> Value {
+        let ty = self.some_ty();
+        let ty = if ty == Type::B1 { Type::I32 } else { ty };
+        let (x, y) = (self.val(ty), self.val(ty));
+        if ty.is_float() {
+            let cc = self.r.pick(&[Fcc::Lt, Fcc::Ge, Fcc::Eq, Fcc::Le]);
+            return self.b.ins(Inst::Fcmp(cc, x, y));
+        }
+        let cc = self.r.pick(&[Cc::Eq, Cc::Ne, Cc::Slt, Cc::Ult, Cc::Sge, Cc::Ugt, Cc::Sle, Cc::Uge]);
+        let c = self.b.cmp(cc, x, y);
+        if self.size < 3 && self.r.chance(15) {
+            self.size += 1;
+            let d = self.cond();
+            let op = self.r.pick(&[BinOp::And, BinOp::Or, BinOp::Xor]);
+            return self.b.bin(op, c, d);
+        }
+        c
+    }
+    fn place(&mut self, k: usize) -> (Value, i32) {
+        let w = self.tys[k].bytes();
+        let off = if self.r.chance(35) { self.r.pick(&[-2i32, -1, 1, 2, 3, 4, 8, 9]) } else { 0 };
+        let off = off * w as i32;
+        let p = self.ptrs[k];
+        match self.r.below(12) {
+            0 => {
+                let two = self.b.i64(2);
+                let x = self.b.bin(BinOp::Mul, self.i, two);
+                (self.b.addr(p, x, w, 0), off)
+            }
+            1 => {
+                let two = self.b.i64(1);
+                let x = self.b.bin(BinOp::Sub, self.top, self.i);
+                let x = self.b.bin(BinOp::Sub, x, two);
+                (self.b.addr(p, x, w, 0), off)
+            }
+            2 => {
+                let s = self.r.pick(&[2i64, 3, 4]);
+                let s = if w == 8 { s.min(3) } else { s };
+                let two = self.b.i64(s);
+                let x = self.b.bin(BinOp::Mul, self.i, two);
+                (self.b.addr(p, x, w, 0), off)
+            }
+            _ => (self.b.addr(p, self.i, w, 0), off),
+        }
+    }
+    fn load(&mut self) {
+        let k = self.r.below(REGIONS);
+        let ty = self.tys[k];
+        let narrow: Vec<Value> = self.vals.iter().filter(|x| x.0 == Type::I8).map(|x| x.1).collect();
+        let (p, off) = if !narrow.is_empty() && self.r.chance(12) {
+            let v = self.r.pick(&narrow);
+            let mask = self.b.iconst(Type::I8, 63);
+            let v = self.b.bin(BinOp::And, v, mask);
+            let v = self.b.cast(CastOp::Zext, Type::I64, v);
+            (self.b.addr(self.ptrs[k], v, ty.bytes(), 0), 0)
+        } else {
+            self.place(k)
+        };
+        let v = self.b.load(ty, p, off);
+        self.vals.push((ty, v));
+    }
+    fn store(&mut self) {
+        let ks: Vec<usize> = (0..REGIONS).filter(|k| self.writes[*k]).collect();
+        let k = self.r.pick(&ks);
+        let ty = self.tys[k];
+        if self.r.chance(12) {
+            let two = self.b.i64(2);
+            let x = self.b.bin(BinOp::Mul, self.i, two);
+            let p = self.b.addr(self.ptrs[k], x, ty.bytes(), 0);
+            let (a, b) = (self.val(ty), self.val(ty));
+            self.b.store(a, p, 0);
+            self.b.store(b, p, ty.bytes() as i32);
+            return;
+        }
+        let (p, off) = self.place(k);
+        let v = self.val(ty);
+        self.b.store(v, p, off);
+    }
+    fn arith(&mut self) {
+        let ty = self.some_ty();
+        if ty == Type::B1 {
+            return;
+        }
+        let (x, y) = (self.val(ty), self.val(ty));
+        let v = if ty.is_float() {
+            match self.r.below(8) {
+                0 => {
+                    let z = self.val(ty);
+                    self.b.ins(Inst::Fma(x, y, z))
+                }
+                1 => self.b.un(UnOp::FAbs, x),
+                2 => self.b.un(UnOp::FNeg, x),
+                _ => {
+                    let op = self.r.pick(&[BinOp::FAdd, BinOp::FSub, BinOp::FMul, BinOp::FMin, BinOp::FMax, BinOp::FDiv]);
+                    self.b.bin(op, x, y)
+                }
+            }
+        } else {
+            match self.r.below(12) {
+                0 => {
+                    let c = self.r.below(ty.scalar_bits() as usize) as i64;
+                    let c = self.b.iconst(ty, c);
+                    let op = self.r.pick(&[BinOp::Shl, BinOp::LShr, BinOp::AShr]);
+                    self.b.bin(op, x, c)
+                }
+                1 => {
+                    let op = self.r.pick(&[UnOp::Neg, UnOp::Not, UnOp::Abs, UnOp::Popcnt]);
+                    self.b.un(op, x)
+                }
+                2 | 3 => {
+                    let c = self.cond();
+                    self.b.ins(Inst::Select(c, x, y))
+                }
+                4 if self.traps => {
+                    let op = self.r.pick(&[CkOp::SAdd, CkOp::UAdd, CkOp::SSub, CkOp::USub]);
+                    self.b.ins(Inst::Ck(op, x, y))
+                }
+                _ => {
+                    let op = self.r.pick(&[BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::SMin, BinOp::SMax, BinOp::UMin, BinOp::UMax]);
+                    self.b.bin(op, x, y)
+                }
+            }
+        };
+        self.vals.push((ty, v));
+    }
+    fn arm(&mut self, ty: Type, store: bool, to: Block) {
+        let mark = self.vals.len();
+        for _ in 0..self.r.below(3) {
+            match self.r.below(4) {
+                0 => self.load(),
+                _ => self.arith(),
+            }
+        }
+        if store {
+            self.store();
+        }
+        let v = self.val(ty);
+        self.b.jump(to, &[v]);
+        self.vals.truncate(mark);
+    }
+    fn branch(&mut self) {
+        let ty = self.some_ty();
+        let ty = if ty == Type::B1 { Type::I32 } else { ty };
+        let c = self.cond();
+        let (a, m) = (self.b.block(), self.b.block());
+        let p = self.b.f.add_param(m, ty);
+        let stores = self.r.chance(30);
+        if self.r.chance(50) {
+            let v = self.val(ty);
+            self.b.br(c, a, &[], m, &[v]);
+            self.b.switch_to(a);
+            self.arm(ty, stores, m);
+        } else {
+            let z = self.b.block();
+            self.b.br(c, a, &[], z, &[]);
+            self.b.switch_to(a);
+            self.arm(ty, stores, m);
+            self.b.switch_to(z);
+            let more = self.r.chance(30);
+            self.arm(ty, more, m);
+        }
+        self.b.switch_to(m);
+        self.vals.push((ty, p));
+    }
+    fn statement(&mut self, carried: &[Value]) {
+        match self.r.below(16) {
+            0..=3 => self.load(),
+            4..=8 => self.arith(),
+            9 | 10 => self.branch(),
+            11 | 12 => self.store(),
+            13 if self.traps => {
+                let c = if self.r.chance(50) { self.b.cmp(Cc::Ult, self.i, self.len) } else { self.unlikely() };
+                let code = self.r.pick(&[TrapCode::Bounds, TrapCode::Assert]);
+                self.b.emit(Inst::Check(c, code));
+            }
+            14 => {
+                let c = self.unlikely();
+                let next = self.b.block();
+                let out = self.exit_block;
+                let args = carried.to_vec();
+                self.b.br(c, next, &[], out, &args);
+                self.b.switch_to(next);
+            }
+            _ => self.arith(),
+        }
+    }
+    fn unlikely(&mut self) -> Value {
+        let ty = self.some_ty();
+        if ty.is_float() || ty == Type::B1 {
+            let i = self.i;
+            let k = self.r.below(80) as i64;
+            let k = self.b.i64(k);
+            return self.b.cmp(Cc::Ne, i, k);
+        }
+        let x = self.val(ty);
+        let c = self.r.pick(&[33i64, 59, 11, 61, -7]);
+        let c = self.b.iconst(ty, c);
+        let cc = self.r.pick(&[Cc::Ne, Cc::Ne, Cc::Slt, Cc::Ule]);
+        self.b.cmp(cc, x, c)
+    }
+    fn reduce(&mut self, acc: Value) -> Value {
+        let ty = self.b.f.ty(acc);
+        let x = self.val(ty);
+        if ty.is_float() {
+            let op = self.r.pick(&[BinOp::FAdd, BinOp::FMul, BinOp::FMin]);
+            return self.b.bin(op, acc, x);
+        }
+        match self.r.below(10) {
+            0 => {
+                let c = self.cond();
+                let one = self.b.iconst(ty, 1);
+                let s = self.b.bin(BinOp::Add, acc, one);
+                self.b.ins(Inst::Select(c, s, acc))
+            }
+            1 => {
+                let c = self.cond();
+                let one = self.b.cast(CastOp::Zext, ty, c);
+                self.b.bin(BinOp::Add, acc, one)
+            }
+            2 => {
+                let c = self.cond();
+                let (a, m) = (self.b.block(), self.b.block());
+                let p = self.b.f.add_param(m, ty);
+                self.b.br(c, a, &[], m, &[acc]);
+                self.b.switch_to(a);
+                let x = if self.r.chance(50) { self.b.iconst(ty, 1) } else { x };
+                let s = self.b.bin(BinOp::Add, acc, x);
+                self.b.jump(m, &[s]);
+                self.b.switch_to(m);
+                p
+            }
+            3 | 4 => {
+                let cc = self.r.pick(&[Cc::Slt, Cc::Sgt, Cc::Ult, Cc::Uge]);
+                let c = self.b.cmp(cc, x, acc);
+                self.b.ins(Inst::Select(c, x, acc))
+            }
+            5 | 6 if self.traps => {
+                let op = self.r.pick(&[CkOp::SAdd, CkOp::UAdd, CkOp::SSub, CkOp::SAdd]);
+                self.b.ins(Inst::Ck(op, acc, x))
+            }
+            7 => x,
+            _ => {
+                let op = self.r.pick(&[BinOp::Add, BinOp::Add, BinOp::Sub, BinOp::Xor, BinOp::Or, BinOp::And, BinOp::SMin, BinOp::UMax, BinOp::Mul]);
+                self.b.bin(op, acc, x)
+            }
+        }
+    }
+    fn inner(&mut self) -> (Vec<Value>, Vec<Type>) {
+        let step = match self.r.below(10) {
+            0 => Step::Up(2),
+            1 => Step::Up(3),
+            2 => Step::Down,
+            _ => Step::Up(1),
+        };
+        let shape = self.r.below(3);
+        let (head, exit) = (self.b.block(), self.b.block());
+        self.exit_block = exit;
+        let carried = self.r.below(4);
+        let mut tys: Vec<Type> = vec![Type::I64];
+        for _ in 0..carried {
+            let k = self.r.below(REGIONS);
+            tys.push(if self.tys[k].is_float() && self.r.chance(60) { self.r.pick(&[Type::I64, Type::I32]) } else { self.tys[k] });
+        }
+        let narrow = self.r.chance(12) && step == Step::Up(1);
+        let zero = self.b.i64(0);
+        let mut init = vec![if step == Step::Down { self.n } else { zero }];
+        for t in tys[1..].to_vec() {
+            let v = self.constant(t);
+            init.push(v);
+        }
+        let one = self.b.i64(match step {
+            Step::Up(d) => d,
+            Step::Down => 1,
+        });
+        if shape != 0 {
+            let c = match step {
+                Step::Up(_) => self.b.cmp(Cc::Ult, init[0], self.n),
+                Step::Down => self.b.cmp(Cc::Ne, init[0], zero),
+            };
+            let pre = self.b.block();
+            self.b.br(c, pre, &[], exit, &init);
+            self.b.switch_to(pre);
+        }
+        if narrow {
+            init[0] = self.b.iconst(Type::I32, 0);
+        }
+        self.b.jump(head, &init);
+        self.b.switch_to(head);
+        let ps: Vec<Value> = tys.iter().enumerate().map(|(k, t)| self.b.f.add_param(head, if k == 0 && narrow { Type::I32 } else { *t })).collect();
+        let outs: Vec<Value> = tys.iter().map(|t| self.b.f.add_param(exit, *t)).collect();
+        let signed = self.r.chance(50);
+        let mut iv = ps[0];
+        if narrow {
+            iv = self.b.cast(if signed { CastOp::Sext } else { CastOp::Zext }, Type::I64, iv);
+        }
+        let mut carried = ps.clone();
+        carried[0] = iv;
+        let up = if signed { Cc::Slt } else { Cc::Ult };
+        if shape == 0 {
+            let c = match step {
+                Step::Up(_) => self.b.cmp(up, iv, self.n),
+                Step::Down => self.b.cmp(if self.r.chance(50) { Cc::Ne } else { Cc::Ugt }, iv, zero),
+            };
+            let body = self.b.block();
+            self.b.br(c, body, &[], exit, &carried);
+            self.b.switch_to(body);
+        }
+        self.i = if step == Step::Down { self.b.bin(BinOp::Sub, iv, one) } else { iv };
+        self.vals.clear();
+        if self.r.chance(30) {
+            self.vals.push((Type::I64, self.i));
+        }
+        for p in &ps[1..] {
+            if self.r.chance(35) {
+                self.vals.push((self.b.f.ty(*p), *p));
+            }
+        }
+        self.load();
+        for _ in 0..self.r.range(1, 6) {
+            self.statement(&carried);
+        }
+        let mut next = vec![];
+        for p in &ps[1..] {
+            let v = self.reduce(*p);
+            next.push(v);
+        }
+        if next.is_empty() || self.r.chance(50) {
+            self.store();
+        }
+        let ni = if narrow {
+            let one = self.b.iconst(Type::I32, 1);
+            if self.r.chance(50) { self.b.bin(BinOp::Add, ps[0], one) } else { self.b.ins(Inst::Ck(CkOp::SAdd, ps[0], one)) }
+        } else if step == Step::Down {
+            self.i
+        } else if self.r.chance(30) {
+            self.b.ins(Inst::Ck(if signed { CkOp::SAdd } else { CkOp::UAdd }, iv, one))
+        } else {
+            self.b.bin(BinOp::Add, iv, one)
+        };
+        next.insert(0, ni);
+        if shape == 0 {
+            self.b.jump(head, &next);
+        } else {
+            let mut outs = next.clone();
+            if narrow {
+                outs[0] = self.b.cast(if signed { CastOp::Sext } else { CastOp::Zext }, Type::I64, ni);
+            }
+            let c = match step {
+                Step::Up(_) => self.b.cmp(up, outs[0], self.n),
+                Step::Down => self.b.cmp(Cc::Ne, outs[0], zero),
+            };
+            self.b.br(c, head, &next, exit, &outs);
+        }
+        self.b.switch_to(exit);
+        self.vals.clear();
+        (outs, tys)
+    }
+}

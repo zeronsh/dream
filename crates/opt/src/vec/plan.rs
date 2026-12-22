@@ -399,6 +399,7 @@ impl<'a> Planner<'a, '_> {
         let mut terms: Vec<(Value, bool)> = vec![];
         let mut kind: Option<RedOp> = None;
         let mut ck: Option<CkOp> = None;
+        let mut tainted: Vec<Value> = vec![];
         let agree = |k: RedOp, kind: &mut Option<RedOp>| {
             if kind.is_none() {
                 *kind = Some(k);
@@ -419,6 +420,8 @@ impl<'a> Planner<'a, '_> {
                             return None;
                         }
                         terms.push((if set.contains(&x) { y } else { x }, false));
+                    } else if p.minmax.contains_key(&q) {
+                        return None;
                     }
                     set.insert(q);
                     chain.push(q);
@@ -459,6 +462,8 @@ impl<'a> Planner<'a, '_> {
                                 return None;
                             }
                             terms.push((if set.contains(&x) { y } else { x }, false));
+                        } else if tainted.contains(&c) {
+                            return None;
                         }
                     }
                     Inst::Cmp(..) => {
@@ -480,6 +485,7 @@ impl<'a> Planner<'a, '_> {
                         if !ok {
                             return None;
                         }
+                        tainted.push(r);
                         continue;
                     }
                     _ => return None,

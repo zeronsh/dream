@@ -2,6 +2,7 @@ pub mod comptime;
 pub mod diff;
 pub mod fast;
 pub mod fuzz;
+pub mod kernels;
 pub mod machine;
 pub mod memory;
 pub mod pure;

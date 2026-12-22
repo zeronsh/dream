@@ -130,10 +130,13 @@ pub fn check_holds(s: &mut Scev, l: LoopId, cond: Value, truth: bool, trip: Opti
         && let Some(last) = last_value(&t0, d, trip)
         && d.unsigned_abs() == 1
         && !matches!(cc, Cc::Eq | Cc::Ne)
-        && s.prove(l, if d > 0 { if signed { Cc::Sle } else { Cc::Ule } } else if signed { Cc::Sge } else { Cc::Uge }, &t0, &last)
-        && s.prove(l, cc, &last, &n)
     {
-        return Safe::Always;
+        let upper = matches!(cc, Cc::Ult | Cc::Ule | Cc::Slt | Cc::Sle);
+        let (lo, hi) = if d > 0 { (t0, last) } else { (last, t0) };
+        let extreme = if upper { hi } else { lo };
+        if s.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &lo, &hi) && s.prove(l, cc, &extreme, &n) {
+            return Safe::Always;
+        }
     }
     Safe::First(t)
 }

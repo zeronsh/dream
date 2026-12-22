@@ -24,6 +24,7 @@ pub fn early(f: &mut Function, m: &Module) -> bool {
 
 pub fn optimize(f: &mut Function, m: &Module) -> bool {
     let mut c = early(f, m);
+    c |= canon::simplify(f);
     let v = crate::vec::run(f, m);
     c |= !v.vector_headers.is_empty();
     c |= canon::simplify(f);

@@ -179,11 +179,22 @@ pub struct Scev<'a> {
     pending: u32,
     entry: FxHashMap<LoopId, Rc<Vec<Fact>>>,
     exact: FxHashMap<(Value, bool), bool>,
+    only: Option<LoopId>,
 }
 
 impl<'a> Scev<'a> {
     pub fn new(f: &'a Function, n: &'a Nest) -> Scev<'a> {
-        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, entry: FxHashMap::default(), exact: FxHashMap::default() }
+        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, entry: FxHashMap::default(), exact: FxHashMap::default(), only: None }
+    }
+    pub fn focus(&mut self, l: LoopId) {
+        self.memo.clear();
+        self.log.clear();
+        self.entry.clear();
+        self.exact.clear();
+        self.only = Some(l);
+    }
+    fn recurs(&self, l: LoopId) -> bool {
+        self.only.is_none_or(|o| o == l)
     }
     fn atom(v: Value) -> Poly {
         Poly::atom(FacKind::Val(v))
@@ -213,7 +224,7 @@ impl<'a> Scev<'a> {
         }
         let l = self.n.loops.of.get(b).copied()?.some()?;
         let s = self.n.shape[l].as_ref()?;
-        if s.header != b {
+        if s.header != b || !self.recurs(l) {
             return None;
         }
         let start = edge_args(self.f, s.pre, b)[k as usize];
@@ -287,7 +298,7 @@ impl<'a> Scev<'a> {
             Def::Param(b, k) => {
                 let l = self.n.loops.of.get(b).copied()?.some()?;
                 let s = self.n.shape[l].as_ref()?;
-                if s.header != b {
+                if s.header != b || !self.recurs(l) {
                     return None;
                 }
                 let start = edge_args(self.f, s.pre, b)[k as usize];
@@ -483,7 +494,7 @@ impl<'a> Scev<'a> {
         let next = edge_args(self.f, s.latch, b)[k as usize];
         let start = edge_args(self.f, s.pre, b)[k as usize];
         match self.f.def_inst(next) {
-            Some(Inst::Ck(op, a, c)) if a == p && self.f.as_iconst(c).is_some() && signed == matches!(op, CkOp::SAdd | CkOp::SSub) => return Some(true),
+            Some(Inst::Ck(op, a, c)) if a == p && signed == matches!(op, CkOp::SAdd | CkOp::SSub) && self.f.as_iconst(c).is_some_and(|c| if signed { c as i128 != full(ty, true).0 } else { c >= 0 }) => return Some(true),
             Some(Inst::Ck(CkOp::SAdd, a, c)) if a == p && !signed && self.f.as_iconst(c).is_some_and(|c| c >= 0) => return Some(self.range(start, true).0 >= 0),
             _ => {}
         }
@@ -610,7 +621,8 @@ impl<'a> Scev<'a> {
             };
             let k = m.k as i128;
             let (Some(u), Some(w)) = (x.0.checked_mul(k), x.1.checked_mul(k)) else { return all };
-            r = (r.0 + u.min(w), r.1 + u.max(w));
+            let (Some(lo), Some(hi)) = (r.0.checked_add(u.min(w)), r.1.checked_add(u.max(w))) else { return all };
+            r = (lo, hi);
         }
         if r.0 >= all.0 && r.1 <= all.1 { r } else { all }
     }
@@ -690,6 +702,9 @@ impl<'a> Scev<'a> {
                 }
             };
             if fsigned != signed {
+                if !wide && (self.range(x.a, true).0 < 0 || self.range(x.b, true).0 < 0) {
+                    continue;
+                }
                 let top = self.poly_range(&q, fsigned);
                 let low = self.poly_range(&p, fsigned);
                 let ok = if signed { top.1 <= i64::MAX as i128 } else { low.0 >= 0 };
@@ -886,8 +901,8 @@ impl<'a> Scev<'a> {
             return Some(Trip { num, den: step, clamp: None, known });
         }
         if self.prove_with(&facts, cc, &t0, &n) {
-            let known = num.as_const().map(|c| (c as u64 - 1) / step + 2);
             if step == 1 {
+                let known = num.as_const().and_then(|c| (c as u64).checked_add(1));
                 return Some(Trip { num: num.plus(1), den: 1, clamp: None, known });
             }
         }

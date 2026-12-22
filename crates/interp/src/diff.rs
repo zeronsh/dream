@@ -1,5 +1,6 @@
 use crate::fast::Vm;
 use crate::fuzz::{Case, Config, MEM_ALIGN, generate};
+use crate::kernels;
 use crate::machine::{Event, Machine, NoHost};
 use crate::reduce::reduce;
 use crate::val::*;
@@ -183,12 +184,19 @@ pub struct Campaign {
     pub max_failures: usize,
     pub reduce: bool,
     pub config: Option<Config>,
+    pub kernels: bool,
 }
 impl Campaign {
     pub fn new(first: u64, count: u64) -> Campaign {
-        Campaign { first, count, max_failures: 5, reduce: true, config: None }
+        Campaign { first, count, max_failures: 5, reduce: true, config: None, kernels: false }
+    }
+    pub fn kernels(first: u64, count: u64) -> Campaign {
+        Campaign { kernels: true, ..Campaign::new(first, count) }
     }
     pub fn case(&self, seed: u64) -> Case {
+        if self.kernels {
+            return kernels::generate(seed);
+        }
         generate(seed, &self.config.clone().unwrap_or_else(|| Config::varied(seed)))
     }
     pub fn run(&self, test: &(dyn Fn(&Case) -> Result<(), String> + Sync)) -> Vec<Failure> {
