@@ -98,10 +98,10 @@ impl Trial<'_> {
         let mut checked = pipeline::check(self.std, text)?;
         checked.prove(false)?;
         checked.check_constants()?;
-        let plain = checked.lower(false)?;
+        let plain = checked.lower(false, true)?;
         checked.prove(true)?;
-        let assumed = checked.lower(false)?;
-        let tested = checked.lower(true)?;
+        let assumed = checked.lower(false, false)?;
+        let tested = checked.lower(true, false)?;
         if self.depth == Depth::Compiled {
             return Ok(Verdict::Discarded);
         }
