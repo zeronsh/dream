@@ -218,7 +218,12 @@ impl<'a> Fcx<'a> {
         }
         if let Some(word) = vocabulary::value(name.sym.as_str()) {
             let d = foreign_word(Diag::error("E0111", name.span, format!("there is no `{}` in scope", name.sym)), word);
-            return self.diags.push(d);
+            self.diags.push(d);
+            let service = word.1.and_then(|w| w.split_once('.')).map(|w| self.cx.lookup(self.scope, Symbol::intern(w.0), TY).ty);
+            if let Some(s) = service.filter(|d| self.cx.p.services.contains_key(d)) {
+                self.use_service(Ty::new(TyKind::Service(s, &[])), name.span, None);
+            }
+            return;
         }
         let mut best = Closest::new(name.sym.as_str());
         for (n, _) in &self.undo {

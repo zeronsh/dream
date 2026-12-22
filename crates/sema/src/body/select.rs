@@ -256,6 +256,11 @@ impl<'a> Fcx<'a> {
         self.diags.push(d);
     }
     pub fn settle(&mut self) {
+        let (cause, depth) = (self.cause, self.depth);
+        self.settle_pending();
+        (self.cause, self.depth) = (cause, depth);
+    }
+    fn settle_pending(&mut self) {
         loop {
             let work = std::mem::take(&mut self.pending);
             if work.is_empty() {

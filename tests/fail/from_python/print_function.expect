@@ -6,4 +6,16 @@ error[E0111]: there is no `print` in scope
   = text is written with the service `Out`: `Out.println(..)`
   = try: Out.println("hello")
 
-1 error; `dream explain E0111` tells more
+error[E0300]: this needs the service `Out`, which is not available here
+ --> tests/fail/from_python/print_function.dream:2:5
+  |
+1 | fn main() {
+  |    ---- add `needs Out` to this function, or `provide Out = ..` before the call
+2 |     print("hello")
+  |     ^^^^^
+  = try:
+        fn main()
+            needs Out
+        {
+
+2 errors; `dream explain E0111` tells more

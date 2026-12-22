@@ -160,6 +160,7 @@ impl<'a> Fcx<'a> {
                 Some(w) => foreign_word(diag, w),
                 None => did_you_mean(diag, c.get()).note(format!("it has {}", names.join(", "))),
             });
+            self.use_service(s, name.span, None);
             self.check_args_loosely(args);
             return self.error(span);
         };

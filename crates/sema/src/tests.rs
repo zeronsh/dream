@@ -191,6 +191,12 @@ fn accepts_closures_and_iterators() {
 }
 
 #[test]
+fn a_function_may_hold_any_number_of_loops() {
+    let loops = "    for r in 0..n { total += r }\n".repeat(80);
+    accept(&[&format!("fn f(n: i64) -> i64 {{\n    var total = 0\n{loops}    total\n}}")]);
+}
+
+#[test]
 fn a_result_that_only_names_a_type_does_not_copy_it() {
     let table = "struct Id<T> { index: u32 }
 struct Row<T> { id: Id<T>, next: Option<Id<T>> }

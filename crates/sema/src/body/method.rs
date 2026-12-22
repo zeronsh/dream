@@ -357,8 +357,10 @@ impl<'a> Fcx<'a> {
     }
     pub fn check_args_loosely(&mut self, args: List<ast::Arg>) {
         for a in &self.ast.args[args] {
-            if !matches!(self.ast.exprs[a.value].kind, ast::ExprKind::Closure { .. }) {
-                self.expr(a.value, NO);
+            match self.ast.exprs[a.value].kind {
+                ast::ExprKind::Closure { .. } => {}
+                _ if self.is_interp(a.value) => _ = self.scratch_interp(a.value, NO),
+                _ => _ = self.expr(a.value, NO),
             }
         }
     }
