@@ -18,6 +18,7 @@ mod verify;
 pub mod vocabulary;
 
 use cx::{Cx, State};
+pub use collect::{PROOF, PROOF_FILE};
 pub use session::Session;
 pub use types::PRIMITIVES;
 use dream_ast::Ast;

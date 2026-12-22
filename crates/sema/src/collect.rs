@@ -22,6 +22,8 @@ struct Use {
     done: bool,
 }
 
+pub const PROOF_FILE: &str = ".proof.dream";
+pub const PROOF: &str = "#proof";
 const HARMLESS_INTRINSICS: [&str; 7] = ["size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
 
 impl<'a> Collector<'a> {
@@ -34,21 +36,35 @@ impl<'a> Collector<'a> {
 
     pub fn run(mut self) -> (Cx<'a>, Vec<Diag>) {
         let old = self.cx.old;
-        let modules: Vec<DefId> = self.cx.asts[old.asts..].iter().map(|a| self.module(&self.module_name(a))).collect();
+        let modules: Vec<(DefId, bool)> = self.cx.asts[old.asts..]
+            .iter()
+            .map(|a| {
+                let name = self.module_name(a);
+                let shown = name.strip_suffix(PROOF);
+                (self.module(shown.unwrap_or(&name)), shown.is_some())
+            })
+            .collect();
         self.cx.prelude = self.cx.modules.get(&Symbol::intern("std.prelude")).map_or(ScopeId::NONE, |m| self.cx.module_scope[m]);
         let prelude = self.cx.prelude;
         for (_, s) in self.cx.scopes.raw.iter_mut().enumerate().skip(old.scopes).filter(|(i, _)| *i as u32 != prelude.0) {
             s.parent = prelude;
         }
-        for (i, m) in (old.asts..).zip(modules) {
+        for (i, (m, proof)) in (old.asts..).zip(modules) {
             let ast = &self.cx.asts[i];
-            let scope = self.cx.module_scope[&m];
+            let mut scope = self.cx.module_scope[&m];
+            if proof {
+                self.only_proofs(ast);
+                scope = self.cx.scopes.push(Scope { parent: scope, module: m, names: FxHashMap::default() });
+            }
             self.cx.known.scopes[scope].names.reserve(ast.root.len());
             self.cx.known.item_defs[i].reserve(ast.items.len());
             self.cx.known.src.raw.reserve(ast.items.len());
             self.cx.known.p.defs.raw.reserve(ast.items.len());
             for &it in &ast.root {
                 self.item(i as u32, it, m, scope);
+            }
+            if proof {
+                self.share_proofs(scope, self.cx.module_scope[&m]);
             }
             if ast.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Item(_))) {
                 self.local_items(i as u32, m, scope);
@@ -91,6 +107,29 @@ impl<'a> Collector<'a> {
         }).collect();
         out.sort();
         out
+    }
+
+    fn share_proofs(&mut self, from: ScopeId, to: ScopeId) {
+        let names = std::mem::take(&mut self.cx.known.scopes[from].names);
+        let mut found: Vec<(Symbol, DefId, u8, bool)> = names.into_iter().flat_map(|(sym, n)| [(sym, n.val, VAL, n.exported & VAL != 0), (sym, n.ty, TY, n.exported & TY != 0)]).filter(|x| x.1.is_some()).collect();
+        found.sort_by_key(|x| x.1);
+        for (sym, d, ns, exported) in found {
+            let span = self.cx.p.defs[d].span;
+            self.bind(to, ast::Ident { sym, span }, d, ns, exported);
+        }
+    }
+    fn only_proofs(&mut self, ast: &Ast) {
+        for it in ast.root.iter().map(|i| &ast.items[*i]) {
+            let what = match it.kind {
+                ItemKind::Law { .. } | ItemKind::Use(_) | ItemKind::Error => continue,
+                ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Ghost => continue,
+                ItemKind::Test { .. } => "a test",
+                ItemKind::Fn(_) => "an ordinary function",
+                _ => "this",
+            };
+            let d = Diag::error("E0711", if it.name.span.is_none() { it.span } else { it.name.span }, format!("{what} cannot stand in a proof file"));
+            self.diags.push(d.note("a proof file holds the laws and the `ghost fn`s of the module next to it; nothing else of the program depends on it"));
+        }
     }
 
     fn module_name(&self, a: &Ast) -> String {

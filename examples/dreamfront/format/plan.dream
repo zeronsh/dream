@@ -210,6 +210,7 @@ impl Planner {
     {
         let Block { statements, tail } = self.ast.exprs.at(e).kind else { return }
         let open = self.first_of(e)
+        if self.kind(open) != LBrace { return }
         var group = given
         if given == NONE {
             group = self.braces(open)

@@ -152,6 +152,85 @@ fn files_read_while_compiling_are_followed_and_lie_in_the_program_once() {
 }
 
 #[test]
+fn the_proofs_of_a_module_stand_in_a_file_of_their_own() {
+    let dir = fresh("proof-files");
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    let says = |args: &[&str], words: &[&str]| {
+        let o = dream(&dir, args);
+        let text = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(1), "{text}");
+        words.iter().for_each(|w| assert!(text.contains(w), "`{w}` is missing\n{text}"));
+    };
+    let shapes = r#"pub fn area(w: u32, h: u32) -> u64 { w as u64 * h as u64 }
+fn secret(n: i64) -> i64 { if n <= 0 { 0 } else { secret(n - 1) + n } }
+pub fn grown(n: i64) -> i64
+    requires n >= 0 && n < 1000
+    ensures result * 2 == triangle(n)
+{
+    var s = 0
+    var i = 0
+    while i < n
+        invariant i <= n && i >= 0
+        invariant s * 2 == triangle(i)
+    {
+        i += 1
+        s += i
+        assert s * 2 == triangle(i) by step(i)
+    }
+    s
+}
+"#;
+    let proof = r#"use facts.even
+
+ghost fn triangle(n: i64) -> i64 { n * (n + 1) }
+
+law step {
+    any i: i64
+    i >= 1 implies triangle(i) == triangle(i - 1) + 2 * i
+}
+law area_turns {
+    any w: u32, h: u32
+    area(w, h) == area(h, w)
+}
+law hidden {
+    any n: i64
+    n <= 0 implies secret(n) == 0
+}
+law twice_is_even {
+    any i: i64
+    even(i + i)
+}
+"#;
+    write("main.dream", r#"use shapes.{area, grown}
+fn main()
+    needs Out
+{
+    Out.println("{area(3, 4)} {grown(3)}")
+}
+"#);
+    write("facts.dream", r#"pub ghost fn even(n: i64) -> bool { n % 2 == 0 }
+"#);
+    write("shapes.dream", shapes);
+    says(&["check"], &["E0111", "`triangle`", "`step`"]);
+    write("shapes.proof.dream", proof);
+    assert_eq!(succeeds(&dir, &["run"]), "12 6\n");
+    succeeds(&dir, &["check", "--check-proofs"]);
+    succeeds(&dir, &["check", "shapes.proof.dream"]);
+
+    write("shapes.proof.dream", &proof.replace("n * (n + 1)", "n * (n + 2)"));
+    says(&["build"], &["E0704"]);
+    write("shapes.proof.dream", &(proof.to_owned() + "law wrong {\n    any n: i64\n    triangle(n) == n * n\n}\n"));
+    says(&["check"], &["shapes.proof.dream:", "E0704"]);
+    write("shapes.proof.dream", &(proof.to_owned() + "test \"no\" { expect true }\nfn plain() {}\nghost fn area(w: u32) -> u32 { w }\n"));
+    says(&["check"], &["E0711", "a test cannot", "an ordinary function cannot", "`area` is defined twice"]);
+    write("shapes.proof.dream", proof);
+    write("shapes.dream", &(shapes.to_owned() + "pub fn leak(n: i64) -> bool { assert even(n); true }\n"));
+    says(&["check"], &["there is no `even`"]);
+    write("shapes.dream", shapes);
+    assert_eq!(succeeds(&dir, &["run"]), "12 6\n");
+}
+
+#[test]
 fn assumptions_count_once_they_are_accepted() {
     let dir = fresh("assumptions");
     let source = |fact: &str| format!("fn known(n: u32) -> u32\n    ensures result < 7\n{{\n    let r = n\n    {fact}\n    r\n}}\n\nfn main()\n    needs Out\n{{\n    Out.println(\"{{known(3)}}\")\n}}\n");

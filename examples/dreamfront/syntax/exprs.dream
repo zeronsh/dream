@@ -804,10 +804,27 @@ impl Parser {
             let pattern = p.pattern()?
             let guard = if p.eat(KwIf) { p.head()? } else { ExprId.none() }
             p.expect_token(FatArrow)?
-            let body = p.expr()?
+            let body = p.arm_body()?
             p.arms.push(Arm { pattern, guard, body })
         })?
         self.ast.arms.commit(mut self.arms, from)
+    }
+    fn arm_body(mut self) -> ExprId
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let checks = match self.cur.kind {
+            KwAssert | KwAssume => true
+            Ident => self.at_word(EXPECT) && self.expectation_ahead()
+            _ => false
+        }
+        if !checks { return self.expr()? }
+        let start = self.cur.span()
+        let from = self.statements.len
+        let s = self.statement()?
+        self.statements.push(s)
+        let statements = self.ast.statements.commit(mut self.statements, from)
+        self.add_expr(Block { statements, tail: ExprId.none() }, start)
     }
     fn loop_expr(mut self, label: Name) -> ExprKind
         needs Alloc, Names, Report

@@ -118,7 +118,7 @@ fn check_lengths(cx: &Cx, p: &Program, sources: &SourceMap) {
         match consts::bytes_of(cx, (d, &[], consts::WHOLE), p.consts[&d]) {
             Ok(b) if b[..] == value.to_le_bytes()[..b.len()] => {}
             Ok(_) => cx.error("E0221", span, format!("the compiler took {value} for this constant, but it is another number when it runs; give the numbers in it a type, as in `1u8`")),
-            Err(why) => cx.error("E0903", span, if why.is_empty() { "this constant cannot be computed".to_string() } else { why }),
+            Err(f) => cx.error(f.code, if f.span.is_none() { span } else { f.span }, if f.message.is_empty() { "this constant cannot be computed".to_string() } else { f.message }),
         }
     }
 }

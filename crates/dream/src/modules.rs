@@ -38,6 +38,11 @@ pub const PRELUDE: &str = "std.prelude";
 
 pub use dream_base::package::{FileState, Package, Stamp};
 
+pub fn proven_by(file: &Path) -> Option<PathBuf> {
+    let name = file.file_name()?.to_str()?.strip_suffix(dream_sema::PROOF_FILE)?;
+    Some(file.with_file_name(format!("{name}.dream"))).filter(|f| f.is_file())
+}
+
 #[derive(Default)]
 pub struct Loaded {
     pub sources: SourceMap,
@@ -137,6 +142,7 @@ impl Loader {
     fn follow(&mut self, mut found: Vec<(String, Found)>, mut wanted: Vec<Vec<String>>) -> Result<(), String> {
         loop {
             found.extend(self.find(&wanted)?);
+            self.add_proofs(&mut found)?;
             if found.is_empty() {
                 return Ok(());
             }
@@ -146,6 +152,23 @@ impl Loader {
             }
             wanted = self.parse(std::mem::take(&mut found));
         }
+    }
+
+    fn add_proofs(&mut self, found: &mut Vec<(String, Found)>) -> Result<(), String> {
+        let mut proofs = vec![];
+        for (module, f) in found.iter() {
+            let embedded = self.std_override.is_none() && module.starts_with("std.");
+            let Some(name) = f.path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".dream")).filter(|n| !embedded && !n.contains(".proof")) else { continue };
+            let path = f.path.with_file_name(format!("{name}{}", dream_sema::PROOF_FILE));
+            let state = FileState::of(&path);
+            self.loaded.stamps.push(Stamp { path: path.clone(), state });
+            if state.is_some() || self.texts.contains_key(&path) {
+                let text = Loader::read(&self.texts, &path)?;
+                proofs.push((format!("{module}{}", dream_sema::PROOF), Found { path, text }));
+            }
+        }
+        found.extend(proofs);
+        Ok(())
     }
 
     fn find(&mut self, wanted: &[Vec<String>]) -> Result<Vec<(String, Found)>, String> {

@@ -38,10 +38,15 @@ thread_local! {
 
 pub const READ_PACKAGE: i64 = 1 << 40;
 
-struct Failure {
-    code: &'static str,
-    span: Span,
-    message: String,
+pub struct Failure {
+    pub code: &'static str,
+    pub span: Span,
+    pub message: String,
+}
+impl Failure {
+    fn plain(message: String) -> Failure {
+        Failure { code: "E0903", span: Span::NONE, message }
+    }
 }
 struct Sandbox<'a> {
     sources: &'a SourceMap,
@@ -182,7 +187,6 @@ impl Shapes<'_, '_> {
 }
 
 fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<ConstImage, Failure> {
-    let plain = |message: String| Failure { code: "E0903", span: Span::NONE, message };
     let child = Cx::child(cx);
     let (root, _) = child.inst(InstKey { def: key.0, part: Part::ConstEval(key.2), args: key.1 });
     let bodies = crate::run_queue(&child);
@@ -190,19 +194,19 @@ fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<ConstImage, Failu
     let failed = std::mem::take(&mut *child.diags.lock().unwrap());
     if !failed.is_empty() {
         cx.diags.lock().unwrap().extend(failed);
-        return Err(plain(String::new()));
+        return Err(Failure::plain(String::new()));
     }
     let Assembled { module, order, .. } = crate::assemble(&child, bodies, root);
     let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), problem: None };
     let shape = shapes.of(ty);
     if let Some(p) = shapes.problem {
-        return Err(plain(p));
+        return Err(Failure::plain(p));
     }
     let limits = Limits { fuel: FUEL, ..Limits::default() };
     let refused = Rc::new(RefCell::new(None));
     let source = cx.sources.file_of(cx.p.defs[key.0].span.lo).map_or(Path::new(""), |f| &cx.sources.file(f).path);
     let mut vm = Vm::with(&module, limits, Box::new(Sandbox { sources: cx.sources, source, refused: refused.clone() }));
-    let image = comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape).map_err(|e| refused.take().unwrap_or_else(|| plain(e.to_string())))?;
+    let image = comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape).map_err(|e| refused.take().unwrap_or_else(|| Failure::plain(e.to_string())))?;
     let mut out: ConstImage = image.blobs.iter().map(|b| ConstBlob { data: b.data.clone(), align_log2: b.align_log2, links: vec![] }).collect();
     let mut copied: FxHashMap<u32, usize> = FxHashMap::default();
     let mut work: Vec<u32> = vec![];
@@ -270,9 +274,9 @@ pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span
     let reads = if more.is_empty() { reads } else { Arc::new([&reads[..], &more].concat().into()) };
     cx.store_const(key, id, reads)
 }
-pub fn bytes_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<Vec<u8>, String> {
-    let image = dream_base::crash::catch(|| evaluate(cx, key, ty))??;
-    image.first().filter(|b| b.links.is_empty()).map(|b| b.data.clone()).ok_or_else(|| "this constant holds pointers".to_string())
+pub fn bytes_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<Vec<u8>, Failure> {
+    let image = dream_base::crash::catch(|| evaluate(cx, key, ty)).map_err(Failure::plain)??;
+    image.first().filter(|b| b.links.is_empty()).map(|b| b.data.clone()).ok_or_else(|| Failure::plain("this constant holds pointers".to_string()))
 }
 fn import(cx: &Cx, image: &ConstImage) -> dream_ir::GlobalId {
     let mut ids: Vec<Option<dream_ir::GlobalId>> = vec![None; image.len()];

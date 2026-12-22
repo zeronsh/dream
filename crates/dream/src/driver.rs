@@ -47,7 +47,7 @@ impl Project {
         Project::around(&modules_root, &file)
     }
     pub fn around(modules_root: &Path, file: &Path) -> Result<Project, String> {
-        let (file, modules_root) = (file.to_owned(), modules_root.to_owned());
+        let (file, modules_root) = (crate::modules::proven_by(file).unwrap_or_else(|| file.to_owned()), modules_root.to_owned());
         let module = file.file_stem().and_then(|s| s.to_str()).ok_or("the root file needs a name")?.to_owned();
         let std = Some(modules_root.clone()).filter(|d| is_std(d)).or_else(|| std::env::var_os("DREAM_STD").map(PathBuf::from));
         let directory = package_of(&modules_root).to_owned();

@@ -66,6 +66,8 @@ impl Analysis {
         Analysis::after(ManuallyDrop::new(Library::std()?), files, texts, look)
     }
     pub fn after(std: ManuallyDrop<Library>, files: &[PathBuf], texts: Texts, look: Look) -> Result<Analysis, String> {
+        let mut files: Vec<PathBuf> = files.iter().map(|f| crate::modules::proven_by(f).unwrap_or_else(|| f.clone())).collect();
+        files.dedup();
         let first_file = files.first().ok_or("nothing to look at")?;
         let text = texts.get(first_file).cloned().or_else(|| std::fs::read_to_string(first_file).ok().map(Into::into)).unwrap_or_default();
         let main = program_around(first_file, &text);
@@ -74,7 +76,7 @@ impl Analysis {
         let in_std = project.std.is_some();
         let library = if in_std { Library::default() } else { ManuallyDrop::into_inner(std) };
         let names = ManuallyDrop::new(library.names);
-        let files = root_files(files, main, &project);
+        let files = root_files(&files, main, &project);
         let ledger = project.modules_root.join("dream.assume");
         let mut loader = Loader::new(&project.modules_root, project.std, library.loaded).with_texts(texts);
         let main = loader.loaded.asts.len();

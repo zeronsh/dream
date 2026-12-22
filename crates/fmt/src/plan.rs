@@ -201,6 +201,9 @@ impl Planner<'_> {
     fn block(&mut self, e: ExprId, given: u32) {
         let ExprKind::Block { stmts, tail } = self.ast.exprs[e].kind else { return };
         let open = self.first_of(e);
+        if self.kind(open) != LBrace {
+            return;
+        }
         let group = if given == NONE {
             self.braces(open)
         } else {
