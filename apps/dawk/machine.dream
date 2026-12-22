@@ -174,7 +174,7 @@ fn separator_of(text: [u8], mut patterns: Patterns) -> Separator
 {
     if text.len == 0 { return Each }
     if text.len == 1 { return if text[0] == b' ' { Blanks } else { Byte(text[0]) } }
-    Pattern(patterns.add(text)?)
+    Pattern(patterns.keep(text)?)
 }
 
 fn count_chars(text: [u8]) -> usize {
@@ -271,6 +271,7 @@ impl Machine {
             subscript: [28],
             utf8,
             splitting: Splitting { utf8 }
+            patterns: Patterns { utf8 }
             globals: program.globals.clone()
         }
         for i in 0..program.globals.len {
@@ -286,7 +287,7 @@ impl Machine {
                 Nothing => Cell.Empty
                 Number(x) => Cell.Number(x)
                 Text(i) => Cell.Text(m.texts.make(program.texts[i as usize]))
-                Pattern(i) => Cell.Pattern(m.patterns.add(program.texts[i as usize])?)
+                Pattern(i) => Cell.Pattern(m.patterns.keep(program.texts[i as usize])?)
             }
             m.cells.push(cell)
         }
@@ -333,7 +334,10 @@ impl Machine {
         for i in 0..given.len { entries.push(("{i}", given[i].to_string())) }
         self.fill_table("ARGV", entries)
     }
-    pub fn read_csv(mut self) { self.splitting.by = Csv }
+    pub fn read_csv(mut self) {
+        self.splitting.by = Csv
+        self.main.fields.reset()
+    }
     pub fn preset(mut self, name: str, value: str)
         needs Alloc
         fails Trouble
@@ -480,8 +484,32 @@ impl Machine {
     fn split_to(mut self, wanted: usize)
         needs Alloc
     {
+        if self.has_marks() {
+            self.fields.split_marked(self.main.buffer, self.main.fields, self.splitting.by, wanted)
+            return
+        }
         let page = page_of(self.owned, self.own, self.main.buffer)
         self.fields.split_to(page, self.splitting, mut self.patterns, wanted)
+    }
+    @inline
+    fn has_marks(mut self) -> bool
+        needs Alloc
+    {
+        if self.owned || self.splitting.lines { return false }
+        match self.splitting.by {
+            Blanks => if self.main.fields.done < self.main.filled { self.main.fields.find_edges(self.main.buffer, self.main.filled) }
+            Byte(b) => if self.main.fields.done < self.main.filled { self.main.fields.find_byte(self.main.buffer, self.main.filled, b) }
+            _ => return false
+        }
+        true
+    }
+    fn count_fields(mut self) -> usize
+        needs Alloc
+    {
+        if self.fields.complete { return self.fields.count }
+        if self.has_marks() { return self.fields.count_marked(self.main.buffer, self.main.fields, self.splitting.by) }
+        self.split_all()
+        self.fields.count
     }
     fn split_all(mut self)
         needs Alloc
@@ -503,7 +531,13 @@ impl Machine {
         needs Alloc
     {
         if n == 0 { return self.whole() }
-        if n > self.fields.count && !self.fields.complete { self.split_to(n) }
+        if n > self.fields.count && !self.fields.complete {
+            if n > self.fields.count * 2 + 4 && self.has_marks() {
+                let s = self.fields.seek(self.main.buffer, self.main.fields, self.splitting.by, n) else { return Empty }
+                return Part { from: s.from, to: s.to }
+            }
+            self.split_to(n + self.fields.count)
+        }
         if n > self.fields.count { return Empty }
         if self.stale && self.changed[n - 1] is Absent {
             let s = self.fields.spans[n - 1]
@@ -662,6 +696,7 @@ impl Machine {
             FieldSeparator => {
                 self.split_all()
                 self.splitting.by = separator_of(text, mut self.patterns)?
+                self.main.fields.reset()
             }
             RecordSeparator => {
                 self.how = if text.len == 0 {
@@ -669,7 +704,7 @@ impl Machine {
                 } else if text.len == 1 {
                     if text[0] == b'\n' { Lines } else { Records.Byte(text[0]) }
                 } else {
-                    Records.Pattern(self.patterns.add(text)?)
+                    Records.Pattern(self.patterns.keep(text)?)
                 }
                 self.split_all()
                 self.splitting.lines = self.how is Paragraphs
@@ -1044,7 +1079,7 @@ impl Machine {
             how.lines = false
             how.by = if c is Pattern(which) {
                 let text = self.patterns.source(which)
-                if text == b" " { Pattern(which) } else { Pattern(which) }
+                if text.len == 1 && !b".^$*+?()[|\\\n".contains(text[0]) { Byte(text[0]) } else { Pattern(which) }
             } else {
                 let page = page_of(self.owned, self.own, self.main.buffer)
                 separator_of(show(self.texts, page, self.number_style, mut self.first, c), mut self.patterns)?
@@ -1387,7 +1422,7 @@ impl Machine {
                 count += 1
                 if all || count == wanted {
                     self.built.extend(text[copied..start])
-                    let groups = self.patterns.groups(which, text, start, end)
+                    let groups = self.patterns.groups(which, text, from)?
                     put_general_replacement(mut self.built, with, text, groups)
                     copied = end
                     if !all { break }
@@ -1518,8 +1553,8 @@ impl Machine {
                     self.put(at(to, base), c)
                 }
                 FieldCount { to } => {
-                    self.split_all()
-                    self.put_new(at(to, base), self.fields.count as f64)
+                    let count = self.count_fields()
+                    self.put_new(at(to, base), count as f64)
                 }
                 Op.Records { to, of_file } => self.put_new(at(to, base), if of_file { self.file_records } else { self.records })
                 Add { to, a, b } => {
@@ -1890,7 +1925,7 @@ impl Ranked {
     }
 }
 
-fn put_general_replacement(mut out: Vec<u8>, with: [u8], text: [u8], groups: [Option<(usize, usize)>])
+fn put_general_replacement(mut out: Vec<u8>, with: [u8], text: [u8], groups: [usize])
     needs Alloc
 {
     var i = 0usize
@@ -1917,6 +1952,8 @@ fn put_general_replacement(mut out: Vec<u8>, with: [u8], text: [u8], groups: [Op
             out.push(b)
             continue
         }
-        if group < groups.len && groups[group] is Some((from, to)) { out.extend(text[from..to]) }
+        if group * 2 + 1 < groups.len && groups[group * 2 + 1] != usize.MAX {
+            out.extend(text[groups[group * 2]..groups[group * 2 + 1]])
+        }
     }
 }

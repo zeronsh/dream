@@ -1,38 +1,127 @@
+use std.pattern.{Cache, Matcher, Options}
+use translate.translate
+
+const KEPT: usize = 256
+
+struct Prepared {
+    text: Vec<u8>
+    matcher: Matcher
+    cache: Cache
+    with_groups: Option<Grouped>
+}
+
+struct Grouped {
+    matcher: Matcher
+    cache: Cache
+    slots: Vec<usize>
+}
+
 pub struct Patterns {
-    texts: Vec<Vec<u8>> = []
+    all: Vec<Prepared> = []
+    known: Option<Map<Vec<u8>, u32>> = None
+    passing: Vec<u32> = []
+    oldest: usize = 0
+    last: usize = 0
+    utf8: bool = false
 }
 
 pub struct PatternProblem {
     text: String
 }
 
+fn prepare(text: [u8], utf8: bool, groups: bool) -> Matcher
+    needs Alloc
+    fails PatternProblem
+{
+    let written = translate(text, utf8) catch { e => fail PatternProblem { text: "{e}: /{shown(text)}/" } }
+    let longest = text.contains(b'|') || text.contains(b'*') || text.contains(b'+') || text.contains(b'?') || text.contains(b'{')
+    Matcher.new(written, Options { dot_all: true, unicode: utf8, longest, groups }) catch {
+        e => fail PatternProblem { text: "{e}: /{shown(text)}/" }
+    }
+}
+
+fn shown(text: [u8]) -> str { str.from_utf8(text) else { "?" } }
+
 impl Patterns {
+    pub fn keep(mut self, text: [u8]) -> u32
+        needs Alloc
+        fails PatternProblem
+    {
+        let which = self.add(text)?
+        if self.passing.iter().position(|p| p == which) is Some(i) {
+            self.passing.remove(i)
+            self.oldest = 0
+        }
+        which
+    }
+    @inline
     pub fn add(mut self, text: [u8]) -> u32
         needs Alloc
         fails PatternProblem
     {
-        for i in 0..self.texts.len {
-            if self.texts[i] == text.to_vec() { return i as u32 }
-        }
-        self.texts.push(text.to_vec())
-        self.texts.len as u32 - 1
+        if self.last < self.all.len && self.all[self.last].text.as_slice() == text { return self.last as u32 }
+        let which = self.find_known(text)?
+        self.last = which as usize
+        which
     }
-    pub fn source(self, which: u32) -> [u8] { self.texts[which as usize] }
-    pub fn groups(mut self, which: u32, text: [u8], from: usize, to: usize) -> Vec<Option<(usize, usize)>>
+    fn find_known(mut self, text: [u8]) -> u32
         needs Alloc
+        fails PatternProblem
     {
-        [Some((from, to))]
-    }
-    pub fn test(mut self, which: u32, text: [u8]) -> bool {
-        self.find(which, text, 0).is_some()
-    }
-    pub fn find(mut self, which: u32, text: [u8], from: usize) -> Option<(usize, usize)> {
-        let wanted = self.texts[which as usize].as_slice()
-        var i = from
-        while i + wanted.len <= text.len {
-            if text[i..].starts_with(wanted) { return Some((i, i + wanted.len)) }
-            i += 1
+        let key = text.to_vec()
+        if self.known is None { self.known = Some(Map.new()) }
+        if self.known is Some(known) && known.get(key) is Some(which) { return which }
+        let matcher = prepare(text, self.utf8, false)?
+        let cache = matcher.cache()
+        let made = Prepared { text: key.clone(), matcher: move matcher, cache: move cache, with_groups: None }
+        var which = self.all.len as u32
+        if self.passing.len >= KEPT {
+            which = self.passing[self.oldest % KEPT]
+            self.oldest += 1
+            match mut self.known {
+            Some(mut known) => { known.remove(self.all[which as usize].text) }
+            None => {}
         }
-        None
+            self.all[which as usize] = move made
+        } else {
+            self.passing.push(which)
+            self.all.push(move made)
+        }
+        match mut self.known {
+            Some(mut known) => { known.insert(move key, which) }
+            None => {}
+        }
+        which
+    }
+    pub fn source(self, which: u32) -> [u8] { self.all[which as usize].text }
+    pub fn reached_end(self, which: u32) -> bool { self.all[which as usize].cache.reached_end() }
+    pub fn groups(mut self, which: u32, text: [u8], from: usize) -> [usize]
+        needs Alloc
+        fails PatternProblem
+    {
+        let i = which as usize
+        if self.all[i].with_groups is None {
+            let matcher = prepare(self.all[i].text, self.utf8, true)?
+            let cache = matcher.cache()
+            let slots: Vec<usize> = [usize.MAX; matcher.group_count() * 2]
+            self.all[i].with_groups = Some(Grouped { matcher: move matcher, cache: move cache, slots: move slots })
+        }
+        match mut self.all[i].with_groups {
+            Some(mut g) => {
+                g.matcher.find_groups(mut g.cache, text, from, mut g.slots)
+                g.slots
+            }
+            None => []
+        }
+    }
+    @inline
+    pub fn test(mut self, which: u32, text: [u8]) -> bool {
+        let i = which as usize
+        self.all[i].matcher.is_match(mut self.all[i].cache, text, 0)
+    }
+    @inline
+    pub fn find(mut self, which: u32, text: [u8], from: usize) -> Option<(usize, usize)> {
+        let i = which as usize
+        self.all[i].matcher.find(mut self.all[i].cache, text, from)
     }
 }

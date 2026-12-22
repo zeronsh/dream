@@ -1,3 +1,4 @@
+use marks.Marks
 use patterns.Patterns
 use std.os.{Child, ChildId, Ending, File, Files, IoError, Mode}
 use tree.Direction
@@ -26,6 +27,9 @@ pub struct Input {
     from: usize
     to: usize
     ended: usize
+    ends: Marks = Marks {}
+    ended_by: u8 = b'\n'
+    fields: Marks = Marks {}
 }
 
 pub struct Output {
@@ -95,6 +99,8 @@ impl Input {
             self.buffer.copy_within(self.at, self.filled - self.at, 0)
             self.filled -= self.at
             self.at = 0
+            self.ends.reset()
+            self.fields.reset()
         }
         if self.buffer.len - self.filled < BLOCK {
             if self.buffer.len > LARGEST / 2 { fail NoSpace }
@@ -122,12 +128,15 @@ impl Input {
         needs Alloc, Fs
         fails IoError
     {
-        if self.buffer[self.at..self.filled].find(by) is Some(n) {
-            self.from = self.at
-            self.to = self.at + n
-            self.ended = self.to + 1
-            self.at = self.ended
-            return true
+        if self.ended_by == by && self.ends.done == self.filled {
+            let to = self.ends.next(self.at, self.filled)
+            if to < self.filled {
+                self.from = self.at
+                self.to = to
+                self.ended = to + 1
+                self.at = to + 1
+                return true
+            }
         }
         self.next_far(files, by)?
     }
@@ -136,21 +145,28 @@ impl Input {
         needs Alloc, Fs
         fails IoError
     {
+        if self.ended_by != by {
+            self.ended_by = by
+            self.ends.reset()
+        }
+        var seen = if self.ends.done == self.filled { self.filled } else { self.at }
         loop {
-            let seen = self.filled - self.at
+            if self.ends.done < self.filled { self.ends.find_byte(self.buffer, self.filled, by) }
+            let to = self.ends.next(seen, self.filled)
+            if to < self.filled {
+                self.from = self.at
+                self.to = to
+                self.ended = to + 1
+                self.at = to + 1
+                return true
+            }
+            seen = self.filled - self.at
             if !self.fill(files)? {
                 if self.filled == self.at { return false }
                 self.from = self.at
                 self.to = self.filled
                 self.ended = self.filled
                 self.at = self.filled
-                return true
-            }
-            if self.buffer[seen..self.filled].find(by) is Some(n) {
-                self.from = 0
-                self.to = seen + n
-                self.ended = self.to + 1
-                self.at = self.ended
                 return true
             }
         }
@@ -209,7 +225,7 @@ impl Input {
                 search = b + 1
                 found = patterns.find(which, held, search)
             }
-            if found is Some((a, b)) && a < b && (b < held.len || self.done) {
+            if found is Some((a, b)) && a < b && (self.done || !patterns.reached_end(which)) {
                 self.from = self.at
                 self.to = self.at + a
                 self.ended = self.at + b
