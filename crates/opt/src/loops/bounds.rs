@@ -1,6 +1,7 @@
 use super::alias::{Effect, effect_of};
 use super::checks::*;
 use super::edit::*;
+use super::known::Known;
 use super::licm::finite;
 use super::poly::Poly;
 use super::scev::*;
@@ -45,7 +46,7 @@ fn survey(s: &mut Scev, l: LoopId) -> Option<Survey> {
         let own = s.n.loops.of[b];
         if own != l && !inner.contains(&own) {
             inner.push(own);
-            v.barrier |= !finite(&mut Scev::new(f, s.n), own);
+            v.barrier |= !finite(f, s.n, own);
         }
         let must = own == l && s.n.cfg.dominates(b, shape.latch);
         for &i in &f.blocks[b].insts {
@@ -78,8 +79,8 @@ fn unchecked(f: &mut Function, i: InstId) {
     };
 }
 
-pub fn hoist(f: &mut Function) -> bool {
-    let mut n = Nest::compute(f);
+pub fn hoist(f: &mut Function, k: &mut Known) -> bool {
+    let mut n = k.take(f);
     let mut changed = false;
     for l in n.loops.loops.ids().rev() {
         let Some(v) = ({
@@ -113,6 +114,7 @@ pub fn hoist(f: &mut Function) -> bool {
                 f.blocks[pre].insts.push(i);
                 n.facts.push((pre, c));
             }
+            n.facts_moved();
             n.home.resize(f.values.len(), Block::NONE);
             for k in first_new..f.values.len() {
                 n.home[Value(k as u32)] = pre;
@@ -120,6 +122,11 @@ pub fn hoist(f: &mut Function) -> bool {
             unchecked(f, x.inst);
             changed = true;
         }
+    }
+    if changed {
+        k.insts();
+    } else {
+        k.give(n);
     }
     changed
 }
@@ -158,8 +165,8 @@ fn conditions(f: &mut Function, pre: Block, safe: &Safe, trip: &Trip, span: Span
     out
 }
 
-pub fn split(f: &mut Function, skip: &mut FxHashSet<Block>, cpu: &dream_cpu::Cpu) -> bool {
-    let n = Nest::compute(f);
+pub fn split(f: &mut Function, known: &mut Known, skip: &mut FxHashSet<Block>, cpu: &dream_cpu::Cpu) -> bool {
+    let n = known.nest(f);
     let mut work: Vec<(LoopId, Survey, usize)> = vec![];
     {
         let mut s = Scev::new(f, &n);
@@ -185,6 +192,9 @@ pub fn split(f: &mut Function, skip: &mut FxHashSet<Block>, cpu: &dream_cpu::Cpu
         let header = split_loop(f, &n, *l, v, *copies);
         skip.insert(v.shape.header);
         skip.remove(&header);
+    }
+    if !work.is_empty() {
+        known.blocks();
     }
     !work.is_empty()
 }

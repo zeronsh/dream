@@ -5,10 +5,12 @@ pub mod plan;
 pub mod slim;
 
 use crate::loops::alias::Alias;
+use crate::loops::known::Known;
 use crate::loops::scev::{Nest, Scev};
 use dream_base::FxHashMap;
 use dream_cpu::Cpu;
 use dream_ir::*;
+use std::rc::Rc;
 
 pub struct Vectorized {
     pub remainders: Vec<Block>,
@@ -20,13 +22,13 @@ struct Built {
     narrower: Option<u32>,
 }
 
-pub fn run(f: &mut Function, m: &Module, cpu: &Cpu) -> Vectorized {
+pub fn run(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> Vectorized {
     let mut out = Vectorized { remainders: vec![], vector_headers: vec![] };
-    let wide = round(f, m, cpu, &mut out, None);
+    let wide = round(f, k, m, cpu, &mut out, None);
     let again: FxHashMap<Block, u32> = wide.into_iter().filter_map(|b| Some((b.header, b.narrower?))).collect();
     if !again.is_empty() {
-        crate::loops::canon::simplify(f);
-        round(f, m, cpu, &mut out, Some(&again));
+        crate::loops::canon::simplify(f, k);
+        round(f, k, m, cpu, &mut out, Some(&again));
     }
     out
 }
@@ -39,13 +41,12 @@ struct Opening {
     inner: Vec<(Block, u64)>,
 }
 
-fn openings(f: &Function) -> Vec<Opening> {
-    let n = Nest::compute(f);
+fn openings(f: &Function, n: &Nest) -> Vec<Opening> {
     let mut found = vec![];
     if n.shape.iter().flatten().all(|x| x.innermost) {
         return found;
     }
-    let mut s = Scev::new(f, &n);
+    let mut s = Scev::new(f, n);
     for l in n.loops.loops.ids() {
         let Some(shape) = n.shape[l].as_ref().filter(|x| !x.innermost) else { continue };
         let children: Vec<_> = n.loops.loops.ids().filter(|c| n.loops.loops[*c].parent == l).collect();
@@ -76,19 +77,20 @@ fn never_vectorized(f: &Function, b: Block) -> bool {
     !matches!(f.blocks[b].term, Term::Jump(_) | Term::Br { .. }) || f.blocks[b].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. }))
 }
 
-pub fn open_nests(f: &mut Function, m: &Module, cpu: &Cpu) -> bool {
-    let mut nests = openings(f);
+pub fn open_nests(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
+    let mut nests = openings(f, &k.nest(f));
     while !nests.is_empty() {
         let mut trial = f.clone();
-        crate::loops::unroll::full_where(&mut trial, |h| nests.iter().any(|x| x.inner.iter().any(|i| i.0 == h)));
-        crate::loops::canon::run(&mut trial);
-        crate::loops::licm::run(&mut trial, m);
-        crate::loops::canon::simplify(&mut trial);
-        let mut open = Costs::new(&trial, m);
+        let mut known = Known::default();
+        crate::loops::unroll::full_where(&mut trial, &mut known, |h| nests.iter().any(|x| x.inner.iter().any(|i| i.0 == h)));
+        crate::loops::canon::run(&mut trial, &mut known);
+        crate::loops::licm::run(&mut trial, &mut known, m);
+        crate::loops::canon::simplify(&mut trial, &mut known);
+        let mut open = Costs::new(&trial, known.nest(&trial), m);
         let open: Vec<Option<f64>> = nests.iter().map(|x| open.cycles(cpu, x.outer)).collect();
         let tried = nests.len();
         if open.iter().any(|o| o.is_some()) {
-            let mut closed = Costs::new(f, m);
+            let mut closed = Costs::new(f, k.nest(f), m);
             let mut open = open.into_iter();
             nests.retain(|x| {
                 let Some(open) = open.next().unwrap() else { return false };
@@ -100,6 +102,7 @@ pub fn open_nests(f: &mut Function, m: &Module, cpu: &Cpu) -> bool {
         }
         if nests.len() == tried {
             *f = trial;
+            *k = known;
             return true;
         }
     }
@@ -108,13 +111,12 @@ pub fn open_nests(f: &mut Function, m: &Module, cpu: &Cpu) -> bool {
 
 struct Costs<'a> {
     f: &'a Function,
-    n: Nest,
+    n: Rc<Nest>,
     alias: Alias<'a>,
 }
 
 impl<'a> Costs<'a> {
-    fn new(f: &'a Function, m: &'a Module) -> Costs<'a> {
-        let n = Nest::compute(f);
+    fn new(f: &'a Function, n: Rc<Nest>, m: &'a Module) -> Costs<'a> {
         let alias = Alias::new(f, &n, m);
         Costs { f, n, alias }
     }
@@ -128,8 +130,8 @@ impl<'a> Costs<'a> {
     }
 }
 
-fn round(f: &mut Function, m: &Module, cpu: &Cpu, out: &mut Vectorized, only: Option<&FxHashMap<Block, u32>>) -> Vec<Built> {
-    let n = Nest::compute(f);
+fn round(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu, out: &mut Vectorized, only: Option<&FxHashMap<Block, u32>>) -> Vec<Built> {
+    let n = k.nest(f);
     if n.loops.loops.is_empty() {
         return vec![];
     }
@@ -151,6 +153,9 @@ fn round(f: &mut Function, m: &Module, cpu: &Cpu, out: &mut Vectorized, only: Op
             let mut pl = plan::Planner { s: &mut s, alias: &alias, l, users: FxHashMap::default(), max_vf, cpu };
             plans.extend(pl.plan());
         }
+    }
+    if !plans.is_empty() {
+        k.blocks();
     }
     let mut built = vec![];
     for p in &plans {

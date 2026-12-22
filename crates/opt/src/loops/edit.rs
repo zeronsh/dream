@@ -336,8 +336,7 @@ pub fn const_cond(f: &Function, v: Value) -> Option<bool> {
     }
 }
 
-pub fn merge_chains(f: &mut Function, keep: impl Fn(Block) -> bool) -> bool {
-    let cfg = Cfg::compute(f);
+pub fn merge_chains(f: &mut Function, cfg: &Cfg) -> bool {
     let mut map = Subst::default();
     let mut gone = dream_base::BitSet::new(f.blocks.len());
     for &b in &cfg.rpo {
@@ -346,7 +345,7 @@ pub fn merge_chains(f: &mut Function, keep: impl Fn(Block) -> bool) -> bool {
         }
         while let Term::Jump(t) = f.blocks[b].term {
             let s = t.block;
-            if s == b || cfg.preds[s].len() != 1 || keep(s) || f.blocks[s].cold != f.blocks[b].cold {
+            if s == b || cfg.preds[s].len() != 1 || f.blocks[s].cold != f.blocks[b].cold {
                 break;
             }
             for k in 0..t.args.len() {

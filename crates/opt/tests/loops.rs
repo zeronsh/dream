@@ -165,14 +165,14 @@ fn all_files(pass: &dyn Fn(&mut Function, &Module)) {
 #[test]
 fn canonical_form_preserves_behaviour() {
     all_files(&|f, _| {
-        dream_opt::loops::canon::run(f);
+        dream_opt::loops::canon::run(f, &mut Default::default());
     });
 }
 
 #[test]
 fn early_passes_preserve_behaviour() {
     all_files(&|f, m| {
-        dream_opt::loops::early(f, m);
+        dream_opt::loops::early(f, &mut Default::default(), m);
     });
 }
 

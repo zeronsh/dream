@@ -14,8 +14,8 @@ fn main() {
         }
         let Some(mut f) = m.bodies[id].take() else { continue };
         match &stage[..] {
-            "canon" => loops::canon::run(&mut f),
-            "early" => loops::early(&mut f, &m),
+            "canon" => loops::canon::run(&mut f, &mut Default::default()),
+            "early" => loops::early(&mut f, &mut Default::default(), &m),
             "twice" => loops::optimize(&mut f, &m) | loops::optimize(&mut f, &m),
             _ => loops::optimize(&mut f, &m),
         };

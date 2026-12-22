@@ -1,5 +1,6 @@
 use super::alias::*;
 use super::edit::*;
+use super::known::Known;
 use super::poly::Poly;
 use super::scev::*;
 use dream_base::{BitSet, FxHashMap, Span};
@@ -8,9 +9,10 @@ use dream_ir::*;
 
 const MAX_WRITES: usize = 64;
 
-pub fn run(f: &mut Function, m: &Module) -> bool {
-    let mut n = Nest::compute(f);
+pub fn run(f: &mut Function, k: &mut Known, m: &Module) -> bool {
+    let mut n = k.take(f);
     if n.loops.loops.is_empty() {
+        k.give(n);
         return false;
     }
     let mut alias = Alias::new(f, &n, m);
@@ -26,11 +28,18 @@ pub fn run(f: &mut Function, m: &Module) -> bool {
             hoist(f, &mut n, &alias, l);
         }
     }
+    if changed {
+        k.insts();
+    } else {
+        k.give(n);
+    }
     changed
 }
 
-pub fn finite(s: &mut Scev, l: LoopId) -> bool {
-    let Some(shape) = s.n.shape[l].clone() else { return false };
+pub fn finite(f: &Function, n: &Nest, l: LoopId) -> bool {
+    let Some(shape) = &n.shape[l] else { return false };
+    let mut s = Scev::new(f, n);
+    s.focus(l);
     shape.exits.iter().any(|(b, _)| s.exit_trip(l, *b).is_some())
 }
 
@@ -89,7 +98,7 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
             let own = n.loops.of[b];
             if own != l && !inner_seen.contains(&own) {
                 inner_seen.push(own);
-                if !finite(&mut s, own) {
+                if !finite(f, n, own) {
                     ub_ok = false;
                     trap_ok = false;
                 }
@@ -183,6 +192,7 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
             }
         }
     }
+    n.facts_moved();
     for b in from {
         f.blocks[b].insts.retain(|i| !gone.contains(i.0 as usize));
     }

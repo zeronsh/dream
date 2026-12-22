@@ -2,7 +2,8 @@ use dream_ir::cfg::LoopId;
 use dream_ir::{GlobalId, Slot, Value};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Fac(u64);
+pub struct Fac(u32);
+const TAG: u32 = 29;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FacKind {
     One,
@@ -25,11 +26,12 @@ impl Fac {
             FacKind::Slot(s) => (5, s.0),
             FacKind::Global(g) => (6, g.0),
         };
-        Fac((t as u64) << 32 | i as u64)
+        debug_assert!(i < 1 << TAG);
+        Fac(t << TAG | i)
     }
     pub fn kind(self) -> FacKind {
-        let i = self.0 as u32;
-        match self.0 >> 32 {
+        let i = self.0 & ((1 << TAG) - 1);
+        match self.0 >> TAG {
             0 => FacKind::One,
             1 => FacKind::Val(Value(i)),
             2 => FacKind::Zext(Value(i)),

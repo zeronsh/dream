@@ -1,12 +1,21 @@
 use super::edit::*;
+use super::known::Known;
 use super::poly::Poly;
 use super::scev::*;
 use dream_base::FxHashMap;
 use dream_ir::cfg::LoopId;
 use dream_ir::*;
 
-pub fn run(f: &mut Function) -> bool {
-    merge(f) | start_later(f)
+pub fn run(f: &mut Function, k: &mut Known) -> bool {
+    let merged = merge(f, &k.nest(f));
+    if merged {
+        k.insts();
+    }
+    let later = start_later(f, &k.nest(f));
+    if later {
+        k.insts();
+    }
+    merged | later
 }
 
 #[derive(Default)]
@@ -56,9 +65,8 @@ fn moved(f: &Function, i: InstId, step: i64) -> Option<Inst> {
     Some(Inst::Addr { base, index, scale, disp })
 }
 
-fn start_later(f: &mut Function) -> bool {
-    let n = Nest::compute(f);
-    let uses = uses_of(f, &n);
+fn start_later(f: &mut Function, n: &Nest) -> bool {
+    let uses = uses_of(f, n);
     let mut found = vec![];
     let mut map = Subst::default();
     for shape in n.shape.iter().flatten() {
@@ -97,11 +105,10 @@ fn start_later(f: &mut Function) -> bool {
     !found.is_empty()
 }
 
-fn merge(f: &mut Function) -> bool {
-    let n = Nest::compute(f);
+fn merge(f: &mut Function, n: &Nest) -> bool {
     let mut twins: Vec<(LoopId, usize, usize, i64)> = vec![];
     {
-        let mut s = Scev::new(f, &n);
+        let mut s = Scev::new(f, n);
         for (l, shape) in n.shape.iter_enumerated() {
             let Some(shape) = shape else { continue };
             s.focus(l);

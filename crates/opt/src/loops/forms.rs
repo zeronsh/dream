@@ -1,5 +1,6 @@
 use super::alias::*;
 use super::edit::*;
+use super::known::Known;
 use super::poly::{FacKind, Poly};
 use super::scev::*;
 use dream_ir::cfg::LoopId;
@@ -31,10 +32,10 @@ struct Form {
     bulk: Option<(Bulk, u32, bool, u8)>,
 }
 
-pub fn run(f: &mut Function, m: &Module) -> bool {
+pub fn run(f: &mut Function, k: &mut Known, m: &Module) -> bool {
     let mut changed = false;
     for _ in 0..ROUNDS {
-        let n = Nest::compute(f);
+        let n = k.nest(f);
         let mut forms = vec![];
         {
             let mut alias = Alias::new(f, &n, m);
@@ -53,7 +54,8 @@ pub fn run(f: &mut Function, m: &Module) -> bool {
         for x in &forms {
             replace(f, &n, x);
         }
-        super::canon::run(f);
+        k.blocks();
+        super::canon::run(f, k);
         changed = true;
     }
     changed

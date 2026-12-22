@@ -1,4 +1,5 @@
 use super::edit::*;
+use super::known::Known;
 use super::scev::*;
 use crate::clone::Cloner;
 use dream_ir::cfg::LoopId;
@@ -8,10 +9,10 @@ const MAX_SIZE: usize = 80;
 const MAX_BLOCKS: usize = 16;
 const ROUNDS: usize = 2;
 
-pub fn run(f: &mut Function) -> bool {
+pub fn run(f: &mut Function, k: &mut Known) -> bool {
     let mut changed = false;
     for _ in 0..ROUNDS {
-        let n = Nest::compute(f);
+        let n = k.nest(f);
         let work: Vec<(LoopId, Block)> = n.loops.loops.ids().filter_map(|l| Some((l, candidate(f, &n, l)?))).collect();
         if work.is_empty() {
             break;
@@ -19,7 +20,8 @@ pub fn run(f: &mut Function) -> bool {
         for (l, at) in work {
             split(f, &n, l, at);
         }
-        super::canon::run(f);
+        k.blocks();
+        super::canon::run(f, k);
         changed = true;
     }
     changed

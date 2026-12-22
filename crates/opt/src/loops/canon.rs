@@ -1,15 +1,17 @@
 use super::edit::*;
+use super::known::Known;
 use crate::clone::Cloner;
 use dream_base::{BitSet, FxHashMap, IndexVec, List};
 use dream_ir::cfg::{Cfg, Edges, LoopId, Loops};
+use std::rc::Rc;
 use dream_ir::*;
 
 const ROTATE_LIMIT: usize = 24;
 
 struct Canon<'a> {
     f: &'a mut Function,
-    loops: Loops,
-    preds: IndexVec<Block, Vec<Block>>,
+    loops: Rc<Loops>,
+    preds: Preds,
     ends: Vec<(Block, Block)>,
     changed: bool,
 }
@@ -27,26 +29,32 @@ fn fold_branches(f: &mut Function, cfg: &Cfg) -> bool {
     changed
 }
 
-pub fn run(f: &mut Function) -> bool {
-    let mut cfg = Cfg::compute(f);
-    let folded = fold_branches(f, &cfg);
-    if folded {
-        cfg = Cfg::compute(f);
+pub fn run(f: &mut Function, k: &mut Known) -> bool {
+    let (mut cfg, mut loops) = k.cfg(f);
+    let mut changed = fold_branches(f, &cfg);
+    if changed {
+        k.blocks();
+        (cfg, loops) = k.cfg(f);
     }
-    let loops = Loops::compute(f, &cfg);
     if loops.loops.is_empty() {
-        return folded;
+        return changed;
     }
-    let mut c = Canon { f, loops, preds: edges(&cfg), ends: vec![], changed: folded };
+    let mut c = Canon { f, loops, preds: Preds::new(&cfg), ends: vec![], changed: false };
     c.entries_and_latches();
     c.rotate();
-    let mut changed = c.changed;
-    changed |= merge_chains(f, |_| false);
-    changed |= simplify(f);
-    changed
+    if c.changed {
+        changed = true;
+        k.blocks();
+        cfg = k.cfg(f).0;
+    }
+    if merge_chains(f, &cfg) {
+        changed = true;
+        k.blocks();
+    }
+    simplify(f, k) | changed
 }
 
-fn trivial_params(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
+fn homes(f: &Function, cfg: &Cfg) -> IndexVec<Value, Block> {
     let mut home: IndexVec<Value, Block> = IndexVec::from_elem(Block::NONE, f.values.len());
     for &b in &cfg.rpo {
         for &p in &f.blocks[b].params {
@@ -58,6 +66,11 @@ fn trivial_params(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
             }
         }
     }
+    home
+}
+
+fn trivial_params(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
+    let mut home: Option<IndexVec<Value, Block>> = None;
     let mut map = Subst::default();
     let mut dead: FxHashMap<Block, Vec<bool>> = FxHashMap::default();
     loop {
@@ -75,6 +88,9 @@ fn trivial_params(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
                 let mut only: Option<Value> = None;
                 let mut same = true;
                 for &p in preds {
+                    if !same {
+                        break;
+                    }
                     f.successors(p, |t| {
                         if t.block == b {
                             let mut v = f.vals[t.args][k];
@@ -89,7 +105,8 @@ fn trivial_params(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
                     });
                 }
                 if let (true, Some(v)) = (same, only)
-                    && (loops.of[home[v]].is_none() || loops.contains(loops.of[home[v]], b))
+                    && let at = loops.of[home.get_or_insert_with(|| homes(f, cfg))[v]]
+                    && (at.is_none() || loops.contains(at, b))
                 {
                     map.insert(q, v);
                     dead.entry(b).or_insert_with(|| vec![false; f.blocks[b].params.len()])[k] = true;
@@ -111,48 +128,68 @@ fn trivial_params(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
     true
 }
 
-pub fn simplify(f: &mut Function) -> bool {
-    let mut cfg = Cfg::compute(f);
-    let loops = Loops::compute(f, &cfg);
-    if loops.loops.is_empty() {
+pub fn simplify(f: &mut Function, k: &mut Known) -> bool {
+    if k.closed() {
         return false;
     }
-    let trimmed = trivial_params(f, &cfg, &loops);
-    let mut c = Canon { f, loops, preds: edges(&cfg), ends: vec![], changed: trimmed };
+    let (mut cfg, loops) = k.cfg(f);
+    if loops.loops.is_empty() {
+        k.close();
+        return false;
+    }
+    let mut params = trivial_params(f, &cfg, &loops);
+    let mut c = Canon { f, loops, preds: Preds::new(&cfg), ends: vec![], changed: false };
     c.entries_and_latches();
     c.exits();
     if c.changed {
-        cfg = Cfg::compute(c.f);
-        c.loops = Loops::compute(c.f, &cfg);
+        k.blocks();
+        (cfg, c.loops) = k.cfg(c.f);
     }
     while c.close(&cfg) {
-        c.changed = true;
+        params = true;
     }
-    c.changed
+    let changed = params || c.changed;
+    if params {
+        k.insts();
+    }
+    k.close();
+    changed
 }
 
-fn edges(cfg: &Cfg) -> IndexVec<Block, Vec<Block>> {
-    let mut e = IndexVec::from_elem(vec![], cfg.order.len());
-    for &b in &cfg.rpo {
-        e[b] = cfg.preds[b].to_vec();
+struct Preds {
+    cfg: Rc<Cfg>,
+    moved: FxHashMap<Block, Vec<Block>>,
+}
+impl Preds {
+    fn new(cfg: &Rc<Cfg>) -> Preds {
+        Preds { cfg: cfg.clone(), moved: FxHashMap::default() }
     }
-    e
+    fn of(&self, b: Block) -> &[Block] {
+        match self.moved.get(&b) {
+            Some(v) => v,
+            None if b.0 as usize >= self.cfg.order.len() => &[],
+            None => &self.cfg.preds[b],
+        }
+    }
+    fn edit(&mut self, b: Block) -> &mut Vec<Block> {
+        let cfg = &self.cfg;
+        self.moved.entry(b).or_insert_with(|| if b.0 as usize >= cfg.order.len() { vec![] } else { cfg.preds[b].to_vec() })
+    }
 }
 
 impl Canon<'_> {
     fn move_edge(&mut self, from: Block, old: Block, new: Block) {
         retarget(self.f, from, old, new);
-        let before = self.preds[old].len();
-        self.preds[old].retain(|p| *p != from);
-        for _ in self.preds[old].len()..before {
-            self.preds[new].push(from);
-        }
+        let list = self.preds.edit(old);
+        let before = list.len();
+        list.retain(|p| *p != from);
+        let moved = before - list.len();
+        self.preds.edit(new).extend(std::iter::repeat_n(from, moved));
         self.changed = true;
     }
     fn funnel(&mut self, froms: &[Block], to: Block, owner: LoopId) -> Block {
         let n = self.f.add_block();
-        self.preds.push(vec![]);
-        self.loops.of.push(owner);
+        Rc::make_mut(&mut self.loops).of.push(owner);
         let args = self.pass_through(froms, to).unwrap_or_else(|| {
             let tys: Vec<Type> = self.f.blocks[to].params.iter().map(|p| self.f.ty(*p)).collect();
             let ps: Vec<Value> = tys.into_iter().map(|t| self.f.add_param(n, t)).collect();
@@ -164,7 +201,7 @@ impl Canon<'_> {
         for &p in froms {
             self.move_edge(p, to, n);
         }
-        self.preds[to].push(n);
+        self.preds.edit(to).push(n);
         n
     }
     fn pass_through(&mut self, froms: &[Block], to: Block) -> Option<List<Value>> {
@@ -186,7 +223,7 @@ impl Canon<'_> {
         for id in self.loops.loops.ids() {
             let l = self.loops.loops[id].clone();
             let h = l.header;
-            let (mut inside, mut outside): (Vec<Block>, Vec<Block>) = self.preds[h].iter().copied().partition(|p| self.loops.contains(id, *p));
+            let (mut inside, mut outside): (Vec<Block>, Vec<Block>) = self.preds.of(h).iter().copied().partition(|p| self.loops.contains(id, *p));
             let pre = if outside.len() == 1 && matches!(self.f.blocks[outside[0]].term, Term::Jump(_)) {
                 outside[0]
             } else {
@@ -252,7 +289,7 @@ impl Canon<'_> {
             if live.clone().count() > ROTATE_LIMIT || live.clone().any(|i| matches!(self.f.insts[*i].op, Inst::Call(..) | Inst::SwitchStack { .. } | Inst::Syscall(_))) {
                 continue;
             }
-            if self.preds[body].len() != 1 {
+            if self.preds.of(body).len() != 1 {
                 self.funnel(&[h], body, id);
             }
             let mut cl = Cloner::default();
@@ -274,11 +311,11 @@ impl Canon<'_> {
             }
             self.f.blocks[pre].term = t;
             self.f.blocks[pre].term_span = self.f.blocks[h].term_span;
-            self.preds[h].retain(|p| *p != pre);
+            self.preds.edit(h).retain(|p| *p != pre);
             let mut succ = vec![];
             self.f.successors(pre, |t| succ.push(t.block));
             for s in succ {
-                self.preds[s].push(pre);
+                self.preds.edit(s).push(pre);
             }
             let mut pairs: Vec<(Value, Value)> = vec![];
             for &p in &self.f.blocks[h].params {
@@ -360,7 +397,7 @@ impl Canon<'_> {
                 });
             }
             for e in targets {
-                let (mut inn, out): (Vec<Block>, Vec<Block>) = self.preds[e].iter().copied().partition(|p| self.loops.contains(id, *p));
+                let (mut inn, out): (Vec<Block>, Vec<Block>) = self.preds.of(e).iter().copied().partition(|p| self.loops.contains(id, *p));
                 if !out.is_empty() {
                     inn.sort();
                     inn.dedup();

@@ -1,4 +1,5 @@
 use super::edit::*;
+use super::known::Known;
 use super::scev::*;
 use crate::clone::Cloner;
 use dream_base::{FxHashMap, FxHashSet};
@@ -114,12 +115,12 @@ pub fn follow(f: &mut Function, b: Block, taken: impl Fn(Block) -> bool) {
     }
 }
 
-pub fn full(f: &mut Function) -> bool {
-    full_where(f, |_| true)
+pub fn full(f: &mut Function, k: &mut Known) -> bool {
+    full_where(f, k, |_| true)
 }
 
-pub fn full_where(f: &mut Function, wanted: impl Fn(Block) -> bool) -> bool {
-    let n = Nest::compute(f);
+pub fn full_where(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool) -> bool {
+    let n = known.nest(f);
     let mut work: Vec<(LoopId, Block, usize)> = vec![];
     {
         let mut s = Scev::new(f, &n);
@@ -165,6 +166,9 @@ pub fn full_where(f: &mut Function, wanted: impl Fn(Block) -> bool) -> bool {
             let last = copies.last().map_or(shape.latch, |c| c.block(shape.latch));
             f.blocks[last].term = Term::Unreachable;
         }
+    }
+    if !work.is_empty() {
+        known.blocks();
     }
     !work.is_empty()
 }

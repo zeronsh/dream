@@ -1,5 +1,6 @@
 use super::checks::{Safe, stays_exact};
 use super::edit::*;
+use super::known::Known;
 use super::scev::*;
 use crate::clone::Cloner;
 use dream_ir::cfg::LoopId;
@@ -19,8 +20,8 @@ struct World {
     limit: i128,
 }
 
-pub fn run(f: &mut Function) -> bool {
-    let n = Nest::compute(f);
+pub fn run(f: &mut Function, k: &mut Known) -> bool {
+    let n = k.nest(f);
     let mut worlds = vec![];
     for l in n.loops.loops.ids() {
         let top = n.loops.loops[l].parent.is_none();
@@ -34,7 +35,8 @@ pub fn run(f: &mut Function) -> bool {
     if worlds.is_empty() {
         return false;
     }
-    super::canon::run(f);
+    k.blocks();
+    super::canon::run(f, k);
     true
 }
 

@@ -3,6 +3,7 @@ use super::poly::*;
 use dream_base::{BitSet, FxHashMap, IndexVec};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::*;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 #[derive(Clone, Debug)]
@@ -22,6 +23,8 @@ pub struct Nest {
     pub facts: Vec<(Block, Value)>,
     pub valid: Vec<(Block, Value, Value)>,
     pub cold: BitSet,
+    trips: RefCell<FxHashMap<(LoopId, Block), Option<Trip>>>,
+    entry: RefCell<FxHashMap<LoopId, Rc<Vec<Fact>>>>,
 }
 
 impl Nest {
@@ -63,7 +66,7 @@ impl Nest {
             }
         }
         let cold = cold_blocks(f, &cfg);
-        Nest { cfg, loops, shape, home, facts, valid, cold }
+        Nest { cfg, loops, shape, home, facts, valid, cold, trips: RefCell::default(), entry: RefCell::default() }
     }
     fn shape_of(f: &Function, cfg: &Cfg, loops: &Loops, id: LoopId, header: Block) -> Option<LoopShape> {
         let ps = &cfg.preds[header];
@@ -86,6 +89,9 @@ impl Nest {
             return None;
         }
         Some(LoopShape { header, pre, latch, exits, innermost: true })
+    }
+    pub fn facts_moved(&mut self) {
+        self.entry.get_mut().clear();
     }
     pub fn defined_in(&self, l: LoopId, v: Value) -> bool {
         match self.home.get(v) {
@@ -180,12 +186,18 @@ pub struct Scev<'a> {
     log: Vec<Value>,
     depth: u32,
     pending: u32,
-    entry: FxHashMap<LoopId, Rc<Vec<Fact>>>,
     exact: FxHashMap<(Value, bool), bool>,
     ranges: FxHashMap<(Value, bool), Range>,
+    reasons: FxHashMap<(LoopId, bool, bool), Rc<Reasons>>,
+    open: u32,
     only: Option<LoopId>,
     splitting: bool,
     pub small: Option<Small>,
+}
+
+struct Reasons {
+    edges: Vec<(Poly, Poly, bool)>,
+    spans: Vec<(Poly, i64, Poly, bool)>,
 }
 
 pub struct Small {
@@ -195,14 +207,14 @@ pub struct Small {
 
 impl<'a> Scev<'a> {
     pub fn new(f: &'a Function, n: &'a Nest) -> Scev<'a> {
-        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, entry: FxHashMap::default(), exact: FxHashMap::default(), ranges: FxHashMap::default(), only: None, splitting: false, small: None }
+        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, exact: FxHashMap::default(), ranges: FxHashMap::default(), reasons: FxHashMap::default(), open: 0, only: None, splitting: false, small: None }
     }
     pub fn focus(&mut self, l: LoopId) {
         self.memo.clear();
         self.log.clear();
-        self.entry.clear();
         self.exact.clear();
         self.ranges.clear();
+        self.reasons.clear();
         self.only = Some(l);
     }
     fn recurs(&self, l: LoopId) -> bool {
@@ -557,7 +569,9 @@ impl<'a> Scev<'a> {
             return r;
         }
         self.exact.insert((p, signed), false);
+        self.open += 1;
         let r = self.exact_inner(p, signed).unwrap_or(false);
+        self.open -= 1;
         if self.pending > 0 {
             self.exact.remove(&(p, signed));
         } else {
@@ -628,7 +642,7 @@ impl<'a> Scev<'a> {
     }
 
     pub fn entry_facts(&mut self, l: LoopId) -> Rc<Vec<Fact>> {
-        if let Some(r) = self.entry.get(&l) {
+        if let Some(r) = self.n.entry.borrow().get(&l) {
             return r.clone();
         }
         let mut out = vec![];
@@ -636,7 +650,7 @@ impl<'a> Scev<'a> {
             self.facts_at(s.pre, &mut out);
         }
         let r = Rc::new(out);
-        self.entry.insert(l, r.clone());
+        self.n.entry.borrow_mut().insert(l, r.clone());
         r
     }
     pub fn facts_at(&self, at: Block, out: &mut Vec<Fact>) {
@@ -681,10 +695,6 @@ impl<'a> Scev<'a> {
             _ => {}
         }
     }
-    pub fn prove(&mut self, l: LoopId, cc: Cc, a: &Poly, b: &Poly) -> bool {
-        let facts = self.entry_facts(l);
-        self.prove_with(&facts, cc, a, b)
-    }
     fn factor_range(&mut self, x: Fac, signed: bool) -> Option<Range> {
         Some(match x.kind() {
             FacKind::One => (1, 1),
@@ -713,7 +723,86 @@ impl<'a> Scev<'a> {
         }
         Some(r)
     }
-    pub fn prove_with(&mut self, facts: &[Fact], cc: Cc, a: &Poly, b: &Poly) -> bool {
+    fn reasons(&mut self, l: LoopId, signed: bool) -> Rc<Reasons> {
+        if let Some(r) = self.reasons.get(&(l, signed, self.splitting)) {
+            return r.clone();
+        }
+        let settled = self.pending == 0 && self.open == 0;
+        let facts = self.entry_facts(l);
+        let (mut edges, mut spans) = (vec![], vec![]);
+        for x in facts.iter() {
+            let ty = self.f.ty(x.a);
+            let wide = ty.scalar_bits() == 64;
+            if !wide && !ty.is_int() || ty == Type::B1 {
+                continue;
+            }
+            let (p, q) = if wide { (self.poly(x.a), self.poly(x.b)) } else { (self.ext(x.a, signed), self.ext(x.b, signed)) };
+            let mut compared = signed;
+            let (p, q, s) = match x.cc {
+                Cc::Eq => {
+                    edges.push((q, p, false));
+                    (p, q, false)
+                }
+                Cc::Ult | Cc::Slt => {
+                    compared = x.cc == Cc::Slt;
+                    (p, q, true)
+                }
+                Cc::Ule | Cc::Sle => {
+                    compared = x.cc == Cc::Sle;
+                    (p, q, false)
+                }
+                Cc::Ugt | Cc::Sgt => {
+                    compared = x.cc == Cc::Sgt;
+                    (q, p, true)
+                }
+                Cc::Uge | Cc::Sge => {
+                    compared = x.cc == Cc::Sge;
+                    (q, p, false)
+                }
+                Cc::Ne => {
+                    for (p, q) in [(p, q), (q, p)] {
+                        if self.poly_range(&p, signed).1 <= self.poly_range(&q, signed).0 {
+                            edges.push((p, q, true));
+                        }
+                    }
+                    continue;
+                }
+            };
+            if compared != signed {
+                if !wide && (self.range(x.a, true).0 < 0 || self.range(x.b, true).0 < 0) {
+                    continue;
+                }
+                let top = self.poly_range(&q, compared);
+                let low = self.poly_range(&p, compared);
+                let ok = if signed { top.1 <= i64::MAX as i128 } else { low.0 >= 0 };
+                if !ok {
+                    continue;
+                }
+            }
+            if !signed
+                && !self.splitting
+                && q.terms().iter().any(|t| t.k < 0)
+                && let Some((neg, pos)) = signs(&q)
+            {
+                self.splitting = true;
+                let exact = self.prove(l, Cc::Ule, &neg, &pos);
+                self.splitting = false;
+                if exact {
+                    match p.as_const() {
+                        Some(c) if c >= 0 => spans.push((neg, c, pos, s)),
+                        _ => edges.extend(p.add(&neg).map(|sum| (sum, pos, s))),
+                    }
+                }
+            }
+            edges.push((p, q, s));
+        }
+        let r = Rc::new(Reasons { edges, spans });
+        if settled {
+            self.reasons.insert((l, signed, self.splitting), r.clone());
+        }
+        r
+    }
+    pub fn prove(&mut self, l: LoopId, cc: Cc, a: &Poly, b: &Poly) -> bool {
         if let (Some(x), Some(y)) = (a.as_const(), b.as_const()) {
             return eval_cmp(cc, x, y);
         }
@@ -723,6 +812,7 @@ impl<'a> Scev<'a> {
                 if let Some(d) = a.sub(b).and_then(|d| d.as_const()) {
                     return d != 0;
                 }
+                let facts = self.entry_facts(l);
                 let direct = facts.iter().any(|x| {
                     if x.cc != Cc::Ne || self.f.ty(x.a).scalar_bits() != 64 {
                         return false;
@@ -731,12 +821,12 @@ impl<'a> Scev<'a> {
                     p == *a && q == *b || p == *b && q == *a
                 });
                 return direct
-                    || self.prove_with(facts, Cc::Ult, a, b)
-                    || self.prove_with(facts, Cc::Ugt, a, b)
-                    || self.prove_with(facts, Cc::Slt, a, b)
-                    || self.prove_with(facts, Cc::Sgt, a, b);
+                    || self.prove(l, Cc::Ult, a, b)
+                    || self.prove(l, Cc::Ugt, a, b)
+                    || self.prove(l, Cc::Slt, a, b)
+                    || self.prove(l, Cc::Sgt, a, b);
             }
-            Cc::Ugt | Cc::Uge | Cc::Sgt | Cc::Sge => return self.prove_with(facts, cc.swap(), b, a),
+            Cc::Ugt | Cc::Uge | Cc::Sgt | Cc::Sge => return self.prove(l, cc.swap(), b, a),
             _ => {}
         }
         let signed = matches!(cc, Cc::Slt | Cc::Sle);
@@ -749,74 +839,8 @@ impl<'a> Scev<'a> {
         if ra.1 < rb.0 || !strict && ra.1 <= rb.0 {
             return true;
         }
-        let mut edges: Vec<(Poly, Poly, bool)> = vec![];
-        let mut spans: Vec<(Poly, i64, Poly, bool)> = vec![];
-        for x in facts {
-            let ty = self.f.ty(x.a);
-            let wide = ty.scalar_bits() == 64;
-            if !wide && !ty.is_int() || ty == Type::B1 {
-                continue;
-            }
-            let (p, q) = if wide { (self.poly(x.a), self.poly(x.b)) } else { (self.ext(x.a, signed), self.ext(x.b, signed)) };
-            let mut fsigned = signed;
-            let (p, q, s) = match x.cc {
-                Cc::Eq => {
-                    edges.push((q, p, false));
-                    (p, q, false)
-                }
-                Cc::Ult | Cc::Slt => {
-                    fsigned = x.cc == Cc::Slt;
-                    (p, q, true)
-                }
-                Cc::Ule | Cc::Sle => {
-                    fsigned = x.cc == Cc::Sle;
-                    (p, q, false)
-                }
-                Cc::Ugt | Cc::Sgt => {
-                    fsigned = x.cc == Cc::Sgt;
-                    (q, p, true)
-                }
-                Cc::Uge | Cc::Sge => {
-                    fsigned = x.cc == Cc::Sge;
-                    (q, p, false)
-                }
-                Cc::Ne => {
-                    for (p, q) in [(p, q), (q, p)] {
-                        if self.poly_range(&p, signed).1 <= self.poly_range(&q, signed).0 {
-                            edges.push((p, q, true));
-                        }
-                    }
-                    continue;
-                }
-            };
-            if fsigned != signed {
-                if !wide && (self.range(x.a, true).0 < 0 || self.range(x.b, true).0 < 0) {
-                    continue;
-                }
-                let top = self.poly_range(&q, fsigned);
-                let low = self.poly_range(&p, fsigned);
-                let ok = if signed { top.1 <= i64::MAX as i128 } else { low.0 >= 0 };
-                if !ok {
-                    continue;
-                }
-            }
-            if !signed
-                && !self.splitting
-                && q.terms().iter().any(|t| t.k < 0)
-                && let Some((neg, pos)) = signs(&q)
-            {
-                self.splitting = true;
-                let exact = self.prove_with(facts, Cc::Ule, &neg, &pos);
-                self.splitting = false;
-                if exact {
-                    match p.as_const() {
-                        Some(c) if c >= 0 => spans.push((neg, c, pos, s)),
-                        _ => edges.extend(p.add(&neg).map(|sum| (sum, pos, s))),
-                    }
-                }
-            }
-            edges.push((p, q, s));
-        }
+        let reasons = self.reasons(l, signed);
+        let Reasons { edges, spans } = &*reasons;
         let mut seen: Vec<(Poly, bool)> = vec![(*a, false)];
         let mut at = 0;
         while at < seen.len() && seen.len() < 40 {
@@ -830,7 +854,7 @@ impl<'a> Scev<'a> {
                 return true;
             }
             let mut next: Vec<(Poly, bool)> = vec![];
-            for (p, q, es) in &edges {
+            for (p, q, es) in edges {
                 if *p == x {
                     next.push((*q, s || *es));
                 } else if *es && p.plus(1) == x {
@@ -841,7 +865,7 @@ impl<'a> Scev<'a> {
                     }
                 }
             }
-            for (from, reach, to, es) in &spans {
+            for (from, reach, to, es) in spans {
                 if let Some(d) = x.sub(from).and_then(|d| d.as_const())
                     && d >= 0
                     && d <= *reach + *es as i64
@@ -915,6 +939,17 @@ impl<'a> Scev<'a> {
         })
     }
     pub fn exit_trip(&mut self, l: LoopId, from: Block) -> Option<Trip> {
+        if self.only != Some(l) || self.small.is_some() {
+            return self.find_trip(l, from);
+        }
+        if let Some(t) = self.n.trips.borrow().get(&(l, from)) {
+            return *t;
+        }
+        let t = self.find_trip(l, from);
+        self.n.trips.borrow_mut().insert((l, from), t);
+        t
+    }
+    fn find_trip(&mut self, l: LoopId, from: Block) -> Option<Trip> {
         let s = self.n.shape[l].clone()?;
         if !self.n.cfg.dominates(from, s.latch) || self.n.loops.of[from] != l {
             return None;
@@ -1037,16 +1072,15 @@ impl<'a> Scev<'a> {
         let prior = t0.plus(-d);
         let r = self.poly_range(&t0, signed);
         let back_ok = if d > 0 { r.0 - d as i128 >= all.0 } else { r.1 - d as i128 <= all.1 };
-        let facts = self.entry_facts(l);
-        let guarded = back_ok && self.prove_with(&facts, cc, &prior, &n);
+        let guarded = back_ok && self.prove(l, cc, &prior, &n);
         let tail = if d > 0 { self.poly_range(&n, signed).1 <= all.1 - (step as i128 - 1) } else { self.poly_range(&n, signed).0 >= all.0 + (step as i128 - 1) };
-        let guarded = guarded || (step == 1 || prior_exact || tail) && self.prove_with(&facts, cc, &prior, &n);
+        let guarded = guarded || (step == 1 || prior_exact || tail) && self.prove(l, cc, &prior, &n);
         if guarded {
             let num = num.plus(step as i64);
             let known = num.as_const().map(|c| (c as u64 - 1) / step + 1);
             return Some(Trip { num, den: step, clamp: None, known });
         }
-        if self.prove_with(&facts, cc, &t0, &n) {
+        if self.prove(l, cc, &t0, &n) {
             if step == 1 {
                 let known = num.as_const().and_then(|c| (c as u64).checked_add(1));
                 return Some(Trip { num: num.plus(1), den: 1, clamp: None, known });

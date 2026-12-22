@@ -5,6 +5,7 @@ pub mod checks;
 pub mod edit;
 pub mod forms;
 pub mod ivs;
+pub mod known;
 pub mod licm;
 pub mod poly;
 pub mod scev;
@@ -16,44 +17,52 @@ use crate::pm::{Body, Change, Pass};
 use dream_base::FxHashSet;
 use dream_cpu::Cpu;
 use dream_ir::{Block, Function, Module};
+use known::Known;
 
-pub const EARLY: Pass = Pass { name: "loops-early", run: |b| if has_loops(b) { Change::cfg(early(&mut b.f, b.cx.m)) } else { Change::None } };
-pub const MAIN: Pass = Pass { name: "loops", run: |b| if has_loops(b) { Change::cfg(main(&mut b.f, b.cx.m, b.cx.opts.cpu)) } else { Change::None } };
+pub const EARLY: Pass = Pass { name: "loops-early", run: |b| with_loops(b, |b, k| early(&mut b.f, k, b.cx.m)) };
+pub const MAIN: Pass = Pass { name: "loops", run: |b| with_loops(b, |b, k| main(&mut b.f, k, b.cx.m, b.cx.opts.cpu)) };
 
-fn has_loops(b: &mut Body) -> bool {
-    !b.loops().loops.is_empty()
+fn with_loops(b: &mut Body, run: impl Fn(&mut Body, &mut Known) -> bool) -> Change {
+    let loops = b.loops();
+    if loops.loops.is_empty() {
+        return Change::None;
+    }
+    let mut k = Known::with(b.cfg(), loops);
+    Change::cfg(run(b, &mut k))
 }
 
-pub fn early(f: &mut Function, m: &Module) -> bool {
-    let mut c = canon::run(f);
-    c |= ivs::run(f);
-    c |= licm::run(f, m);
+pub fn early(f: &mut Function, k: &mut Known, m: &Module) -> bool {
+    let mut c = canon::run(f, k);
+    c |= ivs::run(f, k);
+    c |= licm::run(f, k, m);
     c
 }
 
-pub fn main(f: &mut Function, m: &Module, cpu: &Cpu) -> bool {
-    let mut c = canon::run(f);
-    c |= small::run(f);
-    c |= bounds::hoist(f);
-    c |= forms::run(f, m);
-    c |= unswitch::run(f);
-    c |= crate::vec::open_nests(f, m, cpu);
-    let v = crate::vec::run(f, m, cpu);
+pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
+    let mut c = canon::run(f, k);
+    c |= small::run(f, k);
+    c |= bounds::hoist(f, k);
+    c |= forms::run(f, k, m);
+    c |= unswitch::run(f, k);
+    c |= crate::vec::open_nests(f, k, m, cpu);
+    let v = crate::vec::run(f, k, m, cpu);
     let mut done: FxHashSet<Block> = v.remainders.into_iter().chain(v.vector_headers).collect();
     c |= !done.is_empty();
-    c |= canon::simplify(f);
-    if bounds::split(f, &mut done, cpu) {
+    c |= canon::simplify(f, k);
+    if bounds::split(f, k, &mut done, cpu) {
         c = true;
-        canon::simplify(f);
+        canon::simplify(f, k);
     }
-    if unroll::full(f) {
+    if unroll::full(f, k) {
         c = true;
-        canon::run(f);
-        licm::run(f, m);
+        canon::run(f, k);
+        licm::run(f, k, m);
     }
     c
 }
 
 pub fn optimize(f: &mut Function, m: &Module) -> bool {
-    early(f, m) | main(f, m, Cpu::baseline())
+    let k = &mut Known::default();
+    let early = early(f, k, m);
+    early | main(f, k, m, Cpu::baseline())
 }
