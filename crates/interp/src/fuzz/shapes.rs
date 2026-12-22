@@ -718,6 +718,9 @@ impl Gen<'_> {
             let j = self.r.below(k + 1);
             keys.swap(k, j);
         }
+        if bits < 64 && self.r.chance(30) {
+            keys.iter_mut().filter(|k| **k < 0).for_each(|k| *k += 1 << bits);
+        }
         let targets = self.r.range(1, 4);
         let tys = [self.any_ty()];
         let blocks: Vec<Block> = (0..targets).map(|_| self.block_with(&tys)).collect();

@@ -352,6 +352,35 @@ b2:
 }
 
 #[test]
+fn switch_keys_are_read_modulo_the_width() {
+    for (ty, bits) in [("b1", 1), ("i8", 8), ("i16", 16), ("i32", 32)] {
+        let top = 1i64 << (bits - 1);
+        for keys in [vec![top], vec![2 * top - 1, 0], vec![top, top - 1, 0], vec![2 * top - 1, 2 * top - 2, top, top + 1, 1], vec![0, 1, 2 * top + 1, 2, 2 * top + 3, 3]] {
+            for probe in [0, 1, 2, 3, top - 1, top, top + 1, 2 * top - 2, 2 * top - 1] {
+                let cases: Vec<String> = keys.iter().enumerate().map(|(k, key)| format!("{key}: b{}", k + 2)).collect();
+                let blocks: String = (0..keys.len()).map(|k| format!("b{}:\n  v{} = iconst.i64 {}\n  ret v{}\n", k + 2, k + 20, k + 7, k + 20)).collect();
+                agrees(&format!(
+                    "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = iconst.i64 0
+  v3 = and v1, v2
+  v4 = iconst.i64 {probe}
+  v5 = or v3, v4
+  v6 = trunc.{ty} v5
+  switch v6 [{}, else b1]
+b1:
+  ret v2
+{blocks}}}
+",
+                    cases.join(", ")
+                ));
+            }
+        }
+    }
+}
+
+#[test]
 fn tables_of_functions_and_globals() {
     agrees(
         "sig 0 (i64) -> i64
@@ -643,10 +672,14 @@ func @main(v0: ptr) -> i64 {{
   slot s0 64 align 16
 b0:
   v1 = load.i64 v0 + 0 align 8
+  v12 = iconst.i64 0
+  v13 = and v1, v12
   v2 = global $t+{table}
   v3 = slotaddr s0+{slot}
-  v4 = iconst.i64 {near_table}
-  v5 = iconst.i64 {near_slot}
+  v14 = iconst.i64 {near_table}
+  v15 = iconst.i64 {near_slot}
+  v4 = or v13, v14
+  v5 = or v13, v15
   v6 = addr v2 + v4 * 1 + 0
   v7 = addr v3 + v5 * 1 + 0
   store v1, v7 + 0 align 8

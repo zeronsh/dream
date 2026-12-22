@@ -1184,7 +1184,9 @@ impl<'a> Isel<'a> {
         let ty = self.ty(val);
         let d = self.succ(b, default, &[], 1.0);
         let mut cs: Vec<(i64, Succ)> = vec![];
+        let beyond = 64 - ty.scalar_bits();
         for &(k, t) in &f.cases[cases] {
+            let k = k << beyond >> beyond;
             if cs.iter().any(|c| c.0 == k) && cases.len() <= 64 {
                 continue;
             }
