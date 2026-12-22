@@ -1285,3 +1285,108 @@ b0:
 ",
     );
 }
+
+#[test]
+fn walks_over_the_bits_of_a_mask() {
+    let masks = [
+        ("i8x16", 16, "cmp.eq v4, v5"),
+        ("i8x16", 16, ""),
+        ("i16x8", 8, "cmp.sgt v4, v5"),
+        ("i16x8", 8, ""),
+        ("i32x4", 4, "cmp.ult v4, v5"),
+        ("f32x4", 4, ""),
+        ("i64x2", 2, "cmp.ne v4, v5"),
+        ("i8x8", 8, "cmp.eq v4, v5"),
+    ];
+    for (ty, lanes, cmp) in masks {
+        let all = (1u32 << lanes) - 1;
+        let mask = if cmp.is_empty() {
+            "  v7 = movemask v4\n".to_string()
+        } else {
+            format!("  v6 = {cmp}\n  v7 = movemask v6\n")
+        };
+        for flip in [false, true] {
+            let start = if flip {
+                format!("  v8 = not v7\n  v9 = iconst.i32 {all}\n  v10 = and v8, v9\n")
+            } else {
+                "  v9 = iconst.i32 0\n  v10 = or v7, v9\n".to_string()
+            };
+            let from = if flip { "v10" } else { "v7" };
+            for clears in [false, true] {
+                let next = if clears {
+                    "  v24 = and v20, v23"
+                } else {
+                    "  v24 = iconst.i32 0"
+                };
+                agrees(&format!(
+                    "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i32 0
+  v3 = iconst.i32 {all}
+  jump b1(v1, v1)
+b1(v11: i64, v12: i64):
+  v13 = addr v0 + v11 * 1 + 0
+  v4 = load.{ty} v13 + 0 align 1
+  v5 = load.{ty} v0 + 64 align 1
+{mask}{start}  v14 = cmp.eq {from}, v3
+  v15 = zext.i64 v14
+  v16 = add v12, v15
+  v17 = cmp.ne {from}, v2
+  br v17, b2({from}, v16), b3(v16)
+b2(v20: i32, v21: i64):
+  v22 = iconst.i32 -1
+  v23 = add v20, v22
+{next}
+  v25 = ctz v20
+  v26 = zext.i64 v25
+  v27 = iconst.i64 31
+  v28 = mul v21, v27
+  v29 = add v28, v26
+  v30 = cmp.ne v24, v2
+  br v30, b2(v24, v29), b3(v29)
+b3(v31: i64):
+  v32 = iconst.i64 1
+  v33 = add v11, v32
+  v34 = iconst.i64 100
+  v35 = cmp.ult v33, v34
+  br v35, b1(v33, v31), b4
+b4:
+  ret v31
+}}
+"
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn masks_that_may_be_empty_or_go_elsewhere() {
+    for (used, result) in [
+        ("ctz v5", "v6"),
+        ("popcnt v5", "v6"),
+        ("add v5, v7", "v6"),
+        ("clz v5", "v6"),
+    ] {
+        agrees(&format!(
+            "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = load.i8x16 v0 + 0 align 1
+  v2 = load.i8x16 v0 + 16 align 1
+  v3 = cmp.eq v1, v2
+  v5 = movemask v3
+  v7 = iconst.i32 -1
+  v6 = {used}
+  v8 = and v5, v7
+  v9 = iconst.i32 0
+  v10 = cmp.ne v5, v9
+  v11 = zext.i64 v10
+  v12 = zext.i64 {result}
+  v13 = add v11, v12
+  ret v13
+}}
+"
+        ));
+    }
+}

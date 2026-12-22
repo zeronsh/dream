@@ -297,7 +297,7 @@ impl<M: Machine> Spiller<'_, M> {
         if header {
             let lm = loop_max[self.fl.loop_of[b] as usize];
             let mut cands: [Vec<(u32, VReg, bool)>; 2] = [vec![], vec![]];
-            let mut through: [Vec<(u32, VReg)>; 2] = [vec![], vec![]];
+            let mut through: [Vec<(bool, u32, VReg)>; 2] = [vec![], vec![]];
             for (v, dist, param) in first_uses {
                 if dist == NEVER {
                     continue;
@@ -306,8 +306,8 @@ impl<M: Machine> Spiller<'_, M> {
                 let remat = self.is_remat(v);
                 if dist < LOOP_EXIT {
                     cands[c].push((dist, v, remat));
-                } else if !remat && (param || share(v) > 0.5) {
-                    through[c].push((dist, v));
+                } else if (!remat || f.remat(v).is_some_and(M::worth_keeping)) && (param || share(v) > 0.5) {
+                    through[c].push((remat, dist, v));
                 }
             }
             for c in 0..2 {
@@ -338,7 +338,7 @@ impl<M: Machine> Spiller<'_, M> {
                     picks[c].push((v, dist));
                 }
                 let mut room = k.saturating_sub((peak + remats).max(picks[c].len()));
-                for &(dist, v) in &through[c] {
+                for &(_, dist, v) in &through[c] {
                     if room == 0 {
                         break;
                     }

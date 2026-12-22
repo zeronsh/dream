@@ -171,6 +171,9 @@ impl Machine for X64 {
         expand::needed(f, cpu, cold, op)
     }
     fn share(_: &mut crate::mir::MFunc<X64>) {}
+    fn worth_keeping(_: crate::mir::Remat) -> bool {
+        false
+    }
     fn idle() -> &'static LocalKey<RefCell<Asm>> {
         thread_local!(static ASM: RefCell<Asm> = RefCell::new(Asm::new()));
         &ASM

@@ -9,8 +9,9 @@ use dream_ir::*;
 pub fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
     let halves = f.has_wide_or_masked().then(|| f.halved(true, &|_| false));
     let expanded = expand_ops::<A64>(halves.as_ref().unwrap_or(f), cpu).or(halves);
-    let f = expanded.as_ref().unwrap_or(f);
-    if f.has_wider_or_masked(PART) { Some(f.halved_to(PART, true, &|_| false)) } else { expanded }
+    let now = expanded.as_ref().unwrap_or(f);
+    let expanded = if now.has_wider_or_masked(PART) { Some(now.halved_to(PART, true, &|_| false)) } else { expanded };
+    super::masks::spread(expanded.as_ref().unwrap_or(f)).or(expanded)
 }
 
 pub fn needed(f: &Function, op: &Inst) -> bool {

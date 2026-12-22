@@ -4,6 +4,7 @@ pub mod emit;
 mod expand;
 mod float;
 mod int;
+mod masks;
 pub mod memory;
 mod share;
 pub mod timing;
@@ -12,7 +13,7 @@ mod vector;
 use crate::frame::Frame;
 use crate::isel::Isel;
 use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet};
-use crate::mir::{Class, MFunc, Opnd, VReg};
+use crate::mir::{Class, MFunc, Opnd, Remat, VReg};
 use dream_a64::abi::{self, Assigner, Reg as R};
 use dream_a64::op::Cond;
 use dream_a64::{Asm, Width, Word, decode};
@@ -186,6 +187,16 @@ impl Machine for A64 {
     }
     fn share(f: &mut MFunc<A64>) {
         share::share(f)
+    }
+    fn worth_keeping(r: Remat) -> bool {
+        match r {
+            Remat::Int(c) => {
+                let parts = |skipped: u64| (0..4).filter(|k| (c as u64) >> (16 * k) & 0xffff != skipped).count();
+                parts(0).min(parts(0xffff)) > 1 && dream_a64::imm::logical(c as u64, 64).is_none()
+            }
+            Remat::Rodata { .. } | Remat::Global(..) | Remat::Func(_) => true,
+            _ => false,
+        }
     }
     fn idle() -> &'static LocalKey<RefCell<Asm>> {
         thread_local!(static ASM: RefCell<Asm> = RefCell::new(Asm::new()));
