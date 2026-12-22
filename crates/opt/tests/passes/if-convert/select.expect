@@ -1,0 +1,22 @@
+
+func @triangle(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = cmp.slt v0, v1
+  v3 = sub v1, v0
+  v4 = select v2, v3, v0
+  jump b1(v4)
+b1(v5: i64):
+  ret v5
+}
+
+func @division_stays(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = cmp.ne v1, v2
+  br v3, b1, b2(v2)
+b1:
+  v4 = sdiv v0, v1
+  jump b2(v4)
+b2(v5: i64):
+  ret v5
+}

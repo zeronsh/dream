@@ -1,0 +1,50 @@
+func @identities(v0: i64, v1: i64) -> i64, i64, i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = add v0, v2
+  v4 = sub v3, v3
+  v5 = or v4, v1
+  v6 = xor v5, v1
+  v7 = iconst.i64 8
+  v8 = mul v0, v7
+  v9 = add v0, v1
+  v10 = sub v9, v1
+  ret v6, v8, v10
+}
+
+func @common(v0: i32, v1: i32) -> i32 export {
+b0:
+  v2 = add v0, v1
+  v3 = add v1, v0
+  v4 = sub v2, v3
+  v5 = mul v2, v3
+  v6 = add v4, v5
+  ret v6
+}
+
+func @strict_floats(v0: f64) -> f64, f64, f64 export {
+b0:
+  v1 = fconst.f64 0x0
+  v2 = fadd v0, v1
+  v3 = fsub v0, v1
+  v4 = fmul v0, v1
+  ret v2, v3, v4
+}
+
+func @bytes(v0: i32) -> i32 export {
+b0:
+  v1 = iconst.i32 24
+  v2 = iconst.i32 8
+  v3 = iconst.i32 65280
+  v4 = iconst.i32 16711680
+  v5 = shl v0, v1
+  v6 = lshr v0, v1
+  v7 = lshr v0, v2
+  v8 = and v7, v3
+  v9 = shl v0, v2
+  v10 = and v9, v4
+  v11 = or v5, v6
+  v12 = or v8, v10
+  v13 = or v11, v12
+  ret v13
+}

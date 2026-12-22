@@ -1,0 +1,31 @@
+
+declare @even(i64) -> i64
+
+declare @odd(i64) -> i64
+
+func @option(v0: i64, v1: b1) -> i64 export {
+b0:
+  v2 = iconst.i8 0
+  v3 = iconst.i8 1
+  v4 = iconst.i64 0
+  br v1, b1, b4
+b1:
+  v5 = call @even(v0)
+  jump b2(v3, v5)
+b2(v6: i8, v7: i64):
+  v8 = cmp.eq v6, v3
+  v9 = add v7, v0
+  jump b3
+b3:
+  ret v9
+b4:
+  v10 = call @odd(v0)
+  jump b5(v2, v4)
+b5(v11: i8, v12: i64):
+  v13 = cmp.eq v11, v3
+  v14 = add v12, v0
+  jump b6
+b6:
+  v15 = sub v14, v12
+  ret v15
+}

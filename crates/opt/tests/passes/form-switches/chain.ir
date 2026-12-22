@@ -1,0 +1,22 @@
+func @chain(v0: i32) -> i64 export {
+b0:
+  v1 = iconst.i32 1
+  v2 = iconst.i32 5
+  v3 = iconst.i32 9
+  v4 = iconst.i64 10
+  v5 = iconst.i64 20
+  v6 = iconst.i64 30
+  v7 = iconst.i64 40
+  v8 = cmp.eq v0, v1
+  br v8, b4(v4), b1
+b1:
+  v9 = cmp.ne v0, v2
+  br v9, b2, b4(v5)
+b2:
+  v10 = cmp.eq v0, v3
+  br v10, b4(v6), b3
+b3:
+  jump b4(v7)
+b4(v11: i64):
+  ret v11
+}

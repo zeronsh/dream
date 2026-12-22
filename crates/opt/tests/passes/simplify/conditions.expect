@@ -1,0 +1,20 @@
+
+func @repeated(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 2
+  v3 = iconst.i64 3
+  v4 = cmp.slt v0, v1
+  br v4, b1, b3
+b1:
+  jump b2
+b2:
+  ret v2
+b3:
+  ret v3
+}
+
+func @masked(v0: i64) -> b1 export {
+b0:
+  v1 = iconst.b1 1
+  ret v1
+}

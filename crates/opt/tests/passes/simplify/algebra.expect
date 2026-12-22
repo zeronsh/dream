@@ -1,0 +1,29 @@
+
+func @identities(v0: i64, v1: i64) -> i64, i64, i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 3
+  v4 = shl v0, v3
+  ret v2, v4, v0
+}
+
+func @common(v0: i32, v1: i32) -> i32 export {
+b0:
+  v2 = add v0, v1
+  v3 = mul v2, v2
+  ret v3
+}
+
+func @strict_floats(v0: f64) -> f64, f64, f64 export {
+b0:
+  v1 = fconst.f64 0x0 ; 0
+  v2 = fadd v0, v1
+  v3 = fmul v0, v1
+  ret v2, v0, v3
+}
+
+func @bytes(v0: i32) -> i32 export {
+b0:
+  v1 = bswap v0
+  ret v1
+}

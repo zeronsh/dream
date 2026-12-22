@@ -1,0 +1,29 @@
+func @unknown_length(v0: ptr, v1: i64, v2: ptr) -> i64 export {
+b0:
+  v3 = iconst.i64 72340172838076673
+  store v3, v2 + 56 align 8
+  memcopy v0, v2, v1 align 1
+  v4 = load.i64 v0 + 56 align 8
+  ret v4
+}
+
+func @partial_redundancy(v0: ptr, v1: b1, v2: i64) -> i64 export {
+b0:
+  br v1, b1, b2
+b1:
+  store v2, v0 + 0 align 8
+  jump b3
+b2:
+  jump b3
+b3:
+  v3 = load.i64 v0 + 0 align 8
+  ret v3
+}
+
+func @overwritten(v0: ptr noalias, v1: ptr, v2: i64, v3: i64) export {
+b0:
+  store v2, v0 + 0 align 8
+  store v2, v1 + 0 align 8
+  store v3, v0 + 0 align 8
+  ret
+}

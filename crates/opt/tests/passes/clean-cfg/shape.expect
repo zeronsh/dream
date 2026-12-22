@@ -1,0 +1,21 @@
+
+func @trap_blocks_become_checks(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = cmp.ult v0, v1
+  check.bounds v2
+  ret v0
+}
+
+declare @fatal() cold
+
+func @cold_paths(v0: b1) -> i64 export {
+b0:
+  br v0, b1, b2 unlikely
+b1 cold:
+  call @fatal()
+  v1 = iconst.i64 1
+  ret v1
+b2:
+  v2 = iconst.i64 2
+  ret v2
+}

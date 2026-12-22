@@ -246,7 +246,8 @@ impl Memory<'_> {
             Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) => {
                 let n = len(self.f, n);
                 let (r, w) = (self.row(&bulk(s, n), false), self.row(&bulk(d, n), true));
-                Event::Copy(r, w, n.min(u32::MAX as u64) as u32, i)
+                let known = if n < UNBOUNDED / 2 { n.min(u32::MAX as u64) as u32 } else { 0 };
+                Event::Copy(r, w, known, i)
             }
             Inst::MemEq(a, b, n) | Inst::MemCmp(a, b, n) => {
                 let n = len(self.f, n);

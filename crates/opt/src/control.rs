@@ -1,0 +1,761 @@
+use crate::clone::Cloner;
+use crate::fold;
+use crate::pm::{Body, Change, ModCx, Pass};
+use crate::simplify::is_leaf;
+use crate::ssa;
+use dream_base::{BitSet, FxHashMap, List};
+use dream_ir::cfg::Cfg;
+use dream_ir::*;
+
+pub const CLEAN_CFG: Pass = Pass { name: "clean-cfg", run: clean };
+pub const THREAD: Pass = Pass { name: "thread-jumps", run: thread };
+pub const IF_CONVERT: Pass = Pass { name: "if-convert", run: if_convert };
+pub const FORM_SWITCHES: Pass = Pass { name: "form-switches", run: form_switches };
+pub const MERGE_TAILS: Pass = Pass { name: "merge-tails", run: merge_tails };
+
+fn invoke_lead(f: &Function, cx: &ModCx, p: Block, to: Block) -> usize {
+    match f.blocks[p].term {
+        Term::Invoke { callee, ok, .. } => {
+            let s = cx.m.callee_sig(callee);
+            if ok.block == to { s.rets.len() } else { s.errs.as_ref().map_or(0, |e| e.len()) }
+        }
+        _ => 0,
+    }
+}
+
+fn clean(body: &mut Body) -> Change {
+    let mut changed = false;
+    changed |= stop_after_noreturn(body);
+    changed |= branches_to_checks(&mut body.f);
+    if changed {
+        body.invalidate(Change::Cfg);
+    }
+    let cfg = body.cfg();
+    let mut bypassed = bypass_empty(&mut body.f, body.cx, &cfg);
+    if bypassed {
+        body.invalidate(Change::Cfg);
+    }
+    let cfg = body.cfg();
+    bypassed |= merge_chains(&mut body.f, &cfg);
+    if bypassed {
+        body.invalidate(Change::Cfg);
+    }
+    let cfg = body.cfg();
+    let cold = mark_cold(&mut body.f, body.cx, &cfg);
+    if changed || bypassed { Change::Cfg } else { Change::insts(cold) }
+}
+
+fn stop_after_noreturn(body: &mut Body) -> bool {
+    let mut changed = false;
+    for b in body.f.blocks.ids() {
+        let bd = &body.f.blocks[b];
+        if bd.term == Term::Unreachable {
+            continue;
+        }
+        let cx = body.cx;
+        let stops = |i: &InstId| matches!(body.f.insts[*i].op, Inst::Call(Callee::Func(g), _) if !cx.summary(g).returns);
+        if let Some(k) = bd.insts.iter().position(stops) {
+            let bd = &mut body.f.blocks[b];
+            bd.insts.truncate(k + 1);
+            bd.term = Term::Unreachable;
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn branches_to_checks(f: &mut Function) -> bool {
+    let mut changed = false;
+    for b in f.blocks.ids() {
+        let Term::Br { cond, then, els, .. } = f.blocks[b].term else { continue };
+        for (dead, live, truth) in [(els, then, true), (then, els, false)] {
+            if !f.blocks[dead.block].insts.is_empty() || dead.block == live.block {
+                continue;
+            }
+            let (term, span) = (f.blocks[dead.block].term, f.blocks[dead.block].term_span);
+            if !matches!(term, Term::Trap(_) | Term::Unreachable) {
+                continue;
+            }
+            let c = if truth {
+                cond
+            } else {
+                let i = f.make_inst(Inst::Un(UnOp::Not, cond), &[Type::B1], span);
+                f.blocks[b].insts.push(i);
+                f.insts[i].first
+            };
+            let op = match term {
+                Term::Trap(code) => Inst::Check(c, code),
+                _ => Inst::Assume(c),
+            };
+            let i = f.make_inst(op, &[], span);
+            f.blocks[b].insts.push(i);
+            f.blocks[b].term = Term::Jump(live);
+            changed = true;
+            break;
+        }
+    }
+    changed
+}
+
+fn bypass_empty(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
+    let candidates: Vec<Block> = cfg.rpo[1..].iter().rev().copied().filter(|b| f.blocks[*b].insts.is_empty() && matches!(f.blocks[*b].term, Term::Jump(t) if t.block != *b)).collect();
+    if candidates.is_empty() {
+        return false;
+    }
+    let mut uses = vec![0u32; f.values.len()];
+    for &b in &cfg.rpo {
+        for &i in &f.blocks[b].insts {
+            f.operands(&f.insts[i].op, |v| uses[v.0 as usize] += 1);
+        }
+        f.term_operands(&f.blocks[b].term, |v| uses[v.0 as usize] += 1);
+    }
+    let mut changed = false;
+    for b in candidates {
+        let Term::Jump(t) = f.blocks[b].term else { continue };
+        if t.block == b {
+            continue;
+        }
+        let params = f.blocks[b].params.clone();
+        for &p in &params {
+            uses[p.0 as usize] -= f.vals[t.args].iter().filter(|a| **a == p).count() as u32;
+        }
+        let free = params.iter().all(|p| uses[p.0 as usize] == 0);
+        for &p in &params {
+            uses[p.0 as usize] += f.vals[t.args].iter().filter(|a| **a == p).count() as u32;
+        }
+        if !free {
+            continue;
+        }
+        let mut last = Block::NONE;
+        for &p in &cfg.preds[b] {
+            if p == last {
+                continue;
+            }
+            last = p;
+            let direct = matches!(f.blocks[p].term, Term::Jump(_));
+            if !direct && !t.args.is_empty() || invoke_lead(f, cx, p, b) > 0 {
+                continue;
+            }
+            let mut twice = false;
+            f.successors(p, |s| twice |= s.block == t.block);
+            if twice && !t.args.is_empty() {
+                continue;
+            }
+            let mut vals = std::mem::take(&mut f.vals);
+            f.map_targets(p, |e| {
+                if e.block != b {
+                    return e;
+                }
+                let args: Vec<Value> = vals[t.args].iter().map(|a| params.iter().position(|q| q == a).map_or(*a, |k| vals[e.args][k])).collect();
+                vals[e.args].iter().for_each(|a| uses[a.0 as usize] -= 1);
+                args.iter().for_each(|a| uses[a.0 as usize] += 1);
+                Target { block: t.block, args: vals.extend(args) }
+            });
+            f.vals = vals;
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn merge_chains(f: &mut Function, cfg: &Cfg) -> bool {
+    let mut into: Vec<Block> = f.blocks.ids().collect();
+    let mut repl: FxHashMap<Value, Value> = FxHashMap::default();
+    let mut changed = false;
+    for &b in &cfg.rpo[1..] {
+        let [p] = cfg.preds[b] else { continue };
+        let home = into[p.0 as usize];
+        let Term::Jump(t) = f.blocks[home].term else { continue };
+        if t.block != b || home == b {
+            continue;
+        }
+        for k in 0..t.args.len() {
+            repl.insert(f.blocks[b].params[k], f.vals[t.args][k]);
+        }
+        let bd = std::mem::take(&mut f.blocks[b]);
+        f.blocks[b].term = Term::Unreachable;
+        let into_block = &mut f.blocks[home];
+        into_block.insts.extend(bd.insts);
+        into_block.term = bd.term;
+        into_block.term_span = bd.term_span;
+        into_block.cold &= bd.cold;
+        into[b.0 as usize] = home;
+        changed = true;
+    }
+    if !repl.is_empty() {
+        let find = |mut v: Value| {
+            while let Some(n) = repl.get(&v) {
+                v = *n;
+            }
+            v
+        };
+        for &b in &cfg.rpo {
+            for k in 0..f.blocks[b].insts.len() {
+                let i = f.blocks[b].insts[k];
+                f.map_operands(i, find);
+            }
+            f.map_term_operands(b, find);
+        }
+    }
+    changed
+}
+
+fn mark_cold(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
+    let mut changed = false;
+    let cold_call = |c: Callee| matches!(c, Callee::Func(g) if cx.m.decls[g].attrs.cold);
+    for &b in cfg.rpo.iter().rev() {
+        let bd = &f.blocks[b];
+        if bd.cold {
+            continue;
+        }
+        let (mut n, mut all) = (0, true);
+        f.successors(b, |t| {
+            n += 1;
+            all &= f.blocks[t.block].cold;
+        });
+        let calls = bd.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(c, _) if cold_call(c)));
+        let ends = matches!(bd.term, Term::Trap(_) | Term::Unreachable) || matches!(bd.term, Term::Invoke { callee: c, .. } | Term::TailCall(c, _) if cold_call(c));
+        if calls || ends || n > 0 && all {
+            f.blocks[b].cold = true;
+            changed = true;
+        }
+    }
+    for &b in &cfg.rpo[1..] {
+        if !f.blocks[b].cold && cfg.preds[b].iter().all(|p| f.blocks[*p].cold) {
+            f.blocks[b].cold = true;
+            changed = true;
+        }
+    }
+    for &b in &cfg.rpo {
+        if let Term::Br { then, els, hint, .. } = &f.blocks[b].term {
+            let want = match (f.blocks[then.block].cold, f.blocks[els.block].cold) {
+                (true, false) => Hint::Unlikely,
+                (false, true) => Hint::Likely,
+                _ => *hint,
+            };
+            if want != *hint {
+                if let Term::Br { hint, .. } = &mut f.blocks[b].term {
+                    *hint = want;
+                }
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Known {
+    Const(u64),
+    Nothing,
+}
+
+struct Threader<'a> {
+    f: &'a Function,
+    cfg: &'a Cfg,
+}
+impl Threader<'_> {
+    fn known(&self, v: Value, b: Block, args: List<Value>, p: Block, depth: u32) -> Known {
+        if let Some(k) = constant(self.f, v) {
+            return Known::Const(k);
+        }
+        let lead = self.f.blocks[b].params.len();
+        let v = match self.f.values[v].def {
+            Def::Param(at, k) if at == b => match (k as usize + args.len()).checked_sub(lead).map(|j| self.f.vals[args][j]) {
+                Some(a) => a,
+                None => return Known::Nothing,
+            },
+            Def::Inst(i, 0) if depth < 6 && self.f.blocks[b].insts.contains(&i) => {
+                let get = |x: Value| self.known(x, b, args, p, depth + 1);
+                let op = self.f.insts[i].op;
+                return match self.evaluate(&op, get) {
+                    Some(k) => Known::Const(k),
+                    None => Known::Nothing,
+                };
+            }
+            _ => v,
+        };
+        if let Some(k) = constant(self.f, v) {
+            return Known::Const(k);
+        }
+        self.implied(v, p, b).map_or(Known::Nothing, Known::Const)
+    }
+
+    fn evaluate(&self, op: &Inst, get: impl Fn(Value) -> Known) -> Option<u64> {
+        let k = |v: Value| match get(v) {
+            Known::Const(k) => Some(k),
+            Known::Nothing => None,
+        };
+        let ty = |v: Value| self.f.ty(v);
+        match *op {
+            Inst::Bin(o, a, b) if !ty(a).is_vector() => {
+                let (x, y) = (k(a), k(b));
+                match (o, x, y) {
+                    (BinOp::And, Some(0), _) | (BinOp::And, _, Some(0)) => Some(0),
+                    (BinOp::Or, Some(1), _) | (BinOp::Or, _, Some(1)) if ty(a) == Type::B1 => Some(1),
+                    _ => fold::bin(o, ty(a), x?, y?),
+                }
+            }
+            Inst::Un(o, a) if !ty(a).is_vector() => fold::un(o, ty(a), k(a)?),
+            Inst::Cast(o, to, a) if !to.is_vector() && !ty(a).is_vector() => fold::cast(o, ty(a), to, k(a)?),
+            Inst::Cmp(cc, a, b) if !ty(a).is_vector() => Some(fold::cmp(cc, ty(a), k(a)?, k(b)?) as u64),
+            Inst::Fcmp(cc, a, b) if !ty(a).is_vector() => Some(fold::fcmp(cc, ty(a), k(a)?, k(b)?) as u64),
+            Inst::Select(c, a, b) if ty(c) == Type::B1 => {
+                if k(c)? & 1 != 0 { k(a) } else { k(b) }
+            }
+            _ => None,
+        }
+    }
+
+    fn implied(&self, v: Value, mut p: Block, mut to: Block) -> Option<u64> {
+        for _ in 0..6 {
+            match self.f.blocks[p].term {
+                Term::Br { cond, then, els, .. } if then.block != els.block => {
+                    let truth = then.block == to;
+                    if cond == v {
+                        return Some(truth as u64);
+                    }
+                    if let Some(Inst::Cmp(cc, a, b)) = self.f.def_inst(cond) {
+                        if a == v && (cc == Cc::Eq && truth || cc == Cc::Ne && !truth) {
+                            return constant(self.f, b);
+                        }
+                        if let Some(Inst::Cmp(c2, x, y)) = self.f.def_inst(v) {
+                            if (a, b) == (x, y) {
+                                if let Some(r) = implication(if truth { cc } else { cc.negate() }, c2) {
+                                    return Some(r as u64);
+                                }
+                            }
+                        }
+                    }
+                }
+                Term::Switch { val, cases, default } if val == v && default.block != to => {
+                    let mut hits = self.f.cases[cases].iter().filter(|c| c.1.block == to);
+                    if let (Some(c), None) = (hits.next(), hits.next()) {
+                        return Some(c.0 as u64 & fold::mask(self.f.ty(v).scalar_bits()));
+                    }
+                }
+                _ => {}
+            }
+            let [q] = self.cfg.preds[p] else { return None };
+            to = p;
+            p = q;
+        }
+        None
+    }
+}
+
+fn implication(have: Cc, want: Cc) -> Option<bool> {
+    if have == want {
+        return Some(true);
+    }
+    if have.negate() == want {
+        return Some(false);
+    }
+    let implies = |a: Cc, b: Cc| match a {
+        Cc::Eq => matches!(b, Cc::Sle | Cc::Sge | Cc::Ule | Cc::Uge),
+        Cc::Slt => matches!(b, Cc::Sle | Cc::Ne),
+        Cc::Sgt => matches!(b, Cc::Sge | Cc::Ne),
+        Cc::Ult => matches!(b, Cc::Ule | Cc::Ne),
+        Cc::Ugt => matches!(b, Cc::Uge | Cc::Ne),
+        _ => false,
+    };
+    if implies(have, want) {
+        Some(true)
+    } else if implies(have, want.negate()) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn constant(f: &Function, v: Value) -> Option<u64> {
+    match f.def_inst(v)? {
+        Inst::Iconst(ty, c) => Some(c as u64 & fold::mask(ty.scalar_bits())),
+        Inst::Fconst(_, b) => Some(b),
+        _ => None,
+    }
+}
+
+const MAX_THREADED: usize = 8;
+
+fn thread(body: &mut Body) -> Change {
+    let cfg = body.cfg();
+    if cfg.rpo.len() < 4 {
+        return Change::None;
+    }
+    struct Plan {
+        block: Block,
+        edges: Vec<(Block, u32, Target)>,
+    }
+    let mut plans: Vec<Plan> = vec![];
+    let mut budget = body.f.live_insts() / 3 + 64;
+    {
+        let f = &body.f;
+        let t = Threader { f, cfg: &cfg };
+        for &b in &cfg.rpo[1..] {
+            let bd = &f.blocks[b];
+            let (val, depends) = match bd.term {
+                Term::Br { cond, .. } => (cond, true),
+                Term::Switch { val, .. } => (val, true),
+                _ => (Value::NONE, false),
+            };
+            if !depends || cfg.preds[b].len() < 2 || bd.insts.len() > MAX_THREADED || bd.insts.len() > budget {
+                continue;
+            }
+            let copyable = |i: &InstId| !matches!(f.insts[*i].op, Inst::Call(..) | Inst::SwitchStack { .. } | Inst::Syscall(_) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..));
+            if !bd.insts.iter().all(copyable) || cfg.preds[b].iter().any(|p| cfg.dominates(b, *p)) {
+                continue;
+            }
+            let mut edges = vec![];
+            let mut last = Block::NONE;
+            for &p in &cfg.preds[b] {
+                if p == last {
+                    continue;
+                }
+                last = p;
+                let mut index = 0;
+                let mut twice = 0;
+                f.successors(p, |s| twice += (s.block == b) as u32);
+                f.successors(p, |s| {
+                    index += 1;
+                    if s.block != b {
+                        return;
+                    }
+                    if twice > 1 {
+                        return;
+                    }
+                    let Known::Const(k) = t.known(val, b, s.args, p, 0) else { return };
+                    let to = match bd.term {
+                        Term::Br { then, els, .. } => if k & 1 != 0 { then } else { els },
+                        Term::Switch { val, cases, default } => {
+                            let m = fold::mask(f.ty(val).scalar_bits());
+                            f.cases[cases].iter().find(|c| c.0 as u64 & m == k).map_or(default, |c| c.1)
+                        }
+                        _ => unreachable!(),
+                    };
+                    if to.block != b {
+                        edges.push((p, index - 1, to));
+                    }
+                });
+            }
+            if !edges.is_empty() {
+                budget -= bd.insts.len();
+                plans.push(Plan { block: b, edges });
+            }
+        }
+    }
+    if plans.is_empty() {
+        return Change::None;
+    }
+    let mut defs: FxHashMap<Value, Vec<(Block, Value)>> = FxHashMap::default();
+    let mut c = Cloner::default();
+    let f = &mut body.f;
+    for plan in &plans {
+        let mut made: Vec<(Target, Block)> = vec![];
+        for (p, index, to) in &plan.edges {
+            let copy = match made.iter().find(|m| m.0 == *to) {
+                Some(m) => m.1,
+                None => {
+                    c.clear();
+                    let term = f.blocks[plan.block].term;
+                    f.blocks[plan.block].term = Term::Jump(*to);
+                    c.region(f, &[plan.block]);
+                    f.blocks[plan.block].term = term;
+                    let copy = c.block(plan.block);
+                    let bd = &f.blocks[plan.block];
+                    let values: Vec<Value> = bd.params.iter().copied().chain(bd.insts.iter().flat_map(|i| f.insts[*i].results())).collect();
+                    for v in values {
+                        defs.entry(v).or_insert_with(|| vec![(plan.block, v)]).push((copy, c.vals.get(v)));
+                    }
+                    made.push((*to, copy));
+                    copy
+                }
+            };
+            let mut at = 0;
+            f.map_targets(*p, |t| {
+                at += 1;
+                if at - 1 == *index { Target { block: copy, args: t.args } } else { t }
+            });
+        }
+    }
+    body.invalidate(Change::Cfg);
+    let cfg = body.cfg();
+    ssa::repair(&mut body.f, &cfg, &defs);
+    Change::Cfg
+}
+
+fn speculation_cost(f: &Function, b: Block) -> Option<u32> {
+    let mut cost = 0;
+    for &i in &f.blocks[b].insts {
+        let op = &f.insts[i].op;
+        if !op.is_pure() || op.may_ub() || f.insts[i].count != 1 {
+            return None;
+        }
+        cost += match op {
+            _ if is_leaf(op) => 0,
+            Inst::Cast(CastOp::Trunc | CastOp::Zext | CastOp::Bitcast | CastOp::PtrToInt | CastOp::IntToPtr, ..) => 0,
+            Inst::Bin(BinOp::Mul | BinOp::SMulHi | BinOp::UMulHi, ..) => 3,
+            Inst::Bin(BinOp::FDiv, ..) | Inst::Un(UnOp::FSqrt, _) => 12,
+            Inst::Bin(o, ..) if o.is_float() => 3,
+            Inst::Fma(..) | Inst::Un(UnOp::FFloor | UnOp::FCeil | UnOp::FRound | UnOp::FTrunc, _) => 4,
+            Inst::MulWide(..) | Inst::Reduce(..) => 4,
+            _ => 1,
+        };
+    }
+    Some(cost)
+}
+
+const MAX_SPECULATED: u32 = 3;
+const MAX_SELECTS: usize = 2;
+
+fn if_convert(body: &mut Body) -> Change {
+    let cfg = body.cfg();
+    let f = &mut body.f;
+    let mut changed = false;
+    let mut consumed = BitSet::new(f.blocks.len());
+    for &b in cfg.rpo.iter().rev() {
+        if consumed.contains(b.0 as usize) {
+            continue;
+        }
+        while let Term::Br { cond, then, els, hint } = f.blocks[b].term {
+            if f.blocks[b].cold {
+                break;
+            }
+            let arm = |f: &Function, t: Target| -> Option<(Target, u32)> {
+                let single = matches!(cfg.preds[t.block], [_]) && t.args.is_empty() && f.blocks[t.block].params.is_empty() && !consumed.contains(t.block.0 as usize);
+                match f.blocks[t.block].term {
+                    Term::Jump(j) if single && t.block != b => Some((j, speculation_cost(f, t.block)?)),
+                    _ => None,
+                }
+            };
+            let (a, c) = (arm(f, then), arm(f, els));
+            let plan = match (a, c) {
+                (Some((j, x)), Some((k, y))) if j.block == k.block => Some((j, k, x + y, vec![then.block, els.block])),
+                (Some((j, x)), _) if j.block == els.block => Some((j, els, x, vec![then.block])),
+                (_, Some((k, y))) if k.block == then.block => Some((then, k, y, vec![els.block])),
+                _ if then.block == els.block => Some((then, els, 0, vec![])),
+                _ => None,
+            };
+            let Some((x, y, cost, arms)) = plan else { break };
+            if x.block == b || f.blocks[x.block].params.len() != x.args.len() {
+                break;
+            }
+            let differing: Vec<usize> = (0..x.args.len()).filter(|k| f.vals[x.args][*k] != f.vals[y.args][*k]).collect();
+            let float = differing.iter().any(|k| !f.ty(f.vals[x.args][*k]).is_gpr());
+            let allowed = if hint != Hint::None {
+                cost == 0 && differing.len() <= 1
+            } else {
+                cost <= MAX_SPECULATED && differing.len() <= MAX_SELECTS && cost + differing.len() as u32 <= MAX_SPECULATED + 1
+            };
+            if !allowed && !(cost == 0 && differing.is_empty()) || float && differing.len() + cost as usize > 1 {
+                break;
+            }
+            for a in &arms {
+                let insts = std::mem::take(&mut f.blocks[*a].insts);
+                f.blocks[*a].term = Term::Unreachable;
+                f.blocks[b].insts.extend(insts);
+                consumed.insert(a.0 as usize);
+            }
+            let mut args = f.vals[x.args].to_vec();
+            for k in differing {
+                let (p, q) = (f.vals[x.args][k], f.vals[y.args][k]);
+                let i = f.make_inst(Inst::Select(cond, p, q), &[f.ty(p)], f.blocks[b].term_span);
+                f.blocks[b].insts.push(i);
+                args[k] = f.insts[i].first;
+            }
+            let args = f.vals.extend(args);
+            f.blocks[b].term = Term::Jump(Target { block: x.block, args });
+            changed = true;
+        }
+    }
+    Change::cfg(changed)
+}
+
+fn form_switches(body: &mut Body) -> Change {
+    let cfg = body.cfg();
+    let f = &mut body.f;
+    let mut gone = BitSet::new(f.blocks.len());
+    let mut changed = false;
+    let test = |f: &Function, b: Block| -> Option<(Value, i64, Target, Target)> {
+        let Term::Br { cond, then, els, .. } = f.blocks[b].term else { return None };
+        let Some(Inst::Cmp(cc @ (Cc::Eq | Cc::Ne), x, k)) = f.def_inst(cond) else { return None };
+        let k = f.as_iconst(k)?;
+        if !f.ty(x).is_int() || f.ty(x) == Type::B1 {
+            return None;
+        }
+        Some(if cc == Cc::Eq { (x, k, then, els) } else { (x, k, els, then) })
+    };
+    for &b in &cfg.rpo {
+        if gone.contains(b.0 as usize) {
+            continue;
+        }
+        let Some((x, k, hit, miss)) = test(f, b) else { continue };
+        let mut cases = vec![(k, hit)];
+        let mut default = miss;
+        let mut absorbed = vec![];
+        while let Some((y, k, hit, miss)) = test(f, default.block) {
+            let bd = &f.blocks[default.block];
+            let only_test = bd.insts.iter().all(|i| matches!(f.insts[*i].op, Inst::Cmp(..)) && matches!(bd.term, Term::Br { cond, .. } if cond == f.insts[*i].first));
+            if y != x || !only_test || !default.args.is_empty() || cfg.preds[default.block].len() != 1 || !bd.params.is_empty() {
+                break;
+            }
+            absorbed.push(default.block);
+            if !cases.iter().any(|c| c.0 == k) {
+                cases.push((k, hit));
+            }
+            default = miss;
+        }
+        if cases.len() < 3 {
+            continue;
+        }
+        for a in absorbed {
+            gone.insert(a.0 as usize);
+            f.blocks[a].insts.clear();
+            f.blocks[a].term = Term::Unreachable;
+        }
+        let cases = f.cases.extend(cases);
+        f.blocks[b].term = Term::Switch { val: x, cases, default };
+        changed = true;
+    }
+    Change::cfg(changed)
+}
+
+fn merge_tails(body: &mut Body) -> Change {
+    let cfg = body.cfg();
+    let f = &mut body.f;
+    if cfg.rpo.len() < 3 {
+        return Change::None;
+    }
+    let mut home: Vec<Block> = vec![Block::NONE; f.values.len()];
+    for &b in &cfg.rpo {
+        for &p in &f.blocks[b].params {
+            home[p.0 as usize] = b;
+        }
+        for &i in &f.blocks[b].insts {
+            f.insts[i].results().for_each(|r| home[r.0 as usize] = b);
+        }
+    }
+    let mut leaks = BitSet::new(f.blocks.len());
+    for &b in &cfg.rpo {
+        let mut check = |v: Value| {
+            let h = home[v.0 as usize];
+            if h != b {
+                leaks.insert(h.0 as usize);
+            }
+        };
+        for &i in &f.blocks[b].insts {
+            f.operands(&f.insts[i].op, &mut check);
+        }
+        f.term_operands(&f.blocks[b].term, &mut check);
+    }
+    let mut seen: FxHashMap<u64, Vec<Block>> = FxHashMap::default();
+    let mut merged: FxHashMap<Block, Block> = FxHashMap::default();
+    for &b in cfg.rpo[1..].iter().rev() {
+        if leaks.contains(b.0 as usize) || cfg.preds[b].iter().any(|p| cfg.dominates(b, *p) || matches!(f.blocks[*p].term, Term::Invoke { .. })) {
+            continue;
+        }
+        f.map_targets(b, |t| Target { block: *merged.get(&t.block).unwrap_or(&t.block), args: t.args });
+        let h = shape_hash(f, b, &home);
+        let bucket = seen.entry(h).or_default();
+        match bucket.iter().find(|o| same_block(f, b, **o)) {
+            Some(o) => {
+                merged.insert(b, *o);
+            }
+            None => bucket.push(b),
+        }
+    }
+    if merged.is_empty() {
+        return Change::None;
+    }
+    for &b in &cfg.rpo {
+        f.map_targets(b, |t| Target { block: *merged.get(&t.block).unwrap_or(&t.block), args: t.args });
+    }
+    Change::Cfg
+}
+
+fn shape_hash(f: &Function, b: Block, home: &[Block]) -> u64 {
+    let mut h = 0u64;
+    let mut add = |x: u64| h = (h ^ x).wrapping_mul(0xf135_7aea_2e62_a9c5).rotate_left(23);
+    let operand = |v: Value| if home[v.0 as usize] == b { 1 << 40 } else { v.0 as u64 };
+    add(f.blocks[b].params.len() as u64);
+    for &i in &f.blocks[b].insts {
+        let op = f.insts[i].op;
+        add(discriminant(&op));
+        f.operands(&op, |v| add(operand(v)));
+    }
+    let t = &f.blocks[b].term;
+    add(match t {
+        Term::Jump(_) => 1,
+        Term::Br { .. } => 2,
+        Term::Switch { .. } => 3,
+        Term::Ret(_) => 4,
+        Term::Fail(_) => 5,
+        Term::Invoke { .. } => 6,
+        Term::TailCall(..) => 7,
+        Term::Trap(_) => 8,
+        Term::Unreachable | Term::None => 9,
+    });
+    f.successors(b, |t| add(t.block.0 as u64));
+    f.term_operands(t, |v| add(operand(v)));
+    h
+}
+fn discriminant(op: &Inst) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = dream_base::hash::FxHasher::default();
+    std::mem::discriminant(op).hash(&mut h);
+    h.finish()
+}
+
+fn same_block(f: &Function, a: Block, b: Block) -> bool {
+    let (x, y) = (&f.blocks[a], &f.blocks[b]);
+    if x.params.len() != y.params.len() || x.insts.len() != y.insts.len() || x.params.iter().zip(&y.params).any(|(p, q)| f.ty(*p) != f.ty(*q)) {
+        return false;
+    }
+    let mut map: FxHashMap<Value, Value> = x.params.iter().copied().zip(y.params.iter().copied()).collect();
+    let same = |p: Value, q: Value, map: &FxHashMap<Value, Value>| map.get(&p).copied().unwrap_or(p) == q;
+    let lists = |p: List<Value>, q: List<Value>, map: &FxHashMap<Value, Value>| p.len() == q.len() && f.vals[p].iter().zip(&f.vals[q]).all(|(p, q)| same(*p, *q, map));
+    for (&i, &j) in x.insts.iter().zip(&y.insts) {
+        let (m, n) = (&f.insts[i], &f.insts[j]);
+        let (mut p, mut q) = (m.op, n.op);
+        if m.op.may_trap() && f.spans[i] != f.spans[j] {
+            return false;
+        }
+        let (l, r) = (visit_direct(&mut p, |v| *v = map.get(v).copied().unwrap_or(*v)), visit_direct(&mut q, |_| {}));
+        match (l, r) {
+            (Some(l), Some(r)) => {
+                if !lists(l, r, &map) {
+                    return false;
+                }
+                if let (Inst::Call(_, a) | Inst::Syscall(a), Inst::Call(_, b) | Inst::Syscall(b)) = (&mut p, &q) {
+                    *a = *b;
+                }
+            }
+            (None, None) => {}
+            _ => return false,
+        }
+        if p != q || m.count != n.count || m.results().zip(n.results()).any(|(p, q)| f.ty(p) != f.ty(q)) {
+            return false;
+        }
+        map.extend(m.results().zip(n.results()));
+    }
+    let target = |p: Target, q: Target| p.block == q.block && lists(p.args, q.args, &map);
+    let val = |p: Value, q: Value| same(p, q, &map);
+    let callee = |p: Callee, q: Callee| match (p, q) {
+        (Callee::Func(p), Callee::Func(q)) => p == q,
+        (Callee::Indirect(p, s), Callee::Indirect(q, t)) => s == t && val(p, q),
+        _ => false,
+    };
+    match (x.term, y.term) {
+        (Term::Jump(p), Term::Jump(q)) => target(p, q),
+        (Term::Br { cond: c, then: p, els: q, hint: h }, Term::Br { cond: d, then: r, els: s, hint: i }) => val(c, d) && target(p, r) && target(q, s) && h == i,
+        (Term::Switch { val: v, cases: c, default: p }, Term::Switch { val: w, cases: d, default: q }) => {
+            val(v, w) && target(p, q) && c.len() == d.len() && f.cases[c].iter().zip(&f.cases[d]).all(|(p, q)| p.0 == q.0 && target(p.1, q.1))
+        }
+        (Term::Ret(p), Term::Ret(q)) | (Term::Fail(p), Term::Fail(q)) => lists(p, q, &map),
+        (Term::Invoke { callee: c, args: a, ok: p, err: q }, Term::Invoke { callee: d, args: b, ok: r, err: s }) => callee(c, d) && lists(a, b, &map) && target(p, r) && target(q, s),
+        (Term::TailCall(c, a), Term::TailCall(d, b)) => callee(c, d) && lists(a, b, &map),
+        (Term::Trap(p), Term::Trap(q)) => p == q && x.term_span == y.term_span,
+        (Term::Unreachable, Term::Unreachable) => true,
+        _ => false,
+    }
+}
