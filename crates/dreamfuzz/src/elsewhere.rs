@@ -16,7 +16,11 @@ pub enum Ending {
     Panicked(String),
     Crashed(String),
     Hung,
+    LongConstants,
 }
+
+pub const CONSTANTS: u8 = b'C';
+pub const PROGRAM: u8 = b'c';
 
 fn refuse() -> ! {
     eprintln!("this fuzzer runs on Linux only");
@@ -38,6 +42,7 @@ pub fn prepare() {
 pub fn run(_: impl FnOnce() -> String) -> Ending {
     refuse()
 }
+pub fn mark(_: u8) {}
 pub fn say(line: &str) {
     println!("{line}");
 }

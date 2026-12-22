@@ -43,7 +43,7 @@ fn only_changed_functions_are_proven_again() {
         format!("fn helper(n: usize) -> usize\n    requires n < 100\n    ensures result {promise}\n{{\n    var s = 0usize\n    for i in 0..n {{ s = {helper} }}\n    s.min(5)\n}}\nfn small(n: usize) -> usize {{ {small} }}\nfn caller(xs: [usize; 9], n: usize) -> usize {{ if n < 100 {{ xs[helper(n)] }} else {{ small(n) }} }}\nfn other() -> u32 {{ 7 }}\nfn main() {{ let _ = (caller([0usize; 9], 1), other()) }}\n")
     };
     let cache = Memory::default();
-    let mut proven = |t: String| {
+    let proven = |t: String| {
         proven(&cache, &t).unwrap();
         cache.counts()
     };
@@ -59,7 +59,7 @@ fn only_changed_functions_are_proven_again() {
 fn clauses_of_an_endless_loop_belong_to_its_proof() {
     let text = |bound: &str| format!("fn main() {{\n    var i = 0u32\n    loop\n        invariant i <= {bound}\n        decreases 9 - i\n    {{\n        if i == 9 {{ break }}\n        i += 1\n    }}\n}}\n");
     let cache = Memory::default();
-    let mut proven = |bound: &str| {
+    let proven = |bound: &str| {
         proven(&cache, &text(bound)).unwrap();
         cache.counts()
     };
