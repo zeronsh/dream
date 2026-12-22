@@ -49,7 +49,7 @@ fn fill(r: &mut Rng, bytes: usize, style: usize) -> Vec<u8> {
 fn run(m: &Module, name: &str, seed: u64) -> Snapshot {
     let mut r = Rng::new(seed);
     let id = m.find(name).unwrap();
-    let mut k = Machine::with(m, Limits { fuel: 4_000_000, memory: 64 << 20, depth: 100 }, Box::new(NoHost)).unwrap();
+    let mut k = Machine::with(m, Limits { fuel: 4_000_000, memory: 64 << 20, depth: 100, ..Limits::default() }, Box::new(NoHost)).unwrap();
     let style = r.below(6);
     let mut buffers = vec![];
     let mut args = vec![];

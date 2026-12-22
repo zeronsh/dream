@@ -589,7 +589,7 @@ fn generate(seed: u64) -> Module {
 }
 
 fn run(m: &Module, f: FuncId, args: &[u64; 4], data: &[u8]) -> (Outcome, Vec<u8>, Vec<u8>) {
-    let limits = Limits { fuel: 1 << 20, memory: 1 << 24, depth: 64 };
+    let limits = Limits { fuel: 1 << 20, memory: 1 << 24, depth: 64, ..Limits::default() };
     let mut machine = Machine::with(m, limits, Box::new(NoCalls)).unwrap();
     let p = machine.buffer(data, 16).unwrap();
     let a = [Val::i64(args[0] as i64), Val::i64(args[1] as i64), Val::i32(args[2] as i32), Val::f64(f64::from_bits(args[3])), p];
