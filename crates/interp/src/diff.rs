@@ -135,7 +135,7 @@ pub fn check_transform_of(source: Source, c: &Case, f: &dyn Fn(&mut Module)) -> 
         m
     })?;
     verify::module(&m).map_err(|e| format!("the transformed module is malformed: {e}"))?;
-    source.compare(&before, &run(&m, c.entry, &c.mem, FUZZ_LIMITS))
+    source.compare(&before, &m, c)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -277,9 +277,20 @@ impl Source {
         }
         Ok(r)
     }
-    pub fn compare(self, before: &Run, after: &Run) -> Result<(), String> {
-        let trap_put_off = matches!(before.outcome, Outcome::Trapped(..)) && after.outcome == Outcome::OutOfFuel;
-        if self.is_wild() && trap_put_off { Ok(()) } else { refines(before, after) }
+    pub fn compare(self, before: &Run, after: &Module, c: &Case) -> Result<(), String> {
+        let r = run(after, c.entry, &c.mem, FUZZ_LIMITS);
+        if let Outcome::Trapped(code, _) = before.outcome
+            && r.outcome == Outcome::OutOfFuel
+            && r.trace == before.trace
+        {
+            let fuel = if self.is_wild() { 100_000_000 } else { 40_000_000_000 };
+            match run_fast_with(after, c.entry, &mut c.mem.clone(), fuel) {
+                Native::Trapped(Some(late)) if late == code => return Ok(()),
+                Native::Crashed(_) if self.is_wild() => return Ok(()),
+                _ => {}
+            }
+        }
+        refines(before, &r)
     }
 }
 

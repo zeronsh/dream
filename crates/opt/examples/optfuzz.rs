@@ -104,7 +104,7 @@ fn test(source: Source, way: &Way, turn: u64, c: &Case, defined: &AtomicU64) -> 
     let mut m = c.module.clone();
     (way.run)(&mut m, turn, &options(turn));
     dream_ir::verify::module(&m).map_err(|e| format!("the transformed module is malformed: {e}"))?;
-    source.compare(&before, &run(&m, c.entry, &c.mem, FUZZ_LIMITS))
+    source.compare(&before, &m, c)
 }
 
 fn culprit(source: Source, way: &Way, turn: u64, c: &Case) -> String {
@@ -112,9 +112,9 @@ fn culprit(source: Source, way: &Way, turn: u64, c: &Case) -> String {
         let with = |f: &Function| {
             let mut m = m.clone();
             m.bodies[id] = Some(f.clone());
-            run(&m, c.entry, &c.mem, FUZZ_LIMITS)
+            m
         };
-        source.compare(&with(before), &with(after))
+        source.compare(&run(&with(before), c.entry, &c.mem, FUZZ_LIMITS), &with(after), c)
     };
     let opts = Opts { validate: Some(&step), ..options(turn) };
     match guarded("the optimizer", || (way.run)(&mut c.module.clone(), turn, &opts)) {
