@@ -1,0 +1,32 @@
+use dream_base::Symbol;
+
+macro_rules! intrinsics {
+    ($($v:ident = $t:expr),* $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Intrinsic { $($v),* }
+        impl Intrinsic {
+            pub const ALL: &'static [Intrinsic] = &[$(Intrinsic::$v),*];
+            pub fn name(self) -> &'static str { match self { $(Intrinsic::$v => $t),* } }
+            pub fn from_name(s: Symbol) -> Option<Intrinsic> { match s.as_str() { $($t => Some(Intrinsic::$v),)* _ => None } }
+        }
+    };
+}
+intrinsics! {
+    SizeOf = "size_of", AlignOf = "align_of", TypeName = "type_name", IsCopy = "is_copy",
+    PtrLoad = "ptr_load", PtrStore = "ptr_store", PtrAdd = "ptr_add", PtrCast = "ptr_cast", PtrToInt = "ptr_to_int", IntToPtr = "int_to_ptr",
+    PtrCopy = "ptr_copy", PtrMove = "ptr_move", PtrSet = "ptr_set", PtrEqBytes = "ptr_eq_bytes", PtrCmpBytes = "ptr_cmp_bytes", AddrOf = "addr_of",
+    SliceFromRaw = "slice_from_raw", SlicePtr = "slice_ptr", StrFromBytes = "str_from_bytes", StrBytes = "str_bytes", MutSliceFromRaw = "mut_slice_from_raw",
+    Clz = "clz", Ctz = "ctz", Popcnt = "popcnt", Bswap = "bswap", Bitrev = "bitrev", Rotl = "rotl", Rotr = "rotr",
+    MulWide = "mul_wide", AddOverflow = "add_overflow", SubOverflow = "sub_overflow", MulOverflow = "mul_overflow",
+    Min = "min", Max = "max", Abs = "abs", Sqrt = "sqrt", Fma = "fma", Floor = "floor", Ceil = "ceil", Trunc = "trunc", Round = "round", Copysign = "copysign",
+    FloatBits = "float_bits", FloatFromBits = "float_from_bits",
+    SimdSplat = "simd_splat", SimdLoad = "simd_load", SimdStore = "simd_store", SimdAdd = "simd_add", SimdSub = "simd_sub", SimdMul = "simd_mul", SimdDiv = "simd_div",
+    SimdAnd = "simd_and", SimdOr = "simd_or", SimdXor = "simd_xor", SimdAndNot = "simd_andnot", SimdShl = "simd_shl", SimdShr = "simd_shr",
+    SimdEq = "simd_eq", SimdLt = "simd_lt", SimdGt = "simd_gt", SimdMin = "simd_min", SimdMax = "simd_max", SimdSelect = "simd_select", SimdMask = "simd_mask",
+    SimdShuffleBytes = "simd_shuffle_bytes", SimdExtract = "simd_extract", SimdInsert = "simd_insert", SimdReduceAdd = "simd_reduce_add", SimdFma = "simd_fma", SimdCast = "simd_cast",
+    AtomicLoad = "atomic_load", AtomicStore = "atomic_store", AtomicAdd = "atomic_add", AtomicSub = "atomic_sub", AtomicAnd = "atomic_and", AtomicOr = "atomic_or", AtomicXchg = "atomic_xchg", AtomicCas = "atomic_cas", Fence = "fence",
+    Syscall = "syscall", ThreadPtr = "thread_ptr", SwitchStack = "switch_stack", FnAddr = "fn_addr", CallAddr = "call_addr", StackNeed = "stack_need", EntryStack = "entry_stack",
+    Trap = "trap", Unreachable = "unreachable", Likely = "likely", Unlikely = "unlikely", Prefetch = "prefetch", CycleCount = "cycle_count", BlackBox = "black_box",
+    ServiceData = "service_data",
+    TypeInfo = "type_info", TokenOp = "token_op", CodeOp = "code_op",
+}

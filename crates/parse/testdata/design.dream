@@ -1,0 +1,156 @@
+@derive(Eq, Json)
+struct Stats {
+    count: u64 = 0
+    max_ms: u32 = 0
+}
+
+enum ParseError {
+    Truncated
+    BadNumber { text: str }
+}
+
+service Log {
+    fn warn(msg: str)
+}
+
+fn add(mut s: Stats, ms: u32) {
+    s.count += 1
+    s.max_ms = max(s.max_ms, ms)
+}
+
+fn lines(text: str) -> Iter<str> {
+    for part in text.split('\n') { yield part }
+}
+
+fn parse_ms(line: str) -> u32
+    fails ParseError
+{
+    let [_, _, ms] = line.split(' ', 3) else { fail Truncated }
+    ms.to_u32() else { fail BadNumber { text: ms } }
+}
+
+fn analyze(text: str) -> Stats
+    needs Log
+{
+    var s = Stats {}
+    for line in lines(text) {
+        let ms = parse_ms(line) catch { e => { Log.warn("skip {e}"); continue } }
+        add(mut s, ms)
+    }
+    s
+}
+
+fn main(args: [str])
+    needs Fs, Out, Io
+    fails IoError, Usage
+{
+    provide Alloc = Arena(1.mib)
+    provide Log = Stderr {}
+
+    let path = args.at(1) else { fail Usage }
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+
+    Out.print(analyze(Fs.read_all(file)?).to_json())
+}
+
+test "bad lines are skipped" {
+    var seen: Vec<str> = []
+    provide Log = Collect { into: mut seen }
+    expect analyze("a b 12\njunk").count == 1
+}
+
+struct Lexer { pos: usize }
+
+fn next(mut lx: Lexer, src: str) -> Option<Token>
+    ensures result is Some(t) implies t.end <= src.len
+{}
+
+fn piece68() {
+    let tok = next(mut lx, src)?
+    let text = src[tok.start..tok.end]
+}
+
+fn get<T>(xs: [T], i: usize) -> T
+    requires i < xs.len
+{
+    xs[i]
+}
+
+fn piece79() {
+    for i in 0..xs.len { total += get(xs, i) }
+    if k < xs.len { use(get(xs, k)) }
+    get(xs, k)
+}
+
+fn sort<T: Ord>(mut xs: [T])
+    ensures sorted(xs)
+    ensures permutation(old(xs), xs)
+{}
+
+fn search<T: Ord>(xs: [T], key: T) -> Option<usize>
+    requires sorted(xs)
+    ensures result is Some(i) implies xs[i] == key
+{
+    var lo = 0
+    var hi = xs.len
+    while lo < hi
+        invariant hi <= xs.len
+    {
+        let mid = lo + (hi - lo) / 2
+        match xs[mid].cmp(key) {
+            Less    => lo = mid + 1
+            Greater => hi = mid
+            Equal   => return Some(mid)
+        }
+    }
+    None
+}
+
+fn piece109() {
+    sort(mut items)
+    let found = search(items, 42)
+}
+
+law merge_monoid {
+    any a: Stats, b: Stats, c: Stats
+    merge(merge(a, b), c) == merge(a, merge(b, c))
+    merge(Stats {}, a) == a
+}
+
+const CRC: [u32; 256] = comptime crc_table()
+
+comptime fn derive_json(t: Type) -> Code {
+    quote {
+        impl Json for $t {
+            fn write(self, mut out: Writer)
+                needs Alloc
+            {
+                out.object {
+                    $for f in t.fields { out.field($f.name, self.$f) }
+                }
+            }
+        }
+    }
+}
+
+fn piece136() {
+    let page = html! {
+        <ul class="users">
+            for u in users { <li>{u.name}</li> }
+        </ul>
+    }
+}
+
+fn piece144() {
+    let rows = sql! { SELECT name FROM users WHERE age > {min_age} }
+    let re   = regex! { [a-z]+@[a-z]+\.com }
+}
+
+macro html(input: Tokens) -> Code
+    fails MacroError
+{
+    let tree = parse_html(input)?
+    lower_to_writes(tree)
+}
+

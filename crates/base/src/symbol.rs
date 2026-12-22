@@ -162,6 +162,7 @@ macro_rules! symbols {
     };
 }
 symbols! {
+    KW_AS = "as", KW_ASSERT = "assert", KW_ASSUME = "assume", KW_BREAK = "break", KW_CATCH = "catch", KW_COMPTIME = "comptime", KW_CONST = "const", KW_CONTINUE = "continue", KW_DEFER = "defer", KW_ELSE = "else", KW_ENSURES = "ensures", KW_ENUM = "enum", KW_FAIL = "fail", KW_FAILS = "fails", KW_FALSE = "false", KW_FN = "fn", KW_FOR = "for", KW_GHOST = "ghost", KW_IF = "if", KW_IMPL = "impl", KW_IMPLIES = "implies", KW_IN = "in", KW_INVARIANT = "invariant", KW_IS = "is", KW_LET = "let", KW_LOOP = "loop", KW_MATCH = "match", KW_MOVE = "move", KW_MUT = "mut", KW_NEEDS = "needs", KW_PROVIDE = "provide", KW_PUB = "pub", KW_QUOTE = "quote", KW_REQUIRES = "requires", KW_RETURN = "return", KW_SERVICE = "service", KW_STRUCT = "struct", KW_TRAIT = "trait", KW_TRUE = "true", KW_TRY = "try", KW_TYPE = "type", KW_USE = "use", KW_VAR = "var", KW_WHERE = "where", KW_WHILE = "while", KW_YIELD = "yield", KW_FORALL = "forall", KW_EXISTS = "exists", KW_DECREASES = "decreases", KW_MACRO = "macro",
     EMPTY = "", UNDERSCORE = "_", SELF_VALUE = "self", SELF_TYPE = "Self", RESULT = "result", OLD = "old",
     LEN = "len", MAIN = "main", STD = "std", PRELUDE = "prelude",
     I8 = "i8", I16 = "i16", I32 = "i32", I64 = "i64", ISIZE = "isize",
@@ -174,7 +175,8 @@ symbols! {
     ADD = "Add", SUB = "Sub", MUL = "Mul", DIV = "Div", REM = "Rem", NEG = "Neg", INDEX = "Index",
     TYPE = "Type", CODE = "Code", TOKENS = "Tokens", MACRO_ERROR = "MacroError",
     DERIVE = "derive", INTRINSIC = "intrinsic", LANG = "lang", ROOT = "root", INLINE = "inline", COLD = "cold",
-    LINEAR = "linear", ONCE = "once", BY = "by",
+    LINEAR = "linear", ONCE = "once", BY = "by", EXPECT = "expect", TEST = "test", LAW = "law", ANY = "any", NOINLINE = "noinline",
+    FROM = "From", STRING = "String", MAP = "Map", SET = "Set", SORTED = "sorted", PERMUTATION = "permutation",
     CMP = "cmp", EQ_FN = "eq", NEXT = "next", FMT = "fmt", WRITE = "write", RANGE = "Range",
 }
 

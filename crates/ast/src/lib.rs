@@ -1,0 +1,400 @@
+pub mod token;
+
+use dream_base::{FileId, IndexVec, List, Pool, Span, Symbol, newtype_index};
+pub use token::{Token, TokenKind, TokenRange};
+
+newtype_index!(pub struct ItemId, "item");
+newtype_index!(pub struct ExprId, "e");
+newtype_index!(pub struct PatId, "p");
+newtype_index!(pub struct TyId, "t");
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Ident {
+    pub sym: Symbol,
+    pub span: Span,
+}
+impl Ident {
+    pub const NONE: Ident = Ident { sym: dream_base::sym::EMPTY, span: Span::NONE };
+    pub fn is_none(self) -> bool {
+        self.sym == dream_base::sym::EMPTY
+    }
+}
+impl std::fmt::Debug for Ident {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.sym)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Ast {
+    pub file: FileIdOpt,
+    pub tokens: Vec<Token>,
+    pub root: Vec<ItemId>,
+    pub items: IndexVec<ItemId, Item>,
+    pub exprs: IndexVec<ExprId, Expr>,
+    pub pats: IndexVec<PatId, Pat>,
+    pub tys: IndexVec<TyId, Ty>,
+    pub stmts: Pool<Stmt>,
+    pub expr_lists: Pool<ExprId>,
+    pub pat_lists: Pool<PatId>,
+    pub ty_lists: Pool<TyId>,
+    pub item_lists: Pool<ItemId>,
+    pub segs: Pool<PathSeg>,
+    pub generic_args: Pool<GenericArg>,
+    pub generic_params: Pool<GenericParam>,
+    pub args: Pool<Arg>,
+    pub params: Pool<Param>,
+    pub fn_ty_params: Pool<FnTyParam>,
+    pub closure_params: Pool<ClosureParam>,
+    pub fields: Pool<FieldDecl>,
+    pub variants: Pool<VariantDecl>,
+    pub field_inits: Pool<FieldInit>,
+    pub field_pats: Pool<FieldPat>,
+    pub arms: Pool<Arm>,
+    pub interp: Pool<InterpPart>,
+    pub attrs: Pool<Attr>,
+    pub wheres: Pool<WhereClause>,
+    pub loop_specs: Pool<LoopSpec>,
+    pub uses: Pool<UseTree>,
+    pub idents: Pool<Ident>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileIdOpt(pub FileId);
+impl Default for FileIdOpt {
+    fn default() -> Self {
+        FileIdOpt(FileId::NONE)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Mode {
+    #[default]
+    Read,
+    Mut,
+    Move,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Path {
+    pub segs: List<PathSeg>,
+    pub span: Span,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct PathSeg {
+    pub name: Ident,
+    pub args: List<GenericArg>,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum GenericArg {
+    Ty(TyId),
+    Const(ExprId),
+}
+#[derive(Clone, Copy, Debug)]
+pub struct GenericParam {
+    pub name: Ident,
+    pub bounds: List<TyId>,
+    pub const_ty: TyId,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct WhereClause {
+    pub ty: TyId,
+    pub bounds: List<TyId>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Ty {
+    pub kind: TyKind,
+    pub span: Span,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum TyKind {
+    Error,
+    Infer,
+    Path(Path),
+    Slice(TyId),
+    Array(TyId, ExprId),
+    Tuple(List<TyId>),
+    Option(TyId),
+    Mut(TyId),
+    Fn { kind: FnTyKind, params: List<FnTyParam>, ret: TyId, needs: List<TyId>, fails: List<TyId> },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FnTyKind {
+    Many,
+    Once,
+    Owned,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct FnTyParam {
+    pub mode: Mode,
+    pub ty: TyId,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Attr {
+    pub name: Ident,
+    pub args: List<ExprId>,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Item {
+    pub kind: ItemKind,
+    pub name: Ident,
+    pub span: Span,
+    pub is_pub: bool,
+    pub attrs: List<Attr>,
+    pub tokens: TokenRange,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum ItemKind {
+    Error,
+    Fn(FnDecl),
+    Struct { generics: Generics, fields: List<FieldDecl>, linear: bool, tuple: bool },
+    Enum { generics: Generics, variants: List<VariantDecl> },
+    TypeAlias { generics: Generics, ty: TyId, bounds: List<TyId> },
+    Const { ty: TyId, value: ExprId },
+    Trait { generics: Generics, supers: List<TyId>, items: List<ItemId> },
+    Service { generics: Generics, items: List<ItemId> },
+    Impl { generics: Generics, of: TyId, ty: TyId, items: List<ItemId> },
+    Law { params: List<Param>, body: ExprId },
+    Test { body: ExprId },
+    Use(UseTree),
+    MacroCall { path: Path, tokens: TokenRange },
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Generics {
+    pub params: List<GenericParam>,
+    pub wheres: List<WhereClause>,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct FnDecl {
+    pub flavor: FnFlavor,
+    pub generics: Generics,
+    pub params: List<Param>,
+    pub ret: TyId,
+    pub needs: List<TyId>,
+    pub fails: List<TyId>,
+    pub requires: List<ExprId>,
+    pub ensures: List<ExprId>,
+    pub body: ExprId,
+    pub body_tokens: TokenRange,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FnFlavor {
+    Normal,
+    Comptime,
+    Ghost,
+    Macro,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Param {
+    pub name: Ident,
+    pub mode: Mode,
+    pub ty: TyId,
+    pub default: ExprId,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct FieldDecl {
+    pub name: Ident,
+    pub ty: TyId,
+    pub default: ExprId,
+    pub attrs: List<Attr>,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct VariantDecl {
+    pub name: Ident,
+    pub fields: List<FieldDecl>,
+    pub shape: VariantShape,
+    pub attrs: List<Attr>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VariantShape {
+    Unit,
+    Tuple,
+    Record,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct UseTree {
+    pub path: List<Ident>,
+    pub alias: Ident,
+    pub children: List<UseTree>,
+    pub braced: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Pat {
+    pub kind: PatKind,
+    pub span: Span,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum PatKind {
+    Error,
+    Wild,
+    Bind { name: Ident, mode: Mode, sub: PatId },
+    Lit(ExprId),
+    Range { lo: ExprId, hi: ExprId, inclusive: bool },
+    Tuple(List<PatId>),
+    Seq { before: List<PatId>, rest: Option<PatId>, after: List<PatId> },
+    Path(Path),
+    TupleVariant { path: Path, pats: List<PatId> },
+    Record { path: Path, fields: List<FieldPat>, rest: bool },
+    Or(List<PatId>),
+}
+#[derive(Clone, Copy, Debug)]
+pub struct FieldPat {
+    pub name: Ident,
+    pub pat: PatId,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum ExprKind {
+    Error,
+    Int { value: u64, suffix: Symbol },
+    Float { bits: u64, suffix: Symbol },
+    Bool(bool),
+    Char(u32),
+    Byte(u8),
+    Str(Symbol),
+    ByteStr(Symbol),
+    Interp(List<InterpPart>),
+    Path(Path),
+    Unary(UnOp, ExprId),
+    Binary(BinOp, ExprId, ExprId),
+    Assign { op: Option<BinOp>, place: ExprId, value: ExprId },
+    Cast(ExprId, TyId),
+    Is(ExprId, PatId),
+    Field(ExprId, Ident),
+    Index(ExprId, ExprId),
+    Call { callee: ExprId, args: List<Arg> },
+    Method { recv: ExprId, name: Ident, targs: List<GenericArg>, args: List<Arg> },
+    Range { lo: ExprId, hi: ExprId, inclusive: bool },
+    Struct { path: Path, fields: List<FieldInit>, base: ExprId },
+    Tuple(List<ExprId>),
+    Array(List<ExprId>),
+    Repeat(ExprId, ExprId),
+    Paren(ExprId),
+    Block { stmts: List<Stmt>, tail: ExprId },
+    If { cond: ExprId, then: ExprId, els: ExprId },
+    Match { scrut: ExprId, mode: Mode, arms: List<Arm> },
+    Loop { label: Ident, body: ExprId },
+    While { label: Ident, cond: ExprId, specs: List<LoopSpec>, body: ExprId },
+    For { label: Ident, pat: PatId, iter: ExprId, mode: Mode, specs: List<LoopSpec>, body: ExprId },
+    Break { label: Ident, value: ExprId },
+    Continue { label: Ident },
+    Return(ExprId),
+    Fail(ExprId),
+    Yield(ExprId),
+    Propagate(ExprId),
+    ToResult(ExprId),
+    Catch { value: ExprId, arms: List<Arm> },
+    Else { value: ExprId, block: ExprId },
+    Closure { params: List<ClosureParam>, body: ExprId, owned: bool, trailing: bool },
+    Comptime(ExprId),
+    Quote(TokenRange),
+    MacroCall { path: Path, tokens: TokenRange },
+    Quant { forall: bool, var: Ident, range: ExprId, body: ExprId },
+}
+#[derive(Clone, Copy, Debug)]
+pub enum InterpPart {
+    Lit(Symbol),
+    Expr { value: ExprId, spec: Symbol },
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Arg {
+    pub name: Ident,
+    pub mode: Mode,
+    pub value: ExprId,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct FieldInit {
+    pub name: Ident,
+    pub mode: Mode,
+    pub value: ExprId,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct ClosureParam {
+    pub pat: PatId,
+    pub mode: Mode,
+    pub ty: TyId,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Arm {
+    pub pat: PatId,
+    pub guard: ExprId,
+    pub body: ExprId,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum LoopSpec {
+    Invariant(ExprId),
+    Decreases(ExprId),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum StmtKind {
+    Let { pat: PatId, mutable: bool, ty: TyId, init: ExprId, els: ExprId },
+    Expr(ExprId),
+    Provide { service: TyId, value: ExprId },
+    Defer(ExprId),
+    Assert { cond: ExprId, by: ExprId },
+    Assume(ExprId),
+    Expect(ExprId),
+    Item(ItemId),
+}
+
+macro_rules! op_enum {
+    ($name:ident { $($v:ident = $t:expr),* $(,)? }) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum $name { $($v),* }
+        impl $name {
+            pub fn as_str(self) -> &'static str { match self { $($name::$v => $t),* } }
+        }
+    };
+}
+op_enum!(UnOp { Neg = "-", Not = "!", BitNot = "~" });
+op_enum!(BinOp {
+    Add = "+", Sub = "-", Mul = "*", Div = "/", Rem = "%",
+    WAdd = "+%", WSub = "-%", WMul = "*%", SAdd = "+|", SSub = "-|",
+    Shl = "<<", Shr = ">>", WShl = "<<%", WShr = ">>%",
+    BitAnd = "&", BitOr = "|", BitXor = "^",
+    Eq = "==", Ne = "!=", Lt = "<", Le = "<=", Gt = ">", Ge = ">=",
+    And = "&&", Or = "||", Implies = "implies",
+});
+impl BinOp {
+    pub fn is_compare(self) -> bool {
+        use BinOp::*;
+        matches!(self, Eq | Ne | Lt | Le | Gt | Ge)
+    }
+    pub fn is_logic(self) -> bool {
+        matches!(self, BinOp::And | BinOp::Or | BinOp::Implies)
+    }
+}
+
+impl Ast {
+    pub fn single_ident(&self, p: Path) -> Option<Ident> {
+        match &self.segs[p.segs] {
+            [s] if s.args.is_empty() => Some(s.name),
+            _ => None,
+        }
+    }
+    pub fn path_string(&self, p: Path) -> String {
+        self.segs[p.segs].iter().map(|s| s.name.sym.as_str()).collect::<Vec<_>>().join(".")
+    }
+    pub fn append_tokens(&mut self, toks: &[Token]) -> TokenRange {
+        let start = self.tokens.len();
+        self.tokens.extend_from_slice(toks);
+        let end = self.tokens.len();
+        token::link_brackets(&mut self.tokens, start..end);
+        TokenRange { start: start as u32, end: end as u32 }
+    }
+}

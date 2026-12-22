@@ -1,0 +1,302 @@
+use crate::intrinsic::Intrinsic;
+use crate::program::{Capture, DefId};
+use crate::ty::{FnKind, Mode, Ty, Tys};
+use dream_base::{IndexVec, List, Pool, Span, Symbol, newtype_index};
+
+newtype_index!(pub struct ExprId, "e");
+newtype_index!(pub struct PatId, "p");
+newtype_index!(pub struct LocalId, "_");
+newtype_index!(pub struct LoopId, "loop");
+newtype_index!(pub struct ClosureId, "closure");
+
+#[derive(Clone, Debug, Default)]
+pub struct Body {
+    pub exprs: IndexVec<ExprId, Expr>,
+    pub pats: IndexVec<PatId, Pat>,
+    pub locals: IndexVec<LocalId, Local>,
+    pub closures: IndexVec<ClosureId, Closure>,
+    pub stmts: Pool<Stmt>,
+    pub expr_lists: Pool<ExprId>,
+    pub pat_lists: Pool<PatId>,
+    pub args: Pool<Arg>,
+    pub arms: Pool<Arm>,
+    pub field_inits: Pool<FieldInit>,
+    pub field_pats: Pool<(u32, PatId)>,
+    pub interp: Pool<InterpPart>,
+    pub params: Vec<LocalId>,
+    pub requires: Vec<ExprId>,
+    pub ensures: Vec<ExprId>,
+    pub result_local: LocalIdOpt,
+    pub value: ExprIdOpt,
+    pub facts: Vec<u8>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExprIdOpt(pub ExprId);
+impl Default for ExprIdOpt {
+    fn default() -> Self {
+        ExprIdOpt(ExprId::NONE)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalIdOpt(pub LocalId);
+impl Default for LocalIdOpt {
+    fn default() -> Self {
+        LocalIdOpt(LocalId::NONE)
+    }
+}
+
+pub mod fact {
+    pub const IN_BOUNDS: u8 = 1;
+    pub const NO_OVERFLOW: u8 = 2;
+    pub const NONZERO: u8 = 4;
+    pub const UNREACHABLE: u8 = 8;
+    pub const SHIFT_OK: u8 = 16;
+    pub const HOLDS: u8 = 32;
+    pub const CAST_EXACT: u8 = 64;
+}
+
+#[derive(Clone, Debug)]
+pub struct Local {
+    pub name: Symbol,
+    pub ty: Ty,
+    pub mutable: bool,
+    pub kind: LocalKind,
+    pub span: Span,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalKind {
+    Param(Mode),
+    Var,
+    Borrow,
+    MutBorrow,
+    Result,
+    Quant,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub ty: Ty,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Callee {
+    Fn { def: DefId, args: Tys },
+    Trait { method: DefId, self_ty: Ty, args: Tys },
+    Service { service: Ty, method: DefId, args: Tys },
+    Value(ExprId),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Overflow {
+    Trap,
+    Wrap,
+    Saturate,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Shl,
+    Shr,
+    And,
+    Or,
+    Xor,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LogicOp {
+    And,
+    Or,
+    Implies,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnOp {
+    Neg,
+    Not,
+    BitNot,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coercion {
+    ArrayToSlice,
+    VecToSlice,
+    StringToStr,
+    NeverToAny,
+    Subset,
+    Closure,
+    Reveal,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum ExprKind {
+    Error,
+    Int(i128),
+    Float(u64),
+    Bool(bool),
+    Char(u32),
+    Str(Symbol),
+    Bytes(Symbol),
+    Local(LocalId),
+    Const(DefId, Tys),
+    FnItem(DefId, Tys),
+    Interp { parts: List<InterpPart>, scratch: bool },
+    Unary(UnOp, Overflow, ExprId),
+    Binary(BinOp, Overflow, ExprId, ExprId),
+    Logic(LogicOp, ExprId, ExprId),
+    Cast(ExprId),
+    Coerce(Coercion, ExprId),
+    Is(ExprId, PatId),
+    Field(ExprId, u32),
+    Len(ExprId),
+    Index(ExprId, ExprId),
+    Slice { base: ExprId, lo: ExprId, hi: ExprId, inclusive: bool },
+    Adt { variant: u32, fields: List<FieldInit>, base: ExprId },
+    Tuple(List<ExprId>),
+    Array(List<ExprId>),
+    Repeat(ExprId, Ty),
+    VecLit(List<ExprId>),
+    VecRepeat(ExprId, ExprId),
+    Range { lo: ExprId, hi: ExprId, inclusive: bool },
+    Call { callee: Callee, args: List<Arg>, fails: Ty },
+    Intrinsic { op: Intrinsic, targs: Tys, args: List<ExprId> },
+    Block { stmts: List<Stmt>, tail: ExprId },
+    If { cond: ExprId, then: ExprId, els: ExprId },
+    Match { scrut: ExprId, mode: Mode, arms: List<Arm> },
+    Loop { id: LoopId, body: ExprId },
+    While { id: LoopId, cond: ExprId, invariants: List<ExprId>, decreases: List<ExprId>, body: ExprId },
+    For { id: LoopId, pat: PatId, iter: ExprId, source: IterSource, mode: Mode, invariants: List<ExprId>, body: ExprId },
+    Break { id: LoopId, value: ExprId },
+    Continue { id: LoopId },
+    Return(ExprId),
+    Fail { value: ExprId, set: Ty },
+    Yield(ExprId),
+    Propagate { call: ExprId, map: ErrorMap },
+    PropagateOption(ExprId),
+    PropagateResult { value: ExprId, map: ErrorMap },
+    ToResult(ExprId),
+    Catch { value: ExprId, arms: List<Arm> },
+    CatchResult { value: ExprId, arms: List<Arm> },
+    ElseFail { value: ExprId, block: ExprId },
+    ElseOption { value: ExprId, block: ExprId },
+    ElseResult { value: ExprId, block: ExprId },
+    Closure(ClosureId),
+    Assign { place: ExprId, value: ExprId },
+    AssignOp { op: BinOp, ov: Overflow, place: ExprId, value: ExprId },
+    Comptime(ExprId),
+    Quant { forall: bool, var: LocalId, lo: ExprId, hi: ExprId, body: ExprId },
+    Old(ExprId),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorMap {
+    Same,
+    Widen,
+    From { def: DefId, args: Tys },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IterSource {
+    Range,
+    Slice,
+    Array,
+    Generator,
+    Next { method: DefId, args: Tys },
+}
+#[derive(Clone, Copy, Debug)]
+pub enum InterpPart {
+    Lit(Symbol),
+    Expr { value: ExprId, spec: Symbol, method: Callee },
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Arg {
+    pub mode: Mode,
+    pub value: ExprId,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct FieldInit {
+    pub field: u32,
+    pub mode: Mode,
+    pub value: ExprId,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Arm {
+    pub pat: PatId,
+    pub guard: ExprId,
+    pub body: ExprId,
+}
+
+#[derive(Clone, Debug)]
+pub struct Closure {
+    pub kind: FnKind,
+    pub params: Vec<ClosureParam>,
+    pub captures: Vec<Capture>,
+    pub body: ExprId,
+    pub ret: Ty,
+    pub needs: Vec<Ty>,
+    pub fails: Vec<Ty>,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct ClosureParam {
+    pub mode: Mode,
+    pub local: LocalId,
+    pub pat: PatId,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum StmtKind {
+    Let { pat: PatId, init: ExprId, els: ExprId },
+    Expr(ExprId),
+    Provide { service: Ty, handler: LocalId, value: ExprId },
+    Defer(ExprId),
+    Assert { cond: ExprId, by: ExprId },
+    Assume(ExprId),
+    Expect(ExprId),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Pat {
+    pub kind: PatKind,
+    pub ty: Ty,
+    pub span: Span,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum PatKind {
+    Error,
+    Wild,
+    Bind { local: LocalId, sub: PatId },
+    Lit(ExprId),
+    Range { lo: ExprId, hi: ExprId, inclusive: bool },
+    Variant { variant: u32, fields: List<(u32, PatId)> },
+    Struct { fields: List<(u32, PatId)> },
+    Tuple(List<PatId>),
+    ErrorCase { ty: Ty, pat: PatId },
+    Seq { before: List<PatId>, rest: PatId, has_rest: bool, after: List<PatId> },
+    IterSeq { items: List<PatId>, next: Callee },
+    Or(List<PatId>),
+}
+
+impl Body {
+    pub fn ty(&self, e: ExprId) -> Ty {
+        self.exprs[e].ty
+    }
+    pub fn has_fact(&self, e: ExprId, f: u8) -> bool {
+        self.facts.get(e.0 as usize).is_some_and(|x| x & f == f)
+    }
+    pub fn add_fact(&mut self, e: ExprId, f: u8) {
+        if self.facts.len() < self.exprs.len() {
+            self.facts.resize(self.exprs.len(), 0);
+        }
+        self.facts[e.0 as usize] |= f;
+    }
+}

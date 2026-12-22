@@ -1,0 +1,543 @@
+use crate::program::DefId;
+use dream_base::hash::StableHasher;
+use dream_base::{FxHashMap, Symbol};
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::{LazyLock, Mutex};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(transparent)]
+pub struct Ty(pub u32);
+pub type Tys = &'static [Ty];
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum IntTy {
+    I8,
+    I16,
+    I32,
+    I64,
+    Isize,
+    U8,
+    U16,
+    U32,
+    U64,
+    Usize,
+}
+impl IntTy {
+    pub fn signed(self) -> bool {
+        self <= IntTy::Isize
+    }
+    pub fn bits(self) -> u32 {
+        [8, 16, 32, 64, 64][self as usize % 5]
+    }
+    pub fn name(self) -> &'static str {
+        ["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize"][self as usize]
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub enum FloatTy {
+    F32,
+    F64,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub enum Mode {
+    Read,
+    Mut,
+    Move,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub enum FnKind {
+    Many,
+    Once,
+    Owned,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct FnTy {
+    pub kind: FnKind,
+    pub params: &'static [(Mode, Ty)],
+    pub ret: Ty,
+    pub needs: Tys,
+    pub fails: Tys,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum TyKind {
+    Error,
+    Never,
+    Bool,
+    Char,
+    Int(IntTy),
+    Float(FloatTy),
+    Str,
+    Slice(Ty),
+    Array(Ty, Ty),
+    Tuple(Tys),
+    Adt(DefId, Tys),
+    Fn(&'static FnTy),
+    Closure(DefId, u32, Tys),
+    Opaque(DefId, Tys),
+    MutRef(Ty),
+    Ptr(Ty),
+    Simd(Ty, Ty),
+    ErrorSet(Tys),
+    ConstInt(i128),
+    Service(DefId, Tys),
+    Param(u32, Symbol),
+    Assoc { of: Ty, trait_: DefId, args: Tys, name: Symbol },
+    Infer(u32),
+}
+
+pub mod flags {
+    pub const PARAM: u8 = 1;
+    pub const INFER: u8 = 2;
+    pub const ASSOC: u8 = 4;
+    pub const ERROR: u8 = 8;
+    pub const OPAQUE: u8 = 16;
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    kind: TyKind,
+    flags: u8,
+}
+const SHARDS: usize = 32;
+const BASE: usize = 1024;
+struct Interner {
+    shards: [Mutex<FxHashMap<TyKind, Ty>>; SHARDS],
+    lists: Mutex<FxHashMap<Tys, ()>>,
+    chunks: [AtomicPtr<Entry>; 22],
+    next: AtomicU32,
+}
+macro_rules! common {
+    ($($name:ident = $kind:expr),* $(,)?) => {
+        #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+        #[repr(u32)]
+        enum CommonIdx { $($name),* }
+        impl Ty { $(pub const $name: Ty = Ty(CommonIdx::$name as u32);)* }
+        const COMMON: &[TyKind] = &[$($kind),*];
+    };
+}
+common! {
+    ERROR = TyKind::Error, NEVER = TyKind::Never, BOOL = TyKind::Bool, CHAR = TyKind::Char, STR = TyKind::Str, UNIT = TyKind::Tuple(&[]),
+    I8 = TyKind::Int(IntTy::I8), I16 = TyKind::Int(IntTy::I16), I32 = TyKind::Int(IntTy::I32), I64 = TyKind::Int(IntTy::I64), ISIZE = TyKind::Int(IntTy::Isize),
+    U8 = TyKind::Int(IntTy::U8), U16 = TyKind::Int(IntTy::U16), U32 = TyKind::Int(IntTy::U32), U64 = TyKind::Int(IntTy::U64), USIZE = TyKind::Int(IntTy::Usize),
+    F32 = TyKind::Float(FloatTy::F32), F64 = TyKind::Float(FloatTy::F64),
+}
+
+static INTERNER: LazyLock<Interner> = LazyLock::new(|| {
+    let i = Interner {
+        shards: std::array::from_fn(|_| Mutex::default()),
+        lists: Mutex::default(),
+        chunks: std::array::from_fn(|_| AtomicPtr::new(std::ptr::null_mut())),
+        next: AtomicU32::new(0),
+    };
+    for (n, k) in COMMON.iter().enumerate() {
+        assert_eq!(i.intern(*k).0 as usize, n);
+    }
+    i
+});
+
+fn locate(id: u32) -> (usize, usize) {
+    let v = id as usize / BASE + 1;
+    let k = usize::BITS as usize - 1 - v.leading_zeros() as usize;
+    (k, id as usize - BASE * ((1 << k) - 1))
+}
+
+impl Interner {
+    #[inline]
+    fn entry(&self, id: u32) -> &'static Entry {
+        let (k, o) = locate(id);
+        unsafe { &*self.chunks[k].load(Ordering::Acquire).add(o) }
+    }
+    fn intern(&self, kind: TyKind) -> Ty {
+        let mut h = dream_base::hash::FxHasher::default();
+        kind.hash(&mut h);
+        let mut g = self.shards[h.finish() as usize >> 7 & (SHARDS - 1)].lock().unwrap();
+        if let Some(t) = g.get(&kind) {
+            return *t;
+        }
+        let flags = self.flags_of(&kind);
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let (k, o) = locate(id);
+        let mut p = self.chunks[k].load(Ordering::Acquire);
+        if p.is_null() {
+            let fresh = Box::into_raw(Box::<[Entry]>::new_uninit_slice(BASE << k)) as *mut Entry;
+            p = match self.chunks[k].compare_exchange(std::ptr::null_mut(), fresh, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => fresh,
+                Err(c) => c,
+            };
+        }
+        unsafe { p.add(o).write(Entry { kind, flags }) };
+        g.insert(kind, Ty(id));
+        Ty(id)
+    }
+    fn flags_of(&self, k: &TyKind) -> u8 {
+        let f = |t: Ty| self.entry(t.0).flags;
+        let l = |ts: Tys| ts.iter().fold(0, |a, t| a | f(*t));
+        match *k {
+            TyKind::Error => flags::ERROR,
+            TyKind::Param(..) => flags::PARAM,
+            TyKind::Infer(_) => flags::INFER,
+            TyKind::Slice(t) | TyKind::MutRef(t) | TyKind::Ptr(t) => f(t),
+            TyKind::Array(t, n) | TyKind::Simd(t, n) => f(t) | f(n),
+            TyKind::Tuple(ts) | TyKind::Adt(_, ts) | TyKind::Closure(_, _, ts) | TyKind::ErrorSet(ts) | TyKind::Service(_, ts) => l(ts),
+            TyKind::Opaque(_, ts) => l(ts) | flags::OPAQUE,
+            TyKind::Assoc { of, args, .. } => f(of) | l(args) | flags::ASSOC,
+            TyKind::Fn(ft) => ft.params.iter().fold(f(ft.ret) | l(ft.needs) | l(ft.fails), |a, (_, t)| a | f(*t)),
+            _ => 0,
+        }
+    }
+}
+
+pub fn intern_tys(ts: &[Ty]) -> Tys {
+    if ts.is_empty() {
+        return &[];
+    }
+    let mut g = INTERNER.lists.lock().unwrap();
+    if let Some((k, _)) = g.get_key_value(ts) {
+        return k;
+    }
+    let l: Tys = Box::leak(ts.to_vec().into_boxed_slice());
+    g.insert(l, ());
+    l
+}
+
+impl Ty {
+    #[inline]
+    pub fn new(k: TyKind) -> Ty {
+        INTERNER.intern(k)
+    }
+    #[inline]
+    pub fn kind(self) -> TyKind {
+        INTERNER.entry(self.0).kind
+    }
+    #[inline]
+    pub fn flags(self) -> u8 {
+        INTERNER.entry(self.0).flags
+    }
+    pub fn has(self, f: u8) -> bool {
+        self.flags() & f != 0
+    }
+    pub fn slice(t: Ty) -> Ty {
+        Ty::new(TyKind::Slice(t))
+    }
+    pub fn array(t: Ty, n: u64) -> Ty {
+        Ty::new(TyKind::Array(t, Ty::const_int(n as i128)))
+    }
+    pub fn const_int(n: i128) -> Ty {
+        Ty::new(TyKind::ConstInt(n))
+    }
+    pub fn tuple(ts: &[Ty]) -> Ty {
+        Ty::new(TyKind::Tuple(intern_tys(ts)))
+    }
+    pub fn adt(d: DefId, args: &[Ty]) -> Ty {
+        Ty::new(TyKind::Adt(d, intern_tys(args)))
+    }
+    pub fn mut_ref(t: Ty) -> Ty {
+        Ty::new(TyKind::MutRef(t))
+    }
+    pub fn ptr(t: Ty) -> Ty {
+        Ty::new(TyKind::Ptr(t))
+    }
+    pub fn param(i: u32, name: Symbol) -> Ty {
+        Ty::new(TyKind::Param(i, name))
+    }
+    pub fn func(kind: FnKind, params: &[(Mode, Ty)], ret: Ty, needs: &[Ty], fails: &[Ty]) -> Ty {
+        let key = FnTy { kind, params: Box::leak(params.to_vec().into_boxed_slice()), ret, needs: intern_tys(needs), fails: error_list(fails) };
+        Ty::new(TyKind::Fn(Box::leak(Box::new(key))))
+    }
+    pub fn error_set(ts: &[Ty]) -> Ty {
+        Ty::new(TyKind::ErrorSet(error_list(ts)))
+    }
+    pub fn is_int(self) -> bool {
+        matches!(self.kind(), TyKind::Int(_))
+    }
+    pub fn is_float(self) -> bool {
+        matches!(self.kind(), TyKind::Float(_))
+    }
+    pub fn is_numeric(self) -> bool {
+        matches!(self.kind(), TyKind::Int(_) | TyKind::Float(_))
+    }
+    pub fn is_unit(self) -> bool {
+        self == Ty::UNIT
+    }
+    pub fn as_adt(self) -> Option<(DefId, Tys)> {
+        match self.kind() {
+            TyKind::Adt(d, a) => Some((d, a)),
+            _ => None,
+        }
+    }
+    pub fn as_const(self) -> Option<i128> {
+        match self.kind() {
+            TyKind::ConstInt(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    pub fn map(self, f: &mut dyn FnMut(Ty) -> Ty) -> Ty {
+        let l = |ts: Tys, f: &mut dyn FnMut(Ty) -> Ty| -> Tys {
+            let n: Vec<Ty> = ts.iter().map(|t| f(*t)).collect();
+            if n[..] == *ts { ts } else { intern_tys(&n) }
+        };
+        let k = self.kind();
+        let n = match k {
+            TyKind::Slice(t) => TyKind::Slice(f(t)),
+            TyKind::MutRef(t) => TyKind::MutRef(f(t)),
+            TyKind::Ptr(t) => TyKind::Ptr(f(t)),
+            TyKind::Array(t, n) => TyKind::Array(f(t), f(n)),
+            TyKind::Simd(t, n) => TyKind::Simd(f(t), f(n)),
+            TyKind::Tuple(ts) => TyKind::Tuple(l(ts, f)),
+            TyKind::Adt(d, ts) => TyKind::Adt(d, l(ts, f)),
+            TyKind::Closure(d, i, ts) => TyKind::Closure(d, i, l(ts, f)),
+            TyKind::Opaque(d, ts) => TyKind::Opaque(d, l(ts, f)),
+            TyKind::Service(d, ts) => TyKind::Service(d, l(ts, f)),
+            TyKind::ErrorSet(ts) => {
+                let mut out = vec![];
+                for t in ts {
+                    match f(*t).kind() {
+                        TyKind::ErrorSet(inner) => out.extend_from_slice(inner),
+                        _ => out.push(f(*t)),
+                    }
+                }
+                return Ty::error_set(&out);
+            }
+            TyKind::Assoc { of, trait_, args, name } => TyKind::Assoc { of: f(of), trait_, args: l(args, f), name },
+            TyKind::Fn(ft) => {
+                let ps: Vec<(Mode, Ty)> = ft.params.iter().map(|(m, t)| (*m, f(*t))).collect();
+                let (ret, needs, fails) = (f(ft.ret), l(ft.needs, f), l(ft.fails, f));
+                if ps[..] == *ft.params && ret == ft.ret && needs == ft.needs && fails == ft.fails {
+                    return self;
+                }
+                let mut flat = vec![];
+                for t in fails {
+                    match t.kind() {
+                        TyKind::ErrorSet(inner) => flat.extend_from_slice(inner),
+                        _ => flat.push(*t),
+                    }
+                }
+                return Ty::func(ft.kind, &ps, ret, needs, &flat);
+            }
+            _ => return self,
+        };
+        if n == k { self } else { Ty::new(n) }
+    }
+    pub fn subst(self, args: &[Ty]) -> Ty {
+        if !self.has(flags::PARAM) {
+            return self;
+        }
+        match self.kind() {
+            TyKind::Param(i, _) => args.get(i as usize).copied().unwrap_or(self),
+            _ => self.map(&mut |t| t.subst(args)),
+        }
+    }
+    pub fn any(self, f: &mut dyn FnMut(Ty) -> bool) -> bool {
+        if f(self) {
+            return true;
+        }
+        let mut found = false;
+        self.map(&mut |t| {
+            found = found || t.any(f);
+            t
+        });
+        found
+    }
+}
+
+pub fn subst_tys(ts: Tys, args: &[Ty]) -> Tys {
+    if ts.iter().all(|t| !t.has(flags::PARAM)) { ts } else { intern_tys(&ts.iter().map(|t| t.subst(args)).collect::<Vec<_>>()) }
+}
+
+fn error_list(ts: &[Ty]) -> Tys {
+    let mut v: Vec<Ty> = ts.to_vec();
+    v.sort_by_key(|t| (stable_key(*t), t.0));
+    v.dedup();
+    intern_tys(&v)
+}
+fn stable_key(t: Ty) -> u64 {
+    match t.kind() {
+        TyKind::Adt(d, args) => args.iter().fold((d.0 as u64) << 20, |h, a| h.wrapping_mul(31).wrapping_add(stable_key(*a))),
+        TyKind::Param(i, _) => 1 << 52 | i as u64,
+        TyKind::Int(i) => i as u64,
+        _ => 1 << 53,
+    }
+}
+
+impl std::fmt::Debug for Ty {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.display(&|d| format!("{d:?}")))
+    }
+}
+impl Ty {
+    pub fn display(self, name: &dyn Fn(DefId) -> String) -> String {
+        let l = |ts: Tys| ts.iter().map(|t| t.display(name)).collect::<Vec<_>>().join(", ");
+        let app = |d: DefId, ts: Tys| if ts.is_empty() { name(d) } else { format!("{}<{}>", name(d), l(ts)) };
+        match self.kind() {
+            TyKind::Error => "<error>".into(),
+            TyKind::Never => "never".into(),
+            TyKind::Bool => "bool".into(),
+            TyKind::Char => "char".into(),
+            TyKind::Int(i) => i.name().into(),
+            TyKind::Float(FloatTy::F32) => "f32".into(),
+            TyKind::Float(FloatTy::F64) => "f64".into(),
+            TyKind::Str => "str".into(),
+            TyKind::Slice(t) => format!("[{}]", t.display(name)),
+            TyKind::Array(t, n) => format!("[{}; {}]", t.display(name), n.display(name)),
+            TyKind::Tuple([t]) => format!("({},)", t.display(name)),
+            TyKind::Tuple(ts) => format!("({})", l(ts)),
+            TyKind::Adt(d, ts) | TyKind::Service(d, ts) => app(d, ts),
+            TyKind::Closure(d, i, _) => format!("closure#{i} in {}", name(d)),
+            TyKind::Opaque(d, ts) => format!("Iter from {}", app(d, ts)),
+            TyKind::MutRef(t) => format!("mut {}", t.display(name)),
+            TyKind::Ptr(t) => format!("ptr<{}>", t.display(name)),
+            TyKind::Simd(t, n) => format!("Simd<{}, {}>", t.display(name), n.display(name)),
+            TyKind::ErrorSet(ts) => ts.iter().map(|t| t.display(name)).collect::<Vec<_>>().join(" | "),
+            TyKind::ConstInt(n) => n.to_string(),
+            TyKind::Param(_, s) => s.to_string(),
+            TyKind::Assoc { of, name: n, .. } => format!("{}.{n}", of.display(name)),
+            TyKind::Infer(i) => format!("?{i}"),
+            TyKind::Fn(ft) => {
+                let pre = match ft.kind {
+                    FnKind::Many => "",
+                    FnKind::Once => "once ",
+                    FnKind::Owned => "move ",
+                };
+                let ps: Vec<String> = ft
+                    .params
+                    .iter()
+                    .map(|(m, t)| match m {
+                        Mode::Read => t.display(name),
+                        Mode::Mut => format!("mut {}", t.display(name)),
+                        Mode::Move => format!("move {}", t.display(name)),
+                    })
+                    .collect();
+                let mut s = format!("{pre}fn({})", ps.join(", "));
+                if ft.ret != Ty::UNIT {
+                    s += &format!(" -> {}", ft.ret.display(name));
+                }
+                if !ft.needs.is_empty() {
+                    s += &format!(" needs {}", l(ft.needs));
+                }
+                if !ft.fails.is_empty() {
+                    s += &format!(" fails {}", l(ft.fails));
+                }
+                s
+            }
+        }
+    }
+    pub fn stable_hash(self, h: &mut StableHasher, def: &dyn Fn(DefId) -> dream_base::Hash128) {
+        let l = |ts: Tys, h: &mut StableHasher| {
+            h.u64(ts.len() as u64);
+            ts.iter().for_each(|t| t.stable_hash(h, def));
+        };
+        let tag = |n: u64, h: &mut StableHasher| {
+            h.u64(n);
+        };
+        match self.kind() {
+            TyKind::Error => tag(0, h),
+            TyKind::Never => tag(1, h),
+            TyKind::Bool => tag(2, h),
+            TyKind::Char => tag(3, h),
+            TyKind::Int(i) => tag(0x100 + i as u64, h),
+            TyKind::Float(x) => tag(0x200 + x as u64, h),
+            TyKind::Str => tag(4, h),
+            TyKind::Slice(t) => {
+                tag(5, h);
+                t.stable_hash(h, def)
+            }
+            TyKind::Array(t, n) => {
+                tag(6, h);
+                t.stable_hash(h, def);
+                n.stable_hash(h, def)
+            }
+            TyKind::Tuple(ts) => {
+                tag(7, h);
+                l(ts, h)
+            }
+            TyKind::Adt(d, ts) => {
+                tag(8, h);
+                h.hash(def(d));
+                l(ts, h)
+            }
+            TyKind::Service(d, ts) => {
+                tag(9, h);
+                h.hash(def(d));
+                l(ts, h)
+            }
+            TyKind::Closure(d, i, ts) => {
+                tag(10, h);
+                h.hash(def(d)).u32(i);
+                l(ts, h)
+            }
+            TyKind::Opaque(d, ts) => {
+                tag(11, h);
+                h.hash(def(d));
+                l(ts, h)
+            }
+            TyKind::MutRef(t) => {
+                tag(12, h);
+                t.stable_hash(h, def)
+            }
+            TyKind::Ptr(t) => {
+                tag(13, h);
+                t.stable_hash(h, def)
+            }
+            TyKind::Simd(t, n) => {
+                tag(14, h);
+                t.stable_hash(h, def);
+                n.stable_hash(h, def)
+            }
+            TyKind::ErrorSet(ts) => {
+                tag(15, h);
+                l(ts, h)
+            }
+            TyKind::ConstInt(n) => {
+                tag(16, h);
+                h.u64(n as u64).u64((n >> 64) as u64);
+            }
+            TyKind::Param(i, _) => {
+                tag(17, h);
+                h.u32(i);
+            }
+            TyKind::Assoc { of, trait_, args, name } => {
+                tag(18, h);
+                of.stable_hash(h, def);
+                h.hash(def(trait_)).u64(name.stable_hash());
+                l(args, h)
+            }
+            TyKind::Infer(i) => {
+                tag(19, h);
+                h.u32(i);
+            }
+            TyKind::Fn(ft) => {
+                tag(20, h);
+                h.u64(ft.kind as u64).u64(ft.params.len() as u64);
+                for (m, t) in ft.params {
+                    h.u64(*m as u64);
+                    t.stable_hash(h, def);
+                }
+                ft.ret.stable_hash(h, def);
+                l(ft.needs, h);
+                l(ft.fails, h)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn interning_and_subst() {
+        let p = Ty::param(0, Symbol::intern("T"));
+        let v = Ty::tuple(&[p, Ty::slice(p), Ty::array(p, 3)]);
+        assert_eq!(v, Ty::tuple(&[p, Ty::slice(p), Ty::array(p, 3)]));
+        let s = v.subst(&[Ty::U8]);
+        assert_eq!(s, Ty::tuple(&[Ty::U8, Ty::slice(Ty::U8), Ty::array(Ty::U8, 3)]));
+        assert!(!s.has(flags::PARAM) && v.has(flags::PARAM));
+        assert_eq!(format!("{s:?}"), "(u8, [u8], [u8; 3])");
+        let f = |t| Ty::func(FnKind::Many, &[(Mode::Mut, t)], t, &[], &[]);
+        assert_eq!(f(p).subst(&[Ty::I32]), f(Ty::I32));
+        assert_eq!(Ty::error_set(&[Ty::I32, Ty::U8, Ty::I32]), Ty::error_set(&[Ty::U8, Ty::I32]));
+    }
+}
