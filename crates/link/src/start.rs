@@ -75,7 +75,7 @@ fn needs(compiled_for: &str, features: Features) -> Vec<u8> {
     };
     for f in features.iter() {
         let (leaf, bit) = f.place();
-        assert!(leaf != Leaf::Extended1, "the start-up code does not read this leaf");
+        assert!(!matches!(leaf, Leaf::Extended1 | Leaf::Arm), "the start-up code does not read this leaf");
         need(leaf as u8, bit, f.name());
     }
     need(SAVED_REGISTERS, YMM_SAVED, "a system that saves the AVX registers");
