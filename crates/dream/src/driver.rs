@@ -128,8 +128,13 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     timings.phase("parse", || loader.load(&files, &[]))?;
     timings.work(loader.loaded.sources.files.iter().map(|f| f.text.lines().count()).sum(), "lines");
     loader.loaded.stamps.push(root);
-    if o.emit.contains(&Emit::Ast) {
-        println!("{:#?}", loader.loaded.asts[0]);
+    if let (Some(ast), Some(file)) = (loader.loaded.asts.first(), loader.loaded.sources.files.first()) {
+        if o.emit.contains(&Emit::Tokens) {
+            print!("{}", dream_parse::dump::tokens(ast, file.base));
+        }
+        if o.emit.contains(&Emit::Ast) {
+            print!("{}", dream_parse::dump::tree(ast, file.base));
+        }
     }
     let mut first = 0;
     while first < loader.loaded.asts.len() {

@@ -1,3 +1,4 @@
+pub mod dump;
 mod expr;
 mod item;
 pub mod lexer;

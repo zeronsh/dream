@@ -50,7 +50,7 @@ macro_rules! emits {
         const EMIT_NAMES: &[&str] = &[$($name),*];
     };
 }
-emits! { Ast "ast", Thir "thir", Ir "ir", Asm "asm" }
+emits! { Tokens "tokens", Ast "ast", Thir "thir", Ir "ir", Asm "asm" }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Engine {
@@ -109,7 +109,7 @@ const OPTIONS: &str = "options:
   -j N              use at most N threads
   -g, --no-debug    include or leave out line tables (default: included unless optimizing)
   --strip           leave out the symbol table too
-  --emit=KIND,..    print ast, thir, ir or asm
+  --emit=KIND,..    print tokens, ast, thir, ir or asm
   --diagnostics=json   report errors as one JSON object per line
   --color=WHEN      auto (default: only on terminals, unless NO_COLOR is set), always or never
   --cache DIR       keep the definition store in DIR instead of `.dream`
