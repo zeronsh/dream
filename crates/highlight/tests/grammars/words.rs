@@ -29,3 +29,10 @@ pub fn pattern(text: &str) -> String {
 pub fn any_of(words: &[&str]) -> String {
     words.iter().map(|w| pattern(w)).collect::<Vec<_>>().join("|")
 }
+
+#[test]
+fn keywords_are_spelled_as_the_lexer_reads_them() {
+    for k in keywords() {
+        assert_eq!(TokenKind::keyword(dream_base::Symbol::intern(k.text())), Some(k), "{}", k.text());
+    }
+}
