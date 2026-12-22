@@ -72,7 +72,7 @@ enum CoverKind {
 pub struct Fcx<'a> {
     pub cx: &'a Cx<'a>,
     ast: &'a Ast,
-    ast_index: u32,
+    block_scopes: Option<&'a dream_base::FxHashMap<ast::ExprId, ScopeId>>,
     scope: ScopeId,
     owner: DefId,
     generics: &'a Generics,
@@ -125,7 +125,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
     let mut f = Fcx {
         cx,
         ast,
-        ast_index: src.ast,
+        block_scopes: Some(&cx.block_scopes[src.ast as usize]),
         scope: src.scope,
         owner,
         generics,
@@ -181,6 +181,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, mut s: Scratch<'a>) -> Checked<'a> {
         (DefKind::Test, ItemKind::Test { body }) => {
             f.enter(Ty::UNIT, &[], NO);
             f.provide_roots();
+            let body = f.open_body(body);
             let v = f.discard(body);
             f.done(v)
         }
@@ -197,7 +198,7 @@ impl<'a> Fcx<'a> {
     }
 
     fn function(mut self, sig: &'a FnSig, d: ast::FnDecl) -> Checked<'a> {
-        let has_body = d.body.is_some();
+        let has_body = d.body.is_some() || !d.body_tokens.is_empty();
         if !has_body && !sig.has_contracts {
             return self.nothing();
         }
@@ -247,18 +248,29 @@ impl<'a> Fcx<'a> {
             let refs = self.references();
             return Checked { scratch: self.s, body: Some(Box::new(self.body)), diags: self.diags, refs, hidden };
         }
+        let body = self.open_body(d.body);
         let v = if ret == Ty::UNIT {
-            self.discard(d.body)
+            self.discard(body)
         } else if let TyKind::Opaque(f, _) = ret.kind()
             && f == self.owner
         {
-            self.iterator_body(d.body)
+            self.iterator_body(body)
         } else {
-            self.expr_to(d.body, ret)
+            self.expr_to(body, ret)
         };
         self.done(v)
     }
 
+    fn open_body(&mut self, body: ast::ExprId) -> ast::ExprId {
+        if !dream_parse::is_unparsed(self.cx.item(self.owner)) {
+            return body;
+        }
+        let late = self.cx.late_body(self.owner);
+        self.diags.extend(late.diags.iter().cloned());
+        self.ast = &late.ast;
+        self.block_scopes = None;
+        late.root
+    }
     fn iterator_body(&mut self, e: ast::ExprId) -> ExprId {
         let v = self.expr(e, NO);
         self.reveal(v)

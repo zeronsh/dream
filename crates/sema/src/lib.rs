@@ -61,6 +61,7 @@ fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<Diag>) {
 
 fn check_bodies(cx: &mut Cx, opts: Options, diags: &mut Vec<Diag>) {
     let n = cx.p.defs.len();
+    cx.late_bodies.resize_with(n, Default::default);
     let mut seen = BitSet::new(n);
     let mut work: Vec<DefId> = vec![];
     let std = cx.std_root();

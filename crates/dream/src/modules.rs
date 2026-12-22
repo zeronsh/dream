@@ -203,7 +203,7 @@ impl Loader {
             let file = sources.file(id);
             let (is_prelude, embedded) = origins[i];
             let (ast, diags) = match embedded.filter(|e| !e.tokens.is_empty()) {
-                Some(e) => dream_parse::parse_lexed(id, dream_parse::packed::unpack(e.tokens, file.base), false),
+                Some(e) => dream_parse::parse_lexed(id, dream_parse::packed::unpack(e.tokens, file.base), true),
                 None => dream_parse::parse_file(id, file),
             };
             let mut paths = vec![];

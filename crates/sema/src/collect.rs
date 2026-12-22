@@ -31,6 +31,7 @@ impl<'a> Collector<'a> {
             prelude: ScopeId::NONE,
             item_defs: vec![FxHashMap::default(); asts.len()],
             block_scopes: vec![FxHashMap::default(); asts.len()],
+            late_bodies: vec![],
             thunks: FxHashMap::default(),
             inherent: FxHashMap::default(),
             handler_methods: FxHashMap::default(),

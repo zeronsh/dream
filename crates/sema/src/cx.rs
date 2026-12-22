@@ -1,6 +1,7 @@
 use dream_ast::{Ast, ExprId, ItemId, TyId};
 use dream_base::{Diag, FxHashMap, IndexVec, SourceMap, Span, Symbol, newtype_index, sym};
 use dream_thir::{DefId, Program, Ty};
+use std::sync::OnceLock;
 
 newtype_index!(pub struct ScopeId, "scope");
 
@@ -86,6 +87,7 @@ pub struct Cx<'a> {
     pub prelude: ScopeId,
     pub item_defs: Vec<FxHashMap<ItemId, DefId>>,
     pub block_scopes: Vec<FxHashMap<ExprId, ScopeId>>,
+    pub late_bodies: Vec<OnceLock<Box<dream_parse::Body>>>,
     pub thunks: FxHashMap<(u32, ExprId), DefId>,
     pub inherent: MemberMap,
     pub handler_methods: MemberMap,
@@ -101,6 +103,13 @@ impl<'a> Cx<'a> {
     pub fn item(&self, d: DefId) -> &'a dream_ast::Item {
         let s = self.src[d];
         &self.asts[s.ast as usize].items[s.item]
+    }
+    pub fn late_body(&self, d: DefId) -> &dream_parse::Body {
+        self.late_bodies[d.0 as usize].get_or_init(|| {
+            let body = dream_parse::parse_body(self.ast(d), self.src[d].item);
+            assert!(body.ast.items.is_empty(), "a function with items inside cannot be parsed late");
+            Box::new(body)
+        })
     }
     pub fn name(&self, d: DefId) -> Symbol {
         self.p.defs[d].name
