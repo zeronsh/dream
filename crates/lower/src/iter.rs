@@ -287,6 +287,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     pub fn call_next(&mut self, p: Place, l: Lay, method: Option<(DefId, Tys)>) -> (Place, Lay) {
         let out = self.frames[self.fr].out;
+        let p = if let Place::Mem(a) = p { Place::Mem(a.kept()) } else { p };
         match (method, l.ty.kind()) {
             (_, TyKind::Opaque(def, args)) => {
                 if self.cx.lacks_handlers(def, args) {

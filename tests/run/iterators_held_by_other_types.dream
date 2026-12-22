@@ -1,0 +1,94 @@
+use std.iter.Peekable
+
+fn gen(n: u64) -> Iter<u64>
+    needs Out
+{
+    defer Out.println("closed {n}")
+    for i in 0..3 { yield n + i }
+}
+
+struct Two<A, B> { a: A, b: B, n: u64 }
+enum Which<A, B> { L(A), R(u64, B), Neither }
+
+fn over<I: Iter<u64>>(mut p: Two<I, I>, move by: I) -> Option<u64> {
+    let r = p.a.next()
+    p.a = move by
+    _ = p.a.next()
+    r
+}
+
+fn pass<I: Iter<u64>>(move p: Peekable<u64, I>) -> u64 {
+    for x in p { if x > 1 { return x } }
+    0
+}
+
+fn relay<I: Iter<u64>>(move p: Peekable<u64, I>) -> Iter<u64> {
+    var p = move p
+    while p.next() is Some(x) { yield x * 2 }
+}
+
+fn may(n: u64) -> Option<u64>
+    needs Out
+{
+    var p = (gen(n), 1)
+    let a = p.0.next()?
+    if a > 110 { return None }
+    Some(a + p.0.next()?)
+}
+
+fn main()
+    needs Out
+{
+    {
+        var t = (gen(10), 5, gen(20))
+        Out.println("{t.0.next():?} {t.2.next():?} {t.1}")
+    }
+    Out.println("--")
+    {
+        var p = gen(1).peekable()
+        Out.println("{p.peek():?} {p.next():?} {p.next():?}")
+    }
+    Out.println("--")
+    for x in gen(30).peekable() { Out.println("{x}"); if x == 31 { break } }
+    Out.println("--")
+    {
+        var t = Two { a: gen(40), b: gen(50), n: 1 }
+        Out.println("{over(mut t, gen(60)):?} {t.b.next():?} {t.n}")
+        t = Two { a: gen(41), b: gen(51), n: 2 }
+        Out.println("{t.b.next():?} {t.n}")
+    }
+    Out.println("--")
+    Out.println("{pass(gen(0).peekable())}")
+    Out.println("--")
+    Out.println("{gen(70).peekable().next():?}")
+    Out.println("{gen(75).peekable().peek():?}")
+    Out.println("--")
+    for x in relay(gen(80).peekable()) { Out.println("{x}"); break }
+    Out.println("--")
+    {
+        let w = if Out.println("choose") == () { Which.R(1, gen(90)) } else { Which.L(gen(91)) }
+        match move w { Which.R(_, g) => for x in g { Out.println("{x}"); break }, _ => {} }
+        Out.println("after")
+    }
+    Out.println("--")
+    {
+        let v = [gen(100), gen(200)]
+        for g in move v { for x in g { Out.println("{x}"); break } }
+    }
+    Out.println("--")
+    Out.println("{may(110):?} {may(5):?} {may(111):?}")
+    Out.println("--")
+    {
+        var p = gen(300).peekable().map(|x| x + 1).peekable()
+        for x in (move p).zip(gen(400)) { Out.println("{x:?}"); break }
+    }
+    Out.println("--")
+    {
+        var a = [(gen(500), 1), (gen(600), 2), (gen(700), 3)]
+        Out.println("{a[2].0.next():?} {second(mut a):?} {a[1].0.next():?}")
+        a = [(gen(510), 1), (gen(610), 2), (gen(710), 3)]
+        Out.println("{second(mut a):?}")
+    }
+}
+
+fn second<I: Iter<u64>>(mut a: [(I, i32); 3]) -> Option<u64> { a[1].0.next() }

@@ -379,12 +379,10 @@ impl<'a> Cx<'a> {
             self.layout(*t);
             if self.closes(*t) {
                 let what = match holder.kind() {
-                    TyKind::Closure(..) => "a callback".into(),
                     TyKind::Adt(d, _) => format!("a `{}`", self.p.defs[d].name),
-                    TyKind::Tuple(_) => "a tuple".into(),
-                    _ => "an array".to_string(),
+                    _ => "a callback".to_string(),
                 };
-                self.error("E0900", self.p.defs[def].span, format!("an iterator from `{}` has a `defer` or `provide` that ends when it is left, so it can only be looped over or kept in a variable of its own; {what} that holds one is not part of this compiler yet", self.p.path(def)));
+                self.error("E0900", self.p.defs[def].span, format!("an iterator from `{}` has a `defer` or `provide` that ends when it is left, so it can only be looped over or kept in a variable, also as a part of a struct, tuple or array; {what} that holds one is not part of this compiler yet", self.p.path(def)));
             }
         }
     }
@@ -412,7 +410,6 @@ impl<'a> Cx<'a> {
             }
             TyKind::Never => empty(ty, true),
             TyKind::Array(t, n) => {
-                self.check_closed(ty, &[t]);
                 array(ty, self.layout(t), n.as_const().unwrap_or(0) as u64)
             }
             TyKind::Simd(t, n) => {
@@ -428,11 +425,14 @@ impl<'a> Cx<'a> {
                 l
             }
             TyKind::Tuple(ts) => {
-                self.check_closed(ty, ts);
                 structure(ty, &ts.iter().map(|t| self.layout(*t)).collect::<Vec<_>>())
             }
             TyKind::Adt(d, args) => {
-                self.check_closed(ty, args);
+                for (i, t) in args.iter().enumerate().filter(|a| a.1.has(flags::OPAQUE)) {
+                    if !self.holds_inside(d, i) {
+                        self.check_closed(ty, &[*t]);
+                    }
+                }
                 let a = &self.p.adts[&d];
                 let vs: Vec<Vec<Lay>> = a.variants.iter().map(|v| v.fields.iter().map(|f| self.layout(self.mono(f.ty, args))).collect()).collect();
                 match a.is_enum {

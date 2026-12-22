@@ -56,7 +56,21 @@ impl Cx<'_> {
         false
     }
     pub fn closes(&self, ty: Ty) -> bool {
-        self.is_boxed(ty) || !crate::machine::is_unfinished(ty) && self.machine(ty).closes
+        if !ty.has(flags::OPAQUE) {
+            return false;
+        }
+        match ty.kind() {
+            TyKind::Opaque(def, args) => !self.lacks_handlers(def, args) && (self.is_boxed(ty) || !crate::machine::is_unfinished(ty) && self.machine(ty).closes),
+            TyKind::Tuple(ts) => ts.iter().any(|t| self.closes(*t)),
+            TyKind::Array(t, _) => self.closes(t),
+            TyKind::Adt(d, args) if !self.p.adts[&d].is_enum => self.p.adts[&d].variants[0].fields.iter().any(|f| self.closes(self.mono(f.ty, args))),
+            _ => false,
+        }
+    }
+    pub fn holds_inside(&self, d: DefId, i: usize) -> bool {
+        let is_it = |x: Ty| matches!(x.kind(), TyKind::Param(k, _) if k as usize == i);
+        let mut fields = self.p.adts[&d].variants.iter().flat_map(|v| &v.fields).filter(|f| f.ty.any(&mut |x| is_it(x))).peekable();
+        fields.peek().is_some() && !fields.any(|f| f.ty.any(&mut |x| matches!(x.kind(), TyKind::Ptr(t) if t.any(&mut |y| is_it(y)))))
     }
 }
 

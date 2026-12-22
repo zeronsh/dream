@@ -1,0 +1,53 @@
+Some(10) Some(20) 5
+closed 10
+closed 20
+--
+Some(1) Some(1) Some(2)
+closed 1
+--
+30
+31
+closed 30
+--
+closed 40
+Some(40) Some(50) 1
+closed 60
+closed 50
+Some(51) 2
+closed 51
+--
+closed 0
+2
+--
+closed 70
+Some(70)
+closed 75
+Some(75)
+--
+160
+closed 80
+--
+choose
+90
+closed 90
+after
+--
+100
+closed 100
+200
+closed 200
+--
+closed 110
+closed 5
+closed 111
+Some(221) Some(11) None
+--
+(301, 400)
+closed 300
+closed 400
+--
+Some(700) Some(600) Some(601)
+closed 600
+closed 700
+Some(610)
+closed 610

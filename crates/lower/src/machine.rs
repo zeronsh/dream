@@ -247,7 +247,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(go_on);
     }
     pub fn closes(&mut self, l: Lay) -> bool {
-        matches!(l.ty.kind(), TyKind::Opaque(..)) && {
+        l.ty.has(flags::OPAQUE) && {
             self.solid(l);
             self.cx.closes(l.ty)
         }
@@ -255,6 +255,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn close_iterator(&mut self, ty: Ty, at: Addr) {
         let l = self.lay(ty);
         let l = self.solid(l);
+        match &l.kind {
+            Kind::Array { elem, count } => return self.close_all(elem, *count, at),
+            Kind::Struct(fields) if !matches!(ty.kind(), TyKind::Opaque(..)) => {
+                for f in fields {
+                    if self.closes(f.lay) {
+                        self.close_iterator(f.lay.ty, at.add(f.off));
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
         let state_at = at.add(l.fields()[0].off);
         let state = self.load(state_at, Type::I32);
         let zero = self.b.iconst(Type::I32, 0);
@@ -267,6 +279,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.store(state_at, state);
         self.call_next(Place::Mem(at), l, None);
         self.b.goto(over, &[]);
+        self.b.seal(over);
+    }
+    fn close_all(&mut self, elem: Lay, count: u64, at: Addr) {
+        let zero = self.b.i64(0);
+        let i = self.b.new_var(Type::I64, zero);
+        let over = self.b.join(0);
+        self.b.loop_begin();
+        let k = self.b.get(i);
+        let all = self.b.i64(count as i64);
+        let more = self.b.cmp(Cc::Ult, k, all);
+        let inside = self.b.join(0);
+        self.b.branch(more, inside, over, Hint::None);
+        self.b.seal(inside);
+        let from = self.pointer(at);
+        let item = self.b.addr(from, k, elem.stride(), 0);
+        self.close_iterator(elem.ty, Addr::ptr(item));
+        let one = self.b.i64(1);
+        let next = self.b.bin(BinOp::Add, k, one);
+        self.b.set(i, next);
+        self.b.loop_end();
         self.b.seal(over);
     }
     pub fn close_later(&mut self, p: Place, l: Lay) {

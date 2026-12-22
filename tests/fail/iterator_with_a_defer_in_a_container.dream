@@ -9,6 +9,7 @@ fn items(n: i64) -> Iter<i64>
 fn main()
     needs Out, Alloc
 {
-    var p = items(1).peekable()
-    Out.println("{p.peek():?}")
+    var all = Vec.new()
+    all.push(items(1))
+    Out.println("{all.len}")
 }

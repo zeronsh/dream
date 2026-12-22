@@ -978,7 +978,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.pattern_locals(pat, &mut bound);
         bound.into_iter().any(|l| {
             let local = &self.body().locals[l];
-            local.mutable && local.ty.has(flags::OPAQUE | flags::PARAM) && matches!(self.mono(local.ty).kind(), TyKind::Opaque(..))
+            local.mutable && local.ty.has(flags::OPAQUE | flags::PARAM) && self.mono(local.ty).has(flags::OPAQUE)
         })
     }
     pub fn stmt(&mut self, s: &Stmt) {

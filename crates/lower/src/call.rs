@@ -417,12 +417,27 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.known.push(Known::Iter { def, args, params, env: e });
             return Place::Known(self.known.len() as u32 - 1);
         }
-        if self.should_splice(def, args, &ops) {
-            return self.splice(def, args, &ops, &env, l, dst, on_fail);
+        let depth = self.scopes.len();
+        for o in &ops {
+            if let (Mode::Mut, Place::Mem(a)) = (o.mode, o.place)
+                && a.temp
+            {
+                self.close_later(o.place, o.lay);
+            }
         }
-        let r = self.call_inst(InstKey { def, part: Part::Fn, args }, &ops, &env, l, dst, on_fail);
-        self.claim_results(def, args, &ops, r.clone(), l);
-        r
+        let r = if self.should_splice(def, args, &ops) {
+            self.splice(def, args, &ops, &env, l, dst, on_fail)
+        } else {
+            let r = self.call_inst(InstKey { def, part: Part::Fn, args }, &ops, &env, l, dst, on_fail);
+            self.claim_results(def, args, &ops, r, l);
+            r
+        };
+        if self.scopes.len() == depth {
+            return r;
+        }
+        let r = if self.b.dead() { r } else { self.settle(r, l) };
+        self.close_scopes(depth);
+        if self.b.dead() { self.dead_place(l) } else { r }
     }
 
     fn should_splice(&self, def: DefId, args: Tys, ops: &[Operand]) -> bool {
