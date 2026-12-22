@@ -1,0 +1,28 @@
+error[E0200]: expected `u32`, found `str`
+  --> tests/fail/macro_output_is_checked.dream:18:30
+   |
+18 | fn typed() -> u32 { wrong! { "text" } }
+   |                              ^^^^^^
+
+error[E0300]: `println` needs the service `Out`, which is not available here
+  --> tests/fail/macro_output_is_checked.dream:20:14
+   |
+20 | fn quiet() { log! { "hello" } }
+   |    -----     ^^^^^^^^^^^^^^^^
+   |    |
+   |    add `needs Out` to this function, or `provide Out = ..` before the call
+
+error[E0303]: this call can fail with `str`, which is not handled
+  --> tests/fail/macro_output_is_checked.dream:22:20
+   |
+22 | fn calm() -> u32 { grab! { 4 } }
+   |                    ^^^^^^^^^^^
+   = add `?` to pass the error on, or handle it with `catch { .. }` or `else { .. }`
+
+error[E0112]: `str` has no field or method `lenn`
+  --> tests/fail/macro_output_is_checked.dream:24:25
+   |
+24 | fn spelled() -> usize { misspelled! { 1 } }
+   |                         ^^^^^^^^^^^^^^^^^
+
+4 errors; `dream explain E0200` tells more

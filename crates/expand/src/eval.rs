@@ -1,6 +1,7 @@
 use crate::compile::*;
 use crate::iter::{Generator, IterState};
 use crate::native::{Nat, StaticTy};
+use crate::settle::MarkMap;
 use crate::value::*;
 use crate::world::{Head, ItemRef, ModId, World};
 use dream_ast::{BinOp, Mode};
@@ -30,6 +31,7 @@ pub struct Sink {
     pub limit: usize,
 }
 
+#[derive(Clone, Copy)]
 pub struct Limits {
     pub fuel: i64,
     pub memory: i64,
@@ -54,10 +56,12 @@ pub struct Evaluator<'w> {
     pub where_: Span,
     stack_floor: usize,
     pub nesting: u32,
-    pub marks: FxHashMap<Symbol, (Symbol, ModId)>,
+    limits: Limits,
+    unit: Mark,
+    pub marks: MarkMap,
+    pub inside: MarkMap,
     pub mark_cache: FxHashMap<(Symbol, ModId), Symbol>,
-    pub mark: u32,
-    pub next_mark: u32,
+    pub mark: Mark,
     pub parts: FxHashMap<(ItemRef, Symbol), Value>,
 }
 
@@ -68,6 +72,20 @@ pub enum Step {
 pub struct Place {
     root: usize,
     path: Vec<Step>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    Site(u32),
+    Inside { file: u32, item: u32, part: u32, nth: u32 },
+}
+impl std::fmt::Display for Mark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Mark::Site(n) => write!(f, "{n}"),
+            Mark::Inside { file, item, part, nth } => write!(f, "{file}.{item}.{part}.{nth}"),
+        }
+    }
 }
 
 pub const STACK_SIZE: usize = 1 << 30;
@@ -100,14 +118,20 @@ impl<'w> Evaluator<'w> {
             where_: Span::NONE,
             stack_floor: 0,
             nesting: 0,
+            limits: Limits { fuel: 0, memory: 0 },
+            unit: Mark::Site(0),
             marks: Default::default(),
+            inside: Default::default(),
             mark_cache: Default::default(),
-            mark: 0,
-            next_mark: 0,
+            mark: Mark::Site(0),
             parts: Default::default(),
         }
     }
-    pub fn begin(&mut self, limits: &Limits) {
+    pub fn begin(&mut self, limits: &Limits, mark: u32) {
+        self.limits = *limits;
+        self.mark = Mark::Site(mark);
+        self.mark_cache.clear();
+        self.marks.clear();
         self.stack.clear();
         self.frames.clear();
         self.services.clear();
@@ -122,16 +146,35 @@ impl<'w> Evaluator<'w> {
         if let Some(f) = self.funcs.get(&r) {
             return f.clone();
         }
-        let f = Compiler::function(self, r);
+        let f = self.compiled(r, 0, |ev| Compiler::function(ev, r));
         self.funcs.insert(r, f.clone());
         f
+    }
+    fn compiled<T>(&mut self, of: ItemRef, part: u32, compile: impl FnOnce(&mut Self) -> T) -> T {
+        let unit = std::mem::replace(&mut self.unit, Mark::Inside { file: of.file, item: of.item.0, part, nth: 0 });
+        let r = compile(self);
+        self.unit = unit;
+        r
+    }
+    pub fn next_inside(&mut self) -> Mark {
+        if let Mark::Inside { nth, .. } = &mut self.unit {
+            *nth += 1;
+        }
+        self.unit
+    }
+    pub fn on_its_own<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        let left = (self.fuel, self.memory);
+        (self.fuel, self.memory) = (self.limits.fuel, self.limits.memory);
+        let r = run(self);
+        (self.fuel, self.memory) = left;
+        r
     }
     pub fn constant(&mut self, r: ItemRef) -> R<Value> {
         if let Some(v) = self.constants.get(&r) {
             return Ok(v.clone());
         }
         let f = self.function(r);
-        let v = self.call(&f, vec![])?;
+        let v = self.on_its_own(|ev| ev.call(&f, vec![]))?;
         self.constants.insert(r, v.clone());
         Ok(v)
     }
@@ -139,7 +182,11 @@ impl<'w> Evaluator<'w> {
         let f = match self.defaults.get(&(adt, variant, field)) {
             Some(f) => f.clone(),
             None => {
-                let f = Compiler::field_default(self, adt, variant as usize, field as usize);
+                let make = |ev: &mut Self| Compiler::field_default(ev, adt, variant as usize, field as usize);
+                let f = match self.world.adt(adt).item {
+                    Some(of) => self.compiled(of, 1 + (variant << 16 | field), make),
+                    None => make(self),
+                };
                 self.defaults.insert((adt, variant, field), f.clone());
                 f
             }

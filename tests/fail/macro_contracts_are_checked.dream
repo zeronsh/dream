@@ -1,0 +1,14 @@
+fn half(n: u32) -> u32
+    requires n % 2 == 0
+{
+    n / 2
+}
+
+macro halved(input: Tokens) -> Code { quote { half($input) } }
+
+fn main()
+    needs Out
+{
+    Out.println("{halved! { 4 }}")
+    Out.println("{halved! { 5 }}")
+}

@@ -138,3 +138,22 @@ fn cached_programs_are_byte_identical_to_clean_ones() {
         }
     });
 }
+
+#[test]
+fn expand_shows_what_was_made_on_a_line() {
+    let dir = fresh("expand");
+    let text = "macro one(input: Tokens) -> Code { quote { 1 + $input } }\nmacro two(input: Tokens) -> Code { quote { one! { $input } * 2 } }\n@derive(Eq)\nstruct P {\n    x: u32\n}\nfn main() {\n    let a = one! { 2 }\n    let b = two! { 3 }\n}\nfn plain() {}\n";
+    std::fs::write(dir.join("main.dream"), text).unwrap();
+    let names = |line: u32| -> Vec<String> {
+        let shown = succeeds(&dir, &["expand", &format!("main.dream:{line}")]);
+        shown.lines().filter_map(|l| l.strip_prefix("main.dream:")).map(str::to_owned).collect()
+    };
+    assert_eq!(names(8), ["8: one"]);
+    assert_eq!(names(9), ["9: two", "9: one"]);
+    assert_eq!(names(7), ["8: one", "9: two", "9: one"]);
+    assert_eq!(names(3), ["3: derive_eq"]);
+    assert_eq!(names(5), ["3: derive_eq"]);
+    let nothing = dream(&dir, &["expand", "main.dream:11"]);
+    assert!(nothing.status.success() && nothing.stdout.is_empty());
+    assert_eq!(String::from_utf8(nothing.stderr).unwrap(), "nothing is expanded on line 11 of main.dream\n");
+}

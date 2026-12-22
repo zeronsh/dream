@@ -1,0 +1,11 @@
+error[E0700]: cannot prove what `half` requires
+  --> tests/fail/macro_contracts_are_checked.dream:13:19
+   |
+ 2 |     requires n % 2 == 0
+   |              ---------- required here
+...
+13 |     Out.println("{halved! { 5 }}")
+   |                   ^^^^^^^^^^^^^
+   = it is false whenever this point is reached
+
+1 error; `dream explain E0700` tells more

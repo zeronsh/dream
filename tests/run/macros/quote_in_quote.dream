@@ -1,0 +1,6 @@
+macro inner(input: Tokens) -> Code { quote { quote { let kept = 4
+ P { size: kept + LIMIT }.size } } }
+macro outer(input: Tokens) -> Code { inner! {} }
+const LIMIT: u32 = 10
+struct P { size: u32 }
+fn main() needs Out { Out.println("{outer! { 1 }}") }

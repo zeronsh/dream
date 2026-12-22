@@ -1,6 +1,6 @@
 use crate::eval::{Ctl, Evaluator, Limits, R};
 use crate::quote::{base_name, input, render};
-use crate::settle::{Marks, Names, Settler, Sizes, import_items};
+use crate::settle::{MarkMap, Marks, Names, Settler, Sizes, import_items};
 use crate::value::*;
 use crate::world::{Def, ItemRef, ModId, World};
 use crate::{Expansion, MAX_DEPTH, Options};
@@ -50,7 +50,7 @@ impl Site {
 pub struct FileState {
     pub file: u32,
     pub sites: Vec<Site>,
-    marks: Marks,
+    marks: MarkMap,
     names: Names,
     mark: u32,
     imported: FxHashSet<Symbol>,
@@ -149,13 +149,12 @@ impl Evaluator<'_> {
         }
         self.nesting += 1;
         let saved = std::mem::take(&mut self.mark_cache);
-        let mark = self.mark;
-        self.mark = self.next_mark;
-        self.next_mark += 1;
+        let inside = self.next_inside();
+        let mark = std::mem::replace(&mut self.mark, inside);
         let range = TokenRange { start: 0, end: toks.len() as u32 };
         let mut tokens = toks.to_vec();
         token::link_brackets(&mut tokens, 0..toks.len());
-        let out = self.run_macro(r, Value::Tokens(input(&tokens, range, span)));
+        let out = self.on_its_own(|ev| ev.run_macro(r, Value::Tokens(input(&tokens, range, span))));
         self.mark = mark;
         self.mark_cache = saved;
         self.nesting -= 1;
@@ -170,27 +169,30 @@ impl Evaluator<'_> {
     }
 }
 
-struct Made {
+pub struct Made {
     site: Site,
     span: Span,
     name: Symbol,
     tokens: Vec<Token>,
+    marks: MarkMap,
 }
 
-pub fn expand_file(world: &World, mut state: FileState, depth: u32, o: &Options) -> Outcome {
+#[derive(Default)]
+pub struct Batch {
+    made: Vec<Made>,
+    diags: Vec<Diag>,
+}
+
+pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<usize>, o: &Options) -> Batch {
+    let world = ev.world;
     let old = &world.asts[state.file as usize];
     let here = ModId(state.file);
-    let mut ev = Evaluator::new(world);
-    ev.marks = std::mem::take(&mut state.marks);
-    ev.next_mark = state.mark;
     let mut diags = vec![];
-    let mut made = vec![];
-    for site in std::mem::take(&mut state.sites) {
+    let mut made = Vec::with_capacity(range.len());
+    for i in range {
+        let site = state.sites[i];
         let span = site.span(old);
-        ev.begin(&Limits { fuel: o.fuel, memory: o.memory });
-        ev.mark = ev.next_mark;
-        ev.next_mark += 1;
-        ev.mark_cache.clear();
+        ev.begin(&Limits { fuel: o.fuel, memory: o.memory }, state.mark + i as u32);
         let (name, what, run) = match site.call(old) {
             Some((path, tokens)) => {
                 let segs: Vec<Symbol> = old.segs[path.segs].iter().map(|s| s.name.sym).collect();
@@ -226,13 +228,25 @@ pub fn expand_file(world: &World, mut state: FileState, depth: u32, o: &Options)
             }
         };
         match run {
-            Ok(code) => made.push(Made { site, span, name, tokens: ev.flatten(&code, span) }),
+            Ok(code) => made.push(Made { site, span, name, tokens: ev.flatten(&code, span), marks: std::mem::take(&mut ev.marks) }),
             Err(c) => diags.push(ev.problem(c, &what, span)),
         }
     }
-    state.mark = ev.next_mark;
-    state.marks = std::mem::take(&mut ev.marks);
-    drop(ev);
+    Batch { made, diags }
+}
+
+const SAMPLE: usize = 64;
+
+pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, depth: u32, o: &Options) -> Outcome {
+    let old = &world.asts[state.file as usize];
+    let mut diags = vec![];
+    let mut made = Vec::with_capacity(state.sites.len());
+    for b in batches {
+        made.extend(b.made);
+        diags.extend(b.diags);
+    }
+    state.mark += state.sites.len() as u32;
+    state.sites = vec![];
 
     let mut ast = old.clone();
     let from = Sizes::of(&ast);
@@ -242,7 +256,10 @@ pub fn expand_file(world: &World, mut state: FileState, depth: u32, o: &Options)
     } else {
         Default::default()
     };
-    for m in &made {
+    for (i, m) in made.iter().enumerate() {
+        if i == SAMPLE {
+            from.reserve(b.ast, made[i..].iter().map(|m| m.tokens.len()).sum());
+        }
         b.place(m, matches!(m.site, Site::Expr(e) if in_statement.contains(&e)));
     }
     b.finish();
@@ -250,7 +267,10 @@ pub fn expand_file(world: &World, mut state: FileState, depth: u32, o: &Options)
     import_items(&mut ast, &state.names.imports, &mut state.imported);
     state.sites = again;
     state.sites.extend(find_sites(&ast, &from));
-    let expansions = if o.record { made.into_iter().map(|m| Expansion { name: m.name, file: old.file.0, site: m.span, depth, tokens: m.tokens }).collect() } else { vec![] };
+    if !state.sites.is_empty() {
+        state.marks.extend(made.iter().flat_map(|m| &m.marks).map(|(s, origin)| (*s, *origin)));
+    }
+    let expansions = if o.record { made.into_iter().map(|m| Expansion { name: Symbol::intern(base_name(m.name)), file: old.file.0, site: m.span, depth, tokens: m.tokens }).collect() } else { vec![] };
     Outcome { ast, state, diags, expansions }
 }
 
@@ -306,7 +326,7 @@ impl Builder<'_, '_> {
             self.diags.push(Diag::error("E0315", m.span, format!("the code made by {what} is not {place}")));
             return None;
         }
-        let mut s = Settler { world: self.world, marks: &self.state.marks, names: &mut self.state.names, call: ModId(self.state.file), diags: vec![] };
+        let mut s = Settler { world: self.world, marks: Marks { here: &m.marks, before: &self.state.marks }, names: &mut self.state.names, call: ModId(self.state.file), diags: vec![] };
         s.run(self.ast, &from);
         for d in std::mem::take(&mut s.diags) {
             if !self.diags.iter().any(|x| x.msg == d.msg && x.span == d.span) {

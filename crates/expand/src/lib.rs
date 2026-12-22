@@ -12,11 +12,12 @@ mod tests;
 mod value;
 mod world;
 
-use apply::{FileState, Outcome};
+use apply::{Batch, FileState, Outcome};
 use dream_ast::{Ast, Token};
 use dream_base::{Diag, FileId, SourceMap, Span, Symbol};
-use std::sync::Mutex;
+use eval::Evaluator;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, RwLock};
 use world::World;
 
 pub use eval::Limits;
@@ -81,7 +82,7 @@ pub fn expand_with(asts: &mut [Ast], sm: &SourceMap, o: Options) -> Expanded {
         }
         let results = {
             let world = World::new(asts, sm);
-            on_workers(work, |state| apply::expand_file(&world, state, depth, &o))
+            on_workers(&world, work, depth, &o)
         };
         work = vec![];
         for Outcome { ast, state, diags, expansions } in results {
@@ -99,22 +100,47 @@ pub fn expand_with(asts: &mut [Ast], sm: &SourceMap, o: Options) -> Expanded {
     out
 }
 
-fn on_workers(work: Vec<FileState>, run: impl Fn(FileState) -> Outcome + Sync) -> Vec<Outcome> {
-    let n = work.len();
-    let threads = dream_base::par::threads().clamp(1, n);
+const BATCH: usize = 32;
+
+struct FileWork {
+    state: RwLock<Option<FileState>>,
+    batches: Vec<Mutex<Batch>>,
+    left: AtomicUsize,
+    outcome: Mutex<Option<Outcome>>,
+}
+
+fn on_workers(world: &World, work: Vec<FileState>, depth: u32, o: &Options) -> Vec<Outcome> {
+    let files: Vec<FileWork> = work
+        .into_iter()
+        .map(|s| {
+            let n = s.sites.len().div_ceil(BATCH);
+            FileWork { batches: (0..n).map(|_| Mutex::default()).collect(), left: AtomicUsize::new(n), state: RwLock::new(Some(s)), outcome: Mutex::default() }
+        })
+        .collect();
+    let jobs: Vec<(usize, usize)> = files.iter().enumerate().flat_map(|(f, w)| (0..w.batches.len()).map(move |b| (f, b))).collect();
+    let threads = dream_base::par::threads().clamp(1, jobs.len());
     let next = AtomicUsize::new(0);
-    let jobs: Vec<Mutex<(Option<FileState>, Option<Outcome>)>> = work.into_iter().map(|w| Mutex::new((Some(w), None))).collect();
     std::thread::scope(|s| {
         for _ in 0..threads {
             let worker = || {
-                while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let state = job.lock().unwrap().0.take().unwrap();
-                    let outcome = run(state);
-                    job.lock().unwrap().1 = Some(outcome);
+                let mut ev = Evaluator::new(world);
+                while let Some(&(f, b)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let file = &files[f];
+                    let batch = {
+                        let state = file.state.read().unwrap();
+                        let state = state.as_ref().unwrap();
+                        apply::evaluate(&mut ev, state, b * BATCH..((b + 1) * BATCH).min(state.sites.len()), o)
+                    };
+                    *file.batches[b].lock().unwrap() = batch;
+                    if file.left.fetch_sub(1, Ordering::AcqRel) == 1 {
+                        let state = file.state.write().unwrap().take().unwrap();
+                        let batches = file.batches.iter().map(|b| std::mem::take(&mut *b.lock().unwrap())).collect();
+                        *file.outcome.lock().unwrap() = Some(apply::rebuild(world, state, batches, depth, o));
+                    }
                 }
             };
             std::thread::Builder::new().name("expand".into()).stack_size(eval::STACK_SIZE).spawn_scoped(s, worker).expect("a thread for macro expansion");
         }
     });
-    jobs.into_iter().map(|j| j.into_inner().unwrap().1.unwrap()).collect()
+    files.into_iter().map(|f| f.outcome.into_inner().unwrap().unwrap()).collect()
 }

@@ -1,0 +1,6 @@
+macro conceals(input: Tokens) -> Code { quote { let hidden = 1
+ $input } }
+
+fn main() {
+    let x = conceals! { hidden }
+}

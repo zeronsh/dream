@@ -553,3 +553,49 @@ fn a_token_becomes_code_where_it_stands() {
         &["let one = T.one"],
     );
 }
+
+#[test]
+fn the_same_input_makes_the_same_output() {
+    let mut src = String::from(
+        r#"
+const LIMIT: u32 = 10
+struct P { size: u32 }
+fn risky(n: u32) -> u32 { n }
+macro inner(input: Tokens) -> Code { quote { quote { let kept = 4
+ P { size: kept + LIMIT }.size } } }
+macro outer(input: Tokens) -> Code { inner! {} }
+macro again(input: Tokens) -> Code { quote { let t = outer! {}
+ let u = risky($input)
+ t + u } }
+"#,
+    );
+    for i in 0..300 {
+        src += &format!("@derive(Eq, Hash, Debug)\nstruct S{i} {{ a: u32, b: str }}\nfn f{i}() -> u32 {{ again! {{ {i} }} }}\n");
+    }
+    src += "fn main() {}\n";
+    let shape = |threads: usize| {
+        dream_base::par::set_threads(threads);
+        let r = run(&[("main", &src)]).ok();
+        let made: Vec<String> = r.out.expansions.iter().map(|e| format!("{} {:?} {:?}", e.name, e.site, e.tokens)).collect();
+        (made, format!("{:?}", r.asts))
+    };
+    let first = shape(1);
+    for threads in [2, 7, 7, 7] {
+        assert!(shape(threads) == first, "{threads} threads");
+    }
+}
+
+#[test]
+fn a_macro_made_by_a_macro_keeps_its_names() {
+    expands(
+        r#"
+const LIMIT: u32 = 10
+struct P { size: u32 }
+macro inner(input: Tokens) -> Code { quote { quote { let kept = 4
+ P { size: kept + LIMIT }.size } } }
+macro outer(input: Tokens) -> Code { inner! {} }
+fn main() { let n = outer! {} }
+"#,
+        &["quote { let kept = 4 P { size: kept + LIMIT }.size }", "let kept = 4 P { size: kept + LIMIT }.size"],
+    );
+}

@@ -1,0 +1,13 @@
+macro conceals(input: Tokens) -> Code { quote { let hidden = 1
+ $input } }
+
+macro reaches(input: Tokens) -> Code { quote { outer + 1 } }
+
+fn main() {
+    let x = conceals! { hidden }
+}
+
+fn other() {
+    let outer = 3
+    let x = reaches! {}
+}

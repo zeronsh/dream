@@ -423,6 +423,15 @@ impl Cx<'_> {
         if f.flavor == ast::FnFlavor::Comptime && self.lang.alloc.is_some() && !needs.contains(&alloc) {
             needs.push(alloc);
         }
+        if f.flavor == ast::FnFlavor::Macro {
+            let name = it.name;
+            if let Some((_, at)) = needs.iter().zip(&a.ty_lists[f.needs]).find(|(n, _)| **n != alloc && **n != Ty::ERROR) {
+                sink.diags.push(Diag::error("E0316", a.tys[*at].span, format!("the macro `{}` cannot need a service", name.sym)).note("macros are pure: the same input always makes the same code"));
+            }
+            if params.len() != 1 {
+                sink.diags.push(Diag::error("E0316", name.span, format!("the macro `{}` takes {} parameters", name.sym, params.len())).note(format!("a macro takes the tokens of its block: `macro {}(input: Tokens) -> Code`", name.sym)));
+            }
+        }
         let fails = self.lower_fails(a, env, f.fails, sink);
         let mut opaque = None;
         let mut generator = None;

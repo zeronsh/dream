@@ -1,0 +1,38 @@
+use std.macros.{Code, MacroError, Type}
+
+comptime fn derive_bits(t: Type) -> Code
+    fails MacroError
+{
+    var used = 0usize
+    for f in t.fields {
+        let Some(width) = f.attr("bits") else { fail MacroError { msg: "`{f.name}` needs `@bits(n)`", span: f.span } }
+        used += width.args[0].text.to_usize() else { 0 }
+        if used > 8 { fail MacroError { msg: "`{f.name}` does not fit into 8 bits", span: f.span } }
+    }
+    quote { impl $t { fn width() -> usize { $used } } }
+}
+
+@derive(Bits)
+struct Small {
+    @bits(3) a: u8
+    @bits(5) b: u8
+}
+
+@derive(Bits)
+struct Large {
+    @bits(3) a: u8
+    @bits(6) b: u8
+}
+
+@derive(Bits)
+struct Bare {
+    a: u8
+}
+
+@derive(Unknown)
+struct Other {
+    a: u8
+}
+
+@derive(Eq)
+fn main() {}

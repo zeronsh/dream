@@ -1,0 +1,29 @@
+use std.macros.{Code, MacroError, Parser, Tokens}
+
+macro show(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser(input)
+    let Some(format) = p.next() else { fail p.error("`show!` needs a format") }
+    let text = format.text
+    var out = Code.empty()
+    for i in 0..text.len {
+        if text[i] != b'%' { continue }
+        let place = format.span.part(i + 1, i + 3)
+        if i + 1 == text.len || text[i + 1] != b'd' { fail MacroError { msg: "there is no such conversion", span: place } }
+        if !p.eat(",") { fail MacroError { msg: "no argument for this conversion", span: place } }
+        let value = p.expr()?
+        out = quote { $out; Out.println("{$value}") }
+    }
+    if !p.is_empty() { fail p.error("this argument is not used by the format") }
+    quote { { $out } }
+}
+
+fn main()
+    needs Out
+{
+    show! { "%d and %d", 1 }
+    show! { "%d", 1, 2 }
+    show! { "a %q", 1 }
+    show! {}
+}

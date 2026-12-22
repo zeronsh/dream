@@ -2,6 +2,9 @@ use dream_base::{FileId, SourceMap};
 use std::fmt::Write;
 use std::time::Instant;
 
+#[global_allocator]
+static HEAP: dream_base::alloc::ThreadHeap = dream_base::alloc::ThreadHeap;
+
 fn main() {
     let count: usize = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(3000);
     let mut text = String::from("fn main() {}\n");

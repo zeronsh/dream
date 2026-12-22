@@ -1,0 +1,26 @@
+macro wrong(input: Tokens) -> Code { quote { let n: u32 = $input
+ n } }
+
+macro log(input: Tokens) -> Code { quote { Out.println($input) } }
+
+macro grab(input: Tokens) -> Code { quote { risky($input) } }
+
+macro misspelled(input: Tokens) -> Code { quote { let word = "a"
+ word.lenn + $input } }
+
+fn risky(n: u32) -> u32
+    fails str
+{
+    if n > 3 { fail "big" }
+    n
+}
+
+fn typed() -> u32 { wrong! { "text" } }
+
+fn quiet() { log! { "hello" } }
+
+fn calm() -> u32 { grab! { 4 } }
+
+fn spelled() -> usize { misspelled! { 1 } }
+
+fn main() {}

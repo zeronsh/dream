@@ -1,0 +1,8 @@
+error[E0312]: `outer` is not known where the macro is defined
+  --> tests/fail/macro_names_stay_apart.dream:12:13
+   |
+12 |     let x = reaches! {}
+   |             ^^^^^^^^^^^
+   = code in `quote` cannot see names at the call; splice them with `$` instead of writing `outer`
+
+1 error; `dream explain E0312` tells more

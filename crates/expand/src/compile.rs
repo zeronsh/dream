@@ -1095,7 +1095,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
         if !diags.is_empty() {
             return self.trap(span, format!("the code made by `{name}!` does not parse: {}", diags[0].msg));
         }
-        let mut s = crate::settle::Settler { world: self.ev.world, marks: &self.ev.marks, names: &mut self.names, call: self.module, diags: vec![] };
+        let mut s = crate::settle::Settler { world: self.ev.world, marks: crate::settle::Marks { here: &self.ev.inside, before: &Default::default() }, names: &mut self.names, call: self.module, diags: vec![] };
         s.run(&mut ast, &Default::default());
         if let Some(d) = s.diags.pop() {
             return self.trap(span, d.msg);

@@ -52,7 +52,43 @@ impl Diag {
     pub fn insert_after(self, span: Span, text: impl Into<String>) -> Diag {
         self.replace(Span::new(span.hi, span.hi), text)
     }
+    pub fn without_marks(mut self) -> Diag {
+        let texts = [&mut self.msg].into_iter().chain(self.labels.iter_mut().map(|l| &mut l.1)).chain(&mut self.notes);
+        texts.filter(|t| t.contains('#')).for_each(|t| *t = as_written(t));
+        self
+    }
     pub fn is_error(&self) -> bool {
         self.severity == Severity::Error
+    }
+}
+
+fn as_written(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (i, part) in text.split('`').enumerate() {
+        if i > 0 {
+            out.push('`');
+        }
+        let mut rest = part;
+        while let Some(at) = rest.find('#') {
+            let (name, mark) = rest.split_at(at);
+            let end = mark[1..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')).map_or(mark.len(), |e| e + 1);
+            let marked = i % 2 == 1 && name.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') && end > 1;
+            out.push_str(name);
+            out.push_str(if marked { "" } else { &mark[..end] });
+            rest = &mark[end..];
+        }
+        out.push_str(rest);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marks_of_macros_are_not_shown() {
+        let d = Diag::error("E0111", Span::NONE, "there is no `size#12` in # 3").label(Span::NONE, "`Vec#std.vec<T#4>`").note("write `#fff` or a#b").without_marks();
+        assert_eq!((d.msg.as_str(), d.labels[0].1.as_str(), d.notes[0].as_str()), ("there is no `size` in # 3", "`Vec<T>`", "write `#fff` or a#b"));
     }
 }

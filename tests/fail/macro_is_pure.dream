@@ -1,0 +1,11 @@
+macro shout(input: Tokens) -> Code
+    needs Out
+{
+    quote { 1 }
+}
+
+macro pair(input: Tokens, more: Tokens) -> Code { quote { 1 } }
+
+fn main() {
+    let x = 1
+}

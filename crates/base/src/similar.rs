@@ -9,6 +9,9 @@ impl<'a> Closest<'a> {
         Closest { want, best: None }
     }
     pub fn offer(&mut self, s: Symbol) {
+        if s.as_str().contains('#') {
+            return;
+        }
         let limit = self.want.len() / 3;
         let d = edit_distance(self.want, s.as_str(), limit);
         if d <= limit && s != sym::EMPTY && s.as_str() != self.want && self.best.is_none_or(|(b, t)| d < b || d == b && s.as_str() < t.as_str()) {

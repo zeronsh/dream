@@ -1,0 +1,28 @@
+error[E0310]: `shout!` stopped: macros are pure: the service `Out` is not available
+  --> tests/fail/macro_uses_a_service.dream:16:13
+   |
+ 4 |     Out.println("expanding")
+   |     ------------------------ while running this
+...
+16 |     let x = shout! {}
+   |             ^^^^^^^^^
+
+error[E0310]: `time!` stopped: macros are pure: the service `Clock` is not available
+  --> tests/fail/macro_uses_a_service.dream:17:13
+   |
+ 9 |     let t = Clock.now()
+   |             ----------- while running this
+...
+17 |     let y = time! {}
+   |             ^^^^^^^^
+
+error[E0310]: `file!` stopped: macros are pure: the service `Fs` is not available
+  --> tests/fail/macro_uses_a_service.dream:18:13
+   |
+ 1 | comptime fn size() -> usize { Fs.read("/etc/hosts").len }
+   |                               --------------------- while running this
+...
+18 |     let z = file! {}
+   |             ^^^^^^^^
+
+3 errors; `dream explain E0310` tells more

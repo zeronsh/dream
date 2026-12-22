@@ -142,10 +142,11 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
             return Ok(Built::Nothing);
         }
         let written = loader.loaded.asts[0].tokens.len();
+        let from = first;
         let expanded = timings.phase("expand", || loader.expand_from(&mut first, o.command == Command::Expand))?;
         timings.work(expanded.count, "macros");
         let Loaded { asts, sources, .. } = &loader.loaded;
-        if o.command == Command::Expand {
+        if o.command == Command::Expand && from == 0 {
             print_expansions(o, &expanded.expansions, &asts[0], written, sources);
         }
         if diagnostics::report(expanded.diags, sources) {
@@ -173,17 +174,23 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
 
 fn print_expansions(o: &Options, expansions: &[dream_expand::Expansion], root: &dream_ast::Ast, written_tokens: usize, sources: &SourceMap) {
     let line_of = |at: u32| sources.loc(at).map_or(0, |l| l.line);
-    let covers = |e: &dream_expand::Expansion, line: u32| {
+    let here = |e: &&dream_expand::Expansion| e.file == root.file.0;
+    let on = |e: &dream_expand::Expansion, line: u32| (line_of(e.site.lo)..=line_of(e.site.hi)).contains(&line);
+    let around = |e: &dream_expand::Expansion, line: u32| {
         let items = root.items.iter().filter(|i| i.tokens.end as usize <= written_tokens).map(|i| &root.tokens[i.tokens.range()]).filter_map(|t| Some((t.first()?.lo, t.last()?.hi)));
-        let around = items.filter(|(lo, hi)| (*lo..*hi).contains(&e.site.lo)).min_by_key(|(lo, hi)| hi - lo);
-        let (lo, hi) = around.unwrap_or((e.site.lo, e.site.hi));
-        e.file == root.file.0 && (line_of(lo)..=line_of(hi)).contains(&line)
+        let smallest = items.filter(|(lo, hi)| (*lo..*hi).contains(&e.site.lo)).min_by_key(|(lo, hi)| hi - lo);
+        smallest.is_some_and(|(lo, hi)| (line_of(lo)..=line_of(hi)).contains(&line))
     };
-    for e in expansions {
-        let file = sources.file(e.file);
-        if o.line.map_or(!file.module.starts_with("std"), |line| covers(e, line)) {
-            println!("{}:{}: {}\n{}\n", file.path.display(), line_of(e.site.lo), e.name, e.text());
-        }
+    let shown: Vec<_> = match o.line {
+        None => expansions.iter().filter(|e| !sources.file(e.file).module.starts_with("std")).collect(),
+        Some(line) if expansions.iter().filter(here).any(|e| on(e, line)) => expansions.iter().filter(here).filter(|e| on(e, line)).collect(),
+        Some(line) => expansions.iter().filter(here).filter(|e| around(e, line)).collect(),
+    };
+    if let (Some(line), true) = (o.line, shown.is_empty()) {
+        eprintln!("nothing is expanded on line {line} of {}", sources.file(root.file.0).path.display());
+    }
+    for e in shown {
+        println!("{}:{}: {}\n{}\n", sources.file(e.file).path.display(), line_of(e.site.lo), e.name, e.text());
     }
 }
 

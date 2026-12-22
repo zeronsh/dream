@@ -1,5 +1,5 @@
 use crate::compile::{Func, Op};
-use crate::eval::{Evaluator, R};
+use crate::eval::{Evaluator, Mark, R};
 use crate::iter::{IterState, shared};
 use crate::value::*;
 use crate::world::ModId;
@@ -206,9 +206,13 @@ impl Evaluator<'_> {
         if let Some(s) = self.mark_cache.get(&(base, module)) {
             return *s;
         }
-        let s = Symbol::intern(&format!("{base}#{}", self.mark));
-        let s = if self.marks.contains_key(&s) { Symbol::intern(&format!("{base}#{}.{}", self.mark, module.0)) } else { s };
-        self.marks.insert(s, (base, module));
+        let origin = self.inside.get(&base).copied().unwrap_or((base, module));
+        let marks = if matches!(self.mark, Mark::Site(_)) { &mut self.marks } else { &mut self.inside };
+        let mut s = Symbol::intern(&format!("{base}#{}", self.mark));
+        if marks.contains_key(&s) {
+            s = Symbol::intern(&format!("{base}#{}.{}", self.mark, module.0));
+        }
+        marks.insert(s, origin);
         self.mark_cache.insert((base, module), s);
         s
     }

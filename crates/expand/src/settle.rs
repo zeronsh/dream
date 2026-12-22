@@ -4,7 +4,24 @@ use crate::world::{Def, ModId, World};
 use dream_ast::*;
 use dream_base::{Diag, FxHashMap, FxHashSet, Symbol, sym};
 
-pub type Marks = FxHashMap<Symbol, (Symbol, ModId)>;
+pub type MarkMap = FxHashMap<Symbol, (Symbol, ModId)>;
+
+#[derive(Clone, Copy)]
+pub struct Marks<'m> {
+    pub here: &'m MarkMap,
+    pub before: &'m MarkMap,
+}
+impl Marks<'_> {
+    fn get(&self, s: Symbol) -> Option<(Symbol, ModId)> {
+        match self.here.get(&s) {
+            None if !self.before.is_empty() => self.before.get(&s).copied(),
+            found => found.copied(),
+        }
+    }
+    fn has(&self, s: Symbol) -> bool {
+        self.get(s).is_some()
+    }
+}
 
 macro_rules! sizes {
     ($($f:ident)*) => {
@@ -13,6 +30,11 @@ macro_rules! sizes {
         impl Sizes {
             pub fn of(a: &Ast) -> Sizes {
                 Sizes { $($f: a.$f.raw.len(),)* tokens: a.tokens.len() }
+            }
+            pub fn reserve(&self, a: &mut Ast, tokens: usize) {
+                let done = (a.tokens.len() - self.tokens).max(1);
+                a.tokens.reserve(tokens);
+                $(let grown = a.$f.raw.len() - self.$f; a.$f.raw.reserve((grown as u64 * tokens as u64 * 9 / 8 / done as u64) as usize);)*
             }
         }
     };
@@ -23,15 +45,12 @@ sizes! { items exprs pats tys stmts segs generic_params args params fields varia
 pub struct Names {
     pub bound: FxHashSet<Symbol>,
     pub imports: FxHashMap<Symbol, Vec<Symbol>>,
-}
-
-fn has_mark(s: Symbol) -> bool {
-    s.as_str().contains('#')
+    settled: FxHashMap<(Symbol, ModId), Symbol>,
 }
 
 pub struct Settler<'s, 'w> {
     pub world: &'s World<'w>,
-    pub marks: &'s Marks,
+    pub marks: Marks<'s>,
     pub names: &'s mut Names,
     pub call: ModId,
     pub diags: Vec<Diag>,
@@ -40,10 +59,9 @@ pub struct Settler<'s, 'w> {
 impl Settler<'_, '_> {
     pub fn run(&mut self, ast: &mut Ast, from: &Sizes) {
         let toks = &ast.tokens[from.tokens..];
-        if !toks.iter().any(|t| t.kind == TokenKind::Ident && self.marks.contains_key(&t.sym())) {
+        if !toks.iter().any(|t| t.kind == TokenKind::Ident && self.marks.has(t.sym())) {
             return;
         }
-        let given: FxHashSet<Symbol> = toks.iter().filter(|t| t.kind == TokenKind::Ident && !has_mark(t.sym())).map(|t| t.sym()).collect();
         let mut local: FxHashSet<ItemId> = Default::default();
         for s in &ast.stmts.raw[from.stmts..] {
             if let StmtKind::Item(i) = s.kind {
@@ -61,9 +79,10 @@ impl Settler<'_, '_> {
                 self.bind(var.sym);
             }
         }
+        let given = |base: Symbol| toks.iter().any(|t| t.kind == TokenKind::Ident && t.sym() == base);
         for p in &ast.params.raw[from.params..] {
-            if let Some((base, _)) = self.marks.get(&p.name.sym) {
-                if given.contains(base) || self.names.bound.contains(&p.name.sym) {
+            if let Some((base, _)) = self.marks.get(p.name.sym) {
+                if given(base) || self.names.bound.contains(&p.name.sym) {
                     self.bind(p.name.sym);
                 } else {
                     plain.insert(p.name.sym);
@@ -88,7 +107,7 @@ impl Settler<'_, '_> {
         };
         for i in from.segs..ast.segs.raw.len() {
             let name = ast.segs.raw[i].name;
-            if !self.marks.contains_key(&name.sym) || self.names.bound.contains(&name.sym) {
+            if !self.marks.has(name.sym) || self.names.bound.contains(&name.sym) {
                 continue;
             }
             let settled = if plain.contains(&name.sym) {
@@ -104,8 +123,8 @@ impl Settler<'_, '_> {
         let marks = self.marks;
         let bound = &self.names.bound;
         let bare = |n: &mut Ident| {
-            if let Some((base, _)) = marks.get(&n.sym) {
-                n.sym = *base;
+            if let Some((base, _)) = marks.get(n.sym) {
+                n.sym = base;
             }
         };
         let kept = |n: &mut Ident| {
@@ -136,12 +155,12 @@ impl Settler<'_, '_> {
         }
     }
     fn bind(&mut self, s: Symbol) {
-        if self.marks.contains_key(&s) {
+        if self.marks.has(s) {
             self.names.bound.insert(s);
         }
     }
     fn macro_name(&self, s: Symbol) -> Symbol {
-        let (base, home) = self.marks[&s];
+        let Some((base, home)) = self.marks.get(s) else { return s };
         if self.world.find_macro(home, base).is_some() { self.at_home(base, home) } else { base }
     }
     fn at_home(&self, base: Symbol, home: ModId) -> Symbol {
@@ -153,7 +172,10 @@ impl Settler<'_, '_> {
         ast.attrs[ast.items[r.item].attrs].iter().any(|a| matches!(a.name.sym, sym::SEALED | sym::INTERNAL))
     }
     fn free(&mut self, name: Ident) -> Symbol {
-        let (base, home) = self.marks[&name.sym];
+        let Some((base, home)) = self.marks.get(name.sym) else { return name.sym };
+        if let Some(s) = self.names.settled.get(&(base, home)) {
+            return *s;
+        }
         let text = base.as_str();
         if primitive(text) {
             return base;
@@ -167,9 +189,11 @@ impl Settler<'_, '_> {
             return base;
         };
         if !lower && !self.is_guarded(def) && self.world.lookup(self.call, base) == Some(def) {
+            self.names.settled.insert((base, home), base);
             return base;
         }
         let alias = self.at_home(base, home);
+        self.names.settled.insert((base, home), alias);
         self.names.imports.entry(alias).or_insert_with(|| self.world.path_of(def));
         alias
     }

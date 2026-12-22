@@ -1,0 +1,19 @@
+comptime fn size() -> usize { Fs.read("/etc/hosts").len }
+
+macro shout(input: Tokens) -> Code {
+    Out.println("expanding")
+    quote { 1 }
+}
+
+macro time(input: Tokens) -> Code {
+    let t = Clock.now()
+    quote { 1 }
+}
+
+macro file(input: Tokens) -> Code { quote { $(size()) } }
+
+fn main() {
+    let x = shout! {}
+    let y = time! {}
+    let z = file! {}
+}

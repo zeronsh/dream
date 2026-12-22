@@ -1,0 +1,15 @@
+error[E0316]: the macro `shout` cannot need a service
+ --> tests/fail/macro_is_pure.dream:2:11
+  |
+2 |     needs Out
+  |           ^^^
+  = macros are pure: the same input always makes the same code
+
+error[E0316]: the macro `pair` takes 2 parameters
+ --> tests/fail/macro_is_pure.dream:7:7
+  |
+7 | macro pair(input: Tokens, more: Tokens) -> Code { quote { 1 } }
+  |       ^^^^
+  = a macro takes the tokens of its block: `macro pair(input: Tokens) -> Code`
+
+2 errors; `dream explain E0316` tells more

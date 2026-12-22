@@ -46,7 +46,8 @@ pub fn failure(message: &str) {
     write(&format!("{red}error{off}: {message}\n"));
 }
 
-pub fn arrange(mut diags: Vec<Diag>) -> Vec<Diag> {
+pub fn arrange(diags: Vec<Diag>) -> Vec<Diag> {
+    let mut diags: Vec<Diag> = diags.into_iter().map(Diag::without_marks).collect();
     diags.sort_by(|a, b| (a.span, a.severity, a.code, &a.msg).cmp(&(b.span, b.severity, b.code, &b.msg)));
     diags.dedup_by(|a, b| (a.span, a.code, &a.msg) == (b.span, b.code, &b.msg));
     diags
