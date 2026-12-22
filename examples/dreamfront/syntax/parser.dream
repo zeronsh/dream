@@ -16,6 +16,7 @@ pub struct Context {
 }
 
 const MAX_DEPTH: u32 = 256
+const MAX_LINKS: u32 = 4000
 
 pub struct Parser {
     ast: Ast
@@ -28,6 +29,7 @@ pub struct Parser {
     cx: Context
     damaged: Span
     depth: u32
+    links: u32
     last_error: u32
     in_law: bool
     exprs: Vec<ExprId>
@@ -68,6 +70,7 @@ impl Parser {
             cx: Context { newlines: true, head: false }
             damaged
             depth: 0
+            links: 0
             last_error: u32.MAX
             in_law: false
             exprs: []
@@ -232,6 +235,29 @@ impl Parser {
         }
         self.depth += 1
     }
+    @inline
+    pub fn link(mut self)
+        needs Alloc, Report
+        fails Syntax
+    {
+        self.links += 1
+        if self.links > MAX_LINKS {
+            self.links = 0
+            self.wrong(
+                16,
+                self.cur.span(),
+                "more than 4000 operators or calls in one expression; name a part of it with `let`"
+            )?
+        }
+    }
+    @inline
+    pub fn unlinked(mut self) -> u32 {
+        let around = self.links
+        self.links = 0
+        around
+    }
+    @inline
+    pub fn relinked(mut self, around: u32) { self.links = max(self.links, around) }
 
     @inline
     pub fn separated(mut self, close: Kind, newlines: bool, each: fn(mut Parser) fails Syntax)

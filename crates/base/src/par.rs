@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Instant;
 
-const STACK_SIZE: usize = 64 << 20;
+pub const STACK_SIZE: usize = 128 << 20;
 const WORTH_SHARING: usize = 100_000;
 const SHARE: usize = 40_000;
 
@@ -70,6 +70,13 @@ pub fn fork() -> i32 {
         set_threads(1);
     }
     child
+}
+
+pub fn on_large_stack<T: Send>(run: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|s| {
+        let work = std::thread::Builder::new().name("main".into()).stack_size(STACK_SIZE).spawn_scoped(s, run).expect("a thread for the work");
+        work.join().unwrap_or_else(|panic| resume_unwind(panic))
+    })
 }
 
 fn rouse_one() {

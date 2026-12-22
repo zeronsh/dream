@@ -124,6 +124,7 @@ struct Ctx {
 }
 
 const MAX_DEPTH: u32 = 256;
+const MAX_LINKS: u32 = 4000;
 const MAX_ELSE_IF: u32 = 4096;
 
 pub struct Parser<'a> {
@@ -140,6 +141,7 @@ pub struct Parser<'a> {
     in_law: bool,
     site: usize,
     depth: u32,
+    links: u32,
     last_error: u32,
     item_start: usize,
     mentioned: Vec<(usize, String)>,
@@ -180,6 +182,7 @@ impl<'a> Parser<'a> {
             lazy: false,
             site: 0,
             depth: 0,
+            links: 0,
             last_error: u32::MAX,
             item_start: start,
             mentioned: vec![],
@@ -349,6 +352,24 @@ impl<'a> Parser<'a> {
         let r = f(self);
         self.depth -= 1;
         r
+    }
+
+    #[inline]
+    fn chained(&mut self, f: impl FnOnce(&mut Self) -> R<ExprId>) -> R<ExprId> {
+        let around = std::mem::replace(&mut self.links, 0);
+        let r = f(self);
+        self.links = self.links.max(around);
+        r
+    }
+    #[inline]
+    fn link(&mut self) -> R<()> {
+        self.links += 1;
+        if self.links > MAX_LINKS {
+            self.links = 0;
+            let s = self.span();
+            return self.err("E0016", s, format!("more than {MAX_LINKS} operators or calls in one expression; name a part of it with `let`"));
+        }
+        Ok(())
     }
 
     fn group_fills_slot(&self, newlines: bool) -> bool {

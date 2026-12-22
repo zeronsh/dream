@@ -131,7 +131,9 @@ impl Parser<'_> {
         if self.cx.head {
             return Ok(e);
         }
+        let around = std::mem::replace(&mut self.links, 0);
         loop {
+            self.link()?;
             let s = self.espan(e);
             match self.peek() {
                 KwCatch => {
@@ -152,13 +154,16 @@ impl Parser<'_> {
                     let block = self.block()?;
                     e = self.mk(ExprKind::Else { value: e, block }, s);
                 }
-                _ => return Ok(e),
+                _ => {
+                    self.links = self.links.max(around);
+                    return Ok(e);
+                }
             }
         }
     }
 
     pub(crate) fn prec(&mut self, min: u8) -> R<ExprId> {
-        self.nested(|p| p.prec_unguarded(min))
+        self.nested(|p| p.chained(|p| p.prec_unguarded(min)))
     }
     fn prec_unguarded(&mut self, min: u8) -> R<ExprId> {
         let s = self.span();
@@ -192,6 +197,7 @@ impl Parser<'_> {
                     if !self.cur.ws && !self.cur.nl && (PRECEDENCE[self.cur.kind as usize] != 0 || self.at(Eq))
                         && let Some(e) = self.double_operator(k, start)?
                     {
+                        self.link()?;
                         lhs = e;
                         continue;
                     }
@@ -200,6 +206,7 @@ impl Parser<'_> {
                     ExprKind::Binary(op, lhs, rhs)
                 }
             };
+            self.link()?;
             lhs = self.mk(kind, s);
             if p == PREC_COMPARE && PRECEDENCE[self.peek() as usize] == PREC_COMPARE {
                 return self.chained_comparison(operator);
@@ -243,9 +250,13 @@ impl Parser<'_> {
     }
 
     pub(crate) fn postfix(&mut self) -> R<ExprId> {
+        self.chained(Self::links)
+    }
+    fn links(&mut self) -> R<ExprId> {
         let s = self.span();
         let mut e = self.primary()?;
         loop {
+            self.link()?;
             match self.peek() {
                 Dot | Colon if self.at(Dot) || self.at_colons() => {
                     if self.at(Dot) {

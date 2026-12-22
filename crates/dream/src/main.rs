@@ -7,6 +7,10 @@ use std::process::ExitCode;
 static HEAP: ThreadHeap = ThreadHeap;
 
 fn main() -> ExitCode {
+    dream_base::par::on_large_stack(run)
+}
+
+fn run() -> ExitCode {
     dream_base::system::grow_heaps_in_large_steps();
     std::panic::set_hook(Box::new(|info| {
         if cfg!(panic = "unwind") && dream_base::crash::note(info) {

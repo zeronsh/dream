@@ -142,7 +142,9 @@ impl Parser {
     {
         var e = first
         if self.cx.head { return e }
+        let around = self.unlinked()
         loop {
+            self.link()?
             let start = self.ast.exprs.at(e).span
             if self.at(KwCatch) {
                 self.bump()
@@ -159,6 +161,7 @@ impl Parser {
                 let block = self.block()?
                 e = self.add_expr(OrElse { value: e, block }, start)
             } else {
+                self.relinked(around)
                 return e
             }
         }
@@ -169,6 +172,7 @@ impl Parser {
         fails Syntax
     {
         self.deeper()?
+        let around = self.unlinked()
         let start = self.cur.span()
         var left = if self.at(DotDot) || self.at(DotDotEq) {
             let inclusive = self.at(DotDotEq)
@@ -206,6 +210,7 @@ impl Parser {
                     Binary(found.op, left, right)
                 }
             }
+            self.link()?
             left = self.add_expr(kind, start)
             if found.precedence == COMPARE &&
                 OPERATORS[self.cur.kind.code()].precedence == COMPARE
@@ -218,6 +223,7 @@ impl Parser {
             }
         }
         self.depth -= 1
+        self.relinked(around)
         left
     }
     fn range_end(mut self, inclusive: bool) -> ExprId
@@ -280,8 +286,10 @@ impl Parser {
         fails Syntax
     {
         let start = self.cur.span()
+        let around = self.unlinked()
         var e = self.primary()?
         loop {
+            self.link()?
             match self.cur.kind {
                 Dot => {
                     self.bump()
@@ -307,7 +315,10 @@ impl Parser {
                     let args = self.call_args()?
                     e = self.add_expr(Call { callee: e, args }, start)
                 }
-                _ => return e
+                _ => {
+                    self.relinked(around)
+                    return e
+                }
             }
         }
     }

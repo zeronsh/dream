@@ -71,3 +71,19 @@ fn a_hundred_thousand_errors_on_one_line() {
     assert!(told.contains("nested too deeply") && told.contains("more places") && told.len() < 20_000, "{told}");
     std::fs::remove_file(source).unwrap();
 }
+
+#[test]
+fn an_expression_has_at_most_four_thousand_links() {
+    let sum = |n: usize| format!("{}x", "x + ".repeat(n));
+    let calls = |n: usize| format!("x{}", ".max(1)".repeat(n));
+    let conditions = |n: usize| format!("if {}x > 0 {{ 1 }} else {{ 2 }}", "x > 1 || ".repeat(n));
+    let nested = |n: usize| (0..8).fold("x".to_owned(), |inner, _| format!("({inner}){}", " + x".repeat(n / 8)));
+    for (name, text) in [("sum", &sum as &dyn Fn(usize) -> String), ("calls", &calls), ("conditions", &conditions), ("nested", &nested)] {
+        compiles_in_time(name, &format!("fn f(x: u64) -> u64 {{ {} }}", text(3900)), "    if seed > 9 { Out.println(\"{f(seed as u64)}\") }\n");
+        let source = std::env::temp_dir().join(format!("dream-growth-{}-{name}.dream", std::process::id()));
+        std::fs::write(&source, format!("fn f(x: u64) -> u64 {{ {} }}\nfn main() {{}}\n", text(40_000))).unwrap();
+        let done = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--no-cache"]).arg(&source).output().unwrap();
+        assert!(done.status.code() == Some(1) && String::from_utf8_lossy(&done.stderr).contains("E0016"), "{name}: {done:?}");
+        std::fs::remove_file(source).unwrap();
+    }
+}
