@@ -1,6 +1,5 @@
 use crate::control::constant;
 use crate::pm::{Body, Change, Pass};
-use crate::simplify::is_leaf;
 use crate::states::{condition, eval, taken, targets};
 use dream_base::{BitSet, FxHashMap};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
@@ -62,7 +61,7 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<Plan> {
     let mut inside = BitSet::new(f.values.len());
     for b in &loops.loops[l].blocks {
         let bd = &f.blocks[*b];
-        bd.params.iter().copied().chain(bd.insts.iter().filter(|i| !is_leaf(&f.insts[**i].op)).flat_map(|i| f.insts[*i].results())).for_each(|v| {
+        bd.params.iter().copied().chain(bd.insts.iter().flat_map(|i| f.insts[*i].results())).for_each(|v| {
             inside.insert(v.0 as usize);
         });
     }
@@ -77,12 +76,12 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<Plan> {
         }
         let Some(meets) = look.meeting(b, *first).or_else(|| arms.iter().find_map(|a| look.meeting(b, *a))) else { continue };
         let mut reads = vec![];
-        if !loops.contains(l, meets) || meets == header || meets == b || f.blocks[meets].params.is_empty() || !look.formula(c, &[], &mut reads, 0) {
+        if !loops.contains(l, meets) || meets == header || meets == b || f.blocks[meets].params.is_empty() || !look.formula(c, None, &mut reads, 0) {
             continue;
         }
         for a in &arms {
             let (own, args) = if a.block == meets { (&[][..], a.args) } else if look.meeting(b, *a) == Some(meets) { (&f.blocks[a.block].insts[..], look.leaves(a.block)) } else { continue 'blocks };
-            if !f.vals[args].iter().all(|v| look.formula(*v, own, &mut reads, 0)) {
+            if !f.vals[args].iter().all(|v| look.formula(*v, Some(own), &mut reads, 0)) {
                 continue 'blocks;
             }
         }
@@ -110,7 +109,7 @@ struct Look<'a> {
 impl Look<'_> {
     fn meeting(&self, from: Block, arm: Target) -> Option<Block> {
         let bd = &self.f.blocks[arm.block];
-        let light = |i: &InstId| matches!(self.f.insts[*i].op, Inst::Valid(..)) || self.f.insts[*i].op.is_pure() && !self.f.insts[*i].op.may_ub();
+        let light = |i: &InstId| matches!(self.f.insts[*i].op, Inst::Valid(..)) || self.f.insts[*i].count == 1 && self.f.insts[*i].op.is_pure() && !self.f.insts[*i].op.may_ub();
         match bd.term {
             Term::Jump(t) if self.cfg.preds[arm.block] == [from] && bd.params.is_empty() && bd.insts.len() <= MAX_ARM && bd.insts.iter().all(light) => Some(t.block),
             _ => None,
@@ -122,7 +121,7 @@ impl Look<'_> {
             _ => unreachable!(),
         }
     }
-    fn formula(&self, v: Value, own: &[InstId], reads: &mut Vec<usize>, depth: u32) -> bool {
+    fn formula(&self, v: Value, own: Option<&[InstId]>, reads: &mut Vec<usize>, depth: u32) -> bool {
         if let Some(k) = self.params.iter().position(|p| *p == v) {
             reads.push(k);
             return true;
@@ -132,13 +131,27 @@ impl Look<'_> {
         }
         let Def::Inst(i, 0) = self.f.values[v].def else { return false };
         let op = self.f.insts[i].op;
-        if !own.is_empty() && !own.contains(&i) || depth > 6 || !op.is_pure() || op.may_ub() {
+        if own.is_some_and(|o| !o.contains(&i)) || depth > 6 || !op.is_pure() || op.may_ub() {
             return false;
         }
         let mut fine = true;
         self.f.operands(&op, |x| fine &= self.formula(x, own, reads, depth + 1));
         fine
     }
+}
+
+fn needed(f: &Function, arm: Block) -> Vec<InstId> {
+    let mut wanted: Vec<Value> = vec![];
+    f.successors(arm, |t| wanted.extend(&f.vals[t.args]));
+    let mut found: Vec<InstId> = vec![];
+    for &i in f.blocks[arm].insts.iter().rev() {
+        if f.insts[i].results().any(|r| wanted.contains(&r)) {
+            f.operands(&f.insts[i].op, |v| wanted.push(v));
+            found.push(i);
+        }
+    }
+    found.reverse();
+    found
 }
 
 fn apply(f: &mut Function, cfg: &Cfg, plan: &Plan) {
@@ -155,13 +168,9 @@ fn apply(f: &mut Function, cfg: &Cfg, plan: &Plan) {
         let args = if arm.block == plan.meets {
             arm.args
         } else {
-            for k in 0..f.blocks[arm.block].insts.len() {
-                let from = f.blocks[arm.block].insts[k];
+            for from in needed(f, arm.block) {
                 let (node, span) = (f.insts[from], f.spans[from]);
                 let mut op = node.op;
-                if matches!(op, Inst::Valid(..)) || is_leaf(&op) {
-                    continue;
-                }
                 let list = visit_direct(&mut op, |v| *v = now.get(v).copied().unwrap_or(*v));
                 debug_assert!(list.is_none());
                 let ty = f.ty(node.first);
