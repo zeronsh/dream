@@ -66,6 +66,9 @@ impl Project {
         files.sort();
         Ok(files.into_iter().map(|f| (f.clone(), format!("std.{}", f.file_stem().unwrap_or_default().display()))).collect())
     }
+    pub fn reads_std(&self, o: &Options) -> bool {
+        o.check_all || o.check_proofs || self.std.is_some() || std::env::var_os("DREAM_STD").is_some()
+    }
     pub fn cache_directory(&self, o: &Options) -> Option<PathBuf> {
         match &o.cache {
             Cache::Project if self.std.is_some() => None,
@@ -152,8 +155,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
 
     let root = Stamp::of(&project.file);
     let files = project.files(o)?;
-    let from_source = o.check_all || o.check_proofs || project.std.is_some() || std::env::var_os("DREAM_STD").is_some();
-    let library = if from_source { Library::default() } else { timings.phase("std", Library::std)? };
+    let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::std)? };
     let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| o.engine == Engine::Fast || generate::opt_options(o).are_plain()).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
     let ledger = project.modules_root.join("dream.assume");
     let whole = unsafe {

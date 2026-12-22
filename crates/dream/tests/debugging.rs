@@ -52,6 +52,21 @@ fn reports_and_traces_are_as_written() {
 }
 
 #[test]
+fn a_test_of_std_that_fails_is_reported_like_any_other() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("copied_std");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in std::fs::read_dir(cases().join("../../std")).unwrap().map(|f| f.unwrap().path()).filter(|f| f.is_file()) {
+        std::fs::copy(&file, dir.join(file.file_name().unwrap())).unwrap();
+    }
+    let text = std::fs::read_to_string(dir.join("alloc.dream")).unwrap();
+    let test = "\ntest \"wrong\" {\n    provide Alloc = Arena(1.kib)\n    let sum = 1 + 1\n    expect \"{sum}\".to_string().len == 2\n}\n";
+    std::fs::write(dir.join("alloc.dream"), text + test).unwrap();
+    let said = ran(&dir, "test alloc.dream wrong");
+    assert!(said.contains("FAILED wrong") && said.ends_with("0 passed, 1 failed\n--- exit status 1\n"), "{said}");
+}
+
+#[test]
 fn tests_go_on_after_more_crashes_than_there_are_workers() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("crashes");
     std::fs::create_dir_all(&dir).unwrap();
