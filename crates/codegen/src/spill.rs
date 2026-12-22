@@ -32,6 +32,8 @@ pub struct Plan {
 }
 
 const PUSH_AND_POP: f32 = 2.0;
+const MANY_ARMS: usize = 4;
+const SELDOM: f32 = 0.25;
 
 impl Plan {
     pub fn worth_more_registers<M: Machine>(&self, f: &MFunc<M>, left: usize) -> bool {
@@ -270,6 +272,45 @@ impl<M: Machine> Spiller<'_, M> {
         }
     }
 
+    fn seldom_used(&self, header: MBlock) -> Vec<VReg> {
+        let f = self.f;
+        let l = &self.fl.loops[self.fl.loop_of[header] as usize];
+        let known: Vec<VReg> = self.live.at(header).iter().filter(|e| e.dist < LOOP_EXIT).map(|e| e.v).collect();
+        let branches = (l.start..=l.end).map(|b| f.succs[f.blocks[MBlock(b)].succs].len()).max();
+        if known.is_empty() || branches < Some(MANY_ARMS) {
+            return vec![];
+        }
+        let blocks = (l.end - l.start + 1) as usize;
+        let mut used = vec![0.0f32; blocks * known.len()];
+        let mark = |row: &mut [f32], v: VReg, share: f32| {
+            if let Ok(k) = known.binary_search(&v) {
+                row[k] = (row[k] + share).min(1.0);
+            }
+        };
+        for i in (0..blocks).rev() {
+            let b = MBlock(l.start + i as u32);
+            let (rest, later) = used.split_at_mut((i + 1) * known.len());
+            let row = &mut rest[i * known.len()..];
+            for s in &f.succs[f.blocks[b].succs] {
+                for &a in &f.regs[s.args] {
+                    mark(row, a, s.prob);
+                }
+                if s.block > b && s.block.0 <= l.end {
+                    let from = (s.block.0 - b.0 - 1) as usize * known.len();
+                    for (x, y) in row.iter_mut().zip(&later[from..]) {
+                        *x = (*x + s.prob * y).min(1.0);
+                    }
+                }
+            }
+            for i in f.blocks[b].insts.clone() {
+                let ins = &f.insts[i as usize];
+                f.opnds(ins)[ins.ndefs as usize..].iter().for_each(|o| mark(row, o.v, 1.0));
+            }
+        }
+        let first = &used[..known.len()];
+        known.iter().zip(first).filter(|(_, share)| **share < SELDOM).map(|(v, _)| *v).collect()
+    }
+
     fn choose_entry(&mut self, b: MBlock, loop_max: &[[u32; 2]]) -> [Vec<(VReg, u32)>; 2] {
         let f = self.f;
         let mut have: Vec<(VReg, f32)> = vec![];
@@ -298,12 +339,16 @@ impl<M: Machine> Spiller<'_, M> {
             let lm = loop_max[self.fl.loop_of[b] as usize];
             let mut cands: [Vec<(u32, VReg, bool)>; 2] = [vec![], vec![]];
             let mut through: [Vec<(bool, u32, VReg)>; 2] = [vec![], vec![]];
+            let seldom = self.seldom_used(b);
             for (v, dist, param) in first_uses {
                 if dist == NEVER {
                     continue;
                 }
                 let c = f.class(v) as usize;
                 let remat = self.is_remat(v);
+                if !param && seldom.binary_search(&v).is_ok() && (remat || lm[c] > self.k[c]) {
+                    continue;
+                }
                 if dist < LOOP_EXIT {
                     cands[c].push((dist, v, remat));
                 } else if (!remat || f.remat(v).is_some_and(M::worth_keeping)) && (param || share(v) > 0.5) {

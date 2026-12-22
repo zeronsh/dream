@@ -324,3 +324,46 @@ fn held_two_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     }
     h
 }
+
+@noinline
+fn seldom_arm(h: i64, x: i64) -> i64 { if x > 0 { seldom_arm(h ^ x, x / 3) +% h } else { h ^ x } }
+
+fn seldom_arms_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs {
+        match (x >> 40) as u8 {
+            0 => {
+                if x < 0 { h = seldom_arm(h, x) }
+                h = (h ^ x) *% 31
+            }
+            1 => h = seldom_arm((f64.from_bits(x as u64) * 1.25).to_bits() as i64 ^ h, x)
+            2 => h = seldom_arm((f64.from_bits(x as u64) / 7.125).to_bits() as i64 ^ h, x)
+            3 => h = seldom_arm((f64.from_bits(x as u64) + 19.75).to_bits() as i64 ^ h, x)
+            4 => h = seldom_arm((f64.from_bits(x as u64) - 0.875).to_bits() as i64 ^ h, x)
+            5 => h = seldom_arm((f64.from_bits(x as u64) * 13.375).to_bits() as i64 ^ h, x)
+            6 => h = seldom_arm((f64.from_bits(x as u64) + 41.5).to_bits() as i64 ^ h, x)
+            _ => {}
+        }
+    }
+    h
+}
+
+fn seldom_arms_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs {
+        match (x >> 40) as u8 {
+            0 => {
+                if x < 0 { h = seldom_arm(h, x) }
+                h = (h ^ x) *% 31
+            }
+            1 => h = seldom_arm(h ^ 11, x)
+            2 => h = seldom_arm(h +% 23, x)
+            3 => h = seldom_arm(35 -% h, x)
+            4 => h = seldom_arm(h ^ 47, x)
+            5 => h = seldom_arm(h +% 59, x)
+            6 => h = seldom_arm(71 -% h, x)
+            _ => {}
+        }
+    }
+    h
+}
