@@ -395,6 +395,29 @@ impl Kernel<'_> {
         let v = self.b.load(ty, p, off);
         self.vals.push((ty, v));
     }
+    fn look_up(&mut self) {
+        let wholes: Vec<usize> = (0..REGIONS).filter(|k| self.tys[*k].is_int() && self.tys[*k] != Type::B1).collect();
+        if wholes.is_empty() {
+            return self.load();
+        }
+        let from = self.r.pick(&wholes);
+        let (p, off) = self.place(from);
+        let ty = self.tys[from];
+        let v = self.b.load(ty, p, off);
+        let most = self.b.iconst(ty, 63);
+        let v = self.b.bin(BinOp::And, v, most);
+        let at = if ty == Type::I64 { v } else { self.b.cast(CastOp::Zext, Type::I64, v) };
+        if self.traps {
+            let end = if self.r.chance(50) { self.len } else { self.b.i64(63) };
+            let c = self.b.cmp(Cc::Ult, at, end);
+            self.b.emit(Inst::Check(c, TrapCode::Bounds));
+        }
+        let k = self.r.below(REGIONS);
+        let ty = self.tys[k];
+        let p = self.b.addr(self.ptrs[k], at, ty.bytes(), 0);
+        let v = self.b.load(ty, p, 0);
+        self.vals.push((ty, v));
+    }
     fn store(&mut self) {
         let ks: Vec<usize> = (0..REGIONS).filter(|k| self.writes[*k]).collect();
         let k = self.r.pick(&ks);
@@ -672,6 +695,7 @@ impl Kernel<'_> {
     }
     fn statement(&mut self, carried: &[Value]) {
         match self.r.below(16) {
+            0 if self.r.chance(35) => self.look_up(),
             0..=3 => self.load(),
             4 if self.r.chance(60) => self.wide_tree(),
             5 if self.r.chance(50) => self.recur(),

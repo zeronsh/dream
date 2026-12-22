@@ -1100,6 +1100,18 @@ impl<'a> Scev<'a> {
     fn differs(&mut self, l: LoopId, p: &Poly, from: i64) -> bool {
         self.prove(l, Cc::Ne, &p.plus(p.c.wrapping_neg()), &Poly::konst(from.wrapping_sub(p.c)))
     }
+    fn most(&mut self, l: LoopId, p: &Poly, signed: bool) -> i128 {
+        let top = self.poly_range(p, signed).1;
+        let half = i64::MAX as i128;
+        let n = self.n;
+        let Some(shape) = n.shape[l].as_ref().filter(|_| !signed && top > half) else { return top };
+        for &(_, _, count, size) in n.valid.iter().filter(|v| n.cfg.dominates(v.0, shape.pre)) {
+            if let Some(more) = p.sub(&self.poly(count)).and_then(|d| d.as_const()).filter(|d| *d >= 0) {
+                return half / size as i128 + more as i128;
+            }
+        }
+        top
+    }
     pub fn trip_from(&mut self, l: LoopId, cc: Cc, t0: Poly, d: i64, n: Poly, nowrap: bool, prior_exact: bool) -> Option<Trip> {
         let signed = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
         let all = full(Type::I64, signed);
@@ -1122,11 +1134,13 @@ impl<'a> Scev<'a> {
                 t = t.wrapping_add(d);
             }
         }
+        let mut top = if d > 1 || d > 0 && matches!(cc, Cc::Ule | Cc::Sle) { self.most(l, &n, signed) } else { all.1 };
         let (cc, n) = match cc {
             Cc::Ule | Cc::Sle if d > 0 => {
-                if self.poly_range(&n, signed).1 >= all.1 {
+                if top >= all.1 {
                     return None;
                 }
+                top += 1;
                 (if signed { Cc::Slt } else { Cc::Ult }, n.plus(1))
             }
             Cc::Uge | Cc::Sge if d < 0 => {
@@ -1155,7 +1169,7 @@ impl<'a> Scev<'a> {
                 return Some(Trip { num, den: 1, clamp: None, known });
             }
             Cc::Ult | Cc::Slt if d > 0 => {
-                if step > 1 && !nowrap && self.poly_range(&n, signed).1 > all.1 - (step as i128 - 1) {
+                if step > 1 && !nowrap && top > all.1 - (step as i128 - 1) {
                     return None;
                 }
                 n.sub(&t0)?
@@ -1172,7 +1186,7 @@ impl<'a> Scev<'a> {
         let r = self.poly_range(&t0, signed);
         let back_ok = if d > 0 { r.0 - d as i128 >= all.0 } else { r.1 - d as i128 <= all.1 };
         let guarded = back_ok && self.prove(l, cc, &prior, &n);
-        let tail = if d > 0 { self.poly_range(&n, signed).1 <= all.1 - (step as i128 - 1) } else { self.poly_range(&n, signed).0 >= all.0 + (step as i128 - 1) };
+        let tail = if d > 0 { top <= all.1 - (step as i128 - 1) } else { self.poly_range(&n, signed).0 >= all.0 + (step as i128 - 1) };
         let guarded = guarded || (step == 1 || prior_exact || tail) && self.prove(l, cc, &prior, &n);
         if guarded {
             let num = num.plus(step as i64);

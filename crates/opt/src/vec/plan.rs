@@ -123,6 +123,8 @@ pub struct Plan {
     pub resumed: Option<(usize, Cc, Value)>,
     pub cycles: f64,
     pub slim: FxHashMap<Value, super::slim::Slim>,
+    pub single: FxHashSet<Value>,
+    pub late: FxHashSet<InstId>,
 }
 
 impl Plan {
@@ -276,6 +278,8 @@ impl<'a> Planner<'a, '_> {
             resumed: None,
             cycles: 0.0,
             slim: FxHashMap::default(),
+            single: FxHashSet::default(),
+            late: FxHashSet::default(),
         };
         for &(b, e) in &shape.exits {
             if b == counted {
@@ -296,16 +300,53 @@ impl<'a> Planner<'a, '_> {
         p.ahead = !p.bails.is_empty() || !p.flagged.is_empty() || p.reds.iter().any(|r| matches!(r.overflow, Overflow::Magnitude | Overflow::AbsSum));
         if p.ahead {
             let loads: Vec<MemOp> = p.mem.values().filter(|m| m.store.is_none()).copied().collect();
-            for m in loads {
-                if !(m.shape == Shape::Uniform && self.starts_with(&p, &m)) && !self.speculable(&p, &m) {
-                    no!("load {} may not be speculated past an early exit", f.insts[m.inst].first);
-                }
-            }
+            let guarded: Vec<MemOp> = loads.into_iter().filter(|m| !(m.shape == Shape::Uniform && self.starts_with(&p, m)) && !self.speculable(&p, m)).collect();
+            self.behind_bails(&mut p, &guarded)?;
         }
         super::slim::find(self, &mut p);
         p.resumed = self.s.resumption(self.l);
         (p.cycles, p.vf) = cost::choose(self, &p, max_vf.min(self.max_vf))?;
         Some(p)
+    }
+
+    fn behind_bails(&self, p: &mut Plan, guarded: &[MemOp]) -> Option<()> {
+        let f = self.f();
+        let Some(first) = guarded.first() else { return Some(()) };
+        let first = f.insts[first.inst].first;
+        if p.deferred || p.reds.iter().any(|r| !matches!(r.overflow, Overflow::Impossible | Overflow::Bounded)) || !guarded.iter().all(|m| self.unconditional(p, m.block)) {
+            no!("load {first} may not be speculated past an early exit");
+        }
+        let mut after: FxHashSet<Value> = guarded.iter().map(|m| f.insts[m.inst].first).collect();
+        let mut known = 0;
+        while known != after.len() {
+            known = after.len();
+            for &b in &p.blocks {
+                for &i in &f.blocks[b].insts {
+                    let mut needs = false;
+                    f.operands(&f.insts[i].op, |x| needs |= after.contains(&x));
+                    if needs {
+                        after.extend(f.insts[i].results());
+                    }
+                }
+                if b == p.shape.header {
+                    continue;
+                }
+                for (k, x) in f.blocks[b].params.iter().enumerate() {
+                    if self.s.n.cfg.preds[b].iter().any(|q| after.contains(&edge_args(f, *q, b)[k])) {
+                        after.insert(*x);
+                    }
+                }
+            }
+        }
+        let branches = p.blocks.iter().any(|b| matches!(f.blocks[*b].term, Term::Br { cond, .. } if after.contains(&cond)));
+        let carried = edge_args(f, p.shape.latch, p.shape.header).iter().any(|x| after.contains(x));
+        let fails = p.flagged.iter().any(|i| f.insts[*i].results().any(|x| after.contains(&x)));
+        let left = p.live_out.iter().any(|x| matches!(x.1, LiveOut::Last(v) if after.contains(&v)));
+        if branches || carried || fails || left {
+            no!("load {first} is needed before an early exit is decided");
+        }
+        p.late = p.stores.iter().copied().filter(|i| after.contains(&p.mem[i].store.unwrap())).collect();
+        Some(())
     }
 
     fn control(&mut self, p: &mut Plan) {
@@ -992,12 +1033,39 @@ impl<'a> Planner<'a, '_> {
                         Some(d) if self.replicable(p, index) => {
                             p.steps.insert(index, d);
                         }
-                        _ => work.push(index),
+                        _ => match self.loaded_singly(p, index) {
+                            Some(chain) => p.single.extend(chain),
+                            None => work.push(index),
+                        },
                     }
                 }
                 Some(())
             }
             _ => no!("irregular pointer {ptr}"),
+        }
+    }
+
+    fn loaded_singly(&self, p: &Plan, index: Value) -> Option<Vec<Value>> {
+        let f = self.f();
+        let mut chain = vec![index];
+        let mut changed = 0;
+        loop {
+            let v = *chain.last().unwrap();
+            match f.values[v].def {
+                Def::Inst(i, 0) if self.inside(v) => match f.insts[i].op {
+                    Inst::Load(..) => {
+                        let m = p.mem[&i];
+                        return (m.stride != 0 && self.unconditional(p, m.block) && m.ty != Type::B1).then_some(chain);
+                    }
+                    Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, a) if f.ty(a) != Type::B1 => chain.push(a),
+                    Inst::Bin(BinOp::And | BinOp::Add | BinOp::Shl | BinOp::LShr, a, b) if f.as_iconst(b).is_some() && changed == 0 => {
+                        changed += 1;
+                        chain.push(a);
+                    }
+                    _ => return None,
+                },
+                _ => return None,
+            }
         }
     }
 

@@ -10,6 +10,7 @@ use dream_base::{FxHashMap, FxHashSet};
 use dream_cpu::Cpu;
 use dream_ir::cfg::LoopId;
 use dream_ir::*;
+use std::rc::Rc;
 
 const MAX_SIZE: usize = 160;
 const MAX_BLOCKS: usize = 16;
@@ -69,6 +70,27 @@ pub struct Done {
     pub kept: Vec<Block>,
 }
 
+fn surveyed(f: &Function, n: &Rc<Nest>, m: &Module, cpu: &Cpu, wanted: impl Fn(Block) -> bool) -> Vec<(Nested, Option<f64>)> {
+    let mut costs = Costs::new(f, n.clone(), m);
+    let mut s = Scev::new(f, n);
+    let ids: Vec<LoopId> = n.loops.loops.ids().filter(|l| n.shape[*l].as_ref().is_some_and(|x| !x.innermost && wanted(x.header))).collect();
+    let mut alias = Alias::new(f, n, m);
+    ids.into_iter()
+        .filter_map(|l| {
+            alias.depth = n.loops.loops[l].depth;
+            let x = survey(&mut s, &alias, l)?;
+            let base = price(f, n, cpu, &x, &x.blocks.iter().map(|b| (*b, *b)).collect::<Vec<_>>(), &[], |c| costs.cycles(cpu, n.shape[c].as_ref().unwrap().header));
+            Some((x, base))
+        })
+        .collect()
+}
+
+pub fn cycles(f: &mut Function, known: &mut Known, m: &Module, cpu: &Cpu, header: Block) -> Option<f64> {
+    let n = known.nest(f);
+    let (x, base) = surveyed(f, &n, m, cpu, |h| h == header).pop()?;
+    choose(f, &n, cpu, &x, base?, 128).map(|c| c.0)
+}
+
 pub fn run(f: &mut Function, known: &mut Known, m: &Module, cpu: &Cpu) -> Done {
     let mut done = Done { kept: vec![] };
     let mut again: FxHashMap<Block, u32> = FxHashMap::default();
@@ -77,26 +99,13 @@ pub fn run(f: &mut Function, known: &mut Known, m: &Module, cpu: &Cpu) -> Done {
         if n.shape.iter().flatten().all(|x| x.innermost) {
             return done;
         }
-        let nests: Vec<(Nested, Option<f64>)> = {
-            let mut costs = Costs::new(f, n.clone(), m);
-            let mut s = Scev::new(f, &n);
-            let ids: Vec<LoopId> = n.loops.loops.ids().filter(|l| n.shape[*l].as_ref().is_some_and(|x| !x.innermost && (round == 0 || again.contains_key(&x.header)))).collect();
-            let mut alias = Alias::new(f, &n, m);
-            ids.into_iter()
-                .filter_map(|l| {
-                    alias.depth = n.loops.loops[l].depth;
-                    let x = survey(&mut s, &alias, l)?;
-                    let base = price(f, &n, cpu, &x, &x.blocks.iter().map(|b| (*b, *b)).collect::<Vec<_>>(), &[], |c| costs.cycles(cpu, n.shape[c].as_ref().unwrap().header));
-                    Some((x, base))
-                })
-                .collect()
-        };
+        let nests = surveyed(f, &n, m, cpu, |h| round == 0 || again.contains_key(&h));
         let mut changed = false;
         let mut rows = vec![];
         let mut next: FxHashMap<Block, u32> = FxHashMap::default();
         for (x, base) in &nests {
             let most = again.get(&x.shape.header).copied().unwrap_or(128);
-            let Some((mode, vf)) = base.and_then(|b| choose(f, &n, cpu, x, b, most)) else { continue };
+            let Some((_, mode, vf)) = base.and_then(|b| choose(f, &n, cpu, x, b, most)) else { continue };
             let b = Jam::build(f, &n, x, mode, vf).unwrap();
             if vf > 4 && x.trip.known.is_none_or(|k| k % vf as u64 >= 2) {
                 next.insert(x.shape.header, vf / 2);
@@ -151,7 +160,7 @@ fn any() -> bool {
     *ANY
 }
 
-fn choose(f: &mut Function, n: &Nest, cpu: &Cpu, x: &Nested, base: f64, most: u32) -> Option<(Mode, u32)> {
+fn choose(f: &mut Function, n: &Nest, cpu: &Cpu, x: &Nested, base: f64, most: u32) -> Option<(f64, Mode, u32)> {
     let mark = Mark::of(f);
     let mut best: Option<(f64, Mode, u32)> = None;
     for mode in [Mode::Vectors(cpu.vector_width().bytes()), Mode::Copies] {
@@ -197,7 +206,7 @@ fn choose(f: &mut Function, n: &Nest, cpu: &Cpu, x: &Nested, base: f64, most: u3
         eprintln!("outer loop {}: {best:?} against {base:.1}", x.shape.header);
     }
     let (per, mode, vf) = best?;
-    (per < base * WORTH).then_some((mode, vf))
+    (per < base * WORTH).then_some((per, mode, vf))
 }
 
 fn price(f: &Function, n: &Nest, cpu: &Cpu, x: &Nested, blocks: &[(Block, Block)], rows: &[super::tiles::Rows], mut inner: impl FnMut(LoopId) -> Option<f64>) -> Option<f64> {

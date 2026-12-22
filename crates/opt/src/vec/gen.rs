@@ -628,6 +628,7 @@ impl Gen<'_> {
             return x;
         }
         let r = match self.f.def_inst(v) {
+            Some(op) if self.p.single.contains(&v) => self.single(v, op, k),
             Some(Inst::Addr { base, index, scale, disp }) => {
                 let b = self.lane(base, k);
                 let i = if index.is_some() { self.lane(index, k) } else { index };
@@ -652,6 +653,26 @@ impl Gen<'_> {
         };
         self.lanes.insert((v, k), r);
         r
+    }
+    fn single(&mut self, v: Value, op: Inst, k: u32) -> Value {
+        match op {
+            Inst::Load(ty, ..) => {
+                let Def::Inst(i, _) = self.f.values[v].def else { unreachable!() };
+                let m = self.p.mem[&i];
+                let mem = self.mem_flags(&m);
+                let (p, o) = self.part_addr(&m, m.stride * k as i64);
+                self.ins(Inst::Load(ty, p, o, mem))
+            }
+            Inst::Cast(o, to, a) => {
+                let x = self.lane(a, k);
+                self.ins(Inst::Cast(o, to, x))
+            }
+            Inst::Bin(o, a, b) => {
+                let (x, y) = (self.lane(a, k), self.scalar(b));
+                self.ins(Inst::Bin(o, x, y))
+            }
+            op => unreachable!("{op:?} for a single lane"),
+        }
     }
     fn inst_vec(&mut self, i: InstId) -> Parts {
         let op = self.f.insts[i].op;
@@ -1181,8 +1202,10 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         bail.push((w, c));
     }
     for &i in &p.stores {
-        g.stored(p.mem[&i].store.unwrap());
         let m = p.mem[&i];
+        if !p.late.contains(&i) {
+            g.stored(m.store.unwrap());
+        }
         g.block_mask(m.block, m.ty.bytes());
         g.scalar(m.ptr);
     }
@@ -1275,6 +1298,9 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         g.f.blocks[out].term = Term::Jump(Target { block: spre, args });
         g.f.blocks[out].term_span = span;
         latch = rest;
+    }
+    for i in p.stores.iter().filter(|i| p.late.contains(i)) {
+        g.stored(p.mem[i].store.unwrap());
     }
     g.store_all();
 

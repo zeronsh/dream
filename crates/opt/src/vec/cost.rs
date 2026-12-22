@@ -369,6 +369,13 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32)> {
     Some((per, vf))
 }
 
+fn computed(f: &Function, mut v: Value) -> bool {
+    while let Some(Inst::Cast(_, _, a)) = f.def_inst(v) {
+        v = a;
+    }
+    matches!(f.def_inst(v), Some(Inst::Bin(..)))
+}
+
 fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32) -> Work<'a> {
     let mut r = Work::new(cpu);
     r.scalar(Kind::AluImm, 1.0);
@@ -397,8 +404,16 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32) -> Work<'a> {
             }
             Shape::Gather => {
                 r.scalar(if m.store.is_some() { Kind::Store } else { Kind::Load }, vf as f64);
-                r.scalar(Kind::VInsertLane, vf as f64);
-                r.scalar(Kind::VToGpr, 0.5 * vf as f64);
+                let own = 1.0 - m.ty.bytes() as f64 / 16.0;
+                r.scalar(Kind::VShufB, LANE_FROM_MEMORY * own * vf as f64);
+                match f.def_inst(m.ptr) {
+                    Some(Inst::Addr { index, .. }) if p.single.contains(&index) => {
+                        r.scalar(Kind::Load, vf as f64);
+                        r.scalar(Kind::Alu, if computed(f, index) { vf as f64 } else { 0.0 });
+                    }
+                    Some(Inst::Addr { index, .. }) if p.steps.contains_key(&index) => {}
+                    _ => r.scalar(Kind::VExtractLane, vf as f64),
+                }
             }
         }
         if m.store.is_some() && !p.same_mask.contains_key(&m.block) && m.block != p.shape.header {
@@ -465,6 +480,8 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32) -> Work<'a> {
     }
     r
 }
+
+const LANE_FROM_MEMORY: f64 = 1.4;
 
 fn emitted(r: &mut Work, f: &Function, op: &Inst, result: Option<Type>) {
     match *op {

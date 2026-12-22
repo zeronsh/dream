@@ -311,3 +311,13 @@ fn a_nest_of_short_loops_becomes_straight_code() {
     let f = optimized(&m, "product_of_three");
     assert!(f.blocks.iter().all(|b| matches!(b.term, dream_ir::Term::Jump(_) | dream_ir::Term::Ret(_))), "{}", print::function(Some(&m), "product_of_three", &f));
 }
+
+#[test]
+fn elements_found_by_a_checked_index_are_loaded_after_the_check() {
+    let m = parse::parse_module(include_str!("loops/tables.ir")).unwrap();
+    for (name, wanted) in [("gather", true), ("translate", true), ("looked_up_and_counted", true), ("unpacked", true), ("decides_on_a_looked_up_value", false)] {
+        let f = optimized(&m, name);
+        let vectors = f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(f.insts[*i].op, dream_ir::Inst::Store(v, ..) if f.ty(v).is_vector()));
+        assert_eq!(vectors, wanted, "@{name}:\n{}", print::function(Some(&m), name, &f));
+    }
+}

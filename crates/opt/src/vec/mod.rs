@@ -105,12 +105,17 @@ pub fn open_nests(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> boo
         let tried = nests.len();
         if open.iter().any(|o| o.is_some()) {
             let mut closed = Costs::new(f, k.nest(f), m);
-            let mut open = open.into_iter();
-            nests.retain(|x| {
-                let Some(open) = open.next().unwrap() else { return false };
-                let closed: Option<f64> = x.inner.iter().map(|(h, k)| Some(closed.cycles(cpu, *h)? * *k as f64)).sum();
-                closed.is_none_or(|c| open < c)
-            });
+            let better: Vec<Option<f64>> = nests
+                .iter()
+                .zip(open)
+                .map(|(x, open)| {
+                    let open = open?;
+                    let closed: Option<f64> = x.inner.iter().map(|(h, k)| Some(closed.cycles(cpu, *h)? * *k as f64)).sum();
+                    closed.is_none_or(|c| open < c).then_some(open)
+                })
+                .collect();
+            let mut better = better.into_iter();
+            nests.retain(|x| better.next().unwrap().is_some_and(|open| outer::cycles(f, k, m, cpu, x.outer).is_none_or(|rows| open < rows)));
         } else {
             nests.clear();
         }
