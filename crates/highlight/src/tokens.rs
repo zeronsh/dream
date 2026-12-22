@@ -93,7 +93,7 @@ pub fn token(tokens: &[Token], i: usize) -> Mark {
     let previous = if i > 0 { tokens[i - 1].kind } else { Eof };
     match t.kind {
         Ident => return name(&tokens[..i], t, &tokens[i + 1..]),
-        k if k.is_keyword() && previous == Dot => if tokens.get(i + 1).is_some_and(|n| n.kind == LParen) { Class::Method } else { Class::Field },
+        k if k.is_keyword() && previous == Dot && !t.nl => if tokens.get(i + 1).is_some_and(|n| n.kind == LParen) { Class::Method } else { Class::Field },
         k if k.is_keyword() => keyword(k),
         Int if previous == Dot && !t.ws => Class::Field,
         Int | Float => Class::Number,

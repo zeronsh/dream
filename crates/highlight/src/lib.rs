@@ -7,6 +7,7 @@ mod tests;
 mod tokens;
 
 pub use class::{Class, Modifiers, Style};
+pub use tokens::keyword as keyword_class;
 pub use meanings::Meanings;
 pub use print::{ansi, html, json};
 

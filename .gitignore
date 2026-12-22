@@ -3,3 +3,5 @@ target/
 .dream/
 /bench/out/
 perf.data*
+editors/zed/Cargo.lock
+*.vsix
