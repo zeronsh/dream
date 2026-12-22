@@ -1,5 +1,5 @@
 use dream_ast::token::TokenKind;
-use dream_ast::{Ast, ItemKind, Token, UseTree};
+use dream_ast::{Ast, ItemId, ItemKind, Token, UseTree};
 use dream_base::par::par_map;
 use dream_base::{Diag, FileId, FxHashSet, List, SourceMap, Symbol};
 use std::path::{Path, PathBuf};
@@ -45,12 +45,13 @@ pub struct Loaded {
 }
 
 pub struct Loader {
+    pub loaded: Loaded,
+    prelude_imports: Vec<ItemId>,
     root: PathBuf,
     std_override: Option<PathBuf>,
     mentions: Vec<u16>,
     optional: u16,
     requested: FxHashSet<String>,
-    loaded: Loaded,
 }
 
 struct Found {
@@ -110,10 +111,10 @@ impl Loader {
     pub fn new(root: &Path, all_of_std: bool) -> Loader {
         let std_override = std::env::var_os("DREAM_STD").map(PathBuf::from);
         let optional = if all_of_std || std_override.is_some() { 0 } else { (1 << OPTIONAL.len()) - 1 };
-        Loader { root: root.into(), std_override, mentions: mentions_by_symbol(), optional, requested: Default::default(), loaded: Loaded::default() }
+        Loader { root: root.into(), std_override, mentions: mentions_by_symbol(), optional, requested: Default::default(), loaded: Loaded::default(), prelude_imports: vec![] }
     }
 
-    pub fn load(mut self, files: &[(PathBuf, String)], modules: &[String]) -> Result<Loaded, String> {
+    pub fn load(&mut self, files: &[(PathBuf, String)], modules: &[String]) -> Result<(), String> {
         let mut found = vec![];
         for (path, module) in files {
             let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -122,11 +123,21 @@ impl Loader {
         }
         let mut wanted: Vec<Vec<String>> = modules.iter().map(|m| split(m)).collect();
         wanted.push(split(PRELUDE));
+        self.follow(found, wanted)
+    }
+
+    pub fn load_mentioned_by(&mut self, generated: &[&[Token]]) -> Result<(), String> {
+        let needs = generated.iter().fold(0, |all, tokens| all | mentioned(tokens, &self.mentions)) & self.optional;
+        self.optional &= !needs;
+        self.follow(vec![], optional_modules(needs).map(split).collect())
+    }
+
+    fn follow(&mut self, mut found: Vec<(String, Found)>, mut wanted: Vec<Vec<String>>) -> Result<(), String> {
         loop {
             found.extend(self.find(&wanted)?);
             if found.is_empty() {
-                self.forget_unloaded_prelude_imports();
-                return Ok(self.loaded);
+                self.drop_unloaded_prelude_imports();
+                return Ok(());
             }
             wanted = self.parse(std::mem::take(&mut found));
         }
@@ -230,18 +241,20 @@ impl Loader {
         wanted
     }
 
-    fn forget_unloaded_prelude_imports(&mut self) {
+    fn drop_unloaded_prelude_imports(&mut self) {
         let Some(prelude) = self.loaded.sources.files.iter().position(|f| f.module == PRELUDE) else { return };
         let ast = &mut self.loaded.asts[prelude];
+        if self.prelude_imports.is_empty() {
+            self.prelude_imports = ast.root.clone();
+        }
         let absent: Vec<&str> = OPTIONAL.iter().copied().filter(|m| !self.requested.contains(*m)).collect();
-        let mut root = std::mem::take(&mut ast.root);
-        root.retain(|item| {
+        let is_loaded = |item: &ItemId| {
             let ItemKind::Use(tree) = &ast.items[*item].kind else { return true };
             let mut paths = vec![];
             use_path(ast, tree, &mut vec![], &mut paths);
             !paths.iter().any(|p| absent.iter().any(|m| is_within(p, m)))
-        });
-        ast.root = root;
+        };
+        ast.root = self.prelude_imports.iter().copied().filter(is_loaded).collect();
     }
 }
 
@@ -262,6 +275,12 @@ fn mentioned(tokens: &[Token], mentions: &[u16]) -> u16 {
 mod tests {
     use super::*;
 
+    fn load(root: &Path, all_of_std: bool, files: &[(PathBuf, String)], modules: &[String]) -> Loaded {
+        let mut loader = Loader::new(root, all_of_std);
+        loader.load(files, modules).unwrap();
+        loader.loaded
+    }
+
     #[test]
     fn follows_uses_to_files() {
         let dir = std::env::temp_dir().join(format!("dream-modules-{}", std::process::id()));
@@ -271,15 +290,15 @@ mod tests {
         write("util.dream", "use net.http.client.connect\nuse main\n");
         write("net/http.dream", "pub struct Request { a: i32 }\npub fn get() {}\n");
         write("net/http/client.dream", "pub fn connect() {}\n");
-        let load = || {
-            let loaded = Loader::new(&dir, false).load(&[(dir.join("main.dream"), "main".into())], &[]).unwrap();
+        let user_modules = || {
+            let loaded = load(&dir, false, &[(dir.join("main.dream"), "main".into())], &[]);
             let user: Vec<String> = loaded.sources.files.iter().map(|f| f.module.clone()).filter(|m| !m.starts_with("std")).collect();
             assert!(loaded.stamps.iter().any(|s| s.path == dir.join("missing/thing.dream") && s.state.is_none()));
             assert_eq!(loaded.asts.len(), loaded.sources.files.len());
             user
         };
         for _ in 0..20 {
-            assert_eq!(load(), ["main", "net.http", "util", "net.http.client"]);
+            assert_eq!(user_modules(), ["main", "net.http", "util", "net.http.client"]);
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -289,7 +308,7 @@ mod tests {
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let file = std::env::temp_dir().join(format!("dream-std-{}-{n}.dream", std::process::id()));
         std::fs::write(&file, text).unwrap();
-        let loaded = Loader::new(Path::new("."), all_of_std).load(&[(file.clone(), "main".into())], &[]).unwrap();
+        let loaded = load(Path::new("."), all_of_std, &[(file.clone(), "main".into())], &[]);
         std::fs::remove_file(&file).unwrap();
         loaded.sources.files.iter().map(|f| f.module.clone()).filter(|m| m.starts_with("std")).collect()
     }
@@ -330,7 +349,7 @@ mod tests {
     #[test]
     fn every_std_module_checks_alike_with_and_without_the_optional_ones() {
         let errors = |all_of_std: bool, wanted: &[String]| {
-            let loaded = Loader::new(Path::new("."), all_of_std).load(&[], wanted).unwrap();
+            let loaded = load(Path::new("."), all_of_std, &[], wanted);
             let (_, diags) = dream_sema::check(&loaded.asts, &loaded.sources, dream_sema::Options { check_all: true, ..Default::default() });
             let sources = loaded.sources;
             let located = |d: &Diag| (sources.file(sources.file_of(d.span.lo).unwrap()).module.clone(), sources.loc(d.span.lo).map(|l| (l.line, l.col)), d.msg.clone());
@@ -345,5 +364,20 @@ mod tests {
             let expected: Vec<_> = expected.iter().filter(|e| present.contains(&e.0)).cloned().collect();
             assert_eq!(found, expected, "when only {} is wanted", m.name);
         }
+    }
+
+    #[test]
+    fn generated_code_brings_in_prelude_modules() {
+        let mut loader = Loader::new(Path::new("."), false);
+        loader.load(&[], &[]).unwrap();
+        let imports = |l: &Loader| l.loaded.asts[0].root.len();
+        let (files, before) = (loader.loaded.asts.len(), imports(&loader));
+        let mut sources = SourceMap::default();
+        let id = sources.add("generated", "generated", "Map.new()");
+        loader.load_mentioned_by(&[&dream_parse::parse_file(id, sources.file(id)).0.tokens]).unwrap();
+        assert_eq!(loader.loaded.asts.len(), files + 1);
+        assert_eq!(imports(&loader), before + 1);
+        loader.load_mentioned_by(&[]).unwrap();
+        assert_eq!(imports(&loader), before + 1);
     }
 }

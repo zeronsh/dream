@@ -29,10 +29,11 @@ pub struct Options {
     pub fuel: i64,
     pub memory: i64,
     pub record: bool,
+    pub first: usize,
 }
 impl Default for Options {
     fn default() -> Options {
-        Options { fuel: 400_000_000, memory: 1 << 29, record: false }
+        Options { fuel: 400_000_000, memory: 1 << 29, record: false, first: 0 }
     }
 }
 
@@ -56,7 +57,7 @@ pub fn expand(asts: &mut [Ast], sm: &SourceMap) -> Vec<Diag> {
 
 pub fn expand_with(asts: &mut [Ast], sm: &SourceMap, o: Options) -> Expanded {
     let mut out = Expanded::default();
-    let mut work: Vec<FileState> = (0..asts.len()).filter(|i| !asts[*i].sites.is_empty()).map(|i| FileState::first(i as u32, &asts[i])).filter(|s| !s.sites.is_empty()).collect();
+    let mut work: Vec<FileState> = (o.first..asts.len()).filter(|i| !asts[*i].sites.is_empty()).map(|i| FileState::first(i as u32, &asts[i])).filter(|s| !s.sites.is_empty()).collect();
     let mut depth = 0;
     while !work.is_empty() {
         depth += 1;

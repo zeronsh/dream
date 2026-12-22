@@ -100,19 +100,33 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     }
 
     let root = Stamp { path: project.file.clone(), state: FileState::of(&project.file) };
-    let mut loaded = timings.phase("parse", || Loader::new(&project.modules_root, o.check_all).load(&[(project.file.clone(), project.module.clone())], &[]))?;
-    timings.work(loaded.sources.files.iter().map(|f| f.text.lines().count()).sum(), "lines");
-    loaded.stamps.push(root);
+    let mut loader = Loader::new(&project.modules_root, o.check_all);
+    timings.phase("parse", || loader.load(&[(project.file.clone(), project.module.clone())], &[]))?;
+    timings.work(loader.loaded.sources.files.iter().map(|f| f.text.lines().count()).sum(), "lines");
+    loader.loaded.stamps.push(root);
     if o.emit.contains(&Emit::Ast) {
-        println!("{:#?}", loaded.asts[0]);
+        println!("{:#?}", loader.loaded.asts[0]);
     }
-    if diagnostics::report(std::mem::take(&mut loaded.diags), &loaded.sources) {
-        return Ok(Built::Nothing);
+    let mut first = 0;
+    while first < loader.loaded.asts.len() {
+        if diagnostics::report(std::mem::take(&mut loader.loaded.diags), &loader.loaded.sources) {
+            return Ok(Built::Nothing);
+        }
+        let parsed: Vec<usize> = loader.loaded.asts.iter().map(|a| a.tokens.len()).collect();
+        let Loaded { asts, sources, .. } = &mut loader.loaded;
+        let options = dream_expand::Options { first, ..Default::default() };
+        let expanded = timings.phase("expand", || dream_expand::expand_with(asts, sources, options));
+        timings.work(expanded.count, "macros");
+        if diagnostics::report(expanded.diags, sources) {
+            return Ok(Built::Nothing);
+        }
+        first = parsed.len();
+        if expanded.count > 0 {
+            let generated: Vec<Vec<dream_ast::Token>> = asts.iter().zip(parsed).map(|(a, n)| a.tokens[n..].to_vec()).collect();
+            loader.load_mentioned_by(&generated.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
+        }
     }
-    let diags = timings.phase("expand", || dream_expand::expand(&mut loaded.asts, &loaded.sources));
-    if diagnostics::report(diags, &loaded.sources) {
-        return Ok(Built::Nothing);
-    }
+    let mut loaded = loader.loaded;
     if !build_program(o, &mut loaded, &output, timings)? {
         return Ok(Built::Nothing);
     }
