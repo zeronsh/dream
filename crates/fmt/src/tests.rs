@@ -93,6 +93,7 @@ fn spacing() {
     becomes("fn f() {\n    let x = (a\n -b, 7.5\n -2.0)\n    a\n    -b\n}\n", "fn f() {\n    let x = (a - b, 7.5 - 2.0)\n    a\n    -b\n}\n");
     becomes("fn f() { g(|\n| 1, move | | 2) }\n", "fn f() { g(| | 1, move | | 2) }\n");
     stays("fn f() { type(1) + macro(2) }\n");
+    stays("fn f() { g(- |x| x, - || 1, !|x| x, -y) }\n");
     stays("");
     becomes("\n\n", "");
     stays("// only\n");

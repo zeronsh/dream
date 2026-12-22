@@ -218,6 +218,7 @@ pub fn spaced(tokens: [Token], roles: [Role], i: usize) -> bool {
         LParen | LBracket | Dot | Dollar => false
         DotDot | DotDotEq =>
             t.kind.is_keyword() || t.kind == FatArrow || t.kind == Eq || t.kind == LBrace
+        Minus if was == Prefix && (t.kind == Pipe || t.kind == PipePipe) => true
         _ => was != Prefix && was != AngleOpen && was != PipeOpen
     }
 }

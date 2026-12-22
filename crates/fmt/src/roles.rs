@@ -246,6 +246,7 @@ pub fn spaced(toks: &[Token], roles: &[Role], i: usize) -> bool {
         At => was == Role::Word,
         LParen | LBracket | Dot | Dollar => false,
         DotDot | DotDotEq => t.kind.is_keyword() || matches!(t.kind, FatArrow | Eq | LBrace),
+        Minus if was == Role::Prefix && matches!(t.kind, Pipe | PipePipe) => true,
         _ => !matches!(was, Role::Prefix | Role::AngleOpen | Role::PipeOpen),
     }
 }

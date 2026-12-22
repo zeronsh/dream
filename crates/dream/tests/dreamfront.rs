@@ -140,7 +140,7 @@ fn damaged_files_get_the_same_verdict_and_trees() {
     let rounds: usize = std::env::var("DREAM_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(2);
     let files = dream_files();
     let made = par_map(files.len(), 1, |i| {
-        let mut r = Random(0x9e37_79b9_7f4a_7c15 ^ (i as u64 + 1) << 20);
+        let mut r = Random(files[i].bytes().fold(0x9e37_79b9_7f4a_7c15, |h: u64, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) | 1);
         let text = std::fs::read_to_string(repository().join(&files[i])).unwrap();
         (0..rounds).map(|k| (format!("{}.{k}.dream", files[i].replace('/', "_")), damaged(&text, &mut r))).collect::<Vec<_>>()
     });
