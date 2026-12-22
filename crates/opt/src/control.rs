@@ -804,6 +804,7 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
     let f = &mut body.f;
     let mut changed = hoist_common(f, &cfg) | joined;
     let mut consumed = BitSet::new(f.blocks.len());
+    let steering = steering_params(f, &cfg);
     for &b in cfg.rpo.iter().rev() {
         if consumed.contains(b.0 as usize) {
             continue;
@@ -846,6 +847,9 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
                 f.ty(p) == Type::B1 && f.as_iconst(p) == Some(1) && f.as_iconst(q) == Some(0)
             };
             let (conditions, differing): (Vec<usize>, Vec<usize>) = (0..x.args.len()).filter(|k| f.vals[x.args][*k] != f.vals[y.args][*k]).partition(|k| is_condition(f, *k));
+            if differing.iter().any(|k| steers(f, &steering, x.block, *k, 3)) {
+                break;
+            }
             let float = differing.iter().any(|k| !f.ty(f.vals[x.args][*k]).is_gpr());
             let allowed = if hint != Hint::None {
                 cost == 0 && differing.len() <= 1
@@ -875,6 +879,42 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
         }
     }
     Change::cfg(changed)
+}
+
+const HANDLERS: usize = 6;
+const LONGEST_DECODING: usize = 64;
+
+fn steering_params(f: &Function, cfg: &Cfg) -> Vec<Value> {
+    let mut found = vec![];
+    for &b in &cfg.rpo {
+        let Term::Switch { val, cases, .. } = f.blocks[b].term else { continue };
+        if cases.len() < HANDLERS || f.blocks[b].params.is_empty() || f.blocks[b].insts.len() > LONGEST_DECODING {
+            continue;
+        }
+        let mut wanted: Vec<(Value, bool)> = vec![(val, false)];
+        for &i in f.blocks[b].insts.iter().rev() {
+            let node = f.insts[i];
+            let Some(loaded) = wanted.iter().filter(|w| node.results().any(|r| r == w.0)).map(|w| w.1).reduce(|a, b| a | b) else { continue };
+            let loaded = loaded || matches!(node.op, Inst::Load(..));
+            f.operands(&node.op, |v| wanted.push((v, loaded)));
+        }
+        found.extend(f.blocks[b].params.iter().copied().filter(|p| wanted.contains(&(*p, true))));
+    }
+    found
+}
+
+fn steers(f: &Function, steering: &[Value], to: Block, k: usize, hops: u32) -> bool {
+    if steering.is_empty() {
+        return false;
+    }
+    let p = f.blocks[to].params[k];
+    if steering.contains(&p) {
+        return true;
+    }
+    match f.blocks[to].term {
+        Term::Jump(t) if hops > 0 => (0..t.args.len()).any(|n| f.vals[t.args][n] == p && steers(f, steering, t.block, n, hops - 1)),
+        _ => false,
+    }
 }
 
 fn form_switches(body: &mut Body) -> Change {

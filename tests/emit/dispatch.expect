@@ -1,0 +1,3 @@
+== release asm dispatch.run
+count 10 jmp    QWORD PTR [
+lacks cmp    al,

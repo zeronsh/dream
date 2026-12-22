@@ -42,6 +42,9 @@ pub const NONE: u32 = u32::MAX;
 const ALIGN_FREQUENCY: f32 = 2.0;
 const WRAP_FREQUENCY: f32 = 0.95;
 const BACK_EDGE_BONUS: f32 = 1.5;
+const FEWEST_HANDLERS: usize = 4;
+const LONGEST_DISPATCH: usize = 32;
+const MOST_REPEATED: usize = 4096;
 
 pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs) -> Layout {
     let nb = f.blocks.len();
@@ -98,6 +101,7 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
         };
     }
     place_frame(f, fl, &mut nodes, &mut target, needs);
+    repeat_dispatch(f, fl, &mut nodes, &target);
     let mut edges: Vec<(f32, u32, u32)> = vec![];
     for (b, d) in f.blocks.iter_enumerated() {
         let last = &f.insts[d.insts.end as usize - 1];
@@ -113,8 +117,14 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
         }));
     }
     for (i, n) in nodes.iter().enumerate().skip(nb) {
-        if let Terminal::Jump(t) = n.term {
-            edges.push((n.freq, i as u32, t));
+        match (n.term, n.block) {
+            (Terminal::Jump(t), _) => edges.push((n.freq, i as u32, t)),
+            (Terminal::Branch(t, e), Some(b)) => {
+                let s = f.blocks[b].succs.range().start;
+                edges.push((n.freq * f.succs.raw[s].prob, i as u32, t));
+                edges.push((n.freq * f.succs.raw[s + 1].prob, i as u32, e));
+            }
+            _ => {}
         }
     }
     let reached = reachable(&nodes, f, &target);
@@ -227,6 +237,45 @@ fn place_frame<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, targe
             }
             copies[t as usize]
         });
+    }
+}
+
+fn repeat_dispatch<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, target: &[u32]) {
+    let tables: Vec<MBlock> = f.blocks.iter_enumerated().filter(|(b, d)| nodes[b.0 as usize].term == Terminal::Table && fl.depth(*b) > 0 && d.succs.len() >= FEWEST_HANDLERS).map(|(b, _)| b).collect();
+    for table in tables {
+        let above = match fl.preds(table) {
+            [p] if matches!(nodes[p.0.0 as usize].term, Terminal::Branch(t, e) if t != e && (t == table.0 || e == table.0)) => Some(p.0),
+            [_] => continue,
+            _ => None,
+        };
+        let head = above.unwrap_or(table);
+        let size = f.blocks[table].insts.len() + above.map_or(0, |b| f.blocks[b].insts.len());
+        let state = nodes[head.0 as usize].frame;
+        if head.0 == 0 || state == FrameState::Starts || nodes[table.0 as usize].frame != state || size > LONGEST_DISPATCH {
+            continue;
+        }
+        if nodes.iter().filter(|n| n.term == Terminal::Jump(head.0)).count() < FEWEST_HANDLERS {
+            continue;
+        }
+        let reached = reachable(nodes, f, target);
+        let same = |s: FrameState| (s == FrameState::None) == (state == FrameState::None);
+        let from: Vec<usize> = (0..nodes.len()).filter(|i| reached[*i] && nodes[*i].term == Terminal::Jump(head.0) && same(nodes[*i].frame)).collect();
+        if from.len() < FEWEST_HANDLERS || from.len() * size > MOST_REPEATED {
+            continue;
+        }
+        for &i in &from[1..] {
+            let freq = nodes[i].freq;
+            let first = nodes.len() as u32;
+            nodes[i].term = Terminal::Jump(first);
+            nodes.push(Node { freq, ..nodes[head.0 as usize].clone() });
+            if above.is_some() {
+                let to = |t: u32| if t == table.0 { first + 1 } else { t };
+                if let Terminal::Branch(t, e) = nodes[first as usize].term {
+                    nodes[first as usize].term = Terminal::Branch(to(t), to(e));
+                }
+                nodes.push(Node { freq, ..nodes[table.0 as usize].clone() });
+            }
+        }
     }
 }
 

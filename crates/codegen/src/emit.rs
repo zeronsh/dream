@@ -38,6 +38,7 @@ pub struct Emitter<'a, M: Machine> {
     pub indirect: bool,
     pub extra_stack: u32,
     pub notes: M::Notes,
+    tables: Vec<(MBlock, u32)>,
 }
 
 pub trait Emit<M: Machine> {
@@ -46,7 +47,8 @@ pub trait Emit<M: Machine> {
     fn steps(&mut self, steps: &[Step], flags_live: bool);
     fn inst(&mut self, i: &MInst<M>);
     fn branch(&mut self, last: &MInst<M>, t: u32, e: u32, next: Option<u32>);
-    fn table(&mut self, x: Reg, targets: Vec<Label>);
+    fn table(&mut self, targets: Vec<Label>) -> u32;
+    fn jump_through(&mut self, x: Reg, table: u32);
     fn finish(&mut self) -> Code;
 }
 
@@ -75,6 +77,7 @@ where
         indirect: false,
         extra_stack: 0,
         notes: M::Notes::default(),
+        tables: vec![],
     };
     e.begin();
     e.run(&lay);
@@ -193,8 +196,15 @@ where
             }
             Terminal::Table => {
                 let Loc::Reg(x) = a.loc[last().ops as usize] else { unreachable!() };
-                let targets: Vec<Label> = f.blocks[node.block.unwrap()].succs.range().map(|s| self.label(lay.target[s])).collect();
-                self.table(x, targets);
+                let b = node.block.unwrap();
+                let known = self.tables.iter().find(|t| t.0 == b).map(|t| t.1);
+                let table = known.unwrap_or_else(|| {
+                    let targets: Vec<Label> = f.blocks[b].succs.range().map(|s| self.label(lay.target[s])).collect();
+                    let table = self.table(targets);
+                    self.tables.push((b, table));
+                    table
+                });
+                self.jump_through(x, table);
             }
         }
     }

@@ -47,6 +47,10 @@ impl Select<X64> for Isel<'_, X64> {
         self.jcc(Cond::B as u8);
     }
     fn switch_key(&mut self, v: Value, size: u8, x: VReg) {
+        if self.ty(v) == Type::I8 {
+            let s = self.rm(v);
+            return self.movzx(1, x, s);
+        }
         self.sext_to(v, size, x);
     }
     fn is_clean(&self, v: Value, size: u8) -> bool {

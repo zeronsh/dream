@@ -59,6 +59,8 @@ pub trait Select<M: Machine> {
     fn load_callee(&mut self, d: VReg, am: Am);
 }
 
+const FULL_TABLE: usize = 8;
+
 pub struct Isel<'a, M: Machine> {
     pub m: &'a Module,
     pub f: &'a Function,
@@ -998,7 +1000,7 @@ where
         let mut cs: Vec<(i64, Succ)> = vec![];
         let beyond = 64 - ty.scalar_bits();
         for &(k, t) in &f.cases[cases] {
-            let k = k << beyond >> beyond;
+            let k = if ty == Type::I8 { k & 0xff } else { k << beyond >> beyond };
             if cs.iter().any(|c| c.0 == k) && cases.len() <= 64 {
                 continue;
             }
@@ -1014,11 +1016,34 @@ where
         let x = self.gpr();
         let size = alu_size(ty);
         let clean = self.is_clean(val, size);
-        let root = self.switch_tree(x, clean, size, &cs, d);
+        let root = match self.most(val) {
+            Some(most) if cs.len() >= FULL_TABLE && self.loops.depth(b) > 0 && cs[0].0 >= 0 && cs[cs.len() - 1].0 <= most => self.full_table(x, clean, size, &cs, d, most),
+            _ => self.switch_tree(x, clean, size, &cs, d),
+        };
         let mut pre = std::mem::take(&mut self.group);
         self.switch_key(val, size, x);
         self.group.append(&mut pre);
         root
+    }
+
+    fn most(&self, v: Value) -> Option<i64> {
+        let most = match self.def(v) {
+            _ if self.ty(v) == Type::I8 => 255,
+            Some(Inst::Bin(BinOp::And, _, k)) => self.f.as_iconst(k)?,
+            Some(Inst::Cast(CastOp::Zext, _, a)) if self.ty(a) == Type::I8 => 255,
+            _ => return None,
+        };
+        (0..=255).contains(&most).then_some(most)
+    }
+
+    fn full_table(&mut self, x: VReg, clean: bool, size: u8, cs: &[(i64, Succ)], d: Succ, most: i64) -> List<Succ> {
+        let y = self.gpr();
+        let each = 1.0 / (most + 1) as f32;
+        let mut left = cs.iter().peekable();
+        let ts: Vec<Succ> = (0..=most).map(|v| Succ { prob: each, ..left.next_if(|c| c.0 == v).map_or(d, |c| c.1) }).collect();
+        self.less(size, clean, y, x, 0);
+        self.push(MInst::new(M::Op::TABLE, 8), &[], &[Opnd::reg(y)]);
+        self.out.succs.extend(ts)
     }
 
     fn switch_tree(&mut self, x: VReg, clean: bool, size: u8, cs: &[(i64, Succ)], d: Succ) -> List<Succ> {
