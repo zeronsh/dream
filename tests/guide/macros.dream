@@ -18,7 +18,7 @@ macro assert_all(input: Tokens) -> Code
     fails MacroError
 {
     var out = Code.empty
-    for part in input.split(",") {
+    for part in input.parts(",") {
         out = out + quote { if !($part) { return false }; }
     }
     out

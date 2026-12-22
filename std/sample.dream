@@ -225,7 +225,7 @@ comptime fn owned(mut from: Parser) -> Code
     }
     if from.at("[") {
         let part = from.group()?
-        if part.split(";").len == 1 { return quote { Vec<$(part.code())> } }
+        if part.parts(";").len == 1 { return quote { Vec<$(part.code())> } }
         return quote { [$(part.code())] }
     }
     from.ty()?

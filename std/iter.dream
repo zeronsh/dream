@@ -270,6 +270,15 @@ pub trait Iter<T> {
         }
         if rest.next() is Some(_) { Less } else { Equal }
     }
+    fn eq(move self, move other: Iter<T>) -> bool
+        where T: Eq
+    {
+        var rest = move other
+        for x in move self {
+            if !(rest.next() is Some(y) && x == y) { return false }
+        }
+        rest.next() is None
+    }
     fn is_sorted(move self) -> bool
         where T: Ord
     {
@@ -471,6 +480,12 @@ test "ends of iterators" {
     expect (1..5i32).iter().reduce(|a, b| a * b) == Some(24)
     expect (1..4i32).iter().cmp((1..5i32).iter()) is Less &&
         (2..3i32).iter().cmp((1..5i32).iter()) is Greater
+    expect (1..4i32).iter().eq([1, 2, 3].iter()) &&
+        !(1..4i32).iter().eq((1..5i32).iter()) &&
+        !(1..5i32).iter().eq((1..4i32).iter()) &&
+        !(1..4i32).iter().eq([1, 2, 4].iter()) &&
+        "ab cd".words().eq(["ab", "cd"].iter()) &&
+        empty<u8>().eq(empty())
     var seen = 0i32
     expect (1..4i32).iter().inspect(|x| { seen += x }).count() == 3 && seen == 6
     (1..4i32).iter().each(|x| { seen += x * 10 })

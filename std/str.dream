@@ -1,5 +1,6 @@
 use std.alloc.Alloc
 use std.char.is_space_byte
+use std.float.{digits, digits_in, eight_digits}
 use std.hash.{Hash, Hasher}
 use std.intrinsics.{
     ptr_cmp_bytes, ptr_eq_bytes, simd_load, simd_mask, simd_shr, simd_shuffle_bytes, slice_from_raw,
@@ -353,9 +354,7 @@ impl str {
         }
     }
     pub fn char_count(self) -> usize {
-        var n = 0usize
-        for b in self.bytes() { n += (b & 0xc0 != 0x80) as usize }
-        n
+        count_starts(self.bytes())
     }
     pub fn first_char(self) -> Option<char> {
         if self.len == 0 { None } else { Some(decode_char(self.bytes(), 0).0) }
@@ -367,12 +366,7 @@ impl str {
         index == self.len || index < self.len && self[index] & 0xc0 != 0x80
     }
     pub fn first_chars(self, count: usize) -> str {
-        var left = count
-        for (i, _) in self.char_indices() {
-            if left == 0 { return self[..i] }
-            left -= 1
-        }
-        self
+        self[..end_of_chars(self.bytes(), count)]
     }
 
     pub fn split<P: Pattern>(self, separator: P, limit: usize = usize.MAX) -> Iter<str> {
@@ -561,17 +555,17 @@ impl str {
         s
     }
 
-    pub fn to_i8(self) -> Option<i8> { parse_int<i8>(self) }
-    pub fn to_i16(self) -> Option<i16> { parse_int<i16>(self) }
-    pub fn to_i32(self) -> Option<i32> { parse_int<i32>(self) }
-    pub fn to_i64(self) -> Option<i64> { parse_int<i64>(self) }
-    pub fn to_isize(self) -> Option<isize> { parse_int<isize>(self) }
-    pub fn to_u8(self) -> Option<u8> { parse_int<u8>(self) }
-    pub fn to_u16(self) -> Option<u16> { parse_int<u16>(self) }
-    pub fn to_u32(self) -> Option<u32> { parse_int<u32>(self) }
-    pub fn to_u64(self) -> Option<u64> { parse_int<u64>(self) }
-    pub fn to_usize(self) -> Option<usize> { parse_int<usize>(self) }
-    pub fn to_int<T: Int>(self, radix: u32) -> Option<T> { parse_radix<T>(self, radix) }
+    pub fn to_i8(self) -> Option<i8> { parse_int<i8>(self.bytes()) }
+    pub fn to_i16(self) -> Option<i16> { parse_int<i16>(self.bytes()) }
+    pub fn to_i32(self) -> Option<i32> { parse_int<i32>(self.bytes()) }
+    pub fn to_i64(self) -> Option<i64> { parse_int<i64>(self.bytes()) }
+    pub fn to_isize(self) -> Option<isize> { parse_int<isize>(self.bytes()) }
+    pub fn to_u8(self) -> Option<u8> { parse_int<u8>(self.bytes()) }
+    pub fn to_u16(self) -> Option<u16> { parse_int<u16>(self.bytes()) }
+    pub fn to_u32(self) -> Option<u32> { parse_int<u32>(self.bytes()) }
+    pub fn to_u64(self) -> Option<u64> { parse_int<u64>(self.bytes()) }
+    pub fn to_usize(self) -> Option<usize> { parse_int<usize>(self.bytes()) }
+    pub fn to_int<T: Int>(self, radix: u32) -> Option<T> { parse_radix<T>(self.bytes(), radix) }
     pub fn to_char(self) -> Option<char> {
         let c = self.first_char()?
         if c.utf8_len() == self.len { Some(c) } else { None }
@@ -590,26 +584,78 @@ fn without_cr(line: str) -> str {
     if line.len > 0 && line[line.len - 1] == b'\r' { line[..line.len - 1] } else { line }
 }
 
-pub fn parse_int<T: Int>(text: str) -> Option<T> {
-    let b = text.bytes()
-    let negative = b.len > 0 && b[0] == b'-'
-    var i = (b.len > 0 && (b[0] == b'-' || b[0] == b'+')) as usize
-    if i == b.len || b.len - i > 40 { return None }
+pub fn parse_int<T: Int>(text: [u8]) -> Option<T> {
+    let negative = text.len > 0 && text[0] == b'-'
+    let start = (text.len > 0 && (text[0] == b'-' || text[0] == b'+')) as usize
+    let n = text.len - start
+    if n == 0 { return None }
+    if n > 19 { return long_int<T>(text, start, negative) }
+    var at = start
     var x = 0u64
-    while i < b.len {
-        let d = (b[i] -% 48) as u64
-        if d > 9 { return None }
-        if x > 1844674407370955160 {
-            let (scaled, over) = x.overflowing_mul(10)
-            let (next, carry) = scaled.overflowing_add(d)
-            if over || carry { return None }
-            x = next
-        } else {
-            x = x *% 10 +% d
-        }
+    while text.len - at > 8
+        invariant start <= at && at < text.len
+    {
+        x = x *% 100_000_000 +% eight_digits(text, at)?
+        at += 8
+    }
+    fit_int<T>(x *% TENS[text.len - at] +% up_to_eight_digits(text, at)?, negative)
+}
+
+@cold
+fn long_int<T: Int>(text: [u8], start: usize, negative: bool) -> Option<T>
+    requires start <= text.len
+{
+    let (x, end) = long_u64(text, start)?
+    if end != text.len || end - start > 40 { return None }
+    fit_int<T>(x, negative)
+}
+
+const TENS: [u64; 9] = [1, 10, 100, 1000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000]
+
+@inline
+fn up_to_eight_digits(text: [u8], from: usize) -> Option<u64>
+    requires from < text.len && text.len - from <= 8
+{
+    let missing = (8 - (text.len - from)) as u32 * 8
+    let word = text.read_padded(from) << missing
+    digits_in(word | 0x3030_3030_3030_3030 & ((1 << missing) - 1))
+}
+
+pub fn parse_int_prefix<T: Int>(text: [u8]) -> Option<(T, usize)>
+    ensures result is Some((_, end)) implies end <= text.len
+{
+    let negative = text.len > 0 && text[0] == b'-'
+    let start = (text.len > 0 && (text[0] == b'-' || text[0] == b'+')) as usize
+    let (x, end) = leading_u64(text, start)?
+    Some((fit_int<T>(x, negative)?, end))
+}
+
+@inline
+fn leading_u64(b: [u8], from: usize) -> Option<(u64, usize)>
+    requires from <= b.len
+    ensures result is Some((_, end)) implies from < end && end <= b.len
+{
+    let (x, end) = digits(b, from, 0)
+    if end == from { return None }
+    if end - from > 19 { return long_u64(b, from) }
+    Some((x, end))
+}
+
+@cold
+fn long_u64(b: [u8], from: usize) -> Option<(u64, usize)>
+    requires from <= b.len
+    ensures result is Some((_, end)) implies from < end && end <= b.len
+{
+    var x = 0u64
+    var i = from
+    while i < b.len && b[i].is_digit()
+        invariant from <= i && i <= b.len
+    {
+        x = x.checked_mul(10)?.checked_add((b[i] - b'0') as u64)?
         i += 1
     }
-    fit_int<T>(x, negative)
+    if i == from { return None }
+    Some((x, i))
 }
 
 pub fn fit_int<T: Int>(magnitude: u64, negative: bool) -> Option<T> {
@@ -621,13 +667,13 @@ pub fn fit_int<T: Int>(magnitude: u64, negative: bool) -> Option<T> {
     Some(T.wrap_from(magnitude))
 }
 
-fn parse_radix<T: Int>(text: str, radix: u32) -> Option<T> {
-    let negative = text.starts_with('-')
-    let digits = if negative { text[1..] } else { text }
+pub fn parse_radix<T: Int>(text: [u8], radix: u32) -> Option<T> {
+    let negative = text.len > 0 && text[0] == b'-'
+    let digits = text[negative as usize..]
     if digits.len == 0 { return None }
     var x = 0u64
-    for c in digits.chars() {
-        let d = c.digit(radix)? as u64
+    for b in digits {
+        let d = b.digit(radix)? as u64
         x = x.checked_mul(radix as u64)?.checked_add(d)?
     }
     fit_int<T>(x, negative)
@@ -854,26 +900,68 @@ fn check_utf8(b: [u8], from: usize) -> (usize, bool)
 }
 
 pub fn count_byte(b: [u8], wanted: u8) -> usize {
-    let p = slice_ptr(b)
     let same: Simd<u8, 32> = Simd.splat(wanted)
-    let hits = |at: usize| simd_load<u8, 32>(p.add(at)).lanes_eq(same).mask() as u64
+    count_where(b, |v| v.lanes_eq(same), |x| x == wanted)
+}
+
+pub fn count_starts(b: [u8]) -> usize {
+    let (top, second): (Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(0xc0), Simd.splat(0x80))
+    count_where(b, |v| (v & top).lanes_ne(second), |x| x & 0xc0 != 0x80)
+}
+
+@inline
+fn hits_at(b: [u8], at: usize, wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> u64
+    requires at <= b.len && b.len - at >= 32
+{
+    wide(simd_load<u8, 32>(slice_ptr(b).add(at))).mask() as u64
+}
+
+@inline
+fn count_where(b: [u8], wide: fn(Simd<u8, 32>) -> Simd<u8, 32>, single: fn(u8) -> bool) -> usize {
     var n = 0usize
     var i = 0usize
     while b.len - i >= 128
         invariant i <= b.len
     {
-        n +%= (hits(i) | hits(i + 32) << 32).count_ones() as usize +%
-            (hits(i + 64) | hits(i + 96) << 32).count_ones() as usize
+        n +%= (hits_at(b, i, wide) | hits_at(b, i + 32, wide) << 32).count_ones() as usize +%
+            (hits_at(b, i + 64, wide) | hits_at(b, i + 96, wide) << 32).count_ones() as usize
         i += 128
     }
     while b.len - i >= 32
         invariant i <= b.len
     {
-        n +%= hits(i).count_ones() as usize
+        n +%= hits_at(b, i, wide).count_ones() as usize
         i += 32
     }
-    for x in b[i..] { n +%= (x == wanted) as usize }
+    for x in b[i..] { n +%= single(x) as usize }
     n
+}
+
+pub fn end_of_chars(b: [u8], count: usize) -> usize
+    ensures result <= b.len
+{
+    var left = count
+    var i = 0usize
+    while b.len - i >= 32
+        invariant i <= b.len
+    {
+        let here = count_starts(b[i..i + 32])
+        if here > left { break }
+        left -= here
+        i += 32
+    }
+    while i < b.len && b[i] & 0xc0 == 0x80
+        invariant i <= b.len
+    {
+        i += 1
+    }
+    while i < b.len && left > 0
+        invariant i <= b.len
+    {
+        i += decode_char(b, i).1
+        left -= 1
+    }
+    i
 }
 
 impl Clone for str {

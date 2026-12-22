@@ -22,6 +22,28 @@ impl Ordering {
     pub fn then(self, next: Ordering) -> Ordering {
         if self is Equal { next } else { self }
     }
+    @inline
+    pub fn then_with(self, next: once fn() -> Ordering) -> Ordering {
+        if self is Equal { next() } else { self }
+    }
+    @inline
+    fn place(self) -> i8 {
+        match self {
+            Less => -1
+            Equal => 0
+            Greater => 1
+        }
+    }
+}
+
+impl Eq for Ordering {
+    @inline
+    fn eq(self, other: Ordering) -> bool { self.place() == other.place() }
+}
+
+impl Ord for Ordering {
+    @inline
+    fn cmp(self, other: Ordering) -> Ordering { self.place().cmp(other.place()) }
 }
 
 @lang("Eq")
@@ -30,6 +52,27 @@ pub trait Eq {
     @inline
     fn ne(self, other: Self) -> bool {
         !self.eq(other)
+    }
+    @internal
+    fn first_place(self, items: [Self]) -> usize
+        ensures result <= items.len
+    {
+        for i in 0..items.len {
+            if items[i] == self { return i }
+        }
+        items.len
+    }
+    @internal
+    fn every_place(self, items: [Self]) -> Iter<usize> {
+        for i in 0..items.len {
+            if items[i] == self { yield i }
+        }
+    }
+    @internal
+    fn count_places(self, items: [Self]) -> usize {
+        var n = 0usize
+        for x in items { n +%= (x == self) as usize }
+        n
     }
 }
 
@@ -192,6 +235,11 @@ test "orderings" {
     expect 1.cmp(2).reverse() is Greater &&
         1.cmp(1).then(2.cmp(1)) is Greater &&
         1.cmp(2).then(2.cmp(1)) is Less
+    expect 1.cmp(1).then_with(|| 2.cmp(1)) == Greater &&
+        1.cmp(2).then_with(|| panic("not asked")) == Less &&
+        Less < Equal &&
+        max(Less, Greater) == Greater &&
+        "{1.cmp(2):?}" == "Less"
     expect max(3, 4) == 4 &&
         min("a", "b") == "a" &&
         15.clamp(0, 10) == 10 &&

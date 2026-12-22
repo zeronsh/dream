@@ -496,7 +496,7 @@ impl Reader {
     fn as_int<T: Int>(self, n: Number) -> Option<T>
         requires n.end <= self.text.len && self.at <= n.end
     {
-        if !n.exact { return parse_int<T>(str_from_bytes(self.text.bytes()[self.at..n.end])) }
+        if !n.exact { return parse_int<T>(self.text.bytes()[self.at..n.end]) }
         fit_int<T>(n.digits, n.negative)
     }
     pub fn float(mut self) -> f64

@@ -276,7 +276,7 @@ impl [Token] {
     @native
     pub fn locate(self, offset: usize) -> usize
     @native
-    pub fn split(self, separator: str) -> Vec<Tokens>
+    pub fn parts(self, separator: str) -> Vec<Tokens>
 }
 
 impl Parser {

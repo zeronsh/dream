@@ -25,7 +25,7 @@ macro dispatch(input: Tokens) -> Code
         let result = if body.eat("->") { Some(body.ty()?) } else { None }
         let signature = start[..start.len - body.rest().len].code()
         var args: Vec<Code> = []
-        for (i, part) in params.split(",").iter().enumerate() {
+        for (i, part) in params.parts(",").iter().enumerate() {
             var q = Parser(part)
             let changes = q.eat("mut")
             let arg = q.ident()?

@@ -85,6 +85,22 @@ impl u8 {
     pub fn to_upper(self) -> u8 {
         if self -% 97 < 26 { self & 0xdf } else { self }
     }
+    @inline
+    pub fn is_upper(self) -> bool {
+        self -% 65 < 26
+    }
+    @inline
+    pub fn is_lower(self) -> bool {
+        self -% 97 < 26
+    }
+    @inline
+    pub fn is_ascii(self) -> bool {
+        self < 0x80
+    }
+    @inline
+    pub fn digit(self, radix: u32 = 10) -> Option<u32> {
+        (self as char).digit(radix)
+    }
 }
 
 @inline

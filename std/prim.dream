@@ -1,5 +1,7 @@
 use std.alloc.Alloc
 use std.hash.{Hash, Hasher}
+use std.simd.scan
+use std.str.{byte_positions, count_byte}
 use std.traits.{
     Add, BitAnd, BitOr, BitXor, Clone, Copy, Default, Div, Eq, Mul, Neg, Not, Ord, Ordering, Rem,
     Shl, Shr, Sub
@@ -260,6 +262,14 @@ impl Eq for u8 {
     fn eq(self, other: u8) -> bool { self == other }
     @inline
     fn ne(self, other: u8) -> bool { self != other }
+    fn first_place(self, items: [u8]) -> usize {
+        let all: Simd<u8, 32> = Simd.splat(self)
+        scan(items, 0, |v| v.lanes_eq(all), |b| b == self)
+    }
+    fn every_place(self, items: [u8]) -> Iter<usize> {
+        for i in byte_positions(items, self) { yield i }
+    }
+    fn count_places(self, items: [u8]) -> usize { count_byte(items, self) }
 }
 
 impl Ord for u8 {

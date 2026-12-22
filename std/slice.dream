@@ -2,8 +2,8 @@ use std.alloc.Alloc
 use std.hash.{Hash, Hasher}
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, int_to_ptr, is_copy, loose_cast, mut_slice_from_raw,
-    ptr_cmp_bytes, ptr_eq_bytes, prefetch, ptr_cast, ptr_to_int, size_of, slice_from_raw,
-    slice_ptr, zeroed
+    ptr_cmp_bytes, ptr_eq_bytes, prefetch, ptr_cast, ptr_to_int, size_of, slice_from_raw, slice_ptr,
+    zeroed
 }
 use std.mem.Plain
 use std.num.Int
@@ -97,22 +97,53 @@ impl<T> [T] {
         }
         yield self[start..]
     }
+    pub fn split(self, separator: T, limit: usize = usize.MAX) -> Iter<[T]>
+        where T: Eq
+    {
+        var start = 0usize
+        var left = limit
+        for i in separator.every_place(self) {
+            if left <= 1 { break }
+            yield self[start..i]
+            start = i + 1
+            left -= 1
+        }
+        yield self[start..]
+    }
+    pub fn split_once(self, separator: T) -> Option<([T], [T])>
+        where T: Eq
+    {
+        let i = self.find(separator)?
+        Some((self[..i], self[i + 1..]))
+    }
+    pub fn rsplit_once(self, separator: T) -> Option<([T], [T])>
+        where T: Eq
+    {
+        let i = self.rfind(separator)?
+        Some((self[..i], self[i + 1..]))
+    }
+    pub fn strip_prefix(self, prefix: [T]) -> Option<[T]>
+        where T: Eq
+    {
+        if self.starts_with(prefix) { Some(self[prefix.len..]) } else { None }
+    }
+    pub fn strip_suffix(self, suffix: [T]) -> Option<[T]>
+        where T: Eq
+    {
+        if self.ends_with(suffix) { Some(self[..self.len - suffix.len]) } else { None }
+    }
     pub fn contains(self, wanted: T) -> bool
         where T: Eq
     {
-        for x in self {
-            if x == wanted { return true }
-        }
-        false
+        wanted.first_place(self) < self.len
     }
+    @inline
     pub fn find(self, wanted: T) -> Option<usize>
         where T: Eq
         ensures result is Some(i) implies i < self.len
     {
-        for i in 0..self.len {
-            if self[i] == wanted { return Some(i) }
-        }
-        None
+        let i = wanted.first_place(self)
+        if i < self.len { Some(i) } else { None }
     }
     pub fn rfind(self, wanted: T) -> Option<usize>
         where T: Eq
@@ -130,9 +161,7 @@ impl<T> [T] {
     pub fn count(self, wanted: T) -> usize
         where T: Eq
     {
-        var n = 0usize
-        for x in self { n +%= (x == wanted) as usize }
-        n
+        wanted.count_places(self)
     }
     pub fn starts_with(self, prefix: [T]) -> bool
         where T: Eq
@@ -290,12 +319,21 @@ impl [u8] {
     }
 }
 
-@cold
+@inline
 fn last_bytes(bytes: [u8], at: usize) -> u64 {
     if at >= bytes.len { return 0 }
-    var word = 0u64
-    for i in at..bytes.len { word = word | (bytes[i] as u64) <<% ((i - at) * 8) as u32 }
-    word
+    let n = bytes.len - at
+    if n >= 4 {
+        if n >= 8 { return bytes.read<u64>(at) }
+        let (low, high) = (bytes.read<u32>(at) as u64, bytes.read<u32>(bytes.len - 4) as u64)
+        return low | high << (n - 4) * 8
+    }
+    let (first, middle, last) = (
+        bytes[at] as u64,
+        bytes[at + n / 2] as u64,
+        bytes[bytes.len - 1] as u64
+    )
+    first | middle << n / 2 * 8 | last << (n - 1) * 8
 }
 
 impl<T> Clone for [T] {
@@ -438,6 +476,51 @@ test "slice pieces" {
     var copies = names.clone_all()
     copies[0].push_str("y")
     expect copies[0] == "xy" && names[0] == "x"
+}
+
+test "slices split at a value" {
+    let xs = [1, 0, 2, 3, 0, 0i32]
+    expect xs.split(0).collect() == [[1], [2, 3], [], []] &&
+        xs.split(0, 2).collect() == [[1], [2, 3, 0, 0]] &&
+        xs.split(9).collect() == [xs] &&
+        xs[..0].split(1).count() == 1
+    expect xs.split_once(0) == Some(([1], [2, 3, 0, 0])) &&
+        xs.rsplit_once(0) == Some(([1, 0, 2, 3, 0], [])) &&
+        xs.split_once(7) == None
+    expect xs.strip_prefix([1, 0]) == Some([2, 3, 0, 0]) &&
+        xs.strip_suffix([0, 0]) == Some([1, 0, 2, 3]) &&
+        xs.strip_prefix([2]) == None &&
+        xs[..1].strip_suffix(xs) == None
+}
+
+test "bytes are found like other values" {
+    for size in 0..200usize {
+        var bytes: Vec<u8> = [b'x'; size]
+        for i in 0..size { if i * i % 7 == 3 || i % 31 == 30 { bytes[i] = b',' } }
+        let places = (0..size).iter().filter(|i| bytes[i] == b',').collect()
+        expect bytes.find(b',') == places.first() &&
+            bytes.contains(b',') == (places.len > 0) &&
+            bytes.count(b',') == places.len &&
+            bytes.rfind(b',') == places.last()
+        let parts = bytes.split(b',').collect()
+        expect parts.len == places.len + 1 && !parts.iter().any(|p| p.contains(b','))
+        expect parts.iter().map(|p| p.len + 1).sum() == size + 1
+    }
+}
+
+test "words at the end of bytes" {
+    let bytes = [1, 2, 3, 4, 5, 6, 7, 8, 9u8]
+    for from in 0..10usize {
+        for to in from..10usize {
+            for at in 0..12usize {
+                var word = 0u64
+                for i in 0..8usize {
+                    if at + i < to - from { word = word | (bytes[from + at + i] as u64) << i * 8 }
+                }
+                expect bytes[from..to].read_padded(at) == word
+            }
+        }
+    }
 }
 
 test "moving inside a slice" {

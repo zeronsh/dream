@@ -65,7 +65,7 @@ pub macro route(args: Tokens, item: Item) -> Code
 pub macro routes(input: Tokens) -> Code
     fails MacroError
 {
-    let given = input.split(",")
+    let given = input.parts(",")
     let (request, reply, unreadable) = (given[0], given[1], given[2])
     var all: Vec<Route> = []
     var shapes: Vec<String> = []

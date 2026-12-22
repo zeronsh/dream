@@ -77,7 +77,7 @@ fn a_table_of_marked_functions_follows_every_change_of_the_modules_it_lists() {
     };
     write(
         "web/route.dream",
-        "pub macro route(args: Tokens, item: Item) -> Code { Code.empty() }\n\npub macro answers(input: Tokens) -> Code\n    fails MacroError\n{\n    var arms: Vec<Code> = []\n    for name in input.split(\",\") {\n        let m = Module.named(name.raw()) else { fail MacroError { msg: \"there is no such module\", span: name.span() } }\n        for h in m.marked(\"route\") {\n            arms.push(quote { $(h.attr(\"route\").unwrap().args.code()) => $(h.path)(), })\n        }\n    }\n    quote { fn answer(path: str) -> i64 { match path { $arms _ => -1 } } }\n}\n",
+        "pub macro route(args: Tokens, item: Item) -> Code { Code.empty() }\n\npub macro answers(input: Tokens) -> Code\n    fails MacroError\n{\n    var arms: Vec<Code> = []\n    for name in input.parts(\",\") {\n        let m = Module.named(name.raw()) else { fail MacroError { msg: \"there is no such module\", span: name.span() } }\n        for h in m.marked(\"route\") {\n            arms.push(quote { $(h.attr(\"route\").unwrap().args.code()) => $(h.path)(), })\n        }\n    }\n    quote { fn answer(path: str) -> i64 { match path { $arms _ => -1 } } }\n}\n",
     );
     let books = |body: &str| format!("use web.route\n\nfn seven() -> i64 {{ 7 }}\n\n@web.route.route(\"/books\")\npub fn all() -> i64 {{ seven() }}\n{body}");
     write("books.dream", &books(""));

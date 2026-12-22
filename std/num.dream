@@ -6,7 +6,8 @@ use std.intrinsics.{
 }
 use std.option.Option
 use std.traits.{
-    Add, BitAnd, BitOr, BitXor, Copy, Default, Div, Eq, Mul, Neg, Not, Ord, Rem, Shl, Shr, Sub
+    Add, BitAnd, BitOr, BitXor, Copy, Default, Div, Eq, Mul, Neg, Not, Ord, Ordering, Rem, Shl, Shr,
+    Sub
 }
 
 pub trait Num: Copy + Eq + Ord + Default + Add + Sub + Mul + Div + Rem {
@@ -110,6 +111,12 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     fn overflowing_mul(self, other: Self) -> (Self, bool) {
         mul_overflow(self, other)
     }
+    @inline
+    fn saturating_mul(self, other: Self) -> Self {
+        let (x, over) = mul_overflow(self, other)
+        if !over { return x }
+        if self.is_negative() == other.is_negative() { Self.max_value() } else { Self.min_value() }
+    }
     fn pow(self, exponent: u32) -> Self {
         var base = self
         var left = exponent
@@ -138,6 +145,18 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     fn rem_floor(self, other: Self) -> Self {
         let r = self % other
         if r != Self.from_int(0) && r.is_negative() != other.is_negative() { r + other } else { r }
+    }
+    @inline
+    fn div_euclid(self, other: Self) -> Self {
+        let q = self / other
+        if !(self % other).is_negative() { return q }
+        if other.is_negative() { q + Self.from_int(1) } else { q - Self.from_int(1) }
+    }
+    @inline
+    fn rem_euclid(self, other: Self) -> Self {
+        let r = self % other
+        if !r.is_negative() { return r }
+        if other.is_negative() { r - other } else { r + other }
     }
     @inline
     fn div_ceil(self, other: Self) -> Self {
@@ -209,6 +228,17 @@ pub trait Float: Num + Neg {
     fn fract(self) -> Self {
         self - prim_trunc(self)
     }
+    @inline
+    fn div_euclid(self, other: Self) -> Self {
+        let q = prim_trunc(self / other)
+        if !(self % other < Self.from_int(0)) { return q }
+        if other > Self.from_int(0) { q - Self.from_int(1) } else { q + Self.from_int(1) }
+    }
+    @inline
+    fn rem_euclid(self, other: Self) -> Self {
+        let r = self % other
+        if r < Self.from_int(0) { r + prim_abs(other) } else { r }
+    }
 }
 
 pub fn gcd(a: u64, b: u64) -> u64 {
@@ -248,6 +278,10 @@ impl f32 {
         float_from_bits<u32, f32>(bits)
     }
     @inline
+    pub fn total_cmp(self, other: f32) -> Ordering {
+        total_place(self.to_bits() as i32).cmp(total_place(other.to_bits() as i32))
+    }
+    @inline
     pub fn is_finite(self) -> bool {
         self.to_bits() & 0x7f80_0000 != 0x7f80_0000
     }
@@ -271,9 +305,18 @@ impl f64 {
         float_from_bits<u64, f64>(bits)
     }
     @inline
+    pub fn total_cmp(self, other: f64) -> Ordering {
+        total_place(self.to_bits() as i64).cmp(total_place(other.to_bits() as i64))
+    }
+    @inline
     pub fn is_finite(self) -> bool {
         self.to_bits() & 0x7ff0_0000_0000_0000 != 0x7ff0_0000_0000_0000
     }
+}
+
+@inline
+fn total_place<T: Int>(bits: T) -> T {
+    if bits.is_negative() { T.min_value() ^ ~bits } else { bits }
 }
 
 impl Num for f32 { @inline fn from_int(value: i64) -> f32 { value as f32 } }
@@ -315,6 +358,18 @@ impl i16 {
     pub const MAX: i16 = 0x7fff
     pub const BITS: u32 = 16
     @inline
+    pub fn to_be_bytes(self) -> [u8; 2] { self.swap_bytes().to_le_bytes() }
+    @inline
+    pub fn to_le_bytes(self) -> [u8; 2] {
+        var bytes = [0u8; 2]
+        bytes.write(0, self)
+        bytes
+    }
+    @inline
+    pub fn from_be_bytes(bytes: [u8; 2]) -> i16 { bytes.read_be<i16>(0) }
+    @inline
+    pub fn from_le_bytes(bytes: [u8; 2]) -> i16 { bytes.read<i16>(0) }
+    @inline
     pub fn abs(self) -> i16 { if self < 0 { -self } else { self } }
     @inline
     pub fn signum(self) -> i16 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
@@ -343,6 +398,18 @@ impl i32 {
     pub const MIN: i32 = -0x7fffffff - 1
     pub const MAX: i32 = 0x7fffffff
     pub const BITS: u32 = 32
+    @inline
+    pub fn to_be_bytes(self) -> [u8; 4] { self.swap_bytes().to_le_bytes() }
+    @inline
+    pub fn to_le_bytes(self) -> [u8; 4] {
+        var bytes = [0u8; 4]
+        bytes.write(0, self)
+        bytes
+    }
+    @inline
+    pub fn from_be_bytes(bytes: [u8; 4]) -> i32 { bytes.read_be<i32>(0) }
+    @inline
+    pub fn from_le_bytes(bytes: [u8; 4]) -> i32 { bytes.read<i32>(0) }
     @inline
     pub fn abs(self) -> i32 { if self < 0 { -self } else { self } }
     @inline
@@ -373,6 +440,18 @@ impl i64 {
     pub const MAX: i64 = 0x7fffffffffffffff
     pub const BITS: u32 = 64
     @inline
+    pub fn to_be_bytes(self) -> [u8; 8] { self.swap_bytes().to_le_bytes() }
+    @inline
+    pub fn to_le_bytes(self) -> [u8; 8] {
+        var bytes = [0u8; 8]
+        bytes.write(0, self)
+        bytes
+    }
+    @inline
+    pub fn from_be_bytes(bytes: [u8; 8]) -> i64 { bytes.read_be<i64>(0) }
+    @inline
+    pub fn from_le_bytes(bytes: [u8; 8]) -> i64 { bytes.read<i64>(0) }
+    @inline
     pub fn abs(self) -> i64 { if self < 0 { -self } else { self } }
     @inline
     pub fn signum(self) -> i64 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
@@ -401,6 +480,18 @@ impl isize {
     pub const MIN: isize = -0x7fffffffffffffff - 1
     pub const MAX: isize = 0x7fffffffffffffff
     pub const BITS: u32 = 64
+    @inline
+    pub fn to_be_bytes(self) -> [u8; 8] { self.swap_bytes().to_le_bytes() }
+    @inline
+    pub fn to_le_bytes(self) -> [u8; 8] {
+        var bytes = [0u8; 8]
+        bytes.write(0, self)
+        bytes
+    }
+    @inline
+    pub fn from_be_bytes(bytes: [u8; 8]) -> isize { bytes.read_be<isize>(0) }
+    @inline
+    pub fn from_le_bytes(bytes: [u8; 8]) -> isize { bytes.read<isize>(0) }
     @inline
     pub fn abs(self) -> isize { if self < 0 { -self } else { self } }
     @inline
@@ -467,6 +558,18 @@ impl u16 {
     pub const MAX: u16 = 0xffff
     pub const BITS: u32 = 16
     @inline
+    pub fn to_be_bytes(self) -> [u8; 2] { self.swap_bytes().to_le_bytes() }
+    @inline
+    pub fn to_le_bytes(self) -> [u8; 2] {
+        var bytes = [0u8; 2]
+        bytes.write(0, self)
+        bytes
+    }
+    @inline
+    pub fn from_be_bytes(bytes: [u8; 2]) -> u16 { bytes.read_be<u16>(0) }
+    @inline
+    pub fn from_le_bytes(bytes: [u8; 2]) -> u16 { bytes.read<u16>(0) }
+    @inline
     pub fn div_ceil(self, by: u16) -> u16 { self / by + (self % by != 0) as u16 }
     @inline
     pub fn next_multiple_of(self, step: u16) -> u16 {
@@ -502,6 +605,18 @@ impl u32 {
     pub const MIN: u32 = 0
     pub const MAX: u32 = 0xffffffff
     pub const BITS: u32 = 32
+    @inline
+    pub fn to_be_bytes(self) -> [u8; 4] { self.swap_bytes().to_le_bytes() }
+    @inline
+    pub fn to_le_bytes(self) -> [u8; 4] {
+        var bytes = [0u8; 4]
+        bytes.write(0, self)
+        bytes
+    }
+    @inline
+    pub fn from_be_bytes(bytes: [u8; 4]) -> u32 { bytes.read_be<u32>(0) }
+    @inline
+    pub fn from_le_bytes(bytes: [u8; 4]) -> u32 { bytes.read<u32>(0) }
     @inline
     pub fn div_ceil(self, by: u32) -> u32 { self / by + (self % by != 0) as u32 }
     @inline
@@ -539,6 +654,18 @@ impl u64 {
     pub const MAX: u64 = 0xffffffffffffffff
     pub const BITS: u32 = 64
     @inline
+    pub fn to_be_bytes(self) -> [u8; 8] { self.swap_bytes().to_le_bytes() }
+    @inline
+    pub fn to_le_bytes(self) -> [u8; 8] {
+        var bytes = [0u8; 8]
+        bytes.write(0, self)
+        bytes
+    }
+    @inline
+    pub fn from_be_bytes(bytes: [u8; 8]) -> u64 { bytes.read_be<u64>(0) }
+    @inline
+    pub fn from_le_bytes(bytes: [u8; 8]) -> u64 { bytes.read<u64>(0) }
+    @inline
     pub fn div_ceil(self, by: u64) -> u64 { self / by + (self % by != 0) as u64 }
     @inline
     pub fn next_multiple_of(self, step: u64) -> u64 {
@@ -574,6 +701,18 @@ impl usize {
     pub const MIN: usize = 0
     pub const MAX: usize = 0xffffffffffffffff
     pub const BITS: u32 = 64
+    @inline
+    pub fn to_be_bytes(self) -> [u8; 8] { self.swap_bytes().to_le_bytes() }
+    @inline
+    pub fn to_le_bytes(self) -> [u8; 8] {
+        var bytes = [0u8; 8]
+        bytes.write(0, self)
+        bytes
+    }
+    @inline
+    pub fn from_be_bytes(bytes: [u8; 8]) -> usize { bytes.read_be<usize>(0) }
+    @inline
+    pub fn from_le_bytes(bytes: [u8; 8]) -> usize { bytes.read<usize>(0) }
     @inline
     pub fn div_ceil(self, by: usize) -> usize { self / by + (self % by != 0) as usize }
     @inline
@@ -737,4 +876,63 @@ test "floats" {
     expect 1.0f64.to_bits() == 0x3ff0_0000_0000_0000 &&
         f32.from_bits(0x3f80_0000) == 1.0 &&
         1.0 + f64.EPSILON > 1.0
+}
+
+test "whole and rest never below zero" {
+    for (a, b, q, r) in [
+        (7i32, 3i32, 2, 1),
+        (-7, 3, -3, 2),
+        (7, -3, -2, 1),
+        (-7, -3, 3, 2),
+        (-6, 3, -2, 0),
+        (i32.MIN, i32.MAX, -2, i32.MAX - 1),
+        (i32.MIN, i32.MIN, 1, 0)
+    ] {
+        expect a.div_euclid(b) == q && a.rem_euclid(b) == r && q *% b +% r == a
+        let (x, y) = (a as f64, b as f64)
+        expect x.div_euclid(y) == q as f64 && x.rem_euclid(y) == r as f64
+    }
+    expect 7u8.div_euclid(3) == 2 && 7u8.rem_euclid(3) == 1 && (-0.5f32).rem_euclid(2.0) == 1.5
+    expect 1.0.rem_euclid(0.0).is_nan() && 5.0.rem_euclid(f64.INFINITY) == 5.0
+}
+
+test "products that stop at the edge" {
+    expect 200u8.saturating_mul(2) == 255 &&
+        (-100i8).saturating_mul(2) == -128 &&
+        (-100i8).saturating_mul(-2) == 127 &&
+        usize.MAX.saturating_mul(8) == usize.MAX &&
+        i64.MIN.saturating_mul(-1) == i64.MAX &&
+        i64.MIN.saturating_mul(1) == i64.MIN &&
+        12u32.saturating_mul(12) == 144
+}
+
+test "numbers as bytes" {
+    expect 0x0102u16.to_be_bytes() == [1, 2] && 0x0102u16.to_le_bytes() == [2, 1]
+    expect 0x0102_0304_0506_0708u64.to_be_bytes() == [1, 2, 3, 4, 5, 6, 7, 8] &&
+        (-2i32).to_be_bytes() == [0xff, 0xff, 0xff, 0xfe] &&
+        i32.from_be_bytes([0xff, 0xff, 0xff, 0xfe]) == -2 &&
+        i64.from_le_bytes(i64.MIN.to_le_bytes()) == i64.MIN &&
+        usize.from_be_bytes([0, 0, 0, 0, 0, 0, 1, 0]) == 256
+}
+
+test "every float has its place" {
+    let floats = [
+        f64.from_bits(u64.MAX),
+        -f64.INFINITY,
+        f64.MIN,
+        -1.0,
+        -5e-324,
+        -0.0,
+        0.0,
+        5e-324,
+        1.0,
+        f64.MAX,
+        f64.INFINITY,
+        f64.NAN,
+        f64.from_bits(0x7fff_ffff_ffff_ffff)
+    ]
+    for (i, a) in floats.iter().enumerate() {
+        for (j, b) in floats.iter().enumerate() { expect a.total_cmp(b) == i.cmp(j) }
+    }
+    expect (-0.0f32).total_cmp(0.0) == Less && f32.NAN.total_cmp(f32.INFINITY) == Greater
 }

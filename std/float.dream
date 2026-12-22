@@ -1,5 +1,5 @@
 use std.fmt.{Align, Debug, Display, Fmt, Spec, digit_count, put_digits, write_u64, zero_fill}
-use std.intrinsics.{int_to_ptr, mul_wide, ptr_cast, ptr_set, slice_ptr}
+use std.intrinsics.{int_to_ptr, mul_wide, ptr_set, slice_ptr}
 use std.option.Option
 use std.pow10.{HIGHEST, LOWEST, POWERS_OF_FIVE}
 
@@ -745,10 +745,14 @@ pub fn digits(b: [u8], from: usize, start: u64) -> (u64, usize)
 }
 
 @inline
-fn eight_digits(b: [u8], i: usize) -> Option<u64>
+pub fn eight_digits(b: [u8], i: usize) -> Option<u64>
     requires i < b.len && b.len - i >= 8
 {
-    let x = ptr_cast<u8, u64>(slice_ptr(b).add(i)).load()
+    digits_in(b.read<u64>(i))
+}
+
+@inline
+pub fn digits_in(x: u64) -> Option<u64> {
     let high = 0xf0f0_f0f0_f0f0_f0f0u64
     if x & high | ((x +% 0x0606_0606_0606_0606) & high) >> 4 != 0x3333_3333_3333_3333 {
         return None
@@ -778,6 +782,7 @@ pub fn more_digits(b: [u8], from: usize, start: u64) -> (u64, usize)
 
 fn scan_number(b: [u8], from: usize) -> Option<Number>
     requires from <= b.len
+    ensures result is Some(n) implies from <= n.end && n.end <= b.len
 {
     var first = from
     let negative = first < b.len && b[first] == b'-'
@@ -830,6 +835,7 @@ fn scan_exponent(b: [u8], last: usize) -> (i64, usize)
 @cold
 fn scan_long_number(b: [u8], first: usize, negative: bool) -> Option<Number>
     requires first <= b.len
+    ensures result is Some(n) implies first <= n.end && n.end <= b.len
 {
     var i = first
     var digits = 0u64
@@ -935,6 +941,7 @@ fn to_double(b: [u8], n: Number) -> f64 {
 
 pub fn parse_f64_prefix(b: [u8], from: usize) -> Option<(f64, usize)>
     requires from <= b.len
+    ensures result is Some((_, end)) implies from <= end && end <= b.len
 {
     let n = scan_number(b, from)?
     Some((to_double(b, n), n.end))
@@ -953,32 +960,34 @@ pub fn f64_from_decimal(digits: u64, exponent: i64, negative: bool) -> f64 {
     f64.from_bits(nearest(digits, exponent, DOUBLE).bits(DOUBLE) | negative as u64 << 63)
 }
 
-fn special(text: str) -> Option<f64> {
-    let negative = text.starts_with('-')
-    let name = if negative || text.starts_with('+') { text[1..] } else { text }
-    if name.eq_ignore_case("inf") || name.eq_ignore_case("infinity") {
+fn special(text: [u8]) -> Option<f64> {
+    let negative = text.len > 0 && text[0] == b'-'
+    let name = text[(negative || text.len > 0 && text[0] == b'+') as usize..]
+    if name.eq_ignore_case(b"inf") || name.eq_ignore_case(b"infinity") {
         return Some(if negative { -f64.INFINITY } else { f64.INFINITY })
     }
-    if name.eq_ignore_case("nan") { return Some(f64.NAN) }
+    if name.eq_ignore_case(b"nan") { return Some(f64.NAN) }
     None
 }
 
+pub fn parse_f64(b: [u8]) -> Option<f64> {
+    let Some(n) = scan_number(b, 0) else { return special(b) }
+    if n.end != b.len { return None }
+    Some(to_double(b, n))
+}
+
+pub fn parse_f32(b: [u8]) -> Option<f32> {
+    let Some(n) = scan_number(b, 0) else {
+        let x = special(b)?
+        return Some(x as f32)
+    }
+    if n.end != b.len { return None }
+    Some(f32.from_bits(assemble(b, n, SINGLE) as u32 | n.negative as u32 << 31))
+}
+
 impl str {
-    pub fn to_f64(self) -> Option<f64> {
-        let b = self.bytes()
-        let Some(n) = scan_number(b, 0) else { return special(self) }
-        if n.end != b.len { return None }
-        Some(to_double(b, n))
-    }
-    pub fn to_f32(self) -> Option<f32> {
-        let b = self.bytes()
-        let Some(n) = scan_number(b, 0) else {
-            let x = special(self)?
-            return Some(x as f32)
-        }
-        if n.end != b.len { return None }
-        Some(f32.from_bits(assemble(b, n, SINGLE) as u32 | n.negative as u32 << 31))
-    }
+    pub fn to_f64(self) -> Option<f64> { parse_f64(self.bytes()) }
+    pub fn to_f32(self) -> Option<f32> { parse_f32(self.bytes()) }
 }
 
 const MANTISSA: u64 = 0x000f_ffff_ffff_ffff

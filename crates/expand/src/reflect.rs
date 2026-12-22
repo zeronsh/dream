@@ -522,7 +522,7 @@ impl Evaluator<'_> {
             Nat::iter | Nat::into_iter => list_iter(items.iter().map(token).collect()),
             Nat::code => Value::Code(Code::new(vec![Piece::Slice(t, Lead::default())])),
             Nat::error => self.failure(text, here(&t)),
-            Nat::split => {
+            Nat::parts => {
                 let mut out = vec![];
                 let mut from = 0;
                 let mut i = 0;

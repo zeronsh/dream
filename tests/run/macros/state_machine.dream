@@ -126,7 +126,7 @@ comptime fn names(params: Tokens) -> Vec<Code>
     fails MacroError
 {
     var out: Vec<Code> = []
-    for part in params.split(",") {
+    for part in params.parts(",") {
         var p = Parser(part)
         out.push(Code.ident(p.ident()?.text))
     }

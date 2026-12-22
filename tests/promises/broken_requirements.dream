@@ -1,7 +1,6 @@
 use std.bytes.{copy_back, copy_over}
 use std.refs.Cells
 use std.room.Room
-use std.str.parse_int
 use std.sync.Atomics
 
 fn broken(which: usize, one: usize)
@@ -71,5 +70,5 @@ fn broken(which: usize, one: usize)
 fn main(args: [str])
     needs Out, Alloc
 {
-    broken(parse_int(args[args.len - 1]).unwrap(), args.len - 1)
+    broken(args[args.len - 1].to_usize().unwrap(), args.len - 1)
 }

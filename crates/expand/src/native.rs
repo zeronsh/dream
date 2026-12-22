@@ -40,7 +40,7 @@ natives! {
     sqrt "sqrt" floor "floor" ceil "ceil" trunc "trunc" fract "fract" is_nan "is_nan" is_finite "is_finite" to_bits "to_bits" from_bits "from_bits"
     new "new" with_capacity "with_capacity" from_str "from_str" from_utf8 "from_utf8" from_iter "from_iter" from "from" default "default" empty "empty"
     ident "ident" str "str" int "int" string "string" vec_repeat "vec_repeat" vec_with_len "vec_with_len" once "once" successors "successors" panic "panic"
-    raw "raw" to "to" part "part" none "none" is "is" span "span" text "text" has "has" attr "attr" fields "fields" name "name" rest "rest" at_end "at_end" peek_at "peek_at" error "error" code "code" close "close" offset "offset" locate "locate"
+    raw "raw" to "to" part "part" parts "parts" none "none" is "is" span "span" text "text" has "has" attr "attr" fields "fields" name "name" rest "rest" at_end "at_end" peek_at "peek_at" error "error" code "code" close "close" offset "offset" locate "locate"
     here "here" named "named" of "of" items "items" with_name "with_name" with_body "with_body" with_result "with_result" add_needs "add_needs" add_fails "add_fails" add_requires "add_requires" add_ensures "add_ensures"
     add_param "add_param" add_field "add_field" add_item "add_item" add_attr "add_attr" without_attr "without_attr" without_contracts "without_contracts" beside "beside" marked "marked" list "list";
     push "push" pop "pop" insert "insert" remove "remove" swap_remove "swap_remove" clear "clear" truncate "truncate" extend "extend" append "append" extend_iter "extend_iter" resize "resize" retain "retain" dedup "dedup"

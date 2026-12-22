@@ -87,7 +87,7 @@ macro query(input: Tokens) -> Code
         types.push(ty)
         cells.push(quote { $ty.of_cell(row[$i]) })
     }
-    let values = given.split(",").iter().skip(1).map(|v| quote { ($v) as i64 }).collect()
+    let values = given.parts(",").iter().skip(1).map(|v| quote { ($v) as i64 }).collect()
     let places = text.text.count("?")
     if values.len != places {
         fail wrong("the query has {places} places for values, but {values.len} are given")
