@@ -519,10 +519,10 @@ impl Decoder<'_> {
 
     fn evex(&mut self) -> Res<Decoded> {
         let (p0, p1, p2) = (self.byte()?, self.byte()?, self.byte()?);
-        if p0 & 0x1c != 0x10 || p1 & 4 == 0 || !matches!(p2, 0x08 | 0x28) {
+        if p0 & 0x5c != 0x50 || p1 & 4 == 0 || !matches!(p2, 0x08 | 0x28) {
             return self.bad("a form of EVEX that is not emitted");
         }
-        self.rex = (!p0 >> 7) << 2 | (!p0 >> 6 & 1) << 1 | !p0 >> 5 & 1;
+        self.rex = (!p0 >> 7) << 2 | !p0 >> 5 & 1;
         let (l, v, w) = (if p2 & 0x20 != 0 { L::Y } else { L::X }, !p1 >> 3 & 15, p1 >> 7);
         let op = self.byte()?;
         let (reg, rm) = self.modrm()?;

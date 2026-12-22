@@ -656,6 +656,7 @@ impl Asm {
     #[inline(never)]
     fn link_label(&mut self, at: u32, label: u32, kind: RelocKind, addend: i64) {
         if kind == RelocKind::Pc32 {
+            debug_assert!(i8::try_from(addend).is_ok(), "a place far from its label");
             self.fixes.push(Fix { at, label, kind: FixKind::Rel32, extra: addend as i8, saved: 0 });
         } else {
             self.label_relocs.push(self.relocs.len() as u32);

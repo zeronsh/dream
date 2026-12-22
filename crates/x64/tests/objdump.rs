@@ -691,8 +691,10 @@ fn relaxation_keeps_targets() {
             let span = [3, 30, 90, 200][rng.below(4) as usize];
             let mut branches = vec![];
             for i in 0..n {
-                if rng.below(4) == 0 {
-                    a.align(rng.below(6) as u8);
+                match rng.below(8) {
+                    0 | 1 => a.align(rng.below(6) as u8),
+                    2 => a.align_loop(5, l(rng.below(n as u64) as usize)),
+                    _ => {}
                 }
                 a.bind(l(i));
                 a.mov_imm(Reg::RAX, 0x1000_0000 + i as i64);
