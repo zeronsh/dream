@@ -1,0 +1,175 @@
+use std.alloc.{Arena, Heap}
+use std.mem.{replace, swap}
+use std.task.Channel
+
+trait Read {
+    fn read(text: str) -> Self
+        needs Alloc
+    fn size(self) -> usize
+    fn more(mut self)
+        needs Alloc
+}
+
+trait Folds {
+    type State: Read + Owned
+    fn fold(mut self, move s: Self.State)
+        needs Alloc
+    fn state(mut self) -> Self.State
+}
+
+trait Holds: Owned {
+    fn hold(self, move s: String)
+        needs Io, Alloc
+}
+
+fn read<T: Read>(text: str) -> T
+    needs Alloc
+{
+    T.read(text)
+}
+
+fn e0519_grown_in_an_arena<T: Read + Owned>()
+    needs Alloc
+{
+    var t = read<T>("a")
+    provide Alloc = Arena(64.kib)
+    t.more()
+}
+
+fn e0519_grown_outside<T: Read + Owned>()
+    needs Alloc
+{
+    var all: Vec<T> = []
+    all.push(read<T>("a"))
+    provide Alloc = Heap {}
+    for i in 0..all.len { all[i].more() }
+}
+
+fn e0519_pushed_in_an_arena<T: Read + Owned>()
+    needs Alloc
+{
+    var all: Vec<T> = [read<T>("a")]
+    provide Alloc = Arena(64.kib)
+    all.push(read<T>("b"))
+}
+
+fn e0502_replaced_from_an_arena<T: Read + Owned>()
+    needs Alloc
+{
+    var t = read<T>("a")
+    {
+        provide Alloc = Arena(64.kib)
+        let old = replace(mut t, read<T>("b"))
+    }
+    t.size()
+}
+
+fn e0502_swapped_with_an_arena<T: Read + Owned>()
+    needs Alloc
+{
+    var t = read<T>("a")
+    {
+        provide Alloc = Arena(64.kib)
+        var u = read<T>("b")
+        swap(mut t, mut u)
+    }
+    t.size()
+}
+
+fn e0519_swapped_and_grown<T: Read + Owned>()
+    needs Alloc
+{
+    var t = read<T>("a")
+    provide Alloc = Arena(64.kib)
+    var u = read<T>("b")
+    swap(mut t, mut u)
+    u.more()
+}
+
+fn e0505_a_machine_keeps_an_arena<F: Folds>(mut f: F)
+    needs Alloc
+{
+    provide Alloc = Arena(64.kib)
+    f.fold(read<F.State>("a"))
+}
+
+fn e0505_a_machine_keeps_another_home<F: Folds>(mut f: F)
+    needs Alloc
+{
+    let s = read<F.State>("a")
+    provide Alloc = Heap {}
+    f.fold(move s)
+}
+
+fn e0519_state_of_a_machine_grows_elsewhere<F: Folds>(mut f: F)
+    needs Alloc
+{
+    var s = f.state()
+    provide Alloc = Arena(64.kib)
+    s.more()
+}
+
+fn e0505_a_field_from_an_arena<T: Read + Owned>(mut pair: (T, i64))
+    needs Alloc
+{
+    provide Alloc = Arena(64.kib)
+    pair.0 = read<T>("a")
+}
+
+fn e0504_an_error_from_an_arena<T: Read + Owned>()
+    needs Alloc
+    fails T
+{
+    provide Alloc = Arena(64.kib)
+    fail read<T>("a")
+}
+
+fn e0504_an_item_from_an_arena<T: Read + Owned>() -> Iter<T>
+    needs Alloc
+{
+    provide Alloc = Arena(64.kib)
+    yield read<T>("a")
+}
+
+fn e0502_a_closure_fills_from_an_arena<T: Read + Owned>()
+    needs Alloc
+{
+    var all: Vec<T> = []
+    {
+        provide Alloc = Arena(64.kib)
+        let put = |text: str| all.push(read<T>(text))
+        put("a")
+    }
+    all.len
+}
+
+fn e0505_a_channel_from_an_arena<T: Read + Owned>(c: Channel<T>)
+    needs Io, Alloc
+{
+    provide Alloc = Arena(64.kib)
+    c.send(read<T>("a")) else {}
+}
+
+fn e0505_a_holder_from_an_arena<H: Holds>(h: H)
+    needs Io, Alloc
+{
+    provide Alloc = Arena(64.kib)
+    h.hold("a".to_string())
+}
+
+fn made_and_dropped_in_an_arena<T: Read>()
+    needs Alloc
+{
+    provide Alloc = Arena(64.kib)
+    var t = read<T>("a")
+    t.more()
+}
+
+fn same_home<T: Read + Owned, F: Folds>(mut f: F, mut all: Vec<T>)
+    needs Alloc
+{
+    let text = "a{1}".to_string()
+    f.fold(read<F.State>(text))
+    all.push(read<T>(text))
+    for i in 0..all.len { all[i].more() }
+}

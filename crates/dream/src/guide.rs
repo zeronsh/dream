@@ -101,7 +101,9 @@ pub const TOPICS: &[Topic] = &[
     topic!("types", "structs, enums, traits, generics, numbers", "\
 Variants are written without the name of their enum wherever the type is known. A `match` covers every case; its arms are separated by
 newlines or commas, and `_` stands for the rest. `T?` is `Option<T>`. A trait may have default bodies. `@derive(Eq, Ord, Hash, Clone, Debug, Default,
-Display, Json)` writes the usual ones; a struct whose parts are all copyable is copied without asking, unless it has an `impl Clone` of its own. `/` truncates toward zero.", [
+Display, Json)` writes the usual ones; a struct whose parts are all copyable is copied without asking, unless it has an `impl Clone` of its own. `/` truncates toward zero.
+A type parameter may stand for a view. Where a value is kept beyond what it was made from (read out of a text, received from a task), ask for
+`T: Owned`: it holds for every type that borrows nothing, and the compiler says so when it is missing or not needed.", [
         ("Rect { w, h } if w == h", "a guard"),
     ]),
     topic!("effects", "services, handlers, errors", "\
