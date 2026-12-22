@@ -62,6 +62,7 @@ const SCALAR: &[&str] = &[
     "sel x a a", "sel not x a b", "sel x sel x a b c", "sel x a sel x b c", "sel x k k+", "sel x k+ k", "sel x k K", "sel x 1 0", "sel x 0 1", "sel x -1 0", "sel x 0 -1", "sel x 8 0", "sel x 0 p", "sel x p 0", "sel x k k-", "sel x 12 4", "sel x 4 12", "sel x imin 0",
     "sel eq a b a b", "sel ne a b a b", "sel eq a b b a", "sel ne a b b a", "sel eq a 0 w clz a", "sel eq a 0 w ctz a", "sel ne a 0 ctz a w", "sel ne a 0 clz a w", "sel eq a 0 w popcnt a", "sel eq a 0 k ctz a",
     "sel @C a k a k-", "sel @C a k a k+", "sel @C a k k- a", "sel @C a k k+ a", "sel @C a k a k", "sel @C a k k a", "sel slt a 0 neg a a", "sel sgt a 0 a neg a", "sel sgt a -1 a neg a", "sel slt a 1 neg a a", "sel sge a 0 a neg a", "sel sle a 0 neg a a", "sel @C a 0 neg a a", "sel @C a 0 a neg a", "sel slt a k neg a a",
+    "sel @C an k zext.T an k", "sel @C an k k zext.T an", "sel @C an k zext.T an k-", "sel @C an k k+ zext.T an", "sel @C an bn zext.T an zext.T bn",
     "sel @C a b 1 0", "sel ult a b a b", "add sel x a 0 b", "sel x add a b a",
 ];
 
@@ -433,7 +434,9 @@ impl Gen<'_> {
         let n = t.lanes() as usize;
         let (a, b) = (self.val(t), self.val(t));
         let turn = self.f.consts.push((0..n).map(|i| ((i + n / 2) % n) as u8).collect());
-        let sources = [a, self.raw(Inst::Shuffle(a, a, turn)), b, self.raw(Inst::Shuffle(b, b, turn))];
+        let both = self.f.consts.push((0..n).map(|i| (i + n / 2) as u8).collect());
+        let mut turned = |a: Value, b: Value| if self.r.chance(30) { self.raw(Inst::Shuffle(a, b, both)) } else { self.raw(Inst::Shuffle(a, a, turn)) };
+        let sources = [a, turned(a, b), b, turned(b, a)];
         let (k, by, e) = (self.r.below(6), self.r.below(n + 1), self.r.pick(&[1, 2, 4, 8]));
         let (count, inside) = (n / e, |i: usize| i % e);
         let place = |r: &mut Rng, i: usize| match k {
