@@ -420,7 +420,7 @@ impl Reader {
         let b = self.peek()?
         if !b.is_digit() && b != b'-' { fail Unexpected { at: self.at, wanted: "a number" } }
         let (end, _) = self.number_end()?
-        let (x, _) = parse_f64_prefix(self.bytes[..end], self.at) else { fail BadNumber { at: self.at } }
+        let Some((x, _)) = parse_f64_prefix(self.bytes[..end], self.at) else { fail BadNumber { at: self.at } }
         self.at = end
         x
     }
@@ -486,9 +486,10 @@ impl Value {
         }
     }
     pub fn get(self, name: str) -> Option<view Value> {
-        let Object(fields) = self else { return None }
-        for (key, value) in fields {
-            if key == name { return Some(value) }
+        if self is Object(fields) {
+            for (key, value) in fields {
+                if key == name { return Some(value) }
+            }
         }
         None
     }
@@ -555,7 +556,7 @@ impl Json for Value {
                 while from.next_key()? is Some(key) { fields.push((key.to_string(), Value.read(mut from)?)) }
                 Object(move fields)
             }
-            b'[' => List(Json.read(mut from)?)
+            b'[' => List(read_as(mut from)?)
             b't' | b'f' => Bool(bool.read(mut from)?)
             b'n' => {
                 if !from.literal("null") { fail Unexpected { at: from.at, wanted: "a value" } }

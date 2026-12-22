@@ -359,6 +359,11 @@ impl Cx<'_> {
             TypeRes::Builtin(name) => {
                 let args = &a.generic_args[last.args];
                 match (name, args) {
+                    (sym::PTR, []) if s.infer.is_some() => Ty::ptr(fresh_arg(s, p.span)),
+                    (sym::SIMD, []) if s.infer.is_some() => {
+                        let (el, n) = (fresh_arg(s, p.span), fresh_arg(s, p.span));
+                        Ty::new(TyKind::Simd(el, n))
+                    }
                     (sym::PTR, [t]) => Ty::ptr(self.generic_arg(a, env, *t, false, s, depth)),
                     (sym::SIMD, [t, n]) => {
                         let el = self.generic_arg(a, env, *t, false, s, depth);
@@ -568,6 +573,10 @@ pub enum TypeRes {
     Ty(Ty),
     Def(DefId),
     Builtin(Symbol),
+}
+
+fn fresh_arg(s: &mut Sink, span: Span) -> Ty {
+    s.infer.as_mut().unwrap().fresh(Kind::Any, span)
 }
 
 pub fn int_max(i: IntTy) -> i128 {

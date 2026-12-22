@@ -1,5 +1,5 @@
 use std.fmt.{Debug, Fmt}
-use std.hash.{Hash, Hasher}
+use std.hash.{Hash, Hasher, hash_of}
 use std.traits.{Clone, Default, Eq, Ord, Ordering}
 
 pub comptime fn variant_pattern(v: Variant, prefix: str) -> Code {

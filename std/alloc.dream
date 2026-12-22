@@ -92,6 +92,7 @@ impl Arena {
     }
 }
 
+@root
 impl Alloc for Arena {
     @inline
     fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {

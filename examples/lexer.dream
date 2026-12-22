@@ -20,7 +20,7 @@ fn next(mut lx: Lexer, src: str) -> Option<Token>
     let start = lx.pos
     let first = src[start] as char
     lx.pos += 1
-    let kind = if first.is_digit() {
+    let kind: Kind = if first.is_digit() {
         while lx.pos < src.len && (src[lx.pos] as char).is_digit()
             invariant start <= lx.pos && lx.pos <= src.len
         {

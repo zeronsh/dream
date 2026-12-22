@@ -56,6 +56,7 @@ pub struct Options {
     pub time: bool,
     pub debug_info: Option<bool>,
     pub strip: bool,
+    pub check_all: bool,
     pub cache: Cache,
 }
 
@@ -86,6 +87,7 @@ fn usage() -> String {
   --emit=KIND,..    print ast, thir, ir or asm
   --cache DIR       keep the definition store in DIR instead of `.dream`
   --no-cache        neither read nor write the definition store
+  --all             for `check`: also report errors in unused parts of std
   --time            print how long each phase took
   --fast --opt --interp   for `ir`: the debug backend, the optimizer and optimizing backend, or the interpreter
   --run             for `ir`: run the program after building it
@@ -114,6 +116,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         time: false,
         debug_info: None,
         strip: false,
+        check_all: false,
         cache: Cache::Project,
     };
     let runs_program = matches!(command, Command::Run | Command::Bench | Command::Ir);
@@ -162,6 +165,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "--cache" => o.cache = Cache::At(value()?.into()),
             "--no-cache" => o.cache = Cache::Off,
             "--strip" => o.strip = true,
+            "--all" => o.check_all = true,
             _ => return Err(format!("unknown option `{name}`")),
         }
     }

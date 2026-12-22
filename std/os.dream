@@ -267,7 +267,7 @@ pub service Fs {
 pub struct OsFs {}
 
 fn parse_info(stat: [u64; 18]) -> Info {
-    let kind = match stat[3] as u32 >> 12 & 15 {
+    let kind: FileKind = match stat[3] as u32 >> 12 & 15 {
         8 => Regular
         4 => Directory
         10 => Link

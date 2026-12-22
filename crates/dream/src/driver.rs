@@ -119,7 +119,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
 }
 
 fn build_program(o: &Options, loaded: &mut Loaded, _output: &Path, timings: &mut Timings) -> Result<bool, String> {
-    let (program, diags) = timings.phase("check", || dream_sema::check(&loaded.asts, &loaded.sources, Default::default()));
+    let (program, diags) = timings.phase("check", || dream_sema::check(&loaded.asts, &loaded.sources, dream_sema::Options { check_all: o.check_all, ..Default::default() }));
     timings.work(program.bodies.iter().flatten().count(), "bodies");
     if o.emit.contains(&Emit::Thir) {
         print!("{}", dream_sema::print::user_program(&program, &loaded.sources));

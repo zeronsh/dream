@@ -265,7 +265,8 @@ impl<K: Ord, V> BTree<K, V> {
         needs Alloc
     {
         if self.root == 0 { return None }
-        let (_, value) = Self.remove_below(self.root, self.height, key)?
+        var taken: Option<(K, V)> = None
+        if !Self.remove_below(self.root, self.height, key, mut taken) { return None }
         self.len -= 1
         if Self.count_at(self.root).load() == 0 {
             let old = self.root
@@ -273,28 +274,29 @@ impl<K: Ord, V> BTree<K, V> {
             Self.free_node(old, self.height == 0)
             if self.height > 0 { self.height -= 1 }
         }
+        let (_, value) = taken.take()?
         Some(move value)
     }
-    fn remove_below(node: usize, height: usize, key: view K) -> Option<(K, V)>
+    fn remove_below(node: usize, height: usize, key: view K, mut taken: Option<(K, V)>) -> bool
         needs Alloc
     {
         let (i, found) = Self.search(node, key)
         if height == 0 {
-            if !found { return None }
-            return Some(Self.take_at(node, i))
+            if found { taken = Some(Self.take_at(node, i)) }
+            return found
         }
         let child = Self.children_at(node).add(i).load()
         if !found {
-            let taken = Self.remove_below(child, height - 1, key)?
+            if !Self.remove_below(child, height - 1, key, mut taken) { return false }
             Self.refill(node, i, height)
-            return Some(move taken)
+            return true
         }
         let (k, v) = Self.remove_last(child, height - 1)
-        let old = (Self.keys_at(node).add(i).load(), Self.values_at(node).add(i).load())
+        taken = Some((Self.keys_at(node).add(i).load(), Self.values_at(node).add(i).load()))
         Self.keys_at(node).add(i).store(move k)
         Self.values_at(node).add(i).store(move v)
         Self.refill(node, i, height)
-        Some(move old)
+        true
     }
     fn take_at(node: usize, i: usize) -> (K, V) {
         let n = Self.count_at(node).load()
