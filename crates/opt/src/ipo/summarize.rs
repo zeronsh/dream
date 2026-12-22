@@ -1,12 +1,13 @@
 use crate::alias::{Pointers, Root};
 use crate::loops::known::Known;
-use crate::loops::{canon, licm::finite};
+use crate::loops::{canon, licm::finite, scev::Scev};
 use crate::pm::Body;
 use crate::summary::{Codes, Summary, Touch};
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
 
 pub const MAX_INLINE_SIZE: u32 = 500;
+const FEW_TURNS: u64 = 1024;
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Gain {
@@ -41,6 +42,7 @@ pub fn finish(body: &mut Body) -> (Summary, Cost) {
     if summary.diverges && has_loops && !endless && !summary.io && summary.writes == Touch::Nothing && all_loops_end(&body.f) {
         summary = summarize(body, &cfg, &ptrs, false, &own);
     }
+    summary.harmless &= !endless && (!has_loops || soon_over(&body.f));
     let mut cost = measure(&body.f);
     cost.recursive = calls_unfinished(body);
     if cost.size <= MAX_INLINE_SIZE {
@@ -70,6 +72,21 @@ fn all_loops_end(f: &Function) -> bool {
     canon::run(&mut f, &mut k);
     let n = k.nest(&f);
     n.loops.loops.ids().all(|l| finite(&f, &n, l))
+}
+
+fn soon_over(f: &Function) -> bool {
+    if f.insts.iter().any(|i| matches!(i.op, Inst::Call(..))) || f.blocks.iter().any(|b| matches!(b.term, Term::Invoke { .. } | Term::TailCall(..))) {
+        return false;
+    }
+    let (mut f, mut k) = (f.clone(), Known::default());
+    canon::run(&mut f, &mut k);
+    let n = k.nest(&f);
+    let turns = |l| {
+        let mut s = Scev::new(&f, &n);
+        s.focus(l);
+        n.shape[l].as_ref()?.exits.iter().filter_map(|(b, _)| s.exit_trip(l, *b)?.known).min()
+    };
+    n.loops.loops.ids().try_fold(1u64, |all, l| all.checked_mul(turns(l)?.max(1))).is_some_and(|all| all <= FEW_TURNS)
 }
 
 fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, diverges: bool, own: &Summary) -> Summary {

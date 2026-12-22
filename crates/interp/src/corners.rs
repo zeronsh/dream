@@ -806,7 +806,7 @@ fn called(t: &mut Text) {
     let n = t.r.range(1, 7) as i64;
     let n = t.i64(n);
     let [x, y] = [70, 50].map(|percent| {
-        let c = t.r.pick(&[0, 0, 1, 1, 2, 3, 4, 9]);
+        let c = t.r.pick(&[0, 0, 1, 1, 2, 3, 4, 9, -1]);
         let c = t.i64(c);
         t.hidden(c, percent)
     });

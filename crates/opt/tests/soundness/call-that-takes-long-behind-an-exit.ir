@@ -1,0 +1,42 @@
+func @power(v0: i64) -> i64 noinline {
+b0:
+  v1 = iconst.i64 3
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  jump b1(v2, v1)
+b1(v4: i64, v5: i64):
+  v6 = mul v5, v1
+  v7 = add v4, v3
+  v8 = cmp.ult v7, v0
+  br v8, b1(v7, v6), b2
+b2:
+  ret v6
+}
+
+func @sum(v0: i64, v1: i64) -> i64 noinline {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 10
+  jump b1(v2, v2)
+b1(v5: i64, v6: i64):
+  v7 = cmp.ult v1, v4
+  br v7, b2, b3(v6)
+b2:
+  v8 = call @power(v1)
+  v9 = add v6, v8
+  v10 = add v5, v3
+  v11 = cmp.ult v10, v0
+  br v11, b1(v10, v9), b3(v9)
+b3(v12: i64):
+  ret v12
+}
+
+func @main(v0: ptr nonnull deref 256) -> i64 export {
+b0:
+  v1 = iconst.i64 9
+  v2 = iconst.i64 -1
+  v3 = blackbox v2
+  v4 = call @sum(v1, v3)
+  ret v4
+}
