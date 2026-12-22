@@ -36,8 +36,8 @@ thread_local! {
 
 pub fn frame_layout(cx: &Cx, ty: Ty) -> Layout {
     let TyKind::Opaque(def, args) = ty.kind() else { panic!("not an iterator type") };
-    if args.len() < cx.generic_count(def) + cx.needs(def, args).len() {
-        cx.error("E0900", cx.p.defs[def].span, format!("keeping an iterator from `{}` as a value, although it needs services, is not part of this compiler yet; use it directly in `for` or call its methods at once", cx.p.path(def)));
+    if cx.lacks_handlers(def, args) {
+        cx.error("E0900", cx.p.defs[def].span, format!("an iterator from `{}`, which needs services, as part of a kept callback or of another type is not part of this compiler yet", cx.p.path(def)));
         return Layout { size: 8, align: 8, ..empty(ty, false) };
     }
     if OPEN.with_borrow(|o| o.contains(&ty)) {

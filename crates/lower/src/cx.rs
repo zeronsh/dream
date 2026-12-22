@@ -97,6 +97,8 @@ pub struct Cx<'a> {
     pub diags: Mutex<Vec<Diag>>,
 }
 
+pub type Fill<'f> = dyn Fn(DefId, Tys) -> Option<Tys> + 'f;
+
 #[derive(Default)]
 pub struct Globals {
     pub list: Vec<Global>,
@@ -269,6 +271,9 @@ impl<'a> Cx<'a> {
     pub fn keep_machine(&self, ty: Ty, m: crate::machine::Machine) -> Arc<crate::machine::Machine> {
         self.machines.lock().unwrap().entry(ty).or_insert_with(|| Arc::new(m)).clone()
     }
+    pub fn lacks_handlers(&self, d: DefId, args: Tys) -> bool {
+        args.len() < self.generic_count(d) + self.needs(d, args).len()
+    }
     pub fn known_machine(&self, ty: Ty) -> Option<Arc<crate::machine::Machine>> {
         self.machines.lock().unwrap().get(&ty).cloned()
     }
@@ -413,6 +418,19 @@ impl<'a> Cx<'a> {
     }
 
     pub fn mono(&self, t: Ty, args: Tys) -> Ty {
+        self.mono_with(t, args, &|_, _| None)
+    }
+    pub fn mono_inside(&self, d: DefId, t: Ty, args: Tys) -> Ty {
+        self.mono_with(t, args, &|i, a| self.held_handlers(d, args, i, a))
+    }
+    fn held_handlers(&self, d: DefId, args: Tys, iterator: DefId, generics: Tys) -> Option<Tys> {
+        let own = self.needs(d, args);
+        let handlers = args.get(self.generic_count(d)..)?;
+        let of = |s: &Ty| own.iter().zip(handlers).find(|o| o.0 == s).map(|o| *o.1);
+        let more: Option<Vec<Ty>> = self.needs(iterator, generics).iter().map(of).collect();
+        Some(intern_tys(&[generics, &more?].concat()))
+    }
+    pub fn mono_with(&self, t: Ty, args: Tys, fill: &Fill) -> Ty {
         const OPEN: u8 = flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE;
         if !t.has(OPEN) {
             return t;
@@ -420,23 +438,25 @@ impl<'a> Cx<'a> {
         match t.kind() {
             TyKind::Param(i, _) => args.get(i as usize).copied().unwrap_or_else(|| panic!("type parameter {i} is not bound: {}", self.p.ty_str(t))),
             TyKind::Assoc { of, trait_, args: a, name } => {
-                let of = self.mono(of, args);
-                let a = self.mono_list(a, args);
+                let of = self.mono_with(of, args, fill);
+                let a = self.mono_list_with(a, args, fill);
                 let n = Ty::new(TyKind::Assoc { of, trait_, args: a, name });
                 let r = resolve::normalize(self.p, n);
                 assert!(!r.has(flags::ASSOC), "cannot resolve {}", self.p.ty_str(n));
-                self.mono(r, args)
+                self.mono_with(r, args, fill)
             }
             TyKind::Opaque(d, a) => {
-                let a = self.mono_list(a, args);
+                let a = self.mono_list_with(a, args, fill);
+                let open = a.len() == self.generic_count(d) && !self.needs(d, a).is_empty();
+                let a = if open { fill(d, a).unwrap_or(a) } else { a };
                 match self.bodies.hidden(d) {
-                    Some(h) => self.mono(h, a),
+                    Some(h) => self.mono_inside(d, h, a),
                     None => Ty::new(TyKind::Opaque(d, a)),
                 }
             }
             TyKind::Closure(d, id, a) if d.is_some() => {
                 let n = self.generic_count(d);
-                let full = self.mono_list(a, args);
+                let full = self.mono_list_with(a, args, fill);
                 if a.len() > n {
                     return Ty::new(TyKind::Closure(d, id, full));
                 }
@@ -448,14 +468,17 @@ impl<'a> Cx<'a> {
                 v.extend(handlers);
                 Ty::new(TyKind::Closure(d, id, intern_tys(&v)))
             }
-            _ => t.map(&mut |t| self.mono(t, args)),
+            _ => t.map(&mut |t| self.mono_with(t, args, fill)),
         }
     }
     pub fn mono_list(&self, ts: Tys, args: Tys) -> Tys {
+        self.mono_list_with(ts, args, &|_, _| None)
+    }
+    pub fn mono_list_with(&self, ts: Tys, args: Tys, fill: &Fill) -> Tys {
         if ts.iter().all(|t| !t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE)) {
             return ts;
         }
-        intern_tys(&ts.iter().map(|t| self.mono(*t, args)).collect::<Vec<_>>())
+        intern_tys(&ts.iter().map(|t| self.mono_with(*t, args, fill)).collect::<Vec<_>>())
     }
     fn closure_handlers(&self, d: DefId, id: u32, args: Tys) -> Vec<Ty> {
         let info = self.info(d);

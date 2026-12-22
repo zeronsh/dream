@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use crate::abi::FnAbi;
 use crate::cx::{Cx, Word};
 use crate::layout::*;
@@ -80,6 +81,7 @@ pub struct Frame<'a> {
     pub args: Tys,
     pub binds: Vec<Option<Bind>>,
     pub mono: FxHashMap<Ty, Ty>,
+    pub held: RefCell<FxHashMap<(DefId, Tys), Tys>>,
     pub env: u32,
     pub ret: usize,
     pub fail: usize,
@@ -207,16 +209,30 @@ where
         if !t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE) {
             return t;
         }
-        let fr = &mut self.frames[self.fr];
-        if let Some(m) = fr.mono.get(&t) {
+        if let Some(m) = self.frames[self.fr].mono.get(&t) {
             return *m;
         }
-        let m = self.cx.mono(t, fr.args);
-        fr.mono.insert(t, m);
+        let m = self.cx.mono_with(t, self.frames[self.fr].args, &|d, a| self.held_iterator(d, a));
+        self.frames[self.fr].mono.insert(t, m);
         m
     }
     pub fn mono_list(&mut self, ts: Tys) -> Tys {
-        self.cx.mono_list(ts, self.frames[self.fr].args)
+        self.cx.mono_list_with(ts, self.frames[self.fr].args, &|d, a| self.held_iterator(d, a))
+    }
+    fn held_iterator(&self, d: DefId, generics: Tys) -> Option<Tys> {
+        let held = &self.frames[self.fr].held;
+        if let Some(full) = held.borrow().get(&(d, generics)) {
+            return Some(*full);
+        }
+        let more: Option<Vec<Ty>> = self.cx.needs(d, generics).iter().map(|s| self.env_look(*s).map(|n| n.ty)).collect();
+        let full = dream_thir::intern_tys(&[generics, &more?].concat());
+        held.borrow_mut().insert((d, generics), full);
+        Some(full)
+    }
+    pub fn same_iterator(&mut self, made: Ty, l: Lay) {
+        if matches!(l.ty.kind(), TyKind::Opaque(..)) && l.ty != made && !self.b.dead() {
+            self.unsupported("keeping iterators of one function as values under different handlers");
+        }
     }
     pub fn lay(&mut self, t: Ty) -> Lay {
         let i = t.0 as usize;
@@ -793,15 +809,18 @@ where
     }
 
     pub fn env_find(&self, service: Ty) -> EnvNode {
+        self.env_look(service).unwrap_or_else(|| panic!("no handler for {} in scope", self.cx.p.ty_str(service)))
+    }
+    fn env_look(&self, service: Ty) -> Option<EnvNode> {
         let mut e = self.frames[self.fr].env;
         while e != NO_ENV {
             let n = self.envs[e as usize];
             if n.service == service {
-                return n;
+                return Some(n);
             }
             e = n.parent;
         }
-        panic!("no handler for {} in scope", self.cx.p.ty_str(service));
+        None
     }
     pub fn env_push(&mut self, parent: u32, service: Ty, ty: Ty, addr: Option<Addr>) -> u32 {
         self.envs.push(EnvNode { service, ty, addr, parent });

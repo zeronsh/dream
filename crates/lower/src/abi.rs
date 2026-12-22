@@ -191,7 +191,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
                 cold: sig.cold,
                 ..FuncAttrs::default()
             };
-            build(cx, Shape { params: &params, ret: cx.mono(sig.ret, k.args), errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &needs }, attrs)
+            build(cx, Shape { params: &params, ret: cx.mono_inside(k.def, sig.ret, k.args), errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &needs }, attrs)
         }
         Part::Closure(id) => {
             let env = Ty::new(TyKind::Closure(k.def, id, k.args));

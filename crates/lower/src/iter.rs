@@ -4,7 +4,7 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::scan;
 use crate::ssa::*;
-use dream_ir::{BinOp as B, Cc, Hint};
+use dream_ir::{BinOp as B, Cc, Hint, TrapCode};
 use dream_thir::*;
 
 const DUPLICATE: u32 = 240;
@@ -274,6 +274,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let out = self.frames[self.fr].out;
         match (method, l.ty.kind()) {
             (_, TyKind::Opaque(def, args)) => {
+                if self.cx.lacks_handlers(def, args) {
+                    let ol = self.lay(self.cx.next_result(def, args));
+                    self.b.trap(TrapCode::Unreachable);
+                    return (self.dead_place(ol), ol);
+                }
                 let key = InstKey { def, part: Part::Next, args };
                 let ol = self.lay(self.cx.next_result(def, args));
                 (self.call_inst(key, &[Operand { place: p, lay: l, mode: Mode::Mut }], &[], ol, None, out), ol)

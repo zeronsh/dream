@@ -256,6 +256,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn call_with(&mut self, def: DefId, targs: Tys, mut ops: Vec<Operand>, env: Vec<EnvNode>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         let args = self.full_args(targs, &env);
         let sig = self.cx.p.sig(def);
+        if !env.is_empty() && !self.cx.is_generator(def) && matches!(sig.ret.kind(), TyKind::Opaque(..)) {
+            let made = self.cx.mono_inside(def, sig.ret, args);
+            self.same_iterator(made, l);
+        }
         self.fit_operands(def, args, &mut ops);
         if self.b.dead() {
             return self.dead_place(l);
@@ -316,7 +320,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Some(caller) if self.cx.p.is_std(def) => if caller.site.is_none() && !self.cx.p.is_std(caller.def) { self.b.span } else { caller.site },
             _ => dream_base::Span::NONE,
         };
-        self.frames.push(Frame { site, def, body, info, args, binds: vec![None; body.locals.len()], mono: FxHashMap::default(), env, ret, fail, out: fail, proven: self.cx.p.facts_hold(def, args), yields: None });
+        self.frames.push(Frame { site, def, body, info, args, binds: vec![None; body.locals.len()], mono: FxHashMap::default(), held: Default::default(), env, ret, fail, out: fail, proven: self.cx.p.facts_hold(def, args), yields: None });
         self.frames.len() - 1
     }
 
@@ -579,6 +583,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             Known::Iter { def, args, params, env } => {
                 let ty = Ty::new(TyKind::Opaque(def, args));
+                self.same_iterator(ty, l);
                 let il = self.lay(ty);
                 self.build_iterator(def, args, &params, env, il)
             }
