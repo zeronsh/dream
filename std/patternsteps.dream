@@ -17,7 +17,7 @@ const MOST_STEPS: usize = 4_000_000
 const LARGEST_SHARED: usize = 65536
 const DEEPEST: usize = 256
 
-@derive(Eq, Debug)
+@derive(Eq, Debug, Clone)
 pub enum Step {
     Accept
     Never
@@ -28,13 +28,14 @@ pub enum Step {
     Mark { slot: u32, next: u32 }
 }
 
-@derive(Eq, Debug)
+@derive(Eq, Debug, Clone)
 pub struct Arc {
     low: u8
     high: u8
     next: u32
 }
 
+@derive(Clone)
 pub struct Program {
     steps: Vec<Step> = []
     arcs: Vec<Arc> = []
@@ -47,6 +48,25 @@ pub struct Program {
     words: Vec<u64> = []
     slots: usize = 2
     line_end: u8 = 10
+}
+
+pub fn free_rows<T>(move rows: Vec<Vec<T>>)
+    needs Alloc
+{
+    var rows = move rows
+    while rows.pop() is Some(row) { row.free() }
+    rows.free()
+}
+
+impl Program {
+    pub fn free(move self)
+        needs Alloc
+    {
+        self.steps.free()
+        self.arcs.free()
+        self.forks.free()
+        self.words.free()
+    }
 }
 
 pub fn is_edge_of_word(kind: u8, unicode: bool) -> bool {
@@ -729,7 +749,25 @@ pub struct Walker {
     held: Vec<usize>
 }
 
+impl Threads {
+    fn free(move self)
+        needs Alloc
+    {
+        self.states.free()
+        self.slots.free()
+        self.seen.free()
+    }
+}
+
 impl Walker {
+    pub fn free(move self)
+        needs Alloc
+    {
+        self.now.free()
+        self.later.free()
+        self.pending.free()
+        self.held.free()
+    }
     pub fn new(program: Program) -> Walker
         needs Alloc
     {

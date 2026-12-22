@@ -3,7 +3,7 @@ use std.intrinsics.{
     simd_shuffle_bytes, simd_splat, slice_ptr
 }
 use std.option.Option
-use std.patternsteps.{utf8_byte, width_of}
+use std.patternsteps.{free_rows, utf8_byte, width_of}
 use std.patternsyntax.{FOREVER, Options, Part, PatternError, Tree, parse}
 use std.rand.{Rand, Random}
 
@@ -39,6 +39,7 @@ const MOST_CELLS: usize = 4096
 const MOST_CHARS: u32 = 8
 const MOST_COPIES: u32 = 32
 
+@derive(Clone)
 pub struct ByteSet {
     words: [u64; 4] = [0; 4]
 }
@@ -73,16 +74,19 @@ impl ByteSet {
         (0..4usize).any(|i| self.words[i] & other.words[i] != 0)
     }
     fn is_same(self, other: ByteSet) -> bool { self.words == other.words }
-    fn share(self) -> f64 {
+    fn weight(self, from: usize) -> u32 {
         var total = 0u32
-        for b in 0..128usize {
-            if self.has(b as u8) { total += SHARE[b] as u32 }
+        for i in from..from + 2 {
+            var left = self.words[i]
+            while left != 0 {
+                total += SHARE[i * 64 + left.trailing_zeros() as usize] as u32
+                left &= left - 1
+            }
         }
-        var beyond = 0u32
-        for b in 128..256usize {
-            if self.has(b as u8) { beyond += SHARE[b] as u32 }
-        }
-        (total + min(beyond, MOST_BEYOND)) as f64 / 65536.0
+        total
+    }
+    fn share(self) -> f64 {
+        (self.weight(0) + min(self.weight(2), MOST_BEYOND)) as f64 / 65536.0
     }
 }
 
@@ -447,6 +451,7 @@ fn finder_of(all: [Vec<ByteSet>], exact: bool) -> Option<Finder>
     Some(Finder.new(all))
 }
 
+@derive(Clone)
 struct Shape {
     or_first: u8 = 0
     first: u8 = 0
@@ -456,6 +461,7 @@ struct Shape {
     second_at: usize = 0
 }
 
+@derive(Clone)
 @sealed
 pub struct Finder {
     all: Vec<Vec<ByteSet>>
@@ -469,6 +475,17 @@ pub struct Finder {
     known: Vec<u64>
     of_places: u32
     shortest: usize
+}
+
+impl Finder {
+    pub fn free(move self)
+        needs Alloc
+    {
+        free_rows(move self.all)
+        free_rows(move self.texts)
+        free_rows(move self.buckets)
+        self.known.free()
+    }
 }
 
 struct Halves {
@@ -917,6 +934,7 @@ fn wanted(text: str, options: Options = Options {}) -> String
     "{first}{second}"
 }
 
+@derive(Clone)
 pub struct Stretch {
     low: [u8; 32]
     high: [u8; 32]
@@ -1008,6 +1026,7 @@ impl Stretch {
     pub fn grows(self) -> bool { !self.once }
 }
 
+@derive(Clone)
 pub struct Row {
     low: [u8; 32]
     high: [u8; 32]

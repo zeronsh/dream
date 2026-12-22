@@ -26,6 +26,7 @@ const STEP_ROOM: usize = 512
 const LEAST_ROOM: usize = 131072
 const NO_CLASS: u16 = u16.MAX
 
+@derive(Clone)
 @sealed
 pub struct Matcher {
     forward: Program
@@ -214,6 +215,15 @@ impl Matcher {
         needs Alloc
         fails PatternError
     {
+        let kept = |matcher: Matcher| matcher.clone()
+        provide Alloc = Arena(64.kib)
+        kept(Matcher.made(texts, options)?)
+    }
+
+    fn made(texts: [str], options: Options) -> Matcher
+        needs Alloc
+        fails PatternError
+    {
         let written = parse(texts, options)?
         let special = written.special
         let tree = if special { written.loosened() } else { move written }
@@ -239,8 +249,8 @@ impl Matcher {
             forward: move forward
             backward: move backward
             names: tree.names.clone()
-            classes: alphabet.classes.clone()
-            samples: alphabet.samples.clone()
+            classes: move alphabet.classes
+            samples: move alphabet.samples
             always
             width: if least == most { Some(least) } else { None }
             exact: literals.exact
@@ -257,7 +267,7 @@ impl Matcher {
             longest: options.longest
             line_end
             crlf: options.crlf
-            memory: clamp(options.memory, 65536, 1 << 28)
+            memory: clamp(options.memory, 8192, 1 << 28)
             groups: move groups
             folds: tree.ignore_case
             is_perl: options.perl
@@ -265,11 +275,44 @@ impl Matcher {
         }
     }
 
+    pub fn free(move self)
+        needs Alloc
+    {
+        self.forward.free()
+        self.backward.free()
+        var names = move self.names
+        while names.pop() is Some(name) { name.free() }
+        names.free()
+        self.classes.free()
+        self.samples.free()
+        match move self.prefix {
+            Some(finder) => finder.free()
+            None => {}
+        }
+        match move self.inner {
+            Some(finder) => finder.free()
+            None => {}
+        }
+        match move self.first {
+            Some(finder) => finder.free()
+            None => {}
+        }
+        match move self.groups {
+            Some(program) => program.free()
+            None => {}
+        }
+        match move self.perl {
+            Some(exact) => exact.free()
+            None => {}
+        }
+    }
+
     pub fn cache(self) -> Cache
         needs Alloc
     {
         if self.is_plain() { return Cache.none() }
-        let room = clamp(self.forward.steps.len * STEP_ROOM, LEAST_ROOM, self.memory)
+        let room =
+            clamp(self.forward.steps.len * STEP_ROOM, min(LEAST_ROOM, self.memory), self.memory)
         Cache {
             classes: self.classes.clone()
             forward: Automaton.new(self.forward, self.samples.len + 1, room)
@@ -379,6 +422,21 @@ impl Cache {
             reached_end: false
         }
     }
+
+    pub fn free(move self)
+        needs Alloc
+    {
+        self.classes.free()
+        self.forward.free()
+        self.backward.free()
+        var walkers = move self.walkers
+        while walkers.pop() is Some(walker) { walker.free() }
+        walkers.free()
+        var trails = move self.trails
+        while trails.pop() is Some(trail) { trail.free() }
+        trails.free()
+        self.found.free()
+    }
 }
 
 impl Automaton {
@@ -430,6 +488,19 @@ impl Automaton {
         }
         a.clear()
         a
+    }
+
+    fn free(move self)
+        needs Alloc
+    {
+        self.table.free()
+        self.states.free()
+        self.lists.free()
+        self.index.free()
+        self.now.free()
+        self.next.free()
+        self.seen.free()
+        self.pending.free()
     }
 
     fn clear(mut self) {

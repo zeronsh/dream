@@ -1,5 +1,5 @@
 use std.option.Option
-use std.patternsteps.{Program, decode, decode_before, holds, width_of, word_map}
+use std.patternsteps.{Program, free_rows, decode, decode_before, holds, width_of, word_map}
 use std.patternsyntax.{FOREVER, Look, Options, Part, PatternError, Tree, parse}
 use std.unicode.{fold_table, letter_in}
 use std.vec.Vec
@@ -33,6 +33,7 @@ enum Act {
     Atomic { start: u32, next: u32 }
 }
 
+@derive(Clone)
 struct Run {
     set: u32
     wide: bool
@@ -43,6 +44,7 @@ struct Run {
     after: u32
 }
 
+@derive(Clone)
 pub struct Exact {
     acts: Vec<Act>
     sets: Vec<Vec<(u32, u32)>>
@@ -80,6 +82,21 @@ struct Known {
     to: usize = 0
 }
 
+impl Exact {
+    pub fn free(move self)
+        needs Alloc
+    {
+        self.acts.free()
+        free_rows(move self.sets)
+        self.runs.free()
+        self.members.free()
+        self.ways.free()
+        self.groups.free()
+        self.kinds.free()
+        self.letters.free()
+    }
+}
+
 pub struct Trail {
     points: Vec<Point>
     slots: Vec<usize>
@@ -88,6 +105,16 @@ pub struct Trail {
     known: Known
     steps: usize
     pub gave_up: bool
+}
+
+impl Trail {
+    pub fn free(move self)
+        needs Alloc
+    {
+        self.points.free()
+        self.slots.free()
+        self.failed.free()
+    }
 }
 
 struct Maker {
