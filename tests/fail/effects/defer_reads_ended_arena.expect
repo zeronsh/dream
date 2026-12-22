@@ -1,0 +1,13 @@
+error[E0502]: `xs` points into memory that no longer exists
+ --> tests/fail/effects/defer_reads_ended_arena.dream:3:25
+  |
+3 |     defer Out.println("{xs:?}")
+  |                         ^^
+4 |     provide Alloc = Arena(1.kib)
+  |                     ------------ the memory belongs to this `provide` block
+...
+7 |     Out.println("{xs:?}")
+  |     --------------------- `the block's memory` ends with this block
+  = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+1 error; `dream explain E0502` tells more

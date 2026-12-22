@@ -1,0 +1,12 @@
+error[E0502]: `w` points into memory that no longer exists
+ --> tests/fail/effects/defer_grows_freed.dream:3:11
+  |
+3 |     defer w.push(3)
+  |           ^
+4 |     provide Alloc = Heap {}
+  |                     ------- the memory belongs to this `provide` block
+5 |     w.push(4)
+  |     --------- `the block's memory` ends with this block
+  = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+1 error; `dream explain E0502` tells more

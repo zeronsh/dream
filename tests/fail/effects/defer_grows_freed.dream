@@ -1,0 +1,6 @@
+fn main() needs Out, Alloc {
+    var w: Vec<i32> = []
+    defer w.push(3)
+    provide Alloc = Heap {}
+    w.push(4)
+}

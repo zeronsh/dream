@@ -121,14 +121,24 @@ impl Checker<'_> {
     pub fn captured_services(&self, service: Ty, handler: Ty) -> Vec<Ty> {
         let TyKind::Service(s, sargs) = service.kind() else { return vec![] };
         let Some((im, args)) = resolve::find_handler(self.p, service, handler) else { return vec![] };
-        let declared: Vec<Ty> = self.p.services[&s].methods.iter().filter_map(|m| self.p.fns.get(&m.1)).flat_map(|m| &m.needs).map(|n| n.subst(sargs)).collect();
-        let used = self.p.impls[&im].methods.values().filter_map(|m| self.p.fns.get(m)).flat_map(|m| &m.needs);
         let mut out: Vec<Ty> = vec![];
-        for n in used {
-            let n = n.subst(args);
-            if !declared.contains(&n) && !out.contains(&n) {
-                out.push(n);
+        let mut add = |sig: &FnSig, args: Tys, declared: &[Ty]| {
+            for n in &sig.needs {
+                let n = n.subst(args);
+                if !declared.contains(&n) && !out.contains(&n) {
+                    out.push(n);
+                }
             }
+        };
+        for (name, declared) in &self.p.services[&s].methods {
+            let Some(sig) = self.p.impls[&im].methods.get(name).and_then(|m| self.p.fns.get(m)) else { continue };
+            let by_caller: Vec<Ty> = self.p.fns[declared].needs.iter().map(|n| n.subst(sargs)).collect();
+            add(sig, args, &by_caller);
+        }
+        if let Some(tr) = self.p.lang.get("Release")
+            && let Some((im, args)) = resolve::find_impl(self.p, tr, handler, &[])
+        {
+            self.p.impls[&im].methods.values().filter_map(|m| self.p.fns.get(m)).for_each(|sig| add(sig, args, &[]));
         }
         out
     }

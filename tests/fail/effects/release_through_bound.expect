@@ -1,0 +1,8 @@
+error[E0305]: `release` can only be called on a value whose type is known
+ --> tests/fail/effects/release_through_bound.dream:1:32
+  |
+1 | fn f<T: Release>(mut x: T) { x.release() }
+  |                                ^^^^^^^
+  = it runs by itself when the `provide` block of the handler ends
+
+1 error; `dream explain E0305` tells more

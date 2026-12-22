@@ -1,0 +1,30 @@
+[root] a:one
+[root] a:defer a
+[root] release a 2
+[root] = -3
+[root] a:one
+[root] a:b:defer b
+[root] a:release b 1
+[root] a:defer a
+[root] release a 4
+[root] = 5
+[root] a:one
+[root] a:b:loop:i0
+[root] a:b:release loop 1
+[root] a:b:loop:i1
+[root] a:b:release loop 1
+[root] a:b:defer b
+[root] a:release b 5
+[root] a:defer a
+[root] release a 8
+[root] = -4
+[root] a:one
+[root] a:b:loop:i0
+[root] a:b:release loop 1
+[root] a:b:loop:i1
+[root] a:b:release loop 1
+[root] a:b:defer b
+[root] a:release b 5
+[root] a:defer a
+[root] release a 8
+[root] = 6

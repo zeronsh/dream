@@ -153,24 +153,33 @@ impl<'a> Fcx<'a> {
         self.push(ExprKind::Coerce(Coercion::NeverToAny, block), ty, span)
     }
     fn convert_errors(&mut self, call: ExprId, set: Ty, errors: Tys, maps: &[ErrorMap], ty: Ty, span: Span) -> ExprId {
+        let arms = self.conversions(set, errors, maps, ty, span);
+        self.push(ExprKind::Catch { value: call, arms }, ty, span)
+    }
+    pub fn convert_result(&mut self, value: ExprId, set: Ty, errors: Tys, maps: &[ErrorMap], ty: Ty, span: Span) -> ExprId {
+        let arms = self.conversions(set, errors, maps, ty, span);
+        self.push(ExprKind::CatchResult { value, arms }, ty, span)
+    }
+    fn conversions(&mut self, set: Ty, errors: Tys, maps: &[ErrorMap], ty: Ty, span: Span) -> dream_base::List<Arm> {
         let mut arms = vec![];
         for (t, m) in errors.iter().zip(maps) {
             let local = self.local(sym::EMPTY, *t, false, LocalKind::Var, span);
             let inner = self.body.pats.push(Pat { kind: PatKind::Bind { local, sub: PatId::NONE }, ty: *t, span });
             let pat = self.body.pats.push(Pat { kind: PatKind::ErrorCase { ty: *t, pat: inner }, ty: set, span });
-            let mut value = self.push(ExprKind::Local(local), *t, span);
-            let mut single = *t;
-            if let ErrorMap::From { def, args } = *m {
-                single = self.cx.p.fns[&def].ret.subst(args);
-                let args_list = self.body.args.extend([Arg { mode: Mode::Read, value }]);
-                value = self.push(ExprKind::Call { callee: Callee::Fn { def, args }, args: args_list, fails: self.no_fails }, single, span);
-            }
-            let fail = self.push(ExprKind::Fail { value, set: Ty::error_set(&[single]) }, Ty::NEVER, span);
-            let body = self.push(ExprKind::Coerce(Coercion::NeverToAny, fail), ty, span);
+            let value = self.push(ExprKind::Local(local), *t, span);
+            let fail = self.fail_as(value, *t, *m, span);
+            let body = if ty == Ty::NEVER { fail } else { self.push(ExprKind::Coerce(Coercion::NeverToAny, fail), ty, span) };
             arms.push(Arm { pat, guard: ExprId::NONE, body });
         }
-        let arms = self.body.arms.extend(arms);
-        self.push(ExprKind::Catch { value: call, arms }, ty, span)
+        self.body.arms.extend(arms)
+    }
+    fn fail_as(&mut self, mut value: ExprId, mut single: Ty, map: ErrorMap, span: Span) -> ExprId {
+        if let ErrorMap::From { def, args } = map {
+            single = self.cx.p.fns[&def].ret.subst(args);
+            let list = self.body.args.extend([Arg { mode: Mode::Read, value }]);
+            value = self.push(ExprKind::Call { callee: Callee::Fn { def, args }, args: list, fails: self.no_fails }, single, span);
+        }
+        self.push(ExprKind::Fail { value, set: Ty::error_set(&[single]) }, Ty::NEVER, span)
     }
 
     pub fn unhandled(&mut self, e: ExprId, fails: Ty) {
@@ -204,20 +213,21 @@ impl<'a> Fcx<'a> {
             TyKind::ErrorSet(ts) => ts,
             _ => intern_tys(&[t]),
         };
-        let mut value = v;
-        let mut single = t;
+        let mut maps = vec![];
         for x in errors {
             match self.raise(*x, span) {
-                Some(ErrorMap::From { def, args }) if errors.len() == 1 => {
-                    single = self.cx.p.fns[&def].ret.subst(args);
-                    let l = self.body.args.extend([Arg { mode: Mode::Read, value }]);
-                    value = self.push(ExprKind::Call { callee: Callee::Fn { def, args }, args: l, fails: self.no_fails }, single, span);
-                }
-                Some(_) => {}
+                Some(m) => maps.push(m),
                 None => return self.push(ExprKind::Error, Ty::NEVER, span),
             }
         }
-        self.push(ExprKind::Fail { value, set: Ty::error_set(&[single]) }, Ty::NEVER, span)
+        match maps[..] {
+            [m] => self.fail_as(v, t, m, span),
+            _ if maps.iter().any(|m| matches!(m, ErrorMap::From { .. })) => {
+                let arms = self.conversions(t, errors, &maps, Ty::NEVER, span);
+                self.push(ExprKind::Match { scrut: v, mode: Mode::Move, arms }, Ty::NEVER, span)
+            }
+            _ => self.push(ExprKind::Fail { value: v, set: Ty::error_set(&[t]) }, Ty::NEVER, span),
+        }
     }
     fn bare_variant(&self, e: ast::ExprId) -> Option<Symbol> {
         let path = match self.ast.exprs[e].kind {

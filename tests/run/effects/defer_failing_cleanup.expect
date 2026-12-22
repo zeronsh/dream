@@ -1,0 +1,16 @@
+work 0
+cleanup failed 1
+clean 0
+loop in defer 1
+inner of defer
+clean 3
+clean 2
+loop in defer 0
+inner of defer
+failed
+clean 3
+clean 2
+loop in defer 0
+loop in defer 1
+inner of defer
+failed

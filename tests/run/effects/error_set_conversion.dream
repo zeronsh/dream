@@ -1,0 +1,41 @@
+struct Io1 { c: i32 }
+struct Parse { p: str }
+enum App { Wrapped(i32)
+    Parsed(str)
+    Own }
+impl From<Io1> for App { fn from(move e: Io1) -> App { Wrapped(e.c) } }
+impl From<Parse> for App { fn from(move e: Parse) -> App { Parsed(e.p) } }
+struct Extra
+fn low(n: i32) -> i32 fails Io1, Parse, Extra { if n == 0 { fail Io1 { c: 5 } }
+    if n == 1 { fail Parse { p: "pp" } }
+    if n == 2 { fail Extra }
+    n }
+fn mid(n: i32) -> i32 fails App, Extra { low(n)? * 2 }
+fn mid2(n: i32) -> i32 fails App, Extra { low(n) catch e { fail e } }
+fn one(n: i32) -> i32 fails Io1, Parse { low(n) catch { e @ Io1 => fail e
+    e @ Parse => fail e
+    Extra => 0 } }
+fn all(n: i32) -> i32 fails App { one(n)? }
+fn all2(n: i32) -> i32 fails App { one(n) catch e { fail e } }
+fn all3(n: i32) -> i32 fails App { if n == 9 { fail Io1 { c: 9 } }
+    let r = try one(n)
+    r? }
+fn show(name: str, r: Result<i32, App>) needs Out { match r { Ok(v) => Out.println("{name} {v}")
+    Err(Wrapped(x)) => Out.println("{name} wrapped {x}")
+    Err(Parsed(x)) => Out.println("{name} parsed {x}")
+    Err(Own) => Out.println("own") } }
+fn mid3(n: i32) -> i32 fails App { mid(n) catch { a @ App => fail a
+    Extra => fail Own } }
+fn main() needs Out {
+    for n in 0..4 {
+        show("mid", try mid3(n))
+        show("all", try all(n))
+        show("all2", try all2(n))
+        show("all3", try all3(n))
+        let q = mid2(n) catch { Wrapped(x) => x
+            Parsed(_) => 1000
+            Own => 1
+            Extra => 2 }
+        Out.println("{q}")
+    }
+}

@@ -13,6 +13,9 @@ pub fn catch<T>(f: impl FnOnce() -> T) -> Result<T, String> {
 }
 
 pub fn note(info: &PanicHookInfo) -> bool {
+    if cfg!(panic = "abort") {
+        return false;
+    }
     CAUGHT.with_borrow_mut(|c| {
         if let Some(why) = c {
             *why = info.to_string();

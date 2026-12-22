@@ -1155,14 +1155,20 @@ impl<'a> Fcx<'a> {
                 TyKind::ErrorSet(ts) => ts,
                 _ => intern_tys(&[e]),
             };
-            let mut map = ErrorMap::Same;
+            let mut maps = vec![];
             for x in errors {
                 match self.raise(*x, span) {
-                    Some(m @ ErrorMap::From { .. }) => map = m,
-                    Some(_) => {}
+                    Some(m) => maps.push(m),
                     None => return self.push(ExprKind::Error, args[0], span),
                 }
             }
+            if errors.len() > 1 && maps.iter().any(|m| matches!(m, ErrorMap::From { .. })) {
+                return self.convert_result(v, e, errors, &maps, args[0], span);
+            }
+            let map = match maps[..] {
+                [m @ ErrorMap::From { .. }] => m,
+                _ => ErrorMap::Same,
+            };
             return self.push(ExprKind::PropagateResult { value: v, map }, args[0], span);
         }
         self.diags.push(Diag::error("E0304", span, format!("`?` needs a call that can fail, an `Option` or a `Result`, found `{}`", self.show(t))));

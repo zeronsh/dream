@@ -1,0 +1,27 @@
+linear struct Tok { id: i32 }
+service Pool { fn open(id: i32) -> Tok fails Full
+    fn close(move t: Tok) }
+struct Full
+struct P { open: i32 = 0, total: i32 = 0 }
+impl Pool for P { fn open(mut self, id: i32) -> Tok fails Full { if self.open >= 2 { fail Full }
+    self.open += 1
+    self.total += 1
+    Tok { id } }
+    fn close(mut self, move t: Tok) needs Out { let Tok { id } = move t
+        self.open -= 1
+        Out.println("close {id} open={self.open}") } }
+fn two(n: i32) -> i32 needs Pool, Out fails Full {
+    let a = Pool.open(1)?
+    defer Pool.close(move a)
+    let b = Pool.open(2)?
+    defer Pool.close(move b)
+    if n == 1 { return 7 }
+    let c = Pool.open(3)?
+    defer Pool.close(move c)
+    a.id + b.id + c.id
+}
+fn main() needs Out {
+    provide Pool = P {}
+    Out.println("{two(1) else { -1 }}")
+    Out.println("{two(0) else { -1 }}")
+}

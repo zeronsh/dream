@@ -1,0 +1,26 @@
+service Log { fn put(s: str) }
+struct Tag { name: str }
+struct Rel { name: str, count: i32 = 0 }
+impl Log for Tag { fn put(self, s: str) needs Out { Out.println("[{self.name}] {s}") } }
+impl Log for Rel { fn put(mut self, s: str) needs Log { self.count += 1
+    Log.put("{self.name}:{s}") } }
+impl Release for Rel { fn release(mut self) needs Log { Log.put("release {self.name} {self.count}") } }
+struct Bad { x: i32 }
+fn f(n: i32) -> i32 needs Log fails Bad {
+    provide Log = Rel { name: "a" }
+    defer Log.put("defer a")
+    Log.put("one")
+    if n == 0 { fail Bad { x: 3 } }
+    provide Log = Rel { name: "b" }
+    defer Log.put("defer b")
+    if n == 1 { return 5 }
+    for i in 0..3 { provide Log = Rel { name: "loop" }
+        Log.put("i{i}")
+        if i == 1 { break } }
+    if n == 2 { fail Bad { x: 4 } }
+    6 }
+fn main() needs Out {
+    provide Log = Tag { name: "root" }
+    for n in 0..4 { let r = f(n) catch { Bad { x } => -x }
+        Log.put("= {r}") }
+}

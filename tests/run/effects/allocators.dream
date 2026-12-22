@@ -1,0 +1,30 @@
+service Q { fn push(x: i32)
+    fn drain() -> i32 }
+struct L { items: Vec<i32> }
+impl Q for L { fn push(mut self, x: i32) needs Alloc { self.items.push(x) }
+    fn drain(mut self) -> i32 { var s = 0
+        while self.items.pop() is Some(x) { s = s * 10 + x }
+        s } }
+fn feed(n: i32) needs Q, Alloc { for i in 0..n { Q.push(i) } }
+fn main() needs Out {
+    provide Alloc = Arena(4.kib)
+    provide Q = L { items: [] }
+    feed(5)
+    Out.println("{Q.drain()}")
+    feed(3)
+    Out.println("{Q.drain()}")
+    { provide Alloc = Heap {}
+        var v: Vec<i64> = []
+        for i in 0..10000 { v.push(i) }
+        var t = 0
+        for x in v { t += x }
+        Out.println("{t}") }
+    var space = [0u8; 4096]
+    { provide Alloc = Fixed { buffer: mut space }
+        var v: Vec<i64> = []
+        for i in 0..100 { v.push(i) }
+        let s = "hello {v.len}"
+        Out.println("{s} {v[99]}") }
+    let m = space[0]
+    Out.println("{m}")
+}

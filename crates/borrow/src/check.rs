@@ -110,7 +110,7 @@ pub struct Checker<'a> {
     pub holders: Vec<u32>,
     pub scopes: Vec<Scope>,
     pub locals: Vec<u32>,
-    pub defers: Vec<ExprId>,
+    pub defers: Vec<(ExprId, u32)>,
     pub linears: Vec<LocalId>,
     pub provides: Vec<(Ty, LocalId)>,
     pub loops: Vec<Loop>,

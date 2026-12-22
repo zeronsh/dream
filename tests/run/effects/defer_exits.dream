@@ -1,0 +1,32 @@
+struct Stop {}
+enum Why { Bad(i32)
+    Worse { a: i64, b: str } }
+fn many(k: i32) -> i32 needs Out fails Why {
+    defer Out.println(" d1")
+    if k == 0 { return 10 }
+    defer { Out.println(" d2"); Out.println(" d2b") }
+    if k == 1 { fail Bad(k) }
+    var acc = 0
+    'outer: for i in 0..4 {
+        defer Out.println(" o{i}")
+        for j in 0..4 {
+            defer Out.println("  i{i}{j}")
+            if k == 2 && j == 1 { continue 'outer }
+            if k == 3 && i == 1 && j == 1 { break 'outer }
+            if k == 4 && i == 1 { return 44 }
+            if k == 5 && j == 2 { fail Worse { a: i as i64, b: "x" } }
+            if j == 2 { break }
+            acc += 1
+        }
+    }
+    defer Out.println(" d3 {acc}")
+    acc
+}
+fn main() needs Out {
+    for k in 0..7 {
+        Out.println("k{k}")
+        let v = many(k) catch { Bad(x) => x * 100
+            Worse { a, b } => { Out.println("{a}{b}"); -5 } }
+        Out.println("= {v}")
+    }
+}

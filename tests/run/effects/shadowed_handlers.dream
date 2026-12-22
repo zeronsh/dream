@@ -1,0 +1,44 @@
+service Counter { fn next() -> i64
+    fn peek() -> i64
+    fn twice() -> i64 { Counter.next() + Counter.next() } }
+struct Up { n: i64 }
+struct Down { n: i64 }
+struct Zero {}
+struct Double {}
+impl Counter for Up { fn next(mut self) -> i64 { self.n += 1
+    self.n }
+    fn peek(self) -> i64 { self.n } }
+impl Counter for Down { fn next(mut self) -> i64 { self.n -= 1
+    self.n }
+    fn peek(self) -> i64 { self.n }
+    fn twice(mut self) -> i64 { self.n -= 10
+        self.n } }
+impl Counter for Zero { fn next(self) -> i64 { 0 }
+    fn peek(self) -> i64 { 0 } }
+impl Counter for Double { fn next(self) -> i64 needs Counter { Counter.next() * 2 }
+    fn peek(self) -> i64 needs Counter { Counter.peek() * 2 } }
+fn sum(n: i32) -> i64 needs Counter { var t = 0
+    for _ in 0..n { t += Counter.next() }
+    t + Counter.twice() }
+fn rec(n: i32) -> i64 needs Counter { if n == 0 { return Counter.peek() }
+    let a = Counter.next()
+    a + rec(n - 1) }
+fn shadow(n: i32) -> i64 needs Counter {
+    let a = Counter.next()
+    provide Counter = Down { n: 100 }
+    let b = sum(n)
+    provide Counter = Double {}
+    let c = sum(n)
+    provide Counter = Double {}
+    a * 1000000 + b * 1000 + c + Counter.next() }
+fn main() needs Out {
+    provide Counter = Up { n: 0 }
+    Out.println("{sum(3)} {Counter.peek()}")
+    Out.println("{shadow(2)} {Counter.peek()}")
+    { provide Counter = Zero {}
+        Out.println("{sum(3)} {rec(4)}") }
+    Out.println("{rec(4)} {Counter.peek()}")
+    { provide Counter = Double {}
+        Out.println("{rec(2)}") }
+    Out.println("{Counter.peek()}")
+}

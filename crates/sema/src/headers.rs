@@ -817,7 +817,8 @@ impl Cx<'_> {
                 return fail(diags, format!("`{name}` may fail with `{}`, which its declaration does not list", self.show(*e)));
             }
         }
-        if !is_service {
+        let releases = self.p.lang.get("Release") == Some(self.p.defs[want].parent);
+        if !is_service && !releases {
             for s in &h.needs {
                 if !w.needs.iter().any(|x| sub(*x) == norm(*s)) {
                     return fail(diags, format!("`{name}` needs `{}`, which its declaration does not list", self.show(*s)));

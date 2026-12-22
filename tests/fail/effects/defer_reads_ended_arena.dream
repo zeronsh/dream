@@ -1,0 +1,8 @@
+fn main() needs Out {
+    var xs: [i64] = []
+    defer Out.println("{xs:?}")
+    provide Alloc = Arena(1.kib)
+    let v: Vec<i64> = [1, 2, 3]
+    xs = v.leak()
+    Out.println("{xs:?}")
+}

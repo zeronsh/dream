@@ -1,0 +1,7 @@
+fn boom(n: i32) -> i32 needs Out { defer Out.println("never when trapping")
+    if n == 0 { panic("boom") }
+    n }
+fn main() needs Out { defer Out.println("main defer")
+    Out.println("start")
+    boom(1)
+    boom(0) }

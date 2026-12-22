@@ -1,0 +1,25 @@
+got 3
+body 3
+step 2
+got 2
+body 2
+step 1
+got 1
+body 1
+step 0
+gen done
+--
+got 3
+body 3
+step 2
+body 2
+step 2
+gen done
+stop
+--
+got 3
+body 3
+step 2
+body 2
+step 2
+gen done

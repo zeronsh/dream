@@ -189,11 +189,15 @@ impl<'a> Fcx<'a> {
             match self.select(t, TraitRef { def: d, args }) {
                 Sel::Impl(im, iargs) => {
                     self.handlers.push(im);
+                    let mut releases = vec![];
                     let release = self.cx.lang.release;
                     if release.is_some()
-                        && let Sel::Impl(r, _) = self.select(t, TraitRef { def: release, args: &[] })
+                        && let Sel::Impl(r, rargs) = self.select(t, TraitRef { def: release, args: &[] })
                     {
                         self.handlers.push(r);
+                        for m in self.cx.p.impls[&r].methods.values().copied() {
+                            releases.extend(self.cx.p.fns.get(&m).into_iter().flat_map(|f| &f.needs).map(|n| (m, n.subst(&rargs))));
+                        }
                     }
                     let mut methods: Vec<DefId> = self.cx.p.impls[&im].methods.values().copied().collect();
                     methods.sort();
@@ -207,6 +211,9 @@ impl<'a> Fcx<'a> {
                                 self.use_service(n, vspan, Some(m));
                             }
                         }
+                    }
+                    for (m, n) in releases {
+                        self.use_service(n, vspan, Some(m));
                     }
                 }
                 Sel::Unknown => self.diags.push(Diag::error("E0201", vspan, "the type of this handler must be known here")),

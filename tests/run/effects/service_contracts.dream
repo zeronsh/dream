@@ -1,0 +1,17 @@
+service Div { fn div(a: i64, b: i64) -> i64
+    requires b != 0
+    ensures b == 1 implies result == a
+    fn half(a: i64) -> i64 fails Odd }
+struct Odd { v: i64 }
+struct D { calls: i32 = 0 }
+impl Div for D { fn div(mut self, a: i64, b: i64) -> i64 { self.calls += 1
+    if b == -1 { return 0 -% a }
+    a / b }
+    fn half(mut self, a: i64) -> i64 fails Odd { if a % 2 != 0 { fail Odd { v: a } }
+        self.calls += 1
+        self.div(a, 2) } }
+fn use_it(a: i64, b: i64) -> i64 needs Div fails Odd { if b == 0 { return 0 }
+    Div.div(a, b) + Div.half(a)? }
+fn main() needs Out { provide Div = D {}
+    for (a, b) in [(10, 2), (9, 3), (4, 0), (8, -1)] { let r = use_it(a, b) catch e { -e.v }
+        Out.println("{r}") } }

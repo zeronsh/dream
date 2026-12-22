@@ -507,6 +507,9 @@ impl<'a> Fcx<'a> {
         let parent = self.cx.p.defs[def].parent;
         let targs = intern_tys(&inst);
         let callee = if trait_ {
+            if self.cx.p.lang.get("Release") == Some(parent) {
+                self.diags.push(Diag::error("E0305", name_span, "`release` can only be called on a value whose type is known").note("it runs by itself when the `provide` block of the handler ends"));
+            }
             Callee::Trait { method: def, self_ty: inst[0], args: targs }
         } else if parent.is_some() && self.cx.p.defs[parent].kind == DefKind::Service {
             let n = self.cx.p.services[&parent].generics.params.len();

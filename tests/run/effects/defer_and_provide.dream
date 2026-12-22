@@ -1,0 +1,15 @@
+fn main() needs Out {
+    var s = "a"
+    { provide Alloc = Heap {}
+        defer Out.println(s)
+        s = "heap {1 + 2}".to_string().leak()
+        defer Out.println("{s}!")
+    }
+    s = "b"
+    defer Out.println(s)
+    provide Out = Quiet {}
+    defer Out.println("quiet")
+    Out.println("quiet2")
+}
+struct Quiet {}
+impl Out for Quiet { fn print(self, s: str) needs Out { Out.print("({s})") } }

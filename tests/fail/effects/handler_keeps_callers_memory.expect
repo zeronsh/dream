@@ -1,0 +1,9 @@
+error[E0505]: this stores memory of a service in `self`, which the caller keeps
+ --> tests/fail/effects/handler_keeps_callers_memory.dream:4:57
+  |
+4 | impl Bag for B { fn put(mut self, x: i32) needs Alloc { self.items.push(x) }
+  |                                                         ^^^^^^^^^^^^^^^^^^
+  = the caller cannot see from the signature that the two are connected
+  = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+1 error; `dream explain E0505` tells more

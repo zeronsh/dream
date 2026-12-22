@@ -1,0 +1,14 @@
+service Bag { fn put(x: i32) needs Alloc
+    fn total() -> i32 }
+struct B { items: Vec<i32> }
+impl Bag for B { fn put(mut self, x: i32) needs Alloc { self.items.push(x) }
+    fn total(self) -> i32 { var t = 0
+        for x in self.items { t += x }
+        t } }
+fn main() needs Out {
+    provide Alloc = Heap {}
+    provide Bag = B { items: [] }
+    { provide Alloc = Heap {}
+        for i in 0..100 { Bag.put(i) } }
+    Out.println("{Bag.total()}")
+}

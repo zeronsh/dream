@@ -1,0 +1,19 @@
+struct Oops { n: i32 }
+fn cleanup(n: i32) needs Out fails Oops { if n == 1 { fail Oops { n } }
+    Out.println("clean {n}") }
+fn work(n: i32) needs Out fails Oops {
+    defer cleanup(n) else { Out.println("cleanup failed") }
+    defer cleanup(n + 1) catch { e => Out.println("cleanup failed {e.n}") }
+    if n == 2 { fail Oops { n: 7 } }
+    Out.println("work {n}")
+}
+fn nested(n: i32) needs Out fails Oops {
+    defer { defer Out.println("inner of defer")
+        for i in 0..2 { if i == n { continue }
+            Out.println("loop in defer {i}") } }
+    if n == 1 { work(2)? }
+    work(n)?
+}
+fn main() needs Out {
+    for n in 0..3 { nested(n) else { Out.println("failed") } }
+}

@@ -1,0 +1,37 @@
+f done 0
+f done 1
+f done 2
+in block
+block
+g after b=2
+g after a=1
+g outer
+ok 2
+f done 1
+f done 2
+f done 3
+block
+g after b=3
+g after a=2
+g outer
+err 3
+f done 2
+f done 3
+g after a=3
+g outer
+err 3
+f done 3
+g outer
+err 3
+body 1
+w1
+w2
+body 3
+w3
+l
+l
+l
+12
+x=5
+6
+21 1

@@ -384,8 +384,13 @@ impl<'a> Fcx<'a> {
                     let inner = self.pattern(p, *one, by);
                     return case(self, *one, inner);
                 }
-                let local = self.pattern_local(name, mode, t, by);
                 let sub = if sub.is_some() { self.pattern(sub, t, by) } else { PatId::NONE };
+                if sub.is_some() && let PatKind::ErrorCase { ty: one, pat } = self.body.pats[sub].kind {
+                    let local = self.pattern_local(name, mode, one, by);
+                    let inner = self.mkp(PatKind::Bind { local, sub: pat }, one, span);
+                    return case(self, one, inner);
+                }
+                let local = self.pattern_local(name, mode, t, by);
                 return self.mkp(PatKind::Bind { local, sub }, t, span);
             }
             P::Or(ps) => return self.or_pattern(ps, t, by, span),

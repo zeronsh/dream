@@ -1,0 +1,11 @@
+service Log { fn put(x: i32) }
+struct Col { into: mut Vec<i32> }
+impl Log for Col { fn put(mut self, x: i32) needs Alloc { self.into.push(x) } }
+impl Release for Col { fn release(mut self) { self.into[0] = 77 } }
+fn main() needs Out, Alloc {
+    var v: Vec<i32> = []
+    defer Out.println("{v:?}")
+    provide Log = Col { into: mut v }
+    defer Log.put(4)
+    Log.put(3)
+}

@@ -1,0 +1,9 @@
+fn f(c: bool) needs Out {
+    var s = "static"
+    defer Out.println(s)
+    { provide Alloc = Heap {}
+        s = "heap {1 + 2}".to_string().leak()
+        if c { return }
+        s = "x" }
+}
+fn main() needs Out { f(true) }

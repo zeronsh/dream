@@ -418,7 +418,7 @@ impl<'a> Checker<'a> {
                 self.declare(handler, Cell { val, ..Cell::default() });
                 self.provides.push((service, handler));
             }
-            StmtKind::Defer(e) => self.defers.push(e),
+            StmtKind::Defer(e) => self.defers.push((e, self.provides.len() as u32)),
             StmtKind::Assert { cond, .. } | StmtKind::Expect(cond) => {
                 self.expr(cond);
             }
@@ -507,16 +507,19 @@ impl<'a> Checker<'a> {
         let s = self.scopes[i];
         let upper = |v: fn(&Scope) -> u32, len: usize, c: &Self| c.scopes.get(i + 1).map_or(len, |n| v(n) as usize);
         let defers = upper(|s| s.defers, self.defers.len(), self);
-        for d in (s.defers as usize..defers).rev() {
-            let e = self.defers[d];
-            let tail = self.defers.split_off(d);
-            self.discard(e);
-            self.defers.extend(tail);
-        }
-        let provides = upper(|s| s.provides, self.provides.len(), self);
-        for k in (s.provides as usize..provides).rev() {
-            let (_, h) = self.provides[k];
-            self.release_handler(h, span);
+        let provided = upper(|s| s.provides, self.provides.len(), self);
+        if defers > s.defers as usize || provided > s.provides as usize {
+            let all = self.provides.clone();
+            self.provides.truncate(provided);
+            for d in (s.defers as usize..defers).rev() {
+                let (e, at) = self.defers[d];
+                self.end_provides(at, kill, span);
+                let tail = self.defers.split_off(d);
+                self.discard(e);
+                self.defers.extend(tail);
+            }
+            self.end_provides(s.provides, kill, span);
+            self.provides = all;
         }
         let linears = upper(|s| s.linears, self.linears.len(), self);
         for k in s.linears as usize..linears {
@@ -525,13 +528,30 @@ impl<'a> Checker<'a> {
                 self.check_consumed(l, span);
             }
         }
-        if kill {
+        if kill || s.defers + s.provides > 0 {
             let locals = upper(|s| s.locals, self.locals.len(), self);
             for k in s.locals as usize..locals {
                 let r = self.locals[k];
                 if self.s.tokens.is_lent(r) && self.kind_of(r) != Some(LocalKind::MutBorrow) {
-                    self.kill(r, Path::ROOT, Death::ScopeEnd, span);
+                    self.end_local(r, kill, span);
                 }
+            }
+        }
+    }
+    fn end_local(&mut self, r: u32, results: bool, span: Span) {
+        let floor = self.floor;
+        if !results {
+            self.floor = self.pending.len();
+        }
+        self.kill(r, Path::ROOT, Death::ScopeEnd, span);
+        self.floor = floor;
+    }
+    fn end_provides(&mut self, down_to: u32, results: bool, span: Span) {
+        while self.provides.len() > down_to as usize {
+            let (_, h) = self.provides.pop().unwrap();
+            self.release_handler(h, span);
+            if self.s.tokens.is_lent(h.0) {
+                self.end_local(h.0, results, span);
             }
         }
     }
@@ -886,7 +906,7 @@ impl<'a> Checker<'a> {
         }
         let scope = self.runs.last().map_or(0, |r| r.scope as usize);
         let base = self.runs.last().map_or(0, |r| r.pending as usize);
-        let quiet = value.is_none() && self.defers.len() == self.scopes[scope].defers as usize && self.linears.len() == self.scopes[scope].linears as usize && self.runs.is_empty();
+        let quiet = value.is_none() && self.defers.len() == self.scopes[scope].defers as usize && self.linears.len() == self.scopes[scope].linears as usize && self.provides.len() == self.scopes[scope].provides as usize && self.runs.is_empty();
         if quiet && !self.pending[base..].iter().any(|o| o.linear) {
             return;
         }
