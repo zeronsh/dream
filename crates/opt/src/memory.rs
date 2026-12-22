@@ -18,6 +18,7 @@ struct Loc {
     place: Place,
     ty: Type,
     loaded: bool,
+    header: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -57,6 +58,7 @@ struct Memory<'a> {
     avail_in: Vec<u64>,
     homes: Vec<Block>,
     cyclic: bool,
+    headers: Vec<u64>,
 }
 
 fn run(b: &mut Body) -> Change {
@@ -91,6 +93,7 @@ fn run(b: &mut Body) -> Change {
         avail_in: vec![],
         homes: vec![],
         cyclic: false,
+        headers: vec![],
     };
     if !m.collect() {
         return Change::None;
@@ -116,6 +119,7 @@ impl Memory<'_> {
         if let Some(&l) = self.ids.get(&(ptr, off as i64, size)) {
             let known = &mut self.locs[l as usize];
             known.loaded |= load;
+            known.header &= load && mem.has(Mem::HEADER);
             if known.ty == Type::B1 {
                 known.ty = ty;
             }
@@ -130,7 +134,7 @@ impl Memory<'_> {
             return None;
         }
         let l = self.locs.len() as u32;
-        self.locs.push(Loc { place, ty, loaded: load });
+        self.locs.push(Loc { place, ty, loaded: load, header: load && mem.has(Mem::HEADER) });
         self.ids.insert((ptr, off as i64, size), l);
         self.by_ptr.entry(ptr).or_default().push(l);
         Some(l)
@@ -160,6 +164,10 @@ impl Memory<'_> {
         }
         self.places = Overlaps::new(self.locs.iter().map(|l| l.place).collect());
         self.words = self.places.words;
+        self.headers = vec![0; self.words];
+        for (l, _) in self.locs.iter().enumerate().filter(|(_, l)| l.header) {
+            set(&mut self.headers, l as u32);
+        }
         for l in 0..self.locs.len() {
             let place = self.locs[l].place;
             let row = self.row(&place, true);
@@ -363,16 +371,18 @@ impl Memory<'_> {
                         }
                     }
                     Event::Store(l, i) => {
-                        let Inst::Store(v, ..) = self.f.insts[i].op else { unreachable!() };
+                        let Inst::Store(v, _, _, mem) = self.f.insts[i].op else { unreachable!() };
                         let v = *aliases.get(&v).unwrap_or(&v);
                         if has(&made, l) && values[l as usize] == Some(Source::Value(v)) {
                             dropped.push(i);
                             continue;
                         }
                         let over = self.bits(self.overlap[l as usize]);
+                        let spared = |x: usize| if mem.has(Mem::PLAIN) { self.headers[x] } else { 0 };
                         for x in 0..w {
-                            made[x] &= !over[x];
-                            killed[x] |= over[x];
+                            let over = over[x] & !spared(x);
+                            made[x] &= !over;
+                            killed[x] |= over;
                         }
                         set(&mut made, l);
                         values[l as usize] = Some(Source::Value(v));

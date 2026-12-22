@@ -347,11 +347,11 @@ impl<'a> Cx<'a> {
     fn compute_layout(&self, ty: Ty) -> Layout {
         let pointer = |niche| scalar(ty, Type::PTR, niche);
         match ty.kind() {
-            TyKind::Bool => scalar(ty, Type::B1, Some((2, 1, 254))),
-            TyKind::Char => scalar(ty, Type::I32, Some((0x11_0000, 1, 1 << 20))),
-            TyKind::Int(i) => scalar(ty, Type::int_of_bytes(i.bits() / 8), None),
-            TyKind::Float(FloatTy::F32) => scalar(ty, Type::F32, None),
-            TyKind::Float(FloatTy::F64) => scalar(ty, Type::F64, None),
+            TyKind::Bool => plain(ty, Type::B1, Some((2, 1, 254))),
+            TyKind::Char => plain(ty, Type::I32, Some((0x11_0000, 1, 1 << 20))),
+            TyKind::Int(i) => plain(ty, Type::int_of_bytes(i.bits() / 8), None),
+            TyKind::Float(FloatTy::F32) => plain(ty, Type::F32, None),
+            TyKind::Float(FloatTy::F64) => plain(ty, Type::F64, None),
             TyKind::Str | TyKind::Slice(_) => fat(ty),
             TyKind::MutRef(t) if matches!(t.kind(), TyKind::Slice(_)) => fat(ty),
             TyKind::MutRef(_) => pointer(NONNULL),
@@ -381,7 +381,11 @@ impl<'a> Cx<'a> {
             TyKind::Adt(d, args) => {
                 let a = &self.p.adts[&d];
                 let vs: Vec<Vec<Lay>> = a.variants.iter().map(|v| v.fields.iter().map(|f| self.layout(self.mono(f.ty, args))).collect()).collect();
-                if a.is_enum { enumeration(ty, &vs, Tagging::Any) } else { structure(ty, &vs[0]) }
+                match a.is_enum {
+                    true => enumeration(ty, &vs, Tagging::Any),
+                    false if d == self.lang.vec => holding(Holds::Header, structure(ty, &vs[0])),
+                    false => structure(ty, &vs[0]),
+                }
             }
             TyKind::Fn(_) => code_and_env(ty),
             TyKind::ErrorSet(ts) => {

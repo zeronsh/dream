@@ -585,6 +585,10 @@ impl P {
                 m.flags |= Mem::APART;
             } else if self.eat_id("ahead") {
                 m.flags |= Mem::AHEAD;
+            } else if self.eat_id("header") {
+                m.flags |= Mem::HEADER;
+            } else if self.eat_id("plain") {
+                m.flags |= Mem::PLAIN;
             } else if self.eat_id("alias") {
                 let a = self.id()?;
                 m.alias = a.strip_prefix('a').and_then(|n| n.parse().ok()).map_or_else(|| self.err("expected aN"), |n| Ok(AliasId(n)))?;

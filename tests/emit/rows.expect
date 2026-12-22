@@ -1,0 +1,4 @@
+== release loops rows.eliminate
+has load.f64x4
+== release loops rows.numbered
+lacks check.bounds

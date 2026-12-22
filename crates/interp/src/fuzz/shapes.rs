@@ -354,7 +354,7 @@ impl Gen<'_> {
         let Some(r) = self.region(true, ty.bytes()) else { return };
         let (p, off, align, valid) = self.place(r, ty.bytes(), ty.bytes());
         let m = self.mem_attr(r, align, valid, false);
-        let x = self.raw(Inst::Load(ty, p, off, m));
+        let x = self.raw(Inst::Load(ty, p, off, Mem { flags: m.flags & !Mem::PLAIN, ..m }));
         let y = self.operand(ty);
         let op = self.r.pick(&[BinOp::Add, BinOp::Sub, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::Mul]);
         let v = if self.r.chance(75) { self.bin(op, x, y) } else { self.bin(op, y, x) };

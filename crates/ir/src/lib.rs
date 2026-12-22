@@ -217,6 +217,8 @@ impl Mem {
     pub const NONTEMPORAL: u8 = 8;
     pub const APART: u8 = 16;
     pub const AHEAD: u8 = 32;
+    pub const HEADER: u8 = 64;
+    pub const PLAIN: u8 = 128;
     pub const fn align(bytes: u32) -> Mem {
         Mem { align_log2: bytes.trailing_zeros() as u8, flags: 0, alias: AliasId::NONE }
     }

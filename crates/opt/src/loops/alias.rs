@@ -19,6 +19,7 @@ pub struct Loc {
     pub alias: AliasId,
     pub frozen: bool,
     pub apart: bool,
+    pub kind: u8,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +29,7 @@ pub struct Access {
     pub size: Option<u64>,
     pub alias: AliasId,
     pub apart: bool,
+    pub kind: u8,
     pub invariant: bool,
     pub write: bool,
 }
@@ -50,13 +52,13 @@ pub enum Effect {
 
 pub fn effect_of(f: &Function, op: &Inst) -> Effect {
     let len = |v: Value| f.as_iconst(v).map(|c| c as u64);
-    let at = |ptr, size, write| Some(Access { ptr, off: 0, size, alias: AliasId::NONE, apart: false, invariant: false, write });
+    let at = |ptr, size, write| Some(Access { ptr, off: 0, size, alias: AliasId::NONE, apart: false, kind: 0, invariant: false, write });
     match *op {
         Inst::Load(_, _, _, m) | Inst::Store(_, _, _, m) if m.has(Mem::VOLATILE) => Effect::Opaque,
-        Inst::Load(ty, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(ty.bytes() as u64), alias: m.alias, apart: m.has(Mem::APART), invariant: m.has(Mem::INVARIANT), write: false }), None]),
-        Inst::Store(v, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(f.ty(v).bytes() as u64), alias: m.alias, apart: m.has(Mem::APART), invariant: false, write: true }), None]),
-        Inst::MaskLoad(ty, _, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(ty.bytes() as u64), alias: m.alias, apart: m.has(Mem::APART), invariant: m.has(Mem::INVARIANT), write: false }), None]),
-        Inst::MaskStore(v, _, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(f.ty(v).bytes() as u64), alias: m.alias, apart: m.has(Mem::APART), invariant: false, write: true }), None]),
+        Inst::Load(ty, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(ty.bytes() as u64), alias: m.alias, apart: m.has(Mem::APART), kind: m.flags & (Mem::HEADER | Mem::PLAIN), invariant: m.has(Mem::INVARIANT), write: false }), None]),
+        Inst::Store(v, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(f.ty(v).bytes() as u64), alias: m.alias, apart: m.has(Mem::APART), kind: m.flags & (Mem::HEADER | Mem::PLAIN), invariant: false, write: true }), None]),
+        Inst::MaskLoad(ty, _, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(ty.bytes() as u64), alias: m.alias, apart: m.has(Mem::APART), kind: m.flags & (Mem::HEADER | Mem::PLAIN), invariant: m.has(Mem::INVARIANT), write: false }), None]),
+        Inst::MaskStore(v, _, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(f.ty(v).bytes() as u64), alias: m.alias, apart: m.has(Mem::APART), kind: m.flags & (Mem::HEADER | Mem::PLAIN), invariant: false, write: true }), None]),
         Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) => Effect::Access([at(d, len(n), true), at(s, len(n), false)]),
         Inst::MemSet(d, _, n, _) => Effect::Access([at(d, len(n), true), None]),
         Inst::MemEq(a, b, n) | Inst::MemCmp(a, b, n) => Effect::Access([at(a, len(n), false), at(b, len(n), false)]),
@@ -214,7 +216,7 @@ impl<'a> Alias<'a> {
                 Root::Global(g) => !self.m.globals[g].writable,
                 _ => false,
             };
-        Loc { addr: s.poly(a.ptr).plus(a.off as i64), size: a.size, root, alias: a.alias, frozen, apart: a.apart }
+        Loc { addr: s.poly(a.ptr).plus(a.off as i64), size: a.size, root, alias: a.alias, frozen, apart: a.apart, kind: a.kind }
     }
     fn noalias(&self, f: &Function, r: Root) -> bool {
         matches!(r, Root::Param(k) if f.sig.params[k as usize].has(Param::NOALIAS))
@@ -247,6 +249,9 @@ impl<'a> Alias<'a> {
     }
     pub fn classes_disjoint(&self, f: &Function, a: AliasId, b: AliasId) -> bool {
         f.alias_disjoint(a, b, self.depth)
+    }
+    pub fn never_writes(&self, f: &Function, store: &Loc, load: &Loc) -> bool {
+        store.kind & Mem::PLAIN != 0 && load.kind & Mem::HEADER != 0 || self.never_overlap(f, store, load)
     }
     pub fn never_overlap(&self, f: &Function, a: &Loc, b: &Loc) -> bool {
         self.classes_disjoint(f, a.alias, b.alias) || self.roots_disjoint(f, a.root, b.root) || a.apart && is_context(f, b.root) || b.apart && is_context(f, a.root)

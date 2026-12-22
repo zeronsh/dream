@@ -85,6 +85,7 @@ struct Alloc {
     tag: u32,
     data: Vec<u8>,
     undef: Vec<u8>,
+    plain: Vec<bool>,
     provs: BTreeMap<u32, u32>,
     stamps: Vec<u64>,
     guards: Vec<Guard>,
@@ -152,6 +153,7 @@ impl Memory {
             tag,
             data: vec![0; size as usize],
             undef: vec![undef; size as usize],
+            plain: vec![],
             provs: BTreeMap::new(),
             stamps: vec![],
             guards: vec![],
@@ -401,11 +403,23 @@ impl Memory {
         let a = self.allocs.get_mut(&id).unwrap();
         a.data[at..at + n].copy_from_slice(&v.to_bytes()[..n]);
         a.undef[at..at + n].copy_from_slice(&v.undef_bytes()[..n]);
-        forget_provs(a, at, n);
+        overwritten(a, at, n);
         if v.ty.is_ptr() && v.prov != 0 {
             a.provs.insert(at as u32, v.prov);
         }
         Ok(())
+    }
+    pub fn mark_plain(&mut self, p: &Val, off: i64, len: u64) -> Res<()> {
+        let (id, at) = self.locate(p, off, len, 0)?;
+        let a = self.allocs.get_mut(&id).unwrap();
+        a.plain.resize(a.data.len(), false);
+        a.plain[at..at + len as usize].fill(true);
+        Ok(())
+    }
+    pub fn is_plain(&self, p: &Val, off: i64, len: u64) -> Res<bool> {
+        let (id, at) = self.locate(p, off, len, 0)?;
+        let a = &self.allocs[&id];
+        Ok(!a.plain.is_empty() && a.plain[at..at + len as usize].contains(&true))
     }
     pub fn copy(&mut self, dst: &Val, src: &Val, len: u64, align_log2: u8, overlap_ok: bool) -> Res<()> {
         if len == 0 {
@@ -425,7 +439,7 @@ impl Memory {
         let a = self.allocs.get_mut(&did).unwrap();
         a.data[d..d + n].copy_from_slice(&data);
         a.undef[d..d + n].copy_from_slice(&undef);
-        forget_provs(a, d, n);
+        overwritten(a, d, n);
         a.provs.extend(provs.iter().map(|(o, t)| (o - s as u32 + d as u32, *t)));
         Ok(())
     }
@@ -439,7 +453,7 @@ impl Memory {
         let a = self.allocs.get_mut(&id).unwrap();
         a.data[d..d + n].fill(byte.w[0] as u8);
         a.undef[d..d + n].fill(byte.undef[0] as u8);
-        forget_provs(a, d, n);
+        overwritten(a, d, n);
         Ok(())
     }
     pub fn compare(&mut self, x: &Val, y: &Val, len: u64) -> Res<Option<std::cmp::Ordering>> {
@@ -467,7 +481,7 @@ impl Memory {
         let a = self.allocs.get_mut(&id).unwrap();
         a.data[at..at + bytes.len()].copy_from_slice(bytes);
         a.undef[at..at + bytes.len()].fill(0);
-        forget_provs(a, at, bytes.len());
+        overwritten(a, at, bytes.len());
         Ok(())
     }
     pub fn poke_ptr(&mut self, p: u64, v: &Val) -> Res<()> {
@@ -492,7 +506,10 @@ impl Memory {
     }
 }
 
-fn forget_provs(a: &mut Alloc, at: usize, n: usize) {
+fn overwritten(a: &mut Alloc, at: usize, n: usize) {
+    if !a.plain.is_empty() {
+        a.plain[at..at + n].fill(false);
+    }
     if a.provs.is_empty() {
         return;
     }

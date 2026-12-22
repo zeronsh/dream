@@ -11,6 +11,15 @@ pub const MOST_ELEMENTS: u64 = i64::MAX as u64;
 pub struct Comp {
     pub ty: Type,
     pub off: u32,
+    pub holds: Holds,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Holds {
+    #[default]
+    Anything,
+    Plain,
+    Header,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -119,7 +128,15 @@ impl Layout {
 
 pub fn scalar(ty: Ty, t: Type, niche: Option<(i64, i64, u32)>) -> Layout {
     let niche = niche.map(|(first, step, count)| Niche { ty: t, off: 0, first, step, count });
-    Layout { ty, size: t.bytes() as u64, align: t.bytes(), ssa: true, dead: false, comps: Box::new([Comp { ty: t, off: 0 }]), niche, kind: Kind::Scalar, reads: Reads::default() }
+    Layout { ty, size: t.bytes() as u64, align: t.bytes(), ssa: true, dead: false, comps: Box::new([Comp { ty: t, off: 0, holds: Holds::Anything }]), niche, kind: Kind::Scalar, reads: Reads::default() }
+}
+
+pub fn plain(ty: Ty, t: Type, niche: Option<(i64, i64, u32)>) -> Layout {
+    holding(Holds::Plain, scalar(ty, t, niche))
+}
+
+pub fn holding(what: Holds, l: Layout) -> Layout {
+    Layout { comps: l.comps.iter().map(|c| Comp { holds: what, ..*c }).collect(), ..l }
 }
 
 pub fn empty(ty: Ty, dead: bool) -> Layout {
@@ -135,7 +152,7 @@ fn round_up(v: u64, a: u32) -> u64 {
 
 pub fn fat(ty: Ty) -> Layout {
     let n = NONNULL.map(|(first, step, count)| Niche { ty: Type::PTR, off: 0, first, step, count });
-    Layout { ty, size: 16, align: 8, ssa: true, dead: false, comps: Box::new([Comp { ty: Type::PTR, off: 0 }, Comp { ty: Type::I64, off: 8 }]), niche: n, kind: Kind::Scalar, reads: Reads::default() }
+    Layout { ty, size: 16, align: 8, ssa: true, dead: false, comps: Box::new([Comp { ty: Type::PTR, off: 0, holds: Holds::Header }, Comp { ty: Type::I64, off: 8, holds: Holds::Header }]), niche: n, kind: Kind::Scalar, reads: Reads::default() }
 }
 
 pub fn code_and_env(ty: Ty) -> Layout {
@@ -228,7 +245,7 @@ pub fn structure(ty: Ty, fields: &[Lay]) -> Layout {
     for (l, &off) in fields.iter().zip(&p.offs) {
         let first = comps.len();
         if ssa {
-            comps.extend(l.comps.iter().map(|c| Comp { ty: c.ty, off: c.off + off }));
+            comps.extend(l.comps.iter().map(|c| Comp { off: c.off + off, ..*c }));
         }
         let leaves = if ssa { l.comps.iter().enumerate().map(|(k, c)| Leaf { comp: (first + k) as u8, shift: 0, ty: c.ty }).collect() } else { Box::default() };
         out.push(FieldLay { off, lay: l, first: first as u8, leaves });
@@ -302,7 +319,7 @@ pub fn enumeration(ty: Ty, variants: &[Vec<Lay>], tagging: Tagging) -> Layout {
     {
         return l;
     }
-    let comps = merge(variants, &placed, &absent, vec![Comp { ty: tag_ty, off: 0 }], None);
+    let comps = merge(variants, &placed, &absent, vec![Comp { ty: tag_ty, off: 0, holds: Holds::Anything }], None);
     let n = variants.len();
     let tag_of = |i: usize| match &tagging {
         Tagging::Any => narrow_tag(i as i64, tag_ty),
@@ -387,7 +404,7 @@ fn with_niche(ty: Ty, variants: &[Vec<Lay>], live: &[usize], absent: &[bool], ta
         _ => return None,
     };
     let comps = merge(variants, &placed, absent, vec![], Some(n));
-    let leaf = comps.as_ref().map_or(Leaf { comp: 0, shift: 0, ty: n.ty }, |c| find_leaf(c, 0, Comp { ty: n.ty, off: n.off }));
+    let leaf = comps.as_ref().map_or(Leaf { comp: 0, shift: 0, ty: n.ty }, |c| find_leaf(c, 0, Comp { ty: n.ty, off: n.off, holds: Holds::Anything }));
     let mut next = n.first;
     let tags: Vec<i64> = (0..variants.len())
         .map(|i| {
@@ -453,7 +470,7 @@ fn merge(variants: &[Vec<Lay>], placed: &[Placed], absent: &[bool], fixed: Vec<C
             }
             continue;
         }
-        comps.push(Comp { ty, off });
+        comps.push(Comp { ty, off, holds: Holds::Anything });
         end = off + size;
     }
     (comps.len() <= MAX_COMPS).then_some(comps)
@@ -469,7 +486,7 @@ fn variant_fields(v: &[Lay], offs: &[u32], comps: Option<&[Comp]>, skip: usize) 
         .zip(offs)
         .map(|(l, &off)| {
             let leaves = match comps {
-                Some(s) => l.comps.iter().map(|c| find_leaf(s, skip, Comp { ty: c.ty, off: c.off + off })).collect(),
+                Some(s) => l.comps.iter().map(|c| find_leaf(s, skip, Comp { off: c.off + off, ..*c })).collect(),
                 None => Box::default(),
             };
             FieldLay { off, lay: l, first: 0, leaves }

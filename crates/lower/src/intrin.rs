@@ -60,8 +60,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 if vl.ssa {
                     let parts = self.read(v, vl);
+                    let typed = self.body().exprs[args[0]].ty.has(flags::PARAM);
                     for (c, v) in vl.comps.iter().zip(parts.iter()) {
-                        self.b.store(*v, p, c.off as i32, Mem::align(1).with(self.apart));
+                        let plain = if typed && c.holds == Holds::Plain { Mem::PLAIN } else { 0 };
+                        self.b.store(*v, p, c.off as i32, Mem::align(1).with(self.apart | plain));
                     }
                 } else {
                     self.put(Addr::ptr(p), v, vl);

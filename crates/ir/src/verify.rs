@@ -227,11 +227,13 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
         Load(_, p, _, a) => {
             ptr(p)?;
             want(!a.has(Mem::AHEAD) || a.alias.is_none() && !a.has(Mem::INVARIANT | Mem::APART | Mem::VOLATILE), "a load made ahead claims something")?;
+            want(!a.has(Mem::PLAIN), "a load that says what it writes")?;
             want(a.alias.is_none() || (a.alias.0 as usize) < f.alias.len(), "unknown alias class")
         }
         Store(_, p, _, a) => {
             ptr(p)?;
             want(!a.has(Mem::AHEAD), "a store made ahead")?;
+            want(!a.has(Mem::HEADER), "a store that says what it reads")?;
             want(a.alias.is_none() || (a.alias.0 as usize) < f.alias.len(), "unknown alias class")
         }
         MaskLoad(_, k, p, _, a) | MaskStore(_, k, p, _, a) => {
@@ -243,6 +245,7 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
             want(ty.is_vector() && ty.scalar() != Type::B1, "masked access of something else than a vector of numbers")?;
             want(t(k) == ty.mask(), "access mask shape")?;
             want(!a.has(Mem::VOLATILE), "masked access is volatile")?;
+            want(!a.has(if matches!(n.op, MaskLoad(..)) { Mem::PLAIN } else { Mem::HEADER }), "a masked access that says what it does not do")?;
             want(!a.has(Mem::AHEAD) || matches!(n.op, MaskLoad(..)) && a.alias.is_none() && !a.has(Mem::INVARIANT | Mem::APART), "a masked access made ahead claims something or writes")?;
             want(a.alias.is_none() || (a.alias.0 as usize) < f.alias.len(), "unknown alias class")
         }

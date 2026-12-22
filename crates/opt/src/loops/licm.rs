@@ -80,7 +80,7 @@ pub fn speculative(mem: Mem) -> Mem {
     unclaimed(mem).with(Mem::AHEAD)
 }
 pub fn unclaimed(mem: Mem) -> Mem {
-    Mem { align_log2: 0, flags: mem.flags & !(Mem::INVARIANT | Mem::APART | Mem::AHEAD), alias: AliasId::NONE }
+    Mem { align_log2: 0, flags: mem.flags & !(Mem::INVARIANT | Mem::APART | Mem::AHEAD | Mem::PLAIN), alias: AliasId::NONE }
 }
 
 fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
@@ -204,7 +204,7 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
 }
 
 fn unwritten(f: &Function, n: &Nest, at: LoopId, alias: &Alias, w: &Writes, l: &Loc) -> bool {
-    w.locs.iter().all(|x| alias.never_overlap(f, x, l) || n.invariant(at, &x.addr) && n.invariant(at, &l.addr) && alias.disjoint_now(f, x, l))
+    w.locs.iter().all(|x| alias.never_writes(f, x, l) || n.invariant(at, &x.addr) && n.invariant(at, &l.addr) && alias.disjoint_now(f, x, l))
         && w.opaque.iter().all(|op| !alias.opaque_touches(f, op, l).1)
         && w.invokes.iter().all(|(c, a)| !alias.call_touches(f, *c, *a, l).1)
 }
@@ -324,7 +324,7 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
         .collect();
     let mut keep = vec![];
     for mut c in cells {
-        let me = Loc { addr: c.addr, size: Some(c.ty.bytes() as u64), root: c.root, alias: c.mem.alias, frozen: false, apart: c.mem.has(Mem::APART) };
+        let me = Loc { addr: c.addr, size: Some(c.ty.bytes() as u64), root: c.root, alias: c.mem.alias, frozen: false, apart: c.mem.has(Mem::APART), kind: 0 };
         let mut hits = 0;
         for (o, ls) in others.iter().zip(&locs) {
             let (b, k) = (o.0, o.1);
@@ -388,7 +388,7 @@ impl Flow {
             cold * 8f64.powi((n.loops.depth(b) - base_depth).min(4) as i32)
         };
         let has_store = c.events.iter().any(|e| matches!(e.2, Event::Store(_)));
-        let me = Loc { addr: c.addr, size: Some(c.ty.bytes() as u64), root: c.root, alias: c.mem.alias, frozen: false, apart: c.mem.has(Mem::APART) };
+        let me = Loc { addr: c.addr, size: Some(c.ty.bytes() as u64), root: c.root, alias: c.mem.alias, frozen: false, apart: c.mem.has(Mem::APART), kind: 0 };
         let lasting = matches!(c.root, Root::Slot(_) | Root::Global(_)) || c.mem.has(Mem::DEREF) || alias.dereferenceable(f, &me);
         let mut gen_kill: FxHashMap<Block, (Option<bool>, bool)> = FxHashMap::default();
         let mut gain = 0.0;

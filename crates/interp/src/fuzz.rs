@@ -163,6 +163,7 @@ struct Gen<'c> {
     vars: Vec<(Slot, i32, Type)>,
     ptr_slots: Vec<(Slot, Region)>,
     classes: FxHashMap<u32, AliasId>,
+    headers: Vec<u32>,
     loops: Vec<LoopCx>,
     mult: u64,
     cost: u64,
@@ -187,6 +188,7 @@ pub fn generate(seed: u64, c: &Config) -> Case {
         vars: vec![],
         ptr_slots: vec![],
         classes: FxHashMap::default(),
+        headers: vec![],
         loops: vec![],
         mult: 1,
         cost: 0,
@@ -739,6 +741,10 @@ impl Gen<'_> {
         if load && valid && self.r.chance(30) {
             m = m.with(Mem::DEREF);
         }
+        let header = self.headers.contains(&r.group);
+        if header == load && self.r.chance(if load { 80 } else { 50 }) {
+            m = m.with(if load { Mem::HEADER } else { Mem::PLAIN });
+        }
         if self.r.chance(2) {
             m = m.with(Mem::VOLATILE);
             self.writes = true;
@@ -941,7 +947,7 @@ impl Gen<'_> {
             let ok: Vec<Region> = self
                 .regions
                 .iter()
-                .filter(|r| r.size >= rp.size && r.align >= rp.align && (r.writable || !rp.writable) && !shared_global(r))
+                .filter(|r| r.size >= rp.size && r.align >= rp.align && (r.writable || !rp.writable) && !shared_global(r) && !self.headers.contains(&r.group))
                 .filter(|r| used.iter().all(|(g, ex, w)| *g != r.group || !(*ex || rp.exclusive) && (*w == rp.writable || r.constant)))
                 .copied()
                 .collect();
@@ -1415,6 +1421,7 @@ impl Gen<'_> {
         self.vars.clear();
         self.ptr_slots.clear();
         self.classes.clear();
+        self.headers.clear();
         self.loops.clear();
         self.mult = 1;
         self.cost = 0;
@@ -1447,6 +1454,9 @@ impl Gen<'_> {
                 self.eff(Inst::MemCopy(ptr, src.ptr, n, src.align.min(align).trailing_zeros() as u8));
             }
             self.regions.push(Region { ptr, size, align, writable: true, group: 1000 + slot.0, local: true, constant: false });
+            if self.r.chance(40) {
+                self.headers.push(1000 + slot.0);
+            }
         }
         for _ in 0..self.r.below(4) {
             let (slot, off) = match self.vars.last() {

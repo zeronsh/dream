@@ -468,7 +468,11 @@ impl<'m> Machine<'m> {
         }
         Ok(())
     }
-    fn read_as(&mut self, f: &Function, mem: Mem, p: &Val, off: i64, len: u64) -> Res<()> {
+    fn write_as(&mut self, f: &Function, mem: Mem, p: &Val, off: i64, len: u64) -> Res<()> {
+        self.alias(f, mem, p, off, len, true)?;
+        if mem.has(Mem::PLAIN) { self.mem.mark_plain(p, off, len) } else { Ok(()) }
+    }
+    fn read_as(&mut self, f: &Function, mem: Mem, p: &Val, off: i64, len: u64) -> Res<bool> {
         self.alias(f, mem, p, off, len, false)?;
         if mem.has(Mem::INVARIANT) {
             let fr = self.frames.last_mut().unwrap();
@@ -477,7 +481,10 @@ impl<'m> Machine<'m> {
                 fr.guarded.push(id);
             }
         }
-        Ok(())
+        if !mem.has(Mem::HEADER) || !self.mem.is_plain(p, off, len)? {
+            return Ok(true);
+        }
+        if mem.has(Mem::AHEAD) { Ok(false) } else { ub("the header of an owner is read where a plain value was written") }
     }
     fn masked(&self, mask: &Val, p: &Val, off: i32, mem: Mem) -> Res<impl Iterator<Item = (u32, i64)> + use<>> {
         let active = active_lanes(mask)?;
@@ -534,14 +541,16 @@ impl<'m> Machine<'m> {
             }
             Load(ty, p, o, m) => {
                 let p = self.get(p);
-                let v = self.mem.load(ty, &p, o as i64, m.align_log2, m.has(Mem::AHEAD))?;
+                let mut v = self.mem.load(ty, &p, o as i64, m.align_log2, m.has(Mem::AHEAD))?;
                 if self.watch_pointers && ty.is_ptr() && v.prov == 0 {
                     if let Some(at) = self.mem.unwritten_input(&p, o as i64) {
                         self.wanted.push(at);
                         return Err(Stop::Unsupported("a pointer of the input is needed".into()));
                     }
                 }
-                self.read_as(f, m, &p, o as i64, ty.bytes() as u64)?;
+                if !self.read_as(f, m, &p, o as i64, ty.bytes() as u64)? {
+                    v.undef = [u64::MAX; WORDS];
+                }
                 if m.has(Mem::VOLATILE) {
                     self.trace.push(Event::Volatile(false, ty, if ty.is_ptr() { [0; WORDS] } else { v.w }));
                 }
@@ -550,7 +559,7 @@ impl<'m> Machine<'m> {
             Store(v, p, o, m) => {
                 let (v, p) = (self.get(v), self.get(p));
                 self.mem.store(&v, &p, o as i64, m.align_log2)?;
-                self.alias(f, m, &p, o as i64, v.ty.bytes() as u64, true)?;
+                self.write_as(f, m, &p, o as i64, v.ty.bytes() as u64)?;
                 if m.has(Mem::VOLATILE) {
                     self.trace.push(Event::Volatile(true, v.ty, if v.ty.is_ptr() { [0; WORDS] } else { v.w }));
                 }
@@ -562,8 +571,8 @@ impl<'m> Machine<'m> {
                 for (lane, at) in self.masked(&k, &p, o, m)? {
                     let x = self.mem.load(ty.scalar(), &p, at, 0, m.has(Mem::AHEAD))?;
                     v.set_lane(lane, x.w[0]);
-                    v.set_lane_undef(lane, x.undef[0]);
-                    self.read_as(f, m, &p, at, ty.scalar_bytes() as u64)?;
+                    let known = self.read_as(f, m, &p, at, ty.scalar_bytes() as u64)?;
+                    v.set_lane_undef(lane, if known { x.undef[0] } else { u64::MAX });
                 }
                 v
             }
@@ -573,7 +582,7 @@ impl<'m> Machine<'m> {
                     let one = v.ty.scalar();
                     let x = Val::build(one, |_| (v.lane(lane), v.lane_undef(lane)));
                     self.mem.store(&x, &p, at, 0)?;
-                    self.alias(f, m, &p, at, one.bytes() as u64, true)?;
+                    self.write_as(f, m, &p, at, one.bytes() as u64)?;
                 }
                 return Ok(Flow::Next);
             }

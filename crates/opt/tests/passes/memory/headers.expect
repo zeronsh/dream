@@ -1,0 +1,30 @@
+
+func @once(v0: ptr, v1: ptr, v2: i64) -> i64, i64 export {
+b0:
+  v3 = load.i64 v0 + 8 align 8 header
+  store v2, v1 + 0 align 8 plain
+  ret v3, v3
+}
+
+func @twice(v0: ptr, v1: ptr, v2: i64) -> i64, i64 export {
+b0:
+  v3 = load.i64 v0 + 8 align 8 header
+  store v2, v1 + 0 align 8
+  v4 = load.i64 v0 + 8 align 8 header
+  ret v3, v4
+}
+
+func @unmarked(v0: ptr, v1: ptr, v2: i64) -> i64, i64 export {
+b0:
+  v3 = load.i64 v0 + 8 align 8 header
+  store v2, v1 + 0 align 8 plain
+  v4 = load.i64 v0 + 8 align 8
+  ret v3, v4
+}
+
+func @written_again(v0: ptr, v1: ptr, v2: i64, v3: i64) -> i64 export {
+b0:
+  store v2, v1 + 0 align 8 plain
+  store v3, v0 + 8 align 8
+  ret v3
+}

@@ -49,7 +49,7 @@ impl FnCtx<'_> {
     }
     fn mem(&self, m: Mem) -> String {
         let mut s = format!(" align {}", 1u32 << m.align_log2);
-        for (bit, n) in [(Mem::VOLATILE, " volatile"), (Mem::INVARIANT, " invariant"), (Mem::DEREF, " deref"), (Mem::NONTEMPORAL, " nontemporal"), (Mem::APART, " apart"), (Mem::AHEAD, " ahead")] {
+        for (bit, n) in [(Mem::VOLATILE, " volatile"), (Mem::INVARIANT, " invariant"), (Mem::DEREF, " deref"), (Mem::NONTEMPORAL, " nontemporal"), (Mem::APART, " apart"), (Mem::AHEAD, " ahead"), (Mem::HEADER, " header"), (Mem::PLAIN, " plain")] {
             if m.has(bit) {
                 s += n;
             }

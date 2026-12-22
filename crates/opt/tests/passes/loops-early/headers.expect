@@ -1,0 +1,35 @@
+
+func @leaves(v0: ptr, v1: i64, v2: f64) export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = load.ptr v0 + 8 align 8 header
+  jump b1(v3)
+b1(v6: i64):
+  v7 = addr v5 + v6 * 8 + 0
+  store v2, v7 + 0 align 8 plain
+  v8 = add v6, v4
+  v9 = cmp.ult v8, v1
+  br v9, b1(v8), b2
+b2:
+  ret
+}
+
+func @stays(v0: ptr, v1: i64, v2: f64) export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3)
+b1(v5: i64):
+  v6 = load.ptr v0 + 8 align 8 header
+  v7 = addr v6 + v5 * 8 + 0
+  store v2, v7 + 0 align 8
+  v8 = load.ptr v0 + 16 align 8
+  v9 = addr v8 + v5 * 8 + 0
+  store v2, v9 + 0 align 8 plain
+  v10 = add v5, v4
+  v11 = cmp.ult v10, v1
+  br v11, b1(v10), b2
+b2:
+  ret
+}

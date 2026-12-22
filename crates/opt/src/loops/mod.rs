@@ -42,7 +42,10 @@ pub fn early(f: &mut Function, k: &mut Known, m: &Module) -> bool {
 pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     let mut c = canon::run(f, k);
     c |= small::run(f, k);
-    c |= bounds::hoist(f, k);
+    if bounds::hoist(f, k) {
+        c = true;
+        licm::run(f, k, m);
+    }
     c |= forms::run(f, k, m);
     c |= unswitch::run(f, k);
     c |= records::chunk(f, k, m, cpu);

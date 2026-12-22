@@ -1,0 +1,29 @@
+@noinline
+fn eliminate(mut m: Vec<Vec<f64>>) {
+    let n = m.len
+    for k in 0..n {
+        for i in k + 1..n {
+            let f = m[i][k] / m[k][k]
+            for j in k..m[k].len.min(m[i].len) { m[i][j] -= m[k][j] * f }
+        }
+    }
+}
+
+@noinline
+fn numbered(mut rows: Vec<Vec<usize>>) {
+    for i in 0..rows.len {
+        for j in 0..rows[i].len { rows[i][j] = i * j }
+    }
+}
+
+fn main(args: [str]) needs Out {
+    provide Alloc = Arena(1.mib)
+    let n = args.len.min(4) * 8
+    var m = (0..n)
+        .map(|i| (0..n).map(|j| (i * j % 5) as f64 + (if i == j { 9.0 } else { 0.0 })).collect())
+        .collect()
+    eliminate(mut m)
+    var rows = (0..n).map(|i| (0..i).collect()).collect()
+    numbered(mut rows)
+    Out.println("{m[7][7]:.6} {m[3][5]:.6} {rows[7][6]} {rows[n - 1].len}")
+}

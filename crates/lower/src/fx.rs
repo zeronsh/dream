@@ -19,16 +19,17 @@ pub struct Addr {
     pub base: Base,
     pub off: i32,
     pub temp: bool,
+    pub header: bool,
 }
 impl Addr {
     pub fn ptr(v: Value) -> Addr {
-        Addr { base: Base::Ptr(v), off: 0, temp: false }
+        Addr { base: Base::Ptr(v), off: 0, temp: false, header: false }
     }
     pub fn slot(s: Slot) -> Addr {
-        Addr { base: Base::Slot(s), off: 0, temp: true }
+        Addr { base: Base::Slot(s), off: 0, temp: true, header: false }
     }
     pub fn global(g: GlobalId) -> Addr {
-        Addr { base: Base::Global(g), off: 0, temp: false }
+        Addr { base: Base::Global(g), off: 0, temp: false, header: false }
     }
     pub fn add(self, off: u32) -> Addr {
         Addr { off: self.off + off as i32, ..self }
@@ -338,6 +339,9 @@ where
         }
     }
     pub fn load(&mut self, a: Addr, ty: Type) -> Value {
+        self.load_as(a, ty, Holds::Anything)
+    }
+    fn load_as(&mut self, a: Addr, ty: Type, holds: Holds) -> Value {
         if self.b.dead() {
             return Value::NONE;
         }
@@ -365,22 +369,27 @@ where
             };
         }
         let (p, off) = self.base_of(a);
-        self.b.load(ty, p, off, Mem::natural(ty).with(self.apart))
+        let header = if a.header || holds == Holds::Header { Mem::HEADER } else { 0 };
+        self.b.load(ty, p, off, Mem::natural(ty).with(self.apart | header))
     }
     pub fn store(&mut self, a: Addr, v: Value) {
+        self.store_as(a, v, Holds::Anything);
+    }
+    fn store_as(&mut self, a: Addr, v: Value, holds: Holds) {
         if self.b.dead() {
             return;
         }
         let ty = self.b.ty(v);
         let (p, off) = self.base_of(a);
-        self.b.store(v, p, off, Mem::natural(ty).with(self.apart));
+        let plain = if !a.header && holds == Holds::Plain { Mem::PLAIN } else { 0 };
+        self.b.store(v, p, off, Mem::natural(ty).with(self.apart | plain));
     }
     pub fn load_all(&mut self, a: Addr, l: Lay) -> Vals {
-        l.comps.iter().map(|c| self.load(a.add(c.off), c.ty)).collect()
+        l.comps.iter().map(|c| self.load_as(a.add(c.off), c.ty, c.holds)).collect()
     }
     pub fn store_all(&mut self, a: Addr, l: Lay, v: &[Value]) {
         for (c, v) in l.comps.iter().zip(v) {
-            self.store(a.add(c.off), *v);
+            self.store_as(a.add(c.off), *v, c.holds);
         }
     }
     pub fn own(&mut self, p: Place, l: Lay) -> Place {
@@ -536,6 +545,10 @@ where
     }
     pub fn field(&mut self, p: Place, l: Lay, i: u32) -> (Place, Lay) {
         let f = &l.fields()[i as usize];
+        let p = match p {
+            Place::Mem(a) if matches!(l.ty.kind(), TyKind::Adt(d, _) if d == self.cx.lang.vec) => Place::Mem(Addr { header: true, ..a }),
+            _ => p,
+        };
         (self.project(p, &f.leaves, f.off, Some(f.first)), f.lay)
     }
     pub fn variant_field(&mut self, p: Place, l: Lay, v: u32, i: u32) -> (Place, Lay) {
