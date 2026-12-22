@@ -43,6 +43,7 @@ unsafe extern "C" {
     fn setrlimit(what: i32, limit: *const Limit) -> i32;
     pub fn prlimit(process: i32, what: i32, new: *const Limit, old: *mut Limit) -> i32;
     fn dup2(from: i32, to: i32) -> i32;
+    fn syscall(number: i64, ...) -> i64;
     fn memfd_create(name: *const i8, flags: u32) -> i32;
     fn write(file: i32, bytes: *const u8, count: usize) -> isize;
 }
@@ -51,6 +52,15 @@ pub fn memory_file() -> File {
     let file = unsafe { memfd_create(c"dreamfuzz".as_ptr(), 1) };
     assert!(file >= 0, "cannot make a file in memory: {}", std::io::Error::last_os_error());
     unsafe { File::from_raw_fd(file) }
+}
+
+const PIDFD_OPEN: i64 = 434;
+
+pub fn ends_within(process: u32, most: Duration) -> bool {
+    let file = unsafe { syscall(PIDFD_OPEN, process as i64, 0i64) } as i32;
+    assert!(file >= 0, "cannot watch a process: {}", std::io::Error::last_os_error());
+    let watched = unsafe { OwnedFd::from_raw_fd(file) };
+    unsafe { poll(&mut Poll { file: watched.as_raw_fd(), wanted: READABLE, got: 0 }, 1, most.as_millis() as i32) != 0 }
 }
 
 pub enum Ending {

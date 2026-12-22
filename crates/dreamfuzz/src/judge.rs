@@ -116,7 +116,7 @@ impl Trial<'_> {
             return Ok(Verdict::Failed(Failure { signature: format!("reference {}", d.what), detail: d.detail }));
         }
         let exhausted = |b: &Behaviour| ["stack overflow", "out of memory", "cannot reserve memory"].iter().any(|why| String::from_utf8_lossy(&b.stderr).contains(why));
-        if self.expected.is_none() && exhausted(&debug) {
+        if self.expected.is_none() && (exhausted(&debug) || debug.end == End::Waits) {
             return Ok(Verdict::Endless);
         }
         if self.depth == Depth::Debug {
@@ -130,7 +130,7 @@ impl Trial<'_> {
             End::Undefined(why) => return Ok(Verdict::Failed(failure("undefined", why.clone()))),
             End::Crash(why) if why.contains("Unsupported") => {}
             End::Crash(why) => return Ok(Verdict::Failed(failure("interpreter", why.clone()))),
-            End::TooLong => {}
+            End::TooLong | End::Waits => {}
             End::Exit(_) | End::Trap(_) => {
                 if let Some(d) = interpreted.difference(&debug) {
                     return Ok(differs(format!("interpreter against debug {}", d.what), d.detail));

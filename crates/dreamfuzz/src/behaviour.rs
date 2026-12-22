@@ -9,6 +9,7 @@ pub enum End {
     Crash(String),
     Undefined(String),
     TooLong,
+    Waits,
 }
 
 #[derive(Clone, PartialEq, Debug)]

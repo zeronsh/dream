@@ -1,12 +1,14 @@
 use crate::behaviour::{Behaviour, End};
-use crate::isolate::{LIMIT_CPU, LIMIT_FILE, Limit, SIGXFSZ, memory_file, prlimit};
+use crate::isolate::{LIMIT_CPU, LIMIT_FILE, Limit, SIGXFSZ, ends_within, memory_file, prlimit};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 const PROCESSOR_TIME: u64 = 3;
+const WAIT_AT_MOST: Duration = Duration::from_secs(15);
 const MOST_OUTPUT: u64 = 8 << 20;
 const SIGXCPU: i32 = 24;
 const SIGKILL: i32 = 9;
@@ -23,6 +25,10 @@ pub fn run(image: &[u8]) -> Behaviour {
     for (what, most) in [(LIMIT_CPU, PROCESSOR_TIME), (LIMIT_FILE, MOST_OUTPUT)] {
         unsafe { prlimit(child.id() as i32, what, &Limit { soft: most, hard: most + 1 }, std::ptr::null_mut()) };
     }
+    let waits = !ends_within(child.id(), WAIT_AT_MOST);
+    if waits {
+        child.kill().expect("the program can be stopped");
+    }
     let status = child.wait().expect("the program can be waited for");
     let content = |mut f: File| {
         let mut all = vec![];
@@ -30,6 +36,7 @@ pub fn run(image: &[u8]) -> Behaviour {
         all
     };
     let end = match (status.code(), status.signal()) {
+        _ if waits => End::Waits,
         (Some(status), _) => End::Exit(status as u8),
         (_, Some(SIGXCPU | SIGXFSZ | SIGKILL)) => End::TooLong,
         (_, signal) => End::Crash(format!("signal {}", signal.unwrap_or(0))),

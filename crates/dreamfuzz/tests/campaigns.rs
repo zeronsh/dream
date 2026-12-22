@@ -34,6 +34,13 @@ fn a_panic_ends_a_program_the_same_way_everywhere() {
 }
 
 #[test]
+fn a_program_that_sleeps_for_weeks_is_no_compiler_that_hangs() {
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sleeps.dream");
+    std::fs::write(&file, "use std.time.millis\n\nfn main()\n    needs Io\n{\n    Io.sleep(millis(4294967296)) else {}\n}\n").unwrap();
+    assert_eq!(text(&fuzzer(&["survive", file.to_str().unwrap()])), format!("{}: does not end\n", file.display()));
+}
+
+#[test]
 fn programs_behave_the_same_everywhere() {
     let mut programs = vec![];
     programs_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run"), &mut programs);
