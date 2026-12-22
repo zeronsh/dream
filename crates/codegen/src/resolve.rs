@@ -68,7 +68,7 @@ pub fn tie<M: Machine>(ins: &MInst<M>, ops: &[Opnd], locs: &[Loc]) -> Tie {
 
 struct Resolver<'a, M: Machine> {
     f: &'a MFunc<M>,
-    p: &'a Plan,
+    p: &'a mut Plan,
     c: &'a Coloring,
     out: Allocation,
     slot: Vec<u32>,
@@ -76,7 +76,7 @@ struct Resolver<'a, M: Machine> {
     temp: Option<u32>,
 }
 
-pub fn resolve<M: Machine>(f: &MFunc<M>, live: &Live, p: &Plan, c: &Coloring) -> Allocation {
+pub fn resolve<M: Machine>(f: &MFunc<M>, live: &Live, p: &mut Plan, c: &Coloring) -> Allocation {
     let mut r = Resolver { f, p, c, out: Allocation { used: c.used, ..Default::default() }, slot: vec![u32::MAX; f.vregs.len()], incoming: vec![u32::MAX; f.vregs.len()], temp: None };
     for &(v, o) in &f.in_homes {
         r.incoming[v.0 as usize] = o;
@@ -103,14 +103,25 @@ impl<M: Machine> Resolver<'_, M> {
                 h.1 = h.1.max(d.insts.end);
             }
         }
+        let mut homes = std::mem::take(&mut self.p.homes);
+        let housed = |v: VReg| self.p.spilled[v.0 as usize] && self.incoming[v.0 as usize] == u32::MAX && !self.f.vregs[v].is_remat();
+        homes.share(self.f, live, &self.p.born_in_memory, housed);
         let mut list: Vec<(u32, u32, VReg)> = vec![];
-        for i in 0..nv {
-            let v = VReg(i as u32);
-            if !self.p.spilled[i] || self.incoming[i] != u32::MAX || self.f.vregs[v].is_remat() {
-                continue;
-            }
+        let spilled: Vec<VReg> = (0..nv as u32).map(VReg).filter(|v| housed(*v)).collect();
+        let mut place = vec![u32::MAX; nv];
+        for &v in &spilled {
+            let i = v.0 as usize;
             let d = &self.f.blocks[live.def_block[i]].insts;
-            list.push((hull[i].0.min(d.start), hull[i].1.max(d.end), v));
+            let (start, end) = (hull[i].0.min(d.start), hull[i].1.max(d.end));
+            let home = homes.of(v);
+            let at = &mut place[home.0 as usize];
+            match list.get_mut(*at as usize) {
+                Some(l) => (l.0, l.1) = (l.0.min(start), l.1.max(end)),
+                None => {
+                    *at = list.len() as u32;
+                    list.push((start, end, home));
+                }
+            }
         }
         list.sort();
         let mut busy: BinaryHeap<Reverse<(u32, u32)>> = BinaryHeap::new();
@@ -129,6 +140,9 @@ impl<M: Machine> Resolver<'_, M> {
             });
             busy.push(Reverse((end, k)));
             self.slot[v.0 as usize] = k;
+        }
+        for v in spilled {
+            self.slot[v.0 as usize] = self.slot[homes.of(v).0 as usize];
         }
     }
 
@@ -271,11 +285,15 @@ impl<M: Machine> Resolver<'_, M> {
         self.out.edges = vec![(0, 0); f.succs.raw.len()];
         let mut hoisted: Vec<(u32, Vec<Step>)> = vec![];
         let mut leaving = vec![(MBlock::NONE, MEM); f.vregs.len()];
+        let mut always_home = self.p.born_in_memory.clone();
+        for (v, at) in &self.p.stores {
+            always_home[v.0 as usize] |= matches!(at, StoreAt::AfterDef);
+        }
         for (b, d) in f.blocks.iter_enumerated() {
             for &(v, frag) in &self.p.exit[b.0 as usize] {
                 leaving[v.0 as usize] = (b, frag);
             }
-            let mut edges: Vec<(usize, u64, Vec<Step>)> = d.succs.range().map(|k| self.edge(b, k, &leaving)).collect();
+            let mut edges: Vec<(usize, u64, Vec<Step>)> = d.succs.range().map(|k| self.edge(b, k, &leaving, &always_home)).collect();
             if d.succs.range().len() == 2 {
                 self.hoist(d, &mut edges, &mut hoisted);
             }
@@ -300,7 +318,7 @@ impl<M: Machine> Resolver<'_, M> {
         }
     }
 
-    fn edge(&mut self, b: MBlock, k: usize, leaving: &[(MBlock, u32)]) -> (usize, u64, Vec<Step>) {
+    fn edge(&mut self, b: MBlock, k: usize, leaving: &[(MBlock, u32)], always_home: &[bool]) -> (usize, u64, Vec<Step>) {
         let f = self.f;
         let s = f.succs.raw[k];
         let t = &f.blocks[s.block];
@@ -320,7 +338,7 @@ impl<M: Machine> Resolver<'_, M> {
             group.push(self.step(v, Loc::Reg(self.c.at(frag, start)), locate(src)));
         }
         for (&p, &a) in params.iter().zip(args) {
-            if self.p.born_in_memory[p.0 as usize] {
+            if self.p.born_in_memory[p.0 as usize] && !(always_home[a.0 as usize] && self.memory(a) == self.memory(p)) {
                 group.push(self.step(p, self.memory(p), locate(a)));
             }
         }

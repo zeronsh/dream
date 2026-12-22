@@ -6,6 +6,7 @@ mod emit;
 mod expand;
 mod flow;
 mod frame;
+mod homes;
 mod isel;
 mod layout;
 mod live;
@@ -138,12 +139,12 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
     let high: &[bool] = if f.wide { &[true, false] } else { &[false] };
     for (high, (saved, shrink)) in high.iter().flat_map(|h| attempts.iter().map(|a| (*h, *a))) {
         let avail = spill::available::<M>(saved, f.ctx.is_some(), high);
-        let Some(plan) = spill::plan(f, fl, live, pressure, avail, [shrink, shrink, shrink.min(3)]) else { continue };
+        let Some(mut plan) = spill::plan(f, fl, live, pressure, avail, [shrink, shrink, shrink.min(3)]) else { continue };
         if (saved, shrink) == first && saved < most && plan.worth_more_registers(f, most - saved) {
             continue;
         }
         let Some(colors) = color::color(f, fl, &plan) else { continue };
-        let a = resolve::resolve(f, live, &plan, &colors);
+        let a = resolve::resolve(f, live, &mut plan, &colors);
         if cx.check {
             check::check(f, fl, &a, avail).map_err(|e| format!("{e}\n{}", dump::dump(f, Some(&a))))?;
         }

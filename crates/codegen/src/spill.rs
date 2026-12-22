@@ -1,4 +1,5 @@
 use crate::flow::Flow;
+use crate::homes::Homes;
 use crate::live::{CALL, LOOP_EXIT, Live, NEVER};
 use crate::mir::*;
 
@@ -29,6 +30,7 @@ pub struct Plan {
     pub spilled: Vec<bool>,
     pub born_in_memory: Vec<bool>,
     pub stores: Vec<(VReg, StoreAt)>,
+    pub homes: Homes,
 }
 
 const PUSH_AND_POP: f32 = 2.0;
@@ -171,6 +173,7 @@ struct Spiller<'a, M: Machine> {
     entered: Vec<MBlock>,
     left: Vec<MBlock>,
     touched: [bool; CLASSES],
+    homes_in_loops: bool,
 }
 
 pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSet, shrink: [u32; CLASSES]) -> Option<Plan> {
@@ -206,6 +209,7 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
         entered: vec![MBlock::NONE; nv],
         left: vec![MBlock::NONE; nv],
         touched: [true; CLASSES],
+        homes_in_loops: false,
     };
     let mut loop_max = vec![[0u32; CLASSES]; fl.loops.len()];
     for (l, m) in fl.loops.iter().zip(&mut loop_max) {
@@ -334,7 +338,15 @@ impl<M: Machine> Spiller<'_, M> {
         let params = &f.regs[f.blocks[b].params];
         let mut picks: [Vec<(VReg, u32)>; CLASSES] = Default::default();
         let live = self.live.at(b);
-        let first_uses = params.iter().map(|&p| (p, self.next[p.0 as usize], true)).chain(live.iter().map(|l| (l.v, l.dist, false)));
+        let repeats = self.fl.preds(b).iter().any(|(p, _)| *p >= b);
+        let at_home: Vec<VReg> = if repeats || !self.homes_in_loops {
+            vec![]
+        } else {
+            let homes = &mut self.plan.homes;
+            let used = params.iter().copied().filter(|p| self.next[p.0 as usize] != NEVER);
+            used.filter(|p| homes.stays_home(f, self.fl, self.live, *p, b, &self.plan.born_in_memory)).collect()
+        };
+        let first_uses = params.iter().filter(|p| !at_home.contains(p)).map(|&p| (p, self.next[p.0 as usize], true)).chain(live.iter().map(|l| (l.v, l.dist, false)));
         if header {
             let lm = loop_max[self.fl.loop_of[b] as usize];
             let mut cands: [Vec<(u32, VReg, bool)>; CLASSES] = Default::default();
@@ -444,6 +456,7 @@ impl<M: Machine> Spiller<'_, M> {
     fn implicit_eviction(&mut self, v: VReg, b: MBlock) {
         self.plan.spilled[v.0 as usize] = true;
         if self.live.def_block[v.0 as usize] == b {
+            self.homes_in_loops |= self.fl.is_header(b);
             self.plan.born_in_memory[v.0 as usize] = true;
         } else {
             self.evictions.push((v, self.fl.idom[b]));

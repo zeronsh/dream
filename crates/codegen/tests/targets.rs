@@ -320,6 +320,33 @@ fn arithmetic_leaves_the_flags_of_its_result() {
 }
 
 #[test]
+fn a_state_in_memory_is_written_where_it_changes() {
+    let (states, arms) = (30, 10);
+    let list = |f: &dyn Fn(usize) -> String| (0..states).map(f).collect::<Vec<_>>().join(", ");
+    let entry: String = (0..states).map(|k| format!("  v{} = load.i64 v0 + {} align 8\n", 10 + k, 8 * k)).collect();
+    let typed = list(&|k| format!("v{}: i64", 100 + k));
+    let cases: String = (0..arms - 1).map(|a| format!("{a}: b{}, ", 10 + a)).collect();
+    let mut text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = iconst.i64 0\n  v2 = iconst.i64 1\n  v3 = iconst.i64 {arms}\n  v8 = iconst.i64 500\n{entry}  jump b1(v1, {})\n", list(&|k| format!("v{}", 10 + k)));
+    text += &format!("b1(v4: i64, {typed}):\n  v5 = urem v4, v3\n  switch v5 [{cases}else b{}]\n", 9 + arms);
+    for a in 0..arms {
+        let (x, y) = (100 + a * 3, 100 + (a * 3 + 1) % states);
+        let new = 300 + a;
+        text += &format!("b{}:\n  v{new} = add v{x}, v{y}\n  jump b2({})\n", 10 + a, list(&|k| if 100 + k == x { format!("v{new}") } else { format!("v{}", 100 + k) }));
+    }
+    text += &format!("b2({}):\n  v6 = add v4, v2\n  v7 = cmp.ult v6, v8\n  br v7, b1(v6, {}), b3\nb3:\n", list(&|k| format!("v{}: i64", 200 + k)), list(&|k| format!("v{}", 200 + k)));
+    text += &(0..states).map(|k| format!("  store v{}, v0 + {} align 8\n", 200 + k, 8 * k)).collect::<String>();
+    text += "  ret v1\n}\n";
+    let m = parse_module(&text).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
+    let id = m.find("main").unwrap();
+    common::agree(m.clone(), id, (0..1024u32).map(|k| (k * k * 37 >> 3) as u8).collect()).unwrap();
+    let code = compile_all(&m, Cpu::baseline(), 0);
+    let Some(text) = disassembly("states", &code[id.0 as usize].as_ref().unwrap().bytes) else { return };
+    let stores = text.lines().filter(|l| l.contains("mov ") && l.split_once("PTR [rsp").is_some_and(|(_, to)| to.contains(','))).count();
+    let copies = text.lines().filter(|l| l.contains("pop ") && l.contains("[rsp")).count();
+    assert!(stores + copies <= states + arms, "{stores} stores and {copies} copies\n{text}");
+}
+
+#[test]
 fn frame_sizes_include_the_return_address() {
     let text = "func @leaf(v0: i64) -> i64 {\nb0:\n  ret v0\n}\nfunc @slots(v0: i64) -> i64 {\n  slot s0 64 align 8\nb0:\n  v1 = slotaddr s0+0\n  store v0, v1 + 0 align 8 volatile\n  ret v0\n}\n";
     let m = parse_module(text).unwrap();

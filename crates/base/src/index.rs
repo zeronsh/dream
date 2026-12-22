@@ -292,6 +292,9 @@ impl BitSet {
         }
         ch
     }
+    pub fn meets(&self, o: &BitSet) -> bool {
+        self.words.iter().zip(&o.words).any(|(a, b)| a & b != 0)
+    }
     pub fn subtract(&mut self, o: &BitSet) {
         for (a, b) in self.words.iter_mut().zip(&o.words) {
             *a &= !*b;
