@@ -1,0 +1,55 @@
+fn never(n: usize)
+    requires n > 0
+{}
+
+fn an_element(c: bool, x: usize, j: usize) -> usize {
+    if j >= 2 { return 0 }
+    let z = if c {
+        let a = [x - 1, 5]
+        a[j]
+    } else {
+        7
+    }
+    if z < 9 && x == 0 && !c && j == 0 { never(x) }
+    z
+}
+
+ghost fn down(n: usize, k: usize) -> usize {
+    if k == 0 { n } else { down(n, k - 1) }
+}
+
+fn kept(x: usize) -> usize
+    ensures result == down(x, 0)
+{
+    x
+}
+
+fn a_result(c: bool, x: usize) -> usize {
+    var a = 3
+    if c { a = kept(x - 1) }
+    if !c && x == 0 { never(x) }
+    a
+}
+
+struct Pair { a: usize, b: usize }
+
+ghost fn first(p: Pair, k: usize) -> usize
+    ensures p.a >= 0
+{
+    if k == 0 { p.a } else { first(p, k - 1) }
+}
+
+fn kept_pair(p: Pair) -> usize
+    ensures result == first(p, 0)
+{
+    p.a
+}
+
+fn a_field(c: bool, x: usize) -> usize {
+    var a = 3
+    if c { a = kept_pair(Pair { a: x - 1, b: 2 }) }
+    if a == 3 && !c && x == 0 { never(x) }
+    a
+}
+
+fn main() {}

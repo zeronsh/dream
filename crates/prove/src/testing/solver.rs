@@ -301,3 +301,29 @@ fn the_same_none_belongs_to_options_of_several_types() {
         assert!(q.proves(Arena::FALSE), "{order}");
     }
 }
+
+#[test]
+fn a_remainder_that_moved_on_is_divided() {
+    let mut q = Q::new();
+    let (i, zero) = (q.var(K::MATH, "i"), q.ar.int(0));
+    let (d, eight) = (q.ar.int(1021), q.ar.int(8));
+    let f = q.ar.le(zero, i);
+    q.given(f);
+    let next = q.ar.add_k(i, 1);
+    let turns = q.ar.div(next, d);
+    let turns = q.ar.scale(1021, turns);
+    let left = q.ar.sub(i, turns);
+    let left = q.ar.add_k(left, 1);
+    let e = q.ar.div(left, eight);
+    let g = q.ar.le(zero, e);
+    assert!(q.proves(g));
+    let r = q.var(K::int(IntTy::U64), "r");
+    let r = q.ar.scale(6364136223846793005, r);
+    let r = q.ar.add_k(r, 1442695040888963407);
+    let r = q.ar.wrap(IntTy::U64, r);
+    let top = q.ar.int(1 << 58);
+    let r = q.ar.div(r, top);
+    let e = q.ar.add(e, r);
+    let g = q.ar.le(zero, e);
+    assert!(q.proves(g));
+}

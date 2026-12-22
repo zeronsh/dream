@@ -241,6 +241,20 @@ fn programs_with_contracts_hold_what_was_proven() {
     summarize("programs with contracts", &all, |path| runs_in_every_mode(path, &["build"], &["--release --check-facts"]));
 }
 
+#[test]
+fn every_proof_holds_before_an_independent_checker() {
+    let all = ["tests", "examples", "bench"].into_iter().flat_map(|d| cases(d, "dream", false));
+    let all: Vec<PathBuf> = all.filter(|p| ["tests/prove", "tests/fail"].iter().all(|d| !p.starts_with(repository().join(d)))).collect();
+    summarize("programs with checked proofs", &all, |path| {
+        let checked = |flags: &[&str]| compiler(&[&["check", "--release", path.to_str().unwrap()], flags].concat());
+        let (plain, proven) = (checked(&[]), checked(&["--check-proofs"]));
+        if plain.exit == proven.exit && plain.stderr == proven.stderr {
+            return Verdict::Passed;
+        }
+        Verdict::Failed(format!("{} with --check-proofs:\n{}instead of:\n{}", path.display(), proven.stderr, plain.stderr))
+    });
+}
+
 fn tests_pass(path: &Path) -> Verdict {
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
     for mode in &modes(&["--debug", "--release"]) {

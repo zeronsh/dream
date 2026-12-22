@@ -1,0 +1,64 @@
+use super::program::{load, root};
+use crate::judge::Tally;
+use crate::shared::Shared;
+use crate::term::T;
+use crate::{Conditions, Options, Prover};
+use dream_thir::{DefId, FnFlavor};
+use std::path::PathBuf;
+
+fn judged(name: &str, text: &str, of_std: bool) -> (Vec<String>, Tally) {
+    let (p, sm, diags) = load(name, text, of_std);
+    if !diags.is_empty() {
+        return (vec![format!("{name}: {}", diags[0].render(&sm, false))], Tally::default());
+    }
+    let sh = Shared::new(&p);
+    let only = std::env::var("PROVE_ONLY").unwrap_or_default();
+    let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.is_some() && sh.is_std(b.0) == of_std && p.path(b.0).contains(&only)).map(|b| b.0).collect();
+    let parts = dream_base::par::par_map(work.len().div_ceil(8), 1, |i| {
+        let mut prover = Prover::new(&sh, Options { check_proofs: true, optimize: true, first: 0 });
+        let mut wrong = vec![];
+        for (d, raw) in work[i * 8..work.len().min(i * 8 + 8)].iter().flat_map(|d| [(d, false), (d, true)]) {
+            if !raw {
+                prover.reason(*d);
+            } else if of_std && p.fns.get(d).is_some_and(|s| s.flavor == FnFlavor::Normal) && sh.touches_memory(p.body(*d).unwrap()) {
+                prover.conditions(*d, p.body(*d).unwrap(), &mut Conditions::default());
+            } else {
+                continue;
+            }
+            for t in &prover.engine.trusted {
+                let show = |t: T| crate::show::raw(&prover.ops.ar, t).chars().take(300).collect::<String>();
+                let facts: Vec<String> = t.facts.iter().map(|f| show(*f)).collect();
+                wrong.push(format!("{name}: `{}`: only the quick tier proves {}, {} from {}", p.path(*d), t.what, show(t.goal), facts[..facts.len().min(12)].join("; ")));
+            }
+            if let Err(e) = prover.engine.judge.decide(&mut prover.ops.ar, d.0 as u64) {
+                wrong.push(format!("{name}: `{}`: {e}", p.path(*d)));
+            }
+        }
+        (wrong, prover.engine.judge.tally)
+    });
+    parts.into_iter().fold((vec![], Tally::default()), |(mut w, mut t), x| {
+        w.extend(x.0);
+        t.add(&x.1);
+        (w, t)
+    })
+}
+
+fn files(dir: &str) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root().join(dir)).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn every_step_of_every_proof_is_true_in_every_model() {
+    let files = files("tests/prove");
+    let mut all = dream_base::par::par_map(files.len() + 1, 1, |i| match files.get(i) {
+        Some(f) => judged(f.file_name().unwrap().to_str().unwrap(), &std::fs::read_to_string(f).unwrap(), false),
+        None => judged("empty", "fn main() {}", true),
+    });
+    let mut tally = Tally::default();
+    all.iter().for_each(|x| tally.add(&x.1));
+    tally.show();
+    let wrong: Vec<String> = all.iter_mut().flat_map(|x| std::mem::take(&mut x.0)).collect();
+    assert!(wrong.is_empty(), "{} proofs are wrong\n{}", wrong.len(), wrong.join("\n"));
+}

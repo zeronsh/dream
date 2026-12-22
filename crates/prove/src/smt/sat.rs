@@ -8,6 +8,7 @@ use dream_base::{FxHashMap, FxHashSet};
 
 pub type Lit = u32;
 pub const NONE: u32 = u32::MAX;
+const HUGE_FACTOR: i128 = 1 << 48;
 #[inline]
 pub fn neg(l: Lit) -> Lit {
     l ^ 1
@@ -507,6 +508,10 @@ impl Solver {
         let form: Vec<(u32, i128)> = l.v.iter().map(|x| (self.avar[&x.0], x.1 / g)).collect();
         match self.sx.new_row(&form) {
             Ok(v) => {
+                if ar.args(key).iter().any(|t| matches!(ar.op(*t), Op::Div | Op::Mul)) {
+                    let (lo, hi) = ar.range(key);
+                    self.sx.confine(v, lo, hi);
+                }
                 self.forms.insert(key, v);
                 self.aterm.push(key);
                 self.bounds_on.push(vec![]);
@@ -551,9 +556,13 @@ impl Solver {
                 if ar.range(t).0 < 0 {
                     self.later(Rule::DivNonNeg(t), g);
                 }
-                let d = ar.arg(t, 1);
-                if ar.as_int(d).is_none() {
-                    self.later(Rule::DivAtMost(t), g);
+                match ar.as_int(ar.arg(t, 1)) {
+                    None => self.later(Rule::DivAtMost(t), g),
+                    Some(d) if d > 0 => {
+                        let left = ar.lin(first).add_scaled(-d, &ar.lin(t));
+                        left.filter(|l| l.v.len() > 1).and_then(|l| self.form(ar, &l));
+                    }
+                    _ => {}
                 }
             }
             Op::Rem => {
@@ -562,7 +571,9 @@ impl Solver {
             }
             Op::Wrap => {
                 self.later(Rule::WrapExact(t), g);
-                self.later(Rule::WrapDef(t), g);
+                if self.limits.is_some_and(|l| l.large) || ar.lin(first).v.iter().all(|x| x.1.abs() < HUGE_FACTOR) {
+                    self.later(Rule::WrapDef(t), g);
+                }
             }
             Op::Shl => self.later(Rule::ShlGrows(t), g),
             Op::Shr => {

@@ -118,9 +118,25 @@ pub struct Node {
     pub k: K,
     pub height: u8,
     pub free: u8,
+    pub loose: bool,
     pub payload: u64,
     start: u32,
     len: u32,
+}
+
+#[derive(Clone, Debug)]
+pub enum Made {
+    Of(Op, K, u64, Vec<T>),
+    Lin(Lin),
+    Below(Lin),
+    Sum(T, i128, T),
+    Le(T, T),
+    LenValid(T),
+    SelValid(T, T),
+    ForAll(Vec<T>, T),
+    Again(T, Vec<T>),
+    Swap(T, Vec<(T, T)>),
+    Instance(T, Vec<T>),
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -203,6 +219,7 @@ pub struct Arena {
     pub kinds: Vec<Kind>,
     shapes: Vec<Vec<Vec<K>>>,
     scratch: Vec<T>,
+    pub made: Option<Vec<(Made, T)>>,
 }
 
 impl Default for Arena {
@@ -259,6 +276,7 @@ impl Arena {
             kinds: builtin_kinds(),
             shapes: vec![],
             scratch: vec![],
+            made: None,
         };
         a.reset();
         a
@@ -272,6 +290,7 @@ impl Arena {
         self.hints.clear();
         self.kinds.truncate(18);
         self.shapes.clear();
+        self.made.iter_mut().for_each(Vec::clear);
         self.syms = 0;
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 || self.table.len() > 1 << 16 {
@@ -416,6 +435,8 @@ impl Arena {
             }
             _ => {}
         }
+        let loose = self.is_loose(op, k, args, lo, hi);
+        let (lo, hi) = if loose && matches!(op, Op::Sel | Op::Fld) { (NEG_INF, INF) } else { (lo, hi) };
         let payload = if op == Op::Lin {
             self.coefs.extend_from_slice(coefs);
             (self.coefs.len() - coefs.len()) as u64
@@ -424,13 +445,41 @@ impl Arena {
         };
         let start = self.args.len() as u32;
         self.args.extend_from_slice(args);
-        self.nodes.push(Node { op, sort: self.kinds[k.0 as usize].sort, k, height, free, payload, start, len: args.len() as u32 });
+        self.nodes.push(Node { op, sort: self.kinds[k.0 as usize].sort, k, height, free, loose, payload, start, len: args.len() as u32 });
         self.lo.push(lo);
         self.hi.push(hi);
         self.table[h] = (self.epoch as u64) << 32 | id.0 as u64;
         id
     }
 
+    #[cold]
+    fn note(&mut self, how: Made, r: T) {
+        if let Some(m) = &mut self.made {
+            m.push((how, r));
+        }
+    }
+    fn is_loose(&self, op: Op, k: K, args: &[T], lo: i128, hi: i128) -> bool {
+        let loose = |t: &T| self.nodes[t.0 as usize].loose;
+        let into = |t: &T| {
+            let (Kind { lo, hi, .. }, r) = (self.kind(self.kind(k).elem), self.range(*t));
+            if self.sort(*t) == Sort::Int { r.0 < lo || r.1 > hi } else { loose(t) }
+        };
+        match op {
+            Op::Sym => k == K::MATH,
+            Op::Lin if args.is_empty() => false,
+            Op::Lin | Op::Mul | Op::Big | Op::Shl => lo < 0 || hi > 127,
+            Op::Div => (lo < 0 || hi > 127) && (args.iter().any(loose) || self.range(args[0]).0 < 0),
+            Op::Rem | Op::BitAnd | Op::BitOr | Op::BitXor | Op::Shr => (lo < 0 || hi > 127) && args.iter().any(loose),
+            Op::Ite => args[1..].iter().any(loose),
+            Op::Mk | Op::Upd => args.iter().any(loose),
+            Op::Fld | Op::Sel | Op::Sub => loose(&args[0]),
+            Op::Cat => args.iter().any(loose),
+            Op::Store => loose(&args[0]) || into(&args[2]),
+            Op::Rep => into(&args[0]),
+            Op::Lit => args.iter().any(into),
+            _ => false,
+        }
+    }
     pub fn boolean(b: bool) -> T {
         if b { Self::TRUE } else { Self::FALSE }
     }
@@ -461,7 +510,10 @@ impl Arena {
         }
     }
     pub fn shape(&self, t: T) -> &[Vec<K>] {
-        self.kind(self.node(t).k).shape.checked_sub(1).map_or(&[], |i| &self.shapes[i as usize])
+        self.shape_of(self.node(t).k)
+    }
+    pub fn shape_of(&self, k: K) -> &[Vec<K>] {
+        self.kind(k).shape.checked_sub(1).map_or(&[], |i| &self.shapes[i as usize])
     }
     pub fn same_kind(&self, a: T, b: T) -> bool {
         let (a, b) = (self.node(a).k, self.node(b).k);
@@ -489,7 +541,31 @@ impl Arena {
     pub fn int(&mut self, k: i128) -> T {
         self.intern_full(Op::Lin, K::MATH, 0, &[], &[k], k, k)
     }
+    fn left_over(&self, l: &Lin) -> Option<(i128, i128)> {
+        let (q, by) = *l.v.iter().find(|x| self.op(x.0) == Op::Div)?;
+        let (x, d) = (self.arg(q, 0), self.as_int(self.arg(q, 1))?);
+        let side = if by == -d { 1 } else { -1 };
+        if d <= 0 || by != -d * side {
+            return None;
+        }
+        let of = self.lin(x);
+        let others = l.v.iter().filter(|t| t.0 != q);
+        if of.v.len() + 1 != l.v.len() || !others.zip(&of.v).all(|(a, b)| a.0 == b.0 && a.1 == b.1 * side) {
+            return None;
+        }
+        let (lo, hi) = self.range(x);
+        let (lo, hi) = (if lo >= 0 { 0 } else { 1 - d }, if hi <= 0 { 0 } else { d - 1 });
+        let k = l.k.checked_sub(of.k.checked_mul(side)?)?;
+        Some(if side == 1 { (k + lo, k + hi) } else { (k - hi, k - lo) })
+    }
     pub fn mk_lin(&mut self, l: &Lin) -> T {
+        let r = self.mk_lin_of(l);
+        if self.made.is_some() {
+            self.note(Made::Lin(l.clone()), r);
+        }
+        r
+    }
+    fn mk_lin_of(&mut self, l: &Lin) -> T {
         if l.v.len() == 1 && l.k == 0 && l.v[0].1 == 1 {
             return l.v[0].0;
         }
@@ -500,6 +576,9 @@ impl Arena {
             lo = sat_add(lo, a);
             hi = if hi == INF || b == INF { INF } else { hi.saturating_add(b) };
         }
+        if let Some((least, most)) = self.left_over(l) {
+            (lo, hi) = (lo.max(least), hi.min(most));
+        }
         let args: Vec<T> = l.v.iter().map(|x| x.0).collect();
         let mut co = Vec::with_capacity(args.len() + 1);
         co.push(l.k);
@@ -507,6 +586,13 @@ impl Arena {
         self.intern_full(Op::Lin, K::MATH, 0, &args, &co, lo, hi)
     }
     fn combine(&mut self, a: T, c: i128, b: T) -> T {
+        let r = self.combine_of(a, c, b);
+        if self.made.is_some() {
+            self.note(Made::Sum(a, c, b), r);
+        }
+        r
+    }
+    fn combine_of(&mut self, a: T, c: i128, b: T) -> T {
         debug_assert!(self.sort(a) == Sort::Int && self.sort(b) == Sort::Int);
         let ((lo, hi), (x, y)) = (self.range(a), self.range(b));
         let (x, y) = if c > 0 { (sat_mul(x, c), sat_mul(y, c)) } else { (sat_mul(y, c), sat_mul(x, c)) };
@@ -567,6 +653,13 @@ impl Arena {
         self.intern(Op::Mul, K::MATH, 0, &f, r.0, r.1)
     }
     pub fn mul(&mut self, a: T, b: T) -> T {
+        let r = self.mul_of(a, b);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Mul, K::MATH, 0, vec![a, b]), r);
+        }
+        r
+    }
+    fn mul_of(&mut self, a: T, b: T) -> T {
         if let Some(k) = self.as_int(a) {
             return self.scale(k, b);
         }
@@ -600,6 +693,13 @@ impl Arena {
         }
     }
     pub fn div(&mut self, a: T, b: T) -> T {
+        let r = self.div_of(a, b);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Div, K::MATH, 0, vec![a, b]), r);
+        }
+        r
+    }
+    fn div_of(&mut self, a: T, b: T) -> T {
         if let Some(d) = self.as_int(b) {
             if d == 1 {
                 return a;
@@ -634,6 +734,13 @@ impl Arena {
         self.intern(Op::Div, K::MATH, 0, &[a, b], lo, hi)
     }
     pub fn rem(&mut self, a: T, b: T) -> T {
+        let r = self.rem_of(a, b);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Rem, K::MATH, 0, vec![a, b]), r);
+        }
+        r
+    }
+    fn rem_of(&mut self, a: T, b: T) -> T {
         if let Some(d) = self.as_int(b)
             && d != 0
         {
@@ -651,6 +758,13 @@ impl Arena {
         self.intern(Op::Rem, K::MATH, 0, &[a, b], lo, hi)
     }
     pub fn wrap(&mut self, t: IntTy, a: T) -> T {
+        let r = self.wrap_of(t, a);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Wrap, K::MATH, t as u64, vec![a]), r);
+        }
+        r
+    }
+    fn wrap_of(&mut self, t: IntTy, a: T) -> T {
         if let Some(k) = self.as_int(a) {
             return self.int(wrap_const(t, k));
         }
@@ -704,6 +818,13 @@ impl Arena {
         }
     }
     pub fn bit(&mut self, op: Op, a: T, b: T) -> T {
+        let r = self.bit_of(op, a, b);
+        if self.made.is_some() {
+            self.note(Made::Of(op, K::MATH, 0, vec![a, b]), r);
+        }
+        r
+    }
+    fn bit_of(&mut self, op: Op, a: T, b: T) -> T {
         if !matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor) || self.op(a) != op && self.op(b) != op {
             return self.bit_pair(op, a, b);
         }
@@ -793,6 +914,13 @@ impl Arena {
     }
 
     pub fn not(&mut self, a: T) -> T {
+        let r = self.not_of(a);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Not, K::BOOL, 0, vec![a]), r);
+        }
+        r
+    }
+    fn not_of(&mut self, a: T) -> T {
         match self.op(a) {
             Op::True => Self::FALSE,
             Op::False => Self::TRUE,
@@ -801,6 +929,13 @@ impl Arena {
         }
     }
     fn junction(&mut self, op: Op, ts: &[T]) -> T {
+        let r = self.junction_of(op, ts);
+        if self.made.is_some() {
+            self.note(Made::Of(op, K::BOOL, 0, ts.to_vec()), r);
+        }
+        r
+    }
+    fn junction_of(&mut self, op: Op, ts: &[T]) -> T {
         let (unit, zero) = if op == Op::And { (Self::TRUE, Self::FALSE) } else { (Self::FALSE, Self::TRUE) };
         let mut v = std::mem::take(&mut self.scratch);
         v.clear();
@@ -838,6 +973,13 @@ impl Arena {
         self.or(&[na, b])
     }
     pub fn iff(&mut self, a: T, b: T) -> T {
+        let r = self.iff_of(a, b);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Iff, K::BOOL, 0, vec![a, b]), r);
+        }
+        r
+    }
+    fn iff_of(&mut self, a: T, b: T) -> T {
         if a == b {
             return Self::TRUE;
         }
@@ -870,6 +1012,13 @@ impl Arena {
     }
 
     pub fn ite(&mut self, c: T, a: T, b: T) -> T {
+        let r = self.ite_of(c, a, b);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Ite, K::MATH, 0, vec![c, a, b]), r);
+        }
+        r
+    }
+    fn ite_of(&mut self, c: T, a: T, b: T) -> T {
         if a == b || c == Self::TRUE {
             return a;
         }
@@ -909,6 +1058,13 @@ impl Arena {
     }
 
     pub fn le0(&mut self, l: &Lin) -> T {
+        let r = self.le0_of(l);
+        if self.made.is_some() {
+            self.note(Made::Below(l.clone()), r);
+        }
+        r
+    }
+    fn le0_of(&mut self, l: &Lin) -> T {
         if l.v.is_empty() {
             return Self::boolean(l.k <= 0);
         }
@@ -940,18 +1096,23 @@ impl Arena {
         None
     }
     pub fn le(&mut self, a: T, b: T) -> T {
+        let r = self.le_of(a, b);
+        if self.made.is_some() {
+            self.note(Made::Le(a, b), r);
+        }
+        r
+    }
+    fn le_of(&mut self, a: T, b: T) -> T {
         if let Some((c, x, y, z)) = self.const_split(a, b) {
             let (p, q) = if self.op(a) == Op::Ite && self.as_int(b).is_some() { (self.le(x, z), self.le(y, z)) } else { (self.le(x, y), self.le(x, z)) };
             return self.ite(c, p, q);
         }
-        if self.op(a) == Op::Big || self.op(b) == Op::Big {
-            let (ra, rb) = (self.range(a), self.range(b));
-            if ra.1 <= rb.0 && ra.1 < INF && rb.0 > NEG_INF {
-                return Self::TRUE;
-            }
-            if ra.0 > rb.1 && ra.0 > NEG_INF && rb.1 < INF {
-                return Self::FALSE;
-            }
+        let (ra, rb) = (self.range(a), self.range(b));
+        if ra.1 <= rb.0 && ra.1 < INF && rb.0 > NEG_INF {
+            return Self::TRUE;
+        }
+        if ra.0 > rb.1 && ra.0 > NEG_INF && rb.1 < INF {
+            return Self::FALSE;
         }
         match self.lin(a).add_scaled(-1, &self.lin(b)) {
             Some(l) => self.le0(&l),
@@ -977,6 +1138,13 @@ impl Arena {
         a == b || na.sort == nb.sort && (!alike || (0..na.len as usize).all(|i| self.comparable(self.arg(a, i), self.arg(b, i))))
     }
     pub fn eq(&mut self, a: T, b: T) -> T {
+        let r = self.eq_of(a, b);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Eq, K::BOOL, 0, vec![a, b]), r);
+        }
+        r
+    }
+    fn eq_of(&mut self, a: T, b: T) -> T {
         if a == b {
             return Self::TRUE;
         }
@@ -1029,6 +1197,13 @@ impl Arena {
     }
 
     pub fn forall(&mut self, vars: &[T], body: T) -> T {
+        let r = self.forall_of(vars, body);
+        if self.made.is_some() {
+            self.note(Made::ForAll(vars.to_vec(), body), r);
+        }
+        r
+    }
+    fn forall_of(&mut self, vars: &[T], body: T) -> T {
         if body == Self::TRUE || body == Self::FALSE && vars.is_empty() {
             return body;
         }
@@ -1056,6 +1231,13 @@ impl Arena {
         (p as u8 as u32, (p >> 8) as u8 as u32)
     }
     pub fn instantiate(&mut self, f: T, ts: &[T]) -> T {
+        let r = self.instantiate_of(f, ts);
+        if self.made.is_some() {
+            self.note(Made::Instance(f, ts.to_vec()), r);
+        }
+        r
+    }
+    fn instantiate_of(&mut self, f: T, ts: &[T]) -> T {
         let (base, n) = self.forall_shape(f);
         debug_assert_eq!(n as usize, ts.len());
         let body = self.arg(f, 0);
@@ -1087,6 +1269,13 @@ impl Arena {
     }
 
     pub fn tag(&mut self, x: T, n: u32) -> T {
+        let r = self.tag_of(x, n);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Tag, K::MATH, n as u64, vec![x]), r);
+        }
+        r
+    }
+    fn tag_of(&mut self, x: T, n: u32) -> T {
         if n <= 1 {
             return self.int(0);
         }
@@ -1120,6 +1309,13 @@ impl Arena {
         self.intern(Op::Fld, k, (variant as u64) << 32 | i as u64, &[x], lo, hi)
     }
     pub fn fld(&mut self, variant: u32, i: u32, x: T, k: K) -> T {
+        let r = self.fld_of(variant, i, x, k);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Fld, k, (variant as u64) << 32 | i as u64, vec![x]), r);
+        }
+        r
+    }
+    fn fld_of(&mut self, variant: u32, i: u32, x: T, k: K) -> T {
         match self.op(x) {
             Op::Mk if (self.payload(x) >> 32) as u32 == variant => return self.arg(x, i as usize),
             Op::Upd => {
@@ -1139,6 +1335,13 @@ impl Arena {
         self.fld_raw(variant, i, x, k)
     }
     pub fn upd(&mut self, variant: u32, i: u32, x: T, v: T) -> T {
+        let r = self.upd_of(variant, i, x, v);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Upd, K::VAL, (variant as u64) << 32 | i as u64, vec![x, v]), r);
+        }
+        r
+    }
+    fn upd_of(&mut self, variant: u32, i: u32, x: T, v: T) -> T {
         if self.op(x) == Op::Mk {
             let (a, b) = self.mk_shape(x);
             if a != variant {
@@ -1174,6 +1377,13 @@ impl Arena {
         self.intern(Op::Len, K::LEN, 0, &[s], lo, hi)
     }
     pub fn seq_len(&mut self, s: T) -> T {
+        let r = self.seq_len_of(s);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Len, K::LEN, 0, vec![s]), r);
+        }
+        r
+    }
+    fn seq_len_of(&mut self, s: T) -> T {
         match self.op(s) {
             Op::Store => {
                 let a = self.arg(s, 0);
@@ -1198,6 +1408,13 @@ impl Arena {
         }
     }
     pub fn seq_len_valid(&mut self, s: T) -> T {
+        let r = self.seq_len_valid_of(s);
+        if self.made.is_some() {
+            self.note(Made::LenValid(s), r);
+        }
+        r
+    }
+    fn seq_len_valid_of(&mut self, s: T) -> T {
         match self.op(s) {
             Op::Sub => {
                 let (l, h) = (self.arg(s, 1), self.arg(s, 2));
@@ -1224,6 +1441,13 @@ impl Arena {
         self.kind(self.node(s).k).elem
     }
     pub fn sel(&mut self, s: T, i: T) -> T {
+        let r = self.sel_of(s, i);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Sel, self.elem_kind(s), 0, vec![s, i]), r);
+        }
+        r
+    }
+    fn sel_of(&mut self, s: T, i: T) -> T {
         if let Some(k) = self.as_int(i) {
             if self.op(s) == Op::Lit && k >= 0 && (k as usize) < self.args(s).len() {
                 return self.arg(s, k as usize);
@@ -1267,6 +1491,13 @@ impl Arena {
         }
     }
     pub fn sel_valid(&mut self, s: T, i: T) -> T {
+        let r = self.sel_valid_of(s, i);
+        if self.made.is_some() {
+            self.note(Made::SelValid(s, i), r);
+        }
+        r
+    }
+    fn sel_valid_of(&mut self, s: T, i: T) -> T {
         match self.op(s) {
             Op::Store => {
                 let (a, j, v) = (self.arg(s, 0), self.arg(s, 1), self.arg(s, 2));
@@ -1288,6 +1519,13 @@ impl Arena {
         self.sel(s, i)
     }
     pub fn store(&mut self, s: T, i: T, v: T) -> T {
+        let r = self.store_of(s, i, v);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Store, K::SEQ, 0, vec![s, i, v]), r);
+        }
+        r
+    }
+    fn store_of(&mut self, s: T, i: T, v: T) -> T {
         if self.op(s) == Op::Store && self.arg(s, 1) == i {
             let a = self.arg(s, 0);
             return self.store(a, i, v);
@@ -1302,6 +1540,13 @@ impl Arena {
         (self.sub_seq(s, z, to), self.sub_seq(s, from, n))
     }
     pub fn cat(&mut self, a: T, b: T) -> T {
+        let r = self.cat_of(a, b);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Cat, K::SEQ, 0, vec![a, b]), r);
+        }
+        r
+    }
+    fn cat_of(&mut self, a: T, b: T) -> T {
         if self.op(a) == Op::Lit && self.args(a).is_empty() {
             return b;
         }
@@ -1333,6 +1578,13 @@ impl Arena {
         self.intern(Op::Idx, K::MATH, 0, &[s, w], NEG_INF, INF)
     }
     pub fn rank(&mut self, key: u64, x: T) -> T {
+        let r = self.rank_of(key, x);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Rank, K::MATH, key, vec![x]), r);
+        }
+        r
+    }
+    fn rank_of(&mut self, key: u64, x: T) -> T {
         match self.sort(x) {
             Sort::Int => x,
             Sort::Bool => {
@@ -1346,6 +1598,13 @@ impl Arena {
         self.intern(Op::Sorted, K::BOOL, key, &[s], NEG_INF, INF)
     }
     pub fn perm(&mut self, a: T, b: T) -> T {
+        let r = self.perm_of(a, b);
+        if self.made.is_some() {
+            self.note(Made::Of(Op::Perm, K::BOOL, 0, vec![a, b]), r);
+        }
+        r
+    }
+    fn perm_of(&mut self, a: T, b: T) -> T {
         if a == b {
             return Self::TRUE;
         }
@@ -1357,6 +1616,13 @@ impl Arena {
     }
 
     pub fn replace(&mut self, t: T, map: &[(T, T)]) -> T {
+        let r = self.replace_of(t, map);
+        if self.made.is_some() {
+            self.note(Made::Swap(t, map.to_vec()), r);
+        }
+        r
+    }
+    fn replace_of(&mut self, t: T, map: &[(T, T)]) -> T {
         self.substitute(t, map, None)
     }
     fn substitute(&mut self, t: T, map: &[(T, T)], bound: Option<u8>) -> T {
@@ -1388,7 +1654,22 @@ impl Arena {
         memo.insert(t, r);
         r
     }
+    pub fn again(&mut self, t: T) -> T {
+        let a = match self.op(t) {
+            Op::Not | Op::And | Op::Or => self.args(t).to_vec().into_iter().map(|x| self.again(x)).collect(),
+            Op::Le => self.args(t).to_vec(),
+            _ => return t,
+        };
+        self.remake(t, &a)
+    }
     pub fn remake(&mut self, t: T, a: &[T]) -> T {
+        let r = self.remake_of(t, a);
+        if self.made.is_some() {
+            self.note(Made::Again(t, a.to_vec()), r);
+        }
+        r
+    }
+    fn remake_of(&mut self, t: T, a: &[T]) -> T {
         let n = self.node(t);
         match n.op {
             Op::Lin => {
@@ -1437,6 +1718,10 @@ impl Arena {
                 }
                 let (lo, hi) = (NEG_INF, INF);
                 self.intern(Op::Forall, K::BOOL, n.payload, a, lo, hi)
+            }
+            Op::App => {
+                let Kind { lo, hi, .. } = self.kind(n.k);
+                self.intern(Op::App, n.k, n.payload, a, lo, hi)
             }
             _ => {
                 let (lo, hi) = self.range(t);

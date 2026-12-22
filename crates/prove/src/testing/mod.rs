@@ -4,3 +4,4 @@ mod fuzz;
 mod laws;
 mod solver;
 mod program;
+mod judged;

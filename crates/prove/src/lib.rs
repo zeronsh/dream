@@ -3,6 +3,7 @@ mod ctx;
 mod discharge;
 mod exec;
 mod infer;
+mod judge;
 mod keys;
 mod law;
 mod memory;
@@ -101,10 +102,27 @@ impl<'p> Prover<'p> {
         let mut engine = Engine::default();
         engine.certify = options.check_proofs;
         engine.thorough = options.optimize;
-        Prover { ops: Ops::new(sh), engine }
+        let mut ops = Ops::new(sh);
+        ops.ar.made = options.check_proofs.then(Vec::new);
+        Prover { ops, engine }
     }
 
     pub fn prove(&mut self, def: DefId) -> Proof {
+        let mut out = self.reason(def);
+        if !self.engine.certify {
+            return out;
+        }
+        let sh = self.ops.sh;
+        if let Err(e) = self.engine.judge.decide(&mut self.ops.ar, def.0 as u64) {
+            panic!("the proof of `{}` is wrong: {e}", sh.p.path(def));
+        }
+        if let Some(t) = self.engine.trusted.first() {
+            let what = format!("a fact about `{}` is known, but no proof of it can be checked", sh.p.defs[def].name);
+            out.diags.push(Diag::error("E0712", sh.p.defs[def].span, what).note(format!("{}: {}", t.what, show::raw(&self.ops.ar, t.goal))));
+        }
+        out
+    }
+    fn reason(&mut self, def: DefId) -> Proof {
         let sh = self.ops.sh;
         let Some(body) = sh.p.body(def) else { return Proof::default() };
         let acting = acting(sh, def, body);

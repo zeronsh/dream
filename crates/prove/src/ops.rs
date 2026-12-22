@@ -1086,6 +1086,24 @@ impl<'p> Ops<'p> {
         self.layered = true;
         self.app(Key::Prim("ran", Ty::UNIT), &[call], K::BOOL)
     }
+    fn typed(&mut self, v: T, t: Ty) -> T {
+        let t = self.bare(t);
+        match t.kind() {
+            TyKind::Int(i) => self.in_range(i, v),
+            _ if !self.ar.node(v).loose => Arena::TRUE,
+            TyKind::Tuple(_) | TyKind::Adt(..) if self.variants(t) == 1 && !self.is_vec(t) && self.ar.op(v) != Op::App => {
+                let fields: Vec<T> = (0..self.field_count(t, 0))
+                    .map(|i| {
+                        let p = self.field_proj(t, 0, i);
+                        let x = self.get(v, p);
+                        if self.ar.node(x).loose { self.typed(x, self.field_ty(t, 0, i)) } else { Arena::TRUE }
+                    })
+                    .collect();
+                self.ar.and(&fields)
+            }
+            _ => Arena::FALSE,
+        }
+    }
     pub fn inline(&mut self, def: DefId, targs: Tys, args: &[T]) -> Option<T> {
         let info = self.sh.info(def);
         if !info.inline || info.recursive || info.heavy || self.depth >= INLINE_DEPTH || !self.runs(def, targs) {
@@ -1187,9 +1205,7 @@ impl Unfold for Unfolder<'_, '_> {
         let (v, ok) = self.ops.open(def, targs, &args);
         let mut within = vec![];
         for (p, a) in sig.params.iter().zip(&args) {
-            if let TyKind::Int(i) = self.ops.bare(p.ty.subst(targs)).kind() {
-                within.push(self.ops.in_range(i, *a));
-            }
+            within.push(self.ops.typed(*a, p.ty.subst(targs)));
         }
         within.push(ok);
         let (mut g, mut defined) = (self.ops.ar.and(&within), Arena::TRUE);

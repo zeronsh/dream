@@ -1,6 +1,7 @@
 use crate::ctx::*;
 use crate::exec::bit;
 use crate::infer::{candidates, pairs};
+use crate::judge::Judge;
 use crate::ops::{Ops, Unfolder};
 use crate::quick::{Mark, Quick};
 use crate::smt::{Limits, Model, Solver, Verdict, check::check};
@@ -53,11 +54,21 @@ pub struct Engine {
     leaves: FxHashMap<T, Vec<T>>,
     pub stats: Stats,
     pub certify: bool,
+    pub judge: Judge,
     pub thorough: bool,
     pub budget: Limits,
     pub testable: FxHashSet<ExprId>,
     settles: usize,
     hasty: bool,
+    claimed: Vec<(u32, T)>,
+    pub trusted: Vec<Trusted>,
+}
+
+pub struct Trusted {
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub facts: Vec<T>,
+    pub what: &'static str,
+    pub goal: T,
 }
 
 const ROUNDS: usize = 16;
@@ -75,6 +86,8 @@ impl Engine {
         self.path.clear();
         self.leaves.clear();
         self.testable.clear();
+        self.claimed.clear();
+        self.trusted.clear();
     }
 
     pub fn run(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], obligations: &[Obligation], expected: &[(ExprId, u8)], facts: &mut [u8]) -> Vec<Failure> {
@@ -93,16 +106,19 @@ impl Engine {
             if let Why::Unreachable(e) = ob.why {
                 if dead {
                     facts[e.0 as usize] |= fact::UNREACHABLE;
+                    self.claim(ob.node, ob.goal);
                 }
                 continue;
             }
             if dead {
                 self.stats.quick += 1;
+                self.claim(ob.node, ob.goal);
                 continue;
             }
             for part in if raw { vec![ob.goal] } else { parts(&mut o.ar, ob.goal) } {
                 if self.quick.proves(&mut o.ar, part) {
                     self.stats.quick += 1;
+                    self.claim(ob.node, part);
                     continue;
                 }
                 let attempt = contract || self.thorough && *tries < SOLVER_CHECKS && *misses < SOLVER_MISSES && !matches!(ob.why, Why::Exact(_));
@@ -115,6 +131,7 @@ impl Engine {
                 let model = match verdict {
                     Verdict::Unsat => {
                         self.stats.solved += 1;
+                        self.claim(ob.node, part);
                         *misses = 0;
                         continue;
                     }
@@ -132,7 +149,46 @@ impl Engine {
                 }
             }
         }
+        self.recheck(o, tree, loops);
         failures
+    }
+    fn claim(&mut self, node: u32, goal: T) {
+        if self.certify {
+            self.claimed.push((node, goal));
+        }
+    }
+    fn recheck(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop]) {
+        for (node, goal) in std::mem::take(&mut self.claimed) {
+            self.again(o, tree, loops, node, goal, "a condition");
+        }
+        if !self.certify {
+            return;
+        }
+        for l in loops {
+            for c in &l.kept {
+                let first = o.ar.replace(*c, &pairs(&l.heads, &l.entry));
+                self.again(o, tree, loops, l.before, first, "the start of a loop");
+                for (node, vals) in &l.backs {
+                    let next = o.ar.replace(*c, &pairs(&l.heads, vals));
+                    self.again(o, tree, loops, *node, next, "a round of a loop");
+                }
+            }
+        }
+    }
+    fn again(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, what: &'static str) {
+        self.judge.tally.again += 1;
+        for part in parts(&mut o.ar, goal) {
+            let tries = [Limits::BARE, Limits::SHORT, Limits::FULL];
+            if o.ar.again(part) == Arena::TRUE || part != Arena::FALSE && tries.into_iter().any(|limits| matches!(self.prove(o, tree, loops, node, part, limits), Verdict::Unsat)) {
+                continue;
+            }
+            let facts = self.known_at(o, tree, loops, node, 60);
+            let and_not_the_goal = [&facts[..], &[o.ar.not(part)]].concat();
+            if tries.into_iter().any(|limits| matches!(self.solve(o, &and_not_the_goal, limits), Verdict::Unsat)) {
+                continue;
+            }
+            self.trusted.push(Trusted { what, facts, goal: part });
+        }
     }
 
     fn first_pass(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], obligations: &[Obligation], facts: &mut [u8]) -> Vec<usize> {
@@ -145,6 +201,7 @@ impl Engine {
                 self.deny(ob.why, facts);
             } else if self.goto(o, tree, loops, ob.node) || self.quickly(o, ob) {
                 self.stats.quick += 1;
+                self.claim(ob.node, ob.goal);
                 if let Why::Unreachable(e) = ob.why {
                     facts[e.0 as usize] |= fact::UNREACHABLE;
                 }
@@ -334,21 +391,25 @@ impl Engine {
         self.quick.supports(&mut o.ar, goal) || hard && [Limits::BARE, Limits::SHORT].into_iter().filter(|l| l.depth > 0 || wanted && whole).any(|l| matches!(self.prove(o, tree, loops, node, goal, l), Verdict::Unsat))
     }
     fn prove(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, limits: Limits) -> Verdict {
+        let facts = self.known_at(o, tree, loops, node, 60);
+        let limit = if limits.conflicts > 1000 { 260 } else { 80 };
+        let mut facts = self.relevant(&o.ar, &facts, goal, limit);
+        facts.push(o.ar.not(goal));
+        self.solve(o, &facts, limits)
+    }
+    fn known_at(&self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, joins: usize) -> Vec<T> {
         let mut facts = vec![];
         let mut at = node;
         while at != ROOT {
             match tree.nodes[at as usize].kind {
                 NodeKind::Fact(f) => facts.push(f),
                 NodeKind::Head(l) => facts.extend(&loops[l as usize].kept),
-                NodeKind::Join { .. } => joined(&mut o.ar, tree, loops, at, 60, &mut facts),
+                NodeKind::Join { .. } => joined(&mut o.ar, tree, loops, at, joins, &mut facts),
                 NodeKind::Root => {}
             }
             at = tree.nodes[at as usize].prev;
         }
-        let limit = if limits.conflicts > 1000 { 260 } else { 80 };
-        let mut facts = self.relevant(&o.ar, &facts, goal, limit);
-        facts.push(o.ar.not(goal));
-        self.solve(o, &facts, limits)
+        facts
     }
     pub fn decide(&mut self, o: &mut Ops, g: &mut Ground, node: u32, goal: T) -> Verdict {
         if self.goto(o, &g.tree, &mut g.loops, node) || self.quick.proves(&mut o.ar, goal) {
@@ -412,6 +473,7 @@ impl Engine {
             let (v, p) = self.solver.solve_with_proof(&mut ar, facts, &mut Unfolder { sh, ops: o }, limits);
             if matches!(v, Verdict::Unsat) {
                 let checked = check(&mut ar, facts, &p).unwrap_or_else(|e| panic!("proof rejected: {e}"));
+                self.judge.hear(&mut ar, &p);
                 for (app, eq) in checked.unfoldings {
                     let again = crate::smt::Unfold::unfold(&mut Unfolder { sh, ops: o }, &mut ar, app);
                     assert_eq!(again, Some(eq), "unfolding differs");
@@ -460,7 +522,7 @@ impl Engine {
                 if !seen.insert(t) {
                     continue;
                 }
-                if ar.op(t) == Op::Sym {
+                if ar.op(t) == Op::Sym || ar.op(t) == Op::App && ar.args(t).is_empty() {
                     out.push(t);
                 }
                 stack.extend_from_slice(ar.args(t));

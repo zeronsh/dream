@@ -1,0 +1,318 @@
+mod meaning;
+mod value;
+
+use crate::show::raw;
+use crate::smt::rules;
+use crate::smt::sat::{Origin, Proof, var};
+use crate::term::{Arena, K, Made, Op, Sort, T};
+use dream_base::{FxHashMap, FxHashSet};
+use meaning::{Local, Model, Unfolded};
+use value::V;
+
+pub const MODELS: usize = 24;
+const LOCAL_MODELS: usize = 6;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Claim {
+    Clause(String, Vec<T>),
+    Instance(T, Vec<T>, T),
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct Tally {
+    pub again: u64,
+    pub models: u64,
+    pub unstable: u64,
+    pub terms: u64,
+    pub built: [u64; 2],
+    pub clauses: [u64; 2],
+    pub heard: FxHashMap<(String, usize), u64>,
+    pub needed: FxHashMap<(String, usize), u64>,
+}
+
+#[cfg(test)]
+impl Tally {
+    pub fn add(&mut self, o: &Tally) {
+        self.again += o.again;
+        self.models += o.models;
+        self.unstable += o.unstable;
+        self.terms += o.terms;
+        for i in 0..2 {
+            self.built[i] += o.built[i];
+            self.clauses[i] += o.clauses[i];
+        }
+        for (all, new) in [(&mut self.heard, &o.heard), (&mut self.needed, &o.needed)] {
+            new.iter().for_each(|(k, n)| *all.entry(k.clone()).or_default() += n);
+        }
+    }
+    pub fn show(&self) {
+        println!("{} results proven again, {} models, {} unstable, {} terms, built {:?}, clauses {:?}", self.again, self.models, self.unstable, self.terms, self.built, self.clauses);
+        let mut heard: Vec<_> = self.heard.iter().collect();
+        heard.sort();
+        for ((rule, len), n) in heard {
+            let blind: Vec<usize> = (0..*len).filter(|i| !self.needed.contains_key(&(rule.clone(), *i))).collect();
+            println!("heard {rule} of {len}: {n} times, blind for {blind:?}");
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Judge {
+    claims: Vec<Claim>,
+    known: FxHashSet<Claim>,
+    unfolded: Vec<Unfolded>,
+    pub tally: Tally,
+}
+
+impl Judge {
+    pub fn hear(&mut self, ar: &mut Arena, p: &Proof) {
+        for s in &p.steps {
+            let mut c: Vec<T> = s.clause.iter().map(|&l| if l & 1 == 0 { p.atoms[var(l)] } else { ar.not(p.atoms[var(l)]) }).collect();
+            let claim = match &s.origin {
+                Origin::Unfold(app, fact) => {
+                    self.unfolded.extend(result_of(ar, *app, *fact, &[]));
+                    continue;
+                }
+                Origin::Input(_) | Origin::Learned => continue,
+                Origin::Instance(f, args) => Claim::Instance(*f, args.clone(), ar.instantiate(*f, args)),
+                Origin::Rule(r) => {
+                    c = rules::clause(ar, *r);
+                    let name = format!("{r:?}").split('(').next().unwrap().to_owned();
+                    *self.tally.heard.entry((name.clone(), c.len())).or_default() += 1;
+                    Claim::Clause(name, c)
+                }
+                Origin::Definition(_) => Claim::Clause("Definition".into(), c),
+                Origin::Congruence => Claim::Clause("Congruence".into(), c),
+                Origin::Arithmetic(_) => Claim::Clause("Arithmetic".into(), c),
+            };
+            if self.known.insert(claim.clone()) {
+                self.claims.push(claim);
+            }
+        }
+    }
+
+    pub fn decide(&mut self, ar: &mut Arena, seed: u64) -> Result<(), String> {
+        let made = ar.made.as_mut().map(std::mem::take).unwrap_or_default();
+        let claims = std::mem::take(&mut self.claims);
+        self.known.clear();
+        let mut unfolded = std::mem::take(&mut self.unfolded);
+        unfolded.sort_unstable_by_key(|u| u.app);
+        unfolded.dedup_by_key(|u| u.app);
+        self.tally.terms += ar.len() as u64;
+        for i in 0..MODELS {
+            let Some(mut m) = Model::new(ar, value::mix((seed, i)) / 5 * 5 + i as u64 % 5, &unfolded) else {
+                self.tally.unstable += 1;
+                continue;
+            };
+            self.tally.models += 1;
+            for t in 0..ar.len() {
+                let t = T(t as u32);
+                if let Some(V::Int(v)) = m.value(t) {
+                    let (lo, hi) = ar.range(t);
+                    if *v < lo || *v > hi {
+                        return Err(format!("{} is {v}, which is not in {lo}..={hi}{}", raw(ar, t), shown(&m, &[t])));
+                    }
+                }
+            }
+            for (how, r) in &made {
+                match accepts(&mut m, how, *r, i < LOCAL_MODELS) {
+                    Some(true) => self.tally.built[0] += 1,
+                    None => self.tally.built[1] += 1,
+                    Some(false) => return Err(format!("{} is no {}{}", raw(ar, *r), named(ar, how), shown(&m, &parts(how, *r)))),
+                }
+            }
+            for c in &claims {
+                match c {
+                    Claim::Clause(name, c) => {
+                        let vals: Vec<Option<bool>> = c.iter().map(|t| m.holds(*t)).collect();
+                        let held = vals.iter().filter(|v| **v == Some(true)).count();
+                        if held == 0 && name == "SortedNeg" && !vals.contains(&None) {
+                            continue;
+                        }
+                        self.tally.clauses[vals.contains(&None) as usize] += 1;
+                        if held == 0 && !vals.contains(&None) {
+                            let c: Vec<String> = c.iter().map(|t| raw(ar, *t)).collect();
+                            return Err(format!("{name} is wrong: none of {} holds{}", c.join(", "), shown(&m, &match_terms(&claims, name))));
+                        }
+                        if held == 1 && !vals.contains(&None) {
+                            let i = vals.iter().position(|v| *v == Some(true)).unwrap();
+                            *self.tally.needed.entry((name.clone(), i)).or_default() += 1;
+                        }
+                    }
+                    Claim::Instance(f, args, got) => {
+                        let vals: Option<Vec<V>> = args.iter().map(|a| m.value(*a).cloned()).collect();
+                        let Some(vals) = vals else { continue };
+                        let want = m.afresh(ar.arg(*f, 0), &mut Local::bound(ar.forall_shape(*f).0, vals));
+                        let got_value = m.value(*got).cloned();
+                        if let (Some(a), Some(b)) = (&want, &got_value)
+                            && a.same(b) == Some(false)
+                        {
+                            return Err(format!("{} is no instance of {}{}", raw(ar, *got), raw(ar, *f), shown(&m, &[*got])));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn result_of(ar: &Arena, app: T, fact: T, unless: &[T]) -> Option<Unfolded> {
+    let a = ar.args(fact);
+    match ar.op(fact) {
+        Op::And => a.iter().find_map(|t| result_of(ar, app, *t, unless)),
+        Op::Or => (0..a.len()).find_map(|i| result_of(ar, app, a[i], &[unless, &a[..i], &a[i + 1..]].concat())),
+        Op::Eq | Op::Iff => (0..2).find(|i| a[*i] == app).map(|i| Unfolded { app, is: a[1 - i], unless: unless.to_vec() }),
+        _ => None,
+    }
+}
+
+fn match_terms(claims: &[Claim], name: &str) -> Vec<T> {
+    claims.iter().find_map(|c| if let Claim::Clause(n, c) = c { (n == name).then(|| c.clone()) } else { None }).unwrap_or_default()
+}
+
+fn parts(how: &Made, r: T) -> Vec<T> {
+    let mut out = match how {
+        Made::Of(.., a) => a.clone(),
+        Made::Lin(l) | Made::Below(l) => l.v.iter().map(|x| x.0).collect(),
+        Made::Sum(a, _, b) | Made::Le(a, b) | Made::SelValid(a, b) => vec![*a, *b],
+        Made::LenValid(s) => vec![*s],
+        Made::ForAll(v, b) => [&v[..], &[*b]].concat(),
+        Made::Again(t, a) | Made::Instance(t, a) => [&a[..], &[*t]].concat(),
+        Made::Swap(t, map) => map.iter().flat_map(|m| [m.0, m.1]).chain([*t]).collect(),
+    };
+    out.push(r);
+    out
+}
+
+fn named(ar: &Arena, how: &Made) -> String {
+    let show = |v: &[T]| v.iter().map(|t| raw(ar, *t)).collect::<Vec<_>>().join(", ");
+    let what = match how {
+        Made::Of(op, _, payload, a) => return format!("{op:?}:{payload:x}({})", show(a)),
+        Made::Lin(l) => return format!("{l:?}"),
+        Made::Below(l) => return format!("{l:?} <= 0"),
+        Made::Sum(a, c, b) => return format!("{} + {c}*{}", raw(ar, *a), raw(ar, *b)),
+        Made::Le(..) => "<=",
+        Made::LenValid(_) => "length",
+        Made::SelValid(..) => "element",
+        Made::ForAll(..) => "forall",
+        Made::Again(t, a) => return format!("{} with {}", raw(ar, *t), show(a)),
+        Made::Instance(t, a) => return format!("{} for {}", raw(ar, *t), show(a)),
+        Made::Swap(t, map) => {
+            let map: Vec<String> = map.iter().map(|m| format!("{} := {}", raw(ar, m.0), raw(ar, m.1))).collect();
+            return format!("{} where {}", raw(ar, *t), map.join(", "));
+        }
+    };
+    format!("{what}({})", show(&parts(how, Arena::TRUE)))
+}
+
+fn shown(m: &Model, ts: &[T]) -> String {
+    let ar = m.ar;
+    let (mut stack, mut seen, mut out) = (ts.to_vec(), FxHashSet::default(), String::new());
+    while let Some(t) = stack.pop() {
+        if seen.len() < 60 && seen.insert(t) {
+            stack.extend(ar.args(t));
+            if ar.as_int(t).is_none() {
+                out += &format!("\n    {} = {:?}", raw(ar, t), m.value(t));
+            }
+        }
+    }
+    out
+}
+
+fn accepts(m: &mut Model, how: &Made, r: T, local: bool) -> Option<bool> {
+    let got = m.value(r).cloned();
+    let val = |m: &Model, t: T| m.value(t).cloned();
+    let want = match how {
+        Made::Of(op, k, payload, a) => {
+            let k = if *op == Op::Upd { m.ar.node(r).k } else { *k };
+            let vals: Vec<Option<V>> = a.iter().map(|t| val(m, *t)).collect();
+            m.apply(*op, k, *payload, &vals)
+        }
+        Made::Lin(l) | Made::Below(l) => {
+            let (terms, coefs): (Vec<T>, Vec<i128>) = l.v.iter().copied().unzip();
+            let vals: Vec<Option<V>> = terms.iter().map(|t| val(m, *t)).collect();
+            let sum = m.sum(l.k, &coefs, &vals)?;
+            Some(if matches!(how, Made::Lin(_)) { sum } else { V::Bool(sum.int()? <= 0) })
+        }
+        Made::Sum(a, c, b) => Some(V::Int(val(m, *a)?.int()?.checked_add(c.checked_mul(val(m, *b)?.int()?)?)?)),
+        Made::Le(a, b) => Some(V::Bool(val(m, *a)?.int()? <= val(m, *b)?.int()?)),
+        Made::LenValid(s) => {
+            if !sound(m, *s)? {
+                return None;
+            }
+            m.apply(Op::Len, K::LEN, 0, &[val(m, *s)])
+        }
+        Made::SelValid(s, i) => {
+            let at = val(m, *i)?.int()?;
+            if !sound(m, *s)? || at < 0 || at >= val(m, *s)?.seq()?.len() {
+                return None;
+            }
+            m.apply(Op::Sel, m.ar.elem_kind(*s), 0, &[val(m, *s), val(m, *i)])
+        }
+        Made::Again(t, a) => {
+            if *t == r {
+                return None;
+            }
+            let vals: Vec<Option<V>> = a.iter().map(|t| val(m, *t)).collect();
+            let nd = m.ar.node(*t);
+            match nd.op {
+                Op::Lin => m.sum(m.ar.lin_const(*t), m.ar.lin_coefs(*t), &vals),
+                Op::Forall | Op::Choice | Op::Wit => return None,
+                _ => m.apply(nd.op, nd.k, nd.payload, &vals),
+            }
+        }
+        Made::Instance(f, a) => {
+            let vals: Vec<V> = a.iter().map(|t| val(m, *t)).collect::<Option<_>>()?;
+            local.then(|| m.afresh(m.ar.arg(*f, 0), &mut Local::bound(m.ar.forall_shape(*f).0, vals)))?
+        }
+        Made::Swap(t, map) => {
+            if !local || *t == r {
+                return None;
+            }
+            let given: Option<FxHashMap<T, V>> = map.iter().map(|(from, to)| Some((*from, val(m, *to)?))).collect();
+            let given = given?;
+            if map.iter().any(|(from, _)| !matches!(m.ar.op(*from), Op::Sym | Op::BVar)) {
+                for (from, v) in &given {
+                    if m.value(*from)?.same(v) != Some(true) {
+                        return None;
+                    }
+                }
+                val(m, *t)
+            } else {
+                m.afresh(*t, &mut Local::new(given))
+            }
+        }
+        Made::ForAll(vars, body) => {
+            if !local || vars.len() > 3 {
+                return None;
+            }
+            let kinds: Vec<K> = vars.iter().map(|v| m.ar.node(*v).k).collect();
+            let mut truth = true;
+            for t in m.tuples(&kinds) {
+                let fits = |(v, x): (&T, &V)| m.ar.sort(*v) != Sort::Int || (m.ar.range(*v).0..=m.ar.range(*v).1).contains(&x.int().unwrap());
+                if vars.iter().zip(&t).all(fits) {
+                    let given = vars.iter().copied().zip(t).collect();
+                    truth &= m.afresh(*body, &mut Local::new(given))?.truth()?;
+                }
+            }
+            Some(V::Bool(truth))
+        }
+    };
+    want?.same(&got?)
+}
+
+fn sound(m: &Model, s: T) -> Option<bool> {
+    let ar = m.ar;
+    let int = |i: usize| m.value(ar.arg(s, i))?.int();
+    Some(match ar.op(s) {
+        Op::Sub => {
+            let (lo, hi) = (int(1)?, int(2)?);
+            sound(m, ar.arg(s, 0))? && 0 <= lo && lo <= hi && hi <= m.value(ar.arg(s, 0))?.seq()?.len()
+        }
+        Op::Rep => (0..=value::LONGEST).contains(&int(1)?),
+        Op::Store => sound(m, ar.arg(s, 0))? && (0..m.value(ar.arg(s, 0))?.seq()?.len()).contains(&int(1)?),
+        Op::Cat => sound(m, ar.arg(s, 0))? && sound(m, ar.arg(s, 1))?,
+        _ => true,
+    })
+}

@@ -1,4 +1,5 @@
 use super::eval::{Eval, V};
+use crate::judge::{Judge, Tally};
 use crate::quick::Quick;
 use crate::smt::{Limits, Solver, Verdict, check::check, sat::Origin};
 use crate::term::{Arena, K, Op, T};
@@ -29,6 +30,7 @@ struct Gen {
     elems: Vec<T>,
     structs: Vec<T>,
     bound: Vec<T>,
+    shifts: bool,
 }
 
 const U8: K = K(3 + IntTy::U8 as u16);
@@ -42,7 +44,7 @@ impl Gen {
         let mut ints = mk(K::MATH, 3);
         ints.extend(mk(U8, 2));
         let (bools, seqs, generic, elems, structs) = (mk(K::BOOL, 2), mk(K::STR, 2), mk(K::SEQ, 2), mk(K::VAL, 2), mk(pair, 3));
-        Gen { ar, r: Rand(seed), ints, bools, seqs, generic, elems, structs, bound: vec![] }
+        Gen { ar, r: Rand(seed), ints, bools, seqs, generic, elems, structs, bound: vec![], shifts: false }
     }
     fn pick(&mut self, v: &[T]) -> T {
         v[self.r.below(v.len() as u64) as usize]
@@ -97,12 +99,18 @@ impl Gen {
             }
             16 => {
                 let (a, b) = (self.int(d - 1), self.int(d - 1));
-                let op = [Op::BitAnd, Op::BitOr, Op::BitXor][self.r.below(3) as usize];
+                let op = [Op::BitAnd, Op::BitOr, Op::BitXor, Op::Shl, Op::Shr][self.r.below(if self.shifts { 5 } else { 3 }) as usize];
                 self.ar.bit(op, a, b)
             }
             17 => {
                 let (s, e) = (self.gen_seq(d - 1), self.elem(d - 1));
-                self.ar.cnt(s, e)
+                if !self.shifts || self.r.below(3) > 0 {
+                    return self.ar.cnt(s, e);
+                }
+                let (a, b, c) = (self.int(0), self.int(0), self.int(0));
+                let (p, q) = (self.ar.sub_seq(s, a, b), self.ar.sub_seq(s, b, c));
+                let (p, q) = (self.ar.cnt(p, e), self.ar.cnt(q, e));
+                self.ar.sub(p, q)
             }
             18 => {
                 let x = self.structure(d - 1);
@@ -391,4 +399,30 @@ fn the_quick_tier_agrees_with_brute_force() {
     let proven: usize = dream_base::par::par_map(rounds as usize, 16, |i| quick_round(start + i as u64)).into_iter().sum();
     eprintln!("{rounds} rounds: {proven} goals proven");
     assert!(proven as u64 > rounds / 2);
+}
+
+fn judged_round(seed: u64) -> (Option<String>, Tally) {
+    let mut g = Gen::new(seed);
+    g.ar.made = Some(vec![]);
+    g.shifts = true;
+    let n = 2 + g.r.below(5);
+    let facts: Vec<T> = (0..n).map(|_| g.formula(3)).collect();
+    let small = Limits { conflicts: 100, rounds: 30, instances: 60, work: 50_000, nodes: 1000, depth: 2, large: true };
+    let mut judge = Judge::default();
+    let (_, p) = Solver::default().solve_with_proof(&mut g.ar, &facts, &mut (), small);
+    judge.hear(&mut g.ar, &p);
+    let wrong = judge.decide(&mut g.ar, seed).err().map(|e| format!("seed {seed}: {e}"));
+    (wrong, judge.tally)
+}
+
+#[test]
+fn every_rule_is_true_in_every_model() {
+    let rounds = std::env::var("PROVE_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(1500u64);
+    let start = std::env::var("PROVE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0u64);
+    let mut all = dream_base::par::par_map(rounds as usize, 16, |i| judged_round(start + i as u64));
+    let mut tally = Tally::default();
+    all.iter().for_each(|x| tally.add(&x.1));
+    tally.show();
+    let wrong: Vec<String> = all.iter_mut().filter_map(|x| x.0.take()).collect();
+    assert!(wrong.is_empty(), "{} rounds are wrong\n{}", wrong.len(), wrong[..wrong.len().min(8)].join("\n"));
 }

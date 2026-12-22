@@ -452,7 +452,7 @@ impl Solver {
     }
 
     fn nonlinear(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
-        let (mut out, mut unsure) = (vec![], false);
+        let (mut out, mut near, mut unsure) = (vec![], vec![], false);
         for i in 0..self.eg.by_op[Op::Mul as usize].len() {
             let m = self.eg.by_op[Op::Mul as usize][i];
             let g = self.node_gen[m as usize];
@@ -485,12 +485,14 @@ impl Solver {
                 let (ps, qs) = (self.signed_forms(ar, p), self.signed_forms(ar, q));
                 for &a in &ps {
                     for &b in &qs {
-                        if out.len() >= NONLINEAR_PER_ROUND {
-                            return Some(out);
-                        }
                         let e = ar.mul(a, b);
                         if self.poly_value(ar, e).is_some_and(|v| v.n < 0) && !self.done.contains(&Task::Rule(Rule::MulPos(a, b))) {
-                            out.push(Lemma::Rule(Rule::MulPos(a, b), g));
+                            let l = Lemma::Rule(Rule::MulPos(a, b), g);
+                            let news = [a, b].iter().any(|x| ar.lin(*x).k.abs() >= 1 << 62) || ar.lin(e).v.iter().any(|x| ar.op(x.0) == Op::Mul && !self.eg.of.contains_key(&x.0));
+                            let kind = if news { &mut out } else { &mut near };
+                            if kind.len() < NONLINEAR_PER_ROUND {
+                                kind.push(l);
+                            }
                         }
                     }
                 }
@@ -506,6 +508,7 @@ impl Solver {
                 out.extend(pairs.map(|(a, b)| Lemma::Rule(Rule::MulPos(a, b), g)));
             }
         }
+        let out = if near.is_empty() { out } else { near };
         (!unsure || !out.is_empty()).then_some(out)
     }
 

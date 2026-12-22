@@ -79,6 +79,10 @@ fn axpy(a: &[(u32, Rat)], c: Rat, b: &[(u32, Rat)]) -> R<Vec<(u32, Rat)>> {
     Ok(r)
 }
 
+fn fixed(v: i128) -> Option<Bound> {
+    (-HUGE < v && v < HUGE).then_some(Bound { v, why: Why::Static })
+}
+
 impl Simplex {
     pub fn clear(&mut self) {
         self.vars.clear();
@@ -88,7 +92,6 @@ impl Simplex {
         self.work = 0;
     }
     pub fn new_var(&mut self, lo: i128, hi: i128) -> u32 {
-        let b = |v: i128| (-HUGE < v && v < HUGE).then_some(Bound { v, why: Why::Static });
         let start = if lo > 0 && lo < HUGE {
             lo
         } else if hi < 0 && hi > -HUGE {
@@ -96,7 +99,7 @@ impl Simplex {
         } else {
             0
         };
-        self.vars.push(Var { lo: b(lo), hi: b(hi), beta: Rat::int(start), row: NONE, suspect: false, column: vec![] });
+        self.vars.push(Var { lo: fixed(lo), hi: fixed(hi), beta: Rat::int(start), row: NONE, suspect: false, column: vec![] });
         self.vars.len() as u32 - 1
     }
     pub fn new_row(&mut self, form: &[(u32, i128)]) -> R<u32> {
@@ -117,6 +120,11 @@ impl Simplex {
         self.vars.push(Var { lo: None, hi: None, beta, row, suspect: false, column: vec![] });
         self.rows.push(Row { basic: id, cs });
         Ok(id)
+    }
+    pub fn confine(&mut self, v: u32, lo: i128, hi: i128) {
+        let x = &mut self.vars[v as usize];
+        (x.lo, x.hi) = (fixed(lo), fixed(hi));
+        self.suspect(v);
     }
     pub fn value(&self, v: u32) -> Rat {
         self.vars[v as usize].beta
