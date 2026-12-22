@@ -1,0 +1,47 @@
+use std.sync.Atomic
+use std.time.millis
+
+enum Bad {
+    Bad(usize)
+}
+
+fn numbers(count: usize) -> Iter<usize>
+    fails Bad
+{
+    for i in 0..count { yield i }
+    fail Bad(count)
+}
+
+fn work(count: usize, limit: usize, live: Atomic<u32>, ended: Atomic<u32>)
+    needs Io
+    fails Bad, Cancelled
+    requires limit > 0
+{
+    Io.each(numbers(count)?, limit, |i| {
+        live.add(1)
+        defer live.sub(1)
+        defer ended.add(1)
+        var sum = [i as u64; 200]
+        for k in 0..5usize {
+            Io.sleep(millis(1 + (i as i64 * 7 + k as i64) % 3))?
+            for mut x in mut sum { x += 1 }
+        }
+        for x in sum { assert x == i as u64 + 5 }
+    })?
+}
+
+fn main()
+    needs Io, Out, Alloc
+{
+    for (count, limit) in [(0usize, 1usize), (1, 4), (5, 9), (5, 2), (40, 20)] {
+        let live: Atomic<u32> = Atomic.new(0)
+        let ended: Atomic<u32> = Atomic.new(0)
+        match try work(count, limit, live, ended) {
+            Err(Bad(n)) => Out.println("failed after {n}: {live.load()} live, {ended.load()} ended")
+            Err(_) => Out.println("cancelled")
+            Ok(_) => Out.println("no failure")
+        }
+        Io.sleep(millis(10)) else {}
+        Out.println("{live.load()}")
+    }
+}

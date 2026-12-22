@@ -602,6 +602,11 @@ fn finish_group(group: ptr<Group>) {
     }
 }
 
+fn end_group(group: ptr<Group>, whole: ptr<bool>) {
+    if !whole.load() { cancel_group(group) }
+    finish_group(group)
+}
+
 fn cancel_group(group: ptr<Group>) {
     var at = group.peek().first
     while at != 0 {
@@ -852,6 +857,10 @@ pub service Io {
         Io.start()
         Instant { nanos: active_loop().peek().now() }
     }
+    fn roughly_now() -> Instant {
+        Io.start()
+        Instant { nanos: active_loop().change(|mut s| s.soon()) }
+    }
     @overlapping
     fn both<A, B, E, F>(a: once fn() -> A fails E, b: once fn() -> B fails F) -> (A, B)
         fails E, F
@@ -978,6 +987,9 @@ pub service Io {
         let g = addr_of_mut(mut group)
         var problem: Option<E> = None
         let slot = addr_of_mut(mut problem)
+        var whole = false
+        let w = addr_of_mut(mut whole)
+        defer end_group(g, w)
         for item in move items {
             let given = addr_of(item)
             let run = || {
@@ -992,6 +1004,7 @@ pub service Io {
             wait_for_room(g, limit)
             if slot.peek() is Some(_) || is_cancelled() { break }
         }
+        w.store(true)
         finish_group(g)
         if slot.load() is Some(e) { fail e }
         stop_if_cancelled()?
