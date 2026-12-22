@@ -1,7 +1,9 @@
 use crate::alias::{Pointers, Root};
+use crate::edit::Emitter;
+use crate::fold;
 use crate::ipo::summarize::classify;
 use crate::pm::{Body, Change, Pass};
-use dream_base::{FxHashMap, List};
+use dream_base::{FxHashMap, List, Span};
 use dream_ir::*;
 
 pub const TAIL_RECURSION: Pass = Pass { name: "tail-recursion", run: loop_back };
@@ -9,10 +11,23 @@ pub const TAIL_CALLS: Pass = Pass { name: "tail-calls", run: form };
 
 const MAX_HOPS: u32 = 3;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Sum {
+    Plain(BinOp),
+    Checked(Span),
+}
+
+#[derive(Clone, Copy)]
+struct Pending {
+    sum: Sum,
+    other: Value,
+}
+
 struct Site {
     block: Block,
     callee: Callee,
     args: List<Value>,
+    pending: Option<Pending>,
 }
 
 fn hands_back(f: &Function, b: Block, results: &mut FxHashMap<Value, usize>, n: usize, fails: bool, hops: u32) -> bool {
@@ -48,25 +63,52 @@ fn site(f: &Function, m: &Module, b: Block) -> Option<Site> {
     };
     let bd = &f.blocks[b];
     match bd.term {
-        Term::TailCall(callee, args) => Some(Site { block: b, callee, args }),
+        Term::TailCall(callee, args) => Some(Site { block: b, callee, args, pending: None }),
         Term::Invoke { callee, args, ok, err, .. } => {
             let (rets, errs) = (f.sig.rets.len(), f.sig.errs.as_ref()?.len());
             let tail = returns_alike(callee) && enters(f, ok, rets, &mut FxHashMap::default(), rets, false, MAX_HOPS) && enters(f, err, errs, &mut FxHashMap::default(), errs, true, MAX_HOPS);
-            tail.then_some(Site { block: b, callee, args })
+            tail.then_some(Site { block: b, callee, args, pending: None })
         }
         Term::Ret(_) | Term::Jump(_) => {
             let node = &f.insts[*bd.insts.last()?];
-            let Inst::Call(callee, args) = node.op else { return None };
+            let Inst::Call(callee, args) = node.op else { return combined(f, b).filter(|s| returns_alike(s.callee)) };
             let mut results = node.results().enumerate().map(|(k, v)| (v, k)).collect();
-            (returns_alike(callee) && hands_back(f, b, &mut results, node.count as usize, false, MAX_HOPS)).then_some(Site { block: b, callee, args })
+            (returns_alike(callee) && hands_back(f, b, &mut results, node.count as usize, false, MAX_HOPS)).then_some(Site { block: b, callee, args, pending: None })
         }
         _ => None,
     }
 }
 
-fn sites(body: &mut Body, wanted: impl Fn(Callee) -> bool) -> Vec<Site> {
+fn combined(f: &Function, b: Block) -> Option<Site> {
+    let (last, before) = f.blocks[b].insts.split_last()?;
+    let node = f.insts[*last];
+    let at = before.iter().rposition(|i| matches!(f.insts[*i].op, Inst::Call(..)))?;
+    let call = f.insts[before[at]];
+    let Inst::Call(callee, args) = call.op else { return None };
+    let (sum, x, y) = match node.op {
+        Inst::Bin(op, x, y) if op.associative() && op.commutative() => (Sum::Plain(op), x, y),
+        Inst::Ck(CkOp::UAdd, x, y) => (Sum::Checked(f.spans[*last]), x, y),
+        _ => return None,
+    };
+    let r = call.first;
+    let other = if x == r { y } else { x };
+    let mut uses_result = other == r || call.count != 1 || (x != r && y != r) || !f.ty(r).is_gpr() || f.ty(r) == Type::PTR;
+    for i in &before[at + 1..] {
+        let op = &f.insts[*i].op;
+        uses_result |= !op.is_pure() || op.may_ub();
+        f.operands(op, |v| uses_result |= v == r);
+    }
+    let mut results = FxHashMap::from_iter([(node.first, 0)]);
+    (!uses_result && hands_back(f, b, &mut results, 1, false, MAX_HOPS)).then_some(Site { block: b, callee, args, pending: Some(Pending { sum, other }) })
+}
+
+fn sites(body: &mut Body, wanted: impl Fn(&Site) -> bool) -> Vec<Site> {
     let cfg = body.cfg();
-    let mut found: Vec<Site> = cfg.rpo.iter().filter_map(|b| site(&body.f, body.cx.m, *b)).filter(|s| wanted(s.callee)).collect();
+    let mut found: Vec<Site> = cfg.rpo.iter().filter_map(|b| site(&body.f, body.cx.m, *b)).filter(wanted).collect();
+    if let Some(sum) = found.iter().find_map(|s| s.pending).map(|p| p.sum) {
+        let leaves = cfg.rpo.iter().any(|b| matches!(body.f.blocks[*b].term, Term::TailCall(c, _) if c != Callee::Func(body.id)));
+        found.retain(|s| s.pending.is_none_or(|p| p.sum == sum && !leaves));
+    }
     if !found.is_empty() && !body.f.slots.is_empty() {
         let ptrs = Pointers::compute(&body.f, &cfg, body.cx);
         if body.f.slots.ids().any(|s| ptrs.is_captured(Root::Slot(s))) {
@@ -80,14 +122,17 @@ fn sites(body: &mut Body, wanted: impl Fn(Callee) -> bool) -> Vec<Site> {
 fn leave(f: &mut Function, s: &Site, term: Term) {
     let bd = &mut f.blocks[s.block];
     if matches!(bd.term, Term::Ret(_) | Term::Jump(_)) {
-        let call = bd.insts.pop().unwrap();
-        bd.term_span = f.spans[call];
+        if s.pending.is_some() {
+            bd.insts.pop();
+        }
+        let at = bd.insts.iter().rposition(|i| matches!(f.insts[*i].op, Inst::Call(..))).unwrap();
+        bd.term_span = f.spans[bd.insts.remove(at)];
     }
     bd.term = term;
 }
 
 fn form(body: &mut Body) -> Change {
-    let found: Vec<Site> = sites(body, |_| true).into_iter().filter(|s| !matches!(body.f.blocks[s.block].term, Term::TailCall(..))).collect();
+    let found: Vec<Site> = sites(body, |s| s.pending.is_none()).into_iter().filter(|s| !matches!(body.f.blocks[s.block].term, Term::TailCall(..))).collect();
     for s in &found {
         leave(&mut body.f, s, Term::TailCall(s.callee, s.args));
     }
@@ -96,7 +141,7 @@ fn form(body: &mut Body) -> Change {
 
 fn loop_back(body: &mut Body) -> Change {
     let id = body.id;
-    let found = sites(body, |c| c == Callee::Func(id));
+    let found = sites(body, |s| s.callee == Callee::Func(id));
     if found.is_empty() {
         return Change::None;
     }
@@ -133,11 +178,106 @@ fn loop_back(body: &mut Body) -> Change {
         }
         f.map_term_operands(b, renamed);
     }
+    let sum = found.iter().find_map(|s| s.pending).map(|p| Total::new(f, header, p.sum));
     for s in &found {
         let block = if s.block == Function::ENTRY { header } else { s.block };
         leave(f, &Site { block, ..*s }, Term::Jump(Target { block: header, args: s.args }));
+        if let Some(t) = &sum {
+            let more = s.pending.map_or_else(|| t.at.clone(), |p| t.add(f, block, renamed(p.other)));
+            let args = f.vals.extend(f.vals[s.args].to_vec().into_iter().chain(more));
+            f.blocks[block].term = Term::Jump(Target { block: header, args });
+        }
     }
-    let args = f.vals.extend(old);
+    let mut first = old;
+    if let Some(t) = &sum {
+        let left: Vec<Block> = cfg.rpo.iter().map(|b| if *b == Function::ENTRY { header } else { *b }).collect();
+        for b in left {
+            if let Term::Ret(l) = f.blocks[b].term {
+                let v = t.close(f, b, f.vals[l][0]);
+                f.blocks[b].term = Term::Ret(f.vals.extend([v]));
+            }
+        }
+        let mut e = Emitter::new(f);
+        first.extend(t.none().into_iter().map(|(ty, bits)| e.constant(ty, bits)));
+        e.flush_leaves();
+    }
+    let args = f.vals.extend(first);
     f.blocks[Function::ENTRY].term = Term::Jump(Target { block: header, args });
     Change::Cfg
+}
+
+struct Total {
+    sum: Sum,
+    ty: Type,
+    at: Vec<Value>,
+}
+
+impl Total {
+    fn new(f: &mut Function, header: Block, sum: Sum) -> Total {
+        let ty = f.sig.rets[0];
+        let mut t = Total { sum, ty, at: vec![] };
+        t.at = t.none().into_iter().map(|(ty, _)| f.add_param(header, ty)).collect();
+        t
+    }
+    fn fits_twice(&self) -> bool {
+        self.ty.scalar_bits() <= 32
+    }
+    fn none(&self) -> Vec<(Type, u64)> {
+        let bits = self.ty.scalar_bits();
+        let ones = fold::mask(bits);
+        match self.sum {
+            Sum::Checked(_) if self.fits_twice() => vec![(Type::I64, 0)],
+            Sum::Checked(_) => vec![(self.ty, 0), (Type::B1, 0)],
+            Sum::Plain(op) => vec![(
+                self.ty,
+                match op {
+                    BinOp::Mul => 1,
+                    BinOp::And | BinOp::UMin => ones,
+                    BinOp::SMin => ones >> 1,
+                    BinOp::SMax => ones ^ (ones >> 1),
+                    _ => 0,
+                },
+            )],
+        }
+    }
+    fn append(&self, f: &mut Function, b: Block, make: impl FnOnce(&mut Emitter) -> Vec<Value>) -> Vec<Value> {
+        let mut e = Emitter::new(f);
+        if let Sum::Checked(at) = self.sum {
+            e.span = at;
+        }
+        let made = make(&mut e);
+        let (leaves, out) = (e.leaves, e.out);
+        f.blocks[b].insts.extend(leaves.into_iter().chain(out));
+        made
+    }
+    fn add(&self, f: &mut Function, b: Block, v: Value) -> Vec<Value> {
+        self.append(f, b, |e| match self.sum {
+            Sum::Plain(op) => vec![e.bin(op, self.at[0], v)],
+            Sum::Checked(_) if self.fits_twice() => {
+                let v = e.cast(CastOp::Zext, Type::I64, v);
+                vec![e.bin(BinOp::UAddSat, self.at[0], v)]
+            }
+            Sum::Checked(_) => {
+                let sum = e.emit(Inst::Ovf(CkOp::UAdd, self.at[0], v));
+                vec![sum, e.bin(BinOp::Or, self.at[1], Value(sum.0 + 1))]
+            }
+        })
+    }
+    fn close(&self, f: &mut Function, b: Block, v: Value) -> Value {
+        let all = self.add(f, b, v);
+        if matches!(self.sum, Sum::Plain(_)) {
+            return all[0];
+        }
+        self.append(f, b, |e| {
+            let (fits, v) = if self.fits_twice() {
+                let most = e.constant(Type::I64, fold::mask(self.ty.scalar_bits()));
+                (e.emit(Inst::Cmp(Cc::Ule, all[0], most)), e.cast(CastOp::Trunc, self.ty, all[0]))
+            } else {
+                let yes = e.constant(Type::B1, 1);
+                (e.bin(BinOp::Xor, all[1], yes), all[0])
+            };
+            e.emit(Inst::Check(fits, TrapCode::Overflow));
+            vec![v]
+        })[0]
+    }
 }

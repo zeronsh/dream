@@ -67,3 +67,86 @@ b2:
   call @halves(v7, v1, v6)
   ret
 }
+
+func @sums(v0: i32, v1: i32) -> i32 export {
+b0:
+  v2 = iconst.i32 2
+  v3 = cmp.ult v0, v2
+  br v3, b1(v0), b2
+b1(v4: i32):
+  ret v4
+b2:
+  v5 = iconst.i32 1
+  v6 = sub v0, v5
+  v7 = call @sums(v6, v1)
+  v8 = sub v0, v2
+  v9 = call @sums(v8, v1)
+  v10 = ck.uadd v7, v9
+  jump b1(v10)
+}
+
+func @wide_sums(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 2
+  v2 = cmp.ult v0, v1
+  br v2, b1, b2
+b1:
+  ret v0
+b2:
+  v3 = iconst.i64 1
+  v4 = sub v0, v3
+  v5 = call @wide_sums(v4)
+  v6 = ck.uadd v5, v0
+  ret v6
+}
+
+func @products(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 2
+  v2 = cmp.ult v0, v1
+  br v2, b1, b2
+b1:
+  ret v1
+b2:
+  v3 = iconst.i64 1
+  v4 = cmp.eq v0, v1
+  v5 = lshr v0, v3
+  br v4, b3, b4
+b3:
+  v6 = call @products(v5)
+  v7 = mul v5, v6
+  ret v7
+b4:
+  v8 = call @products(v5)
+  ret v8
+}
+
+func @signed_sum(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 2
+  v2 = cmp.ult v0, v1
+  br v2, b1, b2
+b1:
+  ret v0
+b2:
+  v3 = iconst.i64 1
+  v4 = sub v0, v3
+  v5 = call @signed_sum(v4)
+  v6 = ck.sadd v5, v0
+  ret v6
+}
+
+func @twice_the_result(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 2
+  v2 = cmp.ult v0, v1
+  br v2, b1, b2
+b1:
+  ret v0
+b2:
+  v3 = iconst.i64 1
+  v4 = sub v0, v3
+  v5 = call @twice_the_result(v4)
+  v6 = add v5, v5
+  ret v6
+}
