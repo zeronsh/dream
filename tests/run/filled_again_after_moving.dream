@@ -1,0 +1,167 @@
+@derive(Debug)
+struct Big {
+    v: Vec<i64>
+    a: [i64; 4]
+}
+
+@derive(Debug)
+struct Two {
+    l: Big
+    r: Big
+}
+
+@derive(Debug)
+enum State {
+    Small { a: [i64; 4] }
+    Large { a: [i64; 4], n: i64 }
+}
+
+fn big(n: i64) -> Big
+    needs Alloc
+{
+    Big { v: [n], a: [n; 4] }
+}
+
+fn next(b: Big) -> Big
+    needs Alloc
+{
+    Big { v: [b.a[0], b.a[1]], a: [b.a[1], b.a[0] + 1, 0, b.a[3] * 2] }
+}
+
+fn same(move b: Big) -> Big {
+    move b
+}
+
+fn left(move x: Big, move y: Big) -> Big {
+    if y.v.len > 0 { move x } else { move y }
+}
+
+fn steps(n: i64) -> Iter<Big>
+    needs Alloc
+{
+    var a = big(100)
+    for i in 0..n {
+        let old = move a
+        a = big(i)
+        yield move old
+    }
+    yield move a
+}
+
+fn late() -> Big
+    needs Alloc, Out
+{
+    var a = big(1)
+    defer {
+        a = big(10)
+        Out.println("late {a:?}")
+    }
+    move a
+}
+
+fn names()
+    needs Alloc, Out
+{
+    var a = big(1)
+    let b = move a
+    a = big(2)
+    Out.println("{a:?} {b:?}")
+    let c = same(move a)
+    a = big(3)
+    Out.println("{a:?} {c:?}")
+    let d = { move a }
+    a = big(4)
+    Out.println("{a:?} {d:?}")
+    let e = left(move a, {
+        a = big(5)
+        move a
+    })
+    Out.println("{e:?}")
+    a = big(6)
+    let f = {
+        defer {
+            a = big(7)
+        }
+        move a
+    }
+    Out.println("{a:?} {f:?}")
+}
+
+fn parts()
+    needs Alloc, Out
+{
+    var t = Two { l: big(1), r: big(2) }
+    let old = move t.r
+    t.r = big(3)
+    Out.println("{old:?} {t:?}")
+    let Two { l, r } = move t
+    t = Two { l: big(4), r: big(5) }
+    Out.println("{l:?} {r:?} {t:?}")
+    let x = move t.l
+    t.l = move t.r
+    t.r = move x
+    Out.println("{t:?}")
+    var pair = [t.l.v.clone(), t.r.v.clone(), [], []]
+    let [first, second, ..] = move pair
+    pair = [[7], [8], [], []]
+    Out.println("{first:?} {second:?} {pair:?}")
+}
+
+fn matched()
+    needs Alloc, Out
+{
+    var s = State.Small { a: [1, 2, 3, 4] }
+    for k in 0..3 {
+        match move s {
+            Small { a } => {
+                s = Large { a: [k; 4], n: a[0] }
+                Out.println("{a:?} {s:?}")
+            }
+            Large { a, n } => {
+                s = Small { a: [n, a[2], 0, k] }
+                Out.println("{a:?} {s:?}")
+            }
+        }
+    }
+    var o = Some(("x".to_string(), [1; 4]))
+    let y = (move o) else { ("y".to_string(), [0; 4]) }
+    o = Some(("z".to_string(), [2; 4]))
+    Out.println("{y:?} {o:?}")
+    var r: Result<Two, Big> = Err(big(1))
+    let n = (move r) catch e {
+        r = Err(big(2))
+        Out.println("{e:?} {r:?}")
+        Two { l: big(3), r: big(4) }
+    }
+    Out.println("{n:?}")
+}
+
+fn turns()
+    needs Alloc, Out
+{
+    var a = big(1)
+    var all: Vec<Big> = []
+    for _ in 0..3 {
+        let old = move a
+        a = next(old)
+        all.push(move old)
+    }
+    Out.println("{all:?} {a:?}")
+    for x in steps(2) {
+        Out.println("{x:?}")
+    }
+    var it = steps(1)
+    let first = it.next()
+    let second = it.next()
+    Out.println("{first:?} {second:?}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    names()
+    parts()
+    matched()
+    turns()
+    Out.println("{late():?}")
+}

@@ -21,16 +21,17 @@ pub struct Addr {
     pub off: i32,
     pub temp: bool,
     pub header: bool,
+    pub refilled: bool,
 }
 impl Addr {
     pub fn ptr(v: Value) -> Addr {
-        Addr { base: Base::Ptr(v), off: 0, temp: false, header: false }
+        Addr { base: Base::Ptr(v), off: 0, temp: false, header: false, refilled: false }
     }
     pub fn slot(s: Slot) -> Addr {
-        Addr { base: Base::Slot(s), off: 0, temp: true, header: false }
+        Addr { base: Base::Slot(s), off: 0, temp: true, header: false, refilled: false }
     }
     pub fn global(g: GlobalId) -> Addr {
-        Addr { base: Base::Global(g), off: 0, temp: false, header: false }
+        Addr { base: Base::Global(g), off: 0, temp: false, header: false, refilled: false }
     }
     pub fn add(self, off: u32) -> Addr {
         Addr { off: self.off + off as i32, ..self }
@@ -54,6 +55,12 @@ pub enum Place {
     Vars(Var),
     Packed(u32, u32),
     Known(u32),
+}
+
+impl Place {
+    pub fn is_refilled(self) -> bool {
+        matches!(self, Place::Mem(a) if a.refilled)
+    }
 }
 
 #[derive(Clone)]
@@ -841,6 +848,10 @@ where
         }
     }
     pub fn set_bind(&mut self, l: LocalId, place: Place, lay: Lay) {
+        let place = match place {
+            Place::Mem(a) if self.frames[self.fr].info.refilled.contains(l.0 as usize) => Place::Mem(Addr { refilled: true, ..a }),
+            _ => place,
+        };
         self.frames[self.fr].binds.set(l, Bind { place, lay });
         if self.frames[self.fr].homes.is_some() && !self.b.dead() {
             self.keep_home(l, place, lay);

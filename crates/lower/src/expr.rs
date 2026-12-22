@@ -274,7 +274,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Match { scrut, mode, arms } => {
                 let d = self.error_dst(l, dst);
                 let (p, sl) = if mode == Mode::Move { self.moved(scrut) } else { self.operand(scrut) };
-                let adopts = self.adopts(scrut, mode);
+                let adopts = self.adopts(scrut, mode, p);
                 self.match_arms(p, sl, arms, l, d, mode, adopts)
             }
             ExprKind::Loop { id, body: inner, invariants, .. } => {
@@ -400,7 +400,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.deliver_success(end, v, vfl, l, d);
                 self.b.seal(err);
                 let (ep, el) = self.variant_field(p, vl, 1, 0);
-                let r = self.match_arms(ep, el, arms, l, d, Mode::Move, true);
+                let r = self.match_arms(ep, el, arms, l, d, Mode::Move, !ep.is_refilled());
                 self.deliver(end, r, l, d);
                 self.collect(end, d)
             }
@@ -516,9 +516,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.through(p, l)
     }
-    pub fn adopts(&mut self, e: ExprId, mode: Mode) -> bool {
+    pub fn adopts(&mut self, e: ExprId, mode: Mode, p: Place) -> bool {
         let t = self.type_of(e);
-        mode == Mode::Move && !dream_sema::resolve::is_copy(self.cx.p, t)
+        mode == Mode::Move && !p.is_refilled() && !dream_sema::resolve::is_copy(self.cx.p, t)
     }
     pub fn is_place(&mut self, e: ExprId) -> bool {
         match self.kind(e) {
@@ -981,9 +981,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 self.with_scratch(init, |s| {
                     let l = s.lay_of(init);
-                    let adopts = s.adopts(init, mode);
                     if els.is_none() {
                         let p = s.eval(init, None);
+                        let adopts = s.adopts(init, mode, p);
                         if !s.b.dead() {
                             s.bind(pat, p, l, adopts, &[]);
                         }
@@ -993,6 +993,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         return s.let_iter_seq(pat, init, els);
                     }
                     let p = s.eval(init, None);
+                    let adopts = s.adopts(init, mode, p);
                     let (yes, no) = (s.b.join(0), s.b.join(0));
                     s.test_pattern(p, l, pat, yes, no, adopts);
                     s.b.seal(no);

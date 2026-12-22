@@ -25,11 +25,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match source {
             IterSource::Range => self.for_range(c, iter),
             IterSource::Slice | IterSource::Array => {
-                let adopts = self.adopts(iter, mode);
                 let (p, l) = match mode {
                     Mode::Mut => self.changeable_sequence(iter),
                     _ => self.sequence(iter),
                 };
+                let adopts = self.adopts(iter, mode, p);
                 self.for_elements(c, p, l, adopts)
             }
             IterSource::Generator | IterSource::Next { .. } => {

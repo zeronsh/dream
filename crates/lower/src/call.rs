@@ -64,8 +64,29 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn arguments(&mut self, args: &[Arg]) -> Vec<Operand> {
         let mut ops = Vec::with_capacity(args.len());
-        order::arguments(args, &mut |i, _, x| ops.push(self.argument(x, args[i].mode)));
+        order::arguments(args, &mut |i, _, x| {
+            let mut o = self.argument(x, args[i].mode);
+            if o.mode == Mode::Move
+                && let Place::Mem(a) = o.place
+                && a.refilled
+                && args[i + 1..].iter().any(|later| self.assigns(later.value, &mut 64))
+            {
+                let t = self.temp(o.lay);
+                self.copy(t, a, o.lay, false);
+                o.place = Place::Mem(t);
+            }
+            ops.push(o)
+        });
         ops
+    }
+    fn assigns(&self, e: ExprId, budget: &mut u32) -> bool {
+        if *budget == 0 || matches!(self.kind(e), ExprKind::Assign { .. }) {
+            return true;
+        }
+        *budget -= 1;
+        let mut found = false;
+        crate::scan::children(self.body(), e, &mut |c| found = found || self.assigns(c, budget));
+        found
     }
     fn place_or_value(&mut self, v: ExprId) -> Place {
         if self.is_place(v) { self.place(v) } else { self.eval(v, None) }
@@ -1050,7 +1071,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let v = self.b.seal(join);
         if !self.b.dead() {
             let p = sd.map_or(Place::Val(v), Place::Mem);
-            let r = self.match_arms(p, sl, arms, l, d, Mode::Move, true);
+            let r = self.match_arms(p, sl, arms, l, d, Mode::Move, !p.is_refilled());
             self.deliver(end, r, l, d);
         }
         self.collect(end, d)

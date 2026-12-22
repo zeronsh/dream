@@ -17,6 +17,7 @@ mod laws;
 mod layout;
 mod machine;
 mod pat;
+mod refill;
 mod scan;
 mod show;
 mod ssa;

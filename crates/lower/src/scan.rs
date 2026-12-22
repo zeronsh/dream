@@ -23,6 +23,7 @@ pub struct Info {
     pub loose: BitSet,
     pub steady: BitSet,
     pub thins: bool,
+    pub refilled: BitSet,
 }
 
 pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
@@ -188,6 +189,7 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, d: DefId) -> Info {
             s.info.steady.remove(from.0 as usize);
         }
     }
+    s.info.refilled = crate::refill::refilled(p, b);
     s.info
 }
 
