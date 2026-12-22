@@ -42,6 +42,33 @@ fn shape(src: &str) -> String {
     crate::dump::tree(&ast.0, sm.file(id).base).lines().map(without_place).collect::<Vec<_>>().join("\n")
 }
 
+fn without_parens(src: &str) -> String {
+    let mut open: Vec<usize> = vec![];
+    let mut out = String::new();
+    for l in shape(src).lines() {
+        let depth = l.len() - l.trim_start().len();
+        open.retain(|p| *p < depth);
+        if l.trim_start() == "paren" {
+            open.push(depth);
+        } else if depth > 0 {
+            out += &format!("{}{}\n", " ".repeat(depth - 2 * open.len()), l.trim_start());
+        }
+    }
+    out
+}
+
+#[test]
+fn what_follows_the_block_of_an_else_goes_on() {
+    for (bare, grouped) in [
+        ("let y = x else { 1 } == 2 && z", "let y = ((x else { 1 }) == 2) && z"),
+        ("let y = x else { 1 } is Some(a)", "let y = (x else { 1 }) is Some(a)"),
+        ("let y = x else { 1 } + 2 * z", "let y = (x else { 1 }) + (2 * z)"),
+        ("if x else { 1 } == 2 { a }", "if (x else { 1 }) == 2 { a }"),
+    ] {
+        assert_eq!(without_parens(&format!("fn f() {{\n{bare}\n}}\n")), without_parens(&format!("fn f() {{\n{grouped}\n}}\n")), "{bare}");
+    }
+}
+
 #[test]
 fn lines_may_be_broken_anywhere_they_continue() {
     for (spread, joined) in [

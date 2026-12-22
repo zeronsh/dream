@@ -1,0 +1,23 @@
+fn f(a: Option<i32>) -> bool {
+    let r = if a is Some(x) { x } else { 7 } == 7
+    r
+}
+
+fn g(a: Option<i32>) -> bool {
+    let r = a else { 5 } == 5
+    r
+}
+
+fn h(a: Option<i32>) -> bool { return (a else { 5 }) == 5 }
+fn k(a: Option<Option<i32>>) -> bool { a else { None } is Some(_) }
+
+fn head(a: Option<i32>) -> i32 {
+    if a else { 0 } == 3 { 1 } else if a else { 4 } > 3 { 2 } else { 3 }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{head(Some(3))} {head(None)} {head(Some(1))}")
+    Out.println("{f(None)} {g(Some(5))} {h(None)} {k(None)} {k(Some(Some(1)))}")
+}

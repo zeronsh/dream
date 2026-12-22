@@ -109,7 +109,7 @@ impl Parser {
         fails Syntax
     {
         let e = self.expr_without_else()?
-        if self.cx.head || self.cur.kind != KwCatch && self.cur.kind != KwElse { return e }
+        if self.cur.kind != KwElse && (self.cx.head || self.cur.kind != KwCatch) { return e }
         self.handlers(e, true)?
     }
     fn expr_without_else(mut self) -> ExprId
@@ -141,12 +141,11 @@ impl Parser {
         fails Syntax
     {
         var e = first
-        if self.cx.head { return e }
         let around = self.unlinked()
         loop {
             self.link()?
             let start = self.ast.exprs.at(e).span
-            if self.at(KwCatch) {
+            if self.at(KwCatch) && !self.cx.head {
                 self.bump()
                 let arms = if self.at(LBrace) {
                     self.match_arms()?
@@ -160,6 +159,7 @@ impl Parser {
                 self.bump()
                 let block = self.block()?
                 e = self.add_expr(OrElse { value: e, block }, start)
+                if !self.line_break() { e = self.operators(e, start, 0)? }
             } else {
                 self.relinked(around)
                 return e
@@ -174,7 +174,7 @@ impl Parser {
         self.deeper()?
         let around = self.unlinked()
         let start = self.cur.span()
-        var left = if self.at(DotDot) || self.at(DotDotEq) {
+        let first = if self.at(DotDot) || self.at(DotDotEq) {
             let inclusive = self.at(DotDotEq)
             self.bump()
             let high = self.range_end(inclusive)?
@@ -182,6 +182,16 @@ impl Parser {
         } else {
             self.unary()?
         }
+        let whole = self.operators(first, start, least)?
+        self.depth -= 1
+        self.relinked(around)
+        whole
+    }
+    fn operators(mut self, first: ExprId, start: Span, least: u8) -> ExprId
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        var left = first
         let floor = max(least, 1)
         loop {
             let t = self.cur
@@ -222,8 +232,6 @@ impl Parser {
                 )?
             }
         }
-        self.depth -= 1
-        self.relinked(around)
         left
     }
     fn range_end(mut self, inclusive: bool) -> ExprId

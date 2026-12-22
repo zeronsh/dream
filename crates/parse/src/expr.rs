@@ -106,10 +106,11 @@ impl Parser<'_> {
 
     pub fn expr(&mut self) -> R<ExprId> {
         let e = self.expr_no_else()?;
-        if self.cx.head || !matches!(self.peek(), KwCatch | KwElse) {
-            return Ok(e);
+        match self.peek() {
+            KwElse => self.handlers(e, true),
+            KwCatch if !self.cx.head => self.handlers(e, true),
+            _ => Ok(e),
         }
-        self.handlers(e, true)
     }
     fn expr_no_else(&mut self) -> R<ExprId> {
         let s = self.span();
@@ -128,15 +129,12 @@ impl Parser<'_> {
         Ok(self.mk(ExprKind::Assign { op, place: lhs, value }, s))
     }
     fn handlers(&mut self, mut e: ExprId, allow_else: bool) -> R<ExprId> {
-        if self.cx.head {
-            return Ok(e);
-        }
         let around = std::mem::replace(&mut self.links, 0);
         loop {
             self.link()?;
             let s = self.espan(e);
             match self.peek() {
-                KwCatch => {
+                KwCatch if !self.cx.head => {
                     self.bump();
                     let arms = if self.at(LBrace) {
                         self.arms()?
@@ -150,9 +148,13 @@ impl Parser<'_> {
                     e = self.mk(ExprKind::Catch { value: e, arms }, s);
                 }
                 KwElse if allow_else => {
+                    let from = self.i;
                     self.bump();
                     let block = self.block()?;
                     e = self.mk(ExprKind::Else { value: e, block }, s);
+                    if !self.line_break() {
+                        e = self.infix(e, s, from, 0)?;
+                    }
                 }
                 _ => {
                     self.links = self.links.max(around);
@@ -168,13 +170,16 @@ impl Parser<'_> {
     fn prec_unguarded(&mut self, min: u8) -> R<ExprId> {
         let s = self.span();
         let start = self.i;
-        let mut lhs = if matches!(self.peek(), DotDot | DotDotEq) {
+        let lhs = if matches!(self.peek(), DotDot | DotDotEq) {
             let inclusive = self.bump().kind == DotDotEq;
             let hi = self.range_end(inclusive)?;
             self.mk(ExprKind::Range { lo: ExprId::NONE, hi, inclusive }, s)
         } else {
             self.unary()?
         };
+        self.infix(lhs, s, start, min)
+    }
+    fn infix(&mut self, mut lhs: ExprId, s: Span, start: usize, min: u8) -> R<ExprId> {
         loop {
             let t = self.tok();
             let p = PRECEDENCE[t.kind as usize];
