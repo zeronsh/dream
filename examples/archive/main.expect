@@ -1,0 +1,7 @@
+== args list examples/archive/sample.tar.gz
+== stdout
+drwxr-xr-x         0 letters
+-rw-r--r--        46 letters/hello.txt
+lrwxr-xr-x         0 letters/link.txt -> hello.txt
+-rw-r--r--       111 letters/numbers.txt
+4 entries, 157 bytes

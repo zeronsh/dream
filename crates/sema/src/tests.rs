@@ -283,6 +283,7 @@ fn rejects_traits_and_impls() {
         ("struct S {}\nfn f(a: S) needs Out { Out.print(\"{a}\") }", &[("E0240", 2, "`Display`")]),
         ("trait A { fn go(self) }\ntrait B { fn go(self) }\nstruct S {}\nimpl A for S { fn go(self) {} }\nimpl B for S { fn go(self) {} }\nfn f(s: S) { s.go() }", &[("E0241", 6, "`A` and `B`")]),
         ("fn f(x: Vec<i32>) -> [Vec<i32>; 2] { [x; 2] }", &[("E0242", 1, "")]),
+        ("fn make<T: Default>() -> T { T.default() }\nfn f() -> [String; 2] { let a = [make(); 2]\n a }", &[("E0242", 2, "")]),
     ]);
 }
 

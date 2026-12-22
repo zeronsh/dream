@@ -361,3 +361,53 @@ fn e0504_view_of_local_element() -> str needs Alloc {
     let first: [String] = words
     first[0]
 }
+
+
+enum Refusal { Named { what: str, at: usize } }
+@derive(Clone)
+struct Sizes { words: [u64; 4], known: Map<Vec<u32>, u32> }
+impl Sizes {
+    fn pick(self, i: usize) -> u64
+        fails Refusal
+    {
+        if i > 3 { fail Named { what: "index", at: i } }
+        self.words[i]
+    }
+}
+fn error_text_cannot_point_into_numbers(i: usize) -> u64
+    needs Alloc
+    fails Refusal
+{
+    let s = Sizes { words: [1; 4], known: Map.new() }
+    s.pick(i)?
+}
+struct Letters { bytes: [u8; 4] }
+impl Letters {
+    fn check(self) -> u64
+        fails Refusal
+    {
+        fail Named { what: str.from_utf8(self.bytes) else { "" }, at: 0 }
+    }
+}
+fn e0504_error_text_may_point_into_bytes() -> u64
+    fails Refusal
+{
+    let n = Letters { bytes: [65; 4] }
+    n.check()?
+}
+struct Choice { first: str, rest: Vec<str> }
+fn texts_out_of_a_list(args: [str]) -> Choice
+    needs Alloc
+{
+    var c = Choice { first: args.at(0) else { "" }, rest: [] }
+    if args.at(1) is Some(a) { c.rest.push(a) }
+    c
+}
+fn e0504_view_of_the_list_itself(args: [Letters]) -> Vec<[u8]>
+    needs Alloc
+{
+    let mine = [Letters { bytes: [65; 4] }]
+    var found: Vec<[u8]> = []
+    if mine.at(0) is Some(l) { found.push(l.bytes) }
+    found
+}

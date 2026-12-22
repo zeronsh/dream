@@ -1,0 +1,250 @@
+use pattern.{Pattern, PatternError}
+use std.os.{IoError, Mapped}
+use walk.{Folder, read_folder}
+
+struct Options {
+    pattern: str = ""
+    paths: Vec<str> = []
+    globs: Vec<str> = []
+    ignore_case: bool = false
+    plain: bool = false
+    invert: bool = false
+    numbers: bool = false
+    show: Show = Lines
+}
+
+enum Show {
+    Lines
+    Matches
+    Counts
+    Names
+}
+
+enum Usage {
+    NoPattern
+    NoValue { option: str }
+    UnknownOption { option: str }
+}
+
+struct Found {
+    path: String
+    text: String
+    count: usize
+    problem: Option<IoError>
+}
+
+impl Display for Usage {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            NoPattern => out.write("usage: search [-i] [-F] [-v] [-n] [-o | -c | -l] [-g GLOB] PATTERN [PATH...]")
+            NoValue { option } => out.write("{option} needs a value")
+            UnknownOption { option } => out.write("unknown option {option}")
+        }
+    }
+}
+
+fn parse_options(args: [str]) -> Options
+    needs Alloc
+    fails Usage
+{
+    var options = Options {}
+    var pattern: Option<str> = None
+    var i = 0usize
+    while i < args.len {
+        let arg = args[i]
+        i += 1
+        match arg {
+            "-i" => options.ignore_case = true
+            "-F" => options.plain = true
+            "-v" => options.invert = true
+            "-n" => options.numbers = true
+            "-o" => options.show = Matches
+            "-c" => options.show = Counts
+            "-l" => options.show = Names
+            "-g" => {
+                options.globs.push(args.at(i) else { fail NoValue { option: arg } })
+                i += 1
+            }
+            _ if arg.len > 1 && arg.starts_with('-') => fail UnknownOption { option: arg }
+            _ if pattern is None => pattern = Some(arg)
+            _ => options.paths.push(arg)
+        }
+    }
+    options.pattern = pattern else { fail NoPattern }
+    if options.paths.is_empty() { options.paths.push(".") }
+    options
+}
+
+fn is_binary(data: [u8]) -> bool {
+    data[..min(data.len, 4096)].find(0) is Some(_)
+}
+
+fn unmatched_lines(pattern: Pattern, data: [u8]) -> Iter<(usize, usize)> {
+    var at = 0usize
+    while at < data.len {
+        let next = pattern.next_line(data, at)
+        let stop = match next { Some((start, _)) => start, None => data.len }
+        while at < stop {
+            let end = match data[at..].find(b'\n') { Some(i) => at + i, None => data.len }
+            yield (at, end)
+            at = end + 1
+        }
+        match next {
+            Some((_, end)) => at = end + 1
+            None => break
+        }
+    }
+}
+
+struct Report {
+    path: str
+    text: String
+    count: usize
+    counted_to: usize
+    line: usize
+}
+
+impl Report {
+    fn begin(mut self, data: [u8], at: usize, options: Options)
+        needs Alloc
+    {
+        if options.numbers {
+            self.line += data[self.counted_to..at].iter().filter(|b| b == b'\n').count()
+            self.counted_to = at
+            self.text.push_str("{self.path}:{self.line}:")
+        } else {
+            self.text.push_str(self.path)
+            self.text.push(':')
+        }
+    }
+
+    fn add(mut self, pattern: Pattern, data: [u8], line: (usize, usize), options: Options)
+        needs Alloc
+    {
+        let (start, end) = line
+        self.count += 1
+        match options.show {
+            Lines => {
+                self.begin(data, start, options)
+                self.text.bytes.extend(data[start..end])
+                self.text.push('\n')
+            }
+            Matches => {
+                for (from, to) in pattern.spans(data[start..end]) {
+                    self.begin(data, start, options)
+                    self.text.bytes.extend(data[start + from..start + to])
+                    self.text.push('\n')
+                }
+            }
+            Counts | Names => {}
+        }
+    }
+}
+
+fn search_data(path: str, data: [u8], pattern: Pattern, options: Options) -> Report
+    needs Alloc
+{
+    var report = Report { path, text: String.new(), count: 0, counted_to: 0, line: 1 }
+    if is_binary(data) { return report }
+    if options.invert {
+        for line in unmatched_lines(pattern, data) { report.add(pattern, data, line, options) }
+    } else {
+        for line in pattern.lines(data) {
+            report.add(pattern, data, line, options)
+            if options.show is Names { break }
+        }
+    }
+    if report.count > 0 {
+        match options.show {
+            Counts => report.text.push_str("{path}:{report.count}\n")
+            Names => report.text.push_str("{path}\n")
+            Lines | Matches => {}
+        }
+    }
+    report
+}
+
+fn search_file(path: str, pattern: Pattern, options: Options) -> Found
+    needs Alloc, Fs
+{
+    let file = Fs.open(path) catch { e => return Found { path: path.to_string(), text: String.new(), count: 0, problem: Some(e) } }
+    defer Fs.close(move file)
+    let mapped = Mapped.open(file) catch { e => return Found { path: path.to_string(), text: String.new(), count: 0, problem: Some(e) } }
+    defer mapped.close()
+    let report = search_data(path, mapped.bytes(), pattern, options)
+    Found { path: path.to_string(), text: move report.text, count: report.count, problem: None }
+}
+
+fn compiled(options: Options) -> Pattern
+    needs Alloc
+    fails PatternError
+{
+    if options.plain { Pattern.exact(options.pattern, options.ignore_case)? } else { Pattern.new(options.pattern, options.ignore_case)? }
+}
+
+fn refuse(problem: str) -> never
+    needs Err, Proc
+{
+    Err.println("search: {problem}")
+    Proc.exit(2)
+}
+
+fn main(args: [str])
+    needs Fs, Out, Err, Proc
+{
+    provide Alloc = SharedArena.new()
+    let options = parse_options(args[1..]) catch { e => refuse("{e}") }
+    let pattern = compiled(options) catch { e => refuse("{e}") }
+
+    var files: Vec<String> = []
+    var folders: Vec<Folder> = []
+    for path in options.paths {
+        let info = Fs.info(path) catch { e => { Err.println("{path}: {e}"); continue } }
+        if info.kind is Directory { folders.push(Folder { path: path.to_string(), rules: [] }) } else { files.push(path.to_string()) }
+    }
+    while folders.len > 0 {
+        var listings = folders.par_map(|f| read_folder(f, options.globs))
+        for i in 0..listings.len {
+            if listings[i].problem is Some(e) { Err.println("{folders[i].path}: {e}") }
+        }
+        folders = []
+        for mut listing in mut listings {
+            files.append(mut listing.files)
+            folders.append(mut listing.folders)
+        }
+    }
+    files.sort()
+
+    let results = files.par_map(|path| search_file(path, pattern, options))
+    for found in results {
+        if found.problem is Some(e) { Err.println("{found.path}: {e}") }
+        Out.print(found.text)
+    }
+    if results.iter().all(|r| r.count == 0) { Proc.exit(1) }
+}
+
+fn searched(text: str, args: [str]) -> String
+    needs Alloc
+{
+    let options = parse_options(args) catch { e => return "{e}" }
+    let pattern = compiled(options) catch { e => return "{e}" }
+    let report = search_data("t", text.bytes(), pattern, options)
+    move report.text
+}
+
+test "what is shown" {
+    let text = "one\ntwo 2\nthree 33\nfour"
+    expect searched(text, ["o"]) == "t:one\nt:two 2\nt:four\n"
+    expect searched(text, ["-n", "r"]) == "t:3:three 33\nt:4:four\n"
+    expect searched(text, ["-v", "-n", "o"]) == "t:3:three 33\n"
+    expect searched(text, ["-o", "[0-9]"]) == "t:2\nt:3\nt:3\n"
+    expect searched(text, ["-c", "e"]) == "t:2\n" && searched(text, ["-c", "z"]) == ""
+    expect searched(text, ["-l", "-i", "TWO"]) == "t\n"
+    expect searched("a\0b", ["a"]) == ""
+}
+
+test "options are checked" {
+    expect searched("", ["-x"]) == "unknown option -x"
+    expect searched("", ["-g"]) == "-g needs a value"
+    expect searched("", []).starts_with("usage")
+}

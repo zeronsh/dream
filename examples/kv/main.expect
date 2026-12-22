@@ -1,0 +1,42 @@
+== args --memory
+== stdin
+set fruit/apple red and round
+set fruit/banana yellow
+set tool/hammer heavy
+get fruit/apple
+get fruit/cherry
+list fruit/
+set fruit/apple green
+get fruit/apple
+delete tool/hammer
+delete tool/hammer
+stats
+set long aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+stats
+reopen
+list
+compact
+stats
+reopen
+get fruit/apple
+set x
+get
+shout
+== stderr missing value
+== stderr missing key
+== stderr unknown command "shout"
+== stdout
+red and round
+(nothing)
+fruit/apple
+fruit/banana
+green
+deleted
+(nothing)
+2 keys in 1 segments, 87 bytes wasted
+3 keys in 1 segments, 87 bytes wasted
+fruit/apple
+fruit/banana
+long
+3 keys in 1 segments, 0 bytes wasted
+green

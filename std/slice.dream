@@ -1,6 +1,6 @@
 use std.alloc.Alloc
 use std.hash.{Hash, Hasher}
-use std.intrinsics.{addr_of, is_copy, ptr_cmp_bytes, ptr_eq_bytes, size_of, slice_from_raw, slice_ptr}
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, is_copy, ptr_cmp_bytes, ptr_eq_bytes, ptr_to_int, size_of, slice_from_raw, slice_ptr}
 use std.option.Option
 use std.traits.{Clone, Copy, Eq, Ord, Ordering, min}
 use std.vec.{Vec, vec_with_len}
@@ -271,6 +271,19 @@ impl<T: Hash, const N: usize> Hash for [T; N] {
     }
 }
 
+impl<T: Clone, const N: usize> Clone for [T; N] {
+    @inline
+    fn clone(self) -> [T; N]
+        needs Alloc
+    {
+        var copy = int_to_ptr<[T; N]>(ptr_to_int(addr_of(self))).load()
+        if !is_copy<T>() {
+            for i in 0..N { addr_of_mut(mut copy[i]).store(self[i].clone()) }
+        }
+        copy
+    }
+}
+
 test "slices" {
     let xs = [5, 3, 8, 1i32]
     expect xs.first() == Some(5) && xs.last() == Some(1) && xs.at(4) == None
@@ -280,6 +293,20 @@ test "slices" {
     expect xs.contains(8) && xs.find(1) == Some(3) && xs.find(9) == None
     expect xs.starts_with([5, 3]) && !xs.ends_with([8])
     expect [1, 2] < [1, 2, 0] && [2] > [1, 9]
+}
+
+@derive(Clone, Eq)
+struct Names {
+    all: [String; 3]
+    sizes: [u8; 4]
+}
+
+test "arrays are cloned with their elements" {
+    let names = Names { all: ["a".to_string(), "bc".to_string(), String.new()], sizes: [1; 4] }
+    var same = names.clone()
+    expect same == names
+    same.all[1].push('d')
+    expect same.all[1] == "bcd" && names.all[1] == "bc" && [[1u8, 2], [3, 4]].clone() == [[1, 2], [3, 4]]
 }
 
 test "slices in place" {

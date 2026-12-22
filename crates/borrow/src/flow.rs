@@ -14,7 +14,6 @@ pub const PLACE: usize = 3;
 
 pub const MAX_PARAMS: usize = 28;
 const CALLEE: usize = 29;
-const DEEPEST: u32 = 6;
 const MOST_TYPES: usize = 64;
 pub const PARAMETRIC: Sources = 1 << 125;
 pub const ALLOC: Sources = 1 << 126;
@@ -645,17 +644,8 @@ impl Viewed {
         }
     }
 }
-fn is_plain(p: &Program, t: Ty, depth: u32) -> bool {
-    let mut plain = depth <= DEEPEST;
-    match t.kind() {
-        TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char | TyKind::Simd(..) => {}
-        TyKind::Array(..) | TyKind::Tuple(_) | TyKind::Adt(..) => parts(p, t, &mut |x| plain = plain && is_plain(p, x, depth + 1)),
-        _ => return false,
-    }
-    plain
-}
 pub fn contains(p: &Program, memory: Ty, wanted: Ty) -> bool {
-    if is_open(wanted) || is_plain(p, wanted, 0) && is_plain(p, memory, 0) {
+    if is_open(wanted) {
         return true;
     }
     let mut work = vec![memory];
@@ -672,7 +662,7 @@ pub fn contains(p: &Program, memory: Ty, wanted: Ty) -> bool {
             }
         };
         match t.kind() {
-            TyKind::Ptr(x) | TyKind::MutRef(x) => add(x),
+            TyKind::Ptr(x) | TyKind::MutRef(x) | TyKind::Simd(x, _) => add(x),
             _ => parts(p, t, &mut add),
         }
         next += 1;

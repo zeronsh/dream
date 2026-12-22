@@ -1,0 +1,166 @@
+use inflate.{InflateError, deflate, gunzip, gzip, is_gzip}
+use std.os.{IoError, MemFs}
+use std.path.{file_name, join, parent}
+use tar.{Builder, Entry, TarError, entries, is_safe}
+
+enum Mistake {
+    Usage
+    Unsafe { name: String }
+    NoEntry
+    NoName
+    NotText
+}
+
+impl Display for Mistake {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Usage => out.write("usage: archive list FILE | show FILE NAME | extract FILE FOLDER | create FILE PATH... | gzip FILE TARGET | gunzip FILE TARGET")
+            Unsafe { name } => out.write("{name:?} would be written outside of the folder")
+            NoEntry => out.write("there is no such file in the archive")
+            NoName => out.write("a path to be stored needs a name")
+            NotText => out.write("this file is not text; extract it instead")
+        }
+    }
+}
+
+fn load(path: str) -> Vec<u8>
+    needs Alloc, Fs
+    fails IoError, InflateError
+{
+    let bytes = Fs.load(path)?
+    if is_gzip(bytes) { gunzip(bytes)? } else { bytes }
+}
+
+fn letters(mode: u32) -> String
+    needs Alloc
+{
+    var text = String.new()
+    for i in 0..9u32 { text.push(if mode >> 8 - i & 1 == 1 { ['r', 'w', 'x'][(i % 3) as usize] } else { '-' }) }
+    text
+}
+
+fn list(archive: [u8])
+    needs Alloc, Out
+    fails TarError
+{
+    var total = 0usize
+    let all = entries(archive)?
+    for entry in all {
+        let kind = match entry.kind { File => '-', Folder => 'd', Link { .. } => 'l', Other { .. } => '?' }
+        let arrow = match entry.kind { Link { target } => " -> {target}", _ => "" }
+        Out.println("{kind}{letters(entry.mode)} {entry.data.len:>9} {entry.name}{arrow}")
+        total += entry.data.len
+    }
+    Out.println("{all.len} entries, {total} bytes")
+}
+
+fn show(archive: [u8], name: str)
+    needs Alloc, Out
+    fails TarError, Mistake
+{
+    let all = entries(archive)?
+    let wanted = all.iter().filter(|e| e.name == name && e.kind is File).last() else { fail NoEntry }
+    Out.print(str.from_utf8(wanted.data) else { fail NotText })
+}
+
+fn extract(archive: [u8], folder: str) -> Vec<String>
+    needs Alloc, Fs
+    fails TarError, IoError, Mistake
+{
+    let all = entries(archive)?
+    for entry in all {
+        if !is_safe(entry.name) { fail Unsafe { name: entry.name.clone() } }
+    }
+    var skipped: Vec<String> = []
+    for entry in all {
+        let target = join(folder, entry.name)
+        match entry.kind {
+            Folder => Fs.create_dirs(target)?
+            File => {
+                if parent(target) is Some(above) { Fs.create_dirs(above)? }
+                Fs.save(target, entry.data)?
+            }
+            Link { .. } | Other { .. } => skipped.push(entry.name.clone())
+        }
+    }
+    skipped
+}
+
+fn add(mut to: Builder, path: str, name: str)
+    needs Alloc, Fs
+    fails IoError
+{
+    let info = Fs.info(path)?
+    let modified = info.modified.seconds
+    match info.kind {
+        Directory => {
+            to.folder(name, modified: modified)
+            var inside = Fs.entries(path)?
+            inside.sort_by(|a, b| a.name.cmp(b.name))
+            for entry in inside {
+                if entry.kind is Link { continue }
+                add(mut to, join(path, entry.name), join(name, entry.name))?
+            }
+        }
+        Regular => to.file(name, Fs.load(path)?, modified: modified)
+        _ => {}
+    }
+}
+
+fn create(paths: [str]) -> Vec<u8>
+    needs Alloc, Fs
+    fails IoError, Mistake
+{
+    var to = Builder {}
+    for path in paths {
+        let name = file_name(path) else { fail NoName }
+        if !is_safe(name) { fail NoName }
+        add(mut to, path, name)?
+    }
+    to.finish()
+}
+
+fn main(args: [str])
+    needs Alloc, Fs, Out, Err
+    fails IoError, InflateError, TarError, Mistake
+{
+    match args[1..] {
+        ["list", file] => list(load(file)?)?
+        ["show", file, name] => show(load(file)?, name)?
+        ["extract", file, folder] => {
+            for name in extract(load(file)?, folder)? { Err.println("skipped {name}: only files and folders are written") }
+        }
+        ["create", file, first, ..rest] => {
+            var paths: Vec<str> = [first]
+            paths.extend(rest)
+            var archive = create(paths)?
+            if file.ends_with("gz") { archive = gzip(archive) }
+            Fs.save(file, archive)?
+        }
+        ["gzip", file, target] => Fs.save(target, gzip(Fs.load(file)?))?
+        ["gunzip", file, target] => Fs.save(target, gunzip(Fs.load(file)?)?)?
+        _ => fail Usage
+    }
+}
+
+test "folders survive the trip" {
+    provide Fs = MemFs {}
+    Fs.create_dirs("in/deep/er")?
+    Fs.save("in/a.txt", b"text")?
+    Fs.save("in/deep/er/b.bin", [0, 255, 1])?
+    let packed = gzip(create(["in"])?)
+    expect extract(gunzip(packed)?, "out")?.is_empty()
+    expect Fs.read_text("out/in/a.txt")? == "text" && Fs.load("out/in/deep/er/b.bin")? == [0, 255, 1]
+    expect Fs.is_dir("out/in/deep/er") && Fs.walk("out")? == ["out/in/a.txt", "out/in/deep/er/b.bin"]
+}
+
+test "nothing is written outside of the folder" {
+    provide Fs = MemFs {}
+    for name in ["../up", "/top", "a/../../b"] {
+        var to = Builder {}
+        to.file("fine", b"1")
+        to.file(name, b"2")
+        expect try extract(to.finish(), "out") is Err(Mistake.Unsafe { .. })
+    }
+    expect !Fs.exists("out/fine") && !Fs.exists("up") && !Fs.exists("/top")
+}

@@ -749,7 +749,7 @@ impl<'a> Checker<'a> {
         }
         let seen = Viewed::of(self.p, item);
         let top = self.supplying(views, &seen.top, &seen.open[0]);
-        let deep = self.supplying(views, &seen.deep, &seen.open[1]);
+        let deep = self.supplying(views, &seen.deep, &seen.open.concat());
         Val { top, deep, ..v }
     }
     pub fn only_what_fits(&mut self, v: Val, t: Ty) -> Val {

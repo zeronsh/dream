@@ -151,3 +151,12 @@ fn e0508_another_one_is_lost(id: u32) -> u32 {
     close(move g)
     1
 }
+fn opened_or_not(path: str) -> usize
+    needs Fs
+{
+    let file = Fs.open(path) catch { e => return 1 }
+    defer Fs.close(move file)
+    let other = Fs.open(path) else { return 2 }
+    Fs.close(move other)
+    3
+}

@@ -1,0 +1,307 @@
+const BLOCK: usize = 512
+const LONGEST_NAME: usize = 100
+const MOST_OCTAL: u64 = 0o777_7777_7777
+
+pub enum TarError {
+    Truncated
+    BadChecksum { at: usize }
+    BadNumber { at: usize }
+    BadName { at: usize }
+    BadRecord { at: usize }
+}
+
+pub enum Kind {
+    File
+    Folder
+    Link { target: String }
+    Other { code: u8 }
+}
+
+pub struct Entry {
+    name: String
+    kind: Kind
+    mode: u32
+    modified: i64
+    data: [u8]
+}
+
+impl Display for TarError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Truncated => out.write("the archive ends in the middle of an entry")
+            BadChecksum { at } => out.write("wrong header checksum at byte {at}")
+            BadNumber { at } => out.write("malformed number in the header at byte {at}")
+            BadName { at } => out.write("a name in the header at byte {at} is not text")
+            BadRecord { at } => out.write("malformed extended header at byte {at}")
+        }
+    }
+}
+
+fn until_zero(field: [u8]) -> [u8] {
+    match field.find(0) { Some(end) => field[..end], None => field }
+}
+
+fn number(field: [u8]) -> Option<u64> {
+    var value = 0u64
+    if field.len > 0 && field[0] & 0x80 != 0 {
+        if field[0] != 0x80 { return None }
+        for b in field[1..] {
+            if value >> 55 != 0 { return None }
+            value = value << 8 | b as u64
+        }
+        return Some(value)
+    }
+    var ended = false
+    for b in field {
+        if b == b' ' || b == 0 {
+            if value != 0 { ended = true }
+            continue
+        }
+        if ended || b < b'0' || b > b'7' || value >> 60 != 0 { return None }
+        value = value << 3 | (b - b'0') as u64
+    }
+    Some(value)
+}
+
+fn checksum(header: [u8]) -> u64
+    requires header.len == 512
+{
+    var sum = 8 * 32u64
+    for i in 0..BLOCK {
+        if i < 148 || i >= 156 { sum += header[i] as u64 }
+    }
+    sum
+}
+
+fn text_at(field: [u8], at: usize) -> String
+    needs Alloc
+    fails TarError
+{
+    String.from_utf8(field.to_vec()) else { fail BadName { at } }
+}
+
+struct Extended {
+    name: Option<String> = None
+    link: Option<String> = None
+    size: Option<u64> = None
+}
+
+impl Extended {
+    fn read(mut self, records: [u8], at: usize)
+        needs Alloc
+        fails TarError
+    {
+        var rest = records
+        while rest.len > 0 {
+            let space = rest.find(b' ') else { fail BadRecord { at } }
+            let digits = str.from_utf8(rest[..space]) else { fail BadRecord { at } }
+            let len = digits.to_int<usize>(10) else { fail BadRecord { at } }
+            if len > rest.len || len < space + 2 || rest[len - 1] != b'\n' { fail BadRecord { at } }
+            let record = rest[space + 1..len - 1]
+            rest = rest[len..]
+            let equals = record.find(b'=') else { fail BadRecord { at } }
+            let value = text_at(record[equals + 1..], at)?
+            match str.from_utf8(record[..equals]) {
+                Some("path") => self.name = Some(move value)
+                Some("linkpath") => self.link = Some(move value)
+                Some("size") => {
+                    let size = value.to_int<u64>(10) else { fail BadRecord { at } }
+                    self.size = Some(size)
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+pub fn entries(archive: [u8]) -> Vec<Entry>
+    needs Alloc
+    fails TarError
+{
+    var found: Vec<Entry> = []
+    var extended = Extended {}
+    var at = 0usize
+    while at < archive.len {
+        if archive.len - at < BLOCK { fail Truncated }
+        let header = archive[at..at + BLOCK]
+        if header.iter().all(|b| b == 0) { break }
+        let expected = number(header[148..156]) else { fail BadNumber { at } }
+        if checksum(header) != expected { fail BadChecksum { at } }
+        let code = header[156]
+        let plain_size = number(header[124..136]) else { fail BadNumber { at } }
+        let size = if code == b'x' || code == b'g' || code == b'L' || code == b'K' { plain_size } else { extended.size.or(plain_size) }
+        let start = at + BLOCK
+        if size > (archive.len - start) as u64 { fail Truncated }
+        let end = start + size as usize
+        let data = archive[start..end]
+        let header_at = at
+        at = min(end + (BLOCK - 1 - (size as usize + BLOCK - 1) % BLOCK), archive.len)
+        match code {
+            b'x' => { extended.read(data, header_at)?; continue }
+            b'g' => continue
+            b'L' => { extended.name = Some(text_at(until_zero(data), header_at)?); continue }
+            b'K' => { extended.link = Some(text_at(until_zero(data), header_at)?); continue }
+            _ => {}
+        }
+        let given = replace(mut extended, Extended {})
+        let Extended { name: given_name, link: given_link, .. } = move given
+        let short = until_zero(header[..100])
+        let prefix = if header[257..263] == b"ustar\0" { until_zero(header[345..500]) } else { [] }
+        var name = match move given_name {
+            Some(name) => name
+            None => {
+                var joined: Vec<u8> = prefix.to_vec()
+                if prefix.len > 0 { joined.push(b'/') }
+                joined.extend(short)
+                text_at(joined, header_at)?
+            }
+        }
+        let kind = match code {
+            _ if name.ends_with('/') => Kind.Folder
+            b'0' | 0 | b'7' => Kind.File
+            b'5' => Kind.Folder
+            b'1' | b'2' => Kind.Link { target: match move given_link { Some(link) => link, None => text_at(until_zero(header[157..257]), header_at)? } }
+            _ => Kind.Other { code }
+        }
+        while name.ends_with('/') { let last = name.pop() }
+        let mode = number(header[100..108]) else { fail BadNumber { at: header_at } }
+        let modified = number(header[136..148]) else { fail BadNumber { at: header_at } }
+        found.push(Entry { name: move name, kind: move kind, mode: (mode & 0o7777) as u32, modified: modified as i64, data })
+    }
+    found
+}
+
+pub fn is_safe(name: str) -> bool {
+    !name.is_empty() && !name.starts_with('/') && !name.contains('\0') && name.split('/').all(|part| part != "..")
+}
+
+fn put_octal(mut field: [u8], value: u64)
+    requires field.len > 0
+    requires field.len <= 12
+{
+    var rest = value
+    for i in 0..field.len - 1 {
+        field[field.len - 2 - i] = b'0' + (rest & 7) as u8
+        rest >>= 3
+    }
+}
+
+pub struct Builder {
+    out: Vec<u8> = []
+}
+
+impl Builder {
+    fn header(mut self, name: str, code: u8, mode: u32, modified: i64, size: usize)
+        needs Alloc
+    {
+        var header = [0u8; 512]
+        let bytes = name.bytes()
+        let kept = min(bytes.len, LONGEST_NAME)
+        header[..kept].copy_from(bytes[..kept])
+        put_octal(mut header[100..108], mode as u64)
+        put_octal(mut header[108..116], 0)
+        put_octal(mut header[116..124], 0)
+        if size as u64 <= MOST_OCTAL {
+            put_octal(mut header[124..136], size as u64)
+        } else {
+            header[124] = 0x80
+            for i in 0..8usize { header[135 - i] = (size >> i * 8) as u8 }
+        }
+        put_octal(mut header[136..148], max(modified, 0) as u64)
+        header[156] = code
+        header[257..265].copy_from(b"ustar\x0000")
+        let sum = checksum(header)
+        put_octal(mut header[148..155], sum)
+        header[155] = b' '
+        self.out.extend(header)
+    }
+
+    fn body(mut self, data: [u8])
+        needs Alloc
+    {
+        self.out.extend(data)
+        while self.out.len % BLOCK != 0 { self.out.push(0) }
+    }
+
+    fn named(mut self, name: str, code: u8, mode: u32, modified: i64, size: usize)
+        needs Alloc
+    {
+        if name.len > LONGEST_NAME {
+            self.header("././@LongLink", b'L', 0, 0, name.len + 1)
+            var long = name.bytes().to_vec()
+            long.push(0)
+            self.body(long)
+        }
+        self.header(name, code, mode, modified, size)
+    }
+
+    pub fn file(mut self, name: str, data: [u8], mode: u32 = 0o644, modified: i64 = 0)
+        needs Alloc
+    {
+        self.named(name, b'0', mode, modified, data.len)
+        self.body(data)
+    }
+
+    pub fn folder(mut self, name: str, mode: u32 = 0o755, modified: i64 = 0)
+        needs Alloc
+    {
+        self.named("{name}/", b'5', mode, modified, 0)
+    }
+
+    pub fn finish(move self) -> Vec<u8>
+        needs Alloc
+    {
+        var out = move self.out
+        for _ in 0..2 * BLOCK { out.push(0) }
+        out
+    }
+}
+
+test "archives are read back" {
+    let long: String = "{"folder/".repeat(30)}file.txt"
+    var to = Builder {}
+    to.folder("a")
+    to.file("a/one.txt", b"first", mode: 0o755, modified: 1_700_000_000)
+    to.file(long, [7; 1024])
+    to.file("empty", [])
+    let archive = to.finish()
+    expect archive.len % BLOCK == 0
+    let all = entries(archive)?
+    expect all.len == 4
+    expect all[0].name == "a" && all[0].kind is Folder && all[0].mode == 0o755
+    expect all[1].name == "a/one.txt" && all[1].data == b"first" && all[1].mode == 0o755 && all[1].modified == 1_700_000_000
+    expect all[2].name == long && all[2].data == [7; 1024]
+    expect all[3].name == "empty" && all[3].data.is_empty() && all[3].kind is File
+}
+
+test "damaged archives" {
+    var to = Builder {}
+    to.file("name", b"some text")
+    let good = to.finish()
+    expect try entries(good[..600]) is Ok(_)
+    expect try entries(good[..300]) is Err(Truncated)
+    expect try entries(good[..515]) is Err(Truncated)
+    var bad = good.clone()
+    bad[0] = b'N'
+    expect try entries(bad) is Err(BadChecksum { at: 0 })
+    bad = good.clone()
+    bad[130] = b'9'
+    expect try entries(bad) is Err(_)
+}
+
+test "extended headers" {
+    var to = Builder {}
+    to.header("pax", b'x', 0, 0, 39)
+    to.body("20 path=from pax/ä\n19 comment=ignored\n".bytes())
+    to.file("short", b"x")
+    to.file("next", b"y")
+    let archive = to.finish()
+    let all = entries(archive)?
+    expect all.len == 2 && all[0].name == "from pax/ä" && all[1].name == "next"
+}
+
+test "numbers and names" {
+    expect number(b"0000644\0") == Some(0o644) && number(b"  17 \0") == Some(15) && number(b"\0\0") == Some(0)
+    expect number(b"\x80\x00\x00\x01\x00") == Some(256) && number(b"12x") is None && number(b"1 2") is None
+    expect is_safe("a/b..c") && !is_safe("a/../b") && !is_safe("/etc") && !is_safe("") && !is_safe("..")
+}

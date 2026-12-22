@@ -1,5 +1,6 @@
-use std.intrinsics.{int_to_ptr, ptr_set, slice_ptr, thread_ptr}
+use std.intrinsics.{atomic_cas, atomic_load, int_to_ptr, ptr_set, slice_ptr, thread_ptr}
 use std.rt.{map_memory, out_of_memory, remap_memory, unmap_memory}
+use std.rt.panic
 use std.traits.{Release, max, min}
 use std.vec.Vec
 
@@ -165,6 +166,94 @@ fn give_chunk(chunk: usize, bytes: usize) {
     let head = int_to_ptr<usize>(table).add(class)
     int_to_ptr<usize>(chunk).store(head.load())
     head.store(chunk)
+}
+
+const SHARED_BYTES: usize = 32768
+const SHARED_SLOTS: usize = 511
+const SHARED_LARGEST_STEP: usize = 4194304
+
+pub struct SharedArena {
+    table: ptr<usize>
+}
+
+impl SharedArena {
+    pub fn new() -> SharedArena {
+        SharedArena { table: int_to_ptr<usize>(map_memory(SHARED_BYTES)) }
+    }
+    fn slot(self) -> ptr<usize> {
+        let me = thread_ptr().address()
+        var i = ((me >> 12) *% 0x9e37_79b9_7f4a_7c15) >> 55
+        for _ in 0..SHARED_SLOTS {
+            if i >= SHARED_SLOTS { i = 0 }
+            let slot = self.table.add(8 + i * 8)
+            let owner = atomic_load(slot)
+            if owner == me || owner == 0 && atomic_cas(slot, 0usize, me).1 { return slot }
+            i += 1
+        }
+        panic("too many threads share an arena")
+    }
+    @noinline
+    fn refill(self, slot: ptr<usize>, size: usize, align: usize) -> ptr<u8> {
+        if size > 1 << 46 || align > 4096 { out_of_memory(size) }
+        let needed = size + align + CHUNK_HEADER
+        let step = max(slot.add(3).load(), FIRST_CHUNK)
+        let bytes = max(step, (needed + 4095) & ~4095)
+        let chunk = map_memory(bytes)
+        let header = int_to_ptr<usize>(chunk)
+        header.add(1).store(bytes)
+        loop {
+            let first = atomic_load(self.table)
+            header.store(first)
+            if atomic_cas(self.table, first, chunk).1 { break }
+        }
+        let p = (chunk + CHUNK_HEADER + align - 1) & ~(align - 1)
+        if bytes - needed >= slot.add(2).load() - slot.add(1).load() {
+            slot.add(1).store(p + size)
+            slot.add(2).store(chunk + bytes)
+            slot.add(3).store(min(step * 2, SHARED_LARGEST_STEP))
+        }
+        int_to_ptr<u8>(p)
+    }
+}
+
+impl Alloc for SharedArena {
+    fn alloc(self, size: usize, align: usize) -> ptr<u8> {
+        let slot = self.slot()
+        let p = (slot.add(1).load() +% (align -% 1)) & ~(align -% 1)
+        if align <= 64 && p <= slot.add(2).load() && size <= slot.add(2).load() - p && p != 0 {
+            slot.add(1).store(p + size)
+            return int_to_ptr<u8>(p)
+        }
+        self.refill(slot, size, align)
+    }
+    fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        let slot = self.slot()
+        let at = p.address()
+        if at +% old == slot.add(1).load() && new <= slot.add(2).load() -% at {
+            slot.add(1).store(at + new)
+            return p
+        }
+        let q = self.alloc(new, align)
+        q.copy_from(p, old)
+        q
+    }
+    fn free(self, p: ptr<u8>, size: usize, align: usize) {
+        let slot = self.slot()
+        if p.address() +% size == slot.add(1).load() { slot.add(1).store(p.address()) }
+    }
+}
+
+impl Release for SharedArena {
+    fn release(mut self) {
+        var chunk = self.table.load()
+        while chunk != 0 {
+            let header = int_to_ptr<usize>(chunk)
+            let next = header.load()
+            unmap_memory(chunk, header.add(1).load())
+            chunk = next
+        }
+        unmap_memory(self.table.address(), SHARED_BYTES)
+    }
 }
 
 const SIZE_CLASSES: usize = 41
@@ -421,4 +510,20 @@ test "arenas inside arenas" {
         kept.push("{i}:{text}")
     }
     expect kept[0] == "0:50" && kept[199] == "199:50"
+}
+
+test "threads allocate from one arena" {
+    let sizes = (0..3000usize).iter().collect()
+    provide Alloc = SharedArena.new()
+    let lists = sizes.par_map(|n| {
+        var list: Vec<usize> = []
+        for i in 0..n % 700 { list.push(n + i) }
+        list
+    })
+    for n in 0..lists.len {
+        expect lists[n].len == n % 700
+        for i in 0..lists[n].len { expect lists[n][i] == n + i }
+    }
+    let texts = sizes.par_map(|n| { let text: String = "<{n}>"; text })
+    expect texts[2999] == "<2999>" && texts[0] == "<0>"
 }

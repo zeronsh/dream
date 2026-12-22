@@ -347,7 +347,11 @@ impl<'a> Checker<'a> {
     pub fn report_shared_service(&mut self, service: Ty, span: Span) {
         let name = self.p.ty_str(service);
         let d = Diag::error("E0514", span, format!("`{name}` cannot be used here: this closure runs on several threads at once"));
-        self.report(d.note(if name == "Alloc" { "give each run its own memory: `provide Alloc = Arena.new(4096)` inside the closure".into() } else { format!("return what is needed and use `{name}` after the parallel part") }));
+        self.report(d.note(if name == "Alloc" {
+            "give each run its own memory with `provide Alloc = Arena.new(4096)` inside the closure, or write `provide Alloc = SharedArena.new()` before the parallel part when the results need memory".into()
+        } else {
+            format!("only a handler known in this function whose methods all take plain `self` can serve several threads: provide one, or return what is needed and use `{name}` after the parallel part")
+        }));
     }
     fn origin_of_memory(&self, t: u32) -> &'static str {
         match self.s.tokens.all[t as usize] {
@@ -458,6 +462,15 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn declared_with_changed(&self, name: Span) -> bool {
+        self.b.stmts.raw.iter().any(|s| {
+            let StmtKind::Let { pat, .. } = s.kind else { return false };
+            let whole = self.b.pats[pat].span;
+            let holds = |at: Span| whole.lo <= at.lo && at.hi <= whole.hi;
+            holds(name) && self.b.locals.iter_enumerated().any(|(l, x)| x.mutable && holds(x.span) && self.mutated.contains(l.0 as usize))
+        })
+    }
+
     pub fn warn_unused(&mut self) {
         if self.diags.iter().any(Diag::is_error) {
             return;
@@ -477,6 +490,7 @@ impl<'a> Checker<'a> {
             }
             let name = local.name;
             match local.kind {
+                LocalKind::Var if self.declared_with_changed(local.span) => {}
                 LocalKind::Var => self.report(Diag::warning("W0520", local.span, format!("`{name}` is never changed")).note(format!("write `let {name}`"))),
                 LocalKind::Param(Mode::Mut) if !self.checks_contract && !in_interface => self.report(Diag::warning("W0521", local.span, format!("`{name}` is `mut` but never changed")).note(format!("a plain parameter `{name}` lets callers keep using it"))),
                 _ => {}

@@ -1,0 +1,106 @@
+use std.checksum.crc32c
+
+pub const HEADER: usize = 12
+const REMOVED: u32 = 0xffff_ffff
+
+pub struct Record {
+    key: str
+    value: Option<str>
+}
+
+pub enum Damage {
+    Incomplete { at: usize }
+    BadChecksum { at: usize }
+}
+
+impl Display for Damage {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Incomplete { at } => out.write("incomplete record at {at}")
+            BadChecksum { at } => out.write("damaged record at {at}")
+        }
+    }
+}
+
+pub fn put_u32(mut out: Vec<u8>, value: u32)
+    needs Alloc
+{
+    for i in 0..4u32 { out.push((value >> i * 8) as u8) }
+}
+
+pub fn get_u32(bytes: [u8], at: usize) -> u32
+    requires at + 4 <= bytes.len
+{
+    bytes[at] as u32 | (bytes[at + 1] as u32) << 8 | (bytes[at + 2] as u32) << 16 | (bytes[at + 3] as u32) << 24
+}
+
+pub fn encoded_len(key: str, value: Option<str>) -> usize {
+    HEADER + key.len + match value { Some(text) => text.len, None => 0 }
+}
+
+pub fn append_record(mut out: Vec<u8>, key: str, value: Option<str>)
+    needs Alloc
+{
+    let start = out.len
+    out.reserve(encoded_len(key, value))
+    put_u32(mut out, 0)
+    put_u32(mut out, key.len as u32)
+    match value {
+        Some(text) => {
+            put_u32(mut out, text.len as u32)
+            out.extend(key.bytes())
+            out.extend(text.bytes())
+        }
+        None => {
+            put_u32(mut out, REMOVED)
+            out.extend(key.bytes())
+        }
+    }
+    let sum = crc32c(out[start + 4..])
+    for i in 0..4usize { out[start + i] = (sum >> i as u32 * 8) as u8 }
+}
+
+pub fn read_record(bytes: [u8], at: usize) -> (Record, usize)
+    fails Damage
+{
+    if at > bytes.len || bytes.len - at < HEADER { fail Incomplete { at } }
+    let key_len = get_u32(bytes, at + 4) as usize
+    let raw = get_u32(bytes, at + 8)
+    let value_len = if raw == REMOVED { 0 } else { raw as usize }
+    let key_at = at + HEADER
+    if bytes.len - key_at < key_len + value_len { fail Incomplete { at } }
+    let end = key_at + key_len + value_len
+    if crc32c(bytes[at + 4..end]) != get_u32(bytes, at) { fail BadChecksum { at } }
+    let key = str.from_utf8(bytes[key_at..key_at + key_len]) else { fail BadChecksum { at } }
+    if raw == REMOVED { return (Record { key, value: None }, end) }
+    let value = str.from_utf8(bytes[key_at + key_len..end]) else { fail BadChecksum { at } }
+    (Record { key, value: Some(value) }, end)
+}
+
+test "records survive a round trip" {
+    var bytes: Vec<u8> = []
+    append_record(mut bytes, "name", Some("dream"))
+    append_record(mut bytes, "gone", None)
+    append_record(mut bytes, "", Some(""))
+    let (first, a) = read_record(bytes, 0)?
+    let (second, b) = read_record(bytes, a)?
+    let (third, c) = read_record(bytes, b)?
+    expect first.key == "name" && first.value == Some("dream")
+    expect second.key == "gone" && second.value == None
+    expect third.key == "" && third.value == Some("")
+    expect c == bytes.len && a == encoded_len("name", Some("dream"))
+}
+
+test "every damaged byte is noticed" {
+    var bytes: Vec<u8> = []
+    append_record(mut bytes, "key", Some("value"))
+    for i in 0..bytes.len {
+        for bit in 0..8u32 {
+            bytes[i] ^= 1u8 << bit
+            expect try read_record(bytes, 0) is Err(_)
+            bytes[i] ^= 1u8 << bit
+        }
+    }
+    for cut in 0..bytes.len { expect try read_record(bytes[..cut], 0) is Err(Incomplete { at: 0 }) }
+    expect try read_record(bytes, 0) is Ok(_)
+}

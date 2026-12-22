@@ -94,3 +94,34 @@ fn e0502_source_of_adapters_changes(mut v: Vec<i32>) -> usize
     v.push(1)
     it.count()
 }
+fn slices_of_a_captured_view(text: str) -> Vec<str>
+    needs Alloc
+{
+    (0..text.len).iter().map(|i| text[i..]).collect()
+}
+fn e0504_slices_of_a_captured_owner(n: usize) -> Vec<str>
+    needs Alloc
+{
+    let text = "ab".to_string()
+    (0..n).iter().map(|i| text[i..]).collect()
+}
+fn e0504_views_of_captured_views() -> Vec<[str]>
+    needs Alloc
+{
+    let words = ["a", "b"]
+    (0..2usize).iter().map(|i| words[i..]).collect()
+}
+fn from_a_callback(text: str) -> str {
+    let pick = |i: usize| text[i..]
+    pick(1)
+}
+fn e0504_iterators_over_a_captured_owner(n: usize) -> Vec<str>
+    needs Alloc
+{
+    let text = "ab".to_string()
+    var found: Vec<str> = []
+    for row in (0..n).iter().map(|i| (i..n).iter().map(|j| text[j..])) {
+        for s in move row { found.push(s) }
+    }
+    found
+}

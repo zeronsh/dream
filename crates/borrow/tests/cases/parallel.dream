@@ -1,5 +1,6 @@
 use std.thread.par_ranges
 use std.sync.Atomic
+use std.os.OsFs
 service Log { fn write(s: str) }
 struct Adder { change: move fn(u32) -> u32 }
 struct Step { by: u32 }
@@ -130,4 +131,81 @@ fn channel_of_its_own(xs: [u32]) {
         let c = Channel<u32>.new(4)
         let n = c.len()
     })
+}
+struct Twice { factor: u32 }
+service Scale { fn scale(x: u32) -> u32 }
+impl Scale for Twice { fn scale(self, x: u32) -> u32 { x * self.factor } }
+struct Counting { calls: u32 }
+impl Scale for Counting {
+    fn scale(mut self, x: u32) -> u32 {
+        self.calls += 1
+        x
+    }
+}
+struct Noisy {}
+impl Scale for Noisy {
+    fn scale(self, x: u32) -> u32
+        needs Log
+    {
+        Log.write("x")
+        x
+    }
+}
+struct Tallying { calls: mut u32 }
+impl Scale for Tallying { fn scale(self, x: u32) -> u32 { x + self.calls } }
+struct Silent {}
+impl Log for Silent { fn write(self, s: str) {} }
+fn handler_that_only_reads(xs: [u32])
+    needs Alloc
+{
+    provide Scale = Twice { factor: 2 }
+    xs.par_map(|x| Scale.scale(x))
+}
+fn e0514_handler_that_changes(xs: [u32])
+    needs Alloc
+{
+    provide Scale = Counting { calls: 0 }
+    xs.par_map(|x| Scale.scale(x))
+}
+fn e0514_handler_that_uses_an_unknown_one(xs: [u32])
+    needs Alloc, Log
+{
+    provide Scale = Noisy {}
+    xs.par_map(|x| Scale.scale(x))
+}
+fn handler_that_uses_one_that_only_reads(xs: [u32])
+    needs Alloc
+{
+    provide Log = Silent {}
+    provide Scale = Noisy {}
+    xs.par_map(|x| Scale.scale(x))
+}
+fn e0514_handler_that_borrows_exclusively(xs: [u32])
+    needs Alloc
+{
+    var n = 0u32
+    provide Scale = Tallying { calls: mut n }
+    xs.par_map(|x| Scale.scale(x))
+}
+fn allocates_together(xs: [u32]) -> usize {
+    provide Alloc = SharedArena.new()
+    xs.par_map(|x| "{x}").len
+}
+fn e0504_leaves_the_shared_arena(xs: [u32]) -> Vec<String> {
+    provide Alloc = SharedArena.new()
+    xs.par_map(|x| { let s: String = "{x}"; s })
+}
+fn reads_files(names: [str])
+    needs Alloc
+{
+    provide Fs = OsFs {}
+    names.par_map(|n| Fs.exists(n))
+}
+struct Queued { to: Channel<u32> }
+impl Scale for Queued { fn scale(self, x: u32) -> u32 { x + self.to.len() as u32 } }
+fn e0514_handler_with_a_channel(xs: [u32])
+    needs Alloc
+{
+    provide Scale = Queued { to: Channel<u32>.new(4) }
+    xs.par_map(|x| Scale.scale(x))
 }

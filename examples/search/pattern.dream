@@ -1,0 +1,641 @@
+use std.str.find_bytes
+
+const NEWLINE: u8 = 10
+const MOST_STATES: usize = 4096
+const LARGEST_REPEAT: u32 = 1000
+const STOP: u32 = 0
+
+pub enum PatternError {
+    Unclosed { what: str, at: usize }
+    NothingToRepeat { at: usize }
+    BadRepeat { at: usize }
+    BadRange { at: usize }
+    BadEscape { at: usize }
+    TooComplex
+}
+
+impl Display for PatternError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Unclosed { what, at } => out.write("{what} at {at} is never closed")
+            NothingToRepeat { at } => out.write("nothing to repeat at {at}")
+            BadRepeat { at } => out.write("invalid repetition at {at}")
+            BadRange { at } => out.write("invalid range at {at}")
+            BadEscape { at } => out.write("unknown escape at {at}")
+            TooComplex => out.write("the pattern is too complex")
+        }
+    }
+}
+
+struct ByteSet {
+    words: [u64; 4] = [0; 4]
+}
+
+impl ByteSet {
+    fn of(b: u8) -> ByteSet {
+        var set = ByteSet {}
+        set.add(b, b)
+        set
+    }
+    fn has(self, b: u8) -> bool {
+        self.words[(b >> 6) as usize] >> (b & 63) & 1 == 1
+    }
+    fn add(mut self, low: u8, high: u8) {
+        for b in low..=high { self.words[(b >> 6) as usize] |= 1u64 << (b & 63) }
+    }
+    fn unite(mut self, other: ByteSet) {
+        for i in 0..4usize { self.words[i] |= other.words[i] }
+    }
+    fn invert(mut self) {
+        for i in 0..4usize { self.words[i] = ~self.words[i] }
+    }
+    fn ignore_case(mut self) {
+        for b in b'a'..=b'z' {
+            if self.has(b) || self.has(b - 32) {
+                self.add(b, b)
+                self.add(b - 32, b - 32)
+            }
+        }
+    }
+    fn only(self) -> Option<u8> {
+        var found: Option<u8> = None
+        for b in 0..=255u8 {
+            if self.has(b) {
+                if found is Some(_) { return None }
+                found = Some(b)
+            }
+        }
+        found
+    }
+}
+
+enum Syntax {
+    Bytes(ByteSet)
+    Sequence(Vec<u32>)
+    Either(Vec<u32>)
+    Repeat { item: u32, least: u32, most: Option<u32> }
+    LineStart
+    LineEnd
+}
+
+struct Parser {
+    text: [u8]
+    at: usize
+    ignore_case: bool
+    nodes: Vec<Syntax>
+}
+
+fn escaped(b: u8) -> Option<ByteSet> {
+    var set = ByteSet {}
+    match b {
+        b'd' | b'D' => set.add(b'0', b'9')
+        b'w' | b'W' => {
+            set.add(b'0', b'9')
+            set.add(b'a', b'z')
+            set.add(b'A', b'Z')
+            set.add(b'_', b'_')
+        }
+        b's' | b'S' => {
+            set.add(9, 13)
+            set.add(b' ', b' ')
+        }
+        b't' => set.add(9, 9)
+        b'r' => set.add(13, 13)
+        _ => {
+            if b.is_alnum() { return None }
+            set.add(b, b)
+        }
+    }
+    if b == b'D' || b == b'W' || b == b'S' { set.invert() }
+    Some(set)
+}
+
+impl Parser {
+    fn node(mut self, move s: Syntax) -> u32
+        needs Alloc
+    {
+        self.nodes.push(move s)
+        (self.nodes.len - 1) as u32
+    }
+
+    fn peek(self) -> Option<u8> {
+        if self.at < self.text.len { Some(self.text[self.at]) } else { None }
+    }
+
+    fn eat(mut self, b: u8) -> bool {
+        let found = self.peek() == Some(b)
+        if found { self.at += 1 }
+        found
+    }
+
+    fn either(mut self) -> u32
+        needs Alloc
+        fails PatternError
+    {
+        let first = self.sequence()?
+        if self.peek() != Some(b'|') { return first }
+        var choices: Vec<u32> = [first]
+        while self.eat(b'|') { choices.push(self.sequence()?) }
+        self.node(Either(move choices))
+    }
+
+    fn sequence(mut self) -> u32
+        needs Alloc
+        fails PatternError
+    {
+        var items: Vec<u32> = []
+        while self.peek() is Some(b) && b != b'|' && b != b')' {
+            let item = self.atom()?
+            items.push(self.repeated(item)?)
+        }
+        self.node(Sequence(move items))
+    }
+
+    fn atom(mut self) -> u32
+        needs Alloc
+        fails PatternError
+    {
+        let at = self.at
+        let b = self.text[at]
+        self.at += 1
+        var set = ByteSet {}
+        match b {
+            b'(' => {
+                let inner = self.either()?
+                if !self.eat(b')') { fail Unclosed { what: "the group", at } }
+                return inner
+            }
+            b'^' => return self.node(LineStart)
+            b'$' => return self.node(LineEnd)
+            b'*' | b'+' | b'?' => fail NothingToRepeat { at }
+            b'.' => set.invert()
+            b'[' => set = self.class(at)?
+            b'\\' => {
+                let next = self.peek() else { fail BadEscape { at } }
+                self.at += 1
+                set = escaped(next) else { fail BadEscape { at } }
+            }
+            _ => set.add(b, b)
+        }
+        if self.ignore_case { set.ignore_case() }
+        self.node(Bytes(set))
+    }
+
+    fn class(mut self, start: usize) -> ByteSet
+        fails PatternError
+    {
+        var set = ByteSet {}
+        let inverted = self.eat(b'^')
+        var first = true
+        loop {
+            let at = self.at
+            let b = self.peek() else { fail Unclosed { what: "the class", at: start } }
+            self.at += 1
+            if b == b']' && !first { break }
+            first = false
+            if b == b'\\' {
+                let next = self.peek() else { fail BadEscape { at } }
+                self.at += 1
+                set.unite(escaped(next) else { fail BadEscape { at } })
+                continue
+            }
+            if self.peek() == Some(b'-') && self.at + 1 < self.text.len && self.text[self.at + 1] != b']' {
+                let high = self.text[self.at + 1]
+                if high < b { fail BadRange { at } }
+                self.at += 2
+                set.add(b, high)
+            } else {
+                set.add(b, b)
+            }
+        }
+        if inverted { set.invert() }
+        set
+    }
+
+    fn number(mut self) -> Option<u32> {
+        let start = self.at
+        while self.peek() is Some(b) && b.is_digit() { self.at += 1 }
+        str.from_utf8(self.text[start..self.at])?.to_u32()
+    }
+
+    fn repeated(mut self, item: u32) -> u32
+        needs Alloc
+        fails PatternError
+    {
+        var result = item
+        while self.peek() is Some(b) {
+            let at = self.at
+            let (least, most): (u32, Option<u32>) = match b {
+                b'*' => (0, None)
+                b'+' => (1, None)
+                b'?' => (0, Some(1))
+                b'{' => {
+                    self.at += 1
+                    let least = self.number() else { fail BadRepeat { at } }
+                    let most = if self.eat(b',') { self.number() } else { Some(least) }
+                    if self.peek() != Some(b'}') || least > LARGEST_REPEAT || most.or(least) > LARGEST_REPEAT || most.or(least) < least { fail BadRepeat { at } }
+                    (least, most)
+                }
+                _ => break
+            }
+            self.at += 1
+            result = self.node(Repeat { item: result, least, most })
+        }
+        result
+    }
+}
+
+enum Step {
+    Byte { set: ByteSet, next: u32 }
+    Fork { a: u32, b: u32 }
+    AtStart { next: u32 }
+    AtEnd { next: u32 }
+    Accept
+}
+
+struct Machine {
+    steps: Vec<Step>
+}
+
+impl Machine {
+    fn step(mut self, s: Step) -> u32
+        needs Alloc
+        fails PatternError
+    {
+        if self.steps.len > 200_000 { fail TooComplex }
+        self.steps.push(s)
+        (self.steps.len - 1) as u32
+    }
+
+    fn compile(mut self, nodes: [Syntax], node: u32, next: u32) -> u32
+        needs Alloc
+        fails PatternError
+    {
+        match nodes[node as usize] {
+            Bytes(set) => self.step(Byte { set, next })?
+            LineStart => self.step(AtStart { next })?
+            LineEnd => self.step(AtEnd { next })?
+            Sequence(items) => {
+                var entry = next
+                for item in items.rev() { entry = self.compile(nodes, item, entry)? }
+                entry
+            }
+            Either(choices) => {
+                var entry = self.compile(nodes, choices[choices.len - 1], next)?
+                for choice in choices[..choices.len - 1].rev() {
+                    let a = self.compile(nodes, choice, next)?
+                    entry = self.step(Fork { a, b: entry })?
+                }
+                entry
+            }
+            Repeat { item, least, most } => {
+                var entry = next
+                match most {
+                    Some(limit) => {
+                        for _ in least..limit {
+                            let a = self.compile(nodes, item, entry)?
+                            entry = self.step(Fork { a, b: next })?
+                        }
+                    }
+                    None => {
+                        entry = self.step(Fork { a: next, b: next })?
+                        let a = self.compile(nodes, item, entry)?
+                        self.steps[entry as usize] = Fork { a, b: next }
+                    }
+                }
+                for _ in 0..least { entry = self.compile(nodes, item, entry)? }
+                entry
+            }
+        }
+    }
+
+    fn reach(self, mut into: Vec<u32>, mut seen: Vec<bool>, from: u32, at_start: bool, at_end: bool)
+        needs Alloc
+    {
+        var work: Vec<u32> = [from]
+        while work.pop() is Some(s) {
+            if replace(mut seen[s as usize], true) { continue }
+            into.push(s)
+            match self.steps[s as usize] {
+                Fork { a, b } => {
+                    work.push(b)
+                    work.push(a)
+                }
+                AtStart { next } if at_start => work.push(next)
+                AtEnd { next } if at_end => work.push(next)
+                _ => {}
+            }
+        }
+    }
+
+    fn closure(self, from: [u32], at_start: bool, at_end: bool) -> Vec<u32>
+        needs Alloc
+    {
+        var into: Vec<u32> = []
+        var seen: Vec<bool> = [false; self.steps.len]
+        for s in from { self.reach(mut into, mut seen, s, at_start, at_end) }
+        into.sort()
+        into
+    }
+
+    fn accepts(self, set: [u32]) -> bool {
+        set.iter().any(|s| self.steps[s as usize] is Accept)
+    }
+}
+
+struct Table {
+    classes: [u8; 256]
+    width: usize
+    next: Vec<u32>
+    accepting: Vec<bool>
+    accepting_at_end: Vec<bool>
+    at_line_start: u32
+    inside_line: u32
+}
+
+struct Builder {
+    known: Map<Vec<u32>, u32>
+    sets: Vec<Vec<u32>>
+    accepting: Vec<bool>
+}
+
+impl Builder {
+    fn state(mut self, machine: Machine, move set: Vec<u32>, searching: bool) -> u32
+        needs Alloc
+        fails PatternError
+    {
+        let accepts = machine.accepts(set)
+        if set.is_empty() || searching && accepts { return STOP }
+        if self.known.get(set) is Some(id) { return id }
+        if self.sets.len == MOST_STATES { fail TooComplex }
+        let id = self.sets.len as u32
+        self.known.insert(set.clone(), id)
+        self.sets.push(move set)
+        self.accepting.push(accepts)
+        id
+    }
+}
+
+fn byte_classes(machine: Machine) -> ([u8; 256], Vec<u8>)
+    needs Alloc
+{
+    var classes = [0u8; 256]
+    var examples: Vec<u8> = [0]
+    var sets: Vec<ByteSet> = [ByteSet.of(NEWLINE)]
+    for step in machine.steps {
+        if step is Byte { set, .. } && !sets.iter().any(|s| s.words == set.words) { sets.push(set) }
+    }
+    for set in sets {
+        var split: Vec<Option<u8>> = [None; examples.len * 2]
+        examples.clear()
+        for b in 0..=255u8 {
+            let slot = classes[b as usize] as usize * 2 + set.has(b) as usize
+            if split[slot] is None {
+                split[slot] = Some(examples.len as u8)
+                examples.push(b)
+            }
+            classes[b as usize] = split[slot].or(0)
+        }
+    }
+    (classes, move examples)
+}
+
+fn build_table(machine: Machine, start: u32, searching: bool) -> Table
+    needs Alloc
+    fails PatternError
+{
+    let (classes, examples) = byte_classes(machine)
+    let width = examples.len
+    var b = Builder { known: Map.new(), sets: [[]], accepting: [searching] }
+    let at_line_start = b.state(machine, machine.closure([start], true, false), searching)?
+    let inside_line = b.state(machine, machine.closure([start], false, false), searching)?
+    var next: Vec<u32> = [STOP; width]
+    var accepting_at_end: Vec<bool> = [searching]
+    var id = 1usize
+    while id < b.sets.len {
+        let set = b.sets[id].clone()
+        let ends = machine.accepts(machine.closure(set, id as u32 == at_line_start, true))
+        accepting_at_end.push(ends)
+        for example in examples {
+            if example == NEWLINE {
+                next.push(if searching && !ends { at_line_start } else { STOP })
+                continue
+            }
+            var targets: Vec<u32> = []
+            for s in set {
+                if machine.steps[s as usize] is Byte { set, next } && set.has(example) { targets.push(next) }
+            }
+            if searching { targets.push(start) }
+            next.push(b.state(machine, machine.closure(targets, false, false), searching)?)
+        }
+        id += 1
+    }
+    for mut target in mut next { target *= width as u32 }
+    Table {
+        classes
+        width
+        next: move next
+        accepting: move b.accepting
+        accepting_at_end: move accepting_at_end
+        at_line_start: at_line_start * width as u32
+        inside_line: inside_line * width as u32
+    }
+}
+
+fn longest_literal(nodes: [Syntax], root: u32) -> Vec<u8>
+    needs Alloc
+{
+    var best: Vec<u8> = []
+    var run: Vec<u8> = []
+    let Sequence(items) = nodes[root as usize] else { return best }
+    for item in items {
+        if nodes[item as usize] is Bytes(set) && set.only() is Some(b) {
+            run.push(b)
+            if run.len > best.len { best = run.clone() }
+        } else {
+            run.clear()
+        }
+    }
+    best
+}
+
+pub struct Pattern {
+    literal: Vec<u8>
+    is_literal: bool
+    search: Table
+    spans: Table
+}
+
+impl Pattern {
+    pub fn new(text: str, ignore_case: bool = false) -> Pattern
+        needs Alloc
+        fails PatternError
+    {
+        var p = Parser { text: text.bytes(), at: 0, ignore_case, nodes: [] }
+        let root = p.either()?
+        if p.at < text.len { fail Unclosed { what: "the parenthesis", at: p.at } }
+        Pattern.from_syntax(p.nodes, root)?
+    }
+
+    pub fn exact(text: str, ignore_case: bool = false) -> Pattern
+        needs Alloc
+        fails PatternError
+    {
+        var p = Parser { text: text.bytes(), at: 0, ignore_case, nodes: [] }
+        var items: Vec<u32> = []
+        for b in text.bytes() {
+            var set = ByteSet.of(b)
+            if ignore_case { set.ignore_case() }
+            items.push(p.node(Bytes(set)))
+        }
+        let root = p.node(Sequence(move items))
+        Pattern.from_syntax(p.nodes, root)?
+    }
+
+    fn from_syntax(nodes: [Syntax], root: u32) -> Pattern
+        needs Alloc
+        fails PatternError
+    {
+        var machine = Machine { steps: [Accept] }
+        let start = machine.compile(nodes, root, 0)?
+        let literal = longest_literal(nodes, root)
+        Pattern {
+            is_literal: literal.len > 0 && nodes[root as usize] is Sequence(items) && items.len == literal.len
+            literal: move literal
+            search: build_table(machine, start, true)?
+            spans: build_table(machine, start, false)?
+        }
+    }
+
+    fn matches_line(self, line: [u8]) -> bool {
+        let t = self.search
+        var state = t.at_line_start
+        for b in line {
+            if state == STOP { return true }
+            state = t.next[state as usize + t.classes[b as usize] as usize]
+        }
+        t.accepting_at_end[state as usize / t.width]
+    }
+
+    pub fn next_line(self, data: [u8], from: usize) -> Option<(usize, usize)> {
+        if self.literal.len > 0 {
+            var at = from
+            while find_bytes(data[at..], self.literal) is Some(i) {
+                let (start, end) = line_around(data, at + i)
+                if self.is_literal || self.matches_line(data[start..end]) { return Some((start, end)) }
+                if end == data.len { break }
+                at = end + 1
+            }
+            return None
+        }
+        let t = self.search
+        var state = t.at_line_start
+        var i = from
+        while i < data.len && state != STOP {
+            state = t.next[state as usize + t.classes[data[i] as usize] as usize]
+            i += 1
+        }
+        if state == STOP {
+            if t.at_line_start == STOP { return if from < data.len { Some(line_around(data, from)) } else { None } }
+            return Some(line_around(data, i - 1))
+        }
+        if from < data.len && data[data.len - 1] != NEWLINE && t.accepting_at_end[state as usize / t.width] { return Some(line_around(data, data.len)) }
+        None
+    }
+
+    pub fn lines(self, data: [u8]) -> Iter<(usize, usize)> {
+        var at = 0usize
+        while at < data.len && self.next_line(data, at) is Some((start, end)) {
+            yield (start, end)
+            at = end + 1
+        }
+    }
+
+    pub fn spans(self, line: [u8]) -> Iter<(usize, usize)> {
+        let t = self.spans
+        var at = 0usize
+        while at <= line.len {
+            var state = if at == 0 { t.at_line_start } else { t.inside_line }
+            var longest: Option<usize> = None
+            var i = at
+            loop {
+                let id = state as usize / t.width
+                if t.accepting[id] || i == line.len && t.accepting_at_end[id] { longest = Some(i) }
+                if state == STOP || i == line.len { break }
+                state = t.next[state as usize + t.classes[line[i] as usize] as usize]
+                i += 1
+            }
+            if longest is Some(end) && end > at {
+                yield (at, end)
+                at = end
+            } else {
+                at += 1
+            }
+        }
+    }
+}
+
+fn line_around(data: [u8], at: usize) -> (usize, usize) {
+    var start = at
+    while start > 0 && data[start - 1] != NEWLINE { start -= 1 }
+    let end = match data[at..].find(NEWLINE) { Some(i) => at + i, None => data.len }
+    (start, end)
+}
+
+fn found(pattern: str, text: str) -> Vec<str>
+    needs Alloc
+    fails PatternError
+{
+    let p = Pattern.new(pattern)?
+    p.lines(text.bytes()).map(|(start, end)| text[start..end]).collect()
+}
+
+fn pieces(pattern: str, line: str) -> Vec<str>
+    needs Alloc
+    fails PatternError
+{
+    let p = Pattern.new(pattern)?
+    p.spans(line.bytes()).map(|(start, end)| line[start..end]).collect()
+}
+
+test "lines that match" {
+    let text = "alpha\nbeta 42\n\ngamma ray\nbeta"
+    expect found("beta", text)? == ["beta 42", "beta"]
+    expect found("^beta$", text)? == ["beta"]
+    expect found("[0-9]+", text)? == ["beta 42"]
+    expect found("a$", text)? == ["alpha", "beta"]
+    expect found("^$", text)? == [""]
+    expect found("", text)?.len == 5
+    expect found("gam|alp", text)? == ["alpha", "gamma ray"]
+    expect found("ma\\s\\w+y$", text)? == ["gamma ray"]
+    expect found("ray.", text)?.is_empty()
+    expect found("[^a-z]", text)? == ["beta 42", "gamma ray"]
+}
+
+test "the longest leftmost matches" {
+    expect pieces("a+b?", "aab ab b a")? == ["aab", "ab", "a"]
+    expect pieces("(ab|a)(bc)?", "abc abbc")? == ["abc", "abbc"]
+    expect pieces(r"x{2,3}", "x xx xxxxx")? == ["xx", "xxx", "xx"]
+    expect pieces(r"x{2}", "xxxxx")? == ["xx", "xx"]
+    expect pieces("^a", "aaa")? == ["a"]
+    expect pieces("a$", "aaa")? == ["a"]
+    expect pieces("[]x-]+", "a]x-b")? == ["]x-"]
+}
+
+test "mistakes in patterns" {
+    expect try Pattern.new("a(b") is Err(Unclosed { at: 1, .. })
+    expect try Pattern.new("a)b") is Err(Unclosed { at: 1, .. })
+    expect try Pattern.new("[ab") is Err(Unclosed { at: 0, .. })
+    expect try Pattern.new("*a") is Err(NothingToRepeat { at: 0 })
+    expect try Pattern.new(r"a{3,1}") is Err(BadRepeat { at: 1 })
+    expect try Pattern.new("[z-a]") is Err(BadRange { at: 1 })
+    expect try Pattern.new("\\q") is Err(BadEscape { at: 0 })
+    expect try Pattern.new(r"(a|b)*a(a|b){14}") is Err(TooComplex)
+}
+
+test "case and plain text" {
+    let p = Pattern.new("StRaSse", ignore_case: true)?
+    expect p.lines(b"die STRASSE\nstrasse\nstrase").count() == 2
+    let q = Pattern.exact("a.b*")?
+    expect q.lines(b"aXbb\na.b*\n").collect() == [(5, 9)]
+}

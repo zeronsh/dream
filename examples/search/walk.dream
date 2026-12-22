@@ -1,0 +1,139 @@
+use std.os.{FileKind, IoError, MemFs}
+
+pub struct Rule {
+    pattern: String
+    allows: bool
+    folders_only: bool
+    anchored: bool
+}
+
+pub struct Folder {
+    path: String
+    rules: Vec<Rule>
+}
+
+pub struct Listing {
+    folders: Vec<Folder>
+    files: Vec<String>
+    problem: Option<IoError>
+}
+
+pub fn glob_matches(glob: str, name: str) -> bool {
+    var (g, n) = (0usize, 0usize)
+    var retry: Option<(usize, usize)> = None
+    while n < name.len {
+        if g < glob.len && glob[g] == b'*' {
+            retry = Some((g + 1, n))
+            g += 1
+            continue
+        }
+        if g < glob.len && (glob[g] == b'?' || glob[g] == name[n]) {
+            g += 1
+            n += 1
+            continue
+        }
+        let Some((after, from)) = retry else { return false }
+        retry = Some((after, from + 1))
+        g = after
+        n = from + 1
+    }
+    while g < glob.len && glob[g] == b'*' { g += 1 }
+    g == glob.len
+}
+
+fn parse_rules(text: str) -> Vec<Rule>
+    needs Alloc
+{
+    var rules: Vec<Rule> = []
+    for line in text.lines() {
+        let line = line.trim_end()
+        if line.is_empty() || line[0] == 35 { continue }
+        let allows = line.starts_with('!')
+        let body = line.strip_prefix('!').or(line)
+        let folders_only = body.ends_with('/')
+        let name = body.strip_suffix('/').or(body)
+        rules.push(Rule {
+            pattern: name.strip_prefix('/').or(name).to_string()
+            allows
+            folders_only
+            anchored: name.contains('/')
+        })
+    }
+    rules
+}
+
+fn is_ignored(rules: [Rule], name: str, is_folder: bool) -> bool {
+    var ignored = false
+    for rule in rules {
+        if rule.folders_only && !is_folder { continue }
+        if glob_matches(rule.pattern, name) { ignored = !rule.allows }
+    }
+    ignored
+}
+
+fn join(folder: str, name: str) -> String
+    needs Alloc
+{
+    if folder == "." { return name.to_string() }
+    if folder.ends_with('/') { "{folder}{name}" } else { "{folder}/{name}" }
+}
+
+pub fn read_folder(folder: Folder, globs: [str]) -> Listing
+    needs Alloc, Fs
+{
+    var listing = Listing { folders: [], files: [], problem: None }
+    let entries = Fs.entries(folder.path) catch { e => { listing.problem = Some(e); return listing } }
+    var rules = folder.rules.clone()
+    if entries.iter().any(|e| e.name == ".gitignore") {
+        let text = Fs.read_text(join(folder.path, ".gitignore")) else { "" }
+        rules.append(mut parse_rules(text))
+    }
+    for entry in entries {
+        if entry.name.starts_with('.') { continue }
+        let is_folder = entry.kind is Directory
+        if is_ignored(rules, entry.name, is_folder) { continue }
+        let path = join(folder.path, entry.name)
+        if is_folder {
+            let inherited = rules.iter().filter(|r| !r.anchored).map(|r| r.clone()).collect()
+            listing.folders.push(Folder { path: move path, rules: move inherited })
+        } else if entry.kind is Regular && (globs.is_empty() || globs.iter().any(|g| glob_matches(g, entry.name))) {
+            listing.files.push(move path)
+        }
+    }
+    listing
+}
+
+impl Clone for Rule {
+    fn clone(self) -> Rule
+        needs Alloc
+    {
+        Rule { pattern: self.pattern.clone(), ..self }
+    }
+}
+
+test "globs" {
+    expect glob_matches("*.dream", "walk.dream") && !glob_matches("*.dream", "walk.rs")
+    expect glob_matches("a*b*c", "a12b3bc") && !glob_matches("a*b*c", "a12b3b")
+    expect glob_matches("?x", "ax") && !glob_matches("?x", "x") && glob_matches("*", "")
+}
+
+test "folders are read with their ignore rules" {
+    var files = MemFs {}
+    files.add(".gitignore", "*.log\n!keep.log\nbuild/\n/top.txt\n")
+    files.add("a.log", "")
+    files.add("keep.log", "")
+    files.add("top.txt", "")
+    files.add(".hidden", "")
+    files.add("src/main.dream", "")
+    files.add("src/top.txt", "")
+    files.add("src/b.log", "")
+    files.add("build/out.txt", "")
+    provide Fs = move files
+    let top = read_folder(Folder { path: ".", rules: [] }, [])
+    expect top.files == ["keep.log"]
+    expect top.folders.len == 1 && top.folders[0].path == "src"
+    let inner = read_folder(top.folders[0], [])
+    expect inner.files == ["src/main.dream", "src/top.txt"]
+    expect read_folder(top.folders[0], ["*.dream"]).files == ["src/main.dream"]
+    expect read_folder(Folder { path: "missing", rules: [] }, []).problem is Some(NotFound)
+}

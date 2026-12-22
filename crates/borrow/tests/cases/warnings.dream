@@ -10,3 +10,12 @@ fn var_changed() -> u32 {
     x += 1
     x
 }
+fn one_of_two_names_changes() -> u32 {
+    var (total, step) = (1u32, 2u32)
+    total += step
+    total
+}
+fn w0520_no_name_changes() -> u32 {
+    var (total, step) = (1u32, 2u32)
+    total + step
+}

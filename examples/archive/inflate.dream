@@ -1,0 +1,520 @@
+use std.checksum.{crc32, from_base64}
+use std.rand.Random
+
+const FAST_BITS: u32 = 10
+const FAST_SIZE: usize = 1024
+const LONGEST_CODE: usize = 15
+const MOST_SYMBOLS: usize = 320
+
+const LENGTH_BASE: [u16; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+const LENGTH_EXTRA: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+const DISTANCE_BASE: [u16; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+const DISTANCE_EXTRA: [u8; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+const CODE_ORDER: [u8; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+pub enum InflateError {
+    Truncated
+    BadBlock
+    BadStoredLength
+    BadCode
+    BadDistance
+    NotGzip
+    BadChecksum { expected: u32, found: u32 }
+    BadLength { expected: u32, found: u32 }
+}
+
+impl Display for InflateError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Truncated => out.write("the compressed data ends too early")
+            BadBlock => out.write("unknown kind of block")
+            BadStoredLength => out.write("a stored block has contradicting lengths")
+            BadCode => out.write("invalid prefix code")
+            BadDistance => out.write("a copy starts before the output")
+            NotGzip => out.write("not a gzip file")
+            BadChecksum { expected, found } => out.write("checksum {found:08x} instead of {expected:08x}")
+            BadLength { expected, found } => out.write("{found} bytes instead of {expected}")
+        }
+    }
+}
+
+struct BitReader {
+    data: [u8]
+    at: usize
+    held: u64
+    count: u32
+}
+
+impl BitReader {
+    fn new(data: [u8]) -> BitReader {
+        BitReader { data, at: 0, held: 0, count: 0 }
+    }
+
+    @inline
+    fn refill(mut self) {
+        while self.count <= 56 && self.at < self.data.len {
+            self.held |= (self.data[self.at] as u64) << self.count
+            self.at += 1
+            self.count += 8
+        }
+    }
+
+    @inline
+    fn drop(mut self, n: u32)
+        fails InflateError
+    {
+        if n > self.count { fail Truncated }
+        self.held >>= n
+        self.count -= n
+    }
+
+    @inline
+    fn bits(mut self, n: u32) -> u32
+        requires n <= 16
+        fails InflateError
+    {
+        if self.count < n { self.refill() }
+        let value = (self.held & ((1u64 << n) - 1)) as u32
+        self.drop(n)?
+        value
+    }
+
+    fn align(mut self) {
+        let extra = self.count % 8
+        self.held >>= extra
+        self.count -= extra
+    }
+
+    fn position(self) -> usize {
+        self.at - (self.count / 8) as usize
+    }
+
+    fn jump(mut self, at: usize) {
+        self.at = at
+        self.held = 0
+        self.count = 0
+    }
+}
+
+struct Codes {
+    fast: [u16; 1024] = [0; 1024]
+    counts: [u16; 16] = [0; 16]
+    symbols: [u16; 320] = [0; 320]
+}
+
+fn reversed(code: u32, len: u32) -> u32
+    requires len > 0
+    requires len <= 32
+{
+    code.reverse_bits() >> (32 - len)
+}
+
+impl Codes {
+    fn build(mut self, lengths: [u8])
+        requires lengths.len <= 320
+        fails InflateError
+    {
+        self.counts = [0; 16]
+        self.fast = [0; 1024]
+        for len in lengths { self.counts[(len & 15) as usize] += 1 }
+        self.counts[0] = 0
+        var left = 1i32
+        var offsets = [0u16; 16]
+        var next_code = [0u32; 16]
+        for len in 1..=LONGEST_CODE {
+            left = left * 2 - self.counts[len] as i32
+            if left < 0 { fail BadCode }
+            offsets[len] = offsets[len - 1] + self.counts[len - 1]
+            next_code[len] = (next_code[len - 1] + self.counts[len - 1] as u32) << 1
+        }
+        for symbol in 0..lengths.len {
+            let len = (lengths[symbol] & 15) as usize
+            if len == 0 { continue }
+            self.symbols[offsets[len] as usize] = symbol as u16
+            offsets[len] += 1
+            let code = next_code[len]
+            next_code[len] += 1
+            if len as u32 <= FAST_BITS {
+                let entry = symbol as u16 << 4 | len as u16
+                var slot = reversed(code, len as u32) as usize
+                while slot < FAST_SIZE {
+                    self.fast[slot] = entry
+                    slot += 1usize << len
+                }
+            }
+        }
+    }
+
+    @inline
+    fn read(self, mut from: BitReader) -> usize
+        fails InflateError
+    {
+        if from.count < 15 { from.refill() }
+        let entry = self.fast[(from.held & 1023) as usize]
+        if entry != 0 {
+            from.drop((entry & 15) as u32)?
+            return (entry >> 4) as usize
+        }
+        self.read_long(mut from)?
+    }
+
+    fn read_long(self, mut from: BitReader) -> usize
+        fails InflateError
+    {
+        var (code, first, index) = (0i32, 0i32, 0i32)
+        var bits = from.held
+        for len in 1..=LONGEST_CODE {
+            code |= (bits & 1) as i32
+            bits >>= 1
+            let count = self.counts[len] as i32
+            if code - count < first {
+                from.drop(len as u32)?
+                return self.symbols[(index + code - first) as usize] as usize
+            }
+            index += count
+            first = (first + count) << 1
+            code <<= 1
+        }
+        if from.count < 15 { fail Truncated }
+        fail BadCode
+    }
+}
+
+fn fixed_lengths() -> [u8; 288] {
+    var lengths = [8u8; 288]
+    for i in 144..256usize { lengths[i] = 9 }
+    for i in 256..280usize { lengths[i] = 7 }
+    lengths
+}
+
+const FIXED_LENGTHS: [u8; 288] = comptime fixed_lengths()
+
+fn read_codes(mut from: BitReader, mut literals: Codes, mut distances: Codes)
+    fails InflateError
+{
+    let literal_count = from.bits(5)? as usize + 257
+    let distance_count = from.bits(5)? as usize + 1
+    let code_count = from.bits(4)? as usize + 4
+    var lengths = [0u8; 320]
+    for i in 0..code_count { lengths[CODE_ORDER[i] as usize] = from.bits(3)? as u8 }
+    literals.build(lengths[..19])?
+    lengths = [0; 320]
+    var i = 0usize
+    let total = literal_count + distance_count
+    while i < total {
+        let symbol = literals.read(mut from)?
+        if symbol < 16 {
+            lengths[i] = symbol as u8
+            i += 1
+            continue
+        }
+        if symbol == 16 && i == 0 { fail BadCode }
+        let (value, times) = match symbol {
+            16 => (lengths[i - 1], from.bits(2)? as usize + 3)
+            17 => (0u8, from.bits(3)? as usize + 3)
+            _ => (0u8, from.bits(7)? as usize + 11)
+        }
+        if i + times > total { fail BadCode }
+        lengths[i..i + times].fill(value)
+        i += times
+    }
+    if literal_count > 286 || lengths[256] == 0 { fail BadCode }
+    literals.build(lengths[..literal_count])?
+    distances.build(lengths[literal_count..total])?
+}
+
+fn copy_back(mut out: Vec<u8>, distance: usize, len: usize)
+    needs Alloc
+    requires distance > 0
+    requires distance <= out.len
+{
+    let start = out.len - distance
+    if distance >= len {
+        out.reserve(len)
+        for i in start..start + len { out.push(out[i]) }
+        return
+    }
+    out.reserve(len)
+    for i in 0..len { out.push(out[start + i % distance]) }
+}
+
+fn read_block(mut from: BitReader, mut out: Vec<u8>, literals: Codes, distances: Codes)
+    needs Alloc
+    fails InflateError
+{
+    loop {
+        let symbol = literals.read(mut from)?
+        if symbol < 256 {
+            out.push(symbol as u8)
+            continue
+        }
+        if symbol == 256 { return }
+        let slot = symbol - 257
+        if slot >= 29 { fail BadCode }
+        let len = LENGTH_BASE[slot] as usize + from.bits((LENGTH_EXTRA[slot] & 15) as u32)? as usize
+        let far = distances.read(mut from)?
+        if far >= 30 { fail BadCode }
+        let distance = DISTANCE_BASE[far] as usize + from.bits((DISTANCE_EXTRA[far] & 15) as u32)? as usize
+        if distance == 0 || distance > out.len { fail BadDistance }
+        copy_back(mut out, distance, len)
+    }
+}
+
+fn read_stored(mut from: BitReader, mut out: Vec<u8>)
+    needs Alloc
+    fails InflateError
+{
+    from.align()
+    let len = from.bits(16)? as usize
+    let check = from.bits(16)? as usize
+    if len ^ check != 0xffff { fail BadStoredLength }
+    let start = from.position()
+    if from.data.len - start < len { fail Truncated }
+    out.extend(from.data[start..start + len])
+    from.jump(start + len)
+}
+
+pub fn inflate(data: [u8], mut out: Vec<u8>) -> usize
+    needs Alloc
+    fails InflateError
+{
+    var from = BitReader.new(data)
+    var literals = Codes {}
+    var distances = Codes {}
+    loop {
+        let last = from.bits(1)? == 1
+        match from.bits(2)? {
+            0 => read_stored(mut from, mut out)?
+            1 => {
+                literals.build(FIXED_LENGTHS)?
+                distances.build([5; 30])?
+                read_block(mut from, mut out, literals, distances)?
+            }
+            2 => {
+                read_codes(mut from, mut literals, mut distances)?
+                read_block(mut from, mut out, literals, distances)?
+            }
+            _ => fail BadBlock
+        }
+        if last { return from.position() }
+    }
+}
+
+fn little(data: [u8], at: usize) -> u32
+    requires at + 4 <= data.len
+{
+    data[at] as u32 | (data[at + 1] as u32) << 8 | (data[at + 2] as u32) << 16 | (data[at + 3] as u32) << 24
+}
+
+fn skip_text(data: [u8], at: usize) -> usize
+    fails InflateError
+{
+    if at > data.len { fail Truncated }
+    let end = data[at..].find(0) else { fail Truncated }
+    at + end + 1
+}
+
+fn header_end(data: [u8], start: usize) -> usize
+    fails InflateError
+{
+    if data.len - start < 18 || data[start] != 0x1f || data[start + 1] != 0x8b || data[start + 2] != 8 { fail NotGzip }
+    let flags = data[start + 3]
+    var at = start + 10
+    if flags & 4 != 0 { at += 2 + data[at] as usize + (data[at + 1] as usize) * 256 }
+    if flags & 8 != 0 { at = skip_text(data, at)? }
+    if flags & 16 != 0 { at = skip_text(data, at)? }
+    if flags & 2 != 0 { at += 2 }
+    if at > data.len { fail Truncated }
+    at
+}
+
+pub fn is_gzip(data: [u8]) -> bool {
+    data.len >= 2 && data[0] == 0x1f && data[1] == 0x8b
+}
+
+pub fn gunzip(data: [u8]) -> Vec<u8>
+    needs Alloc
+    fails InflateError
+{
+    var out: Vec<u8> = []
+    if data.len < 18 { fail NotGzip }
+    out.reserve(min(little(data, data.len - 4) as usize, data.len * 1032))
+    var at = 0usize
+    loop {
+        let start = header_end(data, at)?
+        let written = out.len
+        at = start + inflate(data[start..], mut out)?
+        if data.len - at < 8 { fail Truncated }
+        let (expected, len) = (little(data, at), little(data, at + 4))
+        let found = crc32(out[written..])
+        if found != expected { fail BadChecksum { expected, found } }
+        if (out.len - written) as u32 != len { fail BadLength { expected: len, found: (out.len - written) as u32 } }
+        at += 8
+        if data[at..].iter().all(|b| b == 0) { return out }
+    }
+}
+
+struct BitWriter {
+    out: Vec<u8>
+    held: u64
+    count: u32
+}
+
+impl BitWriter {
+    fn bits(mut self, value: u32, n: u32)
+        needs Alloc
+        requires n <= 24
+    {
+        self.held |= (value as u64) << self.count
+        self.count += n
+        while self.count >= 8 {
+            self.out.push(self.held as u8)
+            self.held >>= 8
+            self.count -= 8
+        }
+    }
+
+    fn symbol(mut self, symbol: u32)
+        needs Alloc
+    {
+        if symbol < 144 {
+            self.bits(reversed(0x30 + symbol, 8), 8)
+        } else if symbol < 256 {
+            self.bits(reversed(0x190 + symbol - 144, 9), 9)
+        } else if symbol < 280 {
+            self.bits(reversed(symbol - 256, 7), 7)
+        } else {
+            self.bits(reversed(0xc0 + symbol - 280, 8), 8)
+        }
+    }
+
+    fn copy(mut self, distance: usize, len: usize)
+        needs Alloc
+    {
+        let slot = last_not_above(LENGTH_BASE, len)
+        self.symbol(257 + slot as u32)
+        self.bits((len - LENGTH_BASE[slot] as usize) as u32, (LENGTH_EXTRA[slot] & 15) as u32)
+        let far = last_not_above(DISTANCE_BASE, distance)
+        self.bits(reversed(far as u32, 5), 5)
+        self.bits((distance - DISTANCE_BASE[far] as usize) as u32, (DISTANCE_EXTRA[far] & 15) as u32)
+    }
+}
+
+fn last_not_above(bases: [u16], value: usize) -> usize {
+    bases.lower_bound(|b| b as usize <= value) - 1
+}
+
+const HASH_SIZE: usize = 32768
+const WINDOW: usize = 32768
+const LONGEST_COPY: usize = 258
+const MOST_TRIES: u32 = 32
+
+fn hash_at(data: [u8], at: usize) -> usize
+    requires at + 3 <= data.len
+    ensures result < HASH_SIZE
+{
+    let word = data[at] as u32 | (data[at + 1] as u32) << 8 | (data[at + 2] as u32) << 16
+    ((word *% 0x9e37_79b1) >> 17) as usize
+}
+
+fn common_len(data: [u8], a: usize, b: usize) -> usize {
+    let limit = min(LONGEST_COPY, data.len - b)
+    var n = 0usize
+    while n < limit && data[a + n] == data[b + n] { n += 1 }
+    n
+}
+
+pub fn deflate(data: [u8]) -> Vec<u8>
+    needs Alloc
+{
+    var to = BitWriter { out: [], held: 0, count: 0 }
+    var heads: Vec<u32> = [0; HASH_SIZE]
+    var links: Vec<u32> = [0; WINDOW]
+    to.bits(3, 3)
+    var at = 0usize
+    while at < data.len {
+        var best = 0usize
+        var from = 0usize
+        if at + 3 <= data.len {
+            var candidate = heads[hash_at(data, at)] as usize
+            var tries = MOST_TRIES
+            while candidate > 0 && at - (candidate - 1) < WINDOW && tries > 0 {
+                let n = common_len(data, candidate - 1, at)
+                if n > best {
+                    best = n
+                    from = candidate - 1
+                }
+                let next = links[(candidate - 1) % WINDOW] as usize
+                if next >= candidate { break }
+                candidate = next
+                tries -= 1
+            }
+        }
+        let used = if best >= 3 { best } else { 1 }
+        if best >= 3 { to.copy(at - from, best) } else { to.symbol(data[at] as u32) }
+        for i in at..at + used {
+            if i + 3 > data.len { break }
+            let h = hash_at(data, i)
+            links[i % WINDOW] = heads[h]
+            heads[h] = i as u32 + 1
+        }
+        at += used
+    }
+    to.symbol(256)
+    to.bits(0, 7)
+    move to.out
+}
+
+pub fn gzip(data: [u8]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
+    out.extend(deflate(data))
+    for word in [crc32(data), data.len as u32] {
+        for i in 0..4u32 { out.push((word >> i * 8) as u8) }
+    }
+    out
+}
+
+test "compressing and expanding" {
+    provide Rand = Random.new(3)
+    for size in [0usize, 1, 2, 3, 100, 5000, 70000] {
+        var data: Vec<u8> = []
+        while data.len < size {
+            if data.len > 10 && Rand.chance(0.3) {
+                let start = Rand.below(data.len as u64 - 4) as usize
+                for i in 0..Rand.below(400) as usize { data.push(data[start + i % 4]) }
+            } else {
+                data.push(Rand.below(40) as u8 + if Rand.chance(0.1) { 150 } else { 60 })
+            }
+        }
+        let packed = gzip(data)
+        expect gunzip(packed)? == data
+        expect size < 1000 || packed.len < data.len
+    }
+}
+
+test "blocks made by zlib" {
+    let stored = [1u8, 3, 0, 252, 255, b'a', b'b', b'c']
+    var out: Vec<u8> = []
+    expect inflate(stored, mut out)? == 8 && out == b"abc"
+    let dynamic = from_base64("bVJbDsMgDLsKR6CU53GYVm2T2q3Sen9Nww4lUn8I5GE7Ccv+fa2ftzePum01m7ruz5rMbTmqbeeECFzRLMif5DKjYjb3ZT2qZxYK/2eRRAA4pAN6pqsRhPbIdAGmBSxMHJMpygt4AWxR0SDKm3FQKK1p6FadkRFgioyiGXfdbxB3v3gEpjNAJrr/7OGUTWm6G63fiYJhD1b6ZUUUVZo1gbUPnZoxSKa6UVlUlFFNrnBBHOM4WzYte28PbDIpwCS/jNxZ7YsT719RMxCHlVZILjatnWHsOomvN98vWAx/MdtXHzhLUIu3epypI/4A").unwrap()
+    out.clear()
+    inflate(dynamic, mut out)?
+    expect out.len == 858 && crc32(out) == 0xcf1a9d2b
+}
+
+test "damaged data is refused" {
+    let good = gzip(b"a message that is long enough, a message that repeats")
+    expect gunzip(good)?.len == 53
+    expect try gunzip(good[1..]) is Err(NotGzip)
+    for cut in 0..good.len { expect try gunzip(good[..cut]) is Err(_) }
+    var bad = good.clone()
+    bad[good.len - 5] ^= 1
+    expect try gunzip(bad) is Err(BadChecksum { .. })
+    for i in 10..good.len - 8 {
+        bad = good.clone()
+        bad[i] ^= 16
+        if try gunzip(bad) is Ok(text) { expect text == b"a message that is long enough, a message that repeats" }
+    }
+}

@@ -1,0 +1,105 @@
+use std.os.{IoError, MemFs}
+use store.{Store, StoreError}
+
+enum Command {
+    Set { key: str, value: str }
+    Get { key: str }
+    Delete { key: str }
+    List { prefix: str }
+    Compact
+    Stats
+    Reopen
+}
+
+enum Mistake {
+    Unknown(str)
+    Missing(str)
+}
+
+struct Usage
+
+impl Display for Usage {
+    fn fmt(self, mut out: Fmt) { out.write("usage: kv FOLDER | kv --memory") }
+}
+
+impl Display for Mistake {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Unknown(word) => out.write("unknown command {word:?}")
+            Missing(what) => out.write("missing {what}")
+        }
+    }
+}
+
+fn parse(line: str) -> Command
+    fails Mistake
+{
+    let (word, rest) = line.trim().split_once(' ') else { (line.trim(), "") }
+    match word {
+        "set" => {
+            let (key, value) = rest.split_once(' ') else { fail Missing("value") }
+            Set { key, value }
+        }
+        "get" | "delete" if rest.is_empty() => fail Missing("key")
+        "get" => Get { key: rest }
+        "delete" => Delete { key: rest }
+        "list" => List { prefix: rest }
+        "compact" => Compact
+        "stats" => Stats
+        "reopen" => Reopen
+        _ => fail Unknown(word)
+    }
+}
+
+fn run(mut store: Store, command: Command)
+    needs Alloc, Fs, Out
+    fails StoreError
+{
+    match command {
+        Set { key, value } => store.put(key, value)?
+        Get { key } => match store.get(key)? {
+            Some(value) => Out.println(value)
+            None => Out.println("(nothing)")
+        }
+        Delete { key } => Out.println(if store.remove(key)? { "deleted" } else { "(nothing)" })
+        List { prefix } => {
+            for key in store.keys_from(prefix) { Out.println(key) }
+        }
+        Compact => store.compact()?
+        Stats => Out.println("{store.len()} keys in {store.segment_count()} segments, {store.wasted()} bytes wasted")
+        Reopen => {}
+    }
+}
+
+fn session(folder: str)
+    needs Alloc, Fs, In, Out, Err
+    fails StoreError
+{
+    var store = Store.open(folder, limit: 256)?
+    defer store.close()
+    for lost in store.recovered { Err.println("segment {lost.segment}: dropped {lost.dropped} bytes after {lost.kept}") }
+    for line in In.lines() {
+        if line.trim().is_empty() { continue }
+        let command = parse(line) catch { e => { Err.println("{e}"); continue } }
+        if command is Reopen {
+            Store.open(folder, limit: 256)?.close()
+            replace(mut store, Store.open(folder, limit: 256)?).close()
+            continue
+        }
+        run(mut store, command) catch { e => Err.println("{e}") }
+    }
+    store.sync()?
+}
+
+fn main(args: [str])
+    needs Alloc, Fs, In, Out, Err
+    fails StoreError, Usage
+{
+    let [_, folder] = args else { fail Usage }
+    if folder == "--memory" {
+        provide Fs = MemFs {}
+        session("data")?
+    } else {
+        session(folder)?
+    }
+}

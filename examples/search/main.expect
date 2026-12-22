@@ -1,0 +1,5 @@
+== args -i -n apples examples/search/sample
+== stdout
+examples/search/sample/notes/old/archive.log:1:Nothing about fruit, only apples
+examples/search/sample/notes/shops.txt:2:APPLES are cheap in autumn
+examples/search/sample/notes/today.txt:1:Buy apples and pears

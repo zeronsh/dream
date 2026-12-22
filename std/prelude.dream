@@ -1,4 +1,4 @@
-pub use std.alloc.{Alloc, Arena, Fixed, Heap}
+pub use std.alloc.{Alloc, Arena, Fixed, Heap, SharedArena}
 pub use std.char
 pub use std.float
 pub use std.derive.{derive_clone, derive_debug, derive_default, derive_display, derive_eq, derive_hash, derive_ord}
