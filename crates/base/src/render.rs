@@ -233,6 +233,12 @@ fn quote(s: &str, out: &mut String) {
     out.push('"');
 }
 
+pub fn json_string(text: &str) -> String {
+    let mut out = String::new();
+    quote(text, &mut out);
+    out
+}
+
 pub fn json_message(severity: &str, message: &str) -> String {
     let mut o = format!("{{\"severity\":\"{severity}\",\"code\":null,\"message\":");
     quote(message, &mut o);

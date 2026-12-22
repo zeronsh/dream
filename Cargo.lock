@@ -14,6 +14,7 @@ dependencies = [
  "dream-expand",
  "dream-fast",
  "dream-fmt",
+ "dream-index",
  "dream-interp",
  "dream-ir",
  "dream-link",
@@ -101,6 +102,16 @@ dependencies = [
  "dream-ast",
  "dream-base",
  "dream-parse",
+]
+
+[[package]]
+name = "dream-index"
+version = "0.1.0"
+dependencies = [
+ "dream-ast",
+ "dream-base",
+ "dream-sema",
+ "dream-thir",
 ]
 
 [[package]]

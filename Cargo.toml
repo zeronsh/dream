@@ -27,6 +27,7 @@ dream-x64 = { path = "crates/x64" }
 dream-fast = { path = "crates/fast" }
 dream-codegen = { path = "crates/codegen" }
 dream-link = { path = "crates/link" }
+dream-index = { path = "crates/index" }
 dream-store = { path = "crates/store" }
 dream-validate = { path = "crates/validate" }
 

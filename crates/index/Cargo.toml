@@ -1,0 +1,12 @@
+[package]
+name = "dream-index"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[dependencies]
+dream-ast.workspace = true
+dream-base.workspace = true
+dream-sema.workspace = true
+dream-thir.workspace = true
+[lints]
+workspace = true

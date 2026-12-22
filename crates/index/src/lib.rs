@@ -1,0 +1,244 @@
+mod effects;
+mod headers;
+mod uses;
+
+pub use effects::{Cause, Step};
+pub use uses::{How, Use};
+
+use dream_ast::{Ast, ItemId, ItemKind, token::TokenKind};
+use dream_base::{FxHashMap, SourceMap, Span, Symbol};
+use dream_sema::Known;
+use dream_thir::{Body, DefId, DefKind, ExprId, ExprKind, ImplOf, LocalId, PatKind, Program, Ty, TyKind};
+use std::sync::OnceLock;
+
+pub struct Index<'a> {
+    pub program: &'a Program,
+    pub asts: &'a [Ast],
+    pub sources: &'a SourceMap,
+    pub first_user_file: usize,
+    items: FxHashMap<DefId, (usize, ItemId)>,
+    uses: OnceLock<Vec<Use>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Thing {
+    Def(DefId),
+    Local { owner: DefId, local: LocalId },
+    Field { of: DefId, variant: u32, field: u32, ty: Ty },
+    Value { ty: Ty },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Found {
+    pub thing: Thing,
+    pub span: Span,
+}
+
+pub fn peeled(t: Ty) -> Ty {
+    match t.kind() {
+        TyKind::View(inner) | TyKind::MutRef(inner) => peeled(inner),
+        _ => t,
+    }
+}
+
+pub fn members(kind: ItemKind) -> dream_base::List<ItemId> {
+    match kind {
+        ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } | ItemKind::Impl { items, .. } => items,
+        _ => dream_base::List::EMPTY,
+    }
+}
+
+impl<'a> Index<'a> {
+    pub fn new(known: &'a Known, asts: &'a [Ast], sources: &'a SourceMap, first_user_file: usize) -> Index<'a> {
+        let mut items = FxHashMap::default();
+        for (file, ast) in asts.iter().enumerate() {
+            for item in ast.root.iter().flat_map(|i| std::iter::once(i).chain(&ast.item_lists[members(ast.items[*i].kind)])) {
+                if let Some(d) = known.def_of(file, *item) {
+                    items.insert(d, (file, *item));
+                }
+            }
+        }
+        Index { program: known.program(), asts, sources, first_user_file, items, uses: OnceLock::new() }
+    }
+
+    pub fn item(&self, d: DefId) -> Option<(&'a Ast, ItemId)> {
+        self.items.get(&d).map(|(file, item)| (&self.asts[*file], *item))
+    }
+
+    pub fn is_user(&self, d: DefId) -> bool {
+        self.items.get(&d).is_some_and(|i| i.0 >= self.first_user_file)
+    }
+
+    pub fn uses(&self) -> &[Use] {
+        self.uses.get_or_init(|| uses::collect(self))
+    }
+
+    pub fn uses_of(&self, d: DefId) -> Vec<Use> {
+        let mut out: Vec<Use> = self.uses().iter().filter(|u| u.def == d || self.stands_for(u, d)).copied().collect();
+        out.sort_by_key(|u| u.span);
+        out.dedup_by_key(|u| u.span);
+        out
+    }
+
+    fn stands_for(&self, u: &Use, method: DefId) -> bool {
+        let p = self.program;
+        let parent = p.defs[method].parent;
+        let Some(i) = p.impls.get(&parent) else { return false };
+        let interface = match i.of {
+            ImplOf::Trait(t) => t.def,
+            ImplOf::Service(s, _) => s,
+            ImplOf::Inherent => return false,
+        };
+        let same_type = || match (u.on, i.ty.as_adt()) {
+            (Some(on), Some((d, _))) => on.as_adt().is_some_and(|(o, _)| o == d),
+            (Some(on), None) => on == i.ty,
+            (None, _) => true,
+        };
+        p.defs[u.def].parent == interface && p.defs[u.def].name == p.defs[method].name && same_type()
+    }
+
+    pub fn callers(&self, d: DefId) -> Vec<Use> {
+        self.uses_of(d).into_iter().filter(|u| matches!(u.how, How::Called | How::Passed)).collect()
+    }
+
+    pub fn calls(&self, d: DefId) -> Vec<Use> {
+        let mut out: Vec<Use> = self.uses().iter().filter(|u| u.by == d && u.how == How::Called).copied().collect();
+        out.sort_by_key(|u| u.span);
+        out
+    }
+
+    pub fn named(&self, path: &str) -> Vec<DefId> {
+        let parts: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
+        let Some(last) = parts.last() else { return vec![] };
+        let name = Symbol::intern(last);
+        let mut out: Vec<DefId> = self.program.defs.iter_enumerated().filter(|(d, def)| def.name == name && self.items.contains_key(d) && self.lies_in(*d, &parts[..parts.len() - 1])).map(|(d, _)| d).collect();
+        if let Some(module) = self.module(path) {
+            out.push(module);
+        }
+        out.sort_by_key(|d| (!self.is_user(*d), !self.is_public(*d), *d));
+        out
+    }
+
+    pub fn module(&self, path: &str) -> Option<DefId> {
+        let same = |d: DefId| self.program.path(d) == path || self.program.path(d).strip_prefix("std.") == Some(path);
+        self.program.defs.iter_enumerated().find(|(d, def)| def.kind == DefKind::Module && same(*d)).map(|(d, _)| d)
+    }
+
+    fn lies_in(&self, d: DefId, outer: &[&str]) -> bool {
+        let p = self.program;
+        let mut at = p.defs[d].parent;
+        for name in outer.iter().rev() {
+            if at.is_none() {
+                return false;
+            }
+            let here = match p.impls.get(&at) {
+                Some(i) => self.head(i.ty),
+                None => p.defs[at].name.to_string(),
+            };
+            if here != *name {
+                return false;
+            }
+            at = p.defs[at].parent;
+        }
+        true
+    }
+
+    pub fn head(&self, t: Ty) -> String {
+        let shown = self.program.ty_str(t);
+        shown.split('<').next().unwrap_or(&shown).to_owned()
+    }
+
+    pub fn is_public(&self, d: DefId) -> bool {
+        let p = self.program;
+        let def = &p.defs[d];
+        let parent = def.parent;
+        let by_interface = parent.is_some() && (matches!(p.defs[parent].kind, DefKind::Trait | DefKind::Service) || p.impls.get(&parent).is_some_and(|i| i.of != ImplOf::Inherent));
+        !def.internal && (def.is_pub || by_interface)
+    }
+
+    pub fn at(&self, position: u32) -> Option<Found> {
+        let ast = self.asts.iter().find(|a| a.tokens.first().is_some_and(|t| t.lo <= position) && a.tokens.last().is_some_and(|t| position < t.hi) && self.sources.file_of(position) == Some(a.file.0))?;
+        let token = ast.tokens[..ast.tokens.partition_point(|t| t.lo <= position)].last().filter(|t| position < t.hi)?;
+        let here = |s: Span| s.lo <= position && position < s.hi;
+        if token.kind == TokenKind::Ident || token.kind.is_keyword() {
+            let declared = self.items.keys().copied().filter(|d| here(self.program.defs[*d].span) && self.sources.text(self.program.defs[*d].span) == self.program.defs[*d].name.as_str()).min();
+            if let Some(d) = declared {
+                return Some(Found { thing: Thing::Def(d), span: token.span() });
+            }
+            if let Some(found) = self.inside_bodies(position) {
+                return Some(found);
+            }
+            if let Some(u) = self.uses().iter().filter(|u| here(u.span)).min_by_key(|u| u.span.hi - u.span.lo) {
+                return Some(Found { thing: Thing::Def(u.def), span: u.span });
+            }
+        }
+        self.inside_bodies(position).or_else(|| self.value_at(position))
+    }
+
+    pub fn owner_at(&self, position: u32) -> Option<DefId> {
+        let extent = |(file, item): (usize, ItemId)| {
+            let ast = &self.asts[file];
+            let tokens = ast.tokens.get(ast.items[item].tokens.range())?;
+            Some(Span::new(tokens.first()?.lo, tokens.last()?.hi))
+        };
+        let around = self.items.iter().filter_map(|(d, i)| Some((*d, extent(*i)?))).filter(|(_, s)| s.lo <= position && position < s.hi);
+        around.min_by_key(|(d, s)| (s.hi - s.lo, *d)).map(|(d, _)| d)
+    }
+
+    fn body_at(&self, position: u32) -> Option<(DefId, &'a Body)> {
+        let owner = self.owner_at(position)?;
+        Some((owner, self.program.body(owner)?))
+    }
+
+    fn inside_bodies(&self, position: u32) -> Option<Found> {
+        let (owner, b) = self.body_at(position)?;
+        let here = |s: Span| s.lo <= position && position < s.hi;
+        let local = b.locals.iter_enumerated().find(|(_, l)| here(l.span) && self.sources.text(l.span) == l.name.as_str()).map(|(l, x)| (l, x.span));
+        let read = b.exprs.iter().find_map(|e| match e.kind {
+            ExprKind::Local(l) if here(e.span) && self.sources.text(e.span) == b.locals[l].name.as_str() => Some((l, e.span)),
+            _ => None,
+        });
+        if let Some((local, span)) = local.or(read) {
+            return Some(Found { thing: Thing::Local { owner, local }, span });
+        }
+        for e in b.exprs.iter().filter(|e| here(e.span)) {
+            if let ExprKind::Field(base, field) = e.kind
+                && b.exprs[base].span.hi <= position
+                && let Some((of, _)) = peeled(b.ty(base)).as_adt()
+            {
+                return Some(Found { thing: Thing::Field { of, variant: 0, field, ty: e.ty }, span: Span::new(b.exprs[base].span.hi + 1, e.span.hi) });
+            }
+        }
+        None
+    }
+
+    pub fn value_at(&self, position: u32) -> Option<Found> {
+        let (_, b) = self.body_at(position)?;
+        let here = |s: Span| s.lo <= position && position < s.hi;
+        let smallest = b.exprs.iter().filter(|e| here(e.span)).min_by_key(|e| e.span.hi - e.span.lo)?;
+        Some(Found { thing: Thing::Value { ty: smallest.ty }, span: smallest.span })
+    }
+
+    pub fn uses_of_local(&self, owner: DefId, local: LocalId) -> Vec<Span> {
+        let Some(b) = self.program.body(owner) else { return vec![] };
+        let mut out: Vec<Span> = b.exprs.iter().filter(|e| matches!(e.kind, ExprKind::Local(l) if l == local)).map(|e| e.span).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    pub fn initial_value(&self, owner: DefId, local: LocalId) -> Option<ExprId> {
+        let b = self.program.body(owner)?;
+        b.stmts.raw.iter().find_map(|s| match s.kind {
+            dream_thir::StmtKind::Let { pat, init, .. } if matches!(b.pats[pat].kind, PatKind::Bind { local: l, .. } if l == local) => Some(init),
+            _ => None,
+        })
+    }
+}
+
+pub fn token_in(ast: &Ast, span: Span, name: Symbol, except: &[Span]) -> Option<Span> {
+    let from = ast.tokens.partition_point(|t| t.lo < span.lo);
+    let inside = ast.tokens[from..].iter().take_while(|t| t.hi <= span.hi);
+    let free = |t: &dream_ast::Token| !except.iter().any(|s| s.lo <= t.lo && t.hi <= s.hi);
+    inside.filter(|t| t.kind == TokenKind::Ident && t.sym() == name && free(t)).map(|t| t.span()).next()
+}

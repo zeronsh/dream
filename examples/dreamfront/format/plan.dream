@@ -410,7 +410,7 @@ impl Planner {
             _ => false
         }
     }
-    fn start_of_field(mut self, f: FieldValue) -> usize {
+    fn start_of_field(self, f: FieldValue) -> usize {
         let name = self.at(f.name.span.lo)
         if self.kind(name - 1) == KwMove { name - 1 } else { name }
     }

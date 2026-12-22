@@ -4,7 +4,7 @@ use crate::library::Library;
 use crate::modules::{Loaded, Loader, Stamp};
 use crate::timing::Timings;
 use crate::state::{Found, Loading, State};
-use crate::{EXIT_FAILURE, EXIT_INTERNAL, bench, checks, diagnostics, fingerprint, fix, format, generate, process, rebuild, state};
+use crate::{api, EXIT_FAILURE, EXIT_INTERNAL, bench, checks, diagnostics, fingerprint, fix, format, generate, process, query, rebuild, state};
 use dream_base::image;
 use dream_base::{Diag, Hash128, SourceMap};
 use dream_prove::ledger::Ledger;
@@ -15,13 +15,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
 
-struct Project {
+pub struct Project {
     file: PathBuf,
     module: String,
-    modules_root: PathBuf,
+    pub modules_root: PathBuf,
     directory: PathBuf,
     name: String,
-    std: Option<PathBuf>,
+    pub std: Option<PathBuf>,
 }
 
 fn is_std(directory: &Path) -> bool {
@@ -29,10 +29,12 @@ fn is_std(directory: &Path) -> bool {
 }
 
 impl Project {
-    fn locate(o: &Options) -> Result<Project, String> {
+    pub fn locate(o: &Options) -> Result<Project, String> {
         let file = match &o.inputs[..] {
+            [] if !Path::new("src/main.dream").is_file() && Path::new("main.dream").is_file() => PathBuf::from("main.dream"),
             [] => PathBuf::from("src/main.dream"),
             [one] if is_std(one) => one.join("prelude.dream"),
+            [one] if one.is_dir() && !one.join("src/main.dream").is_file() && one.join("main.dream").is_file() => one.join("main.dream"),
             [one] if one.is_dir() => one.join("src/main.dream"),
             [one] => one.clone(),
             _ => return Err(format!("`dream {}` takes one root file", o.command.name())),
@@ -49,7 +51,7 @@ impl Project {
         let name = if module == "main" { named.unwrap_or_else(|| module.clone()) } else { module.clone() };
         Ok(Project { file, module, modules_root, directory, name, std })
     }
-    fn files(&self, o: &Options) -> Result<Vec<(PathBuf, String)>, String> {
+    pub fn files(&self, o: &Options) -> Result<Vec<(PathBuf, String)>, String> {
         let Some(std) = &self.std else { return Ok(vec![(self.file.clone(), self.module.clone())]) };
         let mut files = if o.inputs.iter().any(|i| i.is_dir()) {
             let entries = std::fs::read_dir(std).map_err(|e| format!("cannot read {}: {e}", std.display()))?;
@@ -82,6 +84,8 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     match o.command {
         Command::Clean => clean(o),
         Command::Fmt => format::run(o),
+        Command::Api => api::run(o),
+        Command::Query => query::run(o),
         _ => compile(o),
     }
 }

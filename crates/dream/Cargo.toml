@@ -16,6 +16,7 @@ dream-prove.workspace = true
 dream-lower.workspace = true
 dream-cpu.workspace = true
 dream-ir.workspace = true
+dream-index.workspace = true
 dream-interp.workspace = true
 dream-opt.workspace = true
 dream-x64.workspace = true

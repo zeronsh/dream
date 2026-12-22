@@ -66,3 +66,46 @@ fn piped_messages_are_brief_and_repeated_ones_are_joined() {
     );
     assert!(stderr(&dream(&dir, &["check", "--diagnostics=text", "main.dream"])).contains("2 |     let mut a = 1\n"));
 }
+
+const SHAPES: &str = "enum Bad { Empty }\n\nstruct Shape { sides: u32, name: String }\n\nimpl Shape {\n    fn label(self) -> String needs Alloc { \"{self.name}!\" }\n}\n\nfn first(text: str) -> u8\n    fails Bad\n{\n    if text.len == 0 { fail Empty }\n    text[0]\n}\n\nfn middle(text: str) -> u8 fails Bad { first(text)? }\n\nfn main() needs Alloc, Out fails Bad {\n    let s = Shape { sides: 3, name: \"tri\".to_string() }\n    Out.println(s.label())\n    Out.println(\"{middle(s.name)?}\")\n}\n";
+
+#[test]
+fn signatures_are_shown_by_name_and_by_words() {
+    let dir = with("api", SHAPES);
+    let of = |args: &[&str]| {
+        let o = dream(&dir, args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", stderr(&o));
+        stdout(&o)
+    };
+    let all = of(&["api"]);
+    assert!(all.contains("\nmain: Bad Shape first middle main\n") && all.contains("MinHeap*"), "{all}");
+    assert_eq!(of(&["api", "Shape", "first"]), "struct Shape { sides: u32, name: String }  [main]\n  fn label(self) -> String needs Alloc\nfn first(text: str) -> u8 fails Bad  [main]\n");
+    assert!(of(&["api", "String.split"]).starts_with("fn split<P: Pattern>(self, separator: P"));
+    assert!(of(&["api", "HashMap"]).starts_with("struct Map<K, V>"));
+    assert!(of(&["api", "MinHeap"]).contains("[use std.collections.MinHeap]"));
+    assert!(of(&["api", "--search", "read", "a", "line"]).starts_with("In: fn read_line("));
+    let names: Vec<&str> = all.lines().skip(1).filter_map(|l| l.split_once(": ")).filter(|(module, _)| *module == "main" || module.starts_with("std.")).flat_map(|(_, names)| names.split(' ')).map(|n| n.trim_end_matches('*')).collect();
+    assert!(names.len() > 100);
+    of(&[&["api"][..], &names[..]].concat());
+    let o = dream(&dir, &["api", "Vec.pusj"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("there is no `Vec.pusj`; did you mean `push`?"), "{}", stderr(&o));
+}
+
+#[test]
+fn queries_answer_where_who_and_why() {
+    let dir = with("query", SHAPES);
+    let of = |args: &[&str]| {
+        let o = dream(&dir, args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", stderr(&o));
+        stdout(&o)
+    };
+    let main = of(&["query", "main"]);
+    assert!(main.contains("  why fails:\n    main.dream:21:19 Bad: main calls middle\n    main.dream:16:40 Bad: middle calls first\n    main.dream:12:24 Bad: first fails with Bad\n"), "{main}");
+    let first = of(&["query", "first"]);
+    assert!(first.starts_with("fn first(text: str) -> u8 fails Bad\n  defined at main.dream:9:4\n  callers:\n    main.dream:16:40 in middle: fn middle("), "{first}");
+    assert_eq!(of(&["query", "main.dream:20:19"]).lines().next(), Some("fn label(self) -> String needs Alloc  [Shape]"));
+    assert_eq!(of(&["query", "main.dream:20:22"]).lines().next(), Some("fn label(self) -> String needs Alloc  [Shape]"));
+    assert_eq!(of(&["query", "main.dream:20:19", "--json"]).matches("\"callers\":[{\"file\":\"").count(), 1);
+    assert_eq!(of(&["query", "main.dream:19:9"]), "local s: Shape\n  defined at main.dream:19:9\n  uses:\n    main.dream:20:17 Out.println(s.label())\n    main.dream:21:26 Out.println(\"{middle(s.name)?}\")\n");
+}
