@@ -225,6 +225,43 @@ fn place_after(fields: &[Lay], start: u64) -> Placed {
     }
 }
 
+type Slots = Vec<(u32, u32)>;
+fn slots_of(fields: &[Lay], p: &Placed) -> Slots {
+    fields.iter().zip(&p.offs).flat_map(|(l, off)| l.comps.iter().map(move |c| (c.off + off, c.off + off + c.ty.bytes()))).collect()
+}
+fn slots_together(mut all: Slots) -> Slots {
+    all.sort_by_key(|(from, to)| (*from, std::cmp::Reverse(*to)));
+    let mut end = 0;
+    all.retain(|(from, to)| *from >= end && { end = *to; true });
+    all
+}
+fn share_slots(variants: &[Vec<Lay>], mut placed: Vec<Placed>, absent: &[bool], start: u64, size: u64) -> Vec<Placed> {
+    let small = |l: &Lay| l.ssa && l.comps.iter().all(|c| !c.ty.is_vector());
+    if !variants.iter().flatten().all(small) {
+        return placed;
+    }
+    let mut order: Vec<usize> = (0..variants.len()).filter(|i| !absent[*i]).collect();
+    order.sort_by_key(|i| std::cmp::Reverse(placed[*i].size));
+    let mut slots: Slots = vec![];
+    for i in order {
+        let v = &variants[i];
+        let with = |p: &Placed| slots_together(slots.iter().copied().chain(slots_of(v, p)).collect());
+        let mut best = with(&placed[i]);
+        for from in slots.iter().map(|s| s.0 as u64).filter(|from| *from >= start) {
+            let p = place(v, from, true, Lead::Any);
+            let together = with(&p);
+            if p.size <= size && together.len() < best.len() {
+                (best, placed[i]) = (together, p);
+            }
+        }
+        slots = best;
+        if slots.len() >= MAX_COMPS {
+            return placed;
+        }
+    }
+    placed
+}
+
 fn best_niche(fields: &[Lay]) -> Option<(usize, Niche)> {
     fields.iter().enumerate().filter_map(|(i, l)| Some((i, l.niche?))).reduce(|a, b| if b.1.count > a.1.count { b } else { a })
 }
@@ -338,6 +375,7 @@ pub fn enumeration(ty: Ty, variants: &[Vec<Lay>], tagging: Tagging) -> Layout {
     {
         return l;
     }
+    let placed = share_slots(variants, placed, &absent, start, size);
     let comps = merge(variants, &placed, &absent, vec![Comp { ty: tag_ty, off: 0, holds: Holds::Anything }], None);
     let n = variants.len();
     let tag_of = |i: usize| match &tagging {

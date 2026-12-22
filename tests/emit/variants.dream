@@ -1,0 +1,41 @@
+enum Value {
+    Nothing
+    Truth(bool)
+    Day(i32)
+    Whole(i64)
+    Real(f64)
+    Piece(u32, u32)
+}
+
+@noinline
+fn nth(values: [Value], i: usize) -> Value
+    requires i < values.len
+{
+    values[i]
+}
+
+@noinline
+fn weight(v: Value) -> i64 {
+    match v {
+        Nothing => 0
+        Truth(b) => if b { 1 } else { 2 }
+        Day(d) => d as i64
+        Whole(w) => w
+        Real(r) => r as i64
+        Piece(at, len) => at as i64 * 1000 + len as i64
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var values = [Value.Nothing, Value.Truth(true), Value.Truth(false), Value.Day(-7), Value.Whole(-9_000_000_000), Value.Real(-2.5), Value.Piece(4_000_000_000, 4_294_967_295)]
+    for i in 0..values.len {
+        let v = nth(values, i)
+        Out.println("{weight(v)}")
+    }
+    values[3] = Value.Truth(false)
+    if values[6] is Piece(at, len) { values[1] = Value.Piece(len, at) }
+    for v in values { Out.print("{weight(v)} ") }
+    Out.println("")
+}
