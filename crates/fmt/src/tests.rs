@@ -84,6 +84,7 @@ fn layouts() {
 #[test]
 fn spacing() {
     becomes("fn f( a:i32,b :[ u8 ],c:Vec< T >  )->i32{a+b*- 1}\n", "fn f(a: i32, b: [u8], c: Vec<T>) -> i32 { a + b * -1 }\n");
+    becomes("fn f() { g(||1, | |  2, |\n| 3) }", "fn f() { g(|| 1, | | 2, | | 3) }\n");
     becomes("fn f() { g(1,limit:3 ,mut x) |a,b|{ a<b } }", "fn f() { g(1, limit: 3, mut x) |a, b| { a < b } }\n");
     becomes("fn f() { [1,2].map( |  x:i32 | x*2 ).each(||{ }) }", "fn f() { [1, 2].map(|x: i32| x * 2).each(|| {}) }\n");
     becomes("fn f(x : view  [u8],g:fn( i32 )->u8,h : u8 ?) { }", "fn f(x: view [u8], g: fn(i32) -> u8, h: u8?) {}\n");
@@ -111,6 +112,8 @@ fn what_is_broken_stays_as_it_is() {
     assert_eq!(done.problems[0].code, "E0001");
     let unclosed = "fn  a( ){ }\nfn  b( ){ \"abc\n";
     assert!(within(unclosed, NARROW).text.ends_with("fn  b( ){ \"abc\n"));
+    let two_unclosed = "fn  a( ){ }\nimpl  L{fn  m(){match  a{(=)}}{";
+    assert_eq!(within(two_unclosed, NARROW).text, "fn a() {}\nimpl  L{fn  m(){match  a{(=)}}{");
 }
 
 #[test]

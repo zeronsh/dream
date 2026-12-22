@@ -130,6 +130,10 @@ fn is_unbalanced(d: &Diag) -> bool {
 fn damaged_regions(ast: &Ast, problems: &[Diag]) -> Vec<Region> {
     let last = ast.tokens.len() - 1;
     let mut found = vec![];
+    let broken_from = |at: usize| {
+        let whole = ast.root.iter().map(|i| ast.items[*i].tokens.range());
+        whole.filter(|r| r.contains(&at) || r.end <= at).map(|r| if r.end <= at { r.end } else { r.start }).max().unwrap_or(0)
+    };
     for d in problems.iter().filter(|d| d.is_error()) {
         let at = ast.tokens.partition_point(|t| t.hi <= d.span.lo).min(last);
         let unbalanced = is_unbalanced(d);
@@ -140,12 +144,16 @@ fn damaged_regions(ast: &Ast, problems: &[Diag]) -> Vec<Region> {
             ends.fold(0..last, |gap, item| if item.end <= at { gap.start.max(item.end)..gap.end } else if item.start > at { gap.start..gap.end.min(item.start) } else { gap })
         });
         if unbalanced {
-            region.start = ast.root.iter().map(|i| ast.items[*i].tokens.range()).filter(|r| r.contains(&at) || r.end <= at).map(|r| if r.end <= at { r.end } else { r.start }).max().unwrap_or(0).min(region.start);
+            region.start = broken_from(at).min(region.start);
             region.end = last;
         }
         if !region.is_empty() {
             found.push(region);
         }
+    }
+    let is_open = |t: &Token| t.kind.is_open() && t.close_index() >= last;
+    if problems.iter().any(is_unbalanced) && let Some(at) = ast.tokens.iter().position(is_open) {
+        found.push(broken_from(at)..last);
     }
     found.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
     let mut out: Vec<Region> = vec![];

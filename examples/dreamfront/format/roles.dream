@@ -190,6 +190,7 @@ pub fn spaced(tokens: [Token], roles: [Role], i: usize) -> bool {
     let operand =
         (ends_operand(p.kind) || keyword_as_name(tokens, i - 1) || was == AngleClose) && was != Word
     if role == AngleOpen { return false }
+    if was == PipeOpen && role == PipeClose { return true }
     if (role == AngleClose || role == ImplClose || role == PipeClose) && t.kind != PipePipe {
         return false
     }
