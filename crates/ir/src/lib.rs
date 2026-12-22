@@ -1,6 +1,7 @@
 
 pub mod build;
 pub mod cfg;
+pub mod edit;
 pub mod parse;
 pub mod print;
 pub mod verify;
@@ -630,7 +631,7 @@ impl Function {
     }
 }
 
-fn visit_direct(op: &mut Inst, mut f: impl FnMut(&mut Value)) -> Option<List<Value>> {
+pub fn visit_direct(op: &mut Inst, mut f: impl FnMut(&mut Value)) -> Option<List<Value>> {
     use Inst::*;
     match op {
         Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | ThreadPtr | Fence(_) | CycleCount | Nop => {}

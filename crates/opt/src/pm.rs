@@ -1,0 +1,198 @@
+
+use crate::Opts;
+use dream_base::{FxHashMap, par};
+use dream_ir::cfg::{Cfg, Loops};
+use dream_ir::{FuncId, Function, Module, print, verify};
+use std::rc::Rc;
+use std::sync::Mutex;
+use std::time::Instant;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Change {
+    None,
+    Insts,
+    Cfg,
+}
+impl Change {
+    pub fn insts(changed: bool) -> Change {
+        if changed { Change::Insts } else { Change::None }
+    }
+    pub fn cfg(changed: bool) -> Change {
+        if changed { Change::Cfg } else { Change::None }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Pass {
+    pub name: &'static str,
+    pub run: fn(&mut Body) -> Change,
+}
+
+pub struct ModCx<'a> {
+    pub m: &'a Module,
+    pub opts: &'a Opts<'a>,
+    pub reference: Option<&'a Module>,
+    pub timing: Mutex<Timing>,
+}
+
+#[derive(Default)]
+struct Analyses {
+    cfg: Option<Rc<Cfg>>,
+    loops: Option<Rc<Loops>>,
+}
+
+pub struct Body<'a> {
+    pub f: Function,
+    pub id: FuncId,
+    pub cx: &'a ModCx<'a>,
+    an: Analyses,
+    epoch: u32,
+    ran: Vec<(&'static str, u32)>,
+    timing: Timing,
+}
+
+impl<'a> Body<'a> {
+    pub fn new(cx: &'a ModCx<'a>, id: FuncId, f: Function) -> Self {
+        Body { f, id, cx, an: Analyses::default(), epoch: 0, ran: vec![], timing: Timing::default() }
+    }
+
+    pub fn cfg(&mut self) -> Rc<Cfg> {
+        let f = &self.f;
+        self.an.cfg.get_or_insert_with(|| Rc::new(Cfg::compute(f))).clone()
+    }
+    pub fn loops(&mut self) -> Rc<Loops> {
+        if self.an.loops.is_none() {
+            let c = self.cfg();
+            self.an.loops = Some(Rc::new(Loops::compute(&self.f, &c)));
+        }
+        self.an.loops.clone().unwrap()
+    }
+
+    pub fn invalidate(&mut self, c: Change) {
+        if c == Change::None {
+            return;
+        }
+        self.epoch += 1;
+        if c == Change::Cfg {
+            self.an.cfg = None;
+            self.an.loops = None;
+        }
+    }
+
+    pub fn run_all(&mut self, passes: &[Pass]) {
+        passes.iter().for_each(|p| self.run(*p));
+    }
+
+    pub fn run(&mut self, p: Pass) {
+        let opts = self.cx.opts;
+        if self.ran.iter().any(|r| *r == (p.name, self.epoch)) || opts.skip.iter().any(|s| s == p.name) {
+            return;
+        }
+        let before = opts.validate.map(|_| self.f.clone());
+        let start = opts.time.then(|| (Instant::now(), self.f.live_insts()));
+        let ch = (p.run)(self);
+        if let Some((t, n)) = start {
+            self.timing.add(p.name, t.elapsed().as_nanos() as u64, n as u64, ch != Change::None);
+        }
+        self.invalidate(ch);
+        match self.ran.iter_mut().find(|r| r.0 == p.name) {
+            Some(r) => r.1 = self.epoch,
+            None => self.ran.push((p.name, self.epoch)),
+        }
+        if ch != Change::None {
+            self.after(p.name, before);
+        }
+    }
+
+    fn after(&mut self, pass: &str, before: Option<Function>) {
+        let opts = self.cx.opts;
+        let name = || &self.cx.m.decls[self.id].name;
+        let text = |f: &Function| print::function(Some(self.cx.m), name(), f);
+        if let Some(p) = &opts.print_after {
+            if (p == "all" || p.split(',').any(|n| n == pass)) && opts.print_func.as_ref().is_none_or(|n| name().contains(n.as_str())) {
+                eprintln!("; after {pass}\n{}", text(&self.f));
+            }
+        }
+        if opts.verify {
+            if let Err(e) = verify::function(self.cx.m, &self.f) {
+                panic!("pass `{pass}` broke @{}: {e}\n{}", name(), text(&self.f));
+            }
+        }
+        if let (Some(v), Some(b)) = (opts.validate, before) {
+            if let Err(e) = v(self.cx.reference.unwrap_or(self.cx.m), self.id, pass, &b, &self.f) {
+                panic!("pass `{pass}` miscompiled @{}: {e}\n; before\n{}\n; after\n{}", name(), text(&b), text(&self.f));
+            }
+        }
+    }
+
+    pub fn finish(self) -> Function {
+        if self.cx.opts.time {
+            self.cx.timing.lock().unwrap().merge(&self.timing);
+        }
+        self.f
+    }
+}
+
+pub fn run_functions(m: &mut Module, opts: &Opts, timing: &mut Timing, pipelines: &[&[Pass]]) {
+    let reference = opts.validate.map(|_| m.clone());
+    let n = m.bodies.len();
+    let bodies = std::mem::replace(&mut m.bodies, dream_base::IndexVec::from_raw((0..n).map(|_| None).collect()));
+    let bodies: Vec<Mutex<Option<Function>>> = bodies.raw.into_iter().map(Mutex::new).collect();
+    let cx = ModCx { m, opts, reference: reference.as_ref(), timing: Mutex::new(std::mem::take(timing)) };
+    par::par_for(n, 4, |i| {
+        let mut slot = bodies[i].lock().unwrap();
+        if let Some(f) = slot.take() {
+            let mut b = Body::new(&cx, FuncId(i as u32), f);
+            pipelines.iter().for_each(|p| b.run_all(p));
+            *slot = Some(b.finish());
+        }
+    });
+    *timing = cx.timing.into_inner().unwrap();
+    m.bodies.raw = bodies.into_iter().map(|b| b.into_inner().unwrap()).collect();
+}
+
+#[derive(Default, Debug, Clone)]
+pub struct Timing {
+    pub passes: FxHashMap<&'static str, PassTime>,
+}
+#[derive(Default, Debug, Clone, Copy)]
+pub struct PassTime {
+    pub ns: u64,
+    pub runs: u64,
+    pub changed: u64,
+    pub insts: u64,
+}
+impl Timing {
+    pub fn add(&mut self, name: &'static str, ns: u64, insts: u64, changed: bool) {
+        let e = self.passes.entry(name).or_default();
+        e.ns += ns;
+        e.runs += 1;
+        e.changed += changed as u64;
+        e.insts += insts;
+    }
+    pub fn merge(&mut self, o: &Timing) {
+        for (n, t) in &o.passes {
+            let e = self.passes.entry(n).or_default();
+            e.ns += t.ns;
+            e.runs += t.runs;
+            e.changed += t.changed;
+            e.insts += t.insts;
+        }
+    }
+    pub fn total_ns(&self) -> u64 {
+        self.passes.values().map(|p| p.ns).sum()
+    }
+}
+impl std::fmt::Display for Timing {
+    fn fmt(&self, o: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut v: Vec<_> = self.passes.iter().collect();
+        v.sort_by_key(|(n, t)| (std::cmp::Reverse(t.ns), **n));
+        writeln!(o, "{:<16} {:>10} {:>6} {:>9} {:>9} {:>12} {:>9}", "pass", "ms", "%", "runs", "changed", "insts", "ns/inst")?;
+        let total = self.total_ns().max(1);
+        for (n, t) in v {
+            let (pc, per) = (t.ns as f64 * 100.0 / total as f64, t.ns as f64 / t.insts.max(1) as f64);
+            writeln!(o, "{n:<16} {:>10.3} {pc:>6.1} {:>9} {:>9} {:>12} {per:>9.1}", t.ns as f64 / 1e6, t.runs, t.changed, t.insts)?;
+        }
+        writeln!(o, "{:<16} {:>10.3}", "total", total as f64 / 1e6)
+    }
+}

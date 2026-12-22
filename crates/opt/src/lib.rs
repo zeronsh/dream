@@ -1,0 +1,50 @@
+
+pub mod clone;
+pub mod pm;
+
+pub use pm::{Body, Change, ModCx, Pass, Timing};
+
+use dream_ir::{FuncId, Function, Module};
+
+pub type Validator<'a> = dyn Fn(&Module, FuncId, &str, &Function, &Function) -> Result<(), String> + Sync + 'a;
+
+pub struct Opts<'a> {
+    pub level: u8,
+    pub verify: bool,
+    pub print_after: Option<String>,
+    pub print_func: Option<String>,
+    pub time: bool,
+    pub skip: Vec<String>,
+    pub validate: Option<&'a Validator<'a>>,
+}
+
+impl Default for Opts<'_> {
+    fn default() -> Self {
+        Opts { level: 2, verify: cfg!(debug_assertions), print_after: None, print_func: None, time: false, skip: vec![], validate: None }
+    }
+}
+
+impl Opts<'_> {
+    pub fn from_env() -> Self {
+        let var = |n: &str| std::env::var(n).ok().filter(|s| !s.is_empty());
+        let mut o = Opts { print_after: var("DREAM_PRINT_AFTER"), print_func: var("DREAM_PRINT_FUNC"), ..Opts::default() };
+        o.skip = var("DREAM_SKIP_PASS").map_or(vec![], |s| s.split(',').map(str::to_owned).collect());
+        o.time = var("DREAM_TIME_PASSES").is_some();
+        o.verify |= var("DREAM_VERIFY").is_some();
+        o
+    }
+}
+
+#[derive(Default, Debug)]
+pub struct Stats {
+    pub timing: Timing,
+}
+
+pub fn optimize(m: &mut Module, opts: &Opts) -> Stats {
+    let mut stats = Stats::default();
+    if opts.level == 0 {
+        return stats;
+    }
+    pm::run_functions(m, opts, &mut stats.timing, &[&[]]);
+    stats
+}

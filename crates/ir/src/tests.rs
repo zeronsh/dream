@@ -106,3 +106,22 @@ fn verifier_rejects() {
 fn sizes() {
     assert!(std::mem::size_of::<Inst>() <= 24, "{}", std::mem::size_of::<Inst>());
 }
+
+#[test]
+fn compact_keeps_meaning_and_drops_the_dead() {
+    let mut m = parse::parse_module(SAMPLE).unwrap();
+    for f in m.bodies.iter_mut().flatten() {
+        f.compact();
+    }
+    verify::module(&m).unwrap();
+    let once = m.to_string();
+    for f in m.bodies.iter_mut().flatten() {
+        f.compact();
+    }
+    assert_eq!(once, m.to_string());
+    let mut m = parse::parse_module("func @f(v0: i64) -> i64 {\n slot s0 8 align 8\nb0:\n jump b2\nb1:\n v1 = slotaddr s0+0\n jump b2\nb2:\n ret v0\n}").unwrap();
+    let f = m.bodies[FuncId(0)].as_mut().unwrap();
+    f.compact();
+    assert_eq!((f.blocks.len(), f.insts.len(), f.slots.len()), (2, 0, 0));
+    verify::module(&m).unwrap();
+}
