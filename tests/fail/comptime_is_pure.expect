@@ -1,0 +1,8 @@
+error[E0300]: `stamp` needs the service `Clock`, which is not available here
+ --> tests/fail/comptime_is_pure.dream:7:27
+  |
+7 | const NOW: u64 = comptime stamp()
+  |                           ^^^^^
+  = `provide Clock = ..` before the call
+
+1 error; `dream explain E0300` tells more

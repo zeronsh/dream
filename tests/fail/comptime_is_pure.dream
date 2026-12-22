@@ -1,0 +1,11 @@
+comptime fn stamp() -> u64
+    needs Clock
+{
+    1
+}
+
+const NOW: u64 = comptime stamp()
+
+fn main() {
+    let x = NOW
+}
