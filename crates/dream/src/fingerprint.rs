@@ -61,3 +61,40 @@ pub fn record(store: &Store, key: Hash128, sources: &[Stamp], output: &Path) {
     put_stamp(&mut data, &Stamp { path: output.into(), state: FileState::of(output) });
     store.put(key, &data);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_build_is_current_until_something_it_looked_at_changes() {
+        let dir = std::env::temp_dir().join(format!("dream-fingerprint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let [source, absent, output] = ["source.dream", "absent.dream", "program"].map(|n| dir.join(n));
+        let write = |path: &Path, text: &str| std::fs::write(path, text).unwrap();
+        let id = Hash128(5, 6);
+        let current = || is_current(&Store::open(dir.join("store"), id), id);
+        let build = || {
+            let store = Store::open(dir.join("store"), id);
+            let stamps = [&source, &absent].map(|p| Stamp { path: p.clone(), state: FileState::of(p) });
+            record(&store, id, &stamps, &output);
+            store.commit().unwrap();
+        };
+        let changes: [&dyn Fn(); 5] = [&|| write(&source, "same"), &|| write(&source, "longer text"), &|| std::fs::remove_file(&source).unwrap(), &|| write(&absent, ""), &|| write(&output, "other")];
+        for change in changes {
+            let _ = std::fs::remove_dir_all(dir.join("store"));
+            let _ = std::fs::remove_file(&absent);
+            write(&source, "text");
+            write(&output, "program");
+            build();
+            assert!(!current(), "a source written just before the build could still change unnoticed");
+            std::thread::sleep(TIMESTAMP_GRANULARITY * 2);
+            build();
+            assert!(current());
+            change();
+            assert!(!current());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -1,0 +1,44 @@
+use crate::backend;
+use crate::cli::{Emit, Engine, Options};
+use crate::process;
+use crate::timing::Timings;
+use dream_base::SourceMap;
+use dream_ir::Module;
+use dream_link::{CodeRef, Program};
+use dream_store::Store;
+use std::path::Path;
+
+pub fn instruction_count(m: &Module) -> usize {
+    m.bodies.iter().flatten().flat_map(|f| f.blocks.iter()).map(|b| b.insts.len() + 1).sum()
+}
+
+pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings) {
+    if o.engine == Engine::Optimizing {
+        let before = instruction_count(module);
+        timings.phase("optimize", || dream_opt::optimize(module, &dream_opt::Opts::from_env()));
+        timings.work(before, "insts");
+    }
+    if o.emit.contains(&Emit::Ir) {
+        print!("{module}");
+    }
+}
+
+pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<(), String> {
+    let code = timings.phase("codegen", || backend::compile(module, o.engine, store))?;
+    timings.work(code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
+    let refs: Vec<_> = code.iter().map(|c| c.as_ref().map(CodeRef::from)).collect();
+    let options = dream_link::Options { symbols: !o.strip, debug_info: o.debug_info.unwrap_or(o.engine != Engine::Optimizing) && !o.strip };
+    let image = timings.phase("link", || dream_link::link(&Program { module, code: &refs, sources }, options)).map_err(|e| e.to_string())?;
+    timings.work(image.len(), "bytes");
+    let cannot_write = |e: std::io::Error| format!("cannot write {}: {e}", output.display());
+    timings.phase("write", || {
+        if let Some(directory) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(directory)?;
+        }
+        dream_link::write_executable(output, &image)
+    }).map_err(cannot_write)?;
+    if o.emit.contains(&Emit::Asm) {
+        print!("{}", process::disassemble(output)?);
+    }
+    Ok(())
+}

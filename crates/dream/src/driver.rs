@@ -1,7 +1,7 @@
 use crate::cli::{Cache, Command, Emit, Options};
 use crate::modules::{FileState, Loaded, Loader, Stamp};
 use crate::timing::Timings;
-use crate::{EXIT_FAILURE, diagnostics, fingerprint, process};
+use crate::{EXIT_FAILURE, bench, diagnostics, fingerprint, process};
 use dream_store::Store;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -76,6 +76,7 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
         eprint!("{}", timings.table());
     }
     match (result?, o.command) {
+        (Built::Program(program), Command::Bench) => bench::run(&program, &o.program_args),
         (Built::Program(program), Command::Run | Command::Test) => Err(process::replace_with(&program, &o.program_args)),
         (Built::Nothing, _) => Ok(ExitCode::from(EXIT_FAILURE)),
         _ => Ok(ExitCode::SUCCESS),

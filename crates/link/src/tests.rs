@@ -293,3 +293,13 @@ fn rewrites_outputs_in_place_unless_shared_or_running() {
     assert_eq!(std::fs::read(&path).unwrap(), b"new");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn special_files_are_never_removed() {
+    let path = std::env::temp_dir().join(format!("dream-link-socket-{}", std::process::id()));
+    let socket = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    assert!(write_executable(&path, b"image").is_err());
+    assert!(path.exists());
+    drop(socket);
+    std::fs::remove_file(&path).unwrap();
+}

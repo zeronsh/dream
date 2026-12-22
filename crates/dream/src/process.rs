@@ -7,8 +7,14 @@ fn with_directory(program: &Path) -> PathBuf {
     if program.components().count() == 1 { Path::new(".").join(program) } else { program.into() }
 }
 
+pub fn command(program: &Path, args: &[OsString]) -> Command {
+    let mut command = Command::new(with_directory(program));
+    command.args(args);
+    command
+}
+
 pub fn replace_with(program: &Path, args: &[OsString]) -> String {
-    let error = Command::new(with_directory(program)).args(args).exec();
+    let error = command(program, args).exec();
     format!("cannot run {}: {error}", program.display())
 }
 
@@ -20,7 +26,7 @@ pub fn disassemble(program: &Path) -> Result<String, String> {
 }
 
 pub fn run_once(program: &Path, args: &[OsString]) -> Result<ExitCode, String> {
-    let status = Command::new(with_directory(program)).args(args).status();
+    let status = command(program, args).status();
     std::fs::remove_file(program).map_err(|e| format!("cannot remove {}: {e}", program.display()))?;
     let status = status.map_err(|e| format!("cannot run {}: {e}", program.display()))?;
     Ok(ExitCode::from(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)) as u8))

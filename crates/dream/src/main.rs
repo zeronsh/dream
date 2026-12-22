@@ -1,8 +1,10 @@
 mod backend;
+mod bench;
 mod cli;
 mod diagnostics;
 mod driver;
 mod fingerprint;
+mod generate;
 mod interpret;
 mod ir_command;
 mod memory;

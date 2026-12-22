@@ -12,9 +12,11 @@ pub fn write_executable(path: &Path, image: &[u8]) -> Result<()> {
     if let Some(file) = reusable(path) {
         return rewrite(&file, image);
     }
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
-        _ => {}
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if !m.is_file() && !m.is_symlink() => return OpenOptions::new().write(true).open(path)?.write_all(image),
+        Ok(_) => std::fs::remove_file(path)?,
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
     OpenOptions::new().write(true).create_new(true).mode(0o755).open(path)?.write_all(image)
 }
