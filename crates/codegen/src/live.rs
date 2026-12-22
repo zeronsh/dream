@@ -7,6 +7,8 @@ pub const CALL: u32 = 2_000;
 pub const NEVER: u32 = u32::MAX;
 const MOST_CARRIED: u32 = 256;
 
+const MOST_WAITING_CONSTANTS: usize = 1 << 25;
+
 #[derive(Clone, Copy, Debug)]
 pub struct LiveIn {
     pub v: VReg,
@@ -101,9 +103,14 @@ impl Live {
         let mut pairs: Vec<(MBlock, VReg)> = vec![];
         let mut work = vec![];
         let mut start = vec![0u32; nb + 1];
+        let constants = (0..nv).filter(|i| f.vregs[VReg(*i as u32)].is_remat()).count();
+        let too_many = constants.saturating_mul(nb) > MOST_WAITING_CONSTANTS;
         for i in 0..nv {
             let v = VReg(i as u32);
             let d = def_block[i];
+            if too_many && f.vregs[v].is_remat() {
+                continue;
+            }
             for &b in &grouped[count[i] as usize..count[i + 1] as usize] {
                 if b != d && mark[b.0 as usize] != v {
                     mark[b.0 as usize] = v;
