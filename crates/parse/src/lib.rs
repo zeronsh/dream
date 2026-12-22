@@ -1,3 +1,4 @@
+pub mod comments;
 pub mod dump;
 mod expr;
 mod foreign;
@@ -9,6 +10,7 @@ mod scan;
 #[cfg(test)]
 mod tests;
 mod ty;
+pub mod word;
 
 use dream_ast::*;
 use dream_base::{Diag, FileId, List, SourceFile, Span, Symbol, sym};

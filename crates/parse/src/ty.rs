@@ -28,8 +28,8 @@ impl Parser<'_> {
                 self.bump();
                 TyKind::Infer
             }
-            Ident if self.cur.val == sym::ONCE.0 && self.nth(1).kind == KwFn => self.fn_ty()?,
-            Ident if self.cur.val == sym::VIEW.0 && matches!(self.nth(1).kind, Ident | LBracket | LParen | GroupOpen) => {
+            Ident if self.cur.val == word::ONCE.0 && self.nth(1).kind == KwFn => self.fn_ty()?,
+            Ident if self.cur.val == word::VIEW.0 && matches!(self.nth(1).kind, Ident | LBracket | LParen | GroupOpen) => {
                 self.bump();
                 let s = self.span();
                 let kind = self.ty_kind()?;
@@ -85,7 +85,7 @@ impl Parser<'_> {
     fn fn_ty(&mut self) -> R<TyKind> {
         let kind = if self.eat(KwMove) {
             FnTyKind::Owned
-        } else if self.eat_word(sym::ONCE) {
+        } else if self.eat_word(word::ONCE) {
             FnTyKind::Once
         } else {
             FnTyKind::Many

@@ -1,4 +1,4 @@
-use crate::gaps::{Comment, comments};
+use dream_parse::comments::{Comment, comments};
 use crate::plan::{Group, Kind, NEVER, NONE, Plan, ROOT, Region, flag};
 use dream_ast::TokenKind::*;
 use dream_ast::{Token, TokenKind};

@@ -1119,7 +1119,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
                     nesting.pop();
                 }
                 let plain = t.kind != TokenKind::Ident || matches!(t.sym(), sym::SELF_VALUE | sym::SELF_TYPE | sym::UNDERSCORE | sym::RESULT | sym::OLD);
-                let word = !t.kind.is_open() && matches!(t.sym(), sym::ONCE | sym::VIEW | sym::LINEAR | sym::TEST | sym::LAW | sym::BY | sym::ANY | sym::EXPECT);
+                let word = !t.kind.is_open() && dream_parse::word::ALL.contains(&t.sym());
                 let contextual = word && i + 1 < end && matches!(toks[i + 1].kind, TokenKind::Ident | TokenKind::KwFn | TokenKind::Str | TokenKind::KwStruct | TokenKind::LBracket | TokenKind::Dollar);
                 let member = i > range.start as usize && toks[i - 1].kind == TokenKind::Dot;
                 out.push(if plain || contextual || member { Op::Token(t) } else { Op::Name(t) });

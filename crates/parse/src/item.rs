@@ -77,9 +77,9 @@ impl Parser<'_> {
             KwConst | KwUse | KwType | KwMacro => next() == Ident,
             KwComptime => next() == KwFn,
             Ident => match t.sym() {
-                sym::LINEAR => next() == KwStruct,
-                sym::TEST => next() == Str,
-                sym::LAW => next() == Ident && self.token_at(i + 2).kind == LBrace,
+                word::LINEAR => next() == KwStruct,
+                word::TEST => next() == Str,
+                word::LAW => next() == Ident && self.token_at(i + 2).kind == LBrace,
                 _ => false,
             },
             _ => false,
@@ -137,7 +137,7 @@ impl Parser<'_> {
             }
             KwMacro => self.func(FnFlavor::Macro),
             KwStruct => self.strukt(false),
-            Ident if t.sym() == sym::LINEAR && self.nth(1).kind == KwStruct => {
+            Ident if t.sym() == word::LINEAR && self.nth(1).kind == KwStruct => {
                 self.bump();
                 self.strukt(true)
             }
@@ -199,12 +199,12 @@ impl Parser<'_> {
                 let u = self.use_tree()?;
                 Ok((u.alias, ItemKind::Use(u)))
             }
-            Ident if t.sym() == sym::LAW => {
+            Ident if t.sym() == word::LAW => {
                 self.bump();
                 let name = self.ident()?;
                 self.law(name)
             }
-            Ident if t.sym() == sym::TEST && self.nth(1).kind == Str => {
+            Ident if t.sym() == word::TEST && self.nth(1).kind == Str => {
                 self.bump();
                 let n = self.bump();
                 let body = if self.can_skip_body() { self.skip_body() } else { self.block()? };
@@ -521,7 +521,7 @@ impl Parser<'_> {
         self.expect(LBrace)?;
         let mut params = vec![];
         let body = self.within(true, |p| {
-            while p.at_word(sym::ANY) && p.nth(1).kind == Ident {
+            while p.at_word(word::ANY) && p.nth(1).kind == Ident {
                 p.bump();
                 loop {
                     let name = p.ident()?;

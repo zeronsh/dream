@@ -912,25 +912,25 @@ impl Parser<'_> {
                     self.assert_macro();
                 }
                 let cond = self.expr()?;
-                let by = if self.eat_word(sym::BY) { self.expr()? } else { ExprId::NONE };
+                let by = if self.eat_word(word::BY) { self.expr()? } else { ExprId::NONE };
                 StmtKind::Assert { cond, by }
             }
             KwAssume => {
                 self.bump();
                 StmtKind::Assume(self.expr()?)
             }
-            Ident if t.sym() == sym::EXPECT && !self.nth(1).nl && !matches!(self.nth(1).kind, Dot | Eq | LParen | RBrace | Comma) => {
+            Ident if t.sym() == word::EXPECT && !self.nth(1).nl && !matches!(self.nth(1).kind, Dot | Eq | LParen | RBrace | Comma) => {
                 self.bump();
                 StmtKind::Expect(self.expr()?)
             }
-            Ident if t.sym() == sym::EXPECT && self.nth(1).kind == LParen && self.nth(1).ws => {
+            Ident if t.sym() == word::EXPECT && self.nth(1).kind == LParen && self.nth(1).ws => {
                 self.bump();
                 StmtKind::Expect(self.expr()?)
             }
             k if ((k < Ident || matches!(k, At | Ident)) && self.at_item()) => StmtKind::Item(self.item()?),
             _ => {
                 let e = self.expr()?;
-                if self.in_law && self.eat_word(sym::BY) { StmtKind::Step { goal: e, by: self.expr()? } } else { StmtKind::Expr(e) }
+                if self.in_law && self.eat_word(word::BY) { StmtKind::Step { goal: e, by: self.expr()? } } else { StmtKind::Expr(e) }
             }
         };
         Ok(Stmt { kind, span: self.spanning(s) })

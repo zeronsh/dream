@@ -1,4 +1,5 @@
 pub struct Comment<'a> {
+    pub at: usize,
     pub text: &'a str,
     pub own_line: bool,
     pub blank_before: bool,
@@ -42,7 +43,7 @@ pub fn comments<'a>(gap: &'a str, out: &mut Vec<Comment<'a>>) -> usize {
         }
         let start = i;
         i = if b.get(i + 1) == Some(&b'/') { b[i..].iter().position(|c| *c == b'\n').map_or(b.len(), |n| i + n) } else { block_comment_end(b, i) };
-        out.push(Comment { text: gap[start..i].trim_end(), own_line: newlines > 0, blank_before: newlines > 1 });
+        out.push(Comment { at: start, text: gap[start..i].trim_end(), own_line: newlines > 0, blank_before: newlines > 1 });
         newlines = 0;
     }
     newlines

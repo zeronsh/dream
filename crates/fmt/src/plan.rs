@@ -1,4 +1,4 @@
-use crate::gaps::comments;
+use dream_parse::comments::comments;
 use crate::roles::{Role, Roles, Tokens, spaced};
 use dream_ast::TokenKind::*;
 use dream_ast::*;

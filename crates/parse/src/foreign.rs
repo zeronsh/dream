@@ -496,7 +496,7 @@ impl Parser<'_> {
         if !follows {
             if matches!(c.kind, Comma | RParen | RBrace | Eq) || c.nl {
                 self.mention(Diag::error(SIGNATURE, name.span, format!("the type of `{0}` is missing: write `{0}: Type`", name.sym)));
-                return Ok(TyId::NONE);
+                return Ok(self.ast.tys.push(Ty { kind: TyKind::Error, span: name.span }));
             }
             return self.unexpected("`:` and a type");
         }
@@ -510,7 +510,7 @@ impl Parser<'_> {
         if c.kind == Ident && is_type(name.sym.as_str()) && !is_type(c.sym().as_str()) {
             self.bump();
             self.mention(Diag::error(SIGNATURE, name.span, format!("the name of a {what} comes first: `{}: {}`", c.sym(), name.sym)).replace(name.span.to(c.span()), format!("{}: {}", c.sym(), name.sym)));
-            return Ok(TyId::NONE);
+            return Ok(self.ast.tys.push(Ty { kind: TyKind::Error, span: name.span }));
         }
         self.mention(Diag::error(SIGNATURE, c.span(), format!("a `:` goes between a {what} and its type")).insert_after(name.span, ":"));
         self.ty()

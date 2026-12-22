@@ -498,6 +498,8 @@ impl Lexer<'_> {
                     None => {
                         self.i = self.n;
                         self.err(s, "E0003", "this raw string is never closed");
+                        let y = Symbol::intern(&self.src[st..]);
+                        self.push(Str, s, y);
                     }
                 }
                 true
