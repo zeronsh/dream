@@ -81,6 +81,7 @@ pub struct Shared {
 
 pub struct Cx<'a> {
     pub p: &'a Program,
+    pub bodies: &'a dyn Bodies,
     pub sources: &'a SourceMap,
     pub opts: Opts,
     pub lang: LangIds,
@@ -107,7 +108,7 @@ pub enum Word {
 }
 
 impl<'a> Cx<'a> {
-    pub fn new(p: &'a Program, sources: &'a SourceMap, opts: Opts) -> Cx<'a> {
+    pub fn new(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts) -> Cx<'a> {
         let mut handlers = BitSet::default();
         for i in p.impls.values() {
             if let (ImplOf::Service(..), TyKind::Adt(d, _)) = (i.of, i.ty.kind()) {
@@ -118,17 +119,18 @@ impl<'a> Cx<'a> {
             layouts: Default::default(),
             lazy: Default::default(),
             handlers,
-            infos: (0..p.bodies.len()).map(|_| std::sync::OnceLock::new()).collect(),
+            infos: (0..p.defs.len()).map(|_| std::sync::OnceLock::new()).collect(),
             images: Mutex::default(),
         };
-        Cx::with(p, sources, opts, LangIds::load(p), Arc::new(shared))
+        Cx::with(p, bodies, sources, opts, LangIds::load(p), Arc::new(shared))
     }
     pub fn child(cx: &Cx<'a>) -> Cx<'a> {
-        Cx::with(cx.p, cx.sources, cx.opts, cx.lang, cx.shared.clone())
+        Cx::with(cx.p, cx.bodies, cx.sources, cx.opts, cx.lang, cx.shared.clone())
     }
-    fn with(p: &'a Program, sources: &'a SourceMap, opts: Opts, lang: LangIds, shared: Arc<Shared>) -> Cx<'a> {
+    fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, shared: Arc<Shared>) -> Cx<'a> {
         Cx {
             p,
+            bodies,
             sources,
             opts,
             lang,
@@ -243,7 +245,7 @@ impl<'a> Cx<'a> {
         self.table.read().unwrap().len()
     }
     pub fn info(&self, d: DefId) -> &crate::scan::Info {
-        self.shared.infos[d.0 as usize].get_or_init(|| crate::scan::scan(self.p, d))
+        self.shared.infos[d.0 as usize].get_or_init(|| crate::scan::scan(self.p, self.bodies, d))
     }
 
     pub fn layout(&self, ty: Ty) -> Lay {
@@ -272,7 +274,7 @@ impl<'a> Cx<'a> {
         known.unwrap_or_else(|| self.keep_machine(ty, crate::machine::build(self, ty)))
     }
     pub fn tests(&self) -> Vec<DefId> {
-        self.p.tests.iter().copied().filter(|t| self.p.body(*t).is_some()).collect()
+        self.p.tests.iter().copied().filter(|t| self.bodies.body(*t).is_some()).collect()
     }
     pub fn place_of(&self, span: Span) -> String {
         self.sources.loc(span.lo).map_or(String::new(), |l| format!("{}:{}", l.file.path.display(), l.line))
@@ -354,7 +356,7 @@ impl<'a> Cx<'a> {
         structure(ty, &fields)
     }
     pub fn closure_fields(&self, d: DefId, id: u32, args: Tys) -> Vec<Ty> {
-        let c = &self.p.body(d).unwrap().closures[ClosureId(id)];
+        let c = &self.bodies.body(d).unwrap().closures[ClosureId(id)];
         let n = self.generic_count(d);
         let mut out: Vec<Ty> = c.captures.iter().map(|c| self.capture_type(c, args)).collect();
         out.extend(args[n..].iter().map(|h| if self.layout(*h).zero() { Ty::UNIT } else { Ty::mut_ref(*h) }));
@@ -424,7 +426,7 @@ impl<'a> Cx<'a> {
             }
             TyKind::Opaque(d, a) => {
                 let a = self.mono_list(a, args);
-                match self.p.opaque.get(&d).and_then(|o| o.hidden) {
+                match self.bodies.hidden(d) {
                     Some(h) => self.mono(h, a),
                     None => Ty::new(TyKind::Opaque(d, a)),
                 }
@@ -491,7 +493,7 @@ impl<'a> Cx<'a> {
         for (name, m) in &self.p.services[&sd].methods {
             match self.p.impls[&im].methods.get(name) {
                 Some(d) => add(*d, iargs, false),
-                None if self.p.body(*m).is_some() => add(*m, sargs, true),
+                None if self.bodies.body(*m).is_some() => add(*m, sargs, true),
                 None => {}
             }
         }

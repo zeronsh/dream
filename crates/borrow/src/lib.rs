@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub struct Borrow<'p> {
     id: u64,
     program: &'p Program,
-    flows: Flows,
+    flows: Flows<'p>,
 }
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -39,10 +39,13 @@ thread_local! {
 
 impl<'p> Borrow<'p> {
     pub fn new(program: &'p Program) -> Self {
-        Borrow { id: NEXT.fetch_add(1, Ordering::Relaxed), program, flows: Flows::new(program) }
+        Borrow::with(program, program)
+    }
+    pub fn with(program: &'p Program, bodies: &'p dyn Bodies) -> Self {
+        Borrow { id: NEXT.fetch_add(1, Ordering::Relaxed), program, flows: Flows::new(program, bodies) }
     }
     pub fn check(&self, def: DefId) -> Checked {
-        let Some(body) = self.program.body(def) else { return Checked::default() };
+        let Some(body) = self.flows.bodies.body(def) else { return Checked::default() };
         SHARED.with_borrow_mut(|(owner, shared)| {
             if *owner != self.id {
                 *owner = self.id;
@@ -53,8 +56,10 @@ impl<'p> Borrow<'p> {
         })
     }
     pub fn check_all(&self) -> Vec<Diag> {
-        let n = self.program.bodies.len();
-        let mut out: Vec<Vec<Diag>> = par_map(n, 16, |i| self.check(DefId(i as u32)).diags);
+        self.check_each(&(0..self.program.bodies.len()).map(|i| DefId(i as u32)).collect::<Vec<_>>())
+    }
+    pub fn check_each(&self, defs: &[DefId]) -> Vec<Diag> {
+        let mut out: Vec<Vec<Diag>> = par_map(defs.len(), 16, |i| self.check(defs[i]).diags);
         SHARED.with_borrow_mut(|s| s.0 = 0);
         out.iter_mut().flat_map(std::mem::take).collect()
     }
@@ -70,7 +75,7 @@ struct Outcome {
     pinned: bool,
 }
 
-fn check_body(p: &Program, flows: &Flows, s: &mut Shared, def: DefId, b: &Body) -> Outcome {
+fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body) -> Outcome {
     if p.fns.get(&def).is_some_and(|f| f.flavor == FnFlavor::Ghost) || p.defs[def].kind == DefKind::Law {
         return Outcome::default();
     }

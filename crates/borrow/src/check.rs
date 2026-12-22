@@ -90,7 +90,7 @@ pub struct Shared {
 
 pub struct Checker<'a> {
     pub p: &'a Program,
-    pub flows: &'a Flows,
+    pub flows: &'a Flows<'a>,
     pub b: &'a Body,
     pub def: DefId,
     pub sig: Option<&'a FnSig>,
@@ -127,7 +127,7 @@ pub struct Checker<'a> {
 const NOT_A_PARAM: u8 = u8::MAX;
 
 impl<'a> Checker<'a> {
-    pub fn new(p: &'a Program, flows: &'a Flows, s: &'a mut Shared, def: DefId, b: &'a Body) -> Self {
+    pub fn new(p: &'a Program, flows: &'a Flows<'a>, s: &'a mut Shared, def: DefId, b: &'a Body) -> Self {
         let n = b.locals.len();
         s.state.reset(n);
         s.sets.clear();

@@ -300,6 +300,19 @@ pub struct Assumption {
     pub owner: DefId,
 }
 
+pub trait Bodies: Sync {
+    fn body(&self, d: DefId) -> Option<&Body>;
+    fn hidden(&self, d: DefId) -> Option<Ty>;
+}
+impl Bodies for Program {
+    fn body(&self, d: DefId) -> Option<&Body> {
+        Program::body(self, d)
+    }
+    fn hidden(&self, d: DefId) -> Option<Ty> {
+        self.opaque.get(&d).and_then(|o| o.hidden)
+    }
+}
+
 impl Program {
     pub fn path(&self, d: DefId) -> String {
         let mut parts = vec![];

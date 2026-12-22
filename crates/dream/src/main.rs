@@ -6,6 +6,7 @@ mod driver;
 mod fingerprint;
 mod format;
 mod generate;
+mod incremental;
 mod interpret;
 mod ir_command;
 mod memory;

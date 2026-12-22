@@ -20,12 +20,16 @@ pub use cx::Opts;
 use cx::{Cx, InstKey, Part};
 use dream_base::{Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;
-use dream_thir::{DefId, Program};
+use dream_thir::{Bodies, DefId, Program};
 use entry::Compiled;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub fn lower(p: &Program, sources: &SourceMap, opts: Opts) -> (Module, Vec<Diag>) {
-    let cx = Cx::new(p, sources, opts);
+    lower_with(p, p, sources, opts)
+}
+
+pub fn lower_with(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: Opts) -> (Module, Vec<Diag>) {
+    let cx = Cx::new(p, bodies, sources, opts);
     let part = if opts.tests { Part::TestEntry } else { Part::Entry };
     if !opts.tests && p.main.is_none() {
         return (Module::default(), vec![Diag::error("E0904", dream_base::Span::NONE, "the program has no `main` function")]);

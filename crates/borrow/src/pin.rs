@@ -9,11 +9,11 @@ thread_local! {
     static OPEN: RefCell<Vec<DefId>> = const { RefCell::new(vec![]) };
 }
 
-pub fn generator_is_pinned(p: &Program, flows: &Flows, f: DefId) -> bool {
+pub fn generator_is_pinned(p: &Program, flows: &Flows<'_>, f: DefId) -> bool {
     if let Some(known) = flows.pinned(f) {
         return known;
     }
-    let Some(body) = p.body(f) else { return true };
+    let Some(body) = flows.bodies.body(f) else { return true };
     if OPEN.with_borrow(|o| o.contains(&f)) {
         return true;
     }
@@ -34,7 +34,7 @@ impl Checker<'_> {
         !t.any(&mut |x| match x.kind() {
             TyKind::Opaque(f, args) => match self.p.sig(f).generator {
                 Some(_) => generator_is_pinned(self.p, self.flows, f),
-                None => self.p.opaque.get(&f).and_then(|o| o.hidden).is_none_or(|h| !self.can_move_running(h.subst(args))),
+                None => self.flows.bodies.hidden(f).is_none_or(|h| !self.can_move_running(h.subst(args))),
             },
             TyKind::Param(..) => self.is_iterator_param(x),
             _ => false,

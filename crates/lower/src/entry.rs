@@ -70,7 +70,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn function(&mut self, key: InstKey) {
         let env = self.handler_params();
-        if self.cx.p.body(key.def).is_none() {
+        if self.cx.bodies.body(key.def).is_none() {
             return self.unsupported(&format!("calling `{}`, which has no checked body,", self.cx.p.path(key.def)));
         }
         self.fr = self.new_frame(key.def, key.args, env, 0, 0);

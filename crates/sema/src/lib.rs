@@ -5,6 +5,7 @@ mod headers;
 mod infer;
 pub mod print;
 pub mod resolve;
+mod session;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -12,6 +13,7 @@ mod types;
 mod verify;
 
 use cx::Cx;
+pub use session::Session;
 use dream_ast::Ast;
 use dream_base::{BitSet, Diag, SourceMap, sym};
 use dream_thir::*;
@@ -24,15 +26,21 @@ pub struct Options {
 }
 
 pub fn check(asts: &[Ast], sm: &SourceMap, opts: Options) -> (Program, Vec<Diag>) {
-    let (mut cx, mut diags) = collect::Collector::new(asts, sm).run();
-    cx.build_headers(&mut diags);
-    find_main(&mut cx, asts, &mut diags);
+    let (mut cx, mut diags) = headers(asts, sm);
     check_bodies(&mut cx, asts, opts, &mut diags);
     if opts.hashes {
         hash_defs(&mut cx);
     }
     diags.sort_by_key(|d| (d.span, d.code));
     (cx.p, once_per_file(diags, sm))
+}
+
+fn headers<'a>(asts: &'a [Ast], sm: &'a SourceMap) -> (Cx<'a>, Vec<Diag>) {
+    let (mut cx, mut diags) = collect::Collector::new(asts, sm).run();
+    cx.build_headers(&mut diags);
+    find_main(&mut cx, asts, &mut diags);
+    cx.late_bodies.resize_with(cx.p.defs.len(), Default::default);
+    (cx, diags)
 }
 
 fn once_per_file(diags: Vec<Diag>, sm: &SourceMap) -> Vec<Diag> {
@@ -106,7 +114,6 @@ fn start_handlers(cx: &Cx, mut wanted: Vec<Ty>, seen: &mut BitSet, work: &mut Ve
 
 fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<Diag>) {
     let n = cx.p.defs.len();
-    cx.late_bodies.resize_with(n, Default::default);
     let mut seen = BitSet::new(n);
     let mut work: Vec<DefId> = vec![];
     let std = cx.std_root();

@@ -144,8 +144,8 @@ struct Scan<'a> {
     info: Info,
 }
 
-pub fn scan(p: &Program, d: DefId) -> Info {
-    let Some(b) = p.body(d) else { return Info::default() };
+pub fn scan(p: &Program, bodies: &dyn Bodies, d: DefId) -> Info {
+    let Some(b) = bodies.body(d) else { return Info::default() };
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let writer = p.lang.get("Fmt.write").unwrap_or(DefId::NONE);
     let mut s = Scan { b, needs, program: p, writer, provides: vec![], info: Info { closure_env: vec![vec![]; b.closures.len()], ..Info::default() } };

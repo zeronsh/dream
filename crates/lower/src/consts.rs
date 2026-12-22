@@ -254,7 +254,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         {
             return Place::Val(Vals::of(&[self.b.iconst(l.comps[0].ty, v as i64)]));
         }
-        if let Some(b) = self.cx.p.body(d) {
+        if let Some(b) = self.cx.bodies.body(d) {
             let e = b.value.0;
             match b.exprs[e].kind {
                 ExprKind::Float(f) => return Place::Val(Vals::of(&[self.b.fconst(l.comps[0].ty, crate::pat::float_bits(l.comps[0].ty, f64::from_bits(f)))])),
@@ -472,7 +472,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
 impl Cx<'_> {
     pub fn fold_const(&self, d: DefId, args: Tys, depth: u32) -> Option<i128> {
-        let b = self.p.body(d)?;
+        let b = self.bodies.body(d)?;
         self.fold(b, b.value.0, args, depth + 1)
     }
     pub fn fold(&self, b: &Body, e: ExprId, args: Tys, depth: u32) -> Option<i128> {

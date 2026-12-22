@@ -119,7 +119,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if l.zero() {
                 return Self::unit();
             }
-            if self.cx.p.body(def).is_none() {
+            if self.cx.bodies.body(def).is_none() {
                 self.unsupported(&format!("checking `{}` at run time", self.cx.p.path(def)));
                 return self.dead_place(l);
             }
@@ -248,7 +248,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     fn should_splice(&self, def: DefId, ops: &[Operand]) -> bool {
         let sig = self.cx.p.sig(def);
-        if !self.cx.opts.inline || self.cx.p.body(def).is_none() || sig.inline == InlineHint::Never || sig.cold || self.splices > MAX_SPLICES {
+        if !self.cx.opts.inline || self.cx.bodies.body(def).is_none() || sig.inline == InlineHint::Never || sig.cold || self.splices > MAX_SPLICES {
             return false;
         }
         if self.active.len() >= MAX_DEPTH || self.active.iter().filter(|d| **d == def).count() > 1 {
@@ -257,7 +257,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let info = self.cx.info(def);
         if !sig.fails.is_empty() {
             let homeless = |p: &LocalId, o: &Operand| o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..)) && info.pinned.contains(p.0 as usize);
-            if self.cx.p.body(def).is_some_and(|b| b.params.iter().zip(ops).any(|(p, o)| homeless(p, o))) {
+            if self.cx.bodies.body(def).is_some_and(|b| b.params.iter().zip(ops).any(|(p, o)| homeless(p, o))) {
                 return false;
             }
         }
@@ -272,7 +272,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn new_frame(&mut self, def: DefId, args: Tys, env: u32, ret: usize, fail: usize) -> usize {
-        let body: &'a Body = self.cx.p.body(def).expect("function without a body");
+        let body: &'a Body = self.cx.bodies.body(def).expect("function without a body");
         let info = self.cx.info(def);
         self.frames.push(Frame { def, body, info, args, binds: vec![None; body.locals.len()], mono: FxHashMap::default(), env, ret, fail, out: fail, yields: None });
         self.frames.len() - 1
@@ -592,7 +592,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn open_closure(&mut self, d: DefId, id: u32, args: Tys, env: Place, el: Lay) {
-        let c = &self.cx.p.body(d).unwrap().closures[ClosureId(id)];
+        let c = &self.cx.bodies.body(d).unwrap().closures[ClosureId(id)];
         for (i, cap) in c.captures.iter().enumerate() {
             let (p, fl) = self.field(env, el, i as u32);
             let t = self.cx.mono(cap.ty, args);

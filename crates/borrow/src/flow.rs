@@ -525,13 +525,14 @@ pub fn bits(mut m: u64) -> impl Iterator<Item = usize> {
     })
 }
 
-pub struct Flows {
+pub struct Flows<'p> {
+    pub bodies: &'p dyn Bodies,
     of_def: Vec<OnceLock<Box<Flow>>>,
     pinned: Vec<OnceLock<bool>>,
 }
-impl Flows {
-    pub fn new(p: &Program) -> Flows {
-        Flows { of_def: (0..p.defs.len()).map(|_| OnceLock::new()).collect(), pinned: (0..p.defs.len()).map(|_| OnceLock::new()).collect() }
+impl<'p> Flows<'p> {
+    pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
+        Flows { bodies, of_def: (0..p.defs.len()).map(|_| OnceLock::new()).collect(), pinned: (0..p.defs.len()).map(|_| OnceLock::new()).collect() }
     }
     pub fn pinned(&self, d: DefId) -> Option<bool> {
         self.pinned[d.0 as usize].get().copied()

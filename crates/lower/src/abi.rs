@@ -138,7 +138,7 @@ pub fn flat_errors(cx: &Cx, fails: &[Ty], args: Tys) -> Vec<Ty> {
 pub fn closure_errors(cx: &Cx, t: Ty) -> Vec<Ty> {
     match t.kind() {
         TyKind::Closure(d, id, args) if d.is_some() => {
-            let mut v = flat_errors(cx, &cx.p.body(d).unwrap().closures[ClosureId(id)].fails, args);
+            let mut v = flat_errors(cx, &cx.bodies.body(d).unwrap().closures[ClosureId(id)].fails, args);
             v.extend(transparent_errors(cx, d, args));
             v
         }
@@ -166,7 +166,7 @@ pub fn fn_errors(cx: &Cx, d: DefId, args: Tys) -> Vec<Ty> {
 }
 
 pub fn closure_param_type(cx: &Cx, d: DefId, p: &ClosureParam, args: Tys) -> Ty {
-    cx.mono(cx.p.body(d).unwrap().locals[p.local].ty, args)
+    cx.mono(cx.bodies.body(d).unwrap().locals[p.local].ty, args)
 }
 
 pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
@@ -195,14 +195,14 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         }
         Part::Closure(id) => {
             let env = Ty::new(TyKind::Closure(k.def, id, k.args));
-            let c = &cx.p.body(k.def).unwrap().closures[ClosureId(id)];
+            let c = &cx.bodies.body(k.def).unwrap().closures[ClosureId(id)];
             let mut params = vec![(Mode::Read, env, false)];
             params.extend(c.params.iter().map(|p| (p.mode, closure_param_type(cx, k.def, p, k.args), false)));
             let attrs = FuncAttrs { inline: Inline::Auto, ..FuncAttrs::default() };
             build(cx, Shape { params: &params, ret: cx.mono(c.ret, k.args), errs: Ty::error_set(&closure_errors(cx, env)), needs: &[] }, attrs)
         }
         Part::OwnedCode(id) => {
-            let c = &cx.p.body(k.def).unwrap().closures[ClosureId(id)];
+            let c = &cx.bodies.body(k.def).unwrap().closures[ClosureId(id)];
             let params: Vec<_> = c.params.iter().map(|p| (p.mode, closure_param_type(cx, k.def, p, k.args))).collect();
             owned(cx, &params, cx.mono(c.ret, k.args), &flat_errors(cx, &c.fails, k.args))
         }
