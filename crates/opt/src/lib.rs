@@ -43,9 +43,17 @@ pub struct Opts<'a> {
     pub validate: Option<&'a Validator<'a>>,
 }
 
+pub fn checks_itself() -> bool {
+    static ANSWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ANSWER.get_or_init(|| match std::env::var("DREAM_VERIFY").as_deref() {
+        Err(_) | Ok("") => cfg!(debug_assertions),
+        Ok(v) => v != "0",
+    })
+}
+
 impl Default for Opts<'_> {
     fn default() -> Self {
-        Opts { level: 2, cpu: Cpu::baseline(), verify: cfg!(debug_assertions), print_after: None, print_func: None, time: false, skip: vec![], validate: None }
+        Opts { level: 2, cpu: Cpu::baseline(), verify: checks_itself(), print_after: None, print_func: None, time: false, skip: vec![], validate: None }
     }
 }
 
@@ -56,7 +64,7 @@ impl Opts<'_> {
         o.skip = var("DREAM_SKIP_PASS").map_or(vec![], |s| s.split(',').map(str::to_owned).collect());
         o.time = var("DREAM_TIME_PASSES").is_some();
         o.level = var("DREAM_OPT_LEVEL").and_then(|l| l.parse().ok()).unwrap_or(o.level);
-        o.verify |= var("DREAM_VERIFY").is_some();
+        o.verify = checks_itself();
         o
     }
 }

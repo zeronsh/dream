@@ -20,7 +20,7 @@ pub fn compile(module: &Module, engine: Engine, cpu: &Cpu, store: Option<&Store>
             module.bodies[id].as_ref().map(|f| dream_fast::compile(module, id, f))
         })),
         Engine::Optimizing => Ok(callees_first(module, |id, f, clobbers| {
-            let cx = dream_codegen::Ctx { clobbers, cpu, ..Default::default() };
+            let cx = dream_codegen::Ctx { clobbers, cpu, check: dream_opt::checks_itself(), ..Default::default() };
             cached(module, f, cpu, store, clobbers, || dream_codegen::compile(module, id, f, &cx))
         })),
         Engine::Interpreter => Err("the interpreter does not produce code".into()),

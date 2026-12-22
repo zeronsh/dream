@@ -351,7 +351,7 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema:
 }
 
 pub fn verify(check: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
-    if cfg!(debug_assertions)
+    if dream_opt::checks_itself()
         && let Err(e) = check()
     {
         return Err(format!("internal compiler error: {e}"));
