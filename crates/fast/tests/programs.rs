@@ -210,7 +210,7 @@ fn call_targets_survive_calls_with_many_results() {
 fn values_across_a_call_come_before_its_results() {
     agrees(
         "sig 0 (i64, i32, ptr, i64, ptr, f64, ptr ctx, ptr, ptr, i64, ptr, i32, f64, f64, ptr, ptr, i64, ptr) -> i8, i64, f64, i32, b1, i64, i64, i8
-func @f0(v0: i64, v1: i32, v2: ptr, v3: i64, v4: ptr, v5: f64, v6: ptr, v7: ptr, v8: ptr, v9: i64, v10: ptr, v11: i32, v12: f64, v13: f64, v14: ptr, v15: ptr, v16: i64, v17: ptr) -> i8, i64, f64, i32, b1, i64, i64, i8 {
+func @f0(v0: i64, v1: i32, v2: ptr, v3: i64, v4: ptr, v5: f64, v6: ptr ctx, v7: ptr, v8: ptr, v9: i64, v10: ptr, v11: i32, v12: f64, v13: f64, v14: ptr, v15: ptr, v16: i64, v17: ptr) -> i8, i64, f64, i32, b1, i64, i64, i8 {
 b0:
   v18 = iconst.i8 0
   v19 = iconst.i64 0
