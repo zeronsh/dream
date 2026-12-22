@@ -10,7 +10,9 @@ use dream_ir::*;
 pub const RANGES: Pass = Pass { name: "ranges", run };
 pub const RANGES_LATE: Pass = Pass { name: "ranges-late", run: |b| if has_facts(&b.f) { run(b) } else { Change::None } };
 
-const MAX_PASSES: usize = 8;
+const MAX_PASSES: usize = 12;
+const JOINS: u8 = 1;
+const MAX_STEPS: u8 = 3;
 const GIVE_UP: usize = 64;
 const MAX_BOUNDS: usize = 4;
 const DEPTH: u32 = 6;
@@ -87,6 +89,8 @@ fn run(body: &mut Body) -> Change {
         uses: vec![],
         changed: false,
         cfg_changed: false,
+        steps: Steps::default(),
+        grown: vec![0; n],
     };
     r.parameters();
     r.sweep(&sequence, &loops);
@@ -154,6 +158,54 @@ struct Ranges<'a> {
     uses: Vec<u8>,
     changed: bool,
     cfg_changed: bool,
+    steps: Steps,
+    grown: Vec<u8>,
+}
+
+#[derive(Default)]
+struct Steps {
+    list: Vec<(Value, i64)>,
+}
+
+impl Steps {
+    fn of(f: &Function, blocks: &[Block]) -> Steps {
+        let mut list = vec![];
+        for i in blocks.iter().flat_map(|b| &f.blocks[*b].insts) {
+            let Inst::Cmp(_, x, k) = f.insts[*i].op else { continue };
+            if let Some(k) = f.as_iconst(k) {
+                let (v, more) = match f.def_inst(x) {
+                    Some(Inst::Bin(BinOp::Add, v, c) | Inst::Ck(CkOp::SAdd | CkOp::UAdd, v, c)) if f.as_iconst(c).is_some() => (v, f.as_iconst(c).unwrap_or(0)),
+                    _ => (x, 0),
+                };
+                let k = k.saturating_sub(more);
+                list.extend([k.saturating_sub(1), k, k.saturating_add(1)].map(|k| (v, k)));
+            }
+        }
+        list.sort_unstable();
+        list.dedup();
+        Steps { list }
+    }
+    fn widen(&self, v: Value, old: &Fact, new: &Fact, ty: Type) -> Fact {
+        let list = &self.list[self.list.partition_point(|x| x.0 < v)..self.list.partition_point(|x| x.0 <= v)];
+        let (top, mask) = (Fact::top(ty), fold::mask(ty.scalar_bits()));
+        let signed = || list.iter().map(|x| x.1);
+        let unsigned = || list.iter().map(|x| x.1 as u64 & mask);
+        let mut w = old.join(new);
+        if w.umin < old.umin {
+            w.umin = unsigned().filter(|k| *k <= w.umin).max().unwrap_or(top.umin);
+        }
+        if w.umax > old.umax {
+            w.umax = unsigned().filter(|k| *k >= w.umax).min().unwrap_or(top.umax);
+        }
+        if w.smin < old.smin {
+            w.smin = signed().filter(|k| *k <= w.smin).max().map_or(top.smin, |k| k.max(top.smin));
+        }
+        if w.smax > old.smax {
+            w.smax = signed().filter(|k| *k >= w.smax).min().map_or(top.smax, |k| k.min(top.smax));
+        }
+        widen_bits(&mut w, old, &top);
+        w.tighten(ty)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -174,13 +226,17 @@ fn widen(old: &Fact, new: &Fact, ty: Type) -> Fact {
     if w.smax > old.smax {
         w.smax = top.smax;
     }
+    widen_bits(&mut w, old, &top);
+    w.tighten(ty)
+}
+
+fn widen_bits(w: &mut Fact, old: &Fact, top: &Fact) {
     if w.zeros != old.zeros {
         w.zeros = top.zeros | (!w.zeros & w.zeros.wrapping_add(1)).wrapping_sub(1);
     }
     if w.ones != old.ones {
         w.ones = 0;
     }
-    w.tighten(ty)
 }
 
 impl Ranges<'_> {
@@ -244,6 +300,9 @@ impl Ranges<'_> {
         for pass in 0..GIVE_UP {
             self.settled = true;
             self.pinned = pass >= MAX_PASSES;
+            if pass == 1 {
+                self.steps = Steps::of(self.f, &blocks);
+            }
             for &b in &blocks {
                 self.leave_scopes(&mut open, b);
                 if self.reached.contains(b.0 as usize) {
@@ -292,7 +351,14 @@ impl Ranges<'_> {
                 if !self.apply {
                     let old = self.header[i];
                     if !old.is_empty() {
-                        fact = if self.pinned && old.join(&fact) != old { Fact::top(ty) } else if pass >= 2 { widen(&old, &fact, ty) } else { old.join(&fact) };
+                        fact = if self.pinned && old.join(&fact) != old { Fact::top(ty) } else {
+                            match self.grown[i] {
+                                0..JOINS => old.join(&fact),
+                                JOINS..=MAX_STEPS => self.steps.widen(p, &old, &fact, ty),
+                                _ => widen(&old, &fact, ty),
+                            }
+                        };
+                        self.grown[i] += (fact != old) as u8;
                     } else if pass == 0 {
                         self.trend[i] |= if ty.is_int() && ty.scalar_bits() >= 32 && self.init[i].is_some() && self.trend[i] == 0 { FALLS | FALLS << 1 | RISES | RISES << 1 } else { 0 };
                     }

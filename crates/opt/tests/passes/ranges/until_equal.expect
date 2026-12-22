@@ -1,0 +1,59 @@
+
+func @every_multiple(v0: ptr) {
+b0:
+  v1 = iconst.b1 1
+  v2 = iconst.i64 5000
+  v3 = iconst.i64 2
+  v4 = iconst.i64 1
+  v5 = iconst.i64 -1
+  v6 = iconst.i8 0
+  jump b1(v3)
+b1(v7: i64):
+  v8 = add v7, v5
+  v9 = cmp.ult v8, v2
+  v10 = addr v0 + v8 * 1 + 0
+  store v6, v10 + 0 align 1
+  v11 = shl v7, v4
+  jump b2(v11)
+b2(v12: i64):
+  v13 = cmp.ule v12, v2
+  br v13, b3, b4
+b3:
+  v14 = add v12, v5
+  v15 = cmp.ult v14, v2
+  v16 = addr v0 + v14 * 1 + 0
+  store v6, v16 + 0 align 1
+  v17 = add v12, v7
+  jump b2(v17)
+b4:
+  v18 = cmp.eq v7, v2
+  br v18, b5, b6
+b5:
+  ret
+b6:
+  v19 = add v7, v4
+  jump b1(v19)
+}
+
+func @down_to_zero(v0: ptr) {
+b0:
+  v1 = iconst.b1 1
+  v2 = iconst.i32 100
+  v3 = iconst.i32 -1
+  v4 = iconst.i32 0
+  v5 = iconst.i32 101
+  v6 = iconst.i8 0
+  jump b1(v2)
+b1(v7: i32):
+  v8 = cmp.ult v7, v5
+  v9 = zext.i64 v7
+  v10 = addr v0 + v9 * 1 + 0
+  store v6, v10 + 0 align 1
+  v11 = cmp.eq v7, v4
+  br v11, b2, b3
+b2:
+  ret
+b3:
+  v12 = add v7, v3
+  jump b1(v12)
+}
