@@ -293,6 +293,12 @@ pub(crate) fn on_fault(at: usize) -> bool {
     block < loaded.kept
 }
 
+pub fn start_over_if_loaded() {
+    if let Some(loaded) = unsafe { LOADED.load(Ordering::Acquire).as_ref() } {
+        loaded.restart.now();
+    }
+}
+
 pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart) -> Result<usize> {
     let h: Header = read(file, 0, NO_HEADER)?;
     let m = file.metadata()?;
@@ -321,7 +327,8 @@ pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart
     map(Zone::Scratch.start(), ZONE, None)?;
     let faults = if lazily { Faults::within(Zone::Kept.start(), len) } else { None };
     let is_lazy = faults.is_some();
-    let loaded = Box::leak(Box::new(Loaded { file: mapping, table: h.table, kept: h.kept, seed: h.seed, ready: (0..if is_lazy { h.kept } else { 0 }).map(|_| AtomicU8::new(COLD)).collect(), faults, restart }));
+    let loaded: &Loaded = Box::leak(Box::new(Loaded { file: mapping, table: h.table, kept: h.kept, seed: h.seed, ready: (0..if is_lazy { h.kept } else { 0 }).map(|_| AtomicU8::new(COLD)).collect(), faults, restart }));
+    LOADED.store(std::ptr::from_ref(loaded).cast_mut(), Ordering::Release);
     if !is_lazy {
         prefer_huge_pages(Zone::Kept.start(), len);
         par_for(h.kept, 16, |block| loaded.unpack(block, unsafe { &mut *block_at(Zone::Kept, block) }));
@@ -333,7 +340,6 @@ pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart
             unsafe { into.as_ptr().cast_mut().copy_from_nonoverlapping(b.as_ptr().cast(), into.len()) };
         });
     });
-    LOADED.store(loaded, Ordering::Release);
     if is_lazy {
         loaded.fill_near(&near);
     }

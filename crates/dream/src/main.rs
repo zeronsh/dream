@@ -12,7 +12,11 @@ fn main() -> ExitCode {
 
 fn run() -> ExitCode {
     dream_base::system::grow_heaps_in_large_steps();
-    std::panic::set_hook(Box::new(|info| {
+    let shows_every_crash = std::env::var_os("DREAM_SHOW_EVERY_CRASH").is_some();
+    std::panic::set_hook(Box::new(move |info| {
+        if !shows_every_crash {
+            dream_base::kept::start_over_if_loaded();
+        }
         if cfg!(panic = "unwind") && dream_base::crash::note(info) {
             return;
         }

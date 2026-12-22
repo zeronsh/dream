@@ -501,6 +501,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             }
             let incremental = || {
                 let mut compiler = command(&COMPILER, &dir, &[]);
+                compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
                 if seed % 4 == 3 {
                     compiler.env("DREAM_UNPACKED_AT_ONCE", "1");
                 }

@@ -110,7 +110,9 @@ fn rouse_one() {
         if !STAFFED.swap(true, Ordering::Relaxed) {
             crate::system::share_one_heap();
         }
-        std::thread::Builder::new().stack_size(STACK_SIZE).spawn(help).expect("a worker thread");
+        if std::thread::Builder::new().stack_size(STACK_SIZE).spawn(help).is_err() {
+            POOL.lock().unwrap().spawned -= 1;
+        }
     }
 }
 
