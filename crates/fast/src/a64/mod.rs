@@ -271,7 +271,7 @@ impl Compiler64<'_> {
         }
         for k in pairs.rev() {
             let (x, y) = SAVED_PAIRS[k];
-            self.a.pair(if x.is_vec() { LDP_D } else { LDP_X }, x, y, At::Post(Reg::SP, 16));
+            self.a.pair(if x.is_vec() { LDP_D } else { LDP_X }, y, x, At::Post(Reg::SP, 16));
         }
         self.a.pair(LDP_X, Reg::FP, Reg::LR, At::Post(Reg::SP, 16));
     }
@@ -431,7 +431,7 @@ impl Frames<A64> for Compiler64<'_> {
             self.a.mov_sp(Reg::FP, Reg::SP);
             for k in pairs {
                 let (x, y) = SAVED_PAIRS[k];
-                self.a.pair(if x.is_vec() { STP_D } else { STP_X }, x, y, At::Pre(Reg::SP, -16));
+                self.a.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, At::Pre(Reg::SP, -16));
                 unwind |= abi::UNWIND_PAIRS[k];
             }
         }
