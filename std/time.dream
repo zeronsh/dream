@@ -1,0 +1,258 @@
+use std.fmt.{Debug, Display, Fmt}
+use std.num.Int
+use std.option.Option
+use std.traits.{Eq, Ord, Ordering}
+
+@derive(Eq, Ord)
+pub struct Duration {
+    nanos: i64
+}
+
+@derive(Eq, Ord)
+pub struct Instant {
+    nanos: u64
+}
+
+@derive(Eq, Ord)
+pub struct Time {
+    seconds: i64
+    nanos: u32 = 0
+}
+
+@derive(Eq, Ord)
+pub struct Date {
+    year: i32
+    month: u32
+    day: u32
+}
+
+@derive(Eq, Ord)
+pub struct Civil {
+    date: Date
+    hour: u32
+    minute: u32
+    second: u32
+    nanos: u32
+}
+
+pub enum Weekday {
+    Monday
+    Tuesday
+    Wednesday
+    Thursday
+    Friday
+    Saturday
+    Sunday
+}
+
+pub fn nanos(count: i64) -> Duration { Duration { nanos: count } }
+pub fn micros(count: i64) -> Duration { Duration { nanos: count * 1000 } }
+pub fn millis(count: i64) -> Duration { Duration { nanos: count * 1_000_000 } }
+pub fn seconds(count: i64) -> Duration { Duration { nanos: count * 1_000_000_000 } }
+pub fn minutes(count: i64) -> Duration { seconds(count * 60) }
+pub fn hours(count: i64) -> Duration { seconds(count * 3600) }
+
+impl Duration {
+    pub const ZERO: Duration = Duration { nanos: 0 }
+    pub const MAX: Duration = Duration { nanos: 0x7fff_ffff_ffff_ffff }
+
+    pub fn from_secs_f64(x: f64) -> Duration { Duration { nanos: (x * 1e9) as i64 } }
+    pub fn as_nanos(self) -> i64 { self.nanos }
+    pub fn as_micros(self) -> i64 { self.nanos / 1000 }
+    pub fn as_millis(self) -> i64 { self.nanos / 1_000_000 }
+    pub fn as_secs(self) -> i64 { self.nanos / 1_000_000_000 }
+    pub fn as_secs_f64(self) -> f64 { self.nanos as f64 / 1e9 }
+    pub fn scale(self, factor: i64) -> Duration { Duration { nanos: self.nanos * factor } }
+    pub fn split(self, parts: i64) -> Duration { Duration { nanos: self.nanos / parts } }
+}
+
+impl Add for Duration { fn add(self, other: Duration) -> Duration { Duration { nanos: self.nanos + other.nanos } } }
+impl Sub for Duration { fn sub(self, other: Duration) -> Duration { Duration { nanos: self.nanos - other.nanos } } }
+
+impl Display for Duration {
+    fn fmt(self, mut out: Fmt) {
+        if self.nanos < 0 { out.write("-") }
+        let n = self.nanos.magnitude()
+        let (unit, name) = if n >= 1_000_000_000 {
+            (1_000_000_000u64, "s")
+        } else if n >= 1_000_000 {
+            (1_000_000u64, "ms")
+        } else if n >= 1000 {
+            (1000u64, "us")
+        } else {
+            (1u64, "ns")
+        }
+        out.write("{n / unit}")
+        let rest = n % unit * 1000 / unit
+        if rest > 0 { out.write(".{rest:03}") }
+        out.write(name)
+    }
+}
+
+impl Debug for Duration { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
+
+impl Instant {
+    pub fn since(self, earlier: Instant) -> Duration { Duration { nanos: self.nanos as i64 - earlier.nanos as i64 } }
+    pub fn after(self, wait: Duration) -> Instant { Instant { nanos: (self.nanos as i64 +| wait.nanos) as u64 } }
+}
+
+impl Debug for Instant { fn debug(self, mut out: Fmt) { out.write("Instant({self.nanos})") } }
+
+pub fn days_from_civil(date: Date) -> i64 {
+    let y = date.year as i64 - (date.month <= 2) as i64
+    let era = y.div_floor(400)
+    let of_era = y - era * 400
+    let month = (date.month as i64 + 9) % 12
+    let of_year = (153 * month + 2) / 5 + date.day as i64 - 1
+    era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719468
+}
+
+pub fn civil_from_days(days: i64) -> Date {
+    let z = days + 719468
+    let era = z.div_floor(146097)
+    let of_era = z - era * 146097
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
+    let m = (5 * of_year + 2) / 153
+    let day = of_year - (153 * m + 2) / 5 + 1
+    let month = if m < 10 { m + 3 } else { m - 9 }
+    let year = year_of_era + era * 400 + (month <= 2) as i64
+    Date { year: year as i32, month: month as u32, day: day as u32 }
+}
+
+pub fn is_leap(year: i32) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+pub fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        2 => if is_leap(year) { 29 } else { 28 }
+        4 | 6 | 9 | 11 => 30
+        _ => 31
+    }
+}
+
+impl Date {
+    pub fn new(year: i32, month: u32, day: u32) -> Option<Date> {
+        if month < 1 || month > 12 || day < 1 || day > days_in_month(year, month) { return None }
+        Some(Date { year, month, day })
+    }
+    pub fn weekday(self) -> Weekday {
+        match (days_from_civil(self) + 3).rem_floor(7) {
+            0 => Monday
+            1 => Tuesday
+            2 => Wednesday
+            3 => Thursday
+            4 => Friday
+            5 => Saturday
+            _ => Sunday
+        }
+    }
+    pub fn add_days(self, days: i64) -> Date { civil_from_days(days_from_civil(self) + days) }
+    pub fn days_since(self, earlier: Date) -> i64 { days_from_civil(self) - days_from_civil(earlier) }
+}
+
+impl Display for Date {
+    fn fmt(self, mut out: Fmt) { out.write("{self.year:04}-{self.month:02}-{self.day:02}") }
+}
+
+impl Debug for Date { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
+
+impl Civil {
+    pub fn to_time(self) -> Time {
+        let of_day = self.hour as i64 * 3600 + self.minute as i64 * 60 + self.second as i64
+        Time { seconds: days_from_civil(self.date) * 86400 + of_day, nanos: self.nanos }
+    }
+}
+
+impl Time {
+    pub const EPOCH: Time = Time { seconds: 0, nanos: 0 }
+
+    pub fn civil(self) -> Civil {
+        let days = self.seconds.div_floor(86400)
+        let left = (self.seconds - days * 86400) as u32
+        Civil { date: civil_from_days(days), hour: left / 3600, minute: left / 60 % 60, second: left % 60, nanos: self.nanos }
+    }
+    pub fn since(self, earlier: Time) -> Duration {
+        Duration { nanos: (self.seconds - earlier.seconds) * 1_000_000_000 + self.nanos as i64 - earlier.nanos as i64 }
+    }
+    pub fn after(self, wait: Duration) -> Time {
+        let nanos = self.nanos as i64 + wait.nanos.rem_floor(1_000_000_000)
+        Time { seconds: self.seconds + wait.nanos.div_floor(1_000_000_000) + nanos / 1_000_000_000, nanos: (nanos % 1_000_000_000) as u32 }
+    }
+    pub fn parse(text: str) -> Option<Time> {
+        let b = text.bytes()
+        if b.len < 20 || b[4] != b'-' || b[7] != b'-' || b[13] != b':' || b[16] != b':' { return None }
+        if b[10] != b'T' && b[10] != b't' && b[10] != b' ' { return None }
+        let date = Date.new(digits(b[0..4])? as i32, digits(b[5..7])?, digits(b[8..10])?)?
+        let (hour, minute, second) = (digits(b[11..13])?, digits(b[14..16])?, digits(b[17..19])?)
+        if hour > 23 || minute > 59 || second > 59 { return None }
+        var i = 19usize
+        var nanos = 0u32
+        if b[i] == b'.' {
+            i += 1
+            let start = i
+            while i < b.len && b[i].is_digit() {
+                if i - start < 9 { nanos = nanos * 10 + (b[i] - b'0') as u32 }
+                i += 1
+            }
+            if i == start || i == b.len { return None }
+            for _ in min(i - start, 9)..9 { nanos *= 10 }
+        }
+        var time = Civil { date, hour, minute, second, nanos }.to_time()
+        if (b[i] == b'Z' || b[i] == b'z') && i + 1 == b.len { return Some(time) }
+        if (b[i] != b'+' && b[i] != b'-') || b.len != i + 6 || b[i + 3] != b':' { return None }
+        let offset = digits(b[i + 1..i + 3])? as i64 * 3600 + digits(b[i + 4..i + 6])? as i64 * 60
+        time.seconds += if b[i] == b'-' { offset } else { -offset }
+        Some(time)
+    }
+}
+
+fn digits(b: [u8]) -> Option<u32> {
+    var x = 0u32
+    for c in b {
+        if !c.is_digit() { return None }
+        x = x * 10 + (c - b'0') as u32
+    }
+    Some(x)
+}
+
+impl Display for Time {
+    fn fmt(self, mut out: Fmt) {
+        let c = self.civil()
+        out.write("{c.date}T{c.hour:02}:{c.minute:02}:{c.second:02}")
+        if c.nanos % 1_000_000 != 0 {
+            out.write(".{c.nanos:09}")
+        } else if c.nanos != 0 {
+            out.write(".{c.nanos / 1_000_000:03}")
+        }
+        out.write("Z")
+    }
+}
+
+impl Debug for Time { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
+
+test "calendar" {
+    expect "{Time { seconds: 0 }}" == "1970-01-01T00:00:00Z"
+    expect "{Time { seconds: 1709210096, nanos: 5000000 }}" == "2024-02-29T12:34:56.005Z"
+    expect "{Time { seconds: -1 }}" == "1969-12-31T23:59:59Z"
+    var day = Date { year: 1899, month: 12, day: 31 }
+    for n in 0..80000i64 {
+        let next = day.add_days(1)
+        expect next.days_since(day) == 1 && Date.new(next.year, next.month, next.day) is Some(_)
+        day = next
+    }
+    expect Date { year: 2024, month: 2, day: 29 }.weekday() is Thursday
+    expect Date.new(2023, 2, 29) is None && Date.new(2000, 2, 29) is Some(_) && Date.new(1900, 2, 29) is None
+}
+
+test "times from text" {
+    expect Time.parse("2024-02-29T12:34:56.005Z") == Some(Time { seconds: 1709210096, nanos: 5000000 })
+    expect Time.parse("2024-02-29 13:34:56+01:00") == Some(Time { seconds: 1709210096 })
+    expect Time.parse("2024-02-30T12:34:56Z") == None && Time.parse("2024-02-29T12:34:56") == None && Time.parse("") == None
+}
+
+test "durations" {
+    expect "{millis(1500)} {micros(20)} {nanos(7)} {seconds(-3)}" == "1.500s 20us 7ns -3s"
+    expect seconds(2) + millis(5) == millis(2005) && minutes(2) > seconds(119)
+}

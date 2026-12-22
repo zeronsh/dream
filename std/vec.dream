@@ -201,6 +201,14 @@ impl<T> Vec<T> {
         self.ptr.add(self.len)
     }
     @inline
+    pub fn spare_slice(mut self) -> mut [T] {
+        mut_slice_from_raw(self.ptr.add(self.len), self.cap - self.len)
+    }
+    @inline
+    pub fn leak(move self) -> [T] {
+        slice_from_raw(self.ptr, self.len)
+    }
+    @inline
     pub fn set_len(mut self, len: usize)
         requires len <= self.cap
     {

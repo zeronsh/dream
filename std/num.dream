@@ -101,6 +101,21 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
         if self < other { other.widen() -% self.widen() } else { self.widen() -% other.widen() }
     }
     @inline
+    fn div_floor(self, other: Self) -> Self {
+        let q = self / other
+        if (self % other).is_negative() != other.is_negative() && self % other != Self.from_int(0) { q - Self.from_int(1) } else { q }
+    }
+    @inline
+    fn rem_floor(self, other: Self) -> Self {
+        let r = self % other
+        if r != Self.from_int(0) && r.is_negative() != other.is_negative() { r + other } else { r }
+    }
+    @inline
+    fn div_ceil(self, other: Self) -> Self {
+        let q = self / other
+        if (self % other).is_negative() == other.is_negative() && self % other != Self.from_int(0) { q + Self.from_int(1) } else { q }
+    }
+    @inline
     fn is_power_of_two(self) -> bool {
         popcnt(self) == 1
     }

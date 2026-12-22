@@ -53,6 +53,33 @@ impl char {
     }
 }
 
+impl u8 {
+    @inline
+    pub fn is_digit(self) -> bool {
+        self -% 48 < 10
+    }
+    @inline
+    pub fn is_alpha(self) -> bool {
+        (self | 32) -% 97 < 26
+    }
+    @inline
+    pub fn is_alnum(self) -> bool {
+        self.is_digit() || self.is_alpha()
+    }
+    @inline
+    pub fn is_space(self) -> bool {
+        is_space_byte(self)
+    }
+    @inline
+    pub fn to_lower(self) -> u8 {
+        if self -% 65 < 26 { self | 32 } else { self }
+    }
+    @inline
+    pub fn to_upper(self) -> u8 {
+        if self -% 97 < 26 { self & 0xdf } else { self }
+    }
+}
+
 @inline
 pub fn is_space_byte(b: u8) -> bool {
     b == 32 || b -% 9 < 5

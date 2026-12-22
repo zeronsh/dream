@@ -82,6 +82,9 @@ impl String {
     {
         self.bytes.reserve(extra)
     }
+    pub fn leak(move self) -> str {
+        str_from_bytes(self.into_bytes().leak())
+    }
     pub fn into_bytes(move self) -> Vec<u8> {
         let String { bytes } = move self
         bytes

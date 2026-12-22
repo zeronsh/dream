@@ -1,0 +1,573 @@
+use std.num.{Float, Int}
+
+const LN2_HI: f64 = 6.93147180369123816490e-01
+const LN2_LO: f64 = 1.90821492927058770002e-10
+const INV_LN2: f64 = 1.44269504088896338700e+00
+const HALF_PI_HI: f64 = 1.57079632679489655800e+00
+const HALF_PI_LO: f64 = 6.12323399573676603587e-17
+const TWO_OVER_PI: [u64; 20] = [0xa2f9836e4e441529, 0xfc2757d1f534ddc0, 0xdb6295993c439041, 0xfe5163abdebbc561, 0xb7246e3a424dd2e0, 0x06492eea09d1921c, 0xfe1deb1cb129a73e, 0xe88235f52ebb4484, 0xe99c7026b45f7e41, 0x3991d639835339f4, 0x9c845f8bbdf9283b, 0x1ff897ffde05980f, 0xef2f118b5a0a6d1f, 0x6d367ecf27cb09b7, 0x4f463f669e5fea2d, 0x7527bac7ebe5f17b, 0x3d0739f78a5292ea, 0x6bfb5fb11f8d5d08, 0x56033046fc7b6bab, 0xf0cfbc209af4361d]
+
+@inline
+fn power_of_two(k: i64) -> f64 {
+    f64.from_bits(((k + 1023) as u64) << 52)
+}
+
+fn scale(x: f64, k: i64) -> f64 {
+    if k > 1023 { return x * power_of_two(1023) * power_of_two(k - 1023) }
+    if k < -1021 { return x * power_of_two(k + 200) * power_of_two(-200) }
+    x * power_of_two(k)
+}
+
+fn exp_sum(hi: f64, lo: f64, shift: i64) -> f64 {
+    let k = (hi * INV_LN2).round_even()
+    let a = (-k).mul_add(LN2_HI, hi)
+    let b = k * LN2_LO - lo
+    let r = a - b
+    let t = r * r
+    let c = r - t * (1.66666666666666019037e-01 + t * (-2.77777777770155933842e-03 + t * (6.61375632143793436117e-05 + t * (-1.65339022054652515390e-06 + t * 4.13813679705723846039e-08))))
+    scale(1.0 + (r * c / (2.0 - c) - b + a), k as i64 + shift)
+}
+
+fn exp(x: f64) -> f64 {
+    if x > 709.782712893384 { return x * f64.INFINITY }
+    if x < -745.1332191019412 { return 0.0 }
+    if x != x { return x }
+    exp_sum(x, 0.0, 0)
+}
+
+fn exp_m1(x: f64) -> f64 {
+    if x != x || x > 709.782712893384 { return x * f64.INFINITY }
+    if x < -38.0 { return -1.0 }
+    if x.abs() < 1e-17 { return x }
+    let k = if x.abs() < 0.34657359027997264 { 0.0 } else { (x * INV_LN2).round_even() }
+    let a = (-k).mul_add(LN2_HI, x)
+    let b = k * LN2_LO
+    let r = a - b
+    let c = a - r - b
+    let half = 0.5 * r
+    let s = r * half
+    let q = 1.0 + s * (-3.33333333333331316428e-02 + s * (1.58730158725481460165e-03 + s * (-7.93650757867487942473e-05 + s * (4.00821782732936239552e-06 + s * -2.01099218183624371326e-07))))
+    let t = 3.0 - q * half
+    let e = s * ((q - t) / (6.0 - r * t))
+    if k == 0.0 { return r - (r * e - s) }
+    let e2 = r * (e - c) - c - s
+    let n = k as i64
+    if n == -1 { return 0.5 * (r - e2) - 0.5 }
+    if n == 1 { return if r < -0.25 { -2.0 * (e2 - (r + 0.5)) } else { 1.0 + 2.0 * (r - e2) } }
+    if n < 0 || n > 56 { return scale(r - e2 + 1.0, n) - 1.0 }
+    let u = power_of_two(-n)
+    if n < 20 { scale((1.0 - u) + (r - e2), n) } else { scale(r - (e2 + u) + 1.0, n) }
+}
+
+@inline
+fn log_tail(s: f64, half_square: f64) -> f64 {
+    let z = s * s
+    let w = z * z
+    let t1 = w * (3.999999999940941908e-01 + w * (2.222219843214978396e-01 + w * 1.531383769920937332e-01))
+    let t2 = z * (6.666666666666735130e-01 + w * (2.857142874366239149e-01 + w * (1.818357216161805012e-01 + w * 1.479819860511658591e-01)))
+    s * (half_square + (t2 + t1))
+}
+
+fn split_power(x: f64) -> (f64, i64) {
+    let tiny = x < 2.2250738585072014e-308
+    let bits = if tiny { (x * 18014398509481984.0).to_bits() } else { x.to_bits() }
+    let shifted = bits + 0x0009_5f62_0000_0000
+    let k = (shifted >> 52) as i64 - 1023 - if tiny { 54 } else { 0 }
+    (f64.from_bits((shifted & 0x000f_ffff_ffff_ffff) + 0x3fe6_a09e_0000_0000), k)
+}
+
+fn log_special(x: f64) -> f64 {
+    if x == 0.0 { -f64.INFINITY } else if x < 0.0 { f64.NAN } else { x }
+}
+
+fn ln(x: f64) -> f64 {
+    if !(x > 0.0 && x < f64.INFINITY) { return log_special(x) }
+    let (m, k) = split_power(x)
+    let f = m - 1.0
+    let h = 0.5 * f * f
+    let d = k as f64
+    log_tail(f / (2.0 + f), h) + d * LN2_LO - h + f + d * LN2_HI
+}
+
+fn ln_1p(x: f64) -> f64 {
+    if !(x > -1.0 && x < f64.INFINITY) { return if x == -1.0 { -f64.INFINITY } else { log_special(x) } }
+    if x.abs() < 1e-17 { return x }
+    var f = x
+    var c = 0.0
+    var d = 0.0
+    if x < -0.2928932188134524 || x > 0.41421356237309515 {
+        let u = 1.0 + x
+        let (m, k) = split_power(u)
+        d = k as f64
+        if k < 54 { c = (if k >= 2 { 1.0 - (u - x) } else { x - (u - 1.0) }) / u }
+        f = m - 1.0
+    }
+    let h = 0.5 * f * f
+    log_tail(f / (2.0 + f), h) + (d * LN2_LO + c) - h + f + d * LN2_HI
+}
+
+@inline
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b
+    let t = s - a
+    (s, (a - (s - t)) + (b - t))
+}
+
+@inline
+fn log_scaled(x: f64, factor_hi: f64, factor_lo: f64, unit_hi: f64, unit_lo: f64) -> f64 {
+    let (m, k) = split_power(x)
+    let (hi, lo) = log_parts(m)
+    let p = hi * factor_hi
+    let e = hi.mul_add(factor_hi, -p) + (hi * factor_lo + lo * factor_hi)
+    let d = k as f64
+    let (s, t) = two_sum(d * unit_hi, p)
+    s + (t + (e + d * unit_lo))
+}
+
+fn log2(x: f64) -> f64 {
+    if !(x > 0.0 && x < f64.INFINITY) { return log_special(x) }
+    log_scaled(x, 1.4426950408889634, 2.0355273740931033e-17, 1.0, 0.0)
+}
+
+fn log10(x: f64) -> f64 {
+    if !(x > 0.0 && x < f64.INFINITY) { return log_special(x) }
+    log_scaled(x, 0.4342944819032518, 1.098319650216765e-17, 3.01029995663611771306e-01, 3.69423907715893078616e-13)
+}
+
+fn log_parts(m: f64) -> (f64, f64) {
+    let f = m - 1.0
+    let g = 2.0 + f
+    let g_lo = f - (g - 2.0)
+    let s = f / g
+    let s_lo = ((-s).mul_add(g, f) - s * g_lo) / g
+    let z = s * s
+    let z_lo = s.mul_add(s, -z) + 2.0 * s * s_lo
+    let c = 0.6666666666666666
+    let c_lo = 3.700743415417188e-17
+    let tail = z * (0.4 + z * (0.28571428571428564 + z * (0.22222222222228427 + z * (0.1818181817965791 + z * (0.15384615761026454 + z * (0.13333296545723436 + z * (0.11766812632622647 + z * (0.10456338214052044 + z * 0.10762325235515607))))))))
+    let (q, q_lo) = two_sum(c, tail)
+    let r_lo = q_lo + c_lo
+    let u = z * q
+    let u_lo = z.mul_add(q, -u) + (z * r_lo + z_lo * q)
+    let v = s * u
+    let v_lo = s.mul_add(u, -v) + (s * u_lo + s_lo * u)
+    let (a, a_lo) = two_sum(2.0 * s, v)
+    let b = a_lo + (2.0 * s_lo + v_lo)
+    let hi = a + b
+    (hi, a - hi + b)
+}
+
+fn pow(x: f64, y: f64) -> f64 {
+    if y == 0.0 || x == 1.0 { return 1.0 }
+    if x != x || y != y { return f64.NAN }
+    let size = x.abs()
+    let whole = y.trunc() == y
+    let odd = whole && y.abs() < 9007199254740992.0 && (y as i64) & 1 == 1
+    let sign = if x.to_bits() >> 63 == 1 && odd { -1.0 } else { 1.0 }
+    if y.abs() == f64.INFINITY {
+        if size == 1.0 { return 1.0 }
+        return if (size > 1.0) == (y > 0.0) { f64.INFINITY } else { 0.0 }
+    }
+    if size == 0.0 { return if y < 0.0 { sign * f64.INFINITY } else { sign * 0.0 } }
+    if size == f64.INFINITY { return if y > 0.0 { sign * f64.INFINITY } else { sign * 0.0 } }
+    if x < 0.0 && !whole { return f64.NAN }
+    if y == 2.0 { return x * x }
+    if y == 1.0 { return x }
+    if y == -1.0 { return 1.0 / x }
+    if y == 0.5 && x > 0.0 { return x.sqrt() }
+    if size == 1.0 { return sign }
+    let (m, k) = split_power(size)
+    let (a, a_lo) = log_parts(m)
+    let d = k as f64
+    let (l, l_lo) = two_sum(d * LN2_HI, a)
+    let (e, e_lo) = two_sum(l_lo + a_lo, d * LN2_LO)
+    let (h, h_lo) = two_sum(l, e)
+    let low = h_lo + e_lo
+    let p = h * y
+    if p > 710.0 { return sign * f64.INFINITY }
+    if p < -746.0 { return sign * 0.0 }
+    if !(p.abs() > 1e-300) { return sign }
+    sign * exp_sum(p, h.mul_add(y, -p) + low * y, 0)
+}
+
+fn cbrt(x: f64) -> f64 {
+    if x == 0.0 || !(x.abs() < f64.INFINITY) { return x }
+    let size = x.abs()
+    let (a, back) = if size < 1e-280 {
+        (size * 1.0531229166855719e65, 2.117582368135751e-22)
+    } else if size > 1e280 {
+        (size * 9.495567745759799e-66, 4.722366482869645e21)
+    } else {
+        (size, 1.0)
+    }
+    var t = f64.from_bits(a.to_bits() / 3 + 0x2a9f_7893_7822_74b2)
+    t = t - t * ((t * t * t - a) / (2.0 * t * t * t + a))
+    t = t - t * ((t * t * t - a) / (2.0 * t * t * t + a))
+    let square = t * t
+    let e = (-square).mul_add(t, a) - t.mul_add(t, -square) * t
+    t = t + e / (3.0 * square)
+    (t * back).copysign(x)
+}
+
+fn hypot(x: f64, y: f64) -> f64 {
+    let a = x.abs()
+    let b = y.abs()
+    if a == f64.INFINITY || b == f64.INFINITY { return f64.INFINITY }
+    let big = if a > b { a } else { b }
+    let small = if a > b { b } else { a }
+    if small == 0.0 || !(small == small && big == big) { return a + b }
+    let k = if big > 1e150 { 3.054936363499605e-151 } else if big < 1e-140 { 4.149515568880993e180 } else { 1.0 }
+    let p = big * k
+    let q = small * k
+    let h = p.mul_add(p, q * q).sqrt()
+    let square = h * h
+    let p2 = p * p
+    let e = (-q).mul_add(q, square - p2) + h.mul_add(h, -square) - p.mul_add(p, -p2)
+    (h - e / (2.0 * h)) / k
+}
+
+fn reduce_large(x: f64) -> (i64, f64, f64) {
+    let bits = x.to_bits()
+    let e = (bits >> 52) as i64 - 1075
+    let m = bits & 0x000f_ffff_ffff_ffff | 0x0010_0000_0000_0000
+    let at = e + 128
+    let first = (at - 2) as usize / 64
+    let shift = (at - 2) as u32 % 64
+    var w = [0u64; 4]
+    for i in 0..4usize {
+        let here = window(first + i)
+        w[i] = if shift == 0 { here } else { here << shift | window(first + i + 1) >> (64 - shift) }
+    }
+    let (low1, high1) = m.mul_full(w[2])
+    let (_, high0) = m.mul_full(w[3])
+    let (low, carry1) = low1.overflowing_add(high0)
+    let (low2, high2) = m.mul_full(w[1])
+    let (mid, carry2) = low2.overflowing_add(high1 +% carry1 as u64)
+    let top = m *% w[0] +% high2 +% carry2 as u64
+    var q = (top >> 62) as i64
+    var hi = top << 2 | mid >> 62
+    var lo = mid << 2 | low >> 62
+    let negative = hi >> 63 == 1
+    if negative {
+        q += 1
+        hi = ~hi
+        lo = ~lo
+    }
+    let n = if hi == 0 { 64 } else { hi.leading_zeros() }
+    if n > 0 {
+        hi = if n == 64 { lo } else { hi << n | lo >> (64 - n) }
+        lo = if n == 64 { 0 } else { lo << n }
+    }
+    let a = (hi >> 11) as f64
+    let b = ((hi & 0x7ff) << 42 | lo >> 22) as f64 * 1.1102230246251565e-16
+    let unit = power_of_two(-53 - n as i64) * if negative { -1.0 } else { 1.0 }
+    let r = a * HALF_PI_HI
+    let r_lo = a.mul_add(HALF_PI_HI, -r) + (a * HALF_PI_LO + b * HALF_PI_HI)
+    let s = r + r_lo
+    (q, s * unit, (r - s + r_lo) * unit)
+}
+
+@inline
+fn window(i: usize) -> u64 {
+    if i < 2 { 0 } else { TWO_OVER_PI[i - 2] }
+}
+
+fn reduce(x: f64) -> (i64, f64, f64) {
+    let size = x.abs()
+    if size < 1e6 {
+        let n = (x * 0.6366197723675814).round_even()
+        let a = (-n).mul_add(1.5707963267948966, x)
+        let p = n * HALF_PI_LO
+        let e = n.mul_add(HALF_PI_LO, -p)
+        let (r, t) = two_sum(a, -p)
+        let lo = t - e + n * 1.4973849048591833e-33
+        let y = r + lo
+        return (n as i64 & 3, y, r - y + lo)
+    }
+    let (q, y, z) = reduce_large(size)
+    if x < 0.0 { (4 - q & 3, -y, -z) } else { (q & 3, y, z) }
+}
+
+fn sin_kernel(x: f64, y: f64) -> f64 {
+    let z = x * x
+    let w = z * z
+    let r = 8.33333333332248946124e-03 + z * (-1.98412698298579493134e-04 + z * 2.75573137070700676789e-06) + z * w * (-2.50507602534068634195e-08 + z * 1.58969099521155010221e-10)
+    let v = z * x
+    x - ((z * (0.5 * y - v * r) - y) - v * -1.66666666666666324348e-01)
+}
+
+fn cos_kernel(x: f64, y: f64) -> f64 {
+    let z = x * x
+    let w = z * z
+    let r = z * (4.16666666666666019037e-02 + z * (-1.38888888888741095749e-03 + z * 2.48015872894767294178e-05)) + w * w * (-2.75573143513906633035e-07 + z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11))
+    let h = 0.5 * z
+    let a = 1.0 - h
+    a + (1.0 - a - h + (z * r - x * y))
+}
+
+fn sin(x: f64) -> f64 {
+    let size = x.abs()
+    if size < 0.7853981633974483 { return if size < 1e-8 { x } else { sin_kernel(x, 0.0) } }
+    if !(size < f64.INFINITY) { return f64.NAN }
+    let (q, y, z) = reduce(x)
+    let r = if q & 1 == 0 { sin_kernel(y, z) } else { cos_kernel(y, z) }
+    if q & 2 == 0 { r } else { -r }
+}
+
+fn cos(x: f64) -> f64 {
+    let size = x.abs()
+    if size < 0.7853981633974483 { return cos_kernel(x, 0.0) }
+    if !(size < f64.INFINITY) { return f64.NAN }
+    let (q, y, z) = reduce(x)
+    let r = if q & 1 == 0 { cos_kernel(y, z) } else { sin_kernel(y, z) }
+    if q == 1 || q == 2 { -r } else { r }
+}
+
+fn tan_kernel(x0: f64, y0: f64, flip: bool) -> f64 {
+    var x = x0
+    var y = y0
+    let big = x.abs() >= 0.6744
+    let sign = if x < 0.0 { -1.0 } else { 1.0 }
+    if big {
+        x = 7.85398163397448278999e-01 - x * sign + (3.06161699786838301793e-17 - y * sign)
+        y = 0.0
+    }
+    let z = x * x
+    let w = z * z
+    let r1 = 1.33333333333201242699e-01 + w * (2.18694882948595424599e-02 + w * (3.59207910759131235356e-03 + w * (5.88041240820264096874e-04 + w * (7.81794442939557092300e-05 + w * -1.85586374855275456654e-05))))
+    let v = z * (5.39682539762260521377e-02 + w * (8.86323982359930005737e-03 + w * (1.45620945432529025516e-03 + w * (2.46463134818469906812e-04 + w * (7.14072491382608190305e-05 + w * 2.59073051863633712884e-05)))))
+    let s = z * x
+    let r = y + z * (s * (r1 + v) + y) + s * 3.33333333333334091986e-01
+    let t = x + r
+    if big {
+        let f = if flip { -1.0 } else { 1.0 }
+        return sign * (f - 2.0 * (x + (r - t * t / (t + f))))
+    }
+    if !flip { return t }
+    let a = -1.0 / t
+    let e = r - (t - x)
+    a + a * (a.mul_add(t, 1.0) + a * e)
+}
+
+fn tan(x: f64) -> f64 {
+    let size = x.abs()
+    if size < 0.7853981633974483 { return if size < 1e-8 { x } else { tan_kernel(x, 0.0, false) } }
+    if !(size < f64.INFINITY) { return f64.NAN }
+    let (q, y, z) = reduce(x)
+    tan_kernel(y, z, q & 1 == 1)
+}
+
+const ATAN_HI: [f64; 4] = [4.63647609000806093515e-01, 7.85398163397448278999e-01, 9.82793723247329054082e-01, 1.57079632679489655800e+00]
+const ATAN_LO: [f64; 4] = [2.26987774529616870924e-17, 3.06161699786838301793e-17, 1.39033110312309984516e-17, 6.12323399573676603587e-17]
+
+fn atan(x: f64) -> f64 {
+    let size = x.abs()
+    if x != x { return x }
+    if size >= 73786976294838206464.0 { return HALF_PI_HI.copysign(x) }
+    if size < 1e-9 { return x }
+    let (piece, t) = if size < 0.4375 {
+        (4usize, size)
+    } else if size < 0.6875 {
+        (0usize, (2.0 * size - 1.0) / (2.0 + size))
+    } else if size < 1.1875 {
+        (1usize, (size - 1.0) / (size + 1.0))
+    } else if size < 2.4375 {
+        (2usize, (size - 1.5) / (1.0 + 1.5 * size))
+    } else {
+        (3usize, -1.0 / size)
+    }
+    let z = t * t
+    let w = z * z
+    let a = z * (3.33333333333329318027e-01 + w * (1.42857142725034663711e-01 + w * (9.09088713343650656196e-02 + w * (6.66107313738753120669e-02 + w * (4.97687799461593236017e-02 + w * 1.62858201153657823623e-02)))))
+    let b = w * (-1.99999999998764832476e-01 + w * (-1.11111104054623557880e-01 + w * (-7.69187620504482999495e-02 + w * (-5.83357013379057348645e-02 + w * -3.65315727442169155270e-02))))
+    let r = if piece == 4 { t - t * (a + b) } else { ATAN_HI[piece] - (t * (a + b) - ATAN_LO[piece] - t) }
+    r.copysign(x)
+}
+
+fn atan2(y: f64, x: f64) -> f64 {
+    if x != x || y != y { return f64.NAN }
+    let left = x.to_bits() >> 63 == 1
+    let a = x.abs()
+    let b = y.abs()
+    let r = if b == 0.0 {
+        0.0
+    } else if a == 0.0 {
+        HALF_PI_HI
+    } else if a == f64.INFINITY && b == f64.INFINITY {
+        0.7853981633974483
+    } else {
+        atan(b / a)
+    }
+    let turned = if left { 3.141592653589793 - (r - 1.2246467991473532e-16) } else { r }
+    turned.copysign(y)
+}
+
+@inline
+fn asin_ratio(z: f64) -> f64 {
+    let p = z * (1.66666666666666657415e-01 + z * (-3.25565818622400915405e-01 + z * (2.01212532134862925881e-01 + z * (-4.00555345006794114027e-02 + z * (7.91534994289814532176e-04 + z * 3.47933107596021167570e-05)))))
+    p / (1.0 + z * (-2.40339491173441421878e+00 + z * (2.02094576023350569471e+00 + z * (-6.88283971605453293030e-01 + z * 7.70381505559019352791e-02))))
+}
+
+fn asin(x: f64) -> f64 {
+    let size = x.abs()
+    if size < 0.5 { return if size < 1e-9 { x } else { x + x * asin_ratio(x * x) } }
+    if !(size <= 1.0) { return f64.NAN }
+    let z = (1.0 - size) * 0.5
+    let s = z.sqrt()
+    let r = s * asin_ratio(z)
+    let f = f64.from_bits(s.to_bits() & 0xffff_ffff_0000_0000)
+    let c = if s > 0.0 { (z - f * f) / (s + f) } else { 0.0 }
+    let quarter = 7.85398163397448278999e-01
+    (quarter - (2.0 * r - (HALF_PI_LO - 2.0 * c) - (quarter - 2.0 * f))).copysign(x)
+}
+
+fn acos(x: f64) -> f64 {
+    let size = x.abs()
+    if size < 0.5 { return HALF_PI_HI - (x - (HALF_PI_LO - x * asin_ratio(x * x))) }
+    if !(size <= 1.0) { return f64.NAN }
+    let z = (1.0 - size) * 0.5
+    let s = z.sqrt()
+    let c = (-s).mul_add(s, z) / (2.0 * s + 1e-300)
+    let half = s + (s * asin_ratio(z) + c)
+    if x > 0.0 { 2.0 * half } else { 2.0 * (HALF_PI_HI - (half - HALF_PI_LO)) }
+}
+
+fn sinh(x: f64) -> f64 {
+    let size = x.abs()
+    let half = if x < 0.0 { -0.5 } else { 0.5 }
+    if size < 22.0 {
+        if size < 1e-8 { return x }
+        let t = exp_m1(size)
+        return if size < 1.0 { half * (2.0 * t - t * t / (t + 1.0)) } else { half * (t + t / (t + 1.0)) }
+    }
+    if size > 711.0 || size != size { return x * f64.INFINITY }
+    exp_sum(size, 0.0, -1).copysign(x)
+}
+
+fn cosh(x: f64) -> f64 {
+    let size = x.abs()
+    if size < 0.34657359027997264 {
+        let t = exp_m1(size)
+        return 1.0 + t * t / (2.0 * (1.0 + t))
+    }
+    if size < 22.0 {
+        let t = exp(size)
+        return 0.5 * t + 0.5 / t
+    }
+    if size > 711.0 || size != size { return size * f64.INFINITY }
+    exp_sum(size, 0.0, -1)
+}
+
+fn tanh(x: f64) -> f64 {
+    let size = x.abs()
+    if size < 1e-8 || x != x { return x }
+    let r = if size > 22.0 {
+        1.0
+    } else if size >= 0.5493061443340548 {
+        1.0 - 2.0 / (exp_m1(2.0 * size) + 2.0)
+    } else if size >= 0.2554128118829953 {
+        let t = exp_m1(2.0 * size)
+        t / (t + 2.0)
+    } else {
+        let t = exp_m1(-2.0 * size)
+        -t / (t + 2.0)
+    }
+    r.copysign(x)
+}
+
+fn exp2(x: f64) -> f64 {
+    if !(x < 1024.0) { return if x != x { x } else { f64.INFINITY } }
+    if x < -1080.0 { return 0.0 }
+    let k = x.round_even()
+    let f = x - k
+    let p = f * 0.6931471805599453
+    exp_sum(p, f.mul_add(0.6931471805599453, -p) + f * 2.3190468138462996e-17, k as i64)
+}
+
+impl f64 {
+    pub fn exp(self) -> f64 { exp(self) }
+    pub fn exp_m1(self) -> f64 { exp_m1(self) }
+    pub fn exp2(self) -> f64 { exp2(self) }
+    pub fn ln(self) -> f64 { ln(self) }
+    pub fn ln_1p(self) -> f64 { ln_1p(self) }
+    pub fn log2(self) -> f64 { log2(self) }
+    pub fn log10(self) -> f64 { log10(self) }
+    pub fn cbrt(self) -> f64 { cbrt(self) }
+    pub fn sin(self) -> f64 { sin(self) }
+    pub fn cos(self) -> f64 { cos(self) }
+    pub fn tan(self) -> f64 { tan(self) }
+    pub fn asin(self) -> f64 { asin(self) }
+    pub fn acos(self) -> f64 { acos(self) }
+    pub fn atan(self) -> f64 { atan(self) }
+    pub fn sinh(self) -> f64 { sinh(self) }
+    pub fn cosh(self) -> f64 { cosh(self) }
+    pub fn tanh(self) -> f64 { tanh(self) }
+    pub fn pow(self, exponent: f64) -> f64 { pow(self, exponent) }
+    pub fn atan2(self, x: f64) -> f64 { atan2(self, x) }
+    pub fn hypot(self, other: f64) -> f64 { hypot(self, other) }
+    pub fn sin_cos(self) -> (f64, f64) { (self.sin(), self.cos()) }
+    pub fn round(self) -> f64 { (self + (0.5 - f64.EPSILON / 4.0).copysign(self)).trunc() }
+    pub fn to_radians(self) -> f64 { self * 0.017453292519943295 }
+    pub fn to_degrees(self) -> f64 { self * 57.29577951308232 }
+}
+
+impl f32 {
+    pub fn exp(self) -> f32 { exp(self as f64) as f32 }
+    pub fn exp_m1(self) -> f32 { exp_m1(self as f64) as f32 }
+    pub fn exp2(self) -> f32 { exp2(self as f64) as f32 }
+    pub fn ln(self) -> f32 { ln(self as f64) as f32 }
+    pub fn ln_1p(self) -> f32 { ln_1p(self as f64) as f32 }
+    pub fn log2(self) -> f32 { log2(self as f64) as f32 }
+    pub fn log10(self) -> f32 { log10(self as f64) as f32 }
+    pub fn cbrt(self) -> f32 { cbrt(self as f64) as f32 }
+    pub fn sin(self) -> f32 { sin(self as f64) as f32 }
+    pub fn cos(self) -> f32 { cos(self as f64) as f32 }
+    pub fn tan(self) -> f32 { tan(self as f64) as f32 }
+    pub fn asin(self) -> f32 { asin(self as f64) as f32 }
+    pub fn acos(self) -> f32 { acos(self as f64) as f32 }
+    pub fn atan(self) -> f32 { atan(self as f64) as f32 }
+    pub fn sinh(self) -> f32 { sinh(self as f64) as f32 }
+    pub fn cosh(self) -> f32 { cosh(self as f64) as f32 }
+    pub fn tanh(self) -> f32 { tanh(self as f64) as f32 }
+    pub fn pow(self, exponent: f32) -> f32 { pow(self as f64, exponent as f64) as f32 }
+    pub fn atan2(self, x: f32) -> f32 { atan2(self as f64, x as f64) as f32 }
+    pub fn hypot(self, other: f32) -> f32 { hypot(self as f64, other as f64) as f32 }
+    pub fn sin_cos(self) -> (f32, f32) { (self.sin(), self.cos()) }
+    pub fn round(self) -> f32 { (self + (0.5f32 - f32.EPSILON / 4.0).copysign(self)).trunc() }
+    pub fn to_radians(self) -> f32 { self * 0.017453292 }
+    pub fn to_degrees(self) -> f32 { self * 57.29578 }
+}
+
+fn near(a: f64, b: f64) -> bool {
+    a == b || (a - b).abs() <= b.abs() * 4e-16
+}
+
+test "exponentials and logarithms" {
+    expect 0.0.exp() == 1.0 && near(1.0.exp(), 2.718281828459045) && near((-1.0).exp(), 0.36787944117144233)
+    expect 710.0.exp() == f64.INFINITY && (-746.0).exp() == 0.0 && near((-740.0).exp(), 4.2e-322)
+    expect near(1e-10.exp_m1(), 1.00000000005e-10) && near(1e-10.ln_1p(), 9.9999999995e-11)
+    expect 1.0.ln() == 0.0 && near(10.0.ln(), 2.302585092994046) && near(5e-324.ln(), -744.4400719213812)
+    expect 1024.0.log2() == 10.0 && 1000.0.log10() == 3.0 && 0.5.exp2() == 1.4142135623730951
+    expect 0.0.ln() == -f64.INFINITY && (-1.0).ln().is_nan()
+}
+
+test "powers and roots" {
+    expect 2.0.pow(10.0) == 1024.0 && 10.0.pow(-2.0) == 0.01 && (-2.0).pow(3.0) == -8.0 && (-2.0).pow(0.5).is_nan()
+    expect near(1.0000001.pow(1e7), 2.7182816941320818) && near(5.65.pow(-48.88), 1.7372882029423445e-37)
+    expect 0.0.pow(-1.0) == f64.INFINITY && 0.5.pow(f64.INFINITY) == 0.0 && f64.NAN.pow(0.0) == 1.0
+    expect 27.0.cbrt() == 3.0 && (-8.0).cbrt() == -2.0 && 3.0.hypot(4.0) == 5.0 && 1e200.hypot(1e200) == 1.4142135623730951e200
+}
+
+test "trigonometry" {
+    expect near(1.0.sin(), 0.8414709848078965) && near(1.0.cos(), 0.5403023058681398) && near(1.0.tan(), 1.5574077246549023)
+    expect near(1e22.sin(), -0.8522008497671888) && near(1e300.cos(), -0.5753861119575491) && near(100.0.tan(), -0.5872139151569291)
+    expect near(3.141592653589793.sin(), 1.2246467991473532e-16) && f64.INFINITY.sin().is_nan()
+    expect near(0.5.asin(), 0.5235987755982989) && near(0.5.acos(), 1.0471975511965979) && near(2.0.atan(), 1.1071487177940904)
+    expect near(1.0.atan2(-1.0), 2.356194490192345) && 0.0.atan2(-1.0) == 3.141592653589793 && (-0.0).atan2(1.0) == 0.0
+    expect near(1.0.sinh(), 1.1752011936438014) && near(1.0.cosh(), 1.5430806348152437) && near(1.0.tanh(), 0.7615941559557649)
+    expect 1.0f32.sin() == 0.84147096 && 2.0f32.pow(0.5) == 1.4142135
+}
+
+test "rounding" {
+    expect 2.5.round() == 3.0 && (-2.5).round() == -3.0 && 0.49999999999999994.round() == 0.0 && 2.5.round_even() == 2.0
+}

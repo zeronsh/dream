@@ -1,0 +1,168 @@
+use std.intrinsics.{mul_wide, slice_ptr, syscall}
+use std.option.Option
+
+const SYS_GETRANDOM: usize = 318
+
+@lang("Rand")
+pub service Rand {
+    fn next() -> u64
+    fn below(limit: u64) -> u64
+        requires limit > 0
+    {
+        let (low, high) = mul_wide(Rand.next(), limit)
+        var (l, h) = (low, high)
+        if l < limit {
+            let least = (0 -% limit) % limit
+            while l < least { (l, h) = mul_wide(Rand.next(), limit) }
+        }
+        h
+    }
+    fn between(low: i64, high: i64) -> i64
+        requires low <= high
+    {
+        let span = high.abs_diff(low)
+        if span == u64.MAX { return Rand.next() as i64 }
+        low +% Rand.below(span + 1) as i64
+    }
+    fn float() -> f64 {
+        (Rand.next() >> 11) as f64 * 1.1102230246251565e-16
+    }
+    fn chance(p: f64) -> bool {
+        Rand.float() < p
+    }
+    fn normal() -> f64 {
+        loop {
+            let x = 2.0 * Rand.float() - 1.0
+            let y = 2.0 * Rand.float() - 1.0
+            let s = x * x + y * y
+            if s > 0.0 && s < 1.0 { return x * (-2.0 * s.ln() / s).sqrt() }
+        }
+    }
+    fn fill(mut bytes: [u8]) {
+        var x = 0u64
+        for i in 0..bytes.len {
+            if i % 8 == 0 { x = Rand.next() }
+            bytes[i] = x as u8
+            x >>= 8
+        }
+    }
+}
+
+pub struct Random {
+    a: u64 = 0
+    b: u64 = 0
+    c: u64 = 0
+    d: u64 = 0
+}
+
+impl Random {
+    pub fn new(seed: u64) -> Random {
+        var state = seed
+        Random { a: split_mix(mut state), b: split_mix(mut state), c: split_mix(mut state), d: split_mix(mut state) }
+    }
+}
+
+fn split_mix(mut state: u64) -> u64 {
+    state +%= 0x9e37_79b9_7f4a_7c15
+    var z = state
+    z = (z ^ z >> 30) *% 0xbf58_476d_1ce4_e5b9
+    z = (z ^ z >> 27) *% 0x94d0_49bb_1331_11eb
+    z ^ z >> 31
+}
+
+impl Rand for Random {
+    @inline
+    fn next(mut self) -> u64 {
+        let result = (self.a +% self.d).rotate_left(23) +% self.a
+        let t = self.b << 17
+        self.c ^= self.a
+        self.d ^= self.b
+        self.b ^= self.c
+        self.a ^= self.d
+        self.c ^= t
+        self.d = self.d.rotate_left(45)
+        result
+    }
+}
+
+pub fn system_random(mut bytes: [u8]) {
+    var at = slice_ptr(bytes).address()
+    var left = bytes.len
+    while left > 0 {
+        let n = syscall(SYS_GETRANDOM, at, left, 0, 0, 0, 0)
+        if n == -4 { continue }
+        if n <= 0 { panic("the system has no random numbers") }
+        at += n as usize
+        left -= n as usize
+    }
+}
+
+pub fn system_seed() -> u64 {
+    var bytes = [0u8; 8]
+    system_random(mut bytes)
+    var x = 0u64
+    for b in bytes { x = x << 8 | b as u64 }
+    x
+}
+
+pub struct OsRand {
+    inner: Random = Random {}
+}
+
+@root
+impl Rand for OsRand {
+    fn next(mut self) -> u64 {
+        if self.inner.a | self.inner.b | self.inner.c | self.inner.d == 0 { self.inner = Random.new(system_seed()) }
+        self.inner.next()
+    }
+}
+
+impl<T> [T] {
+    pub fn shuffle(mut self)
+        needs Rand
+    {
+        for i in (1..self.len).rev() { self.swap(i, Rand.below(i as u64 + 1) as usize) }
+    }
+    pub fn choose(self) -> Option<view T>
+        needs Rand
+    {
+        if self.len == 0 { return None }
+        Some(self[Rand.below(self.len as u64) as usize])
+    }
+}
+
+test "seeded numbers repeat" {
+    provide Rand = Random.new(42)
+    let first = Rand.next()
+    provide Rand = Random.new(42)
+    expect Rand.next() == first
+    var counts = [0u32; 10]
+    for _ in 0..100000 { counts[Rand.below(10) as usize] += 1 }
+    for n in counts { expect n > 9500 && n < 10500 }
+    for _ in 0..1000 {
+        let x = Rand.between(-3, 3)
+        expect x >= -3 && x <= 3
+        let y = Rand.float()
+        expect y >= 0.0 && y < 1.0
+    }
+}
+
+test "shuffling keeps the elements" {
+    provide Rand = Random.new(7)
+    var xs = (0..100u32).iter().collect()
+    xs.shuffle()
+    expect !xs.is_sorted()
+    xs.sort()
+    expect xs == (0..100u32).iter().collect()
+}
+
+test "normal numbers" {
+    provide Rand = Random.new(1)
+    var (sum, squares) = (0.0, 0.0)
+    for _ in 0..50000 {
+        let x = Rand.normal()
+        sum += x
+        squares += x * x
+    }
+    expect (sum / 50000.0).abs() < 0.02 && (squares / 50000.0 - 1.0).abs() < 0.03
+}

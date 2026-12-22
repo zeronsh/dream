@@ -1,0 +1,1020 @@
+use std.fmt.{Debug, Display, Fmt}
+use std.intrinsics.{addr_of, int_to_ptr, slice_from_raw, slice_ptr, syscall}
+use std.map.Map
+use std.option.Option
+use std.rt.{c_str, env_block, exit, map_memory, unmap_memory}
+use std.str.is_utf8
+use std.string.String
+use std.time.{Duration, Instant, Time}
+use std.vec.Vec
+
+const SYS_READ: usize = 0
+const SYS_WRITE: usize = 1
+const SYS_CLOSE: usize = 3
+const SYS_FSTAT: usize = 5
+const SYS_LSEEK: usize = 8
+const SYS_MMAP: usize = 9
+const SYS_IOCTL: usize = 16
+const SYS_PREAD: usize = 17
+const SYS_PWRITE: usize = 18
+const SYS_PIPE2: usize = 293
+const SYS_DUP2: usize = 33
+const SYS_NANOSLEEP: usize = 35
+const SYS_GETPID: usize = 39
+const SYS_VFORK: usize = 58
+const SYS_EXECVE: usize = 59
+const SYS_EXIT: usize = 60
+const SYS_WAIT4: usize = 61
+const SYS_KILL: usize = 62
+const SYS_FSYNC: usize = 74
+const SYS_FTRUNCATE: usize = 77
+const SYS_GETCWD: usize = 79
+const SYS_CHDIR: usize = 80
+const SYS_RENAME: usize = 82
+const SYS_MKDIR: usize = 83
+const SYS_RMDIR: usize = 84
+const SYS_UNLINK: usize = 87
+const SYS_GETDENTS: usize = 217
+const SYS_CLOCK_GETTIME: usize = 228
+const SYS_OPENAT: usize = 257
+const SYS_NEWFSTATAT: usize = 262
+const AT_CWD: usize = 0xffff_ffff_ffff_ff9c
+const LONGEST_PATH: usize = 4096
+
+pub enum IoError {
+    NotFound
+    PermissionDenied
+    AlreadyExists
+    NotADirectory
+    IsADirectory
+    NotEmpty
+    NoSpace
+    TooManyOpen
+    BadPath
+    NotText
+    BrokenPipe
+    ConnectionRefused
+    ConnectionReset
+    AddressInUse
+    AddressNotAvailable
+    Unreachable
+    TimedOut
+    Cancelled
+    UnexpectedEnd
+    Other(i32)
+}
+
+impl IoError {
+    pub fn from_errno(code: i32) -> IoError {
+        match code {
+            2 => NotFound
+            1 | 13 | 30 => PermissionDenied
+            17 => AlreadyExists
+            20 => NotADirectory
+            21 => IsADirectory
+            39 => NotEmpty
+            28 | 122 => NoSpace
+            23 | 24 => TooManyOpen
+            36 => BadPath
+            32 => BrokenPipe
+            111 => ConnectionRefused
+            103 | 104 => ConnectionReset
+            98 => AddressInUse
+            99 => AddressNotAvailable
+            101 | 113 => Unreachable
+            110 => TimedOut
+            125 => Cancelled
+            _ => Other(code)
+        }
+    }
+}
+
+impl Display for IoError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            NotFound => out.write("no such file or directory")
+            PermissionDenied => out.write("permission denied")
+            AlreadyExists => out.write("already exists")
+            NotADirectory => out.write("not a directory")
+            IsADirectory => out.write("is a directory")
+            NotEmpty => out.write("directory not empty")
+            NoSpace => out.write("no space left on device")
+            TooManyOpen => out.write("too many open files")
+            BadPath => out.write("invalid path")
+            NotText => out.write("not valid UTF-8 text")
+            BrokenPipe => out.write("broken pipe")
+            ConnectionRefused => out.write("connection refused")
+            ConnectionReset => out.write("connection reset")
+            AddressInUse => out.write("address in use")
+            AddressNotAvailable => out.write("address not available")
+            Unreachable => out.write("network unreachable")
+            TimedOut => out.write("timed out")
+            Cancelled => out.write("cancelled")
+            UnexpectedEnd => out.write("unexpected end of data")
+            Other(code) => out.write("system error {code}")
+        }
+    }
+}
+
+impl Debug for IoError { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
+
+pub fn check(result: isize) -> usize
+    fails IoError
+{
+    if result < 0 { fail IoError.from_errno(-result as i32) }
+    result as usize
+}
+
+fn retrying(number: usize, a: usize, b: usize, c: usize, d: usize) -> usize
+    fails IoError
+{
+    loop {
+        let n = syscall(number, a, b, c, d, 0, 0)
+        if n != -4 { return check(n)? }
+    }
+}
+
+struct PathBuffer {
+    bytes: [u8; 4096]
+}
+
+impl PathBuffer {
+    fn of(path: str) -> PathBuffer
+        fails IoError
+    {
+        if path.len >= LONGEST_PATH || path.bytes().contains(0) { fail BadPath }
+        var buffer = PathBuffer { bytes: [0u8; 4096] }
+        buffer.bytes[..path.len].copy_from(path.bytes())
+        buffer
+    }
+    fn address(self) -> usize {
+        slice_ptr(self.bytes).address()
+    }
+}
+
+fn on_path(number: usize, path: str, extra: usize) -> usize
+    fails IoError
+{
+    let buffer = PathBuffer.of(path)?
+    retrying(number, buffer.address(), extra, 0, 0)?
+}
+
+pub linear struct File {
+    fd: i32
+}
+
+pub enum Mode {
+    Read
+    Write
+    Append
+    ReadWrite
+    CreateNew
+}
+
+pub enum FileKind {
+    Regular
+    Directory
+    Link
+    Special
+}
+
+pub struct Info {
+    size: u64
+    kind: FileKind
+    modified: Time
+}
+
+@lang("Fs")
+pub service Fs {
+    fn open(path: str, mode: Mode = Read) -> File
+        fails IoError
+    fn close(move file: File)
+    fn read(file: File, mut into: [u8]) -> usize
+        fails IoError
+    fn write(file: File, bytes: [u8]) -> usize
+        fails IoError
+    fn seek(file: File, position: u64)
+        fails IoError
+    fn info(path: str) -> Info
+        fails IoError
+    fn size(file: File) -> u64
+        fails IoError
+    fn sync(file: File)
+        fails IoError
+    fn remove(path: str)
+        fails IoError
+    fn rename(from: str, to: str)
+        fails IoError
+    fn create_dir(path: str)
+        fails IoError
+    fn remove_dir(path: str)
+        fails IoError
+    fn list(path: str) -> Vec<String>
+        needs Alloc
+        fails IoError
+
+    fn create(path: str) -> File
+        fails IoError
+    {
+        Fs.open(path, Write)?
+    }
+    fn write_all(file: File, bytes: [u8])
+        fails IoError
+    {
+        var at = 0usize
+        while at < bytes.len { at += Fs.write(file, bytes[at..])? }
+    }
+    fn read_bytes(file: File) -> Vec<u8>
+        needs Alloc
+        fails IoError
+    {
+        var bytes: Vec<u8> = []
+        let expected = Fs.size(file) else { 0 }
+        bytes.reserve(max(expected as usize + 1, 512))
+        loop {
+            if bytes.len == bytes.capacity() { bytes.reserve(bytes.len) }
+            let n = Fs.read(file, mut bytes.spare_slice())?
+            if n == 0 { return bytes }
+            bytes.set_len(bytes.len + n)
+        }
+    }
+    fn read_all(file: File) -> String
+        needs Alloc
+        fails IoError
+    {
+        String.from_utf8(Fs.read_bytes(file)?) else { fail NotText }
+    }
+    fn read_text(path: str) -> String
+        needs Alloc
+        fails IoError
+    {
+        let file = Fs.open(path)?
+        defer Fs.close(move file)
+        Fs.read_all(file)?
+    }
+    fn write_text(path: str, text: str)
+        fails IoError
+    {
+        let file = Fs.open(path, Write)?
+        defer Fs.close(move file)
+        Fs.write_all(file, text.bytes())?
+    }
+    fn exists(path: str) -> bool {
+        try Fs.info(path) is Ok(_)
+    }
+}
+
+pub struct OsFs {}
+
+fn parse_info(stat: [u64; 18]) -> Info {
+    let kind = match stat[3] as u32 >> 12 & 15 {
+        8 => Regular
+        4 => Directory
+        10 => Link
+        _ => Special
+    }
+    Info { size: stat[6], kind, modified: Time { seconds: stat[11] as i64, nanos: stat[12] as u32 } }
+}
+
+@root
+impl Fs for OsFs {
+    fn open(self, path: str, mode: Mode) -> File
+        fails IoError
+    {
+        let flags = match mode {
+            Read => 0usize
+            Write => 0o1101
+            Append => 0o2101
+            ReadWrite => 0o102
+            CreateNew => 0o302
+        }
+        let buffer = PathBuffer.of(path)?
+        File { fd: retrying(SYS_OPENAT, AT_CWD, buffer.address(), flags | 0o2000000, 0o666)? as i32 }
+    }
+    fn close(self, move file: File) {
+        let File { fd } = move file
+        syscall(SYS_CLOSE, fd as usize, 0, 0, 0, 0, 0)
+    }
+    fn read(self, file: File, mut into: [u8]) -> usize
+        fails IoError
+    {
+        retrying(SYS_READ, file.fd as usize, slice_ptr(into).address(), into.len, 0)?
+    }
+    fn write(self, file: File, bytes: [u8]) -> usize
+        fails IoError
+    {
+        retrying(SYS_WRITE, file.fd as usize, slice_ptr(bytes).address(), bytes.len, 0)?
+    }
+    fn seek(self, file: File, position: u64)
+        fails IoError
+    {
+        retrying(SYS_LSEEK, file.fd as usize, position as usize, 0, 0)?
+    }
+    fn info(self, path: str) -> Info
+        fails IoError
+    {
+        let buffer = PathBuffer.of(path)?
+        let stat = [0u64; 18]
+        retrying(SYS_NEWFSTATAT, AT_CWD, buffer.address(), slice_ptr(stat).address(), 0)?
+        parse_info(stat)
+    }
+    fn size(self, file: File) -> u64
+        fails IoError
+    {
+        let stat = [0u64; 18]
+        retrying(SYS_FSTAT, file.fd as usize, slice_ptr(stat).address(), 0, 0)?
+        stat[6]
+    }
+    fn sync(self, file: File)
+        fails IoError
+    {
+        retrying(SYS_FSYNC, file.fd as usize, 0, 0, 0)?
+    }
+    fn remove(self, path: str)
+        fails IoError
+    {
+        on_path(SYS_UNLINK, path, 0)?
+    }
+    fn rename(self, from: str, to: str)
+        fails IoError
+    {
+        let (a, b) = (PathBuffer.of(from)?, PathBuffer.of(to)?)
+        retrying(SYS_RENAME, a.address(), b.address(), 0, 0)?
+    }
+    fn create_dir(self, path: str)
+        fails IoError
+    {
+        on_path(SYS_MKDIR, path, 0o777)?
+    }
+    fn remove_dir(self, path: str)
+        fails IoError
+    {
+        on_path(SYS_RMDIR, path, 0)?
+    }
+    fn list(self, path: str) -> Vec<String>
+        needs Alloc
+        fails IoError
+    {
+        let buffer = PathBuffer.of(path)?
+        let fd = retrying(SYS_OPENAT, AT_CWD, buffer.address(), 0o2200000, 0)?
+        defer syscall(SYS_CLOSE, fd, 0, 0, 0, 0, 0)
+        var names: Vec<String> = []
+        let entries = [0u64; 4096]
+        let base = slice_ptr(entries).address()
+        loop {
+            let n = retrying(SYS_GETDENTS, fd, base, 32768, 0)?
+            if n == 0 { break }
+            var at = 0usize
+            while at < n {
+                let name = c_str(base + at + 19)
+                if name != "." && name != ".." { names.push(name.to_string()) }
+                at += int_to_ptr<u16>(base + at + 16).load() as usize
+            }
+        }
+        names.sort()
+        names
+    }
+}
+
+pub struct Mapped {
+    at: usize = 0
+    len: usize = 0
+}
+
+impl Mapped {
+    pub fn open(file: File) -> Mapped
+        needs Fs
+        fails IoError
+    {
+        let len = Fs.size(file)? as usize
+        if len == 0 { return Mapped {} }
+        Mapped { at: check(syscall(SYS_MMAP, 0, len, 1, 2, file.fd as usize, 0))?, len }
+    }
+    pub fn bytes(self) -> [u8] {
+        if self.len == 0 { return [] }
+        slice_from_raw(int_to_ptr<u8>(self.at), self.len)
+    }
+    pub fn text(self) -> str
+        fails IoError
+    {
+        str.from_utf8(self.bytes()) else { fail NotText }
+    }
+    pub fn close(move self) {
+        if self.len > 0 { unmap_memory(self.at, self.len) }
+    }
+}
+
+@lang("In")
+pub service In {
+    fn read(mut into: [u8]) -> usize
+        fails IoError
+
+    fn read_all() -> String
+        needs Alloc
+        fails IoError
+    {
+        var bytes: Vec<u8> = []
+        bytes.reserve(65536)
+        loop {
+            if bytes.len == bytes.capacity() { bytes.reserve(bytes.len) }
+            let n = In.read(mut bytes.spare_slice())?
+            if n == 0 { break }
+            bytes.set_len(bytes.len + n)
+        }
+        String.from_utf8(move bytes) else { fail NotText }
+    }
+    fn read_line(mut line: String) -> bool
+        needs Alloc
+        fails IoError
+    fn lines() -> Iter<String>
+        needs Alloc
+    {
+        loop {
+            var line = String.new()
+            let more = In.read_line(mut line) else { false }
+            if !more { break }
+            yield line
+        }
+    }
+}
+
+pub struct OsIn {
+    buffer: usize = 0
+    at: usize = 0
+    end: usize = 0
+}
+
+const IN_BUFFER: usize = 65536
+
+impl OsIn {
+    fn refill(mut self) -> bool
+        fails IoError
+    {
+        if self.buffer == 0 { self.buffer = map_memory(IN_BUFFER) }
+        self.at = 0
+        self.end = 0
+        self.end = retrying(SYS_READ, 0, self.buffer, IN_BUFFER, 0)?
+        self.end > 0
+    }
+    fn held(self) -> [u8] {
+        slice_from_raw(int_to_ptr<u8>(self.buffer + self.at), self.end - self.at)
+    }
+}
+
+pub fn take_line(held: [u8], mut line: String) -> (usize, bool)
+    needs Alloc
+{
+    match held.find(b'\n') {
+        Some(i) => {
+            line.bytes.extend(held[..i])
+            (i + 1, true)
+        }
+        None => {
+            line.bytes.extend(held)
+            (held.len, false)
+        }
+    }
+}
+
+@root
+impl In for OsIn {
+    fn read(mut self, mut into: [u8]) -> usize
+        fails IoError
+    {
+        if self.at == self.end {
+            if into.len >= IN_BUFFER { return retrying(SYS_READ, 0, slice_ptr(into).address(), into.len, 0)? }
+            if !self.refill()? { return 0 }
+        }
+        let n = min(into.len, self.end - self.at)
+        into[..n].copy_from(self.held()[..n])
+        self.at += n
+        n
+    }
+    fn read_line(mut self, mut line: String) -> bool
+        needs Alloc
+        fails IoError
+    {
+        line.clear()
+        var any = false
+        loop {
+            if self.at == self.end && !self.refill()? { break }
+            any = true
+            let (used, done) = take_line(self.held(), mut line)
+            self.at += used
+            if done { break }
+        }
+        if line.bytes.last() == Some(b'\r') { line.bytes.pop() }
+        if !is_utf8(line.bytes) { fail NotText }
+        any
+    }
+}
+
+pub struct TextIn {
+    text: str
+}
+
+impl In for TextIn {
+    fn read(mut self, mut into: [u8]) -> usize
+        fails IoError
+    {
+        let n = min(into.len, self.text.len)
+        into[..n].copy_from(self.text.bytes()[..n])
+        self.text = self.text[n..]
+        n
+    }
+    fn read_line(mut self, mut line: String) -> bool
+        needs Alloc
+        fails IoError
+    {
+        line.clear()
+        if self.text.len == 0 { return false }
+        let (used, _) = take_line(self.text.bytes(), mut line)
+        self.text = self.text[used..]
+        if line.bytes.last() == Some(b'\r') { line.bytes.pop() }
+        true
+    }
+}
+
+@lang("Env")
+pub service Env {
+    fn get(name: str) -> Option<str>
+    fn all() -> Iter<(str, str)>
+}
+
+pub struct OsEnv {}
+
+@root
+impl Env for OsEnv {
+    fn get(self, name: str) -> Option<str> {
+        for (key, value) in self.all() {
+            if key == name { return Some(value) }
+        }
+        None
+    }
+    fn all(self) -> Iter<(str, str)> {
+        let block = env_block()
+        var i = 0usize
+        while block.add(i).load() != 0 {
+            if c_str(block.add(i).load()).split_once('=') is Some(pair) { yield pair }
+            i += 1
+        }
+    }
+}
+
+pub struct FakeEnv {
+    entries: [(str, str)]
+}
+
+impl Env for FakeEnv {
+    fn get(self, name: str) -> Option<str> {
+        for (key, value) in self.entries {
+            if key == name { return Some(value) }
+        }
+        None
+    }
+    fn all(self) -> Iter<(str, str)> {
+        for pair in self.entries { yield pair }
+    }
+}
+
+@lang("Clock")
+pub service Clock {
+    fn now() -> Instant
+    fn time() -> Time
+    fn pause(wait: Duration)
+}
+
+pub struct OsClock {}
+
+fn read_clock(id: usize) -> [i64; 2] {
+    let parts = [0i64; 2]
+    syscall(SYS_CLOCK_GETTIME, id, slice_ptr(parts).address(), 0, 0, 0, 0)
+    parts
+}
+
+@root
+impl Clock for OsClock {
+    fn now(self) -> Instant {
+        let t = read_clock(1)
+        Instant { nanos: t[0] as u64 * 1_000_000_000 + t[1] as u64 }
+    }
+    fn time(self) -> Time {
+        let t = read_clock(0)
+        Time { seconds: t[0], nanos: t[1] as u32 }
+    }
+    fn pause(self, wait: Duration) {
+        if wait.nanos <= 0 { return }
+        let left = [wait.nanos / 1_000_000_000, wait.nanos % 1_000_000_000]
+        let at = slice_ptr(left).address()
+        while syscall(SYS_NANOSLEEP, at, at, 0, 0, 0, 0) == -4 {}
+    }
+}
+
+pub struct FakeClock {
+    nanos: u64 = 0
+    start: Time = Time { seconds: 0, nanos: 0 }
+}
+
+impl Clock for FakeClock {
+    fn now(self) -> Instant {
+        Instant { nanos: self.nanos }
+    }
+    fn time(self) -> Time {
+        self.start.after(Duration { nanos: self.nanos as i64 })
+    }
+    fn pause(mut self, wait: Duration) {
+        if wait.nanos > 0 { self.nanos += wait.nanos as u64 }
+    }
+}
+
+pub struct Finished {
+    code: i32
+    out: String
+    err: String
+}
+
+@lang("Proc")
+pub service Proc {
+    fn id() -> u32
+    fn exit(code: i32) -> never
+    fn folder() -> String
+        needs Alloc
+        fails IoError
+    fn enter(path: str)
+        fails IoError
+    fn run(command: [str], input: str = "") -> Finished
+        needs Alloc
+        fails IoError
+}
+
+pub struct OsProc {}
+
+struct Pipe {
+    from: usize
+    to: usize
+}
+
+fn open_pipe() -> Pipe
+    fails IoError
+{
+    let ends = [0i32; 2]
+    retrying(SYS_PIPE2, slice_ptr(ends).address(), 0o2000000, 0, 0)?
+    Pipe { from: ends[0] as usize, to: ends[1] as usize }
+}
+
+fn close_fd(fd: usize) {
+    syscall(SYS_CLOSE, fd, 0, 0, 0, 0, 0)
+}
+
+const SYS_FORK: usize = 57
+const SYS_POLL: usize = 7
+const SYS_FCNTL: usize = 72
+
+fn run_child(command: [str], search: str, input: Pipe, out: Pipe, err: Pipe) -> never
+    needs Alloc
+{
+    syscall(SYS_DUP2, input.from, 0, 0, 0, 0, 0)
+    syscall(SYS_DUP2, out.to, 1, 0, 0, 0, 0)
+    syscall(SYS_DUP2, err.to, 2, 0, 0, 0, 0)
+    let words = [0usize; 1024]
+    let list = slice_ptr(words)
+    if command.len > 1023 { exit(127) }
+    for i in 0..command.len {
+        let word = "{command[i]}\0"
+        list.add(i).store(slice_ptr(word.bytes).address())
+        word.leak()
+    }
+    let environment = env_block().address()
+    if command[0].contains('/') {
+        syscall(SYS_EXECVE, words[0], list.address(), environment, 0, 0, 0)
+    } else {
+        for folder in search.split(':') {
+            let path = "{folder}/{command[0]}\0"
+            syscall(SYS_EXECVE, slice_ptr(path.bytes).address(), list.address(), environment, 0, 0, 0)
+        }
+    }
+    syscall(SYS_EXIT, 127, 0, 0, 0, 0, 0)
+    exit(127)
+}
+
+fn drain(fd: usize, mut into: Vec<u8>) -> bool
+    needs Alloc
+{
+    into.reserve(4096)
+    let n = syscall(SYS_READ, fd, into.spare().address(), into.capacity() - into.len, 0, 0, 0)
+    if n > 0 { into.set_len(into.len + n as usize) }
+    n > 0 || n == -4 || n == -11
+}
+
+@root
+impl Proc for OsProc {
+    fn id(self) -> u32 {
+        syscall(SYS_GETPID, 0, 0, 0, 0, 0, 0) as u32
+    }
+    fn exit(self, code: i32) -> never {
+        exit(code)
+    }
+    fn folder(self) -> String
+        needs Alloc
+        fails IoError
+    {
+        let buffer = [0u8; 4096]
+        let n = retrying(SYS_GETCWD, slice_ptr(buffer).address(), LONGEST_PATH, 0, 0)?
+        String.from_utf8(buffer[..n - 1].to_vec()) else { fail NotText }
+    }
+    fn enter(self, path: str)
+        fails IoError
+    {
+        on_path(SYS_CHDIR, path, 0)?
+    }
+    fn run(self, command: [str], input: str) -> Finished
+        needs Alloc
+        fails IoError
+    {
+        if command.len == 0 { fail NotFound }
+        let search = OsEnv {}.get("PATH").or("/usr/local/bin:/usr/bin:/bin")
+        let (stdin, stdout, stderr) = (open_pipe()?, open_pipe()?, open_pipe()?)
+        let child = syscall(SYS_FORK, 0, 0, 0, 0, 0, 0)
+        if child == 0 { run_child(command, search, stdin, stdout, stderr) }
+        close_fd(stdin.from)
+        close_fd(stdout.to)
+        close_fd(stderr.to)
+        defer close_fd(stdout.from)
+        defer close_fd(stderr.from)
+        if child < 0 {
+            close_fd(stdin.to)
+            fail IoError.from_errno(-child as i32)
+        }
+        var out: Vec<u8> = []
+        var err: Vec<u8> = []
+        syscall(SYS_FCNTL, stdin.to, 4, 0o4000, 0, 0, 0)
+        var written = 0usize
+        var writing = true
+        var open = [true, true]
+        while writing || open[0] || open[1] {
+            if writing && written == input.len {
+                close_fd(stdin.to)
+                writing = false
+            }
+            let none = 0xffff_ffffu64
+            let watched = [
+                if open[0] { stdout.from as u64 | 1 << 32 } else { none },
+                if open[1] { stderr.from as u64 | 1 << 32 } else { none },
+                if writing { stdin.to as u64 | 4 << 32 } else { none }
+            ]
+            if !writing && !open[0] && !open[1] { break }
+            if syscall(SYS_POLL, slice_ptr(watched).address(), 3, 0xffff_ffff_ffff_ffff, 0, 0, 0) < 0 { continue }
+            if watched[0] >> 48 != 0 { open[0] = drain(stdout.from, mut out) }
+            if watched[1] >> 48 != 0 { open[1] = drain(stderr.from, mut err) }
+            if watched[2] >> 48 != 0 {
+                let left = input.bytes()[written..]
+                let n = syscall(SYS_WRITE, stdin.to, slice_ptr(left).address(), left.len, 0, 0, 0)
+                if n > 0 { written += n as usize } else if n != -4 && n != -11 { written = input.len }
+            }
+        }
+        let status = [0i32; 1]
+        while syscall(SYS_WAIT4, child as usize, slice_ptr(status).address(), 0, 0, 0, 0) == -4 {}
+        let code = if status[0] & 127 == 0 { status[0] >> 8 & 255 } else { 128 + (status[0] & 127) }
+        Finished {
+            code
+            out: String.from_utf8(move out) else { fail NotText }
+            err: String.from_utf8(move err) else { fail NotText }
+        }
+    }
+}
+
+struct Entry {
+    path: String
+    bytes: Vec<u8>
+    folder: bool
+}
+
+struct Handle {
+    entry: usize
+    at: usize
+    append: bool
+}
+
+pub struct MemFs {
+    entries: Vec<Entry> = []
+    handles: Vec<Handle> = []
+}
+
+fn clean(path: str) -> str {
+    let shorter = path.strip_prefix("./").or(path)
+    if shorter.len > 1 && shorter.ends_with('/') { shorter[..shorter.len - 1] } else { shorter }
+}
+
+impl MemFs {
+    pub fn add(mut self, path: str, text: str)
+        needs Alloc
+    {
+        self.entries.push(Entry { path: clean(path).to_string(), bytes: text.bytes().to_vec(), folder: false })
+    }
+    pub fn text(self, path: str) -> Option<str> {
+        str.from_utf8(self.entries[self.place(path)?].bytes)
+    }
+    pub fn all_closed(self) -> bool {
+        self.handles.iter().all(|h| h.entry == usize.MAX)
+    }
+    fn place(self, path: str) -> Option<usize> {
+        let wanted = clean(path)
+        self.entries.iter().position(|e| e.path == wanted)
+    }
+    fn found(self, path: str) -> usize
+        fails IoError
+    {
+        self.place(path) else { fail NotFound }
+    }
+}
+
+impl Fs for MemFs {
+    fn open(mut self, path: str, mode: Mode) -> File
+        needs Alloc
+        fails IoError
+    {
+        let entry = match self.place(path) {
+            Some(i) => {
+                if self.entries[i].folder { fail IsADirectory }
+                if mode is CreateNew { fail AlreadyExists }
+                if mode is Write { self.entries[i].bytes.clear() }
+                i
+            }
+            None => {
+                if mode is Read { fail NotFound }
+                self.add(path, "")
+                self.entries.len - 1
+            }
+        }
+        self.handles.push(Handle { entry, at: 0, append: mode is Append })
+        File { fd: self.handles.len as i32 - 1 }
+    }
+    fn close(mut self, move file: File) {
+        let File { fd } = move file
+        self.handles[fd as usize].entry = usize.MAX
+    }
+    fn read(mut self, file: File, mut into: [u8]) -> usize
+        fails IoError
+    {
+        let i = file.fd as usize
+        let h = self.handles[i]
+        let bytes = self.entries[h.entry].bytes.as_slice()
+        let start = min(h.at, bytes.len)
+        let n = min(into.len, bytes.len - start)
+        into[..n].copy_from(bytes[start..start + n])
+        self.handles[i].at = start + n
+        n
+    }
+    fn write(mut self, file: File, bytes: [u8]) -> usize
+        needs Alloc
+        fails IoError
+    {
+        let i = file.fd as usize
+        let h = self.handles[i]
+        let size = self.entries[h.entry].bytes.len
+        let start = if h.append { size } else { h.at }
+        let end = start + bytes.len
+        if end > size { self.entries[h.entry].bytes.resize(end, 0) }
+        self.entries[h.entry].bytes[start..end].copy_from(bytes)
+        self.handles[i].at = end
+        bytes.len
+    }
+    fn seek(mut self, file: File, position: u64)
+        fails IoError
+    {
+        self.handles[file.fd as usize].at = position as usize
+    }
+    fn info(self, path: str) -> Info
+        fails IoError
+    {
+        let e = self.entries[self.found(path)?]
+        Info { size: e.bytes.len as u64, kind: if e.folder { Directory } else { Regular }, modified: Time.EPOCH }
+    }
+    fn size(self, file: File) -> u64
+        fails IoError
+    {
+        self.entries[self.handles[file.fd as usize].entry].bytes.len as u64
+    }
+    fn sync(self, file: File)
+        fails IoError
+    {}
+    fn remove(mut self, path: str)
+        fails IoError
+    {
+        let i = self.found(path)?
+        if self.entries[i].folder { fail IsADirectory }
+        self.forget(i)
+    }
+    fn rename(mut self, from: str, to: str)
+        needs Alloc
+        fails IoError
+    {
+        let i = self.found(from)?
+        if self.place(to) is Some(j) && j != i { self.forget(j) }
+        let k = self.found(from)?
+        self.entries[k].path = clean(to).to_string()
+    }
+    fn create_dir(mut self, path: str)
+        needs Alloc
+        fails IoError
+    {
+        if self.place(path) is Some(_) { fail AlreadyExists }
+        self.entries.push(Entry { path: clean(path).to_string(), bytes: [], folder: true })
+    }
+    fn remove_dir(mut self, path: str)
+        fails IoError
+    {
+        let i = self.found(path)?
+        if !self.entries[i].folder { fail NotADirectory }
+        let inside = "{self.entries[i].path}/"
+        if self.entries.iter().any(|e| e.path.starts_with(inside)) { fail NotEmpty }
+        self.forget(i)
+    }
+    fn list(self, path: str) -> Vec<String>
+        needs Alloc
+        fails IoError
+    {
+        let folder = clean(path)
+        var names: Vec<String> = []
+        for e in self.entries {
+            let rest = if folder == "." { e.path.as_str() } else {
+                let inside = e.path.strip_prefix(folder) else { continue }
+                inside.strip_prefix('/') else { continue }
+            }
+            let name = rest.split('/').first().or("")
+            if name.len > 0 && !names.iter().any(|n| n == name) { names.push(name.to_string()) }
+        }
+        if names.len == 0 && folder != "." && self.place(folder) is None { fail NotFound }
+        names.sort()
+        names
+    }
+}
+
+impl MemFs {
+    fn forget(mut self, i: usize) {
+        self.entries.remove(i)
+        for mut h in mut self.handles {
+            if h.entry != usize.MAX && h.entry > i { h.entry -= 1 }
+        }
+    }
+}
+
+test "files in memory" {
+    var fs = MemFs {}
+    fs.add("notes.txt", "one\ntwo\n")
+    provide Fs = move fs
+    let file = Fs.open("notes.txt")?
+    expect Fs.read_all(file)? == "one\ntwo\n"
+    Fs.close(move file)
+    Fs.write_text("out/a.txt", "hello")?
+    Fs.write_text("out/b.txt", "there")?
+    expect Fs.read_text("out/a.txt")? == "hello" && Fs.list("out")? == ["a.txt", "b.txt"]
+    expect !Fs.exists("missing") && try Fs.read_text("missing") is Err(NotFound)
+    Fs.rename("out/a.txt", "c.txt")?
+    Fs.remove("out/b.txt")?
+    expect Fs.exists("c.txt") && !Fs.exists("out/a.txt")
+}
+
+test "files on disk" {
+    provide Fs = OsFs {}
+    let folder = "/tmp/dream-std-{OsProc {}.id()}"
+    Fs.create_dir(folder)?
+    let path = "{folder}/a.txt"
+    Fs.write_text(path, "first\n")?
+    let more = Fs.open(path, Append)?
+    Fs.write_all(more, b"second\n")?
+    Fs.close(move more)
+    expect Fs.read_text(path)? == "first\nsecond\n"
+    expect Fs.info(path)?.size == 13 && Fs.info(folder)?.kind is Directory
+    let file = Fs.open(path)?
+    let mapped = Mapped.open(file)?
+    Fs.close(move file)
+    expect mapped.text()? == "first\nsecond\n"
+    mapped.close()
+    expect Fs.list(folder)? == ["a.txt"]
+    expect try Fs.open(path, CreateNew) is Err(AlreadyExists)
+    Fs.remove(path)?
+    Fs.remove_dir(folder)?
+    expect !Fs.exists(folder) && try Fs.open("a\0b") is Err(BadPath)
+}
+
+test "lines of input" {
+    provide In = TextIn { text: "alpha\r\nbeta\n\nlast" }
+    expect In.lines().collect() == ["alpha", "beta", "", "last"]
+}
+
+test "clocks" {
+    provide Clock = FakeClock {}
+    let start = Clock.now()
+    Clock.pause(Duration { nanos: 5_000_000_000 })
+    expect Clock.now().since(start).as_secs() == 5 && Clock.time().seconds == 5
+    let real = OsClock {}
+    let t = real.now()
+    expect real.now().since(t).nanos >= 0 && real.time().seconds > 1_700_000_000
+}
+
+test "running commands" {
+    let done = OsProc {}.run(["/bin/cat"], "through the pipe")?
+    expect done.code == 0 && done.out == "through the pipe" && done.err == ""
+    expect OsProc {}.run(["sh", "-c", "exit 7"], "")?.code == 7
+}
