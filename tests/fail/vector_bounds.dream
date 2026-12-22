@@ -1,0 +1,7 @@
+fn short(xs: [u8]) -> Simd<u8, 16> { Simd.load(xs) }
+fn stored(v: Simd<u8, 16>, mut xs: [u8]) { v.store(mut xs) }
+fn lane(v: Simd<u8, 16>, i: usize) -> u8 { v.lane(i) }
+fn packed(v: Simd<u8, 16>, mut xs: [u8]) -> usize { v.compress_into(v, mut xs) }
+fn chosen(v: Simd<u8, 16>, mut xs: [u8]) { v.store_where(v, mut xs) }
+fn slid(v: Simd<u8, 16>, by: usize) -> Simd<u8, 16> { v.slide(v, by) }
+fn main() {}

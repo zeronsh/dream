@@ -1,7 +1,7 @@
 use std.cpu.{has_carryless, has_carryless_pairs, has_crc32c, has_sha256}
 use std.intrinsics.{
     bswap, carryless_high, carryless_high_pairs, carryless_low, carryless_low_pairs, crc32c_word,
-    ptr_cast, sha_message_first, sha_message_second, sha_rounds, simd_cast, simd_load,
+    ptr_cast, sha_message_first, sha_message_second, sha_rounds, simd_reinterpret, simd_load,
     simd_shuffle_bytes, simd_store, slice_from_raw, slice_ptr
 }
 
@@ -210,10 +210,10 @@ const ONLY_FIRST: [u8; 16] = [
 ]
 
 @inline
-fn as_bytes(x: Simd<u32, 4>) -> Simd<u8, 16> { simd_cast<u32, u8, 4, 16>(x) }
+fn as_bytes(x: Simd<u32, 4>) -> Simd<u8, 16> { simd_reinterpret<u32, u8, 4, 16>(x) }
 
 @inline
-fn as_words(x: Simd<u8, 16>) -> Simd<u32, 4> { simd_cast<u8, u32, 16, 4>(x) }
+fn as_words(x: Simd<u8, 16>) -> Simd<u32, 4> { simd_reinterpret<u8, u32, 16, 4>(x) }
 
 @inline
 fn arranged(x: Simd<u32, 4>, order: [u8; 16]) -> Simd<u32, 4> {

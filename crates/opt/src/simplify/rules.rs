@@ -3,6 +3,9 @@ use crate::facts::Fact;
 use crate::fold::{self, mask, sext};
 use dream_ir::*;
 
+type Placed = Option<(Value, u8)>;
+const JOINED: u32 = 2;
+
 impl Simplifier<'_> {
     pub fn rules(&mut self, op: Inst, ty: Type) -> Option<Value> {
         match op {
@@ -26,11 +29,26 @@ impl Simplifier<'_> {
             Inst::Extract(a, l) => self.extract(a, l),
             Inst::Insert(a, x, l) => match self.def(x) {
                 Inst::Extract(s, m) if s == a && m == l => Some(a),
+                Inst::Cast(CastOp::Bitcast, _, one) => {
+                    let Inst::Cast(CastOp::Bitcast, _, all) = self.def(a) else { return None };
+                    let whole = self.f.ty(all);
+                    if !whole.is_vector() || whole.scalar() != self.f.ty(one) {
+                        return None;
+                    }
+                    let new = self.build(Inst::Insert(all, one, l), whole, None);
+                    Some(self.cast(CastOp::Bitcast, ty, new))
+                }
                 _ => None,
             },
             Inst::Shuffle(a, b, c) => self.shuffle(a, b, c, ty),
             Inst::ShuffleBytes(a, by) => {
+                if let Some(at) = self.within_a_block(by) {
+                    return Some(self.build(Inst::ShuffleBytes(a, at), ty, None));
+                }
                 let from = self.byte_places(by)?;
+                if from.iter().all(|x| x.is_none()) {
+                    return Some(self.vconst(ty, vec![0; ty.bytes() as usize].into()));
+                }
                 let all: Option<Box<[u8]>> = from.into_iter().collect();
                 Some(self.shuffled(a, a, all?, ty))
             }
@@ -791,18 +809,62 @@ impl Simplifier<'_> {
         self.build(Inst::Shuffle(a, b, c), ty, None)
     }
     fn joined_shuffles(&mut self, a: Value, b: Value, ty: Type) -> Option<Value> {
-        let (Inst::ShuffleBytes(x, p), Inst::ShuffleBytes(y, q)) = (self.def(a), self.def(b)) else { return None };
-        if !self.single(a) || !self.single(b) {
+        let shuffles = |v: Value| matches!(self.def(v), Inst::ShuffleBytes(..) | Inst::Bin(BinOp::Or, ..));
+        if !shuffles(a) || !shuffles(b) {
             return None;
         }
-        let (p, q) = (self.byte_places(p)?, self.byte_places(q)?);
-        let one = |(p, q): (&Option<u8>, &Option<u8>)| match (p, q) {
-            (Some(k), None) => Some(*k),
-            (None, Some(k)) => Some(*k + ty.lanes() as u8),
+        let bytes = self.placed(a, b, JOINED)?;
+        let mut from: Vec<Value> = vec![];
+        let mut places = Vec::with_capacity(bytes.len());
+        for b in &bytes {
+            let (v, at) = (*b)?;
+            let k = from.iter().position(|x| *x == v).unwrap_or(from.len());
+            if k == from.len() {
+                from.push(v);
+            }
+            if k > 1 {
+                return None;
+            }
+            places.push(at + k as u8 * ty.lanes() as u8);
+        }
+        Some(self.shuffled(from[0], *from.last()?, places.into(), ty))
+    }
+    fn placed(&self, a: Value, b: Value, depth: u32) -> Option<Vec<Placed>> {
+        let (a, b) = (self.places_of(a, depth)?, self.places_of(b, depth)?);
+        a.into_iter()
+            .zip(b)
+            .map(|x| match x {
+                (Some(_), Some(_)) => None,
+                (x, y) => Some(x.or(y)),
+            })
+            .collect()
+    }
+    fn places_of(&self, v: Value, depth: u32) -> Option<Vec<Placed>> {
+        match self.def(v) {
+            Inst::Bin(BinOp::Or, a, b) if depth > 0 => self.placed(a, b, depth - 1),
+            Inst::ShuffleBytes(t, by) => Some(self.byte_places(by)?.into_iter().map(|x| x.map(|k| self.origin(t, k))).collect()),
             _ => None,
+        }
+    }
+    fn origin(&self, v: Value, byte: u8) -> (Value, u8) {
+        let ty = self.f.ty(v);
+        if let Inst::Shuffle(a, b, c) = self.def(v)
+            && self.f.ty(a) == ty
+        {
+            let from = self.f.consts[c][byte as usize];
+            return if (from as u32) < ty.lanes() { (a, from) } else { (b, from - ty.lanes() as u8) };
+        }
+        (v, byte)
+    }
+    fn within_a_block(&self, by: Value) -> Option<Value> {
+        let Inst::Bin(BinOp::UAddSat, x, past) = self.def(by) else { return None };
+        let every = |v: Value, holds: &dyn Fn(u8) -> bool| self.vector_constant(v).is_some_and(|(_, c)| self.f.consts[c].iter().all(|b| holds(*b)));
+        let small = match self.def(x) {
+            Inst::Bin(BinOp::And | BinOp::UMin, p, q) => every(p, &|b| b < 16) || every(q, &|b| b < 16),
+            Inst::Bin(BinOp::LShr, _, n) => every(n, &|b| (4..8).contains(&b)),
+            _ => false,
         };
-        let places: Option<Box<[u8]>> = p.iter().zip(&q).map(one).collect();
-        Some(self.shuffled(x, y, places?, ty))
+        (small && every(past, &|b| b == 0x70)).then_some(x)
     }
 
     fn majority(&mut self, o: BinOp, a: Value, b: Value) -> Option<Value> {
@@ -1609,6 +1671,19 @@ impl Simplifier<'_> {
         }
         match self.def(c) {
             Inst::Cmp(cc, x, y) if self.f.ty(x) == ty && !ty.is_ptr() => self.select_compare(cc, x, y, a, b, ty),
+            Inst::Cmp(cc, x, y) if ty.is_int() && !ty.is_vector() => {
+                let widened = |v: Value| matches!(self.def(v), Inst::Cast(CastOp::Zext, _, p) if p == x);
+                let first = widened(a);
+                let other = if first { kb } else if widened(b) { ka } else { None }?;
+                let small = self.f.ty(x);
+                if other > mask(small.scalar_bits()) {
+                    return None;
+                }
+                let other = self.konst(small, other);
+                let (a, b) = if first { (x, other) } else { (other, x) };
+                let v = self.select_compare(cc, x, y, a, b, small)?;
+                Some(self.cast(CastOp::Zext, ty, v))
+            }
             Inst::Fcmp(Fcc::Lt, x, y) if self.f.ty(x) == ty => {
                 if (a, b) == (x, y) {
                     Some(self.bin(FMin, x, y))

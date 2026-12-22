@@ -1,0 +1,33 @@
+@derive(Eq)
+struct Wide { low: u64, high: u64 }
+
+impl Shl<u32> for Wide {
+    fn shl(self, count: u32) -> Wide {
+        if count == 0 { return self }
+        if count >= 64 { return Wide { low: 0, high: self.low << (count - 64) % 64 } }
+        Wide { low: self.low << count, high: self.high << count | self.low >> 64 - count }
+    }
+}
+
+impl Shr<u32> for Wide {
+    fn shr(self, count: u32) -> Wide {
+        if count == 0 { return self }
+        if count >= 64 { return Wide { low: self.high >> (count - 64) % 64, high: 0 } }
+        Wide { low: self.low >> count | self.high << 64 - count, high: self.high >> count }
+    }
+}
+
+fn main()
+    needs Out
+{
+    let one = Wide { low: 1, high: 0 }
+    for n in [0u32, 1, 63, 64, 65, 127] {
+        let there = one << n
+        Out.println("{n} {there.high:x} {there.low:x} {there >> n == one}")
+    }
+    var w = Wide { low: 0xffff, high: 0 }
+    w = w << 56 >> 4
+    w <<= 3
+    w >>= 1u32
+    Out.println("{w.high:x} {w.low:x}")
+}

@@ -1,0 +1,7 @@
+error[E0906]: there is no vector `Simd<u64, 1>`: a vector has 2, 4, 8, 16 or 32 numbers and at most 32 bytes
+ --> tests/fail/vector_of_one.dream:4:29
+  |
+4 |     let one: Simd<u64, 1> = Simd.splat(3)
+  |                             ^^^^^^^^^^^^^
+
+1 error; `dream explain E0906` tells more

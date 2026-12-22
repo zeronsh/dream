@@ -1,0 +1,231 @@
+struct Dice { x: u64 }
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.x = self.x *% 6364136223846793005 +% 1442695040888963407
+        self.x ^ self.x >> 29
+    }
+    fn number<T: Int>(mut self) -> T {
+        match self.next() % 8 {
+            0 => T.min_value()
+            1 => T.max_value()
+            2 => T.wrap_from(0)
+            3 => T.wrap_from(u64.MAX)
+            4 => T.wrap_from(self.next() % 40)
+            _ => T.wrap_from(self.next())
+        }
+    }
+    fn vector<T: Int, const N: usize>(mut self) -> Simd<T, N> {
+        var xs = [T.wrap_from(0); N]
+        for i in 0..N { xs[i] = self.number() }
+        Simd.load(xs)
+    }
+}
+
+fn exact<T: Int>(x: T) -> i64 {
+    if T.is_signed() { x.widen() as i64 } else { (x.widen() & (T.max_value()).widen()) as i64 }
+}
+
+fn held<T: Int>(x: i64) -> T {
+    if T.bit_width() == 64 && !T.is_signed() { return T.wrap_from(max(x, 0) as u64) }
+    if x > exact(T.max_value()) { return T.max_value() }
+    if x < exact(T.min_value()) { return T.min_value() }
+    T.wrap_from(x as u64)
+}
+
+fn same<T: Int, const N: usize>(what: str, got: Simd<T, N>, wanted: fn(usize) -> T)
+    needs Out
+{
+    for i in 0..N {
+        if nth(got, i) != wanted(i) {
+            Out.println("{what}<{N}>: lane {i} is {nth(got, i).widen()} and not {wanted(i).widen()}")
+            return
+        }
+    }
+}
+
+fn compare<T: Int, const N: usize>(seed: u64)
+    needs Out
+{
+    var dice = Dice { x: seed }
+    let zero = T.wrap_from(0)
+    for _ in 0..20 {
+        let a: Simd<T, N> = dice.vector()
+        let b: Simd<T, N> = dice.vector()
+        let kept: Simd<T, N> = dice.vector<T, N>().lanes_gt(dice.vector())
+        same("add_saturating", a.add_saturating(b), |i| held(exact(nth(a, i)) + exact(nth(b, i))))
+        same("sub_saturating", a.sub_saturating(b), |i| held(exact(nth(a, i)) - exact(nth(b, i))))
+        same(
+            "average",
+            a.average(b),
+            |i| T.wrap_from((exact(nth(a, i)) + exact(nth(b, i)) + 1 >> 1) as u64)
+        )
+        same("min", a.min(b), |i| if nth(a, i) < nth(b, i) { nth(a, i) } else { nth(b, i) })
+        same("ge", a.lanes_ge(b), |i| if nth(a, i) >= nth(b, i) { ~zero } else { zero })
+        same("le", a.lanes_le(b), |i| if nth(a, i) <= nth(b, i) { ~zero } else { zero })
+        same("ne", a.lanes_ne(b), |i| if nth(a, i) != nth(b, i) { ~zero } else { zero })
+        same("neg", -a, |i| T.wrap_from(0 -% nth(a, i).widen()))
+        same("not", ~a, |i| ~nth(a, i))
+        let count = (dice.next() % T.bit_width() as u64) as u32
+        same("shl", a << count, |i| T.wrap_from(nth(a, i).widen() << count))
+        same("shr", a >> count, |i| nth(a, i) >> count)
+
+        let from: Simd<T, N> = dice.vector()
+        same("permute", a.permute(from), |i| at(a, nth(from, i)))
+        same("pick", a.pick(b, from), |i| {
+            let k = place(nth(from, i))
+            if k < N { nth(a, k) } else if k < 2 * N { nth(b, k - N) } else { zero }
+        })
+        let near: Simd<u8, N> = dice.vector<u8, N>() & Simd.splat((2 * N - 1) as u8)
+        same("pick near", a.pick(b, near), |i| {
+            let k = nth(near, i) as usize
+            if k < N { nth(a, k) } else { nth(b, k - N) }
+        })
+        same("reversed", a.reversed(), |i| nth(a, N - 1 - i))
+        same("interleave_low", a.interleave_low(b), |i| if i % 2 == 0 {
+            nth(a, i / 2)
+        } else {
+            nth(b, i / 2)
+        })
+        same("interleave_high", a.interleave_high(b), |i| if i % 2 == 0 {
+            nth(a, N / 2 + i / 2)
+        } else {
+            nth(b, N / 2 + i / 2)
+        })
+        same("evens", a.evens(b), |i| if 2 * i < N { nth(a, 2 * i) } else { nth(b, 2 * i - N) })
+        same("odds", a.odds(b), |i| if 2 * i + 1 < N {
+            nth(a, 2 * i + 1)
+        } else {
+            nth(b, 2 * i + 1 - N)
+        })
+        let by = (dice.next() % (N + 1) as u64) as usize
+        same("slide", a.slide(b, by), |i| if i + by < N {
+            nth(a, i + by)
+        } else {
+            nth(b, i + by - N)
+        })
+        same("slide 1", a.slide(b, 1), |i| if i + 1 < N { nth(a, i + 1) } else { nth(b, 0) })
+
+        var (chosen, n) = ([zero; N], 0usize)
+        var (spread, m) = ([zero; N], 0usize)
+        for i in 0..N {
+            if nth(kept, i) != zero {
+                if n < N { chosen[n] = nth(a, i) }
+                n += 1
+                if m < N { spread[i] = nth(a, m) }
+                m += 1
+            }
+        }
+        same("compress", a.compress(kept), |i| chosen[i])
+        same("expand", a.expand(kept), |i| spread[i])
+        var out = [zero; N]
+        let written = a.compress_into(kept, mut out)
+        if written != n { Out.println("compress_into<{N}> kept {written} of {n}") }
+        for i in 0..min(written, N) {
+            if out[i] != chosen[i] { Out.println("compress_into<{N}> puts something else at {i}") }
+        }
+        if kept.any() != (n > 0) || kept.all() != (n == N) { Out.println("any, all<{N}>") }
+
+        var (least, greatest) = (nth(a, 0), nth(a, 0))
+        for x in a.to_array() {
+            if x < least { least = x }
+            if x > greatest { greatest = x }
+        }
+        if a.least() != least || a.greatest() != greatest { Out.println("least, greatest<{N}>") }
+        let sums = a.to_array()
+        let index: Simd<u8, N> = dice.vector<u8, N>() & Simd.splat((N - 1) as u8)
+        same("gather", Simd.gather(sums, index), |i| sums[nth(index, i) as usize % N])
+        let part = (dice.next() % (N + 1) as u64) as usize
+        same("load_part", Simd.load_part(sums[..part], b), |i| if i < part {
+            nth(a, i)
+        } else {
+            nth(b, i)
+        })
+        var room = b.to_array()
+        a.store_part(mut room[..part])
+        let stored: Simd<T, N> = Simd.load(room)
+        same("store_part", stored, |i| if i < part { nth(a, i) } else { nth(b, i) })
+        var room = b.to_array()
+        a.store_where(kept, mut room)
+        let stored: Simd<T, N> = Simd.load(room)
+        same("store_where", stored, |i| if nth(kept, i) != zero { nth(a, i) } else { nth(b, i) })
+    }
+}
+
+fn nth<T: Int, const N: usize>(v: Simd<T, N>, i: usize) -> T {
+    assert i < N
+    v.lane(i)
+}
+
+fn place<T: Int>(x: T) -> usize {
+    if exact(x) < 0 { return usize.MAX }
+    exact(x) as usize
+}
+
+fn at<T: Int, const N: usize>(v: Simd<T, N>, i: T) -> T {
+    if place(i) < N { nth(v, place(i)) } else { T.wrap_from(0) }
+}
+
+fn converted<T: Int, U: Int, const N: usize>(seed: u64)
+    needs Out
+{
+    var dice = Dice { x: seed }
+    for _ in 0..20 {
+        let a: Simd<T, N> = dice.vector()
+        same("to", a.to<U>(), |i| U.wrap_from(nth(a, i).widen()))
+        same("narrow", a.narrow<U>(), |i| held(exact(nth(a, i))))
+        let b: Simd<T, N> = dice.vector()
+        same(
+            "mul_high",
+            a.mul_high(b),
+            |i| T.wrap_from((exact(nth(a, i)) *% exact(nth(b, i)) >> T.bit_width()) as u64)
+        )
+    }
+}
+
+fn halves<T: Int, const H: usize, const N: usize>(seed: u64)
+    needs Out
+{
+    var dice = Dice { x: seed }
+    let a: Simd<T, N> = dice.vector()
+    let (low, high): (Simd<T, H>, Simd<T, H>) = (a.low(), a.high())
+    same("low", low, |i| nth(a, i))
+    same("high", high, |i| nth(a, N - H + i))
+    same("join", high.join<N>(low), |i| if i < H { nth(a, N - H + i) } else { nth(a, i - H) })
+}
+
+fn main()
+    needs Out
+{
+    compare<u8, 32>(1)
+    compare<i8, 32>(2)
+    compare<u8, 16>(3)
+    compare<i8, 8>(4)
+    compare<u8, 4>(5)
+    compare<u16, 16>(6)
+    compare<i16, 8>(7)
+    compare<u16, 4>(8)
+    compare<i16, 2>(9)
+    compare<u32, 8>(10)
+    compare<i32, 8>(11)
+    compare<u32, 4>(12)
+    compare<i32, 2>(13)
+    converted<i16, u8, 16>(20)
+    converted<i16, i8, 16>(21)
+    converted<u16, u8, 8>(22)
+    converted<i32, u8, 8>(23)
+    converted<i32, i16, 8>(24)
+    converted<i32, u16, 8>(25)
+    converted<u32, i8, 4>(26)
+    converted<u8, i32, 8>(27)
+    converted<i8, u16, 16>(28)
+    converted<u8, i8, 32>(29)
+    converted<i8, u8, 16>(30)
+    converted<i32, i64, 4>(31)
+    converted<i16, u64, 4>(32)
+    halves<u8, 16, 32>(40)
+    halves<i16, 4, 8>(41)
+    halves<u64, 2, 4>(42)
+    halves<u8, 2, 4>(43)
+    Out.println("done")
+}

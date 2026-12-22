@@ -1,0 +1,99 @@
+@noinline
+fn nibbles(t: Simd<u8, 32>, v: Simd<u8, 32>) -> Simd<u8, 32> { t.lookup(v & Simd.splat(15)) }
+
+@noinline
+fn high_nibbles(t: Simd<u8, 16>, v: Simd<u8, 16>) -> Simd<u8, 16> { t.lookup(v >> 4) }
+
+@noinline
+fn rev32(v: Simd<u32, 8>) -> Simd<u32, 8> { v.reversed() }
+
+@noinline
+fn rev8(v: Simd<u8, 32>) -> Simd<u8, 32> { v.reversed() }
+
+@noinline
+fn zip8(v: Simd<u8, 16>, w: Simd<u8, 16>) -> Simd<u8, 16> { v.interleave_low(w) }
+
+@noinline
+fn zip32(v: Simd<u32, 8>, w: Simd<u32, 8>) -> Simd<u32, 8> { v.interleave_high(w) }
+
+@noinline
+fn slide(v: Simd<u8, 16>, w: Simd<u8, 16>) -> Simd<u8, 16> { v.slide(w, 15) }
+
+@noinline
+fn slide32(v: Simd<u8, 32>, w: Simd<u8, 32>) -> Simd<u8, 32> { v.slide(w, 31) }
+
+@noinline
+fn evens(v: Simd<f32, 8>, w: Simd<f32, 8>) -> Simd<f32, 8> { v.evens(w) }
+
+@noinline
+fn compress(v: Simd<u32, 8>, k: Simd<u32, 8>, mut out: [u32]) -> usize {
+    if out.len < 8 { return 0 }
+    v.compress_into(k, mut out)
+}
+
+@noinline
+fn average(v: Simd<u8, 32>, w: Simd<u8, 32>) -> Simd<u8, 32> { v.average(w) }
+
+@noinline
+fn sats(v: Simd<i16, 16>, w: Simd<i16, 16>) -> Simd<i16, 16> {
+    v.add_saturating(w).sub_saturating(v.mul_high(w))
+}
+
+@noinline
+fn narrow(v: Simd<i16, 16>) -> Simd<u8, 16> { v.narrow() }
+
+@noinline
+fn narrow4(v: Simd<i32, 8>) -> Simd<i16, 8> { v.narrow() }
+
+@noinline
+fn widen(v: Simd<u8, 16>) -> Simd<u16, 16> { v.to() }
+
+@noinline
+fn halves(v: Simd<u8, 32>) -> Simd<u16, 16> {
+    let (a, b): (Simd<u8, 16>, Simd<u8, 16>) = (v.low(), v.high())
+    a.to<u16>() + b.to<u16>()
+}
+
+@noinline
+fn any(v: Simd<u8, 32>) -> bool { v.lanes_eq(Simd.splat(10)).any() }
+
+@noinline
+fn all(v: Simd<u8, 32>) -> bool { v.lanes_lt(Simd.splat(128)).all() }
+
+@noinline
+fn gather(xs: [f32], at: Simd<u32, 4>) -> Simd<f32, 4> { Simd.gather(xs, at) }
+
+@noinline
+fn store_where(v: Simd<f32, 8>, k: Simd<f32, 8>, mut xs: [f32]) {
+    if xs.len >= 8 { v.store_where(k, mut xs) }
+}
+
+@noinline
+fn part(xs: [u32]) -> Simd<u32, 8> { Simd.load_part(xs, Simd.splat(0)) }
+
+@noinline
+fn least(v: Simd<u8, 16>) -> u8 { v.least() }
+
+@noinline
+fn negate(v: Simd<f32, 8>) -> Simd<f32, 8> { -v.abs() }
+
+@noinline
+fn bits(v: Simd<f64, 4>) -> Simd<u64, 4> { v.view_as<u64, 4>() >> 52 }
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.len as u8
+    let a: Simd<u8, 32> = Simd.steps()
+    let a = a + Simd.splat(n)
+    let b = a.permute(a)
+    let w: Simd<u32, 8> = a.view_as()
+    let f: Simd<f32, 8> = w.to()
+    var out = [0u32; 8]
+    var fs = [0f32; 8]
+    let (l, h): (Simd<u8, 16>, Simd<u8, 16>) = (a.low(), a.high())
+    Out.println("{nibbles(a, b):?} {high_nibbles(l, h):?} {rev32(w):?} {rev8(a):?} {zip8(l, h):?} {zip32(w, w):?} {slide(l, h):?} {slide32(a, b):?} {evens(f, f):?}")
+    Out.println("{compress(w, w, mut out)} {average(a, b):?} {sats(a.view_as(), b.view_as()):?} {narrow(a.view_as()):?} {narrow4(a.view_as()):?} {widen(l):?} {halves(a):?}")
+    store_where(f, f, mut fs)
+    Out.println("{any(a)} {all(a)} {gather(fs, Simd.splat(1)):?} {part(out):?} {least(l)} {negate(f):?} {bits(a.view_as()):?}")
+}

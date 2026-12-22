@@ -1,0 +1,7 @@
+error[E0906]: a part of a vector cannot have more numbers than the vector
+ --> tests/fail/vector_shapes.dream:1:44
+  |
+1 | fn long(v: Simd<u8, 16>) -> Simd<u8, 32> { v.low() }
+  |                                            ^^^^^^^
+
+1 error; `dream explain E0906` tells more

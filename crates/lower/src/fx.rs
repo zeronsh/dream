@@ -293,10 +293,16 @@ where
         }
         self.unsupported(&format!("`{t}`, a type of 2 GiB or more,"));
     }
+    pub fn wrong_vector(&mut self, what: &str) {
+        let span = self.b.span;
+        self.errors += 1;
+        self.cx.error("E0906", span, what.to_string());
+        self.b.trap(TrapCode::Unreachable);
+    }
     pub fn unsupported_vector(&mut self, l: Lay) {
         let span = self.b.span;
         self.errors += 1;
-        self.cx.error("E0906", span, format!("there is no vector `{}`: a vector has 1, 2, 4, 8, 16 or 32 numbers and at most {WIDEST_VECTOR} bytes", self.cx.p.ty_str(l.ty)));
+        self.cx.error("E0906", span, format!("there is no vector `{}`: a vector has 2, 4, 8, 16 or 32 numbers and at most {WIDEST_VECTOR} bytes", self.cx.p.ty_str(l.ty)));
         self.b.trap(TrapCode::Unreachable);
     }
 

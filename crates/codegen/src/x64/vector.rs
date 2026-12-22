@@ -996,8 +996,8 @@ impl Isel<'_, X64> {
         let k = lane as u8;
         match ty {
             Type::F32 => {
-                let y = self.reg(v);
-                self.v3i(vop::VINSERTPS, 16, d, x, y, k << 4);
+                let y = self.rm(v);
+                self.push_vrm(MInst { vop: vop::VINSERTPS, imm: (k << 4) as i32, flags: MInst::HAS_IMM, ..MInst::new(Op::V3, 16) }, &[Opnd::reg(d)], &[Opnd::reg(x)], y);
             }
             Type::F64 => {
                 let y = self.reg(v);

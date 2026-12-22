@@ -243,7 +243,52 @@ pub fn simd_reduce_add<T, const N: usize>(v: Simd<T, N>) -> T
 pub fn simd_fma<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>, c: Simd<T, N>) -> Simd<T, N>
 
 @intrinsic("simd_cast")
-pub fn simd_cast<T, U, const N: usize, const M: usize>(v: Simd<T, N>) -> Simd<U, M>
+pub fn simd_cast<T, U, const N: usize>(v: Simd<T, N>) -> Simd<U, N>
+
+@intrinsic("simd_reinterpret")
+pub fn simd_reinterpret<T, U, const N: usize, const M: usize>(v: Simd<T, N>) -> Simd<U, M>
+
+@intrinsic("simd_narrow")
+pub fn simd_narrow<T, U, const N: usize>(v: Simd<T, N>) -> Simd<U, N>
+
+@intrinsic("simd_add_sat")
+pub fn simd_add_sat<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+
+@intrinsic("simd_sub_sat")
+pub fn simd_sub_sat<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+
+@intrinsic("simd_mul_high")
+pub fn simd_mul_high<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+
+@intrinsic("simd_neg")
+pub fn simd_neg<T, const N: usize>(v: Simd<T, N>) -> Simd<T, N>
+
+@intrinsic("simd_steps")
+pub fn simd_steps<T, const N: usize>() -> Simd<T, N>
+
+@intrinsic("simd_low")
+pub fn simd_low<T, const N: usize, const M: usize>(v: Simd<T, N>) -> Simd<T, M>
+
+@intrinsic("simd_high")
+pub fn simd_high<T, const N: usize, const M: usize>(v: Simd<T, N>) -> Simd<T, M>
+
+@intrinsic("simd_join")
+pub fn simd_join<T, const N: usize, const M: usize>(low: Simd<T, N>, high: Simd<T, N>) -> Simd<T, M>
+
+@intrinsic("simd_permute")
+pub fn simd_permute<T, I, const N: usize>(v: Simd<T, N>, index: Simd<I, N>) -> Simd<T, N>
+
+@intrinsic("simd_pick")
+pub fn simd_pick<T, I, const N: usize>(a: Simd<T, N>, b: Simd<T, N>, index: Simd<I, N>) -> Simd<T, N>
+
+@intrinsic("simd_bits")
+pub fn simd_bits<T, const N: usize>(v: Simd<T, N>) -> u64
+
+@intrinsic("simd_reduce_min")
+pub fn simd_reduce_min<T, const N: usize>(v: Simd<T, N>) -> T
+
+@intrinsic("simd_reduce_max")
+pub fn simd_reduce_max<T, const N: usize>(v: Simd<T, N>) -> T
 
 @intrinsic("cpu_features")
 pub fn cpu_features() -> u64

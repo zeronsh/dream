@@ -1,0 +1,73 @@
+error[E0700]: cannot prove what `load` requires
+  --> tests/fail/vector_bounds.dream:1:38
+   |
+ 1 | fn short(xs: [u8]) -> Simd<u8, 16> { Simd.load(xs) }
+   |                                      ^^^^^^^^^^^^^
+  --> std/simd.dream:21:18
+   |
+21 |         requires xs.len >= N
+   |                  ----------- required here
+   = missing: `xs.len >= N`
+   = counterexample, as far as is known here: xs.len = 0, N = 16
+
+error[E0700]: cannot prove what `store` requires
+  --> tests/fail/vector_bounds.dream:2:44
+   |
+ 2 | fn stored(v: Simd<u8, 16>, mut xs: [u8]) { v.store(mut xs) }
+   |                                            ^^^^^^^^^^^^^^^
+  --> std/simd.dream:27:18
+   |
+27 |         requires xs.len >= N
+   |                  ----------- required here
+   = missing: `xs.len >= N`
+   = counterexample, as far as is known here: xs.len = 0, N = 16
+
+error[E0700]: cannot prove what `lane` requires
+  --> tests/fail/vector_bounds.dream:3:44
+   |
+ 3 | fn lane(v: Simd<u8, 16>, i: usize) -> u8 { v.lane(i) }
+   |                                            ^^^^^^^^^
+  --> std/simd.dream:33:18
+   |
+33 |         requires i < N
+   |                  ----- required here
+   = missing: `i < N`
+   = counterexample, as far as is known here: i = 16, N = 16
+
+error[E0700]: cannot prove what `compress_into` requires
+   --> tests/fail/vector_bounds.dream:4:53
+    |
+  4 | fn packed(v: Simd<u8, 16>, mut xs: [u8]) -> usize { v.compress_into(v, mut xs) }
+    |                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   --> std/simd.dream:175:18
+    |
+175 |         requires out.len >= N
+    |                  ------------ required here
+    = missing: `xs.len >= N`
+    = counterexample, as far as is known here: xs.len = 0, N = 16
+
+error[E0700]: cannot prove what `store_where` requires
+   --> tests/fail/vector_bounds.dream:5:44
+    |
+  5 | fn chosen(v: Simd<u8, 16>, mut xs: [u8]) { v.store_where(v, mut xs) }
+    |                                            ^^^^^^^^^^^^^^^^^^^^^^^^
+   --> std/simd.dream:195:18
+    |
+195 |         requires xs.len >= N
+    |                  ----------- required here
+    = missing: `xs.len >= N`
+    = counterexample, as far as is known here: xs.len = 0, N = 16
+
+error[E0700]: cannot prove what `slide` requires
+   --> tests/fail/vector_bounds.dream:6:55
+    |
+  6 | fn slid(v: Simd<u8, 16>, by: usize) -> Simd<u8, 16> { v.slide(v, by) }
+    |                                                       ^^^^^^^^^^^^^^
+   --> std/simd.dream:161:18
+    |
+161 |         requires by <= N
+    |                  ------- required here
+    = missing: `by <= N`
+    = counterexample, as far as is known here: by = 17, N = 16
+
+6 errors; `dream explain E0700` tells more

@@ -800,8 +800,27 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         Place::Val(self.b.seal(end))
     }
+    fn known_number(&mut self, e: ExprId) -> Option<i128> {
+        match self.kind(e) {
+            ExprKind::Int(n) => Some(n as i128),
+            ExprKind::ConstParam(p) => self.mono(p).as_const().map(|n| n as i128),
+            _ => None,
+        }
+    }
     fn known(&mut self, e: ExprId) -> Option<bool> {
         let (op, first) = match self.kind(e) {
+            ExprKind::Binary(op, _, a, b) => {
+                let (a, b) = (self.known_number(a)?, self.known_number(b)?);
+                return match op {
+                    BinOp::Eq => Some(a == b),
+                    BinOp::Ne => Some(a != b),
+                    BinOp::Lt => Some(a < b),
+                    BinOp::Le => Some(a <= b),
+                    BinOp::Gt => Some(a > b),
+                    BinOp::Ge => Some(a >= b),
+                    _ => None,
+                };
+            }
             ExprKind::Intrinsic { op, args, .. } => (op, self.body().expr_lists[args].first().copied()),
             ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } => (self.cx.p.fns.get(&def)?.intrinsic?, self.body().args[args].first().map(|a| a.value)),
             ExprKind::Unary(UnOp::Not, _, a) => return Some(!self.known(a)?),

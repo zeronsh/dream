@@ -543,7 +543,7 @@ impl<'a> Fcx<'a> {
             if int(ta, ka) && int(tb, kb) {
                 return self.push(ExprKind::Binary(bop, ov, a, b), ta, span);
             }
-            if ka != Some(Kind::Any) && kb != Some(Kind::Any) {
+            if scalar_a && ka != Some(Kind::Any) && kb != Some(Kind::Any) {
                 return self.bad_operands(op, a, b, span);
             }
         }
@@ -666,6 +666,9 @@ impl<'a> Fcx<'a> {
         let t = self.see_through(self.shallow_ty(ids[0]));
         let n = self.cx.p.traits[&tr].generics.params.len() - 1;
         let args: Vec<Ty> = (0..n).map(|i| if i == 0 && ids.len() > 1 { self.see_through(self.shallow_ty(ids[1])) } else { self.s.infer.fresh(Kind::Any, span) }).collect();
+        if (tr == self.cx.lang.shl || tr == self.cx.lang.shr) && self.s.infer.kind(args[0]) == Some(Kind::Int) {
+            self.s.infer.unify(args[0], Ty::U32);
+        }
         let wanted = TraitRef { def: tr, args: intern_tys(&args) };
         match self.select(t, wanted) {
             Sel::None => return None,

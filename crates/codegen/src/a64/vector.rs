@@ -480,8 +480,21 @@ impl Isel<'_, A64> {
         };
         Some((shifted(a)?, shifted(b)?))
     }
+    fn whole_lookup(&self, by: Value) -> Option<Value> {
+        let below = |v: Value, limit: i64| self.splat_const(v).is_some_and(|c| (0..limit).contains(&(c & 0xff)));
+        match self.def(by)? {
+            Inst::Bin(BinOp::UAddSat, x, past) if self.splat_const(past).is_some_and(|c| c & 0xff == 0x70) => Some(x),
+            Inst::Bin(BinOp::And, x, y) if below(x, 16) || below(y, 16) => Some(by),
+            Inst::Bin(BinOp::LShr, _, n) if self.splat_const(n).is_some_and(|n| (4..8).contains(&n)) => Some(by),
+            _ => None,
+        }
+    }
     pub fn shuffle_bytes(&mut self, r: Value, a: Value, b: Value) {
         let d = self.reg(r);
+        if let Some(at) = self.whole_lookup(b) {
+            let (x, y) = (self.reg(a), self.reg(at));
+            return self.put(Kind::VShufB, word(|e| e.tbl(true, false, V, V, 1, V)), d, &[x, y]);
+        }
         let (x, y) = (self.reg(a), self.reg(b));
         let m = self.every_byte(0x8f, 16);
         let t = self.vec(16);

@@ -1,0 +1,61 @@
+== release asm vector_operations.nibbles
+count 1 vpshufb
+lacks vpaddusb
+== release asm vector_operations.high_nibbles
+count 1 vpshufb
+lacks vpaddusb
+== release asm vector_operations.rev32
+count 1 vperm
+== release asm vector_operations.rev8
+count 1 vpshufb
+count 1 vpermq
+== release asm vector_operations.zip8
+count 1 vpunpcklbw
+lacks vpshufb
+== release asm vector_operations.slide
+count 1 vpalignr
+lacks vpshufb
+== release asm vector_operations.slide32
+count 1 vpalignr
+count 1 vperm2i128
+lacks vpshufb
+== release asm vector_operations.evens
+count 1 vshufps
+count 1 vpermq
+== release asm vector_operations.compress
+count 2 vpshufb
+count 2 popcnt
+lacks cmp
+== release asm vector_operations.average
+count 1 vpavgb
+== release asm vector_operations.sats
+count 1 vpaddsw
+count 1 vpsubsw
+count 1 vpmulhw
+== release asm vector_operations.narrow
+count 1 vpackuswb
+lacks vpmin
+lacks vpmax
+== release asm vector_operations.narrow4
+count 1 vpackssdw
+lacks vpmin
+lacks vpmax
+== release asm vector_operations.widen
+count 1 vpmovzxbw
+== release asm vector_operations.halves
+count 2 vpmovzxbw
+count 1 vextracti128
+== release asm vector_operations.store_where
+count 1 vblendvps
+== release asm vector_operations.any
+count 1 vpcmpeqb
+count 1 vpmovmskb
+== release asm vector_operations.all
+count 1 vpmovmskb
+== release asm vector_operations.gather
+count 3 vinsertps
+lacks vpinsr
+== release asm vector_operations.part
+lacks memcpy
+== release asm vector_operations.bits
+count 1 vpsrlq

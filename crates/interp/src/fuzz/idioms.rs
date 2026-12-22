@@ -359,7 +359,7 @@ impl Gen<'_> {
         let (s, n) = (ty.scalar(), ty.lanes() as usize);
         let (a, b) = (self.val(ty), self.val(ty));
         let (l, k) = (self.r.below(n) as u8, self.r.below(n) as u8);
-        match self.r.below(14) {
+        match self.r.below(17) {
             0 => {
                 let x = self.raw(Inst::Extract(a, l));
                 self.ins(Inst::Insert(a, x, l));
@@ -417,6 +417,8 @@ impl Gen<'_> {
                 self.ins(Inst::Select(m, a, b));
             }
             11 | 12 => self.narrowed_lanes(),
+            13 | 14 => self.bytes_from_everywhere(),
+            15 => self.places_in_a_block(),
             _ => {
                 let (x, y) = (self.constant(ty), self.constant(ty));
                 let idx = (0..n).map(|_| self.r.below(2 * n) as u8).collect();
@@ -424,6 +426,62 @@ impl Gen<'_> {
                 self.ins(Inst::Shuffle(x, y, c));
             }
         }
+    }
+
+    fn bytes_from_everywhere(&mut self) {
+        let t = Type::I8.vec(self.r.pick(&[16, 32, 32]));
+        let n = t.lanes() as usize;
+        let (a, b) = (self.val(t), self.val(t));
+        let turn = self.f.consts.push((0..n).map(|i| ((i + n / 2) % n) as u8).collect());
+        let sources = [a, self.raw(Inst::Shuffle(a, a, turn)), b, self.raw(Inst::Shuffle(b, b, turn))];
+        let (k, by, e) = (self.r.below(6), self.r.below(n + 1), self.r.pick(&[1, 2, 4, 8]));
+        let (count, inside) = (n / e, |i: usize| i % e);
+        let place = |r: &mut Rng, i: usize| match k {
+            0 => i + by,
+            1 => 2 * (i / e) * e + inside(i),
+            2 => (2 * (i / e) + 1) * e + inside(i),
+            3 => (i / e / 2 + i / e % 2 * count + by % 2 * count / 2) * e + inside(i),
+            4 => (count - 1 - i / e) * e + inside(i),
+            _ => r.below(2 * n),
+        } % (2 * n);
+        let mut masks = [(); 4].map(|_| vec![128u8; n]);
+        for i in 0..n {
+            let at = place(&mut self.r, i);
+            let away = n == 32 && at % n / 16 != i / 16;
+            masks[at / n * 2 + away as usize][i] = (at % 16) as u8;
+            if self.r.chance(1) {
+                masks[self.r.below(4)][i] = self.r.below(256) as u8;
+            }
+        }
+        let empty = self.r.chance(20);
+        let mut parts: Vec<Value> = vec![];
+        for (mask, from) in masks.into_iter().zip(sources) {
+            if empty || mask.iter().any(|x| *x < 128) {
+                let c = self.f.consts.push(mask.into());
+                let mask = self.raw(Inst::Vconst(t, c));
+                parts.push(self.raw(Inst::ShuffleBytes(from, mask)));
+            }
+        }
+        while parts.len() > 1 {
+            let x = parts.swap_remove(self.r.below(parts.len()));
+            let k = self.r.below(parts.len());
+            parts[k] = if self.r.chance(50) { self.raw(Inst::Bin(BinOp::Or, x, parts[k])) } else { self.raw(Inst::Bin(BinOp::Or, parts[k], x)) };
+        }
+        if let Some(v) = parts.pop() {
+            let x = self.val(t);
+            self.ins(Inst::Bin(BinOp::Xor, v, x));
+        }
+    }
+
+    fn places_in_a_block(&mut self) {
+        let t = Type::I8.vec(self.r.pick(&[16, 32]));
+        let (a, x) = (self.val(t), self.val(t));
+        let (op, k) = self.r.pick(&[(BinOp::And, 15), (BinOp::And, 7), (BinOp::And, 31), (BinOp::UMin, 15), (BinOp::UMin, 16), (BinOp::LShr, 4), (BinOp::LShr, 3)]);
+        let (k, past) = (self.lanes_const(t, |_| k), self.r.pick(&[0x70, 0x70, 0x70, 0x71, 0x60]));
+        let past = self.lanes_const(t, |_| past);
+        let at = self.raw(Inst::Bin(op, x, k));
+        let at = self.raw(Inst::Bin(BinOp::UAddSat, at, past));
+        self.ins(Inst::ShuffleBytes(a, at));
     }
 
     fn narrowed_lanes(&mut self) {

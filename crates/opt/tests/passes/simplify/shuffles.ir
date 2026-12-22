@@ -38,3 +38,54 @@ b0:
   v6 = or v4, v5
   ret v6
 }
+
+func @four_that_fill_each_other(v0: i8x32, v1: i8x32) -> i8x32 export {
+b0:
+  v2 = shuffle v0, v0, x101112131415161718191a1b1c1d1e1f000102030405060708090a0b0c0d0e0f
+  v3 = shuffle v1, v1, x101112131415161718191a1b1c1d1e1f000102030405060708090a0b0c0d0e0f
+  v4 = vconst.i8x32 x0405060708090a0b0c0d0e0f8080808080808080808080808080808080808080
+  v5 = vconst.i8x32 x8080808080808080808080800001020304050607808080808080808080808080
+  v6 = vconst.i8x32 x8080808080808080808080808080808080808080000102030405060708090a0b
+  v7 = shufbytes v0, v4
+  v8 = shufbytes v2, v5
+  v9 = shufbytes v1, v6
+  v10 = or v7, v8
+  v11 = or v10, v9
+  ret v11
+}
+
+func @nothing_is_taken(v0: i8x16) -> i8x16 export {
+b0:
+  v1 = vconst.i8x16 x80808080808080808080808080ff9080
+  v2 = shufbytes v0, v1
+  ret v2
+}
+
+func @places_below_sixteen(v0: i8x16, v1: i8x16) -> i8x16 export {
+b0:
+  v2 = vconst.i8x16 x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
+  v3 = vconst.i8x16 x70707070707070707070707070707070
+  v4 = and v1, v2
+  v5 = uaddsat v4, v3
+  v6 = shufbytes v0, v5
+  ret v6
+}
+
+func @a_place_that_may_be_sixteen(v0: i8x16, v1: i8x16) -> i8x16 export {
+b0:
+  v2 = vconst.i8x16 x0f0f0f0f0f0f1f0f0f0f0f0f0f0f0f0f
+  v3 = vconst.i8x16 x70707070707070707070707070707070
+  v4 = and v1, v2
+  v5 = uaddsat v4, v3
+  v6 = shufbytes v0, v5
+  ret v6
+}
+
+func @a_lane_put_in_as_bits(v0: f32x4, v1: f32) -> f32x4 export {
+b0:
+  v2 = bitcast.i32x4 v0
+  v3 = bitcast.i32 v1
+  v4 = insert v2, v3, 2
+  v5 = bitcast.f32x4 v4
+  ret v5
+}

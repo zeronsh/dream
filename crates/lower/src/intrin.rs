@@ -1,5 +1,6 @@
 use crate::cx::{InstKey, Part};
 use crate::fx::*;
+use crate::lanes::Lanes;
 use crate::layout::*;
 use crate::ssa::*;
 use dream_ir::{DigestOp, BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, Mem, Order, RedOp, RmwOp, TrapCode, Type, UnOp as U, Value};
@@ -12,7 +13,7 @@ use dream_thir::*;
 const ENTRY_STACK_WORD: i32 = 10;
 const CPU_FEATURES_WORD: i32 = 16;
 
-fn signed(t: Ty) -> bool {
+pub fn signed(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Int(i) if i.signed())
 }
 fn lane_type(t: Ty) -> Ty {
@@ -354,6 +355,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             },
 
+            I::SimdAddSat | I::SimdSubSat | I::SimdMulHigh | I::SimdNeg | I::SimdSteps | I::SimdBits | I::SimdReduceMin | I::SimdReduceMax | I::SimdReinterpret | I::SimdNarrow
+            | I::SimdLow | I::SimdHigh | I::SimdJoin | I::SimdPermute | I::SimdPick => {
+                let from = lane_type(tys.first().copied().unwrap_or(l.ty));
+                match self.lanes(op, &v, &Lanes { from, to: lane_type(l.ty), ty }) {
+                    Ok(x) => x,
+                    Err(what) => {
+                        self.wrong_vector(what);
+                        return self.dead_place(l);
+                    }
+                }
+            }
+
             I::AtomicLoad => self.b.ins(Inst::AtomicLoad(ty, v[0], Order::SeqCst)),
             I::AtomicStore => {
                 self.b.emit(Inst::AtomicStore(v[1], v[0], Order::SeqCst));
@@ -529,7 +542,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (lo, hi) = (self.b.resize(p, ty, false), self.b.resize(h, ty, false));
         Place::Val(Vals::of(&[lo, hi]))
     }
-    fn vector_cast(&mut self, v: Value, from: Ty, to: Ty, ty: Type) -> Option<Value> {
+    pub fn vector_cast(&mut self, v: Value, from: Ty, to: Ty, ty: Type) -> Option<Value> {
         let ft = self.b.ty(v);
         if ft == ty {
             return Some(v);

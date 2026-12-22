@@ -58,3 +58,35 @@ b0:
   v5 = cmp.ult v4, v2
   ret v5, v4
 }
+
+func @the_smaller_of_a_widened_number(v0: i32) -> i64 export {
+b0:
+  v1 = iconst.i32 8
+  v2 = iconst.i64 8
+  v3 = cmp.ult v0, v1
+  v4 = zext.i64 v0
+  v5 = select v3, v4, v2
+  ret v5
+}
+
+func @the_smaller_that_is_known(v0: i8x8) -> i64 export {
+b0:
+  v1 = movemask v0
+  v2 = popcnt v1
+  v3 = iconst.i32 8
+  v4 = iconst.i64 8
+  v5 = cmp.ult v2, v3
+  v6 = zext.i64 v2
+  v7 = select v5, v6, v4
+  ret v7
+}
+
+func @a_constant_past_the_small_type(v0: i8) -> i64 export {
+b0:
+  v1 = iconst.i8 7
+  v2 = iconst.i64 256
+  v3 = cmp.ugt v0, v1
+  v4 = zext.i64 v0
+  v5 = select v3, v2, v4
+  ret v5
+}

@@ -1,5 +1,5 @@
 use std.intrinsics.{
-    ctz, simd_and, simd_cast, simd_eq, simd_load, simd_mask, simd_or, simd_shr, simd_shuffle_bytes,
+    ctz, simd_and, simd_reinterpret, simd_eq, simd_load, simd_mask, simd_or, simd_shr, simd_shuffle_bytes,
     simd_splat, slice_ptr
 }
 use std.option.Option
@@ -718,7 +718,7 @@ fn pair_of(sequence: [ByteSet]) -> Option<Shape> {
 
 @inline
 fn high_halves(v: Simd<u8, 32>) -> Simd<u8, 32> {
-    simd_cast<u16, u8, 16, 32>(simd_shr(simd_cast<u8, u16, 32, 16>(v), 4))
+    simd_reinterpret<u16, u8, 16, 32>(simd_shr(simd_reinterpret<u8, u16, 32, 16>(v), 4))
 }
 
 fn literals(text: str, options: Options = Options {}) -> Literals

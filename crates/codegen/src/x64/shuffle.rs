@@ -390,7 +390,6 @@ impl Isel<'_, X64> {
 
     fn two_source(&mut self, d: VReg, a: VReg, b: VReg, m: &[Pick]) -> bool {
         let w = m.len() as u8;
-        let lanes = w as usize / 16;
         if self.blend(d, a, b, m) {
             return true;
         }
@@ -421,8 +420,48 @@ impl Isel<'_, X64> {
         }
         let in_lane = m.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 as usize / 16 == i / 16));
         if !in_lane {
-            return self.wide && self.permute_two(d, a, b, m);
+            return if self.wide { self.permute_two(d, a, b, m) } else { self.slide_over_both(d, a, b, m) || self.pair_then_permute(d, a, b, m) };
         }
+        if self.pair_in_lanes(d, a, b, m) {
+            return true;
+        }
+        if self.wide && w > 16 && self.permute_two(d, a, b, m) {
+            return true;
+        }
+        let parts: [Vec<Pick>; 2] = std::array::from_fn(|s| m.iter().map(|p| p.filter(|p| p.0 == s)).collect());
+        let (c0, c1) = (self.byte_mask(&parts[0], |p| p.1 & 15), self.byte_mask(&parts[1], |p| p.1 & 15));
+        let (t0, t1) = (self.vec(w), self.vec(w));
+        self.v3(vop::VPSHUFB, w, t0, a, c0);
+        self.v3(vop::VPSHUFB, w, t1, b, c1);
+        self.v3(vop::VPOR, w, d, t0, t1);
+        true
+    }
+    fn slide_over_both(&mut self, d: VReg, a: VReg, b: VReg, m: &[Pick]) -> bool {
+        for (first, a, b) in [(0usize, a, b), (1, b, a)] {
+            let Some(n) = (1..32usize).filter(|n| *n != 16).find(|n| m.iter().enumerate().all(|(i, p)| p.is_none_or(|p| (p.0 ^ first) * 32 + p.1 as usize == i + n))) else { continue };
+            let middle = self.vec(32);
+            self.v3i(vop::VPERM2I128, 32, middle, a, b, 0x21);
+            let (low, high) = if n < 16 { (a, middle) } else { (middle, b) };
+            self.v3i(vop::VPALIGNR, 32, d, high, low, n as u8 & 15);
+            return true;
+        }
+        false
+    }
+    fn pair_then_permute(&mut self, d: VReg, a: VReg, b: VReg, m: &[Pick]) -> bool {
+        let turned: Vec<Pick> = [0usize, 2, 1, 3].iter().flat_map(|q| m[8 * q..8 * q + 8].to_vec()).collect();
+        if !turned.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 as usize / 16 == i / 16)) {
+            return false;
+        }
+        let t = self.vec(32);
+        if !self.pair_in_lanes(t, a, b, &turned) {
+            return false;
+        }
+        self.v2i(vop::VPERMQ, 32, d, t, 0b11_01_10_00);
+        true
+    }
+    fn pair_in_lanes(&mut self, d: VReg, a: VReg, b: VReg, m: &[Pick]) -> bool {
+        let w = m.len() as u8;
+        let lanes = w as usize / 16;
         const LO: [Vop; 4] = [vop::VPUNPCKLBW, vop::VPUNPCKLWD, vop::VPUNPCKLDQ, vop::VPUNPCKLQDQ];
         const HI: [Vop; 4] = [vop::VPUNPCKHBW, vop::VPUNPCKHWD, vop::VPUNPCKHDQ, vop::VPUNPCKHQDQ];
         for (k, e) in [1usize, 2, 4, 8].into_iter().enumerate() {
@@ -477,15 +516,6 @@ impl Isel<'_, X64> {
                 }
             }
         }
-        if self.wide && w > 16 && self.permute_two(d, a, b, m) {
-            return true;
-        }
-        let parts: [Vec<Pick>; 2] = std::array::from_fn(|s| m.iter().map(|p| p.filter(|p| p.0 == s)).collect());
-        let (c0, c1) = (self.byte_mask(&parts[0], |p| p.1 & 15), self.byte_mask(&parts[1], |p| p.1 & 15));
-        let (t0, t1) = (self.vec(w), self.vec(w));
-        self.v3(vop::VPSHUFB, w, t0, a, c0);
-        self.v3(vop::VPSHUFB, w, t1, b, c1);
-        self.v3(vop::VPOR, w, d, t0, t1);
-        true
+        false
     }
 }

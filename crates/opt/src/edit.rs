@@ -101,6 +101,9 @@ impl<'a> Emitter<'a> {
         }
         let int = Type::int_of_bytes(ty.bytes());
         let part = self.coerce(v, int);
+        if whole_ty.is_vector() && whole_ty.scalar() == ty {
+            return self.emit(Inst::Insert(old, v, (at / ty.bytes()) as u8));
+        }
         if whole_ty.is_vector() {
             let old = self.coerce(old, int.vec(whole_ty.bytes() / ty.bytes()));
             let new = self.emit(Inst::Insert(old, part, (at / ty.bytes()) as u8));

@@ -169,6 +169,6 @@ pub const TOPICS: &[Topic] = &[
     told!("E0903", "a constant that could not be worked out", "The expression failed while compiling, for example because of an overflow or an index out of bounds."),
     told!("E0904", "a program without `main`", "A program starts in `fn main()`. Files without one can be checked with `dream check`, and their tests can be run with `dream test`."),
     told!("E0905", "a function that would be compiled forever", "Generic code is compiled once for every set of types it is used with. A function that calls itself with a new closure around its callback, or with its type wrapped in another, needs one more copy at every step. Pass the same callback on, take a `move fn(..)`, or use the same type arguments again."),
-    told!("E0906", "a vector no register holds", "`Simd<T, N>` has 1, 2, 4, 8, 16 or 32 numbers and at most 32 bytes, for example `Simd<f64, 4>` or `Simd<u8, 32>`. Work on longer data in several vectors."),
+    told!("E0906", "a vector no register holds", "`Simd<T, N>` has 2, 4, 8, 16 or 32 numbers and at most 32 bytes, for example `Simd<f64, 4>` or `Simd<u8, 32>`. Work on longer data in several vectors."),
     told!("E0999", "a fault of the compiler", "This is a bug in the compiler, not in the program. The message names the part that failed. Changing the code near the place it names often avoids it."),
 ];

@@ -1,0 +1,12 @@
+fn long(v: Simd<u8, 16>) -> Simd<u8, 32> { v.low() }
+fn end(v: Simd<u8, 16>) -> Simd<u8, 32> { v.high() }
+fn view(v: Simd<u8, 16>) -> Simd<u32, 2> { v.view_as() }
+fn both(v: Simd<u8, 16>) -> Simd<u8, 16> { v.join(v) }
+fn quarter(v: Simd<u8, 8>) -> Simd<u8, 32> { v.join(v) }
+
+fn main()
+    needs Out
+{
+    let v: Simd<u8, 16> = Simd.steps()
+    Out.println("{long(v).sum()} {end(v).sum()} {view(v).sum()} {both(v).sum()} {quarter(v.low()).sum()}")
+}

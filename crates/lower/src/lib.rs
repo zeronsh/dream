@@ -14,6 +14,7 @@ mod homes;
 mod intrin;
 mod iter;
 mod kept;
+mod lanes;
 mod laws;
 mod layout;
 mod machine;

@@ -1,0 +1,50 @@
+error[E0240]: `f32` does not implement `Int`
+ --> tests/fail/vector_operations.dream:6:15
+  |
+6 |     let a = f.add_saturating(f)
+  |               ^^^^^^^^^^^^^^
+
+error[E0240]: `u8` does not implement `Float`
+ --> tests/fail/vector_operations.dream:7:15
+  |
+7 |     let b = v.sqrt()
+  |               ^^^^
+
+error[E0207]: `<<` cannot be applied to `Simd<f32, 8>` and `u32`
+ --> tests/fail/vector_operations.dream:8:13
+  |
+8 |     let c = f << 2
+  |             ^^^^^^
+
+error[E0112]: `Simd<f32, 8>` has no field or method `lookup`
+ --> tests/fail/vector_operations.dream:9:15
+  |
+9 |     let d = f.lookup(f)
+  |               ^^^^^^
+  = `dream api Simd` lists what it has
+
+error[E0240]: `f32` does not implement `Int`
+  --> tests/fail/vector_operations.dream:10:15
+   |
+10 |     let e = f.narrow<u8>()
+   |               ^^^^^^
+
+error[E0240]: `f32` does not implement `Int`
+  --> tests/fail/vector_operations.dream:11:15
+   |
+11 |     let g = v.permute(f)
+   |               ^^^^^^^
+
+error[E0200]: expected `Simd<f32, 16>`, found `Simd<f32, 8>`
+  --> tests/fail/vector_operations.dream:11:23
+   |
+11 |     let g = v.permute(f)
+   |                       ^
+
+error[E0200]: expected `Simd<u8, 16>`, found `Simd<u8, 8>`
+  --> tests/fail/vector_operations.dream:12:23
+   |
+12 |     let h = v.permute(v.low<8>())
+   |                       ^^^^^^^^^^
+
+8 errors; `dream explain E0240` tells more

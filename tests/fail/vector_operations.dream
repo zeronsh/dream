@@ -1,0 +1,14 @@
+fn main()
+    needs Out
+{
+    let v: Simd<u8, 16> = Simd.steps()
+    let f: Simd<f32, 8> = Simd.splat(1.5)
+    let a = f.add_saturating(f)
+    let b = v.sqrt()
+    let c = f << 2
+    let d = f.lookup(f)
+    let e = f.narrow<u8>()
+    let g = v.permute(f)
+    let h = v.permute(v.low<8>())
+    Out.println("{a:?} {b:?}")
+}

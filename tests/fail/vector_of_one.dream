@@ -1,0 +1,6 @@
+fn main()
+    needs Out
+{
+    let one: Simd<u64, 1> = Simd.splat(3)
+    Out.println("{one.sum()}")
+}
