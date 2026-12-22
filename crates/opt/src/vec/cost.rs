@@ -354,6 +354,9 @@ pub fn epilogue(f: &Function, p: &Plan) -> Option<u32> {
     (simple && vf >= 4 && p.vf >= 2 * vf && left >= vf as u64).then_some(vf)
 }
 
+const SEARCHED: u64 = 4;
+const SHORT_SEARCH: u64 = 32;
+
 pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)> {
     let f = pl.function();
     let cpu = pl.cpu;
@@ -376,6 +379,14 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
     let scalar_cycles = scalar.cycles().max(chain * cpu.latency(Kind::Alu, Width::B16) as f64).max(1.0) + branches;
     let (small, big) = widths(f, p);
     let most = pl.most_turns(&p.trip);
+    let search = p.trip.known.is_none() && pl.searches(p);
+    if search && most <= SHORT_SEARCH {
+        if std::env::var_os("DREAM_VEC_DEBUG").is_some() {
+            eprintln!("not vectorized: a search of at most {most} turns");
+        }
+        return None;
+    }
+    let few = if search { SEARCHED } else { 1 };
     let mut best: Option<(f64, u32, u32)> = None;
     for (bytes, vf) in widths_of(cpu).flat_map(|w| (1..9).map(move |k| (w, 1 << k))) {
         let whole = if p.reds.is_empty() { bytes } else { bytes.max(WHOLE) };
@@ -395,7 +406,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
             }
             continue;
         }
-        if vf as u64 > most || p.trip.known.is_some_and(|k| k < vf as u64 + p.leave_one as u64) {
+        if vf as u64 * few > most || p.trip.known.is_some_and(|k| k < vf as u64 + p.leave_one as u64) {
             continue;
         }
         let r = vector_cost(cpu, f, p, vf, bytes);

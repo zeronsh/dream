@@ -199,6 +199,8 @@ pub struct Scev<'a> {
     open: u32,
     only: Option<LoopId>,
     splitting: bool,
+    merging: u32,
+    halving: bool,
     pub small: Option<Small>,
 }
 
@@ -214,7 +216,7 @@ pub struct Small {
 
 impl<'a> Scev<'a> {
     pub fn new(f: &'a Function, n: &'a Nest) -> Scev<'a> {
-        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, exact: FxHashMap::default(), ranges: FxHashMap::default(), reasons: FxHashMap::default(), open: 0, only: None, splitting: false, small: None }
+        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, exact: FxHashMap::default(), ranges: FxHashMap::default(), reasons: FxHashMap::default(), open: 0, only: None, splitting: false, merging: 0, halving: false, small: None }
     }
     pub fn focus(&mut self, l: LoopId) {
         self.memo.clear();
@@ -427,7 +429,11 @@ impl<'a> Scev<'a> {
         let nonneg = |hi: i128| if signed && hi > all.1 { None } else { Some((0, hi)) };
         match self.f.values[v].def {
             Def::Param(b, k) => {
-                let l = self.n.loops.of.get(b).copied()?.some()?;
+                let of = self.n.loops.of.get(b).copied()?;
+                if ty.is_int() && of.some().is_none_or(|l| self.n.loops.loops[l].header != b) {
+                    return self.merged(b, k, signed);
+                }
+                let l = of.some()?;
                 let s = self.n.shape[l].clone()?;
                 if s.header != b || !self.is_exact(v, signed) {
                     return None;
@@ -866,6 +872,72 @@ impl<'a> Scev<'a> {
         }
         Some(r)
     }
+    fn around(&self, x: &Fact, signed: bool) -> Option<(Value, i64, i64)> {
+        let ty = self.f.ty(x.a);
+        let (v, c) = match self.f.def_inst(x.a) {
+            Some(Inst::Bin(BinOp::Add, v, c)) if self.f.as_iconst(c).is_some() => (v, self.f.as_iconst(c)?),
+            _ => (x.a, 0),
+        };
+        let (most, least) = (zext(ty, -1), 1u64 << (ty.scalar_bits() - 1));
+        let limit = zext(ty, self.f.as_iconst(x.b)?);
+        let below = |end: u64| (limit != end).then(|| zext(ty, limit.wrapping_sub(1) as i64));
+        let above = |end: u64| (limit != end).then(|| zext(ty, limit.wrapping_add(1) as i64));
+        let (first, last) = match x.cc {
+            Cc::Eq => (limit, limit),
+            Cc::Ne => return None,
+            Cc::Ule => (0, limit),
+            Cc::Ult => (0, below(0)?),
+            Cc::Uge => (limit, most),
+            Cc::Ugt => (above(most)?, most),
+            Cc::Sle => (least, limit),
+            Cc::Slt => (least, below(least)?),
+            Cc::Sge => (limit, least - 1),
+            Cc::Sgt => (above(least - 1)?, least - 1),
+        };
+        let place = |k: u64| {
+            let k = zext(ty, (k as i64).wrapping_sub(c)) as i64;
+            let unused = 64 - ty.scalar_bits();
+            if signed { k << unused >> unused } else { k }
+        };
+        let (low, high) = (place(first), place(last));
+        let ordered = if signed { low <= high } else { low as u64 <= high as u64 };
+        ordered.then_some((v, low, high))
+    }
+    fn merged(&mut self, b: Block, k: u32, signed: bool) -> Option<Range> {
+        const WAYS: usize = 16;
+        const DEEP: u32 = 2;
+        let n = self.n;
+        let preds = &n.cfg.preds[b];
+        if self.merging >= DEEP || preds.is_empty() || preds.len() > WAYS {
+            return None;
+        }
+        let mut out: Option<Range> = None;
+        for &p in preds {
+            let mut facts = vec![];
+            match self.f.blocks[p].term {
+                Term::Jump(_) => {}
+                Term::Br { cond, then, els, .. } if then.block != els.block => self.learn(cond, then.block == b, &mut facts, 0),
+                _ => return None,
+            }
+            let arg = edge_args(self.f, p, b)[k as usize];
+            self.merging += 1;
+            let mut r = self.range(arg, signed);
+            self.merging -= 1;
+            if self.f.as_iconst(arg).is_none() {
+                self.facts_at(p, &mut facts);
+                for x in &facts {
+                    if let Some((v, low, high)) = self.around(x, signed)
+                        && v == arg
+                    {
+                        let (low, high) = if signed { (low as i128, high as i128) } else { (low as u64 as i128, high as u64 as i128) };
+                        r = (r.0.max(low), r.1.min(high));
+                    }
+                }
+            }
+            out = Some(out.map_or(r, |o| (o.0.min(r.0), o.1.max(r.1))));
+        }
+        out.filter(|r| r.0 <= r.1)
+    }
     fn reasons(&mut self, l: LoopId, signed: bool) -> Rc<Reasons> {
         if let Some(r) = self.reasons.get(&(l, signed, self.splitting)) {
             return r.clone();
@@ -886,6 +958,11 @@ impl<'a> Scev<'a> {
             let wide = ty.scalar_bits() == 64;
             if !wide && !ty.is_int() || ty == Type::B1 {
                 continue;
+            }
+            if let Some((v, low, high)) = self.around(x, signed).filter(|w| w.0 != x.a) {
+                let p = if wide { self.poly(v) } else { self.ext(v, signed) };
+                edges.push((Poly::konst(low), p, false));
+                edges.push((p, Poly::konst(high), false));
             }
             let (p, q) = if wide { (self.poly(x.a), self.poly(x.b)) } else { (self.ext(x.a, signed), self.ext(x.b, signed)) };
             let mut compared = signed;
@@ -1059,6 +1136,17 @@ impl<'a> Scev<'a> {
                     Some(Inst::Bin(BinOp::LShr | BinOp::UDiv | BinOp::URem | BinOp::And | BinOp::USubSat, p, _)) if !signed => next.push((self.poly(p), s)),
                     _ => {}
                 }
+            }
+            if !signed
+                && !self.halving
+                && x.terms().iter().any(|t| t.k < 0)
+                && let Some((neg, pos)) = signs(&x)
+            {
+                self.halving = true;
+                if self.prove(l, Cc::Ule, &neg, &pos) {
+                    next.push((pos, s));
+                }
+                self.halving = false;
             }
             for y in next {
                 if !seen.iter().any(|z| z.0 == y.0 && (z.1 || !y.1)) {

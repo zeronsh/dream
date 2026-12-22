@@ -1278,8 +1278,15 @@ impl<'a> Planner<'a, '_> {
     pub fn unconditional(&self, p: &Plan, b: Block) -> bool {
         self.s.n.cfg.dominates(b, p.shape.latch)
     }
+    pub fn searches(&self, p: &Plan) -> bool {
+        let f = self.f();
+        p.bails.iter().any(|b| {
+            let Term::Br { then, els, .. } = f.blocks[b.block].term else { return false };
+            !self.s.n.cold.contains(if b.when { then.block } else { els.block }.0 as usize)
+        })
+    }
     pub fn most_turns(&mut self, t: &Trip) -> u64 {
-        const SHORT: [u64; 3] = [16, 32, 64];
+        const SHORT: [u64; 6] = [15, 16, 31, 32, 63, 64];
         let l = self.l;
         let mut within = |k: &u64| {
             let Some(most) = k.checked_mul(t.den).map(|most| Poly::konst(most as i64)) else { return true };

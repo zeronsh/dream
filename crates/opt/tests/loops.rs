@@ -322,18 +322,19 @@ fn a_short_rest_is_a_vector_that_overlaps_the_last_one() {
 #[test]
 fn vectors_are_not_wider_than_a_loop_is_long() {
     let m = parse::parse_module(include_str!("loops/short.ir")).unwrap();
-    let f = optimized(&m, "at_most_sixteen");
-    let most = f.values.iter().filter(|v| v.ty.is_vector()).map(|v| v.ty.lanes()).max();
-    assert_eq!(most, Some(16), "{}", print::function(Some(&m), "at_most_sixteen", &f));
+    for name in ["at_most_sixteen", "between_one_and_sixteen", "sixteen_or_a_tested_length"] {
+        assert_eq!(most_lanes(&m, name), Some(16), "{name}");
+    }
 }
 
 #[test]
-fn a_word_is_searched_without_counting_in_vectors() {
-    let mut m = parse::parse_module(include_str!("loops/short.ir")).unwrap();
-    dream_opt::optimize(&mut m, &dream_opt::Opts::default());
-    let f = m.bodies[m.find("find_three").unwrap()].clone().unwrap();
-    let wide: Vec<_> = f.values.iter().filter(|v| v.ty.is_vector()).map(|v| v.ty.scalar_bits()).collect();
-    assert!(!wide.is_empty() && wide.iter().all(|w| *w <= 8), "{}", print::function(Some(&m), "find_three", &f));
+fn a_search_that_ends_within_a_few_turns_has_no_vectors() {
+    let m = parse::parse_module(include_str!("loops/short.ir")).unwrap();
+    assert_eq!(most_lanes(&m, "a_search_of_at_most_31"), None);
+}
+
+fn most_lanes(m: &Module, name: &str) -> Option<u32> {
+    optimized(m, name).values.iter().filter(|v| v.ty.is_vector()).map(|v| v.ty.lanes()).max()
 }
 
 fn optimized(m: &Module, name: &str) -> Function {
