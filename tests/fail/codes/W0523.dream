@@ -1,0 +1,8 @@
+fn before(text: str, mark: str) -> str from (text, mark) {
+    match text.find(mark) {
+        Some(at) => text[..at]
+        None => text
+    }
+}
+
+fn main() {}

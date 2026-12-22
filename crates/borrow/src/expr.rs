@@ -329,6 +329,7 @@ impl<'a> Checker<'a> {
                 let v = if self.runs_once(self.ty(a)) { self.callee_value(a) } else { self.expr(a) };
                 if let TyKind::Fn(ft) = self.ty(e).kind() {
                     self.check_reuse(a, ft.kind);
+                    self.check_owned_origins(a, ft);
                 }
                 if v.is_none() && self.closure_in(a).is_none_or(|(c, _)| self.b.closures[c].captures.is_empty()) {
                     return v;
@@ -1198,7 +1199,15 @@ impl<'a> Checker<'a> {
                 self.check_handed_by_handler(v, e);
                 if let Some(f) = self.flow {
                     self.check_sink(v, if failing { f.error } else { f.result }, e, failing);
+                    if !failing && self.sig.is_some_and(|s| s.generator.is_none()) {
+                        let item = match self.sig.map(|s| s.ret.kind()) {
+                            Some(TyKind::Opaque(d, _)) => self.p.opaque.get(&d).map(|o| o.item),
+                            _ => None,
+                        };
+                        self.check_result_sources(v, e, item);
+                    }
                 }
+                self.check_filled(span);
             }
             Some(r) => {
                 let (scope, pending, mark, text) = (r.scope as usize, r.pending as usize, r.mark, r.scratch as usize);
@@ -1231,11 +1240,23 @@ impl<'a> Checker<'a> {
         }
         self.runs.last_mut().unwrap().filled = filled;
     }
+    fn check_filled(&mut self, span: Span) {
+        for o in self.flow.map_or(&[][..], |f| &f.from).iter().filter(|o| o.into != Origin::RESULT) {
+            let Some(l) = self.b.params.get(o.into as usize).copied() else { continue };
+            let poison = self.s.state.cells[l.0 as usize].poison;
+            if poison != 0 && !self.told_of_a_store() {
+                self.report_poisoned(l, poison, span);
+            }
+        }
+    }
+    fn told_of_a_store(&self) -> bool {
+        self.diags.iter().any(|d| d.code == "E0505")
+    }
     fn check_filled_params(&mut self, span: Span) {
         let params = &self.b.closures[self.runs.last().unwrap().closure].params;
         for q in params.iter().filter(|q| q.mode == Mode::Mut) {
             let poison = self.s.state.cells[q.local.0 as usize].poison;
-            if poison != 0 && self.s.tokens.root(self.events[poison as usize].token) != q.local.0 {
+            if poison != 0 && !self.told_of_a_store() && self.s.tokens.root(self.events[poison as usize].token) != q.local.0 {
                 self.report_poisoned(q.local, poison, span);
             }
         }
@@ -1268,6 +1289,7 @@ impl<'a> Checker<'a> {
         let known = self.diags.len();
         if let (Some(f), true) = (self.flow, self.reach) {
             self.check_sink(val, f.item, v, false);
+            self.check_result_sources(val, v, None);
         }
         let kept = self.diags.len() == known;
         if self.reach {
@@ -1276,6 +1298,7 @@ impl<'a> Checker<'a> {
                 self.note_handed_out(val);
             }
             self.note_suspension();
+            self.check_filled(self.span(v));
             self.check_held_across_yield(self.span(v));
         }
         Val::NONE

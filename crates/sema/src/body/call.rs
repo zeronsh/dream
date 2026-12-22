@@ -1,5 +1,6 @@
 use super::path::{Base, Value};
 use super::*;
+use crate::from::Stated;
 use crate::uses::Meaning;
 use dream_ast::GenericArg;
 use dream_base::List;
@@ -892,6 +893,7 @@ impl<'a> Fcx<'a> {
             params.push(ClosureParam { mode: *m, local, pat: PatId::NONE });
             ids.push(self.push(ExprKind::Local(local), *t, span));
         }
+        self.body.closures[id].from = ft.from.to_vec();
         self.enter_closure(id, ft, ft.ret);
         let v = match f {
             Value::Fn(d) => {
@@ -981,6 +983,8 @@ impl<'a> Fcx<'a> {
         let mark = self.undo.len();
         let mut ps = vec![];
         let mut patterns = vec![];
+        let first = lent.is_some() as u32;
+        let mut stated = vec![];
         if let Some(l) = lent {
             let (name, ty) = (self.body.locals[l].name, self.body.locals[l].ty);
             let local = self.local(name, ty, true, LocalKind::Param(Mode::Mut), span);
@@ -1011,6 +1015,8 @@ impl<'a> Fcx<'a> {
             } else if ty == NO {
                 ty = self.s.infer.fresh(Kind::Any, pspan);
             }
+            let name = if let ast::PatKind::Bind { name, .. } = self.ast.pats[p.pat].kind { name.sym } else { sym::UNDERSCORE };
+            stated.push(Stated { into: first + i as u32, name, mode, from: p.from });
             match self.ast.pats[p.pat].kind {
                 ast::PatKind::Bind { name, sub: ast::PatId::NONE, .. } => {
                     let l = self.local(name.sym, ty, mode == Mode::Mut, LocalKind::Param(mode), pspan);
@@ -1041,6 +1047,11 @@ impl<'a> Fcx<'a> {
             self.coverage.push(Coverage { kind: CoverKind::Irrefutable(q, "a callback parameter"), span: self.ast.pats[p].span, ty });
             ps[i].pat = q;
         }
+        let mut from = crate::from::clauses(self.ast, &stated, List::EMPTY, &mut self.diags);
+        let known = expected.map_or(&[][..], |f| f.from);
+        from.extend(known.iter().filter(|c| Origin::of(&from, c.into).is_none()).copied().collect::<Vec<_>>());
+        from.sort_unstable();
+        self.body.closures[id].from = from;
         let ret = match expected {
             Some(f) => f.ret,
             None => self.s.infer.fresh(Kind::Any, span),
@@ -1064,7 +1075,7 @@ impl<'a> Fcx<'a> {
         let parent = self.frames.last().map_or(ClosureId::NONE, |f| f.closure);
         self.closure_parents.push(parent);
         self.closure_ranges.push((self.body.exprs.len() as u32, 0));
-        let id = self.body.closures.push(Closure { kind, moves, params: vec![], captures: vec![], body: ExprId::NONE, ret: Ty::UNIT, needs: vec![], fails: vec![] });
+        let id = self.body.closures.push(Closure { kind, moves, params: vec![], captures: vec![], body: ExprId::NONE, ret: Ty::UNIT, needs: vec![], fails: vec![], from: vec![] });
         self.frames.push(Frame { closure: id, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: self.services.len(), loops_base: self.loops.len(), defer: None });
         id
     }
@@ -1085,7 +1096,7 @@ impl<'a> Fcx<'a> {
         let mut fails = f.fails.to_vec();
         fails.extend(f.raised);
         let c = &mut self.body.closures[id];
-        *c = Closure { kind, moves: c.moves, params, captures: vec![], body, ret: f.ret, needs: f.used, fails };
+        *c = Closure { kind, moves: c.moves, params, captures: vec![], body, ret: f.ret, needs: f.used, fails, from: std::mem::take(&mut c.from) };
         let args: Vec<Ty> = self.generics.params.iter().enumerate().map(|(i, p)| Ty::param(i as u32, p.name)).collect();
         let ty = Ty::new(TyKind::Closure(self.owner, id.0, intern_tys(&args)));
         self.push(ExprKind::Closure(id), ty, span)
@@ -1103,6 +1114,9 @@ impl<'a> Fcx<'a> {
             let got = Ty::func(FnKind::Owned, &ps, ret, &[], &[]);
             self.mismatch(span, to, got);
             return self.error(span);
+        }
+        if matches!(self.body.exprs[e].kind, ExprKind::Closure(_)) && self.body.closures[id].from.is_empty() {
+            self.body.closures[id].from = f.from.to_vec();
         }
         if self.body.closures[id].kind != FnKind::Owned && self.body.closures[id].needs.is_empty() {
             self.diags.push(Diag::error("E0206", span, "an owned callback must capture by move: write `move` before it"));
@@ -1132,6 +1146,6 @@ impl<'a> Fcx<'a> {
 }
 
 fn plain_fn() -> &'static FnTy {
-    static PLAIN: FnTy = FnTy { kind: FnKind::Many, params: &[], ret: Ty::UNIT, needs: &[], fails: &[] };
+    static PLAIN: FnTy = FnTy { kind: FnKind::Many, params: &[], ret: Ty::UNIT, needs: &[], fails: &[], from: &[] };
     &PLAIN
 }

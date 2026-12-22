@@ -72,7 +72,7 @@ const MEANINGS: &[(&str, &str)] = &[
     ("aligned(", "the address is a multiple of what the type needs"),
     ("carried(", "the memory holds what the other one held"),
     ("is_text(", "the bytes are UTF-8"),
-    ("agreed(", "the declaration says what the header of the library says: the types, who frees what, and what C keeps"),
+    ("agreed(", "the declaration says what the header of the library says: the types, who frees what, what C keeps, and what a result points into"),
 ];
 fn unproven(a: &Assumption, code: &'static str, message: String) -> Diag {
     let mut d = Diag::error(code, a.span, message);

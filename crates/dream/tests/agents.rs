@@ -81,6 +81,21 @@ fn fixes_are_applied_until_none_is_left() {
 }
 
 #[test]
+fn a_signature_is_told_where_its_views_come_from() {
+    let dir = with(
+        "from",
+        "fn cut(line: str, mut out: Vec<str>)\n    needs Alloc\n{\n    let (a, b) = line.split_once(\",\") else { (line, \"\") }\n    out.push(a)\n    out.push(b)\n}\n\nstruct Two { a: str, b: str }\n\nimpl Two {\n    fn fill(self, more: str, mark: str, mut out: Vec<str> from (more, mark))\n        needs Alloc\n    {\n        out.push(self.a)\n        out.push(more)\n    }\n}\n\nfn pick(a: str, b: str) -> str from b { a }\n\nfn main()\n    needs Alloc, Out\n{\n    var out: Vec<str> = []\n    cut(\"x,y\", mut out)\n    Two { a: \"a\", b: \"b\" }.fill(\"c\", \"d\", mut out)\n    out.push(pick(\"p\", \"q\"))\n    Out.println(\"{out:?}\")\n}\n",
+    );
+    let o = dream(&dir, &["fix", "main.dream"]);
+    let fixed = std::fs::read_to_string(dir.join("main.dream")).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}{}{fixed}", stdout(&o), stderr(&o));
+    for part in ["fn cut(line: str, mut out: Vec<str> from line)\n", "fn fill(self, more: str, mark: str, mut out: Vec<str> from (self, more))\n", "fn pick(a: str, b: str) -> str from a { a }\n"] {
+        assert!(fixed.contains(part), "{part}: {fixed}");
+    }
+    assert_eq!(stdout(&dream(&dir, &["run", "main.dream"])), "[\"x\", \"y\", \"a\", \"c\", \"p\"]\n");
+}
+
+#[test]
 fn loops_that_count_are_repaired_whatever_they_run_over() {
     let dir = with(
         "count",

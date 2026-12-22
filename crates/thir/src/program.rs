@@ -1,5 +1,5 @@
 use crate::body::Body;
-use crate::ty::{Mode, Ty, TyKind, Tys};
+use crate::ty::{Origin, Mode, Ty, TyKind, Tys};
 use crate::reads::{self, Read};
 use crate::{ExprId, Intrinsic, LocalId};
 use dream_base::{FxHashMap, FxHashSet, Hash128, IndexVec, Span, Symbol, newtype_index, sym};
@@ -275,10 +275,12 @@ pub struct FnSig {
     pub generator: Option<Ty>,
     pub needs: Vec<Ty>,
     pub fails: Vec<Ty>,
+    pub from: Vec<Origin>,
     pub inline: InlineHint,
     pub cold: bool,
     pub callbacks: Callbacks,
     pub keeps: bool,
+    pub empties: bool,
     pub never_loses: u64,
     pub intrinsic: Option<Intrinsic>,
     pub has_body: bool,

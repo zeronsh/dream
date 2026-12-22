@@ -83,6 +83,11 @@ pub fn roles_of(ast: Ast) -> Vec<Role>
             _ => {}
         }
     }
+    for p in ast.params.rows { r.origins(ast, p.origins) }
+    for p in ast.fn_type_params.rows { r.origins(ast, p.origins) }
+    for p in ast.closure_params.rows { r.origins(ast, p.origins) }
+    for t in ast.types.rows { if t.kind is Function { origins, .. } { r.origins(ast, origins) } }
+    for item in ast.items.rows { if item.kind is Function(f) { r.origins(ast, f.origins) } }
     for u in ast.uses.rows { r.import(ast, u) }
     for s in ast.statements.rows { if s.kind is Expect(_) { r.word(s.span) } }
     for item in ast.items.rows {
@@ -108,6 +113,11 @@ impl Roles {
         if ast.type_lists.of(types).first() is Some(first) {
             self.of[token_at(self.tokens, ast.types.at(first).span.lo) - 1] = InnerClause
         }
+    }
+    fn origins(mut self, ast: Ast, list: List<Name>) {
+        let first = ast.names.of(list).first() else { return }
+        let before = token_at(self.tokens, first.span.lo) - 1
+        self.of[if self.tokens[before].kind == LParen { before - 1 } else { before }] = Word
     }
     fn import(mut self, ast: Ast, tree: UseTree) {
         if !tree.braced { return }

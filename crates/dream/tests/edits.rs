@@ -173,7 +173,7 @@ fn edit_signature(r: &mut Rng, text: &str) -> String {
     let (name, open) = (words[i], words[i + 1].0);
     let Some(brace) = text[open..].find('{').map(|n| open + n) else { return edit(r, text) };
     let word = &text[name.0..name.1];
-    match r.below(6) {
+    match r.below(8) {
         0 => format!("{}\n    ensures {}\n{}", &text[..brace], ["true", "result == result", "false"][r.below(3)], &text[brace..]),
         1 => format!("{}\n    requires {}\n{}", &text[..brace], ["true", "1 < 2", "false"][r.below(3)], &text[brace..]),
         2 | 3 if !text[open..brace].contains("self") => {
@@ -187,6 +187,20 @@ fn edit_signature(r: &mut Rng, text: &str) -> String {
                 }
             }
             out
+        }
+        4 | 5 => {
+            let head = &text[open..brace];
+            if let Some(at) = head.find(" from ") {
+                let end = at + 6 + head[at + 6..].find([',', ')', ' ', '\n']).unwrap_or(0);
+                return format!("{}{}", &text[..open + at], &text[open + end..]);
+            }
+            let params: Vec<&str> = head.split(['(', ',', ' ']).filter_map(|w| w.strip_suffix(':')).collect();
+            let ends: Vec<usize> = head.match_indices([',', ')', '\n']).map(|m| open + m.0).collect();
+            if params.is_empty() || ends.is_empty() {
+                return edit(r, text);
+            }
+            let at = ends[r.below(ends.len())];
+            format!("{} from {}{}", &text[..at], params[r.below(params.len())], &text[at..])
         }
         _ => {
             let changes: Vec<_> = words[i..].iter().take_while(|w| w.0 < brace).filter_map(|(lo, hi)| Some((lo, hi, replacement(r, &text[*lo..*hi])?))).collect();
@@ -1317,7 +1331,19 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 7] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 10] = [(
+    "a result comes from one more argument, and a caller has changed that one",
+    "fn pick(a: str, b: str) -> str from a { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
+    "fn pick(a: str, b: str) -> str from (a, b) { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
+), (
+    "a method of a trait stores no more what it is given",
+    "trait Cut {\n    fn cut(self, line: str, mut out: Vec<str> from line)\n        needs Alloc\n}\nstruct Comma {}\nimpl Cut for Comma {\n    fn cut(self, line: str, mut out: Vec<str>)\n        needs Alloc\n    {\n        out.push(line)\n    }\n}\nfn main() {}\n",
+    "trait Cut {\n    fn cut(self, line: str, mut out: Vec<str>)\n        needs Alloc\n}\nstruct Comma {}\nimpl Cut for Comma {\n    fn cut(self, line: str, mut out: Vec<str>)\n        needs Alloc\n    {\n        out.push(line)\n    }\n}\nfn main() {}\n",
+), (
+    "a callback may store what it is given",
+    "fn each(f: fn(line: str, mut out: Vec<str>), mut out: Vec<str>) { f(\"a\", mut out) }\n\nfn main()\n    needs Alloc\n{\n    var out: Vec<str> = []\n    each(|l, mut o| o.push(l), mut out)\n}\n",
+    "fn each(f: fn(line: str, mut out: Vec<str> from line), mut out: Vec<str> from f) { f(\"a\", mut out) }\n\nfn main()\n    needs Alloc\n{\n    var out: Vec<str> = []\n    each(|l, mut o| o.push(l), mut out)\n}\n",
+), (
     "a second global variable is written before the first one",
     "fn a() {}\n\nlet y = 1\n\nfn main() {}\n",
     "let x = 1\n\nfn a() {}\n\nlet y = 1\n\nfn main() {}\n",

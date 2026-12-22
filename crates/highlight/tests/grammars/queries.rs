@@ -75,6 +75,7 @@ pub fn rows() -> Vec<Row> {
         row("law", Contract),
         row("any", Contract),
         row("by", Contract),
+        row("from", Keyword),
         row("expect", Keyword),
         row("test", Keyword),
         row("linear", Keyword),

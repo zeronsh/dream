@@ -1,0 +1,74 @@
+use std.collections.Deque
+
+fn words(line: str, mut out: Vec<str> from line)
+    needs Alloc
+{
+    for w in line.split(" ") { if w.len > 0 { out.push(w) } }
+}
+
+fn queue(line: str, turn: usize, mut out: Deque<str> from line)
+    needs Alloc
+{
+    for w in line.split(" ") {
+        if turn % 3 == 0 { out.push_front(w) } else { out.push_back(w) }
+        if turn % 5 == 1 { let _ = out.pop_front() }
+    }
+}
+
+fn count(line: str, mut out: Map<str, usize> from line)
+    needs Alloc
+{
+    for w in line.split(" ") { out.update(w, 0) |mut n| { n += 1 } }
+}
+
+fn gather(line: str, mut out: Set<str> from line)
+    needs Alloc
+{
+    for w in line.split(" ") { out.insert(w) }
+}
+
+fn write_line(turn: usize, mut line: String)
+    needs Alloc
+{
+    line.clear()
+    for i in 0..turn * 7 % 41 {
+        if i > 0 { line.push(' ') }
+        line.push_str("w{(turn * i) % 13}")
+        if i % 4 == 0 { line.push_str("-a longer word that needs another buffer {turn}") }
+    }
+}
+
+fn check(holds: bool) { if !holds { panic("something was left") } }
+
+fn main()
+    needs Alloc, Out
+{
+    var line = String.new()
+    var list: Vec<str> = []
+    var ends: Deque<str> = Deque.new()
+    var counts: Map<str, usize> = Map.new()
+    var seen: Set<str> = Set.new()
+    var total = 0usize
+    for turn in 0..60usize {
+        list.clear()
+        ends.clear()
+        counts.clear()
+        seen.clear()
+        write_line(turn, mut line)
+        check(list.pop().is_none() && list.last().is_none() && list.iter().next().is_none())
+        check(ends.pop_front().is_none() && ends.pop_back().is_none() && ends.iter().count() == 0)
+        check(counts.get("w0").is_none() && counts.keys().count() == 0)
+        check(!seen.contains("w1") && seen.iter().count() == 0)
+        words(line, mut list)
+        queue(line, turn, mut ends)
+        count(line, mut counts)
+        gather(line, mut seen)
+        for w in list { total += w.len }
+        for w in ends { total += w.len }
+        for (w, n) in counts { total += w.len * n }
+        for w in seen { total += w.len }
+        check(counts.len == seen.len)
+        if turn % 6 == 0 { let _ = counts.remove("w1") }
+    }
+    Out.println("{total}")
+}

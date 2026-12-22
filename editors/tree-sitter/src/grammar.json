@@ -39,6 +39,7 @@
         { "type": "SYMBOL", "name": "needs_clause" },
         { "type": "SYMBOL", "name": "fails_clause" },
         { "type": "SYMBOL", "name": "ensures_clause" },
+        { "type": "SYMBOL", "name": "from_clause" },
         { "type": "SYMBOL", "name": "view_type" },
         { "type": "SYMBOL", "name": "once_type" },
         { "type": "SYMBOL", "name": "foreign_type" },
@@ -374,6 +375,7 @@
         { "type": "SYMBOL", "name": "needs_clause" },
         { "type": "SYMBOL", "name": "fails_clause" },
         { "type": "SYMBOL", "name": "ensures_clause" },
+        { "type": "SYMBOL", "name": "from_clause" },
         { "type": "SYMBOL", "name": "view_type" },
         { "type": "SYMBOL", "name": "once_type" },
         { "type": "SYMBOL", "name": "foreign_type" },
@@ -521,6 +523,8 @@
               { "type": "STRING", "value": "out" },
               { "type": "STRING", "value": "when" },
               { "type": "SYMBOL", "name": "_by" },
+              { "type": "SYMBOL", "name": "_from" },
+              { "type": "SYMBOL", "name": "_out" },
               { "type": "SYMBOL", "name": "_expect" }
             ]
           },
@@ -919,7 +923,12 @@
       "content": {
         "type": "SEQ",
         "members": [
-          { "type": "STRING", "value": "out" },
+          {
+            "type": "ALIAS",
+            "content": { "type": "SYMBOL", "name": "_out" },
+            "named": false,
+            "value": "out"
+          },
           {
             "type": "FIELD",
             "name": "name",
@@ -1337,6 +1346,44 @@
         "type": "PREC",
         "value": 1,
         "content": { "type": "PATTERN", "value": "by[ \\t]+" }
+      }
+    },
+    "_out": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 1,
+        "content": { "type": "PATTERN", "value": "out[ \\t]+" }
+      }
+    },
+    "from_clause": {
+      "type": "PREC",
+      "value": 2,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "ALIAS",
+            "content": { "type": "SYMBOL", "name": "_from" },
+            "named": false,
+            "value": "from"
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              { "type": "SYMBOL", "name": "identifier" },
+              { "type": "SYMBOL", "name": "parenthesized" }
+            ]
+          }
+        ]
+      }
+    },
+    "_from": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 1,
+        "content": { "type": "PATTERN", "value": "from[ \\t]+" }
       }
     },
     "expect_clause": {

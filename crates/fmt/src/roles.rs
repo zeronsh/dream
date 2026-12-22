@@ -108,6 +108,10 @@ impl<'a> Roles<'a> {
                 _ => {}
             }
         }
+        for from in ast.origins() {
+            let word = r.toks.from(ast.idents[from][0].span.lo) - 1;
+            r.of[word - (r.toks.all[word].kind == LParen) as usize] = Role::Word;
+        }
         for s in &ast.stmts.raw {
             if let StmtKind::Expect(_) = s.kind {
                 r.set(s.span.lo, Role::Word);

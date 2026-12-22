@@ -95,15 +95,20 @@ impl Parser<'_> {
         self.expect(KwFn)?;
         let mut ps = vec![];
         self.delimited(LParen, false, |p| {
+            let mut mode = p.mode();
+            let mut name = Name { sym: sym::EMPTY, span: p.span() };
             if p.at(Ident) && p.nth(1).kind == Colon {
+                name = p.ident()?;
                 p.bump();
-                p.bump();
+                if mode == Mode::Read {
+                    mode = p.mode();
+                }
             }
-            let mode = p.mode();
-            Ok(FnTyParam { mode, ty: p.ty()? })
+            Ok(FnTyParam { name, mode, ty: p.ty()?, from: p.from_clause()? })
         }, |_, t| ps.push(t))?;
         let params = self.ast.fn_ty_params.extend(ps);
         let ret = if self.eat(Arrow) { self.ty()? } else { TyId::NONE };
+        let from = if ret.is_some() { self.from_clause()? } else { List::EMPTY };
         let (mut needs, mut fails) = (List::EMPTY, List::EMPTY);
         while !self.line_break() {
             if self.eat(KwNeeds) {
@@ -114,7 +119,24 @@ impl Parser<'_> {
                 break;
             }
         }
-        Ok(TyKind::Fn { kind, params, ret, needs, fails })
+        Ok(TyKind::Fn { kind, params, ret, from, needs, fails })
+    }
+    pub fn from_clause(&mut self) -> R<List<Name>> {
+        if !self.at_word(word::COMES_FROM) || !matches!(self.nth(1).kind, Ident | LParen) {
+            return Ok(List::EMPTY);
+        }
+        self.bump();
+        let mut names = vec![];
+        if self.at(LParen) {
+            if self.nth(1).kind == RParen {
+                self.bump();
+                return self.unexpected("the name of a parameter");
+            }
+            self.delimited(LParen, false, |p| p.ident(), |_, name| names.push(name))?;
+        } else {
+            names.push(self.ident()?);
+        }
+        Ok(self.ast.idents.extend(names))
     }
     pub(crate) fn ty_seq(&mut self) -> R<List<TyId>> {
         let from = self.tys.len();

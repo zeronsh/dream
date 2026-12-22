@@ -1,0 +1,26 @@
+struct Unknown { line: usize, name: str }
+
+enum Problem { Missing(str), Odd { what: [u8] }, Fine }
+
+fn find(n: usize) -> usize
+    needs Alloc
+    fails Unknown
+{
+    let key = "k{n}".to_string()
+    if n > 3 { fail Unknown { line: 3, name: key } }
+    n
+}
+
+fn second(n: usize) -> usize
+    needs Alloc
+    fails Problem
+{
+    let key = "k{n}".to_string()
+    if n > 3 { fail Missing(key) }
+    if n > 2 { fail Odd { what: key.bytes } }
+    let e: Problem = Missing(key)
+    if n > 1 { fail e }
+    n
+}
+
+fn main() {}

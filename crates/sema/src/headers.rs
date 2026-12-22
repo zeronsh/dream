@@ -1,5 +1,6 @@
 use crate::collect::Owned;
 use crate::cx::*;
+use crate::from::Stated;
 use crate::infer::{Infer, Kind};
 use crate::types::*;
 use crate::uses::{Reader, read_by};
@@ -54,6 +55,7 @@ impl Cx<'_> {
             self.put_in_order();
         }
         self.settle_views();
+        self.inherit_clauses();
         self.validate(found, again);
     }
 
@@ -492,7 +494,7 @@ impl Cx<'_> {
                 }
                 let at = (g.params.len() + implicit.len()) as u32;
                 implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ft.ret), at: Written(p.name.span) });
-                ty = Ty::func(ft.kind, ft.params, Ty::param(at, p.name.sym), ft.needs, ft.fails);
+                ty = Ty::func_from(ft.kind, ft.params, Ty::param(at, p.name.sym), ft.needs, ft.fails, ft.from);
             }
             if by_bound {
                 let at = (g.params.len() + implicit.len()) as u32;
@@ -542,6 +544,8 @@ impl Cx<'_> {
             diags.push(Diag::error("E0212", a.tys[f.ret].span, "a borrowed callback cannot be returned").note("write `move fn(..)` for an owned callback"));
             ret = Ty::ERROR;
         }
+        let stated: Vec<Stated> = a.params[f.params].iter().zip(0..).map(|(p, into)| Stated { into, name: p.name.sym, mode: mode(p.mode), from: p.from }).collect();
+        let from = crate::from::clauses(a, &stated, f.from, diags);
         let mut sig = FnSig {
             generics: g,
             flavor: match f.flavor {
@@ -556,6 +560,7 @@ impl Cx<'_> {
             generator,
             needs,
             fails,
+            from,
             has_body: f.body.is_some() || !f.body_tokens.is_empty(),
             has_contracts: !f.requires.is_empty() || !f.ensures.is_empty(),
             ..plain_sig()
@@ -580,6 +585,7 @@ impl Cx<'_> {
                 sym::OVERLAPPING => sig.callbacks = Callbacks::Overlapping,
                 sym::PARALLEL => sig.callbacks = Callbacks::Parallel,
                 sym::KEEPS => sig.keeps = true,
+                sym::EMPTIES => sig.empties = true,
                 sym::NEVER_LOSES => {
                     for e in &a.expr_lists[at.args] {
                         let named = |p: &GenericParam| matches!(a.exprs[*e].kind, ExprKind::Str(s) if s == p.name);
@@ -884,6 +890,23 @@ impl Cx<'_> {
         (p.impls_of_trait, p.impls_of_service, p.impl_index) = (traits, services, index);
     }
 
+    fn inherit_clauses(&mut self) {
+        let silent = |s: &FnSig, c: &Origin| Origin::of(&s.from, c.into).is_none();
+        let mut more = vec![];
+        for (d, i) in self.p.impls.iter_from(self.old.impls).filter(|(_, i)| i.of != ImplOf::Inherent) {
+            for m in i.methods.values() {
+                debug_assert_eq!(self.p.defs[*m].parent, *d);
+                let Some((want, is_service)) = crate::from::declared(&self.p, *m).filter(|w| self.p.fns.get(&w.0).is_some_and(|s| !s.from.is_empty())) else { continue };
+                let stated = self.p.fns[&want].from.iter().map(|c| if is_service { crate::from::of_handler(c) } else { *c });
+                more.extend(stated.filter(|c| self.p.fns.get(m).is_some_and(|s| silent(s, c))).map(|c| (*m, c)));
+            }
+        }
+        for (m, c) in more {
+            let s = self.p.fns.get_mut(&m).unwrap();
+            s.from.push(c);
+            s.from.sort_unstable();
+        }
+    }
     fn settle_views(&mut self) {
         let settle = |p: &Program, env: &[Bound], t: Ty| crate::resolve::normalize_in(p, env, t);
         let viewed: Vec<DefId> = self.p.fns.iter_from(self.old.fns).filter(|(_, s)| s.ret.has(flags::VIEW) || s.params.iter().any(|q| q.ty.has(flags::VIEW)) || s.generator.is_some_and(|t| t.has(flags::VIEW))).map(|(d, _)| *d).collect();
@@ -1125,6 +1148,15 @@ impl Cx<'_> {
             _ if norm(h.ret) != sub(w.ret) => return fail(diags, format!("`{name}` must return `{}`, found `{}`", self.show(sub(w.ret)), self.show(h.ret))),
             _ => {}
         }
+        for c in &h.from {
+            let known = w.from.iter().map(|c| if is_service { crate::from::of_handler(c) } else { *c }).find(|x| x.into == c.into).map(|x| x.from);
+            let names = |set: u32| h.params.iter().take(Origin::MOST).enumerate().filter(|(i, _)| set >> i & 1 != 0).map(|(_, p)| format!("`{}`", p.name)).collect::<Vec<_>>().join(" and ");
+            let more = c.from & !known.unwrap_or(if c.into == Origin::RESULT { !0 } else { 0 });
+            if more != 0 {
+                let what = h.params.get(c.into as usize).map_or("the result".into(), |p| format!("`{}`", p.name));
+                return fail(diags, format!("{what} of `{name}` may hold views of {}, which its declaration does not say", names(more)));
+            }
+        }
         let same_args = |x: TraitRef, b: TraitRef| x.def == b.def && x.args.iter().zip(b.args).all(|(x, b)| sub(*x) == norm(*b));
         for b in &h.generics.bounds[..] {
             let known = i.generics.bounds.contains(b) || w.generics.bounds.iter().any(|x| sub(x.ty) == norm(b.ty) && same_args(x.trait_, b.trait_));
@@ -1193,10 +1225,12 @@ pub fn plain_sig() -> FnSig {
         generator: None,
         needs: vec![],
         fails: vec![],
+        from: vec![],
         inline: InlineHint::Auto,
         cold: false,
         callbacks: Callbacks::InTurn,
         keeps: false,
+        empties: false,
         never_loses: 0,
         intrinsic: None,
         has_body: true,

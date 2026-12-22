@@ -1,0 +1,258 @@
+struct Doc { text: String, title: str }
+struct Broken {}
+struct Names { all: Vec<str>, last: str }
+
+fn cut(line: str, mut out: Vec<str> from line)
+needs Alloc
+{
+    out.push(line[0..1])
+}
+fn cut_into(line: str, mut out: Names from line) {
+    out.last = line[1..]
+}
+fn first(text: [u8], sep: [u8]) -> [u8] from text { text[..sep.len] }
+fn either(a: str, b: str, c: str) -> str from (a, b) { if c.len > 1 { a } else { b } }
+fn titles(docs: Vec<Doc>, mut out: Vec<str> from docs)
+needs Alloc
+{
+    for d in docs { out.push(d.text[..]) }
+    for d in docs { out.push(d.title) }
+}
+fn of_mut(mut buf: String, mut out: Vec<str> from buf)
+needs Alloc
+{
+    buf.push_str("x")
+    out.push(buf[..])
+}
+
+fn e0505_not_listed(a: str, b: str, mut out: Vec<str> from a)
+needs Alloc
+{
+    out.push(b)
+}
+fn e0505_no_clause(a: str, mut out: Vec<str>)
+needs Alloc
+{
+    out.push(a)
+}
+fn e0505_local(a: str, mut out: Vec<str> from a)
+needs Alloc
+{
+    if out.len > 1 {
+        let s = a.to_string()
+        out.push(s[..])
+        out = []
+    }
+}
+fn e0505_moved_in(move a: String, mut out: Vec<str> from a)
+needs Alloc
+{
+    out.push(a[..])
+}
+fn e0504_result_not_listed(a: str, b: str) -> str from a { b }
+fn e0504_result_sometimes(a: str, b: str) -> str from a { if a.len > 1 { a } else { b } }
+fn e0502_changed_after_the_store(mut buf: String, mut out: Vec<str> from buf)
+needs Alloc
+{
+    out.push(buf[..])
+    buf.clear()
+}
+fn e0502_changed_then_return(mut buf: String, c: bool, mut out: Vec<str> from buf)
+needs Alloc
+{
+    out.push(buf[..])
+    if c {
+        buf.clear()
+        return
+    }
+}
+fn e0502_changed_by_defer(mut buf: String, mut out: Vec<str> from buf)
+needs Alloc
+{
+    defer buf.clear()
+    out.push(buf[..])
+}
+fn e0502_changed_then_fail(mut buf: String, mut out: Vec<str> from buf)
+needs Alloc
+fails Broken
+{
+    out.push(buf[..])
+    buf.clear()
+    fail Broken
+}
+fn emptied_again(mut buf: String, mut out: Vec<str> from buf)
+needs Alloc
+{
+    out.push(buf[..])
+    out = []
+    buf.clear()
+}
+
+fn e0502_line_changes()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out: Vec<str> = []
+    cut(line, mut out)
+    line.clear()
+    out.push("x")
+}
+fn e0502_line_ends()
+needs Alloc
+{
+    var out: Vec<str> = []
+    if true {
+        let line = "ab".to_string()
+        cut(line, mut out)
+    }
+    out.push("x")
+}
+fn temporary_lives_as_long()
+needs Alloc
+{
+    var out: Vec<str> = []
+    cut("ab".to_string(), mut out)
+    out.push("x")
+}
+fn e0502_in_a_field()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var n = Names { all: [], last: "" }
+    cut(line, mut n.all)
+    line.clear()
+    n.last = n.all[0]
+}
+fn e0502_in_an_element()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var n: Vec<Vec<str>> = [[]]
+    cut(line, mut n[0])
+    line.clear()
+    n.push([])
+}
+fn e0502_whole_struct()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var n = Names { all: [], last: "" }
+    cut_into(line, mut n)
+    line.clear()
+    n.all.push(n.last)
+}
+fn e0502_behind_another_mut()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var own: Vec<Names> = [Names { all: [], last: "" }]
+    for mut n in mut own {
+        cut(line, mut n.all)
+    }
+    line.clear()
+    own.push(Names { all: [], last: "" })
+}
+fn e0502_moved_owner()
+needs Alloc
+{
+    let line = "ab".to_string()
+    var out: Vec<str> = []
+    cut(line, mut out)
+    let other = move line
+    out.push("x")
+    other.len
+}
+fn e0502_in_a_loop(lines: Vec<String>)
+needs Alloc
+{
+    var out: Vec<str> = []
+    var line = "ab".to_string()
+    for l in lines {
+        cut(line, mut out)
+        line = l.clone()
+    }
+}
+fn e0502_in_one_branch(c: bool)
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out: Vec<str> = []
+    if c { cut(line, mut out) }
+    line.clear()
+    out.push("x")
+}
+fn e0502_swapped()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var a: Vec<str> = []
+    var b: Vec<str> = []
+    cut(line, mut a)
+    swap(mut a, mut b)
+    line.clear()
+    b.push("x")
+}
+fn e0505_passed_on(line: str, mut out: Vec<str>)
+needs Alloc
+{
+    cut(line, mut out)
+}
+fn e0502_changed_source_with_view()
+needs Alloc
+{
+    var buf = "ab".to_string()
+    var out: Vec<str> = []
+    of_mut(mut buf, mut out)
+    buf.clear()
+    out.push("x")
+}
+fn e0503_mut_source_again()
+needs Alloc
+{
+    var buf = "ab".to_string()
+    var out: Vec<str> = []
+    of_mut(mut buf, mut out)
+    of_mut(mut buf, mut out)
+}
+fn passed_on(line: str, mut out: Vec<str> from line)
+needs Alloc
+{
+    cut(line, mut out)
+}
+fn recursive(line: str, mut out: Vec<str> from line)
+needs Alloc
+{
+    if line.len > 1 {
+        out.push(line[..1])
+        recursive(line[1..], mut out)
+    }
+}
+fn overwritten()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out: Vec<str> = []
+    cut(line, mut out)
+    out = []
+    line.clear()
+    out.push("x")
+}
+fn separator_may_change(text: [u8]) -> [u8]
+needs Alloc
+{
+    var sep: Vec<u8> = [1]
+    let got = first(text, sep)
+    sep.clear()
+    got
+}
+fn separator_is_local(text: [u8]) -> [u8] {
+    let sep = [1u8, 2]
+    first(text, sep)
+}
+fn both_owners_live(a: str, b: str, c: String) -> str { either(a, b, c) }
+fn e0504_listed_source_is_local(b: str) -> str
+needs Alloc
+{
+    let a = b.to_string()
+    either(a, b, b)
+}

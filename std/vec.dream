@@ -139,6 +139,7 @@ impl<T> Vec<T> {
         x
     }
     @inline
+    @empties
     pub fn clear(mut self)
         ensures self.len == 0
     {

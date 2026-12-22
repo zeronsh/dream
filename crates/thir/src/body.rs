@@ -1,6 +1,6 @@
 use crate::intrinsic::Intrinsic;
 use crate::program::{Bound, Capture, DefId};
-use crate::ty::{FnKind, Mode, Ty, Tys};
+use crate::ty::{Origin, FnKind, Mode, Ty, Tys};
 use dream_base::{IndexVec, List, Pool, Span, Symbol, newtype_index};
 
 newtype_index!(pub struct ExprId, "e");
@@ -32,6 +32,12 @@ pub struct Body {
     pub value: ExprIdOpt,
     pub facts: Vec<u8>,
     pub asks: Vec<Ask>,
+    pub sinks: Vec<SinkAt>,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct SinkAt {
+    pub into: u32,
+    pub at: Span,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Ask {
@@ -257,6 +263,7 @@ pub struct Closure {
     pub ret: Ty,
     pub needs: Vec<Ty>,
     pub fails: Vec<Ty>,
+    pub from: Vec<Origin>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ClosureParam {

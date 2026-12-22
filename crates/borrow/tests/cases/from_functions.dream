@@ -1,0 +1,336 @@
+use std.task.Channel
+
+struct Row { cells: Vec<str>, text: String }
+
+trait Split {
+    fn split(self, line: str, mut out: Vec<str> from line)
+    needs Alloc
+}
+struct Commas {}
+impl Split for Commas {
+    fn split(self, line: str, mut out: Vec<str> from line)
+    needs Alloc
+    {
+        out.push(line)
+    }
+}
+struct Named { name: str }
+impl Split for Named {
+    fn split(self, line: str, mut out: Vec<str>)
+    needs Alloc
+    {
+        out.push(line)
+    }
+}
+struct E0505SelfNotListed { name: str }
+impl Split for E0505SelfNotListed {
+    fn split(self, line: str, mut out: Vec<str>)
+    needs Alloc
+    {
+        out.push(self.name)
+    }
+}
+trait Pick {
+    fn pick(self, a: str, b: str) -> str from a
+}
+struct Left {}
+impl Pick for Left {
+    fn pick(self, a: str, b: str) -> str { a }
+}
+struct E0504Right {}
+impl Pick for E0504Right {
+    fn pick(self, a: str, b: str) -> str { b }
+}
+trait Fill {
+    type Item
+    fn fill(self, line: str, mut out: Vec<Self.Item> from line)
+    needs Alloc
+}
+impl Fill for Commas {
+    type Item = str
+    fn fill(self, line: str, mut out: Vec<str> from line)
+    needs Alloc
+    {
+        out.push(line)
+    }
+}
+trait Put {
+    fn put(mut self from line, line: str)
+}
+struct Last { line: str }
+impl Put for Last {
+    fn put(mut self from line, line: str) { self.line = line }
+}
+
+fn all_of<F: Fill>(f: F, line: str) -> Vec<F.Item>
+needs Alloc
+{
+    var out: Vec<F.Item> = []
+    f.fill(line, mut out)
+    out
+}
+fn put_in<P: Put>(mut p: P, line: str) { p.put(line) }
+fn put_listed<P: Put>(mut p: P from line, line: str) { p.put(line) }
+fn e0505_put_not_listed<P: Put>(mut p: P from other, line: str, other: str) { p.put(line) }
+fn split_all<S: Split>(s: S, lines: [str], mut out: Vec<str> from lines)
+needs Alloc
+{
+    for l in lines { s.split(l, mut out) }
+}
+fn e0505_split_hides<S: Split>(s: S, line: str, mut out: Vec<str>)
+needs Alloc
+{
+    s.split(line, mut out)
+}
+
+fn e0502_trait()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out: Vec<str> = []
+    Commas {}.split(line, mut out)
+    line.clear()
+    out.push("x")
+}
+fn e0502_generic_items()
+needs Alloc
+{
+    var line = "ab".to_string()
+    let out = all_of(Commas {}, line)
+    line.clear()
+    out.len
+    out[0]
+}
+fn e0502_generic_put()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var last = Last { line: "" }
+    put_in(mut last, line)
+    line.clear()
+    last.line = last.line[1..]
+}
+fn e0502_self()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var last = Last { line: "" }
+    last.put(line)
+    line.clear()
+    last.line = last.line[1..]
+}
+fn second_may_change(a: str) -> str
+needs Alloc
+{
+    var b = "x".to_string()
+    let got = Left {}.pick(a, b)
+    b.clear()
+    got
+}
+
+fn with(f: fn(line: str, mut out: Vec<str> from line), text: str, mut out: Vec<str> from (f, text)) {
+    f(text, mut out)
+}
+fn e0505_callee_not_listed(f: fn(line: str, mut out: Vec<str> from line), text: str, mut out: Vec<str> from text) {
+    f(text, mut out)
+}
+fn e0505_text_not_listed(f: fn(line: str, mut out: Vec<str> from line), text: str, mut out: Vec<str> from f) {
+    f(text, mut out)
+}
+fn e0505_local_text(f: fn(line: str, mut out: Vec<str> from line), mut out: Vec<str> from f)
+needs Alloc
+{
+    let text = "ab".to_string()
+    f(text, mut out)
+    out = []
+}
+fn without(f: fn(line: str, mut out: Vec<str>), mut out: Vec<str> from f)
+needs Alloc
+{
+    let text = "ab".to_string()
+    f(text, mut out)
+}
+fn choose(f: fn(a: str, b: str) -> str from a, a: str) -> str from (f, a)
+needs Alloc
+{
+    let b = "x".to_string()
+    f(a, b)
+}
+fn e0504_choose_wide(f: fn(a: str, b: str) -> str, a: str) -> str from (f, a)
+needs Alloc
+{
+    let b = "x".to_string()
+    f(a, b)
+}
+
+fn push(line: str, mut out: Vec<str> from line)
+needs Alloc
+{
+    out.push(line)
+}
+fn keep(line: str, mut out: Vec<str> from line) {
+    if out.len > 0 { out[0] = line }
+}
+fn e0502_closure()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out: Vec<str> = []
+    with(|l, mut o| o.push(l), line, mut out)
+    line.clear()
+    out.push("x")
+}
+fn e0502_function()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out: Vec<str> = []
+    with(keep, line, mut out)
+    line.clear()
+    out.push("x")
+}
+fn e0502_captured_view()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var other = "ab".to_string()
+    var out: Vec<str> = []
+    with(|l, mut o| o.push(other[..]), line, mut out)
+    other.clear()
+    out.push("x")
+}
+fn e0505_closure_where_none_is_allowed()
+needs Alloc
+{
+    var out: Vec<str> = []
+    without(|l, mut o| o.push(l), mut out)
+}
+fn e0505_function_where_none_is_allowed()
+needs Alloc
+{
+    var out: Vec<str> = []
+    without(keep, mut out)
+}
+fn e0505_needy_function_where_none_is_allowed()
+needs Alloc
+{
+    var out: Vec<str> = []
+    without(push, mut out)
+}
+fn e0505_named_closure_where_none_is_allowed()
+needs Alloc
+{
+    var out: Vec<str> = []
+    let f = |l: str, mut o: Vec<str> from l| o.push(l)
+    without(f, mut out)
+}
+fn e0505_named_closure_says_nothing(line: str)
+needs Alloc
+{
+    let f = |l: str, mut o: Vec<str>| o.push(l)
+    var out: Vec<str> = []
+    f(line, mut out)
+}
+fn e0502_named_closure()
+needs Alloc
+{
+    var line = "ab".to_string()
+    let f = |l: str, mut o: Vec<str> from l| o.push(l)
+    var out: Vec<str> = []
+    f(line, mut out)
+    line.clear()
+    out.push("x")
+}
+fn e0504_second_of_two(a: str) -> str
+needs Alloc
+{
+    choose(|a, b| b, a)
+}
+fn e0504_function_gives_either(a: str) -> str
+needs Alloc
+{
+    choose(either, a)
+}
+fn either(a: str, b: str) -> str { if a.len > 1 { a } else { b } }
+fn left(a: str, b: str) -> str from a { if b.len > 1 { a } else { "" } }
+fn first_of_two(a: str) -> str
+needs Alloc
+{
+    choose(left, a)
+}
+fn e0505_owned_type()
+needs Alloc
+{
+    let f = move |l: str, mut o: Vec<str> from l| { if o.len > 0 { o[0] = l } }
+    let g: move fn(l: str, mut o: Vec<str>) = f
+    var out: Vec<str> = []
+    g("x", mut out)
+}
+fn e0505_owned_literal()
+needs Alloc
+{
+    let g: move fn(l: str, mut o: Vec<str>) = move |l: str, mut o: Vec<str> from l| { if o.len > 0 { o[0] = l } }
+    var out: Vec<str> = []
+    g("x", mut out)
+}
+fn e0502_owned_callback()
+needs Alloc
+{
+    let g: move fn(l: str, mut o: Vec<str> from l) = move |l, mut o| { if o.len > 0 { o[0] = l } }
+    var line = "ab".to_string()
+    var out: Vec<str> = []
+    g(line, mut out)
+    line.clear()
+    out.push("x")
+}
+fn e0505_place_in_a_closure()
+needs Alloc
+{
+    let f = |mut b: String, mut o: Vec<str> from b| {
+        o.push(b[..])
+    }
+    var line = "ab".to_string()
+    var out: Vec<str> = []
+    f(mut line, mut out)
+}
+fn e0502_moved_into_a_closure()
+needs Alloc
+{
+    let f = |move b: String, mut o: Vec<str> from b| o.push(b[..])
+    var out: Vec<str> = []
+    f("ab".to_string(), mut out)
+}
+fn e0505_part_of_a_moved_argument()
+needs Alloc
+{
+    let f = |line: str, move (b, n): (String, usize), mut o: Vec<str> from line| {
+        o.push(line)
+        o.push(b[n..])
+    }
+    var out: Vec<str> = []
+    f("x", ("ab".to_string(), 1), mut out)
+}
+fn e0505_moved_after_a_line()
+needs Alloc
+{
+    let f = |line: str, move b: String, mut o: Vec<str> from line| {
+        o.push(line)
+        o.push(b[..])
+    }
+    var out: Vec<str> = []
+    f("x", "ab".to_string(), mut out)
+}
+fn with_channel<T>(f: fn(Channel<T>))
+needs Io, Alloc
+{
+    let c: Channel<T> = Channel.new(4)
+    f(c)
+}
+fn e0505_a_local_of_a_closure_in_a_shared_channel()
+needs Io, Alloc
+{
+    with_channel(|c: Channel<str>| {
+        let own = "x{1}".to_string()
+        c.send(own.as_str()) else {}
+    })
+}

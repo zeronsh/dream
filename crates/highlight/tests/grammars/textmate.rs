@@ -102,6 +102,7 @@ pub fn grammar() -> Json {
         one("\\bout\\b(?=\\s+[a-z_]\\w*\\s*:)", Keyword),
         one("\\bwhen\\b(?=\\s+result\\b)", Keyword),
         one("\\bby\\b(?=\\s+[\\w{(])(?!\\s+(?:as|in)\\b)", Contract),
+        one("\\bfrom\\b(?=\\s+[a-z_(])(?!\\s+(?:as|else|implies|in|is)\\b)", Keyword),
         one("\\bexpect\\b(?=\\s+[^\\s.=})+*/%<>|&^])", Keyword),
         one(&format!("\\b(?:{})\\b(?=\\s*:(?!:))", any_of(&names)), Field),
     ]);

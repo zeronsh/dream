@@ -413,7 +413,8 @@ impl Parser<'_> {
                 let mode = self.mode();
                 let pat = self.pattern_single()?;
                 let ty = if self.eat(Colon) { self.ty()? } else { TyId::NONE };
-                ps.push(ClosureParam { pat, mode, ty });
+                let from = self.from_clause()?;
+                ps.push(ClosureParam { pat, mode, ty, from });
                 if !self.eat(Comma) {
                     break;
                 }

@@ -64,7 +64,7 @@ error[E0505]: this stores a view from `name` in `b`, which the caller keeps
    |
 88 |     b.add(move || name.len)
    |     ^^^^^^^^^^^^^^^^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+   = the signature has to say it: `from name` after the type of `b`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn of_the_caller(mut b: Bus from name, name: str)
 
 6 errors; `dream explain E0502` tells more

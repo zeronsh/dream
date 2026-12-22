@@ -124,12 +124,12 @@ structs! {
     GenericParam { name, bounds, const_ty }
     WhereClause { ty, bounds }
     Ty { kind, span }
-    FnTyParam { mode, ty }
+    FnTyParam { name, mode, ty, from }
     Attr { name, args, arguments, applied, span }
     Item { kind, name, span, is_pub, attrs, tokens }
     Generics { params, wheres }
-    FnDecl { flavor, generics, params, ret, needs, fails, requires, ensures, body, body_tokens }
-    Param { name, mode, ty, default }
+    FnDecl { flavor, generics, params, ret, from, needs, fails, requires, ensures, body, body_tokens }
+    Param { name, mode, ty, from, default }
     FieldDecl { name, ty, default, attrs, ghost }
     VariantDecl { name, fields, shape, attrs }
     UseTree { path, alias, children, braced }
@@ -138,7 +138,7 @@ structs! {
     Expr { kind, span }
     Arg { name, mode, value }
     FieldInit { name, mode, value }
-    ClosureParam { pat, mode, ty }
+    ClosureParam { pat, mode, ty, from }
     Arm { pat, guard, body }
     Stmt { kind, span }
 }
@@ -161,7 +161,7 @@ enums! {
     GenericArg {} { Ty(a) Const(a) } {}
     LoopSpec {} { Invariant(a) Decreases(a) } {}
     InterpPart {} { Lit(a) } { Expr { value, spec } }
-    TyKind { Error Infer } { Path(a) Slice(a) Array(a, b) Tuple(a) Option(a) Mut(a) View(a) } { Fn { kind, params, ret, needs, fails } MacroCall { path, tokens } }
+    TyKind { Error Infer } { Path(a) Slice(a) Array(a, b) Tuple(a) Option(a) Mut(a) View(a) } { Fn { kind, params, ret, from, needs, fails } MacroCall { path, tokens } }
     ItemKind { Error } { Fn(a) Use(a) } {
         Struct { generics, fields, invariants, linear, tuple } Enum { generics, variants } TypeAlias { generics, ty, bounds } Const { ty, value } Trait { generics, supers, items }
         Service { generics, items } Impl { generics, of, ty, items } Foreign { library, alone, items } Law { params, body } Test { body } MacroCall { path, tokens }

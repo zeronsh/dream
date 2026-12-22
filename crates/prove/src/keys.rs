@@ -397,6 +397,7 @@ impl Digest<'_, '_> {
                 self.ty(f.ret);
                 self.tys(f.needs);
                 self.tys(f.fails);
+                f.from.iter().for_each(|c| self.ids(&[c.into, c.from]));
             }
             TyKind::ConstInt(v) => {
                 self.n(18);
@@ -477,6 +478,7 @@ impl Digest<'_, '_> {
         s.generator.iter().for_each(|t| self.ty(*t));
         self.tys(&s.needs);
         self.tys(&s.fails);
+        s.from.iter().for_each(|c| self.ids(&[c.into, c.from]));
         self.n(s.callbacks as u32);
         self.n(s.intrinsic.map_or(u32::MAX, |i| i as u32));
         self.n(s.has_body as u32 | (s.checked as u32) << 1);

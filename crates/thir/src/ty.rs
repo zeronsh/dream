@@ -61,6 +61,19 @@ pub struct FnTy {
     pub ret: Ty,
     pub needs: Tys,
     pub fails: Tys,
+    pub from: &'static [Origin],
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub struct Origin {
+    pub into: u32,
+    pub from: u32,
+}
+impl Origin {
+    pub const RESULT: u32 = u32::MAX;
+    pub const MOST: usize = 32;
+    pub fn of(from: &[Origin], into: u32) -> Option<u32> {
+        from.iter().find(|c| c.into == into).map(|c| c.from)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -333,16 +346,19 @@ impl Ty {
         Ty::new(TyKind::Param(i, name))
     }
     pub fn func(kind: FnKind, params: &[(Mode, Ty)], ret: Ty, needs: &[Ty], fails: &[Ty]) -> Ty {
+        Ty::func_from(kind, params, ret, needs, fails, &[])
+    }
+    pub fn func_from(kind: FnKind, params: &[(Mode, Ty)], ret: Ty, needs: &[Ty], fails: &[Ty], from: &[Origin]) -> Ty {
         let (needs, fails) = (intern_tys(needs), error_list(fails));
         let mut h = dream_base::hash::FxHasher::default();
-        (kind, params, ret, needs, fails).hash(&mut h);
+        (kind, params, ret, needs, fails, from).hash(&mut h);
         let mut g = FNS.get().lock().unwrap();
         let bucket = g.entry(h.finish()).or_default();
-        let same = |f: &&&'static FnTy| f.kind == kind && f.params == params && f.ret == ret && f.needs == needs && f.fails == fails;
+        let same = |f: &&&'static FnTy| f.kind == kind && f.params == params && f.ret == ret && f.needs == needs && f.fails == fails && f.from == from;
         let ft: &'static FnTy = match bucket.iter().find(same) {
             Some(f) => f,
             None => {
-                let f: &'static FnTy = Box::leak(Box::new(FnTy { kind, params: Box::leak(params.to_vec().into_boxed_slice()), ret, needs, fails }));
+                let f: &'static FnTy = Box::leak(Box::new(FnTy { kind, params: Box::leak(params.to_vec().into_boxed_slice()), ret, needs, fails, from: Box::leak(from.to_vec().into_boxed_slice()) }));
                 bucket.push(f);
                 f
             }
@@ -407,7 +423,7 @@ impl Ty {
                 if ps[..] == *ft.params && ret == ft.ret && needs == ft.needs && fails == ft.fails {
                     return self;
                 }
-                return Ty::func(ft.kind, &ps, ret, needs, fails);
+                return Ty::func_from(ft.kind, &ps, ret, needs, fails, ft.from);
             }
             _ => return self,
         };
@@ -526,18 +542,24 @@ impl Ty {
                     FnKind::Once => "once ",
                     FnKind::Owned => "move ",
                 };
-                let ps: Vec<String> = ft
-                    .params
-                    .iter()
-                    .map(|(m, t)| match m {
-                        Mode::Read => t.display(name),
-                        Mode::Mut => format!("mut {}", t.display(name)),
-                        Mode::Move => format!("move {}", t.display(name)),
-                    })
-                    .collect();
+                let letter = |i: u32| (b'a' + (i % 26) as u8) as char;
+                let from = |into: u32| Origin::of(ft.from, into).map_or(String::new(), |set| match (0..32).filter(|i| set >> i & 1 != 0).map(|i| letter(i).to_string()).collect::<Vec<_>>() {
+                    one if one.len() == 1 => format!(" from {}", one[0]),
+                    all => format!(" from ({})", all.join(", ")),
+                });
+                let ps = ft.params.iter().zip(0..).map(|((m, t), i)| {
+                    let mode = match m {
+                        Mode::Read => "",
+                        Mode::Mut => "mut ",
+                        Mode::Move => "move ",
+                    };
+                    let label = if ft.from.is_empty() { String::new() } else { format!("{}: ", letter(i)) };
+                    format!("{mode}{label}{}{}", t.display(name), from(i))
+                });
+                let ps: Vec<String> = ps.collect();
                 let mut s = format!("{pre}fn({})", ps.join(", "));
                 if ft.ret != Ty::UNIT {
-                    s += &format!(" -> {}", ft.ret.display(name));
+                    s += &format!(" -> {}{}", ft.ret.display(name), from(Origin::RESULT));
                 }
                 if !ft.needs.is_empty() {
                     s += &format!(" needs {}", l(ft.needs));
@@ -646,7 +668,8 @@ impl Ty {
                 }
                 ft.ret.stable_hash(h, def);
                 l(ft.needs, h);
-                l(ft.fails, h)
+                l(ft.fails, h);
+                ft.from.iter().for_each(|c| _ = h.u32(c.into).u32(c.from));
             }
         }
     }

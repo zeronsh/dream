@@ -124,7 +124,7 @@ pub enum TyKind {
     Option(TyId),
     Mut(TyId),
     View(TyId),
-    Fn { kind: FnTyKind, params: List<FnTyParam>, ret: TyId, needs: List<TyId>, fails: List<TyId> },
+    Fn { kind: FnTyKind, params: List<FnTyParam>, ret: TyId, from: List<Ident>, needs: List<TyId>, fails: List<TyId> },
     MacroCall { path: Path, tokens: TokenRange },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -135,8 +135,10 @@ pub enum FnTyKind {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FnTyParam {
+    pub name: Ident,
     pub mode: Mode,
     pub ty: TyId,
+    pub from: List<Ident>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -185,6 +187,7 @@ pub struct FnDecl {
     pub generics: Generics,
     pub params: List<Param>,
     pub ret: TyId,
+    pub from: List<Ident>,
     pub needs: List<TyId>,
     pub fails: List<TyId>,
     pub requires: List<ExprId>,
@@ -204,6 +207,7 @@ pub struct Param {
     pub name: Ident,
     pub mode: Mode,
     pub ty: TyId,
+    pub from: List<Ident>,
     pub default: ExprId,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -337,6 +341,7 @@ pub struct ClosureParam {
     pub pat: PatId,
     pub mode: Mode,
     pub ty: TyId,
+    pub from: List<Ident>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Arm {
@@ -403,6 +408,12 @@ impl Ast {
             [s] if s.args.is_empty() => Some(s.name),
             _ => None,
         }
+    }
+    pub fn origins(&self) -> impl Iterator<Item = List<Ident>> {
+        let result = |k: &ItemKind| if let ItemKind::Fn(f) = k { f.from } else { List::EMPTY };
+        let of_type = |k: &TyKind| if let TyKind::Fn { from, .. } = k { *from } else { List::EMPTY };
+        let params = self.params.raw.iter().map(|p| p.from).chain(self.fn_ty_params.raw.iter().map(|p| p.from)).chain(self.closure_params.raw.iter().map(|p| p.from));
+        params.chain(self.items.raw.iter().map(move |i| result(&i.kind))).chain(self.tys.raw.iter().map(move |t| of_type(&t.kind))).filter(|l| !l.is_empty())
     }
     pub fn written_tokens(&self) -> &[Token] {
         &self.tokens[..self.written.min(self.tokens.len())]

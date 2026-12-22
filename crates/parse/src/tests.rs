@@ -80,6 +80,7 @@ fn lines_may_be_broken_anywhere_they_continue() {
         ("let l = [\n 1\n , 2\n , 3\n ]", "let l = [1, 2, 3]"),
         ("let y = if x > 3 { a }\n else { b }", "let y = if x > 3 { a } else { b }"),
         ("let y = f()\n catch { e => 1 }", "let y = f() catch { e => 1 }"),
+        ("let w = Simd<u32, 4>\n .splat(x)\n .view_as<u8, 16>()", "let w = Simd<u32, 4>.splat(x).view_as<u8, 16>()"),
         ("let w = text\n .split(' ')\n .map(|w| w.trim())\n .filter { |w| !w.is_empty }\n ?\n .x", "let w = text.split(' ').map(|w| w.trim()).filter { |w| !w.is_empty }?.x"),
         ("a +%= 1; b *= 2; c >>= 1; d <<= 3", "a +%= 1;\n b *= 2;\n c >>= 1;\n d <<= 3"),
         ("if a &&\n b\n {\n c\n }", "if a && b { c }"),

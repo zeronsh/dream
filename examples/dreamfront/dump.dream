@@ -3,7 +3,7 @@ use source.{Source, Span}
 use symbol.{EMPTY, Names, Symbol}
 use syntax.ast.{
     Arg, Arm, Ast, Attribute, ExprId, ExprKind, Field, Function, GenericArg, Generics, ItemId,
-    LoopSpec, Mode, Param, Path, PatternId, Statement, TypeId, UseTree
+    LoopSpec, Mode, Name, Param, Path, PatternId, Statement, TypeId, UseTree
 }
 use syntax.token.{Token, TokenRange}
 
@@ -177,7 +177,16 @@ impl Tree {
         for p in self.ast.params.of(list) {
             self.open_at(p.name.span, "param {mode_text(p.mode)}{Names.text(p.name.symbol)}")
             self.optional_type("type", p.declared)
+            self.origins(p.origins)
             self.optional_expr("default", p.default)
+            self.close()
+        }
+    }
+    fn origins(mut self, list: List<Name>)
+        needs Alloc, Names
+    {
+        for n in self.ast.names.of(list) {
+            self.open_at(n.span, "from {Names.text(n.symbol)}")
             self.close()
         }
     }
@@ -253,6 +262,7 @@ impl Tree {
                 self.generics(f.generics)
                 self.params(f.params)
                 self.optional_type("returns", f.result)
+                self.origins(f.origins)
                 self.types("needs", f.services)
                 self.types("fails", f.errors)
                 for e in self.ast.expr_lists.of(f.conditions) { self.optional_expr("requires", e) }
@@ -339,13 +349,15 @@ impl Tree {
                 self.expr(count)
             }
             Tuple(list) => for x in self.ast.type_lists.of(list) { self.type_node(x) }
-            Function { params, result, services, errors, .. } => {
+            Function { params, result, origins, services, errors, .. } => {
                 for p in self.ast.fn_type_params.of(params) {
-                    self.open("param {mode_text(p.mode)}")
+                    self.open("param {mode_text(p.mode)}{Names.text(p.name.symbol)}")
                     self.type_node(p.kind)
+                    self.origins(p.origins)
                     self.close()
                 }
                 self.optional_type("returns", result)
+                self.origins(origins)
                 self.types("needs", services)
                 self.types("fails", errors)
             }
@@ -646,6 +658,7 @@ impl Tree {
                     self.open("param {mode_text(p.mode)}")
                     self.pattern(p.pattern)
                     self.optional_type("type", p.declared)
+                    self.origins(p.origins)
                     self.close()
                 }
                 self.expr(body)

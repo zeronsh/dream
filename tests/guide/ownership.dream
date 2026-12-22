@@ -20,6 +20,12 @@ fn append(mut b: Buffer, line: str)
     b.lines.push(line.to_string())
 }
 
+fn cut(text: str, mark: str, mut parts: Vec<str> from text)
+    needs Alloc
+{
+    for part in text.split(mark) { parts.push(part) }
+}
+
 fn finish(move b: Buffer) -> Vec<String> { move b.lines }
 
 fn redeem(move t: Ticket) -> u32 {
@@ -38,6 +44,10 @@ fn main()
     append(mut b, "size {size}")
     let word = longest(b.lines)
     Out.println("{word} {copy.len}")
+    let text = "a,b,c"
+    var parts: Vec<str> = []
+    cut(text, ",", mut parts)
+    Out.println("{parts.len} {parts[2]}")
     let lines = finish(move b)
     for l in lines { Out.println(l) }
     var numbers = [3, 1, 2]

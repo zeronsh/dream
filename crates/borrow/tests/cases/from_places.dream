@@ -1,0 +1,307 @@
+struct Item { name: String, tags: Vec<String> }
+struct Out2 { names: Vec<str>, tags: Vec<[String]> }
+
+service Words {
+    fn cut(line: str, mut out: Vec<str> from line)
+    fn first(line: str, sep: str) -> str from line
+}
+struct Plain {}
+impl Words for Plain {
+    fn cut(self, line: str, mut out: Vec<str>) { if out.len > 0 { out[0] = line } }
+    fn first(self, line: str, sep: str) -> str { line[..sep.len] }
+}
+service Cuts {
+    fn cut(line: str, mut out: Vec<str> from line)
+}
+struct E0505Cuts { word: str }
+impl Cuts for E0505Cuts {
+    fn cut(self, line: str, mut out: Vec<str>) { if out.len > 0 { out[0] = self.word } }
+}
+service Firsts {
+    fn first(line: str, sep: str) -> str from line
+}
+struct E0504Firsts {}
+impl Firsts for E0504Firsts {
+    fn first(self, line: str, sep: str) -> str { sep }
+}
+struct OwnWord { word: str }
+impl Firsts for OwnWord {
+    fn first(self, line: str, sep: str) -> str { self.word }
+}
+fn e0504_own_word(line: str) -> str
+needs Alloc
+{
+    let word = "ab".to_string()
+    provide Firsts = OwnWord { word: word }
+    Firsts.first(line, ",")
+}
+service Table<T> {
+    fn load(line: str, mut out: Vec<T> from line)
+}
+
+fn through_a_service(line: str, mut out: Vec<str> from line)
+needs Words
+{
+    Words.cut(line, mut out)
+}
+fn e0505_through_a_service(line: str, mut out: Vec<str>)
+needs Words
+{
+    Words.cut(line, mut out)
+}
+fn e0502_service()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out: Vec<str> = ["x"]
+    if true {
+        provide Words = Plain {}
+        Words.cut(line, mut out)
+    }
+    line.clear()
+    out.len
+}
+fn e0502_service_result(sep: str)
+needs Alloc, Words
+{
+    var line = "ab".to_string()
+    let got = Words.first(line, sep)
+    line.clear()
+    got.len
+}
+fn service_separator(line: str) -> str
+needs Alloc, Words
+{
+    var sep = "ab".to_string()
+    let got = Words.first(line, sep)
+    sep.clear()
+    got
+}
+fn loaded<T>(line: str) -> Vec<T>
+needs Alloc, Table<T>
+{
+    var out: Vec<T> = []
+    Table<T>.load(line, mut out)
+    out
+}
+struct Lines {}
+impl Table<str> for Lines {
+    fn load(self, line: str, mut out: Vec<str> from line) { if out.len > 0 { out[0] = line } }
+}
+fn e0502_generic_service()
+needs Alloc
+{
+    var line = "ab".to_string()
+    provide Table<str> = Lines {}
+    let out: Vec<str> = loaded(line)
+    line.clear()
+    out.len
+}
+
+fn names(items: Vec<Item>, mut out: Out2 from items)
+needs Alloc
+{
+    for i in items {
+        out.names.push(i.name[..])
+        out.tags.push(i.tags)
+    }
+}
+fn e0502_items_change(move items: Vec<Item>)
+needs Alloc
+{
+    var items = move items
+    var out = Out2 { names: [], tags: [] }
+    names(items, mut out)
+    items.clear()
+    out.tags.len
+}
+fn items_stay(items: Vec<Item>) -> usize
+needs Alloc
+{
+    var out = Out2 { names: [], tags: [] }
+    names(items, mut out)
+    out.tags.len + items.len
+}
+fn e0502_arena(line: str)
+needs Alloc
+{
+    var out: Vec<str> = ["x"]
+    if true {
+        provide Alloc = Arena {}
+        let copy = line.to_string()
+        fill(copy, mut out)
+    }
+    out.push("x")
+}
+fn arena_inside(line: str) -> usize
+needs Alloc
+{
+    var n = 0
+    if true {
+        provide Alloc = Arena {}
+        var out: Vec<str> = ["x"]
+        let copy = line.to_string()
+        fill(copy, mut out)
+        n = out.len
+    }
+    n
+}
+fn fill(line: str, mut out: Vec<str> from line) { if out.len > 0 { out[0] = line } }
+fn fill_all(line: str, mut out: [str] from line) { for i in 0..out.len { out[i] = line } }
+fn fill_one(line: str, mut out: str from line) { out = line }
+fn fill_maybe(line: str, mut out: Option<str> from line) { out = Some(line) }
+fn e0502_slice()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out = ["x", "y"]
+    fill_all(line, mut out)
+    line.clear()
+    out[0].len
+}
+fn e0502_part_of_a_slice()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out: Vec<str> = ["x", "y"]
+    fill_all(line, mut out[1..])
+    line.clear()
+    out[0].len
+}
+fn e0502_one()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out = "x"
+    fill_one(line, mut out)
+    line.clear()
+    out.len
+}
+fn e0502_option()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out: str? = None
+    fill_maybe(line, mut out)
+    line.clear()
+    out.is_some()
+}
+fn e0504_returned() -> str
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out = "x"
+    fill_one(line, mut out)
+    out
+}
+fn e0502_moved_out()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out: Vec<str> = ["x"]
+    fill(line, mut out)
+    let other = move out
+    line.clear()
+    other.len
+}
+fn e0502_map()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out: Map<str, usize> = Map.new()
+    count(line, mut out)
+    line.clear()
+    out.len
+}
+fn count(line: str, mut out: Map<str, usize> from line)
+needs Alloc
+{
+    out.insert(line, 1)
+}
+fn swap_in(mut a: Vec<str> from (b, line), mut b: Vec<str> from (a, line), line: str) {
+    fill(line, mut a)
+    swap(mut a, mut b)
+}
+fn e0505_swap_in(mut a: Vec<str> from line, mut b: Vec<str> from a, line: str) {
+    fill(line, mut a)
+    swap(mut a, mut b)
+}
+fn e0505_replaced(mut a: Vec<str> from line, mut b: Vec<str> from a, line: str) {
+    fill(line, mut a)
+    b = replace(mut a, [])
+}
+fn e0502_swapped_in()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var a: Vec<str> = ["x"]
+    var b: Vec<str> = ["x"]
+    swap_in(mut a, mut b, line)
+    line.clear()
+    b.len
+}
+fn words(line: str, sep: str) -> Iter<str> from line {
+    yield line[..sep.len]
+}
+fn separator_changes(line: str) -> usize
+needs Alloc
+{
+    var sep = "ab".to_string()
+    var n = 0
+    var found: Vec<str> = []
+    for w in words(line, sep) { found.push(w) }
+    sep.clear()
+    for f in found { n += f.len }
+    n
+}
+fn e0502_line_changes(line: str) -> usize
+needs Alloc
+{
+    var text = line.to_string()
+    var found: Vec<str> = []
+    for w in words(text, ",") { found.push(w) }
+    text.clear()
+    found.len
+}
+fn e0502_separator_changes_in_the_loop(line: str) -> usize
+needs Alloc
+{
+    var sep = "ab".to_string()
+    var n = 0
+    for w in words(line, sep) {
+        n += w.len
+        sep.clear()
+    }
+    n
+}
+fn e0504_yields_the_separator(line: str, sep: str) -> Iter<str> from line {
+    yield line[..sep.len]
+    yield sep
+}
+fn passes_words_on(line: str, sep: str) -> Iter<str> from line { words(line, sep) }
+fn e0504_passes_wrong_words_on(line: str, sep: str) -> Iter<str> from sep { words(line, sep) }
+fn e0504_mapped_to_the_separator(line: str, sep: str) -> Iter<str> from line { words(line, sep).map(|w| sep) }
+fn e0502_yields_after_a_change(line: str, mut buf: String, mut out: Vec<str> from buf) -> Iter<str> from line {
+    if out.len > 0 { out[0] = buf[..] }
+    buf.clear()
+    yield line
+    out.truncate(0)
+}
+fn e0502_generic_fill()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out = ["x", "y"]
+    out.fill(line[..])
+    line.clear()
+    out[0].len
+}
+fn e0502_generic_fill_of_a_part()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var out: Vec<str> = ["x", "y"]
+    out[1..].fill(line[..])
+    line.clear()
+    out[0].len
+}

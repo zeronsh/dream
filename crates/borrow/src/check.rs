@@ -174,6 +174,8 @@ pub struct Checker<'a> {
     pub callee: DefId,
     pub diags: Vec<Diag>,
     pub moves: Vec<Span>,
+    pub stored: Vec<Origin>,
+    pub unannounced: Vec<(usize, u32)>,
     pub reported: FxHashSet<(&'static str, Span)>,
 }
 
@@ -217,7 +219,7 @@ impl<'a> Checker<'a> {
             quits_test: false,
             must_hold: false,
             stored_through: (ExprId::NONE, None),
-            events: vec![Event { death: Death::Read, span: Span::NONE, token: 0, callee: DefId::NONE }],
+            events: vec![Event { death: Death::Read, span: Span::NONE, token: 0, callee: DefId::NONE, in_content: false }],
             pending: vec![],
             floor: 0,
             siblings: usize::MAX,
@@ -255,6 +257,8 @@ impl<'a> Checker<'a> {
             callee: DefId::NONE,
             diags: vec![],
             moves: vec![],
+            stored: vec![],
+            unannounced: vec![],
             reported: FxHashSet::default(),
         }
     }
@@ -495,33 +499,39 @@ impl<'a> Checker<'a> {
         if !self.reach {
             return;
         }
+        let b = self.b;
         let holders = if self.s.tokens.is_lent(root) { self.holders.len() } else { 0 };
         let ends = matches!(death, Death::ScopeEnd | Death::StatementEnd);
         let waits: Vec<usize> = (self.floor..self.pending.len()).filter(|k| self.waits_to_run(&self.pending[*k]) && (death == Death::Read || self.ran_now.contains(&self.closure_behind(&self.pending[*k])))).collect();
+        let is_filled = |l: u32| b.locals.raw.get(l as usize).is_some_and(|l| l.kind == LocalKind::Param(Mode::Mut));
+        let ends_with_the_body = death == Death::ScopeEnd && b.locals.raw.get(root as usize).is_some_and(|l| matches!(l.kind, LocalKind::Param(Mode::Read | Mode::Mut)));
         let s = &mut *self.s;
-        let mut event = 0;
-        let mut poison = |token: u32, events: &mut Vec<Event>, callee: DefId| {
-            if event == 0 {
-                event = events.len() as u32;
-                events.push(Event { death, span, token, callee });
+        let mut made = [0; 2];
+        let mut poison = |token: u32, events: &mut Vec<Event>, callee: DefId, in_content: bool| {
+            let event = &mut made[in_content as usize];
+            if *event == 0 {
+                *event = events.len() as u32;
+                events.push(Event { death, span, token, callee, in_content });
             }
-            event
+            *event
         };
         for i in 0..holders {
             let h = self.holders[i];
             if self.bound.get(self.apart..).is_some_and(|b| b.contains(&h)) {
                 continue;
             }
-            if self.ran_now.contains(&h) || death == Death::Read && is_closure(self.b, h) {
+            if self.ran_now.contains(&h) || death == Death::Read && is_closure(b, h) || ends_with_the_body && is_filled(h) {
                 continue;
             }
             let c = s.state.cells[h as usize];
-            if c.poison != 0 || !ends && self.b.locals.raw.get(h as usize).is_some_and(|l| matches!(l.ty.kind(), TyKind::Ptr(_))) {
+            let known = c.poison != 0;
+            if known && !self.events[c.poison as usize].in_content || !ends && self.b.locals.raw.get(h as usize).is_some_and(|l| matches!(l.ty.kind(), TyKind::Ptr(_))) {
                 continue;
             }
-            let hit = [c.place, c.val.top, c.val.deep, c.val.owned].into_iter().find_map(|x| s.tokens.hit(&s.sets, x, root, path, death));
-            if let Some(t) = hit {
-                let poison = poison(t, &mut self.events, self.callee);
+            let mut hit = |sets: [Set; 2]| sets.into_iter().find_map(|x| s.tokens.hit(&s.sets, x, root, path, death));
+            let memory = hit([c.place, c.val.owned]);
+            if let Some(t) = memory.or_else(|| hit([c.val.top, c.val.deep])).filter(|_| !known || memory.is_some()) {
+                let poison = poison(t, &mut self.events, self.callee, memory.is_none());
                 s.state.set(h as usize, Cell { poison, ..c });
             }
         }
@@ -535,7 +545,7 @@ impl<'a> Checker<'a> {
                 hit = Some(ITSELF);
             }
             if let Some(t) = hit {
-                op.poison = poison(t, &mut self.events, self.callee);
+                op.poison = poison(t, &mut self.events, self.callee, false);
             }
         }
     }

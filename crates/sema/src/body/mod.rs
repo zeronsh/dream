@@ -65,6 +65,7 @@ fn exact_body(w: &mut Body) -> Box<Body> {
     out.raw_requires = std::mem::take(&mut w.raw_requires);
     out.raw_ensures = std::mem::take(&mut w.raw_ensures);
     out.asks = std::mem::take(&mut w.asks);
+    out.sinks = std::mem::take(&mut w.sinks);
     out
 }
 
@@ -350,6 +351,12 @@ impl<'a> Fcx<'a> {
             return self.close(refs, true);
         }
         self.body.asks = crate::owned::asked(self.cx, self.owner, sig, d.generics);
+        let end = |t: ast::TyId, name: Span| if t.is_some() { self.ast.tys[t].span } else { name };
+        let filled = self.ast.params[d.params].iter().zip(0..).filter(|(p, _)| p.mode == ast::Mode::Mut);
+        self.body.sinks = filled.map(|(p, into)| SinkAt { into, at: crate::from::sink_at(self.ast, end(p.ty, p.name.span), p.from) }).collect();
+        if !d.from.is_empty() {
+            self.body.sinks.push(SinkAt { into: Origin::RESULT, at: crate::from::sink_at(self.ast, end(d.ret, Span::NONE), d.from) });
+        }
         let v = if sig.flavor == FnFlavor::Ghost { self.in_spec(true, |f| f.function_body(d.body, ret)) } else { self.function_body(d.body, ret) };
         let is_called = matches!(sig.c, Some(CFn::Called { .. })) && sig.needs.iter().any(|n| matches!(n.kind(), TyKind::Service(s, _) if s == self.cx.lang.alloc));
         let v = if is_called { self.within_its_call(v) } else { v };

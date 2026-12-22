@@ -84,10 +84,11 @@ impl Printer<'_> {
         let _ = write!(self.o, "{word} {}", p.path(self.owner));
         if let Some(s) = p.fns.get(&self.owner) {
             self.o += &generics(p, &s.generics);
-            let ps: Vec<String> = b.params.iter().map(|l| self.param(*l)).collect();
+            let ps: Vec<String> = b.params.iter().enumerate().map(|(i, l)| self.param(*l) + &self.origins(&s.from, i as u32)).collect();
             let _ = write!(self.o, "({})", ps.join(", "));
             if s.ret != Ty::UNIT {
                 let _ = write!(self.o, " -> {}", p.ty_str(s.ret));
+                self.o += &self.origins(&s.from, Origin::RESULT);
             }
             for (w, l) in [("needs", &s.needs), ("fails", &s.fails)] {
                 if !l.is_empty() {
@@ -117,6 +118,11 @@ impl Printer<'_> {
             self.expr(b.value.0);
         }
         self.o.push('\n');
+    }
+    fn origins(&self, from: &[Origin], into: u32) -> String {
+        let Some(sources) = Origin::of(from, into) else { return String::new() };
+        let names: Vec<String> = self.b.params.iter().take(Origin::MOST).enumerate().filter(|(i, _)| sources >> i & 1 != 0).map(|(_, l)| self.name(*l)).collect();
+        format!(" from ({})", names.join(", "))
     }
     fn param(&self, l: LocalId) -> String {
         let x = &self.b.locals[l];

@@ -95,6 +95,7 @@ impl<T> Deque<T> {
         let first = min(self.len, self.cap - self.head)
         (slice_from_raw(self.ptr.add(self.head), first), slice_from_raw(self.ptr, self.len - first))
     }
+    @empties
     pub fn clear(mut self) {
         self.head = 0
         self.len = 0

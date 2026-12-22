@@ -1,0 +1,215 @@
+use std.task.{Cancelled, Task}
+
+fn note(line: str, mut out: Vec<str> from line)
+needs Alloc
+{
+    out.push(line)
+}
+fn down(n: u32, line: str, other: str, mut out: Vec<str> from line)
+needs Alloc
+{
+    if n > 0 { up(n - 1, line, other, mut out) } else { out.push(line) }
+}
+fn up(n: u32, line: str, other: str, mut out: Vec<str> from line)
+needs Alloc
+{
+    if n > 0 { down(n - 1, line, other, mut out) }
+}
+fn e0505_down_swapped(n: u32, line: str, other: str, mut out: Vec<str> from line)
+needs Alloc
+{
+    if n > 0 { e0505_down_swapped(n - 1, other, line, mut out) } else { out.push(line) }
+}
+fn e0504_result_of_recursion(n: u32, a: str, b: str) -> str from a {
+    if n == 0 { a } else { e0504_result_of_recursion(n - 1, b, a) }
+}
+fn result_of_recursion(n: u32, a: str, b: str) -> str from (a, b) {
+    if n == 0 { a } else { result_of_recursion(n - 1, b, a) }
+}
+fn e0505_grown_by_recursion(n: u32, mut out: Vec<str>)
+needs Alloc
+{
+    var line = "a{n}".to_string()
+    note(line, mut out)
+    if n > 0 { e0505_grown_by_recursion(n - 1, mut out) }
+}
+fn waits(line: str, sep: String, mut out: Vec<str> from line)
+needs Alloc, Io
+{
+    let t = Io.spawn(|| line.len + sep.len)
+    out.push(line)
+    let _ = Io.wait(move t)
+}
+fn e0505_task_text(mut out: Vec<str>)
+needs Alloc, Io
+{
+    let made = "x{1}".to_string()
+    let t = Io.spawn(|| made.len)
+    note(made, mut out)
+    let _ = Io.wait(move t)
+}
+fn task_of(line: str, mark: str) -> Task<usize, Cancelled> from line
+needs Alloc, Io
+{
+    let n = mark.len
+    Io.spawn(move { Io.yield()?; line.len + n })
+}
+fn e0504_task_of_mark(line: str, mark: str) -> Task<usize, Cancelled> from line
+needs Alloc, Io
+{
+    Io.spawn(move { Io.yield()?; line.len + mark.len })
+}
+fn closure_of(line: str, mark: str) -> (move fn() -> usize) from line
+needs Alloc
+{
+    let n = mark.len
+    move || line.len + n
+}
+fn elements<T>(items: [T], mut out: Vec<view T> from items)
+needs Alloc
+{
+    for x in items { out.push(x) }
+}
+fn e0505_elements<T>(items: [T], mut out: Vec<view T>)
+needs Alloc
+{
+    for x in items { out.push(x) }
+}
+fn e0502_elements<T>(move items: Vec<T>, move other: T)
+needs Alloc
+{
+    var out: Vec<view T> = []
+    var items = move items
+    elements(items, mut out)
+    items.push(move other)
+    out.clear_none()
+}
+trait ClearNone {
+    fn clear_none(self)
+}
+impl<T> ClearNone for Vec<T> {
+    fn clear_none(self) {}
+}
+struct Table { rows: Vec<Row>, text: String }
+struct Row { cells: Vec<str> }
+fn cells(line: str, mut table: Table from line)
+needs Alloc
+{
+    if table.rows.len == 0 { table.rows.push(Row { cells: [] }) }
+    note(line, mut table.rows[0].cells)
+}
+fn e0502_two_levels()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var table = Table { rows: [], text: String.new() }
+    cells(line, mut table)
+    line.push('x')
+    table.rows.clear_none()
+}
+fn e0503_into_itself()
+needs Alloc
+{
+    var table = Table { rows: [Row { cells: [] }], text: "a".to_string() }
+    note(table.text, mut table.rows[0].cells)
+    cells(table.text, mut table)
+}
+fn e0502_loop_ends_before(c: bool)
+needs Alloc
+{
+    var out: Vec<str> = []
+    loop {
+        let line = "a".to_string()
+        note(line, mut out)
+        if c { break }
+        out.clear()
+    }
+    out.push("x")
+}
+fn loop_forgets(c: bool)
+needs Alloc
+{
+    var out: Vec<str> = []
+    loop {
+        let line = "a".to_string()
+        out.clear()
+        note(line, mut out)
+        if c { break }
+    }
+    out.clear()
+    out.push("x")
+}
+fn e0502_kept_by_match(o: Option<u32>)
+needs Alloc
+{
+    var out: Vec<str> = []
+    match o {
+        Some(n) => {
+            let line = "a{n}".to_string()
+            note(line, mut out)
+        }
+        None => note("b", mut out)
+    }
+    out.push("x")
+}
+fn e0502_taken_element(mut buf: String)
+needs Alloc
+{
+    var out: Vec<str> = []
+    note(buf, mut out)
+    let first = out.pop() else { "" }
+    buf.clear()
+    note(first, mut out)
+}
+fn e0502_copied_list(mut buf: String)
+needs Alloc
+{
+    var out: Vec<str> = []
+    note(buf, mut out)
+    let copy = out.clone()
+    out.clear()
+    buf.clear()
+    copy.clear_none()
+}
+fn e0502_moved_list(mut buf: String)
+needs Alloc
+{
+    var out: Vec<str> = []
+    note(buf, mut out)
+    var other = move out
+    out = []
+    buf.clear()
+    other.push("x")
+}
+fn e0502_task_reads_a_changed_text(mark: str)
+needs Alloc, Io
+{
+    var line = "ab".to_string()
+    let t = task_of(line, mark)
+    line.push('x')
+    let _ = Io.wait(move t) else { 0 }
+}
+fn mark_may_end(line: str)
+needs Alloc, Io
+{
+    var mark = "ab".to_string()
+    let t = task_of(line, mark)
+    mark.push('x')
+    let _ = Io.wait(move t) else { 0 }
+}
+fn e0502_closure_reads_a_changed_text() -> usize
+needs Alloc
+{
+    var line = "ab".to_string()
+    let f = closure_of(line, "x")
+    line.push('x')
+    f()
+}
+fn mark_of_a_closure_may_end() -> usize
+needs Alloc
+{
+    var mark = "ab".to_string()
+    let f = closure_of("line", mark)
+    mark.push('x')
+    f()
+}

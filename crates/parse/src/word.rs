@@ -6,4 +6,4 @@ macro_rules! words {
         pub const ALL: &[Symbol] = &[$($name),*];
     };
 }
-words! { LINEAR LAW TEST BY EXPECT ANY ONCE VIEW FOREIGN UNION OUT_WORD WHEN }
+words! { LINEAR LAW TEST BY EXPECT ANY ONCE VIEW COMES_FROM FOREIGN UNION OUT_WORD WHEN }
