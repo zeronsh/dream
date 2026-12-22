@@ -1,3 +1,4 @@
+use dream_cpu::Cpu;
 use dream_interp::diff::check_transform;
 use dream_interp::fuzz::Case;
 use dream_interp::{Limits, Machine, NoHost, Outcome, Val};
@@ -136,7 +137,7 @@ fn check(name: &str, text: &str, pass: &dyn Fn(&mut Function, &Module)) {
 
 fn compare(name: &str, before: &Module, after: &Module, id: FuncId, seeds: std::ops::Range<u64>) -> usize {
     let func = &before.decls[id].name;
-    let counts = if name == "records.ir" { LONG_COUNTS } else { COUNTS };
+    let counts = if ["records.ir", "long.ir"].contains(&name) { LONG_COUNTS } else { COUNTS };
     let mut useful = 0;
     for seed in seeds {
         let (a, am) = run(before, func, seed, counts);
@@ -204,6 +205,40 @@ fn full_pipeline_run_twice_preserves_behaviour() {
         f.compact();
         dream_opt::loops::optimize(f, m);
     });
+}
+
+#[test]
+fn loops_for_wide_vectors_and_masks_preserve_behaviour() {
+    let cpu = Cpu::named("znver5").unwrap();
+    all_files(&|f, m| {
+        dream_opt::loops::optimize_for(f, m, cpu);
+    });
+}
+
+#[test]
+fn masks_cover_what_is_left_of_a_loop() {
+    let m = parse::parse_module(include_str!("loops/short.ir")).unwrap();
+    for name in ["apart", "in_place", "picked"] {
+        let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
+        dream_opt::loops::optimize_for(&mut f, &m, Cpu::named("znver5").unwrap());
+        f.compact();
+        let has = |g: &dyn Fn(&dream_ir::Inst) -> bool| f.insts.iter().any(|i| g(&i.op));
+        let wide = f.values.iter().any(|v| v.ty.bytes() == 64);
+        let masked = has(&|i| matches!(i, dream_ir::Inst::MaskStore(..))) && has(&|i| matches!(i, dream_ir::Inst::MaskLoad(..)));
+        assert!(wide && masked, "@{name}:\n{}", print::function(Some(&m), name, &f));
+    }
+}
+
+#[test]
+fn bytes_are_taken_256_at_a_time_unless_they_depend_on_nearer_ones() {
+    let m = parse::parse_module(include_str!("loops/long.ir")).unwrap();
+    for (name, want) in [("any_of_the_bits", 256), ("a_hundred_and_ninety_two_apart", 128)] {
+        let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
+        dream_opt::loops::optimize_for(&mut f, &m, Cpu::named("znver5").unwrap());
+        f.compact();
+        let loaded = |b: &dream_ir::BlockData| b.insts.iter().map(|i| if let dream_ir::Inst::Load(t, ..) = f.insts[*i].op { t.bytes() } else { 0 }).sum::<u32>();
+        assert_eq!(f.blocks.iter().map(loaded).max(), Some(want), "@{name}:\n{}", print::function(Some(&m), name, &f));
+    }
 }
 
 #[test]

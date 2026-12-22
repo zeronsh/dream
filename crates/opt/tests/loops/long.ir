@@ -1,0 +1,39 @@
+func @any_of_the_bits(v0: ptr readonly nonnull, v1: i64) -> i8 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i8 0
+  jump b1(v2, v4)
+b1(v5: i64, v6: i8):
+  v7 = cmp.ult v5, v1
+  br v7, b2, b3
+b2:
+  v8 = addr v0 + v5 * 1 + 0
+  v9 = load.i8 v8 + 0 align 1
+  v10 = or v6, v9
+  v11 = add v5, v3
+  jump b1(v11, v10)
+b3:
+  ret v6
+}
+
+func @a_hundred_and_ninety_two_apart(v0: ptr nonnull, v1: i64) {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i8 29
+  jump b1(v2)
+b1(v5: i64):
+  v6 = cmp.ult v5, v1
+  br v6, b2, b3
+b2:
+  v7 = addr v0 + v5 * 1 + 0
+  v8 = load.i8 v7 + 0 align 1
+  v9 = add v8, v4
+  v10 = addr v0 + v5 * 1 + 192
+  store v9, v10 + 0 align 1
+  v11 = add v5, v3
+  jump b1(v11)
+b3:
+  ret
+}

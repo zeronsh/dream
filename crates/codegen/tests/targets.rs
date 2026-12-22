@@ -149,7 +149,8 @@ fn no_cpu_gets_instructions_it_does_not_have() {
         let Some(text) = disassembly(name, &bytes) else { continue };
         let beyond = BEYOND_AVX2.iter().filter(|x| text.contains(**x)).collect::<Vec<_>>();
         if cpu.features.has(Feature::Avx512vl) {
-            assert!(beyond.contains(&&"vpternlog") && beyond.contains(&&"vprol") && !beyond.contains(&&"zmm"), "{name} {beyond:?}");
+            assert!(beyond.contains(&&"vpternlog") && beyond.contains(&&"vprol"), "{name} {beyond:?}");
+            assert_eq!(beyond.contains(&&"zmm"), cpu.vector_bytes() == 64, "{name}");
             assert_eq!(beyond.contains(&&"vpopcnt"), cpu.features.has(Feature::Vpopcntdq), "{name}");
         } else {
             assert!(beyond.is_empty(), "{name} {beyond:?}");

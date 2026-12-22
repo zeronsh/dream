@@ -163,7 +163,7 @@ fn any() -> bool {
 fn choose(f: &mut Function, n: &Nest, cpu: &Cpu, x: &Nested, base: f64, most: u32) -> Option<(f64, Mode, u32)> {
     let mark = Mark::of(f);
     let mut best: Option<(f64, Mode, u32)> = None;
-    for mode in [Mode::Vectors(cpu.vector_width().bytes()), Mode::Copies] {
+    for mode in cost::widths_of(cpu).map(Mode::Vectors).chain([Mode::Copies]) {
         let top = if mode == Mode::Copies { 8 } else { 128 }.min(most);
         let mut vf = if mode == Mode::Copies { 2 } else { 4 };
         let mut worse = 0;

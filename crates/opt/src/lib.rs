@@ -79,6 +79,7 @@ impl Opts<'_> {
         o.time = var("DREAM_TIME_PASSES").is_some();
         o.level = var("DREAM_OPT_LEVEL").and_then(|l| l.parse().ok()).unwrap_or(o.level);
         o.verify = checks_itself();
+        o.cpu = var("DREAM_CPU").and_then(|n| Cpu::named(&n)).unwrap_or(o.cpu);
         o
     }
 }

@@ -37,6 +37,17 @@ pub(super) struct Gen<'a> {
     rec_phi: FxHashMap<Value, Value>,
     overflow: FxHashMap<u32, Parts>,
     lanes: FxHashMap<(Value, u32), Value>,
+    left: Option<Value>,
+    left_masks: FxHashMap<Lanes, Value>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Lanes {
+    bytes: u32,
+    count: u32,
+    from: u32,
+    factor: u32,
+    down: bool,
 }
 
 #[derive(Default, Clone)]
@@ -502,6 +513,59 @@ impl Gen<'_> {
         acc
     }
 
+    fn left_mask(&mut self, x: Lanes) -> Option<Value> {
+        let left = self.left?;
+        if let Some(m) = self.left_masks.get(&x) {
+            return Some(*m);
+        }
+        let ty = Type::int_of_bytes(x.bytes);
+        let whole = x.count == self.p.vf && x.factor == 1;
+        let last = x.count as i64 - 1;
+        let steps = self.hoisted(|g| g.emit(|e| e.vconst(ty.vec(x.count), if x.down { widen::steps_bytes(ty, x.count, last, -1) } else { widen::steps_bytes(ty, x.count, 0, 1) })));
+        let was = std::mem::replace(&mut self.in_pre, false);
+        let m = self.emit(|e| {
+            let mut n = left;
+            if !whole {
+                n = e.bini(BinOp::Mul, n, x.factor as i64);
+                let from = e.iconst(Type::I64, x.from as i64);
+                n = e.bin(BinOp::USubSat, n, from);
+                let most = e.iconst(Type::I64, x.count as i64);
+                n = e.bin(BinOp::UMin, n, most);
+            }
+            let n = if x.bytes < 8 { e.cast(CastOp::Trunc, ty, n) } else { n };
+            let all = e.ins(Inst::Splat(ty.vec(x.count), n));
+            e.cmp(Cc::Ult, steps, all)
+        });
+        self.in_pre = was;
+        self.left_masks.insert(x, m);
+        Some(m)
+    }
+    fn vec_left(&mut self, v: Value) -> Parts {
+        let parts = self.vec(v);
+        let (bytes, count) = (self.f.ty(v).scalar_bytes(), self.f.ty(parts[0]).lanes());
+        let of = |j: usize| Lanes { bytes, count, from: j as u32 * count, factor: 1, down: false };
+        parts.into_iter().enumerate().map(|(j, x)| self.left_mask(of(j)).map_or(x, |m| self.ins(Inst::Bin(BinOp::And, x, m)))).collect()
+    }
+    fn both(&mut self, a: Option<Value>, b: Option<Value>) -> Option<Value> {
+        match (a, b) {
+            (Some(a), Some(b)) => Some(self.ins(Inst::Bin(BinOp::And, a, b))),
+            (a, b) => a.or(b),
+        }
+    }
+    fn load(&mut self, ty: Type, (p, o): (Value, i32), mem: Mem, mask: Option<Value>) -> Value {
+        self.ins(match mask {
+            Some(k) => Inst::MaskLoad(ty, k, p, o, mem),
+            None => Inst::Load(ty, p, o, mem),
+        })
+    }
+    fn access_mask(&mut self, m: &MemOp, j: u32, count: u32) -> Option<Value> {
+        let bytes = m.ty.bytes();
+        let down = m.shape == Shape::Reverse;
+        let left = self.left_mask(Lanes { bytes, count, from: j * count, factor: 1, down });
+        let own = if m.masked { self.block_mask(m.block, bytes).map(|k| k[j as usize]) } else { None };
+        let own = own.map(|k| if down { self.reversed(k) } else { k });
+        self.both(left, own)
+    }
     fn part_addr(&mut self, m: &MemOp, shift: i64) -> (Value, i32) {
         let p = self.scalar(m.ptr);
         let off = m.off as i64 + shift;
@@ -534,14 +598,16 @@ impl Gen<'_> {
         match m.shape {
             Shape::Consecutive => (0..count)
                 .map(|j| {
-                    let (p, o) = self.part_addr(&m, (j * lanes) as i64 * size);
-                    self.ins(Inst::Load(vty, p, o, mem))
+                    let mask = self.access_mask(&m, j, lanes);
+                    let at = self.part_addr(&m, (j * lanes) as i64 * size);
+                    self.load(vty, at, mem, mask)
                 })
                 .collect(),
             Shape::Reverse => (0..count)
                 .map(|j| {
-                    let (p, o) = self.part_addr(&m, -((((j + 1) * lanes) as i64 - 1) * size));
-                    let x = self.ins(Inst::Load(vty, p, o, mem));
+                    let mask = self.access_mask(&m, j, lanes);
+                    let at = self.part_addr(&m, -((((j + 1) * lanes) as i64 - 1) * size));
+                    let x = self.load(vty, at, mem, mask);
                     self.reversed(x)
                 })
                 .collect(),
@@ -557,8 +623,9 @@ impl Gen<'_> {
                     let x = match self.group_loads.get(&(group, j)) {
                         Some(&x) => self.recast(x, vty),
                         None => {
-                            let (p, o) = self.part_addr(&m, (j * lanes) as i64 * size - member as i64 * size);
-                            let x = self.ins(Inst::Load(vty, p, o, mem));
+                            let mask = self.left_mask(Lanes { bytes: m.ty.bytes(), count: lanes, from: j * lanes, factor, down: false });
+                            let at = self.part_addr(&m, (j * lanes) as i64 * size - member as i64 * size);
+                            let x = self.load(vty, at, mem, mask);
                             self.group_loads.insert((group, j), x);
                             x
                         }
@@ -780,7 +847,7 @@ impl Gen<'_> {
         }
         let m = self.ins(Inst::Un(UnOp::MoveMask, acc));
         self.emit(|e| {
-            let z = e.iconst(Type::I32, 0);
+            let z = e.iconst(e.f.ty(m), 0);
             e.cmp(Cc::Ne, m, z)
         })
     }
@@ -874,6 +941,16 @@ impl Gen<'_> {
             if let Some(src) = r.count {
                 let w = self.count_width(k);
                 let m = self.count_mask(src, r.param, w);
+                let (parts, lanes) = self.split(w);
+                let m = match (m, self.left) {
+                    (m, None) => m,
+                    (m, Some(_)) => (0..parts)
+                        .map(|j| {
+                            let left = self.left_mask(Lanes { bytes: w, count: lanes, from: j * lanes, factor: 1, down: false });
+                            self.both(left, m.as_ref().map(|m| m[j as usize]))
+                        })
+                        .collect(),
+                };
                 if let Some((phi, _)) = self.red_acc[k].scalar {
                     let mut acc = phi;
                     match m {
@@ -881,7 +958,7 @@ impl Gen<'_> {
                             for x in m {
                                 let bits = self.ins(Inst::Un(UnOp::MoveMask, x));
                                 let n = self.ins(Inst::Un(UnOp::Popcnt, bits));
-                                let n = self.ins(Inst::Cast(CastOp::Zext, Type::I64, n));
+                                let n = self.emit(|e| if e.f.ty(n) == Type::I64 { n } else { e.cast(CastOp::Zext, Type::I64, n) });
                                 acc = self.ins(Inst::Bin(BinOp::Add, acc, n));
                             }
                         }
@@ -907,8 +984,15 @@ impl Gen<'_> {
                 }
                 continue;
             }
-            let next = self.vec(r.next);
+            let mut next = self.vec(r.next);
             let phis = self.red_acc[k].phis.clone();
+            if self.left.is_some() {
+                let (bytes, count) = (ty.scalar_bytes(), self.f.ty(phis[0]).lanes());
+                for (j, x) in next.iter_mut().enumerate() {
+                    let m = self.left_mask(Lanes { bytes, count, from: j as u32 * count, factor: 1, down: false }).unwrap();
+                    *x = self.ins(Inst::Select(m, *x, phis[j]));
+                }
+            }
             for (p, n) in phis.iter().zip(&next) {
                 self.set_next(*p, *n);
             }
@@ -919,7 +1003,7 @@ impl Gen<'_> {
                     let mut acc = g;
                     let lanes = self.f.ty(g).lanes();
                     for (t, _) in &r.terms {
-                        for x in self.vec(*t) {
+                        for x in self.vec_left(*t) {
                             let y = if r.signed {
                                 let c = self.splat_const(ty, lanes, 1 << WIDE_BITS);
                                 self.ins(Inst::Bin(BinOp::Add, x, c))
@@ -936,7 +1020,7 @@ impl Gen<'_> {
                     let gs = self.red_acc[k].guard.clone();
                     let mut acc = gs.clone();
                     for (t, _) in &r.terms {
-                        let mut x = self.vec(*t);
+                        let mut x = self.vec_left(*t);
                         if r.signed {
                             x = x.into_iter().map(|x| self.ins(Inst::Un(UnOp::Abs, x))).collect();
                         }
@@ -972,20 +1056,21 @@ impl Gen<'_> {
             }
             let parts = self.stored(v);
             let lanes = self.f.ty(parts[0]).lanes();
-            let mask = self.block_mask(m.block, size);
+            let mask = if m.masked { None } else { self.block_mask(m.block, size) };
             for (j, x) in parts.into_iter().enumerate() {
                 let j = j as u32;
                 let (shift, mut x) = match m.shape {
                     Shape::Reverse => (-((((j + 1) * lanes) as i64 - 1) * size as i64), self.reversed(x)),
                     _ => ((j * lanes * size) as i64, x),
                 };
+                let only = self.access_mask(&m, j, lanes);
                 let (p, o) = self.part_addr(&m, shift);
                 if let Some(k) = &mask {
                     let ty = self.f.ty(x);
                     let old = self.ins(Inst::Load(ty, p, o, speculative(m.mem)));
                     x = self.ins(Inst::Select(k[j as usize], x, old));
                 }
-                self.ins_store(x, p, o, mem);
+                self.ins_store(x, p, o, mem, only);
             }
         }
     }
@@ -998,8 +1083,12 @@ impl Gen<'_> {
         }
         self.vec(v)
     }
-    fn ins_store(&mut self, x: Value, p: Value, o: i32, mem: Mem) {
-        let i = self.f.make_inst(Inst::Store(x, p, o, mem), &[], self.span);
+    fn ins_store(&mut self, x: Value, p: Value, o: i32, mem: Mem, mask: Option<Value>) {
+        let op = match mask {
+            Some(k) => Inst::MaskStore(x, k, p, o, mem),
+            None => Inst::Store(x, p, o, mem),
+        };
+        let i = self.f.make_inst(op, &[], self.span);
         self.body.push(i);
     }
     fn store_group(&mut self, stores: &[InstId], group: u32, factor: u32) {
@@ -1029,8 +1118,10 @@ impl Gen<'_> {
             let row: Parts = vals.iter().map(|v| v[j]).collect();
             if let Some(joined) = self.emit(|e| weave::join(e, &row)) {
                 for (out, x) in joined.into_iter().enumerate() {
-                    let (p, o) = self.part_addr(&members[0], ((j as u32 * factor + out as u32) * lanes * size) as i64);
-                    self.ins_store(x, p, o, mem);
+                    let from = (j as u32 * factor + out as u32) * lanes;
+                    let mask = self.left_mask(Lanes { bytes: size, count: lanes, from, factor, down: false });
+                    let (p, o) = self.part_addr(&members[0], (from * size) as i64);
+                    self.ins_store(x, p, o, mem, mask);
                 }
                 continue;
             }
@@ -1054,8 +1145,10 @@ impl Gen<'_> {
                         .collect();
                     acc = self.emit(|e| e.shuffle(acc, vals[r as usize][j], mask));
                 }
-                let (p, o) = self.part_addr(&members[0], ((j as u32 * factor + out) * lanes * size) as i64);
-                self.ins_store(acc, p, o, mem);
+                let from = (j as u32 * factor + out) * lanes;
+                let mask = self.left_mask(Lanes { bytes: size, count: lanes, from, factor, down: false });
+                let (p, o) = self.part_addr(&members[0], (from * size) as i64);
+                self.ins_store(acc, p, o, mem, mask);
             }
         }
     }
@@ -1115,9 +1208,16 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         let some = e.bin(BinOp::UMax, count, one);
         count = e.bini(BinOp::Add, some, -1);
     }
-    let whole = e.bini(BinOp::And, count, -(vf as i64));
-    let lim = e.iconst(Type::I64, vf as i64);
-    let mut ok = e.cmp(Cc::Uge, count, lim);
+    let whole = if p.masked.is_some() { trip } else { e.bini(BinOp::And, count, -(vf as i64)) };
+    let mut ok = if p.masked.is_some() {
+        let most = p.clamp.unwrap_or(u64::MAX - 1).min(u64::MAX - 1);
+        let before = e.bini(BinOp::Add, trip, -1);
+        let most = e.iconst(Type::I64, most as i64);
+        e.cmp(Cc::Ult, before, most)
+    } else {
+        let lim = e.iconst(Type::I64, vf as i64);
+        e.cmp(Cc::Uge, count, lim)
+    };
     for &(v, signed) in &p.start_checks {
         let ty = e.f.ty(v);
         let bits = ty.scalar_bits();
@@ -1177,7 +1277,20 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         rec_phi: FxHashMap::default(),
         overflow: FxHashMap::default(),
         lanes: FxHashMap::default(),
+        left: None,
+        left_masks: FxHashMap::default(),
     };
+    let once = p.masked.is_some_and(|most| most <= vf as u64);
+    let remaining = (p.masked.is_some() && !once).then(|| g.phi(Type::I64, trip));
+    if p.masked.is_some() {
+        g.left = Some(match remaining {
+            Some(r) => g.emit(|e| {
+                let most = e.iconst(Type::I64, vf as i64);
+                e.bin(BinOp::UMin, r, most)
+            }),
+            None => trip,
+        });
+    }
     g.reductions();
     for (k, hd) in p.headers.iter().enumerate() {
         if let Header::Rec(_) = hd {
@@ -1312,6 +1425,18 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         }
     });
     let (next, end) = match iv {
+        _ if p.masked.is_some() => {
+            let none = g.hoisted(|g| g.emit(|e| e.iconst(Type::I64, 0)));
+            let next = remaining.map_or(none, |r| {
+                let next = g.emit(|e| {
+                    let by = e.iconst(Type::I64, vf as i64);
+                    e.bin(BinOp::USubSat, r, by)
+                });
+                g.set_next(r, next);
+                next
+            });
+            (next, none)
+        }
         Some((phi, start, d)) => {
             let next = g.phis.iter().find(|x| x.param == phi).unwrap().next;
             let end = g.hoisted(|g| g.emit(|e| if d == 1 { e.bin(BinOp::Add, start, whole) } else { e.bin(BinOp::Sub, start, whole) }));
@@ -1335,7 +1460,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
     g.f.blocks[latch].insts = body;
     let back = Target { block: vhead, args: list(g.f, &nexts) };
     let out = Target { block: middle, args: List::EMPTY };
-    g.f.blocks[latch].term = Term::Br { cond: more, then: back, els: out, hint: Hint::None };
+    g.f.blocks[latch].term = if once { Term::Jump(out) } else { Term::Br { cond: more, then: back, els: out, hint: Hint::None } };
     g.f.blocks[latch].term_span = span;
 
     let vals = resume(&mut g, &entry_args, whole, true);
@@ -1407,7 +1532,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
             finals.push(v);
         }
     }
-    let all = (!p.leave_one).then(|| g.emit(|e| e.cmp(Cc::Eq, whole, trip)));
+    let all = (!p.leave_one && p.masked.is_none()).then(|| g.emit(|e| e.cmp(Cc::Eq, whole, trip)));
     let body = std::mem::take(&mut g.body);
     g.f.blocks[middle].insts = body;
     let mut rest = Target { block: spre, args: list(g.f, &vals) };
@@ -1428,6 +1553,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
             let done = Target { block: x, args: list(g.f, &finals) };
             Term::Br { cond: c, then: done, els: rest, hint: Hint::None }
         }
+        (None, Some(x)) if p.masked.is_some() => Term::Jump(Target { block: x, args: list(g.f, &finals) }),
         _ => Term::Jump(rest),
     };
     g.f.blocks[tail].term_span = span;

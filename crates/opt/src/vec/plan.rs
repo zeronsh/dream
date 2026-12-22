@@ -13,6 +13,7 @@ const EXTENT_CLAMP: u64 = 1 << 40;
 const MAX_STRIDE: u64 = 1 << 20;
 const MAX_LIMITS: usize = 16;
 const NEAR: i64 = 1 << 20;
+const MOST_LANES: i64 = 256;
 const STORE_WINDOW: u32 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,6 +74,7 @@ pub struct MemOp {
     pub stride: i64,
     pub loc: Loc,
     pub order: u32,
+    pub masked: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -114,6 +116,8 @@ pub struct Plan {
     pub leave_one: bool,
     pub gap: bool,
     pub repeatable: bool,
+    pub masks: bool,
+    pub masked: Option<u64>,
     pub steps: FxHashMap<Value, i64>,
     pub minmax: FxHashMap<Value, (BinOp, Value, Value)>,
     pub same_mask: FxHashMap<Block, Block>,
@@ -136,6 +140,14 @@ impl Plan {
             && (self.limits.is_empty() && self.reds.is_empty() && self.live_out.is_empty() && self.clamp.is_none())
             && self.latch_exit.is_some()
             && self.headers.iter().all(steady)
+    }
+    pub fn may_be_masked(&self) -> bool {
+        self.masks
+            && !(self.leave_one || self.gap)
+            && (self.bails.is_empty() && self.conflicts.is_empty() && self.start_checks.is_empty() && self.flagged.is_empty())
+            && (self.limits.is_empty() && self.latch_exit.is_some())
+            && !self.live_out.iter().any(|x| matches!(x.1, LiveOut::Last(_)))
+            && !self.mem.values().any(|m| m.shape == Shape::Gather)
     }
     pub fn woven(&self, group: u32, factor: u32) -> bool {
         let member = |m: &MemOp| match m.shape {
@@ -161,6 +173,7 @@ pub struct Planner<'a, 'b> {
     pub l: LoopId,
     pub users: FxHashMap<Value, Vec<User>>,
     pub max_vf: u32,
+    pub most_left: Option<u64>,
     pub cpu: &'b dream_cpu::Cpu,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -263,6 +276,8 @@ impl<'a> Planner<'a, '_> {
             start_checks: vec![],
             conflicts: vec![],
             repeatable: true,
+            masks: cost::has_masks(self.cpu),
+            masked: None,
             bails: vec![],
             flagged: vec![],
             deferred: false,
@@ -305,7 +320,8 @@ impl<'a> Planner<'a, '_> {
         }
         super::slim::find(self, &mut p);
         p.resumed = self.s.resumption(self.l);
-        (p.cycles, p.vf) = cost::choose(self, &p, max_vf.min(self.max_vf))?;
+        p.masked = self.most_left.filter(|_| p.may_be_masked());
+        (p.cycles, p.vf, p.vector) = cost::choose(self, &p, max_vf.min(self.max_vf))?;
         Some(p)
     }
 
@@ -727,7 +743,7 @@ impl<'a> Planner<'a, '_> {
                     }
                     p.stores.push(i);
                 }
-                p.mem.insert(i, MemOp { inst: i, block: b, ptr, off, mem, ty, store, shape, base, stride, loc, order });
+                p.mem.insert(i, MemOp { inst: i, block: b, ptr, off, mem, ty, store, shape, base, stride, loc, order, masked: false });
             }
         }
         self.conditional(p)?;
@@ -765,9 +781,13 @@ impl<'a> Planner<'a, '_> {
             let between = || all.iter().filter(turn).any(|o| apart(&o.base, &m.base)) && all.iter().filter(turn).any(|o| apart(&end(m), &end(o)));
             let read = all.iter().any(|o| same(&o)) || m.shape != Shape::Gather && between();
             if m.store.is_none() {
-                if !read && !self.speculable(p, m) {
+                if p.masks && !read && matches!(m.shape, Shape::Consecutive | Shape::Reverse) {
+                    p.mem.get_mut(&m.inst).unwrap().masked = true;
+                } else if !read && !self.speculable(p, m) {
                     no!("conditional load {}", f.insts[m.inst].first);
                 }
+            } else if p.masks && m.shape == Shape::Consecutive {
+                p.mem.get_mut(&m.inst).unwrap().masked = true;
             } else {
                 let witness = all.iter().filter(same).any(|o| !o.mem.has(Mem::AHEAD) && self.owns(p, o));
                 let kept = |s: &Self, r: Root| s.alias.exclusive(f, r) || matches!(r, Root::Slot(_)) && !s.alias.is_captured(r);
@@ -1056,7 +1076,7 @@ impl<'a> Planner<'a, '_> {
                 Def::Inst(i, 0) if self.inside(v) => match f.insts[i].op {
                     Inst::Load(..) => {
                         let m = p.mem[&i];
-                        return (m.stride != 0 && self.unconditional(p, m.block) && m.ty != Type::B1).then_some(chain);
+                        return (m.stride != 0 && !m.masked && self.unconditional(p, m.block) && m.ty != Type::B1).then_some(chain);
                     }
                     Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, a) if f.ty(a) != Type::B1 => chain.push(a),
                     Inst::Bin(BinOp::And | BinOp::Add | BinOp::Shl | BinOp::LShr, a, b) if f.as_iconst(b).is_some() && changed == 0 => {
@@ -1109,7 +1129,7 @@ impl<'a> Planner<'a, '_> {
 
     fn dependences(&mut self, p: &mut Plan) -> Option<u32> {
         let f = self.f();
-        let mut max = 128u32;
+        let mut max = MOST_LANES as u32;
         let mut reused: Vec<(u32, u32)> = vec![];
         let mut ops: Vec<MemOp> = p.mem.values().copied().collect();
         ops.sort_by_key(|m| m.order);
@@ -1161,20 +1181,20 @@ impl<'a> Planner<'a, '_> {
                     };
                     let (load_first, both) = (a.store.is_none(), a.store.is_some() && b.store.is_some());
                     if load_first || both && !grouped(a) && !grouped(b) {
-                        let first = (1..128).find(|k| hits(*k));
+                        let first = (1..MOST_LANES).find(|k| hits(*k));
                         if let Some(k) = first {
                             max = max.min(k as u32);
                             if load_first && a.stride == sb && sa == sb {
-                                reused.push((k as u32, self.cpu.vector_width().bytes() / sa as u32));
+                                reused.push((k as u32, self.cpu.vector_bytes() / sa as u32));
                             }
                         }
                     } else if !both {
-                        let first = (0..128).find(|k| hits(-*k));
+                        let first = (0..MOST_LANES).find(|k| hits(-*k));
                         if let Some(k) = first {
                             max = max.min(k as u32);
                         }
-                    } else if (-127..128).any(hits) {
-                        let near = (0..128).find(|k| hits(*k) || hits(-*k)).unwrap();
+                    } else if (1 - MOST_LANES..MOST_LANES).any(hits) {
+                        let near = (0..MOST_LANES).find(|k| hits(*k) || hits(-*k)).unwrap();
                         max = max.min(near as u32);
                     }
                     continue;
