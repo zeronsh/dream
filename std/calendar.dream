@@ -149,8 +149,7 @@ impl Zone {
         needs Alloc, Env, Fs
     {
         let name = Env.get("TZ") else {
-            let bytes = Fs.load("/etc/localtime") else { return Zone.utc() }
-            return Zone.read(bytes) else { Zone.utc() }
+            return Zone.kept_in("/etc/localtime") else { Zone.utc() }
         }
         let name = name.strip_prefix(':').or(name)
         Zone.named(name) else { Zone.rules(name) else { Zone.utc() } }
@@ -159,11 +158,14 @@ impl Zone {
         needs Alloc, Fs
     {
         if name.len == 0 { return Some(Zone.utc()) }
-        let bytes = Fs.load(
-            if name.starts_with('/') { name.to_string() } else { "/usr/share/zoneinfo/{name}" }
-        ) else {
-            return None
-        }
+        if name.starts_with('/') { return Zone.kept_in(name) }
+        Zone.kept_in("/usr/share/zoneinfo/{name}")
+    }
+    fn kept_in(path: str) -> Option<Zone>
+        needs Alloc, Fs
+    {
+        let bytes = Fs.load(path) else { return None }
+        defer bytes.free()
         Zone.read(bytes)
     }
     pub fn rules(text: str) -> Option<Zone>
@@ -267,6 +269,16 @@ impl Zone {
             if is_summer { return self.summer }
         }
         self.usual
+    }
+    pub fn free(move self)
+        needs Alloc
+    {
+        var Zone { changes, kinds, usual, summer, .. } = move self
+        changes.free()
+        while kinds.pop() is Some(kind) { kind.name.free() }
+        kinds.free()
+        usual.name.free()
+        summer.name.free()
     }
     pub fn offset(self, time: Time) -> i64 { self.kind(time.seconds).offset }
     pub fn name(self, time: Time) -> str { self.kind(time.seconds).name }
@@ -556,7 +568,7 @@ impl Reading {
         true
     }
     fn number(mut self, low: i64, high: i64, digits: usize) -> Option<i64> {
-        self.blanks()
+        while self.at < self.text.len && self.text[self.at] == b' ' { self.at += 1 }
         let start = self.at
         var x = 0i64
         while self.at < self.text.len && self.text[self.at].is_digit() {
@@ -722,7 +734,7 @@ impl Reading {
             self.at += 1
         }
         if count == 2 { x *= 100 }
-        if count != 2 && count != 4 || x % 100 >= 60 { return false }
+        if count != 2 && count != 4 || x > 1400 || x % 100 >= 60 { return false }
         let offset = x / 100 * 3600 + x % 100 * 60
         self.m.offset = if negative { -offset } else { offset }
         true
@@ -787,10 +799,16 @@ test "zones" {
     let read = Zone.read(file) else { return }
     expect read.offset(Time { seconds: 999 }) == -3600 && read.offset(Time { seconds: 1000 }) == 0
     for n in 0..file.len { expect Zone.read(file[..n]) is None }
+    for _ in 0..100 {
+        if Zone.read(file) is Some(zone) { zone.free() }
+        Zone.utc().free()
+        if Zone.rules("CET-1CEST,M3.5.0,M10.5.0/3") is Some(zone) { zone.free() }
+    }
 }
 
 test "moments from text" {
     let zone = Zone.utc()
+    expect Time.parse_as("+1401", "%z", zone) is None && Time.parse_as("\n5", "%d", zone) is None
     expect Time.parse_as("2001-09-09 01:46:40", "%F %T", zone) ==
         Some(Time { seconds: 1_000_000_000 })
     expect Time.parse_as("9 sep 2001  3:46:40 AM +0200", "%d %b %Y %I:%M:%S %p %z", zone) ==

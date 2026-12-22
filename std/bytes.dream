@@ -32,10 +32,18 @@ impl [u8] {
     pub fn first_chars(self, count: usize) -> [u8]
         ensures result.len <= self.len
     {
-        let start = scan(self, 0, |v| v, |b| b >= 0x80)
-        if count <= start { return self[..count] }
-        let rest = self[start..]
-        if is_utf8(rest) { return self[..start + end_of_chars(rest, count - start)] }
+        let near = self[..min(count, self.len)]
+        let start = scan(near, 0, |v| v, |b| b >= 0x80)
+        if start == near.len { return near }
+        let rest = self[start..min(self.len, count.saturating_mul(4))]
+        if count >= 32 {
+            var whole = rest
+            for _ in 0..3 {
+                if start + whole.len == self.len || self[start + whole.len] & 0xc0 != 0x80 { break }
+                whole = whole[..whole.len - 1]
+            }
+            if is_utf8(whole) { return self[..start + end_of_chars(whole, count - start)] }
+        }
         var left = count - start
         var i = 0usize
         while i < rest.len && left > 0
@@ -351,4 +359,15 @@ test "text into bytes" {
     var out: Vec<u8> = []
     for i in 0..3u32 { out.push_str("{i * i};") }
     expect out == b"0;1;4;"
+}
+
+test "characters among bytes that begin none" {
+    let bytes: Vec<u8> = [0x80; 400]
+    for count in 0..100usize {
+        expect bytes.first_chars(count).len == count
+    }
+    let wide: Vec<u8> = "\u{1f600}".repeat(100).bytes().to_vec()
+    for count in 0..=100usize {
+        expect wide.first_chars(count).len == 4 * count
+    }
 }
