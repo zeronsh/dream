@@ -1,10 +1,11 @@
 use crate::cli::{Color, Style};
-use dream_base::{Diag, SourceMap, render};
+use dream_base::{Diag, FxHashSet, SourceMap, render};
 use std::io::{IsTerminal, Write as _};
 use std::sync::Mutex;
 
 const MOST_SHOWN: usize = 100;
 const MOST_SHOWN_BRIEFLY: usize = 25;
+const MOST_PLACES: usize = 40;
 pub const INTERNAL: &str = "E0999";
 
 #[derive(Default)]
@@ -99,8 +100,8 @@ pub fn report(diags: &[Diag], sources: &SourceMap) -> bool {
         Style::Text => MOST_SHOWN,
         Style::Json => usize::MAX,
     };
-    let same = |a: &Diag, b: &Diag| s.style == Style::Brief && (a.code, &a.msg, &a.notes) == (b.code, &b.msg, &b.notes);
-    let repeats: Vec<bool> = diags.iter().enumerate().map(|(i, d)| diags[..i].iter().any(|e| same(e, d))).collect();
+    let mut told = FxHashSet::default();
+    let repeats: Vec<bool> = diags.iter().map(|d| s.style == Style::Brief && !told.insert((d.code, &d.msg, &d.notes))).collect();
     let mut blocks = s.errors + s.warnings;
     let failed = s.style == Style::Brief && diags.iter().any(|d| d.is_error());
     for (i, d) in diags.iter().enumerate() {
@@ -128,9 +129,12 @@ pub fn report(diags: &[Diag], sources: &SourceMap) -> bool {
             Style::Text => out += &d.render(sources, s.color),
             Style::Brief => {
                 out += &d.brief(sources);
-                let others: Vec<String> = diags[i + 1..].iter().filter(|e| (d.code, &d.msg, &d.notes) == (e.code, &e.msg, &e.notes)).filter_map(|e| sources.loc(e.span.lo)).map(|l| format!("{}:{}", l.line, l.col)).collect();
+                let mut alike = diags[i + 1..].iter().filter(|e| (d.code, &d.msg, &d.notes) == (e.code, &e.msg, &e.notes));
+                let others: Vec<String> = alike.by_ref().filter_map(|e| sources.loc(e.span.lo)).map(|l| format!("{}:{}", l.line, l.col)).take(MOST_PLACES).collect();
                 if !others.is_empty() {
-                    out += &format!("  also at {}\n", others.join(", "));
+                    let more = alike.count();
+                    let rest = if more > 0 { format!(" and {more} more places") } else { String::new() };
+                    out += &format!("  also at {}{rest}\n", others.join(", "));
                 }
                 continue;
             }

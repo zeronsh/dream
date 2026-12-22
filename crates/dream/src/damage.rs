@@ -5,6 +5,7 @@ use dream_thir::{Body, DefId, Program, Ty, TyKind, flags};
 #[derive(Default)]
 pub struct Damage {
     places: Vec<Span>,
+    lost: FxHashSet<Span>,
     names: FxHashSet<String>,
     left_out: FxHashSet<DefId>,
 }
@@ -62,7 +63,11 @@ impl Damage {
         let from = ast.root.iter().filter(|i| extent(ast, **i).is_some_and(|s| s.hi <= at)).map(|i| ast.items[*i].tokens.end as usize).max().unwrap_or(0);
         let to = ast.root.iter().filter(|i| extent(ast, **i).is_some_and(|s| s.lo > at)).map(|i| ast.items[*i].tokens.start as usize).min().unwrap_or(ast.tokens.len());
         if let (Some(first), Some(last)) = (ast.tokens.get(from), ast.tokens.get(to.saturating_sub(1))) {
-            self.places.push(Span::new(first.lo, last.hi));
+            let place = Span::new(first.lo, last.hi);
+            if !self.lost.insert(place) {
+                return;
+            }
+            self.places.push(place);
         }
         self.declared(ast, from..to.max(from));
     }

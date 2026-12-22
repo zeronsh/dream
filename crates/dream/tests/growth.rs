@@ -59,3 +59,15 @@ fn long_sums_of_values_that_are_all_live() {
     (0..2000).for_each(|k| writeln!(body, "    x = x *% 3 +% a{k}\n    y += a{k} as u64").unwrap());
     compiles_in_time("sums", "", &(body + "    Out.println(\"{x} {y}\")\n"));
 }
+
+#[test]
+fn a_hundred_thousand_errors_on_one_line() {
+    let source = std::env::temp_dir().join(format!("dream-growth-{}-errors.dream", std::process::id()));
+    std::fs::write(&source, format!("const TEXT: str = {}0{}\nfn main() {{}}\n", "\"{".repeat(100_000), "}\"".repeat(100_000))).unwrap();
+    let start = Instant::now();
+    let done = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--no-cache"]).arg(&source).output().unwrap();
+    let told = String::from_utf8_lossy(&done.stderr);
+    assert!(start.elapsed() < LIMIT, "{:?}", start.elapsed());
+    assert!(told.contains("nested too deeply") && told.contains("more places") && told.len() < 20_000, "{told}");
+    std::fs::remove_file(source).unwrap();
+}
