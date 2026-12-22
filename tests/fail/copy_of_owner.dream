@@ -1,7 +1,9 @@
+struct Holder { xs: Vec<i32> }
+
 fn main()
     needs Out, Alloc
 {
     let a: Vec<i32> = [1, 2, 3]
-    let b = a
-    Out.println("{b.len}")
+    let b = Holder { xs: a }
+    Out.println("{b.xs.len}")
 }
