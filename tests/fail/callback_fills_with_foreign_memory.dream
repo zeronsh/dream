@@ -1,0 +1,89 @@
+fn some(x: u8) -> Vec<u8>
+    needs Alloc
+{
+    [x, 2, 3]
+}
+
+fn with_error<E>(f: once fn(mut Option<E>)) -> Option<E>
+{
+    var v: Option<E> = None
+    f(mut v)
+    move v
+}
+
+fn put<T>(mut to: Option<T>, move x: T) { to = Some(move x) }
+
+fn call<T>(mut to: Option<T>, f: once fn() -> T) { to = Some(f()) }
+
+struct Held<E> { v: Option<E> = None }
+impl<E> Held<E> {
+    fn take(mut self, f: once fn() -> E) { self.v = Some(f()) }
+}
+
+fn with_held<E>(f: once fn(mut Held<E>)) -> Option<E>
+{
+    var v: Held<E> = Held {}
+    f(mut v)
+    let Held { v: got } = move v
+    move got
+}
+
+fn one()
+    needs Alloc
+{
+    let c = some(3)
+    provide Alloc = Arena.new(100)
+    var z = with_error(move |mut v| put(mut v, move c))
+    var z = move z else { [] }
+    z.push(1)
+}
+
+fn two()
+    needs Alloc
+{
+    let f = || some(3)
+    provide Alloc = Arena.new(100)
+    var z = with_error(|mut v| call(mut v, f))
+    var z = move z else { [] }
+    z.push(1)
+}
+
+fn three()
+    needs Alloc
+{
+    let f = || some(3)
+    provide Alloc = Arena.new(100)
+    var z = with_held(|mut v| v.take(f))
+    var z = move z else { [] }
+    z.push(1)
+}
+
+fn four()
+    needs Alloc
+{
+    let f = || some(3)
+    provide Alloc = Arena.new(100)
+    var z = with_held(|mut v| { v.take(f) })
+    var z = move z else { [] }
+    z.push(1)
+}
+
+fn five()
+    needs Alloc
+{
+    let c = some(3)
+    provide Alloc = Arena.new(100)
+    var z = with_held(move |mut v| { v.take(move || move c) })
+    var z = move z else { [] }
+    z.push(1)
+}
+
+fn main()
+    needs Alloc
+{
+    one()
+    two()
+    three()
+    four()
+    five()
+}

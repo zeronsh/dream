@@ -970,6 +970,7 @@ impl<'a> Checker<'a> {
                 self.leave_scopes(scope, pending, true, span);
                 self.free_text(text, span);
                 self.check_filled_params(span);
+                self.note_filled_params();
                 let d = self.s.state.capture(mark);
                 let r = self.runs.last_mut().unwrap();
                 r.returns = self.s.state.merge(r.returns.take(), Some(d), &mut self.s.sets);
@@ -981,6 +982,17 @@ impl<'a> Checker<'a> {
             }
         }
         self.reach = false;
+    }
+    fn note_filled_params(&mut self) {
+        let run = self.runs.last().unwrap();
+        let (given, mut filled) = (run.given, run.filled);
+        for q in self.b.closures[run.closure].params.iter().filter(|q| q.mode == Mode::Mut) {
+            let home = self.s.state.cells[q.local.0 as usize].val.home;
+            let known = self.s.sets.get(given).to_vec();
+            let brought = self.s.sets.filter(home, |t| !known.contains(&t));
+            filled = self.union(filled, brought);
+        }
+        self.runs.last_mut().unwrap().filled = filled;
     }
     fn check_filled_params(&mut self, span: Span) {
         let params = &self.b.closures[self.runs.last().unwrap().closure].params;

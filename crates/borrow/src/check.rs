@@ -83,6 +83,8 @@ pub struct Run {
     pub returns: Option<Delta>,
     pub value: Val,
     pub error: Val,
+    pub given: Set,
+    pub filled: Set,
     pub body: Flow,
 }
 

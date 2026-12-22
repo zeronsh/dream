@@ -786,6 +786,8 @@ impl<'a> Checker<'a> {
                 returns: None,
                 value: Val::NONE,
                 error: Val::NONE,
+                given: Set::EMPTY,
+                filled: Set::EMPTY,
                 body: body.clone(),
             });
             self.open();
@@ -806,6 +808,10 @@ impl<'a> Checker<'a> {
                         cell.val.home = self.union(cell.val.home, homes);
                     }
                 }
+                if q.mode == Mode::Mut {
+                    let given = self.union(self.runs.last().unwrap().given, cell.val.home);
+                    self.runs.last_mut().unwrap().given = given;
+                }
                 self.declare(q.local, cell);
                 if q.pat.is_some() {
                     let pl = self.capture_place(q.local);
@@ -823,6 +829,8 @@ impl<'a> Checker<'a> {
             log = r.log;
             value = self.join(value, r.value);
             error = self.join(error, r.error);
+            let handed_on = self.union(error.home, r.filled);
+            value.home = self.union(value.home, handed_on);
             self.s.state.undo(head);
             self.reach = before;
             if given.is_none() && r.returns.as_ref().is_some_and(|d| self.s.state.moves_older(d, r.born, &self.s.sets)) {

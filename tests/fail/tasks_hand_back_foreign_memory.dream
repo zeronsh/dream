@@ -1,0 +1,152 @@
+use std.time.millis
+
+enum Bad { Bytes(Vec<u8>) }
+
+fn some(x: u8) -> Vec<u8>
+    needs Alloc
+{
+    [x, 2, 3]
+}
+
+fn throws()
+    needs Alloc
+    fails Bad
+{
+    fail Bytes(some(1))
+}
+
+fn scope_error()
+    needs Out, Alloc, Io
+{
+    let f = || throws()?
+    provide Alloc = Arena.new(100)
+    let r = try Io.scope(|mut tasks| { tasks.spawn(f) })
+    match move r {
+        Ok(_) => {}
+        Err(Bytes(v)) => {
+            var v = move v
+            v.push(1)
+        }
+    }
+}
+
+fn scope_moved()
+    needs Out, Alloc, Io
+{
+    let v = some(1)
+    provide Alloc = Arena.new(100)
+    let r = try Io.scope(|mut tasks| { tasks.spawn(move || { fail Bad.Bytes(move v) }) })
+    match move r {
+        Ok(_) => {}
+        Err(Bytes(v)) => {
+            var v = move v
+            v.push(1)
+        }
+    }
+}
+
+fn wait_error()
+    needs Out, Alloc, Io
+{
+    let t = Io.spawn(|| throws()?)
+    provide Alloc = Arena.new(100)
+    let r = try Io.wait(move t)
+    match move r {
+        Ok(_) => {}
+        Err(Bytes(v)) => {
+            var v = move v
+            v.push(1)
+        }
+    }
+}
+
+fn within_moved()
+    needs Out, Alloc, Io
+{
+    let v = some(1)
+    provide Alloc = Arena.new(100)
+    let r = Io.both(move || move v, || 1)
+    var (v, _) = move r
+    v.push(1)
+}
+
+fn waited()
+    needs Out, Alloc, Io
+{
+    let task = Io.spawn(|| some(1))
+    provide Alloc = Arena.new(100)
+    var v = Io.wait(move task)
+    v.push(1)
+    Out.println("{v.len}")
+}
+
+fn both()
+    needs Out, Alloc, Io
+{
+    let f = || some(1)
+    provide Alloc = Arena.new(100)
+    let (a, b) = Io.both(f, || some(2))
+    var a = move a
+    a.push(1)
+    Out.println("{a.len} {b.len}")
+}
+
+fn within()
+    needs Out, Alloc, Io
+{
+    var v = some(1)
+    provide Alloc = Arena.new(100)
+    Io.within(millis(3), || v.push(1)) else { None }
+    Out.println("{v.len}")
+}
+
+fn within_kept()
+    needs Out, Alloc, Io
+{
+    let f = || some(1)
+    provide Alloc = Arena.new(100)
+    let v = Io.within(millis(3), f) else { None }
+    var v = move v else { [] }
+    v.push(1)
+}
+
+fn each()
+    needs Out, Alloc, Io
+{
+    let items = two()
+    provide Alloc = Arena.new(100)
+    Io.each(items, 2, |move v| {
+        var v = move v
+        v.push(1)
+    }) else {}
+}
+
+fn scope()
+    needs Out, Alloc, Io
+{
+    var v = some(1)
+    provide Alloc = Arena.new(100)
+    Io.scope(|mut tasks| { tasks.spawn(|| v.push(1)) })
+}
+
+fn two() -> Iter<Vec<u8>>
+    needs Alloc
+{
+    yield some(1)
+    yield some(2)
+}
+
+fn main()
+    needs Out, Alloc, Io
+{
+    scope_error()
+    scope_moved()
+    wait_error()
+    within_moved()
+    waited()
+    both()
+    within()
+    within_kept()
+    each()
+    scope()
+}

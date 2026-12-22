@@ -1,0 +1,55 @@
+use std.time.millis
+
+struct Buf { bytes: Vec<u8> }
+
+impl Buf {
+    fn wait(mut self)
+        needs Io
+    {
+        self.bytes.clear()
+        Io.sleep(millis(1)) else {}
+    }
+}
+
+fn fill(mut to: Vec<u8>)
+    needs Io, Alloc
+{
+    Io.sleep(millis(1)) else {}
+    to.push(1)
+}
+
+fn some(x: u8) -> Vec<u8>
+    needs Alloc
+{
+    [x, 2, 3]
+}
+
+fn main()
+    needs Out, Alloc, Io
+{
+    var made = Io.wait(Io.spawn(|| some(1)))
+    made.push(4)
+    let got = Io.within(millis(5), || some(1)) else { None }
+    var got = move got else { [] }
+    got.push(5)
+    fill(mut got)
+    got.push(6)
+    var buf = Buf { bytes: [] }
+    buf.wait()
+    buf.bytes.push(1)
+    let (a, b) = Io.both(|| some(1), || some(2))
+    var a = move a
+    a.push(1)
+    Io.each(two(), 2, |move v| {
+        var v = move v
+        v.push(1)
+    }) else {}
+    Out.println("{made.len} {got.len} {a.len} {b.len} {buf.bytes.len}")
+}
+
+fn two() -> Iter<Vec<u8>>
+    needs Alloc
+{
+    yield some(1)
+    yield some(2)
+}

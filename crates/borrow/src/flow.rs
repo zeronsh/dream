@@ -277,14 +277,27 @@ impl Builder<'_> {
     pub fn hands_out(&mut self, service: Ty) -> bool {
         let TyKind::Service(d, args) = service.kind() else { return true };
         let Some(sv) = self.p.services.get(&d) else { return true };
+        let sealed = self.p.defs[d].sealed;
         self.p.lang.items.get(&sym::ALLOC) != Some(&d)
             && sv.methods.iter().any(|(_, m)| {
                 self.p.fns.get(m).is_none_or(|sig| {
-                    let mut grows = |t: Ty| self.props.of(self.p, t.subst(args)) & props::GROWS != 0;
+                    let mut grows = |t: Ty| self.props.of(self.p, t.subst(args)) & props::GROWS != 0 && !(sealed && self.is_given_or_handle(t, &sig.generics));
                     let handed = grows(sig.ret) || sig.fails.iter().any(|t| grows(*t)) || sig.params.iter().skip(sig.has_self as usize).any(|q| q.mode == Mode::Mut && grows(q.ty) || callback_type(q.ty, &sig.generics).is_some_and(|ft| ft.params.iter().any(|q| q.0 != Mode::Read && grows(q.1))));
                     handed && !self.needs_alloc(sig)
                 })
             })
+    }
+    fn is_given_or_handle(&mut self, t: Ty, g: &Generics) -> bool {
+        match t.kind() {
+            TyKind::Param(i, _) => g.params.get(i as usize).is_some_and(|q| matches!(q.kind, GenericKind::Type | GenericKind::Errors)) && !g.bounds.iter().any(|b| b.ty == t),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().all(|t| self.is_given_or_handle(*t, g)),
+            TyKind::Adt(d, args) => {
+                let own = self.props.of(self.p, Ty::adt(d, &vec![Ty::UNIT; args.len()]));
+                let is_handle = self.p.defs[d].sealed && own & props::CONFINED != 0;
+                (own & props::GROWS == 0 || is_handle) && args.iter().all(|t| self.is_given_or_handle(*t, g))
+            }
+            _ => self.props.of(self.p, t) & props::GROWS == 0,
+        }
     }
     pub fn needs_alloc(&self, sig: &FnSig) -> bool {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
