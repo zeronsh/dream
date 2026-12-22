@@ -195,9 +195,12 @@ impl Vop {
         Some(named[bits as usize & 0x1fff]).filter(|o| o.0 != 0)
     }
     pub fn memory_bytes(self, l: L) -> u32 {
+        if [vop::VCVTSI2SS, vop::VCVTSI2SD].iter().any(|o| (o.0 ^ self.0) & 0xfff == 0) {
+            return if self.0 >> 12 & 1 != 0 { 8 } else { 4 };
+        }
         let o = if self.needs_evex() { Vop::from_evex(self.0) } else { Some(self) };
-        let Some((_, w)) = o.and_then(|o| shape(o, l, true)) else { panic!("{self:?} has no memory operand with {l:?}") };
-        w[2].unsigned_abs() as u32
+        let bytes = o.and_then(|o| shape(o, l, true)).map(|s| s.1[2].unsigned_abs() as u32);
+        bytes.filter(|n| *n <= 64).unwrap_or_else(|| panic!("{self:?} has no memory operand with {l:?}"))
     }
     pub fn folds(self, l: L) -> u8 {
         let o = if self.needs_evex() { Vop::from_evex(self.0) } else { Some(self) };

@@ -814,6 +814,17 @@ fn vectors_of_64_bytes_and_high_registers() {
         t.t(format!("vcvtsi2sd xmm16,xmm3,{g}"), |x| x.v3(vop::VCVTSI2SD.wide_if(q), L::X, a, b, Reg::RDX));
         t.t(format!("vcvttss2si {g},xmm29"), |x| x.v2(vop::VCVTTSS2SI.wide_if(q), L::X, Reg::RDX, c));
     }
+    for (q, size) in [(false, "DWORD"), (true, "QWORD")] {
+        for (n, o) in [("vcvtsi2sd", vop::VCVTSI2SD), ("vcvtsi2ss", vop::VCVTSI2SS)] {
+            for at in [0x80, 0x100, 0x204, 0x208, 0x7f8] {
+                t.t(format!("{n} xmm16,xmm3,{size} PTR [rax+{at:#x}]"), |x| x.v3(o.wide_if(q), L::X, a, b, Mem::base(Reg::RAX, at)));
+            }
+        }
+    }
+    t.t("vmovd xmm16,DWORD PTR [rax+0x80]", |x| x.v2(vop::VMOVD, L::X, a, Mem::base(Reg::RAX, 128)));
+    t.t("vmovq QWORD PTR [rax+0x80],xmm16", |x| x.v_st(vop::VMOVQ_ST, L::X, Mem::base(Reg::RAX, 128), a));
+    t.t("vpinsrw xmm16,xmm3,WORD PTR [rax+0x80],0x3", |x| x.v3i(vop::VPINSRW, L::X, a, b, Mem::base(Reg::RAX, 128), 3));
+    t.t("vpextrb BYTE PTR [rax+0x7f],xmm16,0x3", |x| x.v_st_imm(vop::VPEXTRB_ST, L::X, Mem::base(Reg::RAX, 127), a, 3));
     t.t("vmovd xmm16,edx", |x| x.v2(vop::VMOVD, L::X, a, Reg::RDX));
     t.t("vmovd edx,xmm16", |x| x.v_st(vop::VMOVD_ST, L::X, Reg::RDX, a));
     t.t("vmovq xmm16,rdx", |x| x.v2(vop::VMOVQ_GPR, L::X, a, Reg::RDX));
