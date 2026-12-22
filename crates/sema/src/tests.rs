@@ -423,6 +423,21 @@ fn rejects_wrong_ranges_and_ambiguous_cases() {
 }
 
 #[test]
+fn rejects_changes_that_reach_only_a_view() {
+    reject(&[
+        ("fn cut(mut s: str) { s = s[1..] }\nfn f(mut g: String) { cut(mut g) }", &[("E0208", 2, "only viewed as `str`")]),
+        ("struct P { name: String }\nfn turn(mut p: view P) {}\nfn f(mut p: P) { turn(mut p) }", &[("E0208", 3, "only viewed as `view P`")]),
+        ("fn f(mut g: String) { let cut = |mut s: str| { s = s[1..] }\n cut(mut g) }", &[("E0208", 2, "only viewed as `str`")]),
+        ("struct P { name: String }\nfn f(mut a: P, b: P) { let turn = |mut p: view P| { p = b }\n turn(mut a) }", &[("E0208", 3, "only viewed as `view P`")]),
+        ("trait Cut { fn cut(mut self) }\nimpl Cut for str { fn cut(mut self) { self = self[1..] } }\nfn f(mut g: String) { g.cut() }", &[("E0208", 3, "only viewed as `str`")]),
+        ("trait Cut { fn cut(self, mut s: str) }\nfn f<C: Cut>(c: C, mut g: String) { c.cut(mut g) }", &[("E0208", 2, "only viewed as `str`")]),
+        ("service Cut { fn cut() }\nstruct Short { s: mut str }\nimpl Cut for Short { fn cut(mut self) { self.s = self.s[1..] } }\nfn f(mut g: String) { provide Cut = Short { s: mut g }\n Cut.cut() }", &[("E0208", 4, "only viewed as `str`")]),
+        ("fn on(mut s: view String) {}\nfn f(mut t: str) { on(mut t) }", &[("E0208", 2, "only viewed as `view String`")]),
+    ]);
+    accept(&["fn zero(mut xs: [i64]) { xs[0] = 0 }\nfn cut(mut s: str) { s = s[1..] }\nstruct P { name: String }\nstruct R { p: view P }\nstruct C { x: i64 }\nfn flip(mut c: view C) { c = C { x: 2 } }\nfn turn(mut p: view P) {}\nfn f(mut v: Vec<i64>, mut a: [i64; 3], mut s: str, mut r: R, mut c: C) { zero(mut v)\n flip(mut c)\n zero(mut a)\n zero(mut v[1..])\n cut(mut s)\n turn(mut r.p) }"]);
+}
+
+#[test]
 fn rejects_hidden_members_however_they_are_named() {
     reject(&[
         ("pub struct Open { x: i64 }\nimpl Open { const SECRET: i64 = 5\n fn hush() -> i64 { 6 }\n fn quiet(self) -> i64 { self.x }\n fn iter(self) -> Iter<i64> { yield self.x } }", &[]),

@@ -1201,7 +1201,8 @@ impl<'a> Fcx<'a> {
                 if !is_handler {
                     self.diags.push(Diag::error("E0253", self.ast.exprs[f.value].span, "a borrow can only be stored in a handler, for as long as its `provide` lasts").note(format!("write `provide .. = {} {{ .. }}`, or pass the value down as a `mut` argument", v.name)));
                 }
-                self.expr_to(f.value, x)
+                let v = self.expr(f.value, x);
+                self.lend_mut(v, x)
             } else {
                 if mode == Mode::Mut {
                     self.diags.push(Diag::error("E0205", self.ast.exprs[f.value].span, format!("field `{}` holds a value, not a borrow: remove the `mut`", f.name.sym)));

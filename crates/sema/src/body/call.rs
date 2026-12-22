@@ -343,8 +343,19 @@ impl<'a> Fcx<'a> {
                 self.error(span)
             }
             TyKind::MutRef(x) if p.mode == Mode::Mut && self.s.infer.unify(x, to) => r,
+            _ if p.mode == Mode::Mut => self.lend_mut(r, to),
             _ => self.coerce(r, to),
         }
+    }
+    pub fn lend_mut(&mut self, v: ExprId, to: Ty) -> ExprId {
+        let lent = self.coerce(v, to);
+        if let ExprKind::Coerce(Coercion::StringToStr | Coercion::ToView | Coercion::StrToString | Coercion::SliceToVec, x) = self.body.exprs[lent].kind {
+            let (from, to) = (self.show(self.body.exprs[x].ty), self.show(self.body.exprs[lent].ty));
+            let d = Diag::error("E0208", self.span_of(x), format!("this `{from}` is only viewed as `{to}` here: replacing that view would not change it"));
+            self.diags.push(d.note(format!("a parameter of type `mut {from}` can change it, and a variable that holds a `{to}` can be replaced")));
+            return self.error(self.span_of(x));
+        }
+        lent
     }
     fn argument(&mut self, g: ast::Arg, mode: Mode, to: Ty) -> ExprId {
         match mode {
@@ -356,7 +367,7 @@ impl<'a> Fcx<'a> {
                 let v = self.expr(g.value, to);
                 match self.shallow_ty(v).kind() {
                     TyKind::MutRef(x) if self.s.infer.unify(x, to) => v,
-                    _ => self.coerce(v, to),
+                    _ => self.lend_mut(v, to),
                 }
             }
         }
