@@ -105,9 +105,12 @@ pub fn text_of(bench: &Bench, kind: Kind, seed: u64) -> String {
     }
 }
 
-fn note(all: &mut BTreeMap<String, Group>, seed: u64, signature: &str, detail: &str) {
+fn note(all: &mut BTreeMap<String, Group>, seed: u64, signature: &str, detail: &str, at_once: bool) {
     let g = all.entry(signature.to_owned()).or_default();
     g.times += 1;
+    if g.times == 1 && at_once {
+        println!("seed {seed}: {signature}");
+    }
     if g.failure.is_none() || seed < g.seed {
         g.seed = seed;
         g.failure = Some(Failure { signature: signature.to_owned(), detail: detail.replace("\\n", "\n") });
@@ -128,15 +131,15 @@ fn follow(plan: &Plan, k: u64, tally: &Mutex<Tally>) {
         let mut t = tally.lock().expect("no thread panics");
         match parts[..] {
             ["counts", ..] => t.counts.add(&line.split('\t').skip(1).map(|w| w.parse().unwrap_or(0)).collect::<Vec<_>>()),
-            ["rejected", seed, signature, detail] => note(&mut t.rejected, seed.parse().unwrap_or(0), signature, detail),
-            ["failed", seed, signature, detail] => note(&mut t.failed, seed.parse().unwrap_or(0), signature, detail),
+            ["rejected", seed, signature, detail] => note(&mut t.rejected, seed.parse().unwrap_or(0), signature, detail, plan.kind == Kind::Valid),
+            ["failed", seed, signature, detail] => note(&mut t.failed, seed.parse().unwrap_or(0), signature, detail, true),
             _ => println!("a worker says: {line}"),
         }
     }
     let status = worker.wait().expect("the worker can be waited for");
     if !status.success() {
         println!("a worker ended with {status}");
-        note(&mut tally.lock().expect("no thread panics").failed, plan.from + k, "worker", &status.to_string());
+        note(&mut tally.lock().expect("no thread panics").failed, plan.from + k, "worker", &status.to_string(), true);
     }
 }
 
