@@ -1,0 +1,18 @@
+hello, world 12
+[3, 1.5, three, [true, nothing], 3] 5 3.5 3 -1
+0 fizzbuzz
+5 buzz
+10 buzz
+15 fizzbuzz
+true true false true
+fib 6765
+even true false
+primes below 10000: 1229
+[1, 2, 3, 5, 7, 9.5]
+line 2: index 2 in a list of 2
+line 1: found `)` instead of a value
+line 1: there is no variable `y`
+line 1: calls are nested too deeply
+line 1: division by zero
+there is no function `g`
+line 2: `g` takes 1 arguments, not 2

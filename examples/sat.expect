@@ -1,0 +1,19 @@
+534678912
+672195348
+198342567
+859761423
+426853791
+713924856
+961537284
+287419635
+345286179
+3 queens: Unsatisfiable
+20 queens: Satisfiable
+one queen in each row: true
+pigeons 5       unsatisfiable      155 conflicts     201 decisions      1790 propagations
+pigeons 6       unsatisfiable      638 conflicts     747 decisions      7206 propagations
+pigeons 7       unsatisfiable     3279 conflicts    4010 decisions     39394 propagations
+random 560      satisfiable        359 conflicts     477 decisions     10999 propagations
+random 600      satisfiable        395 conflicts     518 decisions     12560 propagations
+random 640      unsatisfiable     1401 conflicts    1680 decisions     40688 propagations
+planted 5-sat   satisfiable        333 conflicts     430 decisions      4122 propagations

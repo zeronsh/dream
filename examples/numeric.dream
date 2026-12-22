@@ -1,0 +1,465 @@
+use std.rand.Random
+
+const TAU: f64 = 6.283185307179586
+
+struct Complex {
+    re: f64 = 0.0
+    im: f64 = 0.0
+}
+
+impl Complex {
+    @inline
+    fn unit(angle: f64) -> Complex { Complex { re: angle.cos(), im: angle.sin() } }
+    @inline
+    fn conjugate(self) -> Complex { Complex { re: self.re, im: -self.im } }
+    @inline
+    fn scale(self, by: f64) -> Complex { Complex { re: self.re * by, im: self.im * by } }
+    @inline
+    fn norm(self) -> f64 { self.re * self.re + self.im * self.im }
+}
+
+impl Add for Complex { @inline fn add(self, other: Complex) -> Complex { Complex { re: self.re + other.re, im: self.im + other.im } } }
+impl Sub for Complex { @inline fn sub(self, other: Complex) -> Complex { Complex { re: self.re - other.re, im: self.im - other.im } } }
+impl Mul for Complex {
+    @inline
+    fn mul(self, other: Complex) -> Complex {
+        Complex { re: self.re * other.re - self.im * other.im, im: self.re * other.im + self.im * other.re }
+    }
+}
+
+struct Fft {
+    size: usize
+    twiddles: Vec<Complex>
+    swaps: Vec<(u32, u32)>
+}
+
+impl Fft {
+    fn new(size: usize) -> Fft
+        needs Alloc
+    {
+        if !size.is_power_of_two { panic("the size of a transform must be a power of two") }
+        var twiddles: Vec<Complex> = Vec.with_capacity(size)
+        var half = 1
+        while half < size {
+            for k in 0..half { twiddles.push(Complex.unit(-TAU * k as f64 / (2 * half) as f64)) }
+            half *= 2
+        }
+        var swaps: Vec<(u32, u32)> = []
+        let bits = size.trailing_zeros
+        if bits > 0 {
+            for i in 0..size as u32 {
+                let j = i.reverse_bits() >> (32 - bits)
+                if i < j { swaps.push((i, j)) }
+            }
+        }
+        Fft { size, twiddles: move twiddles, swaps: move swaps }
+    }
+    fn forward(self, mut data: [Complex]) {
+        if data.len != self.size { panic("the data does not have the size of the transform") }
+        for (i, j) in self.swaps {
+            let held = data[i as usize]
+            data[i as usize] = data[j as usize]
+            data[j as usize] = held
+        }
+        var half = 1
+        while half < data.len {
+            let factors = self.twiddles[half - 1..2 * half - 1]
+            var start = 0
+            while start + 2 * half <= data.len {
+                butterflies(mut data[start..start + 2 * half], factors)
+                start += 2 * half
+            }
+            half *= 2
+        }
+    }
+    fn inverse(self, mut data: [Complex]) {
+        for mut x in mut data { x = x.conjugate() }
+        self.forward(mut data)
+        let by = 1.0 / data.len as f64
+        for mut x in mut data { x = x.conjugate().scale(by) }
+    }
+}
+
+fn butterflies(mut block: [Complex], factors: [Complex]) {
+    block.split_change(block.len / 2) |mut low, mut high| {
+        for k in 0..min(min(low.len, high.len), factors.len) {
+            let a = low[k]
+            let b = high[k] * factors[k]
+            low[k] = a + b
+            high[k] = a - b
+        }
+    }
+}
+
+fn convolve(a: [f64], b: [f64]) -> Vec<f64>
+    needs Alloc
+{
+    let size = (a.len + b.len).next_power_of_two()
+    let plan = Fft.new(size)
+    let spectrum = |xs: [f64]| {
+        var data: Vec<Complex> = [Complex {}; size]
+        for i in 0..xs.len { data[i].re = xs[i] }
+        plan.forward(mut data)
+        data
+    }
+    var x = spectrum(a)
+    let y = spectrum(b)
+    for i in 0..size { x[i] = x[i] * y[i] }
+    plan.inverse(mut x)
+    x[..a.len + b.len - 1].iter().map(|c| c.re).collect()
+}
+
+fn multiply_digits(a: str, b: str) -> String
+    needs Alloc
+{
+    let digits = |text: str| text.bytes().rev().map(|d| (d - b'0') as f64).collect()
+    var carry = 0u64
+    var out: Vec<u8> = []
+    for x in convolve(digits(a), digits(b)) {
+        carry += x.round() as u64
+        out.push(b'0' + (carry % 10) as u8)
+        carry /= 10
+    }
+    while carry > 0 {
+        out.push(b'0' + (carry % 10) as u8)
+        carry /= 10
+    }
+    while out.len > 1 && out.last() == Some(b'0') { out.pop() }
+    out.reverse()
+    String { bytes: move out }
+}
+
+struct Sparse {
+    rows: usize
+    columns: usize
+    starts: Vec<u32>
+    indices: Vec<u32>
+    values: Vec<f64>
+}
+
+impl Sparse {
+    fn from_entries(rows: usize, columns: usize, move entries: Vec<(u32, u32, f64)>) -> Sparse
+        needs Alloc
+    {
+        var entries = move entries
+        entries.sort_by_key(|e| (e.0, e.1))
+        var m = Sparse { rows, columns, starts: [0; rows + 1], indices: [], values: [] }
+        var last: Option<(u32, u32)> = None
+        for (r, c, v) in entries {
+            if r as usize >= rows || c as usize >= columns { panic("an entry lies outside the matrix") }
+            if last == Some((r, c)) {
+                let end = m.values.len - 1
+                m.values[end] += v
+                continue
+            }
+            last = Some((r, c))
+            m.indices.push(c)
+            m.values.push(v)
+            m.starts[r as usize + 1] += 1
+        }
+        for r in 0..rows { m.starts[r + 1] += m.starts[r] }
+        m
+    }
+    fn laplacian(side: usize) -> Sparse
+        needs Alloc
+    {
+        var entries: Vec<(u32, u32, f64)> = Vec.with_capacity(5 * side * side)
+        let at = |x: usize, y: usize| (y * side + x) as u32
+        for y in 0..side {
+            for x in 0..side {
+                let here = at(x, y)
+                entries.push((here, here, 4.0))
+                if x > 0 { entries.push((here, at(x - 1, y), -1.0)) }
+                if x + 1 < side { entries.push((here, at(x + 1, y), -1.0)) }
+                if y > 0 { entries.push((here, at(x, y - 1), -1.0)) }
+                if y + 1 < side { entries.push((here, at(x, y + 1), -1.0)) }
+            }
+        }
+        Sparse.from_entries(side * side, side * side, move entries)
+    }
+    fn apply(self, x: [f64], mut y: [f64]) {
+        if x.len != self.columns || y.len != self.rows { panic("the vectors do not fit the matrix") }
+        for r in 0..y.len {
+            let from = self.starts[r] as usize
+            let to = self.starts[r + 1] as usize
+            let indices = self.indices[from..to]
+            let values = self.values[from..to]
+            var sum = 0.0
+            for k in 0..min(indices.len, values.len) { sum += values[k] * x[indices[k] as usize] }
+            y[r] = sum
+        }
+    }
+    fn solve(self, b: [f64], tolerance: f64, limit: u32) -> Solution
+        needs Alloc
+    {
+        var x: Vec<f64> = [0.0; b.len]
+        var residual = b.to_vec()
+        var direction = b.to_vec()
+        var image: Vec<f64> = [0.0; b.len]
+        var energy = dot(residual, residual)
+        let goal = energy * tolerance * tolerance
+        var steps = 0
+        while energy > goal && steps < limit {
+            self.apply(direction, mut image)
+            let alpha = energy / dot(direction, image)
+            add_scaled(mut x, alpha, direction)
+            add_scaled(mut residual, -alpha, image)
+            let next = dot(residual, residual)
+            let beta = next / energy
+            energy = next
+            for i in 0..min(direction.len, residual.len) { direction[i] = residual[i] + beta * direction[i] }
+            steps += 1
+        }
+        Solution { x: move x, steps, residual: energy.sqrt() }
+    }
+}
+
+struct Solution {
+    x: Vec<f64>
+    steps: u32
+    residual: f64
+}
+
+fn dot(a: [f64], b: [f64]) -> f64
+    requires a.len == b.len
+{
+    var lanes = [0.0; 4]
+    let whole = a.len / 4
+    for i in 0..whole {
+        for k in 0..4usize { lanes[k] += a[4 * i + k] * b[4 * i + k] }
+    }
+    var sum = lanes[0] + lanes[1] + lanes[2] + lanes[3]
+    for i in 4 * whole..a.len { sum += a[i] * b[i] }
+    sum
+}
+
+fn add_scaled(mut y: [f64], by: f64, x: [f64])
+    requires x.len == y.len
+{
+    for i in 0..y.len { y[i] += by * x[i] }
+}
+
+const DIMENSIONS: usize = 4
+
+type Point = [f64; DIMENSIONS]
+
+fn distance(a: Point, b: Point) -> f64 {
+    var sum = 0.0
+    for k in 0..DIMENSIONS {
+        let d = a[k] - b[k]
+        sum += d * d
+    }
+    sum
+}
+
+struct Clusters {
+    centers: Vec<Point>
+    labels: Vec<u32>
+    rounds: u32
+    spread: f64
+}
+
+fn nearest(centers: [Point], p: Point) -> (u32, f64) {
+    var best = (0u32, f64.INFINITY)
+    for c in 0..centers.len {
+        let d = distance(centers[c], p)
+        if d < best.1 { best = (c as u32, d) }
+    }
+    best
+}
+
+fn seed_centers(points: [Point], count: usize) -> Vec<Point>
+    needs Alloc, Rand
+    requires points.len > 0
+{
+    var centers: Vec<Point> = [points[Rand.below(points.len as u64) as usize]]
+    var distances = points.iter().map(|p| distance(p, centers[0])).collect()
+    while centers.len < count {
+        let total = distances.iter().sum()
+        var target = Rand.float() * total
+        var chosen = points.len - 1
+        for i in 0..distances.len {
+            target -= distances[i]
+            if target <= 0.0 {
+                chosen = i
+                break
+            }
+        }
+        let center = points[chosen]
+        centers.push(center)
+        for i in 0..min(points.len, distances.len) { distances[i] = distances[i].min(distance(points[i], center)) }
+    }
+    centers
+}
+
+fn cluster(points: [Point], count: usize, limit: u32) -> Clusters
+    needs Alloc, Rand
+{
+    if points.len == 0 { panic("there is nothing to cluster") }
+    var result = Clusters { centers: seed_centers(points, count), labels: [u32.MAX; points.len], rounds: 0, spread: 0.0 }
+    while result.rounds < limit {
+        result.rounds += 1
+        var sums: Vec<Point> = [[0.0; DIMENSIONS]; count]
+        var sizes: Vec<u32> = [0; count]
+        var changed = 0
+        result.spread = 0.0
+        for i in 0..min(points.len, result.labels.len) {
+            let (label, d) = nearest(result.centers, points[i])
+            if label != result.labels[i] {
+                result.labels[i] = label
+                changed += 1
+            }
+            result.spread += d
+            sizes[label as usize] += 1
+            for k in 0..DIMENSIONS { sums[label as usize][k] += points[i][k] }
+        }
+        for c in 0..count {
+            if sizes[c] > 0 {
+                for k in 0..DIMENSIONS { result.centers[c][k] = sums[c][k] / sizes[c] as f64 }
+            }
+        }
+        if changed == 0 { break }
+    }
+    result
+}
+
+fn blobs(count: usize, size: usize) -> Vec<Point>
+    needs Alloc, Rand
+{
+    var points: Vec<Point> = Vec.with_capacity(count * size)
+    for _ in 0..count {
+        var center = [0.0; DIMENSIONS]
+        for mut x in mut center { x = Rand.float() * 100.0 }
+        for _ in 0..size {
+            var p = center
+            for mut x in mut p { x += Rand.float() + Rand.float() - 1.0 }
+            points.push(p)
+        }
+    }
+    points
+}
+
+fn show_signal()
+    needs Alloc, Out
+{
+    let size = 256usize
+    let plan = Fft.new(size)
+    var data = (0..size).iter().map(|i| {
+        let t = i as f64 / size as f64
+        Complex { re: 3.0 * (TAU * 5.0 * t).sin() + (TAU * 40.0 * t).cos() + 0.5, im: 0.0 }
+    }).collect()
+    plan.forward(mut data)
+    Out.println("spectrum")
+    for k in 0..size / 2 {
+        let strength = data[k].norm().sqrt() / size as f64
+        if strength > 1e-6 { Out.println("  {k:>3}  {strength:.6}") }
+    }
+}
+
+fn show_solver()
+    needs Alloc, Out
+{
+    let side = 40usize
+    let matrix = Sparse.laplacian(side)
+    let b: Vec<f64> = [1.0; side * side]
+    let s = matrix.solve(b, 1e-10, 1000)
+    Out.println("poisson {side}x{side}: {matrix.values.len} entries, {s.steps} steps, centre {s.x[side * side / 2 + side / 2]:.6}")
+    Out.println("residual is small: {s.residual < 1e-8}")
+}
+
+fn show_clusters()
+    needs Alloc, Out
+{
+    provide Rand = Random.new(12)
+    let points = blobs(6, 500)
+    let c = cluster(points, 6, 50)
+    var sizes = [0u32; 6]
+    for label in c.labels { sizes[label as usize] += 1 }
+    Out.println("k-means: {c.rounds} rounds, spread {c.spread:.3}")
+    sizes.sort()
+    Out.println("sizes {sizes:?}")
+}
+
+fn benchmark(what: str, rounds: u32)
+    needs Alloc, Out
+{
+    match what {
+        "fft" => {
+            let plan = Fft.new(1 << 16)
+            var data = (0..1 << 16usize).iter().map(|i| Complex { re: (i % 17) as f64, im: (i % 5) as f64 }).collect()
+            for _ in 0..rounds {
+                plan.forward(mut data)
+                plan.inverse(mut data)
+            }
+            Out.println("{data[1].re:.9} {data[77].im:.9}")
+        }
+        "sparse" => {
+            let matrix = Sparse.laplacian(300)
+            var x = [1.0; 90000]
+            var y = [0.0; 90000]
+            for _ in 0..rounds {
+                matrix.apply(x, mut y)
+                for i in 0..x.len { x[i] = 0.5 + 0.1 * y[i] }
+            }
+            Out.println("{x[0]:.9} {x[45150]:.9}")
+        }
+        "kmeans" => {
+            provide Rand = Random.new(5)
+            let points = blobs(16, 4000)
+            for _ in 0..rounds {
+                provide Alloc = Arena(1.mib)
+                let c = cluster(points, 16, 20)
+                Out.println("{c.rounds} {c.spread:.6}")
+            }
+        }
+        _ => Out.println("no benchmark is called {what}")
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    if args is [_, what, rounds] { return benchmark(what, rounds.to_u32() else { 1 }) }
+    show_signal()
+    Out.println(multiply_digits("123456789012345678901234567890", "987654321098765432109876543210"))
+    show_solver()
+    show_clusters()
+}
+
+test "a transform and its inverse cancel" {
+    for bits in 0..11u32 {
+        let size = 1usize << bits
+        let original = (0..size).iter().map(|i| Complex { re: (i * i % 31) as f64, im: (i % 7) as f64 }).collect()
+        var data = original.clone()
+        let plan = Fft.new(size)
+        plan.forward(mut data)
+        plan.inverse(mut data)
+        expect (0..size).iter().all(|i| (data[i] - original[i]).norm() < 1e-18)
+    }
+}
+
+test "products" {
+    expect multiply_digits("0", "0") == "0"
+    expect multiply_digits("99999", "99999") == "9999800001"
+    let a = 12345678901u64
+    let b = 98765u64
+    expect multiply_digits("{a}", "{b}") == "{a * b}"
+}
+
+test "duplicate entries are added" {
+    let m = Sparse.from_entries(2, 3, [(1, 2, 1.0), (0, 0, 2.0), (1, 2, 0.5), (1, 0, 4.0)])
+    var y = [0.0, 0.0]
+    m.apply([1.0, 10.0, 100.0], mut y)
+    expect y == [2.0, 154.0]
+    expect m.starts == [0, 1, 3]
+}
+
+test "separate blobs are found" {
+    provide Rand = Random.new(2)
+    let points = blobs(4, 50)
+    let c = cluster(points, 4, 100)
+    for group in 0..4usize {
+        let first = c.labels[group * 50]
+        expect c.labels[group * 50..group * 50 + 50].iter().all(|l| l == first)
+    }
+}

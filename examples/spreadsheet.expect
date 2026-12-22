@@ -1,0 +1,29 @@
+         A          B          C          D          E     
+   1 Item       Price      Count      Total      Note      
+   2 Paper          4.5000         12         54 check     
+   3 Ink           23.7500          3    71.2500 check     
+   4 Pens           0.8000         40         32 fine      
+   5 Sum                           55   157.2500           
+   6 Tax            0.1900               29.8800           
+   7 Due                                187.1300    71.2500
+   8 Largest                             71.2500           
+E6: expected `,` or `)` at character 10
+         A          B          C          D          E     
+   1 Item       Price      Count      Total      Note      
+   2 Paper          4.5000         12         54 check     
+   3 Ink        #CYCLE              3 #CYCLE     #CYCLE    
+   4 Pens           0.8000         40         32 fine      
+   5 Sum                   #CYCLE     #CYCLE     #DIV/0    
+   6 Tax            0.1900            #CYCLE               
+   7 Due                              #CYCLE     #CYCLE    
+   8 Largest                          #CYCLE     #DIV/0    
+         A          B          C          D          E     
+   1 Item       Price      Count      Total      Note      
+   2 Paper          4.5000         12         54 check     
+   3 Ink                20          3         60 check     
+   4 Pens           0.8000         40         32 fine      
+   5 Sum                            9        146 TRUE      
+   6 Tax            0.1900               27.7400           
+   7 Due                                173.7400         60
+   8 Largest                                  60     4.5000
+2584

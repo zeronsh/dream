@@ -1,0 +1,31 @@
+r . . . k . . r
+p . p p q p b .
+b n . . p n p .
+. . . P N . . .
+. p . . P . . .
+. . N . . Q . p
+P P P B B P P P
+R . . . K . . R
+start       1        20 ok
+start       2       400 ok
+start       3      8902 ok
+kiwipete    1        48 ok
+kiwipete    2      2039 ok
+kiwipete    3     97862 ok
+endgame     1        14 ok
+endgame     2       191 ok
+endgame     3      2812 ok
+promotions  1         6 ok
+promotions  2       264 ok
+promotions  3      9467 ok
+tactics     1        44 ok
+tactics     2      1486 ok
+tactics     3     62379 ok
+middlegame  1        46 ok
+middlegame  2      2079 ok
+middlegame  3     89890 ok
+mate in two     d5f6 mate in 2, depth 2, 667 nodes
+mate in three   f8c5 mate in 3, depth 4, 16418 nodes
+two pieces      h1h4 score -145, depth 6, 24572 nodes
+opening         b1c3 score 0, depth 6, 86013 nodes
+race            a1a2 score 130, depth 6, 599 nodes

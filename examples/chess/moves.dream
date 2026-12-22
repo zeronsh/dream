@@ -1,0 +1,237 @@
+use std.rand.Random
+use board.{Color, Kind, Move, NO_MOVE, Piece, Position, START, bit, squares}
+use board.Piece.{Bishop, King, Knight, Pawn, Queen, Rook}
+use board.Color.{Black, White}
+use board.Kind.{Castle, DoubleStep, EnPassant, Plain, Promote}
+
+const FILE_A: u64 = 0x0101010101010101
+const FILE_H: u64 = 0x8080808080808080
+const RANK_1: u64 = 0xff
+
+comptime fn leaps(steps: [(i32, i32)]) -> [u64; 64] {
+    var table = [0u64; 64]
+    for square in 0..64i32 {
+        for (dx, dy) in steps {
+            let x = square % 8 + dx
+            let y = square / 8 + dy
+            if x >= 0 && x < 8 && y >= 0 && y < 8 { table[square as usize] = table[square as usize] | 1u64 << (y * 8 + x) as u32 }
+        }
+    }
+    table
+}
+
+comptime fn lines(dx: i32, dy: i32) -> [u64; 64] {
+    var table = [0u64; 64]
+    for square in 0..64i32 {
+        for side in [-1i32, 1] {
+            var x = square % 8 + dx * side
+            var y = square / 8 + dy * side
+            while x >= 0 && x < 8 && y >= 0 && y < 8 {
+                table[square as usize] = table[square as usize] | 1u64 << (y * 8 + x) as u32
+                x += dx * side
+                y += dy * side
+            }
+        }
+    }
+    table
+}
+
+const KNIGHT: [u64; 64] = comptime leaps([(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)])
+const KING: [u64; 64] = comptime leaps([(1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1), (0, 1)])
+const PAWN: [[u64; 64]; 2] = [comptime leaps([(-1, 1), (1, 1)]), comptime leaps([(-1, -1), (1, -1)])]
+const FILES: [u64; 64] = comptime lines(0, 1)
+const RANKS: [u64; 64] = comptime lines(1, 0)
+const RISING: [u64; 64] = comptime lines(1, 1)
+const FALLING: [u64; 64] = comptime lines(1, -1)
+
+@inline
+fn along(square: u8, occupied: u64, line: u64) -> u64
+    requires square < 64
+{
+    let blockers = occupied & line
+    let forward = blockers -% bit(square) *% 2
+    let backward = (blockers.swap_bytes() -% bit(square).swap_bytes() *% 2).swap_bytes()
+    (forward ^ backward) & line
+}
+
+@inline
+fn along_rank(square: u8, occupied: u64) -> u64
+    requires square < 64
+{
+    let line = RANKS[square as usize]
+    let blockers = occupied & line
+    let forward = blockers -% bit(square) *% 2
+    let backward = (blockers.reverse_bits() -% bit(square).reverse_bits() *% 2).reverse_bits()
+    (forward ^ backward) & line
+}
+
+@inline
+pub fn bishop_reach(square: u8, occupied: u64) -> u64
+    requires square < 64
+{
+    along(square, occupied, RISING[square as usize]) | along(square, occupied, FALLING[square as usize])
+}
+
+@inline
+pub fn rook_reach(square: u8, occupied: u64) -> u64
+    requires square < 64
+{
+    along(square, occupied, FILES[square as usize]) | along_rank(square, occupied)
+}
+
+pub fn reach(piece: Piece, square: u8, occupied: u64) -> u64
+    requires square < 64
+{
+    match piece {
+        Knight => KNIGHT[square as usize]
+        Bishop => bishop_reach(square, occupied)
+        Rook => rook_reach(square, occupied)
+        Queen => bishop_reach(square, occupied) | rook_reach(square, occupied)
+        King => KING[square as usize]
+        Pawn => 0
+    }
+}
+
+pub const MOST_MOVES: usize = 256
+
+pub struct MoveList {
+    pub items: [Move; MOST_MOVES]
+    pub len: usize
+}
+
+impl MoveList {
+    pub fn new() -> MoveList { MoveList { items: [NO_MOVE; MOST_MOVES], len: 0 } }
+    @inline
+    fn add(mut self, from: u8, to: u8, kind: Kind) {
+        if self.len < MOST_MOVES {
+            self.items[self.len] = Move { from, to, kind }
+            self.len += 1
+        }
+    }
+    pub fn moves(self) -> [Move] { self.items[..min(self.len, MOST_MOVES)] }
+}
+
+pub fn is_attacked(p: Position, square: u8, by: Color) -> bool
+    requires square < 64
+{
+    let at = square as usize
+    if PAWN[by.other().index][at] & p.of(by, Pawn) != 0 { return true }
+    if KNIGHT[at] & p.of(by, Knight) != 0 { return true }
+    if KING[at] & p.of(by, King) != 0 { return true }
+    let queens = p.of(by, Queen)
+    let occupied = p.occupied()
+    if bishop_reach(square, occupied) & (p.of(by, Bishop) | queens) != 0 { return true }
+    rook_reach(square, occupied) & (p.of(by, Rook) | queens) != 0
+}
+
+pub fn in_check(p: Position) -> bool { is_attacked(p, p.king(p.turn), p.turn.other()) }
+
+pub fn is_legal_after(next: Position) -> bool { !is_attacked(next, next.king(next.turn.other()), next.turn) }
+
+fn add_pawn_moves(mut list: MoveList, targets: u64, back: i32, kind: Kind) {
+    for to in squares(targets) {
+        let from = (to as i32 - back) as u8
+        if to < 8 || to >= 56 {
+            for piece in [Queen, Knight, Rook, Bishop] { list.add(from, to, Promote(piece)) }
+        } else {
+            list.add(from, to, kind)
+        }
+    }
+}
+
+fn pawn_moves(p: Position, mut list: MoveList, captures_only: bool) {
+    let us = p.turn
+    let pawns = p.of(us, Pawn)
+    let empty = ~p.occupied()
+    let enemies = p.colors[us.other().index]
+    let (left, right, ahead) = match us {
+        White => ((pawns & ~FILE_A) << 7, (pawns & ~FILE_H) << 9, pawns << 8 & empty)
+        Black => ((pawns & ~FILE_A) >> 9, (pawns & ~FILE_H) >> 7, pawns >> 8 & empty)
+    }
+    let up = if us is White { 8 } else { -8 }
+    add_pawn_moves(mut list, left & enemies, up - 1, Plain)
+    add_pawn_moves(mut list, right & enemies, up + 1, Plain)
+    if p.passed < 64 {
+        for from in squares(PAWN[us.other().index][p.passed as usize] & pawns) { list.add(from, p.passed, EnPassant) }
+    }
+    if captures_only {
+        add_pawn_moves(mut list, ahead & (RANK_1 | RANK_1 << 56), up, Plain)
+        return
+    }
+    add_pawn_moves(mut list, ahead, up, Plain)
+    let twice = match us {
+        White => (ahead & RANK_1 << 16) << 8 & empty
+        Black => (ahead & RANK_1 << 40) >> 8 & empty
+    }
+    add_pawn_moves(mut list, twice, 2 * up, DoubleStep)
+}
+
+fn castling_moves(p: Position, mut list: MoveList) {
+    let us = p.turn
+    let rights = p.castling >> 2 * us.index
+    if rights & 3 == 0 { return }
+    let home = if us is White { 4u8 } else { 60 }
+    let occupied = p.occupied() >> (home - 4)
+    let safe = |square: u8| square < 64 && !is_attacked(p, square, us.other())
+    if rights & 1 != 0 && occupied & 0x60 == 0 && safe(home) && safe(home + 1) { list.add(home, home + 2, Castle) }
+    if rights & 2 != 0 && occupied & 0x0e == 0 && safe(home) && safe(home - 1) { list.add(home, home - 2, Castle) }
+}
+
+pub fn generate(p: Position, mut list: MoveList, captures_only: bool) {
+    let us = p.turn
+    let own = p.colors[us.index]
+    let targets = if captures_only { p.colors[us.other().index] } else { ~own }
+    pawn_moves(p, mut list, captures_only)
+    let occupied = p.occupied()
+    for piece in [Knight, Bishop, Rook, Queen, King] {
+        for from in squares(p.of(us, piece)) {
+            if from >= 64 { continue }
+            for to in squares(reach(piece, from, occupied) & targets) { list.add(from, to, Plain) }
+        }
+    }
+    if !captures_only { castling_moves(p, mut list) }
+}
+
+pub fn perft(p: Position, depth: u32) -> u64 {
+    if depth == 0 { return 1 }
+    var list = MoveList.new()
+    generate(p, mut list, false)
+    var total = 0
+    for m in list.moves() {
+        let next = p.play(m)
+        if is_legal_after(next) { total += perft(next, depth - 1) }
+    }
+    total
+}
+
+fn slow_reach(square: u8, occupied: u64, directions: [(i32, i32)]) -> u64 {
+    var set = 0u64
+    for (dx, dy) in directions {
+        var x = square as i32 % 8 + dx
+        var y = square as i32 / 8 + dy
+        while x >= 0 && x < 8 && y >= 0 && y < 8 {
+            let b = 1u64 << (y * 8 + x) as u32
+            set = set | b
+            if occupied & b != 0 { break }
+            x += dx
+            y += dy
+        }
+    }
+    set
+}
+
+test "sliding pieces" {
+    provide Rand = Random.new(8)
+    for _ in 0..2000 {
+        let occupied = Rand.next() & Rand.next()
+        let square = Rand.below(64) as u8
+        expect bishop_reach(square, occupied) == slow_reach(square, occupied, [(1, 1), (1, -1), (-1, 1), (-1, -1)])
+        expect rook_reach(square, occupied) == slow_reach(square, occupied, [(1, 0), (-1, 0), (0, 1), (0, -1)])
+    }
+}
+
+test "move counts" {
+    expect perft(Position.parse(START)?, 3) == 8902
+    expect perft(Position.parse("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1")?, 2) == 2039
+    expect perft(Position.parse("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1")?, 4) == 43238
+}

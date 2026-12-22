@@ -1,0 +1,242 @@
+use board.{Color, Move, NO_MOVE, PIECES, Piece, Position, squares}
+use board.Piece.{Bishop, Pawn, Queen, Rook}
+use board.Color.{Black, White}
+use board.Kind.Promote
+use moves.{MoveList, generate, in_check, is_legal_after, reach}
+
+pub const MATE: i32 = 30000
+const INFINITY: i32 = 32000
+const DEEPEST: usize = 64
+const VALUES: [i32; 6] = [100, 320, 330, 500, 950, 0]
+
+comptime fn centre_tables() -> [[i32; 64]; 6] {
+    let pull: [i32; 6] = [2, 8, 5, 1, 2, -8]
+    let advance: [i32; 6] = [6, 2, 1, 2, 0, -6]
+    var tables = [[0i32; 64]; 6]
+    for piece in 0..6usize {
+        for square in 0..64usize {
+            let x = square as i32 % 8
+            let y = square as i32 / 8
+            let from_centre = (2 * x - 7).abs() + (2 * y - 7).abs()
+            tables[piece][square] = pull[piece] * (8 - from_centre) / 2 + advance[piece] * (y - 1)
+        }
+    }
+    tables
+}
+
+const PLACES: [[i32; 64]; 6] = comptime centre_tables()
+
+@derive(Eq, Debug)
+enum Limit {
+    Exact
+    AtLeast
+    AtMost
+}
+
+struct Entry {
+    key: u64
+    best: Move
+    score: i16
+    depth: i8
+    limit: Limit
+}
+
+pub struct Searcher {
+    table: Vec<Entry>
+    killers: [Move; DEEPEST]
+    history: [[u32; 64]; 6]
+    path: Vec<u64>
+    pub nodes: u64
+}
+
+pub struct Outcome {
+    pub best: Move
+    pub score: i32
+    pub depth: i32
+}
+
+pub fn evaluate(p: Position) -> i32 {
+    var score = 0
+    let occupied = p.occupied()
+    for (color, sign, flip) in [(White, 1i32, 0u8), (Black, -1, 56)] {
+        var side = 0
+        for piece in PIECES {
+            let set = p.of(color, piece)
+            side += VALUES[piece.index] * set.count_ones as i32
+            for square in squares(set) {
+                if square >= 64 { continue }
+                side += PLACES[piece.index][(square ^ flip) as usize]
+                if piece is Bishop | Rook | Queen { side += 2 * reach(piece, square, occupied).count_ones as i32 }
+            }
+        }
+        if p.of(color, Bishop).count_ones >= 2 { side += 30 }
+        score += sign * side
+    }
+    if p.turn is White { score } else { -score }
+}
+
+fn to_table(score: i32, ply: usize) -> i16 {
+    let s = if score > MATE - 1000 { score + ply as i32 } else if score < 1000 - MATE { score - ply as i32 } else { score }
+    s as i16
+}
+
+fn from_table(score: i16, ply: usize) -> i32 {
+    let s = score as i32
+    if s > MATE - 1000 { s - ply as i32 } else if s < 1000 - MATE { s + ply as i32 } else { s }
+}
+
+impl Searcher {
+    pub fn new(bits: u32) -> Searcher
+        needs Alloc
+    {
+        let empty = Entry { key: 0, best: NO_MOVE, score: 0, depth: -1, limit: Exact }
+        Searcher { table: [empty; 1 << bits], killers: [NO_MOVE; DEEPEST], history: [[0; 64]; 6], path: [], nodes: 0 }
+    }
+
+    fn slot(self, key: u64) -> usize { (key & (self.table.len - 1) as u64) as usize }
+
+    fn rank(self, p: Position, m: Move, hinted: Move, ply: usize) -> u32 {
+        if m == hinted { return 4_000_000_000 }
+        let moved = p.board[(m.from & 63) as usize].or(Pawn)
+        if p.board[(m.to & 63) as usize] is Some(taken) {
+            return 3_000_000_000 + (VALUES[taken.index] * 10 - VALUES[moved.index] / 10) as u32
+        }
+        if m.kind is Promote(piece) { return 2_900_000_000 + VALUES[piece.index] as u32 }
+        if m == self.killers[ply] { return 2_800_000_000 }
+        min(self.history[moved.index][(m.to & 63) as usize], 2_700_000_000)
+    }
+
+    fn order(self, p: Position, mut list: MoveList, hinted: Move, ply: usize) {
+        var ranks = [0u32; 256]
+        let n = min(list.len, 256)
+        for i in 0..n {
+            let m = list.items[i]
+            let r = self.rank(p, m, hinted, ply)
+            var j = i
+            while j > 0 && ranks[j - 1] < r
+                invariant j <= i
+            {
+                ranks[j] = ranks[j - 1]
+                list.items[j] = list.items[j - 1]
+                j -= 1
+            }
+            ranks[j] = r
+            list.items[j] = m
+        }
+    }
+
+    fn settle(mut self, p: Position, floor: i32, ceiling: i32, ply: usize) -> i32 {
+        self.nodes += 1
+        let quiet = evaluate(p)
+        if quiet >= ceiling || ply >= DEEPEST - 1 { return quiet }
+        var alpha = max(floor, quiet)
+        var best = quiet
+        var list = MoveList.new()
+        generate(p, mut list, true)
+        self.order(p, mut list, NO_MOVE, min(ply, DEEPEST - 1))
+        for m in list.moves() {
+            if p.board[(m.to & 63) as usize] is Some(taken) && quiet + VALUES[taken.index] + 200 < alpha { continue }
+            let next = p.play(m)
+            if !is_legal_after(next) { continue }
+            let score = -self.settle(next, -ceiling, -alpha, ply + 1)
+            if score > best {
+                best = score
+                alpha = max(alpha, score)
+                if score >= ceiling { break }
+            }
+        }
+        best
+    }
+
+    fn negamax(mut self, p: Position, depth: i32, floor: i32, ceiling: i32, ply: usize) -> i32
+        needs Alloc
+    {
+        if ply > 0 && (p.quiet_plies >= 100 || self.path.contains(p.key)) { return 0 }
+        let checked = in_check(p)
+        let remaining = if checked { depth + 1 } else { depth }
+        if remaining <= 0 || ply >= DEEPEST - 1 { return self.settle(p, floor, ceiling, ply) }
+        self.nodes += 1
+        let slot = self.slot(p.key)
+        let known = self.table[slot]
+        let hinted = if known.key == p.key { known.best } else { NO_MOVE }
+        if known.key == p.key && known.depth as i32 >= remaining && ply > 0 {
+            let score = from_table(known.score, ply)
+            let usable = match known.limit {
+                Exact => true
+                AtLeast => score >= ceiling
+                AtMost => score <= floor
+            }
+            if usable { return score }
+        }
+        self.path.push(p.key)
+        defer self.path.pop()
+        if !checked && remaining >= 3 && ply > 0 && p.occupied() != p.pieces[0] | p.pieces[5] && evaluate(p) >= ceiling {
+            let score = -self.negamax(p.pass(), remaining - 3, -ceiling, 1 - ceiling, ply + 1)
+            if score >= ceiling { return ceiling }
+        }
+        var list = MoveList.new()
+        generate(p, mut list, false)
+        self.order(p, mut list, hinted, ply)
+        var alpha = floor
+        var best = -INFINITY
+        var choice = NO_MOVE
+        var tried = 0
+        for m in list.moves() {
+            let next = p.play(m)
+            if !is_legal_after(next) { continue }
+            tried += 1
+            let quiet = p.board[(m.to & 63) as usize].is_none && !(m.kind is Promote(_))
+            var score = 0
+            if tried == 1 {
+                score = -self.negamax(next, remaining - 1, -ceiling, -alpha, ply + 1)
+            } else {
+                let less = if quiet && tried > 4 && remaining >= 3 && !checked { 2 } else { 1 }
+                score = -self.negamax(next, remaining - less, -alpha - 1, -alpha, ply + 1)
+                if score > alpha && (less > 1 || score < ceiling) { score = -self.negamax(next, remaining - 1, -ceiling, -alpha, ply + 1) }
+            }
+            if score > best {
+                best = score
+                choice = m
+            }
+            alpha = max(alpha, score)
+            if alpha >= ceiling {
+                if quiet {
+                    self.killers[ply] = m
+                    let moved = p.board[(m.from & 63) as usize].or(Pawn)
+                    self.history[moved.index][(m.to & 63) as usize] +|= (remaining * remaining) as u32
+                }
+                break
+            }
+        }
+        if tried == 0 { return if checked { ply as i32 - MATE } else { 0 } }
+        let limit: Limit = if best >= ceiling { AtLeast } else if best > floor { Exact } else { AtMost }
+        self.table[slot] = Entry { key: p.key, best: choice, score: to_table(best, ply), depth: remaining as i8, limit }
+        best
+    }
+
+    pub fn think(mut self, p: Position, deepest: i32, most_nodes: u64) -> Outcome
+        needs Alloc
+    {
+        var outcome = Outcome { best: NO_MOVE, score: 0, depth: 0 }
+        for depth in 1..=deepest {
+            let score = self.negamax(p, depth, -INFINITY, INFINITY, 0)
+            outcome = Outcome { best: self.table[self.slot(p.key)].best, score, depth }
+            if score.abs() > MATE - 1000 || self.nodes >= most_nodes { break }
+        }
+        outcome
+    }
+}
+
+test "the evaluation does not depend on the side" {
+    let white = Position.parse("r3k3/8/8/3n4/8/2P5/8/4K2R w - - 0 1")?
+    let black = Position.parse("4k2r/8/2p5/8/3N4/8/8/R3K3 b - - 0 1")?
+    expect evaluate(white) == evaluate(black)
+}
+
+test "mates are found" {
+    for (fen, moves) in [("6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1", 1i32), ("kbK5/pp6/1P6/8/8/8/8/R7 w - - 0 1", 3), ("8/8/8/8/8/2k5/1q6/K7 w - - 0 1", 0)] {
+        var s = Searcher.new(14)
+        let outcome = s.think(Position.parse(fen)?, 8, 1_000_000)
+        expect outcome.score == if moves == 0 { -MATE } else { MATE - moves }
+    }
+}

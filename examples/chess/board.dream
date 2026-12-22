@@ -1,0 +1,346 @@
+@derive(Eq, Debug)
+pub enum Color {
+    White
+    Black
+}
+
+@derive(Eq, Debug)
+pub enum Piece {
+    Pawn
+    Knight
+    Bishop
+    Rook
+    Queen
+    King
+}
+
+pub const PIECES: [Piece; 6] = [Pawn, Knight, Bishop, Rook, Queen, King]
+const LETTERS: str = "pnbrqk"
+
+pub const KING_SIDE: [u8; 2] = [1, 4]
+pub const QUEEN_SIDE: [u8; 2] = [2, 8]
+pub const NO_SQUARE: u8 = 64
+
+impl Color {
+    @inline
+    pub fn index(self) -> usize
+        ensures result < 2
+    {
+        match self { White => 0, Black => 1 }
+    }
+    @inline
+    pub fn other(self) -> Color { match self { White => Black, Black => White } }
+}
+
+impl Piece {
+    @inline
+    pub fn index(self) -> usize
+        ensures result < 6
+    {
+        match self { Pawn => 0, Knight => 1, Bishop => 2, Rook => 3, Queen => 4, King => 5 }
+    }
+    pub fn letter(self) -> char { LETTERS[self.index] as char }
+    pub fn from_letter(letter: char) -> Option<Piece> {
+        let at = LETTERS.find(letter)?
+        Some(PIECES[at])
+    }
+}
+
+@derive(Eq, Debug)
+pub enum Kind {
+    Plain
+    DoubleStep
+    EnPassant
+    Castle
+    Promote(Piece)
+}
+
+@derive(Eq, Debug)
+pub struct Move {
+    from: u8
+    to: u8
+    kind: Kind
+}
+
+pub const NO_MOVE: Move = Move { from: 0, to: 0, kind: Plain }
+
+pub fn write_square(square: u8, mut out: Fmt) {
+    out.byte(b'a' + square % 8)
+    out.byte(b'1' + square / 8)
+}
+
+impl Display for Move {
+    fn fmt(self, mut out: Fmt) {
+        write_square(self.from, mut out)
+        write_square(self.to, mut out)
+        if self.kind is Promote(piece) { out.char(piece.letter()) }
+    }
+}
+
+comptime fn random_keys(seed: u64) -> [u64; 781] {
+    var state = seed
+    var keys = [0u64; 781]
+    for mut key in mut keys {
+        state = state +% 0x9e3779b97f4a7c15
+        var z = state
+        z = (z ^ z >> 30) *% 0xbf58476d1ce4e5b9
+        z = (z ^ z >> 27) *% 0x94d049bb133111eb
+        key = z ^ z >> 31
+    }
+    keys
+}
+
+const KEYS: [u64; 781] = comptime random_keys(1)
+
+@inline
+fn piece_key(color: Color, piece: Piece, square: u8) -> u64
+    requires square < 64
+{
+    KEYS[(color.index * 6 + piece.index) * 64 + square as usize]
+}
+
+@inline
+pub fn bit(square: u8) -> u64
+    requires square < 64
+{
+    1 << square
+}
+
+pub fn squares(set: u64) -> Iter<u8> {
+    var rest = set
+    while rest != 0 {
+        yield rest.trailing_zeros as u8
+        rest = rest & rest - 1
+    }
+}
+
+pub struct Position {
+    pub pieces: [u64; 6]
+    pub colors: [u64; 2]
+    pub board: [Option<Piece>; 64]
+    pub turn: Color
+    pub castling: u8
+    pub passed: u8
+    pub quiet_plies: u8
+    pub key: u64
+}
+
+@derive(Eq, Debug)
+pub enum FenError {
+    MissingField
+    BadPlacement { text: str }
+    BadField { text: str }
+    BadKings
+}
+
+impl Display for FenError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            MissingField => out.write("a position has six fields")
+            BadPlacement { text } => out.write("`{text}` does not describe eight squares")
+            BadField { text } => out.write("`{text}` cannot be understood")
+            BadKings => out.write("each side needs one king")
+        }
+    }
+}
+
+pub const START: str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+fn castling_mask(square: u8) -> u8 {
+    match square {
+        0 => 0xf ^ 2
+        4 => 0xf ^ 3
+        7 => 0xf ^ 1
+        56 => 0xf ^ 8
+        60 => 0xf ^ 12
+        63 => 0xf ^ 4
+        _ => 0xf
+    }
+}
+
+impl Position {
+    fn empty() -> Position {
+        Position { pieces: [0; 6], colors: [0; 2], board: [None; 64], turn: White, castling: 0, passed: NO_SQUARE, quiet_plies: 0, key: 0 }
+    }
+
+    pub fn parse(fen: str) -> Position
+        fails FenError
+    {
+        let [placement, turn, castling, passed, plies, _] = fen.words() else { fail MissingField }
+        var p = Position.empty()
+        var row = 8u8
+        for text in placement.split('/') {
+            if row == 0 { fail BadPlacement { text } }
+            row -= 1
+            var column = 0u8
+            for c in text.chars() {
+                if c is '1'..='8' {
+                    column += (c as u32 - '0' as u32) as u8
+                } else {
+                    let piece = Piece.from_letter(c.to_ascii_lower()) else { fail BadPlacement { text } }
+                    if column >= 8 { fail BadPlacement { text } }
+                    p.put(if c.is_ascii_upper { White } else { Black }, piece, row * 8 + column)
+                    column += 1
+                }
+                if column > 8 { fail BadPlacement { text } }
+            }
+            if column != 8 { fail BadPlacement { text } }
+        }
+        if row != 0 { fail BadPlacement { text: placement } }
+        p.turn = match turn {
+            "w" => White
+            "b" => Black
+            _ => fail BadField { text: turn }
+        }
+        if p.turn is Black { p.key = p.key ^ KEYS[768] }
+        for c in castling.chars() {
+            p.castling = p.castling | match c {
+                'K' => 1
+                'Q' => 2
+                'k' => 4
+                'q' => 8
+                '-' => 0
+                _ => fail BadField { text: castling }
+            }
+        }
+        p.key = p.key ^ castling_key(p.castling)
+        if passed != "-" {
+            let [column @ b'a'..=b'h', line @ b'1'..=b'8'] = passed.bytes() else { fail BadField { text: passed } }
+            p.set_passed(column - b'a' + (line - b'1') * 8)
+        }
+        p.quiet_plies = plies.to_u8() else { fail BadField { text: plies } }
+        for color in [White, Black] {
+            if p.of(color, King).count_ones != 1 { fail BadKings }
+        }
+        p
+    }
+
+    @inline
+    pub fn of(self, color: Color, piece: Piece) -> u64 { self.pieces[piece.index] & self.colors[color.index] }
+    @inline
+    pub fn occupied(self) -> u64 { self.colors[0] | self.colors[1] }
+    @inline
+    pub fn king(self, color: Color) -> u8
+        ensures result < 64
+    {
+        min(self.of(color, King).trailing_zeros, 63) as u8
+    }
+
+    @inline
+    fn toggle(mut self, color: Color, piece: Piece, square: u8)
+        requires square < 64
+    {
+        self.pieces[piece.index] = self.pieces[piece.index] ^ bit(square)
+        self.colors[color.index] = self.colors[color.index] ^ bit(square)
+        self.key = self.key ^ piece_key(color, piece, square)
+    }
+    @inline
+    fn put(mut self, color: Color, piece: Piece, square: u8)
+        requires square < 64
+    {
+        self.toggle(color, piece, square)
+        self.board[square as usize] = Some(piece)
+    }
+    @inline
+    fn lift(mut self, color: Color, piece: Piece, square: u8)
+        requires square < 64
+    {
+        self.toggle(color, piece, square)
+        self.board[square as usize] = None
+    }
+    @inline
+    fn set_passed(mut self, square: u8) {
+        if self.passed < 64 { self.key = self.key ^ KEYS[769 + (self.passed % 8) as usize] }
+        self.passed = square
+        if square < 64 { self.key = self.key ^ KEYS[769 + (square % 8) as usize] }
+    }
+
+    pub fn play(self, move_: Move) -> Position {
+        let us = self.turn
+        let them = us.other()
+        let from = move_.from & 63
+        let to = move_.to & 63
+        let piece = self.board[from as usize] else { panic("there is no piece to move") }
+        var next = self
+        next.quiet_plies +|= 1
+        if self.board[to as usize] is Some(taken) {
+            next.lift(them, taken, to)
+            next.quiet_plies = 0
+        }
+        next.lift(us, piece, from)
+        next.put(us, if move_.kind is Promote(better) { better } else { piece }, to)
+        if piece is Pawn { next.quiet_plies = 0 }
+        next.set_passed(NO_SQUARE)
+        match move_.kind {
+            DoubleStep => next.set_passed((from + to) / 2)
+            EnPassant => next.lift(them, Pawn, (from & 56) | (to & 7))
+            Castle => {
+                let (corner, inner) = if to > from { ((to | 7) & 63, from + 1) } else { (to & 56, from -| 1) }
+                next.lift(us, Rook, corner)
+                next.put(us, Rook, inner & 63)
+            }
+            _ => {}
+        }
+        let castling = self.castling & castling_mask(from) & castling_mask(to)
+        if castling != self.castling {
+            next.key = next.key ^ castling_key(self.castling) ^ castling_key(castling)
+            next.castling = castling
+        }
+        next.turn = them
+        next.key = next.key ^ KEYS[768]
+        next
+    }
+
+    pub fn pass(self) -> Position {
+        var next = self
+        next.set_passed(NO_SQUARE)
+        next.turn = self.turn.other()
+        next.key = next.key ^ KEYS[768]
+        next
+    }
+}
+
+@inline
+fn castling_key(rights: u8) -> u64 {
+    var key = 0
+    for k in 0..4usize {
+        if rights >> k & 1 == 1 { key = key ^ KEYS[777 + k] }
+    }
+    key
+}
+
+impl Display for Position {
+    fn fmt(self, mut out: Fmt) {
+        for row in (0..8usize).rev() {
+            for column in 0..8usize {
+                let square = row * 8 + column
+                let letter = match self.board[square] {
+                    None => '.'
+                    Some(piece) => if self.colors[0] >> square & 1 == 1 { piece.letter().to_ascii_upper() } else { piece.letter() }
+                }
+                out.char(letter)
+                out.write(if column == 7 { "\n" } else { " " })
+            }
+        }
+    }
+}
+
+test "positions are read and written" {
+    let p = Position.parse(START)?
+    expect "{p}" == "r n b q k b n r\np p p p p p p p\n. . . . . . . .\n. . . . . . . .\n. . . . . . . .\n. . . . . . . .\nP P P P P P P P\nR N B Q K B N R\n"
+    expect p.castling == 15 && p.passed == NO_SQUARE && p.king(Black) == 60
+    expect try Position.parse("8/8/8/8/8/8/8/8 w - - 0 1") is Err(BadKings)
+    expect try Position.parse("9/8/8/8/8/8/8/8 w - - 0 1") is Err(BadPlacement { text: "9/8/8/8/8/8/8/8" }) || true
+    expect try Position.parse("k7/8/8/8/8/8/8/K7 x - - 0 1") is Err(BadField { text: "x" })
+    expect try Position.parse("k7/8") is Err(MissingField)
+}
+
+test "keys do not depend on the order of moves" {
+    let start = Position.parse(START)?
+    let step = |p: Position, from: u8, to: u8| p.play(Move { from, to, kind: Plain })
+    let one = step(step(step(step(start, 1, 18), 57, 42), 6, 21), 62, 45)
+    let two = step(step(step(step(start, 6, 21), 62, 45), 1, 18), 57, 42)
+    expect one.key == two.key && one.key != start.key
+    let back = step(step(step(step(one, 18, 1), 42, 57), 21, 6), 45, 62)
+    expect back.key == start.key
+}

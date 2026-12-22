@@ -1,0 +1,1190 @@
+use std.os.IoError
+
+const REGISTERS: usize = 256
+const STACK_SLOTS: usize = 65536
+const DEEPEST: u32 = 5000
+
+@derive(Eq, Debug)
+enum Kind {
+    Number
+    Fraction
+    Text
+    Word
+    Symbol
+    End
+}
+
+@derive(Eq, Debug)
+struct Token {
+    kind: Kind
+    text: str
+    line: u32
+}
+
+@derive(Eq, Debug)
+enum SyntaxError {
+    Unexpected { line: u32, found: str, wanted: str }
+    OpenText { line: u32 }
+    BadNumber { line: u32, text: str }
+    UnknownName { line: u32, name: str }
+    UnknownFunction { name: str }
+    WrongCount { line: u32, name: str, takes: usize, given: usize }
+    TooBig { line: u32, what: str }
+}
+
+@derive(Eq, Debug)
+enum Fault {
+    NotNumbers { line: u32 }
+    NotAList { line: u32 }
+    OutOfRange { line: u32, index: i64, len: usize }
+    DividedByZero { line: u32 }
+    TooDeep { line: u32 }
+}
+
+enum Value {
+    Nothing
+    Truth(bool)
+    Whole(i64)
+    Real(f64)
+    Text(u32)
+    List(u32)
+}
+
+enum Op {
+    LoadNothing { to: u8 }
+    LoadTruth { to: u8, value: bool }
+    LoadSmall { to: u8, value: i16 }
+    LoadConstant { to: u8, index: u16 }
+    Copy { to: u8, from: u8 }
+    Add { to: u8, a: u8, b: u8 }
+    AddSmall { to: u8, a: u8, by: i16 }
+    Sub { to: u8, a: u8, b: u8 }
+    Mul { to: u8, a: u8, b: u8 }
+    Div { to: u8, a: u8, b: u8 }
+    Rem { to: u8, a: u8, b: u8 }
+    Negate { to: u8, a: u8 }
+    Invert { to: u8, a: u8 }
+    Same { to: u8, a: u8, b: u8 }
+    Less { to: u8, a: u8, b: u8 }
+    AtMost { to: u8, a: u8, b: u8 }
+    Jump { by: i16 }
+    JumpIf { a: u8, by: i16 }
+    JumpUnless { a: u8, by: i16 }
+    UnlessLess { a: u8, b: u8, by: i16 }
+    UnlessAtMost { a: u8, b: u8, by: i16 }
+    Call { base: u8, function: u16 }
+    Return { a: u8 }
+    NewList { to: u8, first: u8, count: u8 }
+    Repeat { to: u8, value: u8, count: u8 }
+    Get { to: u8, list: u8, at: u8 }
+    Set { list: u8, at: u8, value: u8 }
+    Length { to: u8, a: u8 }
+    Append { list: u8, value: u8 }
+    ToReal { to: u8, a: u8 }
+    ToWhole { to: u8, a: u8 }
+    Print { first: u8, count: u8 }
+}
+
+struct Function {
+    name: str
+    parameters: usize
+    code: Vec<Op>
+    lines: Vec<u32>
+    defined: bool
+}
+
+fn unseen(name: str) -> Function { Function { name, parameters: usize.MAX, code: [], lines: [], defined: false } }
+
+struct Program {
+    functions: Vec<Function>
+    constants: Vec<Value>
+    texts: Vec<str>
+}
+
+struct Lexer {
+    source: str
+    at: usize
+    line: u32
+}
+
+const PAIRS: [str; 6] = ["==", "!=", "<=", ">=", "&&", "||"]
+
+impl Lexer {
+    fn next(mut self) -> Token
+        fails SyntaxError
+    {
+        self.skip_blanks()
+        let start = self.at
+        let line = self.line
+        if start >= self.source.len { return Token { kind: End, text: "the end", line } }
+        let first = self.source[start]
+        if first.is_digit() {
+            self.skip(|b| b.is_digit())
+            if self.source[self.at..].starts_with('.') {
+                self.at += 1
+                self.skip(|b| b.is_digit())
+                return Token { kind: Fraction, text: self.source[start..self.at], line }
+            }
+            return Token { kind: Number, text: self.source[start..self.at], line }
+        }
+        if first.is_alpha() || first == b'_' {
+            self.skip(|b| b.is_alnum() || b == b'_')
+            return Token { kind: Word, text: self.source[start..self.at], line }
+        }
+        if first == b'"' {
+            self.at += 1
+            self.skip(|b| b != b'"' && b != b'\n')
+            if self.source.at(self.at) != Some(b'"') { fail OpenText { line } }
+            self.at += 1
+            return Token { kind: Text, text: self.source[start + 1..self.at - 1], line }
+        }
+        let rest = self.source[start..]
+        self.at += if PAIRS.iter().any(|p| rest.starts_with(p)) { 2 } else { rest.first_char().map(|c| c.utf8_len()).or(1) }
+        Token { kind: Symbol, text: self.source[start..self.at], line }
+    }
+    fn skip(mut self, wanted: fn(u8) -> bool) {
+        while self.at < self.source.len && wanted(self.source[self.at]) { self.at += 1 }
+    }
+    fn skip_blanks(mut self) {
+        while self.at < self.source.len {
+            match self.source[self.at] {
+                b'\n' => {
+                    self.line += 1
+                    self.at += 1
+                }
+                b' ' | b'\t' | b'\r' => self.at += 1
+                b'#' => self.skip(|b| b != b'\n')
+                _ => return
+            }
+        }
+    }
+}
+
+struct Local {
+    name: str
+    register: u8
+}
+
+struct Compiler {
+    lexer: Lexer
+    token: Token
+    last: Token
+    functions: Vec<Function>
+    constants: Vec<Value>
+    texts: Vec<str>
+    current: usize
+    locals: Vec<Local>
+    next: usize
+}
+
+fn compile(source: str) -> Program
+    needs Alloc
+    fails SyntaxError
+{
+    var c = Compiler {
+        lexer: Lexer { source, at: 0, line: 1 }
+        token: Token { kind: End, text: "", line: 1 }
+        last: Token { kind: End, text: "", line: 1 }
+        functions: []
+        constants: []
+        texts: []
+        current: 0
+        locals: []
+        next: 0
+    }
+    c.advance()?
+    c.functions.push(Function { name: "main", parameters: 0, code: [], lines: [], defined: true })
+    while c.token.kind != End { c.statement()? }
+    c.finish()?
+    for f in c.functions {
+        if !f.defined { fail UnknownFunction { name: f.name } }
+    }
+    Program { functions: move c.functions, constants: move c.constants, texts: move c.texts }
+}
+
+impl Compiler {
+    fn advance(mut self) -> Token
+        fails SyntaxError
+    {
+        self.last = self.token
+        self.token = self.lexer.next()?
+        self.last
+    }
+    fn at(self, text: str) -> bool { self.token.text == text && self.token.kind != Text }
+    fn eat(mut self, text: str) -> bool
+        fails SyntaxError
+    {
+        if !self.at(text) { return false }
+        self.advance()?
+        true
+    }
+    fn wanted(self, what: str) -> never
+        fails SyntaxError
+    {
+        fail Unexpected { line: self.token.line, found: self.token.text, wanted: what }
+    }
+    fn need(mut self, text: str)
+        fails SyntaxError
+    {
+        if !self.eat(text)? { self.wanted(text)? }
+    }
+    fn name(mut self) -> str
+        fails SyntaxError
+    {
+        if self.token.kind != Word { self.wanted("a name")? }
+        self.advance()?.text
+    }
+
+    fn emit(mut self, op: Op) -> usize
+        needs Alloc
+    {
+        let line = self.token.line
+        let at = self.functions[self.current].code.len
+        self.functions[self.current].code.push(op)
+        self.functions[self.current].lines.push(line)
+        at
+    }
+    fn here(self) -> usize { self.functions[self.current].code.len }
+    fn land(mut self, jump: usize)
+        fails SyntaxError
+    {
+        let by = self.distance(jump, self.here())?
+        let code = self.functions[self.current].code[jump]
+        self.functions[self.current].code[jump] = match code {
+            Jump { .. } => Jump { by }
+            JumpIf { a, .. } => JumpIf { a, by }
+            JumpUnless { a, .. } => JumpUnless { a, by }
+            UnlessLess { a, b, .. } => UnlessLess { a, b, by }
+            UnlessAtMost { a, b, .. } => UnlessAtMost { a, b, by }
+            other => other
+        }
+    }
+    fn distance(self, from: usize, to: usize) -> i16
+        fails SyntaxError
+    {
+        let by = to as i64 - from as i64 - 1
+        if by < -32768 || by > 32767 { fail TooBig { line: self.token.line, what: "a jump" } }
+        by as i16
+    }
+    fn register(mut self) -> u8
+        fails SyntaxError
+    {
+        if self.next >= REGISTERS { fail TooBig { line: self.token.line, what: "a function" } }
+        self.next += 1
+        (self.next - 1) as u8
+    }
+    fn target(mut self, into: Option<u8>) -> u8
+        fails SyntaxError
+    {
+        match into {
+            Some(r) => r
+            None => self.register()?
+        }
+    }
+    fn find(self, name: str) -> Option<u8> { self.locals.rev().find(|l| l.name == name).map(|l| l.register) }
+    fn finish(mut self)
+        needs Alloc
+        fails SyntaxError
+    {
+        let r = self.register()?
+        self.emit(LoadNothing { to: r })
+        self.emit(Return { a: r })
+    }
+    fn constant(mut self, value: Value) -> u16
+        needs Alloc
+        fails SyntaxError
+    {
+        if self.constants.len > 65535 { fail TooBig { line: self.token.line, what: "the program" } }
+        self.constants.push(value)
+        (self.constants.len - 1) as u16
+    }
+
+    fn block(mut self)
+        needs Alloc
+        fails SyntaxError
+    {
+        self.need("\{")?
+        let visible = self.locals.len
+        let next = self.next
+        while !self.eat("\}")? {
+            if self.token.kind == End { self.wanted("\}")? }
+            self.statement()?
+        }
+        self.locals.truncate(visible)
+        self.next = next
+    }
+
+    fn statement(mut self)
+        needs Alloc
+        fails SyntaxError
+    {
+        let mark = self.next
+        if self.token.kind == Word {
+            match self.token.text {
+                "fn" => return self.function()?
+                "let" => {
+                    self.advance()?
+                    let name = self.name()?
+                    self.need("=")?
+                    let register = self.register()?
+                    self.expression(0, Some(register))?
+                    self.locals.push(Local { name, register })
+                    return
+                }
+                "if" => return self.condition()?
+                "while" => return self.repeat()?
+                "return" => {
+                    self.advance()?
+                    let a = self.expression(0, None)?
+                    self.emit(Return { a })
+                    self.next = mark
+                    return
+                }
+                "print" => {
+                    self.advance()?
+                    let (first, count) = self.arguments()?
+                    self.emit(Print { first, count: count as u8 })
+                    self.next = mark
+                    return
+                }
+                _ => {}
+            }
+        }
+        let start = self.here()
+        let left = self.expression(0, None)?
+        if self.eat("=")? {
+            self.assign(left, start)?
+        }
+        self.next = mark
+    }
+
+    fn assign(mut self, left: u8, start: usize)
+        needs Alloc
+        fails SyntaxError
+    {
+        if self.here() == start {
+            self.expression(0, Some(left))?
+            return
+        }
+        let last = self.functions[self.current].code.pop()
+        self.functions[self.current].lines.pop()
+        if last is Some(Get { list, at, .. }) {
+            let value = self.expression(0, None)?
+            self.emit(Set { list, at, value })
+        } else {
+            self.wanted("a variable or a list element before `=`")?
+        }
+    }
+
+    fn function(mut self)
+        needs Alloc
+        fails SyntaxError
+    {
+        self.advance()?
+        let line = self.token.line
+        let name = self.name()?
+        let id = self.find_function(name) else {
+            self.functions.push(unseen(name))
+            self.functions.len - 1
+        }
+        if self.functions[id].defined { fail Unexpected { line, found: name, wanted: "a new function name" } }
+        let outer = (self.current, self.next)
+        let outer_locals = take(mut self.locals)
+        self.current = id
+        self.next = 0
+        self.need("(")?
+        while !self.eat(")")? {
+            let parameter = self.name()?
+            let register = self.register()?
+            self.locals.push(Local { name: parameter, register })
+            if !self.at(")") { self.need(",")? }
+        }
+        let given = self.functions[id].parameters
+        if given != usize.MAX && given != self.locals.len { fail WrongCount { line, name, takes: self.locals.len, given } }
+        self.functions[id].parameters = self.locals.len
+        self.functions[id].defined = true
+        self.block()?
+        self.finish()?
+        self.current = outer.0
+        self.next = outer.1
+        self.locals = move outer_locals
+    }
+
+    fn find_function(self, name: str) -> Option<usize> { self.functions.iter().position(|f| f.name == name) }
+
+    fn branch(mut self) -> usize
+        needs Alloc
+        fails SyntaxError
+    {
+        let mark = self.next
+        let a = self.expression(0, None)?
+        self.next = mark
+        let id = self.current
+        let last = self.functions[id].code.last()
+        let fused: Option<Op> = match last {
+            Some(Less { to, a: x, b }) if to == a && to as usize >= mark => Some(UnlessLess { a: x, b, by: 0 })
+            Some(AtMost { to, a: x, b }) if to == a && to as usize >= mark => Some(UnlessAtMost { a: x, b, by: 0 })
+            _ => None
+        }
+        if fused is Some(op) {
+            let at = self.here() - 1
+            self.functions[id].code[at] = op
+            return at
+        }
+        self.emit(JumpUnless { a, by: 0 })
+    }
+
+    fn condition(mut self)
+        needs Alloc
+        fails SyntaxError
+    {
+        self.advance()?
+        let skip = self.branch()?
+        self.block()?
+        if self.eat("else")? {
+            let over = self.emit(Jump { by: 0 })
+            self.land(skip)?
+            if self.at("if") { self.condition()? } else { self.block()? }
+            self.land(over)?
+        } else {
+            self.land(skip)?
+        }
+    }
+
+    fn repeat(mut self)
+        needs Alloc
+        fails SyntaxError
+    {
+        self.advance()?
+        let top = self.here()
+        let leave = self.branch()?
+        self.block()?
+        let by = self.distance(self.here(), top)?
+        self.emit(Jump { by })
+        self.land(leave)?
+    }
+
+    fn arguments(mut self) -> (u8, usize)
+        needs Alloc
+        fails SyntaxError
+    {
+        self.need("(")?
+        let first = self.next
+        var count = 0
+        while !self.eat(")")? {
+            let r = self.register()?
+            self.expression(0, Some(r))?
+            count += 1
+            if !self.at(")") { self.need(",")? }
+        }
+        (min(first, REGISTERS - 1) as u8, count)
+    }
+
+    fn expression(mut self, lowest: u8, into: Option<u8>) -> u8
+        needs Alloc
+        fails SyntaxError
+    {
+        let mark = self.next
+        var left = self.operand(None)?
+        loop {
+            let level = strength(self.token)
+            if level == 0 || level <= lowest { break }
+            let op = self.advance()?.text
+            left = if op == "&&" || op == "||" {
+                self.shortcut(left, op, level, mark)?
+            } else {
+                self.binary(left, op, level, mark)?
+            }
+        }
+        self.settle(left, into, mark)?
+    }
+
+    fn settle(mut self, from: u8, into: Option<u8>, mark: usize) -> u8
+        needs Alloc
+        fails SyntaxError
+    {
+        let to = into else {
+            if from as usize >= mark { self.next = from as usize + 1 }
+            return from
+        }
+        self.next = mark
+        if from == to { return to }
+        let id = self.current
+        if from as usize >= mark && self.functions[id].code.last() is Some(last) {
+            if retarget(last, from, to) is Some(op) {
+                let at = self.here() - 1
+                self.functions[id].code[at] = op
+                return to
+            }
+        }
+        self.emit(Copy { to, from })
+        to
+    }
+
+    fn shortcut(mut self, left: u8, op: str, level: u8, mark: usize) -> u8
+        needs Alloc
+        fails SyntaxError
+    {
+        self.next = mark
+        let to = self.register()?
+        if left != to { self.emit(Copy { to, from: left }) }
+        let skip = self.emit(if op == "&&" { JumpUnless { a: to, by: 0 } } else { JumpIf { a: to, by: 0 } })
+        let right = self.expression(level, None)?
+        if right != to { self.emit(Copy { to, from: right }) }
+        self.land(skip)?
+        self.next = mark + 1
+        to
+    }
+
+    fn binary(mut self, a: u8, op: str, level: u8, mark: usize) -> u8
+        needs Alloc
+        fails SyntaxError
+    {
+        let b = self.expression(level, None)?
+        self.next = mark
+        let to = self.register()?
+        let id = self.current
+        if (op == "+" || op == "-") && b as usize >= mark && self.functions[id].code.last() is Some(LoadSmall { to: r, value }) && r == b && value > -32768 {
+            self.functions[id].code.pop()
+            self.functions[id].lines.pop()
+            self.emit(AddSmall { to, a, by: if op == "+" { value } else { -value } })
+            return to
+        }
+        self.emit(match op {
+            "+" => Add { to, a, b }
+            "-" => Sub { to, a, b }
+            "*" => Mul { to, a, b }
+            "/" => Div { to, a, b }
+            "%" => Rem { to, a, b }
+            "<" => Less { to, a, b }
+            ">" => Less { to, a: b, b: a }
+            "<=" => AtMost { to, a, b }
+            ">=" => AtMost { to, a: b, b: a }
+            _ => Same { to, a, b }
+        })
+        if op == "!=" { self.emit(Invert { to, a: to }) }
+        to
+    }
+
+    fn operand(mut self, into: Option<u8>) -> u8
+        needs Alloc
+        fails SyntaxError
+    {
+        var value = self.primary(into)?
+        while self.eat("[")? {
+            let at = self.expression(0, None)?
+            self.need("]")?
+            let to = self.register()?
+            self.emit(Get { to, list: value, at })
+            value = to
+        }
+        value
+    }
+
+    fn primary(mut self, into: Option<u8>) -> u8
+        needs Alloc
+        fails SyntaxError
+    {
+        let token = self.advance()?
+        let line = token.line
+        match token.kind {
+            Number => {
+                let value = token.text.to_i64() else { fail BadNumber { line, text: token.text } }
+                let to = self.target(into)?
+                if value <= 32767 {
+                    self.emit(LoadSmall { to, value: value as i16 })
+                } else {
+                    let index = self.constant(Whole(value))?
+                    self.emit(LoadConstant { to, index })
+                }
+                to
+            }
+            Fraction => {
+                let value = token.text.to_f64() else { fail BadNumber { line, text: token.text } }
+                let index = self.constant(Real(value))?
+                let to = self.target(into)?
+                self.emit(LoadConstant { to, index })
+                to
+            }
+            Text => {
+                self.texts.push(token.text)
+                let index = self.constant(Value.Text((self.texts.len - 1) as u32))?
+                let to = self.target(into)?
+                self.emit(LoadConstant { to, index })
+                to
+            }
+            Word => self.word(into)?
+            Symbol => match token.text {
+                "(" => {
+                    let value = self.expression(0, into)?
+                    self.need(")")?
+                    value
+                }
+                "-" => {
+                    let a = self.operand(None)?
+                    let to = self.target(into)?
+                    self.emit(Negate { to, a })
+                    to
+                }
+                "!" => {
+                    let a = self.operand(None)?
+                    let to = self.target(into)?
+                    self.emit(Invert { to, a })
+                    to
+                }
+                "[" => self.list(into)?
+                found => fail Unexpected { line, found, wanted: "a value" }
+            }
+            End => fail Unexpected { line, found: token.text, wanted: "a value" }
+        }
+    }
+
+    fn list(mut self, into: Option<u8>) -> u8
+        needs Alloc
+        fails SyntaxError
+    {
+        let to = self.target(into)?
+        let mark = self.next
+        let first = self.next
+        var count = 0
+        while !self.eat("]")? {
+            let r = self.register()?
+            self.expression(0, Some(r))?
+            count += 1
+            if count == 1 && self.eat(";")? {
+                let times = self.expression(0, None)?
+                self.need("]")?
+                self.emit(Repeat { to, value: r, count: times })
+                self.next = mark
+                return to
+            }
+            if !self.at("]") { self.need(",")? }
+        }
+        self.emit(NewList { to, first: min(first, REGISTERS - 1) as u8, count: count as u8 })
+        self.next = mark
+        to
+    }
+
+    fn word(mut self, into: Option<u8>) -> u8
+        needs Alloc
+        fails SyntaxError
+    {
+        let name = self.last.text
+        let line = self.last.line
+        if self.at("(") {
+            let mark = self.next
+            let (base, count) = self.arguments()?
+            self.next = mark
+            let to = self.register()?
+            let simple = |wanted: usize, op: Op| {
+                if count != wanted { fail WrongCount { line, name, takes: wanted, given: count } }
+                op
+            }
+            let op: Op = match name {
+                "len" => simple(1, Length { to, a: base })?
+                "real" => simple(1, ToReal { to, a: base })?
+                "whole" => simple(1, ToWhole { to, a: base })?
+                "push" => simple(2, Append { list: base, value: (base as usize + 1) as u8 })?
+                _ => {
+                    let id = self.find_function(name) else {
+                        self.functions.push(unseen(name))
+                        self.functions.len - 1
+                    }
+                    let takes = self.functions[id].parameters
+                    if takes == usize.MAX { self.functions[id].parameters = count }
+                    if takes != usize.MAX && takes != count { fail WrongCount { line, name, takes, given: count } }
+                    if id > 65535 { fail TooBig { line, what: "the program" } }
+                    Call { base, function: id as u16 }
+                }
+            }
+            self.emit(op)
+            return to
+        }
+        if self.find(name) is Some(register) { return register }
+        let to = self.target(into)?
+        self.emit(match name {
+            "true" => LoadTruth { to, value: true }
+            "false" => LoadTruth { to, value: false }
+            "nothing" => LoadNothing { to }
+            _ => fail UnknownName { line, name }
+        })
+        to
+    }
+}
+
+fn strength(token: Token) -> u8 {
+    if token.kind != Symbol { return 0 }
+    match token.text {
+        "||" => 1
+        "&&" => 2
+        "==" | "!=" => 3
+        "<" | ">" | "<=" | ">=" => 4
+        "+" | "-" => 5
+        "*" | "/" | "%" => 6
+        _ => 0
+    }
+}
+
+fn retarget(op: Op, from: u8, into: u8) -> Option<Op> {
+    match op {
+        LoadNothing { to } if to == from => Some(LoadNothing { to: into })
+        LoadTruth { to, value } if to == from => Some(LoadTruth { to: into, value })
+        LoadSmall { to, value } if to == from => Some(LoadSmall { to: into, value })
+        LoadConstant { to, index } if to == from => Some(LoadConstant { to: into, index })
+        Add { to, a, b } if to == from => Some(Add { to: into, a, b })
+        AddSmall { to, a, by } if to == from => Some(AddSmall { to: into, a, by })
+        Sub { to, a, b } if to == from => Some(Sub { to: into, a, b })
+        Mul { to, a, b } if to == from => Some(Mul { to: into, a, b })
+        Div { to, a, b } if to == from => Some(Div { to: into, a, b })
+        Rem { to, a, b } if to == from => Some(Rem { to: into, a, b })
+        Get { to, list, at } if to == from => Some(Get { to: into, list, at })
+        _ => None
+    }
+}
+
+struct Machine {
+    program: Program
+    lists: Vec<Vec<Value>>
+    texts: Vec<str>
+    depth: u32
+}
+
+enum Arithmetic {
+    Plus
+    Minus
+    Times
+    Over
+    Modulo
+}
+
+fn calculate(how: Arithmetic, a: Value, b: Value, line: u32) -> Value
+    fails Fault
+{
+    match (a, b) {
+        (Whole(x), Whole(y)) => match how {
+            Plus => Whole(x +% y)
+            Minus => Whole(x -% y)
+            Times => Whole(x *% y)
+            Over | Modulo if y == 0 => fail DividedByZero { line }
+            Over if y == -1 => Whole(0 -% x)
+            Over => Whole(x / y)
+            Modulo if y == -1 => Whole(0)
+            Modulo => Whole(x % y)
+        }
+        _ => {
+            let x = to_real(a) else { fail NotNumbers { line } }
+            let y = to_real(b) else { fail NotNumbers { line } }
+            match how {
+                Plus => Real(x + y)
+                Minus => Real(x - y)
+                Times => Real(x * y)
+                Over => Real(x / y)
+                Modulo => fail NotNumbers { line }
+            }
+        }
+    }
+}
+
+fn to_real(v: Value) -> Option<f64> {
+    match v {
+        Whole(x) => Some(x as f64)
+        Real(x) => Some(x)
+        _ => None
+    }
+}
+
+@inline
+fn is_true(v: Value) -> bool {
+    match v {
+        Nothing => false
+        Truth(b) => b
+        _ => true
+    }
+}
+
+@inline
+fn less(a: Value, b: Value, line: u32) -> bool
+    fails Fault
+{
+    if (a, b) is (Whole(x), Whole(y)) { return x < y }
+    (to_real(a) else { fail NotNumbers { line } }) < (to_real(b) else { fail NotNumbers { line } })
+}
+
+@inline
+fn at_most(a: Value, b: Value, line: u32) -> bool
+    fails Fault
+{
+    if (a, b) is (Whole(x), Whole(y)) { return x <= y }
+    (to_real(a) else { fail NotNumbers { line } }) <= (to_real(b) else { fail NotNumbers { line } })
+}
+
+@inline
+fn target_of(pc: usize, by: i16) -> usize { (pc as i64 + by as i64) as usize }
+
+impl Machine {
+    fn new(move program: Program) -> Machine
+        needs Alloc
+    {
+        let texts = program.texts.clone()
+        Machine { program: move program, lists: [], texts: move texts, depth: 0 }
+    }
+
+    fn start(mut self)
+        needs Alloc, Out
+        fails Fault
+    {
+        var stack: Vec<Value> = [Nothing; STACK_SLOTS]
+        assert stack.len >= REGISTERS
+        self.run(0, mut stack)?
+    }
+
+    fn run(mut self, id: usize, mut slots: [Value]) -> Value
+        needs Alloc, Out
+        fails Fault
+        requires slots.len >= REGISTERS
+    {
+        var pc = 0
+        loop {
+            let op = self.program.functions[id].code[pc]
+            pc += 1
+            match op {
+                LoadNothing { to } => slots[to as usize] = Nothing
+                LoadTruth { to, value } => slots[to as usize] = Truth(value)
+                LoadSmall { to, value } => slots[to as usize] = Whole(value as i64)
+                LoadConstant { to, index } => slots[to as usize] = self.program.constants[index as usize]
+                Copy { to, from } => slots[to as usize] = slots[from as usize]
+                Add { to, a, b } => {
+                    let x = slots[a as usize]
+                    let y = slots[b as usize]
+                    slots[to as usize] = if (x, y) is (Whole(i), Whole(j)) { Whole(i +% j) } else { self.add(x, y, self.line(id, pc))? }
+                }
+                AddSmall { to, a, by } => {
+                    let x = slots[a as usize]
+                    slots[to as usize] = if x is Whole(i) { Whole(i +% by as i64) } else { self.add(x, Whole(by as i64), self.line(id, pc))? }
+                }
+                Sub { to, a, b } => slots[to as usize] = calculate(Minus, slots[a as usize], slots[b as usize], self.line(id, pc))?
+                Mul { to, a, b } => slots[to as usize] = calculate(Times, slots[a as usize], slots[b as usize], self.line(id, pc))?
+                Div { to, a, b } => slots[to as usize] = calculate(Over, slots[a as usize], slots[b as usize], self.line(id, pc))?
+                Rem { to, a, b } => slots[to as usize] = calculate(Modulo, slots[a as usize], slots[b as usize], self.line(id, pc))?
+                Negate { to, a } => slots[to as usize] = calculate(Minus, Whole(0), slots[a as usize], self.line(id, pc))?
+                Invert { to, a } => slots[to as usize] = Truth(!is_true(slots[a as usize]))
+                Same { to, a, b } => slots[to as usize] = Truth(self.same(slots[a as usize], slots[b as usize]))
+                Less { to, a, b } => slots[to as usize] = Truth(less(slots[a as usize], slots[b as usize], self.line(id, pc))?)
+                AtMost { to, a, b } => slots[to as usize] = Truth(at_most(slots[a as usize], slots[b as usize], self.line(id, pc))?)
+                Jump { by } => pc = target_of(pc, by)
+                JumpIf { a, by } => if is_true(slots[a as usize]) { pc = target_of(pc, by) }
+                JumpUnless { a, by } => if !is_true(slots[a as usize]) { pc = target_of(pc, by) }
+                UnlessLess { a, b, by } => if !less(slots[a as usize], slots[b as usize], self.line(id, pc))? { pc = target_of(pc, by) }
+                UnlessAtMost { a, b, by } => if !at_most(slots[a as usize], slots[b as usize], self.line(id, pc))? { pc = target_of(pc, by) }
+                Call { base, function } => {
+                    let rest = slots.len - base as usize
+                    if self.depth >= DEEPEST || rest < REGISTERS { fail TooDeep { line: self.line(id, pc) } }
+                    self.depth += 1
+                    let value = self.run(function as usize, mut slots[base as usize..])?
+                    self.depth -= 1
+                    slots[base as usize] = value
+                }
+                Return { a } => return slots[a as usize]
+                NewList { to, first, count } => {
+                    let from = first as usize
+                    self.lists.push(slots[from..min(from + count as usize, REGISTERS)].to_vec())
+                    slots[to as usize] = List((self.lists.len - 1) as u32)
+                }
+                Repeat { to, value, count } => {
+                    let line = self.line(id, pc)
+                    let Whole(n) = slots[count as usize] else { fail NotNumbers { line } }
+                    if n < 0 { fail OutOfRange { line, index: n, len: 0 } }
+                    self.lists.push([slots[value as usize]; n as usize])
+                    slots[to as usize] = List((self.lists.len - 1) as u32)
+                }
+                Get { to, list, at } => {
+                    let (l, i) = self.element(slots[list as usize], slots[at as usize], self.line(id, pc))?
+                    slots[to as usize] = self.lists[l][i]
+                }
+                Set { list, at, value } => {
+                    let (l, i) = self.element(slots[list as usize], slots[at as usize], self.line(id, pc))?
+                    self.lists[l][i] = slots[value as usize]
+                }
+                Length { to, a } => slots[to as usize] = match slots[a as usize] {
+                    List(l) => Whole(self.lists[l as usize].len as i64)
+                    Text(t) => Whole(self.texts[t as usize].len as i64)
+                    _ => fail NotAList { line: self.line(id, pc) }
+                }
+                Append { list, value } => {
+                    let List(l) = slots[list as usize] else { fail NotAList { line: self.line(id, pc) } }
+                    self.lists[l as usize].push(slots[value as usize])
+                }
+                ToReal { to, a } => slots[to as usize] = Real(to_real(slots[a as usize]) else { fail NotNumbers { line: self.line(id, pc) } })
+                ToWhole { to, a } => slots[to as usize] = Whole((to_real(slots[a as usize]) else { fail NotNumbers { line: self.line(id, pc) } }) as i64)
+                Print { first, count } => {
+                    provide Alloc = Arena(4.kib)
+                    var line = String.new()
+                    for k in 0..count as usize {
+                        if k > 0 { line.push(' ') }
+                        let at = first as usize + k
+                        if at < REGISTERS { self.show(slots[at], mut line, 0) }
+                    }
+                    Out.println(line)
+                }
+            }
+        }
+    }
+
+    fn line(self, id: usize, pc: usize) -> u32 { self.program.functions[id].lines[pc - 1] }
+
+    fn add(mut self, a: Value, b: Value, line: u32) -> Value
+        needs Alloc
+        fails Fault
+    {
+        if (a, b) is (Text(_), _) || (a, b) is (_, Text(_)) {
+            var joined = String.new()
+            self.show(a, mut joined, 0)
+            self.show(b, mut joined, 0)
+            self.texts.push(joined.leak())
+            return Text((self.texts.len - 1) as u32)
+        }
+        calculate(Plus, a, b, line)?
+    }
+
+    @inline
+    fn element(self, list: Value, at: Value, line: u32) -> (usize, usize)
+        fails Fault
+    {
+        let List(l) = list else { fail NotAList { line } }
+        let Whole(i) = at else { fail NotNumbers { line } }
+        let len = self.lists[l as usize].len
+        if i < 0 || i as usize >= len { fail OutOfRange { line, index: i, len } }
+        (l as usize, i as usize)
+    }
+
+    fn same(self, a: Value, b: Value) -> bool {
+        match (a, b) {
+            (Nothing, Nothing) => true
+            (Truth(x), Truth(y)) => x == y
+            (Text(x), Text(y)) => self.texts[x as usize] == self.texts[y as usize]
+            (List(x), List(y)) => x == y
+            _ => if (to_real(a), to_real(b)) is (Some(x), Some(y)) { x == y } else { false }
+        }
+    }
+
+    fn show(self, value: Value, mut out: String, depth: u32)
+        needs Alloc
+    {
+        match value {
+            Nothing => out.push_str("nothing")
+            Truth(b) => out.push_str("{b}")
+            Whole(x) => out.push_str("{x}")
+            Real(x) => out.push_str("{x}")
+            Text(t) => out.push_str(self.texts[t as usize])
+            List(_) if depth > 4 => out.push_str("[..]")
+            List(l) => {
+                out.push('[')
+                for (i, x) in self.lists[l as usize].iter().enumerate() {
+                    if i > 0 { out.push_str(", ") }
+                    self.show(x, mut out, depth + 1)
+                }
+                out.push(']')
+            }
+        }
+    }
+}
+
+const TOUR: str = r#"
+# values and lists
+let greeting = "hello" + ", " + "world"
+print(greeting, len(greeting))
+let xs = [3, 1.5, "three", [true, nothing]]
+push(xs, 7 / 2)
+print(xs, len(xs), 7 / real(2), whole(3.99), -7 % 3)
+
+# control flow
+let i = 0
+while i < 20 {
+    if i % 15 == 0 { print(i, "fizzbuzz") } else if i % 5 == 0 { print(i, "buzz") }
+    i = i + 1
+}
+print(1 < 2 && 2 < 3 || false, !(1 >= 2), 1 != 1.0, nothing == nothing)
+
+# functions
+fn fib(n) {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+print("fib", fib(20))
+print("even", even(10), odd(10))
+fn even(n) { if n == 0 { return true } return odd(n - 1) }
+fn odd(n) { if n == 0 { return false } return even(n - 1) }
+
+fn sieve(limit) {
+    let composite = [false; limit + 1]
+    let count = 0
+    let p = 2
+    while p <= limit {
+        if !composite[p] {
+            count = count + 1
+            let k = p * p
+            while k <= limit {
+                composite[k] = true
+                k = k + p
+            }
+        }
+        p = p + 1
+    }
+    return count
+}
+print("primes below 10000:", sieve(10000))
+
+fn sort(list) {
+    let i = 1
+    while i < len(list) {
+        let x = list[i]
+        let j = i
+        while j > 0 && list[j - 1] > x {
+            list[j] = list[j - 1]
+            j = j - 1
+        }
+        list[j] = x
+        i = i + 1
+    }
+    return list
+}
+print(sort([5, 2, 9.5, 1, 7, 3]))
+"#
+
+const BENCHMARK: str = r#"
+fn fib(n) {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+fn collatz(limit) {
+    let best = 0
+    let start = 1
+    while start < limit {
+        let x = start
+        let steps = 0
+        while x != 1 {
+            if x % 2 == 0 { x = x / 2 } else { x = 3 * x + 1 }
+            steps = steps + 1
+        }
+        if steps > best { best = steps }
+        start = start + 1
+    }
+    return best
+}
+fn sieve(limit) {
+    let composite = [false; limit + 1]
+    let count = 0
+    let p = 2
+    while p <= limit {
+        if !composite[p] {
+            count = count + 1
+            let k = p * p
+            while k <= limit { composite[k] = true k = k + p }
+        }
+        p = p + 1
+    }
+    return count
+}
+print(fib(32))
+print(collatz(100000))
+print(sieve(3000000))
+"#
+
+impl Display for SyntaxError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Unexpected { line, found, wanted } => out.write("line {line}: found `{found}` instead of {wanted}")
+            OpenText { line } => out.write("line {line}: the text does not end")
+            BadNumber { line, text } => out.write("line {line}: `{text}` is too large")
+            UnknownName { line, name } => out.write("line {line}: there is no variable `{name}`")
+            UnknownFunction { name } => out.write("there is no function `{name}`")
+            WrongCount { line, name, takes, given } => out.write("line {line}: `{name}` takes {takes} arguments, not {given}")
+            TooBig { line, what } => out.write("line {line}: {what} is too big")
+        }
+    }
+}
+
+impl Display for Fault {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            NotNumbers { line } => out.write("line {line}: this needs numbers")
+            NotAList { line } => out.write("line {line}: this needs a list")
+            OutOfRange { line, index, len } => out.write("line {line}: index {index} in a list of {len}")
+            DividedByZero { line } => out.write("line {line}: division by zero")
+            TooDeep { line } => out.write("line {line}: calls are nested too deeply")
+        }
+    }
+}
+
+fn execute(source: str)
+    needs Alloc, Out
+    fails SyntaxError, Fault
+{
+    var machine = Machine.new(compile(source)?)
+    machine.start()?
+}
+
+fn main(args: [str])
+    needs Alloc, Fs, Io, Out
+    fails IoError, SyntaxError, Fault
+{
+    match args {
+        [_, "benchmark"] => return execute(BENCHMARK)?
+        [_, path] => {
+            let source = Fs.read_text(path)?
+            return execute(source) catch { e => Out.println("{path}: {e}") }
+        }
+        _ => execute(TOUR)?
+    }
+    for source in ["let x = [1, 2]\nprint(x[2])", "print(1 +)", "print(y)", "fn f(a) \{ return f(a + 1) \}\nf(0)", "print(1 / 0)", "g(1)", "fn g(a) \{ \}\ng(1, 2)"] {
+        execute(source) catch { e => Out.println("{e}") }
+    }
+}
+
+struct Captured {
+    into: mut String
+}
+
+impl Out for Captured {
+    fn print(mut self, text: str)
+        needs Alloc
+    {
+        self.into.push_str(text)
+    }
+}
+
+fn output_of(source: str) -> String
+    needs Alloc
+{
+    var text = String.new()
+    provide Out = Captured { into: mut text }
+    execute(source) catch { e => Out.print("{e}") }
+    text
+}
+
+test "expressions" {
+    expect output_of("print(1 + 2 * 3 - 4 / 2)") == "5\n"
+    expect output_of("print((1 + 2) * -3, 2 - 3 - 4)") == "-9 -5\n"
+    expect output_of("print(1.5 * 2, 1 / 2.0)") == "3 0.5\n"
+    expect output_of("let a = 5 a = a - 1 a = a + a print(a)") == "8\n"
+    expect output_of("let a = [1, [2, 3]] a[1][0] = a[0] + 9 print(a)") == "[1, [10, 3]]\n"
+}
+
+test "logic" {
+    expect output_of("print(false && x() || true) fn x() \{ print(1) return true \}") == "true\n"
+    expect output_of("let n = 0 while !(n >= 3) \{ n = n + 1 \} print(n)") == "3\n"
+}
+
+test "large functions are refused" {
+    var source = String.new()
+    for i in 0..300 { source.push_str("let v{i} = {i}\n") }
+    expect try compile(source) is Err(TooBig { line: 257, .. })
+}
+
+test "code is compact" {
+    let p = compile("fn f(n) \{ if n < 10 \{ return n - 1 \} return n \}")?
+    let code = p.functions[1].code
+    expect code.len == 7
+    expect code[1] is UnlessLess { a: 0, b: 1, by: 2 }
+    expect code[2] is AddSmall { to: 1, a: 0, by: -1 }
+}
