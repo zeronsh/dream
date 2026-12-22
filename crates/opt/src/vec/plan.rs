@@ -1109,6 +1109,9 @@ impl<'a> Planner<'a, '_> {
         }
         let size = m.ty.bytes() as i64;
         if let Some(k) = p.trip.known {
+            if m.stride.unsigned_abs() as u128 * k as u128 > i64::MAX as u128 {
+                return false;
+            }
             let mut ends = [m.loc, m.loc];
             ends[0].addr = m.base;
             ends[1].addr = m.base.plus(m.stride.wrapping_mul(k as i64 - 1));
