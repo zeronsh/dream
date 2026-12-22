@@ -1003,7 +1003,7 @@ impl<'a> Fcx<'a> {
         let mut seen = vec![false; v.fields.len()];
         for f in &self.ast.field_inits[fields] {
             let Some(i) = v.fields.iter().position(|x| x.name == f.name.sym) else {
-                let mut c = Closest::new(f.name.sym);
+                let mut c = Closest::new(f.name.sym.as_str());
                 v.fields.iter().for_each(|x| c.offer(x.name));
                 self.diags.push(did_you_mean(Diag::error("E0112", f.name.span, format!("`{}` has no field `{}`", v.name, f.name.sym)), c.get()));
                 self.expr(f.value, NO);

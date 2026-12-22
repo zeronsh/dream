@@ -54,6 +54,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
             Ok(text) => write_whole(path, &text)?,
         }
     }
+    diagnostics::summarize();
     Ok(if failed || unformatted { ExitCode::from(EXIT_FAILURE) } else { ExitCode::SUCCESS })
 }
 

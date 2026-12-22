@@ -209,7 +209,7 @@ impl Cx<'_> {
         }
     }
     pub fn unknown_type(&self, env: TyEnv, name: ast::Ident) -> Diag {
-        let mut best = Closest::new(name.sym);
+        let mut best = Closest::new(name.sym.as_str());
         env.generics.params.iter().for_each(|g| best.offer(g.name));
         self.suggest(env.scope, name.sym, TY).into_iter().for_each(|s| best.offer(s));
         ["i64", "u64", "u32", "i32", "usize", "bool", "str", "char", "f64", "u8"].iter().for_each(|s| best.offer(Symbol::intern(s)));
@@ -261,7 +261,7 @@ impl Cx<'_> {
             diags.push(if at.is_some() { d.label(def_span(self, at), "add `pub` here to use it from other modules") } else { d });
             return None;
         }
-        let mut c = Closest::new(name.sym);
+        let mut c = Closest::new(name.sym.as_str());
         sc.names.iter().filter(|(_, n)| n.exported != 0).for_each(|(k, _)| c.offer(*k));
         diags.push(did_you_mean(Diag::error("E0101", name.span, format!("module `{path}` has no `{}`", name.sym)), c.get()));
         None

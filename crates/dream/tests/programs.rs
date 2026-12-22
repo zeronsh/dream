@@ -154,12 +154,29 @@ fn runs_in_every_mode(path: &Path, command: &[&str], modes: &[&str]) -> Verdict 
 }
 
 fn is_rejected(path: &Path) -> Verdict {
-    let e = Expectation::parse(&std::fs::read_to_string(path.with_extension("expect")).unwrap());
+    let expectation = path.with_extension("expect");
+    let expected = std::fs::read_to_string(&expectation).unwrap_or_default();
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
     let ran = compiler(&["check", relative, "--no-cache"]);
     if ran.stderr.contains(UNFINISHED) {
         return Verdict::Pending;
     }
+    if !expected.starts_with("== ") {
+        let status = ran.stderr.lines().any(|l| l.starts_with("error[")) as i32;
+        let exact = Expectation { exit: status, stdout: Some(String::new()), ..Default::default() };
+        if let Err(message) = compare(relative, &ran, &exact) {
+            return Verdict::Failed(message);
+        }
+        if ran.stderr == expected {
+            return Verdict::Passed;
+        }
+        if std::env::var_os("DREAM_BLESS").is_some() {
+            std::fs::write(expectation, &ran.stderr).unwrap();
+            return Verdict::Passed;
+        }
+        return Verdict::Failed(format!("{relative}: the messages differ (`DREAM_BLESS=1` accepts them)\n--- expected\n{expected}\n--- got\n{}", ran.stderr));
+    }
+    let e = Expectation::parse(&expected);
     let mut lines = ran.stderr.lines();
     let mut got = vec![];
     while let Some(line) = lines.next() {
@@ -238,7 +255,7 @@ fn example_tests() {
 
 #[test]
 fn rejected_programs() {
-    summarize("rejected programs", &cases("tests/fail", "dream", true), is_rejected);
+    summarize("rejected programs", &cases("tests/fail", "dream", false), is_rejected);
 }
 
 #[test]

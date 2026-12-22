@@ -179,7 +179,7 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn unknown_value(&mut self, name: ast::Ident) {
-        let mut best = Closest::new(name.sym);
+        let mut best = Closest::new(name.sym.as_str());
         for (n, _) in &self.undo {
             if self.find_local(*n).is_some() {
                 best.offer(*n);

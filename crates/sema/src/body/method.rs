@@ -216,7 +216,7 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0201", name.span, format!("the type of this value must be known before `.{}` can be used", name.sym)).note("add a type annotation where the value is introduced"));
             return;
         }
-        let mut best = Closest::new(name.sym);
+        let mut best = Closest::new(name.sym.as_str());
         if let Some((d, _)) = t.as_adt()
             && let Some(a) = self.cx.p.adts.get(&d)
         {

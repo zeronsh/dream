@@ -727,7 +727,7 @@ impl Cx<'_> {
             if self.p.defs[m].kind == DefKind::Const {
                 diags.push(Diag::error("E0225", def_span(self, m), format!("an impl of `{what}` cannot define constants")).note(format!("move `{name}` into an `impl {} {{ .. }}` of its own", self.show(i.ty))));
             } else if !wanted.iter().any(|w| w.0 == name) {
-                let mut c = Closest::new(name);
+                let mut c = Closest::new(name.as_str());
                 wanted.iter().for_each(|w| c.offer(w.0));
                 diags.push(did_you_mean(Diag::error("E0237", def_span(self, m), format!("`{what}` has no method `{name}`")), c.get()));
             }

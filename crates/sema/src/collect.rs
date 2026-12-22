@@ -303,7 +303,7 @@ impl<'a> Collector<'a> {
                 } else if n.ty.is_some() && u.prefix.len() > 1 {
                     return self.variant_use(n.ty, u, 1);
                 } else {
-                    let mut c = Closest::new(first.sym);
+                    let mut c = Closest::new(first.sym.as_str());
                     self.modules.keys().filter(|m| !m.as_str().contains('.')).for_each(|m| c.offer(*m));
                     return Err(did_you_mean(Diag::error("E0101", first.span, format!("there is no module `{}`", first.sym)), c.get()));
                 }
@@ -332,7 +332,7 @@ impl<'a> Collector<'a> {
                 let at = if all.ty.is_some() { all.ty } else { all.val };
                 return Err(if at.is_some() { d.label(cx.p.defs[at].span, "add `pub` here to use it from other modules") } else { d });
             }
-            let mut c = Closest::new(seg.sym);
+            let mut c = Closest::new(seg.sym.as_str());
             cx.scopes[scope].names.iter().filter(|(_, n)| n.exported != 0).for_each(|(k, _)| c.offer(*k));
             return Err(did_you_mean(Diag::error("E0101", seg.span, format!("module `{path}` has no `{}`", seg.sym)), c.get()));
         }
@@ -348,7 +348,7 @@ impl<'a> Collector<'a> {
             if let Some(i) = vs.iter().position(|v| v.name.sym == name.sym) {
                 return Ok(Names { variant: (ty, i as u32), ..Names::NONE });
             }
-            let mut c = Closest::new(name.sym);
+            let mut c = Closest::new(name.sym.as_str());
             vs.iter().for_each(|v| c.offer(v.name.sym));
             return Err(did_you_mean(Diag::error("E0101", name.span, format!("`{}` has no variant `{}`", cx.name(ty), name.sym)), c.get()));
         }

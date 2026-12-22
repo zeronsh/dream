@@ -2,6 +2,8 @@
 pub mod crash;
 pub mod alloc;
 pub mod diag;
+pub mod render;
+pub mod similar;
 pub mod hash;
 pub mod index;
 pub mod map;

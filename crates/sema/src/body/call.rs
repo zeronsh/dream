@@ -122,7 +122,7 @@ impl<'a> Fcx<'a> {
             Base::Trait(t) => {
                 let methods = &self.cx.p.traits[&t].methods;
                 let Some(&(_, m)) = methods.iter().find(|m| m.0 == name.sym) else {
-                    let mut c = Closest::new(name.sym);
+                    let mut c = Closest::new(name.sym.as_str());
                     methods.iter().for_each(|m| c.offer(m.0));
                     self.diags.push(did_you_mean(Diag::error("E0112", name.span, format!("trait `{}` has no method `{}`", self.cx.name(t), name.sym)), c.get()));
                     self.check_args_loosely(args);
@@ -148,7 +148,7 @@ impl<'a> Fcx<'a> {
         };
         let methods = &self.cx.p.services[&d].methods;
         let Some((_, m)) = methods.iter().find(|m| m.0 == name.sym) else {
-            let mut c = Closest::new(name.sym);
+            let mut c = Closest::new(name.sym.as_str());
             methods.iter().for_each(|m| c.offer(m.0));
             self.diags.push(did_you_mean(Diag::error("E0112", name.span, format!("service `{}` has no method `{}`", self.cx.name(d), name.sym)), c.get()));
             self.check_args_loosely(args);
@@ -388,7 +388,7 @@ impl<'a> Fcx<'a> {
                 match sig.params[skip..].iter().position(|p| p.name == g.name.sym) {
                     Some(p) => p + skip,
                     None => {
-                        let mut c = Closest::new(g.name.sym);
+                        let mut c = Closest::new(g.name.sym.as_str());
                         sig.params[skip..].iter().for_each(|p| c.offer(p.name));
                         self.diags.push(did_you_mean(Diag::error("E0203", g.name.span, format!("`{name}` has no parameter `{}`", g.name.sym)).label(declared, "defined here"), c.get()));
                         return false;

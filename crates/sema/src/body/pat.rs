@@ -273,7 +273,7 @@ impl<'a> Fcx<'a> {
                 return Some((t, 0));
             }
             if a.is_enum {
-                let mut c = Closest::new(last.sym);
+                let mut c = Closest::new(last.sym.as_str());
                 a.variants.iter().for_each(|v| c.offer(v.name));
                 self.diags.push(did_you_mean(Diag::error("E0112", last.span, format!("`{}` has no variant `{}`", self.show(t), last.sym)), c.get()));
                 return None;
@@ -328,7 +328,7 @@ impl<'a> Fcx<'a> {
                     fields.push((k as u32, self.pattern(f.pat, ft, by)));
                 }
                 None => {
-                    let mut c = Closest::new(f.name.sym);
+                    let mut c = Closest::new(f.name.sym.as_str());
                     v.fields.iter().for_each(|x| c.offer(x.name));
                     self.diags.push(did_you_mean(Diag::error("E0112", f.name.span, format!("`{}` has no field `{}`", v.name, f.name.sym)), c.get()));
                     self.pattern(f.pat, Ty::ERROR, by);
@@ -430,7 +430,7 @@ impl<'a> Fcx<'a> {
             let inner = self.pattern(p, e, by);
             return case(self, e, inner);
         }
-        let mut c = Closest::new(last.sym);
+        let mut c = Closest::new(last.sym.as_str());
         for e in set {
             if let Some((d, _)) = e.as_adt() {
                 c.offer(self.cx.name(d));

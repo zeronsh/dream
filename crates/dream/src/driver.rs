@@ -1,7 +1,7 @@
 use crate::cli::{Cache, Command, Emit, Engine, Options};
 use crate::modules::{FileState, Loaded, Loader, Stamp};
 use crate::timing::Timings;
-use crate::{EXIT_FAILURE, bench, diagnostics, fingerprint, format, generate, process};
+use crate::{EXIT_FAILURE, EXIT_INTERNAL, bench, diagnostics, fingerprint, format, generate, process};
 use dream_base::SourceMap;
 use dream_prove::ledger::Ledger;
 use dream_store::Store;
@@ -96,10 +96,11 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
     if o.time {
         eprint!("{}", timings.table());
     }
+    diagnostics::summarize();
     match (result?, o.command) {
         (Built::Program(program), Command::Bench) => bench::run(&program, &o.program_args),
         (Built::Program(program), Command::Run | Command::Test) => Err(process::replace_with(&program, &o.program_args)),
-        (Built::Nothing, _) => Ok(ExitCode::from(EXIT_FAILURE)),
+        (Built::Nothing, _) => Ok(ExitCode::from(if diagnostics::found_internal_error() { EXIT_INTERNAL } else { EXIT_FAILURE })),
         _ => Ok(ExitCode::SUCCESS),
     }
 }
