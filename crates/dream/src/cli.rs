@@ -209,7 +209,8 @@ const OPTIONS: &str = "options (`dream help options` lists all):
 const MORE_OPTIONS: &str = "more options:
   --target=NAME     the machine to write programs for: x86_64-linux, aarch64-macos or aarch64-linux (default: this one)
   --cpu=NAME        with `-O`: tune for one CPU and use all its instructions; `native` is this one
-                    (x86-64-v3 (default), znver3, znver4, znver5, skylake, cascadelake, alderlake, sapphirerapids)
+                    (x86-64-v3 (default), znver3, znver4, znver5, skylake, cascadelake, alderlake, sapphirerapids;
+                    on ARM armv8-a (default on Linux), apple-m1 (default on macOS))
   -j N              use at most N threads
   -g, --no-debug    include or leave out line tables (default: included unless optimizing)
   --strip           leave out the symbol table too
