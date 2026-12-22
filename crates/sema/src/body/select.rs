@@ -87,7 +87,8 @@ impl<'a> Fcx<'a> {
             if let Some((d, args)) = resolve::find_impl_in(p, &self.generics.bounds, t.def, ty, t.args, 0) {
                 return Sel::Impl(d, args.to_vec());
             }
-            return if resolve::builtin(p, &self.generics.bounds, ty, t) { Sel::Builtin } else { Sel::None };
+            let yields = t.def == self.cx.lang.iter && self.iter_item_direct(ty) == Some(t.args[0]);
+            return if yields || resolve::builtin(p, &self.generics.bounds, ty, t) { Sel::Builtin } else { Sel::None };
         }
         if self.unify_env(ty, t) {
             return Sel::Env;

@@ -1,0 +1,36 @@
+fn gen(depth: i64) -> Iter<i64> {
+    if depth > 0 {
+        for x in gen(depth - 1) { yield x }
+        yield depth
+        for x in gen(depth - 1) { yield x }
+    }
+}
+fn words(text: str) -> Iter<str> {
+    var start = 0
+    for (i, b) in text.bytes().iter().enumerate() {
+        if b == b' ' {
+            if i > start { yield text[start..i] }
+            start = i + 1
+        }
+    }
+    if start < text.len { yield text[start..] }
+}
+fn evens(move it: Iter<i64>) -> Iter<i64> { (move it).filter(|x| x % 2 == 0) }
+fn main() needs Out, Alloc {
+    for x in gen(3) { Out.print("{x} ") }
+    Out.println("")
+    Out.println("{words("the quick  brown fox").map(|w| w.len).sum()}")
+    var it = words("a bc def")
+    while it.next() is Some(w) { Out.print("[{w}]") }
+    Out.println("")
+    Out.println("{evens((0..10i64).iter()).collect():?}")
+    let xs = [3, 1, 2]
+    Out.println("{xs.iter().fold(0, |a, b| a * 10 + b)} {xs.iter().any(|x| x == 2)} {xs.iter().all(|x| x < 3)}")
+    Out.println("{xs.iter().zip(xs.iter().skip(1)).map(|(a, b)| a - b).collect():?}")
+    var total = 0
+    for (i, x) in xs.iter().enumerate() { if x == 1 { continue }; total += i as i32 * x }
+    Out.println("{total}")
+    for w in xs.windows(2) { Out.print("{w:?}") }
+    for c in [1, 2, 3, 4, 5].chunks(2) { Out.print("{c.len}") }
+    Out.println("")
+}
