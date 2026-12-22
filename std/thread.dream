@@ -1,4 +1,4 @@
-use std.intrinsics.{addr_of, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, call_addr, fn_addr, int_to_ptr, slice_ptr, syscall, thread_ptr}
+use std.intrinsics.{addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, call_addr, fn_addr, int_to_ptr, slice_ptr, syscall, thread_ptr}
 use std.option.Option
 use std.rt.{cpu_count, map_memory, unmap_memory}
 use std.sync.{futex_wait, futex_wait_shared, futex_wake}
@@ -77,7 +77,7 @@ fn pool() -> ptr<Pool> {
         word.store(p.address())
         for i in 1..wanted {
             if !start_thread(fn_addr(work), p.address() | i << 48) { break }
-            p.cast<usize>().store(i + 1)
+            addr_of(p.peek().workers).store(i + 1)
         }
     }
     int_to_ptr<Pool>(word.load())
@@ -87,9 +87,7 @@ fn work(arg: usize) -> usize {
     let index = arg >> 48
     let p = int_to_ptr<Pool>(arg & 0xffff_ffff_ffff)
     thread_ptr().add(POOL_WORD).store(1)
-    let round = p.cast<u32>().add(2)
-    let sleeping = p.cast<u32>().add(3)
-    let left = p.cast<u32>().add(4)
+    let (round, sleeping, left) = (addr_of(p.peek().round), addr_of(p.peek().sleeping), addr_of(p.peek().left))
     var seen = 0u32
     loop {
         var spins = 0u32
@@ -110,13 +108,10 @@ fn work(arg: usize) -> usize {
 
 fn run_everywhere(code: usize, job: usize) {
     let p = pool()
-    let round = p.cast<u32>().add(2)
-    let sleeping = p.cast<u32>().add(3)
-    let left = p.cast<u32>().add(4)
-    let words = p.cast<usize>()
-    words.add(3).store(code)
-    words.add(4).store(job)
-    atomic_store(left, (words.load() - 1) as u32)
+    let (round, sleeping, left) = (addr_of(p.peek().round), addr_of(p.peek().sleeping), addr_of(p.peek().left))
+    addr_of(p.peek().code).store(code)
+    addr_of(p.peek().job).store(job)
+    atomic_store(left, (p.peek().workers - 1) as u32)
     atomic_add(round, 1u32)
     if atomic_load(sleeping) > 0 { futex_wake(round, MOST_WORKERS) }
     call_addr(code, job)
@@ -152,14 +147,14 @@ fn steal(me: view Share, index: usize) -> bool {
     let shares = int_to_ptr<Share>(me.shares)
     for step in 1..me.count {
         let victim = (index + step) % me.count
-        let range = shares.add(victim).cast<u64>()
+        let range = addr_of(shares.add(victim).peek().range)
         loop {
             let old = atomic_load(range)
             let (start, end) = (old as u32, (old >> 32) as u32)
             if start >= end { break }
             let middle = start + (end - start) / 2
             if atomic_cas(range, old, (middle as u64) << 32 | start as u64).1 {
-                atomic_store(shares.add(index).cast<u64>(), (end as u64) << 32 | middle as u64)
+                atomic_store(addr_of(shares.add(index).peek().range), (end as u64) << 32 | middle as u64)
                 return true
             }
         }
@@ -172,7 +167,7 @@ fn run_share(at: usize) -> usize {
     let index = (at - me.peek().shares) / 64
     let body = int_to_ptr<usize>(me.peek().body)
     loop {
-        while take_front(me.cast<u64>(), me.peek().grain) is Some((start, end)) {
+        while take_front(addr_of(me.peek().range), me.peek().grain) is Some((start, end)) {
             let piece = [start, end]
             thread_ptr().add(PIECE_WORD).store(slice_ptr(piece).address())
             call_addr(body.load(), body.add(1).load())
@@ -197,8 +192,8 @@ pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
         body(p.load(), p.add(1).load())
     }
     let held = [fn_addr(call), addr_of(call).address()]
-    let memory = [0u64; 2064]
-    let shares = int_to_ptr<Share>((slice_ptr(memory).address() + 63) & ~63)
+    var memory = [0u64; 2064]
+    let shares = int_to_ptr<Share>((addr_of_mut(mut memory).address() + 63) & ~63)
     for i in 0..workers {
         let (start, end) = (count * i / workers, count * (i + 1) / workers)
         shares.add(i).store(Share { range: (end as u64) << 32 | start as u64, shares: shares.address(), count: workers, body: slice_ptr(held).address(), grain: max(grain, 1) as u32, padding: [0; 7] })
@@ -239,10 +234,11 @@ impl<T> [T] {
 }
 
 test "a thread runs and ends" {
-    let state = [0u32, 1u32]
-    start_thread(fn_addr(bump), slice_ptr(state).address())
-    while atomic_load(slice_ptr(state).add(1)) != 0 { futex_wait_shared(slice_ptr(state).add(1), 1) }
-    expect atomic_load(slice_ptr(state)) == 42
+    var state = [0u32, 1u32]
+    let place = addr_of_mut(mut state).cast<u32>()
+    start_thread(fn_addr(bump), place.address())
+    while atomic_load(place.add(1)) != 0 { futex_wait_shared(place.add(1), 1) }
+    expect atomic_load(place) == 42
 }
 
 fn bump(at: usize) -> usize {

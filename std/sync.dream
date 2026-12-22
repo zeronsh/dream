@@ -1,4 +1,4 @@
-use std.intrinsics.{addr_of, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, atomic_xchg, syscall}
+use std.intrinsics.{atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, atomic_xchg, size_of, syscall}
 
 const SYS_FUTEX: usize = 202
 const WAIT_PRIVATE: usize = 128
@@ -17,36 +17,40 @@ pub fn futex_wake(at: ptr<u32>, count: usize) {
 }
 
 pub struct Atomic<T> {
-    value: T
+    cell: ptr<T>
 }
 
 impl<T: Copy> Atomic<T> {
-    pub fn new(value: T) -> Atomic<T> {
-        Atomic { value }
+    pub fn new(value: T) -> Atomic<T>
+        needs Alloc
+    {
+        let cell = Alloc.alloc(max(size_of<T>(), 8), 8).cast<T>()
+        cell.store(value)
+        Atomic { cell }
     }
     @inline
     pub fn load(self) -> T {
-        atomic_load(addr_of(self.value))
+        atomic_load(self.cell)
     }
     @inline
     pub fn store(self, value: T) {
-        atomic_store(addr_of(self.value), value)
+        atomic_store(self.cell, value)
     }
     @inline
     pub fn add(self, value: T) -> T {
-        atomic_add(addr_of(self.value), value)
+        atomic_add(self.cell, value)
     }
     @inline
     pub fn sub(self, value: T) -> T {
-        atomic_sub(addr_of(self.value), value)
+        atomic_sub(self.cell, value)
     }
     @inline
     pub fn swap(self, value: T) -> T {
-        atomic_xchg(addr_of(self.value), value)
+        atomic_xchg(self.cell, value)
     }
     @inline
     pub fn replace(self, expected: T, value: T) -> bool {
-        atomic_cas(addr_of(self.value), expected, value).1
+        atomic_cas(self.cell, expected, value).1
     }
 }
 

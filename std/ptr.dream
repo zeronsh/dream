@@ -1,3 +1,4 @@
+use std.intrinsics.mut_slice_from_raw
 use std.traits.{Copy, Eq}
 
 impl<T> ptr<T> {
@@ -11,10 +12,8 @@ impl<T> ptr<T> {
     @intrinsic("ptr_move") pub fn move_from(self, from: ptr<T>, count: usize)
     @inline
     pub fn change<R>(self, f: once fn(mut T) -> R) -> R {
-        var held = self.load()
-        let result = f(mut held)
-        self.store(move held)
-        result
+        var place = mut_slice_from_raw(self, 1)
+        f(mut place[0])
     }
 }
 

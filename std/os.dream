@@ -1,5 +1,5 @@
 use std.fmt.{Debug, Display, Fmt}
-use std.intrinsics.{addr_of, int_to_ptr, slice_from_raw, slice_ptr, syscall}
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, slice_from_raw, slice_ptr, syscall}
 use std.map.Map
 use std.option.Option
 use std.rt.{c_str, env_block, exit, map_memory, unmap_memory}
@@ -317,15 +317,15 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = PathBuffer.of(path)?
-        let stat = [0u64; 18]
-        retrying(SYS_NEWFSTATAT, AT_CWD, buffer.address(), slice_ptr(stat).address(), 0)?
+        var stat = [0u64; 18]
+        retrying(SYS_NEWFSTATAT, AT_CWD, buffer.address(), addr_of_mut(mut stat).address(), 0)?
         parse_info(stat)
     }
     fn size(self, file: File) -> u64
         fails IoError
     {
-        let stat = [0u64; 18]
-        retrying(SYS_FSTAT, file.fd as usize, slice_ptr(stat).address(), 0, 0)?
+        var stat = [0u64; 18]
+        retrying(SYS_FSTAT, file.fd as usize, addr_of_mut(mut stat).address(), 0, 0)?
         stat[6]
     }
     fn sync(self, file: File)
@@ -362,8 +362,8 @@ impl Fs for OsFs {
         let fd = retrying(SYS_OPENAT, AT_CWD, buffer.address(), 0o2200000, 0)?
         defer syscall(SYS_CLOSE, fd, 0, 0, 0, 0, 0)
         var names: Vec<String> = []
-        let entries = [0u64; 4096]
-        let base = slice_ptr(entries).address()
+        var entries = [0u64; 4096]
+        let base = addr_of_mut(mut entries).address()
         loop {
             let n = retrying(SYS_GETDENTS, fd, base, 32768, 0)?
             if n == 0 { break }
@@ -595,8 +595,8 @@ pub service Clock {
 pub struct OsClock {}
 
 fn read_clock(id: usize) -> [i64; 2] {
-    let parts = [0i64; 2]
-    syscall(SYS_CLOCK_GETTIME, id, slice_ptr(parts).address(), 0, 0, 0, 0)
+    var parts = [0i64; 2]
+    syscall(SYS_CLOCK_GETTIME, id, addr_of_mut(mut parts).address(), 0, 0, 0, 0)
     parts
 }
 
@@ -665,8 +665,8 @@ struct Pipe {
 fn open_pipe() -> Pipe
     fails IoError
 {
-    let ends = [0i32; 2]
-    retrying(SYS_PIPE2, slice_ptr(ends).address(), 0o2000000, 0, 0)?
+    var ends = [0i32; 2]
+    retrying(SYS_PIPE2, addr_of_mut(mut ends).address(), 0o2000000, 0, 0)?
     Pipe { from: ends[0] as usize, to: ends[1] as usize }
 }
 
@@ -684,8 +684,8 @@ fn run_child(command: [str], search: str, input: Pipe, out: Pipe, err: Pipe) -> 
     syscall(SYS_DUP2, input.from, 0, 0, 0, 0, 0)
     syscall(SYS_DUP2, out.to, 1, 0, 0, 0, 0)
     syscall(SYS_DUP2, err.to, 2, 0, 0, 0, 0)
-    let words = [0usize; 1024]
-    let list = slice_ptr(words)
+    var words = [0usize; 1024]
+    let list = addr_of_mut(mut words).cast<usize>()
     if command.len > 1023 { exit(127) }
     for i in 0..command.len {
         let word: String = "{command[i]}\0"
@@ -729,8 +729,8 @@ impl Proc for OsProc {
         needs Alloc
         fails IoError
     {
-        let buffer = [0u8; 4096]
-        let n = retrying(SYS_GETCWD, slice_ptr(buffer).address(), LONGEST_PATH, 0, 0)?
+        var buffer = [0u8; 4096]
+        let n = retrying(SYS_GETCWD, addr_of_mut(mut buffer).address(), LONGEST_PATH, 0, 0)?
         String.from_utf8(buffer[..n - 1].to_vec()) else { fail NotText }
     }
     fn enter(self, path: str)
@@ -783,8 +783,8 @@ impl Proc for OsProc {
                 if n > 0 { written += n as usize } else if n != -4 && n != -11 { written = input.len }
             }
         }
-        let status = [0i32; 1]
-        while syscall(SYS_WAIT4, child as usize, slice_ptr(status).address(), 0, 0, 0, 0) == -4 {}
+        var status = [0i32; 1]
+        while syscall(SYS_WAIT4, child as usize, addr_of_mut(mut status).address(), 0, 0, 0, 0) == -4 {}
         let code = if status[0] & 127 == 0 { status[0] >> 8 & 255 } else { 128 + (status[0] & 127) }
         Finished {
             code

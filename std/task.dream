@@ -89,29 +89,24 @@ fn fiber_at(at: usize) -> ptr<Fiber> {
     int_to_ptr<Fiber>(at)
 }
 
-@inline
-fn field<T>(place: T) -> ptr<T> {
-    addr_of(place)
-}
-
 fn push_back(q: ptr<Queue>, at: usize) {
     let f = fiber_at(at)
     let last = q.peek().last
-    field(f.peek().next).store(0)
-    field(f.peek().previous).store(last)
-    field(f.peek().queue).store(q.address())
-    if last == 0 { field(q.peek().first).store(at) } else { field(fiber_at(last).peek().next).store(at) }
-    field(q.peek().last).store(at)
+    addr_of(f.peek().next).store(0)
+    addr_of(f.peek().previous).store(last)
+    addr_of(f.peek().queue).store(q.address())
+    if last == 0 { addr_of(q.peek().first).store(at) } else { addr_of(fiber_at(last).peek().next).store(at) }
+    addr_of(q.peek().last).store(at)
 }
 
 fn push_front(q: ptr<Queue>, at: usize) {
     let f = fiber_at(at)
     let first = q.peek().first
-    field(f.peek().previous).store(0)
-    field(f.peek().next).store(first)
-    field(f.peek().queue).store(q.address())
-    if first == 0 { field(q.peek().last).store(at) } else { field(fiber_at(first).peek().previous).store(at) }
-    field(q.peek().first).store(at)
+    addr_of(f.peek().previous).store(0)
+    addr_of(f.peek().next).store(first)
+    addr_of(f.peek().queue).store(q.address())
+    if first == 0 { addr_of(q.peek().last).store(at) } else { addr_of(fiber_at(first).peek().previous).store(at) }
+    addr_of(q.peek().first).store(at)
 }
 
 fn unlink(at: usize) {
@@ -120,9 +115,9 @@ fn unlink(at: usize) {
     if queue == 0 { return }
     let q = int_to_ptr<Queue>(queue)
     let (next, previous) = (f.peek().next, f.peek().previous)
-    if previous == 0 { field(q.peek().first).store(next) } else { field(fiber_at(previous).peek().next).store(next) }
-    if next == 0 { field(q.peek().last).store(previous) } else { field(fiber_at(next).peek().previous).store(previous) }
-    field(f.peek().queue).store(0)
+    if previous == 0 { addr_of(q.peek().first).store(next) } else { addr_of(fiber_at(previous).peek().next).store(next) }
+    if next == 0 { addr_of(q.peek().last).store(previous) } else { addr_of(fiber_at(next).peek().previous).store(previous) }
+    addr_of(f.peek().queue).store(0)
 }
 
 fn meld(a: usize, b: usize) -> usize {
@@ -134,27 +129,27 @@ fn meld(a: usize, b: usize) -> usize {
     loop {
         let p = fiber_at(x)
         let right = p.peek().right
-        field(p.peek().right).store(p.peek().left)
+        addr_of(p.peek().right).store(p.peek().left)
         if right == 0 {
-            field(p.peek().left).store(y)
-            field(fiber_at(y).peek().up).store(x)
+            addr_of(p.peek().left).store(y)
+            addr_of(fiber_at(y).peek().up).store(x)
             return top
         }
         if fiber_at(y).peek().deadline < fiber_at(right).peek().deadline {
-            field(p.peek().left).store(y)
-            field(fiber_at(y).peek().up).store(x)
+            addr_of(p.peek().left).store(y)
+            addr_of(fiber_at(y).peek().up).store(x)
             x = y
             y = right
         } else {
-            field(p.peek().left).store(right)
+            addr_of(p.peek().left).store(right)
             x = right
         }
     }
 }
 
 fn now_nanos() -> u64 {
-    let parts = [0u64; 2]
-    syscall(SYS_CLOCK_GETTIME, 1, slice_ptr(parts).address(), 0, 0, 0, 0)
+    var parts = [0u64; 2]
+    syscall(SYS_CLOCK_GETTIME, 1, addr_of_mut(mut parts).address(), 0, 0, 0, 0)
     parts[0] * 1_000_000_000 + parts[1]
 }
 
@@ -170,27 +165,27 @@ impl Loop {
     }
     fn add_timer(mut self, at: usize, deadline: u64) {
         let f = fiber_at(at)
-        field(f.peek().deadline).store(deadline)
-        field(f.peek().left).store(0)
-        field(f.peek().right).store(0)
+        addr_of(f.peek().deadline).store(deadline)
+        addr_of(f.peek().left).store(0)
+        addr_of(f.peek().right).store(0)
         self.timers = meld(self.timers, at)
-        field(fiber_at(self.timers).peek().up).store(0)
+        addr_of(fiber_at(self.timers).peek().up).store(0)
     }
     fn drop_timer(mut self, at: usize) {
         let f = fiber_at(at)
         if f.peek().deadline == 0 { return }
         let up = f.peek().up
         let rest = meld(f.peek().left, f.peek().right)
-        if rest != 0 { field(fiber_at(rest).peek().up).store(up) }
+        if rest != 0 { addr_of(fiber_at(rest).peek().up).store(up) }
         if up == 0 {
             self.timers = rest
         } else if fiber_at(up).peek().left == at {
-            field(fiber_at(up).peek().left).store(rest)
+            addr_of(fiber_at(up).peek().left).store(rest)
         } else {
-            field(fiber_at(up).peek().right).store(rest)
+            addr_of(fiber_at(up).peek().right).store(rest)
         }
-        field(f.peek().deadline).store(0)
-        field(f.peek().up).store(0)
+        addr_of(f.peek().deadline).store(0)
+        addr_of(f.peek().up).store(0)
     }
     fn wake(mut self, at: usize) {
         unlink(at)
@@ -202,7 +197,7 @@ impl Loop {
     }
     fn cancel(mut self, at: usize, reason: u32) {
         let f = fiber_at(at)
-        field(f.peek().cancelled).store(f.peek().cancelled | reason)
+        addr_of(f.peek().cancelled).store(f.peek().cancelled | reason)
         if at != current() && f.peek().queue != addr_of(self.ready).address() { self.wake(at) }
     }
     fn expire(mut self) {
@@ -218,7 +213,7 @@ impl Loop {
             return
         }
         if self.timers == 0 && self.watching == 0 { panic("every task is waiting for another one") }
-        let events = [0u8; 3072]
+        var events = [0u8; 3072]
         var timeout = [0u64; 2]
         var limit = 0usize
         if self.timers != 0 {
@@ -228,19 +223,19 @@ impl Loop {
             limit = slice_ptr(timeout).address()
         }
         self.start_epoll()
-        let base = slice_ptr(events).address()
+        let base = addr_of_mut(mut events).address()
         let n = syscall(SYS_EPOLL_PWAIT2, self.epoll - 1, base, EVENTS, limit, 0, 0)
         if n < 0 && n != -4 { panic("this system cannot wait for events (Linux 5.11 or newer is needed)") }
         for i in 0..max(n, 0) as usize {
             let kinds = int_to_ptr<u32>(base + i * 12).load()
             let watch = self.watch_of(int_to_ptr<u32>(base + i * 12 + 4).load() as usize)
             if kinds & EPOLL_READ != 0 {
-                field(watch.peek().state).store(watch.peek().state | READ_READY)
-                self.release_waiters(field(watch.peek().readers))
+                addr_of(watch.peek().state).store(watch.peek().state | READ_READY)
+                self.release_waiters(addr_of(watch.peek().readers))
             }
             if kinds & EPOLL_WRITE != 0 {
-                field(watch.peek().state).store(watch.peek().state | WRITE_READY)
-                self.release_waiters(field(watch.peek().writers))
+                addr_of(watch.peek().state).store(watch.peek().state | WRITE_READY)
+                self.release_waiters(addr_of(watch.peek().writers))
             }
         }
         self.expire()
@@ -307,15 +302,15 @@ fn keep_scratch(at: usize) {
         let word = thread_ptr().add(1 + i * 5)
         let end = word.load()
         let start = min(f.peek().scratch_start[i], end)
-        field(f.peek().scratch).cast<usize>().add(i).store(end)
-        field(f.peek().scratch_start).cast<usize>().add(i).store(start)
+        addr_of(f.peek().scratch).cast<usize>().add(i).store(end)
+        addr_of(f.peek().scratch_start).cast<usize>().add(i).store(start)
         let size = end - start
         if size > 0 {
             let copy = map_memory(size)
             int_to_ptr<u8>(copy).copy_from(int_to_ptr<u8>(start), size)
-            field(f.peek().kept).cast<usize>().add(i).store(copy)
+            addr_of(f.peek().kept).cast<usize>().add(i).store(copy)
         }
-        field(f.peek().kept_size).cast<usize>().add(i).store(size)
+        addr_of(f.peek().kept_size).cast<usize>().add(i).store(size)
     }
 }
 
@@ -332,13 +327,13 @@ fn restore_scratch(at: usize) {
 }
 
 fn next_ready(l: ptr<Loop>) -> usize {
-    var me = l.load()
-    if me.timers != 0 { me.expire() }
-    while me.ready.first == 0 { me.poll() }
-    let next = me.ready.first
-    unlink(next)
-    l.store(move me)
-    next
+    l.change(|mut me| {
+        if me.timers != 0 { me.expire() }
+        while me.ready.first == 0 { me.poll() }
+        let next = me.ready.first
+        unlink(next)
+        next
+    })
 }
 
 fn switch_to(next: usize) {
@@ -346,7 +341,7 @@ fn switch_to(next: usize) {
     if next == me { return }
     keep_scratch(me)
     thread_ptr().add(CURRENT_WORD).store(next)
-    switch_stack(field(fiber_at(me).peek().stack_at), fiber_at(next).peek().stack_at, 0)
+    switch_stack(addr_of(fiber_at(me).peek().stack_at), fiber_at(next).peek().stack_at, 0)
     restore_scratch(me)
 }
 
@@ -381,9 +376,9 @@ fn begin(group: ptr<Group>, code: usize, env: usize, need: usize) {
         kept: [0, 0]
         kept_size: [0, 0]
     })
-    if head != 0 { field(fiber_at(head).peek().group_previous).store(at) }
-    field(group.peek().first).store(at)
-    field(group.peek().live).store(group.peek().live + 1)
+    if head != 0 { addr_of(fiber_at(head).peek().group_previous).store(at) }
+    addr_of(group.peek().first).store(at)
+    addr_of(group.peek().live).store(group.peek().live + 1)
     let info = int_to_ptr<usize>(at - 24)
     info.store(code)
     info.add(1).store(env)
@@ -392,10 +387,10 @@ fn begin(group: ptr<Group>, code: usize, env: usize, need: usize) {
     for i in 0..6usize { frame.add(i).store(0) }
     frame.add(6).store(fn_addr(enter_task))
     let me = current()
-    push_front(field(l.peek().ready), me)
+    push_front(addr_of(l.peek().ready), me)
     keep_scratch(me)
     thread_ptr().add(CURRENT_WORD).store(at)
-    switch_stack(field(fiber_at(me).peek().stack_at), at - 80, at)
+    switch_stack(addr_of(fiber_at(me).peek().stack_at), at - 80, at)
     restore_scratch(me)
 }
 
@@ -405,15 +400,15 @@ fn enter_task(at: usize) -> usize {
     let group = int_to_ptr<Group>(info.add(2).load())
     let f = fiber_at(at)
     let (next, previous) = (f.peek().group_next, f.peek().group_previous)
-    if previous == 0 { field(group.peek().first).store(next) } else { field(fiber_at(previous).peek().group_next).store(next) }
-    if next != 0 { field(fiber_at(next).peek().group_previous).store(previous) }
-    field(group.peek().live).store(group.peek().live - 1)
+    if previous == 0 { addr_of(group.peek().first).store(next) } else { addr_of(fiber_at(previous).peek().group_next).store(next) }
+    if next != 0 { addr_of(fiber_at(next).peek().group_previous).store(previous) }
+    addr_of(group.peek().live).store(group.peek().live - 1)
     let l = active_loop()
-    l.change(|mut s| s.wake_all(field(group.peek().waiting)))
+    l.change(|mut s| s.wake_all(addr_of(group.peek().waiting)))
     let next_fiber = next_ready(l)
     l.change(|mut s| s.free_stack(f.peek().memory, f.peek().class))
     thread_ptr().add(CURRENT_WORD).store(next_fiber)
-    switch_stack(field(f.peek().stack_at), fiber_at(next_fiber).peek().stack_at, 0)
+    switch_stack(addr_of(f.peek().stack_at), fiber_at(next_fiber).peek().stack_at, 0)
 }
 
 fn finish_group(group: ptr<Group>) {
@@ -423,7 +418,7 @@ fn finish_group(group: ptr<Group>) {
             passed_on = true
             cancel_group(group)
         }
-        push_back(field(group.peek().waiting), current())
+        push_back(addr_of(group.peek().waiting), current())
         suspend()
     }
 }
@@ -444,7 +439,7 @@ fn stop_if_cancelled()
 
 fn wait_for_room(group: ptr<Group>, limit: usize) {
     while group.peek().live >= limit && fiber_at(current()).peek().cancelled == 0 {
-        push_back(field(group.peek().waiting), current())
+        push_back(addr_of(group.peek().waiting), current())
         suspend()
     }
 }
@@ -465,22 +460,22 @@ pub fn wait_ready(fd: i32, writing: bool)
         let event = [(fd as u32 as u64) << 32 | 0x8000_2005, 0]
         let result = syscall(SYS_EPOLL_CTL, l.peek().epoll - 1, 1, fd as usize, slice_ptr(event).address(), 0, 0)
         if result < 0 { fail IoError.from_errno(-result as i32) }
-        field(watch.peek().state).store(REGISTERED)
+        addr_of(watch.peek().state).store(REGISTERED)
     }
     let flag = if writing { WRITE_READY } else { READ_READY }
     if watch.peek().state & flag == 0 {
-        push_back(if writing { field(watch.peek().writers) } else { field(watch.peek().readers) }, current())
+        push_back(if writing { addr_of(watch.peek().writers) } else { addr_of(watch.peek().readers) }, current())
         l.change(|mut s| s.watching += 1)
         suspend()
         if watch.peek().state & flag == 0 { l.change(|mut s| s.watching -= 1) }
         stop_if_cancelled()?
     }
-    field(watch.peek().state).store(watch.peek().state & ~flag)
+    addr_of(watch.peek().state).store(watch.peek().state & ~flag)
 }
 
 pub fn forget_fd(fd: i32) {
     let l = active_loop()
-    if l.address() != 0 && l.peek().watches != 0 { field(l.peek().watch_of(fd as usize).peek().state).store(0) }
+    if l.address() != 0 && l.peek().watches != 0 { addr_of(l.peek().watch_of(fd as usize).peek().state).store(0) }
 }
 
 @lang("Io")
@@ -492,7 +487,7 @@ pub service Io {
     {
         Io.start()
         stop_if_cancelled()?
-        push_back(field(active_loop().peek().ready), current())
+        push_back(addr_of(active_loop().peek().ready), current())
         suspend()
         stop_if_cancelled()?
     }
@@ -517,8 +512,8 @@ pub service Io {
         fails E, F
     {
         Io.start()
-        let group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
-        let g = addr_of(group)
+        var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
+        let g = addr_of_mut(mut group)
         let me = current()
         var first: Option<Result<A, E>> = None
         let slot = addr_of_mut(mut first)
@@ -533,7 +528,7 @@ pub service Io {
         finish_group(g)
         let mine = fiber_at(me)
         let interrupted = mine.peek().cancelled & 2 != 0
-        field(mine.peek().cancelled).store(mine.peek().cancelled & 1)
+        addr_of(mine.peek().cancelled).store(mine.peek().cancelled & 1)
         let one = slot.load().unwrap()
         match (move one, move second) {
             (Ok(x), Ok(y)) => (move x, move y)
@@ -546,8 +541,8 @@ pub service Io {
         fails E, Cancelled
     {
         Io.start()
-        let group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
-        let g = addr_of(group)
+        var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
+        let g = addr_of_mut(mut group)
         var found: Option<Result<T, E>> = None
         let slot = addr_of_mut(mut found)
         let run = || slot.store(Some(try body()))
@@ -559,7 +554,7 @@ pub service Io {
                 let deadline = s.now() + max(limit.nanos, 1) as u64
                 s.add_timer(current(), deadline)
             })
-            push_back(field(g.peek().waiting), current())
+            push_back(addr_of(g.peek().waiting), current())
             suspend()
             late = g.peek().live > 0
             if late { cancel_group(g) }
@@ -576,8 +571,8 @@ pub service Io {
         fails E, Cancelled
     {
         Io.start()
-        let group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
-        let g = addr_of(group)
+        var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
+        let g = addr_of_mut(mut group)
         var problem: Option<E> = None
         let slot = addr_of_mut(mut problem)
         for item in move items {
@@ -686,13 +681,13 @@ impl<T> Channel<T> {
         let s = self.state
         while s.peek().len == s.peek().capacity && !s.peek().closed {
             stop_if_cancelled()?
-            push_back(field(s.peek().senders), current())
+            push_back(addr_of(s.peek().senders), current())
             suspend()
         }
         if s.peek().closed { fail Closed }
         s.peek().items.add((s.peek().head + s.peek().len) % s.peek().capacity).store(move value)
-        field(s.peek().len).store(s.peek().len + 1)
-        wake_one(field(s.peek().receivers))
+        addr_of(s.peek().len).store(s.peek().len + 1)
+        wake_one(addr_of(s.peek().receivers))
     }
     pub fn receive(self) -> Option<T>
         needs Io
@@ -702,15 +697,15 @@ impl<T> Channel<T> {
         let s = self.state
         while s.peek().len == 0 && !s.peek().closed {
             stop_if_cancelled()?
-            push_back(field(s.peek().receivers), current())
+            push_back(addr_of(s.peek().receivers), current())
             suspend()
         }
         if s.peek().len == 0 { return None }
         let head = s.peek().head
         let value = s.peek().items.add(head).load()
-        field(s.peek().head).store(if head + 1 == s.peek().capacity { 0 } else { head + 1 })
-        field(s.peek().len).store(s.peek().len - 1)
-        wake_one(field(s.peek().senders))
+        addr_of(s.peek().head).store(if head + 1 == s.peek().capacity { 0 } else { head + 1 })
+        addr_of(s.peek().len).store(s.peek().len - 1)
+        wake_one(addr_of(s.peek().senders))
         Some(move value)
     }
     pub fn close(self)
@@ -718,10 +713,10 @@ impl<T> Channel<T> {
     {
         Io.start()
         let s = self.state
-        field(s.peek().closed).store(true)
+        addr_of(s.peek().closed).store(true)
         active_loop().change(|mut l| {
-            l.wake_all(field(s.peek().receivers))
-            l.wake_all(field(s.peek().senders))
+            l.wake_all(addr_of(s.peek().receivers))
+            l.wake_all(addr_of(s.peek().senders))
         })
     }
 }
