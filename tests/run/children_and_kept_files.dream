@@ -1,4 +1,4 @@
-use std.os.{Child, File, Files, IoError}
+use std.os.{File, Files}
 
 fn finish(move file: Option<File>)
     needs Fs
@@ -13,22 +13,17 @@ fn sorted(mut kept: Files) -> bool
     needs Alloc, Fs, Out, Proc
     fails IoError
 {
-    let Child { id, input, out } = Proc.start(["sort", "-r"], Piped, Piped)?
-    let place = match move out {
-        Some(file) => kept.keep(move file)
-        None => 99
-    }
-    let written = match move input {
-        Some(file) => {
-            defer Fs.close(move file)
-            try Fs.write_all(file, b"a\nc\nb\n")
-        }
-        None => Ok(())
-    }
-    written?
-    Out.print(Fs.read_all(kept.at(place))?)
+    var child = Proc.start(["sort", "-r"], Piped, Piped)?
+    let place = kept.keep(child.take_out())
+    let input = child.take_input()
+    let written = try Fs.write_all(input, b"a\nc\nb\n")
+    Fs.close(move input)
+    let read = try Fs.read_all(kept.at(place))
     finish(kept.take(place))
-    Out.println("{Proc.wait(id)?:?}")
+    let ending = Proc.wait(move child)?
+    written?
+    Out.print(read?)
+    Out.println("{ending:?}")
     let again = kept.take(place)
     let empty = again.is_none()
     finish(move again)
@@ -40,10 +35,7 @@ fn shared(command: str)
     fails IoError
 {
     Out.flush()
-    let Child { id, input, out } = Proc.start(["sh", "-c", command])?
-    finish(move input)
-    finish(move out)
-    Out.println("{Proc.wait(id)?:?}")
+    Out.println("{Proc.wait(Proc.start(["sh", "-c", command])?)?:?}")
 }
 
 fn main()
@@ -56,11 +48,7 @@ fn main()
     shared("echo shared; exit 3")?
     shared("kill -9 $$")?
     match move try Proc.start([]) {
-        Ok(child) => {
-            let Child { input, out, .. } = move child
-            finish(move input)
-            finish(move out)
-        }
+        Ok(child) => Proc.leave(move child)
         Err(e) => Out.println("{e}")
     }
     Out.flush()

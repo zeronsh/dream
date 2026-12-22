@@ -6,7 +6,8 @@ use std.intrinsics.{
     int_to_ptr, on_macos, size_of, slice_from_raw, slice_ptr, str_from_bytes
 }
 use std.option.Option
-use std.os.{File, Fs, Info, IoError, MemFs, OsFs, OsProc, RawEntry}
+use std.os.{File, Fs, Info, IoError, MemFs, OsFs, RawEntry}
+use std.process.OsProc
 use std.rt.{cpu_count, map_memory, unmap_memory}
 use std.string.String
 use std.sync.{futex_wait, futex_wake}
@@ -2114,7 +2115,8 @@ fn shell(script: str)
     needs Alloc
     fails IoError
 {
-    let done = OsProc {}.run(["sh", "-c", script], "")?
+    provide Proc = OsProc {}
+    let done = Proc.run(["sh", "-c", script])?
     if done.code != 0 { panic("{script}: {done.err}") }
 }
 
@@ -2249,7 +2251,8 @@ test "the order in which a folder lists its entries" {
     var all: Vec<(u64, String)> = []
     for part in states { for (order, name) in part { all.push((order, name.clone())) } }
     all.sort_by_key(|pair| pair.0)
-    let listed = OsProc {}.run(["ls", "-f", "{root}/a"], "")?.out
+    provide Proc = OsProc {}
+    let listed = Proc.run(["ls", "-f", "{root}/a"])?.out
     let names = listed.lines().filter(|name| !name.starts_with('.')).collect()
     expect all.len == 2000 &&
         all.iter().map(|pair| pair.1.as_str()).collect().join("\n") == names.join("\n")

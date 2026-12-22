@@ -1,6 +1,7 @@
 use std.ignore.{Rules, git_excludes_file}
 use std.io.{OsErr, SharedOut}
-use std.os.{OsClock, OsEnv, OsFs, OsProc}
+use std.os.{OsClock, OsEnv, OsFs}
+use std.process.OsProc
 use std.sync.Atomic
 use std.walk.{usual_workers, Walk}
 use colors.Colors

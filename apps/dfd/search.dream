@@ -1,4 +1,4 @@
-use std.os.{Captured, File}
+use std.process.Captured
 use std.pattern.Cache
 use std.sync.Atomic
 use std.walk.{Entry, Failure, Kind, Step}
@@ -352,29 +352,13 @@ fn can_be_found(program: str) -> bool
     search.split(':').any(|folder| Fs.exists("{folder}/{program}"))
 }
 
-fn close(move file: Option<File>)
-    needs Fs
-{
-    match move file {
-        Some(file) => Fs.close(move file)
-        None => {}
-    }
-}
-
 fn run_command(words: [Vec<u8>], alone: bool) -> bool
     needs Alloc, Out, Err, Fs, Env, Proc
 {
     let words: Vec<[u8]> = words.iter().map(|w| w.as_slice()).collect()
     let code = if alone {
-        let started = try Proc.start_raw(words, Piped, Shared)
-        match move started {
-            Ok(child) => {
-                let Child { id, input, out } = move child
-                close(move input)
-                close(move out)
-                let ended = try Proc.wait(id)
-                if ended is Ok(Code(code)) { code } else { 1 }
-            }
+        match move try Proc.start_raw(words, input: Nothing) {
+            Ok(child) => if try Proc.wait(move child) is Ok(Code(code)) { code } else { 1 }
             Err(_) => 127
         }
     } else {

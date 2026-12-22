@@ -957,7 +957,8 @@ pub fn wait_ready(fd: i32, writing: bool)
     let l = active_loop()
     if l.address() == 0 {
         let watched = [fd as u32 as u64 | (if writing { 4u64 } else { 1 }) << 32]
-        while sys.wait_for_files(slice_ptr(watched).address(), 1) == sys.INTERRUPTED {}
+        let at = slice_ptr(watched).address()
+        while sys.wait_for_files(at, 1, FOREVER) == sys.INTERRUPTED {}
         return
     }
     stop_if_cancelled()?
@@ -972,6 +973,94 @@ pub fn wait_ready(fd: i32, writing: bool)
         state.store(state.load() & ~ready_marks(writing))
     }
     if result < 0 { fail IoError.from_errno(-result as i32) }
+}
+
+@internal
+pub fn wait_ready_within(fd: i32, writing: bool, limit: u64) -> bool
+    fails IoError
+{
+    if limit == FOREVER {
+        wait_ready(fd, writing)?
+        return true
+    }
+    let l = active_loop()
+    if l.address() == 0 {
+        let watched = [fd as u32 as u64 | (if writing { 4u64 } else { 1 }) << 32]
+        return wait_for_any(slice_ptr(watched).address(), 1, limit)? > 0
+    }
+    stop_if_cancelled()?
+    let depth = enter_scope()
+    let deadline = l.peek().now() +| max(limit, 1)
+    var timer = Timer { deadline, fiber: current(), depth }
+    let at = addr_of_mut(mut timer).address()
+    l.change(|mut s| s.add_timer(at))
+    let outcome = try wait_ready(fd, writing)
+    l.change(|mut s| s.drop_timer(at))
+    let late = leave_scope(depth)
+    if outcome is Ok(_) { return true }
+    stop_if_cancelled()?
+    if !late { outcome? }
+    false
+}
+
+@internal
+pub fn wait_for_any(watched: usize, count: usize, limit: u64) -> usize
+    fails IoError
+{
+    let waits_here = active_loop().address() == 0
+    let end = if limit == FOREVER { FOREVER } else { now_nanos() +| limit }
+    loop {
+        let left = if !waits_here { 0 } else if end == FOREVER { FOREVER } else { end -| now_nanos() }
+        let n = sys.wait_for_files(watched, count, left)
+        if n > 0 { return n as usize }
+        if n < 0 && n != sys.INTERRUPTED { fail IoError.from_errno(-n as i32) }
+        if waits_here {
+            if n == 0 { return 0 }
+            continue
+        }
+        let queue = sys.create_events()
+        if queue < 0 { fail IoError.from_errno(-queue as i32) }
+        defer close_queue(queue as usize)
+        for i in 0..count {
+            let entry = int_to_ptr<u64>(watched).add(i).load()
+            if entry as i32 >= 0 { sys.watch_file(queue as usize, entry as u32 as usize) }
+        }
+        let left = if end == FOREVER { FOREVER } else { end -| now_nanos() }
+        if left == 0 || !wait_ready_within(queue as i32, false, left)? {
+            return max(sys.wait_for_files(watched, count, 0), 0) as usize
+        }
+    }
+}
+
+fn close_queue(queue: usize) {
+    forget_fd(queue as i32)
+    sys.close(queue)
+}
+
+@internal
+pub fn has_tasks() -> bool { active_loop().address() != 0 }
+
+@internal
+pub fn close_file(fd: i32) {
+    if fd < 0 { return }
+    forget_fd(fd)
+    sys.close(fd as usize)
+}
+
+@internal
+pub fn hold_cancelling() -> u32 {
+    let at = current()
+    if active_loop().address() == 0 { return NOT_CUT }
+    let cut = fiber_at(at).peek().cut
+    addr_of(fiber_at(at).place().cut).store(NOT_CUT)
+    cut
+}
+
+@internal
+pub fn resume_cancelling(cut: u32) {
+    if cut == NOT_CUT { return }
+    let now = addr_of(fiber_at(current()).place().cut)
+    now.store(min(now.load(), cut))
 }
 
 @internal

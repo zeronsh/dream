@@ -1,6 +1,7 @@
 use std.address.{Address, Ip}
 use std.net.{Net, OsNet, Post, Socket}
-use std.os.{Fs, IoError, OsFs, OsProc}
+use std.os.{Fs, IoError, OsFs}
+use std.process.OsProc
 use std.rand.system_random
 use std.time.{Duration, millis, seconds}
 

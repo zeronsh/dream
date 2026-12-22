@@ -56,11 +56,35 @@ fn write_pending(base: usize) {
 }
 
 @internal
+pub fn write_pending_output() {
+    write_pending(thread_ptr().add(PENDING_WORD).load())
+}
+
+const BLAME_WORD: usize = 32
+const MOST_BLAME: usize = 1024
+
+@internal
+@cold
+@noinline
+pub fn keep_blame(path: [u8]) {
+    let word = thread_ptr().add(BLAME_WORD)
+    let n = min(path.len, MOST_BLAME)
+    word.store(n)
+    word.add(1).cast<u8>().copy_from(slice_ptr(path), n)
+}
+
+@internal
+pub fn blamed() -> [u8] {
+    let word = thread_ptr().add(BLAME_WORD)
+    slice_from_raw(word.add(1).cast<u8>(), word.load())
+}
+
+@internal
 @cold
 @noinline
 pub fn write_and_exit(code: i32) -> never {
     let word = thread_ptr().add(PENDING_WORD)
-    write_pending(word.load())
+    write_pending_output()
     word.store(1)
     exit(code)
 }

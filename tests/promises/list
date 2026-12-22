@@ -23,6 +23,7 @@ address std.ring.Ring.entry_mask by std/ring.dream
 address std.ring.Ring.head by std/ring.dream
 address std.ring.Ring.queues by std/ring.dream
 address std.ring.Ring.tail by std/ring.dream
+address std.sys.Launch.programs by std/process.dream
 address std.task.Fiber.home by std/task.dream
 address std.task.Fiber.kept by std/task.dream
 address std.task.Fiber.outcome by std/task.dream
@@ -145,7 +146,6 @@ sealed std.net.Post by tests/std/dns.dream
 sealed std.net.Socket by tests/std/net.dream
 sealed std.num.Float by std/num.dream
 sealed std.num.Int by std/num.dream
-sealed std.os.ChildId by std/os.dream
 sealed std.os.File by std/os.dream
 sealed std.os.Files by std/os.dream
 sealed std.os.Mapped by std/os.dream
@@ -156,6 +156,8 @@ sealed std.os.Writer by std/os.dream
 sealed std.pattern.Cache by std/pattern.dream
 sealed std.pattern.Matcher by std/pattern.dream
 sealed std.patternliterals.Finder by std/patternliterals.dream
+sealed std.process.Child by std/process.dream
+sealed std.process.Children by std/process.dream
 sealed std.refs.Cells by std/refs.dream
 sealed std.refs.Ref by tests/run/refs.dream, tests/fail/refs.dream
 sealed std.regex.Dfa by std/regex.dream
@@ -169,6 +171,7 @@ sealed std.string.String by tests/fail/bytes_of_a_string_are_not_changed.dream
 sealed std.sync.Atomic by std/sync.dream
 sealed std.sync.Atomics by tests/run/atomic_orders.dream, tests/fail/atomic_cells.dream
 sealed std.sync.Confined by std/sync.dream
+sealed std.sys.Launch by std/process.dream
 sealed std.task.Channel by tests/run/buffers_through_channels.dream
 sealed std.task.Io by std/task.dream
 sealed std.task.Loop by std/task.dream

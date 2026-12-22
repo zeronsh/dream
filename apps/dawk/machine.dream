@@ -9,9 +9,9 @@ use lexer.unescape
 use numbers.{looks_numeric, put_number, strtonum, to_number}
 use patterns.{PatternProblem, Patterns}
 use std.calendar.Zone
-use std.os.{Child, IoError}
+use std.os.IoError
 use std.time.Time
-use streams.{Input, Records, STDOUT, Streams, finish_file, new_input, status_of}
+use streams.{Input, Records, STDOUT, Streams, new_input, status_of}
 use table.{Table, whole_key}
 use texts.{Cell, EMPTY, Texts}
 use times.time_of
@@ -1630,15 +1630,7 @@ impl Machine {
         let page = page_of(self.owned, self.own, self.main.buffer)
         let command = show(self.texts, page, self.number_style, mut self.first, self.cells[a])
         match move try Proc.start_raw([b"/bin/sh", b"-c", command]) {
-            Ok(child) => {
-                let Child { id, input, out } = move child
-                finish_file(move input)
-                finish_file(move out)
-                match try Proc.wait(id) {
-                    Ok(ending) => status_of(ending)
-                    Err(_) => -1.0
-                }
-            }
+            Ok(child) => status_of(Proc.wait(move child) else { return -1.0 })
             Err(_) => -1.0
         }
     }

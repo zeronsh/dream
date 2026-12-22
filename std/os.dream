@@ -10,7 +10,8 @@ use std.ring.{
     HERE_AS_LENGTH, LIST, LONGEST, MAKE_LINK, MAKE_NAME, ONLY_DATA, OPEN, READ, REAL_PATH, REMOVE,
     RENAME, Request, SET_MODE, SET_TIMES, SYNC, TARGET_OF_LINK, WRITE, WRITE_PARTS
 }
-use std.rt.{c_str, env_block, exit, map_memory, unmap_memory, write_and_exit}
+use std.process.OsProc
+use std.rt.{c_str, env_block, keep_blame, map_memory, unmap_memory}
 use std.str.is_utf8
 use std.string.String
 use std.sys
@@ -140,8 +141,9 @@ pub fn check(result: isize) -> usize
     result as usize
 }
 
+@internal
 @inline
-fn retrying(attempt: fn() -> isize) -> usize
+pub fn retrying(attempt: fn() -> isize) -> usize
     fails IoError
 {
     loop {
@@ -158,17 +160,36 @@ fn run(request: Request) -> usize
     retrying(|| request.directly())?
 }
 
-struct PathBuffer {
+@internal
+pub fn blame(path: [u8]) { keep_blame(path) }
+
+@internal
+@inline
+pub fn on_path(path: [u8], attempt: fn() -> isize) -> usize
+    fails IoError
+{
+    loop {
+        let n = attempt()
+        if n >= 0 { return n as usize }
+        if n != sys.INTERRUPTED {
+            blame(path)
+            fail IoError.from_errno(-n as i32)
+        }
+    }
+}
+
+@internal
+pub struct PathBuffer {
     bytes: [u8; 4096]
 }
 
 impl PathBuffer {
-    fn of(path: str) -> PathBuffer
+    pub fn of(path: str) -> PathBuffer
         fails IoError
     {
         PathBuffer.raw(path.bytes())?
     }
-    fn raw(path: [u8]) -> PathBuffer
+    pub fn raw(path: [u8]) -> PathBuffer
         fails IoError
     {
         if path.len >= LONGEST_PATH || path.contains(0) { fail BadPath }
@@ -176,7 +197,7 @@ impl PathBuffer {
         buffer.bytes[..path.len].copy_from(path)
         buffer
     }
-    fn address(self) -> usize {
+    pub fn address(self) -> usize {
         slice_ptr(self.bytes).address()
     }
 }
@@ -1514,350 +1535,6 @@ impl Clock for FakeClock {
     }
 }
 
-pub struct Finished {
-    code: i32
-    out: String
-    err: String
-}
-
-pub enum Stream {
-    Shared
-    Piped
-}
-
-@sealed
-pub struct ChildId {
-    id: usize
-}
-
-pub linear struct Child {
-    id: ChildId
-    input: Option<File>
-    out: Option<File>
-}
-
-@derive(Eq, Debug)
-pub enum Ending {
-    Code(i32)
-    Signal(i32)
-}
-
-pub struct Captured {
-    code: i32
-    out: Vec<u8>
-    err: Vec<u8>
-}
-
-@lang("Proc")
-pub service Proc {
-    fn id() -> u32
-    fn exit(code: i32) -> never
-    fn folder() -> String
-        needs Alloc
-        fails IoError
-    fn enter(path: str)
-        fails IoError
-    fn run(command: [str], input: str = "") -> Finished
-        needs Alloc
-        fails IoError
-    fn start(command: [str], input: Stream = Shared, out: Stream = Shared) -> Child
-        needs Alloc
-        fails IoError
-    fn wait(child: ChildId) -> Ending
-        fails IoError
-    fn start_raw(command: [[u8]], input: Stream = Shared, out: Stream = Shared) -> Child
-        needs Alloc
-        fails IoError
-    fn capture(command: [[u8]], input: [u8] = []) -> Captured
-        needs Alloc
-        fails IoError
-    fn on_terminal(stream: usize) -> bool { false }
-}
-
-pub struct OsProc {}
-
-struct Pipe {
-    from: usize
-    to: usize
-}
-
-fn open_any_pipe() -> Pipe
-    fails IoError
-{
-    var ends = [0i32; 2]
-    let at = addr_of_mut(mut ends).cast<i32>()
-    retrying(|| sys.open_pipe(at))?
-    Pipe { from: at.load() as usize, to: at.add(1).load() as usize }
-}
-
-fn open_pipe() -> Pipe
-    fails IoError
-{
-    let pipe = open_any_pipe()?
-    if min(pipe.from, pipe.to) > 2 { return pipe }
-    defer close_pipe(Piped, pipe)
-    open_pipe()?
-}
-
-fn pipe_for(stream: Stream, shared: Pipe) -> Pipe
-    fails IoError
-{
-    match stream { Shared => shared, Piped => open_pipe()? }
-}
-
-fn close_pipe(stream: Stream, pipe: Pipe) {
-    if stream is Piped {
-        sys.close(pipe.from)
-        sys.close(pipe.to)
-    }
-}
-
-const SIGPIPE_BIT: u64 = 1 << 12
-
-fn raw_words(command: [str]) -> Vec<[u8]>
-    needs Alloc
-{
-    command.iter().map(|word| word.bytes()).collect()
-}
-
-fn list_of(command: [[u8]]) -> Vec<usize>
-    needs Alloc
-{
-    var words: Vec<usize> = Vec.with_capacity(command.len + 1)
-    for part in command {
-        var word: Vec<u8> = Vec.with_capacity(part.len + 1)
-        word.extend(part)
-        word.push(0)
-        words.push(slice_ptr(word.leak()).address())
-    }
-    words.push(0)
-    words
-}
-
-fn try_programs(command: [[u8]], search: str, words: [usize], start: fn(usize) -> bool)
-    needs Alloc
-{
-    if command[0].contains(b'/') {
-        start(words[0])
-        return
-    }
-    for folder in search.split(':') {
-        var path = folder.bytes().to_vec()
-        path.push(b'/')
-        path.extend(command[0])
-        path.push(0)
-        if start(slice_ptr(path).address()) { return }
-    }
-}
-
-fn run_child(command: [[u8]], search: str, input: Pipe, out: Pipe, err: Pipe) -> never
-    needs Alloc
-{
-    sys.duplicate(input.from, 0)
-    sys.duplicate(out.to, 1)
-    sys.duplicate(err.to, 2)
-    let words = list_of(command)
-    let environment = env_block().address()
-    try_programs(command, search, words, |program| {
-        sys.execute(program, slice_ptr(words).address(), environment)
-        false
-    })
-    sys.end_child()
-    exit(127)
-}
-
-fn start_child(command: [[u8]], search: str, input: Pipe, out: Pipe, err: Pipe) -> isize
-    needs Alloc
-{
-    if on_macos() {
-        let words = list_of(command)
-        var child = 0isize
-        let environment = env_block().address()
-        var how = sys.Spawning.new(input.from, out.to, err.to)
-        let result = addr_of_mut(mut child)
-        try_programs(command, search, words, |program| {
-            result.store(how.start(program, slice_ptr(words).address(), environment))
-            result.load() > 0
-        })
-        how.end()
-        if result.load() == TOO_MANY_PROCESSES {
-            TOO_MANY_PROCESSES
-        } else {
-            max(result.load(), NEVER_STARTED)
-        }
-    } else {
-        let child = sys.fork()
-        if child == 0 { run_child(command, search, input, out, err) }
-        child
-    }
-}
-
-const NEVER_STARTED: isize = 0
-const TOO_MANY_PROCESSES: isize = -35
-
-fn write_to_child(fd: usize, bytes: [u8]) -> isize {
-    let at = slice_ptr(bytes).address()
-    if on_macos() { return sys.write(fd, at, bytes.len) }
-    let pipe_signal = [SIGPIPE_BIT]
-    var before = [0u64]
-    let mask = slice_ptr(pipe_signal).address()
-    sys.linux(14, 0, mask, addr_of_mut(mut before).address(), 8, 0, 0)
-    let n = sys.write(fd, at, bytes.len)
-    if n == sys.BROKEN_PIPE && before[0] & SIGPIPE_BIT == 0 {
-        let at_once = [0u64; 2]
-        sys.linux(128, mask, 0, slice_ptr(at_once).address(), 8, 0, 0)
-    }
-    sys.linux(14, 2, slice_ptr(before).address(), 0, 8, 0, 0)
-    n
-}
-
-fn drain(fd: usize, mut into: Vec<u8>) -> bool
-    needs Alloc
-{
-    into.reserve(4096)
-    let n = sys.read(fd, into.spare().address(), into.capacity() - into.len)
-    if n > 0 {
-        assert n as usize <= into.capacity() - into.len
-        into.set_len(into.len + n as usize)
-    }
-    n > 0 || n == sys.INTERRUPTED || n == sys.again()
-}
-
-@root
-impl Proc for OsProc {
-    fn id(self) -> u32 {
-        sys.process_id()
-    }
-    fn exit(self, code: i32) -> never {
-        write_and_exit(code)
-    }
-    fn folder(self) -> String
-        needs Alloc
-        fails IoError
-    {
-        var buffer = [0u8; 4096]
-        let at = addr_of_mut(mut buffer)
-        let n = retrying(|| sys.current_folder(at.address(), LONGEST_PATH))?
-        String.from_utf8(at.place()[..n - 1].to_vec()) else { fail NotText }
-    }
-    fn enter(self, path: str)
-        fails IoError
-    {
-        let buffer = PathBuffer.of(path)?
-        retrying(|| sys.enter_folder(buffer.address()))?
-    }
-    fn run(self, command: [str], input: str) -> Finished
-        needs Alloc
-        fails IoError
-    {
-        let done = self.capture(raw_words(command), input.bytes())?
-        Finished {
-            code: done.code,
-            out: String.from_utf8(move done.out) else { fail NotText },
-            err: String.from_utf8(move done.err) else { fail NotText }
-        }
-    }
-    fn on_terminal(self, stream: usize) -> bool { sys.is_terminal(stream) }
-    fn capture(self, command: [[u8]], input: [u8]) -> Captured
-        needs Alloc
-        fails IoError
-    {
-        if command.len == 0 { fail NotFound }
-        let search = OsEnv {}.get("PATH").or("/usr/local/bin:/usr/bin:/bin")
-        let (stdin, stdout, stderr) = (open_pipe()?, open_pipe()?, open_pipe()?)
-        let child = start_child(command, search, stdin, stdout, stderr)
-        sys.close(stdin.from)
-        sys.close(stdout.to)
-        sys.close(stderr.to)
-        defer sys.close(stdout.from)
-        defer sys.close(stderr.from)
-        if child < 0 {
-            sys.close(stdin.to)
-            fail IoError.from_errno(-child as i32)
-        }
-        var out: Vec<u8> = []
-        var err: Vec<u8> = []
-        sys.never_block(stdin.to, 0)
-        var written = 0usize
-        var writing = true
-        var open = [true, true]
-        while writing || open[0] || open[1] {
-            if writing && written == input.len {
-                sys.close(stdin.to)
-                writing = false
-            }
-            let none = 0xffff_ffffu64
-            let watched = [
-                if open[0] { stdout.from as u64 | 1 << 32 } else { none },
-                if open[1] { stderr.from as u64 | 1 << 32 } else { none },
-                if writing { stdin.to as u64 | 4 << 32 } else { none }
-            ]
-            if !writing && !open[0] && !open[1] { break }
-            if sys.wait_for_files(slice_ptr(watched).address(), 3) < 0 { continue }
-            if watched[0] >> 48 != 0 { open[0] = drain(stdout.from, mut out) }
-            if watched[1] >> 48 != 0 { open[1] = drain(stderr.from, mut err) }
-            if watched[2] >> 48 != 0 {
-                let n = write_to_child(stdin.to, input[written..])
-                if n > 0 {
-                    written += n as usize
-                } else if n != sys.INTERRUPTED && n != sys.again() {
-                    written = input.len
-                }
-            }
-        }
-        Captured { code: ending_of(child), out: move out, err: move err }
-    }
-    fn start(self, command: [str], input: Stream, out: Stream) -> Child
-        needs Alloc
-        fails IoError
-    {
-        self.start_raw(raw_words(command), input, out)?
-    }
-    fn start_raw(self, command: [[u8]], input: Stream, out: Stream) -> Child
-        needs Alloc
-        fails IoError
-    {
-        if command.len == 0 { fail NotFound }
-        let search = OsEnv {}.get("PATH").or("/usr/local/bin:/usr/bin:/bin")
-        let stdin = pipe_for(input, Pipe { from: 0, to: 0 })?
-        let stdout = pipe_for(out, Pipe { from: 1, to: 1 }) catch {
-            e => {
-                close_pipe(input, stdin)
-                fail e
-            }
-        }
-        let child = start_child(command, search, stdin, stdout, Pipe { from: 2, to: 2 })
-        if child <= 0 {
-            close_pipe(input, stdin)
-            close_pipe(out, stdout)
-            fail if child == NEVER_STARTED { NotFound } else { IoError.from_errno(-child as i32) }
-        }
-        if input is Piped { sys.close(stdin.from) }
-        if out is Piped { sys.close(stdout.to) }
-        Child {
-            id: ChildId { id: child as usize },
-            input: if input is Piped { Some(File { fd: stdin.to as i32 }) } else { None },
-            out: if out is Piped { Some(File { fd: stdout.from as i32 }) } else { None }
-        }
-    }
-    fn wait(self, child: ChildId) -> Ending
-        fails IoError
-    {
-        var status = [0i32]
-        let into = addr_of_mut(mut status).address()
-        retrying(|| sys.wait_for_child(child.id, into))?
-        if status[0] & 127 == 0 { Code(status[0] >> 8 & 255) } else { Signal(status[0] & 127) }
-    }
-}
-
-fn ending_of(child: isize) -> i32 {
-    var status = [if child == NEVER_STARTED { 127i32 << 8 } else { 0 }]
-    while child > 0 &&
-        sys.wait_for_child(child as usize, addr_of_mut(mut status).address()) == sys.INTERRUPTED
-    {}
-    if status[0] & 127 == 0 { status[0] >> 8 & 255 } else { 128 + (status[0] & 127) }
-}
-
 struct Entry {
     path: String
     bytes: Vec<u8>
@@ -2221,40 +1898,10 @@ test "environment" {
     expect (OsEnv {}).get("NO=SUCH") is None
 }
 
-test "a missing command" {
-    expect (OsProc {}).run(["/no/such/program"], "")?.code == 127 &&
-        (OsProc {}).run(["no-such-program"], "")?.code == 127
-    expect (OsProc {}).folder()?.starts_with("/") && (OsProc {}).id() > 0
-}
-
-test "a command that does not read its input" {
-    let long = "0123456789abcdef".repeat(65536)
-    for command in ["true", "exec 0<&-; exit 0"] {
-        expect OsProc {}.run(["sh", "-c", command], long)?.code == 0
-    }
-    let some = OsProc {}.run(["head", "-c", "5"], long)?
-    expect some.code == 0 && some.out == "01234" && some.err == ""
-    expect OsProc {}.run(["cat"], long)?.out == long
-}
-
 test "real paths" {
     let here = OsProc {}.folder()?
     expect OsFs {}.real_path(".")? == here
     expect OsFs {}.real_path("/")? == "/" && try OsFs {}.real_path("/no/such") is Err(NotFound)
-}
-
-test "commands with many words and bytes that are no text" {
-    var words: Vec<str> = ["sh", "-c", "printf '\\377%s' $#", "x"]
-    for _ in 0..5000 { words.push("w") }
-    expect OsProc {}.capture(raw_words(words), [])?.out == b"\xff5000"
-    expect OsProc {}.capture([b"printf", b"%s", b"a\xff"], [])?.out == b"a\xff"
-    expect try OsProc {}.run(words, "") is Err(NotText)
-}
-
-test "running commands" {
-    let done = OsProc {}.run(["/bin/cat"], "through the pipe")?
-    expect done.code == 0 && done.out == "through the pipe" && done.err == ""
-    expect OsProc {}.run(["sh", "-c", "exit 7"], "")?.code == 7
 }
 
 fn exercise_folders(root: str)

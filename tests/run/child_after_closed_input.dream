@@ -1,31 +1,18 @@
-use std.os.Child
-
 fn text_from(command: str, input: str) -> String
     needs Alloc, Fs, Proc
     fails IoError
 {
-    let Child { id, input: to, out: from } = Proc.start(["/bin/sh", "-c", command], Piped, Piped)?
-    match move to {
-        Some(file) => {
-            defer Fs.close(move file)
-            Fs.write_all(file, input.bytes()) else {}
-        }
-        None => {}
-    }
+    var child = Proc.start(["/bin/sh", "-c", command], Piped, Piped)?
+    defer Proc.stop(move child)
+    Fs.write_all(child.input(), input.bytes()) else {}
+    Fs.close(child.take_input())
     var bytes: Vec<u8> = [0; 64]
     var filled = 0usize
-    match move from {
-        Some(file) => {
-            defer Fs.close(move file)
-            loop {
-                let n = Fs.read(file, mut bytes[filled..])?
-                if n == 0 { break }
-                filled += n
-            }
-        }
-        None => {}
+    loop {
+        let n = Fs.read(child.out(), mut bytes[filled..])?
+        if n == 0 { break }
+        filled += n
     }
-    Proc.wait(id)?
     String.from_utf8(bytes[..filled].to_vec()) else { "?" }
 }
 

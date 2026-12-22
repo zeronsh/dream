@@ -1,4 +1,5 @@
-use std.os.{File, IoError, Mode, OsFs, OsProc, Pages}
+use std.os.{File, IoError, Mode, OsFs, Pages}
+use std.process.OsProc
 use std.sync.Atomic
 use std.task.{Cancelled, Channel, TaskIo}
 use std.time.{Duration, millis, seconds}
@@ -71,7 +72,8 @@ test "a file operation does not stop the others" {
 test "a read that nobody answers can be cancelled and leaves its buffer alone" {
     provide Fs = OsFs {}
     let path = folder_for("fifo")
-    expect (OsProc {}).run(["mkfifo", path], "")?.code == 0
+    provide Proc = OsProc {}
+    expect Proc.run(["mkfifo", path])?.ending.is_good()
     for round in 0..2 {
         provide Io = if round == 0 { TaskIo.new() } else { TaskIo.on_epoll() }
         let file = Fs.open(path, ReadWrite)?

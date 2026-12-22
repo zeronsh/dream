@@ -1,6 +1,6 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_load, c_call, call_addr, int_to_ptr, on_arm, on_macos, ptr_set, slice_ptr,
-    syscall, thread_ptr
+    addr_of_mut, atomic_load, c_call, call_addr, fn_addr, int_to_ptr, on_arm, on_macos, ptr_set,
+    publish, slice_ptr, switch_stack, syscall, thread_ptr
 }
 
 pub const INTERRUPTED: isize = -4
@@ -21,6 +21,9 @@ const APPENDING: usize = 1024
 const IS_A_FOLDER: isize = -21
 const NOT_SUPPORTED: isize = -95
 
+const NO_SUCH_CALL: usize = 100_000
+const FIRST_COMMON_NUMBER: usize = 424
+
 fn number_on_arm(number: usize) -> usize {
     match number {
         0 => 63
@@ -33,20 +36,16 @@ fn number_on_arm(number: usize) -> usize {
         11 => 215
         14 => 135
         16 => 29
-        25 => 216
-        24 => 124
         17 => 67
         18 => 68
         20 => 66
-        75 => 83
-        77 => 46
-        285 => 47
-        290 => 19
-        296 => 70
+        24 => 124
+        25 => 216
         28 => 233
         33 => 24
         35 => 101
         39 => 172
+        40 => 71
         41 => 198
         42 => 203
         44 => 206
@@ -61,38 +60,91 @@ fn number_on_arm(number: usize) -> usize {
         53 => 199
         54 => 208
         55 => 209
+        56 => 220
         59 => 221
         60 => 93
         61 => 260
+        62 => 129
+        63 => 160
         72 => 25
+        73 => 32
         74 => 82
+        75 => 83
+        77 => 46
         79 => 17
         80 => 49
+        91 => 52
+        93 => 55
+        98 => 165
+        99 => 179
+        102 => 174
+        104 => 176
+        107 => 175
+        108 => 177
+        109 => 154
+        112 => 157
+        115 => 158
+        121 => 155
         128 => 137
         131 => 132
+        137 => 43
+        138 => 44
+        140 => 141
+        141 => 140
+        157 => 167
+        186 => 178
+        188 => 5
+        189 => 6
+        190 => 7
+        191 => 8
+        192 => 9
+        193 => 10
+        194 => 11
+        195 => 12
+        196 => 13
+        197 => 14
+        198 => 15
+        199 => 16
         202 => 98
+        203 => 122
         204 => 123
         217 => 61
         228 => 113
         231 => 94
         233 => 21
+        234 => 131
+        247 => 95
+        254 => 27
+        255 => 28
         257 => 56
+        258 => 34
+        260 => 54
         262 => 79
+        263 => 35
         265 => 37
         266 => 36
         267 => 78
         268 => 53
-        271 => 73
-        280 => 88
         269 => 48
+        271 => 73
+        275 => 76
+        280 => 88
+        285 => 47
         288 => 242
+        289 => 74
+        290 => 19
         291 => 20
+        292 => 24
         293 => 59
-        318 => 278
+        294 => 26
+        296 => 70
         302 => 261
+        316 => 276
+        318 => 278
         319 => 279
+        326 => 285
         332 => 291
-        _ => number
+        _ => if number >= FIRST_COMMON_NUMBER { number } else { NO_SUCH_CALL }
     }
 }
 
@@ -192,6 +244,22 @@ pub fn write(fd: usize, at: usize, len: usize) -> isize {
     } else {
         linux(1, fd, at, len, 0, 0, 0)
     }
+}
+
+pub fn write_quietly(fd: usize, at: usize, len: usize) -> isize {
+    const BROKEN_PIPE_BIT: u64 = 1 << 12
+    if on_macos() { return write(fd, at, len) }
+    let pipe_signal = [BROKEN_PIPE_BIT]
+    var before = [0u64]
+    let mask = slice_ptr(pipe_signal).address()
+    linux(14, 0, mask, addr_of_mut(mut before).address(), 8, 0, 0)
+    let n = write(fd, at, len)
+    if n == BROKEN_PIPE && before[0] & BROKEN_PIPE_BIT == 0 {
+        let at_once = [0u64; 2]
+        linux(128, mask, 0, slice_ptr(at_once).address(), 8, 0, 0)
+    }
+    linux(14, 2, slice_ptr(before).address(), 0, 8, 0, 0)
+    n
 }
 
 @inline
@@ -1150,81 +1218,314 @@ pub fn is_ready(fd: usize, writing: bool) -> bool {
     linux(271, at, 1, slice_ptr(at_once).address(), 0, 8, 0) != 0
 }
 
-@inline
-pub fn wait_for_files(watched: usize, count: usize) -> isize {
+pub fn wait_for_files(watched: usize, count: usize, limit: u64) -> isize {
     if on_macos() {
-        short(c_call("poll", watched, count, 0xffff_ffff_ffff_ffff, 0, 0, 0))
-    } else if on_arm() {
-        syscall(73, watched, count, 0, 0, 0, 0)
+        let forever = limit > 2_000_000_000_000_000
+        let millis = if forever { NO_FILE } else { ((limit +| 999_999) / 1_000_000) as usize }
+        return short(c_call("poll", watched, count, millis, 0, 0, 0))
+    }
+    let time = [limit / 1_000_000_000, limit % 1_000_000_000]
+    let bound = if limit == FOREVER { 0 } else { slice_ptr(time).address() }
+    linux(271, watched, count, bound, 0, 8, 0)
+}
+
+@inline
+pub fn duplicate_above(fd: usize, least: usize) -> isize {
+    if on_macos() {
+        short(c_call("fcntl", fd, 67, least, 0, 0, 0))
     } else {
-        syscall(7, watched, count, 0xffff_ffff_ffff_ffff, 0, 0, 0)
+        linux(72, fd, 1030, least, 0, 0, 0)
     }
 }
 
-@inline
-pub fn duplicate(from: usize, to: usize) -> isize {
-    if on_arm() { syscall(24, from, to, 0, 0, 0, 0) } else { syscall(33, from, to, 0, 0, 0, 0) }
+pub const SAME_GROUP: usize = 0
+pub const OWN_GROUP: usize = 1
+pub const OWN_SESSION: usize = 2
+pub const GROUP_OF: usize = 1 << 32
+
+pub enum Step {
+    Preparing
+    Entering
+    Running
 }
 
-@inline
-pub fn execute(program: usize, words: usize, environment: usize) -> isize {
-    linux(59, program, words, environment, 0, 0, 0)
+@sealed
+pub struct Launch {
+    programs: usize
+    words: usize
+    environment: usize
+    folder: usize
+    streams: [usize; 3]
+    group: usize
+    error: isize = 0
+    step: Step = Preparing
+    parent_stack: usize = 0
 }
 
-@inline
-pub fn end_child() -> isize {
-    linux(60, 127, 0, 0, 0, 0, 0)
-}
+const NO_CLOSING: usize = 4
+const LAUNCH_STACK: usize = 65536
 
-pub struct Spawning {
-    actions: [usize; 1]
-    attributes: [usize; 1]
-}
-
-impl Spawning {
-    pub fn new(input: usize, out: usize, err: usize) -> Spawning {
-        const ONLY_GIVEN_FILES: usize = 0x4000
-        var s = Spawning { actions: [0], attributes: [0] }
-        let (actions, attributes) = (
-            addr_of_mut(mut s.actions).address(),
-            addr_of_mut(mut s.attributes).address()
-        )
-        c_call("posix_spawn_file_actions_init", actions, 0, 0, 0, 0, 0)
-        for (from, to) in [(input, 0usize), (out, 1), (err, 2)] {
-            let is_open = c_call("fcntl", from, 1, 0, 0, 0, 0) as i32 != -1
-            if is_open {
-                c_call("posix_spawn_file_actions_adddup2", actions, from, to, 0, 0, 0)
-            }
+fn set_up_streams(streams: [usize; 3]) -> isize {
+    var from = streams
+    for to in 0..3usize {
+        if from[to] >= 3 || from[to] == to { continue }
+        let kept = duplicate_above(from[to], 3)
+        if kept < 0 {
+            if kept == -9 { continue }
+            return kept
         }
-        c_call("posix_spawnattr_init", attributes, 0, 0, 0, 0, 0)
-        c_call("posix_spawnattr_setflags", attributes, ONLY_GIVEN_FILES, 0, 0, 0, 0)
-        s
+        from[to] = kept as usize
     }
-    pub fn start(self, program: usize, words: usize, environment: usize) -> isize {
+    for to in 0..3usize {
+        let result = if from[to] == to {
+            linux(72, to, 2, 0, 0, 0, 0)
+        } else {
+            linux(292, from[to], to, 0, 0, 0, 0)
+        }
+        if result < 0 && result != -9 { return result }
+    }
+    0
+}
+
+fn join_group(group: usize) -> isize {
+    match group {
+        SAME_GROUP => 0
+        OWN_GROUP => linux(109, 0, 0, 0, 0, 0, 0)
+        OWN_SESSION => min(linux(112, 0, 0, 0, 0, 0, 0), 0)
+        _ => linux(109, 0, group & 0xffff_ffff, 0, 0, 0, 0)
+    }
+}
+
+fn run_first(programs: usize, words: usize, environment: usize) -> isize {
+    var worst = -2isize
+    var i = 0usize
+    loop {
+        let program = int_to_ptr<usize>(programs).add(i).load()
+        if program == 0 { return worst }
+        let error = linux(59, program, words, environment, 0, 0, 0)
+        if error == -13 {
+            worst = error
+        } else if error != -2 && error != -20 {
+            return error
+        }
+        i += 1
+    }
+}
+
+fn prepare_child(launch: ptr<Launch>) -> isize {
+    let plan = launch.peek()
+    let joined = join_group(plan.group)
+    if joined < 0 { return joined }
+    let connected = set_up_streams(plan.streams)
+    if connected < 0 { return connected }
+    linux(436, 3, 0xffff_ffff, NO_CLOSING, 0, 0, 0)
+    if plan.folder != 0 {
+        addr_of_mut(mut launch.place().step).store(Entering)
+        let entered = linux(80, plan.folder, 0, 0, 0, 0, 0)
+        if entered < 0 { return entered }
+    }
+    let nothing = [0u64]
+    linux(14, 2, slice_ptr(nothing).address(), 0, 8, 0, 0)
+    addr_of_mut(mut launch.place().step).store(Running)
+    run_first(plan.programs, plan.words, plan.environment)
+}
+
+fn be_child(at: usize) -> usize {
+    let launch = int_to_ptr<Launch>(at)
+    let error = prepare_child(launch)
+    addr_of_mut(mut launch.place().error).store(error)
+    publish()
+    loop { linux(60, 127, 0, 0, 0, 0, 0) }
+}
+
+@noinline
+fn part(launch: ptr<Launch>, stack: usize) -> isize {
+    const SHARES_MEMORY_AND_WAITS: usize = 0x4111
+    let child = linux(56, SHARES_MEMORY_AND_WAITS, 0, 0, 0, 0, 0)
+    if child == 0 {
+        switch_stack(
+            addr_of_mut(mut launch.place().parent_stack),
+            stack,
+            launch.address()
+        )
+    }
+    child
+}
+
+fn launch_on_linux(launch: ptr<Launch>) -> isize {
+    let room = map_private(LAUNCH_STACK)
+    if failed(room) { return room }
+    let stack = prepare_stack(room as usize + LAUNCH_STACK - 256, fn_addr(be_child))
+    let all = [0xffff_ffff_ffff_ffffu64]
+    var before = [0u64]
+    let kept = addr_of_mut(mut before).address()
+    linux(14, 2, slice_ptr(all).address(), kept, 8, 0, 0)
+    let child = part(launch, stack)
+    linux(14, 2, kept, 0, 8, 0, 0)
+    unmap(room as usize, LAUNCH_STACK)
+    if child < 0 { return child }
+    let error = launch.peek().error
+    if error == 0 { return child }
+    while wait_for_child(child as usize, 0) == INTERRUPTED {}
+    error
+}
+
+fn launch_on_macos(launch: ptr<Launch>, replaces: bool) -> isize {
+    const ONLY_GIVEN_FILES: usize = 0x4000
+    const GROUP: usize = 2
+    const USUAL_SIGNALS: usize = 12
+    const SESSION: usize = 0x400
+    const REPLACES: usize = 0x40
+    let plan = launch.peek()
+    var actions = [0usize]
+    var attributes = [0usize]
+    let (doing, how) = (addr_of_mut(mut actions).address(), addr_of_mut(mut attributes).address())
+    if plan.folder != 0 {
+        let step = addr_of_mut(mut launch.place().step)
+        step.store(Entering)
+        if short(c_call("access", plan.folder, 1, 0, 0, 0, 0)) < 0 { return -last_error() }
+        step.store(Running)
+    }
+    c_call("posix_spawn_file_actions_init", doing, 0, 0, 0, 0, 0)
+    defer c_call("posix_spawn_file_actions_destroy", doing, 0, 0, 0, 0, 0)
+    c_call("posix_spawnattr_init", how, 0, 0, 0, 0, 0)
+    defer c_call("posix_spawnattr_destroy", how, 0, 0, 0, 0, 0)
+    var from = plan.streams
+    var kept = [0usize; 3]
+    for to in 0..3usize {
+        if from[to] >= 3 || from[to] == to { continue }
+        let copy = duplicate_above(from[to], 3)
+        if copy >= 0 {
+            from[to] = copy as usize
+            kept[to] = copy as usize
+        }
+    }
+    for to in 0..3usize {
+        if c_call("fcntl", from[to], 1, 0, 0, 0, 0) as i32 != -1 {
+            c_call("posix_spawn_file_actions_adddup2", doing, from[to], to, 0, 0, 0)
+        }
+    }
+    if plan.folder != 0 {
+        c_call("posix_spawn_file_actions_addchdir_np", doing, plan.folder, 0, 0, 0, 0)
+    }
+    var flags = ONLY_GIVEN_FILES | USUAL_SIGNALS | if replaces { REPLACES } else { 0 }
+    match plan.group {
+        SAME_GROUP => {}
+        OWN_SESSION => flags |= SESSION
+        _ => {
+            flags |= GROUP
+            let leader = if plan.group == OWN_GROUP { 0 } else { plan.group & 0xffff_ffff }
+            c_call("posix_spawnattr_setpgroup", how, leader, 0, 0, 0, 0)
+        }
+    }
+    let usual = [0x6000_0006u32]
+    let none = [0u32]
+    c_call("posix_spawnattr_setsigdefault", how, slice_ptr(usual).address(), 0, 0, 0, 0)
+    c_call("posix_spawnattr_setsigmask", how, slice_ptr(none).address(), 0, 0, 0, 0)
+    c_call("posix_spawnattr_setflags", how, flags, 0, 0, 0, 0)
+    let result = spawn_first(plan, doing, how)
+    for copy in kept { if copy != 0 { close(copy) } }
+    result
+}
+
+fn spawn_first(plan: Launch, doing: usize, how: usize) -> isize {
+    var worst = -2isize
+    var i = 0usize
+    loop {
+        let program = int_to_ptr<usize>(plan.programs).add(i).load()
+        if program == 0 { return worst }
         var child = [0i32; 2]
-        let error = c_call(
-            "posix_spawn",
-            addr_of_mut(mut child).address(),
-            program,
-            slice_ptr(self.actions).address(),
-            slice_ptr(self.attributes).address(),
-            words,
-            environment
-        )
-        if error as i32 == 0 { child[0] as isize } else { plain(error) }
+        let into = addr_of_mut(mut child).address()
+        let error =
+            c_call("posix_spawn", into, program, doing, how, plan.words, plan.environment) as i32
+        if error == 0 { return child[0] as isize }
+        if error == 13 {
+            worst = -13
+        } else if error != 2 && error != 20 {
+            return -(error as isize)
+        }
+        i += 1
     }
-    pub fn end(mut self) {
-        c_call(
-            "posix_spawn_file_actions_destroy",
-            addr_of_mut(mut self.actions).address(),
-            0,
-            0,
-            0,
-            0,
-            0
-        )
-        c_call("posix_spawnattr_destroy", addr_of_mut(mut self.attributes).address(), 0, 0, 0, 0, 0)
+}
+
+pub fn watch_child(child: usize) -> isize {
+    if !on_macos() { return linux(434, child, 0, 0, 0, 0, 0) }
+    const ENDS: usize = 0x8000_0000
+    const ADDED_ONCE: usize = 0x11
+    let queue = create_events()
+    if queue < 0 { return -1 }
+    let change = [child, 0xfffb | ADDED_ONCE << 16 | ENDS << 32, 0, 0]
+    let added = short(c_call("kevent", queue as usize, slice_ptr(change).address(), 1, 0, 0, 0))
+    if added >= 0 { return queue }
+    close(queue as usize)
+    -1
+}
+
+pub fn launch(plan: ptr<Launch>) -> isize {
+    if on_macos() { launch_on_macos(plan, false) } else { launch_on_linux(plan) }
+}
+
+pub fn replace_process(plan: ptr<Launch>) -> isize {
+    if on_macos() { return launch_on_macos(plan, true) }
+    if plan.peek().folder != 0 {
+        addr_of_mut(mut plan.place().step).store(Entering)
+        let entered = linux(80, plan.peek().folder, 0, 0, 0, 0, 0)
+        if entered < 0 { return entered }
+        addr_of_mut(mut plan.place().step).store(Running)
     }
+    linux(436, 3, 0xffff_ffff, NO_CLOSING, 0, 0, 0)
+    let nothing = [0u64]
+    var before = [0u64]
+    let kept = addr_of_mut(mut before).address()
+    linux(14, 2, slice_ptr(nothing).address(), kept, 8, 0, 0)
+    let error = run_first(plan.peek().programs, plan.peek().words, plan.peek().environment)
+    linux(14, 2, kept, 0, 8, 0, 0)
+    error
+}
+
+pub fn tell_process(child: usize, whole_group: bool, signal: usize) -> isize {
+    let target = if whole_group { 0usize -% child } else { child }
+    if on_macos() {
+        short(c_call("kill", target, signal, 0, 0, 0, 0))
+    } else {
+        linux(62, target, signal, 0, 0, 0, 0)
+    }
+}
+
+pub fn has_ended(child: usize, status: usize, usage: usize, waits: bool) -> isize {
+    let at_once = if waits { 0usize } else { 1 }
+    if on_macos() {
+        short(c_call("wait4", child, status, at_once, usage, 0, 0))
+    } else {
+        linux(61, child, status, at_once, usage, 0, 0)
+    }
+}
+
+pub fn memory_in_usage(usage: [u64; 18]) -> u64 {
+    if on_macos() { usage[4] } else { usage[4] * 1024 }
+}
+
+pub fn number_of_signal(like_linux: usize) -> usize {
+    if !on_macos() { return like_linux }
+    match like_linux {
+        7 => 10
+        10 => 30
+        12 => 31
+        17 => 20
+        18 => 19
+        19 => 17
+        20 => 18
+        23 => 16
+        29 => 23
+        31 => 12
+        _ => like_linux
+    }
+}
+
+pub fn signal_as_on_linux(number: usize) -> usize {
+    if !on_macos() { return number }
+    for n in 1..32usize { if number_of_signal(n) == number { return n } }
+    number
 }
 
 @inline
