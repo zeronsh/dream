@@ -821,7 +821,7 @@ fn called(t: &mut Text) {
 fn grown(t: &mut Text) {
     let ty = t.r.pick(&INTS);
     let size = bytes(ty) as i64;
-    let by_two = t.r.chance(15);
+    let by_two = t.r.chance(25);
     let slots = t.r.range(1, 20) as i64 * if by_two { 2 } else { 1 };
     let held = slots * size;
     let start: String = (1..=held.min(9)).map(|k| format!("{k:02x}")).collect();
@@ -880,7 +880,7 @@ fn grown(t: &mut Text) {
     if t.r.chance(15) {
         t.line(format_args!("store {value}, {p} + 0 align {size}"));
     }
-    let (grow, often) = (t.labels::<1>()[0].clone(), t.r.chance(75));
+    let (grow, often) = (t.labels::<1>()[0].clone(), t.r.chance(if by_two { 40 } else { 75 }));
     if often {
         t.line(format_args!("jump {push}"));
     } else {
@@ -938,9 +938,10 @@ fn grown(t: &mut Text) {
     t.main("");
     let len = if by_two { slots - 2 * t.r.range(0, (slots / 2) as usize) as i64 } else { t.r.range((reads_back || reads_copy) as usize, slots as usize) as i64 };
     let n = t.r.range(1, 40) as i64;
+    let hidden = t.r.pick(&[0, 60, 80]);
     let [len, cap, n] = [len, slots, n].map(|c| {
         let c = t.i64(c);
-        t.hidden(c, 60)
+        t.hidden(c, hidden)
     });
     let far = t.v("addr v0 + 256");
     let first = t.v("global $first+0");
