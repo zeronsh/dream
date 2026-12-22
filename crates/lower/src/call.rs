@@ -20,6 +20,7 @@ const WITH_CLOSURE: u32 = 220;
 const FORCED: u32 = 400;
 const MAX_DEPTH: usize = 24;
 const MAX_SPLICES: u32 = 3000;
+const NESTED_SPLICES: u32 = 32;
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn call(&mut self, e: ExprId, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
@@ -310,7 +311,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.active.contains(&def) {
             return false;
         }
-        info.size <= TINY && info.loops == 0 || sig.inline == InlineHint::Always && info.size <= FORCED
+        let forced = sig.inline == InlineHint::Always && info.size <= FORCED;
+        forced || info.size <= TINY && info.loops == 0 && (self.small_depth == 0 || self.small_splices < NESTED_SPLICES)
     }
 
     pub fn new_frame(&mut self, def: DefId, args: Tys, env: u32, ret: usize, fail: usize) -> usize {
@@ -338,6 +340,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let span = self.b.span;
         self.fr = self.new_frame(def, args, e, ret, on_fail);
         self.active.push(def);
+        let small = self.cx.p.sig(def).inline != InlineHint::Always && self.cx.info(def).size <= TINY;
+        if small {
+            self.small_splices = if self.small_depth == 0 { 0 } else { self.small_splices + 1 };
+            self.small_depth += 1;
+        }
         let body = self.body();
         let mut backs = vec![];
         for (p, o) in body.params.iter().zip(ops) {
@@ -351,6 +358,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.declare(*p, place, o.lay, o.mode == Mode::Move);
         }
         let r = self.eval_body(d);
+        self.small_depth -= small as u32;
         self.active.pop();
         self.fr = caller;
         self.b.span = span;

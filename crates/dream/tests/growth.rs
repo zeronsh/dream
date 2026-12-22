@@ -1,0 +1,61 @@
+use std::fmt::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const LIMIT: Duration = Duration::from_secs(40);
+
+fn compiles_in_time(name: &str, before: &str, body: &str) {
+    let directory = std::env::temp_dir().join(format!("dream-growth-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let (source, program): (PathBuf, PathBuf) = (directory.join("main.dream"), directory.join("program"));
+    std::fs::write(&source, format!("{before}\nfn main(args: [str])\n    needs Out\n{{\n    let seed = args.len as u32\n{body}}}\n")).unwrap();
+    let mut compiler = Command::new(env!("CARGO_BIN_EXE_dream"));
+    compiler.args(["build", "-O", "--no-cache", "-o"]).arg(&program).arg(&source).stdout(Stdio::null());
+    let start = Instant::now();
+    let mut child = compiler.spawn().unwrap();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if start.elapsed() > LIMIT {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("{name} is not compiled after {LIMIT:?}");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(status.success(), "{name} does not compile");
+    assert!(Command::new(&program).stdout(Stdio::null()).status().unwrap().success(), "{name} fails");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn matches_with_thousands_of_numbers() {
+    let mut arms = String::new();
+    (0..4000).for_each(|k| writeln!(arms, "        {} => x *% {}", k * 3, k + 3).unwrap());
+    compiles_in_time("matches", &format!("fn pick(k: u32, x: u32) -> u32 {{\n    match k {{\n{arms}        _ => x\n    }}\n}}\n"), "    Out.println(\"{pick(seed *% 3, seed)}\")\n");
+}
+
+#[test]
+fn chains_of_small_functions_that_call_the_next_one_twice() {
+    let mut functions = String::from("fn f0(x: u32) -> u32 { x +% 1 }\n");
+    (1..400).for_each(|k| writeln!(functions, "fn f{k}(x: u32) -> u32 {{ f{}(x *% {}) ^ f{}(x +% {k}) }}", k - 1, k + 2, k - 1).unwrap());
+    compiles_in_time("chains", &functions, "    if seed > 100 { Out.println(\"{f399(seed)}\") }\n    Out.println(\"{f3(seed)}\")\n");
+}
+
+#[test]
+fn deeply_nested_loops() {
+    let mut body = String::from("    var x = seed\n");
+    (0..20).for_each(|k| writeln!(body, "for i{k} in 0..(x & 1) + 1 {{\n    x = x *% 31 +% i{k}").unwrap());
+    compiles_in_time("loops", "", &(body + &"}\n".repeat(20) + "    Out.println(\"{x}\")\n"));
+}
+
+#[test]
+fn long_sums_of_values_that_are_all_live() {
+    let mut body = String::new();
+    (0..2000).for_each(|k| writeln!(body, "    let a{k} = seed *% {} ^ {k}", k * 2 + 3).unwrap());
+    body += "    var x = seed\n    var y = 0u64\n";
+    (0..2000).for_each(|k| writeln!(body, "    x = x *% 3 +% a{k}\n    y += a{k} as u64").unwrap());
+    compiles_in_time("sums", "", &(body + "    Out.println(\"{x} {y}\")\n"));
+}

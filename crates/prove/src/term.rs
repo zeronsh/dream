@@ -7,6 +7,8 @@ newtype_index!(pub struct T, "t");
 pub const INF: i128 = i128::MAX;
 pub const NEG_INF: i128 = i128::MIN;
 const COEF_LIMIT: i128 = 1 << 100;
+const MOST_TERMS: usize = 256;
+const MOST_UNWRAPPED: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
 #[repr(u8)]
@@ -153,6 +155,18 @@ impl Lin {
             }
         }
         (r.k.abs() <= COEF_LIMIT << 20).then_some(r)
+    }
+    fn sum(k: i128, mut terms: Vec<(T, i128)>) -> Option<Lin> {
+        terms.sort_unstable_by_key(|x| x.0);
+        let mut v: Vec<(T, i128)> = Vec::with_capacity(terms.len());
+        for (t, c) in terms {
+            match v.last_mut() {
+                Some(last) if last.0 == t => last.1 = last.1.checked_add(c)?,
+                _ => v.push((t, c)),
+            }
+        }
+        v.retain(|x| x.1 != 0);
+        (k.abs() <= COEF_LIMIT << 20 && v.iter().all(|x| x.1.abs() <= COEF_LIMIT)).then_some(Lin { k, v })
     }
     pub fn coef(&self, t: T) -> i128 {
         self.v.iter().find(|x| x.0 == t).map_or(0, |x| x.1)
@@ -469,10 +483,13 @@ impl Arena {
     fn combine(&mut self, a: T, c: i128, b: T) -> T {
         debug_assert!(self.sort(a) == Sort::Int && self.sort(b) == Sort::Int);
         match self.lin(a).add_scaled(c, &self.lin(b)) {
-            Some(l) => self.mk_lin(&l),
-            None => {
+            Some(l) if l.v.len() <= MOST_TERMS => self.mk_lin(&l),
+            _ => {
+                let ((lo, hi), (x, y)) = (self.range(a), self.range(b));
+                let (x, y) = if c > 0 { (sat_mul(x, c), sat_mul(y, c)) } else { (sat_mul(y, c), sat_mul(x, c)) };
+                let up = if hi == INF || y == INF { INF } else { hi.saturating_add(y) };
                 let c = self.int(c);
-                self.intern(Op::Big, K::MATH, 0, &[a, c, b], NEG_INF, INF)
+                self.intern(Op::Big, K::MATH, 0, &[a, c, b], sat_add(lo, x), up)
             }
         }
     }
@@ -602,7 +619,8 @@ impl Arena {
             let c = c & ((1 << bits) - 1);
             if c > 1 << (bits - 1) { c - (1 << bits) } else { c }
         };
-        let mut out = Lin::konst(near(l.k));
+        let mut constant = near(l.k);
+        let mut terms: Vec<(T, i128)> = Vec::with_capacity(l.v.len());
         for &(t, c) in &l.v {
             let c = near(c);
             let strip = |ar: &Arena, x: T| if ar.op(x) == Op::Wrap && int_ty_of(ar.payload(x)).bits() >= bits { ar.arg(x, 0) } else { x };
@@ -613,13 +631,25 @@ impl Arena {
                 }
                 _ => strip(self, t),
             };
-            let term = if u == t { Lin { k: 0, v: vec![(t, 1)] } } else { self.lin(u) };
-            match out.add_scaled(c, &term) {
-                Some(l) => out = l,
-                None => return a,
+            if u == t {
+                terms.push((t, c));
+                continue;
+            }
+            let term = self.lin(u);
+            if terms.len() + term.v.len() > MOST_UNWRAPPED {
+                return a;
+            }
+            let Some(k) = term.k.checked_mul(c).and_then(|k| k.checked_add(constant)) else { return a };
+            constant = k;
+            for (x, d) in term.v {
+                let Some(d) = d.checked_mul(c) else { return a };
+                terms.push((x, d));
             }
         }
-        if out == l { a } else { self.mk_lin(&out) }
+        match Lin::sum(constant, terms) {
+            Some(out) if out != l => self.mk_lin(&out),
+            _ => a,
+        }
     }
     pub fn bit(&mut self, op: Op, a: T, b: T) -> T {
         if !matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor) || self.op(a) != op && self.op(b) != op {

@@ -1,8 +1,9 @@
 use crate::types::{int_max, int_min};
-use dream_base::{Symbol, sym};
+use dream_base::{BitSet, FxHashSet, Symbol, sym};
 use dream_thir::*;
+use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Ctor {
     Variant(u32),
     Whole,
@@ -74,18 +75,43 @@ impl<'a> Coverer<'a> {
     fn quick(&self, arms: &[Arm], ty: Ty) -> Option<bool> {
         let (d, _) = ty.as_adt()?;
         let a = self.p.adts.get(&d)?;
-        if !a.is_enum || a.variants.len() > 64 {
+        if !a.is_enum {
             return None;
         }
-        let mut seen = 0u64;
+        let mut seen = BitSet::new(a.variants.len());
         for arm in arms {
             let PatKind::Variant { variant, fields } = self.b.pats[arm.pat].kind else { return None };
-            if arm.guard.is_some() || seen >> variant & 1 != 0 || !self.b.field_pats[fields].iter().all(|f| self.irrefutable(f.1)) {
+            if arm.guard.is_some() || !seen.insert(variant as usize) || !self.b.field_pats[fields].iter().all(|f| self.irrefutable(f.1)) {
                 return None;
             }
-            seen |= 1 << variant;
         }
-        (seen.count_ones() as usize == a.variants.len()).then_some(true)
+        (arms.len() == a.variants.len()).then_some(true)
+    }
+
+    fn numbers(&self, arms: &[Arm], shapes: &[Shape], ty: Ty) -> Option<(Gap, Vec<usize>)> {
+        if !matches!(ty.kind(), TyKind::Int(_) | TyKind::Char) {
+            return None;
+        }
+        let (min, max) = bounds(ty);
+        let mut covered = Covered::default();
+        let mut dead = vec![];
+        let mut ranges = vec![];
+        for (i, (arm, shape)) in arms.iter().zip(shapes).enumerate() {
+            ranges.clear();
+            if !ranges_of(shape, (min, max), &mut ranges) {
+                return None;
+            }
+            if ranges.iter().all(|r| covered.contains(*r)) {
+                dead.push(i);
+            }
+            if arm.guard.is_none() {
+                ranges.iter().for_each(|r| covered.add(*r));
+            }
+        }
+        Some(match covered.gap(min, max) {
+            Some((a, b)) => (Gap::Witness(self.describe(Ctor::Range(a, b), ty, vec![])), dead),
+            None => (Gap::None, dead),
+        })
     }
 
     pub fn arms(&mut self, arms: &[Arm], ty: Ty) -> (Gap, Vec<usize>) {
@@ -94,6 +120,9 @@ impl<'a> Coverer<'a> {
             return (Gap::None, vec![]);
         }
         let shapes: Vec<Shape> = arms.iter().map(|a| self.shape(a.pat)).collect();
+        if let Some(answer) = self.numbers(arms, &shapes, ty) {
+            return answer;
+        }
         let mut rows: Vec<Vec<&Shape>> = vec![];
         let mut dead = vec![];
         for (i, a) in arms.iter().enumerate() {
@@ -240,20 +269,21 @@ impl<'a> Coverer<'a> {
     }
 
     fn heads(&self, rows: &[Vec<&Shape>], q: &Shape, out: &mut Vec<Ctor>, longest: &mut u32) {
-        fn add(s: &Shape, out: &mut Vec<Ctor>, longest: &mut u32) {
+        fn add(s: &Shape, seen: &mut FxHashSet<Ctor>, out: &mut Vec<Ctor>, longest: &mut u32) {
             match s {
                 Shape::Wild => {}
                 Shape::Ctor(c, _) => {
-                    if !out.contains(c) {
+                    if seen.insert(*c) {
                         out.push(*c)
                     }
                 }
                 Shape::Seq { before, rest, after } => *longest = (*longest).max((before.len() + after.len() + !*rest as usize) as u32),
-                Shape::Or(ps) => ps.iter().for_each(|p| add(p, out, longest)),
+                Shape::Or(ps) => ps.iter().for_each(|p| add(p, seen, out, longest)),
             }
         }
-        rows.iter().for_each(|r| add(r[0], out, longest));
-        add(q, out, longest);
+        let mut seen = FxHashSet::default();
+        rows.iter().for_each(|r| add(r[0], &mut seen, out, longest));
+        add(q, &mut seen, out, longest);
     }
 
     fn split(&self, ty: Ty, heads: &[Ctor], longest: u32) -> (Vec<Ctor>, bool) {
@@ -392,6 +422,43 @@ impl<'a> Coverer<'a> {
             _ => "_".into(),
         }
     }
+}
+#[derive(Default)]
+struct Covered {
+    ends: BTreeMap<i128, i128>,
+}
+impl Covered {
+    fn contains(&self, (a, b): (i128, i128)) -> bool {
+        self.ends.range(..=a).next_back().is_some_and(|(_, end)| *end >= b)
+    }
+    fn add(&mut self, (mut a, mut b): (i128, i128)) {
+        while let Some((&start, &end)) = self.ends.range(..=b + 1).next_back()
+            && end + 1 >= a
+        {
+            self.ends.remove(&start);
+            (a, b) = (a.min(start), b.max(end));
+        }
+        self.ends.insert(a, b);
+    }
+    fn gap(&self, min: i128, max: i128) -> Option<(i128, i128)> {
+        let mut free = min;
+        for (&a, &b) in &self.ends {
+            if a > free {
+                return Some((free, a - 1));
+            }
+            free = free.max(b + 1);
+        }
+        (free <= max).then_some((free, max))
+    }
+}
+fn ranges_of(s: &Shape, whole: (i128, i128), out: &mut Vec<(i128, i128)>) -> bool {
+    match s {
+        Shape::Wild => out.push(whole),
+        Shape::Ctor(Ctor::Range(a, b), _) if *a >= whole.0 && *b <= whole.1 => out.push((*a, *b)),
+        Shape::Or(ps) => return ps.iter().all(|p| ranges_of(p, whole, out)),
+        _ => return false,
+    }
+    true
 }
 fn lengths(longest: u32) -> Vec<Ctor> {
     (0..longest).map(Ctor::Len).chain([Ctor::AtLeast(longest)]).collect()

@@ -1,0 +1,42 @@
+fn gap(n: u8) -> u32 {
+    match n {
+        0..=9 => 1
+        20..=99 => 2
+        10..15 => 3
+        100.. => 4
+    }
+}
+
+fn dead(n: i8) -> u32 {
+    match n {
+        -5..=5 => 1
+        6 | 7 => 2
+        -2..=7 => 3
+        ..-5 => 4
+        8.. => 5
+        _ => 6
+    }
+}
+
+fn guarded(c: char) -> u32 {
+    match c {
+        'a'..='z' if c != 'q' => 1
+        'a'..='y' => 2
+        '\0'..'a' => 3
+        '{'.. => 4
+    }
+}
+
+fn whole(n: u8, open: bool) -> u32 {
+    match n {
+        0..=127 => 1
+        128..=255 if open => 2
+        128..=200 | 201..=255 => 3
+    }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{gap(1)} {dead(1)} {guarded('a')} {whole(1, true)}")
+}

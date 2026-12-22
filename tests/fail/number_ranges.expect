@@ -1,0 +1,27 @@
+error[E0250]: not every case is handled: `15..=19` is missing
+ --> tests/fail/number_ranges.dream:2:11
+  |
+2 |     match n {
+  |           ^
+  = add an arm for it, or `_ => ..` for everything else
+
+warning[W0250]: this arm can never match: the arms before it handle every such value
+  --> tests/fail/number_ranges.dream:14:9
+   |
+14 |         -2..=7 => 3
+   |         ^^^^^^
+
+warning[W0250]: this arm can never match: the arms before it handle every such value
+  --> tests/fail/number_ranges.dream:17:9
+   |
+17 |         _ => 6
+   |         ^
+
+error[E0250]: not every case is handled: `'z'` is missing
+  --> tests/fail/number_ranges.dream:22:11
+   |
+22 |     match c {
+   |           ^
+   = add an arm for it, or `_ => ..` for everything else
+
+2 errors, 2 warnings; `dream explain E0250` tells more

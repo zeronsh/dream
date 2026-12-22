@@ -72,8 +72,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let pats: Vec<PatId> = arms.iter().map(|a| a.pat).collect();
         let guards: Vec<ExprId> = arms.iter().map(|a| a.guard).collect();
         let leaves = self.decide(p, l, &pats, &guards, None);
-        for (i, a) in arms.iter().enumerate() {
-            let mine: Vec<&Leaf> = leaves.iter().filter(|x| x.arm == i as u32).collect();
+        let mut of_arm: Vec<Vec<&Leaf>> = vec![vec![]; arms.len()];
+        leaves.iter().for_each(|x| of_arm[x.arm as usize].push(x));
+        for (a, mine) in arms.iter().zip(&of_arm) {
             match mine[..] {
                 [] => continue,
                 [one] => {
@@ -83,7 +84,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     }
                     self.bind(a.pat, p, l, moved, &one.choices);
                 }
-                _ => self.bind_shared(a.pat, p, l, moved, &mine),
+                _ => self.bind_shared(a.pat, p, l, moved, mine),
             }
             let r = self.eval(a.body, dst);
             self.deliver(end, r, rl, dst);
@@ -468,9 +469,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
-    fn specialize(&mut self, m: &mut Match, rows: &[Row], path: u32, first: PatId, chosen: Test) -> (Vec<Row>, Vec<Row>) {
+    fn specialize<'r>(&mut self, m: &mut Match, rows: impl Iterator<Item = &'r Row>, path: u32, chosen: Test) -> (Vec<Row>, Vec<Row>) {
         let l = m.paths.lays[path as usize];
-        let _ = first;
         let (mut yes, mut no) = (vec![], vec![]);
         for r in rows {
             let Some(k) = r.tests.iter().position(|t| t.0 == path) else {
@@ -506,21 +506,33 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     fn tree(&mut self, m: &mut Match, rows: Vec<Row>) {
+        let mut next = Some(rows);
+        while let Some(rows) = next {
+            next = self.branch_on(m, rows);
+        }
+    }
+    fn test_at(&mut self, r: &Row, path: u32, l: Lay) -> Option<Test> {
+        let t = r.tests.iter().find(|t| t.0 == path)?;
+        Some(self.test_of(t.1, l))
+    }
+    fn branch_on(&mut self, m: &mut Match, mut rows: Vec<Row>) -> Option<Vec<Row>> {
         if self.b.dead() {
-            return;
+            return None;
         }
         let Some(first) = rows.first() else {
-            return match m.fail {
+            match m.fail {
                 Some(j) => self.b.goto(j, &[]),
                 None => self.b.unreachable(),
-            };
+            }
+            return None;
         };
         if first.tests.is_empty() {
             let arm = first.arm;
             let guard = m.guards[arm as usize];
             if guard.is_none() {
                 let j = self.leaf(m, first);
-                return self.b.goto(j, &[]);
+                self.b.goto(j, &[]);
+                return None;
             }
             let (yes, no) = (self.b.join(0), self.b.join(0));
             let choices = first.choices.clone();
@@ -530,92 +542,79 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let j = self.leaf(m, first);
             self.b.goto(j, &[]);
             self.b.seal(no);
-            return self.tree(m, rows[1..].to_vec());
+            rows.remove(0);
+            return Some(rows);
         }
         let (path, pat) = first.tests[self.pick(&rows)];
         let (p, l) = self.at_path(m, path);
         let p = self.settle(p, l);
         let test = self.test_of(pat, l);
         if self.b.dead() {
-            return;
+            return None;
         }
         match test {
             Test::Variant(_) => {
-                let mut wanted: Vec<u32> = vec![];
-                let mut open = false;
-                for r in &rows {
-                    match r.tests.iter().find(|t| t.0 == path) {
-                        Some(t) => {
-                            if let Test::Variant(v) = self.test_of(t.1, l)
-                                && !wanted.contains(&v)
-                            {
-                                wanted.push(v);
-                            }
-                        }
-                        None => open = true,
+                let mut groups = Groups::default();
+                for (i, r) in rows.iter().enumerate() {
+                    match self.test_at(r, path, l) {
+                        Some(Test::Variant(v)) => groups.add(v, i),
+                        _ => groups.open.push(i),
                     }
                 }
-                let _ = open;
+                let wanted = &groups.values;
                 let Kind::Enum { variants, .. } = &l.kind else { panic!("variant pattern on {:?}", l.ty) };
                 let live = variants.iter().filter(|v| !v.absent).count();
                 let all = wanted.len() == live;
                 let joins: Vec<(u32, JoinId)> = wanted.iter().map(|v| (*v, self.b.join(0))).collect();
                 let other = (!all).then(|| self.b.join(0));
                 self.switch_variant(p, l, &joins, other);
-                for (v, j) in &joins {
+                for (k, (v, j)) in joins.iter().enumerate() {
                     self.b.seal(*j);
-                    let (yes, _) = self.specialize(m, &rows, path, pat, Test::Variant(*v));
+                    let (yes, _) = self.specialize(m, groups.rows(k).map(|i| &rows[i]), path, Test::Variant(*v));
                     self.tree(m, yes);
                 }
-                if let Some(j) = other {
-                    self.b.seal(j);
-                    let rest: Vec<Row> = rows.iter().filter(|r| !r.tests.iter().any(|t| t.0 == path)).cloned().collect();
-                    self.tree(m, rest);
-                }
+                let j = other?;
+                self.b.seal(j);
+                rows.retain(|r| !r.tests.iter().any(|t| t.0 == path));
+                Some(rows)
             }
             Test::Int(_) => {
-                let mut values: Vec<i128> = vec![];
-                for r in &rows {
-                    let Some(t) = r.tests.iter().find(|t| t.0 == path) else { continue };
-                    if let Test::Int(v) = self.test_of(t.1, l)
-                        && !values.contains(&v)
-                    {
-                        values.push(v);
+                let mut groups = Groups::default();
+                for (i, r) in rows.iter().enumerate() {
+                    match self.test_at(r, path, l) {
+                        Some(Test::Int(v)) => groups.add(v, i),
+                        _ => groups.open.push(i),
                     }
                 }
+                let values = &groups.values;
                 let v = self.read(p, l);
                 let full = l.comps[0].ty == Type::B1 && values.len() == 2;
                 let joins: Vec<(i64, JoinId)> = values.iter().map(|v| (narrow(*v, l.comps[0].ty), self.b.join(0))).collect();
                 let other = (!full).then(|| self.b.join(0));
                 self.b.switch(v[0], &joins, other);
-                for (v, (_, j)) in values.iter().zip(&joins) {
+                for (k, (v, (_, j))) in values.iter().zip(&joins).enumerate() {
                     self.b.seal(*j);
-                    let (yes, _) = self.specialize(m, &rows, path, pat, Test::Int(*v));
+                    let (yes, _) = self.specialize(m, groups.rows(k).map(|i| &rows[i]), path, Test::Int(*v));
                     self.tree(m, yes);
                 }
-                if let Some(j) = other {
-                    self.b.seal(j);
-                    let mut rest = vec![];
-                    for r in rows {
-                        let gone = match r.tests.iter().find(|t| t.0 == path) {
-                            Some(t) => matches!(self.test_of(t.1, l), Test::Int(_)),
-                            None => false,
-                        };
-                        if !gone {
-                            rest.push(r);
-                        }
-                    }
-                    self.tree(m, rest);
-                }
+                let j = other?;
+                self.b.seal(j);
+                let mut open = groups.open.iter().copied().peekable();
+                let mut i = 0;
+                rows.retain(|_| {
+                    i += 1;
+                    open.next_if_eq(&(i - 1)).is_some()
+                });
+                Some(rows)
             }
             _ => {
                 let (yes, no) = (self.b.join(0), self.b.join(0));
                 self.emit_test(p, l, test, yes, no);
-                let (a, b) = self.specialize(m, &rows, path, pat, test);
+                let (a, b) = self.specialize(m, rows.iter(), path, test);
                 self.b.seal(yes);
                 self.tree(m, a);
                 self.b.seal(no);
-                self.tree(m, b);
+                Some(b)
             }
         }
     }
@@ -816,6 +815,36 @@ fn narrow(v: i128, t: Type) -> i64 {
 }
 pub fn float_bits(t: Type, v: f64) -> u64 {
     if t == Type::F32 { (v as f32).to_bits() as u64 } else { v.to_bits() }
+}
+
+struct Groups<V> {
+    values: Vec<V>,
+    index: FxHashMap<V, usize>,
+    members: Vec<Vec<usize>>,
+    open: Vec<usize>,
+}
+impl<V> Default for Groups<V> {
+    fn default() -> Self {
+        Groups { values: vec![], index: FxHashMap::default(), members: vec![], open: vec![] }
+    }
+}
+impl<V: Copy + Eq + std::hash::Hash> Groups<V> {
+    fn add(&mut self, v: V, row: usize) {
+        let k = *self.index.entry(v).or_insert_with(|| {
+            self.values.push(v);
+            self.members.push(vec![]);
+            self.values.len() - 1
+        });
+        self.members[k].push(row);
+    }
+    fn rows(&self, k: usize) -> impl Iterator<Item = usize> {
+        let (mut a, mut b) = (self.members[k].iter().copied().peekable(), self.open.iter().copied().peekable());
+        std::iter::from_fn(move || match (a.peek(), b.peek()) {
+            (Some(x), Some(y)) if y < x => b.next(),
+            (Some(_), _) => a.next(),
+            _ => b.next(),
+        })
+    }
 }
 
 enum Relation {

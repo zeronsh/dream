@@ -47,11 +47,14 @@ pub struct Engine {
     pub stats: Stats,
     pub certify: bool,
     pub thorough: bool,
+    settles: usize,
 }
 
 const ROUNDS: usize = 6;
 const CANDIDATES: usize = 28;
 const ENTRY_FACTS: usize = 24;
+const SETTLES: usize = 64;
+const SETTLES_PER_LOOP: usize = 4;
 const SOLVER_CHECKS: u32 = 48;
 const SOLVER_MISSES: u32 = 12;
 
@@ -66,6 +69,7 @@ impl Engine {
         for &(e, b) in expected {
             facts[e.0 as usize] |= b;
         }
+        self.settles = SETTLES + SETTLES_PER_LOOP * loops.len();
         let mut failures = vec![];
         let (mut tries, mut misses) = (0, 0);
         for ob in obligations {
@@ -187,6 +191,12 @@ impl Engine {
     }
 
     fn settle(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], l: usize) {
+        if self.settles == 0 {
+            loops[l].settled = true;
+            loops[l].kept.clear();
+            return;
+        }
+        self.settles -= 1;
         let (mut list, wanted) = candidates(o, tree, &loops[l]);
         let entry: Vec<(T, T)> = pairs(&loops[l].heads, &loops[l].entry);
         let before = loops[l].before;
