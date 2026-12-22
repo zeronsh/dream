@@ -1,5 +1,6 @@
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
+use dream_cpu::{Cpu, Feature, Features};
 use dream_fast::jit::{Exit, Jit};
 use dream_interp::diff::{Campaign, Native, Source, check_native};
 use dream_interp::fuzz::Case;
@@ -10,9 +11,10 @@ use dream_opt::ipo::CallGraph;
 use dream_validate::{Report, Target, Verdict, check, source};
 use dream_x64::abi::{CALLER_SAVED, Reg, RegSet};
 use dream_x64::asm::Alu;
-use dream_x64::decode::{Arg, Decoded, Op, decode};
+use dream_x64::decode::{Arg, Decoded, Op, decode, disassemble};
 use dream_x64::obj::{Code, RelocTarget};
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 const PER_FUNCTION: usize = 14;
@@ -25,15 +27,21 @@ struct Mutant {
     code: Code,
 }
 
-fn compile(m: &Module, optimizing: bool) -> Vec<Option<Code>> {
-    if !optimizing {
+static CPUS: LazyLock<Vec<&Cpu>> = LazyLock::new(|| {
+    let have = Features::of_this_machine();
+    let more = |c: &&Cpu| c.features.minus(have).is_empty() && c.features.has(Feature::Avx512vl);
+    [Cpu::baseline()].into_iter().chain(Cpu::names().filter_map(Cpu::named).filter(more)).collect()
+});
+
+fn compile(m: &Module, cpu: Option<&Cpu>) -> Vec<Option<Code>> {
+    let Some(cpu) = cpu else {
         return m.bodies.iter_enumerated().map(|(i, b)| b.as_ref().map(|b| dream_fast::compile(m, i, b))).collect();
-    }
+    };
     let mut done: Vec<Option<Code>> = vec![None; m.bodies.len()];
     let components = CallGraph::build(m).components();
     for &id in (0..components.len()).flat_map(|c| components.members(c)) {
         let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map(|c| c.clobbers);
-        let code = dream_codegen::compile(m, id, m.bodies[id].as_ref().unwrap(), &dream_codegen::Ctx { clobbers: &clobbers, ..Default::default() });
+        let code = dream_codegen::compile(m, id, m.bodies[id].as_ref().unwrap(), &dream_codegen::Ctx { clobbers: &clobbers, cpu, ..Default::default() });
         done[id.0 as usize] = Some(code);
     }
     done
@@ -65,6 +73,7 @@ fn difference(d: &Decoded, e: &Decoded) -> &'static str {
     match (d.op, e.op) {
         (Op::Jcc(_), Op::Jcc(_)) | (Op::Set(_), Op::Set(_)) | (Op::Cmov(_), Op::Cmov(_)) if d.op != e.op => return "condition",
         (a, b) if a != b || d.args().len() != e.args().len() => return "operation",
+        _ if d.how != e.how => return "mask",
         _ if d.sz != e.sz || d.l != e.l => return "width",
         _ => {}
     }
@@ -136,7 +145,7 @@ fn dropped(c: &Code, all: &[Decoded], r: &mut Rng) -> Option<Mutant> {
 }
 
 fn swapped(c: &Code, all: &[Decoded], r: &mut Rng) -> Option<Mutant> {
-    let k = r.below(all.len().checked_sub(1)?);
+    let k = r.below(all.len().checked_sub(1).filter(|n| *n > 0)?);
     let (a, b) = (&all[k], &all[k + 1]);
     let jumps = |d: &Decoded| matches!(d.op, Op::Jcc(_) | Op::Jmp | Op::Ret | Op::Call | Op::Ud2);
     if jumps(a) || jumps(b) || touched(c, a) || touched(c, b) || a.end() != b.at {
@@ -278,13 +287,18 @@ fn same_when_run(c: &Case, code: &[Option<Code>]) -> Result<(), String> {
 
 fn inject(c: &Case, optimizing: bool, report: &Report) -> Result<(), String> {
     let m = &c.module;
-    let code = compile(m, optimizing);
+    let mix = c.mem.iter().fold(m.bodies.len() as u64, |h, b| h.wrapping_mul(0x100_0000_01b3) ^ *b as u64);
+    let cpu = optimizing.then(|| if mix >> 40 & 1 == 0 { CPUS[0] } else { CPUS[(mix >> 41) as usize % CPUS.len()] });
+    let code = compile(m, cpu);
     let helpers = if optimizing { vec![] } else { dream_fast::helpers() };
     let clobbers = |f: FuncId| code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
-    let mut r = Rng::new(c.mem.iter().fold(m.bodies.len() as u64, |h, b| h.wrapping_mul(0x100_0000_01b3) ^ *b as u64));
+    let mut r = Rng::new(mix);
     for (id, body) in m.bodies.iter_enumerated() {
         let (Some(body), Some(right)) = (body, &code[id.0 as usize]) else { continue };
-        let expanded = if optimizing { dream_codegen::expand(body, &dream_codegen::Ctx::default()) } else { dream_fast::expand(body) };
+        let expanded = match cpu {
+            Some(cpu) => dream_codegen::expand(body, &dream_codegen::Ctx { cpu, ..Default::default() }),
+            None => dream_fast::expand(body),
+        };
         let f = source(body, expanded.as_ref());
         let judged = |code: &Code, seen: &dyn Fn(&Target) -> Verdict| seen(&Target { m, id, f, code, clobbers: &clobbers, helpers: &helpers });
         let all = reached(right)?;
@@ -400,7 +414,7 @@ fn a_realigned_frame_needs_its_room() {
     let id = m.find("f").unwrap();
     let body = m.bodies[id].as_ref().unwrap();
     for optimizing in [false, true] {
-        let right = compile(&m, optimizing)[id.0 as usize].take().unwrap();
+        let right = compile(&m, optimizing.then_some(CPUS[0]))[id.0 as usize].take().unwrap();
         let expanded = if optimizing { dream_codegen::expand(body, &dream_codegen::Ctx::default()) } else { dream_fast::expand(body) };
         let helpers = if optimizing { vec![] } else { dream_fast::helpers() };
         let f = source(body, expanded.as_ref());
@@ -420,7 +434,7 @@ fn an_address_in_the_slot_below_belongs_to_the_next() {
     let id = m.find("f").unwrap();
     let body = m.bodies[id].as_ref().unwrap();
     for optimizing in [false, true] {
-        let code = compile(&m, optimizing)[id.0 as usize].take().unwrap();
+        let code = compile(&m, optimizing.then_some(CPUS[0]))[id.0 as usize].take().unwrap();
         let expanded = if optimizing { dream_codegen::expand(body, &dream_codegen::Ctx::default()) } else { dream_fast::expand(body) };
         let helpers = if optimizing { vec![] } else { dream_fast::helpers() };
         let v = check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code: &code, clobbers: &|_| CALLER_SAVED, helpers: &helpers });

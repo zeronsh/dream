@@ -1,6 +1,7 @@
 mod flow;
 mod int;
 mod lift;
+mod masks;
 mod state;
 mod vector;
 
@@ -272,7 +273,7 @@ pub fn check(t: &Target) -> Verdict {
 }
 
 fn too_wide(f: &Function) -> bool {
-    f.values.raw.iter().any(|v| v.ty.bytes() > 32)
+    f.values.raw.iter().any(|v| v.ty.bytes() > Type::MAX_BYTES)
 }
 
 pub fn source<'a>(f: &'a Function, expanded: Option<&'a Function>) -> &'a Function {

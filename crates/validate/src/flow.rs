@@ -34,7 +34,7 @@ impl Piece {
 }
 fn compares(d: &Decoded) -> bool {
     use dream_x64::vop::*;
-    matches!(d.op, Op::Vec(VUCOMISS | VUCOMISD | VCOMISS | VCOMISD | VPTEST | VTESTPS | VTESTPD | ANDN | BZHI | BEXTR))
+    matches!(d.op, Op::Vec(VUCOMISS | VUCOMISD | VCOMISS | VCOMISD | VPTEST | VTESTPS | VTESTPD | KORTESTB | KORTESTW | KORTESTD | KORTESTQ | ANDN | BZHI | BEXTR))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

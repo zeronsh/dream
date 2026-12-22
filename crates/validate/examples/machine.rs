@@ -5,12 +5,15 @@ use dream_validate::{Report, Target, Verdict, lifted, source};
 use dream_x64::abi::{CALLER_SAVED, RegSet};
 use dream_x64::obj::Code;
 
+fn cpu() -> &'static dream_cpu::Cpu {
+    dream_cpu::Cpu::named(&std::env::var("DREAM_CPU").unwrap_or("x86-64-v3".into())).expect("DREAM_CPU names a known CPU")
+}
 fn codegen(m: &Module) -> Vec<Option<Code>> {
     let mut done: Vec<Option<Code>> = vec![None; m.bodies.len()];
     let components = CallGraph::build(m).components();
     for &id in (0..components.len()).flat_map(|c| components.members(c)) {
         let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map(|c| c.clobbers);
-        let code = dream_codegen::compile(m, id, m.bodies[id].as_ref().unwrap(), &dream_codegen::Ctx { clobbers: &clobbers, ..Default::default() });
+        let code = dream_codegen::compile(m, id, m.bodies[id].as_ref().unwrap(), &dream_codegen::Ctx { clobbers: &clobbers, cpu: cpu(), ..Default::default() });
         done[id.0 as usize] = Some(code);
     }
     done
@@ -32,7 +35,7 @@ fn main() {
             if args.iter().find_map(|a| a.strip_prefix("fn=")).is_some_and(|n| n != m.decls[id].name) {
                 continue;
             }
-            let expanded = if fast { None } else { dream_codegen::expand(b, &dream_codegen::Ctx::default()) };
+            let expanded = if fast { None } else { dream_codegen::expand(b, &dream_codegen::Ctx { cpu: cpu(), ..Default::default() }) };
             if let Some(e) = &expanded {
                 if let Verdict::Failed(why) = report.check_expansion(m, id, b, e) {
                     return Err(format!("@{}: {why}", m.decls[id].name));

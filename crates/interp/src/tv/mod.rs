@@ -162,6 +162,15 @@ fn prove_with(m: &Module, before: &Function, after: &Function, map: Vec<u32>) ->
     })
 }
 
+fn claims_less(s: Op, t: Op, given: usize, left: usize) -> bool {
+    let (Op::Effect(Eff::Masked(mut a)), Op::Effect(Eff::Masked(mut b))) = (s, t) else { return false };
+    let own = 3 + matches!(a, Inst::MaskStore(..)) as usize;
+    let (Inst::MaskLoad(.., m) | Inst::MaskStore(.., m), Inst::MaskLoad(.., n) | Inst::MaskStore(.., n)) = (&mut a, &mut b) else { return false };
+    let less = n.align_log2 <= m.align_log2 && n.flags & !m.flags == 0 && (left == given || left == own);
+    *n = *m;
+    less && a == b
+}
+
 impl<'a> Prover<'a> {
     fn new(m: &'a Module, before: &'a Function, after: &'a Function, cuts: (BitSet, BitSet), map: Vec<u32>) -> Self {
         let mut e = Engine::default();
@@ -479,7 +488,7 @@ impl<'a> Prover<'a> {
     fn effects(&mut self, p: usize, (s, m, k): (T, T, N), (t, n, l): (T, T, N), c: &mut Ctx) -> Result<Mask, Stop> {
         let (os, ot) = (self.e.t.op(s), self.e.t.op(t));
         let (x, y) = (self.e.t.args(s).to_vec(), self.e.t.args(t).to_vec());
-        if os != ot || x.len() != y.len() {
+        if (os != ot || x.len() != y.len()) && !claims_less(os, ot, x.len(), y.len()) {
             return self.dead(c, format!("the effect {os:?} became {ot:?}"));
         }
         let mut total = Mask::default();

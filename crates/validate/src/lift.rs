@@ -89,6 +89,7 @@ pub struct Lifter<'a> {
     pub accesses: Vec<(Access, u32)>,
     guessed: bool,
     pub mixed: bool,
+    pub lanes_of: FxHashMap<Value, Value>,
     undefined: FxHashMap<Value, String>,
     partly: FxHashSet<Value>,
     saved: [Value; 16],
@@ -226,6 +227,7 @@ impl<'a> Lifter<'a> {
             accesses: vec![],
             guessed: false,
             mixed: false,
+            lanes_of: FxHashMap::default(),
             undefined: FxHashMap::default(),
             partly: FxHashSet::default(),
             saved: [Value::NONE; 16],
@@ -271,10 +273,9 @@ impl<'a> Lifter<'a> {
     fn entry(&mut self) {
         self.s.origin = None;
         self.s.flags = Flags::all(Flag::Undef);
-        for r in 0..16 {
-            self.s.gprs[r] = vec![(Piece::Undef, 8)];
-            self.s.vecs[r] = vec![(Piece::Undef, 32)];
-        }
+        self.s.gprs.fill(vec![(Piece::Undef, 8)]);
+        self.s.vecs.fill(vec![(Piece::Undef, 64)]);
+        self.s.masks.fill(vec![(Piece::Undef, 8)]);
         for r in CALLEE_SAVED.iter() {
             let v = self.undefined(Type::I64, format!("the caller's {r:?}"));
             self.saved[r.0 as usize] = v;
@@ -300,7 +301,7 @@ impl<'a> Lifter<'a> {
         let p = if ty == Type::B1 { Piece::Bool(v) } else { Piece::Val(v) };
         let whole = |n: u8, all: u8| if n < all { vec![(p, n), (Piece::Undef, all - n)] } else { vec![(p, n)] };
         match place {
-            Place::Reg(r) if r.is_vec() => self.s.vecs[r.enc() as usize] = whole(n, 32),
+            Place::Reg(r) if r.is_vec() => self.s.vecs[r.enc() as usize] = whole(n, 64),
             Place::Reg(r) => self.s.gprs[r.0 as usize] = whole(n, 8),
             Place::Stack(o) => self.s.put(Frame { aligned: false, off: stack + o as i64 }, &whole(n, if n > 8 { 32 } else { 8 })),
         }
@@ -355,6 +356,7 @@ impl<'a> Lifter<'a> {
             (Loc::Flag(_), _) => Type::B1,
             (_, 16) => Type::I64.vec(2),
             (_, 32) => Type::I64.vec(4),
+            (_, 64) => Type::I64.vec(8),
             _ => Type::int_of_bytes(n as u32),
         };
         let ty = self.types.get(&key).copied().unwrap_or(ty);
@@ -638,11 +640,13 @@ impl<'a> Lifter<'a> {
             return Ok(v);
         }
         let wide = Type::I64.vec(n as u32 / 8);
-        if let [(Piece::Val(a), 16), (rest, 16)] = parts[..] {
-            let half = Type::I64.vec(2);
+        if let [(Piece::Val(a), low @ (16 | 32)), (rest, high)] = parts[..]
+            && low == high
+        {
+            let half = Type::I64.vec(low as u32 / 8);
             let a = self.as_ty(a, half);
-            let b = self.typed(&[(rest, 16)], half)?;
-            let mask = self.f.consts.push([0u8, 1, 2, 3].into());
+            let b = self.typed(&[(rest, high)], half)?;
+            let mask = self.f.consts.push((0..n / 8).collect::<Vec<u8>>().into());
             let v = self.ins(Inst::Shuffle(a, b, mask));
             return Ok(self.as_ty(v, ty));
         }
@@ -864,13 +868,20 @@ impl<'a> Lifter<'a> {
     pub fn write_vec(&mut self, r: Reg, mut parts: Parts) {
         let n: u8 = parts.iter().map(|p| p.1).sum();
         self.written.add(r);
-        if n < 32 {
-            parts.push((Piece::Zero, 32 - n));
+        if n < 64 {
+            parts.push((Piece::Zero, 64 - n));
         }
         self.s.vecs[r.enc() as usize] = joined(parts);
     }
     pub fn reg_parts(&self, r: Reg, n: u8) -> Parts {
-        if r.is_vec() { part(&self.s.vecs[r.enc() as usize], 0, n) } else { part(&self.s.gprs[r.0 as usize], 0, n) }
+        let whole = if r.is_vec() {
+            &self.s.vecs[r.enc() as usize]
+        } else if r.is_mask() {
+            &self.s.masks[r.enc() as usize]
+        } else {
+            &self.s.gprs[r.0 as usize]
+        };
+        part(whole, 0, n)
     }
 
     pub fn reloc_target(&self, r: Reloc) -> Res<(Sym, i64)> {
@@ -981,6 +992,7 @@ impl<'a> Lifter<'a> {
         let ty = match n {
             16 => Type::I64.vec(2),
             32 => Type::I64.vec(4),
+            64 => Type::I64.vec(8),
             _ => Type::int_of_bytes(n as u32),
         };
         let (p, o) = match ea {
@@ -1061,6 +1073,7 @@ impl<'a> Lifter<'a> {
         let ty = match n {
             16 => Type::I64.vec(2),
             32 => Type::I64.vec(4),
+            64 => Type::I64.vec(8),
             _ => Type::int_of_bytes(n as u32),
         };
         let v = match parts[..] {
@@ -1298,7 +1311,7 @@ impl<'a> Lifter<'a> {
             return;
         }
         let n = ty.bytes() as u8;
-        let all = if r.is_vec() { 32 } else { 8 };
+        let all = if r.is_vec() { 64 } else { 8 };
         let above = part(&self.reg_parts(r, all), n, all - n);
         self.define(place, ty, v, 0);
         let mut whole = part(&self.reg_parts(r, all), 0, n);
@@ -1308,10 +1321,13 @@ impl<'a> Lifter<'a> {
     fn clobbered(&mut self, c: Callee, sig: &Sig, stack: Frame) -> Res<()> {
         for r in self.lost(c).iter() {
             self.written.add(r);
-            if r.is_high() || r.is_mask() {
-                continue;
+            if r.is_vec() {
+                self.s.vecs[r.enc() as usize] = vec![(Piece::Undef, 64)];
+            } else if r.is_mask() {
+                self.s.masks[r.enc() as usize] = vec![(Piece::Undef, 8)];
+            } else {
+                self.s.gprs[r.0 as usize] = vec![(Piece::Undef, 8)];
             }
-            if r.is_vec() { self.s.vecs[r.enc() as usize] = vec![(Piece::Undef, 32)] } else { self.s.gprs[r.0 as usize] = vec![(Piece::Undef, 8)] }
         }
         self.s.flags = Flags::all(Flag::Undef);
         let n = abi::args(&sig.params).stack as i64;
@@ -1543,6 +1559,7 @@ impl<'a> Lifter<'a> {
                     let parts = match loc {
                         Loc::Gpr(r) => part(&self.s.gprs[r as usize], off, n),
                         Loc::Vec(r) => part(&self.s.vecs[r as usize], off, n),
+                        Loc::Mask(r) => part(&self.s.masks[r as usize], off, n),
                         Loc::Frame(f) => self.s.cell(f, n as i64),
                         Loc::Flag(_) => unreachable!(),
                     };

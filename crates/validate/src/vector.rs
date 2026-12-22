@@ -2,7 +2,7 @@ use crate::lift::{Lifter, Res, unsupported};
 use crate::state::*;
 use dream_ir::*;
 use dream_x64::decode::{Arg, Decoded};
-use dream_x64::{L, VShift, Vop, vop::*};
+use dream_x64::{VShift, Vop, vop::*};
 
 const I8: Type = Type::I8;
 const I16: Type = Type::I16;
@@ -67,9 +67,9 @@ fn binary(o: Vop) -> Option<(BinOp, Type)> {
         VPMAXSB => (SMax, I8),
         VPMAXSW => (SMax, I16),
         VPMAXSD => (SMax, I32),
-        VPAND | VANDPS | VANDPD => (And, I64),
-        VPOR | VORPS | VORPD => (Or, I64),
-        VPXOR | VXORPS | VXORPD => (Xor, I64),
+        VPAND | VPANDQ | VANDPS | VANDPD => (And, I64),
+        VPOR | VPORQ | VORPS | VORPD => (Or, I64),
+        VPXOR | VPXORQ | VXORPS | VXORPD => (Xor, I64),
         _ => return None,
     })
 }
@@ -118,6 +118,36 @@ fn two_steps(table: u8) -> Option<(BinOp, BinOp, [usize; 3])> {
         .find(|&(i, o, [x, y, z])| apply(o, apply(i, INPUTS[x], INPUTS[y]), INPUTS[z]) == table)
 }
 
+pub fn predicate(k: i64) -> Option<(Fcc, bool)> {
+    Some(match k {
+        0 => (Fcc::Eq, false),
+        1 => (Fcc::Lt, false),
+        2 => (Fcc::Le, false),
+        3 => (Fcc::Uno, false),
+        4 => (Fcc::Ne, false),
+        5 => (Fcc::Lt, true),
+        6 => (Fcc::Le, true),
+        7 => (Fcc::Ord, false),
+        _ => return None,
+    })
+}
+pub fn shifted(o: VShift) -> Option<(BinOp, Type)> {
+    Some(match o {
+        VShift::BytesRight | VShift::BytesLeft => return None,
+        VShift::Wrl => (BinOp::LShr, I16),
+        VShift::Wra => (BinOp::AShr, I16),
+        VShift::Wll => (BinOp::Shl, I16),
+        VShift::Drl => (BinOp::LShr, I32),
+        VShift::Dra => (BinOp::AShr, I32),
+        VShift::Dll => (BinOp::Shl, I32),
+        VShift::Qrl => (BinOp::LShr, I64),
+        VShift::Qll => (BinOp::Shl, I64),
+        VShift::Qra => (BinOp::AShr, I64),
+        VShift::RotateD => (BinOp::Rotl, I32),
+        VShift::RotateQ => (BinOp::Rotl, I64),
+    })
+}
+
 fn total(p: &Parts) -> u8 {
     p.iter().map(|p| p.1).sum()
 }
@@ -127,7 +157,7 @@ fn packed(ty: Type, bytes: u8) -> Type {
 }
 
 impl Lifter<'_> {
-    fn defined(&self, parts: &[&Parts], one: u8) -> u8 {
+    pub fn defined(&self, parts: &[&Parts], one: u8) -> u8 {
         let mut n = total(parts[0]);
         for p in parts {
             let mut at = 0;
@@ -141,7 +171,7 @@ impl Lifter<'_> {
         }
         if n < one { 0 } else { 1 << n.ilog2() }
     }
-    fn lanes(&mut self, sources: Vec<Parts>, ty: Type, f: &mut dyn FnMut(&mut Self, &[Value], Type) -> Res<Value>) -> Res<Parts> {
+    pub fn lanes(&mut self, sources: Vec<Parts>, ty: Type, f: &mut dyn FnMut(&mut Self, &[Value], Type) -> Res<Value>) -> Res<Parts> {
         let sources: Vec<Parts> = sources.into_iter().map(|p| self.resolved(p)).collect();
         let whole = total(&sources[0]);
         let n = self.defined(&sources.iter().collect::<Vec<_>>(), ty.bytes() as u8);
@@ -194,7 +224,7 @@ impl Lifter<'_> {
     }
 
     pub fn vector(&mut self, d: &Decoded, o: Vop) -> Res<()> {
-        let all = if d.l == L::Y { 32u8 } else { 16 };
+        let all = 16u8 << d.l as u8;
         if let Some((op, ty)) = binary(o) {
             if matches!(op, BinOp::And | BinOp::Or | BinOp::Xor) {
                 return self.bitwise(d, op);
@@ -228,7 +258,7 @@ impl Lifter<'_> {
             return self.write(d, 0, out);
         }
         match o {
-            VMOVUPS | VMOVUPD | VMOVDQU | VMOVUPS_ST | VMOVUPD_ST | VMOVDQU_ST | VMOVD | VMOVD_ST | VMOVQ_GPR | VMOVQ_GPR_ST | VMOVQ | VMOVQ_ST => {
+            VMOVDQU8 | VMOVDQU16 | VMOVDQU32 | VMOVDQU64 | VMOVDQU8_ST | VMOVDQU16_ST | VMOVDQU32_ST | VMOVDQU64_ST | VMOVUPS | VMOVUPD | VMOVDQU | VMOVUPS_ST | VMOVUPD_ST | VMOVDQU_ST | VMOVD | VMOVD_ST | VMOVQ_GPR | VMOVQ_GPR_ST | VMOVQ | VMOVQ_ST => {
                 let p = self.read(d, 1)?;
                 self.write(d, 0, p)
             }
@@ -261,12 +291,12 @@ impl Lifter<'_> {
                     self.write(d, 0, p)
                 }
             },
-            VPANDN | VANDNPS | VANDNPD => {
+            VPANDN | VPANDNQ | VANDNPS | VANDNPD => {
                 let (a, b) = (self.read(d, 1)?, self.read(d, 2)?);
                 let r = self.chunks(a, b, &mut |l, a, b| Ok(l.bin(BinOp::AndNot, b, a)))?;
                 self.write(d, 0, r)
             }
-            VSQRTPS | VSQRTPD | VPABSB | VPABSW | VPABSD | VPABSQ | VPOPCNTB | VPOPCNTW | VPOPCNTD | VPOPCNTQ => {
+            VSQRTPS | VSQRTPD | VPABSB | VPABSW | VPABSD | VPABSQ | VPOPCNTB | VPOPCNTW | VPOPCNTD | VPOPCNTQ | VPLZCNTD | VPLZCNTQ => {
                 let (u, ty) = match o {
                     VSQRTPS => (UnOp::FSqrt, F32),
                     VSQRTPD => (UnOp::FSqrt, F64),
@@ -274,6 +304,8 @@ impl Lifter<'_> {
                     VPABSW => (UnOp::Abs, I16),
                     VPABSD => (UnOp::Abs, I32),
                     VPABSQ => (UnOp::Abs, I64),
+                    VPLZCNTD => (UnOp::Clz, I32),
+                    VPLZCNTQ => (UnOp::Clz, I64),
                     VPOPCNTB => (UnOp::Popcnt, I8),
                     VPOPCNTW => (UnOp::Popcnt, I16),
                     VPOPCNTD => (UnOp::Popcnt, I32),
@@ -315,17 +347,7 @@ impl Lifter<'_> {
                 let single = matches!(o, VCMPSS | VCMPSD);
                 let ty = if matches!(o, VCMPPS | VCMPSS) { F32 } else { F64 };
                 let Arg::I(k) = d.arg(3) else { unreachable!() };
-                let (c, negated) = match k {
-                    0 => (Fcc::Eq, false),
-                    1 => (Fcc::Lt, false),
-                    2 => (Fcc::Le, false),
-                    3 => (Fcc::Uno, false),
-                    4 => (Fcc::Ne, false),
-                    5 => (Fcc::Lt, true),
-                    6 => (Fcc::Le, true),
-                    7 => (Fcc::Ord, false),
-                    _ => return unsupported(self.describe("a comparison")),
-                };
+                let Some((c, negated)) = predicate(k) else { return unsupported(self.describe("a comparison")) };
                 let (a, b) = (self.read(d, 1)?, self.read(d, 2)?);
                 let a = if single { part(&a, 0, ty.bytes() as u8) } else { a };
                 let mask = Type::int_of_bytes(ty.bytes());
@@ -372,11 +394,15 @@ impl Lifter<'_> {
                 let r = self.cast(c, to, v);
                 self.low(d, vec![(Piece::Val(r), to.bytes() as u8)])
             }
-            VCVTPS2PD | VCVTPD2PS | VCVTDQ2PS | VCVTDQ2PD => {
+            VCVTPS2PD | VCVTPD2PS | VCVTDQ2PS | VCVTDQ2PD | VCVTUDQ2PS | VCVTUDQ2PD | VCVTQQ2PD | VCVTUQQ2PD => {
                 let (from, to, c) = match o {
                     VCVTPS2PD => (F32, F64, CastOp::FpExt),
                     VCVTPD2PS => (F64, F32, CastOp::FpTrunc),
                     VCVTDQ2PS => (I32, F32, CastOp::SiToFp),
+                    VCVTUDQ2PS => (I32, F32, CastOp::UiToFp),
+                    VCVTUDQ2PD => (I32, F64, CastOp::UiToFp),
+                    VCVTQQ2PD => (I64, F64, CastOp::SiToFp),
+                    VCVTUQQ2PD => (I64, F64, CastOp::UiToFp),
                     _ => (I32, F64, CastOp::SiToFp),
                 };
                 let p = part(&self.read(d, 1)?, 0, (all as u32 * from.bytes() / to.bytes()).min(all as u32) as u8);
@@ -588,7 +614,7 @@ impl Lifter<'_> {
                     })
                     .collect();
                 if let Some(m) = known {
-                    return self.picked(d, &[1], |k| if m[k as usize] & 128 != 0 { None } else { Some((0, k & 16 | m[k as usize] & 15)) }, 1, all);
+                    return self.picked(d, &[1], |k| if m[k as usize] & 128 != 0 { None } else { Some((0, k & 48 | m[k as usize] & 15)) }, 1, all);
                 }
                 let a = self.read(d, 1)?;
                 let ty = I8.vec(all as u32);
@@ -615,7 +641,22 @@ impl Lifter<'_> {
                 let r = self.ins(Inst::Digest(o, a, b));
                 self.write(d, 0, vec![(Piece::Val(r), all)])
             }
-            VPTERNLOGD => {
+            VPMOVWB_ST | VPMOVDW_ST | VPMOVQD_ST | VPMOVDB_ST | VPMOVQW_ST | VPMOVQB_ST => {
+                let (from, to) = match o {
+                    VPMOVWB_ST => (I16, I8),
+                    VPMOVDW_ST => (I32, I16),
+                    VPMOVQD_ST => (I64, I32),
+                    VPMOVDB_ST => (I32, I8),
+                    VPMOVQW_ST => (I64, I16),
+                    _ => (I64, I8),
+                };
+                let Arg::R(a) = d.arg(1) else { unreachable!() };
+                let a = self.reg_parts(a, all);
+                let r = self.lanes(vec![a], from, &mut |l, v, t| Ok(l.cast(CastOp::Trunc, packed(to, (t.lanes() * to.bytes()) as u8), v[0])))?;
+                self.write(d, 0, r)
+            }
+            VPTERNLOGD | VPTERNLOGQ if matches!(d.arg(3), Arg::I(k) if k & 0xff == 0xff) => self.write(d, 0, vec![(Piece::Const(u64::MAX), 8); all as usize / 8]),
+            VPTERNLOGD | VPTERNLOGQ => {
                 let Arg::I(table) = d.arg(3) else { unreachable!() };
                 let Some((inner, outer, order)) = two_steps(table as u8) else { return unsupported(self.describe("a function of three operands")) };
                 let p = [self.read(d, 0)?, self.read(d, 1)?, self.read(d, 2)?];
@@ -624,18 +665,29 @@ impl Lifter<'_> {
                 let r = self.chunks(r, z, &mut |l, a, b| Ok(l.bin(outer, a, b)))?;
                 self.write(d, 0, r)
             }
-            VPERMD | VPERMPS => {
+            VPERMB | VPERMW | VPERMD | VPERMPS | VPERMQV | VPERMT2B | VPERMT2W | VPERMT2D | VPERMT2Q => {
+                let one = match o {
+                    VPERMB | VPERMT2B => 1u8,
+                    VPERMW | VPERMT2W => 2,
+                    VPERMD | VPERMPS | VPERMT2D => 4,
+                    _ => 8,
+                };
+                let two = matches!(o, VPERMT2B | VPERMT2W | VPERMT2D | VPERMT2Q);
                 let c = self.read(d, 1)?;
                 let c = self.resolved(c);
-                let known: Option<Vec<u8>> = (0..8)
-                    .map(|k| match part(&c, 4 * k, 4)[..] {
-                        [(Piece::Const(b), _)] => Some(b as u8 & 7),
+                let n = all / one;
+                let known: Option<Vec<u8>> = (0..n)
+                    .map(|k| match part(&c, one * k, one)[..] {
+                        [(Piece::Const(b), _)] => Some(b as u8 & (2 * n - 1)),
                         [(Piece::Zero, _)] => Some(0),
                         _ => None,
                     })
                     .collect();
                 let Some(m) = known else { return unsupported(self.describe("a permutation chosen at run time")) };
-                self.picked(d, &[2], |k| Some((0, m[k as usize])), 4, 8)
+                if two {
+                    return self.picked(d, &[0, 2], |k| Some(((m[k as usize] / n) as usize, m[k as usize] % n)), one, n);
+                }
+                self.picked(d, &[2], |k| Some((0, m[k as usize] % n)), one, n)
             }
             _ => self.arrange(d, o, all),
         }
@@ -711,13 +763,13 @@ impl Lifter<'_> {
                 let p = part(&self.reg_parts(r, 16), if o == VMOVHPD_ST { 8 } else { 0 }, 8);
                 self.write(d, 0, p)
             }
-            VPSHUFD | VPERMILPS => self.picked(d, &[1], |k| Some((0, k & 4 | two(k & 3))), 4, all / 4),
-            VPSHUFLW => self.picked(d, &[1], |k| Some((0, if k & 4 == 0 { k & 8 | two(k & 3) } else { k })), 2, all / 2),
-            VPSHUFHW => self.picked(d, &[1], |k| Some((0, if k & 4 != 0 { k & 8 | 4 | two(k & 3) } else { k })), 2, all / 2),
-            VPERMILPD => self.picked(d, &[1], |k| Some((0, k & 2 | imm >> k & 1)), 8, all / 8),
-            VPERMQ | VPERMPD => self.picked(d, &[1], |k| Some((0, two(k))), 8, 4),
-            VSHUFPS => self.picked(d, &[1, 2], |k| Some(((k >> 1 & 1) as usize, k & 4 | two(k & 3))), 4, all / 4),
-            VSHUFPD => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & 2 | imm >> k & 1)), 8, all / 8),
+            VPSHUFD | VPERMILPS => self.picked(d, &[1], |k| Some((0, k & !3 | two(k & 3))), 4, all / 4),
+            VPSHUFLW => self.picked(d, &[1], |k| Some((0, if k & 4 == 0 { k & !7 | two(k & 3) } else { k })), 2, all / 2),
+            VPSHUFHW => self.picked(d, &[1], |k| Some((0, if k & 4 != 0 { k & !3 | two(k & 3) } else { k })), 2, all / 2),
+            VPERMILPD => self.picked(d, &[1], |k| Some((0, k & !1 | imm >> k & 1)), 8, all / 8),
+            VPERMQ | VPERMPD => self.picked(d, &[1], |k| Some((0, k & !3 | two(k & 3))), 8, all / 8),
+            VSHUFPS => self.picked(d, &[1, 2], |k| Some(((k >> 1 & 1) as usize, k & !3 | two(k & 3))), 4, all / 4),
+            VSHUFPD => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & !1 | imm >> k & 1)), 8, all / 8),
             VBLENDPS | VPBLENDD => self.picked(d, &[1, 2], |k| Some(((imm >> k & 1) as usize, k)), 4, all / 4),
             VBLENDPD => self.picked(d, &[1, 2], |k| Some(((imm >> k & 1) as usize, k)), 8, all / 8),
             VPBLENDW => self.picked(d, &[1, 2], |k| Some(((imm >> (k & 7) & 1) as usize, k)), 2, all / 2),
@@ -727,8 +779,8 @@ impl Lifter<'_> {
                 |k| {
                     let at = (k & 15) as u16 + imm as u16;
                     match at {
-                        0..16 => Some((1, k & 16 | at as u8)),
-                        16..32 => Some((0, k & 16 | (at - 16) as u8)),
+                        0..16 => Some((1, k & 48 | at as u8)),
+                        16..32 => Some((0, k & 48 | (at - 16) as u8)),
                         _ => None,
                     }
                 },
@@ -736,21 +788,38 @@ impl Lifter<'_> {
                 all,
             ),
             VPERM2F128 | VPERM2I128 => self.picked(d, &[1, 2], |k| if imm >> (4 * k + 3) & 1 != 0 { None } else { Some(((imm >> (4 * k + 1) & 1) as usize, imm >> (4 * k) & 1)) }, 16, 2),
-            VUNPCKLPS | VPUNPCKLDQ => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & 4 | k >> 1 & 1)), 4, all / 4),
-            VUNPCKHPS | VPUNPCKHDQ => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & 4 | 2 | k >> 1 & 1)), 4, all / 4),
-            VUNPCKLPD | VPUNPCKLQDQ => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & 2)), 8, all / 8),
+            VUNPCKLPS | VPUNPCKLDQ => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & !3 | k >> 1 & 1)), 4, all / 4),
+            VUNPCKHPS | VPUNPCKHDQ => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & !3 | 2 | k >> 1 & 1)), 4, all / 4),
+            VUNPCKLPD | VPUNPCKLQDQ => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & !1)), 8, all / 8),
             VUNPCKHPD | VPUNPCKHQDQ => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k | 1)), 8, all / 8),
-            VPUNPCKLBW => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & 16 | k >> 1 & 7)), 1, all),
-            VPUNPCKHBW => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & 16 | 8 | k >> 1 & 7)), 1, all),
-            VPUNPCKLWD => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & 8 | k >> 1 & 3)), 2, all / 2),
-            VPUNPCKHWD => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & 8 | 4 | k >> 1 & 3)), 2, all / 2),
+            VPUNPCKLBW => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & !15 | k >> 1 & 7)), 1, all),
+            VPUNPCKHBW => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & !15 | 8 | k >> 1 & 7)), 1, all),
+            VPUNPCKLWD => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & !7 | k >> 1 & 3)), 2, all / 2),
+            VPUNPCKHWD => self.picked(d, &[1, 2], |k| Some(((k & 1) as usize, k & !7 | 4 | k >> 1 & 3)), 2, all / 2),
             VBROADCASTSS | VPBROADCASTD => self.picked(d, &[1], |_| Some((0, 0)), 4, all / 4),
             VBROADCASTSD | VPBROADCASTQ => self.picked(d, &[1], |_| Some((0, 0)), 8, all / 8),
             VPBROADCASTB => self.picked(d, &[1], |_| Some((0, 0)), 1, all),
             VPBROADCASTW => self.picked(d, &[1], |_| Some((0, 0)), 2, all / 2),
-            VBROADCASTF128 | VBROADCASTI128 => self.picked(d, &[1], |_| Some((0, 0)), 16, 2),
-            VINSERTF128 | VINSERTI128 => self.picked(d, &[1, 2], |k| Some(if k == imm & 1 { (1, 0) } else { (0, k) }), 16, 2),
-            VEXTRACTF128_ST | VEXTRACTI128_ST => self.taken(d, 16, imm & 1),
+            VPBROADCASTB_GPR => self.picked(d, &[1], |_| Some((0, 0)), 1, all),
+            VPBROADCASTW_GPR => self.picked(d, &[1], |_| Some((0, 0)), 2, all / 2),
+            VPBROADCASTD_GPR => self.picked(d, &[1], |_| Some((0, 0)), 4, all / 4),
+            VPBROADCASTQ_GPR => self.picked(d, &[1], |_| Some((0, 0)), 8, all / 8),
+            VALIGND | VALIGNQ => {
+                let one = if o == VALIGND { 4 } else { 8 };
+                let n = all / one;
+                let by = imm % n;
+                self.picked(d, &[1, 2], |k| Some(if k + by < n { (1, k + by) } else { (0, k + by - n) }), one, n)
+            }
+            VSHUFI64X2 | VSHUFI32X4 => {
+                let n = all / 16;
+                let bits = n.trailing_zeros() as u8;
+                self.picked(d, &[1, 2], |k| Some(((k >= n / 2) as usize, imm >> (bits * k) & (n - 1))), 16, n)
+            }
+            VINSERTI64X4 => self.picked(d, &[1, 2], |k| Some(if k == imm & 1 { (1, 0) } else { (0, k) }), 32, 2),
+            VEXTRACTI64X4_ST => self.taken(d, 32, imm & 1),
+            VBROADCASTF128 | VBROADCASTI128 => self.picked(d, &[1], |_| Some((0, 0)), 16, all / 16),
+            VINSERTF128 | VINSERTI128 => self.picked(d, &[1, 2], |k| Some(if k == imm & (all / 16 - 1) { (1, 0) } else { (0, k) }), 16, all / 16),
+            VEXTRACTF128_ST | VEXTRACTI128_ST => self.taken(d, 16, imm & (all / 16 - 1)),
             VPEXTRB_ST => self.taken(d, 1, imm & 15),
             VPEXTRW_ST => self.taken(d, 2, imm & 7),
             VPEXTRD_ST | VEXTRACTPS_ST => self.taken(d, 4, imm & 3),
@@ -783,24 +852,15 @@ impl Lifter<'_> {
     }
 
     pub fn vector_shift(&mut self, d: &Decoded, o: VShift) -> Res<()> {
-        let all = if d.l == L::Y { 32u8 } else { 16 };
+        let all = 16u8 << d.l as u8;
         let Arg::I(k) = d.arg(2) else { unreachable!() };
         let k = k as u64;
         let by = k.min(16) as u8;
-        let (op, ty) = match o {
-            VShift::BytesRight => return self.picked(d, &[1], |i| if (i & 15) + by < 16 { Some((0, i + by)) } else { None }, 1, all),
-            VShift::BytesLeft => return self.picked(d, &[1], |i| if i & 15 >= by { Some((0, i - by)) } else { None }, 1, all),
-            VShift::Wrl => (BinOp::LShr, I16),
-            VShift::Wra => (BinOp::AShr, I16),
-            VShift::Wll => (BinOp::Shl, I16),
-            VShift::Drl => (BinOp::LShr, I32),
-            VShift::Dra => (BinOp::AShr, I32),
-            VShift::Dll => (BinOp::Shl, I32),
-            VShift::Qrl => (BinOp::LShr, I64),
-            VShift::Qll => (BinOp::Shl, I64),
-            VShift::Qra => (BinOp::AShr, I64),
-            VShift::RotateD => (BinOp::Rotl, I32),
-            VShift::RotateQ => (BinOp::Rotl, I64),
+        let Some((op, ty)) = shifted(o) else {
+            return match o {
+                VShift::BytesRight => self.picked(d, &[1], |i| if (i & 15) + by < 16 { Some((0, i + by)) } else { None }, 1, all),
+                _ => self.picked(d, &[1], |i| if i & 15 >= by { Some((0, i - by)) } else { None }, 1, all),
+            };
         };
         let bits = ty.scalar_bits() as u64;
         let k = if op == BinOp::Rotl { k % bits } else { k };

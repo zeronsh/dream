@@ -670,7 +670,7 @@ impl Terms {
                 return self.binary(LShr, ty, a, k);
             }
             if let Op::Pure(Inst::Bin(inner @ (UDiv | LShr), ..)) = self.op(a) {
-                if let Some(c) = self.as_int(self.arg(a, 1)) {
+                if let Some(c) = self.as_int(self.arg(a, 1)).filter(|c| inner == LShr || *c != 0) {
                     let x = self.arg(a, 0);
                     let c = if inner == LShr { 1u128 << c } else { c as u128 };
                     let p = c * d as u128;

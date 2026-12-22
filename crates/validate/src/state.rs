@@ -16,6 +16,7 @@ impl Frame {
 pub enum Loc {
     Gpr(u8),
     Vec(u8),
+    Mask(u8),
     Frame(Frame),
     Flag(u8),
 }
@@ -146,6 +147,7 @@ impl Flags {
 pub struct State {
     pub gprs: Vec<Parts>,
     pub vecs: Vec<Parts>,
+    pub masks: Vec<Parts>,
     pub cells: BTreeMap<(bool, i64), (Piece, i64)>,
     pub origin: Option<u32>,
     pub flags: Flags,
@@ -154,7 +156,8 @@ impl State {
     pub fn unknown(b: u32) -> State {
         State {
             gprs: (0..16).map(|r| vec![(Piece::Live(b, Loc::Gpr(r), 0), 8)]).collect(),
-            vecs: (0..16).map(|r| vec![(Piece::Live(b, Loc::Vec(r), 0), 32)]).collect(),
+            vecs: (0..32).map(|r| vec![(Piece::Live(b, Loc::Vec(r), 0), 64)]).collect(),
+            masks: (0..8).map(|r| vec![(Piece::Live(b, Loc::Mask(r), 0), 8)]).collect(),
             cells: BTreeMap::new(),
             origin: Some(b),
             flags: Flags::all(Flag::Live(b)),
@@ -167,7 +170,7 @@ impl State {
         found
     }
     fn trimmed(p: Piece, len: i64, off: i64, n: i64) -> Piece {
-        if len > 32 { p } else { cut(p, len as u8, off as u8, n as u8) }
+        if len > 64 { p } else { cut(p, len as u8, off as u8, n as u8) }
     }
     pub fn clear(&mut self, at: Frame, n: i64) {
         let (lo, hi, a) = (at.off, at.off + n, at.aligned);

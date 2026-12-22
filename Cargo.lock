@@ -251,6 +251,7 @@ version = "0.1.0"
 dependencies = [
  "dream-base",
  "dream-codegen",
+ "dream-cpu",
  "dream-fast",
  "dream-interp",
  "dream-ir",
