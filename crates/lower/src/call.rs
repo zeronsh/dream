@@ -898,20 +898,32 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         Place::Val(Vals::of(&[code, ptr]))
     }
     pub fn allocate(&mut self, l: Lay) -> Value {
-        if self.b.dead() {
-            return Value::NONE;
-        }
-        let service = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
-        let node = self.env_find(service);
-        let method = self.cx.p.services[&self.cx.lang.alloc].methods.iter().find(|m| m.0.as_str() == "alloc").unwrap().1;
-        let ul = self.lay(Ty::USIZE);
         let l = self.solid(l);
-        let (n, a) = (self.b.i64(l.size as i64), self.b.i64(l.align as i64));
-        let ops = vec![Operand { place: Place::Val(Vals::of(&[n])), lay: ul, mode: Mode::Read }, Operand { place: Place::Val(Vals::of(&[a])), lay: ul, mode: Mode::Read }];
+        self.allocate_bytes(l.size, l.align)
+    }
+    pub fn allocate_bytes(&mut self, size: u64, align: u32) -> Value {
         let pl = self.lay(Ty::ptr(Ty::U8));
+        match self.ask_alloc("alloc", None, size, align, pl) {
+            Some(p) => self.read(p, pl)[0],
+            None => Value::NONE,
+        }
+    }
+    pub fn free_bytes(&mut self, p: Value, size: u64, align: u32) {
+        let unit = self.lay(Ty::UNIT);
+        self.ask_alloc("free", Some(p), size, align, unit);
+    }
+    fn ask_alloc(&mut self, method: &str, p: Option<Value>, size: u64, align: u32, ret: Lay) -> Option<Place> {
+        if self.b.dead() {
+            return None;
+        }
+        let node = self.env_find(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])));
+        let method = self.cx.p.services[&self.cx.lang.alloc].methods.iter().find(|m| m.0.as_str() == method).unwrap().1;
+        let (ul, pl) = (self.lay(Ty::USIZE), self.lay(Ty::ptr(Ty::U8)));
+        let (n, a) = (self.b.i64(size as i64), self.b.i64(align as i64));
+        let read = |v, lay| Operand { place: Place::Val(Vals::of(&[v])), lay, mode: Mode::Read };
+        let ops = p.map(|p| read(p, pl)).into_iter().chain([read(n, ul), read(a, ul)]).collect();
         let out = self.frames[self.fr].out;
-        let p = self.call_handler(node, method, &[], ops, pl, None, out);
-        self.read(p, pl)[0]
+        Some(self.call_handler(node, method, &[], ops, ret, None, out))
     }
 
     pub fn failing(&mut self, e: ExprId, dst: Option<Addr>, target: usize) -> Place {

@@ -179,6 +179,7 @@ pub enum Action {
     Release { ty: Ty, addr: Addr },
     Drop(LocalId),
     Close { ty: Ty, addr: Addr },
+    EndState { frame: Value, size: u64, align: u32 },
 }
 
 pub enum Scope {

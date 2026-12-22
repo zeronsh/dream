@@ -9,15 +9,15 @@ use dream_thir::reads::{Reads, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 
-const DONE: i64 = -1;
-const LEAVING: i64 = 1 << 30;
+pub const DONE: i64 = -1;
+pub const LEAVING: i64 = 1 << 30;
 
 #[derive(Default)]
 pub struct Suspends {
     pub state: Option<Addr>,
     pub points: Vec<(Block, Block)>,
     pub homes: Vec<(Value, u32)>,
-    pub closes: bool,
+    pub closing: Vec<u32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -46,14 +46,21 @@ pub fn alone(ty: Ty, build: impl FnOnce() -> Machine) -> Machine {
     m
 }
 
+pub fn is_unfinished(ty: Ty) -> bool {
+    OPEN.with_borrow(|o| o.contains(&ty))
+}
+
 pub fn frame_layout(cx: &Cx, ty: Ty) -> Layout {
     let TyKind::Opaque(def, args) = ty.kind() else { panic!("not an iterator type") };
     if cx.lacks_handlers(def, args) {
         cx.error("E0900", cx.p.defs[def].span, format!("an iterator from `{}`, which needs services, as part of a kept callback or of another type is not part of this compiler yet", cx.p.path(def)));
         return Layout { size: 8, align: 8, ..empty(ty, false) };
     }
-    if OPEN.with_borrow(|o| o.contains(&ty)) {
-        cx.error("E0901", cx.p.defs[def].span, "this generator runs itself to a depth that is only known when the program runs, so its state has no fixed size; keep the positions still to visit in an array or `Vec` and loop over that");
+    if cx.is_boxed(ty) {
+        return crate::boxed::small_layout(head(cx, ty, def, args));
+    }
+    if is_unfinished(ty) {
+        cx.error("E0901", cx.p.defs[def].span, "this generator runs itself to a depth that is only known when the program runs, so its state has no fixed size; add `needs Alloc`, which gives each run its own memory, or keep the positions still to visit in an array and loop over that");
         return head(cx, ty, def, args);
     }
     let m = alone(ty, || build(cx, ty));
@@ -145,17 +152,14 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     }
     fx.finish_machine(state_at);
     fx.b.cur = entry;
-    let mut state = fx.load(state_at, Type::I32);
-    let closes = fx.suspends.closes;
-    if closes {
-        let mask = fx.b.iconst(Type::I32, LEAVING - 1);
-        state = fx.b.bin(BinOp::And, state, mask);
-    }
+    let state = fx.load(state_at, Type::I32);
+    let closing = std::mem::take(&mut fx.suspends.closing);
     let over = fx.b.fresh_block();
     fx.finish_machine(state_at);
     let to = |block| Target { block, args: List::EMPTY };
     let points = std::mem::take(&mut fx.suspends.points);
-    let cases: Vec<(i64, Target)> = std::iter::once(start).chain(points.iter().map(|p| p.1)).enumerate().map(|(i, b)| (i as i64, to(b))).collect();
+    let mut cases: Vec<(i64, Target)> = std::iter::once(start).chain(points.iter().map(|p| p.1)).enumerate().map(|(i, b)| (i as i64, to(b))).collect();
+    cases.extend(closing.iter().map(|k| (LEAVING | *k as i64, to(points[*k as usize - 1].1))));
     fx.b.cur = entry;
     let cases = fx.b.f.cases.extend(cases);
     fx.b.term(Term::Switch { val: state, cases, default: to(over) });
@@ -180,7 +184,7 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     let pairs: Vec<(Block, Block)> = tracked.chunks(2).map(|c| (c[0], c[1])).collect();
     let me = me(&f);
     let (f, size, align) = split(f, &pairs, &homes, me, size, align);
-    Some(Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), reads: Reads::default() }, f, sigs, reads: Reads::default(), closes })
+    Some(Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), reads: Reads::default() }, f, sigs, reads: Reads::default(), closes: !closing.is_empty() })
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
@@ -230,7 +234,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !self.scopes[2..].iter().any(|s| matches!(s, Scope::Defer { action, .. } if !matches!(action, Action::Drop(_)))) {
             return;
         }
-        self.suspends.closes = true;
+        self.suspends.closing.push(k as u32);
         let state = self.load(self.suspends.state.unwrap(), Type::I32);
         let bit = self.b.iconst(Type::I32, LEAVING);
         let bit = self.b.bin(BinOp::And, state, bit);
@@ -245,7 +249,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn closes(&mut self, l: Lay) -> bool {
         matches!(l.ty.kind(), TyKind::Opaque(..)) && {
             self.solid(l);
-            self.cx.known_machine(l.ty).is_some_and(|m| m.closes)
+            self.cx.closes(l.ty)
         }
     }
     pub fn close_iterator(&mut self, ty: Ty, at: Addr) {
@@ -315,8 +319,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             };
             self.store(at, v);
         }
-        let unfinished = OPEN.with_borrow(|o| o.contains(&il.ty));
-        let init = if unfinished { vec![] } else { self.cx.machine(il.ty).init.clone() };
+        let init = if is_unfinished(il.ty) || self.cx.is_boxed(il.ty) { vec![] } else { self.cx.machine(il.ty).init.clone() };
         for (off, init) in init {
             let v = match init {
                 Init::Bits(op) => self.b.ins(op),

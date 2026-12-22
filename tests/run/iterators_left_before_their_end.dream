@@ -29,6 +29,7 @@ fn both() -> Iter<i64>
 
 struct Named { name: str }
 service Mark { fn mark(n: i64) }
+
 impl Mark for Named {
     fn mark(self, n: i64)
         needs Out
@@ -36,6 +37,7 @@ impl Mark for Named {
         Out.print("{self.name}{n} ")
     }
 }
+
 impl Release for Named {
     fn release(mut self)
         needs Out
@@ -43,6 +45,7 @@ impl Release for Named {
         Out.print("<release {self.name}> ")
     }
 }
+
 fn with_a_handler() -> Iter<i64>
     needs Out
 {
@@ -54,11 +57,13 @@ fn with_a_handler() -> Iter<i64>
 }
 
 struct Stop {}
+
 fn stop(x: i64)
     fails Stop
 {
     if x == 1 { fail Stop {} }
 }
+
 fn fails_inside(name: str) -> i64
     needs Out
     fails Stop
@@ -81,18 +86,52 @@ fn first_over(move it: Iter<i64>, limit: i64) -> i64 {
 
 fn mix(x: i64) -> i64 { x * 3 % 7 }
 
+fn stages() -> Iter<i64>
+    needs Out
+{
+    yield 1
+    Out.print("goes on ")
+    defer Out.print("ends ")
+    yield 2
+    yield 3
+}
+
 fn main()
     needs Out
 {
     var s = 0
     for x in items("large body", 5) {
         if x == 2 { break }
-        s += mix(x); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1)
-        s += mix(x); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1)
-        s += mix(x); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1)
-        s += mix(x); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1)
-        s += mix(x); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1)
-        s += mix(x); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1)
+        s += mix(x);
+        s ^= mix(s + 1);
+        s += mix(x) * mix(s) + mix(s - 1);
+        s ^= mix(s + 1);
+        s += mix(x) * mix(s) + mix(s - 1)
+        s += mix(x);
+        s ^= mix(s + 1);
+        s += mix(x) * mix(s) + mix(s - 1);
+        s ^= mix(s + 1);
+        s += mix(x) * mix(s) + mix(s - 1)
+        s += mix(x);
+        s ^= mix(s + 1);
+        s += mix(x) * mix(s) + mix(s - 1);
+        s ^= mix(s + 1);
+        s += mix(x) * mix(s) + mix(s - 1)
+        s += mix(x);
+        s ^= mix(s + 1);
+        s += mix(x) * mix(s) + mix(s - 1);
+        s ^= mix(s + 1);
+        s += mix(x) * mix(s) + mix(s - 1)
+        s += mix(x);
+        s ^= mix(s + 1);
+        s += mix(x) * mix(s) + mix(s - 1);
+        s ^= mix(s + 1);
+        s += mix(x) * mix(s) + mix(s - 1)
+        s += mix(x);
+        s ^= mix(s + 1);
+        s += mix(x) * mix(s) + mix(s - 1);
+        s ^= mix(s + 1);
+        s += mix(x) * mix(s) + mix(s - 1)
     }
     Out.println("| {s > 0}")
     {
@@ -169,4 +208,10 @@ fn main()
     Out.println("|")
     let r = try fails_inside("outer")
     Out.println("| {r is Err(_)}")
+    {
+        var first = stages()
+        Out.print("{first.next():?} ")
+    }
+    var second = stages()
+    Out.println("{second.next():?} {second.next():?}")
 }

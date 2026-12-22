@@ -35,7 +35,10 @@ pub fn generator(p: &Program, flows: &Flows<'_>, f: DefId) -> Generator {
     }
     let (found, reads) = tracked(|| {
         flows.bodies.body(f);
-        crate::check_body(p, flows, &mut Shared::default(), f, body).generator
+        let found = crate::check_body(p, flows, &mut Shared::default(), f, body).generator;
+        let alloc = p.lang.items.get(&sym::ALLOC).copied();
+        let allocates = p.sig(f).needs.iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc));
+        Generator { closes: found.closes || allocates && dream_thir::cycles::names_itself(flows.bodies, f), ..found }
     });
     let sure = OPEN.with_borrow_mut(|(open, again)| {
         open.pop();

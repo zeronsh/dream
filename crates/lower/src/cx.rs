@@ -54,6 +54,7 @@ pub enum Part {
     OwnedCode(u32),
     ItemCode,
     Next,
+    State,
     Entry,
     TestEntry,
     TestTable,
@@ -123,6 +124,7 @@ pub struct Tables {
     pub(crate) consts: Mutex<FxHashMap<ConstKey, (Option<GlobalId>, Arc<Reads>)>>,
     pub(crate) stack_needs: Mutex<StackNeeds>,
     pub(crate) machines: Mutex<FxHashMap<Ty, Arc<crate::machine::Machine>>>,
+    pub(crate) boxed: Mutex<FxHashMap<Ty, (bool, Arc<Reads>)>>,
 }
 impl Tables {
     pub(crate) fn shard(key: &InstKey) -> usize {
@@ -375,7 +377,7 @@ impl<'a> Cx<'a> {
                 continue;
             }
             self.layout(*t);
-            if self.known_machine(*t).is_some_and(|m| m.closes) {
+            if self.closes(*t) {
                 let what = match holder.kind() {
                     TyKind::Closure(..) => "a callback".into(),
                     TyKind::Adt(d, _) => format!("a `{}`", self.p.defs[d].name),
@@ -794,6 +796,7 @@ impl<'a> Cx<'a> {
             Part::OwnedCode(i) => s += &format!(".callback{i}"),
             Part::ItemCode => s += ".callback",
             Part::Next => s += ".next",
+            Part::State => s += ".state",
             Part::Entry => s = "start".into(),
             Part::TestEntry => s = "start_tests".into(),
             Part::TestTable => s = "run_test".into(),

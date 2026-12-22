@@ -178,7 +178,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let cost = self.consumer_cost(c.body);
         let copies = self.cx.info(def).yields.saturating_sub(1);
         let inside_itself = self.active.iter().filter(|d| **d == def).count();
-        if holds_itself || copies * cost > DUPLICATE || self.active.len() > 60 || inside_itself > 6 || inside_itself > 0 && self.unrolled > MAX_UNROLLED {
+        let boxed = inside_itself > 0 && self.cx.is_boxed(Ty::new(TyKind::Opaque(def, args)));
+        if holds_itself || boxed || copies * cost > DUPLICATE || self.active.len() > 60 || inside_itself > 6 || inside_itself > 0 && self.unrolled > MAX_UNROLLED {
             let p = self.settle(p, l);
             return self.for_next(c, p, l, None);
         }

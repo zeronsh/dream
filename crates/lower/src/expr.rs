@@ -931,6 +931,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.give_back(b);
             }
             Action::Close { ty, addr } => self.close_iterator(ty, addr),
+            Action::EndState { frame, size, align } => self.end_state(frame, size, align),
         }
         self.frames[frame].env = e;
         self.go(fr);

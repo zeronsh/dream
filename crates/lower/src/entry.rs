@@ -26,8 +26,9 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
 }
 
 fn translate(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
-    if key.part == Part::Next {
-        let m = cx.machine(Ty::new(TyKind::Opaque(key.def, key.args)));
+    let iterator = || Ty::new(TyKind::Opaque(key.def, key.args));
+    if key.part == Part::State || key.part == Part::Next && !cx.is_boxed(iterator()) {
+        let m = cx.machine(iterator());
         return Compiled { f: m.f.clone(), sigs: m.sigs.clone(), uses: vec![], reads: Reads::default(), record: None };
     }
     lower_body(cx, cache, key, false).or_else(|| lower_body(cx, cache, key, true)).unwrap()
@@ -52,7 +53,8 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::TestEntry => fx.program_entry(true),
         Part::TestTable => fx.test_table(),
         Part::ConstEval(k) => fx.const_eval(key, k),
-        Part::Next | Part::Extern(..) => unreachable!(),
+        Part::Next => fx.boxed_next(key),
+        Part::State | Part::Extern(..) => unreachable!(),
     }
     if fx.starts_over {
         return None;

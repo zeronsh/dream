@@ -5,7 +5,7 @@ def w(x): return (x+2**63)%2**64-2**63
 class G:
     def __init__(s,r): s.r=r; s.n=0
     def src(s,d):
-        r=s.r; k=r.randrange(8 if d>0 else 6)
+        r=s.r; k=r.choice([0,1,2,3,4,5,8]+([6,7] if d>0 else []))
         if k==0: return 'xs.iter()',lambda e:list(e['xs'])
         if k==1: return 'ys.iter()',lambda e:list(e['ys'])
         if k==2:
@@ -14,6 +14,8 @@ class G:
             a=r.randrange(2,4); return f'evens({a}, xs)',lambda e:[x for x in e['xs'] if x%a==0]+[e['xs'].__len__()]
         if k==4: return 'xs.rev()',lambda e:list(e['xs'])[::-1]
         if k==5: return 'walk(3, k)',lambda e:walk(3,e['k'])
+        if k==8:
+            c=r.randrange(4); return f'tree({c}, k, xs, open)',lambda e:tree(c,e['k'],e['xs'])
         a,fa=s.chain(d-1);b,fb=s.chain(d-1)
         return f'{a}.chain({b})',lambda e:fa(e)+fb(e)
     def chain(s,d):
@@ -21,7 +23,7 @@ class G:
         for _ in range(s.r.randrange(4)): t,f=s.ad(t,f,d)
         return t,f
     def ad(s,t,f,d):
-        r=s.r;k=r.randrange(28);c=r.randrange(1,5)
+        r=s.r;k=r.randrange(30);c=r.randrange(1,5)
         if k==0: return f'{t}.map(|x| x *% {c} +% k)',lambda e:[w(x*c+e['k']) for x in f(e)]
         if k==1: return f'{t}.filter(|x| x & {c} != 0)',lambda e:[x for x in f(e) if x&c]
         if k==2: return f'{t}.skip({c})',lambda e:f(e)[c:]
@@ -48,10 +50,13 @@ class G:
         if k==25: return f'{t}.flat_map(|x| {{ let (a, b, c, d, e, f, g) = (x, k, x ^ {c}, x +% k, k ^ {c}, x *% {c}, x -% k); (0..{c}i64).iter().map(|i| a *% i +% b ^ c +% d ^ e +% f ^ g) }})',lambda e:[y for x in f(e) for y in many(x,e['k'],c)]
         if k==26: return f'handed({t}, k, {c}, k ^ {c}, k +% {c}, k *% {c}, k -% {c}, xs)',lambda e:[w(w(w(w(x*e['k'])+c)+w(e['k']^c)+w(e['k']+c)+w(e['k']*c)+w(e['k']-c))+len(e['xs'])) for x in f(e)]
         if k==27: return f'{t}.map(|x| (x, [x, k])).flat_map(|(x, two)| (0..2usize).iter().map(|i| two[i] ^ x))',lambda e:[y for x in f(e) for y in (0,e['k']^x)]
+        if k==28: return f'staged({t}, open)',lambda e:[y for x in f(e) for y in ([x] if x&1 else [x,x^1])]
+        if k==29: return f'{t}.flat_map(|x| tree(x & 1, x, xs, open))',lambda e:[y for x in f(e) for y in tree(x&1,x,e['xs'])]
         if k==20: return f'picked({t}, {c})',lambda e:pk(f(e),c)
         if k==15: return f'{t}.inspect(|x| {{ seen = seen +% x }})' if False else f'sums({t})',lambda e:sm(f(e))
         return f'bounded({t}, {c*5})',lambda e:bd(f(e),c*5)
 def walk(d,k): return [k] if d==0 else walk(d-1,w(k*2))+[d]+walk(d-1,w(k*2+1))
+def tree(d,k,xs): return [k]+([w(x+d) for x in tree(d-1,w(k*2),xs)]+[x for x in tree(d-1,w(k*2+1),xs) if x&3] if d>0 else [])+([xs[d]^k^d] if len(xs)>d else [])
 def dd(l): return [x for i,x in enumerate(l) if i==0 or l[i-1]!=x]
 def tw(l,c):
     o=[]
@@ -162,6 +167,38 @@ fn between(move it: Iter<i64>, c: i64, open: Atomic<i64>) -> Iter<i64> {
         yield c
     }
 }
+fn still_wanted(open: Atomic<i64>) {
+    if open.load() >= 1 << 40 { panic("it runs on after it was left") }
+}
+fn staged(move it: Iter<i64>, open: Atomic<i64>) -> Iter<i64> {
+    var rest = move it
+    while rest.next() is Some(x) {
+        yield x
+        still_wanted(open)
+        open.add(9)
+        defer open.add(-9)
+        if x & 1 == 0 {
+            yield x ^ 1
+            still_wanted(open)
+        }
+    }
+}
+fn tree(d: i64, k: i64, xs: [i64], open: Atomic<i64>) -> Iter<i64>
+    needs Alloc
+{
+    let row: Vec<i64> = [k, d, k ^ d]
+    yield row[0]
+    still_wanted(open)
+    open.add(11)
+    defer open.add(-11)
+    if d > 0 {
+        for x in tree(d - 1, k *% 2, xs, open) { yield x +% row[1] }
+        for x in tree(d - 1, k *% 2 +% 1, xs, open).filter(|x| x & 3 != 0) { yield x }
+    }
+    still_wanted(open)
+    if xs.len as i64 > d { yield xs[d as usize] ^ row[2] }
+    still_wanted(open)
+}
 fn sums(move it: Iter<i64>) -> Iter<i64> {
     var s = 0
     var n = 0
@@ -182,10 +219,13 @@ fn bounded(move it: Iter<i64>, c: i64) -> Iter<i64> {
         if x & 1 == 0 { yield x +% c }
     }
 }
-fn left(move it: Iter<i64>, k: i64) -> i64 {
+fn left(move it: Iter<i64>, k: i64, open: Atomic<i64>) -> i64 {
     var h = 7
     for (i, x) in it.enumerate() {
-        if i as i64 == k & 7 { break }
+        if i as i64 == k & 7 {
+            open.add(1 << 40)
+            break
+        }
         h = (h ^ x) *% 31
     }
     h
@@ -222,7 +262,7 @@ def one(seed):
             if all(len(f(e))<5000 for e in envs): break
         body+=f'@noinline\nfn f{i}(xs: [i64], ys: [i64], k: i64) -> i64\n    needs Alloc\n{{\n    let open = Atomic.new(0)\n    let got = {t}.fold(7, |a, x| (a ^ x) *% 31)\n    got +% open.load() *% 1000003\n}}\n'
         body+=f'@noinline\nfn g{i}(xs: [i64], ys: [i64], k: i64) -> i64\n    needs Alloc\n{{\n    let open = Atomic.new(0)\n    let got = held({t})\n    got +% open.load() *% 1000003\n}}\n'
-        body+=f'@noinline\nfn e{i}(xs: [i64], ys: [i64], k: i64) -> i64\n    needs Alloc\n{{\n    let open = Atomic.new(0)\n    let got = left({t}, k)\n    got +% open.load() *% 1000003\n}}\n'
+        body+=f'@noinline\nfn e{i}(xs: [i64], ys: [i64], k: i64) -> i64\n    needs Alloc\n{{\n    let open = Atomic.new(0)\n    let got = left({t}, k, open)\n    got +% (open.load() & (1 << 40) - 1) *% 1000003\n}}\n'
         for e in envs:
             a=lambda l:('['+', '.join(f'{x}' for x in l)+']') if l else 'none'
             c=f'{a(e["xs"])}, {a(e["ys"])}, {e["k"]}'

@@ -1,0 +1,215 @@
+struct Tree { value: i64, kids: Vec<Tree> }
+
+fn walk(t: Tree) -> Iter<i64>
+    needs Alloc
+{
+    yield t.value
+    for k in t.kids {
+        for x in walk(k) { yield x }
+    }
+}
+
+fn leaves(t: Tree, depth: i64) -> Iter<(i64, view Tree)>
+    needs Alloc
+{
+    if t.kids.len == 0 { yield (depth, t) }
+    for k in t.kids {
+        for x in leaves(k, depth + 1) { yield x }
+    }
+}
+
+fn sum(t: Tree) -> i64
+    needs Alloc
+{
+    var s = 0
+    for x in walk(t) { s += x }
+    s
+}
+
+fn down(n: i64) -> Iter<i64>
+    needs Alloc, Out
+{
+    defer Out.print("({n})")
+    if n > 0 {
+        yield n
+        for x in down(n - 1) { yield x }
+        yield -n
+    }
+}
+
+fn even(n: i64) -> Iter<i64>
+    needs Alloc
+{
+    yield n
+    if n > 0 { for x in odd(n - 1) { yield x } }
+}
+
+fn odd(n: i64) -> Iter<i64>
+    needs Alloc
+{
+    yield n * 100
+    if n > 0 { for x in even(n - 1) { yield x } }
+}
+
+fn mapped(n: i64) -> Iter<i64>
+    needs Alloc
+{
+    yield n
+    if n > 0 { for x in mapped(n - 1).map(|x| x * 2) { yield x } }
+}
+
+fn perms(xs: [i64], used: u64, sofar: i64) -> Iter<i64>
+    needs Alloc
+{
+    if used == (1u64 << xs.len) - 1 { yield sofar }
+    for i in 0..xs.len {
+        if used >> i & 1 == 0 {
+            for p in perms(xs, used | 1u64 << i, sofar * 10 + xs[i]) { yield p }
+        }
+    }
+}
+
+struct Bad { at: i64 }
+
+fn falls(n: i64, stop: i64) -> Iter<i64>
+    needs Alloc, Out
+    fails Bad
+{
+    defer Out.print("({n})")
+    if n == stop { fail Bad { at: n } }
+    yield n
+    if n > 0 { for x in falls(n - 1, stop)? { yield x } }
+}
+
+fn falling(n: i64, stop: i64) -> i64
+    needs Alloc, Out
+    fails Bad
+{
+    var s = 0
+    for x in falls(n, stop)? { s += x; if x == 1 { break } }
+    s
+}
+
+fn words(n: i64) -> Iter<String>
+    needs Alloc
+{
+    var v: Vec<String> = []
+    v.push("w{n}".to_string())
+    v.push("x{n}".to_string())
+    if v.pop() is Some(move s) { yield move s }
+    if n > 0 { for w in words(n - 1) { yield w } }
+    if v.pop() is Some(move s) { yield move s }
+}
+
+fn clash(n: i64) -> Iter<i64>
+    needs Alloc
+{
+    var v: Vec<i64> = [n; 5]
+    yield v[4]
+    if n > 0 { for w in clash(n - 1) { yield w + v[1] * 0 } }
+    yield v[1]
+}
+
+fn trees(n: i64)
+    needs Out, Alloc
+{
+    let t = Tree {
+        value: 1,
+        kids: [
+            Tree { value: 2, kids: [] },
+            Tree {
+                value: 3,
+                kids: [
+                    Tree { value: 4, kids: [Tree { value: 6, kids: [] }] },
+                    Tree { value: 5, kids: [] }
+                ]
+            }
+        ]
+    }
+    for x in walk(t) { Out.print("{x} ") }
+    Out.println("= {sum(t)}")
+    for (d, leaf) in leaves(t, 0) { Out.print("{d}:{leaf.value} ") }
+    Out.println("")
+    var it = walk(t)
+    Out.println("{it.next():?} {it.next():?}")
+    for x in it { Out.print("{x} ") }
+    for x in walk(t).filter(|x| x % 2 == 0).map(|x| x * 10) { Out.print("{x} ") }
+    for x in walk(t) { if x == 4 { break }; Out.print("<{x}>") }
+    Out.println("")
+}
+
+fn depths(n: i64)
+    needs Out, Alloc
+{
+    for x in down(n) { Out.print("{x} ") }
+    Out.println("")
+    for x in down(n) { if x == 2 { break }; Out.print("{x} ") }
+    Out.println("")
+    for x in even(n) { Out.print("{x} ") }
+    for x in odd(n) { Out.print("{x} ") }
+    Out.println("")
+    for x in mapped(n) { Out.print("{x} ") }
+    Out.println("")
+    for p in perms([1, 2, 3], 0, 0) { Out.print("{p} ") }
+    Out.println("")
+    {
+        provide Alloc = Arena(1.mib)
+        var it = down(n)
+        Out.println("{it.next():?} {it.next():?} {it.next():?}")
+    }
+    Out.println("")
+}
+
+fn failures(n: i64)
+    needs Out, Alloc
+{
+    for stop in [2i64, -7, 6, 20] {
+        let r = try falling(n + 2, stop)
+        match r { Ok(v) => Out.println(" ok {v}"), Err(_) => Out.println(" failed") }
+    }
+}
+
+fn memory(n: i64)
+    needs Out, Alloc
+{
+    var kept: Vec<String> = []
+    for w in words(n) { kept.push(move w) }
+    let t: Vec<i64> = [77; 30]
+    Out.println("{kept:?} {t[3]}")
+    var last: String = ""
+    for w in words(n) { last = "{w}"; if w == "w1" { break } }
+    let u: Vec<i64> = [78; 30]
+    Out.println("{last} {u[3]}")
+    for a in clash(n) { for b in clash(2) { if a == b { Out.print("{a}={b} "); break } } }
+    Out.println("")
+    var it = clash(n)
+    var jt = clash(n + 1)
+    Out.println("{it.next():?} {jt.next():?} {it.next():?} {jt.next():?}")
+    while it.next() is Some(x) { Out.print("{x} ") }
+    Out.println("{jt.next():?}")
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let n = args.len as i64 + 3
+    trees(n)
+    depths(n)
+    failures(n)
+    memory(n)
+    var steps = 0
+    for x in down_quietly(5000 + n) {
+        steps += x & 1
+        if x == 4000 { break }
+    }
+    Out.println("{steps}")
+}
+
+fn down_quietly(n: i64) -> Iter<i64>
+    needs Alloc
+{
+    if n > 0 {
+        yield n
+        for x in down_quietly(n - 1) { yield x }
+    }
+}

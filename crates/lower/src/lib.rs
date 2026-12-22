@@ -1,4 +1,5 @@
 mod abi;
+mod boxed;
 mod call;
 mod choose;
 mod claims;
