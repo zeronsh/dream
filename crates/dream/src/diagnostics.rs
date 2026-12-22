@@ -1,6 +1,7 @@
 use crate::cli::{Color, Style};
 use dream_base::{Diag, FxHashSet, SourceMap, render};
 use std::io::{IsTerminal, Write as _};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const MOST_SHOWN: usize = 100;
@@ -19,6 +20,9 @@ struct State {
     first_error: Option<&'static str>,
     internal: bool,
     shown: String,
+    std: Option<PathBuf>,
+    std_is_used: bool,
+    std_fails: bool,
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -82,7 +86,7 @@ pub fn release() -> bool {
     failed
 }
 
-static STATE: Mutex<State> = Mutex::new(State { style: Style::Text, color: false, hidden: 0, fixable: 0, errors: 0, warnings: 0, first_error: None, internal: false, shown: String::new() });
+static STATE: Mutex<State> = Mutex::new(State { style: Style::Text, color: false, hidden: 0, fixable: 0, errors: 0, warnings: 0, first_error: None, internal: false, std: None, std_is_used: false, std_fails: false, shown: String::new() });
 
 fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -150,6 +154,7 @@ fn describe(diags: &[Diag], sources: &SourceMap, text: &mut String) -> bool {
             s.errors += 1;
             s.first_error.get_or_insert(d.code);
             s.internal |= d.code == INTERNAL;
+            s.std_fails |= s.std_is_used && sources.loc(d.span.lo).is_some_and(|l| Path::new(&*l.file.path).canonicalize().is_ok_and(|p| s.std.as_ref().is_some_and(|std| p.starts_with(std))));
         } else {
             s.warnings += 1;
         }
@@ -231,7 +236,23 @@ fn summary(s: &State) -> String {
     };
     let fixes = if s.fixable == 0 || s.style == Style::Text { String::new() } else { format!("; `dream fix` repairs {}", s.fixable) };
     let more = s.first_error.map_or(String::new(), |code| format!("; `dream explain {code}` tells more"));
-    format!("{hidden}{counts}{fixes}{more}\n")
+    let std = if s.std_fails || s.internal { other_std(s) } else { None }.map_or(String::new(), |told| format!("note: {told}\n"));
+    format!("{hidden}{counts}{fixes}{more}\n{std}")
+}
+
+pub fn std_is_at(directory: &Path, is_used: bool) {
+    let mut s = state();
+    (s.std, s.std_is_used) = (Some(directory.to_owned()), is_used);
+}
+
+fn other_std(s: &State) -> Option<String> {
+    let std = s.std.as_ref().filter(|d| crate::modules::is_other_std(d))?;
+    Some(format!("the standard library in {} is not the one this compiler was built with; a compiler and its library belong together: build the compiler again, or leave `DREAM_STD` out", std.display()))
+}
+
+pub fn internal_error(what: &str) {
+    let told = other_std(&state()).unwrap_or("this is a bug in the compiler, not in your program".into());
+    failure(&format!("internal compiler error: {what}\n\n{told}"));
 }
 
 pub fn found_internal_error() -> bool {

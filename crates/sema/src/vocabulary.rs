@@ -111,6 +111,11 @@ const MEMBERS: &[Word] = &[
     word(&["forEach", "for_each"], "loop over the items: `for x in xs { .. }`", None),
     word(&["parse"], "text is read with `.to_i64()`, `.to_u32()`, `.to_f64()` and so on, which return an `Option`: `text.to_i64() else { .. }`", None),
     word(&["toInt", "to_integer", "atoi"], "", Some("to_i64")),
+    word(&["unsigned_abs"], "`x.magnitude()` is the distance to zero as an unsigned number", None),
+    word(&["partition_point", "bisect", "bisect_left"], "", Some("lower_bound")),
+    word(&["count_chars", "charCount", "rune_count"], "", Some("char_count")),
+    word(&["is_ascii_hexdigit", "is_hex", "isxdigit"], "`c.digit(16)` gives the value of a digit, or `None`", None),
+    word(&["strftime", "toLocaleString"], "write `use std.calendar.Zone` and `time.format(\"%Y-%m-%d %H:%M\", Zone.local())`", None),
     word(&["toFixed", "toPrecision"], "digits are chosen in a string: `\"{x:.2}\"`", None),
 ];
 
@@ -137,6 +142,13 @@ const SERVICES: &[Word] = &[
     word(&["Fs.read_dir", "Fs.list_dir", "Fs.listdir", "Fs.readdir"], "", Some("list")),
     word(&["Fs.remove_file", "Fs.delete", "Fs.unlink"], "", Some("remove")),
     word(&["Fs.remove_dir_all"], "", Some("remove_all")),
+    word(&["Fs.symlink", "Fs.soft_link"], "write `Fs.create_link(path, target)`: the new name comes first, then what it leads to", None),
+    word(&["Fs.hard_link", "Fs.link"], "write `Fs.create_hard_link(path, existing)`: the new name comes first", None),
+    word(&["Fs.readlink"], "", Some("read_link")),
+    word(&["Fs.chmod", "Fs.set_permissions"], "", Some("set_mode")),
+    word(&["Fs.lstat", "Fs.symlink_metadata"], "", Some("link_info")),
+    word(&["Fs.stat", "Fs.metadata"], "", Some("info")),
+    word(&["Fs.utime", "Fs.touch", "Fs.set_modified"], "write `Fs.set_times(path, accessed, modified)`", None),
     word(&["Env.args", "Env.argv", "Proc.args"], "the arguments are the parameter of `main`: `fn main(args: [str])`; `args[0]` is the program", None),
     word(&["Env.var", "Env.getenv"], "", Some("get")),
     word(&["Proc.quit", "Proc.abort"], "", Some("exit")),
@@ -146,6 +158,8 @@ const SERVICES: &[Word] = &[
 ];
 
 const MODULES: &[Word] = &[
+    word(&["datetime", "chrono", "date"], "`std.calendar` has time zones, and reads and writes times by a pattern; the service `Clock` tells the time", None),
+    word(&["libm"], "`std.special` has erf, gamma and Bessel functions; the other functions are methods: `x.sin()`", None),
     word(&["env"], "arguments are the parameter of `main`: `fn main(args: [str])`; variables: `Env.get(\"HOME\")` in a function that `needs Env`", None),
     word(&["fs", "file"], "files are used through the service `Fs`, which needs no `use`: `Fs.read_text(path)?` in a function that `needs Fs`", None),
     word(&["process"], "use the service `Proc`, which needs no `use`: `Proc.exit(1)`, `Proc.run([..])?` in a function that `needs Proc`", None),
@@ -154,11 +168,11 @@ const MODULES: &[Word] = &[
     word(&["HashMap", "BTreeMap", "Map", "OrderedMap"], "`Map<K, V>` is always in scope and keeps the order of insertion; `std.btree.BTree` is sorted by key", None),
     word(&["HashSet", "BTreeSet"], "`Set<T>` is always in scope and keeps the order of insertion; `std.btree.SortedSet` is sorted", None),
     word(&["BinaryHeap", "PriorityQueue", "Heap", "heapq"], "write `use std.collections.MinHeap`: the smallest comes out first, and `Reverse(x)` turns the order around", None),
-    word(&["VecDeque", "Deque", "Queue", "LinkedList", "deque"], "use a `Vec` with an index of its first element, or `drain_front`", None),
+    word(&["VecDeque", "Deque", "Queue", "LinkedList", "deque"], "write `use std.collections.Deque`", None),
     word(&["Vec", "vec", "list", "List"], "`Vec<T>` is always in scope", None),
     word(&["thread", "sync", "async"], "`xs.par_map(f)` uses all cores, and tasks are run by the service `Io`: `dream guide concurrency`", None),
     word(&["str", "strings", "fmt", "math", "cmp", "ops", "convert"], "text, numbers and traits like `Ord` and `Display` need no `use`", None),
-    word(&["collections"], "`Vec`, `Map` and `Set` need no `use`; `std.collections` has `MinHeap` and `Bits`", None),
+    word(&["collections"], "`Vec`, `Map` and `Set` need no `use`; `std.collections` has `Deque`, `MinHeap` and `Bits`", None),
     word(&["random"], "use the service `Rand`: `Rand.below(6)` in a function that `needs Rand`", None),
     word(&["net", "http"], "HTTP is in `std.http`, connections are made through the service `Net`", None),
 ];

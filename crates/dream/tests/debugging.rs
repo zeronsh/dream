@@ -51,14 +51,45 @@ fn reports_and_traces_are_as_written() {
     assert!(wrong.is_empty(), "{wrong}");
 }
 
-#[test]
-fn a_test_of_std_that_fails_is_reported_like_any_other() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("copied_std");
+fn copied_std(name: &str) -> std::path::PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     for file in std::fs::read_dir(cases().join("../../std")).unwrap().map(|f| f.unwrap().path()).filter(|f| f.is_file()) {
         std::fs::copy(&file, dir.join(file.file_name().unwrap())).unwrap();
     }
+    dir
+}
+
+#[test]
+fn a_module_of_std_is_checked_when_it_is_named() {
+    let dir = copied_std("checked_std");
+    let text = std::fs::read_to_string(dir.join("math.dream")).unwrap();
+    std::fs::write(dir.join("math.dream"), text + "\npub fn nobody_calls_this(a: i64) -> i64 { a.nothing() }\n").unwrap();
+    let said = ran(&dir, "check math.dream");
+    assert!(said.contains("E0112") && !said.contains("built with") && said.ends_with("exit status 1\n"), "{said}");
+    assert!(ran(&dir, "check char.dream").ends_with("exit status 0\n"));
+}
+
+#[test]
+fn a_library_that_is_not_the_one_of_the_compiler_is_named() {
+    let dir = copied_std("other_std");
+    let program = dir.join("../reads_a_number.dream");
+    std::fs::write(&program, "fn main() needs Out { Out.println(\"{\"12\".to_i64():?}\") }\n").unwrap();
+    let check = || {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_dream")).arg("check").arg(&program).env("DREAM_STD", &dir).output().unwrap();
+        String::from_utf8(o.stderr).unwrap() + &String::from_utf8(o.stdout).unwrap()
+    };
+    assert_eq!(check(), "");
+    let text = std::fs::read_to_string(dir.join("str.dream")).unwrap();
+    std::fs::write(dir.join("str.dream"), text.replacen("parse_int<i64>(self.bytes())", "nothing<i64>(self.bytes())", 1)).unwrap();
+    let said = check();
+    assert!(said.contains("E0111") && said.contains("is not the one this compiler was built with"), "{said}");
+}
+
+#[test]
+fn a_test_of_std_that_fails_is_reported_like_any_other() {
+    let dir = copied_std("copied_std");
     let text = std::fs::read_to_string(dir.join("alloc.dream")).unwrap();
     let test = "\ntest \"wrong\" {\n    provide Alloc = Arena(1.kib)\n    let sum = 1 + 1\n    expect \"{sum}\".to_string().len == 2\n}\n";
     std::fs::write(dir.join("alloc.dream"), text + test).unwrap();

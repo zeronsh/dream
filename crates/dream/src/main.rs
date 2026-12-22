@@ -28,7 +28,7 @@ fn run() -> ExitCode {
             diagnostics::summarize();
             std::process::exit(EXIT_FAILURE.into());
         }
-        diagnostics::failure(&format!("internal compiler error: {info}\n\nthis is a bug in the compiler, not in your program"));
+        diagnostics::internal_error(&info.to_string());
         std::process::exit(EXIT_INTERNAL.into());
     }));
     let request = cli::parse(std::env::args_os().skip(1));

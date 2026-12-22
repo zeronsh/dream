@@ -51,6 +51,9 @@ impl Project {
         }
         let modules_root = file.parent().unwrap_or(Path::new("")).to_owned();
         let project = Project::around(&modules_root, &file)?;
+        if let Some(std) = &project.std {
+            diagnostics::std_is_at(&std.canonicalize().unwrap_or(std.clone()), *std != project.modules_root);
+        }
         Ok(if project.std.is_some() { project } else { project.in_its_program() })
     }
     fn in_its_program(self) -> Project {
@@ -417,7 +420,8 @@ impl Whole<'_> {
         let Whole { o, tested, loaded, store, keep, .. } = *self;
         let sources = &loaded.sources;
         let first = judge.first;
-        let options = dream_sema::Options { check_all: o.check_all, tested_files: if matches!(o.command, Command::Test | Command::Check | Command::Fix) { tested } else { 0 }, ..Default::default() };
+        let looks_at_files = matches!(o.command, Command::Test | Command::Check | Command::Fix);
+        let options = dream_sema::Options { check_all: o.check_all, tested_files: if looks_at_files { tested } else { 0 }, all_of_tested: o.command != Command::Test, ..Default::default() };
         let (checked, noted) = timings.phase("check", || dream_sema::check_noting(library, &loaded.asts, sources, options, listener.uses));
         (found.headers, found.checked) = (noted.headers, noted.bodies);
         let mut checked = ManuallyDrop::new(checked);

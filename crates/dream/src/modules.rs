@@ -34,6 +34,10 @@ pub fn on_disk(embedded: &Path) -> Option<PathBuf> {
     Some(directory.join(name)).filter(|f| f.is_file())
 }
 
+pub fn is_other_std(directory: &Path) -> bool {
+    MODULES.iter().any(|m| m.path.strip_prefix("std/").is_some_and(|name| std::fs::read_to_string(directory.join(name)).is_ok_and(|t| t != m.text) || !directory.join(name).exists()))
+}
+
 pub const PRELUDE: &str = "std.prelude";
 
 pub use dream_base::package::{FileState, Package, Stamp};
