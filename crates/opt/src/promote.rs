@@ -272,6 +272,7 @@ impl Promoter<'_> {
                     16 | 32 if !partial => Some(Type::I64.vec(size / 8)),
                     _ => None,
                 };
+                let ty = ty.map(|t| if self.slots[s].bulk && t.scalar() == Type::B1 { bytes_like(t) } else { t });
                 if let Some(ty) = ty {
                     self.slots[s].cells.push(Cell { lo, hi, ty, var: 0 });
                 } else if self.slots[s].bulk {
@@ -458,6 +459,9 @@ impl Promoter<'_> {
     }
 }
 
+fn bytes_like(t: Type) -> Type {
+    if t.is_vector() { Type::I8.vec(t.bytes()) } else { Type::I8 }
+}
 fn cells_in(cells: &[Cell], lo: u32, len: u32) -> &[Cell] {
     let a = cells.partition_point(|c| c.hi <= lo);
     let b = cells.partition_point(|c| c.lo < lo.saturating_add(len));

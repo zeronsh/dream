@@ -1,0 +1,44 @@
+enum Inner {
+    Empty
+    Wide(f64, i16, u64)
+    Text(str)
+    Flag(u32, bool)
+}
+
+enum Outer {
+    First
+    Second
+    Mixed(str, Inner, char)
+    Counted((str, u32), char)
+}
+
+fn show(v: Option<Outer>)
+    needs Out
+{
+    match v {
+        None => Out.print("none")
+        Some(o) => match o {
+            First => Out.print("first")
+            Second => Out.print("second")
+            Mixed(s, i, c) => {
+                Out.print("mixed '{s}' {c} ")
+                match i {
+                    Empty => Out.print("empty")
+                    Wide(x, y, z) => Out.print("{x} {y} {z}")
+                    Text(t) => Out.print("{t}")
+                    Flag(n, b) => Out.print("{n} {b}")
+                }
+            }
+            Counted((s, n), c) => Out.print("{s} {n} {c}")
+        }
+    }
+    Out.println("")
+}
+
+fn main()
+    needs Out
+{
+    let all: [Option<Outer>; 4] = [Some(Outer.Mixed("", Inner.Flag(1, false), '~')), Some(Outer.First), None, Some(Outer.Counted(("hello", 2783277954), 'A'))]
+    var last: Option<Outer> = Some(Outer.Mixed("", Inner.Flag(1, false), '~'))
+    for x in all { last = x; show(last) }
+}
