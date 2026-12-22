@@ -77,4 +77,37 @@ fn other_index(mut v: [i64], n: usize) {
     }
 }
 
+fn required_of_others(mut v: [i64], i: usize, j: usize, k: usize)
+    requires i != k
+{
+    swap_in(mut v[i], mut v[j])
+}
+
+fn asserted_later(mut v: [i64], i: usize, j: usize) {
+    swap_in(mut v[i], mut v[j])
+    assert i != j
+}
+
+fn asserted_inside(mut v: [i64], i: usize, j: usize) {
+    if v.len > 9 { assert i != j }
+    swap_in(mut v[i], mut v[j])
+}
+
+fn ensured_only(mut v: [i64], i: usize, j: usize)
+    ensures i != j
+{
+    swap_in(mut v[i], mut v[j])
+    assert i != j
+}
+
+fn cut_off(mut v: [i64], i: usize, j: usize, k: i64) {
+    if i != j { swap_in(mut v[i as u8 as usize], mut v[j as u8 as usize]) }
+    if i as i64 != k { swap_in(mut v[i], mut v[k as usize]) }
+}
+
+fn assumed(mut v: [i64], i: usize, j: usize) {
+    assume i != j
+    swap_in(mut v[i], mut v[j])
+}
+
 fn main() {}

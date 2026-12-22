@@ -165,6 +165,7 @@ fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
     }
     c.check_generator_params();
     let value = b.value.0;
+    b.requires.iter().for_each(|r| c.learn(*r, true));
     if value.is_some() {
         let v = c.expr(value);
         c.leave_fn(v, value, false);

@@ -59,6 +59,23 @@ fn halves(mut v: [i64], m: usize) {
     }
 }
 
+fn required(mut v: [i64], i: usize, j: usize)
+    requires i < v.len && j < v.len
+    requires i != j
+{
+    swap_in(mut v[i], mut v[j])
+}
+
+fn of_other_types(mut v: [i64], i: u32, j: u32, k: u8) {
+    if i != j { swap_in(mut v[i as usize], mut v[j as usize]) }
+    if j < k as u32 { swap_in(mut v[j as usize], mut v[k as usize]) }
+}
+
+fn asserted(mut v: [i64], i: usize, j: usize) {
+    assert i < j && j < v.len
+    swap_in(mut v[i], mut v[j])
+}
+
 fn main()
     needs Out
 {
@@ -74,6 +91,10 @@ fn main()
     ordered(mut v, 0, 2, 4)
     Out.println("{v:?}")
     halves(mut v, 3)
+    Out.println("{v:?}")
+    required(mut v, 0, 4)
+    asserted(mut v, 1, 2)
+    of_other_types(mut v, 0, 3, 4)
     Out.println("{v:?}")
     var bodies = [Body { x: 1, v: 0 }, Body { x: 4, v: 0 }, Body { x: -9, v: 0 }]
     pairs(mut bodies)

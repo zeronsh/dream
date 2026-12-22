@@ -81,9 +81,14 @@ impl Checker<'_> {
             matches!((op, holds), (BinOp::Ne, true) | (BinOp::Eq, false)) && (same(x, y) || same(y, x))
         })
     }
+    fn keeps_every_number(&self, from: Ty, to: Ty) -> bool {
+        let (TyKind::Int(from), TyKind::Int(to)) = (from.kind(), to.kind()) else { return false };
+        if from.signed() == to.signed() { from.bits() <= to.bits() } else { to.signed() && from.bits() < to.bits() }
+    }
     fn linear_term(&self, e: ExprId) -> Option<Term> {
         match self.b.exprs[e].kind {
             ExprKind::Int(n) if n.abs() <= LARGEST => Some((LocalId::NONE, n)),
+            ExprKind::Cast(x) if self.keeps_every_number(self.b.exprs[x].ty, self.b.exprs[e].ty) => self.linear_term(x),
             ExprKind::Local(l) if !self.b.locals[l].mutable => Some((l, 0)),
             ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub), Overflow::Trap, a, b) => {
                 let (x, i) = self.linear_term(a)?;

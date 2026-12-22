@@ -96,4 +96,53 @@ error[E0503]: `v[i2]` is passed as `mut` while the same call also gets `v[j]`
    |                                         ^^^^^      ---- changed by the same call here
    = two elements are only separate if their indices are known to differ: test `i != j` first (neither may be a `var`), use `swap(i, j)`, `split_change`, or slices with a common bound `[..m]` and `[m..]`
 
-14 errors; `dream explain E0503` tells more
+error[E0503]: `v[i]` is passed as `mut` while the same call also gets `v[j]`
+  --> tests/fail/elements_that_may_be_the_same.dream:83:17
+   |
+83 |     swap_in(mut v[i], mut v[j])
+   |                 ^^^^      ---- changed by the same call here
+   = two elements are only separate if their indices are known to differ: test `i != j` first (neither may be a `var`), use `swap(i, j)`, `split_change`, or slices with a common bound `[..m]` and `[m..]`
+
+error[E0503]: `v[i]` is passed as `mut` while the same call also gets `v[j]`
+  --> tests/fail/elements_that_may_be_the_same.dream:87:17
+   |
+87 |     swap_in(mut v[i], mut v[j])
+   |                 ^^^^      ---- changed by the same call here
+   = two elements are only separate if their indices are known to differ: test `i != j` first (neither may be a `var`), use `swap(i, j)`, `split_change`, or slices with a common bound `[..m]` and `[m..]`
+
+error[E0503]: `v[i]` is passed as `mut` while the same call also gets `v[j]`
+  --> tests/fail/elements_that_may_be_the_same.dream:93:17
+   |
+93 |     swap_in(mut v[i], mut v[j])
+   |                 ^^^^      ---- changed by the same call here
+   = two elements are only separate if their indices are known to differ: test `i != j` first (neither may be a `var`), use `swap(i, j)`, `split_change`, or slices with a common bound `[..m]` and `[m..]`
+
+error[E0503]: `v[i]` is passed as `mut` while the same call also gets `v[j]`
+  --> tests/fail/elements_that_may_be_the_same.dream:99:17
+   |
+99 |     swap_in(mut v[i], mut v[j])
+   |                 ^^^^      ---- changed by the same call here
+   = two elements are only separate if their indices are known to differ: test `i != j` first (neither may be a `var`), use `swap(i, j)`, `split_change`, or slices with a common bound `[..m]` and `[m..]`
+
+error[E0503]: `v[..]` is passed as `mut` while the same call also gets `v[..]`
+   --> tests/fail/elements_that_may_be_the_same.dream:104:29
+    |
+104 |     if i != j { swap_in(mut v[i as u8 as usize], mut v[j as u8 as usize]) }
+    |                             ^^^^^^^^^^^^^^^^^^^      ------------------- changed by the same call here
+    = two elements are only separate if their indices are known to differ: test `i != j` first (neither may be a `var`), use `swap(i, j)`, `split_change`, or slices with a common bound `[..m]` and `[m..]`
+
+error[E0503]: `v[i]` is passed as `mut` while the same call also gets `v[..]`
+   --> tests/fail/elements_that_may_be_the_same.dream:105:36
+    |
+105 |     if i as i64 != k { swap_in(mut v[i], mut v[k as usize]) }
+    |                                    ^^^^      ------------- changed by the same call here
+    = two elements are only separate if their indices are known to differ: test `i != j` first (neither may be a `var`), use `swap(i, j)`, `split_change`, or slices with a common bound `[..m]` and `[m..]`
+
+error[E0503]: `v[i]` is passed as `mut` while the same call also gets `v[j]`
+   --> tests/fail/elements_that_may_be_the_same.dream:110:17
+    |
+110 |     swap_in(mut v[i], mut v[j])
+    |                 ^^^^      ---- changed by the same call here
+    = two elements are only separate if their indices are known to differ: test `i != j` first (neither may be a `var`), use `swap(i, j)`, `split_change`, or slices with a common bound `[..m]` and `[m..]`
+
+21 errors; `dream explain E0503` tells more
