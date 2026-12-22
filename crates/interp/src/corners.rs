@@ -1330,6 +1330,8 @@ fn narrow(t: &mut Text) {
     let ty = t.r.pick(&["i32", "i32", "i64"]);
     let below = |t: &mut Text, least: usize| if ty == "i64" { t.r.pick(&["i8", "i16", "i32"][least..]) } else { t.r.pick(&["i8", "i16"][least..]) };
     let (from, by, to, also) = (below(t, 0), below(t, 0), below(t, 0), below(t, 0));
+    let squeezes = t.r.chance(35);
+    let (by, to) = if squeezes { (from, from) } else { (by, to) };
     let (a, how) = (t.apart(80), t.callee());
     t.func("f", &[("ptr", a), ("ptr", String::new()), ("ptr", String::new()), ("i64", String::new()), ("i64", String::new())], "i64", how, "");
     let (zero, one) = (t.i64(0), t.i64(1));
@@ -1343,16 +1345,22 @@ fn narrow(t: &mut Text) {
     for (p, from) in [("v1", from), ("v2", by)] {
         let q = t.v(format_args!("addr {p} + {i} * {}", bytes(from)));
         let x = t.v(format_args!("load.{from} {q} + 0 align {}", bytes(from)));
-        let op = t.r.pick(&["sext", "zext"]);
+        let op = if squeezes && t.r.chance(90) { "zext" } else { t.r.pick(&["sext", "zext"]) };
         pool.push(t.v(format_args!("{op}.{ty} {x}")));
     }
-    for _ in 0..t.r.range(1, 6) {
+    let steps = if squeezes { t.r.below(3) } else { t.r.range(1, 6) };
+    for _ in 0..steps {
         let near = pool.len().min(3);
         let near = pool[pool.len() - near..].to_vec();
         let (x, y) = (near[t.r.below(near.len())].clone(), pool[t.r.below(pool.len())].clone());
         let constant = t.r.pick(&[1, 2, 3, 5, 7, 10, 16, 100, 127, 255, 256, 1000, 32767, 65535]);
         let y = if t.r.chance(25) { t.int(ty, constant) } else { y };
-        let next = match t.r.below(14) {
+        let next = match t.r.below(18) {
+            14..=17 => {
+                let loaded = pool[2..4].to_vec();
+                let [x, y] = [0, 1].map(|k| if t.r.chance(80) { loaded[if t.r.chance(85) { k } else { 1 - k }].clone() } else { pool[t.r.below(pool.len())].clone() });
+                squeezed(t, ty, &x, &y)
+            }
             0..=3 => {
                 let op = t.r.pick(&["add", "sub", "mul", "mul", "and", "or", "xor"]);
                 t.v(format_args!("{op} {x}, {y}"))
@@ -1394,6 +1402,11 @@ fn narrow(t: &mut Text) {
         };
         pool.push(next);
     }
+    if squeezes {
+        let (x, y) = (pool[2].clone(), pool[3].clone());
+        let last = squeezed(t, ty, &x, &y);
+        pool.push(last);
+    }
     let store = |t: &mut Text, x: &str, to: &str, at: usize| {
         let cut = t.v(format_args!("trunc.{to} {x}"));
         let q = t.v(format_args!("addr v0 + {i} * {} + {at}", bytes(to)));
@@ -1418,6 +1431,43 @@ fn narrow(t: &mut Text) {
     let [b, dst] = [256, 512].map(|at| t.v(format_args!("addr v0 + {at}")));
     let r = t.v(format_args!("call @f({dst}, v0, {b}, {n}, {k})"));
     t.end(&r);
+}
+
+fn squeezed(t: &mut Text, ty: &str, x: &str, y: &str) -> String {
+    let either = |t: &mut Text, a: &str, b: &str| if t.r.chance(50) { format!("{a}, {b}") } else { format!("{b}, {a}") };
+    match t.r.below(3) {
+        0 => {
+            let one = t.r.pick(&[1, 1, 1, 1, 1, 0, 2, -1]);
+            let one = t.int(ty, one);
+            let mut parts = [x.to_string(), y.to_string(), one];
+            let first = t.r.below(3);
+            parts.swap(0, first);
+            let sum = either(t, &parts[1], &parts[2]);
+            let sum = t.v(format_args!("add {sum}"));
+            let sum = either(t, &sum, &parts[0]);
+            let sum = t.v(format_args!("add {sum}"));
+            let (op, by) = t.r.pick(&[("lshr", 1), ("lshr", 1), ("ashr", 1), ("sdiv", 2), ("udiv", 2), ("lshr", 2)]);
+            let by = t.int(ty, by);
+            t.v(format_args!("{op} {sum}, {by}"))
+        }
+        1 => {
+            let sum = either(t, x, y);
+            let sum = t.v(format_args!("add {sum}"));
+            let top = t.r.pick(&[255, 255, 255, 65535, 65535, 254, 127, 32767]);
+            let top = t.int(ty, top);
+            let op = t.r.pick(&["umin", "smin", "smin", "umax"]);
+            let ends = either(t, &sum, &top);
+            t.v(format_args!("{op} {ends}"))
+        }
+        _ => {
+            let left = t.v(format_args!("sub {x}, {y}"));
+            let least = t.r.pick(&[0, 0, 0, 0, 1, -1]);
+            let least = t.int(ty, least);
+            let op = t.r.pick(&["smax", "smax", "smax", "umax", "smin"]);
+            let ends = either(t, &left, &least);
+            t.v(format_args!("{op} {ends}"))
+        }
+    }
 }
 
 fn arms(t: &mut Text) {
