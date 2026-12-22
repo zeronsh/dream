@@ -1,0 +1,15 @@
+func @wraps_past_the_sign(v0: ptr) export {
+b0:
+  v2 = load.i16 v0 + 8 align 2
+  v16 = iconst.i16 -2
+  v17 = umin v2, v16
+  v18 = iconst.i16 0
+  jump b1(v17)
+b1(v19: i16):
+  v20 = iconst.i16 1
+  v21 = ck.uadd v19, v20
+  v22 = cmp.sle v21, v18
+  br v22, b1(v21), b2
+b2:
+  ret
+}

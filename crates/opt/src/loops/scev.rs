@@ -404,8 +404,11 @@ impl<'a> Scev<'a> {
                 let mut out = if d >= 0 { (r.0, all.1) } else { (all.0, r.1) };
                 if let Some((cc, on_next, n)) = self.latch_bound(l, v)
                     && self.f.ty(n) == ty
-                    && let nr = self.range(n, matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge))
-                    && (signed == matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge) || d > 0 && r.0 >= 0 && nr.0 >= 0 && nr.1 <= full(ty, true).1)
+                    && let compared_signed = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge)
+                    && let nr = self.range(n, compared_signed)
+                    && let largest = full(ty, true).1
+                    && let stays_positive = (!compared_signed || r.1 <= largest && nr.1 + d as i128 <= largest)
+                    && (signed == compared_signed || d > 0 && r.0 >= 0 && nr.0 >= 0 && nr.1 <= largest && stays_positive)
                 {
                     let slack = if on_next { 0 } else { d as i128 };
                     match cc {
