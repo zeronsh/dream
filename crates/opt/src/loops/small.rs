@@ -97,7 +97,7 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
     if !plain.iter().any(open) {
         return None;
     }
-    let (within, small) = survey(Some(Small { outside: top, limit, used: vec![] }));
+    let (within, small) = survey(Some(Small { limit, used: vec![] }));
     let settled = !within.iter().any(open);
     if !settled || small.is_empty() || small.len() > MAX_SYMBOLS {
         return None;

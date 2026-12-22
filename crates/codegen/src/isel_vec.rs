@@ -639,6 +639,7 @@ impl Isel<'_> {
             Cc::Sge if b1 => Cc::Ule,
             k => k,
         };
+        let (a, b) = if k == Cc::Eq && self.load_foldable(a) && !self.load_foldable(b) { (b, a) } else { (a, b) };
         for p in 0..parts_of(ty) {
             let d = self.part(r, p);
             if matches!(k, Cc::Eq | Cc::Sgt) {

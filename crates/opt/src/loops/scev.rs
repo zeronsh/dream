@@ -93,6 +93,9 @@ impl Nest {
             _ => false,
         }
     }
+    pub fn outside_loops(&self, v: Value) -> bool {
+        self.home.get(v).is_none_or(|b| b.is_none() || self.loops.of[*b].is_none())
+    }
     pub fn invariant(&self, l: LoopId, p: &Poly) -> bool {
         p.all_factors(|x| match x.kind() {
             FacKind::Iter(i) => i != l && !self.within(i, l),
@@ -186,7 +189,6 @@ pub struct Scev<'a> {
 }
 
 pub struct Small {
-    pub outside: LoopId,
     pub limit: i128,
     pub used: Vec<Value>,
 }
@@ -210,7 +212,7 @@ impl<'a> Scev<'a> {
         Poly::atom(FacKind::Val(v))
     }
     fn symbol(&self, v: Value) -> bool {
-        self.small.as_ref().is_some_and(|x| self.f.ty(v) == Type::I64 && !self.n.defined_in(x.outside, v) && self.f.as_iconst(v).is_none())
+        self.small.is_some() && self.f.ty(v) == Type::I64 && self.n.outside_loops(v) && self.f.as_iconst(v).is_none()
     }
     pub fn poly(&mut self, v: Value) -> Poly {
         if let Some(p) = self.memo.get(&v) {

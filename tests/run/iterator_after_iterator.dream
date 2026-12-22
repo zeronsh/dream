@@ -1,0 +1,43 @@
+fn walk(d: i64, k: i64) -> Iter<i64> {
+    var stack = [0i64; 16]
+    var level = [0i64; 16]
+    var n = 1usize
+    stack[0] = k
+    level[0] = d
+    while n > 0 && n <= 16 {
+        n -= 1
+        let at = stack[n]
+        let l = level[n]
+        if l <= 0 { yield if l == 0 { at } else { -l } }
+        else {
+            if n + 3 > 16 { return }
+            stack[n] = at *% 2 +% 1
+            level[n] = l - 1
+            level[n + 1] = -l
+            stack[n + 2] = at *% 2
+            level[n + 2] = l - 1
+            n += 3
+        }
+    }
+}
+fn sums(move it: Iter<i64>) -> Iter<i64> {
+    var s = 0
+    var n = 0
+    for x in move it {
+        defer n += 1
+        s = s +% x
+        yield s
+    }
+    yield n
+}
+@noinline
+fn joined(xs: [i64], k: i64) -> i64 {
+    let counted = ((-1)..4i64).iter().enumerate().map(|p| p.1 ^ p.0 as i64)
+    sums(walk(3, k).chain(move counted.chain(xs.rev())).map(|x| x *% 2 +% k)).fold(7, |a, x| (a ^ x) *% 31)
+}
+fn main()
+    needs Out
+{
+    Out.println("{joined([187, 92, 157, 128, 155, 119, -6, -11, 192], -3)}")
+    Out.println("{joined([68, -1, 168, 55, 39, 186, 129, 192, 39, -20, 195, -17, 26, 103, 115, 159, 162], -4)}")
+}
