@@ -1,0 +1,19 @@
+fn pick(v: Simd<i32, 8>, i: usize) -> i32 requires i < 8 { v.lane(i) }
+fn put(v: Simd<f64, 4>, i: usize, x: f64) -> Simd<f64, 4> requires i < 4 { v.with_lane(i, x) }
+fn main() needs Out {
+    let v: Simd<i32, 8> = Simd.load([10, -21, 32, 43, 54, 65, 76, 87])
+    let w: Simd<i32, 8> = Simd.load([1, 2, -3, 4, 5, 6, 7, 8])
+    Out.println("{v:?}")
+    Out.println("{v / w:?}")
+    var total = 0
+    for i in 0..8usize { total += pick(v, i) * (i as i32 + 1) }
+    Out.println("{total}")
+    var f: Simd<f64, 4> = Simd.splat(0.5)
+    for i in 0..4usize { f = put(f, 3 - i, i as f64) }
+    Out.println("{f:?} {f.sum()}")
+    let b: Simd<u8, 16> = Simd.splat(250u8)
+    let d: Simd<u8, 16> = Simd.splat(7u8)
+    Out.println("{b / d:?}")
+    let q: Simd<u64, 2> = Simd.splat(u64.MAX)
+    Out.println("{q:?} {(q / Simd.splat(10u64)).lane(1)}")
+}

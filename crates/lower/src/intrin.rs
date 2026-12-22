@@ -220,10 +220,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     I::SimdOr => B::Or,
                     I::SimdXor => B::Xor,
                     I::SimdAndNot => B::AndNot,
-                    _ => {
-                        self.unsupported("division of integer vectors");
-                        return self.dead_place(l);
-                    }
+                    _ => return Place::Val(Vals::of(&[self.divide_lanes(v[0], v[1], lane_type(l.ty))])),
                 };
                 self.b.bin(o, v[0], v[1])
             }
@@ -263,8 +260,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::SimdExtract | I::SimdInsert => {
                 let lanes = self.b.ty(v[0]).lanes() as i64;
                 let Some(k) = self.b.as_const(v[1]) else {
-                    self.unsupported("a vector lane that is not a constant");
-                    return self.dead_place(l);
+                    return self.lane_in_memory(v[0], v[1], if op == I::SimdExtract { None } else { Some(v[2]) });
                 };
                 if k < 0 || k >= lanes {
                     self.b.trap(TrapCode::Bounds);
@@ -409,6 +405,41 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             (false, true) => if signed(from) { CastOp::SiToFp } else { CastOp::UiToFp },
         };
         Some(self.b.cast(op, ty, v))
+    }
+
+    fn lane_in_memory(&mut self, v: Value, lane: Value, new: Option<Value>) -> Place {
+        if self.b.dead() {
+            return Place::Val(Vals::dead(1));
+        }
+        let ty = self.b.ty(v);
+        let (bytes, whole) = (ty.scalar_bytes(), Mem::align(ty.bytes()));
+        let count = self.b.i64(ty.lanes() as i64);
+        let inside = self.b.cmp(Cc::Ult, lane, count);
+        self.b.check(inside, TrapCode::Bounds);
+        let slot = self.b.slot(ty.bytes() as u64, ty.bytes());
+        let base = self.b.slot_addr(slot, 0);
+        self.b.store(v, base, 0, whole);
+        let at = self.b.addr(base, lane, bytes, 0);
+        let r = match new {
+            None => self.b.load(ty.scalar(), at, 0, Mem::align(bytes)),
+            Some(x) => {
+                self.b.store(x, at, 0, Mem::align(bytes));
+                self.b.load(ty, base, 0, whole)
+            }
+        };
+        Place::Val(Vals::of(&[r]))
+    }
+    fn divide_lanes(&mut self, a: Value, b: Value, el: Ty) -> Value {
+        if self.b.dead() {
+            return Value::NONE;
+        }
+        let mut r = a;
+        for k in 0..self.b.ty(a).lanes() as u8 {
+            let (x, y) = (self.b.ins(Inst::Extract(a, k)), self.b.ins(Inst::Extract(b, k)));
+            let q = self.binary(ExprId::NONE, BinOp::Div, Overflow::Trap, el, x, y);
+            r = self.b.ins(Inst::Insert(r, q, k));
+        }
+        r
     }
 
     fn code_address(&mut self, op: Intrinsic, f: ExprId, l: Lay) -> Place {
