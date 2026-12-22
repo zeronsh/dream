@@ -182,10 +182,15 @@ fn print_expansions(o: &Options, expansions: &[dream_expand::Expansion], root: &
     }
 }
 
-fn keep_ledger(path: &Path, program: &dream_thir::Program, assumptions: &[dream_thir::Assumption], accept: bool) -> Result<Vec<dream_base::Diag>, String> {
+fn keep_ledger(path: &Path, program: &dream_thir::Program, assumptions: &[dream_thir::Assumption], o: &Options) -> Result<Vec<dream_base::Diag>, String> {
+    let of_std = path.parent().is_some_and(is_std);
+    if of_std && !o.check_proofs {
+        return Ok(vec![]);
+    }
     let text = std::fs::read_to_string(path).unwrap_or_default();
-    let mut ledger = Ledger::parse(&text).map_err(|line| format!("{}:{line}: expected the path of a function and a count", path.display()))?;
-    let diags = ledger.update(program, assumptions, accept);
+    let recorded = Ledger::parse(&text).map_err(|line| format!("{}:{line}: expected the path of a function and a count", path.display()))?;
+    let mut ledger = Ledger { of_std, ..recorded };
+    let diags = ledger.update(program, assumptions, o.accept_assume);
     let new = ledger.render();
     if diags.is_empty() && new != text {
         let written = if new.is_empty() { std::fs::remove_file(path) } else { std::fs::write(path, new) };
@@ -211,7 +216,7 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, loaded: &mut Loaded,
     let options = dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine == Engine::Optimizing };
     let (diags, assumptions, stats) = timings.phase("prove", || dream_prove::prove_all(&mut program, options));
     timings.work(stats.checks as usize, "checks");
-    if diagnostics::report(diags, &loaded.sources) || diagnostics::report(keep_ledger(ledger, &program, &assumptions, o.accept_assume)?, &loaded.sources) {
+    if diagnostics::report(diags, &loaded.sources) || diagnostics::report(keep_ledger(ledger, &program, &assumptions, o)?, &loaded.sources) {
         return Ok(false);
     }
     if o.command == Command::Check {

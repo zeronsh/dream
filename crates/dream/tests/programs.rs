@@ -45,7 +45,7 @@ fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
-fn cases(directory: &str, extension: &str) -> Vec<PathBuf> {
+fn cases(directory: &str, extension: &str, with_expectation: bool) -> Vec<PathBuf> {
     let mut found = vec![];
     let mut pending = vec![repository().join(directory)];
     while let Some(dir) = pending.pop() {
@@ -53,7 +53,7 @@ fn cases(directory: &str, extension: &str) -> Vec<PathBuf> {
             let path = entry.path();
             if path.is_dir() {
                 pending.push(path);
-            } else if path.extension().is_some_and(|e| e == extension) && path.with_extension("expect").exists() {
+            } else if path.extension().is_some_and(|e| e == extension) && (!with_expectation || path.with_extension("expect").exists()) {
                 found.push(path);
             }
         }
@@ -187,7 +187,7 @@ fn summarize(what: &str, cases: &[PathBuf], check: impl Fn(&Path) -> Verdict + S
 
 #[test]
 fn ir_programs() {
-    summarize("IR programs", &cases("tests/ir", "ir"), |path| {
+    summarize("IR programs", &cases("tests/ir", "ir", true), |path| {
         let e = Expectation::parse(&std::fs::read_to_string(path.with_extension("expect")).unwrap());
         if e.stdin.is_empty() && e.args.is_empty() {
             let interpreted = compiler(&["ir", path.to_str().unwrap(), "--interp"]);
@@ -201,18 +201,41 @@ fn ir_programs() {
 
 #[test]
 fn programs() {
-    let all = [cases("tests/run", "dream"), cases("examples", "dream")].concat();
+    let all = [cases("tests/run", "dream", true), cases("examples", "dream", true)].concat();
     summarize("programs", &all, |path| runs_in_every_mode(path, &["build"], &["--debug", "--release"]));
 }
 
 #[test]
+fn std_modules() {
+    let ledger = repository().join("std/dream.assume");
+    let recorded = std::fs::read_to_string(&ledger).unwrap();
+    let modules = cases("std", "dream", false);
+    summarize("modules of std", &modules, |path| {
+        let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
+        for mode in ["--debug", "--release"] {
+            let output = scratch().join(format!("{}{mode}", relative.replace('/', "-")));
+            let ran = compiler(&["test", relative, mode, "-o", output.to_str().unwrap()]);
+            let _ = std::fs::remove_file(&output);
+            if ran.stderr.contains(UNFINISHED) {
+                return Verdict::Pending;
+            }
+            if ran.exit != 0 {
+                return Verdict::Failed(format!("{relative} {mode}: exit status {}\n{}", ran.exit, ran.stderr));
+            }
+        }
+        Verdict::Passed
+    });
+    assert_eq!(recorded, std::fs::read_to_string(&ledger).unwrap(), "running the tests of std changed its ledger");
+}
+
+#[test]
 fn rejected_programs() {
-    summarize("rejected programs", &cases("tests/fail", "dream"), is_rejected);
+    summarize("rejected programs", &cases("tests/fail", "dream", true), is_rejected);
 }
 
 #[test]
 fn expansions() {
-    summarize("expansions", &cases("tests/expand", "dream"), |path| {
+    summarize("expansions", &cases("tests/expand", "dream", true), |path| {
         let e = Expectation::parse(&std::fs::read_to_string(path.with_extension("expect")).unwrap());
         let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
         compare(relative, &compiler(&["expand", relative]), &e).map_or_else(Verdict::Failed, |()| Verdict::Passed)
