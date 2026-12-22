@@ -48,6 +48,7 @@ const FCHMODAT: i64 = 268;
 const UTIMENSAT: i64 = 280;
 const FALLOCATE: i64 = 285;
 const PWRITEV: i64 = 296;
+const LIMITS: i64 = 302;
 const GETRANDOM: i64 = 318;
 const MEMFD_CREATE: i64 = 319;
 const RING_SETUP: i64 = 425;
@@ -56,6 +57,7 @@ const SIZE_OF_TIME: i64 = 16;
 const SIZE_OF_PART: i64 = 16;
 const PAST_THE_CACHE: i64 = 0o40000;
 const ABOUT_THE_INTERPRETER: &[u8] = b"/proc/self/";
+const LIMIT_OF_ADDRESSES: i64 = 9;
 const NOT_THERE: i64 = -2;
 const NOT_OFFERED: i64 = -38;
 const NO_CHILDREN: i64 = -10;
@@ -251,6 +253,11 @@ impl Host for Terminal {
                 mem.write(c as u64, &1u64.to_le_bytes())?;
                 8
             }
+            LIMITS if b == LIMIT_OF_ADDRESSES && c == 0 => {
+                mem.write(d as u64, &[0xff; 16])?;
+                0
+            }
+            LIMITS => NOT_OFFERED,
             IOCTL => NOT_A_TERMINAL,
             WAIT_FOR_CHILD => NO_CHILDREN,
             FORK | MEMFD_CREATE | RING_SETUP => NOT_OFFERED,

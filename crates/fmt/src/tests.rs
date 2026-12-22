@@ -132,6 +132,15 @@ fn what_is_broken_stays_as_it_is() {
 }
 
 #[test]
+fn a_chain_that_begins_with_a_type_and_its_arguments_is_broken_behind_them() {
+    let text = "fn a(x: u32) {\n    let word = Simd<u32, 4>.splat(x).view_as<u8, 16>()\n}\n";
+    let broken = "fn a(x: u32) {\n    let word = Simd<u32, 4>\n        .splat(x)\n        .view_as<u8, 16>()\n}\n";
+    assert_eq!(within(text, 40).text, broken);
+    assert_eq!(within(broken, 40).text, broken);
+    assert_eq!(formatted(broken), text);
+}
+
+#[test]
 fn a_range_changes_only_what_it_touches() {
     let text = "fn  a( ){\n  let x=1\n  let y=2\n  let z=3\n}\n\nfn  b( ){ }\n";
     let ranged = |part: &str| {
@@ -149,7 +158,7 @@ fn a_range_changes_only_what_it_touches() {
 #[test]
 fn large_files_are_formatted_in_pieces_like_whole_ones() {
     let files = dream_files();
-    let std: String = files.iter().filter(|(p, _)| p.components().any(|c| c.as_os_str() == "std")).map(|(_, t)| t.as_str()).filter(|t| tokens(t).1).collect();
+    let std: String = files.iter().filter(|(p, _)| p.components().any(|c| c.as_os_str() == "std")).map(|(_, t)| t.strip_prefix("@trusted\n").unwrap_or(t)).filter(|t| tokens(t).1).collect();
     let mut sources = SourceMap::default();
     let id = sources.add("a.dream", "a", &std[..]);
     assert!(crate::pieces(sources.file(id)).len() > 3);

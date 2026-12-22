@@ -205,7 +205,7 @@ impl Parser<'_> {
             }
             if depth <= 0 {
                 let n = self.token_at(j.saturating_add(1));
-                return depth == 0 && !(n.nl && self.cx.newlines) && matches!(n.kind, LParen | Dot | LBrace);
+                return depth == 0 && (n.kind == Dot || matches!(n.kind, LParen | LBrace) && !(n.nl && self.cx.newlines));
             }
             j = j.saturating_add(1);
         }
