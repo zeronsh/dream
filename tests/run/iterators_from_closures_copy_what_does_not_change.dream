@@ -1,0 +1,40 @@
+struct P { a: i64, b: i64 }
+struct Row { name: str, cells: [i64; 3] }
+fn scaled(xs: [i64], by: i64) -> Iter<i64> {
+    let p = P { a: by, b: 1 }
+    xs.iter().map(|x| x * p.a + p.b)
+}
+fn early(xs: [i64], by: i64) -> Iter<i64> {
+    let p = P { a: by, b: 1 }
+    return xs.iter().map(|x| x * p.a + p.b)
+}
+fn cross<T: Copy, U: Copy>(xs: [T], ys: [U]) -> Iter<(T, U)> {
+    xs.iter().flat_map(|x| ys.iter().map(|y| (x, y)))
+}
+fn main()
+    needs Out
+{
+    let ps = [P { a: 1, b: 3 }, P { a: 5, b: 8 }]
+    var s = 0
+    for x in ps.iter().flat_map(|p| (p.a..p.b).iter().map(|k| k * p.a)) { s += x }
+    Out.print("{s} ")
+    let words = ["ab", "cde"]
+    for x in words.iter().flat_map(|w| (0..w.len).iter().map(|i| w[i] as i64)) { s += x }
+    Out.print("{s} ")
+    for x in words.iter().flat_map(|w| { let t = w[1..]; (0..t.len).iter().map(|i| t[i] as i64) }) { s += x }
+    Out.print("{s} ")
+    let rows = [Row { name: "x", cells: [1, 2, 3] }, Row { name: "yz", cells: [4, 5, 6] }]
+    for (n, c) in rows.iter().flat_map(|r| (0..3usize).iter().map(|i| (r.name, r.cells[i]))) { Out.print("{n}{c} ") }
+    for t in rows.iter().flat_map(|r| {
+        let cs = r.cells
+        (0..3usize).iter().flat_map(|i| (0..i).iter().map(|j| cs[i] * cs[j] + r.name.len as i64))
+    }) { Out.print("{t} ") }
+    for x in scaled([1, 2], 10) { Out.print("{x} ") }
+    for x in early([1, 2], 10) { Out.print("{x} ") }
+    let grid = [[1, 2], [3, 4]]
+    for x in grid.iter().flat_map(|r| (0..r.len).iter().map(|i| r[i])) { Out.print("{x} ") }
+    for (a, b) in cross(["a", "b"], [[1, 2], [3, 4]]) { Out.print("{a}{b:?} ") }
+    var it = grid.iter().flat_map(|r| (0..2usize).iter().map(|i| r[i]))
+    while it.next() is Some(x) { Out.print("{x} ") }
+    Out.println("")
+}

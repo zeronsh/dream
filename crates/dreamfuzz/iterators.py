@@ -21,7 +21,7 @@ class G:
         for _ in range(s.r.randrange(4)): t,f=s.ad(t,f,d)
         return t,f
     def ad(s,t,f,d):
-        r=s.r;k=r.randrange(24);c=r.randrange(1,5)
+        r=s.r;k=r.randrange(28);c=r.randrange(1,5)
         if k==0: return f'{t}.map(|x| x *% {c} +% k)',lambda e:[w(x*c+e['k']) for x in f(e)]
         if k==1: return f'{t}.filter(|x| x & {c} != 0)',lambda e:[x for x in f(e) if x&c]
         if k==2: return f'{t}.skip({c})',lambda e:f(e)[c:]
@@ -44,6 +44,10 @@ class G:
         if k==21: return f'guarded({t}, open)',f
         if k==22: return f'between({t}, {c}, open)',lambda e:bt(f(e),c)
         if k==23: return f'{t}.flat_map(|x| guarded((0..x & {c}).iter(), open))',lambda e:[y for x in f(e) for y in range(x&c)]
+        if k==24: return f'{t}.flat_map(|x| {{ let row = [x, k, {c}, x ^ k]; (0..{c}usize).iter().map(|i| row[i] +% k) }})',lambda e:[w(y+e['k']) for x in f(e) for y in [x,e['k'],c,x^e['k']][:c]]
+        if k==25: return f'{t}.flat_map(|x| {{ let (a, b, c, d, e, f, g) = (x, k, x ^ {c}, x +% k, k ^ {c}, x *% {c}, x -% k); (0..{c}i64).iter().map(|i| a *% i +% b ^ c +% d ^ e +% f ^ g) }})',lambda e:[y for x in f(e) for y in many(x,e['k'],c)]
+        if k==26: return f'handed({t}, k, {c}, k ^ {c}, k +% {c}, k *% {c}, k -% {c}, xs)',lambda e:[w(w(w(w(x*e['k'])+c)+w(e['k']^c)+w(e['k']+c)+w(e['k']*c)+w(e['k']-c))+len(e['xs'])) for x in f(e)]
+        if k==27: return f'{t}.map(|x| (x, [x, k])).flat_map(|(x, two)| (0..2usize).iter().map(|i| two[i] ^ x))',lambda e:[y for x in f(e) for y in (0,e['k']^x)]
         if k==20: return f'picked({t}, {c})',lambda e:pk(f(e),c)
         if k==15: return f'{t}.inspect(|x| {{ seen = seen +% x }})' if False else f'sums({t})',lambda e:sm(f(e))
         return f'bounded({t}, {c*5})',lambda e:bd(f(e),c*5)
@@ -67,6 +71,7 @@ def sc(l):
         if s&63==61: break
         o.append(s)
     return o
+def many(x,k,c): return [w(w(x*i)+k)^w((x^c)+w(x+k))^w((k^c)+w(x*c))^w(x-k) for i in range(c)]
 def prs(l): return [w(l[i]*3+l[i+1]) for i in range(0,len(l)-1,2)]
 def pk(l,c): return l[c:c+1]
 def bt(l,c):
@@ -130,6 +135,10 @@ fn pairs(move it: Iter<i64>) -> Iter<i64> {
         let b = rest.next() else { return }
         yield a *% 3 +% b
     }
+}
+fn through(move it: Iter<i64>, f: fn(i64) -> i64) -> Iter<i64> { (move it).map(|x| f(x)) }
+fn handed(move it: Iter<i64>, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, xs: [i64]) -> Iter<i64> {
+    through(move it, |x| x *% a +% b +% c +% d +% e +% f +% xs.len as i64)
 }
 fn picked(move it: Iter<i64>, n: usize) -> Iter<i64> {
     if it.nth(n) is Some(x) { yield x }

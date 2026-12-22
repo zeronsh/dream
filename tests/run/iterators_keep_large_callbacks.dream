@@ -1,0 +1,98 @@
+fn five_words()
+    needs Out
+{
+    let ps = [1, 2]
+    var it = ps.iter().flat_map(|p| { let a = p + 1; let b = p + 2; let c = p + 3; let d = p * 5; let e = p * 7
+        (0..2).iter().map(|i| a * i + b + c + d + e + p) })
+    while it.next() is Some(x) { Out.print("{x} ") }
+    Out.println("")
+}
+fn scaled(xs: [i64], a: i64, b: i64, c: i64, d: i64, e: i64) -> Iter<i64> {
+    xs.iter().map(|x| x * a + b + c + d + e)
+}
+fn five_arguments()
+    needs Out
+{
+    let xs = [1, 2]
+    var it = scaled(xs, 1, 2, 3, 4, 5)
+    var jt = scaled(xs, 10, 20, 30, 40, 50)
+    while it.next() is Some(x) { Out.print("{x} ") }
+    while jt.next() is Some(x) { Out.print("{x} ") }
+    Out.println("")
+}
+fn many_words()
+    needs Out
+{
+    let ps = [1, 2]
+    var it = ps.iter().flat_map(|p| { let a = p + 1; let b = p + 2; let c = p + 3; let d = p * 5; let e = p * 7; let f = p * 9; let g = p * 11; let h = "abc"; let j = "de"
+        (0..2).iter().map(|i| a * i + b + c + d + e + p + f + g + h.len as i64 + j.len as i64) })
+    while it.next() is Some(x) { Out.print("{x} ") }
+    Out.println("")
+}
+fn scaled_more(xs: [i64], a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64) -> Iter<i64> {
+    xs.iter().map(|x| x * a + b + c + d + e + f + g + h + i)
+}
+fn many_arguments()
+    needs Out
+{
+    let xs = [1, 2]
+    var it = scaled_more(xs, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+    var jt = scaled_more(xs, 10, 20, 30, 40, 50, 60, 70, 80, 90)
+    while it.next() is Some(x) { Out.print("{x} ") }
+    while jt.next() is Some(x) { Out.print("{x} ") }
+    Out.println("")
+}
+fn twice(xs: [i64], f: fn(i64) -> i64) -> Iter<i64> { xs.iter().map(|x| f(f(x))) }
+fn moved_on(xs: [i64], a: i64, b: i64, c: i64, d: i64, e: i64, g: i64, h: i64) -> Iter<i64> {
+    twice(xs, |x| x + a + b + c + d + e + g + h)
+}
+fn passed_on()
+    needs Out
+{
+    let xs = [1, 2]
+    var it = moved_on(xs, 1, 2, 3, 4, 5, 6, 7)
+    var jt = moved_on(xs, 11, 12, 13, 14, 15, 16, 17)
+    while it.next() is Some(x) { Out.print("{x} ") }
+    while jt.next() is Some(x) { Out.print("{x} ") }
+    Out.println("")
+}
+fn over(grid: [[i64; 2]], f: fn(i64) -> i64) -> Iter<i64> { grid.iter().flat_map(|r| (0..2usize).iter().map(|i| f(r[i]))) }
+fn deep(grid: [[i64; 2]], t: [i64; 9], k: i64) -> Iter<i64> { over(grid, |x| x + t[x as usize] + k) }
+fn with_an_array()
+    needs Out
+{
+    let grid = [[1, 2], [3, 4]]
+    var kt = deep(grid, [5; 9], 1)
+    var lt = deep(grid, [7; 9], 2)
+    while kt.next() is Some(x) { Out.print("{x} ") }
+    while lt.next() is Some(x) { Out.print("{x} ") }
+    Out.println("")
+}
+fn pick(f: fn(i64) -> i64) -> Iter<i64> { for i in 0..3 { yield f(i) } }
+fn used_again()
+    needs Out
+{
+    let (a, b, c, d, e, g, h) = (1, 2, 3, 4, 5, 6, 7)
+    var n = 0
+    var it = pick(|x| { n += 1; x + a + b + c + d + e + g + h + n })
+    while it.next() is Some(x) { Out.print("{x} ") }
+    Out.println("{n}")
+    let f = |x: i64| x + a + b + c + d + e + g + h
+    var i1 = pick(f)
+    var i2 = pick(f)
+    while i1.next() is Some(x) { Out.print("{x} ") }
+    while i2.next() is Some(x) { Out.print("{x} ") }
+    for x in pick(f).map(|y| f(y)).filter(|q| q % 2 == 0) { Out.print("{x} ") }
+    Out.println("")
+}
+fn main()
+    needs Out
+{
+    five_words()
+    five_arguments()
+    many_words()
+    many_arguments()
+    passed_on()
+    with_an_array()
+    used_again()
+}

@@ -1,0 +1,116 @@
+struct P { a: i64, more: [i64; 5] }
+fn bound_whole()
+    needs Out
+{
+    var v = [P { a: 10, more: [1; 5] }]
+    let make = |k: i64| match v[0] { p => (0..3i64).iter().map(|i| i * p.a + p.more[1] + k) }
+    let it = make(1)
+    v[0].a = 1000
+    v[0].more[1] = 7
+    for x in it { Out.print("{x} ") }
+    Out.println("")
+}
+fn bound_by_value()
+    needs Out
+{
+    var v = [Some([1, 2, 3]), None]
+    let make = |k: i64| {
+        let r = if v[0] is Some(p) { p } else { [0, 0, 0] }
+        (0..3usize).iter().map(|i| r[i] + k)
+    }
+    let it = make(1)
+    v[0] = Some([50, 60, 70])
+    for x in it { Out.print("{x} ") }
+    Out.println("")
+}
+fn bound_by_patterns()
+    needs Out
+{
+    var v = [Some([1, 2, 3]), None]
+    let make = |k: i64| {
+        let Some(p) = v[0] else { panic("no") }
+        (0..3usize).iter().map(|i| p[i] + k)
+    }
+    let it = make(1)
+    v[0] = Some([50, 60, 70])
+    for x in it { Out.print("{x} ") }
+    let make = |k: i64| match v[0] {
+        Some(p) => (0..3usize).iter().map(|i| p[i] + k)
+        None => panic("no")
+    }
+    var jt = make(1)
+    v[0] = Some([1, 2, 3])
+    while jt.next() is Some(x) { Out.print("{x} ") }
+    var w = [[1, 2], [3, 4]]
+    let make = |k: i64| { for p in w { return (0..2usize).iter().map(|i| p[i] + k) }; panic("no") }
+    var kt = make(1)
+    w[0] = [90, 91]
+    while kt.next() is Some(x) { Out.print("{x} ") }
+    let make = |k: i64| { let q = w[0]; (0..2usize).iter().map(|i| q[i] + k) }
+    var lt = make(1)
+    w[0] = [5, 5]
+    for x in lt { Out.print("{x} ") }
+    Out.println("")
+}
+fn out_of_a_vec()
+    needs Out, Alloc
+{
+    var v: Vec<[i64; 3]> = [[1, 2, 3]]
+    let make = |k: i64| { let p = v[0]; (0..3usize).iter().map(|i| p[i] + k) }
+    let it = make(1)
+    for j in 0..100 { v.push([j; 3]) }
+    v[0] = [7, 7, 7]
+    for x in it { Out.print("{x} ") }
+    let make = |k: i64| match v.first() { Some(p) => (0..3usize).iter().map(|i| p[i] + k), None => panic("n") }
+    let it = make(1)
+    for j in 0..100 { v.push([j; 3]) }
+    v[0] = [8, 8, 8]
+    for x in it { Out.print("{x} ") }
+    Out.println("")
+}
+struct Q { a: i64, more: [i64; 5] }
+trait Walk { fn walk(self) -> Iter<i64> }
+impl Walk for Q { fn walk(self) -> Iter<i64> { let me = self; (0..2i64).iter().map(|i| me.a + i) } }
+impl Q { fn go(self) -> Iter<i64> { (0..2i64).iter().map(|i| self.a + i) } fn moved(move self) -> Iter<i64> { (0..2i64).iter().map(|i| self.a + i) } }
+fn moved_parameters()
+    needs Out
+{
+    var p = Q { a: 1, more: [2; 5] }
+    let it = p.moved()
+    p.a = 100
+    for x in it { Out.print("{x} ") }
+    var jt = p.moved()
+    p.a = 200
+    while jt.next() is Some(x) { Out.print("{x} ") }
+    var ps = [p, p]
+    var kt = ps.iter().flat_map(|q| (0..2i64).iter().map(|i| q.a + i))
+    Out.println("{kt.next():?}")
+    var f = |move q: Q| (0..2i64).iter().map(|i| q.a + i)
+    let lt = f(p)
+    p.a = 300
+    for x in lt { Out.print("{x} ") }
+    Out.println("")
+}
+fn two_at_once()
+    needs Out
+{
+    var n = [1, 2, 3]
+    let views = [n, n]
+    var its = (0..3usize).iter().map(|k| { let row = [k; 3]; (0..3usize).iter().map(|i| row[i] * 10 + i) })
+    let a = its.next()
+    let b = its.next()
+    if a is Some(move x) { for q in x { Out.print("{q} ") } }
+    if b is Some(move x) { for q in x { Out.print("{q} ") } }
+    n[0] = 5
+    Out.println("")
+}
+fn main()
+    needs Out, Alloc
+{
+    bound_whole()
+    bound_by_value()
+    bound_by_patterns()
+    out_of_a_vec()
+    moved_parameters()
+    two_at_once()
+}

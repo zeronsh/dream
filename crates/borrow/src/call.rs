@@ -912,6 +912,13 @@ impl<'a> Checker<'a> {
                 }
             }
             let l = LocalId(root);
+            if !exclusive && closure.captures.iter().any(|q| q.local == l && q.mode == Mode::Move) && self.is_copy(self.b.locals[l].ty) {
+                let pl = self.capture_place(l);
+                self.access(&pl, Access::Read, self.span(e));
+                let v = self.mask(cell.val, self.b.locals[l].ty);
+                held = self.join(held, v);
+                continue;
+            }
             let mut pl = self.capture_place(l);
             pl.path = path;
             pl.expr = e;

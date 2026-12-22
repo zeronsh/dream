@@ -105,10 +105,41 @@ impl<'a> Fcx<'a> {
             }
             all.push(found);
         }
+        for (c, l) in self.copied_captures(&all) {
+            all[c.0 as usize].iter_mut().filter(|q| q.local == l).for_each(|q| q.mode = Mode::Move);
+        }
         for (c, f) in self.body.closures.iter_mut().zip(all) {
             c.captures = f;
         }
         self.check_spec_code(&marks);
+    }
+    fn copied_captures(&self, all: &[Vec<Capture>]) -> Vec<(ClosureId, LocalId)> {
+        let b = &self.body;
+        let mut out = vec![];
+        let results = b.closures.ids().map(|c| (c, b.closures[c].ret));
+        let ends = b.exprs.iter().filter_map(|x| if let ExprKind::Return(v) = x.kind { Some(v) } else { None }).chain([b.value.0]);
+        let results = results.chain(ends.filter(|e| e.is_some()).map(|e| match b.exprs[e].kind {
+            ExprKind::Coerce(Coercion::Reveal, x) => (ClosureId::NONE, b.exprs[x].ty),
+            _ => (ClosureId::NONE, b.exprs[e].ty),
+        }));
+        for (maker, ret) in results {
+            let mut returned = vec![];
+            closures_in(self.owner, ret, &mut returned);
+            let mut k = 0;
+            while let Some(&c) = returned.get(k) {
+                closures_in(self.owner, b.closures[c].ret, &mut returned);
+                k += 1;
+            }
+            for c in returned {
+                let read = all[c.0 as usize].iter().filter(|q| q.mode == Mode::Read && self.owners[q.local.0 as usize] == maker);
+                out.extend(read.filter(|q| self.is_fixed(q.local, maker) && self.is_copy(q.ty)).map(|q| (c, q.local)));
+            }
+        }
+        out
+    }
+    fn is_fixed(&self, l: LocalId, maker: ClosureId) -> bool {
+        let l = &self.body.locals[l];
+        !l.mutable && (matches!(l.kind, LocalKind::Var | LocalKind::Param(Mode::Move)) || maker.is_none() && l.kind == LocalKind::Param(Mode::Read))
     }
     pub fn inside(&self, mut owner: ClosureId, c: ClosureId) -> bool {
         while owner.is_some() {
@@ -119,4 +150,19 @@ impl<'a> Fcx<'a> {
         }
         false
     }
+}
+
+fn closures_in(owner: DefId, t: Ty, out: &mut Vec<ClosureId>) {
+    if !t.has(flags::CLOSURE | flags::OPAQUE) {
+        return;
+    }
+    t.any(&mut |x| {
+        if let TyKind::Closure(d, i, _) = x.kind()
+            && d == owner
+            && !out.contains(&ClosureId(i))
+        {
+            out.push(ClosureId(i));
+        }
+        false
+    });
 }

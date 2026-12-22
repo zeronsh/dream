@@ -1,0 +1,116 @@
+error[E0504]: the closure's result would point into `r.cells`, which ends here
+ --> tests/fail/iterator_from_a_closure_points_into_what_ended.dream:7:39
+  |
+7 |     for c in rows.iter().flat_map(|r| (0..3usize).iter().map(|i| r.cells[i..])) { kept.push(c) }
+  |                                    -  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |                                    |                             |
+  |                                    |                             borrowed here
+  |                                    owned by this function
+  = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the closure's result would point into `r`, which ends here
+  --> tests/fail/iterator_from_a_closure_points_into_what_ended.dream:14:39
+   |
+14 |     for x in rows.iter().flat_map(|r| (0..2usize).iter().flat_map(|i| r[i..].iter())) { Out.println("{x}") }
+   |                                    -  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                    |                                  |
+   |                                    |                                  borrowed here
+   |                                    owned by this function
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the closure's result would point into `q.a`, which ends here
+  --> tests/fail/iterator_from_a_closure_points_into_what_ended.dream:21:60
+   |
+21 |     for x in ps.iter().flat_map(|p| { var q = p; q.a += 1; (0..2i64).iter().map(|k| k * q.a) }) { Out.println("{x}") }
+   |                                           -                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                           |                                     |
+   |                                           |                                     borrowed here
+   |                                           local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the closure's result would point into `s`, which ends here
+  --> tests/fail/iterator_from_a_closure_points_into_what_ended.dream:26:74
+   |
+26 |     for x in (0..3i64).iter().flat_map(|n| { let s = "a{n}".to_string(); (0..s.len).iter().map(|k| s[k]) }) { Out.println("{x}") }
+   |                                                  -                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                                  |                                             |
+   |                                                  |                                             borrowed here
+   |                                                  local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the closure's result would point into `s`, which ends here
+  --> tests/fail/iterator_from_a_closure_points_into_what_ended.dream:31:90
+   |
+31 |     for x in (0..3i64).iter().flat_map(|n| { let s = "a{n}".to_string(); let t: str = s; (0..t.len).iter().map(|k| t[k]) }) { Out.println("{x}") }
+   |                                                  -                                    -  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                                  |                                    |
+   |                                                  |                                    borrowed here
+   |                                                  local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `it` points into something that has changed
+  --> tests/fail/iterator_from_a_closure_points_into_what_ended.dream:41:14
+   |
+38 |     let h = Holder { t: s }
+   |                         - `it` points into `s` since here
+39 |     let it = (0..3usize).iter().map(|k| h.t[k])
+40 |     s.push_str("x")
+   |     - `push_str` may change `s` here
+41 |     for x in it { Out.println("{x}") }
+   |              ^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0504]: the result would point into `p.a`, which ends here
+  --> tests/fail/iterator_from_a_closure_points_into_what_ended.dream:46:5
+   |
+45 |     let p = Many { a: [1, 2, 3, 4] }
+   |         - local variable
+46 |     (0..4usize).iter().map(|i| p.a[i..])
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                |
+   |                                borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `it` points into something that has changed
+  --> tests/fail/iterator_from_a_closure_points_into_what_ended.dream:61:14
+   |
+58 |     let it = scaled(xs, p)
+   |                         - `it` points into `p` since here
+59 |     p.a = 1000
+   |     ---------- `p` is overwritten here
+60 |     p.more[1] = 7
+61 |     for x in it { Out.print("{x} ") }
+   |              ^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `jt` points into something that has changed
+  --> tests/fail/iterator_from_a_closure_points_into_what_ended.dream:66:11
+   |
+63 |     var jt = scaled(xs, p)
+   |                         - `jt` points into `p` since here
+64 |     p.a = 1000
+   |     ---------- `p` is overwritten here
+65 |     p.more[1] = 7
+66 |     while jt.next() is Some(x) { Out.print("{x} ") }
+   |           ^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0504]: the closure's result would keep a view of `x`, which only lives during this call of the closure
+  --> tests/fail/iterator_from_a_closure_points_into_what_ended.dream:79:23
+   |
+79 |     let get = |x: RE| (0..2i64).iter().map(|i| i * x.a + x.more[0])
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `it` points into something that has changed
+  --> tests/fail/iterator_from_a_closure_points_into_what_ended.dream:97:14
+   |
+95 |     let it = one(p)
+   |                  - `it` points into `p` since here
+96 |     p.a = 100
+   |     --------- `p` is overwritten here
+97 |     for x in it { Out.print("{x.a} ") }
+   |              ^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+11 errors; `dream explain E0504` tells more

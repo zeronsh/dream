@@ -497,7 +497,7 @@ impl<'a> Cx<'a> {
             Mode::Move => t,
             Mode::Mut if !matches!(declared.kind(), TyKind::Slice(_)) => slot(t),
             Mode::Mut => Ty::mut_ref(t),
-            Mode::Read if self.layout(t).ssa => t,
+            Mode::Read if matches!(t.kind(), TyKind::Closure(..)) || self.layout(t).ssa => t,
             Mode::Read => Ty::mut_ref(t),
         }
     }

@@ -1,0 +1,100 @@
+struct Row { cells: [i64; 3] }
+fn a_view_into_the_copy()
+    needs Out, Alloc
+{
+    let rows = [Row { cells: [1, 2, 3] }, Row { cells: [4, 5, 6] }]
+    var kept: Vec<[i64]> = []
+    for c in rows.iter().flat_map(|r| (0..3usize).iter().map(|i| r.cells[i..])) { kept.push(c) }
+    Out.println("{kept:?}")
+}
+fn an_iterator_over_the_copy()
+    needs Out
+{
+    let rows = [[1, 2], [3, 4]]
+    for x in rows.iter().flat_map(|r| (0..2usize).iter().flat_map(|i| r[i..].iter())) { Out.println("{x}") }
+}
+struct Q { a: i64 }
+fn a_variable()
+    needs Out
+{
+    let ps = [Q { a: 1 }]
+    for x in ps.iter().flat_map(|p| { var q = p; q.a += 1; (0..2i64).iter().map(|k| k * q.a) }) { Out.println("{x}") }
+}
+fn owned_text()
+    needs Out, Alloc
+{
+    for x in (0..3i64).iter().flat_map(|n| { let s = "a{n}".to_string(); (0..s.len).iter().map(|k| s[k]) }) { Out.println("{x}") }
+}
+fn text_made_here()
+    needs Out, Alloc
+{
+    for x in (0..3i64).iter().flat_map(|n| { let s = "a{n}".to_string(); let t: str = s; (0..t.len).iter().map(|k| t[k]) }) { Out.println("{x}") }
+}
+struct Holder { t: str }
+fn text_that_grows()
+    needs Out, Alloc
+{
+    var s = "abc".to_string()
+    let h = Holder { t: s }
+    let it = (0..3usize).iter().map(|k| h.t[k])
+    s.push_str("x")
+    for x in it { Out.println("{x}") }
+}
+struct Many { a: [i64; 4] }
+fn made() -> Iter<[i64]> {
+    let p = Many { a: [1, 2, 3, 4] }
+    (0..4usize).iter().map(|i| p.a[i..])
+}
+fn from_a_function()
+    needs Out
+{ for x in made() { Out.println("{x:?}") } }
+struct RA { a: i64, more: [i64; 5] }
+fn scaled(xs: [i64], p: RA) -> Iter<i64> { xs.iter().map(|x| x * p.a + p.more[1]) }
+fn a_parameter_that_changes()
+    needs Out
+{
+    let xs = [1, 2]
+    var p = RA { a: 10, more: [1; 5] }
+    let it = scaled(xs, p)
+    p.a = 1000
+    p.more[1] = 7
+    for x in it { Out.print("{x} ") }
+    p = RA { a: 10, more: [1; 5] }
+    var jt = scaled(xs, p)
+    p.a = 1000
+    p.more[1] = 7
+    while jt.next() is Some(x) { Out.print("{x} ") }
+    Out.println("")
+}
+struct RE { a: i64, more: [i64; 5] }
+fn a_borrowed_parameter()
+    needs Out
+{
+    var ps = [RE { a: 10, more: [1; 5] }, RE { a: 20, more: [2; 5] }]
+    var its = ps.iter().flat_map(|p| (0..2i64).iter().map(|i| i * p.a + p.more[0]))
+    let first = its.next()
+    Out.println("{first:?}")
+    for x in its { Out.print("{x} ") }
+    var q = RE { a: 1, more: [3; 5] }
+    let get = |x: RE| (0..2i64).iter().map(|i| i * x.a + x.more[0])
+    let it = get(q)
+    q.a = 77
+    q.more[0] = 99
+    for x in it { Out.print("{x} ") }
+    var jt = get(q)
+    q.a = 5
+    while jt.next() is Some(x) { Out.print("{x} ") }
+    Out.println("")
+}
+fn one<T: Copy>(x: T) -> Iter<T> { (0..2).iter().map(|i| x) }
+struct RI { a: i64, more: [i64; 5] }
+fn a_generic_parameter()
+    needs Out
+{
+    var p = RI { a: 1, more: [2; 5] }
+    let it = one(p)
+    p.a = 100
+    for x in it { Out.print("{x.a} ") }
+    Out.println("")
+}
+fn main() {}
