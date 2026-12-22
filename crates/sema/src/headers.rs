@@ -821,6 +821,16 @@ impl Cx<'_> {
         }
         let mut map: Vec<Ty> = if is_service { args.to_vec() } else { std::iter::once(i.ty).chain(args.iter().copied()).collect() };
         map.extend(h.generics.params[hn..].iter().enumerate().map(|(k, p)| Ty::param((hn + k) as u32, p.name)));
+        if (h.flavor == FnFlavor::Ghost) != (w.flavor == FnFlavor::Ghost) {
+            return fail(diags, format!("only one of `{name}` and its declaration is a ghost function"));
+        }
+        if !w.has_contracts
+            && let ItemKind::Fn(f) = self.item(have).kind
+            && let [first, ..] = self.ast(have).expr_lists[f.requires]
+        {
+            let asks = self.ast(have).exprs[first].span;
+            diags.push(Diag::error("E0701", asks, format!("this `requires` asks for more than `{}` promises its callers", self.p.path(want))).label(def_span(self, want), "declared here"));
+        }
         let env = &h.generics.bounds;
         let sub = |t: Ty| erase_names(crate::resolve::normalize_in(&self.p, env, t.subst(&map)));
         let norm = |t: Ty| erase_names(crate::resolve::normalize_in(&self.p, env, t));
@@ -858,10 +868,13 @@ impl Cx<'_> {
             }
         }
         for (x, y) in h.generics.params[hn..].iter().zip(&w.generics.params[wn..]) {
-            if let (GenericKind::Implicit(x), GenericKind::Implicit(y)) = (x.kind, y.kind)
-                && norm(x) != sub(y)
-            {
-                return fail(diags, format!("a callback of `{name}` must have type `{}`, found `{}`", self.show(sub(y)), self.show(x)));
+            match (x.kind, y.kind) {
+                (GenericKind::Implicit(x), GenericKind::Implicit(y)) if norm(x) != sub(y) => return fail(diags, format!("a callback of `{name}` must have type `{}`, found `{}`", self.show(sub(y)), self.show(x))),
+                (GenericKind::Const(x), GenericKind::Const(y)) if x == y => {}
+                (GenericKind::Const(_), _) | (_, GenericKind::Const(_)) | (GenericKind::Implicit(_), GenericKind::Type | GenericKind::Errors) | (GenericKind::Type | GenericKind::Errors, GenericKind::Implicit(_)) => {
+                    return fail(diags, format!("`{name}` does not have the same generic parameters as its declaration"));
+                }
+                _ => {}
             }
         }
         match (h.ret.kind(), w.ret.kind()) {
@@ -876,10 +889,11 @@ impl Cx<'_> {
             _ => {}
         }
         for b in &h.generics.bounds[..] {
-            let known = i.generics.bounds.contains(b) || w.generics.bounds.iter().any(|x| sub(x.ty) == norm(b.ty) && x.trait_.def == b.trait_.def);
+            let known = i.generics.bounds.contains(b) || w.generics.bounds.iter().any(|x| sub(x.ty) == norm(b.ty) && same_args(x.trait_, b.trait_));
             if !known {
                 return fail(diags, format!("`{name}` requires `{}: {}`, which its declaration does not", self.show(b.ty), self.name(b.trait_.def)));
             }
+        let same_args = |x: TraitRef, b: TraitRef| x.def == b.def && x.args.iter().zip(b.args).all(|(x, b)| sub(*x) == norm(*b));
         }
         for e in &h.fails {
             if !w.fails.iter().any(|x| sub(*x) == norm(*e)) {

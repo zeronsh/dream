@@ -369,6 +369,21 @@ fn rejects_specifications_that_change_things() {
 }
 
 #[test]
+fn rejects_impls_that_do_not_fit() {
+    reject(&[
+        ("trait T { fn at(self, xs: [i64], i: usize) -> i64 }\nstruct S {}\nimpl T for S { fn at(self, xs: [i64], i: usize) -> i64\n requires i < xs.len\n { xs[i] } }", &[("E0701", 4, "asks for more")]),
+        ("service L { fn at(xs: [i64], i: usize) -> i64 }\nstruct S {}\nimpl L for S { fn at(self, xs: [i64], i: usize) -> i64\n requires i < xs.len\n { xs[i] } }", &[("E0701", 4, "asks for more")]),
+        ("trait T { fn at(self, x: i64) -> bool }\nstruct S {}\nimpl T for S { ghost fn at(self, x: i64) -> bool { x > 1 } }", &[("E0238", 3, "ghost")]),
+        ("trait T { fn run<A>(self, x: A) -> i64 }\nstruct S {}\nimpl T for S { fn run(self, x: fn() -> i64) -> i64 { x() } }", &[("E0238", 3, "generic parameters")]),
+        ("trait T { fn run<A>(self) -> i64 }\nstruct S {}\nimpl T for S { fn run<const N: usize>(self) -> i64 { N as i64 } }", &[("E0238", 3, "generic parameters")]),
+        ("trait C<R> { fn conv(self) -> R }\ntrait T { fn run<A: C<u8>>(self, x: A) -> i64 }\nstruct S {}\nimpl T for S { fn run<A: C<str>>(self, x: A) -> i64 { x.conv().len as i64 } }", &[("E0238", 4, "requires")]),
+    ]);
+    accept(&[
+        "trait T { fn at(self, xs: [i64], i: usize) -> i64\n requires i < xs.len }\nstruct S {}\nimpl T for S { fn at(self, xs: [i64], i: usize) -> i64\n requires i < xs.len\n { xs[i] } }",
+    ]);
+}
+
+#[test]
 fn rejects_missing_cases() {
     reject(&[
         ("enum E { A\n B\n C }\nfn f(e: E) -> i32 { match e { A => 1 } }", &[("E0250", 4, "`B`")]),
