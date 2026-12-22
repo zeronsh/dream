@@ -1,0 +1,18 @@
+$ run --accept-assume --interp assumed.dream
+undefined behaviour: out-of-bounds access: 8 bytes at offset 24 of a 24-byte allocation (Slot)
+in peek at assumed.dream:3:5
+    xs[i]
+in main
+--- output
+3
+--- exit status 102
+$ run assumed.dream
+panic: index out of bounds at assumed.dream:3:5
+in peek(xs = [1, 2, 3], i = 3) at assumed.dream:3:5
+    xs[i]
+in main() at assumed.dream:9:19
+    Out.println("{peek(xs, 3)}")
+  xs = [1, 2, 3]
+--- output
+3
+--- exit status 101

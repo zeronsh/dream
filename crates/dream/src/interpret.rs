@@ -1,85 +1,275 @@
+use dream_base::{SourceMap, Span};
 use dream_interp::{Host, HostMem, Limits, Machine, Outcome, Res, Stop, Val};
-use dream_ir::Module;
+use dream_ir::{Module, TrapCode};
 use std::cell::Cell;
-use std::io::{Read, Write};
-use std::os::fd::FromRawFd;
+use std::ffi::OsString;
 use std::process::ExitCode;
 use std::rc::Rc;
 
 const READ: i64 = 0;
 const WRITE: i64 = 1;
+const CLOSE: i64 = 3;
+const FSTAT: i64 = 5;
+const SEEK: i64 = 8;
 const MMAP: i64 = 9;
+const MPROTECT: i64 = 10;
 const MUNMAP: i64 = 11;
+const IOCTL: i64 = 16;
+const PREAD: i64 = 17;
+const PWRITE: i64 = 18;
+const MREMAP: i64 = 25;
+const MADVISE: i64 = 28;
+const NANOSLEEP: i64 = 35;
+const GETPID: i64 = 39;
+const FORK: i64 = 57;
 const EXIT: i64 = 60;
+const FCNTL: i64 = 72;
+const FSYNC: i64 = 74;
+const FTRUNCATE: i64 = 77;
+const GETCWD: i64 = 79;
+const RENAME: i64 = 82;
+const MKDIR: i64 = 83;
+const RMDIR: i64 = 84;
+const UNLINK: i64 = 87;
+const AFFINITY: i64 = 204;
+const GETDENTS: i64 = 217;
+const CLOCK_GETTIME: i64 = 228;
 const EXIT_GROUP: i64 = 231;
-const BAD_FILE: i64 = -9;
+const OPENAT: i64 = 257;
+const NEWFSTATAT: i64 = 262;
+const GETRANDOM: i64 = 318;
+const MEMFD_CREATE: i64 = 319;
+const RING_SETUP: i64 = 425;
+const SIZE_OF_STAT: i64 = 144;
+const SIZE_OF_TIME: i64 = 16;
+const NOT_OFFERED: i64 = -38;
+const NOT_A_TERMINAL: i64 = -25;
+const PENDING_WORD: u64 = 7;
+const ENTRY_STACK_WORD: u64 = 10;
+const PAGE: u64 = 4096;
+const LONGEST_PATH: u64 = 4096;
 const TRAPPED: u8 = 101;
+const UNDEFINED: u8 = 102;
+const MOST_CALLS: usize = 10;
+
+unsafe extern "C" {
+    fn syscall(number: i64, ...) -> i64;
+}
 
 struct Terminal {
     exit: Rc<Cell<Option<u8>>>,
+    open_line: Rc<Cell<bool>>,
 }
 
-fn descriptor(fd: i64) -> Option<std::mem::ManuallyDrop<std::fs::File>> {
-    (0..=2).contains(&fd).then(|| std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(fd as i32) }))
+fn reason(code: TrapCode) -> &'static str {
+    match code {
+        TrapCode::Bounds => "index out of bounds",
+        TrapCode::Overflow => "integer overflow",
+        TrapCode::DivZero => "division by zero",
+        TrapCode::Assert => "assertion failed",
+        TrapCode::Unreachable => "entered unreachable code",
+        TrapCode::Shift => "shift amount out of range",
+        TrapCode::Cast => "value does not fit the target type",
+        TrapCode::StackOverflow => "stack overflow",
+        TrapCode::OutOfMemory => "out of memory",
+        TrapCode::Expect => "expected a value",
+        TrapCode::Panic => "explicit panic",
+    }
 }
-fn result(r: std::io::Result<usize>) -> i64 {
-    r.map_or_else(|e| -(e.raw_os_error().unwrap_or(5) as i64), |n| n as i64)
+
+fn really(number: i64, a: [i64; 4]) -> i64 {
+    let r = unsafe { syscall(number, a[0], a[1], a[2], a[3]) };
+    if r < 0 { -(std::io::Error::last_os_error().raw_os_error().unwrap_or(5) as i64) } else { r }
+}
+
+fn path(mem: &mut dyn HostMem, at: i64) -> Res<Vec<u8>> {
+    let mut found = vec![];
+    for i in 0..LONGEST_PATH {
+        found.extend(mem.read(at as u64 + i, 1)?);
+        if found.last() == Some(&0) {
+            break;
+        }
+    }
+    Ok(found)
+}
+
+fn into(mem: &mut dyn HostMem, at: i64, size: i64, call: impl FnOnce(i64) -> i64) -> Res<i64> {
+    let mut bytes = vec![0u8; size.max(0) as usize];
+    let n = call(bytes.as_mut_ptr() as i64);
+    let written = if size == SIZE_OF_STAT || size == SIZE_OF_TIME && n == 0 { bytes.len() } else { n.max(0) as usize };
+    if n >= 0 && written > 0 {
+        mem.write(at as u64, &bytes[..written.min(bytes.len())])?;
+    }
+    Ok(n)
 }
 
 impl Host for Terminal {
     fn syscall(&mut self, mem: &mut dyn HostMem, args: &[i64]) -> Res<i64> {
-        let arg = |i: usize| args.get(i).copied().unwrap_or(0);
-        Ok(match arg(0) {
-            WRITE => {
-                let bytes = mem.read(arg(2) as u64, arg(3) as u64)?;
-                descriptor(arg(1)).map_or(BAD_FILE, |mut f| result(f.write(&bytes)))
+        let mut all = [0; 7];
+        all.iter_mut().zip(args).for_each(|(a, b)| *a = *b);
+        let [n, a, b, c, d, e, f] = all;
+        Ok(match n {
+            READ | PREAD | GETDENTS => into(mem, b, c, |p| really(n, [a, p, c, d]))?,
+            GETRANDOM => into(mem, a, b, |p| really(n, [p, b, c, 0]))?,
+            GETCWD => into(mem, a, b, |p| really(n, [p, b, 0, 0]))?,
+            FSTAT => into(mem, b, SIZE_OF_STAT, |p| really(n, [a, p, 0, 0]))?,
+            CLOCK_GETTIME => into(mem, b, SIZE_OF_TIME, |p| really(n, [a, p, 0, 0]))?,
+            WRITE | PWRITE => {
+                let bytes = mem.read(b as u64, c as u64)?;
+                if a == 2 {
+                    self.open_line.set(!bytes.ends_with(b"\n"));
+                }
+                really(n, [a, bytes.as_ptr() as i64, c, d])
             }
-            READ => {
-                let mut bytes = vec![0; arg(3) as usize];
-                let n = descriptor(arg(1)).map_or(BAD_FILE, |mut f| result(f.read(&mut bytes)));
-                mem.write(arg(2) as u64, &bytes[..n.max(0) as usize])?;
-                n
+            NANOSLEEP => {
+                let time = mem.read(a as u64, SIZE_OF_TIME as u64)?;
+                really(n, [time.as_ptr() as i64, 0, 0, 0])
             }
-            MMAP if arg(5) as i32 == -1 => {
-                let at = mem.alloc(arg(2) as u64, 4096)?;
-                mem.write(at, &vec![0; arg(2) as usize])?;
+            OPENAT => {
+                let name = path(mem, b)?;
+                really(n, [a, name.as_ptr() as i64, c, d])
+            }
+            NEWFSTATAT => {
+                let name = path(mem, b)?;
+                into(mem, c, SIZE_OF_STAT, |p| really(n, [a, name.as_ptr() as i64, p, d]))?
+            }
+            UNLINK | MKDIR | RMDIR => {
+                let name = path(mem, a)?;
+                really(n, [name.as_ptr() as i64, b, 0, 0])
+            }
+            RENAME => {
+                let (from, to) = (path(mem, a)?, path(mem, b)?);
+                really(n, [from.as_ptr() as i64, to.as_ptr() as i64, 0, 0])
+            }
+            CLOSE | SEEK | GETPID | FCNTL | FSYNC | FTRUNCATE => really(n, [a, b, c, 0]),
+            MMAP => {
+                let at = mem.alloc(b as u64, PAGE)?;
+                let mut bytes = vec![0; b as usize];
+                if e as i32 != -1 {
+                    really(PREAD, [e, bytes.as_mut_ptr() as i64, b, f]);
+                }
+                mem.write(at, &bytes)?;
+                at as i64
+            }
+            MREMAP => {
+                let mut bytes = mem.read(a as u64, b.min(c) as u64)?;
+                bytes.resize(c as usize, 0);
+                mem.free(a as u64)?;
+                let at = mem.alloc(c as u64, PAGE)?;
+                mem.write(at, &bytes)?;
                 at as i64
             }
             MUNMAP => {
-                mem.free(arg(1) as u64)?;
+                mem.free(a as u64)?;
                 0
             }
+            MPROTECT | MADVISE => 0,
+            AFFINITY => {
+                mem.write(c as u64, &1u64.to_le_bytes())?;
+                8
+            }
+            IOCTL => NOT_A_TERMINAL,
+            FORK | MEMFD_CREATE | RING_SETUP => NOT_OFFERED,
             EXIT | EXIT_GROUP => {
-                self.exit.set(Some(arg(1) as u8));
+                self.exit.set(Some(a as u8));
                 return Err(Stop::Unsupported("exit".into()));
             }
-            n => return Err(Stop::Unsupported(format!("system call {n} is not available in the interpreter"))),
+            n => return Err(Stop::Unsupported(format!("the program makes the system call {n}, which the interpreter does not have"))),
         })
     }
 }
 
-pub fn run(module: &Module) -> Result<ExitCode, String> {
+fn start_block(machine: &mut Machine, program: &str, args: &[OsString]) -> Res<Val> {
+    let mut words = vec![args.len() as u64 + 1];
+    let mut add = |bytes: &[u8]| -> Res<()> {
+        let text = machine.buffer(&[bytes, &[0]].concat(), 1)?;
+        words.push(text.w[0]);
+        Ok(())
+    };
+    add(program.as_bytes())?;
+    args.iter().try_for_each(|a| add(a.as_encoded_bytes()))?;
+    let mut words = std::mem::take(&mut words);
+    words.push(0);
+    for (name, value) in std::env::vars_os() {
+        let text = machine.buffer(&[name.as_encoded_bytes(), b"=", value.as_encoded_bytes(), &[0]].concat(), 1)?;
+        words.push(text.w[0]);
+    }
+    words.extend([0; 8]);
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    machine.buffer(&bytes, 16)
+}
+
+fn write_pending(machine: &Machine, base: u64) -> Option<()> {
+    let word = |at: u64| machine.read(Val::ptr(at), 8).ok().map(|b| u64::from_le_bytes(b.0.try_into().unwrap()));
+    if base <= 1 {
+        return Some(());
+    }
+    write_pending(machine, word(base)?)?;
+    let pending = word(base + 8)?;
+    let bytes = machine.read(Val::ptr(word(pending)?), word(pending + 8)?).ok()?.0;
+    really(WRITE, [1, bytes.as_ptr() as i64, bytes.len() as i64, 0]);
+    Some(())
+}
+
+fn calls(machine: &Machine, module: &Module, sources: &SourceMap, name: &dyn Fn(Span) -> Option<String>) -> String {
+    let mut out = String::new();
+    let is_shown = |at: Span| !at.is_none() && sources.file_of(at.lo).is_some_and(|f| !sources.file(f).module.starts_with("std."));
+    let mut all: Vec<_> = machine.stack().iter().filter(|s| is_shown(s.1) && Some(s.0) != module.entry).collect();
+    all.dedup_by_key(|s| s.1);
+    for (f, at) in all.into_iter().take(MOST_CALLS) {
+        let Some(l) = sources.loc(at.lo) else { continue };
+        let line = l.file.text.lines().nth(l.line as usize - 1).unwrap_or("").trim();
+        let own = &*module.decls[*f].name;
+        let own = own.split_once('.').map_or(own, |o| o.1);
+        let shown = name(*at);
+        out += &format!("in {} at {}:{}:{}\n    {line}\n", shown.as_deref().unwrap_or(own), l.file.path.display(), l.line, l.col);
+        if shown.is_some_and(|s| s != own) {
+            out += &format!("in {own}\n");
+        }
+    }
+    out
+}
+
+pub fn run(module: &Module, sources: &SourceMap, args: &[OsString], name: &dyn Fn(Span) -> Option<String>) -> Result<ExitCode, String> {
     let entry = module.entry.ok_or("the module has no entry function")?;
     let exit = Rc::new(Cell::new(None));
-    let limits = Limits { fuel: u64::MAX, ..Limits::default() };
-    let mut machine = Machine::with(module, limits, Box::new(Terminal { exit: exit.clone() })).map_err(|e| format!("cannot set up the interpreter: {e:?}"))?;
-    let args: Vec<Val> = match module.decls[entry].sig.params.len() {
+    let open_line = Rc::new(Cell::new(false));
+    let limits = Limits { fuel: u64::MAX, memory: 1 << 32, ..Limits::default() };
+    let failed = |e: Stop| format!("cannot set up the interpreter: {e:?}");
+    let mut machine = Machine::with(module, limits, Box::new(Terminal { exit: exit.clone(), open_line: open_line.clone() })).map_err(failed)?;
+    let given = match module.decls[entry].sig.params.len() {
         0 => vec![],
-        _ => vec![machine.buffer(&[0; 64], 16).map_err(|e| format!("cannot set up the interpreter: {e:?}"))?],
+        _ => vec![machine.buffer(&[0; 64], 16).map_err(failed)?],
     };
-    let outcome = machine.call(entry, &args);
+    let start = start_block(&mut machine, "program", args).map_err(failed)?;
+    let thread = machine.thread_block().map_err(failed)?;
+    machine.mem.poke(thread.w[0] + ENTRY_STACK_WORD * 8, &start.w[0].to_le_bytes()).map_err(failed)?;
+    let outcome = machine.call(entry, &given);
     if let Some(status) = exit.get() {
         return Ok(ExitCode::from(status));
     }
-    match outcome {
-        Outcome::Trapped(code, _) => {
-            eprintln!("panic: {code}");
-            Ok(ExitCode::from(TRAPPED))
+    let where_from = calls(&machine, module, sources, name);
+    if matches!(outcome, Outcome::Trapped(..) | Outcome::UndefinedBehaviour(_)) {
+        let base = machine.read(Val::ptr(thread.w[0] + PENDING_WORD * 8), 8).map_or(0, |b| u64::from_le_bytes(b.0.try_into().unwrap()));
+        write_pending(&machine, base);
+    }
+    let stopped = match outcome {
+        Outcome::Trapped(code, at) => {
+            let place = sources.loc(at.lo).map_or(String::new(), |l| format!(" at {}:{}:{}", l.file.path.display(), l.line, l.col));
+            let said = if open_line.get() { String::new() } else { format!("panic: {}", reason(code)) };
+            eprint!("{said}{place}\n{where_from}");
+            TRAPPED
+        }
+        Outcome::UndefinedBehaviour(what) => {
+            eprint!("undefined behaviour: {what}\n{where_from}");
+            UNDEFINED
         }
         Outcome::Returned(values) => {
             println!("returned {values:?}");
-            Ok(ExitCode::SUCCESS)
+            0
         }
-        other => Err(format!("{other:?}")),
-    }
+        Outcome::Unsupported(what) => return Err(what),
+        other => return Err(format!("{other:?}")),
+    };
+    Ok(ExitCode::from(stopped))
 }

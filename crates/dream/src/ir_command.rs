@@ -17,7 +17,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     timings.work(generate::instruction_count(&module), "insts");
     generate::optimize(o, &mut module, &mut timings, false);
     if o.engine == Engine::Interpreter {
-        return interpret::run(&module);
+        return interpret::run(&module, &SourceMap::default(), &o.program_args, &|_| None);
     }
     let only_prints = !o.emit.is_empty() && !o.emit.contains(&Emit::Asm) && !o.run && o.output.is_none();
     if only_prints {

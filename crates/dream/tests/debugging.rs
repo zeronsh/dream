@@ -19,7 +19,7 @@ fn reports_and_traces_are_as_written() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut wrong = String::new();
-    for name in ["panics", "tests", "trace"] {
+    for name in ["assumed", "panics", "tests", "trace"] {
         let program = format!("{name}.dream");
         std::fs::copy(cases().join(&program), dir.join(&program)).unwrap();
         let file = cases().join(format!("{name}.expect"));
@@ -44,4 +44,20 @@ fn endless_recursion_is_shortened() {
     std::fs::copy(cases().join("panics.dream"), dir.join("panics.dream")).unwrap();
     let text = ran(&dir, "run panics.dream deep");
     assert!(text.contains("panic: stack overflow\nin depth(") && text.contains(" more calls like these\nin depth(n = 1) at") && text.contains("in depth(n = 0) at") && text.lines().count() < 16, "{text}");
+}
+
+#[test]
+fn a_program_is_shrunk_while_it_fails_the_same_way() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("reducing");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = std::fs::read_to_string(cases().join("panics.dream")).unwrap().replace("withdraw(mut acc, 11)", "withdrawn(mut acc, 11)");
+    std::fs::write(dir.join("big.dream"), &text).unwrap();
+    std::fs::copy(cases().join("tests.dream"), dir.join("tests.dream")).unwrap();
+    let unknown = ran(&dir, "reduce big.dream -o small.dream -- dream check big.dream");
+    let small = std::fs::read_to_string(dir.join("small.dream")).unwrap();
+    assert!(small.lines().count() == 3 && small.contains("withdrawn") && unknown.contains("91 lines became 3 in "), "{small}{unknown}");
+    assert_eq!(std::fs::read_to_string(dir.join("big.dream")).unwrap(), text);
+    let said = ran(&dir, "reduce tests.dream --says 1:21 -- dream check tests.dream");
+    assert!(said.contains("does not contain the text"), "{said}");
 }

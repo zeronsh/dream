@@ -4,9 +4,9 @@ use crate::library::Library;
 use crate::modules::{Loaded, Loader, Stamp};
 use crate::timing::Timings;
 use crate::state::{Found, Loading, State};
-use crate::{debugger, EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, format, generate, highlight, lsp, process, query, rebuild, state};
+use crate::{debugger, EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, format, generate, highlight, interpret, lsp, process, query, rebuild, reduce, state};
 use dream_base::image::{self, Zone};
-use dream_base::{Diag, Hash128, SourceMap};
+use dream_base::{Diag, Hash128, SourceMap, Span};
 use dream_obj::Target;
 use dream_prove::ledger::Ledger;
 use dream_store::{Kind, Store};
@@ -89,6 +89,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     match o.command {
         Command::Clean => clean(o),
         Command::Fmt => format::run(o),
+        Command::Reduce => reduce::run(o),
         Command::Api => api::run(o),
         Command::Query => query::run(o),
         Command::Highlight => highlight::run(o),
@@ -142,7 +143,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let project = Project::locate(o)?;
     let output = project.output(o);
     let mut store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
-    let build_key = if o.emit.is_empty() && !o.count_checks && !o.validate && !matches!(o.command, Command::Check | Command::Expand | Command::Fix) { fingerprint::build_key(o, &project.file, &output) } else { None };
+    let build_key = if o.emit.is_empty() && o.engine != Engine::Interpreter && !o.count_checks && !o.validate && !matches!(o.command, Command::Check | Command::Expand | Command::Fix) { fingerprint::build_key(o, &project.file, &output) } else { None };
     if let (Some(store), Some(key)) = (&store, build_key)
         && let Some(shown) = fingerprint::current(store, key)
     {
@@ -378,6 +379,14 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema:
     if o.emit.contains(&Emit::Checks) && o.engine == Engine::Optimizing {
         print!("{}", checks::remaining(&module, sources));
     }
+    if o.engine == Engine::Interpreter {
+        let around = |at: Span| {
+            let holds = |d: &DefId| program.body(*d).is_some_and(|b| b.value.0.is_some() && Some(b.exprs[b.value.0].span).is_some_and(|s| s.lo <= at.lo && at.lo < s.hi));
+            let path = program.path(program.defs.ids().skip(first).find(holds)?);
+            Some(path.split_once('.').map_or(path.clone(), |p| p.1.into()))
+        };
+        return interpret::run(&module, sources, &o.program_args, &around).map(Built::Counted);
+    }
     if o.count_checks {
         let counters = checks::Counters::insert(&mut module);
         generate::executable(o, &module, sources, None, output, timings)?;
@@ -400,7 +409,7 @@ pub fn verify(check: impl FnOnce() -> Result<(), String>) -> Result<(), String> 
 }
 
 pub fn prove_options(o: &Options, first: usize) -> dream_prove::Options {
-    dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine == Engine::Optimizing, first }
+    dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine != Engine::Fast, first }
 }
 
 pub fn without_owners(found: &[(DefId, Diag)]) -> Vec<Diag> {

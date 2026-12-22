@@ -26,6 +26,7 @@ mod outline;
 mod process;
 mod query;
 mod rebuild;
+mod reduce;
 mod state;
 mod timing;
 mod topics;

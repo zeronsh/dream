@@ -30,6 +30,10 @@ Without `--release` it compiles fast; with it, the program runs fast.",
 "The fastest way to see whether a program is valid.",
     Fix "fix" "apply the suggested fixes to the source files" "[FILE | DIRECTORY]"
 "Repeats checking and applying fixes until none is left, then reports the errors that remain.",
+    Reduce "reduce" "shrink a program while it still fails the same way" "FILE [--says TEXT] [-o FILE] [-- COMMAND..]"
+"Removes and simplifies parts of FILE as long as COMMAND (default: `dream run FILE`) fails with the same panic, error code
+or exit status, or as long as its output contains TEXT. FILE stays as it is; the smallest program found is printed.
+Example: `dream reduce big.dream -- dream check big.dream`.",
     Api "api" "show signatures of std and of your own modules" "[NAME.. | --search WORDS..] [FILE]"
 "NAME is a type, service, trait, module, function or `Type.method`. Without a name it lists the modules.
 With `--search` it finds what matches the words best. Example: `dream api --search read line`.",
@@ -138,6 +142,7 @@ pub struct Options {
     pub program_args: Vec<OsString>,
     pub trace: Vec<String>,
     pub limit: usize,
+    pub says: Option<String>,
     pub engine: Engine,
     pub cpu: &'static Cpu,
     pub target: Target,
@@ -185,7 +190,7 @@ pub enum Request {
 impl Request {
     pub fn reads_std(&self) -> bool {
         match self {
-            Request::Run(o) => !matches!(o.command, Command::Clean | Command::Fmt | Command::Lsp | Command::Ir),
+            Request::Run(o) => !matches!(o.command, Command::Clean | Command::Reduce | Command::Fmt | Command::Lsp | Command::Ir),
             Request::Work => true,
             _ => false,
         }
@@ -216,6 +221,8 @@ const OPTIONS: &str = "options:
   --count-checks    for `run`: count how often each remaining check runs
   --validate        prove the generated machine code equivalent to its IR, and count what could not be proven
   --time            print how long each phase took
+  --interp          for `run` and `test`: run the program step by step and stop at the first undefined behaviour,
+                    which only a wrong `assume` or a bug of the compiler can cause (exit status 102)
   --fast --opt --interp   for `ir`: the debug backend, the optimizer and optimizing backend, or the interpreter
   --run             for `ir`: run the program after building it
 ";
@@ -224,7 +231,8 @@ const EXIT_STATUS: &str = "exit status:
   1    the program has errors, a test failed, or something could not be read or written
   2    the command line is wrong
   70   the compiler itself failed: a bug in it, not in your program
-  `run` exits with the status of the program: 1 when `main` fails, 101 after a panic
+  `run` exits with the status of the program: 1 when `main` fails, 101 after a panic,
+  102 with `--interp` after undefined behaviour
 ";
 
 fn take_trace(rest: &[OsString], o: &mut Options) -> Result<usize, String> {
@@ -313,6 +321,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         program_args: vec![],
         trace: vec![],
         limit: crate::debugger::MOST_LINES,
+        says: None,
         engine: if command == Command::Bench { Engine::Optimizing } else { Engine::Fast },
         cpu: Cpu::baseline(),
         target: Target::host(),
@@ -377,7 +386,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             None if text.starts_with("-j") && text.len() > 2 => ("-j", Some(text[2..].to_owned())),
             None => (&text[..], None),
         };
-        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit");
+        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit" | "--says");
         if inline.is_some() && !takes_value {
             return Err(format!("`{name}` does not take a value"));
         }
@@ -386,6 +395,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "-O" | "--release" | "--opt" => o.engine = Engine::Optimizing,
             "--debug" | "--fast" => o.engine = Engine::Fast,
             "--interp" => o.engine = Engine::Interpreter,
+            "--says" => o.says = Some(value()?.to_string_lossy().into_owned()),
             "--trace" | "--limit" => {
                 let v = value()?.to_string_lossy().into_owned();
                 o.set_trace(name, &v)?;

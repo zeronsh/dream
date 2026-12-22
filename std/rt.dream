@@ -212,9 +212,14 @@ struct Tests {
 
 fn test_worker(all: Tests, run: fn(usize), log: usize) -> never {
     if log != 2 { sys.become(log, 2) }
+    run_waiting_tests(all, run, log)
+    exit(0)
+}
+
+fn run_waiting_tests(all: Tests, run: fn(usize), log: usize) {
     loop {
         let i = atomic_add(all.next, 1)
-        if i >= all.names.len { exit(0) }
+        if i >= all.names.len { return }
         let status = all.status.add(i)
         if !is_chosen(all.names[i], all.wanted) {
             status.store(TEST_LEFT_OUT)
@@ -249,7 +254,10 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
         logs[w] = new_log()
         let child = sys.fork()
         if child == 0 { test_worker(all, run, logs[w]) }
-        if child < 0 { break }
+        if child < 0 {
+            if w == 0 { run_waiting_tests(all, run, 2) }
+            break
+        }
         children[w] = child
     }
     loop {

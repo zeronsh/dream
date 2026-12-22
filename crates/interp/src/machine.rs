@@ -56,6 +56,7 @@ pub struct Machine<'m> {
     hooked: FxHashSet<FuncId>,
     globals: Vec<Val>,
     frames: Vec<Frame>,
+    stopped: Vec<(FuncId, Span)>,
     regs: Vec<Val>,
     fibers: Vec<Fiber>,
     fiber: usize,
@@ -107,6 +108,7 @@ impl<'m> Machine<'m> {
             hooked: FxHashSet::default(),
             globals,
             frames: vec![],
+            stopped: vec![],
             regs: vec![],
             fibers: vec![Fiber::Running],
             fiber: 0,
@@ -146,6 +148,7 @@ impl<'m> Machine<'m> {
         let r = self.run(f, args.to_vec());
         let at = if r.is_ok() { String::new() } else { self.position() };
         let span = self.current_span();
+        self.stopped = (0..self.frames.len()).rev().map(|i| (self.frames[i].func, self.span_in(i))).collect();
         self.frames.clear();
         self.regs.clear();
         self.fibers = vec![Fiber::Running];
@@ -171,8 +174,14 @@ impl<'m> Machine<'m> {
         };
         format!("at @{} {} #{}: {what}", self.m.decls[fr.func].name, fr.block, fr.ip)
     }
+    pub fn stack(&self) -> &[(FuncId, Span)] {
+        &self.stopped
+    }
     fn current_span(&self) -> Span {
-        let Some(fr) = self.frames.last() else { return Span::NONE };
+        self.frames.len().checked_sub(1).map_or(Span::NONE, |i| self.span_in(i))
+    }
+    fn span_in(&self, i: usize) -> Span {
+        let fr = &self.frames[i];
         let f = self.body(fr.func);
         match f.blocks[fr.block].insts.get(fr.ip) {
             Some(&i) => f.spans[i],

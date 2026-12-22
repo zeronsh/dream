@@ -92,3 +92,8 @@ in main(args = [".dream/run/panics", "x"]) at panics.dream:87:43
     let n = which.to_i64() else { panic("`{which}` is no number") }
   which = "x", limits = [10, 20]
 --- exit status 101
+$ run --interp panics.dream index
+panic: index out of bounds at panics.dream:65:60
+in main at panics.dream:65:60
+    "index" => Out.println("{apply([1usize, 5, 0], |i| limits[i] + 3)}"),
+--- exit status 101
