@@ -373,14 +373,20 @@ impl Solver {
 
     fn signed_forms(&mut self, ar: &mut Arena, p: T) -> Vec<T> {
         let mut out = vec![];
-        if let Some(&v) = self.avar.get(&p) {
+        let mut same: Vec<T> = self.eg.of.get(&p).map_or(vec![p], |&n| self.eg.members(n).map(|x| self.eg.nodes[x as usize].t).take(4).collect());
+        if ar.op(p) == Op::Wrap {
+            same.push(ar.arg(p, 0));
+        }
+        for t in same {
+            let l = ar.lin(t);
+            let [(x, by)] = l.v[..] else { continue };
+            let Some(&v) = self.avar.get(&x).filter(|_| by.abs() == 1) else { continue };
             let (lo, hi) = self.sx.bounds(v);
-            if let Some(b) = lo {
-                out.push(ar.add_k(p, -b.v));
-            }
-            if let Some(b) = hi {
-                let n = ar.neg(p);
-                out.push(ar.add_k(n, b.v));
+            for (b, sign) in [(lo, 1), (hi, -1)] {
+                let Some(b) = b else { continue };
+                let end = l.k.saturating_add(b.v.saturating_mul(by));
+                let term = if sign == by { p } else { ar.neg(p) };
+                out.push(ar.add_k(term, if sign == by { end.saturating_neg() } else { end }));
             }
         }
         for v in 0..self.atoms.len() {
