@@ -1,0 +1,739 @@
+use std.io.CollectOut
+use std.os.MemFs
+use std.terminal.{PretendTerminal, Room, Terminal}
+use std.time.Duration
+use ncdu.import_tree
+use scan.{Index, Known, NOWHERE, Tree, Wish, gather, shown}
+use show.{human, percent}
+
+@derive(Eq)
+pub enum Key {
+    Up
+    Down
+    PageUp
+    PageDown
+    First
+    Last
+    Open
+    Back
+    Escape
+    Erase
+    Interrupt
+    Letter(char)
+    Other
+}
+
+@derive(Eq)
+pub enum SortBy {
+    Size
+    Apparent
+    Name
+    Count
+}
+
+pub struct Look {
+    sort: SortBy = Size
+    rising: bool = false
+    apparent: bool = false
+    folders_first: bool = false
+    bars: usize = 0
+}
+
+pub enum Next {
+    Quit
+    Again
+    Above
+}
+
+const LONGEST: usize = 4096
+
+pub struct Spot {
+    inside: [u8; 4096] = [0; 4096]
+    inside_len: usize = 0
+    chosen: [u8; 256] = [0; 256]
+    chosen_len: usize = 0
+}
+
+impl Spot {
+    fn set_inside(mut self, path: [u8]) {
+        self.inside_len = 0
+        if path.len > self.inside.len { return }
+        for i in 0..path.len { self.inside[i] = path[i] }
+        self.inside_len = path.len
+    }
+
+    pub fn choose(mut self, name: [u8]) {
+        self.chosen_len = 0
+        if name.len > self.chosen.len { return }
+        for i in 0..name.len { self.chosen[i] = name[i] }
+        self.chosen_len = name.len
+    }
+
+    pub fn start_over(mut self) { self.inside_len = 0 }
+}
+
+struct Line {
+    folder: usize
+    file: usize
+    size: u64
+    order_size: u64
+    items: u64
+    name: [u8]
+}
+
+pub struct Screen {
+    folder: usize = NOWHERE
+    chosen: usize = 0
+    first: usize = 0
+    look: Look = Look {}
+    filter: String = String.new()
+    typing: bool = false
+    help: bool = false
+    asking: bool = false
+    may_delete: bool = true
+    may_scan: bool = true
+    decimal: bool = false
+    message: String = String.new()
+}
+
+fn wide(c: char) -> usize {
+    let u = c as u32
+    if u < 0x300 { return 1 }
+    if u < 0x370 || u >= 0x200B && u <= 0x200F || u >= 0xFE00 && u <= 0xFE0F { return 0 }
+    let double = u >= 0x1100 && u <= 0x115F ||
+        u >= 0x2E80 && u <= 0xA4CF ||
+        u >= 0xAC00 && u <= 0xD7A3 ||
+        u >= 0xF900 && u <= 0xFAFF ||
+        u >= 0xFE30 && u <= 0xFE6F ||
+        u >= 0xFF00 && u <= 0xFF60 ||
+        u >= 0xFFE0 && u <= 0xFFE6 ||
+        u >= 0x1F300 && u <= 0x1FAFF ||
+        u >= 0x20000 && u <= 0x3FFFD
+    if double { 2 } else { 1 }
+}
+
+fn width_of(text: str) -> usize {
+    var sum = 0usize
+    for c in text.chars() { sum += wide(c) }
+    sum
+}
+
+fn readable(name: [u8]) -> String
+    needs Alloc
+{
+    let text = shown(name)
+    var out = String.new()
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\\n")
+            '\t' => out.push_str("\\t")
+            '\r' => out.push_str("\\r")
+            _ => out.push(if (c as u32) < 32 ||
+                c as u32 == 127 ||
+                (c as u32 >= 128 && (c as u32) < 160)
+            {
+                '?'
+            } else {
+                c
+            })
+        }
+    }
+    out
+}
+
+fn fitted(text: str, room: usize) -> String
+    needs Alloc
+{
+    if width_of(text) <= room { return text.to_string() }
+    var out = String.new()
+    if room == 0 { return out }
+    var used = 0usize
+    for c in text.chars() {
+        if used + wide(c) > room - 1 { break }
+        used += wide(c)
+        out.push(c)
+    }
+    out.push('…')
+    out
+}
+
+fn padded(text: str, room: usize) -> String
+    needs Alloc
+{
+    var out = fitted(text, room)
+    for _ in width_of(out)..max(room, width_of(out)) { out.push(' ') }
+    out
+}
+
+pub fn read_keys(bytes: [u8], mut into: Vec<Key>)
+    needs Alloc
+{
+    var i = 0usize
+    while i < bytes.len {
+        let b = bytes[i]
+        i += 1
+        if b == 27 {
+            if i >= bytes.len || !(bytes[i] == b'[' || bytes[i] == b'O') {
+                into.push(Escape)
+                continue
+            }
+            i += 1
+            var number = 0u32
+            while i < bytes.len && (bytes[i].is_digit() || bytes[i] == b';') {
+                if bytes[i].is_digit() {
+                    number = (number *% 10 +% (bytes[i] - b'0') as u32) & 0xFFFF
+                }
+                i += 1
+            }
+            if i >= bytes.len {
+                into.push(Other)
+                break
+            }
+            let last = bytes[i]
+            i += 1
+            into.push(match last {
+                b'A' => Up
+                b'B' => Down
+                b'C' => Open
+                b'D' => Back
+                b'H' => First
+                b'F' => Last
+                b'~' => match number {
+                    1 | 7 => First
+                    4 | 8 => Last
+                    5 => PageUp
+                    6 => PageDown
+                    _ => Other
+                }
+                _ => Other
+            })
+            continue
+        }
+        match b {
+            3 | 4 => into.push(Interrupt)
+            10 | 13 => into.push(Open)
+            8 | 127 => into.push(Erase)
+            9 => into.push(Down)
+            _ => {
+                if b < 32 {
+                    into.push(Other)
+                    continue
+                }
+                var end = i
+                while end < bytes.len && bytes[end] >= 128 && bytes[end] < 192 { end += 1 }
+                let c = str.from_utf8(bytes[i - 1..end]).or("").chars().next()
+                into.push(if c is Some(letter) { Letter(letter) } else { Other })
+                i = end
+            }
+        }
+    }
+}
+
+fn list(folder: usize, look: Look, move wanted: String, tree: Tree, index: Index) -> Vec<Line>
+    needs Alloc
+{
+    var lines: Vec<Line> = []
+    if folder == NOWHERE { return lines }
+    for item in index.inside(folder) {
+        let line = if item.is_folder {
+            let f = tree.folders[item.index]
+            Line {
+                folder: item.index,
+                file: 0,
+                size: if look.apparent { f.apparent } else { f.disk },
+                order_size: if look.sort is Apparent || look.apparent {
+                    f.apparent
+                } else {
+                    f.disk
+                },
+                items: f.items,
+                name: f.name
+            }
+        } else {
+            let f = tree.files[item.index]
+            let (disk, apparent) = if f.again { (0, 0) } else { (f.disk, f.apparent) }
+            Line {
+                folder: NOWHERE,
+                file: item.index,
+                size: if look.apparent { apparent } else { disk },
+                order_size: if look.sort is Apparent || look.apparent {
+                    apparent
+                } else {
+                    disk
+                },
+                items: 1,
+                name: f.name
+            }
+        }
+        if wanted.len > 0 && !shown(line.name).to_lower().contains(wanted.as_str()) { continue }
+        lines.push(line)
+    }
+    lines.sort_unstable_by(|a, b| {
+        if look.folders_first && (a.folder == NOWHERE) != (b.folder == NOWHERE) {
+            return if a.folder != NOWHERE { Less } else { Greater }
+        }
+        let first = match look.sort {
+            Name => a.name.cmp(b.name)
+            Count => a.items.cmp(b.items).then(a.order_size.cmp(b.order_size))
+            _ => a.order_size.cmp(b.order_size)
+        }
+        let turned = if look.rising { first } else { first.reverse() }
+        turned.then(a.name.cmp(b.name))
+    })
+    lines
+}
+
+impl Screen {
+    pub fn go_to(mut self, tree: Tree, index: Index, spot: Spot)
+        needs Alloc
+    {
+        self.folder = tree.top()
+        let path = spot.inside[..min(spot.inside_len, spot.inside.len)]
+        var start = 0usize
+        while start < path.len {
+            var end = start
+            while end < path.len && path[end] != b'/' { end += 1 }
+            let name = path[start..end]
+            start = end + 1
+            if name.len == 0 { continue }
+            var found = NOWHERE
+            for item in index.inside(self.folder) {
+                if item.is_folder && tree.folders[item.index].name == name { found = item.index }
+            }
+            if found == NOWHERE { break }
+            self.folder = found
+        }
+        let chosen = spot.chosen[..min(spot.chosen_len, spot.chosen.len)]
+        if chosen.len > 0 { self.point_at(tree, index, chosen) }
+    }
+
+    fn remember(self, tree: Tree, index: Index, mut spot: Spot)
+        needs Alloc
+    {
+        var names: Vec<[u8]> = []
+        var at = self.folder
+        while at != NOWHERE && tree.folders[at].parent != NOWHERE {
+            names.push(tree.folders[at].name)
+            at = tree.folders[at].parent
+        }
+        var path: Vec<u8> = []
+        while names.pop() is Some(name) {
+            path.extend(name)
+            path.push(b'/')
+        }
+        spot.set_inside(path)
+        let lines = list(self.folder, self.look, self.filter.to_lower(), tree, index)
+        spot.choose(if self.chosen > 0 && self.chosen <= lines.len {
+            lines[self.chosen - 1].name
+        } else {
+            b""
+        })
+    }
+
+    fn point_at(mut self, tree: Tree, index: Index, name: [u8])
+        needs Alloc
+    {
+        self.chosen = 0
+        let lines = list(self.folder, self.look, self.filter.to_lower(), tree, index)
+        for i in 0..lines.len { if lines[i].name == name { self.chosen = i + 1 } }
+    }
+
+    fn put_line(self, whole: u64, line: Line, chosen: bool, columns: usize)
+        needs Alloc, Out
+    {
+        Out.print(if chosen { "\x1b[7m " } else { " " })
+        let size = human(line.size, self.decimal)
+        for _ in size.len..11 { Out.print(" ") }
+        Out.print(size)
+        var used = 12usize
+        let share = percent(line.size, whole)
+        if self.look.bars == 0 || self.look.bars == 1 {
+            let eighths = min((share * 0.8 + 0.5) as usize, 80)
+            Out.print("  ")
+            let marks = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"]
+            for _ in 0..eighths / 8 { Out.print("█") }
+            Out.print(marks[eighths % 8])
+            for _ in (eighths + 7) / 8..10 { Out.print(" ") }
+            used += 12
+        }
+        if self.look.bars == 0 || self.look.bars == 2 {
+            let text: String = "{share.with_decimals(1)}%"
+            for _ in text.len..8 { Out.print(" ") }
+            Out.print(text)
+            used += 8
+        }
+        Out.print("  ")
+        used += 2
+        let folder = line.folder != NOWHERE
+        var name = String.new()
+        if folder { name.push('/') }
+        name.push_str(readable(line.name))
+        let room = if columns > used { columns - used } else { 0 }
+        if folder && !chosen { Out.print("\x1b[1;34m") }
+        if chosen {
+            Out.print(padded(name, room))
+            Out.print("\x1b[0m")
+        } else {
+            Out.print(fitted(name, room))
+            if folder { Out.print("\x1b[0m") }
+        }
+    }
+
+    fn state(self) -> str {
+        match (self.look.sort, self.look.rising) {
+            (Size, false) => "size↓"
+            (Size, true) => "size↑"
+            (Apparent, false) => "apparent↓"
+            (Apparent, true) => "apparent↑"
+            (Name, false) => "name↓"
+            (Name, true) => "name↑"
+            (Count, false) => "count↓"
+            (Count, true) => "count↑"
+        }
+    }
+
+    fn put_head(self, tree: Tree, columns: usize)
+        needs Alloc, Out
+    {
+        var path: Vec<u8> = []
+        if self.folder != NOWHERE { tree.path_of(self.folder, mut path) }
+        let right: String =
+            "{if self.look.apparent { "apparent" } else { "disk" }} · {self.state()} "
+        let room = if columns > width_of(right) { columns - width_of(right) } else { 0 }
+        Out.print("\x1b[7m")
+        Out.print(padded(" ddu  {readable(path)}", room))
+        if room > 0 { Out.print(right) }
+        Out.print("\x1b[0m\x1b[K\r\n")
+        let f = tree.folders[self.folder]
+        var text: String = " Total {human(if self.look.apparent { f.apparent } else { f.disk }, self.decimal)}  ·  Items {f.items}"
+        text.push_str("  ·  Files {tree.file_count}")
+        if tree.link_count > 0 { text.push_str("  ·  Symlinks {tree.link_count}") }
+        text.push_str("  ·  Dirs {tree.folder_count}")
+        if tree.errors > 0 { text.push_str("  ·  Errors {tree.errors}") }
+        text.push_str("  ({tree.millis}ms)")
+        if self.filter.len > 0 && !self.typing { text.push_str("  ·  /{self.filter}/") }
+        Out.print(fitted(text, columns))
+        Out.print("\x1b[K\r\n")
+    }
+
+    fn put_help(self, room: Room)
+        needs Alloc, Out
+    {
+        let rows = [
+            "j/k, Down/Up     move",
+            "g/G, Home/End    first, last",
+            "Enter, l, Right  open the folder",
+            "h, Left, Bksp    the folder above",
+            "s n C A          sort by size, name, count, apparent",
+            "                 the same key again turns it",
+            "a                blocks or apparent bytes",
+            "t                folders first",
+            "b                bar and percent",
+            "/                show names with a text",
+            "d                delete, asks first",
+            "r                read again",
+            "?  q             help, quit"
+        ]
+        let width = 58usize
+        if room.columns < width + 2 || room.rows < rows.len + 2 { return }
+        let left = (room.columns - width) / 2 + 1
+        for (i, row) in rows.iter().enumerate() {
+            Out.print("\x1b[{i + 2};{left}H\x1b[7m")
+            Out.print(padded("  {row}", width))
+            Out.print("\x1b[0m")
+        }
+    }
+
+    pub fn draw(mut self, tree: Tree, index: Index, room: Room)
+        needs Alloc, Out
+    {
+        if self.folder == NOWHERE { return }
+        let lines = list(self.folder, self.look, self.filter.to_lower(), tree, index)
+        self.chosen = min(self.chosen, lines.len)
+        let height = if room.rows > 3 { room.rows - 3 } else { 1 }
+        if self.chosen < self.first { self.first = self.chosen }
+        if self.chosen >= self.first + height { self.first = self.chosen + 1 - height }
+        if self.first > 0 && lines.len + 1 < self.first + height {
+            self.first = if lines.len + 1 > height { lines.len + 1 - height } else { 0 }
+        }
+        Out.print("\x1b[H")
+        self.put_head(tree, room.columns)
+        let f = tree.folders[self.folder]
+        let whole = if self.look.apparent { f.apparent } else { f.disk }
+        for row in self.first..self.first + height {
+            if row == 0 {
+                let up = if self.chosen == 0 { "\x1b[7m" } else { "" }
+                Out.print("{up}{padded("            /..", if self.chosen == 0 { room.columns } else { 15 })}\x1b[0m")
+            } else if row <= lines.len {
+                self.put_line(whole, lines[row - 1], row == self.chosen, room.columns)
+            }
+            Out.print("\x1b[K\r\n")
+        }
+        let below: String = if self.typing {
+            " /{self.filter}▏  (Enter keep · Esc clear)"
+        } else if self.asking {
+            let name = if self.chosen > 0 {
+                readable(lines[self.chosen - 1].name)
+            } else {
+                String.new()
+            }
+            " Delete {name} for ever? (y/N)"
+        } else if self.message.len > 0 {
+            " {self.message}"
+        } else {
+            " j/k move · Enter open · h up · s/n/C/A sort · a bytes · / filter · d delete · r again · ? help · q quit"
+        }
+        Out.print(fitted(below, room.columns))
+        Out.print("\x1b[K")
+        if self.help { self.put_help(room) }
+    }
+
+    fn sort_by(mut self, sort: SortBy) {
+        if self.look.sort == sort {
+            self.look.rising = !self.look.rising
+        } else {
+            self.look.sort = sort
+            self.look.rising = sort is Name
+        }
+        self.chosen = 0
+    }
+
+    fn open(mut self, tree: Tree, index: Index) -> Option<Next>
+        needs Alloc
+    {
+        if self.chosen == 0 { return self.back(tree, index) }
+        let lines = list(self.folder, self.look, self.filter.to_lower(), tree, index)
+        if self.chosen > lines.len || lines[self.chosen - 1].folder == NOWHERE { return None }
+        self.folder = lines[self.chosen - 1].folder
+        self.chosen = if index.inside(self.folder).len > 0 { 1 } else { 0 }
+        self.first = 0
+        self.filter.clear()
+        None
+    }
+
+    fn back(mut self, tree: Tree, index: Index) -> Option<Next>
+        needs Alloc
+    {
+        let above = tree.folders[self.folder].parent
+        if above == NOWHERE { return if self.may_scan { Some(Above) } else { None } }
+        let name = tree.folders[self.folder].name
+        self.folder = above
+        self.filter.clear()
+        self.first = 0
+        self.point_at(tree, index, name)
+        None
+    }
+
+    fn delete(mut self, tree: Tree, index: Index) -> bool
+        needs Alloc, Fs
+    {
+        let lines = list(self.folder, self.look, self.filter.to_lower(), tree, index)
+        if self.chosen == 0 || self.chosen > lines.len { return false }
+        let line = lines[self.chosen - 1]
+        var path: Vec<u8> = []
+        tree.path_of(self.folder, mut path)
+        if path.len > 0 && path[path.len - 1] != b'/' { path.push(b'/') }
+        path.extend(line.name)
+        let place = str.from_utf8(path) else {
+            self.message = "not deleted: the name is not UTF-8"
+            return false
+        }
+        let done = if line.folder != NOWHERE {
+            try Fs.remove_all(place)
+        } else {
+            try Fs.remove(place)
+        }
+        if done is Err(e) {
+            self.message = "not deleted: {e}"
+            return line.folder != NOWHERE
+        }
+        self.message = "deleted {readable(line.name)}"
+        true
+    }
+
+    pub fn press(mut self, tree: Tree, index: Index, key: Key, height: usize) -> Option<Next>
+        needs Alloc, Fs
+    {
+        if key is Interrupt { return Some(Quit) }
+        if self.help {
+            self.help = false
+            return None
+        }
+        if self.asking {
+            self.asking = false
+            if key == Letter('y') || key == Letter('Y') {
+                if self.delete(tree, index) { return Some(Again) }
+            }
+            return None
+        }
+        if self.typing {
+            match key {
+                Escape => {
+                    self.typing = false
+                    self.filter.clear()
+                }
+                Open => self.typing = false
+                Erase => { self.filter.pop() }
+                Letter(c) => {
+                    self.filter.push(c)
+                    self.chosen = 0
+                }
+                _ => {}
+            }
+            return None
+        }
+        self.message.clear()
+        let count = list(self.folder, self.look, self.filter.to_lower(), tree, index).len
+        match key {
+            Up | Letter('k') => if self.chosen > 0 { self.chosen -= 1 }
+            Down | Letter('j') => self.chosen = min(self.chosen + 1, count)
+            PageUp => self.chosen = if self.chosen > height { self.chosen - height } else { 0 }
+            PageDown => self.chosen = min(self.chosen + height, count)
+            First | Letter('g') => self.chosen = 0
+            Last | Letter('G') => self.chosen = count
+            Open | Letter('l') => return self.open(tree, index)
+            Back | Erase | Letter('h') => return self.back(tree, index)
+            Letter('s') => self.sort_by(Size)
+            Letter('A') => self.sort_by(Apparent)
+            Letter('n') => self.sort_by(Name)
+            Letter('C') => self.sort_by(Count)
+            Letter('a') => self.look.apparent = !self.look.apparent
+            Letter('t') => self.look.folders_first = !self.look.folders_first
+            Letter('b') => self.look.bars = (self.look.bars + 1) % 4
+            Letter('/') => self.typing = true
+            Escape => self.filter.clear()
+            Letter('d') => {
+                if !self.may_delete {
+                    self.message = "nothing is deleted here"
+                } else if self.chosen > 0 {
+                    self.asking = true
+                }
+            }
+            Letter('r') => if self.may_scan { return Some(Again) }
+            Letter('?') => self.help = true
+            Letter('q') => return Some(Quit)
+            _ => {}
+        }
+        None
+    }
+
+    pub fn run(mut self, tree: Tree, mut spot: Spot) -> Next
+        needs Alloc, Out, Fs, Terminal
+    {
+        let index = tree.index()
+        self.go_to(tree, index, spot)
+        if self.folder == NOWHERE { return Quit }
+        var keys: Vec<Key> = []
+        var bytes = [0u8; 256]
+        var seen = Room { rows: 0, columns: 0 }
+        var stale = true
+        loop {
+            let room = Terminal.room()
+            if stale || room.rows != seen.rows || room.columns != seen.columns {
+                self.draw(tree, index, room)
+                Out.flush()
+                seen = room
+                stale = false
+            }
+            let got = Terminal.read(mut bytes, Duration { nanos: 250_000_000 }) else { return Quit }
+            if got == 0 { continue }
+            stale = true
+            keys.clear()
+            read_keys(bytes[..got], mut keys)
+            for key in keys {
+                if self.press(
+                    tree,
+                    index,
+                    key,
+                    if room.rows > 4 { room.rows - 4 } else { 1 }
+                ) is Some(next) {
+                    self.remember(tree, index, mut spot)
+                    return next
+                }
+            }
+        }
+    }
+}
+
+test "keys" {
+    provide Alloc = Arena {}
+    var keys: Vec<Key> = []
+    read_keys(b"j\x1b[A\x1bOB\x1b[5~\x1b[1;5C\r\x7f\x03", mut keys)
+    expect keys == [Letter('j'), Up, Down, PageUp, Open, Open, Erase, Interrupt]
+    keys.clear()
+    read_keys("é\x1b".bytes(), mut keys)
+    expect keys == [Letter('é'), Escape]
+    keys.clear()
+    read_keys([27, b'[', 0xFF, 0xC3, b'q'], mut keys)
+    expect keys == [Other, Other, Letter('q')]
+}
+
+test "widths" {
+    provide Alloc = Arena {}
+    expect width_of("aé日") == 4 &&
+        fitted("abcdef", 4) == "abc…" &&
+        fitted("日本語", 4) == "日…" &&
+        padded("ab", 4) == "ab  "
+    expect readable(b"a\nb\x1b[31m") == "a\\nb?[31m"
+}
+
+const SAMPLE: str =
+    "[1,0,\{\},[\{\"name\":\"r\",\"dsize\":10\},[\{\"name\":\"d\",\"dsize\":10\},\{\"name\":\"x\",\"dsize\":100,\"asize\":7\},\{\"name\":\"y\",\"dsize\":50,\"asize\":70\}],\{\"name\":\"big\",\"dsize\":300,\"asize\":1\},\{\"name\":\"none\"\}]]"
+
+fn play(keys: [str], live: bool) -> (Next, String)
+    needs Alloc, Fs
+{
+    provide Terminal = PretendTerminal { keys, rows: 12, columns: 70 }
+    let wish = Wish { keep_all: true }
+    var text = String.new()
+    let worker = import_tree(SAMPLE.bytes(), wish) else { return (Again, move text) }
+    let workers = [move worker]
+    let tree = gather(workers, "r", wish, Known {})
+    var spot = Spot {}
+    var screen = Screen { may_scan: live, may_delete: live }
+    let next = {
+        provide Out = CollectOut { into: mut text }
+        screen.run(tree, mut spot)
+    }
+    let last = text.split("\x1b[H").last().or("").to_string()
+    (next, move last)
+}
+
+test "moving through folders" {
+    provide Alloc = Arena {}
+    provide Fs = MemFs {}
+    let (next, start) = play(["q"], true)
+    expect next is Quit &&
+        start.contains(" ddu  r ") &&
+        start.contains("Total 470 B") &&
+        start.contains("63.8%  big")
+    let (_, inside) = play(["n", "j", "j", "\r", "s"], true)
+    expect inside.contains(" ddu  r/d ") && inside.contains("62.5%  x")
+    let (_, turned) = play(["n", "n", "a"], true)
+    expect turned.contains("apparent · name↓") && turned.contains("Total 78 B")
+    let (_, kept) = play(["/", "I", "g", "\r"], true)
+    expect kept.contains("/Ig/") && kept.contains("big") && !kept.contains("none")
+    let (_, back) = play(["n", "jjl", "h", "d"], true)
+    expect back.contains("Delete d for ever? (y/N)")
+    let (above, _) = play(["h"], true)
+    let (stays, _) = play(["h"], false)
+    expect above is Above && stays is Quit
+}
+
+test "nothing is deleted without a yes" {
+    provide Alloc = Arena {}
+    provide Fs = MemFs {}
+    Fs.create_dirs("r/d")?
+    Fs.write_text("r/d/x", "1")?
+    Fs.write_text("r/big", "2")?
+    let (_, refused) = play(["n", "j", "d", "n", "d", "\r", "d", "\x1b"], true)
+    expect Fs.exists("r/big") && !refused.contains("Delete")
+    let (_, closed) = play(["n", "j", "d", "y"], false)
+    expect Fs.exists("r/big") && !closed.contains("Delete")
+    let (next, _) = play(["n", "j", "d", "y"], true)
+    expect next is Again && !Fs.exists("r/big") && Fs.exists("r/d/x")
+    play(["n", "jj", "d", "Y"], true)
+    expect !Fs.exists("r/d") && Fs.exists("r")
+    let (_, failed) = play(["G", "d", "y"], true)
+    expect failed.contains("not deleted")
+}

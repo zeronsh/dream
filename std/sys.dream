@@ -70,6 +70,7 @@ fn number_on_arm(number: usize) -> usize {
         257 => 56
         262 => 79
         267 => 78
+        271 => 73
         269 => 48
         288 => 242
         291 => 20
@@ -519,6 +520,38 @@ pub fn is_terminal(fd: usize) -> bool {
     } else {
         linux(16, fd, 0x5401, into, 0, 0, 0) == 0
     }
+}
+
+pub fn read_settings(fd: usize, into: usize) -> isize {
+    if on_macos() {
+        short(c_call("tcgetattr", fd, into, 0, 0, 0, 0))
+    } else {
+        linux(16, fd, 0x5401, into, 0, 0, 0)
+    }
+}
+
+pub fn write_settings(fd: usize, from: usize) -> isize {
+    if on_macos() {
+        short(c_call("tcsetattr", fd, 1, from, 0, 0, 0))
+    } else {
+        linux(16, fd, 0x5403, from, 0, 0, 0)
+    }
+}
+
+pub fn size_of_terminal(fd: usize, into: usize) -> isize {
+    if on_macos() {
+        short(c_call("ioctl", fd, 0x4008_7468, into, 0, 0, 0))
+    } else {
+        linux(16, fd, 0x5413, into, 0, 0, 0)
+    }
+}
+
+pub fn wait_for_input(fd: usize, millis: usize) -> isize {
+    let watched = [fd as u64 & 0xffff_ffff | 1 << 32]
+    let at = slice_ptr(watched).address()
+    if on_macos() { return short(c_call("poll", at, 1, millis, 0, 0, 0)) }
+    let limit = [(millis / 1000) as u64, (millis % 1000) as u64 * 1_000_000]
+    linux(271, at, 1, slice_ptr(limit).address(), 0, 8, 0)
 }
 
 @inline

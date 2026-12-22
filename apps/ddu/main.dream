@@ -1,11 +1,15 @@
 use std.ignore.Rules
-use std.io.{OsErr, OsOut}
+use std.io.{OsErr, OsOut, SharedOut}
 use std.json.Writer
-use std.os.{File, IoError, OsFs, Standard}
+use std.os.{File, IoError, OsClock, OsFs, Standard}
+use std.path.{file_name, parent}
 use std.rt.cpu_count
+use std.sync.Atomic
+use std.terminal.{OsTerminal, Terminal}
 use std.walk.Walk
 use ncdu.{export_tree, import_tree}
 use options.{Options, Trouble, read_options}
+use screen.{Look, Next, Screen, Spot}
 use show.put_amount
 use scan.{
     Known, Tree, Wish, Worker, gather, identities, identity_of, kind_of, know_kernel_folders, note,
@@ -13,7 +17,8 @@ use scan.{
 }
 
 fn wish_of(o: Options, root: str) -> Wish {
-    let everything = o.tree || o.paths_only || o.export_to is Some(_) || !(o.order is Size)
+    let everything =
+        o.screen || o.tree || o.paths_only || o.export_to is Some(_) || !(o.order is Size)
     Wish {
         apparent: o.apparent,
         count_links: o.count_links,
@@ -113,6 +118,12 @@ fn show_import(o: Options, place: str) -> bool
     var tree = gather(workers, "", wish, Known {})
     tree.name_root()
     tree.millis = (Clock.now().nanos - started) / 1000000
+    if o.screen {
+        provide Terminal = OsTerminal {}
+        var (look, spot) = (Look { apparent: o.apparent }, Spot {})
+        look_at(tree, o, false, mut look, mut spot)
+        return true
+    }
     if o.export_to is Some(target) { export(tree, o, target)? } else { show(tree, o) }
     if o.grand_total && o.as_du {
         put_amount(o, if o.apparent { tree.apparent } else { tree.disk })
@@ -136,6 +147,113 @@ fn measure_import(o: Options, place: str) -> i32
         _ => return 2
     }
     if good { 0 } else { 1 }
+}
+
+fn walk_of(o: Options, rules: Rules, roots: [str], wish: Wish) -> Walk {
+    Walk {
+        roots,
+        hidden: true,
+        dot_ignore: false,
+        git_ignore: false,
+        git_exclude: false,
+        parents: false,
+        chosen: if o.exclude.len > 0 && !wish.keep_unwanted { Some(rules) } else { None },
+        chosen_base: wish.root,
+        follow: o.follow,
+        one_device: o.one_device
+    }
+}
+
+fn show_progress(seen: u64)
+    needs Alloc, Out
+{
+    Out.print("\r {seen} entries read\x1b[K")
+}
+
+fn browse_once(o: Options, rules: Rules, root: str, mut screen: Look, mut spot: Spot) -> Next
+    needs Terminal
+{
+    provide Alloc = SharedArena.new()
+    provide Fs = OsFs {}
+    provide Err = OsErr {}
+    provide Out = SharedOut.new()
+    provide Clock = OsClock {}
+    let started = Clock.now().nanos
+    let wish = wish_of(o, root)
+    var known = Known {}
+    if o.skip_kernel { know_kernel_folders(mut known) }
+    known.device = if o.one_device { identity_of(root, true).0 } else { 0 }
+    var workers: Vec<Worker> = []
+    for _ in 0.. if o.threads > 0 { o.threads } else { min(cpu_count(), 64) } {
+        workers.push(Worker {})
+    }
+    let roots = [root]
+    let walk = walk_of(o, rules, roots, wish)
+    let seen = Atomic.new(0u64)
+    let drawn = Atomic.new(started)
+    walk.run(mut workers, |mut w, failure| note(mut w, wish, failure)) |mut w, entry| {
+        let count = seen.add(1)
+        if count % 4096 == 4095 {
+            let (now, last) = (Clock.now().nanos, drawn.load())
+            if now - last > 200_000_000 && drawn.replace(last, now) { show_progress(count + 1) }
+        }
+        w.visit(wish, known, rules, entry)
+    }
+    for i in 0..workers.len { workers[i].close() }
+    var tree = gather(workers, root, wish, known)
+    tree.millis = (Clock.now().nanos - started) / 1000000
+    if drawn.load() != started { Out.print("\r\x1b[K") }
+    look_at(tree, o, true, mut screen, mut spot)
+}
+
+fn look_at(tree: Tree, o: Options, live: bool, mut look: Look, mut spot: Spot) -> Next
+    needs Alloc, Fs, Out, Terminal
+{
+    Terminal.take_over() else { return Quit }
+    Out.print("\x1b[?1049h\x1b[?25l")
+    var screen = Screen {
+        look,
+        may_scan: live,
+        may_delete: live && !o.read_only,
+        decimal: o.decimal
+    }
+    let next = screen.run(tree, mut spot)
+    look = screen.look
+    Out.print("\x1b[?25h\x1b[?1049l")
+    Out.flush()
+    Terminal.give_back()
+    next
+}
+
+fn browse(o: Options, rules: Rules)
+    needs Alloc, Fs
+{
+    provide Terminal = OsTerminal {}
+    var place: String = without_slashes(o.paths[0]).to_string()
+    var look = Look {
+        apparent: o.apparent,
+        sort: match o.order {
+            Size => Size
+            Name => Name
+            Count => Count
+        },
+        rising: o.order is Name
+    }
+    var spot = Spot {}
+    loop {
+        match browse_once(o, rules, place, mut look, mut spot) {
+            Quit => return
+            Again => {}
+            Above => {
+                let whole = Fs.real_path(place) else { return }
+                spot.start_over()
+                if parent(whole) is Some(above) {
+                    spot.choose(file_name(whole).or("").bytes())
+                    place = if above == "" { "/" } else { above.to_string() }
+                }
+            }
+        }
+    }
 }
 
 fn measure(o: Options, rules: Rules) -> i32
@@ -171,18 +289,8 @@ fn measure(o: Options, rules: Rules) -> i32
         } else {
             0
         }
-        let walk = Walk {
-            roots: [root],
-            hidden: true,
-            dot_ignore: false,
-            git_ignore: false,
-            git_exclude: false,
-            parents: false,
-            chosen: if o.exclude.len > 0 && !wish.keep_unwanted { Some(rules) } else { None },
-            chosen_base: root,
-            follow: o.follow,
-            one_device: o.one_device
-        }
+        let roots = [root]
+        let walk = walk_of(o, rules, roots, wish)
         let kind = kind_of(given, o.follow).or(Folder)
         if !(kind is Folder) {
             visit_alone(mut workers[0], wish, known, rules, root, kind)
@@ -224,10 +332,13 @@ fn measure(o: Options, rules: Rules) -> i32
 }
 
 fn work(args: [str]) -> i32
-    needs Alloc, Fs, Err, Clock
+    needs Alloc, Fs, Err, Clock, Proc, Env
     fails Trouble
 {
-    let o = read_options(args)?
+    var o = read_options(args)?
+    let plain = o.asks_for_lines() || Env.get("TERM").or("dumb") == "dumb"
+    o.screen =
+        !plain && Proc.on_terminal(1) && (Proc.on_terminal(0) && !(o.import_from is Some("-")))
     if o.import_from is Some(place) { return measure_import(o, place) }
     if o.export_to is Some(_) && o.paths.len > 1 { fail Failure("--export-json takes one path") }
     var rules = Rules.new()
@@ -240,6 +351,11 @@ fn work(args: [str]) -> i32
         if o.json && o.paths.len == 1 { put_missing(path) }
         fail Failure("{path}: No such file or directory")
     }
+    if o.screen && kind_of(o.paths[0], true) is Some(Folder) {
+        browse(o, rules)
+        return 0
+    }
+    o.screen = false
     measure(o, rules)
 }
 
@@ -274,7 +390,7 @@ fn say(text: str) {
 }
 
 fn main(args: [str])
-    needs Fs, Err, Proc, Clock
+    needs Fs, Err, Proc, Clock, Env
 {
     provide Alloc = Arena {}
     let code = work(args[1..]) catch {

@@ -511,7 +511,59 @@ impl Known {
     }
 }
 
+pub struct Item {
+    folder: usize
+    order: u64
+    index: usize
+    is_folder: bool
+}
+
+pub struct Index {
+    starts: Vec<usize>
+    items: Vec<Item>
+}
+
+impl Index {
+    pub fn range(self, folder: usize) -> (usize, usize) {
+        (self.starts[folder], self.starts[folder + 1])
+    }
+
+    pub fn inside(self, folder: usize) -> [Item] {
+        let (from, to) = self.range(folder)
+        self.items[from..to]
+    }
+}
+
 impl Tree {
+    pub fn top(self) -> usize {
+        for i in 0..self.folders.len {
+            let f = self.folders[i]
+            if f.name.len > 0 && f.parent == NOWHERE && !f.gone { return i }
+        }
+        NOWHERE
+    }
+
+    pub fn index(self) -> Index
+        needs Alloc
+    {
+        var items: Vec<Item> = []
+        for i in 0..self.folders.len {
+            let f = self.folders[i]
+            if f.name.len == 0 || f.gone || f.parent == NOWHERE { continue }
+            items.push(Item { folder: f.parent, order: f.order, index: i, is_folder: true })
+        }
+        for i in 0..self.files.len {
+            let f = self.files[i]
+            if f.folder == NOWHERE { continue }
+            items.push(Item { folder: f.folder, order: f.order, index: i, is_folder: false })
+        }
+        items.sort_unstable_by(|a, b| a.folder.cmp(b.folder).then(a.order.cmp(b.order)))
+        var starts: Vec<usize> = [0; self.folders.len + 1]
+        for item in items { starts[item.folder + 1] += 1 }
+        for i in 1..starts.len { starts[i] += starts[i - 1] }
+        Index { move starts, move items }
+    }
+
     pub fn name_root(mut self)
         needs Alloc
     {

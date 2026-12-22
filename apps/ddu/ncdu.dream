@@ -57,13 +57,6 @@ impl Sink {
     }
 }
 
-struct Item {
-    folder: usize
-    order: u64
-    index: usize
-    is_folder: bool
-}
-
 fn put_leaf(mut sink: Sink, f: Leaf, count_links: bool)
     needs Alloc
 {
@@ -115,46 +108,31 @@ pub fn export_tree(tree: Tree, file: File, count_links: bool, now: i64)
 {
     var sink = Sink {}
     sink.put("[1,0,\{\"progname\":\"ddu\",\"progver\":\"0.1.0\",\"timestamp\":{now}\}")
-    var items: Vec<Item> = []
-    var root = NOWHERE
-    for i in 0..tree.folders.len {
-        let f = tree.folders[i]
-        if f.name.len == 0 || f.gone { continue }
-        if f.parent == NOWHERE {
-            root = i
-        } else {
-            items.push(Item { folder: f.parent, order: f.order, index: i, is_folder: true })
-        }
-    }
-    for i in 0..tree.files.len {
-        let f = tree.files[i]
+    for f in tree.files {
         if f.folder == NOWHERE {
             sink.put(",[\{\"name\":\".\"\},")
             put_leaf(mut sink, f, count_links)
             sink.put("]]\n")
             return sink.send(file, 0)?
         }
-        items.push(Item { folder: f.folder, order: f.order, index: i, is_folder: false })
     }
+    let root = tree.top()
     if root == NOWHERE { return sink.send(file, 0)? }
-    items.sort_unstable_by(|a, b| a.folder.cmp(b.folder).then(a.order.cmp(b.order)))
-    var starts: Vec<usize> = [0; tree.folders.len + 1]
-    for item in items { starts[item.folder + 1] += 1 }
-    for i in 1..starts.len { starts[i] += starts[i - 1] }
+    let index = tree.index()
     sink.put(",[")
     put_folder(mut sink, tree.folders[root])
-    var open: Vec<(usize, usize)> = [(starts[root], starts[root + 1])]
+    var open: Vec<(usize, usize)> = [index.range(root)]
     while open.pop() is Some((at, end)) {
         if at == end {
             sink.put("]")
             continue
         }
         open.push((at + 1, end))
-        let item = items[at]
+        let item = index.items[at]
         if item.is_folder {
             sink.put(",\n[")
             put_folder(mut sink, tree.folders[item.index])
-            open.push((starts[item.index], starts[item.index + 1]))
+            open.push(index.range(item.index))
         } else {
             sink.put(",\n")
             put_leaf(mut sink, tree.files[item.index], count_links)
