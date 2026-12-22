@@ -67,6 +67,8 @@ pub trait Select<M: Machine> {
 }
 
 const FULL_TABLE: usize = 8;
+const COLD_ARM: f32 = 0.005;
+const TESTED_IN_TURN: usize = 3;
 
 pub struct Isel<'a, M: Machine> {
     pub m: &'a Module,
@@ -1063,7 +1065,8 @@ where
     fn switch(&mut self, b: Block, val: Value, cases: List<(i64, Target)>, default: Target) -> List<Succ> {
         let f = self.f;
         let ty = self.ty(val);
-        let d = self.succ(b, default, &[], 1.0);
+        let weight = |t: Target| if f.blocks[t.block].cold { COLD_ARM } else { 1.0 };
+        let d = self.succ(b, default, &[], weight(default));
         let mut cs: Vec<(i64, Succ)> = vec![];
         let beyond = 64 - ty.scalar_bits();
         for &(k, t) in &f.cases[cases] {
@@ -1071,11 +1074,15 @@ where
             if cs.iter().any(|c| c.0 == k) && cases.len() <= 64 {
                 continue;
             }
-            let s = self.succ(b, t, &[], 1.0);
+            let s = self.succ(b, t, &[], weight(t));
             cs.push((k, s));
         }
-        cs.sort_by_key(|c| c.0);
-        cs.dedup_by_key(|c| c.0);
+        if cs.len() <= TESTED_IN_TURN {
+            cs.sort_by_key(|c| c.1.prob < 1.0);
+        } else {
+            cs.sort_by_key(|c| c.0);
+            cs.dedup_by_key(|c| c.0);
+        }
         let impossible = matches!(f.blocks[default.block].term, Term::Unreachable) && f.blocks[default.block].insts.is_empty();
         if cs.is_empty() {
             self.push(MInst::new(M::Op::JMP, 8), &[], &[]);
@@ -1107,31 +1114,31 @@ where
 
     fn full_table(&mut self, x: VReg, clean: bool, size: u8, cs: &[(i64, Succ)], d: Succ, most: i64) -> List<Succ> {
         let y = self.gpr();
-        let each = 1.0 / (most + 1) as f32;
         let mut left = cs.iter().peekable();
-        let ts: Vec<Succ> = (0..=most).map(|v| Succ { prob: each, ..left.next_if(|c| c.0 == v).map_or(d, |c| c.1) }).collect();
+        let mut ts: Vec<Succ> = (0..=most).map(|v| left.next_if(|c| c.0 == v).map_or(d, |c| c.1)).collect();
+        shares(&mut ts);
         self.less(size, clean, y, x, 0);
         self.push(MInst::new(M::Op::TABLE, 8), &[], &[Opnd::reg(y)]);
         self.out.succs.extend(ts)
     }
 
     fn switch_tree(&mut self, x: VReg, clean: bool, size: u8, cs: &[(i64, Succ)], d: Succ, impossible: bool) -> List<Succ> {
-        let (cs, d) = if impossible && (2..4).contains(&cs.len()) { (&cs[..cs.len() - 1], cs[cs.len() - 1].1) } else { (cs, d) };
+        let (cs, d) = if impossible && (2..=TESTED_IN_TURN).contains(&cs.len()) { (&cs[..cs.len() - 1], cs[cs.len() - 1].1) } else { (cs, d) };
         let n = cs.len();
         let lo = cs[0].0;
         let span = (cs[n - 1].0 as i128 - lo as i128) as u128;
-        let p = |k: usize| (k as f32 / (n as f32 + 1.0)).clamp(0.0, 1.0);
-        if n <= 3 {
+        let heaviest = |cs: &[(i64, Succ)]| cs.iter().map(|c| c.1.prob).fold(0.0, f32::max);
+        let most = heaviest(cs);
+        let beyond = if d.prob == most { 1.0 / (n as f32 + 1.0) } else { shared(d.prob, most) };
+        if n <= TESTED_IN_TURN {
             let mut els = d;
-            els.prob = 0.5;
             for k in (1..n).rev() {
-                let s = Succ { prob: 0.5, ..cs[k].1 };
                 self.jump_compared(x, size, Cc::Eq, cs[k].0);
-                let e = self.extra_block(&[s, Succ { prob: 0.5, ..els }]);
-                els = Succ { block: e, args: List::EMPTY, prob: 0.5 };
+                let e = self.extra_block(&either(cs[k].1, els));
+                els = Succ { block: e, args: List::EMPTY, prob: cs[k].1.prob.max(els.prob) };
             }
             self.jump_compared(x, size, Cc::Eq, cs[0].0);
-            return self.out.succs.extend([Succ { prob: 0.5, ..cs[0].1 }, Succ { prob: 0.5, ..els }]);
+            return self.out.succs.extend(either(cs[0].1, els));
         }
         let distinct = {
             let mut t: Vec<(MBlock, u32, u32)> = cs.iter().map(|c| (c.1.block, c.1.args.start, c.1.args.len)).collect();
@@ -1143,10 +1150,11 @@ where
             let y = self.gpr();
             let mask = cs.iter().fold(0u64, |m, c| m | 1 << (c.0 - lo));
             self.jump_bit(mask, y);
-            let inner = self.extra_block(&[Succ { prob: 0.7, ..cs[0].1 }, Succ { prob: 0.3, ..d }]);
+            let inside = if d.prob == most { 0.7 } else { shared(most, d.prob) };
+            let inner = self.extra_block(&[Succ { prob: inside, ..cs[0].1 }, Succ { prob: 1.0 - inside, ..d }]);
             self.less(size, clean, y, x, lo);
             self.jump_compared(y, size, Cc::Ugt, span as i64);
-            return self.out.succs.extend([Succ { prob: p(1), ..d }, Succ { block: inner, args: List::EMPTY, prob: 1.0 - p(1) }]);
+            return self.out.succs.extend([Succ { prob: beyond, ..d }, Succ { block: inner, args: List::EMPTY, prob: 1.0 - beyond }]);
         }
         if span < 2 * n as u128 + 8 {
             let y = self.gpr();
@@ -1160,8 +1168,7 @@ where
                     ts.push(d);
                 }
             }
-            let each = 1.0 / ts.len() as f32;
-            ts.iter_mut().for_each(|s| s.prob = each);
+            shares(&mut ts);
             if impossible {
                 self.less(size, clean, y, x, lo);
                 self.push(MInst::new(M::Op::TABLE, 8), &[], &[Opnd::reg(y)]);
@@ -1171,7 +1178,7 @@ where
             let table = self.extra_block(&ts);
             self.less(size, clean, y, x, lo);
             self.jump_compared(y, size, Cc::Ugt, span as i64);
-            return self.out.succs.extend([Succ { prob: p(1), ..d }, Succ { block: table, args: List::EMPTY, prob: 1.0 - p(1) }]);
+            return self.out.succs.extend([Succ { prob: beyond, ..d }, Succ { block: table, args: List::EMPTY, prob: 1.0 - beyond }]);
         }
         let mid = n / 2;
         let left = self.switch_tree(x, clean, size, &cs[..mid], d, impossible);
@@ -1181,6 +1188,19 @@ where
         let rs: Vec<Succ> = self.out.succs[right].to_vec();
         let r = self.extra_block(&rs);
         self.jump_compared(x, size, Cc::Slt, cs[mid].0);
-        self.out.succs.extend([Succ { block: l, args: List::EMPTY, prob: 0.5 }, Succ { block: r, args: List::EMPTY, prob: 0.5 }])
+        let below = shared(heaviest(&cs[..mid]), heaviest(&cs[mid..]));
+        self.out.succs.extend([Succ { block: l, args: List::EMPTY, prob: below }, Succ { block: r, args: List::EMPTY, prob: 1.0 - below }])
     }
+}
+
+fn shared(a: f32, b: f32) -> f32 {
+    a / (a + b)
+}
+fn either(a: Succ, b: Succ) -> [Succ; 2] {
+    let p = shared(a.prob, b.prob);
+    [Succ { prob: p, ..a }, Succ { prob: 1.0 - p, ..b }]
+}
+fn shares(arms: &mut [Succ]) {
+    let all: f32 = arms.iter().map(|s| s.prob).sum();
+    arms.iter_mut().for_each(|s| s.prob /= all);
 }

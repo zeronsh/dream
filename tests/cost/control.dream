@@ -367,3 +367,32 @@ fn seldom_arms_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     }
     h
 }
+
+const KINDS: [u8; 4] = [1, 0, 2, 0]
+
+fn first_arm_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs {
+        match KINDS[(x >> 40) as usize & 3] {
+            1 => h = (h ^ x) *% 31
+            0 => h = seldom_arm(h, x)
+            _ => return h
+        }
+    }
+    h
+}
+
+fn first_arm_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs {
+        let kind = KINDS[(x >> 40) as usize & 3]
+        if kind == 1 {
+            h = (h ^ x) *% 31
+        } else if kind == 0 {
+            h = seldom_arm(h, x)
+        } else {
+            return h
+        }
+    }
+    h
+}
