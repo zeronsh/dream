@@ -1,0 +1,41 @@
+struct Pair { a: (u8, str, u8), b: str, c: (u64, str), d: str }
+enum Shape { Dot, Named { size: u8, name: str, note: str, wide: u64 } }
+
+fn pairs(k: usize) -> str {
+    let all = [Pair { d: "dd", c: (5, "cc"), b: "bb", a: (1, "aa", 2) }, Pair { b: "BB", a: (1, "AA", 2), d: "DD", c: (5, "CC") }, Pair { c: (6, "c"), d: "d", a: (1, "a", 2), b: "b" }, Pair { d: "", c: (5, "C"), b: "", a: (1, "A", 2) }]
+    match k {
+        0 => all[0].a.1
+        1 => all[0].b
+        2 => all[0].c.1
+        3 => all[0].d
+        4 => all[1].a.1
+        5 => all[1].b
+        6 => all[1].c.1
+        7 => all[1].d
+        8 => all[2].a.1
+        9 => all[2].b
+        10 => all[2].c.1
+        11 => all[2].d
+        12 => all[3].a.1
+        13 => all[3].b
+        14 => all[3].c.1
+        _ => all[3].d
+    }
+}
+
+fn main()
+    needs Out
+{
+    for k in 0..16 {
+        Out.println("{k} [{pairs(k)}]")
+    }
+    let shapes = [Shape.Dot, Shape.Named { wide: 1, note: "note", name: "name", size: 2 }, Shape.Named { size: 3, wide: 4, name: "NAME", note: "NOTE" }, Shape.Dot]
+    match shapes[1] {
+        Shape.Named { size, name, note, wide } => Out.println("{size} {name} {note} {wide}")
+        Shape.Dot => Out.println("dot")
+    }
+    match shapes[2] {
+        Shape.Named { size, name, note, wide } => Out.println("{size} {name} {note} {wide}")
+        Shape.Dot => Out.println("dot")
+    }
+}

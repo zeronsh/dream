@@ -370,6 +370,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return None;
             }
         }
+        g.relocs.sort_unstable_by_key(|r| r.0);
         Some(self.cx.global(g))
     }
 

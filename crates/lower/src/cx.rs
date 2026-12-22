@@ -150,6 +150,7 @@ impl<'a> Cx<'a> {
     }
 
     pub fn global(&self, g: Global) -> GlobalId {
+        debug_assert!(g.relocs.is_sorted_by_key(|r| r.0));
         let mut h = StableHasher::default();
         h.bytes(&g.data).u64(g.zeroed).u64(g.align_log2 as u64).u64(g.writable as u64).str(if g.writable { &g.name } else { "" });
         for (o, s, a) in &g.relocs {
@@ -194,6 +195,7 @@ impl<'a> Cx<'a> {
         GlobalId(t.list.len() as u32 - 1)
     }
     pub fn fill_global(&self, id: GlobalId, g: Global) {
+        debug_assert!(g.relocs.is_sorted_by_key(|r| r.0));
         self.globals.lock().unwrap().list[id.0 as usize] = g;
     }
     pub fn stack_need(&self, f: FuncId) -> GlobalId {
