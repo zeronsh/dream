@@ -268,15 +268,14 @@ impl<'a> Cx<'a> {
             return if paths.is_empty() { Err(d) } else { Ok(d.note(format!("bring it into scope with {}", shown.join(" or ")))) };
         };
         let d = d.note(format!("bring it into scope with `use {path}`"));
-        let file = self.sm.file_of(d.span.lo).filter(|_| !d.span.is_made());
-        let ast = file.and_then(|f| self.asts.iter().find(|a| a.file.0 == f));
-        Ok(match ast.and_then(|a| a.root.first().zip(a.tokens.first())) {
-            Some((first, t)) => {
-                let is_use = matches!(ast.unwrap().items[*first].kind, dream_ast::ItemKind::Use(_));
-                d.insert_before(t.span(), format!("use {path}\n{}", if is_use { "" } else { "\n" }))
-            }
-            None => d,
-        })
+        let Some(file) = self.sm.file_of(d.span.lo).filter(|_| !d.span.is_made()).map(|f| self.sm.file(f)) else { return Ok(d) };
+        let mut rest = file.text.trim_start();
+        while let Some(comment) = rest.strip_prefix("//") {
+            rest = comment.split_once('\n').map_or("", |c| c.1).trim_start();
+        }
+        let at = file.base + (file.text.len() - rest.len()) as u32;
+        let is_use = rest.starts_with("use ") || rest.starts_with("pub use ");
+        Ok(d.insert_before(Span::new(at, at + 1), format!("use {path}\n{}", if is_use { "" } else { "\n" })))
     }
     pub fn show(&self, t: Ty) -> String {
         self.p.ty_str(t)
