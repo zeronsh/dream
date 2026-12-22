@@ -24,6 +24,7 @@ struct Target {
     measure: Vec<T>,
     decreases: Vec<ExprId>,
     counter: Option<(PatId, T)>,
+    deferred: usize,
     exits: Vec<Exit>,
 }
 #[derive(Clone)]
@@ -341,11 +342,8 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.dead = true;
             return;
         }
-        for d in std::mem::take(&mut self.deferred).iter().rev().map(|d| d.clone()).collect::<Vec<_>>() {
-            for (l, c) in d {
-                self.havoc(l, c);
-            }
-        }
+        self.run_deferred(0);
+        self.deferred.clear();
         let (b, span) = (self.fr.body, self.fr.body.exprs[self.fr.body.value.0].span);
         let args: Vec<T> = b.params.iter().map(|l| self.fr.env[l.0 as usize]).collect();
         let old: Vec<T> = b.params.iter().map(|l| self.fr.old[l.0 as usize]).collect();
@@ -660,14 +658,10 @@ impl<'a, 'p> Exec<'a, 'p> {
                     }
                 }
                 let v = if tail.is_some() { self.ex(tail) } else { self.o.unit() };
-                while self.deferred.len() > depth {
-                    let d = self.deferred.pop().unwrap();
-                    if !self.dead {
-                        for (l, c) in d {
-                            self.havoc(l, c);
-                        }
-                    }
+                if !self.dead {
+                    self.run_deferred(depth);
                 }
+                self.deferred.truncate(depth);
                 v
             }
             ExprKind::If { cond, then, els } => {
@@ -710,6 +704,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let v = if value.is_some() { ev!(self, value) } else { self.o.unit() };
                 self.flush();
                 let i = self.targets.iter().rposition(|t| t.id == id).unwrap();
+                self.run_deferred(self.targets[i].deferred);
                 let cells = self.targets[i].cells.clone();
                 let exit = self.exit(&cells, v);
                 self.targets[i].exits.push(exit);
@@ -718,6 +713,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
             ExprKind::Continue { id } => {
                 let i = self.targets.iter().rposition(|t| t.id == id).unwrap();
+                self.run_deferred(self.targets[i].deferred);
                 self.back_edge(i);
                 self.dead = true;
                 JUNK
@@ -1459,6 +1455,13 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.o.pattern(&mut self.fr, p, i, None);
         }
     }
+    fn run_deferred(&mut self, depth: usize) {
+        for k in (depth..self.deferred.len()).rev() {
+            for (l, c) in self.deferred[k].clone() {
+                self.havoc(l, c);
+            }
+        }
+    }
     fn back_edge(&mut self, i: usize) {
         self.flush();
         let mark = self.fr.log.len();
@@ -1645,7 +1648,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.flush();
         let top = self.at;
         let one = self.o.ar.int(1);
-        self.targets.push(Target { id: spec.0, index, cells: cells.clone(), step: index_term.map(|i| (i, one)), invariants: spec.2, measure, decreases: spec.3, counter: named, exits: vec![] });
+        self.targets.push(Target { id: spec.0, index, cells: cells.clone(), step: index_term.map(|i| (i, one)), invariants: spec.2, measure, decreases: spec.3, counter: named, deferred: self.deferred.len(), exits: vec![] });
         let mut done = None;
         match b.exprs[e].kind {
             ExprKind::While { cond, .. } => {

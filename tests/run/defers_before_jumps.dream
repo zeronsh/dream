@@ -1,0 +1,61 @@
+@noinline
+fn left(xs: [i64; 4], k: usize) -> i64 {
+    var i = k
+    loop {
+        if i >= 4 { return -1 }
+        defer i = 3 + k
+        if k < 100 { break }
+    }
+    if i < 4 { xs[i] } else { -2 }
+}
+
+@noinline
+fn labelled(xs: [i64; 4], k: usize) -> i64 {
+    var i = k
+    let r = 'out: loop {
+        if i >= 4 { return -1 }
+        defer i = 1000000
+        for j in 0..3 {
+            defer i = j
+            if j == 1 { break 'out 5i64 }
+        }
+    }
+    r + if i < 4 { xs[i] } else { -2 }
+}
+
+@noinline
+fn repeated(xs: [i64; 4], k: usize) -> i64 {
+    var i = k
+    var n = 0
+    while n < 3 {
+        n += 1
+        if i >= 4 { return n as i64 * 10 }
+        defer i +%= 1000000
+        if k < 100 { continue }
+        i = 0
+    }
+    xs[0]
+}
+
+@noinline
+fn read(xs: [i64; 4], k: usize) -> i64 {
+    var i = k
+    loop {
+        if i >= 4 { return -1 }
+        defer i +%= 1000000
+        if k < 100 { break }
+    }
+    xs[i]
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len - args.len
+    let xs = [1i64, 2, 3, 4]
+    Out.println("{left(xs, n)} {left(xs, n + 1)} {left(xs, n + 5)}")
+    Out.println("{labelled(xs, n)}")
+    Out.println("{repeated(xs, n)}")
+    Out.println("{read(xs, n + 5)}")
+    Out.println("{read(xs, n)}")
+}
