@@ -1,0 +1,21 @@
+struct Word { text: str, count: u32 }
+fn count_words(text: str) -> Vec<Word> needs Alloc {
+    var words: Vec<Word> = []
+    for w in text.words() {
+        var found = false
+        for mut k in mut words { if k.text == w { k.count += 1; found = true } }
+        if !found { words.push(Word { text: w, count: 1 }) }
+    }
+    words.sort_by(|a, b| b.count.cmp(a.count).then(a.text.cmp(b.text)))
+    words
+}
+fn main() needs Out, Alloc {
+    let text = "the cat and the dog and the bird"
+    for Word { text, count } in count_words(text) { Out.println("{text:>5} {count}") }
+    let caps = text.split(" ").map(|w| w.to_upper()).collect()
+    Out.println("{caps:?}")
+    let total: usize = text.split(" ").map(|w| w.len).sum()
+    Out.println("{total}")
+    let longest = text.split(" ").max_by_key(|w| w.len) else { "" }
+    Out.println("{longest}")
+}

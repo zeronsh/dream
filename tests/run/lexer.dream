@@ -1,0 +1,72 @@
+enum Token { Num(f64), Ident(String), Op(char), LParen, RParen, Comma }
+
+enum LexError { BadChar { at: usize, c: char }, BadNumber(usize) }
+
+struct Lexer { text: str, at: usize }
+
+impl Lexer {
+    fn peek(self) -> u8? { if self.at < self.text.len { Some(self.text[self.at]) } else { None } }
+    fn take_while(mut self, ok: fn(u8) -> bool) -> str {
+        let from = self.at
+        while self.peek() is Some(b) && ok(b) { self.at += 1 }
+        self.text[from..self.at]
+    }
+    fn next_token(mut self) -> Token?
+        fails LexError
+        needs Alloc
+    {
+        self.take_while(|b| b == b' ')
+        let b = self.peek() else { return None }
+        let at = self.at
+        if b.is_digit() {
+            let digits = self.take_while(|b| b.is_digit() || b == b'.')
+            let v = digits.to_f64() else { fail BadNumber(at) }
+            return Some(Num(v))
+        }
+        if b.is_alpha() {
+            return Some(Ident(self.take_while(|b| b.is_alnum()).to_string()))
+        }
+        self.at += 1
+        Some(match b {
+            b'(' => LParen
+            b')' => RParen
+            b',' => Comma
+            b'+' | b'-' | b'*' | b'/' => Op(b as char)
+            _ => fail BadChar { at, c: b as char }
+        })
+    }
+}
+
+fn lex(text: str) -> Vec<Token>
+    fails LexError
+    needs Alloc
+{
+    var lx = Lexer { text, at: 0 }
+    var out: Vec<Token> = []
+    while lx.next_token()? is Some(t) { out.push(move t) }
+    out
+}
+
+fn show(ts: [Token]) needs Out {
+    for t in ts {
+        match t {
+            Num(v) => Out.print("{v} ")
+            Ident(s) => Out.print("{s} ")
+            Op(c) => Out.print("{c} ")
+            LParen => Out.print("( ")
+            RParen => Out.print(") ")
+            Comma => Out.print(", ")
+        }
+    }
+    Out.println("")
+}
+
+fn main() needs Out, Alloc {
+    for line in ["1 + foo(2.5, x1)", "3 $ 4", "1.2.3"] {
+        let ts = lex(line) catch {
+            BadChar { at, c } => { Out.println("bad `{c}` at {at}"); continue }
+            BadNumber(at) => { Out.println("bad number at {at}"); continue }
+        }
+        show(ts)
+    }
+}

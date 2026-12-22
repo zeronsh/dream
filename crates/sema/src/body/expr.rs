@@ -595,11 +595,11 @@ impl<'a> Fcx<'a> {
             let t = self.zonk(ta);
             let what = if equality { "compared with `==`" } else { "ordered" };
             let d = Diag::error("E0240", span, format!("`{}` cannot be {what}: it does not implement `{name}`", self.show(t)));
-            self.diags.push(match t.kind() {
-                TyKind::Adt(d2, _) => d.note(format!("add `@derive({name})` to `{}`", self.cx.name(d2))),
+            let d = match t.kind() {
                 TyKind::Param(_, p) => d.note(format!("add the bound `{p}: {name}`")),
-                _ => d,
-            });
+                _ => self.suggest_derive(d, t, tr),
+            };
+            self.diags.push(d);
             self.push(ExprKind::Error, Ty::BOOL, span)
         })
     }

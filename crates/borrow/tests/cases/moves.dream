@@ -197,3 +197,28 @@ fn e0506_pairs_only_borrowed(a: Shape, b: Shape) -> String? {
         _ => None
     }
 }
+struct Record { label: String, rows: Vec<i32> }
+fn let_borrows_fields(r: Record) -> usize {
+    let rows = r.rows
+    let Record { label, .. } = r
+    rows.len + label.len
+}
+fn let_else_borrows(o: Option<String>) -> str {
+    let Some(s) = o else { return "" }
+    s
+}
+fn e0502_let_borrow_outdated(mut r: Record) -> usize {
+    let rows = r.rows
+    r.rows.clear()
+    rows.len
+}
+fn e0502_let_parts_outdated(mut r: Record) -> usize {
+    let Record { label, rows } = r
+    r.rows.clear()
+    rows.len + label.len
+}
+fn e0504_let_else_local() -> str needs Alloc {
+    let o = Some("a".to_string())
+    let Some(s) = o else { return "" }
+    s
+}

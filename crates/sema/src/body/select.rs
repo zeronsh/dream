@@ -42,6 +42,24 @@ impl<'a> Fcx<'a> {
         t
     }
 
+    pub fn lacking(&mut self, ty: Ty, tr: DefId) -> Option<DefId> {
+        let ty = self.s.infer.zonk(ty);
+        match ty.kind() {
+            TyKind::Adt(d, _) if !self.cx.sm.loc(self.cx.p.defs[d].span.lo).is_some_and(|l| l.file.module.starts_with("std.")) => {
+                matches!(self.select(ty, TraitRef { def: tr, args: &[] }), Sel::None).then_some(d)
+            }
+            TyKind::Adt(_, ts) | TyKind::Tuple(ts) => ts.iter().find_map(|t| self.lacking(*t, tr)),
+            TyKind::Slice(t) | TyKind::Array(t, _) | TyKind::View(t) | TyKind::MutRef(t) => self.lacking(t, tr),
+            _ => None,
+        }
+    }
+    pub fn suggest_derive(&mut self, d: Diag, ty: Ty, tr: DefId) -> Diag {
+        match self.lacking(ty, tr) {
+            Some(a) => d.note(format!("add `@derive({})` to `{}`", self.cx.name(tr), self.cx.name(a))),
+            None => d,
+        }
+    }
+
     pub fn select(&mut self, ty: Ty, t: TraitRef) -> Sel {
         let ty = self.zonk(ty);
         let t = self.trait_ref(t);
@@ -185,7 +203,7 @@ impl<'a> Fcx<'a> {
         let d = Diag::error("E0240", span, format!("`{}` does not implement `{shown}`", self.show(ty)));
         let d = match ty.kind() {
             TyKind::Param(_, n) => d.note(format!("add the bound `{n}: {shown}`")),
-            TyKind::Adt(a, _) if matches!(name.as_str(), "Eq" | "Ord" | "Hash" | "Debug" | "Clone" | "Default") => d.note(format!("add `@derive({name})` to `{}`", self.cx.name(a))),
+            _ if t.args.is_empty() && matches!(name.as_str(), "Eq" | "Ord" | "Hash" | "Debug" | "Clone" | "Default") => self.suggest_derive(d, ty, t.def),
             _ => d,
         };
         self.diags.push(d);

@@ -1,0 +1,24 @@
+struct Node { name: String, kids: Vec<u32> }
+struct Tree { nodes: Vec<Node> }
+impl Tree {
+    fn deep(self, at: usize) -> usize {
+        let n = self.nodes[at]
+        var best = 0usize
+        for k in n.kids { best = max(best, self.deep(k as usize)) }
+        best + 1
+    }
+}
+fn longest(t: Tree) -> str {
+    let first = t.nodes[0]
+    var best = first.name.as_str()
+    for n in t.nodes { let name = n.name
+        if name.len > best.len { best = name } }
+    best
+}
+fn main() needs Out, Alloc {
+    let t = Tree { nodes: [Node { name: "root", kids: [1, 2] }, Node { name: "left one", kids: [] }, Node { name: "right", kids: [3] }, Node { name: "x", kids: [] }] }
+    let u = t
+    let n = 3
+    let m = n
+    Out.println("{u.deep(0)} {longest(t)} {m}")
+}

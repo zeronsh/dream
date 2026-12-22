@@ -337,8 +337,19 @@ impl<'a> Fcx<'a> {
             None => {
                 if t != Ty::ERROR {
                     let d = Diag::error("E0200", span, format!("expected an iterator over `{}`, found `{}`", self.show(args[0]), self.show(t)));
-                    let listy = matches!(t.kind(), TyKind::Slice(_) | TyKind::Array(..)) || self.is_lang(t, self.cx.lang.vec);
-                    self.diags.push(if listy { d.note("call `.iter()` on it") } else { d });
+                    let growable = self.is_lang(t, self.cx.lang.vec);
+                    let elem = match t.kind() {
+                        TyKind::Slice(x) | TyKind::Array(x, _) => x,
+                        TyKind::Adt(_, a) if growable => a[0],
+                        _ => Ty::ERROR,
+                    };
+                    let copied = elem != Ty::ERROR && self.is_copy(elem);
+                    self.diags.push(match (elem, growable) {
+                        (Ty::ERROR, _) => d,
+                        _ if copied => d.note("call `.iter()` on it"),
+                        (_, true) => d.note("`.into_iter()` hands over its elements, `.iter()` lends them"),
+                        _ => d.note("put the elements in a `Vec` first: `.into_iter()` hands them over"),
+                    });
                 }
                 self.s.infer.unify(slot, Ty::ERROR);
                 self.error(span)

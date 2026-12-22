@@ -383,6 +383,7 @@ impl Display for bool {
 }
 
 impl Debug for bool { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
+impl Debug for Ordering { fn debug(self, mut out: Fmt) { out.write(match self { Less => "Less", Equal => "Equal", Greater => "Greater" }) } }
 impl Debug for () { fn debug(self, mut out: Fmt) { out.write("()") } }
 impl<T: Debug> Debug for [T] { fn debug(self, mut out: Fmt) { out.list("[", self, "]") } }
 impl<T: Debug, const N: usize> Debug for [T; N] { fn debug(self, mut out: Fmt) { out.list("[", self, "]") } }

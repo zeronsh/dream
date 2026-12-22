@@ -595,11 +595,12 @@ impl Printer<'_> {
     }
     fn stmt(&mut self, s: &Stmt) {
         match s.kind {
-            StmtKind::Let { pat, init, els } => {
+            StmtKind::Let { pat, init, els, mode } => {
                 self.o += "let ";
                 self.pat(pat);
                 if init.is_some() {
-                    self.o += " = ";
+                    let place = matches!(self.b.exprs[init].kind, ExprKind::Local(_) | ExprKind::Field(..));
+                    self.o += if mode == Mode::Move && place { " = move " } else { " = " };
                     self.expr(init);
                 }
                 if els.is_some() {

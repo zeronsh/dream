@@ -823,7 +823,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             StmtKind::Expr(e) => {
                 self.with_scratch(e, |s| s.eval(e, None));
             }
-            StmtKind::Let { pat, init, els } => {
+            StmtKind::Let { pat, init, els, .. } => {
                 if init.is_none() {
                     return self.declare_empty(pat);
                 }

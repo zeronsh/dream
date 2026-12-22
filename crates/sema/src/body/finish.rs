@@ -126,7 +126,12 @@ impl<'a> Fcx<'a> {
             let d = if self.owns_place(v) {
                 Diag::error("E0205", span, format!("`{shown}` is not copyable: write `move {short}` to hand it over")).note(format!("or `{short}.clone()` to keep the original"))
             } else {
-                Diag::error("E0205", span, format!("`{shown}` is not copyable, and it is only borrowed here")).note(format!("use it in place, or `{short}.clone()` it to get a value of your own"))
+                let d = Diag::error("E0205", span, format!("`{shown}` is not copyable, and it is only borrowed here"));
+                match self.body.exprs[v].kind {
+                    ExprKind::Local(l) if self.body.locals[l].kind == LocalKind::Borrow => d.label(self.body.locals[l].span, format!("`{short}` borrows the value it is bound to; bind it with `move` to own it")),
+                    _ => d,
+                }
+                .note(format!("use it in place, or `{short}.clone()` it to get a value of your own"))
             };
             self.diags.push(d);
         }
@@ -287,12 +292,15 @@ impl<'a> Fcx<'a> {
                 let args = intern_tys(&[x.ty]);
                 if matches!(self.select(x.ty, TraitRef { def: tr, args: &[] }), Sel::None) {
                     let d = Diag::error("E0240", x.span, format!("`{}` cannot be shown as text: it does not implement `{}`", self.show(x.ty), self.cx.name(tr)));
-                    self.diags.push(match x.ty.kind() {
-                        TyKind::Adt(d2, _) if is_debug => d.note(format!("add `@derive(Debug)` to `{}`", self.cx.name(d2))),
-                        TyKind::Adt(d2, _) => d.note(format!("write `impl Display for {}`, or use the format `{{..:?}}`", self.cx.name(d2))),
+                    let d = match x.ty.kind() {
                         TyKind::Param(_, p) => d.note(format!("add the bound `{p}: {}`", self.cx.name(tr))),
-                        _ => d,
-                    });
+                        _ if is_debug => self.suggest_derive(d, x.ty, tr),
+                        k => match self.lacking(x.ty, tr) {
+                            Some(a) if matches!(k, TyKind::Adt(d2, _) if d2 == a) => d.note(format!("write `impl Display for {}`, or use the format `{{..:?}}`", self.cx.name(a))),
+                            _ => d.note("use the format `{..:?}`"),
+                        },
+                    };
+                    self.diags.push(d);
                     continue;
                 }
                 let method = self.final_callee(Callee::Trait { method: m, self_ty: x.ty, args });

@@ -576,7 +576,7 @@ impl Verifier<'_> {
     }
     fn stmt(&mut self, s: Stmt) {
         match s.kind {
-            StmtKind::Let { pat, init, els } => {
+            StmtKind::Let { pat, init, els, .. } => {
                 self.opt(init);
                 self.opt(els);
                 self.pat(pat, if init.is_some() { self.b.exprs[init].ty } else { self.b.pats[pat].ty });

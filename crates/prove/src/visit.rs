@@ -73,7 +73,7 @@ pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
         ExprKind::Block { stmts, tail } => {
             for s in &b.stmts[stmts] {
                 match s.kind {
-                    StmtKind::Let { pat, init, els } => {
+                    StmtKind::Let { pat, init, els, .. } => {
                         opt(init);
                         pat_exprs(b, pat, &mut opt);
                         opt(els)

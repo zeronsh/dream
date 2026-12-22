@@ -109,6 +109,10 @@ impl Cx<'_> {
                         ItemKind::Fn(_) => methods.push((m.name.sym, self.item_defs[src.ast as usize][i])),
                         ItemKind::TypeAlias { .. } => assoc.push(m.name.sym),
                         ItemKind::Error => {}
+                        ItemKind::Const { .. } => {
+                            let note = format!("declare a function instead: `fn {}() -> ..`", m.name.sym.as_str().to_lowercase());
+                            diags.push(Diag::error("E0225", m.span, "a trait cannot declare constants").note(note));
+                        }
                         _ => diags.push(Diag::error("E0225", m.span, "only functions and associated types can appear in a trait")),
                     }
                 }
@@ -131,7 +135,7 @@ impl Cx<'_> {
             ItemKind::Const { ty, value } => {
                 let (g, self_ty) = self.container(d);
                 let env = TyEnv { scope: src.scope, generics: g.unwrap_or(&EMPTY), self_ty };
-                if value.is_none() {
+                if value.is_none() && self.p.defs[self.p.defs[d].parent].kind != DefKind::Trait {
                     diags.push(Diag::error("E0226", it.span, format!("constant `{}` has no value", it.name.sym)));
                 }
                 if ty.is_none() {
@@ -358,6 +362,7 @@ impl Cx<'_> {
                 has_self = i == 0;
                 match self_ty {
                     Some(t) if i == 0 => t,
+                    _ if i == 0 && self.p.defs[self.p.defs[d].parent].kind == DefKind::Service => Ty::ERROR,
                     _ => {
                         diags.push(Diag::error("E0229", p.name.span, if self_ty.is_some() { "`self` must be the first parameter" } else { "`self` is only allowed in functions inside a trait or an impl" }));
                         Ty::ERROR
@@ -463,6 +468,8 @@ impl Cx<'_> {
         }
         if has_self && parent_kind == DefKind::Service {
             diags.push(Diag::error("E0229", it.name.span, "service methods take no `self`; the handler's methods do"));
+            sig.params.remove(0);
+            sig.has_self = false;
         }
         let in_impl = parent_kind == DefKind::Impl && self.p.impls[&self.p.defs[d].parent].of != ImplOf::Inherent;
         if sig.has_body && !in_impl && parent_kind != DefKind::Trait && !sig.generics.params.is_empty() {
@@ -717,7 +724,9 @@ impl Cx<'_> {
             diags.push(Diag::error("E0236", self.impl_span(d), format!("this impl of {kind} `{what}` is missing {}", missing.join(", "))).label(def_span(self, target), "declared here"));
         }
         for (name, m) in sorted(&i.methods) {
-            if !wanted.iter().any(|w| w.0 == name) {
+            if self.p.defs[m].kind == DefKind::Const {
+                diags.push(Diag::error("E0225", def_span(self, m), format!("an impl of `{what}` cannot define constants")).note(format!("move `{name}` into an `impl {} {{ .. }}` of its own", self.show(i.ty))));
+            } else if !wanted.iter().any(|w| w.0 == name) {
                 let mut c = Closest::new(name);
                 wanted.iter().for_each(|w| c.offer(w.0));
                 diags.push(did_you_mean(Diag::error("E0237", def_span(self, m), format!("`{what}` has no method `{name}`")), c.get()));

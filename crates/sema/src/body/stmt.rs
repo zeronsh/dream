@@ -88,12 +88,11 @@ impl<'a> Fcx<'a> {
                 if init.is_none() {
                     let t = if want == NO { self.s.infer.fresh(Kind::Any, self.ast.pats[pat].span) } else { want };
                     let p = self.let_pattern(pat, t, pat::By::Value, mutable);
-                    out.push(Stmt { kind: StmtKind::Let { pat: p, init: ExprId::NONE, els: ExprId::NONE }, span });
+                    out.push(Stmt { kind: StmtKind::Let { pat: p, init: ExprId::NONE, els: ExprId::NONE, mode: Mode::Move }, span });
                     return;
                 }
                 let at = init;
                 let mut els = els;
-                let whole = matches!(self.ast.pats[pat].kind, ast::PatKind::Bind { sub: ast::PatId::NONE, .. } | ast::PatKind::Wild);
                 let init = if els.is_some() && want == NO && matches!(self.ast.pats[pat].kind, ast::PatKind::Tuple(_)) {
                     let v = self.fallible(init, NO);
                     self.settle();
@@ -108,7 +107,7 @@ impl<'a> Fcx<'a> {
                 } else {
                     self.expr_to(init, want)
                 };
-                let borrows = !whole && !mutable && self.is_place(init) && !matches!(self.ast.exprs[at].kind, E::Move(_));
+                let borrows = !mutable && self.is_place(init) && !matches!(self.ast.exprs[at].kind, E::Move(_));
                 let by = if borrows { pat::By::Borrow } else { pat::By::Value };
                 if !borrows {
                     self.hand_over(at, init);
@@ -128,7 +127,7 @@ impl<'a> Fcx<'a> {
                 if els.is_none() {
                     self.coverage.push(Coverage { kind: CoverKind::Irrefutable(p, "`let` without `else`"), span: self.ast.pats[pat].span, ty: t });
                 }
-                StmtKind::Let { pat: p, init, els }
+                StmtKind::Let { pat: p, init, els, mode: if borrows { Mode::Read } else { Mode::Move } }
             }
             S::Provide { service, value } => {
                 let Some(k) = self.provide(service, value) else { return };

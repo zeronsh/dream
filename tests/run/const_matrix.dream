@@ -1,0 +1,36 @@
+struct Matrix<const R: usize, const C: usize> { cells: [[f64; C]; R] }
+
+impl<const R: usize, const C: usize> Matrix<R, C> {
+    fn zero() -> Matrix<R, C> { Matrix { cells: [[0.0; C]; R] } }
+    fn transpose(self) -> Matrix<C, R> {
+        var m = Matrix<C, R>.zero()
+        for r in 0..R { for c in 0..C { m.cells[c][r] = self.cells[r][c] } }
+        m
+    }
+}
+
+fn mul<const A: usize, const B: usize, const C: usize>(x: Matrix<A, B>, y: Matrix<B, C>) -> Matrix<A, C> {
+    var m = Matrix<A, C>.zero()
+    for i in 0..A { for j in 0..C {
+        var sum = 0.0
+        for k in 0..B { sum += x.cells[i][k] * y.cells[k][j] }
+        m.cells[i][j] = sum
+    } }
+    m
+}
+
+impl<const N: usize> Add for Matrix<N, N> {
+    type Output = Matrix<N, N>
+    fn add(self, o: Matrix<N, N>) -> Matrix<N, N> {
+        var m = Matrix<N, N>.zero()
+        for i in 0..N { for j in 0..N { m.cells[i][j] = self.cells[i][j] + o.cells[i][j] } }
+        m
+    }
+}
+
+fn main() needs Out, Alloc {
+    let a = Matrix<2, 3> { cells: [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] }
+    let p = mul(a, a.transpose())
+    let q = p + p
+    Out.println("{q.cells:?}")
+}

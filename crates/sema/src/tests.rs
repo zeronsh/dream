@@ -267,7 +267,8 @@ fn rejects_ownership_modes() {
         ("struct V { x: Vec<i32> }\nfn eat(move v: V) {}\nfn f(move v: V) { eat(v) }", &[("E0205", 3, "write `move v`")]),
         ("fn inc(mut n: i32) { n += 1 }\nfn f() { var n = 1\n inc(n) }", &[("E0205", 3, "write `mut n`")]),
         ("fn read(n: i32) {}\nfn f() { var n = 1\n read(mut n) }", &[("E0205", 3, "read-only")]),
-        ("struct V { x: Vec<i32> }\nfn f(v: V) { let w = v }", &[("E0205", 2, "only borrowed")]),
+        ("struct V { x: Vec<i32> }\nfn f(v: V) { var w = v }", &[("E0205", 2, "only borrowed")]),
+        ("struct V { x: Vec<i32> }\nfn take(move v: V) {}\nfn f(v: V) { let w = v\n take(w) }", &[("E0205", 4, "only borrowed")]),
     ]);
 }
 
@@ -275,6 +276,9 @@ fn rejects_ownership_modes() {
 fn rejects_traits_and_impls() {
     reject(&[
         ("trait T { fn a(self) }\nstruct S {}\nimpl T for S {}", &[("E0236", 3, "`a`")]),
+        ("trait T { const N: u32\n fn a(self) }\nstruct S {}\nimpl T for S { const N: u32 = 1\n fn a(self) {} }", &[("E0225", 1, "cannot declare constants"), ("E0225", 4, "cannot define constants")]),
+        ("service C { fn now(mut self) -> u64 }\nstruct F {}\nimpl C for F { fn now(mut self) -> u64 { 1 } }", &[("E0229", 1, "take no `self`")]),
+        ("struct S {}\nfn f(a: Vec<S>, b: Vec<S>) -> bool { a == b }", &[("E0240", 2, "does not implement `Eq`")]),
         ("trait T { fn a(self) }\nstruct S {}\nimpl T for S { fn a(self) {}\n fn b(self) {} }", &[("E0237", 4, "`b`")]),
         ("trait T { fn a(self) }\nstruct S {}\nimpl T for S { fn a(self) {} }\nimpl T for S { fn a(self) {} }", &[("E0232", 4, "")]),
         ("trait T { fn a(self) }\nstruct S {}\nfn g<X: T>(x: X) {}\nfn f() { g(S {}) }", &[("E0240", 4, "`S` does not implement `T`")]),

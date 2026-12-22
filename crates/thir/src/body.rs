@@ -259,7 +259,7 @@ pub struct Stmt {
 }
 #[derive(Clone, Copy, Debug)]
 pub enum StmtKind {
-    Let { pat: PatId, init: ExprId, els: ExprId },
+    Let { pat: PatId, init: ExprId, els: ExprId, mode: Mode },
     Expr(ExprId),
     Provide { service: Ty, handler: LocalId, value: ExprId },
     Defer(ExprId),

@@ -72,7 +72,7 @@ impl<'a> Fcx<'a> {
                     consume(tail, &mut marks);
                     for s in &b.stmts[stmts] {
                         match s.kind {
-                            StmtKind::Let { init, .. } => consume(init, &mut marks),
+                            StmtKind::Let { init, mode: Mode::Move, .. } => consume(init, &mut marks),
                             StmtKind::Provide { value, .. } => consume(value, &mut marks),
                             _ => {}
                         }

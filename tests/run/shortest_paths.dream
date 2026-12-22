@@ -1,0 +1,47 @@
+
+struct Edge { to: usize, cost: u32 }
+struct Graph { edges: Vec<Vec<Edge>> }
+
+impl Graph {
+    fn new(n: usize) -> Graph needs Alloc {
+        var g = Graph { edges: [] }
+        for _ in 0..n { g.edges.push([]) }
+        g
+    }
+    fn link(mut self, a: usize, b: usize, cost: u32) needs Alloc {
+        self.edges[a].push(Edge { to: b, cost })
+        self.edges[b].push(Edge { to: a, cost })
+    }
+    fn distances(self, from: usize) -> Vec<u32?> needs Alloc {
+        var best: Vec<u32?> = []
+        for _ in 0..self.edges.len { best.push(None) }
+        var todo: Vec<(u32, usize)> = [(0, from)]
+        while todo.len > 0 {
+            var k = 0usize
+            for i in 0..todo.len { if todo[i].0 < todo[k].0 { k = i } }
+            let (d, at) = todo.swap_remove(k)
+            if best[at] is Some(b) && b <= d { continue }
+            best[at] = Some(d)
+            for Edge { to, cost } in self.edges[at] {
+                match best[to] {
+                    Some(b) if b <= d + cost => {}
+                    _ => todo.push((d + cost, to))
+                }
+            }
+        }
+        best
+    }
+    fn neighbours(self, at: usize) -> Iter<usize> { for e in self.edges[at] { yield e.to } }
+}
+
+fn main() needs Out, Alloc {
+    var g = Graph.new(5)
+    g.link(0, 1, 7)
+    g.link(0, 2, 3)
+    g.link(2, 1, 2)
+    g.link(1, 3, 1)
+    for (i, d) in g.distances(0).iter().enumerate() {
+        match d { Some(d) => Out.println("{i}: {d}"), None => Out.println("{i}: unreachable") }
+    }
+    Out.println("{g.neighbours(1).collect():?}")
+}

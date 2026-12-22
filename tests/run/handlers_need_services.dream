@@ -1,0 +1,34 @@
+service Clock { fn now() -> u64 }
+service Bus { fn emit(name: str, value: i64) }
+
+struct Fake { t: u64 }
+impl Clock for Fake { fn now(mut self) -> u64 { self.t += 5
+ self.t } }
+
+struct Recorder { lines: mut Vec<String> }
+impl Bus for Recorder {
+    fn emit(mut self, name: str, value: i64) needs Alloc, Clock { self.lines.push("{Clock.now()} {name}={value}".to_string()) }
+}
+
+fn timed<T>(name: str, work: fn() -> T) -> T needs Clock, Bus {
+    let start = Clock.now()
+    let r = work()
+    Bus.emit(name, (Clock.now() - start) as i64)
+    r
+}
+
+fn job(n: i64) -> i64 needs Bus {
+    Bus.emit("job", n)
+    n * 2
+}
+
+fn main() needs Out, Alloc {
+    var lines: Vec<String> = []
+    {
+        provide Clock = Fake { t: 0 }
+        provide Bus = Recorder { lines: mut lines }
+        let r = timed("outer") { timed("inner", || job(4)) + job(1) }
+        Out.println("{r}")
+    }
+    for l in lines { Out.println("{l}") }
+}

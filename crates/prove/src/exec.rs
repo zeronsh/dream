@@ -923,7 +923,7 @@ impl<'a, 'p> Exec<'a, 'p> {
     pub fn stmt(&mut self, s: &Stmt) {
         let b = self.fr.body;
         match s.kind {
-            StmtKind::Let { pat, init, els } => {
+            StmtKind::Let { pat, init, els, .. } => {
                 if init.is_none() {
                     pat_nodes(b, pat, &mut |q| {
                         if let PatKind::Bind { local, .. } = b.pats[q].kind {

@@ -400,7 +400,7 @@ impl<'a> Checker<'a> {
     fn stmt(&mut self, s: &Stmt) {
         let base = self.scratch.len();
         match s.kind {
-            StmtKind::Let { pat, init, els } => self.let_stmt(pat, init, els),
+            StmtKind::Let { pat, init, els, mode } => self.let_stmt(pat, init, els, mode),
             StmtKind::Expr(e) => self.discard(e),
             StmtKind::Provide { service, handler, value } => {
                 let val = self.expr(value);
@@ -429,7 +429,7 @@ impl<'a> Checker<'a> {
             self.report_dropped(e);
         }
     }
-    fn let_stmt(&mut self, pat: PatId, init: ExprId, els: ExprId) {
+    fn let_stmt(&mut self, pat: PatId, init: ExprId, els: ExprId, mode: Mode) {
         if init.is_none() {
             if let PatKind::Bind { local, .. } = self.b.pats[pat].kind {
                 let mut c = Cell::default();
@@ -437,6 +437,15 @@ impl<'a> Checker<'a> {
                 self.declare(local, c);
             }
             return;
+        }
+        let copied = matches!(self.b.pats[pat].kind, PatKind::Bind { local, sub } if sub.is_none() && els.is_none() && self.b.locals[local].kind == LocalKind::Var);
+        if mode == Mode::Read && !copied && self.is_place(init) {
+            return self.scrutinee(init, Mode::Read, |c, pl, owned| {
+                if els.is_some() {
+                    c.maybe(|c| c.expr(els));
+                }
+                c.bind(pat, pl, owned)
+            });
         }
         if els.is_some() {
             let v = self.expr(init);

@@ -1,0 +1,24 @@
+service Cache<K, V> {
+    fn load(key: view K) -> V?
+    fn save(move key: K, move value: V)
+}
+struct Table { rows: Map<u32, u64>, hits: u32 }
+impl Cache<u32, u64> for Table {
+    fn load(mut self, key: u32) -> u64? {
+        let v = self.rows.get(key) else { return None }
+        self.hits += 1
+        Some(v)
+    }
+    fn save(mut self, move key: u32, move value: u64) needs Alloc { self.rows.insert(move key, move value) }
+}
+fn fib(n: u32) -> u64 needs Cache<u32, u64> {
+    if n < 2 { return n as u64 }
+    if Cache<u32, u64>.load(n) is Some(v) { return v }
+    let v = fib(n - 1) + fib(n - 2)
+    Cache<u32, u64>.save(n, v)
+    v
+}
+fn main() needs Out, Alloc {
+    provide Cache<u32, u64> = Table { rows: Map.new(), hits: 0 }
+    Out.println("{fib(80)}")
+}
