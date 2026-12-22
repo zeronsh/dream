@@ -314,6 +314,7 @@ enum Part {
 }
 
 const MANY: usize = 1_000_000
+const MOST_WORK: usize = 1_000_000
 
 comptime fn byte_len(c: u32) -> usize {
     if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
@@ -1029,6 +1030,7 @@ comptime fn determinize(
         starts.push(move row)
     }
 
+    var work = 0usize
     var rows: Vec<Vec<usize>> = []
     while rows.len < states.lists.len {
         if states.lists.len > 4000 {
@@ -1042,6 +1044,13 @@ comptime fn determinize(
             closure.begin()
             for n in list { closure.settle(nfa, n, before, right, first) }
             let active = closure.list.to_vec()
+            work += active.len * bytes.count
+            if work > MOST_WORK {
+                fail MacroError {
+                    msg: "this pattern takes too long to compile, it repeats too much",
+                    span
+                }
+            }
             let matched = closure.matched
             if right == EDGE {
                 row[bytes.count] = if matched { done } else { dead }

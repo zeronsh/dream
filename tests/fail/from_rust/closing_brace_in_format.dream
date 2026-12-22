@@ -1,0 +1,4 @@
+fn main() needs Out {
+    Out.println(format!("a}b\}c\{d", 1))
+    Out.println(format!("a}b"))
+}

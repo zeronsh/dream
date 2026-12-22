@@ -1,0 +1,28 @@
+error[E0027]: a string with values in it is written `"hello {name}"`
+ --> tests/fail/from_rust/closing_brace_in_format.dream:2:17
+  |
+2 |     Out.println(format!("a}b\}c\{d", 1))
+  |                 ^^^^^^^
+
+error[E0005]: a `}` in a string is written `\}`
+ --> tests/fail/from_rust/closing_brace_in_format.dream:2:27
+  |
+2 |     Out.println(format!("a}b\}c\{d", 1))
+  |                           ^
+  = try: Out.println(format!("a\}b\}c\{d", 1))
+
+error[E0027]: a string with values in it is written `"hello {name}"`
+ --> tests/fail/from_rust/closing_brace_in_format.dream:3:17
+  |
+3 |     Out.println(format!("a}b"))
+  |                 ^^^^^^^
+  = try: Out.println("a\}b")
+
+error[E0005]: a `}` in a string is written `\}`
+ --> tests/fail/from_rust/closing_brace_in_format.dream:3:27
+  |
+3 |     Out.println(format!("a}b"))
+  |                           ^
+  = try: Out.println(format!("a\}b"))
+
+4 errors; `dream explain E0027` tells more

@@ -1217,12 +1217,17 @@ fn interpolated(word: &str, given: &str) -> Option<String> {
     while let Some(at) = rest.find(['{', '}']) {
         out += &rest[..at];
         rest = &rest[at..];
+        if (out.len() - out.trim_end_matches('\\').len()) % 2 == 1 {
+            out += &rest[..1];
+            rest = &rest[1..];
+            continue;
+        }
         if let Some(after) = rest.strip_prefix("{{") {
             out += "\\{";
             rest = after;
             continue;
         }
-        if let Some(after) = rest.strip_prefix("}}") {
+        if let Some(after) = rest.strip_prefix("}}").or(rest.strip_prefix('}')) {
             out += "\\}";
             rest = after;
             continue;
