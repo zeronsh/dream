@@ -1,0 +1,13 @@
+fn above(xs: [u32], n: u32) -> Iter<u32> { xs.iter().filter(|x| x > n) }
+fn doubled(xs: [u32]) -> Iter<u32> { xs.iter().map(|x| x * 2) }
+fn both(xs: [u32], n: u32) -> Iter<u32> { above(xs, n).map(|x| x + n) }
+
+fn main()
+    needs Out
+{
+    let xs = [1u32, 5, 9, 3, 7]
+    for x in above(xs, 4) { Out.println("{x}") }
+    for x in doubled(xs) { Out.println("{x}") }
+    var it = both(xs, 4)
+    while it.next() is Some(x) { Out.println("{x}") }
+}
