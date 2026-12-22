@@ -51,7 +51,7 @@ fn split(f: &mut Function, n: &Nest, l: LoopId, at: Block) {
     f.blocks[at].term = Term::Jump(then);
     f.blocks[twin.block(at)].term = Term::Jump(other);
     let entry = edge_args(f, shape.pre, shape.header).to_vec();
-    let args = f.vals.extend(entry);
-    let (kept, cloned) = (Target { block: shape.header, args }, Target { block: twin.block(shape.header), args });
+    let mut into = |block: Block| Target { block, args: f.vals.extend(entry.iter().copied()) };
+    let (kept, cloned) = (into(shape.header), into(twin.block(shape.header)));
     f.blocks[shape.pre].term = Term::Br { cond, then: kept, els: cloned, hint };
 }

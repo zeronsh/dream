@@ -1,5 +1,5 @@
 use crate::ipo::graph::CallGraph;
-use crate::ipo::{inline, merge, schedule, signature, summarize};
+use crate::ipo::{inline, merge, schedule, signature, summarize, tail};
 use crate::pm::{Body, ModCx, Pass, Shared, Timing};
 use crate::summary::Summaries;
 use crate::{Opts, control, dce, loops, memory, promote, ranges, simplify};
@@ -21,6 +21,8 @@ pub const ALL: &[Pass] = &[
     memory::MEMORY,
     dce::DCE,
     inline::INLINE,
+    tail::TAIL_RECURSION,
+    tail::TAIL_CALLS,
     loops::EARLY,
     loops::MAIN,
     dce::DROP_FACTS,
@@ -61,6 +63,7 @@ const LATE: &[Pass] = &[
     simplify::SIMPLIFY_LATE,
     control::MERGE_TAILS,
     control::CLEAN_CFG,
+    tail::TAIL_CALLS,
 ];
 
 const INLINE_ROUNDS: usize = 4;
@@ -162,6 +165,10 @@ fn middle(cx: &ModCx, id: FuncId, f: Function) -> Function {
         b.run_all(EARLY);
     }
     b.run_all(SCALAR);
+    if b.run(tail::TAIL_RECURSION) {
+        b.run_all(EARLY);
+        b.run_all(SCALAR);
+    }
     let (summary, cost) = summarize::finish(&mut b);
     cx.summaries.set(id, summary);
     let _ = cx.shared.as_ref().unwrap().costs[id.0 as usize].set(cost);

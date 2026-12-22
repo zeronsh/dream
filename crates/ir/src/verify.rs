@@ -1,6 +1,7 @@
 
 use crate::cfg::Cfg;
 use crate::*;
+use dream_base::BitSet;
 
 pub fn module(m: &Module) -> Result<(), String> {
     for (id, b) in m.bodies.iter_enumerated() {
@@ -79,6 +80,28 @@ pub fn function(m: &Module, f: &Function) -> Result<(), String> {
         });
         e?;
         term(m, f, b).map_err(|e| format!("terminator of {b}: {e}"))?;
+    }
+    lists_have_one_owner(f, &cfg)
+}
+
+fn lists_have_one_owner(f: &Function, cfg: &Cfg) -> Result<(), String> {
+    let mut owned = BitSet::new(f.vals.raw.len());
+    for &b in &cfg.rpo {
+        let mut shared = false;
+        let mut claim = |l: List<Value>| shared |= l.range().any(|k| !owned.insert(k));
+        for &i in &f.blocks[b].insts {
+            let mut op = f.insts[i].op;
+            visit_direct(&mut op, |_| {}).into_iter().for_each(&mut claim);
+        }
+        match f.blocks[b].term {
+            Term::Ret(l) | Term::Fail(l) | Term::TailCall(_, l) => claim(l),
+            Term::Invoke { args, .. } => claim(args),
+            _ => {}
+        }
+        f.successors(b, |t| claim(t.args));
+        if shared {
+            return Err(format!("an operand list in {b} has two owners"));
+        }
     }
     Ok(())
 }
