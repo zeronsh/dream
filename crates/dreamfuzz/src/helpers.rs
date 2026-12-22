@@ -627,5 +627,73 @@ fn all_accepted(xs: [i64]) -> i64
             allocates: false,
             run: Box::new(|v| Ok(Value::Int(ints(&v[0]).into_iter().fold(0f32, |s, x| s * 0.5 + x as f32 / 3.0).to_bits() as i128))),
         },
+        Helper {
+            name: "told_to_a_list".into(),
+            text: "service Teller {
+    fn tell(x: u64)
+    fn told() -> u64
+}
+
+impl Teller for Vec<u64> {
+    fn tell(mut self, x: u64) { if self.len > 0 { self[x as usize % self.len] ^= x } }
+    fn told(self) -> u64 { self.iter().fold(self.len as u64, |h, x| h *% 31 +% x) }
+}
+
+impl Teller for [u32; 4] {
+    fn tell(mut self, x: u64) { self[(x & 3) as usize] +%= x as u32 }
+    fn told(self) -> u64 { self[0] as u64 | (self[3] as u64) << 32 }
+}
+
+fn tell_all(xs: [u64]) -> u64
+    needs Teller
+{
+    for x in xs { Teller.tell(x) }
+    Teller.told()
+}
+
+fn told_to_a_list(xs: [u64], n: usize) -> Vec<u64>
+    needs Alloc
+{
+    var all: Vec<u64> = []
+    for i in 0..n & 31 { all.push(i as u64) }
+    var told: Vec<Vec<u64>> = []
+    {
+        provide Teller = all.clone()
+        told.push([tell_all(xs), 1])
+        Teller.tell(5)
+        told.push([Teller.told()])
+    }
+    {
+        provide Teller = [0u32; 4]
+        told.push([tell_all(xs)])
+    }
+    told.push(move all)
+    told.iter().flat_map(|t| t.iter()).collect()
+}".into(),
+            params: || vec![(Mode::Read, u64s()), (Mode::Read, Ty::USIZE)],
+            ret: || Ty::U64.vec(),
+            allocates: true,
+            run: Box::new(|v| {
+                let n = v[1].int() as u64 & 31;
+                let mut all: Vec<u64> = (0..n).collect();
+                let mut sums = [0u32; 4];
+                let told = |all: &[u64]| all.iter().fold(n, |h, x| h.wrapping_mul(31).wrapping_add(*x));
+                let tell = |all: &mut Vec<u64>, x: u64| {
+                    if n > 0 {
+                        all[(x % n) as usize] ^= x;
+                    }
+                };
+                for x in ints(&v[0]) {
+                    let x = x as u64;
+                    tell(&mut all, x);
+                    sums[(x & 3) as usize] = sums[(x & 3) as usize].wrapping_add(x as u32);
+                }
+                let mut out = vec![told(&all), 1];
+                tell(&mut all, 5);
+                out.extend([told(&all), sums[0] as u64 | (sums[3] as u64) << 32]);
+                out.extend(0..n);
+                Ok(list(out.into_iter().map(i128::from).collect::<Vec<i128>>()))
+            }),
+        },
     ]
 }

@@ -1,0 +1,30 @@
+service Counts {
+    fn add(x: u64)
+    fn count() -> u64
+}
+
+impl Counts for Vec<u64> {
+    fn add(mut self, x: u64) { self[x as usize % self.len] += x }
+    fn count(self) -> u64 { self.iter().sum() }
+}
+
+fn counted(xs: [u64]) -> u64
+    needs Counts
+{
+    for x in xs { Counts.add(x) }
+    Counts.count()
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var all: Vec<u64> = []
+    for i in 0..100u64 { all.push(i) }
+    {
+        provide Counts = all.clone()
+        Out.println("{counted([1, 2, 3])}")
+    }
+    var pairs: Vec<Vec<i64>> = []
+    for i in 0..10i64 { pairs.push([i, i + 1]) }
+    Out.println("{all.len} {pairs:?}")
+}

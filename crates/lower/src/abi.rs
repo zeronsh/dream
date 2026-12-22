@@ -137,6 +137,8 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
         v.extend(&outs);
         v
     });
+    let by_address = params.first().is_none_or(|p| p.pass != Pass::InOut);
+    let attrs = FuncAttrs { grows: if by_address { 0 } else { attrs.grows }, ..attrs };
     FnAbi { params, ret, ret_ptr, errs, err_ptr, handlers, sig, attrs }
 }
 
