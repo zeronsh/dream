@@ -493,6 +493,9 @@ impl Memory {
         Ok(())
     }
     pub fn forget(&mut self, p: &Val, len: u64) -> Res<()> {
+        if self.base_pointer(p.w[0]).is_none() {
+            return Ok(());
+        }
         let (id, at) = self.locate(p, 0, len, 0)?;
         let a = self.allocs.get_mut(&id).unwrap();
         if a.writable {

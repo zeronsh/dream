@@ -79,6 +79,7 @@ impl Host for Recorder {
                 Ok(args[3])
             }
             9 => Ok(mem.alloc(args[2] as u64, 4096)? as i64),
+            11 => mem.free(args[1] as u64).map(|_| 0),
             n => Err(Stop::Unsupported(format!("syscall {n}"))),
         }
     }
@@ -86,6 +87,18 @@ impl Host for Recorder {
         assert_eq!(name, "twice");
         Ok(if args[0].as_i64() < 0 { Err(vec![Val::i32(-1)]) } else { Ok(vec![Val::i64(args[0].as_i64() * 2)]) })
     }
+}
+
+#[test]
+fn a_function_that_grows_may_give_the_old_buffer_back() {
+    let m = load("moved");
+    let run = |name: &str| {
+        let f = m.find(name).unwrap();
+        let recorder = || Box::new(Recorder(Rc::default()));
+        [Machine::with(&m, Limits::default(), recorder()).unwrap().call(f, &[]), Vm::with(&m, Limits::default(), recorder()).call(f, &[])]
+    };
+    assert!(run("kept").iter().all(|o| *o == Outcome::Returned(vec![Val::i64(7)])));
+    assert!(run("late").iter().all(|o| matches!(o, Outcome::UndefinedBehaviour(_))));
 }
 
 #[test]

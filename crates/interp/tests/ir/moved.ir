@@ -1,0 +1,42 @@
+func @grow(v0: ptr, v1: ptr, v2: i64, v3: i64, v4: i64) -> ptr, i64, i64 noinline cold grows 8 {
+b0:
+  v5 = iconst.i64 9
+  v6 = iconst.i64 0
+  v7 = iconst.i64 8192
+  v8 = syscall(v5, v6, v7)
+  v9 = inttoptr.ptr v8
+  v10 = iconst.i64 8
+  v11 = mul v2, v10
+  memcopy v9, v1, v11 align 8
+  v12 = iconst.i64 11
+  v13 = ptrtoint.i64 v1
+  v14 = syscall(v12, v13)
+  v15 = iconst.i64 1024
+  ret v9, v2, v15
+}
+func @start() -> ptr, ptr {
+b0:
+  v0 = iconst.i64 9
+  v1 = iconst.i64 0
+  v2 = iconst.i64 4096
+  v3 = syscall(v0, v1, v2)
+  v4 = inttoptr.ptr v3
+  v5 = iconst.i64 7
+  store v5, v4 + 0 align 8
+  v6 = iconst.i64 1
+  v7 = iconst.i64 512
+  v8, v9, v10 = call @grow(v4, v4, v6, v7, v7)
+  ret v4, v8
+}
+func @kept() -> i64 {
+b0:
+  v0, v1 = call @start()
+  v2 = load.i64 v1 + 0 align 8
+  ret v2
+}
+func @late() -> i64 {
+b0:
+  v0, v1 = call @start()
+  v2 = load.i64 v0 + 0 align 8
+  ret v2
+}
