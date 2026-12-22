@@ -1,0 +1,22 @@
+fn tree(depth: i64) -> Iter<i64> {
+    if depth > 0 {
+        for x in tree(depth - 1) { yield x }
+        for x in tree(depth - 1) { yield 10 * x }
+        yield depth
+        for x in tree(depth - 1) { yield 100 * x }
+    }
+}
+
+fn main()
+    needs Out
+{
+    var n = 0
+    var sum = 0
+    for x in tree(6) {
+        n += 1
+        sum = (sum * 31 + x) % 1_000_003
+    }
+    Out.println("{n} {sum}")
+    for x in tree(2) { Out.print("{x} ") }
+    Out.println("")
+}

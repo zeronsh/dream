@@ -1,0 +1,14 @@
+fn tree(depth: i64) -> Iter<i64> {
+    if depth > 0 {
+        for x in tree(depth + 1) { yield x }
+        for x in tree(depth - 1) { yield x }
+        yield depth
+        for x in tree(depth - 1) { yield x }
+    }
+}
+
+fn main()
+    needs Out
+{
+    for x in tree(3) { Out.print("{x} ") }
+}

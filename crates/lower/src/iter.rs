@@ -7,6 +7,7 @@ use crate::ssa::*;
 use dream_ir::{BinOp as B, Cc, Hint, TrapCode};
 use dream_thir::*;
 
+const MAX_UNROLLED: u32 = 4000;
 const DUPLICATE: u32 = 240;
 
 #[derive(Clone, Copy)]
@@ -168,13 +169,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     fn for_generator(&mut self, c: Consumer, p: Place, l: Lay) {
         let Place::Known(k) = p else { return self.for_next(c, p, l, None) };
-        let Known::Iter { def, .. } = self.known[k as usize] else { panic!("iterating over a closure") };
+        let Known::Iter { def, args, .. } = self.known[k as usize] else { panic!("iterating over a closure") };
+        let first = &self.frames[0];
+        let holds_itself = matches!(first.yields, Some(YieldTo::State)) && (first.def, first.args) == (def, args);
         let cost = self.consumer_cost(c.body);
         let copies = self.cx.info(def).yields.saturating_sub(1);
-        if copies * cost > DUPLICATE || self.active.len() > 60 || self.active.iter().filter(|d| **d == def).count() > 6 {
+        let inside_itself = self.active.iter().filter(|d| **d == def).count();
+        if holds_itself || copies * cost > DUPLICATE || self.active.len() > 60 || inside_itself > 6 || inside_itself > 0 && self.unrolled > MAX_UNROLLED {
             let p = self.settle(p, l);
             return self.for_next(c, p, l, None);
         }
+        self.unrolled += (inside_itself > 0) as u32;
         let env = self.frames[self.fr].env;
         self.run_generator(k, YieldTo::Body { frame: self.fr, env, id: c.id, pat: c.pat, body: c.body, cost });
     }
