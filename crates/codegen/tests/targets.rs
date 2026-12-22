@@ -1,7 +1,8 @@
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
 mod common;
-use common::{compile_all, execute_on, runnable};
+use common::{compile_all, execute_on, run_code, runnable};
+use dream_fast::jit::Edge;
 use dream_codegen::{Ctx, estimate_loops};
 use dream_cpu::{Arch, Cpu, Feature, Kind, Width};
 use dream_interp::fuzz::{Config, generate};
@@ -11,6 +12,18 @@ use dream_opt::{Opts, optimize};
 use std::process::Command;
 
 const BEYOND_AVX2: [&str; 10] = ["zmm", "{k", "vprol", "vpror", "vpternlog", "vpmullq", "vpsraq", "vpopcnt", "vpabsq", "vpsravw"];
+
+const ONLY_WITH: [(&str, Feature); 9] = [
+    ("zmm", Feature::Avx512f),
+    ("kortest", Feature::Avx512bw),
+    ("{z}", Feature::Avx512vl),
+    ("vpmullq", Feature::Avx512dq),
+    ("vpopcntq", Feature::Vpopcntdq),
+    ("vpopcntb", Feature::Bitalg),
+    ("vpermt2b", Feature::Vbmi),
+    ("vpermb", Feature::Vbmi),
+    ("vplzcnt", Feature::Avx512cd),
+];
 
 fn disassembly(name: &str, bytes: &[u8]) -> Option<String> {
     let path = std::env::temp_dir().join(format!("dream-targets-{name}-{}", std::process::id()));
@@ -50,27 +63,79 @@ fn wide_operations() -> Module {
     parse_module(&text).unwrap()
 }
 
-#[test]
-fn every_cpu_computes_the_same() {
-    let m = wide_operations();
-    let input: Vec<u8> = (0..160u32).map(|i| (i.wrapping_mul(0x9e37_79b1) >> 13) as u8).collect();
-    for i in 0..m.bodies.len() as u32 {
-        let mut expected: Option<(String, Vec<u8>)> = None;
-        for cpu in runnable() {
-            let mut mem = input.clone();
-            let result = execute_on(cpu, &m, FuncId(i), &mut mem);
-            assert!(matches!(result, dream_interp::diff::Native::Returned(0)), "{} @f{i}", cpu.name);
-            match &expected {
-                Some((name, e)) => assert!(*e == mem, "{} and {name} differ on @f{i}", cpu.name),
-                None => expected = Some((cpu.name.clone(), mem)),
+fn masked_operations() -> Module {
+    let mut text = String::new();
+    let mut n = 0;
+    let mut add = |ty: &str, body: &str| {
+        text += &format!("func @f{n}(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{ty} v0 + 0 align 8\n  v2 = load.{ty} v0 + 32 align 8\n  v3 = load.{ty} v0 + 64 align 8\n{body}  store v9, v0 + 96 align 8\n  v90 = iconst.i64 0\n  ret v90\n}}\n");
+        n += 1;
+    };
+    for (one, lanes) in [("i8", 64), ("i16", 32), ("i32", 16), ("i64", 8), ("i8", 32), ("i16", 16), ("i32", 8), ("i64", 4)] {
+        let ty = format!("{one}x{lanes}");
+        let wide = lanes * one[1..].parse::<u32>().unwrap() == 512;
+        let count = |text: &str| text.replace("$", &ty);
+        for o in ["add", "sub", "mul", "shl", "lshr", "ashr", "rotl", "rotr", "smin", "umax", "uaddsat", "ssubsat", "smulhi", "umulhi"] {
+            if o.ends_with("hi") && one.len() > 3 || o.ends_with("sat") && one.len() > 3 {
+                continue;
             }
+            add(&ty, &format!("  v4 = cmp.ult v1, v3\n  v5 = {o} v1, v2\n  v9 = select v4, v5, v3\n"));
+            if wide {
+                add(&ty, &format!("  v9 = {o} v1, v2\n"));
+            }
+        }
+        for o in ["popcnt", "abs", "clz", "neg"] {
+            add(&ty, &format!("  v4 = cmp.slt v1, v3\n  v5 = {o} v1\n  v6 = not v4\n  v9 = select v6, v2, v5\n"));
+        }
+        for cc in ["eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge"] {
+            add(&ty, &format!("  v4 = cmp.{cc} v1, v2\n  v5 = maskload.{ty} v4, v0 + 40 align 1\n  v9 = add v5, v4\n"));
+            add(&ty, &format!("  v4 = cmp.{cc} v1, v2\n  v5 = cmp.eq v2, v3\n  v6 = or v4, v5\n  maskstore v3, v6, v0 + 17 align 1\n  v9 = and v2, v6\n"));
+        }
+        let int = if lanes == 64 { "i64" } else { "i32" };
+        for (cc, c) in [("eq", 0), ("ne", 0), ("eq", -1), ("ne", -1)] {
+            let c = if c == 0 { 0 } else if lanes >= 32 { -1 } else { (1i64 << lanes) - 1 };
+            add(&ty, &format!("  v4 = cmp.sle v1, v3\n  v5 = movemask v4\n  v6 = iconst.{int} {c}\n  v7 = cmp.{cc} v5, v6\n  v8 = zext.i8 v7\n  v9 = splat.i8x16 v8\n"));
+        }
+        for o in ["add", "umax", "smin", "xor"] {
+            add(&ty, &count(&format!("  v4 = reduce.{o} v1\n  v5 = extract v2, {}\n  v6 = xor v4, v5\n  v9 = insert v3, v6, {}\n", lanes - 1, lanes / 2)));
+        }
+        let hex = |f: &dyn Fn(u32) -> u32| (0..lanes).map(|k| format!("{:02x}", f(k) % (2 * lanes))).collect::<String>();
+        let picks: [&dyn Fn(u32) -> u32; 6] = [&|k| k / 2 + k % 2 * lanes, &|k| lanes - 1 - k, &|k| k * 7 + 3, &|k| k + 1, &|k| if k % 3 == 0 { k } else { k + lanes }, &|k| k ^ 1];
+        for f in picks {
+            add(&ty, &format!("  v9 = shuffle v1, v2, x{}\n", hex(f)));
+        }
+    }
+    parse_module(&text).unwrap()
+}
+
+fn agree_on_every_cpu(m: &Module) {
+    let input: Vec<u8> = (0..160u32).map(|i| (i.wrapping_mul(0x9e37_79b1) >> 13) as u8).collect();
+    let mut expected: Option<(String, Vec<Vec<u8>>)> = None;
+    for cpu in runnable() {
+        let code = compile_all(m, cpu, 0);
+        let run = |i: u32| {
+            let mut mem = input.clone();
+            let result = run_code(m, &code, FuncId(i), &mut mem, Edge::Start);
+            assert!(matches!(result, dream_interp::diff::Native::Returned(0)), "{} @f{i}", cpu.name);
+            mem
+        };
+        let all: Vec<Vec<u8>> = (0..m.bodies.len() as u32).map(run).collect();
+        match &expected {
+            Some((name, e)) => assert_eq!(e.iter().zip(&all).position(|(a, b)| a != b), None, "{} and {name} differ on this function", cpu.name),
+            None => expected = Some((cpu.name.clone(), all)),
         }
     }
 }
 
 #[test]
+fn every_cpu_computes_the_same() {
+    agree_on_every_cpu(&wide_operations());
+    agree_on_every_cpu(&masked_operations());
+}
+
+#[test]
 fn no_cpu_gets_instructions_it_does_not_have() {
-    let mut modules: Vec<Module> = (0..60).map(|seed| generate(seed, &Config::default()).module).collect();
+    let narrow = Config { wide_vectors: false, ..Config::default() };
+    let mut modules: Vec<Module> = (0..60).map(|seed| generate(seed, &narrow).module).collect();
     modules.push(parse_module(include_str!("../examples/kernels/kernels.ir")).unwrap());
     modules.push(wide_operations());
     for name in Cpu::names(Arch::X64) {
@@ -88,6 +153,11 @@ fn no_cpu_gets_instructions_it_does_not_have() {
             assert_eq!(beyond.contains(&&"vpopcnt"), cpu.features.has(Feature::Vpopcntdq), "{name}");
         } else {
             assert!(beyond.is_empty(), "{name} {beyond:?}");
+        }
+        let wide: Vec<u8> = compile_all(&masked_operations(), cpu, 0).into_iter().flatten().flat_map(|c| c.bytes).collect();
+        let Some(text) = disassembly(&format!("{name}-wide"), &wide) else { continue };
+        for (what, feature) in ONLY_WITH {
+            assert!(cpu.features.has(feature) == text.contains(what), "{name} {what}");
         }
     }
 }

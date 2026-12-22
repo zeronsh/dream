@@ -98,7 +98,7 @@ fn run_mixed(cpu: &Cpu, m: &Module, f: FuncId, mem: &mut [u8], debug: &dyn Fn(Fu
     let edge = if size % 4 == 0 || !mem.len().is_multiple_of(MEM_ALIGN as usize) { Edge::Start } else { Edge::End };
     run_code(m, &compile_mixed(m, cpu, withheld(m), debug), f, mem, edge)
 }
-fn run_code(m: &Module, code: &[Option<Code>], f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
+pub fn run_code(m: &Module, code: &[Option<Code>], f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
     let jit = Jit::link(m, code);
     match between_guard_pages(mem, edge, |p| unsafe { jit.call(m, f, &[[p as u64, 0, 0, 0]], Some(LIMIT)) }) {
         Exit::Returned(v) => Native::Returned(v.first().map_or(0, |w| w[0] as i64)),
