@@ -1,6 +1,7 @@
 use crate::isel::*;
 use crate::magic;
 use crate::mir::*;
+use super::{MInst, Op};
 use dream_ir::*;
 use dream_x64::abi::Reg;
 use dream_x64::asm::{Alu, Cond, Shift, Un1, vop};

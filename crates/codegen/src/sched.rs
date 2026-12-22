@@ -1,28 +1,15 @@
 use crate::flow::Flow;
 use crate::live::Live;
+use crate::machine::Effects;
 use crate::mir::*;
 use crate::spill::Pressure;
-use crate::x64::timing::{Timer, latency};
+use crate::timing::Timer;
 use dream_cpu::Cpu;
 use dream_cpu::pipeline::{cycles_once, cycles_per_iteration};
 
-const LIMIT: [u32; 2] = [14, 16];
 const LARGEST_BLOCK: usize = 4096;
 const SINK_WINDOW: u32 = 48;
 const BALANCED_BLOCK: std::ops::RangeInclusive<usize> = 48..=1024;
-
-struct Effects {
-    reads: bool,
-    writes: bool,
-    barrier: bool,
-}
-fn effects(i: &MInst) -> Effects {
-    use Op::*;
-    let locked = matches!(i.op, Xchg | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | Mfence | SwitchStack | Syscall | Call | CallInd);
-    let writes = locked || i.has(MInst::WRITES) || matches!(i.op, Store | StoreImm | MAlu | MAluImm | VStore | RepMovs | RepStos);
-    let reads = locked || i.has(MInst::READS) || i.has(MInst::HAS_MEM) && i.op != Lea || matches!(i.op, RepMovs | Div1);
-    Effects { reads, writes, barrier: locked || i.has(MInst::EFFECT) || matches!(i.op, TrapIf | Args | Rdtsc | BlackBox | Prefetch) }
-}
 
 #[derive(Clone, Copy)]
 struct Unit {
@@ -30,20 +17,20 @@ struct Unit {
     to: u32,
 }
 
-struct Scheduler {
+struct Scheduler<M: Machine> {
     stamp: Vec<u32>,
     epoch: u32,
     def_unit: Vec<u32>,
-    out: Vec<MInst>,
+    out: Vec<MInst<M>>,
 }
 
-pub fn schedule(f: &mut MFunc, fl: &Flow, live: &Live, pressure: &Pressure, cpu: &Cpu) -> bool {
+pub fn schedule<M: Machine>(f: &mut MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressure, cpu: &Cpu) -> bool {
     let nv = f.vregs.len();
     let mut s = Scheduler { stamp: vec![0; nv], epoch: 0, def_unit: vec![u32::MAX; nv], out: vec![] };
     let mut changed = false;
     for b in f.blocks.ids() {
         let p = pressure.block[b.0 as usize];
-        let relieved = (p[0] > LIMIT[0] || p[1] > LIMIT[1]) && s.relieve(f, live, b, p);
+        let relieved = (p[0] > M::PRESSURE[0] || p[1] > M::PRESSURE[1]) && s.relieve(f, live, b, p);
         changed |= relieved;
         if !relieved && (fl.depth(b) > 0 || f.blocks[b].freq >= 0.9) {
             changed |= s.balance(f, live, b, p, cpu);
@@ -55,20 +42,20 @@ pub fn schedule(f: &mut MFunc, fl: &Flow, live: &Live, pressure: &Pressure, cpu:
     changed
 }
 
-fn live_out(f: &MFunc, live: &Live, b: MBlock, mut each: impl FnMut(VReg)) {
+fn live_out<M: Machine>(f: &MFunc<M>, live: &Live, b: MBlock, mut each: impl FnMut(VReg)) {
     for s in &f.succs[f.blocks[b].succs] {
         live.at(s.block).iter().for_each(|l| each(l.v));
         f.regs[s.args].iter().for_each(|a| each(*a));
     }
 }
 
-fn units(insts: &[MInst]) -> Vec<Unit> {
+fn units<M: Machine>(insts: &[MInst<M>]) -> Vec<Unit> {
     let mut out: Vec<Unit> = Vec::with_capacity(insts.len());
     for (i, ins) in insts.iter().enumerate() {
         let i = i as u32;
         let mut from = i;
-        if ins.reads_eflags() {
-            let producer = (0..i).rev().find(|&j| insts[j as usize].writes_eflags()).unwrap_or(0);
+        if ins.reads_flags() {
+            let producer = (0..i).rev().find(|&j| insts[j as usize].writes_flags()).unwrap_or(0);
             while let Some(u) = out.last().filter(|u| u.to > producer) {
                 from = u.from;
                 out.pop();
@@ -79,21 +66,20 @@ fn units(insts: &[MInst]) -> Vec<Unit> {
     out
 }
 
-impl Scheduler {
+impl<M: Machine> Scheduler<M> {
     fn next_epoch(&mut self) -> u32 {
         self.epoch += 1;
         self.epoch
     }
 
-    fn sink_steps(&mut self, f: &mut MFunc, live: &Live, b: MBlock) -> bool {
+    fn sink_steps(&mut self, f: &mut MFunc<M>, live: &Live, b: MBlock) -> bool {
         let range = f.blocks[b].insts.clone();
         let alive = self.next_epoch();
         live_out(f, live, b, |v| self.stamp[v.0 as usize] = alive);
         let mut changed = false;
         for i in range.clone().rev() {
             let ins = f.insts[i as usize];
-            let simple = matches!(ins.op, Op::AddImm) || ins.op == Op::Lea && ins.nuses == 1 && ins.msym == MSym::None;
-            if !simple || ins.has(MInst::FLAGS_USED) {
+            if !M::steps(&ins) || ins.has(MInst::<M>::FLAGS_USED) {
                 continue;
             }
             let (d, s) = (f.ops[ins.ops as usize].v, f.ops[ins.ops as usize + 1].v);
@@ -112,7 +98,7 @@ impl Scheduler {
                 if ops.iter().any(|o| o.v == s) {
                     last = Some(j);
                 }
-                flags = f.insts[j as usize + 1..range.end as usize].iter().find(|n| n.reads_eflags() || n.writes_eflags()).is_some_and(|n| n.reads_eflags());
+                flags = f.insts[j as usize + 1..range.end as usize].iter().find(|n| n.reads_flags() || n.writes_flags()).is_some_and(|n| n.reads_flags());
                 if last.is_some() && !flags {
                     target = j;
                     break;
@@ -128,7 +114,7 @@ impl Scheduler {
         changed
     }
 
-    fn graph(&mut self, f: &MFunc, insts: &[MInst], us: &[Unit]) -> (Vec<Vec<u32>>, Vec<u32>) {
+    fn graph(&mut self, f: &MFunc<M>, insts: &[MInst<M>], us: &[Unit]) -> (Vec<Vec<u32>>, Vec<u32>) {
         let n = us.len();
         let mut preds: Vec<Vec<u32>> = vec![vec![]; n];
         let mut waiting = vec![0u32; n];
@@ -145,7 +131,7 @@ impl Scheduler {
                 }
             };
             for ins in &insts[unit.from as usize..unit.to as usize] {
-                let x = effects(ins);
+                let x = M::effects(ins);
                 e = Effects { reads: e.reads | x.reads, writes: e.writes | x.writes, barrier: e.barrier | x.barrier || ins.is_term() };
                 let ops = f.opnds(ins);
                 for o in &ops[ins.ndefs as usize..] {
@@ -158,7 +144,7 @@ impl Scheduler {
                     self.def_unit[o.v.0 as usize] = me;
                 }
             }
-            if insts[0].op == Op::Args {
+            if insts[0].op == M::Op::ARGS {
                 on(0);
             }
             if e.reads || e.writes || e.barrier {
@@ -187,10 +173,10 @@ impl Scheduler {
         (preds, waiting)
     }
 
-    fn balance(&mut self, f: &mut MFunc, live: &Live, b: MBlock, before: [u32; 2], cpu: &Cpu) -> bool {
+    fn balance(&mut self, f: &mut MFunc<M>, live: &Live, b: MBlock, before: [u32; 2], cpu: &Cpu) -> bool {
         let range = f.blocks[b].insts.clone();
         let insts = &f.insts[range.start as usize..range.end as usize];
-        if !BALANCED_BLOCK.contains(&insts.len()) || insts.iter().any(|i| matches!(i.op, Op::Call | Op::CallInd | Op::Syscall)) {
+        if !BALANCED_BLOCK.contains(&insts.len()) || insts.iter().any(|i| i.op.is_call() || i.op == M::Op::SYSCALL) {
             return false;
         }
         let mut timer = Timer::new(f, cpu);
@@ -201,7 +187,7 @@ impl Scheduler {
         let n = us.len();
         let (preds, _) = self.graph(f, insts, &us);
         let inside = |u: usize| us[u].from as usize..us[u].to as usize;
-        let slow: Vec<u32> = (0..n).map(|u| insts[inside(u)].iter().map(|i| latency(i, cpu)).sum::<u32>().max(1)).collect();
+        let slow: Vec<u32> = (0..n).map(|u| insts[inside(u)].iter().map(|i| M::latency(i, cpu)).sum::<u32>().max(1)).collect();
         let mut height = slow.clone();
         let mut left = vec![0u32; n];
         let mut succs: Vec<Vec<u32>> = vec![vec![]; n];
@@ -224,7 +210,7 @@ impl Scheduler {
                 now[f.class(l) as usize] += 1;
             }
         }
-        let limit: [i32; 2] = std::array::from_fn(|c| LIMIT[c].max(before[c]) as i32);
+        let limit: [i32; 2] = std::array::from_fn(|c| M::PRESSURE[c].max(before[c]) as i32);
         let mut starts = vec![0u32; n];
         let mut ready: Vec<u32> = (0..n as u32).filter(|u| left[*u as usize] == 0).collect();
         let (mut order, mut cycle, mut room) = (Vec::with_capacity(insts.len()), 0u32, cpu.dispatch);
@@ -278,14 +264,14 @@ impl Scheduler {
         self.out.clear();
         self.out.extend(order.iter().map(|i| insts[*i as usize]));
         let after = self.peak(f, live, b, &order, range.start);
-        if (0..2).any(|c| after[c] > LIMIT[c].max(before[c])) || time(&body.reordered(&order)) > time(&body) {
+        if (0..2).any(|c| after[c] > M::PRESSURE[c].max(before[c])) || time(&body.reordered(&order)) > time(&body) {
             return false;
         }
         f.insts[range.start as usize..range.end as usize].copy_from_slice(&self.out);
         true
     }
 
-    fn peak(&mut self, f: &MFunc, live: &Live, b: MBlock, order: &[u32], first: u32) -> [u32; 2] {
+    fn peak(&mut self, f: &MFunc<M>, live: &Live, b: MBlock, order: &[u32], first: u32) -> [u32; 2] {
         let alive = self.next_epoch();
         let mut now = [0u32; 2];
         live_out(f, live, b, |v| {
@@ -302,7 +288,7 @@ impl Scheduler {
         max
     }
 
-    fn step_back(&mut self, f: &MFunc, ins: &MInst, alive: u32, now: &mut [u32; 2], max: &mut [u32; 2]) {
+    fn step_back(&mut self, f: &MFunc<M>, ins: &MInst<M>, alive: u32, now: &mut [u32; 2], max: &mut [u32; 2]) {
         let (d, uses) = f.opnds(ins).split_at(ins.ndefs as usize);
         let mut during = *now;
         for o in d {
@@ -325,7 +311,7 @@ impl Scheduler {
         }
     }
 
-    fn relieve(&mut self, f: &mut MFunc, live: &Live, b: MBlock, before: [u32; 2]) -> bool {
+    fn relieve(&mut self, f: &mut MFunc<M>, live: &Live, b: MBlock, before: [u32; 2]) -> bool {
         let range = f.blocks[b].insts.clone();
         let insts = &f.insts[range.start as usize..range.end as usize];
         if insts.len() < 4 || insts.len() > LARGEST_BLOCK {
@@ -346,7 +332,7 @@ impl Scheduler {
         let mut max = now;
         let mut ready = vec![n as u32 - 1];
         let mut order = Vec::with_capacity(n);
-        let tight = [before[0] > LIMIT[0], before[1] > LIMIT[1]];
+        let tight = [before[0] > M::PRESSURE[0], before[1] > M::PRESSURE[1]];
         let mut fresh: Vec<VReg> = vec![];
         while !ready.is_empty() {
             let mut best: Option<((i32, bool, i64), usize)> = None;
@@ -385,7 +371,7 @@ impl Scheduler {
                 }
             }
         }
-        let over = |p: [u32; 2]| p[0].saturating_sub(LIMIT[0]) + p[1].saturating_sub(LIMIT[1]);
+        let over = |p: [u32; 2]| p[0].saturating_sub(M::PRESSURE[0]) + p[1].saturating_sub(M::PRESSURE[1]);
         if over(max) >= over(before) {
             return false;
         }

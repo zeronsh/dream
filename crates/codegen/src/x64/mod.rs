@@ -4,3 +4,204 @@ mod scalar;
 mod shuffle;
 pub mod timing;
 pub mod vector;
+
+use crate::machine::{Effects, Machine, Operation, Reg, RegSet};
+use dream_cpu::{Cost, Cpu};
+use dream_x64::abi::{self, Reg as R};
+use dream_x64::asm::{Vop, vop};
+
+pub type MInst = crate::mir::MInst<X64>;
+pub type MFunc = crate::mir::MFunc<X64>;
+
+impl From<R> for Reg {
+    fn from(r: R) -> Reg {
+        Reg(r.0)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Op {
+    Copy,
+    Load,
+    Movzx,
+    Movsx,
+    Store,
+    StoreImm,
+    Lea,
+    Alu,
+    MAlu,
+    MAluImm,
+    AddImm,
+    Add,
+    Cmp,
+    CmpImm,
+    MCmp,
+    Test,
+    TestImm,
+    Imul,
+    ImulImm,
+    Mul1,
+    Div1,
+    ShiftImm,
+    ShiftCl,
+    Neg,
+    Not,
+    Bswap,
+    Popcnt,
+    Lzcnt,
+    Tzcnt,
+    BtImm,
+    Bt,
+    Bls,
+    Bmi3,
+    BmiShift,
+    Rorx,
+    Mulx,
+    Setcc,
+    Cmov,
+    V2,
+    V3,
+    V4,
+    VCmov,
+    Fma,
+    VShift,
+    VTernary,
+    VStore,
+    VCmp,
+    TrapIf,
+    Call,
+    CallInd,
+    TailCall,
+    TailCallInd,
+    Syscall,
+    Xchg,
+    Xadd,
+    CmpXchg,
+    LockAlu,
+    LockAluImm,
+    RmwLoop,
+    Mfence,
+    Prefetch,
+    Rdtsc,
+    RepMovs,
+    RepStos,
+    SwitchStack,
+    ThreadPtr,
+    BlackBox,
+    Args,
+    Jmp,
+    Jcc,
+    Table,
+    Ret,
+    Trap,
+    Unreachable,
+}
+
+impl Operation for Op {
+    const COPY: Op = Op::Copy;
+    const ARGS: Op = Op::Args;
+    const CALL: Op = Op::Call;
+    const CALL_IND: Op = Op::CallInd;
+    const TAIL_CALL: Op = Op::TailCall;
+    const TAIL_CALL_IND: Op = Op::TailCallInd;
+    const SYSCALL: Op = Op::Syscall;
+    const SWITCH_STACK: Op = Op::SwitchStack;
+    const JMP: Op = Op::Jmp;
+    const JCC: Op = Op::Jcc;
+    const TABLE: Op = Op::Table;
+    const RET: Op = Op::Ret;
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct X64;
+
+const fn regs<const N: usize>(rs: [R; N]) -> [Reg; N] {
+    let mut out = [Reg(0); N];
+    let mut i = 0;
+    while i < N {
+        out[i] = Reg(rs[i].0);
+        i += 1;
+    }
+    out
+}
+
+impl Machine for X64 {
+    type Op = Op;
+    type Vop = Vop;
+    const REGS: usize = 32;
+    const GPRS: RegSet = RegSet(0xffff);
+    const VECS: RegSet = RegSet(0xffff_0000);
+    const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.bits());
+    const CALLEE_SAVED: RegSet = RegSet(abi::CALLEE_SAVED.bits());
+    const CALLEE_ORDER: &'static [Reg] = &regs([R::RBX, R::RBP, R::R14, R::R12, R::R13, R::R15]);
+    const SAVE_ORDER: &'static [Reg] = &regs([R::RBX, R::RBP, R::R12, R::R13, R::R14, R::R15]);
+    const ORDER: &'static [u8] = &[0, 1, 2, 6, 7, 8, 9, 10, 11, 3, 5, 14, 12, 13, 15, 4, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31];
+    const CTX: Reg = Reg(abi::CTX.0);
+    const STACK: Reg = Reg(R::RSP.0);
+    const COPY_TEMP: Reg = Reg(R::v(15).0);
+    const PRESSURE: [u32; 2] = [14, 16];
+    fn name(r: Reg) -> String {
+        format!("{:?}", R(r.0))
+    }
+    fn reads_flags(i: &MInst) -> bool {
+        matches!(i.op, Op::TrapIf | Op::Setcc | Op::Cmov | Op::VCmov | Op::Jcc) || i.op == Op::Alu && matches!(i.sub, 2 | 3) || i.op == Op::Ret && i.sub == 3
+    }
+    fn writes_flags(i: &MInst) -> bool {
+        use Op::*;
+        match i.op {
+            Alu | MAlu | MAluImm | AddImm | Add | Cmp | CmpImm | MCmp | Test | TestImm | Imul | ImulImm | Mul1 | Div1 | ShiftImm | ShiftCl | Neg | Popcnt | Lzcnt | Tzcnt | BtImm | Bt | Bls | VCmp => true,
+            Call | CallInd | Syscall | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | RepMovs | RepStos | SwitchStack => true,
+            Bmi3 => i.vop == vop::ANDN,
+            BmiShift => matches!(i.vop, vop::BZHI | vop::BEXTR),
+            _ => false,
+        }
+    }
+    fn is_term(i: &MInst) -> bool {
+        matches!(i.op, Op::Jmp | Op::Jcc | Op::Table | Op::Ret | Op::Trap | Op::Unreachable | Op::TailCall | Op::TailCallInd)
+    }
+    fn only_compares(i: &MInst) -> bool {
+        matches!(i.op, Op::Cmp | Op::CmpImm | Op::MCmp | Op::Test | Op::TestImm | Op::Bt | Op::BtImm | Op::VCmp)
+    }
+    fn adds(i: &MInst) -> bool {
+        matches!(i.op, Op::Add | Op::AddImm)
+    }
+    fn steps(i: &MInst) -> bool {
+        i.op == Op::AddImm || i.op == Op::Lea && i.nuses == 1 && i.msym == crate::mir::MSym::None
+    }
+    fn clobbers(i: &MInst) -> RegSet {
+        match i.op {
+            Op::Syscall => RegSet::of(regs([R::RCX, R::R11])),
+            Op::SwitchStack => Self::CALLER_SAVED,
+            _ => RegSet::default(),
+        }
+    }
+    fn effects(i: &MInst) -> Effects {
+        use Op::*;
+        let locked = matches!(i.op, Xchg | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | Mfence | SwitchStack | Syscall | Call | CallInd);
+        let writes = locked || i.has(MInst::WRITES) || matches!(i.op, Store | StoreImm | MAlu | MAluImm | VStore | RepMovs | RepStos);
+        let reads = locked || i.has(MInst::READS) || i.has(MInst::HAS_MEM) && i.op != Lea || matches!(i.op, RepMovs | Div1);
+        Effects { reads, writes, barrier: locked || i.has(MInst::EFFECT) || matches!(i.op, TrapIf | Args | Rdtsc | BlackBox | Prefetch) }
+    }
+    fn cost(i: &MInst, cpu: &Cpu) -> Option<Cost> {
+        timing::cost(i, cpu)
+    }
+    fn load(i: &MInst, cpu: &Cpu) -> Option<(Cost, u32)> {
+        timing::load(i, cpu)
+    }
+    fn store(i: &MInst, cpu: &Cpu) -> Option<Cost> {
+        timing::store(i, cpu)
+    }
+    fn latency(i: &MInst, cpu: &Cpu) -> u32 {
+        timing::latency(i, cpu)
+    }
+    fn fuses(first: &MInst, second: &MInst, cpu: &Cpu) -> bool {
+        timing::fuses(first, second, cpu)
+    }
+    fn accesses_vector(i: &MInst) -> bool {
+        timing::is_vector_access(i)
+    }
+    fn accesses_memory(i: &MInst) -> bool {
+        i.has(MInst::HAS_MEM) && i.op != Op::Lea
+    }
+}

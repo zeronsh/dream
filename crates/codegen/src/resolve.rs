@@ -2,7 +2,6 @@ use crate::color::Coloring;
 use crate::live::Live;
 use crate::mir::*;
 use crate::spill::{MEM, Plan, StoreAt};
-use dream_x64::abi::{Reg, RegSet};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap};
 
@@ -45,8 +44,30 @@ impl Allocation {
     }
 }
 
-struct Resolver<'a> {
-    f: &'a MFunc,
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tie {
+    Same(usize),
+    Move(usize),
+    Exchange(usize),
+}
+pub fn tie<M: Machine>(ins: &MInst<M>, ops: &[Opnd], locs: &[Loc]) -> Tie {
+    let nd = ins.ndefs as usize;
+    let d = locs[0];
+    let mut first = None;
+    for k in 0..ins.nuses as usize {
+        if ops[0].arg >> k & 1 != 0 && locs[nd + k].is_reg() {
+            if locs[nd + k] == d {
+                return Tie::Same(k);
+            }
+            first = first.or(Some(k));
+        }
+    }
+    let k = first.expect("a tied operand must have a source in a register");
+    if locs[nd..].contains(&d) { Tie::Exchange(k) } else { Tie::Move(k) }
+}
+
+struct Resolver<'a, M: Machine> {
+    f: &'a MFunc<M>,
     p: &'a Plan,
     c: &'a Coloring,
     out: Allocation,
@@ -55,7 +76,7 @@ struct Resolver<'a> {
     temp: Option<u32>,
 }
 
-pub fn resolve(f: &MFunc, live: &Live, p: &Plan, c: &Coloring) -> Allocation {
+pub fn resolve<M: Machine>(f: &MFunc<M>, live: &Live, p: &Plan, c: &Coloring) -> Allocation {
     let mut r = Resolver { f, p, c, out: Allocation { used: c.used, ..Default::default() }, slot: vec![u32::MAX; f.vregs.len()], incoming: vec![u32::MAX; f.vregs.len()], temp: None };
     for &(v, o) in &f.in_homes {
         r.incoming[v.0 as usize] = o;
@@ -71,7 +92,7 @@ pub fn slot_bytes(b: u8) -> u8 {
     b.max(8).next_power_of_two()
 }
 
-impl Resolver<'_> {
+impl<M: Machine> Resolver<'_, M> {
     fn assign_slots(&mut self, live: &Live) {
         let nv = self.f.vregs.len();
         let mut hull = vec![(u32::MAX, 0u32); nv];
@@ -254,7 +275,7 @@ impl Resolver<'_> {
             for &(v, frag) in &self.p.exit[b.0 as usize] {
                 leaving[v.0 as usize] = (b, frag);
             }
-            let mut edges: Vec<(usize, u32, Vec<Step>)> = d.succs.range().map(|k| self.edge(b, k, &leaving)).collect();
+            let mut edges: Vec<(usize, u64, Vec<Step>)> = d.succs.range().map(|k| self.edge(b, k, &leaving)).collect();
             if d.succs.range().len() == 2 {
                 self.hoist(d, &mut edges, &mut hoisted);
             }
@@ -279,7 +300,7 @@ impl Resolver<'_> {
         }
     }
 
-    fn edge(&mut self, b: MBlock, k: usize, leaving: &[(MBlock, u32)]) -> (usize, u32, Vec<Step>) {
+    fn edge(&mut self, b: MBlock, k: usize, leaving: &[(MBlock, u32)]) -> (usize, u64, Vec<Step>) {
         let f = self.f;
         let s = f.succs.raw[k];
         let t = &f.blocks[s.block];
@@ -303,17 +324,17 @@ impl Resolver<'_> {
                 group.push(self.step(p, self.memory(p), locate(a)));
             }
         }
-        let needs = group.iter().fold(0, |m, s| if let Loc::Reg(r) = s.src { m | 1 << r.0 } else { m });
+        let needs = group.iter().fold(0, |m, s| if let Loc::Reg(r) = s.src { m | 1u64 << r.0 } else { m });
         let busy = self.c.occ[end as usize] | self.c.occ[start as usize];
         let from = self.out.steps.len();
         self.sequence(group, busy);
         (k, needs, self.out.steps.split_off(from))
     }
 
-    fn hoist(&self, d: &MBlockData, edges: &mut [(usize, u32, Vec<Step>)], out: &mut Vec<(u32, Vec<Step>)>) {
+    fn hoist(&self, d: &MBlockData, edges: &mut [(usize, u64, Vec<Step>)], out: &mut Vec<(u32, Vec<Step>)>) {
         let f = self.f;
         let branch = d.insts.end - 1;
-        if f.insts[branch as usize].op != Op::Jcc {
+        if f.insts[branch as usize].op != M::Op::JCC {
             return;
         }
         let mut moved = vec![];
@@ -341,16 +362,16 @@ impl Resolver<'_> {
         let first = d.insts.start;
         if branch > first && self.out.before.binary_search_by_key(&branch, |b| b.0).is_err() {
             let test = &f.insts[branch as usize - 1];
-            let touched = test.range().fold(0u32, |m, j| if let Loc::Reg(r) = self.out.loc[j] { m | 1 << r.0 } else { m });
+            let touched = test.range().fold(0u64, |m, j| if let Loc::Reg(r) = self.out.loc[j] { m | 1 << r.0 } else { m });
             let clash = moved.iter().any(|s| matches!(s.dst, Loc::Reg(r) if touched >> r.0 & 1 != 0) || s.swap);
-            if test.ndefs == 0 && matches!(test.op, Op::Cmp | Op::CmpImm | Op::MCmp | Op::Test | Op::TestImm | Op::Bt | Op::BtImm | Op::VCmp) && !clash {
+            if test.ndefs == 0 && M::only_compares(test) && !clash {
                 at = branch - 1;
             }
         }
         out.push((at, moved));
     }
 
-    fn sequence(&mut self, mut m: Vec<Step>, busy: u32) {
+    fn sequence(&mut self, mut m: Vec<Step>, busy: u64) {
         m.retain(|s| s.dst != s.src);
         while !m.is_empty() {
             let mut progress = false;
@@ -379,7 +400,7 @@ impl Resolver<'_> {
                 }
                 ok
             };
-            let free = self.p.avail.0 & !busy & 0xffff_0000;
+            let free = self.p.avail.inter(M::VECS).0 & !busy;
             if all_regs && (s.class == Class::Gpr || free == 0) {
                 self.out.steps.push(Step { swap: true, bytes: 32, ..s });
                 m.remove(0);

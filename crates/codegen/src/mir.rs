@@ -1,7 +1,7 @@
 use dream_base::{IndexVec, List, Pool, Span, newtype_index};
 use dream_ir::{FuncId, GlobalId, TrapCode};
-use dream_x64::abi::{Reg, RegSet};
-use dream_x64::asm::{Cond, Sz, Vop};
+
+pub use crate::machine::{Machine, Operation, Reg, RegSet};
 
 newtype_index!(pub struct VReg, "r");
 newtype_index!(pub struct MBlock, "m");
@@ -64,8 +64,8 @@ impl Opnd {
     pub fn reg(v: VReg) -> Opnd {
         Opnd { v, con: Con::Reg, arg: 0, flags: 0 }
     }
-    pub fn fixed(v: VReg, r: Reg) -> Opnd {
-        Opnd { v, con: Con::Fixed, arg: r.0, flags: 0 }
+    pub fn fixed(v: VReg, r: impl Into<Reg>) -> Opnd {
+        Opnd { v, con: Con::Fixed, arg: r.into().0, flags: 0 }
     }
     pub fn tied(v: VReg, candidates: u8) -> Opnd {
         Opnd { v, con: Con::Tied, arg: candidates, flags: 0 }
@@ -92,85 +92,6 @@ impl Opnd {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
-pub enum Op {
-    Copy,
-    Load,
-    Movzx,
-    Movsx,
-    Store,
-    StoreImm,
-    Lea,
-    Alu,
-    MAlu,
-    MAluImm,
-    AddImm,
-    Add,
-    Cmp,
-    CmpImm,
-    MCmp,
-    Test,
-    TestImm,
-    Imul,
-    ImulImm,
-    Mul1,
-    Div1,
-    ShiftImm,
-    ShiftCl,
-    Neg,
-    Not,
-    Bswap,
-    Popcnt,
-    Lzcnt,
-    Tzcnt,
-    BtImm,
-    Bt,
-    Bls,
-    Bmi3,
-    BmiShift,
-    Rorx,
-    Mulx,
-    Setcc,
-    Cmov,
-    V2,
-    V3,
-    V4,
-    VCmov,
-    Fma,
-    VShift,
-    VTernary,
-    VStore,
-    VCmp,
-    TrapIf,
-    Call,
-    CallInd,
-    TailCall,
-    TailCallInd,
-    Syscall,
-    Xchg,
-    Xadd,
-    CmpXchg,
-    LockAlu,
-    LockAluImm,
-    RmwLoop,
-    Mfence,
-    Prefetch,
-    Rdtsc,
-    RepMovs,
-    RepStos,
-    SwitchStack,
-    ThreadPtr,
-    BlackBox,
-    Args,
-    Jmp,
-    Jcc,
-    Table,
-    Ret,
-    Trap,
-    Unreachable,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(u8)]
 pub enum MSym {
     None,
     Slot,
@@ -181,8 +102,8 @@ pub enum MSym {
 pub const NO_OPND: u8 = 0xff;
 
 #[derive(Clone, Copy, Debug)]
-pub struct MInst {
-    pub op: Op,
+pub struct MInst<M: Machine> {
+    pub op: M::Op,
     pub size: u8,
     pub sub: u8,
     pub flags: u8,
@@ -196,10 +117,10 @@ pub struct MInst {
     pub mtarget: u32,
     pub disp: i32,
     pub imm: i32,
-    pub vop: Vop,
+    pub vop: M::Vop,
     pub at: u32,
 }
-impl MInst {
+impl<M: Machine> MInst<M> {
     pub const HAS_MEM: u8 = 1;
     pub const HAS_IMM: u8 = 2;
     pub const FLAGS_USED: u8 = 4;
@@ -207,7 +128,7 @@ impl MInst {
     pub const WRITES: u8 = 16;
     pub const EFFECT: u8 = 32;
 
-    pub fn new(op: Op, size: u8) -> MInst {
+    pub fn new(op: M::Op, size: u8) -> MInst<M> {
         MInst {
             op,
             size,
@@ -223,15 +144,12 @@ impl MInst {
             mtarget: 0,
             disp: 0,
             imm: 0,
-            vop: Vop(0),
+            vop: M::Vop::default(),
             at: u32::MAX,
         }
     }
     pub fn has(&self, f: u8) -> bool {
         self.flags & f != 0
-    }
-    pub fn sz(&self) -> Sz {
-        Sz::of_bytes(self.size as u32)
     }
     pub fn n(&self) -> usize {
         self.ndefs as usize + self.nuses as usize
@@ -239,21 +157,14 @@ impl MInst {
     pub fn range(&self) -> std::ops::Range<usize> {
         self.ops as usize..self.ops as usize + self.n()
     }
-    pub fn reads_eflags(&self) -> bool {
-        matches!(self.op, Op::TrapIf | Op::Setcc | Op::Cmov | Op::VCmov | Op::Jcc) || self.op == Op::Alu && matches!(self.sub, 2 | 3) || self.op == Op::Ret && self.sub == 3
+    pub fn reads_flags(&self) -> bool {
+        M::reads_flags(self)
     }
-    pub fn writes_eflags(&self) -> bool {
-        use Op::*;
-        match self.op {
-            Alu | MAlu | MAluImm | AddImm | Add | Cmp | CmpImm | MCmp | Test | TestImm | Imul | ImulImm | Mul1 | Div1 | ShiftImm | ShiftCl | Neg | Popcnt | Lzcnt | Tzcnt | BtImm | Bt | Bls | VCmp => true,
-            Call | CallInd | Syscall | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | RepMovs | RepStos | SwitchStack => true,
-            Bmi3 => self.vop == dream_x64::asm::vop::ANDN,
-            BmiShift => matches!(self.vop, dream_x64::asm::vop::BZHI | dream_x64::asm::vop::BEXTR),
-            _ => false,
-        }
+    pub fn writes_flags(&self) -> bool {
+        M::writes_flags(self)
     }
     pub fn is_term(&self) -> bool {
-        matches!(self.op, Op::Jmp | Op::Jcc | Op::Table | Op::Ret | Op::Trap | Op::Unreachable | Op::TailCall | Op::TailCallInd)
+        M::is_term(self)
     }
 }
 
@@ -265,9 +176,6 @@ pub mod cc {
     pub fn negate(c: u8) -> u8 {
         c ^ 1
     }
-}
-pub fn cond(c: u8) -> Cond {
-    Cond::ALL[c as usize]
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -294,8 +202,8 @@ pub struct CallInfo {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct MFunc {
-    pub insts: Vec<MInst>,
+pub struct MFunc<M: Machine> {
+    pub insts: Vec<MInst<M>>,
     pub ops: Vec<Opnd>,
     pub blocks: IndexVec<MBlock, MBlockData>,
     pub vregs: IndexVec<VReg, VData>,
@@ -313,7 +221,7 @@ pub struct MFunc {
     pub ctx: Option<VReg>,
     pub fallible: bool,
 }
-impl MFunc {
+impl<M: Machine> MFunc<M> {
     pub fn vreg(&mut self, class: Class, bytes: u8) -> VReg {
         self.vregs.push(VData { class, bytes, remat: u32::MAX })
     }
@@ -323,15 +231,10 @@ impl MFunc {
     pub fn remat(&self, v: VReg) -> Option<Remat> {
         self.remats.get(self.vregs[v].remat as usize).copied()
     }
-    pub fn opnds(&self, i: &MInst) -> &[Opnd] {
+    pub fn opnds(&self, i: &MInst<M>) -> &[Opnd] {
         &self.ops[i.range()]
     }
-    pub fn clobbers(&self, i: &MInst) -> RegSet {
-        match i.op {
-            Op::Call | Op::CallInd => self.calls[i.imm as usize].clobbers,
-            Op::Syscall => RegSet::of(&[Reg::RCX, Reg::R11]),
-            Op::SwitchStack => dream_x64::abi::CALLER_SAVED,
-            _ => RegSet::default(),
-        }
+    pub fn clobbers(&self, i: &MInst<M>) -> RegSet {
+        if i.op.is_call() { self.calls[i.imm as usize].clobbers } else { M::clobbers(i) }
     }
 }

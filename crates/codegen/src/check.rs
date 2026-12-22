@@ -1,20 +1,18 @@
-use crate::x64::emit::{Tie, tie};
 use crate::flow::Flow;
 use crate::mir::*;
-use crate::resolve::{Allocation, Loc, Step};
-use dream_x64::abi::{CALLEE_SAVED, Reg, RegSet};
+use crate::resolve::{Allocation, Loc, Step, Tie, tie};
 use std::collections::BTreeMap;
 
 type Names = Vec<u32>;
 type State = BTreeMap<Loc, Names>;
 const REMAT: u32 = 1 << 31;
 
-struct Checker<'a> {
-    f: &'a MFunc,
+struct Checker<'a, M: Machine> {
+    f: &'a MFunc<M>,
     a: &'a Allocation,
 }
 
-pub fn check(f: &MFunc, fl: &Flow, a: &Allocation, avail: RegSet) -> Result<(), String> {
+pub fn check<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, avail: RegSet) -> Result<(), String> {
     let c = Checker { f, a };
     let nb = f.blocks.len();
     let mut entry: Vec<Option<State>> = vec![None; nb];
@@ -74,7 +72,7 @@ pub fn check(f: &MFunc, fl: &Flow, a: &Allocation, avail: RegSet) -> Result<(), 
     Ok(())
 }
 
-impl Checker<'_> {
+impl<M: Machine> Checker<'_, M> {
     fn name(&self, v: VReg) -> u32 {
         let d = &self.f.vregs[v];
         if d.is_remat() { REMAT | d.remat } else { v.0 }
@@ -139,13 +137,13 @@ impl Checker<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn verify(&self, i: u32, ins: &MInst, ops: &[Opnd], locs: &[Loc], s: &State, clobbers: RegSet, avail: RegSet) -> Result<(), String> {
+    fn verify(&self, i: u32, ins: &MInst<M>, ops: &[Opnd], locs: &[Loc], s: &State, clobbers: RegSet, avail: RegSet) -> Result<(), String> {
         let nd = ins.ndefs as usize;
         let f = self.f;
-        let mut memory = ins.has(MInst::HAS_MEM) as u32;
+        let mut memory = ins.has(MInst::<M>::HAS_MEM) as u32;
         for (k, (o, l)) in ops.iter().zip(locs).enumerate() {
             if let Loc::Reg(r) = *l {
-                if r == Reg::RSP || r.is_vec() != (f.class(o.v) == Class::Vec) {
+                if r == M::STACK || M::VECS.has(r) != (f.class(o.v) == Class::Vec) {
                     return Err(format!("operand {k} of the wrong class in {l:?}"));
                 }
                 if o.con == Con::Fixed && o.preg() != r {
@@ -188,7 +186,7 @@ impl Checker<'_> {
                 return Err(format!("operand {} is clobbered while in use", u.v));
             }
         }
-        if clobbers.inter(CALLEE_SAVED).0 != 0 {
+        if !clobbers.inter(M::CALLEE_SAVED).is_empty() {
             return Err(format!("instruction {i} clobbers callee-saved registers"));
         }
         Ok(())

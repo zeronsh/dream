@@ -32,7 +32,7 @@ fn add(a: u32, b: u32) -> u32 {
 }
 
 impl Live {
-    pub fn compute(f: &MFunc, fl: &Flow) -> Live {
+    pub fn compute<M: Machine>(f: &MFunc<M>, fl: &Flow) -> Live {
         let nv = f.vregs.len();
         let nb = f.blocks.len();
         let mut def_block = vec![MBlock::NONE; nv];
@@ -140,7 +140,7 @@ impl Live {
         Live { start, list, def_block }
     }
 
-    pub fn distances(&mut self, f: &MFunc, fl: &Flow) {
+    pub fn distances<M: Machine>(&mut self, f: &MFunc<M>, fl: &Flow) {
         let nb = f.blocks.len();
         let mut scratch = vec![NEVER; f.vregs.len()];
         let mut local = vec![NEVER; self.list.len()];
@@ -157,11 +157,11 @@ impl Live {
                         touched.push(o.v);
                     }
                 }
-                let c = f.clobbers(ins).0;
-                if (c & 0xffff).count_ones() >= 8 {
+                let c = f.clobbers(ins);
+                if c.inter(M::GPRS).count() >= 8 {
                     calls[0] += CALL;
                 }
-                if c >> 16 == 0xffff {
+                if c.inter(M::VECS) == M::VECS {
                     calls[1] += CALL;
                 }
             }

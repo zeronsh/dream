@@ -1,10 +1,11 @@
 use crate::Ctx;
 use crate::mir::*;
+use crate::x64::{MFunc, MInst, Op};
 use dream_base::{BitSet, FxHashMap, IndexVec, List, Span};
 use dream_cpu::{Kind, Width};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::*;
-use dream_x64::abi::{self, Place, Reg};
+use dream_x64::abi::{self, Place};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Am {
@@ -1049,8 +1050,8 @@ impl<'a> Isel<'a> {
             }
         }
         let clobbers = match callee {
-            Callee::Func(id) => (self.cx.clobbers)(id),
-            Callee::Indirect(..) => abi::CALLER_SAVED,
+            Callee::Func(id) => RegSet((self.cx.clobbers)(id).bits()),
+            Callee::Indirect(..) => RegSet(abi::CALLER_SAVED.bits()),
         };
         self.out.calls.push(CallInfo { target: if let Callee::Func(id) = callee { Some(id) } else { None }, clobbers, });
         let imm = self.out.calls.len() as i32 - 1;
@@ -1155,7 +1156,7 @@ impl<'a> Isel<'a> {
                 }
                 Src::I(_) => unreachable!(),
             };
-            uses.push(Opnd::fixed(r, Reg::RAX));
+            uses.push(Opnd::fixed(r, abi::Reg::RAX));
         }
         self.push(i, &[], &uses);
     }

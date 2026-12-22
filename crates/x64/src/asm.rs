@@ -267,7 +267,7 @@ const fn op(pp: u32, map: u32, opcode: u32) -> u32 {
     opcode | map << 8 | pp << 10
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Vop(pub u32);
 impl Vop {
     const fn new(pp: u32, map: u32, w: u32, opcode: u32) -> Vop {

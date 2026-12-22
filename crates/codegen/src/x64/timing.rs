@@ -1,16 +1,7 @@
-use crate::flow::Flow;
+use super::{MInst, Op};
 use crate::mir::*;
-use dream_base::{FxHashMap, FxHashSet};
-use dream_cpu::pipeline::{Body, NO_CELL, cycles_per_iteration};
 use dream_cpu::{Cost, Cpu, Feature, Features, FlagSetter, Kind, Width};
 use dream_x64::asm::{Alu, Cond, Shift, Un1, VShift, Vop, vop::*};
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LoopEstimate {
-    pub block: u32,
-    pub cycles: f64,
-    pub instructions: u32,
-}
 
 pub const USED: Features = Features::V3.union(Features::of(&[Feature::Avx512f, Feature::Avx512dq, Feature::Avx512bw, Feature::Avx512vl, Feature::Vpopcntdq, Feature::Bitalg]));
 
@@ -157,7 +148,7 @@ pub fn kind(i: &MInst) -> Option<Kind> {
 pub fn width(i: &MInst) -> Width {
     Width::of_bytes(i.size as u32)
 }
-fn is_vector_access(i: &MInst) -> bool {
+pub fn is_vector_access(i: &MInst) -> bool {
     matches!(i.op, Op::V2 | Op::V3 | Op::V4 | Op::Fma | Op::VStore | Op::VCmp)
 }
 pub fn cost(i: &MInst, cpu: &Cpu) -> Option<Cost> {
@@ -197,128 +188,4 @@ fn setter(i: &MInst) -> Option<FlagSetter> {
 pub fn fuses(first: &MInst, second: &MInst, cpu: &Cpu) -> bool {
     let plain = matches!(second.op, Op::Jcc | Op::TrapIf) && second.sub < 16 && second.sub & 14 != Cond::P as u8;
     plain && setter(first).is_some_and(|s| cpu.fuses(s)) && !(first.has(MInst::HAS_MEM) && first.has(MInst::HAS_IMM))
-}
-
-pub struct Timer<'a> {
-    pub f: &'a MFunc,
-    pub cpu: &'a Cpu,
-    names: Vec<u32>,
-    used: Vec<VReg>,
-}
-
-impl<'a> Timer<'a> {
-    pub fn new(f: &'a MFunc, cpu: &'a Cpu) -> Timer<'a> {
-        Timer { f, cpu, names: vec![], used: vec![] }
-    }
-    fn name(&mut self, v: VReg) -> u32 {
-        if self.names.is_empty() {
-            self.names = vec![0; self.f.vregs.len()];
-        }
-        let n = &mut self.names[v.0 as usize];
-        if *n == 0 {
-            self.used.push(v);
-            *n = self.used.len() as u32;
-        }
-        *n
-    }
-
-    pub fn body(&mut self, insts: &[MInst], carried: &[(VReg, VReg)]) -> Body {
-        const FLAGS: u32 = 0;
-        let mut b = Body::default();
-        let defined: FxHashSet<VReg> = insts.iter().flat_map(|i| &self.f.opnds(i)[..i.ndefs as usize]).map(|o| o.v).chain(carried.iter().map(|c| c.0)).collect();
-        let mut last: FxHashMap<VReg, usize> = FxHashMap::default();
-        for (n, i) in insts.iter().enumerate() {
-            let ops = self.f.opnds(i);
-            for o in &ops[..i.ndefs as usize] {
-                last.insert(o.v, n);
-            }
-            for o in &ops[i.ndefs as usize..] {
-                last.insert(o.v, n);
-            }
-        }
-        let ends = |v: VReg, at: usize| last.get(&v) == Some(&at) && !self.f.vregs[v].is_remat() && !carried.iter().any(|c| c.1 == v) && defined.contains(&v);
-        let copied: Vec<bool> = insts
-            .iter()
-            .enumerate()
-            .map(|(n, i)| {
-                let ops = self.f.opnds(i);
-                let nd = i.ndefs as usize;
-                nd > 0 && ops[0].con == Con::Tied && !(0..i.nuses as usize).any(|k| ops[0].arg >> k & 1 != 0 && ends(ops[nd + k].v, n))
-            })
-            .collect();
-        let mut cells: Vec<(VReg, VReg, i32, u8, u32, MSym)> = vec![];
-        for (n, i) in insts.iter().enumerate() {
-            let ops = self.f.opnds(i);
-            let nd = i.ndefs as usize;
-            let (mut address, mut reads, mut writes) = (vec![], vec![], vec![]);
-            for (k, o) in ops.iter().enumerate() {
-                let remat = self.f.vregs[o.v].is_remat();
-                if k < nd {
-                    writes.push(self.name(o.v));
-                } else if !remat {
-                    let name = self.name(o.v);
-                    if k == i.mbase as usize || k == i.mindex as usize { address.push(name) } else { reads.push(name) }
-                }
-            }
-            if i.reads_eflags() {
-                reads.push(FLAGS);
-            }
-            if i.writes_eflags() {
-                writes.push(FLAGS);
-            }
-            let fused = n > 0 && fuses(&insts[n - 1], i, self.cpu);
-            let leads = insts.get(n + 1).is_some_and(|next| fuses(i, next, self.cpu));
-            let (execute, load, store) = (cost(i, self.cpu), load(i, self.cpu), store(i, self.cpu));
-            let indexed = i.mindex != NO_OPND && self.cpu.unlaminates_indexed && load.is_some() && execute.is_some_and(|c| !c.uses().is_empty());
-            let own = execute.map_or(1, |c| c.slots as u32);
-            let memory = if store.is_some() && load.is_some() { self.cpu.rmw_slots } else { indexed as u32 };
-            let slots = if fused { 0 } else { own.max(1) + memory + copied[n] as u32 };
-            let execute = if leads { execute.map(|c| self.cpu.cost(Kind::Move, Width::B16).delayed(c.latency)) } else { execute };
-            b.push(execute, load, store, slots, &address, &reads, &writes);
-            b.ops.last_mut().unwrap().vector = ops.iter().any(|o| self.f.class(o.v) == Class::Vec);
-            if i.has(MInst::HAS_MEM) && i.op != Op::Lea {
-                let place = |k: u8| if k == NO_OPND { VReg::NONE } else { ops[k as usize].v };
-                let key = (place(i.mbase), place(i.mindex), i.disp, i.mscale, i.mtarget, i.msym);
-                let cell = cells.iter().position(|c| *c == key).unwrap_or_else(|| {
-                    cells.push(key);
-                    cells.len() - 1
-                });
-                let op = b.ops.last_mut().unwrap();
-                op.cell = cell as u32;
-                op.forward = self.cpu.store_forward[is_vector_access(i) as usize];
-            }
-        }
-        for (cell, key) in cells.iter().enumerate() {
-            let moves = [key.0, key.1].iter().any(|v| carried.iter().any(|c| c.0 == *v) || insts.iter().any(|i| self.f.opnds(i)[..i.ndefs as usize].iter().any(|o| o.v == *v)));
-            if moves {
-                b.ops.iter_mut().filter(|o| o.cell == cell as u32).for_each(|o| o.cell = NO_CELL);
-            }
-        }
-        b.cells = cells.len() as u32;
-        b.carried = carried.iter().filter(|c| !self.f.vregs[c.1].is_remat()).map(|c| (self.name(c.0), self.name(c.1))).collect();
-        b.names = self.used.len() as u32 + 1;
-        self.used.drain(..).for_each(|v| self.names[v.0 as usize] = 0);
-        b
-    }
-
-    pub fn loop_body(&mut self, block: MBlock) -> Option<Vec<(VReg, VReg)>> {
-        let d = &self.f.blocks[block];
-        let back = self.f.succs[d.succs].iter().find(|s| s.block == block)?;
-        Some(self.f.regs[d.params].iter().copied().zip(self.f.regs[back.args].iter().copied()).collect())
-    }
-}
-
-pub fn estimate(f: &MFunc, fl: &Flow, cpu: &Cpu) -> Vec<LoopEstimate> {
-    let mut t = Timer::new(f, cpu);
-    let mut out = vec![];
-    for l in &fl.loops {
-        if l.start != l.end {
-            continue;
-        }
-        let Some(carried) = t.loop_body(MBlock(l.start)) else { continue };
-        let insts = &f.insts[f.blocks[MBlock(l.start)].insts.start as usize..f.blocks[MBlock(l.start)].insts.end as usize];
-        let body = t.body(insts, &carried);
-        out.push(LoopEstimate { block: l.start, cycles: cycles_per_iteration(cpu, &body), instructions: insts.len() as u32 });
-    }
-    out
 }

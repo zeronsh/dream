@@ -1,6 +1,7 @@
 use crate::isel::*;
 use crate::x64::scalar::part_bytes_exact;
 use crate::mir::*;
+use super::{MInst, Op};
 use crate::x64::timing::feature;
 use dream_cpu::Feature;
 use dream_ir::*;

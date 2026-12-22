@@ -1,10 +1,6 @@
-use crate::x64::emit::{Tie, tie};
 use crate::mir::*;
-use crate::resolve::{Allocation, Loc, Step};
-use dream_x64::abi::{CALLEE_SAVED, Reg, RegSet};
+use crate::resolve::{Allocation, Loc, Step, Tie, tie};
 
-pub const SAVE_ORDER: [Reg; 6] = [Reg::RBX, Reg::RBP, Reg::R12, Reg::R13, Reg::R14, Reg::R15];
-pub const COPY_TEMP: Reg = Reg::v(15);
 const TAIL_LIMIT: usize = 8;
 
 pub struct Frame {
@@ -19,20 +15,16 @@ pub struct Needs {
     pub edges: Vec<bool>,
 }
 
-pub fn is_short_tail(f: &MFunc, b: MBlock) -> bool {
+pub fn is_short_tail<M: Machine>(f: &MFunc<M>, b: MBlock) -> bool {
     let d = &f.blocks[b];
     d.succs.is_empty() && d.insts.len() <= TAIL_LIMIT
 }
 
-fn enters_callee(op: Op) -> bool {
-    matches!(op, Op::Call | Op::CallInd | Op::SwitchStack)
-}
-
-pub fn quiet_blocks(f: &MFunc) -> Option<Vec<bool>> {
+pub fn quiet_blocks<M: Machine>(f: &MFunc<M>) -> Option<Vec<bool>> {
     let mut quiet = vec![true; f.blocks.len()];
     let mut work = vec![];
     for (b, d) in f.blocks.iter_enumerated() {
-        if f.insts[d.insts.start as usize..d.insts.end as usize].iter().any(|i| enters_callee(i.op) || i.msym == MSym::Slot) {
+        if f.insts[d.insts.start as usize..d.insts.end as usize].iter().any(|i| i.op.enters_callee() || i.msym == MSym::Slot) {
             quiet[b.0 as usize] = false;
             work.push(b);
         }
@@ -51,9 +43,9 @@ pub fn quiet_blocks(f: &MFunc) -> Option<Vec<bool>> {
     quiet[0].then_some(quiet)
 }
 
-fn writes(f: &MFunc, a: &Allocation, ins: &MInst) -> RegSet {
+fn writes<M: Machine>(f: &MFunc<M>, a: &Allocation, ins: &MInst<M>) -> RegSet {
     let mut w = RegSet::default();
-    if ins.op == Op::Args {
+    if ins.op == M::Op::ARGS {
         return w;
     }
     let mut add = |l: Loc| {
@@ -69,16 +61,16 @@ fn writes(f: &MFunc, a: &Allocation, ins: &MInst) -> RegSet {
     {
         add(a.loc[r.start + ins.ndefs as usize + k]);
     }
-    if matches!(ins.op, Op::TailCall | Op::TailCallInd) {
+    if ins.op.is_tail_call() {
         if ins.disp > 0 {
-            add(Loc::Reg(COPY_TEMP));
+            add(Loc::Reg(M::COPY_TEMP));
         }
         w = w.union(f.calls[ins.imm as usize].clobbers);
     }
     w.union(f.clobbers(ins))
 }
 
-fn framed(f: &MFunc, l: Loc) -> bool {
+fn framed<M: Machine>(f: &MFunc<M>, l: Loc) -> bool {
     match l {
         Loc::Spill(_) => true,
         Loc::Remat(k) => matches!(f.remats[k as usize], Remat::Slot(..)),
@@ -86,7 +78,7 @@ fn framed(f: &MFunc, l: Loc) -> bool {
     }
 }
 
-fn step_demands(f: &MFunc, steps: &[Step], written: &mut RegSet) -> bool {
+fn step_demands<M: Machine>(f: &MFunc<M>, steps: &[Step], written: &mut RegSet) -> bool {
     let mut need = false;
     let mut w = RegSet::default();
     for s in steps {
@@ -98,10 +90,10 @@ fn step_demands(f: &MFunc, steps: &[Step], written: &mut RegSet) -> bool {
         }
     }
     *written = written.union(w);
-    need || w.inter(CALLEE_SAVED).0 != 0
+    need || w.inter(M::CALLEE_SAVED).0 != 0
 }
 
-pub fn demands(f: &MFunc, a: &Allocation) -> (RegSet, Needs) {
+pub fn demands<M: Machine>(f: &MFunc<M>, a: &Allocation) -> (RegSet, Needs) {
     let mut written = RegSet::default();
     let mut blocks = Vec::with_capacity(f.blocks.len());
     let mut at = 0;
@@ -115,7 +107,7 @@ pub fn demands(f: &MFunc, a: &Allocation) -> (RegSet, Needs) {
         for ins in &f.insts[d.insts.start as usize..d.insts.end as usize] {
             let w = writes(f, a, ins);
             written = written.union(w);
-            need |= enters_callee(ins.op) || matches!(ins.msym, MSym::Slot | MSym::Out) || w.inter(CALLEE_SAVED).0 != 0 || a.loc[ins.range()].iter().any(|l| framed(f, *l));
+            need |= ins.op.enters_callee() || matches!(ins.msym, MSym::Slot | MSym::Out) || w.inter(M::CALLEE_SAVED).0 != 0 || a.loc[ins.range()].iter().any(|l| framed(f, *l));
         }
         blocks.push(need);
     }
@@ -124,14 +116,14 @@ pub fn demands(f: &MFunc, a: &Allocation) -> (RegSet, Needs) {
 }
 
 impl Frame {
-    pub fn plan(f: &MFunc, a: &Allocation, written: RegSet) -> Frame {
+    pub fn plan<M: Machine>(f: &MFunc<M>, a: &Allocation, written: RegSet) -> Frame {
         let mut used = vec![false; f.slots.len()];
         let mut calls = false;
         for i in &f.insts {
             if i.msym == MSym::Slot {
                 used[i.mtarget as usize] = true;
             }
-            calls |= enters_callee(i.op);
+            calls |= i.op.enters_callee();
         }
         let mut remat = |l: Loc| {
             if let Loc::Remat(k) = l
@@ -166,7 +158,7 @@ impl Frame {
                 at += size + (1u32 << log2).max(16) - 16;
             }
         }
-        let saved: Vec<Reg> = SAVE_ORDER.into_iter().filter(|r| written.inter(CALLEE_SAVED).has(*r)).collect();
+        let saved: Vec<Reg> = M::SAVE_ORDER.iter().copied().filter(|r| written.inter(M::CALLEE_SAVED).has(*r)).collect();
         let mut size = at.next_multiple_of(8);
         if align == 16 && (size + 8 * saved.len() as u32) % 16 != 8 {
             size += 8;

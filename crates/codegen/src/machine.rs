@@ -1,0 +1,112 @@
+use crate::mir::MInst;
+use dream_cpu::{Cost, Cpu};
+use std::fmt::Debug;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
+pub struct Reg(pub u8);
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Hash)]
+pub struct RegSet(pub u64);
+impl RegSet {
+    pub const fn of<const N: usize>(rs: [Reg; N]) -> RegSet {
+        let mut b = 0;
+        let mut i = 0;
+        while i < N {
+            b |= 1 << rs[i].0;
+            i += 1;
+        }
+        RegSet(b)
+    }
+    pub const fn has(self, r: Reg) -> bool {
+        self.0 >> r.0 & 1 != 0
+    }
+    pub fn add(&mut self, r: Reg) {
+        self.0 |= 1 << r.0
+    }
+    pub const fn union(self, o: RegSet) -> RegSet {
+        RegSet(self.0 | o.0)
+    }
+    pub const fn minus(self, o: RegSet) -> RegSet {
+        RegSet(self.0 & !o.0)
+    }
+    pub const fn inter(self, o: RegSet) -> RegSet {
+        RegSet(self.0 & o.0)
+    }
+    pub const fn count(self) -> u32 {
+        self.0.count_ones()
+    }
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+    pub fn iter(self) -> impl Iterator<Item = Reg> {
+        let mut left = self.0;
+        std::iter::from_fn(move || {
+            let r = Reg(left.trailing_zeros() as u8);
+            left &= left.wrapping_sub(1);
+            (r.0 < 64).then_some(r)
+        })
+    }
+}
+
+pub trait Operation: Copy + PartialEq + Debug + 'static {
+    const COPY: Self;
+    const ARGS: Self;
+    const CALL: Self;
+    const CALL_IND: Self;
+    const TAIL_CALL: Self;
+    const TAIL_CALL_IND: Self;
+    const SYSCALL: Self;
+    const SWITCH_STACK: Self;
+    const JMP: Self;
+    const JCC: Self;
+    const TABLE: Self;
+    const RET: Self;
+    fn is_call(self) -> bool {
+        self == Self::CALL || self == Self::CALL_IND
+    }
+    fn is_tail_call(self) -> bool {
+        self == Self::TAIL_CALL || self == Self::TAIL_CALL_IND
+    }
+    fn enters_callee(self) -> bool {
+        self.is_call() || self == Self::SWITCH_STACK
+    }
+}
+
+pub struct Effects {
+    pub reads: bool,
+    pub writes: bool,
+    pub barrier: bool,
+}
+
+pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
+    type Op: Operation;
+    type Vop: Copy + PartialEq + Debug + Default;
+    const REGS: usize;
+    const GPRS: RegSet;
+    const VECS: RegSet;
+    const CALLER_SAVED: RegSet;
+    const CALLEE_SAVED: RegSet;
+    const CALLEE_ORDER: &'static [Reg];
+    const SAVE_ORDER: &'static [Reg];
+    const ORDER: &'static [u8];
+    const CTX: Reg;
+    const STACK: Reg;
+    const COPY_TEMP: Reg;
+    const PRESSURE: [u32; 2];
+    fn name(r: Reg) -> String;
+    fn reads_flags(i: &MInst<Self>) -> bool;
+    fn writes_flags(i: &MInst<Self>) -> bool;
+    fn is_term(i: &MInst<Self>) -> bool;
+    fn only_compares(i: &MInst<Self>) -> bool;
+    fn adds(i: &MInst<Self>) -> bool;
+    fn steps(i: &MInst<Self>) -> bool;
+    fn clobbers(i: &MInst<Self>) -> RegSet;
+    fn effects(i: &MInst<Self>) -> Effects;
+    fn cost(i: &MInst<Self>, cpu: &Cpu) -> Option<Cost>;
+    fn load(i: &MInst<Self>, cpu: &Cpu) -> Option<(Cost, u32)>;
+    fn store(i: &MInst<Self>, cpu: &Cpu) -> Option<Cost>;
+    fn latency(i: &MInst<Self>, cpu: &Cpu) -> u32;
+    fn fuses(first: &MInst<Self>, second: &MInst<Self>, cpu: &Cpu) -> bool;
+    fn accesses_vector(i: &MInst<Self>) -> bool;
+    fn accesses_memory(i: &MInst<Self>) -> bool;
+}

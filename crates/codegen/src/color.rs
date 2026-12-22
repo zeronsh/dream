@@ -2,7 +2,6 @@ use crate::flow::{Flow, NO_LOOP};
 use crate::frame::quiet_blocks;
 use crate::mir::*;
 use crate::spill::{Frag, MEM, Plan};
-use dream_x64::abi::{CALLEE_SAVED, Reg, RegSet};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug)]
@@ -17,7 +16,7 @@ pub struct Piece {
 pub struct Coloring {
     pub reg: Vec<u8>,
     pub pieces: Vec<Piece>,
-    pub occ: Vec<u32>,
+    pub occ: Vec<u64>,
     pub used: RegSet,
 }
 pub const SPLIT: u8 = 0xff;
@@ -26,7 +25,7 @@ const UNSET: u8 = 0xfe;
 impl Coloring {
     pub fn at(&self, frag: u32, point: u32) -> Reg {
         let r = self.reg[frag as usize];
-        if r < 32 {
+        if r < UNSET {
             return Reg(r);
         }
         let i = self.pieces.partition_point(|p| (p.frag, p.end) <= (frag, point));
@@ -95,8 +94,8 @@ impl<T: Copy + Default> Groups<T> {
     }
 }
 
-struct Colorer<'a> {
-    f: &'a MFunc,
+struct Colorer<'a, M: Machine> {
+    f: &'a MFunc<M>,
     fl: &'a Flow,
     p: &'a Plan,
     out: Coloring,
@@ -113,15 +112,15 @@ struct Colorer<'a> {
 struct Resident {
     frag: u32,
     reg: u8,
-    calm: u32,
-    allowed: u32,
+    calm: u64,
+    allowed: u64,
     spots: u8,
 }
 
 fn seat(here: &[Resident], stay: bool) -> Option<Vec<u8>> {
-    fn go(here: &[Resident], k: usize, taken: [u32; 2], stay: bool, left: &mut u32, out: &mut Vec<u8>) -> bool {
+    fn go(here: &[Resident], k: usize, taken: [u64; 2], stay: bool, left: &mut u32, out: &mut Vec<u8>) -> bool {
         let Some(r) = here.get(k) else { return true };
-        let old = if r.reg == UNSET { 0 } else { 1u32 << r.reg };
+        let old = if r.reg == UNSET { 0 } else { 1u64 << r.reg };
         let mut free = r.allowed & !(0..2).filter(|s| r.spots >> s & 1 != 0).fold(0, |m, s| m | taken[s]);
         if stay && old & r.allowed != 0 {
             free &= old;
@@ -154,8 +153,10 @@ fn find(p: &mut [u32], mut x: u32) -> u32 {
 
 const ROUNDS: usize = 4;
 const SEARCH: u32 = 4096;
+const MOST_REGS: usize = 64;
+type Score = [f32; MOST_REGS];
 
-pub fn color(f: &MFunc, fl: &Flow, p: &Plan) -> Option<Coloring> {
+pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan) -> Option<Coloring> {
     let n = p.frags.len();
     let mut c = Colorer {
         f,
@@ -167,7 +168,7 @@ pub fn color(f: &MFunc, fl: &Flow, p: &Plan) -> Option<Coloring> {
         fixed: vec![],
         links: Groups::default(),
         hot: vec![0.0; n],
-        quiet: if p.avail.inter(CALLEE_SAVED).0 == 0 { None } else { quiet_blocks(f) },
+        quiet: if p.avail.inter(M::CALLEE_SAVED).is_empty() { None } else { quiet_blocks(f) },
         rank: vec![],
         stuck: vec![],
     };
@@ -181,7 +182,7 @@ pub fn color(f: &MFunc, fl: &Flow, p: &Plan) -> Option<Coloring> {
     Some(c.out)
 }
 
-impl Colorer<'_> {
+impl<M: Machine> Colorer<'_, M> {
     fn frag(&self, i: u32) -> &Frag {
         &self.p.frags[i as usize]
     }
@@ -224,11 +225,11 @@ impl Colorer<'_> {
                         }
                     }
                 }
-                if matches!(ins.op, Op::Copy | Op::Add | Op::AddImm) && nd == 1 {
+                if nd == 1 && (ins.op == M::Op::COPY || M::adds(ins)) {
                     for j in 0..ins.nuses as usize {
                         let u = self.p.op_frag[base + 1 + j];
                         if u != MEM && ops[0].con == Con::Reg {
-                            aff.push(Affinity { a: u, b: self.p.op_frag[base], weight: if ins.op == Op::Copy { w } else { w * 0.3 }, firm: ins.op == Op::Copy });
+                            aff.push(Affinity { a: u, b: self.p.op_frag[base], weight: if ins.op == M::Op::COPY { w } else { w * 0.3 }, firm: ins.op == M::Op::COPY });
                         }
                     }
                 }
@@ -382,7 +383,7 @@ impl Colorer<'_> {
         let mut fixed_of: Vec<(u32, u32)> = fixed.clone().map(|k| (self.fixed[k].frag, k as u32)).filter(|x| x.0 != MEM).collect();
         fixed_of.sort_unstable();
         let fixed_in = |frags: &[u32]| -> Vec<u32> { frags.iter().flat_map(|&i| fixed_of[fixed_of.partition_point(|x| x.0 < i)..].iter().take_while(move |x| x.0 == i)).map(|x| x.1).collect() };
-        let clobbering: Vec<(u32, u32)> = insts.clone().map(|i| (2 * i, f.clobbers(&f.insts[i as usize]).0)).filter(|c| c.1 != 0).collect();
+        let clobbering: Vec<(u32, u64)> = insts.clone().map(|i| (2 * i, f.clobbers(&f.insts[i as usize]).0)).filter(|c| c.1 != 0).collect();
         let homes: Vec<u32> = (first..last)
             .map(|i| {
                 let x = &p.frags[i as usize];
@@ -403,7 +404,7 @@ impl Colorer<'_> {
             for g in groups {
                 let fx = fixed_in(&g);
                 let old = before[(g[0] - first) as usize];
-                let same = old < 32 && g.iter().all(|i| before[(i - first) as usize] == old);
+                let same = old < UNSET && g.iter().all(|i| before[(i - first) as usize] == old);
                 if same && self.free_mask(&g, &fx) >> old & 1 != 0 {
                     self.settle(&g, Reg(old));
                 } else if !self.place(&g, &fx) {
@@ -458,7 +459,7 @@ impl Colorer<'_> {
                 for spot in (0..2).filter(|s| r.spots >> s & 1 != 0) {
                     let point = 2 * i + spot;
                     let own = self.fixed[from..at].iter().filter(|x| x.frag == r.frag && (x.point..x.point + x.points as u32).contains(&point));
-                    r.allowed &= !(self.out.occ[point as usize] & !own.fold(0, |m, x| m | 1 << x.reg));
+                    r.allowed &= !(self.out.occ[point as usize] & !own.fold(0, |m, x| m | 1u64 << x.reg));
                 }
             }
             here.sort_by_key(|r| (r.allowed.count_ones(), r.frag));
@@ -495,11 +496,11 @@ impl Colorer<'_> {
 
     fn busy_at(&mut self, point: u32, points: u8, reg: u8) {
         for q in point..point + points as u32 {
-            self.out.occ[q as usize] |= 1 << reg;
+            self.out.occ[q as usize] |= 1u64 << reg;
         }
     }
 
-    fn busy(&self, a: u32, b: u32) -> u32 {
+    fn busy(&self, a: u32, b: u32) -> u64 {
         self.out.occ[a as usize..b as usize].iter().fold(0, |m, o| m | o)
     }
     fn occupy(&mut self, a: u32, b: u32, r: Reg) {
@@ -520,7 +521,7 @@ impl Colorer<'_> {
                 let i = frags.partition_point(|&j| self.frag(j).end <= q);
                 let other = frags.get(i).is_some_and(|&j| self.frag(j).start <= q && self.frag(j).v != v);
                 if !other {
-                    let bit = 1u32 << x.reg;
+                    let bit = 1u64 << x.reg;
                     if on {
                         self.out.occ[q as usize] &= !bit;
                     } else {
@@ -531,12 +532,12 @@ impl Colorer<'_> {
         }
     }
 
-    fn class_mask(&self, frag: u32) -> u32 {
+    fn class_mask(&self, frag: u32) -> u64 {
         let c = self.f.class(self.frag(frag).v);
-        self.p.avail.0 & if c == Class::Gpr { 0xffff } else { 0xffff_0000 }
+        self.p.avail.inter(if c == Class::Gpr { M::GPRS } else { M::VECS }).0
     }
 
-    fn free_mask(&mut self, frags: &[u32], fixed: &[u32]) -> u32 {
+    fn free_mask(&mut self, frags: &[u32], fixed: &[u32]) -> u64 {
         self.exempt(frags, fixed, true);
         let mut m = 0;
         let want = self.class_mask(frags[0]);
@@ -559,25 +560,24 @@ impl Colorer<'_> {
         for &i in frags {
             for &(j, w) in self.links.at(i) {
                 let r = self.out.reg[j as usize];
-                if r < 32 {
+                if r < UNSET {
                     each(r, w);
                 }
             }
         }
         if frags.first().is_some_and(|&i| Some(self.frag(i).v) == self.f.ctx) {
-            each(Reg::R15.0, 3.0);
+            each(M::CTX.0, 3.0);
         }
     }
 
-    fn best(&self, score: &[f32; 32], free: u32) -> Reg {
-        const ORDER: [u8; 32] = [0, 1, 2, 6, 7, 8, 9, 10, 11, 3, 5, 14, 12, 13, 15, 4, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31];
+    fn best(&self, score: &Score, free: u64) -> Reg {
         let mut best = (f32::NEG_INFINITY, Reg(0));
-        for r in ORDER {
+        for &r in M::ORDER {
             if free >> r & 1 == 0 {
                 continue;
             }
             let mut s = score[r as usize];
-            if CALLEE_SAVED.has(Reg(r)) {
+            if M::CALLEE_SAVED.has(Reg(r)) {
                 s -= if self.out.used.has(Reg(r)) { 0.001 } else { 2.0 };
             }
             if s > best.0 {
@@ -587,8 +587,8 @@ impl Colorer<'_> {
         best.1
     }
 
-    fn choose(&self, frags: &[u32], fixed: &[u32], free: u32) -> Reg {
-        let mut score = [0.0f32; 32];
+    fn choose(&self, frags: &[u32], fixed: &[u32], free: u64) -> Reg {
+        let mut score: Score = [0.0; MOST_REGS];
         self.wishes(frags, fixed, |r, w| score[r as usize] += w);
         self.best(&score, free)
     }
@@ -599,7 +599,7 @@ impl Colorer<'_> {
             return false;
         }
         let r = self.choose(frags, fixed, free);
-        if CALLEE_SAVED.has(r) && self.leave_quiet_blocks(frags, fixed, free) {
+        if M::CALLEE_SAVED.has(r) && self.leave_quiet_blocks(frags, fixed, free) {
             return true;
         }
         self.settle(frags, r);
@@ -614,14 +614,14 @@ impl Colorer<'_> {
         }
     }
 
-    fn leave_quiet_blocks(&mut self, frags: &[u32], fixed: &[u32], free: u32) -> bool {
+    fn leave_quiet_blocks(&mut self, frags: &[u32], fixed: &[u32], free: u64) -> bool {
         let Some(quiet) = &self.quiet else { return false };
         let (calm, rest): (Vec<u32>, Vec<u32>) = frags.iter().partition(|&&i| quiet[self.frag(i).block.0 as usize]);
         if calm.is_empty() || rest.is_empty() || self.frag(frags[0]).v == self.f.ctx.unwrap_or(VReg::NONE) {
             return false;
         }
         let calm_fixed = self.fixed_in(&calm, fixed);
-        let scratch = self.free_mask(&calm, &calm_fixed) & !CALLEE_SAVED.0;
+        let scratch = self.free_mask(&calm, &calm_fixed) & !M::CALLEE_SAVED.0;
         if scratch == 0 {
             return false;
         }
@@ -664,7 +664,7 @@ impl Colorer<'_> {
     }
 
     fn spread(&mut self, frags: &[u32], fixed: &[u32]) {
-        let mut left: Vec<(u32, u32, Vec<u32>)> = frags
+        let mut left: Vec<(u32, u64, Vec<u32>)> = frags
             .iter()
             .map(|&i| {
                 let fx = self.fixed_in(&[i], fixed);
@@ -672,12 +672,12 @@ impl Colorer<'_> {
             })
             .collect();
         while !left.is_empty() {
-            let mut score = [0.0f32; 32];
+            let mut score: Score = [0.0; MOST_REGS];
             let mut any = 0;
             for (i, free, fx) in &left {
                 any |= free;
                 let own = self.f.blocks[self.frag(*i).block].freq;
-                (0..32).filter(|r| free >> r & 1 != 0).for_each(|r| score[r] += own);
+                (0..M::REGS).filter(|r| free >> r & 1 != 0).for_each(|r| score[r] += own);
                 self.wishes(&[*i], fx, |r, w| if free >> r & 1 != 0 { score[r as usize] += w });
             }
             if any == 0 {

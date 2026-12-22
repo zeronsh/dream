@@ -7,12 +7,14 @@ mod frame;
 mod isel;
 mod layout;
 mod live;
+mod machine;
 mod magic;
 mod mir;
 mod resolve;
 mod rodata;
 mod sched;
 mod spill;
+mod timing;
 mod x64;
 
 pub use expand::expand;
@@ -23,9 +25,10 @@ use dream_x64::abi::{CALLER_SAVED, RegSet};
 use dream_x64::asm::Asm;
 use dream_x64::obj::Code;
 use std::cell::RefCell;
-use x64::{emit, timing};
+use machine::Machine;
+use x64::{MFunc, X64, emit, timing::USED};
 
-pub use x64::timing::LoopEstimate;
+pub use timing::LoopEstimate;
 
 pub struct Ctx<'a> {
     pub clobbers: &'a (dyn Fn(FuncId) -> RegSet + Sync),
@@ -53,7 +56,7 @@ pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
 }
 
 struct Selected {
-    f: mir::MFunc,
+    f: MFunc,
     fl: flow::Flow,
     live: live::Live,
     pressure: spill::Pressure,
@@ -73,7 +76,7 @@ fn select(m: &Module, f: &Function, cx: &Ctx) -> Selected {
 }
 
 pub fn features_used(cpu: &Cpu) -> Features {
-    cpu.features.minus(cpu.features.minus(timing::USED))
+    cpu.features.minus(cpu.features.minus(USED))
 }
 
 pub fn estimate_loops(m: &Module, f: &Function, cx: &Ctx) -> Vec<LoopEstimate> {
@@ -81,14 +84,15 @@ pub fn estimate_loops(m: &Module, f: &Function, cx: &Ctx) -> Vec<LoopEstimate> {
     timing::estimate(&s.f, &s.fl, cx.cpu)
 }
 
-fn allocate(f: &mir::MFunc, fl: &flow::Flow, live: &live::Live, pressure: &spill::Pressure, wanted: usize, cx: &Ctx) -> Result<resolve::Allocation, String> {
+fn allocate(f: &MFunc, fl: &flow::Flow, live: &live::Live, pressure: &spill::Pressure, wanted: usize, cx: &Ctx) -> Result<resolve::Allocation, String> {
+    let most = X64::CALLEE_ORDER.len();
     let first = (wanted, cx.withheld_registers);
     let mut attempts = vec![first];
-    attempts.extend((0..=SHRINK_LIMIT).map(|s| (6, s)).filter(|a| *a != first));
+    attempts.extend((0..=SHRINK_LIMIT).map(|s| (most, s)).filter(|a| *a != first));
     for (saved, shrink) in attempts {
-        let avail = spill::available(saved, f.ctx.is_some());
+        let avail = spill::available::<X64>(saved, f.ctx.is_some());
         let Some(plan) = spill::plan(f, fl, live, pressure, avail, [shrink, shrink]) else { continue };
-        if (saved, shrink) == first && saved < 6 && plan.worth_more_registers(f, 6 - saved) {
+        if (saved, shrink) == first && saved < most && plan.worth_more_registers(f, most - saved) {
             continue;
         }
         let Some(colors) = color::color(f, fl, &plan) else { continue };

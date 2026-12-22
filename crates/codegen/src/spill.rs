@@ -1,10 +1,8 @@
 use crate::flow::Flow;
 use crate::live::{CALL, LOOP_EXIT, Live, NEVER};
 use crate::mir::*;
-use dream_x64::abi::{CALLEE_SAVED, CALLER_SAVED, Reg, RegSet};
 
 pub const MEM: u32 = u32::MAX;
-pub const CALLEE_ORDER: [Reg; 6] = [Reg::RBX, Reg::RBP, Reg::R14, Reg::R12, Reg::R13, Reg::R15];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Frag {
@@ -36,7 +34,7 @@ pub struct Plan {
 const PUSH_AND_POP: f32 = 2.0;
 
 impl Plan {
-    pub fn worth_more_registers(&self, f: &MFunc, left: usize) -> bool {
+    pub fn worth_more_registers<M: Machine>(&self, f: &MFunc<M>, left: usize) -> bool {
         let held = |v: VReg| f.class(v) == Class::Gpr && !f.vregs[v].is_remat();
         let reloads: f32 = self.reloads.iter().map(|r| &self.frags[*r as usize]).filter(|r| held(r.v)).map(|r| f.blocks[r.block].freq).sum();
         let spilled = f.vregs.ids().filter(|v| self.spilled[v.0 as usize] && held(*v)).count();
@@ -49,12 +47,11 @@ pub struct Pressure {
     calls: Vec<(f32, u32)>,
 }
 
-const GPR_MASK: u32 = 0xffff;
-fn class_mask(c: usize) -> u32 {
-    if c == 0 { GPR_MASK } else { !GPR_MASK }
+fn class_mask<M: Machine>(c: usize) -> u64 {
+    if c == 0 { M::GPRS.0 } else { M::VECS.0 }
 }
 
-pub fn pressure(f: &MFunc, live: &Live) -> Pressure {
+pub fn pressure<M: Machine>(f: &MFunc<M>, live: &Live) -> Pressure {
     let mut stamp = vec![0u32; f.vregs.len()];
     let mut p = Pressure { block: vec![[0; 2]; f.blocks.len()], calls: vec![] };
     let mut epoch = 0;
@@ -96,8 +93,8 @@ pub fn pressure(f: &MFunc, live: &Live) -> Pressure {
                     late[c] += 1;
                 }
             }
-            if matches!(ins.op, Op::Call | Op::CallInd) {
-                let kept = (CALLER_SAVED.minus(f.clobbers(ins)).0 & GPR_MASK).count_ones();
+            if ins.op.is_call() {
+                let kept = M::CALLER_SAVED.minus(f.clobbers(ins)).inter(M::GPRS).count();
                 p.calls.push((d.freq, n[0].saturating_sub(kept)));
             }
             for o in uses {
@@ -112,36 +109,37 @@ pub fn pressure(f: &MFunc, live: &Live) -> Pressure {
     p
 }
 
-pub fn callee_saved_wanted(f: &MFunc, p: &Pressure) -> usize {
-    let mut weight = [0.0f32; 7];
+pub fn callee_saved_wanted<M: Machine>(f: &MFunc<M>, p: &Pressure) -> usize {
+    let most = M::CALLEE_ORDER.len();
+    let mut weight = [0.0f32; 12];
     for &(freq, across) in &p.calls {
-        weight[across.min(6) as usize] += freq;
+        weight[across.min(most as u32) as usize] += freq;
     }
     let mut sum = 0.0;
     let mut n = 0;
-    for k in (1..7).rev() {
+    for k in (1..=most).rev() {
         sum += weight[k];
         if sum >= 0.99 {
             n = k;
             break;
         }
     }
-    let base = (CALLER_SAVED.0 & GPR_MASK).count_ones();
+    let base = M::CALLER_SAVED.inter(M::GPRS).count();
     for (b, m) in f.blocks.iter().zip(&p.block) {
         if b.freq >= 0.3 {
-            n = n.max(m[0].saturating_sub(base).min(6) as usize);
+            n = n.max(m[0].saturating_sub(base).min(most as u32) as usize);
         }
     }
     n
 }
 
-pub fn available(callee_saved: usize, ctx: bool) -> RegSet {
-    let mut s = RegSet(CALLER_SAVED.0);
-    for r in &CALLEE_ORDER[..callee_saved] {
+pub fn available<M: Machine>(callee_saved: usize, ctx: bool) -> RegSet {
+    let mut s = M::CALLER_SAVED;
+    for r in &M::CALLEE_ORDER[..callee_saved] {
         s.add(*r);
     }
     if ctx {
-        s.add(Reg::R15);
+        s.add(M::CTX);
     }
     s
 }
@@ -157,8 +155,8 @@ const USED: u8 = 1;
 const USED_LATE: u8 = 2;
 const BORN_FIXED: u8 = 4;
 
-struct Spiller<'a> {
-    f: &'a MFunc,
+struct Spiller<'a, M: Machine> {
+    f: &'a MFunc<M>,
     fl: &'a Flow,
     live: &'a Live,
     plan: Plan,
@@ -173,7 +171,7 @@ struct Spiller<'a> {
     touched: [bool; 2],
 }
 
-pub fn plan(f: &MFunc, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSet, shrink: [u32; 2]) -> Option<Plan> {
+pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSet, shrink: [u32; 2]) -> Option<Plan> {
     let nb = f.blocks.len();
     let nv = f.vregs.len();
     let mut in_home = vec![false; nv];
@@ -182,7 +180,7 @@ pub fn plan(f: &MFunc, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSe
         in_home[v.0 as usize] = true;
         spilled[v.0 as usize] = true;
     }
-    let k = [(avail.0 & GPR_MASK).count_ones() - shrink[0], (avail.0 >> 16).count_ones() - shrink[1]];
+    let k = [avail.inter(M::GPRS).count() - shrink[0], avail.inter(M::VECS).count() - shrink[1]];
     let mut s = Spiller {
         f,
         fl,
@@ -222,7 +220,7 @@ pub fn plan(f: &MFunc, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSe
     Some(s.plan)
 }
 
-impl Spiller<'_> {
+impl<M: Machine> Spiller<'_, M> {
     fn is_remat(&self, v: VReg) -> bool {
         self.f.vregs[v].is_remat()
     }
@@ -317,7 +315,7 @@ impl Spiller<'_> {
                 let through_n = live.iter().filter(|l| l.dist >= LOOP_EXIT && !self.is_remat(l.v) && f.class(l.v) as usize == c).count();
                 cands[c].sort_by_key(|x| (x.2, x.0, x.1));
                 through[c].sort();
-                let survivors = if c == 0 { (self.plan.avail.0 & CALLEE_SAVED.0).count_ones() as usize } else { 0 };
+                let survivors = if c == 0 { self.plan.avail.inter(M::CALLEE_SAVED).count() as usize } else { 0 };
                 let mut after_call = 0;
                 let peak = (lm[c] as usize).saturating_sub(through_n);
                 let mut remats = 0;
@@ -488,9 +486,9 @@ impl Spiller<'_> {
         let base = ins.ops as usize;
         let ops = f.opnds(ins);
         let nd = ins.ndefs as usize;
-        let mut fixed_early = 0u32;
+        let mut fixed_early = 0u64;
         let mut fixed_late = f.clobbers(ins).0;
-        let mut passing = 0u32;
+        let mut passing = 0u64;
         let mut early = [0u32; 2];
         let mut late = [0u32; 2];
         for o in &ops[..nd] {
@@ -516,7 +514,7 @@ impl Spiller<'_> {
         }
         let mut dying = [false; 2];
         let mut any_fixed = false;
-        let mut can_fold = !ins.has(MInst::HAS_MEM);
+        let mut can_fold = !ins.has(MInst::<M>::HAS_MEM);
         for k in nd..ops.len() {
             let o = ops[k];
             let c = f.class(o.v) as usize;
@@ -566,7 +564,7 @@ impl Spiller<'_> {
         }
         let avail = self.plan.avail.0;
         for c in 0..2 {
-            let fixed = (fixed_early & avail & class_mask(c)).count_ones();
+            let fixed = (fixed_early & avail & class_mask::<M>(c)).count_ones();
             while self.w[c].len() as u32 + fixed + early[c] > self.k[c] {
                 let n = self.w[c].iter().filter(|h| h.used & (USED | USED_LATE) != 0 || h.next != NEVER).count() as u32;
                 if n + fixed + early[c] <= self.k[c] {
@@ -599,7 +597,7 @@ impl Spiller<'_> {
                     j += 1;
                 }
             }
-            let forbidden = (fixed_late & avail & class_mask(c)).count_ones();
+            let forbidden = (fixed_late & avail & class_mask::<M>(c)).count_ones();
             loop {
                 let last = if any_fixed { ops.len() } else { nd };
                 for (k, o) in ops[..last].iter().enumerate().skip(nd).filter(|(_, o)| o.con == Con::Fixed && f.class(o.v) as usize == c) {
@@ -608,7 +606,7 @@ impl Spiller<'_> {
                         passing |= 1 << o.arg;
                     }
                 }
-                let through = ((fixed_late | passing) & avail & class_mask(c)).count_ones();
+                let through = ((fixed_late | passing) & avail & class_mask::<M>(c)).count_ones();
                 let room = self.k[c].saturating_sub(through.max(forbidden + late[c] + dying_late));
                 if self.w[c].len() as u32 <= room {
                     break;

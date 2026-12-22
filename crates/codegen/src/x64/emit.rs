@@ -1,12 +1,13 @@
 use crate::flow::Flow;
-use crate::frame::{self, COPY_TEMP, Frame, SAVE_ORDER};
+use super::{MFunc, MInst, Op, X64};
+use crate::frame::{self, Frame};
 use crate::layout::{FrameState, Layout, NONE, Node, Terminal, layout};
-use crate::mir::*;
-use crate::resolve::{Allocation, Loc, Step};
+use crate::mir::{Class, ConstLoad, MSym, Machine, NO_OPND, Remat, cc};
+use crate::resolve::{Allocation, Loc, Step, Tie, tie};
 use crate::x64::timing::{USED, feature};
 use dream_cpu::{Cpu, Feature};
 use dream_ir::{FuncId, GlobalId, Sym};
-use dream_x64::abi::{CALLER_SAVED, Reg};
+use dream_x64::abi::Reg;
 use dream_x64::asm::{self, Alu, Asm, Bls, Cond, L, Label, Mem, Rm, Shift, Sz, Un1, Vop, vop};
 use dream_x64::obj::{Code, RelocTarget};
 
@@ -14,33 +15,19 @@ const ALU: [Alu; 8] = [Alu::Add, Alu::Or, Alu::Adc, Alu::Sbb, Alu::And, Alu::Sub
 const SHIFT: [Shift; 8] = [Shift::Rol, Shift::Ror, Shift::Rcl, Shift::Rcr, Shift::Shl, Shift::Shr, Shift::Shl, Shift::Sar];
 const BLS: [Bls; 4] = [Bls::R, Bls::R, Bls::Msk, Bls::I];
 
+const COPY_TEMP: Reg = Reg(X64::COPY_TEMP.0);
+
+fn cond(c: u8) -> Cond {
+    Cond::ALL[c as usize]
+}
 fn un1(k: u8) -> Un1 {
     [Un1::Not, Un1::Neg, Un1::Mul, Un1::Imul, Un1::Div, Un1::Idiv][k as usize - 2]
 }
+fn size(i: &MInst) -> Sz {
+    Sz::of_bytes(i.size as u32)
+}
 fn vlen(bytes: u8) -> L {
     if bytes > 16 { L::Y } else { L::X }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tie {
-    Same(usize),
-    Move(usize),
-    Exchange(usize),
-}
-pub fn tie(ins: &MInst, ops: &[Opnd], locs: &[Loc]) -> Tie {
-    let nd = ins.ndefs as usize;
-    let d = locs[0];
-    let mut first = None;
-    for k in 0..ins.nuses as usize {
-        if ops[0].arg >> k & 1 != 0 && locs[nd + k].is_reg() {
-            if locs[nd + k] == d {
-                return Tie::Same(k);
-            }
-            first = first.or(Some(k));
-        }
-    }
-    let k = first.expect("a tied operand must have a source in a register");
-    if locs[nd..].contains(&d) { Tie::Exchange(k) } else { Tie::Move(k) }
 }
 
 struct Emitter<'a> {
@@ -96,7 +83,7 @@ pub fn emit(f: &MFunc, fl: &Flow, a: &Allocation, cpu: &Cpu, asm: &mut Asm) -> C
     c.slots = slots;
     c.callees = callees;
     c.has_indirect_calls = indirect;
-    c.clobbers = written.inter(CALLER_SAVED).bits();
+    c.clobbers = written.inter(X64::CALLER_SAVED).0;
     c
 }
 
@@ -163,7 +150,7 @@ impl Emitter<'_> {
 
     fn prologue(&mut self) {
         for k in 0..self.frame.saved.len() {
-            self.asm.push(self.frame.saved[k]);
+            self.asm.push(Reg(self.frame.saved[k].0));
         }
         if self.frame.size > 0 {
             self.asm.alu_imm(Alu::Sub, Sz::Q, Reg::RSP, self.frame.size as i32);
@@ -184,7 +171,7 @@ impl Emitter<'_> {
             }
         }
         for k in (0..self.frame.saved.len()).rev() {
-            self.asm.pop(self.frame.saved[k]);
+            self.asm.pop(Reg(self.frame.saved[k].0));
         }
         n > 0 && !keep_flags
     }
@@ -209,6 +196,7 @@ impl Emitter<'_> {
         for s in steps {
             if s.swap {
                 let (Loc::Reg(a), Loc::Reg(b)) = (s.dst, s.src) else { unreachable!() };
+                let (a, b) = (Reg(a.0), Reg(b.0));
                 if s.class == Class::Gpr {
                     self.asm.xchg(Sz::Q, a, b);
                 } else {
@@ -219,8 +207,9 @@ impl Emitter<'_> {
                 continue;
             }
             match (s.dst, s.src) {
-                (Loc::Reg(d), Loc::Remat(k)) => self.materialize(d, k, s.bytes, flags_live),
+                (Loc::Reg(d), Loc::Remat(k)) => self.materialize(Reg(d.0), k, s.bytes, flags_live),
                 (Loc::Reg(d), Loc::Reg(a)) => {
+                    let (d, a) = (Reg(d.0), Reg(a.0));
                     if s.class == Class::Gpr {
                         self.asm.mov(Sz::Q, d, a)
                     } else {
@@ -229,9 +218,10 @@ impl Emitter<'_> {
                 }
                 (Loc::Reg(d), m) => {
                     let m = self.slot_mem(m);
-                    self.fill(d, m, s.bytes, s.class);
+                    self.fill(Reg(d.0), m, s.bytes, s.class);
                 }
                 (m, Loc::Reg(a)) => {
+                    let a = Reg(a.0);
                     let m = self.slot_mem(m);
                     if s.class == Class::Gpr {
                         self.asm.mov_store(Sz::Q, m, a);
@@ -346,7 +336,7 @@ impl Emitter<'_> {
                 let ins = &f.insts[i as usize];
                 while at < a.before.len() && a.before[at].0 == i {
                     let (_, from, to) = a.before[at];
-                    self.steps(&a.steps[from as usize..to as usize], ins.reads_eflags());
+                    self.steps(&a.steps[from as usize..to as usize], ins.reads_flags());
                     at += 1;
                 }
                 if ins.at != u32::MAX {
@@ -368,14 +358,17 @@ impl Emitter<'_> {
                     self.asm.jmp(self.label(t));
                 }
             }
-            Terminal::Branch(c, t, e) => self.branch(c, t, e, next),
+            Terminal::Branch(t, e) => {
+                let d = &f.blocks[node.block.unwrap()];
+                self.branch(f.insts[d.insts.end as usize - 1].sub, t, e, next)
+            }
             Terminal::Table => {
                 let d = &f.blocks[node.block.unwrap()];
                 let ins = &f.insts[d.insts.end as usize - 1];
                 let Loc::Reg(x) = a.loc[ins.ops as usize] else { unreachable!() };
                 let targets: Vec<Label> = d.succs.range().map(|s| self.label(lay.target[s])).collect();
                 let off = self.asm.jump_table(targets);
-                self.asm.jmp_rm(Mem::index(x, 8, 0).linked_rodata(off));
+                self.asm.jmp_rm(Mem::index(Reg(x.0), 8, 0).linked_rodata(off));
             }
         }
     }
@@ -412,13 +405,13 @@ impl Emitter<'_> {
 
     fn r(&self, k: usize) -> Reg {
         match self.loc[k] {
-            Loc::Reg(r) => r,
+            Loc::Reg(r) => Reg(r.0),
             l => panic!("operand {k} is in {l:?}, not in a register"),
         }
     }
     fn operand(&self, k: usize) -> Rm {
         match self.loc[k] {
-            Loc::Reg(r) => Rm::R(r),
+            Loc::Reg(r) => Rm::R(Reg(r.0)),
             l => Rm::M(self.slot_mem(l)),
         }
     }
@@ -494,7 +487,7 @@ impl Emitter<'_> {
         if n <= self.loc.len() {
             self.loc[..n].copy_from_slice(&self.a.loc[r]);
         }
-        let sz = i.sz();
+        let sz = size(i);
         let ops = self.f.opnds(i);
         let l = vlen(i.size);
         let evex = i.op == Op::VShift && asm::VShift::ALL.iter().any(|s| *s as u8 == i.sub && s.is_evex());
@@ -771,17 +764,17 @@ impl Emitter<'_> {
             RepMovs => self.asm.rep_movs(sz),
             RepStos => self.asm.rep_stos(sz),
             SwitchStack => {
-                self.pushed = self.pushed.max(1 + SAVE_ORDER.len() as u32);
+                self.pushed = self.pushed.max(1 + X64::SAVE_ORDER.len() as u32);
                 let resume = self.asm.label();
                 self.asm.lea(Sz::Q, Reg::RAX, Mem::label(resume));
                 self.asm.push(Reg::RAX);
-                for r in SAVE_ORDER {
-                    self.asm.push(r);
+                for r in X64::SAVE_ORDER {
+                    self.asm.push(Reg(r.0));
                 }
                 self.asm.mov_store(Sz::Q, Mem::base(Reg::RSI, 0), Reg::RSP);
                 self.asm.mov(Sz::Q, Reg::RSP, Reg::RDX);
-                for r in SAVE_ORDER.into_iter().rev() {
-                    self.asm.pop(r);
+                for r in X64::SAVE_ORDER.iter().rev() {
+                    self.asm.pop(Reg(r.0));
                 }
                 self.asm.pop(Reg::RCX);
                 self.asm.mov(Sz::Q, Reg::RAX, Reg::RDI);
@@ -835,7 +828,7 @@ impl Emitter<'_> {
     fn lea(&mut self, i: &MInst) {
         let d = self.r(0);
         let m = self.mem(i);
-        let sz = i.sz();
+        let sz = size(i);
         if i.msym == MSym::Global && i.mbase == NO_OPND && i.mindex == NO_OPND {
             return self.asm.mov_addr(d, RelocTarget::Sym(Sym::Global(GlobalId(i.mtarget))), i.disp as i64);
         }

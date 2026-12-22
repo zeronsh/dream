@@ -52,7 +52,7 @@ impl Flow {
         a == b
     }
 
-    pub fn compute(f: &mut MFunc) -> Flow {
+    pub fn compute<M: Machine>(f: &mut MFunc<M>) -> Flow {
         let n = f.blocks.len();
         let mut fl = Flow { pred_start: vec![0; n + 1], idom: IndexVec::from_elem(MBlock::NONE, n), loop_of: IndexVec::from_elem(NO_LOOP, n), ..Default::default() };
         for b in f.blocks.iter() {
@@ -125,7 +125,7 @@ impl Flow {
         }
     }
 
-    fn frequencies(&self, f: &mut MFunc) {
+    fn frequencies<M: Machine>(&self, f: &mut MFunc<M>) {
         const MAX_TRIPS: f32 = 64.0;
         let n = f.blocks.len();
         let mut factor = vec![1.0f32; n];

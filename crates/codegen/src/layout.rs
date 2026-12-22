@@ -9,7 +9,7 @@ use std::collections::BinaryHeap;
 pub enum Terminal {
     None,
     Jump(u32),
-    Branch(u8, u32, u32),
+    Branch(u32, u32),
     Table,
 }
 
@@ -43,7 +43,7 @@ const ALIGN_FREQUENCY: f32 = 2.0;
 const WRAP_FREQUENCY: f32 = 0.95;
 const BACK_EDGE_BONUS: f32 = 1.5;
 
-pub fn layout(f: &MFunc, fl: &Flow, a: &Allocation, needs: &Needs) -> Layout {
+pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs) -> Layout {
     let nb = f.blocks.len();
     let mut nodes: Vec<Node> = f.blocks.iter_enumerated().map(|(b, d)| Node { block: Some(b), enter: None, leave: None, term: Terminal::None, align: false, repeats: NONE, frame: FrameState::Built, freq: d.freq }).collect();
     let mut target: Vec<u32> = f.succs.raw.iter().map(|s| s.block.0).collect();
@@ -70,7 +70,7 @@ pub fn layout(f: &MFunc, fl: &Flow, a: &Allocation, needs: &Needs) -> Layout {
         let d = &f.blocks[b];
         let at = a.before.partition_point(|x| x.0 < d.insts.start);
         let quiet = a.before.get(at).is_none_or(|x| x.0 != d.insts.start);
-        let jump = d.insts.len() == 1 && f.insts[d.insts.start as usize].op == Op::Jmp;
+        let jump = d.insts.len() == 1 && f.insts[d.insts.start as usize].op == M::Op::JMP;
         if n != 0 && jump && quiet && node.enter.is_none() && node.leave.is_none() { Some(target[d.succs.range().start]) } else { None }
     };
     let forward = |mut n: u32| {
@@ -91,9 +91,9 @@ pub fn layout(f: &MFunc, fl: &Flow, a: &Allocation, needs: &Needs) -> Layout {
         let last = &f.insts[d.insts.end as usize - 1];
         let s = d.succs.range();
         nodes[b.0 as usize].term = match last.op {
-            Op::Jmp => Terminal::Jump(target[s.start]),
-            Op::Jcc => Terminal::Branch(last.sub, target[s.start], target[s.start + 1]),
-            Op::Table => Terminal::Table,
+            o if o == M::Op::JMP => Terminal::Jump(target[s.start]),
+            o if o == M::Op::JCC => Terminal::Branch(target[s.start], target[s.start + 1]),
+            o if o == M::Op::TABLE => Terminal::Table,
             _ => Terminal::None,
         };
     }
@@ -104,11 +104,11 @@ pub fn layout(f: &MFunc, fl: &Flow, a: &Allocation, needs: &Needs) -> Layout {
         let s = d.succs.range();
         let to = match nodes[b.0 as usize].term {
             Terminal::Jump(t) => [t, NONE],
-            Terminal::Branch(_, t, e) => [t, e],
+            Terminal::Branch(t, e) => [t, e],
             Terminal::Table | Terminal::None => continue,
         };
         edges.extend(s.zip(to).map(|(k, t)| {
-            let back = last.op == Op::Jmp && t <= b.0;
+            let back = last.op == M::Op::JMP && t <= b.0;
             (d.freq * f.succs.raw[k].prob * if back { BACK_EDGE_BONUS } else { 1.0 }, b.0, t)
         }));
     }
@@ -126,11 +126,11 @@ pub fn layout(f: &MFunc, fl: &Flow, a: &Allocation, needs: &Needs) -> Layout {
     out
 }
 
-fn each_next(node: &Node, f: &MFunc, target: &[u32], mut go: impl FnMut(u32)) {
+fn each_next<M: Machine>(node: &Node, f: &MFunc<M>, target: &[u32], mut go: impl FnMut(u32)) {
     match node.term {
         Terminal::None => {}
         Terminal::Jump(t) => go(t),
-        Terminal::Branch(_, t, e) => {
+        Terminal::Branch(t, e) => {
             go(e);
             go(t);
         }
@@ -138,7 +138,7 @@ fn each_next(node: &Node, f: &MFunc, target: &[u32], mut go: impl FnMut(u32)) {
     }
 }
 
-fn spread(nodes: &[Node], f: &MFunc, target: &[u32], mut work: Vec<u32>, enters: impl Fn(u32) -> bool) -> Vec<bool> {
+fn spread<M: Machine>(nodes: &[Node], f: &MFunc<M>, target: &[u32], mut work: Vec<u32>, enters: impl Fn(u32) -> bool) -> Vec<bool> {
     let mut seen = vec![false; nodes.len()];
     work.iter().for_each(|n| seen[*n as usize] = true);
     while let Some(n) = work.pop() {
@@ -152,11 +152,11 @@ fn spread(nodes: &[Node], f: &MFunc, target: &[u32], mut work: Vec<u32>, enters:
     seen
 }
 
-fn reachable(nodes: &[Node], f: &MFunc, target: &[u32]) -> Vec<bool> {
+fn reachable<M: Machine>(nodes: &[Node], f: &MFunc<M>, target: &[u32]) -> Vec<bool> {
     spread(nodes, f, target, vec![0], |_| true)
 }
 
-fn place_frame(f: &MFunc, fl: &Flow, nodes: &mut Vec<Node>, target: &mut [u32], needs: &Needs) {
+fn place_frame<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, target: &mut [u32], needs: &Needs) {
     let reached = reachable(nodes, f, target);
     let need = |n: &Node| n.block.is_some_and(|b| needs.blocks[b.0 as usize]) || [n.enter, n.leave].into_iter().flatten().any(|e| needs.edges[e as usize]);
     let mut seeds: Vec<u32> = (0..nodes.len() as u32).filter(|n| reached[*n as usize] && need(&nodes[*n as usize])).collect();
@@ -195,7 +195,7 @@ fn place_frame(f: &MFunc, fl: &Flow, nodes: &mut Vec<Node>, target: &mut [u32], 
     let mut freq = 0.0;
     for (_, n) in nodes.iter().enumerate().filter(|n| reached[n.0] && !framed[n.0]) {
         match n.term {
-            Terminal::Branch(_, t, e) => freq += n.freq * [(t, 0), (e, 1)].iter().filter(|x| x.0 == start).map(|x| probability(n, x.1)).sum::<f32>(),
+            Terminal::Branch(t, e) => freq += n.freq * [(t, 0), (e, 1)].iter().filter(|x| x.0 == start).map(|x| probability(n, x.1)).sum::<f32>(),
             _ => each_next(n, f, target, |t| if t == start { freq += n.freq }),
         }
     }
@@ -230,11 +230,11 @@ fn place_frame(f: &MFunc, fl: &Flow, nodes: &mut Vec<Node>, target: &mut [u32], 
     }
 }
 
-fn redirect(f: &MFunc, nodes: &mut Vec<Node>, target: &mut [u32], n: usize, mut to: impl FnMut(&mut Vec<Node>, u32) -> u32) {
+fn redirect<M: Machine>(f: &MFunc<M>, nodes: &mut Vec<Node>, target: &mut [u32], n: usize, mut to: impl FnMut(&mut Vec<Node>, u32) -> u32) {
     let term = match nodes[n].term {
         Terminal::None => Terminal::None,
         Terminal::Jump(t) => Terminal::Jump(to(nodes, t)),
-        Terminal::Branch(c, t, e) => Terminal::Branch(c, to(nodes, t), to(nodes, e)),
+        Terminal::Branch(t, e) => Terminal::Branch(to(nodes, t), to(nodes, e)),
         Terminal::Table => {
             for s in f.blocks[nodes[n].block.unwrap()].succs.range() {
                 target[s] = to(nodes, target[s]);
