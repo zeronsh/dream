@@ -3,27 +3,27 @@ use dream_interp::{Machine, Outcome, Val, Vm};
 use dream_interp::diff::*;
 use dream_interp::explore::test_refinement;
 use dream_interp::fuzz::{Case, mutate};
-use dream_ir::{parse::parse_module, verify};
+use dream_interp::{mutate::mutate as change, rng::Rng};
+use dream_ir::{Module, parse::parse_module, verify};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Instant;
 
 #[global_allocator]
 static HEAP: dream_base::alloc::ThreadHeap = dream_base::alloc::ThreadHeap;
 
-const USAGE: &str = "usage: irfuzz gen SEED | mutant SEED | run SEED | stats COUNT [FIRST] | self COUNT [FIRST] | fast COUNT [FIRST] | mutants COUNT [FIRST] | explore COUNT [FIRST] | prove COUNT [FIRST] | bench FILE [N]";
+const USAGE: &str = "usage: irfuzz gen SEED [SOURCE] | mutant SEED WAY [SOURCE] | run SEED | stats COUNT [FIRST] | self COUNT [FIRST] | fast COUNT [FIRST] | mutants COUNT [FIRST] | explore COUNT [FIRST] | prove COUNT [FIRST] [programs|kernels|edges|corners|native] [SECONDS] | bench FILE [N]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let num = |i: usize, d: u64| args.get(i).map_or(d, |s| s.parse().unwrap_or_else(|_| fail(&format!("not a number: {s}"))));
     let count = if args.first().is_some_and(|a| a == "bench") { 0 } else { num(1, 1000) };
-    let campaign = Campaign::new(num(2, 0), count);
+    let campaign = Campaign::new(if matches!(args.first().map(|s| s.as_str()), Some("gen" | "mutant")) { 0 } else { num(2, 0) }, count);
     let start = Instant::now();
     match args.first().map(|s| s.as_str()) {
-        Some("gen") => print!("{}", campaign.case(count).module),
+        Some("gen") => print!("{}", source(args.get(2), 0, 0).case(count).module),
         Some("mutant") => {
-            let mut m = campaign.case(count).module;
-            mutate(count, &mut m);
-            print!("{m}");
+            print!("{}", broken(count, num(2, 0), &source(args.get(3), 0, 0).case(count).module));
         }
         Some("run") => {
             let c = campaign.case(count);
@@ -34,7 +34,7 @@ fn main() {
         Some("self") => report(&campaign, campaign.run(&|c| well_defined(c).map(|_| ())), start),
         Some("fast") => report(&campaign, campaign.run(&|c| check_native(c, &run_fast)), start),
         Some("explore") => explore(&campaign),
-        Some("prove") => prove(&campaign),
+        Some("prove") => prove(&source(args.get(3), num(2, 0), count), num(4, u64::MAX)),
         Some("mutants") => report(&campaign, campaign.run(&mutant), start),
         Some("bench") => bench(args.get(1).unwrap_or_else(|| fail(USAGE)), num(2, 100)),
         _ => fail(USAGE),
@@ -65,45 +65,83 @@ fn explore(c: &Campaign) {
     println!("{caught} of {broken} mutants caught");
 }
 
-fn prove(c: &Campaign) {
+fn source(name: Option<&String>, first: u64, count: u64) -> Campaign {
+    match name.map(|s| s.as_str()) {
+        None | Some("programs") => Campaign::new(first, count),
+        Some("kernels") => Campaign::kernels(first, count),
+        Some("edges") => Campaign::edges(first, count),
+        Some("corners") => Campaign::corners(first, count),
+        Some("native") => Campaign::native(first, count),
+        _ => fail(USAGE),
+    }
+}
+
+const MUTANTS: u64 = 4;
+const RUNS: u32 = 12;
+
+fn broken(seed: u64, k: u64, m: &Module) -> Module {
+    let mut m = m.clone();
+    if k == 0 {
+        mutate(seed, &mut m);
+    } else {
+        change(&mut m, &mut Rng::new(seed.wrapping_mul(MUTANTS) + k), k as usize);
+    }
+    m
+}
+
+fn prove(c: &Campaign, seconds: u64) {
     let tally = Mutex::new([0u64; 5]);
     let reasons: Mutex<FxHashMap<String, (u64, String)>> = Mutex::default();
     let start = Instant::now();
+    let over = AtomicBool::new(false);
     par::par_for(c.count as usize, 4, |i| {
+        if over.load(Relaxed) {
+            return;
+        }
+        if start.elapsed().as_secs() >= seconds {
+            over.store(true, Relaxed);
+        }
         let seed = c.first + i as u64;
         let k = c.case(seed);
-        let mut m = k.module.clone();
-        mutate(seed, &mut m);
-        for (id, f) in k.module.bodies.iter_enumerated() {
-            let (f, g) = (f.as_ref().unwrap(), m.bodies[id].as_ref().unwrap());
+        let mut n = [0; 5];
+        for (id, f) in k.module.bodies.iter_enumerated().filter(|_| seed % 16 == 0) {
+            let f = f.as_ref().unwrap();
             let mut same = f.clone();
             same.compact();
             let r = dream_interp::validate::prove(&k.module, f, &same);
-            let mut n = [1, r.is_ok() as u64, 0, 0, 0];
+            n[0] += 1;
+            n[1] += r.is_ok() as u64;
             if let Err(e) = r {
                 let kind = failure_kind(&e);
                 reasons.lock().unwrap().entry(kind).or_insert((0, format!("seed {seed} {id}: {e}"))).0 += 1;
             }
-            if verify::function(&k.module, g).is_ok() && f.insts.iter().zip(g.insts.iter()).any(|(a, b)| a.op != b.op) {
-                n[2] = 1;
+        }
+        for way in 0..MUTANTS {
+            let m = broken(seed, way, &k.module);
+            for (id, f) in k.module.bodies.iter_enumerated() {
+                let (f, g) = (f.as_ref().unwrap(), m.bodies[id].as_ref().unwrap());
+                if f.sig != g.sig || f == g || verify::function(&k.module, g).is_err() {
+                    continue;
+                }
+                n[2] += 1;
+                let Err(e) = test_refinement(&k.module, id, f, g, seed, RUNS) else { continue };
+                n[3] += 1;
                 if dream_interp::validate::prove(&k.module, f, g).is_ok() {
-                    n[3] = 1;
-                    if let Err(e) = test_refinement(&k.module, id, f, g, seed, 60) {
-                        n[4] = 1;
-                        println!("UNSOUND seed {seed} {id}: {e}");
-                    }
+                    n[4] += 1;
+                    println!("UNSOUND seed {seed} mutant {way} {id}: {e}");
                 }
             }
-            tally.lock().unwrap().iter_mut().zip(n).for_each(|(a, b)| *a += b);
         }
+        tally.lock().unwrap().iter_mut().zip(n).for_each(|(a, b)| *a += b);
     });
-    let [all, proven, mutants, accepted, wrong] = tally.into_inner().unwrap();
-    println!("{proven} of {all} unchanged functions proven, {accepted} of {mutants} mutants proven, {wrong} of them wrongly, {:.1}s", start.elapsed().as_secs_f64());
+    let [all, proven, mutants, refuted, wrong] = tally.into_inner().unwrap();
+    println!("{proven} of {all} unchanged functions proven, {refuted} of {mutants} mutants are wrong, {wrong} of them proven, {:.1}s", start.elapsed().as_secs_f64());
     let mut v: Vec<_> = reasons.into_inner().unwrap().into_values().collect();
     v.sort_by_key(|r| std::cmp::Reverse(r.0));
     for (n, e) in v.iter().take(12) {
         println!("{n:>6}  {}", e.chars().take(400).collect::<String>());
     }
+    std::process::exit((wrong != 0) as i32);
 }
 
 fn mutant(c: &Case) -> Result<(), String> {

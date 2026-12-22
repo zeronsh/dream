@@ -219,7 +219,7 @@ impl Lifter<'_> {
                     let (p, o) = self.address(ea)?;
                     let mask = self.mask_value(k, lanes)?;
                     let mask = self.fits(mask, ty);
-                    let v = self.ins(Inst::MaskLoad(ty.vec(lanes), mask, p, o, Mem::align(1)));
+                    let v = self.ins(Inst::MaskLoad(ty.vec(lanes), mask, p, o, Mem::align(1).with(Mem::AHEAD)));
                     let v = vec![(Piece::Val(v), whole)];
                     let v = if d.how.zero { v } else { self.chosen(k, ty, v, old)? };
                     self.write_vec(r, v);

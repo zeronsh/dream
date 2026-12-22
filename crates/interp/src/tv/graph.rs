@@ -1,5 +1,5 @@
 use super::term::*;
-use dream_base::{BitSet, FxHashMap, FxHashSet, IndexVec, List};
+use dream_base::{BitSet, FxHashMap, IndexVec, List};
 use dream_ir::cfg::reverse_postorder;
 use dream_ir::*;
 
@@ -30,9 +30,7 @@ pub struct Side<'a> {
     pub slots: Vec<u32>,
     pub cuts: BitSet,
     pub live: IndexVec<Block, Vec<Value>>,
-    pub classes: FxHashSet<(T, u32, u32, u32)>,
-    pub invariant: FxHashSet<T>,
-    pub apart: FxHashSet<T>,
+    pub leaves_slots: bool,
 }
 
 type Reaching = Option<(Vec<T>, T)>;
@@ -306,7 +304,10 @@ impl Run<'_, '_> {
             .collect()
     }
     fn call(&mut self, c: Callee, args: List<Value>) -> T {
-        let mut a = self.list(args);
+        let a = self.list(args);
+        self.call_with(c, a)
+    }
+    fn call_with(&mut self, c: Callee, mut a: Vec<T>) -> T {
         let fallible = self.s.m.callee_sig(c).errs.is_some();
         let e = match c {
             Callee::Func(f) => Eff::Call(f, fallible),
@@ -343,11 +344,15 @@ impl Run<'_, '_> {
             self.steps.push(Step::Need(c));
         }
     }
-    fn range(&mut self, p: T, len: T, align_log2: u8, write: bool) {
+    fn range(&mut self, p: T, len: T, access: Access) {
         let c = match self.t.as_int(len) {
-            Some(n) => self.t.valid(p, n, align_log2, write),
-            None => self.t.intern(Op::ValidLen { align_log2, write }, Type::B1, &[p, len]),
+            Some(n) => self.t.valid(p, n, access),
+            None => self.t.intern(Op::ValidLen { access }, Type::B1, &[p, len]),
         };
+        if self.s.first {
+            self.t.accessed(p, vec![], false);
+        }
+        self.need_defined(p);
         self.need(c);
     }
     fn masked(&mut self, mut shape: Inst, p: T, args: &[T]) -> T {
@@ -355,7 +360,7 @@ impl Run<'_, '_> {
         if let Inst::MaskLoad(.., m) | Inst::MaskStore(.., m) = &mut shape {
             if m.alias.is_some() {
                 for c in self.s.f.alias_chain(m.alias) {
-                    a.extend([c.domain, c.class, c.depth].map(|x| self.t.int(Type::I64, x as u64)));
+                    a.extend([c.domain, c.class, c.depth, c.owned as u32].map(|x| self.t.int(Type::I64, x as u64)));
                 }
             }
             m.alias = AliasId::NONE;
@@ -363,30 +368,30 @@ impl Run<'_, '_> {
         self.effect(Eff::Masked(shape), &a)
     }
     fn access(&mut self, p: T, bytes: u64, m: Mem, write: bool) {
+        let mut claims: Vec<Claim> = [Mem::INVARIANT, Mem::APART, Mem::HEADER, Mem::PLAIN].into_iter().filter(|f| m.has(*f)).map(Claim::Flag).collect();
+        let mut classes = vec![];
         if m.alias.is_some() {
-            for AliasClass { domain, class, depth, .. } in self.s.f.alias_chain(m.alias) {
-                self.s.classes.insert((p, domain, class, depth));
-                if self.s.first && depth == 0 {
-                    let e = self.t.objects.classes.entry(p).or_default();
-                    if !e.contains(&(domain, class)) {
-                        e.push((domain, class));
-                    }
+            for AliasClass { domain, class, depth, owned, .. } in self.s.f.alias_chain(m.alias) {
+                claims.push(Claim::Class { domain, class, depth });
+                claims.extend(owned.then_some(Claim::Owned { domain, class }));
+                if depth == 0 {
+                    classes.push((domain, class));
                 }
             }
         }
-        if m.has(Mem::APART) {
-            self.s.apart.insert(p);
-            if self.s.first {
-                self.t.objects.apart.insert(p);
-            }
+        if self.s.first {
+            self.t.accessed(p, classes, m.has(Mem::APART));
         }
         if m.has(Mem::DEREF) && self.s.first && !write {
             self.t.objects.speculable.insert(p, (bytes, m.align_log2));
         }
-        if self.t.objects.speculable.get(&p).is_some_and(|(n, a)| !write && bytes <= *n && m.align_log2 <= *a) {
+        let ahead = m.has(Mem::AHEAD);
+        self.need_defined(p);
+        if ahead && !write && self.t.objects.speculable.get(&p).is_some_and(|(n, a)| bytes <= *n && m.align_log2 <= *a) {
             return;
         }
-        let c = self.t.valid(p, bytes, m.align_log2, write);
+        let claims = self.t.claiming(claims);
+        let c = self.t.valid(p, bytes, Access { claims, ..Access::new(m.align_log2, write, !ahead) });
         self.need(c);
     }
 
@@ -422,7 +427,11 @@ impl Run<'_, '_> {
                 e.mem = self.mem;
             }
             Term::TailCall(callee, args) => {
-                let x = self.call(callee, args);
+                let mut a = self.list(args);
+                if self.s.leaves_slots {
+                    a.push(self.t.int(Type::B1, 1));
+                }
+                let x = self.call_with(callee, a);
                 let sig = self.s.m.callee_sig(callee);
                 let ok = self.results(x, &sig.rets, false);
                 let err = self.results(x, sig.errs.as_deref().unwrap_or(&[]), true);
@@ -523,7 +532,8 @@ impl Run<'_, '_> {
                 let fits = self.t.not(more);
                 self.need(fits);
                 let bytes = self.t.lin(Type::I64, 0, [(a[1], size as u64)]);
-                return self.range(a[0], bytes, 0, false);
+                let alone = matches!(self.t.root(a[0]).map(|r| self.t.op(r)), Some(Op::Param(k)) if self.t.objects.exclusive.contains(&k) && !self.t.objects.readonly.contains(&k));
+                return self.range(a[0], bytes, Access::new(0, false, alone));
             }
             Ck(op, ..) => {
                 self.need_defined(a[0]);
@@ -543,7 +553,6 @@ impl Run<'_, '_> {
                 } else {
                     let mut mem = self.mem;
                     if m.has(Mem::INVARIANT) {
-                        self.s.invariant.insert(p);
                         if self.t.root(p).is_some() && self.t.slot_of(p).is_none() {
                             mem = self.t.intern(Op::MemInit, MEM, &[]);
                         }
@@ -579,8 +588,8 @@ impl Run<'_, '_> {
                 return;
             }
             MemCopy(_, _, _, al) | MemMove(_, _, _, al) => {
-                self.range(a[0], a[2], al, true);
-                self.range(a[1], a[2], al, false);
+                self.range(a[0], a[2], Access::new(al, true, true));
+                self.range(a[1], a[2], Access::new(al, false, true));
                 let copies = matches!(n.op, MemCopy(..));
                 if copies && !self.t.separate(a[0], a[1]) {
                     let apart = match self.t.as_int(a[2]) {
@@ -593,7 +602,7 @@ impl Run<'_, '_> {
                 return;
             }
             MemSet(_, _, _, al) => {
-                self.range(a[0], a[2], al, true);
+                self.range(a[0], a[2], Access::new(al, true, true));
                 let small = self.t.as_int(a[2]).filter(|n| *n <= 64);
                 match (small, self.t.as_int(a[1])) {
                     (Some(n), Some(b)) => {
@@ -616,8 +625,8 @@ impl Run<'_, '_> {
                 return;
             }
             MemEq(..) | MemCmp(..) => {
-                self.range(a[0], a[2], 0, false);
-                self.range(a[1], a[2], 0, false);
+                self.range(a[0], a[2], Access::new(0, false, true));
+                self.range(a[1], a[2], Access::new(0, false, true));
                 let equal = matches!(n.op, MemEq(..));
                 match self.t.as_int(a[2]) {
                     Some(n) if n <= 32 && equal => {
@@ -693,12 +702,25 @@ impl Run<'_, '_> {
                 }
                 self.t.from_inst(f, &n.op, ty, 0, a)
             }
+            Cast(CastOp::IntToPtr, ..) => {
+                self.t.made_from_number(a[0]);
+                a[0]
+            }
+            Select(c, ..) if f.ty(c).is_vector() => {
+                let whole = self.t.whole_lanes(a[0]);
+                self.need(whole);
+                self.t.from_inst(f, &n.op, ty, 0, a)
+            }
             _ => self.t.from_inst(f, &n.op, ty, 0, a),
         };
         self.set(n.first, v);
     }
     fn range_of(&mut self, p: T, ty: Type, write: bool) {
-        let c = self.t.valid(p, ty.bytes() as u64, ty.bytes().trailing_zeros() as u8, write);
+        if self.s.first {
+            self.t.accessed(p, vec![], false);
+        }
+        self.need_defined(p);
+        let c = self.t.valid(p, ty.bytes() as u64, Access::new(ty.bytes().trailing_zeros() as u8, write, true));
         self.need(c);
     }
     fn copy(&mut self, d: T, s: T, n: T) {

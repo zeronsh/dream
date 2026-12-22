@@ -17,6 +17,15 @@ pub struct Objects {
     pub context: Option<u32>,
     pub apart: FxHashSet<T>,
     pub speculable: FxHashMap<T, (u64, u8)>,
+    pub strays: Strays,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Strays {
+    named: FxHashSet<Op>,
+    others: bool,
+    classes: FxHashSet<(u32, u32)>,
+    apart: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -46,6 +55,59 @@ impl Eff {
 
 impl Terms {
     pub fn root(&self, t: T) -> Option<T> {
+        let r = self.base(t)?;
+        (!self.strays(r) || self.stays_inside(t, r)).then_some(r)
+    }
+    fn strays(&self, r: T) -> bool {
+        let s = &self.objects.strays;
+        match self.op(r) {
+            _ if !s.others && s.named.is_empty() => false,
+            o @ (Op::Param(_) | Op::Slot(_) | Op::Global(_) | Op::Thread | Op::Func(_)) => s.named.contains(&o),
+            _ => s.others,
+        }
+    }
+    fn stays_inside(&self, t: T, r: T) -> bool {
+        let (off, parts) = self.split(t);
+        let size = match self.op(r) {
+            Op::Slot(s) => self.objects.slots.get(&s).map_or(0, |d| d.size as u64),
+            Op::Global(g) => {
+                let d = &self.objects.globals[g.0 as usize];
+                d.data.len() as u64 + d.zeroed
+            }
+            _ => 0,
+        };
+        let most = parts.iter().filter(|p| p.0 != r).fold(off as u128, |n, (a, k)| n + self.bound(*a) as u128 * *k as u128);
+        parts.contains(&(r, 1)) && most < size as u128
+    }
+    pub fn accessed(&mut self, p: T, classes: Vec<(u32, u32)>, apart: bool) {
+        let o = &mut self.objects;
+        match o.classes.get(&p) {
+            Some(old) => {
+                let differ = old.iter().filter(|c| !classes.contains(c)).chain(classes.iter().filter(|c| !old.contains(c)));
+                o.strays.classes.extend(differ);
+                o.strays.apart |= apart != o.apart.contains(&p);
+            }
+            None => {
+                o.classes.insert(p, classes);
+                if apart {
+                    o.apart.insert(p);
+                }
+            }
+        }
+    }
+    pub fn made_from_number(&mut self, t: T) {
+        let Some(r) = self.base(t) else { return };
+        if self.strays(r) || self.stays_inside(t, r) {
+            return;
+        }
+        match self.op(r) {
+            o @ (Op::Param(_) | Op::Slot(_) | Op::Global(_) | Op::Thread | Op::Func(_)) => {
+                self.objects.strays.named.insert(o);
+            }
+            _ => self.objects.strays.others = true,
+        }
+    }
+    fn base(&self, t: T) -> Option<T> {
         match self.op(t) {
             Op::Lin(_) => {
                 let n = &self.nodes[t as usize];
@@ -170,12 +232,14 @@ impl Terms {
     pub fn separate(&self, a: T, b: T) -> bool {
         if let (Some(x), Some(y)) = (self.root(a), self.root(b)) {
             let context = |t: T| matches!(self.op(t), Op::Param(p) if self.objects.context == Some(p));
-            if self.apart(x, y, 0) || self.objects.apart.contains(&a) && context(y) || self.objects.apart.contains(&b) && context(x) {
+            let claimed = |t: T| !self.objects.strays.apart && self.objects.apart.contains(&t);
+            if self.apart(x, y, 0) || claimed(a) && context(y) || claimed(b) && context(x) {
                 return true;
             }
         }
         let (Some(x), Some(y)) = (self.objects.classes.get(&a), self.objects.classes.get(&b)) else { return false };
-        x.iter().any(|(d, c)| y.iter().any(|(e, k)| d == e && c != k))
+        let known = |c: &&(u32, u32)| !self.objects.strays.classes.contains(c);
+        x.iter().filter(known).any(|(d, c)| y.iter().filter(known).any(|(e, k)| d == e && c != k))
     }
     pub fn overlap(&mut self, a: T, n: u64, b: T, m: u64) -> Overlap {
         let d = self.lin(Type::I64, 0, [(a, 1), (b, u64::MAX)]);
@@ -190,6 +254,14 @@ impl Terms {
             };
         }
         if self.separate(a, b) { Overlap::Disjoint } else { Overlap::Unknown }
+    }
+
+    pub fn apart_from(&mut self, (a, n): (T, Option<u64>), (b, m): (T, Option<u64>)) -> bool {
+        match (n, m) {
+            (Some(0), _) | (_, Some(0)) => true,
+            (Some(n), Some(m)) => self.overlap(a, n, b, m) == Overlap::Disjoint,
+            _ => self.separate(a, b),
+        }
     }
 
     pub fn slice(&mut self, v: T, off: u32, ty: Type) -> T {
@@ -411,10 +483,7 @@ impl Terms {
                 Op::Store | Op::Fill => {
                     let (at, below) = (node.args[1], node.args[0]);
                     let size = if node.op == Op::Store { Some(self.ty(node.args[2]).bytes() as u64) } else { self.as_int(node.args[3]) };
-                    let gone = read.iter().all(|(addr, n)| match (size, n) {
-                        (Some(s), Some(n)) => self.overlap(*addr, *n, at, s) == Overlap::Disjoint,
-                        _ => self.separate(*addr, at),
-                    });
+                    let gone = read.iter().all(|r| self.apart_from(*r, (at, size)));
                     if !gone {
                         kept.push(m);
                     }
@@ -478,12 +547,45 @@ impl Terms {
         t
     }
 
-    pub fn valid(&mut self, addr: T, size: u64, align_log2: u8, write: bool) -> T {
+    pub fn claiming(&mut self, mut list: Vec<Claim>) -> u32 {
+        if list.is_empty() {
+            return 0;
+        }
+        list.sort_by_key(|c| format!("{c:?}"));
+        list.dedup();
+        let k = self.claims.iter().position(|c| *c == list).unwrap_or_else(|| {
+            self.claims.push(list);
+            self.claims.len() - 1
+        });
+        k as u32 + 1
+    }
+    fn claimed(&self, claims: u32) -> &[Claim] {
+        if claims == 0 { &[] } else { &self.claims[claims as usize - 1] }
+    }
+    pub fn allows(&self, given: Access, wanted: Access) -> bool {
+        let covers = |g: &Claim, w: &Claim| match (*g, *w) {
+            (Claim::Class { domain, class, depth }, Claim::Class { domain: d, class: c, depth: k }) => domain == d && class == c && depth <= k,
+            (g, w) => g == w,
+        };
+        (given.write || !wanted.write) && (given.made || !wanted.made) && self.claimed(wanted.claims).iter().all(|w| self.claimed(given.claims).iter().any(|g| covers(g, w)))
+    }
+    fn needs_no_claim(&self, addr: T) -> bool {
+        match self.root(addr).map(|r| self.op(r)) {
+            Some(Op::Slot(_)) => true,
+            Some(Op::Global(g)) => !self.objects.globals[g.0 as usize].writable || self.objects.exclusive.is_empty() && self.objects.readonly.is_empty(),
+            _ => false,
+        }
+    }
+
+    pub fn valid(&mut self, addr: T, size: u64, mut access: Access) -> T {
         if size == 0 {
             return self.bool(true);
         }
+        access.write &= self.slot_of(addr).is_none();
+        access.made &= !self.needs_no_claim(addr);
+        let (align_log2, write) = (access.align_log2, access.write);
+        let silent = !access.made && access.claims == 0;
         let (off, parts) = self.split(addr);
-        let write = write && self.slot_of(addr).is_none();
         if let [(r, 1)] = parts[..] {
             let known = match self.op(r) {
                 Op::Slot(s) => self.objects.slots.get(&s).map(|d| (d.size as u64, d.align_log2, true)),
@@ -495,14 +597,17 @@ impl Terms {
             };
             if let Some((total, align, writable)) = known {
                 let inside = off.checked_add(size).is_some_and(|e| e <= total);
+                if !inside && self.strays(r) {
+                    return self.intern(Op::Valid { size, access }, Type::B1, &[addr]);
+                }
                 if !inside || write && !writable {
                     return self.bool(false);
                 }
-                if align >= align_log2 && off & ((1 << align_log2) - 1) == 0 {
+                if silent && align >= align_log2 && off & ((1 << align_log2) - 1) == 0 {
                     return self.bool(true);
                 }
             }
-        } else if let Some(r) = self.root(addr) {
+        } else if let Some(r) = self.root(addr).filter(|_| silent) {
             let known = match self.op(r) {
                 Op::Slot(s) => self.objects.slots.get(&s).map(|d| (d.size as u64, d.align_log2)),
                 Op::Global(g) if !write => Some(&self.objects.globals[g.0 as usize]).map(|d| (d.data.len() as u64 + d.zeroed, d.align_log2)),
@@ -515,7 +620,7 @@ impl Terms {
                 return self.bool(true);
             }
         }
-        self.intern(Op::Valid { size, align_log2, write }, Type::B1, &[addr])
+        self.intern(Op::Valid { size, access }, Type::B1, &[addr])
     }
 
     pub fn writes(&self, mem: T) -> (Vec<Write>, T) {

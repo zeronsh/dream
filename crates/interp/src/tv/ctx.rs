@@ -44,15 +44,14 @@ pub struct Fact {
 struct Readable {
     addr: T,
     size: u64,
-    align_log2: u8,
-    write: bool,
+    access: Access,
     deps: Mask,
 }
 #[derive(Clone, Copy)]
 struct Extent {
     addr: T,
     len: T,
-    write: bool,
+    access: Access,
     deps: Mask,
 }
 
@@ -218,8 +217,8 @@ impl Engine {
                 let prior = self.t.pure(Inst::Cmp(cc, Value(0), Value(1)), Type::B1, &[below, args[0]]);
                 return [back, same, next, prior].into_iter().try_for_each(|t| self.relearn(c, t, false, m));
             }
-            Op::Valid { size, align_log2, write } if v => c.valid.push(Readable { addr: args[0], size, align_log2, write, deps: m }),
-            Op::ValidLen { write, .. } if v => c.extents.push(Extent { addr: args[0], len: args[1], write, deps: m }),
+            Op::Valid { size, access } if v => c.valid.push(Readable { addr: args[0], size, access, deps: m }),
+            Op::ValidLen { access } if v => c.extents.push(Extent { addr: args[0], len: args[1], access, deps: m }),
             _ => {}
         }
         Ok(())
@@ -235,6 +234,9 @@ impl Engine {
         }
         let d = self.t.lin(ty, 0, [(a, 1), (b, u64::MAX)]);
         let (_, parts) = self.t.split(d);
+        if parts.len() > 1 && parts.iter().any(|p| self.t.pointers.contains(&p.0)) {
+            return Ok(());
+        }
         let mut order: Vec<(T, u64)> = parts.into_iter().filter(|p| p.1 & 1 == 1).collect();
         order.sort_by_key(|p| std::cmp::Reverse(p.0));
         for (x, k) in order {
@@ -369,9 +371,9 @@ impl Engine {
         }
         let args = self.t.args(g).to_vec();
         match self.t.op(g) {
-            Op::Valid { size, align_log2, write } => self.covered(c, args[0], size, align_log2, write),
-            Op::ValidLen { align_log2: 0, write } => {
-                let same: Vec<Extent> = c.extents.iter().copied().filter(|e| e.addr == args[0] && (e.write || !write)).collect();
+            Op::Valid { size, access } => self.covered(c, args[0], size, access),
+            Op::ValidLen { access } if access.align_log2 == 0 => {
+                let same: Vec<Extent> = c.extents.iter().copied().filter(|e| e.addr == args[0] && self.t.allows(e.access, access)).collect();
                 same.into_iter().find_map(|e| {
                     let less = self.t.ult(e.len, args[1]);
                     let fits = self.t.not(less);
@@ -399,7 +401,8 @@ impl Engine {
             _ => self.solver(c, &Goal::Holds(g)),
         }
     }
-    fn covered(&mut self, c: &mut Ctx, addr: T, size: u64, align_log2: u8, write: bool) -> Option<Mask> {
+    fn covered(&mut self, c: &mut Ctx, addr: T, size: u64, access: Access) -> Option<Mask> {
+        let align_log2 = access.align_log2;
         let mut m = Mask::default();
         if size > i64::MAX as u64 {
             return None;
@@ -410,16 +413,16 @@ impl Engine {
         for r in c.valid.clone() {
             let d = self.t.lin(Type::I64, 0, [(r.addr, 1), (addr, u64::MAX)]);
             let Some(d) = self.t.as_int(d) else {
-                if (r.write || !write) && r.size >= size && self.t.root(r.addr).is_some() && self.t.root(r.addr) == self.t.root(addr) {
+                if self.t.allows(r.access, access) && r.size >= size && self.t.root(r.addr).is_some() && self.t.root(r.addr) == self.t.root(addr) {
                     regions.push(r);
                 }
                 continue;
             };
-            if !aligned && r.align_log2 >= align_log2 && d.trailing_zeros() >= align_log2 as u32 {
+            if !aligned && r.access.align_log2 >= align_log2 && d.trailing_zeros() >= align_log2 as u32 {
                 aligned = true;
                 m = m.or(r.deps);
             }
-            if r.write || !write {
+            if self.t.allows(r.access, access) {
                 parts.push((d as i64, (d as i64).saturating_add(r.size as i64), r.deps));
             }
         }
@@ -438,7 +441,7 @@ impl Engine {
         for r in regions.into_iter().take(3) {
             let d = self.t.lin(Type::I64, 0, [(addr, 1), (r.addr, u64::MAX)]);
             let (off, coefs) = self.t.split(d);
-            if !aligned && (r.align_log2 < align_log2 || coefs.iter().map(|p| p.1).chain([off]).any(|k| k & ((1 << align_log2) - 1) != 0)) {
+            if !aligned && (r.access.align_log2 < align_log2 || coefs.iter().map(|p| p.1).chain([off]).any(|k| k & ((1 << align_log2) - 1) != 0)) {
                 continue;
             }
             let last = self.t.int(Type::I64, r.size - size);
@@ -452,7 +455,7 @@ impl Engine {
             return None;
         }
         for e in c.extents.clone() {
-            if write && !e.write || self.t.root(e.addr) != self.t.root(addr) {
+            if !self.t.allows(e.access, access) || self.t.root(e.addr) != self.t.root(addr) {
                 continue;
             }
             let off = self.t.lin(Type::I64, 0, [(addr, 1), (e.addr, u64::MAX)]);
@@ -639,14 +642,22 @@ impl Engine {
 
     fn pruned(&mut self, m: T, skip: &dyn Fn(&Terms, &Write) -> bool) -> T {
         let (list, base) = self.t.writes(m);
-        let mut r = base;
-        for w in list.iter().rev() {
-            if skip(&self.t, w) {
+        let mut read: Vec<(T, Option<u64>)> = vec![];
+        let mut kept: Vec<T> = vec![];
+        for w in list {
+            if skip(&self.t, &w) && read.iter().all(|r| self.t.apart_from(*r, (w.addr, w.size))) {
                 continue;
             }
-            let mut args = self.t.args(w.node).to_vec();
+            if matches!(self.t.op(w.node), Op::Copy(_)) {
+                read.push((self.t.arg(w.node, 2), w.size));
+            }
+            kept.push(w.node);
+        }
+        let mut r = base;
+        for k in kept.into_iter().rev() {
+            let mut args = self.t.args(k).to_vec();
             args[0] = r;
-            r = self.t.intern(self.t.op(w.node), MEM, &args);
+            r = self.t.intern(self.t.op(k), MEM, &args);
         }
         r
     }

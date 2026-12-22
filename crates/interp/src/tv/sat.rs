@@ -15,7 +15,9 @@ const UNSET: u8 = 2;
 
 #[derive(Default)]
 pub struct Solver {
-    clauses: Vec<Vec<Lit>>,
+    lits: Vec<Lit>,
+    clauses: Vec<(u32, u32)>,
+    room: Vec<Lit>,
     watches: Vec<Vec<u32>>,
     value: Vec<u8>,
     level: Vec<u32>,
@@ -59,30 +61,37 @@ impl Solver {
         }
     }
     pub fn add(&mut self, lits: &[Lit]) {
-        let mut c: Vec<Lit> = lits.to_vec();
-        c.sort();
+        let mut c = std::mem::take(&mut self.room);
+        c.clear();
+        c.extend_from_slice(lits);
+        c.sort_unstable();
         c.dedup();
-        if c.windows(2).any(|w| w[0] == neg(w[1])) || c.iter().any(|l| self.val(*l) == 1) {
-            return;
-        }
-        c.retain(|l| self.val(*l) != 0);
-        match c.len() {
-            0 => self.broken = true,
-            1 => {
-                self.assign(c[0], NONE);
-                self.broken |= self.propagate().is_some();
+        if !c.windows(2).any(|w| w[0] == neg(w[1])) && c.iter().all(|l| self.val(*l) != 1) {
+            c.retain(|l| self.val(*l) != 0);
+            match c.len() {
+                0 => self.broken = true,
+                1 => {
+                    self.assign(c[0], NONE);
+                    self.broken |= self.propagate().is_some();
+                }
+                _ => {
+                    self.attach(&c);
+                }
             }
-            _ => {
-                self.attach(c);
-            }
         }
+        self.room = c;
     }
-    fn attach(&mut self, c: Vec<Lit>) -> u32 {
+    fn attach(&mut self, c: &[Lit]) -> u32 {
         let k = self.clauses.len() as u32;
         self.watches[neg(c[0]) as usize].push(k);
         self.watches[neg(c[1]) as usize].push(k);
-        self.clauses.push(c);
+        self.clauses.push((self.lits.len() as u32, c.len() as u32));
+        self.lits.extend_from_slice(c);
         k
+    }
+    fn clause(&self, k: u32) -> std::ops::Range<usize> {
+        let (at, n) = self.clauses[k as usize];
+        at as usize..(at + n) as usize
     }
     fn assign(&mut self, l: Lit, why: u32) {
         let v = l as usize / 2;
@@ -101,21 +110,20 @@ impl Solver {
             let mut kept = Vec::with_capacity(list.len());
             let mut conflict = None;
             for (n, &k) in list.iter().enumerate() {
-                let c = &mut self.clauses[k as usize];
-                if c[0] == neg(l) {
-                    c.swap(0, 1);
+                let r = self.clause(k);
+                if self.lits[r.start] == neg(l) {
+                    self.lits.swap(r.start, r.start + 1);
                 }
-                let first = c[0];
+                let first = self.lits[r.start];
                 if self.val(first) == 1 {
                     kept.push(k);
                     continue;
                 }
-                let c = &self.clauses[k as usize];
-                let free = (2..c.len()).find(|&j| self.val(c[j]) != 0);
-                self.spent += free.unwrap_or(c.len()) as u64 / 8;
+                let free = (r.start + 2..r.end).find(|&j| self.val(self.lits[j]) != 0);
+                self.spent += (free.unwrap_or(r.end) - r.start) as u64 / 8;
                 if let Some(j) = free {
-                    self.clauses[k as usize].swap(1, j);
-                    let w = self.clauses[k as usize][1];
+                    self.lits.swap(r.start + 1, j);
+                    let w = self.lits[r.start + 1];
                     self.watches[neg(w) as usize].push(k);
                     continue;
                 }
@@ -197,8 +205,10 @@ impl Solver {
         let here = self.marks.len() as u32;
         let mut pivot = NONE;
         loop {
-            self.spent += 1 + self.clauses[clause as usize].len() as u64;
-            for l in self.clauses[clause as usize].clone() {
+            let r = self.clause(clause);
+            self.spent += 1 + r.len() as u64;
+            for k in r {
+                let l = self.lits[k];
                 let v = l / 2;
                 if l == pivot || seen[v as usize] || self.level[v as usize] == 0 {
                     continue;
@@ -270,7 +280,7 @@ impl Solver {
                 self.undo(back);
                 self.bump *= 1.05;
                 let first = learned[0];
-                let why = if learned.len() > 1 { self.attach(learned) } else { NONE };
+                let why = if learned.len() > 1 { self.attach(&learned) } else { NONE };
                 self.assign(first, why);
             } else if conflicts >= restart && !self.marks.is_empty() {
                 restart = conflicts + 64 + restart / 8;

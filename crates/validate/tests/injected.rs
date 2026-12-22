@@ -607,3 +607,64 @@ fn a_lane_that_is_never_accessed_may_lie_outside_of_its_slot() {
     let v = verdict_of_the_split(LANES_OVER_A_SAVED_REGISTER);
     assert!(matches!(v, Verdict::Inconclusive(_)), "{v:?}");
 }
+
+fn judged(text: &str, code: &Code) -> Verdict {
+    let m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));
+    let id = m.find("f").unwrap();
+    let body = m.bodies[id].as_ref().unwrap();
+    let expanded = dream_codegen::expand(body, &dream_codegen::Ctx::default());
+    check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code, clobbers: &|_| CALLER_SAVED, helpers: &[] })
+}
+fn leaf(bytes: &[u8]) -> Code {
+    Code { bytes: bytes.to_vec(), frame_size: 8, clobbers: CALLER_SAVED.bits(), ..Default::default() }
+}
+
+#[test]
+fn a_division_needs_the_sign_of_its_own_number() {
+    let text = "func @f(v0: i64, v1: i64) -> i64 {\nb0:\n  v2 = sdiv v0, v1\n  ret v2\n}\n";
+    let right = [0x48, 0x89, 0xf8, 0x48, 0x99, 0x48, 0xf7, 0xfe, 0xc3];
+    let wrong = [0x48, 0x89, 0xf0, 0x48, 0x99, 0x48, 0x89, 0xf8, 0x48, 0xf7, 0xfe, 0xc3];
+    assert_eq!(judged(text, &leaf(&right)), Verdict::Proven);
+    assert_ne!(judged(text, &leaf(&wrong)), Verdict::Proven);
+}
+
+#[test]
+fn the_least_constant_has_no_opposite() {
+    let text = "func @f(v0: ptr) -> ptr {\nb0:\n  v1 = addr v0 + -2147483648\n  ret v1\n}\n";
+    let right = [0x48, 0x8d, 0x87, 0, 0, 0, 0x80, 0xc3];
+    let wrong = [0x48, 0x89, 0xf8, 0x48, 0x2d, 0, 0, 0, 0x80, 0xc3];
+    assert_eq!(judged(text, &leaf(&right)), Verdict::Proven);
+    assert_ne!(judged(text, &leaf(&wrong)), Verdict::Proven);
+}
+
+#[test]
+fn a_slot_aligned_when_it_runs_needs_room_to_move() {
+    let text = "func @f(v0: i64) -> i64 {\n  slot s0 32 align 32\n  slot s1 16 align 8\nb0:\n  v1 = slotaddr s0+0\n  v2 = slotaddr s1+0\n  v3 = blackbox v2\n  store v0, v3 + 0 align 8\n  v4 = blackbox v1\n  store v0, v4 + 16 align 8\n  v5 = load.i64 v3 + 0 align 8\n  ret v5\n}\n";
+    let m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));
+    let id = m.find("f").unwrap();
+    let mut code = compile(&m, Some(CPUS[0]))[id.0 as usize].take().unwrap();
+    assert!(!matches!(judged(text, &code), Verdict::Failed(_)), "{:?}", judged(text, &code));
+    let (low, high) = (code.slots[0].unwrap(), code.slots[1].unwrap());
+    assert!(high >= low + 48);
+    let shift = high - low - 32;
+    let all = reached(&code).unwrap();
+    let rsp = |d: &Decoded| d.args().iter().find_map(|a| if let Arg::M(m) = a.0 { (m.base == Some(Reg::RSP)).then_some(m.disp) } else { None });
+    let place = all.iter().filter_map(|d| Some((d, rsp(d)?))).max_by_key(|d| d.1).unwrap();
+    let last = place.0.end() as usize - 1;
+    assert_eq!(code.bytes[last] as i32, place.1);
+    code.bytes[last] -= shift as u8;
+    code.slots[1] = Some(high - shift);
+    assert!(matches!(judged(text, &code), Verdict::Failed(_)), "{:?}", judged(text, &code));
+}
+
+#[test]
+fn three_exclusive_ors_exchange_whatever_is_there() {
+    let text = "func @f(v0: f32, v1: i64x2) -> i64x2, f32 {\nb0:\n  ret v1, v0\n}\n";
+    let right = [0xc5, 0xf8, 0x57, 0xc1, 0xc5, 0xf0, 0x57, 0xc8, 0xc5, 0xf8, 0x57, 0xc1, 0xc3];
+    assert_eq!(judged(text, &leaf(&right)), Verdict::Proven);
+    for lost in [3, 7, 11] {
+        let mut wrong = right;
+        wrong[lost] ^= 1;
+        assert_ne!(judged(text, &leaf(&wrong)), Verdict::Proven);
+    }
+}

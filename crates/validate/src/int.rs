@@ -598,9 +598,8 @@ impl Lifter<'_> {
         }
         if sz == 8 && o == Alu::Sub {
             if let (Arg::I(k), [(Piece::Val(v), 8)]) = (d.arg(1), &a[..]) {
-                if self.is_pointer(*v) {
+                if let (true, Ok(disp)) = (self.is_pointer(*v), i32::try_from(-k)) {
                     let v = *v;
-                    let disp = -k as i32;
                     let r = self.ins(Inst::Addr { base: v, index: Value::NONE, scale: 1, disp });
                     let (x, y) = (self.as_ty(v, Type::I64), self.scalar(&b, 8)?);
                     self.compare_flags(x, y, None);
@@ -687,7 +686,8 @@ impl Lifter<'_> {
             [(Piece::Zero | Piece::Const(0), _)] => !signed,
             [(Piece::Sign(v), _)] => {
                 let v = *v;
-                signed && (v == a || self.f.def_inst(v) == self.f.def_inst(a))
+                let computed = |v: Value| self.f.def_inst(v).filter(|op| op.is_pure());
+                signed && (v == a || computed(v).is_some() && computed(v) == computed(a))
             }
             _ => false,
         };

@@ -136,6 +136,19 @@ impl Sites {
     }
 }
 
+fn exchanged(next: &[Decoded]) -> Option<(Reg, Reg, u8)> {
+    use dream_x64::decode::Op;
+    use dream_x64::vop::{VPXOR, VPXORQ, VXORPD, VXORPS};
+    let xor = |d: &Decoded| match (d.op, d.args()) {
+        (Op::Vec(VPXOR | VPXORQ | VXORPS | VXORPD), &[(Arg::R(to), n), (Arg::R(x), _), (Arg::R(y), _)]) if d.how == dream_x64::Masking::NONE => Some((to, n, [x, y])),
+        _ => None,
+    };
+    let [first, second, third, ..] = next else { return None };
+    let ((a, n, from), (b, m, both), last) = (xor(first)?, xor(second)?, xor(third)?);
+    let pair = |l: [Reg; 2]| l == [a, b] || l == [b, a];
+    (a != b && n == m && pair(from) && pair(both) && last.0 == a && last.1 == n && pair(last.2)).then_some((a, b, n))
+}
+
 pub fn strays(f: &Function) -> bool {
     let outside = |mut p: Value, off: i32, bytes: u32| {
         let mut at = off as i64;
@@ -248,7 +261,6 @@ impl<'a> Lifter<'a> {
     }
 
     fn run(&mut self) -> Res<()> {
-        self.check_slots()?;
         self.entry();
         for &n in &self.flow.order {
             self.node(n)?;
@@ -261,7 +273,9 @@ impl<'a> Lifter<'a> {
         for (s, at) in self.t.code.slots.iter().enumerate() {
             let Some(at) = at else { continue };
             let Some(d) = self.t.f.slots.raw.get(s) else { return bad("a frame place for a slot that does not exist") };
-            spans.push((*at as i64, *at as i64 + d.size as i64, s));
+            let known = self.aligned_at.map_or(16, |a| a.1);
+            let moves = ((1i64 << d.align_log2) - known).max(0);
+            spans.push((*at as i64, *at as i64 + d.size as i64 + moves, s));
         }
         spans.sort();
         match spans.windows(2).find(|w| w[0].1 > w[1].0) {
@@ -1029,7 +1043,7 @@ impl<'a> Lifter<'a> {
         let access = Access { at: self.at, write: false };
         self.accesses.push((access, n as u32));
         let v = match self.marks.get(&access) {
-            None => self.ins(Inst::Load(ty, p, o, Mem::align(align as u32))),
+            None => self.ins(Inst::Load(ty, p, o, Mem::align(align as u32).with(Mem::AHEAD))),
             Some(Mark { ty, order: None }) => self.ins(Inst::Load(*ty, p, o, Mem::align(align as u32).with(Mem::VOLATILE))),
             Some(Mark { ty, order: Some(order) }) => {
                 let p = self.moved(p, o);
@@ -1456,9 +1470,18 @@ impl<'a> Lifter<'a> {
         let piece = &self.flow.pieces[&node.at];
         let b = self.cur.0 as usize;
         let (last, body) = piece.insts.split_last().unwrap();
-        for d in body {
+        let mut k = 0;
+        while let Some(d) = body.get(k) {
             self.at = d.at;
-            self.step(d)?;
+            if let Some((a, b, n)) = exchanged(&body[k..]) {
+                let (x, y) = (self.reg_parts(a, n), self.reg_parts(b, n));
+                self.write_vec(a, y);
+                self.write_vec(b, x);
+                k += 3;
+            } else {
+                self.step(d)?;
+                k += 1;
+            }
         }
         self.at = last.at;
         let to = |k: usize| node.succs[k] + 1;
@@ -1628,6 +1651,7 @@ impl Lifter<'_> {
                 return if self.strays { unsupported(what) } else { bad(what) };
             }
         }
+        self.check_slots()?;
         self.check_facts()?;
         let edges: FxHashMap<Value, Vec<Value>> = self.phis.iter().zip(&self.args).map(|(p, a)| (p.param, a.iter().map(|x| find(x.1)).collect())).collect();
         for i in 0..self.f.insts.len() {
@@ -1738,7 +1762,7 @@ impl Lifter<'_> {
         for b in f.blocks.iter() {
             for i in &b.insts {
                 let op = &f.insts[*i].op;
-                if op.has_effect() || matches!(op, Inst::Load(..)) {
+                if !op.is_pure() && !matches!(op, Inst::Nop) {
                     kept.insts.insert(*i);
                     f.operands(op, |v| work.push(v));
                 }

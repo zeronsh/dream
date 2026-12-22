@@ -449,7 +449,7 @@ fn unchanged_functions_are_proven_and_mutants_are_not() {
 fn wrong_functions_that_were_once_proven() {
     let read = |seed: u64, side: &str| module(&std::fs::read_to_string(format!("{}/tests/unsound/{seed}.{side}.ir", env!("CARGO_MANIFEST_DIR"))).unwrap());
     let mut wrong = 0;
-    for seed in [2485, 3891, 11420, 13453, 100435, 103728, 104481, 106953] {
+    for seed in [2485, 3891, 11420, 13453, 100435, 103728, 104481, 106953, 4320002652] {
         let (a, b) = (read(seed, "before"), read(seed, "after"));
         for (id, f) in a.bodies.iter_enumerated() {
             let (Some(f), Some(g)) = (f.as_ref(), b.bodies[id].as_ref()) else { continue };
@@ -459,7 +459,7 @@ fn wrong_functions_that_were_once_proven() {
             }
         }
     }
-    assert!(wrong >= 8, "{wrong}");
+    assert!(wrong >= 9, "{wrong}");
 }
 
 #[test]
@@ -616,4 +616,145 @@ fn what_must_be_defined_or_true_is_so_in_the_new_function_too() {
     let asks = |at: u32| format!("func @f(v0: ptr nonnull deref 16 align 8) -> i64 {{\nb0:\n  v1 = iconst.i64 1\n  store v1, v0 + 0 align 8\n  v2 = load.b1 v0 + {at} align 1\n  v3 = xor v2, v2\n  v4 = zext.i64 v3\n  ret v4\n}}");
     proven(&asks(0), &asks(0));
     refuted(&asks(0), &asks(8));
+}
+
+fn altered(before: &str, from: &str, to: &str) -> String {
+    assert_eq!(before.matches(from).count(), 1, "{from}");
+    before.replace(from, to)
+}
+
+#[test]
+fn an_equal_address_is_not_the_same_object() {
+    let f = "func @f(v0: ptr noalias, v1: ptr) -> i64 {
+b0:
+  v2 = addr v0 + 64
+  v3 = cmp.eq v1, v2
+  v4 = iconst.i64 7
+  v5 = iconst.i64 0
+  br v3, b1, b2
+b1:
+  store v4, v1 + 0 align 8
+  jump b2
+b2:
+  ret v5
+}";
+    proven(f, f);
+    refuted(f, &altered(f, "store v4, v1", "store v4, v2"));
+}
+
+#[test]
+fn a_number_made_a_pointer_may_reach_any_object() {
+    let f = "func @f(v0: i64, v1: i64) -> i64 {
+  slot s0 64 align 8
+  slot s1 64 align 8
+b0:
+  v2 = slotaddr s0+0
+  v3 = slotaddr s1+0
+  v4 = ptrtoint.i64 v2
+  v5 = ptrtoint.i64 v3
+  v6 = add v4, v0
+  v7 = inttoptr.ptr v6
+  store v1, v3 + 0 align 8
+  store v5, v7 + 0 align 8
+  v8 = load.i64 v3 + 0 align 8
+  ret v8
+}";
+    proven(f, f);
+    refuted(f, &altered(f, "ret v8", "ret v1"));
+    let near = altered(f, "add v4, v0", "add v4, v9").replace("  v6 =", "  v9 = iconst.i64 8\n  v6 =");
+    proven(&near, &altered(&near, "ret v8", "ret v1"));
+}
+
+#[test]
+fn what_a_copy_still_reads_was_written() {
+    let f = "func @f(v0: ptr noalias, v1: i64, v2: i64) {
+  slot s0 64 align 8
+b0:
+  v3 = slotaddr s0+0
+  v4 = iconst.i64 9
+  store v4, v3 + 0 align 8
+  store v4, v3 + 8 align 8
+  memcopy v0, v3, v1 align 8
+  ret
+}";
+    proven(f, f);
+    refuted(f, &altered(f, "store v4, v3 + 8", "store v2, v3 + 8"));
+    refuted(f, &altered(f, "  store v4, v3 + 8 align 8\n", ""));
+}
+
+#[test]
+fn a_select_of_lanes_needs_whole_lanes() {
+    let f = "func @f(v0: i32x4, v1: i32x4, v2: i32x4) -> i32x4 {
+b0:
+  v3 = cmp.slt v0, v1
+  v4 = select v3, v1, v2
+  ret v4
+}";
+    proven(f, f);
+    refuted(f, &altered(f, "select v3, v1, v2", "select v0, v1, v2"));
+    let same = altered(f, "select v3, v1, v2", "and v0, v0");
+    refuted(&same, &altered(&same, "and v0, v0", "select v0, v0, v0"));
+}
+
+#[test]
+fn a_tail_call_ends_the_slots() {
+    let f = |end: &str| {
+        format!(
+            "func @f(v0: i64) -> i64 {{
+  slot s0 8 align 8
+b0:
+  v1 = slotaddr s0+0
+  store v0, v1 + 0 align 8
+{end}
+}}"
+        )
+    };
+    let (call, tail) = (f("  v2 = call.i64 @h(v1)\n  ret v2"), f("  tailcall @h(v1)"));
+    proven(&call, &call);
+    refuted(&call, &tail);
+}
+
+#[test]
+fn an_access_claims_no_more_than_it_did() {
+    let f = "func @f(v0: ptr, v1: ptr, v2: i64) -> i64 {
+  alias a0 domain 0 class 0
+  alias a1 domain 0 class 1
+b0:
+  v3 = iconst.i64 0
+  v4 = cmp.eq v2, v3
+  br v4, b1, b2
+b1:
+  store v2, v0 + 0 align 8 alias a0
+  v5 = load.i64 v1 + 0 align 8 alias a1
+  ret v5
+b2:
+  store v2, v0 + 0 align 8
+  v6 = load.i64 v1 + 0 align 8
+  ret v6
+}";
+    proven(f, f);
+    refuted(f, &altered(f, "v6 = load.i64 v1 + 0 align 8", "v6 = load.i64 v1 + 0 align 8 alias a1"));
+    let early = altered(f, "b2:\n  store v2, v0 + 0 align 8\n  v6 = load.i64 v1 + 0 align 8", "b2:\n  v6 = load.i64 v1 + 0 align 8\n  store v2, v0 + 0 align 8");
+    refuted(f, &early);
+    let ahead = "func @f(v0: ptr) -> i64 {
+b0:
+  v1 = load.i64 v0 + 0 align 8 ahead
+  ret v1
+}";
+    proven(ahead, ahead);
+    let made = altered(ahead, " ahead", "");
+    refuted(ahead, &made);
+    proven(&made, ahead);
+}
+
+#[test]
+fn the_new_function_demands_no_more() {
+    let f = "func @f(v0: ptr noalias deref 8 align 8) -> i64 {
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  ret v1
+}";
+    let less = altered(f, " noalias deref 8 align 8", "");
+    proven(f, &less);
+    refuted(&less, f);
 }

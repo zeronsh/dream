@@ -156,10 +156,13 @@ pub fn fcmp(cc: Fcc, ty: Type, a: Val, b: Val) -> Val {
     let m = sem::mask(ty.scalar_bits());
     Val::build(ty, |i| (if sem::fcmp(cc, a.ty, a.lane(i), b.lane(i)) { m } else { 0 }, whole(ty, a.lane_undef(i) | b.lane_undef(i))))
 }
+fn either(a: &Val, b: &Val, i: u32) -> (u64, u64) {
+    (a.lane(i), a.lane_undef(i) | b.lane_undef(i) | (a.lane(i) ^ b.lane(i)))
+}
 pub fn select(c: Val, a: Val, b: Val) -> Res<Val> {
     if c.ty == Type::B1 {
         if c.is_undef() {
-            return Ok(Val::uninit(a.ty));
+            return Ok(Val::build(a.ty, |i| either(&a, &b, i)));
         }
         return Ok(if c.w[0] != 0 { a } else { b });
     }
@@ -169,7 +172,7 @@ pub fn select(c: Val, a: Val, b: Val) -> Res<Val> {
     }
     Ok(Val::build(a.ty, |i| {
         if c.lane_undef(i) != 0 {
-            (0, sem::mask(a.ty.scalar_bits()))
+            either(&a, &b, i)
         } else if c.lane(i) != 0 {
             (a.lane(i), a.lane_undef(i))
         } else {

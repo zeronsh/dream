@@ -21,6 +21,25 @@ pub enum Eff {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Claim {
+    Class { domain: u32, class: u32, depth: u32 },
+    Owned { domain: u32, class: u32 },
+    Flag(u8),
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+pub struct Access {
+    pub align_log2: u8,
+    pub write: bool,
+    pub made: bool,
+    pub claims: u32,
+}
+impl Access {
+    pub fn new(align_log2: u8, write: bool, made: bool) -> Access {
+        Access { align_log2, write, made, claims: 0 }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Op {
     Const(Words),
     Param(u32),
@@ -31,8 +50,8 @@ pub enum Op {
     Thread,
     Lin(u64),
     Pure(Inst),
-    Valid { size: u64, align_log2: u8, write: bool },
-    ValidLen { align_log2: u8, write: bool },
+    Valid { size: u64, access: Access },
+    ValidLen { access: Access },
     Defined,
     Load,
     MemInit,
@@ -71,6 +90,7 @@ pub struct Terms {
     bounds: Vec<u64>,
     converted: FxHashMap<(CastOp, Type, T), T>,
     pub doubts: FxHashMap<T, bool>,
+    pub claims: Vec<Vec<Claim>>,
 }
 
 const V: [Value; 3] = [Value(0), Value(1), Value(2)];
@@ -508,6 +528,39 @@ impl Terms {
             _ => return None,
         };
         Some(self.concat(ty, list))
+    }
+
+    fn is_mask(&self, t: T) -> bool {
+        let ones = all_ones(self.ty(t));
+        match self.op(t) {
+            Op::Const(w) => w[0] == 0 || w[0] == ones,
+            Op::Pure(Inst::Cast(CastOp::Sext, ..)) => self.ty(self.arg(t, 0)) == Type::B1 || self.is_mask(self.arg(t, 0)),
+            Op::Pure(Inst::Cast(CastOp::Trunc, ..)) => self.is_mask(self.arg(t, 0)),
+            Op::Pure(Inst::Bin(BinOp::And | BinOp::Or | BinOp::Xor, ..)) => self.args(t).iter().all(|a| self.is_mask(*a)),
+            Op::Pure(Inst::Select(..)) => self.is_mask(self.arg(t, 1)) && self.is_mask(self.arg(t, 2)),
+            Op::Lin(c) => c == ones && self.args(t).len() == 1 && self.nodes[t as usize].coefs[0] == ones && self.is_mask(self.arg(t, 0)),
+            _ => false,
+        }
+    }
+    pub fn whole_lanes(&mut self, v: T) -> T {
+        let ty = self.ty(v).scalar();
+        let mut all = self.bool(true);
+        if ty == Type::B1 {
+            return all;
+        }
+        let (none, ones) = (self.int(ty, 0), self.int(ty, u64::MAX));
+        let mut seen = vec![];
+        for k in 0..self.ty(v).lanes() {
+            let l = self.lane(v, k);
+            if self.is_mask(l) || seen.contains(&l) {
+                continue;
+            }
+            seen.push(l);
+            let (p, q) = (self.eq(l, none), self.eq(l, ones));
+            let one = self.bin(BinOp::Or, Type::B1, p, q);
+            all = self.and(all, one);
+        }
+        all
     }
 
     fn binary(&mut self, o: BinOp, ty: Type, a: T, b: T) -> T {
@@ -1083,7 +1136,7 @@ impl Terms {
                 }
                 r
             }
-            Op::Valid { size, align_log2, write } => self.valid(args[0], size, align_log2, write),
+            Op::Valid { size, access } => self.valid(args[0], size, access),
             Op::Concat => self.concat(n.ty, args.to_vec()),
             Op::Defined => self.defined(args[0]),
             Op::MemFn(equal) => self.compare_memory(equal, args[0], args[1], args[2], args[3]),

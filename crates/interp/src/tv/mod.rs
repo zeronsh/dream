@@ -9,7 +9,7 @@ use ctx::*;
 use dream_base::{BitSet, FxHashMap, FxHashSet};
 use dream_ir::*;
 use graph::*;
-use mem::Objects;
+use mem::{Objects, Strays};
 use term::*;
 
 const FAR: u32 = 1 << 16;
@@ -142,18 +142,34 @@ pub fn prove_same_slots(m: &Module, before: &Function, after: &Function) -> Resu
     prove_with(m, before, after, (0..before.slots.len() as u32).collect())
 }
 
+fn demands_no_more(a: &Sig, b: &Sig) -> bool {
+    let less = |(p, q): (&Param, &Param)| p.ty == q.ty && q.flags & !p.flags == 0 && (p.flags ^ q.flags) & Param::CTX == 0 && q.align_log2 <= p.align_log2 && q.deref <= p.deref;
+    a.rets == b.rets && a.errs == b.errs && a.params.len() == b.params.len() && a.params.iter().zip(&b.params).all(less)
+}
+
 fn prove_with(m: &Module, before: &Function, after: &Function, map: Vec<u32>) -> Result<(), String> {
+    if before.attrs != after.attrs || !demands_no_more(&before.sig, &after.sig) {
+        return Err("the function promises something else".into());
+    }
     let size = |f: &Function| f.blocks.iter().map(|b| b.insts.len() + 1).sum::<usize>();
     if size(before).max(size(after)) > 6000 {
         return Err("the function is too large".into());
     }
     std::thread::scope(|s| {
-        let run = || {
-            let mut p = Prover::new(m, before, after, (headers(before), headers(after)), map);
-            if [&p.a, &p.b].into_iter().any(|s| redefines(s.f, &s.cuts, &s.live)) {
-                return Err("a value is defined again between two loop heads".into());
+        let run = move || {
+            let mut strays = Strays::default();
+            loop {
+                let mut p = Prover::new(m, before, after, (headers(before), headers(after)), map.clone());
+                if [&p.a, &p.b].into_iter().any(|s| redefines(s.f, &s.cuts, &s.live)) {
+                    return Err("a value is defined again between two loop heads".into());
+                }
+                p.e.t.objects.strays = strays.clone();
+                let done = p.run();
+                if p.e.t.objects.strays == strays {
+                    return done;
+                }
+                strays = std::mem::take(&mut p.e.t.objects.strays);
             }
-            p.run()
         };
         let work = std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, || dream_base::alloc::on_a_heap_that_stays(run));
         work.map_err(|e| e.to_string())?.join().unwrap_or_else(|e| {
@@ -167,7 +183,8 @@ fn claims_less(s: Op, t: Op, given: usize, left: usize) -> bool {
     let (Op::Effect(Eff::Masked(mut a)), Op::Effect(Eff::Masked(mut b))) = (s, t) else { return false };
     let own = 3 + matches!(a, Inst::MaskStore(..)) as usize;
     let (Inst::MaskLoad(.., m) | Inst::MaskStore(.., m), Inst::MaskLoad(.., n) | Inst::MaskStore(.., n)) = (&mut a, &mut b) else { return false };
-    let less = n.align_log2 <= m.align_log2 && n.flags & !m.flags == 0 && (left == given || left == own);
+    let claims = |m: &Mem| m.flags ^ Mem::AHEAD;
+    let less = n.align_log2 <= m.align_log2 && claims(n) & !claims(m) == 0 && (left == given || left == own);
     *n = *m;
     less && a == b
 }
@@ -176,7 +193,7 @@ impl<'a> Prover<'a> {
     fn new(m: &'a Module, before: &'a Function, after: &'a Function, cuts: (BitSet, BitSet), map: Vec<u32>) -> Self {
         let mut e = Engine::default();
         e.t.objects = objects(m, before, after, &map);
-        let side = |f: &'a Function, first, slots, cuts| Side { m, f, first, slots, cuts, live: liveness(f), classes: FxHashSet::default(), invariant: FxHashSet::default(), apart: FxHashSet::default() };
+        let side = |f: &'a Function, first, slots, cuts| Side { m, f, first, slots, cuts, live: liveness(f), leaves_slots: escaping(f).slots.iter().next().is_some() };
         let own = (0..before.slots.len() as u32).collect();
         Prover { e, a: side(before, true, own, cuts.0), b: side(after, false, map, cuts.1), pairs: vec![], memo: FxHashMap::default(), walks: 0, fresh: 0, errors: 0 }
     }
@@ -191,7 +208,8 @@ impl<'a> Prover<'a> {
             if p.ty.is_ptr() {
                 self.e.t.pointers.insert(v);
                 if p.deref > 0 {
-                    facts.push((self.e.t.valid(v, p.deref as u64, p.align_log2, false), true));
+                    let access = Access::new(p.align_log2, false, p.has(Param::NOALIAS | Param::READONLY));
+                    facts.push((self.e.t.valid(v, p.deref as u64, access), true));
                 }
                 if p.has(Param::NONNULL) {
                     let z = self.e.t.int(Type::I64, 0);
@@ -240,18 +258,7 @@ impl<'a> Prover<'a> {
                 }
             }
         }
-        for (p, d, c, depth) in &self.b.classes {
-            if !(0..=*depth).any(|k| self.a.classes.contains(&(*p, *d, *c, k))) {
-                return Err("an access got an alias class it did not have".into());
-            }
-        }
-        if self.b.apart.iter().any(|p| !self.a.apart.contains(p)) {
-            return Err("an access became apart from the context".into());
-        }
-        match self.b.invariant.iter().find(|p| !self.a.invariant.contains(p)) {
-            Some(_) => Err("a load became invariant".into()),
-            None => Ok(()),
-        }
+        Ok(())
     }
 
     fn requeue(&mut self, p: usize) {
@@ -611,7 +618,7 @@ impl<'a> Prover<'a> {
 
     fn add_cells(&mut self, p: usize, cells: &[(T, Type)]) {
         for (at, ty) in cells {
-            if self.pairs[p].cells.iter().any(|c| c.0 == *at) {
+            if self.pairs[p].cells.iter().any(|c| c.0 == *at && c.1.bytes() >= ty.bytes()) {
                 continue;
             }
             let (fa, fb) = self.pairs[p].memory;
@@ -686,7 +693,7 @@ impl<'a> Prover<'a> {
                         changed = true;
                     }
                     Err(e) => {
-                        let place = e.at.filter(|(at, _)| !self.belongs(*at, p) && !differing.iter().any(|d| d.0 == *at) && differing.len() < 16);
+                        let place = e.at.filter(|(at, ty)| !self.belongs(*at, p) && !differing.iter().any(|d| d.0 == *at && d.1.bytes() >= ty.bytes()) && differing.len() < 16);
                         let Some(place) = place else { return self.dead(c, format!("on returning to {}, {}", self.pairs[p].cut.0, e.why)) };
                         self.pairs[p].differing.push(place);
                         self.add_cells(p, &[place]);
