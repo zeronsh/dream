@@ -1,0 +1,59 @@
+error[E0200]: the values of `Shape` cannot be listed
+  --> tests/fail/quantifiers_over_anything.dream:11:25
+   |
+11 |     ensures forall s in Shape: true
+   |                         ^^^^^
+   = a quantifier goes over a range, the elements of a collection, or an enum whose variants carry nothing
+
+error[E0245]: a quantifier cannot go over `Map<str, Row>`
+  --> tests/fail/quantifiers_over_anything.dream:15:26
+   |
+15 |     requires forall r in all: true
+   |                          ^^^
+   = it goes over a range, the elements of a `Vec`, an array or a slice, or an enum whose variants carry nothing
+
+error[E0111]: `Row` is a struct; build one with `Row { .. }`
+  --> tests/fail/quantifiers_over_anything.dream:16:26
+   |
+16 |     requires forall r in Row: true
+   |                          ^^^
+
+error[E0245]: a quantifier cannot go over `str`
+  --> tests/fail/quantifiers_over_anything.dream:17:29
+   |
+17 |     requires forall c, d in text: true
+   |                             ^^^^
+   = it goes over a range, the elements of a `Vec`, an array or a slice, or an enum whose variants carry nothing
+
+error[E0200]: a quantifier needs a range `a..b` with both ends
+  --> tests/fail/quantifiers_over_anything.dream:18:26
+   |
+18 |     requires forall i in 0..=text.len: true
+   |                          ^^^^^^^^^^^^
+
+error[E0111]: there is no `nowhere` in scope
+  --> tests/fail/quantifiers_over_anything.dream:19:26
+   |
+19 |     requires exists x in nowhere, y in x.cells: true
+   |                          ^^^^^^^
+
+error[E0200]: expected `usize`, found `str`
+  --> tests/fail/quantifiers_over_anything.dream:20:34
+   |
+20 |     ensures forall k in all.len..text: true
+   |                                  ^^^^
+
+error[E0305]: `forall` and `exists` can only be used in contracts
+  --> tests/fail/quantifiers_over_anything.dream:23:35
+   |
+23 | fn elsewhere(xs: [i64]) -> bool { forall x in xs: x > 0 }
+   |                                   ^^^^^^^^^^^^^^^^^^^^^
+
+error[E0025]: a variant has no `invariant`
+  --> tests/fail/quantifiers_over_anything.dream:25:42
+   |
+25 | enum Edge { Left { width: i64, invariant width > 0 } }
+   |                                          ^^^^^^^^^
+   = give it a struct as payload, and the struct the `invariant`
+
+9 errors; `dream explain E0200` tells more

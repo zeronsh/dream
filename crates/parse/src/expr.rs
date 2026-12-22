@@ -548,16 +548,35 @@ impl Parser<'_> {
             }
             KwForall | KwExists => {
                 self.bump();
-                let var = self.ident()?;
-                self.expect(KwIn)?;
-                let range = self.prec(PREC_RANGE)?;
-                self.expect(Colon)?;
-                let body = self.prec(PREC_IMPLIES)?;
-                ExprKind::Quant { forall: t.kind == KwForall, var, range, body }
+                return self.quantifier(t.kind == KwForall, s);
             }
             _ => return self.foreign_operand(),
         };
         Ok(self.mk(kind, s))
+    }
+    fn quantifier(&mut self, forall: bool, s: Span) -> R<ExprId> {
+        let mut vars = vec![];
+        loop {
+            let from = vars.len();
+            loop {
+                vars.push((self.ident()?, ExprId::NONE));
+                if !self.eat(Comma) {
+                    break;
+                }
+            }
+            self.expect(KwIn)?;
+            let range = self.prec(PREC_RANGE)?;
+            vars[from..].iter_mut().for_each(|v| v.1 = range);
+            if !self.eat(Comma) {
+                break;
+            }
+        }
+        self.expect(Colon)?;
+        let mut body = self.prec(PREC_IMPLIES)?;
+        for (i, (var, range)) in vars.into_iter().enumerate().rev() {
+            body = self.mk(ExprKind::Quant { forall, var, range, body }, if i == 0 { s } else { var.span });
+        }
+        Ok(body)
     }
     fn label(&mut self) -> Name {
         let t = self.tok();

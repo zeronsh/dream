@@ -193,6 +193,16 @@ impl<'p> Ops<'p> {
                 }
                 r
             }
+            ExprKind::Quant { forall, var, lo, body, .. } if lo.is_none() => {
+                let t = fr.local_ty(var);
+                let n = t.as_adt().map_or(0, |(d, _)| self.sh.p.adts[&d].variants.len());
+                let mut all = vec![];
+                for variant in 0..n as u32 {
+                    fr.env[var.0 as usize] = self.build(t, variant, &[], None);
+                    all.push(self.eval(fr, body));
+                }
+                if forall { self.ar.and(&all) } else { self.ar.or(&all) }
+            }
             ExprKind::Quant { forall, var, lo, hi, body } => {
                 let (lo, hi) = (self.eval(fr, lo), self.eval(fr, hi));
                 let i = self.ar.sym(K::MATH, b.locals[var].name);

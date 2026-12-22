@@ -1,0 +1,14 @@
+fn a(xs:[i64],rows:[Row]) requires forall i,j in 0..xs.len:i<=j implies xs[i]<=xs[j] requires forall r in rows,c in r.cells:c<10 ensures exists f in Field:has(f) {}
+fn b(xs:[i64]) requires forall first_of_them, second_of_them in 0..xs.len, another_of_them in xs[first_of_them..]: xs[first_of_them] <= another_of_them {}
+----
+fn a(xs: [i64], rows: [Row])
+    requires forall i, j in 0..xs.len: i <= j implies
+        xs[i] <= xs[j]
+    requires forall r in rows, c in r.cells: c < 10
+    ensures exists f in Field: has(f)
+{}
+
+fn b(xs: [i64])
+    requires forall first_of_them, second_of_them in 0..xs.len, another_of_them in xs[first_of_them..]: xs[first_of_them] <=
+        another_of_them
+{}

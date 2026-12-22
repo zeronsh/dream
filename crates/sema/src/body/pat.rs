@@ -221,6 +221,11 @@ impl<'a> Fcx<'a> {
         self.bind(name.sym, l);
         l
     }
+    pub fn named(&mut self, name: Symbol, t: Ty, by: By, span: Span) -> (LocalId, PatId) {
+        let kind = if matches!(by, By::Borrow) { LocalKind::Borrow } else { LocalKind::Var };
+        let local = self.local(name, t, false, kind, span);
+        (local, self.mkp(PatKind::Bind { local, sub: PatId::NONE }, t, span))
+    }
     fn literal(&mut self, e: ast::ExprId, t: Ty) -> ExprId {
         let want = if self.is_lang(t, self.cx.lang.string) { Ty::STR } else { t };
         self.expr_to(e, want)

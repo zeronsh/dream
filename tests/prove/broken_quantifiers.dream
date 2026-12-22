@@ -1,0 +1,90 @@
+@derive(Eq)
+enum Side {
+    Left
+    Right
+    Top
+}
+
+@derive(Eq)
+enum One { Only }
+
+enum Never {}
+
+enum Shape {
+    Dot
+    Circle(i64)
+}
+
+struct Row {
+    cells: Vec<i64>
+}
+
+fn misses_one(s: Side) -> i64
+    ensures forall t in Side: s == t implies result == 1
+{
+    if s == Top { 2 } else { 1 }
+}
+
+fn claims_all(xs: [i64])
+    requires exists x in xs: x > 3
+    ensures forall x in xs: x > 3
+{}
+
+fn claims_some(xs: [i64])
+    requires forall x in xs: x > 3
+    ensures exists x in xs: x > 3
+{}
+
+fn negative_later(xs: Vec<i64>) -> Vec<i64>
+    needs Alloc
+    requires forall x in xs: x >= 0
+    ensures forall x in result: x >= 0
+{
+    var out: Vec<i64> = []
+    for i in 0..xs.len
+        invariant forall y in out: y >= 0
+    {
+        out.push(xs[i] - 1)
+    }
+    out
+}
+
+fn out_of_order(xs: [i64])
+    requires forall i, j in 0..xs.len: i < j implies xs[i] <= xs[j]
+    ensures forall i, j in 0..xs.len: i < j implies xs[i] < xs[j]
+{}
+
+fn deeper(rows: [Row])
+    requires forall r in rows, c in r.cells: c < 10
+    ensures forall r in rows, c in r.cells: c < 9
+{}
+
+fn no_rows(rows: [Row])
+    requires forall r in rows: exists c in r.cells: c < 10
+    ensures exists r in rows, c in r.cells: c < 10
+{}
+
+fn changed(mut xs: [i64])
+    ensures forall x in xs: exists y in old(xs): x == y
+{
+    if xs.len > 0 { xs[0] = 5 }
+}
+
+fn other(n: usize)
+    ensures exists i, j in 0..n: i != j
+{}
+
+fn nobody()
+    ensures exists n in Never: true
+{}
+
+fn alone()
+    ensures exists a, b in One: a != b
+{}
+
+fn shadowed(x: i64, xs: [i64])
+    requires forall x in xs: x == 1
+    ensures x == 1
+{}
+
+fn main() {}

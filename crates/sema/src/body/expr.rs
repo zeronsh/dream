@@ -243,25 +243,101 @@ impl<'a> Fcx<'a> {
                 self.diags.push(Diag::error("E0102", path.span, format!("there is no macro `{}` in scope", self.ast.path_string(path))));
                 self.error(span)
             }
-            E::Quant { forall, var, range, body } => {
-                if !self.spec {
-                    self.diags.push(Diag::error("E0305", span, "`forall` and `exists` can only be used in contracts"));
-                }
-                let E::Range { lo, hi, inclusive } = self.ast.exprs[range].kind else {
-                    self.diags.push(Diag::error("E0200", self.ast.exprs[range].span, "expected a range `a..b`"));
-                    return self.error(span);
-                };
+            E::Quant { forall, var, range, body } => self.quantifier(forall, var, range, body, span),
+        }
+    }
+
+    fn quantifier(&mut self, forall: bool, var: ast::Ident, range: ast::ExprId, body: ast::ExprId, span: Span) -> ExprId {
+        if !self.spec {
+            self.diags.push(Diag::error("E0305", span, "`forall` and `exists` can only be used in contracts"));
+        }
+        let mark = self.undo.len();
+        let at = self.ast.exprs[range].span;
+        match self.ast.exprs[range].kind {
+            E::Range { lo, hi, inclusive } => {
+                let known = self.diags.len();
                 let (lo, hi, t) = self.range_ends(lo, hi, NO, span);
                 if lo.is_none() || hi.is_none() || inclusive {
-                    self.diags.push(Diag::error("E0200", self.ast.exprs[range].span, "a quantifier needs a range `a..b` with both ends"));
+                    self.diags.push(Diag::error("E0200", at, "a quantifier needs a range `a..b` with both ends"));
+                }
+                self.same_range(range, known);
+                if lo.is_none() || hi.is_none() {
                     return self.error(span);
                 }
-                let mark = self.undo.len();
                 let l = self.local(var.sym, t, false, LocalKind::Quant, var.span);
                 self.bind(var.sym, l);
-                let b = self.cond(body);
+                let body = self.cond(body);
                 self.unbind(mark);
-                self.push(ExprKind::Quant { forall, var: l, lo, hi, body: b }, Ty::BOOL, span)
+                self.push(ExprKind::Quant { forall, var: l, lo, hi, body }, Ty::BOOL, span)
+            }
+            E::Path(_) | E::Field(..) if let Some(t) = self.named_type(range) => {
+                let known = self.diags.len();
+                let plain = t.as_adt().is_some_and(|(d, _)| self.cx.p.adts[&d].is_enum && self.cx.p.adts[&d].variants.iter().all(|v| v.fields.is_empty()));
+                if !plain && t != Ty::ERROR {
+                    self.diags.push(Diag::error("E0200", at, format!("the values of {} cannot be listed", self.quoted(t))).note("a quantifier goes over a range, the elements of a collection, or an enum whose variants carry nothing"));
+                }
+                self.same_range(range, known);
+                if !plain {
+                    return self.error(span);
+                }
+                let l = self.local(var.sym, t, false, LocalKind::Quant, var.span);
+                self.bind(var.sym, l);
+                let body = self.cond(body);
+                self.unbind(mark);
+                self.push(ExprKind::Quant { forall, var: l, lo: ExprId::NONE, hi: ExprId::NONE, body }, Ty::BOOL, span)
+            }
+            _ => {
+                let known = self.diags.len();
+                let v = self.matched(range);
+                self.settle();
+                let t = self.shallow_ty(v);
+                let all = if matches!(self.see_through(t).kind(), TyKind::Slice(_)) { Some(v) } else { self.as_view(v, t) };
+                let Some((all, TyKind::Slice(item))) = all.map(|v| (v, self.see_through(self.body.exprs[v].ty).kind())) else {
+                    if t != Ty::ERROR {
+                        self.diags.push(Diag::error("E0245", at, format!("a quantifier cannot go over {}", self.quoted(t))).note("it goes over a range, the elements of a `Vec`, an array or a slice, or an enum whose variants carry nothing"));
+                    }
+                    self.same_range(range, known);
+                    return self.error(span);
+                };
+                self.same_range(range, known);
+                let (t, by) = (self.body.exprs[all].ty, self.scrutinee(all, Mode::Read));
+                let (whole, all_pat) = self.named(sym::EMPTY, t, by, at);
+                let (zero, len) = (self.push(ExprKind::Int(0), Ty::USIZE, at), self.push(ExprKind::Local(whole), t, at));
+                let len = self.push(ExprKind::Len(len), Ty::USIZE, at);
+                let index = self.local(sym::EMPTY, Ty::USIZE, false, LocalKind::Quant, var.span);
+                let (from, i) = (self.push(ExprKind::Local(whole), t, at), self.push(ExprKind::Local(index), Ty::USIZE, at));
+                let element = self.push(ExprKind::Index(from, i), item, at);
+                let (l, pat) = self.named(var.sym, item, pat::By::Borrow, var.span);
+                self.bind(var.sym, l);
+                let body = self.cond(body);
+                self.unbind(mark);
+                let body = self.only(element, pat, body, span);
+                let q = self.push(ExprKind::Quant { forall, var: index, lo: zero, hi: len, body }, Ty::BOOL, span);
+                self.only(all, all_pat, q, span)
+            }
+        }
+    }
+    fn same_range(&mut self, range: ast::ExprId, known: usize) {
+        if self.last_range.replace(range) == Some(range) {
+            self.diags.truncate(known);
+        }
+    }
+    fn only(&mut self, scrut: ExprId, pat: PatId, body: ExprId, span: Span) -> ExprId {
+        let arms = self.body.arms.extend([Arm { pat, guard: ExprId::NONE, body }]);
+        self.push(ExprKind::Match { scrut, mode: Mode::Read, arms }, Ty::BOOL, span)
+    }
+    fn named_type(&mut self, e: ast::ExprId) -> Option<Ty> {
+        let known = self.diags.len();
+        if let E::Path(p) = self.ast.exprs[e].kind
+            && self.value_name(self.ast.segs[p.segs][0].name, NO).is_some()
+        {
+            return None;
+        }
+        match self.static_base(e) {
+            Some(super::path::Base::Ty(t)) => Some(t),
+            _ => {
+                self.diags.truncate(known);
+                None
             }
         }
     }

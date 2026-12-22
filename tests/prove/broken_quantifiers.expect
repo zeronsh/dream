@@ -1,0 +1,12 @@
+23: E0701 cannot prove this `ensures`
+30: E0701 cannot prove this `ensures`
+35: E0701 cannot prove this `ensures`
+45: E0703 cannot prove that the loop body keeps this `invariant`
+54: E0701 cannot prove this `ensures`
+59: E0701 cannot prove this `ensures`
+64: E0701 cannot prove this `ensures`
+68: E0701 cannot prove this `ensures`
+74: E0701 cannot prove this `ensures`
+78: E0701 cannot prove this `ensures`
+82: E0701 cannot prove this `ensures`
+87: E0701 cannot prove this `ensures`

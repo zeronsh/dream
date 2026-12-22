@@ -1,0 +1,136 @@
+@derive(Eq, Debug)
+enum Field {
+    Style
+    Width
+    Height
+}
+
+struct Dirty {
+    style: bool
+    width: bool
+    height: bool
+}
+
+impl Dirty {
+    ghost fn has(self, f: Field) -> bool {
+        match f {
+            Style => self.style
+            Width => self.width
+            Height => self.height
+        }
+    }
+    fn clean(mut self)
+        ensures forall f in Field: !self.has(f)
+    {
+        self.style = false
+        self.width = false
+        self.height = false
+    }
+    fn mark(mut self, what: Field)
+        ensures self.has(what)
+        ensures forall f in Field: f != what implies self.has(f) == old(self).has(f)
+        ensures exists f in Field: self.has(f)
+    {
+        match what {
+            Style => self.style = true
+            Width => self.width = true
+            Height => self.height = true
+        }
+    }
+}
+
+fn total(xs: [i64]) -> i64
+    requires forall x in xs: 0 <= x && x <= 1000
+    requires xs.len <= 1000
+    ensures forall x in xs: x <= result
+{
+    var sum = 0
+    for i in 0..xs.len
+        invariant 0 <= sum && sum <= i as i64 * 1000
+        invariant forall j in 0..i: xs[j] <= sum
+    {
+        sum += xs[i]
+    }
+    sum
+}
+
+fn doubled(xs: Vec<i64>) -> Vec<i64>
+    requires forall x in xs: 0 <= x && x <= 1000
+    needs Alloc
+    ensures forall y in result: y >= 0
+    ensures result.len == xs.len
+{
+    var out: Vec<i64> = []
+    for i in 0..xs.len
+        invariant forall y in out: y >= 0
+        invariant out.len == i
+    {
+        out.push(xs[i] * 2)
+    }
+    out
+}
+
+fn sorted(xs: [i64]) -> bool
+    ensures result implies forall i, j in 0..xs.len: i <= j implies xs[i] <= xs[j]
+{
+    if xs.len == 0 { return true }
+    for i in 1..xs.len
+        invariant forall a, b in 0..i: a <= b implies xs[a] <= xs[b]
+    {
+        if xs[i - 1] > xs[i] { return false }
+    }
+    true
+}
+
+struct Row {
+    cells: Vec<i64>
+}
+
+fn all_small(rows: [Row])
+    requires forall r in rows, c in r.cells: c < 10
+{
+    for r in rows { for c in r.cells { assert c < 11 } }
+}
+
+@derive(Eq, Debug)
+enum One { Only }
+
+fn single(o: One) -> i64
+    ensures forall p in One: p == o
+{
+    1
+}
+
+fn index_of(xs: [i64; 6], wanted: i64) -> Option<usize>
+    ensures match result {
+        Some(i) => i < 6 && xs[i] == wanted
+        None => forall x in xs: x != wanted
+    }
+{
+    for i in 0..6
+        invariant forall x in xs[..i]: x != wanted
+    {
+        if xs[i] == wanted { return Some(i) }
+    }
+    None
+}
+
+fn pick(xs: [str], n: usize) -> str
+    requires n < xs.len
+    ensures exists x in xs: x == result
+{
+    xs[n]
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var d = Dirty { style: true, width: false, height: true }
+    d.clean()
+    d.mark(Width)
+    let xs = [1, 2, 3]
+    all_small([Row { cells: [1, 2] }, Row { cells: [] }])
+    let six = [9, 8, 7, 6, 5, 4]
+    Out.println("{single(Only)} {index_of(six, 6):?} {index_of(six, 1):?} {pick(["a", "b"], 1)}")
+    Out.println("{total(xs)} {doubled([4, 5]):?} {sorted(xs)} {d.width}")
+}

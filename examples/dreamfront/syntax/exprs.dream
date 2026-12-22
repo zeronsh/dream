@@ -552,15 +552,30 @@ impl Parser {
             KwFail => Fail(self.expr()?)
             KwYield => Yield(self.expr()?)
             KwQuote => Quote(self.token_block()?)
-            _ => {
-                let name = self.ident()?
-                self.expect_token(KwIn)?
-                let range = self.binary(RANGE)?
-                self.expect_token(Colon)?
-                let body = self.binary(IMPLIES)?
-                Quantified { all: t.kind == KwForall, name, range, body }
-            }
+            _ => self.quantified(t.kind == KwForall)?
         }
+    }
+    fn quantified(mut self, all: bool) -> ExprKind
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        var over: Vec<(Name, ExprId)> = []
+        loop {
+            var names: Vec<Name> = [self.ident()?]
+            while self.eat(Comma) { names.push(self.ident()?) }
+            self.expect_token(KwIn)?
+            let range = self.binary(RANGE)?
+            for name in names { over.push((name, range)) }
+            if !self.eat(Comma) { break }
+        }
+        self.expect_token(Colon)?
+        var body = self.binary(IMPLIES)?
+        for i in (1..over.len).rev() {
+            let (name, range) = over[i]
+            body = self.add_expr(Quantified { all, name, range, body }, name.span)
+        }
+        let (name, range) = over[0]
+        Quantified { all, name, range, body }
     }
     fn parenthesized(mut self) -> ExprKind
         needs Alloc, Names, Report

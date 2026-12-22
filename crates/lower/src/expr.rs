@@ -998,12 +998,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(ok);
     }
     fn quantifier(&mut self, forall: bool, var: LocalId, lo: ExprId, hi: ExprId, body: ExprId) -> Value {
-        let (lo_type, first, end) = (self.type_of(lo), self.scalar(lo), self.scalar(hi));
+        let t = self.mono(self.body().locals[var].ty);
+        let l = self.lay(t);
+        let (first, end) = if lo.is_some() {
+            (self.scalar(lo), self.scalar(hi))
+        } else {
+            let Kind::Enum { variants, .. } = &l.kind else { panic!("the variants of {t:?}") };
+            (self.b.i64(0), self.b.i64(variants.len() as i64))
+        };
         if self.b.dead() {
             return Value::NONE;
         }
-        let below = if matches!(lo_type.kind(), TyKind::Int(i) if i.signed()) { Cc::Slt } else { Cc::Ult };
-        let l = self.lay(lo_type);
+        let below = if matches!(t.kind(), TyKind::Int(i) if i.signed()) { Cc::Slt } else { Cc::Ult };
         let i = self.b.new_var(self.b.ty(first), first);
         let (done, out) = (self.b.join(1), self.b.join(0));
         self.b.loop_begin();
@@ -1013,7 +1019,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let c = self.b.cmp(below, at, end);
         self.b.branch(c, inside, out, Hint::None);
         self.b.seal(inside);
-        self.set_bind(var, Place::Val(Vals::of(&[at])), l);
+        let value = match &l.kind {
+            Kind::Enum { tag: Tag::Direct { ty }, .. } => Vals::of(&[self.b.cast(CastOp::Trunc, *ty, at)]),
+            Kind::Enum { .. } => Vals::EMPTY,
+            _ => Vals::of(&[at]),
+        };
+        self.set_bind(var, Place::Val(value), l);
         let v = self.with_scratch(body, |s| Place::Val(s.value(body)));
         let v = self.read(v, l);
         let next = self.b.join(0);

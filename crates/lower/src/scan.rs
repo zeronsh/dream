@@ -105,8 +105,10 @@ pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
             f(value);
         }
         Quant { lo, hi, body, .. } => {
-            f(lo);
-            f(hi);
+            if lo.is_some() {
+                f(lo);
+                f(hi);
+            }
             f(body);
         }
     }

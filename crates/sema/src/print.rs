@@ -567,7 +567,7 @@ impl Printer<'_> {
             ExprKind::Comptime(v) => self.wrapped("comptime", v),
             ExprKind::Quant { forall, var, lo, hi, body } => {
                 let _ = write!(self.o, "({} {} in ", if forall { "forall" } else { "exists" }, self.name(var));
-                self.range(lo, hi, false);
+                if lo.is_some() { self.range(lo, hi, false) } else { self.ty(self.b.locals[var].ty) }
                 self.o += ": ";
                 self.expr(body);
                 self.o.push(')');

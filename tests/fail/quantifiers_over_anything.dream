@@ -1,0 +1,27 @@
+enum Shape {
+    Dot
+    Circle(i64)
+}
+
+struct Row {
+    cells: Vec<i64>
+}
+
+fn shapes()
+    ensures forall s in Shape: true
+{}
+
+fn rows(all: Map<str, Row>, text: str)
+    requires forall r in all: true
+    requires forall r in Row: true
+    requires forall c, d in text: true
+    requires forall i in 0..=text.len: true
+    requires exists x in nowhere, y in x.cells: true
+    ensures forall k in all.len..text: true
+{}
+
+fn elsewhere(xs: [i64]) -> bool { forall x in xs: x > 0 }
+
+enum Edge { Left { width: i64, invariant width > 0 } }
+
+fn main() {}

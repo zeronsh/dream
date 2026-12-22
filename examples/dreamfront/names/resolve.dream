@@ -639,7 +639,7 @@ impl Resolver {
                 self.locals.truncate(mark)
             }
             Quantified { name, range, body, .. } => {
-                self.expr(range)
+                if !self.lists_values(range) { self.expr(range) }
                 self.locals.push(name.symbol)
                 self.condition(body)
                 self.locals.truncate(mark)
@@ -684,6 +684,27 @@ impl Resolver {
         }
     }
 
+    fn lists_values(mut self, id: ExprId) -> bool
+        needs Alloc, Names, Report
+    {
+        let e = match self.tree.exprs.at(id).kind {
+            Named(path) => {
+                let [one] = self.tree.segments.of(path.segments) else { return false }
+                let name = one.name.symbol
+                if self.is_local(name) || !is_type_name(name) { return false }
+                self.world.lookup(self.scope, name, TYPE | VALUE | VARIANT)
+            }
+            Member(inner, name) => {
+                let Inside(m) = self.base(inner) else { return false }
+                self.world.member(self.module, m, name) catch _ { return false }
+            }
+            _ => return false
+        }
+        e.value.is_none() &&
+            e.variant.is_none() &&
+            e.kind.is_some() &&
+            self.world.defs.at(e.kind).kind != Struct
+    }
     fn base(mut self, id: ExprId) -> Base
         needs Alloc, Names, Report
     {
