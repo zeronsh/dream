@@ -50,7 +50,9 @@ fn main(args: [str])
     var stats = Stats {}
     var totals: Map<str, i64> = Map.new()
     for (i, line) in text.lines().enumerate() {
-        let (name, amount) = parse(line) catch { e => { Err.println("line {i + 1}: {e}"); continue } }
+        let (name, amount) = parse(line) catch {
+            e => { Err.println("line {i + 1}: {e}"); continue }
+        }
         stats.add(amount)
         totals.update(name, 0) |mut t| { t += amount }
     }

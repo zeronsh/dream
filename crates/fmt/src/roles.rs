@@ -230,7 +230,7 @@ pub fn spaced(toks: &[Token], roles: &[Role], i: usize) -> bool {
         Bang if role == Role::Plain => return false,
         RBrace => return p.kind != LBrace,
         LParen if operand && p.kind != RBrace => return false,
-        LParen if p.kind == KwFn => return false,
+        LParen if matches!(p.kind, KwFn | KwType | KwMacro) => return false,
         LBracket if operand && p.kind != RBrace => return false,
         _ => {}
     }

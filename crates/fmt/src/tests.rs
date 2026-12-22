@@ -89,6 +89,7 @@ fn spacing() {
     becomes("fn f(x : view  [u8],g:fn( i32 )->u8,h : u8 ?) { }", "fn f(x: view [u8], g: fn(i32) -> u8, h: u8?) {}\n");
     becomes("fn a() {}   \r\nfn b() {}\t\r\n", "fn a() {}\nfn b() {}\n");
     becomes("fn f() { g(1\n.5, 1 .0.1, x.1 .5) }\n", "fn f() { g(1 .5, 1 .0.1, x.1.5) }\n");
+    stays("fn f() { type(1) + macro(2) }\n");
     stays("");
     becomes("\n\n", "");
     stays("// only\n");

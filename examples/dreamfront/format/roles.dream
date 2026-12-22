@@ -200,7 +200,10 @@ pub fn spaced(tokens: [Token], roles: [Role], i: usize) -> bool {
         Dot | DotDot | DotDotEq if operand => return false
         Bang if role == Plain => return false
         RBrace => return p.kind != LBrace
-        LParen if operand && p.kind != RBrace || p.kind == KwFn => return false
+        LParen if operand && p.kind != RBrace ||
+            p.kind == KwFn ||
+            p.kind == KwType ||
+            p.kind == KwMacro => return false
         LBracket if operand && p.kind != RBrace => return false
         _ => {}
     }
