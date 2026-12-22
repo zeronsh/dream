@@ -64,12 +64,15 @@ impl Checked {
     fn refuse(&mut self, phase: &'static str, diags: Vec<Diag>) -> Rejected {
         Rejected { phase, diags, sources: std::mem::take(&mut self.sources) }
     }
-    pub fn lower(&mut self, optimize: bool) -> Result<Module, Rejected> {
+    pub fn prove(&mut self, optimize: bool) -> Result<(), Rejected> {
         let (diags, _, _) = dream_prove::prove_all(&mut self.program, dream_prove::Options { optimize, ..Default::default() }, None);
         if rejects(&diags) {
             return Err(self.refuse("prove", diags));
         }
-        let (module, diags) = dream_lower::lower(&self.program, &self.sources, Default::default());
+        Ok(())
+    }
+    pub fn lower(&mut self, check_facts: bool) -> Result<Module, Rejected> {
+        let (module, diags) = dream_lower::lower(&self.program, &self.sources, dream_lower::Opts { check_facts, ..Default::default() });
         if rejects(&diags) {
             return Err(self.refuse("lower", diags));
         }

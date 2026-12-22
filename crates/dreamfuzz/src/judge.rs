@@ -38,11 +38,24 @@ fn rejected(r: Rejected) -> Verdict {
 }
 
 pub fn judge(text: &str) -> Verdict {
-    let lowered = pipeline::check(text).and_then(|mut c| Ok((c.lower(false)?, c.lower(true)?)));
-    let (plain, assumed) = match lowered {
+    let lowered = pipeline::check(text).and_then(|mut c| {
+        c.prove(false)?;
+        let plain = c.lower(false)?;
+        c.prove(true)?;
+        let assumed = c.lower(false)?;
+        Ok((plain, assumed, c.lower(true).ok()))
+    });
+    let (plain, assumed, checked) = match lowered {
         Ok(modules) => modules,
         Err(r) => return rejected(r),
     };
+    let debug = pipeline::run_native(&plain, Engine::Fast);
+    if let Some(checked) = checked {
+        let tested = pipeline::run_interpreted(&checked, FUEL);
+        if let (End::Exit(_) | End::Trap(_), Some(difference)) = (&tested.end, tested.difference(&debug)) {
+            return Verdict::Failed(failure("facts", difference));
+        }
+    }
     let interpreted = pipeline::run_interpreted(&assumed, FUEL);
     match &interpreted.end {
         End::Undefined(why) => return Verdict::Failed(failure("undefined", why.clone())),
@@ -50,7 +63,6 @@ pub fn judge(text: &str) -> Verdict {
         End::TooLong => return Verdict::Failed(failure("interpreter", "ran out of fuel".into())),
         End::Exit(_) | End::Trap(_) => {}
     }
-    let debug = pipeline::run_native(&plain, Engine::Fast);
     let optimized = pipeline::run_native(&pipeline::optimized(&assumed), Engine::Optimizing);
     for (kind, other) in [("debug", &debug), ("optimized", &optimized)] {
         if let Some(difference) = interpreted.difference(other) {
