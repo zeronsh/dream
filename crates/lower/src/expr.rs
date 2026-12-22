@@ -1,3 +1,4 @@
+use crate::homes::Mark;
 use crate::fx::*;
 use crate::layout::*;
 use crate::scan;
@@ -476,6 +477,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return;
         }
+        self.keep_result(p, lay, Mark::Returns);
         let args = if lay.ssa && v.is_some() { self.read(p, lay) } else { Vals::EMPTY };
         self.exit(Exit::Return(s), &args);
     }
@@ -483,6 +485,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let s = self.frames[self.fr].ret;
         let Scope::Body { dst, lay, .. } = self.scopes[s] else { unreachable!() };
         let mut args = Vals::EMPTY;
+        self.keep_result(p, lay, Mark::Returns);
         match dst {
             Some(d) => self.put(d, p, lay),
             None => args = self.read(p, lay),
@@ -868,7 +871,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let (fr, e) = (self.fr, self.frames[frame].env);
-        self.fr = frame;
+        self.go(frame);
         self.frames[frame].env = env;
         match action {
             Action::Expr(x) => {
@@ -877,7 +880,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Action::Release { ty, addr } => self.release_handler(ty, addr),
         }
         self.frames[frame].env = e;
-        self.fr = fr;
+        self.go(fr);
     }
     pub fn defer(&mut self, action: Action) {
         let (frame, env, base) = (self.fr, self.frames[self.fr].env, self.b.base());

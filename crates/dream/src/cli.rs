@@ -23,9 +23,9 @@ commands! {
 "Writes an executable named after the program into the current directory, or to the place given with `-o`.
 Without `--release` it compiles fast; with it, the program runs fast.",
     Run "run" "compile and run a program" "[FILE | DIRECTORY] [ARGS]"
-"Everything after the file is passed to the program. The exit status is that of the program.",
-    Test "test" "compile and run the `test` blocks" "[FILE | DIRECTORY]"
-"Runs every `test \"name\" { .. }` of the root file and exits with 1 if one of them fails.",
+"Everything after the file is passed to the program, apart from a `--trace` that follows it directly. The exit status is that of the program.\nA panic of a debug build shows the values involved, the calls that led there and their variables.",
+    Test "test" "compile and run the `test` blocks" "[FILE | DIRECTORY] [NAME..]"
+"Runs every `test \"name\" { .. }` of the root file, or those with NAME in their name, and exits with 1 if one of them fails.\nOnly failures are shown, with the values that were compared and those of the variables used.",
     Check "check" "report errors without generating code" "[FILE | DIRECTORY]"
 "The fastest way to see whether a program is valid.",
     Fix "fix" "apply the suggested fixes to the source files" "[FILE | DIRECTORY]"
@@ -136,6 +136,8 @@ pub struct Options {
     pub inputs: Vec<PathBuf>,
     pub line: Option<u32>,
     pub program_args: Vec<OsString>,
+    pub trace: Vec<String>,
+    pub limit: usize,
     pub engine: Engine,
     pub cpu: &'static Cpu,
     pub target: Target,
@@ -197,6 +199,9 @@ const OPTIONS: &str = "options:
                     (x86-64-v3 (default), znver3, znver4, znver5, skylake, cascadelake, alderlake, sapphirerapids)
   -o FILE           where to write the program
   -j N              use at most N threads
+  --trace=WHAT,..   for `run` and `test`: print the arguments, changing variables and result of each call
+                    of a function (`--trace=total`), or the variables whenever a line is reached (`--trace=main.dream:12`)
+  --limit N         end the trace after N lines (default 200)
   -g, --no-debug    include or leave out line tables (default: included unless optimizing)
   --strip           leave out the symbol table too
   --emit=KIND,..    print tokens, ast, thir, ir or asm, or the run-time checks that are left
@@ -221,6 +226,32 @@ const EXIT_STATUS: &str = "exit status:
   70   the compiler itself failed: a bug in it, not in your program
   `run` exits with the status of the program: 1 when `main` fails, 101 after a panic
 ";
+
+fn take_trace(rest: &[OsString], o: &mut Options) -> Result<usize, String> {
+    let mut at = 0;
+    while let Some(word) = rest.get(at).map(|w| w.to_string_lossy().into_owned()) {
+        let (name, inline) = word.split_once('=').map_or((&word[..], None), |(n, v)| (n, Some(v.to_owned())));
+        if !matches!(name, "--trace" | "--limit") {
+            break;
+        }
+        let next = rest.get(at + 1).map(|v| v.to_string_lossy().into_owned());
+        at += 1 + inline.is_none() as usize;
+        let value = inline.or(next).ok_or_else(|| format!("`{name}` needs a value"))?;
+        o.set_trace(name, &value)?;
+    }
+    Ok(at)
+}
+
+impl Options {
+    fn set_trace(&mut self, name: &str, value: &str) -> Result<(), String> {
+        if name == "--trace" {
+            self.trace.extend(value.split(',').map(String::from));
+            return Ok(());
+        }
+        self.limit = value.parse().map_err(|_| format!("`--limit` needs a number of lines, not `{value}`"))?;
+        Ok(())
+    }
+}
 
 fn usage() -> String {
     let mut text = String::from("usage: dream COMMAND [OPTIONS] [FILE] [ARGS]\n\nNew to Dream? `dream guide` shows the whole language in one page, `dream api NAME` the signatures of std.\n\ncommands:\n");
@@ -280,6 +311,8 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         inputs: vec![],
         line: None,
         program_args: vec![],
+        trace: vec![],
+        limit: crate::debugger::MOST_LINES,
         engine: if command == Command::Bench { Engine::Optimizing } else { Engine::Fast },
         cpu: Cpu::baseline(),
         target: Target::host(),
@@ -326,9 +359,15 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
                 o.words.push(text);
                 continue;
             }
+            if command == Command::Test && (!o.inputs.is_empty() || !text.ends_with(".dream") && !std::path::Path::new(&arg).exists()) {
+                o.program_args.push(arg);
+                continue;
+            }
             o.inputs.push(arg.into());
             if runs_program && command != Command::Ir {
-                o.program_args.extend(args);
+                let rest: Vec<OsString> = args.collect();
+                let ours = if command == Command::Run { take_trace(&rest, &mut o)? } else { 0 };
+                o.program_args.extend(rest.into_iter().skip(ours));
                 break;
             }
             continue;
@@ -338,7 +377,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             None if text.starts_with("-j") && text.len() > 2 => ("-j", Some(text[2..].to_owned())),
             None => (&text[..], None),
         };
-        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format");
+        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit");
         if inline.is_some() && !takes_value {
             return Err(format!("`{name}` does not take a value"));
         }
@@ -347,6 +386,10 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "-O" | "--release" | "--opt" => o.engine = Engine::Optimizing,
             "--debug" | "--fast" => o.engine = Engine::Fast,
             "--interp" => o.engine = Engine::Interpreter,
+            "--trace" | "--limit" => {
+                let v = value()?.to_string_lossy().into_owned();
+                o.set_trace(name, &v)?;
+            }
             "-o" | "--output" => o.output = Some(value()?.into()),
             "--target" => o.target = target_named(&value()?.to_string_lossy())?,
             "--cpu" => o.cpu = cpu_named(&value()?.to_string_lossy())?,

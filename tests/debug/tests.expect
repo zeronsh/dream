@@ -1,0 +1,73 @@
+$ test tests.dream
+FAILED half of nine
+  tests.dream:8: expected half(9) == 5
+    left:  4
+    right: 5
+FAILED picks
+panic: index out of bounds at tests.dream:2:39
+in pick(xs = [1, 2, 3], i = 3) at tests.dream:2:39
+    fn pick(xs: [i64], i: usize) -> i64 { xs[i] }
+in test "picks" at tests.dream:12:12
+    expect pick(xs, 3) == 3
+  xs = [1, 2, 3]
+FAILED both sides
+  tests.dream:17: expected name.len == 4
+    left:  3
+    right: 4
+    name = "abc"
+FAILED a truth
+  tests.dream:21: expected small(a)
+    a = 4
+FAILED a pattern
+  tests.dream:25: expected found is None
+    found = Some(4)
+1 passed, 5 failed
+--- exit status 1
+$ test tests.dream half truth
+FAILED half of nine
+  tests.dream:8: expected half(9) == 5
+    left:  4
+    right: 5
+FAILED a truth
+  tests.dream:21: expected small(a)
+    a = 4
+1 passed, 2 failed
+--- exit status 1
+$ test tests.dream nothing
+no test has this in its name; there are:
+  half of nine
+  half of eight
+  picks
+  both sides
+  a truth
+  a pattern
+--- exit status 1
+$ test tests.dream eight
+1 passed, 0 failed
+--- exit status 0
+$ test -O tests.dream
+FAILED half of nine
+  tests.dream:8: expected half(9) == 5
+    left:  4
+    right: 5
+FAILED picks
+panic: index out of bounds at tests.dream:2:39
+FAILED both sides
+  tests.dream:17: expected name.len == 4
+    left:  3
+    right: 4
+FAILED a truth
+  tests.dream:21: expected small(a)
+FAILED a pattern
+  tests.dream:25: expected found is None
+1 passed, 5 failed
+--- exit status 1
+$ test tests.dream nine --trace half
+half(n = 9) at tests.dream:1:4
+half returns 4
+FAILED half of nine
+  tests.dream:8: expected half(9) == 5
+    left:  4
+    right: 5
+0 passed, 1 failed
+--- exit status 1

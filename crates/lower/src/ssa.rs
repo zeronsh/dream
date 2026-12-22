@@ -92,10 +92,19 @@ struct Undo {
     level: u32,
 }
 
+#[derive(Default)]
+pub struct Sites {
+    pub insts: Vec<u32>,
+    pub terms: Vec<(Block, u32)>,
+}
+
 pub struct Ssa {
     pub f: Function,
     pub cur: Block,
     pub span: Span,
+    pub site: u32,
+    pub sites: Option<Sites>,
+    homes: Vec<Option<(Slot, i32)>>,
     state: Vec<Value>,
     types: Vec<Type>,
     level: Vec<u32>,
@@ -131,6 +140,9 @@ impl Ssa {
             f,
             cur: entry,
             span: Span::NONE,
+            site: 0,
+            sites: None,
+            homes: vec![],
             state: vec![],
             types: vec![],
             level: vec![],
@@ -195,6 +207,32 @@ impl Ssa {
         self.state[v as usize]
     }
     pub fn set(&mut self, v: Var, value: Value) {
+        self.change(v, value);
+        self.store_home(v, value);
+    }
+    pub fn home(&self, v: Var) -> Option<(Slot, i32)> {
+        self.homes.get(v as usize).copied().flatten()
+    }
+    pub fn set_home(&mut self, v: Var, slot: Slot, off: i32) {
+        if self.homes.len() <= v as usize {
+            self.homes.resize(v as usize + 1, None);
+        }
+        self.homes[v as usize] = Some((slot, off));
+        if !self.dead() {
+            let value = self.read(v);
+            self.store_home(v, value);
+        }
+    }
+    fn store_home(&mut self, v: Var, value: Value) {
+        if let Some((slot, off)) = self.home(v)
+            && !self.dead()
+            && value.is_some()
+        {
+            let at = self.slot_addr(slot, off);
+            self.store(value, at, 0, Mem::natural(self.ty(value)));
+        }
+    }
+    fn change(&mut self, v: Var, value: Value) {
         if self.dead() {
             return;
         }
@@ -357,7 +395,7 @@ impl Ssa {
                 self.f.blocks[self.cur].cold = cold;
             }
             for c in e.delta.drain(..) {
-                self.set(c.var, c.value);
+                self.change(c.var, c.value);
             }
             self.spare.push(e.delta);
             self.spare_edges.push(edges);
@@ -415,14 +453,14 @@ impl Ssa {
                     same &= x == first;
                 }
                 if same {
-                    self.set(*v, first);
+                    self.change(*v, first);
                     continue;
                 }
                 let p = self.f.add_param(b, self.types[*v as usize]);
                 for (r, o) in outgoing.iter_mut().enumerate() {
                     o.push(grid[r * n + c]);
                 }
-                self.set(*v, p);
+                self.change(*v, p);
             }
         }
         for (mut e, o) in edges.drain(..).zip(outgoing) {
@@ -564,6 +602,9 @@ impl Ssa {
         debug_assert_eq!(b.term, Term::None);
         b.term = t;
         b.term_span = self.span;
+        if let Some(s) = &mut self.sites {
+            s.terms.push((self.cur, self.site));
+        }
         self.cur = Block::NONE;
     }
     pub fn unreachable(&mut self) {
@@ -598,14 +639,22 @@ impl Ssa {
         }
         let l = self.f.vals.extend(args.iter().copied());
         let i = self.f.make_inst(Inst::Call(callee, l), rets, self.span);
+        self.note_site(i);
         self.f.blocks[self.cur].insts.push(i);
         self.f.insts[i].results().collect()
+    }
+
+    fn note_site(&mut self, i: InstId) {
+        if let Some(s) = &mut self.sites {
+            s.insts.resize(i.0 as usize + 1, self.site);
+        }
     }
 
     pub fn emit(&mut self, op: Inst) -> InstId {
         debug_assert!(!self.dead());
         let tys = self.f.result_types(&op).expect("calls have their own function");
         let i = self.f.make_inst(op, tys.as_slice(), self.span);
+        self.note_site(i);
         self.f.blocks[self.cur].insts.push(i);
         i
     }

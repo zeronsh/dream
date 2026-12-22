@@ -76,6 +76,7 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     let mut cache = Cache::default();
     let mut fx = Fx::new(cx, &mut cache, abi);
     fx.in_memory = in_memory;
+    fx.keeps_homes = false;
     let hl: Lay = Box::leak(Box::new(head(cx, ty, def, args)));
     let me = Addr::ptr(fx.b.param(abi.params[0].at as usize));
     let state_at = me.add(hl.fields()[0].off);
@@ -101,7 +102,8 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
         });
         env = fx.env_push(env, *s, args[n + i], addr);
     }
-    fx.fr = fx.new_frame(def, args, env, 1, 0);
+    let frame = fx.new_frame(def, args, env, 1, 0);
+        fx.go(frame);
     fx.frames[fx.fr].yields = Some(YieldTo::State);
     let body = fx.body();
     for (i, l) in body.params.iter().enumerate() {

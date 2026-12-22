@@ -1,3 +1,4 @@
+use crate::homes::Mark;
 use crate::abi::{self, FnAbi, Pass};
 use crate::cx::{InstKey, Part};
 use crate::fx::*;
@@ -199,7 +200,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.fit_operands(def, args, ops);
         let (caller, span) = (self.fr, self.b.span);
         let (env, ret, fail) = (self.frames[caller].env, self.frames[caller].ret, self.frames[caller].fail);
-        self.fr = self.new_frame(def, args, env, ret, fail);
+        let frame = self.new_frame(def, args, env, ret, fail);
+        self.go(frame);
         self.frames[self.fr].site = span;
         let body = self.body();
         for (p, o) in body.params.iter().zip(ops.iter()) {
@@ -209,7 +211,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let wanted = self.cx.sources.text(body.exprs[*clause].span);
             self.require(*clause, TrapCode::Assert, Some(&format!("`{}` requires `{wanted}`", self.cx.p.defs[def].name)));
         }
-        self.fr = caller;
+        self.go(caller);
         self.b.span = span;
     }
 
@@ -378,7 +380,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Some(caller) if self.cx.p.is_std(def) => if caller.site.is_none() && !self.cx.p.is_std(caller.def) { self.b.span } else { caller.site },
             _ => dream_base::Span::NONE,
         };
-        self.frames.push(Frame { site, def, body, info, args, binds: vec![None; body.locals.len()], mono: FxHashMap::default(), held: Default::default(), env, ret, fail, out: fail, proven: self.cx.facts_hold(def, args), yields: None });
+        let homes = (self.keeps_homes && !self.cx.p.is_std(def)).then(|| vec![None; body.locals.len() + 2]);
+        let visit = self.visit(self.frames.len(), false);
+        self.frames.push(Frame { visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: vec![None; body.locals.len()], mono: FxHashMap::default(), held: Default::default(), env, ret, fail, out: fail, proven: self.cx.facts_hold(def, args), yields: None });
         self.frames.len() - 1
     }
 
@@ -397,7 +401,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let ret = self.scopes.len() - 1;
         let caller = self.fr;
         let span = self.b.span;
-        self.fr = self.new_frame(def, args, e, ret, on_fail);
+        let frame = self.new_frame(def, args, e, ret, on_fail);
+        self.go(frame);
         self.active.push(def);
         let small = self.cx.p.sig(def).inline != InlineHint::Always && self.cx.info(def).size <= TINY;
         if small {
@@ -414,12 +419,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 backs.push(Writeback { from: home, to: place, lay: o.lay });
                 place = Place::Mem(home);
             }
-            self.declare(*p, place, o.lay, o.mode == Mode::Move);
+            self.marked(Mark::Enters, |s| s.declare(*p, place, o.lay, o.mode == Mode::Move));
         }
         let r = self.eval_body(d);
+        self.keep_result(r, l, Mark::Returns);
         self.small_depth -= small as u32;
         self.active.pop();
-        self.fr = caller;
+        self.go(caller);
         self.b.span = span;
         self.scopes.pop();
         let r = self.finish_splice(join, r, l, d);
@@ -495,16 +501,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let ret = self.scopes.len() - 1;
         let (caller, span) = (self.fr, self.b.span);
         let frame = if l.ty.has(flags::CLOSURE | flags::OPAQUE) { self.copy_frame(frame) } else { frame };
+        let visit = self.visit(frame, true);
         let f = &mut self.frames[frame];
-        let saved = (f.ret, f.fail, f.out, f.env, f.yields);
-        (f.ret, f.fail, f.out, f.env, f.yields) = (ret, on_fail, on_fail, env, None);
-        self.fr = frame;
+        let saved = (f.ret, f.fail, f.out, f.env, f.yields, f.visit);
+        (f.ret, f.fail, f.out, f.env, f.yields, f.visit) = (ret, on_fail, on_fail, env, None, visit);
+        self.go(frame);
         let c = &self.body().closures[id];
         self.closure_params(c, &ops);
         let r = self.with_scratch(c.body, |s| s.eval(c.body, d));
         let f = &mut self.frames[frame];
-        (f.ret, f.fail, f.out, f.env, f.yields) = saved;
-        self.fr = caller;
+        (f.ret, f.fail, f.out, f.env, f.yields, f.visit) = saved;
+        self.go(caller);
         self.b.span = span;
         self.scopes.pop();
         self.finish_splice(join, r, l, d)
@@ -665,7 +672,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     fn build_closure(&mut self, frame: usize, id: ClosureId, env: u32, cl: Lay, dst: Option<Addr>) -> Place {
         let (fr, old) = (self.fr, self.frames[frame].env);
-        self.fr = frame;
+        self.go(frame);
         self.frames[frame].env = env;
         let body = self.body();
         let c = &body.closures[id];
@@ -709,7 +716,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             fields.push((Place::Val(v), fl));
         }
         self.frames[frame].env = old;
-        self.fr = fr;
+        self.go(fr);
         if cl.ssa && dst.is_none() {
             return Place::Val(fields.iter().flat_map(|(p, l)| self.read(*p, l).to_vec()).collect());
         }

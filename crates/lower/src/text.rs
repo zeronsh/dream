@@ -335,6 +335,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn expect(&mut self, e: ExprId, span: dream_base::Span) {
+        if let ExprKind::Logic(LogicOp::And, a, b) = self.kind(e) {
+            self.expect(a, span);
+            return if self.b.dead() { () } else { self.expect(b, span) };
+        }
         let (ok, bad) = (self.b.join(0), self.b.join(0));
         self.b.set_cold(bad);
         let sides = self.sides(e);

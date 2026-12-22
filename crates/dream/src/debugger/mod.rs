@@ -1,0 +1,147 @@
+mod breaks;
+mod report;
+mod tables;
+mod trace;
+mod tracee;
+
+pub use trace::MOST_LINES;
+
+use crate::cli::{Command, Engine, Options};
+use dream_obj::Target;
+use breaks::Breaks;
+use std::fs::File;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use tables::{Tables, symbols};
+use trace::Trace;
+use tracee::{Memory, Stepped, Watcher, registers};
+
+const CHECK_FAILED: &str = "rt.expect_failed";
+
+pub fn watches(o: &Options) -> bool {
+    let here = Target::host() == Target::X64_LINUX && o.target == Target::host();
+    here && !o.strip && o.engine == Engine::Fast && matches!(o.command, Command::Run | Command::Test)
+}
+
+pub fn run(o: &Options, program: &Path) -> Result<ExitCode, String> {
+    if !watches(o) {
+        if !o.trace.is_empty() {
+            return Err("`--trace` reads the program as it was written, so it needs a debug build: leave out `-O`".into());
+        }
+        return Err(crate::process::replace_with(program, &o.program_args));
+    }
+    let mut observer = Observer { o, program: program.into(), tables: None, breaks: Breaks::default(), checks: None, waiting: vec![], reports: vec![], trace: None, main: 0 };
+    if !o.trace.is_empty() {
+        let Some(t) = observer.tables() else { return Err("the sources have changed while the program was built, so it cannot be traced".into()) };
+        observer.trace = Some(Trace::new(t, &o.trace, o.limit)?);
+    }
+    match tracee::watch(program, &o.program_args, &mut observer) {
+        Some(end) => {
+            if let Some(t) = &observer.trace {
+                t.finish();
+            }
+            Ok(end.finish())
+        }
+        None if observer.trace.is_some() => Err("the program could not be started under the control of `dream` (ptrace)".into()),
+        None => Err(crate::process::replace_with(program, &o.program_args)),
+    }
+}
+
+struct Observer<'a> {
+    o: &'a Options,
+    program: PathBuf,
+    tables: Option<Option<&'static Tables>>,
+    breaks: Breaks,
+    checks: Option<u64>,
+    waiting: Vec<(i32, u64, String)>,
+    reports: Vec<(i32, String)>,
+    trace: Option<Trace>,
+    main: i32,
+}
+
+impl Observer<'_> {
+    fn tables(&mut self) -> Option<&'static Tables> {
+        let (o, program) = (self.o, &self.program);
+        *self.tables.get_or_insert_with(|| {
+            let made = dream_base::crash::catch(|| Tables::compute(o, &symbols(program)?)).ok().flatten();
+            made.map(|t| &*Box::leak(Box::new(t)))
+        })
+    }
+
+    fn tell(&self, pid: i32, text: &str) {
+        let own = (self.o.command == Command::Test).then(|| File::options().append(true).open(format!("/proc/{pid}/fd/2")));
+        if !own.and_then(Result::ok).is_some_and(|mut f| f.write_all(text.as_bytes()).is_ok()) {
+            eprint!("{text}");
+        }
+    }
+
+    fn check_failed(&mut self, pid: i32, memory: &Memory) {
+        let r = registers(pid);
+        let Some(t) = self.tables() else { return };
+        let mut r = r;
+        r.set_pc(r.pc() - 1);
+        if let (Some(text), Some(back)) = (report::behind_check(t, &r, memory), memory.word(r.sp())) {
+            self.waiting.push((pid, back, text));
+            self.breaks.set(back, memory);
+        }
+    }
+}
+
+impl Watcher for Observer<'_> {
+    fn started(&mut self, pid: i32) {
+        self.main = pid;
+        let Some(memory) = Memory::of(pid) else { return };
+        if self.o.command == Command::Test {
+            self.checks = symbols(&self.program).and_then(|all| all.into_iter().find(|s| s.0.ends_with(CHECK_FAILED))).map(|s| s.1);
+        }
+        let traced = self.trace.iter().flat_map(|t| t.stops.keys().copied());
+        for at in traced.chain(self.checks) {
+            self.breaks.set(at, &memory);
+        }
+    }
+
+    fn crashed(&mut self, pid: i32, _signal: i32) {
+        let Some(memory) = Memory::of(pid) else { return };
+        let Some(tables) = self.tables() else { return };
+        self.reports.push((pid, report::stack(tables, &registers(pid), &memory)));
+    }
+
+    fn trapped(&mut self, pid: i32) -> Option<Stepped> {
+        let mut r = registers(pid);
+        let at = r.pc().wrapping_sub(1);
+        if !self.breaks.is_set(at) {
+            return None;
+        }
+        let memory = Memory::of(pid)?;
+        if self.checks == Some(at) {
+            self.check_failed(pid, &memory);
+        }
+        let mut again = self.checks == Some(at);
+        if let Some(i) = self.waiting.iter().position(|w| (w.0, w.1) == (pid, at)) {
+            let text = self.waiting.swap_remove(i).2;
+            self.tell(pid, &text);
+        }
+        if let Some(tables) = self.tables.flatten()
+            && let Some(trace) = &mut self.trace
+            && !trace.is_over
+            && trace.stops.contains_key(&at)
+        {
+            let mut there = r;
+            there.set_pc(at);
+            if let [frame] = &tables.first_frames(&there, &memory, 1)[..] {
+                trace.hit(tables, pid, frame, at, &memory);
+            }
+            again |= !trace.is_over;
+        }
+        Some(self.breaks.pass(pid, at, &mut r, &memory, again))
+    }
+
+    fn leaving(&mut self, pid: i32) {
+        self.waiting.retain(|w| w.0 != pid);
+        let (now, later) = std::mem::take(&mut self.reports).into_iter().partition(|r: &(i32, String)| r.0 == pid);
+        self.reports = later;
+        let _: &Vec<(i32, String)> = &now;
+        now.iter().for_each(|r| self.tell(pid, &r.1));
+    }
+}

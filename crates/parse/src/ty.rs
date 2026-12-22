@@ -72,6 +72,7 @@ impl Parser<'_> {
                 let t = self.reference_type(None)?;
                 self.ast.tys[t].kind
             }
+            Question => self.prefixed_option()?,
             KwImpl => self.abstract_type()?,
             GroupOpen => {
                 self.bump();

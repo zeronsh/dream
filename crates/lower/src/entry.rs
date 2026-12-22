@@ -1,8 +1,10 @@
+use crate::homes::Mark;
 use crate::abi::Pass;
 use crate::call::Operand;
 use crate::consts::WHOLE;
 use crate::cx::*;
 use crate::fx::*;
+use crate::homes::Record;
 use crate::layout::*;
 use crate::ssa::*;
 use dream_base::FxHashMap;
@@ -14,6 +16,7 @@ pub struct Compiled {
     pub f: Function,
     pub sigs: Vec<Sig>,
     pub reads: Reads,
+    pub record: Option<Box<Record>>,
 }
 
 pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
@@ -24,7 +27,7 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
 fn translate(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     if key.part == Part::Next {
         let m = cx.machine(Ty::new(TyKind::Opaque(key.def, key.args)));
-        return Compiled { f: m.f.clone(), sigs: m.sigs.clone(), reads: Reads::default() };
+        return Compiled { f: m.f.clone(), sigs: m.sigs.clone(), reads: Reads::default(), record: None };
     }
     lower_body(cx, cache, key, false).or_else(|| lower_body(cx, cache, key, true)).unwrap()
 }
@@ -33,6 +36,9 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
     let abi = cx.inst(key).1;
     let mut fx = Fx::new(cx, cache, abi);
     fx.in_memory = in_memory;
+    if cx.opts.record {
+        fx.b.sites = Some(Default::default());
+    }
     fx.b.span = cx.p.defs.get(key.def).map_or(dream_base::Span::NONE, |d| d.span);
     let dst = abi.ret_ptr.map(|i| Addr::ptr(fx.b.param(i as usize)));
     fx.scopes.push(Scope::Body { join: None, dst, lay: abi.ret });
@@ -50,9 +56,11 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
     if fx.starts_over {
         return None;
     }
+    let mut record = fx.record();
     let Fx { b, sigs, .. } = fx;
     let (f, forward) = b.take();
-    Some(Compiled { f: crate::finish::finish(f, &forward, &mut [], &mut []), sigs, reads: Reads::default() })
+    let f = crate::finish::finish_with(f, &forward, &mut [], &mut [], record.as_deref_mut());
+    Some(Compiled { f, sigs, reads: Reads::default(), record })
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
@@ -89,7 +97,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.cx.bodies.body(key.def).is_none() {
             return self.unsupported(&format!("calling `{}`, which has no checked body,", self.cx.p.path(key.def)));
         }
-        self.fr = self.new_frame(key.def, key.args, env, 0, 0);
+        let frame = self.new_frame(key.def, key.args, env, 0, 0);
+        self.go(frame);
         self.active.push(key.def);
         let body = self.body();
         for (i, l) in body.params.iter().enumerate() {
@@ -100,7 +109,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let (ptr, n, el) = self.elements(place.clone(), p.lay);
                 self.assume_mapped(ptr, n, el);
             }
-            self.declare(*l, place, p.lay, p.mode == Mode::Move);
+            self.marked(Mark::Enters, |s| s.declare(*l, place, p.lay, p.mode == Mode::Move));
         }
         self.claim_all(&body.requires);
         let Scope::Body { dst, .. } = self.scopes[0] else { unreachable!() };
@@ -108,7 +117,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.return_place(r);
     }
     fn closure(&mut self, key: InstKey, id: u32, owned: bool) {
-        self.fr = self.new_frame(key.def, key.args, NO_ENV, 0, 0);
+        let frame = self.new_frame(key.def, key.args, NO_ENV, 0, 0);
+        self.visits.iter_mut().for_each(|v| v.callback = true);
+        self.go(frame);
         let env = self.incoming(0, false);
         let el = self.lay(Ty::new(TyKind::Closure(key.def, id, key.args)));
         let env = match env {
@@ -136,9 +147,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.return_place(r);
     }
     fn const_eval(&mut self, key: InstKey, k: u32) {
+        self.keeps_homes = false;
         let to = self.abi.params[0].at as usize;
         let to = Addr::ptr(self.b.param(to));
-        self.fr = self.new_frame(key.def, key.args, NO_ENV, 0, 0);
+        let frame = self.new_frame(key.def, key.args, NO_ENV, 0, 0);
+        self.go(frame);
         self.root_handler(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])));
         let e = if k == WHOLE { self.body().value.0 } else { ExprId(k) };
         self.eval_into(e, to);
@@ -240,7 +253,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     fn bare_frame(&mut self, def: DefId) {
-        self.fr = self.new_frame(def, &[], NO_ENV, 0, 0);
+        let frame = self.new_frame(def, &[], NO_ENV, 0, 0);
+        self.go(frame);
     }
     fn program_entry(&mut self, tests: bool) {
         let lang = self.cx.lang;

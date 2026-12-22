@@ -3,6 +3,7 @@ error[E0200]: expected `Option<u32>`, found `u32`
   |
 2 |     if xs.len > 0 { xs[0] } else { None }
   |                     ^^^^^
-  = wrap the value in `Some(..)`
+  = a value that is there is written `Some(..)`
+  = try: if xs.len > 0 { Some(xs[0]) } else { None }
 
 1 error; `dream explain E0200` tells more

@@ -215,7 +215,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let ret = self.scopes.len() - 1;
         let (caller, span) = (self.fr, self.b.span);
         let out = self.frames[caller].out;
-        self.fr = self.new_frame(def, args, env, ret, out);
+        let frame = self.new_frame(def, args, env, ret, out);
+        self.go(frame);
         self.frames[self.fr].yields = Some(to);
         self.active.push(def);
         let body = self.body();
@@ -225,7 +226,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.effect(body.value.0);
         self.b.goto(brk, &[]);
         self.active.pop();
-        self.fr = caller;
+        self.go(caller);
         self.b.span = span;
         self.scopes.pop();
         if let YieldTo::Body { .. } = to {
@@ -246,10 +247,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let cont = self.b.join(0);
                 let here = (self.fr, self.b.span);
                 let old = std::mem::replace(&mut self.frames[frame].env, env);
-                self.fr = frame;
+                self.go(frame);
                 self.consume(Consumer { id, pat, body, invariants: dream_base::List::EMPTY }, p, l, true, None, cont);
                 self.frames[frame].env = old;
-                (self.fr, self.b.span) = here;
+                self.go(here.0);
+                self.b.span = here.1;
             }
             YieldTo::Collect { items, stride, count, want, scope } => {
                 let p = self.eval(v, None);

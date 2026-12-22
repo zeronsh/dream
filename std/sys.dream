@@ -16,6 +16,8 @@ const HERE_ON_MACOS: usize = 0xffff_ffff_ffff_fffe
 const NO_FILE: usize = 0xffff_ffff_ffff_ffff
 const READ_WRITE: usize = 3
 const NOT_PERMITTED: isize = -1
+const SET_FLAGS: usize = 4
+const APPENDING: usize = 1024
 const IS_A_FOLDER: isize = -21
 
 fn number_on_arm(number: usize) -> usize {
@@ -31,6 +33,7 @@ fn number_on_arm(number: usize) -> usize {
         14 => 135
         25 => 216
         28 => 233
+        33 => 24
         35 => 101
         39 => 172
         41 => 198
@@ -68,6 +71,7 @@ fn number_on_arm(number: usize) -> usize {
         291 => 20
         293 => 59
         318 => 278
+        319 => 279
         _ => number
     }
 }
@@ -395,6 +399,31 @@ pub fn seek(fd: usize, position: usize) -> isize {
         long(c_call("lseek", fd, position, 0, 0, 0, 0))
     } else {
         linux(8, fd, position, 0, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn end_of(fd: usize) -> isize {
+    if on_macos() {
+        long(c_call("lseek", fd, 0, 2, 0, 0, 0))
+    } else {
+        linux(8, fd, 0, 2, 0, 0, 0)
+    }
+}
+
+pub fn memory_file(name: usize) -> isize {
+    if on_macos() { return NOT_PERMITTED }
+    let file = linux(319, name, 0, 0, 0, 0, 0)
+    if file >= 0 { linux(72, file as usize, SET_FLAGS, APPENDING, 0, 0, 0) }
+    file
+}
+
+@inline
+pub fn become(fd: usize, other: usize) -> isize {
+    if on_macos() {
+        short(c_call("dup2", fd, other, 0, 0, 0, 0))
+    } else {
+        linux(33, fd, other, 0, 0, 0, 0)
     }
 }
 

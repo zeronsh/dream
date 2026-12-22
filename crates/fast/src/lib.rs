@@ -5,9 +5,11 @@ mod edges;
 #[cfg(any(all(target_arch = "x86_64", target_os = "linux"), all(target_arch = "aarch64", target_os = "macos")))]
 pub mod jit;
 mod machine;
+mod origins;
 mod regs;
 mod x64;
 
+pub use origins::{Cause, Held, Origin, Origins, compile_with_origins};
 pub use x64::memory::helpers;
 
 use analyze::*;
@@ -103,6 +105,7 @@ pub(crate) struct Compiler<'a, M: Machine> {
     keeps_flags: bool,
     shares_epilogue: bool,
     returns_at_end: bool,
+    origins: Option<Box<Origins>>,
 }
 
 impl<'a, M: Machine> Compiler<'a, M>
@@ -158,6 +161,7 @@ where
             keeps_flags: false,
             shares_epilogue: false,
             returns_at_end: false,
+            origins: None,
         }
     }
     fn rebind<'b>(c: Box<Compiler<'_, M>>, m: &'b Module, id: FuncId, f: &'b Function) -> Box<Compiler<'b, M>> {
@@ -217,6 +221,7 @@ where
         for k in 0..self.traps.len() {
             let (l, code, span) = self.traps[k];
             self.a.bind(l);
+            self.note_trap(k, frame.skip);
             self.a.trap(code, span);
         }
         if cfg!(debug_assertions) {
@@ -227,6 +232,7 @@ where
                 }
             }
         }
+        self.settle_origins(frame.skip);
         let mut code = self.a.finish_from(frame.skip);
         code.frame_size = frame.size;
         code.unwind = frame.unwind;
@@ -257,6 +263,7 @@ where
                 self.a.line(span);
             }
             self.span = span;
+            self.note_origin(Origin::Inst(id));
             self.locked = 0;
             self.reuse_slots();
             self.inst(n, id, bd, k);
@@ -265,6 +272,7 @@ where
             self.a.line(bd.term_span);
         }
         self.span = bd.term_span;
+        self.note_origin(Origin::Term(b));
         self.reuse_slots();
         self.terminator(b);
     }
@@ -310,7 +318,9 @@ where
             Select(c, a, b) => self.select(v, c, a, b),
             Fma(a, b, c) => self.fma(v, a, b, c),
             Ck(op, a, b) => {
+                let before = self.held_pair(a, b);
                 let (r, c) = self.checked(v, op, a, b);
+                self.note_cause(|| Cause::Overflow(op, before, Held::Reg(r.n())), v);
                 self.trap_if(c, TrapCode::Overflow);
                 self.define(v, r);
             }
@@ -327,6 +337,7 @@ where
             }
             MulWide(signed, a, b) => self.mul_wide(v, signed, a, b),
             Check(c, code) => {
+                self.note_condition(c);
                 let c = self.condition(c);
                 self.trap_if(c.negate(), code);
             }
@@ -429,6 +440,7 @@ where
         }
         let l = self.a.label();
         self.traps.push((l, code, self.span));
+        self.keep_cause();
         self.jump_if(c, l);
     }
 }

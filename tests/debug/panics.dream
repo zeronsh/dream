@@ -1,0 +1,91 @@
+use std.time.millis
+
+enum Shape {
+    Circle(f64),
+    Square { side: f64, name: str },
+    Point,
+}
+
+struct Account { owner: String, balance: u32, history: Vec<i64> }
+
+struct Grid<T> { cells: Vec<T>, width: usize }
+
+impl<T: Copy> Grid<T> {
+    fn at(self, x: usize, y: usize) -> T { self.cells[y * self.width + x] }
+}
+
+fn withdraw(mut acc: Account, amount: u32) -> u32 needs Alloc {
+    let before = acc.balance
+    acc.history.push(amount as i64)
+    acc.balance = 0
+    let left = before - amount
+    acc.balance = left
+    left
+}
+
+fn depth(n: i64) -> i64 {
+    if n == -1 { 0 } else { depth(n + 1) + 1 }
+}
+
+fn even(n: i64) -> bool { if n == 40 { panic("stop at {n}") } else { odd(n + 1) } }
+fn odd(n: i64) -> bool { !even(n + 1) }
+
+fn apply<T: Copy>(xs: [T], f: fn(T) -> i64) -> i64 {
+    var best = 0
+    for x in xs { best = best.max(f(x)) }
+    best
+}
+
+fn inverse(x: i64) -> i64 { 7 / (x - 3) }
+
+fn wait(id: i64) -> i64 needs Io {
+    Io.sleep(millis(id)) else {}
+    let left = 5 - id
+    100 / left
+}
+
+fn main(args: [str]) needs Out, Io, Alloc {
+    let which = args[1]
+    let limits = [10, 20]
+    match which {
+        "values" => {
+            var acc = Account { owner: "Ada".to_string(), balance: 10, history: [1, 2] }
+            var seen: Map<str, i64> = Map.new()
+            seen.insert("one", 1)
+            seen.insert("two", 2)
+            let shape = Shape.Square { side: 2.0, name: "box" }
+            let round = Shape.Circle(0.5)
+            let nothing = Shape.Point
+            let maybe: i64? = None
+            let some = Some(4)
+            let long = "Zoë ".repeat(50)
+            let nested = [[1u8; 20]; 20]
+            Out.println("{withdraw(mut acc, 11)}")
+        }
+        "index" => Out.println("{apply([1usize, 5, 0], |i| limits[i] + 3)}"),
+        "slice" => Out.println("{limits[1..which.len].len}"),
+        "method" => {
+            let g = Grid { cells: [1.5, 2.5], width: 1 }
+            Out.println("{g.at(0, 1)} {g.at(1, 1)}")
+        }
+        "deep" => Out.println("{depth(0)}"),
+        "mutual" => Out.println("{even(0)}"),
+        "sort" => {
+            var v = [5, 4, 3, 1]
+            v.sort_by_key(|x| inverse(x))
+            Out.println("{v:?}")
+        }
+        "std" => {
+            var v: Vec<i64> = [1, 2]
+            v.remove(5)
+        }
+        "both" => {
+            let (a, b) = Io.both(|| wait(1), || wait(5))
+            Out.println("{a} {b}")
+        }
+        _ => {
+            let n = which.to_i64() else { panic("`{which}` is no number") }
+            Out.println("{n * i64.MAX}")
+        }
+    }
+}

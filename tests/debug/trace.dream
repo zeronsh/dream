@@ -1,0 +1,34 @@
+struct Account { owner: String, balance: u32 }
+enum Bad { Empty, Low(i64) }
+fn total(xs: [i64]) -> i64 {
+    var sum = 0
+    for x in xs {
+        if x > 2 { sum += x }
+    }
+    sum
+}
+fn half(n: i64) -> i64 { n / 2 }
+fn fib(n: i64) -> i64 {
+    if n < 2 { return n }
+    let a = fib(n - 1)
+    let b = fib(n - 2)
+    a + b
+}
+fn check(xs: [i64], least: i64) -> i64 fails Bad {
+    if xs.len == 0 { fail Bad.Empty }
+    let t = total(xs)
+    if t < least { fail Bad.Low(t) }
+    t
+}
+fn pay(mut acc: Account, amount: u32) {
+    acc.balance = acc.balance - amount
+}
+fn main() needs Out, Alloc {
+    var acc = Account { owner: "Ada".to_string(), balance: 40 }
+    pay(mut acc, 10)
+    pay(mut acc, 5)
+    let r = total([1, 2, 3, 4]) + half(9)
+    let q = check([1, 5], 10) else { -1 }
+    Out.println("{r} {q} {fib(3)} {acc.balance}")
+}
+fn unused() {}

@@ -3,6 +3,7 @@ error[E0200]: expected `Option<str>`, found `str`
   |
 6 |     u?.name
   |     ^^^^^^^
-  = wrap the value in `Some(..)`
+  = a value that is there is written `Some(..)`
+  = try: Some(u?.name)
 
 1 error; `dream explain E0200` tells more

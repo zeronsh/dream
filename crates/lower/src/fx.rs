@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use crate::homes::Mark;
 use crate::abi::FnAbi;
 use crate::cx::{Cx, Word};
 use crate::layout::*;
@@ -91,6 +92,18 @@ pub struct Frame<'a> {
     pub proven: bool,
     pub site: dream_base::Span,
     pub yields: Option<YieldTo>,
+    pub visit: u32,
+    pub kept: u32,
+    pub homes: Option<Vec<Option<Slot>>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Visit {
+    pub frame: usize,
+    pub from: u32,
+    pub at: dream_base::Span,
+    pub callback: bool,
+    pub mark: crate::homes::Mark,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -164,6 +177,9 @@ pub struct Fx<'a, 'c> {
     pub apart: u8,
     pub in_memory: bool,
     pub starts_over: bool,
+    pub keeps_homes: bool,
+    pub found: Vec<crate::homes::Home>,
+    pub visits: Vec<Visit>,
 }
 
 pub const NO_ENV: u32 = u32::MAX;
@@ -195,6 +211,9 @@ where
             sigs: vec![],
             writebacks: vec![],
             suspends: Default::default(),
+            keeps_homes: cx.opts.homes,
+            found: vec![],
+            visits: vec![],
             apart: if abi.sig.params.iter().any(|p| p.has(Param::CTX)) { Mem::APART } else { 0 },
             in_memory: false,
             starts_over: false,
@@ -230,6 +249,10 @@ where
         self.b.trap(TrapCode::Unreachable);
     }
 
+    pub fn go(&mut self, frame: usize) {
+        self.fr = frame;
+        self.b.site = self.frames[frame].visit;
+    }
     pub fn enter(&mut self, s: dream_base::Span) -> dream_base::Span {
         let site = self.frames[self.fr].site;
         std::mem::replace(&mut self.b.span, if site.is_none() { s } else { site })
@@ -778,6 +801,9 @@ where
     }
     pub fn set_bind(&mut self, l: LocalId, place: Place, lay: Lay) {
         self.frames[self.fr].binds[l.0 as usize] = Some(Bind { place, lay });
+        if self.frames[self.fr].homes.is_some() && !self.b.dead() {
+            self.keep_home(l, place, lay);
+        }
     }
 
     pub fn declare(&mut self, l: LocalId, src: Place, lay: Lay, moved: bool) {
@@ -891,6 +917,9 @@ where
                     Vals::EMPTY
                 }
             };
+            if target <= self.frames[self.fr].ret {
+                self.keep_result(p, from, Mark::Fails);
+            }
             return self.exit(Exit::Fail(target), &args);
         }
         let Scope::Catch { next, .. } = self.scopes[target] else {

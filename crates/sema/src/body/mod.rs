@@ -532,7 +532,10 @@ impl<'a> Fcx<'a> {
                 d = d.note(format!("convert it explicitly with `as {}`", self.show(w)));
                 d = self.with_cast(d, span, w);
             }
-            (TyKind::Adt(o, args), _) if o == lang.option && args[0] == g => d = d.note("wrap the value in `Some(..)`"),
+            (TyKind::Adt(o, args), _) if o == lang.option && self.fits_in(g, args[0]) => {
+                let own = if self.is_lang(args[0], lang.string) && g == Ty::STR { ".to_string()" } else { "" };
+                d = d.note("a value that is there is written `Some(..)`").insert_before(span, "Some(").insert_after(span, format!("{own})"));
+            }
             (_, TyKind::Adt(o, args)) if o == lang.option && args[0] == w => d = d.note("the value may be missing: handle it with `else { .. }`, or pass the `None` on with `?`"),
             (_, TyKind::Adt(o, args)) if o == lang.result && args[0] == w => d = d.note("handle the error with `?`, `catch` or `else`"),
             (TyKind::Adt(o, _), TyKind::Str) if o == lang.string => d = d.note("a `String` owns its text; build one from the `str`").insert_after(span, ".to_string()"),
@@ -567,7 +570,17 @@ impl<'a> Fcx<'a> {
         }
         let whole = !text.contains(' ') || text.starts_with(|c: char| c.is_alphabetic()) && text.ends_with(')') && !text.split('(').next().unwrap_or("").contains(' ') && text.matches('(').count() == 1;
         let to = self.show(to);
+        if let Some((_, old)) = text.rsplit_once(" as ").filter(|t| t.1.chars().all(char::is_alphanumeric)) {
+            return d.replace(Span::new(span.hi - old.len() as u32, span.hi), to);
+        }
         if whole { d.insert_after(span, format!(" as {to}")) } else { d.replace(span, format!("({text}) as {to}")) }
+    }
+    fn fits_in(&self, g: Ty, t: Ty) -> bool {
+        g == t || self.is_lang(t, self.cx.lang.string) && g == Ty::STR || match self.s.infer.kind(g) {
+            Some(Kind::Int) => t.is_int(),
+            Some(Kind::Float) => t.is_float(),
+            _ => false,
+        }
     }
     fn one_char(&self, span: Span) -> bool {
         let text = self.cx.sm.text(span);

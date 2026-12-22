@@ -4,7 +4,7 @@ use crate::library::Library;
 use crate::modules::{Loaded, Loader, Stamp};
 use crate::timing::Timings;
 use crate::state::{Found, Loading, State};
-use crate::{EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, format, generate, highlight, lsp, process, query, rebuild, state};
+use crate::{debugger, EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, format, generate, highlight, lsp, process, query, rebuild, state};
 use dream_base::image::{self, Zone};
 use dream_base::{Diag, Hash128, SourceMap};
 use dream_obj::Target;
@@ -67,7 +67,7 @@ impl Project {
         files.sort();
         Ok(files.into_iter().map(|f| (f.clone(), format!("std.{}", f.file_stem().unwrap_or_default().display()))).collect())
     }
-    fn cache_directory(&self, o: &Options) -> Option<PathBuf> {
+    pub fn cache_directory(&self, o: &Options) -> Option<PathBuf> {
         match &o.cache {
             Cache::Project if self.std.is_some() => None,
             Cache::Project => Some(self.directory.join(".dream")),
@@ -121,7 +121,7 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
     diagnostics::summarize();
     match (result?, o.command) {
         (Built::Program(program), Command::Bench) => bench::run(&program.path, &o.program_args),
-        (Built::Program(program), Command::Run | Command::Test) => Err(process::replace_with(&program.path, &o.program_args)),
+        (Built::Program(program), Command::Run | Command::Test) => debugger::run(o, &program.path),
         (Built::Counted(status), _) => Ok(status),
         (Built::Nothing, _) => Ok(ExitCode::from(if diagnostics::found_internal_error() { EXIT_INTERNAL } else { EXIT_FAILURE })),
         _ => Ok(ExitCode::SUCCESS),
@@ -310,7 +310,7 @@ struct Results {
 
 pub fn lower_options(o: &Options) -> dream_lower::Opts {
     let target = if o.engine == Engine::Interpreter { Target::X64_LINUX } else { o.target };
-    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, ..Default::default() }
+    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), ..Default::default() }
 }
 
 fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema::Known, loaded: &Loaded, main: usize, store: Option<&Store>, output: &Path, timings: &mut Timings, mut found: Found, mut damage: Damage, keep: bool, results: &mut Option<Results>) -> Result<Built, String> {

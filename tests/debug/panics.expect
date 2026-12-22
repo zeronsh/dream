@@ -1,0 +1,94 @@
+$ run panics.dream values
+panic: integer overflow at panics.dream:21:16
+  10 - 11 does not fit `u32`
+in withdraw(acc = Account { owner: "Ada", balance: 0, history: [1, 2, 11] }, amount = 11) at panics.dream:21:16
+    let left = before - amount
+  before = 10
+in main(args = [".dream/run/panics", "values"]) at panics.dream:63:27
+    Out.println("{withdraw(mut acc, 11)}")
+  which = "values", limits = [10, 20], acc = Account { owner: "Ada", balance: 0, history: [1, 2, 11] }, seen = {"one": 1, "two": 2}, shape = Square { side: 2.0, name: "box" }, round = Circle(0.5), nothing = Point, maybe = None, some = Some(4), long = "Zoë Zoë Zoë Zoë Zoë Zoë Zoë Zoë Zoë Zoë Zoë Zoë Zoë Zoë Zoë Zoë ".. (250 bytes), nested = [[1, 1, 1, 1, .. 16 more], [1, 1, 1, 1, .. 16 more], [1, 1, 1, 1, .. 16 more], [1, 1, 1, 1, .. 16 more], [1, 1, 1, 1, .. 16 more], [1, 1, 1, 1, .. 16 more], [1, .. 19 more], .. 13 more]
+--- exit status 101
+$ run panics.dream index
+panic: index out of bounds at panics.dream:65:60
+  the index is 5, the length is 2
+in a callback in main(i = 5) at panics.dream:65:60
+    "index" => Out.println("{apply([1usize, 5, 0], |i| limits[i] + 3)}"),
+  limits = [10, 20]
+in apply(xs = [1, 5, 0]) at panics.dream:35:35
+    for x in xs { best = best.max(f(x)) }
+  best = 23, x = 5
+in main(args = [".dream/run/panics", "index"]) at panics.dream:65:34
+    "index" => Out.println("{apply([1usize, 5, 0], |i| limits[i] + 3)}"),
+  which = "index", limits = [10, 20]
+--- exit status 101
+$ run panics.dream slice
+panic: index out of bounds at panics.dream:66:34
+  the end is 5, the limit is 2
+in main(args = [".dream/run/panics", "slice"]) at panics.dream:66:34
+    "slice" => Out.println("{limits[1..which.len].len}"),
+  which = "slice", limits = [10, 20]
+--- exit status 101
+$ run panics.dream method
+panic: index out of bounds at panics.dream:14:44
+in Grid<T>.at(self = Grid { cells: [1.5, 2.5], width: 1 }, x = 1, y = 1) at panics.dream:14:44
+    fn at(self, x: usize, y: usize) -> T { self.cells[y * self.width + x] }
+in main(args = [".dream/run/panics", "method"]) at panics.dream:69:40
+    Out.println("{g.at(0, 1)} {g.at(1, 1)}")
+  which = "method", limits = [10, 20], g = Grid { cells: [1.5, 2.5], width: 1 }
+--- exit status 101
+$ run panics.dream mutual
+panic: stop at 40 at panics.dream:30:40
+in even(n = 40) at panics.dream:30:40
+    fn even(n: i64) -> bool { if n == 40 { panic("stop at {n}") } else { odd(n + 1) } }
+in odd(n = 39) at panics.dream:31:27
+    fn odd(n: i64) -> bool { !even(n + 1) }
+in even(n = 38) at panics.dream:30:70
+    fn even(n: i64) -> bool { if n == 40 { panic("stop at {n}") } else { odd(n + 1) } }
+.. 18 more calls like these
+in odd(n = 1) at panics.dream:31:27
+    fn odd(n: i64) -> bool { !even(n + 1) }
+in even(n = 0) at panics.dream:30:70
+    fn even(n: i64) -> bool { if n == 40 { panic("stop at {n}") } else { odd(n + 1) } }
+in main(args = [".dream/run/panics", "mutual"]) at panics.dream:72:35
+    "mutual" => Out.println("{even(0)}"),
+  which = "mutual", limits = [10, 20]
+--- exit status 101
+$ run panics.dream sort
+panic: division by zero at panics.dream:39:29
+in inverse(x = 3) at panics.dream:39:29
+    fn inverse(x: i64) -> i64 { 7 / (x - 3) }
+in a callback in main(x = 3) at panics.dream:75:31
+    v.sort_by_key(|x| inverse(x))
+in main(args = [".dream/run/panics", "sort"]) at panics.dream:75:13
+    v.sort_by_key(|x| inverse(x))
+  which = "sort", limits = [10, 20], v = [5, 4, 3, 1]
+--- exit status 101
+$ run panics.dream std
+panic: `remove` requires `index < self.len` at panics.dream:80:13
+in main(args = [".dream/run/panics", "std"]) at panics.dream:80:13
+    v.remove(5)
+  which = "std", limits = [10, 20], v = [1, 2]
+--- exit status 101
+$ run panics.dream both
+panic: division by zero at panics.dream:44:5
+in wait(id = 5) at panics.dream:44:5
+    100 / left
+  left = 0
+in a callback in main() at panics.dream:83:49
+    let (a, b) = Io.both(|| wait(1), || wait(5))
+in main(args = [".dream/run/panics", "both"]) at panics.dream:83:26
+    let (a, b) = Io.both(|| wait(1), || wait(5))
+  which = "both", limits = [10, 20]
+--- exit status 101
+$ run panics.dream 2
+panic: integer overflow at panics.dream:88:27
+in main(args = [".dream/run/panics", "2"]) at panics.dream:88:27
+    Out.println("{n * i64.MAX}")
+  which = "2", limits = [10, 20], n = 2
+--- exit status 101
+$ run panics.dream x
+panic: `x` is no number at panics.dream:87:43
+in main(args = [".dream/run/panics", "x"]) at panics.dream:87:43
+    let n = which.to_i64() else { panic("`{which}` is no number") }
+  which = "x", limits = [10, 20]
+--- exit status 101

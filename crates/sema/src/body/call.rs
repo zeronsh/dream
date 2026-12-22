@@ -58,6 +58,13 @@ impl<'a> Fcx<'a> {
                 }
                 if self.cx.param_index(self.env(), name.sym).is_some() || self.cx.lookup(self.scope, name.sym, TY).ty.is_some() {
                     self.diags.push(Diag::error("E0204", name.span, format!("`{}` cannot be called", name.sym)));
+                } else if name.sym == sym::EXPECT
+                    && let [checked, more @ ..] = &self.ast.args[args]
+                    && more.len() < 2
+                {
+                    let inner = self.ast.exprs[checked.value].span;
+                    let d = Diag::error("E0111", name.span, "a test checks with the statement `expect a == b`, without parentheses");
+                    self.diags.push(d.replace(Span::new(name.span.hi, inner.lo), " ").replace(Span::new(inner.hi, span.hi), ""));
                 } else {
                     self.unknown_value(name);
                 }

@@ -5,6 +5,7 @@ mod bench;
 mod checks;
 pub mod cli;
 mod damage;
+mod debugger;
 pub mod diagnostics;
 pub mod driver;
 pub mod explain;

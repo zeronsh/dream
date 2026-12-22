@@ -8,6 +8,7 @@ mod entry;
 mod expr;
 mod finish;
 mod fx;
+mod homes;
 mod intrin;
 mod iter;
 mod kept;
@@ -16,12 +17,15 @@ mod layout;
 mod machine;
 mod pat;
 mod scan;
+mod show;
 mod ssa;
 mod text;
 
 pub use cx::Opts;
 use cx::{Cx, InstKey, Part};
+pub use homes::{Home, Inside, Mark, Record, scopes};
 pub use kept::Kept;
+pub use show::{Memory, Recorded};
 use kept::Numbering;
 use dream_base::{BitSet, Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;
@@ -53,6 +57,18 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
     }
     let Assembled { module, numbering, .. } = assemble(&cx, bodies, root);
     (module, Some(Kept::new(cx, numbering)), diags)
+}
+
+pub fn lower_recorded<'a>(p: &'a Program, sources: &'a SourceMap, opts: Opts) -> Option<Recorded<'a>> {
+    let cx = Cx::new(p, p, sources, Opts { record: true, ..opts });
+    let part = if opts.tests { Part::TestEntry } else { Part::Entry };
+    let def = if opts.tests { DefId::NONE } else { p.main? };
+    let (root, _) = cx.inst(InstKey { def, part, args: &[] });
+    let mut bodies = run_queue(&cx);
+    let mut made: FxHashMap<FuncId, Option<Box<Record>>> = bodies.iter_mut().map(|(id, c)| (*id, c.record.take())).collect();
+    let Assembled { module, order, .. } = assemble(&cx, bodies, root);
+    let records = order.iter().map(|f| made.remove(f).flatten().filter(|_| matches!(cx.inst_of(*f).key.part, Part::Fn | Part::Closure(_) | Part::OwnedCode(_)))).collect();
+    Some(Recorded { cx, module, records })
 }
 
 fn found(cx: &Cx) -> Vec<Diag> {

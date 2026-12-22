@@ -630,6 +630,15 @@ impl Parser<'_> {
         Ok(())
     }
     #[cold]
+    pub(crate) fn prefixed_option(&mut self) -> R<TyKind> {
+        let s = self.bump().span();
+        let at = self.i;
+        let ty = self.ty()?;
+        let t = self.written(at, self.i);
+        self.mention(Diag::error(SIGNATURE, s, format!("a value that may be missing has the type `{t}?`")).replace(s.to(self.prev), format!("{t}?")));
+        Ok(TyKind::Option(ty))
+    }
+    #[cold]
     pub(crate) fn abstract_type(&mut self) -> R<TyKind> {
         let word = owned(self.cur);
         let s = self.bump().span();

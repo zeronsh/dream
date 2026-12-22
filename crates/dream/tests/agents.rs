@@ -184,6 +184,10 @@ const GUESSES: &[(&str, &str)] = &[
     ("let y = xs[x]", "let y = xs[x as usize]"),
     ("let b = text[0] == 'a'", "let b = text[0] == b'a'"),
     ("s += \"a\"", "s.push_str(\"a\")"),
+    ("let m: i64? = 4", "let m: i64? = Some(4)"),
+    ("let m: ?i64 = None", "let m: i64? = None"),
+    ("let m: String? = text", "let m: String? = Some(text.to_string())"),
+    ("let m: i64 = xs.len as u64", "let m: i64 = xs.len as i64"),
     ("Out.println(x)", "Out.println(\"{x}\")"),
     ("let y: Map<str, i64> = {}", "let y: Map<str, i64> = Map.new()"),
     ("let x = \"name\"; let o = Owned { x }", "let x = \"name\"; let o = Owned { x: x.to_string() }"),
@@ -208,4 +212,11 @@ fn familiar_forms_are_accepted() {
     let dir = with("familiar", "fn main()\n    needs Alloc, Out\n{\n    var m: Map<String, i64> = Map.new()\n    m.insert(\"a\".to_string(), 3)\n    for (k, v) in m { Out.println(\"{k} {v}\") }\n    let xs = [1, 2]\n    for i in 0..xs.len() { Out.println(xs[i].to_string()) }\n    let words: Vec<String> = xs.iter().map(|x| x.to_string()).collect()\n    Out.println(words.join(\"+\"))\n}\n");
     let o = dream(&dir, &["run", "main.dream"]);
     assert_eq!(stdout(&o), "a 3\n1\n2\n1+2\n", "{}", stderr(&o));
+}
+
+#[test]
+fn a_test_checks_without_parentheses() {
+    let dir = with("expect", "fn half(n: i64) -> i64 { n / 2 }\n\ntest \"half\" {\n    expect(half(8) == 4)\n    expect(half(9) == 4, \"rounds down\")\n}\n");
+    assert_eq!(dream(&dir, &["fix", "main.dream"]).status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), "fn half(n: i64) -> i64 { n / 2 }\n\ntest \"half\" {\n    expect half(8) == 4\n    expect half(9) == 4\n}\n");
 }

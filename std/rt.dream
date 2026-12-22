@@ -171,58 +171,138 @@ const TEST_WAITING: u8 = 0
 const TEST_RUNNING: u8 = 1
 const TEST_PASSED: u8 = 2
 const TEST_FAILED: u8 = 3
+const TEST_LEFT_OUT: u8 = 4
+const MOST_TEST_WORKERS: usize = 64
+const MOST_TEST_OUTPUT: usize = 4096
 
-fn test_worker(names: [str], run: fn(usize), next: ptr<usize>, status: ptr<u8>) -> never {
+fn end_of_file(file: usize) -> usize {
+    let at = sys.end_of(file)
+    if at < 0 { 0 } else { at as usize }
+}
+
+fn new_log() -> usize {
+    let file = sys.memory_file(slice_ptr(str_bytes("tests\0")).address())
+    if file < 0 { 2 } else { file as usize }
+}
+
+fn show_output(file: usize, from: usize, to: usize) {
+    if file == 2 || to <= from { return }
+    let at = sys.map_file(file, to)
+    if sys.failed(at) { return }
+    let shown = min(to - from, MOST_TEST_OUTPUT)
+    let text = str_from_bytes(slice_from_raw(int_to_ptr<u8>(at as usize + from), shown))
+    write_err(text)
+    if shown < to - from { write_err("\n.. {to - from - shown} more bytes\n") }
+    unmap_memory(at as usize, to)
+}
+
+fn is_chosen(name: str, wanted: [str]) -> bool {
+    if wanted.len < 2 { return true }
+    for w in wanted[1..] { if name.contains(w) { return true } }
+    false
+}
+
+struct Tests {
+    names: [str],
+    wanted: [str],
+    next: ptr<usize>,
+    status: ptr<u8>,
+    logs: ptr<usize>
+}
+
+fn test_worker(all: Tests, run: fn(usize), log: usize) -> never {
+    if log != 2 { sys.become(log, 2) }
     loop {
-        let i = atomic_add(next, 1)
-        if i >= names.len { exit(0) }
-        thread_ptr().add(TEST_WORD).store(status.add(i).address())
-        status.add(i).store(TEST_RUNNING)
+        let i = atomic_add(all.next, 1)
+        if i >= all.names.len { exit(0) }
+        let status = all.status.add(i)
+        if !is_chosen(all.names[i], all.wanted) {
+            status.store(TEST_LEFT_OUT)
+            continue
+        }
+        let place = all.logs.add(i * 3)
+        place.store(log)
+        place.add(1).store(end_of_file(log))
+        thread_ptr().add(TEST_WORD).store(status.address())
+        status.store(TEST_RUNNING)
         run(i)
-        if status.add(i).load() == TEST_RUNNING { status.add(i).store(TEST_PASSED) }
+        place.add(2).store(end_of_file(log))
+        if status.load() == TEST_RUNNING { status.store(TEST_PASSED) }
     }
 }
 
 @lang("rt.run_tests")
 @internal
 pub fn run_tests(names: [str], run: fn(usize)) -> never {
-    let shared = sys.map_shared(4096 + names.len) as usize
-    let next = int_to_ptr<usize>(shared)
-    let status = int_to_ptr<u8>(shared + 64)
-    var workers = min(min(cpu_count(), names.len), 64)
-    while workers > 0 {
+    let shared = sys.map_shared(4096 + names.len * 32) as usize
+    let all = Tests {
+        names,
+        wanted: args(),
+        next: int_to_ptr<usize>(shared),
+        logs: int_to_ptr<usize>(shared + 64),
+        status: int_to_ptr<u8>(shared + 64 + names.len * 24)
+    }
+    let workers = min(min(cpu_count(), names.len), MOST_TEST_WORKERS)
+    var children = [0isize; MOST_TEST_WORKERS]
+    var logs = [2usize; MOST_TEST_WORKERS]
+    for w in 0..workers {
+        logs[w] = new_log()
         let child = sys.fork()
-        if child == 0 { test_worker(names, run, next, status) }
-        workers -= 1
+        if child == 0 { test_worker(all, run, logs[w]) }
         if child < 0 { break }
+        children[w] = child
     }
     loop {
         var code = 0i32
         let child = sys.wait_for_child(0xffff_ffff_ffff_ffff, addr_of(code).address())
         if child == -4 { continue }
         if child < 0 { break }
-        if code != 0 && atomic_load(next) < names.len {
-            if sys.fork() == 0 { test_worker(names, run, next, status) }
+        if code == 0 { continue }
+        for w in 0..workers {
+            if children[w] != child { continue }
+            let end = end_of_file(logs[w])
+            for i in 0..names.len {
+                let place = all.logs.add(i * 3)
+                if all.status.add(i).load() == TEST_RUNNING && place.load() == logs[w] {
+                    all.status.add(i).store(TEST_FAILED)
+                    place.add(2).store(end)
+                }
+            }
+            if atomic_load(all.next) >= names.len { break }
+            let another = sys.fork()
+            if another == 0 { test_worker(all, run, logs[w]) }
+            children[w] = another
+            break
         }
     }
     var failed = 0usize
+    var passed = 0usize
     for i in 0..names.len {
-        if status.add(i).load() != TEST_PASSED {
-            failed += 1
-            write_err("FAILED {names[i]}\n")
-        }
+        let state = all.status.add(i).load()
+        if state == TEST_PASSED { passed += 1 }
+        if state == TEST_LEFT_OUT || state == TEST_PASSED { continue }
+        failed += 1
+        write_err("FAILED {names[i]}\n")
+        let place = all.logs.add(i * 3)
+        show_output(place.load(), place.add(1).load(), place.add(2).load())
     }
-    write_err("{names.len - failed} passed, {failed} failed\n")
+    if passed + failed == 0 && names.len > 0 {
+        write_err("no test has this in its name; there are:\n")
+        for name in names { write_err("  {name}\n") }
+        exit(1)
+    }
+    write_err("{passed} passed, {failed} failed\n")
     exit(if failed == 0 { 0 } else { 1 })
 }
 
+@noinline
 @lang("rt.expect_failed")
 pub fn expect_failed(text: str, left: str, right: str, place: str) {
     let status = thread_ptr().add(TEST_WORD).load()
     if status != 0 { int_to_ptr<u8>(status).store(TEST_FAILED) }
     if left.len == 0 && right.len == 0 {
-        write_err("{place}: expected {text}\n")
+        write_err("  {place}: expected {text}\n")
     } else {
-        write_err("{place}: expected {text}\n   left: {left}\n  right: {right}\n")
+        write_err("  {place}: expected {text}\n    left:  {left}\n    right: {right}\n")
     }
 }

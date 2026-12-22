@@ -1,4 +1,5 @@
 use dream_base::{FxHashMap, IndexVec, List};
+use crate::homes::Record;
 use dream_ir::*;
 
 pub fn successors(f: &Function, t: &Term, mut each: impl FnMut(Target)) {
@@ -60,7 +61,11 @@ impl Finish<'_> {
     }
 }
 
-pub fn finish(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut [Block], homes: &mut [(Value, u32)]) -> Function {
+pub fn finish(f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut [Block], homes: &mut [(Value, u32)]) -> Function {
+    finish_with(f, forward, tracked, homes, None)
+}
+
+pub fn finish_with(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut [Block], homes: &mut [(Value, u32)], mut record: Option<&mut Record>) -> Function {
     let n = f.blocks.len();
     let resolve = |mut v: Value| {
         while let Some(x) = forward.get(&v) {
@@ -191,6 +196,9 @@ pub fn finish(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut 
                     renamed[o.0 as usize] = w;
                 }
                 out.blocks[nb].insts.push(id);
+                if let Some(r) = &mut record {
+                    r.insts.push(r.made.insts[i.0 as usize]);
+                }
             }
             match next[c.0 as usize] {
                 Block::NONE => break,
@@ -199,6 +207,9 @@ pub fn finish(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut 
         }
         out.blocks[nb].term = f.blocks[c].term;
         out.blocks[nb].term_span = f.blocks[c].term_span;
+        if let Some(r) = &mut record {
+            r.terms.push(r.made.terms.iter().rev().find(|t| t.0 == c).map_or(0, |t| t.1));
+        }
     }
     let name = |mut v: Value| {
         if v.is_none() {
@@ -256,7 +267,13 @@ pub fn finish(mut f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut 
     for t in tracked {
         *t = if reach[t.0 as usize] { blocks[head(*t).0 as usize] } else { Block::NONE };
     }
-    drop_slots(&mut out);
+    let slots = drop_slots(&mut out);
+    if let (Some(r), Some(map)) = (record, slots) {
+        r.homes.retain_mut(|h| {
+            h.slot = map[h.slot.0 as usize];
+            h.slot.is_some()
+        });
+    }
     out
 }
 fn callee(c: Callee, name: impl Fn(Value) -> Value) -> Callee {
@@ -266,7 +283,7 @@ fn callee(c: Callee, name: impl Fn(Value) -> Value) -> Callee {
     }
 }
 
-pub fn drop_slots(f: &mut Function) {
+pub fn drop_slots(f: &mut Function) -> Option<Vec<Slot>> {
     let mut used = vec![false; f.slots.len()];
     for i in f.insts.iter() {
         if let Inst::SlotAddr(s, _) = i.op {
@@ -274,7 +291,7 @@ pub fn drop_slots(f: &mut Function) {
         }
     }
     if used.iter().all(|u| *u) {
-        return;
+        return None;
     }
     let mut map = vec![Slot::NONE; used.len()];
     let old = std::mem::take(&mut f.slots);
@@ -288,6 +305,7 @@ pub fn drop_slots(f: &mut Function) {
             *s = map[s.0 as usize];
         }
     }
+    Some(map)
 }
 
 fn skip_empty(f: &mut Function, fixed: &[Block]) {

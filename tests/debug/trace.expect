@@ -1,0 +1,114 @@
+$ run trace.dream --trace total
+total(xs = [1, 2, 3, 4]) at trace.dream:3:4
+  4: sum = 0
+  5: x = 1
+  5: x = 2
+  5: x = 3
+  6: sum = 3
+  5: x = 4
+  6: sum = 7
+total returns 7
+total(xs = [1, 5])
+  4: sum = 0
+  5: x = 1
+  5: x = 5
+  6: sum = 5
+total returns 5
+--- output
+11 -1 2 25
+--- exit status 0
+$ run trace.dream --trace half
+half(n = 9) at trace.dream:10:4
+half returns 4
+--- output
+11 -1 2 25
+--- exit status 0
+$ run trace.dream --trace fib
+fib(n = 3) at trace.dream:11:4
+  fib(n = 2)
+    fib(n = 1)
+    fib returns 1
+    13: a = 1
+    fib(n = 0)
+    fib returns 0
+    14: b = 0
+  fib returns 1
+  13: a = 1
+  fib(n = 1)
+  fib returns 1
+  14: b = 1
+fib returns 2
+--- output
+11 -1 2 25
+--- exit status 0
+$ run trace.dream --trace check
+check(xs = [1, 5], least = 10) at trace.dream:17:4
+  19: t = 5
+check fails with Low(5)
+--- output
+11 -1 2 25
+--- exit status 0
+$ run trace.dream --trace pay
+pay(acc = Account { owner: "Ada", balance: 40 }, amount = 10) at trace.dream:23:4
+  24: acc = Account { owner: "Ada", balance: 30 }
+pay returns
+pay(acc = Account { owner: "Ada", balance: 30 }, amount = 5)
+  24: acc = Account { owner: "Ada", balance: 25 }
+pay returns
+--- output
+11 -1 2 25
+--- exit status 0
+$ run trace.dream --trace main
+main() at trace.dream:26:4
+  27: acc = Account { owner: "Ada", balance: 40 }
+  28: acc = Account { owner: "Ada", balance: 30 }
+  29: acc = Account { owner: "Ada", balance: 25 }
+  30: r = 11
+  31: q = -1
+main returns
+--- output
+11 -1 2 25
+--- exit status 0
+$ run --trace=trace.dream:6 trace.dream
+trace.dream:6: xs = [1, 2, 3, 4], sum = 0, x = 1
+trace.dream:6: x = 2
+trace.dream:6: x = 3
+trace.dream:6: sum = 3, x = 4
+trace.dream:6: xs = [1, 5], sum = 0, x = 1
+trace.dream:6: x = 5
+--- output
+11 -1 2 25
+--- exit status 0
+$ run trace.dream --trace 8
+trace.dream:12: n = 3
+trace.dream:12: n = 2
+trace.dream:12: n = 1
+trace.dream:12: n = 0
+trace.dream:12: n = 1
+--- output
+11 -1 2 25
+--- exit status 0
+$ run trace.dream --trace unused
+trace: `unused` was never called
+--- output
+11 -1 2 25
+--- exit status 0
+$ run trace.dream --trace toal
+error: the program has no function `toal`; did you mean `total`?
+--- exit status 1
+$ run trace.dream --trace 99
+error: no statement that is part of the program starts at line 99 of trace.dream or after it
+--- exit status 1
+$ run trace.dream --trace fib --limit 5
+fib(n = 3) at trace.dream:11:4
+  fib(n = 2)
+    fib(n = 1)
+    fib returns 1
+    13: a = 1
+.. the trace ends after 5 lines; `--limit N` allows more
+--- output
+11 -1 2 25
+--- exit status 0
+$ run -O --trace fib trace.dream
+error: `--trace` reads the program as it was written, so it needs a debug build: leave out `-O`
+--- exit status 1

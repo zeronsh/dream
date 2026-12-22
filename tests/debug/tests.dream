@@ -1,0 +1,27 @@
+fn half(n: i64) -> i64 { n / 2 }
+fn pick(xs: [i64], i: usize) -> i64 { xs[i] }
+fn small(n: i64) -> bool { n < 3 }
+fn agree(a: i64, b: i64) {
+    expect a == b
+}
+
+test "half of nine" { expect half(9) == 5 }
+test "half of eight" { expect half(8) == 4 }
+test "picks" {
+    let xs = [1, 2, 3]
+    expect pick(xs, 3) == 3
+}
+test "both sides" {
+    let a = half(3)
+    let name = "abc"
+    expect a == 1 && name.len == 4 && a == 7
+}
+test "a truth" {
+    let a = half(9)
+    expect small(a)
+}
+test "a pattern" {
+    let found = Some(4)
+    expect found is None
+    agree(1, 2)
+}
