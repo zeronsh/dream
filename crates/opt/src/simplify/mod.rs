@@ -22,8 +22,10 @@ fn run(b: &mut Body, late: bool) -> Change {
     let mut s = Simplifier::new(b.cx.m, &mut b.f, cfg, late);
     s.function();
     let (changed, cfg_changed) = (s.changed, s.cfg_changed);
-    let dead = crate::dce::eliminate(&mut b.f, b.cx);
-    if cfg_changed { Change::Cfg } else { dead.max(Change::insts(changed)) }
+    if cfg_changed {
+        b.invalidate(Change::Cfg);
+    }
+    crate::dce::sweep(b).max(Change::insts(changed || cfg_changed))
 }
 
 pub struct Simplifier<'a> {
@@ -273,8 +275,9 @@ impl<'a> Simplifier<'a> {
     }
 
     fn learn(&mut self, c: Value, truth: bool) {
-        let mut work = vec![(c, truth)];
-        while let Some((c, truth)) = work.pop() {
+        let mut work = vec![];
+        let mut next = Some((c, truth));
+        while let Some((c, truth)) = next.take().or_else(|| work.pop()) {
             if self.truth(c).is_some() {
                 continue;
             }
@@ -324,7 +327,7 @@ impl<'a> Simplifier<'a> {
 
     fn block(&mut self, b: Block) {
         let insts = std::mem::take(&mut self.f.blocks[b].insts);
-        self.out = Vec::with_capacity(insts.len());
+        self.out.reserve(insts.len());
         let mut stopped = false;
         for &i in &insts {
             if self.f.insts[i].op == Inst::Nop {
@@ -344,6 +347,8 @@ impl<'a> Simplifier<'a> {
         let out = std::mem::take(&mut self.out);
         self.changed |= out.len() != insts.len() && b != Function::ENTRY;
         self.f.blocks[b].insts = out;
+        self.out = insts;
+        self.out.clear();
     }
 
     fn keep(&mut self, i: InstId) -> Flow {
@@ -364,7 +369,12 @@ impl<'a> Simplifier<'a> {
 
     fn visit(&mut self, i: InstId) -> Flow {
         let mut op = self.f.insts[i].op;
-        let list = visit_direct(&mut op, |v| *v = self.operand(*v));
+        let mut fresh = false;
+        let list = visit_direct(&mut op, |v| {
+            let new = self.operand(*v);
+            fresh |= new != *v;
+            *v = new;
+        });
         if let Some(l) = list {
             for k in l.range() {
                 let (old, new) = (self.f.vals.raw[k], self.operand(self.f.vals.raw[k]));
@@ -372,8 +382,10 @@ impl<'a> Simplifier<'a> {
                 self.f.vals.raw[k] = new;
             }
         }
-        self.changed |= op != self.f.insts[i].op;
-        self.f.insts[i].op = op;
+        if fresh {
+            self.changed = true;
+            self.f.insts[i].op = op;
+        }
         let first = self.f.insts[i].first;
         match op {
             Inst::Check(c, code) => match self.truth(c) {

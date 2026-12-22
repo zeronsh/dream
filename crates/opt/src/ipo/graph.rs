@@ -6,6 +6,7 @@ pub struct CallGraph {
     pub edges: Vec<u32>,
     pub sites: Vec<u32>,
     pub addressed: Vec<bool>,
+    pub defined: Vec<bool>,
 }
 
 #[derive(Default)]
@@ -51,7 +52,7 @@ impl CallGraph {
             out
         };
         let outgoing = par::par_map(nf, 16, scan);
-        let mut g = CallGraph { start: vec![0], edges: vec![], sites: vec![0; nf], addressed: vec![false; nf] };
+        let mut g = CallGraph { start: vec![0], edges: vec![], sites: vec![0; nf], addressed: vec![false; nf], defined: m.bodies.iter().map(|b| b.is_some()).collect() };
         for o in &outgoing {
             let from = g.edges.len();
             for &c in &o.calls {

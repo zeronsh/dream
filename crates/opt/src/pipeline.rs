@@ -33,8 +33,6 @@ const SCALAR: &[Pass] = &[
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
     control::THREAD,
-    simplify::SIMPLIFY,
-    control::CLEAN_CFG,
     memory::MEMORY,
     ranges::RANGES,
     simplify::SIMPLIFY,
@@ -142,7 +140,7 @@ pub fn run(m: &mut Module, opts: &Opts, timing: &mut Timing) {
     }
     let cx = ModCx { m, opts, reference: reference.as_ref(), timing: spent, summaries, shared: None };
     bodies = each(bodies, |id, f| {
-        let mut b = if stale[id.0 as usize].load(Ordering::Relaxed) { Body::new(&cx, id, f) } else { Body::after(&cx, id, f, SCALAR) };
+        let mut b = if stale[id.0 as usize].load(Ordering::Relaxed) { Body::after(&cx, id, f, EARLY) } else { Body::after(&cx, id, f, SCALAR) };
         b.run_all(SCALAR);
         b.run_all(LATE);
         b.f.compact();

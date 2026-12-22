@@ -43,6 +43,17 @@ impl std::ops::Index<Block> for Edges {
     }
 }
 
+fn nearest(idom: &[u32], mut a: u32, mut b: u32) -> u32 {
+    while a != b {
+        if a > b {
+            a = idom[a as usize];
+        } else {
+            b = idom[b as usize];
+        }
+    }
+    a
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Cfg {
     pub rpo: Vec<Block>,
@@ -68,43 +79,49 @@ impl Cfg {
             return c;
         }
         c.rpo = reverse_postorder(f);
-        let mut edges = 0;
+        let mut edges: Vec<(Block, Block)> = Vec::with_capacity(c.rpo.len() * 2);
         for (i, &b) in c.rpo.iter().enumerate() {
             c.order[b] = i as u32;
             f.successors(b, |t| {
                 c.preds.start[t.block.0 as usize + 1] += 1;
-                edges += 1;
+                edges.push((b, t.block));
             });
         }
         for i in 0..n {
             c.preds.start[i + 1] += c.preds.start[i];
         }
-        c.preds.list = vec![Block::NONE; edges];
+        c.preds.list = vec![Block::NONE; edges.len()];
         let mut at = c.preds.start.clone();
-        for &b in &c.rpo {
-            f.successors(b, |t| {
-                let k = &mut at[t.block.0 as usize];
-                c.preds.list[*k as usize] = b;
-                *k += 1;
-            });
+        for (from, to) in edges {
+            let k = &mut at[to.0 as usize];
+            c.preds.list[*k as usize] = from;
+            *k += 1;
         }
-        c.idom[Function::ENTRY] = Function::ENTRY;
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for &b in &c.rpo[1..] {
-                let mut new = Block::NONE;
+        let mut idom = vec![u32::MAX; c.rpo.len()];
+        idom[0] = 0;
+        loop {
+            let mut changed = false;
+            let mut irreducible = false;
+            for (i, &b) in c.rpo.iter().enumerate().skip(1) {
+                let mut new = u32::MAX;
                 for &p in &c.preds[b] {
-                    if c.idom[p].is_none() {
-                        continue;
+                    let p = c.order[p];
+                    if idom[p as usize] != u32::MAX {
+                        new = if new == u32::MAX { p } else { nearest(&idom, p, new) };
                     }
-                    new = if new.is_none() { p } else { c.intersect(p, new) };
                 }
-                if c.idom[b] != new {
-                    c.idom[b] = new;
-                    changed = true;
-                }
+                changed |= idom[i] != new;
+                idom[i] = new;
             }
+            for (i, &b) in c.rpo.iter().enumerate().skip(1) {
+                irreducible |= c.preds[b].iter().any(|p| c.order[*p] >= i as u32 && nearest(&idom, c.order[*p], i as u32) != i as u32);
+            }
+            if !changed || !irreducible {
+                break;
+            }
+        }
+        for (i, &b) in c.rpo.iter().enumerate() {
+            c.idom[b] = c.rpo[idom[i] as usize];
         }
         let mut size: IndexVec<Block, u32> = IndexVec::from_elem(1, n);
         for &b in c.rpo[1..].iter().rev() {

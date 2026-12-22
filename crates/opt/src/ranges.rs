@@ -3,7 +3,7 @@ use crate::fold;
 use crate::pm::{Body, Change, Pass};
 use crate::simplify::is_leaf;
 use dream_base::{BitSet, FxHashMap, Span};
-use dream_ir::cfg::Cfg;
+use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::*;
 
 pub const RANGES: Pass = Pass { name: "ranges", run };
@@ -34,10 +34,12 @@ fn run(body: &mut Body) -> Change {
     let sequence = preorder(&cfg);
     let mut seq = vec![u32::MAX; body.f.blocks.len()];
     sequence.iter().enumerate().for_each(|(k, b)| seq[b.0 as usize] = k as u32);
-    let cyclic = sequence.iter().any(|b| cfg.preds[*b].iter().any(|p| seq[p.0 as usize] >= seq[b.0 as usize]));
-    if !traps && !cyclic {
+    let backward = |b: Block, p: Block| seq[p.0 as usize] >= seq[b.0 as usize];
+    let cyclic = sequence.iter().any(|b| cfg.preds[*b].iter().any(|p| backward(*b, *p)));
+    if !traps && !cyclic || sequence.iter().any(|b| cfg.preds[*b].iter().any(|p| backward(*b, *p) && !cfg.dominates(*b, *p))) {
         return Change::None;
     }
+    let loops = body.loops();
     let n = body.f.values.len();
     let nb = body.f.blocks.len();
     let mut home = vec![Function::ENTRY; if cyclic { n } else { 0 }];
@@ -63,14 +65,14 @@ fn run(body: &mut Body) -> Change {
         bound_heads: vec![NIL; if cyclic { nb } else { 0 }],
         reached: BitSet::new(nb),
         looped: BitSet::new(nb),
-        looping: BitSet::new(nb),
+        region: BitSet::new(nb),
         undo: vec![],
         links: vec![],
         heads: vec![NIL; if cyclic || traps { n * 4 } else { 0 }],
         head_undo: vec![],
         budget: 0,
         settled: true,
-        apply: false,
+        apply: true,
         pinned: false,
         repl: FxHashMap::default(),
         consts: FxHashMap::default(),
@@ -79,21 +81,7 @@ fn run(body: &mut Body) -> Change {
         cfg_changed: false,
     };
     r.parameters();
-    if cyclic {
-        for pass in 0.. {
-            if pass == GIVE_UP {
-                return Change::None;
-            }
-            r.settled = true;
-            r.pinned = pass >= MAX_PASSES;
-            r.pass(&sequence, pass);
-            if r.settled {
-                break;
-            }
-        }
-    }
-    r.apply = true;
-    r.pass(&sequence, 0);
+    r.sweep(&sequence, &loops);
     r.finish()
 }
 
@@ -142,7 +130,7 @@ struct Ranges<'a> {
     bound_heads: Vec<u32>,
     reached: BitSet,
     looped: BitSet,
-    looping: BitSet,
+    region: BitSet,
     undo: Vec<(Value, Fact)>,
     links: Vec<Link>,
     heads: Vec<u32>,
@@ -211,31 +199,72 @@ impl Ranges<'_> {
         self.links.truncate(m.2);
     }
 
-    fn pass(&mut self, sequence: &[Block], pass: usize) {
-        self.reached = BitSet::new(self.f.blocks.len());
+    fn sweep(&mut self, sequence: &[Block], loops: &Loops) {
         self.reached.insert(0);
-        let mut open: Vec<(Block, Mark)> = vec![];
+        let mut open = vec![];
         for &b in sequence {
-            while let Some(&(top, m)) = open.last() {
-                if self.cfg.dominates(top, b) {
-                    break;
-                }
-                self.rewind(m);
-                open.pop();
-            }
-            if !self.reached.contains(b.0 as usize) && !self.looped.contains(b.0 as usize) {
-                if self.apply && self.f.blocks[b].term != Term::Unreachable {
+            self.leave_scopes(&mut open, b);
+            if !self.reached.contains(b.0 as usize) {
+                if self.f.blocks[b].term != Term::Unreachable {
                     self.f.blocks[b].insts.clear();
                     self.f.blocks[b].term = Term::Unreachable;
                     self.cfg_changed = true;
                 }
                 continue;
             }
+            let outermost = loops.of[b].some().is_some_and(|l| loops.loops[l].header == b && loops.loops[l].depth == 1);
+            if outermost && !self.settle(&loops.loops[loops.of[b]].blocks) {
+                return;
+            }
             open.push((b, self.mark()));
-            self.block(b, pass);
+            self.block(b, 0);
         }
-        self.rewind(Mark(0, 0, 0));
-        self.looped = std::mem::replace(&mut self.looping, BitSet::new(self.f.blocks.len()));
+    }
+
+    fn settle(&mut self, blocks: &[Block]) -> bool {
+        let mut blocks = blocks.to_vec();
+        blocks.sort_unstable_by_key(|b| self.seq[b.0 as usize]);
+        self.region = BitSet::new(self.f.blocks.len());
+        blocks.iter().for_each(|b| {
+            self.region.insert(b.0 as usize);
+        });
+        self.apply = false;
+        let start = self.mark();
+        let mut open = vec![];
+        for pass in 0..GIVE_UP {
+            self.settled = true;
+            self.pinned = pass >= MAX_PASSES;
+            for &b in &blocks {
+                self.leave_scopes(&mut open, b);
+                if self.reached.contains(b.0 as usize) {
+                    open.push((b, self.mark()));
+                    self.block(b, pass);
+                }
+            }
+            self.rewind(start);
+            open.clear();
+            for &b in &blocks[1..] {
+                self.reached.remove(b.0 as usize);
+                for p in &self.f.blocks[b].params {
+                    self.forward[p.0 as usize] = Fact::EMPTY;
+                }
+            }
+            if self.settled {
+                self.apply = true;
+                return true;
+            }
+        }
+        false
+    }
+
+    fn leave_scopes(&mut self, open: &mut Vec<(Block, Mark)>, b: Block) {
+        while let Some(&(top, m)) = open.last() {
+            if self.cfg.dominates(top, b) {
+                break;
+            }
+            self.rewind(m);
+            open.pop();
+        }
     }
 
     fn block(&mut self, b: Block, pass: usize) {
@@ -248,9 +277,6 @@ impl Ranges<'_> {
                 continue;
             }
             let mut fact = self.forward[i];
-            if b != Function::ENTRY {
-                self.forward[i] = Fact::EMPTY;
-            }
             if header {
                 fact = fact.join(&std::mem::replace(&mut self.back[i], Fact::EMPTY));
                 if !self.apply {
@@ -268,16 +294,6 @@ impl Ranges<'_> {
             }
             self.at[i] = if fact.is_empty() { Fact::top(ty) } else { fact };
         }
-        if header {
-            let mut next = self.bound_heads[b.0 as usize];
-            while next != NIL {
-                let bound = self.bounds[next as usize];
-                next = bound.next;
-                if bound.holds {
-                    self.link(self.f.blocks[b].params[bound.index as usize], bound.limit, bound.slack, bound.signed);
-                }
-            }
-        }
         if let Some(p) = self.entered_from(b) {
             match self.f.blocks[p].term {
                 Term::Br { cond, then, els, .. } if then.block != els.block => {
@@ -293,6 +309,9 @@ impl Ranges<'_> {
                 _ => {}
             }
         }
+        if header {
+            self.bounded(b);
+        }
         for k in 0..self.f.blocks[b].insts.len() {
             let i = self.f.blocks[b].insts[k];
             if !self.inst(i) {
@@ -305,6 +324,28 @@ impl Ranges<'_> {
             }
         }
         self.leave(b, pass);
+    }
+
+    fn bounded(&mut self, b: Block) {
+        let mut next = self.bound_heads[b.0 as usize];
+        while next != NIL {
+            let (k, bound) = (next as usize, self.bounds[next as usize]);
+            next = bound.next;
+            let p = self.f.blocks[b].params[bound.index as usize];
+            let init = self.init[p.0 as usize];
+            if bound.holds && !self.apply && (init.is_none() || self.trend[p.0 as usize] == MIXED || !self.prove(init, bound.limit, bound.slack, bound.signed)) {
+                self.bounds[k].holds = false;
+                self.settled = false;
+            }
+        }
+        next = self.bound_heads[b.0 as usize];
+        while next != NIL {
+            let bound = self.bounds[next as usize];
+            next = bound.next;
+            if bound.holds {
+                self.link(self.f.blocks[b].params[bound.index as usize], bound.limit, bound.slack, bound.signed);
+            }
+        }
     }
 
     fn entered_from(&self, b: Block) -> Option<Block> {
@@ -462,9 +503,12 @@ impl Ranges<'_> {
 
     fn edge(&mut self, from: Block, t: Target, call: bool, pass: usize) {
         let b = t.block;
+        if !self.apply && !self.region.contains(b.0 as usize) {
+            return;
+        }
         let again = self.seq[from.0 as usize] >= self.seq[b.0 as usize];
         if again {
-            if self.looping.insert(b.0 as usize) && !self.looped.contains(b.0 as usize) && !self.apply {
+            if self.looped.insert(b.0 as usize) && !self.apply {
                 self.settled = false;
             }
         } else {
@@ -472,7 +516,7 @@ impl Ranges<'_> {
         }
         let n = self.f.blocks[b].params.len();
         let lead = n - t.args.len();
-        let mut next = if self.apply { NIL } else { self.bound_heads[b.0 as usize] };
+        let mut next = if self.apply || !again { NIL } else { self.bound_heads[b.0 as usize] };
         while next != NIL {
             let (k, bound) = (next as usize, self.bounds[next as usize]);
             next = bound.next;

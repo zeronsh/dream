@@ -101,12 +101,15 @@ fn bypass_empty(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
     if candidates.is_empty() {
         return false;
     }
-    let mut uses = vec![0u32; f.values.len()];
-    for &b in &cfg.rpo {
-        for &i in &f.blocks[b].insts {
-            f.operands(&f.insts[i].op, |v| uses[v.0 as usize] += 1);
+    let mut uses = vec![];
+    if candidates.iter().any(|b| !f.blocks[*b].params.is_empty()) {
+        uses.resize(f.values.len(), 0u32);
+        for &b in &cfg.rpo {
+            for &i in &f.blocks[b].insts {
+                f.operands(&f.insts[i].op, |v| uses[v.0 as usize] += 1);
+            }
+            f.term_operands(&f.blocks[b].term, |v| uses[v.0 as usize] += 1);
         }
-        f.term_operands(&f.blocks[b].term, |v| uses[v.0 as usize] += 1);
     }
     let mut changed = false;
     for b in candidates {
@@ -146,8 +149,10 @@ fn bypass_empty(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
                     return e;
                 }
                 let args: Vec<Value> = vals[t.args].iter().map(|a| params.iter().position(|q| q == a).map_or(*a, |k| vals[e.args][k])).collect();
-                vals[e.args].iter().for_each(|a| uses[a.0 as usize] -= 1);
-                args.iter().for_each(|a| uses[a.0 as usize] += 1);
+                if !uses.is_empty() {
+                    vals[e.args].iter().for_each(|a| uses[a.0 as usize] -= 1);
+                    args.iter().for_each(|a| uses[a.0 as usize] += 1);
+                }
                 Target { block: t.block, args: vals.extend(args) }
             });
             f.vals = vals;

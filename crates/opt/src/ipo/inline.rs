@@ -74,6 +74,9 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
         Inline::Always => return true,
         Inline::Auto => {}
     }
+    if cost.recursive {
+        return false;
+    }
     let sig = &cx.m.decls[g].sig;
     let mut size = cost.size as i64 - 3 - sig.params.len() as i64 - sig.rets.len() as i64;
     for (v, g) in f.vals[args].iter().zip(&cost.gains) {

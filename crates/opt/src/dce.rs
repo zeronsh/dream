@@ -1,9 +1,8 @@
 use crate::pm::{Body, Change, ModCx, Pass};
 use dream_base::{BitSet, List};
-use dream_ir::cfg::reverse_postorder;
 use dream_ir::*;
 
-pub const DCE: Pass = Pass { name: "dce", run: |b| eliminate(&mut b.f, b.cx) };
+pub const DCE: Pass = Pass { name: "dce", run: |b| sweep(b) };
 
 pub const DROP_FACTS: Pass = Pass { name: "drop-facts", run: drop_facts };
 
@@ -15,15 +14,19 @@ fn drop_facts(b: &mut Body) -> Change {
         bd.insts.retain(|i| !matches!(insts[*i].op, Inst::Assume(_) | Inst::Valid(..)));
         changed |= bd.insts.len() != n;
     }
-    if changed { eliminate(&mut b.f, b.cx).max(Change::Marks) } else { Change::None }
+    if changed { sweep(b).max(Change::Marks) } else { Change::None }
 }
 
 pub fn removable_call(cx: &ModCx, op: &Inst) -> bool {
     matches!(op, Inst::Call(Callee::Func(g), _) if cx.summary(*g).removable)
 }
 
-pub fn eliminate(f: &mut Function, cx: &ModCx) -> Change {
-    let rpo = reverse_postorder(f);
+pub fn sweep(b: &mut Body) -> Change {
+    let cfg = b.cfg();
+    eliminate(&mut b.f, b.cx, &cfg.rpo)
+}
+
+fn eliminate(f: &mut Function, cx: &ModCx, rpo: &[Block]) -> Change {
     let mut live = BitSet::new(f.values.len());
     let mut keep = BitSet::new(f.insts.len());
     let mut work: Vec<Value> = vec![];
@@ -33,7 +36,7 @@ pub fn eliminate(f: &mut Function, cx: &ModCx) -> Change {
         }
     };
     let mut start = vec![0u32; f.blocks.len() + 1];
-    for &b in &rpo {
+    for &b in rpo {
         f.successors(b, |t| start[t.block.0 as usize + 1] += 1);
     }
     for i in 0..f.blocks.len() {
@@ -41,7 +44,7 @@ pub fn eliminate(f: &mut Function, cx: &ModCx) -> Change {
     }
     let mut incoming = vec![List::EMPTY; start[f.blocks.len()] as usize];
     let mut fill = start.clone();
-    for &b in &rpo {
+    for &b in rpo {
         f.successors(b, |t| {
             let k = &mut fill[t.block.0 as usize];
             incoming[*k as usize] = t.args;
@@ -72,7 +75,7 @@ pub fn eliminate(f: &mut Function, cx: &ModCx) -> Change {
         let n = f.blocks[b].params.len();
         incoming[edges(b)].iter().map(|l| n - l.len()).max().unwrap_or(n)
     };
-    for &b in &rpo {
+    for &b in rpo {
         let lead = lead(f, b);
         if lead > 0 {
             for l in &incoming[edges(b)] {
@@ -100,7 +103,7 @@ pub fn eliminate(f: &mut Function, cx: &ModCx) -> Change {
     }
     let mut change = Change::None;
     let Function { blocks, insts, .. } = &mut *f;
-    for &b in &rpo {
+    for &b in rpo {
         blocks[b].insts.retain(|i| {
             let kept = keep.contains(i.0 as usize);
             if !kept {
@@ -133,7 +136,7 @@ pub fn eliminate(f: &mut Function, cx: &ModCx) -> Change {
     }
     if any {
         let mut vals = std::mem::take(&mut f.vals);
-        for &p in &rpo {
+        for &p in rpo {
             f.map_targets(p, |t| {
                 let Some(kept) = &trimmed[t.block.0 as usize] else { return t };
                 let off = kept.len() - t.args.len();

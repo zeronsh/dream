@@ -18,6 +18,7 @@ pub struct Cost {
     pub size: u32,
     pub gains: Vec<Gain>,
     pub slot_bytes: u64,
+    pub recursive: bool,
 }
 
 pub fn finish(body: &mut Body) -> (Summary, Cost) {
@@ -27,7 +28,8 @@ pub fn finish(body: &mut Body) -> (Summary, Cost) {
     let loops = body.loops();
     let ptrs = Pointers::compute(&body.f, &cfg, body.cx);
     let summary = summarize(body, &cfg, &ptrs, !loops.loops.is_empty());
-    let cost = measure(&body.f);
+    let mut cost = measure(&body.f);
+    cost.recursive = calls_unfinished(body);
     if cost.size <= MAX_INLINE_SIZE {
         classify(&mut body.f, &cfg, &ptrs);
     }
@@ -130,9 +132,17 @@ pub fn term_weight(t: &Term) -> u32 {
     }
 }
 
+fn calls_unfinished(body: &Body) -> bool {
+    let Some(shared) = &body.cx.shared else { return false };
+    let unfinished = |c: Callee| matches!(c, Callee::Func(g) if shared.graph.defined[g.0 as usize] && shared.bodies[g.0 as usize].get().is_none());
+    body.f.blocks.iter().any(|b| {
+        b.insts.iter().any(|i| matches!(body.f.insts[*i].op, Inst::Call(c, _) if unfinished(c))) || matches!(b.term, Term::Invoke { callee, .. } | Term::TailCall(callee, _) if unfinished(callee))
+    })
+}
+
 fn measure(f: &Function) -> Cost {
     let entry = &f.blocks[Function::ENTRY].params;
-    let mut c = Cost { size: 0, gains: vec![Gain::default(); entry.len()], slot_bytes: f.slots.iter().map(|s| s.size as u64).sum() };
+    let mut c = Cost { size: 0, gains: vec![Gain::default(); entry.len()], slot_bytes: f.slots.iter().map(|s| s.size as u64).sum(), recursive: false };
     let mut from: Vec<u32> = vec![u32::MAX; f.values.len()];
     entry.iter().enumerate().for_each(|(k, v)| from[v.0 as usize] = k as u32);
     let mut escaped = vec![false; entry.len()];
