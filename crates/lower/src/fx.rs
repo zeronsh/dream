@@ -295,8 +295,20 @@ where
             return match w {
                 Word::Bytes(v) if ty.is_float() => self.b.fconst(ty, v),
                 Word::Bytes(v) => self.b.iconst(ty, v as i64),
-                Word::Symbol(dream_ir::Sym::Global(g), add) => self.b.ins(Inst::GlobalAddr(g, add as i32)),
-                Word::Symbol(dream_ir::Sym::Func(f), _) => self.b.ins(Inst::FuncAddr(f)),
+                Word::Symbol(s, add) => {
+                    let p = match s {
+                        dream_ir::Sym::Global(g) => self.b.ins(Inst::GlobalAddr(g, add as i32)),
+                        dream_ir::Sym::Func(f) => self.b.ins(Inst::FuncAddr(f)),
+                    };
+                    match ty {
+                        Type::PTR => p,
+                        Type::I64 => self.b.cast(dream_ir::CastOp::PtrToInt, Type::I64, p),
+                        _ => {
+                            let bits = self.b.cast(dream_ir::CastOp::PtrToInt, Type::I64, p);
+                            self.b.cast(dream_ir::CastOp::Bitcast, ty, bits)
+                        }
+                    }
+                }
             };
         }
         let (p, off) = self.base_of(a);

@@ -95,7 +95,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn bind_shared(&mut self, pat: PatId, p: Place, l: Lay, moved: bool, leaves: &[&Leaf]) {
         let mut locals = vec![];
         self.pattern_locals(pat, &mut locals);
-        let base = self.b.base();
+        if let Some(first) = leaves.first() {
+            self.b.rewind_to(first.join);
+        }
         let mut shared: Vec<(LocalId, Lay, Place)> = vec![];
         for x in &locals {
             let t = self.body().locals[*x].ty;
@@ -109,7 +111,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             };
             shared.push((*x, lay, vars));
         }
-        let _ = base;
         let base = self.b.base();
         let end = self.b.join_at(0, &base);
         for x in leaves {

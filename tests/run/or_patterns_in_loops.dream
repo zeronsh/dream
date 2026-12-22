@@ -1,0 +1,45 @@
+fn last(keys: [str]) -> (str, usize, usize) {
+    var kind = ""
+    var least = 0usize
+    var turns = 0usize
+    for key in keys {
+        match key {
+            "type" => kind = key
+            "a" | "b" | "long" => least += key.len
+            "c" => {
+                while least > turns { turns += 2 }
+            }
+            _ => kind = "other"
+        }
+    }
+    (kind, least, turns)
+}
+
+enum Step {
+    Go(usize)
+    Turn(usize)
+    Stop
+}
+
+fn walk(steps: [Step]) -> (usize, usize) {
+    var far = 0usize
+    var rests = 0usize
+    for s in steps {
+        match s {
+            Stop => {
+                far += 1
+                rests += 1
+            }
+            Go(n) | Turn(n) => far += n
+        }
+    }
+    (far, rests)
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{last(["type", "a", "c", "b", "long", "c"]):?}")
+    Out.println("{last(["a", "x", "c"]):?} {last([]):?}")
+    Out.println("{walk([Go(2), Stop, Turn(3), Stop, Stop, Go(10)]):?}")
+}

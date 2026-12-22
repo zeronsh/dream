@@ -1,0 +1,34 @@
+enum Shape {
+    Named(str)
+    Sized { least: usize, most: usize }
+    Scaled(f64)
+    Listed(Vec<Shape>)
+}
+
+comptime fn shapes() -> Shape
+    needs Alloc
+{
+    Listed([Named("corner"), Sized { least: 1, most: 9 }, Scaled(2.5), Listed([Named("inner")])])
+}
+
+const ONE: Shape = Named("one")
+const ALL: Shape = comptime shapes()
+
+fn weight(s: Shape) -> usize {
+    match s {
+        Named(n) => n.len
+        Sized { least, most } => most - least
+        Scaled(by) => (by * 2.0) as usize
+        Listed(parts) => {
+            var sum = 100usize
+            for p in parts { sum += weight(p) }
+            sum
+        }
+    }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{weight(ONE)} {weight(ALL)}")
+}

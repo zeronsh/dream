@@ -209,6 +209,9 @@ impl Ssa {
     pub fn rollback(&mut self, m: &Mark) {
         self.undo_to(m.0);
     }
+    pub fn rewind_to(&mut self, j: JoinId) {
+        self.undo_to(self.joins[j.0 as usize].mark);
+    }
     fn undo_to(&mut self, mark: u32) {
         while self.journal.len() > mark as usize {
             let u = self.journal.pop().unwrap();
