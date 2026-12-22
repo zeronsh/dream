@@ -7,7 +7,7 @@ use std::fmt::Write;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 21] = [
+pub const KINDS: [(&str, fn(&mut Text)); 22] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -29,6 +29,7 @@ pub const KINDS: [(&str, fn(&mut Text)); 21] = [
     ("carried", carried),
     ("called", called),
     ("grown", grown),
+    ("narrow", narrow),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -1319,4 +1320,89 @@ fn aligned(t: &mut Text) {
         sum = t.add(&sum, &y);
     }
     t.end(&sum);
+}
+
+fn narrow(t: &mut Text) {
+    let ty = t.r.pick(&["i32", "i32", "i64"]);
+    let below = |t: &mut Text, least: usize| if ty == "i64" { t.r.pick(&["i8", "i16", "i32"][least..]) } else { t.r.pick(&["i8", "i16"][least..]) };
+    let (from, by, to, also) = (below(t, 0), below(t, 0), below(t, 0), below(t, 0));
+    let (a, how) = (t.apart(80), t.callee());
+    t.func("f", &[("ptr", a), ("ptr", String::new()), ("ptr", String::new()), ("i64", String::new()), ("i64", String::new())], "i64", how, "");
+    let (zero, one) = (t.i64(0), t.i64(1));
+    let given = if ty == "i64" { "v4".to_string() } else { t.v("trunc.i32 v4") };
+    let [top, out] = t.labels();
+    t.line(format_args!("jump {top}({zero})"));
+    let [i] = t.names();
+    t.open_with(&top, &[(&i, "i64")]);
+    let mut pool = vec![given];
+    pool.push(if ty == "i64" { i.clone() } else { t.v(format_args!("trunc.i32 {i}")) });
+    for (p, from) in [("v1", from), ("v2", by)] {
+        let q = t.v(format_args!("addr {p} + {i} * {}", bytes(from)));
+        let x = t.v(format_args!("load.{from} {q} + 0 align {}", bytes(from)));
+        let op = t.r.pick(&["sext", "zext"]);
+        pool.push(t.v(format_args!("{op}.{ty} {x}")));
+    }
+    for _ in 0..t.r.range(1, 6) {
+        let near = pool.len().min(3);
+        let near = pool[pool.len() - near..].to_vec();
+        let (x, y) = (near[t.r.below(near.len())].clone(), pool[t.r.below(pool.len())].clone());
+        let constant = t.r.pick(&[1, 2, 3, 5, 7, 10, 16, 100, 127, 255, 256, 1000, 32767, 65535]);
+        let y = if t.r.chance(25) { t.int(ty, constant) } else { y };
+        let next = match t.r.below(12) {
+            0..=3 => {
+                let op = t.r.pick(&["add", "sub", "mul", "mul", "and", "or", "xor"]);
+                t.v(format_args!("{op} {x}, {y}"))
+            }
+            4 | 5 => {
+                let op = t.r.pick(&["smin", "smax", "umin", "umax"]);
+                t.v(format_args!("{op} {x}, {y}"))
+            }
+            6 | 7 => {
+                let by = t.r.pick(&[1, 2, 4, 7, 8, 9, 15, 16, 20]);
+                let by = t.int(ty, by);
+                let op = t.r.pick(&["shl", "lshr", "ashr"]);
+                t.v(format_args!("{op} {x}, {by}"))
+            }
+            8 => {
+                let by = t.int(ty, constant);
+                let op = t.r.pick(&["udiv", "urem", "sdiv", "srem"]);
+                t.v(format_args!("{op} {x}, {by}"))
+            }
+            9 | 10 => {
+                let op = t.r.pick(&["abs", "abs", "neg", "not"]);
+                t.v(format_args!("{op} {x}"))
+            }
+            _ => {
+                let cc = t.r.pick(&["ult", "slt", "eq", "sgt", "ugt"]);
+                let z = pool[t.r.below(pool.len())].clone();
+                let c = t.v(format_args!("cmp.{cc} {x}, {y}"));
+                t.v(format_args!("select {c}, {x}, {z}"))
+            }
+        };
+        pool.push(next);
+    }
+    let store = |t: &mut Text, x: &str, to: &str, at: usize| {
+        let cut = t.v(format_args!("trunc.{to} {x}"));
+        let q = t.v(format_args!("addr v0 + {i} * {} + {at}", bytes(to)));
+        t.line(format_args!("store {cut}, {q} + 0 align {}", bytes(to)));
+    };
+    store(t, &pool[pool.len() - 1], to, 0);
+    if t.r.chance(30) {
+        let x = pool[t.r.below(pool.len())].clone();
+        store(t, &x, also, 256);
+    }
+    let next = t.add(&i, &one);
+    let c = t.v(format_args!("cmp.ult {next}, v3"));
+    t.line(format_args!("br {c}, {top}({next}), {out}"));
+    t.open(&out);
+    t.end(&zero);
+    t.main("");
+    let n = t.r.range(1, 60) as i64;
+    let n = t.i64(n);
+    let k = t.r.pick(&[0, 1, -1, 100, 200, 40000, 1 << 33]);
+    let (n, k) = (t.hidden(n, 50), t.i64(k));
+    let k = t.hidden(k, 70);
+    let [b, dst] = [256, 512].map(|at| t.v(format_args!("addr v0 + {at}")));
+    let r = t.v(format_args!("call @f({dst}, v0, {b}, {n}, {k})"));
+    t.end(&r);
 }

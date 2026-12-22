@@ -652,7 +652,12 @@ impl Gen<'_> {
                     .collect();
                 let c = self.f.consts.push(idx);
                 if s.is_int() && self.r.chance(25) {
-                    let parts = [a, b].map(|x| self.raw(Inst::Shuffle(x, x, c)));
+                    let mut places = self.f.consts[c].clone();
+                    if self.r.chance(30) {
+                        places.reverse();
+                    }
+                    let other = self.f.consts.push(places);
+                    let parts = [(a, c), (b, other)].map(|(x, c)| self.raw(Inst::Shuffle(x, x, c)));
                     let op = self.r.pick(&[BinOp::And, BinOp::AndNot]);
                     self.ins(Inst::Bin(op, parts[0], parts[1]));
                     return;
