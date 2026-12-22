@@ -51,6 +51,8 @@ pub enum IoError {
     FileTooLarge
     Busy
     DeviceFailed
+    NotTrusted
+    Garbled
     Other(i32)
 }
 
@@ -150,6 +152,8 @@ impl IoError {
             FileTooLarge => "file too large"
             Busy => "in use"
             DeviceFailed => "the device failed"
+            NotTrusted => "the other side is not trusted"
+            Garbled => "the other side does not keep to the protocol"
             Other(_) => "system error"
         }
     }

@@ -2710,3 +2710,15 @@ fn end_beside_c(code: usize) -> usize { c_call("exit", code, 0, 0, 0, 0, 0) as u
 
 use std.intrinsics.fn_addr
 use std.task.on_own_stack
+
+pub fn place_of_roots(turn: usize) -> Option<str> {
+    if on_macos() { return if turn == 0 { Some("/etc/ssl/cert.pem") } else { None } }
+    match turn {
+        0 => Some("/etc/ssl/certs/ca-certificates.crt")
+        1 => Some("/etc/pki/tls/certs/ca-bundle.crt")
+        2 => Some("/etc/ssl/ca-bundle.pem")
+        3 => Some("/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem")
+        4 => Some("/etc/ssl/cert.pem")
+        _ => None
+    }
+}

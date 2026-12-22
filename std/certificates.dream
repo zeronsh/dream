@@ -1,0 +1,1094 @@
+use std.address.Ip
+use std.calendar.seconds_of
+use std.curve25519.{ed25519_public, ed25519_sign, ed25519_verify}
+use std.digest.{Digest, HashKind}
+use std.nist.NistCurve
+use std.os.IoError
+use std.rand.Random
+use std.rsa.{Padding, RsaPublic, RsaSecret}
+use std.sys
+use std.time.Time
+
+const BOOLEAN: u8 = 1
+const INTEGER: u8 = 2
+const BITS: u8 = 3
+const OCTETS: u8 = 4
+const OID: u8 = 6
+const SEQUENCE: u8 = 0x30
+const SET: u8 = 0x31
+
+struct Der {
+    data: [u8]
+    at: usize = 0
+}
+
+struct Item {
+    tag: u8
+    whole: [u8]
+    body: [u8]
+}
+
+impl Der {
+    fn ended(self) -> bool { self.at >= self.data.len }
+    fn next(mut self) -> Option<Item> {
+        if self.at > self.data.len { return None }
+        let rest = self.data[self.at..]
+        if rest.len < 2 || rest[0] & 31 == 31 { return None }
+        var (len, head) = (rest[1] as usize, 2usize)
+        if len >= 128 {
+            let count = len - 128
+            if count == 0 || count > 3 || rest.len < 2 + count { return None }
+            len = 0
+            for i in 0..count { len = len << 8 | rest[2 + i] as usize }
+            if len < 128 || len >> ((count - 1) * 8) as u32 == 0 { return None }
+            head += count
+        }
+        if rest.len - head < len { return None }
+        self.at += head + len
+        Some(Item { tag: rest[0], whole: rest[..head + len], body: rest[head..head + len] })
+    }
+    fn take(mut self, tag: u8) -> Option<[u8]> {
+        let item = self.next()?
+        if item.tag == tag { Some(item.body) } else { None }
+    }
+    fn take_if(mut self, tag: u8) -> Option<[u8]> {
+        if self.ended() || self.data[self.at] != tag { return None }
+        self.take(tag)
+    }
+    fn number(mut self) -> Option<[u8]> {
+        let body = self.take(INTEGER)?
+        if body.len == 0 || body[0] >= 128 { return None }
+        if body.len > 1 && body[0] == 0 {
+            if body[1] < 128 { return None }
+            return Some(body[1..])
+        }
+        Some(body)
+    }
+    fn bits(mut self) -> Option<[u8]> {
+        let body = self.take(BITS)?
+        if body.len == 0 || body[0] != 0 { return None }
+        Some(body[1..])
+    }
+}
+
+fn only(data: [u8], tag: u8) -> Option<[u8]> {
+    var der = Der { data }
+    let body = der.take(tag)?
+    if der.ended() { Some(body) } else { None }
+}
+
+fn time_from(item: Item) -> Option<i64> {
+    let text = item.body
+    let long = item.tag == 0x18
+    if !long && item.tag != 0x17 { return None }
+    let start = if long { 4usize } else { 2 }
+    if text.len != start + 11 || text[start + 10] != b'Z' { return None }
+    for b in text[..start + 10] { if b < b'0' || b > b'9' { return None } }
+    let two = |at: usize| (text[at] - b'0') as i64 * 10 + (text[at + 1] - b'0') as i64
+    let year = if long {
+        two(0) * 100 + two(2)
+    } else if two(0) >= 50 {
+        1900 + two(0)
+    } else {
+        2000 + two(0)
+    }
+    let part = |i: usize| two(start + i * 2)
+    if part(0) < 1 || part(0) > 12 || part(1) < 1 || part(1) > 31 { return None }
+    if part(2) > 23 || part(3) > 59 || part(4) > 60 { return None }
+    Some(seconds_of(year, part(0), part(1), part(2), part(3), part(4)))
+}
+
+@derive(Eq, Debug)
+pub enum Signing {
+    RsaSimple
+    RsaSalted
+    Curve
+    Ed25519
+}
+
+struct Algorithm {
+    how: Signing
+    kind: HashKind
+}
+
+const RSA: [u8] = b"\x2a\x86\x48\x86\xf7\x0d\x01\x01"
+const ECDSA: [u8] = b"\x2a\x86\x48\xce\x3d\x04\x03"
+const HASHES: [u8] = b"\x60\x86\x48\x01\x65\x03\x04\x02"
+const EDWARDS: [u8] = b"\x2b\x65\x70"
+const CURVE_KEY: [u8] = b"\x2a\x86\x48\xce\x3d\x02\x01"
+const ON_P256: [u8] = b"\x2a\x86\x48\xce\x3d\x03\x01\x07"
+const ON_P384: [u8] = b"\x2b\x81\x04\x00\x22"
+const MASKS: [u8] = b"\x2a\x86\x48\x86\xf7\x0d\x01\x01\x08"
+
+fn last_after(oid: [u8], start: [u8]) -> Option<u8> {
+    if oid.len == start.len + 1 && oid.starts_with(start) { Some(oid[start.len]) } else { None }
+}
+
+fn hash_named(data: [u8]) -> Option<HashKind> {
+    var der = Der { data }
+    match last_after(der.take(OID)?, HASHES)? {
+        1 => Some(HashKind.Sha256)
+        2 => Some(HashKind.Sha384)
+        3 => Some(HashKind.Sha512)
+        _ => None
+    }
+}
+
+fn algorithm_from(data: [u8]) -> Option<Algorithm> {
+    var der = Der { data }
+    let oid = der.take(OID)?
+    if oid == EDWARDS {
+        return if der.ended() {
+            Some(Algorithm { how: Ed25519, kind: HashKind.Sha512 })
+        } else {
+            None
+        }
+    }
+    if last_after(oid, ECDSA) is Some(last) {
+        if !der.ended() { return None }
+        let kind = match last {
+            2 => HashKind.Sha256
+            3 => HashKind.Sha384
+            4 => HashKind.Sha512
+            _ => return None
+        }
+        return Some(Algorithm { how: Curve, kind })
+    }
+    match last_after(oid, RSA)? {
+        11 => Some(Algorithm { how: RsaSimple, kind: HashKind.Sha256 })
+        12 => Some(Algorithm { how: RsaSimple, kind: HashKind.Sha384 })
+        13 => Some(Algorithm { how: RsaSimple, kind: HashKind.Sha512 })
+        10 => {
+            var parts = Der { data: der.take(SEQUENCE)? }
+            let kind = hash_named(only(parts.take(0xa0)?, SEQUENCE)?)?
+            var mask = Der { data: only(parts.take(0xa1)?, SEQUENCE)? }
+            if mask.take(OID)? != MASKS || hash_named(mask.take(SEQUENCE)?)? != kind { return None }
+            let salt = only(parts.take(0xa2)?, INTEGER)?
+            if salt.len != 1 || salt[0] as usize != kind.size() { return None }
+            Some(Algorithm { how: RsaSalted, kind })
+        }
+        _ => None
+    }
+}
+
+@internal
+pub enum KeyParts {
+    Rsa { n: [u8], e: [u8] }
+    OnCurve { curve: NistCurve, point: [u8] }
+    Edwards([u8])
+}
+
+fn curve_named(oid: [u8]) -> Option<NistCurve> {
+    if oid == ON_P256 {
+        Some(NistCurve.P256)
+    } else if oid == ON_P384 {
+        Some(NistCurve.P384)
+    } else {
+        None
+    }
+}
+
+fn key_from(data: [u8]) -> Option<KeyParts> {
+    var der = Der { data }
+    var about = Der { data: der.take(SEQUENCE)? }
+    let bits = der.bits()?
+    if !der.ended() { return None }
+    let oid = about.take(OID)?
+    if last_after(oid, RSA) == Some(1u8) {
+        var parts = Der { data: only(bits, SEQUENCE)? }
+        return Some(Rsa { n: parts.number()?, e: parts.number()? })
+    }
+    if oid == CURVE_KEY {
+        return Some(OnCurve { curve: curve_named(about.take(OID)?)?, point: bits })
+    }
+    if oid == EDWARDS && bits.len == 32 { Some(Edwards(bits)) } else { None }
+}
+
+fn padded(number: [u8], mut into: [u8]) -> bool {
+    if number.len > into.len { return false }
+    into.fill(0)
+    into[into.len - number.len..].copy_from(number)
+    true
+}
+
+@internal
+pub fn is_signed(
+    key: KeyParts,
+    how: Signing,
+    kind: HashKind,
+    message: [u8],
+    signature: [u8]
+) -> bool {
+    match key {
+        Rsa { n, e } => {
+            let padding = match how {
+                RsaSimple => Padding.Pkcs1
+                RsaSalted => Padding.Pss
+                _ => return false
+            }
+            if n.len < 256 { return false }
+            let public = RsaPublic.new(n, e) else { return false }
+            public.verify(padding, kind, kind.of(message).bytes(), signature)
+        }
+        OnCurve { curve, point } => {
+            if how != Curve { return false }
+            let body = only(signature, SEQUENCE) else { return false }
+            var parts = Der { data: body }
+            let first = parts.number() else { return false }
+            let second = parts.number() else { return false }
+            var (r, s) = ([0u8; 48], [0u8; 48])
+            let size = curve.size()
+            if size > 48 || !parts.ended() { return false }
+            if !padded(first, mut r[..size]) || !padded(second, mut s[..size]) { return false }
+            curve.verify(point, kind.of(message).bytes(), r[..size], s[..size])
+        }
+        Edwards(bytes) => {
+            if how != Ed25519 || bytes.len != 32 || signature.len != 64 { return false }
+            var (public, given) = ([0u8; 32], [0u8; 64])
+            public[..].copy_from(bytes)
+            given[..].copy_from(signature)
+            ed25519_verify(public, message, given)
+        }
+    }
+}
+
+pub enum CertificateError {
+    Malformed
+    NotForHost
+    NotYetValid(Time)
+    Ended(Time)
+    Unknown
+    NotAllowed
+    BadSignature
+    NoCertificate
+    NoKey
+    OtherKey
+}
+
+impl Display for CertificateError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Malformed => out.write("the certificate cannot be read")
+            NotForHost => out.write("the certificate was made for another name")
+            NotYetValid(time) => out.write("the certificate is valid only from {time} on")
+            Ended(time) => out.write("the certificate ended at {time}")
+            Unknown => out.write("the certificate does not lead to a root that is trusted here")
+            NotAllowed => out.write("the certificate was not made for this use")
+            BadSignature => out.write("the certificate was changed after it was signed")
+            NoCertificate => out.write("there is no certificate")
+            NoKey => out.write("there is no key of a kind that is known here")
+            OtherKey => out.write("the key does not belong to the certificate")
+        }
+    }
+}
+
+impl Debug for CertificateError { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
+
+@derive(Eq, Debug)
+pub enum Purpose {
+    Server
+    Client
+}
+
+pub struct Certificate {
+    whole: [u8]
+    signed: [u8]
+    algorithm: Option<Algorithm>
+    signature: [u8]
+    issuer: [u8]
+    subject: [u8]
+    begins: i64
+    ends: i64
+    key: Option<KeyParts>
+    is_authority: bool
+    most_below: usize
+    may_sign_others: bool
+    may_sign: bool
+    for_server: bool
+    for_client: bool
+    names: [u8]
+    limits: [u8]
+    has_unknown_demand: bool
+}
+
+impl Certificate {
+    pub fn parse(der: [u8]) -> Option<Certificate> {
+        var outer = Der { data: only(der, SEQUENCE)? }
+        let signed = outer.next()?
+        let named = outer.take(SEQUENCE)?
+        let signature = outer.bits()?
+        if signed.tag != SEQUENCE || !outer.ended() { return None }
+        var body = Der { data: signed.body }
+        let version = only(body.take(0xa0)?, INTEGER)?
+        if version != b"\x02" { return None }
+        if body.next()?.tag != INTEGER || body.take(SEQUENCE)? != named { return None }
+        let issuer = body.take(SEQUENCE)?
+        var times = Der { data: body.take(SEQUENCE)? }
+        let (begins, ends) = (time_from(times.next()?)?, time_from(times.next()?)?)
+        let subject = body.take(SEQUENCE)?
+        let key = body.take(SEQUENCE)?
+        var made = Certificate {
+            whole: der,
+            signed: signed.whole,
+            algorithm: algorithm_from(named),
+            signature,
+            issuer,
+            subject,
+            begins,
+            ends,
+            key: key_from(key),
+            is_authority: false,
+            most_below: usize.MAX,
+            may_sign_others: true,
+            may_sign: true,
+            for_server: true,
+            for_client: true,
+            names: [],
+            limits: [],
+            has_unknown_demand: false
+        }
+        body.take_if(0x81)
+        body.take_if(0x82)
+        if body.take_if(0xa3) is Some(more) {
+            var list = Der { data: only(more, SEQUENCE)? }
+            while !list.ended() { made = made.with(list.take(SEQUENCE)?)? }
+        }
+        if body.ended() { Some(move made) } else { None }
+    }
+
+    fn with(move self, extension: [u8]) -> Option<Certificate> {
+        var made = move self
+        var der = Der { data: extension }
+        let oid = der.take(OID)?
+        let critical = der.take_if(BOOLEAN) == Some(b"\xff")
+        let value = der.take(OCTETS)?
+        if !der.ended() { return None }
+        if oid.len != 3 || oid[0] != 0x55 || oid[1] != 0x1d {
+            if critical { made.has_unknown_demand = true }
+            return Some(move made)
+        }
+        match oid[2] {
+            15 => {
+                let bits = only(value, BITS)?
+                if bits.len < 2 { return None }
+                made.may_sign = bits[1] & 0x80 != 0
+                made.may_sign_others = bits[1] & 0x04 != 0
+            }
+            17 => made.names = only(value, SEQUENCE)?
+            19 => {
+                var parts = Der { data: only(value, SEQUENCE)? }
+                made.is_authority = parts.take_if(BOOLEAN) == Some(b"\xff")
+                if !parts.ended() {
+                    let most = parts.number()?
+                    made.most_below = if most.len == 1 { most[0] as usize } else { usize.MAX }
+                }
+            }
+            30 => made.limits = only(value, SEQUENCE)?
+            32 => {}
+            37 => {
+                made.for_server = false
+                made.for_client = false
+                var uses = Der { data: only(value, SEQUENCE)? }
+                while !uses.ended() {
+                    let purpose = uses.take(OID)?
+                    if purpose == b"\x55\x1d\x25\x00" {
+                        made.for_server = true
+                        made.for_client = true
+                    }
+                    match last_after(purpose, b"\x2b\x06\x01\x05\x05\x07\x03") {
+                        Some(1) => made.for_server = true
+                        Some(2) => made.for_client = true
+                        _ => {}
+                    }
+                }
+            }
+            _ => if critical { made.has_unknown_demand = true }
+        }
+        Some(move made)
+    }
+
+    pub fn begins(self) -> Time { Time { seconds: self.begins, nanos: 0 } }
+    pub fn ends(self) -> Time { Time { seconds: self.ends, nanos: 0 } }
+
+    pub fn names(self) -> Iter<str> {
+        var der = Der { data: self.names }
+        while der.next() is Some(item) {
+            if item.tag == 0x82 && str.from_utf8(item.body) is Some(name) { yield name }
+        }
+    }
+
+    pub fn is_for(self, host: str) -> bool {
+        var der = Der { data: self.names }
+        let ip = Ip.parse(host)
+        let host = host.strip_suffix(".").or(host)
+        while der.next() is Some(item) {
+            match ip {
+                Some(ip) => if item.tag == 0x87 && is_address(item.body, ip) { return true }
+                None => if item.tag == 0x82 && is_name_for(item.body, host.bytes()) { return true }
+            }
+        }
+        false
+    }
+
+    @internal
+    pub fn key_parts(self) -> Option<KeyParts> { self.key }
+
+    fn fits(self, now: i64) -> bool { self.begins <= now && now <= self.ends }
+
+    fn is_signed_by(self, other: Certificate) -> bool {
+        let algorithm = self.algorithm else { return false }
+        let key = other.key else { return false }
+        is_signed(key, algorithm.how, algorithm.kind, self.signed, self.signature)
+    }
+
+    fn trouble(self, now: i64, purpose: Purpose) -> Option<CertificateError> {
+        if now < self.begins { return Some(NotYetValid(self.begins())) }
+        if now > self.ends { return Some(Ended(self.ends())) }
+        let fits = if purpose == Server { self.for_server } else { self.for_client }
+        if self.has_unknown_demand || !fits { Some(NotAllowed) } else { None }
+    }
+
+    fn trouble_above(self, below: usize, now: i64, purpose: Purpose) -> Option<CertificateError> {
+        if self.trouble(now, purpose) is Some(e) { return Some(e) }
+        if self.is_authority && self.may_sign_others && below <= self.most_below {
+            None
+        } else {
+            Some(NotAllowed)
+        }
+    }
+
+    fn allows(self, other: Certificate) -> bool {
+        if self.limits.len == 0 { return true }
+        var parts = Der { data: self.limits }
+        let (permitted, excluded) = (parts.take_if(0xa0), parts.take_if(0xa1))
+        if !parts.ended() { return false }
+        if excluded is Some(list) {
+            if is_among(list, 0xa4, other.subject, true) == Some(true) { return false }
+        }
+        if permitted is Some(list) {
+            if is_among(list, 0xa4, other.subject, false) == Some(false) { return false }
+        }
+        var names = Der { data: other.names }
+        while !names.ended() {
+            let name = names.next() else { return false }
+            if name.tag != 0x82 && name.tag != 0x87 { continue }
+            if excluded is Some(list) {
+                if is_among(list, name.tag, name.body, true) == Some(true) { return false }
+            }
+            if permitted is Some(list) {
+                if is_among(list, name.tag, name.body, false) == Some(false) { return false }
+            }
+        }
+        true
+    }
+}
+
+fn is_among(list: [u8], tag: u8, name: [u8], widely: bool) -> Option<bool> {
+    var der = Der { data: list }
+    var said = false
+    while !der.ended() {
+        let body = der.take(SEQUENCE) else { return Some(widely) }
+        var parts = Der { data: body }
+        let base = parts.next() else { return Some(widely) }
+        if base.tag != tag { continue }
+        said = true
+        let inside = match tag {
+            0x82 => is_under(name, base.body, widely)
+            0x87 => is_in_block(name, base.body)
+            _ => match only(base.body, SEQUENCE) {
+                Some(start) => name.starts_with(start)
+                None => widely
+            }
+        }
+        if inside { return Some(true) }
+    }
+    if said { Some(false) } else { None }
+}
+
+fn ends_with_name(name: [u8], base: [u8]) -> bool {
+    if name.len == base.len { return name.eq_ignore_case(base) }
+    name.len > base.len &&
+        name[name.len - base.len - 1] == b'.' &&
+        name[name.len - base.len..].eq_ignore_case(base)
+}
+
+fn is_under(name: [u8], base: [u8], widely: bool) -> bool {
+    if base.len == 0 { return true }
+    if name.starts_with(b"*.") {
+        return ends_with_name(name[2..], base) || widely && is_name_for(name, base)
+    }
+    if base[0] == b'.' {
+        return name.len > base.len && name[name.len - base.len..].eq_ignore_case(base)
+    }
+    ends_with_name(name, base)
+}
+
+fn is_in_block(address: [u8], block: [u8]) -> bool {
+    if block.len != address.len * 2 { return false }
+    for i in 0..address.len {
+        if (address[i] ^ block[i]) & block[address.len + i] != 0 { return false }
+    }
+    true
+}
+
+fn is_address(bytes: [u8], ip: Ip) -> bool {
+    match ip { V4(b) => bytes == b[..], V6(b) => bytes == b[..] }
+}
+
+fn is_name_for(pattern: [u8], host: [u8]) -> bool {
+    if !pattern.starts_with(b"*.") { return pattern.eq_ignore_case(host) }
+    let base = pattern[1..]
+    let first = host.find(b'.') else { return false }
+    first > 0 && base[1..].contains(b'.') && host[first..].eq_ignore_case(base)
+}
+
+fn part(bytes: [u8], from: usize, to: usize) -> [u8] {
+    if from <= to && to <= bytes.len { bytes[from..to] } else { [] }
+}
+
+struct Root {
+    from: usize
+    to: usize
+    subject_from: usize
+    subject_to: usize
+}
+
+pub struct Roots {
+    bytes: Vec<u8>
+    list: Vec<Root>
+}
+
+impl Roots {
+    pub fn new() -> Roots { Roots { bytes: [], list: [] } }
+
+    pub fn of_system() -> Roots
+        needs Fs, Alloc
+        fails IoError
+    {
+        var turn = 0usize
+        while sys.place_of_roots(turn) is Some(path) {
+            turn += 1
+            let text = Fs.load(path) catch {
+                NotFound => continue
+                e => fail e
+            }
+            var roots = Roots.new()
+            roots.add_pem(text)
+            if roots.list.len > 0 { return roots }
+        }
+        fail NotFound
+    }
+
+    pub fn from_pem(text: str) -> Roots
+        needs Alloc
+        fails CertificateError
+    {
+        var roots = Roots.new()
+        roots.add_pem(text.bytes())
+        if roots.list.len == 0 { fail NoCertificate }
+        roots
+    }
+
+    pub fn len(self) -> usize { self.list.len }
+
+    fn add_pem(mut self, text: [u8])
+        needs Alloc
+    {
+        self.bytes.reserve(text.len / 4 * 3)
+        var at = 0usize
+        while next_block(text, mut at) is Some((label, body)) {
+            if label != b"CERTIFICATE" { continue }
+            let from = self.bytes.len
+            if !decode_into(body, mut self.bytes) || !self.note(from) { self.bytes.truncate(from) }
+        }
+    }
+
+    pub fn add(mut self, der: [u8]) -> bool
+        needs Alloc
+    {
+        let from = self.bytes.len
+        self.bytes.extend(der)
+        if self.note(from) { return true }
+        self.bytes.truncate(from)
+        false
+    }
+
+    fn note(mut self, from: usize) -> bool
+        needs Alloc
+    {
+        if from > self.bytes.len { return false }
+        let whole = self.bytes[from..]
+        let Some((start, len)) = place_of_subject(whole) else { return false }
+        self.list.push(Root {
+            from,
+            to: from + whole.len,
+            subject_from: from + start,
+            subject_to: from + start + len
+        })
+        true
+    }
+
+    fn at(self, root: Root) -> [u8] { part(self.bytes, root.from, root.to) }
+    fn subject(self, root: Root) -> [u8] { part(self.bytes, root.subject_from, root.subject_to) }
+}
+
+fn place_of_subject(whole: [u8]) -> Option<(usize, usize)> {
+    var outer = Der { data: only(whole, SEQUENCE)? }
+    let signed = outer.next()?
+    var body = Der { data: signed.body }
+    body.take(0xa0)?
+    for _ in 0..4 { body.next()? }
+    let subject = body.next()?.body
+    let after = outer.data.len - outer.at + body.data.len - body.at
+    let end = whole.len -| after
+    Some((end -| subject.len, subject.len))
+}
+
+const MOST_ABOVE: usize = 8
+const MOST_SIGNATURES: usize = 64
+
+pub fn check_chain(chain: [Vec<u8>], roots: Roots, purpose: Purpose, host: Option<str>, now: Time)
+    needs Alloc
+    fails CertificateError
+{
+    var given: Vec<Certificate> = Vec.with_capacity(chain.len)
+    for (i, der) in chain.iter().enumerate() {
+        match Certificate.parse(der) {
+            Some(certificate) => given.push(move certificate)
+            None => if i == 0 { fail Malformed }
+        }
+    }
+    if given.len == 0 { fail NoCertificate }
+    let first = given[0]
+    if host is Some(name) && !first.is_for(name) { fail NotForHost }
+    if first.trouble(now.seconds, purpose) is Some(e) { fail e }
+    if !first.may_sign { fail NotAllowed }
+    for root in roots.list { if roots.at(root) == first.whole { return } }
+    var path = [0usize; MOST_ABOVE + 1]
+    var turn = [0usize; MOST_ABOVE + 1]
+    var (level, left) = (0usize, MOST_SIGNATURES)
+    var worst = CertificateError.Unknown
+    loop {
+        let current = given[path[level]]
+        if turn[level] == 0 {
+            for root in roots.list {
+                if roots.subject(root) != current.issuer {
+                    continue
+                }
+                let top = Certificate.parse(roots.at(root)) else { continue }
+                if top.trouble_above(level, now.seconds, purpose) is Some(e) {
+                    worst = e
+                    continue
+                }
+                if left == 0 { fail worst }
+                left -= 1
+                if !current.is_signed_by(top) {
+                    worst = BadSignature
+                    continue
+                }
+                if is_within_limits(given, path[..level + 1], top) { return }
+                worst = NotAllowed
+            }
+            turn[level] = 1
+        }
+        var next = 0usize
+        while turn[level] < given.len && level < MOST_ABOVE && next == 0 {
+            let i = turn[level]
+            turn[level] += 1
+            let above = given[i]
+            if above.subject != current.issuer || path[..level + 1].contains(i) { continue }
+            if above.trouble_above(level, now.seconds, purpose) is Some(e) {
+                worst = e
+                continue
+            }
+            if left == 0 { fail worst }
+            left -= 1
+            if current.is_signed_by(above) { next = i } else { worst = BadSignature }
+        }
+        if next > 0 && level < MOST_ABOVE {
+            level += 1
+            path[level] = next
+            turn[level] = 0
+        } else if level == 0 {
+            fail worst
+        } else {
+            level -= 1
+        }
+    }
+}
+
+fn is_within_limits(given: [Certificate], path: [usize], top: Certificate) -> bool {
+    for (i, below) in path.iter().enumerate() {
+        if !top.allows(given[below]) { return false }
+        for above in path[i + 1..] { if !given[above].allows(given[below]) { return false } }
+    }
+    true
+}
+
+fn next_block(text: [u8], mut at: usize) -> Option<([u8], [u8])> {
+    const BEGIN: [u8] = b"-----BEGIN "
+    const END: [u8] = b"-----END "
+    let label = place_after(text, at, BEGIN)?
+    let body = place_after(text, label, b"-----")?
+    let end = place_after(text, body, END)?
+    at = end
+    Some((text[label..body - 5], text[body..end - END.len]))
+}
+
+fn place_after(text: [u8], from: usize, wanted: [u8]) -> Option<usize>
+    ensures match result { Some(at) => at <= text.len && at >= from + wanted.len, None => true }
+{
+    if from > text.len { return None }
+    Some(from + text[from..].find_bytes(wanted)? + wanted.len)
+}
+
+@inline
+fn is_between(b: i32, low: i32, high: i32) -> i32 { (low - 1 - b & b - high - 1) >> 31 }
+
+fn decode_into(text: [u8], mut into: Vec<u8>) -> bool
+    needs Alloc
+{
+    var (bits, count, missing) = (0u32, 0u32, 0u32)
+    for byte in text {
+        if byte == b'\n' || byte == b'\r' || byte == b' ' || byte == b'\t' { continue }
+        if byte == b'=' {
+            missing += 1
+            continue
+        }
+        let b = byte as i32
+        var value = is_between(b, 65, 90) & b - 64
+        value |= is_between(b, 97, 122) & b - 70
+        value |= is_between(b, 48, 57) & b + 5
+        value |= is_between(b, 43, 43) & 63
+        value |= is_between(b, 47, 47) & 64
+        if value == 0 || missing > 0 { return false }
+        bits = bits << 6 | (value - 1) as u32
+        count += 1
+        if count == 4 {
+            into.push((bits >> 16) as u8)
+            into.push((bits >> 8) as u8)
+            into.push(bits as u8)
+            bits = 0
+            count = 0
+        }
+    }
+    match (count, missing) {
+        (0, 0) => {}
+        (2, 2) => into.push((bits >> 4) as u8)
+        (3, 1) => {
+            into.push((bits >> 10) as u8)
+            into.push((bits >> 2) as u8)
+        }
+        _ => return false
+    }
+    true
+}
+
+pub enum SecretKey {
+    RsaKey(RsaSecret)
+    CurveKey { curve: NistCurve, secret: [u8; 48] }
+    EdwardsKey([u8; 32])
+}
+
+fn rsa_key(data: [u8]) -> Option<SecretKey> {
+    var parts = Der { data: only(data, SEQUENCE)? }
+    if parts.take(INTEGER)? != b"\0" { return None }
+    let (n, e) = (parts.number()?, parts.number()?)
+    parts.number()?
+    let (p, q) = (parts.number()?, parts.number()?)
+    let (dp, dq, inverse) = (parts.number()?, parts.number()?, parts.number()?)
+    if n.len < 256 { return None }
+    Some(RsaKey(RsaSecret.new(n, e, p, q, dp, dq, inverse)?))
+}
+
+fn curve_key(data: [u8], known: Option<NistCurve>) -> Option<SecretKey> {
+    var parts = Der { data: only(data, SEQUENCE)? }
+    if parts.take(INTEGER)? != b"\x01" { return None }
+    let number = parts.take(OCTETS)?
+    let curve = match known {
+        Some(curve) => curve
+        None => curve_named(only(parts.take(0xa0)?, OID)?)?
+    }
+    var secret = [0u8; 48]
+    let size = curve.size()
+    if size > 48 || number.len != size { return None }
+    secret[..size].copy_from(number)
+    Some(CurveKey { curve, secret })
+}
+
+impl SecretKey {
+    pub fn parse(der: [u8]) -> Option<SecretKey> {
+        var parts = Der { data: only(der, SEQUENCE)? }
+        let version = parts.take(INTEGER)?
+        if version != b"\0" && version != b"\x01" { return None }
+        var about = Der { data: parts.take(SEQUENCE)? }
+        let body = parts.take(OCTETS)?
+        let oid = about.take(OID)?
+        if last_after(oid, RSA) == Some(1u8) { return rsa_key(body) }
+        if oid == CURVE_KEY { return curve_key(body, Some(curve_named(about.take(OID)?)?)) }
+        if oid != EDWARDS { return None }
+        let seed = only(body, OCTETS)?
+        if seed.len != 32 { return None }
+        var secret = [0u8; 32]
+        secret[..].copy_from(seed)
+        Some(EdwardsKey(secret))
+    }
+
+    pub fn from_pem(text: str) -> SecretKey
+        needs Alloc
+        fails CertificateError
+    {
+        var at = 0usize
+        while next_block(text.bytes(), mut at) is Some((label, body)) {
+            var der: Vec<u8> = Vec.with_capacity(body.len)
+            defer der.fill(0)
+            if !decode_into(body, mut der) { continue }
+            let found = if label == b"PRIVATE KEY" {
+                SecretKey.parse(der)
+            } else if label == b"RSA PRIVATE KEY" {
+                rsa_key(der)
+            } else if label == b"EC PRIVATE KEY" {
+                curve_key(der, None)
+            } else {
+                None
+            }
+            if found is Some(key) { return key }
+        }
+        fail NoKey
+    }
+
+    fn belongs_to(self, key: KeyParts) -> bool {
+        match (self, key) {
+            (RsaKey(secret), Rsa { n, .. }) => secret.is_for(n)
+            (CurveKey { curve, secret }, OnCurve { curve: other, point }) => {
+                var made = [0u8; 97]
+                let size = curve.size()
+                size <= 48 &&
+                    curve == other &&
+                    curve.public_of(secret[..size], mut made[..size * 2 + 1]) &&
+                    made[..size * 2 + 1] == point
+            }
+            (EdwardsKey(secret), Edwards(public)) => ed25519_public(secret)[..] == public
+            _ => false
+        }
+    }
+
+    @internal
+    pub fn how(self) -> (Signing, HashKind) {
+        match self {
+            RsaKey(_) => (RsaSalted, HashKind.Sha256)
+            CurveKey { curve, .. } => (
+                Curve,
+                if curve == NistCurve.P256 { HashKind.Sha256 } else { HashKind.Sha384 }
+            )
+            EdwardsKey(_) => (Ed25519, HashKind.Sha512)
+        }
+    }
+
+    @internal
+    pub fn sign(self, message: [u8], salt: [u8; 32], mut into: Vec<u8>) -> bool
+        needs Alloc
+    {
+        match self {
+            RsaKey(secret) => {
+                let from = into.len
+                into.resize(from + secret.size(), 0)
+                let digest = HashKind.Sha256.of(message)
+                secret.sign(Padding.Pss, HashKind.Sha256, digest.bytes(), salt, mut into[from..])
+            }
+            CurveKey { curve, secret } => {
+                let size = curve.size()
+                if size > 48 { return false }
+                let kind = self.how().1
+                var (r, s) = ([0u8; 48], [0u8; 48])
+                let digest = kind.of(message)
+                if !curve.sign(secret[..size], digest.bytes(), kind, mut r[..size], mut s[..size]) {
+                    return false
+                }
+                let from = into.len
+                into.push(SEQUENCE)
+                into.push(0)
+                put_number(r[..size], mut into)
+                put_number(s[..size], mut into)
+                into[from + 1] = (into.len - from - 2) as u8
+                true
+            }
+            EdwardsKey(secret) => {
+                into.extend(ed25519_sign(secret, message))
+                true
+            }
+        }
+    }
+}
+
+fn put_number(bytes: [u8], mut into: Vec<u8>)
+    needs Alloc
+    requires bytes.len <= 48
+{
+    var at = 0usize
+    while at + 1 < bytes.len && bytes[at] == 0 { at += 1 }
+    let more = at < bytes.len && bytes[at] >= 128
+    into.push(INTEGER)
+    into.push((bytes.len - at + more as usize) as u8)
+    if more { into.push(0) }
+    into.extend(bytes[at..])
+}
+
+pub struct Identity {
+    chain: Vec<Vec<u8>>
+    key: SecretKey
+}
+
+impl Identity {
+    pub fn from_pem(certificates: str, key: str) -> Identity
+        needs Alloc
+        fails CertificateError
+    {
+        let key = SecretKey.from_pem(key)?
+        var chain: Vec<Vec<u8>> = []
+        var at = 0usize
+        while next_block(certificates.bytes(), mut at) is Some((label, body)) {
+            if label != b"CERTIFICATE" { continue }
+            var der: Vec<u8> = Vec.with_capacity(body.len / 4 * 3)
+            if !decode_into(body, mut der) || Certificate.parse(der) is None { fail Malformed }
+            chain.push(move der)
+        }
+        if chain.len == 0 { fail NoCertificate }
+        let first = Certificate.parse(chain[0]) else { fail Malformed }
+        let public = first.key else { fail NoKey }
+        if !key.belongs_to(public) { fail OtherKey }
+        Identity { chain: move chain, key }
+    }
+
+    pub fn is_for(self, host: str) -> bool {
+        if self.chain.first() is Some(der) && Certificate.parse(der) is Some(first) {
+            first.is_for(host)
+        } else {
+            false
+        }
+    }
+}
+
+const ROOT: str =
+    "\n-----BEGIN CERTIFICATE-----\nMIIBNDCB26ADAgECAhQnY7XgyDKVESEZPu4dPDYpUpaxVjAKBggqhkjOPQQDAjAPMQ0wCwYDVQQDDARyb290MCAXDTIwMDEwMTAwMDAwMFoYDzIxMjAwMTAxMDAwMDAwWjAPMQ0wCwYDVQQDDARyb290MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4Y1jns4Nt+4zrjIg1g6mtWC3JAtcHan5at0ZyIA7eRvlZ71/brtNga/dtBHf/7xzbyJVV4o9zxFM3hhrbUmhfKMTMBEwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiAMZUyn0wME3tRAxmeBd2QYueyGiCk4adpYOrJl4Uh9rwIhAMRebk0HDk7BJMFFngs6p+zUJ3fYFDMw/43zvku0svyJ\n-----END CERTIFICATE-----\n"
+
+const MID: str =
+    "\n-----BEGIN CERTIFICATE-----\nMIIBlTCCATugAwIBAgIUJU/Glrju4u7DXVrY0z29HJViN9owCgYIKoZIzj0EAwIwDzENMAsGA1UEAwwEcm9vdDAgFw0yMDAxMDEwMDAwMDBaGA8yMTIwMDEwMTAwMDAwMFowETEPMA0GA1UEAwwGbWlkZGxlMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEF5UG4pQB7cI8pLH09ef1jGVoNi2263ipyTyZsJaGUuWGZzpQKgDfdIWO/ANNvU2C+bpY6iL2ZfrhrHlQOFSucKKG9rgOrrgOeu3lPtXWSP59KK4Gurt3aq5AgbCS1kZDo1QwUjASBgNVHRMBAf8ECDAGAQH/AgEAMDwGA1UdHgEB/wQyMDCgFzANggtleGFtcGxlLm9yZzAGggR0ZXN0oRUwE4IReC5iYWQuZXhhbXBsZS5vcmcwCgYIKoZIzj0EAwIDSAAwRQIhAL7BZCzgm6mgo7TfDnTSPaUCyRXZfNOXLUViEjWfEaO1AiBGSLgf6haLtsH4udukH9554RoSsWd/SOX5pGxkn7qrSw==\n-----END CERTIFICATE-----\n"
+
+const LEAF: str =
+    "\n-----BEGIN CERTIFICATE-----\nMIIBSzCB0qADAgECAhQpqXItjDv6OCfrvqxX7RiK4lcFhjAKBggqhkjOPQQDAzARMQ8wDQYDVQQDDAZtaWRkbGUwIBcNMjAwMTAxMDAwMDAwWhgPMjEyMDAxMDEwMDAwMDBaMA8xDTALBgNVBAMMBGxlYWYwKjAFBgMrZXADIQAwI35puQyTW22PTnL/Rrf+T1wv6Nkx5n81SeDNRpZ2SaM3MDUwDAYDVR0TAQH/BAIwADAlBgNVHREEHjAcggtleGFtcGxlLm9yZ4INKi5leGFtcGxlLm9yZzAKBggqhkjOPQQDAwNoADBlAjAqxWZKr0keCHkihQDtWdBTQNLCtSB+y3PCB9x7VRDka8RB4SNflvBcRUJCxevRZfUCMQCBSxXLbQeMtxnqfebu6fSeC41oKKQv099kaB8GoVW64lgTPPFF++kP8uN5ubsIBwM=\n-----END CERTIFICATE-----\n"
+
+const BAD: str =
+    "\n-----BEGIN CERTIFICATE-----\nMIIBQjCByKADAgECAhQGeVraK4Iog/XtCno1f3crCqjHvjAKBggqhkjOPQQDAzARMQ8wDQYDVQQDDAZtaWRkbGUwIBcNMjAwMTAxMDAwMDAwWhgPMjEyMDAxMDEwMDAwMDBaMA4xDDAKBgNVBAMMA2JhZDAqMAUGAytlcAMhADAjfmm5DJNbbY9Ocv9Gt/5PXC/o2THmfzVJ4M1GlnZJoy4wLDAMBgNVHRMBAf8EAjAAMBwGA1UdEQQVMBOCESouYmFkLmV4YW1wbGUub3JnMAoGCCqGSM49BAMDA2kAMGYCMQC51hU+Om0u0xirAsF8h8MmcQfZFPRPK785IRLlPDSAUIi4alaphOioluy8FsrG9k0CMQDes53+t68a6bxv2D7Bi5QOgpak+/ypXxR5PVv+19TqfAWWUvDJ0vwO/a4DN9udQFQ=\n-----END CERTIFICATE-----\n"
+
+const OLD: str =
+    "\n-----BEGIN CERTIFICATE-----\nMIIBOTCBwKADAgECAhQYovcpnQs+KxF98tLpZwVqwIo7rzAKBggqhkjOPQQDAzARMQ8wDQYDVQQDDAZtaWRkbGUwHhcNMjAwMTAxMDAwMDAwWhcNMjEwMTAxMDAwMDAwWjAOMQwwCgYDVQQDDANvbGQwKjAFBgMrZXADIQAwI35puQyTW22PTnL/Rrf+T1wv6Nkx5n81SeDNRpZ2SaMoMCYwDAYDVR0TAQH/BAIwADAWBgNVHREEDzANggtleGFtcGxlLm9yZzAKBggqhkjOPQQDAwNoADBlAjEArp/XmfskLQ93W09Dc2QHOi7A2MwpbtafdHcH/WttYneLYESBK97brPlh+rJ/YWlvAjBuejohb5Bu9iqgK2a+Du23rdbF/+AQOU0gjxer5luNV0sQmOb8XQv4Tglp1nidOt4=\n-----END CERTIFICATE-----\n"
+
+const NOTCA: str =
+    "\n-----BEGIN CERTIFICATE-----\nMIICAzCCAbWgAwIBAgIUFLmFL36xnQkATbocIJtWk1Axm+wwBQYDK2VwMA8xDTALBgNVBAMMBGxlYWYwIBcNMjAwMTAxMDAwMDAwWhgPMjEyMDAxMDEwMDAwMDBaMA4xDDAKBgNVBAMMA3N1YjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALAe6PPMWqej56WXvxNMyexYP5IfpVQ8aptuJSaMqBw3hj2NvIA5r/VLyqiLfM0/eg3CeqXrLDYJ8hDjl/Z3g0caBgyyWf6twiP+oXq6zaak7ANmRhhzA/VNairBhOpovcSkbD8nv8RzYFm9gTqdHsUsKX9Gc93UsZDpU89Zto9zd2rB9SH8cpaSS5LIzLtKAWq5/txC7s/bho1FUu4v8Lq/L4luPNq08yn5WxPHi3oDh1oIQgZeFJFkcwBtgbPFOpWjwPKqRNHkrWNjU3Ts60+hYn/HF7uEFOFLPkZ4PRQhCw2DsidrhX3dMoO76YX15JSxdsk9HG3S8sE6z9U7bXECAwEAAaMoMCYwDAYDVR0TAQH/BAIwADAWBgNVHREEDzANggtleGFtcGxlLm9yZzAFBgMrZXADQQCoTvsHOCPyu+/uc5jYAf5ruCnEtgAI2MJwSoZqcFwtQjPeF6FaUkeOfibhbnCPJX/HA8anl+Sltqn+ATNtBJII\n-----END CERTIFICATE-----\n"
+
+const CLIENT: str =
+    "\n-----BEGIN CERTIFICATE-----\nMIIBUzCB2qADAgECAhQSh0ptbu1F67NnIySnmgpvMnkvmTAKBggqhkjOPQQDAzARMQ8wDQYDVQQDDAZtaWRkbGUwIBcNMjAwMTAxMDAwMDAwWhgPMjEyMDAxMDEwMDAwMDBaMBExDzANBgNVBAMMBmNsaWVudDAqMAUGAytlcAMhADAjfmm5DJNbbY9Ocv9Gt/5PXC/o2THmfzVJ4M1GlnZJoz0wOzAMBgNVHRMBAf8EAjAAMBYGA1UdEQQPMA2CC2V4YW1wbGUub3JnMBMGA1UdJQQMMAoGCCsGAQUFBwMCMAoGCCqGSM49BAMDA2gAMGUCMAgH8cQa9qKwq7sftdiCJ7G75DUf1d+EiSw0HaaIOCGRu0tbPuJ2yqrC6z3i1M1vywIxAM6ucJRxqdHkIV00ELADzpahSuJvHyHsE6o59Ka4L61L+88vQU5G/NOX7kxvVkOolg==\n-----END CERTIFICATE-----\n"
+
+const KEY: str =
+    "\n-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIPgW6zu6gnOiOUMC43LKukdqgZms3amlQAIwfym+BWD7\n-----END PRIVATE KEY-----\n"
+
+fn ders(texts: [str]) -> Vec<Vec<u8>>
+    needs Alloc
+{
+    var found: Vec<Vec<u8>> = []
+    for text in texts {
+        var at = 0usize
+        var der: Vec<u8> = []
+        let (_, body) = next_block(text.bytes(), mut at).unwrap()
+        expect decode_into(body, mut der)
+        found.push(move der)
+    }
+    found
+}
+
+test "a chain leads to a root, for a name, a use and a time" {
+    let roots = Roots.from_pem(ROOT)?
+    let now = Time { seconds: 1_800_000_000, nanos: 0 }
+    let ask = |texts: [str], purpose: Purpose, host: str, now: Time| {
+        match try check_chain(ders(texts), roots, purpose, Some(host), now) {
+            Ok(_) => "fine".to_string()
+            Err(e) => "{e}".to_string()
+        }
+    }
+    let wrong_name = "the certificate was made for another name"
+    let wrong_use = "the certificate was not made for this use"
+    let unknown = "the certificate does not lead to a root that is trusted here"
+    expect ask([LEAF, MID], Server, "example.org", now) == "fine"
+    expect ask([LEAF, MID], Server, "WWW.Example.org.", now) == "fine"
+    expect ask([LEAF, ROOT, OLD, MID], Client, "www.example.org", now) == "fine"
+    expect ask([LEAF, MID], Server, "a.b.example.org", now) == wrong_name
+    expect ask([LEAF, MID], Server, "example.com", now) == wrong_name
+    expect ask([LEAF, MID], Server, "10.0.0.1", now) == wrong_name
+    expect ask([LEAF], Server, "example.org", now) == unknown
+    expect ask([LEAF, ROOT], Server, "example.org", now) == unknown
+    expect ask([BAD, MID], Server, "y.bad.example.org", now) == wrong_use
+    expect ask([CLIENT, MID], Server, "example.org", now) == wrong_use
+    expect ask([CLIENT, MID], Client, "example.org", now) == "fine"
+    expect ask([NOTCA, LEAF, MID], Server, "example.org", now) == wrong_use
+    expect ask([OLD, MID], Server, "example.org", now) ==
+        "the certificate ended at 2021-01-01T00:00:00Z"
+    let early = Time { seconds: 1000, nanos: 0 }
+    expect ask([LEAF, MID], Server, "example.org", early) ==
+        "the certificate is valid only from 2020-01-01T00:00:00Z on"
+    var changed = ders([LEAF, MID])
+    for i in [40usize, 200, changed[0].len - 1] {
+        changed[0][i] ^= 1
+        expect try check_chain(changed, roots, Server, Some("example.org"), now) is Err(_)
+        changed[0][i] ^= 1
+    }
+    for i in 0..changed[0].len {
+        let short = [changed[0][..i].to_vec()]
+        expect try check_chain(short, roots, Server, None, now) is Err(Malformed)
+    }
+    check_chain(changed, roots, Server, Some("example.org"), now)?
+    let identity = Identity.from_pem("{LEAF}{MID}", KEY)?
+    expect identity.is_for("example.org") && !identity.is_for("example.com")
+    expect try Identity.from_pem(MID, KEY) is Err(OtherKey)
+    expect try Identity.from_pem(KEY, KEY) is Err(NoCertificate)
+    expect try Identity.from_pem(LEAF, LEAF) is Err(NoKey)
+}
+
+test "no certificate stops the program" {
+    let random = Random.new(6)
+    provide Rand = random
+    let whole = ders([LEAF, MID, ROOT, KEY])
+    let roots = Roots.from_pem(ROOT)?
+    let now = Time { seconds: 1_800_000_000, nanos: 0 }
+    var (read, refused) = (0, 0)
+    for round in 0..6000usize {
+        var bytes = whole[round % 4].clone()
+        for _ in 0..Rand.next() % 4 {
+            let at = (Rand.next() % bytes.len as u64) as usize
+            match Rand.next() % 4 {
+                0 => bytes[at] = Rand.next() as u8
+                1 => bytes[at] ^= 1 << (Rand.next() % 8) as u8
+                2 => bytes[at] = [0u8, 255, 1, 128, 0x30, 0x82][(Rand.next() % 6) as usize]
+                _ => bytes.truncate(at + 1)
+            }
+        }
+        if round % 4 == 3 {
+            if SecretKey.parse(bytes) is Some(_) { read += 1 }
+            continue
+        }
+        if Certificate.parse(bytes) is Some(found) {
+            read += 1
+            for name in found.names() { expect name.len < bytes.len }
+            let _ = found.is_for("www.example.org") | found.is_for("10.1.2.3")
+        } else {
+            refused += 1
+        }
+        if round % 40 == 0 {
+            let chain = [bytes.clone(), whole[1].clone()]
+            if try check_chain(chain, roots, Server, Some("example.org"), now) is Ok(_) {
+                expect bytes == whole[0]
+            }
+        }
+    }
+    expect read > 1000 && refused > 500
+}
