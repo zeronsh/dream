@@ -1,0 +1,811 @@
+use std.intrinsics.{addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, size_of, slice_ptr, stack_need, switch_stack, syscall, thread_ptr}
+use std.os.IoError
+use std.rt.{map_memory, unmap_memory}
+use std.time.{Duration, Instant}
+
+const SYS_MMAP: usize = 9
+const SYS_MPROTECT: usize = 10
+const SYS_POLL: usize = 7
+const SYS_CLOCK_GETTIME: usize = 228
+const SYS_EPOLL_CTL: usize = 233
+const SYS_EPOLL_CREATE: usize = 291
+const SYS_EPOLL_PWAIT2: usize = 441
+
+const CURRENT_WORD: usize = 3
+const LOOP_WORD: usize = 4
+const NO_RESERVE: usize = 0x4022
+const UNKNOWN_STACK: usize = 1048576
+const HIGHEST_FD: usize = 1048576
+const EVENTS: usize = 256
+const READ_READY: u32 = 1
+const WRITE_READY: u32 = 2
+const REGISTERED: u32 = 4
+const EPOLL_READ: u32 = 0x2019
+const EPOLL_WRITE: u32 = 0x1c
+
+pub enum Cancelled {
+    Cancelled
+}
+
+impl Display for Cancelled {
+    fn fmt(self, mut out: Fmt) { out.write("cancelled") }
+}
+
+impl From<Cancelled> for IoError {
+    fn from(move value: Cancelled) -> IoError { IoError.Cancelled }
+}
+
+struct Queue {
+    first: usize
+    last: usize
+}
+
+struct Fiber {
+    stack_at: usize
+    next: usize
+    previous: usize
+    queue: usize
+    deadline: u64
+    left: usize
+    right: usize
+    up: usize
+    group_next: usize
+    group_previous: usize
+    cancelled: u32
+    class: u32
+    memory: usize
+    scratch: [usize; 2]
+    scratch_start: [usize; 2]
+    kept: [usize; 2]
+    kept_size: [usize; 2]
+}
+
+struct Watch {
+    readers: Queue
+    writers: Queue
+    state: u32
+}
+
+struct Group {
+    first: usize
+    live: usize
+    waiting: Queue
+}
+
+pub struct Loop {
+    ready: Queue = Queue { first: 0, last: 0 }
+    timers: usize = 0
+    watches: usize = 0
+    watching: usize = 0
+    epoll: usize = 0
+    virtual_nanos: u64 = 0
+    is_virtual: bool = false
+    free_stacks: [usize; 32] = [0; 32]
+    root: usize = 0
+}
+
+@inline
+fn fiber_at(at: usize) -> ptr<Fiber> {
+    int_to_ptr<Fiber>(at)
+}
+
+@inline
+fn field<T>(place: T) -> ptr<T> {
+    addr_of(place)
+}
+
+fn push_back(q: ptr<Queue>, at: usize) {
+    let f = fiber_at(at)
+    let last = q.peek().last
+    field(f.peek().next).store(0)
+    field(f.peek().previous).store(last)
+    field(f.peek().queue).store(q.address())
+    if last == 0 { field(q.peek().first).store(at) } else { field(fiber_at(last).peek().next).store(at) }
+    field(q.peek().last).store(at)
+}
+
+fn push_front(q: ptr<Queue>, at: usize) {
+    let f = fiber_at(at)
+    let first = q.peek().first
+    field(f.peek().previous).store(0)
+    field(f.peek().next).store(first)
+    field(f.peek().queue).store(q.address())
+    if first == 0 { field(q.peek().last).store(at) } else { field(fiber_at(first).peek().previous).store(at) }
+    field(q.peek().first).store(at)
+}
+
+fn unlink(at: usize) {
+    let f = fiber_at(at)
+    let queue = f.peek().queue
+    if queue == 0 { return }
+    let q = int_to_ptr<Queue>(queue)
+    let (next, previous) = (f.peek().next, f.peek().previous)
+    if previous == 0 { field(q.peek().first).store(next) } else { field(fiber_at(previous).peek().next).store(next) }
+    if next == 0 { field(q.peek().last).store(previous) } else { field(fiber_at(next).peek().previous).store(previous) }
+    field(f.peek().queue).store(0)
+}
+
+fn meld(a: usize, b: usize) -> usize {
+    var (x, y) = (a, b)
+    if x == 0 { return y }
+    if y == 0 { return x }
+    if fiber_at(y).peek().deadline < fiber_at(x).peek().deadline { swap(mut x, mut y) }
+    let top = x
+    loop {
+        let p = fiber_at(x)
+        let right = p.peek().right
+        field(p.peek().right).store(p.peek().left)
+        if right == 0 {
+            field(p.peek().left).store(y)
+            field(fiber_at(y).peek().up).store(x)
+            return top
+        }
+        if fiber_at(y).peek().deadline < fiber_at(right).peek().deadline {
+            field(p.peek().left).store(y)
+            field(fiber_at(y).peek().up).store(x)
+            x = y
+            y = right
+        } else {
+            field(p.peek().left).store(right)
+            x = right
+        }
+    }
+}
+
+fn now_nanos() -> u64 {
+    let parts = [0u64; 2]
+    syscall(SYS_CLOCK_GETTIME, 1, slice_ptr(parts).address(), 0, 0, 0, 0)
+    parts[0] * 1_000_000_000 + parts[1]
+}
+
+fn reserve(bytes: usize) -> usize {
+    let at = syscall(SYS_MMAP, 0, bytes, 3, NO_RESERVE, 0xffff_ffff_ffff_ffff, 0)
+    if at < 0 && at > -4096 { panic("cannot reserve memory for a task") }
+    at as usize
+}
+
+impl Loop {
+    fn now(self) -> u64 {
+        if self.is_virtual { self.virtual_nanos } else { now_nanos() }
+    }
+    fn add_timer(mut self, at: usize, deadline: u64) {
+        let f = fiber_at(at)
+        field(f.peek().deadline).store(deadline)
+        field(f.peek().left).store(0)
+        field(f.peek().right).store(0)
+        self.timers = meld(self.timers, at)
+        field(fiber_at(self.timers).peek().up).store(0)
+    }
+    fn drop_timer(mut self, at: usize) {
+        let f = fiber_at(at)
+        if f.peek().deadline == 0 { return }
+        let up = f.peek().up
+        let rest = meld(f.peek().left, f.peek().right)
+        if rest != 0 { field(fiber_at(rest).peek().up).store(up) }
+        if up == 0 {
+            self.timers = rest
+        } else if fiber_at(up).peek().left == at {
+            field(fiber_at(up).peek().left).store(rest)
+        } else {
+            field(fiber_at(up).peek().right).store(rest)
+        }
+        field(f.peek().deadline).store(0)
+        field(f.peek().up).store(0)
+    }
+    fn wake(mut self, at: usize) {
+        unlink(at)
+        self.drop_timer(at)
+        push_back(addr_of_mut(mut self.ready), at)
+    }
+    fn wake_all(mut self, q: ptr<Queue>) {
+        while q.peek().first != 0 { self.wake(q.peek().first) }
+    }
+    fn cancel(mut self, at: usize, reason: u32) {
+        let f = fiber_at(at)
+        field(f.peek().cancelled).store(f.peek().cancelled | reason)
+        if at != current() && f.peek().queue != addr_of(self.ready).address() { self.wake(at) }
+    }
+    fn expire(mut self) {
+        if self.timers == 0 { return }
+        let now = self.now()
+        while self.timers != 0 && fiber_at(self.timers).peek().deadline <= now { self.wake(self.timers) }
+    }
+    fn poll(mut self) {
+        if self.is_virtual && self.watching == 0 {
+            if self.timers == 0 { panic("every task is waiting for another one") }
+            self.virtual_nanos = max(self.virtual_nanos, fiber_at(self.timers).peek().deadline)
+            self.expire()
+            return
+        }
+        if self.timers == 0 && self.watching == 0 { panic("every task is waiting for another one") }
+        let events = [0u8; 3072]
+        var timeout = [0u64; 2]
+        var limit = 0usize
+        if self.timers != 0 {
+            let now = self.now()
+            let wait = fiber_at(self.timers).peek().deadline -| now
+            timeout = [wait / 1_000_000_000, wait % 1_000_000_000]
+            limit = slice_ptr(timeout).address()
+        }
+        self.start_epoll()
+        let base = slice_ptr(events).address()
+        let n = syscall(SYS_EPOLL_PWAIT2, self.epoll - 1, base, EVENTS, limit, 0, 0)
+        if n < 0 && n != -4 { panic("this system cannot wait for events (Linux 5.11 or newer is needed)") }
+        for i in 0..max(n, 0) as usize {
+            let kinds = int_to_ptr<u32>(base + i * 12).load()
+            let watch = self.watch_of(int_to_ptr<u32>(base + i * 12 + 4).load() as usize)
+            if kinds & EPOLL_READ != 0 {
+                field(watch.peek().state).store(watch.peek().state | READ_READY)
+                self.release_waiters(field(watch.peek().readers))
+            }
+            if kinds & EPOLL_WRITE != 0 {
+                field(watch.peek().state).store(watch.peek().state | WRITE_READY)
+                self.release_waiters(field(watch.peek().writers))
+            }
+        }
+        self.expire()
+    }
+    fn release_waiters(mut self, q: ptr<Queue>) {
+        while q.peek().first != 0 {
+            self.watching -= 1
+            self.wake(q.peek().first)
+        }
+    }
+    fn start_epoll(mut self) {
+        if self.epoll != 0 { return }
+        let fd = syscall(SYS_EPOLL_CREATE, 0o2000000, 0, 0, 0, 0, 0)
+        if fd < 0 { panic("cannot create an epoll instance") }
+        self.epoll = fd as usize + 1
+        self.watches = reserve(HIGHEST_FD * 64)
+    }
+    fn watch_of(self, fd: usize) -> ptr<Watch> {
+        int_to_ptr<Watch>(self.watches + fd * 64)
+    }
+    fn stack_for(mut self, need: usize) -> (usize, u32) {
+        let known = need > 0
+        let wanted = if known { need + 512 } else { UNKNOWN_STACK }
+        let class = max(64 - (wanted - 1).leading_zeros(), 12)
+        let slot = (class - 12 + if known { 0 } else { 16 }) as usize
+        let size = 1usize << class
+        if self.free_stacks[slot] != 0 {
+            let memory = self.free_stacks[slot]
+            self.free_stacks[slot] = int_to_ptr<usize>(memory + size - 8).load()
+            return (memory, class | if known { 0 } else { 64 })
+        }
+        let count = if known { 32usize } else { 1 }
+        let guard = if known { 0usize } else { 4096 }
+        let block = reserve((size + guard) * count) + guard
+        if guard > 0 { syscall(SYS_MPROTECT, block - guard, guard, 0, 0, 0, 0) }
+        for i in 1..count {
+            let memory = block + i * size
+            int_to_ptr<usize>(memory + size - 8).store(self.free_stacks[slot])
+            self.free_stacks[slot] = memory
+        }
+        (block, class | if known { 0 } else { 64 })
+    }
+    fn free_stack(mut self, memory: usize, tag: u32) {
+        let class = tag & 63
+        let slot = (class - 12 + if tag & 64 == 0 { 0 } else { 16 }) as usize
+        int_to_ptr<usize>(memory + (1usize << class) - 8).store(self.free_stacks[slot])
+        self.free_stacks[slot] = memory
+    }
+}
+
+@inline
+fn current() -> usize {
+    thread_ptr().add(CURRENT_WORD).load()
+}
+
+@inline
+fn active_loop() -> ptr<Loop> {
+    int_to_ptr<Loop>(thread_ptr().add(LOOP_WORD).load())
+}
+
+fn keep_scratch(at: usize) {
+    let f = fiber_at(at)
+    for i in 0..2usize {
+        let word = thread_ptr().add(1 + i * 5)
+        let end = word.load()
+        let start = min(f.peek().scratch_start[i], end)
+        field(f.peek().scratch).cast<usize>().add(i).store(end)
+        field(f.peek().scratch_start).cast<usize>().add(i).store(start)
+        let size = end - start
+        if size > 0 {
+            let copy = map_memory(size)
+            int_to_ptr<u8>(copy).copy_from(int_to_ptr<u8>(start), size)
+            field(f.peek().kept).cast<usize>().add(i).store(copy)
+        }
+        field(f.peek().kept_size).cast<usize>().add(i).store(size)
+    }
+}
+
+fn restore_scratch(at: usize) {
+    let f = fiber_at(at)
+    for i in 0..2usize {
+        thread_ptr().add(1 + i * 5).store(f.peek().scratch[i])
+        let size = f.peek().kept_size[i]
+        if size > 0 {
+            int_to_ptr<u8>(f.peek().scratch_start[i]).copy_from(int_to_ptr<u8>(f.peek().kept[i]), size)
+            unmap_memory(f.peek().kept[i], size)
+        }
+    }
+}
+
+fn next_ready(l: ptr<Loop>) -> usize {
+    var me = l.load()
+    if me.timers != 0 { me.expire() }
+    while me.ready.first == 0 { me.poll() }
+    let next = me.ready.first
+    unlink(next)
+    l.store(move me)
+    next
+}
+
+fn switch_to(next: usize) {
+    let me = current()
+    if next == me { return }
+    keep_scratch(me)
+    thread_ptr().add(CURRENT_WORD).store(next)
+    switch_stack(field(fiber_at(me).peek().stack_at), fiber_at(next).peek().stack_at, 0)
+    restore_scratch(me)
+}
+
+pub fn suspend() {
+    switch_to(next_ready(active_loop()))
+}
+
+fn begin(group: ptr<Group>, code: usize, env: usize, need: usize) {
+    let l = active_loop()
+    let (memory, class) = l.change(|mut s| s.stack_for(need))
+    let top = memory + (1usize << (class & 63))
+    let at = top - 256
+    let f = fiber_at(at)
+    let (word, other) = (thread_ptr().add(1).load(), thread_ptr().add(6).load())
+    let head = group.peek().first
+    f.store(Fiber {
+        stack_at: at - 80
+        next: 0
+        previous: 0
+        queue: 0
+        deadline: 0
+        left: 0
+        right: 0
+        up: 0
+        group_next: head
+        group_previous: 0
+        cancelled: 0
+        class
+        memory
+        scratch: [word, other]
+        scratch_start: [word, other]
+        kept: [0, 0]
+        kept_size: [0, 0]
+    })
+    if head != 0 { field(fiber_at(head).peek().group_previous).store(at) }
+    field(group.peek().first).store(at)
+    field(group.peek().live).store(group.peek().live + 1)
+    let info = int_to_ptr<usize>(at - 24)
+    info.store(code)
+    info.add(1).store(env)
+    info.add(2).store(group.address())
+    let frame = int_to_ptr<usize>(at - 80)
+    for i in 0..6usize { frame.add(i).store(0) }
+    frame.add(6).store(fn_addr(enter_task))
+    let me = current()
+    push_front(field(l.peek().ready), me)
+    keep_scratch(me)
+    thread_ptr().add(CURRENT_WORD).store(at)
+    switch_stack(field(fiber_at(me).peek().stack_at), at - 80, at)
+    restore_scratch(me)
+}
+
+fn enter_task(at: usize) -> usize {
+    let info = int_to_ptr<usize>(at - 24)
+    call_addr(info.load(), info.add(1).load())
+    let group = int_to_ptr<Group>(info.add(2).load())
+    let f = fiber_at(at)
+    let (next, previous) = (f.peek().group_next, f.peek().group_previous)
+    if previous == 0 { field(group.peek().first).store(next) } else { field(fiber_at(previous).peek().group_next).store(next) }
+    if next != 0 { field(fiber_at(next).peek().group_previous).store(previous) }
+    field(group.peek().live).store(group.peek().live - 1)
+    let l = active_loop()
+    l.change(|mut s| s.wake_all(field(group.peek().waiting)))
+    let next_fiber = next_ready(l)
+    l.change(|mut s| s.free_stack(f.peek().memory, f.peek().class))
+    thread_ptr().add(CURRENT_WORD).store(next_fiber)
+    switch_stack(field(f.peek().stack_at), fiber_at(next_fiber).peek().stack_at, 0)
+}
+
+fn finish_group(group: ptr<Group>) {
+    var passed_on = false
+    while group.peek().live > 0 {
+        if fiber_at(current()).peek().cancelled != 0 && !passed_on {
+            passed_on = true
+            cancel_group(group)
+        }
+        push_back(field(group.peek().waiting), current())
+        suspend()
+    }
+}
+
+fn cancel_group(group: ptr<Group>) {
+    var at = group.peek().first
+    while at != 0 {
+        active_loop().change(|mut s| s.cancel(at, 1))
+        at = fiber_at(at).peek().group_next
+    }
+}
+
+fn stop_if_cancelled()
+    fails Cancelled
+{
+    if fiber_at(current()).peek().cancelled != 0 { fail Cancelled }
+}
+
+fn wait_for_room(group: ptr<Group>, limit: usize) {
+    while group.peek().live >= limit && fiber_at(current()).peek().cancelled == 0 {
+        push_back(field(group.peek().waiting), current())
+        suspend()
+    }
+}
+
+pub fn wait_ready(fd: i32, writing: bool)
+    fails IoError
+{
+    let l = active_loop()
+    if l.address() == 0 {
+        let watched = [fd as u32 as u64 | (if writing { 4u64 } else { 1 }) << 32]
+        while syscall(SYS_POLL, slice_ptr(watched).address(), 1, 0xffff_ffff_ffff_ffff, 0, 0, 0) == -4 {}
+        return
+    }
+    stop_if_cancelled()?
+    l.change(|mut s| s.start_epoll())
+    let watch = l.peek().watch_of(fd as usize)
+    if watch.peek().state & REGISTERED == 0 {
+        let event = [(fd as u32 as u64) << 32 | 0x8000_2005, 0]
+        let result = syscall(SYS_EPOLL_CTL, l.peek().epoll - 1, 1, fd as usize, slice_ptr(event).address(), 0, 0)
+        if result < 0 { fail IoError.from_errno(-result as i32) }
+        field(watch.peek().state).store(REGISTERED)
+    }
+    let flag = if writing { WRITE_READY } else { READ_READY }
+    if watch.peek().state & flag == 0 {
+        push_back(if writing { field(watch.peek().writers) } else { field(watch.peek().readers) }, current())
+        l.change(|mut s| s.watching += 1)
+        suspend()
+        if watch.peek().state & flag == 0 { l.change(|mut s| s.watching -= 1) }
+        stop_if_cancelled()?
+    }
+    field(watch.peek().state).store(watch.peek().state & ~flag)
+}
+
+pub fn forget_fd(fd: i32) {
+    let l = active_loop()
+    if l.address() != 0 && l.peek().watches != 0 { field(l.peek().watch_of(fd as usize).peek().state).store(0) }
+}
+
+@lang("Io")
+pub service Io {
+    fn start()
+
+    fn yield()
+        fails Cancelled
+    {
+        Io.start()
+        stop_if_cancelled()?
+        push_back(field(active_loop().peek().ready), current())
+        suspend()
+        stop_if_cancelled()?
+    }
+    fn sleep(wait: Duration)
+        fails Cancelled
+    {
+        Io.start()
+        stop_if_cancelled()?
+        let l = active_loop()
+        l.change(|mut s| {
+            let deadline = s.now() + max(wait.nanos, 1) as u64
+            s.add_timer(current(), deadline)
+        })
+        suspend()
+        stop_if_cancelled()?
+    }
+    fn now() -> Instant {
+        Io.start()
+        Instant { nanos: active_loop().peek().now() }
+    }
+    fn both<A, B, E, F>(a: once fn() -> A fails E, b: once fn() -> B fails F) -> (A, B)
+        fails E, F
+    {
+        Io.start()
+        let group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
+        let g = addr_of(group)
+        let me = current()
+        var first: Option<Result<A, E>> = None
+        let slot = addr_of_mut(mut first)
+        let run = || {
+            let outcome = try a()
+            if outcome is Err(_) { active_loop().change(|mut s| s.cancel(me, 2)) }
+            slot.store(Some(move outcome))
+        }
+        begin(g, fn_addr(run), addr_of(run).address(), stack_need(run))
+        let second = try b()
+        if second is Err(_) { cancel_group(g) }
+        finish_group(g)
+        let mine = fiber_at(me)
+        let interrupted = mine.peek().cancelled & 2 != 0
+        field(mine.peek().cancelled).store(mine.peek().cancelled & 1)
+        let one = slot.load().unwrap()
+        match (move one, move second) {
+            (Ok(x), Ok(y)) => (move x, move y)
+            (Err(e), Ok(_)) => fail e
+            (Ok(_), Err(f)) => fail f
+            (Err(e), Err(f)) => { if interrupted { fail e } else { fail f } }
+        }
+    }
+    fn within<T, E>(limit: Duration, body: once fn() -> T fails E) -> Option<T>
+        fails E, Cancelled
+    {
+        Io.start()
+        let group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
+        let g = addr_of(group)
+        var found: Option<Result<T, E>> = None
+        let slot = addr_of_mut(mut found)
+        let run = || slot.store(Some(try body()))
+        begin(g, fn_addr(run), addr_of(run).address(), stack_need(run))
+        var late = false
+        if g.peek().live > 0 {
+            let l = active_loop()
+            l.change(|mut s| {
+                let deadline = s.now() + max(limit.nanos, 1) as u64
+                s.add_timer(current(), deadline)
+            })
+            push_back(field(g.peek().waiting), current())
+            suspend()
+            late = g.peek().live > 0
+            if late { cancel_group(g) }
+            finish_group(g)
+        }
+        stop_if_cancelled()?
+        match slot.load().unwrap() {
+            Ok(x) => Some(move x)
+            Err(e) => { if late { None } else { fail e } }
+        }
+    }
+    fn each<T, E>(move items: Iter<T>, limit: usize, body: fn(move T) fails E)
+        requires limit > 0
+        fails E, Cancelled
+    {
+        Io.start()
+        let group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
+        let g = addr_of(group)
+        var problem: Option<E> = None
+        let slot = addr_of_mut(mut problem)
+        for item in move items {
+            let given = addr_of(item)
+            let run = || {
+                let mine = given.load()
+                let outcome = try body(move mine)
+                if outcome is Err(_) && slot.peek() is None {
+                    slot.store(outcome.err())
+                    cancel_group(g)
+                }
+            }
+            begin(g, fn_addr(run), addr_of(run).address(), stack_need(run))
+            wait_for_room(g, limit)
+            if slot.peek() is Some(_) || fiber_at(current()).peek().cancelled != 0 { break }
+        }
+        finish_group(g)
+        if slot.load() is Some(e) { fail e }
+        stop_if_cancelled()?
+    }
+    fn map<T, U, E>(items: [T], limit: usize, body: fn(T) -> U fails E) -> Vec<U>
+        needs Alloc
+        requires limit > 0
+        fails E, Cancelled
+    {
+        var results: Vec<U> = Vec.with_capacity(items.len)
+        let (from, to) = (slice_ptr(items), results.spare())
+        Io.each((0..items.len).iter(), limit, |i| to.add(i).store(body(from.add(i).peek())?))?
+        results.set_len(items.len)
+        results
+    }
+}
+
+pub struct TaskIo {
+    tasks: Loop = Loop {}
+    root: Fiber = Fiber { stack_at: 0, next: 0, previous: 0, queue: 0, deadline: 0, left: 0, right: 0, up: 0, group_next: 0, group_previous: 0, cancelled: 0, class: 0, memory: 0, scratch: [0, 0], scratch_start: [0, 0], kept: [0, 0], kept_size: [0, 0] }
+}
+
+impl TaskIo {
+    pub fn with_fake_time() -> TaskIo {
+        TaskIo { tasks: Loop { is_virtual: true } }
+    }
+}
+
+@root
+impl Io for TaskIo {
+    @inline
+    fn start(mut self) {
+        let word = thread_ptr().add(LOOP_WORD)
+        if word.load() == addr_of(self.tasks).address() { return }
+        self.root.scratch_start = [thread_ptr().add(11).load(), thread_ptr().add(12).load()]
+        word.store(addr_of(self.tasks).address())
+        thread_ptr().add(CURRENT_WORD).store(addr_of(self.root).address())
+    }
+}
+
+impl Release for TaskIo {
+    fn release(mut self) {
+        let word = thread_ptr().add(LOOP_WORD)
+        if word.load() == addr_of(self.tasks).address() { word.store(0) }
+    }
+}
+
+struct ChannelState<T> {
+    items: ptr<T>
+    capacity: usize
+    head: usize
+    len: usize
+    closed: bool
+    receivers: Queue
+    senders: Queue
+}
+
+pub struct Channel<T> {
+    state: ptr<ChannelState<T>>
+}
+
+pub enum SendError {
+    Closed
+    Cancelled
+}
+
+impl From<Cancelled> for SendError {
+    fn from(move value: Cancelled) -> SendError { SendError.Cancelled }
+}
+
+impl<T> Channel<T> {
+    pub fn new(capacity: usize) -> Channel<T>
+        needs Alloc
+        requires capacity > 0
+    {
+        let room: Vec<T> = Vec.with_capacity(capacity)
+        let items = slice_ptr(room.leak())
+        let state = Alloc.alloc(size_of<ChannelState<T>>(), 8).cast<ChannelState<T>>()
+        state.store(ChannelState { items, capacity, head: 0, len: 0, closed: false, receivers: Queue { first: 0, last: 0 }, senders: Queue { first: 0, last: 0 } })
+        Channel { state }
+    }
+    pub fn len(self) -> usize {
+        self.state.peek().len
+    }
+    pub fn send(self, move value: T)
+        needs Io
+        fails SendError
+    {
+        Io.start()
+        let s = self.state
+        while s.peek().len == s.peek().capacity && !s.peek().closed {
+            stop_if_cancelled()?
+            push_back(field(s.peek().senders), current())
+            suspend()
+        }
+        if s.peek().closed { fail Closed }
+        s.peek().items.add((s.peek().head + s.peek().len) % s.peek().capacity).store(move value)
+        field(s.peek().len).store(s.peek().len + 1)
+        wake_one(field(s.peek().receivers))
+    }
+    pub fn receive(self) -> Option<T>
+        needs Io
+        fails Cancelled
+    {
+        Io.start()
+        let s = self.state
+        while s.peek().len == 0 && !s.peek().closed {
+            stop_if_cancelled()?
+            push_back(field(s.peek().receivers), current())
+            suspend()
+        }
+        if s.peek().len == 0 { return None }
+        let head = s.peek().head
+        let value = s.peek().items.add(head).load()
+        field(s.peek().head).store(if head + 1 == s.peek().capacity { 0 } else { head + 1 })
+        field(s.peek().len).store(s.peek().len - 1)
+        wake_one(field(s.peek().senders))
+        Some(move value)
+    }
+    pub fn close(self)
+        needs Io
+    {
+        Io.start()
+        let s = self.state
+        field(s.peek().closed).store(true)
+        active_loop().change(|mut l| {
+            l.wake_all(field(s.peek().receivers))
+            l.wake_all(field(s.peek().senders))
+        })
+    }
+}
+
+fn wake_one(q: ptr<Queue>) {
+    let first = q.peek().first
+    if first != 0 { active_loop().change(|mut l| l.wake(first)) }
+}
+
+enum TestError { Broken }
+
+fn broken()
+    fails TestError
+{
+    fail Broken
+}
+
+test "two tasks take turns" {
+    provide Io = TaskIo.with_fake_time()
+    var trace = String.new()
+    let log = Channel<str>.new(16)
+    let (a, b) = Io.both(|| {
+        for _ in 0..3 {
+            log.send("a")?
+            Io.yield()?
+        }
+        1
+    }, || {
+        for _ in 0..3 {
+            log.send("b")?
+            Io.yield()?
+        }
+        2
+    })?
+    log.close()
+    while log.receive()? is Some(s) { trace.push_str(s) }
+    expect a == 1 && b == 2 && trace == "ababab"
+}
+
+test "sleeping tasks run in order of their deadlines" {
+    provide Io = TaskIo.with_fake_time()
+    let order = Channel<u32>.new(200)
+    let start = Io.now()
+    Io.each((0..100u32).iter(), 100, |i| {
+        let wait = (i * 37 % 100 + 1) as i64
+        Io.sleep(Duration { nanos: wait * 1_000_000_000 })?
+        order.send(wait as u32)?
+    })?
+    expect Io.now().since(start).as_secs() == 100
+    for want in 1..101u32 { expect order.receive()? == Some(want) }
+}
+
+test "a limit bounds how many run at once" {
+    provide Io = TaskIo.with_fake_time()
+    let running = Channel<bool>.new(100)
+    let results = Io.map((0..50usize).iter().collect(), 7, |i| {
+        running.send(true)?
+        expect running.len <= 7
+        Io.sleep(Duration { nanos: 1000 + i as i64 })?
+        running.receive()?
+        i * i
+    })?
+    expect results == (0..50usize).iter().map(|i| i * i).collect()
+}
+
+test "failures cancel the other side" {
+    provide Io = TaskIo.with_fake_time()
+    let start = Io.now()
+    let outcome = try Io.both(|| Io.sleep(Duration { nanos: 60_000_000_000 })?, || broken()?)
+    expect outcome is Err(_) && Io.now().since(start).as_secs() == 0
+    let late = Io.within(Duration { nanos: 5_000_000_000 }, || { Io.sleep(Duration { nanos: 60_000_000_000 })?; 1 })?
+    expect late == None && Io.now().since(start).as_secs() == 5
+    expect Io.within(Duration { nanos: 5_000_000_000 }, || { Io.sleep(Duration { nanos: 1_000_000_000 })?; 1 })? == Some(1)
+}
+
+test "a full channel makes its sender wait" {
+    provide Io = TaskIo.with_fake_time()
+    let numbers = Channel<u64>.new(4)
+    var total = 0u64
+    Io.both(|| {
+        for i in 0..1000u64 { numbers.send(i)? }
+        numbers.close()
+    }, || {
+        while numbers.receive()? is Some(n) { total += n }
+    })?
+    expect total == 499500
+}

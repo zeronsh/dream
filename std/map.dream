@@ -286,18 +286,13 @@ impl<K: Hash + Eq, V> Map<K, V> {
     {
         var next: Map<K, V> = Map.new()
         next.allocate(count)
-        for (k, v) in self.take_all() {
-            let hash = hash_of(k)
-            next.place(hash, move k, move v)
+        for i in self.occupied() {
+            let Slot { key, value } = self.slots.add(i).load()
+            let hash = hash_of(key)
+            next.place(hash, move key, move value)
         }
         self.release_block()
         self = move next
-    }
-    fn take_all(mut self) -> Iter<(K, V)> {
-        for i in self.occupied() {
-            let Slot { key, value } = self.slots.add(i).load()
-            yield (move key, move value)
-        }
     }
     pub fn from_iter(move items: Iter<(K, V)>) -> Map<K, V>
         needs Alloc

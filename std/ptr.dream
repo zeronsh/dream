@@ -9,6 +9,13 @@ impl<T> ptr<T> {
     @intrinsic("ptr_to_int") pub fn address(self) -> usize
     @intrinsic("ptr_copy") pub fn copy_from(self, from: ptr<T>, count: usize)
     @intrinsic("ptr_move") pub fn move_from(self, from: ptr<T>, count: usize)
+    @inline
+    pub fn change<R>(self, f: once fn(mut T) -> R) -> R {
+        var held = self.load()
+        let result = f(mut held)
+        self.store(move held)
+        result
+    }
 }
 
 impl<T> Eq for ptr<T> {

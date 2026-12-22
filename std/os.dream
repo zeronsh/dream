@@ -680,7 +680,7 @@ fn run_child(command: [str], search: str, input: Pipe, out: Pipe, err: Pipe) -> 
     let list = slice_ptr(words)
     if command.len > 1023 { exit(127) }
     for i in 0..command.len {
-        let word = "{command[i]}\0"
+        let word: String = "{command[i]}\0"
         list.add(i).store(slice_ptr(word.bytes).address())
         word.leak()
     }
@@ -689,7 +689,7 @@ fn run_child(command: [str], search: str, input: Pipe, out: Pipe, err: Pipe) -> 
         syscall(SYS_EXECVE, words[0], list.address(), environment, 0, 0, 0)
     } else {
         for folder in search.split(':') {
-            let path = "{folder}/{command[0]}\0"
+            let path: String = "{folder}/{command[0]}\0"
             syscall(SYS_EXECVE, slice_ptr(path.bytes).address(), list.address(), environment, 0, 0, 0)
         }
     }
@@ -887,7 +887,7 @@ impl Fs for MemFs {
     fn info(self, path: str) -> Info
         fails IoError
     {
-        let e = self.entries[self.found(path)?]
+        let e: view Entry = self.entries[self.found(path)?]
         Info { size: e.bytes.len as u64, kind: if e.folder { Directory } else { Regular }, modified: Time.EPOCH }
     }
     fn size(self, file: File) -> u64
@@ -926,8 +926,8 @@ impl Fs for MemFs {
     {
         let i = self.found(path)?
         if !self.entries[i].folder { fail NotADirectory }
-        let inside = "{self.entries[i].path}/"
-        if self.entries.iter().any(|e| e.path.starts_with(inside)) { fail NotEmpty }
+        let folder = clean(path)
+        if self.entries.iter().any(|e| e.path.len > folder.len && e.path.starts_with(folder) && e.path.bytes()[folder.len] == b'/') { fail NotEmpty }
         self.forget(i)
     }
     fn list(self, path: str) -> Vec<String>

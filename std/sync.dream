@@ -1,0 +1,56 @@
+use std.intrinsics.{addr_of, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, atomic_xchg, syscall}
+
+const SYS_FUTEX: usize = 202
+const WAIT_PRIVATE: usize = 128
+const WAKE_PRIVATE: usize = 129
+
+pub fn futex_wait(at: ptr<u32>, expected: u32) {
+    syscall(SYS_FUTEX, at.address(), WAIT_PRIVATE, expected as usize, 0, 0, 0)
+}
+
+pub fn futex_wait_shared(at: ptr<u32>, expected: u32) {
+    syscall(SYS_FUTEX, at.address(), 0, expected as usize, 0, 0, 0)
+}
+
+pub fn futex_wake(at: ptr<u32>, count: usize) {
+    syscall(SYS_FUTEX, at.address(), WAKE_PRIVATE, count, 0, 0, 0)
+}
+
+pub struct Atomic<T> {
+    value: T
+}
+
+impl<T: Copy> Atomic<T> {
+    pub fn new(value: T) -> Atomic<T> {
+        Atomic { value }
+    }
+    @inline
+    pub fn load(self) -> T {
+        atomic_load(addr_of(self.value))
+    }
+    @inline
+    pub fn store(self, value: T) {
+        atomic_store(addr_of(self.value), value)
+    }
+    @inline
+    pub fn add(self, value: T) -> T {
+        atomic_add(addr_of(self.value), value)
+    }
+    @inline
+    pub fn sub(self, value: T) -> T {
+        atomic_sub(addr_of(self.value), value)
+    }
+    @inline
+    pub fn swap(self, value: T) -> T {
+        atomic_xchg(addr_of(self.value), value)
+    }
+    @inline
+    pub fn replace(self, expected: T, value: T) -> bool {
+        atomic_cas(addr_of(self.value), expected, value).1
+    }
+}
+
+test "atomics" {
+    let a = Atomic.new(5u64)
+    expect a.add(3) == 5 && a.load() == 8 && a.replace(8, 1) && !a.replace(8, 2) && a.swap(9) == 1 && a.sub(4) == 9 && a.load() == 5
+}

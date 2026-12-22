@@ -28,6 +28,8 @@ pub use std.sort
 pub use std.spec.{permutation, sorted}
 pub use std.str
 pub use std.string.String
+pub use std.task.{Cancelled, Channel, Io}
+pub use std.thread
 pub use std.traits.{Add, BitAnd, BitOr, BitXor, Clone, Copy, Default, Div, Eq, From, Mul, Neg, Not, Ord, Ordering, Release, Rem, Shl, Shr, Sub, max, min}
 pub use std.traits.Ordering.{Equal, Greater, Less}
 pub use std.vec.Vec

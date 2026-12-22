@@ -1,0 +1,265 @@
+use std.intrinsics.{addr_of, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, call_addr, fn_addr, int_to_ptr, slice_ptr, syscall, thread_ptr}
+use std.option.Option
+use std.rt.{cpu_count, map_memory, unmap_memory}
+use std.sync.{futex_wait, futex_wait_shared, futex_wake}
+use std.vec.Vec
+
+const SYS_MMAP: usize = 9
+const SYS_MPROTECT: usize = 10
+const SYS_EXIT: usize = 60
+const SYS_SIGALTSTACK: usize = 131
+const STACK_BYTES: usize = 8388608
+const SIGNAL_BYTES: usize = 65536
+const SCRATCH_BYTES: usize = 17179869184
+const NO_RESERVE: usize = 0x4022
+const POOL_WORD: usize = 14
+const PIECE_WORD: usize = 15
+const MOST_WORKERS: usize = 256
+const SPINS: u32 = 2000
+
+fn reserve(bytes: usize) -> usize {
+    let at = syscall(SYS_MMAP, 0, bytes, 3, NO_RESERVE, 0xffff_ffff_ffff_ffff, 0)
+    if at < 0 && at > -4096 { panic("cannot reserve memory for a thread") }
+    at as usize
+}
+
+fn enter_thread(arg: usize) -> usize {
+    let block = thread_ptr()
+    let signal = [block.address() + 4096, 0, SIGNAL_BYTES]
+    syscall(SYS_SIGALTSTACK, slice_ptr(signal).address(), 0, 0, 0, 0, 0)
+    let start = int_to_ptr<usize>(arg)
+    call_addr(start.load(), start.add(1).load())
+    syscall(SYS_EXIT, 0, 0, 0, 0, 0, 0) as usize
+}
+
+pub fn start_thread(code: usize, arg: usize) -> bool {
+    let base = reserve(STACK_BYTES + SIGNAL_BYTES + 8192)
+    syscall(SYS_MPROTECT, base, 4096, 0, 0, 0, 0)
+    let block_at = base + STACK_BYTES + 4096 - SIGNAL_BYTES
+    let scratch = reserve(SCRATCH_BYTES)
+    syscall(SYS_MPROTECT, scratch + SCRATCH_BYTES - 4096, 4096, 0, 0, 0, 0)
+    let block = int_to_ptr<usize>(block_at)
+    block.store(block_at)
+    block.add(1).store(scratch)
+    block.add(2).store(scratch + SCRATCH_BYTES - 4096)
+    block.add(5).store(base + 65536)
+    block.add(6).store(scratch + SCRATCH_BYTES / 2)
+    block.add(10).store(thread_ptr().add(10).load())
+    block.add(11).store(scratch)
+    block.add(12).store(scratch + SCRATCH_BYTES / 2)
+    block.add(13).store(thread_ptr().add(13).load())
+    block.add(14).store(thread_ptr().add(POOL_WORD).load())
+    let top = int_to_ptr<usize>(block_at - 64)
+    top.store(fn_addr(enter_thread))
+    top.add(1).store(top.add(2).address())
+    top.add(2).store(code)
+    top.add(3).store(arg)
+    block.add(17).store(1)
+    let request = [top.address(), block_at, block.add(17).address()]
+    call_addr(block.add(13).load(), slice_ptr(request).address()) as isize > 0
+}
+
+struct Pool {
+    workers: usize
+    round: u32
+    sleeping: u32
+    left: u32
+    code: usize
+    job: usize
+}
+
+fn pool() -> ptr<Pool> {
+    let word = thread_ptr().add(POOL_WORD)
+    if word.load() == 0 {
+        let p = int_to_ptr<Pool>(map_memory(4096))
+        let wanted = min(cpu_count(), MOST_WORKERS)
+        p.store(Pool { workers: 1, round: 0, sleeping: 0, left: 0, code: 0, job: 0 })
+        word.store(p.address())
+        for i in 1..wanted {
+            if !start_thread(fn_addr(work), p.address() | i << 48) { break }
+            p.cast<usize>().store(i + 1)
+        }
+    }
+    int_to_ptr<Pool>(word.load())
+}
+
+fn work(arg: usize) -> usize {
+    let index = arg >> 48
+    let p = int_to_ptr<Pool>(arg & 0xffff_ffff_ffff)
+    thread_ptr().add(POOL_WORD).store(1)
+    let round = p.cast<u32>().add(2)
+    let sleeping = p.cast<u32>().add(3)
+    let left = p.cast<u32>().add(4)
+    var seen = 0u32
+    loop {
+        var spins = 0u32
+        while atomic_load(round) == seen {
+            spins += 1
+            if spins > SPINS {
+                atomic_add(sleeping, 1u32)
+                futex_wait(round, seen)
+                atomic_sub(sleeping, 1u32)
+                spins = 0
+            }
+        }
+        seen = atomic_load(round)
+        call_addr(p.peek().code, p.peek().job + index * 64)
+        if atomic_sub(left, 1u32) == 1 { futex_wake(left, 1) }
+    }
+}
+
+fn run_everywhere(code: usize, job: usize) {
+    let p = pool()
+    let round = p.cast<u32>().add(2)
+    let sleeping = p.cast<u32>().add(3)
+    let left = p.cast<u32>().add(4)
+    let words = p.cast<usize>()
+    words.add(3).store(code)
+    words.add(4).store(job)
+    atomic_store(left, (words.load() - 1) as u32)
+    atomic_add(round, 1u32)
+    if atomic_load(sleeping) > 0 { futex_wake(round, MOST_WORKERS) }
+    call_addr(code, job)
+    var spins = 0u32
+    loop {
+        let n = atomic_load(left)
+        if n == 0 { break }
+        spins += 1
+        if spins > SPINS { futex_wait(left, n) }
+    }
+}
+
+struct Share {
+    range: u64
+    shares: usize
+    count: usize
+    body: usize
+    grain: u32
+    padding: [u32; 7]
+}
+
+fn take_front(range: ptr<u64>, grain: u32) -> Option<(usize, usize)> {
+    loop {
+        let old = atomic_load(range)
+        let (start, end) = (old as u32, (old >> 32) as u32)
+        if start >= end { return None }
+        let next = start + min(grain, (end - start + 1) / 2)
+        if atomic_cas(range, old, (end as u64) << 32 | next as u64).1 { return Some((start as usize, next as usize)) }
+    }
+}
+
+fn steal(me: view Share, index: usize) -> bool {
+    let shares = int_to_ptr<Share>(me.shares)
+    for step in 1..me.count {
+        let victim = (index + step) % me.count
+        let range = shares.add(victim).cast<u64>()
+        loop {
+            let old = atomic_load(range)
+            let (start, end) = (old as u32, (old >> 32) as u32)
+            if start >= end { break }
+            let middle = start + (end - start) / 2
+            if atomic_cas(range, old, (middle as u64) << 32 | start as u64).1 {
+                atomic_store(shares.add(index).cast<u64>(), (end as u64) << 32 | middle as u64)
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn run_share(at: usize) -> usize {
+    let me = int_to_ptr<Share>(at)
+    let index = (at - me.peek().shares) / 64
+    let body = int_to_ptr<usize>(me.peek().body)
+    loop {
+        while take_front(me.cast<u64>(), me.peek().grain) is Some((start, end)) {
+            let piece = [start, end]
+            thread_ptr().add(PIECE_WORD).store(slice_ptr(piece).address())
+            call_addr(body.load(), body.add(1).load())
+        }
+        if !steal(me.peek(), index) { return 0 }
+    }
+}
+
+pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
+    if count == 0 { return }
+    if count <= grain || thread_ptr().add(POOL_WORD).load() == 1 || count > 0xffff_fff0 {
+        body(0, count)
+        return
+    }
+    let workers = pool().peek().workers
+    if workers == 1 {
+        body(0, count)
+        return
+    }
+    let call = || {
+        let p = int_to_ptr<usize>(thread_ptr().add(PIECE_WORD).load())
+        body(p.load(), p.add(1).load())
+    }
+    let held = [fn_addr(call), addr_of(call).address()]
+    let memory = [0u64; 2064]
+    let shares = int_to_ptr<Share>((slice_ptr(memory).address() + 63) & ~63)
+    for i in 0..workers {
+        let (start, end) = (count * i / workers, count * (i + 1) / workers)
+        shares.add(i).store(Share { range: (end as u64) << 32 | start as u64, shares: shares.address(), count: workers, body: slice_ptr(held).address(), grain: max(grain, 1) as u32, padding: [0; 7] })
+    }
+    let before = thread_ptr().add(POOL_WORD).load()
+    run_everywhere(fn_addr(run_share), shares.address())
+    thread_ptr().add(POOL_WORD).store(before)
+}
+
+impl<T> [T] {
+    pub fn par_each(self, f: fn(T)) {
+        let p = slice_ptr(self)
+        par_ranges(self.len, 1, |start, end| {
+            for i in start..end { f(p.add(i).peek()) }
+        })
+    }
+    pub fn par_change(mut self, f: fn(mut T)) {
+        let p = slice_ptr(self)
+        par_ranges(self.len, 1, |start, end| {
+            for i in start..end {
+                var x = p.add(i).load()
+                f(mut x)
+                p.add(i).store(move x)
+            }
+        })
+    }
+    pub fn par_map<U>(self, f: fn(T) -> U) -> Vec<U>
+        needs Alloc
+    {
+        var results: Vec<U> = Vec.with_capacity(self.len)
+        let (from, to) = (slice_ptr(self), results.spare())
+        par_ranges(self.len, 1, |start, end| {
+            for i in start..end { to.add(i).store(f(from.add(i).peek())) }
+        })
+        results.set_len(self.len)
+        results
+    }
+}
+
+test "a thread runs and ends" {
+    let state = [0u32, 1u32]
+    start_thread(fn_addr(bump), slice_ptr(state).address())
+    while atomic_load(slice_ptr(state).add(1)) != 0 { futex_wait_shared(slice_ptr(state).add(1), 1) }
+    expect atomic_load(slice_ptr(state)) == 42
+}
+
+fn bump(at: usize) -> usize {
+    let p = int_to_ptr<u32>(at)
+    p.store(42)
+    atomic_store(p.add(1), 0u32)
+    futex_wake(p.add(1), 1)
+    0
+}
+
+test "parallel loops cover every element once" {
+    let xs = (0..100000u64).iter().collect()
+    let squares = xs.par_map(|x| x * x)
+    for i in 0..squares.len { expect squares[i] == i as u64 * i as u64 }
+    var ys = (0..5000u32).iter().collect()
+    ys.par_change(|mut y| { y += 1 })
+    expect ys == (1..5001u32).iter().collect()
+    let nested = (0..50u64).iter().collect().par_map(|x| xs[..x as usize].par_map(|y| y).len)
+    expect nested == (0..50usize).iter().collect()
+}
