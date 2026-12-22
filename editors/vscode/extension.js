@@ -105,6 +105,7 @@ class Session {
         textDocument: {
           synchronization: { didSave: true },
           publishDiagnostics: { relatedInformation: true, versionSupport: true },
+          documentSymbol: { hierarchicalDocumentSymbolSupport: true },
           hover: { contentFormat: ["markdown", "plaintext"] },
           completion: { completionItem: { documentationFormat: ["markdown", "plaintext"], snippetSupport: true } },
         },
@@ -131,6 +132,7 @@ class Session {
     if (this.can.definitionProvider) this.keep(languages.registerDefinitionProvider(SELECTOR, this));
     if (this.can.referencesProvider) this.keep(languages.registerReferenceProvider(SELECTOR, this));
     if (this.can.documentHighlightProvider) this.keep(languages.registerDocumentHighlightProvider(SELECTOR, this));
+    if (this.can.documentSymbolProvider) this.keep(languages.registerDocumentSymbolProvider(SELECTOR, this));
     if (this.can.completionProvider) this.keep(languages.registerCompletionItemProvider(SELECTOR, this, ...(this.can.completionProvider.triggerCharacters ?? [])));
     const tokens = this.can.semanticTokensProvider;
     if (tokens) {
@@ -229,6 +231,15 @@ class Session {
   async provideReferences(document, position, context, cancellation) {
     const answer = await this.ask("textDocument/references", { ...this.at(document, position), context }, cancellation);
     return (answer ?? []).map(toLocation);
+  }
+  async provideDocumentSymbols(document, cancellation) {
+    const answer = await this.ask("textDocument/documentSymbol", { textDocument: this.named(document) }, cancellation);
+    const convert = (s) => {
+      const out = new vscode.DocumentSymbol(s.name, "", s.kind - 1, toRange(s.range), toRange(s.selectionRange));
+      out.children = (s.children ?? []).map(convert);
+      return out;
+    };
+    return (answer ?? []).map(convert);
   }
   async provideDocumentHighlights(document, position, cancellation) {
     const answer = await this.ask("textDocument/documentHighlight", this.at(document, position), cancellation);

@@ -473,6 +473,11 @@ fn names_are_explained_and_followed() {
     let marked = c.places("textDocument/documentHighlight", "main.dream", SHAPES, nth(SHAPES, "names", 0));
     assert_eq!(marked, [" 19:8", " 20:4"]);
 
+    let answer = c.request("textDocument/documentSymbol", object(&[("textDocument", c.document("main.dream"))]));
+    let within = |s: &Json| s.get("children").list().iter().map(|c| c.get("name").text().unwrap()).collect::<Vec<_>>().join(" ");
+    let outline: Vec<String> = answer.get("result").list().iter().map(|s| format!("{}: {}", s.get("name").text().unwrap(), within(s))).collect();
+    assert_eq!(outline, ["Point: x y", "Shape: Circle Square Empty", "twice: ", "impl Point: new sum", "main: "]);
+
     c.change("main.dream", 2, &[(Some(range((6, 3), (6, 8))), "thrice")]);
     let changed = SHAPES.replacen("twice", "thrice", 1);
     assert!(c.places("textDocument/definition", "main.dream", &changed, nth(&changed, "twice", 0)).is_empty());

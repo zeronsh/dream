@@ -1,10 +1,11 @@
 use super::answers::Answers;
 use super::complete::complete;
+use super::outline::outline;
 use super::text::{Lines, Units, position_of, range_of};
 use crate::analysis::{Analysis, Look, Texts};
 use crate::diagnostics;
 use dream_base::json::Json;
-use dream_base::{Diag, FxHashMap, SourceMap, Span, crash};
+use dream_base::{Diag, FxHashMap, SourceMap, Span};
 use dream_highlight::{Class, Piece};
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
@@ -144,7 +145,6 @@ fn format(path: &Path, text: Arc<str>, range: &Json, units: Units) -> Result<Jso
 
 pub fn run() -> ExitCode {
     diagnostics::configure(None, crate::cli::Color::Never);
-    crash::on_crash(|| std::process::exit(crate::EXIT_INTERNAL.into()));
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
     let job = Json::parse(&input).unwrap_or_default();
@@ -157,6 +157,10 @@ pub fn run() -> ExitCode {
     let failed = match job.get("task").text() {
         Some("analyze") => analyze(texts, &files, units).err(),
         Some(task @ ("hover" | "definition" | "references" | "highlight" | "completion")) => answer(task, &job, &path, texts, units).map(|a| send(&a.to_string())).err(),
+        Some("outline") => {
+            send(&outline(&path, text, units).to_string());
+            None
+        }
         Some("tokens") => {
             send(&tokens(&text, units, &crate::highlight::from_tokens(&path, text.clone())));
             None

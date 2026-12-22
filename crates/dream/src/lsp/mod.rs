@@ -1,6 +1,7 @@
 mod actions;
 mod answers;
 mod complete;
+mod outline;
 mod text;
 mod wire;
 pub mod worker;
@@ -69,13 +70,15 @@ enum Kind {
     References,
     Highlight,
     Completion,
+    Outline,
 }
-const QUESTIONS: [(&str, &str, Kind); 5] = [
+const QUESTIONS: [(&str, &str, Kind); 6] = [
     ("textDocument/hover", "hover", Kind::Hover),
     ("textDocument/definition", "definition", Kind::Definition),
     ("textDocument/references", "references", Kind::References),
     ("textDocument/documentHighlight", "highlight", Kind::Highlight),
     ("textDocument/completion", "completion", Kind::Completion),
+    ("textDocument/documentSymbol", "outline", Kind::Outline),
 ];
 
 struct Job {
@@ -328,6 +331,7 @@ impl<W: Write> Server<W> {
             ("definitionProvider", true.into()),
             ("referencesProvider", true.into()),
             ("documentHighlightProvider", true.into()),
+            ("documentSymbolProvider", true.into()),
             ("completionProvider", Json::object([("triggerCharacters", vec!["."].into())])),
         ]);
         let info = Json::object([("name", "dream".into()), ("version", env!("CARGO_PKG_VERSION").into())]);
@@ -602,7 +606,7 @@ impl<W: Write> Server<W> {
         Json::Object(fields.into_iter().map(|(n, x)| (n.to_owned(), x)).collect())
     }
     fn with_uris(&self, kind: Kind, found: &str) -> String {
-        if matches!(kind, Kind::Hover | Kind::Completion) {
+        if matches!(kind, Kind::Hover | Kind::Completion | Kind::Outline) {
             return found.to_owned();
         }
         let found = Json::parse(found).unwrap_or_default();
