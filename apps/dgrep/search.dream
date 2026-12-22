@@ -29,6 +29,7 @@ pub struct Job {
     unzip: bool = false
     counts_lines: bool = false
     first_only: bool = false
+    tallies: bool = false
 }
 
 pub enum Task {
@@ -244,9 +245,25 @@ impl Worker {
         !job.first_only
     }
 
+    fn tally(mut self, job: Job, text: [u8]) {
+        let rest = text[self.at..]
+        var lines = job.matcher.count_lines(mut self.cache, rest)
+        if job.look.inverted {
+            let open = rest.len > 0 && rest[rest.len - 1] != job.look.end
+            lines = count_byte(rest, job.look.end) + open as usize - lines
+        }
+        self.at = text.len
+        self.hits += lines as u64
+        self.printer.lines += lines as u64
+    }
+
     fn scan(mut self, job: Job, path: [u8], text: [u8]) -> bool
         needs Alloc, Out, Clock
     {
+        if job.tallies && !(self.whole && self.binary is Skip) {
+            self.tally(job, text)
+            return true
+        }
         while self.at < text.len {
             if self.is_full(job) && self.left == 0 { return false }
             let (from, to) = match job.matcher.find_line(mut self.cache, text, self.at) {

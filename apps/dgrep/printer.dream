@@ -72,6 +72,11 @@ pub struct Line {
     number: u64
 }
 
+pub struct Held {
+    out: Vec<u8> = []
+    wants_gap: bool = false
+}
+
 pub struct Printer {
     counted: u64 = 0
     unseen: usize = 0
@@ -94,6 +99,7 @@ pub struct Printer {
     aside: bool = false
     pub target: Vec<u8> = []
     holds: bool = false
+    wants_gap: bool = false
 }
 
 pub fn push_number(mut out: Vec<u8>, value: u64)
@@ -181,6 +187,17 @@ impl Printer {
         self.holds = true
     }
 
+    pub fn hold_all(mut self) {
+        self.holds = true
+        self.wrote = false
+        self.wants_gap = false
+    }
+
+    pub fn take_held(mut self) -> Held {
+        self.holds = false
+        Held { out: replace(mut self.out, []), wants_gap: self.wants_gap }
+    }
+
     pub fn join(mut self, look: Look, path: [u8], other: Printer)
         needs Alloc, Out, Clock
     {
@@ -200,6 +217,7 @@ impl Printer {
         if self.opened || self.out.len == self.mark { return }
         self.opened = true
         let wrote = if look.alone { replace(mut self.wrote, true) } else { self.mark > 0 }
+        if !wrote { self.wants_gap = !self.lone_note() }
         if !wrote || look.between.is_empty() || look.alone && self.lone_note() { return }
         self.out.insert_all(self.mark, look.between)
         if !look.alone { self.mark += look.between.len }
@@ -208,7 +226,7 @@ impl Printer {
     pub fn flush(mut self, look: Look)
         needs Alloc, Out, Clock
     {
-        if self.out.is_empty() { return }
+        if self.holds || self.out.is_empty() { return }
         if look.alone || look.between.is_empty() {
             Out.write(self.out)
         } else if look.begun.replace(0, 1) {

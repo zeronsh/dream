@@ -273,6 +273,51 @@ fn dgrep_shares_a_large_file_among_threads() {
 }
 
 #[test]
+fn dgrep_prints_sorted_files_alike_with_any_threads() {
+    let place = scratch();
+    let dgrep = place.join("dgrep-sorts");
+    dream(&["build", "--release", "apps/dgrep/main.dream", "-o", dgrep.to_str().unwrap()]);
+    let root = place.join("sorted");
+    for i in 0..900u32 {
+        let dir = root.join(format!("d{}", i.wrapping_mul(2_654_435_761) >> 28));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut text = Vec::new();
+        for k in 0..i % 40 {
+            text.extend_from_slice(match (i + k * 7) % 11 {
+                0 => format!("{k} needle 123456 of {i}\n"),
+                1 => "abcdefghijklmnopqrstuvwxyz_\n".to_string(),
+                2 => "\n".to_string(),
+                _ => format!("{k} words\n"),
+            }.as_bytes());
+        }
+        if i % 50 == 49 {
+            text.extend_from_slice(b"\0 needle\n");
+        }
+        std::fs::write(dir.join(format!("{i}.txt")), &text).unwrap();
+    }
+    let cases = [
+        "-n needle", "--heading -n needle", "-C1 -n needle", "-c needle", "-v -c needle", "-l needle", "--files-without-match needle", "--count-matches [a-z]",
+        "--heading -A1 \\d{6}", "[a-z_]{25,}", "-c \\d{6}", "--json needle", "-U -n needle.*\\n", "-m1 needle", "zzz", "--files",
+    ];
+    par_for(cases.len(), 1, |i| {
+        for order in [["--sort", "path"], ["--sortr", "path"]] {
+            let ran = |threads: &str| {
+                let out = Command::new(&dgrep).arg(threads).args(order).args(cases[i].split(' ')).current_dir(&root).output().unwrap();
+                let text = String::from_utf8(out.stdout).unwrap();
+                (out.status, text.lines().map(|line| line.split("\"elapsed").next().unwrap().to_string()).collect::<Vec<_>>())
+            };
+            assert_eq!(ran("-j1"), ran("-j5"), "{}", cases[i]);
+        }
+        let printed = |threads: &str| {
+            let out = Command::new(&dgrep).args([threads, "--stats", "--sort", "path"]).args(cases[i].split(' ')).current_dir(&root).output().unwrap();
+            let text = String::from_utf8(out.stdout).unwrap();
+            text.lines().filter(|line| line.ends_with("bytes printed") || line.ends_with("matches")).map(str::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(printed("-j1"), printed("-j5"), "{}", cases[i]);
+    });
+}
+
+#[test]
 fn dfd_answers_as_recorded() {
     answers_as_recorded("dfd");
 }
