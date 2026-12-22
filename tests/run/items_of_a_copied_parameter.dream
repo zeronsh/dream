@@ -1,0 +1,14 @@
+fn labels<T: Copy + Debug>(one: T, words: [String]) -> Vec<String>
+    needs Alloc
+{
+    words.iter().map(|w| one).map(|x| "{x:?}".to_string()).collect()
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let words = ["a".to_string(), "b".to_string()]
+    let made = labels(7u8, words)
+    let same = labels(words[0].as_str(), words)
+    Out.println("{made:?} {same:?}")
+}
