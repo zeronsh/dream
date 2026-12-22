@@ -1316,7 +1316,7 @@ impl<'a> Fcx<'a> {
         if self.is_lang(t, self.cx.lang.option) {
             let TyKind::Adt(_, args) = t.kind() else { unreachable!() };
             let ret = self.frames.last().unwrap().ret;
-            let r = self.s.infer.shallow(ret);
+            let r = if ret == NO { Ty::ERROR } else { self.s.infer.shallow(ret) };
             if matches!(r.kind(), TyKind::Infer(_)) {
                 let inner = self.s.infer.fresh(Kind::Any, span);
                 self.s.infer.unify(r, Ty::adt(self.cx.lang.option, &[inner]));

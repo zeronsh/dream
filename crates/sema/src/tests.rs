@@ -375,6 +375,8 @@ fn rejects_what_only_fails_later() {
         ("trait Named { fn name() -> str }\nfn show<T: Named>() -> T? { T.name()\n None }\nfn f() { show() }", &[("E0240", 4, "`Named`")]),
         ("struct A { x: i64 }\nfn less<T: Ord>(a: T, b: T) -> bool { a < b }\nfn f() { let g = less\n g(A { x: 1 }, A { x: 2 }) }", &[("E0240", 3, "`Ord`")]),
         ("ghost fn g(x: i64) -> bool { x > 1 }\nfn f() -> bool { let h = g\n h(3) }", &[("E0305", 2, "ghost")]),
+        ("fn f() { let x: i64 = comptime { return 5 } }", &[("E0305", 1, "`return`")]),
+        ("fn f() -> i64? { comptime { let y: i64? = None\n Some(y? + 1) } }", &[("E0304", 2, "")]),
     ]);
 }
 

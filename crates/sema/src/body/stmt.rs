@@ -346,6 +346,13 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0302", span, "`return` cannot leave a `defer`"));
         }
         let ret = self.frames.last().unwrap().ret;
+        if ret == NO {
+            self.diags.push(Diag::error("E0305", span, "`return` cannot leave a `comptime` expression"));
+            if x.is_some() {
+                self.expr(x, NO);
+            }
+            return self.push(ExprKind::Error, Ty::NEVER, span);
+        }
         let in_closure = self.frames.last().unwrap().closure.is_some();
         let r = self.s.infer.shallow(ret);
         let v = if x.is_none() {
