@@ -1,0 +1,128 @@
+use std.json
+use std.json.Json
+use std.task.{Channel, SendError, TaskIo}
+use std.time.Duration
+
+trait Job: Json + Owned {
+    type Answer: Owned
+    fn work(self, attempt: u32) -> Self.Answer
+        needs Io, Alloc
+        fails Again
+}
+
+struct Again {}
+
+enum Outcome<J: Job> {
+    Done { job: J, answer: J.Answer, attempts: u32 }
+    Lost(J)
+}
+
+struct Queued<J> { job: J, attempts: u32 }
+
+struct Queue<J: Job> {
+    waiting: Channel<Queued<J>>
+    finished: Channel<Outcome<J>>
+    retries: u32
+}
+
+trait Place {
+    type Item
+    fn put(self, move item: Self.Item)
+        needs Io, Alloc
+        fails SendError
+}
+
+impl<J: Job> Place for Queue<J> {
+    type Item = J
+    fn put(self, move item: J)
+        needs Io, Alloc
+        fails SendError
+    {
+        self.waiting.send(Queued { job: move item, attempts: 0 })?
+    }
+}
+
+fn read_all<P: Place>(place: P, lines: str) -> usize
+    needs Io, Alloc
+    fails SendError
+    where P.Item: Json + Owned
+{
+    var bad = 0
+    for line in lines.lines() {
+        let own = line.trim().to_string()
+        let item: P.Item = json.parse(own) else {
+            bad += 1
+            continue
+        }
+        place.put(move item)?
+    }
+    bad
+}
+
+impl<J: Job> Queue<J> {
+    fn new(room: usize, retries: u32) -> Queue<J>
+        needs Alloc
+        requires room > 0
+    {
+        Queue { waiting: Channel.new(room), finished: Channel.new(room), retries }
+    }
+    fn serve(self)
+        needs Io, Alloc
+        fails SendError
+    {
+        while self.waiting.receive()? is Some(next) {
+            let Queued { job, attempts } = move next
+            let answer = job.work(attempts) else {
+                if attempts == self.retries {
+                    self.finished.send(Lost(move job))?
+                } else {
+                    self.waiting.send(Queued { move job, attempts: attempts + 1 })?
+                }
+                continue
+            }
+            self.finished.send(Done { move job, move answer, attempts: attempts + 1 })?
+        }
+    }
+}
+
+@derive(Json)
+struct Count { text: String, failing: u32 }
+
+impl Job for Count {
+    type Answer = Vec<String>
+    fn work(self, attempt: u32) -> Vec<String>
+        needs Io, Alloc
+        fails Again
+    {
+        Io.sleep(Duration { nanos: self.text.len as i64 }) else {}
+        if attempt < self.failing { fail Again {} }
+        var words: Vec<String> = []
+        for w in self.text.split(" ") { words.push(w.to_string()) }
+        words
+    }
+}
+
+fn main()
+    needs Out, Io, Alloc
+{
+    provide Io = TaskIo.with_fake_time()
+    let queue: Queue<Count> = Queue.new(8, 2)
+    let jobs = r#"{"text": "one two three", "failing": 0}
+        {"text": "again", "failing": 2}
+        nonsense
+        {"text": "never", "failing": 9}"#
+    let bad = read_all(queue, jobs) catch { _ => panic("closed") }
+    Io.scope(|mut tasks| {
+        for _ in 0..2 { tasks.spawn(|| { queue.serve()? }) }
+        for _ in 0..3 {
+            match queue.finished.receive()? {
+                Some(Done { job, answer, attempts }) =>
+                    Out.println("{job.text}: {answer.len} words after {attempts}")
+                Some(Lost(job)) => Out.println("lost {job.text}")
+                None => {}
+            }
+        }
+        queue.waiting.close()
+    }) catch { _ => Out.println("closed") }
+    Out.println("{bad} could not be read")
+}

@@ -7,7 +7,7 @@ use dream_thir::*;
 const MOST_ASKED: usize = 6;
 
 pub fn is_about_a_view(d: &Diag) -> bool {
-    matches!(d.code, "E0502" | "E0503" | "E0504" | "E0505")
+    matches!(d.code, "E0502" | "E0503" | "E0504" | "E0505" | "E0520")
 }
 
 impl Borrow<'_> {

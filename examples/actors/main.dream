@@ -1,0 +1,164 @@
+use runtime.{Actor, Durable, Failure, Hall, host}
+use std.json
+use std.json.Json
+use std.os.MemFs
+use std.task.TaskIo
+use std.time.Duration
+
+struct Account { owner: String, balance: u64 = 0, refused: usize = 0 }
+
+enum Order {
+    Deposit(u64)
+    Withdraw(u64)
+    Balance
+}
+
+@derive(Json)
+enum Booking {
+    Deposited(u64)
+    Withdrawn(u64)
+    Refused { reason: String }
+}
+
+impl Actor for Account {
+    type Message = Order
+    type Reply = Result<u64, String>
+    type Event = Booking
+    fn decide(self, message: Order) -> Vec<Booking>
+        needs Alloc
+    {
+        match message {
+            Deposit(amount) => [Deposited(amount)]
+            Withdraw(amount) if amount > self.balance => [Refused {
+                reason: "{amount} is more than {self.owner} has"
+            }]
+            Withdraw(amount) => [Withdrawn(amount)]
+            Balance => []
+        }
+    }
+    fn apply(mut self, event: Booking) {
+        match event {
+            Deposited(amount) => self.balance += amount
+            Withdrawn(amount) => self.balance -= amount
+            Refused { .. } => self.refused += 1
+        }
+    }
+    fn answer(self, message: Order, events: [Booking]) -> Result<u64, String>
+        needs Alloc
+    {
+        if events is [Refused { reason }] { Err(reason.clone()) } else { Ok(self.balance) }
+    }
+}
+
+struct Shelf { stock: Map<String, u32> }
+
+enum Request {
+    Bring { what: String, count: u32 }
+    Take(String)
+}
+
+@derive(Json)
+struct Moved { what: String, left: u32 }
+
+impl Actor for Shelf {
+    type Message = Request
+    type Reply = u32
+    type Event = Moved
+    fn decide(self, message: Request) -> Vec<Moved>
+        needs Alloc
+    {
+        match message {
+            Bring { what, count } => [Moved { what: what.clone(), left: self.left(what) + count }]
+            Take(what) => [Moved { what: what.clone(), left: self.left(what) -| 1 }]
+        }
+    }
+    fn apply(mut self, event: Moved)
+        needs Alloc
+    {
+        self.stock.insert(event.what.clone(), event.left)
+    }
+    fn answer(self, message: Request, events: [Moved]) -> u32 {
+        match message { Bring { what, .. } | Take(what) => self.left(what) }
+    }
+}
+
+impl Shelf { fn left(self, what: str) -> u32 { self.stock.get(what) else { 0 } } }
+
+fn open_account(name: str) -> Account
+    needs Alloc
+{
+    Account { owner: name.to_string() }
+}
+
+fn deposit_forever(hall: Hall<Account>, desk: usize, name: str, pause: i64, mut confirmed: u64)
+    needs Io
+    fails Failure
+{
+    loop {
+        if hall.ask(desk, name, Deposit(1))? is Ok(balance) { confirmed = balance }
+        Io.sleep(Duration { nanos: pause })?
+    }
+}
+
+fn work_until_stopped(limit: i64) -> (u64, u64)
+    needs Alloc, Fs, Io
+    fails Failure
+{
+    var (ann, bob) = (0u64, 0u64)
+    let end = Io.within(Duration { nanos: limit }, || {
+        host("bank", ["ann", "bob"], 2, open_account, |hall| {
+            Io.scope(|mut tasks| {
+                tasks.spawn(|| deposit_forever(hall, 0, "ann", 7, mut ann)?)
+                tasks.spawn(|| deposit_forever(hall, 1, "bob", 3, mut bob)?)
+            })?
+        })?
+    })?
+    (ann, bob)
+}
+
+fn show(name: str)
+    needs Out, Alloc, Fs
+    fails Failure
+{
+    let actor = Durable.wake(open_account(name), "bank/{name}.log")?
+    Out.println("{name} has {actor.state.balance} after {actor.replayed} bookings, {actor.state.refused} refused; the last ones: {actor.recent.to_json()}")
+}
+
+fn session()
+    needs Out, Alloc, Io, Fs
+    fails Failure
+{
+    let (ann, bob) = work_until_stopped(100)?
+    Out.println("stopped in the middle; confirmed: ann {ann}, bob {bob}")
+    show("ann")?
+    show("bob")?
+    Fs.append_text("bank/ann.log", "\{\"Depos")?
+    host("bank", ["ann", "bob"], 1, open_account, |hall| {
+        for (name, order) in [("ann", Withdraw(4)), ("bob", Withdraw(1000)), ("ann", Balance)] {
+            match hall.ask(0, name, order)? {
+                Ok(balance) => Out.println("{name}: {balance}")
+                Err(why) => Out.println("{name}: {why}")
+            }
+        }
+    })?
+    show("ann")?
+    show("bob")?
+    let shelf = |_: str| Shelf { stock: Map.new() }
+    for count in 1..=2u32 {
+        host("shop", ["shelf"], 1, shelf, |hall| {
+            let n = hall.ask(0, "shelf", Bring { what: "pears".to_string(), count })?
+            Out.println("{n} pears, {hall.ask(0, "shelf", Take("pears".to_string()))?} after one is taken")
+        })?
+    }
+}
+
+fn main()
+    needs Out, Alloc, Io, Fs
+{
+    provide Fs = MemFs {}
+    provide Io = TaskIo.with_fake_time()
+    session() catch {
+        Damaged { journal, line } => Out.println("{journal} is damaged in line {line}")
+        _ => Out.println("the disk failed")
+    }
+}

@@ -1,0 +1,86 @@
+use std.json
+use std.json.{Json, JsonError}
+
+struct Entry<K, V> { key: K, value: V, used: u64 }
+
+struct Cache<K: Eq + Owned, V: Owned> {
+    entries: Vec<Entry<K, V>>
+    room: usize
+    clock: u64 = 0
+    misses: usize = 0
+}
+
+impl<K: Eq + Owned, V: Owned> Cache<K, V> {
+    fn new(room: usize) -> Cache<K, V> { Cache { entries: [], room } }
+    fn at(self, key: view K) -> usize? {
+        for (i, e) in self.entries.iter().enumerate() {
+            if e.key == key { return Some(i) }
+        }
+        None
+    }
+    fn get<E>(mut self, move key: K, load: fn(view K) -> V fails E) -> view V
+        needs Alloc
+        fails E
+    {
+        self.clock += 1
+        let found = self.at(key)
+        let i = match found {
+            Some(i) => i
+            None => {
+                self.misses += 1
+                let value = load(key)?
+                if self.entries.len == self.room { self.forget_the_oldest() }
+                self.entries.push(Entry { move key, move value, used: 0 })
+                self.entries.len - 1
+            }
+        }
+        self.entries[i].used = self.clock
+        self.entries[i].value
+    }
+    fn forget_the_oldest(mut self) {
+        var oldest = 0
+        for i in 1..self.entries.len {
+            if self.entries[i].used < self.entries[oldest].used { oldest = i }
+        }
+        self.entries.swap_remove(oldest)
+    }
+}
+
+impl<K: Eq + Owned, V: Json + Owned> Cache<K, V> {
+    fn get_parsed(mut self, move key: K, text: fn(view K) -> String) -> view V
+        needs Alloc
+        fails Unreadable
+    {
+        self.get(move key, |k| {
+            let source = text(k)
+            json.parse<V>(source) else { fail Unreadable {} }
+        })?
+    }
+}
+
+struct Unreadable {}
+
+@derive(Json)
+struct Person { name: String, age: u32 }
+
+fn main()
+    needs Out, Alloc
+{
+    var people: Cache<String, Person> = Cache.new(2)
+    var loads = 0
+    for name in ["ann", "bob", "ann", "cid", "bob", "ann"] {
+        let p = people.get_parsed(name.to_string(), |k| {
+            loads += 1
+            "\{\"name\": \"{k.to_upper()}\", \"age\": {k.len + loads}\}"
+        }) catch { _ => panic("unreadable") }
+        Out.println("{p.name} {p.age}")
+    }
+    Out.println("{people.misses} misses, {loads} loads, {people.entries.len} kept")
+    let broken = people.get_parsed("dan".to_string(), |_| "nonsense".to_string()) catch {
+        _ => {
+            Out.println("unreadable")
+            return
+        }
+    }
+    Out.println(broken.name)
+}

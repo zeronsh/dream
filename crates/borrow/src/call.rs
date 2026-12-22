@@ -571,7 +571,7 @@ impl<'a> Checker<'a> {
             if slot == PLACE && !(places || self.lends(op.ty)) || into == OWNED && slot != OWNED && !self.views_owned_memory(op.ty) {
                 continue;
             }
-            if into == OWNED && !shares && self.only_reads(&op, slot) {
+            if into == OWNED && !shares && (self.only_reads(&op, slot) || slot == DEEP && self.is_callback_operand(&op)) {
                 continue;
             }
             let s = self.slot(&op, slot, cx.wraps.checked_shr(i as u32).is_some_and(|w| w & 1 != 0), cx.exclusive);
@@ -589,6 +589,7 @@ impl<'a> Checker<'a> {
         let k = self.props(t);
         let mut slot = |i: usize, bit: u32| if k & bit != 0 { self.gather(sink[i], i, k & props::SHARED_OWNERS != 0, cx, places) } else { Set::EMPTY };
         let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY };
+        let v = if k & props::VIEWS_BEHIND == 0 { Val { deep: self.regions(v.deep), ..v } } else { v };
         let owned = self.regions(v.owned);
         let unnamed = self.flow.map_or(0, |f| f.unnamed);
         if unnamed == 0 || k & NAMES != 0 {
@@ -677,7 +678,7 @@ impl<'a> Checker<'a> {
             }
         }
         let writes = (first..self.pending.len()).any(|i| self.pending[i].mode == Mode::Mut && self.pending[i].place.is_some());
-        let shares = contract.params.iter().enumerate().any(|(i, s)| *s != [0; 3] && self.pending.get(first + i).is_some_and(|op| self.s.props.of(self.p, op.ty) & props::SHARED != 0));
+        let shares = contract.params.iter().enumerate().any(|(i, s)| *s != [0; 3] && self.pending.get(first + i).copied().is_some_and(|op| self.is_shared(op.ty)));
         let fails = match self.b.exprs[e].kind {
             ExprKind::Call { fails, .. } => fails,
             _ => Ty::error_set(&[]),
@@ -767,7 +768,7 @@ impl<'a> Checker<'a> {
             if let Some(sink) = sink && self.is_shared(t) {
                 let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
                 let sink = sink.map(|s| s & !own);
-                let stored = crate::shared::storable(self.p, &mut self.s.props, t);
+                let stored = crate::shared::storable(self.p, self.props_for(t), t);
                 let v = if self.props(stored) & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&sink, crate::shared::content(t), &site, false) };
                 self.share(i, v, self.span(e));
             }
@@ -982,10 +983,11 @@ impl<'a> Checker<'a> {
                     let owned = if q.mode == Mode::Move && self.owns_what_it_can_grow(t) { self.union(from.home, cell.val.home) } else { cell.val.owned };
                     cell.val = Val { owned: keep(owned, OWNED), top: keep(cell.val.top, TOP), deep: keep(cell.val.deep, DEEP), ..cell.val };
                     cell.val = self.join(cell.val, *from);
-                    if let Some((Callee::Service { method, .. }, _)) = passed {
+                    if let Some((Callee::Service { method, service, .. }, _)) = passed {
                         let builder = Builder { p: self.p, props: &mut self.s.props };
                         let from_caller = self.p.fns.get(&method).is_some_and(|s| builder.needs_alloc(s)) && self.owns_what_it_can_grow(t);
-                        let v = self.mask(Val { owned: if from_caller { Set::EMPTY } else { *services }, top: *services, deep: *services, home: Set::EMPTY }, t);
+                        let has_no_memory = from_caller || Builder { p: self.p, props: &mut self.s.props }.hands_back(service);
+                        let v = self.mask(Val { owned: if has_no_memory { Set::EMPTY } else { *services }, top: *services, deep: *services, home: Set::EMPTY }, t);
                         cell.val = self.join(cell.val, v);
                     }
                 }

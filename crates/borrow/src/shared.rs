@@ -34,8 +34,9 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let k = self.props(self.b.locals[l].ty);
+            let is_callback = run.is_none() && self.is_callback(self.b.locals[l].ty);
             for (slot, bit) in [(OWNED, props::O), (TOP, props::V0), (DEEP, props::V1), (PLACE, props::SLOTS)] {
-                if k & bit == 0 {
+                if k & bit == 0 || is_callback && matches!(slot, TOP | PLACE) {
                     continue;
                 }
                 let t = self.token(Token::Param { local: l, slot: slot as u8 });
@@ -45,6 +46,10 @@ impl<'a> Checker<'a> {
                 }
                 match slot {
                     OWNED => v.owned = self.union(v.owned, t),
+                    _ if is_callback => {
+                        v.owned = self.union(v.owned, t);
+                        v.deep = self.union(v.deep, t);
+                    }
                     _ => v.deep = self.union(v.deep, t),
                 }
             }
@@ -230,6 +235,29 @@ impl<'a> Checker<'a> {
             }
         }
     }
+}
+
+pub fn reaches_io(p: &Program, sig: &FnSig) -> bool {
+    let io = p.lang.items.get(&sym::IO).copied();
+    let plain_self = sig.has_self && sig.params.first().is_some_and(|q| q.mode == Mode::Read);
+    plain_self && sig.needs.iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == io))
+}
+pub fn may_reach_channels(p: &Program, trait_: DefId) -> bool {
+    let mut seen = vec![trait_];
+    let mut next = 0;
+    while next < seen.len() {
+        let Some(t) = p.traits.get(&seen[next]) else { return false };
+        if t.methods.iter().filter_map(|m| p.fns.get(&m.1)).any(|sig| reaches_io(p, sig)) {
+            return true;
+        }
+        let supers = t.supers.iter().map(|s| s.def).filter(|s| !seen.contains(s)).collect::<Vec<_>>();
+        seen.extend(supers);
+        next += 1;
+    }
+    false
+}
+pub fn may_hold_channels(p: &Program, env: &[Bound], t: Ty) -> bool {
+    matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. }) && (env.iter().any(|b| b.ty == t && may_reach_channels(p, b.trait_.def)) || dream_sema::resolve::promised(p, t).any(|b| may_reach_channels(p, b.def)))
 }
 
 pub fn content(t: Ty) -> Ty {

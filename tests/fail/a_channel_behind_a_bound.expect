@@ -1,0 +1,27 @@
+error[E0505]: this stores memory of this `provide` block in `post`, which the caller keeps
+  --> tests/fail/a_channel_behind_a_bound.dream:35:5
+   |
+34 |     provide Alloc = Arena(64.kib)
+   |                     ------------- freed when this block ends
+35 |     post.grow()
+   |     ^^^^^^^^^^^
+   = fill `post` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `post`, which the caller keeps
+  --> tests/fail/a_channel_behind_a_bound.dream:42:5
+   |
+41 |     provide Alloc = Arena(64.kib)
+   |                     ------------- freed when this block ends
+42 |     post.put("a".to_string()) else {}
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `post` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores a view into `own` in `c`, which the caller keeps
+  --> tests/fail/a_channel_behind_a_bound.dream:60:9
+   |
+60 |         c.send(own.as_str()) else {}
+   |         ^^^^^^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+3 errors; `dream explain E0505` tells more

@@ -1,0 +1,518 @@
+use std.alloc.{Arena, Heap}
+use std.mem.replace
+use std.task.{Cancelled, Channel, SendError}
+
+trait Sink {
+    type Item
+    fn put(self, move item: Self.Item)
+        needs Io, Alloc
+        fails SendError
+    fn hello(self, move item: Self.Item, move other: Self.Item)
+        needs Io, Alloc
+        fails SendError
+    {
+        self.put(move item)?
+        self.put(move other)?
+    }
+}
+trait Names {
+    fn name(self, n: i64)
+        needs Io, Alloc
+    fn quiet(self, move s: String)
+}
+trait Drains { fn drain(self) -> usize needs Io, Alloc }
+
+trait Strings {
+    fn text(self, move s: String)
+        needs Io
+}
+impl Strings for Bus {
+    fn text(self, move s: String)
+        needs Io
+    {
+        self.lines.send(move s) else {}
+    }
+}
+
+struct Queue<T> { items: Channel<T> }
+struct Bus { lines: Channel<String>, words: Channel<str> }
+struct Wrap<A> { inner: A }
+
+impl<T: Owned> Sink for Queue<T> {
+    type Item = T
+    fn put(self, move item: T)
+        needs Io, Alloc
+        fails SendError
+    {
+        self.items.send(move item)?
+    }
+}
+impl Sink for Bus {
+    type Item = String
+    fn put(self, move item: String)
+        needs Io, Alloc
+        fails SendError
+    {
+        self.lines.send(move item)?
+    }
+}
+impl Names for Bus {
+    fn name(self, n: i64)
+        needs Io, Alloc
+    {
+        self.lines.send("{n}".to_string()) else {}
+    }
+    fn quiet(self, move s: String) { let n = s.len }
+}
+impl Drains for Bus {
+    fn drain(self) -> usize
+        needs Io, Alloc
+    {
+        let got = self.lines.receive() else { None }
+        var s = move got else { "".to_string() }
+        s.push_str("more")
+        s.len
+    }
+}
+trait Puts<T> {
+    fn store(self, move item: T)
+        needs Io, Alloc
+        fails SendError
+}
+struct Views<T> { items: Channel<T> }
+impl<T> Puts<T> for Views<T> {
+    fn store(self, move item: T)
+        needs Io, Alloc
+        fails SendError
+    {
+        self.items.send(move item)?
+    }
+}
+
+fn give<S: Sink>(s: S, move item: S.Item)
+    needs Io, Alloc
+{
+    s.put(move item) else {}
+}
+fn give_wrapped<S: Sink>(w: Wrap<S>, move item: S.Item)
+    needs Io, Alloc
+{
+    w.inner.put(move item) else {}
+}
+fn give_all<S: Strings>(all: Vec<S>)
+    needs Io, Alloc
+{
+    for s in all { s.text("a{1}".to_string()) }
+}
+fn drains<D: Drains>(d: D) -> usize
+    needs Io, Alloc
+{
+    d.drain()
+}
+
+fn same_memory(b: Bus)
+    needs Io, Alloc
+{
+    b.put("a{1}".to_string()) else {}
+    give(b, "a{1}".to_string())
+    give_wrapped(Wrap { inner: Queue { items: Channel.new(2) } }, "a{1}".to_string())
+    b.name(3)
+    let n = b.drain() + drains(b)
+}
+
+fn e0520_from_an_arena()
+    needs Io, Alloc
+{
+    let own = Bus { lines: Channel.new(1), words: Channel.new(1) }
+    provide Alloc = Arena(1.kib)
+    own.put("a{1}".to_string()) else {}
+}
+fn e0505_argument_from_an_arena(b: Bus)
+    needs Io, Alloc
+{
+    provide Alloc = Arena(1.kib)
+    b.put("a{1}".to_string()) else {}
+}
+fn e0505_method_allocates_in_an_arena(b: Bus)
+    needs Io
+{
+    provide Alloc = Arena(1.kib)
+    b.name(1)
+}
+fn e0520_through_a_generic_function()
+    needs Io, Alloc
+{
+    let own = Bus { lines: Channel.new(1), words: Channel.new(1) }
+    provide Alloc = Arena(1.kib)
+    give(own, "a{1}".to_string())
+}
+fn e0520_through_a_wrapper()
+    needs Io, Alloc
+{
+    let own = Wrap { inner: Queue { items: Channel.new(1) } }
+    provide Alloc = Arena(1.kib)
+    give_wrapped(own, "a{1}".to_string())
+}
+fn e0505_generic_body<S: Strings>(s: S)
+    needs Io
+{
+    provide Alloc = Arena(1.kib)
+    s.text("a{1}".to_string())
+}
+fn e0505_generic_local<S: Strings + Clone>(s: S)
+    needs Io, Alloc
+{
+    let own = s.clone()
+    provide Alloc = Arena(1.kib)
+    own.text("a{1}".to_string())
+}
+fn e0505_generic_field<S: Strings>(w: Wrap<S>)
+    needs Io
+{
+    provide Alloc = Arena(1.kib)
+    w.inner.text("a{1}".to_string())
+}
+fn e0505_generic_element<S: Strings>(all: Vec<S>)
+    needs Io
+{
+    provide Alloc = Arena(1.kib)
+    for s in all { s.text("a{1}".to_string()) }
+}
+fn e0505_generic_through_another<S: Strings>(all: Vec<S>)
+    needs Io
+{
+    provide Alloc = Arena(1.kib)
+    give_all(all)
+}
+fn e0520_default_method()
+    needs Io, Alloc
+{
+    let own = Queue<String> { items: Channel.new(1) }
+    provide Alloc = Arena(1.kib)
+    own.hello("a{1}".to_string(), "b{1}".to_string()) else {}
+}
+fn e0505_grown_elsewhere(b: Bus) -> usize
+    needs Io, Alloc
+{
+    provide Alloc = Heap {}
+    b.drain()
+}
+fn e0505_grown_elsewhere_by_generic_code(b: Bus) -> usize
+    needs Io, Alloc
+{
+    provide Alloc = Heap {}
+    drains(b)
+}
+fn e0505_generic_code_grows_elsewhere<D: Drains>(d: D) -> usize
+    needs Io, Alloc
+{
+    provide Alloc = Heap {}
+    d.drain()
+}
+fn nothing_shared<N: Names + Clone>(n: N)
+    needs Io, Alloc
+{
+    let own = n.clone()
+    n.quiet("a{1}".to_string())
+}
+
+fn with_channel<T>(f: fn(Channel<T>))
+    needs Io, Alloc
+{
+    let c: Channel<T> = Channel.new(4)
+    f(c)
+    let got = c.receive() else { None }
+}
+fn on<T>(c: Channel<T>, f: fn(Channel<T>)) { f(c) }
+fn on_moved<T>(c: Channel<T>, f: once fn(Channel<T>)) { f(c) }
+fn on_owned<T>(c: Channel<T>, move f: move fn(Channel<T>)) { f(c) }
+fn made<T>(f: fn(Channel<T>)) -> Channel<T>
+    needs Alloc
+{
+    let c: Channel<T> = Channel.new(4)
+    f(c)
+    move c
+}
+fn on_bus(b: Bus, f: fn(Bus)) { f(b) }
+fn on_wrap<S: Strings>(s: S, f: fn(S)) { f(s) }
+fn fed<T>(c: Channel<T>, f: fn(Channel<T>, move T), move t: T) { f(c, move t) }
+fn shown(c: Channel<str>, f: fn(Channel<str>, str))
+    needs Alloc
+{
+    let s = "a{1}".to_string()
+    f(c, s)
+}
+fn swapped<T>(a: Channel<T>, b: Channel<T>, f: fn(Channel<T>, Channel<T>)) { f(b, a) }
+
+fn sends_owned()
+    needs Io, Alloc
+{
+    with_channel(|c: Channel<String>| c.send("a{1}".to_string()) else {})
+    let own: Channel<String> = Channel.new(3)
+    on(own, |c| c.send("a{1}".to_string()) else {})
+    on_moved(own, |c| c.send("a{1}".to_string()) else {})
+    let given = "a{1}".to_string()
+    fed(own, |c, move s| c.send(move s) else {}, move given)
+    let all = made(|c: Channel<String>| c.send("a{1}".to_string()) else {})
+    let got = all.receive() else { None }
+}
+fn sends_views_of_what_lives_longer(text: str)
+    needs Io, Alloc
+{
+    with_channel(|c: Channel<str>| c.send(text) else {})
+    let own: Channel<str> = Channel.new(3)
+    on(own, |c| c.send(text) else {})
+}
+fn e0520_view_of_a_shorter_life()
+    needs Io, Alloc
+{
+    let own: Channel<str> = Channel.new(3)
+    let text = "a{1}".to_string()
+    on(own, |c| c.send(text) else {})
+}
+fn e0520_once()
+    needs Io, Alloc
+{
+    let own: Channel<str> = Channel.new(3)
+    let text = "a{1}".to_string()
+    on_moved(own, |c| c.send(text) else {})
+}
+fn e0504_view_leaves_in_the_channel() -> Channel<str>
+    needs Io, Alloc
+{
+    let text = "a{1}".to_string()
+    made(|c: Channel<str>| c.send(text) else {})
+}
+fn e0502_view_in_the_channel_changes() -> usize
+    needs Io, Alloc
+{
+    var text = "a{1}".to_string()
+    let c = made(|c: Channel<str>| c.send(text) else {})
+    text.push_str("b")
+    c.len()
+}
+fn e0520_memory_of_an_arena()
+    needs Io, Alloc
+{
+    let own: Channel<String> = Channel.new(3)
+    provide Alloc = Arena(1.kib)
+    on(own, |c| c.send("a{1}".to_string()) else {})
+}
+fn e0505_memory_of_an_arena_for_the_caller(c: Channel<String>)
+    needs Io
+{
+    provide Alloc = Arena(1.kib)
+    on(c, |c| c.send("a{1}".to_string()) else {})
+}
+fn e0505_view_for_the_caller(c: Channel<str>)
+    needs Io, Alloc
+{
+    let text = "a{1}".to_string()
+    on(c, |c| c.send(text) else {})
+}
+fn e0505_what_the_callback_is_shown(c: Channel<str>)
+    needs Io, Alloc
+{
+    shown(c, |c, s| c.send(s) else {})
+}
+fn e0520_swapped(text: str)
+    needs Io, Alloc
+{
+    let long: Channel<str> = Channel.new(3)
+    {
+        let own = "a{1}".to_string()
+        let short: Channel<str> = Channel.new(3)
+        swapped(long, short, |a, b| b.send(own) else {})
+    }
+    let got = long.receive() else { None }
+}
+fn e0505_local_of_the_closure(c: Channel<str>)
+    needs Io, Alloc
+{
+    on(c, |c| {
+        let text = "a{1}".to_string()
+        c.send(text) else {}
+    })
+}
+fn e0520_into_a_captured_channel()
+    needs Io, Alloc
+{
+    let long: Channel<str> = Channel.new(3)
+    let text = "a{1}".to_string()
+    with_channel(|c: Channel<str>| long.send(text) else {})
+}
+fn e0520_in_a_struct()
+    needs Io, Alloc
+{
+    let own = Bus { lines: Channel.new(1), words: Channel.new(1) }
+    let text = "a{1}".to_string()
+    on_bus(own, |b| b.words.send(text) else {})
+}
+fn e0520_through_a_trait()
+    needs Io, Alloc
+{
+    let own = Bus { lines: Channel.new(1), words: Channel.new(1) }
+    provide Alloc = Arena(1.kib)
+    on_wrap(own, |b| b.text("a{1}".to_string()))
+}
+fn e0519_received_and_grown_elsewhere(f: fn(Channel<String>))
+    needs Io, Alloc
+{
+    provide Alloc = Heap {}
+    let c: Channel<String> = Channel.new(1)
+    f(c)
+    let got = c.receive() else { None }
+    var s = move got else { "".to_string() }
+    s.push_str("b")
+}
+fn e0519_closure_grows_elsewhere()
+    needs Io, Alloc
+{
+    let own: Channel<String> = Channel.new(3)
+    own.send("a{1}".to_string()) else {}
+    provide Alloc = Heap {}
+    on(own, |c| {
+        let got = c.receive() else { None }
+        var s = move got else { "".to_string() }
+        s.push_str("b")
+    })
+}
+
+trait Holds {
+    type Item
+    fn hold(self, move item: Self.Item)
+        needs Io
+}
+impl<T> Holds for Views<T> {
+    type Item = T
+    fn hold(self, move item: T)
+        needs Io
+    {
+        self.items.send(move item) else {}
+    }
+}
+fn stores<T, P: Puts<T>>(p: P, move item: T)
+    needs Io, Alloc
+{
+    p.store(move item) else {}
+}
+fn holds<H: Holds>(h: H, move item: H.Item)
+    needs Io
+{
+    h.hold(move item)
+}
+fn e0520_view_through_the_trait()
+    needs Io, Alloc
+{
+    let own = Views<str> { items: Channel.new(1) }
+    let text = "a{1}".to_string()
+    own.store(text) else {}
+}
+fn e0520_view_through_an_associated_type()
+    needs Io, Alloc
+{
+    let own = Views<str> { items: Channel.new(1) }
+    let text = "a{1}".to_string()
+    own.hold(text)
+}
+fn e0520_view_through_generic_code()
+    needs Io, Alloc
+{
+    let own = Views<str> { items: Channel.new(1) }
+    let text = "a{1}".to_string()
+    let v: str = text
+    stores(own, v)
+}
+fn e0520_view_through_generic_code_with_an_associated_type()
+    needs Io, Alloc
+{
+    let own = Views<str> { items: Channel.new(1) }
+    let text = "a{1}".to_string()
+    holds(own, text)
+}
+fn e0505_generic_code_stores_a_view<P: Puts<str>>(p: P)
+    needs Io, Alloc
+{
+    let text = "a{1}".to_string()
+    p.store(text) else {}
+}
+fn e0505_generic_code_stores_a_made_view<T: Made, P: Puts<T>>(p: P)
+    needs Io, Alloc
+{
+    let text = "a{1}".to_string()
+    p.store(T.made(text)) else {}
+}
+fn stores_what_owns_itself<T: Made + Owned, P: Puts<T>>(p: P)
+    needs Io, Alloc
+{
+    let text = "a{1}".to_string()
+    p.store(T.made(text)) else {}
+}
+trait Made { fn made(text: str) -> Self needs Alloc }
+
+enum Failure { Damaged(String), Cancelled }
+fn work()
+    needs Alloc
+    fails Failure
+{
+    fail Damaged("a{1}".to_string())
+}
+fn once_more<T>(f: once fn() -> T fails Failure) -> T
+    fails Failure
+{
+    f()?
+}
+fn a_task_fails_with_what_it_owns()
+    needs Io, Fs, Alloc
+    fails Failure
+{
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| {
+            if Fs.exists("a") { work()? }
+        })
+        work()?
+    })?
+}
+fn e0504_a_task_fails_with_memory_of_an_arena()
+    needs Io, Alloc
+    fails Failure
+{
+    provide Alloc = Arena(1.kib)
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| { work()? })
+    })?
+}
+fn e0504_a_body_fails_with_memory_of_an_arena()
+    needs Io, Alloc
+    fails Failure
+{
+    provide Alloc = Arena(1.kib)
+    Io.scope(|mut tasks| { work()? })?
+}
+fn e0504_captured_memory_of_an_arena() -> Vec<String>
+    needs Alloc
+    fails Failure
+{
+    provide Alloc = Arena(1.kib)
+    var kept: Vec<String> = ["a{1}".to_string()]
+    once_more(|| replace(mut kept, []))?
+}
+fn e0504_captured_memory_of_an_arena_in_an_error()
+    needs Alloc
+    fails Failure
+{
+    provide Alloc = Arena(1.kib)
+    var kept = "a{1}".to_string()
+    once_more(|| {
+        let taken = replace(mut kept, String.new())
+        fail Damaged(move taken)
+    })?
+}
+fn e0504_captured_memory_through_two_closures() -> String
+    needs Alloc
+    fails Failure
+{
+    provide Alloc = Arena(1.kib)
+    var kept = "a{1}".to_string()
+    once_more(|| once_more(|| replace(mut kept, String.new()))?)?
+}

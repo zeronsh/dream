@@ -1,0 +1,99 @@
+use std.alloc.Arena
+use std.task.{Channel, SendError}
+
+trait Post {
+    fn put(self, move s: String)
+        needs Io, Alloc
+        fails SendError
+    fn take(self) -> String?
+        needs Io, Alloc
+}
+
+struct Bus { lines: Channel<String> }
+
+impl Post for Bus {
+    fn put(self, move s: String)
+        needs Io, Alloc
+        fails SendError
+    {
+        self.lines.send(move s)?
+    }
+    fn take(self) -> String?
+        needs Io, Alloc
+    {
+        let got = self.lines.receive() else { return None }
+        got
+    }
+}
+
+trait Sender {
+    type Message: Owned
+    fn post(self, move m: Self.Message)
+        needs Io, Alloc
+        fails SendError
+}
+
+struct Outbox<T> { queue: Channel<T> }
+
+impl<T: Owned> Sender for Outbox<T> {
+    type Message = T
+    fn post(self, move m: T)
+        needs Io, Alloc
+        fails SendError
+    {
+        self.queue.send(move m)?
+    }
+}
+
+fn announce<P: Post>(post: P, n: i64)
+    needs Io, Alloc
+{
+    for i in 0..n { post.put("line {i}") else {} }
+}
+
+fn answer<P: Post>(post: P)
+    needs Io, Alloc
+{
+    var longer = post.take() else { return }
+    longer.push_str(", answered")
+    post.put(move longer) else {}
+}
+
+fn pass_on<S: Sender>(s: S, move m: S.Message)
+    needs Io, Alloc
+{
+    s.post(move m) else {}
+}
+
+fn with_channel<T>(room: usize, f: fn(Channel<T>))
+    needs Io, Alloc
+    requires room > 0
+{
+    let c: Channel<T> = Channel.new(room)
+    f(c)
+}
+
+fn main()
+    needs Out, Io, Alloc
+{
+    let bus = Bus { lines: Channel.new(8) }
+    announce(bus, 3)
+    answer(bus)
+    for _ in 0..3 {
+        let got = bus.take()
+        if got is Some(s) { Out.println(s) }
+    }
+    let numbers = Outbox { queue: Channel.new(2) }
+    pass_on(numbers, [1, 2, 3])
+    let got = numbers.queue.receive() else { None }
+    if got is Some(list) { Out.println("{list.len} numbers") }
+    let strings = Outbox { queue: Channel.new(2) }
+    pass_on(strings, "owned".to_string())
+    let text = strings.queue.receive() else { None }
+    if text is Some(t) { Out.println(t) }
+    with_channel(4, |c: Channel<String>| {
+        c.send("x{1}".to_string()) else {}
+        let got = c.receive() else { None }
+        if got is Some(s) { Out.println(s) }
+    })
+}

@@ -452,6 +452,7 @@ impl Builder<'_> {
             return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, hands_out: false, places_as_views: false, refs: 0, unnamed: 0 };
         }
         let mut cx = self.context(generics);
+        let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.clone()));
         let shapes: Vec<Shape> = sig.params.iter().map(|q| self.shape(&cx, q.1)).collect();
         let fn_types: Vec<Option<&FnTy>> = sig.params.iter().map(|q| callback_type(q.1, generics)).collect();
         for (i, ft) in fn_types.iter().enumerate() {
@@ -462,7 +463,8 @@ impl Builder<'_> {
                 let s = self.shape(&cx, *t);
                 from.explicit |= s.explicit & VIEWS != 0;
                 from.generics |= s.generics();
-                makes |= if *m == Mode::Mut { s.generics() } else { 0 };
+                let filled = *m == Mode::Mut || told.as_mut().unwrap_or(self.props).of(self.p, *t) & props::SHARED != 0;
+                makes |= if filled { s.generics() } else { 0 };
             }
             cx.producers.push(Producer { makes, from });
         }
@@ -493,7 +495,7 @@ impl Builder<'_> {
             if *mode == Mode::Mut && (shapes[i].explicit & VIEWS == VIEWS || shapes[i].generics() != 0) {
                 handed_over |= source(i, TOP);
             }
-            if fn_types[i].is_some_and(|ft| ft.params.iter().any(|q| q.0 == Mode::Mut)) {
+            if fn_types[i].is_some_and(|ft| ft.params.iter().any(|q| q.0 == Mode::Mut || told.as_mut().unwrap_or(self.props).of(self.p, q.1) & props::SHARED != 0)) {
                 handed_in |= source(i, OWNED) | source(i, DEEP);
             }
         }
@@ -565,14 +567,18 @@ impl Builder<'_> {
                     }
                     s
                 }
-                _ if !sig.in_callback && fn_types[i].is_none() && self.props.of(self.p, *t) & props::SHARED != 0 => {
-                    let content = crate::shared::storable(self.p, self.props, *t);
+                _ if fn_types[i].is_none() && told.as_mut().unwrap_or(self.props).of(self.p, *t) & props::SHARED != 0 => {
+                    let content = crate::shared::storable(self.p, told.as_mut().unwrap_or(self.props), *t);
                     let shape = self.shape(&cx, content);
                     let s = sink(&shape, Some(i), [0; 3], true);
                     let own = source(i, OWNED) | source(i, TOP) | source(i, DEEP) | source(i, PLACE);
                     let open = if shape.generics() == 0 { 0 } else { PARAMETRIC };
                     let views = (s[TOP] | s[DEEP]) & !PARAMETRIC | s[TOP] & s[DEEP] & open;
-                    [s[OWNED] & (!PARAMETRIC | open), views, views].map(|x| (x | own) & !SERVICES)
+                    let mut kept = [s[OWNED] & (!PARAMETRIC | open), views, views];
+                    if t.any(&mut |x| crate::shared::may_hold_channels(self.p, &generics.bounds, x)) {
+                        kept[OWNED] |= handed_over & ALL_OWNED;
+                    }
+                    kept.map(|x| (x | own) & !SERVICES)
                 }
                 _ => [0; 3],
             });
@@ -599,8 +605,9 @@ impl Builder<'_> {
             params[0] = [kept | source(0, OWNED), kept | source(0, TOP) | source(0, DEEP), kept | source(0, TOP) | source(0, DEEP)];
         }
         if sig.keeps && sig.params.first().is_some_and(|q| q.0 == Mode::Mut) {
-            let given = all & !source(0, PLACE);
-            params[0] = [given & REGIONS, given, given];
+            let given = all & !(OWNED..=PLACE).fold(0, |a, slot| a | source(0, slot));
+            let shown = (1..n).filter(|i| fn_types[*i].is_some()).fold(0, |a, i| a | source(i, DEEP));
+            params[0] = [given & REGIONS & !shown | source(0, OWNED), given | source(0, TOP), given | source(0, DEEP)];
         }
         let item_ty = match sig.ret.kind() {
             TyKind::Opaque(f, args) => sig.item.or_else(|| Some(dream_sema::resolve::normalize(self.p, self.p.opaque.get(&f)?.item.subst(args)))),
@@ -746,16 +753,16 @@ pub struct Flows<'p> {
     skipped: Slots<(u64, Reads)>,
     handlers: OnceLock<Handlers>,
     loses: Mutex<FxHashMap<(DefId, u32), (bool, Arc<Reads>)>>,
-    ask_owned: Vec<DefId>,
+    telling: Vec<DefId>,
 }
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        let ask_owned = p.traits.keys().copied().filter(|t| dream_sema::owned::asks(p, *t)).collect();
-        Flows { ask_owned, bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default() }
+        let telling = p.traits.keys().copied().filter(|t| dream_sema::owned::asks(p, *t) || crate::shared::may_reach_channels(p, *t)).collect();
+        Flows { telling, bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default() }
     }
-    pub fn owning(&self, bounds: &[Bound]) -> bool {
-        bounds.iter().any(|b| self.ask_owned.contains(&b.trait_.def))
+    pub fn tell_more(&self, bounds: &[Bound]) -> bool {
+        bounds.iter().any(|b| self.telling.contains(&b.trait_.def))
     }
     pub fn handlers(&self, p: &Program) -> &Handlers {
         self.handlers.get_or_init(|| Handlers::new(p))

@@ -1,0 +1,62 @@
+use std.alloc.Arena
+use std.task.{Channel, SendError}
+
+trait Post {
+    fn put(self, move s: String)
+        needs Io, Alloc
+        fails SendError
+    fn grow(self)
+        needs Io, Alloc
+}
+
+struct Bus { lines: Channel<String> }
+
+impl Post for Bus {
+    fn put(self, move s: String)
+        needs Io, Alloc
+        fails SendError
+    {
+        self.lines.send(move s)?
+    }
+    fn grow(self)
+        needs Io, Alloc
+    {
+        let got = self.lines.receive() else { None }
+        var longer = move got else { return }
+        longer.push_str("more")
+        self.lines.send(move longer) else {}
+    }
+}
+
+fn grows_elsewhere<P: Post>(post: P)
+    needs Io, Alloc
+{
+    provide Alloc = Arena(64.kib)
+    post.grow()
+}
+
+fn sends_from_an_arena<P: Post>(post: P)
+    needs Io, Alloc
+{
+    provide Alloc = Arena(64.kib)
+    post.put("a".to_string()) else {}
+}
+
+fn with_channel<T>(f: fn(Channel<T>))
+    needs Io, Alloc
+{
+    let c: Channel<T> = Channel.new(4)
+    f(c)
+}
+
+fn main()
+    needs Out, Io, Alloc
+{
+    let bus = Bus { lines: Channel.new(4) }
+    grows_elsewhere(bus)
+    sends_from_an_arena(bus)
+    with_channel(|c: Channel<str>| {
+        let own = "x{1}".to_string()
+        c.send(own.as_str()) else {}
+    })
+}

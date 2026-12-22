@@ -1,0 +1,96 @@
+use std.alloc.{Arena, Heap}
+
+struct Held<K, V> { k: K, v: V }
+
+impl<K, V> Held<K, V> {
+    fn renew(mut self, load: fn(view K) -> V) -> view V {
+        self.v = load(self.k)
+        self.v
+    }
+}
+
+impl<K: Owned, V: Owned> Held<K, V> {
+    fn through(mut self, load: fn(view K) -> V) -> view V { self.renew(|k| load(k)) }
+    fn twice(mut self, load: fn(view K) -> V) -> view V {
+        self.renew(|k| load(k))
+        self.renew(|k| load(k))
+    }
+}
+
+fn is_long(s: view String) -> bool { s.len > 3 }
+
+fn another_owner_is_kept(line: str)
+    needs Alloc
+{
+    var h = Held { k: 1, v: "a{1}".to_string() }
+    let v = h.renew(|k| line[..k as usize].to_string())
+    is_long(v)
+}
+
+fn e0502_changed_behind_the_view()
+    needs Alloc
+{
+    var h = Held { k: 1, v: "a{1}".to_string() }
+    let v = h.renew(|k| "{k}".to_string())
+    h.v = "b{2}".to_string()
+    is_long(v)
+}
+
+fn e0502_text_of_the_view()
+    needs Alloc
+{
+    var h = Held { k: 1, v: "a{1}".to_string() }
+    let text = h.renew(|k| "{k}".to_string()).as_str()
+    h.v = "b{2}".to_string()
+    is_long(text.to_string())
+}
+
+fn e0502_the_owner_ends() -> usize
+    needs Alloc
+{
+    var v: str = "a"
+    {
+        var h = Held { k: 1, v: "a{1}".to_string() }
+        v = h.renew(|k| "{k}".to_string()).as_str()
+    }
+    v.len
+}
+
+fn e0504_views_in_the_value(line: String) -> Vec<str>
+    needs Alloc
+{
+    let own = line.clone()
+    var h: Held<i64, Vec<str>> = Held { k: 1, v: [] }
+    let v = h.renew(|k| [own.as_str()])
+    v.clone()
+}
+
+fn e0502_views_in_the_value_change()
+    needs Alloc
+{
+    var own = "a{1}".to_string()
+    var h: Held<i64, Vec<str>> = Held { k: 1, v: [] }
+    let v = h.renew(|k| [own.as_str()])
+    own.push_str("b")
+    v.len
+}
+
+fn e0502_views_beside_an_owner()
+    needs Alloc
+{
+    var own = "a{1}".to_string()
+    var h: Held<i64, (String, str)> = Held { k: 1, v: ("a".to_string(), "b") }
+    let v = h.renew(|k| ("c".to_string(), own.as_str()))
+    own.push_str("b")
+    v.1.len
+}
+
+fn e0504_the_arena_ends() -> String
+    needs Alloc
+{
+    var h = Held { k: 1, v: "a{1}".to_string() }
+    provide Alloc = Arena(64.kib)
+    var inner = Held { k: 1, v: "b{1}".to_string() }
+    let v = inner.renew(|k| "{k}".to_string())
+    inner.v
+}

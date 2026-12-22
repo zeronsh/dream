@@ -19,10 +19,11 @@ pub const RAW: u32 = 8192;
 pub const CHANNELS: u32 = 1 << 14;
 pub const REFS: u32 = 1 << 15;
 pub const LINKS: u32 = 1 << 16;
+pub const VIEWS_BEHIND: u32 = 1 << 17;
 pub const COPIED_OWNERS: u32 = RAW | REFS | GENERIC;
 pub const SHARED_OWNERS: u32 = RAW | REFS;
 const KNOWN: u32 = 1 << 31;
-const UNKNOWN_CONTENT: u32 = SLOTS | LENDS | VIEWS_OWNED | GROWS | RAW;
+const UNKNOWN_CONTENT: u32 = SLOTS | LENDS | VIEWS_OWNED | VIEWS_BEHIND | GROWS | RAW;
 
 #[derive(Clone, Copy)]
 struct Found {
@@ -41,12 +42,12 @@ pub struct Props {
 }
 
 fn behind_view(content: u32) -> u32 {
-    let kept = if content & SLOTS != 0 { V1 } else { 0 };
+    let kept = if content & SLOTS != 0 { V1 } else { 0 } | if content & (V0 | V1) != 0 { VIEWS_BEHIND } else { 0 };
     let owned = if content & O != 0 { VIEWS_OWNED } else { 0 };
     kept | owned | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS)
 }
 fn behind_ptr(content: u32) -> u32 {
-    let views = if content & (V0 | V1) != 0 { V1 } else { 0 };
+    let views = if content & (V0 | V1) != 0 { V1 | VIEWS_BEHIND } else { 0 };
     let linear = if content & LINEAR != 0 { STORES_LINEAR } else { 0 };
     views | linear | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS)
 }
@@ -139,9 +140,10 @@ impl Props {
             }
             TyKind::Assoc { .. } if let known = dream_sema::resolve::normalize_in(p, &self.bounds, t) && known != t => self.of(p, known),
             TyKind::Param(..) | TyKind::Assoc { .. } => {
-                let views = if dream_sema::owned::is_owned_in(p, &self.bounds, t) { V0 | V1 | VIEWS_OWNED } else { 0 };
+                let views = if dream_sema::owned::is_owned_in(p, &self.bounds, t) { V0 | V1 | VIEWS_OWNED | VIEWS_BEHIND } else { 0 };
                 let linear = self.linear_param.is_some_and(|i| t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if j == i)));
-                UNKNOWN_CONTENT & !views | GENERIC | if linear { LINEAR } else { 0 }
+                let shared = if crate::shared::may_hold_channels(p, &self.bounds, t) { SHARED | CHANNELS } else { 0 };
+                UNKNOWN_CONTENT & !views | GENERIC | shared | if linear { LINEAR } else { 0 }
             }
             TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Service(..) | TyKind::Infer(_) => 0,
         }

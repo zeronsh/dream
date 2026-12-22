@@ -130,7 +130,7 @@ pub struct Checker<'a> {
     pub flow: Option<&'a Flow>,
     pub checks_contract: bool,
     pub s: &'a mut Shared,
-    pub known_owned: Option<Box<Props>>,
+    pub told: Option<Box<Props>>,
     pub reach: bool,
     pub ran_now: Vec<u32>,
     pub quits_test: bool,
@@ -199,11 +199,11 @@ impl<'a> Checker<'a> {
         let flow = sig.map(|_| flows.of(p, &mut s.props, def));
         let copied = sig.map_or(vec![], |s| numbers_for_copied(p, &s.generics));
         let bounds = s.without.as_deref().unwrap_or(sig.map_or(&[][..], |s| &s.generics.bounds));
-        let known_owned = flows.owning(bounds).then(|| Box::new(s.props.within(bounds.to_vec())));
+        let told = flows.tell_more(bounds).then(|| Box::new(s.props.within(bounds.to_vec())));
         Checker {
             p,
             flows,
-            known_owned,
+            told,
             b,
             def,
             sig,
@@ -265,9 +265,14 @@ impl<'a> Checker<'a> {
     }
     #[inline]
     pub fn props(&mut self, t: Ty) -> u32 {
-        match &mut self.known_owned {
-            Some(props) if t.has(flags::PARAM) => props.of(self.p, t),
-            _ => self.s.props.of(self.p, t),
+        let p = self.p;
+        self.props_for(t).of(p, t)
+    }
+    #[inline]
+    pub fn props_for(&mut self, t: Ty) -> &mut Props {
+        match &mut self.told {
+            Some(props) if t.has(flags::PARAM) => props,
+            _ => &mut self.s.props,
         }
     }
     pub fn is_linear(&mut self, t: Ty) -> bool {
@@ -288,7 +293,11 @@ impl<'a> Checker<'a> {
         }
         let k = self.props(t);
         let pick = |s: Set, bit: u32| if k & bit != 0 { s } else { Set::EMPTY };
-        Val { owned: pick(v.owned, props::O), top: pick(v.top, props::V0), deep: pick(v.deep, props::V1), home: pick(v.home, props::GROWS) }
+        let mut out = Val { owned: pick(v.owned, props::O), top: pick(v.top, props::V0), deep: pick(v.deep, props::V1), home: pick(v.home, props::GROWS) };
+        if !out.deep.is_empty() && k & props::VIEWS_BEHIND == 0 {
+            out.deep = self.regions(out.deep);
+        }
+        out
     }
     pub fn token(&mut self, t: Token) -> Set {
         let id = self.s.tokens.id(t);

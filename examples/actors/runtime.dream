@@ -1,0 +1,135 @@
+use std.json
+use std.json.Json
+use std.os.IoError
+use std.task.{Cancelled, Channel, SendError}
+
+pub trait Actor: Owned {
+    type Message: Owned
+    type Reply: Owned
+    type Event: Json + Owned
+    fn decide(self, message: Self.Message) -> Vec<Self.Event>
+        needs Alloc
+    fn apply(mut self, event: Self.Event)
+        needs Alloc
+    fn answer(self, message: Self.Message, events: [Self.Event]) -> Self.Reply
+        needs Alloc
+}
+
+pub enum Failure {
+    Disk(IoError)
+    Damaged { journal: String, line: usize }
+    Unknown
+    Cancelled
+}
+
+impl From<IoError> for Failure { fn from(move e: IoError) -> Failure { Disk(e) } }
+
+impl From<SendError> for Failure { fn from(move e: SendError) -> Failure { Failure.Cancelled } }
+
+impl From<Cancelled> for Failure { fn from(move e: Cancelled) -> Failure { Failure.Cancelled } }
+
+pub struct Durable<A: Actor> {
+    pub state: A
+    pub recent: Vec<A.Event>
+    pub replayed: usize
+    path: String
+}
+
+const REMEMBERED: usize = 3
+
+impl<A: Actor> Durable<A> {
+    pub fn wake(move fresh: A, path: str) -> Durable<A>
+        needs Alloc, Fs
+        fails Failure
+    {
+        var me = Durable { state: move fresh, recent: [], replayed: 0, path: path.to_string() }
+        if !Fs.exists(path) { return me }
+        let journal = Fs.read_text(path)?
+        let whole = if journal.rfind("\n") is Some(last) { last + 1 } else { 0 }
+        if whole < journal.len { Fs.write_text(path, journal[..whole])? }
+        for line in journal[..whole].lines() {
+            me.replayed += 1
+            let event: A.Event = json.parse(line) else {
+                fail Damaged { journal: path.to_string(), line: me.replayed }
+            }
+            me.state.apply(event)
+            me.remember(move event)
+        }
+        me
+    }
+    fn remember(mut self, move event: A.Event)
+        needs Alloc
+    {
+        if self.recent.len == REMEMBERED { self.recent.remove(0) }
+        self.recent.push(move event)
+    }
+    pub fn handle(mut self, message: A.Message) -> A.Reply
+        needs Alloc, Fs
+        fails Failure
+    {
+        let events = self.state.decide(message)
+        var lines = "".to_string()
+        for e in events { lines.push_str("{e.to_json()}\n") }
+        if !lines.is_empty() { Fs.append_text(self.path, lines)? }
+        for e in events { self.state.apply(e) }
+        let reply = self.state.answer(message, events)
+        for e in move events { self.remember(move e) }
+        reply
+    }
+    pub fn run(mut self, letters: Channel<Letter<A.Message>>, desks: [Channel<A.Reply>])
+        needs Alloc, Fs, Io
+        fails Failure
+    {
+        while letters.receive()? is Some(letter) {
+            desks[letter.desk].send(self.handle(letter.message)?)?
+        }
+    }
+}
+
+pub struct Letter<M> { desk: usize, message: M }
+
+pub struct Hall<A: Actor> {
+    doors: Map<String, Channel<Letter<A.Message>>>
+    desks: Vec<Channel<A.Reply>>
+}
+
+impl<A: Actor> Hall<A> {
+    pub fn ask(self, desk: usize, name: str, move message: A.Message) -> A.Reply
+        needs Io
+        fails Failure
+    {
+        let door = self.doors.get(name) else { fail Unknown }
+        door.send(Letter { desk, message: move message })?
+        let Some(reply) = self.desks[desk].receive()? else { fail Failure.Cancelled }
+        reply
+    }
+}
+
+pub fn host<A: Actor>(
+    folder: str,
+    names: [str],
+    desks: usize,
+    fresh: fn(str) -> A,
+    visit: fn(Hall<A>) fails Failure
+)
+    needs Alloc, Fs, Io
+    fails Failure
+{
+    var hall: Hall<A> = Hall { doors: Map.new(), desks: [] }
+    for n in names { hall.doors.insert(n.to_string(), Channel.new(8)) }
+    for _ in 0..desks { hall.desks.push(Channel.new(1)) }
+    var awake: Vec<(Durable<A>, String)> = []
+    for n in names { awake.push((Durable.wake(fresh(n), "{folder}/{n}.log")?, n.to_string())) }
+    let open: view Hall<A> = hall
+    Io.scope(|mut tasks| {
+        for (actor, name) in move awake {
+            tasks.spawn(move {
+                var actor = move actor
+                let Some(door) = open.doors.get(name) else { fail Unknown }
+                actor.run(door, open.desks)?
+            })
+        }
+        visit(open)?
+        for (_, door) in open.doors { door.close() }
+    })?
+}

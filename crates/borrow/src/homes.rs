@@ -19,7 +19,7 @@ impl<'a> Checker<'a> {
         if self.props(t) & (props::SHARED | props::GROWS) != props::SHARED | props::GROWS {
             return false;
         }
-        let stored = crate::shared::storable(self.p, &mut self.s.props, t);
+        let stored = crate::shared::storable(self.p, self.props_for(t), t);
         self.props(stored) & props::GROWS != 0
     }
     fn home_of(&mut self, op: &Operand) -> Set {
@@ -56,9 +56,19 @@ impl<'a> Checker<'a> {
         let in_current = match is_handler {
             true if self.takes_over() => declared || self.needs_alloc(self.sig),
             true => declared != self.is_handler_self(l),
-            false => declared || is_callback,
+            false => declared && (mode != Mode::Read || self.callers_know(contract, l)) || is_callback,
         };
         self.token(if in_current { Token::Caller { alloc: true } } else { Token::Param { local: l, slot: flow::OWNED as u8 } })
+    }
+
+    fn callers_know(&mut self, contract: DefId, l: LocalId) -> bool {
+        let (Some(sig), Some(at)) = (self.p.fns.get(&contract), self.param_index(l)) else { return true };
+        if contract == self.def {
+            return true;
+        }
+        let Some(declared) = sig.params.get(at) else { return true };
+        let mut told = self.s.props.within(sig.generics.bounds.clone());
+        told.of(self.p, declared.ty) & props::SHARED != 0
     }
 
     fn takes_over(&mut self) -> bool {
@@ -81,9 +91,9 @@ impl<'a> Checker<'a> {
         let none = Generics::default();
         if let TyKind::Closure(_, i, _) = t.kind() {
             let Some(c) = self.b.closures.raw.get(i as usize) else { return true };
-            return c.params.iter().any(|q| q.mode != Mode::Read && self.grows(self.b.locals[q.local].ty, q.mode));
+            return c.params.iter().any(|q| self.hands_on(self.b.locals[q.local].ty, q.mode));
         }
-        flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.params.iter().any(|q| q.0 != Mode::Read && self.grows(q.1, q.0)))
+        flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.params.iter().any(|q| self.hands_on(q.1, q.0)))
     }
 
     fn handed_by_service(&mut self, service: Ty) -> Set {
@@ -122,7 +132,7 @@ impl<'a> Checker<'a> {
     fn hands_on(&mut self, t: Ty, mode: Mode) -> bool {
         if mode == Mode::Read { self.shares_grown(t) } else { self.grows(t, mode) }
     }
-    fn is_callback_operand(&self, op: &Operand) -> bool {
+    pub fn is_callback_operand(&self, op: &Operand) -> bool {
         matches!(op.ty.kind(), TyKind::Closure(..) | TyKind::Fn(_)) || self.is_callback(op.ty)
     }
 
@@ -243,7 +253,7 @@ impl<'a> Checker<'a> {
             return t.args.iter().any(|a| self.may_grow(*a, g));
         }
         let Some(tr) = self.p.traits.get(&t.def) else { return true };
-        depth > 8 || tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| self.needs_alloc(Some(sig)) && sig.params.iter().any(|q| q.mode != Mode::Read)) || tr.supers.iter().any(|s| self.grows_through(*s, g, depth + 1))
+        depth > 8 || tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| self.needs_alloc(Some(sig)) && (sig.params.iter().any(|q| q.mode != Mode::Read) || crate::shared::reaches_io(self.p, sig))) || tr.supers.iter().any(|s| self.grows_through(*s, g, depth + 1))
     }
 
     pub fn rehome(&mut self, root: u32, lent: Set, homes: Set, seen: &mut Vec<u32>) {
