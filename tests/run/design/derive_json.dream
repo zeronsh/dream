@@ -6,20 +6,28 @@ trait Json {
 struct Writer { text: String }
 
 impl Writer {
-    fn object(mut self, body: once fn(mut Writer)) needs Alloc {
+    fn object(mut self, body: once fn(mut Writer))
+        needs Alloc
+    {
         self.text.push_str("\{")
         body(mut self)
         self.text.push_str("\}")
     }
-    fn field<T: Json>(mut self, name: str, value: T) needs Alloc {
-        if self.text.as_str().ends_with("\{") { } else { self.text.push_str(",") }
+    fn field<T: Json>(mut self, name: str, value: T)
+        needs Alloc
+    {
+        if self.text.as_str().ends_with("\{") {} else { self.text.push_str(",") }
         self.text.push_str("\"{name}\":")
         value.write(mut self)
     }
 }
 
 impl Json for u32 {
-    fn write(self, mut out: Writer) needs Alloc { out.text.push_str("{self}") }
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.text.push_str("{self}")
+    }
 }
 
 comptime fn derive_json(t: Type) -> Code {

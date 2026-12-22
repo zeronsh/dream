@@ -10,7 +10,9 @@ macro show(input: Tokens) -> Code
     for i in 0..text.len {
         if text[i] != b'%' { continue }
         let place = format.span.part(i + 1, i + 3)
-        if i + 1 == text.len || text[i + 1] != b'd' { fail MacroError { msg: "there is no such conversion", span: place } }
+        if i + 1 == text.len || text[i + 1] != b'd' {
+            fail MacroError { msg: "there is no such conversion", span: place }
+        }
         if !p.eat(",") { fail MacroError { msg: "no argument for this conversion", span: place } }
         let value = p.expr()?
         out = quote { $out; Out.println("{$value}") }

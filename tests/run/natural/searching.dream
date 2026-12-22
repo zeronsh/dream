@@ -108,7 +108,9 @@ fn main()
     needs Alloc, Out
 {
     let xs = [1, 4, 4, 9, 12, 20]
-    for k in [0, 1, 4, 20, 21] { Out.println("{binary_search(xs, k):?} {closed_search(xs, k):?} {lower_bound(xs, k)}") }
+    for k in [0, 1, 4, 20, 21] {
+        Out.println("{binary_search(xs, k):?} {closed_search(xs, k):?} {lower_bound(xs, k)}")
+    }
     Out.println("{two_sum(xs, 21):?} {two_sum(xs, 100):?}")
     Out.println("{find("the cat sat", "sat"):?} {find("the cat sat", "dog"):?} {find("", ""):?}")
     Out.println("{failure_table("abacabad"):?}")

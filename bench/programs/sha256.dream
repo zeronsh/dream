@@ -12,7 +12,10 @@ const K: [u32; 64] = [
 fn compress(mut state: [u32; 8], block: [u8]) {
     var w = [0u32; 64]
     for i in 0..16usize {
-        w[i] = (block[i * 4] as u32) << 24 | (block[i * 4 + 1] as u32) << 16 | (block[i * 4 + 2] as u32) << 8 | block[i * 4 + 3] as u32
+        w[i] = (block[i * 4] as u32) << 24 |
+            (block[i * 4 + 1] as u32) << 16 |
+            (block[i * 4 + 2] as u32) << 8 |
+            block[i * 4 + 3] as u32
     }
     for i in 16..64usize {
         let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ w[i - 15] >> 3
@@ -39,7 +42,10 @@ fn compress(mut state: [u32; 8], block: [u8]) {
 }
 
 fn sha256(data: [u8]) -> [u32; 8] {
-    var state = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19u32]
+    var state = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19u32
+    ]
     var at = 0usize
     while data.len - at >= 64 {
         compress(mut state, data[at..at + 64])

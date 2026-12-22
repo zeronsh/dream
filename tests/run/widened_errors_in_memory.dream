@@ -6,9 +6,11 @@ struct SixBytes {
     e: u8
     f: u8
 }
+
 struct Word {
     w: u64
 }
+
 struct Nothing {}
 
 @noinline
@@ -34,7 +36,10 @@ fn main(args: [str])
     for i in 0..5usize {
         let n = i + args.len - args.len
         let r = high(n) catch {
-            SixBytes { a, b, c, d, e, f } => { Out.println("six {a} {b} {c} {d} {e} {f}"); continue }
+            SixBytes { a, b, c, d, e, f } => {
+                Out.println("six {a} {b} {c} {d} {e} {f}")
+                continue
+            }
             Nothing {} => { Out.println("nothing"); continue }
             Word { w } => { Out.println("word {w:x}"); continue }
         }

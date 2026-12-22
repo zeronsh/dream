@@ -119,7 +119,9 @@ fn blur(src: [u8], mut dst: [u8], w: usize, h: usize)
     for y in 1..h - 1 {
         for x in 1..w - 1 {
             var sum = 0u32
-            for dy in 0..3usize { for dx in 0..3usize { sum += src[(y + dy - 1) * w + x + dx - 1] as u32 } }
+            for dy in 0..3usize {
+                for dx in 0..3usize { sum += src[(y + dy - 1) * w + x + dx - 1] as u32 }
+            }
             dst[y * w + x] = (sum / 9) as u8
         }
     }

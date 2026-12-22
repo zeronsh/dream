@@ -1,17 +1,27 @@
 use std.mem
+
 const TAIL: [i64] = [7, 8]
 @noinline
 fn set<T>(mut a: T, move b: T) { a = move b }
+
 fn seti<T>(mut a: T, move b: T) { a = move b }
 @noinline
 fn g(mut s: str) { s = "ab" }
+
 fn gi(mut s: str) { s = "ab" }
+
 @noinline
-fn h(mut s: [i64]) -> usize { s = TAIL
- s.len }
+fn h(mut s: [i64]) -> usize {
+    s = TAIL
+    s.len
+}
+
 @noinline
 fn sw<T>(mut a: T, mut b: T) { mem.swap(mut a, mut b) }
-fn main() needs Out {
+
+fn main()
+    needs Out
+{
     var s = "abcdef"
     set(mut s, "xyz")
     Out.println(s)

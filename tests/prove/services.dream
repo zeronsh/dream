@@ -88,7 +88,12 @@ fn both<A: Shape, B: Shape>(a: A, b: B) -> u32
 fn main() {
     var buffer = [0u8; 8]
     provide Store = Honest { bytes: [1u8; 64] }
-    let _ = (first(mut buffer), far(mut buffer), both(Square { side: 2 }, Plane {}), Square { side: 2 }.scaled(3))
+    let _ = (
+        first(mut buffer),
+        far(mut buffer),
+        both(Square { side: 2 }, Plane {}),
+        Square { side: 2 }.scaled(3)
+    )
     with_others(mut buffer)
 }
 

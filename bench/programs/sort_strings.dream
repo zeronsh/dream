@@ -23,6 +23,8 @@ fn main(args: [str])
     }
     words.sort()
     var h = 0u64
-    for w in words { h = h *% 31 +% (w.bytes()[0] as u64 *% 256 +% w.bytes()[3] as u64) +% w.len as u64 }
+    for w in words {
+        h = h *% 31 +% (w.bytes()[0] as u64 *% 256 +% w.bytes()[3] as u64) +% w.len as u64
+    }
     Out.println("{words[0]} {words[count / 2]} {words[count - 1]} {h}")
 }

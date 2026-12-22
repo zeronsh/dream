@@ -1,3 +1,3 @@
 == exit 101
 == stderr panic: index out of bounds at
-== stderr alternatives_that_lend_different_fields.dream:9:
+== stderr alternatives_that_lend_different_fields.dream:10:

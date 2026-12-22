@@ -3,7 +3,30 @@ struct One {}
 struct Big { base: i64, extra: i64 }
 impl Tag for One { fn tag(self) -> i64 { 1 } }
 impl Tag for Big { fn tag(self) -> i64 { self.base + self.extra } }
-fn tags(n: i64) -> Iter<i64> needs Tag { for i in 0..n { yield Tag.tag() * i } }
-fn fused() -> i64 { var t = 0; { provide Tag = One {}; for x in tags(3) { t += x } }; { provide Tag = Big { base: 4, extra: 6 }; for x in tags(3) { t += x } }; t }
-fn held() -> i64 { provide Tag = Big { base: 4, extra: 6 }; var it = tags(3); var t = 0; while it.next() is Some(x) { t += x }; t }
-fn main() needs Out { Out.println("{fused()} {held()}") }
+
+fn tags(n: i64) -> Iter<i64>
+    needs Tag
+{
+    for i in 0..n { yield Tag.tag() * i }
+}
+
+fn fused() -> i64 {
+    var t = 0
+    { provide Tag = One {}; for x in tags(3) { t += x } }
+    { provide Tag = Big { base: 4, extra: 6 }; for x in tags(3) { t += x } }
+    t
+}
+
+fn held() -> i64 {
+    provide Tag = Big { base: 4, extra: 6 }
+    var it = tags(3)
+    var t = 0
+    while it.next() is Some(x) { t += x }
+    t
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{fused()} {held()}")
+}

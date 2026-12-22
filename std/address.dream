@@ -34,7 +34,9 @@ fn parse_v4(text: str) -> Option<[u8; 4]> {
     var count = 0usize
     for part in text.split('.') {
         let digits = part.bytes()
-        if count == 4 || digits.len == 0 || digits.len > 3 || digits.len > 1 && digits[0] == b'0' { return None }
+        if count == 4 || digits.len == 0 || digits.len > 3 || digits.len > 1 && digits[0] == b'0' {
+            return None
+        }
         var value = 0u32
         for d in digits {
             if d < b'0' || d > b'9' { return None }
@@ -129,7 +131,9 @@ impl Display for Ip {
             V6(b) => {
                 var groups = [0u16; 8]
                 for i in 0..8usize { groups[i] = (b[i * 2] as u16) << 8 | b[i * 2 + 1] as u16 }
-                if groups[..6] == [0, 0, 0, 0, 0, 0xffff] { return out.write("::ffff:{b[12]}.{b[13]}.{b[14]}.{b[15]}") }
+                if groups[..6] == [0, 0, 0, 0, 0, 0xffff] {
+                    return out.write("::ffff:{b[12]}.{b[13]}.{b[14]}.{b[15]}")
+                }
                 let (gap, len) = longest_gap(groups)
                 var i = 0usize
                 while i < 8 {
@@ -166,7 +170,9 @@ pub fn split_port(text: str) -> Option<(str, u16)> {
         if parts.0.contains(':') { return None }
         parts
     }
-    if port.len == 0 || port.len > 5 || !port.bytes().iter().all(|d| d >= b'0' && d <= b'9') { return None }
+    if port.len == 0 || port.len > 5 || !port.bytes().iter().all(|d| d >= b'0' && d <= b'9') {
+        return None
+    }
     Some((host, port.to_u16()?))
 }
 
@@ -182,12 +188,44 @@ impl Display for Address {
 impl Debug for Address { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
 
 test "addresses are read and written" {
-    for text in ["0.0.0.0", "127.0.0.1", "255.255.255.255", "::", "::1", "1::", "2001:db8::1", "2001:db8:0:1:1:1:1:1", "fe80::1:0:0:1", "1:2:3:4:5:6:7:8", "::ffff:10.0.0.1"] {
+    for text in [
+        "0.0.0.0",
+        "127.0.0.1",
+        "255.255.255.255",
+        "::",
+        "::1",
+        "1::",
+        "2001:db8::1",
+        "2001:db8:0:1:1:1:1:1",
+        "fe80::1:0:0:1",
+        "1:2:3:4:5:6:7:8",
+        "::ffff:10.0.0.1"
+    ] {
         expect Ip.parse(text) is Some(ip) && "{ip}" == text
     }
     expect "{Ip.parse("2001:0DB8:0:0:0:0:0:0001").unwrap()}" == "2001:db8::1"
     expect "{Ip.parse("1:0:0:2:0:0:0:3").unwrap()}" == "1:0:0:2::3"
-    for text in ["", "1.2.3", "1.2.3.4.5", "1.2.3.256", "01.2.3.4", "1..2.3", "a.b.c.d", ":", ":::", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1::2::3", "12345::", "g::", "1:2:3:4:5:6:7::8:9", "::1.2.3.4:5", "1.2.3.4::", " ::1", "1:2:3:4:5:6:7:1.2.3.4"] {
+    for text in [
+        "",
+        "1.2.3",
+        "1.2.3.4.5",
+        "1.2.3.256",
+        "01.2.3.4",
+        "1..2.3",
+        "a.b.c.d",
+        ":",
+        ":::",
+        "1:2:3:4:5:6:7",
+        "1:2:3:4:5:6:7:8:9",
+        "1::2::3",
+        "12345::",
+        "g::",
+        "1:2:3:4:5:6:7::8:9",
+        "::1.2.3.4:5",
+        "1.2.3.4::",
+        " ::1",
+        "1:2:3:4:5:6:7:1.2.3.4"
+    ] {
         expect Ip.parse(text) is None
     }
 }
@@ -196,7 +234,10 @@ test "addresses with ports" {
     for text in ["127.0.0.1:80", "[::1]:65535", "[2001:db8::1]:0"] {
         expect Address.parse(text) is Some(a) && "{a}" == text
     }
-    for text in ["127.0.0.1", "127.0.0.1:", "127.0.0.1:65536", "::1:80", "[::1]", "[::1:80", "1.2.3.4:-1", "1.2.3.4:+1"] {
+    for text in [
+        "127.0.0.1", "127.0.0.1:", "127.0.0.1:65536", "::1:80", "[::1]", "[::1:80", "1.2.3.4:-1",
+        "1.2.3.4:+1"
+    ] {
         expect Address.parse(text) is None
     }
     expect split_port("example.org:443") == Some(("example.org", 443))

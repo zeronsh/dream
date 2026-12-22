@@ -77,7 +77,13 @@ impl Shelf for InMemory {
         needs Alloc
     {
         self.last_id += 1
-        self.books.push(Book { id: self.last_id, title: draft.title.trim().to_string(), author: draft.author.trim().to_string(), pages: draft.pages, lent_to: None })
+        self.books.push(Book {
+            id: self.last_id,
+            title: draft.title.trim().to_string(),
+            author: draft.author.trim().to_string(),
+            pages: draft.pages,
+            lent_to: None
+        })
         self.last_id
     }
     fn find(self, id: u64) -> Option<Book>
@@ -92,7 +98,12 @@ impl Shelf for InMemory {
         var found: Vec<Book> = []
         for b in self.books {
             if found.len == most { break }
-            if b.id > after && (b.title.to_lower().contains(wanted.as_str()) || b.author.to_lower().contains(wanted.as_str())) { found.push(b.clone()) }
+            if b.id > after &&
+                (b.title.to_lower().contains(wanted.as_str()) ||
+                    b.author.to_lower().contains(wanted.as_str()))
+            {
+                found.push(b.clone())
+            }
         }
         found
     }

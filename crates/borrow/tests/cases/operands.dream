@@ -4,37 +4,49 @@ fn change(mut xs: Vec<u32>) -> u32 {
     xs.clear()
     1
 }
+
 fn change_row(mut xs: [u32; 6]) -> u32 {
     xs[0] += 1
     xs[0]
 }
+
 fn show(xs: Vec<u32>, n: u32) -> usize { xs.len + n as usize }
 fn show_slice(xs: [u32], n: u32) -> usize { xs.len + n as usize }
 fn show_row(xs: [u32; 6], n: u32) -> u32 { xs[0] + n }
 fn after(n: u32, xs: Vec<u32>) -> usize { xs.len + n as usize }
 
 fn e0503_later_argument_changes(mut v: Vec<u32>) -> usize { show(v, change(mut v)) }
-fn e0503_later_argument_changes_slice(mut v: Vec<u32>) -> usize { show_slice(v[1..], change(mut v)) }
+
+fn e0503_later_argument_changes_slice(mut v: Vec<u32>) -> usize {
+    show_slice(v[1..], change(mut v))
+}
+
 fn e0503_later_argument_changes_row(mut row: [u32; 6]) -> u32 { show_row(row, change_row(mut row)) }
+
 fn e0503_later_part_changes(mut v: Vec<u32>) -> String
     needs Alloc
 {
     "{v:?} {change(mut v)}".to_string()
 }
+
 fn e0503_later_part_changes_slice(mut v: Vec<u32>) -> String
     needs Alloc
 {
     "{v[1..]:?} {change(mut v)}".to_string()
 }
+
 fn earlier_argument_changes(mut v: Vec<u32>) -> usize { after(change(mut v), v) }
+
 fn earlier_part_changes(mut v: Vec<u32>) -> String
     needs Alloc
 {
     "{change(mut v)} {v:?}".to_string()
 }
+
 fn numbers_are_read_in_order(mut v: Vec<u32>) -> String
     needs Alloc
 {
     "{v.len} {v[0]} {change(mut v)} {v.len}".to_string()
 }
+
 fn other_values_change(mut v: Vec<u32>, w: Vec<u32>) -> usize { show(w, change(mut v)) }

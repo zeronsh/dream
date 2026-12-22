@@ -85,7 +85,11 @@ impl Buffer {
             typing_at: None
         }
         if text.len > 0 {
-            buffer.root = buffer.node(NIL, Piece { source: Original, start: 0, len: text.len, lines: count_lines(text) }, NIL)
+            buffer.root = buffer.node(
+                NIL,
+                Piece { source: Original, start: 0, len: text.len, lines: count_lines(text) },
+                NIL
+            )
         }
         buffer
     }
@@ -189,7 +193,12 @@ impl Buffer {
         let lines = count_lines(text[..at])
         (
             Piece { source: piece.source, start: piece.start, len: at, lines },
-            Piece { source: piece.source, start: piece.start + at, len: piece.len - at, lines: piece.lines - lines }
+            Piece {
+                source: piece.source,
+                start: piece.start + at,
+                len: piece.len - at,
+                lines: piece.lines - lines
+            }
         )
     }
 
@@ -369,7 +378,12 @@ impl Buffer {
             wanted -= left.lines
             offset += left.len
             if wanted <= n.piece.lines {
-                let inside = self.text_of(n.piece).bytes().iter().enumerate().filter(|(_, b)| b == b'\n').nth(wanted - 1)
+                let inside = self.text_of(n.piece)
+                    .bytes()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| b == b'\n')
+                    .nth(wanted - 1)
                 let (at, _) = inside?
                 return Some(offset + at + 1)
             }
@@ -432,9 +446,15 @@ impl Buffer {
         let n = self.at(id)
         let (l, r) = (self.at(n.left), self.at(n.right))
         let level = l.height <= r.height + 1 && r.height <= l.height + 1
-        let sums = n.len == l.len + n.piece.len + r.len && n.lines == l.lines + n.piece.lines + r.lines
+        let sums =
+            n.len == l.len + n.piece.len + r.len && n.lines == l.lines + n.piece.lines + r.lines
         let counted = count_lines(self.text_of(n.piece)) == n.piece.lines
-        level && sums && counted && n.piece.len > 0 && self.check_node(n.left) && self.check_node(n.right)
+        level &&
+            sums &&
+            counted &&
+            n.piece.len > 0 &&
+            self.check_node(n.left) &&
+            self.check_node(n.right)
     }
 }
 
@@ -567,7 +587,9 @@ fn run(mut buffer: Buffer, command: Command)
             Out.println("")
         }
         Goto { line, column } => {
-            let start = buffer.offset_of_line(line -| 1) else { fail OutOfRange { at: line, len: buffer.len() } }
+            let start = buffer.offset_of_line(line -| 1) else {
+                fail OutOfRange { at: line, len: buffer.len() }
+            }
             let at = start + (column -| 1)
             if at > buffer.len() { fail OutOfRange { at, len: buffer.len() } }
             buffer.cursor = at
@@ -639,7 +661,10 @@ test "typing is one edit" {
 test "lines and positions" {
     let b = Buffer.new("one\ntwo\n\nfour")
     expect b.line_count() == 4
-    expect b.line(0) == Some("one") && b.line(2) == Some("") && b.line(3) == Some("four") && b.line(4) == None
+    expect b.line(0) == Some("one") &&
+        b.line(2) == Some("") &&
+        b.line(3) == Some("four") &&
+        b.line(4) == None
     expect b.position(5) == Position { line: 1, column: 1 }
     expect b.offset_of_line(3) == Some(9)
 }

@@ -1,4 +1,6 @@
-fn main() needs Out, Alloc {
+fn main()
+    needs Out, Alloc
+{
     var last: str = "none"
     var buf = "start".to_string()
     for i in 0..3u32 {

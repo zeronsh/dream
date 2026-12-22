@@ -1,10 +1,17 @@
-enum E { A { v: Vec<u32> }
-  B }
-fn main() needs Out, Alloc {
+enum E {
+    A { v: Vec<u32> }
+    B
+}
+
+fn main()
+    needs Out, Alloc
+{
     var e = A { v: [1, 2] }
     match mut e {
-        A { v } => { e = B
-            v.push(3) }
+        A { v } => {
+            e = B
+            v.push(3)
+        }
         B => {}
     }
 }

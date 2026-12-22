@@ -6,11 +6,15 @@ enum Expr {
 }
 
 @derive(Eq, Debug, Clone)
-enum Op { Plus
-    Times }
+enum Op {
+    Plus
+    Times
+}
 
-enum EvalError { Unbound { name: str }
-    Overflow }
+enum EvalError {
+    Unbound { name: str }
+    Overflow
+}
 
 fn eval(e: Expr, vars: [(str, i64)]) -> i64
     fails EvalError
@@ -61,11 +65,16 @@ fn simplify(move e: Expr) -> Expr
 fn main()
     needs Out, Alloc
 {
-    let e: Expr = Bin { op: Plus, args: [num(1), Var("x"), Bin { op: Times, args: [num(3), num(4)] }] }
+    let e: Expr = Bin {
+        op: Plus,
+        args: [num(1), Var("x"), Bin { op: Times, args: [num(3), num(4)] }]
+    }
     Out.println("{eval(e, [("x", 5)]) else { -1 }}")
     let r = eval(e, []) catch {
-        Unbound { name } => { Out.println("no {name}")
-            0 }
+        Unbound { name } => {
+            Out.println("no {name}")
+            0
+        }
         Overflow => 1
     }
     Out.println("{r}")

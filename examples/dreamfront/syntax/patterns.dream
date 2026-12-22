@@ -44,7 +44,9 @@ impl Parser {
             let from = self.patterns.len
             self.pattern_list(from)?
             self.depth -= 1
-            if self.patterns.len == from + 1 && !self.after_comma() { return self.patterns.pop().unwrap() }
+            if self.patterns.len == from + 1 && !self.after_comma() {
+                return self.patterns.pop().unwrap()
+            }
             let all = self.ast.pattern_lists.commit(mut self.patterns, from)
             return self.add_pattern(Tuple(all), start)
         }
@@ -74,7 +76,9 @@ impl Parser {
                 self.bump()
                 self.binding(if t.kind == KwMut { Mut } else { Move })?
             }
-            Ident | KwType | KwMacro if self.next_kind() != Dot && !is_type_name(t.name()) && !self.macro_ahead() => self.binding(Read)?
+            Ident | KwType | KwMacro if self.next_kind() != Dot &&
+                !is_type_name(t.name()) &&
+                !self.macro_ahead() => self.binding(Read)?
             Ident if self.macro_ahead() => {
                 let path = self.path(false)?
                 self.bump()
@@ -86,9 +90,13 @@ impl Parser {
                     LParen if !self.line_break() => {
                         let from = self.patterns.len
                         self.pattern_list(from)?
-                        TupleVariant { path, patterns: self.ast.pattern_lists.commit(mut self.patterns, from) }
+                        TupleVariant {
+                            path,
+                            patterns: self.ast.pattern_lists.commit(mut self.patterns, from)
+                        }
                     }
-                    LBrace if !self.line_break() && !self.head_body_ahead() => self.record_pattern(path)?
+                    LBrace if !self.line_break() && !self.head_body_ahead() =>
+                        self.record_pattern(path)?
                     DotDot | DotDotEq => {
                         let low = self.ast.exprs.push(Expr { kind: Named(path), span: path.span })
                         self.range_pattern(low)?
@@ -99,9 +107,17 @@ impl Parser {
             LBracket => self.sequence_pattern(start)?
             Int | Float | Char | Byte | Str | ByteStr | KwTrue | KwFalse | Minus => {
                 let e = self.literal()?
-                if self.at(DotDot) || self.at(DotDotEq) { self.range_pattern(e)? } else { Literal(e) }
+                if self.at(DotDot) || self.at(DotDotEq) {
+                    self.range_pattern(e)?
+                } else {
+                    Literal(e)
+                }
             }
-            StrHead => self.wrong(17, start, "a pattern cannot interpolate; write a plain string or use a guard")?
+            StrHead => self.wrong(
+                17,
+                start,
+                "a pattern cannot interpolate; write a plain string or use a guard"
+            )?
             DotDot | DotDotEq => self.range_pattern(ExprId.none())?
             _ => self.unexpected("a pattern")?
         }
@@ -119,7 +135,14 @@ impl Parser {
             }
             let mode = p.mode()
             let name = p.ident()?
-            let pattern = if p.eat(Colon) { p.pattern()? } else { p.ast.patterns.push(Pattern { kind: Bind { name, mode, inner: PatternId.none() }, span: name.span }) }
+            let pattern = if p.eat(Colon) {
+                p.pattern()?
+            } else {
+                p.ast.patterns.push(Pattern {
+                    kind: Bind { name, mode, inner: PatternId.none() },
+                    span: name.span
+                })
+            }
             fields.push(FieldPattern { name, pattern })
         })?
         Record { path, fields: self.ast.field_patterns.add(fields), rest }
@@ -135,23 +158,35 @@ impl Parser {
         self.delimited(LBracket, false, |mut p| {
             if p.eat(DotDot) {
                 rests += 1
-                rest = if p.at(Ident) || p.at(KwMut) { p.single_pattern()? } else { PatternId.none() }
+                rest = if p.at(Ident) || p.at(KwMut) {
+                    p.single_pattern()?
+                } else {
+                    PatternId.none()
+                }
             } else {
                 let x = p.pattern()?
                 if rests > 0 { after.push(x) } else { before.push(x) }
             }
         })?
         if rests > 1 { self.wrong(15, start, "only one `..` is allowed in a sequence pattern")? }
-        Sequence { before: self.ast.pattern_lists.add(before), has_rest: rests > 0, rest, after: self.ast.pattern_lists.add(after) }
+        Sequence {
+            before: self.ast.pattern_lists.add(before),
+            has_rest: rests > 0,
+            rest,
+            after: self.ast.pattern_lists.add(after)
+        }
     }
     fn head_body_ahead(self) -> bool {
         if !self.cx.head { return false }
         let a = self.next_kind()
         let b = self.nth(2).kind
-        if !(a == Ident && (b == Colon || b == Comma || b == RBrace) || a == DotDot || a == KwMut) { return true }
+        if !(a == Ident && (b == Colon || b == Comma || b == RBrace) || a == DotDot || a == KwMut) {
+            return true
+        }
         if a == DotDot { return false }
         match self.token_at(self.cur.closing() + 1).kind {
-            LBrace | AmpAmp | PipePipe | KwImplies | RParen | KwInvariant | KwDecreases | KwEnsures | KwRequires | KwNeeds | KwFails => false
+            LBrace | AmpAmp | PipePipe | KwImplies | RParen | KwInvariant | KwDecreases |
+                KwEnsures | KwRequires | KwNeeds | KwFails => false
             _ => true
         }
     }

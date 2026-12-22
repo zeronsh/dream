@@ -4,8 +4,7 @@ fn some(x: u8) -> Vec<u8>
     [x, 2, 3]
 }
 
-fn with_error<E>(f: once fn(mut Option<E>)) -> Option<E>
-{
+fn with_error<E>(f: once fn(mut Option<E>)) -> Option<E> {
     var v: Option<E> = None
     f(mut v)
     move v
@@ -16,12 +15,12 @@ fn put<T>(mut to: Option<T>, move x: T) { to = Some(move x) }
 fn call<T>(mut to: Option<T>, f: once fn() -> T) { to = Some(f()) }
 
 struct Held<E> { v: Option<E> = None }
+
 impl<E> Held<E> {
     fn take(mut self, f: once fn() -> E) { self.v = Some(f()) }
 }
 
-fn with_held<E>(f: once fn(mut Held<E>)) -> Option<E>
-{
+fn with_held<E>(f: once fn(mut Held<E>)) -> Option<E> {
     var v: Held<E> = Held {}
     f(mut v)
     let Held { v: got } = move v

@@ -33,8 +33,18 @@ comptime fn derive_bitfield(t: Type) -> Code
     var used = 0u32
     for f in t.fields {
         let width = width_of(f)?
-        if used + width > 32 { fail MacroError { msg: "`{t.name}` needs more than 32 bits: `{f.name}` ends at bit {used + width}", span: f.span } }
-        slots.push(Slot { name: Code.ident(f.name), ty: f.ty, shift: used, mask: if width == 32 { 0xffff_ffff } else { (1u32 << width) - 1 } })
+        if used + width > 32 {
+            fail MacroError {
+                msg: "`{t.name}` needs more than 32 bits: `{f.name}` ends at bit {used + width}",
+                span: f.span
+            }
+        }
+        slots.push(Slot {
+            name: Code.ident(f.name),
+            ty: f.ty,
+            shift: used,
+            mask: if width == 32 { 0xffff_ffff } else { (1u32 << width) - 1 }
+        })
         used += width
     }
     quote {
@@ -67,12 +77,9 @@ comptime fn derive_bitfield(t: Type) -> Code
 struct PageEntry {
     present: bool
     writable: bool
-    @bits(3)
-    kind: u8
-    @bits(7)
-    owner: u16
-    @bits(20)
-    frame: u32
+    @bits(3) kind: u8
+    @bits(7) owner: u16
+    @bits(20) frame: u32
 }
 
 fn main()

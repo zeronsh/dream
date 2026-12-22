@@ -6,10 +6,24 @@ const FAST_SIZE: usize = 1024
 const LONGEST_CODE: usize = 15
 const MOST_SYMBOLS: usize = 320
 
-const LENGTH_BASE: [u16; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
-const LENGTH_EXTRA: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
-const DISTANCE_BASE: [u16; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
-const DISTANCE_EXTRA: [u8; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+const LENGTH_BASE: [u16; 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+    163, 195, 227, 258
+]
+
+const LENGTH_EXTRA: [u8; 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
+]
+
+const DISTANCE_BASE: [u16; 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049,
+    3073, 4097, 6145, 8193, 12289, 16385, 24577
+]
+
+const DISTANCE_EXTRA: [u8; 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
+]
+
 const CODE_ORDER: [u8; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
 
 pub enum InflateError {
@@ -32,7 +46,8 @@ impl Display for InflateError {
             BadCode => out.write("invalid prefix code")
             BadDistance => out.write("a copy starts before the output")
             NotGzip => out.write("not a gzip file")
-            BadChecksum { expected, found } => out.write("checksum {found:08x} instead of {expected:08x}")
+            BadChecksum { expected, found } =>
+                out.write("checksum {found:08x} instead of {expected:08x}")
             BadLength { expected, found } => out.write("{found} bytes instead of {expected}")
         }
     }
@@ -254,7 +269,8 @@ fn read_block(mut from: BitReader, mut out: Vec<u8>, literals: Codes, distances:
         let len = LENGTH_BASE[slot] as usize + from.bits((LENGTH_EXTRA[slot] & 15) as u32)? as usize
         let far = distances.read(mut from)?
         if far >= 30 { fail BadCode }
-        let distance = DISTANCE_BASE[far] as usize + from.bits((DISTANCE_EXTRA[far] & 15) as u32)? as usize
+        let distance =
+            DISTANCE_BASE[far] as usize + from.bits((DISTANCE_EXTRA[far] & 15) as u32)? as usize
         if distance == 0 || distance > out.len { fail BadDistance }
         copy_back(mut out, distance, len)
     }
@@ -303,7 +319,10 @@ pub fn inflate(data: [u8], mut out: Vec<u8>) -> usize
 fn little(data: [u8], at: usize) -> u32
     requires at + 4 <= data.len
 {
-    data[at] as u32 | (data[at + 1] as u32) << 8 | (data[at + 2] as u32) << 16 | (data[at + 3] as u32) << 24
+    data[at] as u32 |
+        (data[at + 1] as u32) << 8 |
+        (data[at + 2] as u32) << 16 |
+        (data[at + 3] as u32) << 24
 }
 
 fn skip_text(data: [u8], at: usize) -> usize
@@ -317,7 +336,13 @@ fn skip_text(data: [u8], at: usize) -> usize
 fn header_end(data: [u8], start: usize) -> usize
     fails InflateError
 {
-    if data.len - start < 18 || data[start] != 0x1f || data[start + 1] != 0x8b || data[start + 2] != 8 { fail NotGzip }
+    if data.len - start < 18 ||
+        data[start] != 0x1f ||
+        data[start + 1] != 0x8b ||
+        data[start + 2] != 8
+    {
+        fail NotGzip
+    }
     let flags = data[start + 3]
     var at = start + 10
     if flags & 4 != 0 { at += 2 + data[at] as usize + (data[at + 1] as usize) * 256 }
@@ -348,7 +373,9 @@ pub fn gunzip(data: [u8]) -> Vec<u8>
         let (expected, len) = (little(data, at), little(data, at + 4))
         let found = crc32(out[written..])
         if found != expected { fail BadChecksum { expected, found } }
-        if (out.len - written) as u32 != len { fail BadLength { expected: len, found: (out.len - written) as u32 } }
+        if (out.len - written) as u32 != len {
+            fail BadLength { expected: len, found: (out.len - written) as u32 }
+        }
         at += 8
         if data[at..].iter().all(|b| b == 0) { return out }
     }
@@ -396,7 +423,10 @@ impl BitWriter {
         self.bits((len - LENGTH_BASE[slot] as usize) as u32, (LENGTH_EXTRA[slot] & 15) as u32)
         let far = last_not_above(DISTANCE_BASE, distance)
         self.bits(reversed(far as u32, 5), 5)
-        self.bits((distance - DISTANCE_BASE[far] as usize) as u32, (DISTANCE_EXTRA[far] & 15) as u32)
+        self.bits(
+            (distance - DISTANCE_BASE[far] as usize) as u32,
+            (DISTANCE_EXTRA[far] & 15) as u32
+        )
     }
 }
 
@@ -498,7 +528,8 @@ test "blocks made by zlib" {
     let stored = [1u8, 3, 0, 252, 255, b'a', b'b', b'c']
     var out: Vec<u8> = []
     expect inflate(stored, mut out)? == 8 && out == b"abc"
-    let dynamic = from_base64("bVJbDsMgDLsKR6CU53GYVm2T2q3Sen9Nww4lUn8I5GE7Ccv+fa2ftzePum01m7ruz5rMbTmqbeeECFzRLMif5DKjYjb3ZT2qZxYK/2eRRAA4pAN6pqsRhPbIdAGmBSxMHJMpygt4AWxR0SDKm3FQKK1p6FadkRFgioyiGXfdbxB3v3gEpjNAJrr/7OGUTWm6G63fiYJhD1b6ZUUUVZo1gbUPnZoxSKa6UVlUlFFNrnBBHOM4WzYte28PbDIpwCS/jNxZ7YsT719RMxCHlVZILjatnWHsOomvN98vWAx/MdtXHzhLUIu3epypI/4A").unwrap()
+    let dynamic = from_base64("bVJbDsMgDLsKR6CU53GYVm2T2q3Sen9Nww4lUn8I5GE7Ccv+fa2ftzePum01m7ruz5rMbTmqbeeECFzRLMif5DKjYjb3ZT2qZxYK/2eRRAA4pAN6pqsRhPbIdAGmBSxMHJMpygt4AWxR0SDKm3FQKK1p6FadkRFgioyiGXfdbxB3v3gEpjNAJrr/7OGUTWm6G63fiYJhD1b6ZUUUVZo1gbUPnZoxSKa6UVlUlFFNrnBBHOM4WzYte28PbDIpwCS/jNxZ7YsT719RMxCHlVZILjatnWHsOomvN98vWAx/MdtXHzhLUIu3epypI/4A")
+        .unwrap()
     out.clear()
     inflate(dynamic, mut out)?
     expect out.len == 858 && crc32(out) == 0xcf1a9d2b
@@ -515,6 +546,8 @@ test "damaged data is refused" {
     for i in 10..good.len - 8 {
         bad = good.clone()
         bad[i] ^= 16
-        if try gunzip(bad) is Ok(text) { expect text == b"a message that is long enough, a message that repeats" }
+        if try gunzip(bad) is Ok(text) {
+            expect text == b"a message that is long enough, a message that repeats"
+        }
     }
 }

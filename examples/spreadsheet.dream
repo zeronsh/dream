@@ -54,12 +54,18 @@ impl Reference {
         if !rest.bytes().iter().all(|b| b.is_digit()) { return None }
         let row = rest.to_u32()?
         if row == 0 || row > MOST_ROWS || column > MOST_COLUMNS { return None }
-        Some(Reference { to: Address { row: row - 1, column: column - 1 }, fixed_column, fixed_row })
+        Some(Reference {
+            to: Address { row: row - 1, column: column - 1 },
+            fixed_column,
+            fixed_row
+        })
     }
     fn shift(self, rows: i64, columns: i64) -> Option<Reference> {
         let row = self.to.row as i64 + if self.fixed_row { 0 } else { rows }
         let column = self.to.column as i64 + if self.fixed_column { 0 } else { columns }
-        if row < 0 || row >= MOST_ROWS as i64 || column < 0 || column >= MOST_COLUMNS as i64 { return None }
+        if row < 0 || row >= MOST_ROWS as i64 || column < 0 || column >= MOST_COLUMNS as i64 {
+            return None
+        }
         Some(Reference { to: Address { row: row as u32, column: column as u32 }, ..self })
     }
 }
@@ -266,7 +272,9 @@ struct FormulaError {
     what: Mistake
 }
 
-impl Display for FormulaError { fn fmt(self, mut out: Fmt) { out.write("{self.what} at character {self.at + 1}") } }
+impl Display for FormulaError {
+    fn fmt(self, mut out: Fmt) { out.write("{self.what} at character {self.at + 1}") }
+}
 
 struct Parser {
     text: str
@@ -303,7 +311,9 @@ impl Parser {
         self.nodes.push(node)
         self.nodes.len as u32 - 1
     }
-    fn operator(self) -> Option<(str, Operator, u8)> { OPERATORS.iter().find(|o| self.rest().starts_with(o.0)) }
+    fn operator(self) -> Option<(str, Operator, u8)> {
+        OPERATORS.iter().find(|o| self.rest().starts_with(o.0))
+    }
 
     fn expression(mut self, mut names: Names, lowest: u8) -> u32
         needs Alloc
@@ -364,7 +374,9 @@ impl Parser {
         if !self.eat(":") { return self.add(Single(from)) }
         self.skip_spaces()
         let second = self.at
-        let to = Reference.parse(self.word()) else { fail FormulaError { at: second, what: MissingEnd } }
+        let to = Reference.parse(self.word()) else {
+            fail FormulaError { at: second, what: MissingEnd }
+        }
         self.add(Area { from, to })
     }
 
@@ -380,13 +392,19 @@ impl Parser {
         fails FormulaError
     {
         let known = FUNCTIONS.iter().find(|f| f.0.eq_ignore_case(name))
-        let (_, function, fewest, most) = known else { fail FormulaError { at: start, what: UnknownFunction } }
+        let (_, function, fewest, most) = known else {
+            fail FormulaError { at: start, what: UnknownFunction }
+        }
         var given: Vec<u32> = []
         while !self.eat(")") {
-            if given.len > 0 && !self.eat(",") { fail FormulaError { at: self.at, what: MissingSeparator } }
+            if given.len > 0 && !self.eat(",") {
+                fail FormulaError { at: self.at, what: MissingSeparator }
+            }
             given.push(self.expression(mut names, 0)?)
         }
-        if given.len < fewest || given.len > most { fail FormulaError { at: start, what: WrongCount } }
+        if given.len < fewest || given.len > most {
+            fail FormulaError { at: start, what: WrongCount }
+        }
         let first = self.arguments.len as u32
         self.arguments.extend(given)
         self.add(Call { function, first, count: given.len as u32 })
@@ -469,7 +487,11 @@ impl Sheet {
         fails FormulaError
     {
         let source = text.trim()
-        let formula: Option<Formula> = if source.starts_with('=') { Some(parse_formula(source[1..], mut self.names)?) } else { None }
+        let formula: Option<Formula> = if source.starts_with('=') {
+            Some(parse_formula(source[1..], mut self.names)?)
+        } else {
+            None
+        }
         self.place(at, source, move formula)
     }
 
@@ -478,7 +500,11 @@ impl Sheet {
     {
         self.connect(at, false)
         let value = if formula.is_some { Blank } else { self.constant(source) }
-        self.cells.update(at, Cell { source: String.new(), formula: None, readers: Set.new() }) |mut cell| {
+        self.cells.update(at, Cell {
+            source: String.new(),
+            formula: None,
+            readers: Set.new()
+        }) |mut cell| {
             cell.source = source.to_string()
             cell.formula = move formula
             cell.value = value
@@ -493,7 +519,11 @@ impl Sheet {
         var sources: Vec<Address> = []
         if self.cells.get(at) is Some(cell) && cell.formula is Some(f) { sources = inputs(f) }
         for source in sources {
-            self.cells.update(source, Cell { source: String.new(), formula: None, readers: Set.new() }) |mut cell| {
+            self.cells.update(source, Cell {
+                source: String.new(),
+                formula: None,
+                readers: Set.new()
+            }) |mut cell| {
                 if reads { cell.readers.insert(at) } else { cell.readers.remove(at) }
             }
         }
@@ -520,7 +550,13 @@ impl Sheet {
         }
     }
 
-    fn visit(self, at: Address, mut marks: Map<Address, Mark>, mut order: Vec<Address>, mut looped: Set<Address>)
+    fn visit(
+        self,
+        at: Address,
+        mut marks: Map<Address, Mark>,
+        mut order: Vec<Address>,
+        mut looped: Set<Address>
+    )
         needs Alloc
     {
         match marks.get(at) {
@@ -558,8 +594,10 @@ impl Sheet {
                 Bad(p) => Bad(p)
                 _ => Bad(WrongType)
             }
-            Binary { op, left, right } => self.combine(op, self.evaluate(f, left), self.evaluate(f, right))
-            Call { function, first, count } => self.call(f, function, f.arguments[first as usize..(first + count) as usize])
+            Binary { op, left, right } =>
+                self.combine(op, self.evaluate(f, left), self.evaluate(f, right))
+            Call { function, first, count } =>
+                self.call(f, function, f.arguments[first as usize..(first + count) as usize])
         }
     }
 
@@ -587,7 +625,11 @@ impl Sheet {
                 match function {
                     Sum => Number(t.sum)
                     Count => Number(t.count as f64)
-                    _ if t.count == 0 => if function is Average { Bad(DividedByZero) } else { Number(0.0) }
+                    _ if t.count == 0 => if function is Average {
+                        Bad(DividedByZero)
+                    } else {
+                        Number(0.0)
+                    }
                     Average => Number(t.sum / t.count as f64)
                     Least => Number(t.least)
                     _ => Number(t.most)
@@ -611,7 +653,11 @@ impl Sheet {
             }
             If => match self.evaluate(f, arguments[0]) {
                 Truth(true) => self.evaluate(f, arguments[1])
-                Truth(false) | Blank => if arguments.len > 2 { self.evaluate(f, arguments[2]) } else { Truth(false) }
+                Truth(false) | Blank => if arguments.len > 2 {
+                    self.evaluate(f, arguments[2])
+                } else {
+                    Truth(false)
+                }
                 Bad(p) => Bad(p)
                 _ => Bad(WrongType)
             }
@@ -635,7 +681,11 @@ impl Sheet {
                     Abs => Number(x.abs())
                     Sqrt => if x < 0.0 { Bad(NotANumber) } else { Number(x.sqrt()) }
                     _ => {
-                        let places = if arguments.len > 1 { number(self.evaluate(f, arguments[1])).or(0.0) } else { 0.0 }
+                        let places = if arguments.len > 1 {
+                            number(self.evaluate(f, arguments[1])).or(0.0)
+                        } else {
+                            0.0
+                        }
                         let scale = 10.0.pow(places.trunc())
                         Number((x * scale).round() / scale)
                     }
@@ -664,7 +714,11 @@ impl Sheet {
             let cell = self.cells.get(from) else { return }
             let source = cell.source.clone()
             let moved: Option<Formula> = match cell.formula {
-                Some(f) => Some(shifted(f, to.row as i64 - from.row as i64, to.column as i64 - from.column as i64))
+                Some(f) => Some(shifted(
+                    f,
+                    to.row as i64 - from.row as i64,
+                    to.column as i64 - from.column as i64
+                ))
                 None => None
             }
             self.place(to, source, move moved)
@@ -674,7 +728,9 @@ impl Sheet {
     fn extent(self) -> Address {
         var last = Address { row: 0, column: 0 }
         for (at, cell) in self.cells.iter() {
-            if !(cell.value is Blank) { last = Address { row: max(last.row, at.row), column: max(last.column, at.column) } }
+            if !(cell.value is Blank) {
+                last = Address { row: max(last.row, at.row), column: max(last.column, at.column) }
+            }
         }
         last
     }
@@ -745,11 +801,15 @@ fn rank(v: Value) -> u8 {
 
 fn rectangle(a: Address, b: Address) -> Iter<Address> {
     for row in min(a.row, b.row)..=max(a.row, b.row) {
-        for column in min(a.column, b.column)..=max(a.column, b.column) { yield Address { row, column } }
+        for column in min(a.column, b.column)..=max(a.column, b.column) {
+            yield Address { row, column }
+        }
     }
 }
 
-fn area(from: Reference, to: Reference) -> Iter<Address> { rectangle(from.to, to.to).take(LARGEST_RANGE as usize) }
+fn area(from: Reference, to: Reference) -> Iter<Address> {
+    rectangle(from.to, to.to).take(LARGEST_RANGE as usize)
+}
 
 fn inputs(f: Formula) -> Vec<Address>
     needs Alloc
@@ -770,17 +830,20 @@ fn inputs(f: Formula) -> Vec<Address>
 fn shifted(f: Formula, rows: i64, columns: i64) -> Formula
     needs Alloc
 {
-    let nodes = f.nodes.iter().map(|node| match node {
-        Single(r) => match r.shift(rows, columns) {
-            Some(to) => Single(to)
-            None => Constant(Bad(BadReference))
-        }
-        Area { from, to } => match (from.shift(rows, columns), to.shift(rows, columns)) {
-            (Some(from), Some(to)) => Area { from, to }
-            _ => Constant(Bad(BadReference))
-        }
-        other => other
-    }).collect()
+    let nodes = f.nodes
+        .iter()
+        .map(|node| match node {
+            Single(r) => match r.shift(rows, columns) {
+                Some(to) => Single(to)
+                None => Constant(Bad(BadReference))
+            }
+            Area { from, to } => match (from.shift(rows, columns), to.shift(rows, columns)) {
+                (Some(from), Some(to)) => Area { from, to }
+                _ => Constant(Bad(BadReference))
+            }
+            other => other
+        })
+        .collect()
     Formula { nodes: move nodes, arguments: f.arguments.clone(), root: f.root }
 }
 
@@ -873,7 +936,11 @@ fn chain(length: u32, rounds: u32) -> f64
     let last = Address { row: length - 1, column: 1 }
     for row in 0..length {
         sheet.set(Address { row, column: 0 }, "{row % 10}") else {}
-        let text: String = if row == 0 { "=A1" } else { "=B{row}+A{row + 1}*2-IF(A{row + 1}>5, 1, 0)" }
+        let text: String = if row == 0 {
+            "=A1"
+        } else {
+            "=B{row}+A{row + 1}*2-IF(A{row + 1}>5, 1, 0)"
+        }
         sheet.set(Address { row, column: 1 }, text) else {}
     }
     for k in 0..rounds { sheet.set(Address { row: 0, column: 0 }, "{k}") else {} }
@@ -926,8 +993,11 @@ fn value_of(formula: str) -> Value
 
 test "addresses" {
     for text in ["A1", "Z9", "AA10", "AZ100", "ZZ10000"] { expect "{at(text)}" == text }
-    for text in ["", "A", "1", "A0", "AAA1", "A10001", "A1B", "$A1"] { expect Address.parse(text).is_none }
-    expect Reference.parse("$C$7") == Some(Reference { to: at("C7"), fixed_column: true, fixed_row: true })
+    for text in ["", "A", "1", "A0", "AAA1", "A10001", "A1B", "$A1"] {
+        expect Address.parse(text).is_none
+    }
+    expect Reference.parse("$C$7") ==
+        Some(Reference { to: at("C7"), fixed_column: true, fixed_row: true })
 }
 
 test "formulas" {

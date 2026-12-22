@@ -1,6 +1,7 @@
 use format.comments.{Comment, comments}
 use format.plan.{
-    BLANK, BODY, COMMENT, Form, Group, HARD, MACRO, NEVER, NONE, OPENS, Plan, QUOTED, ROOT, ROW, SPACE, TALL, assigns, is_clause, plan
+    BLANK, BODY, COMMENT, Form, Group, HARD, MACRO, NEVER, NONE, OPENS, Plan, QUOTED, ROOT, ROW,
+    SPACE, TALL, assigns, is_clause, plan
 }
 use source.Source
 use syntax.ast.Ast
@@ -66,7 +67,9 @@ fn columns(indentation: str) -> usize {
 
 fn blanks(text: str) -> usize {
     var count = 0usize
-    while count < text.len && (text.bytes()[count] == b' ' || text.bytes()[count] == b'\t') { count += 1 }
+    while count < text.len && (text.bytes()[count] == b' ' || text.bytes()[count] == b'\t') {
+        count += 1
+    }
     count
 }
 
@@ -120,14 +123,21 @@ pub fn lay_out(file: Source, ast: Ast, limit: usize) -> String
 impl Layout {
     fn gap_place(self, i: usize) -> Place {
         let start = if i > 0 { (self.tokens[i - 1].hi - self.base) as usize } else { 0 }
-        let end = if self.tokens[i].kind == Eof { self.text.len } else { (self.tokens[i].lo - self.base) as usize }
+        let end = if self.tokens[i].kind == Eof {
+            self.text.len
+        } else {
+            (self.tokens[i].lo - self.base) as usize
+        }
         Place { start, end }
     }
     fn token_place(self, i: usize) -> Place {
         let t = self.tokens[i]
         if t.kind == Eof { return Place { start: 0, end: 0 } }
         let start = (t.lo - self.base) as usize
-        Place { start: if t.kind == FmtSpec { start - 1 } else { start }, end: (t.hi - self.base) as usize }
+        Place {
+            start: if t.kind == FmtSpec { start - 1 } else { start },
+            end: (t.hi - self.base) as usize
+        }
     }
 
     fn measure(mut self)
@@ -145,7 +155,11 @@ impl Layout {
                 self.hard.push(breaks)
                 continue
             }
-            if flags & COMMENT != 0 { for c in comments(within(self.text, self.gap_place(i))).all { total += c.text.char_count() + 1 } }
+            if flags & COMMENT != 0 {
+                for c in comments(within(self.text, self.gap_place(i))).all {
+                    total += c.text.char_count() + 1
+                }
+            }
             if flags & SPACE != 0 { total += 1 }
             if flags & HARD != 0 { breaks += 1 }
             self.hard.push(breaks)
@@ -198,18 +212,37 @@ impl Layout {
         let (s, e) = (g.start, g.end)
         let column = self.column()
         let hard = self.hard[2 * e] != self.hard[2 * s + 1]
-        let alone = g.form == Braces && self.plan.flags[s] & BODY != 0 && column == self.indent * INDENT && e > s + 2
-        if !hard && !alone && g.form != Stacked && self.fits(column + self.across(s, e) + self.rest_of_line(e)) { return (Joined, true) }
+        let alone = g.form == Braces &&
+            self.plan.flags[s] & BODY != 0 &&
+            column == self.indent * INDENT &&
+            e > s + 2
+        if !hard &&
+            !alone &&
+            g.form != Stacked &&
+            self.fits(column + self.across(s, e) + self.rest_of_line(e))
+        {
+            return (Joined, true)
+        }
         let joined = match g.form {
             Items if g.last == NEVER => !(s + 1..e).any(|i| self.plan.flags[i] & HARD != 0)
-            Items if g.moves && self.hard[2 * e - 2] == self.hard[2 * g.last + 1] && self.fits((self.indent + 1) * INDENT + self.across(g.last, e - 1)) => false
-            Items => g.hugs && self.hard[2 * g.last + 1] == self.hard[2 * s + 1] && self.hard[2 * e - 1] == self.hard[2 * e - 2] && self.reaches(column, s, g.last, e)
+            Items if g.moves &&
+                self.hard[2 * e - 2] == self.hard[2 * g.last + 1] &&
+                self.fits((self.indent + 1) * INDENT + self.across(g.last, e - 1)) => false
+            Items => g.hugs &&
+                self.hard[2 * g.last + 1] == self.hard[2 * s + 1] &&
+                self.hard[2 * e - 1] == self.hard[2 * e - 2] &&
+                self.reaches(column, s, g.last, e)
             Operators | Chain => {
-                if self.hard[2 * g.first] != self.hard[2 * s + 1] || !self.fits(column + self.across(s, g.first)) { return (Postponed, false) }
+                if self.hard[2 * g.first] != self.hard[2 * s + 1] ||
+                    !self.fits(column + self.across(s, g.first))
+                {
+                    return (Postponed, false)
+                }
                 self.hugs_last(g, s, column)
             }
             Value => {
-                let moved = (self.indent + 1) * INDENT + self.across(s + 1, e) + self.rest_of_line(e)
+                let moved =
+                    (self.indent + 1) * INDENT + self.across(s + 1, e) + self.rest_of_line(e)
                 let tall = self.hard[2 * e] != self.hard[2 * s + 2]
                 g.hugs || (tall || !self.fits(moved)) && self.reaches(column, s, s + 1, e)
             }
@@ -222,8 +255,11 @@ impl Layout {
     }
     fn hugs_last(self, g: Group, from: usize, column: usize) -> bool {
         if !g.hugs || self.hard[2 * g.last + 1] != self.hard[2 * from + 1] { return false }
-        let moved = (self.indent + 1) * INDENT + self.across(g.last, g.end) + self.rest_of_line(g.end)
-        let wanted = g.form == Chain || self.hard[2 * g.end] != self.hard[2 * g.last + 1] || !self.fits(moved)
+        let moved =
+            (self.indent + 1) * INDENT + self.across(g.last, g.end) + self.rest_of_line(g.end)
+        let wanted = g.form == Chain ||
+            self.hard[2 * g.end] != self.hard[2 * g.last + 1] ||
+            !self.fits(moved)
         wanted && self.reaches(column, from, g.last, g.end)
     }
     fn settle(mut self, i: usize) {
@@ -231,14 +267,17 @@ impl Layout {
         if self.mode[id] != Postponed { return }
         let g = self.plan.groups[id]
         let column = self.column() + self.space(i)
-        let rest = self.hard[2 * g.end] == self.hard[2 * i] && self.fits(column + self.across(i, g.end) + self.rest_of_line(g.end))
+        let rest = self.hard[2 * g.end] == self.hard[2 * i] &&
+            self.fits(column + self.across(i, g.end) + self.rest_of_line(g.end))
         self.mode[id] = if rest || self.hugs_last(g, i, column) { Joined } else { Broken }
     }
     fn stays_open(self, end: usize) -> bool {
         let i = self.next_break(end)
         let owner = if i < self.tokens.len { self.plan.owner[i] } else { NONE }
         let form = self.plan.groups[owner].form
-        (form == Operators || form == Chain) && (self.mode[owner] == Broken || self.mode[owner] == Postponed) && self.indents[owner] == self.indent
+        (form == Operators || form == Chain) &&
+            (self.mode[owner] == Broken || self.mode[owner] == Postponed) &&
+            self.indents[owner] == self.indent
     }
 
     fn open_groups(mut self, i: usize) {
@@ -247,7 +286,9 @@ impl Layout {
             let g = self.plan.groups[id]
             let (mode, whole) = self.decide(g)
             self.mode[id] = mode
-            let nested = self.scopes[self.scopes.len - 1].open != LBrace && g.form is Operators | Chain | Fill && self.stays_open(g.end)
+            let nested = self.scopes[self.scopes.len - 1].open != LBrace &&
+                g.form is Operators | Chain | Fill &&
+                self.stays_open(g.end)
             self.indents[id] = if nested { self.indent + 1 } else { self.indent }
             if whole {
                 self.joined_until = g.end
@@ -265,7 +306,8 @@ impl Layout {
         let g = self.plan.groups[owner]
         match g.form {
             Head => self.indent > self.indents[owner]
-            Fill if self.tokens[g.start].kind.is_open() && (i == g.start + 1 || i + 1 == g.end) => true
+            Fill if self.tokens[g.start].kind.is_open() && (i == g.start + 1 || i + 1 == g.end) =>
+                true
             Fill if g.hugs && self.rows_fit(g) => flags & ROW != 0
             Fill => self.column() + self.space(i) + self.across(i, self.next[i + 1]) > self.limit
             _ => true
@@ -275,7 +317,11 @@ impl Layout {
         var start = g.start + 1
         for i in g.start + 2..g.end {
             if i + 1 == g.end || self.plan.flags[i] & ROW != 0 {
-                if self.scopes[self.scopes.len - 1].inside * INDENT + self.across(start, i) > self.limit { return false }
+                if self.scopes[self.scopes.len - 1].inside * INDENT + self.across(start, i) >
+                    self.limit
+                {
+                    return false
+                }
                 start = i
             }
         }
@@ -290,12 +336,21 @@ impl Layout {
         let flags = self.plan.flags[i]
         if owner == NONE {
             let statement = scope.open == LBrace
-            if flags & QUOTED == 0 { return if statement && t.kind != Eof { scope.inside + 1 } else { scope.inside } }
+            if flags & QUOTED == 0 {
+                return if statement && t.kind != Eof { scope.inside + 1 } else { scope.inside }
+            }
             let previous = self.tokens[i - 1].kind
             let next = self.tokens[i + 1]
-            let continued = statement && (continues_line(t.kind) || t.kind == Minus && (next.spaced || next.first_on_line) || awaits_more(previous))
+            let continued = statement &&
+                (continues_line(t.kind) ||
+                    t.kind == Minus && (next.spaced || next.first_on_line) ||
+                    awaits_more(previous))
             let clause = is_clause(t.kind) || t.kind == KwInvariant || t.kind == KwDecreases
-            return if !previous.is_open() && (continued || clause) { scope.inside + 1 } else { scope.inside }
+            return if !previous.is_open() && (continued || clause) {
+                scope.inside + 1
+            } else {
+                scope.inside
+            }
         }
         let base = self.indents[owner]
         let g = self.plan.groups[owner]
@@ -360,7 +415,8 @@ impl Layout {
     }
 
     fn is_import(self, i: usize) -> bool {
-        self.tokens[i].kind == KwUse || self.tokens[i].kind == KwPub && self.tokens[i + 1].kind == KwUse
+        self.tokens[i].kind == KwUse ||
+            self.tokens[i].kind == KwPub && self.tokens[i + 1].kind == KwUse
     }
     fn is_tall(self, i: usize) -> bool {
         var end = i + 1
@@ -369,7 +425,11 @@ impl Layout {
     }
     fn parts(self, i: usize, item_line: usize, after_import: bool) -> bool {
         let import = self.is_import(i)
-        if after_import || import { after_import != import } else { self.line > item_line || self.is_tall(i) }
+        if after_import || import {
+            after_import != import
+        } else {
+            self.line > item_line || self.is_tall(i)
+        }
     }
 
     fn gap(mut self, i: usize, apart: bool)
@@ -382,24 +442,40 @@ impl Layout {
         let target = if breaks { self.target(i) } else { self.indent }
         let opened = i > 0 && self.tokens[i - 1].kind.is_open()
         let owner = self.plan.owner[i]
-        let lines = i == 0 || last || flags & QUOTED != 0 || owner != NONE && self.plan.groups[owner].form is Braces | Branches | Root
+        let lines = i == 0 ||
+            last ||
+            flags & QUOTED != 0 ||
+            owner != NONE && self.plan.groups[owner].form is Braces | Branches | Root
         let blank = flags & BLANK != 0 && lines
         let text = self.text
-        let found = comments(if flags & COMMENT != 0 { within(text, self.gap_place(i)) } else { "" }).all
+        let found =
+            comments(if flags & COMMENT != 0 { within(text, self.gap_place(i)) } else { "" }).all
         var wanted = apart && !blank && !found.iter().any(|c| c.blank_before)
         for k in 0..found.len {
             let c = found[k]
-            let inside = if t.kind.is_close() { self.scopes[self.scopes.len - 1].inside } else { target }
+            let inside = if t.kind.is_close() {
+                self.scopes[self.scopes.len - 1].inside
+            } else {
+                target
+            }
             let parted = c.own_line && wanted
             if c.own_line { wanted = false }
             self.comment(c, inside, (c.blank_before && lines || parted) && !(k == 0 && opened))
         }
         if last { return }
         if breaks {
-            if self.out.len > 0 { self.new_line((blank || wanted) && !t.kind.is_close() && !(opened && found.is_empty())) }
+            if self.out.len > 0 {
+                self.new_line(
+                    (blank || wanted) && !t.kind.is_close() && !(opened && found.is_empty())
+                )
+            }
             self.indent = target
             self.pad(target * INDENT)
-        } else if if found.is_empty() { flags & SPACE != 0 } else { !(t.kind is Comma | Semi | RParen | RBracket) } {
+        } else if if found.is_empty() {
+            flags & SPACE != 0
+        } else {
+            !(t.kind is Comma | Semi | RParen | RBracket)
+        } {
             self.out.push(' ')
         }
     }
@@ -410,8 +486,16 @@ impl Layout {
             if self.out.len > 0 { self.new_line(blank) }
             self.pad(indent * INDENT)
         } else {
-            if c.is_line() { self.trailing.push(Trailing { line: self.line, at: self.out.len, column: self.column() }) }
-            if c.is_line() || !self.out.ends_with("(") && !self.out.ends_with("[") { self.out.push(' ') }
+            if c.is_line() {
+                self.trailing.push(Trailing {
+                    line: self.line,
+                    at: self.out.len,
+                    column: self.column()
+                })
+            }
+            if c.is_line() || !self.out.ends_with("(") && !self.out.ends_with("[") {
+                self.out.push(' ')
+            }
         }
         self.copy(c.text)
     }
@@ -472,7 +556,9 @@ impl Layout {
                 let end = gap.find('\n') else { gap.len }
                 let line = gap[..end]
                 let is_last = line.len == gap.len
-                if line.contains('/') || is_last && i != close { least = min(least, columns(line[..line.len - line.trim_start().len])) }
+                if line.contains('/') || is_last && i != close {
+                    least = min(least, columns(line[..line.len - line.trim_start().len]))
+                }
             }
         }
         if least == usize.MAX { 0 } else { least }
@@ -488,7 +574,9 @@ impl Layout {
         while i < self.trailing.len {
             var end = i + 1
             var column = self.trailing[i].column
-            while end < self.trailing.len && self.trailing[end].line == self.trailing[end - 1].line + 1 {
+            while end < self.trailing.len &&
+                self.trailing[end].line == self.trailing[end - 1].line + 1
+            {
                 column = max(column, self.trailing[end].column)
                 end += 1
             }

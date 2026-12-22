@@ -5,7 +5,10 @@ use symbol.{ANY, EMPTY, LAW, LINEAR, Names, SELF_VALUE, TEST}
 use syntax.exprs
 use syntax.patterns
 use syntax.types
-use syntax.ast.{Ast, Attribute, ExprId, Field, Flavor, Function, GenericParam, Generics, Item, ItemId, ItemKind, Name, Param, TypeId, UseTree, Variant, Where}
+use syntax.ast.{
+    Ast, Attribute, ExprId, Field, Flavor, Function, GenericParam, Generics, Item, ItemId, ItemKind,
+    Name, Param, TypeId, UseTree, Variant, Where
+}
 use syntax.lexer.{Lexed, lex}
 use syntax.parser.{Context, Parser, Syntax}
 use syntax.token.{Kind, Token, TokenRange}
@@ -103,7 +106,9 @@ impl Parser {
             Ident => {
                 if t.name() == LINEAR { return self.token_at(i + 1).kind == KwStruct }
                 if t.name() == TEST { return self.token_at(i + 1).kind == Str }
-                t.name() == LAW && self.token_at(i + 1).kind == Ident && self.token_at(i + 2).kind == LBrace
+                t.name() == LAW &&
+                    self.token_at(i + 1).kind == Ident &&
+                    self.token_at(i + 2).kind == LBrace
             }
             _ => false
         }
@@ -120,7 +125,14 @@ impl Parser {
         let is_pub = self.eat(KwPub)
         let (name, kind) = self.item_kind(start)?
         self.depth -= 1
-        self.ast.items.push(Item { kind, name, span: self.from(start), is_pub, attributes, tokens: TokenRange { start: first, end: self.i as u32 } })
+        self.ast.items.push(Item {
+            kind,
+            name,
+            span: self.from(start),
+            is_pub,
+            attributes,
+            tokens: TokenRange { start: first, end: self.i as u32 }
+        })
     }
     fn attributes(mut self) -> List<Attribute>
         needs Alloc, Names, Report
@@ -201,7 +213,10 @@ impl Parser {
                     subject = self.type_node()?
                 }
                 self.wheres(mut generics)?
-                (Name { symbol: EMPTY, span: start }, Impl { generics, implemented, subject, items: self.item_block()? })
+                (
+                    Name { symbol: EMPTY, span: start },
+                    Impl { generics, implemented, subject, items: self.item_block()? }
+                )
             }
             KwUse => {
                 self.bump()
@@ -274,7 +289,12 @@ impl Parser {
             path.push(self.ident()?)
         }
         let alias = if !braced && self.eat(KwAs) { self.ident()? } else { path[path.len - 1] }
-        UseTree { path: self.ast.names.add(path), alias, children: self.ast.uses.add(children), braced }
+        UseTree {
+            path: self.ast.names.add(path),
+            alias,
+            children: self.ast.uses.add(children),
+            braced
+        }
     }
 
     fn structure(mut self, linear: bool) -> (Name, ItemKind)
@@ -318,7 +338,12 @@ impl Parser {
             let span = p.cur.span()
             let declared = p.type_node()?
             let symbol = Names.intern("{p.fields.len - from}")
-            p.fields.push(Field { name: Name { symbol, span }, declared, default: ExprId.none(), attributes: List.empty() })
+            p.fields.push(Field {
+                name: Name { symbol, span },
+                declared,
+                default: ExprId.none(),
+                attributes: List.empty()
+            })
         })?
         self.ast.fields.commit(mut self.fields, from)
     }
@@ -358,7 +383,11 @@ impl Parser {
             if self.eat(KwConst) {
                 let name = self.ident()?
                 self.expect_token(Colon)?
-                params.push(GenericParam { name, bounds: List.empty(), const_type: self.type_node()? })
+                params.push(GenericParam {
+                    name,
+                    bounds: List.empty(),
+                    const_type: self.type_node()?
+                })
             } else {
                 let name = self.ident()?
                 let bounds = if self.eat(Colon) { self.bounds()? } else { List.empty() }
@@ -401,7 +430,17 @@ impl Parser {
     {
         self.expect_token(if flavor == Macro { KwMacro } else { KwFn })?
         let name = self.member_name()?
-        var f = Function { flavor, generics: self.generics()?, params: self.parameters()?, result: TypeId.none(), services: List.empty(), errors: List.empty(), conditions: List.empty(), promises: List.empty(), body: ExprId.none() }
+        var f = Function {
+            flavor,
+            generics: self.generics()?,
+            params: self.parameters()?,
+            result: TypeId.none(),
+            services: List.empty(),
+            errors: List.empty(),
+            conditions: List.empty(),
+            promises: List.empty(),
+            body: ExprId.none()
+        }
         if self.eat(Arrow) { f.result = self.type_node()? }
         var conditions: Vec<ExprId> = []
         var promises: Vec<ExprId> = []
@@ -470,7 +509,12 @@ impl Parser {
             loop {
                 let name = self.ident()?
                 self.expect_token(Colon)?
-                params.push(Param { name, mode: Read, declared: self.type_node()?, default: ExprId.none() })
+                params.push(Param {
+                    name,
+                    mode: Read,
+                    declared: self.type_node()?,
+                    default: ExprId.none()
+                })
                 if !self.eat(Comma) { break }
             }
         }

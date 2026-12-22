@@ -1,5 +1,7 @@
-struct Point { x: f64
-    y: f64 }
+struct Point {
+    x: f64
+    y: f64
+}
 
 enum Shape {
     Circle { at: Point, r: f64 }
@@ -37,8 +39,10 @@ enum ParseError {
     End
 }
 
-struct Cursor { text: str
-    at: usize }
+struct Cursor {
+    text: str
+    at: usize
+}
 
 fn skip_spaces(mut c: Cursor) {
     while c.at < c.text.len && c.text[c.at] == b' ' { c.at += 1 }

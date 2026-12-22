@@ -61,7 +61,9 @@ fn main()
                 })
             }
         }
-        if try outer(k) is Err(From(t, n)) && (t.len != n || !t.starts_with("name {k} of")) { Out.println("wrong {k}") }
+        if try outer(k) is Err(From(t, n)) && (t.len != n || !t.starts_with("name {k} of")) {
+            Out.println("wrong {k}")
+        }
     }
     var total = 0i64
     for e in kept {

@@ -20,7 +20,9 @@ impl Names for Numbers {
 }
 
 impl Titles for Numbers {
-    fn title(self, i: usize) -> str { if self.second == i { "second number" } else { "other number" } }
+    fn title(self, i: usize) -> str {
+        if self.second == i { "second number" } else { "other number" }
+    }
 }
 
 impl Names for Texts {
@@ -38,7 +40,9 @@ fn show()
         Out.println("{Titles.title(0)} {Names.name(0)}")
         Io.each((0..2usize).iter(), 1, |i| { Out.println("{i} {Titles.title(i)}") }) else {}
         Io.each((0..2usize).iter(), 1, |i| {
-            Io.each((0..2usize).iter(), 1, |j| { Out.println("{i} {j} {Titles.title(j)} {Names.name(i)}") }) else {}
+            Io.each((0..2usize).iter(), 1, |j| {
+                Out.println("{i} {j} {Titles.title(j)} {Names.name(i)}")
+            }) else {}
         }) else {}
     })
     Io.wait(move task)

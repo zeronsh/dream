@@ -2,4 +2,9 @@ trait Show { fn name(self) -> str { "x" } }
 struct A { s: String }
 impl Show for A { fn name(self) -> str { self.s } }
 fn get<T: Show>(move x: T) -> str { x.name() }
-fn main() needs Out, Alloc { Out.println(get(move A { s: "abc".to_string() })) }
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println(get(move A { s: "abc".to_string() }))
+}

@@ -1,20 +1,21 @@
 @derive(Display, Debug)
 enum LoadError {
-    @display("cannot open {path}: error {code:>4}")
-    Open { path: str, code: i32 }
-    @display("bad byte {0:02x} after {1.len} bytes")
-    Byte(u8, str)
+    @display("cannot open {path}: error {code:>4}") Open { path: str, code: i32 }
+    @display("bad byte {0:02x} after {1.len} bytes") Byte(u8, str)
     Parse(ParseError)
     TimedOut
 }
+
 @derive(Display, Debug)
 @display("line {line + 1}: {message}")
 struct ParseError {
     line: u32
     message: String
 }
+
 @derive(Display)
 struct Meters { value: f64 }
+
 @derive(Display)
 @display("\{literal\}")
 struct Nothing {}

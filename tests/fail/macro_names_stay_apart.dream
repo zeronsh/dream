@@ -1,5 +1,7 @@
-macro conceals(input: Tokens) -> Code { quote { let hidden = 1
- $input } }
+macro conceals(input: Tokens) -> Code {
+    quote { let hidden = 1
+        $input }
+}
 
 macro reaches(input: Tokens) -> Code { quote { outer + 1 } }
 

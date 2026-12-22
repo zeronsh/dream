@@ -121,6 +121,7 @@ fn half(n: usize) -> usize
 {
     n / 2
 }
+
 fn next(n: usize) -> usize
     ensures result != n
 {

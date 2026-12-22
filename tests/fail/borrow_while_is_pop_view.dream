@@ -1,4 +1,6 @@
-fn main() needs Out, Alloc {
+fn main()
+    needs Out, Alloc
+{
     var v: Vec<String> = ["a".to_string(), "b".to_string()]
     while v.last() is Some(s) {
         v.pop()

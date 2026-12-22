@@ -2,7 +2,10 @@ use arena.List
 use diag.{Diag, Report}
 use source.Span
 use symbol.{EMPTY, EXPECT, BY, F32, F64, Names, Symbol}
-use syntax.ast.{Arg, Arm, BinaryOp, ClosureParam, Expr, ExprId, ExprKind, FieldValue, GenericArg, LoopSpec, Name, Path, Piece, Segment, Statement, StatementKind, TypeId}
+use syntax.ast.{
+    Arg, Arm, BinaryOp, ClosureParam, Expr, ExprId, ExprKind, FieldValue, GenericArg, LoopSpec,
+    Name, Path, Piece, Segment, Statement, StatementKind, TypeId
+}
 use syntax.parser.{Parser, Syntax, is_type_name}
 use syntax.token.{KINDS, Kind, Token}
 
@@ -21,14 +24,36 @@ struct Operator {
 fn operators() -> [Operator; KINDS] {
     var table = [Operator { op: Add, precedence: 0, joins: false }; KINDS]
     let all: [(Kind, BinaryOp, u8)] = [
-        (KwImplies, Implies, IMPLIES), (PipePipe, Or, 2), (AmpAmp, And, 3),
-        (EqEq, Equal, COMPARE), (Ne, Unequal, COMPARE), (Lt, Less, COMPARE), (Le, LessEqual, COMPARE), (Gt, Greater, COMPARE), (Ge, GreaterEqual, COMPARE),
-        (Pipe, BitOr, 6), (Caret, BitXor, 7), (Amp, BitAnd, 8),
-        (Shl, ShiftLeft, 9), (Shr, ShiftRight, 9), (ShlW, WrapShiftLeft, 9), (ShrW, WrapShiftRight, 9),
-        (Plus, Add, 10), (Minus, Subtract, 10), (PlusW, WrapAdd, 10), (MinusW, WrapSubtract, 10), (PlusS, ClampAdd, 10), (MinusS, ClampSubtract, 10),
-        (Star, Multiply, 11), (Slash, Divide, 11), (Percent, Remainder, 11), (StarW, WrapMultiply, 11)
+        (KwImplies, Implies, IMPLIES),
+        (PipePipe, Or, 2),
+        (AmpAmp, And, 3),
+        (EqEq, Equal, COMPARE),
+        (Ne, Unequal, COMPARE),
+        (Lt, Less, COMPARE),
+        (Le, LessEqual, COMPARE),
+        (Gt, Greater, COMPARE),
+        (Ge, GreaterEqual, COMPARE),
+        (Pipe, BitOr, 6),
+        (Caret, BitXor, 7),
+        (Amp, BitAnd, 8),
+        (Shl, ShiftLeft, 9),
+        (Shr, ShiftRight, 9),
+        (ShlW, WrapShiftLeft, 9),
+        (ShrW, WrapShiftRight, 9),
+        (Plus, Add, 10),
+        (Minus, Subtract, 10),
+        (PlusW, WrapAdd, 10),
+        (MinusW, WrapSubtract, 10),
+        (PlusS, ClampAdd, 10),
+        (MinusS, ClampSubtract, 10),
+        (Star, Multiply, 11),
+        (Slash, Divide, 11),
+        (Percent, Remainder, 11),
+        (StarW, WrapMultiply, 11)
     ]
-    for (kind, op, precedence) in all { table[kind.code()] = Operator { op, precedence, joins: true } }
+    for (kind, op, precedence) in all {
+        table[kind.code()] = Operator { op, precedence, joins: true }
+    }
     let others: [(Kind, u8)] = [(KwAs, CAST), (KwIs, COMPARE), (DotDot, RANGE), (DotDotEq, RANGE)]
     for (kind, precedence) in others { table[kind.code()].precedence = precedence }
     table
@@ -98,7 +123,13 @@ impl Parser {
         let op = assignment(kind)
         if kind != Eq && op is None { return place }
         if self.cx.head {
-            self.report(Diag.error(18, self.cur.span(), "assignment is not allowed in a condition".to_string()).note("write `==` to compare".to_string()))
+            self.report(
+                Diag.error(
+                    18,
+                    self.cur.span(),
+                    "assignment is not allowed in a condition".to_string()
+                ).note("write `==` to compare".to_string())
+            )
             fail Syntax
         }
         self.bump()
@@ -152,7 +183,14 @@ impl Parser {
             let t = self.cur
             let found = OPERATORS[t.kind.code()]
             if found.precedence < floor { break }
-            if self.line_break() && (t.kind == Pipe || t.kind == DotDot || t.kind == DotDotEq || t.kind == Minus && !self.nth(1).spaced) { break }
+            if self.line_break() &&
+                (t.kind == Pipe ||
+                    t.kind == DotDot ||
+                    t.kind == DotDotEq ||
+                    t.kind == Minus && !self.nth(1).spaced)
+            {
+                break
+            }
             self.bump()
             let kind: ExprKind = match t.kind {
                 KwAs => Cast(left, self.type_node()?)
@@ -162,13 +200,21 @@ impl Parser {
                     Range { low: left, high, inclusive: t.kind == DotDotEq }
                 }
                 _ => {
-                    let right = self.binary(if found.op == Implies { IMPLIES } else { found.precedence + 1 })?
+                    let right = self.binary(
+                        if found.op == Implies { IMPLIES } else { found.precedence + 1 }
+                    )?
                     Binary(found.op, left, right)
                 }
             }
             left = self.add_expr(kind, start)
-            if found.precedence == COMPARE && OPERATORS[self.cur.kind.code()].precedence == COMPARE {
-                self.wrong(12, self.cur.span(), "comparisons cannot be chained; join them with `&&`")?
+            if found.precedence == COMPARE &&
+                OPERATORS[self.cur.kind.code()].precedence == COMPARE
+            {
+                self.wrong(
+                    12,
+                    self.cur.span(),
+                    "comparisons cannot be chained; join them with `&&`"
+                )?
             }
         }
         self.depth -= 1
@@ -184,7 +230,9 @@ impl Parser {
             _ => false
         }
         if !open { return self.binary(RANGE + 1)? }
-        if inclusive { self.report(Diag.error(19, self.prev, "`..=` needs an upper end".to_string())) }
+        if inclusive {
+            self.report(Diag.error(19, self.prev, "`..=` needs an upper end".to_string()))
+        }
         ExprId.none()
     }
 
@@ -207,17 +255,24 @@ impl Parser {
         let mark = self.cur.kind
         self.bump()
         if mark == KwTry && self.at(LBrace) {
-            self.report(Diag.error(28, start, "there is no `try` block: an error is handled at the call that can fail"))
+            self.report(Diag.error(
+                28,
+                start,
+                "there is no `try` block: an error is handled at the call that can fail"
+            ))
         }
         let e = self.unary()?
         self.depth -= 1
-        self.add_expr(match mark {
-            Minus => Unary(Negate, e)
-            Bang => Unary(Not, e)
-            Tilde => Unary(Invert, e)
-            KwTry => ToResult(e)
-            _ => Comptime(e)
-        }, start)
+        self.add_expr(
+            match mark {
+                Minus => Unary(Negate, e)
+                Bang => Unary(Not, e)
+                Tilde => Unary(Invert, e)
+                KwTry => ToResult(e)
+                _ => Comptime(e)
+            },
+            start
+        )
     }
 
     fn postfix(mut self) -> ExprId
@@ -262,7 +317,11 @@ impl Parser {
         fails Syntax
     {
         let name = self.member_name()?
-        let type_args = if self.at(Lt) && self.generic_args_ahead() { self.generic_arguments()? } else { List.empty() }
+        let type_args = if self.at(Lt) && self.generic_args_ahead() {
+            self.generic_arguments()?
+        } else {
+            List.empty()
+        }
         if self.at(LBrace) && !self.cx.head && !self.line_break() && is_type_name(name.symbol) {
             let path = self.expr_to_path(e, name, type_args)?
             return self.struct_literal(path, start)?
@@ -315,7 +374,10 @@ impl Parser {
 
     @inline
     fn trailing_ahead(self) -> bool {
-        (self.at(LBrace) || self.at(Pipe) || self.at(PipePipe)) && !self.cx.head && !self.line_break() && self.trailing_block_ahead()
+        (self.at(LBrace) || self.at(Pipe) || self.at(PipePipe)) &&
+            !self.cx.head &&
+            !self.line_break() &&
+            self.trailing_block_ahead()
     }
     fn trailing_block_ahead(self) -> bool {
         if self.at(LBrace) { return true }
@@ -324,7 +386,9 @@ impl Parser {
         while i < self.end {
             let t = self.toks[i]
             match t.kind {
-                Pipe => return i + 1 < self.end && self.toks[i + 1].kind == LBrace && !self.toks[i + 1].first_on_line
+                Pipe => return i + 1 < self.end &&
+                    self.toks[i + 1].kind == LBrace &&
+                    !self.toks[i + 1].first_on_line
                 Ident | Comma | Colon | KwMut | KwMove | Lt | Gt | Dot | Question => i += 1
                 LParen | LBracket => i = t.closing() + 1
                 _ => return false
@@ -344,7 +408,11 @@ impl Parser {
                     name = p.ident()?
                     p.bump()
                 } else if p.next_kind() == Eq && p.at(Ident) {
-                    p.report(Diag.error(25, p.nth(1).span(), "an argument is named with a colon: `name: ..`"))
+                    p.report(Diag.error(
+                        25,
+                        p.nth(1).span(),
+                        "an argument is named with a colon: `name: ..`"
+                    ))
                     p.bump()
                     p.bump()
                 }
@@ -383,12 +451,18 @@ impl Parser {
     }
 
     pub fn macro_ahead(self) -> bool {
-        self.at(Ident) && self.next_kind() == Bang && !self.nth(1).spaced && self.nth(2).kind == LBrace
+        self.at(Ident) &&
+            self.next_kind() == Bang &&
+            !self.nth(1).spaced &&
+            self.nth(2).kind == LBrace
     }
     fn one_segment(mut self, name: Name) -> ExprKind
         needs Alloc
     {
-        Named(Path { segments: self.ast.segments.one(Segment { name, args: List.empty() }), span: name.span })
+        Named(Path {
+            segments: self.ast.segments.one(Segment { name, args: List.empty() }),
+            span: name.span
+        })
     }
     pub fn primary(mut self) -> ExprId
         needs Alloc, Names, Report
@@ -404,7 +478,9 @@ impl Parser {
                 return self.add_expr(MacroCall { path, tokens }, start)
             }
             let path = self.path(false)?
-            if self.at(LBrace) && !self.cx.head && !self.line_break() && is_type_name(t.name()) { return self.struct_literal(path, start)? }
+            if self.at(LBrace) && !self.cx.head && !self.line_break() && is_type_name(t.name()) {
+                return self.struct_literal(path, start)?
+            }
             return self.add_expr(Named(path), start)
         }
         let kind = match t.kind {
@@ -426,7 +502,9 @@ impl Parser {
             }
             KwMove => {
                 self.bump()
-                if self.at(LBrace) || self.at(Pipe) || self.at(PipePipe) { return self.closure(true, false)? }
+                if self.at(LBrace) || self.at(Pipe) || self.at(PipePipe) {
+                    return self.closure(true, false)?
+                }
                 Move(self.unary()?)
             }
             _ => {
@@ -479,7 +557,9 @@ impl Parser {
     {
         let from = self.exprs.len
         self.delimited(LParen, false, |mut p| p.exprs.push(p.expr()?))?
-        if self.exprs.len == from + 1 && !self.after_comma() { return Paren(self.exprs.pop().unwrap()) }
+        if self.exprs.len == from + 1 && !self.after_comma() {
+            return Paren(self.exprs.pop().unwrap())
+        }
         Tuple(self.ast.expr_lists.commit(mut self.exprs, from))
     }
     fn label(mut self) -> Name {
@@ -523,7 +603,9 @@ impl Parser {
                 if digit >= radix { break }
                 digits += 1
                 let next = value *% radix +% digit
-                if value > (u64.MAX - digit) / radix { self.wrong(14, t.span(), "this integer does not fit in 64 bits")? }
+                if value > (u64.MAX - digit) / radix {
+                    self.wrong(14, t.span(), "this integer does not fit in 64 bits")?
+                }
                 value = next
             }
             i += 1
@@ -532,8 +614,15 @@ impl Parser {
         if i == raw.len { return Int { value, suffix: EMPTY } }
         let suffix = text[i..]
         match suffix {
-            "i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize" => Int { value, suffix: Names.intern(suffix) }
-            _ => self.wrong(14, t.span(), "`{suffix}` is not an integer type; suffixes are `i32`, `u8` and so on")?
+            "i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize" => Int {
+                value,
+                suffix: Names.intern(suffix)
+            }
+            _ => self.wrong(
+                14,
+                t.span(),
+                "`{suffix}` is not an integer type; suffixes are `i32`, `u8` and so on"
+            )?
         }
     }
     fn float(mut self, t: Token) -> ExprKind
@@ -544,7 +633,9 @@ impl Parser {
         let end = raw.find('f') else { raw.len }
         let suffix = Names.intern(raw[end..])
         if suffix == F32 {
-            if raw[..end].to_f32() is Some(v) { return Float { bits: (v as f64).to_bits(), suffix } }
+            if raw[..end].to_f32() is Some(v) {
+                return Float { bits: (v as f64).to_bits(), suffix }
+            }
         }
         if suffix == EMPTY || suffix == F64 {
             if raw[..end].to_f64() is Some(v) { return Float { bits: v.to_bits(), suffix } }
@@ -561,7 +652,11 @@ impl Parser {
         loop {
             if self.at(StrMid) || self.at(StrTail) || self.at(FmtSpec) {
                 let before = self.prev
-                self.wrong(20, before, "empty `\{\}` in a string; name a value, or write `\\\{\\\}` for the characters")?
+                self.wrong(
+                    20,
+                    before,
+                    "empty `\{\}` in a string; name a value, or write `\\\{\\\}` for the characters"
+                )?
             }
             let saved = self.enter(false)
             let value = self.expr()?
@@ -573,7 +668,9 @@ impl Parser {
             }
             pieces.push(Value { value, spec })
             let t = self.cur
-            if t.kind != StrMid && t.kind != StrTail { self.unexpected("`\}` closing the interpolation")? }
+            if t.kind != StrMid && t.kind != StrTail {
+                self.unexpected("`\}` closing the interpolation")?
+            }
             self.bump()
             if t.name() != EMPTY { pieces.push(Text(t.name())) }
             if t.kind == StrTail { break }
@@ -593,7 +690,9 @@ impl Parser {
         })?
         if count.is_some() {
             let before = self.prev
-            if self.exprs.len != from + 1 { self.wrong(21, before, "`[value; count]` takes one value")? }
+            if self.exprs.len != from + 1 {
+                self.wrong(21, before, "`[value; count]` takes one value")?
+            }
             return Repeat(self.exprs.pop().unwrap(), count)
         }
         Array(self.ast.expr_lists.commit(mut self.exprs, from))
@@ -632,7 +731,9 @@ impl Parser {
         self.expect_token(KwIf)?
         let condition = self.head()?
         let then = self.block()?
-        if !self.eat(KwElse) { return self.add_expr(If { condition, then, otherwise: ExprId.none() }, start) }
+        if !self.eat(KwElse) {
+            return self.add_expr(If { condition, then, otherwise: ExprId.none() }, start)
+        }
         if !self.at(KwIf) {
             let otherwise = self.block()?
             return self.add_expr(If { condition, then, otherwise }, start)
@@ -640,7 +741,9 @@ impl Parser {
         var chain: Vec<Branch> = [Branch { start, condition, then }]
         var otherwise = ExprId.none()
         loop {
-            if chain.len >= MAX_ELSE_IF { self.wrong(16, self.cur.span(), "more than 4096 `else if` branches; use `match`")? }
+            if chain.len >= MAX_ELSE_IF {
+                self.wrong(16, self.cur.span(), "more than 4096 `else if` branches; use `match`")?
+            }
             let start = self.cur.span()
             self.expect_token(KwIf)?
             let condition = self.head()?
@@ -651,7 +754,10 @@ impl Parser {
                 break
             }
         }
-        while chain.pop() is Some(b) { otherwise = self.add_expr(If { condition: b.condition, then: b.then, otherwise }, b.start) }
+        while chain.pop() is Some(b) {
+            otherwise =
+                self.add_expr(If { condition: b.condition, then: b.then, otherwise }, b.start)
+        }
         otherwise
     }
     fn match_expr(mut self) -> ExprKind
@@ -681,7 +787,9 @@ impl Parser {
         needs Alloc, Names, Report
         fails Syntax
     {
-        if self.eat(KwLoop) { return Loop { label, specs: self.loop_specs()?, body: self.block()? } }
+        if self.eat(KwLoop) {
+            return Loop { label, specs: self.loop_specs()?, body: self.block()? }
+        }
         if self.eat(KwWhile) {
             let condition = self.head()?
             let specs = self.loop_specs()?
@@ -734,7 +842,10 @@ impl Parser {
         let from = self.statements.len
         let ended = self.statements_until_brace()
         var tail = ExprId.none()
-        if !ended && self.statements.len > from && self.statements[self.statements.len - 1].kind is Do(e) {
+        if !ended &&
+            self.statements.len > from &&
+            self.statements[self.statements.len - 1].kind is Do(e)
+        {
             tail = e
             self.statements.pop()
         }
@@ -796,7 +907,11 @@ impl Parser {
             KwAssert => {
                 self.bump()
                 if self.at(Bang) && !self.cur.spaced && self.next_kind() == LParen {
-                    self.report(Diag.error(27, start.to(self.cur.span()), "`assert` is a statement: `assert x > 0`"))
+                    self.report(Diag.error(
+                        27,
+                        start.to(self.cur.span()),
+                        "`assert` is a statement: `assert x > 0`"
+                    ))
                     self.bump()
                 }
                 let condition = self.expr()?
@@ -846,7 +961,11 @@ impl Parser {
         let mutable = self.at(KwVar)
         self.bump()
         if self.at(KwMut) {
-            self.report(Diag.error(24, start.to(self.cur.span()), "a variable that changes is declared with `var`"))
+            self.report(Diag.error(
+                24,
+                start.to(self.cur.span()),
+                "a variable that changes is declared with `var`"
+            ))
             self.bump()
         }
         let pattern = self.pattern()?
@@ -885,7 +1004,8 @@ fn digit_value(b: u8) -> u64 {
 
 fn starts_simple(kind: Kind) -> bool {
     match kind {
-        Int | Float | KwTrue | KwFalse | Char | Byte | Str | ByteStr | Label | KwBreak | KwContinue | KwReturn | KwFail | KwYield | KwQuote | KwForall | KwExists => true
+        Int | Float | KwTrue | KwFalse | Char | Byte | Str | ByteStr | Label | KwBreak |
+            KwContinue | KwReturn | KwFail | KwYield | KwQuote | KwForall | KwExists => true
         _ => false
     }
 }

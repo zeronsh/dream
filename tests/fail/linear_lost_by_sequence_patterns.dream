@@ -7,6 +7,7 @@ fn first<T>(move both: [T; 2]) -> T {
     let [a, ..] = move both
     a
 }
+
 fn is_done<T>(move items: Iter<T>) -> bool { items is [] }
 
 fn tickets(n: u32) -> Iter<Ticket> { (0..n).iter().map(|i| Ticket { id: i }) }

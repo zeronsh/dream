@@ -38,7 +38,12 @@ fn show(v: Option<Outer>)
 fn main()
     needs Out
 {
-    let all: [Option<Outer>; 4] = [Some(Outer.Mixed("", Inner.Flag(1, false), '~')), Some(Outer.First), None, Some(Outer.Counted(("hello", 2783277954), 'A'))]
+    let all: [Option<Outer>; 4] = [
+        Some(Outer.Mixed("", Inner.Flag(1, false), '~')),
+        Some(Outer.First),
+        None,
+        Some(Outer.Counted(("hello", 2783277954), 'A'))
+    ]
     var last: Option<Outer> = Some(Outer.Mixed("", Inner.Flag(1, false), '~'))
     for x in all { last = x; show(last) }
 }

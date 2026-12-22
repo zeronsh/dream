@@ -1,9 +1,18 @@
-fn f(c: bool) needs Out {
+fn f(c: bool)
+    needs Out
+{
     var s: [i32] = []
     defer Out.println("{s:?}")
-    { let b = [1, 2, 3]
+    {
+        let b = [1, 2, 3]
         s = b[..]
         if c { return }
-        s = [] }
+        s = []
+    }
 }
-fn main() needs Out { f(true) }
+
+fn main()
+    needs Out
+{
+    f(true)
+}

@@ -1,7 +1,10 @@
 use std.alloc.Alloc
 use std.char.is_space_byte
 use std.hash.{Hash, Hasher}
-use std.intrinsics.{ptr_cmp_bytes, ptr_eq_bytes, simd_load, simd_mask, simd_shr, simd_shuffle_bytes, slice_from_raw, slice_ptr, str_bytes, str_from_bytes}
+use std.intrinsics.{
+    ptr_cmp_bytes, ptr_eq_bytes, simd_load, simd_mask, simd_shr, simd_shuffle_bytes, slice_from_raw,
+    slice_ptr, str_bytes, str_from_bytes
+}
 use std.num.Int
 use std.option.Option
 use std.simd.scan
@@ -45,7 +48,11 @@ impl Pattern for char {
         self.matches_in(text).first()
     }
     fn count_in(self, text: str) -> usize {
-        if self.is_ascii() { count_byte(str_bytes(text), self as u8) } else { self.matches_in(text).count() }
+        if self.is_ascii() {
+            count_byte(str_bytes(text), self as u8)
+        } else {
+            self.matches_in(text).count()
+        }
     }
     fn rfind_in(self, text: str) -> Option<(usize, usize)> {
         var end = text.len
@@ -103,7 +110,11 @@ impl Pattern for str {
         if text.len >= self.len && text[..self.len] == self { Some(self.len) } else { None }
     }
     fn suffix_len(self, text: str) -> Option<usize> {
-        if text.len >= self.len && text[text.len - self.len..] == self { Some(self.len) } else { None }
+        if text.len >= self.len && text[text.len - self.len..] == self {
+            Some(self.len)
+        } else {
+            None
+        }
     }
 }
 
@@ -383,7 +394,9 @@ impl str {
     pub fn eq_ignore_case(self, other: str) -> bool {
         if self.len != other.len { return false }
         for i in 0..self.len {
-            if (self[i] as char).to_ascii_lower() != (other[i] as char).to_ascii_lower() { return false }
+            if (self[i] as char).to_ascii_lower() != (other[i] as char).to_ascii_lower() {
+                return false
+            }
         }
         true
     }
@@ -494,11 +507,20 @@ pub fn decode_char(b: [u8], i: usize) -> (char, usize)
     } else if first >= 0xe0 && first < 0xf0 && left >= 3 {
         let (c1, c2) = (b[i + 1] as u32, b[i + 2] as u32)
         let x = (first & 15) << 12 | (c1 & 63) << 6 | c2 & 63
-        if c1 & 0xc0 == 0x80 && c2 & 0xc0 == 0x80 && x >= 0x800 && x >> 11 != 27 { return (x as char, 3) }
+        if c1 & 0xc0 == 0x80 && c2 & 0xc0 == 0x80 && x >= 0x800 && x >> 11 != 27 {
+            return (x as char, 3)
+        }
     } else if first >= 0xf0 && first < 0xf5 && left >= 4 {
         let (c1, c2, c3) = (b[i + 1] as u32, b[i + 2] as u32, b[i + 3] as u32)
         let x = (first & 7) << 18 | (c1 & 63) << 12 | (c2 & 63) << 6 | c3 & 63
-        if c1 & 0xc0 == 0x80 && c2 & 0xc0 == 0x80 && c3 & 0xc0 == 0x80 && x >= 0x10000 && x < 0x110000 { return (x as char, 4) }
+        if c1 & 0xc0 == 0x80 &&
+            c2 & 0xc0 == 0x80 &&
+            c3 & 0xc0 == 0x80 &&
+            x >= 0x10000 &&
+            x < 0x110000
+        {
+            return (x as char, 4)
+        }
     }
     (char.REPLACEMENT, 1)
 }
@@ -570,21 +592,60 @@ const ALWAYS: u8 = SHORT | LONG | TWO_TAILS
 const HIGH: u8 = ALWAYS | PAST_END | OVER_FOUR
 
 const LEAD_HIGH: [u8; 16] = [
-    LONG, LONG, LONG, LONG, LONG, LONG, LONG, LONG,
-    TWO_TAILS, TWO_TAILS, TWO_TAILS, TWO_TAILS,
-    SHORT | OVER_TWO, SHORT, SHORT | OVER_THREE | SURROGATE, SHORT | PAST_END | OVER_FOUR
+    LONG,
+    LONG,
+    LONG,
+    LONG,
+    LONG,
+    LONG,
+    LONG,
+    LONG,
+    TWO_TAILS,
+    TWO_TAILS,
+    TWO_TAILS,
+    TWO_TAILS,
+    SHORT | OVER_TWO,
+    SHORT,
+    SHORT | OVER_THREE | SURROGATE,
+    SHORT | PAST_END | OVER_FOUR
 ]
+
 const LEAD_LOW: [u8; 16] = [
-    ALWAYS | OVER_THREE | OVER_TWO | OVER_FOUR, ALWAYS | OVER_TWO, ALWAYS, ALWAYS,
-    ALWAYS | PAST_END, HIGH, HIGH, HIGH, HIGH, HIGH, HIGH, HIGH, HIGH, HIGH | SURROGATE, HIGH, HIGH
+    ALWAYS | OVER_THREE | OVER_TWO | OVER_FOUR,
+    ALWAYS | OVER_TWO,
+    ALWAYS,
+    ALWAYS,
+    ALWAYS | PAST_END,
+    HIGH,
+    HIGH,
+    HIGH,
+    HIGH,
+    HIGH,
+    HIGH,
+    HIGH,
+    HIGH,
+    HIGH | SURROGATE,
+    HIGH,
+    HIGH
 ]
+
 const NEXT_HIGH: [u8; 16] = [
-    SHORT, SHORT, SHORT, SHORT, SHORT, SHORT, SHORT, SHORT,
+    SHORT,
+    SHORT,
+    SHORT,
+    SHORT,
+    SHORT,
+    SHORT,
+    SHORT,
+    SHORT,
     LONG | OVER_TWO | TWO_TAILS | OVER_THREE | OVER_FOUR,
     LONG | OVER_TWO | TWO_TAILS | OVER_THREE | PAST_END,
     LONG | OVER_TWO | TWO_TAILS | SURROGATE | PAST_END,
     LONG | OVER_TWO | TWO_TAILS | SURROGATE | PAST_END,
-    SHORT, SHORT, SHORT, SHORT
+    SHORT,
+    SHORT,
+    SHORT,
+    SHORT
 ]
 
 @inline
@@ -601,17 +662,31 @@ fn check_utf8(b: [u8], from: usize) -> (usize, bool)
     ensures 3 <= result.0 && result.0 <= b.len
 {
     let p = slice_ptr(b)
-    let (lead_high, lead_low, next_high) = (both_halves(LEAD_HIGH), both_halves(LEAD_LOW), both_halves(NEXT_HIGH))
+    let (lead_high, lead_low, next_high) = (
+        both_halves(LEAD_HIGH),
+        both_halves(LEAD_LOW),
+        both_halves(NEXT_HIGH)
+    )
     let nibble: Simd<u8, 32> = Simd.splat(15)
-    let (third, fourth, top): (Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(0xdf), Simd.splat(0xef), Simd.splat(0x80))
+    let (third, fourth, top): (Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>) = (
+        Simd.splat(0xdf),
+        Simd.splat(0xef),
+        Simd.splat(0x80)
+    )
     var wrong: Simd<u8, 32> = Simd.splat(0)
     var i = from
     while b.len - i >= 32
         invariant 3 <= i && i <= b.len
     {
         let now = simd_load<u8, 32>(p.add(i))
-        let (one, two, three) = (simd_load<u8, 32>(p.add(i - 1)), simd_load<u8, 32>(p.add(i - 2)), simd_load<u8, 32>(p.add(i - 3)))
-        let pairs = simd_shuffle_bytes(lead_high, simd_shr(one, 4) & nibble) & simd_shuffle_bytes(lead_low, one & nibble) & simd_shuffle_bytes(next_high, simd_shr(now, 4) & nibble)
+        let (one, two, three) = (
+            simd_load<u8, 32>(p.add(i - 1)),
+            simd_load<u8, 32>(p.add(i - 2)),
+            simd_load<u8, 32>(p.add(i - 3))
+        )
+        let pairs = simd_shuffle_bytes(lead_high, simd_shr(one, 4) & nibble) &
+            simd_shuffle_bytes(lead_low, one & nibble) &
+            simd_shuffle_bytes(next_high, simd_shr(now, 4) & nibble)
         let tails = (two.lanes_gt(third) | three.lanes_gt(fourth)) & top
         wrong = wrong | (pairs ^ tails)
         i += 32
@@ -628,7 +703,8 @@ pub fn count_byte(b: [u8], wanted: u8) -> usize {
     while b.len - i >= 128
         invariant i <= b.len
     {
-        n +%= (hits(i) | hits(i + 32) << 32).count_ones() as usize +% (hits(i + 64) | hits(i + 96) << 32).count_ones() as usize
+        n +%= (hits(i) | hits(i + 32) << 32).count_ones() as usize +%
+            (hits(i + 64) | hits(i + 96) << 32).count_ones() as usize
         i += 128
     }
     while b.len - i >= 32
@@ -641,7 +717,15 @@ pub fn count_byte(b: [u8], wanted: u8) -> usize {
     n
 }
 
-impl Clone for str { @inline fn clone(self) -> str needs Alloc { self } }
+impl Clone for str {
+    @inline
+    fn clone(self) -> str
+        needs Alloc
+    {
+        self
+    }
+}
+
 impl Eq for str {
     @inline
     fn eq(self, other: str) -> bool {
@@ -651,7 +735,11 @@ impl Eq for str {
 
 impl Ord for str {
     fn cmp(self, other: str) -> Ordering {
-        let o = ptr_cmp_bytes(slice_ptr(self.bytes()), slice_ptr(other.bytes()), min(self.len, other.len))
+        let o = ptr_cmp_bytes(
+            slice_ptr(self.bytes()),
+            slice_ptr(other.bytes()),
+            min(self.len, other.len)
+        )
         if o < 0 { Less } else if o > 0 { Greater } else { self.len.cmp(other.len) }
     }
     @inline
@@ -708,11 +796,15 @@ test "lines and words" {
 
 test "search and trim" {
     let s = "hello world"
-    expect s.find('o') == Some(4) && s.rfind('o') == Some(7) && s.find("wor") == Some(6) && s.find('z') == None
+    expect s.find('o') == Some(4) &&
+        s.rfind('o') == Some(7) &&
+        s.find("wor") == Some(6) &&
+        s.find('z') == None
     expect s.starts_with("hell") && s.ends_with('d') && !s.contains("xyz") && s.count('l') == 3
     expect s.strip_prefix("hello ") == Some("world") && s.strip_suffix("x") == None
     expect "  x y \n".trim() == "x y"
-    expect "a=b=c".split_once('=') == Some(("a", "b=c")) && "a=b=c".rsplit_once('=') == Some(("a=b", "c"))
+    expect "a=b=c".split_once('=') == Some(("a", "b=c")) &&
+        "a=b=c".rsplit_once('=') == Some(("a=b", "c"))
     expect "aXbX".replace('X', "--") == "a--b--"
     expect ["a", "b", "c"].join(", ") == "a, b, c"
 }
@@ -730,7 +822,8 @@ test "chars" {
 test "integers from text" {
     expect "0".to_u8() == Some(0) && "255".to_u8() == Some(255) && "256".to_u8() == None
     expect "-128".to_i8() == Some(-128) && "-129".to_i8() == None && "+7".to_i32() == Some(7)
-    expect "18446744073709551615".to_u64() == Some(u64.MAX) && "18446744073709551616".to_u64() == None
+    expect "18446744073709551615".to_u64() == Some(u64.MAX) &&
+        "18446744073709551616".to_u64() == None
     expect "-9223372036854775808".to_i64() == Some(i64.MIN)
     expect "".to_i32() == None && "-".to_i32() == None && "1x".to_i32() == None
     expect "ff".to_int<u32>(16) == Some(255) && "-101".to_int<i8>(2) == Some(-5)
@@ -740,7 +833,8 @@ test "positions in malformed text" {
     let cut = "\u{e9}\n\u{e9}"[1..4]
     expect cut.len == 3 && cut.rfind('\n') == Some(1) && cut.rfind('\u{e9}') == None
     expect cut.find('\u{fffd}') == Some(0) && cut.count('\u{fffd}') == 2
-    expect cut.strip_prefix('\u{fffd}') == Some("\n\u{e9}"[..2]) && cut.strip_suffix('\u{fffd}') == Some("\u{e9}\n"[1..])
+    expect cut.strip_prefix('\u{fffd}') == Some("\n\u{e9}"[..2]) &&
+        cut.strip_suffix('\u{fffd}') == Some("\u{e9}\n"[1..])
     expect cut.char_indices_rev().map(|(i, _)| i).collect() == [2, 1, 0]
     var text = cut.to_string()
     text.pop()
@@ -748,18 +842,35 @@ test "positions in malformed text" {
 }
 
 test "more ways to split" {
-    expect "a/b/c".rsplit('/').collect() == ["c", "b", "a"] && "".rsplit('/').collect() == [""] && "/x".rsplit("/").collect() == ["x", ""]
+    expect "a/b/c".rsplit('/').collect() == ["c", "b", "a"] &&
+        "".rsplit('/').collect() == [""] &&
+        "/x".rsplit("/").collect() == ["x", ""]
     expect "key=value".split_at(3) == ("key", "=value") && "abc".split_at(3).1 == ""
-    expect "--a-b--".trim_matches(|c| c == '-') == "a-b" && "---".trim_matches(|c| c == '-') == "" && "x\u{e9}!".trim_matches(|c| c == '!') == "x\u{e9}"
-    expect "x\u{e9}y".is_boundary(1) && !"x\u{e9}y".is_boundary(2) && "x\u{e9}y".is_boundary(4) && !"x".is_boundary(2)
-    expect "\u{20ac}".to_char() == Some('\u{20ac}') && "ab".to_char() == None && "".to_char() == None && "true".to_bool() == Some(true)
+    expect "--a-b--".trim_matches(|c| c == '-') == "a-b" &&
+        "---".trim_matches(|c| c == '-') == "" &&
+        "x\u{e9}!".trim_matches(|c| c == '!') == "x\u{e9}"
+    expect "x\u{e9}y".is_boundary(1) &&
+        !"x\u{e9}y".is_boundary(2) &&
+        "x\u{e9}y".is_boundary(4) &&
+        !"x".is_boundary(2)
+    expect "\u{20ac}".to_char() == Some('\u{20ac}') &&
+        "ab".to_char() == None &&
+        "".to_char() == None &&
+        "true".to_bool() == Some(true)
 }
 
 test "validation looks at every sequence" {
     let mark = "é日😀x".bytes()
     for a in 0xc0..256usize {
         for b in 0x70..0xd0usize {
-            for tail in [[0x80u8, 0x80], [0xbf, 0xbf], [0x41, 0x80], [0x80, 0x41], [0x41, 0x41], [0xc3, 0xa9]] {
+            for tail in [
+                [0x80u8, 0x80],
+                [0xbf, 0xbf],
+                [0x41, 0x80],
+                [0x80, 0x41],
+                [0x41, 0x41],
+                [0xc3, 0xa9]
+            ] {
                 var text = [b'a'; 80]
                 let place = (a * 7 + b) % 76
                 text[place] = a as u8

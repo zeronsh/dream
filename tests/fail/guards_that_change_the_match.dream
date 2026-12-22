@@ -1,25 +1,34 @@
 fn number(k: usize) -> usize {
     var x = k
     match x {
-        n if ({ x = 1000000
-            k == 0 }) => n
+        n if ({
+            x = 1000000
+            k == 0
+        }) => n
         _ => 0
     }
 }
+
 fn elements(mut ys: [usize]) -> usize {
     match ys {
-        [i, ..] if ({ ys[0] = 1000000
-            true }) => i
+        [i, ..] if ({
+            ys[0] = 1000000
+            true
+        }) => i
         _ => 0
     }
 }
+
 fn views(mut ys: [usize]) -> usize {
     match (ys.len, ys) {
-        (_, [i, ..]) if ({ ys[0] = 1000000
-            true }) => i
+        (_, [i, ..]) if ({
+            ys[0] = 1000000
+            true
+        }) => i
         _ => 0
     }
 }
+
 fn main() {
     var ys = [1usize, 2]
     let n = number(1) + elements(mut ys) + views(mut ys)

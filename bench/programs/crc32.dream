@@ -17,8 +17,19 @@ fn crc32(data: [u8]) -> u32 {
     var c = 0xffff_ffffu32
     var at = 0usize
     while data.len - at >= 8 {
-        let a = c ^ (data[at] as u32 | (data[at + 1] as u32) << 8 | (data[at + 2] as u32) << 16 | (data[at + 3] as u32) << 24)
-        c = T[7][(a & 255) as usize] ^ T[6][(a >> 8 & 255) as usize] ^ T[5][(a >> 16 & 255) as usize] ^ T[4][(a >> 24) as usize] ^ T[3][data[at + 4] as usize] ^ T[2][data[at + 5] as usize] ^ T[1][data[at + 6] as usize] ^ T[0][data[at + 7] as usize]
+        let a = c ^
+            (data[at] as u32 |
+                (data[at + 1] as u32) << 8 |
+                (data[at + 2] as u32) << 16 |
+                (data[at + 3] as u32) << 24)
+        c = T[7][(a & 255) as usize] ^
+            T[6][(a >> 8 & 255) as usize] ^
+            T[5][(a >> 16 & 255) as usize] ^
+            T[4][(a >> 24) as usize] ^
+            T[3][data[at + 4] as usize] ^
+            T[2][data[at + 5] as usize] ^
+            T[1][data[at + 6] as usize] ^
+            T[0][data[at + 7] as usize]
         at += 8
     }
     for b in data[at..] { c = T[0][((c ^ b as u32) & 255) as usize] ^ c >> 8 }

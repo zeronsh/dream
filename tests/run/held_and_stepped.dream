@@ -82,7 +82,9 @@ fn reversed(xs: [i64], n: usize, step: usize) -> i64 {
 
 fn reversed_by_hand(xs: [i64], n: usize, step: usize) -> i64 {
     var total = 0
-    for i in 0..xs.len { if i >= n && (i - n) % step == 0 { total = total * 3 + xs[xs.len - 1 - i] } }
+    for i in 0..xs.len {
+        if i >= n && (i - n) % step == 0 { total = total * 3 + xs[xs.len - 1 - i] }
+    }
     total
 }
 
@@ -94,7 +96,9 @@ fn zipped(xs: [i64], ys: [i64], step: usize) -> i64 {
 
 fn zipped_by_hand(xs: [i64], ys: [i64], step: usize) -> i64 {
     var total = 0
-    for i in 0..xs.len { if i < ys.len && i % step == 0 { total = total * 3 + xs[i] * ys[ys.len - 1 - i] } }
+    for i in 0..xs.len {
+        if i < ys.len && i % step == 0 { total = total * 3 + xs[i] * ys[ys.len - 1 - i] }
+    }
     total
 }
 
@@ -106,7 +110,9 @@ fn chained(xs: [i64], ys: [i64], step: usize) -> i64 {
 
 fn chained_by_hand(xs: [i64], ys: [i64], step: usize) -> i64 {
     var total = 0
-    for i in 0..xs.len + ys.len { if i % step == 0 { total = total * 3 + if i < xs.len { xs[i] } else { ys[i - xs.len] } } }
+    for i in 0..xs.len + ys.len {
+        if i % step == 0 { total = total * 3 + if i < xs.len { xs[i] } else { ys[i - xs.len] } }
+    }
     total
 }
 
@@ -135,13 +141,17 @@ fn main()
             if every(part, step) != every_by_hand(part, step) { wrong += 1 }
             for m in 0..=xs.len {
                 if zipped(part, xs[m..], step) != zipped_by_hand(part, xs[m..], step) { wrong += 1 }
-                if chained(part, xs[m..], step) != chained_by_hand(part, xs[m..], step) { wrong += 1 }
+                if chained(part, xs[m..], step) != chained_by_hand(part, xs[m..], step) {
+                    wrong += 1
+                }
             }
             if single(part, step - 1) != single_by_hand(part, step - 1) { wrong += 1 }
             if numbered(part, step) != numbered_by_hand(part, step) { wrong += 1 }
             for skipped in [0usize, 1, 5, 17, 18, usize.MAX] {
                 if after(part, skipped, step) != after_by_hand(part, skipped, step) { wrong += 1 }
-                if reversed(part, skipped, step) != reversed_by_hand(part, skipped, step) { wrong += 1 }
+                if reversed(part, skipped, step) != reversed_by_hand(part, skipped, step) {
+                    wrong += 1
+                }
             }
         }
     }

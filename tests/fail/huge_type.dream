@@ -2,7 +2,9 @@ struct Far {
     a: [u8; 3000000000]
     b: u32
 }
+
 fn last(xs: [Far], i: usize) -> u32 { xs[i].b }
+
 fn main()
     needs Out
 {

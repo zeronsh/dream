@@ -1,4 +1,5 @@
 fn each(mut ps: [(usize, usize)], f: fn(mut (usize, usize))) { for mut p in mut ps { f(mut p) } }
+
 @noinline
 fn run(mut ps: [(usize, usize)], xs: [i64; 4], mut out: i64) {
     each(mut ps) |mut (a, b)| {
@@ -8,9 +9,12 @@ fn run(mut ps: [(usize, usize)], xs: [i64; 4], mut out: i64) {
         out += xs[a]
     }
 }
-fn main() needs Out {
+
+fn main()
+    needs Out
+{
     var ps = [(1, 2), (3, 4)]
     var o = 0
-    run(mut ps, [1,2,3,4], mut o)
+    run(mut ps, [1, 2, 3, 4], mut o)
     Out.println("{o}")
 }

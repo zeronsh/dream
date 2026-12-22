@@ -1,6 +1,9 @@
 linear struct File2 { fd: u32 }
 fn close(move f: File2) { let File2 { fd } = move f }
-fn main() needs Out {
+
+fn main()
+    needs Out
+{
     let f = File2 { fd: 1 }
     defer close(move f)
     defer close(move f)

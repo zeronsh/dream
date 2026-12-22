@@ -1,12 +1,13 @@
 error[E0502]: `s` points into memory that no longer exists
- --> tests/fail/effects/return_past_arena.dream:3:23
+ --> tests/fail/effects/return_past_arena.dream:5:23
   |
-3 |     defer Out.println(s)
+5 |     defer Out.println(s)
   |                       ^
-4 |     { provide Alloc = Heap {}
-  |                       ------- the memory belongs to this `provide` block
-5 |         s = "heap {1 + 2}".to_string().leak()
-6 |         if c { return }
+6 |     {
+7 |         provide Alloc = Heap {}
+  |                         ------- the memory belongs to this `provide` block
+8 |         s = "heap {1 + 2}".to_string().leak()
+9 |         if c { return }
   |                ------ `the block's memory` ends with this block
   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
 

@@ -40,6 +40,7 @@ fn generator_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     for x in every_third(xs) { h = (h ^ x) *% 31 }
     h
 }
+
 fn generator_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     var i = 0usize
@@ -55,6 +56,7 @@ fn two_yields_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     for x in even_then_odd(xs) { h = (h ^ x) *% 31 }
     h
 }
+
 fn two_yields_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     for x in xs {
@@ -69,6 +71,7 @@ fn two_yields_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn held_state_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     running(xs).map(|x| x ^ k).filter(|x| x & 3 != 0).fold(0, |a, x| (a ^ x) *% 31)
 }
+
 fn held_state_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = 0
     var sum = 0
@@ -89,6 +92,7 @@ fn early_break_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     }
     h
 }
+
 fn early_break_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     for i in 0..xs.len {
@@ -110,9 +114,11 @@ fn mix_positive(xs: [i64], k: i64) -> i64
     }
     h
 }
+
 fn failing_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     mix_positive(xs, k) catch { Negative { at } => at }
 }
+
 fn failing_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     for x in xs {
@@ -129,6 +135,7 @@ fn return_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     }
     k
 }
+
 fn return_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var i = 0usize
     while i + 2 <= xs.len {
@@ -148,6 +155,7 @@ fn deferred_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     }
     h ^ left
 }
+
 fn deferred_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     var left = 0
@@ -163,6 +171,7 @@ fn trailing_block_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     each_index(xs.len) |i| { if i < xs.len { h = (h ^ xs[i]) *% 31 } }
     h
 }
+
 fn trailing_block_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     for i in 0..xs.len { h = (h ^ xs[i]) *% 31 }
@@ -176,6 +185,7 @@ fn once_block_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     }
     h
 }
+
 fn once_block_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     for x in xs {
@@ -193,6 +203,7 @@ fn peekable_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     }
     h
 }
+
 fn peekable_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     if xs.len == 0 { return k }
     var h = k
@@ -211,6 +222,7 @@ fn held_filter_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     while it.next() is Some(x) { h = (h ^ x) *% 31 }
     h
 }
+
 fn held_filter_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = 0
     for x in xs {
@@ -226,6 +238,7 @@ fn held_even_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     while it.next() is Some(x) { h = (h ^ x) *% 31 }
     h
 }
+
 fn held_even_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     for x in xs {
@@ -245,6 +258,7 @@ fn held_match_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     }
     h
 }
+
 fn held_match_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     for x in xs {
@@ -259,6 +273,7 @@ fn held_zip_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     while it.next() is Some((x, y)) { h = (h ^ x) *% 31 +% y }
     h
 }
+
 fn held_zip_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     var i = 0usize
@@ -275,6 +290,7 @@ fn held_step_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     while it.next() is Some(x) { h = (h ^ x) *% 31 }
     h
 }
+
 fn held_step_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     var i = 0usize
@@ -295,6 +311,7 @@ fn held_two_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     }
     h
 }
+
 fn held_two_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     var j = 0usize

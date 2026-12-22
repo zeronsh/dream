@@ -3,12 +3,15 @@ fn two(make: fn(i64) -> Iter<i64>) -> i64 {
     var b = make(100)
     a.next().unwrap() * 1000 + b.next().unwrap() + a.next().unwrap()
 }
+
 fn pick(make: fn(i64) -> Iter<i64>) -> i64 {
     make(3).zip(make(100)).map(|p| p.0 * 1000 + p.1).sum()
 }
+
 fn grid(w: i64, h: i64) -> Iter<(i64, i64)> {
     (0..h).iter().flat_map(|y| (0..w).iter().map(|x| (x, y)))
 }
+
 fn main()
     needs Out
 {
@@ -19,7 +22,13 @@ fn main()
     for (x, y) in grid(3, 2) { Out.print("{x},{y} ") }
     var it = grid(2, 2)
     while it.next() is Some((x, y)) { Out.print("{x}.{y} ") }
-    let t = (1..4i64).iter().flat_map(|a| (a..4i64).iter().flat_map(|b| (b..4i64).iter().filter(|c| a + b > c).map(|c| a * 100 + b * 10 + c)))
+    let t = (1..4i64)
+        .iter()
+        .flat_map(
+            |a| (a..4i64)
+                .iter()
+                .flat_map(|b| (b..4i64).iter().filter(|c| a + b > c).map(|c| a * 100 + b * 10 + c))
+        )
     for v in move t { Out.print("{v} ") }
     Out.println("")
 }

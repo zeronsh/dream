@@ -1,13 +1,17 @@
 pub use std.alloc.{Alloc, Arena, Fixed, Heap, SharedArena}
 pub use std.char
 pub use std.float
-pub use std.derive.{derive_clone, derive_debug, derive_default, derive_display, derive_eq, derive_hash, derive_ord}
+pub use std.derive.{
+    derive_clone, derive_debug, derive_default, derive_display, derive_eq, derive_hash, derive_ord
+}
 pub use std.fmt.{Debug, Display, Fmt, to_string}
 pub use std.hash.{Hash, Hasher}
 pub use std.io.{Err, Out}
 pub use std.json.derive_json
 pub use std.iter.Iter
-pub use std.macros.{Attr, Code, Field, MacroError, Parser, Span, Token, TokenKind, Tokens, Type, TypeKind, Variant}
+pub use std.macros.{
+    Attr, Code, Field, MacroError, Parser, Span, Token, TokenKind, Tokens, Type, TypeKind, Variant
+}
 pub use std.map.{Map, Set}
 pub use std.math
 pub use std.mem.{replace, swap, take}
@@ -34,6 +38,9 @@ pub use std.str
 pub use std.string.String
 pub use std.task.{Cancelled, Channel, Io}
 pub use std.thread
-pub use std.traits.{Add, BitAnd, BitOr, BitXor, Clone, Copy, Default, Div, Eq, From, Mul, Neg, Not, Ord, Ordering, Release, Rem, Shl, Shr, Sub, max, min}
+pub use std.traits.{
+    Add, BitAnd, BitOr, BitXor, Clone, Copy, Default, Div, Eq, From, Mul, Neg, Not, Ord, Ordering,
+    Release, Rem, Shl, Shr, Sub, max, min
+}
 pub use std.traits.Ordering.{Equal, Greater, Less}
 pub use std.vec.Vec

@@ -1,4 +1,3 @@
-
 fn run(name: str, xs: [i64], ys: [i64], rounds: i64) -> i64 {
     var total = 0
     match name {

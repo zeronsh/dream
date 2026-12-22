@@ -3,7 +3,13 @@ trait Other { fn name(self) -> i64 }
 trait Sub: Named { fn name(self) -> i64 }
 struct Holder<T: Named> { t: T }
 struct Endless<T> { t: T }
-impl<T> Named for Endless<T> where Endless<Endless<T>>: Named { fn name(self) -> i64 { 1 } }
+
+impl<T> Named for Endless<T>
+    where Endless<Endless<T>>: Named
+{
+    fn name(self) -> i64 { 1 }
+}
+
 fn both<T: Named + Other>(t: T) -> i64 { t.name() }
 fn hidden<T: Sub>(t: T) -> i64 { t.name() }
 fn held() { let h = Holder { t: 1 } }

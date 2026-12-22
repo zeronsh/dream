@@ -2,13 +2,17 @@ enum E {
     A(usize, usize)
     B(usize, usize)
 }
+
 @noinline
 fn f(mut e: E, xs: [i64; 4]) -> i64 {
     e = E.A(1, 2)
     match mut e { A(mut x, _) | B(_, mut x) => x = 1000000 }
     match e { A(a, _) => xs[a], B(_, b) => xs[b] }
 }
-fn main() needs Out {
+
+fn main()
+    needs Out
+{
     var e = E.B(1, 1)
-    Out.println("{f(mut e, [1,2,3,4])}")
+    Out.println("{f(mut e, [1, 2, 3, 4])}")
 }

@@ -1,6 +1,9 @@
 use std.alloc.Alloc
 use std.hash.{Hash, Hasher}
-use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, is_copy, mut_slice_from_raw, ptr_cmp_bytes, ptr_eq_bytes, ptr_to_int, size_of, slice_from_raw, slice_ptr}
+use std.intrinsics.{
+    addr_of, addr_of_mut, int_to_ptr, is_copy, mut_slice_from_raw, ptr_cmp_bytes, ptr_eq_bytes,
+    ptr_to_int, size_of, slice_from_raw, slice_ptr
+}
 use std.option.Option
 use std.traits.{Clone, Copy, Eq, Ord, Ordering, min}
 use std.vec.{Vec, vec_with_len}
@@ -224,7 +227,15 @@ impl<T> [T] {
     }
 }
 
-impl<T> Clone for [T] { @inline fn clone(self) -> [T] needs Alloc { self } }
+impl<T> Clone for [T] {
+    @inline
+    fn clone(self) -> [T]
+        needs Alloc
+    {
+        self
+    }
+}
+
 impl<T: Eq> Eq for [T] {
     fn eq(self, other: [T]) -> bool {
         if self.len != other.len { return false }
@@ -313,7 +324,9 @@ test "arrays are cloned with their elements" {
     var same = names.clone()
     expect same == names
     same.all[1].push('d')
-    expect same.all[1] == "bcd" && names.all[1] == "bc" && [[1u8, 2], [3, 4]].clone() == [[1, 2], [3, 4]]
+    expect same.all[1] == "bcd" &&
+        names.all[1] == "bc" &&
+        [[1u8, 2], [3, 4]].clone() == [[1, 2], [3, 4]]
 }
 
 test "slices in place" {

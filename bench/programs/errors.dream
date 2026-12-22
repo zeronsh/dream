@@ -1,25 +1,64 @@
 struct Bad { at: u64 }
-enum Fault { Zero(u64)
-    Big(u64) }
+
+enum Fault {
+    Zero(u64)
+    Big(u64)
+}
+
 @noinline
-fn leaf(x: u64) -> u64 fails Bad { if x == 0x1234567 { fail Bad { at: x } }
-    x *% 0x9E3779B97F4A7C15 }
+fn leaf(x: u64) -> u64
+    fails Bad
+{
+    if x == 0x1234567 { fail Bad { at: x } }
+    x *% 0x9E3779B97F4A7C15
+}
+
 @noinline
-fn mid(x: u64) -> u64 fails Bad { let a = leaf(x)?
+fn mid(x: u64) -> u64
+    fails Bad
+{
+    let a = leaf(x)?
     let b = leaf(a ^ 1)?
-    a +% b }
+    a +% b
+}
+
 @noinline
-fn top(x: u64) -> u64 fails Bad { mid(x)? ^ mid(x +% 1)? }
+fn top(x: u64) -> u64
+    fails Bad
+{
+    mid(x)? ^ mid(x +% 1)?
+}
+
 @noinline
-fn risky(x: u64) -> u64 fails Fault { if x % 3 == 0 { fail Zero(x) }
+fn risky(x: u64) -> u64
+    fails Fault
+{
+    if x % 3 == 0 { fail Zero(x) }
     if x % 3 == 1 { fail Big(x) }
-    x }
+    x
+}
+
 @noinline
-fn pass(x: u64) -> u64 fails Fault { risky(x)? +% 1 }
-fn main(args: [str]) needs Out {
+fn pass(x: u64) -> u64
+    fails Fault
+{
+    risky(x)? +% 1
+}
+
+fn main(args: [str])
+    needs Out
+{
     var h = 1u64
-    if args.len > 1 { for i in 0..200_000_000u64 { h = h +% (pass(i) catch { Zero(v) => v
-        Big(v) => v ^ 1 }) } }
-        else { for _ in 0..50_000_000u64 { h = top(h) catch { Bad { at } => at } } }
+    if args.len > 1 {
+        for i in 0..200_000_000u64 {
+            h = h +%
+                (pass(i) catch {
+                    Zero(v) => v
+                    Big(v) => v ^ 1
+                })
+        }
+    } else {
+        for _ in 0..50_000_000u64 { h = top(h) catch { Bad { at } => at } }
+    }
     Out.println("{h}")
 }

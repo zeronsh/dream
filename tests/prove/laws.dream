@@ -94,7 +94,11 @@ law plus_wraps {
 ghost fn count(xs: [u32], v: u32) -> usize
     ensures result <= xs.len
 {
-    if xs.len == 0 { 0 } else { count(xs[..xs.len - 1], v) + if xs[xs.len - 1] == v { 1 } else { 0 } }
+    if xs.len == 0 {
+        0
+    } else {
+        count(xs[..xs.len - 1], v) + if xs[xs.len - 1] == v { 1 } else { 0 }
+    }
 }
 
 fn occurrences(xs: [u32], v: u32) -> usize

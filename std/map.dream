@@ -1,7 +1,9 @@
 use std.alloc.Alloc
 use std.fmt.{Debug, Fmt}
 use std.hash.{Hash, hash_of}
-use std.intrinsics.{align_of, ctz, likely, ptr_set, simd_eq, simd_load, simd_mask, simd_splat, size_of, slice_ptr}
+use std.intrinsics.{
+    align_of, ctz, likely, ptr_set, simd_eq, simd_load, simd_mask, simd_splat, size_of, slice_ptr
+}
 use std.mem.{dangling, replace}
 use std.option.Option
 use std.traits.{Clone, Default, Eq, max}
@@ -55,7 +57,13 @@ impl<K, V> Map<K, V> {
         self.tags.cast<u8>()
     }
     pub fn new() -> Map<K, V> {
-        Map { tags: slice_ptr(NO_CONTROL).cast<()>(), slots: dangling<Slot<K, V>>(), mask: 0, len: 0, left: 0 }
+        Map {
+            tags: slice_ptr(NO_CONTROL).cast<()>(),
+            slots: dangling<Slot<K, V>>(),
+            mask: 0,
+            len: 0,
+            left: 0
+        }
     }
     pub fn with_capacity(count: usize) -> Map<K, V>
         needs Alloc
@@ -85,7 +93,11 @@ impl<K, V> Map<K, V> {
     {
         if self.mask != 0 {
             let count = self.mask + 1
-            Alloc.free(self.slots.cast<u8>(), count * size_of<Slot<K, V>>() + count + GROUP, max(align_of<Slot<K, V>>(), 16))
+            Alloc.free(
+                self.slots.cast<u8>(),
+                count * size_of<Slot<K, V>>() + count + GROUP,
+                max(align_of<Slot<K, V>>(), 16)
+            )
         }
     }
     @inline
@@ -200,7 +212,13 @@ impl<K: Hash + Eq, V> Map<K, V> {
     fn rebuild(mut self)
         needs Alloc
     {
-        let count = if self.mask == 0 { SMALLEST } else if self.len > usable(self.mask + 1) / 2 { (self.mask + 1) * 2 } else { self.mask + 1 }
+        let count = if self.mask == 0 {
+            SMALLEST
+        } else if self.len > usable(self.mask + 1) / 2 {
+            (self.mask + 1) * 2
+        } else {
+            self.mask + 1
+        }
         var next: Map<K, V> = Map.new()
         next.allocate(count)
         for i in self.occupied() {
@@ -527,9 +545,17 @@ test "set operations" {
     var a = Set.from_iter((0..10i32))
     let b = Set.from_iter((5..15i32))
     let only = a.difference(b)
-    expect only.len == 5 && only == Set.from_iter((0..5i32)) && a.contains_all(a) && !a.contains_all(b) && a.contains_all(a.intersect(b))
+    expect only.len == 5 &&
+        only == Set.from_iter((0..5i32)) &&
+        a.contains_all(a) &&
+        !a.contains_all(b) &&
+        a.contains_all(a.intersect(b))
     a.retain(|x| x > 7)
-    expect a.len() == 2 && a.insert(1) && !a.insert(1) && a.remove(1) && a == Set.from_iter([9, 8].iter())
+    expect a.len() == 2 &&
+        a.insert(1) &&
+        !a.insert(1) &&
+        a.remove(1) &&
+        a == Set.from_iter([9, 8].iter())
 }
 
 enum Stopped { Early }
@@ -546,7 +572,9 @@ test "changes that are given up are kept as far as they went" {
     var left = 5u32
     m.change(3, |mut v| { for i in 0..100u32 { v.push(i) }; stop(true)? }) catch { Early => false }
     m.update(4, [], |mut v| { for i in 0..100u32 { v.push(i) }; stop(true)? }) catch { Early => {} }
-    m.each_mut(|_, mut v| { for i in 0..50u32 { v.push(i) }; left -= 1; stop(left == 0)? }) catch { Early => {} }
+    m.each_mut(|_, mut v| { for i in 0..50u32 { v.push(i) }; left -= 1; stop(left == 0)? }) catch {
+        Early => {}
+    }
     var total = 0usize
     for (k, v) in m.iter() {
         expect v[0] == k

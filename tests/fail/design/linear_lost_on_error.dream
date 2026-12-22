@@ -3,6 +3,7 @@ struct Bad
 
 fn open() -> File { File { fd: 3 } }
 fn close(move f: File) { let File { fd } = move f }
+
 fn read(f: File) -> i32
     fails Bad
 {

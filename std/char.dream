@@ -34,7 +34,8 @@ impl char {
     pub fn is_space(self) -> bool {
         match self {
             ' ' | '\t'..='\r' => true
-            '\u{85}' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' => true
+            '\u{85}' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' |
+                '\u{202f}' | '\u{205f}' | '\u{3000}' => true
             _ => false
         }
     }
@@ -48,7 +49,13 @@ impl char {
     }
     pub fn digit(self, radix: u32 = 10) -> Option<u32> {
         let x = self as u32
-        let d = if x -% 48 < 10 { x - 48 } else if (x | 32) -% 97 < 26 { (x | 32) - 87 } else { return None }
+        let d = if x -% 48 < 10 {
+            x - 48
+        } else if (x | 32) -% 97 < 26 {
+            (x | 32) - 87
+        } else {
+            return None
+        }
         if d < radix { Some(d) } else { None }
     }
 }

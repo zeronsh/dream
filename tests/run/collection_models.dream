@@ -204,7 +204,8 @@ fn tables(seed: u64)
             assert numbers.iter().collect() == expected && map.iter().count() == expected.len
             assert numbers.rev().collect() == expected.iter().collect().rev().collect()
             let from = expected.lower_bound(|p| p.0 < look as u16)
-            assert numbers.from(look as u16).collect() == expected[from..] && set.iter().count() == expected.len
+            assert numbers.from(look as u16).collect() == expected[from..] &&
+                set.iter().count() == expected.len
             for (s, x) in map.iter() { assert tree.get(s) == Some(x) }
             assert tree.keys().is_sorted() && tree.clone() == tree && map.clone() == map
         }
@@ -234,7 +235,11 @@ fn slots(seed: u64)
             bits.remove(id)
         }
         let look = d.roll(200)
-        assert (if model[look] is Some(n) { slab.get(look as u32) == Some(name(n)) } else { slab.get(look as u32) is None }) && bits.has(look) == model[look].is_some()
+        assert (if model[look] is Some(n) {
+            slab.get(look as u32) == Some(name(n))
+        } else {
+            slab.get(look as u32) is None
+        }) && bits.has(look) == model[look].is_some()
         assert slab.len == live && bits.count() == live
         if step % 100 == 0 {
             assert slab.iter().map(|p| p.0 as usize).collect() == bits.iter().collect()

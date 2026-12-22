@@ -150,7 +150,14 @@ fn main() {
     var ys = [1]
     fill(mut xs, 1)
     skips_one(mut xs, 1)
-    let _ = (largest(ys), two_ends([1u8]), nested([[1u8]], 1), counts_down(3), finds(xs, 1), labeled(xs))
+    let _ = (
+        largest(ys),
+        two_ends([1u8]),
+        nested([[1u8]], 1),
+        counts_down(3),
+        finds(xs, 1),
+        labeled(xs)
+    )
     broken_entry(1)
     broken_step(1)
     never_shrinks(1)

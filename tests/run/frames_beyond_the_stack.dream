@@ -1,5 +1,6 @@
 @noinline
 fn sum(xs: [u8], k: usize) -> u64 { xs[k] as u64 + xs[k * 2] as u64 }
+
 @noinline
 fn deep(n: usize) -> u64 {
     var a = [1u8; 1200000000]
@@ -8,6 +9,7 @@ fn deep(n: usize) -> u64 {
     b[n] = 9
     sum(a[..], n) + sum(b[..], n)
 }
+
 fn main(args: [str])
     needs Out
 {

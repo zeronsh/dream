@@ -1,11 +1,22 @@
-service Names { fn first() -> str
-  fn add(s: str) }
+service Names {
+    fn first() -> str
+    fn add(s: str)
+}
+
 struct Mem { rows: Vec<String> }
+
 impl Names for Mem {
     fn first(self) -> str { self.rows[0].as_str() }
-    fn add(mut self, s: str) needs Alloc { self.rows.push(s.to_string()) }
+    fn add(mut self, s: str)
+        needs Alloc
+    {
+        self.rows.push(s.to_string())
+    }
 }
-fn main() needs Out, Alloc {
+
+fn main()
+    needs Out, Alloc
+{
     provide Names = Mem { rows: ["a".to_string()] }
     let a = Names.first()
     for i in 0..100u32 { Names.add("x") }

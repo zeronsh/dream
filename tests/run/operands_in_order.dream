@@ -1,32 +1,51 @@
-struct Six { a: i64
- b: i64
- c: i64
- d: i64
- e: i64
- f: i64 }
+struct Six {
+    a: i64
+    b: i64
+    c: i64
+    d: i64
+    e: i64
+    f: i64
+}
 
-struct Holder { x: Option<Six>
- n: i64 }
+struct Holder {
+    x: Option<Six>
+    n: i64
+}
 
-struct Small { a: i64 = 0
- b: i64 = 0 }
+struct Small {
+    a: i64 = 0
+    b: i64 = 0
+}
 
-struct Large { a: i64 = 0
- b: i64 = 0
- c: i64 = 0
- d: i64 = 0
- e: i64 = 0
- f: i64 = 0
- g: i64 = 0 }
+struct Large {
+    a: i64 = 0
+    b: i64 = 0
+    c: i64 = 0
+    d: i64 = 0
+    e: i64 = 0
+    f: i64 = 0
+    g: i64 = 0
+}
 
-fn bump(mut x: i64) -> i64 { x += 10
-x }
-fn bump_small(mut s: Small) -> i64 { s.b += 10
-s.b }
-fn bump_large(mut s: Large) -> i64 { s.b += 10
-s.b }
-fn bump_first(mut xs: [i64]) -> i64 { xs[0] += 10
-xs[0] }
+fn bump(mut x: i64) -> i64 {
+    x += 10
+    x
+}
+
+fn bump_small(mut s: Small) -> i64 {
+    s.b += 10
+    s.b
+}
+
+fn bump_large(mut s: Large) -> i64 {
+    s.b += 10
+    s.b
+}
+
+fn bump_first(mut xs: [i64]) -> i64 {
+    xs[0] += 10
+    xs[0]
+}
 
 fn take(mut h: Holder) -> Option<i64> {
     let s = {
@@ -36,7 +55,9 @@ fn take(mut h: Holder) -> Option<i64> {
     Some(s.a + s.f)
 }
 
-fn main(args: [str]) needs Out {
+fn main(args: [str])
+    needs Out
+{
     var x = args.len as i64
     let base = x
     let r = x + bump(mut x)

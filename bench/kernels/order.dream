@@ -174,18 +174,61 @@ fn main(args: [str])
     var d = make(n)
     var acc = 0u64
     match args[1] {
-        "compare_bytes" => for r in 0..reps { acc = mix(acc, (2 + compare_bytes(d.text[..n], d.text[..n]) + compare_bytes(d.text[..n], d.b1[..n])) as u64); touch(mut d, r) }
-        "equal_i32" => for r in 0..reps { acc = mix(acc, equal_i32(d.i1[..n], d.i1[..n]) as u64); touch(mut d, r) }
-        "equal_ignore_case" => for r in 0..reps { acc = mix(acc, equal_ignore_case(d.text[..n], d.text[..n]) as u64); touch(mut d, r) }
-        "sort4_blocks" => for r in 0..reps { sort4_blocks(d.i1[..n], mut d.i3[..n]); touch(mut d, r) }
-        "sort_columns" => for r in 0..reps { d.i3[..n].copy_from(d.i1[..n]); sort_columns(mut d.i3[..n], n / 4); touch(mut d, r) }
-        "insertion_sort" => for r in 0..reps { insertion_sort(d.i1[..n], mut d.i3[..n]); touch(mut d, r) }
-        "filter_positive" => for r in 0..reps { acc = mix(acc, filter_positive(d.i1[..n], mut d.i3[..n]) as u64); touch(mut d, r) }
-        "partition_i32" => for r in 0..reps { acc = mix(acc, partition_i32(d.i1[..n], mut d.i3[..n], 0) as u64); touch(mut d, r) }
-        "dedup_sorted" => for r in 0..reps { acc = mix(acc, dedup_sorted(d.sorted[..n], mut d.i3[..n]) as u64); touch(mut d, r) }
-        "merge_sorted" => for r in 0..reps { merge_sorted(d.sorted[..n / 2], d.sorted[n / 2..n], mut d.i3[..n]); touch(mut d, r) }
-        "intersect_mingled" => for r in 0..reps { acc = mix(acc, intersect_sorted(d.mingled[..n * 16], d.mingled[n * 16..n * 32]) as u64); touch(mut d, r) }
-        "intersect_sorted" => for r in 0..reps { acc = mix(acc, intersect_sorted(d.sorted[..n / 2], d.sorted[n / 4..n / 4 + n / 2]) as u64); touch(mut d, r) }
+        "compare_bytes" => for r in 0..reps {
+            acc = mix(
+                acc,
+                (2 +
+                    compare_bytes(d.text[..n], d.text[..n]) +
+                    compare_bytes(d.text[..n], d.b1[..n])) as u64
+            )
+            touch(mut d, r)
+        }
+        "equal_i32" => for r in 0..reps {
+            acc = mix(acc, equal_i32(d.i1[..n], d.i1[..n]) as u64)
+            touch(mut d, r)
+        }
+        "equal_ignore_case" => for r in 0..reps {
+            acc = mix(acc, equal_ignore_case(d.text[..n], d.text[..n]) as u64)
+            touch(mut d, r)
+        }
+        "sort4_blocks" => for r in 0..reps {
+            sort4_blocks(d.i1[..n], mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "sort_columns" => for r in 0..reps {
+            d.i3[..n].copy_from(d.i1[..n])
+            sort_columns(mut d.i3[..n], n / 4)
+            touch(mut d, r)
+        }
+        "insertion_sort" => for r in 0..reps {
+            insertion_sort(d.i1[..n], mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "filter_positive" => for r in 0..reps {
+            acc = mix(acc, filter_positive(d.i1[..n], mut d.i3[..n]) as u64)
+            touch(mut d, r)
+        }
+        "partition_i32" => for r in 0..reps {
+            acc = mix(acc, partition_i32(d.i1[..n], mut d.i3[..n], 0) as u64)
+            touch(mut d, r)
+        }
+        "dedup_sorted" => for r in 0..reps {
+            acc = mix(acc, dedup_sorted(d.sorted[..n], mut d.i3[..n]) as u64)
+            touch(mut d, r)
+        }
+        "merge_sorted" => for r in 0..reps {
+            merge_sorted(d.sorted[..n / 2], d.sorted[n / 2..n], mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "intersect_mingled" => for r in 0..reps {
+            acc = mix(acc, intersect_sorted(d.mingled[..n * 16], d.mingled[n * 16..n * 32]) as u64)
+            touch(mut d, r)
+        }
+        "intersect_sorted" => for r in 0..reps {
+            acc =
+                mix(acc, intersect_sorted(d.sorted[..n / 2], d.sorted[n / 4..n / 4 + n / 2]) as u64)
+            touch(mut d, r)
+        }
         "none" => for r in 0..reps { touch(mut d, r) }
         _ => {}
     }

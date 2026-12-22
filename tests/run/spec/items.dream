@@ -34,12 +34,14 @@ struct Cat {}
 impl Named for Dog { fn name(self) -> str { "dog" } }
 impl Animal for Dog { fn noise(self) -> str { "woof" } }
 impl Named for Cat { fn name(self) -> str { "cat" } }
+
 impl Animal for Cat {
     fn noise(self) -> str { "meow" }
     fn describe(self) -> str { "a cat" }
 }
 
 struct Numbers { all: [i64; 3] }
+
 impl Container for Numbers {
     type Item = i64
     fn first(self) -> i64 { self.all[0] }
@@ -98,7 +100,9 @@ fn total<T>(xs: [T], zero: T) -> T
 
 fn length(b: Bytes) -> usize { b.len }
 
-fn spread(a: i64, by_two: bool = false, times: i64 = 1) -> i64 { if by_two { a * 2 * times } else { a * times } }
+fn spread(a: i64, by_two: bool = false, times: i64 = 1) -> i64 {
+    if by_two { a * 2 * times } else { a * times }
+}
 
 fn draw()
     needs Counter<i64>, Out

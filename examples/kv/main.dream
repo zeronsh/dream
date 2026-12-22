@@ -77,7 +77,9 @@ fn session(folder: str)
 {
     var store = Store.open(folder, limit: 256)?
     defer store.close()
-    for lost in store.recovered { Err.println("segment {lost.segment}: dropped {lost.dropped} bytes after {lost.kept}") }
+    for lost in store.recovered {
+        Err.println("segment {lost.segment}: dropped {lost.dropped} bytes after {lost.kept}")
+    }
     for line in In.lines() {
         if line.trim().is_empty() { continue }
         let command = parse(line) catch { e => { Err.println("{e}"); continue } }

@@ -1,5 +1,17 @@
 fn f<T: Release>(mut x: T) { x.release() }
 struct X { a: i32 }
-impl Release for X { fn release(mut self) needs Out { Out.println("rel {self.a}") } }
-fn main() needs Out { var x = X { a: 5 }
-    f(mut x) }
+
+impl Release for X {
+    fn release(mut self)
+        needs Out
+    {
+        Out.println("rel {self.a}")
+    }
+}
+
+fn main()
+    needs Out
+{
+    var x = X { a: 5 }
+    f(mut x)
+}

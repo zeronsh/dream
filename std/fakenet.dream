@@ -134,7 +134,19 @@ impl Pipe {
     fn new() -> Pipe
         needs Alloc
     {
-        Pipe { bytes: [], taken: 0, sent: 0, marks: [], marks_taken: 0, ended: false, ended_at: 0, reader_gone: false, broken: false, arrived: Channel.new(1), drained: Channel.new(1) }
+        Pipe {
+            bytes: [],
+            taken: 0,
+            sent: 0,
+            marks: [],
+            marks_taken: 0,
+            ended: false,
+            ended_at: 0,
+            reader_gone: false,
+            broken: false,
+            arrived: Channel.new(1),
+            drained: Channel.new(1)
+        }
     }
     fn held(self) -> usize {
         self.bytes.len - self.taken
@@ -172,7 +184,9 @@ impl Pipe {
         into.copy_from(self.bytes[self.taken..self.taken + into.len])
         self.taken += into.len
         let first = self.sent - self.held() as u64
-        while self.marks_taken < self.marks.len && self.marks[self.marks_taken].end <= first { self.marks_taken += 1 }
+        while self.marks_taken < self.marks.len && self.marks[self.marks_taken].end <= first {
+            self.marks_taken += 1
+        }
     }
 }
 
@@ -195,7 +209,9 @@ impl World {
     }
     fn crossing(mut self, now: u64) -> u64 {
         let spread = max(self.weather.jitter.nanos, 0) as u64
-        now + max(self.weather.delay.nanos, 0) as u64 + if spread == 0 { 0 } else { self.random.next() % (spread + 1) }
+        now +
+            max(self.weather.delay.nanos, 0) as u64 +
+            if spread == 0 { 0 } else { self.random.next() % (spread + 1) }
     }
     fn free_port(mut self) -> u16 {
         self.next_port = if self.next_port == u16.MAX { 49152 } else { self.next_port + 1 }
@@ -204,14 +220,24 @@ impl World {
     fn door_for(self, to: Address) -> Option<usize> {
         for i in 0..self.doors.len {
             let d: view Door = int_to_ptr<Door>(self.doors[i]).peek()
-            if d.open && d.at.port == to.port && (d.at.ip == to.ip || d.at.ip == Ip.ANY || d.at.ip == Ip.ANY_V6) { return Some(i) }
+            if d.open &&
+                d.at.port == to.port &&
+                (d.at.ip == to.ip || d.at.ip == Ip.ANY || d.at.ip == Ip.ANY_V6)
+            {
+                return Some(i)
+            }
         }
         None
     }
     fn box_for(self, to: Address) -> Option<usize> {
         for i in 0..self.boxes.len {
             let b: view Box = int_to_ptr<Box>(self.boxes[i]).peek()
-            if b.open && b.at.port == to.port && (b.at.ip == to.ip || b.at.ip == Ip.ANY || b.at.ip == Ip.ANY_V6) { return Some(i) }
+            if b.open &&
+                b.at.port == to.port &&
+                (b.at.ip == to.ip || b.at.ip == Ip.ANY || b.at.ip == Ip.ANY_V6)
+            {
+                return Some(i)
+            }
         }
         None
     }
@@ -221,7 +247,20 @@ impl FakeNet {
     pub fn new(weather: Weather = Weather {}) -> FakeNet
         needs Alloc
     {
-        FakeNet { world: keep(World { weather, random: Random.new(weather.seed), faults: [], names: [], pipes: [], ends: [], doors: [], boxes: [], next_port: 49151, cut_after: u64.MAX }) }
+        FakeNet {
+            world: keep(World {
+                weather,
+                random: Random.new(weather.seed),
+                faults: [],
+                names: [],
+                pipes: [],
+                ends: [],
+                doors: [],
+                boxes: [],
+                next_port: 49151,
+                cut_after: u64.MAX
+            })
+        }
     }
     pub fn handler(self) -> FakeNetHandler {
         FakeNetHandler { net: self }
@@ -338,12 +377,21 @@ impl Net for FakeNetHandler {
             until(there)?
             let door = self.net.world.peek().door_for(to) else { fail ConnectionRefused }
             let near = self.net.world.change(|mut w| {
-                let near = Address { ip: if to.ip is V4(_) { Ip.LOCAL } else { Ip.LOCAL_V6 }, port: w.free_port() }
+                let near = Address {
+                    ip: if to.ip is V4(_) { Ip.LOCAL } else { Ip.LOCAL_V6 },
+                    port: w.free_port()
+                }
                 w.pipes.push(keep(Pipe.new()).address())
                 w.pipes.push(keep(Pipe.new()).address())
                 let first = w.pipes.len - 2
                 w.ends.push(End { incoming: first, outgoing: first + 1, near, far: to, open: true })
-                w.ends.push(End { incoming: first + 1, outgoing: first, near: to, far: near, open: true })
+                w.ends.push(End {
+                    incoming: first + 1,
+                    outgoing: first,
+                    near: to,
+                    far: near,
+                    open: true
+                })
                 w.ends.len - 2
             })
             let sent = try self.door(door).peek().waiting.send(near + 1)
@@ -360,7 +408,8 @@ impl Net for FakeNetHandler {
             near
         })?
         let i = made else { fail TimedOut }
-        let back = try until(Io.now().nanos + max(self.net.world.peek().weather.delay.nanos, 0) as u64)
+        let back =
+            try until(Io.now().nanos + max(self.net.world.peek().weather.delay.nanos, 0) as u64)
         if back is Err(e) {
             self.hang_up(i)
             fail e
@@ -379,7 +428,9 @@ impl Net for FakeNetHandler {
             if p.peek().broken { fail RESET }
             let ready = p.peek().arrived_by(now)
             if ready > 0 {
-                let n = self.net.world.change(|mut w| w.size(min(min(ready, into.len), max(w.weather.largest_read, 1))))
+                let n = self.net.world.change(
+                    |mut w| w.size(min(min(ready, into.len), max(w.weather.largest_read, 1)))
+                )
                 assert n <= into.len
                 p.change(|mut p| p.take(mut into[..n]))
                 signal(p.peek().drained)
@@ -400,7 +451,9 @@ impl Net for FakeNetHandler {
     {
         self.begin(Writing)?
         if bytes.len == 0 { return 0 }
-        let (outgoing, incoming) = self.net.world.change(|mut w| (w.ends[socket.fd as usize].outgoing, w.ends[socket.fd as usize].incoming))
+        let (outgoing, incoming) = self.net.world.change(
+            |mut w| (w.ends[socket.fd as usize].outgoing, w.ends[socket.fd as usize].incoming)
+        )
         let (p, back) = (self.pipe(outgoing), self.pipe(incoming))
         loop {
             if p.peek().broken { fail RESET }
@@ -409,7 +462,12 @@ impl Net for FakeNetHandler {
             if free > 0 {
                 let now = Io.now().nanos
                 let left = self.net.world.peek().cut_after -| p.peek().sent
-                let (wanted, at) = self.net.world.change(|mut w| (w.size(min(min(free, bytes.len), max(w.weather.largest_write, 1))), w.crossing(now)))
+                let (wanted, at) = self.net.world.change(
+                    |mut w| (
+                        w.size(min(min(free, bytes.len), max(w.weather.largest_write, 1))),
+                        w.crossing(now)
+                    )
+                )
                 let n = min(wanted as u64, left) as usize
                 assert n <= bytes.len
                 if n > 0 { p.change(|mut p| p.push(bytes[..n], at)) }
@@ -460,7 +518,9 @@ impl Net for FakeNetHandler {
         let made = self.net.world.change(|mut w| {
             let at = if at.port == 0 { Address { ip: at.ip, port: w.free_port() } } else { at }
             if w.box_for(at) is Some(_) { fail IoError.AddressInUse }
-            w.boxes.push(keep(Box { at, open: true, held: [], taken: 0, arrived: Channel.new(1) }).address())
+            w.boxes.push(
+                keep(Box { at, open: true, held: [], taken: 0, arrived: Channel.new(1) }).address()
+            )
             w.boxes.len - 1
         })?
         Post { fd: made as i32 }
@@ -473,13 +533,16 @@ impl Net for FakeNetHandler {
         let now = Io.now().nanos
         let target = self.net.world.change(|mut w| {
             let loss = w.weather.loss
-            if loss > 0.0 && (w.random.next() >> 11) as f64 * 1.1102230246251565e-16 < loss { return None }
+            if loss > 0.0 && (w.random.next() >> 11) as f64 * 1.1102230246251565e-16 < loss {
+                return None
+            }
             let i = w.box_for(to) else { return None }
             let at = w.crossing(now)
             var from = int_to_ptr<Box>(w.boxes[post.fd as usize]).peek().at
             if from.ip == Ip.ANY { from.ip = Ip.LOCAL }
             if from.ip == Ip.ANY_V6 { from.ip = Ip.LOCAL_V6 }
-            int_to_ptr<Box>(w.boxes[i]).change(|mut b| b.held.push(Datagram { from, bytes: bytes.to_vec(), at }))
+            int_to_ptr<Box>(w.boxes[i])
+                .change(|mut b| b.held.push(Datagram { from, bytes: bytes.to_vec(), at }))
             Some(i)
         })
         if target is Some(i) { signal(self.box(i).peek().arrived) }

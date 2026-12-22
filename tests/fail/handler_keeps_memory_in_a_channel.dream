@@ -1,5 +1,6 @@
 service Log { fn note(x: u32) }
 struct ToChannel { lines: view Channel<String> }
+
 impl Log for ToChannel {
     fn note(self, x: u32)
         needs Alloc, Io

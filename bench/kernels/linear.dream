@@ -124,18 +124,54 @@ fn main(args: [str])
     let side = d.side
     var acc = 0u64
     match args[1] {
-        "dot_f32" => for r in 0..reps { acc = mix(acc, dot_f32(d.f1[..n], d.f2[..n]).to_bits() as u64); touch(mut d, r) }
-        "dot_i32" => for r in 0..reps { acc = mix(acc, dot_i32(d.i1[..n], d.i2[..n]) as u32 as u64); touch(mut d, r) }
-        "axpy_f32" => for r in 0..reps { axpy_f32(1.5, d.f1[..n], d.f2[..n], mut d.f3[..n]); touch(mut d, r) }
-        "axpy_f64" => for r in 0..reps { axpy_f64(1.5, d.d1[..n], d.d2[..n], mut d.d3[..n]); touch(mut d, r) }
-        "triad_i32" => for r in 0..reps { triad_i32(d.i1[..n], d.i2[..n], r as i32, mut d.i3[..n]); touch(mut d, r) }
-        "matvec_f32" => for r in 0..reps { matvec_f32(d.f1[..n], d.f2[..n], mut d.f3[..n], side); touch(mut d, r) }
-        "vecmat_f32" => for r in 0..reps { vecmat_f32(d.f1[..n], d.f2[..n], mut d.f3[..n], side); touch(mut d, r) }
-        "matmul_f32" => for r in 0..reps { matmul_f32(d.f1[..n], d.f2[..n], mut d.f3[..n], side); touch(mut d, r) }
-        "matmul_i32" => for r in 0..reps { matmul_i32(d.i1[..n], d.i2[..n], mut d.i3[..n], side); touch(mut d, r) }
-        "mat4_mul" => for r in 0..reps { mat4_mul(d.m1[..n / 16], d.m2[..n / 16], mut d.m3[..n / 16]); touch(mut d, r) }
-        "mat3_apply" => for r in 0..reps { mat3_apply(ROTATION, d.v1[..n / 3], mut d.v2[..n / 3]); touch(mut d, r) }
-        "transpose_f32" => for r in 0..reps { transpose_f32(d.f1[..n], mut d.f3[..n], side); touch(mut d, r) }
+        "dot_f32" => for r in 0..reps {
+            acc = mix(acc, dot_f32(d.f1[..n], d.f2[..n]).to_bits() as u64)
+            touch(mut d, r)
+        }
+        "dot_i32" => for r in 0..reps {
+            acc = mix(acc, dot_i32(d.i1[..n], d.i2[..n]) as u32 as u64)
+            touch(mut d, r)
+        }
+        "axpy_f32" => for r in 0..reps {
+            axpy_f32(1.5, d.f1[..n], d.f2[..n], mut d.f3[..n])
+            touch(mut d, r)
+        }
+        "axpy_f64" => for r in 0..reps {
+            axpy_f64(1.5, d.d1[..n], d.d2[..n], mut d.d3[..n])
+            touch(mut d, r)
+        }
+        "triad_i32" => for r in 0..reps {
+            triad_i32(d.i1[..n], d.i2[..n], r as i32, mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "matvec_f32" => for r in 0..reps {
+            matvec_f32(d.f1[..n], d.f2[..n], mut d.f3[..n], side)
+            touch(mut d, r)
+        }
+        "vecmat_f32" => for r in 0..reps {
+            vecmat_f32(d.f1[..n], d.f2[..n], mut d.f3[..n], side)
+            touch(mut d, r)
+        }
+        "matmul_f32" => for r in 0..reps {
+            matmul_f32(d.f1[..n], d.f2[..n], mut d.f3[..n], side)
+            touch(mut d, r)
+        }
+        "matmul_i32" => for r in 0..reps {
+            matmul_i32(d.i1[..n], d.i2[..n], mut d.i3[..n], side)
+            touch(mut d, r)
+        }
+        "mat4_mul" => for r in 0..reps {
+            mat4_mul(d.m1[..n / 16], d.m2[..n / 16], mut d.m3[..n / 16])
+            touch(mut d, r)
+        }
+        "mat3_apply" => for r in 0..reps {
+            mat3_apply(ROTATION, d.v1[..n / 3], mut d.v2[..n / 3])
+            touch(mut d, r)
+        }
+        "transpose_f32" => for r in 0..reps {
+            transpose_f32(d.f1[..n], mut d.f3[..n], side)
+            touch(mut d, r)
+        }
         "none" => for r in 0..reps { touch(mut d, r) }
         _ => {}
     }

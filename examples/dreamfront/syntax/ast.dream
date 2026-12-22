@@ -123,7 +123,13 @@ pub enum TypeKind {
     Optional(TypeId)
     Mut(TypeId)
     View(TypeId)
-    Function { calls: Calls, params: List<FnTypeParam>, result: TypeId, services: List<TypeId>, errors: List<TypeId> }
+    Function {
+        calls: Calls,
+        params: List<FnTypeParam>,
+        result: TypeId,
+        services: List<TypeId>,
+        errors: List<TypeId>
+    }
     MacroCall { path: Path, tokens: TokenRange }
 }
 
@@ -298,7 +304,14 @@ pub enum ExprKind {
     Match { subject: ExprId, mode: Mode, arms: List<Arm> }
     Loop { label: Name, specs: List<LoopSpec>, body: ExprId }
     While { label: Name, condition: ExprId, specs: List<LoopSpec>, body: ExprId }
-    For { label: Name, pattern: PatternId, items: ExprId, mode: Mode, specs: List<LoopSpec>, body: ExprId }
+    For {
+        label: Name,
+        pattern: PatternId,
+        items: ExprId,
+        mode: Mode,
+        specs: List<LoopSpec>,
+        body: ExprId
+    }
     Break { label: Name, value: ExprId }
     Continue { label: Name }
     Return(ExprId)
@@ -411,7 +424,10 @@ pub enum BinaryOp {
     Implies
 }
 
-const BINARY_TEXTS: [str; 26] = ["+", "-", "*", "/", "%", "+%", "-%", "*%", "+|", "-|", "<<", ">>", "<<%", ">>%", "&", "|", "^", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "implies"]
+const BINARY_TEXTS: [str; 26] = [
+    "+", "-", "*", "/", "%", "+%", "-%", "*%", "+|", "-|", "<<", ">>", "<<%", ">>%", "&", "|", "^",
+    "==", "!=", "<", "<=", ">", ">=", "&&", "||", "implies"
+]
 
 impl UnaryOp {
     pub fn text(self) -> str {

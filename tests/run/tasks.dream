@@ -66,7 +66,9 @@ fn main()
     let greetings = Channel<String>.new(8)
     let sink: view Channel<String> = greetings
     Io.scope(|mut tasks| {
-        for i in 0..names.len { tasks.spawn(move { sink.send(ask(names[i], 10 * (3 - i as i64))?)? }) }
+        for i in 0..names.len {
+            tasks.spawn(move { sink.send(ask(names[i], 10 * (3 - i as i64))?)? })
+        }
         Log.write("started")
     }) else { Log.write("scope failed") }
     greetings.close()

@@ -3,12 +3,14 @@ struct Stats {
     count: u64 = 0
     max_ms: u32 = 7
 }
+
 @derive(Eq, Ord, Debug)
 enum Shape {
     Dot
     Circle { r: i32 }
     Pair(i32, str)
 }
+
 @derive(Eq, Debug, Default)
 struct Pair<A, B> {
     a: A

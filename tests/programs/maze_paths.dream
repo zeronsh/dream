@@ -33,7 +33,9 @@ impl Maze {
 
     fn find(self, wanted: u8) -> Option<Pos> {
         for (r, line) in self.lines.iter().enumerate() {
-            if line.bytes().find(wanted) is Some(c) { return Some(Pos { row: r as i32, col: c as i32 }) }
+            if line.bytes().find(wanted) is Some(c) {
+                return Some(Pos { row: r as i32, col: c as i32 })
+            }
         }
         None
     }
@@ -69,7 +71,13 @@ fn main()
     let route = maze.route(start, end).unwrap()
     let on_route = Set.from_iter(route.iter())
     for (r, line) in maze.lines.iter().enumerate() {
-        let shown = line.char_indices().map(|(c, ch)| if ch == ' ' && on_route.contains(Pos { row: r as i32, col: c as i32 }) { '.' } else { ch })
+        let shown = line.char_indices().map(|(c, ch)| if ch == ' ' &&
+            on_route.contains(Pos { row: r as i32, col: c as i32 })
+        {
+            '.'
+        } else {
+            ch
+        })
         Out.println(String.from_chars(shown))
     }
     Out.println("{route.len - 1} steps from {start:?} to {end:?}")

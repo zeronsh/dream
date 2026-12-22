@@ -45,9 +45,13 @@ pub fn answer(request: Request, mut reply: Reply)
     provide Alloc = Arena {}
     let parts = request.segments() else { return mistake(mut reply, 400, "the path is malformed")? }
     if parts.len == 1 && parts[0] == "health" { return reply.text("{Shelf.count()} books\n")? }
-    if parts.len == 0 || parts.len > 3 || parts[0] != "books" { return mistake(mut reply, 404, "there is nothing here")? }
+    if parts.len == 0 || parts.len > 3 || parts[0] != "books" {
+        return mistake(mut reply, 404, "there is nothing here")?
+    }
     if parts.len == 1 { return all(request, mut reply)? }
-    let id = parts[1].to_u64() else { return mistake(mut reply, 404, "a book is named by its number")? }
+    let id = parts[1].to_u64() else {
+        return mistake(mut reply, 404, "a book is named by its number")?
+    }
     if parts.len == 2 { return one(request, mut reply, id)? }
     if parts[2] == "loan" { return loan(request, mut reply, id)? }
     mistake(mut reply, 404, "there is nothing here")?
@@ -67,7 +71,9 @@ fn all(request: Request, mut reply: Reply)
             reply.json(Page { books: books.clone_all(), more })?
         }
         "POST" => {
-            let text = str.from_utf8(request.body) else { return mistake(mut reply, 400, "the body is not text")? }
+            let text = str.from_utf8(request.body) else {
+                return mistake(mut reply, 400, "the body is not text")?
+            }
             let draft = parse<Draft>(text) catch { e => return mistake(mut reply, 400, "{e}")? }
             draft.check() catch { e => return mistake(mut reply, 422, "{e}")? }
             let id = Shelf.add(draft)
@@ -88,7 +94,11 @@ fn one(request: Request, mut reply: Reply, id: u64)
             Some(book) => reply.json(book)?
             None => mistake(mut reply, 404, "there is no such book")?
         }
-        "DELETE" => if Shelf.remove(id) { reply.status(204)? } else { mistake(mut reply, 404, "there is no such book")? }
+        "DELETE" => if Shelf.remove(id) {
+            reply.status(204)?
+        } else {
+            mistake(mut reply, 404, "there is no such book")?
+        }
         _ => only(mut reply, "GET, HEAD, DELETE")?
     }
 }
@@ -99,7 +109,9 @@ fn loan(request: Request, mut reply: Reply, id: u64)
 {
     match request.method {
         "PUT" => {
-            let text = str.from_utf8(request.body) else { return mistake(mut reply, 400, "the body is not text")? }
+            let text = str.from_utf8(request.body) else {
+                return mistake(mut reply, 400, "the body is not text")?
+            }
             let wanted = parse<Loan>(text) catch { e => return mistake(mut reply, 400, "{e}")? }
             match Shelf.lend(id, wanted.reader) {
                 Done => reply.json(Shelf.find(id))?
@@ -107,7 +119,11 @@ fn loan(request: Request, mut reply: Reply, id: u64)
                 Taken => mistake(mut reply, 409, "somebody else has this book")?
             }
         }
-        "DELETE" => if Shelf.take_back(id) { reply.status(204)? } else { mistake(mut reply, 404, "there is no such book")? }
+        "DELETE" => if Shelf.take_back(id) {
+            reply.status(204)?
+        } else {
+            mistake(mut reply, 404, "there is no such book")?
+        }
         _ => only(mut reply, "PUT, DELETE")?
     }
 }

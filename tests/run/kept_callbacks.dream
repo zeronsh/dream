@@ -47,12 +47,16 @@ fn main()
     Out.println("{drain([1, 2, 3, 4])}")
     var total = 0
     var tested = 0
-    let sum = [1, 2, 3i64].iter().map(|x| {
-        total += x
-        x * x
-    }).filter(|x| {
-        tested += 1
-        x % 2 == 1
-    }).sum()
+    let sum = [1, 2, 3i64]
+        .iter()
+        .map(|x| {
+            total += x
+            x * x
+        })
+        .filter(|x| {
+            tested += 1
+            x % 2 == 1
+        })
+        .sum()
     Out.println("{sum} {total} {tested}")
 }

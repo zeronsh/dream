@@ -3,12 +3,14 @@ comptime fn names(n: usize) -> Vec<String> {
     for i in 0..n { out.push("n{i}".to_string()) }
     out
 }
+
 macro numbered(input: Tokens) -> Code {
     var parts = names(3)
     parts.push("end".to_string())
     let n = parts.len
     quote { $n }
 }
+
 comptime fn e0504_of_a_local(n: usize) -> [String] {
     let all = names(n)
     all[1..]
@@ -19,6 +21,7 @@ comptime fn problem(text: str) -> Problem { Problem { text } }
 comptime fn formatted_while_compiling(n: u32) -> Problem { problem("found {n}") }
 fn runtime_problem(text: str) -> Problem { Problem { text } }
 fn e0504_formatted_at_run_time(n: u32) -> Problem { runtime_problem("found {n}") }
+
 macro first_token(input: Tokens) -> Code
     fails MacroError
 {

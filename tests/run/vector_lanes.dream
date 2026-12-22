@@ -1,6 +1,18 @@
-fn pick(v: Simd<i32, 8>, i: usize) -> i32 requires i < 8 { v.lane(i) }
-fn put(v: Simd<f64, 4>, i: usize, x: f64) -> Simd<f64, 4> requires i < 4 { v.with_lane(i, x) }
-fn main() needs Out {
+fn pick(v: Simd<i32, 8>, i: usize) -> i32
+    requires i < 8
+{
+    v.lane(i)
+}
+
+fn put(v: Simd<f64, 4>, i: usize, x: f64) -> Simd<f64, 4>
+    requires i < 4
+{
+    v.with_lane(i, x)
+}
+
+fn main()
+    needs Out
+{
     let v: Simd<i32, 8> = Simd.load([10, -21, 32, 43, 54, 65, 76, 87])
     let w: Simd<i32, 8> = Simd.load([1, 2, -3, 4, 5, 6, 7, 8])
     Out.println("{v:?}")

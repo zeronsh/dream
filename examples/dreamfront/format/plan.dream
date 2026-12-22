@@ -2,7 +2,9 @@ use arena.{Id, List}
 use format.comments.comments
 use format.roles.{Role, roles_of, spaced, token_at}
 use source.{Source, Span}
-use syntax.ast.{Arg, Arm, Ast, Attribute, ExprId, Field, FieldValue, Item, Pattern, Statement, UseTree}
+use syntax.ast.{
+    Arg, Arm, Ast, Attribute, ExprId, Field, FieldValue, Item, Pattern, Statement, UseTree
+}
 use syntax.exprs.binding_strength
 use syntax.token.{Kind, Token}
 
@@ -97,7 +99,12 @@ pub fn plan(ast: Ast, file: Source) -> Plan
         base: file.base
         tokens: ast.tokens
         roles: roles_of(ast)
-        plan: Plan { flags: [0; count], owner: [NONE; count], first: [NONE; count], groups: [nowhere, nowhere] }
+        plan: Plan {
+            flags: [0; count],
+            owner: [NONE; count],
+            first: [NONE; count],
+            groups: [nowhere, nowhere]
+        }
         given: [NONE; ast.exprs.rows.len]
     }
     for id in ast.root { p.plan.owner[ast.items.at(id).tokens.start as usize] = ROOT }
@@ -121,7 +128,10 @@ impl Planner {
     fn first_of(self, e: ExprId) -> usize {
         let node = self.ast.exprs.at(e)
         let at = self.at(node.span.lo)
-        let after_move = node.kind is Closure { owned: true, .. } && at > 0 && self.kind(at) != KwMove && self.kind(at - 1) == KwMove
+        let after_move = node.kind is Closure { owned: true, .. } &&
+            at > 0 &&
+            self.kind(at) != KwMove &&
+            self.kind(at - 1) == KwMove
         if after_move { at - 1 } else { at }
     }
     fn end_of(self, e: ExprId) -> usize {
@@ -144,13 +154,23 @@ impl Planner {
             after = self.plan.groups[after].next
         }
         self.plan.groups.push(Group { form, start, end, next: after })
-        if before == NONE { self.plan.first[start] = id } else { self.plan.groups[before].next = id }
+        if before == NONE {
+            self.plan.first[start] = id
+        } else {
+            self.plan.groups[before].next = id
+        }
         self.set(start, OPENS)
         id
     }
     fn element(self, position: u32) -> usize {
         var i = self.at(position)
-        while i > 0 && self.kind(i - 1) != Comma && !self.kind(i - 1).is_open() && self.roles[i - 1] != AngleOpen { i -= 1 }
+        while i > 0 &&
+            self.kind(i - 1) != Comma &&
+            !self.kind(i - 1).is_open() &&
+            self.roles[i - 1] != AngleOpen
+        {
+            i -= 1
+        }
         i
     }
     fn bracket(mut self, form: Form, open: usize) -> usize
@@ -173,7 +193,9 @@ impl Planner {
         group
     }
     fn keep_open(mut self, open: usize) {
-        if self.tokens[open + 1].first_on_line && !self.kind(open + 1).is_close() { self.set(open + 1, HARD) }
+        if self.tokens[open + 1].first_on_line && !self.kind(open + 1).is_close() {
+            self.set(open + 1, HARD)
+        }
     }
 
     fn block(mut self, e: ExprId, given: usize)
@@ -237,11 +259,19 @@ impl Planner {
                 self.set(i, CLAUSE | HARD)
                 has_clauses = true
                 self.close_clause(clause, i)
-                clause = if t.kind == KwRequires || t.kind == KwEnsures { NONE } else { self.open(Fill, i, i + 1) }
+                clause = if t.kind == KwRequires || t.kind == KwEnsures {
+                    NONE
+                } else {
+                    self.open(Fill, i, i + 1)
+                }
             }
             if role == AngleOpen { angles += 1 }
-            if role == AngleClose || role == ImplClose { angles -= if t.kind == Shr || t.kind == ShrEq { 2 } else { 1 } }
-            if t.kind == Comma && clause != NONE && angles <= 0 && i + 1 < end { self.own(i + 1, clause) }
+            if role == AngleClose || role == ImplClose {
+                angles -= if t.kind == Shr || t.kind == ShrEq { 2 } else { 1 }
+            }
+            if t.kind == Comma && clause != NONE && angles <= 0 && i + 1 < end {
+                self.own(i + 1, clause)
+            }
             i = if t.kind.is_open() { t.closing() + 1 } else { i + 1 }
         }
         self.close_clause(clause, min(i, end))
@@ -311,7 +341,10 @@ impl Planner {
                 let close = self.tokens[open].closing()
                 let all = ast.variants.of(variants)
                 let plain = all.iter().all(|v| v.shape == Unit && v.attributes.is_empty())
-                let group = self.bracket(if plain && self.kind(close - 1) != Comma { Fill } else { Braces }, open)
+                let group = self.bracket(
+                    if plain && self.kind(close - 1) != Comma { Fill } else { Braces },
+                    open
+                )
                 self.keep_open(open)
                 for v in all {
                     let position = match ast.attributes.of(v.attributes).first() {
@@ -320,10 +353,18 @@ impl Planner {
                     }
                     self.own(self.at(position), group)
                     let first = self.at(v.name.span.lo)
-                    let end = if v.shape == Unit { first + 1 } else { self.tokens[first + 1].closing() + 1 }
+                    let end = if v.shape == Unit {
+                        first + 1
+                    } else {
+                        self.tokens[first + 1].closing() + 1
+                    }
                     self.attributes(Attributes, v.attributes, end, false)
                     if v.shape == Unit { continue }
-                    let inside = if v.shape == Tuple { self.bracket(Items, first + 1) } else { self.braces(first + 1) }
+                    let inside = if v.shape == Tuple {
+                        self.bracket(Items, first + 1)
+                    } else {
+                        self.braces(first + 1)
+                    }
                     self.fields(v.fields, inside)
                 }
             }
@@ -331,7 +372,9 @@ impl Planner {
                 let open = self.head(after, name + 1, end, false) else { return }
                 if item.kind is Impl { .. } { self.impl_head(after, open) }
                 let group = self.braces(open)
-                for id in ast.item_lists.of(items) { self.own(ast.items.at(id).tokens.start as usize, group) }
+                for id in ast.item_lists.of(items) {
+                    self.own(ast.items.at(id).tokens.start as usize, group)
+                }
             }
             Law { params, body } => {
                 self.block(body, NONE)
@@ -353,7 +396,9 @@ impl Planner {
         var end = start
         while end < open && self.plan.flags[end] & CLAUSE == 0 { end += 1 }
         let group = self.open(Fill, start, end)
-        for i in start + 1..end { if self.roles[i - 1] == ImplClose || self.kind(i) == KwFor { self.own(i, group) } }
+        for i in start + 1..end {
+            if self.roles[i - 1] == ImplClose || self.kind(i) == KwFor { self.own(i, group) }
+        }
     }
     fn fields(mut self, list: List<Field>, group: usize) {
         for f in self.ast.fields.of(list) {
@@ -376,7 +421,9 @@ impl Planner {
         let close = self.tokens[open].closing()
         let group = self.bracket(if self.kind(close - 1) == Comma { Items } else { Fill }, open)
         for child in ast.uses.of(tree.children) {
-            if ast.names.of(child.path).first() is Some(first) { self.own(self.at(first.span.lo), group) }
+            if ast.names.of(child.path).first() is Some(first) {
+                self.own(self.at(first.span.lo), group)
+            }
             self.import(child)
         }
     }
@@ -412,8 +459,10 @@ impl Planner {
     fn huggable(self, e: ExprId) -> bool {
         let node = self.ast.exprs.at(unwrapped(self.ast, e))
         match node.kind {
-            Closure { body, .. } => self.ast.exprs.at(body).kind is Block { .. } | If { .. } | Match { .. }
-            Block { .. } | If { .. } | Match { .. } | Loop { .. } | While { .. } | For { .. } | Quote(_) | MacroCall { .. } => true
+            Closure { body, .. } =>
+                self.ast.exprs.at(body).kind is Block { .. } | If { .. } | Match { .. }
+            Block { .. } | If { .. } | Match { .. } | Loop { .. } | While { .. } | For { .. } |
+                Quote(_) | MacroCall { .. } => true
             Struct { fields, base, .. } => !fields.is_empty() || base.is_some()
             Array(list) | Tuple(list) => !list.is_empty()
             Str(_) | Interpolation(_) => self.spans_lines(node.span)
@@ -433,7 +482,8 @@ impl Planner {
         false
     }
     fn is_tall(self, t: Token) -> bool {
-        t.kind is Str | StrHead | StrMid | StrTail | ByteStr && self.text[(t.lo - self.base) as usize..(t.hi - self.base) as usize].contains('\n')
+        t.kind is Str | StrHead | StrMid | StrTail | ByteStr &&
+            self.text[(t.lo - self.base) as usize..(t.hi - self.base) as usize].contains('\n')
     }
     fn ends_huggable(self, e: ExprId) -> bool {
         match self.ast.exprs.at(e).kind {
@@ -447,7 +497,8 @@ impl Planner {
     }
     fn is_call(self, e: ExprId) -> bool {
         match self.ast.exprs.at(e).kind {
-            Call { callee: of, args } | Method { receiver: of, args, .. } => !args.is_empty() && !self.calls(of)
+            Call { callee: of, args } | Method { receiver: of, args, .. } =>
+                !args.is_empty() && !self.calls(of)
             Propagate(inner) => self.is_call(inner)
             _ => false
         }
@@ -495,7 +546,11 @@ impl Planner {
             Assign { value, .. } => self.value(value)
             If { condition, then, otherwise } => {
                 let start = self.at(e.span.lo)
-                let group = if given == NONE { self.open(Branches, start, self.at(e.span.hi)) } else { given }
+                let group = if given == NONE {
+                    self.open(Branches, start, self.at(e.span.hi))
+                } else {
+                    given
+                }
                 let head = self.open(Head, start, start + 1)
                 self.body(self.end_of(condition), head)
                 self.given[then.index as usize] = group
@@ -525,7 +580,9 @@ impl Planner {
                 }
                 if !specs.is_empty() { self.after_clauses(open) }
             }
-            Quote(range) => for i in range.start as usize..=range.end as usize { self.set(i, QUOTED) }
+            Quote(range) => for i in range.start as usize..=range.end as usize {
+                self.set(i, QUOTED)
+            }
             _ => {}
         }
     }
@@ -543,7 +600,11 @@ impl Planner {
         needs Alloc
     {
         var args = self.ast.args.of(list)
-        if args.last() is Some(a) && self.ast.exprs.at(a.value).kind is Closure { trailing: true, .. } { args = args[..args.len - 1] }
+        if args.last() is Some(a) &&
+            self.ast.exprs.at(a.value).kind is Closure { trailing: true, .. }
+        {
+            args = args[..args.len - 1]
+        }
         if args.is_empty() { return }
         let open = self.element(self.ast.exprs.at(args[0].value).span.lo) - 1
         if self.kind(open) != LParen { return }
@@ -556,7 +617,8 @@ impl Planner {
         let last = args[args.len - 1].value
         let text = args.len == 1 && self.ast.exprs.at(last).kind is Str(_) | Interpolation(_)
         self.plan.groups[group].last = if text { NEVER } else { at }
-        self.plan.groups[group].hugs = text || self.huggable(last) || args.len == 1 && self.is_call(last)
+        self.plan.groups[group].hugs =
+            text || self.huggable(last) || args.len == 1 && self.is_call(last)
         self.plan.groups[group].moves = self.ast.exprs.at(last).kind is If { .. }
     }
     fn is_number(self, e: ExprId) -> bool {
@@ -564,7 +626,9 @@ impl Planner {
     }
     fn is_atom(self, e: ExprId) -> bool {
         let node = self.ast.exprs.at(e)
-        self.is_number(e) || node.kind is Named(_) | Member(_, _) | Str(_) | Unary(_, _) && node.span.hi - node.span.lo <= LONGEST_FILLED
+        self.is_number(e) ||
+            node.kind is Named(_) | Member(_, _) | Str(_) | Unary(_, _) &&
+                node.span.hi - node.span.lo <= LONGEST_FILLED
     }
     fn array(mut self, list: List<ExprId>, position: u32)
         needs Alloc
@@ -573,8 +637,13 @@ impl Planner {
         let open = self.at(position)
         let close = self.tokens[open].closing()
         let all = self.ast.expr_lists.of(list)
-        let numbers = all.iter().all(|e| self.is_number(e) || self.ast.exprs.at(e).kind is Unary(Negate, inner) && self.is_number(inner))
-        let filled = numbers || self.kind(close - 1) != Comma && all.len > 1 && all.iter().all(|e| self.is_atom(e))
+        let numbers = all.iter()
+            .all(
+                |e| self.is_number(e) ||
+                    self.ast.exprs.at(e).kind is Unary(Negate, inner) && self.is_number(inner)
+            )
+        let filled = numbers ||
+            self.kind(close - 1) != Comma && all.len > 1 && all.iter().all(|e| self.is_atom(e))
         let group = self.bracket(if filled { Fill } else { Items }, open)
         self.elements(list, group)
         if all.len == 1 {
@@ -602,7 +671,11 @@ impl Planner {
     {
         let at = self.first_of(right)
         let level = binding_strength(self.kind(at - 1))
-        let group = if given == NONE || given == HANDLED { self.open(Operators, self.first_of(id), self.end_of(id)) } else { given }
+        let group = if given == NONE || given == HANDLED {
+            self.open(Operators, self.first_of(id), self.end_of(id))
+        } else {
+            given
+        }
         self.own(at, group)
         if at > self.plan.groups[group].last {
             self.plan.groups[group].last = at
@@ -611,7 +684,9 @@ impl Planner {
         let first = self.plan.groups[group].first
         if first == 0 || first > at { self.plan.groups[group].first = at }
         for side in [left, right] {
-            if self.ast.exprs.at(side).kind is Binary(_, _, inner) && binding_strength(self.kind(self.first_of(inner) - 1)) == level {
+            if self.ast.exprs.at(side).kind is Binary(_, _, inner) &&
+                binding_strength(self.kind(self.first_of(inner) - 1)) == level
+            {
                 self.given[side.index as usize] = group
             }
         }
@@ -624,7 +699,9 @@ impl Planner {
         var calls = 0
         var after_last_call = 0usize
         var hugs = false
-        if ast.exprs.at(top).kind is Method { args, .. } && ast.args.of(args).last() is Some(a) { hugs = self.huggable(a.value) }
+        if ast.exprs.at(top).kind is Method { args, .. } && ast.args.of(args).last() is Some(a) {
+            hugs = self.huggable(a.value)
+        }
         var e = top
         loop {
             match ast.exprs.at(e).kind {
@@ -684,7 +761,14 @@ impl Planner {
                 let group = self.bracket(Items, open)
                 for f in ast.field_patterns.of(fields) {
                     let at = self.at(f.name.span.lo)
-                    self.own(if self.kind(at - 1) == KwMut || self.kind(at - 1) == KwMove { at - 1 } else { at }, group)
+                    self.own(
+                        if self.kind(at - 1) == KwMut || self.kind(at - 1) == KwMove {
+                            at - 1
+                        } else {
+                            at
+                        },
+                        group
+                    )
                 }
                 let close = self.tokens[open].closing()
                 let last = if self.kind(close - 1) == Comma { close - 2 } else { close - 1 }
@@ -720,9 +804,13 @@ impl Planner {
                 let previous = self.kind(i - 1)
                 let in_braces = g.form is Braces | Items | Fill && self.kind(g.start) == LBrace
                 let separated = previous == Comma || previous == Semi || previous.is_open()
-                if g.form == Root || (in_braces || g.form == Branches) && !separated { flags |= HARD }
+                if g.form == Root || (in_braces || g.form == Branches) && !separated {
+                    flags |= HARD
+                }
             }
-            if t.kind == Bang && self.roles[i] == Plain && self.kind(i + 1) == LBrace { self.set(i + 1, MACRO) }
+            if t.kind == Bang && self.roles[i] == Plain && self.kind(i + 1) == LBrace {
+                self.set(i + 1, MACRO)
+            }
             if self.is_tall(t) { flags |= TALL }
             self.plan.flags[i] = flags
         }

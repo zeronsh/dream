@@ -1,4 +1,6 @@
-fn main() needs Out, Alloc {
+fn main()
+    needs Out, Alloc
+{
     let [a, b, ..rest] = [1, 2, 3, 4, 5]
     Out.println("{a} {b} {rest:?} {rest.len}")
     let v = [1, 2, 3, 4].to_vec()

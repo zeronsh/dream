@@ -1,6 +1,6 @@
 == exit 101
 == stderr panic: index out of bounds at
-== stderr guards_that_change_variables.dream:33:
+== stderr guards_that_change_variables.dream:39:
 == stdout
 -2 -1
 -3

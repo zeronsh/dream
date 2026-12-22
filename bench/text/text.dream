@@ -109,9 +109,13 @@ fn checksums(filter: str, data: [u8])
 fn searching(filter: str, log: str, mixed: str)
     needs Clock, Out
 {
-    measure(filter, "find.byte.absent", "MB/s", log.len) || { if find_byte(log.bytes(), b'#') is Some(i) { i as u64 } else { 0 } }
+    measure(filter, "find.byte.absent", "MB/s", log.len) || {
+        if find_byte(log.bytes(), b'#') is Some(i) { i as u64 } else { 0 }
+    }
     measure(filter, "find.byte.count", "MB/s", log.len) || { log.count('\n') as u64 }
-    measure(filter, "find.str.absent", "MB/s", log.len) || { if log.find("connection refused") is Some(i) { i as u64 } else { 0 } }
+    measure(filter, "find.str.absent", "MB/s", log.len) || {
+        if log.find("connection refused") is Some(i) { i as u64 } else { 0 }
+    }
     measure(filter, "find.str.count", "MB/s", log.len) || { log.count("connection") as u64 }
     measure(filter, "find.str.short", "MB/s", log.len) || { log.count("er") as u64 }
     measure(filter, "lines", "MB/s", log.len) || {

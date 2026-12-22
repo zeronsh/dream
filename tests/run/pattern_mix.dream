@@ -2,19 +2,70 @@ enum Shape { Circle(f64), Square(f64), Rect(f64, f64), Named { name: String, sid
 enum Tree { Leaf(i64), Node(Vec<Tree>) }
 struct P { x: i32, y: i32 }
 struct Loud { id: i64 }
-fn size(s: Shape) -> f64 { match s { Circle(r) | Square(r) => r, Rect(a, b) if a > b => a, Rect(_, b) => b, Named { side, .. } => side, Empty => 0.0 } }
-fn pick(p: (i32, i32)) -> i32 { match p { (0, n) | (n, 0) => n, (a, b) if a == b => -a, (1..=5, 3 | 4) => 100, (a, _) => a } }
+
+fn size(s: Shape) -> f64 {
+    match s {
+        Circle(r) | Square(r) => r,
+        Rect(a, b) if a > b => a,
+        Rect(_, b) => b,
+        Named { side, .. } => side,
+        Empty => 0.0
+    }
+}
+
+fn pick(p: (i32, i32)) -> i32 {
+    match p { (0, n) | (n, 0) => n, (a, b) if a == b => -a, (1..=5, 3 | 4) => 100, (a, _) => a }
+}
+
 fn guarded(p: (i32, i32)) -> i32 { match p { (n, _) | (_, n) if n > 10 => n, _ => 0 } }
-fn nested(o: Option<Option<i32>>) -> i32 { match o { Some(Some(n @ (1 | 2 | 3))) => n * 10, Some(Some(n)) => n, Some(None) => -1, None => -2 } }
-fn seqs(xs: [i32]) -> i32 { match xs { [] => 0, [a] => a, [a, b] | [a, _, b] => a * b, [a, ..mid, b] => a + b + mid.len as i32 * 100 } }
-fn texts(s: str) -> i32 { match s { "one" => 1, "two" | "deux" => 2, "three" => 3, "" => 0, _ => -1 } }
-fn wide(x: u64) -> i32 { match x { 0 => 0, 1..=9 => 1, 10..100 => 2, 18446744073709551615 => 9, _ => 3 } }
+
+fn nested(o: Option<Option<i32>>) -> i32 {
+    match o {
+        Some(Some(n @ (1 | 2 | 3))) => n * 10,
+        Some(Some(n)) => n,
+        Some(None) => -1,
+        None => -2
+    }
+}
+
+fn seqs(xs: [i32]) -> i32 {
+    match xs {
+        [] => 0,
+        [a] => a,
+        [a, b] | [a, _, b] => a * b,
+        [a, ..mid, b] => a + b + mid.len as i32 * 100
+    }
+}
+
+fn texts(s: str) -> i32 {
+    match s { "one" => 1, "two" | "deux" => 2, "three" => 3, "" => 0, _ => -1 }
+}
+
+fn wide(x: u64) -> i32 {
+    match x { 0 => 0, 1..=9 => 1, 10..100 => 2, 18446744073709551615 => 9, _ => 3 }
+}
+
 fn bytes(x: u8) -> bool { match x { b'a'..=b'z' | b'A'..=b'Z' | b'_' => true, _ => false } }
 fn chars(c: char) -> i32 { match c { 'é' => 1, 'a'..='f' => 2, '\n' => 3, _ => 4 } }
 fn sum(t: Tree) -> i64 { match t { Leaf(n) => n, Node(kids) => kids.iter().map(|k| sum(k)).sum() } }
-fn take(move o: Option<(String, i32)>) -> String needs Alloc { match move o { Some((s, n)) if n > 3 => s, Some((s, _)) => "{s}!", None => "none".to_string() } }
-fn main() needs Out, Alloc {
-    for s in [Circle(1.5), Square(2.0), Rect(3.0, 4.0), Rect(5.0, 1.0), Named { name: "n".to_string(), side: 9.0 }, Empty] { Out.print("{size(s)} ") }
+
+fn take(move o: Option<(String, i32)>) -> String
+    needs Alloc
+{
+    match move o { Some((s, n)) if n > 3 => s, Some((s, _)) => "{s}!", None => "none".to_string() }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for s in [
+        Circle(1.5),
+        Square(2.0),
+        Rect(3.0, 4.0),
+        Rect(5.0, 1.0),
+        Named { name: "n".to_string(), side: 9.0 },
+        Empty
+    ] { Out.print("{size(s)} ") }
     Out.println("")
     for p in [(0, 4), (5, 0), (7, 7), (2, 3), (2, 4), (2, 5), (9, 3)] { Out.print("{pick(p)} ") }
     Out.println("")

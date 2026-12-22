@@ -1,5 +1,8 @@
 struct Word { text: str, count: u32 }
-fn count_words(text: str) -> Vec<Word> needs Alloc {
+
+fn count_words(text: str) -> Vec<Word>
+    needs Alloc
+{
     var words: Vec<Word> = []
     for w in text.words() {
         var found = false
@@ -9,7 +12,10 @@ fn count_words(text: str) -> Vec<Word> needs Alloc {
     words.sort_by(|a, b| b.count.cmp(a.count).then(a.text.cmp(b.text)))
     words
 }
-fn main() needs Out, Alloc {
+
+fn main()
+    needs Out, Alloc
+{
     let text = "the cat and the dog and the bird"
     for Word { text, count } in count_words(text) { Out.println("{text:>5} {count}") }
     let caps = text.split(" ").map(|w| w.to_upper()).collect()

@@ -2,7 +2,10 @@ use arena.List
 use diag.{Diag, Report}
 use source.Span
 use symbol.{EMPTY, Names, Symbol}
-use syntax.ast.{Arg, Arm, Ast, ExprId, Field, FieldValue, GenericArg, Mode, Name, Param, PatternId, Segment, Statement, TypeId}
+use syntax.ast.{
+    Arg, Arm, Ast, ExprId, Field, FieldValue, GenericArg, Mode, Name, Param, PatternId, Segment,
+    Statement, TypeId
+}
 use syntax.token.{Kind, Token}
 
 pub struct Syntax
@@ -46,7 +49,14 @@ impl Parser {
     {
         let end = toks.len - 1
         let at = toks[end].lo
-        let eof = Token { lo: at, hi: at + 1, value: EMPTY.id, kind: Eof, first_on_line: true, spaced: true }
+        let eof = Token {
+            lo: at,
+            hi: at + 1,
+            value: EMPTY.id,
+            kind: Eof,
+            first_on_line: true,
+            spaced: true
+        }
         Parser {
             ast: Ast.new(toks.len)
             toks
@@ -170,13 +180,18 @@ impl Parser {
         let prev = if self.i > 0 { self.toks[self.i - 1].kind } else { Eof }
         let adjacent = !t.spaced && !t.first_on_line
         let text = match t.kind {
-            Colon if prev == Colon && adjacent || self.next_kind() == Colon && !self.nth(1).spaced => "paths are written with `.`, not `::`"
-            Amp => "there are no reference expressions: write `mut x` or `move x` at the call, or just `x` to borrow"
+            Colon if prev == Colon && adjacent ||
+                self.next_kind() == Colon && !self.nth(1).spaced =>
+                    "paths are written with `.`, not `::`"
+            Amp =>
+                "there are no reference expressions: write `mut x` or `move x` at the call, or just `x` to borrow"
             Plus if prev == Plus && adjacent => "there is no `++`: write `x += 1`"
-            Arrow if prev == RParen => "the return type goes right after the parameters, before the clauses"
+            Arrow if prev == RParen =>
+                "the return type goes right after the parameters, before the clauses"
             Unknown => "this character is not part of the language"
             Ident => foreign_word(Names.text(t.name()))?
-            k if k.is_keyword() => return Some("`{k.text()}` is a keyword and cannot be used as a name")
+            k if k.is_keyword() =>
+                return Some("`{k.text()}` is a keyword and cannot be used as a name")
             _ => return None
         }
         Some(text.to_string())
@@ -212,7 +227,9 @@ impl Parser {
         needs Alloc, Report
         fails Syntax
     {
-        if self.depth >= MAX_DEPTH { self.wrong(16, self.cur.span(), "nested more than 256 levels deep")? }
+        if self.depth >= MAX_DEPTH {
+            self.wrong(16, self.cur.span(), "nested more than 256 levels deep")?
+        }
         self.depth += 1
     }
 
@@ -228,7 +245,12 @@ impl Parser {
                 if newlines && self.recover_in_list(at, close, depth) { continue }
                 fail Syntax
             }
-            if self.eat(Comma) || self.cur.kind == close || newlines && (self.eat(Semi) || self.cur.first_on_line) { continue }
+            if self.eat(Comma) ||
+                self.cur.kind == close ||
+                newlines && (self.eat(Semi) || self.cur.first_on_line)
+            {
+                continue
+            }
             self.complain("`,` or `{close.text()}`")
             if !newlines || !self.recover_in_list(at, close, depth) { fail Syntax }
         }
@@ -305,7 +327,8 @@ fn foreign_word(word: str) -> Option<str> {
         "elif" | "elseif" => "write `else if`"
         "and" | "or" | "not" => "write `&&`, `||` or `!`"
         "func" | "function" | "def" | "fun" => "functions start with `fn`"
-        "class" | "interface" => "use `struct` for data, `trait` for shared behaviour and `service` for effects"
+        "class" | "interface" =>
+            "use `struct` for data, `trait` for shared behaviour and `service` for effects"
         "import" | "include" => "imports are written `use path.name`"
         "async" | "await" => "pausing is a service: use `Io.spawn` and `Io.wait`"
         "unsafe" => "there is no `unsafe`"

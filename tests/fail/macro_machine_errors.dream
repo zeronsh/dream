@@ -8,13 +8,17 @@ macro machine(input: Tokens) -> Code
     var targets: Vec<Token> = []
     while !p.is_empty() {
         let state = p.ident()?
-        if states.iter().any(|s| s.text == state.text) { fail MacroError { msg: "the state `{state.text}` appears twice", span: state.span } }
+        if states.iter().any(|s| s.text == state.text) {
+            fail MacroError { msg: "the state `{state.text}` appears twice", span: state.span }
+        }
         p.expect("->")?
         targets.push(p.ident()?)
         states.push(state)
     }
     for t in targets {
-        if !states.iter().any(|s| s.text == t.text) { fail MacroError { msg: "there is no state `{t.text}`", span: t.span } }
+        if !states.iter().any(|s| s.text == t.text) {
+            fail MacroError { msg: "there is no state `{t.text}`", span: t.span }
+        }
     }
     quote { enum State { $for s in states { $s } } }
 }

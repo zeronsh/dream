@@ -1,7 +1,7 @@
 error[E0111]: there is no `hidden` in scope
- --> tests/fail/macro_captures_nothing.dream:5:25
+ --> tests/fail/macro_captures_nothing.dream:7:25
   |
-5 |     let x = conceals! { hidden }
+7 |     let x = conceals! { hidden }
   |                         ^^^^^^
 
 1 error; `dream explain E0111` tells more

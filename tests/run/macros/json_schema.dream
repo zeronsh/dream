@@ -43,7 +43,11 @@ impl Source {
     comptime fn number(mut self) -> f64 {
         self.space()
         let from = self.at
-        while self.at < self.text.len && (self.text[self.at] is b'0'..=b'9' || self.text[self.at] is b'-' | b'.') { self.at += 1 }
+        while self.at < self.text.len &&
+            (self.text[self.at] is b'0'..=b'9' || self.text[self.at] is b'-' | b'.')
+        {
+            self.at += 1
+        }
         self.text[from..self.at].to_f64() else { panic("the schema needs a number at {from}") }
     }
     comptime fn strings(mut self) -> Vec<str>
@@ -94,7 +98,10 @@ impl Source {
         for mut m in mut members { m.required = required.contains(m.name) }
         match kind {
             "string" if listed.len > 0 => Listed(move listed)
-            "string" => Text { least: (least else { 0.0 }) as usize, most: (most else { 1e9 }) as usize }
+            "string" => Text {
+                least: (least else { 0.0 }) as usize,
+                most: (most else { 1e9 }) as usize
+            }
             "number" => Number { least: least else { -1e300 }, most: most else { 1e300 } }
             "boolean" => Flag
             "array" => Items(move items)

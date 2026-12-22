@@ -265,8 +265,13 @@ pub struct Reverse<T> {
     value: T
 }
 
-impl<T: Eq> Eq for Reverse<T> { fn eq(self, other: Reverse<T>) -> bool { self.value == other.value } }
-impl<T: Ord> Ord for Reverse<T> { fn cmp(self, other: Reverse<T>) -> Ordering { other.value.cmp(self.value) } }
+impl<T: Eq> Eq for Reverse<T> {
+    fn eq(self, other: Reverse<T>) -> bool { self.value == other.value }
+}
+
+impl<T: Ord> Ord for Reverse<T> {
+    fn cmp(self, other: Reverse<T>) -> Ordering { other.value.cmp(self.value) }
+}
 
 @derive(Clone, Eq)
 pub struct Bits {
@@ -316,14 +321,18 @@ impl Bits {
         None
     }
     pub fn intersect(mut self, other: Bits) {
-        for i in 0..self.words.len { self.words[i] &= if i < other.words.len { other.words[i] } else { 0 } }
+        for i in 0..self.words.len {
+            self.words[i] &= if i < other.words.len { other.words[i] } else { 0 }
+        }
     }
     pub fn subtract(mut self, other: Bits) {
         for i in 0..min(self.words.len, other.words.len) { self.words[i] &= ~other.words[i] }
     }
     pub fn contains_all(self, other: Bits) -> bool {
         for i in 0..other.words.len {
-            if other.words[i] & ~(if i < self.words.len { self.words[i] } else { 0 }) != 0 { return false }
+            if other.words[i] & ~(if i < self.words.len { self.words[i] } else { 0 }) != 0 {
+                return false
+            }
         }
         true
     }
@@ -364,7 +373,9 @@ impl<T> Slab<T> {
         self.len += 1
         if self.free != NO_ENTRY {
             let id = self.free
-            if replace(mut self.entries[id as usize], Entry.Used(move value)) is Free(next) { self.free = next }
+            if replace(mut self.entries[id as usize], Entry.Used(move value)) is Free(next) {
+                self.free = next
+            }
             return id
         }
         self.entries.push(Entry.Used(move value))

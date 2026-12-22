@@ -14,7 +14,10 @@ impl Graph {
         needs Alloc
     {
         var state = 17u64
-        var g = Graph { first: Vec.with_capacity(nodes + 1), edges: Vec.with_capacity(nodes * degree) }
+        var g = Graph {
+            first: Vec.with_capacity(nodes + 1),
+            edges: Vec.with_capacity(nodes * degree)
+        }
         for node in 0..nodes {
             g.first.push(g.edges.len as u32)
             for k in 0..degree {
@@ -36,7 +39,9 @@ impl Graph {
         while todo.pop() is Some((d, node)) {
             let node = node as usize
             if d > best[node] { continue }
-            for Edge { to, cost } in self.edges[self.first[node] as usize..self.first[node + 1] as usize] {
+            for Edge { to, cost } in self.edges[self.first[node] as usize..self.first[node +
+                1] as usize]
+            {
                 let through = d + cost as u64
                 if through < best[to as usize] {
                     best[to as usize] = through

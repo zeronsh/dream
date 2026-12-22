@@ -71,6 +71,18 @@ fn both_known(x: Option<usize>, xs: [u8]) -> u8 {
 
 fn main() {
     let op = Op.Jump { to: 1, back: false }
-    let _ = (target(op, 3), wrong_target(op, 3), ranges(b'a', [0u8; 26]), guards(Some(1), [0u8; 8]), unwrapped(Some(1)), pieces([1u8]))
-    let _ = (let_else(None, [1u8]), both_known(None, [1u8]), target(Op.Pop, 1), target(Op.Push(1), 1))
+    let _ = (
+        target(op, 3),
+        wrong_target(op, 3),
+        ranges(b'a', [0u8; 26]),
+        guards(Some(1), [0u8; 8]),
+        unwrapped(Some(1)),
+        pieces([1u8])
+    )
+    let _ = (
+        let_else(None, [1u8]),
+        both_known(None, [1u8]),
+        target(Op.Pop, 1),
+        target(Op.Push(1), 1)
+    )
 }

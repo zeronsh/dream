@@ -21,13 +21,16 @@ pub enum Role {
 
 pub fn ends_operand(kind: Kind) -> bool {
     match kind {
-        Ident | Int | Float | Str | StrTail | ByteStr | Char | Byte | KwTrue | KwFalse | RParen | RBracket | RBrace | Question => true
+        Ident | Int | Float | Str | StrTail | ByteStr | Char | Byte | KwTrue | KwFalse | RParen |
+            RBracket | RBrace | Question => true
         _ => false
     }
 }
 
 pub fn keyword_as_name(tokens: [Token], i: usize) -> bool {
-    i > 0 && tokens[i].kind.is_keyword() && (tokens[i - 1].kind == Dot || tokens[i - 1].kind == KwFn)
+    i > 0 &&
+        tokens[i].kind.is_keyword() &&
+        (tokens[i - 1].kind == Dot || tokens[i - 1].kind == KwFn)
 }
 
 pub fn token_at(tokens: [Token], position: u32) -> usize {
@@ -55,12 +58,16 @@ pub fn roles_of(ast: Ast) -> Vec<Role>
         match e.kind {
             Method { name, type_args, .. } if !type_args.is_empty() => r.angles_after(name)
             Closure { .. } => r.pipes(token_at(r.tokens, e.span.lo))
-            Quote(tokens) => for i in tokens.start as usize..tokens.end as usize { r.of[i] = Quoted }
+            Quote(tokens) => for i in tokens.start as usize..tokens.end as usize {
+                r.of[i] = Quoted
+            }
             _ => {}
         }
     }
     for p in ast.patterns.rows {
-        if p.kind is Bind { name, inner, .. } && inner.is_some() { r.of[token_at(r.tokens, name.span.lo) + 1] = Word }
+        if p.kind is Bind { name, inner, .. } && inner.is_some() {
+            r.of[token_at(r.tokens, name.span.lo) + 1] = Word
+        }
     }
     for t in ast.types.rows {
         match t.kind {
@@ -94,7 +101,9 @@ impl Roles {
         self.of[token_at(self.tokens, span.lo)] = Word
     }
     fn inner_clause(mut self, ast: Ast, types: List<TypeId>) {
-        if ast.type_lists.of(types).first() is Some(first) { self.of[token_at(self.tokens, ast.types.at(first).span.lo) - 1] = InnerClause }
+        if ast.type_lists.of(types).first() is Some(first) {
+            self.of[token_at(self.tokens, ast.types.at(first).span.lo) - 1] = InnerClause
+        }
     }
     fn import(mut self, ast: Ast, tree: UseTree) {
         if !tree.braced { return }
@@ -169,14 +178,25 @@ pub fn spaced(tokens: [Token], roles: [Role], i: usize) -> bool {
     let (p, t) = (tokens[i - 1], tokens[i])
     let (was, role) = (roles[i - 1], roles[i])
     if was == Quoted || role == Quoted { return t.spaced }
-    if p.kind == StrHead || p.kind == StrMid || t.kind == StrMid || t.kind == StrTail || t.kind == FmtSpec { return false }
+    if p.kind == StrHead ||
+        p.kind == StrMid ||
+        t.kind == StrMid ||
+        t.kind == StrTail ||
+        t.kind == FmtSpec
+    {
+        return false
+    }
     if was == TightBrace && p.kind == LBrace || role == TightBrace { return false }
-    let operand = (ends_operand(p.kind) || keyword_as_name(tokens, i - 1) || was == AngleClose) && was != Word
+    let operand =
+        (ends_operand(p.kind) || keyword_as_name(tokens, i - 1) || was == AngleClose) && was != Word
     if role == AngleOpen { return false }
-    if (role == AngleClose || role == ImplClose || role == PipeClose) && t.kind != PipePipe { return false }
+    if (role == AngleClose || role == ImplClose || role == PipeClose) && t.kind != PipePipe {
+        return false
+    }
     match t.kind {
         Comma | Semi | RParen | RBracket | Question | Colon => return false
-        Dot if p.kind == Int && tokens[i + 1].kind == Int && (i < 2 || tokens[i - 2].kind != Dot) => return true
+        Dot if p.kind == Int && tokens[i + 1].kind == Int && (i < 2 || tokens[i - 2].kind != Dot) =>
+            return true
         Dot | DotDot | DotDotEq if operand => return false
         Bang if role == Plain => return false
         RBrace => return p.kind != LBrace
@@ -187,7 +207,8 @@ pub fn spaced(tokens: [Token], roles: [Role], i: usize) -> bool {
     match p.kind {
         At => was == Word
         LParen | LBracket | Dot | Dollar => false
-        DotDot | DotDotEq => t.kind.is_keyword() || t.kind == FatArrow || t.kind == Eq || t.kind == LBrace
+        DotDot | DotDotEq =>
+            t.kind.is_keyword() || t.kind == FatArrow || t.kind == Eq || t.kind == LBrace
         _ => was != Prefix && was != AngleOpen && was != PipeOpen
     }
 }

@@ -1,17 +1,36 @@
 use std.alloc.Alloc
 use std.hash.{Hash, Hasher}
-use std.traits.{Add, BitAnd, BitOr, BitXor, Clone, Copy, Default, Div, Eq, Mul, Neg, Not, Ord, Ordering, Rem, Shl, Shr, Sub}
-
-impl Eq for i8 { @inline fn eq(self, other: i8) -> bool { self == other }; @inline fn ne(self, other: i8) -> bool { self != other } }
-impl Ord for i8 {
-    @inline fn key_bits() -> u32 { 8 }
-    @inline fn sort_key(self) -> u64 { (self as u8 ^ 1 << 7) as u64 }
-    @inline fn cmp(self, other: i8) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
-    @inline fn lt(self, other: i8) -> bool { self < other }
-    @inline fn le(self, other: i8) -> bool { self <= other }
-    @inline fn gt(self, other: i8) -> bool { self > other }
-    @inline fn ge(self, other: i8) -> bool { self >= other }
+use std.traits.{
+    Add, BitAnd, BitOr, BitXor, Clone, Copy, Default, Div, Eq, Mul, Neg, Not, Ord, Ordering, Rem,
+    Shl, Shr, Sub
 }
+
+impl Eq for i8 {
+    @inline
+    fn eq(self, other: i8) -> bool { self == other }
+    @inline
+    fn ne(self, other: i8) -> bool { self != other }
+}
+
+impl Ord for i8 {
+    @inline
+    fn key_bits() -> u32 { 8 }
+    @inline
+    fn sort_key(self) -> u64 { (self as u8 ^ 1 << 7) as u64 }
+    @inline
+    fn cmp(self, other: i8) -> Ordering {
+        if self < other { Less } else if self == other { Equal } else { Greater }
+    }
+    @inline
+    fn lt(self, other: i8) -> bool { self < other }
+    @inline
+    fn le(self, other: i8) -> bool { self <= other }
+    @inline
+    fn gt(self, other: i8) -> bool { self > other }
+    @inline
+    fn ge(self, other: i8) -> bool { self >= other }
+}
+
 impl Add for i8 { @inline fn add(self, other: i8) -> i8 { self + other } }
 impl Sub for i8 { @inline fn sub(self, other: i8) -> i8 { self - other } }
 impl Mul for i8 { @inline fn mul(self, other: i8) -> i8 { self * other } }
@@ -26,18 +45,42 @@ impl Not for i8 { @inline fn not(self) -> i8 { ~self } }
 impl Hash for i8 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
 impl Neg for i8 { @inline fn neg(self) -> i8 { -self } }
 impl Default for i8 { @inline fn default() -> i8 { 0 } }
-impl Clone for i8 { @inline fn clone(self) -> i8 needs Alloc { self } }
 
-impl Eq for i16 { @inline fn eq(self, other: i16) -> bool { self == other }; @inline fn ne(self, other: i16) -> bool { self != other } }
-impl Ord for i16 {
-    @inline fn key_bits() -> u32 { 16 }
-    @inline fn sort_key(self) -> u64 { (self as u16 ^ 1 << 15) as u64 }
-    @inline fn cmp(self, other: i16) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
-    @inline fn lt(self, other: i16) -> bool { self < other }
-    @inline fn le(self, other: i16) -> bool { self <= other }
-    @inline fn gt(self, other: i16) -> bool { self > other }
-    @inline fn ge(self, other: i16) -> bool { self >= other }
+impl Clone for i8 {
+    @inline
+    fn clone(self) -> i8
+        needs Alloc
+    {
+        self
+    }
 }
+
+impl Eq for i16 {
+    @inline
+    fn eq(self, other: i16) -> bool { self == other }
+    @inline
+    fn ne(self, other: i16) -> bool { self != other }
+}
+
+impl Ord for i16 {
+    @inline
+    fn key_bits() -> u32 { 16 }
+    @inline
+    fn sort_key(self) -> u64 { (self as u16 ^ 1 << 15) as u64 }
+    @inline
+    fn cmp(self, other: i16) -> Ordering {
+        if self < other { Less } else if self == other { Equal } else { Greater }
+    }
+    @inline
+    fn lt(self, other: i16) -> bool { self < other }
+    @inline
+    fn le(self, other: i16) -> bool { self <= other }
+    @inline
+    fn gt(self, other: i16) -> bool { self > other }
+    @inline
+    fn ge(self, other: i16) -> bool { self >= other }
+}
+
 impl Add for i16 { @inline fn add(self, other: i16) -> i16 { self + other } }
 impl Sub for i16 { @inline fn sub(self, other: i16) -> i16 { self - other } }
 impl Mul for i16 { @inline fn mul(self, other: i16) -> i16 { self * other } }
@@ -52,18 +95,42 @@ impl Not for i16 { @inline fn not(self) -> i16 { ~self } }
 impl Hash for i16 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
 impl Neg for i16 { @inline fn neg(self) -> i16 { -self } }
 impl Default for i16 { @inline fn default() -> i16 { 0 } }
-impl Clone for i16 { @inline fn clone(self) -> i16 needs Alloc { self } }
 
-impl Eq for i32 { @inline fn eq(self, other: i32) -> bool { self == other }; @inline fn ne(self, other: i32) -> bool { self != other } }
-impl Ord for i32 {
-    @inline fn key_bits() -> u32 { 32 }
-    @inline fn sort_key(self) -> u64 { (self as u32 ^ 1 << 31) as u64 }
-    @inline fn cmp(self, other: i32) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
-    @inline fn lt(self, other: i32) -> bool { self < other }
-    @inline fn le(self, other: i32) -> bool { self <= other }
-    @inline fn gt(self, other: i32) -> bool { self > other }
-    @inline fn ge(self, other: i32) -> bool { self >= other }
+impl Clone for i16 {
+    @inline
+    fn clone(self) -> i16
+        needs Alloc
+    {
+        self
+    }
 }
+
+impl Eq for i32 {
+    @inline
+    fn eq(self, other: i32) -> bool { self == other }
+    @inline
+    fn ne(self, other: i32) -> bool { self != other }
+}
+
+impl Ord for i32 {
+    @inline
+    fn key_bits() -> u32 { 32 }
+    @inline
+    fn sort_key(self) -> u64 { (self as u32 ^ 1 << 31) as u64 }
+    @inline
+    fn cmp(self, other: i32) -> Ordering {
+        if self < other { Less } else if self == other { Equal } else { Greater }
+    }
+    @inline
+    fn lt(self, other: i32) -> bool { self < other }
+    @inline
+    fn le(self, other: i32) -> bool { self <= other }
+    @inline
+    fn gt(self, other: i32) -> bool { self > other }
+    @inline
+    fn ge(self, other: i32) -> bool { self >= other }
+}
+
 impl Add for i32 { @inline fn add(self, other: i32) -> i32 { self + other } }
 impl Sub for i32 { @inline fn sub(self, other: i32) -> i32 { self - other } }
 impl Mul for i32 { @inline fn mul(self, other: i32) -> i32 { self * other } }
@@ -78,18 +145,42 @@ impl Not for i32 { @inline fn not(self) -> i32 { ~self } }
 impl Hash for i32 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
 impl Neg for i32 { @inline fn neg(self) -> i32 { -self } }
 impl Default for i32 { @inline fn default() -> i32 { 0 } }
-impl Clone for i32 { @inline fn clone(self) -> i32 needs Alloc { self } }
 
-impl Eq for i64 { @inline fn eq(self, other: i64) -> bool { self == other }; @inline fn ne(self, other: i64) -> bool { self != other } }
-impl Ord for i64 {
-    @inline fn key_bits() -> u32 { 64 }
-    @inline fn sort_key(self) -> u64 { (self as u64 ^ 1 << 63) as u64 }
-    @inline fn cmp(self, other: i64) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
-    @inline fn lt(self, other: i64) -> bool { self < other }
-    @inline fn le(self, other: i64) -> bool { self <= other }
-    @inline fn gt(self, other: i64) -> bool { self > other }
-    @inline fn ge(self, other: i64) -> bool { self >= other }
+impl Clone for i32 {
+    @inline
+    fn clone(self) -> i32
+        needs Alloc
+    {
+        self
+    }
 }
+
+impl Eq for i64 {
+    @inline
+    fn eq(self, other: i64) -> bool { self == other }
+    @inline
+    fn ne(self, other: i64) -> bool { self != other }
+}
+
+impl Ord for i64 {
+    @inline
+    fn key_bits() -> u32 { 64 }
+    @inline
+    fn sort_key(self) -> u64 { (self as u64 ^ 1 << 63) as u64 }
+    @inline
+    fn cmp(self, other: i64) -> Ordering {
+        if self < other { Less } else if self == other { Equal } else { Greater }
+    }
+    @inline
+    fn lt(self, other: i64) -> bool { self < other }
+    @inline
+    fn le(self, other: i64) -> bool { self <= other }
+    @inline
+    fn gt(self, other: i64) -> bool { self > other }
+    @inline
+    fn ge(self, other: i64) -> bool { self >= other }
+}
+
 impl Add for i64 { @inline fn add(self, other: i64) -> i64 { self + other } }
 impl Sub for i64 { @inline fn sub(self, other: i64) -> i64 { self - other } }
 impl Mul for i64 { @inline fn mul(self, other: i64) -> i64 { self * other } }
@@ -104,18 +195,42 @@ impl Not for i64 { @inline fn not(self) -> i64 { ~self } }
 impl Hash for i64 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
 impl Neg for i64 { @inline fn neg(self) -> i64 { -self } }
 impl Default for i64 { @inline fn default() -> i64 { 0 } }
-impl Clone for i64 { @inline fn clone(self) -> i64 needs Alloc { self } }
 
-impl Eq for isize { @inline fn eq(self, other: isize) -> bool { self == other }; @inline fn ne(self, other: isize) -> bool { self != other } }
-impl Ord for isize {
-    @inline fn key_bits() -> u32 { 64 }
-    @inline fn sort_key(self) -> u64 { (self as u64 ^ 1 << 63) as u64 }
-    @inline fn cmp(self, other: isize) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
-    @inline fn lt(self, other: isize) -> bool { self < other }
-    @inline fn le(self, other: isize) -> bool { self <= other }
-    @inline fn gt(self, other: isize) -> bool { self > other }
-    @inline fn ge(self, other: isize) -> bool { self >= other }
+impl Clone for i64 {
+    @inline
+    fn clone(self) -> i64
+        needs Alloc
+    {
+        self
+    }
 }
+
+impl Eq for isize {
+    @inline
+    fn eq(self, other: isize) -> bool { self == other }
+    @inline
+    fn ne(self, other: isize) -> bool { self != other }
+}
+
+impl Ord for isize {
+    @inline
+    fn key_bits() -> u32 { 64 }
+    @inline
+    fn sort_key(self) -> u64 { (self as u64 ^ 1 << 63) as u64 }
+    @inline
+    fn cmp(self, other: isize) -> Ordering {
+        if self < other { Less } else if self == other { Equal } else { Greater }
+    }
+    @inline
+    fn lt(self, other: isize) -> bool { self < other }
+    @inline
+    fn le(self, other: isize) -> bool { self <= other }
+    @inline
+    fn gt(self, other: isize) -> bool { self > other }
+    @inline
+    fn ge(self, other: isize) -> bool { self >= other }
+}
+
 impl Add for isize { @inline fn add(self, other: isize) -> isize { self + other } }
 impl Sub for isize { @inline fn sub(self, other: isize) -> isize { self - other } }
 impl Mul for isize { @inline fn mul(self, other: isize) -> isize { self * other } }
@@ -130,18 +245,42 @@ impl Not for isize { @inline fn not(self) -> isize { ~self } }
 impl Hash for isize { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
 impl Neg for isize { @inline fn neg(self) -> isize { -self } }
 impl Default for isize { @inline fn default() -> isize { 0 } }
-impl Clone for isize { @inline fn clone(self) -> isize needs Alloc { self } }
 
-impl Eq for u8 { @inline fn eq(self, other: u8) -> bool { self == other }; @inline fn ne(self, other: u8) -> bool { self != other } }
-impl Ord for u8 {
-    @inline fn key_bits() -> u32 { 8 }
-    @inline fn sort_key(self) -> u64 { self as u64 }
-    @inline fn cmp(self, other: u8) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
-    @inline fn lt(self, other: u8) -> bool { self < other }
-    @inline fn le(self, other: u8) -> bool { self <= other }
-    @inline fn gt(self, other: u8) -> bool { self > other }
-    @inline fn ge(self, other: u8) -> bool { self >= other }
+impl Clone for isize {
+    @inline
+    fn clone(self) -> isize
+        needs Alloc
+    {
+        self
+    }
 }
+
+impl Eq for u8 {
+    @inline
+    fn eq(self, other: u8) -> bool { self == other }
+    @inline
+    fn ne(self, other: u8) -> bool { self != other }
+}
+
+impl Ord for u8 {
+    @inline
+    fn key_bits() -> u32 { 8 }
+    @inline
+    fn sort_key(self) -> u64 { self as u64 }
+    @inline
+    fn cmp(self, other: u8) -> Ordering {
+        if self < other { Less } else if self == other { Equal } else { Greater }
+    }
+    @inline
+    fn lt(self, other: u8) -> bool { self < other }
+    @inline
+    fn le(self, other: u8) -> bool { self <= other }
+    @inline
+    fn gt(self, other: u8) -> bool { self > other }
+    @inline
+    fn ge(self, other: u8) -> bool { self >= other }
+}
+
 impl Add for u8 { @inline fn add(self, other: u8) -> u8 { self + other } }
 impl Sub for u8 { @inline fn sub(self, other: u8) -> u8 { self - other } }
 impl Mul for u8 { @inline fn mul(self, other: u8) -> u8 { self * other } }
@@ -155,18 +294,42 @@ impl Shr<u32> for u8 { @inline fn shr(self, count: u32) -> u8 { self >> count } 
 impl Not for u8 { @inline fn not(self) -> u8 { ~self } }
 impl Hash for u8 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
 impl Default for u8 { @inline fn default() -> u8 { 0 } }
-impl Clone for u8 { @inline fn clone(self) -> u8 needs Alloc { self } }
 
-impl Eq for u16 { @inline fn eq(self, other: u16) -> bool { self == other }; @inline fn ne(self, other: u16) -> bool { self != other } }
-impl Ord for u16 {
-    @inline fn key_bits() -> u32 { 16 }
-    @inline fn sort_key(self) -> u64 { self as u64 }
-    @inline fn cmp(self, other: u16) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
-    @inline fn lt(self, other: u16) -> bool { self < other }
-    @inline fn le(self, other: u16) -> bool { self <= other }
-    @inline fn gt(self, other: u16) -> bool { self > other }
-    @inline fn ge(self, other: u16) -> bool { self >= other }
+impl Clone for u8 {
+    @inline
+    fn clone(self) -> u8
+        needs Alloc
+    {
+        self
+    }
 }
+
+impl Eq for u16 {
+    @inline
+    fn eq(self, other: u16) -> bool { self == other }
+    @inline
+    fn ne(self, other: u16) -> bool { self != other }
+}
+
+impl Ord for u16 {
+    @inline
+    fn key_bits() -> u32 { 16 }
+    @inline
+    fn sort_key(self) -> u64 { self as u64 }
+    @inline
+    fn cmp(self, other: u16) -> Ordering {
+        if self < other { Less } else if self == other { Equal } else { Greater }
+    }
+    @inline
+    fn lt(self, other: u16) -> bool { self < other }
+    @inline
+    fn le(self, other: u16) -> bool { self <= other }
+    @inline
+    fn gt(self, other: u16) -> bool { self > other }
+    @inline
+    fn ge(self, other: u16) -> bool { self >= other }
+}
+
 impl Add for u16 { @inline fn add(self, other: u16) -> u16 { self + other } }
 impl Sub for u16 { @inline fn sub(self, other: u16) -> u16 { self - other } }
 impl Mul for u16 { @inline fn mul(self, other: u16) -> u16 { self * other } }
@@ -180,18 +343,42 @@ impl Shr<u32> for u16 { @inline fn shr(self, count: u32) -> u16 { self >> count 
 impl Not for u16 { @inline fn not(self) -> u16 { ~self } }
 impl Hash for u16 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
 impl Default for u16 { @inline fn default() -> u16 { 0 } }
-impl Clone for u16 { @inline fn clone(self) -> u16 needs Alloc { self } }
 
-impl Eq for u32 { @inline fn eq(self, other: u32) -> bool { self == other }; @inline fn ne(self, other: u32) -> bool { self != other } }
-impl Ord for u32 {
-    @inline fn key_bits() -> u32 { 32 }
-    @inline fn sort_key(self) -> u64 { self as u64 }
-    @inline fn cmp(self, other: u32) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
-    @inline fn lt(self, other: u32) -> bool { self < other }
-    @inline fn le(self, other: u32) -> bool { self <= other }
-    @inline fn gt(self, other: u32) -> bool { self > other }
-    @inline fn ge(self, other: u32) -> bool { self >= other }
+impl Clone for u16 {
+    @inline
+    fn clone(self) -> u16
+        needs Alloc
+    {
+        self
+    }
 }
+
+impl Eq for u32 {
+    @inline
+    fn eq(self, other: u32) -> bool { self == other }
+    @inline
+    fn ne(self, other: u32) -> bool { self != other }
+}
+
+impl Ord for u32 {
+    @inline
+    fn key_bits() -> u32 { 32 }
+    @inline
+    fn sort_key(self) -> u64 { self as u64 }
+    @inline
+    fn cmp(self, other: u32) -> Ordering {
+        if self < other { Less } else if self == other { Equal } else { Greater }
+    }
+    @inline
+    fn lt(self, other: u32) -> bool { self < other }
+    @inline
+    fn le(self, other: u32) -> bool { self <= other }
+    @inline
+    fn gt(self, other: u32) -> bool { self > other }
+    @inline
+    fn ge(self, other: u32) -> bool { self >= other }
+}
+
 impl Add for u32 { @inline fn add(self, other: u32) -> u32 { self + other } }
 impl Sub for u32 { @inline fn sub(self, other: u32) -> u32 { self - other } }
 impl Mul for u32 { @inline fn mul(self, other: u32) -> u32 { self * other } }
@@ -205,18 +392,42 @@ impl Shr<u32> for u32 { @inline fn shr(self, count: u32) -> u32 { self >> count 
 impl Not for u32 { @inline fn not(self) -> u32 { ~self } }
 impl Hash for u32 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
 impl Default for u32 { @inline fn default() -> u32 { 0 } }
-impl Clone for u32 { @inline fn clone(self) -> u32 needs Alloc { self } }
 
-impl Eq for u64 { @inline fn eq(self, other: u64) -> bool { self == other }; @inline fn ne(self, other: u64) -> bool { self != other } }
-impl Ord for u64 {
-    @inline fn key_bits() -> u32 { 64 }
-    @inline fn sort_key(self) -> u64 { self as u64 }
-    @inline fn cmp(self, other: u64) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
-    @inline fn lt(self, other: u64) -> bool { self < other }
-    @inline fn le(self, other: u64) -> bool { self <= other }
-    @inline fn gt(self, other: u64) -> bool { self > other }
-    @inline fn ge(self, other: u64) -> bool { self >= other }
+impl Clone for u32 {
+    @inline
+    fn clone(self) -> u32
+        needs Alloc
+    {
+        self
+    }
 }
+
+impl Eq for u64 {
+    @inline
+    fn eq(self, other: u64) -> bool { self == other }
+    @inline
+    fn ne(self, other: u64) -> bool { self != other }
+}
+
+impl Ord for u64 {
+    @inline
+    fn key_bits() -> u32 { 64 }
+    @inline
+    fn sort_key(self) -> u64 { self as u64 }
+    @inline
+    fn cmp(self, other: u64) -> Ordering {
+        if self < other { Less } else if self == other { Equal } else { Greater }
+    }
+    @inline
+    fn lt(self, other: u64) -> bool { self < other }
+    @inline
+    fn le(self, other: u64) -> bool { self <= other }
+    @inline
+    fn gt(self, other: u64) -> bool { self > other }
+    @inline
+    fn ge(self, other: u64) -> bool { self >= other }
+}
+
 impl Add for u64 { @inline fn add(self, other: u64) -> u64 { self + other } }
 impl Sub for u64 { @inline fn sub(self, other: u64) -> u64 { self - other } }
 impl Mul for u64 { @inline fn mul(self, other: u64) -> u64 { self * other } }
@@ -230,18 +441,42 @@ impl Shr<u32> for u64 { @inline fn shr(self, count: u32) -> u64 { self >> count 
 impl Not for u64 { @inline fn not(self) -> u64 { ~self } }
 impl Hash for u64 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
 impl Default for u64 { @inline fn default() -> u64 { 0 } }
-impl Clone for u64 { @inline fn clone(self) -> u64 needs Alloc { self } }
 
-impl Eq for usize { @inline fn eq(self, other: usize) -> bool { self == other }; @inline fn ne(self, other: usize) -> bool { self != other } }
-impl Ord for usize {
-    @inline fn key_bits() -> u32 { 64 }
-    @inline fn sort_key(self) -> u64 { self as u64 }
-    @inline fn cmp(self, other: usize) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
-    @inline fn lt(self, other: usize) -> bool { self < other }
-    @inline fn le(self, other: usize) -> bool { self <= other }
-    @inline fn gt(self, other: usize) -> bool { self > other }
-    @inline fn ge(self, other: usize) -> bool { self >= other }
+impl Clone for u64 {
+    @inline
+    fn clone(self) -> u64
+        needs Alloc
+    {
+        self
+    }
 }
+
+impl Eq for usize {
+    @inline
+    fn eq(self, other: usize) -> bool { self == other }
+    @inline
+    fn ne(self, other: usize) -> bool { self != other }
+}
+
+impl Ord for usize {
+    @inline
+    fn key_bits() -> u32 { 64 }
+    @inline
+    fn sort_key(self) -> u64 { self as u64 }
+    @inline
+    fn cmp(self, other: usize) -> Ordering {
+        if self < other { Less } else if self == other { Equal } else { Greater }
+    }
+    @inline
+    fn lt(self, other: usize) -> bool { self < other }
+    @inline
+    fn le(self, other: usize) -> bool { self <= other }
+    @inline
+    fn gt(self, other: usize) -> bool { self > other }
+    @inline
+    fn ge(self, other: usize) -> bool { self >= other }
+}
+
 impl Add for usize { @inline fn add(self, other: usize) -> usize { self + other } }
 impl Sub for usize { @inline fn sub(self, other: usize) -> usize { self - other } }
 impl Mul for usize { @inline fn mul(self, other: usize) -> usize { self * other } }
@@ -255,112 +490,532 @@ impl Shr<u32> for usize { @inline fn shr(self, count: u32) -> usize { self >> co
 impl Not for usize { @inline fn not(self) -> usize { ~self } }
 impl Hash for usize { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
 impl Default for usize { @inline fn default() -> usize { 0 } }
-impl Clone for usize { @inline fn clone(self) -> usize needs Alloc { self } }
 
-impl Eq for f32 { @inline fn eq(self, other: f32) -> bool { self == other }; @inline fn ne(self, other: f32) -> bool { self != other } }
-impl Ord for f32 {
-    @inline fn cmp(self, other: f32) -> Ordering { if !(self >= other) & (self == self) { Less } else if !(other >= self) & (other == other) { Greater } else { Equal } }
-    @inline fn lt(self, other: f32) -> bool { self < other }
-    @inline fn le(self, other: f32) -> bool { self <= other }
-    @inline fn gt(self, other: f32) -> bool { self > other }
-    @inline fn ge(self, other: f32) -> bool { self >= other }
+impl Clone for usize {
+    @inline
+    fn clone(self) -> usize
+        needs Alloc
+    {
+        self
+    }
 }
+
+impl Eq for f32 {
+    @inline
+    fn eq(self, other: f32) -> bool { self == other }
+    @inline
+    fn ne(self, other: f32) -> bool { self != other }
+}
+
+impl Ord for f32 {
+    @inline
+    fn cmp(self, other: f32) -> Ordering {
+        if !(self >= other) & (self == self) {
+            Less
+        } else if !(other >= self) & (other == other) {
+            Greater
+        } else {
+            Equal
+        }
+    }
+    @inline
+    fn lt(self, other: f32) -> bool { self < other }
+    @inline
+    fn le(self, other: f32) -> bool { self <= other }
+    @inline
+    fn gt(self, other: f32) -> bool { self > other }
+    @inline
+    fn ge(self, other: f32) -> bool { self >= other }
+}
+
 impl Add for f32 { @inline fn add(self, other: f32) -> f32 { self + other } }
 impl Sub for f32 { @inline fn sub(self, other: f32) -> f32 { self - other } }
 impl Mul for f32 { @inline fn mul(self, other: f32) -> f32 { self * other } }
 impl Div for f32 { @inline fn div(self, other: f32) -> f32 { self / other } }
 impl Rem for f32 { @inline fn rem(self, other: f32) -> f32 { self % other } }
-impl Hash for f32 { @inline fn hash(self, mut h: Hasher) { h.word((if self == 0.0 { 0.0 } else { self }).to_bits() as u64) } }
+
+impl Hash for f32 {
+    @inline
+    fn hash(self, mut h: Hasher) { h.word((if self == 0.0 { 0.0 } else { self }).to_bits() as u64) }
+}
+
 impl Neg for f32 { @inline fn neg(self) -> f32 { -self } }
 impl Default for f32 { @inline fn default() -> f32 { 0 } }
-impl Clone for f32 { @inline fn clone(self) -> f32 needs Alloc { self } }
 
-impl Eq for f64 { @inline fn eq(self, other: f64) -> bool { self == other }; @inline fn ne(self, other: f64) -> bool { self != other } }
-impl Ord for f64 {
-    @inline fn cmp(self, other: f64) -> Ordering { if !(self >= other) & (self == self) { Less } else if !(other >= self) & (other == other) { Greater } else { Equal } }
-    @inline fn lt(self, other: f64) -> bool { self < other }
-    @inline fn le(self, other: f64) -> bool { self <= other }
-    @inline fn gt(self, other: f64) -> bool { self > other }
-    @inline fn ge(self, other: f64) -> bool { self >= other }
+impl Clone for f32 {
+    @inline
+    fn clone(self) -> f32
+        needs Alloc
+    {
+        self
+    }
 }
+
+impl Eq for f64 {
+    @inline
+    fn eq(self, other: f64) -> bool { self == other }
+    @inline
+    fn ne(self, other: f64) -> bool { self != other }
+}
+
+impl Ord for f64 {
+    @inline
+    fn cmp(self, other: f64) -> Ordering {
+        if !(self >= other) & (self == self) {
+            Less
+        } else if !(other >= self) & (other == other) {
+            Greater
+        } else {
+            Equal
+        }
+    }
+    @inline
+    fn lt(self, other: f64) -> bool { self < other }
+    @inline
+    fn le(self, other: f64) -> bool { self <= other }
+    @inline
+    fn gt(self, other: f64) -> bool { self > other }
+    @inline
+    fn ge(self, other: f64) -> bool { self >= other }
+}
+
 impl Add for f64 { @inline fn add(self, other: f64) -> f64 { self + other } }
 impl Sub for f64 { @inline fn sub(self, other: f64) -> f64 { self - other } }
 impl Mul for f64 { @inline fn mul(self, other: f64) -> f64 { self * other } }
 impl Div for f64 { @inline fn div(self, other: f64) -> f64 { self / other } }
 impl Rem for f64 { @inline fn rem(self, other: f64) -> f64 { self % other } }
-impl Hash for f64 { @inline fn hash(self, mut h: Hasher) { h.word((if self == 0.0 { 0.0 } else { self }).to_bits() as u64) } }
+
+impl Hash for f64 {
+    @inline
+    fn hash(self, mut h: Hasher) { h.word((if self == 0.0 { 0.0 } else { self }).to_bits() as u64) }
+}
+
 impl Neg for f64 { @inline fn neg(self) -> f64 { -self } }
 impl Default for f64 { @inline fn default() -> f64 { 0 } }
-impl Clone for f64 { @inline fn clone(self) -> f64 needs Alloc { self } }
 
-impl Eq for char { @inline fn eq(self, other: char) -> bool { self == other }; @inline fn ne(self, other: char) -> bool { self != other } }
-impl Ord for char {
-    @inline fn cmp(self, other: char) -> Ordering { if self < other { Less } else if self == other { Equal } else { Greater } }
-    @inline fn lt(self, other: char) -> bool { self < other }
-    @inline fn le(self, other: char) -> bool { self <= other }
-    @inline fn gt(self, other: char) -> bool { self > other }
-    @inline fn ge(self, other: char) -> bool { self >= other }
+impl Clone for f64 {
+    @inline
+    fn clone(self) -> f64
+        needs Alloc
+    {
+        self
+    }
 }
-impl Hash for char { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
-impl Clone for char { @inline fn clone(self) -> char needs Alloc { self } }
 
-impl Eq for bool { @inline fn eq(self, other: bool) -> bool { self == other }; @inline fn ne(self, other: bool) -> bool { self != other } }
-impl Ord for bool { @inline fn cmp(self, other: bool) -> Ordering { (self as u8).cmp(other as u8) } }
+impl Eq for char {
+    @inline
+    fn eq(self, other: char) -> bool { self == other }
+    @inline
+    fn ne(self, other: char) -> bool { self != other }
+}
+
+impl Ord for char {
+    @inline
+    fn cmp(self, other: char) -> Ordering {
+        if self < other { Less } else if self == other { Equal } else { Greater }
+    }
+    @inline
+    fn lt(self, other: char) -> bool { self < other }
+    @inline
+    fn le(self, other: char) -> bool { self <= other }
+    @inline
+    fn gt(self, other: char) -> bool { self > other }
+    @inline
+    fn ge(self, other: char) -> bool { self >= other }
+}
+
+impl Hash for char { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
+
+impl Clone for char {
+    @inline
+    fn clone(self) -> char
+        needs Alloc
+    {
+        self
+    }
+}
+
+impl Eq for bool {
+    @inline
+    fn eq(self, other: bool) -> bool { self == other }
+    @inline
+    fn ne(self, other: bool) -> bool { self != other }
+}
+
+impl Ord for bool {
+    @inline
+    fn cmp(self, other: bool) -> Ordering { (self as u8).cmp(other as u8) }
+}
+
 impl Not for bool { @inline fn not(self) -> bool { !self } }
 impl Hash for bool { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
 impl Default for bool { @inline fn default() -> bool { false } }
-impl Clone for bool { @inline fn clone(self) -> bool needs Alloc { self } }
+
+impl Clone for bool {
+    @inline
+    fn clone(self) -> bool
+        needs Alloc
+    {
+        self
+    }
+}
 
 impl Eq for () { fn eq(self, other: ()) -> bool { true } }
 impl Ord for () { fn cmp(self, other: ()) -> Ordering { Equal } }
 impl Hash for () { fn hash(self, mut h: Hasher) {} }
 impl Default for () { fn default() -> () { () } }
-impl Clone for () { fn clone(self) -> () needs Alloc { () } }
+
+impl Clone for () {
+    fn clone(self) -> ()
+        needs Alloc
+    {
+        ()
+    }
+}
 
 impl<A: Eq> Eq for (A,) { fn eq(self, other: (A,)) -> bool { self.0 == other.0 } }
 impl<A: Ord> Ord for (A,) { fn cmp(self, other: (A,)) -> Ordering { self.0.cmp(other.0) } }
 impl<A: Hash> Hash for (A,) { fn hash(self, mut h: Hasher) { self.0.hash(mut h) } }
 impl<A: Default> Default for (A,) { fn default() -> (A,) { (A.default(),) } }
-impl<A: Clone> Clone for (A,) { fn clone(self) -> (A,) needs Alloc { (self.0.clone(),) } }
 
-impl<A: Eq, B: Eq> Eq for (A, B) { fn eq(self, other: (A, B)) -> bool { self.0 == other.0 && self.1 == other.1 } }
-impl<A: Ord, B: Ord> Ord for (A, B) { fn cmp(self, other: (A, B)) -> Ordering { match self.0.cmp(other.0) { Equal => {}, o => return o }; self.1.cmp(other.1) } }
-impl<A: Hash, B: Hash> Hash for (A, B) { fn hash(self, mut h: Hasher) { self.0.hash(mut h); self.1.hash(mut h) } }
-impl<A: Default, B: Default> Default for (A, B) { fn default() -> (A, B) { (A.default(), B.default()) } }
-impl<A: Clone, B: Clone> Clone for (A, B) { fn clone(self) -> (A, B) needs Alloc { (self.0.clone(), self.1.clone()) } }
+impl<A: Clone> Clone for (A,) {
+    fn clone(self) -> (A,)
+        needs Alloc
+    {
+        (self.0.clone(),)
+    }
+}
 
-impl<A: Eq, B: Eq, C: Eq> Eq for (A, B, C) { fn eq(self, other: (A, B, C)) -> bool { self.0 == other.0 && self.1 == other.1 && self.2 == other.2 } }
-impl<A: Ord, B: Ord, C: Ord> Ord for (A, B, C) { fn cmp(self, other: (A, B, C)) -> Ordering { match self.0.cmp(other.0) { Equal => {}, o => return o }; match self.1.cmp(other.1) { Equal => {}, o => return o }; self.2.cmp(other.2) } }
-impl<A: Hash, B: Hash, C: Hash> Hash for (A, B, C) { fn hash(self, mut h: Hasher) { self.0.hash(mut h); self.1.hash(mut h); self.2.hash(mut h) } }
-impl<A: Default, B: Default, C: Default> Default for (A, B, C) { fn default() -> (A, B, C) { (A.default(), B.default(), C.default()) } }
-impl<A: Clone, B: Clone, C: Clone> Clone for (A, B, C) { fn clone(self) -> (A, B, C) needs Alloc { (self.0.clone(), self.1.clone(), self.2.clone()) } }
+impl<A: Eq, B: Eq> Eq for (A, B) {
+    fn eq(self, other: (A, B)) -> bool { self.0 == other.0 && self.1 == other.1 }
+}
 
-impl<A: Eq, B: Eq, C: Eq, D: Eq> Eq for (A, B, C, D) { fn eq(self, other: (A, B, C, D)) -> bool { self.0 == other.0 && self.1 == other.1 && self.2 == other.2 && self.3 == other.3 } }
-impl<A: Ord, B: Ord, C: Ord, D: Ord> Ord for (A, B, C, D) { fn cmp(self, other: (A, B, C, D)) -> Ordering { match self.0.cmp(other.0) { Equal => {}, o => return o }; match self.1.cmp(other.1) { Equal => {}, o => return o }; match self.2.cmp(other.2) { Equal => {}, o => return o }; self.3.cmp(other.3) } }
-impl<A: Hash, B: Hash, C: Hash, D: Hash> Hash for (A, B, C, D) { fn hash(self, mut h: Hasher) { self.0.hash(mut h); self.1.hash(mut h); self.2.hash(mut h); self.3.hash(mut h) } }
-impl<A: Default, B: Default, C: Default, D: Default> Default for (A, B, C, D) { fn default() -> (A, B, C, D) { (A.default(), B.default(), C.default(), D.default()) } }
-impl<A: Clone, B: Clone, C: Clone, D: Clone> Clone for (A, B, C, D) { fn clone(self) -> (A, B, C, D) needs Alloc { (self.0.clone(), self.1.clone(), self.2.clone(), self.3.clone()) } }
+impl<A: Ord, B: Ord> Ord for (A, B) {
+    fn cmp(self, other: (A, B)) -> Ordering {
+        match self.0.cmp(other.0) { Equal => {}, o => return o }
+        self.1.cmp(other.1)
+    }
+}
 
-impl<A: Eq, B: Eq, C: Eq, D: Eq, E: Eq> Eq for (A, B, C, D, E) { fn eq(self, other: (A, B, C, D, E)) -> bool { self.0 == other.0 && self.1 == other.1 && self.2 == other.2 && self.3 == other.3 && self.4 == other.4 } }
-impl<A: Ord, B: Ord, C: Ord, D: Ord, E: Ord> Ord for (A, B, C, D, E) { fn cmp(self, other: (A, B, C, D, E)) -> Ordering { match self.0.cmp(other.0) { Equal => {}, o => return o }; match self.1.cmp(other.1) { Equal => {}, o => return o }; match self.2.cmp(other.2) { Equal => {}, o => return o }; match self.3.cmp(other.3) { Equal => {}, o => return o }; self.4.cmp(other.4) } }
-impl<A: Hash, B: Hash, C: Hash, D: Hash, E: Hash> Hash for (A, B, C, D, E) { fn hash(self, mut h: Hasher) { self.0.hash(mut h); self.1.hash(mut h); self.2.hash(mut h); self.3.hash(mut h); self.4.hash(mut h) } }
-impl<A: Default, B: Default, C: Default, D: Default, E: Default> Default for (A, B, C, D, E) { fn default() -> (A, B, C, D, E) { (A.default(), B.default(), C.default(), D.default(), E.default()) } }
-impl<A: Clone, B: Clone, C: Clone, D: Clone, E: Clone> Clone for (A, B, C, D, E) { fn clone(self) -> (A, B, C, D, E) needs Alloc { (self.0.clone(), self.1.clone(), self.2.clone(), self.3.clone(), self.4.clone()) } }
+impl<A: Hash, B: Hash> Hash for (A, B) {
+    fn hash(self, mut h: Hasher) { self.0.hash(mut h); self.1.hash(mut h) }
+}
 
-impl<A: Eq, B: Eq, C: Eq, D: Eq, E: Eq, F: Eq> Eq for (A, B, C, D, E, F) { fn eq(self, other: (A, B, C, D, E, F)) -> bool { self.0 == other.0 && self.1 == other.1 && self.2 == other.2 && self.3 == other.3 && self.4 == other.4 && self.5 == other.5 } }
-impl<A: Ord, B: Ord, C: Ord, D: Ord, E: Ord, F: Ord> Ord for (A, B, C, D, E, F) { fn cmp(self, other: (A, B, C, D, E, F)) -> Ordering { match self.0.cmp(other.0) { Equal => {}, o => return o }; match self.1.cmp(other.1) { Equal => {}, o => return o }; match self.2.cmp(other.2) { Equal => {}, o => return o }; match self.3.cmp(other.3) { Equal => {}, o => return o }; match self.4.cmp(other.4) { Equal => {}, o => return o }; self.5.cmp(other.5) } }
-impl<A: Hash, B: Hash, C: Hash, D: Hash, E: Hash, F: Hash> Hash for (A, B, C, D, E, F) { fn hash(self, mut h: Hasher) { self.0.hash(mut h); self.1.hash(mut h); self.2.hash(mut h); self.3.hash(mut h); self.4.hash(mut h); self.5.hash(mut h) } }
-impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default> Default for (A, B, C, D, E, F) { fn default() -> (A, B, C, D, E, F) { (A.default(), B.default(), C.default(), D.default(), E.default(), F.default()) } }
-impl<A: Clone, B: Clone, C: Clone, D: Clone, E: Clone, F: Clone> Clone for (A, B, C, D, E, F) { fn clone(self) -> (A, B, C, D, E, F) needs Alloc { (self.0.clone(), self.1.clone(), self.2.clone(), self.3.clone(), self.4.clone(), self.5.clone()) } }
+impl<A: Default, B: Default> Default for (A, B) {
+    fn default() -> (A, B) { (A.default(), B.default()) }
+}
 
-impl<A: Eq, B: Eq, C: Eq, D: Eq, E: Eq, F: Eq, G: Eq> Eq for (A, B, C, D, E, F, G) { fn eq(self, other: (A, B, C, D, E, F, G)) -> bool { self.0 == other.0 && self.1 == other.1 && self.2 == other.2 && self.3 == other.3 && self.4 == other.4 && self.5 == other.5 && self.6 == other.6 } }
-impl<A: Ord, B: Ord, C: Ord, D: Ord, E: Ord, F: Ord, G: Ord> Ord for (A, B, C, D, E, F, G) { fn cmp(self, other: (A, B, C, D, E, F, G)) -> Ordering { match self.0.cmp(other.0) { Equal => {}, o => return o }; match self.1.cmp(other.1) { Equal => {}, o => return o }; match self.2.cmp(other.2) { Equal => {}, o => return o }; match self.3.cmp(other.3) { Equal => {}, o => return o }; match self.4.cmp(other.4) { Equal => {}, o => return o }; match self.5.cmp(other.5) { Equal => {}, o => return o }; self.6.cmp(other.6) } }
-impl<A: Hash, B: Hash, C: Hash, D: Hash, E: Hash, F: Hash, G: Hash> Hash for (A, B, C, D, E, F, G) { fn hash(self, mut h: Hasher) { self.0.hash(mut h); self.1.hash(mut h); self.2.hash(mut h); self.3.hash(mut h); self.4.hash(mut h); self.5.hash(mut h); self.6.hash(mut h) } }
-impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default> Default for (A, B, C, D, E, F, G) { fn default() -> (A, B, C, D, E, F, G) { (A.default(), B.default(), C.default(), D.default(), E.default(), F.default(), G.default()) } }
-impl<A: Clone, B: Clone, C: Clone, D: Clone, E: Clone, F: Clone, G: Clone> Clone for (A, B, C, D, E, F, G) { fn clone(self) -> (A, B, C, D, E, F, G) needs Alloc { (self.0.clone(), self.1.clone(), self.2.clone(), self.3.clone(), self.4.clone(), self.5.clone(), self.6.clone()) } }
+impl<A: Clone, B: Clone> Clone for (A, B) {
+    fn clone(self) -> (A, B)
+        needs Alloc
+    {
+        (self.0.clone(), self.1.clone())
+    }
+}
 
-impl<A: Eq, B: Eq, C: Eq, D: Eq, E: Eq, F: Eq, G: Eq, H: Eq> Eq for (A, B, C, D, E, F, G, H) { fn eq(self, other: (A, B, C, D, E, F, G, H)) -> bool { self.0 == other.0 && self.1 == other.1 && self.2 == other.2 && self.3 == other.3 && self.4 == other.4 && self.5 == other.5 && self.6 == other.6 && self.7 == other.7 } }
-impl<A: Ord, B: Ord, C: Ord, D: Ord, E: Ord, F: Ord, G: Ord, H: Ord> Ord for (A, B, C, D, E, F, G, H) { fn cmp(self, other: (A, B, C, D, E, F, G, H)) -> Ordering { match self.0.cmp(other.0) { Equal => {}, o => return o }; match self.1.cmp(other.1) { Equal => {}, o => return o }; match self.2.cmp(other.2) { Equal => {}, o => return o }; match self.3.cmp(other.3) { Equal => {}, o => return o }; match self.4.cmp(other.4) { Equal => {}, o => return o }; match self.5.cmp(other.5) { Equal => {}, o => return o }; match self.6.cmp(other.6) { Equal => {}, o => return o }; self.7.cmp(other.7) } }
-impl<A: Hash, B: Hash, C: Hash, D: Hash, E: Hash, F: Hash, G: Hash, H: Hash> Hash for (A, B, C, D, E, F, G, H) { fn hash(self, mut h: Hasher) { self.0.hash(mut h); self.1.hash(mut h); self.2.hash(mut h); self.3.hash(mut h); self.4.hash(mut h); self.5.hash(mut h); self.6.hash(mut h); self.7.hash(mut h) } }
-impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default, H: Default> Default for (A, B, C, D, E, F, G, H) { fn default() -> (A, B, C, D, E, F, G, H) { (A.default(), B.default(), C.default(), D.default(), E.default(), F.default(), G.default(), H.default()) } }
-impl<A: Clone, B: Clone, C: Clone, D: Clone, E: Clone, F: Clone, G: Clone, H: Clone> Clone for (A, B, C, D, E, F, G, H) { fn clone(self) -> (A, B, C, D, E, F, G, H) needs Alloc { (self.0.clone(), self.1.clone(), self.2.clone(), self.3.clone(), self.4.clone(), self.5.clone(), self.6.clone(), self.7.clone()) } }
+impl<A: Eq, B: Eq, C: Eq> Eq for (A, B, C) {
+    fn eq(self, other: (A, B, C)) -> bool {
+        self.0 == other.0 && self.1 == other.1 && self.2 == other.2
+    }
+}
+
+impl<A: Ord, B: Ord, C: Ord> Ord for (A, B, C) {
+    fn cmp(self, other: (A, B, C)) -> Ordering {
+        match self.0.cmp(other.0) { Equal => {}, o => return o }
+        match self.1.cmp(other.1) { Equal => {}, o => return o }
+        self.2.cmp(other.2)
+    }
+}
+
+impl<A: Hash, B: Hash, C: Hash> Hash for (A, B, C) {
+    fn hash(self, mut h: Hasher) { self.0.hash(mut h); self.1.hash(mut h); self.2.hash(mut h) }
+}
+
+impl<A: Default, B: Default, C: Default> Default for (A, B, C) {
+    fn default() -> (A, B, C) { (A.default(), B.default(), C.default()) }
+}
+
+impl<A: Clone, B: Clone, C: Clone> Clone for (A, B, C) {
+    fn clone(self) -> (A, B, C)
+        needs Alloc
+    {
+        (self.0.clone(), self.1.clone(), self.2.clone())
+    }
+}
+
+impl<A: Eq, B: Eq, C: Eq, D: Eq> Eq for (A, B, C, D) {
+    fn eq(self, other: (A, B, C, D)) -> bool {
+        self.0 == other.0 && self.1 == other.1 && self.2 == other.2 && self.3 == other.3
+    }
+}
+
+impl<A: Ord, B: Ord, C: Ord, D: Ord> Ord for (A, B, C, D) {
+    fn cmp(self, other: (A, B, C, D)) -> Ordering {
+        match self.0.cmp(other.0) { Equal => {}, o => return o }
+        match self.1.cmp(other.1) { Equal => {}, o => return o }
+        match self.2.cmp(other.2) { Equal => {}, o => return o }
+        self.3.cmp(other.3)
+    }
+}
+
+impl<A: Hash, B: Hash, C: Hash, D: Hash> Hash for (A, B, C, D) {
+    fn hash(self, mut h: Hasher) {
+        self.0.hash(mut h)
+        self.1.hash(mut h)
+        self.2.hash(mut h)
+        self.3.hash(mut h)
+    }
+}
+
+impl<A: Default, B: Default, C: Default, D: Default> Default for (A, B, C, D) {
+    fn default() -> (A, B, C, D) { (A.default(), B.default(), C.default(), D.default()) }
+}
+
+impl<A: Clone, B: Clone, C: Clone, D: Clone> Clone for (A, B, C, D) {
+    fn clone(self) -> (A, B, C, D)
+        needs Alloc
+    {
+        (self.0.clone(), self.1.clone(), self.2.clone(), self.3.clone())
+    }
+}
+
+impl<A: Eq, B: Eq, C: Eq, D: Eq, E: Eq> Eq for (A, B, C, D, E) {
+    fn eq(self, other: (A, B, C, D, E)) -> bool {
+        self.0 == other.0 &&
+            self.1 == other.1 &&
+            self.2 == other.2 &&
+            self.3 == other.3 &&
+            self.4 == other.4
+    }
+}
+
+impl<A: Ord, B: Ord, C: Ord, D: Ord, E: Ord> Ord for (A, B, C, D, E) {
+    fn cmp(self, other: (A, B, C, D, E)) -> Ordering {
+        match self.0.cmp(other.0) { Equal => {}, o => return o }
+        match self.1.cmp(other.1) { Equal => {}, o => return o }
+        match self.2.cmp(other.2) { Equal => {}, o => return o }
+        match self.3.cmp(other.3) { Equal => {}, o => return o }
+        self.4.cmp(other.4)
+    }
+}
+
+impl<A: Hash, B: Hash, C: Hash, D: Hash, E: Hash> Hash for (A, B, C, D, E) {
+    fn hash(self, mut h: Hasher) {
+        self.0.hash(mut h)
+        self.1.hash(mut h)
+        self.2.hash(mut h)
+        self.3.hash(mut h)
+        self.4.hash(mut h)
+    }
+}
+
+impl<A: Default, B: Default, C: Default, D: Default, E: Default> Default for (A, B, C, D, E) {
+    fn default() -> (A, B, C, D, E) {
+        (A.default(), B.default(), C.default(), D.default(), E.default())
+    }
+}
+
+impl<A: Clone, B: Clone, C: Clone, D: Clone, E: Clone> Clone for (A, B, C, D, E) {
+    fn clone(self) -> (A, B, C, D, E)
+        needs Alloc
+    {
+        (self.0.clone(), self.1.clone(), self.2.clone(), self.3.clone(), self.4.clone())
+    }
+}
+
+impl<A: Eq, B: Eq, C: Eq, D: Eq, E: Eq, F: Eq> Eq for (A, B, C, D, E, F) {
+    fn eq(self, other: (A, B, C, D, E, F)) -> bool {
+        self.0 == other.0 &&
+            self.1 == other.1 &&
+            self.2 == other.2 &&
+            self.3 == other.3 &&
+            self.4 == other.4 &&
+            self.5 == other.5
+    }
+}
+
+impl<A: Ord, B: Ord, C: Ord, D: Ord, E: Ord, F: Ord> Ord for (A, B, C, D, E, F) {
+    fn cmp(self, other: (A, B, C, D, E, F)) -> Ordering {
+        match self.0.cmp(other.0) { Equal => {}, o => return o }
+        match self.1.cmp(other.1) { Equal => {}, o => return o }
+        match self.2.cmp(other.2) { Equal => {}, o => return o }
+        match self.3.cmp(other.3) { Equal => {}, o => return o }
+        match self.4.cmp(other.4) { Equal => {}, o => return o }
+        self.5.cmp(other.5)
+    }
+}
+
+impl<A: Hash, B: Hash, C: Hash, D: Hash, E: Hash, F: Hash> Hash for (A, B, C, D, E, F) {
+    fn hash(self, mut h: Hasher) {
+        self.0.hash(mut h)
+        self.1.hash(mut h)
+        self.2.hash(mut h)
+        self.3.hash(mut h)
+        self.4.hash(mut h)
+        self.5.hash(mut h)
+    }
+}
+
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default> Default
+    for (A, B, C, D, E, F)
+{
+    fn default() -> (A, B, C, D, E, F) {
+        (A.default(), B.default(), C.default(), D.default(), E.default(), F.default())
+    }
+}
+
+impl<A: Clone, B: Clone, C: Clone, D: Clone, E: Clone, F: Clone> Clone for (A, B, C, D, E, F) {
+    fn clone(self) -> (A, B, C, D, E, F)
+        needs Alloc
+    {
+        (
+            self.0.clone(),
+            self.1.clone(),
+            self.2.clone(),
+            self.3.clone(),
+            self.4.clone(),
+            self.5.clone()
+        )
+    }
+}
+
+impl<A: Eq, B: Eq, C: Eq, D: Eq, E: Eq, F: Eq, G: Eq> Eq for (A, B, C, D, E, F, G) {
+    fn eq(self, other: (A, B, C, D, E, F, G)) -> bool {
+        self.0 == other.0 &&
+            self.1 == other.1 &&
+            self.2 == other.2 &&
+            self.3 == other.3 &&
+            self.4 == other.4 &&
+            self.5 == other.5 &&
+            self.6 == other.6
+    }
+}
+
+impl<A: Ord, B: Ord, C: Ord, D: Ord, E: Ord, F: Ord, G: Ord> Ord for (A, B, C, D, E, F, G) {
+    fn cmp(self, other: (A, B, C, D, E, F, G)) -> Ordering {
+        match self.0.cmp(other.0) { Equal => {}, o => return o }
+        match self.1.cmp(other.1) { Equal => {}, o => return o }
+        match self.2.cmp(other.2) { Equal => {}, o => return o }
+        match self.3.cmp(other.3) { Equal => {}, o => return o }
+        match self.4.cmp(other.4) { Equal => {}, o => return o }
+        match self.5.cmp(other.5) { Equal => {}, o => return o }
+        self.6.cmp(other.6)
+    }
+}
+
+impl<A: Hash, B: Hash, C: Hash, D: Hash, E: Hash, F: Hash, G: Hash> Hash for (A, B, C, D, E, F, G) {
+    fn hash(self, mut h: Hasher) {
+        self.0.hash(mut h)
+        self.1.hash(mut h)
+        self.2.hash(mut h)
+        self.3.hash(mut h)
+        self.4.hash(mut h)
+        self.5.hash(mut h)
+        self.6.hash(mut h)
+    }
+}
+
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default> Default
+    for (A, B, C, D, E, F, G)
+{
+    fn default() -> (A, B, C, D, E, F, G) {
+        (A.default(), B.default(), C.default(), D.default(), E.default(), F.default(), G.default())
+    }
+}
+
+impl<A: Clone, B: Clone, C: Clone, D: Clone, E: Clone, F: Clone, G: Clone> Clone
+    for (A, B, C, D, E, F, G)
+{
+    fn clone(self) -> (A, B, C, D, E, F, G)
+        needs Alloc
+    {
+        (
+            self.0.clone(),
+            self.1.clone(),
+            self.2.clone(),
+            self.3.clone(),
+            self.4.clone(),
+            self.5.clone(),
+            self.6.clone()
+        )
+    }
+}
+
+impl<A: Eq, B: Eq, C: Eq, D: Eq, E: Eq, F: Eq, G: Eq, H: Eq> Eq for (A, B, C, D, E, F, G, H) {
+    fn eq(self, other: (A, B, C, D, E, F, G, H)) -> bool {
+        self.0 == other.0 &&
+            self.1 == other.1 &&
+            self.2 == other.2 &&
+            self.3 == other.3 &&
+            self.4 == other.4 &&
+            self.5 == other.5 &&
+            self.6 == other.6 &&
+            self.7 == other.7
+    }
+}
+
+impl<A: Ord, B: Ord, C: Ord, D: Ord, E: Ord, F: Ord, G: Ord, H: Ord> Ord
+    for (A, B, C, D, E, F, G, H)
+{
+    fn cmp(self, other: (A, B, C, D, E, F, G, H)) -> Ordering {
+        match self.0.cmp(other.0) { Equal => {}, o => return o }
+        match self.1.cmp(other.1) { Equal => {}, o => return o }
+        match self.2.cmp(other.2) { Equal => {}, o => return o }
+        match self.3.cmp(other.3) { Equal => {}, o => return o }
+        match self.4.cmp(other.4) { Equal => {}, o => return o }
+        match self.5.cmp(other.5) { Equal => {}, o => return o }
+        match self.6.cmp(other.6) { Equal => {}, o => return o }
+        self.7.cmp(other.7)
+    }
+}
+
+impl<A: Hash, B: Hash, C: Hash, D: Hash, E: Hash, F: Hash, G: Hash, H: Hash> Hash
+    for (A, B, C, D, E, F, G, H)
+{
+    fn hash(self, mut h: Hasher) {
+        self.0.hash(mut h)
+        self.1.hash(mut h)
+        self.2.hash(mut h)
+        self.3.hash(mut h)
+        self.4.hash(mut h)
+        self.5.hash(mut h)
+        self.6.hash(mut h)
+        self.7.hash(mut h)
+    }
+}
+
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default, H: Default>
+    Default for (A, B, C, D, E, F, G, H)
+{
+    fn default() -> (A, B, C, D, E, F, G, H) {
+        (
+            A.default(),
+            B.default(),
+            C.default(),
+            D.default(),
+            E.default(),
+            F.default(),
+            G.default(),
+            H.default()
+        )
+    }
+}
+
+impl<A: Clone, B: Clone, C: Clone, D: Clone, E: Clone, F: Clone, G: Clone, H: Clone> Clone
+    for (A, B, C, D, E, F, G, H)
+{
+    fn clone(self) -> (A, B, C, D, E, F, G, H)
+        needs Alloc
+    {
+        (
+            self.0.clone(),
+            self.1.clone(),
+            self.2.clone(),
+            self.3.clone(),
+            self.4.clone(),
+            self.5.clone(),
+            self.6.clone(),
+            self.7.clone()
+        )
+    }
+}

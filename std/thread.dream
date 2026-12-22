@@ -1,4 +1,7 @@
-use std.intrinsics.{addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, call_addr, fn_addr, int_to_ptr, publish, slice_ptr, syscall, thread_ptr}
+use std.intrinsics.{
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, call_addr,
+    fn_addr, int_to_ptr, publish, slice_ptr, syscall, thread_ptr
+}
 use std.option.Option
 use std.rt.{cpu_count, map_memory, unmap_memory}
 use std.sync.{futex_wait, futex_wake}
@@ -88,7 +91,11 @@ fn work(arg: usize) -> usize {
     let index = arg >> 48
     let p = int_to_ptr<Pool>(arg & 0xffff_ffff_ffff)
     thread_ptr().add(POOL_WORD).store(1)
-    let (round, sleeping, left) = (addr_of(p.place().round), addr_of(p.place().sleeping), addr_of(p.place().left))
+    let (round, sleeping, left) = (
+        addr_of(p.place().round),
+        addr_of(p.place().sleeping),
+        addr_of(p.place().left)
+    )
     var seen = 0u32
     loop {
         var spins = 0u32
@@ -108,7 +115,11 @@ fn work(arg: usize) -> usize {
 }
 
 fn run_everywhere(p: ptr<Pool>, code: usize, job: usize) {
-    let (round, sleeping, left) = (addr_of(p.place().round), addr_of(p.place().sleeping), addr_of(p.place().left))
+    let (round, sleeping, left) = (
+        addr_of(p.place().round),
+        addr_of(p.place().sleeping),
+        addr_of(p.place().left)
+    )
     addr_of(p.place().code).store(code)
     addr_of(p.place().job).store(job)
     atomic_store(left, (p.peek().workers - 1) as u32)
@@ -139,7 +150,9 @@ fn take_front(range: ptr<u64>, grain: u32) -> Option<(usize, usize)> {
         let (start, end) = (old as u32, (old >> 32) as u32)
         if start >= end { return None }
         let next = start + min(grain, (end - start + 1) / 2)
-        if atomic_cas(range, old, (end as u64) << 32 | next as u64).1 { return Some((start as usize, next as usize)) }
+        if atomic_cas(range, old, (end as u64) << 32 | next as u64).1 {
+            return Some((start as usize, next as usize))
+        }
     }
 }
 
@@ -154,7 +167,10 @@ fn steal(me: view Share, index: usize) -> bool {
             if start >= end { break }
             let middle = start + (end - start) / 2
             if atomic_cas(range, old, (middle as u64) << 32 | start as u64).1 {
-                atomic_store(addr_of(shares.add(index).place().range), (end as u64) << 32 | middle as u64)
+                atomic_store(
+                    addr_of(shares.add(index).place().range),
+                    (end as u64) << 32 | middle as u64
+                )
                 return true
             }
         }
@@ -198,7 +214,14 @@ pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
     let shares = int_to_ptr<Share>((addr_of_mut(mut memory).address() + 63) & ~63)
     for i in 0..workers {
         let (start, end) = (count * i / workers, count * (i + 1) / workers)
-        shares.add(i).store(Share { range: (end as u64) << 32 | start as u64, shares: shares.address(), count: workers, body: slice_ptr(held).address(), grain: max(grain, 1) as u32, padding: [0; 7] })
+        shares.add(i).store(Share {
+            range: (end as u64) << 32 | start as u64,
+            shares: shares.address(),
+            count: workers,
+            body: slice_ptr(held).address(),
+            grain: max(grain, 1) as u32,
+            padding: [0; 7]
+        })
     }
     let before = thread_ptr().add(POOL_WORD).load()
     thread_ptr().add(POOL_WORD).store(1)

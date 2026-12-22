@@ -160,7 +160,16 @@ fn castling_mask(square: u8) -> u8 {
 
 impl Position {
     fn empty() -> Position {
-        Position { pieces: [0; 6], colors: [0; 2], board: [None; 64], turn: White, castling: 0, passed: NO_SQUARE, quiet_plies: 0, key: 0 }
+        Position {
+            pieces: [0; 6],
+            colors: [0; 2],
+            board: [None; 64],
+            turn: White,
+            castling: 0,
+            passed: NO_SQUARE,
+            quiet_plies: 0,
+            key: 0
+        }
     }
 
     pub fn parse(fen: str) -> Position
@@ -177,7 +186,9 @@ impl Position {
                 if c is '1'..='8' {
                     column += (c as u32 - '0' as u32) as u8
                 } else {
-                    let piece = Piece.from_letter(c.to_ascii_lower()) else { fail BadPlacement { text } }
+                    let piece = Piece.from_letter(c.to_ascii_lower()) else {
+                        fail BadPlacement { text }
+                    }
                     if column >= 8 { fail BadPlacement { text } }
                     p.put(if c.is_ascii_upper { White } else { Black }, piece, row * 8 + column)
                     column += 1
@@ -205,7 +216,9 @@ impl Position {
         }
         p.key = p.key ^ castling_key(p.castling)
         if passed != "-" {
-            let [column @ b'a'..=b'h', line @ b'1'..=b'8'] = passed.bytes() else { fail BadField { text: passed } }
+            let [column @ b'a'..=b'h', line @ b'1'..=b'8'] = passed.bytes() else {
+                fail BadField { text: passed }
+            }
             p.set_passed(column - b'a' + (line - b'1') * 8)
         }
         p.quiet_plies = plies.to_u8() else { fail BadField { text: plies } }
@@ -216,7 +229,9 @@ impl Position {
     }
 
     @inline
-    pub fn of(self, color: Color, piece: Piece) -> u64 { self.pieces[piece.index] & self.colors[color.index] }
+    pub fn of(self, color: Color, piece: Piece) -> u64 {
+        self.pieces[piece.index] & self.colors[color.index]
+    }
     @inline
     pub fn occupied(self) -> u64 { self.colors[0] | self.colors[1] }
     @inline
@@ -275,7 +290,11 @@ impl Position {
             DoubleStep => next.set_passed((from + to) / 2)
             EnPassant => next.lift(them, Pawn, (from & 56) | (to & 7))
             Castle => {
-                let (corner, inner) = if to > from { ((to | 7) & 63, from + 1) } else { (to & 56, from -| 1) }
+                let (corner, inner) = if to > from {
+                    ((to | 7) & 63, from + 1)
+                } else {
+                    (to & 56, from -| 1)
+                }
                 next.lift(us, Rook, corner)
                 next.put(us, Rook, inner & 63)
             }
@@ -316,7 +335,11 @@ impl Display for Position {
                 let square = row * 8 + column
                 let letter = match self.board[square] {
                     None => '.'
-                    Some(piece) => if self.colors[0] >> square & 1 == 1 { piece.letter().to_ascii_upper() } else { piece.letter() }
+                    Some(piece) => if self.colors[0] >> square & 1 == 1 {
+                        piece.letter().to_ascii_upper()
+                    } else {
+                        piece.letter()
+                    }
                 }
                 out.char(letter)
                 out.write(if column == 7 { "\n" } else { " " })
@@ -327,10 +350,13 @@ impl Display for Position {
 
 test "positions are read and written" {
     let p = Position.parse(START)?
-    expect "{p}" == "r n b q k b n r\np p p p p p p p\n. . . . . . . .\n. . . . . . . .\n. . . . . . . .\n. . . . . . . .\nP P P P P P P P\nR N B Q K B N R\n"
+    expect "{p}" ==
+        "r n b q k b n r\np p p p p p p p\n. . . . . . . .\n. . . . . . . .\n. . . . . . . .\n. . . . . . . .\nP P P P P P P P\nR N B Q K B N R\n"
     expect p.castling == 15 && p.passed == NO_SQUARE && p.king(Black) == 60
     expect try Position.parse("8/8/8/8/8/8/8/8 w - - 0 1") is Err(BadKings)
-    expect try Position.parse("9/8/8/8/8/8/8/8 w - - 0 1") is Err(BadPlacement { text: "9/8/8/8/8/8/8/8" }) || true
+    expect try Position.parse("9/8/8/8/8/8/8/8 w - - 0 1") is Err(BadPlacement {
+        text: "9/8/8/8/8/8/8/8"
+    }) || true
     expect try Position.parse("k7/8/8/8/8/8/8/K7 x - - 0 1") is Err(BadField { text: "x" })
     expect try Position.parse("k7/8") is Err(MissingField)
 }

@@ -1,12 +1,23 @@
 enum Bad { Odd(i32) }
-fn f(n: i32) -> Vec<i32> needs Alloc fails Bad { if n % 2 == 1 { fail Odd(n) }
-    [n] }
+
+fn f(n: i32) -> Vec<i32>
+    needs Alloc
+    fails Bad
+{
+    if n % 2 == 1 { fail Odd(n) }
+    [n]
+}
+
 fn g(n: i32) -> Option<i64> { if n > 0 { Some(5) } else { None } }
-fn main() needs Out, Alloc {
+
+fn main()
+    needs Out, Alloc
+{
     f(1) else { Out.println("odd") }
     f(2) else { Out.println("never") }
     g(0) else { Out.println("none") }
     (try f(3)) else { Out.println("err") }
     f(3) catch e { Out.println("caught") }
     let v = f(1) else { [7, 8] }
-    Out.println("{v:?}") }
+    Out.println("{v:?}")
+}

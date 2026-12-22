@@ -153,8 +153,10 @@ fn encode(a: Address) -> Name {
     match a.ip {
         V4(b) => Name { words: [2 | port | (word_of(b) as u64) << 32, 0, 0, 0], len: 16 }
         V6(b) => {
-            let first = (word_of([b[0], b[1], b[2], b[3]]) as u64) | (word_of([b[4], b[5], b[6], b[7]]) as u64) << 32
-            let second = (word_of([b[8], b[9], b[10], b[11]]) as u64) | (word_of([b[12], b[13], b[14], b[15]]) as u64) << 32
+            let first = (word_of([b[0], b[1], b[2], b[3]]) as u64) |
+                (word_of([b[4], b[5], b[6], b[7]]) as u64) << 32
+            let second = (word_of([b[8], b[9], b[10], b[11]]) as u64) |
+                (word_of([b[12], b[13], b[14], b[15]]) as u64) << 32
             Name { words: [10 | port, first, second, 0], len: 28 }
         }
     }
@@ -211,7 +213,15 @@ fn name_at(number: usize, fd: i32) -> Address
 {
     var words = [0u64; 4]
     var len = [32u32]
-    checked(syscall(number, fd as usize, addr_of_mut(mut words).address(), addr_of_mut(mut len).address(), 0, 0, 0))?
+    checked(syscall(
+        number,
+        fd as usize,
+        addr_of_mut(mut words).address(),
+        addr_of_mut(mut len).address(),
+        0,
+        0,
+        0
+    ))?
     decode(words)
 }
 
@@ -226,7 +236,10 @@ impl Net for OsNet {
         if shared { set(fd, LEVEL_SOCKET, REUSE_PORT) }
         set(fd, LEVEL_TCP, NO_DELAY)
         let name = encode(at)
-        end_on_failure(fd, syscall(SYS_BIND, fd, slice_ptr(name.words).address(), name.len, 0, 0, 0))?
+        end_on_failure(
+            fd,
+            syscall(SYS_BIND, fd, slice_ptr(name.words).address(), name.len, 0, 0, 0)
+        )?
         end_on_failure(fd, syscall(SYS_LISTEN, fd, 4096, 0, 0, 0, 0))?
         Listener { fd: fd as i32 }
     }
@@ -249,7 +262,12 @@ impl Net for OsNet {
         set(fd, LEVEL_TCP, NO_DELAY)
         let name = encode(to)
         let outcome = try Io.within(limit, || {
-            let result = perform(Request { code: CONNECT, fd: fd as i32, at: slice_ptr(name.words).address(), extra: name.len })
+            let result = perform(Request {
+                code: CONNECT,
+                fd: fd as i32,
+                at: slice_ptr(name.words).address(),
+                extra: name.len
+            })
             if result == -125 { fail Cancelled }
             result
         })
@@ -267,7 +285,13 @@ impl Net for OsNet {
     {
         Io.start()
         if into.len == 0 { return 0 }
-        let n = checked(perform(Request { code: RECEIVE, fd: socket.fd, at: slice_ptr(into).address(), len: min(into.len, 0x7fff_f000), hint: 1 }))?
+        let n = checked(perform(Request {
+            code: RECEIVE,
+            fd: socket.fd,
+            at: slice_ptr(into).address(),
+            len: min(into.len, 0x7fff_f000),
+            hint: 1
+        }))?
         assert n <= into.len
         n
     }
@@ -278,7 +302,13 @@ impl Net for OsNet {
     {
         Io.start()
         if bytes.len == 0 { return 0 }
-        let n = checked(perform(Request { code: SEND, fd: socket.fd, at: slice_ptr(bytes).address(), len: min(bytes.len, 0x7fff_f000), flags: NO_SIGNAL }))?
+        let n = checked(perform(Request {
+            code: SEND,
+            fd: socket.fd,
+            at: slice_ptr(bytes).address(),
+            len: min(bytes.len, 0x7fff_f000),
+            flags: NO_SIGNAL
+        }))?
         assert n <= bytes.len
         n
     }
@@ -300,7 +330,10 @@ impl Net for OsNet {
     {
         let fd = checked(syscall(SYS_SOCKET, family(at), DATAGRAMS, 0, 0, 0, 0))?
         let name = encode(at)
-        end_on_failure(fd, syscall(SYS_BIND, fd, slice_ptr(name.words).address(), name.len, 0, 0, 0))?
+        end_on_failure(
+            fd,
+            syscall(SYS_BIND, fd, slice_ptr(name.words).address(), name.len, 0, 0, 0)
+        )?
         Post { fd: fd as i32 }
     }
     fn send(self, post: Post, bytes: [u8], to: Address)
@@ -310,8 +343,23 @@ impl Net for OsNet {
         Io.start()
         let name = encode(to)
         let part = [slice_ptr(bytes).address(), bytes.len]
-        let message = [slice_ptr(name.words).address(), name.len, slice_ptr(part).address(), 1, 0, 0, 0]
-        checked(perform(Request { code: SEND_MESSAGE, fd: post.fd, at: slice_ptr(message).address(), len: 1, payload: part[0], flags: NO_SIGNAL }))?
+        let message = [
+            slice_ptr(name.words).address(),
+            name.len,
+            slice_ptr(part).address(),
+            1,
+            0,
+            0,
+            0
+        ]
+        checked(perform(Request {
+            code: SEND_MESSAGE,
+            fd: post.fd,
+            at: slice_ptr(message).address(),
+            len: 1,
+            payload: part[0],
+            flags: NO_SIGNAL
+        }))?
     }
     fn receive(self, post: Post, mut into: [u8]) -> (usize, Address)
         needs Io
@@ -322,7 +370,12 @@ impl Net for OsNet {
         let part = [slice_ptr(into).address(), into.len]
         var message = [addr_of_mut(mut words).address(), 32, slice_ptr(part).address(), 1, 0, 0, 0]
         let at = addr_of_mut(mut message).cast<u64>()
-        let n = checked(perform(Request { code: RECEIVE_MESSAGE, fd: post.fd, at: at.address(), len: 1 }))?
+        let n = checked(perform(Request {
+            code: RECEIVE_MESSAGE,
+            fd: post.fd,
+            at: at.address(),
+            len: 1
+        }))?
         if at.add(6).load() & TRUNCATED != 0 { fail Other(90) }
         assert n <= into.len
         (n, decode(addr_of(words).load()))

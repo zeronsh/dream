@@ -1,5 +1,6 @@
 const HALFWAY: f32 = 1152921573326323713.0
 fn given(x: f32 = -1152921573326323713.0) -> f32 { x }
+
 fn main()
     needs Out
 {

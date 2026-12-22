@@ -89,8 +89,14 @@ comptime fn check(rule: Rule, known: Set<str>)
     fails MacroError
 {
     match rule {
-        Call(t) => { if !known.contains(t.text) { fail MacroError { msg: "there is no rule `{t}`", span: t.span } } }
-        Row(parts) | Choice(parts) | Many { inner: parts, .. } | Maybe(parts) => { for p in parts { check(p, known)? } }
+        Call(t) => {
+            if !known.contains(t.text) {
+                fail MacroError { msg: "there is no rule `{t}`", span: t.span }
+            }
+        }
+        Row(parts) | Choice(parts) | Many { inner: parts, .. } | Maybe(parts) => {
+            for p in parts { check(p, known)? }
+        }
         _ => {}
     }
 }
@@ -99,7 +105,14 @@ comptime fn matcher(rule: Rule) -> Code {
     match rule {
         Text(text) => quote { input.literal($text) }
         Class { low, high } => {
-            let tests = (0..low.len).iter().map(|i| if low[i] == high[i] { quote { c == $(low[i])u8 } } else { quote { c >= $(low[i])u8 && c <= $(high[i])u8 } }).collect()
+            let tests = (0..low.len)
+                .iter()
+                .map(|i| if low[i] == high[i] {
+                    quote { c == $(low[i])u8 }
+                } else {
+                    quote { c >= $(low[i])u8 && c <= $(high[i])u8 }
+                })
+                .collect()
             quote { input.one(|c| $(tests.join("||"))) }
         }
         Call(name) => quote { $(Code.ident("match_{name}"))(mut input) }
@@ -134,14 +147,18 @@ macro grammar(input: Tokens) -> Code
     var known: Set<str> = Set.new()
     while !body.is_empty() {
         let rule = body.ident()?
-        if !known.insert(rule.text) { fail MacroError { msg: "rule `{rule}` is defined twice", span: rule.span } }
+        if !known.insert(rule.text) {
+            fail MacroError { msg: "rule `{rule}` is defined twice", span: rule.span }
+        }
         body.expect("=")?
         rules.push((rule, choice(mut body)?))
         body.expect(";")?
     }
     for (rule, tree) in rules {
         check(tree, known)?
-        if starts_with_itself(tree, rule.text) { fail MacroError { msg: "rule `{rule}` starts with itself", span: rule.span } }
+        if starts_with_itself(tree, rule.text) {
+            fail MacroError { msg: "rule `{rule}` starts with itself", span: rule.span }
+        }
     }
     quote {
         struct $name {}

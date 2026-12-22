@@ -199,7 +199,10 @@ impl Parser {
                 set.unite(escaped(next) else { fail BadEscape { at } })
                 continue
             }
-            if self.peek() == Some(b'-') && self.at + 1 < self.text.len && self.text[self.at + 1] != b']' {
+            if self.peek() == Some(b'-') &&
+                self.at + 1 < self.text.len &&
+                self.text[self.at + 1] != b']'
+            {
                 let high = self.text[self.at + 1]
                 if high < b { fail BadRange { at } }
                 self.at += 2
@@ -233,7 +236,13 @@ impl Parser {
                     self.at += 1
                     let least = self.number() else { fail BadRepeat { at } }
                     let most = if self.eat(b',') { self.number() } else { Some(least) }
-                    if self.peek() != Some(b'}') || least > LARGEST_REPEAT || most.or(least) > LARGEST_REPEAT || most.or(least) < least { fail BadRepeat { at } }
+                    if self.peek() != Some(b'}') ||
+                        least > LARGEST_REPEAT ||
+                        most.or(least) > LARGEST_REPEAT ||
+                        most.or(least) < least
+                    {
+                        fail BadRepeat { at }
+                    }
                     (least, most)
                 }
                 _ => break
@@ -423,7 +432,9 @@ fn build_table(machine: Machine, start: u32, searching: bool) -> Table
             }
             var targets: Vec<u32> = []
             for s in set {
-                if machine.steps[s as usize] is Byte { set, next } && set.has(example) { targets.push(next) }
+                if machine.steps[s as usize] is Byte { set, next } && set.has(example) {
+                    targets.push(next)
+                }
             }
             if searching { targets.push(start) }
             next.push(b.state(machine, machine.closure(targets, false, false), searching)?)
@@ -500,7 +511,9 @@ impl Pattern {
         let start = machine.compile(nodes, root, 0)?
         let literal = longest_literal(nodes, root)
         Pattern {
-            is_literal: literal.len > 0 && nodes[root as usize] is Sequence(items) && items.len == literal.len
+            is_literal: literal.len > 0 &&
+                nodes[root as usize] is Sequence(items) &&
+                items.len == literal.len
             literal: move literal
             search: build_table(machine, start, true)?
             spans: build_table(machine, start, false)?
@@ -522,7 +535,9 @@ impl Pattern {
             var at = from
             while find_bytes(data[at..], self.literal) is Some(i) {
                 let (start, end) = line_around(data, at + i)
-                if self.is_literal || self.matches_line(data[start..end]) { return Some((start, end)) }
+                if self.is_literal || self.matches_line(data[start..end]) {
+                    return Some((start, end))
+                }
                 if end == data.len { break }
                 at = end + 1
             }
@@ -536,10 +551,17 @@ impl Pattern {
             i += 1
         }
         if state == STOP {
-            if t.at_line_start == STOP { return if from < data.len { Some(line_around(data, from)) } else { None } }
+            if t.at_line_start == STOP {
+                return if from < data.len { Some(line_around(data, from)) } else { None }
+            }
             return Some(line_around(data, i - 1))
         }
-        if from < data.len && data[data.len - 1] != NEWLINE && t.accepting_at_end[state as usize / t.width] { return Some(line_around(data, data.len)) }
+        if from < data.len &&
+            data[data.len - 1] != NEWLINE &&
+            t.accepting_at_end[state as usize / t.width]
+        {
+            return Some(line_around(data, data.len))
+        }
         None
     }
 

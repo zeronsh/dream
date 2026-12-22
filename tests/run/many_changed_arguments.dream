@@ -4,6 +4,7 @@ struct Quad {
     c: f64
     d: f64
 }
+
 struct Ints {
     a: i64
     b: i64

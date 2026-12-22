@@ -93,7 +93,9 @@ struct Function {
     defined: bool
 }
 
-fn unseen(name: str) -> Function { Function { name, parameters: usize.MAX, code: [], lines: [], defined: false } }
+fn unseen(name: str) -> Function {
+    Function { name, parameters: usize.MAX, code: [], lines: [], defined: false }
+}
 
 struct Program {
     functions: Vec<Function>
@@ -139,7 +141,11 @@ impl Lexer {
             return Token { kind: Text, text: self.source[start + 1..self.at - 1], line }
         }
         let rest = self.source[start..]
-        self.at += if PAIRS.iter().any(|p| rest.starts_with(p)) { 2 } else { rest.first_char().map(|c| c.utf8_len()).or(1) }
+        self.at += if PAIRS.iter().any(|p| rest.starts_with(p)) {
+            2
+        } else {
+            rest.first_char().map(|c| c.utf8_len()).or(1)
+        }
         Token { kind: Symbol, text: self.source[start..self.at], line }
     }
     fn skip(mut self, wanted: fn(u8) -> bool) {
@@ -281,7 +287,9 @@ impl Compiler {
             None => self.register()?
         }
     }
-    fn find(self, name: str) -> Option<u8> { self.locals.rev().find(|l| l.name == name).map(|l| l.register) }
+    fn find(self, name: str) -> Option<u8> {
+        self.locals.rev().find(|l| l.name == name).map(|l| l.register)
+    }
     fn finish(mut self)
         needs Alloc
         fails SyntaxError
@@ -387,7 +395,9 @@ impl Compiler {
             self.functions.push(unseen(name))
             self.functions.len - 1
         }
-        if self.functions[id].defined { fail Unexpected { line, found: name, wanted: "a new function name" } }
+        if self.functions[id].defined {
+            fail Unexpected { line, found: name, wanted: "a new function name" }
+        }
         let outer = (self.current, self.next)
         let outer_locals = take(mut self.locals)
         self.current = id
@@ -400,7 +410,9 @@ impl Compiler {
             if !self.at(")") { self.need(",")? }
         }
         let given = self.functions[id].parameters
-        if given != usize.MAX && given != self.locals.len { fail WrongCount { line, name, takes: self.locals.len, given } }
+        if given != usize.MAX && given != self.locals.len {
+            fail WrongCount { line, name, takes: self.locals.len, given }
+        }
         self.functions[id].parameters = self.locals.len
         self.functions[id].defined = true
         self.block()?
@@ -410,7 +422,9 @@ impl Compiler {
         self.locals = move outer_locals
     }
 
-    fn find_function(self, name: str) -> Option<usize> { self.functions.iter().position(|f| f.name == name) }
+    fn find_function(self, name: str) -> Option<usize> {
+        self.functions.iter().position(|f| f.name == name)
+    }
 
     fn branch(mut self) -> usize
         needs Alloc
@@ -422,8 +436,10 @@ impl Compiler {
         let id = self.current
         let last = self.functions[id].code.last()
         let fused: Option<Op> = match last {
-            Some(Less { to, a: x, b }) if to == a && to as usize >= mark => Some(UnlessLess { a: x, b, by: 0 })
-            Some(AtMost { to, a: x, b }) if to == a && to as usize >= mark => Some(UnlessAtMost { a: x, b, by: 0 })
+            Some(Less { to, a: x, b }) if to == a && to as usize >= mark =>
+                Some(UnlessLess { a: x, b, by: 0 })
+            Some(AtMost { to, a: x, b }) if to == a && to as usize >= mark =>
+                Some(UnlessAtMost { a: x, b, by: 0 })
             _ => None
         }
         if fused is Some(op) {
@@ -528,7 +544,9 @@ impl Compiler {
         self.next = mark
         let to = self.register()?
         if left != to { self.emit(Copy { to, from: left }) }
-        let skip = self.emit(if op == "&&" { JumpUnless { a: to, by: 0 } } else { JumpIf { a: to, by: 0 } })
+        let skip = self.emit(
+            if op == "&&" { JumpUnless { a: to, by: 0 } } else { JumpIf { a: to, by: 0 } }
+        )
         let right = self.expression(level, None)?
         if right != to { self.emit(Copy { to, from: right }) }
         self.land(skip)?
@@ -544,7 +562,12 @@ impl Compiler {
         self.next = mark
         let to = self.register()?
         let id = self.current
-        if (op == "+" || op == "-") && b as usize >= mark && self.functions[id].code.last() is Some(LoadSmall { to: r, value }) && r == b && value > -32768 {
+        if (op == "+" || op == "-") &&
+            b as usize >= mark &&
+            self.functions[id].code.last() is Some(LoadSmall { to: r, value }) &&
+            r == b &&
+            value > -32768
+        {
             self.functions[id].code.pop()
             self.functions[id].lines.pop()
             self.emit(AddSmall { to, a, by: if op == "+" { value } else { -value } })
@@ -692,7 +715,9 @@ impl Compiler {
                     }
                     let takes = self.functions[id].parameters
                     if takes == usize.MAX { self.functions[id].parameters = count }
-                    if takes != usize.MAX && takes != count { fail WrongCount { line, name, takes, given: count } }
+                    if takes != usize.MAX && takes != count {
+                        fail WrongCount { line, name, takes, given: count }
+                    }
                     if id > 65535 { fail TooBig { line, what: "the program" } }
                     Call { base, function: id as u16 }
                 }
@@ -851,34 +876,65 @@ impl Machine {
                 LoadNothing { to } => slots[to as usize] = Nothing
                 LoadTruth { to, value } => slots[to as usize] = Truth(value)
                 LoadSmall { to, value } => slots[to as usize] = Whole(value as i64)
-                LoadConstant { to, index } => slots[to as usize] = self.program.constants[index as usize]
+                LoadConstant { to, index } =>
+                    slots[to as usize] = self.program.constants[index as usize]
                 Copy { to, from } => slots[to as usize] = slots[from as usize]
                 Add { to, a, b } => {
                     let x = slots[a as usize]
                     let y = slots[b as usize]
-                    slots[to as usize] = if (x, y) is (Whole(i), Whole(j)) { Whole(i +% j) } else { self.add(x, y, self.line(id, pc))? }
+                    slots[to as usize] = if (x, y) is (Whole(i), Whole(j)) {
+                        Whole(i +% j)
+                    } else {
+                        self.add(x, y, self.line(id, pc))?
+                    }
                 }
                 AddSmall { to, a, by } => {
                     let x = slots[a as usize]
-                    slots[to as usize] = if x is Whole(i) { Whole(i +% by as i64) } else { self.add(x, Whole(by as i64), self.line(id, pc))? }
+                    slots[to as usize] = if x is Whole(i) {
+                        Whole(i +% by as i64)
+                    } else {
+                        self.add(x, Whole(by as i64), self.line(id, pc))?
+                    }
                 }
-                Sub { to, a, b } => slots[to as usize] = calculate(Minus, slots[a as usize], slots[b as usize], self.line(id, pc))?
-                Mul { to, a, b } => slots[to as usize] = calculate(Times, slots[a as usize], slots[b as usize], self.line(id, pc))?
-                Div { to, a, b } => slots[to as usize] = calculate(Over, slots[a as usize], slots[b as usize], self.line(id, pc))?
-                Rem { to, a, b } => slots[to as usize] = calculate(Modulo, slots[a as usize], slots[b as usize], self.line(id, pc))?
-                Negate { to, a } => slots[to as usize] = calculate(Minus, Whole(0), slots[a as usize], self.line(id, pc))?
+                Sub { to, a, b } => slots[to as usize] =
+                    calculate(Minus, slots[a as usize], slots[b as usize], self.line(id, pc))?
+                Mul { to, a, b } => slots[to as usize] =
+                    calculate(Times, slots[a as usize], slots[b as usize], self.line(id, pc))?
+                Div { to, a, b } => slots[to as usize] =
+                    calculate(Over, slots[a as usize], slots[b as usize], self.line(id, pc))?
+                Rem { to, a, b } => slots[to as usize] =
+                    calculate(Modulo, slots[a as usize], slots[b as usize], self.line(id, pc))?
+                Negate { to, a } => slots[to as usize] =
+                    calculate(Minus, Whole(0), slots[a as usize], self.line(id, pc))?
                 Invert { to, a } => slots[to as usize] = Truth(!is_true(slots[a as usize]))
-                Same { to, a, b } => slots[to as usize] = Truth(self.same(slots[a as usize], slots[b as usize]))
-                Less { to, a, b } => slots[to as usize] = Truth(less(slots[a as usize], slots[b as usize], self.line(id, pc))?)
-                AtMost { to, a, b } => slots[to as usize] = Truth(at_most(slots[a as usize], slots[b as usize], self.line(id, pc))?)
+                Same { to, a, b } =>
+                    slots[to as usize] = Truth(self.same(slots[a as usize], slots[b as usize]))
+                Less { to, a, b } => slots[to as usize] =
+                    Truth(less(slots[a as usize], slots[b as usize], self.line(id, pc))?)
+                AtMost { to, a, b } => slots[to as usize] =
+                    Truth(at_most(slots[a as usize], slots[b as usize], self.line(id, pc))?)
                 Jump { by } => pc = target_of(pc, by)
                 JumpIf { a, by } => if is_true(slots[a as usize]) { pc = target_of(pc, by) }
                 JumpUnless { a, by } => if !is_true(slots[a as usize]) { pc = target_of(pc, by) }
-                UnlessLess { a, b, by } => if !less(slots[a as usize], slots[b as usize], self.line(id, pc))? { pc = target_of(pc, by) }
-                UnlessAtMost { a, b, by } => if !at_most(slots[a as usize], slots[b as usize], self.line(id, pc))? { pc = target_of(pc, by) }
+                UnlessLess { a, b, by } => if !less(
+                    slots[a as usize],
+                    slots[b as usize],
+                    self.line(id, pc)
+                )? {
+                    pc = target_of(pc, by)
+                }
+                UnlessAtMost { a, b, by } => if !at_most(
+                    slots[a as usize],
+                    slots[b as usize],
+                    self.line(id, pc)
+                )? {
+                    pc = target_of(pc, by)
+                }
                 Call { base, function } => {
                     let rest = slots.len - base as usize
-                    if self.depth >= DEEPEST || rest < REGISTERS { fail TooDeep { line: self.line(id, pc) } }
+                    if self.depth >= DEEPEST || rest < REGISTERS {
+                        fail TooDeep { line: self.line(id, pc) }
+                    }
                     self.depth += 1
                     let value = self.run(function as usize, mut slots[base as usize..])?
                     self.depth -= 1
@@ -898,11 +954,13 @@ impl Machine {
                     slots[to as usize] = List((self.lists.len - 1) as u32)
                 }
                 Get { to, list, at } => {
-                    let (l, i) = self.element(slots[list as usize], slots[at as usize], self.line(id, pc))?
+                    let (l, i) =
+                        self.element(slots[list as usize], slots[at as usize], self.line(id, pc))?
                     slots[to as usize] = self.lists[l][i]
                 }
                 Set { list, at, value } => {
-                    let (l, i) = self.element(slots[list as usize], slots[at as usize], self.line(id, pc))?
+                    let (l, i) =
+                        self.element(slots[list as usize], slots[at as usize], self.line(id, pc))?
                     self.lists[l][i] = slots[value as usize]
                 }
                 Length { to, a } => slots[to as usize] = match slots[a as usize] {
@@ -911,11 +969,19 @@ impl Machine {
                     _ => fail NotAList { line: self.line(id, pc) }
                 }
                 Append { list, value } => {
-                    let List(l) = slots[list as usize] else { fail NotAList { line: self.line(id, pc) } }
+                    let List(l) = slots[list as usize] else {
+                        fail NotAList { line: self.line(id, pc) }
+                    }
                     self.lists[l as usize].push(slots[value as usize])
                 }
-                ToReal { to, a } => slots[to as usize] = Real(to_real(slots[a as usize]) else { fail NotNumbers { line: self.line(id, pc) } })
-                ToWhole { to, a } => slots[to as usize] = Whole((to_real(slots[a as usize]) else { fail NotNumbers { line: self.line(id, pc) } }) as i64)
+                ToReal { to, a } => slots[to as usize] = Real(
+                    to_real(slots[a as usize]) else { fail NotNumbers { line: self.line(id, pc) } }
+                )
+                ToWhole { to, a } => slots[to as usize] = Whole(
+                    (to_real(slots[a as usize]) else {
+                        fail NotNumbers { line: self.line(id, pc) }
+                    }) as i64
+                )
                 Print { first, count } => {
                     provide Alloc = Arena(4.kib)
                     var line = String.new()
@@ -1093,12 +1159,14 @@ print(sieve(3000000))
 impl Display for SyntaxError {
     fn fmt(self, mut out: Fmt) {
         match self {
-            Unexpected { line, found, wanted } => out.write("line {line}: found `{found}` instead of {wanted}")
+            Unexpected { line, found, wanted } =>
+                out.write("line {line}: found `{found}` instead of {wanted}")
             OpenText { line } => out.write("line {line}: the text does not end")
             BadNumber { line, text } => out.write("line {line}: `{text}` is too large")
             UnknownName { line, name } => out.write("line {line}: there is no variable `{name}`")
             UnknownFunction { name } => out.write("there is no function `{name}`")
-            WrongCount { line, name, takes, given } => out.write("line {line}: `{name}` takes {takes} arguments, not {given}")
+            WrongCount { line, name, takes, given } =>
+                out.write("line {line}: `{name}` takes {takes} arguments, not {given}")
             TooBig { line, what } => out.write("line {line}: {what} is too big")
         }
     }
@@ -1109,7 +1177,8 @@ impl Display for Fault {
         match self {
             NotNumbers { line } => out.write("line {line}: this needs numbers")
             NotAList { line } => out.write("line {line}: this needs a list")
-            OutOfRange { line, index, len } => out.write("line {line}: index {index} in a list of {len}")
+            OutOfRange { line, index, len } =>
+                out.write("line {line}: index {index} in a list of {len}")
             DividedByZero { line } => out.write("line {line}: division by zero")
             TooDeep { line } => out.write("line {line}: calls are nested too deeply")
         }
@@ -1136,7 +1205,15 @@ fn main(args: [str])
         }
         _ => execute(TOUR)?
     }
-    for source in ["let x = [1, 2]\nprint(x[2])", "print(1 +)", "print(y)", "fn f(a) \{ return f(a + 1) \}\nf(0)", "print(1 / 0)", "g(1)", "fn g(a) \{ \}\ng(1, 2)"] {
+    for source in [
+        "let x = [1, 2]\nprint(x[2])",
+        "print(1 +)",
+        "print(y)",
+        "fn f(a) \{ return f(a + 1) \}\nf(0)",
+        "print(1 / 0)",
+        "g(1)",
+        "fn g(a) \{ \}\ng(1, 2)"
+    ] {
         execute(source) catch { e => Out.println("{e}") }
     }
 }

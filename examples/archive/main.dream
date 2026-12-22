@@ -35,7 +35,9 @@ fn letters(mode: u32) -> String
     needs Alloc
 {
     var text = String.new()
-    for i in 0..9u32 { text.push(if mode >> 8 - i & 1 == 1 { ['r', 'w', 'x'][(i % 3) as usize] } else { '-' }) }
+    for i in 0..9u32 {
+        text.push(if mode >> 8 - i & 1 == 1 { ['r', 'w', 'x'][(i % 3) as usize] } else { '-' })
+    }
     text
 }
 
@@ -46,7 +48,12 @@ fn list(archive: [u8])
     var total = 0usize
     let all = entries(archive)?
     for entry in all {
-        let kind = match entry.kind { File => '-', Folder => 'd', Link { .. } => 'l', Other { .. } => '?' }
+        let kind = match entry.kind {
+            File => '-',
+            Folder => 'd',
+            Link { .. } => 'l',
+            Other { .. } => '?'
+        }
         let arrow = match entry.kind { Link { target } => " -> {target}", _ => "" }
         Out.println("{kind}{letters(entry.mode)} {entry.data.len:>9} {entry.name}{arrow}")
         total += entry.data.len
@@ -59,7 +66,9 @@ fn show(archive: [u8], name: str)
     fails TarError, Mistake
 {
     let all = entries(archive)?
-    let wanted = all.iter().filter(|e| e.name == name && e.kind is File).last() else { fail NoEntry }
+    let wanted = all.iter().filter(|e| e.name == name && e.kind is File).last() else {
+        fail NoEntry
+    }
     Out.print(str.from_utf8(wanted.data) else { fail NotText })
 }
 
@@ -128,7 +137,9 @@ fn main(args: [str])
         ["list", file] => list(load(file)?)?
         ["show", file, name] => show(load(file)?, name)?
         ["extract", file, folder] => {
-            for name in extract(load(file)?, folder)? { Err.println("skipped {name}: only files and folders are written") }
+            for name in extract(load(file)?, folder)? {
+                Err.println("skipped {name}: only files and folders are written")
+            }
         }
         ["create", file, first, ..rest] => {
             var paths: Vec<str> = [first]
@@ -150,8 +161,10 @@ test "folders survive the trip" {
     Fs.save("in/deep/er/b.bin", [0, 255, 1])?
     let packed = gzip(create(["in"])?)
     expect extract(gunzip(packed)?, "out")?.is_empty()
-    expect Fs.read_text("out/in/a.txt")? == "text" && Fs.load("out/in/deep/er/b.bin")? == [0, 255, 1]
-    expect Fs.is_dir("out/in/deep/er") && Fs.walk("out")? == ["out/in/a.txt", "out/in/deep/er/b.bin"]
+    expect Fs.read_text("out/in/a.txt")? == "text" &&
+        Fs.load("out/in/deep/er/b.bin")? == [0, 255, 1]
+    expect Fs.is_dir("out/in/deep/er") &&
+        Fs.walk("out")? == ["out/in/a.txt", "out/in/deep/er/b.bin"]
 }
 
 test "nothing is written outside of the folder" {

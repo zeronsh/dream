@@ -30,7 +30,12 @@ macro dispatch(input: Tokens) -> Code
             let changes = q.eat("mut")
             let arg = q.ident()?
             if i == 0 {
-                if arg.text != "self" { fail MacroError { msg: "`{method}` must take `self` to be dispatched", span: arg.span } }
+                if arg.text != "self" {
+                    fail MacroError {
+                        msg: "`{method}` must take `self` to be dispatched",
+                        span: arg.span
+                    }
+                }
                 continue
             }
             args.push(if changes { quote { mut $arg } } else { quote { $arg } })
@@ -88,7 +93,11 @@ impl Solid for Square {
 fn main()
     needs Out
 {
-    var shapes: [Shape; 3] = [Shape.from(Circle { radius: 2.0 }), Shape.from(Square { side: 3.0 }), Shape.from(Circle { radius: 1.0 })]
+    var shapes: [Shape; 3] = [
+        Shape.from(Circle { radius: 2.0 }),
+        Shape.from(Square { side: 3.0 }),
+        Shape.from(Circle { radius: 1.0 })
+    ]
     var total = 0u32
     for mut s in mut shapes {
         s.grow(2.0)

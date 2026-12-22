@@ -1,4 +1,6 @@
-fn main() needs Out, Alloc {
+fn main()
+    needs Out, Alloc
+{
     var s = "a b".to_string()
     let (a, b) = s.split_once(" ").unwrap()
     s.clear()

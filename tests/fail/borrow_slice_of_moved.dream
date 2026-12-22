@@ -1,5 +1,8 @@
 fn eat(move s: Vec<u32>) {}
-fn main() needs Out, Alloc {
+
+fn main()
+    needs Out, Alloc
+{
     let v: Vec<u32> = [1, 2, 3]
     let s = v[..2]
     eat(move v)

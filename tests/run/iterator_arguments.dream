@@ -5,6 +5,7 @@ fn gen(depth: i64) -> Iter<i64> {
         for x in gen(depth - 1) { yield x }
     }
 }
+
 fn words(text: str) -> Iter<str> {
     var start = 0
     for (i, b) in text.bytes().iter().enumerate() {
@@ -15,8 +16,12 @@ fn words(text: str) -> Iter<str> {
     }
     if start < text.len { yield text[start..] }
 }
+
 fn evens(move it: Iter<i64>) -> Iter<i64> { (move it).filter(|x| x % 2 == 0) }
-fn main() needs Out, Alloc {
+
+fn main()
+    needs Out, Alloc
+{
     for x in gen(3) { Out.print("{x} ") }
     Out.println("")
     Out.println("{words("the quick  brown fox").map(|w| w.len).sum()}")

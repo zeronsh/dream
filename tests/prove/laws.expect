@@ -11,5 +11,5 @@
 84: law open
 86: E0704 cannot prove this law
 89: law proven Associative
-112: E0707 this law is used in its own proof
-112: law open
+116: E0707 this law is used in its own proof
+116: law open

@@ -1,25 +1,43 @@
 struct Bag<K> { items: Vec<K> }
+
 impl<K> Bag<K> {
     fn all(self) -> Iter<view K> { for k in self.items { yield k } }
-    fn put(mut self, move k: K) needs Alloc { self.items.push(move k) }
+    fn put(mut self, move k: K)
+        needs Alloc
+    {
+        self.items.push(move k)
+    }
 }
-fn copy_a<K: Clone>(b: Bag<K>) -> Vec<K> needs Alloc {
+
+fn copy_a<K: Clone>(b: Bag<K>) -> Vec<K>
+    needs Alloc
+{
     var s: Vec<K> = Vec.new()
     for k in b.items { s.push(k.clone()) }
     s
 }
-fn copy_b<K: Clone>(b: Bag<K>) -> Vec<K> needs Alloc {
+
+fn copy_b<K: Clone>(b: Bag<K>) -> Vec<K>
+    needs Alloc
+{
     var s: Vec<K> = Vec.new()
     for k in b.all() { s.push(k.clone()) }
     s
 }
-fn copy_first<K: Clone>(b: Bag<K>) -> K? needs Alloc {
+
+fn copy_first<K: Clone>(b: Bag<K>) -> K?
+    needs Alloc
+{
     for k in b.all() { return Some(k.clone()) }
     None
 }
+
 struct Table<K, V> { keys: Vec<K>, values: Vec<V> }
+
 impl<K: Clone, V: Clone> Clone for Table<K, V> {
-    fn clone(self) -> Table<K, V> needs Alloc {
+    fn clone(self) -> Table<K, V>
+        needs Alloc
+    {
         var t = Table<K, V> { keys: [], values: [] }
         for k in self.keys.iter() { t.keys.push(k.clone()) }
         for v in self.values.iter() { t.values.push(v.clone()) }
@@ -28,58 +46,99 @@ impl<K: Clone, V: Clone> Clone for Table<K, V> {
 }
 
 struct Peek<K> { items: view Vec<K> }
-fn first_of<K: Clone>(p: Peek<K>) -> K? needs Alloc {
+
+fn first_of<K: Clone>(p: Peek<K>) -> K?
+    needs Alloc
+{
     for k in p.items.iter() { return Some(k.clone()) }
     None
 }
+
 trait Again { fn again(self) -> Self }
 fn same<K: Again>(k: view K) -> K { k.again() }
+
 impl<K: Again> Again for E0504Holding<K> {
     fn again(self) -> E0504Holding<K> {
-        for k in self.inner.iter() { return E0504Holding { inner: self.inner, held: Some(k.again()) } }
+        for k in self.inner.iter() {
+            return E0504Holding { inner: self.inner, held: Some(k.again()) }
+        }
         E0504Holding { inner: self.inner, held: None }
     }
 }
+
 struct E0504Holding<K> { inner: view Vec<K>, held: K? }
+
 trait Container {
     type Item
     fn head(self) -> Self.Item?
-    fn add(mut self, move item: Self.Item) needs Alloc
+    fn add(mut self, move item: Self.Item)
+        needs Alloc
 }
+
 impl<T: Copy> Container for Bag<T> {
     type Item = T
     fn head(self) -> T? { if self.items.len == 0 { None } else { Some(self.items[0]) } }
-    fn add(mut self, move item: T) needs Alloc { self.items.push(item) }
+    fn add(mut self, move item: T)
+        needs Alloc
+    {
+        self.items.push(item)
+    }
 }
+
 fn head_of<C: Container>(c: C) -> C.Item? { c.head() }
-fn e0502_head_outlives_change(mut s: String) -> usize needs Alloc {
+
+fn e0502_head_outlives_change(mut s: String) -> usize
+    needs Alloc
+{
     var b = Bag<str> { items: [] }
     b.add(s.as_str())
     s.push_str("x")
     b.items.len
 }
-fn e0504_head_of_local(text: String) -> str needs Alloc {
+
+fn e0504_head_of_local(text: String) -> str
+    needs Alloc
+{
     let copy = text.clone()
     var b = Bag<str> { items: [] }
     b.add(copy.as_str())
     head_of(b) else { "" }
 }
+
 trait Store {
-    fn put(mut self, x: i32) needs Alloc
+    fn put(mut self, x: i32)
+        needs Alloc
     fn keep(mut self, move name: String)
-    fn e0505_view(mut self, name: str) needs Alloc
+    fn e0505_view(mut self, name: str)
+        needs Alloc
 }
+
 struct Shelf { numbers: Vec<i32>, names: String?, last: str }
+
 impl Store for Shelf {
-    fn put(mut self, x: i32) needs Alloc { self.numbers.push(x) }
+    fn put(mut self, x: i32)
+        needs Alloc
+    {
+        self.numbers.push(x)
+    }
     fn keep(mut self, move name: String) { self.names = Some(move name) }
-    fn e0505_view(mut self, name: str) needs Alloc { self.last = name }
+    fn e0505_view(mut self, name: str)
+        needs Alloc
+    {
+        self.last = name
+    }
 }
-fn fill<S: Store>(mut s: S) needs Alloc {
+
+fn fill<S: Store>(mut s: S)
+    needs Alloc
+{
     s.put(1)
     s.keep("a".to_string())
 }
-fn e0502_filled_in_arena() -> usize needs Alloc {
+
+fn e0502_filled_in_arena() -> usize
+    needs Alloc
+{
     var s = Shelf { numbers: [], names: None, last: "" }
     {
         provide Alloc = Arena(1.kib)
@@ -87,38 +146,63 @@ fn e0502_filled_in_arena() -> usize needs Alloc {
     }
     s.numbers.len
 }
-fn clones_pushed_twice<T: Clone>(x: T, y: T) -> Vec<T> needs Alloc {
+
+fn clones_pushed_twice<T: Clone>(x: T, y: T) -> Vec<T>
+    needs Alloc
+{
     var all: Vec<T> = []
     for _ in 0..3 { all.push(x.clone()) }
     all.push(y.clone())
     all
 }
-fn clones_in_pairs<T: Clone>(mut all: Vec<(T, u32)>, x: T) needs Alloc {
+
+fn clones_in_pairs<T: Clone>(mut all: Vec<(T, u32)>, x: T)
+    needs Alloc
+{
     all.push((x.clone(), 1))
     all.push((x.clone(), 2))
 }
-fn e0504_clones_may_be_allocated(line: str) -> str needs Alloc {
+
+fn e0504_clones_may_be_allocated(line: str) -> str
+    needs Alloc
+{
     provide Alloc = Arena(1.kib)
     let parts = clones_pushed_twice(line[1..], line)
     parts[0]
 }
-fn e0504_clones_of_local(line: str) -> Vec<str> needs Alloc {
+
+fn e0504_clones_of_local(line: str) -> Vec<str>
+    needs Alloc
+{
     let own = line.to_string()
     clones_pushed_twice(own.as_str(), own.as_str())
 }
-fn e0504_clones_leave_arena(line: String) -> Vec<String> needs Alloc {
+
+fn e0504_clones_leave_arena(line: String) -> Vec<String>
+    needs Alloc
+{
     provide Alloc = Arena(1.kib)
     clones_pushed_twice(line, line)
 }
-fn copies_collected(points: [(u32, u32)]) -> Vec<(u32, u32)> needs Alloc {
+
+fn copies_collected(points: [(u32, u32)]) -> Vec<(u32, u32)>
+    needs Alloc
+{
     points.iter().collect()
 }
-fn copies_collected_in_pairs(points: [(u32, u32)]) -> Vec<(u32, (u32, u32))> needs Alloc {
+
+fn copies_collected_in_pairs(points: [(u32, u32)]) -> Vec<(u32, (u32, u32))>
+    needs Alloc
+{
     points.iter().map(|p| (p.0, p)).collect()
 }
+
 struct Bundle<T> { items: Vec<T>, spare: T? }
+
 impl<T: Clone> Bundle<T> {
-    fn rotates(mut self) -> T? needs Alloc {
+    fn rotates(mut self) -> T?
+        needs Alloc
+    {
         let last = self.items.pop()?
         self.items.push(last.clone())
         self.items.push(last.clone())
@@ -126,7 +210,10 @@ impl<T: Clone> Bundle<T> {
         self.items.pop()
     }
 }
-fn e0502_bundle_of_arena(mut out: Vec<usize>) needs Alloc {
+
+fn e0502_bundle_of_arena(mut out: Vec<usize>)
+    needs Alloc
+{
     var b = Bundle<Vec<u32>> { items: [], spare: None }
     {
         provide Alloc = Arena(1.kib)
@@ -135,20 +222,33 @@ fn e0502_bundle_of_arena(mut out: Vec<usize>) needs Alloc {
     }
     if b.items.pop() is Some(v) { out.push(v.len) }
 }
+
 struct Spot { x: u32, y: u32 }
 struct Map2 { spots: Vec<Spot>, rows: Vec<(u32, Spot)> }
-fn spots_collected(spots: [Spot]) -> Vec<Spot> needs Alloc {
+
+fn spots_collected(spots: [Spot]) -> Vec<Spot>
+    needs Alloc
+{
     spots.iter().map(|s| s).filter(|s| s.x > 1).collect()
 }
-fn spots_in_a_struct(spots: [Spot]) -> Map2 needs Alloc {
+
+fn spots_in_a_struct(spots: [Spot]) -> Map2
+    needs Alloc
+{
     let rows = spots.iter().map(|s| { (s.x, s) }).collect()
     Map2 { spots: rows.iter().map(|r| r.1).collect(), rows: move rows }
 }
-fn e0504_views_of_spots() -> Vec<str> needs Alloc {
+
+fn e0504_views_of_spots() -> Vec<str>
+    needs Alloc
+{
     let names: Vec<String> = ["a".to_string()]
     names.iter().map(|n| n.as_str()).collect()
 }
-fn e0504_owners_leave_arena(names: [String]) -> Vec<String> needs Alloc {
+
+fn e0504_owners_leave_arena(names: [String]) -> Vec<String>
+    needs Alloc
+{
     provide Alloc = Arena(1.kib)
     names.iter().map(|n| n.clone()).collect()
 }

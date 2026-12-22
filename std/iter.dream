@@ -458,7 +458,8 @@ test "sources" {
     var n = 0i32
     expect from_fn(|| { n += 1; if n < 4 { Some(n) } else { None } }).collect() == [1, 2, 3]
     expect repeat('x').take(3).collect() == ['x', 'x', 'x'] && once(5i32).collect() == [5]
-    expect successors(Some(1u32), |x| if x < 100 { Some(x * 3) } else { None }).collect() == [1, 3, 9, 27, 81, 243]
+    expect successors(Some(1u32), |x| if x < 100 { Some(x * 3) } else { None }).collect() ==
+        [1, 3, 9, 27, 81, 243]
 }
 
 test "ends of iterators" {
@@ -467,11 +468,15 @@ test "ends of iterators" {
     expect (0..5i32).iter().take(0).count() == 0 && (0..5i32).iter().skip(9).count() == 0
     expect (0..5i32).iter().enumerate().last() == Some((4usize, 4))
     expect (1..5i32).iter().reduce(|a, b| a * b) == Some(24)
-    expect (1..4i32).iter().cmp((1..5i32).iter()) is Less && (2..3i32).iter().cmp((1..5i32).iter()) is Greater
+    expect (1..4i32).iter().cmp((1..5i32).iter()) is Less &&
+        (2..3i32).iter().cmp((1..5i32).iter()) is Greater
     var seen = 0i32
     expect (1..4i32).iter().inspect(|x| { seen += x }).count() == 3 && seen == 6
     (1..4i32).iter().each(|x| { seen += x * 10 })
     expect seen == 66
-    expect (1..4i32).iter().filter_map(|x| if x == 2 { None } else { Some(x * 2) }).collect() == [2, 6]
-    expect (0..4i32).iter().find(|x| x > 1) == Some(2) && (0..4i32).iter().contains(3) && !(0..4i32).iter().contains(4)
+    expect (1..4i32).iter().filter_map(|x| if x == 2 { None } else { Some(x * 2) }).collect() ==
+        [2, 6]
+    expect (0..4i32).iter().find(|x| x > 1) == Some(2) &&
+        (0..4i32).iter().contains(3) &&
+        !(0..4i32).iter().contains(4)
 }

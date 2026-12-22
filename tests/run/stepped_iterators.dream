@@ -1,24 +1,61 @@
-fn same(name: str, move fused: Vec<i64>, move held: Iter<i64>) needs Out, Alloc {
+fn same(name: str, move fused: Vec<i64>, move held: Iter<i64>)
+    needs Out, Alloc
+{
     var it = move held
     var got = Vec.new()
     while it.next() is Some(x) { got.push(x) }
     let over = it.next().is_none() && it.next().is_none()
     Out.println("{name}: {if got == fused { "same" } else { "DIFFERENT" }} {over} {got:?}")
 }
+
 fn down(n: i64) -> Iter<i64> { var i = n; while i > 0 { yield i; i -= 1 } }
-fn steps(from: i64, by: i64, n: usize) -> Iter<i64> { var x = from; for _ in 0..n { yield x; x += by } }
+
+fn steps(from: i64, by: i64, n: usize) -> Iter<i64> {
+    var x = from
+    for _ in 0..n { yield x; x += by }
+}
+
 fn twice(xs: [i64]) -> Iter<i64> { for x in xs { yield x; yield -x } }
 fn pairs(n: i64) -> Iter<i64> { for i in 0..n { for j in i..n { yield i * 10 + j } } }
 fn ends(xs: [i64]) -> Iter<i64> { yield -1; for x in xs { yield x }; yield -2 }
-fn fib(limit: i64) -> Iter<i64> { var (a, b) = (0i64, 1i64); while a < limit { yield a; let next = a + b; a = b; b = next } }
+
+fn fib(limit: i64) -> Iter<i64> {
+    var (a, b) = (0i64, 1i64)
+    while a < limit { yield a; let next = a + b; a = b; b = next }
+}
+
 fn odd(xs: [i64]) -> Iter<i64> { for x in xs { if x % 2 != 0 { yield x } } }
-fn bits(n: u64) -> Iter<i64> { var b = n; while b != 0 { yield b.trailing_zeros() as i64; b &= b -% 1 } }
+
+fn bits(n: u64) -> Iter<i64> {
+    var b = n
+    while b != 0 { yield b.trailing_zeros() as i64; b &= b -% 1 }
+}
+
 fn forever() -> Iter<i64> { var n = 0i64; loop { yield n; n = (n * 5 + 3) % 16 } }
-fn late(xs: [i64]) -> Iter<i64> { let end = xs.len; var i = 0usize; while i < end { yield xs[i]; i += 2 } }
+
+fn late(xs: [i64]) -> Iter<i64> {
+    let end = xs.len
+    var i = 0usize
+    while i < end { yield xs[i]; i += 2 }
+}
+
 fn windowed(xs: [i64]) -> Iter<i64> { var last = 0i64; for x in xs { yield x - last; last = x } }
-fn state(n: i64) -> Iter<i64> { var seen = [0i64; 4]; for i in 0..n { seen[(i % 4) as usize] += i; yield seen[(i % 4) as usize] } }
-fn gives(n: i64) -> Iter<i64> needs Alloc { var log: Vec<i64> = Vec.new(); for i in 0..n { log.push(i * i); yield log.iter().sum() } }
-fn main() needs Out, Alloc {
+
+fn state(n: i64) -> Iter<i64> {
+    var seen = [0i64; 4]
+    for i in 0..n { seen[(i % 4) as usize] += i; yield seen[(i % 4) as usize] }
+}
+
+fn gives(n: i64) -> Iter<i64>
+    needs Alloc
+{
+    var log: Vec<i64> = Vec.new()
+    for i in 0..n { log.push(i * i); yield log.iter().sum() }
+}
+
+fn main()
+    needs Out, Alloc
+{
     let xs = [4i64, 7, 9, 2, 11]
     same("slice", xs.iter().collect(), xs.iter())
     same("empty", down(0).collect(), down(0))
@@ -39,7 +76,11 @@ fn main() needs Out, Alloc {
     same("inclusive", (3..=7i64).iter().collect(), (3..=7i64).iter())
     same("chain", xs.iter().chain(down(2)).collect(), xs.iter().chain(down(2)))
     same("skip", xs.iter().skip(2).collect(), xs.iter().skip(2))
-    same("mapped", xs.iter().map(|x| x * 2).filter(|x| x > 8).collect(), xs.iter().map(|x| x * 2).filter(|x| x > 8))
+    same(
+        "mapped",
+        xs.iter().map(|x| x * 2).filter(|x| x > 8).collect(),
+        xs.iter().map(|x| x * 2).filter(|x| x > 8)
+    )
     var (a, b) = (xs.iter(), down(3))
     Out.println("{a.next():?} {b.next():?} {a.next():?} {b.next():?} {a.map(|x| x + 100).collect():?} {b.collect():?}")
 }

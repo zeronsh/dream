@@ -1,5 +1,8 @@
 fn add(mut a: u32, mut b: u32) { a += b }
-fn main() needs Out {
+
+fn main()
+    needs Out
+{
     var xs = [1u32, 2, 3]
     let i = 1usize
     let j = 1usize

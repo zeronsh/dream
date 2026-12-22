@@ -1,4 +1,6 @@
-fn main() needs Out, Alloc {
+fn main()
+    needs Out, Alloc
+{
     var v: Vec<u32> = [1, 2, 3]
     for mut x in mut v { x += v[0] }
     Out.println("{v[0]}")

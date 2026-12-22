@@ -19,7 +19,15 @@ struct Row {
 
 const NAMES: [Option<Option<str>>; 4] = [Some(None), None, Some(Some("")), Some(Some("x"))]
 const INNER: [Value; 3] = [Value.Text("deep"), Value.Nil, Value.Int(-7)]
-const VALUES: [Value; 5] = [Value.Nil, Value.Bool(true), Value.Int(1 << 40), Value.Text("text"), Value.List(INNER)]
+
+const VALUES: [Value; 5] = [
+    Value.Nil,
+    Value.Bool(true),
+    Value.Int(1 << 40),
+    Value.Text("text"),
+    Value.List(INNER)
+]
+
 const COMPUTED: [Row; 3] = comptime rows()
 const FLAGS: [Option<[bool; 3]>; 2] = [None, Some([true, false, true])]
 

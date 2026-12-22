@@ -26,7 +26,11 @@ macro sql(input: Tokens) -> Code
 fn main()
     needs Out, Alloc
 {
-    let users = [User { name: "ada", age: 36 }, User { name: "tim", age: 9 }, User { name: "bob", age: 41 }]
+    let users = [
+        User { name: "ada", age: 36 },
+        User { name: "tim", age: 9 },
+        User { name: "bob", age: 41 }
+    ]
     let min_age = 18u32
     let bound = "outside"
     let rows = sql! { SELECT name FROM users WHERE age > {min_age} }

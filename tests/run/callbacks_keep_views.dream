@@ -1,7 +1,9 @@
 struct Slot<V> { value: V, uses: u32 }
+
 impl<V> Slot<V> {
     fn change(mut self, edit: once fn(mut V)) { self.uses += 1; edit(mut self.value) }
 }
+
 fn group(text: str) -> Map<usize, Vec<str>>
     needs Alloc
 {
@@ -9,6 +11,7 @@ fn group(text: str) -> Map<usize, Vec<str>>
     for word in text.words() { groups.update(word.len, []) |mut group| { group.push(word) } }
     groups
 }
+
 fn main()
     needs Out, Alloc
 {

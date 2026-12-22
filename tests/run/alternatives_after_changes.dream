@@ -12,6 +12,7 @@ fn f(c: char) -> usize {
     }
     n
 }
+
 fn main()
     needs Out
 {

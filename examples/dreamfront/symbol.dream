@@ -79,7 +79,12 @@ impl Interner {
     pub fn new() -> Interner
         needs Alloc
     {
-        var all = Interner { texts: Vec.with_capacity(4096), slots: [Slot { hash: 0, id: FREE }; 8192], mask: 8191, block: String.with_capacity(BLOCK) }
+        var all = Interner {
+            texts: Vec.with_capacity(4096),
+            slots: [Slot { hash: 0, id: FREE }; 8192],
+            mask: 8191,
+            block: String.with_capacity(BLOCK)
+        }
         for text in KNOWN { all.find_or_add(text) }
         all
     }
@@ -140,7 +145,10 @@ test "symbols are equal when their texts are" {
     provide Names = Interner.new()
     let a = Names.intern("alpha")
     expect Names.intern("alpha") == a && Names.text(a) == "alpha" && Names.intern("beta") != a
-    expect Names.intern("self") == SELF_VALUE && Names.intern("") == EMPTY && Names.intern("as").id == 0 && Names.intern("macro").id == KEYWORD_COUNT - 1
+    expect Names.intern("self") == SELF_VALUE &&
+        Names.intern("") == EMPTY &&
+        Names.intern("as").id == 0 &&
+        Names.intern("macro").id == KEYWORD_COUNT - 1
     let many = (0..9000u32).iter().map(|i| Names.intern("n{i}")).collect()
     for i in 0..9000u32 { expect Names.text(many[i as usize]) == "n{i}" }
 }

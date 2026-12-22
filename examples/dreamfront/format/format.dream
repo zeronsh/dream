@@ -31,7 +31,11 @@ pub fn format(file: Source, limit: usize = LIMIT) -> Option<String>
         Some(i) => i
     }
     let span = if at < ast.tokens.len { ast.tokens[at].span() } else { Span {} }
-    Report.add(Diag.error(17, span, "formatting would change what this means, so the file was left alone".to_string()))
+    Report.add(Diag.error(
+        17,
+        span,
+        "formatting would change what this means, so the file was left alone".to_string()
+    ))
     None
 }
 

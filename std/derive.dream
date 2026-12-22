@@ -8,14 +8,17 @@ pub comptime fn variant_pattern(v: Variant, prefix: str) -> Code {
     if v.fields.len == 0 { return quote { $name } }
     let slots = v.fields.iter().map(|f| Code.ident("{prefix}{f.index}")).collect()
     if v.fields[0].name == "0" { return quote { $name($(slots.join(","))) } }
-    let named = v.fields.iter().map(|f| quote { $(Code.ident(f.name)): $(slots[f.index]) }).collect()
+    let named =
+        v.fields.iter().map(|f| quote { $(Code.ident(f.name)): $(slots[f.index]) }).collect()
     quote { $name { $(named.join(",")) } }
 }
 
 pub comptime fn variant_ignored(v: Variant) -> Code {
     let name = Code.ident(v.name)
     if v.fields.len == 0 { return quote { $name } }
-    if v.fields[0].name == "0" { return quote { $name($(v.fields.iter().map(|_| quote { _ }).collect().join(","))) } }
+    if v.fields[0].name == "0" {
+        return quote { $name($(v.fields.iter().map(|_| quote { _ }).collect().join(","))) }
+    }
     quote { $name { .. } }
 }
 
@@ -23,7 +26,8 @@ pub comptime fn rebuild(t: Type, v: Variant, values: Vec<Code>) -> Code {
     let name = Code.ident(v.name)
     if v.fields.len == 0 { return quote { $t.$name } }
     if v.fields[0].name == "0" { return quote { $t.$name($(values.join(","))) } }
-    let named = v.fields.iter().map(|f| quote { $(Code.ident(f.name)): $(values[f.index]) }).collect()
+    let named =
+        v.fields.iter().map(|f| quote { $(Code.ident(f.name)): $(values[f.index]) }).collect()
     quote { $t.$name { $(named.join(",")) } }
 }
 
@@ -172,7 +176,8 @@ comptime fn with_fields(value: Tokens, fields: [Field], place: fn(Field) -> Code
     var out = Code.empty()
     for i in 0..value.len {
         let t = value[i]
-        let named = i > 0 && t.kind == TokenKind.Int && value[i - 1].raw.ends_with('{') || t.kind == TokenKind.Name && !value[i - 1].is(".")
+        let named = i > 0 && t.kind == TokenKind.Int && value[i - 1].raw.ends_with('{') ||
+            t.kind == TokenKind.Name && !value[i - 1].is(".")
         out = out + match fields.iter().find(|f| named && f.name == t.text) {
             Some(f) => place(f)
             None => value[i..i + 1].code()
@@ -181,7 +186,13 @@ comptime fn with_fields(value: Tokens, fields: [Field], place: fn(Field) -> Code
     out
 }
 
-comptime fn shown(attr: Option<Attr>, name: str, fields: [Field], span: Span, place: fn(Field) -> Code) -> Code
+comptime fn shown(
+    attr: Option<Attr>,
+    name: str,
+    fields: [Field],
+    span: Span,
+    place: fn(Field) -> Code
+) -> Code
     fails MacroError
 {
     let Some(attr) = attr else {
@@ -189,7 +200,9 @@ comptime fn shown(attr: Option<Attr>, name: str, fields: [Field], span: Span, pl
         if fields.len == 1 { return quote { $(place(fields[0])).fmt(mut out) } }
         fail MacroError { msg: "say how `{name}` is shown with `@display(\"..\")`", span: span }
     }
-    if attr.args.len == 0 || attr.args[0].kind != TokenKind.Str { fail MacroError { msg: "expected `@display(\"..\")`", span: attr.span } }
+    if attr.args.len == 0 || attr.args[0].kind != TokenKind.Str {
+        fail MacroError { msg: "expected `@display(\"..\")`", span: attr.span }
+    }
     quote { out.write($(with_fields(attr.args, fields, place))) }
 }
 
@@ -277,12 +290,20 @@ enum Shape {
 
 test "derived structs" {
     let p = Point.default()
-    expect p == Point { x: 0, y: 7 } && p != Point { x: 1 } && p < Point { x: 1, y: 0 } && "{p:?}" == "Point \{ x: 0, y: 7 \}"
+    expect p == Point { x: 0, y: 7 } &&
+        p != Point { x: 1 } &&
+        p < Point { x: 1, y: 0 } &&
+        "{p:?}" == "Point \{ x: 0, y: 7 \}"
     expect hash_of(p) == hash_of(p.clone()) && hash_of(p) != hash_of(Point { x: 7, y: 0 })
 }
 
 test "derived enums" {
     let a = Shape.Named { name: "corner".to_string(), at: Point { x: 1 } }
-    expect a == a.clone() && a != Shape.Empty && Shape.Empty < Shape.Circle(1) && Shape.Circle(1) < Shape.Circle(2) && Shape.Circle(9) < a
-    expect "{a:?} {Shape.Circle(3):?} {Shape.Empty:?}" == "Named \{ name: \"corner\", at: Point \{ x: 1, y: 7 \} \} Circle(3) Empty"
+    expect a == a.clone() &&
+        a != Shape.Empty &&
+        Shape.Empty < Shape.Circle(1) &&
+        Shape.Circle(1) < Shape.Circle(2) &&
+        Shape.Circle(9) < a
+    expect "{a:?} {Shape.Circle(3):?} {Shape.Empty:?}" ==
+        "Named \{ name: \"corner\", at: Point \{ x: 1, y: 7 \} \} Circle(3) Empty"
 }

@@ -104,15 +104,46 @@ fn main(args: [str])
     var d = make(n)
     var acc = 0u64
     match args[1] {
-        "find_byte" => for r in 0..reps { acc = mix(acc, find_byte(d.text[..n], b'#') as u64); touch(mut d, r) }
-        "find_i32" => for r in 0..reps { acc = mix(acc, find_i32(d.i1[..n], 100000) as u64); touch(mut d, r) }
-        "lookup_all" => for r in 0..reps { acc = mix(acc, lookup_all(d.sorted[..n], d.u1[..n])); touch(mut d, r) }
-        "all_below" => for r in 0..reps { acc = mix(acc, all_below(d.i1[..n], 40000) as u64); touch(mut d, r) }
-        "mismatch" => for r in 0..reps { acc = mix(acc, (mismatch(d.b1[..n / 2], d.b1[n / 2..n / 2 * 2]) + mismatch(d.text[..n], d.text[..n])) as u64); touch(mut d, r) }
-        "find_pair" => for r in 0..reps { acc = mix(acc, find_pair(d.text[..n], b'}', b'#') as u64); touch(mut d, r) }
-        "find_word" => for r in 0..reps { acc = mix(acc, find_word(d.text[..n], b"the lazy") as u64); touch(mut d, r) }
-        "rfind_byte" => for r in 0..reps { acc = mix(acc, rfind_byte(d.text[..n], b'#') as u64); touch(mut d, r) }
-        "walk_lines" => for r in 0..reps { acc = mix(acc, walk_lines(d.text[..n])); touch(mut d, r) }
+        "find_byte" => for r in 0..reps {
+            acc = mix(acc, find_byte(d.text[..n], b'#') as u64)
+            touch(mut d, r)
+        }
+        "find_i32" => for r in 0..reps {
+            acc = mix(acc, find_i32(d.i1[..n], 100000) as u64)
+            touch(mut d, r)
+        }
+        "lookup_all" => for r in 0..reps {
+            acc = mix(acc, lookup_all(d.sorted[..n], d.u1[..n]))
+            touch(mut d, r)
+        }
+        "all_below" => for r in 0..reps {
+            acc = mix(acc, all_below(d.i1[..n], 40000) as u64)
+            touch(mut d, r)
+        }
+        "mismatch" => for r in 0..reps {
+            acc = mix(
+                acc,
+                (mismatch(d.b1[..n / 2], d.b1[n / 2..n / 2 * 2]) +
+                    mismatch(d.text[..n], d.text[..n])) as u64
+            )
+            touch(mut d, r)
+        }
+        "find_pair" => for r in 0..reps {
+            acc = mix(acc, find_pair(d.text[..n], b'}', b'#') as u64)
+            touch(mut d, r)
+        }
+        "find_word" => for r in 0..reps {
+            acc = mix(acc, find_word(d.text[..n], b"the lazy") as u64)
+            touch(mut d, r)
+        }
+        "rfind_byte" => for r in 0..reps {
+            acc = mix(acc, rfind_byte(d.text[..n], b'#') as u64)
+            touch(mut d, r)
+        }
+        "walk_lines" => for r in 0..reps {
+            acc = mix(acc, walk_lines(d.text[..n]))
+            touch(mut d, r)
+        }
         "none" => for r in 0..reps { touch(mut d, r) }
         _ => {}
     }

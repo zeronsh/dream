@@ -1,4 +1,6 @@
-fn main() needs Out, Alloc {
+fn main()
+    needs Out, Alloc
+{
     let x: str = loop {
         let s = "abc".to_string()
         break s.as_str()

@@ -45,7 +45,8 @@ fn main()
 {
     for k in 0..=12 {
         var machine = Machine { frames: [] }
-        let result = machine.a(k, [Constant(1), Constant(-1), Constant(-1), Constant(1), Constant(0)])
+        let result =
+            machine.a(k, [Constant(1), Constant(-1), Constant(-1), Constant(1), Constant(0)])
         Out.println("{k} {result} {machine.frames.len}")
     }
 }

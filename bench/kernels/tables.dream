@@ -19,7 +19,9 @@ fn histogram4(a: [u8]) -> u32 {
         }
     }
     var most = 0u32
-    for i in 0..256usize { most = max(most, count[0][i] +% count[1][i] +% count[2][i] +% count[3][i]) }
+    for i in 0..256usize {
+        most = max(most, count[0][i] +% count[1][i] +% count[2][i] +% count[3][i])
+    }
     most
 }
 
@@ -157,16 +159,37 @@ fn main(args: [str])
     var d = make(n)
     var acc = 0u64
     match args[1] {
-        "histogram" => for r in 0..reps { acc = mix(acc, histogram(d.b1[..n]) as u64); touch(mut d, r) }
-        "histogram4" => for r in 0..reps { acc = mix(acc, histogram4(d.b1[..n]) as u64); touch(mut d, r) }
-        "radix_pass" => for r in 0..reps { radix_pass(d.u2[..n], mut d.i3[..n], 8); touch(mut d, r) }
-        "gather_f32" => for r in 0..reps { gather_f32(d.f1[..n], d.u1[..n], mut d.f3[..n]); touch(mut d, r) }
-        "translate_u8" => for r in 0..reps { acc = mix(acc, translate_u8(d.text[..n], d.b2[..n], mut d.b3[..n]) as u64); touch(mut d, r) }
+        "histogram" => for r in 0..reps {
+            acc = mix(acc, histogram(d.b1[..n]) as u64)
+            touch(mut d, r)
+        }
+        "histogram4" => for r in 0..reps {
+            acc = mix(acc, histogram4(d.b1[..n]) as u64)
+            touch(mut d, r)
+        }
+        "radix_pass" => for r in 0..reps {
+            radix_pass(d.u2[..n], mut d.i3[..n], 8)
+            touch(mut d, r)
+        }
+        "gather_f32" => for r in 0..reps {
+            gather_f32(d.f1[..n], d.u1[..n], mut d.f3[..n])
+            touch(mut d, r)
+        }
+        "translate_u8" => for r in 0..reps {
+            acc = mix(acc, translate_u8(d.text[..n], d.b2[..n], mut d.b3[..n]) as u64)
+            touch(mut d, r)
+        }
         "prefix_sum" => for r in 0..reps { prefix_sum(d.i1[..n], mut d.i3[..n]); touch(mut d, r) }
         "running_max" => for r in 0..reps { running_max(d.i1[..n], mut d.i3[..n]); touch(mut d, r) }
-        "delta_encode" => for r in 0..reps { delta_encode(d.i1[..n], mut d.i3[..n]); touch(mut d, r) }
+        "delta_encode" => for r in 0..reps {
+            delta_encode(d.i1[..n], mut d.i3[..n])
+            touch(mut d, r)
+        }
         "fnv1a" => for r in 0..reps { acc = mix(acc, fnv1a(d.b1[..n]) as u64); touch(mut d, r) }
-        "crc32_bytes" => for r in 0..reps { acc = mix(acc, crc32_bytes(d.b1[..n]) as u64); touch(mut d, r) }
+        "crc32_bytes" => for r in 0..reps {
+            acc = mix(acc, crc32_bytes(d.b1[..n]) as u64)
+            touch(mut d, r)
+        }
         "adler32" => for r in 0..reps { acc = mix(acc, adler32(d.b1[..n]) as u64); touch(mut d, r) }
         "hash_words" => for r in 0..reps { acc = mix(acc, hash_words(d.w1[..n])); touch(mut d, r) }
         "none" => for r in 0..reps { touch(mut d, r) }

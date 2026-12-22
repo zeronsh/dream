@@ -1,25 +1,40 @@
 service S { fn get() -> i32 }
 struct K { v: i32 }
 impl S for K { fn get(self) -> i32 { self.v } }
-fn call(f: fn() -> i32) -> i32 needs S { provide S = K { v: 99 }
-    f() + S.get() }
+
+fn call(f: fn() -> i32) -> i32
+    needs S
+{
+    provide S = K { v: 99 }
+    f() + S.get()
+}
+
 fn call2(f: fn() -> i32) -> i32 { f() }
 fn thrice(f: fn(i32) -> i32) -> i32 { f(1) + f(2) + f(3) }
 struct E { at: i32 }
-fn main() needs Out {
+
+fn main()
+    needs Out
+{
     provide S = K { v: 1 }
     Out.println("{call(|| S.get())}")
     Out.println("{call2 { S.get() + 1 }}")
-    let v = thrice(|x| { if x == 3 { fail E { at: x } }
-        S.get() + x }) catch { E { at } => at * 100 }
+    let v = thrice(|x| {
+        if x == 3 { fail E { at: x } }
+        S.get() + x
+    }) catch { E { at } => at * 100 }
     Out.println("{v}")
-    let w = thrice(|x| { provide S = K { v: x * 10 }
+    let w = thrice(|x| {
+        provide S = K { v: x * 10 }
         defer Out.println("d{x}")
         if x == 2 { return S.get() + 1 }
-        S.get() })
+        S.get()
+    })
     Out.println("{w}")
-    let u = thrice(|x| { defer Out.println("e{x}")
+    let u = thrice(|x| {
+        defer Out.println("e{x}")
         if x == 2 { fail E { at: 2 } }
-        S.get() }) else { -1 }
+        S.get()
+    }) else { -1 }
     Out.println("{u}")
 }

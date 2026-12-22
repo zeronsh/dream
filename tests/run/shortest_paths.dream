@@ -1,18 +1,23 @@
-
 struct Edge { to: usize, cost: u32 }
 struct Graph { edges: Vec<Vec<Edge>> }
 
 impl Graph {
-    fn new(n: usize) -> Graph needs Alloc {
+    fn new(n: usize) -> Graph
+        needs Alloc
+    {
         var g = Graph { edges: [] }
         for _ in 0..n { g.edges.push([]) }
         g
     }
-    fn link(mut self, a: usize, b: usize, cost: u32) needs Alloc {
+    fn link(mut self, a: usize, b: usize, cost: u32)
+        needs Alloc
+    {
         self.edges[a].push(Edge { to: b, cost })
         self.edges[b].push(Edge { to: a, cost })
     }
-    fn distances(self, from: usize) -> Vec<u32?> needs Alloc {
+    fn distances(self, from: usize) -> Vec<u32?>
+        needs Alloc
+    {
         var best: Vec<u32?> = []
         for _ in 0..self.edges.len { best.push(None) }
         var todo: Vec<(u32, usize)> = [(0, from)]
@@ -34,7 +39,9 @@ impl Graph {
     fn neighbours(self, at: usize) -> Iter<usize> { for e in self.edges[at] { yield e.to } }
 }
 
-fn main() needs Out, Alloc {
+fn main()
+    needs Out, Alloc
+{
     var g = Graph.new(5)
     g.link(0, 1, 7)
     g.link(0, 2, 3)

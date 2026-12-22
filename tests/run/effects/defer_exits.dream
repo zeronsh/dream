@@ -1,7 +1,14 @@
 struct Stop {}
-enum Why { Bad(i32)
-    Worse { a: i64, b: str } }
-fn many(k: i32) -> i32 needs Out fails Why {
+
+enum Why {
+    Bad(i32)
+    Worse { a: i64, b: str }
+}
+
+fn many(k: i32) -> i32
+    needs Out
+    fails Why
+{
     defer Out.println(" d1")
     if k == 0 { return 10 }
     defer { Out.println(" d2"); Out.println(" d2b") }
@@ -22,11 +29,16 @@ fn many(k: i32) -> i32 needs Out fails Why {
     defer Out.println(" d3 {acc}")
     acc
 }
-fn main() needs Out {
+
+fn main()
+    needs Out
+{
     for k in 0..7 {
         Out.println("k{k}")
-        let v = many(k) catch { Bad(x) => x * 100
-            Worse { a, b } => { Out.println("{a}{b}"); -5 } }
+        let v = many(k) catch {
+            Bad(x) => x * 100
+            Worse { a, b } => { Out.println("{a}{b}"); -5 }
+        }
         Out.println("= {v}")
     }
 }

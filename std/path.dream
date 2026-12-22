@@ -98,16 +98,36 @@ pub fn normalize(path: str) -> String
 }
 
 test "parts of paths" {
-    expect parent("/a/b/c.txt") == Some("/a/b") && parent("/a") == Some("/") && parent("/") == None && parent("a") == Some("")
+    expect parent("/a/b/c.txt") == Some("/a/b") &&
+        parent("/a") == Some("/") &&
+        parent("/") == None &&
+        parent("a") == Some("")
     expect parent("a//b/") == Some("a") && parent("") == None
-    expect file_name("/a/b/c.txt") == Some("c.txt") && file_name("a/b/") == Some("b") && file_name("/") == None && file_name("a/..") == None
-    expect extension("a/b.tar.gz") == Some("gz") && extension("a.b/c") == None && extension(".profile") == None && extension("x.") == Some("")
-    expect stem("a/b.tar.gz") == Some("b.tar") && stem(".profile") == Some(".profile") && stem("/") == None
+    expect file_name("/a/b/c.txt") == Some("c.txt") &&
+        file_name("a/b/") == Some("b") &&
+        file_name("/") == None &&
+        file_name("a/..") == None
+    expect extension("a/b.tar.gz") == Some("gz") &&
+        extension("a.b/c") == None &&
+        extension(".profile") == None &&
+        extension("x.") == Some("")
+    expect stem("a/b.tar.gz") == Some("b.tar") &&
+        stem(".profile") == Some(".profile") &&
+        stem("/") == None
     expect components("/usr//lib/./x/").collect() == ["/", "usr", "lib", "x"]
 }
 
 test "making paths" {
-    expect join("a", "b") == "a/b" && join("a/", "b") == "a/b" && join("a", "/b") == "/b" && join("", "b") == "b" && join("a", "") == "a"
-    expect with_extension("a/b.txt", "md") == "a/b.md" && with_extension("a.d/b", "md") == "a.d/b.md" && with_extension("a/b.txt", "") == "a/b"
-    expect normalize("/a/./b/../c//d/") == "/a/c/d" && normalize("../x/../..") == "../.." && normalize("/../..") == "/" && normalize("a/..") == "."
+    expect join("a", "b") == "a/b" &&
+        join("a/", "b") == "a/b" &&
+        join("a", "/b") == "/b" &&
+        join("", "b") == "b" &&
+        join("a", "") == "a"
+    expect with_extension("a/b.txt", "md") == "a/b.md" &&
+        with_extension("a.d/b", "md") == "a.d/b.md" &&
+        with_extension("a/b.txt", "") == "a/b"
+    expect normalize("/a/./b/../c//d/") == "/a/c/d" &&
+        normalize("../x/../..") == "../.." &&
+        normalize("/../..") == "/" &&
+        normalize("a/..") == "."
 }

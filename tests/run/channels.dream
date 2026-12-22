@@ -23,14 +23,17 @@ fn count_words(text: str) -> usize
     fails SendError, Cancelled
 {
     let words = Channel<str>.new(2)
-    let (_, n) = Io.both(|| {
-        for word in text.split(' ') { words.send(word)? }
-        words.close()
-    }, || {
-        var n = 0usize
-        while words.receive()? is Some(word) { n += word.len }
-        n
-    })?
+    let (_, n) = Io.both(
+        || {
+            for word in text.split(' ') { words.send(word)? }
+            words.close()
+        },
+        || {
+            var n = 0usize
+            while words.receive()? is Some(word) { n += word.len }
+            n
+        }
+    )?
     n
 }
 
@@ -40,13 +43,18 @@ fn main()
 {
     provide Alloc = Arena(1.mib)
     let board = Board { jobs: Channel.new(2), notes: Channel.new(8) }
-    Io.both(|| {
-        for id in 0..5u32 { board.add(id)? }
-        board.jobs.close()
-    }, || {
-        while board.next()? is Some(job) { board.notes.send("{job.name} is done ({job.id})".to_string())? }
-        board.notes.close()
-    })?
+    Io.both(
+        || {
+            for id in 0..5u32 { board.add(id)? }
+            board.jobs.close()
+        },
+        || {
+            while board.next()? is Some(job) {
+                board.notes.send("{job.name} is done ({job.id})".to_string())?
+            }
+            board.notes.close()
+        }
+    )?
     while board.notes.receive()? is Some(note) { Out.println(note) }
     Out.println("{count_words("one two three")?}")
 }

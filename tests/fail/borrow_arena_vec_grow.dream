@@ -1,4 +1,6 @@
-fn main() needs Out, Alloc {
+fn main()
+    needs Out, Alloc
+{
     var v: Vec<u32> = []
     {
         provide Alloc = Arena.new(4096)

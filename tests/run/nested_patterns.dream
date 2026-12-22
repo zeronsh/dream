@@ -1,10 +1,16 @@
-enum Color { Red
+enum Color {
+    Red
     Green
-    Rgb(u8, u8, u8) }
-enum Letter { A(i64)
+    Rgb(u8, u8, u8)
+}
+
+enum Letter {
+    A(i64)
     B(i64)
     C(i64)
-    D(Option<i64>) }
+    D(Option<i64>)
+}
+
 struct Point(i64, i64)
 enum Never {}
 
@@ -20,9 +26,17 @@ fn shade(x: (Option<Color>, bool)) -> i64 {
         (None, _) => 0
     }
 }
+
 fn value(l: Letter) -> i64 { match l { A(n) | (B(n) | C(n)) | D(Some(n)) => n, D(None) => 9 } }
-fn joined(p: (Letter, Letter)) -> i64 { match p { (A(n) | B(n), A(m) | (B(m) | C(m))) => n * 10 + m, _ => -1 } }
-fn ends(xs: [bool]) -> i64 { match xs { [true, ..] => 1, [.., true] => 2, [false, .., false] => 3, [false] => 4, [] => 5 } }
+
+fn joined(p: (Letter, Letter)) -> i64 {
+    match p { (A(n) | B(n), A(m) | (B(m) | C(m))) => n * 10 + m, _ => -1 }
+}
+
+fn ends(xs: [bool]) -> i64 {
+    match xs { [true, ..] => 1, [.., true] => 2, [false, .., false] => 3, [false] => 4, [] => 5 }
+}
+
 fn sign(x: i8) -> i64 { match x { -128..=-1 => 1, 0 => 3, 1..=127 => 2 } }
 
 fn main()

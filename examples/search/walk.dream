@@ -82,7 +82,9 @@ pub fn read_folder(folder: Folder, globs: [str]) -> Listing
     needs Alloc, Fs
 {
     var listing = Listing { folders: [], files: [], problem: None }
-    let entries = Fs.entries(folder.path) catch { e => { listing.problem = Some(e); return listing } }
+    let entries = Fs.entries(folder.path) catch {
+        e => { listing.problem = Some(e); return listing }
+    }
     var rules = folder.rules.clone()
     if entries.iter().any(|e| e.name == ".gitignore") {
         let text = Fs.read_text(join(folder.path, ".gitignore")) else { "" }
@@ -96,7 +98,9 @@ pub fn read_folder(folder: Folder, globs: [str]) -> Listing
         if is_folder {
             let inherited = rules.iter().filter(|r| !r.anchored).map(|r| r.clone()).collect()
             listing.folders.push(Folder { path: move path, rules: move inherited })
-        } else if entry.kind is Regular && (globs.is_empty() || globs.iter().any(|g| glob_matches(g, entry.name))) {
+        } else if entry.kind is Regular &&
+            (globs.is_empty() || globs.iter().any(|g| glob_matches(g, entry.name)))
+        {
             listing.files.push(move path)
         }
     }

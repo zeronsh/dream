@@ -34,14 +34,17 @@ fn talk(to: Address, i: usize) -> bool
     let socket = Net.connect(to)?
     defer Net.close(move socket)
     let sent = pattern(i, i * i * 97 % 40000 + 1)
-    let (_, back) = Io.both(|| {
-        Net.write_all(socket, sent)?
-        Net.finish(socket)?
-    }, || {
-        var all: Vec<u8> = []
-        Net.read_to_end(socket, mut all, 1000000)?
-        all
-    })?
+    let (_, back) = Io.both(
+        || {
+            Net.write_all(socket, sent)?
+            Net.finish(socket)?
+        },
+        || {
+            var all: Vec<u8> = []
+            Net.read_to_end(socket, mut all, 1000000)?
+            all
+        }
+    )?
     back == sent
 }
 
@@ -159,7 +162,8 @@ fn exercise_posts()
     var into = [0u8; 100]
     for i in 0..50 {
         let text: String = "datagram {i}"
-        let (_, (n, from)) = Io.both(|| Net.send(a, "datagram {i}".bytes(), to)?, || Net.receive(b, mut into)?)?
+        let (_, (n, from)) =
+            Io.both(|| Net.send(a, "datagram {i}".bytes(), to)?, || Net.receive(b, mut into)?)?
         expect into[..n] == text.bytes() && from == Net.bound_at(a)?
     }
     Net.send(a, [1; 200], to)?
@@ -265,7 +269,10 @@ test "a socket that an inner scheduler closed is forgotten by the outer one" {
     defer Net.unlisten(move listener)
     var block = [0u8; 8]
     let (near, far) = pair(listener)?
-    let (_, _) = Io.both(|| { Io.sleep(millis(2))?; Net.write_all(near, b"a")? }, || Net.read(far, mut block)?)?
+    let (_, _) = Io.both(
+        || { Io.sleep(millis(2))?; Net.write_all(near, b"a")? },
+        || Net.read(far, mut block)?
+    )?
     {
         provide Io = TaskIo.new()
         provide Net = OsNet {}
@@ -276,7 +283,10 @@ test "a socket that an inner scheduler closed is forgotten by the outer one" {
     let (left, right) = pair(listener)?
     defer { Net.close(move left); Net.close(move right) }
     let answer = Io.within(seconds(5), || {
-        Io.both(|| { Io.sleep(millis(2))?; Net.write_all(left, b"bc")? }, || Net.read(right, mut block)?)?.1
+        Io.both(
+            || { Io.sleep(millis(2))?; Net.write_all(left, b"bc")? },
+            || Net.read(right, mut block)?
+        )?.1
     })?
     expect answer == Some(2) && block[..2] == b"bc"
 }
@@ -293,7 +303,15 @@ test "a network that is made up" {
 test "a slow network that cuts everything into pieces" {
     for seed in 0..10u64 {
         provide Io = TaskIo.with_fake_time()
-        let net = FakeNet.new(Weather { delay: Duration { nanos: 300_000 }, jitter: Duration { nanos: 300_000 }, random_sizes: true, largest_read: 700, largest_write: 900, room: 3000, seed })
+        let net = FakeNet.new(Weather {
+            delay: Duration { nanos: 300_000 },
+            jitter: Duration { nanos: 300_000 },
+            random_sizes: true,
+            largest_read: 700,
+            largest_write: 900,
+            room: 3000,
+            seed
+        })
         provide Net = net.handler()
         exercise_streams(30)?
         exercise_errors()?
@@ -317,7 +335,8 @@ test "failures happen when they are asked for" {
     var b = [0u8; 4]
     expect try Net.read(far, mut b) is Err(ConnectionReset)
     net.add_name("example.org", Ip.V4([10, 0, 0, 1]))
-    expect Net.lookup("Example.org")? == [Ip.V4([10, 0, 0, 1])] && try Net.lookup("example.com") is Err(NotFound)
+    expect Net.lookup("Example.org")? == [Ip.V4([10, 0, 0, 1])] &&
+        try Net.lookup("example.com") is Err(NotFound)
     Net.close(move near)
     Net.close(move far)
     Net.unlisten(move listener)

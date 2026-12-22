@@ -14,8 +14,14 @@ fn reversed_one_by_one(value: u32) -> u32 {
 }
 
 fn swapped(x: u64) -> u64 {
-    (x >> 56) | (x >> 40 & 0xff00) | (x >> 24 & 0xff0000) | (x >> 8 & 0xff000000) |
-        (x & 0xff000000) << 8 | (x & 0xff0000) << 24 | (x & 0xff00) << 40 | x << 56
+    (x >> 56) |
+        (x >> 40 & 0xff00) |
+        (x >> 24 & 0xff0000) |
+        (x >> 8 & 0xff000000) |
+        (x & 0xff000000) << 8 |
+        (x & 0xff0000) << 24 |
+        (x & 0xff00) << 40 |
+        x << 56
 }
 
 fn distance(a: [i32], b: [i32]) -> i64

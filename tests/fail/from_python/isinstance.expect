@@ -1,15 +1,15 @@
 error[E0111]: there is no `type` in scope
  --> tests/fail/from_python/isinstance.dream:3:8
   |
-3 |     if type(x) == int { }
+3 |     if type (x) == int {}
   |        ^^^^
   = the type of a value is known while compiling, so there is nothing to ask at run time; an `enum` with `match` tells several kinds apart
 
 error[E0111]: there is no `int` in scope
- --> tests/fail/from_python/isinstance.dream:3:19
+ --> tests/fail/from_python/isinstance.dream:3:20
   |
-3 |     if type(x) == int { }
-  |                   ^^^
+3 |     if type (x) == int {}
+  |                    ^^^
   = text is read with `text.to_i64()`, and `x as i64` converts a number
 
 2 errors; `dream explain E0111` tells more

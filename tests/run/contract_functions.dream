@@ -20,9 +20,13 @@ fn sum(xs: [u32]) -> u64 {
 
 fn ratio(num: i32, den: i32) -> i32
     requires den > 0
-{ num / den }
+{
+    num / den
+}
 
-fn main() needs Out {
+fn main()
+    needs Out
+{
     Out.println("{clamp_index(9, 4)} {sum([1, 2, 3])}")
     Out.println("{ratio(9, 3)}")
 }

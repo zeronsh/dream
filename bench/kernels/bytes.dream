@@ -76,7 +76,10 @@ fn base64_decode(a: [u8], mut b: [u8]) -> usize {
     var o = 0usize
     var i = 0usize
     while i + 4 <= a.len {
-        let x = (value[a[i] as usize] & 63) as u32 << 18 | (value[a[i + 1] as usize] & 63) as u32 << 12 | (value[a[i + 2] as usize] & 63) as u32 << 6 | (value[a[i + 3] as usize] & 63) as u32
+        let x = (value[a[i] as usize] & 63) as u32 << 18 |
+            (value[a[i + 1] as usize] & 63) as u32 << 12 |
+            (value[a[i + 2] as usize] & 63) as u32 << 6 |
+            (value[a[i + 3] as usize] & 63) as u32
         b[o] = (x >> 16) as u8
         b[o + 1] = (x >> 8) as u8
         b[o + 2] = x as u8
@@ -102,7 +105,15 @@ fn utf8_valid(a: [u8]) -> bool {
             i += 1
             continue
         }
-        let extra = if x >= 0xc2 && x < 0xe0 { 1usize } else if x >= 0xe0 && x < 0xf0 { 2 } else if x >= 0xf0 && x < 0xf5 { 3 } else { return false }
+        let extra = if x >= 0xc2 && x < 0xe0 {
+            1usize
+        } else if x >= 0xe0 && x < 0xf0 {
+            2
+        } else if x >= 0xf0 && x < 0xf5 {
+            3
+        } else {
+            return false
+        }
         if i + extra >= a.len { return false }
         for k in 1..=extra { if a[i + k] & 0xc0 != 0x80 { return false } }
         i += extra + 1
@@ -149,18 +160,49 @@ fn main(args: [str])
     var d = make(n)
     var acc = 0u64
     match args[1] {
-        "count_spaces" => for r in 0..reps { acc = mix(acc, count_spaces(d.text[..n]) as u64); touch(mut d, r) }
-        "is_ascii" => for r in 0..reps { acc = mix(acc, is_ascii(d.text[..n]) as u64); touch(mut d, r) }
+        "count_spaces" => for r in 0..reps {
+            acc = mix(acc, count_spaces(d.text[..n]) as u64)
+            touch(mut d, r)
+        }
+        "is_ascii" => for r in 0..reps {
+            acc = mix(acc, is_ascii(d.text[..n]) as u64)
+            touch(mut d, r)
+        }
         "to_upper" => for r in 0..reps { to_upper(d.text[..n], mut d.b3[..n]); touch(mut d, r) }
-        "count_words" => for r in 0..reps { acc = mix(acc, count_words(d.text[..n]) as u64); touch(mut d, r) }
-        "hex_encode" => for r in 0..reps { hex_encode(d.b1[..n], mut d.b3[..2 * n]); touch(mut d, r) }
-        "base64_encode" => for r in 0..reps { acc = mix(acc, base64_encode(d.b1[..n], mut d.b3[..2 * n]) as u64); touch(mut d, r) }
-        "base64_decode" => for r in 0..reps { acc = mix(acc, base64_decode(d.text[..n], mut d.b3[..n]) as u64); touch(mut d, r) }
-        "utf8_count" => for r in 0..reps { acc = mix(acc, utf8_count(d.b1[..n]) as u64); touch(mut d, r) }
-        "utf8_valid" => for r in 0..reps { acc = mix(acc, utf8_valid(d.text[..n]) as u64); touch(mut d, r) }
-        "parse_numbers" => for r in 0..reps { acc = mix(acc, parse_numbers(d.text[..n])); touch(mut d, r) }
+        "count_words" => for r in 0..reps {
+            acc = mix(acc, count_words(d.text[..n]) as u64)
+            touch(mut d, r)
+        }
+        "hex_encode" => for r in 0..reps {
+            hex_encode(d.b1[..n], mut d.b3[..2 * n])
+            touch(mut d, r)
+        }
+        "base64_encode" => for r in 0..reps {
+            acc = mix(acc, base64_encode(d.b1[..n], mut d.b3[..2 * n]) as u64)
+            touch(mut d, r)
+        }
+        "base64_decode" => for r in 0..reps {
+            acc = mix(acc, base64_decode(d.text[..n], mut d.b3[..n]) as u64)
+            touch(mut d, r)
+        }
+        "utf8_count" => for r in 0..reps {
+            acc = mix(acc, utf8_count(d.b1[..n]) as u64)
+            touch(mut d, r)
+        }
+        "utf8_valid" => for r in 0..reps {
+            acc = mix(acc, utf8_valid(d.text[..n]) as u64)
+            touch(mut d, r)
+        }
+        "parse_numbers" => for r in 0..reps {
+            acc = mix(acc, parse_numbers(d.text[..n]))
+            touch(mut d, r)
+        }
         "reverse_u8" => for r in 0..reps { reverse_u8(d.b1[..n], mut d.b3[..n]); touch(mut d, r) }
-        "swap_case" => for r in 0..reps { d.b3[..n].copy_from(d.text[..n]); swap_case(mut d.b3[..n]); touch(mut d, r) }
+        "swap_case" => for r in 0..reps {
+            d.b3[..n].copy_from(d.text[..n])
+            swap_case(mut d.b3[..n])
+            touch(mut d, r)
+        }
         "none" => for r in 0..reps { touch(mut d, r) }
         _ => {}
     }

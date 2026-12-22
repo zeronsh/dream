@@ -2,8 +2,18 @@ trait Make {
     fn make(text: str) -> Self
 }
 
-fn collected<T: Copy>(xs: [T]) -> Vec<T> needs Alloc { xs.iter().collect() }
-fn array_collected<T: Copy>(xs: [T; 2]) -> Vec<T> needs Alloc { xs.to_vec() }
+fn collected<T: Copy>(xs: [T]) -> Vec<T>
+    needs Alloc
+{
+    xs.iter().collect()
+}
+
+fn array_collected<T: Copy>(xs: [T; 2]) -> Vec<T>
+    needs Alloc
+{
+    xs.to_vec()
+}
+
 fn rows_joined<T: Copy>(rows: [[T; 2]; 2]) -> Vec<T>
     needs Alloc
 {
@@ -11,14 +21,22 @@ fn rows_joined<T: Copy>(rows: [[T; 2]; 2]) -> Vec<T>
     for r in rows { all.extend(r) }
     all
 }
+
 fn first_text(xs: [str]) -> str { xs.first().unwrap() }
-fn texts(xs: [str]) -> Vec<str> needs Alloc { xs.iter().filter(|x| x.len > 1).collect() }
+
+fn texts(xs: [str]) -> Vec<str>
+    needs Alloc
+{
+    xs.iter().filter(|x| x.len > 1).collect()
+}
+
 fn from_local_array(s: str) -> Vec<str>
     needs Alloc
 {
     let pair = [s, s]
     pair.iter().collect()
 }
+
 fn elements_are_copies(s: str) -> usize
     needs Alloc
 {
@@ -34,6 +52,7 @@ fn e0504_texts_in_a_local(n: i32) -> Vec<str>
     let text = "{n} {n}".to_string()
     text.split(" ").collect()
 }
+
 fn e0504_first_text_in_a_local(n: i32) -> str
     needs Alloc
 {
@@ -41,35 +60,40 @@ fn e0504_first_text_in_a_local(n: i32) -> str
     let views: Vec<str> = [texts[0].as_str()]
     views.first().unwrap()
 }
+
 fn e0504_owned_elements<T: Clone>(xs: [T]) -> Vec<view T>
     needs Alloc
 {
     let copies = xs.clone_all()
     copies.iter().collect()
 }
+
 fn e0504_windows(a: i64) -> Vec<[i64]>
     needs Alloc
 {
     let xs = [a, a, a]
     xs.windows(2).collect()
 }
+
 fn e0504_text_windows(s: str) -> Vec<[str]>
     needs Alloc
 {
     let xs = [s, s, s]
     xs.windows(2).collect()
 }
+
 fn e0504_made_from_a_local<T: Make>(n: i32) -> T
     needs Alloc
 {
     let text = "{n}".to_string()
     T.make(text)
 }
-fn e0504_lazy(s: str) -> Iter<str>
-{
+
+fn e0504_lazy(s: str) -> Iter<str> {
     let pair = [s, s]
     pair.iter()
 }
+
 fn e0502_windows_of_changed_texts(s: str) -> usize
     needs Alloc
 {
@@ -78,13 +102,13 @@ fn e0502_windows_of_changed_texts(s: str) -> usize
     xs[0] = "other"
     kept[0][0].len
 }
-fn e0504_elements_from_an_arena(xs: [str]) -> Vec<str>
-{
+
+fn e0504_elements_from_an_arena(xs: [str]) -> Vec<str> {
     provide Alloc = Arena(1024)
     xs.iter().collect()
 }
-fn e0503_texts_from_an_arena(xs: [str]) -> usize
-{
+
+fn e0503_texts_from_an_arena(xs: [str]) -> usize {
     let kept = {
         provide Alloc = Arena(1024)
         let own: Vec<String> = [xs[0].to_string()]

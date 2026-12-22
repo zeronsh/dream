@@ -92,7 +92,11 @@ fn write_log(lines: usize) -> String
         text.push_str(parts[dice.roll(8) as usize])
         text.push_byte(b'/')
         text.push_str(parts[dice.roll(8) as usize])
-        if dice.roll(100) == 0 { text.push_str(" broken\n") } else { text.push_str(" {dice.roll(1000)}\n") }
+        if dice.roll(100) == 0 {
+            text.push_str(" broken\n")
+        } else {
+            text.push_str(" {dice.roll(1000)}\n")
+        }
     }
     text
 }

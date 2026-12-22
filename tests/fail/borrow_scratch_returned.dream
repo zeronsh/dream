@@ -1,5 +1,8 @@
 fn id(s: str) -> str { s }
-fn main() needs Out {
+
+fn main()
+    needs Out
+{
     let n = 5u32
     let s = id("{n}")
     let t = id("{n + 1}")

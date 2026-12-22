@@ -1,12 +1,16 @@
-macro wrong(input: Tokens) -> Code { quote { let n: u32 = $input
- n } }
+macro wrong(input: Tokens) -> Code {
+    quote { let n: u32 = $input
+        n }
+}
 
 macro log(input: Tokens) -> Code { quote { Out.println($input) } }
 
 macro grab(input: Tokens) -> Code { quote { risky($input) } }
 
-macro misspelled(input: Tokens) -> Code { quote { let word = "a"
- word.lenn + $input } }
+macro misspelled(input: Tokens) -> Code {
+    quote { let word = "a"
+        word.lenn + $input }
+}
 
 fn risky(n: u32) -> u32
     fails str

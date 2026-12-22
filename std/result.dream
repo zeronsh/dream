@@ -118,10 +118,14 @@ test "results" {
     expect good.is_ok() && !good.is_err() && bad.is_err() && !bad.is_ok()
     expect good.unwrap() == 3 && good.or(9) == 3 && bad.or(9) == 9
     expect good.or_else(|e| e.len as i32) == 3 && bad.or_else(|e| e.len as i32) == 4
-    expect good.ok() == Some(3) && good.err() == None && bad.ok() == None && bad.err() == Some("late")
+    expect good.ok() == Some(3) &&
+        good.err() == None &&
+        bad.ok() == None &&
+        bad.err() == Some("late")
     expect good.map(|x| x + 1) == Ok(4) && bad.map(|x| x + 1) == bad
     expect good.map_err(|e| e.len) == Ok(3) && bad.map_err(|e| e.len) == Err(4)
-    let halved: Result<i32, str> = good.and_then(|x| if x % 2 == 0 { Ok(x / 2) } else { Err("odd") })
+    let halved: Result<i32, str> =
+        good.and_then(|x| if x % 2 == 0 { Ok(x / 2) } else { Err("odd") })
     expect halved == Err("odd") && good < bad && good < Ok(4)
     expect "{good:?} {bad:?}" == "Ok(3) Err(\"late\")"
 }

@@ -1,7 +1,7 @@
 error[E0111]: there is no `range` in scope
  --> tests/fail/from_python/range_function.dream:2:14
   |
-2 |     for i in range(10) {
+2 |     for i in range(10) {}
   |              ^^^^^
   = a range is written `0..n`
 

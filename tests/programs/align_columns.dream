@@ -25,8 +25,11 @@ fn aligned(rows: [Vec<str>], widths: [usize], side: Side) -> String
 fn main()
     needs Out, Alloc
 {
-    let rows = TEXT.lines().map(|line| line.trim_matches(|c| c == '$').split('$').collect()).collect()
+    let rows =
+        TEXT.lines().map(|line| line.trim_matches(|c| c == '$').split('$').collect()).collect()
     let columns = rows.iter().map(|r| r.len).max().unwrap()
-    let widths = (0..columns).map(|c| rows.iter().filter_map(|r| r.at(c)).map(|w| w.len).max().unwrap()).collect()
+    let widths = (0..columns)
+        .map(|c| rows.iter().filter_map(|r| r.at(c)).map(|w| w.len).max().unwrap())
+        .collect()
     for side in [Side.Left, Side.Right, Side.Center] { Out.println(aligned(rows, widths, side)) }
 }

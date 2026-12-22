@@ -1,43 +1,79 @@
 struct E1 { n: i32 }
-fn f(n: i32) -> i32 needs Out fails E1 { defer Out.println("f done {n}")
+
+fn f(n: i32) -> i32
+    needs Out
+    fails E1
+{
+    defer Out.println("f done {n}")
     if n > 2 { fail E1 { n } }
-    n + 1 }
-fn g(n: i32) -> i32 needs Out fails E1 {
+    n + 1
+}
+
+fn g(n: i32) -> i32
+    needs Out
+    fails E1
+{
     defer Out.println("g outer")
     let a = f(n)?
     defer Out.println("g after a={a}")
     let b = f(a)?
     defer Out.println("g after b={b}")
-    { defer Out.println("block")
-        f(b)?; Out.println("in block") }
+    {
+        defer Out.println("block")
+        f(b)?
+        Out.println("in block")
+    }
     b
 }
-fn while_loop() needs Out {
+
+fn while_loop()
+    needs Out
+{
     var i = 0
-    while i < 3 { defer Out.println("w{i}")
+    while i < 3 {
+        defer Out.println("w{i}")
         i += 1
         if i == 2 { continue }
-        Out.println("body {i}") }
-    let v = loop { defer Out.println("l")
+        Out.println("body {i}")
+    }
+    let v = loop {
+        defer Out.println("l")
         i += 1
-        if i > 5 { break i * 2 } }
+        if i > 5 { break i * 2 }
+    }
     Out.println("{v}")
 }
-fn defer_sees_updates() -> i32 needs Out {
+
+fn defer_sees_updates() -> i32
+    needs Out
+{
     var x = 1
     defer Out.println("x={x}")
     x = 5
     x + 1
 }
-fn defer_mutates(mut x: i32) { defer x += 1
-    x *= 10 }
-fn ret_before_defer() -> i32 { var x = 1
+
+fn defer_mutates(mut x: i32) {
+    defer x += 1
+    x *= 10
+}
+
+fn ret_before_defer() -> i32 {
+    var x = 1
     defer x = 99
-    x }
-fn main() needs Out {
-    for n in 0..4 { let r = try g(n)
-        match r { Ok(v) => Out.println("ok {v}")
-            Err(e) => Out.println("err {e.n}") } }
+    x
+}
+
+fn main()
+    needs Out
+{
+    for n in 0..4 {
+        let r = try g(n)
+        match r {
+            Ok(v) => Out.println("ok {v}")
+            Err(e) => Out.println("err {e.n}")
+        }
+    }
     while_loop()
     Out.println("{defer_sees_updates()}")
     var y = 2

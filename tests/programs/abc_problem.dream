@@ -1,9 +1,17 @@
-const BLOCKS: [str; 20] = ["BO", "XK", "DQ", "CP", "NA", "GT", "RE", "TG", "QD", "FS", "JW", "HU", "VI", "AN", "OB", "ER", "FS", "LY", "PC", "ZM"]
+const BLOCKS: [str; 20] = [
+    "BO", "XK", "DQ", "CP", "NA", "GT", "RE", "TG", "QD", "FS", "JW", "HU", "VI", "AN", "OB", "ER",
+    "FS", "LY", "PC", "ZM"
+]
 
 fn can_make(word: [u8], used: u32) -> bool {
     let [letter, ..rest] = word else { return true }
     for (i, block) in BLOCKS.iter().enumerate() {
-        if used >> i & 1 == 0 && block.bytes().contains(letter.to_upper()) && can_make(rest, used | 1 << i) { return true }
+        if used >> i & 1 == 0 &&
+            block.bytes().contains(letter.to_upper()) &&
+            can_make(rest, used | 1 << i)
+        {
+            return true
+        }
     }
     false
 }

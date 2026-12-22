@@ -6,6 +6,7 @@ struct Six {
     e: i64
     f: i64
 }
+
 struct Holder {
     x: Option<Six>
     n: i64
@@ -22,11 +23,14 @@ fn take(mut h: Holder) -> Option<i64> {
     }
     Some(s.a + s.f)
 }
+
 fn sum(s: Six, n: i64) -> i64 { s.a * 1000 + s.f + n }
+
 fn wipe(mut h: Holder) -> i64 {
     clear(mut h)
     7
 }
+
 fn both(mut h: Holder) -> Option<i64> {
     let t = (h.x?, wipe(mut h))
     Some(t.0.a + t.0.f + t.1)

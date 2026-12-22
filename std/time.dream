@@ -66,8 +66,13 @@ impl Duration {
     pub fn split(self, parts: i64) -> Duration { Duration { nanos: self.nanos / parts } }
 }
 
-impl Add for Duration { fn add(self, other: Duration) -> Duration { Duration { nanos: self.nanos + other.nanos } } }
-impl Sub for Duration { fn sub(self, other: Duration) -> Duration { Duration { nanos: self.nanos - other.nanos } } }
+impl Add for Duration {
+    fn add(self, other: Duration) -> Duration { Duration { nanos: self.nanos + other.nanos } }
+}
+
+impl Sub for Duration {
+    fn sub(self, other: Duration) -> Duration { Duration { nanos: self.nanos - other.nanos } }
+}
 
 impl Display for Duration {
     fn fmt(self, mut out: Fmt) {
@@ -92,8 +97,12 @@ impl Display for Duration {
 impl Debug for Duration { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
 
 impl Instant {
-    pub fn since(self, earlier: Instant) -> Duration { Duration { nanos: self.nanos as i64 - earlier.nanos as i64 } }
-    pub fn after(self, wait: Duration) -> Instant { Instant { nanos: (self.nanos as i64 +| wait.nanos) as u64 } }
+    pub fn since(self, earlier: Instant) -> Duration {
+        Duration { nanos: self.nanos as i64 - earlier.nanos as i64 }
+    }
+    pub fn after(self, wait: Duration) -> Instant {
+        Instant { nanos: (self.nanos as i64 +| wait.nanos) as u64 }
+    }
 }
 
 impl Debug for Instant { fn debug(self, mut out: Fmt) { out.write("Instant({self.nanos})") } }
@@ -149,7 +158,9 @@ impl Date {
         }
     }
     pub fn add_days(self, days: i64) -> Date { civil_from_days(days_from_civil(self) + days) }
-    pub fn days_since(self, earlier: Date) -> i64 { days_from_civil(self) - days_from_civil(earlier) }
+    pub fn days_since(self, earlier: Date) -> i64 {
+        days_from_civil(self) - days_from_civil(earlier)
+    }
 }
 
 impl Display for Date {
@@ -171,18 +182,33 @@ impl Time {
     pub fn civil(self) -> Civil {
         let days = self.seconds.div_floor(86400)
         let left = (self.seconds - days * 86400) as u32
-        Civil { date: civil_from_days(days), hour: left / 3600, minute: left / 60 % 60, second: left % 60, nanos: self.nanos }
+        Civil {
+            date: civil_from_days(days),
+            hour: left / 3600,
+            minute: left / 60 % 60,
+            second: left % 60,
+            nanos: self.nanos
+        }
     }
     pub fn since(self, earlier: Time) -> Duration {
-        Duration { nanos: (self.seconds - earlier.seconds) * 1_000_000_000 + self.nanos as i64 - earlier.nanos as i64 }
+        Duration {
+            nanos: (self.seconds - earlier.seconds) * 1_000_000_000 +
+                self.nanos as i64 -
+                earlier.nanos as i64
+        }
     }
     pub fn after(self, wait: Duration) -> Time {
         let nanos = self.nanos as i64 + wait.nanos.rem_floor(1_000_000_000)
-        Time { seconds: self.seconds + wait.nanos.div_floor(1_000_000_000) + nanos / 1_000_000_000, nanos: (nanos % 1_000_000_000) as u32 }
+        Time {
+            seconds: self.seconds + wait.nanos.div_floor(1_000_000_000) + nanos / 1_000_000_000,
+            nanos: (nanos % 1_000_000_000) as u32
+        }
     }
     pub fn parse(text: str) -> Option<Time> {
         let b = text.bytes()
-        if b.len < 20 || b[4] != b'-' || b[7] != b'-' || b[13] != b':' || b[16] != b':' { return None }
+        if b.len < 20 || b[4] != b'-' || b[7] != b'-' || b[13] != b':' || b[16] != b':' {
+            return None
+        }
         if b[10] != b'T' && b[10] != b't' && b[10] != b' ' { return None }
         let date = Date.new(digits(b[0..4])? as i32, digits(b[5..7])?, digits(b[8..10])?)?
         let (hour, minute, second) = (digits(b[11..13])?, digits(b[14..16])?, digits(b[17..19])?)
@@ -243,13 +269,18 @@ test "calendar" {
         day = next
     }
     expect Date { year: 2024, month: 2, day: 29 }.weekday() is Thursday
-    expect Date.new(2023, 2, 29) is None && Date.new(2000, 2, 29) is Some(_) && Date.new(1900, 2, 29) is None
+    expect Date.new(2023, 2, 29) is None &&
+        Date.new(2000, 2, 29) is Some(_) &&
+        Date.new(1900, 2, 29) is None
 }
 
 test "times from text" {
-    expect Time.parse("2024-02-29T12:34:56.005Z") == Some(Time { seconds: 1709210096, nanos: 5000000 })
+    expect Time.parse("2024-02-29T12:34:56.005Z") ==
+        Some(Time { seconds: 1709210096, nanos: 5000000 })
     expect Time.parse("2024-02-29 13:34:56+01:00") == Some(Time { seconds: 1709210096 })
-    expect Time.parse("2024-02-30T12:34:56Z") == None && Time.parse("2024-02-29T12:34:56") == None && Time.parse("") == None
+    expect Time.parse("2024-02-30T12:34:56Z") == None &&
+        Time.parse("2024-02-29T12:34:56") == None &&
+        Time.parse("") == None
 }
 
 test "durations" {

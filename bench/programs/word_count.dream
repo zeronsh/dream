@@ -1,4 +1,7 @@
-const SYLLABLES: [str; 16] = ["ka", "lo", "mi", "ter", "ran", "su", "vel", "o", "den", "pha", "ri", "quo", "ax", "ne", "bur", "yl"]
+const SYLLABLES: [str; 16] = [
+    "ka", "lo", "mi", "ter", "ran", "su", "vel", "o", "den", "pha", "ri", "quo", "ax", "ne", "bur",
+    "yl"
+]
 
 struct Dice { state: u64 }
 

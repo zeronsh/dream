@@ -100,6 +100,26 @@ fn rows(width: usize, height: usize, x: usize, y: usize, cells: [u8]) -> u8
 }
 
 fn main() {
-    let _ = (average(1, 2), overflowing_average(1, 2), divide(1, 2), divide_any(1, 2), divide_smallest(3), shift(1, 2), shift_any(1, 2), shift_masked(1, 2))
-    let _ = (align(5, 8), wrapped(1, 2), wrong_wrapped(1, 2), narrow(3), wrong_narrow(3), digit(4), negate(1), negate_any(1), square(2), rows(1, 1, 0, 0, [1u8]))
+    let _ = (
+        average(1, 2),
+        overflowing_average(1, 2),
+        divide(1, 2),
+        divide_any(1, 2),
+        divide_smallest(3),
+        shift(1, 2),
+        shift_any(1, 2),
+        shift_masked(1, 2)
+    )
+    let _ = (
+        align(5, 8),
+        wrapped(1, 2),
+        wrong_wrapped(1, 2),
+        narrow(3),
+        wrong_narrow(3),
+        digit(4),
+        negate(1),
+        negate_any(1),
+        square(2),
+        rows(1, 1, 0, 0, [1u8])
+    )
 }

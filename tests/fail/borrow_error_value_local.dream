@@ -1,7 +1,20 @@
 struct Bad { s: str }
-fn f() -> u32 needs Alloc fails Bad {
+
+fn f() -> u32
+    needs Alloc
+    fails Bad
+{
     let s = "abc".to_string()
     fail Bad { s: s.as_str() }
 }
-fn main() needs Out, Alloc { f() catch { e => { Out.println(e.s)
-    0 } } }
+
+fn main()
+    needs Out, Alloc
+{
+    f() catch {
+        e => {
+            Out.println(e.s)
+            0
+        }
+    }
+}

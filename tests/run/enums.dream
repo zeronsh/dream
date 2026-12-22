@@ -43,7 +43,13 @@ fn describe(n: i32) -> str {
 fn main()
     needs Out
 {
-    let shapes = [Shape.Circle { r: 2 }, Shape.Square(5), Shape.Rect(2, 3), Shape.Rect(4, 4), Shape.Empty]
+    let shapes = [
+        Shape.Circle { r: 2 },
+        Shape.Square(5),
+        Shape.Rect(2, 3),
+        Shape.Rect(4, 4),
+        Shape.Empty
+    ]
     for s in shapes { Out.print("{s.area()} ") }
     Out.println("{rank(Low)} {rank(High)} {rank(Mid)}")
     for n in [0, 4, -3, -4, 10] { Out.print("{describe(n)} ") }

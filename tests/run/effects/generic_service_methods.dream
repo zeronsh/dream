@@ -1,15 +1,41 @@
-service Fmtr { fn show<T: Display>(x: T) -> String needs Alloc
-    fn pick<T>(xs: [T], i: usize) -> T? where T: Copy }
+service Fmtr {
+    fn show<T: Display>(x: T) -> String
+        needs Alloc
+    fn pick<T>(xs: [T], i: usize) -> T?
+        where T: Copy
+}
+
 struct Br { l: str, r: str, uses: usize = 0 }
-impl Fmtr for Br { fn show<T: Display>(mut self, x: T) -> String needs Alloc { self.uses += 1
-    "{self.l}{x}{self.r}{self.uses}" }
-    fn pick<T>(self, xs: [T], i: usize) -> T? where T: Copy { if i < xs.len { Some(xs[i]) } else { None } } }
-fn go() -> String needs Fmtr, Alloc { let a = Fmtr.show(5)
+
+impl Fmtr for Br {
+    fn show<T: Display>(mut self, x: T) -> String
+        needs Alloc
+    {
+        self.uses += 1
+        "{self.l}{x}{self.r}{self.uses}"
+    }
+    fn pick<T>(self, xs: [T], i: usize) -> T?
+        where T: Copy
+    {
+        if i < xs.len { Some(xs[i]) } else { None }
+    }
+}
+
+fn go() -> String
+    needs Fmtr, Alloc
+{
+    let a = Fmtr.show(5)
     let b = Fmtr.show("hey")
     let c = Fmtr.show(2.5)
     let d = Fmtr.pick([1, 2, 3], 1) else { 0 }
     let e = Fmtr.pick(["x"], 1) else { "none" }
-    "{a}{b}{c}{d}{e}" }
-fn main() needs Out, Alloc { provide Fmtr = Br { l: "<", r: ">" }
+    "{a}{b}{c}{d}{e}"
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Fmtr = Br { l: "<", r: ">" }
     Out.println(go())
-    Out.println(go()) }
+    Out.println(go())
+}

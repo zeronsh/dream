@@ -115,20 +115,53 @@ fn main(args: [str])
     var d = make(n)
     var acc = 0u64
     match args[1] {
-        "sum_i32" => for r in 0..reps { acc = mix(acc, sum_i32(d.i1[..n]) as u32 as u64); touch(mut d, r) }
-        "sum_wide" => for r in 0..reps { acc = mix(acc, sum_wide(d.i1[..n]) as u64); touch(mut d, r) }
+        "sum_i32" => for r in 0..reps {
+            acc = mix(acc, sum_i32(d.i1[..n]) as u32 as u64)
+            touch(mut d, r)
+        }
+        "sum_wide" => for r in 0..reps {
+            acc = mix(acc, sum_wide(d.i1[..n]) as u64)
+            touch(mut d, r)
+        }
         "sum_u8" => for r in 0..reps { acc = mix(acc, sum_u8(d.b1[..n])); touch(mut d, r) }
-        "sum_f64" => for r in 0..reps { acc = mix(acc, sum_f64(d.d1[..n]).to_bits()); touch(mut d, r) }
-        "min_i32" => for r in 0..reps { acc = mix(acc, min_i32(d.i1[..n]) as u32 as u64); touch(mut d, r) }
-        "max_f32" => for r in 0..reps { acc = mix(acc, max_f32(d.f1[..n]).to_bits() as u64); touch(mut d, r) }
+        "sum_f64" => for r in 0..reps {
+            acc = mix(acc, sum_f64(d.d1[..n]).to_bits())
+            touch(mut d, r)
+        }
+        "min_i32" => for r in 0..reps {
+            acc = mix(acc, min_i32(d.i1[..n]) as u32 as u64)
+            touch(mut d, r)
+        }
+        "max_f32" => for r in 0..reps {
+            acc = mix(acc, max_f32(d.f1[..n]).to_bits() as u64)
+            touch(mut d, r)
+        }
         "xor_u64" => for r in 0..reps { acc = mix(acc, xor_u64(d.w1[..n])); touch(mut d, r) }
-        "energy_i16" => for r in 0..reps { acc = mix(acc, energy_i16(d.s1[..n]) as u64); touch(mut d, r) }
-        "count_above" => for r in 0..reps { acc = mix(acc, count_above(d.i1[..n], 100) as u64); touch(mut d, r) }
-        "argmin_i32" => for r in 0..reps { acc = mix(acc, argmin_i32(d.i1[..n]) as u64); touch(mut d, r) }
-        "sad_u8" => for r in 0..reps { acc = mix(acc, sad_u8(d.b1[..n], d.b2[..n])); touch(mut d, r) }
+        "energy_i16" => for r in 0..reps {
+            acc = mix(acc, energy_i16(d.s1[..n]) as u64)
+            touch(mut d, r)
+        }
+        "count_above" => for r in 0..reps {
+            acc = mix(acc, count_above(d.i1[..n], 100) as u64)
+            touch(mut d, r)
+        }
+        "argmin_i32" => for r in 0..reps {
+            acc = mix(acc, argmin_i32(d.i1[..n]) as u64)
+            touch(mut d, r)
+        }
+        "sad_u8" => for r in 0..reps {
+            acc = mix(acc, sad_u8(d.b1[..n], d.b2[..n]))
+            touch(mut d, r)
+        }
         "range_i32" => for r in 0..reps { acc = mix(acc, range_i32(d.i1[..n])); touch(mut d, r) }
-        "sum_even" => for r in 0..reps { acc = mix(acc, sum_even(d.i1[..n]) as u64); touch(mut d, r) }
-        "lanes_f32" => for r in 0..reps { acc = mix(acc, lanes_f32(d.f1[..n]).to_bits() as u64); touch(mut d, r) }
+        "sum_even" => for r in 0..reps {
+            acc = mix(acc, sum_even(d.i1[..n]) as u64)
+            touch(mut d, r)
+        }
+        "lanes_f32" => for r in 0..reps {
+            acc = mix(acc, lanes_f32(d.f1[..n]).to_bits() as u64)
+            touch(mut d, r)
+        }
         "none" => for r in 0..reps { touch(mut d, r) }
         _ => {}
     }

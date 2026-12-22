@@ -18,8 +18,20 @@ fn classify(k: Kind) -> str {
     }
 }
 
-fn main() needs Out, Alloc {
-    let kinds: Vec<Kind> = [Tool, Part(0), Part(4), Part(3), Part(9), Kit { parts: [], name: "x" }, Kit { parts: [7], name: "solo" }, Kit { parts: [1, 2, 1], name: "r" }, Kit { parts: [1, 2], name: "k" }]
+fn main()
+    needs Out, Alloc
+{
+    let kinds: Vec<Kind> = [
+        Tool,
+        Part(0),
+        Part(4),
+        Part(3),
+        Part(9),
+        Kit { parts: [], name: "x" },
+        Kit { parts: [7], name: "solo" },
+        Kit { parts: [1, 2, 1], name: "r" },
+        Kit { parts: [1, 2], name: "k" }
+    ]
     for k in kinds { Out.println("{classify(k)}: {k:?}") }
     var sorted = kinds.clone()
     sorted.sort()

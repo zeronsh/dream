@@ -129,7 +129,11 @@ pub fn entries(archive: [u8]) -> Vec<Entry>
         if checksum(header) != expected { fail BadChecksum { at } }
         let code = header[156]
         let plain_size = number(header[124..136]) else { fail BadNumber { at } }
-        let size = if code == b'x' || code == b'g' || code == b'L' || code == b'K' { plain_size } else { extended.size.or(plain_size) }
+        let size = if code == b'x' || code == b'g' || code == b'L' || code == b'K' {
+            plain_size
+        } else {
+            extended.size.or(plain_size)
+        }
         let start = at + BLOCK
         if size > (archive.len - start) as u64 { fail Truncated }
         let end = start + size as usize
@@ -160,19 +164,33 @@ pub fn entries(archive: [u8]) -> Vec<Entry>
             _ if name.ends_with('/') => Kind.Folder
             b'0' | 0 | b'7' => Kind.File
             b'5' => Kind.Folder
-            b'1' | b'2' => Kind.Link { target: match move given_link { Some(link) => link, None => text_at(until_zero(header[157..257]), header_at)? } }
+            b'1' | b'2' => Kind.Link {
+                target: match move given_link {
+                    Some(link) => link,
+                    None => text_at(until_zero(header[157..257]), header_at)?
+                }
+            }
             _ => Kind.Other { code }
         }
         while name.ends_with('/') { let last = name.pop() }
         let mode = number(header[100..108]) else { fail BadNumber { at: header_at } }
         let modified = number(header[136..148]) else { fail BadNumber { at: header_at } }
-        found.push(Entry { name: move name, kind: move kind, mode: (mode & 0o7777) as u32, modified: modified as i64, data })
+        found.push(Entry {
+            name: move name,
+            kind: move kind,
+            mode: (mode & 0o7777) as u32,
+            modified: modified as i64,
+            data
+        })
     }
     found
 }
 
 pub fn is_safe(name: str) -> bool {
-    !name.is_empty() && !name.starts_with('/') && !name.contains('\0') && name.split('/').all(|part| part != "..")
+    !name.is_empty() &&
+        !name.starts_with('/') &&
+        !name.contains('\0') &&
+        name.split('/').all(|part| part != "..")
 }
 
 fn put_octal(mut field: [u8], value: u64)
@@ -269,7 +287,10 @@ test "archives are read back" {
     let all = entries(archive)?
     expect all.len == 4
     expect all[0].name == "a" && all[0].kind is Folder && all[0].mode == 0o755
-    expect all[1].name == "a/one.txt" && all[1].data == b"first" && all[1].mode == 0o755 && all[1].modified == 1_700_000_000
+    expect all[1].name == "a/one.txt" &&
+        all[1].data == b"first" &&
+        all[1].mode == 0o755 &&
+        all[1].modified == 1_700_000_000
     expect all[2].name == long && all[2].data == [7; 1024]
     expect all[3].name == "empty" && all[3].data.is_empty() && all[3].kind is File
 }
@@ -301,7 +322,15 @@ test "extended headers" {
 }
 
 test "numbers and names" {
-    expect number(b"0000644\0") == Some(0o644) && number(b"  17 \0") == Some(15) && number(b"\0\0") == Some(0)
-    expect number(b"\x80\x00\x00\x01\x00") == Some(256) && number(b"12x") is None && number(b"1 2") is None
-    expect is_safe("a/b..c") && !is_safe("a/../b") && !is_safe("/etc") && !is_safe("") && !is_safe("..")
+    expect number(b"0000644\0") == Some(0o644) &&
+        number(b"  17 \0") == Some(15) &&
+        number(b"\0\0") == Some(0)
+    expect number(b"\x80\x00\x00\x01\x00") == Some(256) &&
+        number(b"12x") is None &&
+        number(b"1 2") is None
+    expect is_safe("a/b..c") &&
+        !is_safe("a/../b") &&
+        !is_safe("/etc") &&
+        !is_safe("") &&
+        !is_safe("..")
 }

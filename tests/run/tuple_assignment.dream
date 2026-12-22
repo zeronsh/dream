@@ -1,6 +1,7 @@
 struct P { x: i64, name: String }
 fn turn(mut a: i64, mut b: i64) { (a, b) = (b, a % b) }
 fn step(p: (u8, str)) -> (u8, str) { (p.0 + 1, p.1) }
+
 fn main()
     needs Out, Alloc
 {

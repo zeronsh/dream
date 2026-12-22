@@ -1,13 +1,24 @@
 struct Button { label: String, on_click: move fn(i32) -> i32 }
 fn compose<A, B, C>(f: fn(A) -> B, g: fn(B) -> C, x: A) -> C { g(f(x)) }
 fn apply_n(n: u32, mut x: i32, f: fn(mut i32)) { for _ in 0..n { f(mut x) } }
-fn retry<T, E>(times: u32, work: fn(u32) -> T fails E) -> T fails E {
+
+fn retry<T, E>(times: u32, work: fn(u32) -> T fails E) -> T
+    fails E
+{
     for i in 0..times { return work(i) catch { _ => continue } }
     work(times)?
 }
-fn risky(i: u32) -> u32 fails str { if i < 2 { fail "low" }
-    i * 10 }
-fn main() needs Out, Alloc {
+
+fn risky(i: u32) -> u32
+    fails str
+{
+    if i < 2 { fail "low" }
+    i * 10
+}
+
+fn main()
+    needs Out, Alloc
+{
     let k = 3
     Out.println("{compose(|x: i32| x + k, |y| "<{y}>".to_string(), 4)}")
     var v = 1
@@ -20,8 +31,10 @@ fn main() needs Out, Alloc {
     var log: Vec<i32> = []
     [5, 6, 7].iter().each() |x| { if x != 6 { log.push(x) } }
     Out.println("{log:?}")
-    let sorted = { var c = [3, 1, 2]
+    let sorted = {
+        var c = [3, 1, 2]
         c.sort_by(|a, b| b.cmp(a))
-        c }
+        c
+    }
     Out.println("{sorted:?}")
 }

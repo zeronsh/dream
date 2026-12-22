@@ -8,8 +8,16 @@ fn heads(move it: Iter<i64>) -> i64 {
         _ => -1
     }
 }
-fn odd(n: i64) -> Iter<String> needs Alloc { for i in 0..n { yield "s{i}" } }
-fn main() needs Out, Alloc {
+
+fn odd(n: i64) -> Iter<String>
+    needs Alloc
+{
+    for i in 0..n { yield "s{i}" }
+}
+
+fn main()
+    needs Out, Alloc
+{
     Out.println("{heads([].iter())} {heads([4i64].iter())} {heads([400i64].iter())} {heads([4, 5i64].iter())} {heads([4, 7i64].iter())} {heads([4, 5, 6i64].iter())}")
     for text in ["key=value", "alone", "a=b=c", "", "x=true"] {
         match text.split("=") {

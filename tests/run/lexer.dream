@@ -47,7 +47,9 @@ fn lex(text: str) -> Vec<Token>
     out
 }
 
-fn show(ts: [Token]) needs Out {
+fn show(ts: [Token])
+    needs Out
+{
     for t in ts {
         match t {
             Num(v) => Out.print("{v} ")
@@ -61,7 +63,9 @@ fn show(ts: [Token]) needs Out {
     Out.println("")
 }
 
-fn main() needs Out, Alloc {
+fn main()
+    needs Out, Alloc
+{
     for line in ["1 + foo(2.5, x1)", "3 $ 4", "1.2.3"] {
         let ts = lex(line) catch {
             BadChar { at, c } => { Out.println("bad `{c}` at {at}"); continue }

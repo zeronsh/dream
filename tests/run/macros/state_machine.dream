@@ -65,11 +65,15 @@ comptime fn check(m: Machine)
 {
     var known: Set<str> = Set.new()
     for s in m.states {
-        if !known.insert(s.name.text) { fail MacroError { msg: "state `{s.name}` is declared twice", span: s.name.span } }
+        if !known.insert(s.name.text) {
+            fail MacroError { msg: "state `{s.name}` is declared twice", span: s.name.span }
+        }
     }
     for s in m.states {
         for r in s.rules {
-            if !known.contains(r.target.text) { fail MacroError { msg: "there is no state `{r.target}`", span: r.target.span } }
+            if !known.contains(r.target.text) {
+                fail MacroError { msg: "there is no state `{r.target}`", span: r.target.span }
+            }
         }
     }
     var reached: Set<str> = Set.new()
@@ -81,7 +85,9 @@ comptime fn check(m: Machine)
         }
     }
     for s in m.states {
-        if !reached.contains(s.name.text) { fail MacroError { msg: "state `{s.name}` cannot be reached", span: s.name.span } }
+        if !reached.contains(s.name.text) {
+            fail MacroError { msg: "state `{s.name}` cannot be reached", span: s.name.span }
+        }
     }
 }
 
@@ -105,7 +111,10 @@ comptime fn events(m: Machine) -> Vec<Event>
         for r in s.rules {
             match out.iter().find(|e| e.name.text == r.event.text) {
                 None => out.push(Event { name: r.event, params: r.params })
-                Some(e) if e.params.raw() != r.params.raw() => fail MacroError { msg: "event `{r.event}` has different parameters here", span: r.event.span }
+                Some(e) if e.params.raw() != r.params.raw() => fail MacroError {
+                    msg: "event `{r.event}` has different parameters here",
+                    span: r.event.span
+                }
                 Some(_) => {}
             }
         }
@@ -137,7 +146,11 @@ macro machine(input: Tokens) -> Code
     for s in m.states {
         for r in s.rules {
             let args = names(r.params)?
-            let pattern = if args.len == 0 { quote { $(r.event) } } else { quote { $(r.event) { $(args.join(",")) } } }
+            let pattern = if args.len == 0 {
+                quote { $(r.event) }
+            } else {
+                quote { $(r.event) { $(args.join(",")) } }
+            }
             let guard = match r.guard {
                 Some(g) => quote { if $g }
                 None => Code.empty()

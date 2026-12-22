@@ -140,11 +140,27 @@ impl String {
     }
 }
 
-impl Eq for String { @inline fn eq(self, other: String) -> bool { self.as_str() == other.as_str() } }
-impl Ord for String { @inline fn cmp(self, other: String) -> Ordering { self.as_str().cmp(other.as_str()) } }
+impl Eq for String {
+    @inline
+    fn eq(self, other: String) -> bool { self.as_str() == other.as_str() }
+}
+
+impl Ord for String {
+    @inline
+    fn cmp(self, other: String) -> Ordering { self.as_str().cmp(other.as_str()) }
+}
+
 impl Hash for String { @inline fn hash(self, mut h: Hasher) { self.as_str().hash(mut h) } }
 impl Default for String { fn default() -> String { String.new() } }
-impl Clone for String { fn clone(self) -> String needs Alloc { String.from_str(self) } }
+
+impl Clone for String {
+    fn clone(self) -> String
+        needs Alloc
+    {
+        String.from_str(self)
+    }
+}
+
 impl Debug for String { fn debug(self, mut out: Fmt) { self.as_str().debug(mut out) } }
 
 impl Display for String {
@@ -184,8 +200,13 @@ test "editing strings" {
     s.truncate(5)
     s.reserve(100)
     expect s == "\u{201c}go" && String.from_chars("abc".chars_rev()) == "cba"
-    expect String.from_utf8([0xff].to_vec()) is None && String.from_utf8([0x61].to_vec()) == Some("a")
+    expect String.from_utf8([0xff].to_vec()) is None &&
+        String.from_utf8([0x61].to_vec()) == Some("a")
     let kept = s.clone()
     s.clear()
-    expect s.is_empty && s.pop() == None && s < kept && kept.into_bytes().len == 5 && "{s:?}" == "\"\""
+    expect s.is_empty &&
+        s.pop() == None &&
+        s < kept &&
+        kept.into_bytes().len == 5 &&
+        "{s:?}" == "\"\""
 }

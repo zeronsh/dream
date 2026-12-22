@@ -1,12 +1,25 @@
-service Db { fn each(f: fn(str))
-  fn add(s: str) }
+service Db {
+    fn each(f: fn(str))
+    fn add(s: str)
+}
+
 struct Mem { rows: Vec<String> }
+
 impl Db for Mem {
     fn each(self, f: fn(str)) { for r in self.rows { f(r) } }
-    fn add(mut self, s: str) needs Alloc { self.rows.push(s.to_string()) }
+    fn add(mut self, s: str)
+        needs Alloc
+    {
+        self.rows.push(s.to_string())
+    }
 }
-fn main() needs Out, Alloc {
+
+fn main()
+    needs Out, Alloc
+{
     provide Db = Mem { rows: ["a".to_string()] }
-    Db.each(|r| { Db.add("more")
-        Out.println(r) })
+    Db.each(|r| {
+        Db.add("more")
+        Out.println(r)
+    })
 }

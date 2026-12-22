@@ -6,7 +6,9 @@ struct Lit { code: u32 }
 
 impl Lit {
     @inline
-    fn new(variable: usize, negated: bool) -> Lit { Lit { code: variable as u32 << 1 | negated as u32 } }
+    fn new(variable: usize, negated: bool) -> Lit {
+        Lit { code: variable as u32 << 1 | negated as u32 }
+    }
     @inline
     fn variable(self) -> usize { (self.code >> 1) as usize }
     @inline
@@ -74,7 +76,12 @@ impl Order {
     fn new(variables: usize) -> Order
         needs Alloc
     {
-        var o = Order { heap: Vec.with_capacity(variables), place: [ABSENT; variables], activity: [0.0; variables], step: 1.0 }
+        var o = Order {
+            heap: Vec.with_capacity(variables),
+            place: [ABSENT; variables],
+            activity: [0.0; variables],
+            step: 1.0
+        }
         for v in 0..variables { o.insert(v as u32) }
         o
     }
@@ -205,7 +212,13 @@ impl Solver {
         requires lits.len >= 2
     {
         let id = self.clauses.len as u32
-        self.clauses.push(Clause { start: self.pool.len as u32, len: lits.len as u32, learned, deleted: false, glue })
+        self.clauses.push(Clause {
+            start: self.pool.len as u32,
+            len: lits.len as u32,
+            learned,
+            deleted: false,
+            glue
+        })
         self.pool.extend(lits)
         self.watches[(-lits[0]).index].push(Watch { clause: id, blocker: lits[1] })
         self.watches[(-lits[1]).index].push(Watch { clause: id, blocker: lits[0] })
@@ -290,8 +303,14 @@ impl Solver {
         needs Alloc
     {
         let c = self.clauses[clause as usize]
-        let next = choose_watch(mut self.pool[c.start as usize..(c.start + c.len) as usize], self.values, falsified)
-        if next is Moved { to, blocker } { self.watches[(-to).index].push(Watch { clause, blocker }) }
+        let next = choose_watch(
+            mut self.pool[c.start as usize..(c.start + c.len) as usize],
+            self.values,
+            falsified
+        )
+        if next is Moved { to, blocker } {
+            self.watches[(-to).index].push(Watch { clause, blocker })
+        }
         next
     }
 
@@ -337,7 +356,12 @@ impl Solver {
         let reason = self.reasons[lit.variable]
         if reason == NO_REASON { return false }
         for other in self.literals(reason) {
-            if other.variable != lit.variable && !self.seen[other.variable] && self.levels[other.variable] != 0 { return false }
+            if other.variable != lit.variable &&
+                !self.seen[other.variable] &&
+                self.levels[other.variable] != 0
+            {
+                return false
+            }
         }
         true
     }
@@ -436,11 +460,17 @@ impl Solver {
         var candidates: Vec<(u32, u32, u32)> = []
         for id in 0..self.clauses.len {
             let c = self.clauses[id]
-            if c.learned && !c.deleted && c.glue > 2 && !self.is_locked(id as u32) { candidates.push((c.glue, c.len, id as u32)) }
+            if c.learned && !c.deleted && c.glue > 2 && !self.is_locked(id as u32) {
+                candidates.push((c.glue, c.len, id as u32))
+            }
         }
         candidates.sort()
-        for (_, _, id) in candidates[candidates.len / 2..] { self.clauses[id as usize].deleted = true }
-        for mut list in mut self.watches { list.retain(|w| !self.clauses[w.clause as usize].deleted) }
+        for (_, _, id) in candidates[candidates.len / 2..] {
+            self.clauses[id as usize].deleted = true
+        }
+        for mut list in mut self.watches {
+            list.retain(|w| !self.clauses[w.clause as usize].deleted)
+        }
     }
 
     fn solve(mut self) -> Answer
@@ -560,7 +590,8 @@ impl Display for DimacsError {
         match self {
             MissingHeader => out.write("the `p cnf` line is missing")
             BadHeader { line } => out.write("line {line}: expected `p cnf VARIABLES CLAUSES`")
-            BadLiteral { line, text } => out.write("line {line}: `{text}` is not a literal of this formula")
+            BadLiteral { line, text } =>
+                out.write("line {line}: `{text}` is not a literal of this formula")
             UnfinishedClause => out.write("the last clause does not end with 0")
         }
     }
@@ -571,7 +602,9 @@ fn parse_dimacs(text: str) -> Formula
     fails DimacsError
 {
     let (header, body) = skip_comments(text, 1) else { fail MissingHeader }
-    let ["p", "cnf", variables, _] = header.text.words() else { fail BadHeader { line: header.number } }
+    let ["p", "cnf", variables, _] = header.text.words() else {
+        fail BadHeader { line: header.number }
+    }
     var formula = Formula.new(variables.to_usize() else { fail BadHeader { line: header.number } })
     var clause: Vec<Lit> = []
     for (index, line) in body.lines().enumerate() {
@@ -602,7 +635,9 @@ fn skip_comments(text: str, from: usize) -> Option<(Line, str)> {
     var number = from
     while !rest.is_empty {
         let (first, after) = rest.split_once('\n').or((rest, ""))
-        if !first.starts_with('c') && !first.trim().is_empty { return Some((Line { number, text: first }, after)) }
+        if !first.starts_with('c') && !first.trim().is_empty {
+            return Some((Line { number, text: first }, after))
+        }
         rest = after
         number += 1
     }
@@ -615,7 +650,9 @@ fn pigeons(holes: usize) -> Formula
     let count = holes + 1
     var f = Formula.new(count * holes)
     for p in 0..count { f.add((0..holes).iter().map(|h| Lit.new(p * holes + h, false)).collect()) }
-    for h in 0..holes { f.at_most_one((0..count).iter().map(|p| Lit.new(p * holes + h, false)).collect()) }
+    for h in 0..holes {
+        f.at_most_one((0..count).iter().map(|p| Lit.new(p * holes + h, false)).collect())
+    }
     f
 }
 
@@ -651,26 +688,32 @@ fn random_formula(variables: usize, clauses: usize, width: usize) -> Formula
         clause.clear()
         while clause.len < width {
             let v = Rand.below(variables as u64) as usize
-            if clause.iter().all(|lit| lit.variable != v) { clause.push(Lit.new(v, Rand.next() & 1 == 1)) }
+            if clause.iter().all(|lit| lit.variable != v) {
+                clause.push(Lit.new(v, Rand.next() & 1 == 1))
+            }
         }
         f.add(clause)
     }
     f
 }
 
-const SUDOKU: str = "53..7....6..195....98....6.8...6...34..8.3..17...2...6.6....28....419..5....8..79"
+const SUDOKU: str =
+    "53..7....6..195....98....6.8...6...34..8.3..17...2...6.6....28....419..5....8..79"
 
 fn sudoku(givens: str) -> Formula
     needs Alloc
 {
     var f = Formula.new(729)
-    let cell = |row: usize, column: usize, digit: usize| Lit.new((row * 9 + column) * 9 + digit, false)
+    let cell =
+        |row: usize, column: usize, digit: usize| Lit.new((row * 9 + column) * 9 + digit, false)
     for a in 0..9usize {
         for b in 0..9usize {
             f.exactly_one((0..9usize).iter().map(|d| cell(a, b, d)).collect())
             f.exactly_one((0..9usize).iter().map(|k| cell(a, k, b)).collect())
             f.exactly_one((0..9usize).iter().map(|k| cell(k, a, b)).collect())
-            f.exactly_one((0..9usize).iter().map(|k| cell(a / 3 * 3 + k / 3, a % 3 * 3 + k % 3, b)).collect())
+            f.exactly_one(
+                (0..9usize).iter().map(|k| cell(a / 3 * 3 + k / 3, a % 3 * 3 + k % 3, b)).collect()
+            )
         }
     }
     for i in 0..givens.len {
@@ -718,7 +761,9 @@ fn show_sudoku()
     solver.solve()
     for row in 0..9usize {
         for column in 0..9usize {
-            let digit = (0..9usize).iter().find(|d| solver.value(Lit.new((row * 9 + column) * 9 + d, false)) is True)
+            let digit = (0..9usize)
+                .iter()
+                .find(|d| solver.value(Lit.new((row * 9 + column) * 9 + d, false)) is True)
             match digit {
                 Some(d) => Out.print("{d + 1}")
                 None => Out.print("?")
@@ -735,7 +780,14 @@ fn show_queens(n: usize)
     let answer = solver.solve()
     Out.println("{n} queens: {answer:?}")
     if answer is Unsatisfiable { return }
-    let columns = (0..n).iter().map(|row| (0..n).iter().filter(|c| solver.value(Lit.new(row * n + c, false)) is True).count())
+    let columns = (0..n)
+        .iter()
+        .map(
+            |row| (0..n)
+                .iter()
+                .filter(|c| solver.value(Lit.new(row * n + c, false)) is True)
+                .count()
+        )
     Out.println("one queen in each row: {columns.all(|c| c == 1)}")
 }
 
@@ -751,7 +803,9 @@ fn solve_file(path: str)
         Satisfiable => {
             Out.println("s SATISFIABLE")
             Out.print("v")
-            for (v, value) in solver.model().iter().enumerate() { Out.print(" {Lit.new(v, !value):?}") }
+            for (v, value) in solver.model().iter().enumerate() {
+                Out.print(" {Lit.new(v, !value):?}")
+            }
             Out.println(" 0")
         }
     }
@@ -767,12 +821,15 @@ fn main(args: [str])
     show_queens(20)
     provide Rand = Random.new(7)
     for holes in 5..=7usize { report("pigeons {holes}", pigeons(holes)) }
-    for clauses in [560, 600, 640usize] { report("random {clauses}", random_formula(140, clauses, 3)) }
+    for clauses in [560, 600, 640usize] {
+        report("random {clauses}", random_formula(140, clauses, 3))
+    }
     report("planted 5-sat", random_formula(60, 900, 5))
 }
 
 test "luby" {
-    expect (1..16u64).iter().map(|i| luby(i)).collect() == [1, 1, 2, 1, 1, 2, 4, 1, 1, 2, 1, 1, 2, 4, 8]
+    expect (1..16u64).iter().map(|i| luby(i)).collect() ==
+        [1, 1, 2, 1, 1, 2, 4, 1, 1, 2, 1, 1, 2, 4, 8]
 }
 
 test "small formulas agree with exhaustive search" {

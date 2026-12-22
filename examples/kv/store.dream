@@ -125,7 +125,11 @@ impl Loading {
         while at < bytes.len {
             let (record, end) = read_record(bytes, at) catch {
                 _ => {
-                    self.recovered.push(Lost { segment: id, kept: at as u64, dropped: (bytes.len - at) as u64 })
+                    self.recovered.push(Lost {
+                        segment: id,
+                        kept: at as u64,
+                        dropped: (bytes.len - at) as u64
+                    })
                     write_file(path, bytes[..at])?
                     break
                 }
@@ -156,7 +160,15 @@ impl Store {
         if segments.is_empty() { segments.push(Segment { id: 1, size: 0, live: 0 }) }
         let id = segments[segments.len - 1].id
         let log = Fs.open(segment_path(folder, id), Append)?
-        Store { folder: folder.to_string(), log: move log, index: move index, segments: move segments, limit, torn: false, recovered: move recovered }
+        Store {
+            folder: folder.to_string(),
+            log: move log,
+            index: move index,
+            segments: move segments,
+            limit,
+            torn: false,
+            recovered: move recovered
+        }
     }
 
     pub fn close(move self)
@@ -206,7 +218,9 @@ impl Store {
             if n == 0 { break }
             filled += n
         }
-        let (record, _) = read_record(bytes[..filled], 0) catch { _ => fail Damaged { segment: place.segment, at: place.at as usize } }
+        let (record, _) = read_record(bytes[..filled], 0) catch {
+            _ => fail Damaged { segment: place.segment, at: place.at as usize }
+        }
         match record.value {
             Some(value) => Some(value.to_string())
             None => None
@@ -246,7 +260,11 @@ impl Store {
         self.segments[last].size += bytes.len as u64
         if value is Some(_) {
             self.segments[last].live += bytes.len as u64
-            self.index.insert(key.to_string(), Place { segment: self.segments[last].id, at, len: bytes.len as u32 })
+            self.index.insert(key.to_string(), Place {
+                segment: self.segments[last].id,
+                at,
+                len: bytes.len as u32
+            })
         } else {
             self.index.remove(key)
         }
@@ -450,7 +468,12 @@ test "a torn record is dropped and the rest is kept" {
     expect third.recovered.is_empty() && third.get("first")? == Some("1")
 }
 
-fn work(mut s: Store, mut acknowledged: BTree<String, Option<String>>, mut pending: Option<String>, steps: usize)
+fn work(
+    mut s: Store,
+    mut acknowledged: BTree<String, Option<String>>,
+    mut pending: Option<String>,
+    steps: usize
+)
     needs Alloc, Fs, Rand
     fails StoreError
 {

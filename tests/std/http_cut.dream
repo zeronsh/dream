@@ -8,12 +8,74 @@ use std.rand.Random
 use std.task.{Cancelled, Task, TaskIo}
 use std.time.{Duration, Time}
 
-const PIECES: [str] = ["GET ", "POST ", "HEAD ", "PUT ", "/ ", "/echo ", "/lines ", "/read ", "/refuse ", "/broken ", "http://b/echo ", "* ", "HTTP/1.1", "HTTP/1.0", "HTTP/2.0", "\r\n", "\r\n", "\r\n", "\r\n\r\n", "\n", "\r", " ", "\t",
-    "Host: a\r\n", "Host: a\r\n", "Host: b\r\n", "Content-Length: 3\r\n", "Content-Length: 0\r\n", "Content-Length: 5\r\n", "Content-Length: 70\r\n", "Content-Length: -1\r\n", "Content-Length: 3, 3\r\n", "Transfer-Encoding: chunked\r\n", "Transfer-Encoding: gzip, chunked\r\n", "Transfer-Encoding : chunked\r\n",
-    "Connection: close\r\n", "Connection: keep-alive\r\n", "Expect: 100-continue\r\n", "Expect: x\r\n", "X: y\r\n", "X:\r\n y\r\n", "3\r\nabc\r\n", "0\r\n\r\n", "0\r\n", "3;x=y\r\nabc\r\n", "a\r\n", "T: r\r\n", "abc", "abcde", ":", "\0", "\u{e9}"]
-const WHOLE: [str] = ["GET / HTTP/1.1\r\nHost: a\r\n\r\n", "GET /lines HTTP/1.1\r\nHost: a\r\n\r\n", "HEAD /lines HTTP/1.1\r\nHost: a\r\n\r\n", "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nabcde",
-    "POST /echo HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;q\r\nde\r\n0\r\nT: r\r\n\r\n", "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nGET /", "POST /read HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 40\r\n\r\n0123456789012345678901234567890123456789",
-    "GET /refuse HTTP/1.1\r\nHost: a\r\n\r\n", "GET /broken HTTP/1.1\r\nHost: a\r\n\r\n", "PUT /read HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n28\r\n0123456789012345678901234567890123456789\r\n1\r\nx\r\n0\r\n\r\n"]
+const PIECES: [str] = [
+    "GET ",
+    "POST ",
+    "HEAD ",
+    "PUT ",
+    "/ ",
+    "/echo ",
+    "/lines ",
+    "/read ",
+    "/refuse ",
+    "/broken ",
+    "http://b/echo ",
+    "* ",
+    "HTTP/1.1",
+    "HTTP/1.0",
+    "HTTP/2.0",
+    "\r\n",
+    "\r\n",
+    "\r\n",
+    "\r\n\r\n",
+    "\n",
+    "\r",
+    " ",
+    "\t",
+    "Host: a\r\n",
+    "Host: a\r\n",
+    "Host: b\r\n",
+    "Content-Length: 3\r\n",
+    "Content-Length: 0\r\n",
+    "Content-Length: 5\r\n",
+    "Content-Length: 70\r\n",
+    "Content-Length: -1\r\n",
+    "Content-Length: 3, 3\r\n",
+    "Transfer-Encoding: chunked\r\n",
+    "Transfer-Encoding: gzip, chunked\r\n",
+    "Transfer-Encoding : chunked\r\n",
+    "Connection: close\r\n",
+    "Connection: keep-alive\r\n",
+    "Expect: 100-continue\r\n",
+    "Expect: x\r\n",
+    "X: y\r\n",
+    "X:\r\n y\r\n",
+    "3\r\nabc\r\n",
+    "0\r\n\r\n",
+    "0\r\n",
+    "3;x=y\r\nabc\r\n",
+    "a\r\n",
+    "T: r\r\n",
+    "abc",
+    "abcde",
+    ":",
+    "\0",
+    "\u{e9}"
+]
+
+const WHOLE: [str] = [
+    "GET / HTTP/1.1\r\nHost: a\r\n\r\n",
+    "GET /lines HTTP/1.1\r\nHost: a\r\n\r\n",
+    "HEAD /lines HTTP/1.1\r\nHost: a\r\n\r\n",
+    "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n",
+    "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nabcde",
+    "POST /echo HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;q\r\nde\r\n0\r\nT: r\r\n\r\n",
+    "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nGET /",
+    "POST /read HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 40\r\n\r\n0123456789012345678901234567890123456789",
+    "GET /refuse HTTP/1.1\r\nHost: a\r\n\r\n",
+    "GET /broken HTTP/1.1\r\nHost: a\r\n\r\n",
+    "PUT /read HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n28\r\n0123456789012345678901234567890123456789\r\n1\r\nx\r\n0\r\n\r\n"
+]
 
 fn make(mut r: Random) -> Vec<u8>
     needs Alloc
@@ -23,7 +85,9 @@ fn make(mut r: Random) -> Vec<u8>
         if r.next() % 4 != 0 {
             out.extend(WHOLE[(r.next() % WHOLE.len as u64) as usize].bytes())
         } else {
-            for _ in 0..r.next() % 12 { out.extend(PIECES[(r.next() % PIECES.len as u64) as usize].bytes()) }
+            for _ in 0..r.next() % 12 {
+                out.extend(PIECES[(r.next() % PIECES.len as u64) as usize].bytes())
+            }
         }
     }
     if r.next() % 3 != 0 && out.len > 0 {
@@ -89,14 +153,23 @@ fn run(bytes: [u8], weather: Weather, streams: bool, buffer: usize = 8192) -> Ve
     let listener = Net.listen(Address.local(0))?
     defer Net.unlisten(move listener)
     let at = Net.listens_at(listener)?
-    let server: Task<(), _> = Io.spawn(|| serve(listener, Settings { streams, buffer, limits: Limits { head: 300, body: 60 } }, |request, mut reply| answer(request, mut reply)?)?)
+    let server: Task<(), _> = Io.spawn(
+        || serve(
+            listener,
+            Settings { streams, buffer, limits: Limits { head: 300, body: 60 } },
+            |request, mut reply| answer(request, mut reply)?
+        )?
+    )
     defer { Io.cancel(server); try Io.wait(move server) }
     let socket = Net.connect(at)?
     var all: Vec<u8> = []
-    Io.both(|| {
-        try Net.write_all(socket, bytes)
-        try Net.finish(socket)
-    }, || { try Net.read_to_end(socket, mut all, 10000000) })
+    Io.both(
+        || {
+            try Net.write_all(socket, bytes)
+            try Net.finish(socket)
+        },
+        || { try Net.read_to_end(socket, mut all, 10000000) }
+    )
     Net.close(move socket)
     all
 }
@@ -117,9 +190,23 @@ test "the replies do not depend on how the requests are cut" {
         let bytes = make(mut r)
         for streams in [false, true] {
             let whole = plain(run(bytes, Weather {}, streams)?)
-            let cut = plain(run(bytes, Weather { random_sizes: true, seed: r.next(), largest_read: 1 + (r.next() % 60) as usize, jitter: Duration { nanos: 1000 } }, streams)?)
+            let cut = plain(run(
+                bytes,
+                Weather {
+                    random_sizes: true,
+                    seed: r.next(),
+                    largest_read: 1 + (r.next() % 60) as usize,
+                    jitter: Duration { nanos: 1000 }
+                },
+                streams
+            )?)
             if whole != cut { panic("round {round}, streams {streams}: {whole:?} became {cut:?}") }
-            run(bytes, Weather { random_sizes: true, seed: r.next(), room: 200 }, streams, 1 + (r.next() % 300) as usize)?
+            run(
+                bytes,
+                Weather { random_sizes: true, seed: r.next(), room: 200 },
+                streams,
+                1 + (r.next() % 300) as usize
+            )?
         }
     }
 }

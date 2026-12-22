@@ -5,13 +5,16 @@ fn parts(b: Big) -> Iter<i64> {
     yield b.b
     yield b.f
 }
+
 fn each<T: Copy>(x: T, n: u32) -> Iter<T> {
     for _ in 0..n { yield x }
 }
+
 fn made_from_local(n: i64) -> Iter<i64> {
     let b = Big { a: n, b: n + 1, c: 0, d: 0, e: 0, f: n + 5 }
     parts(b)
 }
+
 fn overwrite_stack(n: i64) -> i64 {
     var xs = [n; 64]
     for i in 0..64usize { xs[i] = xs[i] * 7 + i as i64 }

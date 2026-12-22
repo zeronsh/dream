@@ -1,6 +1,12 @@
-use std.intrinsics.{add_overflow, bitrev, bswap, clz, ctz, float_bits, float_from_bits, is_copy, mul_overflow, mul_wide, popcnt, prim_abs, prim_ceil, prim_copysign, prim_floor, prim_fma, prim_max, prim_min, prim_round, prim_sqrt, prim_trunc, rotl, rotr, size_of, sub_overflow}
+use std.intrinsics.{
+    add_overflow, bitrev, bswap, clz, ctz, float_bits, float_from_bits, is_copy, mul_overflow,
+    mul_wide, popcnt, prim_abs, prim_ceil, prim_copysign, prim_floor, prim_fma, prim_max, prim_min,
+    prim_round, prim_sqrt, prim_trunc, rotl, rotr, size_of, sub_overflow
+}
 use std.option.Option
-use std.traits.{Add, BitAnd, BitOr, BitXor, Copy, Default, Div, Eq, Mul, Neg, Not, Ord, Rem, Shl, Shr, Sub}
+use std.traits.{
+    Add, BitAnd, BitOr, BitXor, Copy, Default, Div, Eq, Mul, Neg, Not, Ord, Rem, Shl, Shr, Sub
+}
 
 pub trait Num: Copy + Eq + Ord + Default + Add + Sub + Mul + Div + Rem {
     fn from_int(value: i64) -> Self
@@ -104,7 +110,11 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     @inline
     fn div_floor(self, other: Self) -> Self {
         let q = self / other
-        if (self % other).is_negative() != other.is_negative() && self % other != Self.from_int(0) { q - Self.from_int(1) } else { q }
+        if (self % other).is_negative() != other.is_negative() && self % other != Self.from_int(0) {
+            q - Self.from_int(1)
+        } else {
+            q
+        }
     }
     @inline
     fn rem_floor(self, other: Self) -> Self {
@@ -114,7 +124,11 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     @inline
     fn div_ceil(self, other: Self) -> Self {
         let q = self / other
-        if (self % other).is_negative() == other.is_negative() && self % other != Self.from_int(0) { q + Self.from_int(1) } else { q }
+        if (self % other).is_negative() == other.is_negative() && self % other != Self.from_int(0) {
+            q + Self.from_int(1)
+        } else {
+            q
+        }
     }
     @inline
     fn is_power_of_two(self) -> bool {
@@ -253,193 +267,341 @@ impl i8 {
     pub const MIN: i8 = -0x7f - 1
     pub const MAX: i8 = 0x7f
     pub const BITS: u32 = 8
-    @inline pub fn abs(self) -> i8 { if self < 0 { -self } else { self } }
-    @inline pub fn signum(self) -> i8 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
+    @inline
+    pub fn abs(self) -> i8 { if self < 0 { -self } else { self } }
+    @inline
+    pub fn signum(self) -> i8 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
 }
+
 impl Num for i8 { @inline fn from_int(value: i64) -> i8 { value as i8 } }
+
 impl Int for i8 {
-    @inline fn min_value() -> i8 { i8.MIN }
-    @inline fn max_value() -> i8 { i8.MAX }
-    @inline fn is_signed() -> bool { true }
-    @inline fn wrap_from(bits: u64) -> i8 { bits as i8 }
-    @inline fn widen(self) -> u64 { self as u64 }
-    @inline fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
-    @inline fn is_negative(self) -> bool { self < 0 }
+    @inline
+    fn min_value() -> i8 { i8.MIN }
+    @inline
+    fn max_value() -> i8 { i8.MAX }
+    @inline
+    fn is_signed() -> bool { true }
+    @inline
+    fn wrap_from(bits: u64) -> i8 { bits as i8 }
+    @inline
+    fn widen(self) -> u64 { self as u64 }
+    @inline
+    fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
+    @inline
+    fn is_negative(self) -> bool { self < 0 }
 }
 
 impl i16 {
     pub const MIN: i16 = -0x7fff - 1
     pub const MAX: i16 = 0x7fff
     pub const BITS: u32 = 16
-    @inline pub fn abs(self) -> i16 { if self < 0 { -self } else { self } }
-    @inline pub fn signum(self) -> i16 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
+    @inline
+    pub fn abs(self) -> i16 { if self < 0 { -self } else { self } }
+    @inline
+    pub fn signum(self) -> i16 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
 }
+
 impl Num for i16 { @inline fn from_int(value: i64) -> i16 { value as i16 } }
+
 impl Int for i16 {
-    @inline fn min_value() -> i16 { i16.MIN }
-    @inline fn max_value() -> i16 { i16.MAX }
-    @inline fn is_signed() -> bool { true }
-    @inline fn wrap_from(bits: u64) -> i16 { bits as i16 }
-    @inline fn widen(self) -> u64 { self as u64 }
-    @inline fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
-    @inline fn is_negative(self) -> bool { self < 0 }
+    @inline
+    fn min_value() -> i16 { i16.MIN }
+    @inline
+    fn max_value() -> i16 { i16.MAX }
+    @inline
+    fn is_signed() -> bool { true }
+    @inline
+    fn wrap_from(bits: u64) -> i16 { bits as i16 }
+    @inline
+    fn widen(self) -> u64 { self as u64 }
+    @inline
+    fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
+    @inline
+    fn is_negative(self) -> bool { self < 0 }
 }
 
 impl i32 {
     pub const MIN: i32 = -0x7fffffff - 1
     pub const MAX: i32 = 0x7fffffff
     pub const BITS: u32 = 32
-    @inline pub fn abs(self) -> i32 { if self < 0 { -self } else { self } }
-    @inline pub fn signum(self) -> i32 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
+    @inline
+    pub fn abs(self) -> i32 { if self < 0 { -self } else { self } }
+    @inline
+    pub fn signum(self) -> i32 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
 }
+
 impl Num for i32 { @inline fn from_int(value: i64) -> i32 { value as i32 } }
+
 impl Int for i32 {
-    @inline fn min_value() -> i32 { i32.MIN }
-    @inline fn max_value() -> i32 { i32.MAX }
-    @inline fn is_signed() -> bool { true }
-    @inline fn wrap_from(bits: u64) -> i32 { bits as i32 }
-    @inline fn widen(self) -> u64 { self as u64 }
-    @inline fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
-    @inline fn is_negative(self) -> bool { self < 0 }
+    @inline
+    fn min_value() -> i32 { i32.MIN }
+    @inline
+    fn max_value() -> i32 { i32.MAX }
+    @inline
+    fn is_signed() -> bool { true }
+    @inline
+    fn wrap_from(bits: u64) -> i32 { bits as i32 }
+    @inline
+    fn widen(self) -> u64 { self as u64 }
+    @inline
+    fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
+    @inline
+    fn is_negative(self) -> bool { self < 0 }
 }
 
 impl i64 {
     pub const MIN: i64 = -0x7fffffffffffffff - 1
     pub const MAX: i64 = 0x7fffffffffffffff
     pub const BITS: u32 = 64
-    @inline pub fn abs(self) -> i64 { if self < 0 { -self } else { self } }
-    @inline pub fn signum(self) -> i64 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
+    @inline
+    pub fn abs(self) -> i64 { if self < 0 { -self } else { self } }
+    @inline
+    pub fn signum(self) -> i64 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
 }
+
 impl Num for i64 { @inline fn from_int(value: i64) -> i64 { value as i64 } }
+
 impl Int for i64 {
-    @inline fn min_value() -> i64 { i64.MIN }
-    @inline fn max_value() -> i64 { i64.MAX }
-    @inline fn is_signed() -> bool { true }
-    @inline fn wrap_from(bits: u64) -> i64 { bits as i64 }
-    @inline fn widen(self) -> u64 { self as u64 }
-    @inline fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
-    @inline fn is_negative(self) -> bool { self < 0 }
+    @inline
+    fn min_value() -> i64 { i64.MIN }
+    @inline
+    fn max_value() -> i64 { i64.MAX }
+    @inline
+    fn is_signed() -> bool { true }
+    @inline
+    fn wrap_from(bits: u64) -> i64 { bits as i64 }
+    @inline
+    fn widen(self) -> u64 { self as u64 }
+    @inline
+    fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
+    @inline
+    fn is_negative(self) -> bool { self < 0 }
 }
 
 impl isize {
     pub const MIN: isize = -0x7fffffffffffffff - 1
     pub const MAX: isize = 0x7fffffffffffffff
     pub const BITS: u32 = 64
-    @inline pub fn abs(self) -> isize { if self < 0 { -self } else { self } }
-    @inline pub fn signum(self) -> isize { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
+    @inline
+    pub fn abs(self) -> isize { if self < 0 { -self } else { self } }
+    @inline
+    pub fn signum(self) -> isize { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
 }
+
 impl Num for isize { @inline fn from_int(value: i64) -> isize { value as isize } }
+
 impl Int for isize {
-    @inline fn min_value() -> isize { isize.MIN }
-    @inline fn max_value() -> isize { isize.MAX }
-    @inline fn is_signed() -> bool { true }
-    @inline fn wrap_from(bits: u64) -> isize { bits as isize }
-    @inline fn widen(self) -> u64 { self as u64 }
-    @inline fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
-    @inline fn is_negative(self) -> bool { self < 0 }
+    @inline
+    fn min_value() -> isize { isize.MIN }
+    @inline
+    fn max_value() -> isize { isize.MAX }
+    @inline
+    fn is_signed() -> bool { true }
+    @inline
+    fn wrap_from(bits: u64) -> isize { bits as isize }
+    @inline
+    fn widen(self) -> u64 { self as u64 }
+    @inline
+    fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
+    @inline
+    fn is_negative(self) -> bool { self < 0 }
 }
 
 impl u8 {
     pub const MIN: u8 = 0
     pub const MAX: u8 = 0xff
     pub const BITS: u32 = 8
-    @inline pub fn div_ceil(self, by: u8) -> u8 { self / by + (self % by != 0) as u8 }
-    @inline pub fn next_multiple_of(self, step: u8) -> u8 { let over = self % step; if over == 0 { self } else { self + (step - over) } }
-    @inline pub fn next_power_of_two(self) -> u8 { if self <= 1 { 1 } else { 1 << (8 - (self - 1).leading_zeros()) } }
+    @inline
+    pub fn div_ceil(self, by: u8) -> u8 { self / by + (self % by != 0) as u8 }
+    @inline
+    pub fn next_multiple_of(self, step: u8) -> u8 {
+        let over = self % step
+        if over == 0 { self } else { self + (step - over) }
+    }
+    @inline
+    pub fn next_power_of_two(self) -> u8 {
+        if self <= 1 { 1 } else { 1 << (8 - (self - 1).leading_zeros()) }
+    }
 }
+
 impl Num for u8 { @inline fn from_int(value: i64) -> u8 { value as u8 } }
+
 impl Int for u8 {
-    @inline fn min_value() -> u8 { u8.MIN }
-    @inline fn max_value() -> u8 { u8.MAX }
-    @inline fn is_signed() -> bool { false }
-    @inline fn wrap_from(bits: u64) -> u8 { bits as u8 }
-    @inline fn widen(self) -> u64 { self as u64 }
-    @inline fn magnitude(self) -> u64 { self as u64 }
-    @inline fn is_negative(self) -> bool { false }
+    @inline
+    fn min_value() -> u8 { u8.MIN }
+    @inline
+    fn max_value() -> u8 { u8.MAX }
+    @inline
+    fn is_signed() -> bool { false }
+    @inline
+    fn wrap_from(bits: u64) -> u8 { bits as u8 }
+    @inline
+    fn widen(self) -> u64 { self as u64 }
+    @inline
+    fn magnitude(self) -> u64 { self as u64 }
+    @inline
+    fn is_negative(self) -> bool { false }
 }
 
 impl u16 {
     pub const MIN: u16 = 0
     pub const MAX: u16 = 0xffff
     pub const BITS: u32 = 16
-    @inline pub fn div_ceil(self, by: u16) -> u16 { self / by + (self % by != 0) as u16 }
-    @inline pub fn next_multiple_of(self, step: u16) -> u16 { let over = self % step; if over == 0 { self } else { self + (step - over) } }
-    @inline pub fn next_power_of_two(self) -> u16 { if self <= 1 { 1 } else { 1 << (16 - (self - 1).leading_zeros()) } }
+    @inline
+    pub fn div_ceil(self, by: u16) -> u16 { self / by + (self % by != 0) as u16 }
+    @inline
+    pub fn next_multiple_of(self, step: u16) -> u16 {
+        let over = self % step
+        if over == 0 { self } else { self + (step - over) }
+    }
+    @inline
+    pub fn next_power_of_two(self) -> u16 {
+        if self <= 1 { 1 } else { 1 << (16 - (self - 1).leading_zeros()) }
+    }
 }
+
 impl Num for u16 { @inline fn from_int(value: i64) -> u16 { value as u16 } }
+
 impl Int for u16 {
-    @inline fn min_value() -> u16 { u16.MIN }
-    @inline fn max_value() -> u16 { u16.MAX }
-    @inline fn is_signed() -> bool { false }
-    @inline fn wrap_from(bits: u64) -> u16 { bits as u16 }
-    @inline fn widen(self) -> u64 { self as u64 }
-    @inline fn magnitude(self) -> u64 { self as u64 }
-    @inline fn is_negative(self) -> bool { false }
+    @inline
+    fn min_value() -> u16 { u16.MIN }
+    @inline
+    fn max_value() -> u16 { u16.MAX }
+    @inline
+    fn is_signed() -> bool { false }
+    @inline
+    fn wrap_from(bits: u64) -> u16 { bits as u16 }
+    @inline
+    fn widen(self) -> u64 { self as u64 }
+    @inline
+    fn magnitude(self) -> u64 { self as u64 }
+    @inline
+    fn is_negative(self) -> bool { false }
 }
 
 impl u32 {
     pub const MIN: u32 = 0
     pub const MAX: u32 = 0xffffffff
     pub const BITS: u32 = 32
-    @inline pub fn div_ceil(self, by: u32) -> u32 { self / by + (self % by != 0) as u32 }
-    @inline pub fn next_multiple_of(self, step: u32) -> u32 { let over = self % step; if over == 0 { self } else { self + (step - over) } }
-    @inline pub fn next_power_of_two(self) -> u32 { if self <= 1 { 1 } else { 1 << (32 - (self - 1).leading_zeros()) } }
+    @inline
+    pub fn div_ceil(self, by: u32) -> u32 { self / by + (self % by != 0) as u32 }
+    @inline
+    pub fn next_multiple_of(self, step: u32) -> u32 {
+        let over = self % step
+        if over == 0 { self } else { self + (step - over) }
+    }
+    @inline
+    pub fn next_power_of_two(self) -> u32 {
+        if self <= 1 { 1 } else { 1 << (32 - (self - 1).leading_zeros()) }
+    }
 }
+
 impl Num for u32 { @inline fn from_int(value: i64) -> u32 { value as u32 } }
+
 impl Int for u32 {
-    @inline fn min_value() -> u32 { u32.MIN }
-    @inline fn max_value() -> u32 { u32.MAX }
-    @inline fn is_signed() -> bool { false }
-    @inline fn wrap_from(bits: u64) -> u32 { bits as u32 }
-    @inline fn widen(self) -> u64 { self as u64 }
-    @inline fn magnitude(self) -> u64 { self as u64 }
-    @inline fn is_negative(self) -> bool { false }
+    @inline
+    fn min_value() -> u32 { u32.MIN }
+    @inline
+    fn max_value() -> u32 { u32.MAX }
+    @inline
+    fn is_signed() -> bool { false }
+    @inline
+    fn wrap_from(bits: u64) -> u32 { bits as u32 }
+    @inline
+    fn widen(self) -> u64 { self as u64 }
+    @inline
+    fn magnitude(self) -> u64 { self as u64 }
+    @inline
+    fn is_negative(self) -> bool { false }
 }
 
 impl u64 {
     pub const MIN: u64 = 0
     pub const MAX: u64 = 0xffffffffffffffff
     pub const BITS: u32 = 64
-    @inline pub fn div_ceil(self, by: u64) -> u64 { self / by + (self % by != 0) as u64 }
-    @inline pub fn next_multiple_of(self, step: u64) -> u64 { let over = self % step; if over == 0 { self } else { self + (step - over) } }
-    @inline pub fn next_power_of_two(self) -> u64 { if self <= 1 { 1 } else { 1 << (64 - (self - 1).leading_zeros()) } }
+    @inline
+    pub fn div_ceil(self, by: u64) -> u64 { self / by + (self % by != 0) as u64 }
+    @inline
+    pub fn next_multiple_of(self, step: u64) -> u64 {
+        let over = self % step
+        if over == 0 { self } else { self + (step - over) }
+    }
+    @inline
+    pub fn next_power_of_two(self) -> u64 {
+        if self <= 1 { 1 } else { 1 << (64 - (self - 1).leading_zeros()) }
+    }
 }
+
 impl Num for u64 { @inline fn from_int(value: i64) -> u64 { value as u64 } }
+
 impl Int for u64 {
-    @inline fn min_value() -> u64 { u64.MIN }
-    @inline fn max_value() -> u64 { u64.MAX }
-    @inline fn is_signed() -> bool { false }
-    @inline fn wrap_from(bits: u64) -> u64 { bits as u64 }
-    @inline fn widen(self) -> u64 { self as u64 }
-    @inline fn magnitude(self) -> u64 { self as u64 }
-    @inline fn is_negative(self) -> bool { false }
+    @inline
+    fn min_value() -> u64 { u64.MIN }
+    @inline
+    fn max_value() -> u64 { u64.MAX }
+    @inline
+    fn is_signed() -> bool { false }
+    @inline
+    fn wrap_from(bits: u64) -> u64 { bits as u64 }
+    @inline
+    fn widen(self) -> u64 { self as u64 }
+    @inline
+    fn magnitude(self) -> u64 { self as u64 }
+    @inline
+    fn is_negative(self) -> bool { false }
 }
 
 impl usize {
     pub const MIN: usize = 0
     pub const MAX: usize = 0xffffffffffffffff
     pub const BITS: u32 = 64
-    @inline pub fn div_ceil(self, by: usize) -> usize { self / by + (self % by != 0) as usize }
-    @inline pub fn next_multiple_of(self, step: usize) -> usize { let over = self % step; if over == 0 { self } else { self + (step - over) } }
-    @inline pub fn next_power_of_two(self) -> usize { if self <= 1 { 1 } else { 1 << (64 - (self - 1).leading_zeros()) } }
+    @inline
+    pub fn div_ceil(self, by: usize) -> usize { self / by + (self % by != 0) as usize }
+    @inline
+    pub fn next_multiple_of(self, step: usize) -> usize {
+        let over = self % step
+        if over == 0 { self } else { self + (step - over) }
+    }
+    @inline
+    pub fn next_power_of_two(self) -> usize {
+        if self <= 1 { 1 } else { 1 << (64 - (self - 1).leading_zeros()) }
+    }
 }
+
 impl Num for usize { @inline fn from_int(value: i64) -> usize { value as usize } }
+
 impl Int for usize {
-    @inline fn min_value() -> usize { usize.MIN }
-    @inline fn max_value() -> usize { usize.MAX }
-    @inline fn is_signed() -> bool { false }
-    @inline fn wrap_from(bits: u64) -> usize { bits as usize }
-    @inline fn widen(self) -> u64 { self as u64 }
-    @inline fn magnitude(self) -> u64 { self as u64 }
-    @inline fn is_negative(self) -> bool { false }
+    @inline
+    fn min_value() -> usize { usize.MIN }
+    @inline
+    fn max_value() -> usize { usize.MAX }
+    @inline
+    fn is_signed() -> bool { false }
+    @inline
+    fn wrap_from(bits: u64) -> usize { bits as usize }
+    @inline
+    fn widen(self) -> u64 { self as u64 }
+    @inline
+    fn magnitude(self) -> u64 { self as u64 }
+    @inline
+    fn is_negative(self) -> bool { false }
 }
 
 test "checked and overflowing arithmetic" {
-    expect 250u8.checked_add(5) == Some(255) && 250u8.checked_add(6) == None && (-128i8).checked_sub(1) == None
-    expect i64.MAX.checked_mul(2) == None && 7i64.checked_mul(-3) == Some(-21) && 0u32.checked_sub(1) == None
-    expect 255u8.overflowing_add(1) == (0, true) && i32.MIN.overflowing_sub(1) == (i32.MAX, true) && 16u8.overflowing_mul(16) == (0, true)
+    expect 250u8.checked_add(5) == Some(255) &&
+        250u8.checked_add(6) == None &&
+        (-128i8).checked_sub(1) == None
+    expect i64.MAX.checked_mul(2) == None &&
+        7i64.checked_mul(-3) == Some(-21) &&
+        0u32.checked_sub(1) == None
+    expect 255u8.overflowing_add(1) == (0, true) &&
+        i32.MIN.overflowing_sub(1) == (i32.MAX, true) &&
+        16u8.overflowing_mul(16) == (0, true)
     expect 3u64.pow(40) == 12157665459056928801 && (-2i32).pow(31) == i32.MIN && 5u8.pow(0) == 1
-    expect i64.MIN.abs_diff(i64.MAX) == u64.MAX && 3u8.abs_diff(9) == 6 && (-128i8).abs_diff(127) == 255
+    expect i64.MIN.abs_diff(i64.MAX) == u64.MAX &&
+        3u8.abs_diff(9) == 6 &&
+        (-128i8).abs_diff(127) == 255
 }
 
 test "division" {
@@ -449,28 +611,66 @@ test "division" {
         expect a.rem_floor(b) == 0 || (a.rem_floor(b) < 0) == (b < 0)
     }
     expect 7u32.div_ceil(2) == 4 && u64.MAX.div_ceil(2) == 1 << 63 && 0u8.div_ceil(3) == 0
-    expect 13u32.next_multiple_of(8) == 16 && 16u32.next_multiple_of(8) == 16 && 0u32.next_multiple_of(8) == 0
+    expect 13u32.next_multiple_of(8) == 16 &&
+        16u32.next_multiple_of(8) == 16 &&
+        0u32.next_multiple_of(8) == 0
 }
 
 test "bits of integers" {
-    expect 0u8.leading_zeros() == 8 && 1u16.leading_zeros() == 15 && (-1i32).leading_zeros() == 0 && 0i8.trailing_zeros() == 8
-    expect 0x1234u16.swap_bytes() == 0x3412 && 0x0102_0304_0506_0708u64.swap_bytes() == 0x0807_0605_0403_0201
-    expect 1u8.reverse_bits() == 128 && 0x81u8.rotate_left(1) == 3 && 1u32.rotate_right(1) == 1 << 31 && 0xa5u8.rotate_left(8) == 0xa5
-    expect (-1i8).count_ones() == 8 && 0xffff_0000u32.count_ones() == 16 && u64.MAX.mul_full(u64.MAX) == (1, u64.MAX - 1)
-    expect 1u8.next_power_of_two() == 1 && 5u8.next_power_of_two() == 8 && 128u8.next_power_of_two() == 128 && 64usize.is_power_of_two() && !0u8.is_power_of_two()
-    expect 4.kib() == 4096 && 2.mib() == 2097152 && 1.gib() == 1 << 30 && u8.bit_width() == 8 && isize.bit_width() == 64
+    expect 0u8.leading_zeros() == 8 &&
+        1u16.leading_zeros() == 15 &&
+        (-1i32).leading_zeros() == 0 &&
+        0i8.trailing_zeros() == 8
+    expect 0x1234u16.swap_bytes() == 0x3412 &&
+        0x0102_0304_0506_0708u64.swap_bytes() == 0x0807_0605_0403_0201
+    expect 1u8.reverse_bits() == 128 &&
+        0x81u8.rotate_left(1) == 3 &&
+        1u32.rotate_right(1) == 1 << 31 &&
+        0xa5u8.rotate_left(8) == 0xa5
+    expect (-1i8).count_ones() == 8 &&
+        0xffff_0000u32.count_ones() == 16 &&
+        u64.MAX.mul_full(u64.MAX) == (1, u64.MAX - 1)
+    expect 1u8.next_power_of_two() == 1 &&
+        5u8.next_power_of_two() == 8 &&
+        128u8.next_power_of_two() == 128 &&
+        64usize.is_power_of_two() &&
+        !0u8.is_power_of_two()
+    expect 4.kib() == 4096 &&
+        2.mib() == 2097152 &&
+        1.gib() == 1 << 30 &&
+        u8.bit_width() == 8 &&
+        isize.bit_width() == 64
 }
 
 test "greatest common divisor and signs" {
-    expect gcd(48, 36) == 12 && gcd(0, 5) == 5 && gcd(5, 0) == 5 && gcd(17, 4) == 1 && gcd(1 << 40, 1 << 20) == 1 << 20
+    expect gcd(48, 36) == 12 &&
+        gcd(0, 5) == 5 &&
+        gcd(5, 0) == 5 &&
+        gcd(17, 4) == 1 &&
+        gcd(1 << 40, 1 << 20) == 1 << 20
     expect (-5i8).abs() == 5 && (-5i64).signum() == -1 && 0i16.signum() == 0 && 9isize.signum() == 1
-    expect i8.min_value() == -128 && u16.max_value() == 65535 && i32.is_signed() && !usize.is_signed()
+    expect i8.min_value() == -128 &&
+        u16.max_value() == 65535 &&
+        i32.is_signed() &&
+        !usize.is_signed()
 }
 
 test "floats" {
-    expect (-2.5f64).abs() == 2.5 && 2.5f64.floor() == 2.0 && (-2.5f64).ceil() == -2.0 && (-2.7f32).trunc() == -2.0
-    expect 2.5f64.round_even() == 2.0 && 3.5f64.round_even() == 4.0 && 2.0f64.mul_add(3.0, 4.0) == 10.0 && 3.0f64.copysign(-0.0) == -3.0
-    expect f64.NAN.is_nan() && f64.NAN != f64.NAN && !f64.INFINITY.is_finite() && f64.MAX.is_finite() && 0.1f32.is_finite()
+    expect (-2.5f64).abs() == 2.5 &&
+        2.5f64.floor() == 2.0 &&
+        (-2.5f64).ceil() == -2.0 &&
+        (-2.7f32).trunc() == -2.0
+    expect 2.5f64.round_even() == 2.0 &&
+        3.5f64.round_even() == 4.0 &&
+        2.0f64.mul_add(3.0, 4.0) == 10.0 &&
+        3.0f64.copysign(-0.0) == -3.0
+    expect f64.NAN.is_nan() &&
+        f64.NAN != f64.NAN &&
+        !f64.INFINITY.is_finite() &&
+        f64.MAX.is_finite() &&
+        0.1f32.is_finite()
     expect 9.0f64.sqrt() == 3.0 && (-1.0f64).sqrt().is_nan() && 1.75f64.fract() == 0.75
-    expect 1.0f64.to_bits() == 0x3ff0_0000_0000_0000 && f32.from_bits(0x3f80_0000) == 1.0 && 1.0 + f64.EPSILON > 1.0
+    expect 1.0f64.to_bits() == 0x3ff0_0000_0000_0000 &&
+        f32.from_bits(0x3f80_0000) == 1.0 &&
+        1.0 + f64.EPSILON > 1.0
 }

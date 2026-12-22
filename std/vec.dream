@@ -295,7 +295,9 @@ impl<T> Vec<T> {
     pub fn free(move self)
         needs Alloc
     {
-        if self.cap != 0 { Alloc.free(self.ptr.cast<u8>(), self.cap *% size_of<T>(), align_of<T>()) }
+        if self.cap != 0 {
+            Alloc.free(self.ptr.cast<u8>(), self.cap *% size_of<T>(), align_of<T>())
+        }
     }
 }
 
@@ -474,6 +476,8 @@ test "filtering that is given up keeps the rest" {
         left = limit * 2
         again.dedup_by_key(|x| { counted(mut left)?; x.len }) catch { Early => {} }
         let compared = min(limit, 19)
-        expect again.len == 20 - compared && again[0] == "0" && (compared == 19 || again[1] == "{(1 + compared) / 2}")
+        expect again.len == 20 - compared &&
+            again[0] == "0" &&
+            (compared == 19 || again[1] == "{(1 + compared) / 2}")
     }
 }

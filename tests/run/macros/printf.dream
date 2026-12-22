@@ -22,11 +22,29 @@ comptime fn pieces(format: str, span: Span) -> Vec<Piece>
         let start = i
         i += 1
         let digits = i
-        while i < format.len && (format[i] >= b'0' && format[i] <= b'9' || format[i] == b'.') { i += 1 }
-        if i >= format.len { fail MacroError { msg: "`%` at the end of the format", span: span.part(start + 1, i + 1) } }
+        while i < format.len && (format[i] >= b'0' && format[i] <= b'9' || format[i] == b'.') {
+            i += 1
+        }
+        if i >= format.len {
+            fail MacroError {
+                msg: "`%` at the end of the format",
+                span: span.part(start + 1, i + 1)
+            }
+        }
         let kind = format[i..i + 1].first_char() else { ' ' }
-        if !"dxfsc%".contains(kind) { fail MacroError { msg: "there is no conversion `%{kind}`", span: span.part(start + 1, i + 2) } }
-        out.push(Piece { text: format[from..start], kind, width: format[digits..i], from: start + 1, to: i + 2 })
+        if !"dxfsc%".contains(kind) {
+            fail MacroError {
+                msg: "there is no conversion `%{kind}`",
+                span: span.part(start + 1, i + 2)
+            }
+        }
+        out.push(Piece {
+            text: format[from..start],
+            kind,
+            width: format[digits..i],
+            from: start + 1,
+            to: i + 2
+        })
         i += 1
         from = i
     }
@@ -45,7 +63,9 @@ macro printf(input: Tokens) -> Code
 {
     var p = Parser(input)
     let Some(format) = p.next() else { fail p.error("`printf!` needs a format") }
-    if format.kind != TokenKind.Str { fail MacroError { msg: "the format must be a string literal", span: format.span } }
+    if format.kind != TokenKind.Str {
+        fail MacroError { msg: "the format must be a string literal", span: format.span }
+    }
     let parts = pieces(format.text, format.span)?
     var out = Code.empty()
     for part in parts {
@@ -55,7 +75,9 @@ macro printf(input: Tokens) -> Code
             ' ' => continue
             '%' => quote { "%" }
             _ => {
-                if !p.eat(",") { fail MacroError { msg: "no argument for this conversion", span: place } }
+                if !p.eat(",") {
+                    fail MacroError { msg: "no argument for this conversion", span: place }
+                }
                 p.expr()?
             }
         }

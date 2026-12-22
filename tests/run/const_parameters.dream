@@ -1,4 +1,5 @@
 struct Matrix<const R: usize, const C: usize> { cells: [[i64; C]; R] }
+
 impl<const R: usize, const C: usize> Matrix<R, C> {
     fn turned(self) -> Matrix<C, R> {
         var out = [[0; R]; C]
@@ -7,10 +8,13 @@ impl<const R: usize, const C: usize> Matrix<R, C> {
     }
     fn times<const K: usize>(self, o: Matrix<C, K>) -> Matrix<R, K> {
         var out = [[0; K]; R]
-        for i in 0..R { for j in 0..K { for k in 0..C { out[i][j] += self.cells[i][k] * o.cells[k][j] } } }
+        for i in 0..R {
+            for j in 0..K { for k in 0..C { out[i][j] += self.cells[i][k] * o.cells[k][j] } }
+        }
         Matrix { cells: out }
     }
 }
+
 struct Flag<const ON: bool> { n: i64 }
 impl<const ON: bool> Flag<ON> { fn on(self) -> bool { ON } }
 
@@ -21,14 +25,23 @@ fn scaled<const B: bool>(x: i64) -> i64 { if B { x } else { x * 100 } }
 fn doubled<const N: usize>() -> usize { N * 2 }
 fn shifted<const N: i8>() -> i64 { N as i64 + 1 }
 
-struct Tree<T> { kids: Vec<Tree<T>>
-    v: T }
-struct Outer<A, B> { a: A
-    b: Vec<B> }
+struct Tree<T> {
+    kids: Vec<Tree<T>>
+    v: T
+}
+
+struct Outer<A, B> {
+    a: A
+    b: Vec<B>
+}
+
 struct Inner { w: Outer<i64, Inner> }
-fn total(t: Tree<i64>) -> i64 { var s = t.v
+
+fn total(t: Tree<i64>) -> i64 {
+    var s = t.v
     for k in t.kids { s += total(k) }
-    s }
+    s
+}
 
 fn main()
     needs Out, Alloc
@@ -38,6 +51,6 @@ fn main()
     let on: Flag<true> = Flag { n: 1 }
     let off: Flag<false> = Flag { n: 1 }
     Out.println("{scaled<true>(1)} {scaled<YES>(1)} {scaled<false>(1)} {on.on()} {off.on()}")
-    Out.println("{doubled<4>()} {doubled<SIZE>()} {shifted<{-5}>()}")
+    Out.println("{doubled<4>()} {doubled<SIZE>()} {shifted<{ -5 }>()}")
     Out.println("{total(Tree { v: 1, kids: [Tree { v: 2, kids: [] }, Tree { v: 3, kids: [] }] })} {Inner { w: Outer { a: 5, b: [] } }.w.a}")
 }

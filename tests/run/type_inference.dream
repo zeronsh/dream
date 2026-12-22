@@ -1,14 +1,20 @@
 struct Wrap<T> { inner: T }
-struct Pair<T> { a: T
-    b: T }
+
+struct Pair<T> {
+    a: T
+    b: T
+}
 
 fn dup<T: Copy>(t: T) -> (T, T) { (t, t) }
 fn swapped<A: Copy, B: Copy>(p: (A, B)) -> (B, A) { (p.1, p.0) }
 fn made<T: Default>() -> T { T.default() }
 fn plus_one(x: u8) -> u8 { x + 1 }
 
-struct Table<K, V> { keys: Vec<K>
-    values: Vec<V> }
+struct Table<K, V> {
+    keys: Vec<K>
+    values: Vec<V>
+}
+
 impl<K: Eq + Copy, V: Copy> Table<K, V> {
     fn new() -> Table<K, V> { Table { keys: [], values: [] } }
     fn get_or(mut self, k: K, make: fn(K) -> V) -> V
@@ -61,8 +67,10 @@ fn main()
     var calls = 0
     var table = Table.new()
     for k in [1u8, 2, 1] {
-        table.get_or(k, |x| { calls += 1
-            x as i64 * 100 })
+        table.get_or(k, |x| {
+            calls += 1
+            x as i64 * 100
+        })
     }
     Out.println("{calls} {table.values:?} {table.change(|k, v| (k, v > 100)).values:?}")
 
@@ -73,6 +81,8 @@ fn main()
     let x = 1
     let x = (x, x + 1)
     let x = Some(x)
-    if x is Some((a, b)) { let x = a + b
-        Out.println("{x} {Pair { a: x, b: 4 }.b}") }
+    if x is Some((a, b)) {
+        let x = a + b
+        Out.println("{x} {Pair { a: x, b: 4 }.b}")
+    }
 }

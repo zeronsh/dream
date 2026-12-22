@@ -67,7 +67,13 @@ fn check(n: i64) -> Result<String, Problem>
 fn main()
     needs Out, Alloc
 {
-    var all: Vec<Value> = [Value.Nil, Value.Bool(false), Value.Int(-1), Value.Text("t"), Value.List([Value.Text(""), Value.Int(9)])]
+    var all: Vec<Value> = [
+        Value.Nil,
+        Value.Bool(false),
+        Value.Int(-1),
+        Value.Text("t"),
+        Value.List([Value.Text(""), Value.Int(9)])
+    ]
     for round in 0..3 {
         for mut v in mut all { grow(mut v) }
         for v in all { describe(v); Out.print("; ") }

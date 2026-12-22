@@ -1,6 +1,9 @@
 use std.address.{Address, split_port}
 use std.alloc.{Heap, give_bytes, take_bytes}
-use std.httpwire.{Body, Field, Framing, Head, Kind, Limits, Refused, is_host, is_target, is_token, is_value, reason, same_word, text_of}
+use std.httpwire.{
+    Body, Field, Framing, Head, Kind, Limits, Refused, is_host, is_target, is_token, is_value,
+    reason, same_word, text_of
+}
 use std.intrinsics.{int_to_ptr, mut_slice_from_raw, slice_from_raw, slice_ptr}
 use std.json.{Json, JsonError, parse}
 use std.net.{Listener, Net, Socket}
@@ -67,7 +70,11 @@ pub struct Request {
 
 fn find_field(bytes: [u8], fields: [Field], name: str) -> Option<str> {
     for f in fields {
-        if (f.name_end - f.name) as usize == name.len && text_of(bytes, f.name, f.name_end).eq_ignore_case(name) { return Some(text_of(bytes, f.value, f.value_end)) }
+        if (f.name_end - f.name) as usize == name.len &&
+            text_of(bytes, f.name, f.name_end).eq_ignore_case(name)
+        {
+            return Some(text_of(bytes, f.value, f.value_end))
+        }
     }
     None
 }
@@ -77,7 +84,12 @@ impl Request {
         find_field(self.bytes, self.fields, name)
     }
     pub fn headers(self) -> Iter<(str, str)> {
-        for f in self.fields { yield (text_of(self.bytes, f.name, f.name_end), text_of(self.bytes, f.value, f.value_end)) }
+        for f in self.fields {
+            yield (
+                text_of(self.bytes, f.name, f.name_end),
+                text_of(self.bytes, f.value, f.value_end)
+            )
+        }
     }
     pub fn param(self, name: str) -> Option<String>
         needs Alloc
@@ -138,7 +150,15 @@ pub fn encode_text(text: str) -> String
 {
     var out = String.with_capacity(text.len)
     for b in text.bytes() {
-        if b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9' || "-._~".bytes().contains(b) { out.push(b as char) } else { out.push_str("%{b:02X}") }
+        if b >= b'a' && b <= b'z' ||
+            b >= b'A' && b <= b'Z' ||
+            b >= b'0' && b <= b'9' ||
+            "-._~".bytes().contains(b)
+        {
+            out.push(b as char)
+        } else {
+            out.push_str("%{b:02X}")
+        }
     }
     out
 }
@@ -243,7 +263,9 @@ fn name_of_day(day: Weekday) -> str {
     }
 }
 
-const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const MONTHS: [str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+]
 
 impl Reply {
     fn new(move socket: Socket, settings: Settings) -> Reply {
@@ -299,7 +321,10 @@ impl Reply {
         fails IoError
     {
         if end > 0 {
-            let sent = try Io.within(self.settings.write_time, || Net.write_all(self.socket, self.out.all()[..end])?)
+            let sent = try Io.within(
+                self.settings.write_time,
+                || Net.write_all(self.socket, self.out.all()[..end])?
+            )
             match sent {
                 Ok(Some(_)) => {}
                 Ok(None) => { self.broken = true; fail IoError.TimedOut }
@@ -360,7 +385,9 @@ impl Reply {
     {
         if self.stage == Heading {
             self.replace_line("HTTP/1.1 {status} {reason(status)}\r\n")?
-        } else if self.stage != Fresh { fail TooLate }
+        } else if self.stage != Fresh {
+            fail TooLate
+        }
         self.status = status
     }
     fn replace_line(mut self, line: str)
@@ -381,7 +408,9 @@ impl Reply {
         if self.stage == Fresh { self.start()? }
         if self.stage != Heading { fail TooLate }
         if !is_token(name) || !is_value(value.bytes()) { fail BadHeader }
-        for own in ["content-length", "transfer-encoding", "connection", "date"] { if name.eq_ignore_case(own) { fail BadHeader } }
+        for own in ["content-length", "transfer-encoding", "connection", "date"] {
+            if name.eq_ignore_case(own) { fail BadHeader }
+        }
         self.room(name.len + value.len + 4)?
         self.put_text(name)
         self.put(b": ")
@@ -399,10 +428,18 @@ impl Reply {
         if !has_no_body(self.status) {
             match length {
                 Some(n) => self.put_text("Content-Length: {n}\r\n")
-                None => if self.minor == 1 { self.put(b"Transfer-Encoding: chunked\r\n") } else { self.closes = true }
+                None => if self.minor == 1 {
+                    self.put(b"Transfer-Encoding: chunked\r\n")
+                } else {
+                    self.closes = true
+                }
             }
         }
-        if self.closes { self.put(b"Connection: close\r\n") } else if self.minor == 0 { self.put(b"Connection: keep-alive\r\n") }
+        if self.closes {
+            self.put(b"Connection: close\r\n")
+        } else if self.minor == 0 {
+            self.put(b"Connection: keep-alive\r\n")
+        }
         self.put(b"\r\n")
     }
     pub fn length(mut self, length: u64)
@@ -469,11 +506,19 @@ impl Reply {
                 self.left -= bytes.len as u64
                 if self.head_only || has_no_body(self.status) { return }
                 if self.out.size - self.filled < bytes.len { self.send_until(self.filled)? }
-                if self.out.size - self.filled >= bytes.len { self.put(bytes) } else { self.deliver(bytes)? }
+                if self.out.size - self.filled >= bytes.len {
+                    self.put(bytes)
+                } else {
+                    self.deliver(bytes)?
+                }
             }
             Raw => {
                 if self.out.size - self.filled < bytes.len { self.send_until(self.filled)? }
-                if self.out.size - self.filled >= bytes.len { self.put(bytes) } else { self.deliver(bytes)? }
+                if self.out.size - self.filled >= bytes.len {
+                    self.put(bytes)
+                } else {
+                    self.deliver(bytes)?
+                }
             }
             Chunks => {
                 var at = 0usize
@@ -605,7 +650,10 @@ impl Reply {
         loop {
             if self.body.ended() { return 0 }
             if self.raw_at < self.raw_end {
-                let (taken, given) = self.body.read(self.raw.all()[self.raw_at..self.raw_end], mut into) catch { _ => fail Malformed }
+                let (taken, given) = self.body.read(
+                    self.raw.all()[self.raw_at..self.raw_end],
+                    mut into
+                ) catch { _ => fail Malformed }
                 self.raw_at += taken
                 self.received += given as u64
                 if self.received > self.settings.limits.body { fail TooLarge }
@@ -617,7 +665,11 @@ impl Reply {
                 self.deliver(b"HTTP/1.1 100 Continue\r\n\r\n")?
             }
             if self.body.framing != Chunked && into.len >= 1024 {
-                let most = if into.len as u64 > self.body.left { self.body.left as usize } else { into.len }
+                let most = if into.len as u64 > self.body.left {
+                    self.body.left as usize
+                } else {
+                    into.len
+                }
                 let n = Net.read(self.socket, mut into[..most])?
                 if n == 0 {
                     if self.body.framing != UntilEnd { fail Ended }
@@ -631,9 +683,9 @@ impl Reply {
             }
             let n = Net.read(self.socket, mut self.raw.space())?
             if n == 0 {
-                    if self.body.framing != UntilEnd { fail Ended }
-                    return 0
-                }
+                if self.body.framing != UntilEnd { fail Ended }
+                return 0
+            }
             self.raw_at = 0
             self.raw_end = n
         }
@@ -691,7 +743,11 @@ fn gather(mut reply: Reply, mut body: Block) -> usize
     filled
 }
 
-fn converse(move socket: Socket, settings: Settings, handler: fn(Request, mut Reply) fails IoError, HttpError)
+fn converse(
+    move socket: Socket,
+    settings: Settings,
+    handler: fn(Request, mut Reply) fails IoError, HttpError
+)
     needs Net, Io, Alloc, Clock, Err
 {
     var reply = Reply.new(move socket, settings)
@@ -699,7 +755,11 @@ fn converse(move socket: Socket, settings: Settings, handler: fn(Request, mut Re
     try exchange(mut reply, settings, handler)
 }
 
-fn exchange(mut reply: Reply, settings: Settings, handler: fn(Request, mut Reply) fails IoError, HttpError)
+fn exchange(
+    mut reply: Reply,
+    settings: Settings,
+    handler: fn(Request, mut Reply) fails IoError, HttpError
+)
     needs Net, Io, Alloc, Clock, Err
     fails IoError, HttpError, Cancelled
 {
@@ -753,7 +813,11 @@ fn exchange(mut reply: Reply, settings: Settings, handler: fn(Request, mut Reply
         var body_end = head_end
         var elsewhere = false
         var trouble: Option<HttpError> = None
-        if !settings.streams && head.length is Some(n) && n <= settings.limits.body && n <= (end - head_end) as u64 {
+        if !settings.streams &&
+            head.length is Some(n) &&
+            n <= settings.limits.body &&
+            n <= (end - head_end) as u64
+        {
             body_end += n as usize
             reply.body = Body {}
         } else if head.length is Some(_) || head.chunked {
@@ -800,13 +864,17 @@ fn exchange(mut reply: Reply, settings: Settings, handler: fn(Request, mut Reply
         match try handler(request, mut reply) {
             Ok(_) => {
                 let done = try reply.complete()
-                if done is Err(e @ HttpError) { Err.println("http: {request.method} {request.path}: {e}") }
+                if done is Err(e @ HttpError) {
+                    Err.println("http: {request.method} {request.path}: {e}")
+                }
                 if done is Err(IoError) { return }
             }
             Err(Refuse(status)) => reply.refuse(status, reason(status), false)?
             Err(e @ HttpError) => reply.refuse(status_for(e), "{e}")?
             Err(e @ IoError) => {
-                if !reply.broken { Err.println("http: {request.method} {request.path} failed: {e}") }
+                if !reply.broken {
+                    Err.println("http: {request.method} {request.path} failed: {e}")
+                }
                 reply.refuse(500, "something went wrong here")?
             }
         }
@@ -834,12 +902,20 @@ fn exchange(mut reply: Reply, settings: Settings, handler: fn(Request, mut Reply
 }
 
 @overlapping
-pub fn serve(listener: Listener, settings: Settings, handler: fn(Request, mut Reply) fails IoError, HttpError)
+pub fn serve(
+    listener: Listener,
+    settings: Settings,
+    handler: fn(Request, mut Reply) fails IoError, HttpError
+)
     needs Net, Io, Clock, Err
     fails IoError, Cancelled
 {
     provide Alloc = Heap {}
-    Io.each(arrivals(listener)?, max(settings.connections, 1), |move socket| converse(move socket, settings, handler))?
+    Io.each(
+        arrivals(listener)?,
+        max(settings.connections, 1),
+        |move socket| converse(move socket, settings, handler)
+    )?
 }
 
 fn arrivals(listener: Listener) -> Iter<Socket>
@@ -861,11 +937,25 @@ impl Url {
         fails HttpError
     {
         let rest = text.strip_prefix("http://") else { fail BadAddress }
-        let end = rest.bytes().iter().position(|b| b == b'/' || b == b'?' || b == b'#') else { rest.len }
+        let end = rest.bytes().iter().position(|b| b == b'/' || b == b'?' || b == b'#') else {
+            rest.len
+        }
         let whole = rest[..end]
-        let (host, port) = split_port(whole).or((whole.strip_prefix("[").or(whole).strip_suffix("]").or(whole), 80))
-        if host.len == 0 || !is_host(whole) || rest.contains("#") || host.contains("]") || port == 0 { fail BadAddress }
-        if !whole.starts_with("[") && whole.count(':') != (whole.len > host.len) as usize { fail BadAddress }
+        let (host, port) = split_port(whole).or((
+            whole.strip_prefix("[").or(whole).strip_suffix("]").or(whole),
+            80
+        ))
+        if host.len == 0 ||
+            !is_host(whole) ||
+            rest.contains("#") ||
+            host.contains("]") ||
+            port == 0
+        {
+            fail BadAddress
+        }
+        if !whole.starts_with("[") && whole.count(':') != (whole.len > host.len) as usize {
+            fail BadAddress
+        }
         let target = if end == rest.len { "/" } else { rest[end..] }
         if !is_target(target) { fail BadAddress }
         Url { host, port, target }
@@ -897,7 +987,12 @@ impl Response {
         find_field(self.bytes, self.fields, name)
     }
     pub fn headers(self) -> Iter<(str, str)> {
-        for f in self.fields { yield (text_of(self.bytes, f.name, f.name_end), text_of(self.bytes, f.value, f.value_end)) }
+        for f in self.fields {
+            yield (
+                text_of(self.bytes, f.name, f.name_end),
+                text_of(self.bytes, f.value, f.value_end)
+            )
+        }
     }
     pub fn text(self) -> str
         fails HttpError
@@ -921,7 +1016,11 @@ pub linear struct Connection {
 }
 
 impl Connection {
-    pub fn open(host: str, port: u16 = 80, settings: ClientSettings = ClientSettings {}) -> Connection
+    pub fn open(
+        host: str,
+        port: u16 = 80,
+        settings: ClientSettings = ClientSettings {}
+    ) -> Connection
         needs Net, Io, Alloc
         fails IoError, HttpError
     {
@@ -931,7 +1030,18 @@ impl Connection {
         let shown: String = if port == 80 { move named } else { "{named}:{port}" }
         var kept = Block.new(shown.len)
         kept.put_at(0, shown.bytes())
-        Connection { socket: move socket, host: kept, settings, raw: Block.new(max(settings.limits.head, 4096)), raw_at: 0, raw_end: 0, body: Body {}, received: 0, used: false, reusable: true }
+        Connection {
+            socket: move socket,
+            host: kept,
+            settings,
+            raw: Block.new(max(settings.limits.head, 4096)),
+            raw_at: 0,
+            raw_end: 0,
+            body: Body {},
+            received: 0,
+            used: false,
+            reusable: true
+        }
     }
     pub fn close(move self)
         needs Net
@@ -948,20 +1058,30 @@ impl Connection {
         needs Alloc
         fails HttpError
     {
-        if !is_token(call.method) || !is_target(call.target) || call.method == "CONNECT" { fail BadAddress }
+        if !is_token(call.method) || !is_target(call.target) || call.method == "CONNECT" {
+            fail BadAddress
+        }
         if !call.target.starts_with("/") && call.target != "*" { fail BadAddress }
         out.push_str("{call.method} {call.target} HTTP/1.1\r\nHost: ")
         out.push_str(str.from_utf8(self.host.all()) else { "" })
         out.push_str("\r\n")
         for (name, value) in call.headers {
             if !is_token(name) || !is_value(value.bytes()) { fail BadHeader }
-            for own in ["host", "content-length", "transfer-encoding", "connection", "expect"] { if name.eq_ignore_case(own) { fail BadHeader } }
+            for own in ["host", "content-length", "transfer-encoding", "connection", "expect"] {
+                if name.eq_ignore_case(own) { fail BadHeader }
+            }
             out.push_str("{name}: ")
             out.push_str(value)
             out.push_str("\r\n")
         }
         match length {
-            Some(n) => if n > 0 || call.method == "POST" || call.method == "PUT" || call.method == "PATCH" { out.push_str("Content-Length: {n}\r\n") }
+            Some(n) => if n > 0 ||
+                call.method == "POST" ||
+                call.method == "PUT" ||
+                call.method == "PATCH"
+            {
+                out.push_str("Content-Length: {n}\r\n")
+            }
             None => out.push_str("Transfer-Encoding: chunked\r\n")
         }
         out.push_str("\r\n")
@@ -992,7 +1112,10 @@ impl Connection {
             var head = Head {}
             head.begin(Response)
             loop {
-                let whole = head.read(self.raw.all()[self.raw_at..self.raw_end], self.settings.limits) catch { _ => fail Malformed }
+                let whole = head.read(
+                    self.raw.all()[self.raw_at..self.raw_end],
+                    self.settings.limits
+                ) catch { _ => fail Malformed }
                 if whole { break }
                 if self.raw_at > 0 {
                     self.raw.space().copy_within(self.raw_at, self.raw_end - self.raw_at, 0)
@@ -1012,9 +1135,22 @@ impl Connection {
                 continue
             }
             self.received = 0
-            self.body = if head_only || has_no_body(head.status) { Body {} } else if head.chunked { Body.chunked() } else if head.length is Some(n) { Body.sized(n) } else { Body.until_end() }
+            self.body = if head_only || has_no_body(head.status) {
+                Body {}
+            } else if head.chunked {
+                Body.chunked()
+            } else if head.length is Some(n) {
+                Body.sized(n)
+            } else {
+                Body.until_end()
+            }
             self.reusable = head.stays_open() && self.body.framing != UntilEnd
-            return Response { status: head.status, bytes: move bytes, fields: move head.fields, body: [] }
+            return Response {
+                status: head.status,
+                bytes: move bytes,
+                fields: move head.fields,
+                body: []
+            }
         }
     }
     pub fn read(mut self, mut into: [u8]) -> usize
@@ -1026,10 +1162,16 @@ impl Connection {
         loop {
             if self.body.ended() { return 0 }
             if self.raw_at < self.raw_end {
-                let (taken, given) = self.body.read(self.raw.all()[self.raw_at..self.raw_end], mut into) catch { _ => { self.reusable = false; fail Malformed } }
+                let (taken, given) = self.body.read(
+                    self.raw.all()[self.raw_at..self.raw_end],
+                    mut into
+                ) catch { _ => { self.reusable = false; fail Malformed } }
                 self.raw_at += taken
                 self.received += given as u64
-                if self.received > self.settings.limits.body { self.reusable = false; fail TooLarge }
+                if self.received > self.settings.limits.body {
+                    self.reusable = false
+                    fail TooLarge
+                }
                 if given > 0 { return given }
                 continue
             }
@@ -1075,11 +1217,20 @@ impl Connection {
             if n == 0 { break }
             body.set_len(body.len + n)
         }
-        Response { status: head.status, bytes: head.bytes.clone(), fields: head.fields.clone_all(), body: move body }
+        Response {
+            status: head.status,
+            bytes: head.bytes.clone(),
+            fields: head.fields.clone_all(),
+            body: move body
+        }
     }
 }
 
-pub fn fetch(url: str, call: Call = Call {}, settings: ClientSettings = ClientSettings {}) -> Response
+pub fn fetch(
+    url: str,
+    call: Call = Call {},
+    settings: ClientSettings = ClientSettings {}
+) -> Response
     needs Net, Io, Alloc
     fails IoError, HttpError
 {

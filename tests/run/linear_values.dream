@@ -1,21 +1,44 @@
 linear struct Ticket { id: u32 }
 struct Desk { open: u32, log: Vec<u32> }
+
 impl Desk {
-    fn take(mut self) -> Ticket { self.open += 1
-        Ticket { id: self.open } }
-    fn give_back(mut self, move t: Ticket) needs Alloc { let Ticket { id } = move t
-        self.log.push(id) }
+    fn take(mut self) -> Ticket {
+        self.open += 1
+        Ticket { id: self.open }
+    }
+    fn give_back(mut self, move t: Ticket)
+        needs Alloc
+    {
+        let Ticket { id } = move t
+        self.log.push(id)
+    }
 }
-fn use_it(t: Ticket) -> u32 fails str { if t.id == 2 { fail "two" }
-    t.id * 10 }
-fn visit(mut d: Desk) -> u32 fails str needs Alloc {
+
+fn use_it(t: Ticket) -> u32
+    fails str
+{
+    if t.id == 2 { fail "two" }
+    t.id * 10
+}
+
+fn visit(mut d: Desk) -> u32
+    fails str
+    needs Alloc
+{
     let t = d.take()
-    let r = use_it(t) catch { e => { d.give_back(move t)
-        fail e } }
+    let r = use_it(t) catch {
+        e => {
+            d.give_back(move t)
+            fail e
+        }
+    }
     d.give_back(move t)
     r
 }
-fn main() needs Out, Alloc {
+
+fn main()
+    needs Out, Alloc
+{
     var d = Desk { open: 0, log: [] }
     for _ in 0..3 {
         let v = visit(mut d) catch { e => { Out.println("failed: {e}"); continue } }

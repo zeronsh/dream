@@ -1,14 +1,21 @@
 linear struct Handle { id: u32 }
 
 fn open(id: u32) -> Handle { Handle { id } }
-fn try_open(id: u32) -> Handle fails Bad {
+
+fn try_open(id: u32) -> Handle
+    fails Bad
+{
     if id == 0 { fail Bad }
     Handle { id }
 }
+
 struct Bad {}
 fn close(move h: Handle) { let Handle { id } = move h }
 fn peek(h: Handle) -> u32 { h.id }
-fn work(id: u32) -> u32 fails Bad {
+
+fn work(id: u32) -> u32
+    fails Bad
+{
     if id == 1 { fail Bad }
     id
 }
@@ -16,19 +23,23 @@ fn work(id: u32) -> u32 fails Bad {
 fn e0508_never_closed() {
     let h = open(1)
 }
+
 fn e0508_only_looked_at() -> u32 {
     let h = open(1)
     peek(h)
 }
+
 fn e0508_closed_in_one_branch(c: bool) {
     let h = open(1)
     if c { close(move h) }
 }
+
 fn e0508_lost_on_return(c: bool) {
     let h = open(1)
     if c { return }
     close(move h)
 }
+
 fn e0508_lost_on_error() -> u32
     fails Bad
 {
@@ -37,11 +48,15 @@ fn e0508_lost_on_error() -> u32
     close(move h)
     n
 }
-fn e0508_lost_on_fail(c: bool) fails Bad {
+
+fn e0508_lost_on_fail(c: bool)
+    fails Bad
+{
     let h = open(1)
     if c { fail Bad }
     close(move h)
 }
+
 fn e0508_lost_on_break(xs: [u32]) {
     for x in xs {
         let h = open(x)
@@ -49,6 +64,7 @@ fn e0508_lost_on_break(xs: [u32]) {
         close(move h)
     }
 }
+
 fn e0508_lost_on_continue(xs: [u32]) {
     for x in xs {
         let h = open(x)
@@ -56,33 +72,41 @@ fn e0508_lost_on_continue(xs: [u32]) {
         close(move h)
     }
 }
+
 fn e0508_param_never_closed(move h: Handle) {}
+
 fn e0509_dropped() {
     open(1)
 }
+
 fn e0509_ignored_by_wildcard() {
     let _ = open(1)
 }
+
 fn e0509_overwritten() {
     var h = open(1)
     h = open(2)
     close(move h)
 }
+
 fn e0500_closed_twice() {
     let h = open(1)
     close(move h)
     close(move h)
 }
+
 fn e0500_closed_and_deferred() {
     let h = open(1)
     defer close(move h)
     close(move h)
 }
+
 fn e0511_kept_in_vec()
     needs Alloc
 {
     let v: Vec<Handle> = []
 }
+
 fn e0508_option_forgotten() {
     let h: Handle? = Some(open(1))
 }
@@ -91,6 +115,7 @@ fn closed() {
     let h = open(1)
     close(move h)
 }
+
 fn closed_by_defer() -> u32
     fails Bad
 {
@@ -100,10 +125,12 @@ fn closed_by_defer() -> u32
     if n == 3 { return 4 }
     n
 }
+
 fn handed_on() -> Handle {
     let h = open(1)
     h
 }
+
 fn closed_on_every_path(c: bool) {
     let h = open(1)
     if c {
@@ -112,6 +139,7 @@ fn closed_on_every_path(c: bool) {
     }
     close(move h)
 }
+
 fn closed_in_loop(xs: [u32]) {
     for x in xs {
         let h = open(x)
@@ -122,10 +150,14 @@ fn closed_in_loop(xs: [u32]) {
         close(move h)
     }
 }
-fn opened_fallibly() fails Bad {
+
+fn opened_fallibly()
+    fails Bad
+{
     let h = try_open(1)?
     close(move h)
 }
+
 fn option_taken_apart() {
     let h: Handle? = Some(open(1))
     match move h {
@@ -133,17 +165,20 @@ fn option_taken_apart() {
         None => {}
     }
 }
+
 fn held_while_the_other_branch_leaves(id: u32) -> u32 {
     let h = try_open(id) else { return 0 }
     let n = peek(h)
     close(move h)
     n
 }
+
 fn held_while_the_catch_leaves(id: u32) -> u32 {
     let h = try_open(id) catch { Bad {} => return 0 }
     close(move h)
     1
 }
+
 fn e0508_another_one_is_lost(id: u32) -> u32 {
     let g = open(2)
     let h = try_open(id) else { return 0 }
@@ -151,6 +186,7 @@ fn e0508_another_one_is_lost(id: u32) -> u32 {
     close(move g)
     1
 }
+
 fn opened_or_not(path: str) -> usize
     needs Fs
 {
@@ -160,39 +196,50 @@ fn opened_or_not(path: str) -> usize
     Fs.close(move other)
     3
 }
+
 struct Lock { held: bool }
+
 fn lock<T>(mut l: Lock, body: once fn() -> T) -> T {
     l.held = true
     defer unlock(mut l)
     body()
 }
+
 fn unlock(mut l: Lock) { l.held = false }
+
 fn lock_twice_nested<T>(mut a: Lock, mut b: Lock, body: once fn() -> T) -> T {
     lock(mut a, || lock(mut b, body))
 }
+
 fn try_lock(l: Lock, body: once fn()) {
     if l.held { return }
     body()
 }
+
 fn lock_or_fail(l: Lock, body: once fn())
     fails Bad
 {
     let n = work(l.held as u32)?
     body()
 }
+
 fn forwards_to_try(l: Lock, body: once fn()) { try_lock(l, body) }
 fn passes_on(mut l: Lock, body: once fn()) { lock(mut l, body) }
+
 fn never_ends(body: once fn()) {
     loop {}
 }
+
 fn consumed_in_a_block_that_always_runs(mut l: Lock) {
     let h = open(1)
     lock(mut l) { close(move h) }
 }
+
 fn consumed_through_another_function(mut l: Lock) {
     let h = open(1)
     passes_on(mut l) { close(move h) }
 }
+
 fn consumed_in_nested_blocks(mut l: Lock, mut m: Lock) {
     let h = open(1)
     lock(mut l) {
@@ -203,23 +250,30 @@ fn consumed_in_nested_blocks(mut l: Lock, mut m: Lock) {
         }
     }
 }
+
 fn result_moves_out(mut l: Lock) {
     let h = open(1)
     let again = lock(mut l) { move h }
     close(move again)
 }
+
 fn e0508_block_may_not_run(l: Lock) {
     let h = open(1)
     try_lock(l) { close(move h) }
 }
+
 fn e0508_block_may_not_run_further_down(l: Lock) {
     let h = open(1)
     forwards_to_try(l) { close(move h) }
 }
-fn e0508_block_not_run_on_failure(l: Lock) fails Bad {
+
+fn e0508_block_not_run_on_failure(l: Lock)
+    fails Bad
+{
     let h = open(1)
     lock_or_fail(l, || close(move h))?
 }
+
 fn e0508_block_leaves_early(mut l: Lock, c: bool) {
     let h = open(1)
     lock(mut l) {
@@ -227,32 +281,42 @@ fn e0508_block_leaves_early(mut l: Lock, c: bool) {
         close(move h)
     }
 }
+
 fn e0500_used_after_the_block(mut l: Lock) {
     let h = open(1)
     lock(mut l) { close(move h) }
     close(move h)
 }
+
 fn opened_or_left(id: u32) {
     let h = try_open(id) else { return }
     close(move h)
 }
-fn opened_or_failed(id: u32) fails Bad {
+
+fn opened_or_failed(id: u32)
+    fails Bad
+{
     let h = try_open(id) catch { b => fail b }
     close(move h)
 }
+
 fn maybe_open(id: u32) -> Option<Handle> {
     if id == 0 { return None }
     Some(open(id))
 }
+
 fn matched_or_left(id: u32) {
     let Some(h) = maybe_open(id) else { return }
     close(move h)
 }
+
 enum Either { Left(Handle), Right(Handle) }
+
 fn e0508_other_side_lost(move e: Either) {
     let Left(h) = move e else { return }
     close(move h)
 }
+
 fn dropped<T>(move x: T) {}
 fn dropped_later<T>(move x: T) { dropped(move x) }
 fn handed_back<T>(move x: T) -> T { x }
@@ -267,45 +331,56 @@ fn e0521_generic_drops_it_deeper() { dropped_later(open(1)) }
 fn e0521_only_one_is_returned() { close(first_of(open(1), open(2))) }
 fn the_other_one_is_returned() { close(first_of(open(1), 2)) }
 fn e0521_blanket_method() { Some(open(1)).eat() }
+
 fn e0521_or() {
     close(Some(open(1)).or(open(2)))
 }
+
 fn e0521_iterator(n: u32) {
     for h in std_once(open(n)) { close(move h) }
 }
+
 fn std_once<T>(move x: T) -> Iter<T> { yield x }
 fn passed_through() { close(handed_back(open(1))) }
+
 fn both_come_back() {
     let (a, b) = paired(open(1), open(2))
     close(move a)
     close(move b)
 }
+
 fn closed_by_the_callback() { applied(open(1), |move h| close(move h)) }
 fn unwrapped() { close(Some(open(1)).unwrap()) }
 fn ignored(f: once fn()) {}
 fn maybe(f: once fn(), c: bool) { if c { f() } }
+
 fn e0508_captured_and_never_called()
     needs Alloc
 {
     let h = open(1)
     let f = move { close(move h) }
 }
+
 fn e0508_captured_by_an_ignored_callback() {
     let h = open(1)
     ignored(move { close(move h) })
 }
+
 fn e0508_captured_by_a_callback_that_may_run() {
     let h = open(1)
     maybe(|| close(move h), false)
 }
+
 fn captured_by_a_block_that_runs() {
     let h = open(1)
     applied(3, move |n| close(move h))
 }
+
 fn e0508_captured_and_only_looked_at() {
     let h = open(1)
     applied(3, move |n| peek(h))
 }
+
 fn captured_by_a_task()
     needs Io
 {
@@ -313,6 +388,7 @@ fn captured_by_a_task()
     let task = Io.spawn(move { close(move h) })
     Io.wait(move task)
 }
+
 fn e0508_captured_by_a_task_that_keeps_it()
     needs Io
 {
@@ -320,12 +396,15 @@ fn e0508_captured_by_a_task_that_keeps_it()
     let task = Io.spawn(move { peek(h) })
     Io.wait(move task)
 }
+
 fn made_one_by_one(ids: [u32]) {
     for h in ids.iter().map(|id| open(id)) { close(move h) }
 }
+
 fn e0521_filtered(ids: [u32]) {
     for h in ids.iter().map(|id| open(id)).filter(|h| h.id > 1) { close(move h) }
 }
+
 fn held_back<T>(ids: [u32], make: fn(u32) -> T) -> Iter<T> {
     for id in ids {
         let first = make(id)
@@ -333,6 +412,7 @@ fn held_back<T>(ids: [u32], make: fn(u32) -> T) -> Iter<T> {
         yield first
     }
 }
+
 fn e0521_held_while_paused(ids: [u32]) {
     for h in held_back(ids, |id| open(id)) { close(move h) }
 }

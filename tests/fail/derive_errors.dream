@@ -5,7 +5,9 @@ comptime fn derive_bits(t: Type) -> Code
 {
     var used = 0usize
     for f in t.fields {
-        let Some(width) = f.attr("bits") else { fail MacroError { msg: "`{f.name}` needs `@bits(n)`", span: f.span } }
+        let Some(width) = f.attr("bits") else {
+            fail MacroError { msg: "`{f.name}` needs `@bits(n)`", span: f.span }
+        }
         used += width.args[0].text.to_usize() else { 0 }
         if used > 8 { fail MacroError { msg: "`{f.name}` does not fit into 8 bits", span: f.span } }
     }

@@ -19,10 +19,26 @@ struct Vec3 {
 @inline
 fn vec3(x: f64, y: f64, z: f64) -> Vec3 { Vec3 { x, y, z } }
 
-impl Add for Vec3 { @inline fn add(self, o: Vec3) -> Vec3 { vec3(self.x + o.x, self.y + o.y, self.z + o.z) } }
-impl Sub for Vec3 { @inline fn sub(self, o: Vec3) -> Vec3 { vec3(self.x - o.x, self.y - o.y, self.z - o.z) } }
-impl Mul for Vec3 { @inline fn mul(self, o: Vec3) -> Vec3 { vec3(self.x * o.x, self.y * o.y, self.z * o.z) } }
-impl Mul<f64> for Vec3 { @inline fn mul(self, k: f64) -> Vec3 { vec3(self.x * k, self.y * k, self.z * k) } }
+impl Add for Vec3 {
+    @inline
+    fn add(self, o: Vec3) -> Vec3 { vec3(self.x + o.x, self.y + o.y, self.z + o.z) }
+}
+
+impl Sub for Vec3 {
+    @inline
+    fn sub(self, o: Vec3) -> Vec3 { vec3(self.x - o.x, self.y - o.y, self.z - o.z) }
+}
+
+impl Mul for Vec3 {
+    @inline
+    fn mul(self, o: Vec3) -> Vec3 { vec3(self.x * o.x, self.y * o.y, self.z * o.z) }
+}
+
+impl Mul<f64> for Vec3 {
+    @inline
+    fn mul(self, k: f64) -> Vec3 { vec3(self.x * k, self.y * k, self.z * k) }
+}
+
 impl Neg for Vec3 { @inline fn neg(self) -> Vec3 { vec3(-self.x, -self.y, -self.z) } }
 
 impl Vec3 {
@@ -71,7 +87,9 @@ struct Bounds {
 
 impl Bounds {
     @inline
-    fn join(self, o: Bounds) -> Bounds { Bounds { low: self.low.low(o.low), high: self.high.high(o.high) } }
+    fn join(self, o: Bounds) -> Bounds {
+        Bounds { low: self.low.low(o.low), high: self.high.high(o.high) }
+    }
     @inline
     fn include(self, p: Vec3) -> Bounds { Bounds { low: self.low.low(p), high: self.high.high(p) } }
     fn area(self) -> f64 {
@@ -113,7 +131,8 @@ impl Shape {
                 let r = vec3(radius, radius, radius)
                 Bounds { low: center - r, high: center + r }
             }
-            Triangle { corner, first, second } => Bounds {}.include(corner).include(corner + first).include(corner + second)
+            Triangle { corner, first, second } =>
+                Bounds {}.include(corner).include(corner + first).include(corner + second)
         }
     }
     @inline
@@ -214,14 +233,22 @@ fn choose_split(items: [Item], span: Bounds) -> Split {
         var right_costs = [0.0; BINS]
         var right = Bin {}
         for k in (1..BINS).rev() {
-            right = Bin { bounds: right.bounds.join(bins[k].bounds), count: right.count + bins[k].count }
+            right = Bin {
+                bounds: right.bounds.join(bins[k].bounds),
+                count: right.count + bins[k].count
+            }
             right_costs[k] = right.bounds.area() * right.count as f64
         }
         var left = Bin {}
         for k in 1..BINS {
-            left = Bin { bounds: left.bounds.join(bins[k - 1].bounds), count: left.count + bins[k - 1].count }
+            left = Bin {
+                bounds: left.bounds.join(bins[k - 1].bounds),
+                count: left.count + bins[k - 1].count
+            }
             let cost = left.bounds.area() * left.count as f64 + right_costs[k]
-            if left.count > 0 && left.count < items.len && cost < best.cost { best = Split { axis, bin: k, cost } }
+            if left.count > 0 && left.count < items.len && cost < best.cost {
+                best = Split { axis, bin: k, cost }
+            }
         }
     }
     best
@@ -269,14 +296,21 @@ impl Scene {
     fn new(objects: [Object], move materials: Vec<Material>) -> Scene
         needs Alloc
     {
-        var items = objects.iter().map(|object| {
-            let bounds = object.shape.bounds()
-            Item { bounds, center: (bounds.low + bounds.high) * 0.5, object }
-        }).collect()
+        var items = objects
+            .iter()
+            .map(|object| {
+                let bounds = object.shape.bounds()
+                Item { bounds, center: (bounds.low + bounds.high) * 0.5, object }
+            })
+            .collect()
         var nodes: Vec<Node> = Vec.with_capacity(2 * objects.len + 1)
         nodes.push(Node { bounds: Bounds {}, first: 0, count: 0 })
         if items.len > 0 { build(mut nodes, 0, mut items, 0) }
-        Scene { objects: items.iter().map(|item| item.object).collect(), materials: move materials, nodes: move nodes }
+        Scene {
+            objects: items.iter().map(|item| item.object).collect(),
+            materials: move materials,
+            nodes: move nodes
+        }
     }
 
     fn trace(self, ray: Ray) -> Option<Hit> {
@@ -296,8 +330,13 @@ impl Scene {
                     if distance < best.distance { best = Hit { object: k, distance } }
                 }
             } else {
-                let left = self.nodes[node.first as usize].bounds.enter(ray.origin, inverse, best.distance)
-                let right = self.nodes[node.first as usize + 1].bounds.enter(ray.origin, inverse, best.distance)
+                let left =
+                    self.nodes[node.first as usize].bounds.enter(ray.origin, inverse, best.distance)
+                let right = self.nodes[node.first as usize + 1].bounds.enter(
+                    ray.origin,
+                    inverse,
+                    best.distance
+                )
                 let near = node.first + (right < left) as u32
                 if left.min(right) < FAR {
                     if left.max(right) < FAR && depth < STACK {
@@ -374,7 +413,10 @@ fn scatter(material: Material, direction: Vec3, outward: Vec3) -> Option<Scatter
         }
         Glass { index } => {
             let ratio = if entering { 1.0 / index } else { index }
-            let mirrored = Scatter { direction: direction.reflect(normal), color: vec3(1.0, 1.0, 1.0) }
+            let mirrored = Scatter {
+                direction: direction.reflect(normal),
+                color: vec3(1.0, 1.0, 1.0)
+            }
             let bent = refract(direction, normal, ratio) else { return Some(mirrored) }
             if Rand.float() < schlick(-direction.dot(normal), index) { return Some(mirrored) }
             Some(Scatter { direction: bent.unit(), color: mirrored.color })
@@ -422,10 +464,18 @@ impl Camera {
         let half = (view_angle.to_radians() / 2.0).tan()
         let across = right * (2.0 * half / height as f64)
         let down = -up * (2.0 * half / height as f64)
-        Camera { origin, corner: forward - across * (width as f64 / 2.0) - down * (height as f64 / 2.0), across, down }
+        Camera {
+            origin,
+            corner: forward - across * (width as f64 / 2.0) - down * (height as f64 / 2.0),
+            across,
+            down
+        }
     }
     fn ray(self, x: f64, y: f64) -> Ray {
-        Ray { origin: self.origin, direction: (self.corner + self.across * x + self.down * y).unit() }
+        Ray {
+            origin: self.origin,
+            direction: (self.corner + self.across * x + self.down * y).unit()
+        }
     }
 }
 
@@ -454,7 +504,10 @@ fn render_tile(mut tile: Tile, scene: Scene, camera: Camera, settings: Settings)
         for x in 0..TILE {
             var sum = Vec3 {}
             for _ in 0..settings.samples {
-                let ray = camera.ray((tile.left + x) as f64 + Rand.float(), (tile.top + y) as f64 + Rand.float())
+                let ray = camera.ray(
+                    (tile.left + x) as f64 + Rand.float(),
+                    (tile.top + y) as f64 + Rand.float()
+                )
                 sum = sum + radiance(scene, ray, settings.bounces)
             }
             tile.pixels[y * TILE + x] = sum * (1.0 / settings.samples as f64)
@@ -469,7 +522,9 @@ fn render(scene: Scene, camera: Camera, settings: Settings) -> Image
 {
     var tiles: Vec<Tile> = []
     for top in (0..settings.height).step_by(TILE) {
-        for left in (0..settings.width).step_by(TILE) { tiles.push(Tile { left, top, pixels: [Vec3 {}; TILE * TILE] }) }
+        for left in (0..settings.width).step_by(TILE) {
+            tiles.push(Tile { left, top, pixels: [Vec3 {}; TILE * TILE] })
+        }
     }
     tiles.par_change(|mut tile| render_tile(mut tile, scene, camera, settings))
     var bytes: Vec<u8> = [0; 3 * settings.width * settings.height]
@@ -497,20 +552,33 @@ fn octahedron(mut objects: Vec<Object>, center: Vec3, size: f64, depth: u32, mat
     }
 }
 
-fn subdivide(mut objects: Vec<Object>, center: Vec3, size: f64, corners: [Vec3; 3], depth: u32, material: u32)
+fn subdivide(
+    mut objects: Vec<Object>,
+    center: Vec3,
+    size: f64,
+    corners: [Vec3; 3],
+    depth: u32,
+    material: u32
+)
     needs Alloc
 {
     let [a, b, c] = corners
     if depth == 0 {
-        let bump = |p: Vec3| center + p * (size * (1.0 + 0.08 * (9.0 * p.x).sin() * (9.0 * p.y).sin() * (9.0 * p.z).sin()))
+        let bump = |p: Vec3| center +
+            p * (size * (1.0 + 0.08 * (9.0 * p.x).sin() * (9.0 * p.y).sin() * (9.0 * p.z).sin()))
         let corner = bump(a)
-        objects.push(Object { shape: Triangle { corner, first: bump(b) - corner, second: bump(c) - corner }, material })
+        objects.push(Object {
+            shape: Triangle { corner, first: bump(b) - corner, second: bump(c) - corner },
+            material
+        })
         return
     }
     let ab = (a + b).unit()
     let bc = (b + c).unit()
     let ca = (c + a).unit()
-    for part in [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]] { subdivide(mut objects, center, size, part, depth - 1, material) }
+    for part in [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]] {
+        subdivide(mut objects, center, size, part, depth - 1, material)
+    }
 }
 
 fn demo_scene(balls: usize, detail: u32) -> Scene
@@ -534,8 +602,13 @@ fn demo_scene(balls: usize, detail: u32) -> Scene
     for _ in 0..balls {
         let radius = 0.1 + 0.15 * Rand.float()
         let center = vec3(12.0 * Rand.float() - 6.0, radius, 10.0 * Rand.float() - 5.0)
-        let color = vec3(0.2 + 0.8 * Rand.float(), 0.2 + 0.8 * Rand.float(), 0.2 + 0.8 * Rand.float())
-        let material: Material = if Rand.chance(0.7) { Matte { color } } else { Metal { color, roughness: 0.3 * Rand.float() } }
+        let color =
+            vec3(0.2 + 0.8 * Rand.float(), 0.2 + 0.8 * Rand.float(), 0.2 + 0.8 * Rand.float())
+        let material: Material = if Rand.chance(0.7) {
+            Matte { color }
+        } else {
+            Metal { color, roughness: 0.3 * Rand.float() }
+        }
         objects.push(Object { shape: Sphere { center, radius }, material: materials.len as u32 })
         materials.push(material)
     }

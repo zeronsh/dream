@@ -31,7 +31,9 @@ fn beside_a_server(body: once fn(mut Connection, u16) fails IoError, HttpError)
     defer Net.unlisten(move listener)
     let port = Net.listens_at(listener)?.port
     let server: Task<(), _> = Io.spawn(|| run(listener)?)
-    var connection = Connection.open("127.0.0.1", port) catch { e => { Io.cancel(server); try Io.wait(move server); fail e } }
+    var connection = Connection.open("127.0.0.1", port) catch {
+        e => { Io.cancel(server); try Io.wait(move server); fail e }
+    }
     let outcome = try body(mut connection, port)
     connection.close()
     Io.cancel(server)
@@ -55,8 +57,18 @@ fn main(args: [str])
     match args[1..] {
         [] => beside_a_server(|mut c, _| {
             show(mut c, "GET", "/books")?
-            show(mut c, "POST", "/books", r#"{"title": "Middlemarch", "author": "George Eliot", "pages": 880}"#)?
-            show(mut c, "POST", "/books", r#"{"title": "Emma", "author": "Jane Austen", "pages": 474}"#)?
+            show(
+                mut c,
+                "POST",
+                "/books",
+                r#"{"title": "Middlemarch", "author": "George Eliot", "pages": 880}"#
+            )?
+            show(
+                mut c,
+                "POST",
+                "/books",
+                r#"{"title": "Emma", "author": "Jane Austen", "pages": 474}"#
+            )?
             show(mut c, "POST", "/books", r#"{"title": "", "author": "Nobody", "pages": 1}"#)?
             show(mut c, "POST", "/books", r#"{"title": 5}"#)?
             show(mut c, "GET", "/books?q=austen")?
@@ -105,15 +117,28 @@ test "a book is added, found, lent and removed" {
     let net = FakeNet.new(Weather { delay: millis(20), random_sizes: true })
     provide Net = net.handler()
     beside_a_server(|mut c, _| {
-        let made = c.exchange(Call { method: "POST", target: "/books", body: draft("Tea & \"Rain\"").bytes() })?
+        let made = c.exchange(Call {
+            method: "POST",
+            target: "/books",
+            body: draft("Tea & \"Rain\"").bytes()
+        })?
         expect made.status == 201 && made.header("location") == Some("/books/1")
         let book = book_in(made)?
-        expect book == Book { id: 1, title: "Tea & \"Rain\"".to_string(), author: "A. Writer".to_string(), pages: 7, lent_to: None }
+        expect book == Book {
+            id: 1,
+            title: "Tea & \"Rain\"".to_string(),
+            author: "A. Writer".to_string(),
+            pages: 7,
+            lent_to: None
+        }
         expect status_of(mut c, "PUT", "/books/1/loan", r#"{"reader": "Ada"}"#)? == 200
         expect book_in(c.exchange(Call { target: "/books/1" })?)?.lent_to == Some("Ada".to_string())
         expect status_of(mut c, "PUT", "/books/1/loan", r#"{"reader": "Ben"}"#)? == 409
-        expect status_of(mut c, "DELETE", "/books/1/loan")? == 204 && status_of(mut c, "PUT", "/books/1/loan", r#"{"reader": "Ben"}"#)? == 200
-        expect status_of(mut c, "DELETE", "/books/1")? == 204 && status_of(mut c, "DELETE", "/books/1")? == 404 && status_of(mut c, "GET", "/books/1")? == 404
+        expect status_of(mut c, "DELETE", "/books/1/loan")? == 204 &&
+            status_of(mut c, "PUT", "/books/1/loan", r#"{"reader": "Ben"}"#)? == 200
+        expect status_of(mut c, "DELETE", "/books/1")? == 204 &&
+            status_of(mut c, "DELETE", "/books/1")? == 404 &&
+            status_of(mut c, "GET", "/books/1")? == 404
     })?
     expect net.open_sockets() == 0
 }
@@ -141,7 +166,8 @@ test "mistakes are told apart" {
         ] {
             expect status_of(mut c, method, target, body)? == status
         }
-        expect c.exchange(Call { method: "PUT", target: "/books" })?.header("allow") == Some("GET, HEAD, POST")
+        expect c.exchange(Call { method: "PUT", target: "/books" })?.header("allow") ==
+            Some("GET, HEAD, POST")
     })?
 }
 
@@ -153,13 +179,18 @@ test "many readers at once get books of their own" {
         let ids = Io.map((0..60usize).iter().collect(), 20, |i| {
             var mine = Connection.open("127.0.0.1", port)?
             defer mine.close()
-            book_in(mine.exchange(Call { method: "POST", target: "/books", body: draft("book {i}").bytes() })?)?.id
+            book_in(mine.exchange(Call {
+                method: "POST",
+                target: "/books",
+                body: draft("book {i}").bytes()
+            })?)?.id
         })?
         var sorted = ids.to_vec()
         sorted.sort()
         expect sorted == (1..61u64).iter().collect()
         expect c.exchange(Call { target: "/health" })?.body == b"60 books\n"
         let first = c.exchange(Call { target: "/books" })?
-        expect first.text()?.contains("\"more\":true") && c.exchange(Call { target: "/books?after=50&q=book%20" })?.text()?.count("\"id\"") == 10
+        expect first.text()?.contains("\"more\":true") &&
+            c.exchange(Call { target: "/books?after=50&q=book%20" })?.text()?.count("\"id\"") == 10
     })?
 }

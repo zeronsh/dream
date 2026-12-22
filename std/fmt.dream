@@ -1,4 +1,6 @@
-use std.intrinsics.{int_to_ptr, ptr_cast, ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr}
+use std.intrinsics.{
+    int_to_ptr, ptr_cast, ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr
+}
 use std.num.Int
 use std.string.String
 use std.vec.Vec
@@ -230,8 +232,14 @@ pub fn to_string<T: Display>(x: T) -> String
     "{x}"
 }
 
-const PAIRS: [u8] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
-const POWERS: [u64; 20] = [0, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 10000000000, 100000000000, 1000000000000, 10000000000000, 100000000000000, 1000000000000000, 10000000000000000, 100000000000000000, 1000000000000000000, 10000000000000000000]
+const PAIRS: [u8] =
+    b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
+
+const POWERS: [u64; 20] = [
+    0, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 10000000000,
+    100000000000, 1000000000000, 10000000000000, 100000000000000, 1000000000000000,
+    10000000000000000, 100000000000000000, 1000000000000000000, 10000000000000000000
+]
 
 @inline
 pub fn digit_count(x: u64) -> usize {
@@ -269,7 +277,11 @@ pub fn write_u64(mut out: Fmt, x: u64) {
 }
 
 fn write_radix(mut out: Fmt, x: u64, bits_per_digit: u32, letters: u8) {
-    let count = if x == 0 { 1 } else { (64 - x.leading_zeros() + bits_per_digit - 1) / bits_per_digit }
+    let count = if x == 0 {
+        1
+    } else {
+        (64 - x.leading_zeros() + bits_per_digit - 1) / bits_per_digit
+    }
     let mask = (1u64 << bits_per_digit) - 1
     let to = out.tail()
     for i in 0..count {
@@ -286,9 +298,18 @@ fn write_int_with(mut out: Fmt, magnitude: u64, wrapped: u64, negative: bool, sp
     let digits = if kind == b'x' || kind == b'X' || kind == b'b' || kind == b'o' {
         let digits = out.mark()
         match kind {
-            b'x' => { if spec.alternate() { out.write("0x") }; write_radix(mut out, wrapped, 4, b'a') }
-            b'X' => { if spec.alternate() { out.write("0x") }; write_radix(mut out, wrapped, 4, b'A') }
-            b'o' => { if spec.alternate() { out.write("0o") }; write_radix(mut out, wrapped, 3, b'a') }
+            b'x' => {
+                if spec.alternate() { out.write("0x") }
+                write_radix(mut out, wrapped, 4, b'a')
+            }
+            b'X' => {
+                if spec.alternate() { out.write("0x") }
+                write_radix(mut out, wrapped, 4, b'A')
+            }
+            b'o' => {
+                if spec.alternate() { out.write("0o") }
+                write_radix(mut out, wrapped, 3, b'a')
+            }
             _ => { if spec.alternate() { out.write("0b") }; write_radix(mut out, wrapped, 1, b'a') }
         }
         digits + if spec.alternate() { 2 } else { 0 }
@@ -361,7 +382,11 @@ fn write_escaped(mut out: Fmt, c: char, delimiter: char) {
         '\0' => out.write("\\0")
         '\\' => out.write("\\\\")
         _ if c == delimiter => { out.byte(b'\\'); out.char(c) }
-        _ if c < ' ' || c == '\u{7f}' => { out.write("\\u\{"); write_radix(mut out, c as u64, 4, b'a'); out.write("\}") }
+        _ if c < ' ' || c == '\u{7f}' => {
+            out.write("\\u\{")
+            write_radix(mut out, c as u64, 4, b'a')
+            out.write("\}")
+        }
         _ => out.char(c)
     }
 }
@@ -389,39 +414,219 @@ impl Display for bool {
 }
 
 impl Debug for bool { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
-impl Debug for Ordering { fn debug(self, mut out: Fmt) { out.write(match self { Less => "Less", Equal => "Equal", Greater => "Greater" }) } }
+
+impl Debug for Ordering {
+    fn debug(self, mut out: Fmt) {
+        out.write(match self { Less => "Less", Equal => "Equal", Greater => "Greater" })
+    }
+}
+
 impl Debug for () { fn debug(self, mut out: Fmt) { out.write("()") } }
 impl<T: Debug> Debug for [T] { fn debug(self, mut out: Fmt) { out.list("[", self, "]") } }
-impl<T: Debug, const N: usize> Debug for [T; N] { fn debug(self, mut out: Fmt) { out.list("[", self, "]") } }
 
-impl Display for i8 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+impl<T: Debug, const N: usize> Debug for [T; N] {
+    fn debug(self, mut out: Fmt) { out.list("[", self, "]") }
+}
+
+impl Display for i8 {
+    @inline
+    fn fmt(self, mut out: Fmt) { write_int(mut out, self) }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) }
+}
+
 impl Debug for i8 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
-impl Display for i16 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+
+impl Display for i16 {
+    @inline
+    fn fmt(self, mut out: Fmt) { write_int(mut out, self) }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) }
+}
+
 impl Debug for i16 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
-impl Display for i32 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+
+impl Display for i32 {
+    @inline
+    fn fmt(self, mut out: Fmt) { write_int(mut out, self) }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) }
+}
+
 impl Debug for i32 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
-impl Display for i64 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+
+impl Display for i64 {
+    @inline
+    fn fmt(self, mut out: Fmt) { write_int(mut out, self) }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) }
+}
+
 impl Debug for i64 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
-impl Display for isize { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+
+impl Display for isize {
+    @inline
+    fn fmt(self, mut out: Fmt) { write_int(mut out, self) }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) }
+}
+
 impl Debug for isize { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
-impl Display for u8 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+
+impl Display for u8 {
+    @inline
+    fn fmt(self, mut out: Fmt) { write_int(mut out, self) }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) }
+}
+
 impl Debug for u8 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
-impl Display for u16 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+
+impl Display for u16 {
+    @inline
+    fn fmt(self, mut out: Fmt) { write_int(mut out, self) }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) }
+}
+
 impl Debug for u16 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
-impl Display for u32 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+
+impl Display for u32 {
+    @inline
+    fn fmt(self, mut out: Fmt) { write_int(mut out, self) }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) }
+}
+
 impl Debug for u32 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
-impl Display for u64 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+
+impl Display for u64 {
+    @inline
+    fn fmt(self, mut out: Fmt) { write_int(mut out, self) }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) }
+}
+
 impl Debug for u64 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
-impl Display for usize { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+
+impl Display for usize {
+    @inline
+    fn fmt(self, mut out: Fmt) { write_int(mut out, self) }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) }
+}
+
 impl Debug for usize { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
-impl<A: Debug> Debug for (A,) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(",)") } }
-impl<A: Debug, B: Debug> Debug for (A, B) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(", "); self.1.debug(mut out); out.write(")") } }
-impl<A: Debug, B: Debug, C: Debug> Debug for (A, B, C) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(", "); self.1.debug(mut out); out.write(", "); self.2.debug(mut out); out.write(")") } }
-impl<A: Debug, B: Debug, C: Debug, D: Debug> Debug for (A, B, C, D) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(", "); self.1.debug(mut out); out.write(", "); self.2.debug(mut out); out.write(", "); self.3.debug(mut out); out.write(")") } }
-impl<A: Debug, B: Debug, C: Debug, D: Debug, E: Debug> Debug for (A, B, C, D, E) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(", "); self.1.debug(mut out); out.write(", "); self.2.debug(mut out); out.write(", "); self.3.debug(mut out); out.write(", "); self.4.debug(mut out); out.write(")") } }
-impl<A: Debug, B: Debug, C: Debug, D: Debug, E: Debug, F: Debug> Debug for (A, B, C, D, E, F) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(", "); self.1.debug(mut out); out.write(", "); self.2.debug(mut out); out.write(", "); self.3.debug(mut out); out.write(", "); self.4.debug(mut out); out.write(", "); self.5.debug(mut out); out.write(")") } }
-impl<A: Debug, B: Debug, C: Debug, D: Debug, E: Debug, F: Debug, G: Debug> Debug for (A, B, C, D, E, F, G) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(", "); self.1.debug(mut out); out.write(", "); self.2.debug(mut out); out.write(", "); self.3.debug(mut out); out.write(", "); self.4.debug(mut out); out.write(", "); self.5.debug(mut out); out.write(", "); self.6.debug(mut out); out.write(")") } }
-impl<A: Debug, B: Debug, C: Debug, D: Debug, E: Debug, F: Debug, G: Debug, H: Debug> Debug for (A, B, C, D, E, F, G, H) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(", "); self.1.debug(mut out); out.write(", "); self.2.debug(mut out); out.write(", "); self.3.debug(mut out); out.write(", "); self.4.debug(mut out); out.write(", "); self.5.debug(mut out); out.write(", "); self.6.debug(mut out); out.write(", "); self.7.debug(mut out); out.write(")") } }
+
+impl<A: Debug> Debug for (A,) {
+    fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(",)") }
+}
+
+impl<A: Debug, B: Debug> Debug for (A, B) {
+    fn debug(self, mut out: Fmt) {
+        out.write("(")
+        self.0.debug(mut out)
+        out.write(", ")
+        self.1.debug(mut out)
+        out.write(")")
+    }
+}
+
+impl<A: Debug, B: Debug, C: Debug> Debug for (A, B, C) {
+    fn debug(self, mut out: Fmt) {
+        out.write("(")
+        self.0.debug(mut out)
+        out.write(", ")
+        self.1.debug(mut out)
+        out.write(", ")
+        self.2.debug(mut out)
+        out.write(")")
+    }
+}
+
+impl<A: Debug, B: Debug, C: Debug, D: Debug> Debug for (A, B, C, D) {
+    fn debug(self, mut out: Fmt) {
+        out.write("(")
+        self.0.debug(mut out)
+        out.write(", ")
+        self.1.debug(mut out)
+        out.write(", ")
+        self.2.debug(mut out)
+        out.write(", ")
+        self.3.debug(mut out)
+        out.write(")")
+    }
+}
+
+impl<A: Debug, B: Debug, C: Debug, D: Debug, E: Debug> Debug for (A, B, C, D, E) {
+    fn debug(self, mut out: Fmt) {
+        out.write("(")
+        self.0.debug(mut out)
+        out.write(", ")
+        self.1.debug(mut out)
+        out.write(", ")
+        self.2.debug(mut out)
+        out.write(", ")
+        self.3.debug(mut out)
+        out.write(", ")
+        self.4.debug(mut out)
+        out.write(")")
+    }
+}
+
+impl<A: Debug, B: Debug, C: Debug, D: Debug, E: Debug, F: Debug> Debug for (A, B, C, D, E, F) {
+    fn debug(self, mut out: Fmt) {
+        out.write("(")
+        self.0.debug(mut out)
+        out.write(", ")
+        self.1.debug(mut out)
+        out.write(", ")
+        self.2.debug(mut out)
+        out.write(", ")
+        self.3.debug(mut out)
+        out.write(", ")
+        self.4.debug(mut out)
+        out.write(", ")
+        self.5.debug(mut out)
+        out.write(")")
+    }
+}
+
+impl<A: Debug, B: Debug, C: Debug, D: Debug, E: Debug, F: Debug, G: Debug> Debug
+    for (A, B, C, D, E, F, G)
+{
+    fn debug(self, mut out: Fmt) {
+        out.write("(")
+        self.0.debug(mut out)
+        out.write(", ")
+        self.1.debug(mut out)
+        out.write(", ")
+        self.2.debug(mut out)
+        out.write(", ")
+        self.3.debug(mut out)
+        out.write(", ")
+        self.4.debug(mut out)
+        out.write(", ")
+        self.5.debug(mut out)
+        out.write(", ")
+        self.6.debug(mut out)
+        out.write(")")
+    }
+}
+
+impl<A: Debug, B: Debug, C: Debug, D: Debug, E: Debug, F: Debug, G: Debug, H: Debug> Debug
+    for (A, B, C, D, E, F, G, H)
+{
+    fn debug(self, mut out: Fmt) {
+        out.write("(")
+        self.0.debug(mut out)
+        out.write(", ")
+        self.1.debug(mut out)
+        out.write(", ")
+        self.2.debug(mut out)
+        out.write(", ")
+        self.3.debug(mut out)
+        out.write(", ")
+        self.4.debug(mut out)
+        out.write(", ")
+        self.5.debug(mut out)
+        out.write(", ")
+        self.6.debug(mut out)
+        out.write(", ")
+        self.7.debug(mut out)
+        out.write(")")
+    }
+}
 
 struct Point {
     x: i32
@@ -435,7 +640,8 @@ impl Display for Point {
 }
 
 test "integers" {
-    expect "{0u8} {255u8} {-128i8} {i64.MIN} {u64.MAX}" == "0 255 -128 -9223372036854775808 18446744073709551615"
+    expect "{0u8} {255u8} {-128i8} {i64.MIN} {u64.MAX}" ==
+        "0 255 -128 -9223372036854775808 18446744073709551615"
     var power = 1u64
     for n in 1..20usize {
         expect digit_count(power) == n && digit_count(power * 10 - 1) == n
@@ -445,7 +651,8 @@ test "integers" {
 
 test "integer specs" {
     expect "{255:x} {255:#X} {5:08b} {8:o} {-1i8:x}" == "ff 0xFF 00000101 10 ff"
-    expect "[{42:5}] [{42:<5}] [{42:^5}] [{42:05}] [{-42:05}] [{42:+}]" == "[   42] [42   ] [ 42  ] [00042] [-0042] [+42]"
+    expect "[{42:5}] [{42:<5}] [{42:^5}] [{42:05}] [{-42:05}] [{42:+}]" ==
+        "[   42] [42   ] [ 42  ] [00042] [-0042] [+42]"
     expect "{7:*>4}{7:-<4}" == "***77---"
 }
 
@@ -462,7 +669,8 @@ test "nested interpolation" {
 }
 
 test "debug" {
-    expect "{"a\"\n":?} {'x':?} {[1, 2]:?} {(1, "b"):?} {Some(3):?}" == "\"a\\\"\\n\" 'x' [1, 2] (1, \"b\") Some(3)"
+    expect "{"a\"\n":?} {'x':?} {[1, 2]:?} {(1, "b"):?} {Some(3):?}" ==
+        "\"a\\\"\\n\" 'x' [1, 2] (1, \"b\") Some(3)"
 }
 
 test "other values with a width" {
@@ -470,5 +678,6 @@ test "other values with a width" {
 }
 
 test "characters and text are escaped" {
-    expect "{"tab\t nul\0 back\\":?}" == "\"tab\\t nul\\0 back\\\\\"" && "{'\n':?}{'\'':?}" == "'\\n''\\''"
+    expect "{"tab\t nul\0 back\\":?}" == "\"tab\\t nul\\0 back\\\\\"" &&
+        "{'\n':?}{'\'':?}" == "'\\n''\\''"
 }

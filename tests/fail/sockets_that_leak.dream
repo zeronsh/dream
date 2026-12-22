@@ -47,5 +47,4 @@ fn given_away()
     })?
 }
 
-
 fn main() {}

@@ -31,7 +31,10 @@ pub fn put_u32(mut out: Vec<u8>, value: u32)
 pub fn get_u32(bytes: [u8], at: usize) -> u32
     requires at + 4 <= bytes.len
 {
-    bytes[at] as u32 | (bytes[at + 1] as u32) << 8 | (bytes[at + 2] as u32) << 16 | (bytes[at + 3] as u32) << 24
+    bytes[at] as u32 |
+        (bytes[at + 1] as u32) << 8 |
+        (bytes[at + 2] as u32) << 16 |
+        (bytes[at + 3] as u32) << 24
 }
 
 pub fn encoded_len(key: str, value: Option<str>) -> usize {

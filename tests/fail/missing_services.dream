@@ -6,5 +6,4 @@ fn grows(mut v: Vec<i32>) { v.push(1) }
 
 fn main()
     needs Log
-{
-}
+{}

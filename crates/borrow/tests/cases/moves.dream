@@ -18,13 +18,16 @@ fn e0500_use_after_move(move a: String) -> usize {
     eat(move a)
     a.len
 }
+
 fn e0500_move_twice(move a: String) {
     eat(move a)
     eat(move a)
 }
+
 fn e0500_move_in_loop(move a: String) {
     for i in 0..3 { eat(move a) }
 }
+
 fn e0500_move_in_while(move a: String, n: u32) {
     var i = 0u32
     while i < n {
@@ -32,10 +35,12 @@ fn e0500_move_in_while(move a: String, n: u32) {
         i += 1
     }
 }
+
 fn e0500_maybe_moved(move a: String, c: bool) -> usize {
     if c { eat(move a) }
     a.len
 }
+
 fn e0500_moved_in_one_arm(move a: String, n: u32) -> usize {
     match n {
         0 => eat(move a)
@@ -43,18 +48,22 @@ fn e0500_moved_in_one_arm(move a: String, n: u32) -> usize {
     }
     a.len
 }
+
 fn e0500_whole_after_part(move p: Person) {
     eat(move p.name)
     eat_person(move p)
 }
+
 fn e0500_part_after_whole(move p: Person) -> usize {
     eat_person(move p)
     p.name.len
 }
+
 fn e0500_same_part_twice(move p: Person) {
     eat(move p.name)
     eat(move p.name)
 }
+
 fn e0500_moved_by_match(move s: Shape) -> bool {
     match move s {
         Named { name } => eat(move name)
@@ -62,14 +71,17 @@ fn e0500_moved_by_match(move s: Shape) -> bool {
     }
     s is Empty
 }
+
 fn e0500_moved_by_let(move a: String) -> usize {
     let b = move a
     a.len + b.len
 }
+
 fn e0500_moved_in_short_circuit(move a: String, c: bool) -> usize {
     let d = c && { eat(move a); true }
     if d { 0 } else { a.len }
 }
+
 fn e0500_moved_on_continue(move a: String, xs: [u32]) {
     for x in xs {
         if x == 1 {
@@ -79,6 +91,7 @@ fn e0500_moved_on_continue(move a: String, xs: [u32]) {
     }
     eat(move a)
 }
+
 fn e0500_moved_by_struct_literal(move a: String) -> usize {
     let p = Person { name: move a, nick: move a, age: 1 }
     p.name.len
@@ -87,19 +100,24 @@ fn e0500_moved_by_struct_literal(move a: String) -> usize {
 fn e0506_move_out_of_param(a: String) {
     eat(move a)
 }
+
 fn e0506_move_out_of_mut_param(mut a: String) {
     a.clear()
     eat(move a)
 }
+
 fn e0506_move_out_of_vec(move v: Vec<String>) {
     eat(move v[0])
 }
+
 fn e0506_move_field_of_param(p: Person) {
     eat(move p.name)
 }
+
 fn e0506_move_out_of_loop_element(v: Vec<String>) {
     for s in v { eat(move s) }
 }
+
 fn e0506_move_out_of_borrowed_match(s: Shape) {
     match s {
         Named { name } => eat(move name)
@@ -115,6 +133,7 @@ fn move_then_refill(move a: String) -> usize
     a = "again".to_string()
     a.len
 }
+
 fn refill_in_loop(move a: String)
     needs Alloc
 {
@@ -124,6 +143,7 @@ fn refill_in_loop(move a: String)
         a = "x".to_string()
     }
 }
+
 fn move_then_leave(move a: String, xs: [u32]) {
     for x in xs {
         if x == 1 {
@@ -133,6 +153,7 @@ fn move_then_leave(move a: String, xs: [u32]) {
     }
     eat(move a)
 }
+
 fn move_then_break(move a: String, xs: [u32]) {
     for x in xs {
         if x == 1 {
@@ -141,14 +162,17 @@ fn move_then_break(move a: String, xs: [u32]) {
         }
     }
 }
+
 fn other_part_stays(move p: Person) -> usize {
     eat(move p.name)
     p.nick.len + p.age as usize
 }
+
 fn both_parts(move p: Person) {
     eat(move p.name)
     eat(move p.nick)
 }
+
 fn refill_part(move p: Person)
     needs Alloc
 {
@@ -157,9 +181,11 @@ fn refill_part(move p: Person)
     p.name = "new".to_string()
     eat_person(move p)
 }
+
 fn moved_in_every_arm(move a: String, c: bool) {
     if c { eat(move a) } else { eat(move a) }
 }
+
 fn match_borrows(s: Shape) -> usize {
     let n = match s {
         Named { name } => name.len
@@ -168,11 +194,13 @@ fn match_borrows(s: Shape) -> usize {
     }
     if s is Named { name } { n + name.len } else { n }
 }
+
 fn copies_are_free(a: u32, b: (u32, bool)) -> u32 {
     let c = a
     let d = b
     a + c + d.0 + b.0
 }
+
 fn views_copy_freely(a: str) -> usize {
     let b = a
     look(a) + look(b) + look(a)
@@ -185,39 +213,49 @@ fn pairs_borrow(a: Shape, b: Shape) -> bool {
         _ => false
     }
 }
+
 fn pairs_move(move a: Shape, move b: Shape) -> String? {
     match (move a, move b) {
         (Named { name }, _) => Some(move name)
         _ => None
     }
 }
+
 fn e0506_pairs_only_borrowed(a: Shape, b: Shape) -> String? {
     match (a, b) {
         (Named { name }, _) => Some(move name)
         _ => None
     }
 }
+
 struct Record { label: String, rows: Vec<i32> }
+
 fn let_borrows_fields(r: Record) -> usize {
     let rows = r.rows
     let Record { label, .. } = r
     rows.len + label.len
 }
+
 fn let_else_borrows(o: Option<String>) -> str {
     let Some(s) = o else { return "" }
     s
 }
+
 fn e0502_let_borrow_outdated(mut r: Record) -> usize {
     let rows = r.rows
     r.rows.clear()
     rows.len
 }
+
 fn e0502_let_parts_outdated(mut r: Record) -> usize {
     let Record { label, rows } = r
     r.rows.clear()
     rows.len + label.len
 }
-fn e0504_let_else_local() -> str needs Alloc {
+
+fn e0504_let_else_local() -> str
+    needs Alloc
+{
     let o = Some("a".to_string())
     let Some(s) = o else { return "" }
     s

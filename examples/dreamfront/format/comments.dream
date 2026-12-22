@@ -33,7 +33,11 @@ pub fn comments(gap: str) -> Comments
         }
         let start = i
         i = if b[i + 1] == b'/' { line_comment_end(b, i) } else { block_comment_end(b, i) }
-        all.push(Comment { text: gap[start..i].trim_end(), own_line: newlines > 0, blank_before: newlines > 1 })
+        all.push(Comment {
+            text: gap[start..i].trim_end(),
+            own_line: newlines > 0,
+            blank_before: newlines > 1
+        })
         newlines = 0
     }
     Comments { all: move all, newlines }
@@ -66,6 +70,9 @@ fn block_comment_end(b: [u8], from: usize) -> usize {
 test "comments of a gap" {
     let Comments { all: found, newlines } = comments(" // one\n\n/* a /* b */ c */ ")
     expect newlines == 0 && found.len == 2
-    expect found[0].text == "// one" && !found[0].own_line && found[1].text == "/* a /* b */ c */" && found[1].blank_before
+    expect found[0].text == "// one" &&
+        !found[0].own_line &&
+        found[1].text == "/* a /* b */ c */" &&
+        found[1].blank_before
     expect comments("\n\n  ").newlines == 2
 }

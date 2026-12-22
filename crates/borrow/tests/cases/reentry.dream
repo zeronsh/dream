@@ -2,35 +2,42 @@ fn both(a: fn(u32), b: fn(u32)) {
     a(1)
     b(2)
 }
+
 fn e0503_param_twice(f: fn(u32)) { both(f, f) }
 fn e0503_param_and_closure(f: fn(u32)) { both(f, |x| f(x)) }
 fn e0503_two_closures(f: fn(u32)) { both(|x| f(x), |y| f(y)) }
+
 fn e0503_local_twice() -> u32 {
     var n = 0u32
     let add = |x: u32| n += x
     both(add, add)
     n
 }
+
 fn pure_twice() {
     let show = |x: u32| {}
     both(show, show)
 }
+
 fn one_after_the_other(f: fn(u32)) {
     f(1)
     both(|x| f(x), |x| {})
     f(2)
 }
+
 fn e0503_two_exclusive_captures() -> u32 {
     var n = 0u32
     both(|x| n += x, |x| n += x)
     n
 }
+
 fn e0503_read_and_write_captures() -> u32 {
     var n = 0u32
     var m = 0u32
     both(|x| n += x, |x| m += n)
     n + m
 }
+
 fn disjoint_captures() -> u32 {
     var n = 0u32
     var m = 0u32
@@ -39,17 +46,20 @@ fn disjoint_captures() -> u32 {
 }
 
 fn chained(xs: [u32], f: fn(u32) -> bool) -> Iter<u32> { xs.iter().filter(f) }
+
 fn e0503_chained_twice(xs: [u32], f: fn(u32) -> bool) -> usize {
     var n = 0usize
     for x in xs.iter().filter(f).filter(f) { n += 1 }
     n
 }
+
 fn chained_pure(xs: [u32]) -> usize {
     let small = |x: u32| x < 10
     var n = 0usize
     for x in xs.iter().filter(small).filter(small) { n += 1 }
     n
 }
+
 fn e0502_called_while_lazy(xs: [u32]) -> u32 {
     var seen = 0u32
     let count = |x: u32| {

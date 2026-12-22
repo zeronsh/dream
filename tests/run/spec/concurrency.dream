@@ -21,7 +21,9 @@ fn main()
     let late = Io.within(seconds(2), || { waits(log)?; 1 }) catch { Cancelled => None }
     Out.println("{late:?} after {Io.now().since(start).as_secs()}")
     Out.println("{log.receive() else { None }:?} {log.len}")
-    let both = Io.both(|| { Io.sleep(seconds(3))?; 1 }, || { Io.sleep(seconds(5))?; 2 }) catch { Cancelled => (0, 0) }
+    let both = Io.both(|| { Io.sleep(seconds(3))?; 1 }, || { Io.sleep(seconds(5))?; 2 }) catch {
+        Cancelled => (0, 0)
+    }
     Out.println("{both:?} after {Io.now().since(start).as_secs()}")
     let xs = (0..1000u64).iter().collect()
     let squares = xs.par_map(|x| x * x)

@@ -3,7 +3,9 @@ struct Node<K, V> { key: K, value: V, left: u32?, right: u32? }
 
 impl<K: Ord, V> Tree<K, V> {
     fn new() -> Tree<K, V> { Tree { nodes: [], root: None } }
-    fn insert(mut self, move key: K, move value: V) needs Alloc {
+    fn insert(mut self, move key: K, move value: V)
+        needs Alloc
+    {
         var at = self.root else {
             self.nodes.push(Node { key: move key, value: move value, left: None, right: None })
             self.root = Some(0)
@@ -14,12 +16,24 @@ impl<K: Ord, V> Tree<K, V> {
             let i = at as usize
             let fresh_child = Some(fresh)
             match key.cmp(self.nodes[i].key) {
-                Less => match self.nodes[i].left { Some(l) => at = l, None => { self.nodes[i].left = fresh_child
-                    break } }
-                Greater => match self.nodes[i].right { Some(r) => at = r, None => { self.nodes[i].right = fresh_child
-                    break } }
-                Equal => { self.nodes[i].value = move value
-                    return }
+                Less => match self.nodes[i].left {
+                    Some(l) => at = l,
+                    None => {
+                        self.nodes[i].left = fresh_child
+                        break
+                    }
+                }
+                Greater => match self.nodes[i].right {
+                    Some(r) => at = r,
+                    None => {
+                        self.nodes[i].right = fresh_child
+                        break
+                    }
+                }
+                Equal => {
+                    self.nodes[i].value = move value
+                    return
+                }
             }
         }
         self.nodes.push(Node { key: move key, value: move value, left: None, right: None })
@@ -28,7 +42,11 @@ impl<K: Ord, V> Tree<K, V> {
         var at = self.root
         while at is Some(i) {
             let n = self.nodes[i as usize]
-            at = match key.cmp(n.key) { Less => n.left, Greater => n.right, Equal => return Some(n.value) }
+            at = match key.cmp(n.key) {
+                Less => n.left,
+                Greater => n.right,
+                Equal => return Some(n.value)
+            }
         }
         None
     }
@@ -41,9 +59,13 @@ impl<K: Ord, V> Tree<K, V> {
     }
 }
 
-fn main() needs Out, Alloc {
+fn main()
+    needs Out, Alloc
+{
     var t: Tree<String, i32> = Tree.new()
-    for (i, w) in ["m", "c", "x", "a", "d", "c"].iter().enumerate() { t.insert(w.to_string(), i as i32) }
+    for (i, w) in ["m", "c", "x", "a", "d", "c"].iter().enumerate() {
+        t.insert(w.to_string(), i as i32)
+    }
     t.walk(t.root) |k, v| { Out.print("{k}={v} ") }
     Out.println("")
     Out.println("{t.get("d"):?} {t.get("zz"):?}")

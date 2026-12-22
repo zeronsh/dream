@@ -72,11 +72,20 @@ impl Ring {
         var parameters = [0u32; 30]
         parameters[1] = COMPLETIONS
         parameters[2] = SETUP_FLAGS
-        let fd = syscall(SYS_RING_SETUP, ENTRIES as usize, addr_of_mut(mut parameters).address(), 0, 0, 0, 0)
+        let fd = syscall(
+            SYS_RING_SETUP,
+            ENTRIES as usize,
+            addr_of_mut(mut parameters).address(),
+            0,
+            0,
+            0,
+            0
+        )
         if fd < 0 { return false }
         let p = parameters
         self.fd = fd as usize
-        self.queues_size = max(p[16] as usize + p[0] as usize * 4, p[25] as usize + p[1] as usize * 16)
+        self.queues_size =
+            max(p[16] as usize + p[0] as usize * 4, p[25] as usize + p[1] as usize * 16)
         self.entries_size = p[0] as usize * 64
         self.queues = map_queue(self.fd, self.queues_size, 0)
         self.entries = map_queue(self.fd, self.entries_size, 0x1000_0000)
@@ -85,7 +94,13 @@ impl Ring {
             return false
         }
         let word = |offset| int_to_ptr<u32>(self.queues + p[offset] as usize)
-        let (taken, filled, flags, seen, posted) = (word(10), word(11), word(14), word(20), word(21))
+        let (taken, filled, flags, seen, posted) = (
+            word(10),
+            word(11),
+            word(14),
+            word(20),
+            word(21)
+        )
         let (entry_mask, completion_mask) = (word(12).load(), word(22).load())
         let slots = word(16)
         for i in 0..p[0] { slots.add(i as usize).store(i) }
@@ -114,7 +129,12 @@ impl Ring {
         let entry = int_to_ptr<u64>(self.entries + (self.tail & self.entry_mask) as usize * 64)
         ptr_set(entry.cast<u8>(), 0, 64)
         let quiet = if owner == 0 { QUIET } else { 0 }
-        entry.store(request.code as u64 | (quiet << 8) as u64 | (request.hint << 16) as u64 | (request.fd as u32 as u64) << 32)
+        entry.store(
+            request.code as u64 |
+                (quiet << 8) as u64 |
+                (request.hint << 16) as u64 |
+                (request.fd as u32 as u64) << 32
+        )
         entry.add(1).store(request.extra as u64)
         entry.add(2).store(request.at as u64)
         entry.add(3).store(request.len as u32 as u64 | (request.flags as u64) << 32)
@@ -128,7 +148,8 @@ impl Ring {
     @inline
     pub fn next(mut self) -> Option<Completion> {
         if self.head == atomic_load(self.posted) { return None }
-        let at = int_to_ptr<u64>(self.completions + (self.head & self.completion_mask) as usize * 16)
+        let at =
+            int_to_ptr<u64>(self.completions + (self.head & self.completion_mask) as usize * 16)
         let found = Completion { owner: at.load() as usize, result: at.add(1).load() as u32 as i32 }
         self.head = self.head +% 1
         atomic_store(self.seen, self.head)
@@ -138,7 +159,9 @@ impl Ring {
         let arrived = self.head != atomic_load(self.posted)
         if limit != 0 && !arrived {
             self.enter(1, limit)
-        } else if self.waiting_entries() != 0 || atomic_load(self.flags) & (TASKS_PENDING | COMPLETIONS_PENDING) != 0 {
+        } else if self.waiting_entries() != 0 ||
+            atomic_load(self.flags) & (TASKS_PENDING | COMPLETIONS_PENDING) != 0
+        {
             self.enter(0, 0)
         }
     }
@@ -147,12 +170,23 @@ impl Ring {
         let bounded = wanted > 0 && limit != FOREVER
         let argument = [0u64, 0, if bounded { slice_ptr(timeout).address() as u64 } else { 0 }]
         let result = if bounded {
-            syscall(SYS_RING_ENTER, self.fd, self.waiting_entries() as usize, wanted, WAITS_WITH_LIMIT, slice_ptr(argument).address(), 24)
+            syscall(
+                SYS_RING_ENTER,
+                self.fd,
+                self.waiting_entries() as usize,
+                wanted,
+                WAITS_WITH_LIMIT,
+                slice_ptr(argument).address(),
+                24
+            )
         } else {
             syscall(SYS_RING_ENTER, self.fd, self.waiting_entries() as usize, wanted, WAITS, 0, 8)
         }
-        let expected = result >= 0 || result == -4 || result == -62 || result == -11 || result == -16
-        if !expected { panic("the system stopped serving its queue of operations (error {-result})") }
+        let expected =
+            result >= 0 || result == -4 || result == -62 || result == -11 || result == -16
+        if !expected {
+            panic("the system stopped serving its queue of operations (error {-result})")
+        }
     }
 }
 
@@ -195,7 +229,10 @@ test "operations come back with their owner and their result" {
     var ends = [0i32; 2]
     syscall(53, 1, 1, 0, addr_of_mut(mut ends).address(), 0, 0)
     var into = [0u8; 8]
-    ring.submit(Request { code: RECEIVE, fd: ends[0], at: addr_of_mut(mut into).address(), len: 8 }, 64)
+    ring.submit(
+        Request { code: RECEIVE, fd: ends[0], at: addr_of_mut(mut into).address(), len: 8 },
+        64
+    )
     ring.exchange(1_000_000)
     expect ring.next() is None
     let text = b"hello"
@@ -206,7 +243,10 @@ test "operations come back with their owner and their result" {
         while ring.next() is Some(c) { results[c.owner / 64 - 1] = c.result }
     }
     expect results == [5, 5] && into[..5] == text
-    ring.submit(Request { code: RECEIVE, fd: ends[0], at: addr_of_mut(mut into).address(), len: 8 }, 64)
+    ring.submit(
+        Request { code: RECEIVE, fd: ends[0], at: addr_of_mut(mut into).address(), len: 8 },
+        64
+    )
     ring.exchange(0)
     ring.cancel(64)
     var outcome = 0

@@ -30,7 +30,8 @@ fn classes() -> [Class; 256] {
             b'/' => Slash
             b':' => Colon
             b',' | b';' | b'?' | b'@' | b'$' | b'#' | b'~' => Single
-            b'.' | b'=' | b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'%' | b'&' | b'|' | b'^' => Operator
+            b'.' | b'=' | b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'%' | b'&' | b'|' | b'^' =>
+                Operator
             _ => Other
         }
     }
@@ -61,7 +62,8 @@ pub fn word_end(text: [u8], from: usize) -> usize
     requires from + 32 <= text.len
 {
     let v: Block = Simd.load(text[from..])
-    let words = below(v | Simd.splat(0x20), b'a', 26) | below(v, b'0', 10) | v.lanes_eq(Simd.splat(b'_'))
+    let words =
+        below(v | Simd.splat(0x20), b'a', 26) | below(v, b'0', 10) | v.lanes_eq(Simd.splat(b'_'))
     let others = ~words.mask()
     if others != 0 { return from + others.trailing_zeros() as usize }
     var i = from + 32
@@ -89,9 +91,13 @@ pub fn plain_end(text: [u8], from: usize) -> usize {
 }
 
 test "runs of bytes" {
-    var text: String = "alpha_9 rest \"of\" it\nnext line that is quite a bit longer than one block of bytes"
+    var text: String =
+        "alpha_9 rest \"of\" it\nnext line that is quite a bit longer than one block of bytes"
     for _ in 0..64 { text.push_byte(0) }
     let b = text.bytes()
-    expect word_end(b, 0) == 7 && word_end(b, 7) == 7 && plain_end(b, 0) == 13 && line_end(b, 0) == 20
+    expect word_end(b, 0) == 7 &&
+        word_end(b, 7) == 7 &&
+        plain_end(b, 0) == 13 &&
+        line_end(b, 0) == 20
     expect line_end(b, 21) == text.len - 64
 }

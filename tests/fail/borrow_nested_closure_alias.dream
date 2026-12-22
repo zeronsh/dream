@@ -1,5 +1,8 @@
 fn call(f: fn()) { f() }
-fn main() needs Out, Alloc {
+
+fn main()
+    needs Out, Alloc
+{
     var v: Vec<u32> = [1, 2]
     let first = v[..1]
     call(|| v.push(1))

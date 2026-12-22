@@ -5,7 +5,9 @@ struct Other { code: i32 }
 struct Wrapped { text: str }
 
 impl From<Other> for Wrapped {
-    fn from(move o: Other) -> Wrapped { Wrapped { text: if o.code > 0 { "positive" } else { "other" } } }
+    fn from(move o: Other) -> Wrapped {
+        Wrapped { text: if o.code > 0 { "positive" } else { "other" } }
+    }
 }
 
 service Log {
@@ -42,6 +44,7 @@ impl Release for Buffered {
 
 struct Noisy { closed: mut u32, notes: u32 = 0 }
 impl Log for Noisy { fn note(mut self, text: str) { self.notes += 1 } }
+
 impl Release for Noisy {
     fn release(mut self) { self.closed = self.closed * 10 + self.notes }
 }
@@ -144,6 +147,8 @@ fn main()
     Out.println("{closed}")
     let base = 22
     Out.println("{apply(|x| x + base)}")
-    let k = checked(|| { if base > 3 { fail Other { code: base as i32 } }; 1 }) catch { Other { code } => code as i64 }
+    let k = checked(|| { if base > 3 { fail Other { code: base as i32 } }; 1 }) catch {
+        Other { code } => code as i64
+    }
     Out.println("{k}")
 }

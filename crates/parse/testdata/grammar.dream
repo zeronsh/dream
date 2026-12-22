@@ -5,15 +5,17 @@ pub linear struct File { fd: i32 }
 struct Pair<A, B: Ord + Hash, const N: usize> { a: A, pub b: [B; N] = [0; N] }
 struct Meters(f64)
 struct Unit
+
 @derive(Eq, Ord)
 pub enum Shape<T>
     where T: Copy
 {
     Circle { r: f64, center: (f64, f64) = (0.0, 0.0) }
-    Square(f64), Line(f64, T)
-    @cold
-    Empty
+    Square(f64),
+    Line(f64, T)
+    @cold Empty
 }
+
 type Bytes = [u8]
 type Handler = move fn(str, mut Vec<u8>) -> u32? fails IoError
 const LIMIT: usize = 1_000 * 4
@@ -26,32 +28,41 @@ trait Container: Eq + Hash {
         requires i < self.len
     fn first(self) -> Self.Item { self.at(0) }
 }
+
 impl<T: Ord, const N: usize> Container for Pair<T, T, N>
     where T: Copy, Vec<T>: Eq
 {
     type Item = T
     fn at(self, i: usize) -> T { self.b[i] }
 }
+
 service Queue<T> {
-    fn push(move x: T) fails Full
+    fn push(move x: T)
+        fails Full
     fn pop() -> T?
 }
+
 ghost fn is_sorted(xs: [u32]) -> bool {
     forall i in 1..xs.len: xs[i - 1] <= xs[i]
 }
+
 comptime fn build(seed: u32) -> [u32; 256] {
     var t = [0u32; 256]
     for i in 0..256 { t[i] = i as u32 ^ seed }
     t
 }
-@inline @intrinsic("clz")
+
+@inline
+@intrinsic("clz")
 pub fn clz<T>(x: T) -> u32
+
 macro twice(input: Tokens) -> Code
     fails MacroError
 {
     if input.len == 0 { fail MacroError { msg: "empty", span: input.span } }
     quote { $input; $(input.rest); $for f in fields { self.$f = $f.name } $if deep { a } else { b } }
 }
+
 law add_commutes {
     any a: u32, b: u32
     any c: u8
@@ -78,7 +89,10 @@ fn everything<T, E>(mut xs: [T], move cb: move fn(T) -> bool, f: fn(T) -> T fail
     let v = f(1, limit: 3, mut xs, move cb)? + g()? catch e { continue } else { 0 }
     let shifted = a << 2 >> 1 <<% 3 >>% 4 & 0xff | 1 ^ 2
     let w = a as usize < b as usize && !(c is Some('x' | 'a'..='z')) || d
-    a +%= 1; b *= 2; c >>= 1; d <<= 3
+    a +%= 1
+    b *= 2
+    c >>= 1
+    d <<= 3
     'outer: for (i, mut x) in mut v.iter().enumerate()
         invariant i <= n
         decreases n - i
@@ -93,14 +107,8 @@ fn everything<T, E>(mut xs: [T], move cb: move fn(T) -> bool, f: fn(T) -> T fail
         Line(..5, _) => 1
         _ => return None
     }
-    let words = text
-        .split(' ')
-        .map(|w| w.trim())
-        .filter { |w| !w.is_empty }
-    let sum = a
-        + b
-        - c
-        && d
+    let words = text.split(' ').map(|w| w.trim()).filter { |w| !w.is_empty }
+    let sum = a + b - c && d
     -negative()
     each(xs) |x: u32, mut y| { x + y }
     retry(3) || { try fetch(url) }
@@ -121,6 +129,7 @@ fn everything<T, E>(mut xs: [T], move cb: move fn(T) -> bool, f: fn(T) -> T fail
     let r = 0..10
     return Some(x)?
 }
+
 test "strings \{ escape \}" {
     expect "\u{1f600}\t" != ""
 }

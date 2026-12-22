@@ -24,37 +24,26 @@ fn main()
     Out.println(r#"raw "quoted" "#)
     Out.println("{b"ab\n".len} {b"ab"[1]}")
 
-    let sum = 1 +
-        2 +
-        3
-    let more = sum
-        * 2
-        + 1
-    let minus = more
-        - 1
+    let sum = 1 + 2 + 3
+    let more = sum * 2 + 1
+    let minus = more - 1
     let call = four(
         1,
-        2
-        ,
+        2,
         3,
         4,
     )
     Out.println("{sum} {more} {minus} {call}")
-    let a = 1; let b = 2; Out.println("{a + b}")
-    let list = [
-        1
-        , 2
-        , 3
-    ]
+    let a = 1
+    let b = 2
+    Out.println("{a + b}")
+    let list = [1, 2, 3]
     Out.println("{list.len} {TWO_LINES} {by(1)}")
     let x = 5
     -x
-    let y = if x > 3 { "big" }
-        else { "small" }
+    let y = if x > 3 { "big" } else { "small" }
     Out.println(y)
-    let chained = "a b c"
-        .split(' ')
-        .count()
+    let chained = "a b c".split(' ').count()
     Out.println("{chained}")
     let r = 3 as usize
     Out.println("{r < 4} {(1 << 4 | 1) & 0xf ^ 2} {!true || false} {~0u8}")

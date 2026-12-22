@@ -76,7 +76,13 @@ impl Sources {
             Some(f) => f.base + f.len as u32 + 1
             None => 1
         }
-        self.files.push(Source { path: path.to_string(), module: module.to_string(), padded: move padded, len, base })
+        self.files.push(Source {
+            path: path.to_string(),
+            module: module.to_string(),
+            padded: move padded,
+            len,
+            base
+        })
         self.files.len - 1
     }
     pub fn holding(self, position: u32) -> Option<usize> {
@@ -99,5 +105,7 @@ test "places count lines and bytes" {
     let x = a.base + a.text().find('x').unwrap() as u32
     let at = a.place(x)
     expect at.line == 2 && at.column == 8 && a.line_at(at.start) == "two é x"
-    expect all.holding(x) == Some(0) && all.holding(all.files[b].base) == Some(1) && all.holding(0) is None
+    expect all.holding(x) == Some(0) &&
+        all.holding(all.files[b].base) == Some(1) &&
+        all.holding(0) is None
 }

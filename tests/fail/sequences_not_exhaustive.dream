@@ -1,4 +1,11 @@
 fn prefix_and_suffix(xs: [bool]) -> i64 { match xs { [true, ..] => 1, [.., false] => 2, [] => 3 } }
-fn fixed_length(xs: [bool]) -> i64 { match xs { [true, ..] => 1, [.., true] => 2, [false, .., false] => 3, [] => 5 } }
-fn grown(xs: Vec<bool>) -> i64 { match xs { [true, .., true] => 1, [false, ..] => 2, [.., false] => 3, [] => 4 } }
+
+fn fixed_length(xs: [bool]) -> i64 {
+    match xs { [true, ..] => 1, [.., true] => 2, [false, .., false] => 3, [] => 5 }
+}
+
+fn grown(xs: Vec<bool>) -> i64 {
+    match xs { [true, .., true] => 1, [false, ..] => 2, [.., false] => 3, [] => 4 }
+}
+
 fn main() {}

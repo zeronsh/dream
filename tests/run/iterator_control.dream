@@ -5,13 +5,16 @@ enum Bad {
 fn tree(depth: u32, base: i64) -> Iter<i64>
     needs Alloc
 {
-    if depth == 0 { yield base } else {
+    if depth == 0 {
+        yield base
+    } else {
         let below: Vec<i64> = tree_list(depth - 1, base * 2)
         for x in below { yield x }
         yield -(depth as i64)
         for x in tree_list(depth - 1, base * 2 + 1) { yield x }
     }
 }
+
 fn tree_list(depth: u32, base: i64) -> Vec<i64>
     needs Alloc
 {

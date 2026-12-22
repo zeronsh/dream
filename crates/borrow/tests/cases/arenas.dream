@@ -1,29 +1,36 @@
 struct Collect {
     into: mut Vec<String>
 }
+
 service Names {
     fn next() -> str
 }
+
 struct Fixed3 {
     names: Vec<str>
     at: usize
 }
+
 impl Names for Fixed3 {
     fn next(mut self) -> str {
         self.at += 1
         self.names[self.at - 1]
     }
 }
+
 service Sink {
     fn put(s: str)
 }
+
 service Store {
     fn put(s: str)
         needs Alloc
 }
+
 struct E0505Keeps {
     into: mut Vec<String>
 }
+
 impl Store for E0505Keeps {
     fn put(mut self, s: str)
         needs Alloc
@@ -31,6 +38,7 @@ impl Store for E0505Keeps {
         self.into.push(s.to_string())
     }
 }
+
 impl Sink for Collect {
     fn put(mut self, s: str)
         needs Alloc
@@ -38,12 +46,15 @@ impl Sink for Collect {
         self.into.push(s.to_string())
     }
 }
+
 struct E0504Leaky {
     scratch: String
 }
+
 impl Names for E0504Leaky {
     fn next(mut self) -> str { same(self.scratch) }
 }
+
 fn same(s: str) -> str { s }
 
 fn e0502_vec_leaves_arena() -> usize {
@@ -55,31 +66,38 @@ fn e0502_vec_leaves_arena() -> usize {
     }
     if out is Some(v) { v.len } else { 0 }
 }
+
 fn e0504_return_from_arena() -> Vec<u32> {
     provide Alloc = Arena(1.kib)
     let v: Vec<u32> = [1, 2]
     v
 }
+
 fn e0504_return_string_from_arena(s: str) -> String {
     provide Alloc = Arena(1.kib)
     s.to_string()
 }
+
 fn e0505_fill_param_from_arena(mut out: Vec<String>, s: str) {
     provide Alloc = Arena(1.kib)
     out.push(s.to_string())
 }
+
 fn e0505_grow_param_in_arena(mut out: Vec<u32>) {
     provide Alloc = Arena(1.kib)
     out.push(1)
 }
+
 fn e0505_swap_elements_across(mut xs: [String], s: str) {
     provide Alloc = Arena(1.kib)
     var mine = s.to_string()
     swap(mut xs[0], mut mine)
 }
+
 fn swap_two_params(mut xs: [String], mut ys: [String]) {
     swap(mut xs[0], mut ys[0])
 }
+
 fn e0502_swapped_by_helper(s: str) -> usize
     needs Alloc
 {
@@ -91,23 +109,28 @@ fn e0502_swapped_by_helper(s: str) -> usize
     }
     outer[0].len
 }
+
 fn hand_over(mut v: Vec<String>, move s: String)
     needs Alloc
 {
     v.push(move s)
 }
+
 fn keep(mut v: Vec<String>, move s: String) {
     v[0] = move s
 }
+
 fn e0505_handed_over_by_helper(mut v: Vec<String>, s: str) {
     provide Alloc = Arena(1.kib)
     keep(mut v, s.to_string())
 }
+
 fn e0504_popped_from_arena(s: str) -> String? {
     provide Alloc = Arena(1.kib)
     var v: Vec<String> = [s.to_string()]
     v.pop()
 }
+
 fn e0502_swap_between_arenas(s: str) -> usize
     needs Alloc
 {
@@ -119,6 +142,7 @@ fn e0502_swap_between_arenas(s: str) -> usize
     }
     outer[0].len
 }
+
 fn e0504_view_of_provider(s: str) -> str {
     provide Names = Fixed3 { names: [], at: 0 }
     Names.next()
@@ -128,26 +152,32 @@ fn e0504_callback_allocates(s: str) -> String? {
     provide Alloc = Arena(1.kib)
     Some(1u32).map(|x| s.to_string())
 }
+
 fn e0519_callback_fills_param(mut out: Vec<String>, s: str) {
     provide Alloc = Arena(1.kib)
     fill(mut out, |mut v| v.push(s.to_string()))
 }
+
 fn fill(mut out: Vec<String>, f: fn(mut Vec<String>)) { f(mut out) }
+
 fn callback_allocates_for_caller(s: str) -> String?
     needs Alloc
 {
     Some(1u32).map(|x| s.to_string())
 }
+
 fn element_leaves_arena(line: str) -> str {
     provide Alloc = Arena(1.kib)
     var words: Vec<str> = []
     for w in line.words() { words.push(w) }
     words[0]
 }
+
 fn count_in_arena(line: str) -> usize {
     provide Alloc = Arena(1.kib)
     line.words().collect().len
 }
+
 fn build_for_caller(s: str) -> Vec<String>
     needs Alloc
 {
@@ -155,11 +185,13 @@ fn build_for_caller(s: str) -> Vec<String>
     v.push(s.to_string())
     v
 }
+
 fn fill_for_caller(mut out: Vec<String>, s: str)
     needs Alloc
 {
     out.push(s.to_string())
 }
+
 fn collect_names()
     needs Alloc
 {
@@ -171,11 +203,13 @@ fn collect_names()
     }
     seen.push("c".to_string())
 }
+
 fn name_from_caller() -> str
     needs Names
 {
     Names.next()
 }
+
 fn arena_per_iteration(lines: [str]) -> usize {
     var n = 0usize
     for line in lines {
@@ -185,11 +219,13 @@ fn arena_per_iteration(lines: [str]) -> usize {
     }
     n
 }
+
 comptime fn table(n: usize) -> Vec<u32> {
     var v: Vec<u32> = []
     for i in 0..n { v.push(i as u32) }
     v
 }
+
 comptime fn e0504_comptime_local() -> str {
     let s = "a".to_string()
     s

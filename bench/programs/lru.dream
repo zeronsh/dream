@@ -14,17 +14,35 @@ impl Lru {
     fn new(capacity: usize) -> Lru
         needs Alloc
     {
-        Lru { entries: Vec.with_capacity(capacity), places: Map.with_capacity(capacity), capacity, newest: NONE, oldest: NONE }
+        Lru {
+            entries: Vec.with_capacity(capacity),
+            places: Map.with_capacity(capacity),
+            capacity,
+            newest: NONE,
+            oldest: NONE
+        }
     }
     fn unlink(mut self, at: u32) {
         let Entry { before, after, .. } = self.entries[at as usize]
-        if before == NONE { self.newest = after } else { self.entries[before as usize].after = after }
-        if after == NONE { self.oldest = before } else { self.entries[after as usize].before = before }
+        if before == NONE {
+            self.newest = after
+        } else {
+            self.entries[before as usize].after = after
+        }
+        if after == NONE {
+            self.oldest = before
+        } else {
+            self.entries[after as usize].before = before
+        }
     }
     fn link_newest(mut self, at: u32) {
         self.entries[at as usize].before = NONE
         self.entries[at as usize].after = self.newest
-        if self.newest == NONE { self.oldest = at } else { self.entries[self.newest as usize].before = at }
+        if self.newest == NONE {
+            self.oldest = at
+        } else {
+            self.entries[self.newest as usize].before = at
+        }
         self.newest = at
     }
     fn get(mut self, key: u64) -> u64? {

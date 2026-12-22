@@ -1,13 +1,21 @@
 use std.num.{Float, Num}
 use std.traits.{Add, Default, Div, Eq, Mul, Neg, Ord, Ordering, Rem, Sub}
+
 struct Half { twice: i64 }
 impl Eq for Half { fn eq(self, other: Half) -> bool { self.twice == other.twice } }
 impl Ord for Half { fn cmp(self, other: Half) -> Ordering { self.twice.cmp(other.twice) } }
 impl Default for Half { fn default() -> Half { Half { twice: 0 } } }
 impl Add for Half { fn add(self, other: Half) -> Half { Half { twice: self.twice + other.twice } } }
 impl Sub for Half { fn sub(self, other: Half) -> Half { Half { twice: self.twice - other.twice } } }
-impl Mul for Half { fn mul(self, other: Half) -> Half { Half { twice: self.twice * other.twice / 2 } } }
-impl Div for Half { fn div(self, other: Half) -> Half { Half { twice: self.twice * 2 / other.twice } } }
+
+impl Mul for Half {
+    fn mul(self, other: Half) -> Half { Half { twice: self.twice * other.twice / 2 } }
+}
+
+impl Div for Half {
+    fn div(self, other: Half) -> Half { Half { twice: self.twice * 2 / other.twice } }
+}
+
 impl Rem for Half { fn rem(self, other: Half) -> Half { Half { twice: 0 } } }
 impl Neg for Half { fn neg(self) -> Half { Half { twice: -self.twice } } }
 impl Num for Half { fn from_int(value: i64) -> Half { Half { twice: value * 2 } } }

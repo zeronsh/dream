@@ -110,7 +110,9 @@ fn main()
             sort_unstable_until(mut b, limit) else { failed += 1 }
             var c = original.clone()
             partition_until(mut c, limit) else { failed += 1 }
-            if !intact(mut a, original) || !intact(mut b, original) || !intact(mut c, original) { Out.println("changed: {n} {limit}") }
+            if !intact(mut a, original) || !intact(mut b, original) || !intact(mut c, original) {
+                Out.println("changed: {n} {limit}")
+            }
         }
         var kept = original.clone()
         retain_until(mut kept, 7) else { failed += 1 }

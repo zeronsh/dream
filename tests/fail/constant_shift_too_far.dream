@@ -1,4 +1,5 @@
 const SHIFTED: u8 = 5 >> 9
+
 fn main()
     needs Out
 {

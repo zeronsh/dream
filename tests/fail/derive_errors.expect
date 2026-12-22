@@ -1,26 +1,26 @@
 error[E0311]: `b` does not fit into 8 bits
-  --> tests/fail/derive_errors.dream:24:14
+  --> tests/fail/derive_errors.dream:26:14
    |
-24 |     @bits(6) b: u8
+26 |     @bits(6) b: u8
    |              ^
 
 error[E0311]: `a` needs `@bits(n)`
-  --> tests/fail/derive_errors.dream:29:5
+  --> tests/fail/derive_errors.dream:31:5
    |
-29 |     a: u8
+31 |     a: u8
    |     ^
 
 error[E0314]: `Unknown` cannot be derived: there is no `derive_unknown` in scope
-  --> tests/fail/derive_errors.dream:32:9
+  --> tests/fail/derive_errors.dream:34:9
    |
-32 | @derive(Unknown)
+34 | @derive(Unknown)
    |         ^^^^^^^
    = a derive is a function `comptime fn derive_unknown(t: Type) -> Code`, found in scope or next to the trait
 
 error[E0314]: `@derive` works on structs and enums
-  --> tests/fail/derive_errors.dream:37:9
+  --> tests/fail/derive_errors.dream:39:9
    |
-37 | @derive(Eq)
+39 | @derive(Eq)
    |         ^^
 
 4 errors; `dream explain E0311` tells more

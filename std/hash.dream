@@ -50,7 +50,9 @@ impl Hasher {
                 a = read_u32(p) << 32 | read_u32(p.add(middle))
                 b = read_u32(p.add(n -% 4)) << 32 | read_u32(p.add(n -% 4 -% middle))
             } else if n > 0 {
-                a = (p.load() as u64) << 16 | (p.add(n >> 1).load() as u64) << 8 | p.add(n -% 1).load() as u64
+                a = (p.load() as u64) << 16 |
+                    (p.add(n >> 1).load() as u64) << 8 |
+                    p.add(n -% 1).load() as u64
             }
         } else {
             var at = 0usize

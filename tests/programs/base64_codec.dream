@@ -15,7 +15,11 @@ fn encode(data: [u8]) -> String
         var bits = 0u32
         for i in 0..3usize { bits = bits << 8 | (group.at(i) else { 0 }) as u32 }
         for i in 0..4usize {
-            if i > group.len { text.push('=') } else { text.push_byte(ALPHABET[(bits >> (18 - 6 * i) & 63) as usize]) }
+            if i > group.len {
+                text.push('=')
+            } else {
+                text.push_byte(ALPHABET[(bits >> (18 - 6 * i) & 63) as usize])
+            }
         }
     }
     text

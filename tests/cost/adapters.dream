@@ -1,6 +1,7 @@
 fn map_filter_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     xs.iter().filter(|x| x % 3 == 0).map(|x| x *% k).fold(0, |a, x| a +% x)
 }
+
 fn map_filter_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var sum = 0
     for x in xs {
@@ -12,6 +13,7 @@ fn map_filter_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn map_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     xs.iter().map(|x| x ^ k).fold(0, |a, x| a +% x)
 }
+
 fn map_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var sum = 0
     for x in xs { sum = sum +% (x ^ k) }
@@ -21,6 +23,7 @@ fn map_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn checked_sum_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     xs.iter().sum() + k
 }
+
 fn checked_sum_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var sum = 0
     for x in xs { sum += x }
@@ -30,6 +33,7 @@ fn checked_sum_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn zip_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     xs.iter().zip(ys.iter()).fold(k, |a, p| a +% p.0 *% p.1)
 }
+
 fn zip_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var sum = k
     var i = 0usize
@@ -43,6 +47,7 @@ fn zip_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn chain_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     xs.iter().chain(ys.iter()).fold(k, |a, x| (a ^ x) *% 31)
 }
+
 fn chain_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     for x in xs { h = (h ^ x) *% 31 }
@@ -55,6 +60,7 @@ fn enumerate_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     for (i, x) in xs.iter().enumerate() { h = (h ^ x) *% (i as i64) }
     h
 }
+
 fn enumerate_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     for i in 0..xs.len { h = (h ^ xs[i]) *% (i as i64) }
@@ -64,6 +70,7 @@ fn enumerate_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn skip_take_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     xs.iter().skip(5).take(100000).fold(k, |a, x| (a ^ x) *% 31)
 }
+
 fn skip_take_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     var i = 5usize
@@ -79,6 +86,7 @@ fn skip_take_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn flat_map_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     xs.iter().flat_map(|x| (x..x +% (x & 7)).iter()).fold(k, |a, x| (a ^ x) *% 31)
 }
+
 fn flat_map_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     for x in xs {
@@ -90,6 +98,7 @@ fn flat_map_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn take_while_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     xs.iter().take_while(|x| x < 1000000).fold(k, |a, x| (a ^ x) *% 31)
 }
+
 fn take_while_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     for x in xs {
@@ -102,6 +111,7 @@ fn take_while_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn skip_while_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     xs.iter().skip_while(|x| x < 100).fold(k, |a, x| (a ^ x) *% 31)
 }
+
 fn skip_while_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     for i in 0..xs.len {
@@ -117,6 +127,7 @@ fn skip_while_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn dedup_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     ys.iter().dedup().fold(k, |a, x| (a ^ x) *% 31)
 }
+
 fn dedup_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     if ys.len == 0 { return h }
@@ -134,6 +145,7 @@ fn dedup_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn scan_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     xs.iter().scan(0i64, |mut s, x| { s = s +% x; Some(s) }).fold(k, |a, x| (a ^ x) *% 31)
 }
+
 fn scan_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     var s = 0
@@ -147,6 +159,7 @@ fn scan_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn max_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     xs.iter().max() else { k }
 }
+
 fn max_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     if xs.len == 0 { return k }
     var best = xs[0]
@@ -159,6 +172,7 @@ fn max_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn position_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     (xs.iter().position(|x| x == -k -% 5) else { 7usize }) as i64
 }
+
 fn position_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     for i in 0..xs.len {
         if xs[i] == -k -% 5 { return i as i64 }
@@ -169,6 +183,7 @@ fn position_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn all_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     if xs.iter().all(|x| x > -k -% 5) { 1 } else { 0 }
 }
+
 fn all_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     for x in xs {
         if !(x > -k -% 5) { return 0 }
@@ -179,6 +194,7 @@ fn all_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn count_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     xs.iter().filter(|x| x & 1 == k & 1).count() as i64
 }
+
 fn count_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var n = 0
     for x in xs {
@@ -190,6 +206,7 @@ fn count_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn windows_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     xs.windows(3).fold(k, |a, w| (a ^ (w[0] +% w[2])) *% 31)
 }
+
 fn windows_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     var i = 0usize
@@ -203,6 +220,7 @@ fn windows_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 fn nested_captures_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     xs.iter().flat_map(|x| (0..x & 7).iter().map(|j| x *% j)).fold(k, |a, x| (a ^ x) *% 31)
 }
+
 fn nested_captures_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     for x in xs {
@@ -216,6 +234,7 @@ fn step_by_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     for x in xs.iter().step_by(4) { h = (h ^ x) *% 31 }
     h
 }
+
 fn step_by_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     var i = 0usize
@@ -231,6 +250,7 @@ fn step_by_reversed_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     for x in xs.rev().step_by(4) { h = (h ^ x) *% 31 }
     h
 }
+
 fn step_by_reversed_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     var i = xs.len
@@ -246,6 +266,7 @@ fn step_by_zipped_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     for (x, y) in xs.iter().zip(ys.iter()).step_by(4) { h = (h ^ x) *% 31 +% y }
     h
 }
+
 fn step_by_zipped_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     var i = 0usize
@@ -261,6 +282,7 @@ fn step_by_mapped_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     for x in xs.iter().map(|x| x ^ k).step_by(3) { h = (h ^ x) *% 31 }
     h
 }
+
 fn step_by_mapped_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     var i = 0usize
@@ -276,6 +298,7 @@ fn step_by_enumerated_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
     for (i, x) in xs.iter().enumerate().step_by(5) { h = (h ^ x) *% 31 +% i as i64 }
     h
 }
+
 fn step_by_enumerated_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     var h = k
     var i = 0usize

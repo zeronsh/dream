@@ -58,7 +58,12 @@ pub struct Random {
 impl Random {
     pub fn new(seed: u64) -> Random {
         var state = seed
-        Random { a: split_mix(mut state), b: split_mix(mut state), c: split_mix(mut state), d: split_mix(mut state) }
+        Random {
+            a: split_mix(mut state),
+            b: split_mix(mut state),
+            c: split_mix(mut state),
+            d: split_mix(mut state)
+        }
     }
 }
 
@@ -112,7 +117,9 @@ pub struct OsRand {
 @root
 impl Rand for OsRand {
     fn next(mut self) -> u64 {
-        if self.inner.a | self.inner.b | self.inner.c | self.inner.d == 0 { self.inner = Random.new(system_seed()) }
+        if self.inner.a | self.inner.b | self.inner.c | self.inner.d == 0 {
+            self.inner = Random.new(system_seed())
+        }
         self.inner.next()
     }
 }

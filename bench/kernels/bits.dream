@@ -117,16 +117,37 @@ fn main(args: [str])
     var d = make(n)
     var acc = 0u64
     match args[1] {
-        "popcount_u64" => for r in 0..reps { acc = mix(acc, popcount_u64(d.w1[..n])); touch(mut d, r) }
-        "hamming" => for r in 0..reps { acc = mix(acc, hamming(d.w1[..n], d.w2[..n])); touch(mut d, r) }
-        "reverse_bits" => for r in 0..reps { reverse_bits(d.u2[..n], mut d.i3[..n]); touch(mut d, r) }
-        "morton" => for r in 0..reps { morton(d.u1[..n], d.u2[..n], mut d.w3[..n]); touch(mut d, r) }
-        "leading_zeros" => for r in 0..reps { acc = mix(acc, leading_zeros(d.u2[..n])); touch(mut d, r) }
+        "popcount_u64" => for r in 0..reps {
+            acc = mix(acc, popcount_u64(d.w1[..n]))
+            touch(mut d, r)
+        }
+        "hamming" => for r in 0..reps {
+            acc = mix(acc, hamming(d.w1[..n], d.w2[..n]))
+            touch(mut d, r)
+        }
+        "reverse_bits" => for r in 0..reps {
+            reverse_bits(d.u2[..n], mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "morton" => for r in 0..reps {
+            morton(d.u1[..n], d.u2[..n], mut d.w3[..n])
+            touch(mut d, r)
+        }
+        "leading_zeros" => for r in 0..reps {
+            acc = mix(acc, leading_zeros(d.u2[..n]))
+            touch(mut d, r)
+        }
         "set_bits" => for r in 0..reps { acc = mix(acc, set_bits(d.w1[..n])); touch(mut d, r) }
         "rotate_mix" => for r in 0..reps { rotate_mix(d.u2[..n], mut d.i3[..n]); touch(mut d, r) }
         "byte_swap" => for r in 0..reps { byte_swap(d.u2[..n], mut d.i3[..n]); touch(mut d, r) }
-        "xorshift" => for r in 0..reps { acc = mix(acc, xorshift(r as u64 + 1, n)); touch(mut d, r) }
-        "pack_flags" => for r in 0..reps { acc = mix(acc, pack_flags(d.i1[..n], mut d.b3[..n]) as u64); touch(mut d, r) }
+        "xorshift" => for r in 0..reps {
+            acc = mix(acc, xorshift(r as u64 + 1, n))
+            touch(mut d, r)
+        }
+        "pack_flags" => for r in 0..reps {
+            acc = mix(acc, pack_flags(d.i1[..n], mut d.b3[..n]) as u64)
+            touch(mut d, r)
+        }
         "none" => for r in 0..reps { touch(mut d, r) }
         _ => {}
     }

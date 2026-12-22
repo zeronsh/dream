@@ -19,7 +19,9 @@ impl Trits {
     fn parse(text: str) -> Trits
         needs Alloc
     {
-        Trits { digits: text.chars_rev().map(|c| match c { '+' => 1i8, '-' => -1, _ => 0 }).collect() }
+        Trits {
+            digits: text.chars_rev().map(|c| match c { '+' => 1i8, '-' => -1, _ => 0 }).collect()
+        }
     }
 
     fn to_int(self) -> i64 { self.digits.rev().fold(0, |sum, d| sum * 3 + d as i64) }

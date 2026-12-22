@@ -1,19 +1,19 @@
 error[E0311]: there is no state `Idel`
-  --> tests/fail/macro_machine_errors.dream:24:13
+  --> tests/fail/macro_machine_errors.dream:28:13
    |
-24 |     Busy -> Idel
+28 |     Busy -> Idel
    |             ^^^^
 
 error[E0311]: the state `Red` appears twice
-  --> tests/fail/macro_machine_errors.dream:29:5
+  --> tests/fail/macro_machine_errors.dream:33:5
    |
-29 |     Red -> Red
+33 |     Red -> Red
    |     ^^^
 
 error[E0311]: expected `->`, found `=>`
-  --> tests/fail/macro_machine_errors.dream:33:8
+  --> tests/fail/macro_machine_errors.dream:37:8
    |
-33 |     Up => Down
+37 |     Up => Down
    |        ^^
 
 3 errors; `dream explain E0311` tells more

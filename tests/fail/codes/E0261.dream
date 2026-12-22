@@ -4,5 +4,4 @@ service Log {
 
 fn main()
     needs Log
-{
-}
+{}

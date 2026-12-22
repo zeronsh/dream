@@ -1,19 +1,17 @@
 use std.regex.{regex, Regex}
 
-fn texts() -> Vec<str> needs Alloc {
-    ["0c b ééé0xc_",
-     " \n.ax. AAa1c",
-     " éaB日",
-     "",
-     "_",
-     "aAéécba_\n1a_",
-     ".é日 b",
-     "_😀0日-",
-     "",
-     "😀1é-😀\nß1"]
+fn texts() -> Vec<str>
+    needs Alloc
+{
+    [
+        "0c b ééé0xc_", " \n.ax. AAa1c", " éaB日", "", "_", "aAéécba_\n1a_", ".é日 b", "_😀0日-", "",
+        "😀1é-😀\nß1"
+    ]
 }
 
-fn show(re: Regex) needs Alloc, Out {
+fn show(re: Regex)
+    needs Alloc, Out
+{
     for t in texts() {
         var line = String.new()
         for (a, b) in re.matches_in(t) { line.push_str("{a}-{b} ") }
@@ -24,7 +22,9 @@ fn show(re: Regex) needs Alloc, Out {
     }
 }
 
-fn part0() needs Alloc, Out {
+fn part0()
+    needs Alloc, Out
+{
     show(regex! { r#"\B_|[à-ü]x{2,}AB{2,}"# })
     show(regex! { r#"_(?s:[a-c😀](?:[0-9\w]\bx^){2}|0x){2}."# })
     show(regex! { r#"[à-üca]??B1[A-Bぁ-龥]"# })
@@ -52,7 +52,9 @@ fn part0() needs Alloc, Out {
     show(regex! { r#"[\nà-ü日]?日B??"# })
 }
 
-fn part1() needs Alloc, Out {
+fn part1()
+    needs Alloc, Out
+{
     show(regex! { r#"(?:B*\b[B😀]{2})??.|\d"# })
     show(regex! { r#"(?:[\sa-é]?)A1??"# })
     show(regex! { r#"😀0BB"# })
@@ -70,7 +72,9 @@ fn part1() needs Alloc, Out {
     show(regex! { r#"é日+b+?|$😀0"# })
 }
 
-fn main() needs Alloc, Out {
+fn main()
+    needs Alloc, Out
+{
     part0()
     part1()
 }

@@ -1,5 +1,8 @@
 struct Tok { text: str }
-fn main() needs Out, Alloc {
+
+fn main()
+    needs Out, Alloc
+{
     var t = Tok { text: "" }
     {
         provide Alloc = Arena.new(4096)

@@ -2,6 +2,11 @@ fn fill(mut v: Vec<String>) {
     provide Alloc = Arena.new(4096)
     v.push("abc".to_string())
 }
-fn main() needs Out, Alloc { var v: Vec<String> = []
+
+fn main()
+    needs Out, Alloc
+{
+    var v: Vec<String> = []
     fill(mut v)
-    Out.println(v[0]) }
+    Out.println(v[0])
+}

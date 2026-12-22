@@ -1,25 +1,25 @@
 error[E0311]: no argument for this conversion
-  --> tests/fail/macro_format_errors.dream:25:21
+  --> tests/fail/macro_format_errors.dream:27:21
    |
-25 |     show! { "%d and %d", 1 }
+27 |     show! { "%d and %d", 1 }
    |                     ^^
 
 error[E0311]: this argument is not used by the format
-  --> tests/fail/macro_format_errors.dream:26:20
+  --> tests/fail/macro_format_errors.dream:28:20
    |
-26 |     show! { "%d", 1, 2 }
+28 |     show! { "%d", 1, 2 }
    |                    ^
 
 error[E0311]: there is no such conversion
-  --> tests/fail/macro_format_errors.dream:27:16
+  --> tests/fail/macro_format_errors.dream:29:16
    |
-27 |     show! { "a %q", 1 }
+29 |     show! { "a %q", 1 }
    |                ^^
 
 error[E0311]: `show!` needs a format
-  --> tests/fail/macro_format_errors.dream:28:12
+  --> tests/fail/macro_format_errors.dream:30:12
    |
-28 |     show! {}
+30 |     show! {}
    |            ^
 
 4 errors; `dream explain E0311` tells more

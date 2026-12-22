@@ -18,12 +18,27 @@ impl Complex {
     fn norm(self) -> f64 { self.re * self.re + self.im * self.im }
 }
 
-impl Add for Complex { @inline fn add(self, other: Complex) -> Complex { Complex { re: self.re + other.re, im: self.im + other.im } } }
-impl Sub for Complex { @inline fn sub(self, other: Complex) -> Complex { Complex { re: self.re - other.re, im: self.im - other.im } } }
+impl Add for Complex {
+    @inline
+    fn add(self, other: Complex) -> Complex {
+        Complex { re: self.re + other.re, im: self.im + other.im }
+    }
+}
+
+impl Sub for Complex {
+    @inline
+    fn sub(self, other: Complex) -> Complex {
+        Complex { re: self.re - other.re, im: self.im - other.im }
+    }
+}
+
 impl Mul for Complex {
     @inline
     fn mul(self, other: Complex) -> Complex {
-        Complex { re: self.re * other.re - self.im * other.im, im: self.re * other.im + self.im * other.re }
+        Complex {
+            re: self.re * other.re - self.im * other.im,
+            im: self.re * other.im + self.im * other.re
+        }
     }
 }
 
@@ -146,7 +161,9 @@ impl Sparse {
         var m = Sparse { rows, columns, starts: [0; rows + 1], indices: [], values: [] }
         var last: Option<(u32, u32)> = None
         for (r, c, v) in entries {
-            if r as usize >= rows || c as usize >= columns { panic("an entry lies outside the matrix") }
+            if r as usize >= rows || c as usize >= columns {
+                panic("an entry lies outside the matrix")
+            }
             if last == Some((r, c)) {
                 let end = m.values.len - 1
                 m.values[end] += v
@@ -178,7 +195,9 @@ impl Sparse {
         Sparse.from_entries(side * side, side * side, move entries)
     }
     fn apply(self, x: [f64], mut y: [f64]) {
-        if x.len != self.columns || y.len != self.rows { panic("the vectors do not fit the matrix") }
+        if x.len != self.columns || y.len != self.rows {
+            panic("the vectors do not fit the matrix")
+        }
         for r in 0..y.len {
             let from = self.starts[r] as usize
             let to = self.starts[r + 1] as usize
@@ -207,7 +226,9 @@ impl Sparse {
             let next = dot(residual, residual)
             let beta = next / energy
             energy = next
-            for i in 0..min(direction.len, residual.len) { direction[i] = residual[i] + beta * direction[i] }
+            for i in 0..min(direction.len, residual.len) {
+                direction[i] = residual[i] + beta * direction[i]
+            }
             steps += 1
         }
         Solution { x: move x, steps, residual: energy.sqrt() }
@@ -287,7 +308,9 @@ fn seed_centers(points: [Point], count: usize) -> Vec<Point>
         }
         let center = points[chosen]
         centers.push(center)
-        for i in 0..min(points.len, distances.len) { distances[i] = distances[i].min(distance(points[i], center)) }
+        for i in 0..min(points.len, distances.len) {
+            distances[i] = distances[i].min(distance(points[i], center))
+        }
     }
     centers
 }
@@ -296,7 +319,12 @@ fn cluster(points: [Point], count: usize, limit: u32) -> Clusters
     needs Alloc, Rand
 {
     if points.len == 0 { panic("there is nothing to cluster") }
-    var result = Clusters { centers: seed_centers(points, count), labels: [u32.MAX; points.len], rounds: 0, spread: 0.0 }
+    var result = Clusters {
+        centers: seed_centers(points, count),
+        labels: [u32.MAX; points.len],
+        rounds: 0,
+        spread: 0.0
+    }
     while result.rounds < limit {
         result.rounds += 1
         var sums: Vec<Point> = [[0.0; DIMENSIONS]; count]
@@ -344,10 +372,13 @@ fn show_signal()
 {
     let size = 256usize
     let plan = Fft.new(size)
-    var data = (0..size).iter().map(|i| {
-        let t = i as f64 / size as f64
-        Complex { re: 3.0 * (TAU * 5.0 * t).sin() + (TAU * 40.0 * t).cos() + 0.5, im: 0.0 }
-    }).collect()
+    var data = (0..size)
+        .iter()
+        .map(|i| {
+            let t = i as f64 / size as f64
+            Complex { re: 3.0 * (TAU * 5.0 * t).sin() + (TAU * 40.0 * t).cos() + 0.5, im: 0.0 }
+        })
+        .collect()
     plan.forward(mut data)
     Out.println("spectrum")
     for k in 0..size / 2 {
@@ -386,7 +417,10 @@ fn benchmark(what: str, rounds: u32)
     match what {
         "fft" => {
             let plan = Fft.new(1 << 16)
-            var data = (0..1 << 16usize).iter().map(|i| Complex { re: (i % 17) as f64, im: (i % 5) as f64 }).collect()
+            var data = (0..1 << 16usize)
+                .iter()
+                .map(|i| Complex { re: (i % 17) as f64, im: (i % 5) as f64 })
+                .collect()
             for _ in 0..rounds {
                 plan.forward(mut data)
                 plan.inverse(mut data)
@@ -429,7 +463,10 @@ fn main(args: [str])
 test "a transform and its inverse cancel" {
     for bits in 0..11u32 {
         let size = 1usize << bits
-        let original = (0..size).iter().map(|i| Complex { re: (i * i % 31) as f64, im: (i % 7) as f64 }).collect()
+        let original = (0..size)
+            .iter()
+            .map(|i| Complex { re: (i * i % 31) as f64, im: (i % 7) as f64 })
+            .collect()
         var data = original.clone()
         let plan = Fft.new(size)
         plan.forward(mut data)

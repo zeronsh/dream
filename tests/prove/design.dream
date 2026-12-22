@@ -128,6 +128,19 @@ fn main() {
     let xs = [1u32, 2]
     var ys = [3, 1, 2]
     let a = Stats {}
-    let _ = (total(xs), guarded(xs, 1), unguarded(xs, 1), off_by_one(xs), search(ys, 1), wrong_result(ys, 1))
-    let _ = (sort_then_search(mut ys), search_unsorted(ys), change_after_sort(mut ys), merge(a, a), skewed(a, a))
+    let _ = (
+        total(xs),
+        guarded(xs, 1),
+        unguarded(xs, 1),
+        off_by_one(xs),
+        search(ys, 1),
+        wrong_result(ys, 1)
+    )
+    let _ = (
+        sort_then_search(mut ys),
+        search_unsorted(ys),
+        change_after_sort(mut ys),
+        merge(a, a),
+        skewed(a, a)
+    )
 }

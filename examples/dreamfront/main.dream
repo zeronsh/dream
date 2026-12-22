@@ -72,20 +72,27 @@ fn main(args: [str])
     {
         provide Report = Collected { into: mut diags }
         for file in sources.files {
-            if sources.files.len > 1 && ["tokens", "tree", "fmt"].contains(command) { Out.println("== {file.path}") }
+            if sources.files.len > 1 && ["tokens", "tree", "fmt"].contains(command) {
+                Out.println("== {file.path}")
+            }
             show(command, file)?
         }
     }
     if command == "verdict" {
         for file in sources.files {
             let end = file.base + file.len as u32
-            let rejected = diags.iter().any(|d| d.is_error && d.span.lo >= file.base && d.span.lo <= end)
+            let rejected =
+                diags.iter().any(|d| d.is_error && d.span.lo >= file.base && d.span.lo <= end)
             Out.println(if rejected { "rejected" } else { "accepted" })
         }
         return
     }
     sort_diags(mut diags)
     for d in diags {
-        if command == "lines" { Out.println(write_line(d, sources)) } else { Err.print(render(d, sources)) }
+        if command == "lines" {
+            Out.println(write_line(d, sources))
+        } else {
+            Err.print(render(d, sources))
+        }
     }
 }

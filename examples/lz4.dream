@@ -26,7 +26,10 @@ enum Effort {
 fn read_u32(data: [u8], at: usize) -> u32
     requires at + 4 <= data.len
 {
-    data[at] as u32 | data[at + 1] as u32 << 8 | data[at + 2] as u32 << 16 | data[at + 3] as u32 << 24
+    data[at] as u32 |
+        data[at + 1] as u32 << 8 |
+        data[at + 2] as u32 << 16 |
+        data[at + 3] as u32 << 24
 }
 
 fn read_u64(data: [u8], at: usize) -> u64
@@ -215,11 +218,16 @@ fn compress_thorough(data: [u8], attempts: u32) -> Vec<u8>
             at += 1
             continue
         }
-        if at + 1 < last_start && chains.longest(data, at + 1, last_end, attempts) is Some(later) && later.length > found.length + 1 {
+        if at + 1 < last_start &&
+            chains.longest(data, at + 1, last_end, attempts) is Some(later) &&
+            later.length > found.length + 1
+        {
             at += 1
             continue
         }
-        if found.length < SHORTEST_MATCH || found.from >= at || at + found.length > last_end { panic("a match lies outside the input") }
+        if found.length < SHORTEST_MATCH || found.from >= at || at + found.length > last_end {
+            panic("a match lies outside the input")
+        }
         put_sequence(mut out, data[anchor..at], at - found.from, found.length)
         at += found.length
         anchor = at
@@ -339,7 +347,9 @@ fn compress(data: [u8], effort: Effort) -> Vec<u8>
     needs Alloc
 {
     var jobs: Vec<Job> = []
-    for part in data.chunks(BLOCK) { jobs.push(Job { from: part, packed: [0; largest_packed(part.len)] }) }
+    for part in data.chunks(BLOCK) {
+        jobs.push(Job { from: part, packed: [0; largest_packed(part.len)] })
+    }
     jobs.par_change() |job| {
         provide Alloc = Arena(256.kib)
         let packed = compress_block(job.from, effort)
@@ -376,13 +386,18 @@ fn decompress(packed: [u8]) -> Vec<u8>
     out
 }
 
-const WORDS: [str; 16] = ["the ", "stream ", "of ", "bytes ", "is ", "compressed ", "by ", "finding ", "earlier ", "copies ", "and ", "writing ", "distances", ".\n", ", ", "again "]
+const WORDS: [str; 16] = [
+    "the ", "stream ", "of ", "bytes ", "is ", "compressed ", "by ", "finding ", "earlier ",
+    "copies ", "and ", "writing ", "distances", ".\n", ", ", "again "
+]
 
 fn prose(size: usize) -> Vec<u8>
     needs Alloc, Rand
 {
     var text: Vec<u8> = Vec.with_capacity(size + 16)
-    while text.len < size { text.extend(WORDS[min(Rand.below(16), Rand.below(16)) as usize].bytes()) }
+    while text.len < size {
+        text.extend(WORDS[min(Rand.below(16), Rand.below(16)) as usize].bytes())
+    }
     text.truncate(size)
     text
 }
@@ -400,7 +415,9 @@ fn records(size: usize) -> Vec<u8>
     var id = 1000
     while text.len < size {
         id += Rand.below(5)
-        text.extend("id={id};value={Rand.below(100000):05};state={if Rand.chance(0.8) { "ready" } else { "waiting" }}\n".bytes())
+        text.extend(
+            "id={id};value={Rand.below(100000):05};state={if Rand.chance(0.8) { "ready" } else { "waiting" }}\n".bytes()
+        )
     }
     text.truncate(size)
     text
@@ -420,7 +437,10 @@ fn measure(name: str, data: [u8])
 
 struct Usage
 
-impl Display for Usage { fn fmt(self, mut out: Fmt) { out.write("usage: lz4 [pack|unpack|repeat FROM TO]") } }
+impl Display for Usage {
+    fn fmt(self, mut out: Fmt) { out.write("usage: lz4 [pack|unpack|repeat FROM TO]") }
+}
+
 impl Display for LzError { fn fmt(self, mut out: Fmt) { out.write("damaged input: {self:?}") } }
 
 fn convert(from: str, to: str, change: fn([u8]) -> Vec<u8> fails LzError)
@@ -462,7 +482,9 @@ fn repeat_round_trips(data: [u8]) -> Vec<u8>
 {
     for _ in 0..50 {
         provide Alloc = Arena(1.mib)
-        if decompress_block(compress_block(data, Fast), data.len)?.len != data.len { fail Truncated }
+        if decompress_block(compress_block(data, Fast), data.len)?.len != data.len {
+            fail Truncated
+        }
     }
     compress_block(data, Fast)
 }

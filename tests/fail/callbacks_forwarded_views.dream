@@ -1,10 +1,15 @@
 struct Slot<V> { value: V, uses: u32 }
+
 impl<V> Slot<V> {
     fn change(mut self, edit: once fn(mut V)) { edit(mut self.value) }
 }
+
 fn forward<V>(mut s: Slot<V>, edit: once fn(mut V)) { s.change(edit) }
 fn read_after<V: Copy>(mut s: Slot<V>, edit: once fn(mut V)) -> V { s.change(edit); s.value }
-fn named() -> usize needs Alloc {
+
+fn named() -> usize
+    needs Alloc
+{
     var s = Slot { value: "a", uses: 0 }
     var made = String.from_str("made")
     let f = |mut v: str| { v = made }
@@ -12,21 +17,30 @@ fn named() -> usize needs Alloc {
     made.push('x')
     s.value.len
 }
-fn forwarded() -> usize needs Alloc {
+
+fn forwarded() -> usize
+    needs Alloc
+{
     var s = Slot { value: "a", uses: 0 }
     var made = String.from_str("made")
     forward(mut s) |mut v| { v = made }
     made.push('x')
     s.value.len
 }
-fn returned() -> usize needs Alloc {
+
+fn returned() -> usize
+    needs Alloc
+{
     var s = Slot { value: "a", uses: 0 }
     var made = String.from_str("made")
     let got = read_after(mut s) |mut v| { v = made }
     made.push('x')
     got.len
 }
-fn nested() -> usize needs Alloc {
+
+fn nested() -> usize
+    needs Alloc
+{
     var s = Slot { value: "a", uses: 0 }
     var other = Slot { value: 1, uses: 0 }
     other.change() |mut n| {
@@ -36,11 +50,15 @@ fn nested() -> usize needs Alloc {
     }
     s.value.len
 }
-fn mapped() -> usize needs Alloc {
+
+fn mapped() -> usize
+    needs Alloc
+{
     var m: Map<u32, Vec<str>> = Map.new()
     var made = String.from_str("made")
     m.update(1, []) |mut v| { v.push(made) }
     made.push('x')
     m.get(1).unwrap().len
 }
+
 fn main() {}

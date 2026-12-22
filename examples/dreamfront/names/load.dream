@@ -45,9 +45,17 @@ impl Loader {
             let parts = path[..len].iter().map(|s| Names.text(s)).collect()
             let module: String = parts.join(".")
             let in_std = parts[0] == "std"
-            let file: String = if in_std { "{self.std_root}/{parts[1..].join("/")}.dream" } else { "{self.root}/{parts.join("/")}.dream" }
+            let file: String = if in_std {
+                "{self.std_root}/{parts[1..].join("/")}.dream"
+            } else {
+                "{self.root}/{parts.join("/")}.dream"
+            }
             if !Fs.exists(file) { continue }
-            return if self.asked.insert(Names.intern(module)) { Some((move file, move module)) } else { None }
+            return if self.asked.insert(Names.intern(module)) {
+                Some((move file, move module))
+            } else {
+                None
+            }
         }
         None
     }
@@ -59,7 +67,12 @@ pub fn load(std_root: str, path: str) -> Loaded
 {
     let folder = parent(path) else { "." }
     let first = stem(path) else { path }
-    var l = Loader { root: folder.to_string(), std_root: std_root.to_string(), wanted: [], asked: Set.new() }
+    var l = Loader {
+        root: folder.to_string(),
+        std_root: std_root.to_string(),
+        wanted: [],
+        asked: Set.new()
+    }
     var sources = Sources.new()
     var trees: Vec<Ast> = []
     l.asked.insert(Names.intern(first))

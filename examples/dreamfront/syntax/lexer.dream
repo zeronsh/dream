@@ -61,7 +61,14 @@ impl Lexer {
     fn push_raw(mut self, kind: Kind, start: usize, value: u32)
         needs Alloc
     {
-        self.out.push(Token { lo: self.base + start as u32, hi: self.base + self.at as u32, value, kind, first_on_line: self.first_on_line, spaced: self.spaced })
+        self.out.push(Token {
+            lo: self.base + start as u32,
+            hi: self.base + self.at as u32,
+            value,
+            kind,
+            first_on_line: self.first_on_line,
+            spaced: self.spaced
+        })
         self.first_on_line = false
         self.spaced = false
     }
@@ -85,7 +92,11 @@ impl Lexer {
     {
         var end = min(max(self.at, start + 1), self.end)
         while !self.source.is_boundary(end) { end += 1 }
-        Report.add(Diag.error(code, Span { lo: self.base + start as u32, hi: self.base + end as u32 }, message.to_string()))
+        Report.add(Diag.error(
+            code,
+            Span { lo: self.base + start as u32, hi: self.base + end as u32 },
+            message.to_string()
+        ))
     }
 
     fn run(mut self, in_string: bool)
@@ -169,12 +180,20 @@ impl Lexer {
             }
         }
         self.unbalanced = true
-        if innermost(self.out, self.open[floor..], kind) is Some(i) { self.open.truncate(floor + i) }
+        if innermost(self.out, self.open[floor..], kind) is Some(i) {
+            self.open.truncate(floor + i)
+        }
     }
     @cold
     fn address_in_macro(self) -> bool {
         if self.out.last() is Some(t) && t.kind != Colon || self.out.is_empty() { return false }
-        self.open.iter().any(|o| o > 0 && self.out[o as usize].kind == LBrace && self.out[o as usize - 1].kind == Bang)
+        self.open
+            .iter()
+            .any(
+                |o| o > 0 &&
+                    self.out[o as usize].kind == LBrace &&
+                    self.out[o as usize - 1].kind == Bang
+            )
     }
 
     @inline
@@ -200,18 +219,23 @@ impl Lexer {
     {
         let start = self.at
         var kind: Kind = Int
-        if self.byte(0) == b'0' && (self.byte(1) == b'x' || self.byte(1) == b'b' || self.byte(1) == b'o') {
+        if self.byte(0) == b'0' &&
+            (self.byte(1) == b'x' || self.byte(1) == b'b' || self.byte(1) == b'o')
+        {
             while is_word(self.byte(0)) { self.at += 1 }
         } else {
             self.digits()
-            let after_dot = self.out.last() is Some(t) && t.kind == Dot && !self.spaced && !self.first_on_line
+            let after_dot =
+                self.out.last() is Some(t) && t.kind == Dot && !self.spaced && !self.first_on_line
             if !after_dot && self.byte(0) == b'.' && self.byte(1).is_digit() {
                 kind = Float
                 self.at += 1
                 self.digits()
             }
             let next = self.byte(1)
-            if (self.byte(0) == b'e' || self.byte(0) == b'E') && (next.is_digit() || (next == b'+' || next == b'-') && self.byte(2).is_digit()) {
+            if (self.byte(0) == b'e' || self.byte(0) == b'E') &&
+                (next.is_digit() || (next == b'+' || next == b'-') && self.byte(2).is_digit())
+            {
                 kind = Float
                 self.at += 2
                 self.digits()
@@ -230,7 +254,13 @@ impl Lexer {
     {
         self.at += 1
         let start = self.at
-        while !(self.byte(0) == b'}' || self.byte(0) == b'"' || self.byte(0) == b'\n' || self.byte(0) == 0) { self.at += 1 }
+        while !(self.byte(0) == b'}' ||
+            self.byte(0) == b'"' ||
+            self.byte(0) == b'\n' ||
+            self.byte(0) == 0)
+        {
+            self.at += 1
+        }
         self.push(FmtSpec, start, Names.intern(self.source[start..self.at]))
     }
     @cold
@@ -499,17 +529,28 @@ impl Lexer {
         let t = self.out[first]
         if !t.kind.is_open() {
             Report.add(Diag.error(1, t.span(), "unmatched `{t.kind.text()}`"))
-            for later in self.out[first + 1..] { if later.first_on_line { return Span { lo: t.lo, hi: later.lo } } }
+            for later in self.out[first + 1..] {
+                if later.first_on_line { return Span { lo: t.lo, hi: later.lo } }
+            }
             return Span { lo: t.lo, hi: t.hi }
         }
         var d = Diag.error(1, t.span(), "unclosed `{t.kind.text()}`")
         var end = u32.MAX
         if self.suspect_line(first) is Some(suspect) {
-            d = d.label(self.out[suspect].span(), "the indentation suggests it should have been closed before this")
+            d = d.label(
+                self.out[suspect].span(),
+                "the indentation suggests it should have been closed before this"
+            )
             self.out[first].value = suspect as u32 - 1
             var i = suspect
-            while self.out[i].kind.is_open() || !self.out[i].kind.is_close() && self.out[i].kind != Eof {
-                i = if self.out[i].kind.is_open() { min(self.out[i].closing(), count - 2) + 1 } else { i + 1 }
+            while self.out[i].kind.is_open() ||
+                !self.out[i].kind.is_close() && self.out[i].kind != Eof
+            {
+                i = if self.out[i].kind.is_open() {
+                    min(self.out[i].closing(), count - 2) + 1
+                } else {
+                    i + 1
+                }
             }
             end = if self.out[i].kind == Eof { self.out[suspect].lo } else { self.out[i].hi }
         }
@@ -529,7 +570,13 @@ impl Lexer {
         let indent = self.column(self.out[line])
         for i in open + 1..self.out.len - 1 {
             let t = self.out[i]
-            if t.first_on_line && !t.kind.is_close() && !t.kind.is_open() && self.column(t) <= indent { return Some(i) }
+            if t.first_on_line &&
+                !t.kind.is_close() &&
+                !t.kind.is_open() &&
+                self.column(t) <= indent
+            {
+                return Some(i)
+            }
         }
         None
     }

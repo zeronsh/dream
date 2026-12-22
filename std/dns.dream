@@ -32,7 +32,11 @@ pub fn is_name(name: str) -> bool {
     for label in whole.split('.') {
         if label.len == 0 || label.len > 63 { return false }
         for b in label.bytes() {
-            let fits = b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9' || b == b'-' || b == b'_'
+            let fits = b >= b'a' && b <= b'z' ||
+                b >= b'A' && b <= b'Z' ||
+                b >= b'0' && b <= b'9' ||
+                b == b'-' ||
+                b == b'_'
             if !fits { return false }
         }
     }
@@ -128,7 +132,8 @@ fn read_entries(bytes: [u8], start: usize, count: u16) -> Option<Vec<Entry>>
         if bytes.len - data < size { return None }
         if u16_at(bytes, at + 2)? == 1 {
             if entry.kind == ADDRESS && size == 4 {
-                entry.ip = Some(V4([bytes[data], bytes[data + 1], bytes[data + 2], bytes[data + 3]]))
+                entry.ip =
+                    Some(V4([bytes[data], bytes[data + 1], bytes[data + 2], bytes[data + 3]]))
             } else if entry.kind == ADDRESS_V6 && size == 16 {
                 var ip = [0u8; 16]
                 ip.copy_from(bytes[data..data + 16])
@@ -170,10 +175,17 @@ pub fn read_reply(bytes: [u8], id: u16, name: str, kind: u16) -> Reply
 {
     if bytes.len < 12 || u16_at(bytes, 0) != Some(id) { return Unrelated }
     let flags = u16_at(bytes, 2) else { return Unrelated }
-    if flags & 0x8000 == 0 || flags & 0x7800 != 0 || u16_at(bytes, 4) != Some(1) { return Unrelated }
+    if flags & 0x8000 == 0 || flags & 0x7800 != 0 || u16_at(bytes, 4) != Some(1) {
+        return Unrelated
+    }
     var asked: Vec<u8> = []
     let after = read_name(bytes, 12, mut asked) else { return Unrelated }
-    if !same_name(asked, name) || u16_at(bytes, after) != Some(kind) || u16_at(bytes, after + 2) != Some(1) { return Unrelated }
+    if !same_name(asked, name) ||
+        u16_at(bytes, after) != Some(kind) ||
+        u16_at(bytes, after + 2) != Some(1)
+    {
+        return Unrelated
+    }
     if flags & 0x200 != 0 { return Shortened }
     match flags & 15 {
         0 => {}
@@ -234,7 +246,12 @@ impl Resolver {
             var words = without_note(line).words()
             match words.next() {
                 Some("nameserver") => {
-                    if words.next() is Some(word) && Ip.parse(word) is Some(ip) && r.servers.len < 3 { r.servers.push(Address { ip, port }) }
+                    if words.next() is Some(word) &&
+                        Ip.parse(word) is Some(ip) &&
+                        r.servers.len < 3
+                    {
+                        r.servers.push(Address { ip, port })
+                    }
                 }
                 Some("search") | Some("domain") => {
                     r.search.clear()
@@ -267,7 +284,9 @@ impl Resolver {
         let plain = name.strip_suffix('.').or(name)
         let known = host_address(self.hosts, plain)
         if known.len > 0 { return known }
-        if plain.eq_ignore_case("localhost") || plain.to_lower().ends_with(".localhost") { return [Ip.LOCAL, Ip.LOCAL_V6] }
+        if plain.eq_ignore_case("localhost") || plain.to_lower().ends_with(".localhost") {
+            return [Ip.LOCAL, Ip.LOCAL_V6]
+        }
         let is_whole = name.ends_with('.')
         let looks_whole = is_whole || plain.count('.') >= self.dots
         if looks_whole && self.answers(plain)? is Some(found) { return found }
@@ -326,7 +345,8 @@ fn ask_server(server: Address, question: [u8], id: u16, name: str, kind: u16) ->
     needs Net, Alloc
     fails IoError
 {
-    let post = Net.bind(Address { ip: if server.ip is V4(_) { Ip.ANY } else { Ip.ANY_V6 }, port: 0 })?
+    let post =
+        Net.bind(Address { ip: if server.ip is V4(_) { Ip.ANY } else { Ip.ANY_V6 }, port: 0 })?
     defer Net.unbind(move post)
     Net.send(post, question, server)?
     var block = [0u8; 4096]

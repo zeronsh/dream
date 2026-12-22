@@ -1,4 +1,6 @@
-fn main() needs Out {
+fn main()
+    needs Out
+{
     var xs: [i64] = []
     defer Out.println("{xs:?}")
     provide Alloc = Arena(1.kib)

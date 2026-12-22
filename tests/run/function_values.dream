@@ -15,6 +15,9 @@ fn main()
     let g = double
     Out.println("{g(4)} {apply(g, 7)}")
     let base = 100
-    let tools = [Tool { name: "double", run: move |x| double(x) }, Tool { name: "raise", run: move |x| x + base }]
+    let tools = [
+        Tool { name: "double", run: move |x| double(x) },
+        Tool { name: "raise", run: move |x| x + base }
+    ]
     for t in tools { Out.println("{t.name} {(t.run)(5)}") }
 }

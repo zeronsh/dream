@@ -195,7 +195,13 @@ fn choose_pivot<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool) -> ptr<T> {
     median(a, b, c, less)
 }
 
-fn stable_quicksort<T>(start: ptr<T>, count: usize, space: ptr<T>, depth: u32, less: fn(T, T) -> bool) {
+fn stable_quicksort<T>(
+    start: ptr<T>,
+    count: usize,
+    space: ptr<T>,
+    depth: u32,
+    less: fn(T, T) -> bool
+) {
     var p = start
     var n = count
     var left_depth = depth
@@ -219,7 +225,13 @@ fn stable_quicksort<T>(start: ptr<T>, count: usize, space: ptr<T>, depth: u32, l
     sort_few(p, n, space, less)
 }
 
-fn next_run<T>(p: ptr<T>, n: usize, space: ptr<T>, quick_depth: u32, less: fn(T, T) -> bool) -> usize {
+fn next_run<T>(
+    p: ptr<T>,
+    n: usize,
+    space: ptr<T>,
+    quick_depth: u32,
+    less: fn(T, T) -> bool
+) -> usize {
     let found = run_length(p, n, less)
     let wanted = if quick_depth > 0 { max((n as f64).sqrt() as usize, 256) } else { few<T>() }
     if found >= wanted || found == n { return found }
@@ -279,7 +291,10 @@ fn radix_sort<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) -> bool {
     }
     let key = p.peek().sort_key()
     var passes = 0usize
-    for d in 0..digits { passes += (counts.add(d * 256 + (key >> (d * 8) as u32 & 255) as usize).load() != n as u32) as usize }
+    for d in 0..digits {
+        passes += (counts.add(d * 256 + (key >> (d * 8) as u32 & 255) as usize).load() !=
+            n as u32) as usize
+    }
     if passes > 4 && n < 1 << 16 || passes > 5 { return false }
     var from = p
     var to = int_to_ptr<T>(space.address() + digits * 1024)
@@ -353,7 +368,13 @@ fn heap_sort<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool) {
     }
 }
 
-fn unstable_quicksort<T>(start: ptr<T>, count: usize, space: ptr<T>, depth: u32, less: fn(T, T) -> bool) {
+fn unstable_quicksort<T>(
+    start: ptr<T>,
+    count: usize,
+    space: ptr<T>,
+    depth: u32,
+    less: fn(T, T) -> bool
+) {
     var p = start
     var n = count
     var left_depth = depth
@@ -383,7 +404,13 @@ fn unstable_quicksort<T>(start: ptr<T>, count: usize, space: ptr<T>, depth: u32,
     sort_few(p, n, space, less)
 }
 
-fn select_with<T>(start: ptr<T>, count: usize, wanted: usize, space: ptr<T>, less: fn(T, T) -> bool) {
+fn select_with<T>(
+    start: ptr<T>,
+    count: usize,
+    wanted: usize,
+    space: ptr<T>,
+    less: fn(T, T) -> bool
+) {
     var p = start
     var n = count
     var index = wanted
@@ -439,7 +466,11 @@ fn sort_with<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool) {
         return
     }
     with_space(p, n, n) |space| {
-        if n <= few<T>() { sort_few(p, n, space, less) } else { merge_runs(p, n, space, depth_for(n), less) }
+        if n <= few<T>() {
+            sort_few(p, n, space, less)
+        } else {
+            merge_runs(p, n, space, depth_for(n), less)
+        }
     }
 }
 
@@ -658,7 +689,9 @@ test "selection" {
 test "partition in place" {
     var v: Vec<i32> = (0..100).iter().collect()
     let left = v.partition(|x| x % 3 == 0)
-    expect left == 34 && v[..left].iter().all(|x| x % 3 == 0) && !v[left..].iter().any(|x| x % 3 == 0)
+    expect left == 34 &&
+        v[..left].iter().all(|x| x % 3 == 0) &&
+        !v[left..].iter().any(|x| x % 3 == 0)
     v.sort()
     expect v == (0..100i32).iter().collect()
     v.clear()
@@ -701,8 +734,14 @@ test "a sort that is given up keeps every element" {
                 var left = step * step
                 match kind {
                     0 => names.sort_by(|a, b| limited(mut left, a.cmp(b))?) catch { Early => {} }
-                    1 => names.sort_unstable_by(|a, b| limited(mut left, a.cmp(b))?) catch { Early => {} }
-                    _ => { names.partition(|a| limited(mut left, a.cmp("1003"))? is Less) catch { Early => 0 } }
+                    1 => names.sort_unstable_by(|a, b| limited(mut left, a.cmp(b))?) catch {
+                        Early => {}
+                    }
+                    _ => {
+                        names.partition(|a| limited(mut left, a.cmp("1003"))? is Less) catch {
+                            Early => 0
+                        }
+                    }
                 }
                 names.sort()
                 for i in 0..n { expect names[i as usize] == "{i + 1000}" }
@@ -756,6 +795,7 @@ struct Answers {
     asked: usize = 0
     most: usize = 0
 }
+
 impl Answers {
     fn ask(mut self) -> bool {
         let at = self.asked % 64

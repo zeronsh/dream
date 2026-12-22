@@ -167,9 +167,13 @@ fn search_data(path: str, data: [u8], pattern: Pattern, options: Options) -> Rep
 fn search_file(path: str, pattern: Pattern, options: Options) -> Found
     needs Alloc, Fs
 {
-    let file = Fs.open(path) catch { e => return Found { path: path.to_string(), text: String.new(), count: 0, problem: Some(e) } }
+    let file = Fs.open(path) catch {
+        e => return Found { path: path.to_string(), text: String.new(), count: 0, problem: Some(e) }
+    }
     defer Fs.close(move file)
-    let mapped = Mapped.open(file) catch { e => return Found { path: path.to_string(), text: String.new(), count: 0, problem: Some(e) } }
+    let mapped = Mapped.open(file) catch {
+        e => return Found { path: path.to_string(), text: String.new(), count: 0, problem: Some(e) }
+    }
     defer mapped.close()
     let report = search_data(path, mapped.bytes(), pattern, options)
     Found { path: path.to_string(), text: move report.text, count: report.count, problem: None }
@@ -179,7 +183,11 @@ fn compiled(options: Options) -> Pattern
     needs Alloc
     fails PatternError
 {
-    if options.plain { Pattern.exact(options.pattern, options.ignore_case)? } else { Pattern.new(options.pattern, options.ignore_case)? }
+    if options.plain {
+        Pattern.exact(options.pattern, options.ignore_case)?
+    } else {
+        Pattern.new(options.pattern, options.ignore_case)?
+    }
 }
 
 fn refuse(problem: str) -> never
@@ -200,7 +208,11 @@ fn main(args: [str])
     var folders: Vec<Folder> = []
     for path in options.paths {
         let info = Fs.info(path) catch { e => { Err.println("{path}: {e}"); continue } }
-        if info.kind is Directory { folders.push(Folder { path: path.to_string(), rules: [] }) } else { files.push(path.to_string()) }
+        if info.kind is Directory {
+            folders.push(Folder { path: path.to_string(), rules: [] })
+        } else {
+            files.push(path.to_string())
+        }
     }
     while folders.len > 0 {
         var listings = folders.par_map(|f| read_folder(f, options.globs))

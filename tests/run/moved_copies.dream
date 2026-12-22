@@ -28,7 +28,9 @@ fn consume(move s: Shape) -> u32 {
     }
 }
 
-fn main() needs Out, Alloc {
+fn main()
+    needs Out, Alloc
+{
     let row: Row = [1, 2, 3, 4, 5, 6]
     let shape = Shape.Wide(row)
     Out.println("{consume(shape)} {row[0]}")

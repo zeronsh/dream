@@ -8,6 +8,7 @@ fn matmul(mut c: [f32], a: [f32], b: [f32], n: usize) {
         }
     }
 }
+
 @noinline
 fn matmul_ikj(mut c: [f32], a: [f32], b: [f32], n: usize) {
     for i in 0..n {
@@ -17,9 +18,11 @@ fn matmul_ikj(mut c: [f32], a: [f32], b: [f32], n: usize) {
         }
     }
 }
+
 fn entry(i: usize, j: usize) -> f64 {
     1.0 / ((i + j) * (i + j + 1) / 2 + i + 1) as f64
 }
+
 @noinline
 fn times(x: [f64], mut out: [f64]) {
     for i in 0..out.len {
@@ -28,6 +31,7 @@ fn times(x: [f64], mut out: [f64]) {
         out[i] = sum
     }
 }
+
 @noinline
 fn times_transposed(x: [f64], mut out: [f64]) {
     for i in 0..out.len {
@@ -36,18 +40,25 @@ fn times_transposed(x: [f64], mut out: [f64]) {
         out[i] = sum
     }
 }
+
 @noinline
 fn blur(mut out: [f32], xs: [f32], w: usize, h: usize) {
     for y in 1..h - 1 {
         for x in 1..w - 1 {
-            out[y * w + x] = (xs[(y - 1) * w + x] + xs[y * w + x - 1] + xs[y * w + x] + xs[y * w + x + 1] + xs[(y + 1) * w + x]) * 0.2f32
+            out[y * w + x] = (xs[(y - 1) * w + x] +
+                    xs[y * w + x - 1] +
+                    xs[y * w + x] +
+                    xs[y * w + x + 1] +
+                    xs[(y + 1) * w + x]) * 0.2f32
         }
     }
 }
+
 @noinline
 fn transpose(mut out: [f32], xs: [f32], n: usize) {
     for i in 0..n { for j in 0..n { out[j * n + i] = xs[i * n + j] } }
 }
+
 @noinline
 fn matvec(mut out: [f64], a: [f64], x: [f64], n: usize) {
     for i in 0..n {
@@ -62,6 +73,7 @@ fn find(xs: [u8], k: u8) -> usize {
     for i in 0..xs.len { if xs[i] == k { return i } }
     xs.len
 }
+
 @noinline
 fn is_ascii(xs: [u8]) -> bool {
     for x in xs { if x >= 128 { return false } }

@@ -1,13 +1,13 @@
 error[E0504]: the closure's result would point into `step`, which ends here
- --> tests/fail/captured_variable_escapes.dream:7:9
+ --> tests/fail/captured_variable_escapes.dream:9:13
   |
-5 |         var step = x
-  |             ---- local variable
-6 |         step += 1
-7 |         (0..x).iter().map(|j| step * j)
-  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  |                           |
-  |                           borrowed here
+7 |             var step = x
+  |                 ---- local variable
+8 |             step += 1
+9 |             (0..x).iter().map(|j| step * j)
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |                               |
+  |                               borrowed here
   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
 
 1 error; `dream explain E0504` tells more

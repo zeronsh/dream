@@ -1,4 +1,6 @@
-use std.intrinsics.{atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, atomic_xchg, size_of, syscall}
+use std.intrinsics.{
+    atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, atomic_xchg, size_of, syscall
+}
 
 const SYS_FUTEX: usize = 202
 const WAIT_PRIVATE: usize = 128
@@ -61,5 +63,11 @@ impl<T: Int> Atomic<T> {
 
 test "atomics" {
     let a = Atomic.new(5u64)
-    expect a.add(3) == 5 && a.load() == 8 && a.replace(8, 1) && !a.replace(8, 2) && a.swap(9) == 1 && a.sub(4) == 9 && a.load() == 5
+    expect a.add(3) == 5 &&
+        a.load() == 8 &&
+        a.replace(8, 1) &&
+        !a.replace(8, 2) &&
+        a.swap(9) == 1 &&
+        a.sub(4) == 9 &&
+        a.load() == 5
 }

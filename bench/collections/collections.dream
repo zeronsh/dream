@@ -103,18 +103,52 @@ fn sorting(mut r: Report, n: usize)
     needs Clock, Alloc, Out
 {
     measure(mut r, "sort.u64", n, || numbers(n)) |mut v| { v.sort(); v[n / 2] }
-    measure(mut r, "sort.u32", n, || numbers(n).iter().map(|x| x as u32).collect()) |mut v| { v.sort(); v[n / 2] as u64 }
-    measure(mut r, "sort.few", n, || numbers(n).iter().map(|x| x % 16).collect()) |mut v| { v.sort(); v[n / 2] }
-    measure(mut r, "sort.ascending", n, || (0..n as u64).iter().collect()) |mut v| { v.sort(); v[n / 2] }
-    measure(mut r, "sort.descending", n, || (0..n as u64).rev().collect()) |mut v| { v.sort(); v[n / 2] }
-    measure(mut r, "sort.runs", n, || (0..n as u64).iter().map(|i| i * 16 % n as u64).collect()) |mut v| { v.sort(); v[n / 2] }
-    measure(mut r, "sort.pair", n, || numbers(n).iter().map(|x| (x % 1024, x)).collect()) |mut v| { v.sort(); v[n / 2].1 }
+    measure(mut r, "sort.u32", n, || numbers(n).iter().map(|x| x as u32).collect()) |mut v| {
+        v.sort()
+        v[n / 2] as u64
+    }
+    measure(mut r, "sort.few", n, || numbers(n).iter().map(|x| x % 16).collect()) |mut v| {
+        v.sort()
+        v[n / 2]
+    }
+    measure(mut r, "sort.ascending", n, || (0..n as u64).iter().collect()) |mut v| {
+        v.sort()
+        v[n / 2]
+    }
+    measure(mut r, "sort.descending", n, || (0..n as u64).rev().collect()) |mut v| {
+        v.sort()
+        v[n / 2]
+    }
+    measure(
+        mut r,
+        "sort.runs",
+        n,
+        || (0..n as u64).iter().map(|i| i * 16 % n as u64).collect()
+    ) |mut v| { v.sort(); v[n / 2] }
+    measure(mut r, "sort.pair", n, || numbers(n).iter().map(|x| (x % 1024, x)).collect()) |mut v| {
+        v.sort()
+        v[n / 2].1
+    }
     measure(mut r, "sort.string", n, || words(n)) |mut v| { v.sort(); v[n / 2].len as u64 }
-    measure(mut r, "sort.key", n, || numbers(n).iter().map(|x| (x, x)).collect()) |mut v| { v.sort_by_key(|p| p.0); v[n / 2].1 }
-    measure(mut r, "sort.f64", n, || numbers(n).iter().map(|x| x as f64).collect()) |mut v| { v.sort_by(|a, b| a.cmp(b)); v[n / 2] as u64 }
+    measure(mut r, "sort.key", n, || numbers(n).iter().map(|x| (x, x)).collect()) |mut v| {
+        v.sort_by_key(|p| p.0)
+        v[n / 2].1
+    }
+    measure(mut r, "sort.f64", n, || numbers(n).iter().map(|x| x as f64).collect()) |mut v| {
+        v.sort_by(|a, b| a.cmp(b))
+        v[n / 2] as u64
+    }
     measure(mut r, "unstable.u64", n, || numbers(n)) |mut v| { v.sort_unstable(); v[n / 2] }
-    measure(mut r, "unstable.pair", n, || numbers(n).iter().map(|x| (x % 1024, x)).collect()) |mut v| { v.sort_unstable(); v[n / 2].1 }
-    measure(mut r, "unstable.string", n, || words(n)) |mut v| { v.sort_unstable(); v[n / 2].len as u64 }
+    measure(
+        mut r,
+        "unstable.pair",
+        n,
+        || numbers(n).iter().map(|x| (x % 1024, x)).collect()
+    ) |mut v| { v.sort_unstable(); v[n / 2].1 }
+    measure(mut r, "unstable.string", n, || words(n)) |mut v| {
+        v.sort_unstable()
+        v[n / 2].len as u64
+    }
     measure(mut r, "select.u64", n, || numbers(n)) |mut v| {
         assert n / 2 < v.len
         v.select(n / 2)
@@ -155,7 +189,11 @@ fn maps(mut r: Report, n: usize)
         for x in p.1 { sum +%= p.0.remove(x).or(0) }
         sum
     }
-    measure(mut r, "map.word", n, || { var m: Map<String, u64> = Map.new(); for w in words(n) { m.insert(w.clone(), 1) }; (move m, words(n)) }) |p| {
+    measure(mut r, "map.word", n, || {
+        var m: Map<String, u64> = Map.new()
+        for w in words(n) { m.insert(w.clone(), 1) }
+        (move m, words(n))
+    }) |p| {
         var sum = 0u64
         for w in p.1 { sum +%= p.0.get(w).or(0) }
         sum
@@ -190,7 +228,11 @@ fn trees(mut r: Report, n: usize)
         for x in p.1 { sum +%= p.0.remove(x).or(0) }
         sum
     }
-    measure(mut r, "btree.word", n, || { var m: BTree<String, u64> = BTree.new(); for w in words(n) { m.insert(w.clone(), 1) }; (move m, words(n)) }) |p| {
+    measure(mut r, "btree.word", n, || {
+        var m: BTree<String, u64> = BTree.new()
+        for w in words(n) { m.insert(w.clone(), 1) }
+        (move m, words(n))
+    }) |p| {
         var sum = 0u64
         for w in p.1 { sum +%= p.0.get(w).or(0) }
         sum
@@ -210,7 +252,11 @@ fn queues(mut r: Report, n: usize)
         while h.pop() is Some(x) { sum = sum *% 3 +% x }
         sum
     }
-    measure(mut r, "deque.cycle", n, || { var d: Deque<u64> = Deque.new(); for x in numbers(n) { d.push_back(x) }; d }) |mut d| {
+    measure(mut r, "deque.cycle", n, || {
+        var d: Deque<u64> = Deque.new()
+        for x in numbers(n) { d.push_back(x) }
+        d
+    }) |mut d| {
         var sum = 0u64
         for _ in 0..n {
             let x = d.pop_front().or(0)
@@ -219,15 +265,27 @@ fn queues(mut r: Report, n: usize)
         }
         sum
     }
-    measure(mut r, "deque.iterate", n, || { var d: Deque<u64> = Deque.new(); for x in numbers(n) { d.push_back(x) }; d }) |d| {
+    measure(mut r, "deque.iterate", n, || {
+        var d: Deque<u64> = Deque.new()
+        for x in numbers(n) { d.push_back(x) }
+        d
+    }) |d| {
         var sum = 0u64
         for x in d.iter() { sum +%= x }
         sum
     }
-    measure(mut r, "bits.count", n, || { var b = Bits.new(n); for x in numbers(n) { b.insert((x % n as u64) as usize) }; b }) |b| {
+    measure(mut r, "bits.count", n, || {
+        var b = Bits.new(n)
+        for x in numbers(n) { b.insert((x % n as u64) as usize) }
+        b
+    }) |b| {
         b.count() as u64
     }
-    measure(mut r, "bits.iterate", n, || { var b = Bits.new(n); for x in numbers(n) { b.insert((x % n as u64) as usize) }; b }) |b| {
+    measure(mut r, "bits.iterate", n, || {
+        var b = Bits.new(n)
+        for x in numbers(n) { b.insert((x % n as u64) as usize) }
+        b
+    }) |b| {
         var sum = 0u64
         for i in b.iter() { sum +%= i as u64 }
         sum
@@ -241,7 +299,9 @@ fn main(args: [str])
     var sink = 0u64
     for n in [16usize, 1000, 30000, 1000000] {
         for part in 0..5usize {
-            if !["vectors", "sorting", "maps", "trees", "queues"][part].contains(filter) { continue }
+            if !["vectors", "sorting", "maps", "trees", "queues"][part].contains(filter) {
+                continue
+            }
             var r = Report {}
             let start = Clock.now()
             var rounds = 0

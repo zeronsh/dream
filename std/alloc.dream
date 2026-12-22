@@ -36,7 +36,9 @@ impl Arena {
     fn refill(mut self, size: usize, align: usize) -> ptr<u8> {
         if size > 1 << 46 || align > 4096 { out_of_memory(size) }
         let needed = size + align + CHUNK_HEADER
-        if needed > self.step && needed >= 1048576 && self.chunk != 0 { return self.dedicated(needed, align) }
+        if needed > self.step && needed >= 1048576 && self.chunk != 0 {
+            return self.dedicated(needed, align)
+        }
         let bytes = chunk_size_for(if needed > self.step { needed } else { self.step })
         let chunk = take_chunk(bytes)
         let header = int_to_ptr<usize>(chunk)

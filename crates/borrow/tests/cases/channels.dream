@@ -2,6 +2,7 @@ use std.task.{Cancelled, Channel, SendError, Task, TaskIo}
 
 struct Bus { lines: Channel<String>, words: Channel<str> }
 struct Seen { bus: view Bus, words: Vec<str> }
+
 trait Sink {
     fn put(self, s: str)
         needs Io
@@ -16,6 +17,7 @@ impl Sink for Bus {
         self.words.send("fixed")?
     }
 }
+
 impl Bus {
     fn say(self, move s: String)
         needs Io
@@ -49,6 +51,7 @@ fn put<T>(c: Channel<T>, move value: T)
 {
     c.send(move value)?
 }
+
 fn send_owned()
     needs Io, Alloc
     fails SendError
@@ -60,6 +63,7 @@ fn send_owned()
     put(c, "x".to_string())?
     c.send(move name)?
 }
+
 fn send_fixed_text()
     needs Io, Alloc
     fails SendError
@@ -68,6 +72,7 @@ fn send_fixed_text()
     c.send("a")?
     put(c, "b")?
 }
+
 fn send_parts_of_an_argument(text: str) -> usize
     needs Io, Alloc
     fails SendError, Cancelled
@@ -78,17 +83,22 @@ fn send_parts_of_an_argument(text: str) -> usize
     while c.receive()? is Some(line) { n += line.len }
     n
 }
+
 fn tasks_share_an_argument(text: str)
     needs Io, Alloc
     fails SendError, Cancelled
 {
     let c = Channel<str>.new(4)
-    Io.both(|| {
-        for line in text.lines() { c.send(line)? }
-    }, || {
-        while c.receive()? is Some(line) {}
-    })?
+    Io.both(
+        || {
+            for line in text.lines() { c.send(line)? }
+        },
+        || {
+            while c.receive()? is Some(line) {}
+        }
+    )?
 }
+
 fn move_into(move c: Channel<String>, move s: String) -> Channel<String>
     needs Io, Alloc
     fails SendError
@@ -96,12 +106,14 @@ fn move_into(move c: Channel<String>, move s: String) -> Channel<String>
     c.send(move s)?
     c
 }
+
 fn from_a_list(channels: [Channel<String>])
     needs Io, Alloc
     fails SendError
 {
     for c in channels { c.send("x".to_string())? }
 }
+
 fn collected(n: u32) -> Vec<Channel<u32>>
     needs Alloc
 {
@@ -109,6 +121,7 @@ fn collected(n: u32) -> Vec<Channel<u32>>
     for i in 0..n { all.push(Channel.new(4)) }
     all
 }
+
 fn made(words: Vec<String>) -> Channel<String>
     needs Io, Alloc
     fails SendError
@@ -117,6 +130,7 @@ fn made(words: Vec<String>) -> Channel<String>
     for w in words { c.send(w.clone())? }
     c
 }
+
 fn in_a_field(bus: Bus)
     needs Io, Alloc
     fails SendError
@@ -136,6 +150,7 @@ fn e0520_view_of_a_local()
     let s = "hello".to_string()
     c.send(s)?
 }
+
 fn e0520_view_of_a_local_in_a_block()
     needs Io, Alloc
     fails SendError
@@ -148,6 +163,7 @@ fn e0520_view_of_a_local_in_a_block()
     }
     c.close()
 }
+
 fn e0520_through_a_function()
     needs Io, Alloc
     fails SendError
@@ -156,6 +172,7 @@ fn e0520_through_a_function()
     let s = "hello".to_string()
     put(c, s)?
 }
+
 fn e0520_through_a_view()
     needs Io, Alloc
     fails SendError
@@ -165,6 +182,7 @@ fn e0520_through_a_view()
     let d: view Channel<str> = c
     d.send(s)?
 }
+
 fn e0520_memory_of_an_inner_block()
     needs Io, Alloc
     fails SendError
@@ -176,6 +194,7 @@ fn e0520_memory_of_an_inner_block()
     }
     c.close()
 }
+
 fn e0520_memory_of_an_inner_block_through_a_method(bus: u32)
     needs Io, Alloc
     fails SendError
@@ -187,24 +206,30 @@ fn e0520_memory_of_an_inner_block_through_a_method(bus: u32)
     }
     bus.lines.close()
 }
+
 fn e0520_from_a_task()
     needs Io, Alloc
     fails SendError, Cancelled
 {
     let c = Channel<str>.new(4)
-    Io.both(|| {
-        let s = "hello".to_string()
-        c.send(s)?
-    }, || {
-        while c.receive()? is Some(line) {}
-    })?
+    Io.both(
+        || {
+            let s = "hello".to_string()
+            c.send(s)?
+        },
+        || {
+            while c.receive()? is Some(line) {}
+        }
+    )?
 }
+
 fn e0505_into_an_argument(c: Channel<str>, s: str)
     needs Io, Alloc
     fails SendError
 {
     c.send(s)?
 }
+
 fn e0505_into_an_argument_through_a_view(c: Channel<str>, s: str)
     needs Io, Alloc
     fails SendError
@@ -212,6 +237,7 @@ fn e0505_into_an_argument_through_a_view(c: Channel<str>, s: str)
     let d: view Channel<str> = c
     d.send(s)?
 }
+
 fn e0505_memory_of_this_block(c: Channel<String>)
     needs Io, Alloc
     fails SendError
@@ -219,6 +245,7 @@ fn e0505_memory_of_this_block(c: Channel<String>)
     provide Alloc = Arena(1.kib)
     c.send("x".to_string())?
 }
+
 fn received_text_comes_from_the_argument(text: Vec<String>) -> str
     needs Io, Alloc
     fails SendError, Cancelled
@@ -227,6 +254,7 @@ fn received_text_comes_from_the_argument(text: Vec<String>) -> str
     c.send(text[0])?
     match c.receive()? { Some(s) => s, None => "" }
 }
+
 fn pairs(c: Channel<(u32, String)>) -> u32
     needs Io, Alloc
     fails SendError, Cancelled
@@ -234,6 +262,7 @@ fn pairs(c: Channel<(u32, String)>) -> u32
     c.send((1, "a".to_string()))?
     match c.receive()? { Some((n, s)) => n + s.len as u32, None => 0 }
 }
+
 fn asked(n: u32) -> String
     needs Io, Alloc
     fails Cancelled
@@ -241,6 +270,7 @@ fn asked(n: u32) -> String
     Io.yield()?
     "{n}"
 }
+
 fn answers_of_functions_that_wait()
     needs Alloc
     fails SendError, Cancelled
@@ -251,11 +281,13 @@ fn answers_of_functions_that_wait()
     let task = Io.spawn(|| asked(2)?)
     c.send(Io.wait(move task)?)?
 }
+
 fn started(n: u32) -> Task<u32, Cancelled>
     needs Io
 {
     Io.spawn(move { Io.yield()?; n + 1 })
 }
+
 fn started_and_waited_for() -> u32
     needs Io
     fails Cancelled
@@ -263,6 +295,7 @@ fn started_and_waited_for() -> u32
     let task = started(1)
     Io.wait(move task)?
 }
+
 fn e0503_task_outlives_its_scheduler() -> u32
     needs Io
     fails Cancelled
@@ -273,6 +306,7 @@ fn e0503_task_outlives_its_scheduler() -> u32
     }
     Io.wait(move task)?
 }
+
 fn e0503_spawned_task_outlives_its_scheduler() -> u32
     needs Io
 {

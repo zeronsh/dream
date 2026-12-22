@@ -358,7 +358,11 @@ pub service Fs {
         while pending.pop() is Some(folder) {
             for name in Fs.list(folder)? {
                 let whole: String = "{folder}/{name}"
-                if Fs.info(whole)?.kind is Directory { pending.push(move whole) } else { files.push(move whole) }
+                if Fs.info(whole)?.kind is Directory {
+                    pending.push(move whole)
+                } else {
+                    files.push(move whole)
+                }
             }
         }
         files.sort()
@@ -514,13 +518,19 @@ fn kind_of_entry(number: u8) -> Option<FileKind> {
 
 fn kind_at(folder: usize, name: usize) -> FileKind {
     var stat = [0u64; 18]
-    if syscall(SYS_NEWFSTATAT, folder, name, addr_of_mut(mut stat).address(), NO_FOLLOW, 0, 0) < 0 { return Special }
+    if syscall(SYS_NEWFSTATAT, folder, name, addr_of_mut(mut stat).address(), NO_FOLLOW, 0, 0) < 0 {
+        return Special
+    }
     parse_info(stat).kind
 }
 
 fn parse_info(stat: [u64; 18]) -> Info {
     let kind = kind_of_entry((stat[3] as u32 >> 12 & 15) as u8) else { Special }
-    Info { size: stat[6], kind, modified: Time { seconds: stat[11] as i64, nanos: stat[12] as u32 } }
+    Info {
+        size: stat[6],
+        kind,
+        modified: Time { seconds: stat[11] as i64, nanos: stat[12] as u32 }
+    }
 }
 
 @root
@@ -537,7 +547,9 @@ impl Fs for OsFs {
             CreateNew => 0o302
         }
         let buffer = PathBuffer.of(path)?
-        File { fd: retrying(SYS_OPENAT, AT_CWD, buffer.address(), flags | 0o2000000, 0o666)? as i32 }
+        File {
+            fd: retrying(SYS_OPENAT, AT_CWD, buffer.address(), flags | 0o2000000, 0o666)? as i32
+        }
     }
     fn close(self, move file: File) {
         let File { fd } = move file
@@ -618,7 +630,9 @@ impl Fs for OsFs {
             while at < n {
                 let name = c_str(base + at + 19)
                 if name != "." && name != ".." {
-                    let kind = kind_of_entry(int_to_ptr<u8>(base + at + 18).load()) else { kind_at(fd, base + at + 19) }
+                    let kind = kind_of_entry(int_to_ptr<u8>(base + at + 18).load()) else {
+                        kind_at(fd, base + at + 19)
+                    }
                     found.push(DirEntry { name: name.to_string(), kind })
                 }
                 at += int_to_ptr<u16>(base + at + 16).load() as usize
@@ -642,7 +656,10 @@ impl Mapped {
     {
         let len = Fs.size(file)? as usize
         if len == 0 { return Mapped {} }
-        Mapped { at: int_to_ptr<u8>(check(syscall(SYS_MMAP, 0, len, 1, 2, file.fd as usize, 0))?), len }
+        Mapped {
+            at: int_to_ptr<u8>(check(syscall(SYS_MMAP, 0, len, 1, 2, file.fd as usize, 0))?),
+            len
+        }
     }
     pub fn bytes(self) -> [u8] {
         if self.len == 0 { return [] }
@@ -962,7 +979,15 @@ fn run_child(command: [str], search: str, input: Pipe, out: Pipe, err: Pipe) -> 
     } else {
         for folder in search.split(':') {
             let path: String = "{folder}/{command[0]}\0"
-            syscall(SYS_EXECVE, slice_ptr(path.bytes).address(), list.address(), environment, 0, 0, 0)
+            syscall(
+                SYS_EXECVE,
+                slice_ptr(path.bytes).address(),
+                list.address(),
+                environment,
+                0,
+                0,
+                0
+            )
         }
     }
     syscall(SYS_EXIT, 127, 0, 0, 0, 0, 0)
@@ -972,11 +997,27 @@ fn run_child(command: [str], search: str, input: Pipe, out: Pipe, err: Pipe) -> 
 fn write_to_child(fd: usize, bytes: [u8]) -> isize {
     let pipe_signal = [SIGPIPE_BIT]
     var before = [0u64]
-    syscall(SYS_SIGPROCMASK, 0, slice_ptr(pipe_signal).address(), addr_of_mut(mut before).address(), 8, 0, 0)
+    syscall(
+        SYS_SIGPROCMASK,
+        0,
+        slice_ptr(pipe_signal).address(),
+        addr_of_mut(mut before).address(),
+        8,
+        0,
+        0
+    )
     let n = syscall(SYS_WRITE, fd, slice_ptr(bytes).address(), bytes.len, 0, 0, 0)
     if n == BROKEN_PIPE && before[0] & SIGPIPE_BIT == 0 {
         let at_once = [0u64; 2]
-        syscall(SYS_SIGTIMEDWAIT, slice_ptr(pipe_signal).address(), 0, slice_ptr(at_once).address(), 8, 0, 0)
+        syscall(
+            SYS_SIGTIMEDWAIT,
+            slice_ptr(pipe_signal).address(),
+            0,
+            slice_ptr(at_once).address(),
+            8,
+            0,
+            0
+        )
     }
     syscall(SYS_SIGPROCMASK, 2, slice_ptr(before).address(), 0, 8, 0, 0)
     n
@@ -1051,16 +1092,26 @@ impl Proc for OsProc {
                 if writing { stdin.to as u64 | 4 << 32 } else { none }
             ]
             if !writing && !open[0] && !open[1] { break }
-            if syscall(SYS_POLL, slice_ptr(watched).address(), 3, 0xffff_ffff_ffff_ffff, 0, 0, 0) < 0 { continue }
+            if syscall(SYS_POLL, slice_ptr(watched).address(), 3, 0xffff_ffff_ffff_ffff, 0, 0, 0) <
+                0
+            {
+                continue
+            }
             if watched[0] >> 48 != 0 { open[0] = drain(stdout.from, mut out) }
             if watched[1] >> 48 != 0 { open[1] = drain(stderr.from, mut err) }
             if watched[2] >> 48 != 0 {
                 let n = write_to_child(stdin.to, input.bytes()[written..])
-                if n > 0 { written += n as usize } else if n != -4 && n != -11 { written = input.len }
+                if n > 0 {
+                    written += n as usize
+                } else if n != -4 && n != -11 {
+                    written = input.len
+                }
             }
         }
         var status = [0i32; 1]
-        while syscall(SYS_WAIT4, child as usize, addr_of_mut(mut status).address(), 0, 0, 0, 0) == -4 {}
+        while syscall(SYS_WAIT4, child as usize, addr_of_mut(mut status).address(), 0, 0, 0, 0) ==
+            -4
+        {}
         let code = if status[0] & 127 == 0 { status[0] >> 8 & 255 } else { 128 + (status[0] & 127) }
         Finished {
             code
@@ -1096,7 +1147,11 @@ impl MemFs {
     pub fn add(mut self, path: str, text: str)
         needs Alloc
     {
-        self.entries.push(Entry { path: clean(path).to_string(), bytes: text.bytes().to_vec(), folder: false })
+        self.entries.push(Entry {
+            path: clean(path).to_string(),
+            bytes: text.bytes().to_vec(),
+            folder: false
+        })
     }
     pub fn text(self, path: str) -> Option<str> {
         str.from_utf8(self.entries[self.place(path)?].bytes)
@@ -1182,7 +1237,11 @@ impl Fs for MemFs {
         fails IoError
     {
         let e: view Entry = self.entries[self.found(path)?]
-        Info { size: e.bytes.len as u64, kind: if e.folder { Directory } else { Regular }, modified: Time.EPOCH }
+        Info {
+            size: e.bytes.len as u64,
+            kind: if e.folder { Directory } else { Regular },
+            modified: Time.EPOCH
+        }
     }
     fn size(self, file: File) -> u64
         fails IoError
@@ -1221,7 +1280,16 @@ impl Fs for MemFs {
         let i = self.found(path)?
         if !self.entries[i].folder { fail NotADirectory }
         let folder = clean(path)
-        if self.entries.iter().any(|e| e.path.len > folder.len && e.path.starts_with(folder) && e.path.bytes()[folder.len] == b'/') { fail NotEmpty }
+        if self.entries
+            .iter()
+            .any(
+                |e| e.path.len > folder.len &&
+                    e.path.starts_with(folder) &&
+                    e.path.bytes()[folder.len] == b'/'
+            )
+        {
+            fail NotEmpty
+        }
         self.forget(i)
     }
     fn entries(self, path: str) -> Vec<DirEntry>
@@ -1231,13 +1299,18 @@ impl Fs for MemFs {
         let folder = clean(path)
         var found: Vec<DirEntry> = []
         for e in self.entries {
-            let rest = if folder == "." { e.path.as_str() } else {
+            let rest = if folder == "." {
+                e.path.as_str()
+            } else {
                 let inside = e.path.strip_prefix(folder) else { continue }
                 inside.strip_prefix('/') else { continue }
             }
             let name = rest.split('/').first().or("")
             if name.len > 0 && !found.iter().any(|x| x.name == name) {
-                found.push(DirEntry { name: name.to_string(), kind: if e.folder || rest.len > name.len { Directory } else { Regular } })
+                found.push(DirEntry {
+                    name: name.to_string(),
+                    kind: if e.folder || rest.len > name.len { Directory } else { Regular }
+                })
             }
         }
         if found.len == 0 && folder != "." && self.place(folder) is None { fail NotFound }
@@ -1267,7 +1340,8 @@ test "files in memory" {
     Fs.write_text("out/a.txt", "hello")?
     Fs.write_text("out/b.txt", "there")?
     expect Fs.read_text("out/a.txt")? == "hello" && Fs.list("out")? == ["a.txt", "b.txt"]
-    expect Fs.entries(".")? == [DirEntry { name: "notes.txt", kind: Regular }, DirEntry { name: "out", kind: Directory }]
+    expect Fs.entries(".")? ==
+        [DirEntry { name: "notes.txt", kind: Regular }, DirEntry { name: "out", kind: Directory }]
     expect !Fs.exists("missing") && try Fs.read_text("missing") is Err(NotFound)
     Fs.rename("out/a.txt", "c.txt")?
     Fs.remove("out/b.txt")?
@@ -1322,20 +1396,27 @@ test "all of the input" {
 
 test "environment" {
     let fake = FakeEnv { entries: [("HOME", "/root"), ("EMPTY", "")] }
-    expect fake.get("HOME") == Some("/root") && fake.get("EMPTY") == Some("") && fake.get("HOM") is None
+    expect fake.get("HOME") == Some("/root") &&
+        fake.get("EMPTY") == Some("") &&
+        fake.get("HOM") is None
     expect fake.all().map(|e| e.0).collect() == ["HOME", "EMPTY"]
-    for (name, value) in (OsEnv {}).all() { expect !name.is_empty() && (OsEnv {}).get(name) is Some(_) && value.len < 1 << 20 }
+    for (name, value) in (OsEnv {}).all() {
+        expect !name.is_empty() && (OsEnv {}).get(name) is Some(_) && value.len < 1 << 20
+    }
     expect (OsEnv {}).get("NO=SUCH") is None
 }
 
 test "a missing command" {
-    expect (OsProc {}).run(["/no/such/program"], "")?.code == 127 && (OsProc {}).run(["no-such-program"], "")?.code == 127
+    expect (OsProc {}).run(["/no/such/program"], "")?.code == 127 &&
+        (OsProc {}).run(["no-such-program"], "")?.code == 127
     expect (OsProc {}).folder()?.starts_with("/") && (OsProc {}).id() > 0
 }
 
 test "a command that does not read its input" {
     let long = "0123456789abcdef".repeat(65536)
-    for command in ["true", "exec 0<&-; exit 0"] { expect OsProc {}.run(["sh", "-c", command], long)?.code == 0 }
+    for command in ["true", "exec 0<&-; exit 0"] {
+        expect OsProc {}.run(["sh", "-c", command], long)?.code == 0
+    }
     let some = OsProc {}.run(["head", "-c", "5"], long)?
     expect some.code == 0 && some.out == "01234" && some.err == ""
     expect OsProc {}.run(["cat"], long)?.out == long
@@ -1355,13 +1436,16 @@ fn exercise_folders(root: str)
     Fs.create_dirs("{root}/a/b/c")?
     Fs.save("{root}/a/x.bin", [1, 2, 0xff])?
     Fs.copy("{root}/a/x.bin", "{root}/a/b/c/y.bin")?
-    expect Fs.load("{root}/a/b/c/y.bin")? == [1, 2, 0xff] && try Fs.read_text("{root}/a/x.bin") is Err(NotText)
+    expect Fs.load("{root}/a/b/c/y.bin")? == [1, 2, 0xff] &&
+        try Fs.read_text("{root}/a/x.bin") is Err(NotText)
     Fs.append_text("{root}/log", "one\n")?
     Fs.append_text("{root}/log", "two\n")?
     expect Fs.read_text("{root}/log")? == "one\ntwo\n"
-    expect Fs.walk(root)?.iter().map(|p| p[root.len..]).collect() == ["/a/b/c/y.bin", "/a/x.bin", "/log"]
+    expect Fs.walk(root)?.iter().map(|p| p[root.len..]).collect() ==
+        ["/a/b/c/y.bin", "/a/x.bin", "/log"]
     expect Fs.is_dir("{root}/a") && !Fs.is_dir("{root}/log") && !Fs.is_dir("{root}/none")
-    expect try Fs.create_dirs("{root}/log/below") is Err(_) && try Fs.remove_dir("{root}/a") is Err(NotEmpty)
+    expect try Fs.create_dirs("{root}/log/below") is Err(_) &&
+        try Fs.remove_dir("{root}/a") is Err(NotEmpty)
     Fs.remove_all(root)?
     expect !Fs.exists("{root}/a/x.bin") && try Fs.remove_all("{root}/log") is Err(NotFound)
 }

@@ -2,15 +2,24 @@ use std.intrinsics.{addr_of, addr_of_mut}
 use std.traits.{Copy, Eq}
 
 impl<T> ptr<T> {
-    @intrinsic("ptr_load") pub fn load(self) -> T
-    @intrinsic("ptr_peek") pub fn peek(self) -> view T
-    @intrinsic("ptr_load") pub fn place(self) -> mut T
-    @intrinsic("ptr_store") pub fn store(self, move value: T)
-    @intrinsic("ptr_add") pub fn add(self, count: usize) -> ptr<T>
-    @intrinsic("ptr_cast") pub fn cast<U>(self) -> ptr<U>
-    @intrinsic("ptr_to_int") pub fn address(self) -> usize
-    @intrinsic("ptr_copy") pub fn copy_from(self, from: ptr<T>, count: usize)
-    @intrinsic("ptr_move") pub fn move_from(self, from: ptr<T>, count: usize)
+    @intrinsic("ptr_load")
+    pub fn load(self) -> T
+    @intrinsic("ptr_peek")
+    pub fn peek(self) -> view T
+    @intrinsic("ptr_load")
+    pub fn place(self) -> mut T
+    @intrinsic("ptr_store")
+    pub fn store(self, move value: T)
+    @intrinsic("ptr_add")
+    pub fn add(self, count: usize) -> ptr<T>
+    @intrinsic("ptr_cast")
+    pub fn cast<U>(self) -> ptr<U>
+    @intrinsic("ptr_to_int")
+    pub fn address(self) -> usize
+    @intrinsic("ptr_copy")
+    pub fn copy_from(self, from: ptr<T>, count: usize)
+    @intrinsic("ptr_move")
+    pub fn move_from(self, from: ptr<T>, count: usize)
     @inline
     pub fn change<R>(self, f: once fn(mut T) -> R) -> R {
         f(mut self.place())

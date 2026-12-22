@@ -36,6 +36,10 @@ fn main(args: [str])
     defer Net.unlisten(move listener)
     if echoes { echo(listener)?; return }
     serve(listener, Settings {}, |request, mut reply| {
-        if request.path == "/plaintext" { reply.text("Hello, World!")? } else { fail HttpError.Refuse(404) }
+        if request.path == "/plaintext" {
+            reply.text("Hello, World!")?
+        } else {
+            fail HttpError.Refuse(404)
+        }
     })?
 }

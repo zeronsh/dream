@@ -65,18 +65,38 @@ pub fn make(n: usize) -> Data
     var side = 0usize
     while (side + 1) * (side + 1) <= n { side += 1 }
     var d = Data {
-        n, side,
-        f1: vec_repeat(0.0f32, n), f2: vec_repeat(0.0f32, n), f3: vec_repeat(0.0f32, n),
-        d1: vec_repeat(0.0, n), d2: vec_repeat(0.0, n), d3: vec_repeat(0.0, n),
-        i1: vec_repeat(0i32, n), i2: vec_repeat(0i32, n), i3: vec_repeat(0i32, n), sorted: vec_repeat(0i32, n), mingled: vec_repeat(0i32, n * 32),
-        u1: vec_repeat(0u32, n), u2: vec_repeat(0u32, n),
-        s1: vec_repeat(0i16, n), s2: vec_repeat(0i16, n), s3: vec_repeat(0i16, n),
-        b1: vec_repeat(0u8, n), b2: vec_repeat(0u8, n), b3: vec_repeat(0u8, n * 2), text: vec_repeat(0u8, n),
-        w1: vec_repeat(0u64, n), w2: vec_repeat(0u64, n), w3: vec_repeat(0u64, n),
+        n,
+        side,
+        f1: vec_repeat(0.0f32, n),
+        f2: vec_repeat(0.0f32, n),
+        f3: vec_repeat(0.0f32, n),
+        d1: vec_repeat(0.0, n),
+        d2: vec_repeat(0.0, n),
+        d3: vec_repeat(0.0, n),
+        i1: vec_repeat(0i32, n),
+        i2: vec_repeat(0i32, n),
+        i3: vec_repeat(0i32, n),
+        sorted: vec_repeat(0i32, n),
+        mingled: vec_repeat(0i32, n * 32),
+        u1: vec_repeat(0u32, n),
+        u2: vec_repeat(0u32, n),
+        s1: vec_repeat(0i16, n),
+        s2: vec_repeat(0i16, n),
+        s3: vec_repeat(0i16, n),
+        b1: vec_repeat(0u8, n),
+        b2: vec_repeat(0u8, n),
+        b3: vec_repeat(0u8, n * 2),
+        text: vec_repeat(0u8, n),
+        w1: vec_repeat(0u64, n),
+        w2: vec_repeat(0u64, n),
+        w3: vec_repeat(0u64, n),
         points: vec_repeat(Point { x: 0.0, y: 0.0, z: 0.0, m: 0.0 }, n),
         particles: vec_repeat(Particle { x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, vz: 0.0 }, n),
-        m1: vec_repeat([[0.0f32; 4]; 4], n / 16), m2: vec_repeat([[0.0f32; 4]; 4], n / 16), m3: vec_repeat([[0.0f32; 4]; 4], n / 16),
-        v1: vec_repeat([0.0f32; 3], n / 3), v2: vec_repeat([0.0f32; 3], n / 3),
+        m1: vec_repeat([[0.0f32; 4]; 4], n / 16),
+        m2: vec_repeat([[0.0f32; 4]; 4], n / 16),
+        m3: vec_repeat([[0.0f32; 4]; 4], n / 16),
+        v1: vec_repeat([0.0f32; 3], n / 3),
+        v2: vec_repeat([0.0f32; 3], n / 3),
     }
     let letters = b"the quick brown fox, jumps 0123 456789\nover A LAZY Dog; \{x: 1.5\}"
     var s = 88172645463325252u64
@@ -100,7 +120,14 @@ pub fn make(n: usize) -> Data
         d.w1[i] = draw(mut s) *% 0x9e3779b97f4a7c15
         d.w2[i] = draw(mut s) *% 0x9e3779b97f4a7c15
         d.points[i] = Point { x: d.f1[i], y: d.f2[i], z: i as f32, m: 1.0 }
-        d.particles[i] = Particle { x: d.d1[i], y: d.d2[i], z: i as f64, vx: 1.0, vy: 0.5, vz: 0.25 }
+        d.particles[i] = Particle {
+            x: d.d1[i],
+            y: d.d2[i],
+            z: i as f64,
+            vx: 1.0,
+            vy: 0.5,
+            vz: 0.25
+        }
     }
     last = 0
     for i in 0..n * 32 {

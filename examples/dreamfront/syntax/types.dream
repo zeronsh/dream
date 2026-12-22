@@ -2,7 +2,9 @@ use arena.List
 use diag.{Diag, Report}
 use source.Span
 use symbol.{Names, ONCE, PTR, UNDERSCORE, VIEW}
-use syntax.ast.{Calls, FnTypeParam, Function, GenericArg, Name, Path, Segment, TypeId, TypeKind, TypeNode}
+use syntax.ast.{
+    Calls, FnTypeParam, Function, GenericArg, Name, Path, Segment, TypeId, TypeKind, TypeNode
+}
 use syntax.parser.{Parser, Syntax, is_type_name}
 use syntax.token.Kind
 
@@ -52,7 +54,11 @@ impl Parser {
                 self.bump()
                 let saved = self.enter(false)
                 let element = self.type_node()?
-                let kind: TypeKind = if self.eat(Semi) { Array(element, self.expr()?) } else { Slice(element) }
+                let kind: TypeKind = if self.eat(Semi) {
+                    Array(element, self.expr()?)
+                } else {
+                    Slice(element)
+                }
                 self.cx = saved
                 self.expect_token(RBracket)?
                 kind
@@ -120,7 +126,13 @@ impl Parser {
             let t = self.type_node()?
             self.types.push(t)
             let next = self.next_kind()
-            if !self.at(Comma) || next == KwMut || next == KwMove || next == Ident && self.nth(2).kind == Colon { break }
+            if !self.at(Comma) ||
+                next == KwMut ||
+                next == KwMove ||
+                next == Ident && self.nth(2).kind == Colon
+            {
+                break
+            }
             self.bump()
         }
         self.ast.type_lists.commit(mut self.types, from)
@@ -147,7 +159,13 @@ impl Parser {
         let next = self.next_kind()
         if t.kind == Ident && next != Lt && (!in_type || next != Dot) {
             self.bump()
-            return Path { segments: self.ast.segments.one(Segment { name: Name { symbol: t.name(), span: t.span() }, args: List.empty() }), span: t.span() }
+            return Path {
+                segments: self.ast.segments.one(Segment {
+                    name: Name { symbol: t.name(), span: t.span() },
+                    args: List.empty()
+                }),
+                span: t.span()
+            }
         }
         self.long_path(in_type)?
     }
@@ -160,7 +178,11 @@ impl Parser {
         let from = self.segments.len
         loop {
             let name = self.ident()?
-            let generic = self.at(Lt) && if in_type { name.symbol == PTR || is_type_name(name.symbol) } else { self.generic_args_ahead() }
+            let generic = self.at(Lt) && if in_type {
+                name.symbol == PTR || is_type_name(name.symbol)
+            } else {
+                self.generic_args_ahead()
+            }
             let args = if generic { self.generic_arguments()? } else { List.empty() }
             self.segments.push(Segment { name, args })
             if !in_type || !self.at(Dot) || self.next_kind() != Ident { break }
@@ -179,13 +201,18 @@ impl Parser {
                 Gt => depth -= 1
                 Shr => depth -= 2
                 LBracket | LParen => i = t.closing()
-                LBrace if i > 0 && (self.toks[i - 1].kind == Lt || self.toks[i - 1].kind == Comma) => i = t.closing()
-                Ident | Comma | Dot | Question | Int | KwTrue | KwFalse | KwFn | KwMut | KwMove | Arrow | KwNeeds | KwFails => {}
+                LBrace if i > 0 &&
+                    (self.toks[i - 1].kind == Lt || self.toks[i - 1].kind == Comma) =>
+                        i = t.closing()
+                Ident | Comma | Dot | Question | Int | KwTrue | KwFalse | KwFn | KwMut | KwMove |
+                    Arrow | KwNeeds | KwFails => {}
                 _ => return false
             }
             if depth <= 0 {
                 let next = self.token_at(i + 1)
-                return depth == 0 && !(next.first_on_line && self.cx.newlines) && (next.kind == LParen || next.kind == Dot || next.kind == LBrace)
+                return depth == 0 &&
+                    !(next.first_on_line && self.cx.newlines) &&
+                    (next.kind == LParen || next.kind == Dot || next.kind == LBrace)
             }
             i += 1
         }

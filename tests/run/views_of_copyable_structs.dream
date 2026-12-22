@@ -1,17 +1,25 @@
 struct Item { a: [u64; 12], lo: u32 }
 struct Table<T> { rows: Vec<T> }
 fn item(n: u32) -> Item { Item { a: [n as u64; 12], lo: n } }
+
 impl<T> Table<T> {
     fn at(self, i: usize) -> view T { self.rows[i] }
     fn get(self, i: usize) -> view T? { if i < self.rows.len { Some(self.rows[i]) } else { None } }
     fn pair(self, i: usize) -> (view T, usize) { (self.rows[i], i) }
     fn all(self) -> Iter<view T> { for i in 0..self.rows.len { yield self.rows[i] } }
     fn both(self) -> Iter<(usize, view T)> { for i in 0..self.rows.len { yield (i, self.rows[i]) } }
-    fn pick(self, f: fn(view T) -> bool) -> view T? { for x in self.rows { if f(x) { return Some(x) } }; None }
+    fn pick(self, f: fn(view T) -> bool) -> view T? {
+        for x in self.rows { if f(x) { return Some(x) } }
+        None
+    }
     fn via(self, f: fn(Table<T>) -> view T) -> view T { f(self) }
 }
+
 struct Held { x: view Item, n: u32 }
-fn main() needs Alloc, Out {
+
+fn main()
+    needs Alloc, Out
+{
     var t: Table<Item> = Table { rows: [item(1), item(2), item(3)] }
     Out.println("at {t.at(1).lo} {t.at(2).a[5]}")
     let x = t.at(0)

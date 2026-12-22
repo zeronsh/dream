@@ -49,7 +49,8 @@ fn best_order(dims: [u64]) -> (u64, String)
     for len in 2..=n {
         for i in 0..=n - len {
             let j = i + len - 1
-            let (k, least) = (i..j).iter()
+            let (k, least) = (i..j)
+                .iter()
                 .map(|k| (k, cost[i][k] + cost[k + 1][j] + dims[i] * dims[k + 1] * dims[j + 1]))
                 .min_by_key(|(_, c)| c)
                 .unwrap()

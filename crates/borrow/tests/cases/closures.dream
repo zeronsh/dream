@@ -5,14 +5,17 @@ struct Counter {
 
 fn each(xs: [u32], f: fn(u32)) { for x in xs { f(x) } }
 fn once_only(f: once fn()) { f() }
+
 fn both(mut v: Vec<u32>, f: fn()) {
     v.clear()
     f()
 }
+
 fn pick(xs: [str], keep: fn(str) -> bool) -> str? {
     for x in xs { if keep(x) { return Some(x) } }
     None
 }
+
 fn map_one(s: str, f: fn(str) -> str) -> str { f(s) }
 fn eat(move s: String) {}
 fn run_later(move f: move fn() -> usize) -> usize { f() }
@@ -20,31 +23,38 @@ fn run_later(move f: move fn() -> usize) -> usize { f() }
 fn e0500_moved_every_run(move a: String, xs: [u32]) {
     each(xs, |x| eat(move a))
 }
+
 fn e0500_used_after_once(move a: String) -> usize {
     once_only(|| eat(move a))
     a.len
 }
+
 fn e0500_once_called_twice(f: once fn()) {
     f()
     f()
 }
+
 fn e0500_once_called_in_loop(f: once fn()) {
     for i in 0..2 { f() }
 }
+
 fn e0500_captured_by_owned(move a: String) -> usize
     needs Alloc
 {
     let f = move || a.len
     a.len + run_later(move f)
 }
+
 fn e0503_closure_uses_changed_argument(mut v: Vec<u32>)
     needs Alloc
 {
     both(mut v, || v.push(1))
 }
+
 fn e0503_closure_reads_changed_argument(mut v: Vec<u32>) {
     both(mut v, || { let n = v.len })
 }
+
 fn e0502_closure_changes_what_is_viewed(mut a: String, xs: [u32]) -> usize
     needs Alloc
 {
@@ -52,11 +62,13 @@ fn e0502_closure_changes_what_is_viewed(mut a: String, xs: [u32]) -> usize
     each(xs, |x| a.push_str("x"))
     s.len
 }
+
 fn e0502_argument_kept(xs: [str]) -> usize {
     var kept = ""
     let r = pick(xs, |x| { kept = x[1..]; true })
     kept.len
 }
+
 fn e0504_result_views_closure_local(s: str) -> str
     needs Alloc
 {
@@ -72,29 +84,36 @@ fn counting(mut c: Counter, xs: [u32])
     })
     c.hits += 1
 }
+
 fn capture_two_fields(mut c: Counter, xs: [u32]) -> u32 {
     let names = c.names.len
     each(xs, |x| c.hits += x)
     c.hits + names as u32
 }
+
 fn moved_into_once(move a: String) {
     once_only(|| eat(move a))
 }
+
 fn result_views_argument(s: str) -> str {
     map_one(s, |x| x[1..])
 }
+
 fn result_views_capture(s: str, t: str) -> str {
     map_one(s, |x| t)
 }
+
 fn picks(xs: [str], wanted: str) -> str? {
     pick(xs, |x| x == wanted)
 }
+
 fn pass_through(xs: [u32], f: fn(u32)) {
     each(xs, f)
     each(xs, |x| f(x + 1))
 }
 
 fn with_db(mut db: Counter, f: fn(mut Counter)) { f(mut db) }
+
 fn callback_changes_argument(mut db: Counter, name: str)
     needs Alloc
 {
@@ -108,37 +127,45 @@ fn local_once(move a: String) {
     let run = || eat(move a)
     run()
 }
+
 fn local_once_passed(move a: String) {
     let run = || eat(move a)
     once_only(run)
 }
+
 fn e0500_local_once_twice(move a: String) {
     let run = || eat(move a)
     run()
     run()
 }
+
 fn e0500_local_once_through_another(move a: String) {
     let run = || eat(move a)
     let again = || run()
     again()
     again()
 }
+
 fn e0500_local_once_then_captured(move a: String) -> usize {
     let run = || eat(move a)
     run()
     a.len
 }
+
 fn e0512_local_once_repeated(xs: [u32], move a: String) {
     let run = |x: u32| eat(move a)
     each(xs, run)
 }
+
 fn e0500_local_once_passed_and_called(move a: String) {
     let run = || eat(move a)
     once_only(run)
     run()
 }
+
 fn e0500_once_param_passed_twice(f: once fn()) {
     once_only(f)
     once_only(f)
 }
+
 fn once_param_passed(f: once fn()) { once_only(f) }

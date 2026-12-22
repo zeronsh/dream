@@ -61,13 +61,34 @@ fn main(args: [str])
     var d = make(n)
     var acc = 0u64
     match args[1] {
-        "checked_sum" => for r in 0..reps { acc = mix(acc, checked_sum(d.i1[..n]) as u32 as u64); touch(mut d, r) }
-        "checked_dot" => for r in 0..reps { acc = mix(acc, checked_dot(d.i1[..n], d.i2[..n]) as u64); touch(mut d, r) }
-        "checked_add" => for r in 0..reps { checked_add(d.i1[..n], d.i2[..n], mut d.i3[..n]); touch(mut d, r) }
-        "checked_scale" => for r in 0..reps { checked_scale(d.i1[..n], (r % 100) as i32, mut d.i3[..n]); touch(mut d, r) }
-        "checked_index" => for r in 0..reps { acc = mix(acc, checked_index(d.u1[..n], d.i1[..n])); touch(mut d, r) }
-        "checked_horner" => for r in 0..reps { acc = mix(acc, checked_horner(d.b1[..n]) as u32 as u64); touch(mut d, r) }
-        "checked_sum64" => for r in 0..reps { acc = mix(acc, checked_sum64(d.i1[..n]) as u64); touch(mut d, r) }
+        "checked_sum" => for r in 0..reps {
+            acc = mix(acc, checked_sum(d.i1[..n]) as u32 as u64)
+            touch(mut d, r)
+        }
+        "checked_dot" => for r in 0..reps {
+            acc = mix(acc, checked_dot(d.i1[..n], d.i2[..n]) as u64)
+            touch(mut d, r)
+        }
+        "checked_add" => for r in 0..reps {
+            checked_add(d.i1[..n], d.i2[..n], mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "checked_scale" => for r in 0..reps {
+            checked_scale(d.i1[..n], (r % 100) as i32, mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "checked_index" => for r in 0..reps {
+            acc = mix(acc, checked_index(d.u1[..n], d.i1[..n]))
+            touch(mut d, r)
+        }
+        "checked_horner" => for r in 0..reps {
+            acc = mix(acc, checked_horner(d.b1[..n]) as u32 as u64)
+            touch(mut d, r)
+        }
+        "checked_sum64" => for r in 0..reps {
+            acc = mix(acc, checked_sum64(d.i1[..n]) as u64)
+            touch(mut d, r)
+        }
         "none" => for r in 0..reps { touch(mut d, r) }
         _ => {}
     }

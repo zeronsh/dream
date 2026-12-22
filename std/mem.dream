@@ -34,5 +34,8 @@ test "swapping and taking" {
     var b = [9].to_vec()
     swap(mut a, mut b)
     expect a == [9] && b == [1, 2, 3]
-    expect replace(mut a, [5, 5].to_vec()) == [9] && take(mut b) == [1, 2, 3] && a == [5, 5] && b.is_empty
+    expect replace(mut a, [5, 5].to_vec()) == [9] &&
+        take(mut b) == [1, 2, 3] &&
+        a == [5, 5] &&
+        b.is_empty
 }

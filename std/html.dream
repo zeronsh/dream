@@ -92,30 +92,159 @@ fn next_special(bytes: [u8], from: usize) -> usize
     let quote_mark: Simd<u8, 32> = Simd.splat(b'"')
     let one: Simd<u8, 32> = Simd.splat(1)
     let two: Simd<u8, 32> = Simd.splat(2)
-    scan(bytes, from, |v| (v | one).lanes_eq(ampersand | one) | (v | two).lanes_eq(angle) | v.lanes_eq(quote_mark), |b| is_special(b))
+    scan(
+        bytes,
+        from,
+        |v| (v | one).lanes_eq(ampersand | one) |
+            (v | two).lanes_eq(angle) |
+            v.lanes_eq(quote_mark),
+        |b| is_special(b)
+    )
 }
 
 impl Eq for Html { fn eq(self, other: Html) -> bool { self.as_str() == other.as_str() } }
-impl Clone for Html { fn clone(self) -> Html needs Alloc { Html { text: self.text.clone() } } }
+
+impl Clone for Html {
+    fn clone(self) -> Html
+        needs Alloc
+    {
+        Html { text: self.text.clone() }
+    }
+}
+
 impl Debug for Html { fn debug(self, mut out: Fmt) { self.as_str().debug(mut out) } }
 impl Display for Html { fn fmt(self, mut out: Fmt) { out.write(self.text) } }
 
-impl Markup for Html { @inline fn render(self, mut out: Html) needs Alloc { out.raw(self.text) } }
-impl Markup for str { @inline fn render(self, mut out: Html) needs Alloc { out.escape(self) } }
-impl Markup for String { @inline fn render(self, mut out: Html) needs Alloc { out.escape(self) } }
-impl Markup for char { fn render(self, mut out: Html) needs Alloc { out.escape("{self}") } }
-impl Markup for i8 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
-impl Markup for i16 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
-impl Markup for i32 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
-impl Markup for i64 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
-impl Markup for isize { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
-impl Markup for u8 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
-impl Markup for u16 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
-impl Markup for u32 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
-impl Markup for u64 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
-impl Markup for usize { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
-impl Markup for f32 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
-impl Markup for f64 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
+impl Markup for Html {
+    @inline
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.raw(self.text)
+    }
+}
+
+impl Markup for str {
+    @inline
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.escape(self)
+    }
+}
+
+impl Markup for String {
+    @inline
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.escape(self)
+    }
+}
+
+impl Markup for char {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.escape("{self}")
+    }
+}
+
+impl Markup for i8 {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+}
+
+impl Markup for i16 {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+}
+
+impl Markup for i32 {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+}
+
+impl Markup for i64 {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+}
+
+impl Markup for isize {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+}
+
+impl Markup for u8 {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+}
+
+impl Markup for u16 {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+}
+
+impl Markup for u32 {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+}
+
+impl Markup for u64 {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+}
+
+impl Markup for usize {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+}
+
+impl Markup for f32 {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+}
+
+impl Markup for f64 {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.raw("{self}")
+    }
+}
 
 impl Markup for bool {
     fn render(self, mut out: Html)
@@ -178,7 +307,10 @@ pub macro html(input: Tokens) -> Code
     }
 }
 
-const VOID: [str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]
+const VOID: [str; 14] = [
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr"
+]
 
 struct Output {
     code: Vec<Code>
@@ -207,18 +339,26 @@ struct Page {
     at: usize
 }
 
-comptime fn is_name_byte(b: u8) -> bool { b.is_alnum() || b == b'-' || b == b'_' || b == b':' || b == b'.' || b == b'@' }
+comptime fn is_name_byte(b: u8) -> bool {
+    b.is_alnum() || b == b'-' || b == b'_' || b == b':' || b == b'.' || b == b'@'
+}
 
 impl Page {
-    comptime fn of(tokens: Tokens) -> Page { Page { tokens, raw: tokens.raw(), span: tokens.span(), at: 0 } }
+    comptime fn of(tokens: Tokens) -> Page {
+        Page { tokens, raw: tokens.raw(), span: tokens.span(), at: 0 }
+    }
 
     comptime fn byte(self, ahead: usize) -> u8 {
         let i = self.at + ahead
         if i < self.raw.len { self.raw.bytes()[i] } else { 0 }
     }
     comptime fn done(self) -> bool { self.at >= self.raw.len }
-    comptime fn sees(self, text: str) -> bool { self.raw[min(self.at, self.raw.len)..].starts_with(text) }
-    comptime fn error(self, msg: str, from: usize, to: usize) -> MacroError { MacroError { msg, span: self.span.part(from, max(to, from + 1)) } }
+    comptime fn sees(self, text: str) -> bool {
+        self.raw[min(self.at, self.raw.len)..].starts_with(text)
+    }
+    comptime fn error(self, msg: str, from: usize, to: usize) -> MacroError {
+        MacroError { msg, span: self.span.part(from, max(to, from + 1)) }
+    }
 
     comptime fn skip_space(mut self) -> bool {
         var lines = false
@@ -244,7 +384,13 @@ impl Page {
         fails MacroError
     {
         let from = self.at
-        let open = self.token_here() else { fail self.error("this `\{` is inside a quoted text; write `&#123;` for the character", from, from + 1) }
+        let open = self.token_here() else {
+            fail self.error(
+                "this `\{` is inside a quoted text; write `&#123;` for the character",
+                from,
+                from + 1
+            )
+        }
         let close = self.tokens.close(open)
         self.go_to(close)
         self.at += 1
@@ -259,7 +405,9 @@ impl Page {
             let from = self.at
             let lines = self.skip_space()
             if self.done() {
-                if parent != "" { fail MacroError { msg: "`<{parent}>` is never closed", span: opened } }
+                if parent != "" {
+                    fail MacroError { msg: "`<{parent}>` is never closed", span: opened }
+                }
                 return
             }
             if self.sees("</") {
@@ -293,9 +441,13 @@ impl Page {
         self.skip_space()
         let closed = self.byte(0) == b'>'
         if closed { self.at += 1 }
-        if VOID.contains(name) { fail self.error("`<{name}>` has no content, so it is not closed", from, self.at) }
+        if VOID.contains(name) {
+            fail self.error("`<{name}>` has no content, so it is not closed", from, self.at)
+        }
         if parent == "" { fail self.error("`</{name}>` closes nothing", from, self.at) }
-        if name != parent { fail self.error("expected `</{parent}>`, found `</{name}>`", from, self.at) }
+        if name != parent {
+            fail self.error("expected `</{parent}>`, found `</{name}>`", from, self.at)
+        }
         if !closed { fail self.error("expected `>` after `</{name}`", from, self.at) }
     }
 
@@ -304,7 +456,9 @@ impl Page {
     {
         let from = self.at
         let inner = self.braces()?
-        if inner.is_empty() { fail self.error("there is no value between these braces", from, self.at) }
+        if inner.is_empty() {
+            fail self.error("there is no value between these braces", from, self.at)
+        }
         out.add(quote { out.add($(whole_expr(inner)?)) }.at(inner.span()))
     }
 
@@ -321,14 +475,19 @@ impl Page {
                     out.add(quote { out.add($(self.tokens[i..end].code())) })
                     out.text.push_str("\"")
                     self.go_to(end - 1)
-                    self.at = self.raw.len - self.raw[self.at..].len + string_tail(self.raw[self.at..])
+                    self.at =
+                        self.raw.len - self.raw[self.at..].len + string_tail(self.raw[self.at..])
                     continue
                 }
             }
             if b.is_space() {
                 let from = self.at
                 let lines = self.skip_space()
-                if self.done() || self.sees("</") || self.sees("<") && lines || self.sees("\{") && lines {
+                if self.done() ||
+                    self.sees("</") ||
+                    self.sees("<") && lines ||
+                    self.sees("\{") && lines
+                {
                     if !lines && !self.done() && !self.sees("</") { self.at = from }
                     if !lines && self.sees("</") { out.text.push_str(" ") }
                     return
@@ -341,7 +500,14 @@ impl Page {
                 continue
             }
             let from = self.at
-            while !self.done() && !self.byte(0).is_space() && self.byte(0) != b'<' && self.byte(0) != b'\{' && (self.byte(0) != b'"' || self.at == from) { self.at += 1 }
+            while !self.done() &&
+                !self.byte(0).is_space() &&
+                self.byte(0) != b'<' &&
+                self.byte(0) != b'\{' &&
+                (self.byte(0) != b'"' || self.at == from)
+            {
+                self.at += 1
+            }
             out.text.push_str(self.raw[from..self.at])
         }
     }
@@ -349,7 +515,11 @@ impl Page {
     comptime fn starts_control(self) -> bool {
         let i = self.token_here() else { return false }
         let t = self.tokens[i]
-        if t.is("let") { return i + 2 < self.tokens.len && self.tokens[i + 1].kind is Name && self.tokens[i + 2].is("=") }
+        if t.is("let") {
+            return i + 2 < self.tokens.len &&
+                self.tokens[i + 1].kind is Name &&
+                self.tokens[i + 2].is("=")
+        }
         if !t.is("for") && !t.is("if") && !t.is("match") { return false }
         var k = i + 1
         var has_in = false
@@ -388,7 +558,9 @@ impl Page {
                 let guarded = arms.eat("if")
                 let guard = if guarded { whole_expr(arms.until("=>")?)? } else { quote {} }
                 arms.expect("=>")?
-                if !arms.at("\{") { fail arms.error("the markup of an arm goes between braces: `=> \{ .. \}`") }
+                if !arms.at("\{") {
+                    fail arms.error("the markup of an arm goes between braces: `=> \{ .. \}`")
+                }
                 let body = content(arms.group()?)?
                 arms.eat(",")
                 code.push(quote { $pattern $if guarded { if $guard } => { $body } })
@@ -406,7 +578,9 @@ impl Page {
     {
         let from = self.at
         if self.sees("<!--") {
-            let length = self.raw[self.at..].find("-->") else { fail self.error("this comment is never closed", from, from + 4) }
+            let length = self.raw[self.at..].find("-->") else {
+                fail self.error("this comment is never closed", from, from + 4)
+            }
             self.at += length + 3
             return
         }
@@ -419,20 +593,40 @@ impl Page {
         self.at += 1
         let name = self.name()
         let opened = self.span.part(from, self.at)
-        if name == "" { fail self.error("a tag name follows `<`; write `&lt;` for the character", from, from + 1) }
-        if name.bytes()[0].to_lower() != name.bytes()[0] { fail self.error("tags start with a lowercase letter; insert a function's result with `\{{name.to_lower()}(..)\}`", from + 1, self.at) }
+        if name == "" {
+            fail self.error(
+                "a tag name follows `<`; write `&lt;` for the character",
+                from,
+                from + 1
+            )
+        }
+        if name.bytes()[0].to_lower() != name.bytes()[0] {
+            fail self.error(
+                "tags start with a lowercase letter; insert a function's result with `\{{name.to_lower()}(..)\}`",
+                from + 1,
+                self.at
+            )
+        }
         out.text.push_str("<{name}")
         var known: Vec<str> = []
         loop {
             let before = self.at
             self.skip_space()
-            if self.done() { fail MacroError { msg: "`<{name}` is never finished with `>`", span: opened } }
+            if self.done() {
+                fail MacroError { msg: "`<{name}` is never finished with `>`", span: opened }
+            }
             if self.byte(0) == b'>' || self.sees("/>") { break }
-            if self.at == before { fail self.error("expected a space, an attribute or `>`", self.at, self.at + 1) }
+            if self.at == before {
+                fail self.error("expected a space, an attribute or `>`", self.at, self.at + 1)
+            }
             let start = self.at
             let attribute = self.name()
-            if attribute == "" { fail self.error("expected an attribute or `>`", self.at, self.at + 1) }
-            if known.contains(attribute) { fail self.error("`{attribute}` is given twice", start, self.at) }
+            if attribute == "" {
+                fail self.error("expected an attribute or `>`", self.at, self.at + 1)
+            }
+            if known.contains(attribute) {
+                fail self.error("`{attribute}` is given twice", start, self.at)
+            }
             known.push(attribute)
             self.attribute(attribute, mut out)?
         }
@@ -442,7 +636,9 @@ impl Page {
         if VOID.contains(name) { return }
         if !empty {
             if name == "script" || name == "style" {
-                let length = self.raw[self.at..].find("</{name}") else { fail MacroError { msg: "`<{name}>` is never closed", span: opened } }
+                let length = self.raw[self.at..].find("</{name}") else {
+                    fail MacroError { msg: "`<{name}>` is never closed", span: opened }
+                }
                 out.text.push_str(self.raw[self.at..self.at + length])
                 self.at += length
                 self.closing(name)?
@@ -468,7 +664,9 @@ impl Page {
         let from = self.at
         if self.byte(0) == b'\{' {
             let inner = self.braces()?
-            if inner.is_empty() { fail self.error("there is no value between these braces", from, self.at) }
+            if inner.is_empty() {
+                fail self.error("there is no value between these braces", from, self.at)
+            }
             out.add(quote { out.add_attribute($name, $(whole_expr(inner)?)) }.at(inner.span()))
             return
         }
@@ -485,7 +683,9 @@ impl Page {
             }
         }
         if mark == b'"' || mark == b'\'' {
-            let length = self.raw[self.at + 1..].find(mark as char) else { fail self.error("this quote is never closed", from, from + 1) }
+            let length = self.raw[self.at + 1..].find(mark as char) else {
+                fail self.error("this quote is never closed", from, from + 1)
+            }
             let value = self.raw[self.at + 1..self.at + 1 + length]
             self.at += length + 2
             out.text.push_str(" {name}=\"")
@@ -493,7 +693,9 @@ impl Page {
             out.text.push_str("\"")
             return
         }
-        while !self.done() && !self.byte(0).is_space() && self.byte(0) != b'>' && !self.sees("/>") { self.at += 1 }
+        while !self.done() && !self.byte(0).is_space() && self.byte(0) != b'>' && !self.sees("/>") {
+            self.at += 1
+        }
         if self.at == from { fail self.error("expected a value for `{name}`", from, from + 1) }
         out.text.push_str(" {name}=\"{self.raw[from..self.at]}\"")
     }

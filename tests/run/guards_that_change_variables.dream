@@ -5,8 +5,10 @@ fn beside(xs: [i64; 4], k: usize) -> i64 {
     var i = k
     if i >= 4 { return -1 }
     match k {
-        0..=9 if ({ i = 1000000
-            k == 5 }) => 7
+        0..=9 if ({
+            i = 1000000
+            k == 5
+        }) => 7
         10 => 8
         _ => if i < 4 { xs[i] } else { -2 }
     }
@@ -17,8 +19,10 @@ fn within(xs: [i64; 4], k: usize) -> i64 {
     var p = Pair { i: k, a: [k, k] }
     if p.a[0] >= 4 { return -1 }
     match mut p {
-        Pair { mut a, .. } if ({ a[0] = 1000000
-            k == 5 }) => 7
+        Pair { mut a, .. } if ({
+            a[0] = 1000000
+            k == 5
+        }) => 7
         Pair { a: [j, _], .. } => if j < 4 { xs[j] } else { -3 }
     }
 }
@@ -28,8 +32,10 @@ fn read(xs: [i64; 4], k: usize) -> i64 {
     var i = k
     if i >= 4 { return -1 }
     match k {
-        0..=9 if ({ i = 1000000
-            k == 5 }) => 7
+        0..=9 if ({
+            i = 1000000
+            k == 5
+        }) => 7
         _ => xs[i]
     }
 }

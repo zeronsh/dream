@@ -3,12 +3,22 @@ struct Maybe { next: Option<Maybe> }
 struct Wrap<T> { t: (T, i64) }
 struct Twice<T> { t: [Wrap<T>; 2] }
 struct Deep { w: Twice<Deep> }
-struct Seen { v: String
-    next: Option<view Seen> }
-struct Growing<T> { x: Vec<Growing<(T, T)>>
-    v: T }
-struct Fine<T> { x: Vec<Fine<T>>
-    v: T }
+
+struct Seen {
+    v: String
+    next: Option<view Seen>
+}
+
+struct Growing<T> {
+    x: Vec<Growing<(T, T)>>
+    v: T
+}
+
+struct Fine<T> {
+    x: Vec<Fine<T>>
+    v: T
+}
+
 trait Above: Below {}
 trait Below: Above {}
 fn main() {}

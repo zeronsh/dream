@@ -26,7 +26,8 @@ impl Display for JsonError {
             BadNumber { at } => out.write("invalid or out of range number at byte {at}")
             BadText { at } => out.write("invalid string at byte {at}")
             TooDeep { at } => out.write("JSON nested too deeply at byte {at}")
-            MissingField { name, at } => out.write("missing field {name:?} in the object ending at byte {at}")
+            MissingField { name, at } =>
+                out.write("missing field {name:?} in the object ending at byte {at}")
             UnknownVariant { at } => out.write("unknown variant at byte {at}")
             TrailingData { at } => out.write("unexpected data after the JSON value at byte {at}")
         }
@@ -210,7 +211,12 @@ fn plain_end(b: [u8], from: usize) -> usize
     let quote_mark: Simd<u8, 32> = Simd.splat(b'"')
     let slash: Simd<u8, 32> = Simd.splat(b'\\')
     let control: Simd<u8, 32> = Simd.splat(0x1f)
-    scan(b, from, |v| v.lanes_eq(quote_mark) | v.lanes_eq(slash) | v.min(control).lanes_eq(v), |x| x == b'"' || x == b'\\' || x < 0x20)
+    scan(
+        b,
+        from,
+        |v| v.lanes_eq(quote_mark) | v.lanes_eq(slash) | v.min(control).lanes_eq(v),
+        |x| x == b'"' || x == b'\\' || x < 0x20
+    )
 }
 
 pub struct Reader {
@@ -358,12 +364,18 @@ impl Reader {
             b't' => '\t'
             b'u' => {
                 let first = self.hex()?
-                if first < 0xd800 || first >= 0xe000 { return char.from_u32(first) else { fail BadText { at: self.at } } }
-                if first >= 0xdc00 || !self.bytes[self.at..].starts_with(b"\\u") { fail BadText { at: self.at } }
+                if first < 0xd800 || first >= 0xe000 {
+                    return char.from_u32(first) else { fail BadText { at: self.at } }
+                }
+                if first >= 0xdc00 || !self.bytes[self.at..].starts_with(b"\\u") {
+                    fail BadText { at: self.at }
+                }
                 self.at += 2
                 let second = self.hex()?
                 if second < 0xdc00 || second >= 0xe000 { fail BadText { at: self.at } }
-                char.from_u32(0x10000 + (first - 0xd800 << 10) + second - 0xdc00) else { fail BadText { at: self.at } }
+                char.from_u32(0x10000 + (first - 0xd800 << 10) + second - 0xdc00) else {
+                    fail BadText { at: self.at }
+                }
             }
             _ => fail BadText { at: self.at - 1 }
         }
@@ -432,7 +444,9 @@ impl Reader {
         let b = self.peek()?
         if !b.is_digit() && b != b'-' { fail Unexpected { at: self.at, wanted: "a number" } }
         let (end, _) = self.number_end()?
-        let Some((x, _)) = parse_f64_prefix(self.bytes[..end], self.at) else { fail BadNumber { at: self.at } }
+        let Some((x, _)) = parse_f64_prefix(self.bytes[..end], self.at) else {
+            fail BadNumber { at: self.at }
+        }
         if !x.is_finite() { fail BadNumber { at: self.at } }
         self.at = end
         x
@@ -452,7 +466,9 @@ impl Reader {
                 while self.next_item()? { self.skip_value()? }
             }
             b't' | b'f' | b'n' => {
-                if !self.literal("true") && !self.literal("false") && !self.literal("null") { fail Unexpected { at: self.at, wanted: "a value" } }
+                if !self.literal("true") && !self.literal("false") && !self.literal("null") {
+                    fail Unexpected { at: self.at, wanted: "a value" }
+                }
             }
             _ => { self.float()? }
         }
@@ -566,7 +582,9 @@ impl Json for Value {
             b'\{' => {
                 var fields: Vec<(String, Value)> = []
                 from.begin_object()?
-                while from.next_key()? is Some(key) { fields.push((key.to_string(), Value.read(mut from)?)) }
+                while from.next_key()? is Some(key) {
+                    fields.push((key.to_string(), Value.read(mut from)?))
+                }
                 Object(move fields)
             }
             b'[' => List(read_as(mut from)?)
@@ -914,9 +932,16 @@ comptime fn write_fields(fields: [Field], value: fn(Field) -> Code) -> Code {
 
 comptime fn read_fields(fields: [Field], build: fn(Vec<Code>) -> Code) -> Code {
     let slots = fields.iter().map(|f| Code.ident("slot{f.index}")).collect()
-    let values = fields.iter().map(|f| {
-        if f.default is Some(d) { quote { $(slots[f.index]) else { $d } } } else { quote { or_absent(move $(slots[f.index]), $(f.name), from.at)? } }
-    }).collect()
+    let values = fields
+        .iter()
+        .map(|f| {
+            if f.default is Some(d) {
+                quote { $(slots[f.index]) else { $d } }
+            } else {
+                quote { or_absent(move $(slots[f.index]), $(f.name), from.at)? }
+            }
+        })
+        .collect()
     quote {
         $for f in fields { var $(slots[f.index]): Option<$(f.ty)> = None }
         from.begin_object()?
@@ -1028,8 +1053,10 @@ pub comptime fn derive_json(t: Type) -> Code {
 test "values" {
     let v = Value.parse(" \{\"a\": [1, -2.5, true, null, \"x\\n\\u00e9\\ud83d\\ude00\"], \"b\": \{\}, \"c\": 18446744073709551615\} ")?
     expect v.get("a")?.at(0)?.as_i64() == Some(1) && v.get("a")?.at(1)?.as_f64() == Some(-2.5)
-    expect v.get("a")?.at(4)?.as_str() == Some("x\né😀") && v.get("c")?.as_f64() == Some(18446744073709551615.0)
-    expect v.to_json() == "\{\"a\":[1,-2.5,true,null,\"x\\né😀\"],\"b\":\{\},\"c\":1.8446744073709552e19\}"
+    expect v.get("a")?.at(4)?.as_str() == Some("x\né😀") &&
+        v.get("c")?.as_f64() == Some(18446744073709551615.0)
+    expect v.to_json() ==
+        "\{\"a\":[1,-2.5,true,null,\"x\\né😀\"],\"b\":\{\},\"c\":1.8446744073709552e19\}"
     expect Value.parse(v.to_json_pretty())? == v
 }
 
@@ -1039,12 +1066,19 @@ test "floats stay floats" {
         expect v is Number(_) && Value.parse(v.to_json())? is Number(_)
         expect Value.parse(v.to_json())?.as_f64()?.to_bits() == v.as_f64()?.to_bits()
     }
-    expect (-0.0).to_json() == "-0.0" && 100000.0.to_json() == "100000.0" && f64.INFINITY.to_json() == "null"
+    expect (-0.0).to_json() == "-0.0" &&
+        100000.0.to_json() == "100000.0" &&
+        f64.INFINITY.to_json() == "null"
     expect try parse<f32>("1e300") is Err(BadNumber { .. })
 }
 
 test "bad documents" {
-    for text in ["", "[1,]", "[1 2]", "\{\"a\"\}", "\{a:1\}", "01", "1.", "-", "\"\\x\"", "\"\\ud800\"", "\"a\nb\"", "tru", "[1] 2", "nul", "[", "\"abc", "1e", "+1", "1e400", "-1e999", "NaN", "Infinity", ".5", "0x1", "[1,,2]", "\"\\u12\"", "\"\\udc00\\ud800\"", "\u{feff}1", "1\u{a0}", "\{\"a\":1,\}"] {
+    for text in [
+        "", "[1,]", "[1 2]", "\{\"a\"\}", "\{a:1\}", "01", "1.", "-", "\"\\x\"", "\"\\ud800\"",
+        "\"a\nb\"", "tru", "[1] 2", "nul", "[", "\"abc", "1e", "+1", "1e400", "-1e999", "NaN",
+        "Infinity", ".5", "0x1", "[1,,2]", "\"\\u12\"", "\"\\udc00\\ud800\"", "\u{feff}1",
+        "1\u{a0}", "\{\"a\":1,\}"
+    ] {
         expect try Value.parse(text) is Err(_)
     }
     expect try Value.parse("[".repeat(100000)) is Err(TooDeep { .. })
@@ -1074,6 +1108,7 @@ test "derived" {
     expect try parse<Config>("\{\"name\":\"x\",\"port\":70000\}") is Err(BadNumber { .. })
     let events = parse<Vec<Event>>("[\"Stop\",\{\"Move\":\{\"y\":2,\"x\":-1\}\},\{\"Say\":\"hi\"\},\{\"Pair\":[7,true]\}]")?
     expect events == [Stop, Move { x: -1, y: 2 }, Say("hi".to_string()), Pair(7, true)]
-    expect events.to_json() == "[\"Stop\",\{\"Move\":\{\"x\":-1,\"y\":2\}\},\{\"Say\":\"hi\"\},\{\"Pair\":[7,true]\}]"
+    expect events.to_json() ==
+        "[\"Stop\",\{\"Move\":\{\"x\":-1,\"y\":2\}\},\{\"Say\":\"hi\"\},\{\"Pair\":[7,true]\}]"
     expect try parse<Event>("\"Go\"") is Err(UnknownVariant { .. })
 }

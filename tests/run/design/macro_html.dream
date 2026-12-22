@@ -33,7 +33,9 @@ comptime fn parse_nodes(mut p: Parser, mut tree: Tree)
             p.expect("<")?
             p.expect("/")?
             let close = p.ident()?
-            if close.text != name.text { fail MacroError { msg: "expected </{name.text}>", span: close.span } }
+            if close.text != name.text {
+                fail MacroError { msg: "expected </{name.text}>", span: close.span }
+            }
             p.expect(">")?
             let tail = "</{name.text}>"
             tree.parts.push(quote { page.push_str($tail) })

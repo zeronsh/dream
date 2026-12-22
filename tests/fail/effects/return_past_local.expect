@@ -1,12 +1,12 @@
 error[E0502]: `s` points into memory that no longer exists
- --> tests/fail/effects/return_past_local.dream:3:25
+ --> tests/fail/effects/return_past_local.dream:5:25
   |
-3 |     defer Out.println("{s:?}")
+5 |     defer Out.println("{s:?}")
   |                         ^
-4 |     { let b = [1, 2, 3]
-5 |         s = b[..]
+...
+8 |         s = b[..]
   |             ----- `s` points into `b` since here
-6 |         if c { return }
+9 |         if c { return }
   |                ------ `b` ends with this block
   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
 

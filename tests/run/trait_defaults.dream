@@ -1,26 +1,48 @@
 trait Shape {
     fn sides() -> u32
     fn area(self) -> f64
-    fn describe(self) -> String needs Alloc { "{Self.sides()} sides, area {self.area():.1}".to_string() }
+    fn describe(self) -> String
+        needs Alloc
+    {
+        "{Self.sides()} sides, area {self.area():.1}".to_string()
+    }
 }
+
 struct Square { side: f64 }
 struct Tri { base: f64, height: f64 }
-impl Shape for Square { fn sides() -> u32 { 4 }
-    fn area(self) -> f64 { self.side * self.side } }
-impl Shape for Tri { fn sides() -> u32 { 3 }
+
+impl Shape for Square {
+    fn sides() -> u32 { 4 }
+    fn area(self) -> f64 { self.side * self.side }
+}
+
+impl Shape for Tri {
+    fn sides() -> u32 { 3 }
     fn area(self) -> f64 { 0.5 * self.base * self.height }
-    fn describe(self) -> String needs Alloc { "a triangle of {self.area()}".to_string() } }
+    fn describe(self) -> String
+        needs Alloc
+    {
+        "a triangle of {self.area()}".to_string()
+    }
+}
 
 struct Pair<A, B> { a: A, b: B }
-impl<A: Shape, B: Shape> Shape for Pair<A, B> { fn sides() -> u32 { A.sides() + B.sides() }
-    fn area(self) -> f64 { self.a.area() + self.b.area() } }
+
+impl<A: Shape, B: Shape> Shape for Pair<A, B> {
+    fn sides() -> u32 { A.sides() + B.sides() }
+    fn area(self) -> f64 { self.a.area() + self.b.area() }
+}
 
 fn total<S: Shape>(shapes: [S]) -> f64 { shapes.iter().map(|s| s.area()).sum() }
 
-impl<S: Shape> Shape for [S; 2] { fn sides() -> u32 { 2 * S.sides() }
-    fn area(self) -> f64 { self[0].area() + self[1].area() } }
+impl<S: Shape> Shape for [S; 2] {
+    fn sides() -> u32 { 2 * S.sides() }
+    fn area(self) -> f64 { self[0].area() + self[1].area() }
+}
 
-fn main() needs Out, Alloc {
+fn main()
+    needs Out, Alloc
+{
     let s = Square { side: 2.0 }
     let t = Tri { base: 3.0, height: 1.0 }
     Out.println(s.describe())

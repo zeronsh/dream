@@ -1,57 +1,57 @@
 error[E0502]: `s` points into something that has changed
-  --> tests/fail/callbacks_forwarded_views.dream:13:5
+  --> tests/fail/callbacks_forwarded_views.dream:18:5
    |
-10 |     let f = |mut v: str| { v = made }
+15 |     let f = |mut v: str| { v = made }
    |                                ---- `s` points into `made` since here
-11 |     s.change(f)
-12 |     made.push('x')
+16 |     s.change(f)
+17 |     made.push('x')
    |     ---- `push` may change `made` here
-13 |     s.value.len
+18 |     s.value.len
    |     ^^^^^^^
    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
 
 error[E0502]: `s` points into something that has changed
-  --> tests/fail/callbacks_forwarded_views.dream:20:5
+  --> tests/fail/callbacks_forwarded_views.dream:28:5
    |
-18 |     forward(mut s) |mut v| { v = made }
+26 |     forward(mut s) |mut v| { v = made }
    |                                  ---- `s` points into `made` since here
-19 |     made.push('x')
+27 |     made.push('x')
    |     ---- `push` may change `made` here
-20 |     s.value.len
+28 |     s.value.len
    |     ^^^^^^^
    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
 
 error[E0502]: `got` points into something that has changed
-  --> tests/fail/callbacks_forwarded_views.dream:27:5
+  --> tests/fail/callbacks_forwarded_views.dream:38:5
    |
-25 |     let got = read_after(mut s) |mut v| { v = made }
+36 |     let got = read_after(mut s) |mut v| { v = made }
    |                                               ---- `got` points into `made` since here
-26 |     made.push('x')
+37 |     made.push('x')
    |     ---- `push` may change `made` here
-27 |     got.len
+38 |     got.len
    |     ^^^
    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
 
 error[E0502]: `s` points into memory that no longer exists
-  --> tests/fail/callbacks_forwarded_views.dream:37:5
+  --> tests/fail/callbacks_forwarded_views.dream:51:5
    |
-34 |         s.change() |mut v| { v = made }
+48 |         s.change() |mut v| { v = made }
    |                                  ---- `s` points into `made` since here
-35 |         n += 1
+49 |         n += 1
    |         ------ `made` ends with this block
-36 |     }
-37 |     s.value.len
+50 |     }
+51 |     s.value.len
    |     ^^^^^^^
    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0502]: `m` points into something that has changed
-  --> tests/fail/callbacks_forwarded_views.dream:44:5
+  --> tests/fail/callbacks_forwarded_views.dream:61:5
    |
-42 |     m.update(1, []) |mut v| { v.push(made) }
+59 |     m.update(1, []) |mut v| { v.push(made) }
    |                                      ---- `m` points into `made` since here
-43 |     made.push('x')
+60 |     made.push('x')
    |     ---- `push` may change `made` here
-44 |     m.get(1).unwrap().len
+61 |     m.get(1).unwrap().len
    |     ^
    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
 

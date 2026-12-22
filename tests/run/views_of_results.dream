@@ -1,6 +1,18 @@
-fn make() -> Vec<u32> needs Alloc { [1, 2, 3] }
-fn upper(s: str) -> str needs Alloc { s.to_upper() }
-fn main() needs Out, Alloc {
+fn make() -> Vec<u32>
+    needs Alloc
+{
+    [1, 2, 3]
+}
+
+fn upper(s: str) -> str
+    needs Alloc
+{
+    s.to_upper()
+}
+
+fn main()
+    needs Out, Alloc
+{
     let a: [u32] = make()
     let s: str = "abc".to_upper()
     Out.println("{a:?} {s} {upper("q")}")

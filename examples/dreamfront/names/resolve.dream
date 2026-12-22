@@ -1,9 +1,15 @@
 use arena.List
 use diag.{Diag, Report}
-use names.world.{BlockKey, DefId, Entry, MODULE, Miss, ModuleId, ScopeId, TYPE, VALUE, VARIANT, World, is_builtin_type, is_primitive}
+use names.world.{
+    BlockKey, DefId, Entry, MODULE, Miss, ModuleId, ScopeId, TYPE, VALUE, VARIANT, World,
+    is_builtin_type, is_primitive
+}
 use source.Span
 use symbol.{EMPTY, Names, OLD, PTR, RESULT, SELF_TYPE, SELF_VALUE, Symbol, UNDERSCORE}
-use syntax.ast.{Arg, Arm, Ast, BinaryOp, ExprId, Field, Function, GenericArg, Generics, ItemId, LoopSpec, Name, Param, Path, PatternId, Segment, Statement, TypeId, Variant}
+use syntax.ast.{
+    Arg, Arm, Ast, BinaryOp, ExprId, Field, Function, GenericArg, Generics, ItemId, LoopSpec, Name,
+    Param, Path, PatternId, Segment, Statement, TypeId, Variant
+}
 use syntax.parser.is_type_name
 
 struct Generic {
@@ -43,7 +49,20 @@ pub fn resolve(world: World, file: usize)
 {
     let module = world.homes[file]
     let tree = world.trees[file]
-    var r = Resolver { world, tree, file, module, scope: world.scope_of(module), locals: [], generics: [], unknown_types: Set.new(), has_self_type: false, plain: None, unsure: world.modules.at(module).open, bound_from: None }
+    var r = Resolver {
+        world,
+        tree,
+        file,
+        module,
+        scope: world.scope_of(module),
+        locals: [],
+        generics: [],
+        unknown_types: Set.new(),
+        has_self_type: false,
+        plain: None,
+        unsure: world.modules.at(module).open,
+        bound_from: None
+    }
     for id in tree.root { r.item(id) }
 }
 
@@ -147,7 +166,13 @@ impl Resolver {
                 Function(_) | Const { .. } => true
                 _ => false
             }
-            if counts && !seen.insert(m.name.symbol) { self.say(Diag.error(100, m.name.span, "`{self.text(m.name)}` is defined twice in this impl")) }
+            if counts && !seen.insert(m.name.symbol) {
+                self.say(Diag.error(
+                    100,
+                    m.name.span,
+                    "`{self.text(m.name)}` is defined twice in this impl"
+                ))
+            }
         }
     }
 
@@ -156,7 +181,13 @@ impl Resolver {
     {
         let own = self.tree.generic_params.of(g.params)
         for p in own {
-            if self.is_generic(p.name.symbol) { self.say(Diag.error(100, p.name.span, "generic parameter `{self.text(p.name)}` is declared twice")) }
+            if self.is_generic(p.name.symbol) {
+                self.say(Diag.error(
+                    100,
+                    p.name.span,
+                    "generic parameter `{self.text(p.name)}` is declared twice"
+                ))
+            }
             self.type_node(p.const_type)
             self.generics.push(Generic { name: p.name.symbol, is_const: p.const_type.is_some() })
         }
@@ -171,7 +202,13 @@ impl Resolver {
     {
         var seen: Set<Symbol> = Set.new()
         for v in all {
-            if !seen.insert(v.name.symbol) { self.say(Diag.error(100, v.name.span, "variant `{self.text(v.name)}` is defined twice")) }
+            if !seen.insert(v.name.symbol) {
+                self.say(Diag.error(
+                    100,
+                    v.name.span,
+                    "variant `{self.text(v.name)}` is defined twice"
+                ))
+            }
             self.fields(self.tree.fields.of(v.fields))
         }
     }
@@ -180,7 +217,13 @@ impl Resolver {
     {
         for i in 0..all.len {
             let f = all[i]
-            if all[..i].iter().any(|o| o.name.symbol == f.name.symbol) { self.say(Diag.error(100, f.name.span, "field `{self.text(f.name)}` is declared twice")) }
+            if all[..i].iter().any(|o| o.name.symbol == f.name.symbol) {
+                self.say(Diag.error(
+                    100,
+                    f.name.span,
+                    "field `{self.text(f.name)}` is declared twice"
+                ))
+            }
             self.type_node(f.declared)
             self.expr(f.default)
         }
@@ -190,7 +233,15 @@ impl Resolver {
     {
         for i in 0..all.len {
             let p = all[i]
-            if p.name.symbol != UNDERSCORE && all[..i].iter().any(|o| o.name.symbol == p.name.symbol) { self.say(Diag.error(100, p.name.span, "parameter `{self.text(p.name)}` is declared twice")) }
+            if p.name.symbol != UNDERSCORE &&
+                all[..i].iter().any(|o| o.name.symbol == p.name.symbol)
+            {
+                self.say(Diag.error(
+                    100,
+                    p.name.span,
+                    "parameter `{self.text(p.name)}` is declared twice"
+                ))
+            }
             self.type_node(p.declared)
             self.expr(p.default)
         }
@@ -313,7 +364,13 @@ impl Resolver {
     fn bind(mut self, name: Name, from: usize)
         needs Alloc, Names, Report
     {
-        if name.symbol != UNDERSCORE && self.locals[from..].contains(name.symbol) { self.say(Diag.error(100, name.span, "`{self.text(name)}` is bound twice in the same pattern or parameter list")) }
+        if name.symbol != UNDERSCORE && self.locals[from..].contains(name.symbol) {
+            self.say(Diag.error(
+                100,
+                name.span,
+                "`{self.text(name)}` is bound twice in the same pattern or parameter list"
+            ))
+        }
         self.locals.push(name.symbol)
     }
     fn pattern_part(mut self, id: PatternId)
@@ -443,7 +500,9 @@ impl Resolver {
         let e = self.tree.exprs.at(id)
         let mark = self.locals.len
         match e.kind {
-            Int { .. } | Float { .. } | Bool(_) | Char(_) | Byte(_) | Str(_) | Bytes(_) | Continue { .. } | Quote(_) | MacroCall { .. } => {}
+            Int { .. } | Float { .. } | Bool(_) | Char(_) | Byte(_) | Str(_) | Bytes(_) | Continue {
+                ..
+            } | Quote(_) | MacroCall { .. } => {}
             Interpolation(pieces) => {
                 for p in self.tree.pieces.of(pieces) {
                     if p is Value { value, .. } { self.expr(value) }
@@ -452,7 +511,8 @@ impl Resolver {
             Named(path) => {
                 self.value_path(path, false)
             }
-            Unary(_, a) | Paren(a) | Move(a) | Return(a) | Fail(a) | Yield(a) | Propagate(a) | ToResult(a) | Comptime(a) => self.expr(a)
+            Unary(_, a) | Paren(a) | Move(a) | Return(a) | Fail(a) | Yield(a) | Propagate(a) |
+                ToResult(a) | Comptime(a) => self.expr(a)
             Binary(op, a, b) => {
                 if op == And || op == Implies {
                     self.condition(id)
@@ -489,7 +549,11 @@ impl Resolver {
             }
             Call { callee, args } => {
                 var known = true
-                if self.tree.exprs.at(callee).kind is Named(path) { known = self.value_path(path, true) } else { self.expr(callee) }
+                if self.tree.exprs.at(callee).kind is Named(path) {
+                    known = self.value_path(path, true)
+                } else {
+                    self.expr(callee)
+                }
                 self.args(args, known)
             }
             Method { receiver, name, args, .. } => {
@@ -516,7 +580,9 @@ impl Resolver {
             Tuple(all) | Array(all) => self.exprs(all)
             Block { statements, tail } => {
                 let scope = self.scope
-                if self.world.blocks.get(BlockKey { file: self.file, block: id }) is Some(own) { self.scope = own }
+                if self.world.blocks.get(BlockKey { file: self.file, block: id }) is Some(own) {
+                    self.scope = own
+                }
                 for s in self.tree.statements.of(statements) { self.statement(s) }
                 self.expr(tail)
                 self.scope = scope
@@ -662,7 +728,11 @@ impl Resolver {
         if e.kind.is_none() || self.world.defs.at(e.kind).kind != Struct { return false }
         if !called && self.world.carries_data(e.kind) {
             let text = Names.text(self.world.defs.at(e.kind).name.symbol)
-            self.say(Diag.error(111, span, "`{text}` is a struct; build one with `{text} \{ .. \}`"))
+            self.say(Diag.error(
+                111,
+                span,
+                "`{text}` is a struct; build one with `{text} \{ .. \}`"
+            ))
         }
         true
     }
@@ -692,8 +762,14 @@ impl Resolver {
         needs Alloc, Names, Report
     {
         let name = s.name
-        if self.is_local(name.symbol) || name.symbol == UNDERSCORE || called && name.symbol == OLD { return true }
-        if is_type_name(name.symbol) && (self.world.variants.contains(name.symbol) || self.is_const_generic(name.symbol)) { return true }
+        if self.is_local(name.symbol) || name.symbol == UNDERSCORE || called && name.symbol == OLD {
+            return true
+        }
+        if is_type_name(name.symbol) &&
+            (self.world.variants.contains(name.symbol) || self.is_const_generic(name.symbol))
+        {
+            return true
+        }
         let e = self.world.lookup(self.scope, name.symbol, VALUE | VARIANT | TYPE)
         if self.is_value(e, name, span, called) {
             if e.value.is_some() { self.declared_args(e.value, s.args) }
@@ -705,7 +781,10 @@ impl Resolver {
                 self.say(Diag.error(204, name.span, "`{self.text(name)}` cannot be called"))
                 return false
             }
-        } else if self.is_generic(name.symbol) || is_primitive(name.symbol) || self.world.lookup(self.scope, name.symbol, TYPE | MODULE).has(TYPE | MODULE) {
+        } else if self.is_generic(name.symbol) ||
+            is_primitive(name.symbol) ||
+            self.world.lookup(self.scope, name.symbol, TYPE | MODULE).has(TYPE | MODULE)
+        {
             self.say(Diag.error(111, span, "`{self.text(name)}` is not a value"))
             return false
         }
@@ -718,10 +797,18 @@ impl Resolver {
         let Named(path) = self.tree.exprs.at(place).kind else { return None }
         let segments = self.tree.segments.of(path.segments)
         let name = segments[0].name
-        if segments.len > 1 || self.is_local(name.symbol) || [SELF_VALUE, UNDERSCORE].contains(name.symbol) || self.is_const_generic(name.symbol) { return None }
+        if segments.len > 1 ||
+            self.is_local(name.symbol) ||
+            [SELF_VALUE, UNDERSCORE].contains(name.symbol) ||
+            self.is_const_generic(name.symbol)
+        {
+            return None
+        }
         if is_type_name(name.symbol) && self.world.variants.contains(name.symbol) { return None }
         let e = self.world.lookup(self.scope, name.symbol, VALUE | VARIANT | TYPE)
-        let is_known = e.value.is_some() || e.variant.is_some() || e.kind.is_some() && self.world.defs.at(e.kind).kind == Struct
+        let is_known = e.value.is_some() ||
+            e.variant.is_some() ||
+            e.kind.is_some() && self.world.defs.at(e.kind).kind == Struct
         if is_known { None } else { Some(name) }
     }
     fn unknown_value(self, name: Name)

@@ -1,7 +1,10 @@
 use arena.List
 use source.{Source, Span}
 use symbol.{EMPTY, Names, Symbol}
-use syntax.ast.{Arg, Arm, Ast, Attribute, ExprId, ExprKind, Field, Function, GenericArg, Generics, ItemId, LoopSpec, Mode, Param, Path, PatternId, Statement, TypeId, UseTree}
+use syntax.ast.{
+    Arg, Arm, Ast, Attribute, ExprId, ExprKind, Field, Function, GenericArg, Generics, ItemId,
+    LoopSpec, Mode, Param, Path, PatternId, Statement, TypeId, UseTree
+}
 use syntax.token.{Token, TokenRange}
 
 pub fn write_escaped(mut out: String, text: str)
@@ -56,7 +59,12 @@ fn mode_text(mode: Mode) -> str {
 pub fn tree_lines(ast: Ast, file: Source) -> String
     needs Alloc, Names
 {
-    var tree = Tree { ast, base: file.base, out: String.with_capacity(ast.tokens.len * 32), depth: 0 }
+    var tree = Tree {
+        ast,
+        base: file.base,
+        out: String.with_capacity(ast.tokens.len * 32),
+        depth: 0
+    }
     for id in ast.root { tree.item(id) }
     tree.open("{ast.tokens.len} tokens, {ast.items.rows.len} items, {ast.statements.rows.len} statements, {ast.exprs.rows.len} expressions, {ast.patterns.rows.len} patterns, {ast.types.rows.len} types")
     move tree.out
@@ -192,7 +200,10 @@ impl Tree {
             if path.len > 0 { path.push('.') }
             path.push_str(Names.text(n.symbol))
         }
-        self.open_at(tree.alias.span, "use {path} as {Names.text(tree.alias.symbol)}{if tree.braced { " braced" } else { "" }}")
+        self.open_at(
+            tree.alias.span,
+            "use {path} as {Names.text(tree.alias.symbol)}{if tree.braced { " braced" } else { "" }}"
+        )
         for c in self.ast.uses.of(tree.children) { self.use_tree(c) }
         self.close()
     }
@@ -212,7 +223,13 @@ impl Tree {
                 Ghost => "ghost fn"
                 Macro => "macro"
             }
-            Struct { linear, tuple, .. } => if linear { "linear struct" } else if tuple { "tuple struct" } else { "struct" }
+            Struct { linear, tuple, .. } => if linear {
+                "linear struct"
+            } else if tuple {
+                "tuple struct"
+            } else {
+                "struct"
+            }
             Enum { .. } => "enum"
             Alias { .. } => "type"
             Const { .. } => "const"
@@ -224,7 +241,10 @@ impl Tree {
             Use(_) => "use"
             MacroCall { .. } => "macro call"
         }
-        self.open_at(item.span, "{if item.is_pub { "pub " } else { "" }}{word} {escaped(item.name.symbol)} [{item.tokens.start} {item.tokens.end}]")
+        self.open_at(
+            item.span,
+            "{if item.is_pub { "pub " } else { "" }}{word} {escaped(item.name.symbol)} [{item.tokens.start} {item.tokens.end}]"
+        )
         self.attributes(item.attributes)
         match item.kind {
             Function(f) => {
@@ -344,7 +364,8 @@ impl Tree {
             Sequence { .. } => "sequence".to_string()
             Named(path) => "path pattern {self.ast.path_text(path)}"
             TupleVariant { path, .. } => "variant pattern {self.ast.path_text(path)}"
-            Record { path, rest, .. } => "record pattern {self.ast.path_text(path)}{if rest { " .." } else { "" }}"
+            Record { path, rest, .. } =>
+                "record pattern {self.ast.path_text(path)}{if rest { " .." } else { "" }}"
             Either(_) => "or".to_string()
             MacroCall { .. } => "macro pattern".to_string()
         }
@@ -506,7 +527,8 @@ impl Tree {
             Comptime(_) => "comptime".to_string()
             Quote(tokens) => "quote [{tokens.start} {tokens.end}]"
             MacroCall { .. } => "macro".to_string()
-            Quantified { all, name, .. } => "{if all { "forall" } else { "exists" }} {Names.text(name.symbol)}"
+            Quantified { all, name, .. } =>
+                "{if all { "forall" } else { "exists" }} {Names.text(name.symbol)}"
         }
     }
     fn expr(mut self, id: ExprId)
@@ -521,7 +543,9 @@ impl Tree {
         needs Alloc, Names
     {
         match kind {
-            Int { .. } | Float { .. } | Bool(_) | Char(_) | Byte(_) | Str(_) | Bytes(_) | Continue { .. } | Quote(_) => {}
+            Int { .. } | Float { .. } | Bool(_) | Char(_) | Byte(_) | Str(_) | Bytes(_) | Continue {
+                ..
+            } | Quote(_) => {}
             Interpolation(list) => for p in self.ast.pieces.of(list) {
                 match p {
                     Text(s) => self.open("text {escaped(s)}")
@@ -533,12 +557,14 @@ impl Tree {
                 self.close()
             }
             Named(path) => self.path_args(path)
-            Unary(_, e) | Paren(e) | Move(e) | Propagate(e) | ToResult(e) | Comptime(e) | Member(e, _) | Fail(e) | Yield(e) => self.expr(e)
+            Unary(_, e) | Paren(e) | Move(e) | Propagate(e) | ToResult(e) | Comptime(e) |
+                Member(e, _) | Fail(e) | Yield(e) => self.expr(e)
             Return(e) | Break { value: e, .. } => if e.is_some() { self.expr(e) }
-            Binary(_, a, b) | Assign { place: a, value: b, .. } | Index(a, b) | Repeat(a, b) | OrElse { value: a, block: b } | Quantified { range: a, body: b, .. } => {
-                self.expr(a)
-                self.expr(b)
-            }
+            Binary(_, a, b) | Assign { place: a, value: b, .. } | Index(a, b) | Repeat(a, b) |
+                OrElse { value: a, block: b } | Quantified { range: a, body: b, .. } => {
+                    self.expr(a)
+                    self.expr(b)
+                }
             Cast(e, t) => {
                 self.expr(e)
                 self.type_node(t)
@@ -563,7 +589,10 @@ impl Tree {
             Struct { path, fields, base } => {
                 self.path_args(path)
                 for f in self.ast.field_values.of(fields) {
-                    self.open_at(f.name.span, "field {mode_text(f.mode)}{Names.text(f.name.symbol)}")
+                    self.open_at(
+                        f.name.span,
+                        "field {mode_text(f.mode)}{Names.text(f.name.symbol)}"
+                    )
                     self.expr(f.value)
                     self.close()
                 }

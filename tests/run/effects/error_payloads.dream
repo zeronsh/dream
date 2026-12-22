@@ -1,29 +1,63 @@
-enum A { X
-    Y(i32) }
+enum A {
+    X
+    Y(i32)
+}
+
 struct B { s: str, k: [i64; 4] }
 struct C
-fn a(n: i32) -> str fails A { if n == 0 { fail X }
+
+fn a(n: i32) -> str
+    fails A
+{
+    if n == 0 { fail X }
     if n == 1 { fail Y(11) }
-    "a" }
-fn b(n: i32) -> (i32, f64) fails A, B { let s = a(n)?
+    "a"
+}
+
+fn b(n: i32) -> (i32, f64)
+    fails A, B
+{
+    let s = a(n)?
     if n == 2 { fail B { s, k: [1, 2, 3, 4] } }
-    (n, 2.5) }
-fn c(n: i32) -> [i64; 3] fails A, B, C { let (x, y) = b(n)?
+    (n, 2.5)
+}
+
+fn c(n: i32) -> [i64; 3]
+    fails A, B, C
+{
+    let (x, y) = b(n)?
     if n == 3 { fail C }
-    [x as i64, y as i64, 9] }
-fn d(n: i32) -> i64 fails C, B { let v = c(n) catch { A.X => fail C
-    A.Y(q) => return q as i64
-    e @ B => fail e
-    C => [0, 0, 0] }
-    v[0] + v[1] + v[2] }
-fn main() needs Out {
+    [x as i64, y as i64, 9]
+}
+
+fn d(n: i32) -> i64
+    fails C, B
+{
+    let v = c(n) catch {
+        A.X => fail C
+        A.Y(q) => return q as i64
+        e @ B => fail e
+        C => [0, 0, 0]
+    }
+    v[0] + v[1] + v[2]
+}
+
+fn main()
+    needs Out
+{
     for n in 0..5 {
-        let t = c(n) catch { e @ A => match e { X => [-1, 0, 0]
-            Y(v) => [-2, v as i64, 0] }
+        let t = c(n) catch {
+            e @ A => match e {
+                X => [-1, 0, 0]
+                Y(v) => [-2, v as i64, 0]
+            }
             B { s, k } => [-3, k[3], s.len as i64]
-            C => [-4, 0, 0] }
-        let u = d(n) catch { C => -100
-            B { k, .. } => k[2] }
+            C => [-4, 0, 0]
+        }
+        let u = d(n) catch {
+            C => -100
+            B { k, .. } => k[2]
+        }
         Out.println("{t:?} {u}")
     }
 }

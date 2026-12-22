@@ -18,7 +18,13 @@ comptime fn unit_table() -> Vec<Unit>
     let prefixes = [("m", 0.001), ("", 1.0), ("k", 1000.0)]
     for (base, m, kg, s) in bases {
         for (prefix, factor) in prefixes {
-            out.push(Unit { name: "{prefix}{base}", meter: m, kilogram: kg, second: s, scale: if base == "g" { factor / 1000.0 } else { factor } })
+            out.push(Unit {
+                name: "{prefix}{base}",
+                meter: m,
+                kilogram: kg,
+                second: s,
+                scale: if base == "g" { factor / 1000.0 } else { factor }
+            })
         }
     }
     for (name, scale) in [("min", 60.0), ("h", 3600.0), ("d", 86400.0)] {
@@ -39,7 +45,9 @@ comptime fn conversions() -> [[f64; COUNT]; COUNT]
     for i in 0..COUNT {
         for j in 0..COUNT {
             let (a, b) = (units[i], units[j])
-            if a.meter == b.meter && a.kilogram == b.kilogram && a.second == b.second { out[i][j] = a.scale / b.scale }
+            if a.meter == b.meter && a.kilogram == b.kilogram && a.second == b.second {
+                out[i][j] = a.scale / b.scale
+            }
         }
     }
     out
@@ -60,7 +68,13 @@ fn main()
 {
     for u in UNITS { Out.print("{u.name} ") }
     Out.println("{COUNT}")
-    for (value, from, to) in [(90.0, "km/h", "m/s"), (2.5, "d", "h"), (3.0, "kg", "g"), (1.0, "m", "s"), (1.0, "N", "m")] {
+    for (value, from, to) in [
+        (90.0, "km/h", "m/s"),
+        (2.5, "d", "h"),
+        (3.0, "kg", "g"),
+        (1.0, "m", "s"),
+        (1.0, "N", "m")
+    ] {
         match convert(value, from, to) {
             Some(x) => Out.println("{value} {from} = {x:.3} {to}")
             None => Out.println("{from} is not {to}")

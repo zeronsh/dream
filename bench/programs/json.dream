@@ -50,9 +50,20 @@ fn accounts(count: usize) -> Vec<Account>
         for _ in 0..dice.roll(4) { tags.push(TAGS[dice.roll(6) as usize]) }
         let balance = dice.roll(1000000) as f64 / 100.0
         let number = dice.roll(300) as u32
-        let position = Position { x: dice.roll(36000) as f64 / 100.0 - 180.0, y: dice.roll(18000) as f64 / 100.0 - 90.0 }
+        let position = Position {
+            x: dice.roll(36000) as f64 / 100.0 - 180.0,
+            y: dice.roll(18000) as f64 / 100.0 - 90.0
+        }
         let home = Address { street: "Main Street", number, position }
-        list.push(Account { id: id as u64, name, email: "{name}{id}@example.com".to_string().leak(), active: dice.roll(2) == 1, balance, tags: move tags, home: move home })
+        list.push(Account {
+            id: id as u64,
+            name,
+            email: "{name}{id}@example.com".to_string().leak(),
+            active: dice.roll(2) == 1,
+            balance,
+            tags: move tags,
+            home: move home
+        })
     }
     list
 }

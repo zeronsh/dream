@@ -65,7 +65,17 @@ fn main()
         for b in 0..10u8 { Out.print("{pair(a, b)} ") }
         Out.println("")
     }
-    let steps = [Step.Move { by: 0, fast: true }, Step.Move { by: 15, fast: true }, Step.Move { by: 5, fast: true }, Step.Move { by: 5, fast: false }, Step.Move { by: -4, fast: true }, Step.Turn(90), Step.Turn(-7), Step.Turn(8), Step.Stop]
+    let steps = [
+        Step.Move { by: 0, fast: true },
+        Step.Move { by: 15, fast: true },
+        Step.Move { by: 5, fast: true },
+        Step.Move { by: 5, fast: false },
+        Step.Move { by: -4, fast: true },
+        Step.Turn(90),
+        Step.Turn(-7),
+        Step.Turn(8),
+        Step.Stop
+    ]
     for s in steps { Out.print("{step(s)} ") }
     Out.println("")
     for s in ["one", "two", "six"] {

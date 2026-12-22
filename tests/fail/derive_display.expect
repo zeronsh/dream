@@ -5,9 +5,9 @@ error[E0311]: say how `Pair` is shown with `@display("..")`
   |        ^^^^
 
 error[E0311]: expected `@display("..")`
- --> tests/fail/derive_display.dream:8:6
+ --> tests/fail/derive_display.dream:9:6
   |
-8 |     @display(3)
+9 |     @display(3) Key(u32)
   |      ^^^^^^^
 
 2 errors; `dream explain E0311` tells more

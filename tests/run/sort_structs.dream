@@ -1,8 +1,11 @@
 @derive(Debug, Clone, Eq, Ord)
 struct K { a: u32, p: Vec<u32>, n: String }
-fn main() needs Out, Alloc {
- var v: Vec<K> = []
- for i in 0..5u32 { v.push(K { a: 5 - i, p: [i], n: "x" }) }
- v.sort()
- Out.println("{v:?}") 
- }
+
+fn main()
+    needs Out, Alloc
+{
+    var v: Vec<K> = []
+    for i in 0..5u32 { v.push(K { a: 5 - i, p: [i], n: "x" }) }
+    v.sort()
+    Out.println("{v:?}")
+}

@@ -57,8 +57,12 @@ macro perfect_map(input: Tokens) -> Code
     var values: Vec<Code> = []
     while !body.is_empty() {
         let Some(key) = body.next() else { break }
-        if key.kind != TokenKind.Str { fail MacroError { msg: "keys are string literals", span: key.span } }
-        if keys.contains(key.text) { fail MacroError { msg: "the key {key.raw} is there twice", span: key.span } }
+        if key.kind != TokenKind.Str {
+            fail MacroError { msg: "keys are string literals", span: key.span }
+        }
+        if keys.contains(key.text) {
+            fail MacroError { msg: "the key {key.raw} is there twice", span: key.span }
+        }
         keys.push(key.text)
         body.expect("=>")?
         values.push(body.expr()?)
@@ -94,7 +98,9 @@ fn main()
     needs Out
 {
     var sum = 0
-    for word in "break case catch class const continue debugger default delete do else export extends finally for function if import in instanceof new return super switch this throw try typeof var void while with".split(' ') {
+    for word in "break case catch class const continue debugger default delete do else export extends finally for function if import in instanceof new return super switch this throw try typeof var void while with".split(
+        ' '
+    ) {
         sum += Keywords.get(word) else { 1000 }
     }
     Out.println("{sum} {Keywords.get("while"):?} {Keywords.get("with"):?} {Keywords.get("whale"):?} {Keywords.get(""):?}")

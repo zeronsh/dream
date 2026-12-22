@@ -13,8 +13,25 @@ struct Format {
     tie_high: i64
 }
 
-const DOUBLE: Format = Format { mantissa_bits: 52, bias: 1075, infinite: 2047, lowest: -342, highest: 308, tie_low: -4, tie_high: 23 }
-const SINGLE: Format = Format { mantissa_bits: 23, bias: 150, infinite: 255, lowest: -65, highest: 38, tie_low: -17, tie_high: 10 }
+const DOUBLE: Format = Format {
+    mantissa_bits: 52,
+    bias: 1075,
+    infinite: 2047,
+    lowest: -342,
+    highest: 308,
+    tie_low: -4,
+    tie_high: 23
+}
+
+const SINGLE: Format = Format {
+    mantissa_bits: 23,
+    bias: 150,
+    infinite: 255,
+    lowest: -65,
+    highest: 38,
+    tie_low: -17,
+    tie_high: 10
+}
 
 struct Decimal {
     digits: u64
@@ -369,14 +386,20 @@ fn write_scientific_exact(mut out: Fmt, c: u64, q: i32, precision: usize) {
         text.add(n).store(b)
         n += 1
     }
-    var exponent = if first < whole { (whole - first) as i32 - 1 } else { whole as i32 - first as i32 }
+    var exponent = if first < whole {
+        (whole - first) as i32 - 1
+    } else {
+        whole as i32 - first as i32
+    }
     let keep = precision + 1
     if n > keep {
         let next = text.add(keep).load()
         var sticky = false
         for i in keep + 1..n { sticky = sticky || text.add(i).load() != b'0' }
         out.advance_to(text.add(keep))
-        if next > b'5' || next == b'5' && (sticky || text.add(keep - 1).load() & 1 == 1) { round_text_up(mut out, start) }
+        if next > b'5' || next == b'5' && (sticky || text.add(keep - 1).load() & 1 == 1) {
+            round_text_up(mut out, start)
+        }
         if out.mark() - start > keep {
             exponent += 1
             out.advance_to(text.add(keep))
@@ -393,7 +416,14 @@ fn write_scientific_exact(mut out: Fmt, c: u64, q: i32, precision: usize) {
     write_exponent(mut out, exponent)
 }
 
-fn write_float(mut out: Fmt, negative: bool, fraction: u64, exponent: i32, format: Format, whole: bool) {
+fn write_float(
+    mut out: Fmt,
+    negative: bool,
+    fraction: u64,
+    exponent: i32,
+    format: Format,
+    whole: bool
+) {
     if exponent == format.infinite {
         if fraction != 0 {
             out.write("nan")
@@ -410,7 +440,14 @@ fn write_float(mut out: Fmt, negative: bool, fraction: u64, exponent: i32, forma
     write_shortest(mut out, shortest(fraction, exponent, format), whole)
 }
 
-fn write_float_with(mut out: Fmt, negative: bool, fraction: u64, exponent: i32, format: Format, spec: Spec) {
+fn write_float_with(
+    mut out: Fmt,
+    negative: bool,
+    fraction: u64,
+    exponent: i32,
+    format: Format,
+    spec: Spec
+) {
     let start = out.mark()
     let scientific = spec.kind() == b'e'
     if spec.plus() && !negative { out.byte(b'+') }
@@ -432,7 +469,12 @@ fn write_float_with(mut out: Fmt, negative: bool, fraction: u64, exponent: i32, 
     }
     if spec.zero() && exponent != format.infinite {
         let first = int_to_ptr<u8>(start).load()
-        zero_fill(mut out, start, if first == b'-' || first == b'+' { start + 1 } else { start }, spec.width())
+        zero_fill(
+            mut out,
+            start,
+            if first == b'-' || first == b'+' { start + 1 } else { start },
+            spec.width()
+        )
     } else {
         out.pad(start, spec, Right)
     }
@@ -441,36 +483,78 @@ fn write_float_with(mut out: Fmt, negative: bool, fraction: u64, exponent: i32, 
 impl Display for f64 {
     fn fmt(self, mut out: Fmt) {
         let b = self.to_bits()
-        write_float(mut out, b >> 63 == 1, b & 0xf_ffff_ffff_ffff, (b >> 52 & 2047) as i32, DOUBLE, false)
+        write_float(
+            mut out,
+            b >> 63 == 1,
+            b & 0xf_ffff_ffff_ffff,
+            (b >> 52 & 2047) as i32,
+            DOUBLE,
+            false
+        )
     }
     fn fmt_with(self, mut out: Fmt, spec: Spec) {
         let b = self.to_bits()
-        write_float_with(mut out, b >> 63 == 1, b & 0xf_ffff_ffff_ffff, (b >> 52 & 2047) as i32, DOUBLE, spec)
+        write_float_with(
+            mut out,
+            b >> 63 == 1,
+            b & 0xf_ffff_ffff_ffff,
+            (b >> 52 & 2047) as i32,
+            DOUBLE,
+            spec
+        )
     }
 }
 
 impl Debug for f64 {
     fn debug(self, mut out: Fmt) {
         let b = self.to_bits()
-        write_float(mut out, b >> 63 == 1, b & 0xf_ffff_ffff_ffff, (b >> 52 & 2047) as i32, DOUBLE, true)
+        write_float(
+            mut out,
+            b >> 63 == 1,
+            b & 0xf_ffff_ffff_ffff,
+            (b >> 52 & 2047) as i32,
+            DOUBLE,
+            true
+        )
     }
 }
 
 impl Display for f32 {
     fn fmt(self, mut out: Fmt) {
         let b = self.to_bits()
-        write_float(mut out, b >> 31 == 1, (b & 0x7f_ffff) as u64, (b >> 23 & 255) as i32, SINGLE, false)
+        write_float(
+            mut out,
+            b >> 31 == 1,
+            (b & 0x7f_ffff) as u64,
+            (b >> 23 & 255) as i32,
+            SINGLE,
+            false
+        )
     }
     fn fmt_with(self, mut out: Fmt, spec: Spec) {
         let b = self.to_bits()
-        write_float_with(mut out, b >> 31 == 1, (b & 0x7f_ffff) as u64, (b >> 23 & 255) as i32, SINGLE, spec)
+        write_float_with(
+            mut out,
+            b >> 31 == 1,
+            (b & 0x7f_ffff) as u64,
+            (b >> 23 & 255) as i32,
+            SINGLE,
+            spec
+        )
     }
 }
 
 impl Debug for f32 {
     fn debug(self, mut out: Fmt) {
         let b = self.to_bits()
-        write_float(mut out, b >> 31 == 1, (b & 0x7f_ffff) as u64, (b >> 23 & 255) as i32, SINGLE, true)
+        write_float(
+            mut out,
+            b >> 31 == 1,
+            (b & 0x7f_ffff) as u64,
+            (b >> 23 & 255) as i32,
+            SINGLE,
+            true
+        )
     }
 }
 
@@ -504,15 +588,21 @@ fn nearest(digits: u64, q: i64, format: Format) -> Binary {
     let upper = (high >> 63) as u32
     let shift = upper + 61 - bits
     var m = high >> shift
-    var exponent = (217706 * power >> 16) + 63 + upper as i32 - zeros as i32 + (format.bias - bits as i32)
+    var exponent =
+        (217706 * power >> 16) + 63 + upper as i32 - zeros as i32 + (format.bias - bits as i32)
     if exponent <= 0 {
         if exponent < -62 { return Binary { fraction: 0, exponent: 0 } }
         m >>= (1 - exponent) as u32
         m = (m + (m & 1)) >> 1
         let normal = m >= 1 << bits
-        return Binary { fraction: if normal { m - (1 << bits) } else { m }, exponent: normal as i32 }
+        return Binary {
+            fraction: if normal { m - (1 << bits) } else { m },
+            exponent: normal as i32
+        }
     }
-    if low <= 1 && q >= format.tie_low && q <= format.tie_high && m & 3 == 1 && m << shift == high { m -= 1 }
+    if low <= 1 && q >= format.tie_low && q <= format.tie_high && m & 3 == 1 && m << shift == high {
+        m -= 1
+    }
     m = (m + (m & 1)) >> 1
     if m >= 2 << bits {
         m = 1 << bits
@@ -644,12 +734,19 @@ fn assemble(b: [u8], n: Number, format: Format) -> u64 {
     if exact(b, n, low, format) { low.bits(format) + 1 } else { low.bits(format) }
 }
 
-const EXACT_POWERS: [f64; 23] = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22]
+const EXACT_POWERS: [f64; 23] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+    1e17, 1e18, 1e19, 1e20, 1e21, 1e22
+]
 
 fn to_double(b: [u8], n: Number) -> f64 {
     if !n.truncated && n.digits <= 1 << 53 && n.exponent >= -22 && n.exponent <= 22 {
         let x = n.digits as f64
-        let y = if n.exponent < 0 { x / EXACT_POWERS[-n.exponent as usize] } else { x * EXACT_POWERS[n.exponent as usize] }
+        let y = if n.exponent < 0 {
+            x / EXACT_POWERS[-n.exponent as usize]
+        } else {
+            x * EXACT_POWERS[n.exponent as usize]
+        }
         return if n.negative { -y } else { y }
     }
     f64.from_bits(assemble(b, n, DOUBLE) | n.negative as u64 << 63)
@@ -663,7 +760,9 @@ pub fn parse_f64_prefix(b: [u8], from: usize) -> Option<(f64, usize)> {
 fn special(text: str) -> Option<f64> {
     let negative = text.starts_with('-')
     let name = if negative || text.starts_with('+') { text[1..] } else { text }
-    if name.eq_ignore_case("inf") || name.eq_ignore_case("infinity") { return Some(if negative { -f64.INFINITY } else { f64.INFINITY }) }
+    if name.eq_ignore_case("inf") || name.eq_ignore_case("infinity") {
+        return Some(if negative { -f64.INFINITY } else { f64.INFINITY })
+    }
     if name.eq_ignore_case("nan") { return Some(f64.NAN) }
     None
 }
@@ -707,41 +806,69 @@ fn remainder(x: f64, y: f64) -> f64 {
     }
     if rest == 0 { return f64.from_bits(sign) }
     let shift = (rest.leading_zeros() - 11) as u64
-    let bits = if shift < low { rest << shift & MANTISSA | (low - shift) << 52 } else { rest << low - 1 }
+    let bits = if shift < low {
+        rest << shift & MANTISSA | (low - shift) << 52
+    } else {
+        rest << low - 1
+    }
     f64.from_bits(sign | bits)
 }
 
 test "remainders" {
-    expect 7.5 % 2.0 == 1.5 && -7.5 % 2.0 == -1.5 && 7.5 % -2.0 == 1.5 && 1.0 % 0.1 == 0.09999999999999995
-    expect 1e300 % 7.0 == 1.0 && 5.0 % f64.INFINITY == 5.0 && (1.0 % 0.0).is_nan() && (f64.INFINITY % 2.0).is_nan()
+    expect 7.5 % 2.0 == 1.5 &&
+        -7.5 % 2.0 == -1.5 &&
+        7.5 % -2.0 == 1.5 &&
+        1.0 % 0.1 == 0.09999999999999995
+    expect 1e300 % 7.0 == 1.0 &&
+        5.0 % f64.INFINITY == 5.0 &&
+        (1.0 % 0.0).is_nan() &&
+        (f64.INFINITY % 2.0).is_nan()
     expect 1e-310 % 3e-320 == 4.125e-321 && 1.0 % 5e-324 == 0.0 && 5.5f32 % 1.25 == 0.5f32
-    expect (-4.0 % 2.0).to_bits() == 1 << 63 && 2.5e-308 % 2.2250738585072014e-308 == 2.749261414927984e-309
+    expect (-4.0 % 2.0).to_bits() == 1 << 63 &&
+        2.5e-308 % 2.2250738585072014e-308 == 2.749261414927984e-309
 }
 
 test "shortest floats" {
-    expect "{0.1} {0.3} {1.0} {1.5} {100.0} {1e17} {1e16}" == "0.1 0.3 1 1.5 100 1e17 10000000000000000"
-    expect "{123456789012345680.0} {1e-5} {0.00012} {1e-7} {-2.5e-300}" == "1.2345678901234568e17 0.00001 0.00012 1e-7 -2.5e-300"
-    expect "{5e-324} {1.7976931348623157e308} {2.2250738585072014e-308} {9007199254740993.0}" == "5e-324 1.7976931348623157e308 2.2250738585072014e-308 9007199254740992"
-    expect "{3.141592653589793} {0.1f32} {16777216f32} {3.4028235e38f32} {1e-45f32}" == "3.141592653589793 0.1 16777216 3.4028235e38 1e-45"
-    expect "{f64.INFINITY} {-f64.INFINITY} {f64.NAN} {-0.0} {1.0:?} {0.0:?} {1.5:?}" == "inf -inf nan -0 1.0 0.0 1.5"
+    expect "{0.1} {0.3} {1.0} {1.5} {100.0} {1e17} {1e16}" ==
+        "0.1 0.3 1 1.5 100 1e17 10000000000000000"
+    expect "{123456789012345680.0} {1e-5} {0.00012} {1e-7} {-2.5e-300}" ==
+        "1.2345678901234568e17 0.00001 0.00012 1e-7 -2.5e-300"
+    expect "{5e-324} {1.7976931348623157e308} {2.2250738585072014e-308} {9007199254740993.0}" ==
+        "5e-324 1.7976931348623157e308 2.2250738585072014e-308 9007199254740992"
+    expect "{3.141592653589793} {0.1f32} {16777216f32} {3.4028235e38f32} {1e-45f32}" ==
+        "3.141592653589793 0.1 16777216 3.4028235e38 1e-45"
+    expect "{f64.INFINITY} {-f64.INFINITY} {f64.NAN} {-0.0} {1.0:?} {0.0:?} {1.5:?}" ==
+        "inf -inf nan -0 1.0 0.0 1.5"
 }
 
 test "fixed precision" {
-    expect "{0.5:.0} {1.5:.0} {2.5:.0} {0.125:.2} {0.375:.2} {1.005:.2} {2.675:.2}" == "0 2 2 0.12 0.38 1.00 2.67"
-    expect "{1e22:.1} {1e23:.0} {123.456:.1} {9.995:.2} {0.9999:.3} {1e-10:.5} {99.99:.1}" == "10000000000000000000000.0 99999999999999991611392 123.5 9.99 1.000 0.00000 100.0"
+    expect "{0.5:.0} {1.5:.0} {2.5:.0} {0.125:.2} {0.375:.2} {1.005:.2} {2.675:.2}" ==
+        "0 2 2 0.12 0.38 1.00 2.67"
+    expect "{1e22:.1} {1e23:.0} {123.456:.1} {9.995:.2} {0.9999:.3} {1e-10:.5} {99.99:.1}" ==
+        "10000000000000000000000.0 99999999999999991611392 123.5 9.99 1.000 0.00000 100.0"
     expect "{0.1:.25} {5e-324:.3}" == "0.1000000000000000055511151 0.000"
-    expect "[{3.14159:8.3}] [{-3.14159:08.2}] [{2.5:<6}] [{2.0:+.1}]" == "[   3.142] [-0003.14] [2.5   ] [+2.0]"
+    expect "[{3.14159:8.3}] [{-3.14159:08.2}] [{2.5:<6}] [{2.0:+.1}]" ==
+        "[   3.142] [-0003.14] [2.5   ] [+2.0]"
 }
 
 test "scientific" {
-    expect "{1234.5:.2e} {0.00098765:.3e} {9.9999:.2e} {1e100:.5e} {5e-324:.3e}" == "1.23e3 9.877e-4 1.00e1 1.00000e100 4.941e-324"
+    expect "{1234.5:.2e} {0.00098765:.3e} {9.9999:.2e} {1e100:.5e} {5e-324:.3e}" ==
+        "1.23e3 9.877e-4 1.00e1 1.00000e100 4.941e-324"
     expect "{1234.5:e} {0.0:e} {0.5:.0e} {2.5:.0e}" == "1.2345e3 0e0 5e-1 2e0"
 }
 
 test "parsing floats" {
-    expect "1.5".to_f64() == Some(1.5) && "-0.25e2".to_f64() == Some(-25.0) && ".5".to_f64() == Some(0.5) && "3.".to_f64() == Some(3.0)
-    expect "".to_f64() == None && ".".to_f64() == None && "1x".to_f64() == None && "1e".to_f64() == None
-    expect "1e400".to_f64() == Some(f64.INFINITY) && "1e-400".to_f64() == Some(0.0) && "-inf".to_f64() == Some(-f64.INFINITY)
+    expect "1.5".to_f64() == Some(1.5) &&
+        "-0.25e2".to_f64() == Some(-25.0) &&
+        ".5".to_f64() == Some(0.5) &&
+        "3.".to_f64() == Some(3.0)
+    expect "".to_f64() == None &&
+        ".".to_f64() == None &&
+        "1x".to_f64() == None &&
+        "1e".to_f64() == None
+    expect "1e400".to_f64() == Some(f64.INFINITY) &&
+        "1e-400".to_f64() == Some(0.0) &&
+        "-inf".to_f64() == Some(-f64.INFINITY)
     expect "9007199254740993".to_f64() == Some(9007199254740992.0)
     expect "9007199254740993.00000000000000000000001".to_f64() == Some(9007199254740994.0)
     expect "2.2250738585072011e-308".to_f64().unwrap().to_bits() == 0xf_ffff_ffff_ffff

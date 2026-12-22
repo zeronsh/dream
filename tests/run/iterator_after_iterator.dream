@@ -8,8 +8,9 @@ fn walk(d: i64, k: i64) -> Iter<i64> {
         n -= 1
         let at = stack[n]
         let l = level[n]
-        if l <= 0 { yield if l == 0 { at } else { -l } }
-        else {
+        if l <= 0 {
+            yield if l == 0 { at } else { -l }
+        } else {
             if n + 3 > 16 { return }
             stack[n] = at *% 2 +% 1
             level[n] = l - 1
@@ -20,6 +21,7 @@ fn walk(d: i64, k: i64) -> Iter<i64> {
         }
     }
 }
+
 fn sums(move it: Iter<i64>) -> Iter<i64> {
     var s = 0
     var n = 0
@@ -30,11 +32,14 @@ fn sums(move it: Iter<i64>) -> Iter<i64> {
     }
     yield n
 }
+
 @noinline
 fn joined(xs: [i64], k: i64) -> i64 {
     let counted = ((-1)..4i64).iter().enumerate().map(|p| p.1 ^ p.0 as i64)
-    sums(walk(3, k).chain(move counted.chain(xs.rev())).map(|x| x *% 2 +% k)).fold(7, |a, x| (a ^ x) *% 31)
+    sums(walk(3, k).chain(move counted.chain(xs.rev())).map(|x| x *% 2 +% k))
+        .fold(7, |a, x| (a ^ x) *% 31)
 }
+
 fn main()
     needs Out
 {

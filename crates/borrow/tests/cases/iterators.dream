@@ -2,6 +2,7 @@ struct Tokens {
     text: str
     at: usize
 }
+
 impl Iter<str> for Tokens {
     fn next(mut self) -> str? {
         if self.at >= self.text.len { return None }
@@ -10,17 +11,21 @@ impl Iter<str> for Tokens {
         Some(self.text[from..self.at])
     }
 }
+
 fn numbers(n: u32) -> Iter<u32> {
     for i in 0..n { yield i }
 }
+
 fn from_own_buffer() -> Iter<u32> {
     let xs = [1u32, 2, 3]
     let s: [u32] = xs
     for x in s { yield x }
 }
+
 fn items(v: Vec<String>) -> Iter<str> {
     for s in v { yield s.as_str() }
 }
+
 fn drain(move it: Iter<u32>) -> usize {
     var n = 0usize
     for x in move it { n += 1 }
@@ -32,12 +37,14 @@ fn e0510_pinned_moves_after_start() -> usize {
     let a = it.next()
     drain(move it)
 }
+
 fn e0510_pinned_swapped_after_start() {
     var a = from_own_buffer()
     var b = from_own_buffer()
     let x = a.next()
     swap(mut a, mut b)
 }
+
 fn e0502_source_changes(mut v: Vec<String>) -> usize
     needs Alloc
 {
@@ -46,11 +53,13 @@ fn e0502_source_changes(mut v: Vec<String>) -> usize
     v.push("x".to_string())
     it.count()
 }
+
 fn e0502_item_outlives_source(mut v: Vec<String>) -> usize {
     let first = items(v).next() else { return 0 }
     v.clear()
     first.len
 }
+
 fn e0502_user_iterator(mut a: String) -> usize
     needs Alloc
 {
@@ -65,28 +74,35 @@ fn plain_generator_moves() -> usize {
     let a = it.next()
     drain(move it)
 }
+
 fn pinned_moves_before_start() -> usize {
     let it = from_own_buffer()
     drain(move it)
 }
+
 fn item_outlives_iterator(v: Vec<String>) -> str {
     var it = items(v)
     let a = it.next() else { return "" }
     let b = it.next() else { return a }
     if a.len > b.len { a } else { b }
 }
+
 fn item_outlives_user_iterator(s: str) -> str {
     var t = Tokens { text: s, at: 0 }
     t.next() else { "" }
 }
+
 fn adapters(v: Vec<String>) -> usize {
     items(v).filter(|s| s.len > 1).map(|s| s.len).sum()
 }
+
 fn ranges_in_closures() -> usize {
     (0..3u32).iter().flat_map(|n| (0..n).iter()).count()
 }
+
 fn evens(xs: [i32]) -> Iter<i32> { xs.iter().filter(|x| x % 2 == 0).map(|x| x * 10) }
 fn sum_of_evens(xs: Vec<i32>) -> i32 { evens(xs).sum() }
+
 fn e0502_source_of_adapters_changes(mut v: Vec<i32>) -> usize
     needs Alloc
 {
@@ -94,27 +110,32 @@ fn e0502_source_of_adapters_changes(mut v: Vec<i32>) -> usize
     v.push(1)
     it.count()
 }
+
 fn slices_of_a_captured_view(text: str) -> Vec<str>
     needs Alloc
 {
     (0..text.len).iter().map(|i| text[i..]).collect()
 }
+
 fn e0504_slices_of_a_captured_owner(n: usize) -> Vec<str>
     needs Alloc
 {
     let text = "ab".to_string()
     (0..n).iter().map(|i| text[i..]).collect()
 }
+
 fn e0504_views_of_captured_views() -> Vec<[str]>
     needs Alloc
 {
     let words = ["a", "b"]
     (0..2usize).iter().map(|i| words[i..]).collect()
 }
+
 fn from_a_callback(text: str) -> str {
     let pick = |i: usize| text[i..]
     pick(1)
 }
+
 fn e0504_iterators_over_a_captured_owner(n: usize) -> Vec<str>
     needs Alloc
 {
@@ -127,16 +148,19 @@ fn e0504_iterators_over_a_captured_owner(n: usize) -> Vec<str>
 }
 
 struct Tally { text: str, count: u32 }
+
 fn collected_pieces(text: str) -> Vec<str>
     needs Alloc
 {
     text.words().collect()
 }
+
 fn collected_structs(text: str) -> Vec<Tally>
     needs Alloc
 {
     text.words().map(|text| Tally { text, count: 1 }).collect()
 }
+
 fn copied_keys_outlive_the_map(text: str) -> Vec<str>
     needs Alloc
 {
@@ -144,6 +168,7 @@ fn copied_keys_outlive_the_map(text: str) -> Vec<str>
     for word in text.words() { counts.insert(word, 0) }
     counts.keys().collect()
 }
+
 fn copied_entries_outlive_the_map(text: str) -> Vec<Tally>
     needs Alloc
 {
@@ -151,6 +176,7 @@ fn copied_entries_outlive_the_map(text: str) -> Vec<Tally>
     for word in text.words() { counts.update(word, 0) |mut n| { n += 1 } }
     counts.iter().map(|(text, count)| Tally { text, count }).collect()
 }
+
 fn e0504_viewed_keys_die_with_the_map(text: str) -> Vec<str>
     needs Alloc
 {
@@ -158,12 +184,14 @@ fn e0504_viewed_keys_die_with_the_map(text: str) -> Vec<str>
     for word in text.words() { counts.insert(word.to_string(), 0) }
     counts.keys().map(|k| k.as_str()).collect()
 }
+
 fn e0504_collected_pieces_of_a_local(text: str) -> Vec<str>
     needs Alloc
 {
     let copy = text.to_string()
     copy.words().collect()
 }
+
 fn e0502_copied_key_of_a_changed_source(mut text: String) -> usize
     needs Alloc
 {
@@ -173,6 +201,7 @@ fn e0502_copied_key_of_a_changed_source(mut text: String) -> usize
     text.clear()
     keys[0].len
 }
+
 fn e0503_pieces_of_an_arena(text: str) -> usize
     needs Alloc
 {
@@ -185,6 +214,7 @@ fn e0503_pieces_of_an_arena(text: str) -> usize
 }
 
 struct Heap<T> { items: Vec<T> }
+
 impl<T> Heap<T> {
     fn iter(self) -> Iter<view T> { for x in self.items { yield x } }
     fn into_iter(move self) -> Iter<T> {
@@ -192,6 +222,7 @@ impl<T> Heap<T> {
         while all.items.pop() is Some(x) { yield x }
     }
 }
+
 impl Heap<(u32, usize)> {
     fn collected_copies_do_not_come_from_the_list(self) -> Vec<(u32, usize)>
         needs Alloc
@@ -199,6 +230,7 @@ impl Heap<(u32, usize)> {
         self.iter().collect()
     }
 }
+
 impl Heap<String> {
     fn collected_lengths(self) -> Vec<usize>
         needs Alloc
@@ -212,6 +244,7 @@ impl Heap<String> {
         copy.iter().map(|s| s.as_str()).collect()
     }
 }
+
 fn e0503_collected_buffers_of_an_arena() -> usize
     needs Alloc
 {

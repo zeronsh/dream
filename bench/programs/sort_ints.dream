@@ -23,7 +23,9 @@ fn main(args: [str])
     var narrow: Vec<i64> = []
     for _ in 0..count { narrow.push((dice.next() % 1000000) as i64) }
     var nearly: Vec<i64> = []
-    for i in 0..count { nearly.push(if i % 100 == 0 { (dice.next() % 1000000) as i64 } else { i as i64 }) }
+    for i in 0..count {
+        nearly.push(if i % 100 == 0 { (dice.next() % 1000000) as i64 } else { i as i64 })
+    }
     sort(mut wide)
     sort(mut narrow)
     sort(mut nearly)

@@ -75,13 +75,31 @@ fn main(args: [str])
     var d = make(n)
     var acc = 0u64
     match args[1] {
-        "lengths_aos" => for r in 0..reps { lengths_aos(d.points[..n], mut d.f3[..n]); touch(mut d, r) }
-        "lengths_soa" => for r in 0..reps { lengths_soa(d.f1[..n], d.f2[..n], mut d.f3[..n]); touch(mut d, r) }
-        "advance_aos" => for r in 0..reps { advance_aos(mut d.particles[..n], 0.01); touch(mut d, r) }
-        "advance_soa" => for r in 0..reps { advance_soa(mut d.d3[..n], d.d1[..n], 0.01); touch(mut d, r) }
+        "lengths_aos" => for r in 0..reps {
+            lengths_aos(d.points[..n], mut d.f3[..n])
+            touch(mut d, r)
+        }
+        "lengths_soa" => for r in 0..reps {
+            lengths_soa(d.f1[..n], d.f2[..n], mut d.f3[..n])
+            touch(mut d, r)
+        }
+        "advance_aos" => for r in 0..reps {
+            advance_aos(mut d.particles[..n], 0.01)
+            touch(mut d, r)
+        }
+        "advance_soa" => for r in 0..reps {
+            advance_soa(mut d.d3[..n], d.d1[..n], 0.01)
+            touch(mut d, r)
+        }
         "scale_mass" => for r in 0..reps { scale_mass(mut d.points[..n], 1.0001); touch(mut d, r) }
-        "complex_mul" => for r in 0..reps { complex_mul(d.f1[..n], d.f2[..n], mut d.f3[..n]); touch(mut d, r) }
-        "center_of_mass" => for r in 0..reps { acc = mix(acc, center_of_mass(d.points[..n]).to_bits()); touch(mut d, r) }
+        "complex_mul" => for r in 0..reps {
+            complex_mul(d.f1[..n], d.f2[..n], mut d.f3[..n])
+            touch(mut d, r)
+        }
+        "center_of_mass" => for r in 0..reps {
+            acc = mix(acc, center_of_mass(d.points[..n]).to_bits())
+            touch(mut d, r)
+        }
         "split_pairs" => for r in 0..reps { split_pairs(d.i1[..n], mut d.i3[..n]); touch(mut d, r) }
         "none" => for r in 0..reps { touch(mut d, r) }
         _ => {}

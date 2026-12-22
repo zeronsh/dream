@@ -7,6 +7,7 @@ fn both(f: fn(), g: fn())
     f()
     g()
 }
+
 fn thrice(f: fn(u32)) { for i in 0..3u32 { f(i) } }
 fn kept(f: move fn(u32) -> u32) -> u32 { f(1) }
 

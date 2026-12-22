@@ -140,18 +140,16 @@ const KEYWORDS: [Kind; 50] = [
 
 const TEXTS: [str; 125] = [
     "as", "assert", "assume", "break", "catch", "comptime", "const", "continue", "defer", "else",
-    "ensures", "enum", "fail", "fails", "false", "fn", "for", "ghost", "if", "impl",
-    "implies", "in", "invariant", "is", "let", "loop", "match", "move", "mut", "needs",
-    "provide", "pub", "quote", "requires", "return", "service", "struct", "trait", "true", "try",
-    "type", "use", "var", "where", "while", "yield", "forall", "exists", "decreases", "macro",
-    "identifier", "integer", "float", "string", "string", "string", "string", "format spec", "byte string", "character",
-    "byte", "label", "(", ")", "[", "]", "\{", "\}", ",", ";",
-    ":", ".", "..", "..=", "?", "->", "=>", "@", "$", "#",
-    "~", "!", "=", "==", "!=", "<", "<=", ">", ">=", "<<",
-    ">>", "<<%", ">>%", "+", "-", "*", "/", "%", "+%", "-%",
-    "*%", "+|", "-|", "&", "|", "^", "&&", "||", "+=", "-=",
-    "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "+%=", "-%=",
-    "*%=", "+|=", "-|=", "unknown character", "end of file"
+    "ensures", "enum", "fail", "fails", "false", "fn", "for", "ghost", "if", "impl", "implies",
+    "in", "invariant", "is", "let", "loop", "match", "move", "mut", "needs", "provide", "pub",
+    "quote", "requires", "return", "service", "struct", "trait", "true", "try", "type", "use",
+    "var", "where", "while", "yield", "forall", "exists", "decreases", "macro", "identifier",
+    "integer", "float", "string", "string", "string", "string", "format spec", "byte string",
+    "character", "byte", "label", "(", ")", "[", "]", "\{", "\}", ",", ";", ":", ".", "..", "..=",
+    "?", "->", "=>", "@", "$", "#", "~", "!", "=", "==", "!=", "<", "<=", ">", ">=", "<<", ">>",
+    "<<%", ">>%", "+", "-", "*", "/", "%", "+%", "-%", "*%", "+|", "-|", "&", "|", "^", "&&", "||",
+    "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "+%=", "-%=", "*%=", "+|=", "-|=",
+    "unknown character", "end of file"
 ]
 
 pub const KINDS: usize = 125
@@ -233,7 +231,9 @@ pub fn link_brackets(mut tokens: [Token]) -> Option<usize>
         } else if kind.is_close() {
             match innermost(tokens, open, kind) {
                 Some(at) => {
-                    if at + 1 != open.len && wrong is None { wrong = Some(open[open.len - 1] as usize) }
+                    if at + 1 != open.len && wrong is None {
+                        wrong = Some(open[open.len - 1] as usize)
+                    }
                     tokens[open[at] as usize].value = i as u32
                     open.truncate(at)
                 }
@@ -246,12 +246,18 @@ pub fn link_brackets(mut tokens: [Token]) -> Option<usize>
 }
 
 pub fn innermost(tokens: [Token], open: [u32], close: Kind) -> Option<usize> {
-    for at in (0..open.len).rev() { if tokens[open[at] as usize].kind.closer() == close { return Some(at) } }
+    for at in (0..open.len).rev() {
+        if tokens[open[at] as usize].kind.closer() == close { return Some(at) }
+    }
     None
 }
 
 test "keywords and texts line up" {
-    expect kind_of_word(Symbol { id: 0 }) == KwAs && kind_of_word(Symbol { id: 49 }) == KwMacro && kind_of_word(EMPTY) == Ident
-    expect Kind.KwYield.text() == "yield" && Kind.StarWEq.text() == "*%=" && Kind.Eof.code() + 1 == KINDS
+    expect kind_of_word(Symbol { id: 0 }) == KwAs &&
+        kind_of_word(Symbol { id: 49 }) == KwMacro &&
+        kind_of_word(EMPTY) == Ident
+    expect Kind.KwYield.text() == "yield" &&
+        Kind.StarWEq.text() == "*%=" &&
+        Kind.Eof.code() + 1 == KINDS
     expect Kind.KwMacro.is_keyword() && !Kind.Ident.is_keyword()
 }

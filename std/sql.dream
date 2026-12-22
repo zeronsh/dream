@@ -16,7 +16,10 @@ pub struct Query {
     args: Vec<Arg>
 }
 
-impl Eq for Query { fn eq(self, other: Query) -> bool { self.text == other.text && self.args == other.args } }
+impl Eq for Query {
+    fn eq(self, other: Query) -> bool { self.text == other.text && self.args == other.args }
+}
+
 impl Debug for Query { fn debug(self, mut out: Fmt) { out.write("{self.text:?} {self.args:?}") } }
 
 pub trait Bind {
@@ -41,7 +44,10 @@ impl Bind for String { fn bind(self) -> Arg { Text(self) } }
 impl Bind for [u8] { fn bind(self) -> Arg { Blob(self) } }
 impl Bind for Vec<u8> { fn bind(self) -> Arg { Blob(self) } }
 impl Bind for Arg { fn bind(self) -> Arg { self } }
-impl<T: Bind> Bind for Option<T> { fn bind(self) -> Arg { if self is Some(x) { x.bind() } else { Null } } }
+
+impl<T: Bind> Bind for Option<T> {
+    fn bind(self) -> Arg { if self is Some(x) { x.bind() } else { Null } }
+}
 
 fn signed(x: u64) -> i64 {
     if x > i64.MAX as u64 { panic("this number is too large for a database") }
@@ -65,7 +71,15 @@ pub fn finished(move text: String, move args: Vec<Arg>) -> Query {
 pub macro sql(input: Tokens) -> Code
     fails MacroError
 {
-    var statement = Statement { tokens: input, raw: input.raw(), span: input.span(), parts: [], at: 0, params: [], lists: [] }
+    var statement = Statement {
+        tokens: input,
+        raw: input.raw(),
+        span: input.span(),
+        parts: [],
+        at: 0,
+        params: [],
+        lists: []
+    }
     statement.scan()?
     statement.whole()?
     statement.code()
@@ -99,14 +113,27 @@ struct Statement {
     lists: Vec<usize>
 }
 
-const RESERVED: [str; 48] = ["select", "from", "where", "group", "having", "order", "limit", "offset", "union", "intersect", "except", "join", "left", "right", "full", "inner", "cross", "natural", "on", "using", "as", "and", "or", "not", "set", "values", "into", "case", "when", "then", "else", "end", "in", "is", "between", "like", "null", "distinct", "returning", "by", "create", "insert", "update", "delete", "window", "fetch", "for", "with"]
+const RESERVED: [str; 48] = [
+    "select", "from", "where", "group", "having", "order", "limit", "offset", "union", "intersect",
+    "except", "join", "left", "right", "full", "inner", "cross", "natural", "on", "using", "as",
+    "and", "or", "not", "set", "values", "into", "case", "when", "then", "else", "end", "in", "is",
+    "between", "like", "null", "distinct", "returning", "by", "create", "insert", "update",
+    "delete", "window", "fetch", "for", "with"
+]
+
 const COMPARISONS: [str; 12] = ["=", "==", "<>", "!=", "<", "<=", ">", ">=", "~", "~*", "!~", "@>"]
-const SYMBOLS: [str; 20] = ["->>", "#>>", "!~*", "||", "<=", ">=", "<>", "!=", "==", "::", "->", "#>", "@>", "<@", "<<", ">>", "~*", "!~", "&&", ":="]
+
+const SYMBOLS: [str; 20] = [
+    "->>", "#>>", "!~*", "||", "<=", ">=", "<>", "!=", "==", "::", "->", "#>", "@>", "<@", "<<",
+    ">>", "~*", "!~", "&&", ":="
+]
 
 comptime fn is_word_byte(b: u8) -> bool { b.is_alnum() || b == b'_' || b >= 0x80 }
 
 impl Statement {
-    comptime fn error_at(self, msg: str, from: usize, to: usize) -> MacroError { MacroError { msg, span: self.span.part(from, max(to, from + 1)) } }
+    comptime fn error_at(self, msg: str, from: usize, to: usize) -> MacroError {
+        MacroError { msg, span: self.span.part(from, max(to, from + 1)) }
+    }
     comptime fn error(self, msg: str) -> MacroError {
         let p = self.parts[self.at]
         self.error_at(msg, p.from, p.to)
@@ -138,7 +165,9 @@ impl Statement {
                 continue
             }
             if self.raw[i..].starts_with("/*") {
-                let length = self.raw[i..].find("*/") else { fail self.error_at("this comment is never closed", from, from + 2) }
+                let length = self.raw[i..].find("*/") else {
+                    fail self.error_at("this comment is never closed", from, from + 2)
+                }
                 i += length + 2
                 spaced = true
                 continue
@@ -146,21 +175,31 @@ impl Statement {
             var kind = Punct
             if c == b'\{' {
                 let open = self.tokens.locate(i)
-                if open >= self.tokens.len || self.tokens.offset(open) != i { fail self.error_at("this `\{` is inside a quoted text", i, i + 1) }
+                if open >= self.tokens.len || self.tokens.offset(open) != i {
+                    fail self.error_at("this `\{` is inside a quoted text", i, i + 1)
+                }
                 let close = self.tokens.close(open)
                 let inner = self.tokens[open + 1..close]
                 i = self.tokens.offset(close) + 1
-                if inner.is_empty() { fail self.error_at("there is no value between these braces", from, i) }
+                if inner.is_empty() {
+                    fail self.error_at("there is no value between these braces", from, i)
+                }
                 var parser = Parser(inner)
                 let value = parser.expr()?
                 if !parser.is_empty() { fail parser.error("expected the end of the expression") }
                 self.params.push(value)
                 kind = Param
-            } else if c == b'\'' || c == b'"' || c == b'`' || b"xXbBeEnN".contains(c) && i + 1 < b.len && b[i + 1] == b'\'' {
+            } else if c == b'\'' ||
+                c == b'"' ||
+                c == b'`' ||
+                b"xXbBeEnN".contains(c) && i + 1 < b.len && b[i + 1] == b'\''
+            {
                 let mark = if is_word_byte(c) { b'\'' } else { c }
                 i += 1 + is_word_byte(c) as usize
                 loop {
-                    if i >= b.len { fail self.error_at("this quote is never closed", from, from + 1) }
+                    if i >= b.len {
+                        fail self.error_at("this quote is never closed", from, from + 1)
+                    }
                     if b[i] == mark {
                         if i + 1 < b.len && b[i + 1] == mark { i += 2; continue }
                         break
@@ -170,7 +209,15 @@ impl Statement {
                 i += 1
                 kind = if mark == b'\'' { Kind.Text } else { Kind.Quoted }
             } else if c.is_digit() || c == b'.' && i + 1 < b.len && b[i + 1].is_digit() {
-                while i < b.len && (is_word_byte(b[i]) || b[i] == b'.' || (b[i] == b'-' || b[i] == b'+') && (b[i - 1] | 32) == b'e' && !self.raw[from..i].starts_with("0x")) { i += 1 }
+                while i < b.len &&
+                    (is_word_byte(b[i]) ||
+                        b[i] == b'.' ||
+                        (b[i] == b'-' || b[i] == b'+') &&
+                            (b[i - 1] | 32) == b'e' &&
+                            !self.raw[from..i].starts_with("0x"))
+                {
+                    i += 1
+                }
                 kind = Number
             } else if is_word_byte(c) {
                 while i < b.len && is_word_byte(b[i]) { i += 1 }
@@ -178,7 +225,13 @@ impl Statement {
             } else {
                 i += 1
                 for s in SYMBOLS { if self.raw[from..].starts_with(s) { i = from + s.len; break } }
-                if c == b'?' || c == b'$' || c == b':' && i == from + 1 { fail self.error_at("write values as `\{expression\}`; the placeholders are made for you", from, i) }
+                if c == b'?' || c == b'$' || c == b':' && i == from + 1 {
+                    fail self.error_at(
+                        "write values as `\{expression\}`; the placeholders are made for you",
+                        from,
+                        i
+                    )
+                }
             }
             self.parts.push(Part { kind, text: self.raw[from..i], from, to: i, spaced })
             spaced = false
@@ -237,7 +290,9 @@ impl Statement {
         i < self.parts.len && self.parts[i].kind is Word && self.parts[i].text.eq_ignore_case(word)
     }
     comptime fn at_any(self, words: [str]) -> bool { words.iter().any(|w| self.at_word(w)) }
-    comptime fn at_symbol(self, text: str) -> bool { self.parts[self.at].kind is Punct && self.parts[self.at].text == text }
+    comptime fn at_symbol(self, text: str) -> bool {
+        self.parts[self.at].kind is Punct && self.parts[self.at].text == text
+    }
     comptime fn eat(mut self, word: str) -> bool {
         let found = self.at_word(word) || self.at_symbol(word)
         if found { self.at += 1 }
@@ -248,12 +303,20 @@ impl Statement {
     {
         if !self.eat(word) { fail self.expected("`{word.to_upper()}`") }
     }
-    comptime fn is_reserved(self) -> bool { self.parts[self.at].kind is Word && RESERVED.contains(self.parts[self.at].text.to_lower().as_str()) }
-    comptime fn at_name(self) -> bool { self.parts[self.at].kind is Quoted || self.parts[self.at].kind is Word && !self.is_reserved() }
+    comptime fn is_reserved(self) -> bool {
+        self.parts[self.at].kind is Word &&
+            RESERVED.contains(self.parts[self.at].text.to_lower().as_str())
+    }
+    comptime fn at_name(self) -> bool {
+        self.parts[self.at].kind is Quoted ||
+            self.parts[self.at].kind is Word && !self.is_reserved()
+    }
     comptime fn name(mut self, what: str)
         fails MacroError
     {
-        if self.is_reserved() { fail self.error("expected {what}, found the keyword `{self.parts[self.at].text}`") }
+        if self.is_reserved() {
+            fail self.error("expected {what}, found the keyword `{self.parts[self.at].text}`")
+        }
         if !self.at_name() { fail self.expected(what) }
         self.at += 1
     }
@@ -307,7 +370,10 @@ impl Statement {
             if self.eat("as") || self.at_name() { self.name("an alias")? }
             if self.eat("using") { self.sources()? }
             self.ending()?
-        } else if self.at_any(["create", "drop", "alter", "begin", "commit", "rollback", "savepoint", "release", "pragma", "truncate", "explain", "analyze", "vacuum", "grant", "revoke"]) {
+        } else if self.at_any([
+            "create", "drop", "alter", "begin", "commit", "rollback", "savepoint", "release",
+            "pragma", "truncate", "explain", "analyze", "vacuum", "grant", "revoke"
+        ]) {
             self.other()?
         } else if self.parts[self.at].kind is Word {
             fail self.error("`{self.parts[self.at].text}` does not start a statement{self.meant(["select", "insert", "update", "delete", "create"])}")
@@ -336,7 +402,11 @@ impl Statement {
         fails MacroError
     {
         loop {
-            if self.at_symbol("(") { self.names("a column name")? } else { self.dotted("a column name")? }
+            if self.at_symbol("(") {
+                self.names("a column name")?
+            } else {
+                self.dotted("a column name")?
+            }
             self.need("=")?
             if !self.eat("default") { self.expression()? }
             if !self.eat(",") { break }
@@ -365,18 +435,30 @@ impl Statement {
         self.need("into")?
         self.dotted("a table name")?
         if self.eat("as") { self.name("an alias")? }
-        let columns = if self.at_symbol("(") && !self.word_at(1, "select") { Some(self.names("a column name")?) } else { None }
+        let columns = if self.at_symbol("(") && !self.word_at(1, "select") {
+            Some(self.names("a column name")?)
+        } else {
+            None
+        }
         if self.eat("default") {
             self.need("values")?
         } else if self.eat("values") {
             loop {
                 let row = self.at
                 let n = self.row()?
-                if columns is Some(c) && c != n { fail self.error_at("this row has {n} value{if n == 1 { "" } else { "s" }} for {c} column{if c == 1 { "" } else { "s" }}", self.parts[row].from, self.parts[self.at - 1].to) }
+                if columns is Some(c) && c != n {
+                    fail self.error_at(
+                        "this row has {n} value{if n == 1 { "" } else { "s" }} for {c} column{if c == 1 { "" } else { "s" }}",
+                        self.parts[row].from,
+                        self.parts[self.at - 1].to
+                    )
+                }
                 if !self.eat(",") { break }
             }
         } else {
-            if !self.at_any(["select", "with"]) && !self.at_symbol("(") { fail self.expected("`VALUES` or `SELECT`") }
+            if !self.at_any(["select", "with"]) && !self.at_symbol("(") {
+                fail self.expected("`VALUES` or `SELECT`")
+            }
             if self.at_word("with") { self.common_tables()? }
             self.query()?
         }
@@ -424,9 +506,13 @@ impl Statement {
     {
         var open: Vec<usize> = []
         while !(self.parts[self.at].kind is End) && !self.at_symbol(";") {
-            if self.parts[self.at].kind is Param { fail self.error("this kind of statement takes no values") }
+            if self.parts[self.at].kind is Param {
+                fail self.error("this kind of statement takes no values")
+            }
             if self.at_symbol("(") { open.push(self.at) }
-            if self.at_symbol(")") && open.pop() is None { fail self.error("this `)` closes nothing") }
+            if self.at_symbol(")") && open.pop() is None {
+                fail self.error("this `)` closes nothing")
+            }
             self.at += 1
         }
         if open.pop() is Some(i) {
@@ -455,13 +541,22 @@ impl Statement {
             self.expression()?
             if !self.eat("rows") { self.eat("row") }
         }
-        if self.eat("fetch") { while !self.eat("only") { if self.parts[self.at].kind is End { fail self.expected("`ONLY`") }; self.at += 1 } }
+        if self.eat("fetch") {
+            while !self.eat("only") {
+                if self.parts[self.at].kind is End { fail self.expected("`ONLY`") }
+                self.at += 1
+            }
+        }
         while self.eat("for") {
-            if !self.eat("update") && !self.eat("share") { fail self.expected("`UPDATE` or `SHARE`") }
+            if !self.eat("update") && !self.eat("share") {
+                fail self.expected("`UPDATE` or `SHARE`")
+            }
             if self.eat("of") { self.dotted("a table name")? }
             if self.eat("skip") { self.need("locked")? } else { self.eat("nowait") }
         }
-        if self.at_any(["where", "group", "having", "order", "from", "join"]) { fail self.error("`{self.parts[self.at].text.to_upper()}` comes too late here; the order is SELECT, FROM, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT") }
+        if self.at_any(["where", "group", "having", "order", "from", "join"]) {
+            fail self.error("`{self.parts[self.at].text.to_upper()}` comes too late here; the order is SELECT, FROM, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT")
+        }
     }
     comptime fn query_part(mut self)
         fails MacroError
@@ -510,19 +605,29 @@ impl Statement {
     {
         loop {
             if !self.eat("*") {
-                if self.at_any(["from", "where"]) || self.parts[self.at].kind is End { fail self.expected("a column or an expression") }
+                if self.at_any(["from", "where"]) || self.parts[self.at].kind is End {
+                    fail self.expected("a column or an expression")
+                }
                 self.expression()?
                 if self.eat("as") {
                     self.name("a name for the column")?
                 } else if self.at_name() {
-                    if self.parts[self.at].kind is Word && !(self.meant(["from", "where", "group", "order", "limit"]) == "") && self.followed_by_name() { fail self.error("`{self.parts[self.at].text}` is not known here{self.meant(["from", "where", "group", "order", "limit"])}") }
+                    if self.parts[self.at].kind is Word &&
+                        !(self.meant(["from", "where", "group", "order", "limit"]) == "") &&
+                        self.followed_by_name()
+                    {
+                        fail self.error("`{self.parts[self.at].text}` is not known here{self.meant(["from", "where", "group", "order", "limit"])}")
+                    }
                     self.at += 1
                 }
             }
             if !self.eat(",") { break }
         }
     }
-    comptime fn followed_by_name(self) -> bool { self.at + 1 < self.parts.len && (self.parts[self.at + 1].kind is Word || self.parts[self.at + 1].kind is Quoted) }
+    comptime fn followed_by_name(self) -> bool {
+        self.at + 1 < self.parts.len &&
+            (self.parts[self.at + 1].kind is Word || self.parts[self.at + 1].kind is Quoted)
+    }
 
     comptime fn sources(mut self)
         fails MacroError
@@ -536,7 +641,13 @@ impl Statement {
             let from = self.at
             let natural = self.eat("natural")
             var crossed = false
-            if self.eat("left") || self.eat("right") || self.eat("full") { self.eat("outer") } else if self.eat("cross") { crossed = true } else { self.eat("inner") }
+            if self.eat("left") || self.eat("right") || self.eat("full") {
+                self.eat("outer")
+            } else if self.eat("cross") {
+                crossed = true
+            } else {
+                self.eat("inner")
+            }
             if !self.eat("join") {
                 if self.at != from { fail self.expected("`JOIN`") }
                 return
@@ -565,7 +676,9 @@ impl Statement {
             }
             self.need(")")?
         } else {
-            if self.parts[self.at].kind is Param { fail self.error("a table name cannot be a value") }
+            if self.parts[self.at].kind is Param {
+                fail self.error("a table name cannot be a value")
+            }
             self.dotted("a table name")?
             if self.eat("(") {
                 if !self.at_symbol(")") { self.list()? }
@@ -573,8 +686,14 @@ impl Statement {
             }
         }
         if self.eat("as") || self.at_name() {
-            let ahead = self.followed_by_name() || self.at + 1 < self.parts.len && self.parts[self.at + 1].kind is Param
-            if self.parts[self.at].kind is Word && ahead && self.meant(["where", "group", "order", "limit", "join"]) != "" { fail self.error("`{self.parts[self.at].text}` is not known here{self.meant(["where", "group", "order", "limit", "join"])}") }
+            let ahead = self.followed_by_name() ||
+                self.at + 1 < self.parts.len && self.parts[self.at + 1].kind is Param
+            if self.parts[self.at].kind is Word &&
+                ahead &&
+                self.meant(["where", "group", "order", "limit", "join"]) != ""
+            {
+                fail self.error("`{self.parts[self.at].text}` is not known here{self.meant(["where", "group", "order", "limit", "join"])}")
+            }
             self.name("an alias")?
             if self.at_symbol("(") { self.names("a column name")? }
         }
@@ -585,7 +704,9 @@ impl Statement {
         loop {
             self.expression()?
             if !self.eat("asc") { self.eat("desc") }
-            if self.eat("nulls") && !self.eat("first") && !self.eat("last") { fail self.expected("`FIRST` or `LAST`") }
+            if self.eat("nulls") && !self.eat("first") && !self.eat("last") {
+                fail self.expected("`FIRST` or `LAST`")
+            }
             if !self.eat(",") { break }
         }
     }
@@ -639,7 +760,9 @@ impl Statement {
         loop {
             if COMPARISONS.iter().any(|c| self.at_symbol(c)) {
                 self.at += 1
-                if self.at_any(["any", "all", "some"]) && self.parts[self.at + 1].text == "(" { self.at += 1 }
+                if self.at_any(["any", "all", "some"]) && self.parts[self.at + 1].text == "(" {
+                    self.at += 1
+                }
                 self.sum()?
                 continue
             }
@@ -648,7 +771,11 @@ impl Statement {
                 if self.eat("distinct") {
                     self.need("from")?
                     self.sum()?
-                } else if !self.eat("null") && !self.eat("true") && !self.eat("false") && !self.eat("unknown") {
+                } else if !self.eat("null") &&
+                    !self.eat("true") &&
+                    !self.eat("false") &&
+                    !self.eat("unknown")
+                {
                     self.sum()?
                 }
                 continue
@@ -658,7 +785,9 @@ impl Statement {
             if negated { self.at += 1 }
             if self.eat("in") {
                 if self.parts[self.at].kind is Param {
-                    self.lists.push(self.parts[..self.at].iter().filter(|p| p.kind is Param).count())
+                    self.lists.push(
+                        self.parts[..self.at].iter().filter(|p| p.kind is Param).count()
+                    )
                     self.at += 1
                 } else {
                     self.need("(")?
@@ -674,7 +803,12 @@ impl Statement {
                 self.sum()?
                 self.need("and")?
                 self.sum()?
-            } else if self.eat("like") || self.eat("ilike") || self.eat("glob") || self.eat("regexp") || self.eat("match") {
+            } else if self.eat("like") ||
+                self.eat("ilike") ||
+                self.eat("glob") ||
+                self.eat("regexp") ||
+                self.eat("match")
+            {
                 self.sum()?
                 if self.eat("escape") { self.sum()? }
             } else if negated {
@@ -706,7 +840,12 @@ impl Statement {
                     break
                 }
             }
-            if !["+", "-", "*", "/", "%", "||", "&", "|", "<<", ">>", "->", "->>", "#>", "#>>", "^", "#", "<@", "&&"].iter().any(|c| self.at_symbol(c)) { return }
+            if ![
+                "+", "-", "*", "/", "%", "||", "&", "|", "<<", ">>", "->", "->>", "#>", "#>>", "^",
+                "#", "<@", "&&"
+            ].iter().any(|c| self.at_symbol(c)) {
+                return
+            }
             self.at += 1
         }
     }
@@ -725,7 +864,11 @@ impl Statement {
         fails MacroError
     {
         let p = self.parts[self.at]
-        if p.kind is Param || p.kind is Kind.Text || p.kind is Number || self.at_any(["null", "default"]) {
+        if p.kind is Param ||
+            p.kind is Kind.Text ||
+            p.kind is Number ||
+            self.at_any(["null", "default"])
+        {
             self.at += 1
             return
         }
@@ -737,7 +880,9 @@ impl Statement {
                 self.list()?
             }
             if !self.at_symbol(")") {
-                if self.parts[self.at].kind is End { fail self.error_at("this `(` is never closed", p.from, p.to) }
+                if self.parts[self.at].kind is End {
+                    fail self.error_at("this `(` is never closed", p.from, p.to)
+                }
                 fail self.expected("`)`")
             }
             self.at += 1
@@ -776,11 +921,14 @@ impl Statement {
             self.need("]")?
             return
         }
-        if self.at_any(["interval", "date", "time", "timestamp"]) && self.parts[self.at + 1].kind is Kind.Text {
+        if self.at_any(["interval", "date", "time", "timestamp"]) &&
+            self.parts[self.at + 1].kind is Kind.Text
+        {
             self.at += 2
             return
         }
-        let call = (self.at_word("left") || self.at_word("right")) && self.parts[self.at + 1].text == "("
+        let call =
+            (self.at_word("left") || self.at_word("right")) && self.parts[self.at + 1].text == "("
         if call { self.at += 1 } else { self.name("a value")? }
         while self.eat(".") { if self.eat("*") { return } else { self.name("a column name")? } }
         if !self.eat("(") { return }

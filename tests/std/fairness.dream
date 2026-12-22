@@ -37,12 +37,15 @@ fn while_others(busy: fn(Shared) fails IoError, Cancelled)
     let far = Net.accept(listener)?
     defer Net.close(move far)
     let s = Shared { done: Atomic.new(0), steps: Atomic.new(0) }
-    Io.both(|| {
-        talk(near, far, 300)?
-        Io.sleep(millis(2))?
-        talk(near, far, 300)?
-        s.done.store(1)
-    }, || busy(s)?)?
+    Io.both(
+        || {
+            talk(near, far, 300)?
+            Io.sleep(millis(2))?
+            talk(near, far, 300)?
+            s.done.store(1)
+        },
+        || busy(s)?
+    )?
     expect s.steps.load() > 0
 }
 
@@ -75,16 +78,19 @@ fn exercise()
     let there: Channel<bool> = Channel.new(1)
     let back: Channel<bool> = Channel.new(1)
     while_others(|s| {
-        Io.both(|| {
-            while s.done.load() == 0 {
-                there.send(true) else {}
-                back.receive()?
-                s.steps.add(1)
+        Io.both(
+            || {
+                while s.done.load() == 0 {
+                    there.send(true) else {}
+                    back.receive()?
+                    s.steps.add(1)
+                }
+                there.close()
+            },
+            || {
+                while there.receive()? is Some(_) { back.send(true) else {} }
             }
-            there.close()
-        }, || {
-            while there.receive()? is Some(_) { back.send(true) else {} }
-        })?
+        )?
     })?
 }
 
@@ -99,12 +105,15 @@ fn exercise_the_other_way()
     let far = Net.accept(listener)?
     defer Net.close(move far)
     let done: Atomic<u32> = Atomic.new(0)
-    Io.both(|| {
-        while done.load() == 0 { talk(near, far, 1)? }
-    }, || {
-        for _ in 0..2000 { Io.yield()? }
-        done.store(1)
-    })?
+    Io.both(
+        || {
+            while done.load() == 0 { talk(near, far, 1)? }
+        },
+        || {
+            for _ in 0..2000 { Io.yield()? }
+            done.store(1)
+        }
+    )?
 }
 
 test "tasks that compute let others read, write and sleep" {
@@ -124,15 +133,18 @@ test "sharing costs a computing task no turn before its time is up" {
     provide Io = TaskIo.new()
     let turns: Atomic<u32> = Atomic.new(0)
     let done: Atomic<u32> = Atomic.new(0)
-    let (_, seen) = Io.both(|| {
-        while done.load() == 0 {
-            turns.add(1)
-            Io.yield()?
+    let (_, seen) = Io.both(
+        || {
+            while done.load() == 0 {
+                turns.add(1)
+                Io.yield()?
+            }
+        },
+        || {
+            for _ in 0..100000 { Io.share()? }
+            done.store(1)
+            turns.load()
         }
-    }, || {
-        for _ in 0..100000 { Io.share()? }
-        done.store(1)
-        turns.load()
-    })?
+    )?
     expect seen < 10000
 }

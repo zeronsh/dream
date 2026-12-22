@@ -33,7 +33,18 @@ fn record(owner: [u8], kind: u16, data: [u8]) -> Vec<u8>
     needs Alloc
 {
     var out: Vec<u8> = owner.to_vec()
-    out.extend([(kind >> 8) as u8, kind as u8, 0, 1, 0, 0, 0, 60, (data.len >> 8) as u8, data.len as u8])
+    out.extend([
+        (kind >> 8) as u8,
+        kind as u8,
+        0,
+        1,
+        0,
+        0,
+        0,
+        60,
+        (data.len >> 8) as u8,
+        data.len as u8
+    ])
     out.extend(data)
     out
 }
@@ -77,11 +88,17 @@ test "names that can be asked for" {
 
 test "replies are read" {
     let q = encode_question(7, "www.example.org", ADDRESS)
-    expect q == b"\x00\x07\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03www\x07example\x03org\x00\x00\x01\x00\x01"
+    expect q ==
+        b"\x00\x07\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03www\x07example\x03org\x00\x00\x01\x00\x01"
     let here = [0xc0u8, 12]
     let plain = record(here, 1, FOUR)
     expect reads(answer_to(q, 0x8180, 1, plain)) == "10.1.2.3 "
-    expect reads(answer_to(q, 0x8180, 2, joined([plain.clone(), record(here, 1, [10, 1, 2, 4])]))) == "10.1.2.3 10.1.2.4 "
+    expect reads(answer_to(
+        q,
+        0x8180,
+        2,
+        joined([plain.clone(), record(here, 1, [10, 1, 2, 4])])
+    )) == "10.1.2.3 10.1.2.4 "
     expect reads(answer_to(q, 0x8180, 0, [])) == ""
     expect reads(answer_to(q, 0x8183, 0, [])) == "missing"
     expect reads(answer_to(q, 0x8182, 0, [])) == "refused"
@@ -92,8 +109,10 @@ test "replies are read" {
     expect reads(answer_to(q, 0x8180, 2, alias)) == "10.1.2.3 "
     let circle = joined([record(here, 5, b"\x01b\xc0\x10"), record(b"\x01b\xc0\x10", 5, here)])
     expect reads(answer_to(q, 0x8180, 2, circle)) == ""
-    expect describe(read_reply(answer_to(q, 0x8180, 1, plain), 8, "www.example.org", ADDRESS)) == "unrelated"
-    expect describe(read_reply(answer_to(q, 0x8180, 1, plain), 7, "ww.example.org", ADDRESS)) == "unrelated"
+    expect describe(read_reply(answer_to(q, 0x8180, 1, plain), 8, "www.example.org", ADDRESS)) ==
+        "unrelated"
+    expect describe(read_reply(answer_to(q, 0x8180, 1, plain), 7, "ww.example.org", ADDRESS)) ==
+        "unrelated"
     expect reads(answer_to(q, 0x8180, 1, plain), ADDRESS_V6) == "unrelated"
     let six = encode_question(7, "www.example.org", ADDRESS_V6)
     var ip = [0u8; 16]
@@ -108,7 +127,12 @@ test "damaged replies are refused" {
     expect reads(answer_to(q, 0x8180, 1, record([0xff, 0xff], 1, FOUR))) == "refused"
     expect reads(answer_to(q, 0x8180, 1, record([0x80], 1, FOUR))) == "refused"
     expect reads(answer_to(q, 0x8180, 2, record(here, 1, FOUR))) == "refused"
-    let whole = answer_to(q, 0x8180, 2, joined([record(here, 5, b"\x01b\xc0\x10"), record(b"\x01b\xc0\x10", 1, FOUR)]))
+    let whole = answer_to(
+        q,
+        0x8180,
+        2,
+        joined([record(here, 5, b"\x01b\xc0\x10"), record(b"\x01b\xc0\x10", 1, FOUR)])
+    )
     for n in 0..whole.len {
         let said = reads(whole[..n])
         expect said == "refused" || said == "unrelated"
@@ -116,7 +140,9 @@ test "damaged replies are refused" {
     var random = Random.new(5)
     for _ in 0..20000 {
         var changed = whole.clone()
-        for _ in 0..1 + random.next() % 4 { changed[(random.next() % changed.len as u64) as usize] = random.next() as u8 }
+        for _ in 0..1 + random.next() % 4 {
+            changed[(random.next() % changed.len as u64) as usize] = random.next() as u8
+        }
         reads(changed)
     }
 }
@@ -141,7 +167,11 @@ fn reply_for(question: [u8], over_stream: bool, zone: Zone) -> Vec<u8>
         return answer_to(question, 0x8180, 1, record(here, 28, ip))
     }
     if label == b"four" {
-        return if kind == 1 { answer_to(question, 0x8180, 1, record(here, 1, FOUR)) } else { answer_to(question, 0x8180, 0, []) }
+        return if kind == 1 {
+            answer_to(question, 0x8180, 1, record(here, 1, FOUR))
+        } else {
+            answer_to(question, 0x8180, 0, [])
+        }
     }
     answer_to(question, 0x8183, 0, [])
 }
@@ -152,7 +182,8 @@ fn both_kinds() -> (Post, Listener)
 {
     loop {
         let post = Net.bind(Address.local(0))?
-        let made = try Net.listen(Net.bound_at(post) catch { e => { Net.unbind(move post); fail e } })
+        let made =
+            try Net.listen(Net.bound_at(post) catch { e => { Net.unbind(move post); fail e } })
         match move made {
             Ok(listener) => return (move post, move listener)
             Err(e) => {
@@ -171,7 +202,11 @@ fn with_server(zone: Zone, body: once fn(Resolver) fails IoError, Failure)
     defer Net.unbind(move post)
     defer Net.unlisten(move listener)
     let at = Net.bound_at(post)?
-    let resolver = Resolver.parse("nameserver {at.ip} # one\nsearch lan example.org\noptions timeout:1 attempts:3", "10.9.9.9 Fixed other # both\n", at.port)
+    let resolver = Resolver.parse(
+        "nameserver {at.ip} # one\nsearch lan example.org\noptions timeout:1 attempts:3",
+        "10.9.9.9 Fixed other # both\n",
+        at.port
+    )
     let datagrams: Task<(), IoError> = Io.spawn(|| {
         var block = [0u8; 600]
         var seen = 0usize
