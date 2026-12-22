@@ -266,7 +266,7 @@ impl<'a> Planner<'a, '_> {
         if speculative {
             let loads: Vec<MemOp> = p.mem.values().filter(|m| m.store.is_none()).copied().collect();
             for m in loads {
-                if !self.speculable(&p, &m) {
+                if !(m.shape == Shape::Uniform && self.starts_with(&p, &m)) && !self.speculable(&p, &m) {
                     no!("load {} may not be speculated past an early exit", f.insts[m.inst].first);
                 }
             }
@@ -1114,6 +1114,10 @@ impl<'a> Planner<'a, '_> {
         let Some(last) = last_value(&m.base, m.stride, &p.trip) else { return false };
         let (lo, hi) = if m.stride >= 0 { (m.base, last.plus(size)) } else { (last, m.base.plus(size)) };
         self.s.mapped(self.l, &lo, &hi)
+    }
+    fn starts_with(&self, p: &Plan, m: &MemOp) -> bool {
+        let f = self.f();
+        m.block == p.shape.header && !f.blocks[m.block].insts.iter().take_while(|i| **i != m.inst).any(|i| f.insts[*i].op.may_trap())
     }
     pub fn unconditional(&self, p: &Plan, b: Block) -> bool {
         self.s.n.cfg.dominates(b, p.shape.latch)

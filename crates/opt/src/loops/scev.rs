@@ -971,8 +971,8 @@ impl<'a> Scev<'a> {
             let mut t = a;
             if cc == Cc::Ne {
                 let diff = b.wrapping_sub(a);
-                if diff % d == 0 && diff / d >= 0 {
-                    let k = (diff / d) as u64 + 1;
+                if let (Some(0), Some(turns @ 0..)) = (diff.checked_rem(d), diff.checked_div(d)) {
+                    let k = turns as u64 + 1;
                     return Some(Trip { num: Poly::konst(k as i64), ..one(Some(k)) });
                 }
                 return None;

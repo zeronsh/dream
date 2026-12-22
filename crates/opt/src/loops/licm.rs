@@ -224,6 +224,10 @@ fn promote(f: &mut Function, n: &mut Nest, alias: &mut Alias, l: LoopId) -> bool
     let mut repl = Subst::default();
     for mut c in cells {
         c.events.sort_by_key(|e| (n.cfg.order[e.0], e.1));
+        let moved = |e: &(Block, u32, Event)| f.blocks[e.0].insts.get(e.1 as usize).is_some_and(|i| removed.contains(i.0 as usize));
+        if c.events.iter().any(moved) {
+            continue;
+        }
         let reach = !n.valid.is_empty() && Scev::new(f, n).mapped(l, &c.addr, &c.addr.plus(c.ty.bytes() as i64));
         let Some(flow) = Flow::solve(f, n, alias, l, &shape, &c, reach) else { continue };
         changed = true;

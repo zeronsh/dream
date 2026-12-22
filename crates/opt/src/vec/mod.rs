@@ -59,6 +59,7 @@ pub fn open_nests(f: &mut Function, m: &Module, cpu: &Cpu) -> bool {
         crate::loops::unroll::full_where(&mut trial, |h| inner.iter().any(|x| x.0 == h));
         crate::loops::canon::run(&mut trial);
         crate::loops::licm::run(&mut trial, m);
+        crate::loops::canon::simplify(&mut trial);
         let Some(open) = cycles(&trial, m, cpu, outer) else { continue };
         let closed: Option<f64> = inner.iter().map(|(h, k)| Some(cycles(f, m, cpu, *h)? * *k as f64)).sum();
         if closed.is_none_or(|c| open < c) {

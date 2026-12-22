@@ -1,0 +1,28 @@
+func @last(v0: ptr, v1: ptr, v2: i64) -> f64 noinline {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 64
+  v6 = fconst.f64 0x0
+  v7 = cmp.eq v2, v4
+  jump b1(v3, v6)
+b1(v8: i64, v9: f64):
+  br v7, b2, b3
+b2:
+  ret v9
+b3:
+  v10 = load.f64 v1+0 align 8
+  v11 = add v8, v4
+  v12 = cmp.ult v11, v5
+  br v12, b1(v11, v10), b4
+b4:
+  ret v10
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64 v0+0 align 8
+  v2 = iconst.ptr 0
+  v3 = call @last(v0, v2, v1)
+  v4 = bitcast.i64 v3
+  ret v4
+}

@@ -1,0 +1,174 @@
+sig 0 (f32, i8, i64) -> i8x32 fails i32
+sig 1 (ptr noalias readonly nonnull deref 8 align 8, i32, i8, b1) -> i64
+global $t0 align 32 x00000000000000000000000000000000
+global $t1 align 8 writable xd4221d2c25fd323d451e4fd6bf8c60d269235e5d606a48b18b08bd37cc0544cf
+global $fp2 align 8 x0000000000000000 reloc 0 @f2+0
+
+func @f0(v0: f32, v1: i8, v2: i64) -> i8x32 fails i32 {
+  slot s0 128 align 16
+b0:
+  v3 = global $t1+0
+  v4 = slotaddr s0+0
+  v5 = iconst.i64 16
+  memset v4, v1, v5 align 8
+  v6 = iconst.ptr 0
+  v7 = vconst.i32x2 x0000000000000000
+  v8 = iconst.ptr 0
+  v9 = iconst.i32 0
+  v10 = iconst.i8 0
+  v11 = vconst.i64x4 x0000000000000000000000000000000000000000000000000000000000000000
+  v12 = vconst.i64x4 x0000000000000000000000000000000000000000000000000000000000000000
+  v13 = iconst.i32 0
+  v14 = iconst.i32 0
+  v15 = iconst.b1 0
+  v16 = iconst.i32 0
+  v17 = iconst.i32 0
+  v18 = iconst.i32 0
+  v19 = iconst.i64 0
+  v20 = iconst.i32 0
+  v21 = iconst.i32 0
+  v22 = iconst.b1 0
+  v23 = iconst.i64 0
+  v24 = iconst.i64 0
+  v25 = iconst.i64 0
+  v26 = iconst.i64 0
+  v27 = iconst.ptr 0
+  v28 = iconst.i32 0
+  v29 = vconst.i16x8 x00000000000000000000000000000000
+  v30 = vconst.i16x8 x00000000000000000000000000000000
+  v31 = vconst.i16x8 x00000000000000000000000000000000
+  v32 = vconst.i16x8 x00000000000000000000000000000000
+  v33 = fconst.f32 0x0
+  v34 = iconst.i64 0
+  v35 = iconst.i64 1
+  v36 = iconst.i64 0
+  v37 = iconst.b1 0
+  v38 = fconst.f64 0x0
+  v39 = vconst.f32x8 x0000000000000000000000000000000000000000000000000000000000000000
+  v40 = fconst.f64 0x0
+  v41 = vconst.f32x8 x0000000000000000000000000000000000000000000000000000000000000000
+  v42 = iconst.i64 2
+  v43 = iconst.i64 0
+  jump b1(v42)
+b1(v44: i64):
+  v45 = iconst.i32 0
+  v46 = iconst.i32 0
+  v47 = iconst.i64 0
+  v48 = cmp.ne v44, v43
+  br v48, b2, b9
+b2:
+  v49 = iconst.i64 3
+  v50 = iconst.i64 0
+  v51 = iconst.i32 0
+  jump b3(v50)
+b3(v52: i64):
+  v53 = iconst.i32 0
+  v54 = cmp.ult v52, v49
+  br v54, b4, b5
+b4:
+  v55 = addr v3 + v52 * 4 + 0
+  v56 = load.i32 v55 + 8 align 4
+  v57 = addr v4 + v52 * 4 + 0
+  v58 = load.i32 v57 + 0 align 4
+  v59 = addr v3 + v52 * 4 + 0
+  v60 = load.i32 v59 + 0 align 1
+  v61 = umax v56, v58
+  v62 = iconst.i32 0
+  v63 = addr v3 + v52 * 4 + 0
+  store v61, v63 + 0 align 4
+  v64 = iconst.i64 1
+  v65 = add v52, v64
+  jump b3(v65)
+b5:
+  v66 = iconst.i32 0
+  v67 = iconst.ptr 0
+  v68 = vconst.i32x2 x0000000000000000
+  v69 = iconst.i32 0
+  v70 = iconst.i64 3
+  v71 = iconst.i64 0
+  jump b6(v71, v47)
+b6(v72: i64, v73: i64):
+  v74 = cmp.ult v72, v70
+  br v74, b7, b8(v73)
+b7:
+  v75 = iconst.ptr 0
+  v76 = iconst.i64 0
+  v77 = addr v3 + v72 * 8 + 0
+  v78 = load.i64 v77 + 0 align 8
+  v79 = addr v3 + v72 * 8 + 0
+  v80 = load.i64 v79 + 0 align 8
+  v81 = addr v4 + v72 * 8 + 0
+  store v80, v81 + 0 align 1
+  v82 = iconst.i64 0
+  v83 = smax v73, v82
+  v84 = iconst.i64 1
+  v85 = add v72, v84
+  jump b6(v85, v83)
+b8(v86: i64):
+  v87 = iconst.i32 0
+  v88 = iconst.i64 0
+  v89 = iconst.i64 -1
+  v90 = add v44, v89
+  jump b1(v90)
+b9:
+  v91 = iconst.i32 0
+  v92 = iconst.i64 0
+  v93 = vconst.f32x4 x00000000000000000000000000000000
+  v94 = vconst.f32x4 x00000000000000000000000000000000
+  v95 = fconst.f64 0x0
+  v96 = iconst.b1 0
+  v97 = fconst.f64 0x0
+  v98 = fconst.f64 0x0
+  v99 = fconst.f32 0x0
+  v100 = vconst.i8x8 x0000000000000000
+  v101 = vconst.i8x8 x0000000000000000
+  v102 = iconst.ptr 0
+  v103 = iconst.i32 0
+  v104 = iconst.i32 0
+  v105 = iconst.i8 0
+  v106 = iconst.b1 0
+  v107 = iconst.i8 0
+  v108 = iconst.i16 0
+  v109 = iconst.ptr 0
+  v110 = vconst.i32x4 x00000000000000000000000000000000
+  v111 = iconst.i32 0
+  v112 = iconst.i32 0
+  v113 = iconst.i32 0
+  v114 = iconst.i32 0
+  v115 = iconst.i32 0
+  v116 = vconst.i8x32 x0000000000000000000000000000000000000000000000000000000000000000
+  ret v116
+}
+
+declare @f1(i32, f32, i16) -> i64
+
+declare @f2(ptr noalias readonly nonnull deref 8 align 8, i32, i8, b1) -> i64 noinline
+
+declare @f3(i64, i8x16, ptr nonnull deref 8 align 16, i8x16, ptr noalias readonly nonnull ctx, ptr readonly nonnull align 8, ptr nonnull deref 32 align 16) -> i64
+
+declare @f4(ptr noalias readonly nonnull deref 16 align 16, ptr noalias nonnull deref 64 align 16, f64x2) -> i32, f64x2, i64 noinline
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = fconst.f32 0x0
+  v2 = fconst.f32 0x0
+  v3 = iconst.i8 0
+  v4 = iconst.i8 0
+  v5 = iconst.i64 0
+  invoke @f0(v1, v4, v5) ok b1 err b4
+b1(v6: i8x32):
+  v7 = iconst.i64 0
+  invoke @f0(v2, v3, v7) ok b2 err b3
+b2(v8: i8x32):
+  v9 = global $t1+0
+  v10 = iconst.i64 1
+  memcopy v0, v9, v10 align 1
+  v11 = iconst.i64 0
+  ret v11
+b3(v12: i32) cold:
+  v13 = iconst.i64 0
+  ret v13
+b4(v14: i32):
+  v15 = iconst.i64 0
+  ret v15
+}

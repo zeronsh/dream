@@ -1,0 +1,27 @@
+sig 0 (i32, i64, i32, i8) -> f64, i32
+global $t0 align 8 x0000000000000000000000000000000000000000000000000000000000000000
+global $fp1 align 8 x0000000000000000 reloc 0 @f0+0
+
+declare @f0(i32, i64, i32, i8) -> f64, i32 pure
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 1
+  v2 = iconst.i64 0
+  jump b1(v2)
+b1(v3: i64):
+  v4 = cmp.ult v3, v1
+  br v4, b2, b3
+b2:
+  v5 = iconst.i64 -9223372036854775808
+  v6 = sub v5, v3
+  v7 = iconst.i64 0
+  v8 = cmp.ne v6, v7
+  check.divzero v8
+  v9 = iconst.i64 1
+  v10 = add v3, v9
+  jump b1(v10)
+b3:
+  v11 = iconst.i64 0
+  ret v11
+}
