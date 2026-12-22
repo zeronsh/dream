@@ -102,7 +102,7 @@ pub fn hoist(f: &mut Function, k: &mut Known) -> bool {
             continue;
         }
         let pre = v.shape.pre;
-        for x in open.into_iter().filter(|x| liftable(x)) {
+        for x in soonest_first(open.into_iter().filter(|x| liftable(x))) {
             let first_new = f.values.len();
             let span = f.spans[x.inst];
             let conds = conditions(f, pre, &x.safe, trip, span);
@@ -129,6 +129,19 @@ pub fn hoist(f: &mut Function, k: &mut Known) -> bool {
         k.give(n);
     }
     changed
+}
+
+fn soonest_first<'v>(items: impl Iterator<Item = &'v Item>) -> Vec<&'v Item> {
+    let mut sorted: Vec<&Item> = vec![];
+    for x in items {
+        let sooner = |y: &&Item| {
+            let (Some(x), Some(y)) = (x.safe.limit(), y.safe.limit()) else { return false };
+            x.den == y.den && x.num.sub(&y.num).and_then(|d| d.as_const()).is_some_and(|d| d < 0)
+        };
+        let after = sorted.iter().rposition(|y| !sooner(y)).map_or(0, |i| i + 1);
+        sorted.insert(after, x);
+    }
+    sorted
 }
 
 fn conditions(f: &mut Function, pre: Block, safe: &Safe, trip: &Trip, span: Span) -> Vec<Value> {

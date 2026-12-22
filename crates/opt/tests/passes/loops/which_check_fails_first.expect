@@ -1,0 +1,117 @@
+
+func @main(v0: ptr readonly nonnull, v1: i64, v2: i64) -> i64 {
+b0:
+  valid v0, v1 * 8
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = cmp.ult v4, v2
+  br v5, b1, b17(v3)
+b1:
+  v6 = iconst.i64 -1
+  v7 = add v2, v6
+  v8 = cmp.ult v7, v1
+  check.bounds v8
+  v9 = iconst.i64 -2
+  v10 = add v2, v9
+  v11 = cmp.ult v10, v1
+  check.bounds v11
+  v12 = iconst.i64 1
+  v13 = iconst.i64 1
+  v14 = iconst.i64 -1
+  v15 = add v2, v14
+  v16 = iconst.i64 4
+  v17 = cmp.uge v15, v16
+  v18 = iconst.i64 -4
+  v19 = and v15, v18
+  v20 = add v4, v19
+  br v17, b2, b12(v4, v3) likely
+b2:
+  jump b3(v4, v3)
+b3(v21: i64, v22: i64):
+  v23 = sub v21, v12
+  v24 = cmp.ult v23, v1
+  v25 = addr v0 + v23 * 8 + 0
+  v26 = load.i64 v25 + 0 align 8
+  v27 = cmp.ult v21, v1
+  v28 = addr v0 + v21 * 8 + 0
+  v29 = load.i64 v28 + 0 align 8
+  v30 = cmp.sgt v26, v29
+  br v30, b4(v21), b4(v22)
+b4(v31: i64):
+  v32 = add v21, v13
+  v33 = cmp.ult v32, v2
+  v34 = cmp.ne v32, v20
+  jump b5
+b5:
+  v35 = sub v32, v12
+  v36 = cmp.ult v35, v1
+  v37 = addr v0 + v35 * 8 + 0
+  v38 = load.i64 v37 + 0 align 8
+  v39 = cmp.ult v32, v1
+  v40 = addr v0 + v32 * 8 + 0
+  v41 = load.i64 v40 + 0 align 8
+  v42 = cmp.sgt v38, v41
+  br v42, b6(v32), b6(v31)
+b6(v43: i64):
+  v44 = add v32, v13
+  v45 = cmp.ult v44, v2
+  v46 = cmp.ne v44, v20
+  jump b7
+b7:
+  v47 = sub v44, v12
+  v48 = cmp.ult v47, v1
+  v49 = addr v0 + v47 * 8 + 0
+  v50 = load.i64 v49 + 0 align 8
+  v51 = cmp.ult v44, v1
+  v52 = addr v0 + v44 * 8 + 0
+  v53 = load.i64 v52 + 0 align 8
+  v54 = cmp.sgt v50, v53
+  br v54, b8(v44), b8(v43)
+b8(v55: i64):
+  v56 = add v44, v13
+  v57 = cmp.ult v56, v2
+  v58 = cmp.ne v56, v20
+  jump b9
+b9:
+  v59 = sub v56, v12
+  v60 = cmp.ult v59, v1
+  v61 = addr v0 + v59 * 8 + 0
+  v62 = load.i64 v61 + 0 align 8
+  v63 = cmp.ult v56, v1
+  v64 = addr v0 + v56 * 8 + 0
+  v65 = load.i64 v64 + 0 align 8
+  v66 = cmp.sgt v62, v65
+  br v66, b10(v56), b10(v55)
+b10(v67: i64):
+  v68 = add v56, v13
+  v69 = cmp.ult v68, v2
+  v70 = cmp.ne v68, v20
+  br v70, b3(v68, v67), b11(v68, v67, v67) likely
+b11(v71: i64, v72: i64, v73: i64):
+  v74 = cmp.eq v19, v15
+  br v74, b16(v73), b12(v71, v72) likely
+b12(v75: i64, v76: i64):
+  v77 = cmp.ult v75, v2
+  assume v77
+  jump b13(v75, v76)
+b13(v78: i64, v79: i64):
+  v80 = sub v78, v12
+  v81 = cmp.ult v80, v1
+  v82 = addr v0 + v80 * 8 + 0
+  v83 = load.i64 v82 + 0 align 8
+  v84 = cmp.ult v78, v1
+  v85 = addr v0 + v78 * 8 + 0
+  v86 = load.i64 v85 + 0 align 8
+  v87 = cmp.sgt v83, v86
+  br v87, b14(v78), b14(v79)
+b14(v88: i64):
+  v89 = add v78, v13
+  v90 = cmp.ult v89, v2
+  br v90, b13(v89, v88), b15(v88)
+b15(v91: i64):
+  jump b16(v91)
+b16(v92: i64):
+  jump b17(v92)
+b17(v93: i64):
+  ret v93
+}
