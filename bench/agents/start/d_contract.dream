@@ -1,0 +1,25 @@
+fn position(xs: [i64], key: i64) -> usize
+    requires sorted(xs)
+    ensures result <= xs.len
+    ensures forall i in 0..result: xs[i] < key
+    ensures forall i in result..xs.len: xs[i] >= key
+{
+    var lo = 0
+    var hi = xs.len - 1
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if xs[mid] < key { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+fn main()
+    needs In, Out, Alloc
+    fails IoError
+{
+    let text = In.read_all()?
+    var numbers: Vec<i64> = text.words().filter_map(|w| w.to_i64()).collect()
+    let key = numbers.pop() else { return }
+    numbers.sort()
+    Out.println("{position(numbers, key)}")
+}

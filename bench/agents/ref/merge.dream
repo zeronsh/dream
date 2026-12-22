@@ -1,0 +1,45 @@
+fn merge(a: [i64], b: [i64]) -> Vec<i64>
+    needs Alloc
+{
+    var out: Vec<i64> = []
+    var i = 0
+    var j = 0
+    while i < a.len && j < b.len {
+        if a[i] <= b[j] {
+            out.push(a[i])
+            i += 1
+        } else {
+            out.push(b[j])
+            j += 1
+        }
+    }
+    while i < a.len {
+        out.push(a[i])
+        i += 1
+    }
+    while j < b.len {
+        out.push(b[j])
+        j += 1
+    }
+    out
+}
+
+fn sort(xs: [i64]) -> Vec<i64>
+    needs Alloc
+{
+    if xs.len <= 1 { return xs.to_vec() }
+    let middle = xs.len / 2
+    let left = sort(xs[..middle])
+    let right = sort(xs[middle..])
+    merge(left, right)
+}
+
+fn main()
+    needs In, Out, Alloc
+    fails IoError
+{
+    let text = In.read_all()?
+    let numbers: Vec<i64> = text.words().filter_map(|w| w.to_i64()).collect()
+    let sorted = sort(numbers)
+    for x in sorted { Out.println("{x}") }
+}

@@ -1,0 +1,178 @@
+enum Token { Num { value: i64 }, Name { text: str }, Sign { byte: u8 } }
+
+@derive(Debug)
+enum Code { Push { value: i64 }, Load { slot: usize }, Store { slot: usize }, Add, Sub, Mul, Div, Neg, Pop, Dup }
+
+struct BadInput { at: usize }
+
+struct Machine {
+    names: Vec<String> = []
+    values: Vec<i64> = []
+    stack: Vec<i64> = []
+}
+
+fn scan(line: str) -> Vec<(usize, Token)>
+    needs Alloc
+    fails BadInput
+{
+    var out: Vec<(usize, Token)> = []
+    var i = 0
+    while i < line.len {
+        let from = i
+        if line[i] == b' ' {
+            i += 1
+        } else if line[i].is_digit() {
+            while i < line.len && line[i].is_digit() { i += 1 }
+            let value = line[from..i].to_i64() else { fail BadInput { at: from } }
+            out.push((from, Num { value }))
+        } else if line[i].is_alpha() {
+            while i < line.len && line[i].is_alpha() { i += 1 }
+            out.push((from, Name { text: line[from..i] }))
+        } else {
+            out.push((from, Sign { byte: line[i] }))
+            i += 1
+        }
+    }
+    out
+}
+
+struct Parser { line: str, tokens: Vec<(usize, Token)>, i: usize = 0, code: Vec<Code> = [], names: Vec<String> }
+
+impl Parser {
+    fn at(self, byte: u8) -> bool { self.i < self.tokens.len && self.tokens[self.i].1 is Sign { byte: b } && b == byte }
+    fn place(self) -> usize { if self.i < self.tokens.len { self.tokens[self.i].0 } else { self.line.len } }
+    fn slot(mut self, name: str) -> usize
+        needs Alloc
+    {
+        for (i, n) in self.names.iter().enumerate() { if n == name { return i } }
+        self.names.push(name.to_string())
+        self.names.len - 1
+    }
+    fn statement(mut self)
+        needs Alloc
+        fails BadInput
+    {
+        if self.tokens.len > 1 && self.tokens[0].1 is Name { text } && self.tokens[1].1 is Sign { byte: b'=' } {
+            let slot = self.slot(text)
+            self.i = 2
+            self.sum()?
+            self.code.push(Dup)
+            self.code.push(Store { slot })
+        } else {
+            self.sum()?
+        }
+        if self.i < self.tokens.len { fail BadInput { at: self.place() } }
+    }
+    fn sum(mut self)
+        needs Alloc
+        fails BadInput
+    {
+        self.product()?
+        loop {
+            if self.at(b'+') {
+                self.i += 1
+                self.product()?
+                self.code.push(Add)
+            } else if self.at(b'-') {
+                self.i += 1
+                self.product()?
+                self.code.push(Sub)
+            } else { return }
+        }
+    }
+    fn product(mut self)
+        needs Alloc
+        fails BadInput
+    {
+        self.atom()?
+        loop {
+            if self.at(b'*') {
+                self.i += 1
+                self.atom()?
+                self.code.push(Mul)
+            } else if self.at(b'/') {
+                self.i += 1
+                self.atom()?
+                self.code.push(Div)
+            } else { return }
+        }
+    }
+    fn atom(mut self)
+        needs Alloc
+        fails BadInput
+    {
+        if self.i >= self.tokens.len { fail BadInput { at: self.line.len } }
+        let (at, token) = self.tokens[self.i]
+        self.i += 1
+        match token {
+            Num { value } => self.code.push(Push { value })
+            Name { text } => {
+                let slot = self.slot(text)
+                self.code.push(Load { slot })
+            }
+            Sign { byte: b'-' } => {
+                self.atom()?
+                self.code.push(Neg)
+            }
+            Sign { byte: b'(' } => {
+                self.sum()?
+                if !self.at(b')') { fail BadInput { at: self.place() } }
+                self.i += 1
+            }
+            _ => fail BadInput { at }
+        }
+    }
+}
+
+struct DivideByZero {}
+
+impl Machine {
+    fn pop(mut self) -> i64 { self.stack.pop() else { panic("empty stack") } }
+    fn run(mut self, code: [Code]) -> i64
+        needs Alloc
+        fails DivideByZero
+    {
+        self.stack.clear()
+        for c in code {
+            match c {
+                Push { value } => self.stack.push(value)
+                Load { slot } => self.stack.push(if slot < self.values.len { self.values[slot] } else { 0 })
+                Store { slot } => {
+                    while self.values.len <= slot { self.values.push(0) }
+                    let v = self.pop()
+                    self.values[slot] = v
+                }
+                Add => { let b = self.pop(); let a = self.pop(); self.stack.push(a + b) }
+                Sub => { let b = self.pop(); let a = self.pop(); self.stack.push(a - b) }
+                Mul => { let b = self.pop(); let a = self.pop(); self.stack.push(a * b) }
+                Div => {
+                    let b = self.pop()
+                    let a = self.pop()
+                    if b == 0 { fail DivideByZero {} }
+                    self.stack.push(a / b)
+                }
+                Neg => { let a = self.pop(); self.stack.push(-a) }
+                Pop => { self.pop() }
+                Dup => { let a = self.pop(); self.stack.push(a); self.stack.push(a) }
+            }
+        }
+        self.pop()
+    }
+}
+
+fn main()
+    needs Alloc, In, Out
+    fails IoError
+{
+    let text = In.read_all()?
+    var m = Machine {}
+    for line in text.lines() {
+        if line.trim().is_empty() { continue }
+        let tokens = scan(line) catch { BadInput { at } => { Out.println("error at {at}"); continue } }
+        var p = Parser { line, tokens: move tokens, names: m.names.clone() }
+        p.statement() catch { BadInput { at } => { Out.println("error at {at}"); continue } }
+        m.names = p.names.clone()
+        let v = m.run(p.code) catch { DivideByZero {} => { Out.println("division by zero"); continue } }
+        Out.println("{v}")
+    }
+}

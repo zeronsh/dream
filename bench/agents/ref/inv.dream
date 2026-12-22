@@ -1,0 +1,73 @@
+@derive(Debug, Clone)
+struct Item {
+    name: String
+    count: u32
+}
+
+enum StockError {
+    Unknown { name: str }
+    TooFew { name: str, have: u32 }
+}
+
+struct Stock {
+    items: Vec<Item> = []
+}
+
+impl Stock {
+    fn index(self, name: str) -> Option<usize> {
+        for i in 0..self.items.len {
+            if self.items[i].name == name { return Some(i) }
+        }
+        None
+    }
+    fn add(mut self, name: str, count: u32)
+        needs Alloc
+    {
+        match self.index(name) {
+            Some(i) => self.items[i].count += count
+            None => self.items.push(Item { name: name.to_string(), count })
+        }
+    }
+    fn take(mut self, name: str, count: u32) -> u32
+        fails StockError
+    {
+        let i = self.index(name) else { fail Unknown { name } }
+        let have = self.items[i].count
+        if have < count { fail TooFew { name, have } }
+        self.items[i].count -= count
+        self.items[i].count
+    }
+}
+
+fn run_line(mut stock: Stock, line: str) -> String
+    needs Alloc
+    fails StockError
+{
+    let words: Vec<str> = line.words().collect()
+    match words {
+        ["add", name, n] => {
+            stock.add(name, n.to_u32() else { 0 })
+            "added {name}"
+        }
+        ["take", name, n] => {
+            let left = stock.take(name, n.to_u32() else { 0 })?
+            "took {name}, {left} left"
+        }
+        _ => "?"
+    }
+}
+
+fn main()
+    needs In, Out, Alloc
+    fails IoError
+{
+    var stock = Stock {}
+    let text = In.read_all()?
+    for line in text.lines() {
+        let answer = run_line(mut stock, line) catch {
+            Unknown { name } => "no {name}"
+            TooFew { name, have } => "only {have} {name}"
+        }
+        Out.println(answer)
+    }
+}

@@ -1,0 +1,103 @@
+use std.collections.MinHeap
+
+@derive(Eq, Ord, Clone, Debug)
+struct Event { time: i64, order: usize, kind: Kind }
+
+@derive(Eq, Ord, Clone, Debug)
+enum Kind { Arrive { job: usize }, Done { worker: usize, job: usize } }
+
+struct Job { name: String, arrives: i64, takes: i64, urgent: bool, starts: i64 = -1, ends: i64 = -1 }
+
+struct Plan {
+    jobs: Vec<Job>
+    events: MinHeap<Event>
+    idle: MinHeap<usize>
+    urgent: Vec<usize> = []
+    normal: Vec<usize> = []
+    next_urgent: usize = 0
+    next_normal: usize = 0
+    order: usize = 0
+    busy: Vec<i64>
+}
+
+impl Plan {
+    fn at(mut self, time: i64, move kind: Kind)
+        needs Alloc
+    {
+        self.events.push(Event { time, order: self.order, kind: move kind })
+        self.order += 1
+    }
+    fn waiting(mut self) -> usize? {
+        if self.next_urgent < self.urgent.len {
+            self.next_urgent += 1
+            return Some(self.urgent[self.next_urgent - 1])
+        }
+        if self.next_normal < self.normal.len {
+            self.next_normal += 1
+            return Some(self.normal[self.next_normal - 1])
+        }
+        None
+    }
+    fn assign(mut self, now: i64)
+        needs Alloc
+    {
+        while self.idle.len > 0 {
+            let job = self.waiting() else { return }
+            let worker = self.idle.pop() else { return }
+            let takes = self.jobs[job].takes
+            self.jobs[job].starts = now
+            self.jobs[job].ends = now + takes
+            self.busy[worker] += takes
+            self.at(now + takes, Done { worker, job })
+        }
+    }
+    fn run(mut self) -> i64
+        needs Alloc
+    {
+        for i in 0..self.jobs.len { self.at(self.jobs[i].arrives, Arrive { job: i }) }
+        var now = 0
+        while self.events.pop() is Some(e) {
+            now = e.time
+            self.happen(e)
+            while self.events.peek() is Some(next) && next.time == now {
+                if self.events.pop() is Some(e) { self.happen(e) }
+            }
+            self.assign(now)
+        }
+        now
+    }
+    fn happen(mut self, e: Event)
+        needs Alloc
+    {
+        match e.kind {
+            Arrive { job } => if self.jobs[job].urgent { self.urgent.push(job) } else { self.normal.push(job) }
+            Done { worker, job } => self.idle.push(worker)
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, In, Out
+    fails IoError
+{
+    let workers = if args.at(1) is Some(a) { a.to_usize() else { 1 } } else { 1 }
+    let text = In.read_all()?
+    var jobs: Vec<Job> = []
+    for line in text.lines() {
+        let words: Vec<str> = line.words().collect()
+        if words.len < 3 { continue }
+        let arrives = words[1].to_i64() else { continue }
+        let takes = words[2].to_i64() else { continue }
+        jobs.push(Job { name: words[0].to_string(), arrives, takes, urgent: words.len > 3 && words[3] == "!" })
+    }
+    var plan = Plan { jobs: move jobs, events: MinHeap.new(), idle: MinHeap.new(), busy: [0; workers] }
+    for w in 0..workers { plan.idle.push(w) }
+    let end = plan.run()
+    var waited = 0
+    for j in plan.jobs {
+        Out.println("{j.name}: {j.starts}..{j.ends}")
+        waited += j.starts - j.arrives
+    }
+    for (w, b) in plan.busy.iter().enumerate() { Out.println("worker {w}: {b} of {end}") }
+    Out.println("waited {waited}")
+}

@@ -1,0 +1,54 @@
+fn clamp(x: i64, lo: i64, hi: i64) -> i64
+    requires lo <= hi
+    ensures lo <= result && result <= hi
+    ensures lo <= x && x <= hi implies result == x
+{
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn middle(a: usize, b: usize) -> usize
+    requires a <= b
+    ensures a <= result && result <= b
+    ensures a < b implies result < b
+{
+    a + (b - a) / 2
+}
+
+fn share(total: i64, parts: i64) -> i64
+    requires total >= 0 && parts > 0
+    ensures result >= total / parts
+    ensures result <= total / parts + 1
+    ensures total % parts == 0 implies result == total / parts
+{
+    let q = total / parts
+    if q * parts == total { q } else { q + 1 }
+}
+
+fn window(len: usize, at: usize, width: usize) -> (usize, usize)
+    requires at <= len
+    ensures result.0 <= result.1 && result.1 <= len
+    ensures result.1 - result.0 <= width
+{
+    let end = if width < len - at { at + width } else { len }
+    (at, end)
+}
+
+fn main()
+    needs Alloc, In, Out
+    fails IoError
+{
+    let text = In.read_all()?
+    for line in text.lines() {
+        let words: Vec<str> = line.words().collect()
+        if words.len < 3 { continue }
+        let a = words[1].to_i64() else { continue }
+        let b = words[2].to_i64() else { continue }
+        match words[0] {
+            "clamp" => Out.println("{clamp(a, -10, b.max(-10))}")
+            "middle" => if a >= 0 && a <= b { Out.println("{middle(a as usize, b as usize)}") }
+            "share" => if a >= 0 && b > 0 { Out.println("{share(a, b)}") }
+            "window" => if a >= 0 && b >= 0 && a <= 20 { let (f, t) = window(20, a as usize, b as usize); Out.println("{f}..{t}") }
+            _ => {}
+        }
+    }
+}

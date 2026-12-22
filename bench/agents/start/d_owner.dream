@@ -1,0 +1,44 @@
+struct Note {
+    title: String
+    tags: Vec<String>
+}
+
+struct Book {
+    notes: Vec<Note>
+    log: Vec<String>
+}
+
+fn describe(n: Note) -> str {
+    "{n.title} [{n.tags.len}]"
+}
+
+fn add(book: Book, note: Note) {
+    book.log.push("added {note.title}")
+    book.notes.push(note)
+}
+
+fn longest(book: Book) -> Note {
+    var best = book.notes[0]
+    for n in book.notes {
+        if n.title.len > best.title.len { best = n }
+    }
+    best
+}
+
+fn read_note(line: str) -> Note {
+    let parts = line.split(' ').collect()
+    let title = parts[0]
+    let tags = parts[1..].map(|t| t.to_string())
+    Note { title, tags }
+}
+
+fn main() {
+    let book = Book { notes: [], log: [] }
+    for line in In.lines() {
+        let note = read_note(line)
+        add(book, note)
+        Out.println(describe(note))
+    }
+    Out.println("longest: {longest(book).title}")
+    for entry in book.log { Out.println(entry) }
+}

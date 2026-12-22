@@ -1,0 +1,85 @@
+struct Account {
+    name: String
+    cents: i32
+}
+
+struct Bank {
+    accounts: Vec<Account> = []
+    history: Vec<i32> = []
+}
+
+enum Command {
+    Open { name: str, cents: i32 }
+    Move { from: str, to: str, cents: i32 }
+    Interest { percent: i32 }
+    Undo
+}
+
+fn parse(line: str) -> Option<Command>
+    needs Alloc
+{
+    let w: Vec<str> = line.words().collect()
+    match w {
+        ["open", name, cents] => Some(Open { name, cents: cents.to_i32()? })
+        ["move", from, to, cents] => Some(Move { from, to, cents: cents.to_i32()? })
+        ["interest", percent] => Some(Interest { percent: percent.to_i32()? })
+        ["undo"] => Some(Undo)
+        _ => None
+    }
+}
+
+fn find(bank: Bank, name: str) -> usize {
+    var i = 0
+    while bank.accounts[i].name != name { i += 1 }
+    i
+}
+
+fn grow(cents: i32, percent: i32) -> i32 {
+    cents + cents * percent / 100
+}
+
+fn snapshot(mut bank: Bank)
+    needs Alloc
+{
+    for a in bank.accounts { bank.history.push(a.cents) }
+}
+
+fn undo(mut bank: Bank) {
+    let n = bank.accounts.len
+    let start = bank.history.len - n
+    for i in 0..n { bank.accounts[i].cents = bank.history[start + i] }
+    bank.history.truncate(start)
+}
+
+fn apply(mut bank: Bank, c: Command)
+    needs Alloc
+{
+    match c {
+        Open { name, cents } => bank.accounts.push(Account { name: name.to_string(), cents })
+        Move { from, to, cents } => {
+            snapshot(mut bank)
+            let a = find(bank, from)
+            let b = find(bank, to)
+            bank.accounts[a].cents -= cents
+            bank.accounts[b].cents += cents
+        }
+        Interest { percent } => {
+            snapshot(mut bank)
+            for i in 0..bank.accounts.len { bank.accounts[i].cents = grow(bank.accounts[i].cents, percent) }
+        }
+        Undo => undo(mut bank)
+    }
+}
+
+fn main()
+    needs In, Out, Alloc
+    fails IoError
+{
+    var bank = Bank {}
+    let text = In.read_all()?
+    for line in text.lines() {
+        let c = parse(line) else { Out.println("bad command: {line}"); continue }
+        apply(mut bank, c)
+    }
+    for a in bank.accounts { Out.println("{a.name} {a.cents}") }
+}

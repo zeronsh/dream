@@ -1,0 +1,129 @@
+const NONE: usize = 0xffff_ffff
+
+struct Node { key: i64, count: usize, left: usize, right: usize, height: i32, size: usize }
+
+struct Tree { nodes: Vec<Node> = [], root: usize = NONE }
+
+impl Tree {
+    fn height(self, i: usize) -> i32 { if i == NONE { 0 } else { self.nodes[i].height } }
+    fn size(self, i: usize) -> usize { if i == NONE { 0 } else { self.nodes[i].size } }
+    fn refresh(mut self, i: usize) {
+        let (l, r) = (self.nodes[i].left, self.nodes[i].right)
+        let height = 1 + self.height(l).max(self.height(r))
+        let size = self.nodes[i].count + self.size(l) + self.size(r)
+        self.nodes[i].height = height
+        self.nodes[i].size = size
+    }
+    fn rotate_right(mut self, i: usize) -> usize {
+        let l = self.nodes[i].left
+        self.nodes[i].left = self.nodes[l].right
+        self.nodes[l].right = i
+        self.refresh(i)
+        self.refresh(l)
+        l
+    }
+    fn rotate_left(mut self, i: usize) -> usize {
+        let r = self.nodes[i].right
+        self.nodes[i].right = self.nodes[r].left
+        self.nodes[r].left = i
+        self.refresh(i)
+        self.refresh(r)
+        r
+    }
+    fn balance(mut self, i: usize) -> usize {
+        self.refresh(i)
+        let (l, r) = (self.nodes[i].left, self.nodes[i].right)
+        let lean = self.height(l) - self.height(r)
+        if lean > 1 {
+            if self.height(self.nodes[l].left) < self.height(self.nodes[l].right) {
+                let top = self.rotate_left(l)
+                self.nodes[i].left = top
+            }
+            return self.rotate_right(i)
+        }
+        if lean < -1 {
+            if self.height(self.nodes[r].right) < self.height(self.nodes[r].left) {
+                let top = self.rotate_right(r)
+                self.nodes[i].right = top
+            }
+            return self.rotate_left(i)
+        }
+        i
+    }
+    fn insert_at(mut self, i: usize, key: i64) -> usize
+        needs Alloc
+    {
+        if i == NONE {
+            self.nodes.push(Node { key, count: 1, left: NONE, right: NONE, height: 1, size: 1 })
+            return self.nodes.len - 1
+        }
+        if key == self.nodes[i].key {
+            self.nodes[i].count += 1
+        } else if key < self.nodes[i].key {
+            let l = self.insert_at(self.nodes[i].left, key)
+            self.nodes[i].left = l
+        } else {
+            let r = self.insert_at(self.nodes[i].right, key)
+            self.nodes[i].right = r
+        }
+        self.balance(i)
+    }
+    fn insert(mut self, key: i64)
+        needs Alloc
+    {
+        self.root = self.insert_at(self.root, key)
+    }
+    fn below(self, key: i64) -> usize {
+        var (i, sum) = (self.root, 0usize)
+        while i != NONE {
+            let n = self.nodes[i]
+            if key <= n.key {
+                i = n.left
+            } else {
+                sum += self.size(n.left) + n.count
+                i = n.right
+            }
+        }
+        sum
+    }
+    fn nth(self, n: usize) -> i64? {
+        var (i, rest) = (self.root, n)
+        while i != NONE {
+            let node = self.nodes[i]
+            let before = self.size(node.left)
+            if rest < before {
+                i = node.left
+            } else if rest < before + node.count {
+                return Some(node.key)
+            } else {
+                rest -= before + node.count
+                i = node.right
+            }
+        }
+        None
+    }
+}
+
+fn main()
+    needs Alloc, In, Out
+    fails IoError
+{
+    let text = In.read_all()?
+    var tree = Tree {}
+    for line in text.lines() {
+        let words: Vec<str> = line.words().collect()
+        if words.len != 2 { continue }
+        let n = words[1].to_i64() else { continue }
+        match words[0] {
+            "add" => tree.insert(n)
+            "below" => Out.println("{tree.below(n)} below {n}")
+            "nth" => match tree.nth(n as usize) {
+                Some(v) => Out.println("nth {n} is {v}")
+                None => Out.println("nth {n} is missing")
+            }
+            "fill" => for i in 0..n { tree.insert(i * 7919 % 1000) }
+            _ => Out.println("what is {words[0]}?")
+        }
+    }
+    Out.println("{tree.size(tree.root)} numbers, {tree.nodes.len} different, height {tree.height(tree.root)}")
+}

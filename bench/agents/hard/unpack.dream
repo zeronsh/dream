@@ -1,0 +1,109 @@
+enum Bad {
+    Ended
+    TooFar { back: usize, have: usize }
+    Length { wanted: usize, got: usize }
+    Sum { wanted: u32, got: u32 }
+    Digit { at: usize }
+}
+
+impl Display for Bad {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Ended => out.write("the data ends too early")
+            TooFar { back, have } => out.write("{back} back, but only {have} bytes so far")
+            Length { wanted, got } => out.write("{got} bytes instead of {wanted}")
+            Sum { wanted, got } => out.write("checksum {got:08x} instead of {wanted:08x}")
+            Digit { at } => out.write("no hex digit at {at}")
+        }
+    }
+}
+
+struct Reader { bytes: [u8], i: usize = 0 }
+
+impl Reader {
+    fn byte(mut self) -> u8 fails Bad {
+        if self.i >= self.bytes.len { fail Ended }
+        self.i += 1
+        self.bytes[self.i - 1]
+    }
+    fn number(mut self) -> usize fails Bad {
+        var (n, shift) = (0usize, 0u32)
+        loop {
+            let b = self.byte()?
+            n |= ((b & 127) as usize) << shift
+            if b < 128 { return n }
+            shift += 7
+            if shift > 28 { fail Ended }
+        }
+    }
+    fn word(mut self) -> u32 fails Bad {
+        var n = 0u32
+        for _ in 0..4 { n = n << 8 | self.byte()? as u32 }
+        n
+    }
+}
+
+fn checksum(bytes: [u8]) -> u32 {
+    var (a, b) = (1u32, 0u32)
+    for x in bytes {
+        a = (a + x as u32) % 65521
+        b = (b + a) % 65521
+    }
+    b << 16 | a
+}
+
+fn unpack(bytes: [u8]) -> Vec<u8>
+    needs Alloc
+    fails Bad
+{
+    var r = Reader { bytes }
+    let wanted = r.number()?
+    var out: Vec<u8> = []
+    while out.len < wanted {
+        let head = r.number()?
+        let n = (head >> 1) + 1
+        if head & 1 == 0 {
+            for _ in 0..n { out.push(r.byte()?) }
+        } else {
+            let back = r.number()?
+            if back == 0 || back > out.len { fail TooFar { back, have: out.len } }
+            for _ in 0..n + 2 { out.push(out[out.len - back]) }
+        }
+    }
+    if out.len != wanted { fail Length { wanted, got: out.len } }
+    let sum = r.word()?
+    let got = checksum(out)
+    if sum != got { fail Sum { wanted: sum, got } }
+    out
+}
+
+fn from_hex(text: str) -> Vec<u8>
+    needs Alloc
+    fails Bad
+{
+    var out: Vec<u8> = []
+    var high: u32? = None
+    for (at, c) in text.trim().chars().enumerate() {
+        let d = c.digit(16) else { fail Digit { at } }
+        if high is Some(h) {
+            out.push((h << 4 | d) as u8)
+            high = None
+        } else {
+            high = Some(d)
+        }
+    }
+    out
+}
+
+fn main()
+    needs Alloc, In, Out
+    fails IoError
+{
+    let text = In.read_all()?
+    for line in text.lines() {
+        let bytes = from_hex(line) catch { e => { Out.println("bad: {e}"); continue } }
+        let data = unpack(bytes) catch { e => { Out.println("bad: {e}"); continue } }
+        let shown = str.from_utf8(data) else { "?" }
+        Out.println("{data.len}: {shown}")
+    }
+}

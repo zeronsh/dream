@@ -1,0 +1,48 @@
+use std::collections::HashMap;
+
+struct Order {
+    id: u32,
+    customer: String,
+    cents: i64,
+}
+
+fn parse(line: &str) -> Option<Order> {
+    let parts: Vec<&str> = line.split(',').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let id = parts[0].parse::<u32>().ok()?;
+    let cents = parts[2].parse::<i64>().ok()?;
+    Some(Order { id, customer: parts[1].to_string(), cents })
+}
+
+fn total(orders: &Vec<Order>) -> i64 {
+    let mut sum = 0;
+    for o in orders.iter() {
+        sum += o.cents;
+    }
+    return sum;
+}
+
+fn main() {
+    let mut text = String::new();
+    std::io::stdin().read_to_string(&mut text).unwrap();
+    let mut orders = vec![];
+    let mut bad = 0;
+    for line in text.lines() {
+        match parse(line) {
+            Some(o) => orders.push(o),
+            None => bad += 1,
+        }
+    }
+    let mut by_customer: HashMap<String, i64> = HashMap::new();
+    for o in &orders {
+        *by_customer.entry(o.customer.clone()).or_insert(0) += o.cents;
+    }
+    let mut names: Vec<&String> = by_customer.keys().collect();
+    names.sort();
+    for name in names {
+        println!("{}: {}", name, by_customer[name]);
+    }
+    println!("total {} from {} orders, {} bad", total(&orders), orders.len(), bad);
+}

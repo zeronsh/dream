@@ -1,0 +1,96 @@
+@derive(Eq, Ord, Debug)
+struct Date { year: i64, month: i64, day: i64 }
+
+const DAYS: [i64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+const NAMES: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+fn floor_div(a: i64, b: i64) -> i64 { if a % b < 0 { a / b - 1 } else { a / b } }
+
+fn leap(year: i64) -> bool { year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) }
+
+fn length(year: i64, month: i64) -> i64 {
+    if month == 2 && leap(year) { 29 } else { DAYS[(month - 1) as usize] }
+}
+
+impl Date {
+    fn parse(text: str) -> Date? {
+        var parts = text.split("-")
+        let year = parts.next()?.to_i64()?
+        let month = parts.next()?.to_i64()?
+        let day = parts.next()?.to_i64()?
+        if parts.next().is_some() || month < 1 || month > 12 || day < 1 || day > length(year, month) { return None }
+        Some(Date { year, month, day })
+    }
+    fn number(self) -> i64 {
+        let y = self.year - 1
+        var n = y * 365 + floor_div(y, 4) - floor_div(y, 100) + floor_div(y, 400)
+        for m in 1..self.month { n += length(self.year, m) }
+        n + self.day - 1
+    }
+    fn from_number(n: i64) -> Date {
+        var year = floor_div(n * 400, 146097) + 1
+        while (Date { year, month: 1, day: 1 }).number() > n { year -= 1 }
+        while (Date { year: year + 1, month: 1, day: 1 }).number() <= n { year += 1 }
+        var rest = n - (Date { year, month: 1, day: 1 }).number()
+        var month = 1
+        while rest >= length(year, month) {
+            rest -= length(year, month)
+            month += 1
+        }
+        Date { year, month, day: rest + 1 }
+    }
+    fn weekday(self) -> i64 { self.number() - floor_div(self.number(), 7) * 7 }
+    fn plus_months(self, n: i64) -> Date {
+        let m = self.year * 12 + self.month - 1 + n
+        let year = floor_div(m, 12)
+        let month = m - year * 12 + 1
+        Date { year, month, day: self.day.min(length(year, month)) }
+    }
+    fn week(self) -> (i64, i64) {
+        let thursday = self.number() - self.weekday() + 3
+        let year = Date.from_number(thursday).year
+        let first = (Date { year, month: 1, day: 1 }).number()
+        (year, (thursday - first) / 7 + 1)
+    }
+}
+
+impl Display for Date {
+    fn fmt(self, mut out: Fmt) { out.write("{self.year:04}-{self.month:02}-{self.day:02}") }
+}
+
+fn answer(line: str) -> String?
+    needs Alloc
+{
+    let words: Vec<str> = line.words().collect()
+    let d = Date.parse(words.at(1)?)?
+    match words[0] {
+        "day" => Some("{d} is a {NAMES[d.weekday() as usize]}".to_string())
+        "days" => {
+            let n = words.at(2)?.to_i64()?
+            Some("{Date.from_number(d.number() + n)}".to_string())
+        }
+        "months" => {
+            let n = words.at(2)?.to_i64()?
+            Some("{d.plus_months(n)}".to_string())
+        }
+        "between" => {
+            let e = Date.parse(words.at(2)?)?
+            Some("{e.number() - d.number()} days".to_string())
+        }
+        "week" => {
+            let (year, week) = d.week()
+            Some("week {week} of {year}".to_string())
+        }
+        _ => None
+    }
+}
+
+fn main()
+    needs Alloc, In, Out
+    fails IoError
+{
+    let text = In.read_all()?
+    for line in text.lines() {
+        if answer(line) is Some(a) { Out.println(a) } else { Out.println("not understood: {line}") }
+    }
+}

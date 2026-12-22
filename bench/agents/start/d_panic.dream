@@ -1,0 +1,55 @@
+struct Grid {
+    width: usize
+    height: usize
+    cells: Vec<u8>
+}
+
+fn parse(text: str) -> Grid
+    needs Alloc
+{
+    var cells: Vec<u8> = []
+    var width = 0
+    var height = 0
+    for line in text.lines() {
+        if line.is_empty { continue }
+        width = line.len
+        height += 1
+        for b in line.bytes() { cells.push(b) }
+    }
+    Grid { width, height, cells: move cells }
+}
+
+fn at(g: Grid, x: usize, y: usize) -> u8 {
+    g.cells[y * g.width + x]
+}
+
+fn neighbours(g: Grid, x: usize, y: usize) -> u32 {
+    var n = 0
+    for dy in 0..3 {
+        for dx in 0..3 {
+            if dx == 1 && dy == 1 { continue }
+            let nx = x + dx - 1
+            let ny = y + dy - 1
+            if nx < g.width && ny <= g.height && at(g, nx, ny) == b'*' { n += 1 }
+        }
+    }
+    n
+}
+
+fn main()
+    needs In, Out, Alloc
+    fails IoError
+{
+    let text = In.read_all()?
+    let g = parse(text)
+    for y in 0..g.height {
+        for x in 0..g.width {
+            if at(g, x, y) == b'*' {
+                Out.print("*")
+            } else {
+                Out.print("{neighbours(g, x, y)}")
+            }
+        }
+        Out.println("")
+    }
+}

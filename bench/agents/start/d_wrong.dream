@@ -1,0 +1,57 @@
+@derive(Clone)
+struct Span {
+    from: i64
+    to: i64
+}
+
+fn parse(text: str) -> Vec<Span>
+    needs Alloc
+{
+    var out: Vec<Span> = []
+    for line in text.lines() {
+        let [a, b] = line.words() else { continue }
+        let from = a.to_i64() else { continue }
+        let to = b.to_i64() else { continue }
+        out.push(Span { from, to })
+    }
+    out
+}
+
+fn sort(mut xs: [Span]) {
+    for i in 1..xs.len {
+        var j = i
+        while j > 1 && xs[j - 1].from > xs[j].from {
+            xs.swap(j - 1, j)
+            j -= 1
+        }
+    }
+}
+
+fn merged(xs: [Span]) -> Vec<Span>
+    needs Alloc
+{
+    var out: Vec<Span> = []
+    for x in xs {
+        let n = out.len
+        if n > 0 && x.from < out[n - 1].to {
+            out[n - 1].to = x.to
+        } else {
+            out.push(x)
+        }
+    }
+    out
+}
+
+fn main()
+    needs In, Out, Alloc
+    fails IoError
+{
+    var spans = parse(In.read_all()?)
+    sort(mut spans)
+    var covered = 0
+    for s in merged(spans) {
+        Out.println("{s.from}..{s.to}")
+        covered += s.to - s.from
+    }
+    Out.println("covered {covered}")
+}

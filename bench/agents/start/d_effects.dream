@@ -1,0 +1,34 @@
+enum ConfigError {
+    Missing { key: str }
+    BadNumber { key: str, text: str }
+}
+
+struct Config {
+    port: u16
+    workers: u32
+    name: String
+}
+
+fn find(text: str, key: str) -> str {
+    for line in text.lines() {
+        if line.split_once('=') is Some((k, v)) && k.trim() == key { return v.trim() }
+    }
+    fail Missing { key }
+}
+
+fn number(text: str, key: str) -> u32 {
+    let found = find(text, key)
+    found.to_u32() else { fail BadNumber { key, text: found } }
+}
+
+fn load(path: str) -> Config {
+    let text = Fs.read_text(path)
+    let port = number(text, "port") as u16
+    let workers = number(text, "workers") else { 4 }
+    Config { port, workers, name: find(text, "name").to_string() }
+}
+
+fn main(args: [str]) {
+    let c = load(args[1])
+    Out.println("{c.name} on port {c.port} with {c.workers} workers")
+}

@@ -1,0 +1,114 @@
+const NONE: usize = 0xffff_ffff
+
+struct Node { key: String, value: i64, before: usize, after: usize }
+
+struct Cache {
+    nodes: Vec<Node> = []
+    index: Map<String, usize>
+    first: usize = NONE
+    last: usize = NONE
+    room: usize
+    hits: usize = 0
+    misses: usize = 0
+}
+
+impl Cache {
+    fn unlink(mut self, i: usize) {
+        let before = self.nodes[i].before
+        let after = self.nodes[i].after
+        if before == NONE { self.first = after } else { self.nodes[before].after = after }
+        if after == NONE { self.last = before } else { self.nodes[after].before = before }
+    }
+    fn link_first(mut self, i: usize) {
+        self.nodes[i].before = NONE
+        self.nodes[i].after = self.first
+        if self.first == NONE { self.last = i } else { self.nodes[self.first].before = i }
+        self.first = i
+    }
+    fn get(mut self, key: str) -> i64? {
+        let i = self.index.get(key) else {
+            self.misses += 1
+            return None
+        }
+        self.hits += 1
+        self.unlink(i)
+        self.link_first(i)
+        Some(self.nodes[i].value)
+    }
+    fn put(mut self, key: str, value: i64)
+        needs Alloc
+    {
+        if self.index.get(key) is Some(i) {
+            self.nodes[i].value = value
+            self.unlink(i)
+            self.link_first(i)
+            return
+        }
+        if self.nodes.len < self.room {
+            self.nodes.push(Node { key: key.to_string(), value, before: NONE, after: NONE })
+            self.index.insert(key.to_string(), self.nodes.len - 1)
+            self.link_first(self.nodes.len - 1)
+            return
+        }
+        let i = self.last
+        self.unlink(i)
+        let old = self.nodes[i].key.clone()
+        self.index.remove(old)
+        self.nodes[i].key = key.to_string()
+        self.nodes[i].value = value
+        self.index.insert(key.to_string(), i)
+        self.link_first(i)
+    }
+    fn drop_key(mut self, key: str) -> bool
+        needs Alloc
+    {
+        let i = self.index.get(key) else { return false }
+        self.unlink(i)
+        self.index.remove(key)
+        let end = self.nodes.len - 1
+        if i != end {
+            let moved = self.nodes[end].key.clone()
+            self.unlink(end)
+            self.nodes[i].value = self.nodes[end].value
+            let before = self.nodes[end].before
+            let after = self.nodes[end].after
+            self.nodes[i].before = before
+            self.nodes[i].after = after
+            if before == NONE { self.first = i } else { self.nodes[before].after = i }
+            if after == NONE { self.last = i } else { self.nodes[after].before = i }
+            self.index.insert(moved.clone(), i)
+            self.nodes[i].key = move moved
+        }
+        self.nodes.pop()
+        true
+    }
+}
+
+fn main()
+    needs Alloc, In, Out
+    fails IoError
+{
+    let text = In.read_all()?
+    var c = Cache { index: Map.new(), room: 3 }
+    for line in text.lines() {
+        let words: Vec<str> = line.words().collect()
+        if words.len == 3 && words[0] == "put" {
+            c.put(words[1], words[2].to_i64() else { 0 })
+        } else if words.len == 2 && words[0] == "get" {
+            match c.get(words[1]) {
+                Some(v) => Out.println("{words[1]} = {v}")
+                None => Out.println("{words[1]} is not here")
+            }
+        } else if words.len == 2 && words[0] == "drop" {
+            if !c.drop_key(words[1]) { Out.println("nothing to drop") }
+        }
+    }
+    var i = c.first
+    var left = c.nodes.len
+    while i != NONE && left > 0 {
+        Out.println("{c.nodes[i].key} {c.nodes[i].value}")
+        i = c.nodes[i].after
+        left -= 1
+    }
+    Out.println("{c.hits} hits, {c.misses} misses, {c.index.len} kept")
+}
