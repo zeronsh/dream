@@ -10,7 +10,7 @@ type CompileFunction = fn(&Module, FuncId, &Function) -> Code;
 
 fn code_generator(engine: Engine) -> Result<CompileFunction, String> {
     match engine {
-        Engine::Fast => Err("the debug backend is not part of this compiler yet".into()),
+        Engine::Fast => Ok(dream_fast::compile),
         Engine::Optimizing => Err("the optimizing backend is not part of this compiler yet".into()),
         Engine::Interpreter => Err("the interpreter does not produce code".into()),
     }
