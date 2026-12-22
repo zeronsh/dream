@@ -1,0 +1,33 @@
+fn gen(n: u64) -> Iter<u64> {
+    let own = [n, n + 1, n + 2]
+    let part = own[..]
+    for i in part { yield i }
+}
+
+struct Hold<T> { v: T }
+
+impl<T> Hold<T> {
+    fn swapped(mut self, move by: T) -> T { replace(mut self.v, move by) }
+}
+
+struct Odd<T> { v: Option<T>, old: Option<T> }
+impl<T> Iter<u64> for Odd<T> { fn next(mut self) -> Option<u64> { self.old = self.v.take(); None } }
+
+fn main()
+    needs Out
+{
+    var h = Hold { v: gen(1) }
+    Out.println("{h.v.next():?}")
+    var old = h.swapped(move gen(100))
+    Out.println("{old.next():?}")
+}
+
+fn first_of<I: Iter<u64>>(mut it: I) -> Option<u64> { it.next() }
+
+fn in_an_odd_iterator()
+    needs Out
+{
+    var h = Hold { v: Odd { v: Some(gen(1)), old: None } }
+    _ = first_of(mut h.v)
+    Out.println("{first_of(mut h.v):?}")
+}

@@ -203,7 +203,7 @@ impl<'a> Checker<'a> {
             Callee::Value(_) => DefId::NONE,
         };
         if let Some(sig) = sig {
-            self.check_running_arguments(sig, first);
+            self.check_running_arguments(sig, targs, first);
         }
         if let Callee::Value(f) = callee
             && self.is_place(f)
@@ -293,23 +293,36 @@ impl<'a> Checker<'a> {
     pub fn is_callback(&self, t: Ty) -> bool {
         flow::callback_type(t, self.sig.map_or(&Generics::default(), |s| &s.generics)).is_some()
     }
-    fn check_running_arguments(&mut self, sig: &FnSig, first: usize) {
+    fn check_running_arguments(&mut self, sig: &FnSig, targs: Tys, first: usize) {
         for (i, q) in sig.params.iter().enumerate() {
             let Some(op) = self.pending.get(first + i).copied() else { continue };
             let (Some(pl), Mode::Mut) = (op.place, op.mode) else { continue };
-            if !op.running || !self.reach || self.expects_iterator(&sig.generics, q.ty) || self.can_move_running(op.ty) {
+            if !op.running || !self.reach || self.can_move_running(op.ty) || self.leaves_in_place(&sig.generics, q.ty, targs) {
                 continue;
             }
             self.report_started(&pl, self.span(op.expr));
         }
     }
-    fn expects_iterator(&self, g: &Generics, t: Ty) -> bool {
+    fn leaves_in_place(&self, g: &Generics, t: Ty, targs: Tys) -> bool {
+        !t.any(&mut |x| {
+            let TyKind::Param(i, _) = x.kind() else { return false };
+            let given = targs.get(i as usize).copied().unwrap_or(Ty::ERROR);
+            given == Ty::ERROR || !self.can_move_running(given) && !(self.is_iterator(g, x) && self.runs_in_place(given))
+        })
+    }
+    pub fn is_iterator(&self, g: &Generics, t: Ty) -> bool {
+        let TyKind::Param(i, _) = t.kind() else { return false };
         let iter = self.p.lang.items.get(&sym::ITER).copied();
-        match t.kind() {
-            TyKind::Param(i, _) => matches!(g.params.get(i as usize).map(|q| q.kind), Some(GenericKind::Implicit(b)) if matches!(b.kind(), TyKind::Adt(d, _) if Some(d) == iter)) || g.bounds.iter().any(|b| b.ty == t && Some(b.trait_.def) == iter),
-            TyKind::Adt(..) => true,
-            _ => false,
-        }
+        let bound = matches!(g.params.get(i as usize).map(|q| q.kind), Some(GenericKind::Implicit(b)) if matches!(b.kind(), TyKind::Adt(d, _) if Some(d) == iter));
+        bound || iter.is_some() && g.bounds.iter().any(|b| b.ty == t && Some(b.trait_.def) == iter)
+    }
+    fn runs_in_place(&self, t: Ty) -> bool {
+        let TyKind::Adt(d, args) = t.kind() else { return matches!(t.kind(), TyKind::Opaque(..) | TyKind::Param(..)) };
+        let iter = self.p.lang.items.get(&sym::ITER).copied();
+        self.p.impls.values().filter(|im| matches!(im.of, ImplOf::Trait(t) if Some(t.def) == iter)).all(|im| match im.ty.kind() {
+            TyKind::Adt(of, pattern) if of == d => pattern.iter().zip(args).all(|(p, a)| self.can_move_running(*a) || self.is_iterator(&im.generics, *p) && self.runs_in_place(*a)),
+            _ => true,
+        })
     }
 
     pub fn closure_in(&self, e: ExprId) -> Option<(ClosureId, bool)> {

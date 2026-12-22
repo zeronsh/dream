@@ -66,10 +66,7 @@ impl Checker<'_> {
         })
     }
     pub fn is_iterator_param(&self, t: Ty) -> bool {
-        let (TyKind::Param(i, _), Some(sig)) = (t.kind(), self.sig) else { return false };
-        let iter = self.p.lang.items.get(&sym::ITER).copied();
-        let g = &sig.generics;
-        matches!(g.params.get(i as usize).map(|q| q.kind), Some(GenericKind::Implicit(b)) if matches!(b.kind(), TyKind::Adt(d, _) if Some(d) == iter)) || iter.is_some() && g.bounds.iter().any(|b| b.ty == t && Some(b.trait_.def) == iter)
+        self.sig.is_some_and(|sig| self.is_iterator(&sig.generics, t))
     }
     fn closes_itself(&self, t: Ty) -> bool {
         t.any(&mut |x| match x.kind() {
