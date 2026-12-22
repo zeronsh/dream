@@ -17,7 +17,7 @@ pub fn compile_all(m: &Module) -> Vec<Option<Code>> {
 pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
     let jit = Jit::link(m, &compile_all(m));
     match unsafe { jit.call(m, f, &[[mem.as_mut_ptr() as u64, 0, 0, 0]], Some(LIMIT)) } {
-        Exit::Returned(v) => Native::Returned(v[0][0] as i64),
+        Exit::Returned(v) => Native::Returned(v.first().map_or(0, |w| w[0] as i64)),
         Exit::Failed(_) => Native::Crashed("the entry point failed".into()),
         Exit::Trapped(c) => Native::Trapped(Some(c)),
         Exit::TimedOut => Native::Crashed("the program did not finish".into()),
