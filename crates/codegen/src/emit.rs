@@ -683,7 +683,12 @@ impl Emitter<'_> {
             BmiShift => self.asm.bmi_shift(i.vop, sz, self.r(0), self.operand(2), self.r(1)),
             Rorx => self.asm.rorx(sz, self.r(0), self.operand(1), i.imm as u8),
             Mulx => self.asm.bmi3(vop::MULX, sz, self.r(1), self.r(0), self.rm(i, 3)),
-            Setcc => self.asm.setcc(cond(i.sub), self.r(0)),
+            Setcc => {
+                if i.nuses > 0 {
+                    self.tied(i);
+                }
+                self.asm.setcc(cond(i.sub), self.r(0));
+            }
             Cmov => {
                 let k = self.tied(i);
                 let c = cond(i.sub);

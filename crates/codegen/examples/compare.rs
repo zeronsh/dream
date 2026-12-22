@@ -51,6 +51,7 @@ fn changing<T: Clone + 'static>(name: &'static str, original: Vec<T>, run: impl 
 fn kernels() -> Vec<Kernel> {
     let mut r = Rng::new(5);
     const N: usize = 4096;
+    const MANY: usize = 1 << 17;
     let ints: Vec<i32> = (0..N).map(|_| r.below(2000) as i32 - 1000).collect();
     let longs: Vec<i64> = (0..N).map(|_| r.next() as i64 >> 8).collect();
     let doubles: Vec<f64> = (0..N).map(|_| r.below(1000) as f64 / 64.0).collect();
@@ -65,21 +66,21 @@ fn kernels() -> Vec<Kernel> {
     let words: Vec<u32> = (0..N).map(|_| r.next() as u32).collect();
     let utf8: Vec<u8> = {
         let mut s = String::new();
-        while s.len() < N {
+        while s.len() < MANY {
             s.push(r.pick(&['a', 'b', 'é', '漢', '🦀', 'z']));
         }
         s.into_bytes()
     };
     let json: Vec<u8> = {
         let mut s = String::new();
-        while s.len() < N {
+        while s.len() < MANY {
             s += r.pick(&["{\"name\": \"value\", ", "[1, 2.5, -300],\n  ", "\"es\\\"caped\": true, ", "\"k\": 123456}, "]);
         }
         s.into_bytes()
     };
     let mask = 1023usize;
     let (mut keys, mut values) = (vec![0u64; mask + 1], vec![0u64; mask + 1]);
-    let queries: Vec<u64> = (0..N).map(|_| r.below(1000) as u64 + 1).collect();
+    let queries: Vec<u64> = (0..MANY).map(|_| r.below(1000) as u64 + 1).collect();
     for k in (1..=1000u64).step_by(2) {
         let mut h = k.wrapping_mul(0x9E3779B97F4A7C15) as usize >> 32 & mask;
         while keys[h] != 0 {
@@ -96,11 +97,13 @@ fn kernels() -> Vec<Kernel> {
     let head = order[0] as i64;
     let program: Vec<u8> = vec![0, 0, 2, 7, 4, 5, 3, 9, 6, 6, 0, 1, 5, 7, 9];
     let n = N as i64;
-    let small = 400;
-    let (l1, l2, l3, l4) = (longs[..small].to_vec(), longs.clone(), longs.clone(), longs.clone());
+    let many: Vec<i64> = (0..MANY).map(|_| r.next() as i64 >> 8).collect();
+    let letters: Vec<u8> = (0..1000).map(|_| r.below(4) as u8).collect();
+    let small = 2000;
+    let (l1, l2, l3, l4) = (many[..small].to_vec(), longs.clone(), longs.clone(), many.clone());
     let (d1, i1, t1, t2, t3) = (doubles.clone(), ints.clone(), text.clone(), text.clone(), text.clone());
     let (f1, f2, w1, w2, w3, t4) = (floats.clone(), floats.clone(), words.clone(), words.clone(), words.clone(), text.clone());
-    let (m1, s1, u1) = (doubles.clone(), sorted.clone(), longs.iter().map(|x| *x as u64 >> 20 | 1).collect::<Vec<u64>>());
+    let (m1, s1, u1) = (doubles.clone(), sorted.clone(), many.iter().map(|x| *x as u64 >> 20 | 1).collect::<Vec<u64>>());
     vec![
         kernel("dot_i32", move |f| call!(f, (P, P, i64) -> u64, at(&i1), at(&i1[1..]), n - 1)),
         kernel("dot_f64", move |f| call!(f, (P, P, i64) -> f64, at(&d1), at(&d1[1..]), n - 1).to_bits()),
@@ -113,21 +116,21 @@ fn kernels() -> Vec<Kernel> {
         changing("nbody", bodies, |f, b| call!(f, (P, i64, i64) -> u8, at(b), 5, 200) as u64 & 0),
         kernel("mandelbrot", |f| call!(f, (i64, i64, i64) -> u64, 40, 30, 200)),
         changing("insertion_sort", l1, move |f, a| call!(f, (P, i64) -> u8, at(a), small as i64) as u64 & 0),
-        changing("partition", longs.clone(), move |f, a| call!(f, (P, i64, i64) -> u64, at(a), n, 0)),
-        changing("heap_sort", longs.clone(), move |f, a| call!(f, (P, i64) -> u8, at(a), n) as u64 & 0),
+        changing("partition", many.clone(), move |f, a| call!(f, (P, i64, i64) -> u64, at(a), MANY as i64, 0)),
+        changing("heap_sort", many[..1 << 14].to_vec(), move |f, a| call!(f, (P, i64) -> u8, at(a), 1 << 14) as u64 & 0),
         changing("matmul", vec![0f64; 1024], move |f, c| call!(f, (P, P, P, i64) -> u8, at(c), at(&m1), at(&m1[1024..]), 32) as u64 & 0),
-        kernel("binary_search", move |f| call!(f, (P, i64, P, i64) -> u64, at(&s1), n, at(&l4), 1000)),
+        kernel("binary_search", move |f| call!(f, (P, i64, P, i64) -> u64, at(&s1), n, at(&l4), 50000)),
         kernel("collatz", |f| call!(f, (i64) -> u64, 1000)),
-        kernel("gcd_sum", move |f| call!(f, (P, i64) -> u64, at(&u1), 300)),
+        kernel("gcd_sum", move |f| call!(f, (P, i64) -> u64, at(&u1), 5000)),
         kernel("fib", |f| call!(f, (i64) -> u64, 22)),
         kernel("crc32", move |f| call!(f, (P, P, i64) -> u64, at(&w1), at(&t4), n) & 0xffff_ffff),
         changing("chacha", vec![0u32; 1024], move |f, o| call!(f, (P, P, i64) -> u8, at(o), at(&w2), 64) as u64 & 0),
         changing("sha256", vec![1u32; 8], move |f, s| call!(f, (P, P, P, i64) -> u8, at(s), at(&w3), at(&w3[1000..]), 60) as u64 & 0),
         kernel("utf8_length", move |f| call!(f, (P, i64) -> u64, at(&utf8), utf8.len() as i64)),
         kernel("interpret", move |f| call!(f, (P, P, i64) -> u64, at(&program), at(&vec![0i64; 64]), 400)),
-        kernel("hash_lookup", move |f| call!(f, (P, P, u64, P, i64) -> u64, at(&keys), at(&values), mask as u64, at(&queries), n)),
+        kernel("hash_lookup", move |f| call!(f, (P, P, u64, P, i64) -> u64, at(&keys), at(&values), mask as u64, at(&queries), MANY as i64)),
         kernel("list_sum", move |f| call!(f, (P, P, i64) -> u64, at(&next), at(&longs), head)),
-        kernel("levenshtein", move |f| call!(f, (P, i64, P, i64, P) -> u64, at(&text), 100, at(&text[90..]), 150, at(&vec![0i32; 200]))),
+        kernel("levenshtein", move |f| call!(f, (P, i64, P, i64, P) -> u64, at(&letters), 500, at(&letters[500..]), 500, at(&vec![0i32; 600]))),
         changing("sieve", vec![0u8; 20000], |f, a| call!(f, (P, i64) -> u64, at(a), 20000)),
         changing("blur", vec![0f32; N], move |f, o| call!(f, (P, P, i64, i64) -> u8, at(o), at(&f2), 64, 64) as u64 & 0),
         kernel("json_tokens", move |f| call!(f, (P, i64) -> u64, at(&json), json.len() as i64)),

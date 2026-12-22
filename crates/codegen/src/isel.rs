@@ -57,7 +57,7 @@ pub struct Isel<'a> {
     consts: FxHashMap<(Remat, u8), VReg>,
     pub cur: Block,
     cur_epoch: u32,
-    root_pos: u32,
+    pub root_pos: u32,
     folding: Vec<InstId>,
     pinned: bool,
     pub at: u32,
@@ -730,7 +730,7 @@ impl<'a> Isel<'a> {
             }
         }
         self.cur_epoch = epoch;
-        self.root_pos = u32::MAX - 1;
+        self.root_pos = bd.insts.len() as u32 + 1;
         self.span(bd.term_span);
         let succs = self.terminator(b);
         let start = self.rev.len() as u32;
@@ -978,7 +978,11 @@ impl<'a> Isel<'a> {
             let (t, e) = if and { (Succ { prob: t.prob, ..rest }, e) } else { (t, Succ { prob: e.prob, ..rest }) };
             return self.branch(x, t, e);
         }
+        let selects = if self.pinned { vec![] } else { self.sink_selects(v) };
         let mut c = self.cond(v);
+        for s in selects {
+            self.select_by(c, s);
+        }
         if c == cc::TRUE || c == cc::FALSE {
             self.push(MInst::new(Op::Jmp, 8), &[], &[]);
             let s = if c == cc::TRUE { st } else { se };

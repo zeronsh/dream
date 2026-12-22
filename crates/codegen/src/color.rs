@@ -134,9 +134,10 @@ impl Colorer<'_> {
                 }
                 for (k, o) in ops[..nd].iter().enumerate() {
                     if o.con == Con::Tied {
+                        let each = 0.9 / o.arg.count_ones() as f32;
                         for j in 0..ins.nuses as usize {
                             if o.arg >> j & 1 != 0 && self.p.op_frag[base + nd + j] != MEM {
-                                aff.push(Affinity { a: self.p.op_frag[base + nd + j], b: self.p.op_frag[base + k], weight: w * 0.9 });
+                                aff.push(Affinity { a: self.p.op_frag[base + nd + j], b: self.p.op_frag[base + k], weight: w * each });
                             }
                         }
                     }

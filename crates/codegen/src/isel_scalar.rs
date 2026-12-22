@@ -12,6 +12,14 @@ const fn c(x: Cond) -> u8 {
     x as u8
 }
 
+#[derive(Clone, Copy)]
+pub struct Choice {
+    size: u8,
+    d: VReg,
+    t: VReg,
+    e: VReg,
+}
+
 impl Isel<'_> {
     pub fn inst(&mut self, i: InstId) {
         use Inst::*;
@@ -234,6 +242,83 @@ impl Isel<'_> {
                 self.alu_rr(o, 4, d, a, b);
             }
             _ => self.push(MInst { sub: k, ..MInst::new(Op::Setcc, 1) }, &[Opnd::reg(d)], &[]),
+        }
+    }
+
+    fn compares_scalars(&self, v: Value) -> bool {
+        self.single(v) && !self.needed(v) && matches!(self.def(v), Some(Inst::Cmp(_, a, _) | Inst::Fcmp(_, a, _)) if !self.ty(a).is_vector())
+    }
+    fn zero_or_one(&mut self, v: Value, d: VReg) {
+        let (z, zero) = (self.gpr(), self.int(0));
+        self.copy(z, zero);
+        match self.cond(v) {
+            k @ (cc::TRUE | cc::FALSE) => {
+                let s = self.int((k == cc::TRUE) as i64);
+                self.copy(d, s);
+            }
+            k @ (cc::EQ_ORD | cc::NE_UNO) => {
+                let t = self.gpr();
+                self.setcc(k, t);
+                self.movzx(1, d, Src::R(t));
+            }
+            k => self.push(MInst { sub: k, ..MInst::new(Op::Setcc, 4) }, &[Opnd::tied(d, 1)], &[Opnd::reg(z)]),
+        }
+    }
+
+    fn carries(&self, v: Value) -> bool {
+        let Some(Inst::Cmp(k, a, b)) = self.def(v) else { return false };
+        if !self.compares_scalars(v) || self.ty(a) == Type::B1 || self.iconst(a).is_some() {
+            return false;
+        }
+        match (k, self.iconst(b)) {
+            (Cc::Ult | Cc::Uge, c) => c != Some(0),
+            (Cc::Ugt | Cc::Ule, None) => true,
+            (Cc::Ugt | Cc::Ule, Some(c)) => c != -1 && c < (1 << (self.ty(a).bytes().min(4) * 8 - 1)) - 1 && i32::try_from(c).is_ok(),
+            (Cc::Eq | Cc::Ne, c) => c == Some(0),
+            _ => false,
+        }
+    }
+    fn carry(&mut self, v: Value) -> bool {
+        let Some(Inst::Cmp(k, a, b)) = self.def(v) else { unreachable!() };
+        self.mark_folding(v);
+        let size = self.ty(a).bytes() as u8;
+        let next = match (k, self.imm32(b)) {
+            (Cc::Eq | Cc::Ne, _) => Some(1),
+            (Cc::Ugt | Cc::Ule, Some(c)) => Some(c + 1),
+            _ => None,
+        };
+        if let Some(c) = next {
+            let i = MInst { imm: c, flags: MInst::HAS_IMM, ..MInst::new(Op::CmpImm, size) };
+            match self.rm(a) {
+                Src::M(m) => self.push_mem(MInst { flags: i.flags | MInst::READS, ..i }, &[], &[], m),
+                Src::R(r) => self.push(i, &[], &[Opnd::mem_ok(r)]),
+                Src::I(_) => unreachable!(),
+            }
+            return matches!(k, Cc::Eq | Cc::Ule);
+        }
+        let (a, b) = if matches!(k, Cc::Ugt | Cc::Ule) { (b, a) } else { (a, b) };
+        self.cmp_sized(Cc::Ult, a, b, size);
+        matches!(k, Cc::Ult | Cc::Ugt)
+    }
+    fn add_carry(&mut self, size: u8, d: VReg, x: VReg, v: Value, subtract: bool) {
+        let held = self.gpr();
+        let constant = self.out.vregs[x].is_remat();
+        if constant {
+            self.copy(held, x);
+        }
+        let set = self.carry(v);
+        let (o, k) = match (set, subtract) {
+            (true, false) => (Alu::Adc, 0),
+            (false, false) => (Alu::Sbb, -1),
+            (true, true) => (Alu::Sbb, 0),
+            (false, true) => (Alu::Adc, -1),
+        };
+        self.alu_ri(o, size, d, if constant { held } else { x }, k);
+    }
+    fn carried(&self, v: Value) -> Option<Value> {
+        match self.def(v) {
+            Some(Inst::Cast(CastOp::Zext, _, x)) if self.single(v) && !self.needed(v) && self.ty(x) == Type::B1 && self.carries(x) => Some(x),
+            _ => None,
         }
     }
 
@@ -590,14 +675,51 @@ impl Isel<'_> {
         if let (Some(1), Some(0)) = (self.iconst(a), self.iconst(b))
             && ty != Type::B1
         {
-            let t = self.gpr();
-            let k = self.cond(k);
-            self.setcc(k, t);
-            self.movzx(1, d, Src::R(t));
-            return;
+            return self.zero_or_one(k, d);
         }
-        let (mut t, mut e) = (self.reg(a), self.reg(b));
+        if ty != Type::B1
+            && let (Some(x), Some(y)) = (self.iconst(a), self.iconst(b))
+            && matches!(x.wrapping_sub(y), 1 | -1)
+            && self.carries(k)
+        {
+            let base = self.reg(b);
+            return self.add_carry(size, d, base, k, x < y);
+        }
+        let (t, e) = (self.reg(a), self.reg(b));
+        let siblings = self.sibling_selects(k, &[a, b]);
         let k = self.cond(k);
+        for s in siblings {
+            self.select_by(k, s);
+        }
+        self.select_by(k, Choice { size, d, t, e });
+    }
+    fn sibling_selects(&mut self, k: Value, used: &[Value]) -> Vec<Choice> {
+        const WINDOW: usize = 12;
+        let mut found = vec![];
+        if self.single(k) {
+            return found;
+        }
+        let mut used = used.to_vec();
+        let f = self.f;
+        let insts = &f.blocks[self.cur].insts;
+        let end = (self.root_pos as usize - 1).min(insts.len());
+        for &i in insts[end.saturating_sub(WINDOW)..end].iter().rev() {
+            let r = f.insts[i].first;
+            let Inst::Select(c, a, b) = f.insts[i].op else { continue };
+            if c != k || !self.ty(a).is_gpr() || !self.needed(r) || used.contains(&r) || !self.can_sink(i) {
+                continue;
+            }
+            self.mark_done(i);
+            used.extend([a, b]);
+            found.push(Choice { size: alu_size(self.ty(a)), d: self.reg(r), t: self.reg(a), e: self.reg(b) });
+        }
+        found
+    }
+    pub fn sink_selects(&mut self, k: Value) -> Vec<Choice> {
+        self.sibling_selects(k, &[])
+    }
+    pub fn select_by(&mut self, k: u8, s: Choice) {
+        let Choice { size, d, mut t, mut e } = s;
         let mut k = match k {
             cc::TRUE | cc::FALSE => {
                 let s = if k == cc::TRUE { t } else { e };
@@ -907,6 +1029,12 @@ impl Isel<'_> {
 
     fn add(&mut self, r: Value, a: Value, b: Value, size: u8) {
         let d = self.reg(r);
+        for (p, q) in [(a, b), (b, a)] {
+            if let Some(v) = self.carried(q) {
+                let x = self.reg(p);
+                return self.add_carry(size, d, x, v, false);
+            }
+        }
         if let Some(k) = self.imm32(b) {
             if let Some((x, s)) = self.shift_operand(a) {
                 let x = self.reg(x);
@@ -957,6 +1085,10 @@ impl Isel<'_> {
     }
     fn sub(&mut self, r: Value, a: Value, b: Value, size: u8) {
         let d = self.reg(r);
+        if let Some(v) = self.carried(b) {
+            let x = self.reg(a);
+            return self.add_carry(size, d, x, v, true);
+        }
         if let Some(k) = self.imm32(b)
             && k != i32::MIN
         {
@@ -1525,6 +1657,9 @@ impl Isel<'_> {
                     let x = self.reg(a);
                     self.copy(d, x);
                     return;
+                }
+                if self.compares_scalars(a) {
+                    return self.zero_or_one(a, d);
                 }
                 let x = self.rm(a);
                 self.movzx(from.bytes() as u8, d, x);

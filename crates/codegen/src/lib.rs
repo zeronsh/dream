@@ -49,8 +49,9 @@ pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
 }
 
 fn allocate(f: &mir::MFunc, fl: &flow::Flow, live: &live::Live, pressure: &spill::Pressure, wanted: usize, cx: &Ctx) -> Result<resolve::Allocation, String> {
-    let mut attempts = vec![(wanted, cx.withheld_registers)];
-    attempts.extend((0..=SHRINK_LIMIT).map(|s| (6, s)).filter(|a| *a != attempts[0]));
+    let first = (wanted, cx.withheld_registers);
+    let mut attempts = vec![first];
+    attempts.extend((0..=SHRINK_LIMIT).map(|s| (6, s)).filter(|a| *a != first));
     for (saved, shrink) in attempts {
         let avail = spill::available(saved, f.ctx.is_some());
         let Some(plan) = spill::plan(f, fl, live, pressure, avail, [shrink, shrink]) else { continue };
