@@ -1,0 +1,12 @@
+macro greeting(input: Tokens) -> Code
+    needs Out
+{
+    Out.println("expanding")
+    quote { "hello" }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("hello")
+}

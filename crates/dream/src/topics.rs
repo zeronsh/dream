@@ -119,6 +119,7 @@ pub const TOPICS: &[Topic] = &[
     shown!("E0313", "macros without an end", "A macro produced a call of a macro, which produced another, and so on. Most likely one of them calls itself without getting any smaller."),
     shown!("E0314", "an unknown macro or derive", "No macro with this name is visible. `@derive(Name)` looks for a function `derive_name` in scope or next to the trait."),
     shown!("E0315", "generated code that does not parse", "The macro ran, but what it made is not valid Dream. The fault is in the macro; the message shows the code it made."),
+    shown!("E0316", "a macro that needs a service or takes other parameters", "A macro is a pure function from the tokens of its block to code, so that the same input always makes the same code: it takes one parameter, `input: Tokens`, and has no `needs` besides `Alloc`."),
     shown!("E0500", "a value used after it was moved", "`move` gives a value away, and the old name no longer has one. Pass it without `move` if the callee only reads it, or give away a copy: `f(move x.clone())`."),
     shown!("E0501", "a variable that may have no value", "A variable can be declared first and set later, but every path to a use must have set it."),
     shown!("E0502", "a view of something that has changed", "A slice, a `str` or an iterator points into the value it came from. Changing that value may move or remove what the view points at, so the view cannot be used after the change."),

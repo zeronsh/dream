@@ -1,0 +1,8 @@
+error[E0316]: the macro `greeting` cannot need a service
+ --> tests/fail/codes/E0316.dream:2:11
+  |
+2 |     needs Out
+  |           ^^^
+  = macros are pure: the same input always makes the same code
+
+1 error; `dream explain E0316` tells more
