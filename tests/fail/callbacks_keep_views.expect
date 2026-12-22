@@ -1,0 +1,65 @@
+error[E0505]: this stores a view from `text` in `s`, which the caller keeps
+ --> tests/fail/callbacks_keep_views.dream:6:5
+  |
+6 |     s.change() |mut v| { v = text }
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = the caller cannot see from the signature that the two are connected
+  = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/callbacks_keep_views.dream:15:5
+   |
+13 |     s.change() |mut v| { v = made }
+   |                              ---- `s` points into `made` since here
+14 |     made.push('x')
+   |     ---- `push` may change `made` here
+15 |     s.value.len
+   |     ^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `s` points into memory that no longer exists
+  --> tests/fail/callbacks_keep_views.dream:25:5
+   |
+21 |         provide Alloc = Arena(1.kib)
+   |                         ------------ the memory belongs to this `provide` block
+22 |         let made = String.from_str("made")
+23 |         s.change() |mut v| { v = made }
+   |         ------------------------------- `the block's memory` ends with this block
+24 |     }
+25 |     s.value.len
+   |     ^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `v` points into memory that no longer exists
+  --> tests/fail/callbacks_keep_views.dream:31:24
+   |
+31 |     s.change() |mut v| {
+   |                        ^
+32 |         let made = String.from_str("made")
+33 |         v = made
+   |         -------- `v` points into `made` since here
+   |         |
+   |         `made` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores a view into `made` in `v`, which the caller keeps
+  --> tests/fail/callbacks_keep_views.dream:33:9
+   |
+33 |         v = made
+   |         ^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0504]: the result would point into `copy`, which ends here
+  --> tests/fail/callbacks_keep_views.dream:38:1
+   |
+38 | {
+   | ^
+39 |     var groups: Map<usize, Vec<str>> = Map.new()
+40 |     let copy = text.clone()
+   |         ---- local variable
+41 |     for word in copy.words() { groups.update(word.len, []) |mut group| { group.push(word) } }
+   |                 ---- borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+6 errors; `dream explain E0505` tells more

@@ -416,6 +416,8 @@ impl Builder<'_> {
             };
             let gather = |set: u64, slots: &[usize]| bits(set).filter_map(|g| generic.get(g)).fold(0, |a, k| slots.iter().fold(a, |a, s| a | k[*s]));
             let kept = own.map_or(0, |i| if s.generics() != 0 { source(i, OWNED) | source(i, TOP) | source(i, DEEP) } else { 0 });
+            let produced = if sig.in_callback && own.is_some() && s.generics() != 0 { PRODUCED } else { 0 };
+            let kept = kept | produced;
             let parametric = |slot: usize| if s.explicit >> slot & 1 == 0 { PARAMETRIC } else { 0 };
             [
                 explicit(OWNED) | gather(s.owned, &[OWNED]) | kept & ALL_OWNED | parametric(OWNED),

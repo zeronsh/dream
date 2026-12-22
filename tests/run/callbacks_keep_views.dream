@@ -1,0 +1,22 @@
+struct Slot<V> { value: V, uses: u32 }
+impl<V> Slot<V> {
+    fn change(mut self, edit: once fn(mut V)) { self.uses += 1; edit(mut self.value) }
+}
+fn group(text: str) -> Map<usize, Vec<str>>
+    needs Alloc
+{
+    var groups: Map<usize, Vec<str>> = Map.new()
+    for word in text.words() { groups.update(word.len, []) |mut group| { group.push(word) } }
+    groups
+}
+fn main()
+    needs Out, Alloc
+{
+    let text = "one two three four five six"
+    let groups = group(text)
+    Out.println("{groups.get(3):?} {groups.get(4):?}")
+    var s = Slot { value: "a", uses: 0 }
+    let made = "built {text.len}"
+    s.change() |mut v| { v = made[..3] }
+    Out.println("{s.value} {s.uses}")
+}

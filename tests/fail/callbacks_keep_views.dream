@@ -1,0 +1,44 @@
+struct Slot<V> { value: V, uses: u32 }
+impl<V> Slot<V> {
+    fn change(mut self, edit: once fn(mut V)) { edit(mut self.value) }
+}
+fn escapes(mut s: Slot<str>, text: str) {
+    s.change() |mut v| { v = text }
+}
+fn outlives() -> usize
+    needs Alloc
+{
+    var s = Slot { value: "a", uses: 0 }
+    var made = String.from_str("made")
+    s.change() |mut v| { v = made }
+    made.push('x')
+    s.value.len
+}
+fn arena() -> usize
+{
+    var s = Slot { value: "a", uses: 0 }
+    {
+        provide Alloc = Arena(1.kib)
+        let made = String.from_str("made")
+        s.change() |mut v| { v = made }
+    }
+    s.value.len
+}
+fn inside()
+    needs Alloc
+{
+    var s = Slot { value: "a", uses: 0 }
+    s.change() |mut v| {
+        let made = String.from_str("made")
+        v = made
+    }
+}
+fn group(text: String) -> Map<usize, Vec<str>>
+    needs Alloc
+{
+    var groups: Map<usize, Vec<str>> = Map.new()
+    let copy = text.clone()
+    for word in copy.words() { groups.update(word.len, []) |mut group| { group.push(word) } }
+    groups
+}
+fn main() {}
