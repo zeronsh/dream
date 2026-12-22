@@ -528,9 +528,8 @@ test "sets" {
 test "set operations" {
     var a = Set.from_iter((0..10i32))
     let b = Set.from_iter((5..15i32))
-    var only = a.difference(b).into_iter().collect()
-    only.sort()
-    expect only == [0, 1, 2, 3, 4] && a.contains_all(a) && !a.contains_all(b) && a.contains_all(a.intersect(b))
+    let only = a.difference(b)
+    expect only.len == 5 && only == Set.from_iter((0..5i32)) && a.contains_all(a) && !a.contains_all(b) && a.contains_all(a.intersect(b))
     a.retain(|x| x > 7)
     expect a.len() == 2 && a.insert(1) && !a.insert(1) && a.remove(1) && a == Set.from_iter([9, 8].iter())
 }
