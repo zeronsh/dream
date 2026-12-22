@@ -1,0 +1,18 @@
+fn main()
+    needs Alloc
+{
+    let table = "users"
+    let a = sql! { SELCT name FROM users }
+    let b = sql! { SELECT name FROM {table} }
+    let c = sql! { SELECT name, FROM users }
+    let d = sql! { SELECT name FROM users WHERE age > ? }
+    let e = sql! { SELECT name FROM users LIMIT 3 WHERE age > 3 }
+    let f = sql! { INSERT INTO users (name, age) VALUES ('a') }
+    let g = sql! { SELECT name FROM users WHERE name = 'a }
+    let h = sql! { DELETE users }
+    let i = sql! { DROP TABLE {table} }
+    let j = sql! { SELECT name FROM users WHERE }
+    let k = sql! {}
+    let l = sql! { SELECT name FROM users WHERE age > {} }
+    let m = sql! { UPDATE users SET age > 3 }
+}

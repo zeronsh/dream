@@ -1,0 +1,18 @@
+fn main()
+    needs Alloc
+{
+    let name = "x"
+    let a = html! { <p>text }
+    let b = html! { <p><b>text</p></b> }
+    let c = html! { <br>text</br> }
+    let d = html! { </p> }
+    let e = html! { <p id="a" id="b"></p> }
+    let f = html! { <p id=></p> }
+    let g = html! { <p>{}</p> }
+    let h = html! { <p>{name name}</p> }
+    let i = html! { <Card></Card> }
+    let j = html! { 1 < 2 }
+    let k = html! { match name { "x" => <b></b> } }
+    let l = html! { <p }
+    let m = html! { <!-- never closed }
+}

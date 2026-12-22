@@ -424,6 +424,19 @@ impl Evaluator<'_> {
                 }
                 Value::usize(t.close_of(i))
             }
+            Nat::offset => {
+                let i = self.size(&a.first().cloned().unwrap_or(Value::int(0)))?;
+                Value::usize(self.token_offset(&t, i.min(items.len())))
+            }
+            Nat::locate => {
+                let wanted = self.size(&a.first().cloned().unwrap_or(Value::int(0)))?;
+                let (mut low, mut high) = (0, items.len());
+                while low < high {
+                    let middle = (low + high) / 2;
+                    if self.token_offset(&t, middle) < wanted { low = middle + 1 } else { high = middle }
+                }
+                Value::usize(low)
+            }
             Nat::iter | Nat::into_iter => list_iter(items.iter().map(token).collect()),
             Nat::code => Value::Code(Code::new(vec![Piece::Slice(t, Lead::default())])),
             Nat::error => self.failure(text, here(&t)),

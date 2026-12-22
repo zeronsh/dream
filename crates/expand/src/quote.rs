@@ -52,6 +52,12 @@ fn escaped(o: &mut String, s: &str, quote: char, braces: bool) {
         }
     }
 }
+fn source_span(t: &Tokens) -> Option<Span> {
+    let items = t.items();
+    let (a, b) = (items.first()?, items.last()?);
+    let whole = !a.span().is_none() && items.windows(2).all(|w| w[0].hi <= w[1].lo) && b.hi - a.lo < 1 << 26;
+    whole.then(|| a.span().to(b.span()))
+}
 pub fn write_token(o: &mut String, t: &Token) {
     use TokenKind::*;
     let s = token_text(t);
@@ -145,12 +151,18 @@ pub fn render_indented(toks: &[Token]) -> String {
 
 impl Evaluator<'_> {
     pub fn tokens_text(&self, t: &Tokens) -> String {
+        match (t.items(), source_span(t)) {
+            ([], _) => String::new(),
+            (_, Some(span)) => self.world.sm.text(span).to_owned(),
+            (items, None) => render(items),
+        }
+    }
+    pub fn token_offset(&self, t: &Tokens, i: usize) -> usize {
         let items = t.items();
-        let sorted = items.windows(2).all(|w| w[0].hi <= w[1].lo);
-        match items {
-            [] => String::new(),
-            [a, .., b] if sorted && b.hi - a.lo < 1 << 26 => self.world.sm.text(a.span().to(b.span())).to_owned(),
-            _ => render(items),
+        match (items.get(i), source_span(t)) {
+            (None, _) => self.tokens_text(t).len(),
+            (Some(x), Some(span)) => (x.lo - span.lo) as usize,
+            (Some(x), None) => render(&items[..=i]).len() - render(&[*x]).len(),
         }
     }
     pub fn code_text(&self, c: &Code) -> String {

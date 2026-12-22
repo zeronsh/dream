@@ -1,0 +1,3 @@
+<ul class="users"><li>Ann</li><li>&lt;Bob &amp; &quot;co&quot;&gt;</li></ul>
+"SELECT name FROM users WHERE age > $1" [Int(18)]
+Some("bob@example.com")

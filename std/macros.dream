@@ -194,6 +194,10 @@ impl [Token] {
     @native
     pub fn close(self, open: usize) -> usize
     @native
+    pub fn offset(self, index: usize) -> usize
+    @native
+    pub fn locate(self, offset: usize) -> usize
+    @native
     pub fn split(self, separator: str) -> Vec<Tokens>
 }
 

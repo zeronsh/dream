@@ -1,0 +1,8 @@
+"SELECT name FROM users WHERE age > $1" [Int(18)]
+"INSERT INTO users (id, name, note) VALUES ($1, $2, $3), ($4, 'it''s', NULL) RETURNING id" [Int(3), Text("O'Hara; DROP TABLE users"), Null, Int(6)]
+"SELECT u.*, count(*) AS n FROM users u LEFT JOIN orders o ON o.user_id = u.id WHERE u.id IN ($1, $2, $3) AND (u.name LIKE 'a%' OR u.age BETWEEN $4 AND 65) GROUP BY u.id HAVING count(*) > 2 ORDER BY n DESC, u.name LIMIT 10 OFFSET $5" [Int(3), Int(5), Int(8), Int(18), Int(36)]
+"UPDATE users SET age = age + 1, \"name\" = $1 WHERE id = $2;" [Text("O'Hara; DROP TABLE users"), Int(8)]
+"DELETE FROM users WHERE NOT EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id)" []
+"WITH recent AS (SELECT * FROM orders WHERE at > now() - interval '1 day') SELECT CASE WHEN total > 5.5e3 THEN 'big' ELSE 'small' END, CAST(total AS numeric(10, 2)), rank() OVER (PARTITION BY user_id ORDER BY total) FROM recent UNION ALL SELECT 1, 2, x'00ff'" []
+"CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)" []
+"SELECT id FROM t WHERE id NOT IN (SELECT NULL WHERE 1 = 0)" []

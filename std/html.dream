@@ -1,0 +1,552 @@
+use std.fmt.{Debug, Display, Fmt}
+use std.intrinsics.str_bytes
+use std.macros.{Code, MacroError, Parser, Span, TokenKind, Tokens}
+use std.simd.scan
+
+pub struct Html {
+    text: String
+}
+
+pub trait Markup {
+    fn render(self, mut out: Html)
+        needs Alloc
+    fn attribute(self, name: str, mut out: Html)
+        needs Alloc
+    {
+        out.raw(" ")
+        out.raw(name)
+        out.raw("=\"")
+        self.render(mut out)
+        out.raw("\"")
+    }
+}
+
+impl Html {
+    @inline
+    pub fn new() -> Html {
+        Html { text: String.new() }
+    }
+    pub fn with_capacity(bytes: usize) -> Html
+        needs Alloc
+    {
+        Html { text: String.with_capacity(bytes) }
+    }
+    @inline
+    pub fn raw(mut self, text: str)
+        needs Alloc
+    {
+        self.text.push_str(text)
+    }
+    @inline
+    pub fn add<T: Markup>(mut self, value: T)
+        needs Alloc
+    {
+        value.render(mut self)
+    }
+    @inline
+    pub fn add_attribute<T: Markup>(mut self, name: str, value: T)
+        needs Alloc
+    {
+        value.attribute(name, mut self)
+    }
+    pub fn escape(mut self, text: str)
+        needs Alloc
+    {
+        let bytes = str_bytes(text)
+        var from = 0usize
+        loop {
+            let end = next_special(bytes, from)
+            self.text.push_str(text[from..end])
+            if end == bytes.len { return }
+            self.text.push_str(match bytes[end] {
+                b'&' => "&amp;"
+                b'<' => "&lt;"
+                b'>' => "&gt;"
+                b'"' => "&quot;"
+                _ => "&#39;"
+            })
+            from = end + 1
+        }
+    }
+    @inline
+    pub fn as_str(self) -> str {
+        self.text
+    }
+    pub fn into_string(move self) -> String {
+        let Html { text } = move self
+        text
+    }
+}
+
+@inline
+fn is_special(b: u8) -> bool {
+    b == b'&' || b == b'<' || b == b'>' || b == b'"' || b == b'\''
+}
+
+fn next_special(bytes: [u8], from: usize) -> usize
+    requires from <= bytes.len
+    ensures from <= result && result <= bytes.len
+{
+    let ampersand: Simd<u8, 32> = Simd.splat(b'&')
+    let angle: Simd<u8, 32> = Simd.splat(b'>')
+    let quote_mark: Simd<u8, 32> = Simd.splat(b'"')
+    let one: Simd<u8, 32> = Simd.splat(1)
+    let two: Simd<u8, 32> = Simd.splat(2)
+    scan(bytes, from, |v| (v | one).lanes_eq(ampersand | one) | (v | two).lanes_eq(angle) | v.lanes_eq(quote_mark), |b| is_special(b))
+}
+
+impl Eq for Html { fn eq(self, other: Html) -> bool { self.as_str() == other.as_str() } }
+impl Clone for Html { fn clone(self) -> Html needs Alloc { Html { text: self.text.clone() } } }
+impl Debug for Html { fn debug(self, mut out: Fmt) { self.as_str().debug(mut out) } }
+impl Display for Html { fn fmt(self, mut out: Fmt) { out.write(self.text) } }
+
+impl Markup for Html { @inline fn render(self, mut out: Html) needs Alloc { out.raw(self.text) } }
+impl Markup for str { @inline fn render(self, mut out: Html) needs Alloc { out.escape(self) } }
+impl Markup for String { @inline fn render(self, mut out: Html) needs Alloc { out.escape(self) } }
+impl Markup for char { fn render(self, mut out: Html) needs Alloc { out.escape("{self}") } }
+impl Markup for i8 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
+impl Markup for i16 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
+impl Markup for i32 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
+impl Markup for i64 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
+impl Markup for isize { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
+impl Markup for u8 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
+impl Markup for u16 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
+impl Markup for u32 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
+impl Markup for u64 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
+impl Markup for usize { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
+impl Markup for f32 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
+impl Markup for f64 { fn render(self, mut out: Html) needs Alloc { out.raw("{self}") } }
+
+impl Markup for bool {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        out.raw(if self { "true" } else { "false" })
+    }
+    fn attribute(self, name: str, mut out: Html)
+        needs Alloc
+    {
+        if self {
+            out.raw(" ")
+            out.raw(name)
+        }
+    }
+}
+
+impl<T: Markup> Markup for Option<T> {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        if self is Some(x) { x.render(mut out) }
+    }
+    fn attribute(self, name: str, mut out: Html)
+        needs Alloc
+    {
+        if self is Some(x) { x.attribute(name, mut out) }
+    }
+}
+
+impl<T: Markup> Markup for [T] {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        for x in self { x.render(mut out) }
+    }
+}
+
+impl<T: Markup> Markup for Vec<T> {
+    fn render(self, mut out: Html)
+        needs Alloc
+    {
+        for x in self { x.render(mut out) }
+    }
+}
+
+pub macro html(input: Tokens) -> Code
+    fails MacroError
+{
+    let page = Page.of(input)
+    var body = Output { code: [], text: String.new(), size: 0 }
+    var reader = page
+    reader.nodes("", Span.none(), mut body)?
+    body.flush()
+    let size = (body.size + 63) / 64 * 64
+    quote {
+        var out = Html.with_capacity($size)
+        $for c in body.code { $c }
+        out
+    }
+}
+
+const VOID: [str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]
+
+struct Output {
+    code: Vec<Code>
+    text: String
+    size: usize
+}
+
+impl Output {
+    comptime fn flush(mut self) {
+        if self.text.len == 0 { return }
+        let text = self.text.as_str().to_string()
+        self.size += text.len
+        self.code.push(quote { out.raw($(Code.str(text))) })
+        self.text.clear()
+    }
+    comptime fn add(mut self, code: Code) {
+        self.flush()
+        self.code.push(code)
+    }
+}
+
+struct Page {
+    tokens: Tokens
+    raw: str
+    span: Span
+    at: usize
+}
+
+comptime fn is_name_byte(b: u8) -> bool { b.is_alnum() || b == b'-' || b == b'_' || b == b':' || b == b'.' || b == b'@' }
+
+impl Page {
+    comptime fn of(tokens: Tokens) -> Page { Page { tokens, raw: tokens.raw(), span: tokens.span(), at: 0 } }
+
+    comptime fn byte(self, ahead: usize) -> u8 {
+        let i = self.at + ahead
+        if i < self.raw.len { self.raw.bytes()[i] } else { 0 }
+    }
+    comptime fn done(self) -> bool { self.at >= self.raw.len }
+    comptime fn sees(self, text: str) -> bool { self.raw[min(self.at, self.raw.len)..].starts_with(text) }
+    comptime fn error(self, msg: str, from: usize, to: usize) -> MacroError { MacroError { msg, span: self.span.part(from, max(to, from + 1)) } }
+
+    comptime fn skip_space(mut self) -> bool {
+        var lines = false
+        while !self.done() && self.byte(0).is_space() {
+            if self.byte(0) == b'\n' { lines = true }
+            self.at += 1
+        }
+        lines
+    }
+    comptime fn name(mut self) -> str {
+        let from = self.at
+        while is_name_byte(self.byte(0)) { self.at += 1 }
+        self.raw[from..self.at]
+    }
+    comptime fn go_to(mut self, token: usize) {
+        self.at = if token < self.tokens.len { self.tokens.offset(token) } else { self.raw.len }
+    }
+    comptime fn token_here(self) -> Option<usize> {
+        let i = self.tokens.locate(self.at)
+        if i < self.tokens.len && self.tokens.offset(i) == self.at { Some(i) } else { None }
+    }
+    comptime fn braces(mut self) -> Tokens
+        fails MacroError
+    {
+        let from = self.at
+        let open = self.token_here() else { fail self.error("this `\{` is inside a quoted text; write `&#123;` for the character", from, from + 1) }
+        let close = self.tokens.close(open)
+        self.go_to(close)
+        self.at += 1
+        self.tokens[open + 1..close]
+    }
+
+    comptime fn nodes(mut self, parent: str, opened: Span, mut out: Output)
+        fails MacroError
+    {
+        var fresh = true
+        loop {
+            let from = self.at
+            let lines = self.skip_space()
+            if self.done() {
+                if parent != "" { fail MacroError { msg: "`<{parent}>` is never closed", span: opened } }
+                return
+            }
+            if self.sees("</") {
+                self.closing(parent)?
+                return
+            }
+            let spaced = self.at > from && !lines && !fresh
+            if self.sees("<") {
+                if spaced { out.text.push_str(" ") }
+                self.element(mut out)?
+            } else if self.sees("\{") {
+                if spaced { out.text.push_str(" ") }
+                self.value(mut out)?
+            } else if self.control(mut out)? {
+                fresh = true
+                continue
+            } else {
+                if spaced { out.text.push_str(" ") }
+                self.words(mut out)?
+            }
+            fresh = false
+        }
+    }
+
+    comptime fn closing(mut self, parent: str)
+        fails MacroError
+    {
+        let from = self.at
+        self.at += 2
+        let name = self.name()
+        self.skip_space()
+        let closed = self.byte(0) == b'>'
+        if closed { self.at += 1 }
+        if VOID.contains(name) { fail self.error("`<{name}>` has no content, so it is not closed", from, self.at) }
+        if parent == "" { fail self.error("`</{name}>` closes nothing", from, self.at) }
+        if name != parent { fail self.error("expected `</{parent}>`, found `</{name}>`", from, self.at) }
+        if !closed { fail self.error("expected `>` after `</{name}`", from, self.at) }
+    }
+
+    comptime fn value(mut self, mut out: Output)
+        fails MacroError
+    {
+        let from = self.at
+        let inner = self.braces()?
+        if inner.is_empty() { fail self.error("there is no value between these braces", from, self.at) }
+        out.add(quote { out.add($(whole_expr(inner)?)) })
+    }
+
+    comptime fn words(mut self, mut out: Output)
+        fails MacroError
+    {
+        while !self.done() {
+            let b = self.byte(0)
+            if b == b'<' || b == b'\{' { return }
+            if b == b'"' && self.token_here() is Some(i) {
+                let end = string_end(self.tokens, i)
+                if end > i + 1 {
+                    out.text.push_str("\"")
+                    out.add(quote { out.add($(self.tokens[i..end].code())) })
+                    out.text.push_str("\"")
+                    self.go_to(end - 1)
+                    self.at = self.raw.len - self.raw[self.at..].len + string_tail(self.raw[self.at..])
+                    continue
+                }
+            }
+            if b.is_space() {
+                let from = self.at
+                let lines = self.skip_space()
+                if self.done() || self.sees("</") || self.sees("<") && lines || self.sees("\{") && lines {
+                    if !lines && !self.done() && !self.sees("</") { self.at = from }
+                    if !lines && self.sees("</") { out.text.push_str(" ") }
+                    return
+                }
+                if lines && self.starts_control() {
+                    return
+                }
+                out.text.push_str(" ")
+                if self.sees("<") || self.sees("\{") { return }
+                continue
+            }
+            let from = self.at
+            while !self.done() && !self.byte(0).is_space() && self.byte(0) != b'<' && self.byte(0) != b'\{' && (self.byte(0) != b'"' || self.at == from) { self.at += 1 }
+            out.text.push_str(self.raw[from..self.at])
+        }
+    }
+
+    comptime fn starts_control(self) -> bool {
+        let i = self.token_here() else { return false }
+        let t = self.tokens[i]
+        if t.is("let") { return i + 2 < self.tokens.len && self.tokens[i + 1].kind is Name && self.tokens[i + 2].is("=") }
+        if !t.is("for") && !t.is("if") && !t.is("match") { return false }
+        var k = i + 1
+        var has_in = false
+        while k < self.tokens.len && !self.tokens[k].nl {
+            if self.tokens[k].is("in") { has_in = true }
+            if self.tokens[k].is("\{") { return k > i + 1 && (has_in || !t.is("for")) }
+            k = if self.tokens[k].kind is Open { self.tokens.close(k) + 1 } else { k + 1 }
+        }
+        false
+    }
+
+    comptime fn control(mut self, mut out: Output) -> bool
+        fails MacroError
+    {
+        if !self.starts_control() { return false }
+        let first = self.tokens.locate(self.at)
+        let word = self.tokens[first].text
+        var parser = Parser(self.tokens[first + 1..])
+        if word == "let" {
+            let pattern = parser.pattern()?
+            parser.expect("=")?
+            let init = parser.expr()?
+            out.add(quote { let $pattern = $init })
+        } else if word == "for" {
+            let pattern = parser.pattern()?
+            parser.expect("in")?
+            let items = parser.until("\{")?
+            let body = content(parser.group()?)?
+            out.add(quote { for $pattern in $(whole_expr(items)?) { $body } })
+        } else if word == "match" {
+            let subject = parser.until("\{")?
+            var arms = Parser(parser.group()?)
+            var code: Vec<Code> = []
+            while !arms.is_empty() {
+                let pattern = arms.pattern()?
+                let guarded = arms.eat("if")
+                let guard = if guarded { whole_expr(arms.until("=>")?)? } else { quote {} }
+                arms.expect("=>")?
+                if !arms.at("\{") { fail arms.error("the markup of an arm goes between braces: `=> \{ .. \}`") }
+                let body = content(arms.group()?)?
+                arms.eat(",")
+                code.push(quote { $pattern $if guarded { if $guard } => { $body } })
+            }
+            out.add(quote { match $(whole_expr(subject)?) { $for a in code { $a } } })
+        } else {
+            out.add(branches(mut parser)?)
+        }
+        self.go_to(self.tokens.len - parser.rest().len)
+        true
+    }
+
+    comptime fn element(mut self, mut out: Output)
+        fails MacroError
+    {
+        let from = self.at
+        if self.sees("<!--") {
+            let length = self.raw[self.at..].find("-->") else { fail self.error("this comment is never closed", from, from + 4) }
+            self.at += length + 3
+            return
+        }
+        if self.sees("<!") {
+            while !self.done() && self.byte(0) != b'>' { self.at += 1 }
+            self.at += 1
+            out.text.push_str(self.raw[from..min(self.at, self.raw.len)])
+            return
+        }
+        self.at += 1
+        let name = self.name()
+        let opened = self.span.part(from, self.at)
+        if name == "" { fail self.error("a tag name follows `<`; write `&lt;` for the character", from, from + 1) }
+        if name.bytes()[0].to_lower() != name.bytes()[0] { fail self.error("tags start with a lowercase letter; insert a function's result with `\{{name.to_lower()}(..)\}`", from + 1, self.at) }
+        out.text.push_str("<{name}")
+        var known: Vec<str> = []
+        loop {
+            let before = self.at
+            self.skip_space()
+            if self.done() { fail MacroError { msg: "`<{name}` is never finished with `>`", span: opened } }
+            if self.byte(0) == b'>' || self.sees("/>") { break }
+            if self.at == before { fail self.error("expected a space, an attribute or `>`", self.at, self.at + 1) }
+            let start = self.at
+            let attribute = self.name()
+            if attribute == "" { fail self.error("expected an attribute or `>`", self.at, self.at + 1) }
+            if known.contains(attribute) { fail self.error("`{attribute}` is given twice", start, self.at) }
+            known.push(attribute)
+            self.attribute(attribute, mut out)?
+        }
+        let empty = self.sees("/>")
+        self.at += if empty { 2 } else { 1 }
+        out.text.push_str(">")
+        if VOID.contains(name) { return }
+        if !empty {
+            if name == "script" || name == "style" {
+                let length = self.raw[self.at..].find("</{name}") else { fail MacroError { msg: "`<{name}>` is never closed", span: opened } }
+                out.text.push_str(self.raw[self.at..self.at + length])
+                self.at += length
+                self.closing(name)?
+            } else {
+                self.nodes(name, opened, mut out)?
+            }
+        }
+        out.text.push_str("</{name}>")
+    }
+
+    comptime fn attribute(mut self, name: str, mut out: Output)
+        fails MacroError
+    {
+        let before = self.at
+        self.skip_space()
+        if self.byte(0) != b'=' {
+            self.at = before
+            out.text.push_str(" {name}")
+            return
+        }
+        self.at += 1
+        self.skip_space()
+        let from = self.at
+        if self.byte(0) == b'\{' {
+            let inner = self.braces()?
+            if inner.is_empty() { fail self.error("there is no value between these braces", from, self.at) }
+            out.add(quote { out.add_attribute($name, $(whole_expr(inner)?)) })
+            return
+        }
+        let mark = self.byte(0)
+        if mark == b'"' && self.token_here() is Some(i) {
+            let end = string_end(self.tokens, i)
+            if end > i + 1 {
+                out.text.push_str(" {name}=\"")
+                out.add(quote { out.add($(self.tokens[i..end].code())) })
+                out.text.push_str("\"")
+                self.go_to(end - 1)
+                self.at += string_tail(self.raw[self.at..])
+                return
+            }
+        }
+        if mark == b'"' || mark == b'\'' {
+            let length = self.raw[self.at + 1..].find(mark as char) else { fail self.error("this quote is never closed", from, from + 1) }
+            let value = self.raw[self.at + 1..self.at + 1 + length]
+            self.at += length + 2
+            out.text.push_str(" {name}=\"")
+            out.text.push_str(value.replace('"', "&quot;"))
+            out.text.push_str("\"")
+            return
+        }
+        while !self.done() && !self.byte(0).is_space() && self.byte(0) != b'>' && !self.sees("/>") { self.at += 1 }
+        if self.at == from { fail self.error("expected a value for `{name}`", from, from + 1) }
+        out.text.push_str(" {name}=\"{self.raw[from..self.at]}\"")
+    }
+}
+
+comptime fn branches(mut parser: Parser) -> Code
+    fails MacroError
+{
+    let test = parser.until("\{")?
+    let body = content(parser.group()?)?
+    if !parser.eat("else") { return quote { if $(whole_expr(test)?) { $body } } }
+    let rest = if parser.eat("if") { branches(mut parser)? } else { content(parser.group()?)? }
+    quote { if $(whole_expr(test)?) { $body } else { $rest } }
+}
+
+comptime fn content(tokens: Tokens) -> Code
+    fails MacroError
+{
+    if tokens.is_empty() { return quote {} }
+    var page = Page.of(tokens)
+    var out = Output { code: [], text: String.new(), size: 0 }
+    page.nodes("", Span.none(), mut out)?
+    out.flush()
+    quote { $for c in out.code { $c } }
+}
+
+comptime fn whole_expr(tokens: Tokens) -> Code
+    fails MacroError
+{
+    var parser = Parser(tokens)
+    let code = parser.expr()?
+    if !parser.is_empty() { fail parser.error("expected the end of the expression") }
+    code
+}
+
+comptime fn string_end(tokens: Tokens, from: usize) -> usize {
+    var depth = 0i32
+    var i = from
+    while i < tokens.len {
+        if tokens[i].kind is Str {
+            let raw = tokens[i].raw
+            if raw.starts_with('"') && raw.ends_with('\{') { depth += 1 }
+            if raw.starts_with('\}') && raw.ends_with('"') { depth -= 1 }
+        }
+        i += 1
+        if depth == 0 { break }
+    }
+    i
+}
+
+comptime fn string_tail(raw: str) -> usize {
+    let b = raw.bytes()
+    var i = 0usize
+    while i < b.len && b[i] != b'"' { i += if b[i] == b'\\' { 2 } else { 1 } }
+    i + 1
+}

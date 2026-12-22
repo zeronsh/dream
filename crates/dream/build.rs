@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-const LOADED_WHEN_MENTIONED: [&str; 11] = ["std.derive", "std.float", "std.json", "std.map", "std.math", "std.os", "std.rand", "std.regex", "std.sort", "std.task", "std.thread"];
+const LOADED_WHEN_MENTIONED: [&str; 13] = ["std.derive", "std.float", "std.html", "std.json", "std.map", "std.math", "std.os", "std.rand", "std.regex", "std.sort", "std.sql", "std.task", "std.thread"];
 const FLOATS: [&str; 2] = ["f32", "f64"];
 
 struct Module {

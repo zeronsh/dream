@@ -1,0 +1,22 @@
+struct User {
+    name: str
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let users = [User { name: "Ann" }, User { name: "<Bob & \"co\">" }]
+    let min_age = 18
+    let page = html! {
+        <ul class="users">
+            for u in users { <li>{u.name}</li> }
+        </ul>
+    }
+
+    let rows = sql! { SELECT name FROM users WHERE age > {min_age} }
+    let re   = regex! { [a-z]+@[a-z]+\.com }
+    Out.println("{page}")
+    Out.println("{rows:?}")
+    Out.println("{re.find("write to bob@example.com"):?}")
+}

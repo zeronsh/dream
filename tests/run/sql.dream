@@ -1,0 +1,24 @@
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let min_age = 18
+    let rows = sql! { SELECT name FROM users WHERE age > {min_age} }
+    Out.println("{rows:?}")
+    let ids = [3u32, 5, 8]
+    let name = "O'Hara; DROP TABLE users".to_string()
+    let nothing: Option<str> = None
+    let queries = [
+        sql! { INSERT INTO users (id, name, note) VALUES ({ids[0]}, {name}, {nothing}), ({ids[1] + 1}, 'it''s', NULL) RETURNING id },
+        sql! { SELECT u.*, count(*) AS n -- how {many}
+            FROM users u LEFT JOIN orders o ON o.user_id = u.id
+            WHERE u.id IN {ids} AND (u.name LIKE 'a%' OR u.age BETWEEN {min_age} AND 65)
+            GROUP BY u.id HAVING count(*) > 2 ORDER BY n DESC, u.name LIMIT 10 OFFSET {min_age * 2} },
+        sql! { UPDATE users SET age = age + 1, "name" = {name} WHERE id = {ids[2]}; },
+        sql! { DELETE FROM users WHERE NOT EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id) },
+        sql! { WITH recent AS (SELECT * FROM orders WHERE at > now() - interval '1 day') SELECT CASE WHEN total > 5.5e3 THEN 'big' ELSE 'small' END, CAST(total AS numeric(10, 2)), rank() OVER (PARTITION BY user_id ORDER BY total) FROM recent UNION ALL SELECT 1, 2, x'00ff' },
+        sql! { CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL) },
+        sql! { SELECT id FROM t WHERE id NOT IN {ids[..0]} },
+    ]
+    for q in queries { Out.println("{q:?}") }
+}

@@ -1,0 +1,45 @@
+use std.html.Html
+
+struct User {
+    name: str
+    admin: bool = false
+}
+
+fn badge(user: User) -> Html
+    needs Alloc
+{
+    html! { <b class="badge">{user.name}</b> }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let users = [User { name: "Ann <3" }, User { name: "Bo & \"co\"", admin: true }]
+    let page = html! {
+        <ul class="users">
+            for u in users { <li>{u.name}</li> }
+        </ul>
+    }
+    Out.println("{page}")
+    let n = 3
+    let more = html! {
+        <!doctype html>
+        <!-- not shown -->
+        <p id=main title='say "hi"' hidden data-count={n} class="a {users[0].name} b" disabled={n > 5} checked={n < 5}>
+            Don't panic, "{n} times" is
+            fine: {n} <b>bold</b> and <i>italic</i>.
+            if n > 2 { more than <em>two</em> } else if n == 1 { one } else { few }
+            For example a &amp; b
+            match users.at(1) {
+                Some(u) if u.admin => { admin {u.name} }
+                _ => { nobody }
+            }
+        </p>
+        <br><input type="text" value={Some("x>y")} name={users.at(9).map(|u| u.name)}/>
+        for u in users { {badge(u)} }
+        <script>if (a < b) { go("x") }</script>
+        <div/>
+    }
+    Out.println("{more}")
+}
