@@ -351,7 +351,7 @@ impl Evaluator<'_> {
         Rc::new(self.item_info(tokens(r), ModId(r.file), Some(r), target))
     }
     fn look_at(&self, i: &ItemInfo) {
-        if let Some(r) = i.source {
+        if let Some(r) = i.source.filter(|r| self.subject != Some(*r)) {
             self.world.look_into(r);
         }
     }

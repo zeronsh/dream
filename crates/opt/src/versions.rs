@@ -98,6 +98,5 @@ impl Versions {
         self.settled.extend(old.settled.iter().chain(&old.fresh).cloned());
         self.links = with_room(old.links.iter().copied(), ROOM);
         self.targets = with_room(old.targets.iter().copied(), 8 * ROOM);
-        std::mem::forget(old);
     }
 }

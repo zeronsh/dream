@@ -199,7 +199,7 @@ fn edit_body(r: &mut Rng, text: &str) -> String {
     [&lines[..i], &[&line], &lines[i + 1..]].concat().join("\n")
 }
 
-const NEW_ITEMS: [&str; 32] = [
+const NEW_ITEMS: [&str; 35] = [
     "fn new_#(a: u32) -> u32 { a +% # }",
     "pub fn new_#<T: Eq>(a: T, b: T) -> bool { a == b }",
     "struct New# { a: u32, b: New0 }",
@@ -228,6 +228,9 @@ const NEW_ITEMS: [&str; 32] = [
     "makes_#! {}",
     "macro noted_#(args: Tokens, item: Item) -> Code {\n    let shown = item.name.to_string()\n    quote { const NOTED_#: str = $shown }\n}",
     "@noted_#\nfn new_#() -> u32 { # }",
+    "macro kept_#(args: Tokens, item: Item) -> Item {\n    let table = Code.ident(\"Kept#\")\n    item.beside(quote { struct $table { n: u32 } })\n}",
+    "@kept_#\nfn new_#() -> u32 { # }",
+    "fn keeps_#() -> u32 { Kept# { n: # }.n }",
     "fn size_#() -> usize { # + 1 }",
     "struct Room# { a: [u8; size_#() * 2] }",
     "fn room_#() -> u8 {\n    let all = [7u8; size_#() + 1]\n    all[0]\n}",
@@ -444,17 +447,17 @@ fn command(compiler: &Path, dir: &Path, args: &[&str]) -> Command {
 }
 
 fn build(dir: &Path, how: &[&str], cache: &str, output: &str) -> Built {
-    build_with(&COMPILER, dir, how, cache, output)
+    build_with(command(&COMPILER, dir, &[]), dir, how, cache, output)
 }
 
-fn build_with(compiler: &Path, dir: &Path, how: &[&str], cache: &str, output: &str) -> Built {
+fn build_with(mut compiler: Command, dir: &Path, how: &[&str], cache: &str, output: &str) -> Built {
     let path = dir.join(output);
     let mut args = how.to_vec();
     args.extend(["main.dream", cache, "--time"]);
     if how[0] != "check" {
         args.extend(["-o", output]);
     }
-    let Output { status, stderr, .. } = command(compiler, dir, &args).output().unwrap();
+    let Output { status, stderr, .. } = compiler.args(&args).output().unwrap();
     let program = (how[0] != "check" && status.success()).then(|| std::fs::read(&path).unwrap_or_else(|e| panic!("{e}: {} after {args:?} succeeded\n{}", path.display(), String::from_utf8_lossy(&stderr))));
     let text = String::from_utf8(stderr).unwrap();
     let (table, rest) = text.find("phase  ").map_or(("", ""), |at| text[at..].split_at(text[at..].find("\ntotal").and_then(|t| Some(t + 1 + text[at + t + 1..].find('\n')? + 1)).unwrap()));
@@ -496,7 +499,13 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
                 save(&copy, &now);
                 std::fs::write(copy.join("how"), how.join(" ")).unwrap();
             }
-            let incremental = || build(&dir, how, "--cache=store", "program");
+            let incremental = || {
+                let mut compiler = command(&COMPILER, &dir, &[]);
+                if seed % 4 == 3 {
+                    compiler.env("DREAM_UNPACKED_AT_ONCE", "1");
+                }
+                build_with(compiler, &dir, how, "--cache=store", "program")
+            };
             let (clean, first) = std::thread::scope(|s| {
                 let first = s.spawn(incremental);
                 (build(&dir, how, "--no-cache", "clean"), first.join().unwrap())
@@ -793,7 +802,7 @@ fn another_compiler_takes_nothing_from_the_store() {
     assert_eq!(checks(&newer), 0);
     let clean = build(&dir, MODES[1], "--no-cache", "clean");
     assert!(build(&dir, MODES[1], "--cache=store", "program") == clean);
-    assert!(build_with(&newer, &dir, MODES[1], "--cache=store", "program") == clean);
+    assert!(build_with(command(&newer, &dir, &[]), &dir, MODES[1], "--cache=store", "program") == clean);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -942,7 +951,7 @@ fn small_edits(name: &str, how: &[&str]) {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-const ITEM_EDITS: [(&str, bool, &str, &str, &str); 15] = [
+const ITEM_EDITS: [(&str, bool, &str, &str, &str); 17] = [
     ("a new function", true, "fn main()", "", "fn added(n: u32) -> u32 { n + 1 }\n\n"),
     ("a new type with derived code", true, "struct Pair", "", "@derive(Eq, Display)\nstruct Added { a: u8 }\n\n"),
     ("a new constant that hides nothing", true, "fn main()", "", "const ADDED: u32 = 7\n\n"),
@@ -958,6 +967,8 @@ const ITEM_EDITS: [(&str, bool, &str, &str, &str); 15] = [
     ("the name of a test", true, "\"first\"", "\"second\"", "@"),
     ("the name of a type", true, "struct Metres", "struct Yards", "@"),
     ("a trait of a type of std, whose user names only the method", true, "impl Twice for Vec<u8> {}\n", "", "@"),
+    ("an error in the header of a function that an attribute replaces", true, "fn weigh(n: u32) -> u32", "fn weigh(n: u32) ->= u32", "@"),
+    ("a function that an attribute replaces", true, "@weighed\nfn weigh(n: u32) -> u32 { n }\n", "", "@"),
 ];
 
 const ITEMS: &str = "use std.html.Html
@@ -986,9 +997,19 @@ trait Twice { fn twice(self) -> u32 { 2 } }
 impl Twice for Vec<u8> {}
 fn doubled(xs: Vec<u8>) -> u32 { xs.twice() }
 
+macro weighed(args: Tokens, item: Item) -> Item {
+    let made = Code.ident(\"Weight\")
+    item.beside(quote { struct $made { grams: u32 } })
+}
+
 fn scale(x: i64) -> i64 {
     x *% 3
 }
+
+@weighed
+fn weigh(n: u32) -> u32 { n }
+
+fn weight() -> u32 { Weight { grams: 1 }.grams }
 
 test \"first\" { assert scale(1) == 3 }
 
@@ -1051,7 +1072,7 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
 fn a_damaged_state_is_not_used() {
     let dir = fresh("edits-state");
     let mut r = Rng::new(5);
-    for round in 0..24 {
+    for round in 0..60 {
         save(&dir, &vec![("main.dream".into(), LIVELY.to_owned())]);
         build(&dir, MODES[0], "--cache=store", "program");
         let states: Vec<PathBuf> = std::fs::read_dir(dir.join("store")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.to_str().unwrap().contains("/state-")).collect();
@@ -1059,10 +1080,13 @@ fn a_damaged_state_is_not_used() {
         for state in states {
             std::fs::File::open(&state).unwrap().lock_shared().unwrap();
             let mut bytes = std::fs::read(&state).unwrap();
-            match round % 4 {
+            let len = bytes.len();
+            match round % 6 {
                 0 => bytes.truncate(r.below(bytes.len())),
                 1 => bytes.truncate(r.below(200)),
                 2 => (0..r.range(1, 9)).for_each(|_| bytes[r.below(64)] ^= 1 << r.below(8)),
+                3 => (0..r.range(1, 9)).for_each(|_| bytes[r.below(len)] ^= 1 << r.below(8)),
+                4 => (0..len / 100).for_each(|_| bytes[r.below(len)] ^= 1 << r.below(8)),
                 _ => bytes.clear(),
             }
             std::fs::write(&state, bytes).unwrap();
@@ -1071,7 +1095,7 @@ fn a_damaged_state_is_not_used() {
         let clean = build(&dir, MODES[0], "--no-cache", "clean");
         let reused = build(&dir, MODES[0], "--cache=store", "program");
         assert!(reused == clean && clean.code == Some(0), "round {round}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
-        assert!(!reused.quick, "round {round}");
+        assert!(!reused.quick || round % 6 == 3, "round {round}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

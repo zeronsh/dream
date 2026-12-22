@@ -1,0 +1,7 @@
+const S: [u32; S] = [1]
+const A: [u8; B] = [1]
+const B: [u8; A] = [2]
+type Row = [u16; WIDE]
+const WIDE: Row = [3]
+
+fn main() {}

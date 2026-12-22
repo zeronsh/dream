@@ -1,7 +1,10 @@
+use std::cell::UnsafeCell;
 use std::fs::File;
-use std::io::Result;
+use std::io::{Error, ErrorKind, Result};
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
+use std::ptr::null_mut;
 
 pub const PAGE: usize = 4096;
 pub(crate) const ANONYMOUS: i32 = 0x20;
@@ -18,8 +21,14 @@ const SEPARATELY_MAPPED: i32 = 16 << 20;
 
 unsafe extern "C" {
     fn madvise(at: *mut u8, len: usize, advice: i32) -> i32;
+    fn mprotect(at: *mut u8, len: usize, protection: i32) -> i32;
     fn mallopt(parameter: i32, value: i32) -> i32;
     fn close_range(first: u32, last: u32, flags: u32) -> i32;
+    fn fstatvfs(file: i32, space: *mut Space) -> i32;
+    fn sigaction(signal: i32, new: *mut Action, old: *mut Action) -> i32;
+    fn syscall(number: i64, ...) -> i64;
+    fn ioctl(file: i32, request: u64, ...) -> i32;
+    fn __errno_location() -> *mut i32;
 }
 
 pub(crate) fn prefer_huge_pages(at: usize, len: usize) {
@@ -53,6 +62,114 @@ pub fn start_again_at_fixed_addresses() {}
 
 pub(crate) fn boot() -> Vec<u8> {
     std::fs::read("/proc/sys/kernel/random/boot_id").unwrap_or_default()
+}
+
+#[repr(C)]
+struct Space {
+    block: u64,
+    fragment: u64,
+    counts: [u64; 3],
+    rest: [u64; 16],
+}
+pub(crate) fn free_space(file: &File) -> Result<u64> {
+    let mut space = Space { block: 0, fragment: 0, counts: [0; 3], rest: [0; 16] };
+    if unsafe { fstatvfs(file.as_raw_fd(), &mut space) } != 0 {
+        return Err(Error::last_os_error());
+    }
+    Ok(space.fragment.saturating_mul(space.counts[2]))
+}
+
+const SIGBUS: i32 = 7;
+const SIGSEGV: i32 = 11;
+const NO_ACCESS: i32 = 0;
+const WITH_ADDRESS: i32 = 4;
+const ON_OTHER_STACK: i32 = 0x0800_0000;
+const AGAIN_WITHIN: i32 = 0x4000_0000;
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Action {
+    handler: usize,
+    mask: [u64; 16],
+    flags: i32,
+    restorer: usize,
+}
+const NO_ACTION: Action = Action { handler: 0, mask: [0; 16], flags: 0, restorer: 0 };
+struct Before(UnsafeCell<Action>);
+unsafe impl Sync for Before {}
+static BEFORE: Before = Before(UnsafeCell::new(NO_ACTION));
+
+unsafe extern "C" fn on_signal(signal: i32, info: *const usize, _: *const u8) {
+    unsafe {
+        let error = *__errno_location();
+        let at = *info.add(2);
+        let is_handled = if signal == SIGBUS { crate::kept::on_fault(at) } else { crate::kept::on_forbidden(at) };
+        if !is_handled {
+            sigaction(signal, BEFORE.0.get(), null_mut());
+        }
+        *__errno_location() = error;
+    }
+}
+unsafe fn handle(signal: i32) -> bool {
+    let mut action = Action { handler: on_signal as *const () as usize, flags: WITH_ADDRESS | ON_OTHER_STACK | AGAIN_WITHIN, ..NO_ACTION };
+    unsafe { sigaction(signal, &mut action, BEFORE.0.get()) == 0 }
+}
+
+pub(crate) fn watch(start: usize, len: usize) -> bool {
+    unsafe { handle(SIGSEGV) && mprotect(start as *mut u8, len, NO_ACCESS) == 0 }
+}
+pub(crate) fn allow(start: usize, len: usize) -> bool {
+    unsafe { mprotect(start as *mut u8, len, super::READ_WRITE) == 0 }
+}
+
+#[cfg(target_arch = "x86_64")]
+const USERFAULTFD: i64 = 323;
+#[cfg(target_arch = "aarch64")]
+const USERFAULTFD: i64 = 282;
+const CLOSE_ON_EXEC: i32 = 0x8_0000;
+const USER_MODE_ONLY: i32 = 1;
+const API: u64 = 0xaa;
+const BUS_ERROR_WHEN_MISSING: u64 = 1 << 7;
+const FOR_MISSING: u64 = 1;
+const SET_API: u64 = 0xc018_aa3f;
+const REGISTER: u64 = 0xc020_aa00;
+const COPY: u64 = 0xc028_aa03;
+const DO_NOT_FORK: i32 = 10;
+
+pub(crate) struct Faults(File);
+
+impl Faults {
+    pub fn within(start: usize, len: usize) -> Option<Faults> {
+        unsafe {
+            let file = syscall(USERFAULTFD, CLOSE_ON_EXEC | USER_MODE_ONLY) as i32;
+            if file < 0 {
+                return None;
+            }
+            let file = File::from_raw_fd(file);
+            let mut api = [API, BUS_ERROR_WHEN_MISSING, 0];
+            let mut region = [start as u64, len as u64, FOR_MISSING, 0];
+            let works = ioctl(file.as_raw_fd(), SET_API, api.as_mut_ptr()) == 0
+                && madvise(start as *mut u8, len, DO_NOT_FORK) == 0
+                && handle(SIGBUS)
+                && ioctl(file.as_raw_fd(), REGISTER, region.as_mut_ptr()) == 0;
+            works.then_some(Faults(file))
+        }
+    }
+    pub fn fill(&self, at: *mut u8, bytes: &[u8]) -> bool {
+        let mut done = 0;
+        while done < bytes.len() {
+            let mut copy = [at as u64 + done as u64, bytes.as_ptr() as u64 + done as u64, (bytes.len() - done) as u64, 0, 0];
+            if unsafe { ioctl(self.0.as_raw_fd(), COPY, copy.as_mut_ptr()) } == 0 {
+                return true;
+            }
+            let interrupted = Error::last_os_error().kind() == ErrorKind::WouldBlock;
+            if !interrupted {
+                return false;
+            }
+            done += (copy[4] as i64).max(0) as usize;
+        }
+        true
+    }
 }
 
 pub(crate) struct Original;

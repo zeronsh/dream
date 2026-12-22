@@ -579,7 +579,7 @@ impl Kept {
         self.versions.settle();
         let mut records = self.records.clone();
         records.graphs.iter_mut().flatten().for_each(|g| *g = Arc::new(Graph::clone(g)));
-        std::mem::forget(std::mem::replace(&mut self.records, records));
+        self.records = records;
     }
 
     pub fn redo(&mut self, m: &mut Module, opts: &Opts, lowered: Vec<(FuncId, Function)>, order: &Order) -> Again {

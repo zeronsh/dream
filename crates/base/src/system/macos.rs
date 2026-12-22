@@ -1,7 +1,8 @@
 use crate::Mapping;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::fs::File;
-use std::io::Result;
+use std::io::{Error, Result};
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
@@ -24,6 +25,7 @@ unsafe extern "C" {
     fn _NSGetEnviron() -> *const *const *const c_char;
     fn sysctlbyname(name: *const c_char, value: *mut u8, len: *mut usize, new: *const u8, new_len: usize) -> c_int;
     fn close(file: c_int) -> c_int;
+    fn fstatvfs(file: c_int, space: *mut Space) -> c_int;
 }
 
 pub(crate) fn prefer_huge_pages(_: usize, _: usize) {}
@@ -67,6 +69,38 @@ pub(crate) fn boot() -> Vec<u8> {
     let found = unsafe { sysctlbyname(name.as_ptr(), id.as_mut_ptr(), &mut len, null(), 0) } == 0;
     id.truncate(if found { len } else { 0 });
     id
+}
+
+#[repr(C)]
+struct Space {
+    block: u64,
+    fragment: u64,
+    counts: [u32; 3],
+    rest: [u64; 16],
+}
+pub(crate) fn free_space(file: &File) -> Result<u64> {
+    let mut space = Space { block: 0, fragment: 0, counts: [0; 3], rest: [0; 16] };
+    if unsafe { fstatvfs(file.as_raw_fd(), &mut space) } != 0 {
+        return Err(Error::last_os_error());
+    }
+    Ok(space.fragment.saturating_mul(space.counts[2] as u64))
+}
+
+pub(crate) fn watch(_: usize, _: usize) -> bool {
+    false
+}
+pub(crate) fn allow(_: usize, _: usize) -> bool {
+    false
+}
+
+pub(crate) struct Faults;
+impl Faults {
+    pub fn within(_: usize, _: usize) -> Option<Faults> {
+        None
+    }
+    pub fn fill(&self, _: *mut u8, _: &[u8]) -> bool {
+        false
+    }
 }
 
 pub(crate) struct Original(Mapping);

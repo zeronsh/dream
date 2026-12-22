@@ -7,10 +7,10 @@ use crate::modules::{Found, Loaded, Loader, Stamp, imports};
 use crate::outline::{Change, Edited, Outline};
 use crate::state::{Generated, Lowered, Macros, State};
 use crate::timing::Timings;
-use crate::{diagnostics, generate};
+use crate::generate;
 use dream_ast::{Ast, FileIdOpt, FnFlavor, ItemId, ItemKind};
 use dream_base::source::MADE;
-use dream_base::{Diag, FileId, FxHashSet, Move, SourceFile, SourceMap, Span, Symbol};
+use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, SourceMap, Span, Symbol};
 use dream_ir::FuncId;
 use dream_link::{Edit, Program};
 use dream_sema::{Noted, Reshaped, Rewritten, Shape, Unit, Was};
@@ -178,20 +178,43 @@ fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Sh
     };
     let roots: Vec<Vec<(u32, ItemId)>> = shape.iter().enumerate().map(root_of).collect();
     let pieces: Vec<usize> = asts[old..].iter().map(|a| asts[first_file..old].iter().position(|b| b.file == a.file).unwrap_or(0)).collect();
+    let extent = |a: &Ast, item: ItemId| {
+        let tokens = &a.tokens[a.items[item].tokens.range()];
+        tokens.first().map_or(Span::NONE, |first| Span::new(first.lo, tokens[tokens.len() - 1].hi))
+    };
+    let mut fresh: Vec<(Span, usize, ItemId)> = shape.iter().flatten().flatten().filter(|u| u.ast >= old && u.was == Was::New).map(|u| (extent(&asts[u.ast], u.item), u.ast, u.item)).collect();
+    fresh.sort_by_key(|f| f.0.lo);
     let expanded = dream_expand::expand_pieces(asts, sources, names, &roots, &pieces)?;
     if expanded.diags.iter().any(Diag::is_error) || expanded.missed {
         return None;
     }
+    let mut made: FxHashMap<(usize, ItemId), Vec<ItemId>> = FxHashMap::default();
+    for (i, a) in asts.iter().enumerate().skip(old) {
+        for item in a.root.iter().filter(|item| !is_written(a, **item) && !a.items[**item].tokens.is_empty()) {
+            let at = sources.called(extent(a, *item)).lo;
+            let owner = fresh[..fresh.partition_point(|f| f.0.lo <= at)].last().filter(|f| at < f.0.hi && f.1 == i && f.2 != *item);
+            if let Some((_, ast, by)) = owner {
+                made.entry((*ast, *by)).or_default().push(*item);
+            }
+        }
+    }
+    let rooted: FxHashSet<(usize, ItemId)> = asts.iter().enumerate().skip(old).flat_map(|(i, a)| a.root.iter().map(move |item| (i, *item))).collect();
     for units in shape.iter_mut().flatten() {
         let mut all = Vec::with_capacity(units.len());
         for u in std::mem::take(units) {
-            let (at, item, is_new) = (u.ast, u.item, !matches!(u.was, Was::Same(..)));
-            all.push(u);
-            if is_new {
-                let a = &asts[at];
-                let after = a.root.iter().skip_while(|i| **i != item).skip(1);
-                all.extend(after.take_while(|i| !is_written(a, **i)).map(|i| Unit { ast: at, item: *i, was: Was::New, members: vec![] }));
+            let a = &asts[u.ast];
+            if u.ast >= old && !u.members.is_empty() {
+                let (ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } | ItemKind::Service { items, .. }) = a.items[u.item].kind else { return None };
+                if !a.item_lists[items].iter().eq(u.members.iter().map(|m| &m.item)) {
+                    return None;
+                }
             }
+            let (at, by) = (u.ast, u.item);
+            if at < old || rooted.contains(&(at, by)) {
+                all.push(u);
+            }
+            let more = made.remove(&(at, by)).into_iter().flatten();
+            all.extend(more.map(|item| Unit { ast: at, item, was: Was::New, members: vec![] }));
         }
         if let Some(a) = asts[old..].iter().position(|a| all.iter().any(|u| u.ast >= old && asts[u.ast].file == a.file)) {
             let made = asts[old + a].root.iter().filter(|i| asts[old + a].items[**i].tokens.is_empty() && matches!(asts[old + a].items[**i].kind, ItemKind::Use(_)));
@@ -397,8 +420,43 @@ fn replace(all: &mut Vec<(DefId, Diag)>, again: &[DefId], new: Vec<(DefId, Diag)
     all.extend(new);
 }
 
-pub fn rebuild(o: &Options, project: &Project, state: &mut State, ledger: &Path, store: &Store, output: &Path, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
+pub struct Job<'a> {
+    pub o: &'a Options,
+    pub project: &'a Project,
+    pub ledger: Option<&'a Path>,
+    pub store: Option<&'a Store>,
+    pub output: &'a Path,
+}
+
+const EMPTY_BLOCK: &str = "{}";
+
+fn pretend_an_edit(state: &State, texts: &mut Texts) {
+    let files = &state.loaded.sources.files;
+    let bodies = |outline: &Outline| outline.bodies().count();
+    let Some((i, outline)) = state.outlines.iter().enumerate().max_by_key(|o| bodies(o.1)) else { return };
+    let file = state.first_file + i;
+    let Some(at) = outline.bodies().nth(bodies(outline) / 2).map(|at| (at - files[file].base) as usize + 1) else { return };
+    let mut text = files[file].text.to_string();
+    text.insert_str(at, EMPTY_BLOCK);
+    texts.changed = vec![(file, text.into())];
+}
+
+pub fn try_out(o: &Options, project: &Project, state: &mut State) {
+    let job = Job { o, project, ledger: None, store: None, output: Path::new("/dev/null") };
+    let mut stamps = vec![];
+    if let Some(mut texts) = changed_files(state, &mut stamps) {
+        pretend_an_edit(state, &mut texts);
+        let _ = rebuild_with(&job, state, texts, &mut Timings::start(false), &mut stamps);
+    }
+}
+
+pub fn rebuild(job: &Job, state: &mut State, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
     let Some(texts) = timings.phase("compare", || changed_files(state, stamps)) else { return Ok(None) };
+    rebuild_with(job, state, texts, timings, stamps)
+}
+
+fn rebuild_with(job: &Job, state: &mut State, texts: Texts, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
+    let Job { o, project, ledger, store, output } = *job;
     if !(texts.changed.is_empty() && texts.vanished.is_empty() && !texts.others_changed) && state.found.expanded.iter().any(Diag::is_error) {
         return Ok(None);
     }
@@ -438,7 +496,7 @@ pub fn rebuild(o: &Options, project: &Project, state: &mut State, ledger: &Path,
             let changed = with(left_out);
             stale.extend(&changed);
             let mut t = timings.borrow_mut();
-            let redone = t.phase("prove", || proofs.redo(program, &changed, is_reshaped, prove_options(o, first), Some(&Proofs(store))))?;
+            let redone = t.phase("prove", || proofs.redo(program, &changed, is_reshaped, prove_options(o, first), store.map(Proofs).as_ref().map(|p| p as _)))?;
             t.work(redone.stats.checks as usize, "checks");
             if let Some(unlawful) = redone.unlawful {
                 program.unlawful = unlawful;
@@ -472,11 +530,12 @@ pub fn rebuild(o: &Options, project: &Project, state: &mut State, ledger: &Path,
     );
     let Some(Judged { failed, .. }) = judged else { return Ok(None) };
     let timings = timings.into_inner();
-    if failed || judge.hold(keep_ledger(ledger, program, &found.assumptions, o)?) {
+    let unassumed = ledger.map_or(Ok(vec![]), |ledger| keep_ledger(ledger, program, &found.assumptions, o))?;
+    if failed || judge.hold(unassumed) {
         return Ok(Some(Built::Nothing));
     }
     changed = with(&stale.iter().copied().collect::<Vec<_>>());
-    let whole = Whole { o, ledger, tested: 0, loaded, store: Some(store), output, keep: false };
+    let whole = Whole { o, tested: 0, loaded, store, output, keep: false, shows_at_once: false };
     if program.main != had_main {
         return whole.lower(program, sources, first, timings).map(|b| Some(b.0));
     }
@@ -508,7 +567,6 @@ pub fn rebuild(o: &Options, project: &Project, state: &mut State, ledger: &Path,
     let Some(lowered) = timings.phase("lower", || lowered.redo(program, sources, lower_options(o), module, &reads, &headers, optimized.is_some())) else { return Ok(None) };
     let functions = lowered.functions;
     timings.work(functions.len(), "functions");
-    diagnostics::release();
     for (f, body) in &functions {
         verify(|| dream_ir::verify::function(module, body).map_err(|e| format!("in {}: {e}", module.decls[*f].name)))?;
     }

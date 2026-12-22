@@ -91,8 +91,7 @@ fn forget(cx: &Cx, d: Dependent) {
 }
 
 fn gather<T: Clone>(x: &mut T) {
-    let copy = x.clone();
-    std::mem::forget(std::mem::replace(x, copy));
+    *x = x.clone();
 }
 
 pub struct Checked {

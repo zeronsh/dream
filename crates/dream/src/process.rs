@@ -1,3 +1,4 @@
+use dream_base::kept::Restart;
 use std::ffi::OsString;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -16,6 +17,12 @@ pub fn command(program: &Path, args: &[OsString]) -> Command {
 pub fn replace_with(program: &Path, args: &[OsString]) -> String {
     let error = command(program, args).exec();
     format!("cannot run {}: {error}", program.display())
+}
+
+pub fn restart_with(name: &str) -> Option<Restart> {
+    let program = std::env::current_exe().ok()?;
+    let environment = std::env::vars_os().filter(|v| v.0 != name).chain([(name.into(), "1".into())]);
+    Restart::new(&program, std::env::args_os(), environment)
 }
 
 pub fn start_over(with: &str) -> String {

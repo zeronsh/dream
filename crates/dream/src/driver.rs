@@ -186,15 +186,18 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         std::env::remove_var(WHOLE_BUILD);
         asked
     };
-    if let (Some(place), true, false) = (&place, store.is_some(), whole) {
-        match timings.phase("load", || place.load()) {
+    if let (Some(place), true, false) = (&place, store.is_some(), whole)
+        && let Some(restart) = process::restart_with(WHOLE_BUILD)
+    {
+        match timings.phase("load", || place.load(restart)) {
             Loading::Nothing => {}
             Loading::Broken => return Err(process::start_over(WHOLE_BUILD)),
             Loading::State(state) => {
                 std::mem::forget(library);
                 let read = Stamp::of(&ledger);
                 let mut stamps = vec![];
-                let Some(built) = rebuild::rebuild(o, &project, &mut *state, &ledger, store.as_ref().unwrap(), &output, timings, &mut stamps)? else { return Err(process::start_over(WHOLE_BUILD)) };
+                let job = rebuild::Job { o, project: &project, ledger: Some(&ledger), store: store.as_ref(), output: &output };
+                let Some(built) = rebuild::rebuild(&job, &mut *state, timings, &mut stamps)? else { return Err(process::start_over(WHOLE_BUILD)) };
                 stamps.extend(state.loaded.sources.package.stamps());
                 return finish(o, built, store.take().unwrap(), build_key, stamps, &ledger, read, began);
             }
@@ -233,8 +236,8 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     }
     let read = Stamp::of(&ledger);
     let mut results = None;
-    let whole = Whole { o, ledger: &ledger, tested: files.len(), loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some() };
-    let built = whole.build(library.checked, judge, timings, found, &mut results);
+    let whole = Whole { o, tested: files.len(), loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some(), shows_at_once: true };
+    let built = whole.build(&ledger, library.checked, judge, timings, found, &mut results);
     let Some(store) = store else { return built };
     let stamps = loaded.stamps.iter().cloned().chain(loaded.sources.package.stamps()).collect();
     let built = finish(o, built?, store, build_key, stamps, &ledger, read, began)?;
@@ -244,7 +247,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         let macros = Macros { looked_into: [&expanded.looked_into[..], more].concat(), missed: expanded.missed || missed, read: expanded.looked_up, ..Macros::default() };
         loaded.sources.package.forget_contents();
         let state = State { loaded, checked, first_file: main, names, macros, outlines: vec![], found, left_out, borrows, proofs, lowered, began };
-        timings.phase("keep", || place.save(state, o.command != Command::Build));
+        timings.phase("keep", || place.save(state, o.command != Command::Build, |state| rebuild::try_out(o, &project, state)));
     }
     Ok(built)
 }
@@ -347,17 +350,17 @@ pub fn lower_options(o: &Options) -> dream_lower::Opts {
 
 pub struct Whole<'a> {
     pub o: &'a Options,
-    pub ledger: &'a Path,
     pub tested: usize,
     pub loaded: &'a Loaded,
     pub store: Option<&'a Store>,
     pub output: &'a Path,
     pub keep: bool,
+    pub shows_at_once: bool,
 }
 
 impl Whole<'_> {
-    fn build(&self, library: dream_sema::Known, mut judge: Judge, timings: &mut Timings, mut found: Found, results: &mut Option<Results>) -> Result<Built, String> {
-        let Whole { o, ledger, tested, loaded, store, keep, .. } = *self;
+    fn build(&self, ledger: &Path, library: dream_sema::Known, mut judge: Judge, timings: &mut Timings, mut found: Found, results: &mut Option<Results>) -> Result<Built, String> {
+        let Whole { o, tested, loaded, store, keep, .. } = *self;
         let sources = &loaded.sources;
         let first = judge.first;
         let options = dream_sema::Options { check_all: o.check_all, tested_files: if matches!(o.command, Command::Test | Command::Check | Command::Fix) { tested } else { 0 }, ..Default::default() };
@@ -405,10 +408,14 @@ impl Whole<'_> {
         Ok(built)
     }
 
+    fn show(&self) {
+        if self.shows_at_once { _ = diagnostics::release() } else { diagnostics::separate() }
+    }
+
     pub fn lower(&self, program: &dream_thir::Program, sources: &SourceMap, first: usize, timings: &mut Timings) -> Result<(Built, Lowered), String> {
         let Whole { o, store, output, keep, .. } = *self;
         if o.command != Command::Fix {
-            diagnostics::release();
+            self.show();
         }
         if o.emit.contains(&Emit::Checks) {
             print!("{}", checks::unproven(program, sources, o.check_all));
@@ -422,9 +429,10 @@ impl Whole<'_> {
         }
         let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, program, sources, lower_options(o)));
         timings.measured(|| generate::instruction_count(&module), "insts");
-        if diagnostics::report(&settled(diags), &real) {
+        if diagnostics::hold(settled(diags), &real) {
             return Ok((Built::Nothing, Lowered::Nothing));
         }
+        self.show();
         verify(|| dream_ir::verify::module(&module))?;
         let optimized = image::within(Zone::Scratch, || generate::optimize(o, &mut module, timings, keep));
         if o.emit.contains(&Emit::Checks) && o.engine == Engine::Optimizing {

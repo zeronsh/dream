@@ -1,7 +1,8 @@
 use crate::modules::{Loaded, Stamp};
 use crate::outline::Outline;
 use dream_base::{Diag, FxHashSet, Hash128, Symbol};
-use dream_base::image::{self, Belongs, Zone};
+use dream_base::image::{self, Zone};
+use dream_base::kept::{self, Belongs, Restart};
 use dream_ir::Module;
 use dream_link::Pieces;
 use dream_ast::token::TokenKind;
@@ -81,7 +82,7 @@ impl Generated {
             optimized.settle(module);
         }
         lowered.settle(module);
-        std::mem::forget(std::mem::take(&mut module.bodies));
+        module.bodies = Default::default();
         dream_base::alloc::start_afresh();
         lowered.gather();
         gather(&mut module.decls);
@@ -98,7 +99,7 @@ impl State {
         macros.settle(&loaded.asts, self.first_file);
         self.outlines = (self.first_file..loaded.asts.len()).map(|file| {
             let looked_into = self.macros.looked_into.iter().filter(|l| l.0 as usize == file).map(|l| l.1).collect();
-            Outline::new(&loaded.asts[file], &looked_into, |item| checked.def_of(file, item))
+            Outline::new(&loaded.asts[file], &loaded.sources, &looked_into, |item| checked.def_of(file, item))
         }).collect();
         checked.index_mentions(&loaded.asts, self.first_file);
         self.borrows.settle();
@@ -118,6 +119,7 @@ impl State {
     }
 }
 
+const UNPACKED_AT_ONCE: &str = "DREAM_UNPACKED_AT_ONCE";
 const PREFIX: &str = "state-";
 const OTHER_STATES: usize = 3;
 
@@ -130,8 +132,7 @@ fn forget_old_states(directory: &Path) {
 }
 
 fn gather<T: Clone>(x: &mut T) {
-    let copy = x.clone();
-    std::mem::forget(std::mem::replace(x, copy));
+    *x = x.clone();
 }
 
 pub enum Loading {
@@ -148,6 +149,7 @@ unsafe extern "C" {
 }
 const SHARED: i32 = 1;
 const EXCLUSIVE: i32 = 2;
+const UNLOCK: i32 = 8;
 const KEPT_FILE: i32 = 3;
 
 pub struct Place {
@@ -161,19 +163,19 @@ impl Place {
         Some(Place { path: directory.join(format!("{PREFIX}{:016x}", key.0)), belongs: Belongs { identity, library, key } })
     }
 
-    pub fn load(&self) -> Loading {
+    pub fn load(&self, restart: Restart) -> Loading {
         let Ok(file) = File::open(&self.path) else { return Loading::Nothing };
         if unsafe { flock(file.as_raw_fd(), SHARED) } != 0 {
             return Loading::Nothing;
         }
-        match image::load_state(&file, &self.belongs) {
+        match kept::load_state(&file, &self.belongs, std::env::var_os(UNPACKED_AT_ONCE).is_none(), restart) {
             Ok(at) => Loading::State(unsafe { &mut *(at as *mut State) }),
             Err(_) if image::is_untouched() => Loading::Nothing,
             Err(_) => Loading::Broken,
         }
     }
 
-    pub fn save(&self, state: State, process_goes_on: bool) {
+    pub fn save(&self, state: State, process_goes_on: bool, try_out: impl FnOnce(&mut State)) {
         if image::current() != Zone::Kept {
             return;
         }
@@ -208,7 +210,17 @@ impl Place {
             dream_base::system::close_files_from(KEPT_FILE + 1);
             let file: File = std::os::fd::FromRawFd::from_raw_fd(KEPT_FILE);
             (*state).settle();
-            let _ = image::write_state(&file, &self.belongs, state as usize);
+            dream_base::alloc::wipe_freed();
+            match kept::write_state(&file, &self.belongs, state as usize) {
+                Ok(written) => {
+                    flock(file.as_raw_fd(), UNLOCK);
+                    written.note_what_is_near(&file, || try_out(&mut *state));
+                }
+                Err(_) => {
+                    let _ = file.set_len(0);
+                    let _ = std::fs::remove_file(&self.path);
+                }
+            }
             _exit(0);
         }
     }

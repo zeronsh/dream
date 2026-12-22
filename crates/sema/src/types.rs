@@ -7,6 +7,7 @@ use dream_ast as ast;
 use dream_ast::{Ast, BinOp, ExprKind, GenericArg, ItemKind, TyKind as A, UnOp};
 use dream_base::{Diag, Span, Symbol, sym};
 use dream_thir::{Bound, DefId, DefKind, FnKind, GenericKind, Generics, IntTy, Mode, TraitRef, Ty, TyKind, intern_tys};
+use std::cell::RefCell;
 
 #[derive(Clone, Copy)]
 pub struct TyEnv<'e> {
@@ -40,6 +41,7 @@ macro_rules! primitives {
 }
 primitives! { I8 I16 I32 I64 ISIZE U8 U16 U32 U64 USIZE F32 F64 BOOL CHAR STR NEVER }
 const ALIAS_DEPTH: u32 = 64;
+thread_local!(static TYPE_WANTED: RefCell<Vec<DefId>> = const { RefCell::new(vec![]) });
 
 const RUN_TIME_LENGTH: &str = "a length known only at run time needs a `Vec`: `let xs: Vec<u8> = [0; n]`";
 
@@ -613,7 +615,17 @@ impl Cx<'_> {
         let g = Generics::default();
         let (a, env) = (self.ast(d), TyEnv { scope: self.src[d].scope, generics: &g, self_ty: None, assoc: &[] });
         if ty.is_some() {
-            let own = self.lower_ty(a, env, ty, &mut Sink { diags: &mut vec![], infer: None });
+            let circle = |by: DefId| Diag::error("E0219", span, format!("constant `{}` refers to itself", self.name(by)));
+            if TYPE_WANTED.with_borrow(|w| w.contains(&d)) {
+                return Err(circle(d));
+            }
+            let mut inner = vec![];
+            TYPE_WANTED.with_borrow_mut(|w| w.push(d));
+            let own = self.lower_ty(a, env, ty, &mut Sink { diags: &mut inner, infer: None });
+            TYPE_WANTED.with_borrow_mut(|w| w.pop());
+            if inner.iter().any(|d| d.code == "E0219") {
+                return Err(circle(d));
+            }
             if own != want && own != Ty::ERROR && want != Ty::ERROR {
                 return Err(Diag::error("E0200", span, format!("expected a constant of type `{}`, found `{}`", self.show(want), self.show(own))));
             }

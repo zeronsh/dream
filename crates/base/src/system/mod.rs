@@ -15,4 +15,3 @@ pub(crate) const READ: i32 = 1;
 pub(crate) const READ_WRITE: i32 = 3;
 pub(crate) const SHARED: i32 = 0x1;
 pub(crate) const PRIVATE: i32 = 0x2;
-pub(crate) const FIXED: i32 = 0x10;

@@ -1,22 +1,22 @@
 use crate::Hash128;
 use crate::alloc::enter_zone;
-use crate::system::{ANONYMOUS, FIXED, FIXED_IF_FREE, NORESERVE, Original, PAGE, PRIVATE, READ_WRITE, boot, mmap, munmap, prefer_huge_pages};
+use crate::system::{ANONYMOUS, FIXED_IF_FREE, NORESERVE, Original, PAGE, PRIVATE, READ_WRITE, mmap, munmap, prefer_huge_pages};
 use std::alloc::Layout;
 use std::fs::File;
 use std::hash::BuildHasher;
 use std::io::{Error, Result};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::ptr::null_mut;
 use std::sync::{Mutex, OnceLock};
-use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 
 const ROOTS: usize = 8;
 const MAGIC: u64 = u64::from_le_bytes(*b"dreamimg");
 
 pub const ZONE_BITS: u32 = 36;
-const ZONE: usize = 1 << ZONE_BITS;
+pub(crate) const ZONE: usize = 1 << ZONE_BITS;
 const FIRST: usize = 0x400_0000_0000 >> ZONE_BITS;
 const ZONES: usize = 3;
 
@@ -38,11 +38,11 @@ impl Zone {
             _ => Zone::System,
         }
     }
-    fn start(self) -> usize {
+    pub(crate) fn start(self) -> usize {
         debug_assert!(self != Zone::System);
         (FIRST + self as usize - 1) << ZONE_BITS
     }
-    fn end(self) -> &'static AtomicUsize {
+    pub(crate) fn end(self) -> &'static AtomicUsize {
         &ENDS[self as usize - 1]
     }
     pub fn used(self) -> usize {
@@ -51,12 +51,13 @@ impl Zone {
 }
 
 static ENDS: [AtomicUsize; ZONES] = [const { AtomicUsize::new(0) }; ZONES];
+pub(crate) static IS_LOADED: AtomicBool = AtomicBool::new(false);
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
-static ORIGINAL: OnceLock<Original> = OnceLock::new();
+pub(crate) static ORIGINAL: OnceLock<Original> = OnceLock::new();
 
-const HUGE_PAGE: usize = 2 << 20;
+pub(crate) const HUGE_PAGE: usize = 2 << 20;
 
-fn map(at: usize, len: usize, file: Option<(&File, u64)>) -> Result<()> {
+pub(crate) fn map(at: usize, len: usize, file: Option<(&File, u64)>) -> Result<()> {
     let flags = PRIVATE | FIXED_IF_FREE | if file.is_some() { 0 } else { ANONYMOUS | NORESERVE };
     let (file, offset) = file.map_or((-1, 0), |(f, offset)| (f.as_raw_fd(), offset as i64));
     let got = unsafe { mmap(at as *mut u8, len, READ_WRITE, flags, file, offset) };
@@ -78,7 +79,7 @@ pub fn current() -> Zone {
         _ => Zone::System,
     }
 }
-fn switch(to: Zone) -> Zone {
+pub(crate) fn switch(to: Zone) -> Zone {
     let before = current();
     CURRENT.store(to as usize, Ordering::SeqCst);
     enter_zone(to);
@@ -123,13 +124,23 @@ static SPARE: Mutex<Spare> = Mutex::new(Spare([[null_mut(); SIZE_CLASSES]; ZONES
 
 pub(crate) fn hold_spare<T>(run: impl FnOnce() -> T) -> T {
     let _held = SPARE.lock().unwrap_or_else(|e| e.into_inner());
-    run()
+    crate::alloc::hold_known(run)
 }
 
+pub(crate) fn wipe_spare(zone: Zone) {
+    let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+    for (class, list) in spare.0[zone as usize - 1].iter_mut().enumerate() {
+        unsafe { crate::alloc::wipe_list(list, large_size(class)) };
+    }
+}
+
+fn large_size(class: usize) -> usize {
+    if class < 8 { 0 } else { (5 + (class & 3)) << (class / 4 - 2) }
+}
 pub(crate) fn large_class(size: usize) -> (usize, usize) {
     let top = (size - 1).ilog2() as usize;
     let quarter = (size - 1) >> (top - 2) & 3;
-    (top * 4 + quarter, (5 + quarter) << (top - 2))
+    (top * 4 + quarter, large_size(top * 4 + quarter))
 }
 pub(crate) fn alloc_large(zone: Zone, l: Layout) -> (*mut u8, bool) {
     let (class, size) = large_class(l.size());
@@ -146,7 +157,7 @@ pub(crate) fn alloc_large(zone: Zone, l: Layout) -> (*mut u8, bool) {
 }
 pub(crate) fn free_large(p: *mut u8, size: usize) {
     let zone = Zone::of(p);
-    if zone == Zone::Library {
+    if zone == Zone::Library || zone == Zone::Kept && IS_LOADED.load(Ordering::Relaxed) {
         return;
     }
     let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
@@ -202,19 +213,19 @@ struct Header {
 }
 const NO_HEADER: Header = Header { magic: 0, identity: Hash128(0, 0), made: Hash128(0, 0), len: 0, roots: [0; ROOTS] };
 
-fn bytes_of<T: Copy>(x: &T) -> &[u8] {
+pub(crate) fn bytes_of<T: Copy>(x: &T) -> &[u8] {
     unsafe { std::slice::from_raw_parts((x as *const T).cast(), size_of::<T>()) }
 }
-fn read<T: Copy>(file: &File, at: u64, mut into: T) -> Result<T> {
+pub(crate) fn read<T: Copy>(file: &File, at: u64, mut into: T) -> Result<T> {
     let bytes = unsafe { std::slice::from_raw_parts_mut((&raw mut into).cast::<u8>(), size_of::<T>()) };
     file.read_exact_at(bytes, at)?;
     Ok(into)
 }
-fn memory(at: usize, len: usize) -> &'static [u8] {
+pub(crate) fn memory(at: usize, len: usize) -> &'static [u8] {
     unsafe { std::slice::from_raw_parts(at as *const u8, len) }
 }
 
-fn nonce() -> Hash128 {
+pub(crate) fn nonce() -> Hash128 {
     let random = || std::hash::RandomState::new().hash_one(std::process::id());
     Hash128(random(), random())
 }
@@ -322,106 +333,6 @@ pub fn begin() -> bool {
     true
 }
 
-const STATE_MAGIC: u64 = u64::from_le_bytes(*b"dreamsta");
-const STATE_HEADER: usize = PAGE;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(C)]
-struct StateHeader {
-    magic: u64,
-    identity: Hash128,
-    library: Hash128,
-    key: Hash128,
-    boot: Hash128,
-    file: [u64; 2],
-    root: usize,
-    kept: usize,
-    changed: usize,
-}
-const NO_STATE: StateHeader = StateHeader { magic: 0, identity: Hash128(0, 0), library: Hash128(0, 0), key: Hash128(0, 0), boot: Hash128(0, 0), file: [0; 2], root: 0, kept: 0, changed: 0 };
-
-pub struct Belongs {
-    pub identity: Hash128,
-    pub library: Hash128,
-    pub key: Hash128,
-}
-
-fn boot_identity() -> Hash128 {
-    crate::StableHasher::default().bytes(&boot()).finish()
-}
-
-const NEAR: u64 = 16;
-
-fn runs(pages: &[u64]) -> Vec<[u64; 2]> {
-    let mut runs: Vec<[u64; 2]> = vec![];
-    for &p in pages {
-        match runs.last_mut() {
-            Some(r) if p <= r[1] + NEAR => r[1] = p + 1,
-            _ => runs.push([p, p + 1]),
-        }
-    }
-    runs
-}
-
-pub fn write_state(file: &File, belongs: &Belongs, root: usize) -> Result<()> {
-    assert!(Zone::of(root as *const u8) == Zone::Kept, "the state is outside the image");
-    let original = ORIGINAL.get().ok_or(Error::other("std was not read from an image"))?;
-    let changed = runs(&original.changed_pages(Zone::Library.start(), Zone::Library.used() / PAGE)?);
-    let pages: u64 = changed.iter().map(|r| r[1] - r[0]).sum();
-    let kept = Zone::Kept.used().next_multiple_of(PAGE);
-    let list = (changed.len() * 16).next_multiple_of(PAGE);
-    let raw = unsafe { std::slice::from_raw_parts(changed.as_ptr().cast::<u8>(), changed.len() * 16) };
-    file.set_len((STATE_HEADER + kept + list) as u64 + pages * PAGE as u64)?;
-    write_filled(file, Zone::Kept.start(), 1..kept / PAGE, |page| STATE_HEADER + page * PAGE)?;
-    file.write_all_at(raw, (STATE_HEADER + kept) as u64)?;
-    let mut at = (STATE_HEADER + kept + list) as u64;
-    for [first, end] in &changed {
-        let bytes = memory(Zone::Library.start() + *first as usize * PAGE, (end - first) as usize * PAGE);
-        file.write_all_at(bytes, at)?;
-        at += bytes.len() as u64;
-    }
-    let m = file.metadata()?;
-    let header = StateHeader { magic: STATE_MAGIC, identity: belongs.identity, library: belongs.library, key: belongs.key, boot: boot_identity(), file: [m.dev(), m.ino()], root, kept, changed: changed.len() };
-    file.write_all_at(bytes_of(&header), 0)
-}
-
 pub fn is_untouched() -> bool {
     Zone::Kept.end().load(Ordering::Relaxed) == 0
-}
-
-pub fn load_state(file: &File, belongs: &Belongs) -> Result<usize> {
-    let h: StateHeader = read(file, 0, NO_STATE)?;
-    let m = file.metadata()?;
-    let list = (h.changed * 16).next_multiple_of(PAGE);
-    let same = h.magic == STATE_MAGIC && h.identity == belongs.identity && h.library == belongs.library && h.key == belongs.key && h.file == [m.dev(), m.ino()];
-    let start = (STATE_HEADER + h.kept + list) as u64;
-    if !same || m.len() < start || h.boot != boot_identity() {
-        return Err(Error::other("the state belongs to another build"));
-    }
-    let mut changed = vec![[0u64; 2]; h.changed];
-    file.read_exact_at(unsafe { std::slice::from_raw_parts_mut(changed.as_mut_ptr().cast::<u8>(), h.changed * 16) }, (STATE_HEADER + h.kept) as u64)?;
-    let library = (Zone::Library.used() / PAGE) as u64;
-    let in_order = changed.is_sorted_by(|a, b| a[1] < b[0]) && changed.iter().all(|r| r[0] < r[1] && r[1] <= library);
-    if !in_order || m.len() != start + changed.iter().map(|r| r[1] - r[0]).sum::<u64>() * PAGE as u64 {
-        return Err(Error::other("the state is damaged"));
-    }
-    Zone::Kept.end().store(Zone::Kept.start(), Ordering::SeqCst);
-    map(Zone::Kept.start(), h.kept, Some((file, STATE_HEADER as u64)))?;
-    map(Zone::Kept.start() + h.kept, ZONE - h.kept, None)?;
-    let fresh = (Zone::Kept.start() + h.kept).next_multiple_of(HUGE_PAGE);
-    prefer_huge_pages(fresh, Zone::Kept.start() + ZONE - fresh);
-    map(Zone::Scratch.start(), ZONE, None)?;
-    let mut offset = start;
-    for [first, end] in changed {
-        let (at, len) = (Zone::Library.start() + first as usize * PAGE, (end - first) as usize * PAGE);
-        let got = unsafe { mmap(at as *mut u8, len, READ_WRITE, PRIVATE | FIXED, file.as_raw_fd(), offset as i64) };
-        if got as usize != at {
-            return Err(Error::last_os_error());
-        }
-        offset += len as u64;
-    }
-    Zone::Kept.end().store(fresh, Ordering::SeqCst);
-    Zone::Scratch.end().store(Zone::Scratch.start() + PAGE, Ordering::SeqCst);
-    switch(Zone::Kept);
-    Ok(h.root)
 }

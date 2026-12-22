@@ -1,0 +1,25 @@
+error[E0219]: constant `S` refers to itself
+ --> tests/fail/constant_in_its_own_type.dream:1:16
+  |
+1 | const S: [u32; S] = [1]
+  |                ^
+
+error[E0219]: constant `B` refers to itself
+ --> tests/fail/constant_in_its_own_type.dream:2:15
+  |
+2 | const A: [u8; B] = [1]
+  |               ^
+
+error[E0219]: constant `A` refers to itself
+ --> tests/fail/constant_in_its_own_type.dream:3:15
+  |
+3 | const B: [u8; A] = [2]
+  |               ^
+
+error[E0219]: constant `WIDE` refers to itself
+ --> tests/fail/constant_in_its_own_type.dream:4:18
+  |
+4 | type Row = [u16; WIDE]
+  |                  ^^^^
+
+4 errors; `dream explain E0219` tells more

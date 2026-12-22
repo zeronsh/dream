@@ -87,6 +87,7 @@ pub fn on_large_stack<T: Send>(run: impl FnOnce() -> T + Send) -> T {
     let inherited = inherited();
     let run = move || {
         set_inherited(inherited);
+        crate::alloc::stays_until_the_end();
         run()
     };
     std::thread::scope(|s| {
@@ -115,6 +116,7 @@ fn rouse_one() {
 
 fn help() {
     IN_POOL.set(true);
+    crate::alloc::stays_until_the_end();
     let mut p = POOL.lock().unwrap();
     loop {
         let Some(crew) = p.short_of_helpers() else {

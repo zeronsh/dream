@@ -424,7 +424,11 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                     let steps = &state.steps[&item];
                     let names: Vec<&str> = steps.iter().map(|s| world.item(s.with).name.sym.as_str()).collect();
                     let by = Symbol::intern(&format!("@{}", names.join("`, `@")));
-                    match ev.run_attributes(old, ItemRef { file: state.file, item }, steps) {
+                    let of = ItemRef { file: state.file, item };
+                    ev.subject = Some(of);
+                    let run = ev.run_attributes(old, of, steps);
+                    ev.subject = None;
+                    match run {
                         Ok((now, added)) => {
                             let mut tokens = vec![];
                             let mut replaces = None;
@@ -516,7 +520,6 @@ pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, first_p
     state.mark += state.sites.len() as u32;
     state.sites = vec![];
 
-    let replaces = made.iter().any(|m| m.replaces.is_some());
     let mut ast = old.clone();
     let from = Sizes::of(&ast);
     for (item, steps) in std::mem::take(&mut state.steps) {
@@ -553,7 +556,7 @@ pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, first_p
     let made: Vec<Fragment> = made.into_iter().map(|m| m.piece).filter(|p| !p.tokens.is_empty()).collect();
     let expansions = if o.record { made.iter().map(|p| Expansion { name: Symbol::intern(base_name(p.by)), file: old.file.0, site: p.site, depth, tokens: p.tokens.clone() }).collect() } else { vec![] };
     let made_macros = ast.items.raw[from.items..].iter().any(|i| matches!(i.kind, ItemKind::Fn(f) if matches!(f.flavor, FnFlavor::Macro | FnFlavor::Comptime)));
-    Outcome { ast, made, made_macros, lost_items, is_special: made_macros || replaces, state, diags, expansions }
+    Outcome { ast, made, made_macros, lost_items, is_special: made_macros, state, diags, expansions }
 }
 
 fn find_derive(world: &World, here: ModId, segs: &[Symbol], name: Symbol) -> Option<ItemRef> {

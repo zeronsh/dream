@@ -1,6 +1,6 @@
 use dream_ast::attribute::is_of_the_language;
 use dream_ast::{Ast, FnFlavor, ItemId, ItemKind, TokenKind, TokenRange};
-use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, Span, sym};
+use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, SourceMap, Span, sym};
 use dream_link::Edit;
 use dream_sema::{Unit, Was};
 use dream_thir::DefId;
@@ -69,7 +69,7 @@ fn is_closed(ast: &Ast, item: ItemId) -> bool {
 }
 
 impl Outline {
-    pub fn new(ast: &Ast, looked_into: &FxHashSet<ItemId>, def_of: impl Fn(ItemId) -> Option<DefId>) -> Outline {
+    pub fn new(ast: &Ast, sources: &SourceMap, looked_into: &FxHashSet<ItemId>, def_of: impl Fn(ItemId) -> Option<DefId>) -> Outline {
         let mut items: Vec<(u32, u32, ItemId)> = vec![];
         for (i, item) in ast.items.iter_enumerated() {
             if !item.tokens.is_empty() && item.tokens.end as usize <= ast.written {
@@ -111,26 +111,60 @@ impl Outline {
                 what => *what = What::Fixed,
             }
         }
-        out.find_made_items(ast);
+        out.cover_replaced_items(ast);
+        out.find_made_items(ast, sources);
         out
     }
 
-    fn find_made_items(&mut self, ast: &Ast) {
+    fn cover_replaced_items(&mut self, ast: &Ast) {
+        let end_of = |s: &Slot| ast.items[s.item].tokens.end;
+        let site_in = |from: u32, to: u32| ast.sites.get(ast.sites.partition_point(|s| *s < from)).is_some_and(|s| *s < to);
+        let mut all = Vec::with_capacity(self.root.len());
+        let mut done = 0;
+        let written = std::mem::take(&mut self.root);
+        for slot in written.into_iter().map(Some).chain([None]) {
+            let start = slot.map_or(ast.written as u32, |s| ast.items[s.item].tokens.start);
+            if site_in(done, start) {
+                let (first, last) = (&ast.tokens[done as usize], &ast.tokens[start as usize - 1]);
+                all.push(Slot { lo: first.lo, hi: last.hi, inside: first.lo, item: ItemId::NONE, made: (0, 0), is_closed: last.kind == TokenKind::RBrace, what: What::Fixed });
+            }
+            let Some(mut slot) = slot else { break };
+            done = end_of(&slot);
+            if let What::Group { first, end } = slot.what {
+                let members = &self.members[first as usize..end as usize];
+                let open = braces(ast, slot.item).map_or(done, |open| open as u32);
+                let starts = members.iter().map(|m| ast.items[m.item].tokens.start).chain([done]);
+                if std::iter::once(open).chain(members.iter().map(end_of)).zip(starts).any(|(from, to)| site_in(from, to)) {
+                    slot.what = What::Fixed;
+                }
+            }
+            all.push(slot);
+        }
+        self.root = all;
+    }
+
+    pub fn bodies(&self) -> impl Iterator<Item = u32> {
+        self.root.iter().chain(&self.members).filter(|s| matches!(s.what, What::Body { .. })).map(|s| s.inside)
+    }
+
+    fn find_made_items(&mut self, ast: &Ast, sources: &SourceMap) {
         let mut next = 0;
-        for slot in &mut self.root {
-            let from = next;
-            if ast.root.get(from) != Some(&slot.item) {
+        for item in ast.root.iter().take_while(|i| !ast.items[**i].tokens.is_empty()) {
+            let tokens = &ast.tokens[ast.items[*item].tokens.range()];
+            let at = sources.called(Span::new(tokens[0].lo, tokens[tokens.len() - 1].hi)).lo;
+            let slot = self.root.partition_point(|s| s.lo <= at).checked_sub(1).map(|i| &mut self.root[i]).filter(|s| at < s.hi);
+            let Some(slot) = slot.filter(|s| s.made.1 == next || s.made == (0, 0) && (s.item.is_none() || s.item == *item)) else {
                 self.makes_items = true;
                 return;
+            };
+            if slot.made == (0, 0) {
+                (slot.item, slot.made.0) = (*item, next);
             }
             next += 1;
-            while next < ast.root.len() && !ast.items[ast.root[next]].tokens.is_empty() && ast.items[ast.root[next]].tokens.start as usize >= ast.written {
-                next += 1;
-            }
-            slot.made = (from as u32, next as u32);
+            slot.made.1 = next;
         }
-        self.imports = next as u32;
-        self.makes_items |= ast.root[next..].iter().any(|i| !ast.items[*i].tokens.is_empty());
+        self.imports = next;
+        self.makes_items |= self.root.iter().any(|s| s.made == (0, 0) && s.item.is_some()) || ast.root[next as usize..].iter().any(|i| !ast.items[*i].tokens.is_empty());
     }
 }
 
@@ -512,7 +546,6 @@ impl Pairs<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dream_base::SourceMap;
 
     struct Seen {
         bodies: Vec<String>,
@@ -524,7 +557,7 @@ mod tests {
         let mut sources = SourceMap::default();
         let id = sources.add("a.dream", "a", old);
         let (ast, diags) = dream_parse::parse_file(id, sources.file(id));
-        let outline = Outline::new(&ast, &Default::default(), |i| Some(DefId(i.0)));
+        let outline = Outline::new(&ast, &sources, &Default::default(), |i| Some(DefId(i.0)));
         let mut moves = vec![];
         let e = Edited { id, outline: &outline, old: sources.file(id), old_ast: &ast, old_index: 0, new_index: 1, diags: &diags, new: new.into(), new_base: 1 };
         let (change, _) = e.change(1000, &mut moves, by_units)?;

@@ -51,6 +51,7 @@ pub(crate) fn follow() {
     enter_zone(image::current());
 }
 pub fn start_afresh() {
+    wipe_freed();
     HEAPS.with(|h| unsafe {
         let now = &mut (*h.get()).now;
         *now = Heap::empty(now.zone);
@@ -74,6 +75,44 @@ pub fn on_a_heap_that_stays<T>(run: impl FnOnce() -> T) -> T {
     let used = change(Some(own));
     LEFT.lock().unwrap().push(used);
     result
+}
+
+struct Known(*mut Heaps);
+unsafe impl Send for Known {}
+static KNOWN: Mutex<Vec<Known>> = Mutex::new(vec![]);
+
+pub(crate) fn stays_until_the_end() {
+    HEAPS.with(|h| KNOWN.lock().unwrap_or_else(|e| e.into_inner()).push(Known(h.get())));
+}
+
+pub(crate) fn hold_known<T>(run: impl FnOnce() -> T) -> T {
+    let _held = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    run()
+}
+
+fn wipe_heap(heap: &mut Heap) {
+    for (class, list) in heap.free.iter_mut().enumerate() {
+        unsafe { wipe_list(list, class_size(class)) };
+    }
+}
+pub fn wipe_freed() {
+    for Known(heaps) in KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        let heaps = unsafe { &mut **heaps };
+        std::iter::once(&mut heaps.now).chain(&mut heaps.others).filter(|h| h.zone == Zone::Kept).for_each(wipe_heap);
+    }
+    if let Ok(mut left) = LEFT.try_lock() {
+        left.iter_mut().filter(|h| h.zone == Zone::Kept).for_each(wipe_heap);
+    }
+    image::wipe_spare(Zone::Kept);
+}
+pub(crate) unsafe fn wipe_list(list: &mut *mut u8, size: usize) {
+    while !list.is_null() {
+        unsafe {
+            let next = *(*list as *mut *mut u8);
+            list.write_bytes(0, size);
+            *list = next;
+        }
+    }
 }
 
 #[inline]

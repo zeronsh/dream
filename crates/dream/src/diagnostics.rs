@@ -31,23 +31,51 @@ struct Held {
     diags: Vec<Diag>,
     sources: SourceMap,
 }
-static HELD: Mutex<Option<Held>> = Mutex::new(None);
+static HELD: Mutex<Vec<Option<Held>>> = Mutex::new(vec![]);
 
 pub fn hold(diags: Vec<Diag>, sources: &SourceMap) -> bool {
     let failed = diags.iter().any(Diag::is_error);
     if !diags.is_empty() {
-        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
-        held.get_or_insert_with(|| Held { diags: vec![], sources: sources.clone() }).diags.extend(diags.into_iter().map(|d| d.explained(sources)));
+        let mut all = held();
+        if all.is_empty() {
+            all.push(None);
+        }
+        let last = all.last_mut().expect("there is one now");
+        last.get_or_insert_with(|| Held { diags: vec![], sources: sources.clone() }).diags.extend(diags.into_iter().map(|d| d.explained(sources)));
     }
     failed
 }
 
+fn held() -> std::sync::MutexGuard<'static, Vec<Option<Held>>> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn separate() {
+    let mut all = held();
+    if all.last().is_some_and(Option::is_some) {
+        all.push(None);
+    }
+}
+
 pub fn take_held() -> Option<(Vec<Diag>, SourceMap)> {
-    HELD.lock().unwrap_or_else(|e| e.into_inner()).take().map(|h| (h.diags, h.sources))
+    let all = std::mem::take(&mut *held());
+    all.into_iter().flatten().reduce(|mut all, more| {
+        all.diags.extend(more.diags);
+        all
+    }).map(|h| (h.diags, h.sources))
 }
 
 pub fn release() -> bool {
-    take_held().is_some_and(|(diags, sources)| report(&diags, &sources))
+    let all = std::mem::take(&mut *held());
+    let mut text = String::new();
+    let mut failed = false;
+    for Held { diags, sources } in all.into_iter().flatten() {
+        failed |= describe(&diags, &sources, &mut text);
+    }
+    if !text.is_empty() {
+        write(&text);
+    }
+    failed
 }
 
 static STATE: Mutex<State> = Mutex::new(State { style: Style::Text, color: false, hidden: 0, fixable: 0, errors: 0, warnings: 0, first_error: None, internal: false, shown: String::new() });
@@ -89,6 +117,15 @@ pub fn arrange(diags: &[Diag]) -> Vec<Diag> {
 }
 
 pub fn report(diags: &[Diag], sources: &SourceMap) -> bool {
+    let mut text = String::new();
+    let failed = describe(diags, sources, &mut text);
+    if !text.is_empty() {
+        write(&text);
+    }
+    failed
+}
+
+fn describe(diags: &[Diag], sources: &SourceMap, text: &mut String) -> bool {
     if diags.is_empty() {
         return false;
     }
@@ -141,7 +178,7 @@ pub fn report(diags: &[Diag], sources: &SourceMap) -> bool {
         }
         out.push('\n');
     }
-    write(&out);
+    text.push_str(&out);
     s.shown += &out;
     diags.iter().any(|d| d.is_error())
 }
@@ -152,7 +189,7 @@ pub fn style() -> u64 {
 }
 
 pub fn is_holding() -> bool {
-    HELD.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    held().iter().any(Option::is_some)
 }
 
 pub fn shown(failed: bool) -> Shown {
