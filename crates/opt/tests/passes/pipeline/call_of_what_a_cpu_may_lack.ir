@@ -1,0 +1,23 @@
+func @g(v0: i64, v1: i64) -> i64 noinline {
+b0:
+  v2 = digest.crc32c v0, v1
+  ret v2
+}
+func @f(v0: b1, v1: i64, v2: i64, v3: i64) -> i64 export {
+b0:
+  v4 = iconst.i64 0
+  v5 = iconst.i64 1
+  jump b1(v4, v4)
+b1(v6: i64, v7: i64):
+  v13 = blackbox v0
+  br v13, b2, b3(v7)
+b2:
+  v8 = call @g(v1, v2)
+  v9 = mul v7, v8
+  v14 = add v9, v5
+  v10 = add v6, v5
+  v11 = cmp.ult v10, v3
+  br v11, b1(v10, v14), b3(v14)
+b3(v12: i64):
+  ret v12
+}
