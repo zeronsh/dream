@@ -356,6 +356,7 @@ impl Dump<'_> {
                 StmtKind::Assume(_) => "assume",
                 StmtKind::Expect(_) => "expect",
                 StmtKind::Item(_) => "item",
+                StmtKind::Step { .. } => "step",
             };
             self.line(Some(s.span), word);
             self.inside(|d| match s.kind {
@@ -375,6 +376,10 @@ impl Dump<'_> {
                     d.opt_expr("by", by);
                 }
                 StmtKind::Item(i) => d.item(i),
+                StmtKind::Step { goal, by } => {
+                    d.expr(goal);
+                    d.part("by", |d| d.expr(by));
+                }
             });
         }
     }

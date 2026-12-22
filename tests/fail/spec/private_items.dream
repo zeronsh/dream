@@ -1,0 +1,3 @@
+use std.io.BUFFER_SIZE
+
+fn main() {}

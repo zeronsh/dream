@@ -855,7 +855,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 let text = Symbol::intern(self.ev.world.sm.text(src.ast.exprs[cond].span));
                 Stm::Expr(self.push(Node::Assert(c, text), st.span))
             }
-            StmtKind::Assume(_) => Stm::Expr(self.push(Node::Const(Value::Unit), st.span)),
+            StmtKind::Assume(_) | StmtKind::Step { .. } => Stm::Expr(self.push(Node::Const(Value::Unit), st.span)),
             StmtKind::Item(i) => {
                 let it = src.ast.items[i];
                 match it.kind {

@@ -353,6 +353,7 @@ pub enum StmtKind {
     Defer(ExprId),
     Assert { cond: ExprId, by: ExprId },
     Assume(ExprId),
+    Step { goal: ExprId, by: ExprId },
     Expect(ExprId),
     Item(ItemId),
 }

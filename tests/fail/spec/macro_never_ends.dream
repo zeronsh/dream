@@ -1,0 +1,7 @@
+macro spin(input: Tokens) -> Code {
+    loop { }
+}
+
+fn main() {
+    let x = spin! { }
+}

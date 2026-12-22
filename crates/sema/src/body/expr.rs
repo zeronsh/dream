@@ -551,7 +551,7 @@ impl<'a> Fcx<'a> {
         let wanted = TraitRef { def: tr, args: intern_tys(&args) };
         match self.select(t, wanted) {
             Sel::None => return None,
-            Sel::Unknown => self.pending.push(Obligation { ty: t, trait_: wanted, span }),
+            Sel::Unknown => self.pending.push(Obligation { ty: t, trait_: wanted, span, depth: 0 }),
             _ => {}
         }
         let target = self.trait_target(tr, m, t, Some(args), span);

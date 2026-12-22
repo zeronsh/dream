@@ -1,0 +1,7 @@
+struct Point { x: i64 }
+
+fn same(a: Point, b: Point) -> bool { a == b }
+
+fn less(a: Point, b: Point) -> bool { a < b }
+
+fn main() {}

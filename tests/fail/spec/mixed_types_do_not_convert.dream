@@ -1,0 +1,7 @@
+fn f(x: u32) -> u64 { x }
+
+fn g(x: i64, y: i32) -> i64 { x + y }
+
+fn h(x: bool) -> i64 { if x == 1 { 2 } else { 3 } }
+
+fn main() {}

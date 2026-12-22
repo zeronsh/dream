@@ -1,0 +1,62 @@
+const TWO_LINES: usize = 2
+
+fn four(a: i64, b: i64, c: i64, d: i64) -> i64 { a * 1000 + b * 100 + c * 10 + d }
+
+fn by(once: i64) -> i64 {
+    let old = once
+    let expect = old + 1
+    let test = expect + 1
+    let law = test + 1
+    let linear = law + 1
+    let any = linear + 1
+    any
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{1_000} {0xff} {0b1010} {0o17} {1u8} {0xffu8}")
+    Out.println("{1.5} {1e9} {2.0f32} {1.mib} {2.5e-3}")
+    Out.println("{'x'} {'x' as u32} {'é' as u32} {'\n' as u32} {b'x'}")
+    Out.println("tab\tquote\"slash\\brace\{\} \x41 \u{48} nul{"\0".len}")
+    Out.println("{255:08x} {3.14159:.3} {42:>10}| {42:<6}| {42:^6}| {7:03} {"ab":*^6} {255:#x} {5:+} {5:b}")
+    Out.println(r"raw \n {x}")
+    Out.println(r#"raw "quoted" "#)
+    Out.println("{b"ab\n".len} {b"ab"[1]}")
+
+    let sum = 1 +
+        2 +
+        3
+    let more = sum
+        * 2
+        + 1
+    let minus = more
+        - 1
+    let call = four(
+        1,
+        2
+        ,
+        3,
+        4,
+    )
+    Out.println("{sum} {more} {minus} {call}")
+    let a = 1; let b = 2; Out.println("{a + b}")
+    let list = [
+        1
+        , 2
+        , 3
+    ]
+    Out.println("{list.len} {TWO_LINES} {by(1)}")
+    let x = 5
+    -x
+    let y = if x > 3 { "big" }
+        else { "small" }
+    Out.println(y)
+    let chained = "a b c"
+        .split(' ')
+        .count()
+    Out.println("{chained}")
+    let r = 3 as usize
+    Out.println("{r < 4} {(1 << 4 | 1) & 0xf ^ 2} {!true || false} {~0u8}")
+    Out.println("{2 + 3 * 4 - 6 / 2 % 2} {-2 * 3} {1 + 2 == 3 && 4 > 3} {10 - 2 - 3}")
+}

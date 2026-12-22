@@ -20,7 +20,7 @@ pub use cx::Opts;
 use cx::{Cx, InstKey, Part};
 use dream_base::{Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;
-use dream_thir::{Bodies, DefId, Program};
+use dream_thir::{Bodies, DefId, ExprKind, Program};
 use entry::Compiled;
 
 pub fn lower(p: &Program, sources: &SourceMap, opts: Opts) -> (Module, Vec<Diag>) {
@@ -43,6 +43,34 @@ pub fn lower_with(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: O
         return (Module::default(), diags);
     }
     (assemble(&cx, bodies, root).0, diags)
+}
+
+pub fn check_constants(p: &Program, sources: &SourceMap) -> Vec<Diag> {
+    let cx = Cx::new(p, p, sources, Opts::default());
+    let is_generic = |d: DefId| p.fns.get(&d).is_some_and(|s| !s.generics.params.is_empty()) || p.impls.get(&p.defs[d].parent).is_some_and(|i| !i.generics.params.is_empty());
+    let mut keys = vec![];
+    for (d, def) in p.defs.iter_enumerated() {
+        let Some(body) = p.body(d) else { continue };
+        if def.span.is_none() || is_generic(d) || sources.file_of(def.span.lo).is_some_and(|f| sources.file(f).module.starts_with("std.")) {
+            continue;
+        }
+        if let Some(t) = p.consts.get(&d) {
+            keys.push((d, consts::WHOLE, *t, body.exprs[body.value.0].span));
+        }
+        keys.extend(body.exprs.iter().filter_map(|x| match x.kind {
+            ExprKind::Comptime(v) => Some((d, v.0, x.ty, x.span)),
+            _ => None,
+        }));
+    }
+    for (d, part, ty, span) in keys {
+        if let Err(why) = dream_base::crash::catch(|| consts::global_of(&cx, (d, &[], part), ty, span)) {
+            cx.error("E0999", span, format!("internal compiler error while evaluating this constant: {why}"));
+        }
+    }
+    let mut diags = std::mem::take(&mut *cx.diags.lock().unwrap());
+    diags.sort_by(|a, b| (a.span, a.code, &a.msg).cmp(&(b.span, b.code, &b.msg)));
+    diags.dedup_by(|a, b| a.span == b.span && a.code == b.code && a.msg == b.msg);
+    diags
 }
 
 pub(crate) fn run_queue(cx: &Cx) -> Vec<(FuncId, Compiled)> {

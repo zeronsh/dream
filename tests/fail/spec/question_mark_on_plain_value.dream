@@ -1,0 +1,6 @@
+fn f() -> i64? {
+    let x = 3?
+    Some(x)
+}
+
+fn main() {}

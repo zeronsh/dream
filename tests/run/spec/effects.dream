@@ -1,0 +1,149 @@
+enum Small { Zero, Odd { value: u32 } }
+
+struct Other { code: i32 }
+
+struct Wrapped { text: str }
+
+impl From<Other> for Wrapped {
+    fn from(move o: Other) -> Wrapped { Wrapped { text: if o.code > 0 { "positive" } else { "other" } } }
+}
+
+service Log {
+    fn note(text: str)
+    fn twice(text: str) {
+        Log.note(text)
+        Log.note(text)
+    }
+}
+
+struct Prefix { with: str }
+
+impl Log for Prefix {
+    fn note(self, text: str)
+        needs Out
+    {
+        Out.println("{self.with}{text}")
+    }
+}
+
+struct Buffered { lines: mut Vec<String>, open: bool = true }
+
+impl Log for Buffered {
+    fn note(mut self, text: str)
+        needs Alloc
+    {
+        self.lines.push(text.to_string())
+    }
+}
+
+impl Release for Buffered {
+    fn release(mut self) { self.open = false }
+}
+
+struct Noisy { closed: mut u32, notes: u32 = 0 }
+impl Log for Noisy { fn note(mut self, text: str) { self.notes += 1 } }
+impl Release for Noisy {
+    fn release(mut self) { self.closed = self.closed * 10 + self.notes }
+}
+
+fn half(x: u32) -> u32
+    fails Small
+{
+    if x == 0 { fail Zero }
+    if x % 2 == 1 { fail Odd { value: x } }
+    x / 2
+}
+
+fn odd(code: i32) -> i32
+    fails Other, Small
+{
+    if code < 0 { fail Other { code } }
+    half(code as u32)? as i32
+}
+
+fn wrapped(code: i32) -> i32
+    fails Wrapped
+{
+    if code == 5 { fail Other { code } }
+    code
+}
+
+fn converts(code: i32) -> i32
+    fails Wrapped
+{
+    other(code)?
+}
+
+fn other(code: i32) -> i32
+    fails Other
+{
+    if code > 2 { fail Other { code } }
+    code
+}
+
+fn middle(xs: [i64]) -> i64? {
+    let first = xs.first()?
+    let last = xs.last() else { return None }
+    Some(first + last)
+}
+
+fn quarter(x: u32) -> Result<u32, Small> {
+    let h = half(x) catch { e => { return Err(e) } }
+    try half(h)
+}
+
+fn reopened(r: Result<u32, Small>) -> u32
+    fails Small
+{
+    r? + 1
+}
+
+fn work()
+    needs Log
+{
+    Log.twice("w")
+}
+
+fn apply<T>(f: fn(i64) -> T) -> T { f(20) }
+
+fn checked<T, E>(f: fn() -> T fails E) -> T
+    fails E
+{
+    f()?
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{half(8) else { 0 }} {half(3) else { 99 }}")
+    let a = half(7) catch { Zero => 0, Odd { value } => value * 10 }
+    let b = half(0) catch e { match e { Zero => 1, Odd { value } => value } }
+    let c = odd(-4) catch { Other { code } => code, Zero => 0, Odd { value } => value as i32 }
+    Out.println("{a} {b} {c}")
+    let d = converts(7) catch { e => { Out.println(e.text); 0 } }
+    Out.println("{d} {converts(1) else { -1 }}")
+    Out.println("{middle([1, 2, 3]):?} {middle([]):?}")
+    Out.println("{quarter(12) else { 0 }} {quarter(6) catch { Zero => 0, Odd { value } => value }}")
+    let r = try half(3)
+    Out.println("{r is Err(_)} {(try half(4)) is Ok(2)} {reopened(quarter(12)) else { 0 }}")
+
+    provide Log = Prefix { with: "> " }
+    work()
+    var lines: Vec<String> = []
+    {
+        provide Log = Buffered { lines: mut lines }
+        work()
+    }
+    Out.println("{lines.len}")
+    var closed = 7u32
+    {
+        provide Log = Noisy { closed: mut closed }
+        defer Log.note("the last note")
+        Log.note("nothing")
+    }
+    Out.println("{closed}")
+    let base = 22
+    Out.println("{apply(|x| x + base)}")
+    let k = checked(|| { if base > 3 { fail Other { code: base as i32 } }; 1 }) catch { Other { code } => code as i64 }
+    Out.println("{k}")
+}

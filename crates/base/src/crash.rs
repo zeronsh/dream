@@ -20,6 +20,6 @@ pub fn note(info: &PanicHookInfo) -> bool {
         if let Some(why) = c {
             *why = info.to_string();
         }
-        c.is_some()
+        c.is_some() && cfg!(panic = "unwind")
     })
 }

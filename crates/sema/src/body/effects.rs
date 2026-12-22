@@ -26,7 +26,7 @@ impl<'a> Fcx<'a> {
                 break;
             }
         }
-        let Some(i) = found else {
+        let Some(i) = found.filter(|_| !self.spec) else {
             if want.has(flags::ERROR) || self.missing.contains(&want) {
                 return;
             }

@@ -927,7 +927,10 @@ impl Parser<'_> {
                 StmtKind::Expect(self.expr()?)
             }
             k if ((k < Ident || matches!(k, At | Ident)) && self.at_item()) => StmtKind::Item(self.item()?),
-            _ => StmtKind::Expr(self.expr()?),
+            _ => {
+                let e = self.expr()?;
+                if self.in_law && self.eat_word(sym::BY) { StmtKind::Step { goal: e, by: self.expr()? } } else { StmtKind::Expr(e) }
+            }
         };
         Ok(Stmt { kind, span: self.spanning(s) })
     }

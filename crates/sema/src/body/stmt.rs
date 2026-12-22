@@ -139,16 +139,9 @@ impl<'a> Fcx<'a> {
                 self.in_defer = old;
                 StmtKind::Defer(v)
             }
-            S::Assert { cond, by } => {
+            S::Assert { cond, by } | S::Step { goal: cond, by } => {
                 let c = self.claim(cond);
-                let by = if by.is_some() {
-                    let old = std::mem::replace(&mut self.spec, true);
-                    let b = self.expr(by, NO);
-                    self.spec = old;
-                    b
-                } else {
-                    ExprId::NONE
-                };
+                let by = if by.is_some() { self.lemma(by) } else { ExprId::NONE };
                 StmtKind::Assert { cond: c, by }
             }
             S::Assume(c) => StmtKind::Assume(self.claim(c)),
@@ -166,6 +159,12 @@ impl<'a> Fcx<'a> {
         let r = self.contract(e);
         self.old_ok = old;
         r
+    }
+    pub fn lemma(&mut self, by: ast::ExprId) -> ExprId {
+        let old = std::mem::replace(&mut self.spec, true);
+        let b = self.expr(by, NO);
+        self.spec = old;
+        b
     }
     fn let_pattern(&mut self, pat: ast::PatId, t: Ty, by: pat::By, mutable: bool) -> PatId {
         let from = self.body.locals.len();

@@ -260,7 +260,8 @@ fn build_program(o: &Options, ledger: &Path, tested: usize, library: dream_sema:
         print!("{}", checks::unproven(program, &loaded.sources, o.check_all));
     }
     if o.command == Command::Check {
-        return Ok(Built::Printed);
+        let diags = timings.phase("constants", || dream_lower::check_constants(&program, &loaded.sources));
+        return Ok(if diagnostics::report(diags, &loaded.sources) { Built::Nothing } else { Built::Printed });
     }
     let (mut module, diags) = timings.phase("lower", || dream_lower::lower(program, &loaded.sources, dream_lower::Opts { tests: o.command == Command::Test, check_facts: o.check_facts, ..Default::default() }));
     timings.work(generate::instruction_count(&module), "insts");

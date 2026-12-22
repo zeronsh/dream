@@ -1,0 +1,59 @@
+struct Point { x: i64, y: i64 }
+
+fn first<T>(xs: [T]) -> view T? {
+    if xs.len == 0 { return None }
+    Some(xs[0])
+}
+
+fn longest(names: [String]) -> view String {
+    var best = 0usize
+    for i in 0..names.len { if names[i].len > names[best].len { best = i } }
+    names[best]
+}
+
+fn text_len(s: str) -> usize { s.len }
+fn sum(xs: [i64]) -> i64 { xs.iter().sum() }
+
+fn stop(x: i64) -> i64 {
+    if x > 0 { x } else { panic("negative") }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Point { x: 1, y: 2 }
+    let q = p
+    Out.println("{p.x + q.y}")
+
+    let names = ["ada".to_string(), "grace".to_string()]
+    let l = longest(names)
+    Out.println("{l} {l.len} {text_len(l)}")
+    let mine = l.clone()
+    Out.println("{mine} {first(names):?} {first([3, 4]):?} {first(names[..0]).is_none}")
+
+    let v: Vec<i64> = [1, 2, 3]
+    let a = [4, 5]
+    Out.println("{sum(v)} {sum(a)} {sum([6, 7])} {text_len("héllo")}")
+
+    let small: u8 = 200
+    let big = small as i64
+    Out.println("{big} {300 as u8} {-1 as u8} {3.99 as i64} {-1.0 as u8} {1e30 as i32} {(200u8 as i8) as i64}")
+    Out.println("{250u8 +% 10} {5u8 -% 10} {200u8 *% 2} {250u8 +| 10} {5u8 -| 10} {1u8 <<% 9} {128u8 >>% 9}")
+    Out.println("{(1, "b") < (1, "c")} {[1, 2] == [1, 2]} {"abc" < "abd"} {"a" == "a"} {[1, 3] > [1, 2, 9]}")
+    let t = (1, "two", 3.0)
+    let (one, two, three) = t
+    Out.println("{one} {two} {three} {t.0} {t.1}")
+    let sized: [i64; 4] = [7; 4]
+    Out.println("{sized.len} {sized[3]} {stop(4)}")
+    let r: Result<i64, str> = Ok(3)
+    let o: Option<i64> = None
+    let n: i64? = Some(4)
+    Out.println("{r:?} {o:?} {n:?}")
+    var m: Map<String, i64> = Map.new()
+    m.insert("a".to_string(), 1)
+    m.insert("b".to_string(), 2)
+    Out.println("{m.get("a"):?} {m.get("z"):?} {m.len}")
+    let u: u32 = 7
+    let f: f32 = 7.0
+    Out.println("{u} {f}")
+}

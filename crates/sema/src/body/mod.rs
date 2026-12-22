@@ -370,6 +370,13 @@ impl<'a> Fcx<'a> {
                     let c = self.contract(e);
                     out.push(Stmt { kind: StmtKind::Expr(c), span: st.span });
                 }
+                ast::StmtKind::Step { goal, by } => {
+                    let cond = self.push(ExprKind::Bool(true), Ty::BOOL, st.span);
+                    let by = self.lemma(by);
+                    let c = self.contract(goal);
+                    out.push(Stmt { kind: StmtKind::Assert { cond, by }, span: st.span });
+                    out.push(Stmt { kind: StmtKind::Expr(c), span: self.ast.exprs[goal].span });
+                }
                 _ => self.stmt(st, &mut out),
             }
         }

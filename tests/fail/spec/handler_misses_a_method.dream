@@ -1,0 +1,12 @@
+service Log {
+    fn warn(msg: str)
+    fn note(msg: str)
+}
+
+struct Quiet {}
+
+impl Log for Quiet {
+    fn warn(self, msg: str) {}
+}
+
+fn main() {}

@@ -1,0 +1,10 @@
+fn eat(move s: String) {}
+
+fn main()
+    needs Alloc, Out
+{
+    let s = "abc".to_string()
+    let w = s.as_str()
+    eat(move s)
+    Out.println(w)
+}

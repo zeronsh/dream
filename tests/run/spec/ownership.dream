@@ -1,0 +1,82 @@
+linear struct Handle { id: u32 }
+
+struct Pair { left: Vec<i64>, right: Vec<i64> }
+
+struct Bad
+
+fn open(id: u32) -> Handle { Handle { id } }
+
+fn close(move h: Handle)
+    needs Out
+{
+    let Handle { id } = move h
+    Out.println("closed {id}")
+}
+
+fn push_all(mut to: Vec<i64>, from: [i64])
+    needs Alloc
+{
+    for x in from { to.push(x) }
+}
+
+fn fill(mut xs: [i64], v: i64) { for mut x in mut xs { x = v } }
+
+fn swap_ends(mut a: i64, mut b: i64) {
+    let t = a
+    a = b
+    b = t
+}
+
+fn first_word(text: str) -> str {
+    for w in text.split(' ') { return w }
+    ""
+}
+
+fn early(id: u32, stop: bool)
+    needs Out
+{
+    let h = open(id)
+    defer close(move h)
+    if stop { return }
+    Out.println("work {id}")
+}
+
+fn failing(id: u32)
+    needs Out
+    fails Bad
+{
+    let h = open(id)
+    defer close(move h)
+    defer Out.println("first")
+    if id == 9 { fail Bad }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var p = Pair { left: [1], right: [2, 3] }
+    push_all(mut p.left, p.right)
+    Out.println("{p.left:?} {p.right:?}")
+    fill(mut p.right[1..], 9)
+    Out.println("{p.right:?}")
+    swap_ends(mut p.left[0], mut p.left[2])
+    Out.println("{p.left:?}")
+    p.left.push(p.left.len as i64)
+    Out.println("{p.left:?}")
+    let line = "to be or".to_string()
+    let w = first_word(line)
+    Out.println(w)
+    early(1, true)
+    early(2, false)
+    failing(3) else { Out.println("no") }
+    failing(9) else { Out.println("failed") }
+    let v = move p
+    Out.println("{v.left.len}")
+    var again: Vec<i64>
+    if v.left.len > 2 { again = [5] } else { again = [] }
+    Out.println("{again:?}")
+    for i in 0..2 {
+        defer Out.println("end {i}")
+        Out.println("body {i}")
+    }
+}

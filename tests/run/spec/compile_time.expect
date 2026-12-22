@@ -1,0 +1,8 @@
+[0, 1, 4, 9, 16] ["one", "two", "three"] 13 1099511627776
+6765
+Point 0:x=3 1:y=4 many
+One 0:only=z few
+2 1
+11 6 6
+SELECT  name FROM t
+42 4

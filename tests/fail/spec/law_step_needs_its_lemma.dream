@@ -1,0 +1,12 @@
+law pair {
+    any a: i64, b: i64
+    a +% b == b +% a
+    a == b by zero(a)
+}
+
+law zero {
+    any a: i64
+    a +% 0 == a
+}
+
+fn main() {}

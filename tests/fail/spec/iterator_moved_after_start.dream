@@ -1,0 +1,13 @@
+fn eat(move it: Iter<i64>) {}
+
+fn upto(n: i64) -> Iter<i64> {
+    let xs = [1, 2, 3]
+    for x in xs[..] { yield x }
+    yield n
+}
+
+fn main() {
+    var it = upto(3)
+    it.next()
+    eat(move it)
+}

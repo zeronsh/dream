@@ -1,0 +1,6 @@
+law circular {
+    any a: i64
+    a +% 1 == 1 +% a by circular(a)
+}
+
+fn main() {}

@@ -1,0 +1,16 @@
+struct A
+struct B
+
+fn a()
+    fails A
+{
+    fail A
+}
+
+fn b()
+    fails B
+{
+    a()?
+}
+
+fn main() {}

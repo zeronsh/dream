@@ -104,7 +104,7 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
                 Mode::Read => Param::READONLY,
                 _ => Param::NOALIAS,
             };
-            sig.params.push(Param { flags: flags | Param::NONNULL, deref: if lay.lazy() { 0 } else { lay.size as u32 }, align_log2: lay.align.trailing_zeros() as u8, ..Param::new(Type::PTR) });
+            sig.params.push(Param { flags: flags | Param::NONNULL, deref: if lay.lazy() { 0 } else { lay.size as u32 }, align_log2: if lay.lazy() { 0 } else { lay.align.trailing_zeros() as u8 }, ..Param::new(Type::PTR) });
         } else {
             for (k, c) in lay.comps.iter().enumerate() {
                 let mut p = Param::new(c.ty);

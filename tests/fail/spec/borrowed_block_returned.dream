@@ -1,0 +1,5 @@
+fn make(x: i64) -> fn() -> i64 {
+    || x
+}
+
+fn main() {}

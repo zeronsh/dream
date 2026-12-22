@@ -1,0 +1,93 @@
+enum Op { Push(i64), Add, Jump { to: usize, when: bool } }
+
+fn evens(n: i64) -> Iter<i64> {
+    var i = 0
+    while i < n {
+        if i == 6 { return }
+        yield i
+        i += 2
+    }
+}
+
+fn describe(x: i64) -> str {
+    match x {
+        0 => "zero"
+        1 | 2 | 3 => "few"
+        4..=9 => "some"
+        n if n < 0 => "negative"
+        _ => "many"
+    }
+}
+
+fn shape(xs: [i64]) -> i64 {
+    match xs {
+        [] => 0
+        [one] => one
+        [a, b] => a * b
+        [first, .., last] => first + last
+    }
+}
+
+fn tail(xs: [i64]) -> usize {
+    match xs {
+        [1, ..rest] => rest.len
+        [..rest, 9] => rest.len + 100
+        _ => 0
+    }
+}
+
+fn run(op: Op) -> i64 {
+    match op {
+        whole @ Push(n) if n > 100 => if whole is Push(m) { m } else { 0 }
+        Push(n) => n
+        Add => -1
+        Jump { to, .. } => to as i64
+    }
+}
+
+fn main()
+    needs Out
+{
+    let v = loop { break 7 }
+    let w = { let a = 1; a + v }
+    var found = (0, 0)
+    'outer: for i in 0..10 {
+        for j in 0..=10 {
+            if i * j == 42 { found = (i, j); break 'outer }
+            if j > i { continue 'outer }
+        }
+    }
+    Out.println("{v} {w} {found:?}")
+    for x in [-5, 0, 2, 7, 70] { Out.println(describe(x)) }
+    Out.println("{shape([])} {shape([4])} {shape([4, 5])} {shape([4, 5, 6])} {tail([1, 2, 3])} {tail([2, 9])} {tail([3])}")
+    Out.println("{run(Push(200))} {run(Push(2))} {run(Add)} {run(Jump { to: 3, when: true })}")
+    var total = 0
+    for e in evens(100) { total += e }
+    var it = evens(4)
+    Out.println("{total} {it.next():?} {it.next():?} {it.next():?}")
+    let doubled = evens(100).map(|x| x * 2).filter(|x| x > 0).sum()
+    Out.println("{doubled} {(1..5).iter().sum()} {evens(100).count()}")
+    let o: Option<i64> = Some(5)
+    if o is Some(n) && n > 3 { Out.println("got {n}") }
+    if !(o is Some(n) && n > 9) { Out.println("small") }
+    var grid = [[0; 3]; 2]
+    for mut row in mut grid { for i in 0..3 { row[i] = i as i64 } }
+    Out.println("{grid:?}")
+    if "k=v".split('=') is [k, val] { Out.println("{k} {val}") }
+    let [a, b, _] = [1, 2, 3]
+    let (x, (y, z)) = (1, (2, 3))
+    Out.println("{a + b} {x + y + z}")
+    var n = 27
+    var steps = 0
+    while n != 1 { n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 }; steps += 1 }
+    Out.println("{steps}")
+    var t = 10
+    t -= 3
+    t *= 4
+    t /= 5
+    t <<= 2
+    t |= 1
+    t ^= 3
+    t %= 13
+    Out.println("{t}")
+}

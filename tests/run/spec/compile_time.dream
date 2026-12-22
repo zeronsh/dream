@@ -1,0 +1,105 @@
+const SQUARES: [u32; 5] = comptime squares()
+const WORDS: [str] = comptime words("one two three")
+const TOTAL: u32 = SQUARES[2] + SQUARES[3]
+
+struct Limits { low: i64, high: i64 }
+const LIMITS: Limits = comptime Limits { low: -1, high: 1 << 40 }
+
+comptime fn squares() -> [u32; 5] {
+    var a = [0u32; 5]
+    for i in 0..5usize { a[i] = (i * i) as u32 }
+    a
+}
+
+comptime fn words(text: str) -> Vec<str> {
+    var out: Vec<str> = []
+    for w in text.split(' ') { out.push(w) }
+    out
+}
+
+fn fib(n: u32) -> u64 { if n < 2 { n as u64 } else { fib(n - 1) + fib(n - 2) } }
+
+comptime fn derive_describe(t: Type) -> Code {
+    quote {
+        impl Describe for $t {
+            fn describe(self)
+                needs Out
+            {
+                Out.print($t.name)
+                $for f in t.fields { Out.print(" {$f.index}:{$f.name}={self.$f}") }
+                $if t.fields.len > 1 { Out.print(" many") } else { Out.print(" few") }
+                Out.println("")
+            }
+        }
+    }
+}
+
+trait Describe {
+    fn describe(self)
+        needs Out
+}
+
+@derive(Describe)
+struct Point { x: i64, y: i64 }
+
+@derive(Describe)
+struct One { only: str }
+
+macro swap(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser.new(input)
+    let a = p.expr()?
+    p.expect(",")?
+    let b = p.expr()?
+    quote {
+        let t = $a
+        $a = $b
+        $b = t
+    }
+}
+
+macro sum(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser.new(input)
+    var code = quote { 0 }
+    while !p.is_empty {
+        let e = p.expr()?
+        code = quote { $code + $e }
+        if !p.eat(",") { break }
+    }
+    code
+}
+
+macro count(input: Tokens) -> Code { quote { $(input.len) } }
+
+macro text(input: Tokens) -> Code { quote { $(input.raw()) } }
+
+macro bind(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser.new(input)
+    let name = p.ident()?
+    quote { let $name = 41 }
+}
+
+macro nested(input: Tokens) -> Code { quote { sum! { 1, count! { a b c } } } }
+
+fn main()
+    needs Out
+{
+    Out.println("{SQUARES:?} {WORDS:?} {TOTAL} {LIMITS.high}")
+    let f = comptime fib(20)
+    Out.println("{f}")
+    Point { x: 3, y: 4 }.describe()
+    One { only: "z" }.describe()
+    var t = 1
+    var u = 2
+    swap! { t, u }
+    Out.println("{t} {u}")
+    Out.println("{sum! { 1, 2 * 3, 4 }} {2 * sum! { 1, 2 }} {count! { a (b c) + }}")
+    Out.println(text! { SELECT  name FROM t })
+    bind! { answer }
+    Out.println("{answer + 1} {nested! { }}")
+}

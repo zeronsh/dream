@@ -1,0 +1,107 @@
+fn clamp(x: i64, low: i64, high: i64) -> i64
+    requires low <= high
+    ensures low <= result && result <= high
+    ensures x >= low && x <= high implies result == x
+{
+    if x < low { low } else if x > high { high } else { x }
+}
+
+fn grow(mut x: u32)
+    requires x < 100
+    ensures x == old(x) + 1
+{
+    x += 1
+}
+
+ghost fn all_small(xs: [u32], limit: u32) -> bool {
+    forall i in 0..xs.len: xs[i] < limit
+}
+
+fn cut(mut xs: [u32], limit: u32)
+    requires limit > 0
+    ensures all_small(xs, limit)
+    ensures xs.len == old(xs).len
+{
+    for i in 0..xs.len
+        invariant forall k in 0..i: xs[k] < limit
+    {
+        if xs[i] >= limit { xs[i] = limit - 1 }
+    }
+}
+
+fn find(xs: [i64], key: i64) -> usize?
+    ensures result is Some(i) implies i < xs.len && xs[i] == key
+    ensures result is None implies !(exists i in 0..xs.len: xs[i] == key)
+{
+    for i in 0..xs.len
+        invariant forall k in 0..i: xs[k] != key
+    {
+        if xs[i] == key { return Some(i) }
+    }
+    None
+}
+
+fn countdown(n: u32) -> u32 {
+    var left = n
+    while left > 0
+        decreases left
+    {
+        left -= 1
+    }
+    left
+}
+
+fn mix(a: u64, b: u64) -> u64 { a *% 3 +% b *% 3 }
+
+law mix_is_symmetric {
+    any a: u64, b: u64
+    mix(a, b) == mix(b, a)
+}
+
+law steps {
+    any a: u64, b: u64
+    assert mix(a, b) == mix(b, a) by mix_is_symmetric(a, b)
+    mix(a, b) +% 1 == mix(b, a) +% 1 by mix_is_symmetric(a, b)
+}
+
+fn index(xs: [i64], i: usize) -> i64
+    requires i < xs.len
+{
+    xs[i]
+}
+
+fn checked_at_runtime(xs: [i64], i: usize) -> i64 {
+    assert i < xs.len
+    index(xs, i)
+}
+
+fn relies_on_callee(xs: [i64], key: i64) -> i64 {
+    let i = find(xs, key) else { return -1 }
+    index(xs, i)
+}
+
+struct Failed
+
+fn maybe(x: i64) -> i64
+    fails Failed
+    ensures result > 0
+{
+    if x <= 0 { fail Failed }
+    x
+}
+
+fn main()
+    needs Out
+{
+    var x = 7u32
+    grow(mut x)
+    var xs = [5, 50, 2, 9u32]
+    cut(mut xs, 10)
+    Out.println("{clamp(50, 0, 9)} {clamp(-5, 0, 9)} {clamp(4, 0, 9)} {x} {xs:?}")
+    let ys = [4, 8, 15]
+    Out.println("{find(ys, 8):?} {find(ys, 9):?} {countdown(9)}")
+    Out.println("{relies_on_callee(ys, 15)} {relies_on_callee(ys, 16)} {checked_at_runtime(ys, 1)}")
+    let m = maybe(3) else { 1 }
+    assert m > 0
+    Out.println("{maybe(-3) else { 0 }}")
+}

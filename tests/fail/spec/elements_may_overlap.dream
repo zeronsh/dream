@@ -1,0 +1,12 @@
+struct Cell { n: i64 }
+
+fn both(mut a: Cell, mut b: Cell) {
+    a.n += 1
+    b.n += 1
+}
+
+fn main() {
+    var cells = [Cell { n: 1 }, Cell { n: 2 }]
+    let i = cells.len - 1
+    both(mut cells[i], mut cells[0])
+}

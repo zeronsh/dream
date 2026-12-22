@@ -1,0 +1,15 @@
+fn close(s: String)
+    needs Out
+{
+    Out.println(s)
+}
+
+fn eat(move s: String) {}
+
+fn main()
+    needs Alloc, Out
+{
+    let s = "a".to_string()
+    defer close(s)
+    eat(move s)
+}

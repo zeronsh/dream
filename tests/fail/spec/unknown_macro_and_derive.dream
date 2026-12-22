@@ -1,0 +1,6 @@
+@derive(Nothing)
+struct A { x: i64 }
+
+fn main() {
+    let x = missing! { 1 }
+}

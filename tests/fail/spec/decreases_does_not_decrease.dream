@@ -1,0 +1,10 @@
+fn count(n: usize) {
+    var i = 0
+    while i < n
+        decreases n + i
+    {
+        i += 1
+    }
+}
+
+fn main() {}

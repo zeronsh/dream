@@ -1,0 +1,140 @@
+pub struct Pair<A, B> {
+    a: A
+    b: B
+}
+
+struct Config { name: str = "none", level: u8 = 3 }
+
+enum Shape {
+    Circle { r: f64 }
+    Square(f64)
+    Empty
+}
+
+type Bytes = [u8]
+
+const N: usize = 4
+const NEXT: usize = N + 1
+
+trait Animal: Named {
+    fn noise(self) -> str
+    fn describe(self) -> str { self.noise() }
+}
+
+trait Named { fn name(self) -> str }
+
+trait Container {
+    type Item
+    fn first(self) -> Self.Item
+}
+
+struct Dog {}
+struct Cat {}
+
+impl Named for Dog { fn name(self) -> str { "dog" } }
+impl Animal for Dog { fn noise(self) -> str { "woof" } }
+impl Named for Cat { fn name(self) -> str { "cat" } }
+impl Animal for Cat {
+    fn noise(self) -> str { "meow" }
+    fn describe(self) -> str { "a cat" }
+}
+
+struct Numbers { all: [i64; 3] }
+impl Container for Numbers {
+    type Item = i64
+    fn first(self) -> i64 { self.all[0] }
+}
+
+struct Stats { count: u64 = 0, max_ms: u32 = 0 }
+
+impl Stats {
+    const LIMIT: u32 = 100
+    fn new() -> Stats { Stats { count: 1 } }
+    fn add(mut self, ms: u32) {
+        self.count += 1
+        self.max_ms = max(self.max_ms, min(ms, Self.LIMIT))
+    }
+}
+
+struct Meters { value: f64 }
+
+impl Meters { fn new(value: f64) -> Meters { Meters { value } } }
+
+struct Usage
+
+struct Matrix<const R: usize, const C: usize> { cells: [[i64; C]; R] }
+
+impl<const R: usize, const C: usize> Matrix<R, C> {
+    fn size(self) -> usize { R * C }
+}
+
+service Counter<T> {
+    fn next() -> T
+    fn pair() -> (T, T) { (Counter<T>.next(), Counter<T>.next()) }
+}
+
+struct UpBy { step: i64, at: i64 = 0 }
+
+impl Counter<i64> for UpBy {
+    fn next(mut self) -> i64 {
+        self.at += self.step
+        self.at
+    }
+}
+
+fn swap_pair<A: Copy, B: Copy>(p: Pair<A, B>) -> Pair<B, A> { Pair { a: p.b, b: p.a } }
+
+fn speak<T: Animal>(x: T) -> str { x.describe() }
+
+fn head<C: Container>(c: C) -> C.Item { c.first() }
+
+fn total<T>(xs: [T], zero: T) -> T
+    where T: Copy + Add
+{
+    var t = zero
+    for x in xs { t = t + x }
+    t
+}
+
+fn length(b: Bytes) -> usize { b.len }
+
+fn spread(a: i64, by_two: bool = false, times: i64 = 1) -> i64 { if by_two { a * 2 * times } else { a * times } }
+
+fn draw()
+    needs Counter<i64>, Out
+{
+    let (a, b) = Counter<i64>.pair()
+    Out.println("{a} {b}")
+}
+
+fn is_usage(u: Usage) -> bool { true }
+
+fn main()
+    needs Out
+{
+    let p = swap_pair(Pair { a: 1, b: "x" })
+    Out.println("{p.a} {p.b}")
+    let c = Config { level: 4 }
+    let d = Config { ..c }
+    Out.println("{c.name} {d.level}")
+    for s in [Circle { r: 1.0 }, Square(2.0), Empty] {
+        let area = match s {
+            Circle { r } => 3.0 * r * r
+            Square(a) => a * a
+            Empty => 0.0
+        }
+        Out.println("{area}")
+    }
+    Out.println("{speak(Dog {})} {speak(Cat {})} {Dog {}.name()}")
+    Out.println("{head(Numbers { all: [7, 8, 9] })} {NEXT} {length(b"abc")}")
+    var s = Stats.new()
+    s.add(400)
+    Out.println("{s.count} {s.max_ms} {Stats.LIMIT} {u32.MAX}")
+    Out.println("{Meters(2.5).value} {is_usage(Usage)}")
+    let m = Matrix<2, 3> { cells: [[1, 2, 3], [4, 5, 6]] }
+    Out.println("{m.size()} {m.cells[1][2]}")
+    Out.println("{total([1, 2, 3], 0)} {total([1.5, 2.5], 0.0)}")
+    Out.println("{spread(3)} {spread(3, true)} {spread(3, times: 5)} {spread(3, times: 5, by_two: true)}")
+    provide Counter<i64> = UpBy { step: 5 }
+    draw()
+}

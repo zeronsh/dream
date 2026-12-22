@@ -1,0 +1,7 @@
+fn each(n: u32, f: fn(u32)) { for i in 0..n { f(i) } }
+
+fn main() {
+    loop {
+        each(3) |i| { if i == 1 { break } }
+    }
+}

@@ -1,0 +1,8 @@
+fn grow(mut x: u32)
+    requires x < 100
+    ensures x == old(x) + 2
+{
+    x += 1
+}
+
+fn main() {}

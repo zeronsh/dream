@@ -1,0 +1,17 @@
+service Log { fn warn(msg: str) }
+service Sink { fn put(msg: str) }
+
+struct Through {}
+
+impl Log for Through {
+    fn warn(self, msg: str)
+        needs Sink
+    {
+        Sink.put(msg)
+    }
+}
+
+fn main() {
+    provide Log = Through {}
+    Log.warn("x")
+}

@@ -1,0 +1,5 @@
+macro forever(input: Tokens) -> Code { quote { forever! { } } }
+
+fn main() {
+    let x = forever! { }
+}

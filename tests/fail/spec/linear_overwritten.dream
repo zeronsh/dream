@@ -1,0 +1,9 @@
+linear struct Handle { id: u32 }
+
+fn close(move h: Handle) { let Handle { id } = move h }
+
+fn main() {
+    var h = Handle { id: 1 }
+    h = Handle { id: 2 }
+    close(move h)
+}

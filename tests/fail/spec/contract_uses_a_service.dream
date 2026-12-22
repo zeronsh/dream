@@ -1,0 +1,8 @@
+fn f(x: i64) -> i64
+    needs Clock
+    requires Clock.now().nanos > 0
+{
+    x
+}
+
+fn main() {}

@@ -532,7 +532,10 @@ impl Parser<'_> {
                     }
                 }
             }
-            p.block_rest(open.span())
+            p.in_law = true;
+            let body = p.block_rest(open.span());
+            p.in_law = false;
+            body
         })?;
         Ok((name, ItemKind::Law { params: self.ast.params.extend(params), body }))
     }

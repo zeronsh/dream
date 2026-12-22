@@ -1,0 +1,8 @@
+fn main()
+    needs Alloc, Out
+{
+    var v: Vec<i64> = [1, 2]
+    let first = v[..1]
+    v.push(3)
+    Out.println("{first:?}")
+}

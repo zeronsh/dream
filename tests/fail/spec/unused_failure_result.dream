@@ -1,0 +1,11 @@
+struct Bad
+
+fn f()
+    fails Bad
+{
+    fail Bad
+}
+
+fn main() {
+    f()
+}

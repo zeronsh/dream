@@ -1,0 +1,6 @@
+fn main()
+    needs Out, Alloc
+{
+    let f: move fn() = move { Out.println("x") }
+    f()
+}
