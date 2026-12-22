@@ -1,0 +1,7 @@
+error[E0207]: cannot compare `u8` with `char`
+ --> tests/fail/from_go/rune_compare.dream:2:5
+  |
+2 |     s[0] == 'a'
+  |     ^^^^^^^^^^^
+
+1 error; `dream explain E0207` tells more

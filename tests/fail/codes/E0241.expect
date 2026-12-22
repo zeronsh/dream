@@ -1,0 +1,7 @@
+error[E0241]: `size` is ambiguous: `Left` and `Right` both provide it for `Box`
+  --> tests/fail/codes/E0241.dream:20:20
+   |
+20 |     let n = Box {}.size()
+   |                    ^^^^
+
+1 error; `dream explain E0241` tells more

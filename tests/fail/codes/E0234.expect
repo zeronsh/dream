@@ -1,0 +1,8 @@
+error[E0234]: `Node` contains itself, so its size would be infinite
+ --> tests/fail/codes/E0234.dream:1:8
+  |
+1 | struct Node {
+  |        ^^^^
+  = store an index, or put the recursive part in a `Vec`
+
+1 error; `dream explain E0234` tells more

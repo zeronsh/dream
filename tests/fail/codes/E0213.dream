@@ -1,0 +1,6 @@
+fn log(msg: str)
+    needs String
+{
+}
+
+fn main() {}

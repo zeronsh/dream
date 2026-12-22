@@ -1,0 +1,5 @@
+fn last(xs: [u32]) -> u32 {
+    xs[-1]
+}
+
+fn main() {}

@@ -1,0 +1,9 @@
+error[E0110]: there is no type `number` in scope
+ --> tests/fail/from_typescript/number_type.dream:1:12
+  |
+1 | fn half(n: number) -> number {
+  |            ^^^^^^
+  = write `i64` for whole numbers and `f64` for the others
+  = it is used once more in this file
+
+1 error; `dream explain E0110` tells more

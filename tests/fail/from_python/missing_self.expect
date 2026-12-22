@@ -1,0 +1,9 @@
+error[E0111]: `get` has no `self`
+ --> tests/fail/from_python/missing_self.dream:7:9
+  |
+6 |     fn get() -> u32 {
+  |        --- to make this a method, add `self` as the first parameter
+7 |         self.n
+  |         ^^^^
+
+1 error; `dream explain E0111` tells more

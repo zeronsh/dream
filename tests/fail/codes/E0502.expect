@@ -1,0 +1,12 @@
+error[E0502]: `head` points into something that has changed
+ --> tests/fail/codes/E0502.dream:7:19
+  |
+5 |     let head = xs[..2]
+  |                ------- `head` points into `xs` since here
+6 |     xs.push(4)
+  |     -- `push` may change `xs` here
+7 |     Out.println("{head.len}")
+  |                   ^^^^
+  = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+1 error; `dream explain E0502` tells more

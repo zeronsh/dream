@@ -1,0 +1,8 @@
+error[E0303]: this call can fail with `Empty`, which is not handled
+  --> tests/fail/codes/E0303.dream:11:13
+   |
+11 |     let x = first([1, 2])
+   |             ^^^^^^^^^^^^^
+   = add `?` to pass the error on, or handle it with `catch { .. }` or `else { .. }`
+
+1 error; `dream explain E0303` tells more

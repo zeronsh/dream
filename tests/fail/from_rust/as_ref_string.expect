@@ -1,0 +1,9 @@
+error[E0300]: a `String` allocates, which needs the service `Alloc`
+ --> tests/fail/from_rust/as_ref_string.dream:4:11
+  |
+3 | fn main() {
+  |    ---- add `needs Alloc` to this function, or `provide Alloc = ..` before the call
+4 |     greet("bob")
+  |           ^^^^^
+
+1 error; `dream explain E0300` tells more

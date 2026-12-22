@@ -1,0 +1,9 @@
+error[E0300]: `work` needs the service `Log`, which is not available here
+  --> tests/fail/first_steps/unprovided_service.dream:12:5
+   |
+11 | fn main() {
+   |    ---- add `needs Log` to this function, or `provide Log = ..` before the call
+12 |     work()
+   |     ^^^^
+
+1 error; `dream explain E0300` tells more

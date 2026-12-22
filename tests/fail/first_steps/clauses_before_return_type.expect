@@ -1,0 +1,8 @@
+error[E0025]: the return type comes right after the parameters, before `needs`, `fails` and the other clauses
+ --> tests/fail/first_steps/clauses_before_return_type.dream:3:21
+  |
+3 | fn load() fails Bad -> u32 {
+  |                     ^^^^^^
+  = try: fn load() -> u32 fails Bad {
+
+1 error; `dream explain E0025` tells more

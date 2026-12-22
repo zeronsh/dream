@@ -1,0 +1,7 @@
+error[E0026]: there are no global variables: write `const NAME: Type = ..` for a fixed value, and pass anything that changes to the functions that use it
+ --> tests/fail/from_rust/static_item.dream:1:1
+  |
+1 | static LIMIT: usize = 10
+  | ^^^^^^
+
+1 error; `dream explain E0026` tells more

@@ -1,0 +1,8 @@
+error[E0110]: there is no type `Number` in scope
+ --> tests/fail/codes/E0110.dream:2:8
+  |
+2 |     x: Number
+  |        ^^^^^^
+  = write `i64` for whole numbers and `f64` for the others
+
+1 error; `dream explain E0110` tells more

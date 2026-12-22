@@ -1,0 +1,7 @@
+struct Point {
+    x: i32
+}
+
+fn main() {
+    let same = Point { x: 1 } == Point { x: 1 }
+}

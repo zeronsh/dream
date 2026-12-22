@@ -1,0 +1,8 @@
+error[E0026]: a part of a sequence is written with `..`: `[0..2]`
+ --> tests/fail/from_python/slice_colon.dream:2:9
+  |
+2 |     xs[0:2]
+  |         ^
+  = try: xs[0..2]
+
+1 error; `dream explain E0026` tells more

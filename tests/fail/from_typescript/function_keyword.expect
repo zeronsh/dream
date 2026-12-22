@@ -1,0 +1,15 @@
+error[E0026]: a function starts with `fn`
+ --> tests/fail/from_typescript/function_keyword.dream:1:1
+  |
+1 | function add(a: number, b: number): number {
+  | ^^^^^^^^
+  = try: fn add(a: number, b: number): number {
+
+error[E0025]: the return type is written `-> number`
+ --> tests/fail/from_typescript/function_keyword.dream:1:35
+  |
+1 | function add(a: number, b: number): number {
+  |                                   ^
+  = try: function add(a: number, b: number) -> number {
+
+2 errors; `dream explain E0026` tells more

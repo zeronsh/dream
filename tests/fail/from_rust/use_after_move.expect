@@ -1,0 +1,10 @@
+error[E0500]: `v.len` was moved and can no longer be used
+ --> tests/fail/from_rust/use_after_move.dream:8:19
+  |
+7 |     consume(move v)
+  |                  - `v` moved here
+8 |     Out.println("{v.len}")
+  |                   ^^^^^
+  = pass `v` without `move` if the callee only reads it, or use `v.clone()` for a second copy
+
+1 error; `dream explain E0500` tells more

@@ -1,0 +1,14 @@
+struct Stats {
+    count: u64
+}
+
+fn total(s: Stats) -> u64 {
+    s.count
+}
+
+fn main()
+    needs Out
+{
+    let s = Stats { count: 3 }
+    Out.println("{total(&s)}")
+}

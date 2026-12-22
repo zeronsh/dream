@@ -1,0 +1,8 @@
+error[E0026]: a closure is written `|x| ..`
+ --> tests/fail/from_typescript/arrow_callback.dream:4:36
+  |
+4 |     let n = [1, 2, 3].iter().map(x => x * 2).count()
+  |                                    ^^
+  = try: let n = [1, 2, 3].iter().map(|x| x * 2).count()
+
+1 error; `dream explain E0026` tells more

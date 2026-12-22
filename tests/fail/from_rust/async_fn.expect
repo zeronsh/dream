@@ -1,0 +1,8 @@
+error[E0026]: there is no `async`: any function may wait if it `needs Io`
+ --> tests/fail/from_rust/async_fn.dream:1:1
+  |
+1 | async fn load() {}
+  | ^^^^^
+  = try: fn load() {}
+
+1 error; `dream explain E0026` tells more

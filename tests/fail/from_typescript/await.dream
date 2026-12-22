@@ -1,0 +1,5 @@
+fn load() -> u32 { 1 }
+
+fn main() {
+    let x = await load()
+}

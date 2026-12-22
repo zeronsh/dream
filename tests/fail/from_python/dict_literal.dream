@@ -1,0 +1,3 @@
+fn main() {
+    let ages = {"ann": 30, "bob": 40}
+}

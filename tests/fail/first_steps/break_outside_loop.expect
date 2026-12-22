@@ -1,0 +1,7 @@
+error[E0244]: `break` outside of a loop
+ --> tests/fail/first_steps/break_outside_loop.dream:2:5
+  |
+2 |     break
+  |     ^^^^^
+
+1 error; `dream explain E0244` tells more

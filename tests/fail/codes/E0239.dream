@@ -1,0 +1,5 @@
+fn numbers(up: bool) -> Iter<u32> {
+    if up { [1u32, 2].iter() } else { (0u32..3).map(|x| x) }
+}
+
+fn main() {}

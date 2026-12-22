@@ -1,0 +1,11 @@
+fn get(xs: [u32], i: usize) -> u32
+    requires i < xs.len
+{
+    xs[i]
+}
+
+fn pick(xs: [u32], k: usize) -> u32 {
+    get(xs, k)
+}
+
+fn main() {}

@@ -1,0 +1,8 @@
+error[E0221]: this length must be a constant integer expression
+ --> tests/fail/codes/E0221.dream:1:18
+  |
+1 | fn sum(xs: [u32; "3"]) {}
+  |                  ^^^
+  = literals, constants and the arithmetic operators can be used here
+
+1 error; `dream explain E0221` tells more

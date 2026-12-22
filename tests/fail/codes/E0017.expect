@@ -1,0 +1,7 @@
+error[E0017]: a pattern cannot interpolate; write a plain string or use a guard
+ --> tests/fail/codes/E0017.dream:4:9
+  |
+4 |         "{name}" => {}
+  |         ^^
+
+1 error; `dream explain E0017` tells more

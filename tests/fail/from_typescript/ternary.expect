@@ -1,0 +1,8 @@
+error[E0028]: a choice between two values is written `if condition { a } else { b }`
+ --> tests/fail/from_typescript/ternary.dream:2:11
+  |
+2 |     n > 0 ? 1 : 0
+  |           ^
+  = try: if n > 0 { 1 } else { 0 }
+
+1 error; `dream explain E0028` tells more

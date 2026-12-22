@@ -1,0 +1,9 @@
+error[E0704]: cannot prove this law
+ --> tests/fail/codes/E0704.dream:3:5
+  |
+3 |     a -% b == b -% a
+  |     ^^^^^^^^^^^^^^^^
+  = missing: `(a - b) as i32 == (b - a) as i32`
+  = not excluded: a = 2147483647, b = -2
+
+1 error; `dream explain E0704` tells more

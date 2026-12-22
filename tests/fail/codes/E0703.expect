@@ -1,0 +1,8 @@
+error[E0703]: cannot prove that the loop body keeps this `invariant`
+ --> tests/fail/codes/E0703.dream:4:19
+  |
+4 |         invariant i < 5
+  |                   ^^^^^
+  = missing: `i <= 3`
+
+1 error; `dream explain E0703` tells more

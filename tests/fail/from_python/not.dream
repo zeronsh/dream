@@ -1,0 +1,5 @@
+fn negate(a: bool) -> bool {
+    not a
+}
+
+fn main() {}

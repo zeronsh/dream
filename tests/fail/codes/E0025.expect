@@ -1,0 +1,8 @@
+error[E0025]: the return type is written `-> u32`
+ --> tests/fail/codes/E0025.dream:1:16
+  |
+1 | fn half(n: u32): u32 {
+  |                ^
+  = try: fn half(n: u32) -> u32 {
+
+1 error; `dream explain E0025` tells more

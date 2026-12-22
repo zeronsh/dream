@@ -1,0 +1,21 @@
+trait Left {
+    fn size(self) -> u32
+}
+
+trait Right {
+    fn size(self) -> u32
+}
+
+struct Box {}
+
+impl Left for Box {
+    fn size(self) -> u32 { 1 }
+}
+
+impl Right for Box {
+    fn size(self) -> u32 { 2 }
+}
+
+fn main() {
+    let n = Box {}.size()
+}

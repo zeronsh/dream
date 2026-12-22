@@ -1,0 +1,8 @@
+error[E0026]: an error is reported with `fail`
+ --> tests/fail/from_typescript/throw.dream:6:5
+  |
+6 |     throw Bad {}
+  |     ^^^^^
+  = try: fail Bad {}
+
+1 error; `dream explain E0026` tells more

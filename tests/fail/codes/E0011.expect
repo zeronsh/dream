@@ -1,0 +1,7 @@
+error[E0011]: write `> >%` with a space here
+ --> tests/fail/codes/E0011.dream:1:24
+  |
+1 | fn same(xs: Vec<Vec<u32>>%) {}
+  |                        ^^^
+
+1 error; `dream explain E0011` tells more

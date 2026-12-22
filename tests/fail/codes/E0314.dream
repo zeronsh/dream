@@ -1,0 +1,4 @@
+@derive(Speed)
+struct Car {}
+
+fn main() {}

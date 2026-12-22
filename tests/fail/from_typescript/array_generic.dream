@@ -1,0 +1,5 @@
+fn sum(xs: Array<u32>) -> u32 {
+    0
+}
+
+fn main() {}

@@ -1,0 +1,3 @@
+fn show(x: any) {}
+
+fn main() {}

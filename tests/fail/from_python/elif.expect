@@ -1,0 +1,8 @@
+error[E0028]: another condition is written `else if`
+ --> tests/fail/from_python/elif.dream:4:7
+  |
+4 |     } elif x < 0 {
+  |       ^^^^
+  = try: } else if x < 0 {
+
+1 error; `dream explain E0028` tells more

@@ -1,0 +1,5 @@
+fn sum(xs: list[int]) -> int {
+    0
+}
+
+fn main() {}

@@ -1,0 +1,8 @@
+error[E0226]: constant `limit` needs a type
+ --> tests/fail/from_typescript/const_binding.dream:2:11
+  |
+2 |     const limit = 10
+  |           ^^^^^
+  = write `const limit: usize = ..`, or `let limit = ..` inside a function
+
+1 error; `dream explain E0226` tells more

@@ -1,0 +1,9 @@
+error[E0507]: `n` cannot be changed
+ --> tests/fail/from_typescript/let_reassigned.dream:5:5
+  |
+4 |     let n = 0
+  |         - declared with `let`; write `var n` to make it mutable
+5 |     n = n + 1
+  |     ^
+
+1 error; `dream explain E0507` tells more

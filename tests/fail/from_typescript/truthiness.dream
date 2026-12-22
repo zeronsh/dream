@@ -1,0 +1,5 @@
+fn describe(name: str) -> str {
+    if name { "named" } else { "anonymous" }
+}
+
+fn main() {}

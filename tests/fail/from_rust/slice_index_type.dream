@@ -1,0 +1,5 @@
+fn at(xs: [u32], i: i32) -> u32 {
+    xs[i]
+}
+
+fn main() {}

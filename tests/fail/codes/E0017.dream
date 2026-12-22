@@ -1,0 +1,7 @@
+fn main() {
+    let name = "ann"
+    match "bob" {
+        "{name}" => {}
+        _ => {}
+    }
+}

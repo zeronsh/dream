@@ -1,0 +1,5 @@
+fn log(msg: str) {
+    Out.println(msg)
+}
+
+fn main() {}

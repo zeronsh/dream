@@ -1,0 +1,8 @@
+error[E0111]: there is no `count` in scope
+ --> tests/fail/from_python/undeclared_variable.dream:2:5
+  |
+2 |     count = 0
+  |     ^^^^^
+  = a new variable is declared with `var count = ..`, or `let count = ..` if it never changes
+
+1 error; `dream explain E0111` tells more

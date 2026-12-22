@@ -1,0 +1,8 @@
+error[E0111]: there is no `len` in scope
+ --> tests/fail/from_go/len_function.dream:5:19
+  |
+5 |     Out.println("{len(xs)}")
+  |                   ^^^
+  = the length is a field: `xs.len`
+
+1 error; `dream explain E0111` tells more

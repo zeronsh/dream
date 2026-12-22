@@ -1,0 +1,13 @@
+struct Bad {}
+struct Worse {}
+
+fn check(n: u32)
+    fails Bad, Worse
+{
+    if n > 3 { fail Bad }
+    if n > 2 { fail Worse }
+}
+
+fn main() {
+    check(4) catch { Bad => {} }
+}

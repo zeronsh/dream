@@ -422,10 +422,10 @@ impl<'a> Fcx<'a> {
                     (IterSource::Next { method: target.def, args: intern_tys(&target.inst) }, x, pat::By::Value)
                 }
                 None => {
-                    let d = Diag::error("E0245", ispan, format!("`{}` cannot be iterated over", self.show(t)));
+                    let d = Diag::error("E0245", ispan, format!("{} cannot be iterated over", self.quoted(t)));
                     self.diags.push(match t.kind() {
                         TyKind::Str => d.note("use `.chars()`, `.bytes()` or `.lines()`"),
-                        TyKind::Int(_) => d.note("write a range: `0..n`"),
+                        _ if t.is_int() || self.s.infer.kind(t) == Some(Kind::Int) => d.note("write a range: `0..n`"),
                         TyKind::Infer(_) => d.note("its type must be known here; add an annotation"),
                         _ => d.note("implement `Iter` for it, or call a method that returns one"),
                     });

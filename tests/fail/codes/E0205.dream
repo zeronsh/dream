@@ -1,0 +1,8 @@
+fn double(mut n: u32) {
+    n *= 2
+}
+
+fn main() {
+    var n = 1
+    double(n)
+}

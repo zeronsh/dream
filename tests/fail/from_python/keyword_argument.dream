@@ -1,0 +1,5 @@
+fn connect(host: str, port: u32) {}
+
+fn main() {
+    connect(host="localhost", port=80)
+}

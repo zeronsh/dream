@@ -11,6 +11,7 @@ mod select;
 mod stmt;
 
 use crate::cx::*;
+use crate::vocabulary;
 use crate::headers::EMPTY;
 use crate::infer::{Infer, Kind};
 use crate::types::{Sink, TyEnv};
@@ -478,9 +479,28 @@ impl<'a> Fcx<'a> {
         if w.has(flags::ERROR) || g.has(flags::ERROR) {
             return;
         }
+        if matches!(w.kind(), TyKind::Opaque(..)) && matches!(g.kind(), TyKind::Opaque(..)) {
+            self.diags.push(Diag::error("E0239", span, "this iterator is made in another way than the one before it, so the two have different types").note("loop over each of them and `yield` the items, or collect both into a `Vec`"));
+            return;
+        }
         let mut d = Diag::error("E0200", span, format!("expected {}, found {}", self.quoted(w), self.quoted(g)));
         let lang = &self.cx.lang;
         match (w.kind(), g.kind()) {
+            (TyKind::Bool, _) => {
+                let src = self.cx.sm.text(span);
+                let short = if src.len() < 30 && !src.contains('\n') { src } else { "value" };
+                let test = match g.kind() {
+                    TyKind::Str => format!("{short} != \"\""),
+                    TyKind::Slice(_) | TyKind::Array(..) => format!("{short}.len > 0"),
+                    TyKind::Adt(o, _) if o == lang.option => format!("{short} is Some(x)"),
+                    TyKind::Adt(o, _) if o == lang.vec || o == lang.string => format!("{short}.len > 0"),
+                    _ if g.is_numeric() || self.s.infer.kind(g).is_some() => format!("{short} != 0"),
+                    _ => String::new(),
+                };
+                if !test.is_empty() {
+                    d = d.note(format!("only `bool` is true or false: write the test, for example `{test}`"));
+                }
+            }
             _ if w.is_numeric() && g.is_numeric() => d = d.note(format!("convert it explicitly with `as {}`", self.show(w))),
             (TyKind::Adt(o, args), _) if o == lang.option && args[0] == g => d = d.note("wrap the value in `Some(..)`"),
             (_, TyKind::Adt(o, args)) if o == lang.option && args[0] == w => d = d.note("the value may be missing: handle it with `else { .. }`, or pass the `None` on with `?`"),

@@ -1,0 +1,15 @@
+trait Named {
+    fn name(self) -> str
+}
+
+trait Pet: Named {
+    fn age(self) -> u32
+}
+
+struct Dog {}
+
+impl Pet for Dog {
+    fn age(self) -> u32 { 3 }
+}
+
+fn main() {}

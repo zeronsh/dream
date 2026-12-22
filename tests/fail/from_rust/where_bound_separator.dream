@@ -1,0 +1,9 @@
+fn show<T>(x: T)
+where
+    T: Display,
+{
+}
+
+fn main() {
+    show(1)
+}

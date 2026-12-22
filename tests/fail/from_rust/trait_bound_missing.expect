@@ -1,0 +1,8 @@
+error[E0240]: `T` cannot be ordered: it does not implement `Ord`
+ --> tests/fail/from_rust/trait_bound_missing.dream:4:12
+  |
+4 |         if xs[i] > xs[best] { best = i }
+  |            ^^^^^^^^^^^^^^^^
+  = add the bound `T: Ord`
+
+1 error; `dream explain E0240` tells more

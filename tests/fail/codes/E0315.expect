@@ -1,0 +1,8 @@
+error[E0315]: the code made by `broken!` does not parse: expected an expression, found the end of the file
+ --> tests/fail/codes/E0315.dream:6:13
+  |
+6 |     let x = broken! {}
+  |             ^
+  = it made: 1 +
+
+1 error; `dream explain E0315` tells more

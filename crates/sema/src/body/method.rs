@@ -57,7 +57,7 @@ impl<'a> Fcx<'a> {
         }
         if hits.len() > 1 {
             let names: Vec<String> = hits.iter().map(|h| format!("`{}`", self.cx.name(h.0))).collect();
-            self.diags.push(Diag::error("E0241", span, format!("`{name}` is ambiguous: {} all provide it for `{}`", names.join(" and "), self.show(t))));
+            self.diags.push(Diag::error("E0241", span, format!("`{name}` is ambiguous: {} {} provide it for `{}`", names.join(" and "), if names.len() == 2 { "both" } else { "all" }, self.show(t))));
         }
         let (tr, m) = *hits.first()?;
         Some(self.trait_target(tr, m, t, None, span))
@@ -239,6 +239,8 @@ impl<'a> Fcx<'a> {
             i.methods.iter().for_each(|m| best.offer(m.0));
         }
         self.cx.inherent.keys().filter(|k| heads.contains(&k.0)).for_each(|k| best.offer(k.1));
+        let has = |n: &str| n == "len" || self.cx.inherent.keys().any(|k| heads.contains(&k.0) && k.1.as_str() == n);
+        let word = vocabulary::member(name.sym.as_str()).filter(|w| w.1.is_none_or(has));
         let what = if on_type { "nothing called" } else { "no field or method" };
         let mut d = Diag::error("E0112", name.span, format!("`{}` has {what} `{}`", self.show(t), name.sym));
         if let TyKind::Param(_, p) = t.kind()
@@ -251,7 +253,10 @@ impl<'a> Fcx<'a> {
         {
             d = d.note(format!("this may be `None`: get the `{}` with `?`, `else {{ .. }}` or `match`", self.show(args[0])));
         }
-        self.diags.push(did_you_mean(d, best.get()));
+        self.diags.push(match word {
+            Some(w) => foreign_word(d, w),
+            None => did_you_mean(d, best.get()),
+        });
     }
 
     pub fn method_call(&mut self, e: ast::ExprId, recv: ast::ExprId, name: ast::Ident, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty) -> ExprId {

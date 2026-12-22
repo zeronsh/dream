@@ -1,0 +1,7 @@
+error[E0026]: behaviour shared by types is a `trait`; something a function needs from its surroundings is a `service`
+ --> tests/fail/from_typescript/interface.dream:1:1
+  |
+1 | interface Shape {
+  | ^^^^^^^^^
+
+1 error; `dream explain E0026` tells more

@@ -1,0 +1,8 @@
+error[E0022]: there is no `&`: a pattern looks at the borrowed value directly
+ --> tests/fail/from_rust/closure_reference_pattern.dream:3:31
+  |
+3 |     let n = xs.iter().filter(|&x| x > 1).count()
+  |                               ^
+  = try: let n = xs.iter().filter(|x| x > 1).count()
+
+1 error; `dream explain E0022` tells more

@@ -1,0 +1,10 @@
+error[E0216]: `Pair` takes 2 type arguments, found 1
+ --> tests/fail/codes/E0216.dream:3:12
+  |
+1 | struct Pair<A, B> { first: A, second: B }
+  |        ---- defined here
+2 | 
+3 | fn swap(p: Pair<u32>) {}
+  |            ^^^^
+
+1 error; `dream explain E0216` tells more

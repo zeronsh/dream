@@ -1,0 +1,10 @@
+error[E0001]: this `{` is never closed
+ --> tests/fail/first_steps/unclosed_brace.dream:2:13
+  |
+2 |     if true {
+  |             ^
+...
+5 | fn main() {
+  | -- the `}` seems to be missing before this
+
+1 error; `dream explain E0001` tells more

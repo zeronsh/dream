@@ -1,0 +1,7 @@
+error[E0010]: expected a new line after this statement, found `2`
+ --> tests/fail/codes/E0010.dream:2:15
+  |
+2 |     let x = 1 2
+  |               ^
+
+1 error; `dream explain E0010` tells more

@@ -1,0 +1,10 @@
+struct Point {
+    x: i32
+}
+
+fn main()
+    needs Out
+{
+    let p = Point { x: 1 }
+    Out.println("{p}")
+}

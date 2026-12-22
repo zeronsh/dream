@@ -1,0 +1,8 @@
+error[E0509]: `_` would drop a linear `File`
+ --> tests/fail/codes/E0509.dream:6:9
+  |
+6 |     let _ = File { fd: 3 }
+  |         ^
+  = bind it to a name and consume it
+
+1 error; `dream explain E0509` tells more

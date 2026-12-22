@@ -1,0 +1,8 @@
+error[E0023]: the parts of a path are joined with a dot: `Vec.new`
+ --> tests/fail/from_rust/path_separator.dream:2:26
+  |
+2 |     let v: Vec<u32> = Vec::new()
+  |                          ^^
+  = try: let v: Vec<u32> = Vec.new()
+
+1 error; `dream explain E0023` tells more

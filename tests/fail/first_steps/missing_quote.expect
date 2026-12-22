@@ -1,0 +1,7 @@
+error[E0003]: this string is never closed
+ --> tests/fail/first_steps/missing_quote.dream:4:17
+  |
+4 |     Out.println("hello)
+  |                 ^^^^^^^
+
+1 error; `dream explain E0003` tells more

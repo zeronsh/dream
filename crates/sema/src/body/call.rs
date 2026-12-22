@@ -368,7 +368,7 @@ impl<'a> Fcx<'a> {
         let short = if src.len() < 30 && !src.contains('\n') { src } else { ".." };
         let what = if name == sym::UNDERSCORE { "this parameter".to_string() } else { format!("parameter `{name}`") };
         let d = match (want, have) {
-            (Mode::Mut, _) => Diag::error("E0205", span, format!("{what} is `mut`: write `mut {short}`")),
+            (Mode::Mut, _) => Diag::error("E0205", span, format!("{what} is `mut`: write `mut {short}`")).insert_before(span, "mut "),
             (Mode::Move, Mode::Mut) => Diag::error("E0205", span, format!("{what} takes ownership: write `move {short}`")),
             (Mode::Move, _) => return,
             (Mode::Read, Mode::Mut) => Diag::error("E0205", span, format!("{what} is read-only: remove the `mut`")),
@@ -529,7 +529,7 @@ impl<'a> Fcx<'a> {
             return self.error(span);
         }
         let Some((params, ret, needs, mut fails)) = self.callable(t) else {
-            self.diags.push(Diag::error("E0204", self.span_of(f), format!("`{}` is not a function", self.show(t))));
+            self.diags.push(Diag::error("E0204", self.span_of(f), format!("{} is not a function", self.quoted(t))));
             self.check_args_loosely(args);
             return self.error(span);
         };

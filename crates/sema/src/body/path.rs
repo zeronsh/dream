@@ -178,7 +178,22 @@ impl<'a> Fcx<'a> {
         }
     }
 
+    fn no_self(&self, span: Span) -> Diag {
+        let owner = &self.cx.p.defs[self.owner];
+        if self.self_ty.is_some() && owner.kind == DefKind::Fn {
+            return Diag::error("E0111", span, format!("`{}` has no `self`", owner.name)).label(owner.span, "to make this a method, add `self` as the first parameter");
+        }
+        Diag::error("E0111", span, "there is no `self` outside of a method").note("methods are declared in `impl Type { .. }`, with `self` as the first parameter")
+    }
     pub fn unknown_value(&mut self, name: ast::Ident) {
+        if name.sym == sym::SELF_VALUE {
+            let d = self.no_self(name.span);
+            return self.diags.push(d);
+        }
+        if let Some(word) = vocabulary::value(name.sym.as_str()) {
+            let d = foreign_word(Diag::error("E0111", name.span, format!("there is no `{}` in scope", name.sym)), word);
+            return self.diags.push(d);
+        }
         let mut best = Closest::new(name.sym.as_str());
         for (n, _) in &self.undo {
             if self.find_local(*n).is_some() {

@@ -1,0 +1,9 @@
+trait Shape {
+    fn area(self) -> f64
+}
+
+fn show(s: impl Shape) -> f64 {
+    s.area()
+}
+
+fn main() {}

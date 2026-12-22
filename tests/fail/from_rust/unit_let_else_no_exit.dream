@@ -1,0 +1,4 @@
+fn main() {
+    let xs: [u32] = [1, 2]
+    let Some(x) = xs.first() else { 0 }
+}

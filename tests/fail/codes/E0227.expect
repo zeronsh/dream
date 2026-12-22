@@ -1,0 +1,7 @@
+error[E0227]: constant parameters must be integers, `bool` or `char`
+ --> tests/fail/codes/E0227.dream:1:21
+  |
+1 | fn fill<const NAME: str>() {}
+  |                     ^^^
+
+1 error; `dream explain E0227` tells more

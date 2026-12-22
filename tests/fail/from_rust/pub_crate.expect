@@ -1,0 +1,8 @@
+error[E0026]: `pub` has no levels: a public name can be used by every module
+ --> tests/fail/from_rust/pub_crate.dream:1:4
+  |
+1 | pub(crate) fn helper() {}
+  |    ^^^^^^^
+  = try: pub fn helper() {}
+
+1 error; `dream explain E0026` tells more

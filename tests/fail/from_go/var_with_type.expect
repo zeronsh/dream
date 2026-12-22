@@ -1,0 +1,8 @@
+error[E0024]: a `:` goes between a name and its type: `n: int`
+ --> tests/fail/from_go/var_with_type.dream:2:11
+  |
+2 |     var n int = 3
+  |           ^^^
+  = try: var n: int = 3
+
+1 error; `dream explain E0024` tells more

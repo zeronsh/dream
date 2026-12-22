@@ -1,0 +1,3 @@
+fn size() -> u32
+
+fn main() {}

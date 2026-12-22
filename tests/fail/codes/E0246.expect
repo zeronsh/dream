@@ -1,0 +1,7 @@
+error[E0246]: `r` is bound in the first alternative, but not in this one
+ --> tests/fail/codes/E0246.dream:8:21
+  |
+8 |         Circle(r) | Square(_) => r
+  |                     ^^^^^^^^^
+
+1 error; `dream explain E0246` tells more

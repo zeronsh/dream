@@ -338,7 +338,7 @@ impl<'a> Fcx<'a> {
                 if let TyKind::Int(i) = t.kind()
                     && !i.signed()
                 {
-                    self.diags.push(Diag::error("E0207", span, format!("an unsigned `{}` cannot be negated", self.show(t))).note("use `0 -% x` for the wrapping negation"));
+                    self.diags.push(Diag::error("E0207", span, format!("an unsigned {} cannot be negated", self.quoted(t))).note("use `0 -% x` for the wrapping negation"));
                     return self.error(span);
                 }
                 (UnOp::Neg, Overflow::Trap)
@@ -350,13 +350,13 @@ impl<'a> Fcx<'a> {
                 {
                     return r;
                 }
-                self.diags.push(Diag::error("E0207", span, format!("`-` cannot be applied to `{}`", self.show(t))));
+                self.diags.push(Diag::error("E0207", span, format!("`-` cannot be applied to {}", self.quoted(t))));
                 return self.error(span);
             }
             ast::UnOp::Not if t == Ty::BOOL || matches!(k, Some(Kind::Any)) && self.s.infer.unify(t, Ty::BOOL) => (UnOp::Not, Overflow::Wrap),
             ast::UnOp::BitNot if integer => (UnOp::BitNot, Overflow::Wrap),
             ast::UnOp::Not => {
-                let d = Diag::error("E0207", span, format!("`!` needs a `bool`, found `{}`", self.show(t)));
+                let d = Diag::error("E0207", span, format!("`!` needs a `bool`, found {}", self.quoted(t)));
                 self.diags.push(if integer { d.note("use `~` to invert bits") } else { d });
                 return self.error(span);
             }
@@ -367,7 +367,7 @@ impl<'a> Fcx<'a> {
                 {
                     return r;
                 }
-                self.diags.push(Diag::error("E0207", span, format!("`~` needs an integer, found `{}`", self.show(t))));
+                self.diags.push(Diag::error("E0207", span, format!("`~` needs an integer, found {}", self.quoted(t))));
                 return self.error(span);
             }
         };
@@ -526,13 +526,13 @@ impl<'a> Fcx<'a> {
         let (a, b) = (self.zonk(a), self.zonk(b));
         let s = op.as_str();
         let d = if a.is_numeric() && b.is_numeric() && a != b {
-            Diag::error("E0207", span, format!("`{s}` needs operands of the same type, found `{}` and `{}`", self.show(a), self.show(b))).note("convert one side explicitly with `as`")
+            Diag::error("E0207", span, format!("`{s}` needs operands of the same type, found {} and {}", self.quoted(a), self.quoted(b))).note("convert one side explicitly with `as`")
         } else if op.is_compare() && a != b {
-            Diag::error("E0207", span, format!("cannot compare `{}` with `{}`", self.show(a), self.show(b)))
+            Diag::error("E0207", span, format!("cannot compare {} with {}", self.quoted(a), self.quoted(b)))
         } else if op == ast::BinOp::Add && a == Ty::STR {
             Diag::error("E0207", span, "`str` values cannot be added").note("use an interpolated string: `\"{a}{b}\"`")
         } else {
-            Diag::error("E0207", span, format!("`{s}` cannot be applied to `{}` and `{}`", self.show(a), self.show(b)))
+            Diag::error("E0207", span, format!("`{s}` cannot be applied to {} and {}", self.quoted(a), self.quoted(b)))
         };
         self.diags.push(d);
         let t = if op.is_compare() { Ty::BOOL } else { Ty::ERROR };
@@ -663,6 +663,18 @@ impl<'a> Fcx<'a> {
         let stmts = self.body.stmts.extend(std::iter::once(first).chain(writes));
         self.push(ExprKind::Block { stmts, tail: ExprId::NONE }, Ty::UNIT, span)
     }
+    #[cold]
+    fn undeclared(&mut self, name: ast::Ident, value: ast::ExprId, span: Span) -> ExprId {
+        self.expr(value, NO);
+        self.unknown_value(name);
+        let d = self.diags.last_mut().unwrap();
+        if d.fix.is_empty() && d.notes.is_empty() {
+            d.notes.push(format!("a new variable is declared with `var {0} = ..`, or `let {0} = ..` if it never changes", name.sym));
+        }
+        let l = self.local(name.sym, Ty::ERROR, true, LocalKind::Var, name.span);
+        self.bind(name.sym, l);
+        self.push(ExprKind::Error, Ty::UNIT, span)
+    }
     fn assign(&mut self, op: Option<ast::BinOp>, place: ast::ExprId, value: ast::ExprId, span: Span) -> ExprId {
         if let E::Path(p) = self.ast.exprs[place].kind
             && op.is_none()
@@ -676,6 +688,14 @@ impl<'a> Fcx<'a> {
             && !parts.is_empty()
         {
             return self.assign_parts(place, value, span);
+        }
+        if let E::Path(p) = self.ast.exprs[place].kind
+            && let Some(name) = self.ast.single_ident(p)
+            && op.is_none()
+            && name.sym != sym::SELF_VALUE
+            && self.value_name(name, NO).is_none()
+        {
+            return self.undeclared(name, value, span);
         }
         let p = self.expr(place, NO);
         let t = self.shallow_ty(p);
@@ -802,6 +822,14 @@ impl<'a> Fcx<'a> {
             let (lo, hi, _) = self.range_ends(lo, hi, Ty::USIZE, ispan);
             return self.push(ExprKind::Slice { base, lo, hi, inclusive }, view, span);
         }
+        if let E::Unary(ast::UnOp::Neg, x) = self.ast.exprs[whole].kind
+            && let E::Int { .. } = self.ast.exprs[x].kind
+        {
+            let shown = self.cx.sm.text(self.span_of(base));
+            let back = self.cx.sm.text(self.ast.exprs[x].span);
+            self.diags.push(Diag::error("E0222", ispan, "an index is counted from the start, so it cannot be negative").note(format!("counted from the end: `{shown}[{shown}.len - {back}]`, or `.last()` for the last element as an `Option`")));
+            return self.push(ExprKind::Error, el, span);
+        }
         let ix = self.expr(i, Ty::USIZE);
         let ti = self.shallow_ty(ix);
         if self.is_range(ti) {
@@ -847,7 +875,7 @@ impl<'a> Fcx<'a> {
             return self.finish_call(target.def, target.trait_, sig, target.inst, &[base, v], vec![], span, span);
         }
         self.expr(i, NO);
-        self.diags.push(Diag::error("E0207", span, format!("`{}` cannot be indexed", self.show(t))));
+        self.diags.push(Diag::error("E0207", span, format!("{} cannot be indexed", self.quoted(t))));
         self.error(span)
     }
     fn select_index(&mut self, t: Ty) -> Sel {
@@ -875,7 +903,7 @@ impl<'a> Fcx<'a> {
         let b = if b.is_some() { self.coerce(b, t2) } else { b };
         let t = self.s.infer.shallow(t2);
         if !(t.is_int() || self.is_generic_int(t) || t == Ty::CHAR || t == Ty::ERROR || self.s.infer.kind(t) == Some(Kind::Int)) {
-            self.diags.push(Diag::error("E0200", span, format!("a range needs integers, found `{}`", self.show(t))));
+            self.diags.push(Diag::error("E0200", span, format!("a range needs integers, found {}", self.quoted(t))));
         }
         (a, b, t)
     }
@@ -1221,7 +1249,7 @@ impl<'a> Fcx<'a> {
             };
             return self.push(ExprKind::PropagateResult { value: v, map }, args[0], span);
         }
-        self.diags.push(Diag::error("E0304", span, format!("`?` needs a call that can fail, an `Option` or a `Result`, found `{}`", self.show(t))));
+        self.diags.push(Diag::error("E0304", span, format!("`?` needs a call that can fail, an `Option` or a `Result`, found {}", self.quoted(t))));
         self.error(span)
     }
 
@@ -1278,7 +1306,7 @@ impl<'a> Fcx<'a> {
         }
         self.expr(block, NO);
         if t != Ty::ERROR {
-            self.diags.push(Diag::error("E0304", self.span_of(v), format!("`else` needs a call that can fail, an `Option` or a `Result`, found `{}`", self.show(t))));
+            self.diags.push(Diag::error("E0304", self.span_of(v), format!("`else` needs a call that can fail, an `Option` or a `Result`, found {}", self.quoted(t))));
         }
         self.error(span)
     }

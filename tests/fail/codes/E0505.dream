@@ -1,0 +1,7 @@
+fn remember(mut names: Vec<str>, name: str)
+    needs Alloc
+{
+    names.push(name)
+}
+
+fn main() {}

@@ -1,0 +1,5 @@
+type Id = Id
+
+fn main() {
+    let x: Id = 1
+}

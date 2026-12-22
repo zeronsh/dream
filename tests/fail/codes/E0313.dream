@@ -1,0 +1,7 @@
+macro again(input: Tokens) -> Code {
+    quote { again! { x } }
+}
+
+fn main() {
+    again! { x }
+}

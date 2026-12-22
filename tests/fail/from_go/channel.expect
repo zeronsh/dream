@@ -1,0 +1,7 @@
+error[E0026]: a channel has the type `Channel<T>` and is made with `Channel.new(..)`
+ --> tests/fail/from_go/channel.dream:2:18
+  |
+2 |     let c = make(chan int)
+  |                  ^^^^
+
+1 error; `dream explain E0026` tells more

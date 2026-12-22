@@ -1,0 +1,10 @@
+error[E0110]: there is no type `boolean` in scope
+ --> tests/fail/from_typescript/boolean_type.dream:1:14
+  |
+1 | fn negate(b: boolean) -> boolean {
+  |              ^^^^^^^
+  = write `bool`
+  = it is used once more in this file
+  = try: fn negate(b: bool) -> boolean {
+
+1 error; `dream explain E0110` tells more

@@ -1,0 +1,8 @@
+error[E0022]: there is no `&`: `str` already is a view of something stored elsewhere
+ --> tests/fail/from_rust/str_reference_type.dream:2:11
+  |
+2 |     name: &str
+  |           ^
+  = try: name: str
+
+1 error; `dream explain E0022` tells more

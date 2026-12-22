@@ -1,0 +1,8 @@
+error[E0022]: there is no `&mut`: a parameter that may be changed is written `mut xs: Vec<u32>`
+ --> tests/fail/from_rust/mutable_reference_parameter.dream:1:14
+  |
+1 | fn clear(xs: &mut Vec<u32>) {
+  |              ^^^^
+  = try: fn clear(mut xs: Vec<u32>) {
+
+1 error; `dream explain E0022` tells more

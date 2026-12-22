@@ -1,0 +1,7 @@
+macro broken(input: Tokens) -> Code {
+    quote { 1 + }
+}
+
+fn main() {
+    let x = broken! {}
+}

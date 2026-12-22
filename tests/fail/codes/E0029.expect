@@ -1,0 +1,8 @@
+error[E0029]: text is written in double quotes; single quotes are for one character, like `'x'`
+ --> tests/fail/codes/E0029.dream:1:19
+  |
+1 | const NAME: str = 'ann'
+  |                   ^
+  = try: const NAME: str = "ann"
+
+1 error; `dream explain E0029` tells more

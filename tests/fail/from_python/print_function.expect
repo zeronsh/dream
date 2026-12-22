@@ -1,0 +1,9 @@
+error[E0111]: there is no `print` in scope
+ --> tests/fail/from_python/print_function.dream:2:5
+  |
+2 |     print("hello")
+  |     ^^^^^
+  = text is written with the service `Out`: `Out.println(..)`
+  = try: Out.println("hello")
+
+1 error; `dream explain E0111` tells more

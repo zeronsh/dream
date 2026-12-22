@@ -1,0 +1,9 @@
+fn move_one(mut from: u32, mut to: u32) {
+    from -= 1
+    to += 1
+}
+
+fn main() {
+    var n = 1u32
+    move_one(mut n, mut n)
+}

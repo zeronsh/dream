@@ -1,0 +1,5 @@
+fn hello() {
+    Out.println("hello")
+}
+
+fn main() {}

@@ -1,0 +1,6 @@
+fn main() {
+    var n = 0
+    for n < 10 {
+        n += 1
+    }
+}

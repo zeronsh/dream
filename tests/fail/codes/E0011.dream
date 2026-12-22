@@ -1,0 +1,3 @@
+fn same(xs: Vec<Vec<u32>>%) {}
+
+fn main() {}

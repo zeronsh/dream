@@ -1,0 +1,7 @@
+error[E0024]: a type is declared with its kind first: `struct Point { .. }`
+ --> tests/fail/from_go/struct_type_declaration.dream:1:1
+  |
+1 | type Point struct {
+  | ^^^^^^^^^^^^^^^^^
+
+1 error; `dream explain E0024` tells more

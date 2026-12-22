@@ -1,0 +1,5 @@
+fn has(xs: [u32]) -> bool {
+    3 in xs
+}
+
+fn main() {}

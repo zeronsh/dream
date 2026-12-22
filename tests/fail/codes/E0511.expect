@@ -1,0 +1,15 @@
+error[E0511]: `Vec<File>` would store linear values
+ --> tests/fail/codes/E0511.dream:5:19
+  |
+5 | fn close_all(move files: Vec<File>) {}
+  |                   ^^^^^
+  = collections may drop their elements, so linear values cannot be kept in them; use `Option`, a tuple or a struct
+
+error[E0511]: `Vec<File>` would store linear values
+  --> tests/fail/codes/E0511.dream:10:9
+   |
+10 |     let files: Vec<File> = []
+   |         ^^^^^
+   = collections may drop their elements, so linear values cannot be kept in them; use `Option`, a tuple or a struct
+
+2 errors; `dream explain E0511` tells more

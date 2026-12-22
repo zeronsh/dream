@@ -1,0 +1,7 @@
+error[E0305]: `small` is a ghost function: it can only be used in contracts, `assert` and `law`
+ --> tests/fail/codes/E0305.dream:6:13
+  |
+6 |     let b = small(3)
+  |             ^^^^^
+
+1 error; `dream explain E0305` tells more

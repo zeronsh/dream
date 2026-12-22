@@ -1,0 +1,8 @@
+error[E0029]: text is written in double quotes, with values in it as `"hello {name}"`
+ --> tests/fail/from_typescript/template_string.dream:5:17
+  |
+5 |     Out.println(`hello ${name}`)
+  |                 ^
+  = try: Out.println("hello {name}")
+
+1 error; `dream explain E0029` tells more

@@ -1,0 +1,3 @@
+fn first(xs: _) {}
+
+fn main() {}

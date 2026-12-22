@@ -1,0 +1,8 @@
+error[E0702]: cannot prove this `invariant` when the loop starts
+ --> tests/fail/codes/E0702.dream:4:19
+  |
+4 |         invariant i < 3
+  |                   ^^^^^
+  = it is false whenever this point is reached
+
+1 error; `dream explain E0702` tells more

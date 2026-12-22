@@ -1,0 +1,7 @@
+error[E0015]: only one `..` is allowed in a sequence pattern
+ --> tests/fail/codes/E0015.dream:2:11
+  |
+2 |     xs is [.., 3, ..]
+  |           ^
+
+1 error; `dream explain E0015` tells more

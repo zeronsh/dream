@@ -1,0 +1,7 @@
+fn main()
+    needs Out
+{
+    Out.println("""
+hello
+""")
+}

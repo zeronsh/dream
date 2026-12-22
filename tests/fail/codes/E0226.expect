@@ -1,0 +1,8 @@
+error[E0226]: constant `LIMIT` needs a type
+ --> tests/fail/codes/E0226.dream:1:7
+  |
+1 | const LIMIT = 10
+  |       ^^^^^
+  = write `const LIMIT: usize = ..`
+
+1 error; `dream explain E0226` tells more

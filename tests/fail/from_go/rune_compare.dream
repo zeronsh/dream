@@ -1,0 +1,5 @@
+fn first_is_a(s: str) -> bool {
+    s[0] == 'a'
+}
+
+fn main() {}

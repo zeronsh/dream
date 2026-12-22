@@ -1,0 +1,7 @@
+error[E0001]: this `{` is never closed
+ --> tests/fail/codes/E0001.dream:1:11
+  |
+1 | fn main() {
+  |           ^
+
+1 error; `dream explain E0001` tells more

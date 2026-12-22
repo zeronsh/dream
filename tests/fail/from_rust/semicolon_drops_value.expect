@@ -1,0 +1,8 @@
+error[E0200]: expected `u32`, found `()`
+ --> tests/fail/from_rust/semicolon_drops_value.dream:1:26
+  |
+1 | fn double(x: u32) -> u32 {
+  |                          ^
+  = this expression gives no value
+
+1 error; `dream explain E0200` tells more

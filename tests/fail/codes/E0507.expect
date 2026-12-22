@@ -1,0 +1,9 @@
+error[E0507]: `n` cannot be changed
+ --> tests/fail/codes/E0507.dream:3:5
+  |
+2 |     let n = 1
+  |         - declared with `let`; write `var n` to make it mutable
+3 |     n += 1
+  |     ^
+
+1 error; `dream explain E0507` tells more

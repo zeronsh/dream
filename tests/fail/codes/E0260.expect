@@ -1,0 +1,7 @@
+error[E0260]: `main` takes no parameters, or one `args: [str]`
+ --> tests/fail/codes/E0260.dream:1:4
+  |
+1 | fn main(count: u32) {}
+  |    ^^^^
+
+1 error; `dream explain E0260` tells more

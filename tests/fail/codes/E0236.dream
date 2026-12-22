@@ -1,0 +1,9 @@
+trait Named {
+    fn name(self) -> str
+}
+
+struct Dog {}
+
+impl Named for Dog {}
+
+fn main() {}

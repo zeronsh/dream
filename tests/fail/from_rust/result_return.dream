@@ -1,0 +1,10 @@
+struct Bad {}
+
+fn parse(text: str) -> Result<u32, Bad> {
+    if text.len == 0 { return Err(Bad {}) }
+    Ok(1)
+}
+
+fn main() {
+    let n = parse("1")?
+}

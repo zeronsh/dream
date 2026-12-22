@@ -1,0 +1,10 @@
+struct Names {
+    list: Vec<String>
+}
+
+fn consume(move n: Names) {}
+
+fn main() {
+    let names = Names { list: [] }
+    consume(names)
+}

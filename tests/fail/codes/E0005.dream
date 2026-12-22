@@ -1,0 +1,3 @@
+const BRACE: str = "}"
+
+fn main() {}

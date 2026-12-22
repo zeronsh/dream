@@ -1,0 +1,6 @@
+fn main()
+    needs Out
+{
+    var n = 1
+    Out.println("{n}")
+}

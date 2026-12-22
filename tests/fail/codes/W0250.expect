@@ -1,0 +1,7 @@
+warning[W0250]: this arm can never match: the arms before it handle every such value
+ --> tests/fail/codes/W0250.dream:4:9
+  |
+4 |         3 => 1
+  |         ^
+
+1 warning

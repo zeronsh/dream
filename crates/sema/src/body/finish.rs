@@ -152,7 +152,11 @@ impl<'a> Fcx<'a> {
                     }
                 };
                 let d = match local {
-                    Some(l) if l.name != sym::EMPTY => Diag::error("E0201", span, format!("the type of `{}` cannot be determined: `{}`", l.name, self.show(l.ty))).note(format!("annotate it: `{}: Type`", l.name)),
+                    Some(l) if l.name != sym::EMPTY => Diag::error("E0201", span, format!("the type of `{}` cannot be determined", l.name)).note(match self.s.infer.zonk(l.ty).kind() {
+                        TyKind::Array(..) => format!("write it down, for example `{}: Vec<u32>`", l.name),
+                        TyKind::Infer(_) => format!("write it down: `{}: Type`", l.name),
+                        _ => format!("write it down, with a type for each `_`: `{}: {}`", l.name, self.show(l.ty)),
+                    }),
                     _ => Diag::error("E0201", span, "the type of this expression cannot be determined").note("add a type annotation or type arguments"),
                 };
                 self.diags.push(d);
@@ -196,7 +200,7 @@ impl<'a> Fcx<'a> {
             let short = if src.len() < 30 && !src.contains('\n') { src } else { ".." };
             let shown = self.show(t);
             let d = if self.owns_place(v) {
-                Diag::error("E0205", span, format!("`{shown}` is not copyable: write `move {short}` to hand it over")).note(format!("or `{short}.clone()` to keep the original"))
+                Diag::error("E0205", span, format!("`{shown}` is not copyable: write `move {short}` to hand it over")).insert_before(span, "move ").note(format!("or `{short}.clone()` to keep the original"))
             } else {
                 let d = Diag::error("E0205", span, format!("`{shown}` is not copyable, and it is only borrowed here"));
                 match self.body.exprs[v].kind {

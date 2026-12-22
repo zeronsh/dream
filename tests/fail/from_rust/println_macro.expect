@@ -1,0 +1,8 @@
+error[E0027]: text is printed with `Out.println("..")`, in a function that `needs Out`
+ --> tests/fail/from_rust/println_macro.dream:2:5
+  |
+2 |     println!("hello")
+  |     ^^^^^^^^
+  = try: Out.println("hello")
+
+1 error; `dream explain E0027` tells more

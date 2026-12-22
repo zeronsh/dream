@@ -1,0 +1,7 @@
+error[E0026]: a struct value starts with the name of its type: `Name { x: .. }`
+ --> tests/fail/from_typescript/object_literal.dream:7:22
+  |
+7 |     let p: Point = { x: 1, y: 2 }
+  |                      ^
+
+1 error; `dream explain E0026` tells more

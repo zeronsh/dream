@@ -1,0 +1,7 @@
+error[E0001]: this `}` closes nothing
+ --> tests/fail/first_steps/extra_brace.dream:4:1
+  |
+4 | }
+  | ^
+
+1 error; `dream explain E0001` tells more

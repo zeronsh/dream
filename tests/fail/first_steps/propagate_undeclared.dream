@@ -1,0 +1,13 @@
+struct Bad {}
+
+fn check(n: u32)
+    fails Bad
+{
+    if n > 3 { fail Bad }
+}
+
+fn work() {
+    check(4)?
+}
+
+fn main() {}

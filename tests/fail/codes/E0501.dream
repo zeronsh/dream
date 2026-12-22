@@ -1,0 +1,6 @@
+fn main()
+    needs Out
+{
+    let n: u32
+    Out.println("{n}")
+}

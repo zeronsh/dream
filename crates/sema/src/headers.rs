@@ -139,7 +139,11 @@ impl Cx<'_> {
                     diags.push(Diag::error("E0226", it.span, format!("constant `{}` has no value", it.name.sym)));
                 }
                 if ty.is_none() {
-                    diags.push(Diag::error("E0226", it.name.span, format!("constant `{}` needs a type", it.name.sym)).note(format!("write `const {}: usize = ..`", it.name.sym)));
+                    diags.push(Diag::error("E0226", it.name.span, format!("constant `{}` needs a type", it.name.sym)).note(if it.name.sym.as_str().contains(|c: char| c.is_ascii_lowercase()) {
+                        format!("write `const {0}: usize = ..`, or `let {0} = ..` inside a function", it.name.sym)
+                    } else {
+                        format!("write `const {}: usize = ..`", it.name.sym)
+                    }));
                     return Head::Const(Ty::ERROR);
                 }
                 Head::Const(self.lower_ty(a, env, ty, &mut Sink { diags, infer: None }))

@@ -1,0 +1,7 @@
+error[E0026]: a file is a module and is named after the file: there is nothing to declare
+ --> tests/fail/from_go/package.dream:1:1
+  |
+1 | package main
+  | ^^^^^^^
+
+1 error; `dream explain E0026` tells more

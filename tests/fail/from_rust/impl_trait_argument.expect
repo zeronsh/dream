@@ -1,0 +1,7 @@
+error[E0025]: there is no `impl`: a function that takes any `Shape` is generic, `fn name<T: Shape>(x: T)`
+ --> tests/fail/from_rust/impl_trait_argument.dream:5:12
+  |
+5 | fn show(s: impl Shape) -> f64 {
+  |            ^^^^
+
+1 error; `dream explain E0025` tells more

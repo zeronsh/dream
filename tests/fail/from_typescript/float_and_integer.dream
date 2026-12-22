@@ -1,0 +1,5 @@
+fn average(total: f64, n: u32) -> f64 {
+    total / n
+}
+
+fn main() {}

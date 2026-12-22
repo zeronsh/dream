@@ -1,0 +1,8 @@
+error[E0250]: not every case is handled: `Blue` is missing
+ --> tests/fail/first_steps/missing_match_arm.dream:8:11
+  |
+8 |     match c {
+  |           ^
+  = add an arm for it, or `_ => ..` for everything else
+
+1 error; `dream explain E0250` tells more

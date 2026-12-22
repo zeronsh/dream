@@ -1,0 +1,7 @@
+error[E0219]: type alias `Id` refers to itself
+ --> tests/fail/codes/E0219.dream:1:11
+  |
+1 | type Id = Id
+  |           ^^
+
+1 error; `dream explain E0219` tells more

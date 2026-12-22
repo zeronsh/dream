@@ -1,0 +1,8 @@
+error[E0026]: membership is a method: `xs.contains(3)`
+ --> tests/fail/from_python/in_operator.dream:2:7
+  |
+2 |     3 in xs
+  |       ^^
+  = try: xs.contains(3)
+
+1 error; `dream explain E0026` tells more

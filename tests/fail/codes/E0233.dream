@@ -1,0 +1,5 @@
+impl<T> T {
+    fn show(self) {}
+}
+
+fn main() {}

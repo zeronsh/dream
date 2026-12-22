@@ -1,0 +1,8 @@
+error[E0026]: `not` is written `!`
+ --> tests/fail/from_python/not.dream:2:5
+  |
+2 |     not a
+  |     ^^^
+  = try: !a
+
+1 error; `dream explain E0026` tells more

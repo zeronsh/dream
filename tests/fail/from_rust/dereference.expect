@@ -1,0 +1,8 @@
+error[E0022]: there are no pointers to follow: `n` is the value itself
+ --> tests/fail/from_rust/dereference.dream:2:5
+  |
+2 |     *n += 1
+  |     ^
+  = try: n += 1
+
+1 error; `dream explain E0022` tells more

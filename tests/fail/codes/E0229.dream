@@ -1,0 +1,7 @@
+struct Point {}
+
+impl Point {
+    fn add(n: u32, self) {}
+}
+
+fn main() {}

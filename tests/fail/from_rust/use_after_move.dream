@@ -1,0 +1,9 @@
+fn consume(move v: Vec<u32>) {}
+
+fn main()
+    needs Alloc, Out
+{
+    let v: Vec<u32> = [1, 2]
+    consume(move v)
+    Out.println("{v.len}")
+}

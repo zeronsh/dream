@@ -1,0 +1,7 @@
+error[E0026]: a function starts with `fn` and has its body in `{ }`
+ --> tests/fail/from_python/def.dream:1:1
+  |
+1 | def add(a, b):
+  | ^^^
+
+1 error; `dream explain E0026` tells more

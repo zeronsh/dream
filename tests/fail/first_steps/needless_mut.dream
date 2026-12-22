@@ -1,0 +1,7 @@
+fn show(n: u32) {}
+
+fn main() {
+    var n = 1u32
+    n += 1
+    show(mut n)
+}

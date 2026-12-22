@@ -1,0 +1,8 @@
+error[E0111]: there is no `unsafe` in scope
+ --> tests/fail/from_rust/unsafe_block.dream:2:5
+  |
+2 |     unsafe {
+  |     ^^^^^^
+  = there are no `unsafe` blocks: write the statements as they are
+
+1 error; `dream explain E0111` tells more

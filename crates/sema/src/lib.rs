@@ -11,6 +11,7 @@ mod tests;
 mod types;
 #[cfg(test)]
 mod verify;
+mod vocabulary;
 
 use cx::Cx;
 pub use session::Session;

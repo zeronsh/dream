@@ -1,0 +1,8 @@
+error[E0026]: a comment starts with `//`
+ --> tests/fail/from_python/hash_comment.dream:1:1
+  |
+1 | # the entry point
+  | ^
+  = try: // the entry point
+
+1 error; `dream explain E0026` tells more

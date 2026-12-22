@@ -1,0 +1,8 @@
+error[E0200]: expected `u32`, found `Option<u32>`
+ --> tests/fail/from_typescript/optional_type_as_value.dream:2:5
+  |
+2 |     xs.first()
+  |     ^^^^^^^^^^
+  = the value may be missing: handle it with `else { .. }`, or pass the `None` on with `?`
+
+1 error; `dream explain E0200` tells more

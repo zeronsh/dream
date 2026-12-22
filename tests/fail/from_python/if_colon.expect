@@ -1,0 +1,7 @@
+error[E0028]: the body goes in `{ }`, not after `:`
+ --> tests/fail/from_python/if_colon.dream:3:13
+  |
+3 |     if x > 0:
+  |             ^
+
+1 error; `dream explain E0028` tells more

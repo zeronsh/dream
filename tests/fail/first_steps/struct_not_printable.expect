@@ -1,0 +1,8 @@
+error[E0240]: `Point` cannot be shown as text: it does not implement `Display`
+ --> tests/fail/first_steps/struct_not_printable.dream:9:19
+  |
+9 |     Out.println("{p}")
+  |                   ^
+  = write `impl Display for Point`, or use the format `{..:?}`
+
+1 error; `dream explain E0240` tells more

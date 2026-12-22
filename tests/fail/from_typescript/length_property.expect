@@ -1,0 +1,8 @@
+error[E0112]: `[u32]` has no field or method `length`
+ --> tests/fail/from_typescript/length_property.dream:2:8
+  |
+2 |     xs.length
+  |        ^^^^^^ write `len`
+  = try: xs.len
+
+1 error; `dream explain E0112` tells more

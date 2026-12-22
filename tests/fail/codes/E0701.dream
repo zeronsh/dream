@@ -1,0 +1,7 @@
+fn next(n: u32) -> u32
+    ensures result > n
+{
+    n
+}
+
+fn main() {}

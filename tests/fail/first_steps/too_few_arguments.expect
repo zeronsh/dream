@@ -1,0 +1,10 @@
+error[E0203]: `add` takes 2 arguments (a, b), found 1
+ --> tests/fail/first_steps/too_few_arguments.dream:6:13
+  |
+1 | fn add(a: u32, b: u32) -> u32 {
+  |    --- defined here
+...
+6 |     let x = add(1)
+  |             ^^^
+
+1 error; `dream explain E0203` tells more

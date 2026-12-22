@@ -1,0 +1,10 @@
+error[E0100]: `size` is defined twice in this module
+ --> tests/fail/codes/E0100.dream:3:4
+  |
+1 | fn size() -> u32 { 1 }
+  |    ---- first defined here
+2 | 
+3 | fn size() -> u32 { 2 }
+  |    ^^^^
+
+1 error; `dream explain E0100` tells more

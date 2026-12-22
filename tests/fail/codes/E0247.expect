@@ -1,0 +1,8 @@
+error[E0247]: `..` cannot be used when matching an iterator
+ --> tests/fail/codes/E0247.dream:3:9
+  |
+3 |         [a, ..] => a
+  |         ^^^^^^^
+  = collect it into a `Vec` first
+
+1 error; `dream explain E0247` tells more

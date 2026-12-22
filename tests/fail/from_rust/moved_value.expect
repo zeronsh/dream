@@ -1,0 +1,9 @@
+error[E0205]: `Names` is not copyable: write `move names` to hand it over
+ --> tests/fail/from_rust/moved_value.dream:9:13
+  |
+9 |     consume(names)
+  |             ^^^^^
+  = or `names.clone()` to keep the original
+  = try: consume(move names)
+
+1 error; `dream explain E0205` tells more

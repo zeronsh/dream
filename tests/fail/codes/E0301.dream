@@ -1,0 +1,8 @@
+struct Empty {}
+
+fn first(xs: [u32]) -> u32 {
+    if xs.len == 0 { fail Empty }
+    xs[0]
+}
+
+fn main() {}

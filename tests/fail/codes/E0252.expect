@@ -1,0 +1,7 @@
+error[E0252]: `let` without `else` needs a pattern which always matches, but `None` is not covered
+ --> tests/fail/codes/E0252.dream:2:9
+  |
+2 |     let Some(x) = [1, 2].first()
+  |         ^^^^^^^
+
+1 error; `dream explain E0252` tells more

@@ -1,0 +1,8 @@
+error[E0023]: the parts of a path are joined with a dot: `u32.MAX`
+ --> tests/fail/codes/E0023.dream:2:16
+  |
+2 |     let m = u32::MAX
+  |                ^^
+  = try: let m = u32.MAX
+
+1 error; `dream explain E0023` tells more

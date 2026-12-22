@@ -1,0 +1,7 @@
+ghost fn small(n: u32) -> bool {
+    n < 10
+}
+
+fn main() {
+    let b = small(3)
+}

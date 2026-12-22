@@ -1,0 +1,8 @@
+error[E0027]: `assert` is a statement: `assert x > 0`
+ --> tests/fail/from_rust/assert_macro.dream:2:5
+  |
+2 |     assert!(1 + 1 == 2)
+  |     ^^^^^^^
+  = try: assert 1 + 1 == 2
+
+1 error; `dream explain E0027` tells more

@@ -1,0 +1,8 @@
+error[E0025]: the return type is written `-> i32`
+ --> tests/fail/from_go/return_type_without_arrow.dream:1:24
+  |
+1 | fn add(a: i32, b: i32) i32 {
+  |                        ^^^
+  = try: fn add(a: i32, b: i32) -> i32 {
+
+1 error; `dream explain E0025` tells more

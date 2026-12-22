@@ -1,0 +1,11 @@
+fn log(msg: str)
+    needs Out
+{
+    Out.println(msg)
+}
+
+fn work() {
+    log("start")
+}
+
+fn main() {}

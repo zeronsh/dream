@@ -1,0 +1,8 @@
+error[E0025]: the return type is written `-> f64`
+ --> tests/fail/from_typescript/return_type_colon.dream:1:23
+  |
+1 | fn add(a: f64, b: f64): f64 {
+  |                       ^
+  = try: fn add(a: f64, b: f64) -> f64 {
+
+1 error; `dream explain E0025` tells more

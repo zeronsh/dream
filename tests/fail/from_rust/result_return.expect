@@ -1,0 +1,9 @@
+error[E0301]: this can fail with `Bad`, which the function does not declare
+ --> tests/fail/from_rust/result_return.dream:9:13
+  |
+8 | fn main() {
+  |    ---- add `fails Bad` to this function
+9 |     let n = parse("1")?
+  |             ^^^^^^^^^^^
+
+1 error; `dream explain E0301` tells more

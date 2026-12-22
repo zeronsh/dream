@@ -1,0 +1,5 @@
+fn first(xs: [u32]) -> u32? {
+    if xs.len > 0 { xs[0] } else { None }
+}
+
+fn main() {}

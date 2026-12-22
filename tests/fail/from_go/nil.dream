@@ -1,0 +1,5 @@
+fn find() -> u32? {
+    nil
+}
+
+fn main() {}

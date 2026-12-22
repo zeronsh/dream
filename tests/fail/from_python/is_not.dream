@@ -1,0 +1,5 @@
+fn present(x: u32?) -> bool {
+    x is not None
+}
+
+fn main() {}

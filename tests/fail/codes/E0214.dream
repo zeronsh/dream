@@ -1,0 +1,3 @@
+fn new() -> Self {}
+
+fn main() {}

@@ -1,0 +1,7 @@
+error[E0210]: `_` is not allowed here; write the type
+ --> tests/fail/codes/E0210.dream:1:14
+  |
+1 | fn first(xs: _) {}
+  |              ^
+
+1 error; `dream explain E0210` tells more

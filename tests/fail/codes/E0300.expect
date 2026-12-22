@@ -1,0 +1,9 @@
+error[E0300]: `println` needs the service `Out`, which is not available here
+ --> tests/fail/codes/E0300.dream:2:9
+  |
+1 | fn hello() {
+  |    ----- add `needs Out` to this function, or `provide Out = ..` before the call
+2 |     Out.println("hello")
+  |         ^^^^^^^
+
+1 error; `dream explain E0300` tells more

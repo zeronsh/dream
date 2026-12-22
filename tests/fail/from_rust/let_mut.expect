@@ -1,0 +1,8 @@
+error[E0024]: a variable that changes is declared with `var n`
+ --> tests/fail/from_rust/let_mut.dream:4:5
+  |
+4 |     let mut n = 0
+  |     ^^^^^^^
+  = try: var n = 0
+
+1 error; `dream explain E0024` tells more

@@ -1,0 +1,12 @@
+struct Stats {
+    count: u64 = 0
+}
+
+fn add(mut s: Stats) {
+    s.count += 1
+}
+
+fn main() {
+    let s = Stats {}
+    add(mut s)
+}

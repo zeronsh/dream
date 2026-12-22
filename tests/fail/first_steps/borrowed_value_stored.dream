@@ -1,0 +1,11 @@
+struct Names {
+    list: Vec<str> = []
+}
+
+fn remember(mut names: Names, name: str)
+    needs Alloc
+{
+    names.list.push(name)
+}
+
+fn main() {}

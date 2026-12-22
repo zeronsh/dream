@@ -1,0 +1,8 @@
+error[E0110]: there is no type `Array` in scope
+ --> tests/fail/from_typescript/array_generic.dream:1:12
+  |
+1 | fn sum(xs: Array<u32>) -> u32 {
+  |            ^^^^^
+  = write `Vec<T>` for a growable list, `[T]` for a view of one and `[T; N]` for a fixed size
+
+1 error; `dream explain E0110` tells more

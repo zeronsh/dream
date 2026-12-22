@@ -1,0 +1,8 @@
+error[E0261]: `main` cannot need `Log`: the system does not provide it
+ --> tests/fail/codes/E0261.dream:5:4
+  |
+5 | fn main()
+  |    ^^^^
+  = `provide` a handler for it inside `main`
+
+1 error; `dream explain E0261` tells more

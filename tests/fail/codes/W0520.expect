@@ -1,0 +1,8 @@
+warning[W0520]: `n` is never changed
+ --> tests/fail/codes/W0520.dream:4:9
+  |
+4 |     var n = 1
+  |         ^
+  = write `let n`
+
+1 warning

@@ -1,0 +1,9 @@
+error[E0111]: there is no `this` in scope
+ --> tests/fail/from_typescript/this.dream:7:9
+  |
+7 |         this.n
+  |         ^^^^
+  = a method calls its own value `self`
+  = try: self.n
+
+1 error; `dream explain E0111` tells more

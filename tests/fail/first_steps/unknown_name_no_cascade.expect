@@ -1,0 +1,7 @@
+error[E0111]: there is no `cuont` in scope
+ --> tests/fail/first_steps/unknown_name_no_cascade.dream:4:17
+  |
+4 |     let total = cuont + 1
+  |                 ^^^^^
+
+1 error; `dream explain E0111` tells more

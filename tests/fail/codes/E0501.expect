@@ -1,0 +1,10 @@
+error[E0501]: `n` may not have a value yet
+ --> tests/fail/codes/E0501.dream:5:19
+  |
+4 |     let n: u32
+  |         - declared here without a value
+5 |     Out.println("{n}")
+  |                   ^
+  = give it a value on every path that reaches this use
+
+1 error; `dream explain E0501` tells more

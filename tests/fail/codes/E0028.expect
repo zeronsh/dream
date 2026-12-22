@@ -1,0 +1,8 @@
+error[E0028]: whether a value matches is written `xs.first() is Some(x)`
+ --> tests/fail/codes/E0028.dream:3:8
+  |
+3 |     if let Some(x) = xs.first() {}
+  |        ^^^
+  = try: if xs.first() is Some(x) {}
+
+1 error; `dream explain E0028` tells more

@@ -1,0 +1,9 @@
+error[E0111]: there is no `null` in scope
+ --> tests/fail/from_typescript/null.dream:2:13
+  |
+2 |     let x = null
+  |             ^^^^
+  = a value that may be missing is an `Option`, and `None` when it is
+  = try: let x = None
+
+1 error; `dream explain E0111` tells more

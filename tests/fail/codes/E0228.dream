@@ -1,0 +1,7 @@
+struct Point {}
+
+impl<T> Point {
+    fn show(self) {}
+}
+
+fn main() {}

@@ -1,0 +1,9 @@
+error[E0507]: `s` cannot be changed
+  --> tests/fail/first_steps/mut_of_let.dream:11:13
+   |
+10 |     let s = Stats {}
+   |         - declared with `let`; write `var s` to make it mutable
+11 |     add(mut s)
+   |             ^
+
+1 error; `dream explain E0507` tells more

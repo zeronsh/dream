@@ -1,0 +1,8 @@
+error[E0028]: a loop over a collection is written `for x in xs`
+ --> tests/fail/from_go/range_keyword.dream:3:9
+  |
+3 |     for x := range xs {
+  |         ^^^^^^^^^^^^^
+  = try: for x in xs {
+
+1 error; `dream explain E0028` tells more

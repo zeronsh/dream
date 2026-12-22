@@ -1,0 +1,7 @@
+error[E0026]: there is no `with`: write `defer` and the clean-up after opening something, or `provide` to lend a service to the rest of the block
+ --> tests/fail/from_python/with.dream:2:5
+  |
+2 |     with open("a") as f {
+  |     ^^^^
+
+1 error; `dream explain E0026` tells more

@@ -1,0 +1,6 @@
+fn main()
+    needs Alloc
+{
+    let xs: Vec<u32> = []
+    xs.push(1)
+}

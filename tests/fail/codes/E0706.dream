@@ -1,0 +1,9 @@
+ghost fn small(n: u32) -> bool {
+    n < 10
+}
+
+fn check(n: u32) {
+    assert small(n)
+}
+
+fn main() {}

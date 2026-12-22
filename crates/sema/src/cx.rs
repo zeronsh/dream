@@ -182,6 +182,16 @@ pub fn did_you_mean(d: Diag, s: Option<Symbol>) -> Diag {
     }
 }
 
+pub fn foreign_word(d: Diag, (advice, instead): (&'static str, Option<&'static str>)) -> Diag {
+    let at = d.span;
+    let d = if advice.is_empty() { d } else { d.note(advice) };
+    match instead {
+        Some(s) if advice.is_empty() => d.label(at, format!("write `{s}`")).replace(at, s),
+        Some(s) => d.replace(at, s),
+        None => d,
+    }
+}
+
 pub fn head_key(t: Ty) -> Option<u64> {
     use dream_thir::TyKind::*;
     Some(match t.kind() {

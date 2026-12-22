@@ -1,0 +1,29 @@
+error[E0022]: there are no lifetimes to write: the compiler follows on its own what a view points into
+ --> tests/fail/from_rust/lifetime_parameter.dream:1:12
+  |
+1 | fn longest<'a>(a: &'a str, b: &'a str) -> &'a str {
+  |            ^^
+  = try: fn longest(a: &'a str, b: &'a str) -> &'a str {
+
+error[E0022]: there is no `&`: a plain parameter is only borrowed, so write `a: str`
+ --> tests/fail/from_rust/lifetime_parameter.dream:1:19
+  |
+1 | fn longest<'a>(a: &'a str, b: &'a str) -> &'a str {
+  |                   ^
+  = try: fn longest<'a>(a: str, b: &'a str) -> &'a str {
+
+error[E0022]: there is no `&`: a plain parameter is only borrowed, so write `b: str`
+ --> tests/fail/from_rust/lifetime_parameter.dream:1:31
+  |
+1 | fn longest<'a>(a: &'a str, b: &'a str) -> &'a str {
+  |                               ^
+  = try: fn longest<'a>(a: &'a str, b: str) -> &'a str {
+
+error[E0022]: there is no `&`: `str` already is a view of something stored elsewhere
+ --> tests/fail/from_rust/lifetime_parameter.dream:1:43
+  |
+1 | fn longest<'a>(a: &'a str, b: &'a str) -> &'a str {
+  |                                           ^
+  = try: fn longest<'a>(a: &'a str, b: &'a str) -> str {
+
+4 errors; `dream explain E0022` tells more

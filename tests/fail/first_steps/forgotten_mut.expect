@@ -1,0 +1,8 @@
+error[E0205]: parameter `s` is `mut`: write `mut s`
+  --> tests/fail/first_steps/forgotten_mut.dream:11:9
+   |
+11 |     add(s)
+   |         ^
+   = try: add(mut s)
+
+1 error; `dream explain E0205` tells more

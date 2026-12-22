@@ -1,0 +1,8 @@
+error[E0022]: there is no `&`: a plain argument is only borrowed, so write `s`
+  --> tests/fail/from_rust/reference_argument.dream:13:25
+   |
+13 |     Out.println("{total(&s)}")
+   |                         ^
+   = try: Out.println("{total(s)}")
+
+1 error; `dream explain E0022` tells more

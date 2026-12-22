@@ -1,0 +1,6 @@
+fn main() {
+    let first = match "a b".split(' ') {
+        [a, ..] => a
+        _ => ""
+    }
+}

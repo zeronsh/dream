@@ -1,0 +1,9 @@
+fn largest<T>(xs: [T]) -> usize {
+    var best = 0
+    for i in 0..xs.len {
+        if xs[i] > xs[best] { best = i }
+    }
+    best
+}
+
+fn main() {}

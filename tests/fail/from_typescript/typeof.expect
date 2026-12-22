@@ -1,0 +1,7 @@
+error[E0026]: types are only known to the compiler: there is nothing to ask while the program runs
+ --> tests/fail/from_typescript/typeof.dream:2:13
+  |
+2 |     let t = typeof 3
+  |             ^^^^^^
+
+1 error; `dream explain E0026` tells more

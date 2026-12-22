@@ -1,0 +1,10 @@
+error[E0500]: `names` was moved and can no longer be used
+ --> tests/fail/codes/E0500.dream:8:18
+  |
+7 |     consume(move names)
+  |                  ----- `names` moved here
+8 |     consume(move names)
+  |                  ^^^^^
+  = pass `names` without `move` if the callee only reads it, or use `names.clone()` for a second copy
+
+1 error; `dream explain E0500` tells more

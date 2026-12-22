@@ -1,0 +1,5 @@
+fn first(xs: [u32]) -> u32 {
+    xs.first()?
+}
+
+fn main() {}

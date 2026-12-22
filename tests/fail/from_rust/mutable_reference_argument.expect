@@ -1,0 +1,8 @@
+error[E0022]: there is no `&mut`: write `mut count` to let the call change it
+ --> tests/fail/from_rust/mutable_reference_argument.dream:7:9
+  |
+7 |     add(&mut count, 1)
+  |         ^^^^
+  = try: add(mut count, 1)
+
+1 error; `dream explain E0022` tells more

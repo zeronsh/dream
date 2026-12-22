@@ -1,0 +1,7 @@
+error[E0311]: this macro accepts nothing
+ --> tests/fail/codes/E0311.dream:8:14
+  |
+8 |     never! { 1 }
+  |              ^
+
+1 error; `dream explain E0311` tells more

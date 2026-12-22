@@ -1,0 +1,7 @@
+error[E0242]: `[value; n]` copies its value, but `String` is not copyable
+ --> tests/fail/codes/E0242.dream:5:17
+  |
+5 |     let names = [name; 3]
+  |                 ^^^^^^^^^
+
+1 error; `dream explain E0242` tells more

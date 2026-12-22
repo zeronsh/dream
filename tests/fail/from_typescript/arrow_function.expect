@@ -1,0 +1,8 @@
+error[E0026]: a closure is written `|x| ..`
+ --> tests/fail/from_typescript/arrow_function.dream:2:22
+  |
+2 |     let double = (x) => x * 2
+  |                      ^^
+  = try: let double = |x| x * 2
+
+1 error; `dream explain E0026` tells more

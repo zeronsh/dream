@@ -1,0 +1,7 @@
+error[E0101]: there is no module `maths`
+ --> tests/fail/codes/E0101.dream:1:5
+  |
+1 | use maths
+  |     ^^^^^
+
+1 error; `dream explain E0101` tells more

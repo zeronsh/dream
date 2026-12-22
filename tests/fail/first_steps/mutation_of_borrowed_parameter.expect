@@ -1,0 +1,9 @@
+error[E0507]: `xs` cannot be changed
+ --> tests/fail/first_steps/mutation_of_borrowed_parameter.dream:2:5
+  |
+1 | fn reset(xs: Vec<u32>) {
+  |          -- a plain parameter is read-only; declare it `mut xs`
+2 |     xs.clear()
+  |     ^^
+
+1 error; `dream explain E0507` tells more

@@ -1,0 +1,8 @@
+error[E0503]: `n` is passed as `mut` while the same call also gets `n`
+ --> tests/fail/codes/E0503.dream:8:18
+  |
+8 |     move_one(mut n, mut n)
+  |                  ^      - changed by the same call here
+  = copy what the call needs from `n` into a `let` first, or pass separate fields
+
+1 error; `dream explain E0503` tells more

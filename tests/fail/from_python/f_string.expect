@@ -1,0 +1,8 @@
+error[E0029]: every string may contain values like `{x}`: leave out the `f`
+ --> tests/fail/from_python/f_string.dream:5:17
+  |
+5 |     Out.println(f"n = {n}")
+  |                 ^
+  = try: Out.println("n = {n}")
+
+1 error; `dream explain E0029` tells more

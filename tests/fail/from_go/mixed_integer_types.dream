@@ -1,0 +1,5 @@
+fn area(w: u32, h: u64) -> u64 {
+    w * h
+}
+
+fn main() {}

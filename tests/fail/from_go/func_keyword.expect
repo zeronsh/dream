@@ -1,0 +1,8 @@
+error[E0026]: a function starts with `fn`
+ --> tests/fail/from_go/func_keyword.dream:1:1
+  |
+1 | func add(a: i32, b: i32) -> i32 {
+  | ^^^^
+  = try: fn add(a: i32, b: i32) -> i32 {
+
+1 error; `dream explain E0026` tells more

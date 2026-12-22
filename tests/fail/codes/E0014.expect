@@ -1,0 +1,7 @@
+error[E0014]: `u33` is not an integer type; suffixes are `i32`, `u8` and so on
+ --> tests/fail/codes/E0014.dream:2:13
+  |
+2 |     let x = 1u33
+  |             ^^^^
+
+1 error; `dream explain E0014` tells more

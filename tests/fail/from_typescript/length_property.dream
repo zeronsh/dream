@@ -1,0 +1,5 @@
+fn size(xs: [u32]) -> usize {
+    xs.length
+}
+
+fn main() {}

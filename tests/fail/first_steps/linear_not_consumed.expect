@@ -1,0 +1,8 @@
+error[E0508]: `f` is linear and is not consumed on every path
+  --> tests/fail/first_steps/linear_not_consumed.dream:10:9
+   |
+10 |     let f = open()
+   |         ^
+   = consume `f` on this path too, or right after creating it write `defer` with the call that consumes it
+
+1 error; `dream explain E0508` tells more

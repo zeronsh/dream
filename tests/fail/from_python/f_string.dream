@@ -1,0 +1,6 @@
+fn main()
+    needs Out
+{
+    let n = 3
+    Out.println(f"n = {n}")
+}

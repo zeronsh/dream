@@ -1,0 +1,9 @@
+struct Bad {}
+
+fn work()
+    fails Bad
+{
+    raise Bad
+}
+
+fn main() {}

@@ -1,0 +1,15 @@
+error[E0026]: `or` is written `||`
+ --> tests/fail/from_python/is_none.dream:2:15
+  |
+2 |     x is None or x is not None
+  |               ^^
+  = try: x is None || x is not None
+
+error[E0026]: the opposite of `is` is written `!(x is None)`
+ --> tests/fail/from_python/is_none.dream:2:23
+  |
+2 |     x is None or x is not None
+  |                       ^^^
+  = try: x is None or !(x is None)
+
+2 errors; `dream explain E0026` tells more

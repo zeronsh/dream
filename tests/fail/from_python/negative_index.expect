@@ -1,0 +1,8 @@
+error[E0222]: an index is counted from the start, so it cannot be negative
+ --> tests/fail/from_python/negative_index.dream:2:8
+  |
+2 |     xs[-1]
+  |        ^^
+  = counted from the end: `xs[xs.len - 1]`, or `.last()` for the last element as an `Option`
+
+1 error; `dream explain E0222` tells more

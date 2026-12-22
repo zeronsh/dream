@@ -1,0 +1,9 @@
+fn consume(move names: Vec<str>) {}
+
+fn main()
+    needs Alloc
+{
+    let names: Vec<str> = ["ann"]
+    consume(move names)
+    consume(move names)
+}

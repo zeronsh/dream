@@ -1,0 +1,7 @@
+error[E0024]: a call gives one result; a failure is handled at the call: `let n = f() catch { .. }`, or `f()?` to pass it on
+  --> tests/fail/from_go/two_results.dream:11:10
+   |
+11 |     let n, err = load(true)
+   |          ^
+
+1 error; `dream explain E0024` tells more

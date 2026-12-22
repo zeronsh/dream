@@ -1,0 +1,8 @@
+error[E0200]: expected `Option<u32>`, found `u32`
+ --> tests/fail/from_typescript/value_as_optional.dream:2:21
+  |
+2 |     if xs.len > 0 { xs[0] } else { None }
+  |                     ^^^^^
+  = wrap the value in `Some(..)`
+
+1 error; `dream explain E0200` tells more

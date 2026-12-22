@@ -1,0 +1,7 @@
+error[E0200]: expected an integer, found `str`
+ --> tests/fail/first_steps/branches_disagree.dream:2:34
+  |
+2 |     let x = if true { 1 } else { "one" }
+  |                                  ^^^^^
+
+1 error; `dream explain E0200` tells more

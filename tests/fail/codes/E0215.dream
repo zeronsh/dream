@@ -1,0 +1,5 @@
+fn first<T>(x: T) -> T.Item {
+    panic("empty")
+}
+
+fn main() {}

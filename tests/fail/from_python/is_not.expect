@@ -1,0 +1,8 @@
+error[E0026]: the opposite of `is` is written `!(x is None)`
+ --> tests/fail/from_python/is_not.dream:2:10
+  |
+2 |     x is not None
+  |          ^^^
+  = try: !(x is None)
+
+1 error; `dream explain E0026` tells more

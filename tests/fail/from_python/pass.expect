@@ -1,0 +1,8 @@
+error[E0111]: there is no `pass` in scope
+ --> tests/fail/from_python/pass.dream:2:5
+  |
+2 |     pass
+  |     ^^^^
+  = an empty block `{ }` does nothing
+
+1 error; `dream explain E0111` tells more

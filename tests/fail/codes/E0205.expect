@@ -1,0 +1,8 @@
+error[E0205]: parameter `n` is `mut`: write `mut n`
+ --> tests/fail/codes/E0205.dream:7:12
+  |
+7 |     double(n)
+  |            ^
+  = try: double(mut n)
+
+1 error; `dream explain E0205` tells more

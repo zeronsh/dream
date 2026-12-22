@@ -1,0 +1,8 @@
+error[E0705]: cannot prove that this `decreases` on every iteration
+ --> tests/fail/codes/E0705.dream:4:19
+  |
+4 |         decreases i
+  |                   ^
+  = it is false whenever this point is reached
+
+1 error; `dream explain E0705` tells more

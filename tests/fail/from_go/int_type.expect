@@ -1,0 +1,9 @@
+error[E0110]: there is no type `int` in scope
+ --> tests/fail/from_go/int_type.dream:1:12
+  |
+1 | fn half(n: int) -> int {
+  |            ^^^
+  = integers are written with their size, for example `i64` or `usize`
+  = it is used once more in this file
+
+1 error; `dream explain E0110` tells more

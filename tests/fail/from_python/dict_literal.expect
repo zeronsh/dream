@@ -1,0 +1,7 @@
+error[E0026]: there are no map literals: start with `Map.new()` and `insert` each pair
+ --> tests/fail/from_python/dict_literal.dream:2:22
+  |
+2 |     let ages = {"ann": 30, "bob": 40}
+  |                      ^
+
+1 error; `dream explain E0026` tells more

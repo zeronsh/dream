@@ -1,0 +1,9 @@
+service Log {
+    fn warn(msg: str)
+}
+
+struct Quiet {}
+
+fn main() {
+    provide Log = Quiet {}
+}

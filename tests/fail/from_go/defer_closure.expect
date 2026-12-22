@@ -1,0 +1,7 @@
+error[E0026]: a function without a name is a closure: `|| { .. }`
+ --> tests/fail/from_go/defer_closure.dream:4:11
+  |
+4 |     defer fn() { Out.println("bye") }()
+  |           ^^
+
+1 error; `dream explain E0026` tells more

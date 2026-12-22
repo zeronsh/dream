@@ -1,0 +1,10 @@
+struct Point {
+    x: i32
+    height: i32
+}
+
+fn tall(p: Point) -> i32 {
+    p.hieght
+}
+
+fn main() {}

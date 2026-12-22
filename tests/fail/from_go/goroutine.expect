@@ -1,0 +1,8 @@
+error[E0026]: a task is started with `Io.spawn(move { .. })`
+ --> tests/fail/from_go/goroutine.dream:4:5
+  |
+4 |     go work()
+  |     ^^
+  = try: Io.spawn(move { work() })
+
+1 error; `dream explain E0026` tells more

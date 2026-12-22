@@ -1,0 +1,8 @@
+error[E0314]: `Speed` cannot be derived: there is no `derive_speed` in scope
+ --> tests/fail/codes/E0314.dream:1:9
+  |
+1 | @derive(Speed)
+  |         ^^^^^
+  = a derive is a function `comptime fn derive_speed(t: Type) -> Code`, found in scope or next to the trait
+
+1 error; `dream explain E0314` tells more

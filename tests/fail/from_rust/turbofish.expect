@@ -1,0 +1,8 @@
+error[E0023]: type arguments follow the name directly
+ --> tests/fail/from_rust/turbofish.dream:2:18
+  |
+2 |     let n = parse::<u32>("4")
+  |                  ^^
+  = try: let n = parse<u32>("4")
+
+1 error; `dream explain E0023` tells more

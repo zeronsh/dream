@@ -1,0 +1,8 @@
+error[E0026]: a function starts with `fn`
+ --> tests/fail/codes/E0026.dream:1:1
+  |
+1 | func main() {}
+  | ^^^^
+  = try: fn main() {}
+
+1 error; `dream explain E0026` tells more

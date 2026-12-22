@@ -1,0 +1,10 @@
+enum Shape {
+    Circle(u32)
+    Square(u32)
+}
+
+fn main() {
+    let n = match Circle(1) {
+        Circle(r) | Square(_) => r
+    }
+}

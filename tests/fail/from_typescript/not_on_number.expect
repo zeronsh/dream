@@ -1,0 +1,8 @@
+error[E0207]: `!` needs a `bool`, found `u32`
+ --> tests/fail/from_typescript/not_on_number.dream:2:5
+  |
+2 |     !n
+  |     ^^
+  = use `~` to invert bits
+
+1 error; `dream explain E0207` tells more

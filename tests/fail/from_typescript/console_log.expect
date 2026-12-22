@@ -1,0 +1,8 @@
+error[E0111]: there is no `console` in scope
+ --> tests/fail/from_typescript/console_log.dream:2:5
+  |
+2 |     console.log("hi")
+  |     ^^^^^^^
+  = text is written with the service `Out`: `Out.println(..)`
+
+1 error; `dream explain E0111` tells more

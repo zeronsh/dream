@@ -1,0 +1,7 @@
+error[E0029]: a string starts and ends with one `"`, also when it spans lines
+ --> tests/fail/from_python/triple_quoted_string.dream:4:17
+  |
+4 |     Out.println("""
+  |                 ^^^
+
+1 error; `dream explain E0029` tells more

@@ -1,0 +1,8 @@
+error[E0024]: a name is introduced with `let count = ..`, or with `var` if its value changes
+ --> tests/fail/codes/E0024.dream:2:11
+  |
+2 |     count := 1
+  |           ^^
+  = try: let count = 1
+
+1 error; `dream explain E0024` tells more

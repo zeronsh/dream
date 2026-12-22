@@ -1,0 +1,7 @@
+error[E0208]: this expression cannot be assigned to
+ --> tests/fail/codes/E0208.dream:2:5
+  |
+2 |     1 = 2
+  |     ^
+
+1 error; `dream explain E0208` tells more

@@ -1,0 +1,8 @@
+error[E0026]: what to use instead of a missing value is written `else { 80 }`
+ --> tests/fail/from_typescript/nullish_coalescing.dream:2:7
+  |
+2 |     p ?? 80
+  |       ^^
+  = try: p else { 80 }
+
+1 error; `dream explain E0026` tells more

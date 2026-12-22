@@ -1,0 +1,8 @@
+error[E0225]: a trait cannot declare constants
+ --> tests/fail/codes/E0225.dream:2:5
+  |
+2 |     const SIDES: u32 = 4
+  |     ^^^^^^^^^^^^^^^^^^^^
+  = declare a function instead: `fn sides() -> ..`
+
+1 error; `dream explain E0225` tells more

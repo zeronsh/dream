@@ -1,0 +1,8 @@
+error[E0250]: not every case is handled: `Green` is missing
+ --> tests/fail/codes/E0250.dream:7:11
+  |
+7 |     match l {
+  |           ^
+  = add an arm for it, or `_ => ..` for everything else
+
+1 error; `dream explain E0250` tells more

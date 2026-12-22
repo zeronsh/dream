@@ -1,0 +1,8 @@
+error[E0012]: comparisons cannot be chained: join two of them with `&&`
+ --> tests/fail/from_python/chained_comparison.dream:2:11
+  |
+2 |     0 < x < 10
+  |           ^
+  = try: 0 < x && x < 10
+
+1 error; `dream explain E0012` tells more

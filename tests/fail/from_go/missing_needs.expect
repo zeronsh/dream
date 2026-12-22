@@ -1,0 +1,9 @@
+error[E0300]: `println` needs the service `Out`, which is not available here
+ --> tests/fail/from_go/missing_needs.dream:2:9
+  |
+1 | fn log(msg: str) {
+  |    --- add `needs Out` to this function, or `provide Out = ..` before the call
+2 |     Out.println(msg)
+  |         ^^^^^^^
+
+1 error; `dream explain E0300` tells more

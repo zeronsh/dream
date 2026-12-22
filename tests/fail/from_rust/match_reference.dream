@@ -1,0 +1,9 @@
+fn main()
+    needs Out
+{
+    let x = 3
+    match &x {
+        3 => Out.println("three")
+        _ => Out.println("other")
+    }
+}

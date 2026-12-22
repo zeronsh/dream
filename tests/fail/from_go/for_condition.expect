@@ -1,0 +1,8 @@
+error[E0028]: a loop with a condition is a `while`
+ --> tests/fail/from_go/for_condition.dream:3:9
+  |
+3 |     for n < 10 {
+  |         ^^^^^^
+  = try: while n < 10 {
+
+1 error; `dream explain E0028` tells more

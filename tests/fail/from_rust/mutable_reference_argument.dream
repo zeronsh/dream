@@ -1,0 +1,8 @@
+fn add(mut count: u64, n: u64) {
+    count += n
+}
+
+fn main() {
+    var count = 0u64
+    add(&mut count, 1)
+}

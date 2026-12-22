@@ -1,0 +1,8 @@
+error[E0200]: expected `bool`, found an integer
+ --> tests/fail/from_python/while_else_truthy.dream:3:11
+  |
+3 |     while n {
+  |           ^
+  = only `bool` is true or false: write the test, for example `n != 0`
+
+1 error; `dream explain E0200` tells more

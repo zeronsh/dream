@@ -1,0 +1,9 @@
+fn load()
+    needs Out
+    -> u32
+{
+    Out.println("loading")
+    1
+}
+
+fn main() {}

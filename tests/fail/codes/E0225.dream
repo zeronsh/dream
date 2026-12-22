@@ -1,0 +1,5 @@
+trait Shape {
+    const SIDES: u32 = 4
+}
+
+fn main() {}

@@ -1,0 +1,8 @@
+error[E0303]: this call can fail with `Bad`, which is not handled
+  --> tests/fail/from_go/unhandled_fails.dream:13:13
+   |
+13 |     let n = load(true)
+   |             ^^^^^^^^^^
+   = add `?` to pass the error on, or handle it with `catch { .. }` or `else { .. }`
+
+1 error; `dream explain E0303` tells more

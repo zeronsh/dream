@@ -1,0 +1,9 @@
+error[E0301]: this can fail with `Empty`, which the function does not declare
+ --> tests/fail/codes/E0301.dream:4:22
+  |
+3 | fn first(xs: [u32]) -> u32 {
+  |    ----- add `fails Empty` to this function
+4 |     if xs.len == 0 { fail Empty }
+  |                      ^^^^^^^^^^
+
+1 error; `dream explain E0301` tells more

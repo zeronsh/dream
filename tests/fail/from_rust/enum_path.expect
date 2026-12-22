@@ -1,0 +1,8 @@
+error[E0023]: the parts of a path are joined with a dot: `Color.Red`
+ --> tests/fail/from_rust/enum_path.dream:7:18
+  |
+7 |     let c = Color::Red
+  |                  ^^
+  = try: let c = Color.Red
+
+1 error; `dream explain E0023` tells more

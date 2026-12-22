@@ -1,0 +1,9 @@
+error[E0505]: this stores a view from `name` in `names`, which the caller keeps
+ --> tests/fail/codes/E0505.dream:4:5
+  |
+4 |     names.push(name)
+  |     ^^^^^^^^^^^^^^^^
+  = the caller cannot see from the signature that the two are connected
+  = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+1 error; `dream explain E0505` tells more

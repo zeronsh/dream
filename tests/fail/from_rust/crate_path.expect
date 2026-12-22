@@ -1,0 +1,15 @@
+error[E0023]: there is no `crate`: modules are named by their path from the folder of the main file
+ --> tests/fail/from_rust/crate_path.dream:1:5
+  |
+1 | use crate::util::helper
+  |     ^^^^^^^
+  = try: use util::helper
+
+error[E0023]: the parts of a path are joined with a dot: `util.helper`
+ --> tests/fail/from_rust/crate_path.dream:1:16
+  |
+1 | use crate::util::helper
+  |                ^^
+  = try: use crate::util.helper
+
+2 errors; `dream explain E0023` tells more

@@ -1,0 +1,5 @@
+struct Button {
+    on_click: fn()
+}
+
+fn main() {}

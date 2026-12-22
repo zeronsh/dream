@@ -1,0 +1,7 @@
+struct Bad {}
+
+fn load() fails Bad -> u32 {
+    fail Bad
+}
+
+fn main() {}

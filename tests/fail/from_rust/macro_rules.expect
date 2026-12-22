@@ -1,0 +1,7 @@
+error[E0026]: a macro is a function over tokens: `macro name(input: Tokens) -> Code { .. }`
+ --> tests/fail/from_rust/macro_rules.dream:1:1
+  |
+1 | macro_rules! square {
+  | ^^^^^^^^^^^
+
+1 error; `dream explain E0026` tells more

@@ -1,0 +1,7 @@
+error[E0229]: `self` must be the first parameter
+ --> tests/fail/codes/E0229.dream:4:20
+  |
+4 |     fn add(n: u32, self) {}
+  |                    ^^^^
+
+1 error; `dream explain E0229` tells more

@@ -1,0 +1,8 @@
+error[E0025]: type arguments are written in `< >`
+ --> tests/fail/from_python/list_type.dream:1:16
+  |
+1 | fn sum(xs: list[int]) -> int {
+  |                ^^^^^
+  = try: fn sum(xs: list<int>) -> int {
+
+1 error; `dream explain E0025` tells more

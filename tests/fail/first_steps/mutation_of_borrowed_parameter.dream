@@ -1,0 +1,5 @@
+fn reset(xs: Vec<u32>) {
+    xs.clear()
+}
+
+fn main() {}

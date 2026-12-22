@@ -1,0 +1,8 @@
+error[E0028]: an arm is written `pattern => value`
+ --> tests/fail/first_steps/match_arm_colon.dream:3:10
+  |
+3 |         3: {}
+  |          ^
+  = try: 3 => {}
+
+1 error; `dream explain E0028` tells more

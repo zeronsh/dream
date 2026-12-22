@@ -1,0 +1,7 @@
+error[E0111]: there is no `limit` in scope
+ --> tests/fail/codes/E0111.dream:2:13
+  |
+2 |     let n = limit + 1
+  |             ^^^^^
+
+1 error; `dream explain E0111` tells more

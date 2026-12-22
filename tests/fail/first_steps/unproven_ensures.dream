@@ -1,0 +1,13 @@
+fn next(n: u32) -> u32
+    ensures result > n
+{
+    n + 1
+}
+
+fn clamp(n: u32) -> u32
+    ensures result < 10
+{
+    n
+}
+
+fn main() {}

@@ -1,0 +1,8 @@
+error[E0022]: there is no `&`: a plain argument is only borrowed, so write `x`
+ --> tests/fail/from_rust/match_reference.dream:5:11
+  |
+5 |     match &x {
+  |           ^
+  = try: match x {
+
+1 error; `dream explain E0022` tells more

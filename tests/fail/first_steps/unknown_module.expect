@@ -1,0 +1,7 @@
+error[E0101]: there is no module `maths`
+ --> tests/fail/first_steps/unknown_module.dream:1:5
+  |
+1 | use maths.trig
+  |     ^^^^^
+
+1 error; `dream explain E0101` tells more

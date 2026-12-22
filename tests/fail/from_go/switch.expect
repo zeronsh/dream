@@ -1,0 +1,8 @@
+error[E0026]: a choice between patterns is written `match value { pattern => result }`
+ --> tests/fail/from_go/switch.dream:3:5
+  |
+3 |     switch x {
+  |     ^^^^^^
+  = try: match x {
+
+1 error; `dream explain E0026` tells more

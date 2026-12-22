@@ -1,0 +1,6 @@
+fn main()
+    needs Out
+{
+    let n = [1, 2, 3].iter().map(x => x * 2).count()
+    Out.println("{n}")
+}

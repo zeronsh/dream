@@ -1,0 +1,7 @@
+error[E0020]: empty `{}` in a string; name a value, or write `\{\}` for the characters
+ --> tests/fail/codes/E0020.dream:4:17
+  |
+4 |     Out.println("{}")
+  |                 ^^
+
+1 error; `dream explain E0020` tells more

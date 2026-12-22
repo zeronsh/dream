@@ -1,0 +1,8 @@
+error[E0026]: an attribute is written `@derive(Debug)`
+ --> tests/fail/from_rust/attribute.dream:1:1
+  |
+1 | #[derive(Debug)]
+  | ^^^^^^^^^^^^^^^^
+  = try: @derive(Debug)
+
+1 error; `dream explain E0026` tells more

@@ -1,0 +1,8 @@
+error[E0304]: `?` on an `Option` returns `None`, but this function does not return an `Option`
+ --> tests/fail/first_steps/question_mark_on_option.dream:2:5
+  |
+2 |     xs.first()?
+  |     ^^^^^^^^^^^
+  = handle the missing value with `else { .. }`
+
+1 error; `dream explain E0304` tells more

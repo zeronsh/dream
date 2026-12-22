@@ -1,0 +1,6 @@
+fn evens() -> [u32] {
+    let xs = [2u32, 4, 6]
+    xs[..]
+}
+
+fn main() {}

@@ -1,0 +1,15 @@
+struct Bad {}
+
+fn load(ok: bool) -> u32
+    fails Bad
+{
+    if !ok { fail Bad }
+    1
+}
+
+fn main()
+    needs Out
+{
+    let n = load(true)
+    Out.println("{n}")
+}

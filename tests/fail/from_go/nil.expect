@@ -1,0 +1,9 @@
+error[E0111]: there is no `nil` in scope
+ --> tests/fail/from_go/nil.dream:2:5
+  |
+2 |     nil
+  |     ^^^
+  = a value that may be missing is an `Option`, and `None` when it is
+  = try: None
+
+1 error; `dream explain E0111` tells more

@@ -1,0 +1,7 @@
+error[E0202]: missing field `y` of `Point`
+ --> tests/fail/first_steps/missing_field.dream:7:13
+  |
+7 |     let p = Point { x: 1 }
+  |             ^^^^^
+
+1 error; `dream explain E0202` tells more

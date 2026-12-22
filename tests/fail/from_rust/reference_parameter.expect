@@ -1,0 +1,8 @@
+error[E0022]: there is no `&`: a plain parameter is only borrowed, so write `xs: [u32]`
+ --> tests/fail/from_rust/reference_parameter.dream:1:14
+  |
+1 | fn total(xs: &[u32]) -> u32 {
+  |              ^
+  = try: fn total(xs: [u32]) -> u32 {
+
+1 error; `dream explain E0022` tells more

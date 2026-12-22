@@ -1,0 +1,8 @@
+error[E0207]: `/` needs operands of the same type, found `f64` and `u32`
+ --> tests/fail/from_typescript/float_and_integer.dream:2:5
+  |
+2 |     total / n
+  |     ^^^^^^^^^
+  = convert one side explicitly with `as`
+
+1 error; `dream explain E0207` tells more

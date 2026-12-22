@@ -1,0 +1,6 @@
+law subtraction_commutes {
+    any a: i32, b: i32
+    a -% b == b -% a
+}
+
+fn main() {}

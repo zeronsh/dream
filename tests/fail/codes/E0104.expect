@@ -1,0 +1,7 @@
+error[E0104]: there is no attribute `@fast`
+ --> tests/fail/codes/E0104.dream:1:2
+  |
+1 | @fast
+  |  ^^^^
+
+1 error; `dream explain E0104` tells more

@@ -1,0 +1,7 @@
+fn check(n: u32) {
+    assume n < 10
+}
+
+fn main() {
+    check(3)
+}

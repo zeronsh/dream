@@ -1,0 +1,9 @@
+struct User {
+    name: str
+}
+
+fn name(u: User?) -> str? {
+    u?.name
+}
+
+fn main() {}

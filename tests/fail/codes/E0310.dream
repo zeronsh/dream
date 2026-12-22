@@ -1,0 +1,7 @@
+macro forever(input: Tokens) -> Code {
+    loop {}
+}
+
+fn main() {
+    forever! {}
+}

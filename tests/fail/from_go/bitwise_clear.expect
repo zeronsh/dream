@@ -1,0 +1,8 @@
+error[E0026]: bits are cleared with `a & ~b`
+ --> tests/fail/from_go/bitwise_clear.dream:2:15
+  |
+2 |     let a = 6 &^ 2
+  |               ^^
+  = try: let a = 6 & ~2
+
+1 error; `dream explain E0026` tells more

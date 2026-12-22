@@ -1,0 +1,8 @@
+error[E0026]: a closure is written `|x| x * 2`
+ --> tests/fail/from_python/lambda.dream:2:18
+  |
+2 |     let double = lambda x: x * 2
+  |                  ^^^^^^
+  = try: let double = |x| x * 2
+
+1 error; `dream explain E0026` tells more

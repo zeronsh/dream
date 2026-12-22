@@ -1,0 +1,7 @@
+error[E0214]: `Self` is only available inside a trait or an impl
+ --> tests/fail/codes/E0214.dream:1:13
+  |
+1 | fn new() -> Self {}
+  |             ^^^^
+
+1 error; `dream explain E0214` tells more

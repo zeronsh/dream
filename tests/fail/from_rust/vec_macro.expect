@@ -1,0 +1,8 @@
+error[E0027]: a list is written `[1, 2, 3]`, with the type `Vec<T>` where it is needed
+ --> tests/fail/from_rust/vec_macro.dream:2:14
+  |
+2 |     let xs = vec![1, 2, 3]
+  |              ^^^^
+  = try: let xs = [1, 2, 3]
+
+1 error; `dream explain E0027` tells more

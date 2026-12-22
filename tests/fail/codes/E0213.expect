@@ -1,0 +1,7 @@
+error[E0213]: `String` is not a service
+ --> tests/fail/codes/E0213.dream:2:11
+  |
+2 |     needs String
+  |           ^^^^^^
+
+1 error; `dream explain E0213` tells more

@@ -1,0 +1,5 @@
+fn is_digit(c: u8) -> bool {
+    48 <= c <= 57
+}
+
+fn main() {}

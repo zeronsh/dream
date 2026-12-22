@@ -1,0 +1,4 @@
+fn main() {
+    with open("a") as f {
+    }
+}

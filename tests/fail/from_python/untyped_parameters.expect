@@ -1,0 +1,13 @@
+error[E0025]: the type of `a` is missing: write `a: Type`
+ --> tests/fail/from_python/untyped_parameters.dream:1:8
+  |
+1 | fn add(a, b) {
+  |        ^
+
+error[E0025]: the type of `b` is missing: write `b: Type`
+ --> tests/fail/from_python/untyped_parameters.dream:1:11
+  |
+1 | fn add(a, b) {
+  |           ^
+
+2 errors; `dream explain E0025` tells more

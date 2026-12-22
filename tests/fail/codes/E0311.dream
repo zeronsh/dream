@@ -1,0 +1,9 @@
+macro never(input: Tokens) -> Code
+    fails MacroError
+{
+    fail MacroError { msg: "this macro accepts nothing", span: input.span }
+}
+
+fn main() {
+    never! { 1 }
+}

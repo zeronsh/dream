@@ -1,0 +1,8 @@
+error[E0028]: there is no `try` block: an error is handled at the call that can fail
+ --> tests/fail/from_typescript/try_catch.dream:2:5
+  |
+2 |     try {
+  |     ^^^
+  = `f() catch { Bad => .. }` handles it, `f() else { .. }` ignores it, `f()?` passes it on
+
+1 error; `dream explain E0028` tells more

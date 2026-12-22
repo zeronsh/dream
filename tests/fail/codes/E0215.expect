@@ -1,0 +1,8 @@
+error[E0215]: `T` has no associated type `Item`
+ --> tests/fail/codes/E0215.dream:1:24
+  |
+1 | fn first<T>(x: T) -> T.Item {
+  |                        ^^^^
+  = add a trait bound which declares it
+
+1 error; `dream explain E0215` tells more

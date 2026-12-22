@@ -1,0 +1,8 @@
+error[E0212]: a borrowed callback cannot be stored in a field
+ --> tests/fail/codes/E0212.dream:2:15
+  |
+2 |     on_click: fn()
+  |               ^^^^
+  = write `move fn(..)` for an owned callback
+
+1 error; `dream explain E0212` tells more

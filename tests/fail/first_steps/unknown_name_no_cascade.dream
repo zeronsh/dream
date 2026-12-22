@@ -1,0 +1,7 @@
+fn main()
+    needs Out
+{
+    let total = cuont + 1
+    let half = total / 2
+    Out.println("{half}")
+}

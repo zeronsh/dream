@@ -1,0 +1,8 @@
+error[E0026]: `and` is written `&&`
+ --> tests/fail/from_python/and_or.dream:2:7
+  |
+2 |     a and b
+  |       ^^^
+  = try: a && b
+
+1 error; `dream explain E0026` tells more

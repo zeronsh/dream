@@ -1,0 +1,5 @@
+fn total(xs: &[u32]) -> usize {
+    xs.len
+}
+
+fn main() {}

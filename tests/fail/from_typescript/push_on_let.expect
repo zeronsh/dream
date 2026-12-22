@@ -1,0 +1,9 @@
+error[E0507]: `xs` cannot be changed
+ --> tests/fail/from_typescript/push_on_let.dream:5:5
+  |
+4 |     let xs: Vec<u32> = []
+  |         -- declared with `let`; write `var xs` to make it mutable
+5 |     xs.push(1)
+  |     ^^
+
+1 error; `dream explain E0507` tells more

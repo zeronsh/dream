@@ -1,0 +1,6 @@
+fn helper() {
+    if true {
+        let x = 1
+
+fn main() {
+}

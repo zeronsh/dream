@@ -1,0 +1,12 @@
+error[E0700]: cannot prove what `get` requires
+ --> tests/fail/first_steps/unproven_requires.dream:8:5
+  |
+2 |     requires i < xs.len
+  |              ---------- required here
+...
+8 |     get(xs, k)
+  |     ^^^^^^^^^^
+  = missing: `k < xs.len`
+  = not excluded: xs.len = 0, k = 0
+
+1 error; `dream explain E0700` tells more

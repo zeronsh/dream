@@ -1,0 +1,8 @@
+error[E0028]: a counting loop runs over a range: `for i in 0..10 { .. }`
+ --> tests/fail/from_go/three_part_for.dream:2:9
+  |
+2 |     for i := 0; i < 10; i++ {
+  |         ^^^^^^^^^^^^^^^^^^^
+  = `while` is for every other condition
+
+1 error; `dream explain E0028` tells more

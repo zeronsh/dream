@@ -1,0 +1,15 @@
+trait Area {
+    fn area(self) -> u32
+}
+
+struct Square {}
+
+impl Area for Square {
+    fn area(self) -> u32 { 1 }
+}
+
+impl Area for Square {
+    fn area(self) -> u32 { 2 }
+}
+
+fn main() {}

@@ -1,0 +1,8 @@
+error[E0026]: there is no `await`: a call that waits looks like any other call
+ --> tests/fail/from_typescript/await.dream:4:13
+  |
+4 |     let x = await load()
+  |             ^^^^^
+  = try: let x = load()
+
+1 error; `dream explain E0026` tells more

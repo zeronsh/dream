@@ -1,0 +1,8 @@
+error[E0025]: a `:` goes between a parameter and its type
+ --> tests/fail/from_go/type_after_name.dream:1:10
+  |
+1 | fn add(a int, b int) -> i32 {
+  |          ^^^
+  = try: fn add(a: int, b int) -> i32 {
+
+1 error; `dream explain E0025` tells more

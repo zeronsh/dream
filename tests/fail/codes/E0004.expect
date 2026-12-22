@@ -1,0 +1,7 @@
+error[E0004]: there is no such escape: write `\\` for a backslash
+ --> tests/fail/codes/E0004.dream:1:19
+  |
+1 | const TAB: str = "\q"
+  |                   ^^
+
+1 error; `dream explain E0004` tells more

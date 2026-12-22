@@ -1,0 +1,8 @@
+fn main()
+    needs Out
+{
+    let xs = [1, 2, 3]
+    if let Some(x) = xs.first() {
+        Out.println("{x}")
+    }
+}

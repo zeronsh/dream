@@ -1,0 +1,7 @@
+error[E0302]: an error cannot leave a `defer`; handle it with `catch` or `else`
+  --> tests/fail/codes/E0302.dream:12:11
+   |
+12 |     defer close()?
+   |           ^^^^^^^^
+
+1 error; `dream explain E0302` tells more

@@ -1,0 +1,8 @@
+error[E0111]: there is no `nam` in scope
+ --> tests/fail/from_typescript/dollar_interpolation.dream:5:26
+  |
+5 |     Out.println("hello ${nam}")
+  |                          ^^^ did you mean `name`?
+  = try: Out.println("hello ${name}")
+
+1 error; `dream explain E0111` tells more

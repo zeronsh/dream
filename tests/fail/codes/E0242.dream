@@ -1,0 +1,6 @@
+fn main()
+    needs Alloc
+{
+    let name: String = "ann"
+    let names = [name; 3]
+}

@@ -1,0 +1,8 @@
+error[E0018]: assignment is not allowed in a condition
+ --> tests/fail/first_steps/assignment_in_condition.dream:3:10
+  |
+3 |     if x = 2 { }
+  |          ^
+  = write `==` to compare
+
+1 error; `dream explain E0018` tells more

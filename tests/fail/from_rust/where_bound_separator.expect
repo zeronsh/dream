@@ -1,0 +1,8 @@
+error[E0025]: nothing follows this comma
+ --> tests/fail/from_rust/where_bound_separator.dream:3:15
+  |
+3 |     T: Display,
+  |               ^
+  = try: T: Display
+
+1 error; `dream explain E0025` tells more

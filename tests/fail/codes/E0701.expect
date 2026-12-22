@@ -1,0 +1,10 @@
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/codes/E0701.dream:2:13
+  |
+2 |     ensures result > n
+  |             ^^^^^^^^^^
+3 | {
+  | - of the value returned here
+  = it is false whenever this point is reached
+
+1 error; `dream explain E0701` tells more

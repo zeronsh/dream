@@ -1,0 +1,8 @@
+fn main() {
+    try {
+        work()
+    } catch (e) {
+    }
+}
+
+fn work() {}

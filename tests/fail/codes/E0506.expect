@@ -1,0 +1,10 @@
+error[E0506]: `user.name` is only borrowed here, so its `String` cannot be moved out
+ --> tests/fail/codes/E0506.dream:6:5
+  |
+5 | fn name_of(user: User) -> String {
+  |            ---- borrowed from the caller
+6 |     user.name
+  |     ^^^^^^^^^
+  = copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`
+
+1 error; `dream explain E0506` tells more

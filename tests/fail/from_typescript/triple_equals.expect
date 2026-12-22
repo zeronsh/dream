@@ -1,0 +1,8 @@
+error[E0026]: values are compared with `==`
+ --> tests/fail/from_typescript/triple_equals.dream:2:7
+  |
+2 |     a === b
+  |       ^^^
+  = try: a == b
+
+1 error; `dream explain E0026` tells more

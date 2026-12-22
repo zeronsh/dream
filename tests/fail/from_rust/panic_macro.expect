@@ -1,0 +1,8 @@
+error[E0027]: a program is stopped with `panic("..")`
+ --> tests/fail/from_rust/panic_macro.dream:2:5
+  |
+2 |     panic!("no")
+  |     ^^^^^^
+  = try: panic("no")
+
+1 error; `dream explain E0027` tells more

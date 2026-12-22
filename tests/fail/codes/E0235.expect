@@ -1,0 +1,7 @@
+error[E0235]: `Pet` requires `Named`, which `Dog` does not implement
+  --> tests/fail/codes/E0235.dream:11:6
+   |
+11 | impl Pet for Dog {
+   |      ^^^^^^^^^^^
+
+1 error; `dream explain E0235` tells more

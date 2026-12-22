@@ -1,0 +1,8 @@
+error[E0026]: there is no `new`: write `Point { x: 1 }` to build a struct, `Point(1)` to call its function `new`
+ --> tests/fail/from_typescript/new_object.dream:6:13
+  |
+6 |     let p = new Point(1)
+  |             ^^^
+  = try: let p = Point(1)
+
+1 error; `dream explain E0026` tells more

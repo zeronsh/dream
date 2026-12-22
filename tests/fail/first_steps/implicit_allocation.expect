@@ -1,0 +1,9 @@
+error[E0300]: a `Vec` with elements allocates, which needs the service `Alloc`
+ --> tests/fail/first_steps/implicit_allocation.dream:2:5
+  |
+1 | fn numbers() -> Vec<u32> {
+  |    ------- add `needs Alloc` to this function, or `provide Alloc = ..` before the call
+2 |     [1, 2, 3]
+  |     ^^^^^^^^^
+
+1 error; `dream explain E0300` tells more

@@ -1,0 +1,3 @@
+fn fill<const NAME: str>() {}
+
+fn main() {}

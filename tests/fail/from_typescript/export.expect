@@ -1,0 +1,8 @@
+error[E0026]: what other modules may use is marked `pub`
+ --> tests/fail/from_typescript/export.dream:1:1
+  |
+1 | export fn helper() {}
+  | ^^^^^^
+  = try: pub fn helper() {}
+
+1 error; `dream explain E0026` tells more

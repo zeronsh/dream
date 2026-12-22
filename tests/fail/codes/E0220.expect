@@ -1,0 +1,7 @@
+error[E0220]: `Point` is not a trait
+ --> tests/fail/codes/E0220.dream:3:12
+  |
+3 | fn show<T: Point>(x: T) {}
+  |            ^^^^^
+
+1 error; `dream explain E0220` tells more

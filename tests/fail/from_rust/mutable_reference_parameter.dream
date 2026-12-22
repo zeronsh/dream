@@ -1,0 +1,5 @@
+fn clear(xs: &mut Vec<u32>) {
+    xs.clear()
+}
+
+fn main() {}

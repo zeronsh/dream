@@ -17,13 +17,28 @@ fn indented(program: &str) -> String {
     program.lines().map(|l| if l.is_empty() { "\n".to_owned() } else { format!("    {l}\n") }).collect()
 }
 
+fn wrapped(text: &str) -> String {
+    let mut out = String::new();
+    let mut column = 0;
+    for word in text.split(' ') {
+        let width = word.chars().count();
+        if column > 0 && column + 1 + width > 100 {
+            out.push('\n');
+            column = 0;
+        } else if column > 0 {
+            out.push(' ');
+            column += 1;
+        }
+        out.push_str(word);
+        column += width;
+    }
+    out + "\n"
+}
+
 fn describe(t: &Topic) -> String {
-    let mut out = format!("{}: {}\n\n{}\n", t.code, t.title, t.text.trim());
+    let mut out = format!("{}: {}\n\n{}", t.code, t.title, wrapped(t.text));
     if let Some(wrong) = t.wrong {
         let _ = write!(out, "\nThis is {}:\n\n{}", if t.code.starts_with('W') { "reported" } else { "rejected" }, indented(wrong));
-    }
-    if let Some(right) = t.right {
-        let _ = write!(out, "\nThis works:\n\n{}", indented(right));
     }
     out
 }
@@ -58,6 +73,37 @@ pub fn run(code: Option<&str>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+
+    fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+        for path in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    fn codes_in(text: &str) -> impl Iterator<Item = &str> {
+        text.split('"').filter(|s| s.len() == 5 && s.starts_with(['E', 'W']) && s[1..].bytes().all(|b| b.is_ascii_digit()))
+    }
+
+    #[test]
+    fn every_code_is_explained_and_every_explanation_is_used() {
+        let mut files = vec![];
+        sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), &mut files);
+        let mut used = BTreeSet::new();
+        for file in files.iter().filter(|f| !f.ends_with("topics.rs") && !f.ends_with("render.rs") && !f.components().any(|c| c.as_os_str() == "tests")) {
+            used.extend(codes_in(&std::fs::read_to_string(file).unwrap()).map(str::to_owned));
+        }
+        let explained: BTreeSet<String> = TOPICS.iter().map(|t| t.code.to_owned()).collect();
+        assert_eq!(used.difference(&explained).collect::<Vec<_>>(), Vec::<&String>::new(), "codes without an explanation");
+        assert_eq!(explained.difference(&used).collect::<Vec<_>>(), Vec::<&String>::new(), "explanations of codes that are never reported");
+        assert!(TOPICS.is_sorted_by_key(|t| (&t.code[1..], &t.code[..1])), "explanations are sorted");
+        assert!(TOPICS.iter().all(|t| CHAPTERS.iter().any(|c| *c.0 == t.code[1..3])));
+    }
 
     #[test]
     fn codes_may_be_abbreviated() {

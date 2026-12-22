@@ -1,0 +1,6 @@
+fn main()
+    needs Out
+{
+    Out.println("a"
+    let x = 1
+}

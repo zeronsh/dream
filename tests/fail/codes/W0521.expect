@@ -1,0 +1,8 @@
+warning[W0521]: `n` is `mut` but never changed
+ --> tests/fail/codes/W0521.dream:1:13
+  |
+1 | fn show(mut n: u32) -> u32 {
+  |             ^
+  = a plain parameter `n` lets callers keep using it
+
+1 warning

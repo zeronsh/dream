@@ -1,0 +1,7 @@
+fn square(n: u32) -> u32 {
+    n * n
+}
+
+fn main() {
+    let x = square("4")
+}

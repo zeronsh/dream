@@ -1,0 +1,10 @@
+error[E0238]: `name` must return `str`, found `u32`
+ --> tests/fail/codes/E0238.dream:8:8
+  |
+2 |     fn name(self) -> str
+  |        ---- declared here
+...
+8 |     fn name(self) -> u32 { 3 }
+  |        ^^^^
+
+1 error; `dream explain E0238` tells more

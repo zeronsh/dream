@@ -1,0 +1,12 @@
+enum Light {
+    Red
+    Green
+}
+
+fn name(l: Light) -> str {
+    match l {
+        Red => "red"
+    }
+}
+
+fn main() {}

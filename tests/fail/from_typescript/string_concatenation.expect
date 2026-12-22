@@ -1,0 +1,8 @@
+error[E0207]: `str` values cannot be added
+ --> tests/fail/from_typescript/string_concatenation.dream:4:5
+  |
+4 |     "hello " + name
+  |     ^^^^^^^^^^^^^^^
+  = use an interpolated string: `"{a}{b}"`
+
+1 error; `dream explain E0207` tells more

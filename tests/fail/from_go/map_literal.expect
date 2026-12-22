@@ -1,0 +1,7 @@
+error[E0026]: a map has the type `Map<str, i64>`; an empty one is `Map.new()`
+ --> tests/fail/from_go/map_literal.dream:4:26
+  |
+4 |     let ages = map[string]int{}
+  |                          ^^^^
+
+1 error; `dream explain E0026` tells more

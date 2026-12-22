@@ -1,0 +1,7 @@
+error[E0026]: a value that is one of several things is an `enum`
+ --> tests/fail/from_rust/union_type.dream:1:1
+  |
+1 | union Bits {
+  | ^^^^^
+
+1 error; `dream explain E0026` tells more

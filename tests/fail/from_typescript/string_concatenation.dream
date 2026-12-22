@@ -1,0 +1,7 @@
+fn greet(name: str) -> String
+    needs Alloc
+{
+    "hello " + name
+}
+
+fn main() {}

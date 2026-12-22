@@ -1,0 +1,8 @@
+error[E0201]: the type of `xs` cannot be determined
+ --> tests/fail/first_steps/empty_vec_unknown.dream:2:9
+  |
+2 |     let xs = []
+  |         ^^
+  = write it down, for example `xs: Vec<u32>`
+
+1 error; `dream explain E0201` tells more

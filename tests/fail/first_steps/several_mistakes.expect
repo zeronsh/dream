@@ -1,0 +1,20 @@
+error[E0200]: expected `u32`, found `str`
+ --> tests/fail/first_steps/several_mistakes.dream:6:20
+  |
+6 |     let x = add(1, "2")
+  |                    ^^^
+
+error[E0111]: there is no `subtract` in scope
+ --> tests/fail/first_steps/several_mistakes.dream:7:13
+  |
+7 |     let y = subtract(3, 4)
+  |             ^^^^^^^^
+
+error[E0200]: expected `bool`, found `u32`
+ --> tests/fail/first_steps/several_mistakes.dream:8:19
+  |
+8 |     let z: bool = add(1, 2)
+  |                   ^^^^^^^^^
+  = only `bool` is true or false: write the test, for example `add(1, 2) != 0`
+
+3 errors; `dream explain E0200` tells more

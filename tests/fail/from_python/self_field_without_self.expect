@@ -1,0 +1,8 @@
+error[E0111]: there is no `n` in scope
+ --> tests/fail/from_python/self_field_without_self.dream:7:9
+  |
+7 |         n
+  |         ^
+  = write `self.n`
+
+1 error; `dream explain E0111` tells more

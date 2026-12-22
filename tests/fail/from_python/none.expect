@@ -1,0 +1,8 @@
+error[E0111]: there is no `none` in scope
+ --> tests/fail/from_python/none.dream:2:5
+  |
+2 |     none
+  |     ^^^^ did you mean `None`?
+  = try: None
+
+1 error; `dream explain E0111` tells more

@@ -1,0 +1,15 @@
+error[E0025]: an argument is named with a colon: `host: ..`
+ --> tests/fail/from_python/keyword_argument.dream:4:17
+  |
+4 |     connect(host="localhost", port=80)
+  |                 ^
+  = try: connect(host: "localhost", port=80)
+
+error[E0025]: an argument is named with a colon: `port: ..`
+ --> tests/fail/from_python/keyword_argument.dream:4:35
+  |
+4 |     connect(host="localhost", port=80)
+  |                                   ^
+  = try: connect(host="localhost", port: 80)
+
+2 errors; `dream explain E0025` tells more

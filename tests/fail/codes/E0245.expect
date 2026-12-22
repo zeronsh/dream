@@ -1,0 +1,8 @@
+error[E0245]: an integer cannot be iterated over
+ --> tests/fail/codes/E0245.dream:2:14
+  |
+2 |     for x in 10 {}
+  |              ^^
+  = write a range: `0..n`
+
+1 error; `dream explain E0245` tells more

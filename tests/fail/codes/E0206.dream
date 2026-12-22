@@ -1,0 +1,7 @@
+fn run(move f: move fn() -> u32) -> u32 {
+    f()
+}
+
+fn main() {
+    let n = run(|| 1)
+}

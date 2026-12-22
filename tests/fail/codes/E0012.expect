@@ -1,0 +1,8 @@
+error[E0012]: comparisons cannot be chained: join two of them with `&&`
+ --> tests/fail/codes/E0012.dream:2:13
+  |
+2 |     48 <= c <= 57
+  |             ^^
+  = try: 48 <= c && c <= 57
+
+1 error; `dream explain E0012` tells more

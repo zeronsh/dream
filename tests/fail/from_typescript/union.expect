@@ -1,0 +1,8 @@
+error[E0026]: a type is one type: for a value that is one of several things declare an `enum` with a variant for each
+ --> tests/fail/from_typescript/union.dream:1:18
+  |
+1 | type Id = string | number
+  |                  ^
+  = a value that may be missing has the type `T?`
+
+1 error; `dream explain E0026` tells more

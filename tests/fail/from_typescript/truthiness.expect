@@ -1,0 +1,8 @@
+error[E0200]: expected `bool`, found `str`
+ --> tests/fail/from_typescript/truthiness.dream:2:8
+  |
+2 |     if name { "named" } else { "anonymous" }
+  |        ^^^^
+  = only `bool` is true or false: write the test, for example `name != ""`
+
+1 error; `dream explain E0200` tells more

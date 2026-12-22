@@ -1,0 +1,7 @@
+error[E0204]: an integer is not a function
+ --> tests/fail/codes/E0204.dream:3:13
+  |
+3 |     let y = x(1)
+  |             ^
+
+1 error; `dream explain E0204` tells more

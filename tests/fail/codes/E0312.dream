@@ -1,0 +1,8 @@
+macro add_limit(input: Tokens) -> Code {
+    quote { 1 + limit }
+}
+
+fn main() {
+    let limit = 10
+    let x = add_limit! {}
+}

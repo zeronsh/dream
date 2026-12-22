@@ -1,4 +1,5 @@
 use crate::cx::*;
+use crate::vocabulary;
 use crate::infer::{Fresh, Kind};
 use dream_ast as ast;
 use dream_ast::{Ast, BinOp, ExprKind, GenericArg, ItemKind, TyKind as A, UnOp};
@@ -214,15 +215,10 @@ impl Cx<'_> {
         self.suggest(env.scope, name.sym, TY).into_iter().for_each(|s| best.offer(s));
         ["i64", "u64", "u32", "i32", "usize", "bool", "str", "char", "f64", "u8"].iter().for_each(|s| best.offer(Symbol::intern(s)));
         let d = Diag::error("E0110", name.span, format!("there is no type `{}` in scope", name.sym));
+        if let Some(word) = vocabulary::ty(name.sym.as_str()) {
+            return foreign_word(d, word);
+        }
         match name.sym.as_str() {
-            "int" => d.note("integers are written with their size, for example `i64` or `usize`"),
-            "string" => d.note("use `str` for text and `String` for a growable buffer"),
-            "boolean" => d.note("write `bool`"),
-            "float" | "double" => d.note("write `f64`"),
-            "byte" => d.note("write `u8`"),
-            "void" => d.note("leave the result type out"),
-            "HashMap" | "Dict" => d.note("write `Map`"),
-            "List" | "Array" => d.note("write `Vec<T>` for a growable list, `[T]` for a view of one and `[T; N]` for a fixed size"),
             s if s.len() <= 2 && s.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) => d.note(format!("a type parameter is declared first: `fn name<{s}>` or `impl<{s}>`")),
             _ => did_you_mean(d, best.get()),
         }

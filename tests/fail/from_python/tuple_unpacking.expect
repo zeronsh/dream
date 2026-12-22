@@ -1,0 +1,8 @@
+error[E0024]: a tuple is taken apart with parentheses: `let (a, b) = ..`
+ --> tests/fail/from_python/tuple_unpacking.dream:2:10
+  |
+2 |     let a, b = (1, 2)
+  |          ^
+  = try: let (a, b) = (1, 2)
+
+1 error; `dream explain E0024` tells more

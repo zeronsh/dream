@@ -1,0 +1,7 @@
+error[E0025]: a method goes in an `impl` block: `impl Counter { fn get(self) { .. } }`
+ --> tests/fail/from_go/method_receiver.dream:5:4
+  |
+5 | fn (c Counter) get() -> u32 {
+  |    ^^^^^^^^^^^
+
+1 error; `dream explain E0025` tells more

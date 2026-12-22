@@ -1,0 +1,10 @@
+error[E0236]: this impl of trait `Named` is missing `name`
+ --> tests/fail/codes/E0236.dream:7:6
+  |
+1 | trait Named {
+  |       ----- declared here
+...
+7 | impl Named for Dog {}
+  |      ^^^^^^^^^^^^^
+
+1 error; `dream explain E0236` tells more

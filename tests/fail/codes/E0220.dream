@@ -1,0 +1,5 @@
+struct Point {}
+
+fn show<T: Point>(x: T) {}
+
+fn main() {}

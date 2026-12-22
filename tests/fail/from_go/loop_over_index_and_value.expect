@@ -1,0 +1,8 @@
+error[E0028]: elements are counted with `for (i, x) in xs.enumerate()`
+ --> tests/fail/from_go/loop_over_index_and_value.dream:3:9
+  |
+3 |     for i, x in xs {
+  |         ^^^^^^^^^^
+  = try: for (i, x) in xs.enumerate() {
+
+1 error; `dream explain E0028` tells more

@@ -1,0 +1,8 @@
+error[E0200]: expected `Option<str>`, found `str`
+ --> tests/fail/from_typescript/optional_chaining.dream:6:5
+  |
+6 |     u?.name
+  |     ^^^^^^^
+  = wrap the value in `Some(..)`
+
+1 error; `dream explain E0200` tells more

@@ -1,0 +1,8 @@
+error[E0243]: the `else` block of a `let` must leave the function or the loop
+ --> tests/fail/codes/E0243.dream:2:39
+  |
+2 |     let Some(x) = [1, 2].first() else { 0 }
+  |                                       ^^^^^
+  = end it with `return`, `fail`, `break` or `continue`
+
+1 error; `dream explain E0243` tells more

@@ -1,0 +1,8 @@
+error[E0211]: an `Iter` can only be a parameter or a return type
+ --> tests/fail/codes/E0211.dream:2:10
+  |
+2 |     all: Iter<str>
+  |          ^^^^^^^^^
+  = collect it into a `Vec`, or make the enclosing item generic over the iterator
+
+1 error; `dream explain E0211` tells more

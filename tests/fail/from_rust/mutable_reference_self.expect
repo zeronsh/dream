@@ -1,0 +1,8 @@
+error[E0022]: there is no `&mut`: a parameter that may be changed is written `mut self`
+ --> tests/fail/from_rust/mutable_reference_self.dream:6:13
+  |
+6 |     fn bump(&mut self) {
+  |             ^^^^
+  = try: fn bump(mut self) {
+
+1 error; `dream explain E0022` tells more

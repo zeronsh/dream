@@ -1,0 +1,8 @@
+error[E0025]: a view of many `u32` is written `[u32]`, a growable list `Vec<u32>`
+ --> tests/fail/from_typescript/array_suffix_type.dream:1:15
+  |
+1 | fn sum(xs: u32[]) -> u32 {
+  |               ^^
+  = try: fn sum(xs: [u32]) -> u32 {
+
+1 error; `dream explain E0025` tells more

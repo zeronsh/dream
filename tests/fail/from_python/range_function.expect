@@ -1,0 +1,8 @@
+error[E0111]: there is no `range` in scope
+ --> tests/fail/from_python/range_function.dream:2:14
+  |
+2 |     for i in range(10) {
+  |              ^^^^^
+  = a range is written `0..n`
+
+1 error; `dream explain E0111` tells more

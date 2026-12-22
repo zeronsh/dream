@@ -1,0 +1,7 @@
+error[E0028]: a list is built from another with `xs.iter().map(|x| ..).collect()`
+ --> tests/fail/from_python/list_comprehension.dream:2:21
+  |
+2 |     let xs = [x * 2 for x in 0..10]
+  |                     ^^^
+
+1 error; `dream explain E0028` tells more

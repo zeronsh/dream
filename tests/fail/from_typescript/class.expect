@@ -1,0 +1,7 @@
+error[E0026]: there are no classes: the data goes in a `struct`, the methods in an `impl` block for it
+ --> tests/fail/from_typescript/class.dream:1:1
+  |
+1 | class Counter {
+  | ^^^^^
+
+1 error; `dream explain E0026` tells more

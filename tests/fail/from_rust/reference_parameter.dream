@@ -1,0 +1,9 @@
+fn total(xs: &[u32]) -> u32 {
+    var sum = 0
+    for x in xs { sum += x }
+    sum
+}
+
+fn main() {
+    let _ = total([1, 2, 3])
+}

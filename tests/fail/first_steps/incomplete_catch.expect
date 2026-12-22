@@ -1,0 +1,8 @@
+error[E0250]: not every case is handled: `Worse` is missing
+  --> tests/fail/first_steps/incomplete_catch.dream:12:5
+   |
+12 |     check(4) catch { Bad => {} }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = add an arm for it, or `_ => ..` for everything else
+
+1 error; `dream explain E0250` tells more

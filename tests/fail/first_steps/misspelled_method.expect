@@ -1,0 +1,8 @@
+error[E0112]: `Vec<u32>` has no field or method `psuh`
+ --> tests/fail/first_steps/misspelled_method.dream:5:8
+  |
+5 |     xs.psuh(1)
+  |        ^^^^ did you mean `push`?
+  = try: xs.push(1)
+
+1 error; `dream explain E0112` tells more

@@ -1,0 +1,9 @@
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+ --> tests/fail/codes/E0706.dream:6:12
+  |
+6 |     assert small(n)
+  |            ^^^^^^^^
+  = missing: `n <= 9`
+  = not excluded: n = 10
+
+1 error; `dream explain E0706` tells more

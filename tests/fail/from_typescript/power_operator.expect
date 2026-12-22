@@ -1,0 +1,8 @@
+error[E0026]: a power is written `x.pow(n)`
+ --> tests/fail/from_typescript/power_operator.dream:2:15
+  |
+2 |     let x = 2 ** 8
+  |               ^^
+  = try: let x = 2.pow(8)
+
+1 error; `dream explain E0026` tells more

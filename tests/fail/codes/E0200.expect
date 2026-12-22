@@ -1,0 +1,7 @@
+error[E0200]: expected `u32`, found `str`
+ --> tests/fail/codes/E0200.dream:2:18
+  |
+2 |     let n: u32 = "one"
+  |                  ^^^^^
+
+1 error; `dream explain E0200` tells more

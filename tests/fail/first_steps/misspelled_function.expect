@@ -1,0 +1,8 @@
+error[E0111]: there is no `calcualte` in scope
+ --> tests/fail/first_steps/misspelled_function.dream:6:13
+  |
+6 |     let x = calcualte(3)
+  |             ^^^^^^^^^ did you mean `calculate`?
+  = try: let x = calculate(3)
+
+1 error; `dream explain E0111` tells more

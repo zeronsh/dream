@@ -1,0 +1,9 @@
+error[E0301]: this can fail with `Bad`, which the function does not declare
+  --> tests/fail/first_steps/propagate_undeclared.dream:10:5
+   |
+ 9 | fn work() {
+   |    ---- add `fails Bad` to this function
+10 |     check(4)?
+   |     ^^^^^^^^^
+
+1 error; `dream explain E0301` tells more

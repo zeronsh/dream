@@ -11,5 +11,6 @@ error[E0205]: `Vec<u8>` is not copyable: write `move row` to hand it over
 15 |     [row; 4]
    |      ^^^
    = or `row.clone()` to keep the original
+   = try: [move row; 4]
 
 2 errors; `dream explain E0242` tells more

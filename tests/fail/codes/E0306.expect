@@ -1,0 +1,8 @@
+error[E0306]: `Quiet` does not handle the service `Log`
+ --> tests/fail/codes/E0306.dream:8:19
+  |
+8 |     provide Log = Quiet {}
+  |                   ^^^^^^^^
+  = write `impl Log for Quiet { .. }`
+
+1 error; `dream explain E0306` tells more

@@ -1,0 +1,12 @@
+struct Empty {}
+
+fn first(xs: [u32]) -> u32
+    fails Empty
+{
+    if xs.len == 0 { fail Empty }
+    xs[0]
+}
+
+fn main() {
+    let x = first([1, 2])
+}

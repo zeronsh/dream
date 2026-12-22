@@ -1,0 +1,7 @@
+error[E0026]: a file is a module and is named after the file: there is nothing to declare
+ --> tests/fail/from_rust/mod_declaration.dream:1:1
+  |
+1 | mod util;
+  | ^^^
+
+1 error; `dream explain E0026` tells more

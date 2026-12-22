@@ -1,0 +1,5 @@
+fn greet(name: String) {}
+
+fn main() {
+    greet("bob")
+}

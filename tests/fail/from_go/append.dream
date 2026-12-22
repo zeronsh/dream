@@ -1,0 +1,6 @@
+fn main()
+    needs Alloc
+{
+    var xs: Vec<u32> = []
+    xs = append(xs, 1)
+}

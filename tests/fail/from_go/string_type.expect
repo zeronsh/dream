@@ -1,0 +1,8 @@
+error[E0110]: there is no type `string` in scope
+ --> tests/fail/from_go/string_type.dream:1:13
+  |
+1 | fn shout(s: string) {}
+  |             ^^^^^^
+  = use `str` for text and `String` for a growable buffer
+
+1 error; `dream explain E0110` tells more

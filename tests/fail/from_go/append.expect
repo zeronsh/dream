@@ -1,0 +1,8 @@
+error[E0111]: there is no `append` in scope
+ --> tests/fail/from_go/append.dream:5:10
+  |
+5 |     xs = append(xs, 1)
+  |          ^^^^^^
+  = a `Vec` grows with `xs.push(x)`
+
+1 error; `dream explain E0111` tells more

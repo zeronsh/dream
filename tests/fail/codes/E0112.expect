@@ -1,0 +1,7 @@
+error[E0112]: `Point` has no field or method `y`
+ --> tests/fail/codes/E0112.dream:7:15
+  |
+7 |     let y = p.y
+  |               ^
+
+1 error; `dream explain E0112` tells more

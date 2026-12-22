@@ -1,0 +1,5 @@
+fn ends(xs: [u32]) -> bool {
+    xs is [.., 3, ..]
+}
+
+fn main() {}

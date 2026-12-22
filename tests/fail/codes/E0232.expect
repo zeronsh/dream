@@ -1,0 +1,10 @@
+error[E0232]: `Area` is implemented twice for `Square`
+  --> tests/fail/codes/E0232.dream:11:6
+   |
+ 7 | impl Area for Square {
+   |      --------------- first implemented here
+...
+11 | impl Area for Square {
+   |      ^^^^^^^^^^^^^^^
+
+1 error; `dream explain E0232` tells more

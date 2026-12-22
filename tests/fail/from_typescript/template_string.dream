@@ -1,0 +1,6 @@
+fn main()
+    needs Out
+{
+    let name = "ann"
+    Out.println(`hello ${name}`)
+}

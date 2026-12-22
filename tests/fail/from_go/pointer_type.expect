@@ -1,0 +1,8 @@
+error[E0022]: there are no pointer types
+ --> tests/fail/from_go/pointer_type.dream:2:11
+  |
+2 |     next: *Node
+  |           ^
+  = to link values together keep them in a `Vec` and store the index, or write `Vec<Node>` for a part that is owned
+
+1 error; `dream explain E0022` tells more

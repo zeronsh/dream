@@ -1,0 +1,9 @@
+error[E0001]: this `(` is never closed
+ --> tests/fail/first_steps/missing_parenthesis.dream:4:16
+  |
+4 |     Out.println("a"
+  |                ^
+5 |     let x = 1
+  |     --- the `)` seems to be missing before this
+
+1 error; `dream explain E0001` tells more

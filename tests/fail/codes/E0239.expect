@@ -1,0 +1,8 @@
+error[E0239]: this iterator is made in another way than the one before it, so the two have different types
+ --> tests/fail/codes/E0239.dream:2:39
+  |
+2 |     if up { [1u32, 2].iter() } else { (0u32..3).map(|x| x) }
+  |                                       ^^^^^^^^^^^^^^^^^^^^
+  = loop over each of them and `yield` the items, or collect both into a `Vec`
+
+1 error; `dream explain E0239` tells more

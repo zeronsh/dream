@@ -1,0 +1,7 @@
+error[E0025]: there is no `dyn`: a function that takes any `Shape` is generic, `fn name<T: Shape>(x: T)`
+ --> tests/fail/from_rust/dyn_trait.dream:5:16
+  |
+5 | fn show(s: Box<dyn Shape>) -> f64 {
+  |                ^^^
+
+1 error; `dream explain E0025` tells more

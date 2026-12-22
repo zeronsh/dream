@@ -1,0 +1,8 @@
+error[E0112]: `Point` has no field or method `hieght`
+ --> tests/fail/first_steps/misspelled_field.dream:7:7
+  |
+7 |     p.hieght
+  |       ^^^^^^ did you mean `height`?
+  = try: p.height
+
+1 error; `dream explain E0112` tells more
