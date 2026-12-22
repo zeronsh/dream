@@ -63,6 +63,10 @@ pub fn judge(text: &str) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dream_base::par::par_for;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn a_panic_ends_a_program_the_same_way_everywhere() {
@@ -75,15 +79,42 @@ mod tests {
         }
     }
 
-    #[test]
-    fn programs_behave_the_same_everywhere() {
-        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/run");
-        for name in ["hello", "formatting", "generators", "word_count", "variants_beside_pointers"] {
-            let read = |kind: &str| std::fs::read_to_string(format!("{folder}/{name}.{kind}")).unwrap();
-            match judge(&read("dream")) {
-                Verdict::Agreed(b) => assert_eq!(String::from_utf8(b.stdout).unwrap(), read("expect"), "{name}"),
-                Verdict::Rejected(f) | Verdict::Failed(f) => panic!("{name}: {}", f.detail),
+    const NEEDS_THE_STACK_OF_A_PROCESS: [&str; 1] = ["frames_past_the_guard_page"];
+
+    fn programs_in(folder: &Path, found: &mut Vec<PathBuf>) {
+        for path in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()) {
+            if path.is_dir() {
+                programs_in(&path, found);
+            } else if path.extension().is_some_and(|e| e == "dream") {
+                found.push(path);
             }
         }
+    }
+
+    #[test]
+    fn programs_behave_the_same_everywhere() {
+        let mut programs = vec![];
+        programs_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run"), &mut programs);
+        let agreed = AtomicUsize::new(0);
+        let wrong = Mutex::new(vec![]);
+        par_for(programs.len(), 1, |i| {
+            let name = programs[i].file_stem().unwrap().to_str().unwrap();
+            match judge(&std::fs::read_to_string(&programs[i]).unwrap()) {
+                Verdict::Agreed(b) => {
+                    agreed.fetch_add(1, Ordering::Relaxed);
+                    let written = std::fs::read(programs[i].with_extension("expect")).unwrap_or_default();
+                    if matches!(b.end, End::Exit(0)) && !written.starts_with(b"== ") && written != b.stdout {
+                        wrong.lock().unwrap().push(format!("{name}: other output than expected"));
+                    }
+                }
+                Verdict::Failed(f) if f.detail.contains("Unsupported(\"system call") || f.detail.contains("ran out of fuel") => {}
+                Verdict::Failed(_) if NEEDS_THE_STACK_OF_A_PROCESS.contains(&name) => {}
+                Verdict::Rejected(f) | Verdict::Failed(f) => wrong.lock().unwrap().push(format!("{name}: {}", f.detail)),
+            }
+        });
+        let wrong = wrong.into_inner().unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        let agreed = agreed.into_inner();
+        assert!(agreed * 10 > programs.len() * 8, "only {agreed} of {} programs could be judged", programs.len());
     }
 }

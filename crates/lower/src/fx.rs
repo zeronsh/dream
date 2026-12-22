@@ -692,8 +692,9 @@ where
             return Place::Mem(d);
         }
         if to.ssa && !from.ssa {
-            let Place::Mem(a) = p else { panic!("{:?} lives in memory", from.ty) };
-            return Place::Val(self.load_all(a, to));
+            let d = self.temp(to);
+            self.put(d, p, from);
+            return Place::Val(self.load_all(d, to));
         }
         if to.ssa {
             let v = self.read(p, from);
