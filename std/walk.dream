@@ -96,6 +96,28 @@ pub struct Entry {
 }
 
 impl Entry {
+    pub fn known(path: [u8], depth: usize, kind: Kind) -> Entry
+        requires path.len > 1
+        requires path[path.len - 1] == 0
+    {
+        let whole = path[..path.len - 1]
+        Entry {
+            whole,
+            start: name_start(whole),
+            deep: depth,
+            sort: kind,
+            given: false,
+            linked: false,
+            number: 0,
+            own: 0,
+            parent: 0,
+            at: sys.HERE as isize,
+            place: slice_ptr(path).address(),
+            held: 0,
+            bytes: []
+        }
+    }
+
     @inline
     pub fn path(self) -> [u8] { self.whole }
     @inline
@@ -124,6 +146,40 @@ impl Entry {
     {
         if self.held != 0 { return int_to_ptr<Stat>(self.held).load() }
         describe(self.at, self.place, self.linked) catch { code => fail IoError.from_errno(code) }
+    }
+
+    pub fn target(self) -> Stat
+        fails IoError
+    {
+        if self.held != 0 { return int_to_ptr<Stat>(self.held).load() }
+        describe(self.at, self.place, true) catch { code => fail IoError.from_errno(code) }
+    }
+
+    pub fn can_run(self) -> bool {
+        if self.held != 0 { return int_to_ptr<Stat>(self.held).peek().mode & 0o111 != 0 }
+        sys.may_run_inside(self.at as usize, self.place)
+    }
+
+    pub fn is_empty(self) -> bool {
+        if !self.is_folder {
+            return self.sort is File && (self.stat() else { Stat { size: 1 } }).size == 0
+        }
+        if self.held != 0 { return false }
+        let (x64, arm) = open_flags(self.linked)
+        let fd = sys.open_inside(self.at as usize, self.place, x64, arm)
+        if fd < 0 { return false }
+        defer sys.close(fd as usize)
+        var block = [0u64; 128]
+        let n = sys.read_folder(fd as usize, addr_of_mut(mut block).address(), 1024)
+        if n < 0 { return false }
+        var at = addr_of_mut(mut block).address()
+        let end = at + n as usize
+        while at < end {
+            let name = c_bytes(at + 19)
+            if name != b"." && name != b".." { return false }
+            at += int_to_ptr<u16>(at + 16).load() as usize
+        }
+        true
     }
 
     pub fn open(self) -> File
@@ -172,6 +228,7 @@ pub struct Walk {
     global_file: str = ""
     ignore_files: [str] = []
     chosen: Option<view Rules> = None
+    chosen_base: str = "."
     max_depth: usize = usize.MAX
     max_size: u64 = u64.MAX
     follow: bool = false
@@ -675,6 +732,15 @@ fn without_here(path: [u8]) -> [u8] {
     if path.starts_with(b"./") { path[2..] } else { path }
 }
 
+fn below(path: [u8], base: [u8]) -> [u8] {
+    if base != b"." && path.starts_with(base) {
+        let rest = path[base.len..]
+        if rest.starts_with(b"/") { return rest[1..] }
+        if base.ends_with(b"/") { return rest }
+    }
+    without_here(path)
+}
+
 fn judge(
     walk: Walk,
     s: ptr<Shared>,
@@ -686,7 +752,7 @@ fn judge(
 ) -> Verdict {
     let name = path[start..]
     if walk.chosen is Some(rules) {
-        let verdict = rules.choose(without_here(path), name, folder)
+        let verdict = rules.choose(below(path, walk.chosen_base.bytes()), name, folder)
         if !(verdict is Unknown) { return verdict }
     }
     var (ignore, git, exclude) = (Verdict.Unknown, Verdict.Unknown, Verdict.Unknown)
@@ -713,7 +779,7 @@ fn judge(
                 exclude = level.exclude.decide(local, name, folder)
             }
         }
-        if level.has_git { left_git = true }
+        if level.has_git && walk.require_git { left_git = true }
         at = level.above
     }
     if result is Unknown { result = ignore }
@@ -1025,16 +1091,19 @@ impl Worker {
             }
             var kind = kind_of(number as u32)
             var linked = false
+            var endless = false
             var target = Stat {}
             if kind is Unknown {
                 kind = (describe(fd, name_at.address(), false) catch { _ => Stat {} }).kind
             }
             if walk.follow && kind is Link {
-                let found = try describe(fd, name_at.address(), true)
-                if found is Ok(stat) {
-                    target = stat
-                    kind = stat.kind
-                    linked = true
+                match try describe(fd, name_at.address(), true) {
+                    Ok(stat) => {
+                        target = stat
+                        kind = stat.kind
+                        linked = true
+                    }
+                    Err(code) => endless = code == LINK_LOOP
                 }
             }
             self.set_length(prefix)
@@ -1061,7 +1130,7 @@ impl Worker {
                 continue
             }
             let depth = node.peek().depth + 1
-            if linked && folder && loops(node, target) {
+            if endless || linked && folder && loops(node, target) {
                 failed(mut state, Failure { path, depth, action: Looping, code: LINK_LOOP })
                 continue
             }
@@ -1243,12 +1312,28 @@ impl Walk {
             device: 0,
             outside_paths: false
         }
-        if !self.parents || !self.reads_rules() { return root }
+        let only_git = !self.parents
+        if !self.reads_rules() ||
+            only_git && !(self.require_git && (self.git_ignore || self.git_exclude))
+        {
+            return root
+        }
         let fd = open_far(path, true)
         if fd < 0 { return root }
         var wide = place_of(fd)
         sys.close(fd as usize)
         root.top = self.outside(wide)
+        if only_git {
+            let in_git = root.top != 0 && int_to_ptr<Level>(root.top).peek().in_git
+            leave_level(root.top)
+            root.top = 0
+            if in_git {
+                let level = new_level(0, 0)
+                level.place().in_git = true
+                root.top = level.address()
+            }
+            return root
+        }
         var at = root.top
         while at != 0 {
             let level = int_to_ptr<Level>(at).peek()
@@ -1497,8 +1582,9 @@ impl Walk {
                         kind = found.kind
                     }
                     Err(code) => {
-                        if depth == 0 {
-                            failed(mut state, Failure { path, depth, action: Describing, code })
+                        if depth == 0 || follow && code == LINK_LOOP {
+                            let action = if depth == 0 { Describing } else { Looping }
+                            failed(mut state, Failure { path, depth, action, code })
                             continue
                         }
                     }

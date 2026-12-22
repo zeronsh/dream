@@ -1,0 +1,409 @@
+use std.flags.{Flag, Flags, FlagError}
+use filter.{Moment, Owner, SizeRule, Types, read_moment, read_owner, read_size}
+
+pub enum Trouble {
+    Usage(String)
+    Failure(String)
+    Shown(String)
+}
+
+@derive(Eq)
+pub enum Mode {
+    Pattern
+    Glob
+    Literal
+    Exact
+}
+
+@derive(Eq)
+pub enum When {
+    Auto
+    Always
+    Never
+}
+
+@derive(Eq)
+pub enum Case {
+    Smart
+    Sensitive
+    Ignored
+}
+
+pub struct Options {
+    given: Vec<str> = []
+    words: Vec<str> = []
+    search_paths: Vec<str> = []
+    more_patterns: Vec<str> = []
+    mode: Mode = Pattern
+    letters: Case = Smart
+    hidden: bool = false
+    ignore: bool = true
+    ignore_vcs: bool = true
+    ignore_parent: bool = true
+    require_git: bool = true
+    global_ignore: bool = true
+    ignore_files: Vec<str> = []
+    follow: bool = false
+    absolute: bool = false
+    full_path: bool = false
+    details: bool = false
+    zero: bool = false
+    min_depth: usize = 0
+    max_depth: usize = usize.MAX
+    exclude: Vec<str> = []
+    prune: bool = false
+    types: Option<Types> = None
+    endings: Vec<str> = []
+    sizes: Vec<SizeRule> = []
+    newer: Option<Moment> = None
+    older: Option<Moment> = None
+    owner: Option<Owner> = None
+    format: Option<str> = None
+    each: Vec<[str]> = []
+    batch: Vec<[str]> = []
+    batch_size: usize = 0
+    color: When = Auto
+    hyperlink: When = Never
+    ignore_contain: Vec<str> = []
+    threads: usize = 0
+    max_results: usize = 0
+    quiet: bool = false
+    show_errors: bool = false
+    base: Option<str> = None
+    separator: Option<str> = None
+    strip: When = Auto
+    one_device: bool = false
+    tracked: bool = false
+}
+
+const FLAGS: [Flag; 58] = [
+    Flag { long: "hidden", short: "H" },
+    Flag { long: "no-hidden" },
+    Flag { long: "no-ignore", short: "I" },
+    Flag { long: "ignore" },
+    Flag { long: "no-ignore-vcs" },
+    Flag { long: "ignore-vcs" },
+    Flag { long: "no-require-git" },
+    Flag { long: "require-git" },
+    Flag { long: "no-ignore-parent" },
+    Flag { long: "ignore-parent" },
+    Flag { long: "no-global-ignore-file" },
+    Flag { long: "unrestricted", short: "u" },
+    Flag { long: "case-sensitive", short: "s" },
+    Flag { long: "ignore-case", short: "i" },
+    Flag { long: "glob", short: "g" },
+    Flag { long: "regex" },
+    Flag { long: "fixed-strings literal", short: "F" },
+    Flag { long: "exact" },
+    Flag { long: "and", takes: Value },
+    Flag { long: "absolute-path", short: "a" },
+    Flag { long: "relative-path" },
+    Flag { long: "list-details", short: "l" },
+    Flag { long: "follow dereference", short: "L" },
+    Flag { long: "no-follow" },
+    Flag { long: "full-path", short: "p" },
+    Flag { long: "print0", short: "0" },
+    Flag { long: "max-depth maxdepth", short: "d", takes: Value },
+    Flag { long: "min-depth", takes: Value },
+    Flag { long: "exact-depth", takes: Value },
+    Flag { long: "exclude", short: "E", takes: Value },
+    Flag { long: "prune" },
+    Flag { long: "type", short: "t", takes: Value },
+    Flag { long: "extension", short: "e", takes: Value },
+    Flag { long: "size", short: "S", takes: Value },
+    Flag { long: "changed-within change-newer-than newer changed-after", takes: Value },
+    Flag { long: "changed-before change-older-than older", takes: Value },
+    Flag { long: "owner", short: "o", takes: Value },
+    Flag { long: "format", takes: Value },
+    Flag { long: "exec", short: "x", takes: Command },
+    Flag { long: "exec-batch", short: "X", takes: Command },
+    Flag { long: "batch-size", takes: Value },
+    Flag { long: "ignore-file", takes: Value },
+    Flag { long: "color", short: "c", takes: Value },
+    Flag { long: "hyperlink", takes: MaybeValue },
+    Flag { long: "ignore-contain", takes: Value },
+    Flag { long: "threads", short: "j", takes: Value },
+    Flag { long: "max-results", takes: Value },
+    Flag { long: "one", short: "1" },
+    Flag { long: "quiet has-results", short: "q" },
+    Flag { long: "show-errors" },
+    Flag { long: "base-directory", short: "C", takes: Value },
+    Flag { long: "path-separator", takes: Value },
+    Flag { long: "search-path", takes: Value },
+    Flag { long: "strip-cwd-prefix", takes: MaybeValue },
+    Flag { long: "one-file-system mount xdev" },
+    Flag { long: "tracked" },
+    Flag { long: "help", short: "h" },
+    Flag { long: "version", short: "V" }
+]
+
+fn wrong(value: str, flag: str, why: str) -> Trouble
+    needs Alloc
+{
+    Usage("invalid value '{value}' for '{flag}': {why}")
+}
+
+fn number(value: str, flag: str) -> usize
+    needs Alloc
+    fails Trouble
+{
+    let why = if value.len == 0 {
+        "cannot parse integer from empty string"
+    } else {
+        "invalid digit found in string"
+    }
+    value.strip_prefix("+").or(value).to_usize() else { fail wrong(value, flag, why) }
+}
+
+fn when(value: str, flag: str) -> When
+    needs Alloc
+    fails Trouble
+{
+    match value {
+        "auto" => Auto
+        "always" => Always
+        "never" => Never
+        _ => fail wrong(value, flag, "expected auto, always or never")
+    }
+}
+
+fn forget(mut given: Vec<str>, name: str) {
+    var i = 0usize
+    while i < given.len { if given[i] == name { given.remove(i) } else { i += 1 } }
+}
+
+const CONFLICTS: [(str, str); 21] = [
+    ("glob", "fixed-strings"),
+    ("glob", "exact"),
+    ("fixed-strings", "exact"),
+    ("absolute-path", "list-details"),
+    ("list-details", "print0"),
+    ("list-details", "format"),
+    ("list-details", "exec"),
+    ("list-details", "exec-batch"),
+    ("list-details", "max-results"),
+    ("list-details", "quiet"),
+    ("max-depth", "exact-depth"),
+    ("min-depth", "exact-depth"),
+    ("exact-depth", "prune"),
+    ("prune", "size"),
+    ("exec", "exec-batch"),
+    ("exec", "max-results"),
+    ("exec", "quiet"),
+    ("exec-batch", "max-results"),
+    ("exec-batch", "quiet"),
+    ("max-results", "quiet"),
+    ("search-path", "strip-cwd-prefix")
+]
+
+fn conflict(a: str, b: str) -> Trouble
+    needs Alloc
+{
+    Usage("the argument '--{a}' cannot be used with '{b}'")
+}
+
+fn check(o: Options)
+    needs Alloc
+    fails Trouble
+{
+    for (a, b) in CONFLICTS {
+        if o.given.contains(a) && o.given.contains(b) { fail conflict(a, "--{b}") }
+    }
+    if o.words.len > 1 {
+        for name in ["search-path", "strip-cwd-prefix"] {
+            if o.given.contains(name) { fail conflict(name, "[path]...") }
+        }
+    }
+    if o.batch_size > 0 && o.batch.len == 0 && !o.details {
+        fail Usage("the following required arguments were not provided: --exec-batch <cmd>...")
+    }
+}
+
+pub fn read_options(args: [str], now: i64) -> Options
+    needs Alloc, Env, Fs
+    fails Trouble
+{
+    var o = Options {}
+    var flags = Flags.new(FLAGS, args)
+    loop {
+        let found = flags.next() catch { e => fail Usage("{e}") }
+        match found {
+            None => break
+            Some(Word(word)) => o.words.push(word)
+            Some(Command { index, words }) => {
+                let each = FLAGS[index].short == "x"
+                o.given.push(if each { "exec" } else { "exec-batch" })
+                if each { o.each.push(words) } else { o.batch.push(words) }
+            }
+            Some(Flag { index, value }) => {
+                let name = FLAGS[index].long.split(' ').first().or("")
+                o.given.push(if name == "one" { "max-results" } else { name })
+                o = set(move o, name, value, now)?
+            }
+        }
+    }
+    if o.mode is Pattern && o.given.contains("glob") { o.mode = Glob }
+    if o.given.contains("unrestricted") {
+        if !o.given.contains("ignore") { o.ignore = false }
+        if !o.given.contains("no-hidden") { o.hidden = true }
+    }
+    check(o)?
+    o
+}
+
+fn set(move options: Options, name: str, value: str, now: i64) -> Options
+    needs Alloc, Env, Fs
+    fails Trouble
+{
+    var o = move options
+    match name {
+        "hidden" => o.hidden = true
+        "no-hidden" => o.hidden = false
+        "no-ignore" => o.ignore = false
+        "ignore" => o.ignore = true
+        "no-ignore-vcs" => o.ignore_vcs = false
+        "ignore-vcs" => o.ignore_vcs = true
+        "no-require-git" => o.require_git = false
+        "require-git" => o.require_git = true
+        "no-ignore-parent" => o.ignore_parent = false
+        "ignore-parent" => o.ignore_parent = true
+        "no-global-ignore-file" => o.global_ignore = false
+        "unrestricted" => {}
+        "case-sensitive" => o.letters = Sensitive
+        "ignore-case" => o.letters = Ignored
+        "glob" => {}
+        "regex" => forget(mut o.given, "glob")
+        "fixed-strings" => o.mode = Literal
+        "exact" => o.mode = Exact
+        "and" => o.more_patterns.push(value)
+        "absolute-path" => o.absolute = true
+        "relative-path" => {
+            o.absolute = false
+            forget(mut o.given, "absolute-path")
+        }
+        "list-details" => o.details = true
+        "follow" => o.follow = true
+        "no-follow" => o.follow = false
+        "full-path" => o.full_path = true
+        "print0" => o.zero = true
+        "max-depth" => o.max_depth = number(value, "--max-depth <depth>")?
+        "min-depth" => o.min_depth = number(value, "--min-depth <depth>")?
+        "exact-depth" => {
+            o.min_depth = number(value, "--exact-depth <depth>")?
+            o.max_depth = o.min_depth
+        }
+        "exclude" => o.exclude.push(value)
+        "prune" => o.prune = true
+        "type" => {
+            var types = o.types else { Types {} }
+            if !types.add(value) { fail wrong(value, "--type <filetype>", "not a type of file") }
+            o.types = Some(types)
+        }
+        "extension" => o.endings.push(value)
+        "size" => {
+            let rule = read_size(value) else {
+                fail wrong(
+                    value,
+                    "--size <size>",
+                    "'{value}' is not a valid size constraint. See 'fd --help'."
+                )
+            }
+            o.sizes.push(rule)
+        }
+        "changed-within" => o.newer = Some(moment(value, now)?)
+        "changed-before" => o.older = Some(moment(value, now)?)
+        "owner" => {
+            o.owner = read_owner(value) catch {
+                why => fail wrong(value, "--owner <user:group>", why)
+            }
+        }
+        "format" => o.format = Some(value)
+        "batch-size" => o.batch_size = number(value, "--batch-size <size>")?
+        "ignore-file" => o.ignore_files.push(value)
+        "color" => o.color = when(value, "--color <when>")?
+        "hyperlink" => {
+            o.hyperlink = if value == "" { Auto } else { when(value, "--hyperlink[=<when>]")? }
+        }
+        "ignore-contain" => o.ignore_contain.push(value)
+        "threads" => {
+            o.threads = number(value, "--threads <num>")?
+            if o.threads == 0 {
+                fail wrong(value, "--threads <num>", "number would be zero for non-zero type")
+            }
+        }
+        "max-results" => o.max_results = number(value, "--max-results <count>")?
+        "one" => o.max_results = 1
+        "quiet" => o.quiet = true
+        "show-errors" => o.show_errors = true
+        "base-directory" => o.base = Some(value)
+        "path-separator" => o.separator = Some(value)
+        "search-path" => o.search_paths.push(value)
+        "strip-cwd-prefix" => {
+            o.strip = if value == "" { Always } else { when(value, "--strip-cwd-prefix[=<when>]")? }
+        }
+        "one-file-system" => o.one_device = true
+        "tracked" => o.tracked = true
+        "help" => fail Shown(HELP.to_string())
+        _ => fail Shown("dfd 0.1.0\n")
+    }
+    o
+}
+
+fn moment(value: str, now: i64) -> Moment
+    needs Alloc, Env, Fs
+    fails Trouble
+{
+    read_moment(value, now) else {
+        fail Failure("'{value}' is not a valid date or duration. See 'fd --help'.")
+    }
+}
+
+const HELP: str = "dfd: finds files, as fd does
+
+usage: dfd [OPTIONS] [PATTERN] [PATH...]
+
+  -H, --hidden              show hidden files too
+  -I, --no-ignore           do not read .gitignore, .ignore, .fdignore
+      --no-ignore-vcs       do not read .gitignore
+      --no-ignore-parent    do not read ignore files above the search path
+      --no-require-git      read .gitignore outside of git repositories too
+      --ignore-file PATH    one more ignore file, of the lowest rank
+  -u, --unrestricted        -I -H
+  -s, --case-sensitive      -i, --ignore-case      (default: smart case)
+  -g, --glob                PATTERN is a glob
+  -F, --fixed-strings       PATTERN is a plain text
+      --exact               PATTERN is the whole name
+      --and PATTERN         one more pattern that has to match
+  -p, --full-path           match the whole absolute path
+  -L, --follow              follow symbolic links
+  -d, --max-depth N         --min-depth N, --exact-depth N
+  -E, --exclude GLOB        leave out what matches
+      --prune               do not look into folders that match
+      --ignore-contain NAME leave out folders that contain NAME
+  -t, --type TYPE           file, directory, symlink, executable, empty, socket, pipe,
+                            block-device, char-device or their first letters
+  -e, --extension EXT       the name ends with .EXT
+  -S, --size SIZE           +10k, -2mi, 512b
+      --changed-within WHEN 2weeks, 10h, 2020-01-31, '2020-01-31 10:00:00', @SECONDS
+      --changed-before WHEN
+  -o, --owner USER:GROUP    a ! before a name turns it around
+      --tracked             the files in the index of git instead of a walk
+  -x, --exec CMD.. [;]      run CMD for each result: \{\} \{/\} \{//\} \{.\} \{/.\}
+  -X, --exec-batch CMD..    run CMD once with all results
+      --batch-size N        at most N results for one CMD
+      --format TEXT         print TEXT, with the same placeholders
+  -l, --list-details        as ls -l
+  -a, --absolute-path       -0, --print0
+  -c, --color WHEN          auto, always, never (LS_COLORS)
+      --hyperlink[=WHEN]
+      --strip-cwd-prefix[=WHEN]
+      --path-separator TEXT
+      --max-results N       -1 is --max-results=1
+  -q, --quiet               only the exit status
+      --show-errors
+  -j, --threads N
+  -C, --base-directory PATH
+      --search-path PATH
+      --one-file-system
+  -h, --help                -V, --version
+"

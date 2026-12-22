@@ -1,0 +1,369 @@
+use std.os.{FakeEnv, MemFs}
+use std.time.{Date, civil_from_days, days_from_civil}
+use std.walk.{Entry, Kind, Stat}
+use zone.Zone
+
+pub struct Types {
+    files: bool = false
+    folders: bool = false
+    links: bool = false
+    sockets: bool = false
+    pipes: bool = false
+    blocks: bool = false
+    chars: bool = false
+    executable: bool = false
+    empty: bool = false
+}
+
+impl Types {
+    pub fn add(mut self, name: str) -> bool {
+        match name {
+            "f" | "file" => self.files = true
+            "d" | "dir" | "directory" => self.folders = true
+            "l" | "symlink" => self.links = true
+            "s" | "socket" => self.sockets = true
+            "p" | "pipe" => self.pipes = true
+            "b" | "block-device" => self.blocks = true
+            "c" | "char-device" => self.chars = true
+            "x" | "executable" => {
+                self.executable = true
+                self.files = true
+            }
+            "e" | "empty" => self.empty = true
+            _ => return false
+        }
+        true
+    }
+
+    pub fn finish(mut self) {
+        if self.empty && !self.files && !self.folders {
+            self.files = true
+            self.folders = true
+        }
+    }
+
+    pub fn allow(self, entry: Entry) -> bool {
+        let wanted = match entry.kind {
+            File => self.files
+            Folder => self.folders
+            Link => self.links
+            Socket => self.sockets
+            Pipe => self.pipes
+            BlockDevice => self.blocks
+            CharDevice => self.chars
+            Unknown => false
+        }
+        wanted && (!self.executable || entry.can_run()) && (!self.empty || entry.is_empty())
+    }
+}
+
+@derive(Eq, Debug)
+pub enum SizeRule {
+    AtLeast(u64)
+    AtMost(u64)
+    Exactly(u64)
+}
+
+impl SizeRule {
+    pub fn allows(self, size: u64) -> bool {
+        match self {
+            AtLeast(n) => size >= n
+            AtMost(n) => size <= n
+            Exactly(n) => size == n
+        }
+    }
+}
+
+pub fn read_size(text: str) -> Option<SizeRule> {
+    let rest = text.strip_prefix("+").or(text.strip_prefix("-").or(text))
+    var digits = 0usize
+    while digits < rest.len && rest[digits].is_digit() { digits += 1 }
+    let count = rest[..digits].to_u64()?
+    let unit = rest[digits..]
+    if unit.len == 0 || unit.len > 3 { return None }
+    let power = match unit[0].to_lower() {
+        b'b' => {
+            if unit.len > 1 { return None }
+            0u32
+        }
+        b'k' => 1
+        b'm' => 2
+        b'g' => 3
+        b't' => 4
+        _ => return None
+    }
+    let tail = unit[1..]
+    let binary = tail.len > 0 && tail[0].to_lower() == b'i'
+    let last = if binary { tail[1..] } else { tail }
+    if !(last.len == 0 || last.len == 1 && last[0].to_lower() == b'b') { return None }
+    var size = count
+    for _ in 0..power { size = size *% if binary { 1024 } else { 1000 } }
+    Some(if text[0] == b'+' {
+        AtLeast(size)
+    } else if text[0] == b'-' {
+        AtMost(size)
+    } else {
+        Exactly(size)
+    })
+}
+
+@derive(Eq)
+pub struct Moment {
+    seconds: i64
+    nanos: u32 = 0
+}
+
+fn unit_seconds(unit: str) -> Option<i64> {
+    match unit {
+        "s" | "sec" | "secs" | "second" | "seconds" => Some(1)
+        "m" | "min" | "mins" | "minute" | "minutes" => Some(60)
+        "h" | "hr" | "hrs" | "hour" | "hours" => Some(3600)
+        "d" | "day" | "days" => Some(86400)
+        "w" | "wk" | "wks" | "week" | "weeks" => Some(604800)
+        _ => None
+    }
+}
+
+fn unit_months(unit: str) -> Option<i64> {
+    match unit {
+        "mo" | "mos" | "month" | "months" => Some(1)
+        "y" | "yr" | "yrs" | "year" | "years" => Some(12)
+        _ => None
+    }
+}
+
+fn read_span(text: str) -> Option<(i64, i64)> {
+    var rest = text.trim()
+    if rest.strip_suffix("ago") is Some(before) { rest = before.trim() }
+    if rest.len == 0 { return None }
+    var (months, seconds) = (0i64, 0i64)
+    while rest.len > 0 {
+        var digits = 0usize
+        while digits < rest.len && rest[digits].is_digit() { digits += 1 }
+        let count = rest[..digits].to_i64()?
+        rest = rest[digits..].trim()
+        var letters = 0usize
+        while letters < rest.len && rest[letters].is_alpha() { letters += 1 }
+        let unit = rest[..letters]
+        if unit_seconds(unit) is Some(size) {
+            seconds = seconds.checked_add(count.checked_mul(size)?)?
+        } else {
+            months = months.checked_add(count.checked_mul(unit_months(unit)?)?)?
+        }
+        rest = rest[letters..].trim()
+        rest = rest.strip_prefix(",").or(rest).trim()
+    }
+    Some((months, seconds))
+}
+
+fn digits_of(text: str, size: usize) -> Option<u32> {
+    if text.len != size { return None }
+    for b in text.bytes() { if !b.is_digit() { return None } }
+    text.to_u32()
+}
+
+fn read_date(text: str) -> Option<Date> {
+    if text.len == 10 && text[4] == b'-' && text[7] == b'-' {
+        return Date.new(
+            digits_of(text[..4], 4)? as i32,
+            digits_of(text[5..7], 2)?,
+            digits_of(text[8..], 2)?
+        )
+    }
+    if text.len == 8 {
+        return Date.new(
+            digits_of(text[..4], 4)? as i32,
+            digits_of(text[4..6], 2)?,
+            digits_of(text[6..], 2)?
+        )
+    }
+    None
+}
+
+fn read_clock(text: str) -> Option<(i64, u32)> {
+    let (whole, part) = text.split_once('.').or((text, ""))
+    var nanos = 0u32
+    if part.len > 0 {
+        if part.len > 9 { return None }
+        nanos = digits_of(part, part.len)?
+        for _ in part.len..9 { nanos *= 10 }
+    }
+    let hour = digits_of(whole.at(1).map(|_| whole[..2])?, 2)? as i64
+    let rest = whole[2..]
+    let minute = if rest.len >= 3 && rest[0] == b':' {
+        digits_of(rest[1..3], 2)? as i64
+    } else {
+        return None
+    }
+    let second = if rest.len == 3 {
+        0
+    } else if rest.len == 6 && rest[3] == b':' {
+        digits_of(rest[4..], 2)? as i64
+    } else {
+        return None
+    }
+    if hour > 23 || minute > 59 || second > 60 { return None }
+    Some((hour * 3600 + minute * 60 + min(second, 59), nanos))
+}
+
+fn read_offset(text: str) -> Option<i64> {
+    if text == "Z" || text == "z" { return Some(0) }
+    let sign = match text.at(0)? {
+        b'+' => 1i64
+        b'-' => -1
+        _ => return None
+    }
+    let rest = text[1..]
+    let hours = digits_of(rest.at(1).map(|_| rest[..2])?, 2)? as i64
+    let tail = rest[2..].strip_prefix(":").or(rest[2..])
+    let minutes = if tail.len == 0 { 0 } else { digits_of(tail, 2)? as i64 }
+    if hours > 25 || minutes > 59 { return None }
+    Some(sign * (hours * 3600 + minutes * 60))
+}
+
+pub fn read_moment(text: str, now: i64) -> Option<Moment>
+    needs Alloc, Env, Fs
+{
+    if text.strip_prefix("@") is Some(seconds) {
+        return Some(Moment { seconds: seconds.to_i64()? })
+    }
+    if read_span(text) is Some((months, seconds)) {
+        if months == 0 { return Some(Moment { seconds: now.checked_sub(seconds)? }) }
+        let zone = Zone.local()
+        let local = zone.local_time(now)
+        let date = civil_from_days(local.div_floor(86400))
+        let count = date.year as i64 * 12 + date.month as i64 - 1 - months
+        let (year, month) = (count.div_floor(12) as i32, modulo(count, 12) as u32 + 1)
+        var day = date.day
+        while day > 28 && Date.new(year, month, day) is None { day -= 1 }
+        let days = days_from_civil(Date { year, month, day })
+        let start = zone.instant(days * 86400 + modulo(local, 86400))
+        return Some(Moment { seconds: start - seconds })
+    }
+    let cut = text.find('T').or(text.find('t').or(text.find(' ').or(text.len)))
+    let days = days_from_civil(read_date(text[..cut])?)
+    if cut == text.len { return Some(Moment { seconds: Zone.local().instant(days * 86400) }) }
+    let tail = text[cut + 1..].trim()
+    let zone_at =
+        tail.find('+').or(tail.find('-').or(tail.find('Z').or(tail.find('z').or(tail.len))))
+    let (clock, nanos) = read_clock(tail[..zone_at].trim())?
+    let local = days * 86400 + clock
+    if zone_at == tail.len { return Some(Moment { seconds: Zone.local().instant(local), nanos }) }
+    Some(Moment { seconds: local - read_offset(tail[zone_at..])?, nanos })
+}
+
+fn modulo(a: i64, b: i64) -> i64 { a - a.div_floor(b) * b }
+
+@derive(Eq, Debug)
+pub enum Who {
+    Anyone
+    Is(u32)
+    Not(u32)
+}
+
+pub struct Owner {
+    user: Who
+    group: Who
+}
+
+fn allows(who: Who, id: u32) -> bool {
+    match who {
+        Anyone => true
+        Is(n) => n == id
+        Not(n) => n != id
+    }
+}
+
+impl Owner {
+    pub fn allows(self, stat: Stat) -> bool {
+        allows(self.user, stat.owner) && allows(self.group, stat.group)
+    }
+}
+
+fn number_of(name: str, file: str) -> Option<u32>
+    needs Alloc, Fs
+{
+    let text = Fs.read_text(file) else { return None }
+    for line in text.lines() {
+        let (first, rest) = line.split_once(':') else { continue }
+        if first == name {
+            let (_, tail) = rest.split_once(':')?
+            return tail.split(':').first()?.to_u32()
+        }
+    }
+    None
+}
+
+fn read_who(text: str, file: str) -> Option<Who>
+    needs Alloc, Fs
+{
+    let name = text.strip_prefix("!").or(text)
+    if name.len == 0 { return if text.len == 0 { Some(Anyone) } else { None } }
+    let id = match name.to_u32() {
+        Some(n) => n
+        None => number_of(name, file)?
+    }
+    Some(if text[0] == b'!' { Not(id) } else { Is(id) })
+}
+
+pub fn read_owner(text: str) -> Option<Owner>
+    needs Alloc, Fs
+    fails String
+{
+    if text.count(':') > 1 {
+        fail "more than one ':' present in owner string '{text}'. See 'fd --help'."
+    }
+    let (user, group) = text.split_once(':').or((text, ""))
+    let owner = Owner {
+        user: read_who(user, "/etc/passwd") else { fail "'{user}' is not a recognized user name" },
+        group: read_who(group, "/etc/group") else {
+            fail "'{group}' is not a recognized group name"
+        }
+    }
+    if owner.user is Anyone && owner.group is Anyone { None } else { Some(owner) }
+}
+
+pub fn later(stat: Stat, than: Moment) -> bool {
+    let t = stat.modified
+    t.seconds > than.seconds || t.seconds == than.seconds && t.nanos > than.nanos
+}
+
+pub fn earlier(stat: Stat, than: Moment) -> bool {
+    let t = stat.modified
+    t.seconds < than.seconds || t.seconds == than.seconds && t.nanos < than.nanos
+}
+
+test "sizes" {
+    expect read_size("+1k") == Some(AtLeast(1000)) && read_size("-2MiB") == Some(AtMost(2097152))
+    expect read_size("7b") == Some(Exactly(7)) && read_size("3Gi") == Some(Exactly(3221225472))
+    for bad in ["", "1", "k", "+", "1x", "1 k", "1bb", "1kib2"] { expect read_size(bad) is None }
+}
+
+test "moments" {
+    provide Env = FakeEnv { entries: [] }
+    provide Fs = MemFs {}
+    let now = 1_600_000_000i64
+    let of = |text: str| read_moment(text, now).map(|m| now - m.seconds)
+    expect of("2h 1min") == Some(7260) &&
+        of("3 days ago") == Some(259200) &&
+        of("1w2d") == Some(777600)
+    expect of("1month") == Some(31 * 86400) && of("1y") == Some(366 * 86400)
+    expect of("2020-09-13") == Some(12 * 3600 + 26 * 60 + 40) && of("@1599999999") == Some(1)
+    expect of("2020-09-13T12:26:40Z") == Some(0) && of("2020-09-13 12:26") == Some(40)
+    expect of("2020-09-13T14:26:40+02:00") == Some(0) && of("20200913") == of("2020-09-13")
+    for bad in ["", "x", "1", "1M", "1.5w", "2020-13-01", "2020-01-01 25:00:00", "@"] {
+        expect of(bad) is None
+    }
+}
+
+test "owners" {
+    var fs = MemFs {}
+    fs.add("/etc/passwd", "root:x:0:0:\nann:x:1000:1000:")
+    fs.add("/etc/group", "root:x:0:\nstaff:x:50:")
+    provide Fs = move fs
+    let owner = read_owner("!ann:staff")? else { panic("nobody") }
+    expect owner.user == Not(1000) && owner.group == Is(50)
+    expect read_owner(":")? is None &&
+        try read_owner("bob") is Err(_) &&
+        try read_owner("a:b:c") is Err(_)
+}

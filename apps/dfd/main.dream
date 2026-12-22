@@ -1,0 +1,262 @@
+use std.ignore.{Rules, git_excludes_file}
+use std.io.{OsErr, SharedOut}
+use std.os.{OsClock, OsEnv, OsFs, OsProc}
+use std.rt.cpu_count
+use std.sync.Atomic
+use std.walk.Walk
+use colors.Colors
+use command.{Command, Template}
+use matcher.{make_matchers, only_hidden}
+use options.{Options, Trouble, read_options}
+use search.{Search, Task, Worker, tell}
+use tracked.list_tracked
+
+fn complain(text: str)
+    needs Err
+{
+    Err.println("[dfd error]: {text}")
+}
+
+fn threads_of(o: Options) -> usize {
+    if o.threads > 0 { o.threads } else { min(cpu_count(), 64) }
+}
+
+fn find_roots(o: Options) -> Vec<String>
+    needs Alloc, Fs, Err
+{
+    let given = if o.words.len > 1 { o.words[1..] } else { o.search_paths[..] }
+    var roots: Vec<String> = []
+    if given.len == 0 { roots.push(".".to_string()) }
+    for path in given {
+        if Fs.is_dir(path) {
+            roots.push(path.to_string())
+        } else {
+            complain("Search path \"{path}\" is not a directory.")
+        }
+    }
+    if roots.len == 0 { complain("No valid search paths given.") }
+    if o.absolute {
+        for i in 0..roots.len {
+            if try Fs.real_path(roots[i]) is Ok(real) { roots[i] = real.clone() }
+        }
+    }
+    roots
+}
+
+fn host_name() -> String
+    needs Alloc, Fs
+{
+    (Fs.read_text("/proc/sys/kernel/hostname") else { "".to_string() }).trim().to_string()
+}
+
+fn find_files(o: Options) -> i32
+    needs Alloc, Fs, Err, Env, Proc, Clock
+    fails Trouble
+{
+    let started = Clock.now().nanos
+    if o.base is Some(folder) {
+        if try Proc.enter(folder) is Err(_) {
+            fail Failure("The '--base-directory' path \"{folder}\" is not a directory.")
+        }
+    }
+    let pattern = o.words.at(0).or("")
+    if !o.full_path && pattern.contains('/') {
+        fail Failure("The search pattern '{pattern}' contains a path-separation character and will not lead to any search results.\n\nIf you want to search for all files inside the '{pattern}' directory, use a match-all pattern:\n\n  dfd . '{pattern}'\n\nInstead, if you want your pattern to match the full file path, use:\n\n  dfd --full-path '{pattern}'")
+    }
+    var patterns: Vec<str> = []
+    if o.words.len > 0 { patterns.push(pattern) }
+    patterns.extend(o.more_patterns)
+    if o.mode is Glob && patterns.len == 1 && patterns[0] == "" { patterns.clear() }
+    let matchers = make_matchers(patterns, o.mode, o.letters) catch { e => fail Failure(move e) }
+    if !o.hidden && patterns.iter().any(|p| only_hidden(p, o.mode)) {
+        fail Failure("The pattern(s) seems to only match files with a leading dot, but hidden files are filtered by default. Consider adding -H/--hidden to search hidden files as well or adjust your search pattern(s).")
+    }
+    var types = o.types
+    if types is Some(some) {
+        var t = some
+        t.finish()
+        types = Some(t)
+    }
+    let roots = find_roots(o)
+    if roots.len == 0 { return 1 }
+    var chosen = Rules.new()
+    for text in o.exclude {
+        let line: String = "!{text}"
+        chosen.add(line.bytes()) catch { e => fail Failure("Malformed exclude pattern: {e}") }
+    }
+    var ignore_files: Vec<String> = []
+    if o.ignore && o.global_ignore {
+        let home = Env.get("HOME").or("")
+        let config = Env.get("XDG_CONFIG_HOME").or("")
+        let file: String = if config.starts_with('/') {
+            "{config}/fd/ignore"
+        } else {
+            "{home}/.config/fd/ignore"
+        }
+        if Fs.exists(file) { ignore_files.push(move file) }
+    }
+    for file in o.ignore_files {
+        if try Fs.load(file) is Err(e) {
+            complain("Malformed pattern in custom ignore file. {file}: {e}.")
+        } else {
+            ignore_files.push(file.to_string())
+        }
+    }
+    let vcs = o.ignore && o.ignore_vcs
+    let global = if vcs { git_excludes_file().or(String.new()) } else { String.new() }
+    let terminal = Proc.on_terminal(1)
+    let colored = match o.color {
+        Always => true
+        Never => false
+        Auto => terminal && Env.get("NO_COLOR").or("") == "" && Env.get("TERM").or("") != "dumb"
+    }
+    let linked = match o.hyperlink {
+        Always => true
+        Never => false
+        Auto => terminal
+    }
+    let runs = o.each.len > 0 || o.batch.len > 0 || o.details
+    var commands: Vec<Command> = []
+    for words in o.each { commands.push(Command.new(words)) }
+    for words in o.batch {
+        let command = Command.new(words)
+        if command.places() > 1 { fail Usage("Only one placeholder allowed for batch commands") }
+        commands.push(move command)
+    }
+    if o.details {
+        let when = if colored { "--color=always" } else { "--color=never" }
+        commands.push(Command.new(["ls", "-l", "-h", "-d", when]))
+    }
+    let given = o.words.len > 1 || o.search_paths.len > 0
+    let strips = !given && !o.absolute && match o.strip {
+        Always => true
+        Never => false
+        Auto => !runs && !o.zero
+    }
+    var endings: Vec<String> = []
+    for e in o.endings { endings.push(e.strip_prefix(".").or(e).to_lower()) }
+    for i in 0..endings.len { endings[i] = ".{endings[i]}" }
+    let count = threads_of(o)
+    let here = if o.full_path || linked {
+        Proc.folder() else { String.new() }
+    } else {
+        String.new()
+    }
+    let search = Search {
+        options: o,
+        matchers,
+        types,
+        endings,
+        here,
+        cut: if strips { 2 } else { 0 },
+        colors: if colored { Some(Colors.new(Env.get("LS_COLORS"))) } else { None },
+        link: if linked { Some(host_name()) } else { None },
+        template: if o.format is Some(text) { Some(Template.new(text)) } else { None },
+        commands,
+        task: if o.quiet {
+            Ask
+        } else if o.each.len > 0 {
+            Each
+        } else if runs {
+            Collect
+        } else {
+            Print
+        },
+        alone: count == 1,
+        on_terminal: terminal,
+        started,
+        count: Atomic.new(0usize)
+    }
+    let root_names: Vec<str> = roots.iter().map(|r| r.as_str()).collect()
+    let extra: Vec<str> = ignore_files.iter().map(|f| f.as_str()).collect()
+    let custom = [".fdignore"]
+    let walk = Walk {
+        roots: root_names,
+        hidden: o.hidden,
+        custom_names: custom[.. if o.ignore { 1 } else { 0 }],
+        dot_ignore: o.ignore,
+        git_ignore: vcs,
+        git_exclude: vcs,
+        require_git: o.require_git,
+        parents: o.ignore && o.ignore_parent,
+        global_file: global,
+        ignore_files: extra,
+        chosen: if o.exclude.len > 0 { Some(chosen) } else { None },
+        chosen_base: root_names[0],
+        max_depth: o.max_depth,
+        follow: o.follow,
+        one_device: o.one_device
+    }
+    run_search(search, walk, count)
+}
+
+fn run_search(search: Search, walk: Walk, count: usize) -> i32 {
+    provide Fs = OsFs {}
+    provide Env = OsEnv {}
+    provide Proc = OsProc {}
+    provide Clock = OsClock {}
+    provide Alloc = SharedArena.new()
+    provide Out = SharedOut.new()
+    provide Err = OsErr {}
+    var workers: Vec<Worker> = []
+    for _ in 0..count {
+        var worker = Worker {}
+        for m in search.matchers { worker.caches.push(m.cache()) }
+        workers.push(move worker)
+    }
+    let shows = search.options.show_errors
+    if search.options.tracked {
+        for root in walk.roots {
+            if !list_tracked(search, root, walk.chosen, mut workers[0]) {
+                complain("{root}: not a git repository, or its index cannot be read")
+                return 1
+            }
+        }
+        return finish(search, mut workers)
+    }
+    walk.run(mut workers, |mut w, failure| { if shows { tell(failure) } }) |mut w, entry| {
+        search.visit(mut w, entry)
+    }
+    finish(search, mut workers)
+}
+
+fn finish(search: Search, mut workers: [Worker]) -> i32
+    needs Alloc, Fs, Out, Err, Env, Proc
+{
+    match search.task {
+        Print => search.finish(mut workers)
+        Each => if workers.iter().any(|w| w.failed) { return 1 }
+        Collect => if !search.run_batches(workers) { return 1 }
+        Ask => if !workers.iter().any(|w| w.found > 0) { return 1 }
+    }
+    0
+}
+
+fn work(args: [str]) -> i32
+    needs Alloc, Fs, Err, Env, Proc, Clock
+    fails Trouble
+{
+    let o = read_options(args, Clock.time().seconds)?
+    find_files(o)?
+}
+
+fn main(args: [str])
+    needs Fs, Env, Out, Err, Proc, Clock
+{
+    provide Alloc = SharedArena.new()
+    let code = work(args[1..]) catch {
+        Usage(text) => {
+            Err.println("error: {text}\n\nFor more information, try '--help'.")
+            2
+        }
+        Failure(text) => {
+            complain(text)
+            1
+        }
+        Shown(text) => {
+            Out.print(text)
+            0
+        }
+    }
+    if code != 0 { Proc.exit(code) }
+}

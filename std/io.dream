@@ -4,7 +4,9 @@ use std.intrinsics.{
     addr_of_mut, int_to_ptr, publish, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr
 }
 use std.rt.{exit, map_memory, unmap_memory, write_all}
+use std.str.broken_part
 use std.string.String
+use std.sync.{end_turn, take_turn}
 use std.traits.{Eq, Release}
 
 @lang("Out")
@@ -13,6 +15,17 @@ pub service Out {
     fn println(text: str) {
         Out.print(text)
         Out.print("\n")
+    }
+    fn write(bytes: [u8]) {
+        var rest = bytes
+        loop {
+            let text = str.from_utf8_prefix(rest)
+            Out.print(text)
+            rest = rest[text.len..]
+            if rest.len == 0 { break }
+            Out.print("\u{fffd}")
+            rest = rest[min(broken_part(rest), rest.len)..]
+        }
     }
     fn flush() {}
 }
@@ -79,6 +92,7 @@ impl Out for OsOut {
         self.used +%= text.len
         publish()
     }
+    fn write(mut self, bytes: [u8]) { self.print(str_from_bytes(bytes)) }
     fn flush(mut self) {
         if self.used > 0 {
             let pending = str_from_bytes(slice_from_raw(int_to_ptr<u8>(self.buffer), self.used))
@@ -93,6 +107,30 @@ impl Release for OsOut {
         self.flush()
         if self.buffer != 0 { self.leave() }
     }
+}
+
+@sealed
+pub struct SharedOut {
+    lock: ptr<u32>
+}
+
+impl SharedOut {
+    pub fn new() -> SharedOut { SharedOut { lock: int_to_ptr<u32>(map_memory(4096)) } }
+}
+
+impl Out for SharedOut {
+    fn print(self, text: str) {
+        if text.len == 0 { return }
+        take_turn(self.lock)
+        let done = write_all(1, text)
+        end_turn(self.lock)
+        if !done { exit(1) }
+    }
+    fn write(self, bytes: [u8]) { self.print(str_from_bytes(bytes)) }
+}
+
+impl Release for SharedOut {
+    fn release(mut self) { unmap_memory(self.lock.address(), 4096) }
 }
 
 pub struct OsErr {}
@@ -146,4 +184,14 @@ test "collected output" {
         greet("bob")
     }
     expect out == "hello ann\nhello bob\n" && err == "nobody to greet\n"
+}
+
+test "bytes that are no text are replaced where text is collected" {
+    var out = String.new()
+    {
+        provide Out = CollectOut { into: mut out }
+        Out.write(b"a\xffb\xe2\x82")
+        Out.write(b"")
+    }
+    expect out == "a\u{fffd}b\u{fffd}"
 }

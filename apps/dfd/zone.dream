@@ -1,0 +1,95 @@
+struct Change {
+    at: i64
+    offset: i64
+}
+
+pub struct Zone {
+    first: i64 = 0
+    changes: Vec<Change> = []
+}
+
+fn big(bytes: [u8], at: usize, size: usize) -> Option<i64> {
+    if at + size > bytes.len { return None }
+    var n = if bytes[at] >= 128 { -1i64 } else { 0 }
+    for i in 0..size { n = n << 8 | bytes[at + i] as i64 }
+    Some(n)
+}
+
+fn read_zone(bytes: [u8]) -> Option<Zone>
+    needs Alloc
+{
+    if !bytes.starts_with(b"TZif") { return None }
+    var start = 0usize
+    var size = 4usize
+    if bytes.at(4)? >= b'2' {
+        let count = |i: usize| big(bytes, 20 + 4 * i, 4).or(0) as usize
+        start = 44 + count(3) * 5 + count(4) * 6 + count(5) + count(2) * 8 + count(1) + count(0)
+        size = 8
+    }
+    let times = big(bytes, start + 32, 4)? as usize
+    let kinds = big(bytes, start + 36, 4)? as usize
+    let at = start + 44
+    let offset = |kind: usize| big(bytes, at + times * (size + 1) + kind * 6, 4)
+    if kinds == 0 || times > 100000 { return None }
+    var zone = Zone { first: offset(0)? }
+    for i in 0..times {
+        zone.changes.push(Change {
+            at: big(bytes, at + i * size, size)?,
+            offset: offset(bytes.at(at + times * size + i)? as usize)?
+        })
+    }
+    Some(move zone)
+}
+
+impl Zone {
+    pub fn local() -> Zone
+        needs Alloc, Env, Fs
+    {
+        let name = Env.get("TZ").or("")
+        let short = name.strip_prefix(":").or(name)
+        if short == "UTC" || short == "UTC0" { return Zone {} }
+        let path = if short.len == 0 {
+            "/etc/localtime".to_string()
+        } else if short.starts_with('/') {
+            short.to_string()
+        } else {
+            "/usr/share/zoneinfo/{short}"
+        }
+        let bytes = Fs.load(path) else { return Zone {} }
+        read_zone(bytes) else { Zone {} }
+    }
+
+    fn offset(self, time: i64) -> i64 {
+        var offset = self.first
+        for change in self.changes {
+            if change.at > time { break }
+            offset = change.offset
+        }
+        offset
+    }
+
+    pub fn local_time(self, time: i64) -> i64 { time + self.offset(time) }
+
+    pub fn instant(self, local: i64) -> i64 {
+        let guess = local - self.offset(local)
+        let earlier = local - self.offset(guess - 86400)
+        if self.local_time(earlier) == local { return earlier }
+        let later = local - self.offset(guess)
+        if self.local_time(later) == local { later } else { earlier }
+    }
+}
+
+test "a zone with a summer" {
+    let zone = Zone {
+        first: 3600,
+        changes: [Change { at: 1000000, offset: 7200 }, Change { at: 2000000, offset: 3600 }]
+    }
+    expect zone.local_time(999999) == 1003599 && zone.local_time(1000000) == 1007200
+    expect zone.instant(1003599) == 999999 && zone.instant(1007200) == 1000000
+    expect zone.instant(2100000) == 2096400
+    let file =
+        b"TZif\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\x04\0\0\x03\xe8\x01\xff\xff\xf1\xf0\0\0\0\0\0\0\0\0\0\0\0\0"
+    let read = read_zone(file) else { panic("no zone") }
+    expect read.local_time(999) == -2601 && read.local_time(1000) == 1000
+    expect read_zone(b"TZif") is None && read_zone(b"") is None
+}

@@ -1,0 +1,222 @@
+use std.io.CollectOut
+use std.option.Option
+
+enum Token {
+    Text(String)
+    Path
+    Name
+    Folder
+    Stem
+    NameStem
+}
+
+pub struct Template {
+    tokens: Vec<Token> = []
+}
+
+fn last_slash(path: [u8]) -> Option<usize> {
+    var i = path.len
+    while i > 0 {
+        i -= 1
+        if path[i] == b'/' { return Some(i) }
+    }
+    None
+}
+
+fn trimmed(path: [u8]) -> [u8] {
+    var end = path.len
+    while end > 1 && path[end - 1] == b'/' { end -= 1 }
+    path[..end]
+}
+
+fn name_of(path: [u8]) -> [u8] {
+    let short = trimmed(path)
+    match last_slash(short) {
+        Some(i) if short.len > 1 => short[i + 1..]
+        _ => short
+    }
+}
+
+fn folder_of(path: [u8]) -> [u8] {
+    let short = trimmed(path)
+    match last_slash(short) {
+        Some(0) => b"/"
+        Some(i) => trimmed(short[..i])
+        None => b"."
+    }
+}
+
+fn stem_of(path: [u8]) -> [u8] {
+    let name = name_of(path)
+    let short = trimmed(path)
+    if name == b".." { return short }
+    var i = name.len
+    while i > 1 {
+        i -= 1
+        if name[i] == b'.' { return short[..short.len - name.len + i] }
+    }
+    short
+}
+
+fn plainly(stem: [u8]) -> [u8] {
+    if stem == b"." { return b"" }
+    if !stem.starts_with(b"./") { return stem }
+    let rest = stem[2..]
+    if rest.ends_with(b"/.") { rest[..rest.len - 2] } else { rest }
+}
+
+pub fn put(part: [u8], separator: Option<str>, mut into: Vec<u8>)
+    needs Alloc
+{
+    match separator {
+        Some(other) => {
+            for b in part {
+                if b == b'/' { into.extend(other.bytes()) } else { into.push(b) }
+            }
+        }
+        None => into.extend(part)
+    }
+}
+
+pub fn cleaned(bytes: [u8]) -> Vec<u8>
+    needs Alloc
+{
+    text_of(bytes.to_vec()).into_bytes()
+}
+
+pub fn text_of(move bytes: Vec<u8>) -> String
+    needs Alloc
+{
+    let valid = str.from_utf8(bytes) is Some(_)
+    if valid { return String.from_utf8(move bytes) else { String.new() } }
+    var text = String.new()
+    {
+        provide Out = CollectOut { into: mut text }
+        Out.write(bytes)
+    }
+    text
+}
+
+impl Template {
+    pub fn new(text: str) -> Template
+        needs Alloc
+    {
+        var t = Template {}
+        var plain = String.new()
+        var i = 0usize
+        while i < text.len {
+            let rest = text[i..]
+            let (token, size): (Option<Token>, usize) = if rest.starts_with("\{\}") {
+                (Some(Path), 2)
+            } else if rest.starts_with("\{/\}") {
+                (Some(Name), 3)
+            } else if rest.starts_with("\{//\}") {
+                (Some(Folder), 4)
+            } else if rest.starts_with("\{.\}") {
+                (Some(Stem), 3)
+            } else if rest.starts_with("\{/.\}") {
+                (Some(NameStem), 4)
+            } else {
+                (None, 0)
+            }
+            if token is None {
+                let double = rest.starts_with("\{\{") || rest.starts_with("\}\}")
+                let size = rest.first_chars(1).len
+                plain.push_str(rest[..size])
+                i += if double { 2 } else { size }
+                continue
+            }
+            if plain.len > 0 {
+                t.tokens.push(Text(plain.clone()))
+                plain.clear()
+            }
+            match move token {
+                Some(some) => t.tokens.push(move some)
+                None => {}
+            }
+            i += size
+        }
+        if plain.len > 0 { t.tokens.push(Text(move plain)) }
+        t
+    }
+
+    pub fn has_place(self) -> bool { self.tokens.iter().any(|t| !(t is Text(_))) }
+
+    pub fn fill(self, path: [u8], separator: Option<str>, mut into: Vec<u8>)
+        needs Alloc
+    {
+        for token in self.tokens {
+            match token {
+                Text(text) => into.extend(text.bytes())
+                Path => put(path, separator, mut into)
+                Name => put(name_of(path), separator, mut into)
+                Folder => put(folder_of(path), separator, mut into)
+                Stem => put(plainly(stem_of(path)), separator, mut into)
+                NameStem => put(plainly(stem_of(name_of(path))), separator, mut into)
+            }
+        }
+    }
+}
+
+pub struct Command {
+    words: Vec<Template> = []
+}
+
+impl Command {
+    pub fn new(words: [str]) -> Command
+        needs Alloc
+    {
+        var c = Command {}
+        for word in words { c.words.push(Template.new(word)) }
+        if c.places() == 0 { c.words.push(Template.new("\{\}")) }
+        c
+    }
+
+    pub fn places(self) -> usize {
+        self.words.iter().filter(|w| w.has_place()).count()
+    }
+
+    pub fn for_path(self, path: [u8], separator: Option<str>) -> Vec<Vec<u8>>
+        needs Alloc
+    {
+        var made: Vec<Vec<u8>> = []
+        for word in self.words {
+            var text: Vec<u8> = []
+            word.fill(path, separator, mut text)
+            made.push(move text)
+        }
+        made
+    }
+
+    pub fn for_paths(self, paths: [[u8]], separator: Option<str>) -> Vec<Vec<u8>>
+        needs Alloc
+    {
+        var made: Vec<Vec<u8>> = []
+        for word in self.words {
+            for path in paths {
+                var text: Vec<u8> = []
+                word.fill(path, separator, mut text)
+                made.push(move text)
+                if !word.has_place() { break }
+            }
+        }
+        made
+    }
+}
+
+fn filled(template: str, path: str) -> String
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    Template.new(template).fill(path.bytes(), None, mut out)
+    text_of(move out)
+}
+
+test "places in templates" {
+    let all = "\{\}|\{/\}|\{//\}|\{.\}|\{/.\}"
+    expect filled(all, "./d/a.tar.gz") == "./d/a.tar.gz|a.tar.gz|./d|d/a.tar|a.tar"
+    expect filled(all, "a") == "a|a|.|a|a" && filled(all, "/a.b") == "/a.b|a.b|/|/a|a"
+    expect filled(all, ".x") == ".x|.x|.|.x|.x"
+    expect filled(all, "./n/..x") == "./n/..x|..x|./n|n|" && filled("\{.\}", "n/..x") == "n/."
+    expect filled("\{\{\}\} \{x\} \}\}", "p") == "\{\} \{x\} \}"
+}

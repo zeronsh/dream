@@ -1,7 +1,8 @@
 use std.intrinsics.{
-    atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, atomic_xchg, size_of
+    addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, atomic_xchg, size_of
 }
 use std.sys
+use std.thread.{most_workers, par_workers}
 
 pub fn futex_wait(at: ptr<u32>, expected: u32) {
     sys.wait_on(at.address(), expected)
@@ -10,6 +11,15 @@ pub fn futex_wait(at: ptr<u32>, expected: u32) {
 pub fn futex_wake(at: ptr<u32>, count: usize) {
     sys.wake(at.address(), count)
 }
+
+@internal
+pub fn take_turn(at: ptr<u32>) {
+    if atomic_cas(at, 0u32, 1u32).1 { return }
+    while atomic_xchg(at, 2u32) != 0 { futex_wait(at, 2) }
+}
+
+@internal
+pub fn end_turn(at: ptr<u32>) { if atomic_xchg(at, 0u32) == 2 { futex_wake(at, 1) } }
 
 @lang("Confined")
 @sealed
@@ -52,6 +62,20 @@ impl<T: Int> Atomic<T> {
     pub fn replace(self, expected: T, value: T) -> bool {
         atomic_cas(self.cell, expected, value).1
     }
+}
+
+test "threads take turns" {
+    var place = [0u32; 32]
+    let at = addr_of_mut(mut place).cast<u32>()
+    let count = at.add(16)
+    par_workers(8, |_| {
+        for _ in 0..20000 {
+            take_turn(at)
+            count.store(count.load() + 1)
+            end_turn(at)
+        }
+    })
+    expect count.load() == (min(8, most_workers()) * 20000) as u32 && at.load() == 0
 }
 
 test "atomics" {

@@ -1,0 +1,177 @@
+use std.ignore.Rules
+use std.walk.{Entry, Kind}
+use options.Options
+use search.{Search, Worker}
+
+struct Index {
+    bytes: [u8]
+    version: u32
+    left: u32
+    at: usize = 12
+    hash: usize = 20
+    name: Vec<u8> = []
+}
+
+fn big(bytes: [u8], at: usize, size: usize) -> Option<u32> {
+    if at + size > bytes.len { return None }
+    var n = 0u32
+    for i in 0..size { n = n << 8 | bytes[at + i] as u32 }
+    Some(n)
+}
+
+impl Index {
+    fn open(bytes: [u8], hash: usize) -> Option<Index>
+        needs Alloc
+    {
+        if !bytes.starts_with(b"DIRC") { return None }
+        let version = big(bytes, 4, 4)?
+        if version < 2 || version > 4 { return None }
+        Some(Index { bytes, version, left: big(bytes, 8, 4)?, hash })
+    }
+
+    fn cut(mut self) -> Option<usize> {
+        var n = 0usize
+        loop {
+            let b = self.bytes.at(self.at)?
+            self.at += 1
+            n = n << 7 | (b & 127) as usize
+            if b < 128 { return Some(n) }
+            n += 1
+            if n > 1 << 24 { return None }
+        }
+    }
+
+    fn next(mut self) -> Option<u32>
+        needs Alloc
+    {
+        if self.left == 0 { return None }
+        self.left -= 1
+        let start = self.at
+        let mode = big(self.bytes, start + 24, 4)?
+        let flags = big(self.bytes, start + 40 + self.hash, 2)?
+        self.at = start + 42 + self.hash
+        if self.version >= 3 && flags & 0x4000 != 0 { self.at += 2 }
+        if self.version == 4 {
+            let cut = self.cut()?
+            if cut > self.name.len { return None }
+            self.name.truncate(self.name.len - cut)
+        } else {
+            self.name.clear()
+        }
+        while self.bytes.at(self.at)? != 0 {
+            self.name.push(self.bytes[self.at])
+            self.at += 1
+        }
+        if self.version == 4 {
+            self.at += 1
+        } else {
+            self.at = start + (self.at - start) / 8 * 8 + 8
+        }
+        Some(mode)
+    }
+}
+
+fn load(path: str) -> Option<Vec<u8>>
+    needs Alloc, Fs
+{
+    match try Fs.load(path) {
+        Ok(bytes) => Some(move bytes)
+        Err(_) => None
+    }
+}
+
+fn git_folder(tree: str) -> Option<String>
+    needs Alloc, Fs
+{
+    let own: String = "{tree}/.git"
+    if Fs.is_dir(own) { return Some(move own) }
+    let text = Fs.read_text(own) else { return None }
+    let place = text.strip_prefix("gitdir:")?.trim()
+    Some(if place.starts_with('/') { place.to_string() } else { "{tree}/{place}" })
+}
+
+fn hash_size(git: str) -> usize
+    needs Alloc, Fs
+{
+    let config = Fs.read_text("{git}/config") else { return 20 }
+    for line in config.lines() {
+        let (key, value) = line.split_once('=') else { continue }
+        if key.trim().eq_ignore_case("objectformat") && value.trim().eq_ignore_case("sha256") {
+            return 32
+        }
+    }
+    20
+}
+
+fn hidden(path: [u8]) -> bool {
+    path.starts_with(b".") || (1..path.len).any(|i| path[i] == b'.' && path[i - 1] == b'/')
+}
+
+fn left_out(rules: Rules, path: [u8]) -> bool {
+    var start = 0usize
+    for i in 0..path.len + 1 {
+        if i < path.len && path[i] != b'/' { continue }
+        if rules.choose(path[..i], path[start..i], i < path.len) is Ignored { return true }
+        start = i + 1
+    }
+    false
+}
+
+pub fn list_tracked(search: Search, root: str, rules: Option<view Rules>, mut w: Worker) -> bool
+    needs Alloc, Out, Err, Fs, Env, Proc, Clock
+{
+    let o = search.options
+    let real = Fs.real_path(root) else { return false }
+    var tree = real.as_str()
+    let git = loop {
+        if git_folder(if tree == "/" { "" } else { tree }) is Some(git) { break git }
+        if tree == "/" || tree == "" { return false }
+        tree = tree[..tree.rfind('/').or(0)]
+    }
+    let below = real[tree.len..].trim_matches(|c| c == '/')
+    let under: String = if below == "" { "" } else { "{below}/" }
+    let Some(bytes) = load("{git}/index") else { return true }
+    let Some(index) = Index.open(bytes, hash_size(git)) else { return false }
+    var index = move index
+    var last: Vec<u8> = []
+    var path: Vec<u8> = []
+    while index.next() is Some(mode) {
+        if !index.name.starts_with(under.bytes()) || index.name == last { continue }
+        last.clear()
+        last.extend(index.name)
+        let rest = last[under.len..]
+        if rest.len == 0 || !o.hidden && hidden(rest) { continue }
+        let depth = rest.count(b'/') + 1
+        if depth > o.max_depth { continue }
+        if rules is Some(rules) { if left_out(rules, rest) { continue } }
+        path.clear()
+        path.extend(root.bytes())
+        if !root.ends_with('/') { path.push(b'/') }
+        path.extend(rest)
+        path.push(0)
+        let kind = match mode >> 12 {
+            8 => Kind.File
+            10 => Link
+            _ => Folder
+        }
+        if search.visit(mut w, Entry.known(path, depth, kind)) is Stop { break }
+    }
+    true
+}
+
+test "names in an index" {
+    var bytes: Vec<u8> = b"DIRC\0\0\0\x04\0\0\0\x03".to_vec()
+    for (cut, rest) in [(0u8, b"a/one"), (3, b"two"), (5, b"b")] {
+        bytes.extend([0u8; 26])
+        bytes.extend([0o100u8 * 2 + 1, 0xa4])
+        bytes.extend([0u8; 34])
+        bytes.push(cut)
+        bytes.extend(rest)
+        bytes.push(0)
+    }
+    var index = Index.open(bytes, 20) else { panic("no index") }
+    expect index.next() is Some(_) && index.name == b"a/one"
+    expect index.next() is Some(_) && index.name == b"a/two"
+    expect index.next() is Some(_) && index.name == b"b" && index.next() is None
+    expect Index.open(b"DIRC\0\0\0\x05\0\0\0\0", 20) is None && hidden(b"a/.b") && !hidden(b"a.b")
+}

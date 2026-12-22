@@ -1,0 +1,155 @@
+text	repo/.git/info/exclude	644	1600000000	excluded.txt\n/only_top\n
+text	repo/.git/HEAD	644	1600000000	ref: refs/heads/main\n
+text	repo/.git/config	644	1600000000	
+text	repo/.gitignore	644	1600000000	*.o\n!keep.o\n/build\nlogs/\n**/cache/**\n# comment\n\\#hash\ndoc/*.html\ntrail\\ \n
+file	repo/main.c	644	1600000000	10
+file	repo/main.o	644	1600000000	10
+file	repo/keep.o	644	1600000000	10
+file	repo/build/out.bin	644	1600000000	10
+file	repo/sub/build/in.txt	644	1600000000	10
+file	repo/logs/a.log	644	1600000000	10
+file	repo/sub/logs	644	1600000000	10
+file	repo/excluded.txt	644	1600000000	10
+file	repo/sub/excluded.txt	644	1600000000	10
+file	repo/only_top	644	1600000000	10
+file	repo/sub/only_top	644	1600000000	10
+file	repo/a/cache/x/y	644	1600000000	10
+file	repo/a/cache2/z	644	1600000000	10
+file	repo/#hash	644	1600000000	10
+file	repo/doc/index.html	644	1600000000	10
+file	repo/doc/deep/page.html	644	1600000000	10
+file	repo/doc/readme.md	644	1600000000	10
+file	repo/trail 	644	1600000000	10
+text	repo/sub/.gitignore	644	1600000000	!main.o\nlocal*\n
+file	repo/sub/main.o	644	1600000000	0
+file	repo/sub/local1	644	1600000000	0
+file	repo/sub/other	644	1600000000	0
+text	repo/.ignore	644	1600000000	secret\n!local1\n
+file	repo/secret	644	1600000000	0
+file	repo/sub/secret	644	1600000000	0
+text	repo/.fdignore	644	1600000000	hidden_by_fd\n!logs/\n
+file	repo/hidden_by_fd	644	1600000000	0
+text	repo/nested/.git/HEAD	644	1600000000	x
+file	repo/nested/n.o	644	1600000000	0
+file	repo/nested/n.c	644	1600000000	0
+text	plain/.gitignore	644	1600000000	*.tmp\n
+file	plain/a.tmp	644	1600000000	0
+file	plain/b	644	1600000000	0
+text	plain/.ignore	644	1600000000	*.bak\n!x.bak\n
+file	plain/a.bak	644	1600000000	0
+file	plain/x.bak	644	1600000000	0
+file	names/README.md	644	1600000000	9
+file	names/readme.txt	644	1600000000	10
+file	names/Foo.TXT	644	1600000000	7
+file	names/foo.txt	644	1600000000	7
+file	names/foo.txt.gz	644	1600000000	10
+file	names/bar.TAR.GZ	644	1600000000	10
+file	names/noext	644	1600000000	5
+file	names/.hidden	644	1600000000	7
+file	names/.hidden.txt	644	1600000000	11
+file	names/a.b.c	644	1600000000	5
+file	names/..x	644	1600000000	3
+file	names/trail.	644	1600000000	6
+file	names/-dash	644	1600000000	5
+file	names/sp ace	644	1600000000	6
+file	names/two\nlines	644	1600000000	10
+file	names/tab\there	644	1600000000	9
+file	names/quote'	644	1600000000	6
+file	names/dq"	644	1600000000	3
+file	names/back\\slash	644	1600000000	11
+file	names/star*	644	1600000000	5
+file	names/q?	644	1600000000	2
+file	names/br[ack]	644	1600000000	7
+file	names/{curly}	644	1600000000	7
+file	names/$dollar	644	1600000000	7
+file	names/\xc3\xa9.txt	644	1600000000	12
+file	names/\xc3\x89.txt	644	1600000000	12
+file	names/\xce\xa3igma	644	1600000000	12
+file	names/\xe6\x97\xa5\xe6\x9c\xac	644	1600000000	24
+file	names/bad\xffname	644	1600000000	11
+file	names/bad\xe2\x82end	644	1600000000	14
+file	names/\xf0\x9f\xa6\x80	644	1600000000	16
+file	sizes/s0	644	1600000000	0
+file	sizes/s1	644	1600086400	1
+file	sizes/s511	644	1600172800	511
+file	sizes/s512	644	1600259200	512
+file	sizes/s999	644	1600345600	999
+file	sizes/s1000	644	1600432000	1000
+file	sizes/s1001	644	1600518400	1001
+file	sizes/s1023	644	1600604800	1023
+file	sizes/s1024	644	1600691200	1024
+file	sizes/s1025	644	1600777600	1025
+file	sizes/s4095	644	1600864000	4095
+file	sizes/s4096	644	1600950400	4096
+file	sizes/s1000000	644	1601036800	1000000
+file	sizes/s1048576	644	1601123200	1048576
+file	sizes/s1500000	644	1601209600	1500000
+file	types/run	755	1600000000	3
+file	types/setuid	4755	1600000000	3
+file	types/setgid	2755	1600000000	3
+file	types/group_only	610	1600000000	3
+file	types/empty	644	1600000000	0
+file	types/empty_run	755	1600000000	0
+dir	types/empty_dir	755	1600000000
+dir	types/open_dir	777	1600000000
+dir	types/sticky_dir	1777	1600000000
+dir	types/sticky_only	1755	1600000000
+pipe	types/pipe
+socket	types/socket
+file	types/full/x	644	1600000000	1
+file	types/one	644	1600000000	5
+hard	types/two	types/one
+link	links/file	../types/run
+link	links/dir	../types/full
+link	links/broken	nowhere
+link	links/self	self
+link	links/loop	.
+link	links/up	../links
+link	links/abs	/dev/null
+file	links/real	644	1600000000	0
+file	times/epoch	644	0	1
+file	times/before	644	1599999999	1
+file	times/at	644	1600000000	1
+file	times/after	644	1600000001	1
+file	times/future	644	4000000000	1
+file	deep/a/b/c/d/e/f/g/h	644	1600000000	1
+file	deep/a/b/x.c	644	1600000000	0
+file	deep/a/a/a	644	1600000000	0
+file	deep/ab/a-b	644	1600000000	0
+file	deep/ab.c/a	644	1600000000	0
+file	deep/a.c	644	1600000000	0
+file	deep/a-c/a	644	1600000000	0
+text	tagged/CACHEDIR.TAG	644	1600000000	Signature: 8a477f597d28d172789f06886806bc55\n
+file	tagged/inside	644	1600000000	0
+file	tagged/more/inside	644	1600000000	0
+file	many/f00.py	644	1600000000	0
+file	many/f01.rs	644	1600000000	1
+file	many/f02.rs	644	1600000000	2
+file	many/f03.py	644	1600000000	3
+file	many/f04.rs	644	1600000000	4
+file	many/f05.rs	644	1600000000	5
+file	many/f06.py	644	1600000000	6
+file	many/f07.rs	644	1600000000	7
+file	many/f08.rs	644	1600000000	8
+file	many/f09.py	644	1600000000	9
+file	many/f10.rs	644	1600000000	10
+file	many/f11.rs	644	1600000000	11
+file	many/f12.py	644	1600000000	12
+file	many/f13.rs	644	1600000000	13
+file	many/f14.rs	644	1600000000	14
+file	many/f15.py	644	1600000000	15
+file	many/f16.rs	644	1600000000	16
+file	many/f17.rs	644	1600000000	17
+file	many/f18.py	644	1600000000	18
+file	many/f19.rs	644	1600000000	19
+file	many/f20.rs	644	1600000000	20
+file	many/f21.py	644	1600000000	21
+file	many/f22.rs	644	1600000000	22
+file	many/f23.rs	644	1600000000	23
+file	many/f24.py	644	1600000000	24
+file	many/f25.rs	644	1600000000	25
+file	many/f26.rs	644	1600000000	26
+file	many/f27.py	644	1600000000	27
+file	many/f28.rs	644	1600000000	28
+file	many/f29.rs	644	1600000000	29
+dir	empty	755	1600000000

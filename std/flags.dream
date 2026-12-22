@@ -1,0 +1,213 @@
+use std.fmt.{Debug, Display, Fmt}
+use std.option.Option
+
+@derive(Eq)
+pub enum Takes {
+    Nothing
+    Value
+    MaybeValue
+    Command
+}
+
+pub struct Flag {
+    long: str
+    short: str = ""
+    takes: Takes = Nothing
+}
+
+pub enum Found {
+    Flag { index: usize, value: str }
+    Command { index: usize, words: [str] }
+    Word(str)
+}
+
+@derive(Eq)
+pub enum FlagError {
+    Unknown(str)
+    NoValue(str)
+    Unwanted { flag: str, value: str }
+}
+
+impl Display for FlagError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Unknown(flag) => out.write("unexpected argument '{flag}' found")
+            NoValue(flag) => {
+                out.write("a value is required for '{flag}' but none was supplied")
+            }
+            Unwanted { flag, value } => {
+                out.write("unexpected value '{value}' for '{flag}' found; no more were expected")
+            }
+        }
+    }
+}
+
+impl Debug for FlagError { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
+
+pub struct Flags {
+    known: [Flag]
+    words: [str]
+    at: usize = 0
+    inside: usize = 0
+    only_words: bool = false
+}
+
+impl Flags {
+    pub fn new(known: [Flag], words: [str]) -> Flags { Flags { known, words } }
+
+    fn find_short(self, letter: str) -> Option<usize> {
+        for i in 0..self.known.len {
+            if self.known[i].short.contains(letter) { return Some(i) }
+        }
+        None
+    }
+
+    fn find_long(self, name: str) -> Option<usize> {
+        for i in 0..self.known.len {
+            for long in self.known[i].long.split(' ') {
+                if long == name && name.len > 0 { return Some(i) }
+            }
+        }
+        None
+    }
+
+    fn following(mut self, shown: str) -> str
+        fails FlagError
+    {
+        if self.at >= self.words.len { fail NoValue(shown) }
+        self.at += 1
+        self.words[self.at - 1]
+    }
+
+    fn command(mut self, index: usize, shown: str) -> Found
+        fails FlagError
+    {
+        let start = min(self.at, self.words.len)
+        var end = start
+        while end < self.words.len && self.words[end] != ";" { end += 1 }
+        if end == start { fail NoValue(shown) }
+        self.at = end + 1
+        Command { index, words: self.words[start..end] }
+    }
+
+    fn next_short(mut self) -> Found
+        fails FlagError
+    {
+        let word = self.words[self.at]
+        let rest = word[min(self.inside, word.len)..]
+        let size = rest.first_chars(1).len
+        let letter = rest[..size]
+        let left = rest[size..]
+        let index = self.find_short(letter) else { fail Unknown(word) }
+        self.inside += size
+        if left.len == 0 {
+            self.at += 1
+            self.inside = 0
+        }
+        match self.known[index].takes {
+            Nothing => Flag { index, value: "" }
+            MaybeValue => {
+                if left.len > 0 && left[0] == b'=' {
+                    self.at += 1
+                    self.inside = 0
+                    return Flag { index, value: left[1..] }
+                }
+                Flag { index, value: "" }
+            }
+            Value => {
+                if left.len == 0 { return Flag { index, value: self.following(word)? } }
+                self.at += 1
+                self.inside = 0
+                Flag { index, value: left.strip_prefix("=").or(left) }
+            }
+            Command => {
+                if left.len > 0 { fail Unwanted { flag: word, value: left } }
+                self.command(index, word)?
+            }
+        }
+    }
+
+    pub fn next(mut self) -> Option<Found>
+        fails FlagError
+    {
+        if self.inside > 0 { return Some(self.next_short()?) }
+        if self.at >= self.words.len { return None }
+        let word = self.words[self.at]
+        if self.only_words || word.len < 2 || word[0] != b'-' {
+            self.at += 1
+            return Some(Word(word))
+        }
+        if word == "--" {
+            self.at += 1
+            self.only_words = true
+            return self.next()?
+        }
+        if word[1] != b'-' {
+            self.inside = 1
+            return Some(self.next_short()?)
+        }
+        let (name, value) = match word[2..].split_once('=') {
+            Some((name, value)) => (name, Some(value))
+            None => (word[2..], None)
+        }
+        let index = self.find_long(name) else { fail Unknown(word[..name.len + 2]) }
+        self.at += 1
+        Some(match self.known[index].takes {
+            Nothing => {
+                if value is Some(text) { fail Unwanted { flag: word[..name.len + 2], value: text } }
+                Flag { index, value: "" }
+            }
+            MaybeValue => Flag { index, value: value.or("") }
+            Value => match value {
+                Some(text) => Flag { index, value: text }
+                None => Flag { index, value: self.following(word)? }
+            }
+            Command => self.command(index, word)?
+        })
+    }
+}
+
+const KNOWN: [Flag; 6] = [
+    Flag { long: "hidden", short: "H" },
+    Flag { long: "threads jobs", short: "jJ", takes: Value },
+    Flag { long: "color", short: "c", takes: MaybeValue },
+    Flag { long: "exec", short: "x", takes: Command },
+    Flag { long: "", short: "1" },
+    Flag { long: "deep", takes: Value }
+]
+
+fn shown(words: [str]) -> String
+    needs Alloc
+{
+    var out = String.new()
+    var flags = Flags.new(KNOWN, words)
+    loop {
+        match try flags.next() {
+            Ok(None) => return out
+            Ok(Some(Flag { index, value })) => out.push_str("{index}={value};")
+            Ok(Some(Command { index, words })) => out.push_str("{index}:{words.join(",")};")
+            Ok(Some(Word(word))) => out.push_str("{word};")
+            Err(e) => {
+                out.push_str("{e}")
+                return out
+            }
+        }
+    }
+}
+
+test "flags of a command line" {
+    expect shown(["a", "-Hj8", "--jobs=3", "--threads", "4", "-1", "-"]) == "a;0=;1=8;1=3;1=4;4=;-;"
+    expect shown(["-j", "2", "-J=5", "--color", "x", "--color=on", "-c", "-c=off"]) ==
+        "1=2;1=5;2=;x;2=on;2=;2=off;"
+    expect shown(["-x", "echo", "-H", ";", "-H", "--", "-H", "--"]) == "3:echo,-H;0=;-H;--;"
+    expect shown(["--exec", "a", "b"]) == "3:a,b;"
+}
+
+test "flags that are wrong" {
+    expect shown(["-Hz"]) == "0=;unexpected argument '-Hz' found"
+    expect shown(["--nope=3"]) == "unexpected argument '--nope' found"
+    expect shown(["--deep"]) == "a value is required for '--deep' but none was supplied"
+    expect shown(["--hidden=x"]) ==
+        "unexpected value 'x' for '--hidden' found; no more were expected"
+    expect shown(["-x"]) == "a value is required for '-x' but none was supplied"
+}

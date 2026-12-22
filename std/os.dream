@@ -291,6 +291,13 @@ pub service Fs {
     fn only_fills() -> bool { false }
     @internal
     fn on_disk() -> bool { false }
+    fn real_path(path: str) -> String
+        needs Alloc
+        fails IoError
+    {
+        Fs.info(path)?
+        path.to_string()
+    }
     fn read_bytes(file: File) -> Vec<u8>
         needs Alloc
         fails IoError
@@ -578,6 +585,16 @@ fn parse_info(stat: [u64; 18]) -> Info {
 impl Fs for OsFs {
     fn only_fills(self) -> bool { true }
     fn on_disk(self) -> bool { true }
+    fn real_path(self, path: str) -> String
+        needs Alloc
+        fails IoError
+    {
+        let from = PathBuffer.of(path)?
+        var place = [0u8; 4096]
+        let into = addr_of_mut(mut place).address()
+        let size = check(sys.real_path(from.address(), into, 4096))?
+        String.from_utf8(place[..min(size, place.len)].to_vec()) else { fail NotText }
+    }
     fn open(self, path: str, mode: Mode) -> File
         fails IoError
     {
@@ -1022,6 +1039,12 @@ pub enum Ending {
     Signal(i32)
 }
 
+pub struct Captured {
+    code: i32
+    out: Vec<u8>
+    err: Vec<u8>
+}
+
 @lang("Proc")
 pub service Proc {
     fn id() -> u32
@@ -1039,6 +1062,13 @@ pub service Proc {
         fails IoError
     fn wait(child: ChildId) -> Ending
         fails IoError
+    fn start_raw(command: [[u8]], input: Stream = Shared, out: Stream = Shared) -> Child
+        needs Alloc
+        fails IoError
+    fn capture(command: [[u8]], input: [u8] = []) -> Captured
+        needs Alloc
+        fails IoError
+    fn on_terminal(stream: usize) -> bool { false }
 }
 
 pub struct OsProc {}
@@ -1072,56 +1102,64 @@ fn close_pipe(stream: Stream, pipe: Pipe) {
 
 const SIGPIPE_BIT: u64 = 1 << 12
 
-fn list_of(command: [str], mut words: [usize; 1024]) -> bool
+fn raw_words(command: [str]) -> Vec<[u8]>
     needs Alloc
 {
-    if command.len > 1023 { return false }
-    for i in 0..command.len {
-        let word: String = "{command[i]}\0"
-        words[i] = slice_ptr(word.bytes).address()
-        word.leak()
-    }
-    true
+    command.iter().map(|word| word.bytes()).collect()
 }
 
-fn try_programs(command: [str], search: str, words: [usize; 1024], start: fn(usize) -> bool)
+fn list_of(command: [[u8]]) -> Vec<usize>
     needs Alloc
 {
-    if command[0].contains('/') {
+    var words: Vec<usize> = Vec.with_capacity(command.len + 1)
+    for part in command {
+        var word: Vec<u8> = Vec.with_capacity(part.len + 1)
+        word.extend(part)
+        word.push(0)
+        words.push(slice_ptr(word.leak()).address())
+    }
+    words.push(0)
+    words
+}
+
+fn try_programs(command: [[u8]], search: str, words: [usize], start: fn(usize) -> bool)
+    needs Alloc
+{
+    if command[0].contains(b'/') {
         start(words[0])
         return
     }
     for folder in search.split(':') {
-        let path: String = "{folder}/{command[0]}\0"
-        if start(slice_ptr(path.bytes).address()) { return }
+        var path = folder.bytes().to_vec()
+        path.push(b'/')
+        path.extend(command[0])
+        path.push(0)
+        if start(slice_ptr(path).address()) { return }
     }
 }
 
-fn run_child(command: [str], search: str, input: Pipe, out: Pipe, err: Pipe) -> never
+fn run_child(command: [[u8]], search: str, input: Pipe, out: Pipe, err: Pipe) -> never
     needs Alloc
 {
     sys.duplicate(input.from, 0)
     sys.duplicate(out.to, 1)
     sys.duplicate(err.to, 2)
-    var words = [0usize; 1024]
-    if list_of(command, mut words) {
-        let environment = env_block().address()
-        try_programs(command, search, words, |program| {
-            sys.execute(program, slice_ptr(words).address(), environment)
-            false
-        })
-    }
+    let words = list_of(command)
+    let environment = env_block().address()
+    try_programs(command, search, words, |program| {
+        sys.execute(program, slice_ptr(words).address(), environment)
+        false
+    })
     sys.end_child()
     exit(127)
 }
 
-fn start_child(command: [str], search: str, input: Pipe, out: Pipe, err: Pipe) -> isize
+fn start_child(command: [[u8]], search: str, input: Pipe, out: Pipe, err: Pipe) -> isize
     needs Alloc
 {
     if on_macos() {
-        var words = [0usize; 1024]
+        let words = list_of(command)
         var child = 0isize
-        if !list_of(command, mut words) { return NEVER_STARTED }
         let environment = env_block().address()
         var how = sys.Spawning.new(input.from, out.to, err.to)
         let result = addr_of_mut(mut child)
@@ -1200,6 +1238,18 @@ impl Proc for OsProc {
         needs Alloc
         fails IoError
     {
+        let done = self.capture(raw_words(command), input.bytes())?
+        Finished {
+            code: done.code,
+            out: String.from_utf8(move done.out) else { fail NotText },
+            err: String.from_utf8(move done.err) else { fail NotText }
+        }
+    }
+    fn on_terminal(self, stream: usize) -> bool { sys.is_terminal(stream) }
+    fn capture(self, command: [[u8]], input: [u8]) -> Captured
+        needs Alloc
+        fails IoError
+    {
         if command.len == 0 { fail NotFound }
         let search = OsEnv {}.get("PATH").or("/usr/local/bin:/usr/bin:/bin")
         let (stdin, stdout, stderr) = (open_pipe()?, open_pipe()?, open_pipe()?)
@@ -1235,7 +1285,7 @@ impl Proc for OsProc {
             if watched[0] >> 48 != 0 { open[0] = drain(stdout.from, mut out) }
             if watched[1] >> 48 != 0 { open[1] = drain(stderr.from, mut err) }
             if watched[2] >> 48 != 0 {
-                let n = write_to_child(stdin.to, input.bytes()[written..])
+                let n = write_to_child(stdin.to, input[written..])
                 if n > 0 {
                     written += n as usize
                 } else if n != sys.INTERRUPTED && n != sys.again() {
@@ -1243,19 +1293,15 @@ impl Proc for OsProc {
                 }
             }
         }
-        var status = [if child == NEVER_STARTED { 127i32 << 8 } else { 0 }]
-        while child > 0 &&
-            sys.wait_for_child(child as usize, addr_of_mut(mut status).address()) ==
-                sys.INTERRUPTED
-        {}
-        let code = if status[0] & 127 == 0 { status[0] >> 8 & 255 } else { 128 + (status[0] & 127) }
-        Finished {
-            code
-            out: String.from_utf8(move out) else { fail NotText }
-            err: String.from_utf8(move err) else { fail NotText }
-        }
+        Captured { code: ending_of(child), out: move out, err: move err }
     }
     fn start(self, command: [str], input: Stream, out: Stream) -> Child
+        needs Alloc
+        fails IoError
+    {
+        self.start_raw(raw_words(command), input, out)?
+    }
+    fn start_raw(self, command: [[u8]], input: Stream, out: Stream) -> Child
         needs Alloc
         fails IoError
     {
@@ -1290,6 +1336,14 @@ impl Proc for OsProc {
         retrying(|| sys.wait_for_child(child.id, into))?
         if status[0] & 127 == 0 { Code(status[0] >> 8 & 255) } else { Signal(status[0] & 127) }
     }
+}
+
+fn ending_of(child: isize) -> i32 {
+    var status = [if child == NEVER_STARTED { 127i32 << 8 } else { 0 }]
+    while child > 0 &&
+        sys.wait_for_child(child as usize, addr_of_mut(mut status).address()) == sys.INTERRUPTED
+    {}
+    if status[0] & 127 == 0 { status[0] >> 8 & 255 } else { 128 + (status[0] & 127) }
 }
 
 struct Entry {
@@ -1591,6 +1645,20 @@ test "a command that does not read its input" {
     let some = OsProc {}.run(["head", "-c", "5"], long)?
     expect some.code == 0 && some.out == "01234" && some.err == ""
     expect OsProc {}.run(["cat"], long)?.out == long
+}
+
+test "real paths" {
+    let here = OsProc {}.folder()?
+    expect OsFs {}.real_path(".")? == here
+    expect OsFs {}.real_path("/")? == "/" && try OsFs {}.real_path("/no/such") is Err(NotFound)
+}
+
+test "commands with many words and bytes that are no text" {
+    var words: Vec<str> = ["sh", "-c", "printf '\\377%s' $#", "x"]
+    for _ in 0..5000 { words.push("w") }
+    expect OsProc {}.capture(raw_words(words), [])?.out == b"\xff5000"
+    expect OsProc {}.capture([b"printf", b"%s", b"a\xff"], [])?.out == b"a\xff"
+    expect try OsProc {}.run(words, "") is Err(NotText)
 }
 
 test "running commands" {

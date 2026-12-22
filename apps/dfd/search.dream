@@ -1,0 +1,387 @@
+use std.os.{Captured, File}
+use std.pattern.Cache
+use std.sync.Atomic
+use std.walk.{Entry, Failure, Kind, Step}
+use colors.Colors
+use command.{Command, Template, cleaned, put, text_of}
+use filter.{Types, earlier, later}
+use matcher.Matcher
+use options.Options
+
+const KEPT: usize = 1000
+const FULL: usize = 32768
+const PATIENCE: u64 = 100_000_000
+
+struct Mark {
+    line: usize
+    line_len: usize
+    key: usize
+    key_len: usize
+}
+
+pub struct Worker {
+    caches: Vec<Option<Cache>> = []
+    out: Vec<u8> = []
+    keys: Vec<u8> = []
+    marks: Vec<Mark> = []
+    full: Vec<u8> = []
+    found: usize = 0
+    streams: bool = false
+    failed: bool = false
+}
+
+pub enum Task {
+    Print
+    Each
+    Collect
+    Ask
+}
+
+pub struct Search {
+    options: view Options
+    matchers: [Matcher]
+    types: Option<Types>
+    endings: [String]
+    here: str
+    cut: usize
+    colors: Option<Colors>
+    link: Option<String>
+    template: Option<Template>
+    commands: [Command]
+    task: Task
+    alone: bool
+    on_terminal: bool
+    started: u64
+    count: Atomic<usize>
+}
+
+fn has_ending(name: [u8], ending: str) -> bool {
+    if name.len <= ending.len { return false }
+    let tail = name[name.len - ending.len..]
+    for i in 0..tail.len { if tail[i].to_lower() != ending[i] { return false } }
+    true
+}
+
+fn paint(text: [u8], style: str, mut into: Vec<u8>)
+    needs Alloc
+{
+    if style.len == 0 || text.len == 0 {
+        into.extend(text)
+        return
+    }
+    into.extend(style.bytes())
+    into.extend(text)
+    into.extend(b"\x1b[0m")
+}
+
+fn put_encoded(path: [u8], mut into: Vec<u8>)
+    needs Alloc
+{
+    let digits = b"0123456789ABCDEF"
+    for b in path {
+        if b.is_alpha() || b.is_digit() || b"/-._~:".contains(b) {
+            into.push(b)
+        } else {
+            into.push(b'%')
+            into.push(digits[(b >> 4) as usize])
+            into.push(digits[(b & 15) as usize])
+        }
+    }
+}
+
+impl Search {
+    @inline
+    fn shown(self, entry: Entry) -> [u8] {
+        let path = entry.path
+        if self.cut >= path.len || path[self.cut] == b'-' { return path }
+        path[self.cut..]
+    }
+
+    fn absolute(self, path: [u8], mut into: Vec<u8>)
+        needs Alloc
+    {
+        into.clear()
+        if path.len == 0 || path[0] != b'/' {
+            into.extend(self.here.bytes())
+            if self.here != "/" { into.push(b'/') }
+        }
+        into.extend(if path.starts_with(b"./") { path[2..] } else { path })
+    }
+
+    fn accepts(self, mut w: Worker, entry: Entry) -> bool
+        needs Alloc
+    {
+        let o = self.options
+        if self.matchers.len > 0 {
+            if o.full_path { self.absolute(entry.path, mut w.full) }
+            let text = if o.full_path { w.full[..] } else { entry.name }
+            for i in 0..self.matchers.len {
+                if !self.matchers[i].matches(mut w.caches[i], text) { return false }
+            }
+        }
+        if self.endings.len > 0 {
+            let name = entry.name
+            if !self.endings.iter().any(|e| has_ending(name, e)) { return false }
+        }
+        if self.types is Some(types) { if !types.allow(entry) { return false } }
+        if o.owner is Some(owner) {
+            if !owner.allows(entry.stat() else { return false }) { return false }
+        }
+        if o.sizes.len > 0 {
+            if !(entry.kind is File || entry.kind is Link) { return false }
+            let stat = entry.target() else { return false }
+            if !(stat.kind is File) { return false }
+            if !o.sizes.iter().all(|rule| rule.allows(stat.size)) { return false }
+        }
+        if o.newer is Some(_) || o.older is Some(_) {
+            let stat = entry.stat() else { return false }
+            if o.newer is Some(than) { if !later(stat, than) { return false } }
+            if o.older is Some(than) { if !earlier(stat, than) { return false } }
+        }
+        true
+    }
+
+    fn put_colored(self, colors: Colors, path: [u8], entry: Entry, mut into: Vec<u8>)
+        needs Alloc
+    {
+        let separator = self.options.separator
+        var parent = path.len - entry.name.len
+        if parent > path.len { parent = 0 }
+        if parent > 0 {
+            var text: Vec<u8> = []
+            put(cleaned(path[..parent]), separator, mut text)
+            paint(text, colors.folder, mut into)
+        }
+        let name = path[parent..]
+        let shown = text_of(name.to_vec())
+        paint(shown.bytes(), colors.of_entry(entry), mut into)
+        if entry.is_folder {
+            let slash = separator.or("/")
+            paint(slash.bytes(), colors.folder, mut into)
+        }
+    }
+
+    fn render(self, mut w: Worker, entry: Entry)
+        needs Alloc
+    {
+        let o = self.options
+        let path = self.shown(entry)
+        let end = if o.zero { 0u8 } else { b'\n' }
+        if self.link is Some(host) {
+            self.absolute(entry.path, mut w.full)
+            w.out.extend(b"\x1b]8;;file://")
+            w.out.extend(host.bytes())
+            put_encoded(w.full, mut w.out)
+            w.out.extend(b"\x1b\\")
+        }
+        if self.template is Some(template) {
+            template.fill(path, o.separator, mut w.out)
+        } else if self.colors is Some(colors) {
+            self.put_colored(colors, path, entry, mut w.out)
+        } else {
+            if o.separator is Some(_) {
+                put(cleaned(path), o.separator, mut w.out)
+            } else {
+                w.out.extend(path)
+            }
+            if entry.is_folder { put(b"/", o.separator, mut w.out) }
+        }
+        if self.link is Some(_) { w.out.extend(b"\x1b]8;;\x1b\\") }
+        w.out.push(end)
+    }
+
+    fn print(self, mut w: Worker, entry: Entry)
+        needs Alloc, Out
+    {
+        w.found += 1
+        if w.streams {
+            self.render(mut w, entry)
+            if w.out.len >= FULL { flush(mut w) }
+            return
+        }
+        let line = w.out.len
+        self.render(mut w, entry)
+        let key = w.keys.len
+        w.keys.extend(entry.path)
+        w.marks.push(Mark { line, line_len: w.out.len - line, key, key_len: entry.path.len })
+        if w.found > KEPT { w.streams = true }
+    }
+
+    fn run_each(self, mut w: Worker, entry: Entry)
+        needs Alloc, Out, Err, Fs, Env, Proc
+    {
+        let path = self.shown(entry)
+        for command in self.commands {
+            let words = command.for_path(path, self.options.separator)
+            if !run_command(words, self.alone) {
+                w.failed = true
+                break
+            }
+        }
+        if self.options.zero { Out.print("\0") }
+    }
+
+    pub fn visit(self, mut w: Worker, entry: Entry) -> Step
+        needs Alloc, Out, Err, Fs, Env, Proc, Clock
+    {
+        let o = self.options
+        if self.on_terminal && w.out.len > 0 && Clock.now().nanos - self.started > PATIENCE {
+            w.streams = true
+            flush(mut w)
+        }
+        if o.ignore_contain.len > 0 && entry.is_folder {
+            for name in o.ignore_contain { if entry.contains(name) { return Skip } }
+        }
+        if entry.depth == 0 || entry.depth < o.min_depth { return Continue }
+        if !self.accepts(mut w, entry) { return Continue }
+        if o.max_results > 0 && self.count.add(1) >= o.max_results { return Stop }
+        match self.task {
+            Print => self.print(mut w, entry)
+            Each => self.run_each(mut w, entry)
+            Collect => {
+                let path = self.shown(entry)
+                w.marks.push(Mark { line: 0, line_len: 0, key: w.keys.len, key_len: path.len })
+                w.keys.extend(path)
+            }
+            Ask => {
+                w.found = 1
+                return Stop
+            }
+        }
+        if o.max_results > 0 && self.count.load() >= o.max_results { return Stop }
+        if o.prune && entry.is_folder { Skip } else { Continue }
+    }
+
+    pub fn finish(self, mut workers: [Worker])
+        needs Alloc, Out
+    {
+        var total = 0usize
+        var streams = false
+        for w in workers {
+            total += w.found
+            if w.streams { streams = true }
+        }
+        if streams || total > KEPT {
+            for i in 0..workers.len { flush(mut workers[i]) }
+            return
+        }
+        var lines: Vec<([u8], [u8])> = Vec.with_capacity(total)
+        for w in workers {
+            for m in w.marks {
+                lines.push((w.keys[m.key..m.key + m.key_len], w.out[m.line..m.line + m.line_len]))
+            }
+        }
+        lines.sort_by(|a, b| in_order(a.0, b.0))
+        var all: Vec<u8> = []
+        for line in lines { all.extend(line.1) }
+        if all.len > 0 { Out.write(all) }
+    }
+
+    pub fn run_batches(self, workers: [Worker]) -> bool
+        needs Alloc, Out, Err, Fs, Env, Proc
+    {
+        var paths: Vec<[u8]> = []
+        for w in workers {
+            for m in w.marks { paths.push(w.keys[m.key..m.key + m.key_len]) }
+        }
+        if paths.len == 0 { return true }
+        paths.sort_by(|a, b| in_order(a, b))
+        var good = true
+        for command in self.commands {
+            var at = 0usize
+            while at < paths.len {
+                var end = at
+                var bytes = 0usize
+                while end < paths.len && bytes < LONGEST_COMMAND {
+                    if self.options.batch_size > 0 && end - at == self.options.batch_size { break }
+                    bytes += paths[end].len + 9
+                    end += 1
+                }
+                let words = command.for_paths(paths[at..end], self.options.separator)
+                if !run_command(words, true) { good = false }
+                at = end
+            }
+        }
+        good
+    }
+}
+
+const LONGEST_COMMAND: usize = 1 << 20
+
+fn in_order(a: [u8], b: [u8]) -> Ordering {
+    var (i, j) = (0usize, 0usize)
+    while i < a.len && j < b.len {
+        if a[i] != b[j] {
+            let (x, y) = (if a[i] == b'/' { 0 } else { a[i] }, if b[j] == b'/' { 0 } else { b[j] })
+            return x.cmp(y)
+        }
+        if a[i] == b'/' {
+            while i + 1 < a.len && a[i + 1] == b'/' { i += 1 }
+            while j + 1 < b.len && b[j + 1] == b'/' { j += 1 }
+        }
+        i += 1
+        j += 1
+    }
+    (a.len - i).cmp(b.len - j)
+}
+
+fn flush(mut w: Worker)
+    needs Out
+{
+    if w.out.len > 0 { Out.write(w.out) }
+    w.out.clear()
+    w.marks.clear()
+    w.keys.clear()
+}
+
+fn can_be_found(program: str) -> bool
+    needs Alloc, Env, Fs
+{
+    if program.contains('/') { return Fs.exists(program) }
+    let search = Env.get("PATH").or("/usr/local/bin:/usr/bin:/bin")
+    search.split(':').any(|folder| Fs.exists("{folder}/{program}"))
+}
+
+fn close(move file: Option<File>)
+    needs Fs
+{
+    match move file {
+        Some(file) => Fs.close(move file)
+        None => {}
+    }
+}
+
+fn run_command(words: [Vec<u8>], alone: bool) -> bool
+    needs Alloc, Out, Err, Fs, Env, Proc
+{
+    let words: Vec<[u8]> = words.iter().map(|w| w.as_slice()).collect()
+    let code = if alone {
+        let started = try Proc.start_raw(words, Piped, Shared)
+        match move started {
+            Ok(child) => {
+                let Child { id, input, out } = move child
+                close(move input)
+                close(move out)
+                let ended = try Proc.wait(id)
+                if ended is Ok(Code(code)) { code } else { 1 }
+            }
+            Err(_) => 127
+        }
+    } else {
+        let done = Proc.capture(words, []) else { Captured { code: 127, out: [], err: [] } }
+        if done.out.len > 0 { Out.write(done.out) }
+        if done.err.len > 0 { Err.print(text_of(move done.err)) }
+        done.code
+    }
+    let program = text_of(words[0].to_vec())
+    if code == 127 && !can_be_found(program) {
+        Err.println("[dfd error]: Command not found: {program:?}")
+    }
+    code == 0
+}
+
+pub fn tell(failure: Failure)
+    needs Alloc, Err
+{
+    Err.println("[dfd error]: {text_of(failure.path.to_vec())}: {failure.error}")
+}

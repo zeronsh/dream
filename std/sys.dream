@@ -31,6 +31,7 @@ fn number_on_arm(number: usize) -> usize {
         10 => 226
         11 => 215
         14 => 135
+        16 => 29
         25 => 216
         24 => 124
         28 => 233
@@ -505,8 +506,51 @@ pub fn exists_inside(folder: usize, name: usize) -> bool {
 }
 
 @inline
+pub fn may_run_inside(folder: usize, name: usize) -> bool {
+    linux(269, folder, name, 1, 0, 0, 0) == 0
+}
+
+@inline
+pub fn is_terminal(fd: usize) -> bool {
+    var settings = [0u64; 16]
+    let into = addr_of_mut(mut settings).address()
+    if on_macos() {
+        c_call("isatty", fd, 0, 0, 0, 0, 0) == 1
+    } else {
+        linux(16, fd, 0x5401, into, 0, 0, 0) == 0
+    }
+}
+
+@inline
 pub fn target_of_link(path: usize, into: usize, len: usize) -> isize {
     linux(267, HERE, path, into, len, 0, 0)
+}
+
+pub fn real_path(path: usize, into: usize, len: usize) -> isize {
+    if on_macos() {
+        if c_call("realpath", path, into, 0, 0, 0, 0) <= 0 { return -2 }
+        var size = 0usize
+        while size < len && int_to_ptr<u8>(into + size).load() != 0 { size += 1 }
+        return size as isize
+    }
+    let fd = linux(257, HERE, path, 0o12000000, 0, 0, 0)
+    if fd < 0 { return fd }
+    var link = [0u8; 48]
+    let name = b"/proc/self/fd/"
+    link[..name.len].copy_from(name)
+    var (n, digits) = (fd as usize, 1usize)
+    while n >= 10 {
+        n /= 10
+        digits += 1
+    }
+    n = fd as usize
+    for i in 0..digits {
+        link[name.len + digits - 1 - i] = b'0' + (n % 10) as u8
+        n /= 10
+    }
+    let size = target_of_link(slice_ptr(link).address(), into, len)
+    close(fd as usize)
+    size
 }
 
 pub fn most_open_files() -> usize {

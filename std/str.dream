@@ -540,6 +540,25 @@ fn char_start(b: [u8], end: usize) -> usize
     if i + decode_char(b[..end], i).1 == end { i } else { end - 1 }
 }
 
+@internal
+pub fn broken_part(b: [u8]) -> usize {
+    if b.len < 2 { return b.len }
+    let (first, second) = (b[0], b[1])
+    let wanted = if first >= 0xe0 && first < 0xf0 {
+        3usize
+    } else if first >= 0xf0 && first < 0xf5 {
+        4
+    } else {
+        return 1
+    }
+    let low = if first == 0xe0 { 0xa0u8 } else if first == 0xf0 { 0x90 } else { 0x80 }
+    let high = if first == 0xed { 0x9fu8 } else if first == 0xf4 { 0x8f } else { 0xbf }
+    if second < low || second > high { return 1 }
+    var n = 2usize
+    while n < b.len && n + 1 < wanted && b[n] & 0xc0 == 0x80 { n += 1 }
+    n
+}
+
 pub fn utf8_prefix(b: [u8]) -> usize
     ensures result <= b.len
 {

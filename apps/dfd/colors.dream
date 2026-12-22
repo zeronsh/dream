@@ -1,0 +1,182 @@
+use std.walk.{Entry, Kind, Stat}
+
+struct Ending {
+    text: str
+    style: str
+}
+
+pub struct Colors {
+    folder: str
+    link: str
+    broken: str
+    pipe: str
+    socket: str
+    block: str
+    char: str
+    program: str
+    file: str
+    set_user: str
+    set_group: str
+    many_links: str
+    sticky: str
+    open: str
+    sticky_open: str
+    normal: str
+    endings: Vec<Ending> = []
+}
+
+struct Style {
+    on: [bool; 10] = [false; 10]
+    ink: String = String.new()
+    paper: String = String.new()
+}
+
+fn color_of(code: u32, mut codes: Iter<Option<u32>>, base: u32) -> Option<String>
+    needs Alloc
+{
+    if code >= base && code < base + 8 { return Some("{code}") }
+    if code >= base + 60 && code < base + 68 { return Some("{base + 8};5;{code - base - 52}") }
+    if code != base + 8 { return None }
+    match codes.next()?? {
+        5 => Some("{code};5;{codes.next()??}")
+        2 => {
+            let (r, g, b) = (codes.next()??, codes.next()??, codes.next()??)
+            Some("{code};2;{r};{g};{b}")
+        }
+        _ => None
+    }
+}
+
+pub fn style(text: str) -> str
+    needs Alloc
+{
+    var made = Style {}
+    var codes = text.split(';').map(|part| part.to_u8().map(|n| n as u32))
+    while codes.next() is Some(next) {
+        let code = next else { return "" }
+        match code {
+            0 => made = Style {}
+            1..=5 => made.on[code as usize] = true
+            6 => made.on[5] = true
+            7..=9 => made.on[code as usize] = true
+            30..=38 | 90..=97 => made.ink = color_of(code, mut codes, 30) else { return "" }
+            40..=48 | 100..=107 => made.paper = color_of(code, mut codes, 40) else { return "" }
+            39 => made.ink = String.new()
+            49 => made.paper = String.new()
+            _ => {}
+        }
+    }
+    var parts: Vec<String> = []
+    for i in 0..10usize { if made.on[i] { parts.push("{i}") } }
+    if made.paper.len > 0 { parts.push(move made.paper) }
+    if made.ink.len > 0 { parts.push(move made.ink) }
+    if parts.len == 0 { return "" }
+    let whole: String = "\u{1b}[{parts.iter().map(|p| p.as_str()).collect().join(";")}m"
+    str.from_utf8(whole.bytes().to_vec().leak()).or("")
+}
+
+const PLAIN: str =
+    "di=38;5;81:ln=38;5;203:or=48;5;203;38;5;16:pi=48;5;81;38;5;16:so=48;5;203;38;5;16:bd=48;5;239;38;5;81:cd=48;5;239;38;5;203:ex=1;38;5;203:fi=0:no=0:*.txt=38;5;185:*.gz=4;38;5;203"
+
+impl Colors {
+    pub fn new(given: Option<str>) -> Colors
+        needs Alloc
+    {
+        var c = Colors {
+            folder: style("01;34"),
+            link: style("01;36"),
+            broken: "",
+            pipe: style("33"),
+            socket: style("01;35"),
+            block: style("01;33"),
+            char: style("01;33"),
+            program: style("01;32"),
+            file: "",
+            set_user: "",
+            set_group: "",
+            many_links: "",
+            sticky: "",
+            open: "",
+            sticky_open: "",
+            normal: ""
+        }
+        for part in given.or(PLAIN).split(':') {
+            let (key, value) = part.split_once('=') else { continue }
+            let look = style(value)
+            match key {
+                "di" => c.folder = look
+                "ln" => c.link = look
+                "or" => c.broken = look
+                "pi" => c.pipe = look
+                "so" => c.socket = look
+                "bd" => c.block = look
+                "cd" => c.char = look
+                "ex" => c.program = look
+                "fi" => c.file = look
+                "no" => c.normal = look
+                "su" => c.set_user = look
+                "sg" => c.set_group = look
+                "mh" => c.many_links = look
+                "st" => c.sticky = look
+                "ow" => c.open = look
+                "tw" => c.sticky_open = look
+                _ => if key.starts_with('*') {
+                    c.endings.push(Ending { text: key[1..], style: look })
+                }
+            }
+        }
+        c
+    }
+
+    pub fn of_entry(self, entry: Entry) -> str {
+        match entry.kind {
+            Folder => {
+                if self.sticky.len + self.open.len + self.sticky_open.len > 0 {
+                    let mode = (entry.stat() else { Stat {} }).mode
+                    let (sticky, open) = (mode & 0o1000 != 0, mode & 2 != 0)
+                    if sticky && open && self.sticky_open.len > 0 { return self.sticky_open }
+                    if open && self.open.len > 0 { return self.open }
+                    if sticky && self.sticky.len > 0 { return self.sticky }
+                }
+                self.folder
+            }
+            Link => {
+                if self.broken.len > 0 && try entry.target() is Err(_) {
+                    self.broken
+                } else {
+                    self.link
+                }
+            }
+            Pipe => self.pipe
+            Socket => self.socket
+            BlockDevice => self.block
+            CharDevice => self.char
+            _ => {
+                let stat = entry.stat() else { Stat {} }
+                if stat.mode & 0o4000 != 0 && self.set_user.len > 0 { return self.set_user }
+                if stat.mode & 0o2000 != 0 && self.set_group.len > 0 { return self.set_group }
+                if stat.mode & 0o111 != 0 && self.program.len > 0 { return self.program }
+                if stat.links > 1 && self.many_links.len > 0 { return self.many_links }
+                let name = entry.name
+                if str.from_utf8(name) is None { return "" }
+                for i in 0..self.endings.len {
+                    let e = self.endings[self.endings.len - 1 - i]
+                    if name.len >= e.text.len && ends_with(name, e.text) { return e.style }
+                }
+                self.file
+            }
+        }
+    }
+}
+
+fn ends_with(name: [u8], ending: str) -> bool {
+    let tail = name[name.len - min(ending.len, name.len)..]
+    if tail.len != ending.len { return false }
+    for i in 0..tail.len { if tail[i].to_lower() != ending[i].to_lower() { return false } }
+    true
+}
+
+test "styles are written in one way" {
+    expect style("01;34") == "\u{1b}[1;34m" && style("38;5;1;48;5;2;7") == "\u{1b}[7;48;5;2;38;5;1m"
+    expect style("90;100") == "\u{1b}[48;5;8;38;5;8m" && style("x;1") == "" && style("0") == ""
+}

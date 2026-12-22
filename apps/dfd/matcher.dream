@@ -1,0 +1,179 @@
+use std.glob.{Glob, GlobError, GlobOptions}
+use std.pattern
+use std.pattern.{Cache, PatternError}
+use options.{Case, Mode}
+
+pub enum Matcher {
+    Everything
+    Regex(pattern.Matcher)
+    Text { needle: Vec<u8>, whole: bool, fold: bool }
+    Shape(Glob)
+}
+
+fn has_upper(text: str) -> bool {
+    for c in text.chars() { if c.is_ascii_upper() { return true } }
+    false
+}
+
+@inline
+fn same_letter(a: u8, b: u8) -> bool { a.to_lower() == b.to_lower() }
+
+fn same(a: [u8], b: [u8], fold: bool) -> bool {
+    if a.len != b.len { return false }
+    if !fold { return a == b }
+    for i in 0..a.len { if !same_letter(a[i], b[i]) { return false } }
+    true
+}
+
+fn contains(text: [u8], needle: [u8], fold: bool) -> bool {
+    if needle.len == 0 { return true }
+    if needle.len > text.len { return false }
+    let (first, last) = (needle[0], needle[needle.len - 1])
+    let mask = if fold && first.is_alpha() { 0x20u8 } else { 0 }
+    let tail_mask = if fold && last.is_alpha() { 0x20u8 } else { 0 }
+    for i in 0..text.len - needle.len + 1 {
+        if text[i] | mask != first | mask { continue }
+        if text[i + needle.len - 1] | tail_mask != last | tail_mask { continue }
+        if same(text[i..i + needle.len], needle, fold) { return true }
+    }
+    false
+}
+
+impl Matcher {
+    pub fn cache(self) -> Option<Cache>
+        needs Alloc
+    {
+        match self {
+            Regex(regex) => Some(regex.cache())
+            _ => None
+        }
+    }
+
+    pub fn matches(self, mut cache: Option<Cache>, text: [u8]) -> bool {
+        match self {
+            Everything => true
+            Regex(regex) => match mut cache {
+                Some(cache) => regex.is_match(mut cache, text)
+                None => false
+            }
+            Text { needle, whole, fold } => {
+                if whole { same(text, needle, fold) } else { contains(text, needle, fold) }
+            }
+            Shape(glob) => glob.matches(text)
+        }
+    }
+}
+
+fn folds(patterns: [str], letters: Case) -> bool {
+    match letters {
+        Sensitive => false
+        Ignored => true
+        Smart => !patterns.iter().any(|p| has_upper(p))
+    }
+}
+
+fn regex(text: str, letters: Case, literal: bool, whole: bool) -> pattern.Matcher
+    needs Alloc
+    fails PatternError
+{
+    pattern.Matcher.new(text, pattern.Options {
+        ignore_case: letters is Ignored,
+        smart_case: letters is Smart,
+        dot_all: true,
+        literal,
+        whole: if whole { Lines } else { Anywhere }
+    })?
+}
+
+fn shown_upper(text: str, literal: bool) -> bool
+    needs Alloc
+    fails String
+{
+    let m = regex(text, Smart, literal, false) catch { e => fail "{e}" }
+    if m.ignores_case() { return false }
+    if literal { return true }
+    let with_letter = regex("a|{text}", Smart, false, false) else { return true }
+    !with_letter.ignores_case()
+}
+
+pub fn only_hidden(pattern: str, mode: Mode) -> bool {
+    match mode {
+        Pattern => {
+            let rest = pattern.strip_prefix("^").or(pattern.strip_prefix("\\A").or(""))
+            let after = rest.strip_prefix("\\.")
+                .or(rest.strip_prefix("[.]").or(rest.strip_prefix("\\x2e").or("+")))
+            after.len < rest.len &&
+                !after.contains('|') &&
+                !(after.len > 0 && "+*?\{".contains(after.first_chars(1)))
+        }
+        Glob | Exact => pattern.starts_with('.')
+        Literal => false
+    }
+}
+
+pub fn make_matchers(patterns: [str], mode: Mode, letters: Case) -> Vec<Matcher>
+    needs Alloc
+    fails String
+{
+    var made: Vec<Matcher> = []
+    let plain = mode is Glob || patterns.iter().all(|p| p.bytes().iter().all(|b| b < 128))
+    let shown = mode is Pattern
+    if shown || !plain {
+        var letters = letters
+        if letters is Smart {
+            for p in patterns {
+                if shown_upper(p, !shown)? { letters = Sensitive }
+            }
+            if letters is Smart { letters = Ignored }
+        }
+        for p in patterns {
+            if p.len == 0 && !(mode is Exact) || shown && p == "." { continue }
+            let m = regex(p, letters, !shown, mode is Exact) catch { e => fail "{e}" }
+            made.push(Regex(move m))
+        }
+        return made
+    }
+    let fold = folds(patterns, letters)
+    for p in patterns {
+        if p.len == 0 && mode is Literal { continue }
+        let bytes = p.bytes()
+        made.push(match mode {
+            Glob => {
+                Shape(Glob.new(bytes, GlobOptions { ignore_case: fold }) catch { e => fail "{e}" })
+            }
+            _ => Text { needle: bytes.to_vec(), whole: mode is Exact, fold }
+        })
+    }
+    made
+}
+
+fn finds(patterns: [str], mode: Mode, letters: Case, text: str) -> bool
+    needs Alloc
+{
+    let made = make_matchers(patterns, mode, letters) else { return false }
+    for m in made {
+        var cache = m.cache()
+        if !m.matches(mut cache, text.bytes()) { return false }
+    }
+    true
+}
+
+test "plain texts" {
+    expect finds(["ab"], Literal, Smart, "xxaB") && !finds(["Ab"], Literal, Smart, "xxaB")
+    expect finds(["Ab"], Literal, Ignored, "AB") && !finds(["ab"], Literal, Smart, "a b")
+    expect finds(["a.txt"], Exact, Sensitive, "a.txt") &&
+        !finds(["a.txt"], Exact, Sensitive, "xa.txt")
+    expect finds(["é"], Literal, Smart, "xÉ") && finds(["é"], Exact, Smart, "É")
+    expect !finds(["é"], Exact, Smart, "xÉ") && !finds(["É"], Literal, Smart, "é")
+}
+
+test "patterns" {
+    expect finds(["^a.*c$"], Pattern, Smart, "ABC") && !finds(["^A.*c$"], Pattern, Smart, "abc")
+    expect finds(["a", "b"], Pattern, Smart, "AB") && !finds(["a", "B"], Pattern, Smart, "Ab")
+    expect only_hidden("^\\.a", Pattern) &&
+        !only_hidden("^\\.+", Pattern) &&
+        !only_hidden(".", Pattern)
+    expect finds(["\\p\{Lu\}"], Pattern, Smart, "a") && !finds(["\\p\{Lu\}X"], Pattern, Smart, "ax")
+    expect finds(["\\S\\W"], Pattern, Smart, "a-") && finds(["*.t?t"], Glob, Smart, "A.TXT")
+    expect try make_matchers(["("], Pattern, Smart) is Err(_)
+}
