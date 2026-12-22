@@ -21,7 +21,7 @@ fn main(args: [str])
     let base = pool.used()
     for t in 0..turns {
         if t & 1023 == 0 { pool.back_to(base - 8192) }
-        let p = pool.take(1 + (t & 3) as usize, t, sum)
+        let p = pool.fresh(1 + (t & 3) as usize, t, sum)
         sum = sum.rotate_left(1) +% p.first()
     }
     Out.println("{sum}")

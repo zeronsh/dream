@@ -58,6 +58,12 @@ impl Pool {
             self.lists[class] = self.words.add(free).load()
             return self.block(free, class, first, second)
         }
+        self.fresh(class, first, second)
+    }
+    @inline
+    pub fn fresh(mut self, class: usize, first: u64, second: u64) -> Block
+        requires class >= 1 && class < 17
+    {
         let start = self.used
         if start >= self.count || self.count - start < class * 2 { panic("no room") }
         self.used = start + class * 2
