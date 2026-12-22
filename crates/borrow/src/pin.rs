@@ -64,7 +64,10 @@ impl Checker<'_> {
             let c = self.s.state.cells[*h as usize];
             c.poison == 0 && [c.place, c.val.top, c.val.deep].into_iter().any(|s| views_own_frame(self, s, *h))
         });
-        let waiting = self.pending.iter().any(|op| [op.val.top, op.val.deep].into_iter().any(|s| views_own_frame(self, s, NOWHERE)) || op.place.is_some_and(|p| views_own_frame(self, p.lent, NOWHERE)));
+        let in_own_frame = |c: &Self, root: u32| root != NOWHERE && !matches!(c.kind_of(root), Some(LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow | LocalKind::Borrow));
+        let waiting = self.pending.iter().any(|op| {
+            [op.val.top, op.val.deep].into_iter().any(|s| views_own_frame(self, s, NOWHERE)) || op.place.is_some_and(|p| views_own_frame(self, p.lent, NOWHERE) || in_own_frame(self, p.root))
+        });
         self.pinned = held || waiting;
     }
 }
