@@ -1,15 +1,23 @@
-use dream_fast::jit::{Exit, Jit};
-use dream_interp::diff::{FUZZ_LIMITS, Native, check_native, run, well_defined};
-use dream_interp::fuzz::Case;
+#![allow(dead_code)]
+use dream_fast::jit::{Edge, Exit, Jit, between_guard_pages};
+use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, check_native, run, well_defined};
+use dream_interp::fuzz::{Case, MEM_ALIGN};
 use dream_ir::{FuncId, Module};
 use std::time::Duration;
 
 const LIMIT: Duration = Duration::from_millis(20);
+pub const BACKENDS: &[Execute<'static>] = &[&execute];
 
 pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
+    let size: usize = m.bodies.iter().flatten().map(|b| b.insts.len()).sum();
+    let edge = if size % 4 == 0 || !mem.len().is_multiple_of(MEM_ALIGN as usize) { Edge::Start } else { Edge::End };
+    execute_at(m, f, mem, edge)
+}
+
+pub fn execute_at(m: &Module, f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
     let code: Vec<_> = m.bodies.iter_enumerated().map(|(i, b)| b.as_ref().map(|b| dream_fast::compile(m, i, b))).collect();
     let jit = Jit::link(m, &code);
-    match unsafe { jit.call(m, f, &[[mem.as_mut_ptr() as u64, 0, 0, 0]], Some(LIMIT)) } {
+    match between_guard_pages(mem, edge, |p| unsafe { jit.call(m, f, &[[p as u64, 0, 0, 0]], Some(LIMIT)) }) {
         Exit::Returned(v) => Native::Returned(v.first().map_or(0, |v| v[0] as i64)),
         Exit::Failed(_) => Native::Crashed("the entry point failed".into()),
         Exit::Trapped(c) => Native::Trapped(Some(c)),
@@ -19,7 +27,6 @@ pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
     }
 }
 
-#[allow(dead_code)]
 pub fn agree(module: Module, entry: FuncId, mem: Vec<u8>) -> Result<(), String> {
     let c = Case { module, entry, mem };
     if let Err(e) = check_native(&c, &execute) {

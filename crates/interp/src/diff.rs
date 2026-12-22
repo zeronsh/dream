@@ -1,7 +1,8 @@
 use crate::fast::Vm;
 use crate::fuzz::{Case, Config, MEM_ALIGN, generate};
 use crate::{edges, kernels};
-use crate::machine::{Event, Machine, NoHost};
+use crate::machine::{Event, Host, Machine, NoHost};
+use crate::memory::HostMem;
 use crate::reduce::reduce;
 use crate::val::*;
 use dream_base::par;
@@ -22,8 +23,17 @@ pub struct Run {
     pub steps: u64,
 }
 
+pub const MISSING_SYSCALL: i64 = 1 << 20;
+const NO_SUCH_CALL: i64 = -38;
+struct NoCalls;
+impl Host for NoCalls {
+    fn syscall(&mut self, mem: &mut dyn HostMem, args: &[i64]) -> Res<i64> {
+        if args[0] >= MISSING_SYSCALL { Ok(NO_SUCH_CALL) } else { NoHost.syscall(mem, args) }
+    }
+}
+
 pub fn run(m: &Module, f: FuncId, mem: &[u8], limits: Limits) -> Run {
-    let mut k = match Machine::with(m, limits, Box::new(NoHost)) {
+    let mut k = match Machine::with(m, limits, Box::new(NoCalls)) {
         Ok(k) => k,
         Err(_) => return Run { outcome: Outcome::OutOfMemory, mem: vec![], undef: vec![], trace: vec![], at: String::new(), steps: 0 },
     };
@@ -119,8 +129,16 @@ pub enum Native {
     Crashed(String),
 }
 
-pub fn check_native(c: &Case, exec: &dyn Fn(&Module, FuncId, &mut [u8]) -> Native) -> Result<(), String> {
+pub type Execute<'a> = &'a dyn Fn(&Module, FuncId, &mut [u8]) -> Native;
+
+pub fn check_native(c: &Case, exec: Execute) -> Result<(), String> {
+    check_natives(c, &[exec])
+}
+pub fn check_natives(c: &Case, execs: &[Execute]) -> Result<(), String> {
     let Ok(want) = well_defined(c) else { return Ok(()) };
+    execs.iter().try_for_each(|exec| matches_native(c, &want, *exec))
+}
+fn matches_native(c: &Case, want: &Run, exec: Execute) -> Result<(), String> {
     let mut buf = vec![0u8; c.mem.len() + MEM_ALIGN as usize];
     let skip = buf.as_ptr().align_offset(MEM_ALIGN as usize);
     let mem = &mut buf[skip..skip + c.mem.len()];
@@ -138,7 +156,7 @@ pub fn check_native(c: &Case, exec: &dyn Fn(&Module, FuncId, &mut [u8]) -> Nativ
         return Ok(());
     }
     let after = Run { outcome: want.outcome.clone(), undef: vec![0; mem.len()], mem: mem.to_vec(), trace: vec![], at: String::new(), steps: 0 };
-    match bytes_refine(&want, &after) {
+    match bytes_refine(want, &after) {
         Some(i) => Err(format!("memory differs at byte {i}: interpreter {:02x?}, native {:02x?}", &want.mem[i / 8 * 8..i / 8 * 8 + 8], &after.mem[i / 8 * 8..i / 8 * 8 + 8])),
         None => Ok(()),
     }
@@ -148,7 +166,7 @@ pub fn run_fast(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
     run_fast_with(m, f, mem, FUZZ_LIMITS.fuel * 100)
 }
 pub fn run_fast_with(m: &Module, f: FuncId, mem: &mut [u8], fuel: u64) -> Native {
-    let mut vm = Vm::with(m, Limits { fuel, ..FUZZ_LIMITS }, Box::new(NoHost));
+    let mut vm = Vm::with(m, Limits { fuel, ..FUZZ_LIMITS }, Box::new(NoCalls));
     let p = vm.buffer(mem).unwrap();
     let r = match vm.call(f, &[p]) {
         Outcome::Returned(v) => Native::Returned(v.first().map_or(0, |v| v.as_i64())),
@@ -182,6 +200,7 @@ pub enum Source {
     Programs,
     Kernels,
     Edges,
+    Native,
 }
 
 #[derive(Clone, Debug)]
@@ -203,11 +222,15 @@ impl Campaign {
     pub fn edges(first: u64, count: u64) -> Campaign {
         Campaign { source: Source::Edges, ..Campaign::new(first, count) }
     }
+    pub fn native(first: u64, count: u64) -> Campaign {
+        Campaign { source: Source::Native, ..Campaign::new(first, count) }
+    }
     pub fn case(&self, seed: u64) -> Case {
         match self.source {
             Source::Programs => generate(seed, &self.config.clone().unwrap_or_else(|| Config::varied(seed))),
             Source::Kernels => kernels::generate(seed),
             Source::Edges => edges::generate(seed),
+            Source::Native => generate(seed, &Config::native(seed)),
         }
     }
     pub fn run(&self, test: &(dyn Fn(&Case) -> Result<(), String> + Sync)) -> Vec<Failure> {

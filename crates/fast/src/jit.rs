@@ -14,6 +14,7 @@ const MUNMAP: i64 = 11;
 const SIGACTION: i64 = 13;
 const READ_WRITE: i64 = 3;
 const READ_ONLY: i64 = 1;
+const NO_ACCESS: i64 = 0;
 const READ_EXECUTE: i64 = 5;
 const SHARED: i64 = 0x01;
 const SHARED_LOW: i64 = 0x41;
@@ -21,6 +22,7 @@ const CLOSE: i64 = 3;
 const FTRUNCATE: i64 = 77;
 const MEMFD_CREATE: i64 = 319;
 const LARGEST_KEPT: usize = 64 * PAGE;
+const PRIVATE_ANONYMOUS: i64 = 0x22;
 const TIMER_CREATE: i64 = 222;
 const TIMER_SETTIME: i64 = 223;
 const TIMER_DELETE: i64 = 226;
@@ -280,6 +282,47 @@ impl Drop for Timer {
             unsafe { system(TIMER_DELETE, [id as i64, 0, 0, 0, 0, 0]) };
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Edge {
+    Start,
+    End,
+}
+
+struct Fence {
+    base: usize,
+    room: usize,
+}
+impl Fence {
+    fn new(room: usize) -> Fence {
+        let base = unsafe { system(MMAP, [0, (room + 2 * PAGE) as i64, NO_ACCESS, PRIVATE_ANONYMOUS, -1, 0]) };
+        assert!(base > 0, "cannot map {room} bytes between guard pages");
+        let r = unsafe { system(MPROTECT, [base + PAGE as i64, room as i64, READ_WRITE, 0, 0, 0]) };
+        assert_eq!(r, 0, "cannot open the memory between guard pages");
+        Fence { base: base as usize, room }
+    }
+}
+impl Drop for Fence {
+    fn drop(&mut self) {
+        unsafe { system(MUNMAP, [self.base as i64, (self.room + 2 * PAGE) as i64, 0, 0, 0, 0]) };
+    }
+}
+
+pub fn between_guard_pages<R>(mem: &mut [u8], edge: Edge, f: impl FnOnce(*mut u8) -> R) -> R {
+    thread_local!(static FENCE: Cell<Option<Fence>> = const { Cell::new(None) });
+    let room = mem.len().next_multiple_of(PAGE).max(PAGE);
+    let fence = FENCE.take().filter(|f| f.room == room).unwrap_or_else(|| Fence::new(room));
+    let start = (fence.base + PAGE) as *mut u8;
+    let at = match edge {
+        Edge::Start => start,
+        Edge::End => unsafe { start.add(room - mem.len()) },
+    };
+    unsafe { std::ptr::copy_nonoverlapping(mem.as_ptr(), at, mem.len()) };
+    let r = f(at);
+    unsafe { std::ptr::copy_nonoverlapping(at, mem.as_mut_ptr(), mem.len()) };
+    FENCE.set(Some(fence));
+    r
 }
 
 struct Layout {

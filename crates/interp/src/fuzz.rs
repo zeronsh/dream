@@ -1,4 +1,5 @@
 mod idioms;
+mod shapes;
 
 use crate::rng::Rng;
 use dream_base::{FxHashMap, Span};
@@ -19,6 +20,11 @@ pub struct Config {
     pub atomics: bool,
     pub shuffle_blocks: bool,
     pub idioms: bool,
+    pub shapes: bool,
+    pub pressure: bool,
+    pub edges: bool,
+    pub tiny_vectors: bool,
+    pub long_signatures: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -36,6 +42,11 @@ impl Default for Config {
             atomics: true,
             shuffle_blocks: true,
             idioms: true,
+            shapes: false,
+            pressure: false,
+            edges: false,
+            tiny_vectors: false,
+            long_signatures: false,
         }
     }
 }
@@ -57,6 +68,21 @@ impl Config {
             shuffle_blocks: r.chance(20),
             idioms: r.chance(60),
             ..d
+        }
+    }
+    pub fn native(seed: u64) -> Config {
+        let mut r = Rng::new(seed ^ 0x6e61_7469);
+        Config {
+            functions: r.range(2, 8),
+            statements: r.range(4, 26),
+            dynamic: r.pick(&[600, 1200, 3000]),
+            traps: r.chance(50),
+            shapes: true,
+            pressure: r.chance(45),
+            edges: r.chance(80),
+            tiny_vectors: r.chance(40),
+            long_signatures: r.chance(40),
+            ..Config::varied(seed)
         }
     }
     pub fn scalar(mut self) -> Config {
@@ -202,9 +228,9 @@ impl Gen<'_> {
     fn vec_ty(&mut self) -> Type {
         loop {
             let s = self.r.pick(&[Type::I8, Type::I16, Type::I32, Type::I32, Type::I64, Type::F32, Type::F64]);
-            let bytes = if self.c.small_vectors && self.r.chance(25) { 8 } else { self.r.pick(&[16, 16, 32]) };
+            let bytes = if self.c.tiny_vectors && self.r.chance(15) { self.r.pick(&[2, 4]) } else if self.c.small_vectors && self.r.chance(25) { 8 } else { self.r.pick(&[16, 16, 32]) };
             let t = s.vec(bytes / s.scalar_bytes());
-            if (self.c.floats || !s.is_float()) && t.lanes() > 1 {
+            if (self.c.floats || !s.is_float()) && t.lanes() > 1 && t.lanes().is_power_of_two() && bytes > s.scalar_bytes() {
                 return t;
             }
         }
@@ -300,7 +326,8 @@ impl Gen<'_> {
         self.iconst(ty, v as i64)
     }
     fn pick_val(&mut self, ty: Type) -> Option<Value> {
-        let of: Vec<Value> = self.vals.iter().rev().filter(|(t, _)| *t == ty).map(|(_, v)| *v).take(12).collect();
+        let recent = if self.c.pressure { 60 } else { 12 };
+        let of: Vec<Value> = self.vals.iter().rev().filter(|(t, _)| *t == ty).map(|(_, v)| *v).take(recent).collect();
         if of.is_empty() {
             return None;
         }
@@ -366,6 +393,14 @@ impl Gen<'_> {
     fn to_i64(&mut self, v: Value) -> Value {
         let v = self.canon(v);
         let ty = self.f.ty(v);
+        if ty.scalar() == Type::B1 && ty.is_vector() {
+            let v = self.raw(Inst::Un(UnOp::MoveMask, v));
+            return self.raw(Inst::Cast(CastOp::Zext, Type::I64, v));
+        }
+        if ty.is_vector() && ty.bytes() < 8 {
+            let v = self.raw(Inst::Cast(CastOp::Bitcast, Type::int_of_bytes(ty.bytes()), v));
+            return self.raw(Inst::Cast(CastOp::Zext, Type::I64, v));
+        }
         if ty.bytes() == 8 {
             return if ty == Type::I64 { v } else { self.raw(Inst::Cast(CastOp::Bitcast, Type::I64, v)) };
         }
@@ -469,7 +504,7 @@ impl Gen<'_> {
                 let a = self.val(ty);
                 let t = if vector {
                     let s = self.r.pick(&[Type::I8, Type::I16, Type::I32, Type::I64, Type::F32, Type::F64]);
-                    if ty.bytes() == s.scalar_bytes() || !self.c.floats && s.is_float() { ty } else { s.vec(ty.bytes() / s.scalar_bytes()) }
+                    if ty.bytes() <= s.scalar_bytes() || !self.c.floats && s.is_float() { ty } else { s.vec(ty.bytes() / s.scalar_bytes()) }
                 } else if self.c.floats && ty == Type::I64 {
                     Type::F64
                 } else if self.c.floats && ty == Type::I32 {
@@ -545,7 +580,7 @@ impl Gen<'_> {
                 let b = self.val(ty);
                 let n = ty.lanes() as usize;
                 let out = match self.r.below(4) {
-                    0 if n > 2 && (n / 2) as u32 * ty.scalar_bytes() >= 8 && (self.c.small_vectors || ty.bytes() == 32) => n / 2,
+                    0 if n > 2 && (n / 2) as u32 * ty.scalar_bytes() >= if self.c.tiny_vectors { 2 } else { 8 } && (self.c.small_vectors || ty.bytes() == 32) => n / 2,
                     1 if ty.bytes() < 32 => n * 2,
                     _ => n,
                 };
@@ -580,7 +615,7 @@ impl Gen<'_> {
             _ => {
                 let to = self.r.pick(&[Type::I8, Type::I16, Type::I32, Type::I64, Type::F32, Type::F64]);
                 let t = to.vec(ty.lanes());
-                let min = if self.c.small_vectors { 8 } else { 16 };
+                let min = if self.c.tiny_vectors { 2 } else if self.c.small_vectors { 8 } else { 16 };
                 if to == s || t.bytes() > 32 || t.bytes() < min || !self.c.floats && to.is_float() {
                     return;
                 }
@@ -1295,6 +1330,9 @@ impl Gen<'_> {
         true
     }
     fn stmt(&mut self, depth: usize) -> bool {
+        if self.c.shapes && self.r.chance(45) {
+            return self.shape(depth);
+        }
         let c = self.c;
         let on = |b: bool, w: usize| if b { w } else { 0 };
         let nest = depth < 4 && self.f.blocks.len() < 120;
@@ -1375,7 +1413,7 @@ impl Gen<'_> {
         }
         for _ in 0..self.r.below(3) {
             let size = self.r.pick(&[16, 32, 32, 64, 128]);
-            let align = self.r.pick(&[8, 8, 16, 32]);
+            let align = if self.c.edges { self.r.pick(&[8, 16, 32, 64, 256, 4096]) } else { self.r.pick(&[8, 8, 16, 32]) };
             let slot = self.b().slot(size, align);
             let ptr = self.raw(Inst::SlotAddr(slot, 0));
             let n = self.iconst(Type::I64, size as i64);
@@ -1431,7 +1469,11 @@ impl Gen<'_> {
             sig.params.push(Param::new(Type::I64));
             regions.push(None);
         }
-        for _ in 0..self.r.weighted(&[5, 20, 25, 20, 10, 5, 5, 3, 3, 2, 2]) {
+        let mut count = self.r.weighted(&[5, 20, 25, 20, 10, 5, 5, 3, 3, 2, 2]);
+        if self.c.long_signatures && self.r.chance(50) {
+            count = self.r.range(6, 28);
+        }
+        for _ in 0..count {
             if self.c.memory && self.r.chance(35) {
                 let size = self.r.pick(&[8, 16, 32, 32, 64]);
                 let align: u32 = self.r.pick(&[1, 8, 8, 16]);
@@ -1457,8 +1499,14 @@ impl Gen<'_> {
         }
         let rets = self.r.weighted(&[8, 60, 15, 8, 5, 4]);
         sig.rets = (0..rets).map(|_| self.any_ty()).collect();
+        if self.c.long_signatures && self.r.chance(30) {
+            sig.rets = self.many_results();
+        }
         if self.r.chance(35) {
             sig.errs = Some((0..self.r.below(3)).map(|_| self.any_ty()).collect());
+            if self.c.long_signatures && self.r.chance(20) {
+                sig.errs = Some(self.many_results());
+            }
         }
         if self.r.chance(30) {
             if let Some(p) = self.protos.last() {
@@ -1522,6 +1570,18 @@ impl Gen<'_> {
         self.m.define(p.id, f);
         self.protos.push(p);
     }
+    fn many_results(&mut self) -> Vec<Type> {
+        let mut left = [8u32, 8];
+        let tys: Vec<Type> = (0..self.r.range(2, 16)).map(|_| self.any_ty()).collect();
+        tys.into_iter()
+            .filter(|t| {
+                let n = &mut left[!t.is_gpr() as usize];
+                let fits = *n > 0;
+                *n -= fits as u32;
+                fits
+            })
+            .collect()
+    }
     fn epilogue(&mut self) {
         if let (Some(errs), true) = (self.f.sig.errs.clone(), self.r.chance(60)) {
             let c = self.val(Type::B1);
@@ -1542,7 +1602,7 @@ impl Gen<'_> {
         let tys = self.f.sig.rets.clone();
         let a: Vec<Value> = tys
             .iter()
-            .map(|t| if *t == Type::I64 && self.r.chance(60) { self.digest(4) } else { self.val(*t) })
+            .map(|t| if *t == Type::I64 && self.r.chance(60) { let n = if self.c.pressure { 40 } else { 4 }; self.digest(n) } else { self.val(*t) })
             .collect();
         self.b().ret(&a);
     }
@@ -1591,6 +1651,18 @@ impl Gen<'_> {
             self.ins(Inst::Load(ty, mem, at as i32, Mem::natural(ty)));
         }
         let mut at = INPUT;
+        if self.c.edges {
+            at = if self.r.chance(50) { 0 } else { INPUT };
+            while at < MEM_SIZE as u32 {
+                let left = MEM_SIZE as u32 - at;
+                let size = self.r.pick(&[16, 33, 64, 100, 129, 256, 300]);
+                let size = if left < size + 16 { left } else { size };
+                let align = if at == 0 { MEM_ALIGN } else { 1 << at.trailing_zeros().min(5) };
+                let ptr = self.raw(Inst::Addr { base: mem, index: Value::NONE, scale: 1, disp: at as i32 });
+                self.regions.push(Region { ptr, size, align, writable: true, group: 200 + at, local: false, constant: false });
+                at += size;
+            }
+        }
         while at < MEM_SIZE as u32 / 4 * 3 {
             let size = self.r.pick(&[64, 64, 128, 256]);
             let ptr = self.raw(Inst::Addr { base: mem, index: Value::NONE, scale: 1, disp: at as i32 });
@@ -1617,7 +1689,7 @@ impl Gen<'_> {
                     self.eff(Inst::MemCopy(d, s, n, 0));
                 }
             }
-            let h = self.digest(24);
+            let h = self.digest(if self.c.pressure { 60 } else { 24 });
             self.eff(Inst::Store(h, mem, 0, Mem::natural(Type::I64)));
             self.b().ret(&[h]);
         }

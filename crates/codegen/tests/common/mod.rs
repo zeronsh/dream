@@ -1,45 +1,77 @@
 #![allow(dead_code)]
 use dream_codegen::{Ctx, compile};
 use dream_cpu::{Cpu, Features};
-use dream_fast::jit::{Exit, Jit};
-use dream_interp::diff::{FUZZ_LIMITS, Native, check_native, run, well_defined};
-use dream_interp::fuzz::Case;
+use dream_fast::jit::{Edge, Exit, Jit, between_guard_pages};
+use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, check_native, run, well_defined};
+use dream_interp::fuzz::{Case, MEM_ALIGN};
 use dream_ir::{FuncId, Module};
 use dream_opt::ipo::CallGraph;
 use dream_x64::abi::CALLER_SAVED;
 use dream_x64::obj::Code;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 const LIMIT: Duration = Duration::from_millis(20);
+pub const BACKENDS: &[Execute<'static>] = &[&execute, &execute_mixed];
 
 pub fn runnable() -> Vec<&'static Cpu> {
-    let have = Features::of_this_machine();
-    Cpu::names().filter_map(Cpu::named).filter(|c| c.features.minus(have).is_empty()).collect()
+    static FOUND: LazyLock<Vec<&'static Cpu>> = LazyLock::new(|| {
+        let have = Features::of_this_machine();
+        Cpu::names().filter_map(Cpu::named).filter(|c| c.features.minus(have).is_empty()).collect()
+    });
+    FOUND.clone()
 }
 
 pub fn compile_all(m: &Module, cpu: &Cpu, withheld_registers: u32) -> Vec<Option<Code>> {
+    compile_mixed(m, cpu, withheld_registers, &|_| false)
+}
+
+pub fn compile_mixed(m: &Module, cpu: &Cpu, withheld_registers: u32, debug: &dyn Fn(FuncId) -> bool) -> Vec<Option<Code>> {
     let mut done: Vec<Option<Code>> = vec![None; m.bodies.len()];
     let components = CallGraph::build(m).components(m);
     for &id in (0..components.len()).flat_map(|c| components.members(c)) {
         let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| c.clobbers);
-        let code = compile(m, id, m.bodies[id].as_ref().unwrap(), &Ctx { clobbers: &clobbers, check: true, cpu, withheld_registers });
+        let body = m.bodies[id].as_ref().unwrap();
+        let code = if debug(id) { dream_fast::compile(m, id, body) } else { compile(m, id, body, &Ctx { clobbers: &clobbers, check: true, cpu, withheld_registers }) };
         done[id.0 as usize] = Some(code);
     }
     done
 }
 
-pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
-    let cpus = runnable();
-    execute_on(cpus[size(m) as usize / 7 % cpus.len()], m, f, mem)
-}
 fn size(m: &Module) -> u32 {
     m.bodies.iter().flatten().map(|b| b.insts.len()).sum::<usize>() as u32
 }
+fn varied_cpu(m: &Module, turn: usize) -> &'static Cpu {
+    let cpus = runnable();
+    cpus[(size(m) as usize / 7 + turn) % cpus.len()]
+}
+
+pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
+    execute_on(varied_cpu(m, 0), m, f, mem)
+}
 pub fn execute_on(cpu: &Cpu, m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
+    run_mixed(cpu, m, f, mem, &|_| false)
+}
+pub fn execute_mixed(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
+    let size = size(m);
+    run_mixed(varied_cpu(m, 3), m, f, mem, &|f| size.wrapping_add(f.0).wrapping_mul(0x9e37_79b9) >> 31 == 0)
+}
+pub fn execute_debug(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
+    run_mixed(Cpu::baseline(), m, f, mem, &|_| true)
+}
+pub fn execute_at(m: &Module, f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
+    run_code(m, &compile_all(m, varied_cpu(m, 0), 0), f, mem, edge)
+}
+
+fn run_mixed(cpu: &Cpu, m: &Module, f: FuncId, mem: &mut [u8], debug: &dyn Fn(FuncId) -> bool) -> Native {
     let size = size(m);
     let withheld_registers = if size % 3 == 0 { size / 3 % 7 } else { 0 };
-    let jit = Jit::link(m, &compile_all(m, cpu, withheld_registers));
-    match unsafe { jit.call(m, f, &[[mem.as_mut_ptr() as u64, 0, 0, 0]], Some(LIMIT)) } {
+    let edge = if size % 4 == 0 || !mem.len().is_multiple_of(MEM_ALIGN as usize) { Edge::Start } else { Edge::End };
+    run_code(m, &compile_mixed(m, cpu, withheld_registers, debug), f, mem, edge)
+}
+fn run_code(m: &Module, code: &[Option<Code>], f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
+    let jit = Jit::link(m, code);
+    match between_guard_pages(mem, edge, |p| unsafe { jit.call(m, f, &[[p as u64, 0, 0, 0]], Some(LIMIT)) }) {
         Exit::Returned(v) => Native::Returned(v.first().map_or(0, |w| w[0] as i64)),
         Exit::Failed(_) => Native::Crashed("the entry point failed".into()),
         Exit::Trapped(c) => Native::Trapped(Some(c)),

@@ -2,8 +2,43 @@
 mod common;
 
 use dream_cpu::Cpu;
-use dream_interp::diff::{Campaign, Source, check_native};
+use dream_interp::diff::{Campaign, Execute, Source, check_natives};
+use dream_interp::fuzz::Case;
 use dream_ir::parse::parse_module;
+use std::time::{Duration, Instant};
+
+const BACKENDS: [Execute<'static>; 3] = [&common::execute, &common::execute_debug, &common::execute_mixed];
+const SOURCES: [Source; 6] = [Source::Native, Source::Native, Source::Native, Source::Programs, Source::Kernels, Source::Edges];
+
+fn soak(limit: Duration, first: u64, step: u64) {
+    let started = Instant::now();
+    let (mut programs, mut functions, mut failures) = (0u64, 0usize, 0);
+    let functions_of = |c: &Case| c.module.bodies.iter().flatten().count() * BACKENDS.len();
+    for k in 0.. {
+        if started.elapsed() > limit || failures == 5 {
+            break;
+        }
+        let campaign = Campaign { source: SOURCES[k as usize % SOURCES.len()], ..Campaign::new(first + k * step, 1) };
+        let mut c = campaign.case(campaign.first);
+        programs += 1;
+        functions += functions_of(&c);
+        let mut failed = campaign.run(&|c| check_natives(c, &BACKENDS));
+        if k % 2 == 0 {
+            dream_opt::optimize(&mut c.module, &dream_opt::Opts::default());
+            functions += functions_of(&c);
+            failed.extend(campaign.run(&|c| {
+                let mut c = c.clone();
+                dream_opt::optimize(&mut c.module, &dream_opt::Opts::default());
+                check_natives(&c, &BACKENDS)
+            }));
+        }
+        for f in &failed {
+            println!("{:?} {f}\n", campaign.source);
+        }
+        failures += failed.len();
+    }
+    println!("{programs} programs, {functions} compiled functions, {failures} failures");
+}
 
 fn main() {
     let cpu = Cpu::named(&std::env::var("DREAM_CPU").unwrap_or("x86-64-v3".into())).expect("DREAM_CPU names a known CPU");
@@ -12,7 +47,7 @@ fn main() {
     match args.first().map(|s| s.as_str()) {
         Some("fuzz") => {
             let has = |s: &str| args.iter().any(|a| a == s);
-            let source = if has("kernels") { Source::Kernels } else if has("edges") { Source::Edges } else { Source::Programs };
+            let source = if has("kernels") { Source::Kernels } else if has("edges") { Source::Edges } else if has("native") { Source::Native } else { Source::Programs };
             let mut c = Campaign { max_failures: num(3, 3) as usize, source, ..Campaign::new(num(1, 0), num(2, 1000)) };
             if has("all") {
                 c.config = Some(dream_interp::fuzz::Config::default());
@@ -25,11 +60,12 @@ fn main() {
                 if has("opt") {
                     dream_opt::optimize(&mut c.module, &dream_opt::Opts::default());
                 }
-                check_native(&c, &common::execute)
+                check_natives(&c, &BACKENDS)
             });
             f.iter().for_each(|f| println!("{f}\n"));
             println!("{} failures", f.len());
         }
+        Some("soak") => soak(Duration::from_secs(num(1, 60)), num(2, 0), num(3, 1)),
         Some("asm") => {
             let mut m = parse_module(&std::fs::read_to_string(&args[1]).unwrap()).unwrap();
             if args.last().is_some_and(|a| a == "opt") {
@@ -53,6 +89,6 @@ fn main() {
                 std::fs::remove_file(path).unwrap();
             }
         }
-        _ => println!("usage: fuzz FIRST COUNT MAX [scalar|all] [kernels|edges] [opt] | asm FILE [FUNCTION.. opt|ir]"),
+        _ => println!("usage: soak SECONDS FIRST STEP | fuzz FIRST COUNT MAX [scalar|all] [kernels|edges|native] [opt] | asm FILE [FUNCTION.. opt|ir]"),
     }
 }

@@ -1,5 +1,6 @@
 mod common;
-use common::{agree, execute};
+use common::{agree, execute, execute_at};
+use dream_fast::jit::Edge;
 use dream_base::Span;
 use dream_interp::diff::Native;
 use dream_ir::parse::parse_module;
@@ -561,4 +562,140 @@ b0:
     assert!(matches!(native(bad), Native::Crashed(s) if s.starts_with("signal 11 at @main")));
     let endless = "func @main(v0: ptr) -> i64 {\nb0:\n  jump b1\nb1:\n  jump b1\n}\n";
     assert!(matches!(native(endless), Native::Crashed(s) if s.contains("did not finish")));
+}
+
+#[test]
+fn guard_pages_surround_the_memory() {
+    for (offset, size) in [(1024, 1024), (1000, 1024), (8191, 8192), (8192, 8192)] {
+        let text = format!("func @main(v0: ptr) -> i64 {{\nb0:\n  v1 = load.i32 v0 + {offset} align 1\n  v2 = zext.i64 v1\n  ret v2\n}}\n");
+        let (m, main) = module(&text);
+        let inside = offset + 4 <= size;
+        let end = matches!(execute_at(&m, main, &mut vec![0; size], Edge::End), Native::Returned(0));
+        assert_eq!(end, inside, "{offset} of {size}");
+        let before = text.replace(&format!("+ {offset}"), "+ -1");
+        let (m, main) = module(&before);
+        assert!(matches!(execute_at(&m, main, &mut vec![0; size], Edge::Start), Native::Crashed(_)));
+    }
+}
+
+#[test]
+fn far_addresses() {
+    for far in [1 << 20, 1 << 24, i32::MAX - 64, -(1 << 20) - 8, i32::MIN + 64] {
+        for (table, slot) in [(far, 0), (0, far), (far, far)] {
+            let (near_table, near_slot) = (-(table as i64) + 8, -(slot as i64) + 16);
+            agrees(&format!(
+                "global $t align 16 x000102030405060708090a0b0c0d0e0f1011121314151617
+func @main(v0: ptr) -> i64 {{
+  slot s0 64 align 16
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = global $t+{table}
+  v3 = slotaddr s0+{slot}
+  v4 = iconst.i64 {near_table}
+  v5 = iconst.i64 {near_slot}
+  v6 = addr v2 + v4 * 1 + 0
+  v7 = addr v3 + v5 * 1 + 0
+  store v1, v7 + 0 align 8
+  v8 = slotaddr s0+0
+  v9 = load.i64 v8 + 16 align 8
+  v10 = load.i64 v6 + 0 align 8
+  v11 = add v9, v10
+  store v11, v0 + 8 align 8
+  ret v11
+}}
+"
+            ));
+        }
+    }
+}
+
+#[test]
+fn scales_beyond_a_displacement() {
+    for scale in [3u32, 24, 1 << 30, (1 << 31) - 1, 1 << 31, (1 << 31) + 1, u32::MAX] {
+        for (shift, index) in [(0i64, 5), (1, 5), (5, 5), (-3, 5), (1, 4), (5, 4), (-3, 4)] {
+            let back = -(scale as i64) * shift;
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = iconst.i64 0
+  v3 = and v1, v2
+  v4 = iconst.i64 {shift}
+  v5 = add v3, v4
+  v6 = addr v0 + v{index} * {scale} + 8
+  v7 = iconst.i64 {back}
+  v8 = addr v6 + v7 * 1 + 0
+  v9 = load.i64 v8 + 0 align 8
+  store v9, v8 + 8 align 8
+  ret v9
+}}
+"
+            ));
+        }
+    }
+}
+
+#[test]
+fn constant_addresses_in_spilled_parameters() {
+    let count = 40;
+    let list = |f: &dyn Fn(usize) -> String| (0..count).map(f).collect::<Vec<_>>().join(", ");
+    let (first, param, loaded, summed) = (10, 100, 200, 300);
+    let mut text = String::from("global $t align 8 x");
+    (0..count * 8).for_each(|k| text += &format!("{:02x}", k * 7 % 251));
+    text += "\nfunc @main(v0: ptr) -> i64 {\n  slot s0 320 align 8\nb0:\n  v1 = iconst.i64 0\n  v2 = iconst.i64 1\n  v3 = iconst.i64 9\n";
+    for k in 0..count {
+        text += &if k % 2 == 0 { format!("  v{} = global $t+{}\n", first + k, k * 8) } else { format!("  v{} = slotaddr s0+{}\n  store v{}, v{} + 0 align 8\n", first + k, k * 8, 3, first + k) };
+    }
+    text += &format!("  jump b1(v1, {})\n", list(&|k| format!("v{}", first + k)));
+    text += &format!("b1(v4: i64, {}):\n", list(&|k| format!("v{}: ptr", param + k)));
+    for k in 0..count {
+        text += &format!("  v{} = load.i64 v{} + 0 align 8\n", loaded + k, param + k);
+    }
+    text += &format!("  v{} = add v4, v{loaded}\n", summed);
+    for k in 1..count {
+        text += &format!("  v{} = add v{}, v{}\n  v{} = mul v{}, v3\n", summed + 2 * k - 1, summed + 2 * k - 2, loaded + k, summed + 2 * k, summed + 2 * k - 1);
+    }
+    let last = summed + 2 * count - 2;
+    text += &format!("  v5 = load.i64 v0 + 0 align 8\n  v6 = iconst.i64 3\n  v7 = and v5, v6\n  v8 = cmp.eq v7, v{}\n  store v{last}, v0 + 8 align 8\n", loaded + 1);
+    text += &format!("  v9 = load.i64 v0 + 16 align 8\n  v500 = add v9, v2\n  store v500, v0 + 16 align 8\n  v501 = and v500, v3\n  v502 = cmp.ne v501, v3\n  br v502, b1(v{last}, {}), b2\nb2:\n  ret v{last}\n}}\n", list(&|k| format!("v{}", if k % 3 == 0 { first + k } else { param + (k + 1) % count })));
+    agrees(&text);
+}
+
+#[test]
+fn loops_that_overlap() {
+    agrees(
+        "func @main(v0: ptr) -> i64 {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = load.i64 v0 + 0 align 8
+  v4 = iconst.i64 3
+  v5 = and v3, v2
+  v6 = cmp.eq v5, v1
+  br v6, b1(v1, v3), b3(v1, v3)
+b1(v7: i64, v8: i64):
+  v9 = add v7, v2
+  v10 = mul v8, v4
+  jump b2(v9, v10)
+b2(v11: i64, v12: i64):
+  v13 = xor v12, v11
+  v14 = iconst.i64 40
+  v15 = cmp.ult v11, v14
+  br v15, b3(v11, v13), b5(v13)
+b3(v16: i64, v17: i64):
+  v18 = add v16, v2
+  v19 = and v17, v4
+  v20 = cmp.eq v19, v1
+  br v20, b1(v18, v17), b4
+b4:
+  v21 = add v17, v18
+  v22 = and v18, v2
+  v23 = cmp.eq v22, v1
+  br v23, b2(v18, v21), b3(v18, v21)
+b5(v24: i64):
+  store v24, v0 + 8 align 8
+  ret v24
+}
+",
+    );
 }

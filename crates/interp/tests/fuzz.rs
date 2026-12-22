@@ -1,25 +1,32 @@
 use dream_interp::diff::*;
-use dream_interp::fuzz::mutate;
+use dream_interp::fuzz::{Case, mutate};
 use dream_ir::{BinOp, Inst, Module};
+
+fn survives_text(c: &Case) -> Result<(), String> {
+    let r = well_defined(c)?;
+    let mut m = c.module.clone();
+    m.bodies.iter_mut().flatten().for_each(|f| f.compact());
+    let text = m.to_string();
+    let back = dream_ir::parse::parse_module(&text).map_err(|e| format!("does not parse: {e}"))?;
+    refines(&r, &run(&back, c.entry, &c.mem, FUZZ_LIMITS))
+}
 
 #[test]
 fn generated_programs_are_defined() {
-    let c = Campaign::new(0, 3000);
-    c.expect_clean(&|c| {
-        let r = well_defined(c)?;
-        let mut m = c.module.clone();
-        m.bodies.iter_mut().flatten().for_each(|f| f.compact());
-        let text = m.to_string();
-        let back = dream_ir::parse::parse_module(&text).map_err(|e| format!("does not parse: {e}"))?;
-        refines(&r, &run(&back, c.entry, &c.mem, FUZZ_LIMITS))
-    });
+    Campaign::new(0, 3000).expect_clean(&survives_text);
+}
+
+#[test]
+fn native_programs_are_defined() {
+    Campaign::native(0, 3000).expect_clean(&survives_text);
 }
 
 #[test]
 fn generation_is_deterministic() {
     for seed in 0..50 {
-        let c = Campaign::new(0, 0);
-        assert_eq!(c.case(seed).module.to_string(), c.case(seed).module.to_string());
+        for c in [Campaign::new(0, 0), Campaign::native(0, 0)] {
+            assert_eq!(c.case(seed).module.to_string(), c.case(seed).module.to_string());
+        }
     }
 }
 
@@ -50,6 +57,7 @@ fn compact_preserves_meaning() {
 #[test]
 fn both_engines_agree() {
     Campaign::new(20_000, 3000).expect_clean(&|c| check_native(c, &run_fast));
+    Campaign::native(20_000, 3000).expect_clean(&|c| check_native(c, &run_fast));
 }
 
 #[test]

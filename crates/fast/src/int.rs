@@ -760,8 +760,8 @@ impl<'a> Compiler<'a> {
         }
         let i = self.rm(index);
         let t = self.gpr_temp();
-        if scale == scale as i32 as u32 {
-            self.a.imul_imm(Sz::Q, t, i, scale as i32);
+        if let Ok(scale) = i32::try_from(scale) {
+            self.a.imul_imm(Sz::Q, t, i, scale);
         } else {
             self.a.mov_imm(t, scale as i64);
             self.a.imul(Sz::Q, t, i);
