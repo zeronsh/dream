@@ -16,6 +16,7 @@ dream-x64.workspace = true
 dream-validate.workspace = true
 dream-interp.workspace = true
 dream-fast.workspace = true
+dream-link.workspace = true
 dream-opt.workspace = true
 [lints]
 workspace = true

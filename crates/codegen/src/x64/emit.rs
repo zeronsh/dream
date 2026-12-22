@@ -468,7 +468,10 @@ impl Emit<X64> for Emitter<'_> {
                 self.asm.jmp_rm(Reg::RCX);
                 self.asm.bind(resume);
             }
-            ThreadPtr => self.asm.mov_fs(self.r(0), 0),
+            ThreadPtr => {
+                let r = self.r(0);
+                self.asm.thread_ptr(r);
+            }
             BlackBox => {
                 self.tied(i);
             }

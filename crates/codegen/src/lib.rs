@@ -78,7 +78,10 @@ where
     let Selected { f: mf, fl, live, pressure } = select::<M>(m, f, cx);
     let wanted = spill::callee_saved_wanted(&mf, &pressure);
     let allocation = allocate(&mf, &fl, &live, &pressure, wanted, cx).unwrap_or_else(|e| panic!("register allocation of @{} failed: {e}", m.decls[id].name));
-    M::idle().with_borrow_mut(|asm| emit::emit(&mf, &fl, &allocation, cx.cpu, asm))
+    M::idle().with_borrow_mut(|asm| {
+        M::set_target(asm, cx.target);
+        emit::emit(&mf, &fl, &allocation, cx.cpu, asm)
+    })
 }
 
 struct Selected<M: Machine> {

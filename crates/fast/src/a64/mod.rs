@@ -159,8 +159,8 @@ impl Machine for A64 {
         let f = halves.as_ref().unwrap_or(f);
         Some(f.halved_to(abi::PART, true, &|_| false))
     }
-    fn set_system(state: &mut State, os: Os) {
-        state.os = os;
+    fn set_target(own: &mut State, _: &mut Self::Asm, target: dream_obj::Target) {
+        own.os = target.os;
     }
     #[inline(always)]
     fn keeps(r: Reg, ty: Type) -> bool {

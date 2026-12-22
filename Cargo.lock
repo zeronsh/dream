@@ -77,6 +77,7 @@ dependencies = [
  "dream-fast",
  "dream-interp",
  "dream-ir",
+ "dream-link",
  "dream-obj",
  "dream-opt",
  "dream-validate",

@@ -2,7 +2,7 @@ use crate::edges::Jump;
 use crate::{Compiler, NONE};
 use dream_base::{List, Span};
 use dream_ir::*;
-use dream_obj::{Code, Label, Os};
+use dream_obj::{Code, Label};
 use std::cell::Cell;
 use std::fmt::Debug;
 use std::thread::LocalKey;
@@ -96,7 +96,7 @@ pub trait Machine: Sized + 'static {
     const PARTS: &'static [u32];
     fn idle() -> &'static LocalKey<Idle<Self>>;
     fn expand(f: &Function) -> Option<Function>;
-    fn set_system(_: &mut Self::State, _: Os) {}
+    fn set_target(own: &mut Self::State, a: &mut Self::Asm, target: dream_obj::Target);
     fn clobbers(_: Conv) -> u64 {
         Self::CLOBBERS
     }

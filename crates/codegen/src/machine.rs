@@ -138,6 +138,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn needs_expansion(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> bool;
     fn share(f: &mut MFunc<Self>);
     fn worth_keeping(r: Remat) -> bool;
+    fn set_target(_: &mut Self::Asm, _: dream_obj::Target) {}
     fn idle() -> &'static LocalKey<RefCell<Self::Asm>>;
     fn restored(written: RegSet) -> RegSet;
     fn frame_size(locals: u32, align: u32, saved: u32) -> u32;

@@ -15,7 +15,7 @@ pub use x64::memory::helpers;
 use analyze::*;
 use dream_base::Span;
 use dream_ir::*;
-use dream_obj::{Arch, Code, Label, Os, Target};
+use dream_obj::{Arch, Code, Label, Target};
 use edges::{Jump, Move};
 use machine::*;
 use regs::*;
@@ -28,29 +28,30 @@ pub fn expand(f: &Function) -> Option<Function> {
 }
 
 pub fn compile(m: &Module, id: FuncId, f: &Function) -> Code {
-    compile_with::<x64::X64>(m, id, f, Os::Linux)
+    compile_with::<x64::X64>(m, id, f, Target::X64_LINUX)
 }
 
 pub fn compile_for(target: Target, m: &Module, id: FuncId, f: &Function) -> Code {
     match target.arch {
-        Arch::X64 => compile_with::<x64::X64>(m, id, f, target.os),
-        Arch::A64 => compile_with::<a64::A64>(m, id, f, target.os),
+        Arch::X64 => compile_with::<x64::X64>(m, id, f, target),
+        Arch::A64 => compile_with::<a64::A64>(m, id, f, target),
     }
 }
 
-fn compile_with<M: Machine>(m: &Module, id: FuncId, f: &Function, os: Os) -> Code
+fn compile_with<M: Machine>(m: &Module, id: FuncId, f: &Function, target: Target) -> Code
 where
     for<'a> Compiler<'a, M>: Backend<M>,
 {
     if f.frame_never_fits() {
-        return compile_with(m, id, &f.overflowing(), os);
+        return compile_with(m, id, &f.overflowing(), target);
     }
     let expanded = M::expand(f);
     let f = expanded.as_ref().unwrap_or(f);
     static EMPTY: LazyLock<(Module, Function)> = LazyLock::new(Default::default);
     let idle = M::idle().take().unwrap_or_else(|| Box::new(Compiler::new(&EMPTY.0, FuncId(0), &EMPTY.1)));
     let mut c = Compiler::rebind(idle, m, id, f);
-    M::set_system(&mut c.own, os);
+    M::set_target(&mut c.own, &mut c.a, target);
+    c.tables = target.has_tables();
     let code = c.run();
     M::idle().set(Some(Compiler::rebind(c, &EMPTY.0, FuncId(0), &EMPTY.1)));
     code
@@ -103,6 +104,7 @@ pub(crate) struct Compiler<'a, M: Machine> {
     makes_calls: bool,
     indirect: bool,
     keeps_flags: bool,
+    tables: bool,
     shares_epilogue: bool,
     returns_at_end: bool,
     origins: Option<Box<Origins>>,
@@ -159,6 +161,7 @@ where
             makes_calls: false,
             indirect: false,
             keeps_flags: false,
+            tables: true,
             shares_epilogue: false,
             returns_at_end: false,
             origins: None,

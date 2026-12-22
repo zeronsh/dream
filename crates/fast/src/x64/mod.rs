@@ -147,6 +147,9 @@ impl Machine for X64 {
     const OUT_ALIGN: u32 = 32;
     const LARGEST_TABLE: u128 = u128::MAX;
     const PARTS: &'static [u32] = &[legalize::LARGEST];
+    fn set_target(_: &mut State, a: &mut Asm, target: obj::Target) {
+        a.form = target.form;
+    }
     fn idle() -> &'static LocalKey<Idle<X64>> {
         thread_local!(static IDLE: Idle<X64> = const { Cell::new(None) });
         &IDLE
@@ -410,7 +413,11 @@ impl Compiler64<'_> {
                 Kind::GlobalAddr => {
                     if let Some(o) = near(b.aux as i32, d) {
                         let s = Sym::Global(GlobalId((b.aux >> 32) as u32));
-                        return ix.map_or(Mem::sym(s, o), |i| Mem::index(i, scale as u8, o).linked_sym(s));
+                        match ix {
+                            None => return Mem::sym(s, o),
+                            Some(i) if self.a.form != obj::Form::Library => return Mem::index(i, scale as u8, o).linked_sym(s),
+                            Some(_) => {}
+                        }
                     }
                 }
                 _ => {}
@@ -751,7 +758,7 @@ impl Control<X64> for Compiler64<'_> {
     }
     fn thread_ptr(&mut self, v: Value) {
         let r = self.result(v);
-        self.a.mov_fs(r, 0);
+        self.a.thread_ptr(r);
     }
     fn cycle_count(&mut self, v: Value) {
         self.claim(Reg::RAX);

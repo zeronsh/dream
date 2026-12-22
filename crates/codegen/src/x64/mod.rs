@@ -192,6 +192,9 @@ impl Machine for X64 {
     fn worth_keeping(_: crate::mir::Remat) -> bool {
         false
     }
+    fn set_target(asm: &mut Asm, target: dream_obj::Target) {
+        asm.form = target.form;
+    }
     fn idle() -> &'static LocalKey<RefCell<Asm>> {
         thread_local!(static ASM: RefCell<Asm> = RefCell::new(Asm::new()));
         &ASM

@@ -3,6 +3,34 @@
 .globl dream_start_begin
 .hidden dream_start_begin
 dream_start_begin:
+.Lbegin:
+.if FORM == 1
+    xor ebp, ebp
+    mov r9, rdx
+    pop rsi
+    mov rdx, rsp
+    and rsp, -16
+    push rax
+    push rsp
+    lea rdi, [rip + .Lmain]
+    xor ecx, ecx
+    xor r8d, r8d
+    mov eax, dword ptr [rip + .Limports]
+    call qword ptr [rax]
+    ud2
+.Lmain:
+    mov r15, rsp
+    lea r14, [rsi - 8]
+.endif
+.if FORM == 2
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r15, rdi
+.endif
     mov r12, rsp
     sub rsp, 0x800
     mov eax, 1
@@ -94,15 +122,71 @@ dream_start_begin:
     shl rax, 32
     or r13, rax
     mov rsp, r12
+.if FORM == 2
+.globl dream_start_slot
+.hidden dream_start_slot
+    mov rax, qword ptr [rip + 0]
+dream_start_slot:
+    mov qword ptr fs:[rax], r15
+    mov qword ptr [r15 + 128], r13
+    lea rax, [rip + .Lstart_thread]
+    mov qword ptr [r15 + 104], rax
+
+    lea rbp, [rip + .Lbegin]
+    add rbp, qword ptr [rip + .Lthread_block]
+    mov eax, 1
+    xchg dword ptr [rbp], eax
+    test eax, eax
+    jnz .Lattached
+    lea rax, [rip + .Lon_signal]
+    lea rcx, [rip + .Lleave_handler]
+    push 0
+    push rcx
+    push 0x0c000004
+    push rax
+    mov edi, 4
+    lea rdx, [rbp + 8]
+    call .Lhandle_signal
+    mov edi, 8
+    lea rdx, [rbp + 40]
+    call .Lhandle_signal
+    add rsp, 32
+.Lattached:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.Lhandle_signal:
+    lea rsi, [rsp + 8]
+    mov r10d, 8
+    mov eax, 13
+    syscall
+    ret
+.Lleave_handler:
+    mov eax, 15
+    syscall
+    ud2
+.else
+.if FORM == 1
+    mov rbx, r14
+.else
     mov rbx, rsp
+.endif
 
     mov ebp, dword ptr [rip + .Lthread_block]
     mov qword ptr [rbp], rbp
     mov qword ptr [rbp + 128], r13
+.if FORM == 1
+    mov qword ptr fs:[-8], rbp
+.else
     mov rsi, rbp
     mov edi, 0x1002
     mov eax, 158
     syscall
+.endif
 
     mov r12, qword ptr [rip + .Lscratch_size]
 .Lreserve_scratch:
@@ -177,15 +261,52 @@ dream_start_begin:
     shr r13d, 8
     jnz .Lnext_signal
 
+.if FORM == 1
+    mov rsp, r15
+.else
     mov rsp, rbx
+.endif
     mov rdi, rbx
     mov eax, dword ptr [rip + .Lentry]
     and rsp, -16
     xor ebp, ebp
     call rax
     ud2
+.endif
+
+.if FORM == 1
+.globl dream_start_attach
+.hidden dream_start_attach
+dream_start_attach:
+    mov qword ptr fs:[-8], rdi
+    mov eax, dword ptr [rip + .Lthread_block]
+    mov rcx, qword ptr [rax + 128]
+    mov qword ptr [rdi + 128], rcx
+    mov rcx, qword ptr [rax + 104]
+    mov qword ptr [rdi + 104], rcx
+    ret
+.endif
 
 .Lstart_thread:
+.if FORM != 0
+    push rax
+    mov rax, qword ptr [rdi]
+.if FORM == 1
+    mov qword ptr fs:[-8], rax
+.else
+.globl dream_start_other_slot
+.hidden dream_start_other_slot
+    mov rcx, qword ptr [rip + 0]
+dream_start_other_slot:
+    mov qword ptr fs:[rcx], rax
+.endif
+    mov rax, qword ptr [rdi + 8]
+    mov rdi, qword ptr [rdi + 16]
+    call rax
+    xor eax, eax
+    pop rcx
+    ret
+.else
     mov rsi, qword ptr [rdi]
     mov r8, qword ptr [rdi + 8]
     mov r10, qword ptr [rdi + 16]
@@ -201,18 +322,32 @@ dream_start_begin:
     pop rdi
     call rax
     ud2
+.endif
 
 .Lon_signal:
+.if FORM == 2
+    push rdi
+    push rsi
+    push rdx
+.endif
     mov r12d, edi
     mov r13, qword ptr [rsi + 16]
     mov r14, rdx
     mov rbp, qword ptr [rdx + 168]
     sub rsp, 0x2000
     mov rdi, rsp
+.if FORM == 2
+    lea r8, [rip + .Lbegin]
+    mov rsi, r8
+    add rsi, qword ptr [rip + .Ltrap_table]
+    neg r8
+    add r8, rbp
+.else
     mov r8d, dword ptr [rip + .Ltext_start]
     neg r8
     add r8, rbp
     mov esi, dword ptr [rip + .Ltrap_table]
+.endif
 .Lnext_function:
     lodsd
     cmp eax, -1
@@ -244,7 +379,12 @@ dream_start_begin:
     jne .Lnext_entry
 
     push rax
+.if FORM == 0
     cmp qword ptr fs:[56], 1
+.else
+    call .Lpending_output
+    cmp rax, 1
+.endif
     je .Lreason_written
     lea rsi, [rip + .Lpanic]
     call .Lput_text
@@ -257,7 +397,12 @@ dream_start_begin:
     jz .Lpanic_done
     mov eax, 0x20746120
     stosd
+.if FORM == 2
+    lea rsi, [rip + .Lbegin]
+    add rsi, qword ptr [rip + .Lfile_names]
+.else
     mov esi, dword ptr [rip + .Lfile_names]
+.endif
     mov ecx, r10d
     call .Lput_nth_text
     mov al, 58
@@ -274,7 +419,11 @@ dream_start_begin:
     mov al, 10
     stosb
     mov r12, rdi
+.if FORM == 0
     mov rax, qword ptr fs:[56]
+.else
+    call .Lpending_output
+.endif
     push 0
 .Lnext_output:
     cmp rax, 1
@@ -300,12 +449,65 @@ dream_start_begin:
     mov edi, 2
     mov eax, 1
     syscall
+.if FORM == 2
+    mov eax, 39
+    syscall
+    mov ebp, eax
+    mov eax, 186
+    syscall
+    mov edi, ebp
+    mov esi, eax
+    mov edx, 6
+    mov eax, 234
+    syscall
+.endif
     mov edi, ebx
     mov eax, 231
     syscall
     ud2
 
+.if FORM != 0
+.Lpending_output:
+.if FORM == 1
+    mov rax, qword ptr fs:[-8]
+.else
+.globl dream_start_last_slot
+.hidden dream_start_last_slot
+    mov rax, qword ptr [rip + 0]
+dream_start_last_slot:
+    mov rax, qword ptr fs:[rax]
+.endif
+    test rax, rax
+    jz .Lno_block
+    mov rax, qword ptr [rax + 56]
+.Lno_block:
+    ret
+.endif
+
 .Lnot_a_known_trap:
+.if FORM == 2
+    add rsp, 0x2000
+    pop rdx
+    pop rsi
+    pop rdi
+    lea rcx, [rip + .Lbegin]
+    add rcx, qword ptr [rip + .Lthread_block]
+    lea r8, [rcx + 8]
+    lea r9, [rcx + 40]
+    cmp edi, 4
+    cmove r9, r8
+    mov rax, qword ptr [r9]
+    cmp rax, 1
+    ja .Lother_handler
+    mov rsi, r9
+    xor edx, edx
+    mov r10d, 8
+    mov eax, 13
+    syscall
+    ret
+.Lother_handler:
+    jmp rax
+.else
     cmp r12d, 11
     jne .Lnot_stack_overflow
     mov rax, qword ptr [r14 + 160]
@@ -348,6 +550,7 @@ dream_start_begin:
     mov rax, r13
     call .Lput_hex
     jmp .Lfinish
+.endif
 
 .Lread_varint:
     xor eax, eax
@@ -449,8 +652,18 @@ dream_start_begin:
 .globl dream_start_params
 .hidden dream_start_params
 dream_start_params:
+.if FORM != 2
 .Lscratch_size:
     .quad 0
+.endif
+.if FORM == 2
+.Lthread_block:
+    .quad 0
+.Ltrap_table:
+    .quad 0
+.Lfile_names:
+    .quad 0
+.else
 .Lthread_block:
     .long 0
 .Lsignal_stack:
@@ -463,6 +676,11 @@ dream_start_params:
     .long 0
 .Lfile_names:
     .long 0
+.if FORM == 1
+.Limports:
+    .quad 0
+.endif
+.endif
 .Lneeds:
     .zero 384
 .globl dream_start_end

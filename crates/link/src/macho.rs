@@ -262,7 +262,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let plan = plan(p, pieces, |g| if g.relocs.is_empty() { Home::Readonly } else { Home::Rebased })?;
     let Plan { live, ref text, readonly_size, .. } = plan;
     let imports = Imports::new(p, &plan);
-    let start_size = start::code(p.target.arch).len();
+    let start_size = start::code(p.target).len();
     let unwind = Ranges::new(std::iter::once((0, 0)).chain(text.functions.iter().flat_map(|f| {
         let shape = pieces.shape(f.function);
         of_function(f.offset, shape.code, shape.unwind, pieces.bare(f.function))
@@ -388,10 +388,11 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         text: text_at,
         text_size: text.size,
         thread_block: zeroed_at,
-        entry: addresses.of(Sym::Func(plan.entry)) - BASE_ADDRESS,
+        entry: addresses.of(Sym::Func(plan.entry.expect("programs have an entry"))) - BASE_ADDRESS,
         trap_table: readonly_at + plan.traps_in_readonly,
         file_names: readonly_at + plan.names_in_readonly,
         imports: constants_at,
+        thread_slot: 0,
     };
     start::put(p.target, &places, &options, &mut image[text_at as usize..][..start_size]);
     unwind.put(text_at as u32, (text_at + text.size) as u32, &mut image[unwind_at as usize..][..unwind.size()]);

@@ -43,7 +43,7 @@ fn main() {
     for (functions, size) in [(1, 100), (100, 400), (2_500, 400), (25_000, 400)] {
         let (module, code, sources) = program(functions, size);
         let refs: Vec<_> = code.iter().map(|c| Some(c.clone())).collect();
-        let p = Program { target: Target::host(), module: &module, code: &refs, sources: &sources };
+        let p = Program { target: Target::host(), module: &module, code: &refs, sources: &sources, needs: Default::default() };
         for options in [Options { symbols: true, debug_info: false, ..Options::default() }, Options { symbols: true, debug_info: true, ..Options::default() }] {
             let (mut fastest_link, mut fastest_write, mut len) = (f64::MAX, f64::MAX, 0);
             for _ in 0..30 {

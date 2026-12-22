@@ -1,10 +1,10 @@
 use crate::pieces::{Pieces, code_of};
 use crate::start::{self, SIGNAL_STACK_SIZE, THREAD_BLOCK_SIZE};
-use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, debug, elf, macho, stack_needs};
+use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, debug, elf, macho, stack_needs};
 use dream_base::par::par_for;
 use dream_base::{BitSet, FxHashMap, SourceMap};
 use dream_ir::{FuncId, Global, GlobalId, Sym};
-use dream_obj::{EXTERN_PREFIX, Os, Reloc, RelocTarget};
+use dream_obj::{EXTERN_PREFIX, Form, Os, Reloc, RelocKind, RelocTarget};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -33,7 +33,7 @@ pub(crate) struct Reachable {
 
 pub(crate) fn reachable(p: &Program<'_>, pieces: &Pieces) -> Result<Reachable, LinkError> {
     let m = p.module;
-    let entry = m.entry.ok_or(LinkError::NoEntry)?;
+    let entry = m.entry.filter(|_| p.target.form != Form::Library);
     let functions = m.decls.len() as u32;
     let number = |s: Sym| match s {
         Sym::Func(f) => f.0,
@@ -45,7 +45,11 @@ pub(crate) fn reachable(p: &Program<'_>, pieces: &Pieces) -> Result<Reachable, L
     let mut work: Vec<(u32, u32)> = vec![];
     let name = |node: u32| if node < functions { m.decls[FuncId(node)].name.clone() } else { m.globals[GlobalId(node - functions)].name.clone() };
     let exported = m.decls.iter_enumerated().filter(|(f, d)| d.attrs.export && pieces.has_code(*f)).map(|(f, _)| f);
-    for root in std::iter::once(entry).chain(exported) {
+    let mut exported = exported.peekable();
+    if entry.is_none() && (p.target.form != Form::Library || exported.peek().is_none()) {
+        return Err(LinkError::NoEntry);
+    }
+    for root in entry.into_iter().chain(exported) {
         if !seen.insert(root.0 as usize) {
             continue;
         }
@@ -55,7 +59,7 @@ pub(crate) fn reachable(p: &Program<'_>, pieces: &Pieces) -> Result<Reachable, L
                 let f = FuncId(node);
                 if node >= functions {
                     out.globals.push(GlobalId(node - functions));
-                } else if p.target.os == Os::MacOs && m.decls[f].name.starts_with(EXTERN_PREFIX) {
+                } else if p.target.has_libc() && m.decls[f].name.starts_with(EXTERN_PREFIX) {
                     out.externs.push(f);
                 } else if !pieces.has_code(f) {
                     return Err(LinkError::MissingCode { function: name(node), used_by: name(work.last().map_or(node, |w| w.0)) });
@@ -90,7 +94,7 @@ pub(crate) fn reachable(p: &Program<'_>, pieces: &Pieces) -> Result<Reachable, L
 pub struct Placed {
     pub function: FuncId,
     pub offset: u32,
-    rodata: u32,
+    pub rodata: u32,
     owns_rodata: bool,
     pub name: u32,
 }
@@ -105,7 +109,7 @@ pub struct Text {
 }
 
 fn place_functions(p: &Program<'_>, pieces: &Pieces, order: &[FuncId]) -> Text {
-    let mut t = Text { functions: Vec::with_capacity(order.len()), chunks: vec![], sizes: vec![], size: start::code(p.target.arch).len() as u64, rodata_size: 0, names_size: START_NAME.len() as u32 + 2 };
+    let mut t = Text { functions: Vec::with_capacity(order.len()), chunks: vec![], sizes: vec![], size: start::code(p.target).len() as u64, rodata_size: 0, names_size: START_NAME.len() as u32 + 2 };
     let mut pools: FxHashMap<(&[u8], u32), u32> = FxHashMap::default();
     let mut chunk_start = 0;
     let mut chunk_bytes = 0;
@@ -217,12 +221,13 @@ impl Buffer {
 
 pub struct Addresses {
     base: u64,
+    pub thread_slot: u64,
     functions: Vec<u32>,
     globals: Vec<u32>,
 }
 impl Addresses {
     pub fn new(p: &Program<'_>, base: u64, plan: &Plan<'_>, text: u64, homes: [u64; 4]) -> Addresses {
-        let mut a = Addresses { base, functions: vec![NOWHERE; p.module.decls.len()], globals: vec![NOWHERE; p.module.globals.len()] };
+        let mut a = Addresses { base, thread_slot: 0, functions: vec![NOWHERE; p.module.decls.len()], globals: vec![NOWHERE; p.module.globals.len()] };
         for f in &plan.text.functions {
             a.functions[f.function.0 as usize] = (text - base) as u32 + f.offset;
         }
@@ -246,6 +251,7 @@ fn relocate(bytes: &mut [u8], address: u64, relocs: &[Reloc], code: u64, rodata:
     let mut fits = true;
     for r in relocs {
         let target = match r.target {
+            _ if r.kind == RelocKind::ThreadSlot => addresses.thread_slot,
             RelocTarget::Sym(s) => addresses.of(s),
             RelocTarget::Rodata(o) => rodata + o as u64,
             RelocTarget::Code(o) => code + o as u64,
@@ -282,8 +288,12 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
     }
 }
 
+pub fn link_archive(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
+    archive::link(p, pieces, options)
+}
+
 pub struct Plan<'a> {
-    pub entry: FuncId,
+    pub entry: Option<FuncId>,
     pub live: &'a Reachable,
     pub text: Text,
     pub sizes: Sizes,
@@ -295,7 +305,7 @@ pub struct Plan<'a> {
 }
 
 pub fn plan<'a>(p: &Program<'_>, pieces: &'a Pieces, readonly_home: impl Fn(&Global) -> Home) -> Result<Plan<'a>, LinkError> {
-    let entry = p.module.entry.ok_or(LinkError::NoEntry)?;
+    let entry = p.module.entry;
     let live = pieces.live.as_ref().map_err(LinkError::clone)?;
     let at_most = |f: &FuncId| {
         let s = pieces.shape(*f);

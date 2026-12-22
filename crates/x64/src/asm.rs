@@ -1,5 +1,5 @@
 use crate::abi::Reg;
-use crate::obj::{Code, Reloc, RelocKind, RelocTarget};
+use crate::obj::{Code, Form, Reloc, RelocKind, RelocTarget, THREAD_SLOT};
 pub use crate::obj::Label;
 use dream_base::{FxHashMap, Span};
 use dream_ir::{Sym, TrapCode, Type};
@@ -554,6 +554,7 @@ fn badly_placed(start: usize, size: usize) -> bool {
 
 #[derive(Default)]
 pub struct Asm {
+    pub form: Form,
     pub buf: Vec<u8>,
     pub rodata: Vec<u8>,
     pub rodata_align: u32,
@@ -888,6 +889,10 @@ impl Asm {
         self.alu(Alu::Xor, Sz::D, dst, dst);
     }
     pub fn mov_addr(&mut self, dst: Reg, target: RelocTarget, addend: i64) {
+        if self.form == Form::Library {
+            let RelocTarget::Sym(s) = target else { unreachable!() };
+            return self.lea(Sz::Q, dst, Mem::sym(s, i32::try_from(addend).expect("addends are near")));
+        }
         let mut c = self.begin();
         unsafe {
             c.byte_if(0x41, dst.0 >= 8);
@@ -936,6 +941,18 @@ impl Asm {
     pub fn mov_fs(&mut self, dst: Reg, disp: i32) {
         self.byte(0x64);
         self.mov(Sz::Q, dst, Mem::abs(disp));
+    }
+    pub fn thread_ptr(&mut self, dst: Reg) {
+        match self.form {
+            Form::Static => self.mov_fs(dst, 0),
+            Form::Hosted => self.mov_fs(dst, THREAD_SLOT),
+            Form::Library => {
+                self.buf.extend([0x48 | (dst.0 >> 3) << 2, 0x8b, (dst.0 & 7) << 3 | 5, 0, 0, 0, 0]);
+                self.relocs.push(Reloc { offset: self.pos() - 4, kind: RelocKind::ThreadSlot, target: RelocTarget::Code(0), addend: -4 });
+                self.byte(0x64);
+                self.mov(Sz::Q, dst, Mem::base(dst, 0));
+            }
+        }
     }
     pub fn wrfsbase(&mut self, src: Reg) {
         self.legacy(op(PF3, M0F, 0xae), Sz::Q, ByteRegs::None, 2, Rm::R(src), 0, 0);

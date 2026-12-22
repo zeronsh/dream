@@ -9,23 +9,42 @@ pub enum Os {
     MacOs,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Form {
+    #[default]
+    Static,
+    Hosted,
+    Library,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Target {
     pub arch: Arch,
     pub os: Os,
+    pub form: Form,
 }
 
 impl Target {
-    pub const X64_LINUX: Target = Target { arch: Arch::X64, os: Os::Linux };
-    pub const A64_LINUX: Target = Target { arch: Arch::A64, os: Os::Linux };
-    pub const A64_MACOS: Target = Target { arch: Arch::A64, os: Os::MacOs };
+    pub const X64_LINUX: Target = Target { arch: Arch::X64, os: Os::Linux, form: Form::Static };
+    pub const A64_LINUX: Target = Target { arch: Arch::A64, os: Os::Linux, form: Form::Static };
+    pub const A64_MACOS: Target = Target { arch: Arch::A64, os: Os::MacOs, form: Form::Static };
     pub const ALL: [Target; 3] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX];
 
     pub const fn host() -> Target {
         Target {
             arch: if cfg!(target_arch = "aarch64") { Arch::A64 } else { Arch::X64 },
             os: if cfg!(target_os = "macos") { Os::MacOs } else { Os::Linux },
+            form: Form::Static,
         }
+    }
+    pub const fn with(self, form: Form) -> Target {
+        Target { form, ..self }
+    }
+    pub fn has_tables(self) -> bool {
+        self.arch == Arch::A64 || self.form != Form::Library
+    }
+    pub fn has_libc(self) -> bool {
+        self.os == Os::MacOs || self.form != Form::Static
     }
     pub fn baseline(self) -> &'static Cpu {
         self.baseline_name().get()

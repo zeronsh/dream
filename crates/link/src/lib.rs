@@ -1,4 +1,6 @@
+mod archive;
 mod debug;
+mod dynamic;
 mod elf;
 mod image;
 mod lines;
@@ -6,16 +8,19 @@ mod macho;
 mod output;
 mod pieces;
 mod sha256;
+mod shared;
 mod signature;
 mod stack;
 mod start;
 mod unwind;
 
-pub use image::{link, link_pieces};
+pub use image::{link, link_archive, link_pieces};
+pub use dynamic::{ATTACH, LIBC, Needs};
 pub use output::write_executable;
 pub use pieces::{Edit, Pieces};
+pub use shared::{Found, SharedLibrary, SymbolKind};
 pub use stack::stack_needs;
-pub use start::{CALL_WRITE_ON_ARM, LEAVE_ON_ARM, SYSTEM_ON_ARM};
+pub use start::{ATTACH_IN_HOSTED, CALL_WRITE_ON_ARM, LEAVE_ON_ARM, SLOTS_IN_LIBRARY, SYSTEM_ON_ARM};
 
 use dream_cpu::{CpuName, Features};
 use dream_base::SourceMap;
@@ -27,6 +32,7 @@ pub struct Program<'a> {
     pub module: &'a Module,
     pub code: &'a [Option<Code>],
     pub sources: &'a SourceMap,
+    pub needs: Needs<'a>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +57,8 @@ pub enum LinkError {
     RelocationOutOfRange { function: String },
     TooLarge,
     UnknownStackNeedTarget { function: String },
+    UnknownLibrary { library: String },
+    UnknownSymbol { symbol: String, library: String },
 }
 impl std::fmt::Display for LinkError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -59,6 +67,8 @@ impl std::fmt::Display for LinkError {
             LinkError::MissingCode { function, used_by } => write!(f, "`{function}` is used by `{used_by}` but has no code"),
             LinkError::RelocationOutOfRange { function } => write!(f, "an address in `{function}` does not fit its field"),
             LinkError::TooLarge => write!(f, "the program does not fit in 2 GiB of address space"),
+            LinkError::UnknownLibrary { library } => write!(f, "the library `{library}` was not given to the linker"),
+            LinkError::UnknownSymbol { symbol, library } => write!(f, "the library `{library}` has no function `{symbol}`"),
             LinkError::UnknownStackNeedTarget { function } => write!(f, "stack need requested for unknown function `{function}`"),
         }
     }

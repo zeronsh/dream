@@ -5,7 +5,7 @@ use dream_ir::*;
 use crate::machine::*;
 use crate::a64::A64;
 use crate::x64::X64;
-use dream_obj::{Arch, Code, Os, Target};
+use dream_obj::{Arch, Code, Target};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Origin {
@@ -37,17 +37,17 @@ pub struct Origins {
 
 pub fn compile_with_origins(target: Target, m: &Module, id: FuncId, f: &Function) -> (Code, Origins) {
     match target.arch {
-        Arch::X64 => compile::<X64>(m, id, f, target.os),
-        Arch::A64 => compile::<A64>(m, id, f, target.os),
+        Arch::X64 => compile::<X64>(m, id, f, target),
+        Arch::A64 => compile::<A64>(m, id, f, target),
     }
 }
 
-fn compile<M: Machine>(m: &Module, id: FuncId, f: &Function, os: Os) -> (Code, Origins)
+fn compile<M: Machine>(m: &Module, id: FuncId, f: &Function, target: Target) -> (Code, Origins)
 where
     for<'a> Compiler<'a, M>: Backend<M>,
 {
     if f.frame_never_fits() {
-        return compile::<M>(m, id, &f.overflowing(), os);
+        return compile::<M>(m, id, &f.overflowing(), target);
     }
     let mut splits: Vec<(Function, Sources)> = vec![];
     for part in M::PARTS {
@@ -57,7 +57,8 @@ where
         }
     }
     let mut c = Compiler::<M>::new(m, id, splits.last().map_or(f, |s| &s.0));
-    M::set_system(&mut c.own, os);
+    M::set_target(&mut c.own, &mut c.a, target);
+    c.tables = target.has_tables();
     c.origins = Some(Box::default());
     let code = c.run();
     let mut origins = *c.origins.take().unwrap();

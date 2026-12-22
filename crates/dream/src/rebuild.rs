@@ -607,7 +607,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             functions.iter().map(|f| f.0).collect()
         }
     };
-    let program = Program { target: o.target, module, code, sources };
+    let program = Program { target: o.target, module, code, sources, needs: Default::default() };
     timings.phase("index", || pieces.update(&program, &changed, &edits, lowered.renamed || is_reshaped || !headers.is_empty(), numbers));
     generate::link(o, &program, pieces, output, timings).map(|program| Some(Built::Program(program)))
 }

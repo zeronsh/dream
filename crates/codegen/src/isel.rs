@@ -1097,7 +1097,7 @@ where
         let clean = self.is_clean(val, size);
         let exact = impossible && cs.len() > 3 && (cs[cs.len() - 1].0 as i128 - cs[0].0 as i128) < 2 * cs.len() as i128 + 8;
         let root = match self.most(val) {
-            Some(most) if !exact && cs.len() >= FULL_TABLE && self.loops.depth(b) > 0 && cs[0].0 >= 0 && cs[cs.len() - 1].0 <= most => self.full_table(x, clean, size, &cs, d, most),
+            Some(most) if self.cx.target.has_tables() && !exact && cs.len() >= FULL_TABLE && self.loops.depth(b) > 0 && cs[0].0 >= 0 && cs[cs.len() - 1].0 <= most => self.full_table(x, clean, size, &cs, d, most),
             _ => self.switch_tree(x, clean, size, &cs, d, impossible),
         };
         let mut pre = std::mem::take(&mut self.group);
@@ -1160,7 +1160,7 @@ where
             self.jump_compared(y, size, Cc::Ugt, span as i64);
             return self.out.succs.extend([Succ { prob: beyond, ..d }, Succ { block: inner, args: List::EMPTY, prob: 1.0 - beyond }]);
         }
-        if span < 2 * n as u128 + 8 {
+        if self.cx.target.has_tables() && span < 2 * n as u128 + 8 {
             let y = self.gpr();
             let mut ts: Vec<Succ> = vec![];
             let mut k = 0;

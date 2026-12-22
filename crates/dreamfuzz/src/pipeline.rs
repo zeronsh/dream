@@ -118,7 +118,7 @@ impl Checked {
         if validate && instructions(module) < MOST_VALIDATED && let Err(why) = backend::validate(module, engine, cpu, &code) {
             panic!("the translation is wrong: {why}");
         }
-        let program = Program { target: dream_obj::Target::host(), module, code: &code, sources: &self.loaded.sources };
+        let program = Program { target: dream_obj::Target::host(), module, code: &code, sources: &self.loaded.sources, needs: Default::default() };
         let debug_info = engine == Engine::Fast;
         let pieces = Pieces::new(&program, debug_info);
         let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu.arch, cpu.features), symbols: true, debug_info };

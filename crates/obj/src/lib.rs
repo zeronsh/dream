@@ -2,9 +2,20 @@ mod target;
 
 use dream_base::Span;
 use dream_ir::{FuncId, Sym, TrapCode};
-pub use target::{Arch, Os, Target};
+pub use target::{Arch, Form, Os, Target};
 
 pub const EXTERN_PREFIX: &str = "extern.";
+pub const EXPORT_PREFIX: &str = "export.";
+pub const THREAD_SLOT: i32 = -8;
+
+pub fn extern_name(symbol: &str, library: &str) -> String {
+    format!("{EXTERN_PREFIX}{symbol}@{library}")
+}
+
+pub fn extern_of(name: &str) -> Option<(&str, Option<&str>)> {
+    let name = name.strip_prefix(EXTERN_PREFIX)?;
+    Some(name.split_once('@').map_or((name, None), |(symbol, library)| (symbol, Some(library))))
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Code {
@@ -45,6 +56,7 @@ pub enum RelocKind {
     Branch26,
     Page21,
     Low12,
+    ThreadSlot,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RelocTarget {
@@ -54,7 +66,7 @@ pub enum RelocTarget {
 }
 
 impl RelocKind {
-    pub const ALL: [RelocKind; 6] = [RelocKind::Pc32, RelocKind::Abs32, RelocKind::Abs64, RelocKind::Branch26, RelocKind::Page21, RelocKind::Low12];
+    pub const ALL: [RelocKind; 7] = [RelocKind::Pc32, RelocKind::Abs32, RelocKind::Abs64, RelocKind::Branch26, RelocKind::Page21, RelocKind::Low12, RelocKind::ThreadSlot];
 
     #[must_use]
     pub fn apply(self, field: &mut [u8], place: u64, value: i64) -> bool {
@@ -65,7 +77,7 @@ impl RelocKind {
         let old = u32::from_le_bytes(field[..4].try_into().unwrap());
         let distance = value.wrapping_sub(place as i64);
         let (word, fits) = match self {
-            RelocKind::Pc32 => (distance as u32, i32::try_from(distance).is_ok()),
+            RelocKind::Pc32 | RelocKind::ThreadSlot => (distance as u32, i32::try_from(distance).is_ok()),
             RelocKind::Abs32 => (value as u32, i32::try_from(value).is_ok_and(|v| v >= 0)),
             RelocKind::Branch26 => (old & 0xfc00_0000 | (distance >> 2) as u32 & 0x03ff_ffff, distance & 3 == 0 && (-(1 << 27)..1 << 27).contains(&distance)),
             RelocKind::Page21 => {

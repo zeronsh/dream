@@ -5,7 +5,7 @@ use dream_base::{FxHashMap, FxHashSet, Span};
 use dream_ir::*;
 use dream_x64::abi::{self, CALLEE_SAVED, Place, Reg, RegSet};
 use dream_x64::decode::{Address, Arg, Decoded, decode};
-use dream_x64::obj::{Reloc, RelocKind, RelocTarget};
+use dream_x64::obj::{Reloc, RelocKind, RelocTarget, THREAD_SLOT};
 use dream_x64::Cond;
 
 pub type Res<T> = Result<T, Stop>;
@@ -926,7 +926,7 @@ impl<'a> Lifter<'a> {
 
     pub fn ea(&mut self, d: &Decoded, m: Address) -> Res<Ea> {
         if m.fs {
-            return if m.disp == 0 && m.base.is_none() && m.index.is_none() { Ok(Ea::Thread) } else { unsupported(self.describe("a segment")) };
+            return if (m.disp == 0 || m.disp == THREAD_SLOT) && m.base.is_none() && m.index.is_none() { Ok(Ea::Thread) } else { unsupported(self.describe("a segment")) };
         }
         let mut disp = m.disp as i64;
         let mut base: Option<Value> = None;

@@ -1,27 +1,28 @@
 use crate::image::{ADDRESS_LIMIT, Addresses, Buffer, Home, Placed, Places, Plan, Position, START_NAME, blobs_of_debug_info, fill, fill_globals, largest_alignment, plan, text_alignment};
 use crate::pieces::Pieces;
+use crate::dynamic::{INTERPRETER, STUB_SIZE, Tables};
 use crate::{LinkError, Options, Program, start};
 use dream_ir::Sym;
-use dream_obj::Arch;
+use dream_obj::{Arch, Form};
 
 const BASE_ADDRESS: u64 = 0x40_0000;
-const EHDR_SIZE: u64 = 64;
+pub const EHDR_SIZE: u64 = 64;
 const PHDR_SIZE: u64 = 56;
-const SHDR_SIZE: usize = 64;
-const SYMBOL_SIZE: usize = 24;
+pub const SHDR_SIZE: usize = 64;
+pub const SYMBOL_SIZE: usize = 24;
 
 #[derive(Default, Clone, Copy)]
-struct Section {
-    name: &'static str,
-    kind: u32,
-    flags: u64,
-    address: u64,
-    offset: u64,
-    size: u64,
-    link: u32,
-    info: u32,
-    align: u64,
-    entry_size: u64,
+pub struct Section {
+    pub name: &'static str,
+    pub kind: u32,
+    pub flags: u64,
+    pub address: u64,
+    pub offset: u64,
+    pub size: u64,
+    pub link: u32,
+    pub info: u32,
+    pub align: u64,
+    pub entry_size: u64,
 }
 
 struct Segment {
@@ -34,7 +35,14 @@ struct Segment {
     align: u64,
 }
 
+const ET_EXEC: u16 = 2;
+const ET_DYN: u16 = 3;
 const PT_LOAD: u32 = 1;
+const PT_DYNAMIC: u32 = 2;
+const PT_INTERP: u32 = 3;
+const PT_PHDR: u32 = 6;
+const PT_TLS: u32 = 7;
+const PT_GNU_RELRO: u32 = 0x6474_e552;
 const PT_GNU_STACK: u32 = 0x6474_e551;
 const PF_X: u32 = 1;
 const PF_W: u32 = 2;
@@ -42,16 +50,18 @@ const PF_R: u32 = 4;
 const SHT_PROGBITS: u32 = 1;
 const SHT_SYMTAB: u32 = 2;
 const SHT_STRTAB: u32 = 3;
+const SHT_DYNAMIC: u32 = 6;
 const SHT_NOBITS: u32 = 8;
 const SHF_WRITE: u64 = 1;
 const SHF_ALLOC: u64 = 2;
 const SHF_EXEC: u64 = 4;
 const STT_FUNC: u8 = 2;
-const TEXT_SECTION: u16 = 2;
+const STATIC_SEGMENTS: usize = 4;
+const PAGE: u64 = 4096;
 
-fn put_ehdr(out: &mut Vec<u8>, machine: u16, entry: u64, segments: usize, sections: usize, section_table: u64) {
+pub fn put_ehdr(out: &mut Vec<u8>, kind: u16, machine: u16, entry: u64, segments: usize, sections: usize, section_table: u64) {
     out.extend([0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    out.extend([2u16, machine].map(u16::to_le_bytes).concat());
+    out.extend([kind, machine].map(u16::to_le_bytes).concat());
     out.extend(1u32.to_le_bytes());
     out.extend([entry, EHDR_SIZE, section_table].map(u64::to_le_bytes).concat());
     out.extend(0u32.to_le_bytes());
@@ -64,14 +74,14 @@ fn put_phdr(out: &mut Vec<u8>, s: &Segment) {
     out.extend([s.offset, s.address, s.address, s.file_size, s.memory_size, s.align].map(u64::to_le_bytes).concat());
 }
 
-fn put_shdr(out: &mut Vec<u8>, s: &Section, name: u32) {
+pub fn put_shdr(out: &mut Vec<u8>, s: &Section, name: u32) {
     out.extend([name, s.kind].map(u32::to_le_bytes).concat());
     out.extend([s.flags, s.address, s.offset, s.size].map(u64::to_le_bytes).concat());
     out.extend([s.link, s.info].map(u32::to_le_bytes).concat());
     out.extend([s.align, s.entry_size].map(u64::to_le_bytes).concat());
 }
 
-fn put_symbol(out: &mut [u8], name: u32, kind: u8, section: u16, value: u64, size: u64) {
+pub fn put_symbol(out: &mut [u8], name: u32, kind: u8, section: u16, value: u64, size: u64) {
     out[0..4].copy_from_slice(&name.to_le_bytes());
     out[4] = kind;
     out[6..8].copy_from_slice(&section.to_le_bytes());
@@ -110,27 +120,76 @@ fn next_segment(page: u64, address_end: u64, offset: u64) -> u64 {
     address_end.next_multiple_of(page) + offset % page
 }
 
+const SIZE_OF_THREAD_SLOT: u64 = 8;
+const JUMP_THROUGH_SLOT: [u8; 2] = [0xff, 0x25];
 const DEBUG_SECTIONS: [&str; 4] = [".debug_line", ".debug_frame", ".debug_abbrev", ".debug_info"];
 
 pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
     let machine = machine(p.target.arch);
-    let plan = plan(p, pieces, |_| Home::Readonly)?;
+    let is_library = p.target.form == Form::Library;
+    let base = if is_library { 0 } else { BASE_ADDRESS };
+    let plan = plan(p, pieces, |g| if is_library && !g.relocs.is_empty() { Home::Rebased } else { Home::Readonly })?;
     let Plan { live, ref text, readonly_size, .. } = plan;
+    let tables = if p.target.form == Form::Static { None } else { Some(Tables::new(p, &plan)?) };
     let (writable_size, zeroed_size) = (plan.globals.size(Home::Writable), plan.globals.size(Home::Zeroed));
-    let mut file = FileLayout { next: EHDR_SIZE + PHDR_SIZE * 4, sections: vec![Section::default()] };
+    let count_of_segments = STATIC_SEGMENTS + [0, 5, 3][p.target.form as usize];
+    let mut file = FileLayout { next: EHDR_SIZE + PHDR_SIZE * count_of_segments as u64, sections: vec![Section::default()] };
     let page_aligned = largest_alignment(p, live) > 64;
     let alignment = if page_aligned { 4096 } else { 64 };
     let headers_end = file.next;
+    let mut placed_tables = vec![];
+    if let Some(tables) = &tables {
+        if !is_library {
+            let offset = file.next;
+            file.add(Section { name: ".interp", kind: SHT_PROGBITS, flags: SHF_ALLOC, address: base + offset, size: INTERPRETER.len() as u64, align: 1, ..Default::default() });
+        }
+        for s in tables.sections(file.sections.len() as u32) {
+            let address = base + file.next.next_multiple_of(s.align);
+            file.add(Section { address, ..s });
+            placed_tables.push(*file.sections.last().expect("it was just added"));
+        }
+    }
     let readonly_align = if text.rodata_size == 0 && !live.globals.iter().any(|g| p.module.globals[*g].align_log2 > 3) { 8 } else { alignment };
-    let readonly_offset = file.add(Section { name: ".rodata", kind: SHT_PROGBITS, flags: SHF_ALLOC, address: BASE_ADDRESS + headers_end.next_multiple_of(readonly_align), size: readonly_size, align: readonly_align, ..Default::default() });
-    let readonly_address = BASE_ADDRESS + readonly_offset;
+    let readonly_address = base + file.next.next_multiple_of(readonly_align);
+    let readonly_offset = file.add(Section { name: ".rodata", kind: SHT_PROGBITS, flags: SHF_ALLOC, address: readonly_address, size: readonly_size, align: readonly_align, ..Default::default() });
     let text_align = text_alignment(live, pieces);
     let text_offset = file.next.next_multiple_of(1 << text_align);
     let text_address = next_segment(machine.largest_page, readonly_address + readonly_size, text_offset);
+    let text_section = file.sections.len() as u16;
     file.add(Section { name: ".text", kind: SHT_PROGBITS, flags: SHF_ALLOC | SHF_EXEC, address: text_address, size: text.size, align: 1 << text_align, ..Default::default() });
+    let mut text_end = text_address + text.size;
+    let mut stubs = Position { offset: 0, address: 0 };
+    if tables.is_some() {
+        let address = text_end.next_multiple_of(STUB_SIZE);
+        let size = live.externs.len() as u64 * STUB_SIZE;
+        stubs = Position { offset: file.add(Section { name: ".plt", kind: SHT_PROGBITS, flags: SHF_ALLOC | SHF_EXEC, address, size, align: STUB_SIZE, ..Default::default() }), address };
+        text_end = address + size;
+    }
+    let mut dynamic = Section::default();
+    let mut slots = Position { offset: 0, address: 0 };
+    let mut rebased = Position { offset: 0, address: 0 };
+    let mut relocated = None;
+    if let Some(tables) = &tables {
+        let offset = file.next.next_multiple_of(alignment);
+        let address = next_segment(machine.largest_page, text_end, offset);
+        let link = file.sections.iter().position(|s| s.name == ".dynstr").expect("there are dynamic names") as u32;
+        let mut add = |s: Section| {
+            let at = address + (file.next.next_multiple_of(s.align) - offset);
+            Position { offset: file.add(Section { address: at, flags: SHF_ALLOC | SHF_WRITE, ..s }), address: at }
+        };
+        rebased = add(Section { name: ".data.rel.ro", kind: SHT_PROGBITS, size: plan.globals.size(Home::Rebased), align: alignment, ..Default::default() });
+        add(Section { name: ".dynamic", kind: SHT_DYNAMIC, size: tables.dynamic_size(), align: 16, link, entry_size: 16, ..Default::default() });
+        slots = add(Section { name: ".got", kind: SHT_PROGBITS, size: tables.slots_size(), align: 8, entry_size: 8, ..Default::default() });
+        dynamic = file.sections[file.sections.len() - 2];
+        file.next = (address + file.next - offset).next_multiple_of(PAGE) - address + offset;
+        relocated = Some((Position { offset, address }, file.next - offset));
+    }
     let data_align = if writable_size == 0 { 1 } else { alignment };
     let data_offset = file.next.next_multiple_of(data_align);
-    let data_address = next_segment(machine.largest_page, text_address + text.size, data_offset);
+    let data_address = match relocated {
+        Some((start, _)) => start.address + data_offset - start.offset,
+        None => next_segment(machine.largest_page, text_end, data_offset),
+    };
     if writable_size > 0 {
         file.add(Section { name: ".data", kind: SHT_PROGBITS, flags: SHF_ALLOC | SHF_WRITE, address: data_address, size: writable_size, align: data_align, ..Default::default() });
     }
@@ -140,14 +199,37 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     if zeroed_end >= ADDRESS_LIMIT {
         return Err(LinkError::TooLarge);
     }
-    let segments = [
-        Segment { kind: PT_LOAD, flags: PF_R, offset: 0, address: BASE_ADDRESS, file_size: readonly_offset + readonly_size, memory_size: readonly_offset + readonly_size, align: machine.largest_page },
-        Segment { kind: PT_LOAD, flags: PF_R | PF_X, offset: text_offset, address: text_address, file_size: text.size, memory_size: text.size, align: machine.largest_page },
-        Segment { kind: PT_LOAD, flags: PF_R | PF_W, offset: data_offset, address: data_address, file_size: writable_size, memory_size: zeroed_end - data_address, align: machine.largest_page },
+    let writable = relocated.map_or(Position { offset: data_offset, address: data_address }, |r| r.0);
+    let mut segments = vec![
+        Segment { kind: PT_LOAD, flags: PF_R, offset: 0, address: base, file_size: readonly_offset + readonly_size, memory_size: readonly_offset + readonly_size, align: machine.largest_page },
+        Segment { kind: PT_LOAD, flags: PF_R | PF_X, offset: text_offset, address: text_address, file_size: text_end - text_address, memory_size: text_end - text_address, align: machine.largest_page },
+        Segment { kind: PT_LOAD, flags: PF_R | PF_W, offset: writable.offset, address: writable.address, file_size: data_offset + writable_size - writable.offset, memory_size: zeroed_end - writable.address, align: machine.largest_page },
         Segment { kind: PT_GNU_STACK, flags: PF_R | PF_W, offset: 0, address: 0, file_size: 0, memory_size: 0, align: 16 },
     ];
+    if let Some((start, size)) = relocated {
+        let whole = |kind, flags, at: Position, size, align| Segment { kind, flags, offset: at.offset, address: at.address, file_size: size, memory_size: size, align };
+        segments.push(whole(PT_DYNAMIC, PF_R | PF_W, Position { offset: dynamic.offset, address: dynamic.address }, dynamic.size, 16));
+        segments.push(Segment { file_size: 0, memory_size: SIZE_OF_THREAD_SLOT, ..whole(PT_TLS, PF_R, start, 0, SIZE_OF_THREAD_SLOT) });
+        segments.push(whole(PT_GNU_RELRO, PF_R, start, size, 1));
+        if !is_library {
+            let interpreter = Position { offset: file.sections[1].offset, address: file.sections[1].address };
+            segments.insert(0, whole(PT_INTERP, PF_R, interpreter, INTERPRETER.len() as u64, 1));
+            segments.insert(0, whole(PT_PHDR, PF_R, Position { offset: EHDR_SIZE, address: base + EHDR_SIZE }, headers_end - EHDR_SIZE, 8));
+        }
+    }
+    assert_eq!(segments.len(), count_of_segments);
 
-    let addresses = Addresses::new(p, 0, &plan, text_address, [readonly_address, readonly_address, data_address, zeroed_address]);
+    let homes = [readonly_address, rebased.address, data_address, zeroed_address];
+    let mut addresses = Addresses::new(p, 0, &plan, text_address, homes);
+    if let Some(tables) = &tables {
+        addresses.thread_slot = tables.thread_slot(slots.address);
+        for (i, (f, slot)) in live.externs.iter().zip(&tables.slots).enumerate() {
+            addresses.place(*f, match slot {
+                Some(_) => stubs.address + i as u64 * STUB_SIZE,
+                None => text_address + start::attach(p.target),
+            });
+        }
+    }
 
     let mut symbols_offset = 0;
     let mut names_offset = 0;
@@ -179,7 +261,8 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
 
     let mut image = vec![0u8; file_size];
     let mut header = Vec::with_capacity(headers_end as usize);
-    put_ehdr(&mut header, machine.number, text_address, segments.len(), file.sections.len(), section_table);
+    let (kind, entry) = if is_library { (ET_DYN, 0) } else { (ET_EXEC, text_address) };
+    put_ehdr(&mut header, kind, machine.number, entry, segments.len(), file.sections.len(), section_table);
     segments.iter().for_each(|s| put_phdr(&mut header, s));
     image[..header.len()].copy_from_slice(&header);
     let mut table = Vec::with_capacity(file.sections.len() * SHDR_SIZE);
@@ -187,19 +270,37 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     image[section_table as usize..].copy_from_slice(&table);
     image[section_names_offset as usize..][..section_names.len()].copy_from_slice(&section_names);
 
-    let start_size = start::code(p.target.arch).len();
+    let start_size = start::code(p.target).len();
     let places = start::Places {
         text: text_address,
         text_size: text.size,
         thread_block: zeroed_address,
-        entry: addresses.of(Sym::Func(plan.entry)),
+        entry: plan.entry.map_or(0, |entry| addresses.of(Sym::Func(entry))),
         trap_table: readonly_address + plan.traps_in_readonly,
         file_names: readonly_address + plan.names_in_readonly,
-        imports: text_address,
+        imports: if tables.is_some() { slots.address } else { text_address },
+        thread_slot: addresses.thread_slot,
     };
     start::put(p.target, &places, &options, &mut image[text_offset as usize..][..start_size]);
+    if let Some(tables) = &tables {
+        if !is_library {
+            image[file.sections[1].offset as usize..][..INTERPRETER.len()].copy_from_slice(INTERPRETER);
+        }
+        tables.put(p, &plan, &addresses, homes, text_section, &placed_tables, slots.address, &mut image);
+        let entries = tables.dynamic(&placed_tables);
+        image[dynamic.offset as usize..][..entries.len()].copy_from_slice(&entries);
+        for (i, slot) in tables.slots.iter().enumerate() {
+            let at = i as u64 * STUB_SIZE;
+            let slot = slots.address + slot.unwrap_or(0) as u64 * SIZE_OF_THREAD_SLOT;
+            let distance = slot.wrapping_sub(stubs.address + at + JUMP_THROUGH_SLOT.len() as u64 + 4) as i32;
+            let stub = &mut image[(stubs.offset + at) as usize..][..STUB_SIZE as usize];
+            stub.fill(0xcc);
+            stub[..2].copy_from_slice(&JUMP_THROUGH_SLOT);
+            stub[2..6].copy_from_slice(&distance.to_le_bytes());
+        }
+    }
     if symbols_offset > 0 {
-        put_symbol(&mut image[symbols_offset as usize + SYMBOL_SIZE..], 1, STT_FUNC, TEXT_SECTION, text_address, start_size as u64);
+        put_symbol(&mut image[symbols_offset as usize + SYMBOL_SIZE..], 1, STT_FUNC, text_section, text_address, start_size as u64);
         image[names_offset as usize + 1..][..START_NAME.len()].copy_from_slice(START_NAME.as_bytes());
     }
     for (at, blob) in &debug_blobs {
@@ -208,7 +309,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let after_start = |i: usize| debug_blobs.get(i).map(|(at, blob)| at + blob.len());
     let symbol = |i: usize, f: &Placed, address: u64, image: &Buffer| {
         let entry = unsafe { image.slice(symbols_offset as usize + (i + 2) * SYMBOL_SIZE, SYMBOL_SIZE) };
-        put_symbol(entry, f.name, STT_FUNC, TEXT_SECTION, address, pieces.shape(f.function).code as u64);
+        put_symbol(entry, f.name, STT_FUNC, text_section, address, pieces.shape(f.function).code as u64);
         let name = p.module.decls[f.function].name.as_bytes();
         unsafe { image.slice(names_offset as usize + f.name as usize, name.len()) }.copy_from_slice(name);
     };
@@ -220,6 +321,6 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         symbol: (symbols_offset > 0).then_some(&symbol),
     };
     fill(p, pieces, &plan, &places, &addresses, &mut image)?;
-    fill_globals(p, &plan, &addresses, &mut image, [readonly_offset, readonly_offset, data_offset, 0], |value, field| field.copy_from_slice(&value.to_le_bytes()))?;
+    fill_globals(p, &plan, &addresses, &mut image, [readonly_offset, rebased.offset, data_offset, 0], |value, field| field.copy_from_slice(&value.to_le_bytes()))?;
     Ok(image)
 }

@@ -1,8 +1,10 @@
 use crate::Options;
 use dream_cpu::{Feature, Leaf};
-use dream_obj::{Arch, Os, Target};
+use dream_obj::{Arch, Form, Os, Target};
 
 static X86_64: &[u8] = include_bytes!("start/x86_64.bin");
+static X86_64_HOSTED: &[u8] = include_bytes!("start/x86_64_hosted.bin");
+static X86_64_LIBRARY: &[u8] = include_bytes!("start/x86_64_library.bin");
 static AARCH64: &[u8] = include_bytes!("start/aarch64.bin");
 
 const SCRATCH_SIZE: u64 = 64 << 30;
@@ -12,6 +14,8 @@ pub const IMPORTS: [&str; 7] = ["mmap", "mprotect", "getrlimit", "sigaltstack", 
 
 const NEEDS_SIZE: usize = 384;
 const X86_64_PARAMS: usize = 32 + NEEDS_SIZE;
+const X86_64_HOSTED_PARAMS: usize = X86_64_PARAMS + 8;
+pub const X86_64_LIBRARY_PARAMS: usize = 24 + NEEDS_SIZE;
 const AARCH64_PARAMS: usize = 40 + 96;
 const SAVED_REGISTERS: u8 = 6;
 const YMM_SAVED: u8 = 2;
@@ -22,6 +26,13 @@ pub const SYSTEM_ON_ARM: u64 = 576;
 pub const LEAVE_ON_ARM: u64 = 1108;
 pub const CALL_WRITE_ON_ARM: u64 = 5;
 
+pub const ATTACH_IN_HOSTED: u64 = 0x283;
+pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x147, 0x1e0, 0x358];
+
+pub fn attach(target: Target) -> u64 {
+    if target.form == Form::Hosted { ATTACH_IN_HOSTED } else { 0 }
+}
+
 pub struct Places {
     pub text: u64,
     pub text_size: u64,
@@ -30,26 +41,42 @@ pub struct Places {
     pub trap_table: u64,
     pub file_names: u64,
     pub imports: u64,
+    pub thread_slot: u64,
 }
 
-pub fn code(arch: Arch) -> &'static [u8] {
-    match arch {
-        Arch::X64 => X86_64,
+pub fn code(target: Target) -> &'static [u8] {
+    match target.arch {
+        Arch::X64 => [X86_64, X86_64_HOSTED, X86_64_LIBRARY][target.form as usize],
         Arch::A64 => AARCH64,
     }
 }
 
 pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
-    let code = code(target.arch);
+    let code = code(target);
     out.copy_from_slice(code);
     let signal_stack = p.thread_block + THREAD_BLOCK_SIZE;
     let params = match target.arch {
+        Arch::X64 if target.form == Form::Library => {
+            for at in SLOTS_IN_LIBRARY {
+                let distance = p.thread_slot.wrapping_sub(p.text + at) as i32;
+                out[at as usize - 4..][..4].copy_from_slice(&distance.to_le_bytes());
+            }
+            let mut params = [p.thread_block, p.trap_table, p.file_names].map(|v| v.wrapping_sub(p.text).to_le_bytes()).concat();
+            params.extend(needs(target.arch, options));
+            assert!(params.len() <= X86_64_LIBRARY_PARAMS);
+            params.resize(X86_64_LIBRARY_PARAMS, 0);
+            params
+        }
         Arch::X64 => {
+            let size = if target.form == Form::Hosted { X86_64_HOSTED_PARAMS } else { X86_64_PARAMS };
             let mut params = SCRATCH_SIZE.to_le_bytes().to_vec();
             params.extend([p.thread_block, signal_stack, p.entry, p.text, p.trap_table, p.file_names].map(|v| (v as u32).to_le_bytes()).concat());
+            if target.form == Form::Hosted {
+                params.extend(p.imports.to_le_bytes());
+            }
             params.extend(needs(target.arch, options));
-            assert!(params.len() <= X86_64_PARAMS);
-            params.resize(X86_64_PARAMS, 0);
+            assert!(params.len() <= size);
+            params.resize(size, 0);
             params
         }
         Arch::A64 => {
@@ -100,7 +127,7 @@ mod tests {
     use super::*;
 
     #[cfg(target_arch = "x86_64")]
-    std::arch::global_asm!(include_str!("start/x86_64.s"), options(raw));
+    std::arch::global_asm!(concat!(".set FORM, 0\n", include_str!("start/x86_64.s")), options(raw));
     #[cfg(target_arch = "aarch64")]
     std::arch::global_asm!(include_str!("start/aarch64.s"), options(raw));
 
@@ -131,7 +158,7 @@ mod tests {
     fn the_start_up_code_is_what_its_source_says() {
         let (assembled, params) = assembled();
         let arch = Target::host().arch;
-        assert!(assembled == code(arch), "assemble the source in src/start again and replace the .bin beside it");
+        assert!(assembled == code(Target::host()), "assemble the source in src/start again and replace the .bin beside it");
         assert_eq!(params, [X86_64_PARAMS, AARCH64_PARAMS][arch as usize]);
     }
 }
