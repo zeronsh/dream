@@ -64,4 +64,11 @@ impl Reset for [i64] {
     fn reset(mut self) { self[0] = 0 }
 }
 
-fn main() {}
+fn emptied(mut v: [u32]) {
+    v = []
+}
+
+fn main() {
+    var a = [1u32, 2, 3]
+    emptied(mut a)
+}

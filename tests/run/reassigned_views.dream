@@ -11,10 +11,6 @@ fn unnamed(mut x: Named) {
     x.name = ""
 }
 
-fn emptied(mut v: [u32]) {
-    v = []
-}
-
 fn main()
     needs Out
 {
@@ -58,6 +54,4 @@ fn main()
         }
     }
     Out.println("{rest:?} {rest.len}")
-    emptied(mut a)
-    Out.println("{a:?}")
 }
