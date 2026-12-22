@@ -1,0 +1,689 @@
+use std.os.IoError
+use std.rand.Random
+
+const NIL: u32 = 0
+const SHOWN: usize = 60
+
+@derive(Eq, Debug)
+enum Source {
+    Original
+    Added
+}
+
+@derive(Eq, Debug)
+struct Piece {
+    source: Source
+    start: usize
+    len: usize
+    lines: usize
+}
+
+struct Node {
+    left: u32
+    right: u32
+    height: u32
+    piece: Piece
+    len: usize
+    lines: usize
+}
+
+struct State {
+    root: u32
+    cursor: usize
+}
+
+@derive(Eq, Debug)
+struct Position {
+    line: usize
+    column: usize
+}
+
+enum EditError {
+    OutOfRange { at: usize, len: usize }
+    NothingToUndo
+    NothingToRedo
+}
+
+impl Display for EditError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            OutOfRange { at, len } => out.write("position {at} is outside the text of {len} bytes")
+            NothingToUndo => out.write("nothing to undo")
+            NothingToRedo => out.write("nothing to redo")
+        }
+    }
+}
+
+fn count_lines(text: str) -> usize {
+    text.bytes().iter().filter(|b| b == b'\n').count()
+}
+
+struct Buffer {
+    original: String
+    added: String
+    nodes: Vec<Node>
+    root: u32
+    cursor: usize
+    past: Vec<State>
+    future: Vec<State>
+    typing_at: Option<usize>
+}
+
+impl Buffer {
+    fn new(text: str) -> Buffer
+        needs Alloc
+    {
+        let empty = Piece { source: Original, start: 0, len: 0, lines: 0 }
+        var buffer = Buffer {
+            original: text.to_string()
+            added: String.new()
+            nodes: [Node { left: NIL, right: NIL, height: 0, piece: empty, len: 0, lines: 0 }]
+            root: NIL
+            cursor: 0
+            past: []
+            future: []
+            typing_at: None
+        }
+        if text.len > 0 {
+            buffer.root = buffer.node(NIL, Piece { source: Original, start: 0, len: text.len, lines: count_lines(text) }, NIL)
+        }
+        buffer
+    }
+
+    fn len(self) -> usize {
+        self.nodes[self.root as usize].len
+    }
+
+    fn line_count(self) -> usize {
+        self.nodes[self.root as usize].lines + 1
+    }
+
+    fn text_of(self, piece: Piece) -> str {
+        match piece.source {
+            Original => self.original[piece.start..piece.start + piece.len]
+            Added => self.added[piece.start..piece.start + piece.len]
+        }
+    }
+
+    fn at(self, id: u32) -> Node {
+        self.nodes[id as usize]
+    }
+
+    fn node(mut self, left: u32, piece: Piece, right: u32) -> u32
+        needs Alloc
+    {
+        let (l, r) = (self.at(left), self.at(right))
+        self.nodes.push(Node {
+            left
+            right
+            height: max(l.height, r.height) + 1
+            piece
+            len: l.len + piece.len + r.len
+            lines: l.lines + piece.lines + r.lines
+        })
+        (self.nodes.len - 1) as u32
+    }
+
+    fn balance(mut self, left: u32, piece: Piece, right: u32) -> u32
+        needs Alloc
+    {
+        let (l, r) = (self.at(left), self.at(right))
+        if l.height > r.height + 1 {
+            if self.at(l.left).height >= self.at(l.right).height {
+                let lowered = self.node(l.right, piece, right)
+                return self.node(l.left, l.piece, lowered)
+            }
+            let middle = self.at(l.right)
+            let a = self.node(l.left, l.piece, middle.left)
+            let b = self.node(middle.right, piece, right)
+            return self.node(a, middle.piece, b)
+        }
+        if r.height > l.height + 1 {
+            if self.at(r.right).height >= self.at(r.left).height {
+                let lowered = self.node(left, piece, r.left)
+                return self.node(lowered, r.piece, r.right)
+            }
+            let middle = self.at(r.left)
+            let a = self.node(left, piece, middle.left)
+            let b = self.node(middle.right, r.piece, r.right)
+            return self.node(a, middle.piece, b)
+        }
+        self.node(left, piece, right)
+    }
+
+    fn join(mut self, left: u32, piece: Piece, right: u32) -> u32
+        needs Alloc
+    {
+        let (l, r) = (self.at(left), self.at(right))
+        if l.height > r.height + 1 {
+            let rest = self.join(l.right, piece, right)
+            return self.balance(l.left, l.piece, rest)
+        }
+        if r.height > l.height + 1 {
+            let rest = self.join(left, piece, r.left)
+            return self.balance(rest, r.piece, r.right)
+        }
+        self.node(left, piece, right)
+    }
+
+    fn take_last(mut self, id: u32) -> (u32, Piece)
+        needs Alloc
+    {
+        let n = self.at(id)
+        if n.right == NIL { return (n.left, n.piece) }
+        let (rest, last) = self.take_last(n.right)
+        (self.balance(n.left, n.piece, rest), last)
+    }
+
+    fn concat(mut self, left: u32, right: u32) -> u32
+        needs Alloc
+    {
+        if left == NIL { return right }
+        if right == NIL { return left }
+        let (rest, last) = self.take_last(left)
+        self.join(rest, last, right)
+    }
+
+    fn cut(self, piece: Piece, at: usize) -> (Piece, Piece) {
+        let text = self.text_of(piece)
+        let lines = count_lines(text[..at])
+        (
+            Piece { source: piece.source, start: piece.start, len: at, lines },
+            Piece { source: piece.source, start: piece.start + at, len: piece.len - at, lines: piece.lines - lines }
+        )
+    }
+
+    fn split(mut self, id: u32, at: usize) -> (u32, u32)
+        needs Alloc
+    {
+        if id == NIL { return (NIL, NIL) }
+        let n = self.at(id)
+        let before = self.at(n.left).len
+        if at < before {
+            let (a, b) = self.split(n.left, at)
+            return (a, self.join(b, n.piece, n.right))
+        }
+        if at == before { return (n.left, self.join(NIL, n.piece, n.right)) }
+        let inside = at - before
+        if inside >= n.piece.len {
+            let (a, b) = self.split(n.right, inside - n.piece.len)
+            return (self.join(n.left, n.piece, a), b)
+        }
+        let (head, tail) = self.cut(n.piece, inside)
+        (self.join(n.left, head, NIL), self.join(NIL, tail, n.right))
+    }
+
+    fn remember(mut self)
+        needs Alloc
+    {
+        self.past.push(State { root: self.root, cursor: self.cursor })
+        self.future.clear()
+        self.typing_at = None
+    }
+
+    fn insert(mut self, at: usize, text: str)
+        needs Alloc
+        fails EditError
+    {
+        if at > self.len() { fail OutOfRange { at, len: self.len() } }
+        if text.is_empty() { return }
+        let start = self.added.len
+        let lines = count_lines(text)
+        let continues = self.typing_at == Some(at)
+        self.added.push_str(text)
+        if continues {
+            self.root = self.lengthen(self.root, at, text.len, lines)
+        } else {
+            self.remember()
+            let (left, right) = self.split(self.root, at)
+            self.root = self.join(left, Piece { source: Added, start, len: text.len, lines }, right)
+        }
+        self.cursor = at + text.len
+        self.typing_at = if lines == 0 { Some(self.cursor) } else { None }
+    }
+
+    fn lengthen(mut self, id: u32, at: usize, extra: usize, lines: usize) -> u32
+        needs Alloc
+    {
+        let n = self.at(id)
+        let before = self.at(n.left).len
+        if at <= before {
+            let left = self.lengthen(n.left, at, extra, lines)
+            return self.node(left, n.piece, n.right)
+        }
+        if at == before + n.piece.len {
+            let longer = Piece { len: n.piece.len + extra, lines: n.piece.lines + lines, ..n.piece }
+            return self.node(n.left, longer, n.right)
+        }
+        let right = self.lengthen(n.right, at - before - n.piece.len, extra, lines)
+        self.node(n.left, n.piece, right)
+    }
+
+    fn delete(mut self, from: usize, to: usize)
+        needs Alloc
+        fails EditError
+    {
+        if to > self.len() || from > to { fail OutOfRange { at: max(from, to), len: self.len() } }
+        if from == to { return }
+        self.remember()
+        let (rest, right) = self.split(self.root, to)
+        let (left, _) = self.split(rest, from)
+        self.root = self.concat(left, right)
+        self.cursor = from
+    }
+
+    fn replace_all(mut self, wanted: str, with: str) -> usize
+        needs Alloc
+        fails EditError
+    {
+        let places = self.find_all(wanted)
+        if places.is_empty() { return 0 }
+        self.remember()
+        let kept = self.past.len
+        for at in places.rev() {
+            self.delete(at, at + wanted.len)?
+            self.insert(at, with)?
+        }
+        self.past.truncate(kept)
+        self.typing_at = None
+        places.len
+    }
+
+    fn undo(mut self)
+        needs Alloc
+        fails EditError
+    {
+        let state = self.past.pop() else { fail NothingToUndo }
+        self.future.push(State { root: self.root, cursor: self.cursor })
+        self.restore(state)
+    }
+
+    fn redo(mut self)
+        needs Alloc
+        fails EditError
+    {
+        let state = self.future.pop() else { fail NothingToRedo }
+        self.past.push(State { root: self.root, cursor: self.cursor })
+        self.restore(state)
+    }
+
+    fn restore(mut self, state: State) {
+        self.root = state.root
+        self.cursor = state.cursor
+        self.typing_at = None
+    }
+
+    fn pieces(self) -> Iter<Piece>
+        needs Alloc
+    {
+        var waiting: Vec<u32> = []
+        var id = self.root
+        while id != NIL || waiting.len > 0 {
+            while id != NIL {
+                waiting.push(id)
+                id = self.at(id).left
+            }
+            let top = waiting.pop() else { break }
+            yield self.at(top).piece
+            id = self.at(top).right
+        }
+    }
+
+    fn chunks(self, from: usize, to: usize) -> Iter<str>
+        needs Alloc
+    {
+        var start = 0usize
+        for piece in self.pieces() {
+            let end = start + piece.len
+            if end > from && start < to {
+                yield self.text_of(piece)[from -| start..min(piece.len, to - start)]
+            }
+            start = end
+        }
+    }
+
+    fn slice(self, from: usize, to: usize) -> String
+        needs Alloc
+    {
+        var text = String.with_capacity(to -| from)
+        for part in self.chunks(from, to) { text.push_str(part) }
+        text
+    }
+
+    fn text(self) -> String
+        needs Alloc
+    {
+        self.slice(0, self.len())
+    }
+
+    fn offset_of_line(self, line: usize) -> Option<usize> {
+        if line == 0 { return Some(0) }
+        var (id, wanted, offset) = (self.root, line, 0usize)
+        while id != NIL {
+            let n = self.at(id)
+            let left = self.at(n.left)
+            if wanted <= left.lines {
+                id = n.left
+                continue
+            }
+            wanted -= left.lines
+            offset += left.len
+            if wanted <= n.piece.lines {
+                let inside = self.text_of(n.piece).bytes().iter().enumerate().filter(|(_, b)| b == b'\n').nth(wanted - 1)
+                let (at, _) = inside?
+                return Some(offset + at + 1)
+            }
+            wanted -= n.piece.lines
+            offset += n.piece.len
+            id = n.right
+        }
+        None
+    }
+
+    fn position(self, offset: usize) -> Position {
+        var (id, rest, line) = (self.root, offset, 0usize)
+        while id != NIL {
+            let n = self.at(id)
+            let left = self.at(n.left)
+            if rest < left.len {
+                id = n.left
+                continue
+            }
+            rest -= left.len
+            line += left.lines
+            if rest <= n.piece.len {
+                line += count_lines(self.text_of(n.piece)[..rest])
+                break
+            }
+            rest -= n.piece.len
+            line += n.piece.lines
+            id = n.right
+        }
+        Position { line, column: offset - (self.offset_of_line(line) else { 0 }) }
+    }
+
+    fn line(self, index: usize) -> Option<String>
+        needs Alloc
+    {
+        let start = self.offset_of_line(index)?
+        let end = match self.offset_of_line(index + 1) {
+            Some(next) => next - 1
+            None => self.len()
+        }
+        Some(self.slice(start, end))
+    }
+
+    fn find_all(self, wanted: str) -> Vec<usize>
+        needs Alloc
+    {
+        var places: Vec<usize> = []
+        if wanted.is_empty() { return places }
+        let text = self.text()
+        for (start, _) in wanted.matches_in(text) { places.push(start) }
+        places
+    }
+
+    fn check(self) -> bool {
+        self.check_node(self.root)
+    }
+
+    fn check_node(self, id: u32) -> bool {
+        if id == NIL { return true }
+        let n = self.at(id)
+        let (l, r) = (self.at(n.left), self.at(n.right))
+        let level = l.height <= r.height + 1 && r.height <= l.height + 1
+        let sums = n.len == l.len + n.piece.len + r.len && n.lines == l.lines + n.piece.lines + r.lines
+        let counted = count_lines(self.text_of(n.piece)) == n.piece.lines
+        level && sums && counted && n.piece.len > 0 && self.check_node(n.left) && self.check_node(n.right)
+    }
+}
+
+enum Command {
+    Insert { at: usize, text: str }
+    Type { text: str }
+    Delete { from: usize, to: usize }
+    Replace { wanted: str, with: str }
+    Find { wanted: str }
+    Goto { line: usize, column: usize }
+    Print { first: usize, last: usize }
+    Undo { times: usize }
+    Redo { times: usize }
+    Where
+    Stats
+    Open { path: str }
+    Save { path: str }
+}
+
+enum CommandError {
+    Unknown { name: str }
+    Missing { what: str }
+    BadNumber { text: str }
+}
+
+impl Display for CommandError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Unknown { name } => out.write("unknown command {name:?}")
+            Missing { what } => out.write("missing {what}")
+            BadNumber { text } => out.write("not a number: {text:?}")
+        }
+    }
+}
+
+struct Words {
+    rest: str
+}
+
+impl Words {
+    fn word(mut self, what: str) -> str
+        fails CommandError
+    {
+        let text = self.rest.trim_start()
+        if text.is_empty() { fail Missing { what } }
+        let end = text.find(' ').or(text.len)
+        self.rest = text[end..]
+        text[..end]
+    }
+
+    fn number(mut self, what: str) -> usize
+        fails CommandError
+    {
+        let text = self.word(what)?
+        text.to_usize() else { fail BadNumber { text } }
+    }
+
+    fn number_or(mut self, default: usize) -> usize
+        fails CommandError
+    {
+        if self.rest.trim().is_empty() { return default }
+        self.number("number")?
+    }
+
+    fn tail(mut self) -> str {
+        let text = self.rest.strip_prefix(' ').or(self.rest)
+        self.rest = ""
+        text
+    }
+}
+
+fn unescape(text: str) -> String
+    needs Alloc
+{
+    text.replace("\\n", "\n").replace("\\t", "\t")
+}
+
+fn parse_command(line: str) -> Command
+    fails CommandError
+{
+    var words = Words { rest: line }
+    match words.word("command")? {
+        "insert" => Insert { at: words.number("offset")?, text: words.tail() }
+        "type" => Type { text: words.tail() }
+        "delete" => Delete { from: words.number("start")?, to: words.number("end")? }
+        "replace" => Replace { wanted: words.word("text to replace")?, with: words.tail() }
+        "find" => Find { wanted: words.tail() }
+        "goto" => Goto { line: words.number("line")?, column: words.number_or(1)? }
+        "print" => {
+            let first = words.number_or(1)?
+            Print { first, last: words.number_or(usize.MAX)? }
+        }
+        "undo" => Undo { times: words.number_or(1)? }
+        "redo" => Redo { times: words.number_or(1)? }
+        "where" => Where
+        "stats" => Stats
+        "open" => Open { path: words.word("path")? }
+        "save" => Save { path: words.word("path")? }
+        name => fail Unknown { name }
+    }
+}
+
+fn show_line(number: usize, text: str)
+    needs Out
+{
+    if text.len > SHOWN {
+        Out.println("{number:>4} | {text.first_chars(SHOWN)}...")
+    } else {
+        Out.println("{number:>4} | {text}")
+    }
+}
+
+fn run(mut buffer: Buffer, command: Command)
+    needs Alloc, Out, Fs
+    fails EditError, IoError
+{
+    match command {
+        Insert { at, text } => buffer.insert(at, unescape(text))?
+        Type { text } => buffer.insert(buffer.cursor, unescape(text))?
+        Delete { from, to } => buffer.delete(from, to)?
+        Replace { wanted, with } => {
+            let count = buffer.replace_all(unescape(wanted), unescape(with))?
+            Out.println("replaced {count}")
+        }
+        Find { wanted } => {
+            for at in buffer.find_all(unescape(wanted)) {
+                let p = buffer.position(at)
+                Out.print("{p.line + 1}:{p.column + 1} ")
+            }
+            Out.println("")
+        }
+        Goto { line, column } => {
+            let start = buffer.offset_of_line(line -| 1) else { fail OutOfRange { at: line, len: buffer.len() } }
+            let at = start + (column -| 1)
+            if at > buffer.len() { fail OutOfRange { at, len: buffer.len() } }
+            buffer.cursor = at
+        }
+        Print { first, last } => {
+            for i in first -| 1..min(last, buffer.line_count()) {
+                show_line(i + 1, buffer.line(i) else { break })
+            }
+        }
+        Undo { times } => { for _ in 0..times { buffer.undo()? } }
+        Redo { times } => { for _ in 0..times { buffer.redo()? } }
+        Where => {
+            let p = buffer.position(buffer.cursor)
+            Out.println("line {p.line + 1} column {p.column + 1}")
+        }
+        Stats => Out.println("{buffer.len()} bytes, {buffer.line_count()} lines, {buffer.pieces().count()} pieces, {buffer.past.len} edits")
+        Open { path } => buffer = Buffer.new(Fs.read_text(path)?)
+        Save { path } => Fs.write_text(path, buffer.text())?
+    }
+}
+
+fn session(mut buffer: Buffer)
+    needs Alloc, In, Out, Err, Fs
+{
+    for line in In.lines() {
+        if line.trim().is_empty() { continue }
+        let command = parse_command(line) catch { e => { Err.println("{e}"); continue } }
+        run(mut buffer, command) catch { e => Err.println("{e}") }
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, In, Out, Err, Fs
+    fails IoError
+{
+    let start = match args.at(1) {
+        Some(path) => Fs.read_text(path)?
+        None => String.new()
+    }
+    var buffer = Buffer.new(start)
+    session(mut buffer)
+}
+
+test "insert, delete, undo and redo" {
+    var b = Buffer.new("hello world")
+    b.insert(5, ",")?
+    b.insert(12, "!")?
+    expect b.text() == "hello, world!"
+    b.delete(0, 7)?
+    expect b.text() == "world!"
+    b.undo()?
+    b.undo()?
+    expect b.text() == "hello, world"
+    b.redo()?
+    expect b.text() == "hello, world!"
+    b.insert(0, "> ")?
+    expect try b.redo() is Err(NothingToRedo)
+    expect b.text() == "> hello, world!" && b.check()
+}
+
+test "typing is one edit" {
+    var b = Buffer.new("")
+    for c in ["d", "r", "e", "a", "m"] { b.insert(b.cursor, c)? }
+    expect b.text() == "dream" && b.pieces().count() == 1
+    b.undo()?
+    expect b.text() == "" && try b.undo() is Err(NothingToUndo)
+}
+
+test "lines and positions" {
+    let b = Buffer.new("one\ntwo\n\nfour")
+    expect b.line_count() == 4
+    expect b.line(0) == Some("one") && b.line(2) == Some("") && b.line(3) == Some("four") && b.line(4) == None
+    expect b.position(5) == Position { line: 1, column: 1 }
+    expect b.offset_of_line(3) == Some(9)
+}
+
+test "positions outside the text are refused" {
+    var b = Buffer.new("abc")
+    expect try b.insert(4, "x") is Err(OutOfRange { at: 4, len: 3 })
+    expect try b.delete(2, 9) is Err(OutOfRange { .. })
+    expect b.text() == "abc"
+}
+
+test "random edits agree with a plain string" {
+    provide Rand = Random.new(7)
+    var b = Buffer.new("the quick brown fox\njumps over\nthe lazy dog\n")
+    var model = b.text()
+    var versions: Vec<String> = [b.text()]
+    let words = ["a", "\n", "xyz", "one two\nthree", "é"]
+    for step in 0..400usize {
+        if Rand.chance(0.6) || model.is_empty() {
+            let at = Rand.below(model.len as u64 + 1) as usize
+            let word = words[Rand.below(5) as usize]
+            b.typing_at = None
+            b.insert(at, word)?
+            model.insert_str(at, word)
+        } else {
+            let from = Rand.below(model.len as u64) as usize
+            let to = min(model.len, from + 1 + Rand.below(12) as usize)
+            b.delete(from, to)?
+            model = "{model[..from]}{model[to..]}"
+        }
+        expect b.text() == model
+        expect b.check()
+        let at = Rand.below(model.len as u64 + 1) as usize
+        let line = count_lines(model[..at])
+        let start = match model[..at].rfind('\n') { Some(i) => i + 1, None => 0 }
+        expect b.position(at) == Position { line, column: at - start }
+        versions.push(model.clone())
+    }
+    for version in versions.rev().skip(1) {
+        b.undo()?
+        expect b.text() == version
+    }
+    for version in versions.iter().skip(1) {
+        b.redo()?
+        expect b.text() == version
+    }
+}

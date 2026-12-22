@@ -1,0 +1,53 @@
+== stdin
+type The quick brown fox\njumps over\nthe lazy dog.\n
+print
+insert 4 very 
+delete 9 9
+print 1 1
+find the
+replace the a
+print
+goto 2 7
+type cleanly 
+where
+print 2 2
+undo 2
+print
+redo
+print 3
+undo 50
+stats
+delete 5 500
+frobnicate
+insert x y
+goto 9
+open missing.txt
+stats
+== stderr nothing to undo
+== stderr position 500 is outside the text of 0 bytes
+== stderr unknown command "frobnicate"
+== stderr not a number: "x"
+== stderr position 9 is outside the text of 0 bytes
+== stderr no such file or directory
+== stdout
+   1 | The quick brown fox
+   2 | jumps over
+   3 | the lazy dog.
+   4 | 
+   1 | The very quick brown fox
+3:1 
+replaced 1
+   1 | The very quick brown fox
+   2 | jumps over
+   3 | a lazy dog.
+   4 | 
+line 2 column 15
+   2 | jumps cleanly over
+   1 | The very quick brown fox
+   2 | jumps over
+   3 | the lazy dog.
+   4 | 
+   3 | a lazy dog.
+   4 | 
+0 bytes, 1 lines, 0 pieces, 0 edits
+0 bytes, 1 lines, 0 pieces, 0 edits

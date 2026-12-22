@@ -59,8 +59,8 @@ impl String {
         self.bytes.len +%= n
     }
     pub fn pop(mut self) -> Option<char> {
-        let c = self.as_str().last_char()?
-        self.bytes.truncate(self.bytes.len - c.utf8_len())
+        let (start, c) = self.as_str().char_indices_rev().first()?
+        self.bytes.truncate(start)
         Some(c)
     }
     pub fn insert_str(mut self, at: usize, text: str)

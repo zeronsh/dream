@@ -205,27 +205,35 @@ fn programs() {
     summarize("programs", &all, |path| runs_in_every_mode(path, &["build"], &["--debug", "--release"]));
 }
 
+fn tests_pass(path: &Path) -> Verdict {
+    let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
+    for mode in ["--debug", "--release"] {
+        let output = scratch().join(format!("{}{mode}-tests", relative.replace('/', "-")));
+        let ran = compiler(&["test", relative, mode, "-o", output.to_str().unwrap()]);
+        let _ = std::fs::remove_file(&output);
+        if ran.stderr.contains(UNFINISHED) {
+            return Verdict::Pending;
+        }
+        if ran.exit != 0 {
+            return Verdict::Failed(format!("{relative} {mode}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr));
+        }
+    }
+    Verdict::Passed
+}
+
 #[test]
 fn std_modules() {
     let ledger = repository().join("std/dream.assume");
     let recorded = std::fs::read_to_string(&ledger).unwrap();
-    let modules = cases("std", "dream", false);
-    summarize("modules of std", &modules, |path| {
-        let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
-        for mode in ["--debug", "--release"] {
-            let output = scratch().join(format!("{}{mode}", relative.replace('/', "-")));
-            let ran = compiler(&["test", relative, mode, "-o", output.to_str().unwrap()]);
-            let _ = std::fs::remove_file(&output);
-            if ran.stderr.contains(UNFINISHED) {
-                return Verdict::Pending;
-            }
-            if ran.exit != 0 {
-                return Verdict::Failed(format!("{relative} {mode}: exit status {}\n{}", ran.exit, ran.stderr));
-            }
-        }
-        Verdict::Passed
-    });
+    summarize("modules of std", &cases("std", "dream", false), tests_pass);
     assert_eq!(recorded, std::fs::read_to_string(&ledger).unwrap(), "running the tests of std changed its ledger");
+}
+
+#[test]
+fn example_tests() {
+    let has_tests = |path: &PathBuf| std::fs::read_to_string(path).unwrap().lines().any(|l| l.starts_with("test \""));
+    let modules: Vec<PathBuf> = cases("examples", "dream", false).into_iter().filter(has_tests).collect();
+    summarize("examples with tests", &modules, tests_pass);
 }
 
 #[test]

@@ -22,11 +22,12 @@ impl Pattern for char {
         if self.is_ascii() {
             for i in byte_positions(str_bytes(text), self as u8) { yield (i, i + 1) }
         } else {
+            let b = str_bytes(text)
             var at = 0usize
-            for c in text.chars() {
-                let end = at + c.utf8_len()
-                if c == self { yield (at, end) }
-                at = end
+            while at < b.len {
+                let (c, n) = decode_char(b, at)
+                if c == self { yield (at, at + n) }
+                at += n
             }
         }
     }
@@ -40,19 +41,21 @@ impl Pattern for char {
         self.matches_in(text).first()
     }
     fn rfind_in(self, text: str) -> Option<(usize, usize)> {
-        var at = text.len
-        for c in text.chars_rev() {
-            let start = at - c.utf8_len()
-            if c == self { return Some((start, at)) }
-            at = start
+        var end = text.len
+        for (start, c) in text.char_indices_rev() {
+            if c == self { return Some((start, end)) }
+            end = start
         }
         None
     }
     fn prefix_len(self, text: str) -> Option<usize> {
-        if text.first_char() == Some(self) { Some(self.utf8_len()) } else { None }
+        if text.is_empty() { return None }
+        let (c, n) = decode_char(str_bytes(text), 0)
+        if c == self { Some(n) } else { None }
     }
     fn suffix_len(self, text: str) -> Option<usize> {
-        if text.last_char() == Some(self) { Some(self.utf8_len()) } else { None }
+        let (start, c) = text.char_indices_rev().first()?
+        if c == self { Some(text.len - start) } else { None }
     }
 }
 
@@ -198,12 +201,14 @@ impl str {
         }
     }
     pub fn chars_rev(self) -> Iter<char> {
+        self.char_indices_rev().map(|(_, c)| c)
+    }
+    pub fn char_indices_rev(self) -> Iter<(usize, char)> {
         let b = self.bytes()
         var end = b.len
         while end > 0 {
             let start = char_start(b, end)
-            let (c, n) = decode_char(b[..end], start)
-            yield c
+            yield (start, decode_char(b[..end], start).0)
             end = start
         }
     }
@@ -579,4 +584,15 @@ test "integers from text" {
     expect "-9223372036854775808".to_i64() == Some(i64.MIN)
     expect "".to_i32() == None && "-".to_i32() == None && "1x".to_i32() == None
     expect "ff".to_int<u32>(16) == Some(255) && "-101".to_int<i8>(2) == Some(-5)
+}
+
+test "positions in malformed text" {
+    let cut = "\u{e9}\n\u{e9}"[1..4]
+    expect cut.len == 3 && cut.rfind('\n') == Some(1) && cut.rfind('\u{e9}') == None
+    expect cut.find('\u{fffd}') == Some(0) && cut.count('\u{fffd}') == 2
+    expect cut.strip_prefix('\u{fffd}') == Some("\n\u{e9}"[..2]) && cut.strip_suffix('\u{fffd}') == Some("\u{e9}\n"[1..])
+    expect cut.char_indices_rev().map(|(i, _)| i).collect() == [2, 1, 0]
+    var text = cut.to_string()
+    text.pop()
+    expect text.len == 2 && text.ends_with('\n')
 }

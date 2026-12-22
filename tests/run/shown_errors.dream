@@ -1,0 +1,67 @@
+enum Lost {
+    Gone { at: u32 }
+}
+
+@derive(Debug)
+enum Late {
+    By(u32)
+}
+
+struct Closed
+
+impl Display for Lost {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Gone { at } => out.write("gone at {at}")
+        }
+    }
+}
+
+impl Debug for Lost {
+    fn debug(self, mut out: Fmt) { out.write("Lost!") }
+}
+
+impl Display for Late {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            By(n) => out.write("late by {n}")
+        }
+    }
+}
+
+impl Display for Closed {
+    fn fmt(self, mut out: Fmt) { out.write("closed") }
+}
+
+fn visit(n: u32) -> u32
+    fails Lost, Late, Closed
+{
+    match n % 4 {
+        0 => fail Gone { at: n }
+        1 => fail By(n)
+        2 => fail Closed
+        _ => n
+    }
+}
+
+fn pick(n: u32) -> u32
+    fails Lost, Late
+{
+    if n == 0 { fail Gone { at: n } }
+    fail By(n)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for n in 0..4u32 {
+        let v = visit(n) catch { e => { Out.println("<{e}>"); continue } }
+        Out.println("{v}")
+    }
+    for n in 0..2u32 {
+        pick(n) catch { e => { Out.println("{e} {e:?}"); 0 } }
+    }
+    var kept = String.new()
+    visit(5) catch { e => { kept = "kept {e}"; 0 } }
+    Out.println(kept)
+}

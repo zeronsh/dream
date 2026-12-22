@@ -184,7 +184,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if spec.is_some() {
                 return self.unsupported("a width or precision for this type");
             }
-            return self.show_structure(w, p, l);
+            return self.show_structure(w, p, l, debug);
         };
         self.flush(w);
         let fmt = self.lay(Ty::adt(self.cx.lang.fmt, &[]));
@@ -197,7 +197,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let out = self.frames[self.fr].out;
         self.call_def(def, args, ops, unit, None, out);
     }
-    fn show_structure(&mut self, w: &mut Writer, p: Place, l: Lay) {
+    fn show_structure(&mut self, w: &mut Writer, p: Place, l: Lay, debug: bool) {
         let program = self.cx.p;
         match l.ty.kind() {
             TyKind::Adt(d, _) => {
@@ -246,7 +246,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     }
                     let (q, ql) = self.variant_field(p, l, i, 0);
                     let mut inner = self.writer();
-                    self.show(&mut inner, q, ql, false, None);
+                    self.show(&mut inner, q, ql, debug, None);
                     self.flush(&mut inner);
                     self.b.goto(end, &[]);
                 }

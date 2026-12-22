@@ -290,12 +290,16 @@ impl<'a> Fcx<'a> {
                     continue;
                 }
                 let args = intern_tys(&[x.ty]);
-                if matches!(self.select(x.ty, TraitRef { def: tr, args: &[] }), Sel::None) {
-                    let d = Diag::error("E0240", x.span, format!("`{}` cannot be shown as text: it does not implement `{}`", self.show(x.ty), self.cx.name(tr)));
-                    let d = match x.ty.kind() {
+                let shown_as = match x.ty.kind() {
+                    TyKind::ErrorSet(ts) if spec == sym::EMPTY || spec.as_str() == "?" => ts,
+                    _ => args,
+                };
+                if let Some(&ty) = shown_as.iter().find(|t| matches!(self.select(**t, TraitRef { def: tr, args: &[] }), Sel::None)) {
+                    let d = Diag::error("E0240", x.span, format!("`{}` cannot be shown as text: it does not implement `{}`", self.show(ty), self.cx.name(tr)));
+                    let d = match ty.kind() {
                         TyKind::Param(_, p) => d.note(format!("add the bound `{p}: {}`", self.cx.name(tr))),
-                        _ if is_debug => self.suggest_derive(d, x.ty, tr),
-                        k => match self.lacking(x.ty, tr) {
+                        _ if is_debug => self.suggest_derive(d, ty, tr),
+                        k => match self.lacking(ty, tr) {
                             Some(a) if matches!(k, TyKind::Adt(d2, _) if d2 == a) => d.note(format!("write `impl Display for {}`, or use the format `{{..:?}}`", self.cx.name(a))),
                             _ => d.note("use the format `{..:?}`"),
                         },
