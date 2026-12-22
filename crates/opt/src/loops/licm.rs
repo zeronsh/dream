@@ -378,6 +378,11 @@ impl Flow {
         let mut gain = 0.0;
         let mut guaranteed = false;
         let mut poisoned = false;
+        let narrow = c.ty.scalar() == Type::B1;
+        let first = c.events.iter().filter(|e| e.0 == shape.header).min_by_key(|e| e.1);
+        if narrow && !(matches!(first, Some((_, _, Event::Load(_)))) && !c.events.iter().any(|e| matches!(e.2, Event::Clobber { writes: true, .. }))) {
+            return None;
+        }
         for &b in blocks {
             let must = n.cfg.dominates(b, shape.latch) && shape.exits.iter().all(|(x, _)| n.cfg.dominates(b, *x));
             for &i in &f.blocks[b].insts {
@@ -388,7 +393,7 @@ impl Flow {
             }
             poisoned |= matches!(f.blocks[b].term, Term::Invoke { .. }) || n.loops.of[b] != l;
         }
-        if !guaranteed && (c.ty.scalar() == Type::B1 || !alias.dereferenceable(f, &me) && !c.mem.has(Mem::DEREF)) {
+        if !guaranteed && (narrow || !alias.dereferenceable(f, &me) && !c.mem.has(Mem::DEREF)) {
             return None;
         }
         for &(b, k, e) in &c.events {

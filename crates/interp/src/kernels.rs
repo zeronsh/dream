@@ -73,6 +73,12 @@ pub fn generate(seed: u64) -> Case {
     params.push(Param::new(Type::I64));
     let extra = [r.pick(&INTS), Type::I32, Type::I64, main_ty];
     params.extend(extra.iter().map(|t| Param::new(*t)));
+    if r.chance(12) {
+        let k = r.below(REGIONS);
+        if !(overlap && (k == 1 || k == 2)) {
+            tys[k] = Type::B1;
+        }
+    }
     let mut m = Module::default();
     let mut f = Function { sig: Sig { params: params.clone(), rets: vec![], errs: None }, ..Function::default() };
     let rets = {
@@ -136,6 +142,7 @@ pub fn generate(seed: u64) -> Case {
         let ty = tys[k];
         for c in area.chunks_mut(ty.bytes() as usize) {
             let v = match ty {
+                Type::B1 => r.below(2) as u64,
                 t if t.is_float() && extremes && r.chance(20) => crate::edges::extreme(&mut r, t),
                 Type::F32 => (((r.below(400) as f32) - 150.0) * 0.25).to_bits() as u64,
                 Type::F64 => (((r.below(400) as f64) - 150.0) * 0.25).to_bits(),
@@ -168,6 +175,9 @@ impl Kernel<'_> {
         if self.r.chance(15) {
             self.n = self.small_bound();
             self.top = self.n;
+        }
+        if self.r.chance(4) {
+            return self.lowest_bits();
         }
         let outer = self.r.chance(12);
         if !outer {
@@ -225,6 +235,42 @@ impl Kernel<'_> {
                 self.b.ins(Inst::Select(less, self.n, c))
             }
         }
+    }
+    fn lowest_bits(&mut self) -> Vec<Type> {
+        let ty = self.r.pick(&[Type::I32, Type::I64, Type::I16]);
+        let base = self.ptrs[0];
+        let mut x = self.b.load(ty, base, 0);
+        let (zero, one, less) = (self.b.iconst(ty, 0), self.b.iconst(ty, 1), self.b.iconst(ty, -1));
+        let count = self.b.iconst(Type::I64, 5);
+        let (head, exit) = (self.b.block(), self.b.block());
+        let (rest, seen) = (self.b.f.add_param(head, ty), self.b.f.add_param(head, Type::I64));
+        let out = self.b.f.add_param(exit, Type::I64);
+        match self.r.below(3) {
+            0 => {
+                let pre = self.b.block();
+                let some = self.b.cmp(Cc::Ne, x, zero);
+                self.b.br(some, pre, &[], exit, &[count]);
+                self.b.switch_to(pre);
+            }
+            1 => x = self.b.bin(BinOp::Or, x, one),
+            _ => {}
+        }
+        self.b.jump(head, &[x, count]);
+        self.b.switch_to(head);
+        let lower = if self.r.chance(50) { self.b.bin(BinOp::Add, rest, less) } else { self.b.bin(BinOp::Sub, rest, one) };
+        let next = if self.r.chance(50) { self.b.bin(BinOp::And, rest, lower) } else { self.b.bin(BinOp::And, lower, rest) };
+        let step = self.b.i64(1);
+        let more = self.b.bin(BinOp::Add, seen, step);
+        if self.r.chance(50) {
+            let c = self.b.cmp(Cc::Ne, next, zero);
+            self.b.br(c, head, &[next, more], exit, &[more]);
+        } else {
+            let c = self.b.cmp(Cc::Eq, next, zero);
+            self.b.br(c, exit, &[more], head, &[next, more]);
+        }
+        self.b.switch_to(exit);
+        self.b.ret(&[out]);
+        vec![Type::I64]
     }
     fn finish(&mut self) -> Vec<Type> {
         let (out, tys) = self.inner();
@@ -404,7 +450,7 @@ impl Kernel<'_> {
                     let c = self.cond();
                     self.b.ins(Inst::Select(c, x, y))
                 }
-                4 if self.traps => {
+                4 if self.traps && ty != Type::B1 => {
                     let op = self.r.pick(&[CkOp::SAdd, CkOp::UAdd, CkOp::SSub, CkOp::USub]);
                     self.b.ins(Inst::Ck(op, x, y))
                 }
@@ -510,7 +556,7 @@ impl Kernel<'_> {
                 let s = self.b.bin(BinOp::Add, acc, one);
                 self.b.ins(Inst::Select(c, s, acc))
             }
-            1 => {
+            1 if ty != Type::B1 => {
                 let c = self.cond();
                 let one = self.b.cast(CastOp::Zext, ty, c);
                 self.b.bin(BinOp::Add, acc, one)
@@ -532,7 +578,7 @@ impl Kernel<'_> {
                 let c = self.b.cmp(cc, x, acc);
                 self.b.ins(Inst::Select(c, x, acc))
             }
-            5 | 6 if self.traps => {
+            5 | 6 if self.traps && ty != Type::B1 => {
                 let op = self.r.pick(&[CkOp::SAdd, CkOp::UAdd, CkOp::SSub, CkOp::SAdd]);
                 self.b.ins(Inst::Ck(op, acc, x))
             }

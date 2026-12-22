@@ -471,7 +471,6 @@ impl Memory<'_> {
             }
             let p = lacking[0];
             let home = match self.f.values[ptr].def {
-                Def::Inst(d, _) if crate::simplify::is_leaf(&self.f.insts[d].op) => Function::ENTRY,
                 Def::Inst(d, _) => self.homes[d.0 as usize],
                 Def::Param(h, _) => h,
             };

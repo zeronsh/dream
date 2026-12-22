@@ -319,10 +319,19 @@ pub fn eval_cmp(cc: Cc, a: i64, b: i64) -> bool {
     }
 }
 
+fn known_cmp(f: &Function, cc: Cc, a: Value, b: Value) -> Option<bool> {
+    let ty = f.ty(a);
+    if ty.is_vector() {
+        return None;
+    }
+    let of = |v: Value| f.as_iconst(v).map(|c| if ty == Type::B1 { -(c & 1) } else { c });
+    Some(eval_cmp(cc, of(a)?, of(b)?))
+}
+
 pub fn const_cond(f: &Function, v: Value) -> Option<bool> {
     match f.def_inst(v)? {
         Inst::Iconst(_, c) => Some(c & 1 != 0),
-        Inst::Cmp(cc, a, b) if !f.ty(a).is_vector() => Some(eval_cmp(cc, f.as_iconst(a)?, f.as_iconst(b)?)),
+        Inst::Cmp(cc, a, b) => known_cmp(f, cc, a, b),
         _ => None,
     }
 }
@@ -443,12 +452,10 @@ impl<'a> Emit<'a> {
         self.bin(op, a, b)
     }
     pub fn cmp(&mut self, cc: Cc, a: Value, b: Value) -> Value {
-        if !self.f.ty(a).is_vector()
-            && let (Some(x), Some(y)) = (self.f.as_iconst(a), self.f.as_iconst(b))
-        {
-            return self.iconst(Type::B1, eval_cmp(cc, x, y) as i64);
+        match known_cmp(self.f, cc, a, b) {
+            Some(r) => self.iconst(Type::B1, r as i64),
+            None => self.ins(Inst::Cmp(cc, a, b)),
         }
-        self.ins(Inst::Cmp(cc, a, b))
     }
     pub fn and(&mut self, a: Value, b: Value) -> Value {
         match (self.f.as_iconst(a), self.f.as_iconst(b)) {

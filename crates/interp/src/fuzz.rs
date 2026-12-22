@@ -1,3 +1,5 @@
+mod idioms;
+
 use crate::rng::Rng;
 use dream_base::{FxHashMap, Span};
 use dream_ir::*;
@@ -16,6 +18,7 @@ pub struct Config {
     pub traps: bool,
     pub atomics: bool,
     pub shuffle_blocks: bool,
+    pub idioms: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -32,6 +35,7 @@ impl Default for Config {
             traps: true,
             atomics: true,
             shuffle_blocks: true,
+            idioms: true,
         }
     }
 }
@@ -51,6 +55,7 @@ impl Config {
             traps: r.chance(70),
             atomics: r.chance(30),
             shuffle_blocks: r.chance(20),
+            idioms: r.chance(60),
             ..d
         }
     }
@@ -161,6 +166,9 @@ pub fn generate(seed: u64, c: &Config) -> Case {
     if c.calls {
         for _ in 0..g.r.below(c.functions + 1) {
             g.function();
+            if c.idioms && g.r.chance(12) {
+                g.twin();
+            }
         }
     }
     let entry = g.main();
@@ -1305,6 +1313,7 @@ impl Gen<'_> {
             on(nest, 4),
             on(nest && c.loops, 8),
             on(c.loops && c.memory && self.f.blocks.len() < 120, 5),
+            on(c.idioms, 45),
             2,
         ];
         match self.r.weighted(&w) {
@@ -1326,6 +1335,7 @@ impl Gen<'_> {
             11 => return self.switch(depth),
             12 => return self.looped(depth),
             13 => self.array_loop(),
+            14 => self.idiom(),
             _ => {
                 let t = self.any_ty();
                 let v = self.val(t);
@@ -1487,6 +1497,27 @@ impl Gen<'_> {
         me.writes = self.writes;
         self.finish(me.id, !me.writes);
         self.protos.push(me);
+    }
+    fn twin(&mut self) {
+        let mut p = self.protos.last().unwrap().clone();
+        let mut f = self.m.bodies[p.id].clone().unwrap();
+        let first = p.id;
+        p.id = self.m.declare(format!("f{}", self.protos.len()), p.sig.clone(), f.attrs);
+        let own = |c: &mut Callee| if *c == Callee::Func(first) { *c = Callee::Func(p.id) };
+        for n in f.insts.iter_mut() {
+            match &mut n.op {
+                Inst::Call(c, _) => own(c),
+                Inst::FuncAddr(g) if *g == first => *g = p.id,
+                _ => {}
+            }
+        }
+        for b in f.blocks.iter_mut() {
+            if let Term::Invoke { callee, .. } | Term::TailCall(callee, _) = &mut b.term {
+                own(callee);
+            }
+        }
+        self.m.define(p.id, f);
+        self.protos.push(p);
     }
     fn epilogue(&mut self) {
         if let (Some(errs), true) = (self.f.sig.errs.clone(), self.r.chance(60)) {

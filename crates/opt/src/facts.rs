@@ -23,16 +23,13 @@ impl Fact {
     }
     pub fn top(ty: Type) -> Fact {
         let w = ty.scalar_bits();
-        if w == 1 {
-            return Fact { zeros: !1, ones: 0, umin: 0, umax: 1, smin: 0, smax: 1 };
-        }
         let m = mask(w);
         Fact { zeros: !m, ones: 0, umin: 0, umax: m, smin: sext(1 << (w - 1), w), smax: (m >> 1) as i64 }
     }
     pub fn constant(ty: Type, v: u64) -> Fact {
         let w = ty.scalar_bits();
         let v = v & mask(w);
-        let s = if w == 1 { v as i64 } else { sext(v, w) };
+        let s = sext(v, w);
         Fact { zeros: !v, ones: v, umin: v, umax: v, smin: s, smax: s }
     }
     pub fn is_empty(&self) -> bool {
@@ -62,19 +59,6 @@ impl Fact {
         let w = ty.scalar_bits();
         if self.is_empty() {
             return Fact::EMPTY;
-        }
-        if w == 1 {
-            self.umin = self.umin.max(self.smin as u64);
-            self.umax = self.umax.min(self.smax as u64);
-            self.umin = self.umin.max(self.ones & 1);
-            self.umax = self.umax.min(!self.zeros & 1);
-            return if self.umin > self.umax {
-                Fact::EMPTY
-            } else if self.umin == self.umax {
-                Fact::constant(ty, self.umin)
-            } else {
-                Fact::top(ty)
-            };
         }
         let m = mask(w);
         let sign = 1u64 << (w - 1);
@@ -510,8 +494,8 @@ mod tests {
             v.push((vals.iter().fold(Fact::EMPTY, |f, x| f.join(&Fact::constant(ty, *x))).tighten(ty), vals));
         }
         for (z, o) in [(0b11u64, 0u64), (0b1000_0000, 0b1), (0x0f, 0xf0)] {
-            let vals = (0..256u64).filter(|x| x & z == 0 && x & o == o).collect();
-            v.push((Fact::bits(ty, z, o), vals));
+            let vals = (0..=fold::mask(w)).filter(|x| x & z == 0 && x & o == o).collect();
+            v.push((Fact::bits(ty, z, o & fold::mask(w)), vals));
         }
         v
     }
@@ -521,18 +505,24 @@ mod tests {
     }
 
     #[test]
-    fn transfer_functions_are_sound_on_i8() {
-        let ty = Type::I8;
+    fn transfer_functions_are_sound_on_small_types() {
+        sound(Type::I8);
+        sound(Type::B1);
+    }
+    fn sound(ty: Type) {
         let all = abstractions(ty);
         for (fa, va) in &all {
             for op in [UnOp::Neg, UnOp::Not, UnOp::Abs, UnOp::Clz, UnOp::Ctz, UnOp::Popcnt, UnOp::Bswap, UnOp::Bitrev] {
                 let r = Fact::un(op, ty, fa);
                 for &x in va {
-                    let v = fold::un(op, ty, x).unwrap();
+                    let Some(v) = fold::un(op, ty, x) else { continue };
                     assert!(holds(&r, ty, v), "{op} {x} = {v} not in {r:?}");
                 }
             }
             for (op, to) in [(CastOp::Zext, Type::I32), (CastOp::Sext, Type::I32), (CastOp::Trunc, Type::B1)] {
+                if op == CastOp::Trunc && ty == to {
+                    continue;
+                }
                 let r = Fact::cast(op, ty, to, fa);
                 for &x in va {
                     assert!(holds(&r, to, fold::cast(op, ty, to, x).unwrap()), "{op} {x} {r:?}");

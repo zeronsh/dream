@@ -1,0 +1,45 @@
+func @truth(v0: b1, v1: b1) -> i64 noinline {
+b0:
+  v2 = cmp.slt v0, v1
+  v3 = cmp.sle v0, v1
+  v4 = smin v0, v1
+  v5 = smax v0, v1
+  v6 = zext.i64 v2
+  v7 = zext.i64 v3
+  v8 = zext.i64 v4
+  v9 = zext.i64 v5
+  v10 = iconst.i64 10
+  v11 = mul v6, v10
+  v12 = add v11, v7
+  v13 = mul v12, v10
+  v14 = add v13, v8
+  v15 = mul v14, v10
+  v16 = add v15, v9
+  ret v16
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.b1 0
+  v2 = iconst.b1 1
+  v3 = cmp.sgt v1, v2
+  v4 = cmp.sle v1, v2
+  v5 = smin v1, v2
+  v6 = smax v1, v2
+  v7 = zext.i64 v3
+  v8 = zext.i64 v5
+  v9 = zext.i64 v6
+  v10 = call @truth(v1, v2)
+  v11 = call @truth(v2, v1)
+  v12 = add v7, v8
+  v13 = add v12, v9
+  v14 = mul v10, v11
+  v15 = add v14, v13
+  br v4, b1, b2
+b1:
+  v16 = iconst.i64 0
+  ret v16
+b2:
+  jump b3
+b3:
+  ret v15
+}
