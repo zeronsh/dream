@@ -94,3 +94,17 @@ fn an_expression_has_at_most_four_thousand_links() {
         std::fs::remove_file(source).unwrap();
     }
 }
+
+#[test]
+fn a_hundred_thousand_errors_in_generated_code() {
+    let mut text = String::from("macro bad(input: Tokens) -> Code { quote { let x: i64 = $input } }\nfn main() {}\n");
+    (0..100_000).for_each(|k| writeln!(text, "fn f{k}() {{ bad!(\"a{k}\") }}").unwrap());
+    let source = std::env::temp_dir().join(format!("dream-growth-{}-generated.dream", std::process::id()));
+    std::fs::write(&source, text).unwrap();
+    let start = Instant::now();
+    let done = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--no-cache"]).arg(&source).output().unwrap();
+    let told = String::from_utf8_lossy(&done.stderr);
+    assert!(start.elapsed() < LIMIT, "{:?}", start.elapsed());
+    assert!(told.contains("100000 errors") && told.len() < 20_000, "{told}");
+    std::fs::remove_file(source).unwrap();
+}

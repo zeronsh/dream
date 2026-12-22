@@ -23,6 +23,29 @@ fn holds(ast: &Ast, range: TokenRange, at: u32) -> bool {
     ast.extents(range).any(|s| s.lo <= at && at < s.hi)
 }
 
+struct Extents {
+    all: Vec<(Span, usize, ItemId)>,
+    reached: Vec<u32>,
+}
+
+impl Extents {
+    fn of(asts: &[Ast]) -> Extents {
+        let items = asts.iter().enumerate().flat_map(|(n, a)| a.root.iter().map(move |i| (n, a, *i)));
+        let mut all: Vec<_> = items.flat_map(|(n, a, i)| a.extents(a.items[i].tokens).map(move |s| (s, n, i))).collect();
+        all.sort_unstable_by_key(|e| e.0.lo);
+        let reached = all.iter().scan(0, |most, e| {
+            *most = e.0.hi.max(*most);
+            Some(*most)
+        });
+        Extents { reached: reached.collect(), all }
+    }
+    fn around(&self, at: u32) -> Option<(usize, ItemId)> {
+        let before = self.all.partition_point(|e| e.0.lo <= at);
+        let near = (0..before).rev().take_while(|i| self.reached[*i] > at).map(|i| self.all[i]);
+        near.filter(|e| at < e.0.hi).map(|(_, n, i)| (n, i)).min()
+    }
+}
+
 fn names_in<'t>(text: &'t str) -> impl Iterator<Item = &'t str> {
     text.split('`').skip(1).step_by(2).flat_map(|quoted| quoted.split(|c: char| !(c.is_alphanumeric() || c == '_'))).filter(|w| !w.is_empty())
 }
@@ -33,9 +56,14 @@ impl Damage {
     }
 
     pub fn add<'d>(&mut self, diags: impl IntoIterator<Item = &'d Diag>, asts: &[Ast], sources: &SourceMap) {
-        for d in diags.into_iter().filter(|d| d.is_error()) {
+        let mut diags = diags.into_iter().filter(|d| d.is_error()).peekable();
+        if diags.peek().is_none() {
+            return;
+        }
+        let items = Extents::of(asts);
+        for d in diags {
             self.places.push(d.span);
-            let around = |at: u32| asts.iter().find_map(|a| Some((a, a.root.iter().copied().find(|i| holds(a, a.items[*i].tokens, at))?)));
+            let around = |at: u32| items.around(at).map(|(a, i)| (&asts[a], i));
             let (mut at, mut found) = (d.span.lo, around(d.span.lo));
             if found.is_none() && d.span.is_made() {
                 let site = sources.called(d.span);
