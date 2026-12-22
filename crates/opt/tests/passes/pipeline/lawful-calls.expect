@@ -1,0 +1,26 @@
+
+func @capped(v0: i32, v1: i32) -> i32 noinline law associative alike law commutative alike law left_identity alike law identity 0 law name 1 {
+b0:
+  v2 = uaddsat v0, v1
+  ret v2
+}
+
+declare @seal(i32) -> i32 noinline law name 2
+
+declare @open(i32) -> i32 noinline law undoes alike 2 law name 3
+
+func @grow(v0: i32) -> i32 noinline law associative law commutative law left_identity law identity 0 law name 4 {
+b0:
+  ret v0
+}
+
+func @use(v0: i32, v1: i32) -> i32, i32, i32, i32, i32 noinline export {
+b0:
+  v2 = iconst.i32 3
+  v3 = iconst.i32 4
+  v4 = call @capped(v0, v1)
+  v5 = call @capped(v2, v3)
+  v6 = call @capped(v0, v5)
+  v7 = call @grow(v0)
+  ret v4, v4, v0, v6, v7
+}

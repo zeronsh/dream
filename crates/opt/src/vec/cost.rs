@@ -42,7 +42,6 @@ pub fn supported(f: &Function, op: &Inst) -> bool {
             }
             match o {
                 BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem => super::divide::supported(f, *op),
-                BinOp::SAddSat | BinOp::SSubSat | BinOp::UAddSat | BinOp::USubSat => t.scalar_bytes() <= 2,
                 BinOp::SMulHi | BinOp::UMulHi => t == Type::I16,
                 _ => true,
             }
@@ -135,7 +134,9 @@ fn vector_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) {
                 BinOp::FDiv => r.vector(if sb == 8 { Kind::FDiv64 } else { Kind::FDiv32 }, n),
                 BinOp::FCopysign => r.vector(Kind::FLogic, 3.0 * n),
                 BinOp::And | BinOp::Or | BinOp::Xor | BinOp::AndNot => r.vector(Kind::VLogic, n),
-                BinOp::SAddSat | BinOp::SSubSat | BinOp::UAddSat | BinOp::USubSat => r.vector(Kind::VAddSat, n),
+                BinOp::SAddSat | BinOp::SSubSat | BinOp::UAddSat | BinOp::USubSat if sb <= 2 => r.vector(Kind::VAddSat, n),
+                BinOp::UAddSat | BinOp::USubSat => r.alu(if sb == 8 && !wide_integers { 6.0 } else { 4.0 } * n),
+                BinOp::SAddSat | BinOp::SSubSat => r.alu(8.0 * n),
                 BinOp::SMulHi | BinOp::UMulHi => r.vector(Kind::VMul16, n),
                 BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem => {
                     if sb == 4 {

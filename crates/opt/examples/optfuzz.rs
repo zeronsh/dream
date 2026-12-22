@@ -6,7 +6,7 @@ use dream_opt::{Opts, loops, optimize, optimize_with, pipeline};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-const USAGE: &str = "usage: optfuzz whole|loops|passes|all programs|kernels|edges|all COUNT [FIRST]";
+const USAGE: &str = "usage: optfuzz whole|loops|passes|all programs|kernels|edges|laws|all COUNT [FIRST]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -50,7 +50,7 @@ fn usage() -> ! {
     std::process::exit(2)
 }
 
-const SOURCES: [(&str, Source); 3] = [("programs", Source::Programs), ("kernels", Source::Kernels), ("edges", Source::Edges)];
+const SOURCES: [(&str, Source); 4] = [("laws", Source::Laws), ("programs", Source::Programs), ("kernels", Source::Kernels), ("edges", Source::Edges)];
 
 #[derive(Clone, Copy)]
 struct Way {

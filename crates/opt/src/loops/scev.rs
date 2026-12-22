@@ -1042,16 +1042,15 @@ impl<'a> Scev<'a> {
         let signed = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
         let all = full(Type::I64, signed);
         let one = |known| Trip { num: Poly::konst(1), den: 1, clamp: None, known };
+        let until = |diff: i64, d: i64| match (diff.checked_rem(d), diff.checked_div(d)) {
+            (Some(0), Some(turns @ 0..)) => Some(Trip { num: Poly::konst(turns + 1), ..one(Some(turns as u64 + 1)) }),
+            _ => None,
+        };
         if let (Some(a), Some(b)) = (t0.as_const(), n.as_const()) {
             let mut k = 0u64;
             let mut t = a;
             if cc == Cc::Ne {
-                let diff = b.wrapping_sub(a);
-                if let (Some(0), Some(turns @ 0..)) = (diff.checked_rem(d), diff.checked_div(d)) {
-                    let k = turns as u64 + 1;
-                    return Some(Trip { num: Poly::konst(k as i64), ..one(Some(k)) });
-                }
-                return None;
+                return until(b.wrapping_sub(a), d);
             }
             while k < 4 {
                 k += 1;
@@ -1079,6 +1078,9 @@ impl<'a> Scev<'a> {
         let step = d.unsigned_abs();
         let num = match cc {
             Cc::Ne => {
+                if let Some(t) = n.sub(&t0).and_then(|diff| until(diff.as_const()?, d)) {
+                    return Some(t);
+                }
                 if step != 1 {
                     return None;
                 }

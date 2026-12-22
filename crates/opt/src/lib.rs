@@ -10,6 +10,7 @@ pub mod fold;
 pub mod ipo;
 pub mod leaps;
 pub mod kept;
+pub mod laws;
 pub mod loops;
 pub mod memory;
 pub mod nests;
@@ -45,6 +46,7 @@ pub struct Opts<'a> {
     pub time: bool,
     pub skip: Vec<String>,
     pub validate: Option<&'a Validator<'a>>,
+    pub check_laws: bool,
 }
 
 pub fn checks_itself() -> bool {
@@ -57,7 +59,7 @@ pub fn checks_itself() -> bool {
 
 impl Default for Opts<'_> {
     fn default() -> Self {
-        Opts { level: 2, cpu: Cpu::baseline(), verify: checks_itself(), print_after: None, print_func: None, time: false, skip: vec![], validate: None }
+        Opts { level: 2, cpu: Cpu::baseline(), verify: checks_itself(), print_after: None, print_func: None, time: false, skip: vec![], validate: None, check_laws: false }
     }
 }
 

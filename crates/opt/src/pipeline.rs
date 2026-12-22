@@ -2,7 +2,7 @@ use crate::ipo::summarize::Cost;
 use crate::ipo::{inline, summarize, tail};
 use crate::pm::{Body, ModCx, Pass};
 use crate::summary::Summary;
-use crate::{bits, control, dce, leaps, loops, memory, nests, promote, ranges, settle, simplify, sink, states, steps};
+use crate::{bits, control, dce, laws, leaps, loops, memory, nests, promote, ranges, settle, simplify, sink, states, steps};
 use dream_ir::*;
 
 pub const ALL: &[Pass] = &[
@@ -19,6 +19,7 @@ pub const ALL: &[Pass] = &[
     memory::MEMORY,
     dce::DCE,
     inline::INLINE,
+    laws::LAWS,
     tail::TAIL_RECURSION,
     tail::TAIL_CALLS,
     bits::BIT_ORDERS,
@@ -97,16 +98,31 @@ pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Func
     b.finish()
 }
 
-pub fn middle(cx: &ModCx, id: FuncId, f: Function) -> (Function, Summary, Cost) {
-    let mut b = Body::new(cx, id, f);
-    b.run_all(EARLY);
+fn inline_calls(b: &mut Body) {
     for _ in 0..INLINE_ROUNDS {
         if !b.run(inline::INLINE) {
             break;
         }
         b.run_all(EARLY);
     }
+}
+
+pub fn try_out(b: &mut Body) {
+    inline_calls(b);
     b.run_all(SCALAR);
+    b.run_all(&[loops::EARLY, simplify::SIMPLIFY, control::CLEAN_CFG, control::IF_CONVERT, simplify::SIMPLIFY, control::CLEAN_CFG, loops::EARLY]);
+}
+
+pub fn middle(cx: &ModCx, id: FuncId, f: Function) -> (Function, Summary, Cost) {
+    let mut b = Body::new(cx, id, f);
+    b.run_all(EARLY);
+    inline_calls(&mut b);
+    b.run_all(SCALAR);
+    if laws::has_lawful_calls(&b) {
+        b.run(laws::LAWS);
+        inline_calls(&mut b);
+        b.run_all(SCALAR);
+    }
     if b.run(tail::TAIL_RECURSION) {
         b.run_all(EARLY);
         b.run_all(SCALAR);

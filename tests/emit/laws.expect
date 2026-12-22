@@ -1,0 +1,8 @@
+== release loops laws.total
+has load.i32x8
+== release loops laws.total_unproven
+count 1 uaddsat
+== release loops laws.repeated
+has lshr
+== release loops laws.composed
+count 10 mul

@@ -158,7 +158,7 @@ pub fn rebuild(o: &Options, state: &mut State, ledger: &Path, store: &Store, out
         assumptions.retain(|a| a.owner != d);
         assumptions.extend(proof.assumptions);
         if let (Some(new), Some(old)) = (proof.law, program.laws.get(&d))
-            && (new.proven != old.proven || new.shapes != old.shapes)
+            && (new.proven != old.proven || new.shapes != old.shapes || new.shapes.iter().any(|s| s.kind.has_a_value()))
         {
             return Ok(None);
         }

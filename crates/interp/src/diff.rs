@@ -1,6 +1,6 @@
 use crate::fast::Vm;
 use crate::fuzz::{Case, Config, MEM_ALIGN, generate};
-use crate::{edges, kernels};
+use crate::{edges, kernels, lawful};
 use crate::machine::{Event, Host, Machine, NoHost};
 use crate::memory::HostMem;
 use crate::reduce::reduce;
@@ -201,6 +201,7 @@ pub enum Source {
     Kernels,
     Edges,
     Native,
+    Laws,
 }
 
 #[derive(Clone, Debug)]
@@ -222,6 +223,9 @@ impl Campaign {
     pub fn edges(first: u64, count: u64) -> Campaign {
         Campaign { source: Source::Edges, ..Campaign::new(first, count) }
     }
+    pub fn laws(first: u64, count: u64) -> Campaign {
+        Campaign { source: Source::Laws, ..Campaign::new(first, count) }
+    }
     pub fn native(first: u64, count: u64) -> Campaign {
         Campaign { source: Source::Native, ..Campaign::new(first, count) }
     }
@@ -230,6 +234,7 @@ impl Campaign {
             Source::Programs => generate(seed, &self.config.clone().unwrap_or_else(|| Config::varied(seed))),
             Source::Kernels => kernels::generate(seed),
             Source::Edges => edges::generate(seed),
+            Source::Laws => lawful::generate(seed),
             Source::Native => generate(seed, &self.config.clone().unwrap_or_else(|| Config::native(seed))),
         }
     }
@@ -249,7 +254,7 @@ impl Campaign {
                 }
                 let fails = |c: &Case| guarded("the test", || test(c)).and_then(|r| r).err();
                 let kind = failure_kind(&message);
-                let reduced = if self.reduce { reduce(&c, &|c| fails(c).is_some_and(|m| failure_kind(&m) == kind)) } else { c };
+                let reduced = if self.reduce && self.source != Source::Laws { reduce(&c, &|c| fails(c).is_some_and(|m| failure_kind(&m) == kind)) } else { c };
                 let reduced_message = fails(&reduced).unwrap_or_default();
                 found.lock().unwrap().push(Failure { seed, message, reduced, reduced_message });
             }

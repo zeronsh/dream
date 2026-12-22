@@ -227,6 +227,14 @@ fn programs() {
     summarize("programs", &all, |path| runs_in_every_mode(path, &["build"], &["--debug", "--release", "--release --cpu=native"]));
 }
 
+#[test]
+fn programs_with_contracts_hold_what_was_proven() {
+    let promises = |path: &PathBuf| ["requires ", "ensures ", "invariant ", "\nlaw "].iter().any(|w| std::fs::read_to_string(path).unwrap().contains(w));
+    let all = [cases("tests/run", "dream", true), cases("tests/programs", "dream", true), cases("examples", "dream", true)].concat();
+    let all: Vec<PathBuf> = all.into_iter().filter(promises).collect();
+    summarize("programs with contracts", &all, |path| runs_in_every_mode(path, &["build"], &["--release --check-facts"]));
+}
+
 fn tests_pass(path: &Path) -> Verdict {
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
     for mode in ["--debug", "--release"] {

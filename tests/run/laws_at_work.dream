@@ -1,0 +1,117 @@
+fn capped(a: u32, b: u32) -> u32 { a +| b }
+fn capped_plain(a: u32, b: u32) -> u32 { a +| b }
+
+law capped_monoid {
+    any a: u32, b: u32, c: u32
+    capped(capped(a, b), c) == capped(a, capped(b, c))
+    capped(a, b) == capped(b, a)
+    capped(0, a) == a
+}
+
+@derive(Eq, Debug)
+struct Affine { m: u32, k: u32 }
+fn after(a: Affine, b: Affine) -> Affine { Affine { m: a.m *% b.m, k: a.k *% b.m +% b.k } }
+fn after_plain(a: Affine, b: Affine) -> Affine { Affine { m: a.m *% b.m, k: a.k *% b.m +% b.k } }
+
+law affine_monoid {
+    any a: Affine, b: Affine, c: Affine
+    after(after(a, b), c) == after(a, after(b, c))
+    after(Affine { m: 1, k: 0 }, a) == a
+    after(a, Affine { m: 1, k: 0 }) == a
+}
+
+@derive(Eq, Debug)
+struct Stats { sum: u32, count: u32, high: u32 }
+fn merge(a: Stats, b: Stats) -> Stats {
+    Stats { sum: a.sum + b.sum, count: a.count + b.count, high: if a.high < b.high { b.high } else { a.high } }
+}
+fn merge_plain(a: Stats, b: Stats) -> Stats {
+    Stats { sum: a.sum + b.sum, count: a.count + b.count, high: if a.high < b.high { b.high } else { a.high } }
+}
+
+law stats_monoid {
+    any a: Stats, b: Stats, c: Stats
+    merge(merge(a, b), c) == merge(a, merge(b, c))
+    merge(a, b) == merge(b, a)
+}
+
+fn first(a: u32, b: u32) -> u32 { a }
+law first_wins {
+    any a: u32, b: u32, c: u32
+    first(first(a, b), c) == first(a, first(b, c))
+    first(a, a) == a
+}
+
+fn seal(n: u32) -> u32 { n ^ 0x5bd1e995 }
+fn open(n: u32) -> u32 { n ^ 0x5bd1e995 }
+law sealed {
+    any n: u32
+    open(seal(n)) == n
+}
+
+@derive(Eq)
+struct Angle { turn: u16 }
+impl Add<Angle> for Angle {
+    type Output = Angle
+    fn add(self, o: Angle) -> Angle { Angle { turn: self.turn +% o.turn } }
+}
+law angles {
+    any a: Angle, b: Angle, c: Angle
+    (a + b) + c == a + (b + c)
+    a + b == b + a
+}
+
+@noinline
+fn check(xs: [u32], maps: [Affine], n: usize, start: u32) -> bool {
+    var s = start
+    var t = start
+    for x in xs { s = capped(s, x) }
+    for x in xs { t = capped_plain(t, x) }
+    var same = s == t
+
+    s = start
+    t = start
+    for x in xs { if x % 3 != 0 { s = capped(x, capped(s, 2)) } }
+    for x in xs { if x % 3 != 0 { t = capped_plain(x, capped_plain(t, 2)) } }
+    same = same && s == t
+
+    let f = maps.iter().fold(Affine { m: start, k: 7 }, |a, b| after(a, b))
+    let g = maps.iter().fold(Affine { m: start, k: 7 }, |a, b| after_plain(a, b))
+    same = same && f == g
+
+    var p = Affine { m: 1, k: start }
+    var q = Affine { m: 1, k: start }
+    for _ in 0..n { p = after(p, Affine { m: 1664525, k: start }) }
+    for _ in 0..n { q = after_plain(q, Affine { m: 1664525, k: start }) }
+    same = same && p == q
+
+    var u = Stats { sum: 0, count: 0, high: 0 }
+    var v = Stats { sum: 0, count: 0, high: 0 }
+    for x in xs { u = merge(u, Stats { sum: x >> 12, count: 1, high: x }) }
+    for x in xs { v = merge_plain(v, Stats { sum: x >> 12, count: 1, high: x }) }
+    same = same && u == v
+
+    var w = start
+    for x in xs { w = first(w, x) }
+    same = same && w == start
+
+    var a = Angle { turn: 9 }
+    var b = 9u16
+    for x in xs { a = a + Angle { turn: x as u16 } }
+    for x in xs { b = b +% x as u16 }
+    same && a.turn == b && open(seal(start)) == start
+}
+
+fn main() needs Out {
+    provide Alloc = Arena(1.mib)
+    var wrong = 0
+    for n in 0..200 {
+        for small in [true, false] {
+            let xs = (0..n).map(|i| (i as u32 *% 2654435761 +% n as u32) >> if small { 20 } else { 3 }).collect()
+            let maps = (0..n).map(|i| Affine { m: i as u32 *% 2 +% 3, k: i as u32 *% 77 }).collect()
+            if !check(xs, maps, n, n as u32 *% 3) { wrong += 1 }
+        }
+    }
+    let far = [Affine { m: 3, k: 1 }; 1000].iter().fold(Affine { m: 1, k: 0 }, |a, b| after(a, b))
+    Out.println("{wrong} differ, {far:?}")
+}

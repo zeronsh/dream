@@ -92,6 +92,7 @@ pub struct Body<'a> {
     pub f: Function,
     pub id: FuncId,
     pub cx: &'a ModCx<'a>,
+    pub lawful: bool,
     an: Analyses,
     epoch: u32,
     ran: Vec<(&'static str, u32)>,
@@ -100,7 +101,7 @@ pub struct Body<'a> {
 
 impl<'a> Body<'a> {
     pub fn new(cx: &'a ModCx<'a>, id: FuncId, f: Function) -> Self {
-        Body { f, id, cx, an: Analyses::default(), epoch: 0, ran: vec![], timing: Timing::default() }
+        Body { f, id, cx, lawful: false, an: Analyses::default(), epoch: 0, ran: vec![], timing: Timing::default() }
     }
 
     pub fn after(cx: &'a ModCx<'a>, id: FuncId, f: Function, done: &[Pass]) -> Self {

@@ -298,6 +298,11 @@ pub enum LawKind {
     Idempotent,
     Undoes(DefId),
 }
+impl LawKind {
+    pub fn has_a_value(self) -> bool {
+        matches!(self, LawKind::LeftIdentity | LawKind::RightIdentity)
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Lang {

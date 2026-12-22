@@ -36,7 +36,10 @@ fn run(body: &mut Body) -> Change {
         let bd = &body.f.blocks[b];
         let depth = loops.depth(b);
         let direct = |c: Callee| if let Callee::Func(g) = c { Some(g) } else { None };
-        let mut consider = |at: usize, g: FuncId, args: dream_base::List<Value>| {
+        let mut consider = |at: usize, g: FuncId, results: &[Value], args: dream_base::List<Value>| {
+            if crate::laws::waits(body, Callee::Func(g), results, &body.f.vals[args]) {
+                return;
+            }
             if inliner.finished.body(g).is_none() {
                 return;
             }
@@ -55,13 +58,14 @@ fn run(body: &mut Body) -> Change {
         for (at, i) in bd.insts.iter().enumerate() {
             if let Inst::Call(c, args) = body.f.insts[*i].op {
                 if let Some(g) = direct(c) {
-                    consider(at, g, args);
+                    let results: Vec<Value> = body.f.insts[*i].results().collect();
+                    consider(at, g, &results, args);
                 }
             }
         }
         if let Term::Invoke { callee, args, .. } | Term::TailCall(callee, args) = bd.term {
             if let Some(g) = direct(callee) {
-                consider(bd.insts.len(), g, args);
+                consider(bd.insts.len(), g, &[], args);
             }
         }
     }

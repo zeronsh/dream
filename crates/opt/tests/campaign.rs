@@ -46,6 +46,39 @@ fn generated_edge_cases_survive_the_optimizer() {
 }
 
 #[test]
+fn generated_reductions_by_lawful_functions_survive_the_optimizer() {
+    let c = Campaign::laws(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 3000));
+    for check_laws in [false, true] {
+        c.expect_clean(&|c| {
+            check_transform(c, &|m| {
+                optimize(m, &Opts { verify: true, check_laws, ..Opts::from_env() });
+            })
+        });
+    }
+}
+
+#[test]
+fn generated_reductions_by_lawful_functions_use_every_law() {
+    let c = Campaign::laws(0, 1500);
+    let (mut wide, mut fewer_steps, mut trapped) = (0, 0, 0);
+    for seed in 0..c.count {
+        let case = c.case(seed);
+        let built = |skip: &[&str]| {
+            let mut m = case.module.clone();
+            optimize(&mut m, &Opts { verify: true, skip: skip.iter().map(|s| s.to_string()).collect(), ..Opts::default() });
+            m
+        };
+        let (with, without) = (built(&[]), built(&["laws"]));
+        let vectors = |m: &dream_ir::Module| m.bodies.iter().flatten().any(|f| f.blocks.iter().any(|b| b.params.iter().any(|p| f.ty(*p).is_vector())));
+        let (a, b) = (run(&with, case.entry, &case.mem, FUZZ_LIMITS), run(&without, case.entry, &case.mem, FUZZ_LIMITS));
+        wide += (vectors(&with) && !vectors(&without)) as u32;
+        fewer_steps += (a.steps * 4 < b.steps) as u32;
+        trapped += matches!(a.outcome, dream_interp::Outcome::Trapped(..)) as u32;
+    }
+    assert!(wide > 25 && fewer_steps > 300 && trapped > 50, "{wide} vectorized, {fewer_steps} with far fewer steps, {trapped} trapped");
+}
+
+#[test]
 fn generated_edge_cases_are_worth_running() {
     let c = Campaign::edges(0, 2000);
     let runs: Vec<Run> = (0..c.count).map(|seed| c.case(seed)).map(|c| run(&c.module, c.entry, &c.mem, FUZZ_LIMITS)).collect();

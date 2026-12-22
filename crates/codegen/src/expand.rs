@@ -227,6 +227,16 @@ impl Expander<'_> {
                 let h = self.b.bin(LShr, p, eight);
                 Inst::Cast(CastOp::Trunc, ty, h)
             }
+            UAddSat if sb == 4 => {
+                let ones = self.splat(ty, -1);
+                let room = self.b.bin(Xor, y, ones);
+                let most = self.b.bin(UMin, x, room);
+                Inst::Bin(Add, most, y)
+            }
+            USubSat if sb == 4 => {
+                let most = self.b.bin(UMax, x, y);
+                Inst::Bin(Sub, most, y)
+            }
             UAddSat => {
                 let s = self.b.bin(Add, x, y);
                 let m = self.b.cmp(Cc::Ult, s, x);

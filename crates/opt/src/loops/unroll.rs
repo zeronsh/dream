@@ -83,6 +83,19 @@ impl Copies<'_> {
     }
 }
 
+pub fn forget_local(f: &mut Function, blocks: &[Block], depth: u32) {
+    for b in blocks {
+        for k in 0..f.blocks[*b].insts.len() {
+            let i = f.blocks[*b].insts[k];
+            let mut op = f.insts[i].op;
+            if let Some(m) = mem_of(&mut op) {
+                m.alias = Copies { depth, used: &[] }.outer(f, m.alias);
+                f.insts[i].op = op;
+            }
+        }
+    }
+}
+
 pub fn replicate(f: &mut Function, blocks: &[Block], header: Block, latch: Block, copies: usize, depth: u32) -> Vec<Cloner> {
     let mut used: Vec<AliasId> = vec![];
     for b in blocks {
@@ -189,6 +202,38 @@ fn latency(f: &Function, i: InstId, cpu: &Cpu) -> usize {
         _ => return weight(f, i),
     };
     cpu.latency(k, Width::B16) as usize
+}
+
+pub fn is_bound_by_latency(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu) -> bool {
+    let lp = &n.loops.loops[l];
+    let shape = n.shape[l].as_ref().unwrap();
+    let next = edge_args(f, shape.latch, shape.header);
+    let params = &f.blocks[shape.header].params;
+    let counts = |p: Value, v: Value| matches!(f.def_inst(v), Some(Inst::Bin(BinOp::Add | BinOp::Sub, a, c)) if a == p && f.as_iconst(c).is_some());
+    let mut depth: FxHashMap<Value, usize> = params.iter().zip(next).filter(|(p, v)| !counts(**p, **v)).map(|(p, _)| (*p, 0)).collect();
+    let mut size = 0;
+    for b in n.cfg.rpo.iter().filter(|b| n.loops.contains(l, **b)) {
+        for i in &f.blocks[*b].insts {
+            size += weight(f, *i);
+            let mut d: Option<usize> = None;
+            f.operands(&f.insts[*i].op, |v| d = d.max(depth.get(&v).copied()));
+            if let Some(d) = d {
+                let latency = latency(f, *i, cpu);
+                f.insts[*i].results().for_each(|r| _ = depth.insert(r, d + latency));
+            }
+        }
+        f.successors(*b, |t| {
+            for (k, v) in f.vals[t.args].iter().enumerate() {
+                if let (true, Some(d)) = (t.block != shape.header && n.loops.contains(l, t.block), depth.get(v).copied()) {
+                    let p = f.blocks[t.block].params[k];
+                    let known = depth.get(&p).copied().unwrap_or(0);
+                    depth.insert(p, known.max(d));
+                }
+            }
+        });
+    }
+    let critical = next.iter().filter_map(|v| depth.get(v).copied()).max().unwrap_or(0);
+    critical * 2 >= size.div_ceil(cpu.dispatch as usize).max(1) * 3 && critical > 1 && !lp.blocks.iter().any(|b| f.blocks[*b].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..))))
 }
 
 pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) -> usize {
