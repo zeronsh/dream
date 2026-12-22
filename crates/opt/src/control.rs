@@ -663,6 +663,45 @@ fn hoist_common(f: &mut Function, cfg: &Cfg) -> bool {
     true
 }
 
+fn common_stores(f: &mut Function, x: Block, y: Block, join: Block) -> bool {
+    let last_store = |f: &Function, b: Block| {
+        let at = f.blocks[b].insts.iter().rposition(|i| !f.insts[*i].op.is_pure() || f.insts[*i].op.may_ub())?;
+        matches!(f.insts[f.blocks[b].insts[at]].op, Inst::Store(..)).then_some(at)
+    };
+    let mut sunk = vec![];
+    let mut inside = (f.blocks[x].insts.clone(), f.blocks[y].insts.clone());
+    while let (Some(i), Some(j)) = (last_store(f, x), last_store(f, y)) {
+        let (a, b) = (f.blocks[x].insts[i], f.blocks[y].insts[j]);
+        let (Inst::Store(v, p, at, m), Inst::Store(w, q, to, n)) = (f.insts[a].op, f.insts[b].op) else { break };
+        if (p, at, m) != (q, to, n) || f.ty(v) != f.ty(w) || sunk.len() == MAX_SELECTS {
+            break;
+        }
+        f.blocks[x].insts.remove(i);
+        f.blocks[y].insts.remove(j);
+        sunk.push((a, v, w, p, at, m));
+    }
+    if sunk.is_empty() || speculation_cost(f, x).is_none() || speculation_cost(f, y).is_none() {
+        std::mem::swap(&mut f.blocks[x].insts, &mut inside.0);
+        std::mem::swap(&mut f.blocks[y].insts, &mut inside.1);
+        return false;
+    }
+    for (i, v, w, p, at, m) in sunk {
+        let stored = if v == w {
+            v
+        } else {
+            for (arm, value) in [(x, v), (y, w)] {
+                let Term::Jump(t) = f.blocks[arm].term else { unreachable!() };
+                let args: Vec<Value> = f.vals[t.args].iter().copied().chain([value]).collect();
+                f.blocks[arm].term = Term::Jump(Target { block: t.block, args: f.vals.extend(args) });
+            }
+            f.add_param(join, f.ty(v))
+        };
+        f.insts[i].op = Inst::Store(stored, p, at, m);
+        f.blocks[join].insts.insert(0, i);
+    }
+    true
+}
+
 #[derive(Clone, Copy)]
 struct Ring {
     from: u64,
@@ -773,14 +812,24 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
             if f.blocks[b].cold || last && hint != Hint::None && then.block == els.block {
                 break;
             }
+            let alone = |f: &Function, t: Target| matches!(cfg.preds[t.block], [_]) && t.args.is_empty() && f.blocks[t.block].params.is_empty() && !consumed.contains(t.block.0 as usize) && t.block != b;
+            let meets = |f: &Function, x: Target, y: Target, j: Target, k: Target| {
+                j.block == k.block && x.block != y.block && ![b, x.block, y.block].contains(&j.block) && cfg.preds[j.block].len() == 2 && alone(f, x) && alone(f, y)
+            };
             let arm = |f: &Function, t: Target| -> Option<(Target, u32)> {
-                let single = matches!(cfg.preds[t.block], [_]) && t.args.is_empty() && f.blocks[t.block].params.is_empty() && !consumed.contains(t.block.0 as usize);
                 match f.blocks[t.block].term {
-                    Term::Jump(j) if single && t.block != b => Some((j, speculation_cost(f, t.block)?)),
+                    Term::Jump(j) if alone(f, t) => Some((j, speculation_cost(f, t.block)?)),
                     _ => None,
                 }
             };
             let (a, c) = (arm(f, then), arm(f, els));
+            let (a, c) = match (f.blocks[then.block].term, f.blocks[els.block].term) {
+                (Term::Jump(j), Term::Jump(k)) if a.is_none() && c.is_none() && hint == Hint::None && meets(f, then, els, j, k) && common_stores(f, then.block, els.block, j.block) => {
+                    changed = true;
+                    (arm(f, then), arm(f, els))
+                }
+                _ => (a, c),
+            };
             let plan = match (a, c) {
                 (Some((j, x)), Some((k, y))) if j.block == k.block => Some((j, k, x + y, vec![then.block, els.block])),
                 (Some((j, x)), _) if j.block == els.block => Some((j, els, x, vec![then.block])),

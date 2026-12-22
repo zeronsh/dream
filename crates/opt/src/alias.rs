@@ -137,6 +137,32 @@ impl Overlaps {
     }
 }
 
+pub fn meet(f: &Function, a: &Place, b: &Place) -> bool {
+    if a.same_origin(b) {
+        return !apart(a.at, a.size, b.at, b.size);
+    }
+    if a.fixed && b.fixed && a.root == b.root && a.root != Root::Unknown {
+        return !apart(a.from_root, a.size, b.from_root, b.size);
+    }
+    may_meet(f, a, b)
+}
+
+pub fn overlap_for_sure(a: &Place, b: &Place) -> bool {
+    a.same_origin(b) && !apart(a.at, a.size, b.at, b.size)
+}
+
+impl Place {
+    fn same_origin(&self, o: &Place) -> bool {
+        self.base == o.base && self.index == o.index && self.scale == o.scale
+    }
+    pub fn parts(&self) -> (Value, Value, u32, i64) {
+        (self.base, self.index, self.scale, self.at)
+    }
+    pub fn covers(&self, o: &Place) -> bool {
+        self.same_origin(o) && self.at <= o.at && o.at + o.size as i64 <= self.at + self.size as i64
+    }
+}
+
 fn may_meet(f: &Function, a: &Place, b: &Place) -> bool {
     if a.root != b.root {
         let owned = |x: &Place, y: &Place| {

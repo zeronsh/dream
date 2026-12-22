@@ -17,6 +17,7 @@ pub mod laws;
 pub mod loops;
 pub mod memory;
 pub mod nests;
+pub mod pack;
 pub mod pipeline;
 pub mod pm;
 pub mod promote;

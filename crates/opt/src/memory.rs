@@ -12,6 +12,7 @@ const MAX_PLACES: usize = 512;
 const MAX_TABLE: usize = 1 << 20;
 const MAX_CLIMB: usize = 8;
 const MAX_REGION: usize = 16;
+const MAX_INSERTED: usize = 8;
 
 #[derive(Clone, Copy)]
 struct Loc {
@@ -520,7 +521,7 @@ impl Memory<'_> {
                 Def::Inst(d, _) => self.homes[d.0 as usize],
                 Def::Param(h, _) => h,
             };
-            if !matches!(self.f.blocks[p].term, Term::Jump(_)) || cfg.dominates(b, p) || !cfg.dominates(home, p) {
+            if !matches!(self.f.blocks[p].term, Term::Jump(_)) || cfg.dominates(b, p) || !cfg.dominates(home, p) || inserted.get(&p).is_some_and(|n| n.len() == MAX_INSERTED) {
                 continue;
             }
             let mem = if early && b == user { mem } else { speculative(mem) };

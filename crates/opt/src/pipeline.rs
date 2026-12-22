@@ -2,7 +2,7 @@ use crate::ipo::summarize::Cost;
 use crate::ipo::{inline, summarize, tail};
 use crate::pm::{Body, ModCx, Pass};
 use crate::summary::Summary;
-use crate::{balance, bits, bytes, calls, control, dce, laws, leaps, loops, memory, nests, promote, ranges, settle, simplify, sink, states, steps};
+use crate::{balance, bits, bytes, calls, control, dce, laws, leaps, loops, memory, nests, pack, promote, ranges, settle, simplify, sink, states, steps};
 use dream_ir::*;
 
 pub const ALL: &[Pass] = &[
@@ -28,6 +28,7 @@ pub const ALL: &[Pass] = &[
     bits::BIT_ORDERS,
     bytes::JOIN_LOADS,
     balance::BALANCE,
+    pack::PACK,
     nests::JOIN_NESTS,
     settle::SETTLE_STATES,
     leaps::LEAP,
@@ -67,6 +68,7 @@ const LATE: &[Pass] = &[
     control::CLEAN_CFG,
     loops::MAIN,
     promote::PROMOTE,
+    simplify::SIMPLIFY,
     memory::MEMORY,
     simplify::SIMPLIFY,
     bytes::JOIN_LOADS,
@@ -78,6 +80,7 @@ const LATE: &[Pass] = &[
     simplify::SIMPLIFY,
     simplify::SIMPLIFY_LATE,
     balance::BALANCE,
+    pack::PACK,
     control::MERGE_TAILS,
     control::CLEAN_CFG,
     sink::SINK,

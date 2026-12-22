@@ -1,0 +1,152 @@
+func @swapped(v0: ptr, v1: i64, v2: i64) {
+b0:
+  v3 = cmp.slt v1, v2
+  br v3, b1, b2
+b1:
+  store v1, v0 + 0 align 8
+  store v2, v0 + 8 align 8
+  jump b3
+b2:
+  store v2, v0 + 0 align 8
+  store v1, v0 + 8 align 8
+  jump b3
+b3:
+  ret
+}
+
+func @carried(v0: ptr, v1: i64, v2: i64) -> i64 {
+b0:
+  v3 = cmp.slt v1, v2
+  br v3, b1, b2
+b1:
+  store v1, v0 + 0 align 8
+  jump b3(v2)
+b2:
+  v4 = cmp.eq v1, v2
+  store v2, v0 + 0 align 8
+  v5 = zext.i64 v4
+  jump b3(v5)
+b3(v6: i64):
+  store v6, v0 + 8 align 8
+  ret v6
+}
+
+func @same_value(v0: ptr, v1: i64, v2: i64) {
+b0:
+  v3 = cmp.slt v1, v2
+  br v3, b1, b2
+b1:
+  store v1, v0 + 0 align 8
+  jump b3
+b2:
+  store v1, v0 + 0 align 8
+  jump b3
+b3:
+  ret
+}
+
+func @other_places(v0: ptr, v1: i64, v2: i64) {
+b0:
+  v3 = cmp.slt v1, v2
+  br v3, b1, b2
+b1:
+  store v1, v0 + 0 align 8
+  jump b3
+b2:
+  store v2, v0 + 8 align 8
+  jump b3
+b3:
+  ret
+}
+
+func @read_after(v0: ptr, v1: i64, v2: i64) -> i64 {
+b0:
+  v3 = cmp.slt v1, v2
+  br v3, b1, b2
+b1:
+  store v1, v0 + 0 align 8
+  v4 = load.i64 v0 + 8 align 8
+  jump b3(v4)
+b2:
+  store v2, v0 + 0 align 8
+  jump b3(v1)
+b3(v5: i64):
+  ret v5
+}
+
+func @trap_after(v0: ptr, v1: i64, v2: i64) {
+b0:
+  v3 = cmp.slt v1, v2
+  br v3, b1, b2
+b1:
+  store v1, v0 + 0 align 8
+  v4 = cmp.ne v1, v2
+  check.assert v4
+  jump b3
+b2:
+  store v2, v0 + 0 align 8
+  jump b3
+b3:
+  ret
+}
+
+func @a_third_way_in(v0: ptr, v1: i64, v2: i64) {
+b0:
+  v3 = cmp.slt v1, v2
+  br v3, b1, b4
+b4:
+  v4 = cmp.eq v1, v2
+  br v4, b2, b3
+b1:
+  store v1, v0 + 0 align 8
+  jump b3
+b2:
+  store v2, v0 + 0 align 8
+  jump b3
+b3:
+  ret
+}
+
+func @likely(v0: ptr, v1: i64, v2: i64) {
+b0:
+  v3 = cmp.slt v1, v2
+  br v3, b1, b2 likely
+b1:
+  store v1, v0 + 0 align 8
+  jump b3
+b2:
+  store v2, v0 + 0 align 8
+  jump b3
+b3:
+  ret
+}
+
+func @bytes_and_words(v0: ptr, v1: i64, v2: i8) {
+b0:
+  v3 = cmp.slt v1, v1
+  br v3, b1, b2
+b1:
+  store v1, v0 + 0 align 1
+  jump b3
+b2:
+  store v2, v0 + 0 align 1
+  jump b3
+b3:
+  ret
+}
+
+func @before_other_work(v0: ptr, v1: i64, v2: i64) -> i64 {
+b0:
+  v3 = cmp.slt v1, v2
+  br v3, b1, b2
+b1:
+  store v1, v0 + 0 align 8
+  jump b3
+b2:
+  store v2, v0 + 0 align 8
+  jump b3
+b3:
+  v4 = load.i64 v0 + 0 align 8
+  store v1, v0 + 0 align 8
+  ret v4
+}

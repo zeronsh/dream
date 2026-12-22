@@ -201,6 +201,12 @@ impl Kernel<'_> {
                 self.ptrs[k] = back;
             }
         }
+        if self.r.chance(50) {
+            let reach = self.r.range(2, 9) as i64;
+            let reach = self.b.i64(reach);
+            self.n = self.b.bin(if self.r.chance(60) { BinOp::Sub } else { BinOp::Add }, reach, j);
+            self.top = self.n;
+        }
         self.inner();
         let one = self.b.i64(1);
         let next = self.b.bin(BinOp::Add, j, one);
@@ -428,6 +434,71 @@ impl Kernel<'_> {
         let v = self.val(ty);
         self.b.store(v, p, if ahead { off + far } else { off });
     }
+    fn side_by_side(&mut self) {
+        let ks: Vec<usize> = (0..REGIONS).filter(|k| self.writes[*k] && self.tys[*k] != Type::B1).collect();
+        if ks.is_empty() {
+            return self.load();
+        }
+        let to = self.r.pick(&ks);
+        let ty = self.tys[to];
+        let w = ty.bytes() as i32;
+        let lanes = self.r.pick(&[2usize, 2, 4, 4, 8]);
+        let alike: Vec<usize> = (0..REGIONS).filter(|k| self.tys[*k] == ty).collect();
+        let mut columns: Vec<Vec<Value>> = vec![];
+        for _ in 0..self.r.range(2, 4) {
+            let column = match self.r.below(8) {
+                0 => {
+                    let v = self.val(ty);
+                    vec![v; lanes]
+                }
+                1 => (0..lanes).map(|_| self.constant(ty)).collect(),
+                way => {
+                    let k = self.r.pick(&alike);
+                    let p = self.b.addr(self.ptrs[k], self.i, w as u32, 0);
+                    let off = self.r.pick(&[0i32, 0, 0, 1, 2, -1]);
+                    (0..lanes).map(|n| {
+                        let n = if way == 2 { lanes - 1 - n } else if way == 3 { self.r.below(lanes) } else { n };
+                        self.b.load(ty, p, (off + n as i32) * w)
+                    }).collect()
+                }
+            };
+            columns.push(column);
+        }
+        for _ in 0..self.r.range(1, 5) {
+            let near = |g: &mut Self| columns.len() - 1 - g.r.below(columns.len()).min(g.r.below(columns.len()));
+            let (x, y) = (near(self), near(self));
+            let ops: &[BinOp] = if ty.is_float() { &[BinOp::FAdd, BinOp::FSub, BinOp::FMul, BinOp::FDiv, BinOp::FMin, BinOp::FMax] } else { &[BinOp::Add, BinOp::Sub, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::Mul] };
+            let op = self.r.pick(ops);
+            let root = ty.is_float() && self.r.chance(15);
+            let odd = if self.r.chance(10) { self.r.below(lanes) } else { lanes };
+            let column = (0..lanes).map(|n| {
+                let (mut a, mut b) = (columns[x][n], columns[y][n]);
+                if op.commutative() && self.r.chance(30) {
+                    (a, b) = (b, a);
+                }
+                if root && n != odd {
+                    return self.b.un(UnOp::FSqrt, a);
+                }
+                let op = if n == odd { self.r.pick(ops) } else { op };
+                self.b.bin(op, a, b)
+            }).collect();
+            columns.push(column);
+            if self.r.chance(10) {
+                self.store();
+            }
+        }
+        for _ in 0..self.r.range(1, 2) {
+            let k = columns.len() - 1 - self.r.below(2);
+            let to = if self.r.chance(80) { to } else { self.r.pick(&ks) };
+            if self.tys[to] == ty {
+                let p = self.b.addr(self.ptrs[to], self.i, w as u32, 0);
+                let off = self.r.pick(&[0i32, 0, 0, 1, 4, -2]);
+                (0..lanes).for_each(|n| self.b.store(columns[k][n], p, (off + n as i32) * w));
+            }
+        }
+        let (k, n) = (self.r.below(columns.len()), self.r.below(lanes));
+        self.vals.push((ty, columns[k][n]));
+    }
     fn arith(&mut self) {
         let ty = self.some_ty();
         if ty == Type::B1 {
@@ -604,6 +675,7 @@ impl Kernel<'_> {
             0..=3 => self.load(),
             4 if self.r.chance(60) => self.wide_tree(),
             5 if self.r.chance(50) => self.recur(),
+            6 if self.r.chance(50) => self.side_by_side(),
             4..=8 => self.arith(),
             9 | 10 => self.branch(),
             11 | 12 => self.store(),

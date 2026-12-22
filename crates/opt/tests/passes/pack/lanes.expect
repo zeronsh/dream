@@ -1,0 +1,174 @@
+
+func @two_products(v0: ptr noalias, v1: ptr noalias, v2: ptr) {
+b0:
+  v3 = load.f64x2 v1 + 0 align 8
+  v4 = load.f64x2 v2 + 0 align 8
+  v5 = fmul v3, v4
+  store v5, v0 + 0 align 8
+  ret
+}
+
+func @four_quotients(v0: ptr noalias, v1: ptr noalias, v2: ptr) {
+b0:
+  v3 = load.f64x4 v1 + 0 align 8
+  v4 = load.f64x4 v2 + 0 align 8
+  v5 = fdiv v3, v4
+  store v5, v0 + 0 align 8
+  ret
+}
+
+func @eight_sums(v0: ptr noalias, v1: ptr noalias, v2: ptr) {
+b0:
+  v3 = load.i32x8 v1 + 0 align 4
+  v4 = load.i32x8 v2 + 0 align 4
+  v5 = add v3, v4
+  store v5, v0 + 0 align 4
+  ret
+}
+
+func @either_order(v0: ptr noalias, v1: ptr noalias, v2: ptr) {
+b0:
+  v3 = load.f32x4 v1 + 0 align 4
+  v4 = load.f32x4 v2 + 0 align 4
+  v5 = fadd v3, v4
+  store v5, v0 + 0 align 4
+  ret
+}
+
+func @scaled_by_one_value(v0: ptr noalias, v1: ptr noalias, v2: ptr) {
+b0:
+  v3 = load.f64 v2 + 56 align 8
+  v4 = load.f64x2 v1 + 0 align 8
+  v5 = splat.f64x2 v3
+  v6 = fmul v5, v4
+  v7 = load.f64x2 v0 + 0 align 8
+  v8 = fsub v7, v6
+  store v8, v0 + 0 align 8
+  ret
+}
+
+func @backwards(v0: ptr noalias, v1: ptr noalias, v2: ptr) {
+b0:
+  v3 = load.f64 v2 + 8 align 8
+  v4 = load.f64x2 v1 + 0 align 8
+  v5 = load.f64 v2 + 0 align 8
+  v6 = splat.f64x2 v3
+  v7 = insert v6, v5, 1
+  v8 = fdiv v4, v7
+  store v8, v0 + 0 align 8
+  ret
+}
+
+func @used_as_scalars_too(v0: ptr noalias, v1: ptr noalias, v2: ptr) -> f64 {
+b0:
+  v3 = load.f64x2 v1 + 0 align 8
+  v4 = load.f64x2 v2 + 0 align 8
+  v5 = fmul v3, v4
+  v6 = extract v5, 0
+  v7 = extract v5, 1
+  v8 = fadd v6, v7
+  v9 = fsub v6, v7
+  store v5, v0 + 0 align 8
+  v10 = fdiv v8, v9
+  ret v10
+}
+
+func @roots_of_sums(v0: ptr noalias, v1: ptr noalias, v2: ptr) -> f64 {
+b0:
+  v3 = load.f64 v1 + 0 align 8
+  v4 = load.f64x2 v1 + 8 align 8
+  v5 = load.f64 v1 + 24 align 8
+  v6 = fmul v4, v4
+  v7 = splat.f64x2 v3
+  v8 = insert v7, v5, 1
+  v9 = fmul v8, v8
+  v10 = fadd v9, v6
+  v11 = fsqrt v10
+  v12 = load.f64x2 v2 + 0 align 8
+  v13 = fdiv v12, v11
+  v14 = extract v13, 0
+  v15 = extract v13, 1
+  v16 = fsub v14, v15
+  ret v16
+}
+
+func @one_root_needs_the_other(v0: ptr noalias, v1: ptr noalias, v2: ptr) -> f64 {
+b0:
+  v3 = load.f64 v1 + 0 align 8
+  v4 = load.f64 v1 + 8 align 8
+  v5 = fsqrt v3
+  v6 = fadd v5, v4
+  v7 = fsqrt v6
+  v8 = fdiv v7, v5
+  ret v8
+}
+
+func @two_integers_stay(v0: ptr noalias, v1: ptr noalias, v2: ptr) {
+b0:
+  v3 = load.i64 v1 + 0 align 8
+  v4 = load.i64 v2 + 0 align 8
+  v5 = add v3, v4
+  store v5, v0 + 0 align 8
+  v6 = load.i64 v1 + 8 align 8
+  v7 = load.i64 v2 + 8 align 8
+  v8 = add v6, v7
+  store v8, v0 + 8 align 8
+  ret
+}
+
+func @one_differs(v0: ptr noalias, v1: ptr noalias, v2: ptr) {
+b0:
+  v3 = load.f64 v1 + 0 align 8
+  v4 = load.f64 v2 + 0 align 8
+  v5 = fmul v3, v4
+  store v5, v0 + 0 align 8
+  v6 = load.f64 v1 + 8 align 8
+  v7 = load.f64 v2 + 8 align 8
+  v8 = fsub v6, v7
+  store v8, v0 + 8 align 8
+  ret
+}
+
+func @may_overlap(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.f64 v1 + 0 align 8
+  v4 = load.f64 v2 + 0 align 8
+  v5 = fmul v3, v4
+  store v5, v0 + 0 align 8
+  v6 = load.f64 v1 + 8 align 8
+  v7 = load.f64 v2 + 8 align 8
+  v8 = fmul v6, v7
+  store v8, v0 + 8 align 8
+  ret
+}
+
+func @check_between(v0: ptr noalias, v1: ptr noalias, v2: ptr, v3: b1) {
+b0:
+  v4 = load.f64 v1 + 0 align 8
+  v5 = load.f64 v2 + 0 align 8
+  v6 = fmul v4, v5
+  check.assert v3
+  store v6, v0 + 0 align 8
+  v7 = load.f64 v1 + 8 align 8
+  v8 = load.f64 v2 + 8 align 8
+  v9 = fmul v7, v8
+  check.assert v3
+  store v9, v0 + 8 align 8
+  ret
+}
+
+func @halves_just_written(v0: ptr noalias, v1: ptr noalias, v2: ptr) {
+b0:
+  v3 = load.f64 v1 + 0 align 8
+  store v3, v2 + 0 align 8
+  v4 = load.f64 v1 + 24 align 8
+  store v4, v2 + 8 align 8
+  v5 = load.f64 v2 + 0 align 8
+  v6 = load.f64x2 v1 + 0 align 8
+  v7 = load.f64 v2 + 8 align 8
+  v8 = splat.f64x2 v5
+  v9 = insert v8, v7, 1
+  v10 = fmul v6, v9
+  store v10, v0 + 0 align 8
+  ret
+}

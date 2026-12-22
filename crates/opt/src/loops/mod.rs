@@ -47,6 +47,10 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     let mut c = canon::run(f, k);
     c |= room::run(f, k, m);
     c |= small::run(f, k);
+    if unroll::slanted_nests(f, k) {
+        c = true;
+        licm::run(f, k, m);
+    }
     if bounds::hoist(f, k) {
         c = true;
         licm::run(f, k, m);
