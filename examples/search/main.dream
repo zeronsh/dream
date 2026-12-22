@@ -105,6 +105,17 @@ struct Report {
 }
 
 impl Report {
+    fn show(mut self, line: [u8])
+        needs Alloc
+    {
+        if str.from_utf8(line) is Some(text) {
+            self.text.push_str(text)
+            return
+        }
+        for b in line {
+            if b < 0x80 { self.text.push_byte(b) } else { self.text.push('?') }
+        }
+    }
     fn begin(mut self, data: [u8], at: usize, options: Options)
         needs Alloc
     {
@@ -126,13 +137,13 @@ impl Report {
         match options.show {
             Lines => {
                 self.begin(data, start, options)
-                self.text.bytes.extend(data[start..end])
+                self.show(data[start..end])
                 self.text.push('\n')
             }
             Matches => {
                 for (from, to) in pattern.spans(data[start..end]) {
                     self.begin(data, start, options)
-                    self.text.bytes.extend(data[start + from..start + to])
+                    self.show(data[start + from..start + to])
                     self.text.push('\n')
                 }
             }

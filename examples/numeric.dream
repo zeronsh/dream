@@ -141,7 +141,7 @@ fn multiply_digits(a: str, b: str) -> String
     }
     while out.len > 1 && out.last() == Some(b'0') { out.pop() }
     out.reverse()
-    String { bytes: move out }
+    String.from_utf8(move out) else { panic("digits are text") }
 }
 
 struct Sparse {

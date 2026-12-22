@@ -6,6 +6,7 @@ use std.option.Option
 use std.traits.{Clone, Default, Eq, From, Ord, Ordering}
 use std.vec.Vec
 
+@sealed
 @lang("String")
 pub struct String {
     bytes: Vec<u8>
