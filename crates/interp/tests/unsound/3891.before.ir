@@ -1,0 +1,584 @@
+sig 0 (ptr noalias readonly nonnull ctx align 8) -> i64 fails i32x8, i8
+global $t0 align 16 x7e958c58e0ae53b5f34a230611944586
+global $t1 align 8 writable x5f30d05146eac0e42e4563a1148e8daac605fa71764f0013a2f6834bf497650e
+
+func @f0(v0: ptr noalias readonly nonnull ctx align 8) -> i64 fails i32x8, i8 noinline {
+  slot s0 32 align 8
+  slot s1 128 align 32
+  slot s2 8 align 8
+  slot s3 8 align 8
+b0:
+  v1 = global $t0+0
+  v2 = global $t1+0
+  v3 = slotaddr s0+0
+  v4 = iconst.i64 32
+  v5 = iconst.i8 0
+  memset v3, v5, v4 align 8
+  v6 = slotaddr s1+0
+  v7 = iconst.i64 128
+  v8 = iconst.i8 16
+  memset v6, v8, v7 align 8
+  v9 = slotaddr s2+0
+  v10 = fconst.f64 0xd68c1e9fdcd1090
+  store v10, v9 + 0 align 8
+  v11 = slotaddr s3+0
+  store v2, v11 + 0 align 8
+  v12 = fconst.f64 0x2017a957b7b6933c
+  v13 = fconst.f64 0xc113570f00000000
+  v14 = fmul v12, v13
+  v15 = iconst.i64 2251799813685248
+  v16 = iconst.i64 562949953421312
+  v17, v18 = mulwide.u v15, v16
+  v19 = slotaddr s2+0
+  v20 = load.f64 v19 + 0 align 8
+  v21 = ssubsat v18, v18
+  v22 = vconst.i8x16 x01000000047f8080ff9980ff46107f7f
+  v23 = bitcast.f64x2 v22
+  v24 = iconst.i64 1
+  v25 = cmp.sle v21, v24
+  br v25, b3, b2
+b2:
+  jump b1
+b3:
+  v26 = vconst.i64x4 xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  v27 = bitrev v26
+  v28 = fconst.f64 0x40e5eff400000000
+  v29 = fadd v20, v28
+  v30 = vconst.i32x4 xffffff7fefc000b100000080c55ff4b5
+  v31 = trunc.i16x4 v30
+  jump b1
+b1:
+  v32 = slotaddr s2+0
+  v33 = load.f64 v32 + 0 align 8
+  v34 = vconst.i16x4 x1000020000045989
+  v35 = vconst.i16x4 x0000ffff02000100
+  v36 = vconst.i16x4 xff7fff7fff7fff7f
+  v37 = and v35, v36
+  v38 = vconst.i16x4 x0100010001000100
+  v39 = or v37, v38
+  v40 = sdiv v34, v39
+  v41 = iconst.i32 2
+  v42 = bitrev v41
+  v43 = load.i32 v1 + 4 align 1
+  v44 = iconst.i64 17
+  v45 = zext.i64 v43
+  v46 = iconst.i64 1099511628211
+  v47 = mul v44, v46
+  v48 = xor v47, v45
+  v49 = sext.i64 v42
+  v50 = iconst.i64 1099511628211
+  v51 = mul v48, v50
+  v52 = xor v51, v49
+  v53 = bitcast.i64 v40
+  v54 = iconst.i64 1099511628211
+  v55 = mul v52, v54
+  v56 = xor v55, v53
+  v57 = fconst.f64 0x7ff8000000000000
+  v58 = fcmp.uno v33, v33
+  v59 = select v58, v57, v33
+  v60 = bitcast.i64 v59
+  v61 = iconst.i64 1099511628211
+  v62 = mul v56, v61
+  v63 = xor v62, v60
+  ret v63
+}
+
+func @f1(v0: ptr readonly nonnull align 8, v1: i64, v2: i32x4, v3: ptr nonnull ctx deref 16) -> i64, b1 {
+  slot s0 128 align 8
+  slot s1 16 align 8
+  slot s2 8 align 8
+  alias a0 domain 7
+  alias a1 domain 7
+  alias a2 domain 7
+  alias a3 domain 7
+b0:
+  v4 = global $t1+0
+  v5 = slotaddr s0+0
+  v6 = iconst.i64 128
+  v7 = iconst.i8 44
+  memset v5, v7, v6 align 8
+  v8 = slotaddr s1+0
+  v9 = iconst.i32 0
+  store v9, v8 + 0 align 4
+  v10 = slotaddr s1+0
+  store v1, v10 + 8 align 8
+  v11 = slotaddr s2+0
+  store v4, v11 + 0 align 8
+  v12 = fconst.f64 0xbff0000000000000
+  v13 = fceil v12
+  v14 = shl v1, v1
+  v15 = fconst.f32 0x48fd1d44
+  v16 = fconst.f32 0x7fc00000
+  v17 = fcmp.uno v15, v15
+  v18 = select v17, v16, v15
+  v19 = addr v3 + 0
+  store v18, v19 + 0 align 1 alias a1
+  v20 = iconst.i8 0
+  v21 = abs v20
+  v22 = fptrunc.f32 v13
+  v23 = fconst.f32 0x80000000
+  v24 = fmin v22, v23
+  v25 = splat.f64x2 v13
+  v26 = vconst.f64x2 x0076fd3d597644ea0076fd3d597644ea
+  v27 = vconst.f64x2 x000000000000f87f000000000000f87f
+  v28 = fcmp.uno v26, v26
+  v29 = select v28, v27, v26
+  v30 = fcopysign v25, v29
+  v31 = vconst.i16x16 xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  v32 = vconst.i16x16 x240001000500ffffff7f00010000008000001e00ff7f0600ff7f0080ff7f0080
+  v33 = rotl v31, v32
+  v34 = iconst.i64 0
+  v35, v36 = mulwide.s v34, v14
+  v37 = vconst.f32x8 x0000003ff869a0c8288d26c8000000000000807f0000003f0000005ff85f6d49
+  v38 = splat.f32x8 v24
+  v39 = fcmp.uno v37, v38
+  v40 = addr v5 + 64
+  v41 = iconst.i64 9223372036854775807
+  invoke @f0(v40) ok b1 err b9(v41)
+b9(v43: i32x8, v44: i8, v45: i64):
+  v54 = iconst.i64 6
+  v55 = memcmp v3, v5, v54
+  v56 = iconst.i32 0
+  v57 = cmp.slt v55, v56
+  v58 = fma v24, v22, v24
+  v59 = fmin v13, v13
+  v60 = bitcast.i8 v44
+  v61 = vconst.i32x4 x00000200ffffffffffffffffffffffff
+  jump b8(v61)
+b1(v42: i64):
+  v47 = slotaddr s1+0
+  v48 = load.i64 v47 + 8 align 8
+  v49 = iconst.b1 1
+  v50 = iconst.i64 63
+  v51 = and v36, v50
+  v52 = iconst.i64 4
+  v53 = cmp.ne v51, v52
+  check.shift v53
+  jump b8(v2)
+b8(v46: i32x4):
+  v62 = iconst.i64 0
+  v63 = cmp.slt v36, v62
+  br v63, b5, b3 unlikely
+b3:
+  v69 = or v63, v63
+  v70 = fneg v13
+  v71 = smax v21, v21
+  v72 = sext.i16 v71
+  v73 = select v69, v72, v72
+  v74 = fmul v22, v24
+  v75 = vconst.f32x4 x10bce64800000080000080ff00000000
+  v76 = fceil v75
+  jump b4(v70)
+b5:
+  v65 = vconst.f32x4 x38db21c938db21c938db21c938db21c9
+  v66 = vconst.f32x4 x88bf62c988bf62c988bf62c988bf62c9
+  v67 = splat.f32x4 v24
+  v68 = fma v65, v66, v67
+  jump b4(v13)
+b4(v64: f64):
+  v77 = iconst.b1 0
+  br v77, b6, b7
+b7:
+  v81 = umax v35, v36
+  v82 = iconst.i64 -1
+  v83 = add v82, v14
+  v84 = and v36, v81
+  v85 = iconst.i16 32767
+  v86 = vconst.i32x4 x00080000000800000008000000080000
+  v87 = iconst.i32 52
+  jump b2(v85, v86, v87)
+b2(v78: i16, v79: i32x4, v80: i32):
+  v88 = iconst.i64 17
+  v89 = zext.i64 v80
+  v90 = iconst.i64 1099511628211
+  v91 = mul v88, v90
+  v92 = xor v91, v89
+  v93 = bitcast.i64x2 v79
+  v94 = reduce.xor v93
+  v95 = iconst.i64 1099511628211
+  v96 = mul v92, v95
+  v97 = xor v96, v94
+  v98 = sext.i64 v78
+  v99 = iconst.i64 1099511628211
+  v100 = mul v97, v99
+  v101 = xor v100, v98
+  v102 = fconst.f64 0x7ff8000000000000
+  v103 = fcmp.uno v64, v64
+  v104 = select v103, v102, v64
+  v105 = bitcast.i64 v104
+  v106 = iconst.i64 1099511628211
+  v107 = mul v101, v106
+  v108 = xor v107, v105
+  ret v108, v63
+b6:
+  ret v36, v63
+}
+
+func @f2(v0: ptr nonnull align 16, v1: ptr readonly nonnull deref 16, v2: i64) -> i64, b1 {
+  slot s0 16 align 8
+  slot s1 8 align 8
+b0:
+  v3 = slotaddr s0+0
+  v4 = fconst.f64 0x7ff0000000000000
+  store v4, v3 + 0 align 8
+  v5 = slotaddr s0+0
+  v6 = iconst.i32 2147483647
+  store v6, v5 + 8 align 4
+  v7 = slotaddr s1+0
+  store v1, v7 + 0 align 8
+  v8 = bitcast.f64 v2
+  v9 = iconst.i64 9223372036854775807
+  v10 = andnot v9, v2
+  v11 = iconst.b1 1
+  ret v10, v11
+}
+
+func @f3(v0: ptr nonnull deref 32 align 16, v1: i16) -> f32 {
+  slot s0 128 align 16
+  slot s1 16 align 8
+b0:
+  v2 = slotaddr s0+0
+  v3 = iconst.i64 128
+  v4 = iconst.i8 32
+  memset v2, v4, v3 align 8
+  v5 = slotaddr s1+0
+  store v1, v5 + 0 align 2
+  v6 = slotaddr s1+0
+  v7 = iconst.i16 32767
+  v8 = cmp.ult v1, v7
+  store v8, v6 + 8 align 1
+  v9 = iconst.i64 -1
+  v10 = vconst.i32x4 x01000000010000000100000001000000
+  v11 = addr v0 + 13
+  v12, v13 = call @f1(v2, v9, v10, v11)
+  v14 = iconst.i32 22
+  v15 = trunc.i32 v12
+  v16 = iconst.i32 -2147483648
+  v17 = srem v14, v16
+  v18 = splat.i16x4 v1
+  v19 = umax v18, v18
+  v20 = iconst.i32 -2147483648
+  v21 = umin v17, v20
+  v22 = uitofp.f64 v12
+  v23 = fsub v22, v22
+  v24 = sitofp.f32 v17
+  v25 = fma v24, v24, v24
+  v26 = load.i8x16 v0 + 16 align 16
+  v27 = vconst.i32x4 xffffff7fffffffff0000000200000080
+  v28 = vconst.i32x4 x00100000000000803000000008e59054
+  v29 = sub v27, v28
+  v30 = ctz v1
+  v31 = fconst.f32 0x7fc00000
+  v32 = fcmp.uno v24, v24
+  v33 = select v32, v31, v24
+  v34 = iconst.i64 8
+  v35 = urem v12, v34
+  v36 = iconst.i64 7
+  v37 = cmp.ule v35, v36
+  assume v37
+  v38 = addr v0 + v35 * 4 + 0
+  store v33, v38 + 0 align 4
+  v39 = iconst.i64 -9223372036854775808
+  v40 = iconst.i64 33
+  v41 = lshr v39, v40
+  v42 = lshr v35, v40
+  v43 = ck.ssub v41, v42
+  v44 = slotaddr s1+0
+  v45 = load.i16 v44 + 0 align 2
+  v46 = rotr v21, v21
+  ret v24
+}
+
+func @f4(v0: f32, v1: f64x4, v2: i64) inline {
+  slot s0 32 align 8
+b0:
+  v3 = slotaddr s0+0
+  v4 = iconst.i64 32
+  v5 = iconst.i8 16
+  memset v3, v5, v4 align 8
+  v6 = fptosi.i8 v0
+  v7 = cmp.slt v6, v6
+  v8 = iconst.i16 8
+  v9 = neg v8
+  v10 = iconst.i64 1
+  v11 = and v2, v10
+  v12 = addr v3 + v11 * 8 + 0
+  v13 = load.i16x8 v12 + 0 align 8 volatile deref
+  v14 = vconst.f64x2 x000000000000f87f000000000000f87f
+  v15 = fptoui.i32x2 v14
+  v16 = addr v3 + v11 * 2 + 12
+  v17 = load.i16 v16 + 0 align 1
+  v18 = insert v13, v17, 0
+  ret
+}
+
+func @f5(v0: ptr noalias readonly nonnull ctx align 8) noinline {
+  slot s0 8 align 8
+  slot s1 8 align 8
+b0:
+  v1 = global $t0+0
+  v2 = global $t1+0
+  v3 = slotaddr s0+0
+  v4 = iconst.i16 -1
+  store v4, v3 + 0 align 2
+  v5 = slotaddr s1+0
+  store v0, v5 + 0 align 8
+  v6 = iconst.i64 1
+  v7 = clz v6
+  v8 = iconst.b1 0
+  v9 = iconst.i32 1
+  v10 = iconst.i32 2147483647
+  v11 = select v8, v9, v10
+  v12, v13 = mulwide.s v7, v7
+  v14 = iconst.i32 7
+  v15 = and v11, v14
+  switch v15 [0: b5, 1: b6, 2: b7, 3: b7, 4: b6, 5: b3, else b6]
+b3:
+  v24 = fconst.f64 0xc12aeb0b40000000
+  jump b4(v24)
+b7:
+  v23 = fconst.f64 0x4202a05f20000000
+  jump b4(v23)
+b6:
+  v17 = fconst.f64 0xc12627a140000000
+  jump b4(v17)
+b5:
+  v18 = addr v1 + 0
+  v19 = load.i16x8 v18 + 0 align 16
+  v20 = splat.i32x8 v11
+  v21 = insert v20, v11, 5
+  v22 = fconst.f64 0xd5ae7ca3f6c1ddce
+  jump b4(v22)
+b4(v16: f64):
+  v25, v26 = ovf.umul v11, v11
+  v27 = lshr v12, v13
+  v28 = load.i16 v1 + 4 align 2 deref
+  v29 = iconst.i64 2
+  v30 = umin v13, v29
+  v31 = addr v2 + v30 * 4 + 0
+  store v25, v31 + 20 align 4
+  v32 = iconst.i64 67108864
+  v33, v34 = ovf.ssub v13, v32
+  v35 = splat.i32x2 v25
+  v36 = and v35, v35
+  v37 = addr v2 + v30 * 8 + 0
+  v38 = load.f32x4 v37 + 0 align 8
+  br v34, b2, b1 likely
+b1:
+  v43 = splat.i64x2 v27
+  v44 = umin v43, v43
+  v45 = abs v25
+  v46 = iconst.i8 -128
+  v47 = fptosi.i8 v16
+  v48 = lshr v46, v47
+  v49 = load.i64 v0 + 0 align 1
+  v50 = iconst.i64 -9223372036854775808
+  v51 = xor v50, v30
+  jump b8
+b2:
+  assume v34
+  v39 = splat.i16x4 v28
+  v40 = cmp.ule v39, v39
+  v41 = select v40, v40, v40
+  v42 = not v34
+  jump b8
+b8:
+  ret
+}
+
+func @main(v0: ptr nonnull deref 1024 align 32) -> i64 noinline export {
+  slot s0 16 align 8
+  slot s1 8 align 8
+b0:
+  v1 = load.f64x4 v0 + 0 align 32
+  v2 = load.i64 v0 + 32 align 8
+  v3 = load.i32 v0 + 40 align 4
+  v4 = load.i16 v0 + 44 align 2
+  v5 = load.i32x4 v0 + 48 align 16
+  v6 = load.i16 v0 + 64 align 2
+  v7 = load.i8 v0 + 66 align 1
+  v8 = addr v0 + 256
+  v9 = addr v0 + 320
+  v10 = addr v0 + 448
+  v11 = addr v0 + 704
+  v12 = global $t0+0
+  v13 = slotaddr s0+0
+  store v3, v13 + 0 align 4
+  v14 = slotaddr s0+0
+  store v2, v14 + 8 align 8
+  v15 = slotaddr s1+0
+  store v9, v15 + 0 align 8
+  v16 = vconst.i64x2 x16000000000000000000000000000080
+  v17 = splat.i64x2 v2
+  v18 = smax v16, v17
+  v19 = fconst.f32 0x7f800000
+  v20 = fconst.f32 0x7fc00000
+  v21 = fcmp.uno v19, v19
+  v22 = select v21, v20, v19
+  v23 = bitcast.i32 v22
+  v24 = slotaddr s0+0
+  store v3, v24 + 0 align 4
+  v25 = iconst.b1 1
+  br v25, b16, b18 likely
+b18:
+  v26 = iconst.i64 27
+  v27 = urem v2, v26
+  v28 = addr v8 + v27 * 2 + 8
+  v29 = load.i32 v28 + 0 align 1
+  jump b9
+b9:
+  v30 = iconst.i64 0
+  v31 = cmp.eq v2, v30
+  br v31, b6, b11
+b11:
+  jump b2(v4)
+b6:
+  assume v31
+  v33 = slotaddr s0+0
+  v34 = load.i64 v33 + 8 align 8
+  jump b2(v6)
+b2(v32: i16):
+  v35 = vconst.f64x2 x000000000000f07f000000000000f87f
+  invoke @f0(v10) ok b10(v2, v4) err b7(v35)
+b7(v39: i32x8, v40: i8, v41: f64x2):
+  ret v2
+b10(v36: i64, v37: i64, v38: i16):
+  v43 = sitofp.f32 v23
+  jump b15(v43)
+b15(v42: f32):
+  call @f4(v42, v1, v2)
+  v44 = funcaddr @f0
+  v45 = splat.i8x16 v7
+  v46 = splat.i16x8 v32
+  invoke v44:sig0(v10) ok b12(v45, v46) err b4(v23)
+b4(v50: i32x8, v51: i8, v52: i32) cold:
+  br v31, b14, b17
+b17:
+  v64 = slotaddr s0+0
+  store v23, v64 + 0 align 4
+  jump b8(v2)
+b14:
+  assume v31
+  v63 = load.f64 v10 + 152 align 8
+  jump b8(v2)
+b8(v62: i64):
+  jump b3
+b12(v47: i64, v48: i8x16, v49: i16x8):
+  v53 = fneg v42
+  v54 = cmp.ne v7, v7
+  v55 = fconst.f64 0x4000000000000000
+  v56 = fconst.f64 0x7ff8000000000000
+  v57 = fcmp.uno v55, v55
+  v58 = select v57, v56, v55
+  store v58, v10 + 120 align 8
+  v59 = iconst.i64 9223372036854775807
+  v60 = select v54, v47, v59
+  v61 = fabs v42
+  jump b3
+b3:
+  v65, v66 = call @f2(v11, v12, v2)
+  v67 = splat.i32x8 v23
+  invoke @f0(v8) ok b5(v67, v2) err b1(v32)
+b1(v71: i32x8, v72: i8, v73: i16):
+  jump b13(v66)
+b5(v68: i64, v69: i32x8, v70: i64):
+  jump b13(v66)
+b13(v74: b1):
+  v75 = addr v0 + 16
+  v76 = global $t1+0
+  v77 = iconst.i64 32
+  memcopy v75, v76, v77 align 1
+  v78 = iconst.i64 17
+  v79 = zext.i64 v74
+  v80 = iconst.i64 1099511628211
+  v81 = mul v78, v80
+  v82 = xor v81, v79
+  v83 = bitcast.i64x4 v67
+  v84 = reduce.xor v83
+  v85 = iconst.i64 1099511628211
+  v86 = mul v82, v85
+  v87 = xor v86, v84
+  v88 = sext.i64 v66
+  v89 = iconst.i64 1099511628211
+  v90 = mul v87, v89
+  v91 = xor v90, v88
+  v92 = iconst.i64 1099511628211
+  v93 = mul v91, v92
+  v94 = xor v93, v65
+  v95 = bitcast.i64x2 v46
+  v96 = reduce.xor v95
+  v97 = iconst.i64 1099511628211
+  v98 = mul v94, v97
+  v99 = xor v98, v96
+  v100 = bitcast.i64x2 v45
+  v101 = reduce.xor v100
+  v102 = iconst.i64 1099511628211
+  v103 = mul v99, v102
+  v104 = xor v103, v101
+  v105 = fconst.f32 0x7fc00000
+  v106 = fcmp.uno v42, v42
+  v107 = select v106, v105, v42
+  v108 = bitcast.i32 v107
+  v109 = sext.i64 v108
+  v110 = iconst.i64 1099511628211
+  v111 = mul v104, v110
+  v112 = xor v111, v109
+  v113 = zext.i64 v32
+  v114 = iconst.i64 1099511628211
+  v115 = mul v112, v114
+  v116 = xor v115, v113
+  v117 = sext.i64 v31
+  v118 = iconst.i64 1099511628211
+  v119 = mul v116, v118
+  v120 = xor v119, v117
+  v121 = sext.i64 v23
+  v122 = iconst.i64 1099511628211
+  v123 = mul v120, v122
+  v124 = xor v123, v121
+  v125 = bitcast.i64x2 v18
+  v126 = reduce.xor v125
+  v127 = iconst.i64 1099511628211
+  v128 = mul v124, v127
+  v129 = xor v128, v126
+  v130 = bitcast.i64x2 v17
+  v131 = reduce.xor v130
+  v132 = iconst.i64 1099511628211
+  v133 = mul v129, v132
+  v134 = xor v133, v131
+  v135 = sext.i64 v7
+  v136 = iconst.i64 1099511628211
+  v137 = mul v134, v136
+  v138 = xor v137, v135
+  v139 = sext.i64 v6
+  v140 = iconst.i64 1099511628211
+  v141 = mul v138, v140
+  v142 = xor v141, v139
+  v143 = bitcast.i64x2 v5
+  v144 = reduce.xor v143
+  v145 = iconst.i64 1099511628211
+  v146 = mul v142, v145
+  v147 = xor v146, v144
+  v148 = zext.i64 v4
+  v149 = iconst.i64 1099511628211
+  v150 = mul v147, v149
+  v151 = xor v150, v148
+  v152 = sext.i64 v3
+  v153 = iconst.i64 1099511628211
+  v154 = mul v151, v153
+  v155 = xor v154, v152
+  v156 = iconst.i64 1099511628211
+  v157 = mul v155, v156
+  v158 = xor v157, v2
+  v159 = vconst.f64x4 x000000000000f87f000000000000f87f000000000000f87f000000000000f87f
+  v160 = fcmp.uno v1, v1
+  v161 = select v160, v159, v1
+  v162 = bitcast.i64x4 v161
+  v163 = reduce.xor v162
+  v164 = iconst.i64 1099511628211
+  v165 = mul v158, v164
+  v166 = xor v165, v163
+  store v166, v0 + 0 align 8
+  ret v166
+b16:
+  ret v2
+}

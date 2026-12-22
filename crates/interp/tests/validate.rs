@@ -447,17 +447,19 @@ fn unchanged_functions_are_proven_and_mutants_are_not() {
 
 #[test]
 fn wrong_functions_that_were_once_proven() {
+    let read = |seed: u64, side: &str| module(&std::fs::read_to_string(format!("{}/tests/unsound/{seed}.{side}.ir", env!("CARGO_MANIFEST_DIR"))).unwrap());
+    let mut wrong = 0;
     for seed in [2485, 3891, 11420, 13453, 100435, 103728, 104481, 106953] {
-        let k = Campaign::new(0, 1).case(seed);
-        let mut m = k.module.clone();
-        mutate(seed, &mut m);
-        for (id, f) in k.module.bodies.iter_enumerated() {
-            let (f, g) = (f.as_ref().unwrap(), m.bodies[id].as_ref().unwrap());
-            if prove(&k.module, f, g).is_ok() {
-                test_refinement(&k.module, id, f, g, seed, 60).unwrap_or_else(|e| panic!("seed {seed} {id}: {e}"));
+        let (a, b) = (read(seed, "before"), read(seed, "after"));
+        for (id, f) in a.bodies.iter_enumerated() {
+            let (Some(f), Some(g)) = (f.as_ref(), b.bodies[id].as_ref()) else { continue };
+            if let Err(e) = test_refinement(&a, id, f, g, seed, 60) {
+                wrong += 1;
+                assert!(prove(&a, f, g).is_err(), "seed {seed} {id}: {e}");
             }
         }
     }
+    assert!(wrong >= 8, "{wrong}");
 }
 
 #[test]
