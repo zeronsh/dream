@@ -28,7 +28,7 @@ fn unsigned(ty: &Ty, x: i128) -> u64 {
 }
 
 fn trimmed(s: &str) -> &str {
-    s.trim_matches([' ', '\t', '\n', '\r'])
+    s.trim_matches([' ', '\t', '\n', '\u{b}', '\u{c}', '\r'])
 }
 
 pub fn run(f: Std, v: &mut Vec<Value>, first: &Ty, ty: &Ty) -> Result<Value, TrapCode> {
