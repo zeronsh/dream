@@ -1,0 +1,24 @@
+enum Disk {
+    Full
+    Lost
+}
+
+enum Queue {
+    Full
+}
+
+fn store(size: usize)
+    fails Disk, Queue
+{
+    if size > 10 { fail Disk.Full }
+    if size > 5 { fail Queue.Full }
+    if size == 0 { fail Lost }
+}
+
+fn main() {
+    match try store(7) {
+        Ok(_) => {}
+        Err(Full) => {}
+        Err(_) => {}
+    }
+}

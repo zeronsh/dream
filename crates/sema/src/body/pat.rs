@@ -483,6 +483,11 @@ impl<'a> Fcx<'a> {
             return self.mkp(PatKind::Error, t, span);
         }
         if let Some(e) = self.variant_among(set, last.sym) {
+            let all: Vec<String> = set.iter().filter(|t| self.variant_named(**t, last.sym).is_some()).map(|t| format!("`{}.{}`", self.show(*t), last.sym)).collect();
+            if all.len() > 1 {
+                self.diags.push(Diag::error("E0248", last.span, format!("`{}` could mean {}", last.sym, all.join(" or "))).note("write the one you mean, with its type; `A.X | B.X` matches both"));
+                return self.mkp(PatKind::Error, t, span);
+            }
             let inner = self.pattern(p, e, by);
             return case(self, e, inner);
         }
