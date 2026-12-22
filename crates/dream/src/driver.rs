@@ -1,8 +1,8 @@
 use crate::cli::{Cache, Command, Emit, Options};
 use crate::modules::{FileState, Loaded, Loader, Stamp};
 use crate::timing::Timings;
+use crate::{EXIT_FAILURE, bench, diagnostics, fingerprint, format, generate, process};
 use dream_base::SourceMap;
-use crate::{EXIT_FAILURE, bench, diagnostics, fingerprint, generate, process};
 use dream_store::Store;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -54,7 +54,7 @@ impl Project {
 pub fn run(o: &Options) -> Result<ExitCode, String> {
     match o.command {
         Command::Clean => clean(o),
-        Command::Fmt => Err("the formatter is not part of this compiler yet".into()),
+        Command::Fmt => format::run(o),
         _ => compile(o),
     }
 }

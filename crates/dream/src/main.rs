@@ -4,6 +4,7 @@ mod cli;
 mod diagnostics;
 mod driver;
 mod fingerprint;
+mod format;
 mod generate;
 mod interpret;
 mod ir_command;

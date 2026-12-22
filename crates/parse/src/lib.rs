@@ -447,7 +447,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn continues_line(k: TokenKind) -> bool {
+pub fn continues_line(k: TokenKind) -> bool {
     match k {
         Dot | Question | KwElse | KwCatch | KwIs | KwImplies | KwAs | Comma => true,
         Pipe | Minus => false,

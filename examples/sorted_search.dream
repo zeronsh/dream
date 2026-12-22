@@ -31,9 +31,9 @@ fn search<T: Ord>(xs: [T], key: T) -> Option<usize>
     {
         let mid = lo + (hi - lo) / 2
         match xs[mid].cmp(key) {
-            Less    => lo = mid + 1
+            Less => lo = mid + 1
             Greater => hi = mid
-            Equal   => return Some(mid)
+            Equal => return Some(mid)
         }
     }
     None

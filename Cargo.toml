@@ -11,6 +11,7 @@ publish = false
 dream-base = { path = "crates/base" }
 dream-ast = { path = "crates/ast" }
 dream-parse = { path = "crates/parse" }
+dream-fmt = { path = "crates/fmt" }
 dream-expand = { path = "crates/expand" }
 dream-thir = { path = "crates/thir" }
 dream-sema = { path = "crates/sema" }

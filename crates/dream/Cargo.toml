@@ -8,6 +8,7 @@ dream-base.workspace = true
 dream-ast.workspace = true
 dream-parse.workspace = true
 dream-expand.workspace = true
+dream-fmt.workspace = true
 dream-thir.workspace = true
 dream-sema.workspace = true
 dream-borrow.workspace = true
