@@ -1,5 +1,4 @@
 use std.json.Json
-use std.os.{Fs, IoError}
 
 @derive(Eq, Json)
 struct Stats {

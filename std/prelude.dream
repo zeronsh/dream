@@ -13,7 +13,7 @@ pub use std.math
 pub use std.mem.{replace, swap, take}
 pub use std.num.{Float, Int, Num}
 pub use std.option.Option
-pub use std.os.{Clock, Env, Fs, In, Proc}
+pub use std.os.{Clock, Env, Fs, In, IoError, Proc}
 pub use std.option.Option.{None, Some}
 pub use std.prim
 pub use std.ptr
