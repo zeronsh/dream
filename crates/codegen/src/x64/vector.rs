@@ -299,8 +299,29 @@ impl Isel<'_, X64> {
                 continue;
             }
             let y = self.part(b, k);
+            if sb == 4 && matches!(o, BinOp::SMulHi | BinOp::UMulHi) {
+                let signed = o == BinOp::SMulHi;
+                match (self.splat_const(a), self.splat_const(b)) {
+                    (_, Some(_)) => self.high_words(signed, w, d, x, [y, y]),
+                    (Some(_), _) => self.high_words(signed, w, d, y, [x, x]),
+                    _ => self.lanes(o, sb, w, d, x, y),
+                }
+                continue;
+            }
             self.lanes(o, sb, w, d, x, y);
         }
+    }
+    fn high_words(&mut self, signed: bool, w: u8, d: VReg, x: VReg, y: [VReg; 2]) {
+        let op = if signed { vop::VPMULDQ } else { vop::VPMULUDQ };
+        let t: [VReg; 4] = std::array::from_fn(|_| self.vec(w));
+        self.v3(op, w, t[0], x, y[0]);
+        self.vshift(VShift::Qrl, w, t[1], x, 32);
+        self.v3(op, w, t[2], t[1], y[1]);
+        self.vshift(VShift::Qrl, w, t[3], t[0], 32);
+        if self.wide {
+            return self.blend_const(4, w, d, t[3], t[2], 0xaaaa & (1 << (w / 4)) - 1);
+        }
+        self.v3i(vop::VPBLENDD, w, d, t[3], t[2], 0xaa);
     }
     fn low_halves(&self, v: Value) -> Value {
         match self.def(v) {
@@ -431,17 +452,9 @@ impl Isel<'_, X64> {
                 self.v3(vop::VPADDQ, w, d, t[0], t[6]);
             }
             (BinOp::SMulHi | BinOp::UMulHi, 4) => {
-                let op = if o == BinOp::SMulHi { vop::VPMULDQ } else { vop::VPMULUDQ };
-                let t: [VReg; 5] = std::array::from_fn(|_| self.vec(w));
-                self.v3(op, w, t[0], x, y);
-                self.vshift(VShift::Qrl, w, t[1], x, 32);
-                self.vshift(VShift::Qrl, w, t[2], y, 32);
-                self.v3(op, w, t[3], t[1], t[2]);
-                self.vshift(VShift::Qrl, w, t[4], t[0], 32);
-                if self.wide {
-                    return self.blend_const(4, w, d, t[4], t[3], 0xaaaa & (1 << (w / 4)) - 1);
-                }
-                self.v3i(vop::VPBLENDD, w, d, t[4], t[3], 0xaa);
+                let odd = self.vec(w);
+                self.vshift(VShift::Qrl, w, odd, y, 32);
+                self.high_words(o == BinOp::SMulHi, w, d, x, [y, odd]);
             }
             _ => panic!("vector {o} on {}-byte lanes must be expanded", sb),
         }
