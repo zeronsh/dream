@@ -1,0 +1,96 @@
+struct Bus { hooks: Vec<move fn() -> usize> }
+impl Bus {
+    fn add(mut self, move f: move fn() -> usize)
+        needs Alloc
+    {
+        self.hooks.push(move f)
+    }
+    fn first(mut self, move f: move fn() -> usize) {
+        self.hooks[0] = move f
+    }
+    fn run(self) -> usize {
+        var n = 0
+        for h in self.hooks { n += h() }
+        n
+    }
+}
+trait Holder { fn keep(mut self, move f: move fn() -> usize) needs Alloc }
+impl Holder for Bus {
+    fn keep(mut self, move f: move fn() -> usize)
+        needs Alloc
+    {
+        self.add(move f)
+    }
+}
+fn give<T: Holder>(mut h: T, move f: move fn() -> usize)
+    needs Alloc
+{
+    h.keep(move f)
+}
+fn set(mut xs: [move fn() -> usize], move f: move fn() -> usize) {
+    xs[0] = move f
+}
+fn ends_first() -> usize
+    needs Alloc
+{
+    var b = Bus { hooks: [] }
+    {
+        let s = "x{1}y".to_string()
+        let v: str = s
+        b.add(move || v.len)
+    }
+    b.run()
+}
+fn changes(n: i64) -> usize
+    needs Alloc
+{
+    var b = Bus { hooks: [] }
+    var s = "x{n}y".to_string()
+    let v: str = s
+    b.add(move || v.len)
+    s.push_str("abc")
+    b.run()
+}
+fn through_a_trait(n: i64) -> usize
+    needs Alloc
+{
+    var b = Bus { hooks: [] }
+    var s = "x{n}y".to_string()
+    let v: str = s
+    give(mut b, move || v.len)
+    s.push_str("abc")
+    b.run()
+}
+fn into_a_slice(n: i64) -> usize
+    needs Alloc
+{
+    var b = Bus { hooks: [move || 1] }
+    var s = "x{n}y".to_string()
+    let v: str = s
+    set(mut b.hooks, move || v.len)
+    s.push_str("abc")
+    b.run()
+}
+fn from_an_arena() -> usize
+    needs Alloc
+{
+    var b = Bus { hooks: [move || 1] }
+    {
+        provide Alloc = Arena.new(4096)
+        let k = 5usize
+        b.first(move || k)
+    }
+    b.run()
+}
+fn of_the_caller(mut b: Bus, name: str)
+    needs Alloc
+{
+    b.add(move || name.len)
+}
+fn main()
+    needs Out, Alloc
+{
+    var b = Bus { hooks: [] }
+    of_the_caller(mut b, "a")
+    Out.println("{ends_first()} {changes(1)} {through_a_trait(1)} {into_a_slice(1)} {from_an_arena()}")
+}

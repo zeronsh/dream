@@ -492,6 +492,8 @@ impl Builder<'_> {
         let mut shares = |t: Ty| self.props.of(self.p, t) & props::RAW != 0;
         let (error_shares, result_shares) = (sig.fails.iter().any(|t| shares(*t)), shares(sig.ret));
         let error = sink(&failed, None, if failed.explicit & VIEWS != 0 { self.unable(sig, generics, Ty::error_set(sig.fails)) } else { [0; 3] }, error_shares);
+        let is_kept = |t: Ty| holds_callback(self.p, t, false) || callback_type(t, generics).is_some_and(|ft| ft.kind == FnKind::Owned);
+        let callbacks_given = (0..n).filter(|i| sig.params[*i].0 == Mode::Move && is_kept(sig.params[*i].1)).fold(0, |a, i| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP));
         let mut params: Vec<Sink> = Vec::with_capacity(n);
         for (i, (mode, t)) in sig.params.iter().enumerate() {
             params.push(match (mode, t.kind()) {
@@ -518,6 +520,14 @@ impl Builder<'_> {
                 }
                 _ => [0; 3],
             });
+        }
+        if callbacks_given != 0 {
+            for (i, (_, t)) in sig.params.iter().enumerate().filter(|(_, q)| q.0 == Mode::Mut) {
+                if holds_callback(self.p, *t, true) {
+                    let from = callbacks_given & !(source(i, OWNED) | source(i, TOP) | source(i, DEEP)) | sig.ambient;
+                    params[i] = [params[i][OWNED] | from & ALL_OWNED, params[i][TOP] | from, params[i][DEEP] | from];
+                }
+            }
         }
         if let Some(kept) = sig.handler {
             let given = (1..n).filter(|i| sig.params[*i].0 == Mode::Move && self.props.of(self.p, sig.params[*i].1) & props::SLOTS != 0).fold(0, |a, i| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP));
@@ -627,6 +637,24 @@ fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, ambient:
         r[OWNED] |= r[TOP];
     }
     if need.ambient { r.map(|s| s | ambient) } else { r }
+}
+
+fn holds_callback(p: &Program, t: Ty, open: bool) -> bool {
+    fn walk(p: &Program, t: Ty, open: bool, seen: &mut Vec<Ty>) -> bool {
+        match t.kind() {
+            TyKind::Fn(ft) => ft.kind == FnKind::Owned,
+            TyKind::Param(..) | TyKind::Assoc { .. } => open,
+            TyKind::Ptr(x) | TyKind::Slice(x) => walk(p, x, open, seen),
+            _ if seen.contains(&t) => false,
+            _ => {
+                seen.push(t);
+                let mut found = false;
+                parts(p, t, &mut |x| found = found || walk(p, x, open, seen));
+                found
+            }
+        }
+    }
+    walk(p, t, open, &mut vec![])
 }
 
 pub fn has_view(t: Ty) -> bool {

@@ -1,0 +1,70 @@
+error[E0502]: `b` points into memory that no longer exists
+  --> tests/fail/kept_callback_outlives_what_it_captured.dream:42:5
+   |
+39 |         let v: str = s
+   |                      - `b` points into `s` since here
+40 |         b.add(move || v.len)
+   |         -------------------- `s` ends with this block
+41 |     }
+42 |     b.run()
+   |     ^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `b` points into something that has changed
+  --> tests/fail/kept_callback_outlives_what_it_captured.dream:52:5
+   |
+49 |     let v: str = s
+   |                  - `b` points into `s` since here
+50 |     b.add(move || v.len)
+51 |     s.push_str("abc")
+   |     - `push_str` may change `s` here
+52 |     b.run()
+   |     ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `b` points into something that has changed
+  --> tests/fail/kept_callback_outlives_what_it_captured.dream:62:5
+   |
+59 |     let v: str = s
+   |                  - `b` points into `s` since here
+60 |     give(mut b, move || v.len)
+61 |     s.push_str("abc")
+   |     - `push_str` may change `s` here
+62 |     b.run()
+   |     ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `b` points into something that has changed
+  --> tests/fail/kept_callback_outlives_what_it_captured.dream:72:5
+   |
+69 |     let v: str = s
+   |                  - `b` points into `s` since here
+70 |     set(mut b.hooks, move || v.len)
+71 |     s.push_str("abc")
+   |     - `push_str` may change `s` here
+72 |     b.run()
+   |     ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `b` points into memory that no longer exists
+  --> tests/fail/kept_callback_outlives_what_it_captured.dream:83:5
+   |
+79 |         provide Alloc = Arena.new(4096)
+   |                         --------------- the memory belongs to this `provide` block
+80 |         let k = 5usize
+81 |         b.first(move || k)
+   |         ------------------ `the block's memory` ends with this block
+82 |     }
+83 |     b.run()
+   |     ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0505]: this stores a view from `name` in `b`, which the caller keeps
+  --> tests/fail/kept_callback_outlives_what_it_captured.dream:88:5
+   |
+88 |     b.add(move || name.len)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+6 errors; `dream explain E0502` tells more

@@ -1,0 +1,53 @@
+struct Bus { hooks: Vec<move fn(i64) -> i64> }
+impl Bus {
+    fn add(mut self, move f: move fn(i64) -> i64)
+        needs Alloc
+    {
+        self.hooks.push(move f)
+    }
+    fn first(mut self, move f: move fn(i64) -> i64) { self.hooks[0] = move f }
+    fn run(self, x: i64) -> i64 {
+        var s = 0
+        for h in self.hooks { s += h(x) }
+        s
+    }
+}
+struct Named { name: str, run: move fn(i64) -> i64 }
+struct List { all: Vec<Named> }
+impl List {
+    fn put(mut self, move n: Named)
+        needs Alloc
+    { self.all.push(move n) }
+}
+trait Holder { fn keep(mut self, move f: move fn(i64) -> i64) needs Alloc }
+impl Holder for Bus {
+    fn keep(mut self, move f: move fn(i64) -> i64)
+        needs Alloc
+    { self.add(move f) }
+}
+fn give<T: Holder>(mut h: T, move f: move fn(i64) -> i64)
+    needs Alloc
+{ h.keep(move f) }
+fn fill(mut b: Bus, words: [str])
+    needs Alloc
+{
+    b.add(move |x| x + 1)
+    let n = words.len as i64
+    give(mut b, move |x| x * n)
+}
+fn main()
+    needs Out, Alloc
+{
+    let word = "ab{1 + 1}"
+    var b = Bus { hooks: [] }
+    let k = 10
+    b.add(move |x| x + k)
+    b.add(move |x| x * word.len as i64)
+    fill(mut b, ["a", "b"])
+    Out.println("{b.run(2)}")
+    b.first(move |x| x)
+    Out.println("{b.run(2)}")
+    var l = List { all: [] }
+    l.put(Named { name: "n", run: move |x| x - 1 })
+    for n in l.all { Out.println("{n.name} {(n.run)(3)}") }
+}
