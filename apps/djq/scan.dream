@@ -1,0 +1,687 @@
+use number.parse_number
+use std.simd.scan
+use strict.{decode_text, is_blank}
+use value.{FALSE, Heap, NULL, TAG_RAW, TAG_WINDOW, TRUE}
+
+pub const NOTHING: u32 = 0
+pub const OPAQUE: u32 = 1
+pub const FULL: u32 = 2
+pub const OMIT: u32 = 0xffff_ffff
+const NONE: u32 = 0xffff_ffff
+const ANONYMOUS: u32 = 0xffff_fffe
+const DEEPEST: u32 = 400
+const MOST_MEMBERS: usize = 2048
+const NAMES: usize = 1 << 16
+const WIDE: usize = 32
+const TRIED: u32 = 8
+
+pub struct Demand {
+    rest: u32 = OMIT
+    each: u32 = OMIT
+    fields: Vec<(u64, u32)> = []
+}
+
+pub enum Miss {
+    Odd
+    Short
+}
+
+struct Member {
+    mask: u32
+    len: u32
+    key: u64
+    want: u32
+    next: u32 = NONE
+    sibling: u32 = NONE
+    inner: u32 = NONE
+    before: u32 = NONE
+    is_tight: bool = true
+    is_neat: bool = true
+    is_rough: bool = false
+}
+
+struct Met {
+    member: u32
+    at: usize
+}
+
+pub struct Scanner {
+    demands: Vec<Demand> = []
+    root: u32 = FULL
+    texts_only: bool = false
+    refers: bool = false
+    members: Vec<Member> = []
+    heads: Vec<u8> = []
+    pending: Vec<u64> = []
+    is_tight: bool = true
+    is_neat: bool = true
+    depth: u32 = 0
+    key: u64 = 0
+    want: u32 = 0
+    names_from: usize = 0
+    names_used: usize = 0
+}
+
+@inline
+fn byte_at(b: [u8], at: usize) -> u8
+    fails Miss
+{
+    if at >= b.len { fail Short }
+    b[at]
+}
+
+fn past_blanks(b: [u8], from: usize) -> usize
+    fails Miss
+{
+    var at = from
+    while at < b.len {
+        if !is_blank(b[at]) { return at }
+        at += 1
+    }
+    fail Short
+}
+
+@inline
+fn run_of_digits(b: [u8], from: usize) -> usize {
+    var at = from
+    while at < b.len && b[at].is_digit() { at += 1 }
+    at
+}
+
+@inline
+fn nibble(b: u8) -> u32 { (b as char).digit(16) else { 99 } }
+
+fn is_plain_zero(t: [u8]) -> bool {
+    let from = (t.len > 0 && t[0] == b'-') as usize
+    t[from..].starts_with(b"0.000000")
+}
+
+impl Scanner {
+    pub fn prepare(mut self, mut h: Heap)
+        needs Alloc
+    {
+        while self.demands.len < 3 { self.demands.push(Demand { rest: self.demands.len as u32, each: self.demands.len as u32 }) }
+        self.names_from = h.text.len
+        h.text.resize(h.text.len + NAMES, 0)
+        self.members.push(Member { mask: 0, len: 0, key: 0, want: self.root })
+        self.members.push(Member { mask: 0, len: 0, key: 0, want: FULL })
+        self.heads.resize(2 * WIDE, 0)
+    }
+
+    pub fn next(mut self, b: [u8], from: usize, mut h: Heap, is_whole: bool) -> (u64, usize)
+        needs Alloc
+        fails Miss
+    {
+        self.depth = 0
+        self.pending.clear()
+        let at = if from < b.len && b[from] > 32 { from } else { past_blanks(b, from)? }
+        let first = b[at]
+        let (v, end) = self.made(b, at, is_whole as u32, if is_whole { FULL } else { self.root }, mut h)?
+        if first == b'\{' || first == b'[' {
+            return if end < b.len && b[end] == b'\n' { (v, end + 1) } else { (v, end) }
+        }
+        if !is_blank(byte_at(b, end)?) { fail Odd }
+        (v, end + 1)
+    }
+
+    @inline
+    fn made(mut self, b: [u8], at: usize, m: u32, want: u32, mut h: Heap) -> (u64, usize)
+        needs Alloc
+        fails Miss
+    {
+        if want == NOTHING { return (NULL, self.skip(b, at, m, NOTHING, mut h)?) }
+        if want == OPAQUE { return self.raw(b, at, m, mut h)? }
+        self.built(b, at, m, want, mut h)?
+    }
+
+    fn raw(mut self, b: [u8], at: usize, m: u32, mut h: Heap) -> (u64, usize)
+        needs Alloc
+        fails Miss
+    {
+        let first = byte_at(b, at)?
+        if first == b't' || first == b'f' || first == b'n' || (first == b'"' && self.texts_only) || self.members[m as usize].is_rough {
+            return self.built(b, at, m, FULL, mut h)?
+        }
+        let (tight, neat) = (self.is_tight, self.is_neat)
+        self.is_tight = true
+        self.is_neat = true
+        let end = self.skip(b, at, m, OPAQUE, mut h)?
+        if !self.is_tight { h.is_spaced = true }
+        let is_good = self.is_neat
+        self.is_tight = tight
+        self.is_neat = neat
+        if !is_good {
+            self.members[m as usize].is_rough = true
+            return self.built(b, at, m, FULL, mut h)?
+        }
+        self.refers = true
+        (h.span(TAG_RAW, at, end - at), end)
+    }
+
+    fn built(mut self, b: [u8], at: usize, m: u32, want: u32, mut h: Heap) -> (u64, usize)
+        needs Alloc
+        fails Miss
+    {
+        match byte_at(b, at)? {
+            b'"' => self.text(b, at, mut h)?
+            b'\{' => self.object(b, at, self.opener(m, want), want, mut h)?
+            b'[' => self.array(b, at, m, want, mut h)?
+            b't' => (TRUE, word(b, at, b"true")?)
+            b'f' => (FALSE, word(b, at, b"false")?)
+            b'n' => (NULL, word(b, at, b"null")?)
+            _ => self.number(b, at, mut h)?
+        }
+    }
+
+    @inline
+    fn opener(mut self, m: u32, want: u32) -> u32
+        needs Alloc
+    {
+        let first = self.members[m as usize].inner
+        if first != NONE && self.members[first as usize].want == want { return first }
+        self.new_opener(m, want)
+    }
+    @noinline
+    fn new_opener(mut self, m: u32, want: u32) -> u32
+        needs Alloc
+    {
+        var at = self.members[m as usize].inner
+        while at != NONE {
+            if self.members[at as usize].want == want { return at }
+            at = self.members[at as usize].sibling
+        }
+        let made = self.members.len as u32
+        self.members.push(Member { mask: 0, len: 0, key: 0, want, sibling: self.members[m as usize].inner })
+        self.heads.resize(self.heads.len + WIDE, 0)
+        self.members[m as usize].inner = made
+        made
+    }
+
+    @inline
+    fn is_at(self, b: [u8], at: usize, m: u32) -> bool {
+        if m as usize >= self.members.len || b.len < WIDE || at > b.len - WIDE { return false }
+        let from = m as usize * WIDE
+        if self.heads.len < WIDE || from > self.heads.len - WIDE { return false }
+        let here: Simd<u8, 32> = Simd.load(b[at..at + WIDE])
+        let wanted: Simd<u8, 32> = Simd.load(self.heads[from..from + WIDE])
+        here.lanes_eq(wanted).mask() | self.members[m as usize].mask == 0xffff_ffff
+    }
+
+    @inline
+    fn meet(mut self, b: [u8], at: usize, m: u32, want: u32, mut h: Heap) -> Met
+        needs Alloc
+        fails Miss
+    {
+        let next = self.members[m as usize].next
+        if self.is_at(b, at, next) { return Met { member: next, at: at + self.members[next as usize].len as usize } }
+        self.meet_other(b, at, m, want, mut h)?
+    }
+
+    @noinline
+    fn meet_other(mut self, b: [u8], from: usize, m: u32, want: u32, mut h: Heap) -> Met
+        needs Alloc
+        fails Miss
+    {
+        let is_first = b[from] == b'\{'
+        if !is_first && b[from] == b'\}' { return Met { member: NONE, at: from + 1 } }
+        var last = self.members[m as usize].next
+        var tries = 0u32
+        while last != NONE && tries < TRIED {
+            let at = self.members[last as usize].sibling
+            if self.is_at(b, from, at) {
+                self.members[last as usize].sibling = self.members[at as usize].sibling
+                self.members[at as usize].sibling = self.members[m as usize].next
+                self.members[m as usize].next = at
+                return Met { member: at, at: from + self.members[at as usize].len as usize }
+            }
+            last = at
+            tries += 1
+        }
+        var at = past_blanks(b, from)?
+        if !is_first && b[at] == b'\}' {
+            self.is_tight = false
+            return Met { member: NONE, at: at + 1 }
+        }
+        if b[at] != (if is_first { b'\{' } else { b',' }) { fail Odd }
+        at = past_blanks(b, at + 1)?
+        if is_first && b[at] == b'\}' {
+            if at > from + 1 { self.is_tight = false }
+            return Met { member: NONE, at: at + 1 }
+        }
+        if b[at] != b'"' { fail Odd }
+        let start = at
+        let neat = self.is_neat
+        self.is_neat = true
+        let end = self.skip_text(b, at)?
+        let is_neat = self.is_neat
+        self.is_neat = neat && is_neat
+        let mark = h.text.len
+        decode_text(b[start + 1..end - 1], mut h.text) catch { _ => fail Odd }
+        at = past_blanks(b, end)?
+        if b[at] != b':' { fail Odd }
+        at = past_blanks(b, at + 1)?
+        let is_tight = at == from + 1 + (end - start) + 1
+        if !is_tight { self.is_tight = false }
+        let made = self.learn(b[from..at], m, want, mark, mut h)
+        if made != NONE {
+            self.members[made as usize].is_tight = is_tight
+            self.members[made as usize].is_neat = is_neat
+            h.text.truncate(mark)
+            return Met { member: made, at }
+        }
+        self.is_neat = false
+        self.key = h.text_value(mark)
+        self.want = self.wanted(want, self.key, h)
+        Met { member: ANONYMOUS, at }
+    }
+
+    fn wanted(self, want: u32, key: u64, h: Heap) -> u32 {
+        let d = self.demands[want as usize]
+        for f in d.fields {
+            if h.same_text(f.0, key) { return f.1 }
+        }
+        d.rest
+    }
+
+    fn learn(mut self, segment: [u8], m: u32, want: u32, mark: usize, mut h: Heap) -> u32
+        needs Alloc
+    {
+        if segment.len > WIDE || self.members.len >= MOST_MEMBERS { return NONE }
+        let n = h.text.len - mark
+        var key = 0u64
+        for d in self.demands {
+            for f in d.fields {
+                if h.bytes(f.0) == h.text[mark..] { key = f.0 }
+            }
+        }
+        if key == 0 {
+            for x in self.members {
+                if x.key != 0 && h.bytes(x.key) == h.text[mark..] {
+                    key = x.key
+                    break
+                }
+            }
+        }
+        if key == 0 {
+            if self.names_used + n > NAMES { return NONE }
+            let to = self.names_from + self.names_used
+            for i in 0..n { h.text[to + i] = h.text[mark + i] }
+            key = h.name(to, n)
+            self.names_used += n
+        }
+        var at = m
+        while at != NONE {
+            if self.members[at as usize].key == key { return NONE }
+            at = self.members[at as usize].before
+        }
+        let made = self.members.len as u32
+        let mask = if segment.len == WIDE { 0u32 } else { 0xffff_ffffu32 << segment.len as u32 }
+        self.members.push(Member {
+            mask, len: segment.len as u32, key, want: self.wanted(want, key, h), sibling: self.members[m as usize].next, before: m
+        })
+        self.members[m as usize].next = made
+        self.heads.extend(segment)
+        self.heads.resize(self.members.len * WIDE, 0)
+        made
+    }
+
+    fn object(mut self, b: [u8], from: usize, opener: u32, want: u32, mut h: Heap) -> (u64, usize)
+        needs Alloc
+        fails Miss
+    {
+        self.depth += 1
+        if self.depth > DEEPEST { fail Odd }
+        let start = self.pending.len
+        var is_known = true
+        var at = from
+        var m = opener
+        loop {
+            let met = self.meet(b, at, m, want, mut h)?
+            at = met.at
+            if met.member == NONE { break }
+            var (key, wanted, inner) = (self.key, self.want, 0u32)
+            if met.member == ANONYMOUS {
+                is_known = false
+                inner = opener
+            } else {
+                m = met.member
+                inner = m
+                key = self.members[m as usize].key
+                wanted = self.members[m as usize].want
+            }
+            if wanted == OMIT {
+                at = self.skip(b, at, inner, NOTHING, mut h)?
+            } else {
+                let (v, end) = self.made(b, at, inner, wanted, mut h)?
+                self.pending.push(key)
+                self.pending.push(v)
+                at = end
+            }
+            if at >= b.len { fail Short }
+        }
+        self.depth -= 1
+        let made = if is_known {
+            h.object_of(self.pending[start..])
+        } else {
+            var o = h.new_object(self.pending.len - start >> 1)
+            var i = start
+            while i < self.pending.len {
+                o = h.set(o, self.pending[i], self.pending[i + 1])
+                i += 2
+            }
+            o
+        }
+        self.pending.truncate(start)
+        (made, at)
+    }
+
+    fn array(mut self, b: [u8], from: usize, m: u32, want: u32, mut h: Heap) -> (u64, usize)
+        needs Alloc
+        fails Miss
+    {
+        self.depth += 1
+        if self.depth > DEEPEST { fail Odd }
+        let each = self.demands[want as usize].each
+        let start = self.pending.len
+        var at = past_blanks(b, from + 1)?
+        if b[at] == b']' {
+            self.depth -= 1
+            return (h.array_of([]), at + 1)
+        }
+        loop {
+            if each == OMIT {
+                at = self.skip(b, at, m, NOTHING, mut h)?
+            } else {
+                let (v, end) = self.made(b, at, m, each, mut h)?
+                self.pending.push(v)
+                at = end
+            }
+            var c = byte_at(b, at)?
+            if c <= 32 {
+                at = past_blanks(b, at)?
+                c = b[at]
+            }
+            at += 1
+            if c == b']' { break }
+            if c != b',' { fail Odd }
+            if byte_at(b, at)? <= 32 { at = past_blanks(b, at)? }
+        }
+        self.depth -= 1
+        let made = h.array_of(self.pending[start..])
+        self.pending.truncate(start)
+        (made, at)
+    }
+
+    fn text(mut self, b: [u8], from: usize, mut h: Heap) -> (u64, usize)
+        needs Alloc
+        fails Miss
+    {
+        let start = from + 1
+        if start <= b.len && b.len - start >= WIDE {
+            let v: Simd<u8, 32> = Simd.load(b[start..start + WIDE])
+            let quotes = v.lanes_eq(Simd.splat(b'"'))
+            let odd = v.lanes_eq(Simd.splat(b'\\')) | v.max(Simd.splat(0x80)).lanes_eq(v)
+            let hits = (quotes | odd).mask()
+            if hits != 0 {
+                let n = hits.trailing_zeros()
+                if quotes.mask() >> n & 1 == 1 {
+                    self.refers = true
+                    return (TAG_WINDOW << 48 | start as u64 << 12 | n as u64, start + n as usize + 1)
+                }
+            }
+        }
+        self.text_beyond(b, start, mut h)?
+    }
+
+    @noinline
+    fn text_beyond(mut self, b: [u8], start: usize, mut h: Heap) -> (u64, usize)
+        needs Alloc
+        fails Miss
+    {
+        var at = start
+        var has_escape = false
+        loop {
+            at = stop_of(b, at)
+            if at >= b.len { fail Short }
+            if b[at] == b'"' { break }
+            has_escape = true
+            at = escape_end(b, at)?.0
+        }
+        let inside = b[start..at]
+        if !has_escape && str.from_utf8(inside) is Some(_) {
+            self.refers = true
+            return (h.span(TAG_WINDOW, start, at - start), at + 1)
+        }
+        let mark = h.text.len
+        decode_text(inside, mut h.text) catch { _ => fail Odd }
+        (h.text_value(mark), at + 1)
+    }
+
+    fn number(mut self, b: [u8], from: usize, mut h: Heap) -> (u64, usize)
+        needs Alloc
+        fails Miss
+    {
+        let is_negative = byte_at(b, from)? == b'-'
+        let start = from + is_negative as usize
+        var at = start
+        var digits = 0u64
+        while at < b.len && b[at].is_digit() {
+            digits = digits *% 10 +% (b[at] - b'0') as u64
+            at += 1
+        }
+        if at >= b.len { fail Short }
+        if at == start || (b[start] == b'0' && at > start + 1) { fail Odd }
+        var places = 0usize
+        if b[at] == b'.' {
+            let point = at + 1
+            at = point
+            while at < b.len && b[at].is_digit() {
+                digits = digits *% 10 +% (b[at] - b'0') as u64
+                at += 1
+            }
+            if at >= b.len { fail Short }
+            if at == point { fail Odd }
+            places = at - point
+        }
+        let is_easy = at - start <= 16 && b[at] | 32 != b'e' && digits != 0
+        if is_easy && (places == 0 || (b[at - 1] != b'0' && !b[start..at].starts_with(b"0.0000"))) {
+            let x = digits as f64 / POWERS[places]
+            return ((if is_negative { -x } else { x }).to_bits(), at)
+        }
+        if b[at] | 32 == b'e' {
+            at += 1
+            let c = byte_at(b, at)?
+            if c == b'+' || c == b'-' { at += 1 }
+            let end = run_of_digits(b, at)
+            if end == at { fail Odd }
+            if end == b.len { fail Short }
+            at = end
+        }
+        let v = parse_number(mut h, b[from..at]) else { fail Odd }
+        (v, at)
+    }
+
+    fn skip(mut self, b: [u8], at: usize, m: u32, want: u32, mut h: Heap) -> usize
+        needs Alloc
+        fails Miss
+    {
+        match byte_at(b, at)? {
+            b'"' => self.skip_text(b, at)?
+            b'\{' => self.skip_object(b, at, self.opener(m, want), want, mut h)?
+            b'[' => self.skip_array(b, at, m, want, mut h)?
+            b't' => word(b, at, b"true")?
+            b'f' => word(b, at, b"false")?
+            b'n' => word(b, at, b"null")?
+            _ => self.skip_number(b, at)?
+        }
+    }
+
+    fn skip_object(mut self, b: [u8], from: usize, opener: u32, want: u32, mut h: Heap) -> usize
+        needs Alloc
+        fails Miss
+    {
+        self.depth += 1
+        if self.depth > DEEPEST { fail Odd }
+        var at = from
+        var m = opener
+        loop {
+            let met = self.meet(b, at, m, want, mut h)?
+            at = met.at
+            if met.member == NONE { break }
+            var inner = opener
+            if met.member != ANONYMOUS {
+                m = met.member
+                inner = m
+                self.is_tight = self.is_tight && self.members[m as usize].is_tight
+                self.is_neat = self.is_neat && self.members[m as usize].is_neat
+            }
+            at = self.skip(b, at, inner, want, mut h)?
+            if at >= b.len { fail Short }
+        }
+        self.depth -= 1
+        at
+    }
+
+    fn skip_array(mut self, b: [u8], from: usize, m: u32, want: u32, mut h: Heap) -> usize
+        needs Alloc
+        fails Miss
+    {
+        self.depth += 1
+        if self.depth > DEEPEST { fail Odd }
+        var at = self.past_blanks(b, from + 1)?
+        if b[at] == b']' {
+            self.depth -= 1
+            return at + 1
+        }
+        loop {
+            at = self.past_blanks(b, self.skip(b, at, m, want, mut h)?)?
+            let c = b[at]
+            at += 1
+            if c == b']' { break }
+            if c != b',' { fail Odd }
+            at = self.past_blanks(b, at)?
+        }
+        self.depth -= 1
+        at
+    }
+
+    @inline
+    fn past_blanks(mut self, b: [u8], at: usize) -> usize
+        fails Miss
+    {
+        if at < b.len && b[at] > 32 { return at }
+        self.is_tight = false
+        past_blanks(b, at)?
+    }
+
+    @inline
+    fn skip_text(mut self, b: [u8], from: usize) -> usize
+        fails Miss
+    {
+        let start = from + 1
+        if start <= b.len && b.len - start >= WIDE {
+            let v: Simd<u8, 32> = Simd.load(b[start..start + WIDE])
+            let quotes = v.lanes_eq(Simd.splat(b'"'))
+            let slashes = v.lanes_eq(Simd.splat(b'\\'))
+            let control = v.min(Simd.splat(0x1f)).lanes_eq(v)
+            let high = v.max(Simd.splat(0x7f)).lanes_eq(v)
+            let hits = (quotes | slashes | control | high).mask()
+            if hits != 0 {
+                let n = hits.trailing_zeros()
+                if quotes.mask() >> n & 1 == 1 { return start + n as usize + 1 }
+            }
+        }
+        self.skip_text_beyond(b, start)?
+    }
+
+    @noinline
+    fn skip_text_beyond(mut self, b: [u8], start: usize) -> usize
+        fails Miss
+    {
+        var at = start
+        var is_neat = true
+        loop {
+            at = stop_of(b, at)
+            if at >= b.len { fail Short }
+            if b[at] == b'"' { break }
+            let (end, neat) = escape_end(b, at)?
+            is_neat = is_neat && neat
+            at = end
+        }
+        if is_neat { is_neat = str.from_utf8(b[start..at]) is Some(_) && !has_control(b[start..at]) }
+        self.is_neat = self.is_neat && is_neat
+        at + 1
+    }
+
+    fn skip_number(mut self, b: [u8], from: usize) -> usize
+        fails Miss
+    {
+        let start = from + (byte_at(b, from)? == b'-') as usize
+        var at = run_of_digits(b, start)
+        if at >= b.len { fail Short }
+        if at == start || (b[start] == b'0' && at > start + 1) { fail Odd }
+        if b[at] == b'.' {
+            let point = at + 1
+            at = run_of_digits(b, point)
+            if at >= b.len { fail Short }
+            if at == point { fail Odd }
+            if b[start] == b'0' && is_plain_zero(b[from..at]) { self.is_neat = false }
+        }
+        if at - from > 64 { self.is_neat = false }
+        if b[at] | 32 == b'e' {
+            self.is_neat = false
+            at += 1
+            let c = byte_at(b, at)?
+            if c == b'+' || c == b'-' { at += 1 }
+            let end = run_of_digits(b, at)
+            if end == at { fail Odd }
+            if end >= b.len { fail Short }
+            return end
+        }
+        at
+    }
+}
+
+const POWERS: [f64; 17] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16
+]
+
+@inline
+fn word(b: [u8], at: usize, name: [u8]) -> usize
+    fails Miss
+{
+    if at > b.len || b.len - at < name.len { fail Short }
+    if b[at..at + name.len] != name { fail Odd }
+    at + name.len
+}
+
+fn stop_of(b: [u8], from: usize) -> usize {
+    if from > b.len { return b.len }
+    scan(b, from, |v| v.lanes_eq(Simd.splat(b'"')) | v.lanes_eq(Simd.splat(b'\\')), |x| x == b'"' || x == b'\\')
+}
+
+fn has_control(b: [u8]) -> bool {
+    scan(b, 0, |v| v.min(Simd.splat(0x1f)).lanes_eq(v) | v.lanes_eq(Simd.splat(0x7f)), |x| x < 32 || x == 0x7f) < b.len
+}
+
+fn escape_end(b: [u8], at: usize) -> (usize, bool)
+    fails Miss
+{
+    match byte_at(b, at + 1)? {
+        b'"' | b'\\' | b'n' | b't' | b'r' | b'b' | b'f' => (at + 2, true)
+        b'/' => (at + 2, false)
+        b'u' => {
+            if b.len < at + 6 { fail Short }
+            var code = 0u32
+            for i in at + 2..at + 6 {
+                let d = nibble(b[i])
+                if d > 15 { fail Odd }
+                code = code << 4 | d
+            }
+            let is_named = code == 8 || code == 9 || code == 10 || code == 12 || code == 13
+            let is_low = b[at + 5] <= b'9' || b[at + 5] >= b'a'
+            (at + 6, (code < 32 || code == 0x7f) && !is_named && is_low)
+        }
+        _ => fail Odd
+    }
+}

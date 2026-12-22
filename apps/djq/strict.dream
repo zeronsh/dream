@@ -92,7 +92,8 @@ impl Wrong {
 }
 
 @inline
-fn is_blank(b: u8) -> bool { b == b' ' || b == b'\n' || b == b'\t' || b == b'\r' }
+@inline
+pub fn is_blank(b: u8) -> bool { b == b' ' || b == b'\n' || b == b'\t' || b == b'\r' }
 
 impl Strict {
     pub fn is_clean(self) -> bool {

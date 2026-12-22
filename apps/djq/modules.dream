@@ -57,7 +57,7 @@ impl Loader {
             for f in ["~/.jq", "$ORIGIN/../lib/jq", "$ORIGIN/../lib"] { self.folders.push(f.to_string()) }
         }
         for f in given {
-            let full = Fs.full_path(f) else { f.clone() }
+            let full = Fs.real_path(f) else { f.clone() }
             self.folders.push(move full)
         }
     }
@@ -101,9 +101,9 @@ impl Loader {
         if !name.is_empty {
             for p in places {
                 let direct: String = "{p}/{name}{ending}"
-                if is_file(direct) { return Fs.full_path(direct) else { direct } }
+                if is_file(direct) { return Fs.real_path(direct) else { direct } }
                 let inner: String = "{p}/{name}/{last}{ending}"
-                if is_file(inner) { return Fs.full_path(inner) else { inner } }
+                if is_file(inner) { return Fs.real_path(inner) else { inner } }
             }
         }
         fail Problem { message: "module not found: {name}\n" }

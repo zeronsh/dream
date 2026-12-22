@@ -5,6 +5,7 @@ pub const ABSENT: u64 = 0xfffa_0000_0000_0003
 
 pub const TAG_LITERAL: u64 = 0xfff9
 pub const TAG_CONST: u64 = 0xfffa
+pub const TAG_RAW: u64 = 0xfffb
 pub const TAG_TEXT: u64 = 0xfffc
 pub const TAG_WINDOW: u64 = 0xfffd
 pub const TAG_ARRAY: u64 = 0xfffe
@@ -144,6 +145,7 @@ pub struct Heap {
     fixed: Mark = Mark { words: 0, text: 0 }
     limit: usize = 1 << 21
     text_limit: usize = 1 << 25
+    is_spaced: bool = false
 }
 
 impl Heap {
@@ -191,10 +193,11 @@ impl Heap {
     @inline
     pub fn bytes(self, v: u64) -> [u8] {
         let (at, n) = self.extent(v)
-        if tag(v) == TAG_WINDOW { self.window[at..at + n] } else { self.text[at..at + n] }
+        if tag(v) == TAG_WINDOW || tag(v) == TAG_RAW { self.window[at..at + n] } else { self.text[at..at + n] }
     }
     @inline
     pub fn text_len(self, v: u64) -> usize { self.extent(v).1 }
+    pub fn name(self, from: usize, n: usize) -> u64 { TAG_TEXT << 48 | from as u64 << 12 | n as u64 }
     pub fn new_text(mut self, b: [u8]) -> u64
         needs Alloc
     {

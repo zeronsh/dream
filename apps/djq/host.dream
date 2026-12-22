@@ -2,6 +2,8 @@ use modules.{Loader, reason}
 use paths.wrong
 use print.{COMPACT, Format, write}
 use resolve.Special
+use scan.Scanner
+use std.mem.take
 use std.os.File
 use strict.{Strict, repaired}
 use value.{ABSENT, Heap, NULL, Raised, count, is_text}
@@ -31,7 +33,8 @@ enum Source {
     Named(File)
 }
 
-const CHUNK: usize = 65536
+const CHUNK: usize = 1 << 18
+const OUT_CHUNK: usize = 65536
 
 pub struct Host {
     settings: Settings
@@ -39,10 +42,13 @@ pub struct Host {
     next_file: usize = 0
     source: Source = Nothing
     name: u64 = NULL
-    text: Vec<u8> = []
     at_end: bool = false
     is_over: bool = false
     parser: Strict = Strict {}
+    scanner: Scanner = Scanner {}
+    is_quick: bool = true
+    column: usize = 0
+    must_keep: bool = false
     lines: usize = 0
     starts_line: bool = true
     is_slurped: bool = false
@@ -64,7 +70,14 @@ fn shut(move source: Source)
 }
 
 impl Host {
-    pub fn next(mut self, mut h: Heap) -> u64?
+    pub fn prepare(mut self, mut h: Heap)
+        needs Alloc
+    {
+        self.is_quick = !self.settings.stream && !self.settings.sequence
+        self.scanner.prepare(mut h)
+    }
+
+    pub fn next(mut self, mut h: Heap, is_inside: bool) -> u64?
         needs Alloc, Fs, In, Out, Err
         fails Bad
     {
@@ -73,16 +86,16 @@ impl Host {
             self.is_slurped = true
             if self.settings.lines {
                 var all: Vec<u8> = []
-                while self.fill() {
-                    all.extend(self.text)
-                    self.text.clear()
+                while self.fill(mut h) {
+                    all.extend(h.window)
+                    h.window.clear()
                 }
                 let fixed = repaired(all)
                 return Some(h.new_text(fixed))
             }
             if self.slurped == ABSENT { self.slurped = h.new_array(0) }
             loop {
-                let next = self.one(mut h) catch {
+                let next = self.one(mut h, is_inside) catch {
                     e => {
                         self.is_slurped = !self.settings.sequence
                         fail e
@@ -92,19 +105,42 @@ impl Host {
                 self.slurped = h.push(self.slurped, v)
             }
         }
-        self.one(mut h)?
+        self.one(mut h, is_inside)?
     }
 
-    fn one(mut self, mut h: Heap) -> u64?
+    fn one(mut self, mut h: Heap, is_inside: bool) -> u64?
         needs Alloc, Fs, In, Out, Err
         fails Bad
     {
         if self.is_over { return None }
         self.parser.streams = self.settings.stream
         self.parser.has_marks = self.settings.sequence
-        if self.settings.lines { return self.line(mut h) }
+        if self.settings.lines { return self.line(mut h, is_inside) }
         loop {
-            match self.parser.next(mut h, self.text, self.at_end) {
+            if self.is_quick && self.parser.is_clean() {
+                let window = take(mut h.window)
+                let got = try self.scanner.next(window, self.parser.at, mut h, is_inside)
+                h.window = move window
+                match got {
+                    Ok((v, at)) => {
+                        self.parser.at = at
+                        self.parser.bom = 3
+                        return Some(v)
+                    }
+                    Err(Short) => {
+                        if !self.at_end {
+                            self.more(mut h, is_inside)
+                            continue
+                        }
+                    }
+                    Err(Odd) => {}
+                }
+                self.find_place(h)
+            }
+            let window = take(mut h.window)
+            let step = self.parser.next(mut h, window, self.at_end)
+            h.window = move window
+            match step {
                 Got(v) => return Some(v)
                 End => {
                     self.is_over = true
@@ -115,7 +151,7 @@ impl Host {
                     if !self.settings.sequence {
                         path = self.parser.events.path_value(mut h)
                         self.parser.restart()
-                        if self.parser.at == 0 || self.text[self.parser.at - 1] != b'\n' { self.skip_line() }
+                        if self.parser.at == 0 || h.window[self.parser.at - 1] != b'\n' { self.skip_line(mut h) }
                     }
                     if self.parser.is_lost {
                         self.is_over = true
@@ -129,18 +165,17 @@ impl Host {
                     fail Bad { message: message.clone() }
                 }
                 More => {
-                    self.dropped()
-                    if !self.fill() { self.at_end = true }
+                    self.more(mut h, is_inside)
                 }
             }
         }
     }
 
-    fn line(mut self, mut h: Heap) -> u64? 
+    fn line(mut self, mut h: Heap, is_inside: bool) -> u64? 
         needs Alloc, Fs, In, Out, Err
     {
         loop {
-            let rest = self.text[self.parser.at..]
+            let rest = h.window[self.parser.at..]
             if rest.find(b'\n') is Some(n) {
                 let fixed = repaired(rest[..n])
                 self.parser.at += n + 1
@@ -152,21 +187,33 @@ impl Host {
                 let fixed = repaired(rest)
                 return Some(h.new_text(fixed))
             }
-            self.dropped()
-            if !self.fill() { self.at_end = true }
+            self.more(mut h, is_inside)
         }
     }
 
-    fn fill(mut self) -> bool
+    fn more(mut self, mut h: Heap, is_inside: bool)
+        needs Alloc, Fs, In, Err
+    {
+        if !is_inside && !(self.settings.slurp && self.scanner.refers) { self.dropped(mut h) }
+        if !self.fill(mut h) { self.at_end = true }
+    }
+
+    fn find_place(mut self, h: Heap) {
+        let at = self.parser.at
+        self.parser.line = self.lines + 1 - h.window[at..].count(b'\n')
+        self.parser.column = if h.window[..at].rfind(b'\n') is Some(n) { at - n - 1 } else { self.column + at }
+    }
+
+    fn fill(mut self, mut h: Heap) -> bool
         needs Alloc, Fs, In, Err
     {
         loop {
-            let used = self.text.len
-            self.text.resize(used + CHUNK, 0)
+            let used = h.window.len
+            h.window.resize(used + max(CHUNK, used), 0)
             let got = match self.source {
                 Nothing => Ok(0)
-                Standard => try In.read(mut self.text[used..])
-                Named(file) => try Fs.read(file, mut self.text[used..])
+                Standard => try In.read(mut h.window[used..])
+                Named(file) => try Fs.read(file, mut h.window[used..])
             }
             let n = match got {
                 Ok(n) => n
@@ -176,9 +223,9 @@ impl Host {
                     0
                 }
             }
-            self.text.truncate(used + n)
+            h.window.truncate(used + n)
             if n > 0 {
-                self.lines += self.text[used..].count(b'\n')
+                self.lines += h.window[used..].count(b'\n')
                 return true
             }
             if !self.open() { return false }
@@ -210,16 +257,18 @@ impl Host {
         false
     }
 
-    fn skip_line(mut self)
+    fn skip_line(mut self, mut h: Heap)
         needs Alloc, Fs, In, Err
     {
-        while !self.text[self.parser.at..].contains(b'\n') && self.fill() {}
-        self.parser.at = if self.text[self.parser.at..].find(b'\n') is Some(n) { self.parser.at + n + 1 } else { self.text.len }
+        while !h.window[self.parser.at..].contains(b'\n') && self.fill(mut h) {}
+        self.parser.at = if h.window[self.parser.at..].find(b'\n') is Some(n) { self.parser.at + n + 1 } else { h.window.len }
     }
 
-    fn dropped(mut self) {
-        if self.parser.at > 0 { self.starts_line = self.text[self.parser.at - 1] == b'\n' }
-        self.text.drain_front(self.parser.at)
+    fn dropped(mut self, mut h: Heap) {
+        let at = self.parser.at
+        if at > 0 { self.starts_line = h.window[at - 1] == b'\n' }
+        self.column = if h.window[..at].rfind(b'\n') is Some(n) { at - n - 1 } else { self.column + at }
+        h.window.drain_front(self.parser.at)
         self.parser.at = 0
     }
 
@@ -242,7 +291,7 @@ impl Host {
         needs Alloc, Fs, In, Out, Err
         fails Raised
     {
-        let v = self.next(mut h) catch { e => fail wrong(mut h, e.message) }
+        let v = self.next(mut h, true) catch { e => fail wrong(mut h, e.message) }
         if v is Some(x) { return x }
         fail wrong(mut h, "break")
     }
@@ -262,7 +311,7 @@ impl Host {
             write(mut self.out, h, v, self.settings.format, 0)
         }
         if self.settings.zero { self.out.push(0) } else if !self.settings.joined { self.out.push(b'\n') }
-        if self.out.len >= CHUNK || self.settings.unbuffered { self.flush() }
+        if self.out.len >= OUT_CHUNK || self.settings.unbuffered { self.flush() }
     }
 
     pub fn flush(mut self)
@@ -302,7 +351,7 @@ impl Host {
                 if self.files.is_empty { return h.new_text(b"<stdin>") }
                 h.new_text(self.files[self.next_file - 1].bytes())
             }
-            InputLine => count(self.lines_read())
+            InputLine => count(self.lines_read(mut h))
             Origin => h.new_text(self.loader.origin.bytes())
             ProgramOrigin => h.new_text(self.program_folder.bytes())
             SearchList => {
@@ -326,16 +375,16 @@ impl Host {
         if self.files.is_empty || self.next_file == 0 { "<stdin>" } else { self.files[self.next_file - 1] }
     }
 
-    pub fn lines_read(mut self) -> usize
+    pub fn lines_read(mut self, mut h: Heap) -> usize
         needs Alloc, Fs, In, Err
     {
-        if self.lines == 0 && self.text.is_empty { return 0 }
-        let at = min(self.parser.at, self.text.len)
-        if at > 0 && self.text[at - 1] == b'\n' || at == 0 && self.starts_line { return self.lines - self.text[at..].count(b'\n') }
-        while !self.text[at..].contains(b'\n') && self.text.len < at + 65536 && !self.at_end {
-            if !self.fill() { self.at_end = true }
+        if self.lines == 0 && h.window.is_empty { return 0 }
+        let at = min(self.parser.at, h.window.len)
+        if at > 0 && h.window[at - 1] == b'\n' || at == 0 && self.starts_line { return self.lines - h.window[at..].count(b'\n') }
+        while !h.window[at..].contains(b'\n') && h.window.len < at + 65536 && !self.at_end {
+            if !self.fill(mut h) { self.at_end = true }
         }
-        let rest = self.text[at..].count(b'\n')
+        let rest = h.window[at..].count(b'\n')
         self.lines - rest + (rest > 0) as usize
     }
 

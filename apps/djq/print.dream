@@ -1,7 +1,7 @@
 use std.simd.scan
 use std.str.decode_char
 use number.write_f64
-use value.{CANONICAL_NAN, FALSE, Heap, NULL, TRUE, is_array, is_plain, is_text, is_number}
+use value.{tag, TAG_RAW, CANONICAL_NAN, FALSE, Heap, NULL, TRUE, is_array, is_plain, is_text, is_number}
 
 const DEEPEST: u32 = 10000
 
@@ -148,6 +148,55 @@ pub fn write_number(mut out: Vec<u8>, h: Heap, v: u64)
     if is_plain(v) { write_f64(mut out, f64.from_bits(v)) } else { out.extend(h.bytes(h.literal_text(v))) }
 }
 
+fn write_raw(mut out: Vec<u8>, t: [u8], f: Format, depth: u32, is_spaced: bool)
+    needs Alloc
+{
+    if !f.pretty && !is_spaced || t[0] == b'"' { return out.extend(t) }
+    var deep = depth
+    var at = 0usize
+    while at < t.len {
+        let b = t[at]
+        at += 1
+        match b {
+            b'"' => {
+                let from = at - 1
+                loop {
+                    at = scan(t, min(at, t.len), |v| v.lanes_eq(Simd.splat(b'"')) | v.lanes_eq(Simd.splat(b'\\')), |x| x == b'"' || x == b'\\')
+                    if at >= t.len || t[at] == b'"' { break }
+                    at += 2
+                }
+                at = min(at + 1, t.len)
+                out.extend(t[from..at])
+            }
+            b'\{' | b'[' => {
+                out.push(b)
+                while at < t.len && t[at] <= 32 { at += 1 }
+                if at < t.len && (t[at] == b'\}' || t[at] == b']') {
+                    out.push(t[at])
+                    at += 1
+                } else {
+                    deep += 1
+                    new_line(mut out, f, deep)
+                }
+            }
+            b'\}' | b']' => {
+                deep -= 1
+                new_line(mut out, f, deep)
+                out.push(b)
+            }
+            b',' => {
+                out.push(b)
+                new_line(mut out, f, deep)
+            }
+            b':' => {
+                out.push(b)
+                if f.pretty { out.push(b' ') }
+            }
+            _ => if b > 32 { out.push(b) }
+        }
+    }
+}
+
 pub fn write(mut out: Vec<u8>, h: Heap, v: u64, f: Format, depth: u32)
     needs Alloc
 {
@@ -165,6 +214,7 @@ pub fn write(mut out: Vec<u8>, h: Heap, v: u64, f: Format, depth: u32)
         return
     }
     if v == NULL { return piece(mut out, f, 0, b"null") }
+    if tag(v) == TAG_RAW { return write_raw(mut out, h.bytes(v), f, depth, h.is_spaced) }
     if v == FALSE { return piece(mut out, f, 1, b"false") }
     if v == TRUE { return piece(mut out, f, 2, b"true") }
     if depth > DEEPEST { return out.extend(b"<skipped: too deep>") }
