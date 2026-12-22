@@ -489,11 +489,11 @@ impl<'a> Checker<'a> {
             && let Some(o) = self.p.opaque.get(&f)
         {
             let item = dream_sema::resolve::normalize(self.p, o.item.subst(args));
-            return self.props(item) & (props::O | props::SHARES) == 0;
+            return self.props(item) & (props::O | props::RAW) == 0;
         }
         let k = self.props(op.ty);
         let through_views = slot != OWNED && !op.sliced && !matches!(op.ty.kind(), TyKind::Slice(_)) && k & props::EXCLUSIVE == 0;
-        k & props::SHARES == 0 && (op.mode == Mode::Read || through_views)
+        k & props::RAW == 0 && (op.mode == Mode::Read || through_views)
     }
     fn gather(&mut self, from: Sources, into: usize, shares: bool, cx: &Site, places: bool) -> Set {
         let mut out = Set::EMPTY;
@@ -533,7 +533,7 @@ impl<'a> Checker<'a> {
     }
     fn gather_all(&mut self, sink: &Sink, t: Ty, cx: &Site, places: bool) -> Val {
         let k = self.props(t);
-        let mut slot = |i: usize, bit: u16| if k & bit != 0 { self.gather(sink[i], i, k & props::SHARES != 0, cx, places) } else { Set::EMPTY };
+        let mut slot = |i: usize, bit: u16| if k & bit != 0 { self.gather(sink[i], i, k & props::RAW != 0, cx, places) } else { Set::EMPTY };
         let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY };
         Val { owned: self.regions(v.owned), ..v }
     }
@@ -555,7 +555,12 @@ impl<'a> Checker<'a> {
             if matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc) {
                 site.alloc = self.alloc_region();
             } else {
-                self.reach_service(&mut site, s, gives_task);
+                let mut b = Builder { p: self.p, props: &mut self.s.props };
+                if b.hands_back(s) || b.lends_views(s) {
+                    self.reach_service(&mut site, s, gives_task);
+                } else {
+                    self.service_views(s);
+                }
             }
         }
         if let Callee::Service { service, .. } = callee {

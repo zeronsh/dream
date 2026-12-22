@@ -439,7 +439,7 @@ impl<'a> Cx<'a> {
         Some(intern_tys(&[generics, &more?].concat()))
     }
     pub fn mono_with(&self, t: Ty, args: Tys, fill: &Fill) -> Ty {
-        const OPEN: u8 = flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE;
+        const OPEN: u8 = flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE | flags::VIEW;
         if !t.has(OPEN) {
             return t;
         }
@@ -476,6 +476,10 @@ impl<'a> Cx<'a> {
                 v.extend(handlers);
                 Ty::new(TyKind::Closure(d, id, intern_tys(&v)))
             }
+            TyKind::View(x) => {
+                let x = self.mono_with(x, args, fill);
+                if resolve::is_copy(self.p, x) { x } else { Ty::view(x) }
+            }
             _ => t.map(&mut |t| self.mono_with(t, args, fill)),
         }
     }
@@ -483,7 +487,7 @@ impl<'a> Cx<'a> {
         self.mono_list_with(ts, args, &|_, _| None)
     }
     pub fn mono_list_with(&self, ts: Tys, args: Tys, fill: &Fill) -> Tys {
-        if ts.iter().all(|t| !t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE)) {
+        if ts.iter().all(|t| !t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE | flags::VIEW)) {
             return ts;
         }
         intern_tys(&ts.iter().map(|t| self.mono_with(*t, args, fill)).collect::<Vec<_>>())

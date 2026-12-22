@@ -525,18 +525,47 @@ fn finished_reports_are_their_own(r: Remark) -> String
     report.finish()
 }
 
-struct Trade { theirs: mut Vec<String>, mine: Vec<String> }
-
-impl Trade {
-    fn swap_all(mut self) { swap(mut self.theirs, mut self.mine) }
+service Lookup {
+    fn name(id: u32) -> str
+}
+struct Names { all: Vec<str> }
+impl Lookup for Names {
+    fn name(self, id: u32) -> str { self.all[id as usize] }
 }
 
-fn e0504_buffers_traded_through_a_mut_field() -> Vec<String>
+struct Sayings { about: view Remark, count: mut u32 }
+impl Remarks for Sayings {
+    fn note(mut self, r: Remark) { self.count += 1 }
+}
+
+fn noted(id: u32) -> str
+    needs Lookup, Remarks, Alloc
+{
+    Remarks.note(Remark { text: "a", marks: [] })
+    Lookup.name(id)
+}
+
+fn a_service_that_only_listens_keeps_nothing(names: Names, r: Remark) -> usize
     needs Alloc
 {
-    provide Alloc = Arena(1.kib)
-    var local: Vec<String> = ["a".to_string()]
-    var t = Trade { theirs: mut local, mine: Vec.new() }
-    t.swap_all()
-    move t.mine
+    provide Lookup = Names { all: names.all.clone() }
+    var count = 0u32
+    let name = {
+        provide Remarks = Sayings { about: r, count: mut count }
+        noted(1)
+    }
+    name.len + count as usize
+}
+
+fn e0503_a_service_that_lends(r: Remark) -> usize
+    needs Alloc
+{
+    var count = 0u32
+    provide Remarks = Sayings { about: r, count: mut count }
+    let name = {
+        let local = "a".to_string()
+        provide Lookup = Names { all: [local] }
+        noted(0)
+    }
+    name.len
 }

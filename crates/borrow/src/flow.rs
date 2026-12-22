@@ -417,7 +417,7 @@ impl Builder<'_> {
 
         let mut kept_by_owner = 0;
         for (i, (mode, t)) in sig.params.iter().enumerate() {
-            if *mode == Mode::Read && self.props.of(self.p, *t) & props::SHARES == 0 {
+            if *mode == Mode::Read && self.props.of(self.p, *t) & props::RAW == 0 {
                 kept_by_owner |= source(i, OWNED);
             }
         }
@@ -445,7 +445,7 @@ impl Builder<'_> {
             ]
         };
         let failed = self.shape_of_all(&cx, sig.fails);
-        let mut shares = |t: Ty| self.props.of(self.p, t) & props::SHARES != 0;
+        let mut shares = |t: Ty| self.props.of(self.p, t) & props::RAW != 0;
         let (error_shares, result_shares) = (sig.fails.iter().any(|t| shares(*t)), shares(sig.ret));
         let error = sink(&failed, None, if failed.explicit & VIEWS != 0 { self.unable(sig, generics, Ty::error_set(sig.fails)) } else { [0; 3] }, error_shares);
         let mut params: Vec<Sink> = Vec::with_capacity(n);
