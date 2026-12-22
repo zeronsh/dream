@@ -1,0 +1,1042 @@
+use std.intrinsics.{simd_load, slice_ptr, str_bytes}
+use std.macros.{Code, MacroError, Span, TokenKind, Tokens}
+use std.simd.scan
+use std.str.Pattern
+use std.vec.vec_repeat
+
+pub struct Dfa {
+    next: [u8]
+    starts: [u8]
+    resting: usize
+    accepting: usize
+}
+
+pub struct Skip {
+    active: bool
+    low: [u8; 3]
+    width: [u8; 3]
+}
+
+pub struct Regex {
+    source: str
+    classes: [u8]
+    count: usize
+    length: Option<usize>
+    forward: Dfa
+    backward: Dfa
+    skip: Skip
+}
+
+@inline
+fn class_of(classes: [u8], byte: u8) -> usize {
+    slice_ptr(classes).add(byte as usize).load() as usize
+}
+
+@inline
+fn entry(table: [u8], index: usize) -> usize {
+    slice_ptr(table).cast<u16>().add(index).load() as usize
+}
+
+@inline
+fn skip_ahead(skip: Skip, bytes: [u8], from: usize) -> usize
+    requires from <= bytes.len
+    ensures from <= result && result <= bytes.len
+{
+    let low_a: Simd<u8, 32> = Simd.splat(skip.low[0])
+    let low_b: Simd<u8, 32> = Simd.splat(skip.low[1])
+    let low_c: Simd<u8, 32> = Simd.splat(skip.low[2])
+    let width_a: Simd<u8, 32> = Simd.splat(skip.width[0])
+    let width_b: Simd<u8, 32> = Simd.splat(skip.width[1])
+    let width_c: Simd<u8, 32> = Simd.splat(skip.width[2])
+    scan(
+        bytes,
+        from,
+        |v| {
+            let (a, b, c) = (v - low_a, v - low_b, v - low_c)
+            a.min(width_a).lanes_eq(a) | b.min(width_b).lanes_eq(b) | c.min(width_c).lanes_eq(c)
+        },
+        |x| x -% skip.low[0] <= skip.width[0] || x -% skip.low[1] <= skip.width[1] || x -% skip.low[2] <= skip.width[2]
+    )
+}
+
+impl Regex {
+    fn start(self, dfa: Dfa, row: usize, bytes: [u8], beside: Option<usize>) -> usize {
+        let class = match beside {
+            Some(i) => class_of(self.classes, bytes[i])
+            None => self.count
+        }
+        entry(dfa.starts, row * (self.count + 1) + class)
+    }
+
+    fn run_forward(self, bytes: [u8], from: usize, row: usize, first_only: bool) -> Option<usize>
+        requires from <= bytes.len
+        ensures result is Some(end) implies from <= end && end <= bytes.len
+    {
+        let dfa = self.forward
+        let resting = if self.skip.active && row == 0 { dfa.resting } else { 0 }
+        let special = if resting > dfa.accepting { resting } else { dfa.accepting }
+        var state = self.start(dfa, row, bytes, if from > 0 { Some(from - 1) } else { None })
+        var end: Option<usize> = None
+        var i = from
+        if state == resting && resting != 0 { i = skip_ahead(self.skip, bytes, i) }
+        while i < bytes.len
+            invariant from <= i && i <= bytes.len
+            invariant end is Some(e) implies from <= e && e <= bytes.len
+        {
+            state = entry(dfa.next, state + class_of(self.classes, bytes[i]))
+            if state <= special {
+                if state == 0 { return end }
+                if state <= dfa.accepting {
+                    end = Some(i)
+                    if first_only { return end }
+                } else {
+                    i = skip_ahead(self.skip, bytes, i + 1)
+                    continue
+                }
+            }
+            i += 1
+        }
+        state = entry(dfa.next, state + self.count)
+        if state != 0 { Some(bytes.len) } else { end }
+    }
+
+    fn run_backward(self, bytes: [u8], from: usize, to: usize) -> Option<usize>
+        requires to <= from && from <= bytes.len
+    {
+        let dfa = self.backward
+        var state = self.start(dfa, 0, bytes, if from < bytes.len { Some(from) } else { None })
+        var start: Option<usize> = None
+        var i = from
+        while i > to
+            invariant i <= bytes.len
+        {
+            state = entry(dfa.next, state + class_of(self.classes, bytes[i - 1]))
+            if state <= dfa.accepting {
+                if state == 0 { return start }
+                start = Some(i)
+            }
+            i -= 1
+        }
+        state = entry(dfa.next, state + if to > 0 { class_of(self.classes, bytes[to - 1]) } else { self.count })
+        if state != 0 && state <= dfa.accepting { Some(to) } else { start }
+    }
+
+    pub fn find_from(self, text: str, from: usize) -> Option<(usize, usize)>
+        requires from <= text.len
+    {
+        let bytes = str_bytes(text)
+        let end = self.run_forward(bytes, from, 0, false) else { return None }
+        if self.length is Some(n) { return Some((end - n, end)) }
+        let start = self.run_backward(bytes, end, from) else { return None }
+        Some((start, end))
+    }
+
+    pub fn find(self, text: str) -> Option<str> {
+        let (start, end) = self.find_from(text, 0) else { return None }
+        Some(text[start..end])
+    }
+
+    pub fn find_all(self, text: str) -> Iter<str> {
+        for (start, end) in self.matches_in(text) { yield text[start..end] }
+    }
+
+    pub fn is_match(self, text: str) -> bool {
+        self.run_forward(str_bytes(text), 0, 0, true) is Some(_)
+    }
+
+    pub fn is_full_match(self, text: str) -> bool {
+        self.suffix_from(text, 0) == Some(0)
+    }
+
+    fn suffix_from(self, text: str, from: usize) -> Option<usize>
+        requires from <= text.len
+    {
+        let bytes = str_bytes(text)
+        let n = self.length else { return self.run_backward(bytes, bytes.len, from) }
+        if n > bytes.len { return None }
+        let start = bytes.len - n
+        if self.run_forward(bytes, start, 1, false) is Some(_) { Some(start) } else { None }
+    }
+
+    pub fn as_str(self) -> str { self.source }
+}
+
+impl Pattern for Regex {
+    fn matches_in(self, text: str) -> Iter<(usize, usize)> {
+        var from = 0usize
+        var last = usize.MAX
+        while from <= text.len {
+            let (start, end) = self.find_from(text, from) else { break }
+            if start < end || end != last {
+                yield (start, end)
+                last = end
+            }
+            from = end
+            if start == end {
+                from += 1
+                while from < text.len && text[from] & 0xc0 == 0x80 { from += 1 }
+            }
+        }
+    }
+    fn find_in(self, text: str) -> Option<(usize, usize)> {
+        self.find_from(text, 0)
+    }
+    fn rfind_in(self, text: str) -> Option<(usize, usize)> {
+        var last: Option<(usize, usize)> = None
+        for found in self.matches_in(text) { last = Some(found) }
+        last
+    }
+    fn prefix_len(self, text: str) -> Option<usize> {
+        self.run_forward(str_bytes(text), 0, 1, false)
+    }
+    fn suffix_len(self, text: str) -> Option<usize> {
+        let start = self.suffix_from(text, 0) else { return None }
+        Some(text.len - start)
+    }
+}
+
+pub macro regex(input: Tokens) -> Code
+fails MacroError
+{
+    var span = input.span()
+    var source = input.raw()
+    if input.len == 1 && input[0].kind is Str {
+        source = input[0].text
+        let quotes = input[0].raw.len - source.len
+        if input[0].raw.starts_with('r') { span = span.part(quotes / 2 + 1, quotes / 2 + 1 + source.len) }
+    }
+    var reader = Reader { chars: source.chars().collect(), at: 0, span, groups: 0, parts: [], sets: [] }
+    let whole = reader.alternatives(Flags {})?
+    if reader.at < reader.chars.len { fail reader.error("this `)` closes nothing", reader.at) }
+    compile(source, reader, whole)?
+}
+
+comptime fn compile(source: str, pattern: Reader, whole: usize) -> Code
+    fails MacroError
+{
+    let span = pattern.span
+    let (shortest, longest) = pattern.lengths(whole)
+    let fixed = shortest == longest
+    var forward = Nfa { nodes: [Node.Match], sets: [], backward: false, looks: false }
+    let anchored = forward.add(pattern, whole, 0)
+    let floating = forward.node(Node.Match)
+    let everything = forward.set([(0, 0x10ffff)], floating)
+    forward.nodes[floating] = Node.Split(anchored, everything)
+    if forward.nodes.len > 20000 { fail MacroError { msg: "this pattern is too large", span } }
+
+    let bytes = Alphabet.of(forward)
+    let table = determinize(forward, bytes, [floating, anchored], true, span)?.shrink()
+    let rest = table.resting()
+    let leaving: Vec<(u32, u32)> = if rest is Some(s) { bytes.leaving(table.rows[s], s) } else { [] }
+    let useful = worth_skipping(leaving)
+    let low = (0..3usize).iter().map(|i| if useful { leaving[min(i, leaving.len - 1)].0 } else { 0 }).collect()
+    let width = (0..3usize).iter().map(|i| if useful { leaving[min(i, leaving.len - 1)].1 - low[i] } else { 0 }).collect()
+    let length = if fixed { quote { Some($shortest) } } else { quote { None } }
+    let ahead = table.code(rest, span)?
+    var behind = quote { Dfa { next: [], starts: [], resting: 0, accepting: 0 } }
+    if !fixed {
+        var backward = Nfa { nodes: [Node.Match], sets: [], backward: true, looks: false }
+        let reversed = backward.add(pattern, whole, 0)
+        behind = determinize(backward, bytes, [reversed], false, span)?.shrink().code(None, span)?
+    }
+    quote {
+        Regex {
+            source: $(Code.str(source)),
+            classes: $(Code.bytes(bytes.class)),
+            count: $(bytes.count),
+            length: $length,
+            forward: $ahead,
+            backward: $behind,
+            skip: Skip { active: $useful, low: [$low], width: [$width] }
+        }
+    }
+}
+
+comptime fn worth_skipping(leaving: [(u32, u32)]) -> bool {
+    if leaving.len == 0 || leaving.len > 3 { return false }
+    [32u32, 101, 116].iter().all(|b| !contains(leaving, b))
+}
+comptime fn contains(ranges: [(u32, u32)], c: u32) -> bool {
+    for (a, b) in ranges { if a <= c && c <= b { return true } }
+    false
+}
+
+struct Flags {
+    fold: bool = false
+    lines: bool = false
+    all: bool = false
+}
+
+enum Look {
+    Start
+    End
+    LineStart
+    LineEnd
+    Edge
+    NotEdge
+}
+
+enum Part {
+    Empty
+    Set(usize)
+    Look(Look)
+    Seq(usize, usize)
+    Any(usize, usize)
+    Repeat { inner: usize, least: usize, most: usize, lazy: bool }
+}
+
+const MANY: usize = 1_000_000
+
+comptime fn byte_len(c: u32) -> usize {
+    if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+}
+
+struct Reader {
+    chars: Vec<char>
+    at: usize
+    span: Span
+    groups: usize
+    parts: Vec<Part>
+    sets: Vec<Vec<(u32, u32)>>
+}
+
+impl Reader {
+    comptime fn peek(self) -> char { if self.at < self.chars.len { self.chars[self.at] } else { '\0' } }
+    comptime fn done(self) -> bool { self.at >= self.chars.len }
+    comptime fn eat(mut self, c: char) -> bool {
+        if self.done() || self.chars[self.at] != c { return false }
+        self.at += 1
+        true
+    }
+    comptime fn error(self, msg: str, from: usize) -> MacroError {
+        let offset = |to: usize| self.chars[..min(to, self.chars.len)].iter().map(|c| c.utf8_len()).sum()
+        MacroError { msg, span: self.span.part(offset(from), offset(max(self.at, from + 1))) }
+    }
+    comptime fn part(mut self, p: Part) -> usize {
+        self.parts.push(p)
+        self.parts.len - 1
+    }
+    comptime fn set(mut self, move ranges: Vec<(u32, u32)>, flags: Flags) -> usize {
+        self.sets.push(if flags.fold { folded(ranges) } else { ranges })
+        self.part(Part.Set(self.sets.len - 1))
+    }
+
+    comptime fn lengths(self, part: usize) -> (usize, usize) {
+        match self.parts[part] {
+            Empty | Look(_) => (0, 0)
+            Set(s) => {
+                let ranges = self.sets[s].as_slice()
+                if ranges.len == 0 { (0, MANY) } else { (byte_len(ranges[0].0), byte_len(ranges[ranges.len - 1].1)) }
+            }
+            Seq(a, b) => {
+                let (left, right) = (self.lengths(a), self.lengths(b))
+                (left.0 + right.0, min(left.1 + right.1, MANY))
+            }
+            Any(a, b) => {
+                let (left, right) = (self.lengths(a), self.lengths(b))
+                (min(left.0, right.0), max(left.1, right.1))
+            }
+            Repeat { inner, least, most, .. } => {
+                let (a, b) = self.lengths(inner)
+                (a * least, if b == 0 { 0 } else if most == MANY { MANY } else { min(b * most, MANY) })
+            }
+        }
+    }
+
+    comptime fn alternatives(mut self, flags: Flags) -> usize
+        fails MacroError
+    {
+        var current = flags
+        var options: Vec<usize> = []
+        loop {
+            var sequence: Vec<usize> = []
+            while !self.done() && self.peek() != ')' && self.peek() != '|' {
+                let from = self.at
+                let atom = self.atom(mut current)?
+                sequence.push(self.repeated(atom, from)?)
+            }
+            var all = if sequence.pop() is Some(last) { last } else { self.part(Part.Empty) }
+            while sequence.pop() is Some(before) { all = self.part(Part.Seq(before, all)) }
+            options.push(all)
+            if !self.eat('|') { break }
+        }
+        var any = options.pop().unwrap()
+        while options.pop() is Some(before) { any = self.part(Part.Any(before, any)) }
+        any
+    }
+
+    comptime fn repeated(mut self, atom: usize, from: usize) -> usize
+        fails MacroError
+    {
+        var part = atom
+        loop {
+            let start = self.at
+            let (least, most) = match self.peek() {
+                '*' => (0usize, MANY)
+                '+' => (1, MANY)
+                '?' => (0, 1)
+                '{' => {
+                    let counts = self.counts()? else { return part }
+                    counts
+                }
+                _ => return part
+            }
+            if self.at == start { self.at += 1 }
+            if self.parts[part] is Look(_) && self.chars[from] != '(' { fail self.error("there is nothing to repeat here", from) }
+            let lazy = self.eat('?')
+            part = self.part(Part.Repeat { inner: part, least, most, lazy })
+        }
+    }
+
+    comptime fn counts(mut self) -> Option<(usize, usize)>
+        fails MacroError
+    {
+        let start = self.at
+        self.at += 1
+        let least = self.number()
+        let most = if !self.eat(',') { least } else if self.peek() == '}' { Some(MANY) } else { self.number() }
+        if least is Some(a) && most is Some(b) && self.eat('}') {
+            if a > b { fail self.error("the smaller count comes first", start) }
+            if a > 1000 || b > 1000 && b != MANY { fail self.error("a part can repeat at most 1000 times", start) }
+            return Some((a, b))
+        }
+        self.at = start
+        None
+    }
+    comptime fn number(mut self) -> Option<usize> {
+        if self.done() || !self.peek().is_digit() { return None }
+        var n = 0usize
+        while !self.done() && self.peek().is_digit() {
+            n = min(n * 10 + self.peek() as usize - 48, 100_000)
+            self.at += 1
+        }
+        Some(n)
+    }
+
+    comptime fn atom(mut self, mut flags: Flags) -> usize
+        fails MacroError
+    {
+        let from = self.at
+        let c = self.peek()
+        self.at += 1
+        match c {
+            '(' => self.group(mut flags, from)?
+            '[' => {
+                let ranges = self.class(from)?
+                self.set(move ranges, flags)
+            }
+            '.' => self.set(if flags.all { [(0, 0x10ffff)] } else { [(0, 9), (11, 0x10ffff)] }, Flags {})
+            '^' => self.part(Part.Look(if flags.lines { Look.LineStart } else { Look.Start }))
+            '$' => self.part(Part.Look(if flags.lines { Look.LineEnd } else { Look.End }))
+            '*' | '+' | '?' => fail self.error("there is nothing to repeat here", from)
+            '\\' => {
+                let look = match self.peek() {
+                    'b' => Look.Edge
+                    'B' => Look.NotEdge
+                    'A' => Look.Start
+                    'z' => Look.End
+                    _ => {
+                        let ranges = self.escape(from)?
+                        return self.set(move ranges, flags)
+                    }
+                }
+                self.at += 1
+                self.part(Part.Look(look))
+            }
+            _ => self.set(just(c as u32), flags)
+        }
+    }
+
+    comptime fn group(mut self, mut flags: Flags, from: usize) -> usize
+        fails MacroError
+    {
+        var inside = flags
+        if self.eat('?') {
+            var on = true
+            loop {
+                let c = self.peek()
+                self.at += 1
+                match c {
+                    ':' => break
+                    ')' => {
+                        flags = inside
+                        return self.part(Part.Empty)
+                    }
+                    '-' => on = false
+                    'i' => inside.fold = on
+                    'm' => inside.lines = on
+                    's' => inside.all = on
+                    '=' | '!' => fail self.error("looking ahead is not supported", from)
+                    '<' | 'P' => fail self.error("named groups and looking behind are not supported", from)
+                    _ => fail self.error("expected `(?:`, `(?i)`, `(?m)` or `(?s)`", from)
+                }
+            }
+        }
+        self.groups += 1
+        if self.groups > 200 { fail self.error("this pattern has too many groups", from) }
+        let part = self.alternatives(inside)?
+        if !self.eat(')') {
+            self.at = from + 1
+            fail self.error("this `(` is never closed", from)
+        }
+        part
+    }
+
+    comptime fn escape(mut self, from: usize) -> Vec<(u32, u32)>
+        fails MacroError
+    {
+        if self.done() { fail self.error("the pattern ends after `\\`", from) }
+        let c = self.peek()
+        self.at += 1
+        match c {
+            'd' => digits()
+            'D' => inverted(digits())
+            'w' => word_chars()
+            'W' => inverted(word_chars())
+            's' => spaces()
+            'S' => inverted(spaces())
+            'n' => just(10)
+            'r' => just(13)
+            't' => just(9)
+            'f' => just(12)
+            'v' => just(11)
+            '0' => just(0)
+            'x' | 'u' => just(self.number_escape(c, from)?)
+            _ => {
+                if c.is_ascii_alnum() { fail self.error("this escape is not known", from) }
+                just(c as u32)
+            }
+        }
+    }
+    comptime fn number_escape(mut self, c: char, from: usize) -> u32
+        fails MacroError
+    {
+        let braces = self.eat('{')
+        let exact = if c == 'x' { 2usize } else { 4 }
+        var value = 0u32
+        var count = 0usize
+        while !self.done() && count < (if braces { 6 } else { exact }) {
+            let d = self.peek().digit(16) else { break }
+            value = value * 16 + d
+            count += 1
+            self.at += 1
+        }
+        let complete = if braces { count > 0 && self.eat('}') } else { count == exact }
+        if !complete || value > 0x10ffff { fail self.error("expected a character number like `\\x41` or `\\u\{1f600\}`", from) }
+        value
+    }
+
+    comptime fn class(mut self, from: usize) -> Vec<(u32, u32)>
+        fails MacroError
+    {
+        let negated = self.eat('^')
+        var ranges: Vec<(u32, u32)> = []
+        let first = self.at
+        loop {
+            if self.done() {
+                self.at = from + 1
+                fail self.error("this `[` is never closed", from)
+            }
+            if self.at > first && self.eat(']') { break }
+            let start = self.at
+            if self.named_class() is Some(set) {
+                ranges.extend(set)
+                continue
+            }
+            let low = self.class_member()?
+            let more = low.len == 1 && low[0].0 == low[0].1 && self.peek() == '-' && self.at + 1 < self.chars.len && self.chars[self.at + 1] != ']'
+            if !more {
+                ranges.extend(low)
+                continue
+            }
+            self.at += 1
+            let high = self.class_member()?
+            if high.len != 1 || high[0].0 != high[0].1 || high[0].0 < low[0].0 { fail self.error("this range is empty", start) }
+            ranges.push((low[0].0, high[0].0))
+        }
+        let set = tidy(move ranges)
+        if negated { inverted(set) } else { set }
+    }
+    comptime fn class_member(mut self) -> Vec<(u32, u32)>
+        fails MacroError
+    {
+        let from = self.at
+        let c = self.chars[from]
+        self.at += 1
+        if c != '\\' { return just(c as u32) }
+        if self.eat('b') { just(8) } else { self.escape(from)? }
+    }
+    comptime fn named_class(mut self) -> Option<Vec<(u32, u32)>> {
+        if self.at + 1 >= self.chars.len || self.chars[self.at] != '[' || self.chars[self.at + 1] != ':' { return None }
+        var i = self.at + 2
+        var name = String.new()
+        while i < self.chars.len && self.chars[i].is_ascii_alpha() {
+            name.push(self.chars[i])
+            i += 1
+        }
+        if i + 1 >= self.chars.len || self.chars[i] != ':' || self.chars[i + 1] != ']' { return None }
+        let set: Vec<(u32, u32)> = match name.as_str() {
+            "alpha" => [(65, 90), (97, 122)]
+            "digit" => digits()
+            "alnum" => [(48, 57), (65, 90), (97, 122)]
+            "upper" => [(65, 90)]
+            "lower" => [(97, 122)]
+            "space" => spaces()
+            "word" => word_chars()
+            "xdigit" => [(48, 57), (65, 70), (97, 102)]
+            "punct" => [(33, 47), (58, 64), (91, 96), (123, 126)]
+            _ => return None
+        }
+        self.at = i + 2
+        Some(move set)
+    }
+}
+
+comptime fn just(c: u32) -> Vec<(u32, u32)> { [(c, c)] }
+comptime fn digits() -> Vec<(u32, u32)> { [(48, 57)] }
+comptime fn word_chars() -> Vec<(u32, u32)> { [(48, 57), (65, 90), (95, 95), (97, 122)] }
+comptime fn spaces() -> Vec<(u32, u32)> { [(9, 13), (32, 32)] }
+
+comptime fn tidy(move ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    var sorted = move ranges
+    sorted.sort()
+    var out: Vec<(u32, u32)> = []
+    for (a, b) in sorted {
+        let n = out.len
+        if n > 0 && out[n - 1].1 + 1 >= a { out[n - 1].1 = max(out[n - 1].1, b) } else { out.push((a, b)) }
+    }
+    out
+}
+comptime fn inverted(ranges: [(u32, u32)]) -> Vec<(u32, u32)> {
+    var out: Vec<(u32, u32)> = []
+    var from = 0u32
+    for (a, b) in ranges {
+        if a > from { out.push((from, a - 1)) }
+        from = b + 1
+    }
+    if from <= 0x10ffff { out.push((from, 0x10ffff)) }
+    out
+}
+comptime fn folded(ranges: [(u32, u32)]) -> Vec<(u32, u32)> {
+    var out = ranges.to_vec()
+    for (a, b) in ranges {
+        if max(a, 65) <= min(b, 90) { out.push((max(a, 65) + 32, min(b, 90) + 32)) }
+        if max(a, 97) <= min(b, 122) { out.push((max(a, 97) - 32, min(b, 122) - 32)) }
+    }
+    tidy(move out)
+}
+
+enum Node {
+    Match
+    Bytes(usize, usize)
+    Split(usize, usize)
+    Loop { body: usize, leave: usize, lazy: bool }
+    Look(Look, usize)
+}
+
+struct Nfa {
+    nodes: Vec<Node>
+    sets: Vec<Vec<(u32, u32)>>
+    backward: bool
+    looks: bool
+}
+
+impl Nfa {
+    comptime fn node(mut self, n: Node) -> usize {
+        self.nodes.push(n)
+        self.nodes.len - 1
+    }
+    comptime fn bytes(mut self, move ranges: Vec<(u32, u32)>, next: usize) -> usize {
+        self.sets.push(move ranges)
+        self.node(Node.Bytes(self.sets.len - 1, next))
+    }
+    comptime fn choice(mut self, again: usize, leave: usize, lazy: bool) -> usize {
+        self.node(if lazy { Node.Split(leave, again) } else { Node.Split(again, leave) })
+    }
+    comptime fn add(mut self, pattern: Reader, part: usize, next: usize) -> usize {
+        if self.nodes.len > 20000 { return next }
+        match pattern.parts[part] {
+            Empty => next
+            Set(s) => self.set(pattern.sets[s], next)
+            Look(l) => {
+                self.looks = true
+                self.node(Node.Look(l, next))
+            }
+            Seq(a, b) => {
+                let last = self.add(pattern, if self.backward { a } else { b }, next)
+                self.add(pattern, if self.backward { b } else { a }, last)
+            }
+            Any(a, b) => {
+                let second = self.add(pattern, b, next)
+                let first = self.add(pattern, a, next)
+                self.node(Node.Split(first, second))
+            }
+            Repeat { inner, least, most, lazy } => {
+                var to = next
+                var copies = least
+                if most == MANY {
+                    let hub = self.node(Node.Match)
+                    let body = self.add(pattern, inner, hub)
+                    self.nodes[hub] = Node.Loop { body, leave: next, lazy }
+                    to = if least > 0 { body } else { hub }
+                    copies = max(least, 1) - 1
+                } else {
+                    for _ in least..most {
+                        let body = self.add(pattern, inner, to)
+                        to = self.choice(body, next, lazy)
+                    }
+                }
+                for _ in 0..copies { to = self.add(pattern, inner, to) }
+                to
+            }
+        }
+    }
+    comptime fn set(mut self, ranges: [(u32, u32)], next: usize) -> usize {
+        var single: Vec<(u32, u32)> = []
+        var longer: Vec<Vec<(u32, u32)>> = []
+        for (a, b) in ranges {
+            if a < 0x80 { single.push((a, min(b, 0x7f))) }
+            if b >= 0x80 { encode(max(a, 0x80), b, mut longer) }
+        }
+        let none = single.len == 0 && longer.len > 0
+        var to = if none { next } else { self.bytes(move single, next) }
+        var first = none
+        for parts in longer {
+            var chain = next
+            for i in 0..parts.len { chain = self.bytes([parts[if self.backward { i } else { parts.len - 1 - i }]], chain) }
+            to = if first { chain } else { self.node(Node.Split(to, chain)) }
+            first = false
+        }
+        to
+    }
+}
+
+comptime fn encode(low: u32, high: u32, mut out: Vec<Vec<(u32, u32)>>) {
+    if low > high { return }
+    if low == 0x80 && high == 0x10ffff {
+        out.push([(0xc2, 0xdf), (0x80, 0xbf)])
+        out.push([(0xe0, 0xef), (0x80, 0xbf), (0x80, 0xbf)])
+        out.push([(0xf0, 0xf4), (0x80, 0xbf), (0x80, 0xbf), (0x80, 0xbf)])
+        return
+    }
+    for limit in [0x7ffu32, 0xd7ff, 0xdfff, 0xffff] {
+        if low <= limit && limit < high {
+            encode(low, limit, mut out)
+            encode(limit + 1, high, mut out)
+            return
+        }
+    }
+    if low >= 0xd800 && high <= 0xdfff { return }
+    let n = byte_len(low)
+    for i in 1..n {
+        let mask = (1u32 << (6 * i as u32)) - 1
+        if low & ~mask == high & ~mask { continue }
+        if low & mask != 0 {
+            encode(low, low | mask, mut out)
+            encode((low | mask) + 1, high, mut out)
+            return
+        }
+        if high & mask != mask {
+            encode(low, (high & ~mask) - 1, mut out)
+            encode(high & ~mask, high, mut out)
+            return
+        }
+    }
+    out.push((0..n).iter().map(|i| (utf8_byte(low, n, i), utf8_byte(high, n, i))).collect())
+}
+comptime fn utf8_byte(c: u32, n: usize, i: usize) -> u32 {
+    if i > 0 { return 0x80 | (c >> (6 * (n - 1 - i) as u32)) & 0x3f }
+    if n == 2 { 0xc0 | c >> 6 } else if n == 3 { 0xe0 | c >> 12 } else { 0xf0 | c >> 18 }
+}
+
+struct Alphabet {
+    class: Vec<u8>
+    count: usize
+    sample: Vec<u32>
+}
+
+impl Alphabet {
+    comptime fn of(nfa: Nfa) -> Alphabet {
+        var edges = vec_repeat(false, 257)
+        for ranges in nfa.sets { mark_edges(mut edges, ranges) }
+        if nfa.looks {
+            mark_edges(mut edges, word_chars())
+            mark_edges(mut edges, just(10))
+        }
+        var class: Vec<u8> = []
+        var sample = [0u32].to_vec()
+        for b in 0..256usize {
+            if b > 0 && edges[b] { sample.push(b as u32) }
+            class.push((sample.len - 1) as u8)
+        }
+        let count = sample.len
+        Alphabet { class: move class, count, sample: move sample }
+    }
+    comptime fn leaving(self, row: [usize], state: usize) -> Vec<(u32, u32)> {
+        var out: Vec<(u32, u32)> = []
+        for i in 0..self.count {
+            if row[i] == state { continue }
+            out.push((self.sample[i], if i + 1 < self.count { self.sample[i + 1] - 1 } else { 255 }))
+        }
+        tidy(move out)
+    }
+}
+comptime fn mark_edges(mut edges: Vec<bool>, ranges: [(u32, u32)]) {
+    for (a, b) in ranges {
+        edges[a as usize] = true
+        edges[b as usize + 1] = true
+    }
+}
+
+const EDGE: u32 = 0
+const NEWLINE: u32 = 1
+const WORD: u32 = 2
+const OTHER: u32 = 3
+
+comptime fn surrounding(byte: u32) -> u32 {
+    if byte == 10 { return NEWLINE }
+    if byte < 128 && (byte == 95 || (byte as u8 as char).is_ascii_alnum()) { WORD } else { OTHER }
+}
+comptime fn holds(look: Look, left: u32, right: u32) -> bool {
+    match look {
+        Start => left == EDGE
+        End => right == EDGE
+        LineStart => left == EDGE || left == NEWLINE
+        LineEnd => right == EDGE || right == NEWLINE
+        Edge => (left == WORD) != (right == WORD)
+        NotEdge => (left == WORD) == (right == WORD)
+    }
+}
+
+struct Closure {
+    seen: Vec<usize>
+    exploring: Vec<usize>
+    round: usize
+    list: Vec<usize>
+    matched: bool
+}
+
+impl Closure {
+    comptime fn begin(mut self) {
+        self.round += 1
+        self.list.clear()
+        self.matched = false
+    }
+    comptime fn enter(mut self, nfa: Nfa, from: usize) -> Option<usize> {
+        var node = from
+        while self.exploring[node] == self.round {
+            let Loop { leave, .. } = nfa.nodes[node] else { return None }
+            node = leave
+        }
+        if self.seen[node] == self.round { return None }
+        self.seen[node] = self.round
+        Some(node)
+    }
+    comptime fn follow(mut self, nfa: Nfa, from: usize) {
+        let node = self.enter(nfa, from) else { return }
+        match nfa.nodes[node] {
+            Split(a, b) => {
+                self.follow(nfa, a)
+                self.follow(nfa, b)
+            }
+            Loop { body, leave, lazy } => {
+                self.exploring[node] = self.round
+                self.follow(nfa, if lazy { leave } else { body })
+                self.follow(nfa, if lazy { body } else { leave })
+                self.exploring[node] = 0
+            }
+            _ => self.list.push(node)
+        }
+    }
+    comptime fn settle(mut self, nfa: Nfa, from: usize, before: u32, after: u32, first: bool) {
+        if self.matched && first { return }
+        let node = self.enter(nfa, from) else { return }
+        match nfa.nodes[node] {
+            Split(a, b) => {
+                self.settle(nfa, a, before, after, first)
+                self.settle(nfa, b, before, after, first)
+            }
+            Loop { body, leave, lazy } => {
+                self.exploring[node] = self.round
+                self.settle(nfa, if lazy { leave } else { body }, before, after, first)
+                self.settle(nfa, if lazy { body } else { leave }, before, after, first)
+                self.exploring[node] = 0
+            }
+            Look(l, next) => if holds(l, if nfa.backward { after } else { before }, if nfa.backward { before } else { after }) { self.settle(nfa, next, before, after, first) }
+            Match => self.matched = true
+            Bytes(_, _) => self.list.push(node)
+        }
+    }
+    comptime fn arrive(mut self, nfa: Nfa, node: usize) {
+        if !nfa.looks {
+            self.follow(nfa, node)
+        } else if self.seen[node] != self.round {
+            self.seen[node] = self.round
+            self.list.push(node)
+        }
+    }
+}
+
+struct Dense {
+    rows: Vec<Vec<usize>>
+    accepts: Vec<bool>
+    starts: Vec<Vec<usize>>
+}
+
+struct States {
+    known: Map<Vec<usize>, usize>
+    lists: Vec<Vec<usize>>
+    before: Vec<u32>
+    accepts: Vec<bool>
+}
+
+impl States {
+    comptime fn id(mut self, list: [usize], before: u32, accept: bool) -> usize {
+        let context = if list.len == 0 { EDGE } else { before }
+        var key = list.to_vec()
+        key.push(context as usize * 2 + accept as usize)
+        if self.known.get(key) is Some(s) { return s }
+        let fresh = self.lists.len
+        self.known.insert(move key, fresh)
+        self.lists.push(list.to_vec())
+        self.before.push(context)
+        self.accepts.push(accept)
+        fresh
+    }
+}
+
+comptime fn determinize(nfa: Nfa, bytes: Alphabet, entries: [usize], first: bool, span: Span) -> Dense
+    fails MacroError
+{
+    let around = bytes.sample.iter().map(|b| if nfa.looks { surrounding(b) } else { EDGE }).collect()
+    let takes = nfa.sets.iter().map(|ranges| bytes.sample.iter().map(|b| contains(ranges, b)).collect()).collect()
+    var closure = Closure { seen: vec_repeat(0usize, nfa.nodes.len), exploring: vec_repeat(0usize, nfa.nodes.len), round: 0, list: [], matched: false }
+    var states = States { known: Map.new(), lists: [], before: [], accepts: [] }
+    let dead = states.id([], EDGE, false)
+    let done = states.id([], EDGE, true)
+
+    var starts: Vec<Vec<usize>> = []
+    for e in entries {
+        closure.begin()
+        closure.arrive(nfa, e)
+        var row: Vec<usize> = []
+        for before in around { row.push(states.id(closure.list, before, false)) }
+        row.push(states.id(closure.list, EDGE, false))
+        starts.push(move row)
+    }
+
+    var rows: Vec<Vec<usize>> = []
+    while rows.len < states.lists.len {
+        if states.lists.len > 4000 { fail MacroError { msg: "this pattern needs more than 4000 states", span } }
+        let list = states.lists[rows.len].to_vec()
+        let before = states.before[rows.len]
+        var row = vec_repeat(dead, bytes.count + 1)
+        for right in 0..4u32 {
+            if right != EDGE && !nfa.looks { break }
+            closure.begin()
+            for n in list { closure.settle(nfa, n, before, right, first) }
+            let active = closure.list.to_vec()
+            let matched = closure.matched
+            if right == EDGE {
+                row[bytes.count] = if matched { done } else { dead }
+                if nfa.looks { continue }
+            }
+            if active.len == 0 && !matched { continue }
+            for class in 0..bytes.count {
+                if around[class] != right { continue }
+                closure.begin()
+                for n in active {
+                    let Bytes(set, next) = nfa.nodes[n] else { continue }
+                    if takes[set][class] { closure.arrive(nfa, next) }
+                }
+                row[class] = states.id(before_match(nfa, closure.list, first && !nfa.looks), right, matched)
+            }
+        }
+        rows.push(move row)
+    }
+    Dense { rows: move rows, accepts: states.accepts.to_vec(), starts: move starts }
+}
+
+comptime fn before_match(nfa: Nfa, list: [usize], first: bool) -> [usize] {
+    if first { for i in 0..list.len { if nfa.nodes[list[i]] is Match { return list[..i + 1] } } }
+    list
+}
+
+impl Dense {
+    comptime fn shrink(self) -> Dense {
+        var block = self.accepts.iter().map(|a| a as usize).collect()
+        var count = 2usize
+        loop {
+            var known: Map<Vec<usize>, usize> = Map.new()
+            var next: Vec<usize> = []
+            for s in 0..self.rows.len {
+                var key = through(self.rows[s], block)
+                key.push(block[s])
+                let fresh = known.len
+                let b = if known.get(key) is Some(b) { b } else { fresh }
+                next.push(b)
+                if b == fresh { known.insert(move key, fresh) }
+            }
+            let settled = known.len == count
+            count = known.len
+            block = move next
+            if settled { break }
+        }
+        let missing = usize.MAX
+        var place = vec_repeat(missing, count)
+        var chosen = [0usize].to_vec()
+        place[block[0]] = 0
+        for wanted in [true, false] {
+            for s in 0..self.rows.len {
+                if self.accepts[s] == wanted && place[block[s]] == missing {
+                    place[block[s]] = chosen.len
+                    chosen.push(s)
+                }
+            }
+        }
+        for b in mut block { b = place[b] }
+        var out = Dense { rows: [], accepts: [], starts: [] }
+        for s in chosen {
+            out.rows.push(through(self.rows[s], block))
+            out.accepts.push(self.accepts[s])
+        }
+        for row in self.starts { out.starts.push(through(row, block)) }
+        out
+    }
+    comptime fn resting(self) -> Option<usize> {
+        let first = self.starts[0].as_slice()
+        let s = first[0]
+        if s == 0 || self.accepts[s] || first.iter().any(|x| x != s) { None } else { Some(s) }
+    }
+    comptime fn code(self, resting: Option<usize>, span: Span) -> Code
+        fails MacroError
+    {
+        let stride = self.starts[0].len
+        if self.rows.len * stride > 65535 { fail MacroError { msg: "this pattern needs a table with more than 65535 entries", span } }
+        var order: Vec<usize> = (0..self.rows.len).iter().collect()
+        let accepting = self.accepts.iter().filter(|a| a).count()
+        if resting is Some(s) { order.swap(s, accepting + 1) }
+        var next: Vec<u8> = []
+        for s in order { put_row(mut next, self.rows[s], order, stride) }
+        var starts: Vec<u8> = []
+        for row in self.starts { put_row(mut starts, row, order, stride) }
+        quote {
+            Dfa {
+                next: $(Code.bytes(next)),
+                starts: $(Code.bytes(starts)),
+                resting: $(if resting is Some(_) { (accepting + 1) * stride } else { 0 }),
+                accepting: $(accepting * stride)
+            }
+        }
+    }
+}
+comptime fn through(row: [usize], table: [usize]) -> Vec<usize> {
+    row.iter().map(|t| table[t]).collect()
+}
+comptime fn put_row(mut out: Vec<u8>, row: [usize], order: [usize], stride: usize) {
+    for t in row {
+        let v = order[t] * stride
+        out.push((v & 255) as u8)
+        out.push((v >> 8) as u8)
+    }
+}

@@ -1,0 +1,15 @@
+comptime fn names(n: usize) -> Vec<String> {
+    var out: Vec<String> = []
+    for i in 0..n { out.push("n{i}".to_string()) }
+    out
+}
+macro numbered(input: Tokens) -> Code {
+    var parts = names(3)
+    parts.push("end".to_string())
+    let n = parts.len
+    quote { $n }
+}
+comptime fn e0504_of_a_local(n: usize) -> [String] {
+    let all = names(n)
+    all[1..]
+}

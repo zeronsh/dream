@@ -102,6 +102,8 @@ impl Span {
     pub fn none() -> Span
     @native
     pub fn to(self, end: Span) -> Span
+    @native
+    pub fn part(self, from: usize, to: usize) -> Span
 }
 
 impl Eq for TokenKind {

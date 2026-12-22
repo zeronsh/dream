@@ -353,9 +353,8 @@ impl<'w> Evaluator<'w> {
             let v = if a.mode == Mode::Mut {
                 match self.place(f, a.node)? {
                     Some(p) => {
-                        let v = self.lift(&p)?;
                         places.push((index, p));
-                        v
+                        Value::Unit
                     }
                     None => self.eval(f, a.node)?,
                 }
@@ -391,6 +390,9 @@ impl<'w> Evaluator<'w> {
                 self.stack[base + i] = v;
             }
             given = func.params.len();
+        }
+        for (i, p) in &places {
+            self.stack[base + i] = self.lift(p)?;
         }
         let r = match closure {
             Some(c) => self.invoke_closure(&c, base, given),
@@ -764,6 +766,7 @@ impl<'w> Evaluator<'w> {
                 }
                 Ok(Value::Unit)
             }
+            Node::ForMut(l, p, it, b) => self.for_each_place(f, *l, p, *it, *b),
             Node::For(l, p, it, b) => self.for_loop(f, *l, p, *it, *b),
             Node::Break(l, v) => {
                 self.carry = v.map_or(Ok(Value::Unit), |v| self.eval(f, v))?;
@@ -909,6 +912,15 @@ impl<'w> Evaluator<'w> {
             v => Ok(v),
         }
     }
+    fn bind_all(&mut self, ps: &[Pt], fields: &[Value]) -> R<bool> {
+        let Some(order) = bind_order(ps, fields.len()) else { return Ok(false) };
+        for (i, p) in order {
+            if !self.bind(p, fields[i].clone())? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
     fn select(&mut self, f: &Rc<Func>, v: &Value, arms: &[ArmN]) -> R<Option<Value>> {
         for a in arms {
             if self.bind(&a.pat, v.clone())? {
@@ -963,7 +975,11 @@ impl<'w> Evaluator<'w> {
                     }
                     v => v?,
                 };
-                if !self.bind(pat, v)? {
+                let v = match v {
+                    Value::Enum(e) if els.is_some() && e.adt == AdtId::OPTION && !names_option(pat) => e.fields.as_ref().map(|p| p[0].clone()),
+                    v => Some(v),
+                };
+                if !v.map_or(Ok(false), |v| self.bind(pat, v))? {
                     match els {
                         Some(e) => {
                             self.eval(f, *e)?;
@@ -1008,6 +1024,33 @@ impl<'w> Evaluator<'w> {
             }
         }
         Ok(Value::Unit)
+    }
+    fn for_each_place(&mut self, f: &Rc<Func>, l: u32, p: &Pt, list: N, b: N) -> R<Value> {
+        let (Some(at), Pt::Bind(slot, None)) = (self.place(f, list)?, p) else {
+            return self.trapped("`for .. in mut` needs a variable and a list it can change at compile time");
+        };
+        let whole = self.lift(&at)?;
+        let Value::List(mut items) = whole else {
+            let what = whole.describe();
+            return self.trapped(format!("`for .. in mut` works on lists at compile time, not on {what}"));
+        };
+        let slot = self.base() + *slot as usize;
+        let mut result = Ok(());
+        for i in 0..items.len() {
+            let v = std::mem::replace(&mut items.owned()[i], Value::Unit);
+            let more = self.iteration(f, l, p, v, b);
+            items.owned()[i] = std::mem::replace(&mut self.stack[slot], Value::Unit);
+            match more {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(c) => {
+                    result = Err(c);
+                    break;
+                }
+            }
+        }
+        self.put(&at, Value::List(items))?;
+        result.map(|()| Value::Unit)
     }
     fn iteration(&mut self, f: &Rc<Func>, l: u32, p: &Pt, v: Value, b: N) -> R<bool> {
         if let Pt::Bind(s, None) = p {
@@ -1061,15 +1104,8 @@ impl<'w> Evaluator<'w> {
             }
             Pt::Tuple(ps) => {
                 let Value::Tuple(vs) = &v else { return Ok(false) };
-                if vs.len() != ps.len() {
-                    return Ok(false);
-                }
-                for (p, v) in ps.iter().zip(vs.iter()) {
-                    if !self.bind(p, v.clone())? {
-                        return Ok(false);
-                    }
-                }
-                true
+                let vs = vs.clone();
+                self.bind_all(ps, &vs)?
             }
             Pt::Seq(before, rest, after) => {
                 let l = match v {
@@ -1109,12 +1145,8 @@ impl<'w> Evaluator<'w> {
                 let fields = match &v {
                     Value::Enum(e) if e.name == *name => e.fields.clone(),
                     Value::Struct(r) if self.world.adt(r.adt).name == *name => {
-                        for (p, v) in ps.iter().zip(&r.fields) {
-                            if !self.bind(p, v.clone())? {
-                                return Ok(false);
-                            }
-                        }
-                        return Ok(true);
+                        let r = r.clone();
+                        return if ps.is_empty() { Ok(true) } else { self.bind_all(ps, &r.fields) };
                     }
                     _ => return Ok(false),
                 };
@@ -1122,12 +1154,7 @@ impl<'w> Evaluator<'w> {
                     return Ok(true);
                 }
                 let Some(fields) = fields else { return Ok(false) };
-                for (p, v) in ps.iter().zip(fields.iter()) {
-                    if !self.bind(p, v.clone())? {
-                        return Ok(false);
-                    }
-                }
-                ps.len() == fields.len()
+                self.bind_all(ps, &fields)?
             }
             Pt::Record(name, ps) => {
                 let (names, fields) = match &v {
@@ -1338,7 +1365,7 @@ impl<'w> Evaluator<'w> {
             let recv = match place {
                 Some(p) if mutable => {
                     drop(v);
-                    (self.lift(&p)?, Some(p))
+                    (Value::Unit, Some(p))
                 }
                 _ => (v, None),
             };
@@ -1502,5 +1529,21 @@ impl<'w> Evaluator<'w> {
             Some(v) => Ok(v),
             None => self.trapped(format!("index {at} is out of bounds")),
         }
+    }
+}
+
+fn bind_order(ps: &[Pt], fields: usize) -> Option<impl Iterator<Item = (usize, &Pt)>> {
+    let rest = ps.iter().position(|p| matches!(p, Pt::Range(None, None, _)));
+    let fits = if rest.is_some() { ps.len() <= fields + 1 } else { ps.len() == fields };
+    let shift = (fields + 1).wrapping_sub(ps.len());
+    fits.then(|| ps.iter().enumerate().filter(move |(i, _)| Some(*i) != rest).map(move |(i, p)| (if rest.is_some_and(|r| i > r) { i + shift - 1 } else { i }, p)))
+}
+
+fn names_option(p: &Pt) -> bool {
+    match p {
+        Pt::Name(n, _) => matches!(*n, sym::SOME | sym::NONE),
+        Pt::Bind(_, Some(p)) => names_option(p),
+        Pt::Or(ps) => ps.iter().any(names_option),
+        _ => false,
     }
 }

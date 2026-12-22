@@ -1,0 +1,7 @@
+Stats { count: 0, max_ms: 7 } true true
+{"count":0,"max_ms":7}
+Circle { r: 3 } Pair(1, "x")
+true false
+true false
+Pair { a: 0, b: "" } true
+Some("four") None

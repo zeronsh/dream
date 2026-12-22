@@ -34,6 +34,15 @@ fn newlines() {
 }
 
 #[test]
+fn addresses_in_macro_input_are_not_comments() {
+    let text = "fn f() {\n    page! { <a href=http://x.org/a> }\n    let y: u8 = 1 // a: //b\n    page! {\n        http: // gone\n    }\n}\n";
+    let (ast, diags) = parse(text);
+    assert!(diags.is_empty(), "{diags:?}");
+    let slashes = ast.tokens.iter().filter(|t| t.kind == dream_ast::TokenKind::Slash).count();
+    assert_eq!(slashes, 3);
+}
+
+#[test]
 fn generics_vs_less() {
     let a = ok("fn f() {\n let x = parse<u32>(s)\n let y = a < b\n let v = Vec<Vec<u8>>.new()\n let c = a < b && c > d\n let q: Vec<u8>= m\n}");
     assert_eq!(body(&a).0.len(), 5);

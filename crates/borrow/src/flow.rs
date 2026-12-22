@@ -240,7 +240,7 @@ impl Builder<'_> {
         for (_, m) in &t.methods {
             let Some(sig) = self.p.fns.get(m) else { continue };
             let makes = self.shape(cx, sig.ret.subst(&args)).generics();
-            let mut from = Need { ambient: !sig.needs.is_empty(), ..Need::default() };
+            let mut from = Need { ambient: !sig.needs.is_empty() || self.needs_alloc(sig), ..Need::default() };
             for q in &sig.params {
                 let s = self.shape(cx, q.ty.subst(&args));
                 from.explicit |= s.explicit != 0;
@@ -271,7 +271,7 @@ impl Builder<'_> {
     }
     pub fn needs_alloc(&self, sig: &FnSig) -> bool {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
-        sig.needs.iter().any(|t| matches!(t.kind(), TyKind::Service(d, _) if Some(d) == alloc))
+        matches!(sig.flavor, FnFlavor::Comptime | FnFlavor::Macro) || sig.needs.iter().any(|t| matches!(t.kind(), TyKind::Service(d, _) if Some(d) == alloc))
     }
     fn ambient(&mut self, needs: &[Ty]) -> Sources {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
@@ -289,7 +289,7 @@ impl Builder<'_> {
 
     pub fn of_fn(&mut self, sig: &FnSig, handler: Option<&FnSig>, allocates: bool) -> Flow {
         let mut params: Vec<(Mode, Ty)> = sig.params.iter().map(|q| (q.mode, q.ty)).collect();
-        let ambient = self.ambient(&sig.needs);
+        let ambient = self.ambient(&sig.needs) | if self.needs_alloc(sig) { ALLOC } else { 0 };
         let mut kept = None;
         if let Some(h) = handler {
             params.insert(0, (h.params.first().map_or(Mode::Read, |q| q.mode), Ty::UNIT));

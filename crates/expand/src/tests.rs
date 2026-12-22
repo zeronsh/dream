@@ -329,6 +329,73 @@ fn main() { let a = results! {}
 }
 
 #[test]
+fn changes_values_in_place() {
+    expands(
+        r#"
+struct Bag { items: Vec<u32>, count: usize = 0 }
+impl Bag {
+    fn put(mut self, x: u32) -> usize {
+        self.items.push(x)
+        self.items.len
+    }
+    fn last(self) -> u32 { self.items[self.items.len - 1] }
+}
+enum Item {
+    Pair(u32, u32)
+    Three(u32, str, u32)
+}
+fn first(xs: [u32]) -> Option<u32> { if xs.is_empty() { None } else { Some(xs[0]) } }
+fn grown(mut xs: Vec<u32>, n: u32) -> u32 {
+    xs.push(n)
+    n + 1
+}
+macro results(input: Tokens) -> Code {
+    var out: Vec<str> = []
+    var b = Bag { items: [4] }
+    b.put(b.last() + 1)
+    b.count = b.put(b.last() + 1)
+    out.push("{b.items:?} {b.count}")
+    var xs: Vec<u32> = [1]
+    let n = grown(mut xs, xs.len as u32 + 6)
+    out.push("{xs:?} {n}")
+    for x in mut xs { x *= 10 }
+    for x in mut xs {
+        if x > 10 { break }
+        x += 1
+    }
+    out.push("{xs:?}")
+    let y = first(xs) else { return quote {} }
+    let Some(z) = first(xs) else { return quote {} }
+    let e = first([]) else { 3 }
+    out.push("{y} {z} {e}")
+    let (a, .., c) = (1, 2, 3, 4)
+    let t = match Item.Three(5, "x", 6) {
+        Pair(..) => 0
+        Three(p, ..) => p
+    }
+    out.push("{a} {c} {t}")
+    quote { [$out] }
+}
+fn main() { let a = results! {} }
+"#,
+        &[r#"["[4, 5, 6] 3", "[1, 7] 8", "[11, 70]", "11 11 3", "1 4 5"]"#],
+    );
+}
+
+#[test]
+fn errors_point_into_a_token() {
+    fails(
+        r#"
+macro bad(input: Tokens) -> Code fails MacroError { fail MacroError { msg: "here", span: input.span.part(2, 4) } }
+fn main() { bad! { abcdef } }
+"#,
+        "E0311",
+        "here",
+        "cd",
+    );
+}
+
+#[test]
 fn stops_runaway_macros() {
     let main = "\nfn main() { m! {} }";
     let stops = |src: &str, msg: &str| fails_with(run_within(&[("main", src)], Options { first: 0, fuel: 20_000_000, memory: 64 << 20, record: false }), "E0310", msg, "m! {}");

@@ -1,0 +1,32 @@
+@derive(Eq, Ord, Hash, Debug, Clone, Default, Json)
+struct Stats {
+    count: u64 = 0
+    max_ms: u32 = 7
+}
+@derive(Eq, Ord, Debug)
+enum Shape {
+    Dot
+    Circle { r: i32 }
+    Pair(i32, str)
+}
+@derive(Eq, Debug, Default)
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let s = Stats.default()
+    Out.println("{s:?} {s == s.clone()} {s < Stats { count: 1, max_ms: 0 }}")
+    Out.println("{s.to_json()}")
+    Out.println("{Shape.Circle { r: 3 }:?} {Shape.Pair(1, "x"):?}")
+    Out.println("{Shape.Dot < Shape.Circle { r: 1 }} {Shape.Pair(1, "b") < Shape.Pair(1, "a")}")
+    Out.println("{Shape.Pair(2, "b") == Shape.Pair(2, "b")} {Shape.Dot == Shape.Circle { r: 0 }}")
+    let p: Pair<u8, str> = Pair.default()
+    Out.println("{p:?} {p == Pair { a: 0, b: "" }}")
+    var seen: Map<Stats, str> = Map.new()
+    seen.insert(Stats { count: 4 }, "four")
+    Out.println("{seen.get(Stats { count: 4 }):?} {seen.get(s):?}")
+}

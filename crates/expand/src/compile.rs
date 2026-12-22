@@ -110,6 +110,7 @@ pub enum Node {
     Loop(u32, N),
     While(u32, N, N),
     For(u32, Pt, N, N),
+    ForMut(u32, Pt, N, N),
     Break(u32, Option<N>),
     Continue(u32),
     Return(Option<N>),
@@ -656,12 +657,12 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 self.cur().labels.pop();
                 Node::While(l, c, b)
             }
-            ExprKind::For { label, pat, iter, body, .. } => {
+            ExprKind::For { label, pat, iter, mode, body, .. } => {
                 let it = self.expr(src, iter);
                 let l = self.enter_loop(label.sym);
                 let (p, b) = self.scoped(|s| (s.pattern(src, pat), s.expr(src, body)));
                 self.cur().labels.pop();
-                Node::For(l, p, it, b)
+                if mode == Mode::Mut { Node::ForMut(l, p, it, b) } else { Node::For(l, p, it, b) }
             }
             ExprKind::Break { label, value } => match self.label(label.sym) {
                 Some(l) => Node::Break(l, self.opt(src, value)),

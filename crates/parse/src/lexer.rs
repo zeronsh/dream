@@ -297,6 +297,10 @@ impl Lexer<'_> {
                 }
                 Class::Tick => slowly!(self.quote_char(i, false)),
                 Class::Slash => match byte!(i + 1) {
+                    b'/' if !ws && self.after_colon_in_macro() => {
+                        emit!(Slash, 1, sym::EMPTY.0);
+                        emit!(Slash, 1, sym::EMPTY.0);
+                    }
                     b'/' => i = unsafe { scan::to_newline(text.add(i)).offset_from(text) as usize }.min(self.n),
                     b'*' => slowly!(self.block_comment()),
                     b'=' => emit!(SlashEq, 2, sym::EMPTY.0),
@@ -324,6 +328,11 @@ impl Lexer<'_> {
         self.i = i;
         self.nl = nl;
         self.ws = ws;
+    }
+    #[cold]
+    fn after_colon_in_macro(&self) -> bool {
+        let of_macro = |o: &u32| *o > 0 && self.out[*o as usize].kind == LBrace && self.out[*o as usize - 1].kind == Bang;
+        self.out.last().is_some_and(|t| t.kind == Colon) && self.open.iter().any(of_macro)
     }
     fn format_spec(&mut self) {
         self.i += 1;

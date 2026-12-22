@@ -555,7 +555,7 @@ impl<'a> Checker<'a> {
     }
 
     pub fn allows_service_memory(&self, mask: Sources, alloc: bool) -> bool {
-        mask & if alloc { flow::ALLOC } else { flow::SERVICES } != 0 || !self.checks_contract && mask & flow::PARAMETRIC != 0 || self.sig.is_none()
+        mask & if alloc { flow::ALLOC } else { flow::SERVICES } != 0 || !self.checks_contract && mask & flow::PARAMETRIC != 0 || self.sig.is_none_or(|s| matches!(s.flavor, FnFlavor::Comptime | FnFlavor::Macro))
     }
     pub fn allowed(&self, mask: Sources, param: usize, slot: usize) -> bool {
         mask & flow::source(param, slot) != 0

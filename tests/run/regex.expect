@@ -1,0 +1,16 @@
+Some("bob@example.com") None
+["bob@example.com", "amy@test.com"]
+Some((10, 24))
+true false true
+[a-z]+@[a-z]+\.com
+4
+true false
+Some("<b>")
+Some("sam")
+["Hello", "HELLO"]
+Some("\"a \\\" b\"")
+Some("éàü")
+["a", "b", "c", "d"]
+a+b+c+d
+true false
+["", "xx", ""]

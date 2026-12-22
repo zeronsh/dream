@@ -95,7 +95,7 @@ impl<T: Debug + Copy, const N: usize> Debug for Simd<T, N> {
 @inline
 pub fn scan(bytes: [u8], from: usize, wide: fn(Simd<u8, 32>) -> Simd<u8, 32>, single: fn(u8) -> bool) -> usize
     requires from <= bytes.len
-    ensures result <= bytes.len
+    ensures from <= result && result <= bytes.len
 {
     let p = slice_ptr(bytes)
     var i = from
