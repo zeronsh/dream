@@ -488,6 +488,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.through(p, l)
     }
+    fn leaves_original(&mut self, e: ExprId) -> bool {
+        let t = self.type_of(e);
+        self.is_place(e) && dream_sema::resolve::is_copy(self.cx.p, t)
+    }
     pub fn is_place(&mut self, e: ExprId) -> bool {
         match self.kind(e) {
             ExprKind::Local(_) => true,
@@ -823,16 +827,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             StmtKind::Expr(e) => {
                 self.with_scratch(e, |s| s.eval(e, None));
             }
-            StmtKind::Let { pat, init, els, .. } => {
+            StmtKind::Let { pat, init, els, mode } => {
                 if init.is_none() {
                     return self.declare_empty(pat);
                 }
                 self.with_scratch(init, |s| {
                     let l = s.lay_of(init);
+                    let adopts = mode == Mode::Read || !s.leaves_original(init);
                     if els.is_none() {
                         let p = s.eval(init, None);
                         if !s.b.dead() {
-                            s.bind(pat, p, l, true, &[]);
+                            s.bind(pat, p, l, adopts, &[]);
                         }
                         return Self::unit();
                     }
@@ -841,7 +846,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     }
                     let p = s.eval(init, None);
                     let (yes, no) = (s.b.join(0), s.b.join(0));
-                    s.test_pattern(p, l, pat, yes, no, true);
+                    s.test_pattern(p, l, pat, yes, no, adopts);
                     s.b.seal(no);
                     s.effect(els);
                     s.b.seal(yes);
