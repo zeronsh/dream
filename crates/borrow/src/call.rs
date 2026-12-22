@@ -947,7 +947,7 @@ impl<'a> Checker<'a> {
         let mut keep = |s: Set| sets.filter(s, |t| !matches!(tokens.all[t as usize], Token::Param { local, .. } if own.iter().any(|q| q.local == local)));
         Val { owned: keep(v.owned), top: keep(v.top), deep: keep(v.deep), ..v }
     }
-    fn capture_place(&mut self, l: LocalId) -> Place {
+    pub fn capture_place(&mut self, l: LocalId) -> Place {
         let c = self.s.state.cells[l.0 as usize];
         let reach = match self.b.locals[l].kind {
             LocalKind::Param(Mode::Read) | LocalKind::Borrow | LocalKind::Result | LocalKind::Quant => Reach::Shared,

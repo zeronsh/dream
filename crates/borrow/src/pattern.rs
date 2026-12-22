@@ -18,7 +18,9 @@ impl<'a> Checker<'a> {
             PatKind::Bind { local, sub } => {
                 self.bind_local(pat, local, &pl, owned);
                 if sub.is_some() {
-                    self.bind(sub, pl, owned);
+                    let taken = owned && !self.is_copy(q.ty) && self.b.locals[local].kind == LocalKind::Var;
+                    let from = if taken { self.capture_place(local) } else { pl };
+                    self.bind(sub, from, owned && !taken);
                 }
             }
             PatKind::Variant { variant, fields } => {
