@@ -359,6 +359,9 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
     state.loaded.sources = before.clone();
     for by_units in [false, true] {
         let mut taken = timings.phase("parse", || take_in(state, &texts.changed, by_units))?;
+        if taken.is_by_units() {
+            dream_base::kept::expect_other_items();
+        }
         if taken.is_by_units() && !by_units && !taken.bodies.is_empty() {
             continue;
         }
@@ -450,21 +453,36 @@ pub struct Job<'a> {
 
 const EMPTY_BLOCK: &str = "{}";
 
-fn pretend_an_edit(state: &State, texts: &mut Changed) {
+const PRETENDED_ITEM: &str = "fn pretended_item() {}\n\n";
+const PRETENDED_CALL: &str = "pretended_item()\n";
+
+#[derive(Clone, Copy)]
+pub enum Pretended {
+    Body,
+    Item,
+}
+
+fn pretend_an_edit(state: &State, texts: &mut Changed, what: Pretended) {
     let files = &state.loaded.sources.files;
     let bodies = |outline: &Outline| outline.bodies().count();
     let Some((i, outline)) = state.outlines.iter().enumerate().max_by_key(|o| bodies(o.1)) else { return };
     let file = state.first_file + i;
     let Some(at) = outline.bodies().nth(bodies(outline) / 2).map(|at| (at - files[file].base) as usize + 1) else { return };
     let mut text = files[file].text.to_string();
-    text.insert_str(at, EMPTY_BLOCK);
+    match what {
+        Pretended::Body => text.insert_str(at, EMPTY_BLOCK),
+        Pretended::Item => {
+            text.insert_str(at, PRETENDED_CALL);
+            text.insert_str(outline.start_of_item(at as u32 + files[file].base).map_or(0, |start| (start - files[file].base) as usize), PRETENDED_ITEM);
+        }
+    }
     texts.changed = vec![(file, text.into())];
 }
 
-pub fn try_out(job: &Job, state: &mut State) {
+pub fn try_out(job: &Job, state: &mut State, what: Pretended) {
     let mut stamps = vec![];
     if let Some(mut texts) = changed_files(state, job, &mut stamps) {
-        pretend_an_edit(state, &mut texts);
+        pretend_an_edit(state, &mut texts, what);
         let _ = rebuild_with(job, state, texts, &mut Timings::start(false), &mut stamps);
     }
 }

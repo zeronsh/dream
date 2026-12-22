@@ -142,14 +142,7 @@ impl Checked {
         let cx = Cx::with(p, p, sources, Opts { target, ..Opts::default() }, LangIds::load(p), self.shared, self.t);
         let old = cx.inst_count();
         let (mut again, mut gone) = (BitSet::new(old), BitSet::new(old));
-        let changed_defs: FxHashSet<DefId> = headers.iter().chain(bodies).copied().collect();
-        let names_old = |i: &usize| {
-            let key = cx.inst_of(FuncId(*i as u32)).key;
-            let is_inside = matches!(key.part, Part::Closure(_) | Part::OwnedCode(_) | Part::Next | Part::State);
-            let is_deleted = key.def.is_some() && (is_inside || key.part == Part::Fn) && !p.fns.contains_key(&key.def) && p.body(key.def).is_none();
-            is_deleted || is_inside && changed_defs.contains(&key.def) || headers.contains(&key.def) || key.args.iter().any(|t| is_of_old_code(*t, p, &changed_defs))
-        };
-        (0..old).filter(names_old).for_each(|i| _ = gone.insert(i));
+        cx.t.instances_of(headers).iter().for_each(|f| _ = gone.insert(f.0 as usize));
         let mut constants = vec![];
         for d in on(&self.dependents, &changed) {
             match d {
@@ -161,6 +154,14 @@ impl Checked {
                 constants.push(k);
             }
         }
+        let changed_defs: FxHashSet<DefId> = headers.iter().chain(bodies).copied().collect();
+        let names_old = |i: &usize| {
+            let key = cx.inst_of(FuncId(*i as u32)).key;
+            let is_inside = matches!(key.part, Part::Closure(_) | Part::OwnedCode(_) | Part::Next | Part::State);
+            let is_deleted = key.def.is_some() && (is_inside || key.part == Part::Fn) && !p.fns.contains_key(&key.def) && p.body(key.def).is_none();
+            is_deleted || is_inside && changed_defs.contains(&key.def) || key.args.iter().any(|t| is_of_old_code(*t, p, &changed_defs))
+        };
+        again.iter().filter(names_old).for_each(|i| _ = gone.insert(i));
         for i in gone.iter() {
             let key = cx.inst_of(FuncId(i as u32)).key;
             cx.t.insts[Tables::shard(&key)].lock().unwrap().remove(&key);
@@ -294,13 +295,8 @@ impl Kept {
             let key = cx.inst_of(f).key;
             cx.t.insts[Tables::shard(&key)].lock().unwrap().remove(&key);
         };
-        if !headers.is_empty() {
-            for i in 0..old {
-                let f = FuncId(i as u32);
-                if headers.contains(&cx.inst_of(f).key.def) {
-                    drop_inst(&cx, f, &mut stale);
-                }
-            }
+        for f in cx.t.instances_of(headers) {
+            drop_inst(&cx, f, &mut stale);
         }
         for d in on(&self.dependents, &changed) {
             match d {

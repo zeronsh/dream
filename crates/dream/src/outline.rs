@@ -147,6 +147,10 @@ impl Outline {
         self.root.iter().chain(&self.members).filter(|s| matches!(s.what, What::Body { .. })).map(|s| s.inside)
     }
 
+    pub fn start_of_item(&self, at: u32) -> Option<u32> {
+        self.root[..self.root.partition_point(|s| s.lo <= at)].last().map(|s| s.lo)
+    }
+
     fn find_made_items(&mut self, ast: &Ast, sources: &SourceMap) {
         let mut next = 0;
         for item in ast.root.iter().take_while(|i| !ast.items[**i].tokens.is_empty()) {

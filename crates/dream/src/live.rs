@@ -160,7 +160,7 @@ impl Check<'_> {
         }
         if let (Some(results), Some(place), true) = (results, place, is_sound) {
             let state = State::of(Made { loaded, names, first_file, expanded, results, began, roots: origin.files.clone(), given: texts.keys().cloned().collect(), read: read.take() });
-            let try_out = |state: &mut State| rebuild::try_out(&self.job(), state);
+            let try_out = |state: &mut State, what| rebuild::try_out(&self.job(), state, what);
             match next {
                 Some(next) => place.save_next(next, state, try_out),
                 None => place.save(state, false, try_out),

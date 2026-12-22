@@ -133,6 +133,15 @@ impl Tables {
     pub(crate) fn shard(key: &InstKey) -> usize {
         (key.def.0 as usize ^ key.args.len()) % SHARDS
     }
+    pub(crate) fn instances_of(&self, defs: &[DefId]) -> Vec<FuncId> {
+        if defs.is_empty() {
+            return vec![];
+        }
+        let of = |shard: &Mutex<FxHashMap<InstKey, FuncId>>| shard.lock().unwrap().iter().filter(|(k, _)| defs.contains(&k.def)).map(|(_, f)| *f).collect::<Vec<_>>();
+        let mut all = self.insts.iter().flat_map(of).collect::<Vec<_>>();
+        all.sort_unstable();
+        all
+    }
 }
 
 pub struct Cx<'a> {

@@ -1,6 +1,7 @@
 use crate::driver::{Results, now};
 use crate::modules::{Loaded, Stamp};
 use crate::outline::Outline;
+use crate::rebuild::Pretended;
 use dream_base::alloc::with_room;
 use dream_base::{Diag, FxHashSet, Hash128, Span, Symbol};
 use dream_base::image::{self, Zone};
@@ -59,6 +60,7 @@ pub struct State {
     pub began: Duration,
     pub took: Duration,
     pub edited: Edited,
+    pub is_broken: bool,
     pub roots: Vec<(PathBuf, String)>,
     pub given: Vec<PathBuf>,
     pub read: Option<Read>,
@@ -142,7 +144,8 @@ impl State {
         let macros = Macros { looked_into: [&expanded.looked_into[..], more].concat(), missed: expanded.missed || missed, read: expanded.looked_up, ..Macros::default() };
         loaded.sources.package.forget_contents();
         let took = now().saturating_sub(began);
-        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), roots, given, read }
+        let is_broken = matches!(lowered, Lowered::Nothing);
+        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, roots, given, read }
     }
     fn settle(&mut self) {
         dream_base::alloc::start_afresh();
@@ -169,8 +172,7 @@ impl State {
     pub fn is_far(&self, now: Duration, succeeded: bool) -> bool {
         let pays = now.saturating_sub(self.began) > (self.took * WORTH_WAITING_FOR).min(LONGEST_WAIT);
         let is_far = self.edited.items > MANY_ITEMS || self.edited.bytes > MANY_BYTES;
-        let is_broken = matches!(self.lowered, Lowered::Nothing);
-        pays && if succeeded { is_far || is_broken } else { is_far && is_broken }
+        pays && if succeeded { is_far || self.is_broken } else { is_far && self.is_broken }
     }
     pub fn may_have_changed(&self, s: &Stamp) -> bool {
         !s.is_current() || s.state.is_some_and(|f| !f.is_settled(self.began))
@@ -245,7 +247,7 @@ impl Place {
         }
     }
 
-    pub fn save(&self, state: State, process_goes_on: bool, try_out: impl FnOnce(&mut State)) {
+    pub fn save(&self, state: State, process_goes_on: bool, try_out: impl Fn(&mut State, Pretended)) {
         if image::current() != Zone::Kept {
             return;
         }
@@ -283,7 +285,7 @@ impl Place {
         }
     }
 
-    fn write(&self, file: &File, path: &Path, state: State, try_out: impl FnOnce(&mut State)) -> bool {
+    fn write(&self, file: &File, path: &Path, state: State, try_out: impl Fn(&mut State, Pretended)) -> bool {
         let state = Box::leak(Box::new(state));
         state.settle();
         dream_base::alloc::wipe_freed();
@@ -293,7 +295,11 @@ impl Place {
                 if path == self.path {
                     unsafe { flock(file.as_raw_fd(), UNLOCK) };
                 }
-                written.note_what_is_near(file, || try_out(state));
+                let state = &raw mut *state;
+                written.note_what_is_near(file, [Pretended::Body, Pretended::Item].map(|what| {
+                    let try_out = &try_out;
+                    move || try_out(unsafe { &mut *state }, what)
+                }));
                 true
             }
             Err(_) => {
@@ -313,7 +319,7 @@ impl Place {
         (unsafe { flock(file.as_raw_fd(), EXCLUSIVE | WITHOUT_WAITING) } == 0).then_some(file)
     }
 
-    pub fn save_next(&self, file: File, state: State, try_out: impl FnOnce(&mut State)) {
+    pub fn save_next(&self, file: File, state: State, try_out: impl Fn(&mut State, Pretended)) {
         let next = self.next();
         if image::current() == Zone::Kept && file.set_len(0).is_ok() && self.write(&file, &next, state, try_out) {
             let _ = std::fs::rename(&next, &self.path);

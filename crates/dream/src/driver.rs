@@ -269,7 +269,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     };
     if let (Some(results), Some(place), false) = (results, place, diagnostics::found_internal_error()) {
         let state = State::of(Made { loaded, names, first_file: main, expanded, results, began, roots: files.clone(), given: vec![], read: None });
-        let try_out = |state: &mut State| rebuild::try_out(&rebuild::Job { o, project: &project, files: &files, texts: &texts, ledger: None, store: None, output: Path::new("/dev/null") }, state);
+        let try_out = |state: &mut State, what| rebuild::try_out(&rebuild::Job { o, project: &project, files: &files, texts: &texts, ledger: None, store: None, output: Path::new("/dev/null") }, state, what);
         if refresh.is_some() {
             place.save_next(unsafe { File::from_raw_fd(0) }, state, try_out);
             std::process::exit(0);
