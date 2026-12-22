@@ -1,12 +1,16 @@
-import argparse, concurrent.futures, glob, math, os, pathlib, re, shutil, subprocess, sys, tempfile
+import argparse, concurrent.futures, glob, math, os, pathlib, platform, re, shutil, subprocess, sys, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-LANGUAGES = ["dream", "native", "clang", "avx2", "rustc"]
-PAIRS = [("native", "clang"), ("dream", "avx2"), ("dream", "rustc")]
+MACOS = sys.platform == "darwin"
+LANGUAGES = ["dream", "clang", "rustc"] if MACOS else ["dream", "native", "clang", "avx2", "rustc"]
+PAIRS = [("dream", "clang"), ("dream", "rustc")] if MACOS else [("native", "clang"), ("dream", "avx2"), ("dream", "rustc")]
+CPU = "-mcpu=native" if platform.machine() == "arm64" else "-march=native"
 
 
 def find_perf():
+    if MACOS:
+        return None
     found = [os.environ.get("PERF"), *sorted(glob.glob("/usr/lib/linux-tools*/*/perf")), *sorted(glob.glob("/usr/lib/linux-tools*/perf")), shutil.which("perf")]
     for perf in found:
         if perf and "cycles" in subprocess.run([perf, "stat", "-x,", "-e", "cycles:u", "true"], capture_output=True, text=True).stderr:
@@ -21,13 +25,14 @@ def kernels(group):
 def compile_all(groups, out, dream):
     jobs = []
     for g in groups:
-        jobs += [
+        made = [
             [dream, "build", "--release", "--no-cache", f"{g}.dream", "-o", f"{out}/{g}.dream"],
             [dream, "build", "--release", "--no-cache", "--cpu=native", f"{g}.dream", "-o", f"{out}/{g}.native"],
-            ["clang", "-O3", "-march=native", "-ffp-contract=off", f"{g}.c", "-o", f"{out}/{g}.clang"],
+            ["clang", "-O3", CPU, "-ffp-contract=off", f"{g}.c", "-o", f"{out}/{g}.clang"],
             ["clang", "-O3", "-march=x86-64-v3", "-ffp-contract=off", f"{g}.c", "-o", f"{out}/{g}.avx2"],
             ["rustc", "--edition", "2024", "-O", f"{g}.rs", "-o", f"{out}/{g}.rustc"],
         ]
+        jobs += [j for j in made if j[-1].rpartition(".")[2] in LANGUAGES]
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         for job, done in zip(jobs, pool.map(lambda j: subprocess.run(j, cwd=HERE, capture_output=True, text=True), jobs)):
             if done.returncode:
@@ -40,6 +45,9 @@ def run(program, name, reps, size):
 
 
 def cycles(perf, program, name, reps, size, core):
+    if MACOS:
+        told = subprocess.run(["/usr/bin/time", "-l", program, name, str(reps), str(size)], capture_output=True, text=True).stderr
+        return int(re.search(r"(\d+)\s+cycles elapsed", told)[1])
     command = ["taskset", "-c", str(core), perf, "stat", "-x,", "-e", "cycles:u", program, name, str(reps), str(size)]
     line = next(x for x in subprocess.run(command, capture_output=True, text=True).stderr.splitlines() if "cycles" in x)
     return int(line.split(",")[0])
