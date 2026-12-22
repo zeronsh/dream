@@ -1,0 +1,19 @@
+fn of_the_function(mut v: Vec<i64>) -> [i64] needs Alloc {
+    defer v.push(1)
+    v[0..2]
+}
+fn of_a_loop(mut v: Vec<i64>) -> i64 {
+    let r = loop {
+        defer { v[0] = 9 }
+        break v[0..1]
+    }
+    r[0]
+}
+fn of_a_closure(mut v: Vec<i64>) -> i64 {
+    let f = || {
+        defer { v[0] = 9 }
+        return v[0..1]
+    }
+    f()[0]
+}
+fn main() {}

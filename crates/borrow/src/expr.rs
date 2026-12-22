@@ -105,11 +105,11 @@ impl<'a> Checker<'a> {
                 self.scrutinee(scrut, mode, |c, pl, owned| out = c.arms(arms, pl, owned));
                 out
             }
-            ExprKind::Loop { id, body, .. } => self.run_loop(id, |c, _| {
+            ExprKind::Loop { id, body, .. } => self.run_loop(id, self.pending.len(), |c, _| {
                 c.expr(body);
                 None
             }),
-            ExprKind::While { id, cond, body, .. } => self.run_loop(id, |c, m| {
+            ExprKind::While { id, cond, body, .. } => self.run_loop(id, self.pending.len(), |c, m| {
                 c.open();
                 let from = c.scratch.len();
                 c.expr(cond);
@@ -125,11 +125,11 @@ impl<'a> Checker<'a> {
             ExprKind::For { id, pat, iter, source, mode, body, .. } => self.for_loop(id, pat, iter, source, mode, body),
             ExprKind::Break { id, value } => {
                 let v = if value.is_some() { self.expr(value) } else { Val::NONE };
-                self.leave_loop(id, Some(v), x.span);
+                self.leave_loop(id, Some(v), if value.is_some() { value } else { e }, x.span);
                 Val::NONE
             }
             ExprKind::Continue { id } => {
-                self.leave_loop(id, None, x.span);
+                self.leave_loop(id, None, e, x.span);
                 Val::NONE
             }
             ExprKind::Return(v) => {
@@ -412,12 +412,12 @@ impl<'a> Checker<'a> {
             self.stmt(s);
         }
         let v = if tail.is_some() { self.tail(tail) } else { Val::NONE };
-        if is_body || v.is_none() && !(tail.is_some() && self.is_linear(self.ty(tail))) {
+        if v.is_none() && !(tail.is_some() && self.is_linear(self.ty(tail))) {
             self.close(if tail.is_some() { self.span(tail) } else { Span::NONE });
             return v;
         }
         self.hold(v, tail);
-        self.close(self.span(tail));
+        self.end_scope(!is_body, self.span(tail));
         let op = self.pending.pop().unwrap();
         self.check_operand(&op);
         if op.poison != 0 { Val::NONE } else { v }
@@ -522,9 +522,12 @@ impl<'a> Checker<'a> {
         });
     }
     pub fn close(&mut self, span: Span) {
+        self.end_scope(true, span);
+    }
+    fn end_scope(&mut self, results: bool, span: Span) {
         let s = *self.scopes.last().unwrap();
         if self.reach {
-            self.finish_scope(self.scopes.len() - 1, true, span);
+            self.finish_scope(self.scopes.len() - 1, true, results, span);
         }
         self.scopes.pop();
         self.locals.truncate(s.locals as usize);
@@ -533,7 +536,7 @@ impl<'a> Checker<'a> {
         self.holders.truncate(s.holders as usize);
         self.provides.truncate(s.provides as usize);
     }
-    fn finish_scope(&mut self, i: usize, kill: bool, span: Span) {
+    fn finish_scope(&mut self, i: usize, kill: bool, results: bool, span: Span) {
         let s = self.scopes[i];
         let upper = |v: fn(&Scope) -> u32, len: usize, c: &Self| c.scopes.get(i + 1).map_or(len, |n| v(n) as usize);
         let defers = upper(|s| s.defers, self.defers.len(), self);
@@ -543,14 +546,14 @@ impl<'a> Checker<'a> {
             self.provides.truncate(provided);
             for d in (s.defers as usize..defers).rev() {
                 let (e, at) = self.defers[d];
-                self.end_provides(at, kill, span);
+                self.end_provides(at, results, span);
                 let tail = self.defers.split_off(d);
                 let from = self.scratch.len();
                 self.discard(e);
                 self.end_text(from, self.span(e));
                 self.defers.extend(tail);
             }
-            self.end_provides(s.provides, kill, span);
+            self.end_provides(s.provides, results, span);
             self.provides = all;
         }
         let linears = upper(|s| s.linears, self.linears.len(), self);
@@ -565,7 +568,7 @@ impl<'a> Checker<'a> {
             for k in s.locals as usize..locals {
                 let r = self.locals[k];
                 if self.s.tokens.is_lent(r) && self.kind_of(r) != Some(LocalKind::MutBorrow) {
-                    self.end_local(r, kill, span);
+                    self.end_local(r, results, span);
                 }
             }
         }
@@ -587,12 +590,16 @@ impl<'a> Checker<'a> {
             }
         }
     }
-    fn leave_scopes(&mut self, down_to: usize, pending: usize, kill: bool, span: Span) {
-        let floor = std::mem::replace(&mut self.floor, self.pending.len());
+    fn leave_scopes(&mut self, down_to: usize, pending: usize, value: Val, e: ExprId, span: Span) {
+        self.hold(value, e);
+        self.pending.last_mut().unwrap().linear = false;
+        let floor = std::mem::replace(&mut self.floor, self.pending.len() - 1);
         for i in (down_to..self.scopes.len()).rev() {
-            self.finish_scope(i, kill, span);
+            self.finish_scope(i, true, false, span);
         }
         self.floor = floor;
+        let after = self.pending.pop().unwrap();
+        self.check_operand(&after);
         for k in pending..self.pending.len() {
             let op = self.pending[k];
             if op.linear && self.reach {
@@ -616,9 +623,9 @@ impl<'a> Checker<'a> {
         self.s.state.unmark();
     }
 
-    fn run_loop(&mut self, id: LoopId, mut once: impl FnMut(&mut Self, Mark) -> Option<Delta>) -> Val {
+    fn run_loop(&mut self, id: LoopId, given: usize, mut once: impl FnMut(&mut Self, Mark) -> Option<Delta>) -> Val {
         if !self.reach {
-            self.loops.push(Loop { id, mark: Mark { trail: 0, born: 0 }, scope: self.scopes.len() as u32, pending: self.pending.len() as u32, scratch: self.scratch.len() as u32, breaks: None, continues: None, value: Val::NONE });
+            self.loops.push(Loop { id, mark: Mark { trail: 0, born: 0 }, scope: self.scopes.len() as u32, pending: self.pending.len() as u32, given: given as u32, scratch: self.scratch.len() as u32, breaks: None, continues: None, value: Val::NONE });
             let m = self.s.state.mark();
             once(self, m);
             self.s.state.undo(m);
@@ -637,7 +644,7 @@ impl<'a> Checker<'a> {
         let mut grew_ever = false;
         let done = loop {
             let head = self.s.state.here(m);
-            self.loops.push(Loop { id, mark: head, scope: self.scopes.len() as u32, pending: self.pending.len() as u32, scratch: self.scratch.len() as u32, breaks: None, continues: None, value: Val::NONE });
+            self.loops.push(Loop { id, mark: head, scope: self.scopes.len() as u32, pending: self.pending.len() as u32, given: given as u32, scratch: self.scratch.len() as u32, breaks: None, continues: None, value: Val::NONE });
             let exit = once(self, head);
             let l = self.loops.pop().unwrap();
             self.end_text(l.scratch as usize, Span::NONE);
@@ -666,13 +673,14 @@ impl<'a> Checker<'a> {
         self.s.state.unmark();
         value
     }
-    fn leave_loop(&mut self, id: LoopId, value: Option<Val>, span: Span) {
+    fn leave_loop(&mut self, id: LoopId, value: Option<Val>, e: ExprId, span: Span) {
         if !self.reach {
             return;
         }
         let Some(i) = self.loops.iter().rposition(|l| l.id == id) else { return };
-        let (scope, pending, mark) = (self.loops[i].scope as usize, self.loops[i].pending as usize, self.loops[i].mark);
-        self.leave_scopes(scope, pending, true, span);
+        let (scope, mark) = (self.loops[i].scope as usize, self.loops[i].mark);
+        let pending = if value.is_some() { self.loops[i].given } else { self.loops[i].pending } as usize;
+        self.leave_scopes(scope, pending, value.unwrap_or(Val::NONE), e, span);
         if let Some(v) = value {
             self.check_break_value(v, scope, self.loops[i].scratch as usize, span);
         }
@@ -750,7 +758,11 @@ impl<'a> Checker<'a> {
         self.s.state.declare(cell, held);
         let holders = self.holders.len();
         self.holders.push(cell as u32);
-        let v = self.run_loop(id, |c, m| {
+        let given = self.pending.len();
+        if owned && matches!(source, IterSource::Slice | IterSource::Array) && self.is_linear(self.ty(iter)) {
+            self.hold(Val::NONE, iter);
+        }
+        let v = self.run_loop(id, given, |c, m| {
             let now = c.s.state.cells[cell];
             if now.poison != 0 && c.reach {
                 c.report_iterated(iter, now.poison);
@@ -763,6 +775,7 @@ impl<'a> Checker<'a> {
             c.close(Span::NONE);
             out
         });
+        self.pending.truncate(given);
         self.holders.truncate(holders);
         v
     }
@@ -989,7 +1002,7 @@ impl<'a> Checker<'a> {
                 let (scope, pending, mark, text) = (r.scope as usize, r.pending as usize, r.mark, r.scratch as usize);
                 let v = self.without_copied_numbers(v, e);
                 self.check_closure_exit(v, e, failing);
-                self.leave_scopes(scope, pending, true, span);
+                self.leave_scopes(scope, pending, v, e, span);
                 self.free_text(text, span);
                 self.check_filled_params(span);
                 self.note_filled_params();
@@ -1030,7 +1043,7 @@ impl<'a> Checker<'a> {
         let op = self.pending[value];
         self.quits_test = self.p.defs[self.def].kind == DefKind::Test;
         for i in (scope..self.scopes.len()).rev() {
-            self.finish_scope(i, false, span);
+            self.finish_scope(i, false, false, span);
         }
         self.floor = floor;
         for k in pending..value {

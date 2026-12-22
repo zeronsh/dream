@@ -64,6 +64,7 @@ pub struct Loop {
     pub mark: Mark,
     pub scope: u32,
     pub pending: u32,
+    pub given: u32,
     pub scratch: u32,
     pub breaks: Option<Delta>,
     pub continues: Option<Delta>,
