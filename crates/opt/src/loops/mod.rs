@@ -41,6 +41,7 @@ pub fn early(f: &mut Function, k: &mut Known, m: &Module) -> bool {
     c
 }
 
+const CHECKS_IN_A_ROW: usize = 4;
 const LEVELS_UNROLLED: usize = 3;
 
 pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
@@ -51,10 +52,16 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
         c = true;
         licm::run(f, k, m);
     }
-    if bounds::hoist(f, k) {
+    for _ in 0..CHECKS_IN_A_ROW {
+        if !bounds::hoist(f, k) {
+            break;
+        }
         c = true;
-        licm::run(f, k, m);
+        let moved = licm::run(f, k, m);
         canon::simplify(f, k);
+        if !moved {
+            break;
+        }
     }
     c |= forms::run(f, k, m);
     c |= unswitch::run(f, k);

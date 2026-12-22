@@ -266,19 +266,16 @@ impl Scan<'_> {
     fn is_alloc(&self, service: Ty) -> bool {
         matches!(service.kind(), TyKind::Service(d, _) if self.is_lang(d, "Alloc"))
     }
-    fn loosen(&mut self, args: &[Arg]) {
+    fn loosen(&mut self, mut x: ExprId) {
         let b = self.b;
-        for a in args.iter().filter(|a| a.mode == Mode::Read) {
-            let mut x = a.value;
-            while let ExprKind::Coerce(c, y) = b.exprs[x].kind
-                && c != Coercion::Closure
-            {
-                x = y;
-            }
-            let made = matches!(b.exprs[x].kind, ExprKind::Call { .. } | ExprKind::VecLit(_) | ExprKind::VecRepeat(..) | ExprKind::Interp { scratch: false, .. });
-            if made && self.is_buffer(b.exprs[x].ty) {
-                self.info.loose.insert(x.0 as usize);
-            }
+        while let ExprKind::Coerce(c, y) = b.exprs[x].kind
+            && c != Coercion::Closure
+        {
+            x = y;
+        }
+        let made = matches!(b.exprs[x].kind, ExprKind::Call { .. } | ExprKind::VecLit(_) | ExprKind::VecRepeat(..) | ExprKind::Interp { scratch: false, .. });
+        if made && self.is_buffer(b.exprs[x].ty) {
+            self.info.loose.insert(x.0 as usize);
         }
     }
     fn own(&mut self, s: &Stmt, dies: &mut bool) {
@@ -321,8 +318,16 @@ impl Scan<'_> {
             _ => {}
         }
         match b.exprs[e].kind {
-            ExprKind::Index(x, _) | ExprKind::Len(x) => self.look(x, true),
-            ExprKind::Field(x, _) if self.is_buffer(b.exprs[x].ty) && matches!(b.exprs[e].ty.kind(), TyKind::Int(_)) => self.look(x, true),
+            ExprKind::Index(x, _) | ExprKind::Len(x) => {
+                self.look(x, true);
+                if self.lends_nothing(b.exprs[e].ty, false) {
+                    self.loosen(x);
+                }
+            }
+            ExprKind::Field(x, _) if self.is_buffer(b.exprs[x].ty) && matches!(b.exprs[e].ty.kind(), TyKind::Int(_)) => {
+                self.look(x, true);
+                self.loosen(x);
+            }
             ExprKind::Slice { base: x, .. } | ExprKind::Is(x, _) | ExprKind::Assign { place: x, .. } | ExprKind::AssignOp { place: x, .. } => self.look(x, false),
             ExprKind::Match { scrut: x, mode, .. } | ExprKind::For { iter: x, mode, .. } if mode != Mode::Move => self.look(x, false),
             ExprKind::Interp { parts, .. } => {
@@ -336,7 +341,7 @@ impl Scan<'_> {
                 let args = &b.args[args];
                 let reads = self.only_reads(callee, args, fails, b.exprs[e].ty);
                 if reads {
-                    self.loosen(args);
+                    args.iter().filter(|a| a.mode == Mode::Read).for_each(|a| self.loosen(a.value));
                 }
                 args.iter().filter(|a| a.mode != Mode::Move).for_each(|a| self.look(a.value, reads));
             }

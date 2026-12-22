@@ -243,7 +243,7 @@ impl<'p> Shared<'p> {
             || self.touches_invariants(b)
     }
     pub fn touches_invariants(&self, b: &Body) -> bool {
-        self.any_invariant && (b.exprs.raw.iter().any(|e| self.may_carry(e.ty)) || b.locals.iter().any(|l| self.may_carry(l.ty)))
+        self.may_carry(b.exprs.raw.iter().map(|e| e.ty).chain(b.locals.iter().map(|l| l.ty)))
     }
 
     pub fn contracts(&self, def: DefId, targs: Tys) -> Vec<Source<'p>> {

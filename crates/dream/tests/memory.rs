@@ -20,7 +20,7 @@ fn what_dies_gives_its_memory_back() {
         let program = folder.join(&mode[2..]);
         let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache"]).arg(&source).arg("-o").arg(&program).output().unwrap();
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-        for case in ["lists", "words", "unnamed", "large"] {
+        for case in ["lists", "words", "unnamed", "read_once", "large"] {
             let mut run = Command::new(&program);
             run.arg(case);
             unsafe {

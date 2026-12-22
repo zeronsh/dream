@@ -245,7 +245,7 @@ fn measure(f: &Function) -> Cost {
 
 pub fn classify(f: &mut Function, cfg: &Cfg, ptrs: &Pointers) {
     let noalias: Vec<u32> = (0..f.sig.params.len() as u32).filter(|k| f.sig.params[*k as usize].has(Param::NOALIAS)).collect();
-    let settled = noalias.iter().all(|k| !ptrs.is_captured(Root::Param(*k)));
+    let settled = noalias.iter().all(|k| ptrs.stays_inside(*k));
     let (mut stores, mut frozen, mut accesses) = (false, false, 0);
     let mut apart = false;
     let is_frozen = |f: &Function, p: Value| matches!(ptrs.root(p), Root::Param(k) if f.sig.params[k as usize].has(Param::READONLY));

@@ -186,6 +186,7 @@ pub struct Pointers<'a> {
     info: Vec<Info>,
     captured_slots: BitSet,
     captured_params: BitSet,
+    returned_params: BitSet,
     noalias: u64,
     readonly: u64,
     context: Option<u32>,
@@ -199,6 +200,7 @@ impl<'a> Pointers<'a> {
             info: vec![Info { root: Root::Unknown, off: None }; f.values.len()],
             captured_slots: BitSet::new(f.slots.len()),
             captured_params: BitSet::new(f.sig.params.len()),
+            returned_params: BitSet::new(f.sig.params.len()),
             noalias: flag(Param::NOALIAS),
             readonly: flag(Param::READONLY),
             context: f.sig.params.iter().position(|p| p.has(Param::CTX)).map(|k| k as u32),
@@ -241,7 +243,14 @@ impl<'a> Pointers<'a> {
             }
             match f.blocks[b].term {
                 Term::Invoke { callee, args, .. } | Term::TailCall(callee, args) => p.capture_args(f, callee, args),
-                Term::Ret(l) | Term::Fail(l) => f.vals[l].iter().for_each(|v| p.capture(*v)),
+                Term::Ret(l) | Term::Fail(l) => {
+                    for v in &f.vals[l] {
+                        match p.root(*v) {
+                            Root::Param(k) => _ = p.returned_params.insert(k as usize),
+                            _ => p.capture(*v),
+                        }
+                    }
+                }
                 _ => {}
             }
             f.successors(b, |t| f.vals[t.args].iter().for_each(|v| p.capture(*v)));
@@ -305,9 +314,12 @@ impl<'a> Pointers<'a> {
     pub fn is_captured(&self, r: Root) -> bool {
         match r {
             Root::Slot(s) => self.captured_slots.contains(s.0 as usize),
-            Root::Param(k) => self.captured_params.contains(k as usize),
+            Root::Param(k) => self.captured_params.contains(k as usize) || self.returned_params.contains(k as usize),
             _ => true,
         }
+    }
+    pub fn stays_inside(&self, k: u32) -> bool {
+        !self.captured_params.contains(k as usize)
     }
     fn is_noalias(&self, r: Root) -> bool {
         matches!(r, Root::Param(k) if k < 64 && self.noalias >> k & 1 != 0)

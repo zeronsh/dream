@@ -32,6 +32,20 @@ fn unnamed(n: usize) -> usize
 }
 
 @noinline
+fn numbers(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    (0..n).map(|i| i ^ 5).collect()
+}
+
+@noinline
+fn read_once(n: usize) -> usize
+    needs Alloc
+{
+    numbers(n)[numbers(n % 10 + 1)[0]] + numbers(n).len + [n; 300][n % 300]
+}
+
+@noinline
 fn large(n: usize) -> usize
     needs Alloc
 {
@@ -49,6 +63,7 @@ fn main(args: [str])
     if args[1] == "lists" { for i in 0..20000 { t += lists(1000 + i % 5) } }
     if args[1] == "words" { t = words(6000000) }
     if args[1] == "unnamed" { for i in 0..20000 { t += unnamed(1000 + i % 5) } }
+    if args[1] == "read_once" { for i in 0..20000 { t += read_once(1000 + i % 5) } }
     if args[1] == "large" { for i in 0..1000 { t += large(1000000 + i) } }
     Out.println("{t}")
 }

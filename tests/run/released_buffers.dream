@@ -202,6 +202,19 @@ fn unnamed(n: usize) -> usize
     t
 }
 
+@noinline
+fn read_once(n: usize) -> usize
+    needs Alloc
+{
+    let kept = [n; 50]
+    let at = [
+        [0..n].len,
+        (0..n).collect()[[n - 1; 9][8]],
+        if n > 3 { [n; 7][n % 7] } else { "{n}{n}".len }
+    ]
+    kept[49] + at[0] * 100 + at[1] * 1000 + at[2] * 10000 + (0..n).map(|i| [i; 20][i % 20]).sum()
+}
+
 fn main()
     needs Out
 {
@@ -220,4 +233,5 @@ fn main()
     let more = unnamed(30)
     Out.println("{text}")
     Out.println("{more}")
+    Out.println("{read_once(3)} {read_once(12)}")
 }

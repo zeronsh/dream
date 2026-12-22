@@ -16,14 +16,28 @@ fn numbered(mut rows: Vec<Vec<usize>>) {
     }
 }
 
-fn main(args: [str]) needs Out {
+@noinline
+fn multiply(a: Vec<Vec<f64>>, b: Vec<Vec<f64>>, mut c: Vec<Vec<f64>>) {
+    let n = a.len
+    for i in 0..n {
+        for k in 0..n {
+            for j in 0..n { c[i][j] += a[i][k] * b[k][j] }
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
     provide Alloc = Arena(1.mib)
     let n = args.len.min(4) * 8
     var m = (0..n)
         .map(|i| (0..n).map(|j| (i * j % 5) as f64 + (if i == j { 9.0 } else { 0.0 })).collect())
         .collect()
     eliminate(mut m)
+    var product = m.clone()
+    multiply(m, m, mut product)
     var rows = (0..n).map(|i| (0..i).collect()).collect()
     numbered(mut rows)
-    Out.println("{m[7][7]:.6} {m[3][5]:.6} {rows[7][6]} {rows[n - 1].len}")
+    Out.println("{m[7][7]:.6} {m[3][5]:.6} {rows[7][6]} {rows[n - 1].len} {product[5][7]:.6}")
 }

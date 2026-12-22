@@ -191,8 +191,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             ExprKind::Coerce(c, a) => self.coerce(c, a, l, dst),
             ExprKind::Len(a) => {
+                let loose = self.loose.len();
                 let (p, al) = self.operand(a);
-                one(self.length(p, al))
+                let n = one(self.length(p, al));
+                self.give_back_loose(loose, n, l, None)
             }
             ExprKind::Adt { variant, fields, base } => self.construct(e, l, variant, fields, base, dst),
             ExprKind::Tuple(items) => {
@@ -543,19 +545,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.fit(b.place, b.lay, want)
             }
             ExprKind::Field(x, i) => {
+                let loose = self.loose.len();
                 let xl = self.lay_of(x);
                 let p = self.place(x);
                 let (p, l) = self.through(p, xl);
                 if self.b.dead() {
+                    self.loose.truncate(loose);
                     return self.dead_place(want);
                 }
                 let p = self.settle(p, l);
                 let (p, fl) = if l.is_enum() { self.variant_field(p, l, 0, i) } else { self.field(p, l, i) };
-                self.fit(p, fl, want)
+                let r = self.fit(p, fl, want);
+                self.give_back_loose(loose, r, want, None)
             }
             ExprKind::Index(..) => {
+                let loose = self.loose.len();
                 let ((p, l), [i64_, _]) = self.indexed(e);
                 if self.b.dead() {
+                    self.loose.truncate(loose);
                     return self.dead_place(want);
                 }
                 let (ptr, n, el) = self.elements(p, l);
@@ -564,7 +571,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.b.check(c, code);
                 }
                 let a = self.elem_addr(ptr, i64_, el);
-                self.fit(Place::Mem(a), el, want)
+                let r = self.fit(Place::Mem(a), el, want);
+                self.give_back_loose(loose, r, want, None)
             }
             ExprKind::Slice { lo, hi, inclusive, .. } => {
                 let ((p, l), [lo_v, hi_v]) = self.indexed(e);

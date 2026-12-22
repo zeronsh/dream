@@ -21,10 +21,10 @@ impl Shared<'_> {
         }
         self.p.adts.get(&d)?.invariant
     }
-    pub fn may_carry(&self, t: Ty) -> bool {
+    pub fn may_carry(&self, types: impl Iterator<Item = Ty>) -> bool {
         self.any_invariant && {
             let mut parts = |t: Ty, out: &mut Vec<Ty>| self.parts(t, out);
-            leads(t, &mut parts, |t| matches!(t.kind(), TyKind::Assoc { .. }) || matches!(t.kind(), TyKind::Adt(d, _) if self.promises(d).is_some()))
+            leads(types.collect(), &mut parts, |t| matches!(t.kind(), TyKind::Assoc { .. }) || matches!(t.kind(), TyKind::Adt(d, _) if self.promises(d).is_some()))
         }
     }
     pub fn ghost(&self, t: Ty) -> Option<Ty> {
@@ -35,7 +35,7 @@ impl Shared<'_> {
         }
     }
     pub fn holds_ghosts(&self, t: Ty) -> bool {
-        self.any_ghost && leads(t, &mut |t, out| self.parts(t, out), |t| self.ghost(t).is_some())
+        self.any_ghost && leads(vec![t], &mut |t, out| self.parts(t, out), |t| self.ghost(t).is_some())
     }
     fn hides_its_parts(&self, d: DefId) -> bool {
         let points = |f: &Field| f.ty.any(&mut |t| matches!(t.kind(), TyKind::Ptr(_)));
@@ -54,10 +54,10 @@ impl Shared<'_> {
 
 const MANY: usize = 4096;
 
-fn leads(from: Ty, parts: &mut dyn FnMut(Ty, &mut Vec<Ty>), to: impl Fn(Ty) -> bool) -> bool {
-    let (mut open, mut seen) = (vec![from], FxHashSet::default());
+fn leads(mut open: Vec<Ty>, parts: &mut dyn FnMut(Ty, &mut Vec<Ty>), to: impl Fn(Ty) -> bool) -> bool {
+    let (many, mut seen) = (MANY + open.len(), FxHashSet::default());
     while let Some(t) = open.pop() {
-        if to(t) || seen.len() > MANY {
+        if to(t) || seen.len() > many {
             return true;
         }
         if seen.insert(t) {
@@ -76,7 +76,7 @@ impl<'p> Ops<'p> {
             return *c;
         }
         let sh = self.sh;
-        let c = leads(t, &mut |t, out| sh.parts(self.bare(t), out), |t| matches!(self.bare(t).kind(), TyKind::Adt(d, _) if sh.promises(d).is_some()));
+        let c = leads(vec![t], &mut |t, out| sh.parts(self.bare(t), out), |t| matches!(self.bare(t).kind(), TyKind::Adt(d, _) if sh.promises(d).is_some()));
         self.carrying.insert(t, c);
         c
     }
@@ -87,7 +87,7 @@ impl<'p> Ops<'p> {
         let (sh, mut below) = (self.sh, vec![]);
         sh.parts(t, &mut below);
         let same = t.erase_views();
-        let c = below.into_iter().any(|x| leads(x, &mut |t, out| sh.parts(self.bare(t), out), |x| self.bare(x).erase_views() == same));
+        let c = below.into_iter().any(|x| leads(vec![x], &mut |t, out| sh.parts(self.bare(t), out), |x| self.bare(x).erase_views() == same));
         self.recursive.insert(t, c);
         c
     }
