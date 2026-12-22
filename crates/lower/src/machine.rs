@@ -184,7 +184,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         for (i, (b, mode)) in params.iter().enumerate() {
             let (p, fl) = self.field(Place::Mem(d), il, 1 + i as u32);
             let Place::Mem(at) = p else { unreachable!() };
-            let src = self.settle(b.place, b.lay);
+            let src = self.lend(b.place, b.lay);
             if fl.ty == b.lay.ty || *mode == Mode::Move || fl.n() == 2 {
                 self.put(at, src, fl);
                 continue;
@@ -192,11 +192,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let v = match src {
                 Place::Mem(a) => self.pointer(a),
                 _ => {
-                    if *mode == Mode::Mut {
-                        self.unsupported("an iterator that is kept as a value while it changes this variable");
-                    }
                     let t = self.temp(b.lay);
                     self.put(t, src, b.lay);
+                    if *mode == Mode::Mut {
+                        self.writebacks.push(Writeback { from: t, to: src, lay: b.lay });
+                    }
                     self.pointer(t)
                 }
             };

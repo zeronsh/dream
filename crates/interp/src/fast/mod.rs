@@ -221,8 +221,9 @@ impl<'m> Vm<'m> {
             const SCRATCH: u64 = 1 << 20;
             let t = self.mem.allocate(Kind::Thread, 128, true)?;
             let s = self.mem.allocate(Kind::Thread, SCRATCH, true)?;
-            for (k, v) in [t, s, s + SCRATCH].iter().enumerate() {
-                self.mem.slice_mut(t + k as u64 * 8, 8)?.copy_from_slice(&v.to_le_bytes());
+            let half = s + SCRATCH / 2;
+            for (k, v) in [(0, t), (1, s), (2, s + SCRATCH), (6, half), (11, s), (12, half)] {
+                self.mem.slice_mut(t + k * 8, 8)?.copy_from_slice(&v.to_le_bytes());
             }
             self.thread = t;
         }

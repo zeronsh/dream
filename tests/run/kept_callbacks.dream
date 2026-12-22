@@ -1,0 +1,58 @@
+fn twice(f: fn(i64) -> i64, x: i64) -> i64 {
+    f(f(x))
+}
+
+fn pair(f: fn(i64) -> i64) -> (i64, i64) {
+    (f(1), f(2))
+}
+
+fn drain(xs: [i64]) -> i64
+    needs Alloc
+{
+    var calls = 0
+    var it = xs.iter().map(|x| {
+        calls += 1
+        x * 2
+    })
+    let first = it.next().unwrap()
+    let second = it.next().unwrap()
+    var rest = 0
+    for x in move it { rest += x }
+    first * 10000 + second * 1000 + rest + calls
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var count = 0
+    var add = |x: i64| { count += x }
+    add(3)
+    add(4)
+    Out.println("{count}")
+    var seen = 0
+    let note = |x: i64| {
+        seen += x
+        x + 1
+    }
+    Out.println("{note(5)} {pair(note):?} {twice(note, 10)} {seen}")
+    var steps = 0
+    let first = |x: i64| {
+        steps += 1
+        x
+    }
+    let second = first
+    second(1)
+    second(2)
+    Out.println("{steps}")
+    Out.println("{drain([1, 2, 3, 4])}")
+    var total = 0
+    var tested = 0
+    let sum = [1, 2, 3i64].iter().map(|x| {
+        total += x
+        x * x
+    }).filter(|x| {
+        tested += 1
+        x % 2 == 1
+    }).sum()
+    Out.println("{sum} {total} {tested}")
+}

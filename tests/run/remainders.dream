@@ -1,0 +1,8 @@
+const LABEL: String = "v{1 + 2}.{0.5}"
+
+fn main()
+    needs Out
+{
+    let (x, y) = (7.5, -2.0)
+    Out.println("{x % y} {-x % y} {5.5f32 % 1.25} {LABEL}")
+}

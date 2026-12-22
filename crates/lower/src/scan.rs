@@ -17,7 +17,6 @@ pub struct Info {
     pub loops: u32,
     pub returns: u32,
     pub scratch: BitSet,
-    pub captured: BitSet,
 }
 
 pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
@@ -141,6 +140,8 @@ struct Scan<'a> {
     provides: Vec<(Ty, Ty)>,
     program: &'a Program,
     writer: DefId,
+    lent: BitSet,
+    named: Vec<(LocalId, ClosureId)>,
     info: Info,
 }
 
@@ -148,7 +149,7 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, d: DefId) -> Info {
     let Some(b) = bodies.body(d) else { return Info::default() };
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let writer = p.lang.get("Fmt.write").unwrap_or(DefId::NONE);
-    let mut s = Scan { b, needs, program: p, writer, provides: vec![], info: Info { closure_env: vec![vec![]; b.closures.len()], ..Info::default() } };
+    let mut s = Scan { b, needs, program: p, writer, provides: vec![], lent: BitSet::default(), named: vec![], info: Info { closure_env: vec![vec![]; b.closures.len()], ..Info::default() } };
     if b.value.0.is_some() {
         s.expr(b.value.0);
     }
@@ -159,6 +160,48 @@ impl Scan<'_> {
     fn pin(&mut self, e: ExprId) {
         if let Some(l) = root_local(self.b, e) {
             self.info.pinned.insert(l.0 as usize);
+        }
+    }
+    fn keep_captures(&mut self, c: ClosureId) {
+        for x in self.b.closures[c].captures.iter().filter(|x| x.mode == Mode::Mut) {
+            self.info.pinned.insert(x.local.0 as usize);
+        }
+    }
+    fn keep_arguments(&mut self, args: dream_base::List<Arg>) {
+        for a in &self.b.args[args] {
+            if a.mode == Mode::Mut {
+                self.pin(a.value);
+            }
+            match strip(self.b, a.value) {
+                ExprKind::Closure(c) => self.keep_captures(c),
+                ExprKind::Local(l) => self.keep_named(l),
+                ExprKind::Call { args, .. } => self.keep_arguments(args),
+                _ => {}
+            }
+        }
+    }
+    fn keep_named(&mut self, l: LocalId) {
+        if let Some(c) = self.named.iter().find(|n| n.0 == l) {
+            self.keep_captures(c.1);
+        }
+    }
+    fn lend(&mut self, mut e: ExprId) {
+        loop {
+            self.lent.insert(e.0 as usize);
+            match self.b.exprs[e].kind {
+                ExprKind::Coerce(Coercion::Closure, x) => e = x,
+                _ => return,
+            }
+        }
+    }
+    fn name_closure(&mut self, pat: PatId, init: ExprId) {
+        if let PatKind::Bind { local, sub } = self.b.pats[pat].kind
+            && sub.is_none()
+            && !self.b.locals[local].mutable
+            && let ExprKind::Closure(c) = strip(self.b, init)
+        {
+            self.named.push((local, c));
+            self.lend(init);
         }
     }
     fn holds_no_text(&self, e: ExprId) -> bool {
@@ -183,6 +226,11 @@ impl Scan<'_> {
             ExprKind::Block { stmts, tail } => {
                 let depth = self.provides.len();
                 for s in &b.stmts[stmts] {
+                    if let StmtKind::Let { pat, init, .. } = s.kind
+                        && init.is_some()
+                    {
+                        self.name_closure(pat, init);
+                    }
                     stmt_children(s, &mut |e| {
                         self.expr(e);
                     });
@@ -195,7 +243,13 @@ impl Scan<'_> {
                 self.provides.truncate(depth);
                 return text;
             }
+            ExprKind::Local(l) if !self.lent.contains(e.0 as usize) => {
+                self.keep_named(l);
+            }
             ExprKind::Closure(c) => {
+                if !self.lent.contains(e.0 as usize) {
+                    self.keep_captures(c);
+                }
                 let env = b.closures[c]
                     .needs
                     .iter()
@@ -221,6 +275,10 @@ impl Scan<'_> {
             ExprKind::Intrinsic { op: Intrinsic::AddrOf, args, .. } => b.expr_lists[args].iter().for_each(|a| self.pin(*a)),
             ExprKind::Call { callee, args, .. } => {
                 self.info.calls += 1;
+                if let Callee::Value(v) = callee {
+                    self.lend(v);
+                }
+                b.args[args].iter().for_each(|a| self.lend(a.value));
                 if let Callee::Fn { def, .. } = callee {
                     let sig = self.program.fns.get(&def);
                     if sig.is_some_and(|s| s.intrinsic == Some(Intrinsic::AddrOf)) {
@@ -234,17 +292,8 @@ impl Scan<'_> {
                         return self.all(b.args[args][1].value) || first;
                     }
                 }
-                if matches!(b.exprs[e].ty.kind(), TyKind::Opaque(..)) {
-                    for a in &b.args[args] {
-                        if a.mode == Mode::Mut {
-                            self.pin(a.value);
-                        }
-                        if let ExprKind::Closure(c) = strip(b, a.value) {
-                            for x in b.closures[c].captures.iter().filter(|x| x.mode == Mode::Mut) {
-                                self.info.captured.insert(x.local.0 as usize);
-                            }
-                        }
-                    }
+                if matches!(b.exprs[e].ty.kind(), TyKind::Opaque(..)) && !self.lent.contains(e.0 as usize) {
+                    self.keep_arguments(args);
                 }
             }
             ExprKind::Loop { .. } | ExprKind::Quant { .. } => {
@@ -258,6 +307,7 @@ impl Scan<'_> {
                 return false;
             }
             ExprKind::For { iter, body, .. } => {
+                self.lend(iter);
                 self.info.loops += 1;
                 self.expr(body);
                 return self.expr(iter);

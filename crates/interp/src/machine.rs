@@ -588,9 +588,10 @@ impl<'m> Machine<'m> {
         const SCRATCH: u64 = 1 << 20;
         let t = self.mem.allocate(Kind::Thread, 128, 6, true)?;
         let s = self.mem.allocate(Kind::Thread, SCRATCH, 6, true)?;
-        self.mem.poke_ptr(t.w[0], &t)?;
-        self.mem.poke_ptr(t.w[0] + 8, &s)?;
-        self.mem.poke_ptr(t.w[0] + 16, &offset(s, SCRATCH as i64))?;
+        let half = offset(s, SCRATCH as i64 / 2);
+        for (k, v) in [(0, t), (1, s), (2, offset(s, SCRATCH as i64)), (6, half), (11, s), (12, half)] {
+            self.mem.poke_ptr(t.w[0] + k * 8, &v)?;
+        }
         self.thread = Some(t);
         Ok(t)
     }

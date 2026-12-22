@@ -446,7 +446,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let mut outs: Vec<(Place, Lay)> = vec![];
         for (p, o) in abi.params.iter().zip(ops) {
-            let place = self.settle(o.place, p.lay);
+            let place = self.lend(o.place, p.lay);
             match p.pass {
                 Pass::Value => args.extend(self.read(place, p.lay).iter()),
                 Pass::InOut => {
@@ -521,6 +521,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn settle(&mut self, p: Place, l: Lay) -> Place {
+        let start = self.writebacks.len();
+        let p = self.lend(p, l);
+        if self.writebacks.len() > start {
+            self.writebacks.truncate(start);
+            self.unsupported("a callback that changes a captured variable and is kept as a value here");
+        }
+        p
+    }
+    pub fn lend(&mut self, p: Place, l: Lay) -> Place {
         let Place::Known(k) = p else { return p };
         if self.b.dead() {
             return self.dead_place(l);
@@ -550,7 +559,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let b = self.bind_of(cap.local);
             let by_ref = matches!(fl.ty.kind(), TyKind::MutRef(_)) && fl.ty != b.lay.ty;
             if !by_ref {
-                let p = self.settle(b.place, b.lay);
+                let p = self.lend(b.place, b.lay);
                 fields.push((p, fl));
                 continue;
             }
