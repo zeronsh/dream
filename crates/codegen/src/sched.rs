@@ -229,7 +229,7 @@ impl<M: Machine> Scheduler<M> {
                         }
                     }
                 }
-                let over: i32 = (0..CLASSES).map(|c| (now[c] + delta[c] - limit[c]).max(0)).sum();
+                let over: i32 = (f.classes()).map(|c| (now[c] + delta[c] - limit[c]).max(0)).sum();
                 let wait = starts[u as usize].saturating_sub(cycle);
                 let key = (over > 0, over, wait, u32::MAX - height[u as usize], u);
                 if best.as_ref().is_none_or(|b| key < b.0) {
@@ -238,7 +238,7 @@ impl<M: Machine> Scheduler<M> {
             }
             let (_, k, delta) = best.unwrap();
             let u = ready.swap_remove(k) as usize;
-            (0..CLASSES).for_each(|c| now[c] += delta[c]);
+            (f.classes()).for_each(|c| now[c] += delta[c]);
             cycle = cycle.max(starts[u]);
             for i in inside(u) {
                 order.push(i as u32);
@@ -264,7 +264,7 @@ impl<M: Machine> Scheduler<M> {
         self.out.clear();
         self.out.extend(order.iter().map(|i| insts[*i as usize]));
         let after = self.peak(f, live, b, &order, range.start);
-        if (0..CLASSES).any(|c| after[c] > M::PRESSURE[c].max(before[c])) || time(&body.reordered(&order)) > time(&body) {
+        if (f.classes()).any(|c| after[c] > M::PRESSURE[c].max(before[c])) || time(&body.reordered(&order)) > time(&body) {
             return false;
         }
         f.insts[range.start as usize..range.end as usize].copy_from_slice(&self.out);
@@ -306,7 +306,7 @@ impl<M: Machine> Scheduler<M> {
                 now[f.class(o.v) as usize] += 1;
             }
         }
-        for c in 0..CLASSES {
+        for c in f.classes() {
             max[c] = max[c].max(now[c]).max(during[c]);
         }
     }
@@ -353,7 +353,7 @@ impl<M: Machine> Scheduler<M> {
                         }
                     }
                 }
-                let cost: i32 = (0..CLASSES).filter(|c| tight[*c]).map(|c| delta[c]).sum();
+                let cost: i32 = (f.classes()).filter(|c| tight[*c]).map(|c| delta[c]).sum();
                 let key = (cost, !closes, -(u as i64));
                 if best.is_none_or(|b| key < b.0) {
                     best = Some((key, k));
@@ -371,7 +371,7 @@ impl<M: Machine> Scheduler<M> {
                 }
             }
         }
-        let over = |p: [u32; CLASSES]| (0..CLASSES).map(|c| p[c].saturating_sub(M::PRESSURE[c])).sum::<u32>();
+        let over = |p: [u32; CLASSES]| (f.classes()).map(|c| p[c].saturating_sub(M::PRESSURE[c])).sum::<u32>();
         if over(max) >= over(before) {
             return false;
         }

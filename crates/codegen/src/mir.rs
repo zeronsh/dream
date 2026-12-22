@@ -240,6 +240,9 @@ impl<M: Machine> MFunc<M> {
     pub fn vreg(&mut self, class: Class, bytes: u8) -> VReg {
         self.vregs.push(VData { class, bytes, remat: u32::MAX })
     }
+    pub fn classes(&self) -> std::ops::Range<usize> {
+        0..if self.wide { CLASSES } else { 2 }
+    }
     pub fn class(&self, v: VReg) -> Class {
         self.vregs[v].class
     }

@@ -102,7 +102,6 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     type Vop: Copy + PartialEq + Debug + Default;
     type Asm: Assembler;
     type Notes: Default;
-    const REGS: usize;
     const GPRS: RegSet;
     const VECS: RegSet;
     const CALLER_SAVED: RegSet;

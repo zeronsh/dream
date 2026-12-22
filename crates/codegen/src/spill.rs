@@ -77,7 +77,7 @@ pub fn pressure<M: Machine>(f: &MFunc<M>, live: &Live) -> Pressure {
                 enter(a, &mut n, &mut stamp);
             }
         }
-        for c in 0..CLASSES {
+        for c in f.classes() {
             max[c] = max[c].max(n[c]);
         }
         for i in d.insts.clone().rev() {
@@ -102,7 +102,7 @@ pub fn pressure<M: Machine>(f: &MFunc<M>, live: &Live) -> Pressure {
             for o in uses {
                 enter(o.v, &mut n, &mut stamp);
             }
-            for c in 0..CLASSES {
+            for c in f.classes() {
                 max[c] = max[c].max(n[c]).max(late[c]);
             }
         }
@@ -210,7 +210,7 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
     let mut loop_max = vec![[0u32; CLASSES]; fl.loops.len()];
     for (l, m) in fl.loops.iter().zip(&mut loop_max) {
         for p in &pressure.block[l.start as usize..=l.end as usize] {
-            for c in 0..CLASSES {
+            for c in f.classes() {
                 m[c] = m[c].max(p[c]);
             }
         }
@@ -355,7 +355,7 @@ impl<M: Machine> Spiller<'_, M> {
                     through[c].push((remat, dist, v));
                 }
             }
-            for c in 0..CLASSES {
+            for c in self.f.classes() {
                 let k = self.k[c] as usize;
                 let through_n = live.iter().filter(|l| l.dist >= LOOP_EXIT && !self.is_remat(l.v) && f.class(l.v) as usize == c).count();
                 cands[c].sort_by_key(|x| (x.2, x.0, x.1));
@@ -406,7 +406,7 @@ impl<M: Machine> Spiller<'_, M> {
                 cands[c].push((self.is_remat(v), dist, v));
             }
         }
-        for c in 0..CLASSES {
+        for c in self.f.classes() {
             cands[c].sort();
             picks[c].extend(cands[c].iter().take(self.k[c] as usize).map(|x| (x.2, x.1)));
         }
@@ -511,7 +511,7 @@ impl<M: Machine> Spiller<'_, M> {
         }
         let end = 2 * d.insts.end;
         let mut exit = vec![];
-        for c in 0..CLASSES {
+        for c in self.f.classes() {
             for h in &self.w[c] {
                 self.plan.frags[h.frag as usize].end = end;
                 exit.push((h.v, h.frag));
@@ -554,7 +554,7 @@ impl<M: Machine> Spiller<'_, M> {
                 Con::Tied => late[c] += 1,
             }
         }
-        for (w, touched) in self.w.iter_mut().zip(&mut self.touched) {
+        for (w, touched) in self.w.iter_mut().zip(&mut self.touched).take(self.f.classes().end) {
             if std::mem::take(touched) {
                 w.iter_mut().for_each(|h| h.used = 0);
             }
@@ -613,7 +613,7 @@ impl<M: Machine> Spiller<'_, M> {
             early[f.class(o.v) as usize] += separate as u32;
         }
         let avail = self.plan.avail.0;
-        for c in 0..CLASSES {
+        for c in self.f.classes() {
             let fixed = (fixed_early & avail & class_mask::<M>(c)).count_ones();
             while self.w[c].len() as u32 + fixed + early[c] > self.k[c] {
                 let n = self.w[c].iter().filter(|h| h.used & (USED | USED_LATE) != 0 || h.next != NEVER).count() as u32;

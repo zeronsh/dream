@@ -589,10 +589,15 @@ impl<M: Machine> Colorer<'_, M> {
 
     fn best(&self, score: &Score, free: u64) -> Reg {
         let mut best = (f32::NEG_INFINITY, Reg(0));
+        let mut left = free;
         for &r in M::ORDER {
-            if free >> r & 1 == 0 {
+            if left == 0 {
+                break;
+            }
+            if left >> r & 1 == 0 {
                 continue;
             }
+            left &= !(1 << r);
             let mut s = score[r as usize];
             if M::CALLEE_SAVED.has(Reg(r)) {
                 s -= if self.out.used.has(Reg(r)) { 0.001 } else { 2.0 };
@@ -694,7 +699,7 @@ impl<M: Machine> Colorer<'_, M> {
             for (i, free, fx) in &left {
                 any |= free;
                 let own = self.f.blocks[self.frag(*i).block].freq;
-                (0..M::REGS).filter(|r| free >> r & 1 != 0).for_each(|r| score[r] += own);
+                RegSet(*free).iter().for_each(|r| score[r.0 as usize] += own);
                 self.wishes(&[*i], fx, |r, w| if free >> r & 1 != 0 { score[r as usize] += w });
             }
             if any == 0 {
