@@ -2,6 +2,7 @@ use dream_base::json::Json;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
@@ -190,13 +191,16 @@ fn applied(text: &str, edits: &[Json]) -> String {
     out
 }
 
-fn legend() -> (Vec<String>, Vec<String>) {
-    let mut c = Client::started("legend");
-    let answer = c.request("initialize", object(&[("capabilities", object(&[]))]));
-    let list = |name: &str| answer.at("result.capabilities.semanticTokensProvider.legend").get(name).list().iter().map(|t| t.text().unwrap().to_owned()).collect();
-    let found = (list("tokenTypes"), list("tokenModifiers"));
-    c.finish();
-    found
+fn legend() -> &'static (Vec<String>, Vec<String>) {
+    static LEGEND: OnceLock<(Vec<String>, Vec<String>)> = OnceLock::new();
+    LEGEND.get_or_init(|| {
+        let mut c = Client::started("legend");
+        let answer = c.request("initialize", object(&[("capabilities", object(&[]))]));
+        let list = |name: &str| answer.at("result.capabilities.semanticTokensProvider.legend").get(name).list().iter().map(|t| t.text().unwrap().to_owned()).collect();
+        let found = (list("tokenTypes"), list("tokenModifiers"));
+        c.finish();
+        found
+    })
 }
 fn decoded(text: &str, data: &[Json]) -> Vec<(String, String, u32)> {
     let (types, _) = legend();
