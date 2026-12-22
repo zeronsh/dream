@@ -48,6 +48,10 @@ fn read_text(path: &Path) -> Option<Arc<str>> {
 
 fn changed_files(state: &State, stamps: &mut Vec<Stamp>) -> Option<Vec<(usize, Arc<str>)>> {
     let mut changed: Vec<(usize, Arc<str>)> = vec![];
+    let read = state.loaded.sources.package.stamps();
+    if read.iter().any(|s| state.may_have_changed(s)) {
+        return None;
+    }
     for s in &state.loaded.stamps {
         if !state.may_have_changed(s) {
             stamps.push(s.clone());
@@ -109,12 +113,12 @@ fn replace(all: &mut Vec<(DefId, Diag)>, again: &[DefId], new: Vec<(DefId, Diag)
 
 pub fn rebuild(o: &Options, state: &mut State, ledger: &Path, store: &Store, output: &Path, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
     let Some(edited) = timings.phase("compare", || changed_files(state, stamps)) else { return Ok(None) };
-    let old = SourceMap { files: state.loaded.sources.files.clone(), moves: vec![] };
+    let old = SourceMap { files: state.loaded.sources.files.clone(), ..SourceMap::default() };
     let Some((rewritten, edits)) = timings.phase("parse", || take_in(state, edited)) else { return Ok(None) };
     timings.work(rewritten.len(), "bodies");
     let State { loaded, checked, module, code, pieces, found, borrows, proofs, lowered, optimized, first_file, .. } = state;
     let (asts, sources) = (&loaded.asts, &loaded.sources);
-    let real = SourceMap { files: sources.files.clone(), moves: vec![] };
+    let real = SourceMap { files: sources.files.clone(), ..SourceMap::default() };
     let mut shown = Shown { sources, real, waiting: vec![] };
     let Found { parsed, expanded, checked: in_types, borrowed, proven, assumptions } = found;
     shown.add(parsed);

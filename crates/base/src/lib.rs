@@ -9,6 +9,7 @@ pub mod image;
 pub mod index;
 pub mod json;
 pub mod map;
+pub mod package;
 pub mod par;
 pub mod slots;
 pub mod source;

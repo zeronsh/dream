@@ -96,7 +96,8 @@ fn report(a: &Analysis, units: Units, main: &Path, done: bool) {
     let mut places = Places { sources: a.sources(), units, lines: Default::default() };
     let found: Vec<Json> = a.errors().iter().map(|d| diagnostic(&mut places, d, main)).collect();
     let files: Vec<Json> = a.files().map(|f| (*a.sources().file(f).path.to_string_lossy()).into()).collect();
-    send(&Json::object([("diagnostics", found.into()), ("files", files.into()), ("done", done.into())]).to_string());
+    let read: Vec<Json> = a.sources().package.stamps().iter().map(|s| (*s.path.to_string_lossy()).into()).collect();
+    send(&Json::object([("diagnostics", found.into()), ("files", files.into()), ("read", read.into()), ("done", done.into())]).to_string());
 }
 
 fn analyze(texts: Texts, files: &[PathBuf], units: Units) -> Result<(), String> {

@@ -1,4 +1,4 @@
-use crate::modules::{Loaded, Stamp};
+use crate::modules::{FileState, Loaded, Stamp};
 use crate::outline::Outline;
 use dream_base::{Diag, Hash128};
 use dream_base::image::{self, Belongs, Zone};
@@ -68,8 +68,7 @@ impl State {
     }
     pub fn may_have_changed(&self, s: &Stamp) -> bool {
         const TIMESTAMP_GRANULARITY: Duration = Duration::from_millis(20);
-        let now = Stamp::of(&s.path);
-        now != *s || now.state.is_some_and(|f| Duration::new(f.modified.0.max(0) as u64, f.modified.1 as u32) + TIMESTAMP_GRANULARITY >= self.began)
+        !s.is_current() || s.state.and_then(FileState::modified).is_some_and(|m| Duration::new(m.0.max(0) as u64, m.1 as u32) + TIMESTAMP_GRANULARITY >= self.began)
     }
 }
 

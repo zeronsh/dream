@@ -46,6 +46,7 @@ struct Program {
     job: Option<u64>,
     revisions: FxHashMap<PathBuf, u64>,
     files: FxHashSet<PathBuf>,
+    read: FxHashSet<PathBuf>,
     found: Vec<Json>,
     early: Option<Early>,
 }
@@ -345,7 +346,7 @@ impl<W: Write> Server<W> {
         let path = params.at("textDocument.uri").text().map(wire::path_of);
         match (method, path) {
             ("initialized", _) if self.can.watch_files => {
-                let watchers = Json::object([("watchers", vec![Json::object([("globPattern", "**/*.dream".into())])].into())]);
+                let watchers = Json::object([("watchers", vec![Json::object([("globPattern", "**/*".into())])].into())]);
                 let registration = Json::object([("id", "files".into()), ("method", "workspace/didChangeWatchedFiles".into()), ("registerOptions", watchers)]);
                 self.ask("client/registerCapability", Json::object([("registrations", vec![registration].into())]))
             }
@@ -382,6 +383,7 @@ impl<W: Write> Server<W> {
                 }
                 self.left(&d.program)
             }
+            ("workspace/didChangeWatchedFiles", _) if !self.concerned(params.get("changes").list()) => Ok(()),
             ("textDocument/didSave", Some(_)) | ("workspace/didChangeWatchedFiles", _) => {
                 let programs: Vec<PathBuf> = self.programs.keys().cloned().collect();
                 programs.iter().for_each(|p| self.schedule(p, PAUSE_WHILE_TYPING));
@@ -390,6 +392,13 @@ impl<W: Write> Server<W> {
             ("$/cancelRequest", _) => self.cancel(params.get("id")),
             _ => Ok(()),
         }
+    }
+
+    fn concerned(&self, changes: &[Json]) -> bool {
+        changes.is_empty() || changes.iter().filter_map(|c| c.get("uri").text()).any(|u| self.concerns(&wire::path_of(u)))
+    }
+    fn concerns(&self, changed: &Path) -> bool {
+        changed.extension().is_some_and(|e| e == "dream") || self.programs.values().any(|p| p.read.contains(changed) || changed.parent().is_some_and(|d| p.read.contains(d)))
     }
 
     fn cancel(&mut self, id: &Json) -> io::Result<()> {
@@ -555,6 +564,7 @@ impl<W: Write> Server<W> {
         let Some(p) = self.programs.get_mut(program) else { return Ok(()) };
         let files: FxHashSet<PathBuf> = found.get("files").list().iter().filter_map(|f| Some(f.text()?.into())).collect();
         let new = found.get("diagnostics").list().to_vec();
+        p.read = found.get("read").list().iter().filter_map(|f| Some(f.text()?.into())).collect();
         let touched = p.files.union(&files).cloned().collect();
         (p.found, p.files, p.revisions) = (new, files, revisions);
         self.publish(touched)

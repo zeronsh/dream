@@ -1,11 +1,12 @@
 use crate::compile::TyLite;
-use crate::eval::{Evaluator, R};
+use crate::eval::{Ctl, Evaluator, R};
 use crate::iter::{IterState, shared};
 use crate::value::*;
 use crate::world::{Head, ItemRef, World};
 use dream_ast::BinOp;
-use dream_base::{FxHashMap, Span, Symbol, sym};
+use dream_base::{Diag, FxHashMap, Span, Symbol, sym};
 use std::cmp::Ordering;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -41,7 +42,7 @@ natives! {
     ident "ident" str "str" int "int" string "string" vec_repeat "vec_repeat" vec_with_len "vec_with_len" once "once" successors "successors" panic "panic"
     raw "raw" to "to" part "part" none "none" is "is" span "span" text "text" has "has" attr "attr" fields "fields" name "name" rest "rest" at_end "at_end" peek_at "peek_at" error "error" code "code" close "close" offset "offset" locate "locate"
     here "here" named "named" of "of" items "items" with_name "with_name" with_body "with_body" with_result "with_result" add_needs "add_needs" add_fails "add_fails" add_requires "add_requires" add_ensures "add_ensures"
-    add_param "add_param" add_field "add_field" add_item "add_item" add_attr "add_attr" without_attr "without_attr" without_contracts "without_contracts" beside "beside" marked "marked";
+    add_param "add_param" add_field "add_field" add_item "add_item" add_attr "add_attr" without_attr "without_attr" without_contracts "without_contracts" beside "beside" marked "marked" list "list";
     push "push" pop "pop" insert "insert" remove "remove" swap_remove "swap_remove" clear "clear" truncate "truncate" extend "extend" append "append" extend_iter "extend_iter" resize "resize" retain "retain" dedup "dedup"
     drain_front "drain_front" swap "swap" fill "fill" sort "sort" sort_by "sort_by" sort_by_key "sort_by_key" reserve "reserve" copy_from "copy_from"
     push_str "push_str" push_byte "push_byte" insert_str "insert_str" into_bytes "into_bytes" write "write" byte "byte" char "char"
@@ -89,6 +90,7 @@ pub enum StaticTy {
     Span,
     Item,
     Module,
+    Package,
 }
 impl StaticTy {
     pub fn builtin(s: &str) -> Option<StaticTy> {
@@ -107,6 +109,7 @@ impl StaticTy {
             "Span" => StaticTy::Span,
             "Item" => StaticTy::Item,
             "Module" => StaticTy::Module,
+            "Package" => StaticTy::Package,
             _ => StaticTy::Int(IntTy::named(s)?),
         })
     }
@@ -129,6 +132,7 @@ impl StaticTy {
             StaticTy::Span => "Span",
             StaticTy::Item => "Item",
             StaticTy::Module => "Module",
+            StaticTy::Package => "Package",
         }
     }
     pub fn head(self, world: &World) -> Option<Head> {
@@ -1261,6 +1265,39 @@ impl Evaluator<'_> {
         self.native(n, &v, a)
     }
 
+    fn package(&mut self, n: Nat, a: &[Value]) -> R<Option<Value>> {
+        let Some(Value::Str(path)) = a.first() else { return Ok(None) };
+        let span = match a.get(1) {
+            Some(Value::Span(s)) => *s,
+            _ => Span::NONE,
+        };
+        let sources = self.world.sm;
+        let source = sources.files.get(self.world.asts[self.here.0 as usize].file.0.0 as usize).map_or(Path::new(""), |f| &f.path);
+        let package = &sources.package;
+        let answer = match n {
+            Nat::text => package.text(source, path.as_str()).map(|t| Value::str(std::str::from_utf8(&t[..]).expect("text was checked"))),
+            Nat::bytes => package.bytes(source, path.as_str()).map(|b| Value::list(b.iter().map(|b| Value::typed(*b as i128, IntTy::U8)).collect())),
+            Nat::list => package.list(source, path.as_str()).map(|names| Value::list(names.iter().map(|n| Value::str(n.as_str())).collect())),
+            Nat::has => package.has(source, path.as_str()).map(Value::Bool),
+            _ => return Ok(None),
+        };
+        match answer {
+            Ok(v) => {
+                let size = match &v {
+                    Value::Str(s) => s.as_str().len(),
+                    Value::List(l) => l.items().len() * std::mem::size_of::<Value>(),
+                    _ => 0,
+                };
+                self.charge(size)?;
+                Ok(Some(v))
+            }
+            Err(message) => {
+                self.trap = Some(Diag::error("E0318", span, message));
+                Err(Ctl::Trap)
+            }
+        }
+    }
+
     pub fn native_static(&mut self, ty: StaticTy, n: Nat, a: &mut Vec<Value>) -> R<Option<Value>> {
         Ok(Some(match (ty, n) {
             (StaticTy::None, Nat::max | Nat::min) if a.len() == 2 => {
@@ -1382,6 +1419,7 @@ impl Evaluator<'_> {
                 let Value::Str(name) = arg(a, 0) else { return Ok(None) };
                 Value::option(self.module_value(Some(name.as_str())))
             }
+            (StaticTy::Package, _) => return self.package(n, a),
             (StaticTy::Item, Nat::of) => {
                 let here = self.here;
                 return self.item_from(&arg(a, 0), here).map(Some);

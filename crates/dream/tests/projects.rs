@@ -100,6 +100,58 @@ fn a_table_of_marked_functions_follows_every_change_of_the_modules_it_lists() {
 }
 
 #[test]
+fn files_read_while_compiling_are_followed_and_lie_in_the_program_once() {
+    let dir = fresh("files");
+    let write = |name: &str, text: &str| {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        std::thread::sleep(Duration::from_millis(40));
+    };
+    let main = |body: &str| format!("const PAGE: str = file_text! {{ \"pages/a.html\" }}\nconst PAGES: [str] = Package.list(\"pages\")\n\nfn other() -> str {{ PAGE }}\n\nfn main() needs Out {{\n    Out.println(\"{{PAGE}} {{other()}} {{PAGES.len()}} {{comptime Package.has(\"pages/b.html\")}}{body}\")\n}}\n");
+    let content = "a page that lies in the program once";
+    write("pages/a.html", content);
+    write("pages/.hidden", "");
+    write("src/main.dream", &main(""));
+    for mode in &modes(&["--debug", "--release"]) {
+        write("pages/a.html", content);
+        let _ = std::fs::remove_file(dir.join("pages/b.html"));
+        std::thread::sleep(Duration::from_millis(40));
+        let run = || succeeds(&dir, &["run", mode]);
+        let is_current = || {
+            let o = dream(&dir, &["build", mode, "--time", "-o", "program"]);
+            assert!(o.status.success());
+            !String::from_utf8_lossy(&o.stderr).contains("expand")
+        };
+        assert_eq!(run(), format!("{content} {content} 1 false\n"));
+        is_current();
+        assert!(is_current());
+        let program = std::fs::read(dir.join("program")).unwrap();
+        assert_eq!(program.windows(content.len()).filter(|w| *w == content.as_bytes()).count(), 1);
+        write("pages/a.html", "new");
+        assert!(!is_current());
+        assert_eq!(run(), "new new 1 false\n");
+        write("src/main.dream", &main("!"));
+        assert_eq!(run(), "new new 1 false!\n");
+        write("pages/a.html", "newer");
+        assert_eq!(run(), "newer newer 1 false!\n");
+        write("src/main.dream", &main(""));
+        write("pages/b.html", "");
+        assert!(!is_current());
+        assert_eq!(run(), "newer newer 2 true\n");
+        write("pages/.swp", "");
+        assert!(is_current());
+        std::fs::remove_file(dir.join("pages/b.html")).unwrap();
+        assert!(!is_current());
+        std::fs::remove_file(dir.join("pages/a.html")).unwrap();
+        for command in ["run", "check"] {
+            let failed = dream(&dir, &[command]);
+            assert!(String::from_utf8_lossy(&failed.stderr).contains("there is no file `pages/a.html`"), "{}", String::from_utf8_lossy(&failed.stderr));
+        }
+    }
+}
+
+#[test]
 fn assumptions_count_once_they_are_accepted() {
     let dir = fresh("assumptions");
     let source = |fact: &str| format!("fn known(n: u32) -> u32\n    ensures result < 7\n{{\n    let r = n\n    {fact}\n    r\n}}\n\nfn main()\n    needs Out\n{{\n    Out.println(\"{{known(3)}}\")\n}}\n");

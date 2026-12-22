@@ -1,0 +1,48 @@
+const NEAR: str = file_text! { "./near.txt" }
+const RAW: [u8] = file_bytes! { "pages/raw.bin" }
+const PAGES: [str] = Package.list("pages")
+
+const HAS: [bool; 3] = [
+    Package.has("pages/raw.bin"),
+    Package.has("pages/none"),
+    Package.has("pages")
+]
+
+const TOTAL: i64 = total(Package.text("pages/../pages/numbers.csv"))
+
+comptime fn total(table: str) -> i64 {
+    var sum = 0
+    for line in table.lines() {
+        if line.split_once(',') is Some((_, n)) { sum += n.to_i64() else { 0 } }
+    }
+    sum
+}
+
+macro numbers(input: Tokens) -> Code {
+    var all: Vec<Code> = []
+    for line in Package.text("pages/numbers.csv", input.span()).lines() {
+        let (name, n) = line.split_once(',') else { continue }
+        let value = n.to_i64() else { 0 }
+        all.push(quote { const $(Code.ident(name.to_upper())): i64 = $value })
+    }
+    all.join("\n")
+}
+
+macro sizes(input: Tokens) -> Code {
+    var all: Vec<Code> = []
+    for name in Package.list("./pages") {
+        let size = Package.bytes("./pages/{name}").len() as i64
+        all.push(quote { ($name, $size) })
+    }
+    quote { [$(all.join(", "))] }
+}
+
+numbers! {}
+
+fn main()
+    needs Out
+{
+    Out.println("{NEAR.trim()} {RAW:?} {PAGES:?} {HAS:?} {TOTAL}")
+    Out.println("{ONE + TWO + THREE} {comptime Package.text("near.txt").len()}")
+    for (name, size) in sizes! {} { Out.println("{name} {size}") }
+}

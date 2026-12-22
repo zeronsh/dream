@@ -1,0 +1,83 @@
+use std.intrinsics.{
+    addr_of_mut, int_to_ptr, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, syscall
+}
+use std.macros.{Code, MacroError, Span, Token, TokenKind, Tokens}
+
+pub struct Package {}
+
+const READ: usize = 1 << 40
+const TEXT: usize = 0
+const BYTES: usize = 1
+const NAMES: usize = 2
+const PRESENCE: usize = 3
+
+const NOWHERE: Span = Span { low: 0, high: 0 }
+
+comptime fn asked(what: usize, path: str, at: Span) -> [usize; 2] {
+    var answer = [0usize, 0]
+    let name = str_bytes(path)
+    let place = at.low as usize | (at.high as usize) << 32
+    syscall(
+        READ,
+        what,
+        slice_ptr(name).address(),
+        name.len(),
+        addr_of_mut(mut answer).address(),
+        place,
+        0
+    )
+    answer
+}
+
+comptime fn content(what: usize, path: str, at: Span) -> [u8] {
+    let answer = asked(what, path, at)
+    slice_from_raw(int_to_ptr<u8>(answer[0]), answer[1])
+}
+
+impl Package {
+    @native
+    pub comptime fn text(path: str, at: Span = NOWHERE) -> str {
+        str_from_bytes(content(TEXT, path, at))
+    }
+    @native
+    pub comptime fn bytes(path: str, at: Span = NOWHERE) -> [u8] {
+        content(BYTES, path, at)
+    }
+    @native
+    pub comptime fn list(folder: str, at: Span = NOWHERE) -> [str] {
+        let answer = asked(NAMES, folder, at)
+        slice_from_raw(int_to_ptr<str>(answer[0]), answer[1])
+    }
+    @native
+    pub comptime fn has(path: str, at: Span = NOWHERE) -> bool {
+        asked(PRESENCE, path, at)[0] != 0
+    }
+}
+
+comptime fn only_path(input: Tokens) -> Token
+    fails MacroError
+{
+    if input.len() != 1 || input[0].kind != TokenKind.Str {
+        fail MacroError {
+            msg: "write the path of one file, as in `\{ \"data/names.txt\" \}`",
+            span: input.span()
+        }
+    }
+    input[0]
+}
+
+pub macro file_text(input: Tokens) -> Code
+    fails MacroError
+{
+    let path = only_path(input)?
+    Package.text(path.text, path.span)
+    quote { comptime Package.text($(path.code())) }
+}
+
+pub macro file_bytes(input: Tokens) -> Code
+    fails MacroError
+{
+    let path = only_path(input)?
+    Package.bytes(path.text, path.span)
+    quote { comptime Package.bytes($(path.code())) }
+}

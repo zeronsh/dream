@@ -261,7 +261,7 @@ mod tests {
         let (change, _) = e.change(1000, &mut moves, &mut later)?;
         moves.extend(later);
         assert!(moves.is_sorted_by_key(|m| m.from), "{moves:?}");
-        let after = SourceMap { files: vec![SourceFile { text: new.into(), ..sources.file(id).clone() }], moves };
+        let after = SourceMap { files: vec![SourceFile { text: new.into(), ..sources.file(id).clone() }], moves, ..SourceMap::default() };
         let changed: Vec<DefId> = change.bodies.iter().map(|b| b.def).collect();
         for (i, item) in ast.items.iter_enumerated() {
             if item.name.span.is_none() {

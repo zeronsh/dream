@@ -1,0 +1,5 @@
+fn main()
+    needs Out
+{
+    Out.print(file_text! { "no such file.txt" })
+}

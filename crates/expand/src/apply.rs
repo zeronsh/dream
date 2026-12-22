@@ -214,6 +214,7 @@ impl Evaluator<'_> {
             return Diag::error("E0311", site, format!("{what} failed: {shown}"));
         }
         match self.trap.take() {
+            Some(t) if t.code == "E0318" => Diag { span: if t.span.is_none() { site } else { t.span }, ..t },
             Some(t) => {
                 let d = Diag::error("E0310", site, format!("{what} stopped: {}", t.msg));
                 if t.span.is_none() { d } else { d.label(t.span, "while running this") }

@@ -1,0 +1,292 @@
+use crate::hash::{Hash128, StableHasher};
+use std::collections::BTreeMap;
+use std::fs::Metadata;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+pub const LARGEST_FILE: u64 = 1 << 26;
+const NO_FOLLOW_NO_WAIT: i32 = if cfg!(target_arch = "aarch64") { 0o104000 } else { 0o404000 };
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Stamp {
+    pub path: PathBuf,
+    pub state: Option<FileState>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileState {
+    File { modified: (i64, i64), size: u64, inode: u64 },
+    Folder(Hash128),
+    Unreadable,
+}
+
+impl Stamp {
+    pub fn of(path: &Path) -> Stamp {
+        Stamp { path: path.into(), state: FileState::of(path) }
+    }
+    pub fn is_file(&self) -> bool {
+        matches!(self.state, Some(FileState::File { .. }))
+    }
+    pub fn is_current(&self) -> bool {
+        self.state != Some(FileState::Unreadable) && FileState::of(&self.path) == self.state
+    }
+}
+impl FileState {
+    pub fn of(path: &Path) -> Option<FileState> {
+        let m = std::fs::metadata(path).ok()?;
+        if m.is_dir() { Some(listed(path).map_or(FileState::Unreadable, |names| FileState::of_names(&names))) } else { FileState::from(&m) }
+    }
+    pub fn from(m: &Metadata) -> Option<FileState> {
+        m.is_file().then(|| FileState::File { modified: (m.mtime(), m.mtime_nsec()), size: m.size(), inode: m.ino() })
+    }
+    fn of_names(names: &[String]) -> FileState {
+        let mut h = StableHasher::default();
+        h.u64(names.len() as u64);
+        names.iter().for_each(|n| _ = h.str(n));
+        FileState::Folder(h.finish())
+    }
+    pub fn modified(self) -> Option<(i64, i64)> {
+        match self {
+            FileState::File { modified, .. } => Some(modified),
+            _ => None,
+        }
+    }
+}
+
+fn listed(folder: &Path) -> std::io::Result<Vec<String>> {
+    let mut names = vec![];
+    for e in std::fs::read_dir(folder)? {
+        let e = e?;
+        let name = e.file_name().into_string().map_err(|n| std::io::Error::other(format!("the name {n:?} is not UTF-8")))?;
+        if name.starts_with('.') {
+            continue;
+        }
+        let is_folder = std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir());
+        names.push(if is_folder { name + "/" } else { name });
+    }
+    names.sort_unstable();
+    Ok(names)
+}
+
+#[derive(Clone)]
+enum Content {
+    Bytes(Arc<[u8]>),
+    Names(Arc<[String]>),
+}
+struct Seen {
+    stamp: Stamp,
+    content: Option<Result<Content, String>>,
+}
+
+#[derive(Default)]
+pub struct Package {
+    root: Option<PathBuf>,
+    open_texts: BTreeMap<PathBuf, Arc<str>>,
+    seen: Mutex<BTreeMap<(PathBuf, bool), Seen>>,
+}
+
+impl Package {
+    pub fn new(root: &Path, open_texts: impl Iterator<Item = (PathBuf, Arc<str>)>) -> Package {
+        let root = Path::new(".").join(root);
+        Package { root: root.canonicalize().ok(), open_texts: open_texts.filter_map(|(p, t)| Some((p.canonicalize().ok()?, t))).collect(), seen: Mutex::default() }
+    }
+
+    fn place(&self, source: &Path, path: &str) -> Result<PathBuf, String> {
+        let root = self.root.as_deref().ok_or("there is no package to read files from")?;
+        if path.is_empty() {
+            return Err("the path is empty".into());
+        }
+        if path.starts_with('/') || path.contains('\0') {
+            return Err(format!("`{path}` is not a path inside the package: write it from the root of the package, or from this file with `./`"));
+        }
+        let mut at = root.to_owned();
+        if path == "." || path == ".." || path.starts_with("./") || path.starts_with("../") {
+            let folder = source.parent().unwrap_or(Path::new(""));
+            at = Path::new(".").join(folder).canonicalize().ok().filter(|f| f.starts_with(root)).ok_or("this source file is not in the package")?;
+        }
+        for part in Path::new(path).components() {
+            match part {
+                Component::Normal(name) => at.push(name),
+                Component::ParentDir if at != root => _ = at.pop(),
+                Component::ParentDir => return Err(format!("`{path}` leads out of the package")),
+                _ => {}
+            }
+        }
+        Ok(at)
+    }
+
+    fn read(&self, path: &str, at: &Path, as_folder: bool) -> (Stamp, Result<Content, String>) {
+        let mut stamp = Stamp::of(at);
+        let content = self.content(path, at, as_folder, &mut stamp);
+        (stamp, content)
+    }
+    fn content(&self, path: &str, at: &Path, as_folder: bool, stamp: &mut Stamp) -> Result<Content, String> {
+        let root = self.root.as_deref().unwrap();
+        let reason = |e: std::io::Error| match e.kind() {
+            std::io::ErrorKind::NotFound => format!("there is no {} `{path}` in the package", if as_folder { "folder" } else { "file" }),
+            std::io::ErrorKind::PermissionDenied => format!("`{path}` may not be read"),
+            _ => format!("`{path}` cannot be read: {e}"),
+        };
+        let real = at.canonicalize().map_err(reason)?;
+        if !real.starts_with(root) {
+            return Err(format!("`{path}` is a link that leads out of the package"));
+        }
+        let m = std::fs::metadata(&real).map_err(reason)?;
+        if as_folder {
+            if !m.is_dir() {
+                return Err(format!("`{path}` is not a folder"));
+            }
+            let names = listed(&real).map_err(|e| {
+                stamp.state = Some(FileState::Unreadable);
+                reason(e)
+            })?;
+            stamp.state = Some(FileState::of_names(&names));
+            return Ok(Content::Names(names.into()));
+        }
+        if m.is_dir() {
+            return Err(format!("`{path}` is a folder"));
+        }
+        if let Some(text) = self.open_texts.get(&real) {
+            return Ok(Content::Bytes(text.as_bytes().into()));
+        }
+        if !m.is_file() {
+            return Err(format!("`{path}` is not an ordinary file"));
+        }
+        if m.len() > LARGEST_FILE {
+            return Err(format!("`{path}` has {} bytes; at most {LARGEST_FILE} can be read while compiling", m.len()));
+        }
+        let mut read = || {
+            use std::io::Read;
+            let mut file = std::fs::File::options().read(true).custom_flags(NO_FOLLOW_NO_WAIT).open(&real)?;
+            stamp.state = FileState::from(&file.metadata()?);
+            let mut data = Vec::with_capacity(m.len() as usize + 1);
+            (&mut file).take(LARGEST_FILE + 1).read_to_end(&mut data)?;
+            if data.len() as u64 != m.len() {
+                stamp.state = Some(FileState::Unreadable);
+            }
+            Ok(data)
+        };
+        let data = read();
+        data.map(|d| Content::Bytes(d.into())).map_err(|e| {
+            stamp.state = Some(FileState::Unreadable);
+            reason(e)
+        })
+    }
+
+    fn look(&self, source: &Path, path: &str, as_folder: bool) -> Result<Content, String> {
+        let at = self.place(source, path)?;
+        let key = (at, as_folder);
+        let mut seen = self.seen.lock().unwrap();
+        if let Some(Seen { content: Some(content), .. }) = seen.get(&key) {
+            return content.clone();
+        }
+        let (stamp, content) = self.read(path, &key.0, as_folder);
+        seen.insert(key, Seen { stamp, content: Some(content.clone()) });
+        content
+    }
+    pub fn bytes(&self, source: &Path, path: &str) -> Result<Arc<[u8]>, String> {
+        match self.look(source, path, false)? {
+            Content::Bytes(b) => Ok(b),
+            Content::Names(_) => unreachable!(),
+        }
+    }
+    pub fn text(&self, source: &Path, path: &str) -> Result<Arc<[u8]>, String> {
+        let bytes = self.bytes(source, path)?;
+        match std::str::from_utf8(&bytes) {
+            Ok(_) => Ok(bytes),
+            Err(e) => Err(format!("`{path}` is not text: byte {} is not UTF-8", e.valid_up_to())),
+        }
+    }
+    pub fn list(&self, source: &Path, path: &str) -> Result<Arc<[String]>, String> {
+        match self.look(source, path, true)? {
+            Content::Names(n) => Ok(n),
+            Content::Bytes(_) => unreachable!(),
+        }
+    }
+    pub fn has(&self, source: &Path, path: &str) -> Result<bool, String> {
+        let at = self.place(source, path)?;
+        let stamp = Stamp::of(&at);
+        let is_inside = at.canonicalize().is_ok_and(|real| real.starts_with(self.root.as_deref().unwrap()));
+        let found = is_inside && matches!(stamp.state, Some(FileState::File { .. } | FileState::Folder(_)));
+        self.seen.lock().unwrap().entry((at, false)).or_insert(Seen { stamp, content: None });
+        Ok(found)
+    }
+
+    pub fn stamps(&self) -> Vec<Stamp> {
+        self.seen.lock().unwrap().values().map(|s| s.stamp.clone()).collect()
+    }
+    pub fn forget_contents(&self) {
+        self.seen.lock().unwrap().values_mut().for_each(|s| s.content = None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_lies_in_the_package_can_be_read() {
+        let dir = std::env::temp_dir().join(format!("dream-package-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("app");
+        std::fs::create_dir_all(root.join("src/pages")).unwrap();
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        let write = |p: &str, text: &[u8]| std::fs::write(dir.join(p), text).unwrap();
+        write("secret", b"secret");
+        write("app/data/b.txt", b"b");
+        write("app/data/a.txt", b"a");
+        write("app/data/.hidden", b"h");
+        write("app/data/raw", &[0xff, 0]);
+        write("app/src/pages/page.html", b"page");
+        let link = |to: &str, at: &str| std::os::unix::fs::symlink(to, dir.join(at)).unwrap();
+        link("../../secret", "app/data/out");
+        link("../..", "app/data/up");
+        link("a.txt", "app/data/inside");
+        link("/dev/zero", "app/data/zero");
+        link("loop", "app/data/loop");
+        assert!(std::process::Command::new("mkfifo").arg(root.join("data/pipe")).status().unwrap().success());
+        std::fs::File::create(root.join("data/huge")).unwrap().set_len(LARGEST_FILE + 1).unwrap();
+
+        let p = Package::new(&root, std::iter::empty());
+        let source = root.join("src/pages/page.dream");
+        let text = |path: &str| p.text(&source, path).map(|t| String::from_utf8(t.to_vec()).unwrap());
+        assert_eq!(text("data/a.txt").unwrap(), "a");
+        assert_eq!(text("data/inside").unwrap(), "a");
+        assert_eq!(text("./page.html").unwrap(), "page");
+        assert_eq!(text("../../data/b.txt").unwrap(), "b");
+        assert_eq!(text("data/../data/b.txt").unwrap(), "b");
+        assert_eq!(*p.bytes(&source, "data/raw").unwrap(), [0xff, 0]);
+        let refused = [
+            ("", "empty"),
+            ("/etc/passwd", "not a path inside"),
+            ("../../../secret", "leads out"),
+            ("data/../../secret", "leads out"),
+            ("data/out", "link that leads out"),
+            ("data/up/secret", "link that leads out"),
+            ("data/zero", "link that leads out"),
+            ("data/loop", "cannot be read"),
+            ("data/pipe", "not an ordinary file"),
+            ("data/huge", "at most"),
+            ("data/raw", "not UTF-8"),
+            ("data/none", "there is no file"),
+            ("data", "is a folder"),
+        ];
+        for (path, why) in refused {
+            let e = text(path).unwrap_err();
+            assert!(e.contains(why), "{path}: {e}");
+        }
+        assert_eq!(p.list(&source, "src/pages").unwrap()[..], ["page.html"]);
+        assert_eq!(p.list(&source, "data").unwrap()[..], ["a.txt", "b.txt", "huge", "inside", "loop", "out", "pipe", "raw", "up/", "zero"]);
+        assert!(p.list(&source, "data/up").unwrap_err().contains("leads out"));
+        assert!(p.has(&source, "data/a.txt").unwrap() && p.has(&source, "data").unwrap());
+        assert!(!p.has(&source, "data/none").unwrap() && !p.has(&source, "data/out").unwrap());
+
+        let stamps = p.stamps();
+        let changed = |path: &str| stamps.iter().any(|s| s.path == root.join(path) && !s.is_current());
+        assert!(!changed("data/none") && !changed("data") && !changed("data/a.txt"));
+        write("app/data/none", b"");
+        write("app/data/a.txt", b"longer");
+        assert!(changed("data/none") && changed("data") && changed("data/a.txt"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

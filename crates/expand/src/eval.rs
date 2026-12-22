@@ -210,7 +210,10 @@ impl<'w> Evaluator<'w> {
             return Ok(v.clone());
         }
         let f = self.function(r);
-        let v = self.on_its_own(|ev| ev.call(&f, vec![]))?;
+        let here = std::mem::replace(&mut self.here, ModId(r.file));
+        let v = self.on_its_own(|ev| ev.call(&f, vec![]));
+        self.here = here;
+        let v = v?;
         self.constants.insert(r, v.clone());
         Ok(v)
     }

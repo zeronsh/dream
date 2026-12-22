@@ -26,7 +26,12 @@ pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
 
 fn put_stamp(out: &mut Vec<u8>, s: &Stamp) {
     let path = s.path.as_os_str().as_bytes();
-    let words = s.state.map_or([0, 0, u64::MAX, 0], |f| [f.modified.0 as u64, f.modified.1 as u64, f.size, f.inode]);
+    let words = match s.state {
+        None => [0, 0, u64::MAX, 0],
+        Some(FileState::Unreadable) => [1, 0, u64::MAX, 0],
+        Some(FileState::Folder(h)) => [2, h.0, u64::MAX, h.1],
+        Some(FileState::File { modified, size, inode }) => [modified.0 as u64, modified.1 as u64, size, inode],
+    };
     out.extend((path.len() as u64).to_le_bytes());
     out.extend(words.map(u64::to_le_bytes).concat());
     out.extend(path);
@@ -48,11 +53,16 @@ fn unchanged(mut data: &[u8]) -> Option<bool> {
             Some(u64::from_le_bytes(head.try_into().unwrap()))
         };
         let len = word()? as usize;
-        let (seconds, nanos, size, inode) = (word()? as i64, word()? as i64, word()?, word()?);
+        let words = [word()?, word()?, word()?, word()?];
         let (path, rest) = data.split_at_checked(len)?;
         data = rest;
-        let expected = (size != u64::MAX).then_some(FileState { modified: (seconds, nanos), size, inode });
-        if FileState::of(Path::new(OsStr::from_bytes(path))) != expected {
+        let state = match words {
+            [0, _, u64::MAX, _] => None,
+            [1, _, u64::MAX, _] => Some(FileState::Unreadable),
+            [_, a, u64::MAX, b] => Some(FileState::Folder(Hash128(a, b))),
+            [seconds, nanos, size, inode] => Some(FileState::File { modified: (seconds as i64, nanos as i64), size, inode }),
+        };
+        if !(Stamp { path: OsStr::from_bytes(path).into(), state }).is_current() {
             return Some(false);
         }
     }
@@ -68,7 +78,7 @@ pub fn record(store: &Store, key: Hash128, shown: &Shown, sources: &[Stamp], wri
 }
 
 fn record_at(now: Duration, store: &Store, key: Hash128, shown: &Shown, sources: &[Stamp], written: &[Stamp]) {
-    let settled = |s: &Stamp| s.state.is_none_or(|f| Duration::new(f.modified.0.max(0) as u64, f.modified.1 as u32) + TIMESTAMP_GRANULARITY < now);
+    let settled = |s: &Stamp| s.state.and_then(FileState::modified).is_none_or(|m| Duration::new(m.0.max(0) as u64, m.1 as u32) + TIMESTAMP_GRANULARITY < now);
     if !sources.iter().all(settled) {
         return;
     }
@@ -98,7 +108,7 @@ mod tests {
             }
             None => false,
         };
-        let written = || FileState::of(&source).map(|f| Duration::new(f.modified.0 as u64, f.modified.1 as u32)).unwrap();
+        let written = || FileState::of(&source).and_then(FileState::modified).map(|m| Duration::new(m.0 as u64, m.1 as u32)).unwrap();
         let build = |after: Duration| {
             let store = Store::open(dir.join("store"), id);
             let stamps = [&source, &absent].map(|p| Stamp::of(p));

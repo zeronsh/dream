@@ -3,7 +3,7 @@ use crate::cx::*;
 use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
-use dream_base::{FxHashMap, List};
+use dream_base::{FxHashMap, List, SourceMap, Span};
 use dream_interp::comptime::{self, Count, Field, Shape};
 use dream_interp::{Host, HostMem, Limits, Stop, Vm};
 use dream_ir::{BinOp as B, Cc, Global, Hint, Inst, Sym, Type, Value};
@@ -11,6 +11,8 @@ use crate::Assembled;
 use dream_thir::reads::{replay, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
 pub const WHOLE: u32 = u32::MAX;
@@ -34,8 +36,52 @@ thread_local! {
     static OPEN: RefCell<Vec<(DefId, Tys, u32)>> = const { RefCell::new(vec![]) };
 }
 
-struct Sandbox;
-impl Host for Sandbox {
+pub const READ_PACKAGE: i64 = 1 << 40;
+
+struct Failure {
+    code: &'static str,
+    span: Span,
+    message: String,
+}
+struct Sandbox<'a> {
+    sources: &'a SourceMap,
+    source: &'a Path,
+    refused: Rc<RefCell<Option<Failure>>>,
+}
+impl Sandbox<'_> {
+    fn read_package(&mut self, mem: &mut dyn HostMem, a: &[i64]) -> Result<i64, Stop> {
+        let name = mem.read(a[2] as u64, a[3] as u64)?;
+        let name = String::from_utf8_lossy(&name);
+        let package = &self.sources.package;
+        let answer = match a[1] {
+            0 => package.text(self.source, &name).and_then(|t| place(mem, &t)),
+            1 => package.bytes(self.source, &name).and_then(|t| place(mem, &t)),
+            2 => package.list(self.source, &name).and_then(|names| {
+                let mut table = vec![];
+                for n in names.iter() {
+                    table.extend(place(mem, n.as_bytes())?.map(u64::to_le_bytes).concat());
+                }
+                Ok([place(mem, &table)?[0], names.len() as u64])
+            }),
+            _ => package.has(self.source, &name).map(|found| [found as u64, 0]),
+        };
+        match answer {
+            Ok(words) => {
+                mem.write(a[4] as u64, &words.map(u64::to_le_bytes).concat())?;
+                Ok(0)
+            }
+            Err(message) => {
+                *self.refused.borrow_mut() = Some(Failure { code: "E0318", span: Span::new(a[5] as u32, (a[5] >> 32) as u32), message: message.clone() });
+                Err(Stop::Unsupported(message))
+            }
+        }
+    }
+}
+fn place(mem: &mut dyn HostMem, bytes: &[u8]) -> Result<[u64; 2], String> {
+    let at = mem.alloc(bytes.len().max(1) as u64, 16).and_then(|at| mem.write(at, bytes).map(|()| at));
+    at.map(|at| [at, bytes.len() as u64]).map_err(|_| "there is not enough memory for the file".into())
+}
+impl Host for Sandbox<'_> {
     fn syscall(&mut self, mem: &mut dyn HostMem, a: &[i64]) -> Result<i64, Stop> {
         const WRITE: i64 = 1;
         const MMAP: i64 = 9;
@@ -52,6 +98,7 @@ impl Host for Sandbox {
                 mem.write(p, &d)?;
                 Ok(p as i64)
             }
+            READ_PACKAGE => self.read_package(mem, a),
             WRITE if a[1] == 2 => {
                 let text = mem.read(a[2] as u64, a[3] as u64)?;
                 Err(Stop::Unsupported(String::from_utf8_lossy(&text).trim_end().to_string()))
@@ -134,7 +181,8 @@ impl Shapes<'_, '_> {
     }
 }
 
-fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<ConstImage, String> {
+fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<ConstImage, Failure> {
+    let plain = |message: String| Failure { code: "E0903", span: Span::NONE, message };
     let child = Cx::child(cx);
     let (root, _) = child.inst(InstKey { def: key.0, part: Part::ConstEval(key.2), args: key.1 });
     let bodies = crate::run_queue(&child);
@@ -142,17 +190,19 @@ fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<ConstImage, Strin
     let failed = std::mem::take(&mut *child.diags.lock().unwrap());
     if !failed.is_empty() {
         cx.diags.lock().unwrap().extend(failed);
-        return Err(String::new());
+        return Err(plain(String::new()));
     }
     let Assembled { module, order, .. } = crate::assemble(&child, bodies, root);
     let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), problem: None };
     let shape = shapes.of(ty);
     if let Some(p) = shapes.problem {
-        return Err(p);
+        return Err(plain(p));
     }
     let limits = Limits { fuel: FUEL, ..Limits::default() };
-    let mut vm = Vm::with(&module, limits, Box::new(Sandbox));
-    let image = comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape).map_err(|e| e.to_string())?;
+    let refused = Rc::new(RefCell::new(None));
+    let source = cx.sources.file_of(cx.p.defs[key.0].span.lo).map_or(Path::new(""), |f| &cx.sources.file(f).path);
+    let mut vm = Vm::with(&module, limits, Box::new(Sandbox { sources: cx.sources, source, refused: refused.clone() }));
+    let image = comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape).map_err(|e| refused.take().unwrap_or_else(|| plain(e.to_string())))?;
     let mut out: ConstImage = image.blobs.iter().map(|b| ConstBlob { data: b.data.clone(), align_log2: b.align_log2, links: vec![] }).collect();
     let mut copied: FxHashMap<u32, usize> = FxHashMap::default();
     let mut work: Vec<u32> = vec![];
@@ -206,9 +256,9 @@ pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span
             OPEN.with_borrow_mut(|o| o.pop());
             let r = match r {
                 Ok(i) => Some(Arc::new(i)),
-                Err(m) => {
-                    if !m.is_empty() {
-                        cx.error("E0903", span, m);
+                Err(f) => {
+                    if !f.message.is_empty() {
+                        cx.error(f.code, if f.span.is_none() { span } else { f.span }, f.message);
                     }
                     None
                 }

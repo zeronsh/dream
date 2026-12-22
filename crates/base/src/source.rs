@@ -1,4 +1,5 @@
 
+use crate::package::Package;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -47,6 +48,7 @@ pub struct SourceFile {
 pub struct SourceMap {
     pub files: Vec<SourceFile>,
     pub moves: Vec<Move>,
+    pub package: Arc<Package>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

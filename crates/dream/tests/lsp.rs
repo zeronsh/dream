@@ -349,6 +349,21 @@ fn unsaved_files_are_seen_by_others() {
 }
 
 #[test]
+fn files_read_while_compiling_are_watched() {
+    let mut c = Client::ready("read", EVERYTHING);
+    let main = "fn main() {\n    let a = file_text! { \"data/page.html\" }\n}\n";
+    c.save("src/main.dream", main);
+    c.save("data/other.html", "");
+    c.open("src/main.dream", main);
+    assert_eq!(c.codes("src/main.dream", 1), ["E0318 1"]);
+    c.save("data/page.html", "page");
+    let changed = |c: &Client, name: &str| object(&[("changes", Json::List(vec![object(&[("uri", c.document(name).get("uri").clone()), ("type", 1u32.into())])]))]);
+    c.notify("workspace/didChangeWatchedFiles", changed(&c, "data/page.html"));
+    assert!(c.codes("src/main.dream", 1).is_empty());
+    c.finish();
+}
+
+#[test]
 fn requests_can_be_cancelled() {
     let mut c = Client::ready("cancel", "{}");
     let large: String = (0..4000).map(|i| format!("fn f{i}(x:u32)->u32{{ x+{i} }}\n")).collect();

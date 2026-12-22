@@ -5,6 +5,7 @@ use std::process::{Command, Output};
 
 const FUZZER: &str = env!("CARGO_BIN_EXE_dreamfuzz");
 const NEEDS_THE_STACK_OF_A_PROCESS: [&str; 1] = ["frames_past_the_guard_page"];
+const READS_FILES_BESIDE_IT: &str = "files";
 
 fn fuzzer(words: &[&str]) -> Output {
     Command::new(FUZZER).args(words).current_dir(env!("CARGO_TARGET_TMPDIR")).output().unwrap()
@@ -52,6 +53,7 @@ fn programs_behave_the_same_everywhere() {
     let mut programs = vec![];
     programs_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run"), &mut programs);
     programs.retain(|p| !NEEDS_THE_STACK_OF_A_PROCESS.contains(&p.file_stem().unwrap().to_str().unwrap()));
+    programs.retain(|p| p.parent().and_then(Path::file_name).is_none_or(|f| f != READS_FILES_BESIDE_IT));
     let names: Vec<&str> = programs.iter().map(|p| p.to_str().unwrap()).collect();
     let jobs = std::thread::available_parallelism().map_or(4, |n| n.get());
     let said: String = std::thread::scope(|s| {

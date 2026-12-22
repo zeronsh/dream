@@ -1,0 +1,4 @@
+near [255, 0, 1] ["numbers.csv", "raw.bin"] [true, false, true] 6
+6 5
+numbers.csv 20
+raw.bin 3

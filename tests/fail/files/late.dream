@@ -1,0 +1,8 @@
+const MISSING: str = Package.text("none.txt")
+const NAMES: [str] = Package.list("raw")
+
+fn main()
+    needs Out
+{
+    Out.println("{MISSING}{NAMES:?}{comptime Package.text("raw")}")
+}

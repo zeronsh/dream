@@ -21,6 +21,7 @@ pub use std.num.{Float, Int, Num}
 pub use std.option.Option
 pub use std.os.{Clock, Env, Fs, In, IoError, Proc}
 pub use std.option.Option.{None, Some}
+pub use std.package.{Package, file_bytes, file_text}
 pub use std.prim
 pub use std.ptr
 pub use std.rand.Rand

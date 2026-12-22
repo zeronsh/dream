@@ -35,31 +35,7 @@ pub fn on_disk(embedded: &Path) -> Option<PathBuf> {
 
 pub const PRELUDE: &str = "std.prelude";
 
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Stamp {
-    pub path: PathBuf,
-    pub state: Option<FileState>,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct FileState {
-    pub modified: (i64, i64),
-    pub size: u64,
-    pub inode: u64,
-}
-impl Stamp {
-    pub fn of(path: &Path) -> Stamp {
-        Stamp { path: path.into(), state: FileState::of(path) }
-    }
-}
-impl FileState {
-    pub fn of(path: &Path) -> Option<FileState> {
-        std::fs::metadata(path).ok().as_ref().and_then(FileState::from)
-    }
-    pub fn from(m: &std::fs::Metadata) -> Option<FileState> {
-        use std::os::unix::fs::MetadataExt;
-        m.is_file().then(|| FileState { modified: (m.mtime(), m.mtime_nsec()), size: m.size(), inode: m.ino() })
-    }
-}
+pub use dream_base::package::{FileState, Package, Stamp};
 
 #[derive(Default)]
 pub struct Loaded {
@@ -116,6 +92,11 @@ fn use_path(ast: &Ast, tree: &UseTree, prefix: &mut Vec<&'static str>, out: &mut
     prefix.truncate(depth);
 }
 
+pub fn package_of(modules_root: &Path) -> &Path {
+    let in_src = modules_root.file_name().is_some_and(|n| n == "src");
+    if in_src { modules_root.parent().unwrap_or(Path::new("")) } else { modules_root }
+}
+
 impl Loader {
     pub fn new(root: &Path, std_override: Option<PathBuf>, loaded: Loaded) -> Loader {
         Loader { root: root.into(), std_override, prebuilt: !loaded.asts.is_empty(), requested: Default::default(), texts: Texts::default(), loaded }
@@ -138,6 +119,8 @@ impl Loader {
     }
 
     pub fn load_texts(&mut self, files: Vec<(PathBuf, String, Arc<str>)>, modules: &[String]) -> Result<(), String> {
+        let texts = self.texts.iter().map(|(p, t)| (p.clone(), t.clone()));
+        self.loaded.sources.package = Arc::new(Package::new(package_of(&self.root), texts));
         let mut found = vec![];
         for (path, module, text) in files {
             self.requested.insert(module.clone());
@@ -184,9 +167,10 @@ impl Loader {
                     (false, _) => root.join(segments.join("/")),
                 };
                 let path = path.with_added_extension("dream");
-                let state = FileState::of(&path);
-                stamps.push(Stamp { path: path.clone(), state });
-                if state.is_some() || texts.contains_key(&path) {
+                let stamp = Stamp::of(&path);
+                let is_file = stamp.is_file();
+                stamps.push(stamp);
+                if is_file || texts.contains_key(&path) {
                     let lookup = match Loader::read(texts, &path) {
                         Ok(text) => Lookup::Module(module, Found { path, text }),
                         Err(message) => Lookup::Failed(message),

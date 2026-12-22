@@ -1,0 +1,18 @@
+const OUTSIDE: str = file_text! { "../codes/E0318.dream" }
+const ABSOLUTE: str = file_text! { "/etc/passwd" }
+const RAW: str = file_text! { "raw" }
+const LINKED: str = file_text! { "outside/Cargo.toml" }
+const FOLDER: [u8] = file_bytes! { "folder" }
+const MISSING: str = file_text! { "none.txt" }
+
+macro table(input: Tokens) -> Code {
+    let text = Package.text(input[0].text, input[0].span)
+    quote { $text }
+}
+
+fn main()
+    needs Out
+{
+    Out.println(table! { "missing.csv" })
+    Out.println("{OUTSIDE}{ABSOLUTE}{RAW}{LINKED}{FOLDER:?}{MISSING}")
+}

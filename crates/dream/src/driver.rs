@@ -1,7 +1,7 @@
 use crate::damage::Damage;
 use crate::cli::{Cache, Command, Emit, Engine, Options};
 use crate::library::Library;
-use crate::modules::{Loaded, Loader, Stamp};
+use crate::modules::{Loaded, Loader, Stamp, package_of};
 use crate::timing::Timings;
 use crate::state::{Found, Loading, State};
 use crate::{debugger, EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, format, generate, highlight, interpret, lsp, process, query, rebuild, reduce, state};
@@ -50,8 +50,7 @@ impl Project {
         let (file, modules_root) = (file.to_owned(), modules_root.to_owned());
         let module = file.file_stem().and_then(|s| s.to_str()).ok_or("the root file needs a name")?.to_owned();
         let std = Some(modules_root.clone()).filter(|d| is_std(d)).or_else(|| std::env::var_os("DREAM_STD").map(PathBuf::from));
-        let in_src = modules_root.file_name().is_some_and(|n| n == "src");
-        let directory = if in_src { modules_root.parent().unwrap_or(Path::new("")).to_owned() } else { modules_root.clone() };
+        let directory = package_of(&modules_root).to_owned();
         let named = Path::new(".").join(&directory).canonicalize().ok().and_then(|d| Some(d.file_name()?.to_str()?.to_owned()));
         let name = if module == "main" { named.unwrap_or_else(|| module.clone()) } else { module.clone() };
         Ok(Project { file, module, modules_root, directory, name, std })
@@ -170,7 +169,8 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
                 std::mem::forget(library);
                 let read = Stamp::of(&ledger);
                 let mut stamps = vec![];
-                let Some(built) = rebuild::rebuild(o, state, &ledger, store.as_ref().unwrap(), &output, timings, &mut stamps)? else { return Err(process::start_over(WHOLE_BUILD)) };
+                let Some(built) = rebuild::rebuild(o, &mut *state, &ledger, store.as_ref().unwrap(), &output, timings, &mut stamps)? else { return Err(process::start_over(WHOLE_BUILD)) };
+                stamps.extend(state.loaded.sources.package.stamps());
                 return finish(built, store.take().unwrap(), build_key, stamps, &ledger, read);
             }
         }
@@ -220,10 +220,12 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let mut results = None;
     let built = build_program(o, &ledger, files.len(), library.checked, &loaded, main, store.as_ref(), &output, timings, found, damage, place.is_some(), &mut results);
     let Some(store) = store else { return built };
-    let built = finish(built?, store, build_key, loaded.stamps.clone(), &ledger, read)?;
+    let stamps = loaded.stamps.iter().cloned().chain(loaded.sources.package.stamps()).collect();
+    let built = finish(built?, store, build_key, stamps, &ledger, read)?;
     if let (Built::Program(_), Some(r), Some(place)) = (&built, results, place) {
         let Results { checked, module, code, pieces, found, borrows, proofs, lowered, optimized } = r;
         let looked_into = expanded.looked_into;
+        loaded.sources.package.forget_contents();
         let state = State { loaded, checked, module, code, pieces, first_file: main, written_tokens, looked_into, outlines: vec![], found, borrows, proofs, lowered, optimized, began };
         timings.phase("keep", || place.save(state, o.command != Command::Build));
     }
