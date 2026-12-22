@@ -2,7 +2,7 @@ use crate::ipo::graph::CallGraph;
 use crate::ipo::{inline, merge, schedule, signature, summarize, tail};
 use crate::pm::{Body, ModCx, Pass, Shared, Timing};
 use crate::summary::Summaries;
-use crate::{Opts, control, dce, loops, memory, promote, ranges, simplify, states, steps};
+use crate::{Opts, control, dce, leaps, loops, memory, nests, promote, ranges, settle, simplify, sink, states, steps};
 use dream_base::{BitSet, IndexVec, par};
 use dream_ir::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,8 +23,13 @@ pub const ALL: &[Pass] = &[
     inline::INLINE,
     tail::TAIL_RECURSION,
     tail::TAIL_CALLS,
+    nests::JOIN_NESTS,
+    settle::SETTLE_STATES,
+    leaps::LEAP,
+    states::SPLIT_KNOWN,
     states::SPLIT_STATES,
     steps::REUSE_STEPS,
+    sink::SINK,
     loops::EARLY,
     loops::MAIN,
     dce::DROP_FACTS,
@@ -65,6 +70,7 @@ const LATE: &[Pass] = &[
     simplify::SIMPLIFY_LATE,
     control::MERGE_TAILS,
     control::CLEAN_CFG,
+    sink::SINK,
     steps::REUSE_STEPS,
     tail::TAIL_CALLS,
 ];
@@ -148,7 +154,10 @@ pub fn run(m: &mut Module, opts: &Opts, timing: &mut Timing) {
     bodies = each(bodies, |id, f| {
         let mut b = if stale[id.0 as usize].load(Ordering::Relaxed) { Body::after(&cx, id, f, EARLY) } else { Body::after(&cx, id, f, SCALAR) };
         b.run_all(SCALAR);
-        if b.run(states::SPLIT_STATES) {
+        if b.run(nests::JOIN_NESTS) | b.run(settle::SETTLE_STATES) {
+            b.run_all(SCALAR);
+        }
+        if b.run(leaps::LEAP) | b.run(states::SPLIT_STATES) {
             b.run_all(SCALAR);
         }
         b.run_all(LATE);
@@ -175,7 +184,10 @@ fn middle(cx: &ModCx, id: FuncId, f: Function) -> Function {
         b.run_all(EARLY);
         b.run_all(SCALAR);
     }
-    if b.run(states::SPLIT_STATES) {
+    if b.run(nests::JOIN_NESTS) | b.run(settle::SETTLE_STATES) {
+        b.run_all(SCALAR);
+    }
+    if b.run(leaps::LEAP) | b.run(states::SPLIT_KNOWN) {
         b.run_all(SCALAR);
     }
     let (summary, cost) = summarize::finish(&mut b);

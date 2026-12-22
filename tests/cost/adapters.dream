@@ -210,3 +210,48 @@ fn nested_captures_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     }
     h
 }
+
+fn step_by_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs.iter().step_by(4) { h = (h ^ x) *% 31 }
+    h
+}
+fn step_by_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var i = 0usize
+    while i < xs.len {
+        h = (h ^ xs[i]) *% 31
+        i += 4
+    }
+    h
+}
+
+fn step_by_mapped_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs.iter().map(|x| x ^ k).step_by(3) { h = (h ^ x) *% 31 }
+    h
+}
+fn step_by_mapped_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var i = 0usize
+    while i < xs.len {
+        h = (h ^ (xs[i] ^ k)) *% 31
+        i += 3
+    }
+    h
+}
+
+fn step_by_enumerated_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for (i, x) in xs.iter().enumerate().step_by(5) { h = (h ^ x) *% 31 +% i as i64 }
+    h
+}
+fn step_by_enumerated_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var i = 0usize
+    while i < xs.len {
+        h = (h ^ xs[i]) *% 31 +% i as i64
+        i += 5
+    }
+    h
+}

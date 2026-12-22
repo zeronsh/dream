@@ -1,0 +1,22 @@
+
+func @evens(v0: ptr, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  jump b1(v2, v2)
+b1(v4: i64, v5: i64):
+  v6 = cmp.ult v4, v1
+  br v6, b2, b4
+b2:
+  v7 = addr v0 + v4 * 8 + 0
+  v8 = load.i64 v7 + 0 align 8
+  v9 = add v4, v3
+  v10 = and v8, v3
+  v11 = cmp.eq v10, v2
+  br v11, b3, b1(v9, v5)
+b3:
+  v12 = add v5, v8
+  jump b1(v9, v12)
+b4:
+  ret v5
+}

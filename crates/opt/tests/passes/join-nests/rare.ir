@@ -1,0 +1,23 @@
+func @needle(v0: ptr, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  jump b1(v2, v2)
+b1(v4: i64, v5: i64):
+  jump b2(v4)
+b2(v6: i64):
+  v7 = cmp.ult v6, v1
+  br v7, b3, b6
+b3:
+  v8 = addr v0 + v6 * 8 + 0
+  v9 = load.i64 v8 + 0 align 8
+  v10 = add v6, v3
+  v11 = and v9, v3
+  v12 = cmp.eq v9, v1
+  br v12, b4, b2(v10)
+b4:
+  v13 = add v5, v9
+  jump b1(v10, v13)
+b6:
+  ret v5
+}

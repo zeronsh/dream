@@ -6,7 +6,8 @@ use dream_base::{BitSet, FxHashMap};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::*;
 
-pub const SPLIT_STATES: Pass = Pass { name: "split-states", run };
+pub const SPLIT_KNOWN: Pass = Pass { name: "split-known-states", run: |b| run(b, false) };
+pub const SPLIT_STATES: Pass = Pass { name: "split-states", run: |b| run(b, true) };
 
 const ROUNDS: usize = 6;
 const MAX_NODES: usize = 96;
@@ -14,9 +15,9 @@ const MAX_ENTRIES: usize = 8;
 const MAX_GROWTH: usize = 160;
 const MAX_DEPTH: u32 = 6;
 
-type Env = Vec<(Value, u64)>;
+pub type Env = Vec<(Value, u64)>;
 
-fn run(body: &mut Body) -> Change {
+fn run(body: &mut Body, blind: bool) -> Change {
     let mut changed = false;
     for _ in 0..ROUNDS {
         let loops = body.loops();
@@ -26,7 +27,7 @@ fn run(body: &mut Body) -> Change {
         let cfg = body.cfg();
         let mut order: Vec<LoopId> = loops.loops.ids().collect();
         order.sort_by_key(|l| std::cmp::Reverse(loops.loops[*l].depth));
-        let Some((l, plan)) = order.into_iter().find_map(|l| Some((l, plan(&body.f, &cfg, &loops, l)?))) else { break };
+        let Some((l, plan)) = order.into_iter().find_map(|l| Some((l, plan(&body.f, &cfg, &loops, l, blind)?))) else { break };
         let depth = loops.loops[l].depth;
         let defs = rebuild(&mut body.f, loops.loops[l].header, &plan);
         if plan.extra_depth > 0 {
@@ -54,13 +55,13 @@ struct Plan {
     extra_depth: u32,
 }
 
-fn targets(f: &Function, b: Block) -> Vec<Target> {
+pub fn targets(f: &Function, b: Block) -> Vec<Target> {
     let mut v = vec![];
     f.successors(b, |t| v.push(t));
     v
 }
 
-fn condition(f: &Function, b: Block) -> Option<Value> {
+pub fn condition(f: &Function, b: Block) -> Option<Value> {
     match f.blocks[b].term {
         Term::Br { cond, .. } => Some(cond),
         Term::Switch { val, .. } => Some(val),
@@ -68,7 +69,7 @@ fn condition(f: &Function, b: Block) -> Option<Value> {
     }
 }
 
-fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<Plan> {
+fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, blind: bool) -> Option<Plan> {
     let lp = &loops.loops[l];
     let h = lp.header;
     if f.blocks[h].params.is_empty() || lp.blocks.len() > MAX_NODES || !lp.blocks.iter().any(|b| condition(f, *b).is_some()) {
@@ -95,6 +96,9 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<Plan> {
                 entries.push((p, k as u32, x.node(h, 0, env)));
             }
         }
+    }
+    if !blind && entries.iter().all(|e| x.nodes[e.2].env.is_empty()) {
+        return None;
     }
     let size = |b: Block| f.blocks[b].insts.len() + 1;
     let limit = lp.blocks.iter().map(|b| size(*b)).sum::<usize>() * 2 + MAX_GROWTH;
@@ -149,7 +153,7 @@ fn learned(f: &Function, tracked: &[Value], b: Block, t: Target, env: &Env) -> E
     env
 }
 
-fn taken(f: &Function, t: Term, c: Value, k: u64) -> Target {
+pub fn taken(f: &Function, t: Term, c: Value, k: u64) -> Target {
     match t {
         Term::Br { then, els, .. } => if k & 1 != 0 { then } else { els },
         Term::Switch { cases, default, .. } => {
@@ -160,7 +164,7 @@ fn taken(f: &Function, t: Term, c: Value, k: u64) -> Target {
     }
 }
 
-fn eval(f: &Function, env: &Env, v: Value, depth: u32) -> Option<u64> {
+pub fn eval(f: &Function, env: &[(Value, u64)], v: Value, depth: u32) -> Option<u64> {
     if let Some(k) = constant(f, v) {
         return Some(k);
     }

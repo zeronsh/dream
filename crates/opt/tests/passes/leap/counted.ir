@@ -1,0 +1,25 @@
+func @counted(v0: ptr, v1: i64, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  jump b1(v3, v3, v3, v3)
+b1(v5: i64, v6: i64, v7: i64, v8: i64):
+  v9 = cmp.ult v5, v1
+  br v9, b2, b5
+b2:
+  v10 = cmp.eq v6, v3
+  br v10, b3, b4(v6, v7)
+b3:
+  v11 = addr v0 + v5 * 8 + 0
+  v12 = load.i64 v11 + 0 align 8
+  v13 = mul v12, v8
+  v14 = add v7, v13
+  jump b4(v2, v14)
+b4(v15: i64, v16: i64):
+  v17 = sub v15, v4
+  v18 = ck.uadd v8, v4
+  v19 = add v5, v4
+  jump b1(v19, v17, v16, v18)
+b5:
+  ret v7
+}

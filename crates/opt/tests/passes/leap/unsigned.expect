@@ -1,0 +1,28 @@
+
+func @every(v0: ptr, v1: i64, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 9223372036854775807
+  v5 = iconst.i64 0
+  v6 = iconst.i64 1
+  v7 = uaddsat v5, v5
+  jump b1(v7, v3, v5)
+b1(v8: i64, v9: i64, v10: i64):
+  v11 = cmp.ult v8, v1
+  br v11, b2, b5
+b2:
+  v12 = cmp.eq v3, v5
+  jump b3
+b3:
+  v13 = addr v0 + v8 * 8 + 0
+  v14 = load.i64 v13 + 0 align 8
+  v15 = add v10, v14
+  jump b4(v2, v15)
+b4(v16: i64, v17: i64):
+  v18 = sub v16, v6
+  v19 = add v8, v6
+  v20 = uaddsat v19, v18
+  jump b1(v20, v3, v17)
+b5:
+  ret v10
+}

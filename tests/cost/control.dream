@@ -204,3 +204,106 @@ fn peekable_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     }
     (h ^ x) *% 31
 }
+
+fn held_filter_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = 0
+    var it = xs.iter().map(|x| x ^ k).filter(|x| x & 3 != 0)
+    while it.next() is Some(x) { h = (h ^ x) *% 31 }
+    h
+}
+fn held_filter_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = 0
+    for x in xs {
+        let y = x ^ k
+        if y & 3 != 0 { h = (h ^ y) *% 31 }
+    }
+    h
+}
+
+fn held_even_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var it = xs.iter().filter(|x| x % 2 == 0)
+    while it.next() is Some(x) { h = (h ^ x) *% 31 }
+    h
+}
+fn held_even_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs {
+        if x % 2 == 0 { h = (h ^ x) *% 31 }
+    }
+    h
+}
+
+fn held_match_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var it = xs.iter().filter(|x| x > k).map(|x| x +% 1)
+    loop {
+        match it.next() {
+            Some(x) => h = (h ^ x) *% 31
+            None => break
+        }
+    }
+    h
+}
+fn held_match_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs {
+        if x > k { h = (h ^ (x +% 1)) *% 31 }
+    }
+    h
+}
+
+fn held_zip_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var it = xs.iter().zip(ys.iter())
+    while it.next() is Some((x, y)) { h = (h ^ x) *% 31 +% y }
+    h
+}
+fn held_zip_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var i = 0usize
+    while i < xs.len && i < ys.len {
+        h = (h ^ xs[i]) *% 31 +% ys[i]
+        i += 1
+    }
+    h
+}
+
+fn held_step_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var it = xs.iter().step_by(4)
+    while it.next() is Some(x) { h = (h ^ x) *% 31 }
+    h
+}
+fn held_step_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var i = 0usize
+    while i < xs.len {
+        h = (h ^ xs[i]) *% 31
+        i += 4
+    }
+    h
+}
+
+fn held_two_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var a = xs.iter().filter(|x| x & 2 == 2)
+    var b = ys.iter()
+    while a.next() is Some(x) {
+        let Some(y) = b.next() else { break }
+        h = (h ^ x) *% 31 +% y
+    }
+    h
+}
+fn held_two_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var j = 0usize
+    for x in xs {
+        if x & 2 == 2 {
+            if j >= ys.len { break }
+            h = (h ^ x) *% 31 +% ys[j]
+            j += 1
+        }
+    }
+    h
+}

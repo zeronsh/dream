@@ -1,0 +1,34 @@
+
+func @signed(v0: ptr, v1: i64, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 9223372036854775807
+  v5 = iconst.i64 0
+  v6 = iconst.i64 1
+  v7 = sub v4, v5
+  v8 = cmp.ugt v5, v7
+  v9 = add v5, v5
+  v10 = select v8, v4, v9
+  jump b1(v10, v3, v5)
+b1(v11: i64, v12: i64, v13: i64):
+  v14 = cmp.slt v11, v1
+  br v14, b2, b5
+b2:
+  v15 = cmp.eq v3, v5
+  jump b3
+b3:
+  v16 = addr v0 + v11 * 8 + 0
+  v17 = load.i64 v16 + 0 align 8
+  v18 = add v13, v17
+  jump b4(v2, v18)
+b4(v19: i64, v20: i64):
+  v21 = sub v19, v6
+  v22 = add v11, v6
+  v23 = sub v4, v22
+  v24 = cmp.ugt v21, v23
+  v25 = add v22, v21
+  v26 = select v24, v4, v25
+  jump b1(v26, v3, v20)
+b5:
+  ret v13
+}
