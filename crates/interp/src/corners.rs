@@ -7,7 +7,7 @@ use std::fmt::Write;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 17] = [
+pub const KINDS: [(&str, fn(&mut Text)); 18] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -25,6 +25,7 @@ pub const KINDS: [(&str, fn(&mut Text)); 17] = [
     ("ahead", ahead),
     ("aligned", aligned),
     ("between", between),
+    ("rings", rings),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -618,6 +619,51 @@ fn between(t: &mut Text) {
     let (n, limit) = (t.i64((count - last).max(1)), t.i64((count - middle.max(0)).max(0)));
     let r = t.v(format_args!("call @f({g}, v0, {n}, {limit})"));
     t.end(&r);
+}
+
+fn rings(t: &mut Text) {
+    let ty = t.r.pick(&INTS);
+    let bits = 8 * bytes(ty) as u32;
+    let (least, most) = (i64::MIN >> (64 - bits), i64::MAX >> (64 - bits));
+    let near = t.r.pick(&[0, least, most, 5, -7, 100]);
+    let edges: Vec<i64> = [0, least, most, near, near].iter().map(|e| e.wrapping_add(t.r.range(0, 6) as i64 - 3)).map(|e| e << (64 - bits) >> (64 - bits)).collect();
+    let how = t.callee();
+    t.func("f", &[(ty, String::new())], "i64", how, "");
+    let [mut other, mut last] = t.labels();
+    for _ in 0..t.r.pick(&[2, 2, 2, 3, 4]) {
+        let k = t.r.pick(&edges);
+        let k = t.int(ty, k);
+        let cc = t.r.pick(&["ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge", "eq", "ne"]);
+        let c = t.v(format_args!("cmp.{cc} v0, {k}"));
+        let [next] = t.labels();
+        let (yes, no) = if t.r.chance(50) { (&next, &other) } else { (&other, &next) };
+        t.line(format_args!("br {c}, {yes}, {no}"));
+        t.open(&next);
+    }
+    if t.r.chance(50) {
+        std::mem::swap(&mut other, &mut last);
+        t.line(format_args!("jump {other}"));
+        t.open(&last);
+    } else {
+        t.line(format_args!("jump {last}"));
+        t.open(&last);
+    }
+    let one = t.i64(1);
+    t.line(format_args!("ret {one}"));
+    t.open(&other);
+    let zero = t.i64(0);
+    t.end(&zero);
+    t.main("");
+    let mut all = t.i64(0);
+    for _ in 0..20 {
+        let x = t.r.pick(&edges).wrapping_add(t.r.range(0, 4) as i64 - 2) << (64 - bits) >> (64 - bits);
+        let x = t.int(ty, x);
+        let x = t.hidden(x, 80);
+        let r = t.v(format_args!("call @f({x})"));
+        all = t.add(&all, &all);
+        all = t.add(&all, &r);
+    }
+    t.end(&all);
 }
 
 fn exits(t: &mut Text) {

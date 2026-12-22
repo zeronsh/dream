@@ -159,6 +159,9 @@ fn readonly_and_invariant() {
     is_ub(run(src, &[]), "readonly");
     let src = "func @f(v0: i64) -> i64 {\n slot s0 8 align 8\nb0:\n v1 = slotaddr s0+0\n store v0, v1 + 0 align 8\n v2 = load.i64 v1 + 0 align 8 invariant\n ret v2\n}";
     is_ub(run(src, &[Val::i64(1)]), "invariant");
+    let src = "func @g(v0: ptr, v1: i64) -> i64 {\nb0:\n v2 = load.i64 v0 + 0 align 8 invariant\n v3 = add v2, v1\n store v3, v0 + 0 align 8\n ret v2\n}\nfunc @f(v0: i64) -> i64 {\n slot s0 8 align 8\nb0:\n v1 = slotaddr s0+0\n store v0, v1 + 0 align 8\n v2 = iconst.i64 0\n v3 = call @g(v1, v2)\n v4 = call @g(v1, v0)\n ret v3\n}";
+    assert_eq!(run(src, &[Val::i64(0)]), Outcome::Returned(vec![Val::i64(0)]));
+    is_ub(run(src, &[Val::i64(1)]), "invariant");
 }
 
 #[test]

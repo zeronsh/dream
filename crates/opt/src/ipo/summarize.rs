@@ -248,13 +248,13 @@ pub fn classify(f: &mut Function, cfg: &Cfg, ptrs: &Pointers) {
     let settled = noalias.iter().all(|k| !ptrs.is_captured(Root::Param(*k)));
     let (mut stores, mut frozen, mut accesses) = (false, false, 0);
     let mut apart = false;
-    let is_frozen = |f: &Function, p: Value, m: Mem| m.has(Mem::INVARIANT) || matches!(ptrs.root(p), Root::Param(k) if f.sig.params[k as usize].has(Param::READONLY));
+    let is_frozen = |f: &Function, p: Value| matches!(ptrs.root(p), Root::Param(k) if f.sig.params[k as usize].has(Param::READONLY));
     for &b in &cfg.rpo {
         for &i in &f.blocks[b].insts {
             match f.insts[i].op {
                 Inst::Load(_, p, _, m) | Inst::MaskLoad(_, _, p, _, m) => {
                     accesses += 1;
-                    frozen |= is_frozen(f, p, m);
+                    frozen |= is_frozen(f, p);
                     apart |= m.has(Mem::APART);
                 }
                 Inst::Store(.., m) | Inst::MaskStore(.., m) => {
@@ -286,7 +286,7 @@ pub fn classify(f: &mut Function, cfg: &Cfg, ptrs: &Pointers) {
                 Root::Unknown if !settled => NONE,
                 _ => f.sig.params.len() as u32,
             };
-            let access = match (write, is_frozen(f, p, m)) {
+            let access = match (write, is_frozen(f, p)) {
                 _ if !frozen => NONE,
                 (true, _) => 1,
                 (false, true) => 0,

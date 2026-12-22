@@ -217,6 +217,9 @@ impl Memory {
     }
 
     fn touch(&mut self, id: u32, at: usize, len: usize, tag: u32, mode: Access) -> Res<()> {
+        self.touch_changing(id, at, len, tag, mode, &|_| true)
+    }
+    fn touch_changing(&mut self, id: u32, at: usize, len: usize, tag: u32, mode: Access, changes: &dyn Fn(usize) -> bool) -> Res<()> {
         let Memory { allocs, tags, now, track_stamps, pure_since, fiber, closed, .. } = self;
         let a = allocs.get_mut(&id).unwrap();
         let write = mode == Access::Write;
@@ -231,7 +234,7 @@ impl Memory {
                 if a.stamps.is_empty() {
                     a.stamps = vec![0; a.data.len()];
                 }
-                a.stamps[at..at + len].fill(*now);
+                (0..len).filter(|k| changes(*k)).for_each(|k| a.stamps[at + k] = *now);
             }
         }
         let owner = a.guards.iter().filter(|g| g.kind == GuardKind::Exclusive && tag != 0 && Self::descends(tags, tag, g.tag)).map(|g| g.frame).max();
@@ -292,8 +295,8 @@ impl Memory {
                     }
                 }
                 GuardKind::Invariant if write || lent => {
-                    if g.window(at, len).iter().any(|s| *s != 0) {
-                        return ub("invariant violated: an invariant location is written while the function runs");
+                    if g.window(at, len).iter().enumerate().any(|(k, s)| *s != 0 && (lent || changes(k))) {
+                        return ub("invariant violated: an invariant location changes while the function runs");
                     }
                 }
                 _ => {}
@@ -359,7 +362,7 @@ impl Memory {
         let (id, at) = self.locate(p, off, len, 0)?;
         let a = self.allocs.get_mut(&id).unwrap();
         if !a.stamps.is_empty() && a.stamps[at..at + len as usize].iter().any(|s| *s >= frame) {
-            return ub("invariant violated: an invariant location was written earlier in the same call");
+            return ub("invariant violated: an invariant location was changed earlier in the same call");
         }
         let k = match a.guards.iter().position(|g| g.frame == frame && g.kind == GuardKind::Invariant) {
             Some(k) => k,
@@ -405,10 +408,17 @@ impl Memory {
     pub fn store(&mut self, v: &Val, p: &Val, off: i64, align_log2: u8) -> Res<()> {
         let n = v.ty.bytes() as usize;
         let (id, at) = self.locate(p, off, n as u64, align_log2)?;
-        self.touch(id, at, n, p.prov, Access::Write)?;
+        let (data, undef) = (v.to_bytes(), v.undef_bytes());
+        if self.track_stamps {
+            let a = &self.allocs[&id];
+            let kept: Vec<bool> = (0..n).map(|k| a.data[at + k] == data[k] && a.undef[at + k] == undef[k]).collect();
+            self.touch_changing(id, at, n, p.prov, Access::Write, &|k| !kept[k])?;
+        } else {
+            self.touch(id, at, n, p.prov, Access::Write)?;
+        }
         let a = self.allocs.get_mut(&id).unwrap();
-        a.data[at..at + n].copy_from_slice(&v.to_bytes()[..n]);
-        a.undef[at..at + n].copy_from_slice(&v.undef_bytes()[..n]);
+        a.data[at..at + n].copy_from_slice(&data[..n]);
+        a.undef[at..at + n].copy_from_slice(&undef[..n]);
         overwritten(a, at, n);
         if v.ty.is_ptr() && v.prov != 0 {
             a.provs.insert(at as u32, v.prov);
