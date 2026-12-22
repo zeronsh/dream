@@ -1,4 +1,4 @@
-use std.alloc.{Alloc, Arena, Heap}
+use std.alloc.{Alloc, Arena, Heap, SharedArena}
 use std.fmt.{Debug, Display, Fmt}
 use std.ignore.{Rules, Verdict}
 use std.intrinsics.{
@@ -6,7 +6,7 @@ use std.intrinsics.{
     int_to_ptr, on_macos, size_of, slice_from_raw, slice_ptr, str_from_bytes
 }
 use std.option.Option
-use std.os.{DirEntry, File, Fs, Info, IoError, MemFs, OsFs, OsProc}
+use std.os.{File, Fs, Info, IoError, MemFs, OsFs, OsProc, RawEntry}
 use std.rt.{cpu_count, map_memory, unmap_memory}
 use std.string.String
 use std.sync.{futex_wait, futex_wake}
@@ -1784,7 +1784,6 @@ impl Walk {
         var next_id = 1u64
         var count = 0u64
         while items.pop() is Some(item) {
-            let text = str_from_bytes(item.path)
             var place = item.path.clone()
             place.push(0)
             let (depth, path) = (item.depth, item.path.as_slice())
@@ -1818,7 +1817,7 @@ impl Walk {
                     }
                 }
             } else if !known {
-                match try Fs.info(text) {
+                match try Fs.info_raw(path) {
                     Ok(info) => stat = plain_stat(info)
                     Err(e) => {
                         if depth == 0 {
@@ -1870,7 +1869,9 @@ impl Walk {
                 if stat.size > self.max_size { continue }
             }
             var bytes: Vec<u8> = []
-            if !known && self.load_files && kind is File { bytes = Fs.load(text) else { [] } }
+            if !known && self.load_files && kind is File && str.from_utf8(path) is Some(text) {
+                bytes = Fs.load(text) else { [] }
+            }
             count += 1
             let id = if folder { next_id } else { 0 }
             if folder { next_id += 1 }
@@ -1901,7 +1902,7 @@ impl Walk {
                 if depth == 0 { roots[item.root].device = stat.device }
                 if stat.device != roots[item.root].device { continue }
             }
-            let found = Fs.entries(text) catch {
+            let found = Fs.entries_raw(path) catch {
                 e => {
                     let code = code_of(e)
                     failed(mut state, Failure { path, depth, action: Opening, code, folder: id })
@@ -1910,7 +1911,7 @@ impl Walk {
             }
             var seen = Seen {}
             if self.reads_rules() {
-                for e in found { self.notice(mut seen, e.name.bytes()) }
+                for e in found { self.notice(mut seen, e.name) }
             }
             let prefix = prefix_of(path)
             var level = item.level
@@ -1921,11 +1922,11 @@ impl Walk {
             trails.push(Trail { above: item.trail, device: stat.device, inode: stat.inode })
             let trail = trails.len - 1
             for i in 0..found.len {
-                let e: view DirEntry = found[found.len - 1 - i]
+                let e: view RawEntry = found[found.len - 1 - i]
                 var whole: Vec<u8> = Vec.with_capacity(prefix + e.name.len)
                 whole.extend(path)
                 if whole.len < prefix { whole.push(b'/') }
-                whole.extend(e.name.bytes())
+                whole.extend(e.name)
                 items.push(Item {
                     path: move whole,
                     start: prefix,
@@ -2133,6 +2134,31 @@ fn count_all(walk: Walk, threads: usize) -> (usize, usize, usize, bool)
         failures += c
     }
     (folders, files, failures, whole)
+}
+
+test "names that are no text" {
+    provide Fs = OsFs {}
+    let root = "/tmp/dream-std-walk-raw-{OsProc {}.id()}"
+    shell("mkdir -p {root}; cd {root}; echo x > a; echo x > \"$(printf 'n\\377')\"")?
+    defer Fs.remove_all(root) else {}
+    provide Alloc = SharedArena.new()
+    if Fs.entries(root)?.len < 2 { return }
+    for sorted in [false, true] {
+        var names: [Vec<Vec<u8>>; 1] = [[]]
+        Walk { roots: [root], sorted }.run(
+            mut names,
+            |mut n, f| panic("{f.error()}")
+        ) |mut n, entry| {
+            if entry.depth > 0 {
+                let file = entry.open() else { panic("cannot open") }
+                Fs.close(move file)
+                n.push(entry.name.to_vec())
+            }
+            Continue
+        }
+        names[0].sort()
+        expect names[0].len == 2 && names[0][0] == b"a" && names[0][1] == b"n\xff"
+    }
 }
 
 test "links and loops" {

@@ -563,51 +563,237 @@ fn acos(x: f64) -> f64 {
     if x > 0.0 { 2.0 * half } else { 2.0 * (HALF_PI_HI - (half - HALF_PI_LO)) }
 }
 
+const POWERS: [(f64, f64); 32] = [
+    (1.0, 0.0),
+    (1.0218971486541166, 5.109225028973444e-17),
+    (1.0442737824274138, 8.551889705537965e-17),
+    (1.0671404006768237, -7.899853966841582e-17),
+    (1.0905077326652577, -3.046782079812471e-17),
+    (1.1143867425958924, 1.0410278456845571e-16),
+    (1.1387886347566916, 8.912812676025408e-17),
+    (1.1637248587775775, 3.8292048369240935e-17),
+    (1.189207115002721, 3.982015231465646e-17),
+    (1.215247359980469, -7.712630692681488e-17),
+    (1.241857812073484, 4.658027591836937e-17),
+    (1.2690509571917332, 2.667932131342186e-18),
+    (1.2968395546510096, 2.5382502794888315e-17),
+    (1.3252366431597413, -2.8587312100388614e-17),
+    (1.3542555469368927, 7.70094837980299e-17),
+    (1.383909881963832, -6.770511658794786e-17),
+    (1.4142135623730951, -9.667293313452913e-17),
+    (1.4451808069770467, -3.0237581349939873e-17),
+    (1.4768261459394993, -3.483994556892796e-17),
+    (1.5091644275934228, -1.016455327754295e-16),
+    (1.5422108254079407, 7.949834809697621e-17),
+    (1.5759808451078865, -1.0136916471278304e-17),
+    (1.6104903319492543, 2.4707192569797888e-17),
+    (1.645755478153965, -1.0125679913674773e-16),
+    (1.681792830507429, 8.199010020581497e-17),
+    (1.718619298122478, -1.851380418263111e-17),
+    (1.7562521603732995, 2.960140695448873e-17),
+    (1.7947090750031072, 1.8227458427912087e-17),
+    (1.8340080864093424, 3.283107224245627e-17),
+    (1.8741676341103, -6.122763413004143e-17),
+    (1.9152065613971474, -1.0619946056195963e-16),
+    (1.9571441241754002, 8.960767791036668e-17)
+]
+
+@inline
+fn renormed(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b
+    (s, b - (s - a))
+}
+
+@inline
+fn exact_square(x: f64) -> (f64, f64) {
+    let p = x * x
+    (p, x.mul_add(x, -p))
+}
+
+fn exp_parts(x: f64, x_lo: f64) -> (f64, f64, i64) {
+    let k = (x * 46.16624130844683).round_even()
+    let a = (-k).mul_add(LN2_HI / 32.0, x)
+    let (r, r_lo) = two_sum(a, x_lo - k * (LN2_LO / 32.0))
+    let square = r * r
+    let square_lo = r.mul_add(r, -square) + 2.0 * r * r_lo
+    let tail = square *
+        r *
+        (0.16666666666666666 +
+            r *
+                (0.041666666666666664 +
+                    r *
+                        (0.008333333333333333 +
+                            r *
+                                (0.001388888888888889 +
+                                    r * (0.0001984126984126984 + r * 2.48015873015873e-05)))))
+    let (s, s_lo) = two_sum(r, 0.5 * square)
+    let (e, e_lo) = renormed(s, s_lo + (r_lo + 0.5 * square_lo + tail))
+    let step = k as i64
+    let (t, t_lo) = POWERS[(step & 31) as usize]
+    let p = t * e
+    let p_lo = t.mul_add(e, -p) + (t * e_lo + t_lo * e)
+    let (y, y_lo) = two_sum(t, p)
+    let (y, y_lo) = renormed(y, y_lo + (p_lo + t_lo))
+    (y, y_lo, step >> 5)
+}
+
+@inline
+fn inverse(a: f64, a_lo: f64) -> (f64, f64) {
+    let q = 1.0 / a
+    (q, ((-q).mul_add(a, 1.0) - q * a_lo) * q)
+}
+
+fn log_of_parts(x: f64, x_lo: f64) -> (f64, f64) {
+    let (m, k) = split_power(x)
+    let (a, a_lo) = log_parts(m)
+    let d = k as f64
+    let (s, s_lo) = two_sum(d * LN2_HI, a)
+    renormed(s, s_lo + (a_lo + d * LN2_LO + x_lo / x))
+}
+
+@inline
+fn root_of_parts(x: f64, x_lo: f64) -> (f64, f64) {
+    let r = x.sqrt()
+    if r == 0.0 { return (0.0, 0.0) }
+    (r, ((-r).mul_add(r, x) + x_lo) / (2.0 * r))
+}
+
+@inline
+fn log_twice(x: f64) -> f64 {
+    let (hi, lo) = log_of_parts(x, 0.0)
+    let (s, s_lo) = two_sum(0.6931471805599453, hi)
+    s + (s_lo + (lo + 2.3190468138462996e-17))
+}
+
+fn asinh(x: f64) -> f64 {
+    let size = x.abs()
+    if !(size > 1e-4) {
+        let z = x * x
+        return if size < 1e-9 { x } else { x - x * z * (0.16666666666666666 - 0.075 * z) }
+    }
+    if size > 1e9 { return if size < f64.INFINITY { log_twice(size).copysign(x) } else { x } }
+    let (p, p_lo) = exact_square(size)
+    let (s, s_lo) = two_sum(p, 1.0)
+    let (r, r_lo) = root_of_parts(s, s_lo + p_lo)
+    let (t, t_lo) = two_sum(r, size)
+    let (hi, lo) = log_of_parts(t, t_lo + r_lo)
+    (hi + lo).copysign(x)
+}
+
+fn acosh(x: f64) -> f64 {
+    if !(x >= 1.0) { return f64.NAN }
+    if x > 1e9 { return if x < f64.INFINITY { log_twice(x) } else { x } }
+    let (p, p_lo) = exact_square(x)
+    let (s, s_lo) = two_sum(p, -1.0)
+    let (s, s_lo) = renormed(s, s_lo + p_lo)
+    let (r, r_lo) = root_of_parts(s, s_lo)
+    let (t, t_lo) = two_sum(x, r)
+    let (hi, lo) = log_of_parts(t, t_lo + r_lo)
+    hi + lo
+}
+
+fn atanh(x: f64) -> f64 {
+    let size = x.abs()
+    if !(size < 1.0) { return if size == 1.0 { f64.INFINITY.copysign(x) } else { f64.NAN } }
+    if size < 1e-4 {
+        let z = x * x
+        return if size < 1e-9 { x } else { x + x * z * (0.3333333333333333 + 0.2 * z) }
+    }
+    let (n, n_lo) = two_sum(1.0, size)
+    let (d, d_lo) = two_sum(1.0, -size)
+    let q = n / d
+    let q_lo = ((-q).mul_add(d, n) + (n_lo - q * d_lo)) / d
+    let (hi, lo) = log_of_parts(q, q_lo)
+    (0.5 * (hi + lo)).copysign(x)
+}
+
+fn both_powers(size: f64) -> (f64, f64, f64, f64) {
+    let (y, y_lo, k) = exp_parts(size, 0.0)
+    let up = power_of_two(k - 1)
+    let (e, e_lo) = (y * up, y_lo * up)
+    if size > 40.0 { return (e, e_lo, 0.0, 0.0) }
+    let (q, q_lo) = inverse(e, e_lo)
+    (e, e_lo, 0.25 * q, 0.25 * q_lo)
+}
+
+fn sinh_parts(size: f64) -> (f64, f64) {
+    let (e, e_lo, q, q_lo) = both_powers(size)
+    let (s, s_lo) = two_sum(e, -q)
+    renormed(s, s_lo + (e_lo - q_lo))
+}
+
+fn cosh_parts(size: f64) -> (f64, f64) {
+    let (e, e_lo, q, q_lo) = both_powers(size)
+    let (s, s_lo) = two_sum(e, q)
+    renormed(s, s_lo + (e_lo + q_lo))
+}
+
 fn sinh(x: f64) -> f64 {
     let size = x.abs()
-    let half = if x < 0.0 { -0.5 } else { 0.5 }
-    if size < 22.0 {
-        if size < 1e-8 { return x }
-        let t = exp_m1(size)
-        return if size < 1.0 {
-            half * (2.0 * t - t * t / (t + 1.0))
-        } else {
-            half * (t + t / (t + 1.0))
-        }
+    if !(size > 0.05) {
+        let z = x * x
+        if size < 1e-9 { return x }
+        return x +
+            x *
+                z *
+                (0.16666666666666666 +
+                    z *
+                        (0.008333333333333333 +
+                            z * (0.0001984126984126984 + z * 2.7557319223985893e-06)))
     }
-    if size > 711.0 || size != size { return x * f64.INFINITY }
-    exp_sum(size, 0.0, -1).copysign(x)
+    if size > 709.0 { return huge_half_power(size).copysign(x) }
+    let (s, s_lo) = sinh_parts(size)
+    (s + s_lo).copysign(x)
+}
+
+fn huge_half_power(size: f64) -> f64 {
+    if size > 711.0 || size != size { return size * f64.INFINITY }
+    let (y, y_lo, k) = exp_parts(size, 0.0)
+    scale(y + y_lo, k - 1)
 }
 
 fn cosh(x: f64) -> f64 {
     let size = x.abs()
-    if size < 0.34657359027997264 {
-        let t = exp_m1(size)
-        return 1.0 + t * t / (2.0 * (1.0 + t))
-    }
-    if size < 22.0 {
-        let t = exp(size)
-        return 0.5 * t + 0.5 / t
-    }
-    if size > 711.0 || size != size { return size * f64.INFINITY }
-    exp_sum(size, 0.0, -1)
+    if size < 1e-9 { return 1.0 }
+    if !(size <= 709.0) { return huge_half_power(size) }
+    let (s, s_lo) = cosh_parts(size)
+    s + s_lo
 }
 
 fn tanh(x: f64) -> f64 {
     let size = x.abs()
-    if size < 1e-8 || x != x { return x }
-    let r = if size > 22.0 {
-        1.0
-    } else if size >= 0.5493061443340548 {
-        1.0 - 2.0 / (exp_m1(2.0 * size) + 2.0)
-    } else if size >= 0.2554128118829953 {
-        let t = exp_m1(2.0 * size)
-        t / (t + 2.0)
-    } else {
-        let t = exp_m1(-2.0 * size)
-        -t / (t + 2.0)
+    if !(size > 0.05) {
+        let z = x * x
+        if size < 1e-9 { return x }
+        return x -
+            x *
+                z *
+                (0.3333333333333333 -
+                    z *
+                        (0.13333333333333333 -
+                            z *
+                                (0.05396825396825397 -
+                                    z *
+                                        (0.021869488536155203 -
+                                            z *
+                                                (0.008863235529902197 -
+                                                    z * 0.003592128036572481)))))
     }
-    r.copysign(x)
+    if size > 22.0 { return if size != size { x } else { 1.0.copysign(x) } }
+    let (e, e_lo, q, q_lo) = both_powers(size)
+    let (s, s_lo) = two_sum(e, -q)
+    let (c, c_lo) = two_sum(e, q)
+    let r = s / c
+    let rest = (-r).mul_add(c, s) + ((s_lo + (e_lo - q_lo)) - r * (c_lo + (e_lo + q_lo)))
+    (r + rest / c).copysign(x)
+}
+
+fn exp10(x: f64) -> f64 {
+    if !(x < 308.3) { return if x != x { x } else { x * f64.INFINITY } }
+    if x < -324.0 { return 0.0 }
+    let p = x * 2.302585092994046
+    let (y, y_lo, k) = exp_parts(p, x.mul_add(2.302585092994046, -p) - x * 2.1707562233822494e-16)
+    scale(y + y_lo, k)
 }
 
 fn exp2(x: f64) -> f64 {
@@ -637,6 +823,49 @@ impl f64 {
     pub fn sinh(self) -> f64 { sinh(self) }
     pub fn cosh(self) -> f64 { cosh(self) }
     pub fn tanh(self) -> f64 { tanh(self) }
+    pub fn asinh(self) -> f64 { asinh(self) }
+    pub fn acosh(self) -> f64 { acosh(self) }
+    pub fn atanh(self) -> f64 { atanh(self) }
+    pub fn exp10(self) -> f64 { exp10(self) }
+    pub fn frexp(self) -> (f64, i32) {
+        if self == 0.0 || !(self.abs() < f64.INFINITY) { return (self, 0) }
+        let tiny = self.abs() < 2.2250738585072014e-308
+        let bits = (if tiny { self * 18014398509481984.0 } else { self }).to_bits()
+        let power = (bits >> 52 & 0x7ff) as i32 - if tiny { 1076 } else { 1022 }
+        (f64.from_bits(bits & 0x800f_ffff_ffff_ffff | 0x3fe0_0000_0000_0000), power)
+    }
+    pub fn ldexp(self, power: i32) -> f64 {
+        var x = self
+        var k = max(min(power as i64, 3000), -3000)
+        while k > 1023 {
+            x *= power_of_two(1023)
+            k -= 1023
+        }
+        while k < -1022 {
+            x *= power_of_two(-969)
+            k += 969
+        }
+        x * power_of_two(k)
+    }
+    pub fn next_after(self, other: f64) -> f64 {
+        if self != self || other != other { return f64.NAN }
+        if self == other { return other }
+        if self == 0.0 { return f64.from_bits(1).copysign(other) }
+        let bits = self.to_bits()
+        f64.from_bits(if (self < other) == (self > 0.0) { bits + 1 } else { bits - 1 })
+    }
+    pub fn next_up(self) -> f64 { self.next_after(f64.INFINITY) }
+    pub fn next_down(self) -> f64 { self.next_after(-f64.INFINITY) }
+    pub fn remainder(self, by: f64) -> f64 {
+        let size = by.abs()
+        if self.abs() == f64.INFINITY || size == 0.0 { return f64.NAN }
+        if size == f64.INFINITY { return self }
+        var r = self.abs() % size
+        let half = size - r
+        let is_odd = size < 8.98846567431158e307 && self.abs() % (2.0 * size) >= size
+        if r > half || r == half && is_odd { r -= size }
+        if r == 0.0 { r.copysign(self) } else if self < 0.0 { -r } else { r }
+    }
     pub fn pow(self, exponent: f64) -> f64 { pow(self, exponent) }
     pub fn atan2(self, x: f64) -> f64 { atan2(self, x) }
     pub fn hypot(self, other: f64) -> f64 { hypot(self, other) }
@@ -664,6 +893,10 @@ impl f32 {
     pub fn sinh(self) -> f32 { sinh(self as f64) as f32 }
     pub fn cosh(self) -> f32 { cosh(self as f64) as f32 }
     pub fn tanh(self) -> f32 { tanh(self as f64) as f32 }
+    pub fn asinh(self) -> f32 { asinh(self as f64) as f32 }
+    pub fn acosh(self) -> f32 { acosh(self as f64) as f32 }
+    pub fn atanh(self) -> f32 { atanh(self as f64) as f32 }
+    pub fn exp10(self) -> f32 { exp10(self as f64) as f32 }
     pub fn pow(self, exponent: f32) -> f32 { pow(self as f64, exponent as f64) as f32 }
     pub fn atan2(self, x: f32) -> f32 { atan2(self as f64, x as f64) as f32 }
     pub fn hypot(self, other: f32) -> f32 { hypot(self as f64, other as f64) as f32 }
@@ -729,4 +962,52 @@ test "rounding" {
         (-2.5).round() == -3.0 &&
         0.49999999999999994.round() == 0.0 &&
         2.5.round_even() == 2.0
+}
+
+test "hyperbolic functions and their inverses" {
+    for (x, sinh, cosh, tanh) in [
+        (0.01, 0.010000166667500003, 1.0000500004166681, 0.00999966667999946),
+        (0.7, 0.7585837018395335, 1.255169005630943, 0.6043677771171635),
+        (3.0, 10.017874927409903, 10.067661995777765, 0.9950547536867305),
+        (30.0, 5343237290762.231, 5343237290762.231, 1.0)
+    ] {
+        expect x.sinh() == sinh && x.cosh() == cosh && x.tanh() == tanh && (-x).sinh() == -sinh
+        expect near(sinh.asinh(), x) &&
+            (x < 0.1 || near(cosh.acosh(), x)) &&
+            (x > 1.0 || near(tanh.atanh(), x))
+    }
+    expect 710.0.sinh() == 1.1169973830808555e308 && 711.0.cosh() == f64.INFINITY
+    expect 1.0.acosh() == 0.0 && 0.5.acosh().is_nan() && 1e300.asinh() == 691.4686750787737
+    expect 1.0.atanh() == f64.INFINITY &&
+        1.5.atanh().is_nan() &&
+        (-0.5).atanh() == -0.5493061443340549
+    expect 1.5f32.asinh() == 1.1947632 && f64.INFINITY.acosh() == f64.INFINITY
+}
+
+test "powers of ten and two" {
+    for (i, x) in [1.0, 10.0, 100.0, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12]
+        .iter()
+        .enumerate()
+    {
+        expect (i as f64).exp10() == x && near((-(i as f64)).exp10(), 1.0 / x)
+    }
+    expect 308.0.exp10() == 1e308 && 309.0.exp10() == f64.INFINITY && (-330.0).exp10() == 0.0
+    expect 8.0.frexp() == (0.5, 4) && (-0.0).frexp().1 == 0 && 5e-324.frexp() == (0.5, -1073)
+    expect 0.75.ldexp(3) == 6.0 && 1.0.ldexp(-1074) == 5e-324 && 1.0.ldexp(-1080) == 0.0
+    expect 1.0.ldexp(1024) == f64.INFINITY && 5e-324.ldexp(2097) == 8.98846567431158e307
+    for x in [1.0, 3e-310, -7.25e200, 5e-324] {
+        let (part, power) = x.frexp()
+        expect part.ldexp(power) == x
+    }
+}
+
+test "neighbours and remainders" {
+    expect 1.0.next_up() == 1.0000000000000002 && 1.0.next_down() == 0.9999999999999999
+    expect 0.0.next_down() == -5e-324 &&
+        f64.MAX.next_up() == f64.INFINITY &&
+        2.0.next_after(2.0) == 2.0
+    expect 5.0.remainder(2.0) == 1.0 && 7.0.remainder(2.0) == -1.0 && (-6.0).remainder(4.0) == 2.0
+    expect 1.0.remainder(0.0).is_nan() &&
+        3.0.remainder(f64.INFINITY) == 3.0 &&
+        f64.NAN.remainder(1.0).is_nan()
 }
