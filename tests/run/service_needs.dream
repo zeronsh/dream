@@ -1,0 +1,57 @@
+service Names {
+    fn full(first: str) -> String
+        needs Alloc
+    fn twice(first: str) -> String
+        needs Alloc
+    {
+        "{Names.full(first)}+{Names.full(first)}"
+    }
+    fn count() -> usize
+}
+
+struct Log {
+    seen: usize = 0
+}
+
+impl Names for Log {
+    fn full(mut self, first: str) -> String
+        needs Alloc, Out
+    {
+        self.seen += 1
+        Out.println("asked for {first}")
+        "{first} Smith"
+    }
+    fn count(self) -> usize { self.seen }
+}
+
+struct Loud {}
+
+impl Out for Loud {
+    fn print(self, text: str)
+        needs Err
+    {
+        Err.print(text)
+    }
+}
+
+fn shorter() -> usize
+    needs Names
+{
+    provide Alloc = Arena {}
+    var total = 0usize
+    for _ in 0..3 { total += Names.twice("Ann").len }
+    total
+}
+
+fn main()
+    needs Out, Err, Alloc
+{
+    provide Names = Log {}
+    {
+        provide Out = Loud {}
+        Out.println("loud")
+        let name = Names.full("Bob")
+        Out.println(name)
+    }
+    Out.println("{shorter()} {Names.count()}")
+}

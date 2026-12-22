@@ -387,14 +387,7 @@ impl Ty {
                 if ps[..] == *ft.params && ret == ft.ret && needs == ft.needs && fails == ft.fails {
                     return self;
                 }
-                let mut flat = vec![];
-                for t in fails {
-                    match t.kind() {
-                        TyKind::ErrorSet(inner) => flat.extend_from_slice(inner),
-                        _ => flat.push(*t),
-                    }
-                }
-                return Ty::func(ft.kind, &ps, ret, needs, &flat);
+                return Ty::func(ft.kind, &ps, ret, needs, fails);
             }
             _ => return self,
         };
@@ -427,7 +420,13 @@ pub fn subst_tys(ts: Tys, args: &[Ty]) -> Tys {
 }
 
 fn error_list(ts: &[Ty]) -> Tys {
-    let mut v: Vec<Ty> = ts.to_vec();
+    let mut v: Vec<Ty> = vec![];
+    for t in ts {
+        match t.kind() {
+            TyKind::ErrorSet(inner) => v.extend_from_slice(inner),
+            _ => v.push(*t),
+        }
+    }
     v.sort_by_key(|t| (stable_key(*t), t.0));
     v.dedup();
     intern_tys(&v)

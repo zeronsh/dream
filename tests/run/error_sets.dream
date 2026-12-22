@@ -1,0 +1,56 @@
+enum Small {
+    Odd(i32)
+}
+
+enum Big {
+    Large(i32)
+}
+
+fn even(x: i32) -> i32
+    fails Small
+{
+    if x % 2 != 0 { fail Odd(x) }
+    x / 2
+}
+
+fn little(x: i32) -> i32
+    fails Big
+{
+    if x > 100 { fail Large(x) }
+    x
+}
+
+fn retry<T, E>(times: u32, f: fn() -> T fails E) -> T
+    fails E
+{
+    for _ in 1..times {
+        match try f() {
+            Ok(x) => return move x
+            Err(_) => {}
+        }
+    }
+    f() catch e { fail e }
+}
+
+fn work(x: i32, times: u32) -> i32
+    fails Small, Big
+{
+    var seen = 0
+    retry(times, || {
+        seen += 1
+        let half = even(x + seen)?
+        little(half * 10)?
+    })?
+}
+
+fn main()
+    needs Out
+{
+    for (x, times) in [(3, 1u32), (4, 1), (4, 3), (99, 3), (100, 1)] {
+        let shown = work(x, times) catch {
+            Small.Odd(n) => -n
+            Big.Large(n) => n * 1000
+        }
+        Out.println("{x} {times}: {shown}")
+    }
+}

@@ -25,6 +25,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match op {
             I::PtrLoad => {
                 let p = self.scalar(args[0]);
+                let refers = match l.ty.kind() {
+                    TyKind::MutRef(t) => self.type_of(args[0]) == Ty::ptr(t),
+                    TyKind::View(t) => self.type_of(args[0]) == Ty::ptr(t) && !self.lay(t).ssa,
+                    _ => false,
+                };
+                if refers {
+                    return Place::Val(Vals::of(&[p]));
+                }
                 if l.ssa {
                     return Place::Val(self.load_all(Addr::ptr(p), l));
                 }

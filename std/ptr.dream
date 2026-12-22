@@ -1,9 +1,10 @@
-use std.intrinsics.mut_slice_from_raw
+use std.intrinsics.{addr_of, addr_of_mut}
 use std.traits.{Copy, Eq}
 
 impl<T> ptr<T> {
     @intrinsic("ptr_load") pub fn load(self) -> T
     @intrinsic("ptr_load") pub fn peek(self) -> view T
+    @intrinsic("ptr_load") pub fn place(self) -> mut T
     @intrinsic("ptr_store") pub fn store(self, move value: T)
     @intrinsic("ptr_add") pub fn add(self, count: usize) -> ptr<T>
     @intrinsic("ptr_cast") pub fn cast<U>(self) -> ptr<U>
@@ -12,8 +13,7 @@ impl<T> ptr<T> {
     @intrinsic("ptr_move") pub fn move_from(self, from: ptr<T>, count: usize)
     @inline
     pub fn change<R>(self, f: once fn(mut T) -> R) -> R {
-        var place = mut_slice_from_raw(self, 1)
-        f(mut place[0])
+        f(mut self.place())
     }
 }
 
@@ -22,4 +22,36 @@ impl<T> Eq for ptr<T> {
     fn eq(self, other: ptr<T>) -> bool {
         self.address() == other.address()
     }
+}
+
+struct Wide {
+    a: u64
+    b: [u64; 9]
+    c: u32
+}
+
+fn raise(mut w: Wide) -> u64 {
+    w.a += 1
+    w.b[3] = 9
+    w.a
+}
+
+test "fields behind a pointer" {
+    var w = Wide { a: 5, b: [7; 9], c: 3 }
+    let p = addr_of_mut(mut w)
+    expect p.peek().a == 5 && p.peek().b[8] == 7
+    expect p.change(|mut w| raise(mut w)) == 6
+    expect p.peek().a == 6 && p.peek().b[3] == 9
+    addr_of(p.place().c).store(77)
+    expect w.c == 77 && p.peek().c == 77
+    raise(mut p.place())
+    expect w.a == 7
+}
+
+test "numbers behind a pointer" {
+    var n = 5u64
+    let p = addr_of_mut(mut n)
+    expect p.peek() == 5
+    p.change(|mut n| n += 2)
+    expect n == 7
 }

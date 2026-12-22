@@ -481,26 +481,29 @@ impl<'a> Cx<'a> {
             panic!("{} does not handle {}", self.p.ty_str(h), self.p.ty_str(service));
         };
         let mut out = vec![];
-        let mut add = |d: DefId, args: Tys, default: bool| {
+        let mut add = |d: DefId, args: Tys, by_caller: &[Ty]| {
             for n in &self.p.sig(d).needs {
                 let n = self.mono(*n, args);
-                if !out.contains(&n) && !(default && n == service) {
+                if !out.contains(&n) && !by_caller.contains(&n) {
                     out.push(n);
                 }
             }
         };
-        let TyKind::Service(sd, sargs) = service.kind() else { unreachable!() };
-        for (name, m) in &self.p.services[&sd].methods {
-            match self.p.impls[&im].methods.get(name) {
-                Some(d) => add(*d, iargs, false),
-                None if self.bodies.body(*m).is_some() => add(*m, sargs, true),
-                None => {}
+        let TyKind::Service(sd, _) = service.kind() else { unreachable!() };
+        for (name, _) in &self.p.services[&sd].methods {
+            if let Some(d) = self.p.impls[&im].methods.get(name) {
+                add(*d, iargs, &self.needs_of_caller(service, *d));
             }
         }
         if let Some((m, a)) = self.release_method(h) {
-            add(m, a, false);
+            add(m, a, &[]);
         }
         out
+    }
+    pub fn needs_of_caller(&self, service: Ty, method: DefId) -> Vec<Ty> {
+        let TyKind::Service(d, args) = service.kind() else { unreachable!() };
+        let declared = self.p.services[&d].methods.iter().find(|m| m.0 == self.p.defs[method].name);
+        declared.map_or(vec![], |m| self.p.sig(m.1).needs.iter().map(|n| self.mono(*n, args)).collect())
     }
     pub fn needs(&self, d: DefId, args: Tys) -> Vec<Ty> {
         let Some(sig) = self.p.fns.get(&d) else { return vec![] };

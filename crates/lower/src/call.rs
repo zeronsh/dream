@@ -178,11 +178,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let has = self.cx.handler_needs(node.service, record[0]);
         let own_default = !self.cx.p.sig(def).has_self;
+        let by_caller = self.cx.needs_of_caller(node.service, def);
         wants
             .iter()
             .map(|w| {
                 if own_default && *w == node.service {
                     return node;
+                }
+                if by_caller.contains(w) {
+                    return self.env_find(*w);
                 }
                 let k = has.iter().position(|h| h == w).expect("a handler method needs a service its record lacks");
                 let rl = self.lay(node.ty);

@@ -77,7 +77,7 @@ fn pool() -> ptr<Pool> {
         word.store(p.address())
         for i in 1..wanted {
             if !start_thread(fn_addr(work), p.address() | i << 48) { break }
-            addr_of(p.peek().workers).store(i + 1)
+            addr_of(p.place().workers).store(i + 1)
         }
     }
     int_to_ptr<Pool>(word.load())
@@ -87,7 +87,7 @@ fn work(arg: usize) -> usize {
     let index = arg >> 48
     let p = int_to_ptr<Pool>(arg & 0xffff_ffff_ffff)
     thread_ptr().add(POOL_WORD).store(1)
-    let (round, sleeping, left) = (addr_of(p.peek().round), addr_of(p.peek().sleeping), addr_of(p.peek().left))
+    let (round, sleeping, left) = (addr_of(p.place().round), addr_of(p.place().sleeping), addr_of(p.place().left))
     var seen = 0u32
     loop {
         var spins = 0u32
@@ -108,9 +108,9 @@ fn work(arg: usize) -> usize {
 
 fn run_everywhere(code: usize, job: usize) {
     let p = pool()
-    let (round, sleeping, left) = (addr_of(p.peek().round), addr_of(p.peek().sleeping), addr_of(p.peek().left))
-    addr_of(p.peek().code).store(code)
-    addr_of(p.peek().job).store(job)
+    let (round, sleeping, left) = (addr_of(p.place().round), addr_of(p.place().sleeping), addr_of(p.place().left))
+    addr_of(p.place().code).store(code)
+    addr_of(p.place().job).store(job)
     atomic_store(left, (p.peek().workers - 1) as u32)
     atomic_add(round, 1u32)
     if atomic_load(sleeping) > 0 { futex_wake(round, MOST_WORKERS) }
@@ -147,14 +147,14 @@ fn steal(me: view Share, index: usize) -> bool {
     let shares = int_to_ptr<Share>(me.shares)
     for step in 1..me.count {
         let victim = (index + step) % me.count
-        let range = addr_of(shares.add(victim).peek().range)
+        let range = addr_of(shares.add(victim).place().range)
         loop {
             let old = atomic_load(range)
             let (start, end) = (old as u32, (old >> 32) as u32)
             if start >= end { break }
             let middle = start + (end - start) / 2
             if atomic_cas(range, old, (middle as u64) << 32 | start as u64).1 {
-                atomic_store(addr_of(shares.add(index).peek().range), (end as u64) << 32 | middle as u64)
+                atomic_store(addr_of(shares.add(index).place().range), (end as u64) << 32 | middle as u64)
                 return true
             }
         }
@@ -167,7 +167,7 @@ fn run_share(at: usize) -> usize {
     let index = (at - me.peek().shares) / 64
     let body = int_to_ptr<usize>(me.peek().body)
     loop {
-        while take_front(addr_of(me.peek().range), me.peek().grain) is Some((start, end)) {
+        while take_front(addr_of(me.place().range), me.peek().grain) is Some((start, end)) {
             let piece = [start, end]
             thread_ptr().add(PIECE_WORD).store(slice_ptr(piece).address())
             call_addr(body.load(), body.add(1).load())

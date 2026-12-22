@@ -200,9 +200,13 @@ impl<'a> Fcx<'a> {
                     methods.sort();
                     for m in methods {
                         let Some(sig) = self.cx.p.fns.get(&m) else { continue };
+                        let declared = self.cx.p.services[&d].methods.iter().find(|x| x.0 == self.cx.p.defs[m].name);
+                        let by_caller: Vec<Ty> = declared.map_or(vec![], |x| self.cx.p.fns[&x.1].needs.iter().map(|n| n.subst(args)).collect());
                         for n in &sig.needs {
                             let n = n.subst(&iargs);
-                            self.use_service(n, vspan, Some(m));
+                            if !by_caller.contains(&n) {
+                                self.use_service(n, vspan, Some(m));
+                            }
                         }
                     }
                 }

@@ -325,6 +325,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     }
                     return;
                 }
+                PatKind::ErrorCase { ty, pat } if self.mono(ty) == l.ty => row.tests[i].1 = pat,
                 PatKind::ErrorCase { ty, pat } if matches!(l.ty.kind(), TyKind::ErrorSet([_])) => {
                     let _ = ty;
                     row.tests[i] = (self.step(m, path, Step::Error(0)), pat);
@@ -684,6 +685,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     }
                 }
             }
+            PatKind::ErrorCase { ty, pat: s } if self.mono(ty) == l.ty => self.bind(s, p, l, moved, choices),
             PatKind::ErrorCase { pat: s, .. } => {
                 if !self.binds_nothing(s) {
                     let Test::Variant(v) = self.test_of(pat, l) else { return };

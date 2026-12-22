@@ -488,10 +488,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.through(p, l)
     }
-    pub fn is_place(&self, e: ExprId) -> bool {
+    pub fn is_place(&mut self, e: ExprId) -> bool {
         match self.kind(e) {
             ExprKind::Local(_) => true,
-            ExprKind::Field(x, _) => self.is_place(x),
+            ExprKind::Field(x, _) => self.is_place(x) || matches!(self.type_of(x).kind(), TyKind::View(_) | TyKind::MutRef(_)),
             ExprKind::Index(..) => true,
             _ => false,
         }
