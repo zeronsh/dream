@@ -138,7 +138,7 @@ pub fn check_from(program: &Program, first: usize) -> Vec<Diag> {
 struct Outcome {
     diags: Vec<Diag>,
     moves: Vec<Span>,
-    pinned: bool,
+    generator: pin::Generator,
     skipped: u64,
 }
 
@@ -169,5 +169,5 @@ fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
         c.leave_fn(v, value, false);
     }
     c.warn_unused();
-    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), pinned: c.pinned, skipped: c.skipped }
+    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes }, skipped: c.skipped }
 }

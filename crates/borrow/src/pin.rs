@@ -1,43 +1,61 @@
-use crate::check::{Checker, Shared};
+use crate::check::{Checker, Late, Shared};
+use crate::state::{Cell, Val};
 use crate::flow::Flows;
-use crate::token::{NOWHERE, Token};
-use dream_base::sym;
+use crate::token::{Death, Event, NOWHERE, Token};
+use dream_base::{Span, sym};
 use dream_thir::reads::tracked;
 use dream_thir::*;
 use std::cell::RefCell;
 
 thread_local! {
-    static OPEN: RefCell<Vec<DefId>> = const { RefCell::new(vec![]) };
+    static OPEN: RefCell<(Vec<DefId>, bool)> = const { RefCell::new((vec![], false)) };
 }
 
-pub fn generator_is_pinned(p: &Program, flows: &Flows<'_>, f: DefId) -> bool {
-    if let Some(known) = flows.pinned(f) {
+#[derive(Clone, Copy, Default)]
+pub struct Generator {
+    pub pinned: bool,
+    pub closes: bool,
+}
+
+pub fn generator(p: &Program, flows: &Flows<'_>, f: DefId) -> Generator {
+    if let Some(known) = flows.generator(f) {
         return known;
     }
-    let Some(body) = flows.bodies.body(f) else { return true };
-    if OPEN.with_borrow(|o| o.contains(&f)) {
-        return true;
+    let Some(body) = flows.bodies.body(f) else { return Generator { pinned: true, closes: true } };
+    let open = OPEN.with_borrow_mut(|(open, again)| {
+        let inside = open.contains(&f);
+        *again |= inside;
+        if !inside {
+            open.push(f);
+        }
+        inside
+    });
+    if open {
+        return Generator { pinned: true, closes: false };
     }
-    OPEN.with_borrow_mut(|o| o.push(f));
-    let (pinned, reads) = tracked(|| {
+    let (found, reads) = tracked(|| {
         flows.bodies.body(f);
-        crate::check_body(p, flows, &mut Shared::default(), f, body).pinned
+        crate::check_body(p, flows, &mut Shared::default(), f, body).generator
     });
-    let outermost = OPEN.with_borrow_mut(|o| {
-        o.pop();
-        o.is_empty()
+    let sure = OPEN.with_borrow_mut(|(open, again)| {
+        open.pop();
+        *again &= !open.is_empty();
+        !*again
     });
-    if !pinned || outermost {
-        flows.set_pinned(f, pinned, reads);
+    if sure {
+        flows.set_generator(f, found, reads);
     }
-    pinned
+    found
 }
 
 impl Checker<'_> {
     pub fn can_move_running(&self, t: Ty) -> bool {
         !t.any(&mut |x| match x.kind() {
             TyKind::Opaque(f, args) => match self.p.sig(f).generator {
-                Some(_) => generator_is_pinned(self.p, self.flows, f),
+                Some(_) => {
+                    let g = generator(self.p, self.flows, f);
+                    g.pinned || g.closes
+                }
                 None => self.flows.bodies.hidden(f).is_none_or(|h| !self.can_move_running(h.subst(args))),
             },
             TyKind::Param(..) => self.is_iterator_param(x),
@@ -50,7 +68,71 @@ impl Checker<'_> {
         let g = &sig.generics;
         matches!(g.params.get(i as usize).map(|q| q.kind), Some(GenericKind::Implicit(b)) if matches!(b.kind(), TyKind::Adt(d, _) if Some(d) == iter)) || iter.is_some() && g.bounds.iter().any(|b| b.ty == t && Some(b.trait_.def) == iter)
     }
+    fn closes_itself(&self, t: Ty) -> bool {
+        t.any(&mut |x| match x.kind() {
+            TyKind::Opaque(f, args) => match self.p.sig(f).generator {
+                Some(_) => generator(self.p, self.flows, f).closes,
+                None => self.flows.bodies.hidden(f).is_none_or(|h| self.closes_itself(h.subst(args))),
+            },
+            _ => false,
+        })
+    }
+    fn may_close(&self, t: Ty) -> bool {
+        t.any(&mut |x| self.is_iterator_param(x)) || self.closes_itself(t)
+    }
+    fn waits_to_close(&self) -> bool {
+        self.defers.iter().any(|d| match d.what {
+            Late::Run(_) => true,
+            Late::Close(l) => self.s.state.cells[l.0 as usize].started && self.closes_itself(self.b.locals[l].ty),
+        }) || !self.provides.is_empty()
+            || self.iterated.iter().any(|x| self.closes_itself(self.ty(x.iter)))
+    }
+    pub fn check_closed(&mut self, l: LocalId, span: Span) {
+        let c = self.s.state.cells[l.0 as usize];
+        let ty = self.b.locals[l].ty;
+        if !c.started || !self.reach || c.poison == 0 && c.val.is_none() || !self.may_close(ty) {
+            return;
+        }
+        if c.poison != 0 {
+            return self.report_closed(self.b.locals[l].span, c.poison, span);
+        }
+        let after = self.locals.iter().position(|x| *x == l.0).map_or(&[][..], |i| &self.locals[i + 1..]);
+        let views = c.val.all(&mut self.s.sets);
+        let later = self.s.sets.get(views).iter().copied().find(|t| matches!(self.s.tokens.all[*t as usize], Token::Loan { root, .. } if after.contains(&root)));
+        if let Some(token) = later {
+            self.events.push(Event { death: Death::ScopeEnd, span, token, callee: DefId::NONE });
+            self.report_closed(self.b.locals[l].span, self.events.len() as u32 - 1, span);
+        }
+    }
+    pub fn check_iterated(&mut self, scope: usize, span: Span) {
+        for k in (0..self.iterated.len()).rev() {
+            let x = self.iterated[k];
+            let poison = self.s.state.cells[x.cell as usize].poison;
+            if x.scope as usize == scope && self.reach && poison != 0 && self.may_close(self.ty(x.iter)) {
+                self.report_closed(self.span(x.iter), poison, span);
+            }
+        }
+    }
+    pub fn note_handed_out(&mut self, v: Val) {
+        let cell = self.b.locals.len();
+        let c = self.s.state.cells[cell];
+        let v = Val { top: v.top, deep: v.deep, ..Val::NONE };
+        let val = self.join(c.val, v);
+        self.s.state.set(cell, Cell { val, ..c });
+    }
+    pub fn check_handed_out(&mut self) {
+        if !self.reach || self.sig.is_none_or(|s| s.generator.is_none()) {
+            return;
+        }
+        let cell = self.b.locals.len();
+        let c = self.s.state.cells[cell];
+        if c.poison != 0 {
+            self.report_handed_out(c.poison);
+            self.s.state.set(cell, Cell { poison: 0, ..c });
+        }
+    }
     pub fn note_suspension(&mut self) {
+        self.closes = self.closes || self.waits_to_close();
         if self.pinned {
             return;
         }
@@ -60,7 +142,8 @@ impl Checker<'_> {
                 _ => false,
             })
         };
-        let held = self.holders.iter().any(|h| {
+        let handed_out = self.b.locals.len() as u32;
+        let held = self.holders.iter().filter(|h| **h != handed_out).any(|h| {
             let c = self.s.state.cells[*h as usize];
             c.poison == 0 && [c.place, c.val.top, c.val.deep].into_iter().any(|s| views_own_frame(self, s, *h))
         });

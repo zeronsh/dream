@@ -1,0 +1,31 @@
+fn changed_after(mut v: Vec<String>) -> Iter<str>
+    needs Alloc
+{
+    yield v[0]
+    v[0] = "other"
+    yield v[0]
+}
+fn changed_when_left(mut v: Vec<String>) -> Iter<str> {
+    defer v.clear()
+    yield v[0]
+}
+fn changed_in_a_loop(mut v: Vec<String>) -> Iter<str>
+    needs Alloc
+{
+    for i in 0..v.len {
+        yield v[i]
+        v.push("more")
+    }
+}
+fn changed_at_the_end(mut v: Vec<String>) -> Iter<str> {
+    for s in v { yield s }
+    v.clear()
+}
+fn copies_may_change(mut v: Vec<i64>) -> Iter<i64>
+    needs Alloc
+{
+    for i in 0..3 {
+        yield v[i]
+        v.push(1)
+    }
+}

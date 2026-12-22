@@ -368,6 +368,27 @@ impl<'a> Cx<'a> {
         self.option_of(self.item_type(d, args))
     }
 
+    fn check_closed(&self, holder: Ty, held: &[Ty]) {
+        for t in held {
+            let TyKind::Opaque(def, _) = t.kind() else { continue };
+            if self.lacks_handlers_of(*t) {
+                continue;
+            }
+            self.layout(*t);
+            if self.known_machine(*t).is_some_and(|m| m.closes) {
+                let what = match holder.kind() {
+                    TyKind::Closure(..) => "a callback".into(),
+                    TyKind::Adt(d, _) => format!("a `{}`", self.p.defs[d].name),
+                    TyKind::Tuple(_) => "a tuple".into(),
+                    _ => "an array".to_string(),
+                };
+                self.error("E0900", self.p.defs[def].span, format!("an iterator from `{}` has a `defer` or `provide` that ends when it is left, so it can only be looped over or kept in a variable of its own; {what} that holds one is not part of this compiler yet", self.p.path(def)));
+            }
+        }
+    }
+    fn lacks_handlers_of(&self, t: Ty) -> bool {
+        matches!(t.kind(), TyKind::Opaque(d, args) if self.lacks_handlers(d, args))
+    }
     fn compute_layout(&self, ty: Ty) -> Layout {
         let pointer = |niche| scalar(ty, Type::PTR, niche);
         match ty.kind() {
@@ -388,7 +409,10 @@ impl<'a> Cx<'a> {
                 Layout { ty, size: l.size, align: l.align, ssa: true, dead: l.dead, comps: l.comps.clone(), niche: l.niche, kind: l.kind.clone(), reads: Reads::default() }
             }
             TyKind::Never => empty(ty, true),
-            TyKind::Array(t, n) => array(ty, self.layout(t), n.as_const().unwrap_or(0) as u64),
+            TyKind::Array(t, n) => {
+                self.check_closed(ty, &[t]);
+                array(ty, self.layout(t), n.as_const().unwrap_or(0) as u64)
+            }
             TyKind::Simd(t, n) => {
                 let lanes = n.as_const().unwrap_or(1);
                 let laned = matches!(t.kind(), TyKind::Int(_) | TyKind::Float(_));
@@ -401,8 +425,12 @@ impl<'a> Cx<'a> {
                 l.niche = None;
                 l
             }
-            TyKind::Tuple(ts) => structure(ty, &ts.iter().map(|t| self.layout(*t)).collect::<Vec<_>>()),
+            TyKind::Tuple(ts) => {
+                self.check_closed(ty, ts);
+                structure(ty, &ts.iter().map(|t| self.layout(*t)).collect::<Vec<_>>())
+            }
             TyKind::Adt(d, args) => {
+                self.check_closed(ty, args);
                 let a = &self.p.adts[&d];
                 let vs: Vec<Vec<Lay>> = a.variants.iter().map(|v| v.fields.iter().map(|f| self.layout(self.mono(f.ty, args))).collect()).collect();
                 match a.is_enum {
@@ -434,6 +462,7 @@ impl<'a> Cx<'a> {
                     return if id == TEST_TABLE { structure(ty, &[]) } else { self.handler_layout(ty, args) };
                 }
                 let fields = self.closure_fields(d, id, args);
+                self.check_closed(ty, &fields);
                 structure(ty, &fields.iter().map(|t| self.layout(*t)).collect::<Vec<_>>())
             }
             TyKind::Opaque(..) => crate::machine::frame_layout(self, ty),

@@ -5,7 +5,7 @@ error[E0508]: `file` is linear, and is lost when nobody asks for the item after 
    |         ^^^^
 ...
 24 |     while (Fs.read(file, mut byte) else { 0 }) > 0 { yield byte[0] }
-   |                                                            ------- a loop that stops here never comes back, and no `defer` runs
+   |                                                            ------- a loop that stops here never comes back
    = let the caller own `file`: take it as a plain or `mut` parameter, and consume it after the loop
 
 error[E0508]: a generator cannot take over `ticket`, which is linear
@@ -30,7 +30,7 @@ error[E0508]: `task` is linear, and is lost when nobody asks for the item after 
 39 |     let task = Io.spawn(|| limit + 1)
    |         ^^^^
 40 |     yield limit
-   |           ----- a loop that stops here never comes back, and no `defer` runs
+   |           ----- a loop that stops here never comes back
    = let the caller own `task`: take it as a plain or `mut` parameter, and consume it after the loop
 
 4 errors; `dream explain E0508` tells more

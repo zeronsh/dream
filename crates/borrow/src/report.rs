@@ -196,6 +196,20 @@ impl<'a> Checker<'a> {
         let d = d.label(self.span(iter), "the loop reads it here before every iteration").note("loop over an index range instead, collect the changes and apply them after the loop, or `break` right after the change");
         self.report(d);
     }
+    pub fn report_closed(&mut self, iter: Span, poison: u32, span: Span) {
+        let ev = self.events[poison as usize];
+        let msg = match ev.death {
+            Death::ScopeEnd | Death::StatementEnd => "what this iterator borrows ends before the iterator does",
+            _ => "what this iterator borrows changes before the iterator ends",
+        };
+        let d = self.describe(Diag::error("E0502", if ev.span.is_none() { span } else { ev.span }, msg), ev, "the iterator");
+        self.report(d.label(iter, "a `defer` in it runs when it is left, and reads what it borrows").note("change it after the loop, or run the iterator to its end first"));
+    }
+    pub fn report_handed_out(&mut self, poison: u32) {
+        let ev = self.events[poison as usize];
+        let d = self.describe(Diag::error("E0502", ev.span, "this changes what an item points into that was handed out by `yield`"), ev, "the item");
+        self.report(d.note("whoever runs this iterator may still hold the item: yield an owned copy, or change nothing the items point into"));
+    }
     pub fn report_overlap(&mut self, a: &Operand, b: &Operand, call: Span) {
         let (x, y) = (self.text(a.expr).unwrap_or_else(|| "this value".into()), self.text(b.expr).unwrap_or_else(|| "this value".into()));
         let how = match b.mode {
@@ -568,7 +582,7 @@ impl<'a> Checker<'a> {
             }
             let name = self.root_text(l.0);
             let d = Diag::error("E0508", local.span, format!("`{name}` is linear, and is lost when nobody asks for the item after a `yield`"));
-            self.report(d.label(span, "a loop that stops here never comes back, and no `defer` runs").note(format!("let the caller own `{name}`: take it as a plain or `mut` parameter, and consume it after the loop")));
+            self.report(d.label(span, "a loop that stops here never comes back").note(format!("let the caller own `{name}`: take it as a plain or `mut` parameter, and consume it after the loop")));
         }
         for k in 0..self.pending.len() {
             let op = self.pending[k];
@@ -581,6 +595,11 @@ impl<'a> Checker<'a> {
         if self.sig.is_none_or(|s| s.generator.is_none()) {
             return;
         }
+        let handed_out = self.b.locals.len();
+        self.s.state.grow(handed_out + 1);
+        self.s.tokens.ensure_root(handed_out as u32);
+        self.s.state.declare(handed_out, Cell::default());
+        self.holders.push(handed_out as u32);
         for l in &self.b.params {
             let local = &self.b.locals[*l];
             if local.kind == LocalKind::Param(Mode::Move) && self.is_linear(local.ty) {

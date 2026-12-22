@@ -16,12 +16,13 @@ struct Consumer {
     pat: PatId,
     body: ExprId,
     invariants: dream_base::List<ExprId>,
+    owned: bool,
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn for_loop(&mut self, e: ExprId) {
         let ExprKind::For { id, pat, iter, source, mode, body, invariants } = self.kind(e) else { panic!("not a loop") };
-        let c = Consumer { id, pat, body, invariants };
+        let c = Consumer { id, pat, body, invariants, owned: mode != Mode::Mut };
         match source {
             IterSource::Range => self.for_range(c, iter),
             IterSource::Slice | IterSource::Array => {
@@ -248,7 +249,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let here = (self.fr, self.b.span);
                 let old = std::mem::replace(&mut self.frames[frame].env, env);
                 self.go(frame);
-                self.consume(Consumer { id, pat, body, invariants: dream_base::List::EMPTY }, p, l, true, None, cont);
+                self.consume(Consumer { id, pat, body, invariants: dream_base::List::EMPTY, owned: true }, p, l, true, None, cont);
                 self.frames[frame].env = old;
                 self.go(here.0);
                 self.b.span = here.1;
@@ -309,6 +310,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Place::Val(v) => self.new_vars(l, &v),
             p => p,
         };
+        let depth = self.scopes.len();
+        if c.owned {
+            self.close_later(p, l);
+        }
         let brk = self.b.join(0);
         self.b.loop_begin();
         let cont = self.b.join(0);
@@ -324,6 +329,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.b.loop_end();
         self.b.seal(brk);
+        self.close_scopes(depth);
     }
 
     pub fn gather(&mut self, p: Place, l: Lay, n: u32) -> Option<(Vec<Place>, Lay, dream_ir::Value)> {
@@ -350,6 +356,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let count = self.b.new_var(dream_ir::Type::I64, zero);
         let unit = self.lay(Ty::UNIT);
         let over = self.b.join(0);
+        let mut closed = None;
         if let Place::Known(k) = p {
             self.scopes.push(Scope::Loop { frame: usize::MAX, id: LoopId(0), brk: Some(over), cont: None, dst: None, lay: unit });
             let scope = self.scopes.len() - 1;
@@ -360,6 +367,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Place::Val(v) => self.new_vars(l, &v),
                 p => p,
             };
+            if let Place::Mem(a) = p
+                && self.closes(l)
+                && self.is_only_run_here(p)
+            {
+                closed = Some((l.ty, a));
+            }
             for i in 0..=n {
                 let (r, ol) = self.call_next(p, l, method);
                 let some = self.b.join(0);
@@ -380,6 +393,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(over);
         if self.b.dead() {
             return None;
+        }
+        if let Some((ty, at)) = closed {
+            self.close_iterator(ty, at);
         }
         Some(((0..n).map(|i| Place::Mem(items.add(i * stride))).collect(), el, self.b.get(count)))
     }

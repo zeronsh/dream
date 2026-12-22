@@ -1,4 +1,5 @@
 use crate::handlers::Handlers;
+use crate::pin::Generator;
 use crate::props::{self, LENDS, Props, is_scalar};
 use dream_base::{FxHashMap, Slots, Symbol, sym};
 use dream_sema::resolve::is_plain;
@@ -642,7 +643,7 @@ pub fn bits(mut m: u64) -> impl Iterator<Item = usize> {
 pub struct Flows<'p> {
     pub bodies: &'p dyn Bodies,
     of_def: Slots<Box<Flow>>,
-    pinned: Slots<(bool, Reads)>,
+    generators: Slots<(Generator, Reads)>,
     skipped: Slots<(u64, Reads)>,
     handlers: OnceLock<Handlers>,
     loses: Mutex<FxHashMap<(DefId, u32), (bool, Arc<Reads>)>>,
@@ -650,19 +651,19 @@ pub struct Flows<'p> {
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        Flows { bodies, of_def: Slots::new(n), pinned: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default() }
+        Flows { bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default() }
     }
     pub fn handlers(&self, p: &Program) -> &Handlers {
         self.handlers.get_or_init(|| Handlers::new(p))
     }
-    pub fn pinned(&self, d: DefId) -> Option<bool> {
-        self.pinned.get(d.0 as usize).map(|(pinned, reads)| {
+    pub fn generator(&self, d: DefId) -> Option<Generator> {
+        self.generators.get(d.0 as usize).map(|(found, reads)| {
             replay(reads);
-            *pinned
+            *found
         })
     }
-    pub fn set_pinned(&self, d: DefId, pinned: bool, reads: Reads) {
-        self.pinned.set(d.0 as usize, (pinned, reads));
+    pub fn set_generator(&self, d: DefId, found: Generator, reads: Reads) {
+        self.generators.set(d.0 as usize, (found, reads));
     }
     pub fn skipped(&self, d: DefId) -> Option<u64> {
         self.skipped.get(d.0 as usize).map(|(skipped, reads)| {

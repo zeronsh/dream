@@ -172,6 +172,7 @@ pub enum Action {
     Expr(ExprId),
     Release { ty: Ty, addr: Addr },
     Drop(LocalId),
+    Close { ty: Ty, addr: Addr },
 }
 
 pub enum Scope {

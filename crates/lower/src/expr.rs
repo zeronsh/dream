@@ -860,7 +860,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let deferred = body.stmts[stmts].iter().any(|s| match s.kind {
             StmtKind::Defer(_) => true,
             StmtKind::Provide { .. } => true,
-            _ => self.dropped(s).is_some(),
+            StmtKind::Let { pat, .. } => self.may_start(pat) || self.dropped(s).is_some(),
+            _ => false,
         });
         let d = if deferred { self.error_dst(l, dst) } else { dst };
         for s in &body.stmts[stmts] {
@@ -929,6 +930,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let b = self.bind_of(l);
                 self.give_back(b);
             }
+            Action::Close { ty, addr } => self.close_iterator(ty, addr),
         }
         self.frames[frame].env = e;
         self.go(fr);
@@ -970,7 +972,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.scopes.push(Scope::Defer { frame, env, action, base, exits: vec![] });
     }
 
+    fn may_start(&mut self, pat: PatId) -> bool {
+        let mut bound = vec![];
+        self.pattern_locals(pat, &mut bound);
+        bound.into_iter().any(|l| {
+            let local = &self.body().locals[l];
+            local.mutable && local.ty.has(flags::OPAQUE | flags::PARAM) && matches!(self.mono(local.ty).kind(), TyKind::Opaque(..))
+        })
+    }
     pub fn stmt(&mut self, s: &Stmt) {
+        if let StmtKind::Let { pat, .. } = s.kind
+            && self.may_start(pat)
+        {
+            self.let_stmt(s);
+            let mut bound = vec![];
+            self.pattern_locals(pat, &mut bound);
+            return self.close_bound(&bound);
+        }
+        self.let_stmt(s)
+    }
+    fn let_stmt(&mut self, s: &Stmt) {
         match s.kind {
             StmtKind::Expr(e) => {
                 self.with_scratch(e, |s| s.eval(e, None));
@@ -1150,6 +1171,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 _ => v = self.value(x),
             });
             return self.write(p.unwrap(), l, &v);
+        }
+        if self.closes(l) {
+            let v = self.eval(value, None);
+            let v = self.settle(v, l);
+            if let (Place::Mem(d), Place::Mem(s)) = (self.place(place), v) {
+                self.close_iterator(l.ty, d);
+                self.copy(d, s, l, !s.temp);
+            }
+            return;
         }
         let root = scan::root_local(self.body(), place);
         let direct = matches!(self.kind(place), ExprKind::Local(_)) && root.is_some_and(|r| !self.may_read(value, r)) && !self.has_calls(value, &mut 64);

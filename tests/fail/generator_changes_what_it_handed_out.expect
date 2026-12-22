@@ -1,0 +1,37 @@
+error[E0502]: this changes what an item points into that was handed out by `yield`
+ --> tests/fail/generator_changes_what_it_handed_out.dream:5:5
+  |
+4 |     yield v[0]
+  |           ---- the item points into `v[0]` since here
+5 |     v[0] = "other"
+  |     ^^^^^^^^^^^^^^ `v[0]` is overwritten here
+  = whoever runs this iterator may still hold the item: yield an owned copy, or change nothing the items point into
+
+error[E0502]: this changes what an item points into that was handed out by `yield`
+  --> tests/fail/generator_changes_what_it_handed_out.dream:9:11
+   |
+ 9 |     defer v.clear()
+   |           ^ `clear` may change `v[0]` here
+10 |     yield v[0]
+   |           ---- the item points into `v[0]` since here
+   = whoever runs this iterator may still hold the item: yield an owned copy, or change nothing the items point into
+
+error[E0502]: this changes what an item points into that was handed out by `yield`
+  --> tests/fail/generator_changes_what_it_handed_out.dream:17:9
+   |
+16 |         yield v[i]
+   |               ---- the item points into `v[..]` since here
+17 |         v.push("more")
+   |         ^ `push` may change `v[..]` here
+   = whoever runs this iterator may still hold the item: yield an owned copy, or change nothing the items point into
+
+error[E0502]: this changes what an item points into that was handed out by `yield`
+  --> tests/fail/generator_changes_what_it_handed_out.dream:22:5
+   |
+21 |     for s in v { yield s }
+   |              - the item points into `v` since here
+22 |     v.clear()
+   |     ^ `clear` may change `v` here
+   = whoever runs this iterator may still hold the item: yield an owned copy, or change nothing the items point into
+
+4 errors; `dream explain E0502` tells more

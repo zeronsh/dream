@@ -60,6 +60,23 @@ pub struct Scope {
     pub provides: u32,
 }
 
+#[derive(Clone, Copy)]
+pub enum Late {
+    Run(ExprId),
+    Close(LocalId),
+}
+#[derive(Clone, Copy)]
+pub struct Deferred {
+    pub what: Late,
+    pub provided: u32,
+}
+#[derive(Clone, Copy)]
+pub struct Iterated {
+    pub cell: u32,
+    pub iter: ExprId,
+    pub scope: u32,
+}
+
 pub struct Loop {
     pub id: LoopId,
     pub mark: Mark,
@@ -120,7 +137,7 @@ pub struct Checker<'a> {
     pub holders: Vec<u32>,
     pub scopes: Vec<Scope>,
     pub locals: Vec<u32>,
-    pub defers: Vec<(ExprId, u32)>,
+    pub defers: Vec<Deferred>,
     pub linears: Vec<LocalId>,
     pub provides: Vec<(Ty, LocalId)>,
     pub loops: Vec<Loop>,
@@ -137,6 +154,8 @@ pub struct Checker<'a> {
     pub callbacks: Callbacks,
     pub joining: bool,
     pub pinned: bool,
+    pub closes: bool,
+    pub iterated: Vec<Iterated>,
     pub once_params: u64,
     pub ran: Vec<Span>,
     pub skipped: u64,
@@ -192,6 +211,8 @@ impl<'a> Checker<'a> {
             callbacks: p.fns.get(&Flows::contract(p, def).0).map_or(Callbacks::InTurn, |s| s.callbacks),
             joining: false,
             pinned: false,
+            closes: false,
+            iterated: vec![],
             once_params: once_params(sig),
             ran: vec![],
             skipped: 0,
@@ -259,6 +280,9 @@ impl<'a> Checker<'a> {
         let k = self.props(local.ty);
         if k & props::SLOTS != 0 || !c.place.is_empty() || !c.val.is_none() {
             self.holders.push(l.0);
+        }
+        if local.mutable && matches!(local.kind, LocalKind::Var) && self.holds_iterator(local.ty) {
+            self.defers.push(Deferred { what: Late::Close(l), provided: self.provides.len() as u32 });
         }
         if k & props::STORES_LINEAR != 0 && self.reach {
             self.report_linear_storage(l);

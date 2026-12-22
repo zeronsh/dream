@@ -1,4 +1,4 @@
-use crate::check::{Access, Checker, Loop, Operand, Place, Reach, Scope};
+use crate::check::{Access, Checker, Deferred, Iterated, Late, Loop, Operand, Place, Reach, Scope};
 use crate::flow::{self, Viewed, contains};
 use crate::path::Path;
 use crate::place::content_of;
@@ -491,7 +491,7 @@ impl<'a> Checker<'a> {
                 self.declare(handler, Cell { val, ..Cell::default() });
                 self.provides.push((service, handler));
             }
-            StmtKind::Defer(e) => self.defers.push((e, self.provides.len() as u32)),
+            StmtKind::Defer(e) => self.defers.push(Deferred { what: Late::Run(e), provided: self.provides.len() as u32 }),
             StmtKind::Assert { cond, .. } | StmtKind::Expect(cond) => {
                 self.must_hold = true;
                 self.expr(cond);
@@ -617,8 +617,15 @@ impl<'a> Checker<'a> {
             let all = self.provides.clone();
             self.provides.truncate(provided);
             for d in (s.defers as usize..defers).rev() {
-                let (e, at) = self.defers[d];
-                self.end_provides(at, results, span);
+                let Deferred { what, provided } = self.defers[d];
+                self.end_provides(provided, results, span);
+                let e = match what {
+                    Late::Run(e) => e,
+                    Late::Close(l) => {
+                        self.check_closed(l, span);
+                        continue;
+                    }
+                };
                 let tail = self.defers.split_off(d);
                 let from = self.scratch.len();
                 self.discard(e);
@@ -663,12 +670,15 @@ impl<'a> Checker<'a> {
             }
         }
     }
-    fn leave_scopes(&mut self, down_to: usize, pending: usize, value: Val, e: ExprId, span: Span) {
+    fn leave_scopes(&mut self, down_to: usize, pending: usize, (value, e): (Val, ExprId), leaves: bool, span: Span) {
         self.hold(value, e);
         self.pending.last_mut().unwrap().linear = false;
         let floor = std::mem::replace(&mut self.floor, self.pending.len() - 1);
         for i in (down_to..self.scopes.len()).rev() {
             self.finish_scope(i, true, false, span);
+            if leaves || i > down_to {
+                self.check_iterated(i, span);
+            }
         }
         self.floor = floor;
         let after = self.pending.pop().unwrap();
@@ -753,7 +763,7 @@ impl<'a> Checker<'a> {
         let Some(i) = self.loops.iter().rposition(|l| l.id == id) else { return };
         let (scope, mark) = (self.loops[i].scope as usize, self.loops[i].mark);
         let pending = if value.is_some() { self.loops[i].given } else { self.loops[i].pending } as usize;
-        self.leave_scopes(scope, pending, value.unwrap_or(Val::NONE), e, span);
+        self.leave_scopes(scope, pending, (value.unwrap_or(Val::NONE), e), value.is_some(), span);
         if let Some(v) = value {
             self.check_break_value(v, scope, self.loops[i].scratch as usize, span);
         }
@@ -782,7 +792,7 @@ impl<'a> Checker<'a> {
     }
 
     fn for_loop(&mut self, id: LoopId, pat: PatId, iter: ExprId, source: IterSource, mode: Mode, body: ExprId) -> Val {
-        let cell = self.b.locals.len() + id.0 as usize;
+        let cell = self.b.locals.len() + 1 + id.0 as usize;
         self.s.state.grow(cell + 1);
         self.s.tokens.ensure_root(cell as u32);
         let mut item = Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: Set::EMPTY, val: Val::NONE, reach: Reach::Owned, behind: false, viewed: false, sliced: false, expr: iter };
@@ -832,6 +842,10 @@ impl<'a> Checker<'a> {
         self.s.state.declare(cell, held);
         let holders = self.holders.len();
         self.holders.push(cell as u32);
+        let closed = matches!(source, IterSource::Generator | IterSource::Next { .. }) && mode != Mode::Mut;
+        if closed {
+            self.iterated.push(Iterated { cell: cell as u32, iter, scope: self.scopes.len() as u32 });
+        }
         let given = self.pending.len();
         if owned && matches!(source, IterSource::Slice | IterSource::Array) && self.is_linear(self.ty(iter)) {
             self.hold(Val::NONE, iter);
@@ -851,6 +865,9 @@ impl<'a> Checker<'a> {
         });
         self.pending.truncate(given);
         self.holders.truncate(holders);
+        if closed {
+            self.iterated.pop();
+        }
         v
     }
     fn consume_iterator(&mut self, iter: ExprId) -> Val {
@@ -1062,7 +1079,7 @@ impl<'a> Checker<'a> {
         }
         let scope = self.runs.last().map_or(0, |r| r.scope as usize);
         let base = self.runs.last().map_or(0, |r| r.pending as usize);
-        let quiet = value.is_none() && self.once_params == 0 && self.defers.len() == self.scopes[scope].defers as usize && self.linears.len() == self.scopes[scope].linears as usize && self.provides.len() == self.scopes[scope].provides as usize && self.runs.is_empty();
+        let quiet = value.is_none() && self.iterated.is_empty() && self.sig.is_none_or(|s| s.generator.is_none()) && self.once_params == 0 && self.defers.len() == self.scopes[scope].defers as usize && self.linears.len() == self.scopes[scope].linears as usize && self.provides.len() == self.scopes[scope].provides as usize && self.runs.is_empty();
         if quiet && !self.pending[base..].iter().any(|o| o.linear) {
             return;
         }
@@ -1091,7 +1108,7 @@ impl<'a> Checker<'a> {
                 let (scope, pending, mark, text) = (r.scope as usize, r.pending as usize, r.mark, r.scratch as usize);
                 let v = self.without_copied_numbers(v, e);
                 self.check_closure_exit(v, e, failing);
-                self.leave_scopes(scope, pending, v, e, span);
+                self.leave_scopes(scope, pending, (v, e), true, span);
                 self.free_text(text, span);
                 self.check_filled_params(span);
                 self.note_filled_params();
@@ -1133,7 +1150,9 @@ impl<'a> Checker<'a> {
         self.quits_test = self.p.defs[self.def].kind == DefKind::Test;
         for i in (scope..self.scopes.len()).rev() {
             self.finish_scope(i, false, false, span);
+            self.check_iterated(i, span);
         }
+        self.check_handed_out();
         self.floor = floor;
         for k in pending..value {
             let lost = self.pending[k];
@@ -1150,10 +1169,16 @@ impl<'a> Checker<'a> {
 
     fn yields(&mut self, v: ExprId) -> Val {
         let val = if self.is_place(v) && !self.is_copy(self.ty(v)) { self.place_value(v) } else { self.expr(v) };
+        let known = self.diags.len();
         if let (Some(f), true) = (self.flow, self.reach) {
             self.check_sink(val, f.item, v, false);
         }
+        let kept = self.diags.len() == known;
         if self.reach {
+            self.check_handed_out();
+            if kept {
+                self.note_handed_out(val);
+            }
             self.note_suspension();
             self.check_held_across_yield(self.span(v));
         }

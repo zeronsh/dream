@@ -1,0 +1,14 @@
+fn items(n: i64) -> Iter<i64>
+    needs Out
+{
+    defer Out.println("left")
+    yield n
+    yield n + 1
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var p = items(1).peekable()
+    Out.println("{p.peek():?}")
+}

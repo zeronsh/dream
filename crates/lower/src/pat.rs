@@ -177,7 +177,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => {}
         }
     }
-    fn pattern_locals(&self, p: PatId, out: &mut Vec<LocalId>) {
+    pub fn pattern_locals(&self, p: PatId, out: &mut Vec<LocalId>) {
         let b = self.body();
         match b.pats[p].kind {
             PatKind::Bind { local, sub } => {

@@ -308,7 +308,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         {
             let (p, il) = self.through(ops[0].place, ops[0].lay);
             let key = crate::cx::InstKey { def, part: Part::Next, args };
-            return self.call_inst(key, &[Operand { place: p, lay: il, mode: Mode::Mut }], &[], l, dst, on_fail);
+            let p = self.settle(p, il);
+            let r = self.call_inst(key, &[Operand { place: p, lay: il, mode: Mode::Mut }], &[], l, dst, on_fail);
+            if let Place::Mem(a) = p
+                && a.temp
+                && self.closes(il)
+            {
+                self.close_iterator(il.ty, a);
+            }
+            return r;
         }
         self.unsupported(&format!("`{name}` on `{}`", self.cx.p.ty_str(targs[0])));
         self.dead_place(l)

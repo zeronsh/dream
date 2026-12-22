@@ -1,0 +1,172 @@
+fn items(name: str, n: i64) -> Iter<i64>
+    needs Out
+{
+    defer Out.print("<{name}> ")
+    for i in 0..n { yield i }
+    yield 100
+}
+
+fn wrapped(name: str) -> Iter<i64>
+    needs Out
+{
+    defer Out.print("<around> ")
+    for x in items(name, 4) {
+        defer Out.print("<step> ")
+        yield x * 10
+    }
+}
+
+fn both() -> Iter<i64>
+    needs Out
+{
+    var a = items("a", 3)
+    var b = items("b", 3)
+    while a.next() is Some(x) {
+        yield x
+        if b.next() is Some(y) { yield y + 50 }
+    }
+}
+
+struct Named { name: str }
+service Mark { fn mark(n: i64) }
+impl Mark for Named {
+    fn mark(self, n: i64)
+        needs Out
+    {
+        Out.print("{self.name}{n} ")
+    }
+}
+impl Release for Named {
+    fn release(mut self)
+        needs Out
+    {
+        Out.print("<release {self.name}> ")
+    }
+}
+fn with_a_handler() -> Iter<i64>
+    needs Out
+{
+    provide Mark = Named { name: "m" }
+    for i in 0..3 {
+        Mark.mark(i)
+        yield i
+    }
+}
+
+struct Stop {}
+fn stop(x: i64)
+    fails Stop
+{
+    if x == 1 { fail Stop {} }
+}
+fn fails_inside(name: str) -> i64
+    needs Out
+    fails Stop
+{
+    var held = items(name, 5)
+    held.next()
+    for x in items("inner", 5).zip(items("other", 5)) {
+        stop(x.0)?
+        Out.print("{x.0} ")
+    }
+    0
+}
+
+fn first_over(move it: Iter<i64>, limit: i64) -> i64 {
+    for x in move it {
+        if x > limit { return x }
+    }
+    -1
+}
+
+fn mix(x: i64) -> i64 { x * 3 % 7 }
+
+fn main()
+    needs Out
+{
+    var s = 0
+    for x in items("large body", 5) {
+        if x == 2 { break }
+        s += mix(x); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1)
+        s += mix(x); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1)
+        s += mix(x); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1)
+        s += mix(x); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1)
+        s += mix(x); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1)
+        s += mix(x); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1); s ^= mix(s + 1); s += mix(x) * mix(s) + mix(s - 1)
+    }
+    Out.println("| {s > 0}")
+    {
+        var it = items("held", 3)
+        Out.print("{it.next():?} ")
+    }
+    Out.println("|")
+    {
+        var it = items("run to its end", 1)
+        while it.next() is Some(x) { Out.print("{x} ") }
+        Out.print("then ")
+    }
+    Out.println("|")
+    {
+        var it = items("never started", 1)
+        if s < 0 { it.next() }
+    }
+    Out.println("|")
+    for i in 0..2 {
+        var it = items("turn", 3)
+        it.next()
+        if i == 1 { break }
+        Out.print("{it.next():?} ")
+    }
+    Out.println("|")
+    {
+        var it = wrapped("in")
+        Out.print("{it.next():?} {it.next():?} ")
+    }
+    Out.println("|")
+    {
+        var it = both()
+        Out.print("{it.next():?} {it.next():?} {it.next():?} ")
+    }
+    Out.println("|")
+    {
+        var it = both()
+        it.next()
+    }
+    Out.println("|")
+    {
+        var it = with_a_handler()
+        Out.print("{it.next():?} ")
+    }
+    Out.println("|")
+    {
+        var it = items("old", 3)
+        it.next()
+        it = items("new", 3)
+        Out.print("{it.next():?} ")
+    }
+    Out.println("|")
+    {
+        var it = items("matched", 9)
+        if it is [a, b] { Out.print("two {a} {b} ") } else { Out.print("more ") }
+        Out.print("{it.next():?} ")
+    }
+    Out.println("|")
+    Out.print("{items("temporary", 3).next():?} ")
+    Out.println("|")
+    for (x, y) in (0..2).iter().zip(items("second", 9)) { Out.print("{x}{y} ") }
+    Out.println("|")
+    {
+        var it = items("rest", 9)
+        it.next()
+        for x in move it {
+            if x == 3 { break }
+            Out.print("{x} ")
+        }
+        Out.print("after ")
+    }
+    Out.println("|")
+    Out.print("{first_over(items("given", 9), 4)} ")
+    Out.println("|")
+    let r = try fails_inside("outer")
+    Out.println("| {r is Err(_)}")
+}

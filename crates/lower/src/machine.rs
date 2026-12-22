@@ -4,18 +4,20 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{BitSet, FxHashMap, List};
-use dream_ir::{Block, Def, Function, Inst, Mem, Slot, Target, Term, Type, Value, visit_direct};
+use dream_ir::{BinOp, Block, Cc, Def, Function, Hint, Inst, Mem, Slot, Target, Term, Type, Value, visit_direct};
 use dream_thir::reads::{Reads, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 
 const DONE: i64 = -1;
+const LEAVING: i64 = 1 << 30;
 
 #[derive(Default)]
 pub struct Suspends {
     pub state: Option<Addr>,
     pub points: Vec<(Block, Block)>,
     pub homes: Vec<(Value, u32)>,
+    pub closes: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -30,6 +32,7 @@ pub struct Machine {
     pub f: Function,
     pub sigs: Vec<dream_ir::Sig>,
     pub reads: Reads,
+    pub closes: bool,
 }
 
 thread_local! {
@@ -142,7 +145,12 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     }
     fx.finish_machine(state_at);
     fx.b.cur = entry;
-    let state = fx.load(state_at, Type::I32);
+    let mut state = fx.load(state_at, Type::I32);
+    let closes = fx.suspends.closes;
+    if closes {
+        let mask = fx.b.iconst(Type::I32, LEAVING - 1);
+        state = fx.b.bin(BinOp::And, state, mask);
+    }
     let over = fx.b.fresh_block();
     fx.finish_machine(state_at);
     let to = |block| Target { block, args: List::EMPTY };
@@ -172,7 +180,7 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     let pairs: Vec<(Block, Block)> = tracked.chunks(2).map(|c| (c[0], c[1])).collect();
     let me = me(&f);
     let (f, size, align) = split(f, &pairs, &homes, me, size, align);
-    Some(Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), reads: Reads::default() }, f, sigs, reads: Reads::default() })
+    Some(Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), reads: Reads::default() }, f, sigs, reads: Reads::default(), closes })
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
@@ -219,6 +227,66 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.ret(&args);
         let to = self.b.fresh_block();
         self.suspends.points.push((from, to));
+        if !self.scopes[2..].iter().any(|s| matches!(s, Scope::Defer { action, .. } if !matches!(action, Action::Drop(_)))) {
+            return;
+        }
+        self.suspends.closes = true;
+        let state = self.load(self.suspends.state.unwrap(), Type::I32);
+        let bit = self.b.iconst(Type::I32, LEAVING);
+        let bit = self.b.bin(BinOp::And, state, bit);
+        let zero = self.b.iconst(Type::I32, 0);
+        let left = self.b.cmp(Cc::Ne, bit, zero);
+        let (leave, go_on) = (self.b.join(0), self.b.join(0));
+        self.b.branch(left, leave, go_on, Hint::None);
+        self.b.seal(leave);
+        self.exit(Exit::Return(1), &[]);
+        self.b.seal(go_on);
+    }
+    pub fn closes(&mut self, l: Lay) -> bool {
+        matches!(l.ty.kind(), TyKind::Opaque(..)) && {
+            self.solid(l);
+            self.cx.known_machine(l.ty).is_some_and(|m| m.closes)
+        }
+    }
+    pub fn close_iterator(&mut self, ty: Ty, at: Addr) {
+        let l = self.lay(ty);
+        let l = self.solid(l);
+        let state_at = at.add(l.fields()[0].off);
+        let state = self.load(state_at, Type::I32);
+        let zero = self.b.iconst(Type::I32, 0);
+        let running = self.b.cmp(Cc::Sgt, state, zero);
+        let (leave, over) = (self.b.join(0), self.b.join(0));
+        self.b.branch(running, leave, over, Hint::None);
+        self.b.seal(leave);
+        let bit = self.b.iconst(Type::I32, LEAVING);
+        let state = self.b.bin(BinOp::Or, state, bit);
+        self.store(state_at, state);
+        self.call_next(Place::Mem(at), l, None);
+        self.b.goto(over, &[]);
+        self.b.seal(over);
+    }
+    pub fn close_later(&mut self, p: Place, l: Lay) {
+        if let Place::Mem(addr) = p
+            && !self.b.dead()
+            && self.closes(l)
+        {
+            self.defer(Action::Close { ty: l.ty, addr });
+        }
+    }
+    pub fn close_bound(&mut self, locals: &[LocalId]) {
+        for l in locals {
+            let local = &self.body().locals[*l];
+            if local.mutable && matches!(local.kind, LocalKind::Var) {
+                let b = self.bind_of(*l);
+                self.close_later(b.place, b.lay);
+            }
+        }
+    }
+    pub fn is_only_run_here(&self, p: Place) -> bool {
+        let Place::Mem(a) = p else { return true };
+        let f = &self.frames[self.fr];
+        let owner = f.binds.iter().zip(f.body.locals.iter()).find(|(b, _)| matches!(b, Some(Bind { place: Place::Mem(x), .. }) if x.base == a.base && x.off == a.off));
+        a.temp || owner.is_some_and(|(_, l)| !l.mutable && matches!(l.kind, LocalKind::Var | LocalKind::Param(Mode::Move)))
     }
 
     pub fn build_iterator(&mut self, def: DefId, args: Tys, params: &[(Bind, Mode)], env: u32, il: Lay) -> Place {
