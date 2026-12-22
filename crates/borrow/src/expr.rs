@@ -836,6 +836,7 @@ impl<'a> Checker<'a> {
 
     fn arms(&mut self, arms: List<Arm>, pl: Place, owned: bool) -> Val {
         let m = self.s.state.mark();
+        let mut start = m;
         let before = self.reach;
         let mut out = Val::NONE;
         let mut merged = None;
@@ -847,8 +848,10 @@ impl<'a> Checker<'a> {
                 let siblings = self.siblings;
                 self.hold_place(pl, Mode::Read, pl.expr);
                 self.siblings = self.pending.len();
+                let bound = self.scopes.last().unwrap().locals as usize..self.locals.len();
                 self.expr(arm.guard);
                 self.siblings = siblings;
+                self.check_guard_kept(bound);
                 let matched = self.pending.pop().unwrap();
                 self.check_operand(&matched);
                 fell = self.reach.then(|| self.s.state.capture(m));
@@ -859,10 +862,13 @@ impl<'a> Checker<'a> {
             let op = self.pending.pop().unwrap();
             self.check_operand(&op);
             out = self.join(out, v);
-            let d = self.leave_branch(m, before);
+            let d = self.reach.then(|| self.s.state.capture(m));
+            self.s.state.undo(start);
+            self.reach = before;
             merged = self.s.state.merge(merged, d, &mut self.s.sets);
             if let Some(f) = fell {
                 self.s.state.widen(f, &mut self.s.sets);
+                start = self.s.state.here(m);
             }
         }
         self.s.state.undo(m);
@@ -872,6 +878,14 @@ impl<'a> Checker<'a> {
         }
         self.s.state.unmark();
         out
+    }
+    fn check_guard_kept(&mut self, bound: std::ops::Range<usize>) {
+        for k in bound {
+            let root = self.locals[k];
+            if self.reach && self.is_body_local(root) && let Some(g) = self.s.sets.get(self.s.state.cells[root as usize].gone).first() {
+                self.report_moved_by_guard(LocalId(root), self.s.tokens.gone[*g as usize]);
+            }
+        }
     }
     fn recover(&mut self, value: ExprId, ok: Val, err: Val, arms: List<Arm>) -> Val {
         self.hold(ok, value);

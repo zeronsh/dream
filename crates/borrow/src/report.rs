@@ -449,6 +449,10 @@ impl<'a> Checker<'a> {
         let d = self.label_regions(d, foreign);
         self.report(d.note("an `Alloc` can only grow or free what it handed out: create the handler's value next to its `provide`, under the same `Alloc`"));
     }
+    pub fn report_moved_by_guard(&mut self, l: LocalId, g: Gone) {
+        let name = self.root_text(l.0);
+        self.report(Diag::error("E0500", g.span, format!("`{name}` is moved by a guard, but the next arms still need it when the guard is false")).label(self.b.locals[l].span, "bound by the pattern here").note(format!("only look at `{name}` in the guard, and move it in the body of the arm")));
+    }
     pub fn report_dropped(&mut self, e: ExprId) {
         let t = self.p.ty_str(self.ty(e));
         self.report(Diag::error("E0509", self.span(e), format!("this `{t}` is linear and must not be dropped")).note("bind it and consume it: pass it on with `move`, or take it apart with a pattern"));
