@@ -42,7 +42,7 @@ pub fn finish(body: &mut Body) -> (Summary, Cost) {
     if summary.diverges && has_loops && !endless && !summary.io && summary.writes == Touch::Nothing && all_loops_end(&body.f) {
         summary = summarize(body, &cfg, &ptrs, false, &own);
     }
-    summary.harmless &= !endless && (!has_loops || soon_over(&body.f));
+    summary.harmless = summary.harmless && !endless && (!has_loops || soon_over(&body.f));
     let mut cost = measure(&body.f);
     cost.recursive = calls_unfinished(body);
     if cost.size <= MAX_INLINE_SIZE {
