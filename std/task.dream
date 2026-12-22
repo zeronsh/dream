@@ -3,7 +3,7 @@ use std.intrinsics.{
     stack_need, switch_stack, syscall, thread_ptr
 }
 use std.os.IoError
-use std.ring.{FOREVER, POLL, Request, Ring}
+use std.ring.{FOREVER, POLL, Request, Ring, SEND}
 use std.rt.{c_str, env_block, map_memory, unmap_memory}
 use std.sync.Confined
 use std.time.{Duration, Instant, seconds}
@@ -788,6 +788,7 @@ pub fn perform(request: Request) -> isize {
     }
     if l.change(|mut s| s.has_run_for_long()) {
         push_back(addr_of(l.place().ready), current())
+        l.change(|mut s| s.streak = LONGEST_STREAK)
         suspend()
     }
     result
@@ -1625,4 +1626,30 @@ test "a scope reports the failure of its body, not the cancellation it causes" {
         _ => seen = 2
     }
     expect seen == 2
+}
+
+test "operations that never wait take one turn for each of a task that gives way" {
+    provide Io = TaskIo.with_fake_time()
+    Io.start()
+    let l = active_loop()
+    l.change(|mut s| s.prefers_epoll = true)
+    l.change(|mut s| s.start_driver())
+    let no_socket = l.peek().epoll as i32 - 1
+    let ended = Channel<bool>.new(1)
+    let (operations, _) = Io.both(
+        || {
+            var n = 0
+            while ended.len() == 0 {
+                expect perform(Request { code: SEND, fd: no_socket }) == -88
+                n += 1
+            }
+            n
+        },
+        || {
+            for _ in 0..20 { Io.yield()? }
+            ended.send(true)?
+        }
+    )?
+    expect operations >= 19
+    expect operations <= 21
 }
