@@ -20,3 +20,34 @@ b1:
 b2(v5: i64):
   ret v5
 }
+
+func @arms_compute_the_same_address(v0: ptr, v1: ptr, v2: i64, v3: i64, v4: i64) -> i64 export {
+b0:
+  v5 = iconst.b1 1
+  v6 = iconst.b1 0
+  v7 = cmp.slt v2, v3
+  v8 = add v4, v2
+  v9 = addr v0 + v8 * 8 + 16
+  v10 = select v7, v2, v3
+  jump b1(v10, v9, v7)
+b1(v11: i64, v12: ptr, v13: b1):
+  store v11, v12 + 0 align 8
+  v14 = zext.i64 v13
+  ret v14
+}
+
+func @arms_that_differ_stay(v0: i64, v1: i64, v2: i64) -> i64 export {
+b0:
+  v3 = cmp.slt v0, v1
+  br v3, b1, b2
+b1:
+  v4 = mul v0, v2
+  v5 = add v4, v1
+  jump b3(v5)
+b2:
+  v6 = mul v1, v2
+  v7 = add v6, v1
+  jump b3(v7)
+b3(v8: i64):
+  ret v8
+}

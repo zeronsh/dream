@@ -3,7 +3,7 @@ use crate::fold;
 use crate::pm::{Body, Change, ModCx, Pass};
 use crate::simplify::is_leaf;
 use crate::ssa;
-use dream_base::{BitSet, FxHashMap, List};
+use dream_base::{BitSet, FxHashMap, FxHashSet, List};
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
 
@@ -532,10 +532,64 @@ fn speculation_cost(f: &Function, b: Block) -> Option<u32> {
 const MAX_SPECULATED: u32 = 3;
 const MAX_SELECTS: usize = 2;
 
+fn hoist_common(f: &mut Function, cfg: &Cfg) -> bool {
+    let mut repl: FxHashMap<Value, Value> = FxHashMap::default();
+    for &b in &cfg.rpo {
+        let Term::Br { then, els, .. } = f.blocks[b].term else { continue };
+        let (x, y) = (then.block, els.block);
+        if x == y || cfg.preds[x].len() != 1 || cfg.preds[y].len() != 1 || !f.blocks[x].params.is_empty() || !f.blocks[y].params.is_empty() {
+            continue;
+        }
+        let movable = |f: &Function, i: InstId| f.insts[i].op.is_pure() && !f.insts[i].op.may_ub() && f.insts[i].count == 1;
+        let mut inside: FxHashSet<Value> = f.blocks[x].insts.iter().flat_map(|i| f.insts[*i].results()).collect();
+        let mut moved = vec![];
+        let mut twins = vec![];
+        let candidates: Vec<InstId> = f.blocks[y].insts.iter().copied().filter(|i| movable(f, *i)).collect();
+        if candidates.is_empty() {
+            continue;
+        }
+        for k in 0..f.blocks[x].insts.len() {
+            let i = f.blocks[x].insts[k];
+            let mut free = movable(f, i);
+            f.operands(&f.insts[i].op, |v| free &= !inside.contains(&v));
+            if !free {
+                continue;
+            }
+            let twin = candidates.iter().copied().find(|j| {
+                let mut op = f.insts[*j].op;
+                visit_direct(&mut op, |v| *v = repl.get(v).copied().unwrap_or(*v)).is_none() && op == f.insts[i].op && f.ty(f.insts[*j].first) == f.ty(f.insts[i].first)
+            });
+            if let Some(j) = twin {
+                inside.remove(&f.insts[i].first);
+                repl.insert(f.insts[j].first, f.insts[i].first);
+                moved.push(i);
+                twins.push(j);
+            }
+        }
+        if !moved.is_empty() {
+            f.blocks[x].insts.retain(|i| !moved.contains(i));
+            f.blocks[y].insts.retain(|i| !twins.contains(i));
+            f.blocks[b].insts.extend(moved);
+        }
+    }
+    if repl.is_empty() {
+        return false;
+    }
+    let find = |v: Value| repl.get(&v).copied().unwrap_or(v);
+    for &b in &cfg.rpo {
+        for k in 0..f.blocks[b].insts.len() {
+            let i = f.blocks[b].insts[k];
+            f.map_operands(i, find);
+        }
+        f.map_term_operands(b, find);
+    }
+    true
+}
+
 fn if_convert(body: &mut Body) -> Change {
     let cfg = body.cfg();
     let f = &mut body.f;
-    let mut changed = false;
+    let mut changed = hoist_common(f, &cfg);
     let mut consumed = BitSet::new(f.blocks.len());
     for &b in cfg.rpo.iter().rev() {
         if consumed.contains(b.0 as usize) {
@@ -564,14 +618,18 @@ fn if_convert(body: &mut Body) -> Change {
             if x.block == b || f.blocks[x.block].params.len() != x.args.len() {
                 break;
             }
-            let differing: Vec<usize> = (0..x.args.len()).filter(|k| f.vals[x.args][*k] != f.vals[y.args][*k]).collect();
+            let is_condition = |f: &Function, k: usize| {
+                let (p, q) = (f.vals[x.args][k], f.vals[y.args][k]);
+                f.ty(p) == Type::B1 && f.as_iconst(p) == Some(1) && f.as_iconst(q) == Some(0)
+            };
+            let (conditions, differing): (Vec<usize>, Vec<usize>) = (0..x.args.len()).filter(|k| f.vals[x.args][*k] != f.vals[y.args][*k]).partition(|k| is_condition(f, *k));
             let float = differing.iter().any(|k| !f.ty(f.vals[x.args][*k]).is_gpr());
             let allowed = if hint != Hint::None {
                 cost == 0 && differing.len() <= 1
             } else {
                 cost <= MAX_SPECULATED && differing.len() <= MAX_SELECTS && cost + differing.len() as u32 <= MAX_SPECULATED + 1
             };
-            if !allowed && !(cost == 0 && differing.is_empty()) || float && differing.len() + cost as usize > 1 {
+            if !allowed && !(cost == 0 && differing.is_empty() && conditions.is_empty()) || float && differing.len() + cost as usize > 1 {
                 break;
             }
             for a in &arms {
@@ -581,6 +639,7 @@ fn if_convert(body: &mut Body) -> Change {
                 consumed.insert(a.0 as usize);
             }
             let mut args = f.vals[x.args].to_vec();
+            conditions.iter().for_each(|k| args[*k] = cond);
             for k in differing {
                 let (p, q) = (f.vals[x.args][k], f.vals[y.args][k]);
                 let i = f.make_inst(Inst::Select(cond, p, q), &[f.ty(p)], f.blocks[b].term_span);
