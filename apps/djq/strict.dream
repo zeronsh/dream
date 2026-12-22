@@ -1,3 +1,4 @@
+use events.{Events, Trouble}
 use number.parse_number
 use std.mem.take
 use value.{ABSENT, FALSE, Heap, NULL, TRUE, is_array, is_object, is_text}
@@ -25,11 +26,23 @@ pub struct Strict {
     token: Vec<u8> = []
     stack: Vec<u64> = []
     next: u64 = 0xfffa_0000_0000_0003
-    started: bool = false
+    bom: usize = 0
+    is_lost: bool = false
     at: usize = 0
+    streams: bool = false
+    events: Events = Events {}
+    has_marks: bool = false
+    saw_mark: bool = false
+    after_blank: bool = true
 }
 
+const MARK: u8 = 0x1e
+const BOM: [u8] = [0xef, 0xbb, 0xbf]
+
 enum Wrong {
+    Streaming(Trouble)
+    Truncated
+    TruncatedNumber
     ExpectedSeparatorBetweenValues
     ExceedsDepthLimitForParsing
     ExpectedStringKeyBeforeColon
@@ -53,6 +66,9 @@ enum Wrong {
 impl Wrong {
     fn message(self) -> str {
         match self {
+            Streaming(t) => t.message()
+            Truncated => "Truncated value"
+            TruncatedNumber => "Potentially truncated top-level numeric value"
             ExpectedSeparatorBetweenValues => "Expected separator between values"
             ExceedsDepthLimitForParsing => "Exceeds depth limit for parsing"
             ExpectedStringKeyBeforeColon => "Expected string key before ':'"
@@ -86,6 +102,7 @@ impl Strict {
     fn value(mut self, v: u64)
         fails Wrong
     {
+        if self.streams { return self.events.value(v) catch { e => fail Streaming(e) } }
         if self.next != ABSENT { fail ExpectedSeparatorBetweenValues }
         self.next = v
     }
@@ -114,6 +131,7 @@ impl Strict {
         needs Alloc
         fails Wrong
     {
+        if self.streams { return self.events.structure(mut h, b) catch { e => fail Streaming(e) } }
         match b {
             b'[' | b'\{' => {
                 if self.stack.len >= DEEPEST { fail ExceedsDepthLimitForParsing }
@@ -181,7 +199,13 @@ impl Strict {
         self.value(v)?
     }
 
-    fn done(mut self) -> u64 {
+    fn done(mut self, mut h: Heap) -> u64
+        needs Alloc
+    {
+        if self.streams {
+            self.events.settle(mut h)
+            return self.events.waiting()
+        }
         if self.stack.is_empty {
             let v = self.next
             self.next = ABSENT
@@ -200,13 +224,18 @@ impl Strict {
             self.line += 1
             self.column = 0
         }
+        if self.has_marks {
+            if !self.saw_mark && b != MARK { return ABSENT }
+            if b == MARK { return self.marked(mut h)? }
+            self.after_blank = is_blank(b)
+        }
         match self.state {
             Normal => {
                 match b {
                     b' ' | b'\n' | b'\t' | b'\r' => self.finish_token(mut h)?
                     b'[' | b']' | b'\{' | b'\}' | b':' | b',' => {
                         self.finish_token(mut h)?
-                        let first = self.done()
+                        let first = self.done(mut h)
                         if first != ABSENT && b != b':' && b != b',' && b != b']' && b != b'\}' {
                             self.structure(mut h, b)?
                             return first
@@ -222,7 +251,7 @@ impl Strict {
                         return ABSENT
                     }
                 }
-                self.done()
+                self.done(mut h)
             }
             Inside => {
                 if b == b'"' {
@@ -232,7 +261,7 @@ impl Strict {
                     decode_text(t, mut h.text)?
                     let v = h.text_value(from)
                     self.value(v)?
-                    return self.done()
+                    return self.done(mut h)
                 }
                 self.token.push(b)
                 if b == b'\\' { self.state = Escaped }
@@ -246,6 +275,35 @@ impl Strict {
         }
     }
 
+    fn is_partial_number(self, mut h: Heap) -> bool
+        needs Alloc
+    {
+        if !(self.state is Normal) || self.token.is_empty || !self.stack.is_empty || self.events.is_open() || self.after_blank { return false }
+        self.token.iter().all(|b| b.is_digit() || b == b'-' || b == b'+' || b == b'.' || b == b'e' || b == b'E') && parse_number(mut h, self.token) is Some(_)
+    }
+
+    fn marked(mut self, mut h: Heap) -> u64
+        needs Alloc
+        fails Wrong
+    {
+        let is_open = !(self.state is Normal) || !self.token.is_empty || !self.stack.is_empty || self.events.is_open()
+        let is_bad = self.saw_mark && is_open && !self.after_blank
+        let is_number = self.is_partial_number(mut h)
+        self.restart()
+        self.saw_mark = true
+        if is_bad { fail if is_number { TruncatedNumber } else { Truncated } }
+        ABSENT
+    }
+
+    pub fn restart(mut self) {
+        self.state = Normal
+        self.token.clear()
+        self.stack.clear()
+        self.next = ABSENT
+        self.events = Events {}
+        self.after_blank = true
+    }
+
     fn report(self, message: str, at_end: bool) -> String
         needs Alloc
     {
@@ -255,24 +313,61 @@ impl Strict {
     pub fn next(mut self, mut h: Heap, text: [u8], at_end: bool) -> Step
         needs Alloc
     {
-        if !self.started {
-            if text.len - self.at < 3 && !at_end { return More }
-            if text[self.at..].starts_with([0xef, 0xbb, 0xbf]) { self.at += 3 }
-            self.started = true
+        while self.bom < 3 {
+            if self.at == text.len {
+                if !at_end { return More }
+                if self.has_marks { break }
+                return End
+            }
+            if self.bom == 0 && text[self.at] != 0xef { break }
+            if text[self.at] != BOM[self.bom] {
+                self.bom = 3
+                self.is_lost = true
+                return Bad("Malformed BOM")
+            }
+            self.bom += 1
+            self.at += 1
+        }
+        self.bom = 3
+        if self.streams {
+            let v = self.events.waiting()
+            if v != ABSENT { return Got(v) }
         }
         while self.at < text.len {
             let b = text[self.at]
             self.at += 1
-            let v = self.feed(mut h, b) catch { e => return Bad(self.report(e.message(), false)) }
+            let v = self.feed(mut h, b) catch {
+                e => {
+                    var message = self.report(e.message(), false)
+                    if self.has_marks {
+                        if b != MARK { message.push_str(" (need RS to resync)") }
+                        self.restart()
+                    }
+                    return Bad(move message)
+                }
+            }
             if v != ABSENT { return Got(v) }
         }
         if !at_end { return More }
-        if !(self.state is Normal) { return Bad(self.report("Unfinished string", true)) }
-        self.finish_token(mut h) catch { e => return Bad(self.report(e.message(), true)) }
-        let v = self.done()
+        if self.has_marks && !self.saw_mark {
+            self.saw_mark = true
+            return Bad(self.report("Unfinished abandoned text", true))
+        }
+        if !(self.state is Normal) { return self.ended("Unfinished string") }
+        if self.has_marks && !self.streams && self.is_partial_number(mut h) { return self.ended(Wrong.TruncatedNumber.message()) }
+        self.finish_token(mut h) catch { e => return self.ended(e.message()) }
+        let v = self.done(mut h)
         if v != ABSENT { return Got(v) }
-        if !self.stack.is_empty { return Bad(self.report("Unfinished JSON term", true)) }
+        if !self.stack.is_empty || self.events.is_open() { return self.ended("Unfinished JSON term") }
         End
+    }
+
+    fn ended(mut self, message: str) -> Step
+        needs Alloc
+    {
+        let text = self.report(message, true)
+        if self.has_marks { self.restart() }
+        Bad(move text)
     }
 }
 

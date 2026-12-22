@@ -55,6 +55,12 @@ pub struct Machine {
 }
 
 impl Machine {
+    pub fn prepare(mut self, mut h: Heap)
+        needs Alloc
+    {
+        self.searcher.prepare(mut h)
+    }
+
     @inline
     fn get(self, x: u32) -> u64 { self.stack[self.fp + (x & ~TAKE) as usize] }
     @inline
@@ -217,7 +223,7 @@ impl Machine {
         h.array_of(keys)
     }
 
-    fn formatted(mut self, mut h: Heap, v: u64, format: u32) -> u64
+    fn formatted(self, mut h: Heap, v: u64, format: u32) -> u64
         needs Alloc
         fails Raised
     {
@@ -415,6 +421,10 @@ impl Machine {
                     let key = shared(slice_key(mut h, self.get(from), self.get(until)))
                     self.set(to, self.step(mut h, self.get(path), self.get(of), key)?)
                 }
+                Fresh { to, path, cur, v } => {
+                    let same = is_identical(self.get(cur), self.get(v)) && !is_number(self.get(v))
+                    self.set(to, if same { self.get(path) } else { ABSENT })
+                }
                 Same { to, path, cur, v } => self.set(to, if is_identical(self.get(cur), self.get(v)) { self.get(path) } else { ABSENT })
                 Path { to, path, v } => {
                     if self.get(path) == ABSENT {
@@ -516,14 +526,14 @@ impl Machine {
                         Halt => return Halted(0)
                         HaltWith => {
                             if !is_number(x) {
-                                let message: String = "{shown(h, x)} halt_error/1: number required"
+                                let message: String = "{shown(h, v)} halt_error/1: number required"
                                 fail wrong(mut h, message)
                             }
                             host.halt_text(h, v)
                             return Halted(h.to_f64(x) as i32)
                         }
                         Input => self.set(to, host.next_value(mut h)?)
-                        _ => self.set(to, host.serve(mut h, f, v, x))
+                        _ => self.set(to, host.serve(mut h, f, v, x)?)
                     }
                 }
                 Range { at, from, until } => {

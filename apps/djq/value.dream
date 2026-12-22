@@ -610,6 +610,7 @@ impl Heap {
         }
         if depth > DEEPEST { fail TooDeep }
         if tag(a) != tag(b) || !is_container(a) || self.len(a) != self.len(b) { return false }
+        if shared(a) == shared(b) { return true }
         for i in 0..self.len(a) {
             if is_array(a) {
                 if !self.equal(self.items(a)[i], self.items(b)[i], depth + 1)? { return false }

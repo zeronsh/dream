@@ -1,0 +1,193 @@
+use value.{Heap, NULL, count, is_text}
+
+enum Mark {
+    Nothing
+    List
+    Record
+    Comma
+    Colon
+    Value
+}
+
+enum Key {
+    Place(usize)
+    Name(Vec<u8>)
+    Unnamed
+}
+
+pub struct Events {
+    path: Vec<Key> = []
+    last: Mark = Nothing
+    next: u64 = 0xfffa_0000_0000_0003
+    queue: Vec<u64> = []
+    sent: usize = 0
+}
+
+pub enum Trouble {
+    Separator
+    ASeparator
+    Depth
+    KeyBeforeColon
+    ColonOutside
+    KeyMustBeText
+    ValueBeforeComma
+    KeyValuePairs
+    MissingValue
+    ListAtTop
+    ListInRecord
+    AnotherElement
+    RecordAtTop
+    RecordInList
+    AnotherPair
+    ListForKey
+    RecordForKey
+    ListAfterComma
+    RecordAfterComma
+}
+
+impl Trouble {
+    pub fn message(self) -> str {
+        match self {
+            Separator => "Expected separator between values"
+            ASeparator => "Expected a separator between values"
+            Depth => "Exceeds depth limit for parsing"
+            KeyBeforeColon => "Expected string key before ':'"
+            ColonOutside => "':' not as part of an object"
+            KeyMustBeText => "Object keys must be strings"
+            ValueBeforeComma => "Expected value before ','"
+            KeyValuePairs => "Objects must consist of key:value pairs"
+            MissingValue => "Missing value in key:value pair"
+            ListAtTop => "Unmatched ']' at the top-level"
+            ListInRecord => "Unmatched ']' in the middle of an object"
+            AnotherElement => "Expected another array element"
+            RecordAtTop => "Unmatched '\}' at the top-level"
+            RecordInList => "Unmatched '\}' in the middle of an array"
+            AnotherPair => "Expected another key:value pair"
+            ListForKey => "Expected string key after '\{', not '['"
+            RecordForKey => "Expected string key after '\{', not '\{'"
+            ListAfterComma => "Expected string key after ',' in object, not '['"
+            RecordAfterComma => "Expected string key after ',' in object, not '\{'"
+        }
+    }
+}
+
+const ABSENT: u64 = 0xfffa_0000_0000_0003
+const DEEPEST: usize = 10000
+
+impl Events {
+    pub fn is_open(self) -> bool { !self.path.is_empty }
+
+    pub fn path_value(self, mut h: Heap) -> u64
+        needs Alloc
+    {
+        var out = h.new_array(self.path.len)
+        for k in self.path {
+            let v = match k {
+                Place(i) => count(i)
+                Name(text) => h.new_text(text)
+                Unnamed => NULL
+            }
+            out = h.push(out, v)
+        }
+        out
+    }
+
+    fn send(mut self, mut h: Heap, v: u64)
+        needs Alloc
+    {
+        let path = self.path_value(mut h)
+        self.queue.push(if v == ABSENT { h.array_of([path]) } else { h.array_of([path, v]) })
+        self.next = ABSENT
+    }
+
+    pub fn has_waiting(self) -> bool { self.sent < self.queue.len }
+
+    pub fn waiting(mut self) -> u64 {
+        if self.sent < self.queue.len {
+            self.sent += 1
+            return self.queue[self.sent - 1]
+        }
+        self.queue.clear()
+        self.sent = 0
+        ABSENT
+    }
+
+    pub fn value(mut self, v: u64)
+        fails Trouble
+    {
+        if self.next != ABSENT || self.is_open() && self.last is Value { fail Separator }
+        self.next = v
+        self.last = Value
+    }
+
+    pub fn settle(mut self, mut h: Heap)
+        needs Alloc
+    {
+        if self.path.is_empty && self.next != ABSENT { self.send(mut h, self.next) }
+    }
+
+    fn top_is_list(self) -> bool { self.path.last() is Some(Place(_)) }
+
+    pub fn structure(mut self, mut h: Heap, b: u8)
+        needs Alloc
+        fails Trouble
+    {
+        match b {
+            b'[' | b'\{' => {
+                if self.next != ABSENT || self.is_open() && self.last is Value { fail ASeparator }
+                if self.path.last() is Some(Unnamed) {
+                    if self.last is Comma { fail if b == b'[' { ListAfterComma } else { RecordAfterComma } }
+                    fail if b == b'[' { ListForKey } else { RecordForKey }
+                }
+                if self.path.len >= DEEPEST { fail Depth }
+                self.path.push(if b == b'[' { Place(0) } else { Unnamed })
+                self.last = if b == b'[' { List } else { Record }
+            }
+            b':' => {
+                if self.path.is_empty || self.top_is_list() { fail ColonOutside }
+                if self.next == ABSENT { fail KeyBeforeColon }
+                if !is_text(self.next) { fail KeyMustBeText }
+                self.path.pop()
+                self.path.push(Name(h.bytes(self.next).to_vec()))
+                self.next = ABSENT
+                self.last = Colon
+            }
+            b',' => {
+                if self.path.is_empty || !(self.last is Value) { fail ValueBeforeComma }
+                if self.path.last() is Some(Unnamed) { fail KeyValuePairs }
+                if self.next != ABSENT { self.send(mut h, self.next) }
+                let key = self.path.pop()
+                self.path.push(if key is Some(Place(i)) { Place(i + 1) } else { Unnamed })
+                self.last = Comma
+            }
+            b']' => {
+                if self.path.is_empty { fail ListAtTop }
+                if self.last is Comma { fail AnotherElement }
+                if !self.top_is_list() { fail ListInRecord }
+                self.close(mut h, self.last is List, b)
+            }
+            _ => {
+                if self.path.is_empty { fail RecordAtTop }
+                if self.last is Comma { fail AnotherPair }
+                if self.top_is_list() { fail RecordInList }
+                if self.last is Colon { fail MissingValue }
+                if self.path.last() is Some(Unnamed) && !(self.last is Record) { fail KeyValuePairs }
+                self.close(mut h, self.last is Record, b)
+            }
+        }
+    }
+
+    fn close(mut self, mut h: Heap, is_empty: bool, b: u8)
+        needs Alloc
+    {
+        if is_empty {
+            self.path.pop()
+            self.send(mut h, if b == b']' { h.new_array(0) } else { h.new_object(0) })
+        } else {
+            if self.next != ABSENT { self.send(mut h, self.next) }
+            self.send(mut h, ABSENT)
+            self.path.pop()
+        }
+        self.last = Value
+    }
+}

@@ -283,7 +283,7 @@ fn whole_seconds(mut h: Heap, x: f64) -> i64
     fails Raised
 {
     if !(x.abs() < 67767976233532799.0) { fail wrong(mut h, BAD_SECONDS) }
-    x.floor() as i64
+    x.trunc() as i64
 }
 
 fn listed(mut h: Heap, t: Clocked, part: f64) -> u64
@@ -310,7 +310,7 @@ fn from_list(mut h: Heap, v: u64, message: str) -> Clocked
     needs Alloc
     fails Raised
 {
-    var parts = [0i64; 6]
+    var parts = [1900i64, 0, 0, 0, 0, 0]
     for i in 0..min(h.len(v), 8) {
         let x = h.items(v)[i]
         if !is_number(x) || h.to_f64(x) != h.to_f64(x) { fail wrong(mut h, message) }
@@ -743,7 +743,7 @@ pub fn parse_time(mut h: Heap, v: u64, format: u64) -> u64
     if !is_text(v) || !is_text(format) { fail wrong(mut h, "strptime/1 requires string inputs and arguments") }
     let pattern: Vec<u8> = h.bytes(format).to_vec()
     var p = Parse { text: h.bytes(v).to_vec(), t: Clocked { weekday: 8, yearday: 367 } }
-    let is_good = try p.run(pattern) is Ok(_) && p.at == p.text.len
+    let is_good = try p.run(pattern) is Ok(_) && (p.at == p.text.len || p.text[p.at].is_space())
     if !is_good {
         let message: String = "date \"{str.from_utf8(p.text) else { "" }}\" does not match format \"{str.from_utf8(pattern) else { "" }}\""
         fail wrong(mut h, message)

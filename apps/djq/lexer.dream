@@ -136,6 +136,7 @@ impl Debug for Tok { fn debug(self, mut out: Fmt) { out.write(self.name()) } }
 
 struct Lexer {
     at: usize = 0
+    last: usize = 0
     tokens: Vec<Token> = []
     open: Vec<u8> = []
 }
@@ -249,7 +250,9 @@ impl Lexer {
         let c = b[i]
         if self.open.last() is Some(b'"') { return self.text(b) }
         match c {
-            b' ' | b'\t' | b'\r' | b'\n' => self.at += 1
+            b' ' | b'\t' | b'\r' | b'\n' => {
+                while self.at < b.len && (b[self.at] == b' ' || b[self.at] >= 9 && b[self.at] <= 13 && b[self.at] != 11 && b[self.at] != 12) { self.at += 1 }
+            }
             b'#' => self.comment(b)
             b'"' => {
                 self.open.push(b'"')
@@ -295,9 +298,16 @@ pub fn tokens(b: [u8]) -> Vec<Token>
     needs Alloc
 {
     var lexer = Lexer {}
-    while lexer.at < b.len { lexer.step(b) }
-    let last = if b.len == 0 { 0 } else { b.len - 1 }
-    lexer.at = last
+    while lexer.at < b.len {
+        lexer.last = lexer.at
+        let is_comment = b[lexer.at] == b'#' && !(lexer.open.last() is Some(b'"'))
+        lexer.step(b)
+        if is_comment {
+            if lexer.at < b.len && b[lexer.at] == b'\n' { lexer.at += 1 }
+            lexer.last = max(lexer.at, 1) - 1
+        }
+    }
+    lexer.at = lexer.last
     lexer.push(End, b.len)
     let Lexer { tokens, .. } = move lexer
     tokens

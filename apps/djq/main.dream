@@ -1,11 +1,12 @@
 use code.Code
 use compile.compile
-use host.{Host, Settings, reason}
+use host.{Host, Settings}
 use machine.Machine
+use modules.{Loader, folder_of, is_file, read_values, reason}
 use natives.to_json
 use prelude.PRELUDE
 use resolve.Program
-use strict.Strict
+use strict.{Strict, repaired}
 use syntax.{NONE, Place, parse}
 use value.{ABSENT, Heap, NULL, is_text, truthy}
 
@@ -19,11 +20,55 @@ struct Options {
     positional: Vec<u64> = []
     named: Vec<(u64, u64)> = []
     folders: Vec<String> = []
+    has_color_choice: bool = false
+    is_plain: bool = false
 }
 
 struct Usage {
     message: String
+    has_hint: bool = true
 }
+
+const VERSION: str = "djq 0.1.0, the language of jq 1.8.2"
+
+const HELP: str = r"djq answers questions about JSON in the language of jq 1.8.2.
+
+usage: djq [options] FILTER [FILE...]
+       djq [options] --args FILTER [TEXT...]
+       djq [options] --jsonargs FILTER [JSON...]
+
+input
+  -n, --null-input            run once with null, inputs are read with `input`
+  -R, --raw-input             every line is a string
+  -s, --slurp                 all inputs together are one array
+      --stream                inputs become events of paths and leaves
+      --stream-errors         as --stream, and broken input is an event too
+      --seq                   records are separated as in RFC 7464
+
+output
+  -c, --compact-output        one line for each result
+  -r, --raw-output            strings without quotes
+  -j, --join-output           as -r, without line breaks
+      --raw-output0           as -r, with NUL after each result
+  -a, --ascii-output          only ASCII, the rest is escaped
+  -S, --sort-keys             keys of objects in order
+  -C, --color-output          with colors, JQ_COLORS sets them
+  -M, --monochrome-output     without colors
+      --tab                   indent with tabs
+      --indent N              indent with N spaces, 0 to 7
+      --unbuffered            write each result at once
+  -e, --exit-status           1 if the last result is false or null, 4 without any
+
+program
+  -f, --from-file             FILTER is the name of a file that holds it
+  -L, --library-path DIR      where modules are searched
+      --arg NAME TEXT         $NAME is TEXT
+      --argjson NAME JSON     $NAME is the value of JSON
+      --slurpfile NAME FILE   $NAME is an array of the values in FILE
+      --rawfile NAME FILE     $NAME is the text of FILE
+      --args, --jsonargs      what follows is in $ARGS.positional
+  -V, --version   -h, --help   --build-configuration
+"
 
 fn main(args: [str])
     needs Alloc, In, Out, Err, Proc, Env, Fs, Clock
@@ -40,34 +85,95 @@ fn started(args: [str]) -> i32
     var options = Options {}
     read_options(mut h, mut options, args) catch {
         e => {
-            Err.print("jq: {e.message}\n{HINT}")
+            Err.print("jq: {e.message}\n{if e.has_hint { HINT } else { "" }}")
             return 2
         }
     }
-    let text = options.program.clone() else {
-        Err.print(HINT)
-        return 2
+    let given = options.program.clone() else {
+        if Fs.is_terminal(Input) && Fs.is_terminal(Output) {
+            Err.print(HINT)
+            return 2
+        }
+        "."
     }
+    var text = given.clone()
+    var folder = Proc.folder() else { "." }
+    if options.from_file {
+        let bytes = Fs.load(given) catch {
+            e => {
+                Err.println("jq: Could not open {given}: {reason(e)}")
+                return 2
+            }
+        }
+        text = str.from_utf8(bytes).or("").to_string()
+        let full = Fs.full_path(given) else { given.clone() }
+        folder = folder_of(full).to_string()
+    }
+    var loader = Loader { origin: folder_of(args[0]).to_string() }
+    loader.set_folders(options.folders)
+    choose_colors(mut options)
     var program = Program {}
     let library = parse(mut program.tree, mut h, "<builtin>", PRELUDE, true)
     program.add_library(library.funcs)
     bind_arguments(mut h, mut program, options)
     let parsed = parse(mut program.tree, mut h, "<top-level>", text, false)
+    var scope = NONE
     if program.tree.errors.is_empty {
-        var scope = NONE
+        if loader.home is Some(home) && is_file("{home}/.jq") { load_own(mut loader, mut program, mut h, "{home}/.jq") }
+        scope = loader.link(mut program, mut h, parsed, ".")
+    }
+    if program.tree.errors.is_empty {
         for f in parsed.funcs { scope = program.declare(scope, f, "") }
         let body = if parsed.body == NONE { program.tree.add(Identity, Place { file: 0, start: 0, end: 0 }) } else { parsed.body }
-        program.resolve(mut h, body, scope, NONE)
+        program.resolve_all(mut h, body, scope)
         if program.tree.errors.is_empty {
             program.find_recursion()
             let code = compile(move program, mut h, body, parsed.funcs)
-            return execute(mut h, move code, move options)
+            return execute(mut h, move code, move options, move loader, move folder)
         }
     }
-    for e in program.tree.errors { Err.println("jq: error: {e}") }
+    for e in program.tree.errors { Err.println(if e.starts_with("error loading") { "jq: {e}" } else { "jq: error: {e}" }) }
     let n = program.tree.errors.len
     Err.println("jq: {n} compile error{if n == 1 { "" } else { "s" }}")
     3
+}
+
+fn load_own(mut loader: Loader, mut program: Program, mut h: Heap, path: str)
+    needs Alloc, Fs
+{
+    let place = loader.load(mut program, mut h, path) catch {
+        e => {
+            program.tree.errors.push(move e.message)
+            return
+        }
+    }
+    for f in loader.loaded[place].funcs { program.library = program.declare(program.library, f, "") }
+}
+
+fn choose_colors(mut o: Options)
+    needs Alloc, Env, Err, Fs
+{
+    if !o.has_color_choice {
+        let is_plain = Env.get("NO_COLOR") is Some(v) && !v.is_empty
+        o.settings.format.colored = !is_plain && Fs.is_terminal(Output)
+    }
+    if o.is_plain { o.settings.format.colored = false }
+    if !o.settings.format.colored { return }
+    let given = Env.get("JQ_COLORS") else { return }
+    for b in given.bytes() {
+        if !b.is_digit() && b != b';' && b != b':' {
+            Err.println("Failed to set $JQ_COLORS")
+            return
+        }
+    }
+    var i = 0usize
+    var rest = given
+    while !rest.is_empty && i < 8 {
+        let n = rest.find(":") else { rest.len }
+        o.settings.format.colors.of[i] = rest[..n]
+        i += 1
+        rest = if n < rest.len { rest[n + 1..] } else { "" }
+    }
 }
 
 fn bind_arguments(mut h: Heap, mut program: Program, options: Options)
@@ -120,7 +226,7 @@ fn read_options(mut h: Heap, mut o: Options, args: [str])
             } else if mode == 1 {
                 o.positional.push(h.new_text(a.bytes()))
             } else if mode == 2 {
-                let v = json_value(mut h, a) else { fail Usage { message: "Invalid JSON text passed to --jsonargs" } }
+                let v = json_value(mut h, a) else { fail Usage { message: "invalid JSON text passed to --jsonargs" } }
                 o.positional.push(v)
             } else {
                 o.files.push(a.to_string())
@@ -132,7 +238,7 @@ fn read_options(mut h: Heap, mut o: Options, args: [str])
             continue
         }
         if !a.starts_with("--") {
-            for c in a[1..].chars() {
+            for (k, c) in a[1..].char_indices() {
                 match c {
                     'n' => o.settings.nothing = true
                     'R' => o.settings.lines = true
@@ -142,19 +248,22 @@ fn read_options(mut h: Heap, mut o: Options, args: [str])
                     'j' => { o.settings.raw = true; o.settings.joined = true }
                     'a' => o.settings.format.ascii = true
                     'S' => o.settings.format.sorted = true
-                    'C' => o.settings.format.colored = true
-                    'M' => o.settings.format.colored = false
+                    'C' => { o.settings.format.colored = true; o.has_color_choice = true }
+                    'M' => o.is_plain = true
                     'e' => o.settings.status = true
                     'f' => o.from_file = true
                     'L' => {
-                        if i < args.len { o.folders.push(args[i].to_string()) }
+                        if k + 2 < a.len {
+                            o.folders.push(a[k + 2..].to_string())
+                            break
+                        }
+                        if i >= args.len { fail Usage { message: "-L takes a parameter: (e.g. -L /search/path or -L/search/path)" } }
+                        o.folders.push(args[i].to_string())
                         i += 1
                     }
-                    'h' | 'V' => {
-                        Out.println("jq-1.8.2")
-                        Proc.exit(0)
-                    }
-                    _ => fail Usage { message: "Unknown option {a}" }
+                    'h' => leave(HELP)
+                    'V' => leave(VERSION)
+                    _ => fail Usage { message: "Unknown option -{c}" }
                 }
             }
             continue
@@ -169,16 +278,25 @@ fn read_options(mut h: Heap, mut o: Options, args: [str])
             "--join-output" => { o.settings.raw = true; o.settings.joined = true }
             "--ascii-output" => o.settings.format.ascii = true
             "--sort-keys" => o.settings.format.sorted = true
-            "--color-output" => o.settings.format.colored = true
-            "--monochrome-output" => o.settings.format.colored = false
+            "--color-output" => { o.settings.format.colored = true; o.has_color_choice = true }
+            "--monochrome-output" => o.is_plain = true
             "--tab" => { o.settings.format.pretty = true; o.settings.format.tabs = true; o.settings.format.indent = 1 }
             "--indent" => {
                 if i >= args.len { fail Usage { message: "--indent takes one parameter" } }
                 let n = args[i].to_i64() else { 100 }
                 if n < -1 || n > 7 { fail Usage { message: "--indent takes a number between -1 and 7" } }
                 i += 1
+                o.settings.format.pretty = true
                 o.settings.format.tabs = n == -1
                 o.settings.format.indent = if n == -1 { 1 } else { n as u32 }
+            }
+            "--help" => leave(HELP)
+            "--version" => leave(VERSION)
+            "--build-configuration" => leave("Dream, no foreign code")
+            "--library-path" => {
+                if i >= args.len { fail Usage { message: "--library-path takes a parameter: (e.g. --library-path /search/path)" } }
+                o.folders.push(args[i].to_string())
+                i += 1
             }
             "--unbuffered" => o.settings.unbuffered = true
             "--stream" => o.settings.stream = true
@@ -191,10 +309,19 @@ fn read_options(mut h: Heap, mut o: Options, args: [str])
             "--arg" | "--argjson" | "--slurpfile" | "--rawfile" => {
                 if i + 1 >= args.len { fail Usage { message: "{a} takes two parameters (e.g. {a} varname {if a == "--arg" { "value" } else if a == "--argjson" { "text" } else { "filename" }})" } }
                 let key = h.new_text(args[i].bytes())
+                if o.named.iter().any(|n| h.bytes(n.0) == args[i].bytes()) {
+                    i += 2
+                    continue
+                }
                 let v = match a {
                     "--arg" => h.new_text(args[i + 1].bytes())
-                    "--argjson" => json_value(mut h, args[i + 1]) else { fail Usage { message: "Invalid JSON text passed to --argjson" } }
-                    _ => NULL
+                    "--argjson" => json_value(mut h, args[i + 1]) else { fail Usage { message: "invalid JSON text passed to --argjson" } }
+                    "--slurpfile" => read_values(mut h, args[i + 1]) catch { e => fail Usage { message: "Bad JSON in {a} {args[i]} {args[i + 1]}: {e.message}", has_hint: false } }
+                    _ => {
+                        let bytes = Fs.load(args[i + 1]) catch { e => fail Usage { message: "Bad JSON in {a} {args[i]} {args[i + 1]}: Could not open {args[i + 1]}: {reason(e)}", has_hint: false } }
+                        let fixed = repaired(bytes)
+                        h.new_text(fixed)
+                    }
                 }
                 o.named.push((key, v))
                 i += 2
@@ -204,12 +331,21 @@ fn read_options(mut h: Heap, mut o: Options, args: [str])
     }
 }
 
-fn execute(mut h: Heap, move code: Code, move options: Options) -> i32
+fn leave(text: str) -> never
+    needs Out, Proc
+{
+    Out.println(text)
+    Out.flush()
+    Proc.exit(0)
+}
+
+fn execute(mut h: Heap, move code: Code, move options: Options, move loader: Loader, move folder: String) -> i32
     needs Alloc, In, Out, Err, Env, Fs, Clock
 {
-    h.freeze()
     var machine = Machine { code: move code }
-    var host = Host { settings: options.settings, files: move options.files }
+    machine.prepare(mut h)
+    h.freeze()
+    var host = Host { settings: options.settings, files: move options.files, loader: move loader, program_folder: move folder }
     defer host.finish()
     var status = 0
     if host.settings.nothing {
@@ -220,6 +356,10 @@ fn execute(mut h: Heap, move code: Code, move options: Options) -> i32
             let next = host.next(mut h) catch {
                 e => {
                     host.flush()
+                    if host.settings.sequence {
+                        Err.println("jq: ignoring parse error: {e.message}")
+                        continue
+                    }
                     Err.println("jq: parse error: {e.message}")
                     status = 5
                     break
@@ -231,14 +371,16 @@ fn execute(mut h: Heap, move code: Code, move options: Options) -> i32
                 host.flush()
                 return -1 - status
             }
-            h.reset()
+            if !host.has_events() { h.reset() }
         }
     }
     host.flush()
-    if status == 0 && host.missing > 0 { status = 2 }
+    if host.missing > 0 { status = 2 }
     if host.settings.status && status == 0 { status = if host.last == ABSENT { 4 } else if truthy(host.last) { 0 } else { 1 } }
     status
 }
+
+fn until_nul(b: [u8]) -> str { str.from_utf8(b[..(b.find(0) else { b.len })]) else { "" } }
 
 fn record(mut h: Heap, mut machine: Machine, mut host: Host, v: u64) -> i32
     needs Alloc, In, Out, Err, Env, Fs, Clock
@@ -251,9 +393,10 @@ fn record(mut h: Heap, mut machine: Machine, mut host: Host, v: u64) -> i32
         }
         Failed(e) => {
             host.flush()
-            let place: String = if host.settings.nothing { "<unknown>".to_string() } else { "<stdin>:{host.lines_read()}" }
+            let line = host.lines_read()
+            let place: String = if host.next_file == 0 { "<unknown>".to_string() } else { "{host.place()}:{line}" }
             if is_text(e) {
-                Err.println("jq: error (at {place}): {str.from_utf8(h.bytes(e)) else { "" }}")
+                Err.println("jq: error (at {place}): {until_nul(h.bytes(e))}")
             } else {
                 let shown = to_json(mut h, e)
                 Err.println("jq: error (at {place}) (not a string): {str.from_utf8(h.bytes(shown)) else { "" }}")

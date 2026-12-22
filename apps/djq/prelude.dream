@@ -13,12 +13,13 @@ def arrays: select(type == "array");
 def objects: select(type == "object");
 def iterables: select(type | . == "array" or . == "object");
 def scalars: select(type | . != "array" and . != "object");
-def finites: select((isinfinite or isnan) | not);
+def isfinite: type == "number" and (isinfinite | not);
+def finites: select(isfinite);
 def normals: select(isnormal);
 def abs: if . < 0 then -. else . end;
 def while(cond; next): def go: if cond then ., (next | go) else empty end; go;
 def until(cond; next): def go: if cond then . else (next | go) end; go;
-def repeat(next): def go: ., (next | go); go;
+def repeat(next): def go: next, go; go;
 def range(n): range(0; n);
 def range($from; $to; $by):
     if $by > 0 then $from | while(. < $to; . + $by)
@@ -34,7 +35,7 @@ def skip($n; f):
     else error("skip doesn't support negative count") end;
 def first: .[0];
 def last: .[-1];
-def last(f): reduce f as $x (null; $x);
+def last(f): reduce f as $x ([]; [$x]) | .[];
 def nth($n): .[$n];
 def nth($n; f): if $n < 0 then error("nth doesn't support negative indices") else first(skip($n; f)) end;
 def any(g; cond): isempty(g | select(cond)) | not;
@@ -48,9 +49,9 @@ def in(x): . as $key | x | has($key);
 def inside(x): . as $part | x | contains($part);
 def del(f): delpaths([path(f)]);
 def paths: path(..) | select(length > 0);
-def paths(f): paths as $p | select(getpath($p) | f) | $p;
+def paths(f): path(.. | select(f)) | select(length > 0);
 def pick(f): . as $all | reduce path(f) as $p (null; setpath($p; $all | getpath($p)));
-def tostream: _stream[];
+def tostream: _stream as $all | range($all | length) as $i | $all | _item($i);
 def fromstream(f):
     foreach f as $e ({done: false, v: null};
         (if .done then {done: false, v: null} else . end)

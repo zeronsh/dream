@@ -311,6 +311,14 @@ impl Compiler {
         self.emit(Same { to: p, path: at.p, cur: at.v, v })
         Cur { v, p }
     }
+    fn fresh(mut self, at: Cur, v: u32) -> Cur
+        needs Alloc
+    {
+        if at.p == NOWHERE { return Cur { v, p: NOWHERE } }
+        let p = self.slot()
+        self.emit(Fresh { to: p, path: at.p, cur: at.v, v })
+        Cur { v, p }
+    }
     fn value(mut self, mut h: Heap, node: u32, v: u32, env: u32) -> u32
         needs Alloc
     {
@@ -739,7 +747,8 @@ impl Compiler {
             Bind(_) => self.bind(env, self.program.pattern_ids[pattern as usize], Slot { unit: self.unit, slot: x })
             Items { first, count } => {
                 var inner = env
-                for i in 0..count {
+                for k in 0..count {
+                    let i = count - 1 - k
                     let key = self.constant((i as f64).to_bits())
                     let to = self.slot()
                     self.emit(Index { to, of: x, key })
@@ -1107,7 +1116,7 @@ impl Compiler {
                         CallMore { to, f, first: start }
                     }
                 })
-                self.made(at, to)
+                if f is ToNumber | Item { self.made(at, to) } else { self.fresh(at, to) }
             }
             Special(s) => self.special(mut h, s, first, at, env)
             _ => self.nothing(at)
@@ -1225,14 +1234,14 @@ impl Compiler {
                 self.emit(Call3 { to, f, a: at.v, b: keys, c: raw })
                 self.made(at, to)
             }
-            Halt | HaltWith | Input | Debug | DebugWith | Stderr | InputName | InputLine => {
+            Halt | HaltWith | Input | Debug | DebugWith | Stderr | InputName | InputLine | Origin | ProgramOrigin | SearchList | ModuleMeta => {
                 let none = self.constant(NULL)
                 let b = if s is HaltWith | DebugWith { self.value(mut h, self.program.tree.part(first, 0), at.v, env) } else { none }
                 let to = self.slot()
                 self.emit(Host { to, f: s, a: at.v, b })
-                if s is Debug | DebugWith | Stderr { at } else { self.made(at, to) }
+                if s is Debug | DebugWith | Stderr { at } else { self.fresh(at, to) }
             }
-            Until | While | Repeat | Recurse => self.nothing(at)
+            Until | While | Recurse => self.nothing(at)
         }
     }
 

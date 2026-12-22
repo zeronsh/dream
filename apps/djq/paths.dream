@@ -1,6 +1,6 @@
 use std.str.find_bytes
 use syntax.shortened
-use value.{Heap, NULL, Raised, is_array, is_number, is_object, is_text, kind_name}
+use value.{Heap, NULL, Raised, TooDeep, is_array, is_number, is_object, is_text, kind_name}
 
 const DEEPEST: usize = 10000
 
@@ -338,13 +338,15 @@ pub fn delete_keys(mut h: Heap, v: u64, keys: [u64]) -> u64
     out
 }
 
-pub fn contains(mut h: Heap, a: u64, b: u64) -> bool
+pub fn contains(mut h: Heap, a: u64, b: u64, depth: u32) -> bool
     needs Alloc
+    fails TooDeep
 {
+    if depth > 10000 { fail TooDeep }
     if is_object(a) && is_object(b) {
         for i in 0..h.len(b) {
             let k = h.find(a, h.key(b, i)) else { return false }
-            if !contains(mut h, h.peek_value(a, k), h.peek_value(b, i)) { return false }
+            if !contains(mut h, h.peek_value(a, k), h.peek_value(b, i), depth + 1)? { return false }
         }
         return true
     }
@@ -352,7 +354,7 @@ pub fn contains(mut h: Heap, a: u64, b: u64) -> bool
         for i in 0..h.len(b) {
             var is_found = false
             for k in 0..h.len(a) {
-                if contains(mut h, h.items(a)[k], h.items(b)[i]) {
+                if contains(mut h, h.items(a)[k], h.items(b)[i], depth + 1)? {
                     is_found = true
                     break
                 }

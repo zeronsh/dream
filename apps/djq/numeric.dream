@@ -1,3 +1,4 @@
+use special.{acosh, asinh, atanh, bessel_j, bessel_y, cosh, erf, erfc, exp10, gamma, log_gamma, sinh, tanh}
 @derive(Eq)
 pub enum One {
     Acos
@@ -138,11 +139,7 @@ fn nearest_rest(x: f64, y: f64) -> f64 {
     if x < 0.0 { 0.0 - r } else if r == 0.0 { r.copysign(x) } else { r }
 }
 
-pub fn lgamma_r(x: f64) -> (f64, f64) { (log_gamma(x), if x < 0.0 && x.floor() % 2.0 != 0.0 { -1.0 } else { 1.0 }) }
-
-fn log_gamma(x: f64) -> f64 { x }
-
-fn gamma(x: f64) -> f64 { x }
+pub fn lgamma_r(x: f64) -> (f64, f64) { (log_gamma(x), if x < 0.0 && x.floor() % 2.0 != 0.0 || x == 0.0 && x.to_bits() != 0 { -1.0 } else { 1.0 }) }
 
 pub fn math1(f: One, x: f64) -> f64 {
     match f {
@@ -154,22 +151,25 @@ pub fn math1(f: One, x: f64) -> f64 {
         Trunc => x.trunc()
         Rint | Nearbyint => to_even(x)
         Acos => x.acos()
-        Acosh => if x < 1.0 { f64.NAN } else { (x + ((x - 1.0) * (x + 1.0)).sqrt()).ln() }
+        Acosh => acosh(x)
         Asin => x.asin()
-        Asinh => (x.abs() + (x * x + 1.0).sqrt()).ln().copysign(x)
+        Asinh => asinh(x)
         Atan => x.atan()
-        Atanh => (2.0 * x / (1.0 - x)).ln_1p() / 2.0
+        Atanh => atanh(x)
         Cbrt => x.cbrt()
         Cos => x.cos()
-        Cosh => x.cosh()
-        Erf => x
-        Erfc => x
+        Cosh => cosh(x)
+        Erf => erf(x)
+        Erfc => erfc(x)
         Exp => x.exp()
-        Exp10 => (10.0).pow(x)
+        Exp10 => exp10(x)
         Exp2 => x.exp2()
         Expm1 => x.exp_m1()
         Gamma | Lgamma => log_gamma(x)
-        J0 | J1 | Y0 | Y1 => x
+        J0 => bessel_j(0.0, x)
+        J1 => bessel_j(1.0, x)
+        Y0 => bessel_y(0.0, x)
+        Y1 => bessel_y(1.0, x)
         Log => x.ln()
         Log10 => x.log10()
         Log1p => x.ln_1p()
@@ -177,12 +177,14 @@ pub fn math1(f: One, x: f64) -> f64 {
         Logb => if x == 0.0 { -f64.INFINITY } else if !x.is_finite() { x * x } else { frexp(x).1 - 1.0 }
         Significand => if x == 0.0 || !x.is_finite() { x } else { frexp(x).0 * 2.0 }
         Sin => x.sin()
-        Sinh => x.sinh()
+        Sinh => sinh(x)
         Tan => x.tan()
-        Tanh => x.tanh()
+        Tanh => tanh(x)
         Tgamma => gamma(x)
     }
 }
+
+fn as_int(x: f64) -> f64 { if x.abs() < 2147483648.0 { x.trunc() } else { -2147483648.0 } }
 
 pub fn math2(f: Two, x: f64, y: f64) -> f64 {
     match f {
@@ -195,8 +197,11 @@ pub fn math2(f: Two, x: f64, y: f64) -> f64 {
         Fmin => if x != x { y } else if y != y { x } else if x < y { x } else { y }
         Fmod => if y == 0.0 { f64.NAN } else { x % y }
         Hypot => x.hypot(y)
-        Ldexp | Scalb | Scalbln => scaled(x, y)
+        Ldexp => scaled(x, as_int(y))
+        Scalb => if y != y.trunc() && y.is_finite() { f64.NAN } else { scaled(x, y) }
+        Scalbln => scaled(x, if y.abs() < 9.2e18 { y.trunc() } else { -1e300 })
         Nextafter | Nexttoward => next_after(x, y)
-        Jn | Yn => y
+        Jn => bessel_j(as_int(x), y)
+        Yn => bessel_y(as_int(x), y)
     }
 }

@@ -31,6 +31,7 @@ pub enum Ins {
     StepAt { to: u32, path: u32, of: u32, at: u32 }
     StepSlice { to: u32, path: u32, of: u32, from: u32, until: u32 }
     GuardEach { path: u32, of: u32 }
+    Fresh { to: u32, path: u32, cur: u32, v: u32 }
     Same { to: u32, path: u32, cur: u32, v: u32 }
     Path { to: u32, path: u32, v: u32 }
     Follow { to: u32, path: u32, of: u32, keys: u32 }

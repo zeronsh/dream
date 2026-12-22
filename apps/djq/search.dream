@@ -81,6 +81,12 @@ impl Searcher {
         self.known.len - 1
     }
 
+    pub fn prepare(mut self, mut h: Heap)
+        needs Alloc
+    {
+        for t in ["offset", "length", "string", "captures", "name"] { self.texts.push(h.new_text(t.bytes())) }
+    }
+
     pub fn search(mut self, mut h: Heap, v: u64, re: u64, flags: u64, test: bool) -> u64
         needs Alloc
         fails Raised
@@ -91,9 +97,6 @@ impl Searcher {
         self.last = self.lookup(mut h, re, flags)?
         let k = self.known[self.last]
         if test { return boolean(self.matcher.find(k.regex, h.bytes(v), 0)) }
-        if self.texts.is_empty {
-            for t in ["offset", "length", "string", "captures", "name"] { self.texts.push(h.new_text(t.bytes())) }
-        }
         let (offset, length, string, captures, name) = (self.texts[0], self.texts[1], self.texts[2], self.texts[3], self.texts[4])
         var all = h.new_array(1)
         var from = 0usize

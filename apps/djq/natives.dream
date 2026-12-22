@@ -82,11 +82,8 @@ pub enum Native {
     MinBy
     MaxBy
     Builtins
-    SearchList
+    Item
     True
-    Origin
-    ProgramOrigin
-    ModuleMeta
     Match
     Test
     Scalars
@@ -107,8 +104,8 @@ pub const NATIVES: [(str, u32, Native)] = [
     ("rtrimstr", 1, TrimSuffix), ("trimstr", 1, TrimBoth), ("split", 1, Split), ("join", 1, Join), ("indices", 1, Places), ("_strindices", 1, TextPlaces),
     ("index", 1, Index), ("rindex", 1, LastIndex), ("setpath", 2, SetPath), ("delpaths", 1, DeletePaths), ("flatten", 1, Flatten),
     ("bsearch", 1, Search), ("strftime", 1, FormatTime), ("strflocaltime", 1, FormatLocalTime), ("strptime", 1, ParseTime), ("format", 1, Format),
-    ("fma", 3, Math3), ("builtins", 0, Builtins), ("get_search_list", 0, SearchList), ("have_decnum", 0, True), ("have_literal_numbers", 0, True),
-    ("get_jq_origin", 0, Origin), ("get_prog_origin", 0, ProgramOrigin), ("modulemeta", 0, ModuleMeta), ("_match", 3, Match), ("_stream", 0, Stream)
+    ("fma", 3, Math3), ("builtins", 0, Builtins), ("have_decnum", 0, True), ("have_literal_numbers", 0, True),
+    ("_match", 3, Match), ("_stream", 0, Stream), ("_item", 1, Item)
 ]
 
 pub fn native_of(name: str, count: u32) -> Native? {
@@ -158,7 +155,7 @@ pub fn from_json(mut h: Heap, v: u64) -> u64
 {
     if !is_text(v) { fail fault(mut h, v, "only strings can be parsed") }
     let text: Vec<u8> = h.bytes(v).to_vec()
-    var p = Strict { started: true }
+    var p = Strict {}
     var message: String = ""
     match p.next(mut h, text, true) {
         Got(x) => {
@@ -358,7 +355,7 @@ pub fn remainder(mut h: Heap, a: u64, b: u64) -> u64
     needs Alloc
     fails Raised
 {
-    if !is_number(a) || !is_number(b) { fail fault2(mut h, a, b, "cannot be divided") }
+    if !is_number(a) || !is_number(b) { fail fault2(mut h, a, b, "cannot be divided (remainder)") }
     let (x, y) = (h.to_f64(a), h.to_f64(b))
     if x != x || y != y { return CANONICAL_NAN }
     let (p, q) = (whole(x), whole(y))
@@ -779,6 +776,7 @@ pub fn native1(mut h: Heap, f: Native, a: u64) -> u64
         Nan => CANONICAL_NAN
         IsNan => boolean(is_number(a) && h.to_f64(a) != h.to_f64(a))
         IsInfinite => boolean(is_number(a) && h.to_f64(a).abs() == f64.INFINITY)
+        IsNormal if !is_number(a) => FALSE
         IsNormal => {
             if !is_number(a) { fail fault(mut h, a, "number required") }
             let x = h.to_f64(a).abs()
@@ -805,7 +803,6 @@ pub fn native1(mut h: Heap, f: Native, a: u64) -> u64
             }
             h.array_of([number(p), number(q)])
         }
-        Builtins => builtins(mut h)
         True => TRUE
         Stream => {
             var path: Vec<u64> = []
@@ -817,10 +814,14 @@ pub fn native1(mut h: Heap, f: Native, a: u64) -> u64
     }
 }
 
-pub fn builtins(mut h: Heap) -> u64
+pub fn native_names() -> Vec<String>
     needs Alloc
 {
-    h.new_array(0)
+    var out: Vec<String> = []
+    for n in NATIVES { out.push("{n.0}/{n.1}") }
+    for n in ONES { out.push("{n.0}/0") }
+    for n in TWOS { out.push("{n.0}/2") }
+    move out
 }
 
 pub fn native2(mut h: Heap, f: Native, a: u64, b: u64) -> u64
@@ -828,19 +829,21 @@ pub fn native2(mut h: Heap, f: Native, a: u64, b: u64) -> u64
     fails Raised
 {
     match f {
+        Item => h.item(a, h.to_f64(b) as usize)
         Has => {
             if is_object(a) && is_text(b) { return boolean(h.find(a, b) is Some(_)) }
             if is_array(a) && is_number(b) {
                 let x = h.to_f64(b)
                 return boolean(x >= 0.0 && x < h.len(a) as f64)
             }
+            if a == NULL && (is_text(b) || is_number(b)) { return FALSE }
             let message: String = "Cannot check whether {kind_name(a)} has a {kind_name(b)} key"
             fail wrong(mut h, message)
         }
         Contains => {
             let is_good = kind_name(a) == kind_name(b) && a != TRUE && a != FALSE
             if !is_good { fail fault2(mut h, a, b, "cannot have their containment checked") }
-            boolean(contains(mut h, a, b))
+            boolean(contains(mut h, a, b, 0) catch { _ => fail deep(mut h, "Containment check too deep") })
         }
         StartsWith => {
             need_texts(mut h, a, b, STARTS)?

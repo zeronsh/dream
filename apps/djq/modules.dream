@@ -1,0 +1,270 @@
+use resolve.Program
+use strict.Strict
+use syntax.{Import, NONE, Parsed, constant, parse}
+use value.{Heap, NULL, TRUE, is_array, is_text, truthy}
+
+pub struct Loaded {
+    path: String
+    funcs: Vec<u32> = []
+    is_open: bool = true
+}
+
+pub struct Loader {
+    folders: Vec<String> = []
+    home: String? = None
+    origin: String = String.new()
+    here: String = String.new()
+    loaded: Vec<Loaded> = []
+}
+
+pub struct Problem {
+    message: String
+}
+
+struct Bound {
+    name: u32
+    funcs: Vec<u32>
+    data: u64
+    is_data: bool
+}
+
+enum Found {
+    Code(usize)
+    Data(u64)
+    Missing
+}
+
+pub fn folder_of(path: str) -> str {
+    if path.rfind("/") is Some(i) { return if i == 0 { "/" } else { path[..i] } }
+    "."
+}
+
+pub fn is_file(path: str) -> bool
+    needs Fs
+{
+    let info = Fs.info(path) else { return false }
+    info.kind is Regular
+}
+
+fn name_text(h: Heap, v: u64) -> str { str.from_utf8(h.bytes(v)) else { "" } }
+
+impl Loader {
+    pub fn set_folders(mut self, given: [String])
+        needs Alloc, Env, Fs
+    {
+        self.home = if Env.get("HOME") is Some(home) { Some(home.to_string()) } else { None }
+        if given.is_empty {
+            for f in ["~/.jq", "$ORIGIN/../lib/jq", "$ORIGIN/../lib"] { self.folders.push(f.to_string()) }
+        }
+        for f in given {
+            let full = Fs.full_path(f) else { f.clone() }
+            self.folders.push(move full)
+        }
+    }
+
+    fn placed(self, folder: str, base: str) -> String
+        needs Alloc
+    {
+        if folder.starts_with("~/") && self.home is Some(home) { return "{home}{folder[1..]}" }
+        if folder.starts_with("$ORIGIN/") { return "{self.origin}{folder[7..]}" }
+        if folder.starts_with('/') { return folder.to_string() }
+        "{base}/{folder}"
+    }
+
+    fn search(self, h: Heap, meta: u64, base: str) -> Vec<String>
+        needs Alloc
+    {
+        var out: Vec<String> = []
+        if meta != NULL && field(h, meta, "search") is Some(s) {
+            if is_text(s) { out.push(self.placed(name_text(h, s), base)) }
+            if is_array(s) {
+                for x in h.items(s) {
+                    if is_text(x) { out.push(self.placed(name_text(h, x), base)) }
+                }
+            }
+            return move out
+        }
+        for f in self.folders { out.push(self.placed(f, ".")) }
+        move out
+    }
+
+    fn locate(self, name: str, places: [String], ending: str) -> String
+        needs Alloc, Fs
+        fails Problem
+    {
+        var last = ""
+        for part in name.split('/') {
+            if part == ".." { fail Problem { message: "Relative paths to modules may not traverse to parent directories ({name})\n" } }
+            if part == last && !part.is_empty { fail Problem { message: "module names must not have equal consecutive components: {name}\n" } }
+            last = part
+        }
+        if !name.is_empty {
+            for p in places {
+                let direct: String = "{p}/{name}{ending}"
+                if is_file(direct) { return Fs.full_path(direct) else { direct } }
+                let inner: String = "{p}/{name}/{last}{ending}"
+                if is_file(inner) { return Fs.full_path(inner) else { inner } }
+            }
+        }
+        fail Problem { message: "module not found: {name}\n" }
+    }
+
+    fn found(mut self, mut program: Program, mut h: Heap, i: Import, base: str) -> Found
+        needs Alloc, Fs
+        fails Problem
+    {
+        let meta = if i.meta == NONE { NULL } else { constant(program.tree, mut h, i.meta) else { NULL } }
+        let name = name_text(h, i.path).to_string()
+        let places = self.search(h, meta, base)
+        let path = self.locate(name, places, if i.is_data { ".json" } else { ".jq" }) catch {
+            e => {
+                if meta != NULL && field(h, meta, "optional") is Some(v) && truthy(v) { return Missing }
+                fail e
+            }
+        }
+        if i.is_data {
+            let is_raw = meta != NULL && field(h, meta, "raw") is Some(v) && truthy(v)
+            if is_raw {
+                let bytes = Fs.load(path) else { [] }
+                return Data(h.new_text(bytes))
+            }
+            return Data(read_values(mut h, path) catch { e => fail Problem { message: "error loading data file {path}: {e.message}\n" } })
+        }
+        Code(self.load(mut program, mut h, path)?)
+    }
+
+    pub fn load(mut self, mut program: Program, mut h: Heap, path: str) -> usize
+        needs Alloc, Fs
+        fails Problem
+    {
+        for i in 0..self.loaded.len {
+            if self.loaded[i].path == path {
+                if self.loaded[i].is_open { fail Problem { message: "circular import of {path}\n" } }
+                return i
+            }
+        }
+        let place = self.loaded.len
+        self.loaded.push(Loaded { path: path.to_string() })
+        let bytes = Fs.load(path) else { [] }
+        let text = str.from_utf8(bytes) else { "" }
+        let parsed = parse(mut program.tree, mut h, path, text, true)
+        if !program.tree.errors.is_empty { return place }
+        if parsed.body != NONE { fail Problem { message: "jq: error: library should only have function definitions, not a main expression" } }
+        var scope = self.link(mut program, mut h, parsed, folder_of(path))
+        for f in parsed.funcs { scope = program.declare(scope, f, "") }
+        self.loaded[place].funcs = parsed.funcs.clone()
+        self.loaded[place].is_open = false
+        place
+    }
+
+    pub fn link(mut self, mut program: Program, mut h: Heap, parsed: Parsed, base: str) -> u32
+        needs Alloc, Fs
+    {
+        var all: Vec<Bound> = []
+        for k in 0..parsed.imports.len {
+            let i = parsed.imports[parsed.imports.len - 1 - k]
+            let found = self.found(mut program, mut h, i, base) catch {
+                e => {
+                    program.tree.errors.push(move e.message)
+                    return NONE
+                }
+            }
+            if !program.tree.errors.is_empty { return NONE }
+            match found {
+                Code(place) => all.push(Bound { name: i.name, funcs: self.loaded[place].funcs.clone(), data: NULL, is_data: false })
+                Data(v) => all.push(Bound { name: i.name, funcs: [], data: v, is_data: true })
+                Missing => {}
+            }
+        }
+        var scope = NONE
+        for k in 0..all.len {
+            let b = all[all.len - 1 - k]
+            if b.is_data {
+                let word = program.tree.word(b.name).to_string()
+                scope = program.declare_value(scope, word, b.data)
+                scope = program.declare_value(scope, "{word}::{word}", b.data)
+                continue
+            }
+            let prefix = if b.name == NONE { String.new() } else { program.tree.word(b.name).to_string() }
+            for f in b.funcs { scope = program.declare(scope, f, prefix) }
+        }
+        scope
+    }
+
+    pub fn describe(self, mut h: Heap, name: str) -> u64
+        needs Alloc, Fs, Err
+        fails Problem
+    {
+        let places = self.search(h, NULL, ".")
+        let path = self.locate(name, places, ".jq")?
+        var program = Program {}
+        let bytes = Fs.load(path) else { [] }
+        let parsed = parse(mut program.tree, mut h, path, str.from_utf8(bytes) else { "" }, true)
+        if program.tree.errors.is_empty && parsed.body != NONE { program.tree.errors.push("jq: error: library should only have function definitions, not a main expression") }
+        if !program.tree.errors.is_empty {
+            for e in program.tree.errors { Err.println("jq: error: {e}") }
+            return NULL
+        }
+        var out = if parsed.module == NONE { h.new_object(2) } else { constant(program.tree, mut h, parsed.module) else { h.new_object(2) } }
+        var deps = h.new_array(parsed.imports.len)
+        for i in parsed.imports {
+            var one = if i.meta == NONE { h.new_object(3) } else { constant(program.tree, mut h, i.meta) else { h.new_object(3) } }
+            if i.name != NONE {
+                let word = h.new_text(program.tree.word(i.name).bytes())
+                one = put(mut h, one, "as", word)
+            }
+            one = put(mut h, one, "is_data", if i.is_data { TRUE } else { TRUE - 1 })
+            one = put(mut h, one, "relpath", i.path)
+            deps = h.push(deps, one)
+        }
+        out = put(mut h, out, "deps", deps)
+        var defs = h.new_array(parsed.funcs.len)
+        for f in parsed.funcs {
+            let func = program.tree.funcs[f as usize]
+            let text: String = "{program.tree.word(func.name)}/{func.count}"
+            let v = h.new_text(text.bytes())
+            defs = h.push(defs, v)
+        }
+        put(mut h, out, "defs", defs)
+    }
+}
+
+fn put(mut h: Heap, v: u64, key: str, x: u64) -> u64
+    needs Alloc
+{
+    let k = h.new_text(key.bytes())
+    h.set(v, k, x)
+}
+
+fn field(h: Heap, v: u64, key: str) -> u64? {
+    for i in 0..h.len(v) {
+        if h.bytes(h.key(v, i)) == key.bytes() { return Some(h.peek_value(v, i)) }
+    }
+    None
+}
+
+pub fn read_values(mut h: Heap, path: str) -> u64
+    needs Alloc, Fs
+    fails Problem
+{
+    let bytes = Fs.load(path) catch { e => fail Problem { message: "Could not open {path}: {reason(e)}" } }
+    var p = Strict {}
+    var list = h.new_array(1)
+    loop {
+        match p.next(mut h, bytes, true) {
+            Got(v) => list = h.push(list, v)
+            Bad(message) => fail Problem { message: message.clone() }
+            _ => return list
+        }
+    }
+}
+
+pub fn reason(e: IoError) -> str {
+    match e {
+        NotFound => "No such file or directory"
+        PermissionDenied => "Permission denied"
+        IsADirectory => "Is a directory"
+        NotADirectory => "Not a directory"
+        _ => "Input/output error"
+    }
+}

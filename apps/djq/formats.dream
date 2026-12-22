@@ -54,7 +54,7 @@ fn quote_shell(mut out: Vec<u8>, t: [u8])
 {
     out.push(b'\'')
     for b in t {
-        if b == b'\'' { out.extend(b"'\\''") } else { out.push(b) }
+        if b == b'\'' { out.extend(b"'\\''") } else if b == 0 { out.extend(b"\\0") } else { out.push(b) }
     }
     out.push(b'\'')
 }
@@ -88,12 +88,13 @@ pub fn apply_format(mut h: Heap, f: Format, v: u64) -> u64
                         out.push(b'"')
                         for b in h.bytes(x) {
                             if b == b'"' { out.push(b'"') }
-                            out.push(b)
+                            if b == 0 { out.extend(b"\\0") } else { out.push(b) }
                         }
                         out.push(b'"')
                     } else {
                         for b in h.bytes(x) {
                             match b {
+                                0 => out.extend(b"\\0")
                                 b'\t' => out.extend(b"\\t")
                                 b'\n' => out.extend(b"\\n")
                                 b'\r' => out.extend(b"\\r")
@@ -142,7 +143,8 @@ pub fn apply_format(mut h: Heap, f: Format, v: u64) -> u64
                 if high is Some(a) && low is Some(b) { out.push((a * 16 + b) as u8) } else { fail refused_text(mut h, t, "is not a valid uri encoding") }
                 i += 3
             }
-            return repaired_text(mut h, out)
+            if str.from_utf8(out) is None { fail refused_text(mut h, as_text(h, v), "is not a valid uri encoding") }
+            return h.new_text(out)
         }
         Shell => {
             let n = if is_array(v) { h.len(v) } else { 1 }

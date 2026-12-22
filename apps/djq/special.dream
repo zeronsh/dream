@@ -1,0 +1,465 @@
+struct Pair {
+    hi: f64
+    lo: f64
+}
+
+const ZERO: Pair = Pair { hi: 0.0, lo: 0.0 }
+const ONE: Pair = Pair { hi: 1.0, lo: 0.0 }
+const PI: Pair = Pair { hi: 3.141592653589793, lo: 1.2246467991473532e-16 }
+const LN2: Pair = Pair { hi: 0.6931471805599453, lo: 2.3190468138462996e-17 }
+const EULER: Pair = Pair { hi: 0.5772156649015329, lo: -4.942915152430645e-18 }
+const ROOT_PI: Pair = Pair { hi: 1.772453850905516, lo: -7.666586499825799e-17 }
+const HALF_LOG_TWO_PI: Pair = Pair { hi: 0.9189385332046728, lo: -3.8782941580672414e-17 }
+const LN10: Pair = Pair { hi: 2.302585092994046, lo: -2.1707562233822494e-16 }
+
+const STIRLING: [(f64, f64)] = [
+    (0.08333333333333333, 4.625929269271485e-18), (-0.002777777777777778, 1.0601087908747154e-19), (0.0007936507936507937, 6.883823317368282e-22),
+    (-0.0005952380952380953, 5.36938218754726e-20), (0.0008417508417508417, 3.6870174889237694e-20), (-0.0019175269175269176, 1.0675702776872475e-19),
+    (0.00641025641025641, 2.2240044563805217e-19), (-0.029550653594771242, 4.861760957508855e-19), (0.17964437236883057, -6.401600482710946e-19),
+    (-1.3924322169059011, 1.5837056989230303e-17), (13.402864044168393, -6.154114101993966e-16), (-156.84828462600203, 9.391823141715389e-15),
+    (2193.1033333333335, -1.3339255626002948e-13)
+]
+
+fn whole(x: f64) -> Pair { Pair { hi: x, lo: 0.0 } }
+
+fn normal(a: f64, b: f64) -> Pair {
+    let s = a + b
+    Pair { hi: s, lo: b - (s - a) }
+}
+
+fn exact_sum(a: f64, b: f64) -> Pair {
+    let s = a + b
+    let t = s - a
+    Pair { hi: s, lo: a - (s - t) + (b - t) }
+}
+
+fn exact_product(a: f64, b: f64) -> Pair {
+    let p = a * b
+    Pair { hi: p, lo: a.mul_add(b, -p) }
+}
+
+impl Pair {
+    fn plus(self, b: Pair) -> Pair {
+        let s = exact_sum(self.hi, b.hi)
+        let t = exact_sum(self.lo, b.lo)
+        let u = normal(s.hi, s.lo + t.hi)
+        normal(u.hi, u.lo + t.lo)
+    }
+    fn negated(self) -> Pair { Pair { hi: -self.hi, lo: -self.lo } }
+    fn minus(self, b: Pair) -> Pair { self.plus(b.negated()) }
+    fn times(self, b: Pair) -> Pair {
+        let p = exact_product(self.hi, b.hi)
+        normal(p.hi, p.lo + self.hi * b.lo + self.lo * b.hi)
+    }
+    fn over(self, b: Pair) -> Pair {
+        let q = self.hi / b.hi
+        let r = self.minus(b.times(whole(q)))
+        let q2 = r.hi / b.hi
+        let s = r.minus(b.times(whole(q2)))
+        normal(q, q2).plus(whole(s.hi / b.hi))
+    }
+    fn scaled(self, n: i64) -> Pair {
+        var x = self
+        var left = n
+        while left > 1000 {
+            x = x.by(f64.from_bits(2023 << 52))
+            left -= 1000
+        }
+        while left < -1000 {
+            x = x.by(f64.from_bits(23 << 52))
+            left += 1000
+        }
+        x.by(f64.from_bits(((1023 + left) as u64) << 52))
+    }
+    fn by(self, x: f64) -> Pair { Pair { hi: self.hi * x, lo: self.lo * x } }
+    fn value(self) -> f64 { self.hi + self.lo }
+    fn root(self) -> Pair {
+        if self.hi <= 0.0 { return ZERO }
+        let r = self.hi.sqrt()
+        let e = self.minus(exact_product(r, r))
+        normal(r, e.hi / (2.0 * r))
+    }
+}
+
+fn exp_of(x: Pair) -> Pair {
+    if x.hi > 720.0 { return whole(f64.INFINITY) }
+    if x.hi < -780.0 { return ZERO }
+    let n = (x.hi / LN2.hi).round()
+    let r = x.minus(LN2.times(whole(n))).by(0.00390625)
+    var term = r
+    var sum = r
+    for k in 2..12 {
+        term = term.times(r).over(whole(k as f64))
+        sum = sum.plus(term)
+    }
+    for _ in 0..8 { sum = sum.by(2.0).plus(sum.times(sum)) }
+    sum.plus(ONE).scaled(n as i64)
+}
+
+fn less_one(x: Pair) -> Pair {
+    if x.hi.abs() > 0.5 { return exp_of(x).minus(ONE) }
+    let r = x.by(0.00390625)
+    var term = r
+    var sum = r
+    for k in 2..12 {
+        term = term.times(r).over(whole(k as f64))
+        sum = sum.plus(term)
+    }
+    for _ in 0..8 { sum = sum.by(2.0).plus(sum.times(sum)) }
+    sum
+}
+
+fn log_of(x: Pair) -> Pair {
+    if x.hi <= 0.0 { return whole(-f64.INFINITY) }
+    let y = whole(x.hi.ln())
+    let z = y.plus(x.times(exp_of(y.negated())).minus(ONE))
+    z.plus(x.times(exp_of(z.negated())).minus(ONE))
+}
+
+fn log_near_one(x: Pair) -> Pair {
+    if x.hi.abs() > 0.1 { return log_of(x.plus(ONE)) }
+    let s = x.over(x.plus(whole(2.0)))
+    let square = s.times(s)
+    var power = s
+    var sum = s
+    var k = 3.0
+    while power.hi.abs() > sum.hi.abs() * 1e-33 {
+        power = power.times(square)
+        sum = sum.plus(power.over(whole(k)))
+        k += 2.0
+    }
+    sum.by(2.0)
+}
+
+fn sin_cos(x: Pair) -> (Pair, Pair) {
+    let r = x.by(0.0625)
+    let square = r.times(r).negated()
+    var term = r
+    var sin = r
+    for k in 1..14 {
+        term = term.times(square).over(whole((2 * k * (2 * k + 1)) as f64))
+        sin = sin.plus(term)
+    }
+    term = ONE
+    var cos_less = ZERO
+    for k in 1..14 {
+        term = term.times(square).over(whole((2 * k * (2 * k - 1)) as f64))
+        cos_less = cos_less.plus(term)
+    }
+    for _ in 0..4 {
+        let cos = cos_less.plus(ONE)
+        let next = sin.times(cos).by(2.0)
+        cos_less = sin.times(sin).by(-2.0)
+        sin = next
+    }
+    (sin, cos_less.plus(ONE))
+}
+
+fn turned(x: f64) -> (Pair, Pair) {
+    if x > 1e15 { return (whole(x.sin()), whole(x.cos())) }
+    let n = (x / PI.hi).round()
+    let (s, c) = sin_cos(whole(x).minus(exact_product(n, PI.hi)).minus(exact_product(n, PI.lo)))
+    if n % 2.0 != 0.0 { (s.negated(), c.negated()) } else { (s, c) }
+}
+
+fn gauss(x: f64) -> Pair { exp_of(exact_product(x, x).negated()) }
+
+fn error_part(x: f64) -> Pair {
+    let square = exact_product(x, x).by(2.0)
+    var term = whole(x)
+    var sum = term
+    var k = 3.0
+    while term.hi.abs() > sum.hi.abs() * 1e-33 {
+        term = term.times(square).over(whole(k))
+        sum = sum.plus(term)
+        k += 2.0
+    }
+    sum.times(gauss(x)).by(2.0).over(ROOT_PI)
+}
+
+fn error_rest(x: f64) -> Pair {
+    var tail = ZERO
+    var k = if x > 6.0 { 60.0 } else { 400.0 / x }.ceil()
+    while k > 0.0 {
+        tail = whole(k / 2.0).over(whole(x).plus(tail))
+        k -= 1.0
+    }
+    gauss(x).over(ROOT_PI.times(whole(x).plus(tail)))
+}
+
+pub fn erf(x: f64) -> f64 {
+    if x != x || x == 0.0 { return x }
+    let a = x.abs()
+    if a > 6.0 { return (1.0).copysign(x) }
+    if a < 1e-150 { return x * 1.1283791670955126 }
+    (if a < 2.5 { error_part(a) } else { ONE.minus(error_rest(a)) }).value().copysign(x)
+}
+
+pub fn erfc(x: f64) -> f64 {
+    if x != x { return x }
+    if x < -6.0 { return 2.0 }
+    if x > 28.0 { return 0.0 }
+    if x.abs() < 1e-30 { return 1.0 }
+    if x < 2.5 { return ONE.minus(error_part(x)).value() }
+    error_rest(x).value()
+}
+
+fn log_gamma_above(x: Pair) -> Pair {
+    var at = x
+    var product = ONE
+    while at.hi < 30.0 {
+        product = product.times(at)
+        at = at.plus(ONE)
+    }
+    let turn = ONE.over(at)
+    let square = turn.times(turn)
+    var sum = ZERO
+    for i in 0..STIRLING.len {
+        let c = STIRLING[STIRLING.len - 1 - i]
+        sum = sum.times(square).plus(Pair { hi: c.0, lo: c.1 })
+    }
+    at.minus(whole(0.5)).times(log_of(at)).minus(at).plus(HALF_LOG_TWO_PI).plus(sum.times(turn)).minus(log_of(product))
+}
+
+fn sine_of_turns(x: f64) -> Pair {
+    let r = x - 2.0 * (x / 2.0).round()
+    sin_cos(PI.times(whole(r))).0
+}
+
+pub fn log_gamma(x: f64) -> f64 {
+    if x != x { return x }
+    if x.abs() == f64.INFINITY || x <= 0.0 && x == x.floor() { return f64.INFINITY }
+    if x == 1.0 || x == 2.0 { return 0.0 }
+    if x > 1e17 { return if x > 1e306 { x * (x.ln() - 1.0) } else { whole(x).times(log_of(whole(x)).minus(ONE)).value() } }
+    if x.abs() < 1e-17 { return -x.abs().ln() }
+    if x > 0.0 { return log_gamma_above(whole(x)).value() }
+    let sine = sine_of_turns(x)
+    log_of(PI.over(if sine.hi < 0.0 { sine.negated() } else { sine })).minus(log_gamma_above(ONE.minus(whole(x)))).value()
+}
+
+pub fn gamma(x: f64) -> f64 {
+    if x != x || x == f64.INFINITY { return x }
+    if x == 0.0 { return (f64.INFINITY).copysign(x) }
+    if x < 0.0 && x == x.floor() || x == -f64.INFINITY { return f64.NAN }
+    if x > 172.0 { return f64.INFINITY }
+    if x.abs() < 1e-17 { return 1.0 / x }
+    if x > 0.0 {
+        if x == x.floor() {
+            var p = ONE
+            for i in 2..x as i64 { p = p.times(whole(i as f64)) }
+            return p.value()
+        }
+        return exp_of(log_gamma_above(whole(x))).value()
+    }
+    if x < -190.0 { return (0.0).copysign(if x.floor() % 2.0 == 0.0 { 1.0 } else { -1.0 }) }
+    let sine = sine_of_turns(x)
+    let size = log_of(PI.over(if sine.hi < 0.0 { sine.negated() } else { sine })).minus(log_gamma_above(ONE.minus(whole(x))))
+    exp_of(size).value().copysign(sine.hi)
+}
+
+fn far_parts(n: f64, x: f64) -> (Pair, Pair) {
+    let four = 4.0 * n * n
+    let step = exact_product(8.0, x)
+    var term = ONE
+    var (p, q) = (ONE, ZERO)
+    var k = 1.0
+    while k < 120.0 {
+        let next = term.times(whole((four - (2.0 * k - 1.0) * (2.0 * k - 1.0)) / k)).over(step)
+        if next.hi.abs() > term.hi.abs() && k > n || next.hi.abs() < 1e-34 { break }
+        term = next
+        let turn = k % 4.0
+        if turn == 1.0 { q = q.plus(term) } else if turn == 2.0 { p = p.minus(term) } else if turn == 3.0 { q = q.minus(term) } else { p = p.plus(term) }
+        k += 1.0
+    }
+    (p, q)
+}
+
+fn far_wave(n: f64, x: f64) -> (Pair, Pair) {
+    let (p, q) = far_parts(n, x)
+    let (s, c) = turned(x)
+    let size = ONE.over(PI.times(whole(x)).root())
+    let (even, odd) = (s.plus(c), s.minus(c))
+    if n % 2.0 == 0.0 {
+        (p.times(even).minus(q.times(odd)).times(size), p.times(odd).plus(q.times(even)).times(size))
+    } else {
+        (p.times(odd).plus(q.times(even)).times(size), q.times(odd).minus(p.times(even)).times(size))
+    }
+}
+
+fn far_turned(n: f64, x: f64) -> (Pair, Pair) {
+    let (a, b) = far_wave(n, x)
+    if (n % 4.0) >= 2.0 { (a.negated(), b.negated()) } else { (a, b) }
+}
+
+fn near_first(n: f64, x: f64) -> Pair {
+    let half = whole(x / 2.0)
+    let square = half.times(half).negated()
+    var term = if n == 0.0 { ONE } else { half }
+    var sum = term
+    var largest = term.hi.abs()
+    var k = 1.0
+    while term.hi.abs() > largest * 1e-34 {
+        term = term.times(square).over(whole(k * (k + n)))
+        largest = max(largest, term.hi.abs())
+        sum = sum.plus(term)
+        k += 1.0
+    }
+    sum
+}
+
+fn near_second(n: f64, x: f64) -> Pair {
+    let half = whole(x / 2.0)
+    let square = half.times(half).negated()
+    let main = log_of(half).plus(EULER).times(near_first(n, x)).by(2.0)
+    var term = if n == 0.0 { ONE } else { half }
+    var harmonic = ZERO
+    var sum = if n == 0.0 { ZERO } else { term }
+    var largest = 1.0
+    var k = 1.0
+    while term.hi.abs() > largest * 1e-34 {
+        term = term.times(square).over(whole(k * (k + n)))
+        harmonic = harmonic.plus(ONE.over(whole(k)))
+        let weight = if n == 0.0 { harmonic.by(2.0) } else { harmonic.by(2.0).plus(ONE.over(whole(k + 1.0))) }
+        let part = term.times(weight)
+        largest = max(largest, part.hi.abs())
+        sum = sum.plus(part)
+        k += 1.0
+    }
+    let whole_sum = main.minus(sum)
+    (if n == 0.0 { whole_sum } else { whole_sum.minus(ONE.over(half)) }).over(PI)
+}
+
+const FAR: f64 = 36.0
+
+fn first_kind(n: f64, x: f64) -> Pair { if x < FAR { near_first(n, x) } else { far_wave(n, x).0 } }
+
+fn second_kind(n: f64, x: f64) -> Pair { if x < FAR { near_second(n, x) } else { far_wave(n, x).1 } }
+
+pub fn bessel_j(n: f64, x: f64) -> f64 {
+    if x != x || n != n { return f64.NAN }
+    let m = n.abs()
+    let is_odd = m % 2.0 != 0.0
+    let sign = if is_odd && (n < 0.0) != (x < 0.0) { -1.0 } else { 1.0 }
+    let a = x.abs()
+    if a == f64.INFINITY { return 0.0 }
+    if m == 0.0 { return first_kind(0.0, a).value() }
+    if a == 0.0 { return if m == 1.0 { x * sign * (if x.to_bits() >> 63 == 1 { -1.0 } else { 1.0 }) } else { 0.0 } }
+    if m == 1.0 { return sign * first_kind(1.0, a).value() }
+    if a > 100.0 * m * m { return sign * far_turned(m, a).0.value() }
+    if m < a {
+        var (low, high) = (first_kind(0.0, a), first_kind(1.0, a))
+        var k = 1.0
+        while k < m {
+            let next = high.times(whole(2.0 * k).over(whole(a))).minus(low)
+            low = high
+            high = next
+            k += 1.0
+        }
+        return sign * high.value()
+    }
+    var start = 2.0 * ((m + 40.0 + (60.0 * m).sqrt()) / 2.0).floor()
+    if m > 100000.0 { return 0.0 }
+    var (above, at) = (ZERO, whole(1e-300))
+    var (wanted, sum) = (ZERO, ZERO)
+    while start > 0.0 {
+        if start == m { wanted = at }
+        if start % 2.0 == 0.0 { sum = sum.plus(at.by(2.0)) }
+        let below = at.times(whole(2.0 * start).over(whole(a))).minus(above)
+        above = at
+        at = below
+        start -= 1.0
+        if at.hi.abs() > 1e250 {
+            at = at.by(1e-250)
+            above = above.by(1e-250)
+            sum = sum.by(1e-250)
+            wanted = wanted.by(1e-250)
+        }
+    }
+    sign * wanted.over(sum.plus(at)).value()
+}
+
+pub fn bessel_y(n: f64, x: f64) -> f64 {
+    if x != x || n != n || x < 0.0 { return f64.NAN }
+    let m = n.abs()
+    let sign = if m % 2.0 != 0.0 && n < 0.0 { -1.0 } else { 1.0 }
+    if x == 0.0 { return -f64.INFINITY * sign }
+    if x == f64.INFINITY { return 0.0 }
+    if m == 0.0 { return second_kind(0.0, x).value() }
+    if x > 100.0 * m * m && x > FAR { return sign * far_turned(m, x).1.value() }
+    var (low, high) = (second_kind(0.0, x), second_kind(1.0, x))
+    var k = 1.0
+    while k < m && high.hi.is_finite() {
+        let next = high.times(whole(2.0 * k).over(whole(x))).minus(low)
+        low = high
+        high = next
+        k += 1.0
+    }
+    if high.hi.is_finite() { sign * high.value() } else { -f64.INFINITY * sign }
+}
+
+pub fn exp10(x: f64) -> f64 {
+    if x != x { return x }
+    if x == x.trunc() && x.abs() <= 22.0 { return (10.0).pow(x) }
+    if x > 309.0 { return f64.INFINITY }
+    if x < -324.5 { return 0.0 }
+    exp_of(LN10.times(whole(x))).value()
+}
+
+pub fn acosh(x: f64) -> f64 {
+    if x != x || x < 1.0 { return f64.NAN }
+    if x > 1e15 { return log_of(whole(x)).plus(LN2).value() }
+    let t = whole(x).minus(ONE)
+    log_near_one(t.plus(t.times(t.plus(whole(2.0))).root())).value()
+}
+
+pub fn asinh(x: f64) -> f64 {
+    let a = x.abs()
+    if x != x || a < 1e-9 || a == f64.INFINITY { return x }
+    if a > 1e15 { return log_of(whole(a)).plus(LN2).value().copysign(x) }
+    let square = exact_product(a, a)
+    let part = square.over(ONE.plus(square.plus(ONE).root()))
+    log_near_one(whole(a).plus(part)).value().copysign(x)
+}
+
+pub fn atanh(x: f64) -> f64 {
+    let a = x.abs()
+    if x != x || a > 1.0 { return f64.NAN }
+    if a == 1.0 { return (f64.INFINITY).copysign(x) }
+    if a < 1e-9 { return x }
+    log_near_one(whole(2.0 * a).over(ONE.minus(whole(a)))).by(0.5).value().copysign(x)
+}
+
+pub fn sinh(x: f64) -> f64 {
+    let a = x.abs()
+    if x != x || a < 1e-9 || a == f64.INFINITY { return x }
+    if a > 711.0 { return (f64.INFINITY).copysign(x) }
+    if a > 40.0 { return exp_of(whole(a).minus(LN2)).value().copysign(x) }
+    let e = less_one(whole(a))
+    e.plus(e.over(e.plus(ONE))).by(0.5).value().copysign(x)
+}
+
+pub fn cosh(x: f64) -> f64 {
+    let a = x.abs()
+    if x != x { return x }
+    if a > 711.0 { return f64.INFINITY }
+    if a > 40.0 { return exp_of(whole(a).minus(LN2)).value() }
+    let e = exp_of(whole(a))
+    e.plus(ONE.over(e)).by(0.5).value()
+}
+
+pub fn tanh(x: f64) -> f64 {
+    let a = x.abs()
+    if x != x || a < 1e-9 { return x }
+    if a > 22.0 { return (1.0).copysign(x) }
+    let e = less_one(whole(2.0 * a))
+    e.over(e.plus(whole(2.0))).value().copysign(x)
+}
+
+test "known values" {
+    fn near(a: f64, b: f64) -> bool { (a - b).abs() <= b.abs() * 2.3e-16 }
+    expect near(erf(0.5), 0.5204998778130465) && near(erfc(0.5), 0.4795001221869535) && near(erfc(10.0), 2.088487583762545e-45)
+    expect near(log_gamma(10.0), 12.80182748008147) && gamma(10.0) == 362880.0 && near(gamma(-1.5), 2.363271801207355)
+    expect near(bessel_j(0.0, 0.5), 0.9384698072408129) && near(bessel_j(1.0, 0.5), 0.2422684576748739) && near(bessel_j(2.0, 0.5), 0.03060402345868264)
+    expect near(bessel_y(0.0, 0.5), -0.44451873350670656) && near(bessel_y(1.0, 0.5), -1.4714723926702433) && near(bessel_y(2.0, 0.5), -5.441370837174267)
+    expect near(asinh(0.5), 0.48121182505960347) && near(atanh(0.5), 0.5493061443340548) && near(cosh(1.0), 1.5430806348152437)
+}

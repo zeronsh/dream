@@ -623,8 +623,9 @@ impl Parser {
             Break => {
                 self.at += 1
                 if !self.is(Binding) {
+                    let place = Place { start, ..self.here() }
                     self.unexpected(mut tree, ["BINDING"]) else {}
-                    tree.complain("break requires a label to break to", self.place_from(start))
+                    tree.complain("break requires a label to break to", place)
                     fail Stop
                 }
                 let label = self.next()

@@ -1,3 +1,4 @@
+use modules.{Loader, reason}
 use paths.wrong
 use print.{COMPACT, Format, write}
 use resolve.Special
@@ -43,10 +44,14 @@ pub struct Host {
     is_over: bool = false
     parser: Strict = Strict {}
     lines: usize = 0
+    starts_line: bool = true
     is_slurped: bool = false
+    slurped: u64 = ABSENT
     out: Vec<u8> = []
     last: u64 = ABSENT
     missing: u32 = 0
+    loader: Loader = Loader {}
+    program_folder: String = String.new()
 }
 
 fn shut(move source: Source)
@@ -60,7 +65,7 @@ fn shut(move source: Source)
 
 impl Host {
     pub fn next(mut self, mut h: Heap) -> u64?
-        needs Alloc, Fs, In, Err
+        needs Alloc, Fs, In, Out, Err
         fails Bad
     {
         if self.settings.slurp {
@@ -75,18 +80,28 @@ impl Host {
                 let fixed = repaired(all)
                 return Some(h.new_text(fixed))
             }
-            var list = h.new_array(0)
-            while self.one(mut h)? is Some(v) { list = h.push(list, v) }
-            return Some(list)
+            if self.slurped == ABSENT { self.slurped = h.new_array(0) }
+            loop {
+                let next = self.one(mut h) catch {
+                    e => {
+                        self.is_slurped = !self.settings.sequence
+                        fail e
+                    }
+                }
+                let v = next else { return Some(self.slurped) }
+                self.slurped = h.push(self.slurped, v)
+            }
         }
         self.one(mut h)?
     }
 
     fn one(mut self, mut h: Heap) -> u64?
-        needs Alloc, Fs, In, Err
+        needs Alloc, Fs, In, Out, Err
         fails Bad
     {
         if self.is_over { return None }
+        self.parser.streams = self.settings.stream
+        self.parser.has_marks = self.settings.sequence
         if self.settings.lines { return self.line(mut h) }
         loop {
             match self.parser.next(mut h, self.text, self.at_end) {
@@ -96,12 +111,25 @@ impl Host {
                     return None
                 }
                 Bad(message) => {
-                    self.is_over = true
+                    var path = 0u64
+                    if !self.settings.sequence {
+                        path = self.parser.events.path_value(mut h)
+                        self.parser.restart()
+                        if self.parser.at == 0 || self.text[self.parser.at - 1] != b'\n' { self.skip_line() }
+                    }
+                    if self.parser.is_lost {
+                        self.is_over = true
+                        fail Bad { message: message.clone() }
+                    }
+                    if self.settings.stream_errors {
+                        if self.settings.sequence { path = self.parser.events.path_value(mut h) }
+                        let text = h.new_text(message.bytes())
+                        return Some(h.array_of([text, path]))
+                    }
                     fail Bad { message: message.clone() }
                 }
                 More => {
-                    self.text.drain_front(self.parser.at)
-                    self.parser.at = 0
+                    self.dropped()
                     if !self.fill() { self.at_end = true }
                 }
             }
@@ -109,7 +137,7 @@ impl Host {
     }
 
     fn line(mut self, mut h: Heap) -> u64? 
-        needs Alloc, Fs, In, Err
+        needs Alloc, Fs, In, Out, Err
     {
         loop {
             let rest = self.text[self.parser.at..]
@@ -124,8 +152,7 @@ impl Host {
                 let fixed = repaired(rest)
                 return Some(h.new_text(fixed))
             }
-            self.text.drain_front(self.parser.at)
-            self.parser.at = 0
+            self.dropped()
             if !self.fill() { self.at_end = true }
         }
     }
@@ -136,10 +163,18 @@ impl Host {
         loop {
             let used = self.text.len
             self.text.resize(used + CHUNK, 0)
-            let n = match self.source {
-                Nothing => 0
-                Standard => In.read(mut self.text[used..]) else { 0 }
-                Named(file) => Fs.read(file, mut self.text[used..]) else { 0 }
+            let got = match self.source {
+                Nothing => Ok(0)
+                Standard => try In.read(mut self.text[used..])
+                Named(file) => try Fs.read(file, mut self.text[used..])
+            }
+            let n = match got {
+                Ok(n) => n
+                Err(e) => {
+                    Err.println("jq: error: {reason(e)}")
+                    self.missing += 1
+                    0
+                }
             }
             self.text.truncate(used + n)
             if n > 0 {
@@ -164,7 +199,7 @@ impl Host {
             self.next_file += 1
             let file = Fs.open(name) catch {
                 e => {
-                    Err.println("jq: error: Could not open {name}: {reason(e)}")
+                    Err.println("jq: error: Could not open file {name}: {reason(e)}")
                     self.missing += 1
                     continue
                 }
@@ -174,6 +209,21 @@ impl Host {
         }
         false
     }
+
+    fn skip_line(mut self)
+        needs Alloc, Fs, In, Err
+    {
+        while !self.text[self.parser.at..].contains(b'\n') && self.fill() {}
+        self.parser.at = if self.text[self.parser.at..].find(b'\n') is Some(n) { self.parser.at + n + 1 } else { self.text.len }
+    }
+
+    fn dropped(mut self) {
+        if self.parser.at > 0 { self.starts_line = self.text[self.parser.at - 1] == b'\n' }
+        self.text.drain_front(self.parser.at)
+        self.parser.at = 0
+    }
+
+    pub fn has_events(self) -> bool { self.parser.streams && self.parser.events.has_waiting() }
 
     fn turn_to(mut self, move source: Source)
         needs Fs
@@ -189,7 +239,7 @@ impl Host {
     }
 
     pub fn next_value(mut self, mut h: Heap) -> u64
-        needs Alloc, Fs, In, Err
+        needs Alloc, Fs, In, Out, Err
         fails Raised
     {
         let v = self.next(mut h) catch { e => fail wrong(mut h, e.message) }
@@ -202,12 +252,12 @@ impl Host {
         fails Raised
     {
         self.last = v
-        if self.settings.sequence { self.out.push(0x1e) }
+        if self.settings.sequence && !(self.settings.raw && is_text(v)) { self.out.push(0x1e) }
         if self.settings.raw && is_text(v) {
             if self.settings.zero && h.bytes(v).contains(0) {
                 fail wrong(mut h, "Cannot dump a string containing NUL with --raw-output0 option")
             }
-            if self.settings.format.ascii { write(mut self.out, h, v, self.settings.format, 0) } else { self.out.extend(h.bytes(v)) }
+            if self.settings.format.ascii { write(mut self.out, h, v, Format { colored: false, ..self.settings.format }, 0) } else { self.out.extend(h.bytes(v)) }
         } else {
             write(mut self.out, h, v, self.settings.format, 0)
         }
@@ -223,43 +273,76 @@ impl Host {
         self.out.clear()
     }
 
-    pub fn note(self, h: Heap, v: u64)
+    pub fn note(self, h: Heap, v: u64, format: Format)
         needs Alloc, Err
     {
         var out: Vec<u8> = []
-        write(mut out, h, v, COMPACT, 0)
+        write(mut out, h, v, format, 0)
         Err.print(str.from_utf8(out) else { "" })
     }
 
-    pub fn serve(self, mut h: Heap, f: Special, v: u64, x: u64) -> u64
-        needs Alloc, Err
+    pub fn serve(mut self, mut h: Heap, f: Special, v: u64, x: u64) -> u64
+        needs Alloc, Err, Fs, In
+        fails Raised
     {
         match f {
             Debug | DebugWith => {
                 let tag = h.new_text(b"DEBUG:")
                 let list = h.array_of([tag, if f is Debug { v } else { x }])
-                self.note(h, list)
+                self.note(h, list, Format { pretty: false, ..self.settings.format })
                 Err.print("\n")
                 v
             }
             Stderr => {
-                self.note(h, v)
+                if is_text(v) { Err.print(str.from_utf8(h.bytes(v)) else { "" }) } else { self.note(h, v, COMPACT) }
                 v
             }
             InputName => {
-                if self.next_file == 0 || self.files.is_empty { return NULL }
+                if self.next_file == 0 { return NULL }
+                if self.files.is_empty { return h.new_text(b"<stdin>") }
                 h.new_text(self.files[self.next_file - 1].bytes())
             }
             InputLine => count(self.lines_read())
+            Origin => h.new_text(self.loader.origin.bytes())
+            ProgramOrigin => h.new_text(self.program_folder.bytes())
+            SearchList => {
+                let list = h.new_array(self.loader.folders.len)
+                for f in self.loader.folders {
+                    let t = h.new_text(f.bytes())
+                    h.push(list, t)
+                }
+                list
+            }
+            ModuleMeta => {
+                if !is_text(v) { fail wrong(mut h, "modulemeta input module name must be a string") }
+                let name = (str.from_utf8(h.bytes(v)) else { "" }).to_string()
+                self.loader.describe(mut h, name) catch { e => fail wrong(mut h, e.message.trim_end()) }
+            }
             _ => NULL
         }
     }
 
-    pub fn lines_read(self) -> usize { self.lines - self.text[min(self.parser.at, self.text.len)..].count(b'\n') }
+    pub fn place(self) -> str {
+        if self.files.is_empty || self.next_file == 0 { "<stdin>" } else { self.files[self.next_file - 1] }
+    }
+
+    pub fn lines_read(mut self) -> usize
+        needs Alloc, Fs, In, Err
+    {
+        if self.lines == 0 && self.text.is_empty { return 0 }
+        let at = min(self.parser.at, self.text.len)
+        if at > 0 && self.text[at - 1] == b'\n' || at == 0 && self.starts_line { return self.lines - self.text[at..].count(b'\n') }
+        while !self.text[at..].contains(b'\n') && self.text.len < at + 65536 && !self.at_end {
+            if !self.fill() { self.at_end = true }
+        }
+        let rest = self.text[at..].count(b'\n')
+        self.lines - rest + (rest > 0) as usize
+    }
 
     pub fn halt_text(self, h: Heap, v: u64)
         needs Alloc, Err
     {
+        if v == NULL { return }
         if is_text(v) {
             Err.print(str.from_utf8(h.bytes(v)) else { "" })
         } else {
@@ -267,15 +350,5 @@ impl Host {
             write(mut out, h, v, COMPACT, 0)
             Err.println(str.from_utf8(out) else { "" })
         }
-    }
-}
-
-pub fn reason(e: IoError) -> str {
-    match e {
-        NotFound => "No such file or directory"
-        PermissionDenied => "Permission denied"
-        IsADirectory => "Is a directory"
-        NotADirectory => "Not a directory"
-        _ => "Input/output error"
     }
 }
