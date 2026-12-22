@@ -4,6 +4,7 @@ mod common;
 
 use common::modes;
 use dream_base::par::par_for;
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -100,25 +101,105 @@ fn remove(folder: &Path) {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+enum Order {
+    Recorded,
+    Disk,
+    Any,
+}
+
 struct Case {
     words: Vec<OsString>,
     input: Option<PathBuf>,
-    unordered: bool,
+    order: Order,
     code: i32,
-    out: Vec<u8>,
+    out: Vec<Vec<u8>>,
+    others: Vec<Other>,
+}
+
+struct Other {
+    listed: Vec<(PathBuf, PathBuf)>,
+    changes: Vec<(bool, Vec<u8>)>,
+}
+
+impl Case {
+    fn wanted(&self, tree: &Path) -> Vec<u8> {
+        let mut disk = Disk { tree, seen: HashMap::new() };
+        let mut lines = self.out.clone();
+        let mut others = self.others.iter().filter(|o| o.listed.iter().all(|(a, b)| disk.place(a) < disk.place(b)));
+        if let Some(other) = others.next() {
+            let mut at = 0;
+            for (added, line) in &other.changes {
+                if *added {
+                    lines.insert(at, line.clone());
+                    at += 1;
+                } else {
+                    at += lines[at..].iter().position(|l| l == line).unwrap();
+                    lines.remove(at);
+                }
+            }
+        }
+        assert!(others.next().is_none(), "{:?} has two answers", self.words);
+        if let Order::Disk = self.order {
+            lines.sort_by_cached_key(|line| self.place_of_line(line, &mut disk));
+        }
+        lines.concat()
+    }
+
+    fn place_of_line(&self, line: &[u8], disk: &mut Disk) -> Vec<usize> {
+        let line = line.strip_suffix(b"\n").unwrap();
+        let path = Path::new(OsStr::from_bytes(line.splitn(2, |b| *b == b'\t').last().unwrap()));
+        let roots = self.words.iter().filter(|w| !w.as_bytes().starts_with(b"-"));
+        let root = roots.clone().position(|w| path.starts_with(w));
+        let mut place = vec![root.unwrap_or(if path == Path::new("total") { roots.count() } else { 0 })];
+        let mut above = PathBuf::new();
+        for part in path.components() {
+            above.push(part);
+            place.push(disk.place(&above));
+        }
+        place.push(usize::MAX);
+        place
+    }
+}
+
+struct Disk<'a> {
+    tree: &'a Path,
+    seen: HashMap<PathBuf, Vec<OsString>>,
+}
+
+impl Disk<'_> {
+    fn place(&mut self, path: &Path) -> usize {
+        let folder = path.parent().unwrap_or(Path::new(""));
+        let names = self.seen.entry(folder.into()).or_insert_with(|| std::fs::read_dir(self.tree.join(folder)).unwrap().map(|e| e.unwrap().file_name()).collect());
+        path.file_name().and_then(|name| names.iter().position(|n| n == name)).unwrap_or(0)
+    }
 }
 
 fn read_cases(text: &str) -> Vec<Case> {
     let mut cases: Vec<Case> = Vec::new();
     for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("$ ").or(line.strip_prefix("~ ")) {
-            let mut parts = rest.split('\t');
-            let (code, input) = parts.next().map(|p| p.split_once('<').map_or((p, None), |(code, input)| (code, Some(OsString::from_vec(unescaped(input)).into())))).unwrap();
-            let words = parts.map(|p| OsString::from_vec(unescaped(p))).collect();
-            cases.push(Case { words, input, unordered: line.starts_with('~'), code: code.parse().unwrap(), out: Vec::new() });
-        } else {
-            cases.last_mut().unwrap().out.extend(unescaped(&line[1..]));
-        }
+        let (kind, rest) = line.split_at(1);
+        let order = match kind {
+            "$" => Order::Recorded,
+            "^" => Order::Disk,
+            "~" => Order::Any,
+            _ => {
+                let case = cases.last_mut().unwrap();
+                match kind {
+                    "@" => {
+                        let listed = rest.trim_start().split('\t').map(|p| p.split_once('<').unwrap()).map(|(a, b)| (a.into(), b.into())).collect();
+                        case.others.push(Other { listed, changes: Vec::new() });
+                    }
+                    "+" | "-" => case.others.last_mut().unwrap().changes.push((kind == "+", unescaped(rest))),
+                    " " => case.out.push(unescaped(rest)),
+                    _ => panic!("{line}"),
+                }
+                continue;
+            }
+        };
+        let mut parts = rest.trim_start().split('\t');
+        let (code, input) = parts.next().map(|p| p.split_once('<').map_or((p, None), |(code, input)| (code, Some(OsString::from_vec(unescaped(input)).into())))).unwrap();
+        let words = parts.map(|p| OsString::from_vec(unescaped(p))).collect();
+        cases.push(Case { words, input, order, code: code.parse().unwrap(), out: Vec::new(), others: Vec::new() });
     }
     cases
 }
@@ -207,9 +288,10 @@ fn answers_as_recorded(app: &str) {
                 "dgrep" => without_times(&out),
                 _ => out,
             };
-            let same = if case.unordered { pieces(&out) == pieces(&case.out) } else { out == case.out };
+            let wanted = case.wanted(&tree);
+            let same = if let Order::Any = case.order { pieces(&out) == pieces(&wanted) } else { out == wanted };
             if ran.status.code() != Some(case.code) || !same {
-                wrong.lock().unwrap().push(format!("{app} {:?}\nexit status {:?}, wanted {}\n{}wanted\n{}{}", case.words, ran.status.code(), case.code, String::from_utf8_lossy(&out), String::from_utf8_lossy(&case.out), String::from_utf8_lossy(&ran.stderr)));
+                wrong.lock().unwrap().push(format!("{app} {:?}\nexit status {:?}, wanted {}\n{}wanted\n{}{}", case.words, ran.status.code(), case.code, String::from_utf8_lossy(&out), String::from_utf8_lossy(&wanted), String::from_utf8_lossy(&ran.stderr)));
             }
         });
         let wrong = wrong.into_inner().unwrap();

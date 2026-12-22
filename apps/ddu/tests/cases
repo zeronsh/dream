@@ -10,7 +10,7 @@ $ 0	-f	ncdu.json
     4.0 KiB   20.0%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8d         ]  /srv/lib/deep/two\n
         0 B    0.0%  [            ]  /srv/lib/link\n
         0 B    0.0%  [            ]  /srv/lib/pipe\n
-~ 0	-f	ncdu.json	-s
+$ 0	-f	ncdu.json	-s
  20\t/srv/lib\n
 $ 0	-f	ncdu.json	-k
  8\t/srv/lib/deep\n
@@ -116,7 +116,7 @@ $ 0	-f	ncdu-e.json
  \n
  Largest symlinks:\n
         0 B    0.0%  [            ]  /srv/lib/link\n
-~ 0	-f	ncdu-e.json	-s
+$ 0	-f	ncdu-e.json	-s
  92\t/srv/lib\n
 $ 0	-f	ncdu-e.json	-k
  80\t/srv/lib/deep\n
@@ -231,7 +231,7 @@ $ 2	--json	missing
  {"root":"missing","error":"No such file or directory","total_bytes":0,"disk_bytes":,"apparent_bytes":0,"file_count":0,"symlink_count":0,"dir_count":0,"error_count":1,"scan_ms":,"top_dirs":[],"top_files":[],"entries":[],"total_entries":0}\n
 $ 2	missing	types
 $ 2	-o	-	types	many
-~ 2	-a	--tree	--min-bytes	10b	-c	missing	repo/sub	repo
+$ 2	-a	--tree	--min-bytes	10b	-c	missing	repo/sub	repo
 $ 0	-a	--tree	-0	-m
  ./sizes\x00./sizes/s1500000\x00./sizes/s1048576\x00./sizes/s1000000\x00./hl\x00./hl/big2\x00./hl/a\x00./hl/a/x\x00./sizes/s4096\x00./sizes/s4095\x00./sizes/s1025\x00./sizes/s1024\x00./sizes/s1023\x00./ncdu-e.json\x00./sizes/s1001\x00./sizes/s1000\x00./sizes/s999\x00./ncdu.json\x00./sizes/s512\x00./sizes/s511\x00./many\x00./repo\x00./hl/a/z2\x00./names\x00./repo/.gitignore\x00./repo/sub\x00./links\x00./repo/.git\x00./tagged/CACHEDIR.TAG\x00./tagged\x00./repo/doc\x00./many/f29.rs\x00./many/f28.rs\x00./many/f27.py\x00./many/f26.rs\x00./many/f25.rs\x00./many/f24.py\x00./names/\xe6\x97\xa5\xe6\x9c\xac\x00./repo/.git/info/exclude\x00./many/f23.rs\x00./repo/.git/info\x00./many/f22.rs\x00./repo/.git/HEAD\x00./many/f21.py\x00./repo/.fdignore\x00./repo/a\x00./many/f20.rs\x00./many/f19.rs\x00./plain\x00./many/f18.py\x00./types\x00./many/f17.rs\x00./many/f16.rs\x00./names/\xf0\x9f\xa6\x80\x00./repo/sub/.gitignore\x00./repo/.ignore\x00./many/f15.py\x00./names/bad\xe2\x82end\x00./many/f14.rs\x00./plain/.ignore\x00./links/dir\x00./many/f13.rs\x00./many/f12.py\x00./links/file\x00./names/\xc3\x89.txt\x00./names/\xc3\xa9.txt\x00./names/\xce\xa3igma\x00./names/.hidden.txt\x00./names/back\\slash\x00./names/bad\xffname\x00./many/f11.rs\x00./repo/#hash\x00./repo/logs/a.log\x00./names/bar.TAR.GZ\x00./repo/build\x00./repo/sub/build\x00./repo/a/cache\x00./repo/a/cache2\x00./repo/doc/deep\x00./repo/excluded.txt\x00./repo/sub/excluded.txt\x00./many/f10.rs\x00./names/foo.txt.gz\x00./repo/sub/build/in.txt\x00./repo/doc/index.html\x00./repo/keep.o\x00./repo/logs\x00./repo/sub/logs\x00./repo/main.c\x00./repo/main.o\x00./repo/only_top\x00./repo/sub/only_top\x00./repo/build/out.bin\x00./repo/doc/deep/page.html\x00./repo/doc/readme.md\x00./names/readme.txt\x00./repo/trail \x00./names/two\n
  lines\x00./repo/a/cache/x\x00./repo/a/cache/x/y\x00./repo/a/cache2/z\x00./names/README.md\x00./links/abs\x00./many/f09.py\x00./names/tab\there\x00./many/f08.rs\x00./links/up\x00./names/$dollar\x00./names/.hidden\x00./names/Foo.TXT\x00./names/br[ack]\x00./links/broken\x00./many/f07.rs\x00./names/foo.txt\x00./names/{curly}\x00./plain/.gitignore\x00./many/f06.py\x00./names/quote'\x00./names/sp ace\x00./names/trail.\x00./names/-dash\x00./names/a.b.c\x00./many/f05.rs\x00./names/noext\x00./types/one\x00./names/star*\x00./times\x00./many/f04.rs\x00./links/self\x00./names/..x\x00./names/dq"\x00./many/f03.py\x00./types/group_only\x00./types/run\x00./types/setgid\x00./types/setuid\x00./many/f02.rs\x00./names/q?\x00./repo/nested/.git\x00./repo/nested/.git/HEAD\x00./deep/a\x00./times/after\x00./times/at\x00./deep/a/b\x00./times/before\x00./deep/a/b/c\x00./deep/a/b/c/d\x00./deep\x00./deep/a/b/c/d/e\x00./times/epoch\x00./deep/a/b/c/d/e/f\x00./many/f01.rs\x00./types/full\x00./times/future\x00./deep/a/b/c/d/e/f/g\x00./deep/a/b/c/d/e/f/g/h\x00./links/loop\x00./repo/nested\x00./sizes/s1\x00./types/full/x\x00./deep/a-c/a\x00./deep/a/a\x00./deep/a/a/a\x00./deep/ab.c/a\x00./deep/ab/a-b\x00./deep/a-c\x00./plain/a.bak\x00./deep/a.c\x00./plain/a.tmp\x00./deep/ab\x00./deep/ab.c\x00./hl/b\x00./plain/b\x00./hl/b/c\x00./repo/.git/config\x00./empty\x00./types/empty\x00./types/empty_dir\x00./types/empty_run\x00./many/f00.py\x00./repo/hidden_by_fd\x00./tagged/inside\x00./tagged/more/inside\x00./repo/sub/local1\x00./repo/sub/main.o\x00./tagged/more\x00./repo/nested/n.c\x00./repo/nested/n.o\x00./types/open_dir\x00./repo/sub/other\x00./types/pipe\x00./links/real\x00./sizes/s0\x00./repo/secret\x00./repo/sub/secret\x00./types/socket\x00./types/sticky_dir\x00./types/sticky_only\x00./plain/x.bak\x00./deep/a/b/x.c\x00
@@ -375,7 +375,7 @@ $ 0	-a	--min-bytes	4096	./	empty
 $ 0	-a	-0	--tree
  ./sizes\x00./sizes/s1500000\x00./sizes/s1048576\x00./sizes/s1000000\x00./hl\x00./hl/big2\x00./hl/a\x00./hl/a/x\x00./sizes/s4096\x00./sizes/s4095\x00./sizes/s1025\x00./sizes/s1024\x00./sizes/s1023\x00./ncdu-e.json\x00./sizes/s1001\x00./sizes/s1000\x00./sizes/s999\x00./ncdu.json\x00./sizes/s512\x00./sizes/s511\x00./many\x00./repo\x00./hl/a/z2\x00./names\x00./repo/.gitignore\x00./repo/sub\x00./links\x00./repo/.git\x00./tagged/CACHEDIR.TAG\x00./tagged\x00./repo/doc\x00./many/f29.rs\x00./many/f28.rs\x00./many/f27.py\x00./many/f26.rs\x00./many/f25.rs\x00./many/f24.py\x00./names/\xe6\x97\xa5\xe6\x9c\xac\x00./repo/.git/info/exclude\x00./many/f23.rs\x00./repo/.git/info\x00./many/f22.rs\x00./repo/.git/HEAD\x00./many/f21.py\x00./repo/.fdignore\x00./repo/a\x00./many/f20.rs\x00./many/f19.rs\x00./plain\x00./many/f18.py\x00./types\x00./many/f17.rs\x00./many/f16.rs\x00./names/\xf0\x9f\xa6\x80\x00./repo/sub/.gitignore\x00./repo/.ignore\x00./many/f15.py\x00./names/bad\xe2\x82end\x00./many/f14.rs\x00./plain/.ignore\x00./links/dir\x00./many/f13.rs\x00./many/f12.py\x00./links/file\x00./names/\xc3\x89.txt\x00./names/\xc3\xa9.txt\x00./names/\xce\xa3igma\x00./names/.hidden.txt\x00./names/back\\slash\x00./names/bad\xffname\x00./many/f11.rs\x00./repo/#hash\x00./repo/logs/a.log\x00./names/bar.TAR.GZ\x00./repo/build\x00./repo/sub/build\x00./repo/a/cache\x00./repo/a/cache2\x00./repo/doc/deep\x00./repo/excluded.txt\x00./repo/sub/excluded.txt\x00./many/f10.rs\x00./names/foo.txt.gz\x00./repo/sub/build/in.txt\x00./repo/doc/index.html\x00./repo/keep.o\x00./repo/logs\x00./repo/sub/logs\x00./repo/main.c\x00./repo/main.o\x00./repo/only_top\x00./repo/sub/only_top\x00./repo/build/out.bin\x00./repo/doc/deep/page.html\x00./repo/doc/readme.md\x00./names/readme.txt\x00./repo/trail \x00./names/two\n
  lines\x00./repo/a/cache/x\x00./repo/a/cache/x/y\x00./repo/a/cache2/z\x00./names/README.md\x00./links/abs\x00./many/f09.py\x00./names/tab\there\x00./many/f08.rs\x00./links/up\x00./names/$dollar\x00./names/.hidden\x00./names/Foo.TXT\x00./names/br[ack]\x00./links/broken\x00./many/f07.rs\x00./names/foo.txt\x00./names/{curly}\x00./plain/.gitignore\x00./many/f06.py\x00./names/quote'\x00./names/sp ace\x00./names/trail.\x00./names/-dash\x00./names/a.b.c\x00./many/f05.rs\x00./names/noext\x00./types/one\x00./names/star*\x00./times\x00./many/f04.rs\x00./links/self\x00./names/..x\x00./names/dq"\x00./many/f03.py\x00./types/group_only\x00./types/run\x00./types/setgid\x00./types/setuid\x00./many/f02.rs\x00./names/q?\x00./repo/nested/.git\x00./repo/nested/.git/HEAD\x00./deep/a\x00./times/after\x00./times/at\x00./deep/a/b\x00./times/before\x00./deep/a/b/c\x00./deep/a/b/c/d\x00./deep\x00./deep/a/b/c/d/e\x00./times/epoch\x00./deep/a/b/c/d/e/f\x00./many/f01.rs\x00./types/full\x00./times/future\x00./deep/a/b/c/d/e/f/g\x00./deep/a/b/c/d/e/f/g/h\x00./links/loop\x00./repo/nested\x00./sizes/s1\x00./types/full/x\x00./deep/a-c/a\x00./deep/a/a\x00./deep/a/a/a\x00./deep/ab.c/a\x00./deep/ab/a-b\x00./deep/a-c\x00./plain/a.bak\x00./deep/a.c\x00./plain/a.tmp\x00./deep/ab\x00./deep/ab.c\x00./hl/b\x00./plain/b\x00./hl/b/c\x00./repo/.git/config\x00./empty\x00./types/empty\x00./types/empty_dir\x00./types/empty_run\x00./many/f00.py\x00./repo/hidden_by_fd\x00./tagged/inside\x00./tagged/more/inside\x00./repo/sub/local1\x00./repo/sub/main.o\x00./tagged/more\x00./repo/nested/n.c\x00./repo/nested/n.o\x00./types/open_dir\x00./repo/sub/other\x00./types/pipe\x00./links/real\x00./sizes/s0\x00./repo/secret\x00./repo/sub/secret\x00./types/socket\x00./types/sticky_dir\x00./types/sticky_only\x00./plain/x.bak\x00./deep/a/b/x.c\x00
-~ 0	-r	-b	many	empty
+$ 0	-r	-b	many	empty
  435\tmany\n
  0\tempty\n
 $ 0	-a	-l	-j	8	types/one
@@ -411,7 +411,7 @@ $ 0	-a	--exclude-kernfs	deep
         0 B    0.0%  [            ]  deep/ab/a-b\n
         0 B    0.0%  [            ]  deep/a.c\n
         0 B    0.0%  [            ]  deep/a/b/x.c\n
-~ 0	-b	--paths-only
+$ 0	-b	--paths-only
  ./sizes\n
  ./sizes/s1500000\n
  ./sizes/s1048576\n
@@ -759,7 +759,7 @@ $ 0	-a	-E	**/b	--flat	--sort	name	-l	--top	1000	repo
         0 B    0.0%  [            ]  repo/sub/other\n
         0 B    0.0%  [            ]  repo/sub/secret\n
        10 B    2.9%  [\xe2\x96\x8d           ]  repo/trail \n
-$ 0	-a	--top	5	--by-ext	-m
+^ 0	-a	--top	5	--by-ext	-m
  1\t./plain\n
  1\t./names\n
  1\t./many\n
@@ -807,6 +807,18 @@ $ 0	-a	--top	5	--by-ext	-m
  1\t./types/full\n
  1\t./types\n
  4\t.\n
+@ hl/b<hl/a	hl/b<hl/big
+-1\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++1\t./hl/b/c\n
+-0\t./hl/b\n
++1\t./hl/b\n
+@ hl/big<hl/b	hl/b<hl/a
+-1\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++1\t./hl/b\n
 $ 0	-a
  ddu: .  total=3.5 MiB (apparent; disk=)  files=149 symlinks=7 dirs=47 errors=0 scan=ms\n
  \n
@@ -853,7 +865,7 @@ $ 0	-a
       300 B    0.0%  [            ]  ./hl/a/z2\n
        73 B    0.0%  [            ]  ./repo/.gitignore\n
        44 B    0.0%  [            ]  ./tagged/CACHEDIR.TAG\n
-~ 0	-a	-s	--top	0	-l	--flat
+$ 0	-a	-s	--top	0	-l	--flat
  3619\t.\n
 $ 0	-a	--exclude-kernfs
  ddu: .  total=3.5 MiB (apparent; disk=)  files=149 symlinks=7 dirs=47 errors=0 scan=ms\n
@@ -949,7 +961,7 @@ $ 0	-a	-l
       300 B    0.0%  [            ]  ./hl/b/z\n
 $ 0	-a	-r	-m	--by-ext	names
  1\tnames\n
-~ 2	-a	-c	missing	types
+$ 2	-a	-c	missing	types
 $ 2	-a	-x	hl/a	a	links
 $ 0	-a	./deep
  ddu: ./deep  total=1 B (apparent; disk=)  files=7 dirs=12 errors=0 scan=ms\n
@@ -971,7 +983,7 @@ $ 0	-a	./deep
         0 B    0.0%  [            ]  ./deep/ab/a-b\n
         0 B    0.0%  [            ]  ./deep/a.c\n
         0 B    0.0%  [            ]  ./deep/a/b/x.c\n
-~ 0	-a	--sort	size	-c	many
+$ 0	-a	--sort	size	-c	many
  1\tmany\n
  1\ttotal\n
 $ 0	-a	--si	-d	0	-t	4K	--tree	repo/sub
@@ -1113,7 +1125,7 @@ $ 0	-a	-t	5K
     1.0 MiB   28.4%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8d        ]  ./sizes/s1048576\n
   976.6 KiB   27.1%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8e        ]  ./sizes/s1000000\n
   120.6 KiB    3.3%  [\xe2\x96\x8d           ]  ./hl/big2\n
-~ 0	-b	./deep
+^ 0	-b	./deep
  0\t./deep/ab.c\n
  0\t./deep/ab\n
  0\t./deep/a/a\n
@@ -1652,7 +1664,7 @@ $ 0	-a	-E	f*	--min-bytes	0	--exclude-kernfs	links/broken
  \n
  Largest symlinks:\n
         7 B  100.0%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88]  links/broken\n
-~ 0	--flat	-b	-0
+$ 0	--flat	-b	-0
  ./sizes\x00./sizes/s1500000\x00./sizes/s1048576\x00./sizes/s1000000\x00./hl\x00./hl/big2\x00./hl/a\x00./hl/a/x\x00./sizes/s4096\x00./sizes/s4095\x00./sizes/s1025\x00./sizes/s1024\x00./sizes/s1023\x00./ncdu-e.json\x00./sizes/s1001\x00./sizes/s1000\x00./sizes/s999\x00./ncdu.json\x00./sizes/s512\x00./sizes/s511\x00./many\x00./repo\x00./hl/a/z2\x00./names\x00./repo/.gitignore\x00./repo/sub\x00./links\x00./repo/.git\x00./tagged/CACHEDIR.TAG\x00./tagged\x00./repo/doc\x00./many/f29.rs\x00./many/f28.rs\x00./many/f27.py\x00./many/f26.rs\x00./many/f25.rs\x00./many/f24.py\x00./names/\xe6\x97\xa5\xe6\x9c\xac\x00./repo/.git/info/exclude\x00./many/f23.rs\x00./repo/.git/info\x00./many/f22.rs\x00./repo/.git/HEAD\x00./many/f21.py\x00./repo/.fdignore\x00./repo/a\x00./many/f20.rs\x00./many/f19.rs\x00./plain\x00./many/f18.py\x00./types\x00./many/f17.rs\x00./many/f16.rs\x00./names/\xf0\x9f\xa6\x80\x00./repo/sub/.gitignore\x00./repo/.ignore\x00./many/f15.py\x00./names/bad\xe2\x82end\x00./many/f14.rs\x00./plain/.ignore\x00./links/dir\x00./many/f13.rs\x00./many/f12.py\x00./links/file\x00./names/\xc3\x89.txt\x00./names/\xc3\xa9.txt\x00./names/\xce\xa3igma\x00./names/.hidden.txt\x00./names/back\\slash\x00./names/bad\xffname\x00./many/f11.rs\x00./repo/#hash\x00./repo/logs/a.log\x00./names/bar.TAR.GZ\x00./repo/build\x00./repo/sub/build\x00./repo/a/cache\x00./repo/a/cache2\x00./repo/doc/deep\x00./repo/excluded.txt\x00./repo/sub/excluded.txt\x00./many/f10.rs\x00./names/foo.txt.gz\x00./repo/sub/build/in.txt\x00./repo/doc/index.html\x00./repo/keep.o\x00./repo/logs\x00./repo/sub/logs\x00./repo/main.c\x00./repo/main.o\x00./repo/only_top\x00./repo/sub/only_top\x00./repo/build/out.bin\x00./repo/doc/deep/page.html\x00./repo/doc/readme.md\x00./names/readme.txt\x00./repo/trail \x00./names/two\n
  lines\x00./repo/a/cache/x\x00./repo/a/cache/x/y\x00./repo/a/cache2/z\x00./names/README.md\x00./links/abs\x00./many/f09.py\x00./names/tab\there\x00./many/f08.rs\x00./links/up\x00./names/$dollar\x00./names/.hidden\x00./names/Foo.TXT\x00./names/br[ack]\x00./links/broken\x00./many/f07.rs\x00./names/foo.txt\x00./names/{curly}\x00./plain/.gitignore\x00./many/f06.py\x00./names/quote'\x00./names/sp ace\x00./names/trail.\x00./names/-dash\x00./names/a.b.c\x00./many/f05.rs\x00./names/noext\x00./types/one\x00./names/star*\x00./times\x00./many/f04.rs\x00./links/self\x00./names/..x\x00./names/dq"\x00./many/f03.py\x00./types/group_only\x00./types/run\x00./types/setgid\x00./types/setuid\x00./many/f02.rs\x00./names/q?\x00./repo/nested/.git\x00./repo/nested/.git/HEAD\x00./deep/a\x00./times/after\x00./times/at\x00./deep/a/b\x00./times/before\x00./deep/a/b/c\x00./deep/a/b/c/d\x00./deep\x00./deep/a/b/c/d/e\x00./times/epoch\x00./deep/a/b/c/d/e/f\x00./many/f01.rs\x00./types/full\x00./times/future\x00./deep/a/b/c/d/e/f/g\x00./deep/a/b/c/d/e/f/g/h\x00./links/loop\x00./repo/nested\x00./sizes/s1\x00./types/full/x\x00./deep/a-c/a\x00./deep/a/a\x00./deep/a/a/a\x00./deep/ab.c/a\x00./deep/ab/a-b\x00./deep/a-c\x00./plain/a.bak\x00./deep/a.c\x00./plain/a.tmp\x00./deep/ab\x00./deep/ab.c\x00./hl/b\x00./plain/b\x00./hl/b/c\x00./repo/.git/config\x00./empty\x00./types/empty\x00./types/empty_dir\x00./types/empty_run\x00./many/f00.py\x00./repo/hidden_by_fd\x00./tagged/inside\x00./tagged/more/inside\x00./repo/sub/local1\x00./repo/sub/main.o\x00./tagged/more\x00./repo/nested/n.c\x00./repo/nested/n.o\x00./types/open_dir\x00./repo/sub/other\x00./types/pipe\x00./links/real\x00./sizes/s0\x00./repo/secret\x00./repo/sub/secret\x00./types/socket\x00./types/sticky_dir\x00./types/sticky_only\x00./plain/x.bak\x00./deep/a/b/x.c\x00
 $ 0	-a	--by-ext
@@ -1881,7 +1893,19 @@ $ 0	-a	--tree	-m	-r	-L	hl
  0\thl/b/c\n
  0\thl/b\n
  1\thl\n
-~ 0	-a	--sort	name	-c	--top	1000	.
+@ hl/b<hl/a	hl/b<hl/big
+-1\thl/a\n
+-0\thl/b/c\n
+-0\thl/b\n
++1\thl/b/c\n
++1\thl/b\n
++0\thl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-1\thl/a\n
+-0\thl/b\n
++1\thl/b\n
++0\thl/a\n
+^ 0	-a	--sort	name	-c	--top	1000	.
  1\t./plain\n
  1\t./names\n
  1\t./many\n
@@ -1930,7 +1954,22 @@ $ 0	-a	--tree	-m	-r	-L	hl
  1\t./types\n
  3609\t.\n
  3609\ttotal\n
-~ 0	-b	-s	-l	links/broken
+@ hl/b<hl/a	hl/b<hl/big
+-6\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5\t./hl/b/c\n
+-0\t./hl/b\n
++6\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-6\t./hl/a\n
++1\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-6\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++1\t./hl/b\n
+$ 0	-b	-s	-l	links/broken
  7\tlinks/broken\n
 $ 0	-a	-h	-0	deep	deep	empty
  deep/a\x00deep/a/b\x00deep/a/b/c\x00deep/a/b/c/d\x00deep/a/b/c/d/e\x00deep/a/b/c/d/e/f\x00deep/a/b/c/d/e/f/g\x00deep/a/b/c/d/e/f/g/h\x00deep/a-c/a\x00deep/a/a\x00deep/a/a/a\x00deep/ab.c/a\x00deep/ab/a-b\x00deep/a-c\x00deep/a.c\x00deep/ab\x00deep/ab.c\x00deep/a/b/x.c\x00empty\x00
@@ -1959,7 +1998,7 @@ $ 0	-a	many
        12 B    2.8%  [\xe2\x96\x8d           ]  many/f12.py\n
        11 B    2.5%  [\xe2\x96\x8e           ]  many/f11.rs\n
        10 B    2.3%  [\xe2\x96\x8e           ]  many/f10.rs\n
-~ 0	--no-tui	-s	-x	-a
+$ 0	--no-tui	-s	-x	-a
  3609\t.\n
 $ 0	-a	-d	5	-h	-h	tagged	repo/sub	many
  ddu: tagged  total=44 B (apparent; disk=)  files=3 dirs=2 errors=0 scan=ms\n
@@ -2194,12 +2233,20 @@ $ 0	-a	-l	--si	types/two
  \n
  Largest files:\n
         5 B  100.0%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88]  types/two\n
-$ 1	-a	-L	-t	4K	-m	-x
+^ 1	-a	-L	-t	4K	-m	-x
  4\t./sizes\n
  1\t./hl/a\n
  1\t./hl\n
  4\t.\n
-~ 0	-a	-s	deep/a/b
+@ hl/b<hl/a	hl/b<hl/big
+-1\t./hl/a\n
++1\t./hl/b/c\n
++1\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-1\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-1\t./hl/a\n
+$ 0	-a	-s	deep/a/b
  1\tdeep/a/b\n
 $ 2	--min-bytes	3x	-a	deep/a/b
 $ 0	-a	-j	2
@@ -2475,7 +2522,7 @@ $ 0	-a	--si	--paths-only
  ./types/sticky_only\n
  ./plain/x.bak\n
  ./deep/a/b/x.c\n
-$ 0	-a	-k	-E	**/b
+^ 0	-a	-k	-E	**/b
  1\t./plain\n
  1\t./names\n
  1\t./many\n
@@ -2515,6 +2562,9 @@ $ 0	-a	-k	-E	**/b
  1\t./types/full\n
  1\t./types\n
  3609\t.\n
+@ hl/big<hl/a
+-6\t./hl/a\n
++1\t./hl/a\n
 $ 0	-a	-E	sub	-E	many/*	-d	3
  ddu: .  total=3.5 MiB (apparent; disk=)  files=110 symlinks=7 dirs=45 errors=0 scan=ms\n
  \n
@@ -2958,11 +3008,11 @@ $ 0	-a	--exclude-caches	many
        12 B    2.8%  [\xe2\x96\x8d           ]  many/f12.py\n
        11 B    2.5%  [\xe2\x96\x8e           ]  many/f11.rs\n
        10 B    2.3%  [\xe2\x96\x8e           ]  many/f10.rs\n
-~ 0	-j	3	-c	-x	-b	tagged
+$ 0	-j	3	-c	-x	-b	tagged
  0\ttagged/more\n
  44\ttagged\n
  44\ttotal\n
-$ 0	-a	-k	-k
+^ 0	-a	-k	-k
  1\t./plain\n
  1\t./names\n
  1\t./many\n
@@ -3010,9 +3060,24 @@ $ 0	-a	-k	-k
  1\t./types/full\n
  1\t./types\n
  3609\t.\n
-~ 0	-a	-s
+@ hl/b<hl/a	hl/b<hl/big
+-6\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5\t./hl/b/c\n
+-0\t./hl/b\n
++6\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-6\t./hl/a\n
++1\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-6\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++1\t./hl/b\n
+$ 0	-a	-s
  3609\t.\n
-~ 0	-a	--no-tui	-m	-c	--by-ext	names	hl/a
+$ 0	-a	--no-tui	-m	-c	--by-ext	names	hl/a
  1\tnames\n
  1\thl/a\n
  1\ttotal\n
@@ -3038,7 +3103,7 @@ $ 0	-a	--no-tui	deep
         0 B    0.0%  [            ]  deep/ab/a-b\n
         0 B    0.0%  [            ]  deep/a.c\n
         0 B    0.0%  [            ]  deep/a/b/x.c\n
-~ 0	-j	8	-L	-b	empty	tagged
+$ 0	-j	8	-L	-b	empty	tagged
  0\tempty\n
  0\ttagged/more\n
  44\ttagged\n
@@ -3102,7 +3167,7 @@ $ 0	-a	--exclude-caches	types	names	hl
   120.6 KiB   95.9%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8c]  hl/big2\n
     4.9 KiB    3.9%  [\xe2\x96\x8c           ]  hl/a/x\n
       300 B    0.2%  [            ]  hl/a/z2\n
-~ 0	-a	-j	1	-s	many
+$ 0	-a	-j	1	-s	many
  1\tmany\n
 $ 0	-a	-h	-E	a
  ddu: .  total=3.5 MiB (apparent; disk=)  files=140 symlinks=7 dirs=34 errors=0 scan=ms\n
@@ -3150,11 +3215,11 @@ $ 0	-a	-h	-E	a
       300 B    0.0%  [            ]  ./hl/b/z\n
        73 B    0.0%  [            ]  ./repo/.gitignore\n
        44 B    0.0%  [            ]  ./tagged/CACHEDIR.TAG\n
-~ 0	-a	-s	-s
+$ 0	-a	-s	-s
  3609\t.\n
-~ 0	-b	types/one
+$ 0	-b	types/one
  5\ttypes/one\n
-~ 0	-b	--paths-only	--exclude-caches	-b	hl
+$ 0	-b	--paths-only	--exclude-caches	-b	hl
  hl/big2\n
  hl/a\n
  hl/a/x\n
@@ -3571,7 +3636,7 @@ $ 2	-a	-0	--flat	-r	a	empty	tagged
 $ 0	-a	-0	tagged	hl
  tagged/CACHEDIR.TAG\x00tagged/inside\x00tagged/more/inside\x00tagged/more\x00hl/big2\x00hl/a\x00hl/a/x\x00hl/a/z2\x00hl/b\x00hl/b/c\x00
 $ 2	-a	--no-tui	missing
-$ 0	-a	-m	--sort	size	sizes	./
+^ 0	-a	-m	--sort	size	sizes	./
  4\tsizes\n
  1\t./plain\n
  1\t./names\n
@@ -3619,7 +3684,19 @@ $ 0	-a	-m	--sort	size	sizes	./
  1\t./types/full\n
  1\t./types\n
  1\t.\n
-$ 1	-a	-E	f*	-L	-k	--tree
+@ hl/b<hl/a	hl/b<hl/big
+-1\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++1\t./hl/b/c\n
+-0\t./hl/b\n
++1\t./hl/b\n
+@ hl/big<hl/b	hl/b<hl/a
+-1\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++1\t./hl/b\n
+^ 1	-a	-E	f*	-L	-k	--tree
  1\t./plain\n
  1\t./names\n
  0\t./many\n
@@ -3665,6 +3742,21 @@ $ 1	-a	-E	f*	-L	-k	--tree
  0\t./types/empty_dir\n
  1\t./types\n
  3609\t.\n
+@ hl/b<hl/a	hl/b<hl/big
+-6\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5\t./hl/b/c\n
+-0\t./hl/b\n
++6\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-6\t./hl/a\n
++1\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-6\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++1\t./hl/b\n
 $ 0	-a	--flat	--flat	-0	--top	2
  ./sizes\x00./sizes/s1500000\x00
 $ 0	-a	-j	2	links/dir
@@ -3745,12 +3837,27 @@ $ 0	-a	hl
     4.9 KiB    3.9%  [\xe2\x96\x8c           ]  hl/a/x\n
       300 B    0.2%  [            ]  hl/a/z2\n
 $ 2	-a	--no-tui	-L	missing	deep
-~ 0	-a	-E	*.txt	-c	hl
+$ 0	-a	-E	*.txt	-c	hl
  6\thl/a\n
  0\thl/b/c\n
  0\thl/b\n
  126\thl\n
  126\ttotal\n
+@ hl/b<hl/a	hl/b<hl/big
+-6\thl/a\n
+-0\thl/b/c\n
+-0\thl/b\n
++5\thl/b/c\n
++6\thl/b\n
++0\thl/a\n
+@ hl/big<hl/a	hl/a<hl/b
+-6\thl/a\n
++1\thl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-6\thl/a\n
+-0\thl/b\n
++1\thl/b\n
++0\thl/a\n
 $ 0	-a	--flat	-L	repo/sub
  ddu: repo/sub  total=55 B (apparent; disk=)  files=9 dirs=2 errors=0 scan=ms\n
  \n
@@ -3798,7 +3905,7 @@ $ 0	-a	deep/a/b	many
        12 B    2.8%  [\xe2\x96\x8d           ]  many/f12.py\n
        11 B    2.5%  [\xe2\x96\x8e           ]  many/f11.rs\n
        10 B    2.3%  [\xe2\x96\x8e           ]  many/f10.rs\n
-$ 0	-a	-m	.
+^ 0	-a	-m	.
  1\t./plain\n
  1\t./names\n
  1\t./many\n
@@ -3846,6 +3953,18 @@ $ 0	-a	-m	.
  1\t./types/full\n
  1\t./types\n
  4\t.\n
+@ hl/b<hl/a	hl/b<hl/big
+-1\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++1\t./hl/b/c\n
+-0\t./hl/b\n
++1\t./hl/b\n
+@ hl/big<hl/b	hl/b<hl/a
+-1\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++1\t./hl/b\n
 $ 0	-a	-j	2	-r	types
  ddu: types  total=18 B (apparent; disk=)  files=9 dirs=6 errors=0 scan=ms\n
  \n
@@ -3891,7 +4010,7 @@ $ 0	-a	-E	*.txt	names
         6 B    2.8%  [\xe2\x96\x8d           ]  names/sp ace\n
         6 B    2.8%  [\xe2\x96\x8d           ]  names/trail.\n
         5 B    2.3%  [\xe2\x96\x8e           ]  names/-dash\n
-$ 0	-a	-m	./deep	links
+^ 0	-a	-m	./deep	links
  0\t./deep/ab.c\n
  0\t./deep/ab\n
  0\t./deep/a/a\n
@@ -3925,7 +4044,7 @@ $ 0	-a	sizes
       511 B    0.0%  [            ]  sizes/s511\n
         1 B    0.0%  [            ]  sizes/s1\n
         0 B    0.0%  [            ]  sizes/s0\n
-~ 0	-a	-l	--flat	-s	--no-tui	types
+$ 0	-a	-l	--flat	-s	--no-tui	types
  1\ttypes\n
 $ 0	--paths-only	-a	--exclude-caches	--exclude-kernfs	types	repo/sub
  types/one\n
@@ -4006,7 +4125,7 @@ $ 0	-a	-h	types
         0 B    0.0%  [            ]  types/empty_run\n
         0 B    0.0%  [            ]  types/pipe\n
         0 B    0.0%  [            ]  types/socket\n
-~ 0	-b
+^ 0	-b
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -4054,7 +4173,22 @@ $ 0	-a	-h	types
  1\t./types/full\n
  18\t./types\n
  3695364\t.\n
-~ 0	-a	-L	-c	many
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5000\t./hl/b/c\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+$ 0	-a	-L	-c	many
  1\tmany\n
  1\ttotal\n
 $ 2	-a	-h	-h	--sort	size	-j	1	missing	.	deep/
@@ -4138,9 +4272,9 @@ $ 0	-a	-l	-t	1
       511 B    0.0%  [            ]  ./sizes/s511\n
       300 B    0.0%  [            ]  ./hl/b/z\n
 $ 2	-a	--min-bytes	0	a
-~ 0	-b	--tree	types/one
+$ 0	-b	--tree	types/one
  5\ttypes/one\n
-~ 0	-b	repo
+^ 0	-b	repo
  1\trepo/nested/.git\n
  1\trepo/nested\n
  10\trepo/build\n
@@ -4226,7 +4360,7 @@ $ 0	-a	--flat	--no-tui
       534 B    0.0%  [            ]  ./ncdu.json\n
       512 B    0.0%  [            ]  ./sizes/s512\n
       511 B    0.0%  [            ]  ./sizes/s511\n
-~ 0	-a	-s	--exclude-kernfs	--top	10
+$ 0	-a	-s	--exclude-kernfs	--top	10
  3609\t.\n
 $ 2	-a	--si	--si	--exclude-kernfs	missing	tagged
 $ 0	-a	--exclude-kernfs	-h	-t	1M
@@ -4566,7 +4700,7 @@ $ 0	-a	-j	2	-r	names	deep/
         0 B    0.0%  [            ]  deep/ab/a-b\n
         0 B    0.0%  [            ]  deep/a.c\n
         0 B    0.0%  [            ]  deep/a/b/x.c\n
-~ 0	-a	-c
+^ 0	-a	-c
  1\t./plain\n
  1\t./names\n
  1\t./many\n
@@ -4615,8 +4749,23 @@ $ 0	-a	-j	2	-r	names	deep/
  1\t./types\n
  3609\t.\n
  3609\ttotal\n
+@ hl/b<hl/a	hl/b<hl/big
+-6\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5\t./hl/b/c\n
+-0\t./hl/b\n
++6\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-6\t./hl/a\n
++1\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-6\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++1\t./hl/b\n
 $ 2	-a	--min-bytes	1.5M	missing	a	deep/a/b
-~ 0	-b	-j	3	names	hl	./
+^ 0	-b	-j	3	names	hl	./
  269\tnames\n
  5300\thl/a\n
  0\thl/b/c\n
@@ -4664,6 +4813,21 @@ $ 2	-a	--min-bytes	1.5M	missing	a	deep/a/b
  1\t./types/full\n
  18\t./types\n
  3566339\t.\n
+@ hl/b<hl/a	hl/b<hl/big
+-5300\thl/a\n
++0\thl/a\n
+-0\thl/b/c\n
++5000\thl/b/c\n
+-0\thl/b\n
++5300\thl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\thl/a\n
++300\thl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\thl/a\n
++0\thl/a\n
+-0\thl/b\n
++300\thl/b\n
 $ 0	-a	--exclude-kernfs	--top	1
  ddu: .  total=3.5 MiB (apparent; disk=)  files=149 symlinks=7 dirs=47 errors=0 scan=ms\n
  \n
@@ -4677,9 +4841,9 @@ $ 0	-a	-h	-t	1	links/dir
  \n
  Largest symlinks:\n
        13 B  100.0%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88]  links/dir\n
-~ 0	-a	-s	--exclude-kernfs	names
+$ 0	-a	-s	--exclude-kernfs	names
  1\tnames\n
-~ 0	-a	-c	-k	-0
+$ 0	-a	-c	-k	-0
  ./sizes\x00./sizes/s1500000\x00./sizes/s1048576\x00./sizes/s1000000\x00./hl\x00./hl/big2\x00./hl/a\x00./hl/a/x\x00./sizes/s4096\x00./sizes/s4095\x00./sizes/s1025\x00./sizes/s1024\x00./sizes/s1023\x00./ncdu-e.json\x00./sizes/s1001\x00./sizes/s1000\x00./sizes/s999\x00./ncdu.json\x00./sizes/s512\x00./sizes/s511\x00./many\x00./repo\x00./hl/a/z2\x00./names\x00./repo/.gitignore\x00./repo/sub\x00./links\x00./repo/.git\x00./tagged/CACHEDIR.TAG\x00./tagged\x00./repo/doc\x00./many/f29.rs\x00./many/f28.rs\x00./many/f27.py\x00./many/f26.rs\x00./many/f25.rs\x00./many/f24.py\x00./names/\xe6\x97\xa5\xe6\x9c\xac\x00./repo/.git/info/exclude\x00./many/f23.rs\x00./repo/.git/info\x00./many/f22.rs\x00./repo/.git/HEAD\x00./many/f21.py\x00./repo/.fdignore\x00./repo/a\x00./many/f20.rs\x00./many/f19.rs\x00./plain\x00./many/f18.py\x00./types\x00./many/f17.rs\x00./many/f16.rs\x00./names/\xf0\x9f\xa6\x80\x00./repo/sub/.gitignore\x00./repo/.ignore\x00./many/f15.py\x00./names/bad\xe2\x82end\x00./many/f14.rs\x00./plain/.ignore\x00./links/dir\x00./many/f13.rs\x00./many/f12.py\x00./links/file\x00./names/\xc3\x89.txt\x00./names/\xc3\xa9.txt\x00./names/\xce\xa3igma\x00./names/.hidden.txt\x00./names/back\\slash\x00./names/bad\xffname\x00./many/f11.rs\x00./repo/#hash\x00./repo/logs/a.log\x00./names/bar.TAR.GZ\x00./repo/build\x00./repo/sub/build\x00./repo/a/cache\x00./repo/a/cache2\x00./repo/doc/deep\x00./repo/excluded.txt\x00./repo/sub/excluded.txt\x00./many/f10.rs\x00./names/foo.txt.gz\x00./repo/sub/build/in.txt\x00./repo/doc/index.html\x00./repo/keep.o\x00./repo/logs\x00./repo/sub/logs\x00./repo/main.c\x00./repo/main.o\x00./repo/only_top\x00./repo/sub/only_top\x00./repo/build/out.bin\x00./repo/doc/deep/page.html\x00./repo/doc/readme.md\x00./names/readme.txt\x00./repo/trail \x00./names/two\n
  lines\x00./repo/a/cache/x\x00./repo/a/cache/x/y\x00./repo/a/cache2/z\x00./names/README.md\x00./links/abs\x00./many/f09.py\x00./names/tab\there\x00./many/f08.rs\x00./links/up\x00./names/$dollar\x00./names/.hidden\x00./names/Foo.TXT\x00./names/br[ack]\x00./links/broken\x00./many/f07.rs\x00./names/foo.txt\x00./names/{curly}\x00./plain/.gitignore\x00./many/f06.py\x00./names/quote'\x00./names/sp ace\x00./names/trail.\x00./names/-dash\x00./names/a.b.c\x00./many/f05.rs\x00./names/noext\x00./types/one\x00./names/star*\x00./times\x00./many/f04.rs\x00./links/self\x00./names/..x\x00./names/dq"\x00./many/f03.py\x00./types/group_only\x00./types/run\x00./types/setgid\x00./types/setuid\x00./many/f02.rs\x00./names/q?\x00./repo/nested/.git\x00./repo/nested/.git/HEAD\x00./deep/a\x00./times/after\x00./times/at\x00./deep/a/b\x00./times/before\x00./deep/a/b/c\x00./deep/a/b/c/d\x00./deep\x00./deep/a/b/c/d/e\x00./times/epoch\x00./deep/a/b/c/d/e/f\x00./many/f01.rs\x00./types/full\x00./times/future\x00./deep/a/b/c/d/e/f/g\x00./deep/a/b/c/d/e/f/g/h\x00./links/loop\x00./repo/nested\x00./sizes/s1\x00./types/full/x\x00./deep/a-c/a\x00./deep/a/a\x00./deep/a/a/a\x00./deep/ab.c/a\x00./deep/ab/a-b\x00./deep/a-c\x00./plain/a.bak\x00./deep/a.c\x00./plain/a.tmp\x00./deep/ab\x00./deep/ab.c\x00./hl/b\x00./plain/b\x00./hl/b/c\x00./repo/.git/config\x00./empty\x00./types/empty\x00./types/empty_dir\x00./types/empty_run\x00./many/f00.py\x00./repo/hidden_by_fd\x00./tagged/inside\x00./tagged/more/inside\x00./repo/sub/local1\x00./repo/sub/main.o\x00./tagged/more\x00./repo/nested/n.c\x00./repo/nested/n.o\x00./types/open_dir\x00./repo/sub/other\x00./types/pipe\x00./links/real\x00./sizes/s0\x00./repo/secret\x00./repo/sub/secret\x00./types/socket\x00./types/sticky_dir\x00./types/sticky_only\x00./plain/x.bak\x00./deep/a/b/x.c\x00
 $ 0	-a	-j	8	--by-ext	repo/sub	empty	types
@@ -4895,7 +5059,7 @@ $ 0	-a	--tree	deep	sizes
       511 B    0.0%  [            ]    s511\n
         1 B    0.0%  [            ]    s1\n
         0 B    0.0%  [            ]    s0\n
-~ 0	-a	--flat	-c	hl/a
+$ 0	-a	--flat	-c	hl/a
  6\thl/a\n
  6\ttotal\n
 $ 0	-a	-x	-d	0	-h
@@ -4925,7 +5089,7 @@ $ 0	-a	--min-bytes	1.5M
  \n
  Largest directories:\n
     3.4 MiB   96.4%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8b]  ./sizes/ (15)\n
-~ 1	-a	-L	--tree	--exclude-kernfs	-s
+$ 1	-a	-L	--tree	--exclude-kernfs	-s
  3609\t.\n
 $ 0	-a	--by-ext	-r
  ddu: .  total=3.5 MiB (apparent; disk=)  files=149 symlinks=7 dirs=47 errors=0 scan=ms\n
@@ -4947,7 +5111,7 @@ $ 0	-a	--by-ext	-r
         3 B    0.0%        1  .x\n
         0 B    0.0%        2  .bak\n
         0 B    0.0%        1  .tmp\n
-~ 0	-a	--sort	name	-c	--top	1000	./deep	empty	names
+^ 0	-a	--sort	name	-c	--top	1000	./deep	empty	names
  0\t./deep/ab.c\n
  0\t./deep/ab\n
  0\t./deep/a/a\n
@@ -5009,20 +5173,28 @@ $ 0	-a	--min-bytes	0
       300 B    0.0%  [            ]  ./hl/a/z2\n
        73 B    0.0%  [            ]  ./repo/.gitignore\n
        44 B    0.0%  [            ]  ./tagged/CACHEDIR.TAG\n
-~ 0	-a	--by-ext	-k	-s	hl/a
+$ 0	-a	--by-ext	-k	-s	hl/a
  6\thl/a\n
-$ 0	-a	-m	--min-bytes	2kb
+^ 0	-a	-m	--min-bytes	2kb
  4\t./sizes\n
  1\t./hl/a\n
  1\t./hl\n
  4\t.\n
+@ hl/b<hl/a	hl/b<hl/big
+-1\t./hl/a\n
++1\t./hl/b/c\n
++1\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-1\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-1\t./hl/a\n
 $ 0	-a	-E	**/b	hl/a
  ddu: hl/a  total=5.2 KiB (apparent; disk=)  files=2 dirs=1 errors=0 scan=ms\n
  \n
  Largest files:\n
     4.9 KiB   94.3%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8d]  hl/a/x\n
       300 B    5.7%  [\xe2\x96\x8b           ]  hl/a/z2\n
-~ 0	-a	-c	-x	deep/
+^ 0	-a	-c	-x	deep/
  0\tdeep/ab.c\n
  0\tdeep/ab\n
  0\tdeep/a/a\n
@@ -5042,7 +5214,7 @@ $ 0	-a	-t	1M	many	tagged
  ddu: many  total=435 B (apparent; disk=)  files=30 dirs=1 errors=0 scan=ms\n
  \n
  ddu: tagged  total=44 B (apparent; disk=)  files=3 dirs=2 errors=0 scan=ms\n
-~ 0	-a	-d	0	-s	-r	--min-bytes	1K
+$ 0	-a	-d	0	-s	-r	--min-bytes	1K
  3609\t.\n
 $ 0	-a	-t	1	-L	--exclude-caches	./deep
  ddu: ./deep  total=1 B (apparent; disk=)  files=7 dirs=12 errors=0 scan=ms\n
@@ -5168,7 +5340,7 @@ $ 0	-a	names
         7 B    2.6%  [\xe2\x96\x8e           ]  names/Foo.TXT\n
         7 B    2.6%  [\xe2\x96\x8e           ]  names/br[ack]\n
         7 B    2.6%  [\xe2\x96\x8e           ]  names/foo.txt\n
-$ 0	-a	-m
+^ 0	-a	-m
  1\t./plain\n
  1\t./names\n
  1\t./many\n
@@ -5216,7 +5388,19 @@ $ 0	-a	-m
  1\t./types/full\n
  1\t./types\n
  4\t.\n
-~ 0	--flat	-b
+@ hl/b<hl/a	hl/b<hl/big
+-1\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++1\t./hl/b/c\n
+-0\t./hl/b\n
++1\t./hl/b\n
+@ hl/big<hl/b	hl/b<hl/a
+-1\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++1\t./hl/b\n
+^ 0	--flat	-b
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -5264,6 +5448,21 @@ $ 0	-a	-m
  1\t./types/full\n
  18\t./types\n
  3695364\t.\n
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5000\t./hl/b/c\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
 $ 0	-a	--paths-only	links
  links/dir\n
  links/file\n
@@ -5274,7 +5473,7 @@ $ 0	-a	--paths-only	links
  links/loop\n
  links/real\n
 $ 2	-a	-t	1M	-x	missing
-~ 0	-0	-b
+$ 0	-0	-b
  ./sizes\x00./sizes/s1500000\x00./sizes/s1048576\x00./sizes/s1000000\x00./hl\x00./hl/big2\x00./hl/a\x00./hl/a/x\x00./sizes/s4096\x00./sizes/s4095\x00./sizes/s1025\x00./sizes/s1024\x00./sizes/s1023\x00./ncdu-e.json\x00./sizes/s1001\x00./sizes/s1000\x00./sizes/s999\x00./ncdu.json\x00./sizes/s512\x00./sizes/s511\x00./many\x00./repo\x00./hl/a/z2\x00./names\x00./repo/.gitignore\x00./repo/sub\x00./links\x00./repo/.git\x00./tagged/CACHEDIR.TAG\x00./tagged\x00./repo/doc\x00./many/f29.rs\x00./many/f28.rs\x00./many/f27.py\x00./many/f26.rs\x00./many/f25.rs\x00./many/f24.py\x00./names/\xe6\x97\xa5\xe6\x9c\xac\x00./repo/.git/info/exclude\x00./many/f23.rs\x00./repo/.git/info\x00./many/f22.rs\x00./repo/.git/HEAD\x00./many/f21.py\x00./repo/.fdignore\x00./repo/a\x00./many/f20.rs\x00./many/f19.rs\x00./plain\x00./many/f18.py\x00./types\x00./many/f17.rs\x00./many/f16.rs\x00./names/\xf0\x9f\xa6\x80\x00./repo/sub/.gitignore\x00./repo/.ignore\x00./many/f15.py\x00./names/bad\xe2\x82end\x00./many/f14.rs\x00./plain/.ignore\x00./links/dir\x00./many/f13.rs\x00./many/f12.py\x00./links/file\x00./names/\xc3\x89.txt\x00./names/\xc3\xa9.txt\x00./names/\xce\xa3igma\x00./names/.hidden.txt\x00./names/back\\slash\x00./names/bad\xffname\x00./many/f11.rs\x00./repo/#hash\x00./repo/logs/a.log\x00./names/bar.TAR.GZ\x00./repo/build\x00./repo/sub/build\x00./repo/a/cache\x00./repo/a/cache2\x00./repo/doc/deep\x00./repo/excluded.txt\x00./repo/sub/excluded.txt\x00./many/f10.rs\x00./names/foo.txt.gz\x00./repo/sub/build/in.txt\x00./repo/doc/index.html\x00./repo/keep.o\x00./repo/logs\x00./repo/sub/logs\x00./repo/main.c\x00./repo/main.o\x00./repo/only_top\x00./repo/sub/only_top\x00./repo/build/out.bin\x00./repo/doc/deep/page.html\x00./repo/doc/readme.md\x00./names/readme.txt\x00./repo/trail \x00./names/two\n
  lines\x00./repo/a/cache/x\x00./repo/a/cache/x/y\x00./repo/a/cache2/z\x00./names/README.md\x00./links/abs\x00./many/f09.py\x00./names/tab\there\x00./many/f08.rs\x00./links/up\x00./names/$dollar\x00./names/.hidden\x00./names/Foo.TXT\x00./names/br[ack]\x00./links/broken\x00./many/f07.rs\x00./names/foo.txt\x00./names/{curly}\x00./plain/.gitignore\x00./many/f06.py\x00./names/quote'\x00./names/sp ace\x00./names/trail.\x00./names/-dash\x00./names/a.b.c\x00./many/f05.rs\x00./names/noext\x00./types/one\x00./names/star*\x00./times\x00./many/f04.rs\x00./links/self\x00./names/..x\x00./names/dq"\x00./many/f03.py\x00./types/group_only\x00./types/run\x00./types/setgid\x00./types/setuid\x00./many/f02.rs\x00./names/q?\x00./repo/nested/.git\x00./repo/nested/.git/HEAD\x00./deep/a\x00./times/after\x00./times/at\x00./deep/a/b\x00./times/before\x00./deep/a/b/c\x00./deep/a/b/c/d\x00./deep\x00./deep/a/b/c/d/e\x00./times/epoch\x00./deep/a/b/c/d/e/f\x00./many/f01.rs\x00./types/full\x00./times/future\x00./deep/a/b/c/d/e/f/g\x00./deep/a/b/c/d/e/f/g/h\x00./links/loop\x00./repo/nested\x00./sizes/s1\x00./types/full/x\x00./deep/a-c/a\x00./deep/a/a\x00./deep/a/a/a\x00./deep/ab.c/a\x00./deep/ab/a-b\x00./deep/a-c\x00./plain/a.bak\x00./deep/a.c\x00./plain/a.tmp\x00./deep/ab\x00./deep/ab.c\x00./hl/b\x00./plain/b\x00./hl/b/c\x00./repo/.git/config\x00./empty\x00./types/empty\x00./types/empty_dir\x00./types/empty_run\x00./many/f00.py\x00./repo/hidden_by_fd\x00./tagged/inside\x00./tagged/more/inside\x00./repo/sub/local1\x00./repo/sub/main.o\x00./tagged/more\x00./repo/nested/n.c\x00./repo/nested/n.o\x00./types/open_dir\x00./repo/sub/other\x00./types/pipe\x00./links/real\x00./sizes/s0\x00./repo/secret\x00./repo/sub/secret\x00./types/socket\x00./types/sticky_dir\x00./types/sticky_only\x00./plain/x.bak\x00./deep/a/b/x.c\x00
 $ 1	-a	-L	--paths-only
@@ -5475,7 +5674,7 @@ $ 1	-a	-L	--paths-only
  ./types/sticky_only\n
  ./plain/x.bak\n
  ./deep/a/b/x.c\n
-~ 0	-b	empty
+$ 0	-b	empty
  0\tempty\n
 $ 0	-a	-k	-0
  ./sizes\x00./sizes/s1500000\x00./sizes/s1048576\x00./sizes/s1000000\x00./hl\x00./hl/big2\x00./hl/a\x00./hl/a/x\x00./sizes/s4096\x00./sizes/s4095\x00./sizes/s1025\x00./sizes/s1024\x00./sizes/s1023\x00./ncdu-e.json\x00./sizes/s1001\x00./sizes/s1000\x00./sizes/s999\x00./ncdu.json\x00./sizes/s512\x00./sizes/s511\x00./many\x00./repo\x00./hl/a/z2\x00./names\x00./repo/.gitignore\x00./repo/sub\x00./links\x00./repo/.git\x00./tagged/CACHEDIR.TAG\x00./tagged\x00./repo/doc\x00./many/f29.rs\x00./many/f28.rs\x00./many/f27.py\x00./many/f26.rs\x00./many/f25.rs\x00./many/f24.py\x00./names/\xe6\x97\xa5\xe6\x9c\xac\x00./repo/.git/info/exclude\x00./many/f23.rs\x00./repo/.git/info\x00./many/f22.rs\x00./repo/.git/HEAD\x00./many/f21.py\x00./repo/.fdignore\x00./repo/a\x00./many/f20.rs\x00./many/f19.rs\x00./plain\x00./many/f18.py\x00./types\x00./many/f17.rs\x00./many/f16.rs\x00./names/\xf0\x9f\xa6\x80\x00./repo/sub/.gitignore\x00./repo/.ignore\x00./many/f15.py\x00./names/bad\xe2\x82end\x00./many/f14.rs\x00./plain/.ignore\x00./links/dir\x00./many/f13.rs\x00./many/f12.py\x00./links/file\x00./names/\xc3\x89.txt\x00./names/\xc3\xa9.txt\x00./names/\xce\xa3igma\x00./names/.hidden.txt\x00./names/back\\slash\x00./names/bad\xffname\x00./many/f11.rs\x00./repo/#hash\x00./repo/logs/a.log\x00./names/bar.TAR.GZ\x00./repo/build\x00./repo/sub/build\x00./repo/a/cache\x00./repo/a/cache2\x00./repo/doc/deep\x00./repo/excluded.txt\x00./repo/sub/excluded.txt\x00./many/f10.rs\x00./names/foo.txt.gz\x00./repo/sub/build/in.txt\x00./repo/doc/index.html\x00./repo/keep.o\x00./repo/logs\x00./repo/sub/logs\x00./repo/main.c\x00./repo/main.o\x00./repo/only_top\x00./repo/sub/only_top\x00./repo/build/out.bin\x00./repo/doc/deep/page.html\x00./repo/doc/readme.md\x00./names/readme.txt\x00./repo/trail \x00./names/two\n
@@ -5599,7 +5798,7 @@ $ 0	-a	-E	**/b
       300 B    0.0%  [            ]  ./hl/a/z2\n
        73 B    0.0%  [            ]  ./repo/.gitignore\n
        44 B    0.0%  [            ]  ./tagged/CACHEDIR.TAG\n
-~ 0	-a	--paths-only	--tree	--flat	-s	hl	links	deep/a/b
+$ 0	-a	--paths-only	--tree	--flat	-s	hl	links	deep/a/b
  hl/big2\n
  hl/a\n
  hl/a/x\n
@@ -5626,7 +5825,7 @@ $ 0	-a	-t	1M	types/one
 $ 2	-a	--tree	a
 $ 0	-a	-0	-l	many
  many/f29.rs\x00many/f28.rs\x00many/f27.py\x00many/f26.rs\x00many/f25.rs\x00many/f24.py\x00many/f23.rs\x00many/f22.rs\x00many/f21.py\x00many/f20.rs\x00many/f19.rs\x00many/f18.py\x00many/f17.rs\x00many/f16.rs\x00many/f15.py\x00many/f14.rs\x00many/f13.rs\x00many/f12.py\x00many/f11.rs\x00many/f10.rs\x00many/f09.py\x00many/f08.rs\x00many/f07.rs\x00many/f06.py\x00many/f05.rs\x00many/f04.rs\x00many/f03.py\x00many/f02.rs\x00many/f01.rs\x00many/f00.py\x00
-$ 0	-a	-k
+^ 0	-a	-k
  1\t./plain\n
  1\t./names\n
  1\t./many\n
@@ -5674,7 +5873,22 @@ $ 0	-a	-k
  1\t./types/full\n
  1\t./types\n
  3609\t.\n
-~ 0	-a	-k	-l	-s	./
+@ hl/b<hl/a	hl/b<hl/big
+-6\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5\t./hl/b/c\n
+-0\t./hl/b\n
++6\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-6\t./hl/a\n
++1\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-6\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++1\t./hl/b\n
+$ 0	-a	-k	-l	-s	./
  3619\t.\n
 $ 0	-a	-r	-d	0	-t	1M
  ddu: .  total=3.5 MiB (apparent; disk=)  files=149 symlinks=7 dirs=47 errors=0 scan=ms\n
@@ -5917,7 +6131,7 @@ $ 0	-a	many	sizes	many
       511 B    0.0%  [            ]  sizes/s511\n
         1 B    0.0%  [            ]  sizes/s1\n
         0 B    0.0%  [            ]  sizes/s0\n
-~ 2	-a	-c	-x	--no-tui	links	missing
+$ 2	-a	-c	-x	--no-tui	links	missing
 $ 0	-a	types
  ddu: types  total=18 B (apparent; disk=)  files=9 dirs=6 errors=0 scan=ms\n
  \n
@@ -6142,7 +6356,7 @@ $ 0	-a	--exclude-caches	.
       300 B    0.0%  [            ]  ./hl/a/z2\n
        73 B    0.0%  [            ]  ./repo/.gitignore\n
        29 B    0.0%  [            ]  ./many/f29.rs\n
-~ 0	-x	-b
+^ 0	-x	-b
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -6190,12 +6404,27 @@ $ 0	-a	--exclude-caches	.
  1\t./types/full\n
  18\t./types\n
  3695364\t.\n
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5000\t./hl/b/c\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
 $ 1	-a	--exclude-caches	--flat	-L	--top	1
  ddu: .  total=3.5 MiB (apparent; disk=)  files=147 symlinks=2 dirs=45 errors=2 scan=ms\n
  \n
  Top entries:\n
     3.4 MiB   96.4%  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8b]  ./sizes/ (15)\n
-$ 0	-a	-k	--by-ext
+^ 0	-a	-k	--by-ext
  1\t./plain\n
  1\t./names\n
  1\t./many\n
@@ -6243,6 +6472,21 @@ $ 0	-a	-k	--by-ext
  1\t./types/full\n
  1\t./types\n
  3609\t.\n
+@ hl/b<hl/a	hl/b<hl/big
+-6\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5\t./hl/b/c\n
+-0\t./hl/b\n
++6\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-6\t./hl/a\n
++1\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-6\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++1\t./hl/b\n
 $ 0	-a	-d	2	hl	.	repo
  ddu: hl  total=125.7 KiB (apparent; disk=)  files=6 dirs=4 errors=0 scan=ms\n
  \n
@@ -6301,9 +6545,9 @@ $ 0	-a	-d	2	hl	.	repo
        29 B    0.0%  [            ]  ./many/f29.rs\n
        28 B    0.0%  [            ]  ./many/f28.rs\n
        27 B    0.0%  [            ]  ./many/f27.py\n
-~ 0	--sort	name	-s	-a	--top	1000	./	deep
+$ 0	--sort	name	-s	-a	--top	1000	./	deep
  3609\t.\n
-$ 0	-a	--exclude-kernfs	-m
+^ 0	-a	--exclude-kernfs	-m
  1\t./plain\n
  1\t./names\n
  1\t./many\n
@@ -6351,7 +6595,19 @@ $ 0	-a	--exclude-kernfs	-m
  1\t./types/full\n
  1\t./types\n
  4\t.\n
-$ 0	-a	-l	-m	./deep	tagged	sizes
+@ hl/b<hl/a	hl/b<hl/big
+-1\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++1\t./hl/b/c\n
+-0\t./hl/b\n
++1\t./hl/b\n
+@ hl/big<hl/b	hl/b<hl/a
+-1\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++1\t./hl/b\n
+^ 0	-a	-l	-m	./deep	tagged	sizes
  0\t./deep/ab.c\n
  0\t./deep/ab\n
  0\t./deep/a/a\n
@@ -6406,9 +6662,9 @@ $ 0	-a	-L	-E	*.txt	repo
        10 B    3.1%  [\xe2\x96\x8d           ]  repo/doc/readme.md\n
        10 B    3.1%  [\xe2\x96\x8d           ]  repo/trail \n
        10 B    3.1%  [\xe2\x96\x8d           ]  repo/a/cache/x/y\n
-~ 0	-b	hl/a
+$ 0	-b	hl/a
  5300\thl/a\n
-~ 0	-b	.	sizes/s1500000
+^ 0	-b	.	sizes/s1500000
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -6456,7 +6712,22 @@ $ 0	-a	-L	-E	*.txt	repo
  1\t./types/full\n
  18\t./types\n
  3695364\t.\n
-~ 0	-b	-x	repo	links
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5000\t./hl/b/c\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+^ 0	-b	-x	repo	links
  1\trepo/nested/.git\n
  1\trepo/nested\n
  10\trepo/build\n
@@ -6473,7 +6744,7 @@ $ 0	-a	-L	-E	*.txt	repo
  44\trepo/.git\n
  348\trepo\n
  54\tlinks\n
-~ 0	-b	-c	.	hl/big
+^ 0	-b	-c	.	hl/big
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -6522,14 +6793,29 @@ $ 0	-a	-L	-E	*.txt	repo
  18\t./types\n
  3695364\t.\n
  3695364\ttotal\n
-~ 0	-b	-L	sizes/s1500000
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5000\t./hl/b/c\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+$ 0	-b	-L	sizes/s1500000
  1500000\tsizes/s1500000\n
-~ 0	-b	-x	-t	1	links	hl/a	hl/a
+$ 0	-b	-x	-t	1	links	hl/a	hl/a
  54\tlinks\n
  5300\thl/a\n
-~ 0	-b	-x	hl/b/z
+$ 0	-b	-x	hl/b/z
  300\thl/b/z\n
-~ 0	-b	hl/b/z	hl	types
+^ 0	-b	hl/b/z	hl	types
  300\thl/b/z\n
  5000\thl/a\n
  0\thl/b/c\n
@@ -6541,7 +6827,20 @@ $ 0	-a	-L	-E	*.txt	repo
  0\ttypes/empty_dir\n
  1\ttypes/full\n
  18\ttypes\n
-~ 1	-b	-L	hl/big	links	deep/a
+@ hl/b<hl/a	hl/b<hl/big
+-5000\thl/a\n
++0\thl/a\n
+-0\thl/b/c\n
++5000\thl/b/c\n
+-0\thl/b\n
++5000\thl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5000\thl/a\n
++0\thl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5000\thl/a\n
++0\thl/a\n
+^ 1	-b	-L	hl/big	links	deep/a
  5000\thl/big\n
  1\tlinks/dir\n
  4\tlinks\n
@@ -6553,9 +6852,9 @@ $ 0	-a	-L	-E	*.txt	repo
  1\tdeep/a/b/c\n
  1\tdeep/a/b\n
  1\tdeep/a\n
-~ 0	-b	-L	-d	0	sizes/s1500000
+$ 0	-b	-L	-d	0	sizes/s1500000
  1500000\tsizes/s1500000\n
-~ 0	-b	-x
+^ 0	-b	-x
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -6603,7 +6902,22 @@ $ 0	-a	-L	-E	*.txt	repo
  1\t./types/full\n
  18\t./types\n
  3695364\t.\n
-~ 0	-b	-d	1	-h	sizes/s1500000	types/one	repo
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5000\t./hl/b/c\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+^ 0	-b	-d	1	-h	sizes/s1500000	types/one	repo
  1.5M\tsizes/s1500000\n
  5\ttypes/one\n
  1\trepo/nested\n
@@ -6614,27 +6928,27 @@ $ 0	-a	-L	-E	*.txt	repo
  55\trepo/sub\n
  44\trepo/.git\n
  348\trepo\n
-~ 0	-b	-h	hl/b/z
+$ 0	-b	-h	hl/b/z
  300\thl/b/z\n
-~ 0	-b	-h	-h	types/one	links
+$ 0	-b	-h	-h	types/one	links
  5\ttypes/one\n
  54\tlinks\n
-~ 0	-b	-h	-d	0	hl/a
+$ 0	-b	-h	-d	0	hl/a
  5.2K\thl/a\n
-~ 0	-b	-L	-t	4K	sizes/s1500000	repo
+$ 0	-b	-L	-t	4K	sizes/s1500000	repo
  1500000\tsizes/s1500000\n
-~ 0	-b	hl/b/z	links
+$ 0	-b	hl/b/z	links
  300\thl/b/z\n
  54\tlinks\n
-~ 0	-b	hl/big
+$ 0	-b	hl/big
  5000\thl/big\n
-~ 0	-b	-t	1	links	hl/b/z	sizes/s1500000
+$ 0	-b	-t	1	links	hl/b/z	sizes/s1500000
  54\tlinks\n
  300\thl/b/z\n
  1500000\tsizes/s1500000\n
-~ 0	-b	-s
+$ 0	-b	-s
  3695364\t.\n
-~ 0	-b	-l	-c	links	types
+^ 0	-b	-l	-c	links	types
  54\tlinks\n
  0\ttypes/sticky_dir\n
  0\ttypes/open_dir\n
@@ -6643,9 +6957,9 @@ $ 0	-a	-L	-E	*.txt	repo
  1\ttypes/full\n
  23\ttypes\n
  77\ttotal\n
-~ 0	-b	-s	hl
+$ 0	-b	-s	hl
  128756\thl\n
-~ 0	-b	-x	types/one	.
+^ 0	-b	-x	types/one	.
  5\ttypes/one\n
  19\t./plain\n
  269\t./names\n
@@ -6694,14 +7008,37 @@ $ 0	-a	-L	-E	*.txt	repo
  1\t./types/full\n
  13\t./types\n
  3695359\t.\n
-~ 0	-b	-t	4K	.	sizes/s1500000	deep/a
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5000\t./hl/b/c\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+^ 0	-b	-t	4K	.	sizes/s1500000	deep/a
  3563863\t./sizes\n
  5300\t./hl/a\n
  128756\t./hl\n
  3695364\t.\n
-~ 0	-b	-L	hl/a
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++5000\t./hl/b/c\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
+$ 0	-b	-L	hl/a
  5300\thl/a\n
-~ 0	-b	repo	hl/b/z	deep/a
+^ 0	-b	repo	hl/b/z	deep/a
  1\trepo/nested/.git\n
  1\trepo/nested\n
  10\trepo/build\n
@@ -6726,7 +7063,7 @@ $ 0	-a	-L	-E	*.txt	repo
  1\tdeep/a/b/c\n
  1\tdeep/a/b\n
  1\tdeep/a\n
-~ 0	-b	-c	.
+^ 0	-b	-c	.
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -6775,19 +7112,34 @@ $ 0	-a	-L	-E	*.txt	repo
  18\t./types\n
  3695364\t.\n
  3695364\ttotal\n
-~ 0	-b	-c	-d	1	deep/a	types/one
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5000\t./hl/b/c\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+^ 0	-b	-c	-d	1	deep/a	types/one
  0\tdeep/a/a\n
  1\tdeep/a/b\n
  1\tdeep/a\n
  5\ttypes/one\n
  6\ttotal\n
-~ 0	-b	-d	0	types/one	.	.
+$ 0	-b	-d	0	types/one	.	.
  5\ttypes/one\n
  3695359\t.\n
-~ 0	-b	types/one	hl/big
+$ 0	-b	types/one	hl/big
  5\ttypes/one\n
  5000\thl/big\n
-~ 0	-b	types/one	.
+^ 0	-b	types/one	.
  5\ttypes/one\n
  19\t./plain\n
  269\t./names\n
@@ -6836,13 +7188,28 @@ $ 0	-a	-L	-E	*.txt	repo
  1\t./types/full\n
  13\t./types\n
  3695359\t.\n
-~ 0	-b	-d	2	deep/a	hl/big	deep/a
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5000\t./hl/b/c\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+^ 0	-b	-d	2	deep/a	hl/big	deep/a
  0\tdeep/a/a\n
  1\tdeep/a/b/c\n
  1\tdeep/a/b\n
  1\tdeep/a\n
  5000\thl/big\n
-~ 0	-b	-c	-c	deep/a
+^ 0	-b	-c	-c	deep/a
  0\tdeep/a/a\n
  1\tdeep/a/b/c/d/e/f/g\n
  1\tdeep/a/b/c/d/e/f\n
@@ -6852,9 +7219,9 @@ $ 0	-a	-L	-E	*.txt	repo
  1\tdeep/a/b\n
  1\tdeep/a\n
  1\ttotal\n
-~ 0	-b	-s	deep/a
+$ 0	-b	-s	deep/a
  1\tdeep/a\n
-~ 0	-b	-h	-d	2
+^ 0	-b	-h	-d	2
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -6887,7 +7254,20 @@ $ 0	-a	-L	-E	*.txt	repo
  1\t./types/full\n
  18\t./types\n
  3.6M\t.\n
-~ 0	-b	deep/a
+@ hl/b<hl/a	hl/b<hl/big
+-5.2K\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++5.2K\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5.2K\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5.2K\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+^ 0	-b	deep/a
  0\tdeep/a/a\n
  1\tdeep/a/b/c/d/e/f/g\n
  1\tdeep/a/b/c/d/e/f\n
@@ -6896,12 +7276,12 @@ $ 0	-a	-L	-E	*.txt	repo
  1\tdeep/a/b/c\n
  1\tdeep/a/b\n
  1\tdeep/a\n
-~ 0	-b	-c	hl/a
+$ 0	-b	-c	hl/a
  5300\thl/a\n
  5300\ttotal\n
-~ 0	-b	-d	0	types/one
+$ 0	-b	-d	0	types/one
  5\ttypes/one\n
-~ 0	-b	-h	.
+^ 0	-b	-h	.
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -6949,19 +7329,34 @@ $ 0	-a	-L	-E	*.txt	repo
  1\t./types/full\n
  18\t./types\n
  3.6M\t.\n
-~ 0	-b	-d	2	deep/a
+@ hl/b<hl/a	hl/b<hl/big
+-5.2K\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++4.9K\t./hl/b/c\n
+-0\t./hl/b\n
++5.2K\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5.2K\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5.2K\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+^ 0	-b	-d	2	deep/a
  0\tdeep/a/a\n
  1\tdeep/a/b/c\n
  1\tdeep/a/b\n
  1\tdeep/a\n
-~ 0	-b	-s	-x	hl/big	repo	.
+$ 0	-b	-s	-x	hl/big	repo	.
  5000\thl/big\n
  348\trepo\n
  3690016\t.\n
-~ 0	-b	-x	types/one	hl/b/z
+$ 0	-b	-x	types/one	hl/b/z
  5\ttypes/one\n
  300\thl/b/z\n
-~ 0	-b	-d	2
+^ 0	-b	-d	2
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -6994,29 +7389,70 @@ $ 0	-a	-L	-E	*.txt	repo
  1\t./types/full\n
  18\t./types\n
  3695364\t.\n
-~ 0	-b	hl/b/z
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+$ 0	-b	hl/b/z
  300\thl/b/z\n
-~ 0	-b	-l	types
+^ 0	-b	-l	types
  0\ttypes/sticky_dir\n
  0\ttypes/open_dir\n
  0\ttypes/sticky_only\n
  0\ttypes/empty_dir\n
  1\ttypes/full\n
  23\ttypes\n
-~ 0	-b	-L	hl
+$ 0	-b	-L	hl
  5300\thl/a\n
  0\thl/b/c\n
  0\thl/b\n
  128756\thl\n
-~ 0	-b	-h	-d	1	hl
+@ hl/b<hl/a	hl/b<hl/big
+-5300\thl/a\n
+-0\thl/b/c\n
+-0\thl/b\n
++5000\thl/b/c\n
++5300\thl/b\n
++0\thl/a\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\thl/a\n
++300\thl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\thl/a\n
+-0\thl/b\n
++300\thl/b\n
++0\thl/a\n
+$ 0	-b	-h	-d	1	hl
  5.2K\thl/a\n
  0\thl/b\n
  126K\thl\n
-~ 0	-b	-x	types/one
+@ hl/b<hl/a	hl/b<hl/big
+-5.2K\thl/a\n
+-0\thl/b\n
++5.2K\thl/b\n
++0\thl/a\n
+@ hl/big<hl/a	hl/a<hl/b
+-5.2K\thl/a\n
++300\thl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5.2K\thl/a\n
+-0\thl/b\n
++300\thl/b\n
++0\thl/a\n
+$ 0	-b	-x	types/one
  5\ttypes/one\n
-~ 0	-b	-L	-L	hl/big
+$ 0	-b	-L	-L	hl/big
  5000\thl/big\n
-~ 0	-b	-d	2	.
+^ 0	-b	-d	2	.
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -7049,7 +7485,20 @@ $ 0	-a	-L	-E	*.txt	repo
  1\t./types/full\n
  18\t./types\n
  3695364\t.\n
-~ 0	-b	-t	1
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+^ 0	-b	-t	1
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -7085,7 +7534,17 @@ $ 0	-a	-L	-E	*.txt	repo
  1\t./types/full\n
  18\t./types\n
  3695364\t.\n
-~ 0	-b	-c	hl/big	.	repo
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++5000\t./hl/b/c\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++300\t./hl/b\n
+^ 0	-b	-c	hl/big	.	repo
  5000\thl/big\n
  19\t./plain\n
  269\t./names\n
@@ -7135,11 +7594,21 @@ $ 0	-a	-L	-E	*.txt	repo
  18\t./types\n
  3690364\t.\n
  3695364\ttotal\n
-~ 0	-b	-x	-L	hl/a	hl/a
+@ hl/b<hl/a	hl/b<hl/big
+-300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+@ hl/big<hl/b	hl/b<hl/a
+-300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+$ 0	-b	-x	-L	hl/a	hl/a
  5300\thl/a\n
-~ 0	-b	-s	-h	hl	hl	hl/big
+$ 0	-b	-s	-h	hl	hl	hl/big
  126K\thl\n
-~ 0	-b	-h	-x	hl/b/z	types	types/one
+^ 0	-b	-h	-x	hl/b/z	types	types/one
  300\thl/b/z\n
  0\ttypes/sticky_dir\n
  0\ttypes/open_dir\n
@@ -7147,7 +7616,7 @@ $ 0	-a	-L	-E	*.txt	repo
  0\ttypes/empty_dir\n
  1\ttypes/full\n
  18\ttypes\n
-~ 0	-b	-L	types	hl	hl
+^ 0	-b	-L	types	hl	hl
  0\ttypes/sticky_dir\n
  0\ttypes/open_dir\n
  0\ttypes/sticky_only\n
@@ -7158,13 +7627,36 @@ $ 0	-a	-L	-E	*.txt	repo
  0\thl/b/c\n
  0\thl/b\n
  128756\thl\n
-~ 0	-b	-t	5000	-c
+@ hl/b<hl/a	hl/b<hl/big
+-5300\thl/a\n
++0\thl/a\n
+-0\thl/b/c\n
++5000\thl/b/c\n
+-0\thl/b\n
++5300\thl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\thl/a\n
++300\thl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\thl/a\n
++0\thl/a\n
+-0\thl/b\n
++300\thl/b\n
+^ 0	-b	-t	5000	-c
  3563863\t./sizes\n
  5300\t./hl/a\n
  128756\t./hl\n
  3695364\t.\n
  3695364\ttotal\n
-~ 0	-b	.	hl/b/z	hl
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++5000\t./hl/b/c\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
+^ 0	-b	.	hl/b/z	hl
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -7212,7 +7704,22 @@ $ 0	-a	-L	-E	*.txt	repo
  1\t./types/full\n
  18\t./types\n
  3695364\t.\n
-~ 0	-b	-x	repo	hl	deep/a
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5000\t./hl/b/c\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+^ 0	-b	-x	repo	hl	deep/a
  1\trepo/nested/.git\n
  1\trepo/nested\n
  10\trepo/build\n
@@ -7240,22 +7747,52 @@ $ 0	-a	-L	-E	*.txt	repo
  1\tdeep/a/b/c\n
  1\tdeep/a/b\n
  1\tdeep/a\n
-~ 0	-b	-h	hl	types/one	hl/a
+@ hl/b<hl/a	hl/b<hl/big
+-5300\thl/a\n
++0\thl/a\n
+-0\thl/b/c\n
++5000\thl/b/c\n
+-0\thl/b\n
++5300\thl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\thl/a\n
++300\thl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\thl/a\n
++0\thl/a\n
+-0\thl/b\n
++300\thl/b\n
+$ 0	-b	-h	hl	types/one	hl/a
  5.2K\thl/a\n
  0\thl/b/c\n
  0\thl/b\n
  126K\thl\n
  5\ttypes/one\n
-~ 0	-b	-l	hl/big
+@ hl/b<hl/a	hl/b<hl/big
+-5.2K\thl/a\n
+-0\thl/b/c\n
+-0\thl/b\n
++4.9K\thl/b/c\n
++5.2K\thl/b\n
++0\thl/a\n
+@ hl/big<hl/a	hl/a<hl/b
+-5.2K\thl/a\n
++300\thl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5.2K\thl/a\n
+-0\thl/b\n
++300\thl/b\n
++0\thl/a\n
+$ 0	-b	-l	hl/big
  5000\thl/big\n
-~ 0	-b	types
+^ 0	-b	types
  0\ttypes/sticky_dir\n
  0\ttypes/open_dir\n
  0\ttypes/sticky_only\n
  0\ttypes/empty_dir\n
  1\ttypes/full\n
  18\ttypes\n
-~ 0	-b	.
+^ 0	-b	.
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -7303,11 +7840,34 @@ $ 0	-a	-L	-E	*.txt	repo
  1\t./types/full\n
  18\t./types\n
  3695364\t.\n
-~ 0	-b	-t	5000	sizes/s1500000	sizes/s1500000	hl
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5000\t./hl/b/c\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+$ 0	-b	-t	5000	sizes/s1500000	sizes/s1500000	hl
  1500000\tsizes/s1500000\n
  5300\thl/a\n
  128756\thl\n
-~ 0	-b	-c	types
+@ hl/b<hl/a	hl/b<hl/big
+-5300\thl/a\n
++5000\thl/b/c\n
++5300\thl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\thl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\thl/a\n
+^ 0	-b	-c	types
  0\ttypes/sticky_dir\n
  0\ttypes/open_dir\n
  0\ttypes/sticky_only\n
@@ -7315,7 +7875,7 @@ $ 0	-a	-L	-E	*.txt	repo
  1\ttypes/full\n
  18\ttypes\n
  18\ttotal\n
-~ 0	-b	-L	types/one
+$ 0	-b	-L	types/one
  5\ttypes/one\n
 ~ 0	-b	-l	types/one	.	types/one
  5\ttypes/one\n
@@ -7367,9 +7927,9 @@ $ 0	-a	-L	-E	*.txt	repo
  23\t./types\n
  3705669\t.\n
  5\ttypes/one\n
-~ 0	-b	-s	types
+$ 0	-b	-s	types
  18\ttypes\n
-~ 0	-b	-h	repo
+^ 0	-b	-h	repo
  1\trepo/nested/.git\n
  1\trepo/nested\n
  10\trepo/build\n
@@ -7385,16 +7945,16 @@ $ 0	-a	-L	-E	*.txt	repo
  23\trepo/.git/info\n
  44\trepo/.git\n
  348\trepo\n
-~ 0	-b	-s	hl/a
+$ 0	-b	-s	hl/a
  5300\thl/a\n
-~ 0	-b	-h	types
+^ 0	-b	-h	types
  0\ttypes/sticky_dir\n
  0\ttypes/open_dir\n
  0\ttypes/sticky_only\n
  0\ttypes/empty_dir\n
  1\ttypes/full\n
  18\ttypes\n
-~ 1	-b	-L
+^ 1	-b	-L
  19\t./plain\n
  269\t./names\n
  435\t./many\n
@@ -7442,7 +8002,54 @@ $ 0	-a	-L	-E	*.txt	repo
  0\t./types/empty_dir\n
  14\t./types\n
  3695310\t.\n
-~ 0	-b	-c	-t	1	repo	.
+@ hl/a<hl/b	hl/a<hl/big	types<links
+-4\t./links\n
++1\t./links\n
+-14\t./types\n
++17\t./types\n
+@ hl/b<hl/a	hl/b<hl/big	links<types
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5000\t./hl/b/c\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+@ hl/b<hl/a	hl/b<hl/big	types<links
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b/c\n
++5000\t./hl/b/c\n
+-0\t./hl/b\n
++5300\t./hl/b\n
+-4\t./links\n
++1\t./links\n
+-14\t./types\n
++17\t./types\n
+@ hl/big<hl/a	hl/a<hl/b	links<types
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/a	hl/a<hl/b	types<links
+-5300\t./hl/a\n
++300\t./hl/a\n
+-4\t./links\n
++1\t./links\n
+-14\t./types\n
++17\t./types\n
+@ hl/big<hl/b	hl/b<hl/a	links<types
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+@ hl/big<hl/b	hl/b<hl/a	types<links
+-5300\t./hl/a\n
++0\t./hl/a\n
+-0\t./hl/b\n
++300\t./hl/b\n
+-4\t./links\n
++1\t./links\n
+-14\t./types\n
++17\t./types\n
+^ 0	-b	-c	-t	1	repo	.
  1\trepo/nested/.git\n
  1\trepo/nested\n
  10\trepo/build\n
@@ -7479,10 +8086,20 @@ $ 0	-a	-L	-E	*.txt	repo
  18\t./types\n
  3695016\t.\n
  3695364\ttotal\n
-~ 1	-b	-L	links
+@ hl/b<hl/a	hl/b<hl/big
+-5300\t./hl/a\n
++5000\t./hl/b/c\n
++5300\t./hl/b\n
+@ hl/big<hl/a	hl/a<hl/b
+-5300\t./hl/a\n
++300\t./hl/a\n
+@ hl/big<hl/b	hl/b<hl/a
+-5300\t./hl/a\n
++300\t./hl/b\n
+$ 1	-b	-L	links
  1\tlinks/dir\n
  4\tlinks\n
-~ 0	-b	links	types
+^ 0	-b	links	types
  54\tlinks\n
  0\ttypes/sticky_dir\n
  0\ttypes/open_dir\n
@@ -7490,9 +8107,9 @@ $ 0	-a	-L	-E	*.txt	repo
  0\ttypes/empty_dir\n
  1\ttypes/full\n
  18\ttypes\n
-~ 0	-b	-h	hl/big	hl/big
+$ 0	-b	-h	hl/big	hl/big
  4.9K\thl/big\n
-~ 0	-b	-x	deep/a
+^ 0	-b	-x	deep/a
  0\tdeep/a/a\n
  1\tdeep/a/b/c/d/e/f/g\n
  1\tdeep/a/b/c/d/e/f\n
@@ -7501,7 +8118,7 @@ $ 0	-a	-L	-E	*.txt	repo
  1\tdeep/a/b/c\n
  1\tdeep/a/b\n
  1\tdeep/a\n
-~ 0	-b	-c	hl/b/z	deep/a	types
+^ 0	-b	-c	hl/b/z	deep/a	types
  300\thl/b/z\n
  0\tdeep/a/a\n
  1\tdeep/a/b/c/d/e/f/g\n
@@ -7518,12 +8135,12 @@ $ 0	-a	-L	-E	*.txt	repo
  1\ttypes/full\n
  18\ttypes\n
  319\ttotal\n
-~ 0	-b	links
+$ 0	-b	links
  54\tlinks\n
-~ 0	-b	-t	1	-s	hl	types
+$ 0	-b	-t	1	-s	hl	types
  128756\thl\n
  18\ttypes\n
-~ 0	-b	-L	-x	repo
+^ 0	-b	-L	-x	repo
  1\trepo/nested/.git\n
  1\trepo/nested\n
  10\trepo/build\n
@@ -7539,13 +8156,13 @@ $ 0	-a	-L	-E	*.txt	repo
  23\trepo/.git/info\n
  44\trepo/.git\n
  348\trepo\n
-~ 0	-b	-c	hl/a	hl
+$ 0	-b	-c	hl/a	hl
  5300\thl/a\n
  0\thl/b/c\n
  0\thl/b\n
  123456\thl\n
  128756\ttotal\n
-~ 0	-b	-t	1	repo
+^ 0	-b	-t	1	repo
  1\trepo/nested/.git\n
  1\trepo/nested\n
  10\trepo/build\n
@@ -7561,13 +8178,13 @@ $ 0	-a	-L	-E	*.txt	repo
  23\trepo/.git/info\n
  44\trepo/.git\n
  348\trepo\n
-~ 0	-b	-s	repo	hl/a
+$ 0	-b	-s	repo	hl/a
  348\trepo\n
  5300\thl/a\n
-~ 0	-b	-c	hl/big
+$ 0	-b	-c	hl/big
  5000\thl/big\n
  5000\ttotal\n
-~ 0	-b	repo	types	hl/big
+^ 0	-b	repo	types	hl/big
  1\trepo/nested/.git\n
  1\trepo/nested\n
  10\trepo/build\n
