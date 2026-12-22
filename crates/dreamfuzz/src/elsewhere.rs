@@ -1,4 +1,5 @@
 use std::fs::File;
+use std::time::Duration;
 
 pub const PROCESSOR_TIME: u64 = 20;
 pub const SIGXFSZ: i32 = 25;
@@ -26,6 +27,9 @@ pub unsafe fn prlimit(_: i32, _: i32, _: *const Limit, _: *mut Limit) -> i32 {
     refuse()
 }
 pub fn memory_file() -> File {
+    refuse()
+}
+pub fn ends_within(_: u32, _: Duration) -> bool {
     refuse()
 }
 pub fn prepare() {
