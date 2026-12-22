@@ -1,0 +1,32 @@
+use std.address.{Address, Ip}
+use std.fakenet.FakeNet
+use std.net.Net
+use std.sim
+use std.task.TaskIo
+
+const HERE: Ip = Ip.V4([10, 0, 0, 1])
+
+fn name_a_host(net: FakeNet) {
+    provide Alloc = Arena.new(100)
+    net.host(HERE)
+}
+
+fn cut_it_off(net: FakeNet) {
+    provide Alloc = Arena.new(100)
+    net.cut(HERE, Ip.LOCAL)
+}
+
+test "a machine in a smaller world" {
+    sim.each_seed(1, |world| {
+        provide Io = world.tasks()
+        let net = world.net()
+        let machine = world.machine(net, HERE)
+        provide Alloc = Arena.new(100)
+        provide Net = machine.host()
+        machine.host().start_again()
+        let door = Net.listen(Address.local(80))?
+        Net.unlisten(move door)
+    })
+}
+
+fn main() {}

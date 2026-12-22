@@ -1,0 +1,214 @@
+use replica.{Applied, Failure, Message, read_message, run}
+use std.address.{Address, Ip}
+use std.fakenet.{FakeNet, Weather}
+use std.json
+use std.net.{Net, Post}
+use std.os.{IoError, MemFs}
+use std.rand.Random
+use std.sim
+use std.sim.{Machine, World}
+use std.task.{Cancelled, Channel, TaskIo}
+use std.time.{Duration, Instant, micros, millis, seconds}
+
+const PORT: u16 = 7000
+const CLIENT: Ip = Ip.V4([10, 0, 0, 9])
+
+fn ip(i: usize) -> Ip { Ip.V4([10, 0, 0, i as u8 + 1]) }
+
+fn nodes() -> [Address; 3] {
+    [
+        Address { ip: ip(0), port: PORT },
+        Address { ip: ip(1), port: PORT },
+        Address { ip: ip(2), port: PORT }
+    ]
+}
+
+fn wait_for_answer(post: Post, number: u64) -> Message
+    needs Alloc, Io, Net
+    fails IoError
+{
+    var into = [0u8; 200]
+    loop {
+        let (n, _) = Net.receive(post, mut into)?
+        match read_message(into[..n]) {
+            Some(Accepted { number: k, position }) if k == number => return Accepted {
+                number,
+                position
+            }
+            Some(Elsewhere { leader }) => return Elsewhere { leader }
+            _ => {}
+        }
+    }
+}
+
+fn propose(post: Post, mut leader: usize, number: u64, text: str) -> usize
+    needs Alloc, Io, Net
+    fails IoError, Cancelled
+{
+    let nodes = nodes()
+    let question = Message.Propose { number, text: text.to_string() }.to_json()
+    loop {
+        Net.send(post, question.bytes(), nodes[leader % 3])?
+        match Io.within(millis(40), || wait_for_answer(post, number)?)? {
+            Some(Accepted { position, .. }) => return position
+            Some(Elsewhere { leader: Some(other) }) => leader = other
+            _ => leader = (leader + 1) % 3
+        }
+        Io.sleep(millis(2))?
+    }
+}
+
+fn propose_all(from: Ip, first: u64, count: u64, pause: Duration) -> Vec<(u64, usize)>
+    needs Alloc, Io, Net
+    fails IoError, Cancelled
+{
+    let post = Net.bind(Address { ip: from, port: 0 })?
+    defer Net.unbind(move post)
+    var accepted: Vec<(u64, usize)> = []
+    var leader = 0usize
+    for number in first..first + count {
+        accepted.push((number, propose(post, mut leader, number, "text {number}")?))
+        Io.sleep(pause)?
+    }
+    accepted
+}
+
+fn agree(out: Channel<Applied>, mut agreed: Vec<(u64, String)>)
+    needs Alloc, Io
+    fails Cancelled
+{
+    while out.receive()? is Some(Applied { position, number, text }) {
+        expect position <= agreed.len
+        if position == agreed.len {
+            expect number == 0 || !agreed.iter().any(|a| a.0 == number)
+            agreed.push((number, text.clone()))
+        }
+        expect agreed[position] == (number, move text)
+    }
+}
+
+fn serve(net: FakeNet, i: usize, out: Channel<Applied>)
+    needs Alloc, Io
+    fails Failure
+{
+    provide Net = net.host(ip(i))
+    provide Fs = MemFs {}
+    provide Rand = Random.new(i as u64)
+    Io.within(millis(200 * (i as i64 + 1)), || run(i, nodes(), "log", out)?)?
+    Io.sleep(millis(150))?
+    run(i, nodes(), "log", out)?
+}
+
+fn session()
+    needs Out, Alloc, Io
+    fails Failure
+{
+    let net = FakeNet.new(Weather.ROUGH)
+    let out: Channel<Applied> = Channel.new(64)
+    var agreed: Vec<(u64, String)> = []
+    let accepted = Io.within(seconds(10), || {
+        let (accepted, _) = Io.both(
+            || {
+                defer out.close()
+                let servers = [
+                    Io.spawn(|| serve(net, 0, out)?),
+                    Io.spawn(|| serve(net, 1, out)?),
+                    Io.spawn(|| serve(net, 2, out)?)
+                ]
+                defer for s in move servers { Io.cancel(s); Io.wait(move s) else {} }
+                provide Net = net.host(CLIENT)
+                propose_all(CLIENT, 1, 12, millis(50))?
+            },
+            || agree(out, mut agreed)?
+        )?
+        accepted
+    })?
+    let Some(accepted) = accepted else { return Out.println("no answer in ten seconds") }
+    for (number, position) in accepted {
+        Out.println("{number} was accepted at {position}: {agreed[position].1}")
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Io = TaskIo.with_fake_time()
+    session() catch {
+        Disk(e) => Out.println("the disk: {e}")
+        Stopped => Out.println("stopped")
+    }
+}
+
+fn live_and_die(machine: Machine, i: usize, calm: Instant, out: Channel<Applied>, seed: u64)
+    needs Alloc, Io
+    fails Failure
+{
+    provide Net = machine.host()
+    provide Fs = machine.files()
+    provide Rand = Random.new(seed * 3 + i as u64)
+    while Io.now().nanos < calm.nanos {
+        machine.until_power_fails(
+            millis(400),
+            || run(i, nodes(), "log", out)?,
+            off_for: millis(100)
+        )?
+    }
+    run(i, nodes(), "log", out)?
+}
+
+fn cut_and_heal(net: FakeNet, world: World, calm: Instant)
+    needs Alloc, Io
+    fails Cancelled
+{
+    while Io.now().nanos < calm.nanos {
+        Io.sleep(micros(1000 + world.roll(150_000) as i64))?
+        if world.chance(0.5) {
+            net.cut(ip(world.roll(3) as usize), ip(world.roll(3) as usize))
+        } else {
+            net.heal()
+        }
+    }
+    net.heal()
+}
+
+test "what was accepted stays, once and in one order on every node" {
+    sim.each_seed(300, |world| {
+        provide Alloc = Arena.new(65536)
+        provide Io = world.tasks()
+        let net = world.net()
+        let machines = [
+            world.machine(net, ip(0)),
+            world.machine(net, ip(1)),
+            world.machine(net, ip(2))
+        ]
+        let out: Channel<Applied> = Channel.new(64)
+        let calm = Io.now().after(millis(1500))
+        var agreed: Vec<(u64, String)> = []
+        let accepted = Io.within(seconds(20), || {
+            let (accepted, _) = Io.both(
+                || {
+                    defer out.close()
+                    let servers = [
+                        Io.spawn(|| live_and_die(machines[0], 0, calm, out, world.seed())?),
+                        Io.spawn(|| live_and_die(machines[1], 1, calm, out, world.seed())?),
+                        Io.spawn(|| live_and_die(machines[2], 2, calm, out, world.seed())?)
+                    ]
+                    defer for s in move servers { Io.cancel(s); Io.wait(move s) else {} }
+                    provide Net = net.host(CLIENT)
+                    let ((first, second), _) = Io.both(
+                        || Io.both(
+                            || propose_all(CLIENT, 1, 15, millis(40))?,
+                            || propose_all(CLIENT, 101, 15, millis(60))?
+                        )?,
+                        || cut_and_heal(net, world, calm)?
+                    )?
+                    first.concat(second)
+                },
+                || agree(out, mut agreed)?
+            )?
+            accepted
+        })?
+        let Some(accepted) = accepted else { panic("no answer although all is well again") }
+        for (number, position) in accepted { expect agreed[position].0 == number }
+    })
+}

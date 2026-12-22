@@ -1,7 +1,9 @@
 @trusted
 
 use std.dice.{chance_at, put_dice, roll_at, taken_at}
-use std.fakedisk.{FakeDisk, Wear}
+use std.address.Ip
+use std.fakedisk.{FakeDisk, FakeFiles, Wear}
+use std.fakenet.{FakeNet, FakeNetHandler, Weather}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, size_of,
     slice_ptr, thread_ptr
@@ -18,6 +20,11 @@ const TEST_RUNNING: u8 = 1
 const TEST_FAILED: u8 = 3
 const MOST_WORKERS: usize = 16
 const LONGEST_RUN: usize = 30
+const LONGEST_CALM_RUN: usize = 1
+const RUNS_OF_A_WORKER: usize = 100
+const WANTS_MORE: i32 = 9
+const ANY_CHILD: usize = 0xffff_ffff_ffff_ffff
+const INTERRUPTED: isize = -4
 const NONE: usize = 0xffff_ffff_ffff_ffff
 
 @sealed
@@ -47,6 +54,60 @@ impl World {
     {
         FakeDisk.driven_by(self.dice, wear)
     }
+    pub fn net(self, weather: Weather = Weather.ROUGH) -> FakeNet
+        needs Alloc
+    {
+        FakeNet.driven_by(self.dice, weather)
+    }
+    pub fn machine(self, net: FakeNet, ip: Ip, wear: Wear = Wear {}) -> Machine
+        needs Alloc
+    {
+        Machine { disk: self.disk(wear), net, ip }
+    }
+}
+
+pub struct Machine {
+    disk: FakeDisk
+    net: view FakeNet
+    ip: Ip
+}
+
+impl Machine {
+    pub fn files(self) -> FakeFiles { self.disk.files() }
+    pub fn host(self) -> FakeNetHandler
+        needs Alloc
+    {
+        self.net.host(self.ip)
+    }
+    pub fn until_power_fails<T, E>(
+        self,
+        within: Duration,
+        body: once fn() -> T fails E,
+        off_for: Duration = Duration.ZERO
+    ) -> Option<T>
+        needs Io, Alloc
+        fails E, Cancelled
+    {
+        let host = self.host()
+        let limit = some_time(self.disk, within)
+        let end = Io.now().after(limit)
+        self.disk.lose_power_at(end)
+        host.lose_power_at(end)
+        let outcome = try Io.within(limit, body)
+        if Io.now().nanos >= end.nanos {
+            Io.sleep(some_time(self.disk, off_for))?
+            self.disk.start_again()
+            host.start_again()
+            return None
+        }
+        self.disk.stay_on()
+        host.stay_on()
+        outcome?
+    }
+}
+
+fn some_time(disk: FakeDisk, most: Duration) -> Duration {
+    nanos(1 + roll_at(disk.dice, max(most.nanos, 1) as u64) as i64)
 }
 
 impl Clock for FakeTime {
@@ -75,7 +136,7 @@ pub fn until_power_fails<T, E>(
     needs Io, Alloc
     fails E, Cancelled
 {
-    let limit = nanos(1 + roll_at(disk.dice, max(within.nanos, 1) as u64) as i64)
+    let limit = some_time(disk, within)
     let end = Io.now().after(limit)
     disk.lose_power_at(end)
     let outcome = try Io.within(limit, body)
@@ -154,7 +215,7 @@ fn look_for_bad<E>(
 ) -> never {
     silence()
     let dice = begin_child(board, worker)
-    loop {
+    for _ in 0..RUNS_OF_A_WORKER {
         let i = atomic_add(addr_of(board.place().next), 1usize)
         if i >= count || i > atomic_load(addr_of(board.place().first_bad)) { exit(0) }
         atomic_store(addr_of(board.place().running[worker]), i)
@@ -166,6 +227,7 @@ fn look_for_bad<E>(
             exit(0)
         }
     }
+    exit(WANTS_MORE)
 }
 
 fn note_bad(board: ptr<Board>, i: usize) {
@@ -178,7 +240,7 @@ fn note_bad(board: ptr<Board>, i: usize) {
 
 fn wait_for(child: isize) -> i32 {
     var code = 0i32
-    while sys.wait_for_child(child as usize, addr_of_mut(mut code).address()) == -4 {}
+    while sys.wait_for_child(child as usize, addr_of_mut(mut code).address()) == INTERRUPTED {}
     code
 }
 
@@ -187,13 +249,14 @@ fn is_bad<E>(board: ptr<Board>, run: Run, quietly: bool, body: fn(World) fails E
     if child == 0 {
         if quietly { silence() }
         let dice = begin_child(board, 0)
-        sys.alarm(LONGEST_RUN)
+        sys.alarm(if quietly { LONGEST_CALM_RUN } else { LONGEST_RUN })
         attempt(dice, run, body)
         exit(if board.peek().status[0] == TEST_FAILED { 1 } else { 0 })
     }
     if child < 0 { return false }
     let code = wait_for(child)
-    if code & 127 == 14 && !quietly {
+    if code & 127 == 14 {
+        if quietly { return false }
         write_err("the run took longer than {LONGEST_RUN} seconds\n")
     }
     code != 0
@@ -242,9 +305,19 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
         if children[w] == 0 { look_for_bad(board, w, count, body) }
         if children[w] < 0 && w == 0 { return one_after_the_other(board, count, body) }
     }
-    for w in 0..workers {
-        if children[w] < 0 { continue }
-        if wait_for(children[w]) != 0 { note_bad(board, board.peek().running[w]) }
+    loop {
+        var code = 0i32
+        let child = sys.wait_for_child(ANY_CHILD, addr_of_mut(mut code).address())
+        if child == INTERRUPTED { continue }
+        if child < 0 { break }
+        let Some(w) = children.iter().position(|c| c == child) else { continue }
+        children[w] = 0
+        if code == WANTS_MORE << 8 {
+            children[w] = sys.fork()
+            if children[w] == 0 { look_for_bad(board, w, count, body) }
+        } else if code != 0 {
+            note_bad(board, board.peek().running[w])
+        }
     }
     let first = board.peek().first_bad
     if first == NONE { return }

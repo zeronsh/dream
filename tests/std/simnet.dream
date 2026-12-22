@@ -1,0 +1,249 @@
+use std.address.{Address, Ip}
+use std.fakenet.{FakeNet, Weather}
+use std.net.{Listener, Net, Socket}
+use std.os.IoError
+use std.sim
+use std.sim.Machine
+use std.task.{Cancelled, TaskIo}
+use std.time.{micros, millis, seconds}
+
+const A: Ip = Ip.V4([10, 0, 0, 1])
+const B: Ip = Ip.V4([10, 0, 0, 2])
+
+fn port(ip: Ip, port: u16) -> Address { Address { ip, port } }
+
+fn echo(listener: Listener)
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    loop {
+        let s = Net.accept(listener)?
+        defer Net.close(move s)
+        var into = [0u8; 100]
+        loop {
+            let n = Net.read(s, mut into) else { 0 }
+            if n == 0 { break }
+            Net.write_all(s, into[..n]) else { break }
+        }
+    }
+}
+
+fn serve_echo()
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    let listener = Net.listen(port(Ip.ANY, 7))?
+    defer Net.unlisten(move listener)
+    echo(listener)?
+}
+
+fn says_back(s: Socket, text: str) -> bool
+    needs Net, Io, Alloc
+    fails IoError
+{
+    Net.write_all(s, text.bytes())?
+    var into = [0u8; 100]
+    var n = 0usize
+    while n < min(text.len, into.len) {
+        let more = Net.read(s, mut into[n..])?
+        if more == 0 { return false }
+        n += more
+    }
+    into[..n] == text.bytes()
+}
+
+test "every host has its own addresses and ports" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    let first = {
+        provide Net = net.host(A)
+        Net.listen(port(Ip.ANY, 80))?
+    }
+    let second = {
+        provide Net = net.host(B)
+        expect try Net.connect(port(B, 80)) is Err(ConnectionRefused)
+        expect try Net.listen(port(A, 80)) is Err(AddressNotAvailable)
+        Net.listen(Address.local(80))?
+    }
+    {
+        provide Net = net.host(A)
+        expect try Net.connect(port(B, 80)) is Err(ConnectionRefused)
+        expect try Net.listen(port(A, 80)) is Err(AddressInUse)
+        Net.unlisten(move first)
+    }
+    provide Net = net.host(B)
+    let s = Net.connect(Address.local(80))?
+    expect try Net.connect(port(B, 80)) is Err(ConnectionRefused)
+    let far = Net.accept(second)?
+    expect Net.far(far)?.ip == Ip.LOCAL
+    Net.close(move far)
+    Net.close(move s)
+    Net.unlisten(move second)
+    expect net.open_sockets() == 0
+}
+
+test "a cut holds a stream back and loses datagrams" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new(Weather { delay: millis(1) })
+    {
+        let server_task = Io.spawn(|| {
+            provide Net = net.host(B)
+            serve_echo()?
+        })
+        defer { Io.cancel(server_task); Io.wait(move server_task) else {} }
+        Io.sleep(millis(1))?
+        provide Net = net.host(A)
+        let s = Net.connect(port(B, 7))?
+        defer Net.close(move s)
+        expect says_back(s, "before")?
+        net.cut(A, B)
+        Net.write_all(s, b"during")?
+        var into = [0u8; 100]
+        expect Io.within(seconds(100), || Net.read(s, mut into)?)? is None
+        expect try Net.connect(port(B, 7), seconds(10)) is Err(TimedOut)
+        let post = Net.bind(port(Ip.ANY, 9))?
+        defer Net.unbind(move post)
+        Net.send(post, b"lost", port(B, 9))?
+        net.heal()
+        expect Net.read(s, mut into)? == 6 && into[..6] == b"during"
+        expect says_back(s, "after")?
+    }
+    expect net.open_sockets() == 0
+}
+
+test "whoever talks to a machine that started again is told so" {
+    for silent in [false, true] {
+        provide Io = TaskIo.with_fake_time()
+        let net = FakeNet.new(Weather { delay: millis(1) })
+        {
+            let server_task = Io.spawn(|| {
+                provide Net = net.host(B)
+                let me = net.host(B)
+                me.lose_power_at(Io.now().after(millis(50)))
+                Io.within(millis(50), || serve_echo()?)?
+                Io.sleep(seconds(9))?
+                me.start_again()
+                serve_echo()?
+            })
+            defer { Io.cancel(server_task); Io.wait(move server_task) else {} }
+            Io.sleep(millis(1))?
+            provide Net = net.host(A)
+            let s = Net.connect(port(B, 7))?
+            defer Net.close(move s)
+            expect says_back(s, "before")?
+            Io.sleep(millis(60))?
+            if !silent { Net.write_all(s, b"nobody hears this")? }
+            var into = [0u8; 100]
+            let answer = try Io.within(seconds(100), || Net.read(s, mut into)?)
+            if silent {
+                expect answer is Ok(None)
+                Net.write_all(s, b"are you there")?
+                expect try Net.read(s, mut into) is Err(ConnectionReset)
+            } else {
+                expect answer is Err(ConnectionReset) && Io.now().nanos > seconds(9).nanos as u64
+            }
+            let again = Net.connect(port(B, 7))?
+            defer Net.close(move again)
+            expect says_back(again, "again")?
+        }
+        expect net.open_sockets() == 0
+    }
+}
+
+test "datagrams are lost, repeated and overtake each other" {
+    var (lost, repeated, out_of_order) = (0usize, 0usize, 0usize)
+    for seed in 0..20u64 {
+        provide Io = TaskIo.with_fake_time()
+        let net = FakeNet.new(Weather { jitter: millis(1), loss: 0.1, repeats: 0.1, seed })
+        var seen = [0u8; 100]
+        Io.both(
+            || {
+                provide Net = net.host(A)
+                let post = Net.bind(port(Ip.ANY, 9))?
+                defer Net.unbind(move post)
+                Io.sleep(millis(1))?
+                for i in 0..100u8 {
+                    Net.send(post, [i], port(B, 9))?
+                    Io.sleep(micros(100))?
+                }
+            },
+            || {
+                provide Net = net.host(B)
+                let post = Net.bind(port(Ip.ANY, 9))?
+                defer Net.unbind(move post)
+                var (last, into) = (0u8, [0u8; 10])
+                loop {
+                    let got = Io.within(millis(20), || Net.receive(post, mut into)?)?
+                    let Some((n, from)) = got else { break }
+                    expect n == 1 && from == port(A, 9)
+                    if into[0] < last { out_of_order += 1 }
+                    last = into[0]
+                    seen[into[0] as usize % 100] += 1
+                }
+            }
+        )?
+        for n in seen { if n == 0 { lost += 1 } else if n > 1 { repeated += 1 } }
+    }
+    expect lost > 100 && lost < 300 && repeated > 100 && repeated < 300 && out_of_order > 200
+}
+
+test "a datagram may reach the life after the one it was sent to" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new(Weather { delay: millis(10) })
+    provide Net = net.host(B)
+    var into = [0u8; 10]
+    let before = Net.bind(port(Ip.ANY, 9))?
+    {
+        provide Net = net.host(A)
+        let post = Net.bind(port(Ip.ANY, 9))?
+        defer Net.unbind(move post)
+        Net.send(post, b"early", port(B, 9))?
+        Io.sleep(millis(7))?
+        Net.send(post, b"late", port(B, 9))?
+    }
+    let me = net.host(B)
+    me.lose_power_at(Io.now())
+    expect try Net.receive(before, mut into) is Err(Cancelled)
+    Net.unbind(move before)
+    Io.sleep(millis(5))?
+    me.start_again()
+    let after = Net.bind(port(Ip.ANY, 9))?
+    defer Net.unbind(move after)
+    expect Net.receive(after, mut into)?.0 == 4 && into[..4] == b"late"
+    expect Io.within(seconds(1), || Net.receive(after, mut into)?)? is None
+}
+
+fn serve_between_failures(server: Machine)
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    loop {
+        server.until_power_fails(millis(100), || serve_echo()?, off_for: millis(50))?
+    }
+}
+
+test "a server that loses power answers again, whatever the seed" {
+    sim.each_seed(300, |world| {
+        provide Io = world.tasks()
+        let net = world.net()
+        let server = world.machine(net, A)
+        {
+            let server_task = Io.spawn(|| {
+                provide Net = server.host()
+                serve_between_failures(server)?
+            })
+            defer { Io.cancel(server_task); Io.wait(move server_task) else {} }
+            provide Net = net.host(B)
+            var answered = 0usize
+            while answered < 20 {
+                let s = Net.connect(port(A, 7), millis(500)) else { continue }
+                defer Net.close(move s)
+                while answered < 20 {
+                    let answer = try Io.within(millis(50), || says_back(s, "question {answered}")?)
+                    if !(answer is Ok(Some(true))) { break }
+                    answered += 1
+                }
+            }
+        }
+    })
+}

@@ -112,6 +112,54 @@ const MISTAKES: &[Mistake] = &[
         seeds: 100_000,
         changes: &[("        Fs.sync(self.journal)?\n", "")],
     },
+    Mistake {
+        name: "quorum: a node answers without a sync",
+        file: "examples/quorum/main.dream",
+        seeds: 1000,
+        changes: &[("Fs.write_synced(self.journal, [self.unsaved.bytes()])?", "Fs.write_all(self.journal, self.unsaved.bytes())?")],
+    },
+    Mistake {
+        name: "quorum: half of the nodes are enough",
+        file: "examples/quorum/main.dream",
+        seeds: 1000,
+        changes: &[("self.nodes.len / 2 + 1", "self.nodes.len / 2")],
+    },
+    Mistake {
+        name: "quorum: a node votes twice in one term",
+        file: "examples/quorum/main.dream",
+        seeds: 1000,
+        changes: &[("let is_free = self.vote is None || self.vote == Some(who)", "let is_free = true")],
+    },
+    Mistake {
+        name: "quorum: a vote is not written down",
+        file: "examples/quorum/main.dream",
+        seeds: 20_000,
+        changes: &[("if self.vote is None { self.promise(term, Some(who)) }", "self.vote = Some(who)")],
+    },
+    Mistake {
+        name: "quorum: a node with a shorter log is elected",
+        file: "examples/quorum/main.dream",
+        seeds: 1000,
+        changes: &[("|| !is_newer ", "")],
+    },
+    Mistake {
+        name: "quorum: entries are appended after others than those of the leader",
+        file: "examples/quorum/main.dream",
+        seeds: 1000,
+        changes: &[("|| after > 0 && self.log[after - 1].term != after_term", "")],
+    },
+    Mistake {
+        name: "quorum: a message that comes late cuts the log",
+        file: "examples/quorum/main.dream",
+        seeds: 1000,
+        changes: &[("if at >= self.log.len || self.log[at].term != entry.term {", "if true {")],
+    },
+    Mistake {
+        name: "quorum: a question asked again is a new entry",
+        file: "examples/quorum/main.dream",
+        seeds: 1000,
+        changes: &[("if self.log.iter().any(|e| e.number == number) { return }", "")],
+    },
 ];
 
 fn repository() -> PathBuf {

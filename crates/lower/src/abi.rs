@@ -112,6 +112,7 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
             let flags = match mode {
                 Mode::Mut if handler => Param::UNSHARED,
                 _ if handler => 0,
+                Mode::Read if is_used_up(cx, ty) => 0,
                 Mode::Read => Param::READONLY,
                 _ => Param::NOALIAS,
             };
@@ -140,6 +141,16 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
     let by_address = params.first().is_none_or(|p| p.pass != Pass::InOut);
     let attrs = FuncAttrs { grows: if by_address { 0 } else { attrs.grows }, ..attrs };
     FnAbi { params, ret, ret_ptr, errs, err_ptr, handlers, sig, attrs }
+}
+
+fn is_used_up(cx: &Cx, t: Ty) -> bool {
+    let TyKind::Closure(d, id, args) = t.kind() else { return false };
+    if !d.is_some() {
+        return false;
+    }
+    let b = cx.bodies.body(d).unwrap();
+    let c = &b.closures[ClosureId(id)];
+    c.kind == FnKind::Once || c.captures.iter().any(|x| is_used_up(cx, cx.mono_in_closure(d, id, b.locals[x.local].ty, args)))
 }
 
 pub fn flat_errors(cx: &Cx, fails: &[Ty], args: Tys) -> Vec<Ty> {

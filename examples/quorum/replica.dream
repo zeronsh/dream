@@ -1,0 +1,401 @@
+use std.address.{Address, Ip}
+use std.checksum.crc32c
+use std.json
+use std.json.Json
+use std.net.Net
+use std.os.{File, IoError}
+use std.path.parent
+use std.task.{Cancelled, Channel, SendError}
+use std.time.{Duration, Instant, micros, millis}
+
+const HEARTBEAT: Duration = millis(10)
+const PATIENCE: Duration = millis(40)
+const MOST_ENTRIES: usize = 20
+const LARGEST_MESSAGE: usize = 60000
+
+@derive(Json, Clone, Eq)
+pub struct Entry { term: u64, number: u64, text: String }
+
+@derive(Json)
+pub enum Message {
+    AskVote { term: u64, len: usize, last_term: u64 }
+    Vote { term: u64 }
+    Append { term: u64, after: usize, after_term: u64, entries: Vec<Entry>, confirmed: usize }
+    Kept { term: u64, len: usize }
+    Missing { term: u64, len: usize }
+    Propose { number: u64, text: String }
+    Accepted { number: u64, position: usize }
+    Elsewhere { leader: Option<usize> }
+}
+
+@derive(Json)
+enum Record {
+    Promise { term: u64, vote: Option<usize> }
+    Put { at: usize, entry: Entry }
+}
+
+pub struct Applied { position: usize, number: u64, text: String }
+
+struct Follow { ready: usize, kept: usize = 0 }
+
+enum Role {
+    Follower
+    Candidate { votes: Vec<bool> }
+    Leader { others: Vec<Follow> }
+}
+
+struct Letter { to: Address, message: Message }
+
+struct Waiting { number: u64, client: Address }
+
+pub linear struct Replica {
+    me: usize
+    nodes: Vec<Address>
+    journal: File
+    unsaved: String
+    outbox: Vec<Letter> = []
+    term: u64 = 0
+    vote: Option<usize> = None
+    log: Vec<Entry> = []
+    confirmed: usize = 0
+    applied: usize = 0
+    role: Role = Follower
+    leader: Option<usize> = None
+    waiting: Vec<Waiting> = []
+    deadline: Instant
+}
+
+fn term_of(message: Message) -> u64 {
+    match message {
+        AskVote { term, .. } | Vote { term } | Append { term, .. } => term
+        Kept { term, .. } | Missing { term, .. } => term
+        _ => 0
+    }
+}
+
+impl Replica {
+    pub fn wake(me: usize, nodes: [Address], path: str) -> Replica
+        needs Alloc, Fs, Io
+        fails IoError
+    {
+        let journal = Fs.open(path, Append)?
+        var node = Replica {
+            me,
+            nodes: nodes.to_vec(),
+            journal: move journal,
+            unsaved: "",
+            deadline: Io.now().after(PATIENCE)
+        }
+        node.read_journal(path) catch {
+            e => {
+                node.sleep()
+                fail e
+            }
+        }
+        node
+    }
+    pub fn sleep(move self)
+        needs Fs
+    {
+        let Replica { journal, .. } = move self
+        Fs.close(move journal)
+    }
+    fn read_journal(mut self, path: str)
+        needs Alloc, Fs
+        fails IoError
+    {
+        let folder = parent(path).or("")
+        Fs.sync_folder(if folder == "" { "." } else { folder })?
+        let bytes = Fs.load(path)?
+        var good = 0usize
+        while bytes[good..].find(b'\n') is Some(len) {
+            let Some(record) = read_record(bytes[good..good + len]) else { break }
+            good += len + 1
+            match move record {
+                Promise { term, vote } => {
+                    self.term = term
+                    self.vote = vote
+                }
+                Put { at, entry } => {
+                    self.log.truncate(at)
+                    self.log.push(move entry)
+                }
+            }
+        }
+        if good < bytes.len { Fs.cut(self.journal, good as u64)? }
+        Fs.sync(self.journal)?
+    }
+    fn note(mut self, record: Record)
+        needs Alloc
+    {
+        let text = record.to_json()
+        self.unsaved.push_str("{crc32c(text.bytes()):08x} {text}\n")
+    }
+    pub fn save(mut self)
+        needs Fs
+        fails IoError
+    {
+        if self.unsaved.is_empty() { return }
+        Fs.write_synced(self.journal, [self.unsaved.bytes()])?
+        self.unsaved.clear()
+    }
+    fn send(mut self, to: usize, move message: Message)
+        needs Alloc
+    {
+        self.outbox.push(Letter { to: self.nodes[to], message: move message })
+    }
+    fn majority(self) -> usize { self.nodes.len / 2 + 1 }
+    fn last_term(self) -> u64 {
+        if self.log.last() is Some(e) { e.term } else { 0 }
+    }
+    fn promise(mut self, term: u64, vote: Option<usize>)
+        needs Alloc
+    {
+        self.term = term
+        self.vote = vote
+        self.note(Promise { term, vote })
+    }
+    fn put(mut self, at: usize, move entry: Entry)
+        needs Alloc
+    {
+        self.note(Put { at, entry: entry.clone() })
+        self.log.truncate(at)
+        self.log.push(move entry)
+    }
+    fn follow(mut self, leader: Option<usize>) {
+        self.role = Follower
+        self.leader = leader
+        self.waiting.clear()
+    }
+    pub fn time_is_up(mut self, now: Instant)
+        needs Alloc, Rand
+    {
+        if self.role is Leader { .. } {
+            for i in 0..self.nodes.len { self.send_entries(i) }
+            self.deadline = now.after(HEARTBEAT)
+            return
+        }
+        self.promise(self.term + 1, Some(self.me))
+        self.follow(None)
+        var votes: Vec<bool> = [false; self.nodes.len]
+        votes[self.me] = true
+        self.role = Candidate { votes: move votes }
+        for i in 0..self.nodes.len {
+            if i == self.me { continue }
+            self.send(i, AskVote {
+                term: self.term,
+                len: self.log.len,
+                last_term: self.last_term()
+            })
+        }
+        self.wait_longer(now)
+    }
+    fn wait_longer(mut self, now: Instant)
+        needs Rand
+    {
+        self.deadline = now.after(PATIENCE).after(micros(Rand.below(40_000) as i64))
+    }
+    fn send_entries(mut self, to: usize)
+        needs Alloc
+    {
+        let Leader { others } = self.role else { return }
+        if to == self.me { return }
+        let after = min(others[to].ready, self.log.len)
+        let until = min(after + MOST_ENTRIES, self.log.len)
+        self.send(to, Append {
+            term: self.term,
+            after,
+            after_term: if after == 0 { 0 } else { self.log[after - 1].term },
+            entries: self.log[after..until].iter().map(|e| e.clone()).collect(),
+            confirmed: self.confirmed
+        })
+    }
+    pub fn hear(mut self, from: Address, move message: Message, now: Instant)
+        needs Alloc, Rand
+    {
+        if message is Propose { number, text } { return self.propose(from, number, text) }
+        let Some(who) = self.nodes.iter().position(|n| n == from) else { return }
+        let term = term_of(message)
+        if term > self.term {
+            self.promise(term, None)
+            self.follow(None)
+        }
+        match move message {
+            AskVote { len, last_term, .. } => {
+                let is_newer = (last_term, len) >= (self.last_term(), self.log.len)
+                let is_free = self.vote is None || self.vote == Some(who)
+                if term < self.term || !is_newer || !is_free { return }
+                if self.vote is None { self.promise(term, Some(who)) }
+                self.send(who, Vote { term })
+                self.wait_longer(now)
+            }
+            Vote { .. } => {
+                if term == self.term { self.count_vote(who, now) }
+            }
+            Append { after, after_term, entries, confirmed, .. } => {
+                if term < self.term {
+                    self.send(who, Missing { term: self.term, len: 0 })
+                    return
+                }
+                self.follow(Some(who))
+                self.wait_longer(now)
+                if after > self.log.len || after > 0 && self.log[after - 1].term != after_term {
+                    self.send(who, Missing { term, len: min(self.log.len, after -| 1) })
+                    return
+                }
+                let len = after + entries.len
+                var at = after
+                for entry in move entries {
+                    if at >= self.log.len || self.log[at].term != entry.term {
+                        self.put(at, move entry)
+                    }
+                    at += 1
+                }
+                self.confirmed = max(self.confirmed, min(confirmed, len))
+                self.send(who, Kept { term, len })
+            }
+            Kept { len, .. } => {
+                if term < self.term { return }
+                self.follower(who, |mut o| {
+                    o.kept = max(o.kept, len)
+                    o.ready = max(o.ready, len)
+                })
+                self.confirm()
+            }
+            Missing { len, .. } => {
+                if term < self.term { return }
+                self.follower(who, |mut o| o.ready = max(o.kept, len))
+                self.send_entries(who)
+            }
+            _ => {}
+        }
+    }
+    fn follower(mut self, who: usize, change: fn(mut Follow)) {
+        match mut self.role {
+            Leader { others: mut others } => change(mut others[who])
+            _ => {}
+        }
+    }
+    fn count_vote(mut self, who: usize, now: Instant)
+        needs Alloc
+    {
+        let count = match mut self.role {
+            Candidate { votes: mut votes } => {
+                votes[who] = true
+                votes.iter().filter(|v| v).count()
+            }
+            _ => 0
+        }
+        if count < self.majority() { return }
+        let others: Vec<Follow> = [Follow { ready: self.log.len }; self.nodes.len]
+        self.role = Leader { others: move others }
+        self.leader = Some(self.me)
+        self.put(self.log.len, Entry { term: self.term, number: 0, text: "" })
+        self.deadline = now
+    }
+    fn confirm(mut self) {
+        let Leader { others } = self.role else { return }
+        for len in (self.confirmed + 1..=self.log.len).rev() {
+            let count = 1 + others.iter().filter(|o| o.kept >= len).count()
+            if self.log[len - 1].term == self.term && count >= self.majority() {
+                self.confirmed = len
+                return
+            }
+        }
+    }
+    fn propose(mut self, client: Address, number: u64, text: str)
+        needs Alloc
+    {
+        if !(self.role is Leader { .. }) {
+            self.outbox.push(Letter { to: client, message: Elsewhere { leader: self.leader } })
+            return
+        }
+        self.waiting.push(Waiting { number, client })
+        if self.log.iter().any(|e| e.number == number) { return }
+        self.put(self.log.len, Entry { term: self.term, number, text: text.to_string() })
+        for i in 0..self.nodes.len { self.send_entries(i) }
+    }
+    pub fn apply(mut self, out: Channel<Applied>)
+        needs Alloc, Io
+        fails SendError
+    {
+        while self.applied < self.confirmed {
+            let entry = self.log[self.applied]
+            out.send(Applied {
+                position: self.applied,
+                number: entry.number,
+                text: entry.text.clone()
+            })?
+            self.applied += 1
+        }
+    }
+    fn answer(mut self)
+        needs Alloc
+    {
+        let waiting = replace(mut self.waiting, [])
+        for w in move waiting {
+            match self.log[..self.applied].iter().position(|e| e.number == w.number) {
+                Some(position) => {
+                    self.outbox.push(Letter {
+                        to: w.client,
+                        message: Accepted { number: w.number, position }
+                    })
+                }
+                None => self.waiting.push(move w)
+            }
+        }
+    }
+}
+
+fn read_record(line: [u8]) -> Option<Record>
+    needs Alloc
+{
+    if line.len < 9 || line[..8].to_int<u32>(16)? != crc32c(line[9..]) { return None }
+    let text = str.from_utf8(line[9..])?
+    let record: Record = json.parse(text) else { return None }
+    Some(move record)
+}
+
+pub fn read_message(bytes: [u8]) -> Option<Message>
+    needs Alloc
+{
+    let text = str.from_utf8(bytes)?
+    let message: Message = json.parse(text) else { return None }
+    Some(move message)
+}
+
+pub enum Failure { Disk(IoError), Stopped }
+
+impl From<IoError> for Failure { fn from(move e: IoError) -> Failure { Disk(e) } }
+
+impl From<Cancelled> for Failure { fn from(move e: Cancelled) -> Failure { Stopped } }
+
+impl From<SendError> for Failure { fn from(move e: SendError) -> Failure { Stopped } }
+
+pub fn run(me: usize, nodes: [Address], path: str, out: Channel<Applied>)
+    needs Alloc, Fs, Io, Net, Rand
+    fails Failure
+{
+    var node = Replica.wake(me, nodes, path)?
+    defer node.sleep()
+    let post = Net.bind(Address { ip: Ip.ANY, port: nodes[me].port })?
+    defer Net.unbind(move post)
+    var into: Vec<u8> = [0; LARGEST_MESSAGE]
+    loop {
+        let left = node.deadline.since(Io.now())
+        let got = Io.within(left, || Net.receive(post, mut into)?)?
+        match got {
+            Some((n, from)) => {
+                if read_message(into[..n]) is Some(message) {
+                    node.hear(from, move message, Io.now())
+                }
+            }
+            None => node.time_is_up(Io.now())
+        }
+        node.save()?
+        node.apply(out)?
+        node.answer()
+        for letter in node.outbox { Net.send(post, letter.message.to_json().bytes(), letter.to)? }
+        node.outbox.clear()
+    }
+}

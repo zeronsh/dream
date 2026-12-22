@@ -1,0 +1,53 @@
+struct Parcel { name: [u8; 17], bytes: Vec<u8>, at: u64, weight: u64 }
+
+struct Shelf { held: Vec<Parcel> = [], sum: u64 = 0 }
+
+@noinline
+fn change<R>(mut shelf: Shelf, act: once fn(mut Shelf) -> R) -> R { act(mut shelf) }
+
+@noinline
+fn twice<R>(mut shelf: Shelf, act: once fn(mut Shelf) -> R) -> R {
+    change(mut shelf, |mut s| {
+        s.sum += 1
+        act(mut s)
+    })
+}
+
+@noinline
+fn heavier(move parcel: Parcel) -> Parcel {
+    var p = move parcel
+    p.weight += 1
+    p.name[3] = 9
+    p
+}
+
+fn put(mut shelf: Shelf, move parcel: Parcel) -> usize
+    needs Alloc
+{
+    if parcel.at == 0 { return 0 }
+    change(mut shelf, |mut s| s.held.push(move parcel))
+    1
+}
+
+fn put_heavier(mut shelf: Shelf, move parcel: Parcel) -> u64
+    needs Alloc
+{
+    twice(mut shelf, |mut s| {
+        s.held.push(heavier(move parcel))
+        s.held[s.held.len - 1].weight
+    })
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var shelf = Shelf {}
+    var count = 0usize
+    for i in 0..6u64 {
+        count +=
+            put(mut shelf, Parcel { name: [i as u8; 17], bytes: [i as u8], at: i % 3, weight: i })
+    }
+    let weight = put_heavier(mut shelf, Parcel { name: [7; 17], bytes: [7], at: 1, weight: 100 })
+    Out.println("{count} {weight} {shelf.held.len} {shelf.sum}")
+    for p in shelf.held { Out.println("{p.name[3]} {p.bytes[0]} {p.at} {p.weight}") }
+}
