@@ -177,7 +177,7 @@ symbols! {
     DERIVE = "derive", INTRINSIC = "intrinsic", LANG = "lang", ROOT = "root", INLINE = "inline", COLD = "cold",
     LINEAR = "linear", ONCE = "once", BY = "by", EXPECT = "expect", TEST = "test", LAW = "law", ANY = "any", NOINLINE = "noinline",
     FROM = "From", STRING = "String", MAP = "Map", SET = "Set", SORTED = "sorted", PERMUTATION = "permutation",
-    CMP = "cmp", EQ_FN = "eq", NEXT = "next", FMT = "fmt", WRITE = "write", RANGE = "Range", VIEW = "view",
+    CMP = "cmp", EQ_FN = "eq", NEXT = "next", FMT = "fmt", WRITE = "write", RANGE = "Range",
 }
 
 #[cfg(test)]

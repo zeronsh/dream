@@ -1,0 +1,1003 @@
+use super::edit::{Emit, eval_cmp, wrap};
+use super::poly::*;
+use dream_base::{BitSet, FxHashMap, IndexVec};
+use dream_ir::cfg::{Cfg, LoopId, Loops};
+use dream_ir::*;
+use std::rc::Rc;
+
+#[derive(Clone, Debug)]
+pub struct LoopShape {
+    pub header: Block,
+    pub pre: Block,
+    pub latch: Block,
+    pub exits: Vec<(Block, Block)>,
+    pub innermost: bool,
+}
+
+pub struct Nest {
+    pub cfg: Rc<Cfg>,
+    pub loops: Rc<Loops>,
+    pub shape: IndexVec<LoopId, Option<LoopShape>>,
+    pub home: IndexVec<Value, Block>,
+    pub facts: Vec<(Block, Value)>,
+    pub cold: BitSet,
+}
+
+impl Nest {
+    pub fn compute(f: &Function) -> Nest {
+        let cfg = Rc::new(Cfg::compute(f));
+        let loops = Rc::new(Loops::compute(f, &cfg));
+        Nest::with(f, cfg, loops)
+    }
+    pub fn with(f: &Function, cfg: Rc<Cfg>, loops: Rc<Loops>) -> Nest {
+        let mut home = IndexVec::from_elem(Block::NONE, f.values.len());
+        let mut facts = vec![];
+        for &b in &cfg.rpo {
+            for &p in &f.blocks[b].params {
+                home[p] = b;
+            }
+            for &i in &f.blocks[b].insts {
+                let n = &f.insts[i];
+                for r in n.results() {
+                    home[r] = b;
+                }
+                if let Inst::Assume(c) | Inst::Check(c, _) = n.op {
+                    facts.push((b, c));
+                }
+            }
+        }
+        let mut shape = IndexVec::new();
+        for (id, l) in loops.loops.iter_enumerated() {
+            shape.push(Self::shape_of(f, &cfg, &loops, id, l.header));
+        }
+        for l in loops.loops.iter() {
+            if l.parent.is_some()
+                && let Some(s) = &mut shape[l.parent]
+            {
+                s.innermost = false;
+            }
+        }
+        let cold = cold_blocks(f, &cfg);
+        Nest { cfg, loops, shape, home, facts, cold }
+    }
+    fn shape_of(f: &Function, cfg: &Cfg, loops: &Loops, id: LoopId, header: Block) -> Option<LoopShape> {
+        let ps = &cfg.preds[header];
+        if ps.len() != 2 {
+            return None;
+        }
+        let (pre, latch) = if loops.contains(id, ps[0]) { (ps[1], ps[0]) } else { (ps[0], ps[1]) };
+        if loops.contains(id, pre) || !loops.contains(id, latch) || !matches!(f.blocks[pre].term, Term::Jump(_)) {
+            return None;
+        }
+        let mut exits = vec![];
+        for &b in &loops.loops[id].blocks {
+            f.successors(b, |t| {
+                if !loops.contains(id, t.block) {
+                    exits.push((b, t.block));
+                }
+            });
+        }
+        if exits.iter().any(|(_, e)| cfg.preds[*e].iter().any(|p| !loops.contains(id, *p))) {
+            return None;
+        }
+        Some(LoopShape { header, pre, latch, exits, innermost: true })
+    }
+    pub fn defined_in(&self, l: LoopId, v: Value) -> bool {
+        match self.home.get(v) {
+            Some(&b) if b.is_some() => self.loops.contains(l, b),
+            _ => false,
+        }
+    }
+    pub fn invariant(&self, l: LoopId, p: &Poly) -> bool {
+        p.all_factors(|x| match x.kind() {
+            FacKind::Iter(i) => i != l && !self.within(i, l),
+            _ => x.value().is_none_or(|v| !self.defined_in(l, v)),
+        })
+    }
+    pub fn within(&self, mut inner: LoopId, outer: LoopId) -> bool {
+        while inner.is_some() {
+            if inner == outer {
+                return true;
+            }
+            inner = self.loops.loops[inner].parent;
+        }
+        false
+    }
+}
+
+pub fn cold_blocks(f: &Function, cfg: &Cfg) -> BitSet {
+    let mut cold = BitSet::new(f.blocks.len());
+    for &b in &cfg.rpo {
+        let dead_end = matches!(f.blocks[b].term, Term::Trap(_) | Term::Unreachable);
+        let d = cfg.idom[b];
+        let inherited = d != b && cold.contains(d.0 as usize);
+        let unlikely = cfg.preds[b].len() == 1
+            && match f.blocks[cfg.preds[b][0]].term {
+                Term::Br { then, els, hint, .. } => then.block == b && hint == Hint::Unlikely || els.block == b && hint == Hint::Likely,
+                _ => false,
+            };
+        if f.blocks[b].cold || dead_end || inherited || unlikely {
+            cold.insert(b.0 as usize);
+        }
+    }
+    for &b in cfg.rpo.iter().rev() {
+        let (mut any, mut all) = (false, true);
+        f.successors(b, |t| {
+            any = true;
+            all &= cold.contains(t.block.0 as usize);
+        });
+        if any && all && b != Function::ENTRY {
+            cold.insert(b.0 as usize);
+        }
+    }
+    cold
+}
+
+pub fn edge_args<'f>(f: &'f Function, from: Block, to: Block) -> &'f [Value] {
+    let mut l = dream_base::List::EMPTY;
+    f.successors(from, |t| {
+        if t.block == to {
+            l = t.args;
+        }
+    });
+    &f.vals[l]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fact {
+    pub cc: Cc,
+    pub a: Value,
+    pub b: Value,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Trip {
+    pub num: Poly,
+    pub den: u64,
+    pub clamp: Option<(Cc, Poly, Poly)>,
+    pub known: Option<u64>,
+}
+
+type Range = (i128, i128);
+
+pub fn full(ty: Type, signed: bool) -> Range {
+    let b = ty.scalar_bits();
+    if signed && b > 1 { (-(1i128 << (b - 1)), (1i128 << (b - 1)) - 1) } else { (0, (1i128 << b) - 1) }
+}
+
+pub struct Scev<'a> {
+    pub f: &'a Function,
+    pub n: &'a Nest,
+    memo: FxHashMap<Value, Poly>,
+    log: Vec<Value>,
+    depth: u32,
+    pending: u32,
+    entry: FxHashMap<LoopId, Rc<Vec<Fact>>>,
+    exact: FxHashMap<(Value, bool), bool>,
+}
+
+impl<'a> Scev<'a> {
+    pub fn new(f: &'a Function, n: &'a Nest) -> Scev<'a> {
+        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, entry: FxHashMap::default(), exact: FxHashMap::default() }
+    }
+    fn atom(v: Value) -> Poly {
+        Poly::atom(FacKind::Val(v))
+    }
+    pub fn poly(&mut self, v: Value) -> Poly {
+        if let Some(p) = self.memo.get(&v) {
+            return *p;
+        }
+        if self.depth > 64 {
+            return Self::atom(v);
+        }
+        self.depth += 1;
+        let r = match self.f.values[v].def {
+            Def::Param(b, k) => self.param(v, b, k),
+            Def::Inst(i, 0) => self.inst(self.f.insts[i].op),
+            _ => None,
+        };
+        self.depth -= 1;
+        let r = r.map(|p| p.wrapped(self.f.ty(v).scalar_bits())).unwrap_or(Self::atom(v));
+        self.memo.insert(v, r);
+        self.log.push(v);
+        r
+    }
+    fn param(&mut self, v: Value, b: Block, k: u32) -> Option<Poly> {
+        if self.f.ty(v).is_float() || self.f.ty(v).is_vector() {
+            return None;
+        }
+        let l = self.n.loops.of.get(b).copied()?.some()?;
+        let s = self.n.shape[l].as_ref()?;
+        if s.header != b {
+            return None;
+        }
+        let start = edge_args(self.f, s.pre, b)[k as usize];
+        let next = edge_args(self.f, s.latch, b)[k as usize];
+        let mark = self.log.len();
+        self.memo.insert(v, Self::atom(v));
+        self.pending += 1;
+        let np = self.poly(next);
+        self.pending -= 1;
+        for x in self.log.drain(mark..) {
+            self.memo.remove(&x);
+        }
+        self.memo.remove(&v);
+        let d = np.sub(&Self::atom(v))?;
+        if !self.n.invariant(l, &d) {
+            return None;
+        }
+        let it = Poly::atom(FacKind::Iter(l)).mul(&d)?;
+        self.poly(start).add(&it)
+    }
+    fn inst(&mut self, op: Inst) -> Option<Poly> {
+        match op {
+            Inst::Iconst(ty, c) if !ty.is_ptr() => Some(Poly::konst(c)),
+            Inst::Bin(BinOp::Add, a, b) | Inst::Ck(CkOp::SAdd | CkOp::UAdd, a, b) if !self.f.ty(a).is_vector() => {
+                let (a, b) = (self.poly(a), self.poly(b));
+                a.add(&b)
+            }
+            Inst::Bin(BinOp::Sub, a, b) | Inst::Ck(CkOp::SSub | CkOp::USub, a, b) if !self.f.ty(a).is_vector() => {
+                let (a, b) = (self.poly(a), self.poly(b));
+                a.sub(&b)
+            }
+            Inst::Bin(BinOp::Mul, a, b) | Inst::Ck(CkOp::SMul | CkOp::UMul, a, b) if !self.f.ty(a).is_vector() => {
+                let (a, b) = (self.poly(a), self.poly(b));
+                a.mul(&b)
+            }
+            Inst::Bin(BinOp::Shl, a, b) if !self.f.ty(a).is_vector() => {
+                let k = self.f.as_iconst(b)? & (self.f.ty(a).scalar_bits() as i64 - 1);
+                Some(self.poly(a).scale(1i64 << k))
+            }
+            Inst::Un(UnOp::Neg, a) if !self.f.ty(a).is_vector() => Some(self.poly(a).scale(-1)),
+            Inst::Addr { base, index, scale, disp } => {
+                let b = self.poly(base);
+                let b = if index.is_some() { b.add_scaled(&self.poly(index), scale as i64)? } else { b };
+                Some(b.plus(disp as i64))
+            }
+            Inst::SlotAddr(s, d) => Some(Poly::atom(FacKind::Slot(s)).plus(d as i64)),
+            Inst::GlobalAddr(g, d) => Some(Poly::atom(FacKind::Global(g)).plus(d as i64)),
+            Inst::Cast(CastOp::PtrToInt | CastOp::IntToPtr, _, a) => Some(self.poly(a)),
+            Inst::Cast(CastOp::Trunc, ty, a) if ty != Type::B1 && !ty.is_vector() => Some(self.poly(a)),
+            Inst::Cast(CastOp::Zext, ty, a) if ty == Type::I64 => Some(self.ext(a, false)),
+            Inst::Cast(CastOp::Sext, ty, a) if ty == Type::I64 => Some(self.ext(a, true)),
+            _ => None,
+        }
+    }
+    pub fn ext(&mut self, v: Value, signed: bool) -> Poly {
+        let ty = self.f.ty(v);
+        if ty.scalar_bits() == 64 {
+            return self.poly(v);
+        }
+        let opaque = Poly::atom(if signed { FacKind::Sext(v) } else { FacKind::Zext(v) });
+        if ty == Type::B1 || self.depth > 64 {
+            return opaque;
+        }
+        self.depth += 1;
+        let r = self.ext_inner(v, signed, ty);
+        self.depth -= 1;
+        r.unwrap_or(opaque)
+    }
+    fn ext_inner(&mut self, v: Value, signed: bool, ty: Type) -> Option<Poly> {
+        match self.f.values[v].def {
+            Def::Param(b, k) => {
+                let l = self.n.loops.of.get(b).copied()?.some()?;
+                let s = self.n.shape[l].as_ref()?;
+                if s.header != b {
+                    return None;
+                }
+                let start = edge_args(self.f, s.pre, b)[k as usize];
+                let (rest, d) = self.poly(v).split_iter(l)?;
+                let d = d.as_const()?;
+                if !self.n.invariant(l, &rest) || !self.is_exact(v, signed) {
+                    return None;
+                }
+                self.ext(start, signed).add_scaled(&Poly::atom(FacKind::Iter(l)), d)
+            }
+            Def::Inst(i, _) => match self.f.insts[i].op {
+                Inst::Iconst(_, c) => Some(Poly::konst(if signed { c } else { zext(ty, c) as i64 })),
+                Inst::Cast(CastOp::Zext, _, a) => Some(self.ext(a, false)),
+                Inst::Cast(CastOp::Sext, _, a) if signed => Some(self.ext(a, true)),
+                op @ (Inst::Ck(_, a, b) | Inst::Bin(BinOp::Add | BinOp::Sub, a, b)) => {
+                    let (w, ck) = match op {
+                        Inst::Ck(o, ..) => (o.wrapping(), signed == matches!(o, CkOp::SAdd | CkOp::SSub | CkOp::SMul)),
+                        Inst::Bin(o, ..) => (o, false),
+                        _ => return None,
+                    };
+                    let all = full(ty, signed);
+                    let (r, t) = (self.range(a, signed), self.range(b, signed));
+                    let fits = match w {
+                        BinOp::Add => r.0 + t.0 >= all.0 && r.1 + t.1 <= all.1,
+                        BinOp::Sub => r.0 - t.1 >= all.0 && r.1 - t.0 <= all.1,
+                        _ => false,
+                    };
+                    if !ck && !fits {
+                        let c = self.f.as_iconst(b)?;
+                        let c = if w == BinOp::Add { c } else { c.wrapping_neg() } as i128;
+                        if signed || w == BinOp::Mul || r.0 + c < all.0 || r.1 + c > all.1 {
+                            return None;
+                        }
+                        return Some(self.ext(a, signed).plus(c as i64));
+                    }
+                    let (x, y) = (self.ext(a, signed), self.ext(b, signed));
+                    match w {
+                        BinOp::Add => x.add(&y),
+                        BinOp::Sub => x.sub(&y),
+                        _ => x.mul(&y),
+                    }
+                }
+                _ => None,
+            },
+        }
+    }
+    pub fn range(&mut self, v: Value, signed: bool) -> Range {
+        let ty = self.f.ty(v);
+        let all = full(ty, signed);
+        if self.depth > 24 {
+            return all;
+        }
+        self.depth += 1;
+        let r = self.range_inner(v, signed, ty).unwrap_or(all);
+        self.depth -= 1;
+        (r.0.max(all.0), r.1.min(all.1))
+    }
+    fn range_inner(&mut self, v: Value, signed: bool, ty: Type) -> Option<Range> {
+        let all = full(ty, signed);
+        let nonneg = |hi: i128| if signed && hi > all.1 { None } else { Some((0, hi)) };
+        match self.f.values[v].def {
+            Def::Param(b, k) => {
+                let l = self.n.loops.of.get(b).copied()?.some()?;
+                let s = self.n.shape[l].clone()?;
+                if s.header != b || !self.is_exact(v, signed) {
+                    return None;
+                }
+                let start = edge_args(self.f, s.pre, b)[k as usize];
+                let (rest, d) = self.poly(v).split_iter(l)?;
+                let d = d.as_const()?;
+                if !self.n.invariant(l, &rest) {
+                    return None;
+                }
+                let r = self.range(start, signed);
+                let mut out = if d >= 0 { (r.0, all.1) } else { (all.0, r.1) };
+                if let Some((cc, on_next, n)) = self.latch_bound(l, v)
+                    && self.f.ty(n) == ty
+                    && signed == matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge)
+                {
+                    let nr = self.range(n, signed);
+                    let slack = if on_next { 0 } else { d as i128 };
+                    match cc {
+                        Cc::Ult | Cc::Slt if d > 0 => out.1 = out.1.min(r.1.max(nr.1 - 1 + slack)),
+                        Cc::Ule | Cc::Sle if d > 0 => out.1 = out.1.min(r.1.max(nr.1 + slack)),
+                        Cc::Ugt | Cc::Sgt if d < 0 => out.0 = out.0.max(r.0.min(nr.0 + 1 + slack)),
+                        Cc::Uge | Cc::Sge if d < 0 => out.0 = out.0.max(r.0.min(nr.0 + slack)),
+                        _ => {}
+                    }
+                }
+                Some(out)
+            }
+            Def::Inst(i, 0) => match self.f.insts[i].op {
+                Inst::Iconst(_, c) => {
+                    let c = if signed { c as i128 } else { zext(ty, c) as i128 };
+                    Some((c, c))
+                }
+                Inst::Cast(CastOp::Zext, _, a) => {
+                    let r = self.range(a, false);
+                    Some(r)
+                }
+                Inst::Cast(CastOp::Sext, _, a) => {
+                    let r = self.range(a, true);
+                    (signed || r.0 >= 0).then_some(r)
+                }
+                Inst::Bin(BinOp::And, a, b) => {
+                    let (x, y) = (self.range(a, false), self.range(b, false));
+                    nonneg(x.1.min(y.1))
+                }
+                Inst::Bin(BinOp::LShr, a, b) => {
+                    let k = self.f.as_iconst(b)? & (ty.scalar_bits() as i64 - 1);
+                    let x = self.range(a, false);
+                    nonneg(x.1 >> k)
+                }
+                Inst::Bin(BinOp::UDiv, a, b) => {
+                    let (x, y) = (self.range(a, false), self.range(b, false));
+                    nonneg(x.1 / y.0.max(1))
+                }
+                Inst::Bin(BinOp::URem, a, b) => {
+                    let (x, y) = (self.range(a, false), self.range(b, false));
+                    nonneg(x.1.min((y.1 - 1).max(0)))
+                }
+                Inst::Bin(BinOp::UMin, a, b) => {
+                    let (x, y) = (self.range(a, false), self.range(b, false));
+                    nonneg(x.1.min(y.1))
+                }
+                Inst::Bin(BinOp::SMin, a, b) if signed => {
+                    let (x, y) = (self.range(a, true), self.range(b, true));
+                    Some((x.0.min(y.0), x.1.min(y.1)))
+                }
+                Inst::Bin(BinOp::SMax, a, b) if signed => {
+                    let (x, y) = (self.range(a, true), self.range(b, true));
+                    Some((x.0.max(y.0), x.1.max(y.1)))
+                }
+                Inst::Bin(BinOp::Add | BinOp::Sub, a, b) | Inst::Ck(CkOp::SAdd | CkOp::SSub | CkOp::UAdd | CkOp::USub, a, b) => {
+                    let (x, y) = (self.range(a, signed), self.range(b, signed));
+                    let (add, ck) = match self.f.insts[i].op {
+                        Inst::Ck(o, ..) => (o.wrapping() == BinOp::Add, signed == matches!(o, CkOp::SAdd | CkOp::SSub)),
+                        Inst::Bin(o, ..) => (o == BinOp::Add, false),
+                        _ => return None,
+                    };
+                    let r = if add { (x.0 + y.0, x.1 + y.1) } else { (x.0 - y.1, x.1 - y.0) };
+                    (ck || r.0 >= all.0 && r.1 <= all.1).then_some(r)
+                }
+                Inst::Un(UnOp::Popcnt | UnOp::Clz | UnOp::Ctz, _) => nonneg(ty.scalar_bits() as i128),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    pub fn latch_bound(&mut self, l: LoopId, p: Value) -> Option<(Cc, bool, Value)> {
+        let s = self.n.shape[l].as_ref()?;
+        let Def::Param(b, k) = self.f.values[p].def else { return None };
+        if b != s.header {
+            return None;
+        }
+        let next = edge_args(self.f, s.latch, b)[k as usize];
+        let Term::Br { cond, then, .. } = self.f.blocks[s.latch].term else { return None };
+        let Some(Inst::Cmp(cc, x, y)) = self.f.def_inst(cond) else { return None };
+        let cc = if then.block == s.header { cc } else { cc.negate() };
+        for (cc, x, y) in [(cc, x, y), (cc.swap(), y, x)] {
+            if (x == next || x == p) && !self.n.defined_in(l, y) {
+                return Some((cc, x == next, y));
+            }
+        }
+        None
+    }
+    pub fn is_exact(&mut self, p: Value, signed: bool) -> bool {
+        if let Some(&r) = self.exact.get(&(p, signed)) {
+            return r;
+        }
+        self.exact.insert((p, signed), false);
+        let r = self.exact_inner(p, signed).unwrap_or(false);
+        if self.pending > 0 {
+            self.exact.remove(&(p, signed));
+        } else {
+            self.exact.insert((p, signed), r);
+        }
+        r
+    }
+    fn exact_inner(&mut self, p: Value, signed: bool) -> Option<bool> {
+        let Def::Param(b, k) = self.f.values[p].def else { return None };
+        let l = self.n.loops.of[b];
+        let s = self.n.shape[l].clone()?;
+        let ty = self.f.ty(p);
+        let (rest, d) = self.poly(p).split_iter(l)?;
+        let d = d.as_const()? as i128;
+        if !self.n.invariant(l, &rest) {
+            return None;
+        }
+        if d == 0 {
+            return Some(true);
+        }
+        let next = edge_args(self.f, s.latch, b)[k as usize];
+        let start = edge_args(self.f, s.pre, b)[k as usize];
+        match self.f.def_inst(next) {
+            Some(Inst::Ck(op, a, c)) if a == p && self.f.as_iconst(c).is_some() && signed == matches!(op, CkOp::SAdd | CkOp::SSub) => return Some(true),
+            Some(Inst::Ck(CkOp::SAdd, a, c)) if a == p && !signed && self.f.as_iconst(c).is_some_and(|c| c >= 0) => return Some(self.range(start, true).0 >= 0),
+            _ => {}
+        }
+        let (cc, on_next, n) = self.latch_bound(l, p)?;
+        let all = full(ty, signed);
+        let start_r = self.range(start, signed);
+        let nr = self.range(n, signed);
+        let csigned = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
+        if cc == Cc::Ne {
+            let (np, sp) = (self.ext(n, signed), self.ext(start, signed));
+            let sp = if on_next { sp } else { sp.plus(-(d as i64)) };
+            return Some(match d {
+                1 => self.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &sp, &np) && self.prove(l, Cc::Ne, &sp, &np),
+                -1 => self.prove(l, if signed { Cc::Sge } else { Cc::Uge }, &sp, &np) && self.prove(l, Cc::Ne, &sp, &np),
+                _ => false,
+            });
+        }
+        if csigned != signed {
+            if d < 0 || self.range(start, true).0 < 0 {
+                return None;
+            }
+            if !signed {
+                return Some(self.is_exact(p, true));
+            }
+            if nr.0 < 0 || nr.1 > all.1 - d + 1 || !self.is_exact(p, false) {
+                return None;
+            }
+            let (np, sp) = (self.ext(n, false), self.ext(start, false));
+            return Some(!on_next || start_r.1 <= all.1 - d || self.prove(l, Cc::Ult, &sp, &np));
+        }
+        let within = |lim: i128, r: Range| if d > 0 { r.1 <= lim } else { r.0 >= lim };
+        let last = if d > 0 { all.1 - d } else { all.0 - d };
+        let bound: Range = match cc {
+            Cc::Ult | Cc::Slt if d > 0 => (nr.0, nr.1 - 1),
+            Cc::Ule | Cc::Sle if d > 0 => nr,
+            Cc::Ugt | Cc::Sgt if d < 0 => (nr.0 + 1, nr.1),
+            Cc::Uge | Cc::Sge if d < 0 => nr,
+            _ => return None,
+        };
+        if !within(last, bound) {
+            return None;
+        }
+        if !on_next || within(last, start_r) {
+            return Some(true);
+        }
+        let (np, sp) = (self.ext(n, signed), self.ext(start, signed));
+        Some(self.prove(l, cc, &sp, &np))
+    }
+
+    pub fn entry_facts(&mut self, l: LoopId) -> Rc<Vec<Fact>> {
+        if let Some(r) = self.entry.get(&l) {
+            return r.clone();
+        }
+        let mut out = vec![];
+        if let Some(s) = &self.n.shape[l] {
+            self.facts_at(s.pre, &mut out);
+        }
+        let r = Rc::new(out);
+        self.entry.insert(l, r.clone());
+        r
+    }
+    pub fn facts_at(&self, at: Block, out: &mut Vec<Fact>) {
+        let cfg = &self.n.cfg;
+        let mut x = at;
+        for _ in 0..48 {
+            let d = cfg.idom[x];
+            if cfg.preds[x].len() == 1 && d != x {
+                if let Term::Br { cond, then, els, .. } = self.f.blocks[d].term
+                    && then.block != els.block
+                {
+                    self.learn(cond, then.block == x, out, 0);
+                }
+            }
+            if d == x {
+                break;
+            }
+            x = d;
+        }
+        for &(b, c) in self.n.facts.iter().rev().take(256) {
+            if cfg.dominates(b, at) {
+                self.learn(c, true, out, 0);
+            }
+        }
+    }
+    pub fn learn(&self, c: Value, truth: bool, out: &mut Vec<Fact>, depth: u32) {
+        if out.len() >= 64 || depth > 6 {
+            return;
+        }
+        match self.f.def_inst(c) {
+            Some(Inst::Cmp(cc, a, b)) if !self.f.ty(a).is_vector() => out.push(Fact { cc: if truth { cc } else { cc.negate() }, a, b }),
+            Some(Inst::Bin(BinOp::And, a, b)) if truth => {
+                self.learn(a, true, out, depth + 1);
+                self.learn(b, true, out, depth + 1);
+            }
+            Some(Inst::Bin(BinOp::Or, a, b)) if !truth => {
+                self.learn(a, false, out, depth + 1);
+                self.learn(b, false, out, depth + 1);
+            }
+            Some(Inst::Un(UnOp::Not, a)) => self.learn(a, !truth, out, depth + 1),
+            Some(Inst::Bin(BinOp::Xor, a, b)) if self.f.as_iconst(b) == Some(1) => self.learn(a, !truth, out, depth + 1),
+            _ => {}
+        }
+    }
+    pub fn prove(&mut self, l: LoopId, cc: Cc, a: &Poly, b: &Poly) -> bool {
+        let facts = self.entry_facts(l);
+        self.prove_with(&facts, cc, a, b)
+    }
+    pub fn poly_range(&mut self, p: &Poly, signed: bool) -> Range {
+        if let Some(c) = p.as_const() {
+            let c = if signed { c as i128 } else { c as u64 as i128 };
+            return (c, c);
+        }
+        let all = full(Type::I64, signed);
+        let mut r = (p.c as i128, p.c as i128);
+        for m in p.terms() {
+            if m.b != Fac::ONE {
+                return all;
+            }
+            let x = match m.a.kind() {
+                FacKind::Val(v) if self.f.ty(v).scalar_bits() == 64 => self.range(v, signed),
+                FacKind::Zext(v) => self.range(v, false),
+                FacKind::Sext(v) => self.range(v, true),
+                _ => return all,
+            };
+            let k = m.k as i128;
+            let (Some(u), Some(w)) = (x.0.checked_mul(k), x.1.checked_mul(k)) else { return all };
+            r = (r.0 + u.min(w), r.1 + u.max(w));
+        }
+        if r.0 >= all.0 && r.1 <= all.1 { r } else { all }
+    }
+    pub fn prove_with(&mut self, facts: &[Fact], cc: Cc, a: &Poly, b: &Poly) -> bool {
+        if let (Some(x), Some(y)) = (a.as_const(), b.as_const()) {
+            return eval_cmp(cc, x, y);
+        }
+        match cc {
+            Cc::Eq => return a == b,
+            Cc::Ne => {
+                if let Some(d) = a.sub(b).and_then(|d| d.as_const()) {
+                    return d != 0;
+                }
+                let direct = facts.iter().any(|x| {
+                    if x.cc != Cc::Ne || self.f.ty(x.a).scalar_bits() != 64 {
+                        return false;
+                    }
+                    let (p, q) = (self.poly(x.a), self.poly(x.b));
+                    p == *a && q == *b || p == *b && q == *a
+                });
+                return direct
+                    || self.prove_with(facts, Cc::Ult, a, b)
+                    || self.prove_with(facts, Cc::Ugt, a, b)
+                    || self.prove_with(facts, Cc::Slt, a, b)
+                    || self.prove_with(facts, Cc::Sgt, a, b);
+            }
+            Cc::Ugt | Cc::Uge | Cc::Sgt | Cc::Sge => return self.prove_with(facts, cc.swap(), b, a),
+            _ => {}
+        }
+        let signed = matches!(cc, Cc::Slt | Cc::Sle);
+        let strict = matches!(cc, Cc::Slt | Cc::Ult);
+        if a == b {
+            return !strict;
+        }
+        let ra = self.poly_range(a, signed);
+        let rb = self.poly_range(b, signed);
+        if ra.1 < rb.0 || !strict && ra.1 <= rb.0 {
+            return true;
+        }
+        let mut edges: Vec<(Poly, Poly, bool)> = vec![];
+        for x in facts {
+            let ty = self.f.ty(x.a);
+            let wide = ty.scalar_bits() == 64;
+            if !wide && !ty.is_int() || ty == Type::B1 {
+                continue;
+            }
+            let (p, q) = if wide { (self.poly(x.a), self.poly(x.b)) } else { (self.ext(x.a, signed), self.ext(x.b, signed)) };
+            let mut fsigned = signed;
+            let (p, q, s) = match x.cc {
+                Cc::Eq => {
+                    edges.push((q, p, false));
+                    (p, q, false)
+                }
+                Cc::Ult | Cc::Slt => {
+                    fsigned = x.cc == Cc::Slt;
+                    (p, q, true)
+                }
+                Cc::Ule | Cc::Sle => {
+                    fsigned = x.cc == Cc::Sle;
+                    (p, q, false)
+                }
+                Cc::Ugt | Cc::Sgt => {
+                    fsigned = x.cc == Cc::Sgt;
+                    (q, p, true)
+                }
+                Cc::Uge | Cc::Sge => {
+                    fsigned = x.cc == Cc::Sge;
+                    (q, p, false)
+                }
+                Cc::Ne => {
+                    for (p, q) in [(p, q), (q, p)] {
+                        if self.poly_range(&p, signed).1 <= self.poly_range(&q, signed).0 {
+                            edges.push((p, q, true));
+                        }
+                    }
+                    continue;
+                }
+            };
+            if fsigned != signed {
+                let top = self.poly_range(&q, fsigned);
+                let low = self.poly_range(&p, fsigned);
+                let ok = if signed { top.1 <= i64::MAX as i128 } else { low.0 >= 0 };
+                if !ok {
+                    continue;
+                }
+            }
+            edges.push((p, q, s));
+        }
+        let mut seen: Vec<(Poly, bool)> = vec![(*a, false)];
+        let mut at = 0;
+        while at < seen.len() && seen.len() < 40 {
+            let (x, s) = seen[at];
+            at += 1;
+            if x == *b && (s || !strict) {
+                return true;
+            }
+            let rx = self.poly_range(&x, signed);
+            if at > 1 && (rx.1 < rb.0 || rx.1 <= rb.0 && (s || !strict)) {
+                return true;
+            }
+            let mut next: Vec<(Poly, bool)> = vec![];
+            for (p, q, es) in &edges {
+                if *p == x {
+                    next.push((*q, s || *es));
+                } else if *es && p.plus(1) == x {
+                    next.push((*q, s));
+                } else if let (Some(pc), Some(xc)) = (p.as_const(), x.as_const()) {
+                    if eval_cmp(if signed { Cc::Sle } else { Cc::Ule }, xc, pc) {
+                        next.push((*q, s || *es || xc != pc));
+                    }
+                }
+            }
+            if let [m] = x.terms()
+                && x.c == 0
+                && m.k == 1
+                && m.b == Fac::ONE
+                && let FacKind::Val(v) = m.a.kind()
+                && !self.f.ty(v).is_ptr()
+                && self.f.ty(v).scalar_bits() == 64
+            {
+                match self.f.def_inst(v) {
+                    Some(Inst::Bin(BinOp::UMin, p, q)) if !signed => {
+                        next.push((self.poly(p), s));
+                        next.push((self.poly(q), s));
+                    }
+                    Some(Inst::Bin(BinOp::SMin, p, q)) if signed => {
+                        next.push((self.poly(p), s));
+                        next.push((self.poly(q), s));
+                    }
+                    Some(Inst::Bin(BinOp::LShr | BinOp::UDiv | BinOp::URem | BinOp::And | BinOp::USubSat, p, _)) if !signed => next.push((self.poly(p), s)),
+                    _ => {}
+                }
+            }
+            for y in next {
+                if !seen.iter().any(|z| z.0 == y.0 && (z.1 || !y.1)) {
+                    seen.push(y);
+                }
+            }
+        }
+        false
+    }
+
+    pub fn exit_trip(&mut self, l: LoopId, from: Block) -> Option<Trip> {
+        let s = self.n.shape[l].clone()?;
+        if !self.n.cfg.dominates(from, s.latch) || self.n.loops.of[from] != l {
+            return None;
+        }
+        let Term::Br { cond, then, .. } = self.f.blocks[from].term else { return None };
+        let stay = self.n.loops.contains(l, then.block);
+        self.cond_trip(l, cond, stay)
+    }
+    pub fn cond_trip(&mut self, l: LoopId, cond: Value, stay: bool) -> Option<Trip> {
+        let Some(Inst::Cmp(cc, x, y)) = self.f.def_inst(cond) else { return None };
+        let cc = if stay { cc } else { cc.negate() };
+        self.cmp_trip(l, cc, x, y)
+    }
+    pub fn cmp_trip(&mut self, l: LoopId, cc: Cc, x: Value, y: Value) -> Option<Trip> {
+        let ty = self.f.ty(x);
+        if ty == Type::B1 || !(ty.is_int() || ty.is_ptr()) || ty.is_vector() {
+            return None;
+        }
+        let signed = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
+        let (px, py) = (self.ext(x, signed), self.ext(y, signed));
+        let (mut cc, mut t, mut n) = (cc, px, py);
+        let (xi, yi) = (self.n.invariant(l, &px), self.n.invariant(l, &py));
+        if xi && !yi {
+            (cc, t, n) = (cc.swap(), py, px);
+        } else if !yi {
+            return None;
+        } else if xi {
+            return None;
+        }
+        let recurring = if xi { y } else { x };
+        let (t0, d) = t.split_iter(l)?;
+        if !self.n.invariant(l, &t0) {
+            return None;
+        }
+        let d = d.as_const()?;
+        if d == 0 || d == i64::MIN {
+            return None;
+        }
+        let (nowrap, prior) = self.is_checked_step(recurring, signed);
+        self.trip_from(l, cc, t0, d, n, nowrap, prior)
+    }
+    fn is_checked_step(&mut self, v: Value, signed: bool) -> (bool, bool) {
+        match self.f.values[v].def {
+            Def::Param(..) => (self.f.ty(v).is_int() && self.is_exact(v, signed), false),
+            Def::Inst(..) => match self.f.def_inst(v) {
+                Some(Inst::Ck(op, a, c)) => {
+                    let ok = self.f.as_iconst(c).is_some() && signed == matches!(op, CkOp::SAdd | CkOp::SSub) && matches!(self.f.values[a].def, Def::Param(..)) && self.is_exact(a, signed);
+                    (ok, ok)
+                }
+                _ => (false, false),
+            },
+        }
+    }
+    pub fn trip_from(&mut self, l: LoopId, cc: Cc, t0: Poly, d: i64, n: Poly, nowrap: bool, prior_exact: bool) -> Option<Trip> {
+        let signed = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
+        let all = full(Type::I64, signed);
+        let one = |known| Trip { num: Poly::konst(1), den: 1, clamp: None, known };
+        if let (Some(a), Some(b)) = (t0.as_const(), n.as_const()) {
+            let mut k = 0u64;
+            let mut t = a;
+            if cc == Cc::Ne {
+                let diff = b.wrapping_sub(a);
+                if diff % d == 0 && diff / d >= 0 {
+                    let k = (diff / d) as u64 + 1;
+                    return Some(Trip { num: Poly::konst(k as i64), ..one(Some(k)) });
+                }
+                return None;
+            }
+            while k < 4 {
+                k += 1;
+                if !eval_cmp(cc, t, b) {
+                    return Some(Trip { num: Poly::konst(k as i64), ..one(Some(k)) });
+                }
+                t = t.wrapping_add(d);
+            }
+        }
+        let (cc, n) = match cc {
+            Cc::Ule | Cc::Sle if d > 0 => {
+                if self.poly_range(&n, signed).1 >= all.1 {
+                    return None;
+                }
+                (if signed { Cc::Slt } else { Cc::Ult }, n.plus(1))
+            }
+            Cc::Uge | Cc::Sge if d < 0 => {
+                if self.poly_range(&n, signed).0 <= all.0 {
+                    return None;
+                }
+                (if signed { Cc::Sgt } else { Cc::Ugt }, n.plus(-1))
+            }
+            _ => (cc, n),
+        };
+        let step = d.unsigned_abs();
+        let num = match cc {
+            Cc::Ne => {
+                if step != 1 {
+                    return None;
+                }
+                let num = n.sub(&t0)?.scale(d).plus(1);
+                let prior = t0.plus(-d);
+                if !self.prove(l, Cc::Ne, &prior, &n) {
+                    return None;
+                }
+                let known = num.as_const().map(|c| c as u64);
+                return Some(Trip { num, den: 1, clamp: None, known });
+            }
+            Cc::Ult | Cc::Slt if d > 0 => {
+                if step > 1 && !nowrap && self.poly_range(&n, signed).1 > all.1 - (step as i128 - 1) {
+                    return None;
+                }
+                n.sub(&t0)?
+            }
+            Cc::Ugt | Cc::Sgt if d < 0 => {
+                if step > 1 && !nowrap && self.poly_range(&n, signed).0 < all.0 + (step as i128 - 1) {
+                    return None;
+                }
+                t0.sub(&n)?
+            }
+            _ => return None,
+        };
+        let prior = t0.plus(-d);
+        let r = self.poly_range(&t0, signed);
+        let back_ok = if d > 0 { r.0 - d as i128 >= all.0 } else { r.1 - d as i128 <= all.1 };
+        let facts = self.entry_facts(l);
+        let guarded = back_ok && self.prove_with(&facts, cc, &prior, &n);
+        let tail = if d > 0 { self.poly_range(&n, signed).1 <= all.1 - (step as i128 - 1) } else { self.poly_range(&n, signed).0 >= all.0 + (step as i128 - 1) };
+        let guarded = guarded || (step == 1 || prior_exact || tail) && self.prove_with(&facts, cc, &prior, &n);
+        if guarded {
+            let num = num.plus(step as i64);
+            let known = num.as_const().map(|c| (c as u64 - 1) / step + 1);
+            return Some(Trip { num, den: step, clamp: None, known });
+        }
+        if self.prove_with(&facts, cc, &t0, &n) {
+            let known = num.as_const().map(|c| (c as u64 - 1) / step + 2);
+            if step == 1 {
+                return Some(Trip { num: num.plus(1), den: 1, clamp: None, known });
+            }
+        }
+        Some(Trip { num, den: step, clamp: Some((cc, t0, n)), known: None })
+    }
+}
+
+pub fn zext(ty: Type, c: i64) -> u64 {
+    match ty.scalar_bits() {
+        64 => c as u64,
+        b => c as u64 & ((1u64 << b) - 1),
+    }
+}
+
+pub fn emit_poly(e: &mut Emit, p: &Poly) -> Value {
+    let mut base = None;
+    let mut acc: Option<Value> = None;
+    for m in p.terms() {
+        let ptr = m.b == Fac::ONE
+            && m.k == 1
+            && match m.a.kind() {
+                FacKind::Slot(_) | FacKind::Global(_) => true,
+                FacKind::Val(v) => e.f.ty(v).is_ptr(),
+                _ => false,
+            };
+        if ptr && base.is_none() {
+            base = Some(emit_fac(e, m.a));
+            continue;
+        }
+        let mut x = emit_fac64(e, m.a);
+        if m.b != Fac::ONE {
+            let y = emit_fac64(e, m.b);
+            x = e.bin(BinOp::Mul, x, y);
+        }
+        let neg = m.k < 0 && acc.is_some();
+        let k = if neg { m.k.wrapping_neg() } else { m.k };
+        if k != 1 {
+            x = if k > 0 && (k as u64).is_power_of_two() { e.bini(BinOp::Shl, x, k.trailing_zeros() as i64) } else { e.bini(BinOp::Mul, x, k) };
+        }
+        acc = Some(match acc {
+            None => x,
+            Some(a) => e.bin(if neg { BinOp::Sub } else { BinOp::Add }, a, x),
+        });
+    }
+    match base {
+        None => match acc {
+            None => e.iconst(Type::I64, p.c),
+            Some(a) if p.c == 0 => a,
+            Some(a) => e.bini(BinOp::Add, a, p.c),
+        },
+        Some(b) => {
+            let (disp, acc) = match i32::try_from(p.c) {
+                Ok(d) => (d, acc),
+                Err(_) => {
+                    let c = e.iconst(Type::I64, p.c);
+                    (0, Some(match acc {
+                        None => c,
+                        Some(a) => e.bin(BinOp::Add, a, c),
+                    }))
+                }
+            };
+            match acc {
+                None if disp == 0 => b,
+                _ => e.ins(Inst::Addr { base: b, index: acc.unwrap_or(Value::NONE), scale: 1, disp }),
+            }
+        }
+    }
+}
+fn emit_fac(e: &mut Emit, x: Fac) -> Value {
+    match x.kind() {
+        FacKind::Val(v) => v,
+        FacKind::Zext(v) => e.cast(CastOp::Zext, Type::I64, v),
+        FacKind::Sext(v) => e.cast(CastOp::Sext, Type::I64, v),
+        FacKind::Slot(s) => e.ins(Inst::SlotAddr(s, 0)),
+        FacKind::Global(g) => e.ins(Inst::GlobalAddr(g, 0)),
+        FacKind::One => e.iconst(Type::I64, 1),
+        FacKind::Iter(_) => unreachable!("iteration numbers have no value outside their loop"),
+    }
+}
+fn emit_fac64(e: &mut Emit, x: Fac) -> Value {
+    let v = emit_fac(e, x);
+    let ty = e.f.ty(v);
+    if ty.is_ptr() {
+        e.cast(CastOp::PtrToInt, Type::I64, v)
+    } else if ty.scalar_bits() < 64 {
+        e.cast(CastOp::Zext, Type::I64, v)
+    } else {
+        v
+    }
+}
+pub fn emit_trip(e: &mut Emit, t: &Trip) -> Value {
+    if let Some(k) = t.known {
+        return e.iconst(Type::I64, k as i64);
+    }
+    let num = emit_poly(e, &t.num);
+    let ceil = |e: &mut Emit, num: Value| {
+        if t.den == 1 {
+            return num;
+        }
+        let m = e.bini(BinOp::Add, num, -1);
+        let q = if t.den.is_power_of_two() { e.bini(BinOp::LShr, m, t.den.trailing_zeros() as i64) } else { e.bini(BinOp::UDiv, m, t.den as i64) };
+        e.bini(BinOp::Add, q, 1)
+    };
+    match &t.clamp {
+        None => ceil(e, num),
+        Some((cc, a, b)) => {
+            let (a, b) = (emit_poly(e, a), emit_poly(e, b));
+            let c = e.cmp(*cc, a, b);
+            let n = ceil(e, num);
+            let zero = e.iconst(Type::I64, 0);
+            let s = e.select(c, n, zero);
+            e.bini(BinOp::Add, s, 1)
+        }
+    }
+}
+pub fn iconst_of(ty: Type, c: i64) -> Inst {
+    Inst::Iconst(ty, wrap(ty, c))
+}

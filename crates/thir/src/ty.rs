@@ -78,7 +78,6 @@ pub enum TyKind {
     Closure(DefId, u32, Tys),
     Opaque(DefId, Tys),
     MutRef(Ty),
-    View(Ty),
     Ptr(Ty),
     Simd(Ty, Ty),
     ErrorSet(Tys),
@@ -180,7 +179,7 @@ impl Interner {
             TyKind::Error => flags::ERROR,
             TyKind::Param(..) => flags::PARAM,
             TyKind::Infer(_) => flags::INFER,
-            TyKind::Slice(t) | TyKind::MutRef(t) | TyKind::View(t) | TyKind::Ptr(t) => f(t),
+            TyKind::Slice(t) | TyKind::MutRef(t) | TyKind::Ptr(t) => f(t),
             TyKind::Array(t, n) | TyKind::Simd(t, n) => f(t) | f(n),
             TyKind::Tuple(ts) | TyKind::Adt(_, ts) | TyKind::Closure(_, _, ts) | TyKind::ErrorSet(ts) | TyKind::Service(_, ts) => l(ts),
             TyKind::Opaque(_, ts) => l(ts) | flags::OPAQUE,
@@ -237,23 +236,6 @@ impl Ty {
     }
     pub fn mut_ref(t: Ty) -> Ty {
         Ty::new(TyKind::MutRef(t))
-    }
-    pub fn view(t: Ty) -> Ty {
-        if t.always_copy() || matches!(t.kind(), TyKind::View(_) | TyKind::MutRef(_) | TyKind::Error | TyKind::Never) { t } else { Ty::new(TyKind::View(t)) }
-    }
-    pub fn always_copy(self) -> bool {
-        match self.kind() {
-            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Str | TyKind::Slice(_) | TyKind::Ptr(_) | TyKind::Simd(..) | TyKind::View(_) => true,
-            TyKind::Array(t, _) => t.always_copy(),
-            TyKind::Tuple(ts) => ts.iter().all(|t| t.always_copy()),
-            _ => false,
-        }
-    }
-    pub fn erase_views(self) -> Ty {
-        match self.kind() {
-            TyKind::View(t) => t.erase_views(),
-            _ => self.map(&mut |t| t.erase_views()),
-        }
     }
     pub fn ptr(t: Ty) -> Ty {
         Ty::new(TyKind::Ptr(t))
@@ -317,7 +299,6 @@ impl Ty {
         let n = match k {
             TyKind::Slice(t) => TyKind::Slice(f(t)),
             TyKind::MutRef(t) => TyKind::MutRef(f(t)),
-            TyKind::View(t) => return Ty::view(f(t)),
             TyKind::Ptr(t) => TyKind::Ptr(f(t)),
             TyKind::Array(t, n) => TyKind::Array(f(t), f(n)),
             TyKind::Simd(t, n) => TyKind::Simd(f(t), f(n)),
@@ -423,7 +404,6 @@ impl Ty {
             TyKind::Closure(d, i, _) => format!("closure#{i} in {}", name(d)),
             TyKind::Opaque(d, ts) => format!("Iter from {}", app(d, ts)),
             TyKind::MutRef(t) => format!("mut {}", t.display(name)),
-            TyKind::View(t) => format!("view {}", t.display(name)),
             TyKind::Ptr(t) => format!("ptr<{}>", t.display(name)),
             TyKind::Simd(t, n) => format!("Simd<{}, {}>", t.display(name), n.display(name)),
             TyKind::ErrorSet(ts) => ts.iter().map(|t| t.display(name)).collect::<Vec<_>>().join(" | "),
@@ -513,10 +493,6 @@ impl Ty {
                 tag(12, h);
                 t.stable_hash(h, def)
             }
-            TyKind::View(t) => {
-                tag(21, h);
-                t.stable_hash(h, def)
-            }
             TyKind::Ptr(t) => {
                 tag(13, h);
                 t.stable_hash(h, def)
@@ -577,10 +553,6 @@ mod tests {
         assert_eq!(format!("{s:?}"), "(u8, [u8], [u8; 3])");
         let f = |t| Ty::func(FnKind::Many, &[(Mode::Mut, t)], t, &[], &[]);
         assert_eq!(f(p).subst(&[Ty::I32]), f(Ty::I32));
-        let w = Ty::view(p);
-        assert_eq!(w.subst(&[Ty::U32]), Ty::U32);
-        assert_eq!(w.subst(&[w]), w);
-        assert_eq!(Ty::slice(w).erase_views(), Ty::slice(p));
         assert_eq!(Ty::error_set(&[Ty::I32, Ty::U8, Ty::I32]), Ty::error_set(&[Ty::U8, Ty::I32]));
     }
 }

@@ -61,11 +61,3 @@ fn never_panics_on_truncation() {
         parse(&text[i..]);
     }
 }
-
-#[test]
-fn view_types() {
-    let a = ok("fn first<T>(xs: [T]) -> view T? {}\nfn f(view: Map<str, view [String]>) -> (view String, u8) { view }");
-    let ItemKind::Fn(f) = a.items[a.root[0]].kind else { panic!() };
-    let TyKind::Option(t) = a.tys[f.ret].kind else { panic!() };
-    assert!(matches!(a.tys[t].kind, TyKind::View(_)));
-}

@@ -1,0 +1,158 @@
+use dream_interp::{Limits, Machine, NoHost, Outcome, Val};
+use dream_ir::{Function, Module, Type, parse, print, verify};
+
+struct Rng(u64);
+impl Rng {
+    fn new(seed: u64) -> Rng {
+        Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x5851_f42d_4c95_7f2d)
+    }
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ z >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ z >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ z >> 31
+    }
+    fn below(&mut self, n: usize) -> usize {
+        ((self.next() as u128 * n as u128) >> 64) as usize
+    }
+    fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
+    fn pick(&mut self, v: &[i32]) -> i32 {
+        v[self.below(v.len())]
+    }
+}
+
+type Snapshot = (Outcome, Vec<Vec<u8>>);
+
+fn fill(r: &mut Rng, bytes: usize, style: usize) -> Vec<u8> {
+    let mut b = vec![0u8; bytes];
+    for w in b.chunks_mut(8) {
+        let v = match style {
+            0 => (r.next() as i64 >> 50).to_le_bytes(),
+            1 => ((r.below(200) as i64 - 100) as i32 as u32 as u64 | (r.below(9) as u64) << 32).to_le_bytes(),
+            2 => (1.0f64 + r.below(100) as f64).to_le_bytes(),
+            3 => r.next().to_le_bytes(),
+            4 => {
+                let (a, c) = (r.below(16) as f32, r.below(16) as f32);
+                (a.to_bits() as u64 | (c.to_bits() as u64) << 32).to_le_bytes()
+            }
+            _ => (r.next() & 0x7f7f_7f7f_7f7f_7f7f).to_le_bytes(),
+        };
+        let n = w.len();
+        w.copy_from_slice(&v[..n]);
+    }
+    b
+}
+
+fn run(m: &Module, name: &str, seed: u64) -> Snapshot {
+    let mut r = Rng::new(seed);
+    let id = m.find(name).unwrap();
+    let mut k = Machine::with(m, Limits { fuel: 4_000_000, memory: 64 << 20, depth: 100 }, Box::new(NoHost)).unwrap();
+    let style = r.below(6);
+    let mut buffers = vec![];
+    let mut args = vec![];
+    let n = r.pick(&[0, 1, 2, 3, 5, 8, 10, 11, 16, 17, 31, 32, 33, 63, 64, 65, 100, 130]) as i64;
+    let sig = &m.decls[id].sig;
+    for p in &sig.params {
+        args.push(match p.ty {
+            Type::PTR => {
+                let mut data = fill(&mut r, 2048, style);
+                if p.deref == 24 {
+                    let heap = k.buffer(&fill(&mut r, 4096, style), 8).unwrap();
+                    data.truncate(24);
+                    let cap = r.below(200) as u64;
+                    data[8..16].copy_from_slice(&(r.below(cap as usize + 1) as u64).to_le_bytes());
+                    data[16..24].copy_from_slice(&cap.to_le_bytes());
+                    let hdr = k.buffer(&data, 32).unwrap();
+                    k.mem.poke_ptr(hdr.w[0], &heap).unwrap();
+                    buffers.push((heap, 4096));
+                    buffers.push((hdr, 24));
+                    args.push(hdr);
+                    continue;
+                }
+                let v = k.buffer(&data, 32).unwrap();
+                buffers.push((v, 2048));
+                v
+            }
+            Type::I64 => Val::i64(if r.chance(75) { n } else { (n + r.below(9) as i64 - 4).max(0) }),
+            Type::I32 => Val::i32(r.below(100) as i32 - 50),
+            Type::I16 => Val::i16(r.next() as i16),
+            Type::I8 => Val::i8(r.next() as i8 & 0x7f),
+            Type::B1 => Val::b1(r.chance(50)),
+            Type::F32 => Val::f32(r.below(7) as f32),
+            Type::F64 => Val::f64(r.below(7) as f64),
+            t => panic!("no argument generator for {t:?}"),
+        });
+    }
+    let o = k.call(id, &args);
+    let mem = buffers.iter().map(|(p, n)| k.read(*p, *n).unwrap().0).collect();
+    (o, mem)
+}
+
+fn check(name: &str, text: &str, pass: &dyn Fn(&mut Function, &Module)) {
+    let before = parse::parse_module(text).unwrap_or_else(|e| panic!("{name}: {e}"));
+    verify::module(&before).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let mut after = before.clone();
+    for id in before.bodies.ids() {
+        let Some(mut f) = after.bodies[id].take() else { continue };
+        pass(&mut f, &before);
+        f.compact();
+        verify::function(&before, &f).unwrap_or_else(|e| panic!("{name}: @{}: {e}\n{}", before.decls[id].name, print::function(Some(&before), &before.decls[id].name, &f)));
+        after.bodies[id] = Some(f);
+    }
+    for id in before.bodies.ids() {
+        let func = &before.decls[id].name;
+        let mut useful = 0;
+        for seed in 0..400 {
+            let (a, am) = run(&before, func, seed);
+            if matches!(a, Outcome::UndefinedBehaviour(_) | Outcome::OutOfFuel) {
+                continue;
+            }
+            useful += 1;
+            let (b, bm) = run(&after, func, seed);
+            let same = match (&a, &b) {
+                (Outcome::Returned(x), Outcome::Returned(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| x.w == y.w || x.ty.is_float() && f64::from_bits(x.w[0]).is_nan() && f64::from_bits(y.w[0]).is_nan()),
+                (Outcome::Trapped(x, _), Outcome::Trapped(y, _)) => x == y,
+                _ => a == b,
+            };
+            let traps = matches!(a, Outcome::Trapped(..));
+            if !same || !traps && am != bm {
+                let show = |m: &Module| print::function(Some(m), func, m.bodies[id].as_ref().unwrap());
+                panic!("{name}: @{func} seed {seed}: {a:?} became {b:?}, memory equal: {}\n{}\n{}", am == bm, show(&before), show(&after));
+            }
+        }
+        assert!(useful > 40, "{name}: @{func}: only {useful} runs were defined");
+    }
+}
+
+fn all_files(pass: &dyn Fn(&mut Function, &Module)) {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/loops");
+    let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "ir")).collect();
+    files.sort();
+    for p in files {
+        check(p.file_name().unwrap().to_str().unwrap(), &std::fs::read_to_string(&p).unwrap(), pass);
+    }
+}
+
+#[test]
+fn canonical_form_preserves_behaviour() {
+    all_files(&|f, _| {
+        dream_opt::loops::canon::run(f);
+    });
+}
+
+#[test]
+fn early_passes_preserve_behaviour() {
+    all_files(&|f, m| {
+        dream_opt::loops::early(f, m);
+    });
+}
+
+#[test]
+fn full_pipeline_preserves_behaviour() {
+    all_files(&|f, m| {
+        dream_opt::loops::optimize(f, m);
+    });
+}

@@ -1,0 +1,58 @@
+func @grow(v0: ptr noalias nonnull) noinline cold {
+b0:
+  v1 = load.i64 v0 + 16 align 8
+  v2 = add v1, v1
+  store v2, v0 + 16 align 8
+  ret
+}
+
+func @push_all(v0: ptr noalias nonnull deref 24, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  jump b1(v3)
+b1(v4: i64):
+  v5 = cmp.ult v4, v2
+  br v5, b2, b7
+b2:
+  v6 = addr v1 + v4 * 8 + 0
+  v7 = load.i64 v6 + 0 align 8
+  v8 = load.i64 v0 + 8 align 8
+  v9 = load.i64 v0 + 16 align 8
+  v10 = cmp.eq v8, v9
+  br v10, b3, b4 unlikely
+b3 cold:
+  call @grow(v0)
+  jump b4
+b4:
+  v11 = load.ptr v0 + 0 align 8
+  v12 = load.i64 v0 + 8 align 8
+  v13 = addr v11 + v12 * 8 + 0
+  store v7, v13 + 0 align 8
+  v14 = iconst.i64 1
+  v15 = add v12, v14
+  store v15, v0 + 8 align 8
+  v16 = add v4, v14
+  jump b1(v16)
+b7:
+  ret
+}
+
+func @sum_mem(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  jump b1(v3)
+b1(v4: i64):
+  v5 = cmp.ult v4, v2
+  br v5, b2, b3
+b2:
+  v6 = addr v1 + v4 * 8 + 0
+  v7 = load.i64 v6 + 0 align 8
+  v8 = load.i64 v0 + 0 align 8
+  v9 = add v7, v8
+  store v9, v0 + 0 align 8
+  v14 = iconst.i64 1
+  v16 = add v4, v14
+  jump b1(v16)
+b3:
+  ret
+}

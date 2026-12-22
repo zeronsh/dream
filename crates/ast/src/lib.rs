@@ -116,7 +116,6 @@ pub enum TyKind {
     Tuple(List<TyId>),
     Option(TyId),
     Mut(TyId),
-    View(TyId),
     Fn { kind: FnTyKind, params: List<FnTyParam>, ret: TyId, needs: List<TyId>, fails: List<TyId> },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

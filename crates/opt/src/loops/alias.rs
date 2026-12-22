@@ -1,0 +1,272 @@
+use super::poly::*;
+use super::scev::*;
+use dream_base::{BitSet, IndexVec};
+use dream_ir::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Root {
+    Foreign,
+    Param(u32),
+    Slot(Slot),
+    Global(GlobalId),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Loc {
+    pub addr: Poly,
+    pub size: Option<u64>,
+    pub root: Root,
+    pub alias: AliasId,
+    pub frozen: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Access {
+    pub ptr: Value,
+    pub off: i32,
+    pub size: Option<u64>,
+    pub alias: AliasId,
+    pub invariant: bool,
+    pub write: bool,
+}
+
+pub struct Alias<'a> {
+    pub m: &'a Module,
+    pub root: IndexVec<Value, Root>,
+    captured_params: BitSet,
+    captured_slots: BitSet,
+}
+
+pub enum Effect {
+    None,
+    Access([Option<Access>; 2]),
+    Opaque,
+}
+
+pub fn effect_of(f: &Function, op: &Inst) -> Effect {
+    let len = |v: Value| f.as_iconst(v).map(|c| c as u64);
+    let at = |ptr, size, write| Some(Access { ptr, off: 0, size, alias: AliasId::NONE, invariant: false, write });
+    match *op {
+        Inst::Load(_, _, _, m) | Inst::Store(_, _, _, m) if m.has(Mem::VOLATILE) => Effect::Opaque,
+        Inst::Load(ty, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(ty.bytes() as u64), alias: m.alias, invariant: m.has(Mem::INVARIANT), write: false }), None]),
+        Inst::Store(v, ptr, off, m) => Effect::Access([Some(Access { ptr, off, size: Some(f.ty(v).bytes() as u64), alias: m.alias, invariant: false, write: true }), None]),
+        Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) => Effect::Access([at(d, len(n), true), at(s, len(n), false)]),
+        Inst::MemSet(d, _, n, _) => Effect::Access([at(d, len(n), true), None]),
+        Inst::MemEq(a, b, n) | Inst::MemCmp(a, b, n) => Effect::Access([at(a, len(n), false), at(b, len(n), false)]),
+        Inst::Call(..) | Inst::AtomicLoad(..) | Inst::AtomicStore(..) | Inst::AtomicRmw(..) | Inst::CmpXchg(..) | Inst::Fence(_) | Inst::Syscall(_) | Inst::SwitchStack { .. } => Effect::Opaque,
+        _ => Effect::None,
+    }
+}
+
+impl<'a> Alias<'a> {
+    pub fn new(f: &Function, n: &Nest, m: &'a Module) -> Alias<'a> {
+        let mut a = Alias {
+            m,
+            root: IndexVec::from_elem(Root::Foreign, f.values.len()),
+            captured_params: BitSet::new(f.sig.params.len()),
+            captured_slots: BitSet::new(f.slots.len()),
+        };
+        for (k, &p) in f.blocks[Function::ENTRY].params.iter().enumerate() {
+            if f.ty(p).is_ptr() {
+                a.root[p] = Root::Param(k as u32);
+            }
+        }
+        for &b in &n.cfg.rpo {
+            for &i in &f.blocks[b].insts {
+                let node = &f.insts[i];
+                match node.op {
+                    Inst::SlotAddr(s, _) => a.root[node.first] = Root::Slot(s),
+                    Inst::GlobalAddr(g, _) => a.root[node.first] = Root::Global(g),
+                    Inst::Addr { base, .. } => a.root[node.first] = a.root[base],
+                    Inst::Select(_, x, y) if f.ty(x).is_ptr() => {
+                        if a.root[x] == a.root[y] {
+                            a.root[node.first] = a.root[x];
+                        } else {
+                            a.capture(x);
+                            a.capture(y);
+                        }
+                    }
+                    Inst::Cast(CastOp::PtrToInt, _, x) | Inst::BlackBox(x) => a.capture(x),
+                    Inst::Store(v, ..) | Inst::AtomicStore(v, ..) | Inst::AtomicRmw(_, _, v, _) => a.capture(v),
+                    Inst::CmpXchg(_, e, v, _) => {
+                        a.capture(e);
+                        a.capture(v);
+                    }
+                    Inst::Splat(_, v) | Inst::Insert(_, v, _) => a.capture(v),
+                    Inst::Call(c, l) => a.capture_args(f, c, l),
+                    Inst::SwitchStack { save, to, .. } => {
+                        a.capture(save);
+                        a.capture(to);
+                    }
+                    Inst::Syscall(_) => {}
+                    _ => {}
+                }
+            }
+            match f.blocks[b].term {
+                Term::Invoke { callee, args, .. } | Term::TailCall(callee, args) => a.capture_args(f, callee, args),
+                _ => {}
+            }
+            f.successors(b, |t| {
+                let skip = f.blocks[t.block].params.len() - t.args.len();
+                for (k, &v) in f.vals[t.args].iter().enumerate() {
+                    let p = f.blocks[t.block].params[k + skip];
+                    if f.ty(p).is_ptr() && a.root[p] == Root::Foreign && a.root[v] != Root::Foreign && n.cfg.order[b] < n.cfg.order[t.block] {
+                        a.root[p] = a.root[v];
+                    }
+                }
+            });
+        }
+        for &b in &n.cfg.rpo {
+            f.successors(b, |t| {
+                let skip = f.blocks[t.block].params.len() - t.args.len();
+                for (k, &v) in f.vals[t.args].iter().enumerate() {
+                    let p = f.blocks[t.block].params[k + skip];
+                    if f.ty(p).is_ptr() && a.root[p] != a.root[v] {
+                        a.capture(v);
+                        a.capture(p);
+                    }
+                }
+            });
+        }
+        a
+    }
+    fn capture(&mut self, v: Value) {
+        match self.root[v] {
+            Root::Param(k) => {
+                self.captured_params.insert(k as usize);
+            }
+            Root::Slot(s) => {
+                self.captured_slots.insert(s.0 as usize);
+            }
+            _ => {}
+        }
+    }
+    fn capture_args(&mut self, f: &Function, c: Callee, l: dream_base::List<Value>) {
+        let sig = self.m.callee_sig(c);
+        let returns = sig.rets.iter().chain(sig.errs.iter().flatten()).any(|t| t.is_ptr());
+        let keepers = sig.params.iter().filter(|p| p.ty.is_ptr() && !p.has(Param::CTX) && !p.has(Param::READONLY)).count();
+        for (k, &v) in f.vals[l].iter().enumerate() {
+            let own = sig.params[k].ty.is_ptr() && !sig.params[k].has(Param::CTX) && !sig.params[k].has(Param::READONLY);
+            if returns || keepers > own as usize {
+                self.capture(v);
+            }
+        }
+    }
+    pub fn is_captured(&self, r: Root) -> bool {
+        match r {
+            Root::Param(k) => self.captured_params.contains(k as usize),
+            Root::Slot(s) => self.captured_slots.contains(s.0 as usize),
+            _ => true,
+        }
+    }
+    pub fn loc(&self, s: &mut Scev, a: &Access) -> Loc {
+        let root = self.root.get(a.ptr).copied().unwrap_or(Root::Foreign);
+        let frozen = a.invariant
+            || match root {
+                Root::Param(k) => s.f.sig.params[k as usize].has(Param::READONLY),
+                Root::Global(g) => !self.m.globals[g].writable,
+                _ => false,
+            };
+        Loc { addr: s.poly(a.ptr).plus(a.off as i64), size: a.size, root, alias: a.alias, frozen }
+    }
+    fn noalias(&self, f: &Function, r: Root) -> bool {
+        matches!(r, Root::Param(k) if f.sig.params[k as usize].has(Param::NOALIAS))
+    }
+    pub fn roots_disjoint(&self, f: &Function, a: Root, b: Root) -> bool {
+        if a == b {
+            return false;
+        }
+        for (x, y) in [(a, b), (b, a)] {
+            match (x, y) {
+                (Root::Slot(_), Root::Slot(_) | Root::Global(_) | Root::Param(_)) | (Root::Global(_), Root::Global(_)) => return true,
+                (Root::Slot(_), Root::Foreign) => return !self.is_captured(x),
+                _ => {}
+            }
+            if self.noalias(f, x) {
+                match y {
+                    Root::Foreign => {
+                        if !self.is_captured(x) {
+                            return true;
+                        }
+                    }
+                    _ => return true,
+                }
+            }
+        }
+        false
+    }
+    pub fn classes_disjoint(&self, f: &Function, a: AliasId, b: AliasId) -> bool {
+        a.is_some() && b.is_some() && a != b && f.alias[a] == f.alias[b]
+    }
+    pub fn never_overlap(&self, f: &Function, a: &Loc, b: &Loc) -> bool {
+        self.classes_disjoint(f, a.alias, b.alias) || self.roots_disjoint(f, a.root, b.root)
+    }
+    pub fn disjoint_now(&self, f: &Function, a: &Loc, b: &Loc) -> bool {
+        if self.never_overlap(f, a, b) {
+            return true;
+        }
+        let Some(d) = b.addr.sub(&a.addr).and_then(|d| d.as_const()) else { return false };
+        match (a.size, b.size) {
+            (Some(x), Some(_)) if d >= 0 => d as u64 >= x,
+            (Some(_), Some(y)) if d < 0 => d.unsigned_abs() >= y,
+            (Some(x), None) => d >= 0 && d as u64 >= x,
+            (None, Some(y)) => d < 0 && d.unsigned_abs() >= y,
+            _ => false,
+        }
+    }
+    pub fn opaque_touches(&self, f: &Function, op: &Inst, l: &Loc) -> (bool, bool) {
+        match *op {
+            Inst::Call(c, args) => self.call_touches(f, c, args, l),
+            Inst::Syscall(args) => {
+                let passed = f.vals[args].iter().any(|v| self.root[*v] == l.root || self.root[*v] == Root::Foreign);
+                (passed || self.reachable(f, l), (passed || self.reachable(f, l)) && !l.frozen)
+            }
+            _ => (self.reachable(f, l), self.reachable(f, l) && !l.frozen),
+        }
+    }
+    fn reachable(&self, f: &Function, l: &Loc) -> bool {
+        match l.root {
+            Root::Slot(_) => self.is_captured(l.root),
+            Root::Param(_) if self.noalias(f, l.root) => self.is_captured(l.root),
+            _ => true,
+        }
+    }
+    pub fn call_touches(&self, f: &Function, c: Callee, args: dream_base::List<Value>, l: &Loc) -> (bool, bool) {
+        let mut reads = self.reachable(f, l);
+        let mut writes = reads;
+        let sig = self.m.callee_sig(c);
+        if !reads {
+            for (k, &v) in f.vals[args].iter().enumerate() {
+                if self.root[v] == l.root {
+                    reads = true;
+                    writes |= !sig.params[k].has(Param::READONLY);
+                }
+            }
+        }
+        if let Callee::Func(id) = c
+            && self.m.decls[id].attrs.pure_
+        {
+            writes = false;
+        }
+        (reads, writes && !l.frozen)
+    }
+    pub fn dereferenceable(&self, f: &Function, l: &Loc) -> bool {
+        let Some(size) = l.size else { return false };
+        let limit = match l.root {
+            Root::Param(k) => f.sig.params[k as usize].deref as u64,
+            Root::Slot(s) => f.slots[s].size as u64,
+            Root::Global(g) => self.m.globals[g].data.len() as u64 + self.m.globals[g].zeroed,
+            Root::Foreign => return false,
+        };
+        let [m] = l.addr.terms() else { return false };
+        let base = m.k == 1
+            && m.b == Fac::ONE
+            && match (m.a.kind(), l.root) {
+                (FacKind::Slot(a), Root::Slot(b)) => a == b,
+                (FacKind::Global(a), Root::Global(b)) => a == b,
+                (FacKind::Val(v), Root::Param(k)) => f.blocks[Function::ENTRY].params[k as usize] == v,
+                _ => false,
+            };
+        base && l.addr.c >= 0 && l.addr.c as u64 + size <= limit
+    }
+}

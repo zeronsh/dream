@@ -201,16 +201,7 @@ impl<'a> Parser<'a> {
 
     pub fn ty(&mut self) -> R<TyId> {
         let s = self.span();
-        let mut kind = self.ty_kind()?;
-        while self.at(Question) && !self.line_break() {
-            self.bump();
-            let inner = self.ast.tys.push(Ty { kind, span: s.to(self.prev_span()) });
-            kind = TyKind::Option(inner);
-        }
-        Ok(self.ast.tys.push(Ty { kind, span: s.to(self.prev_span()) }))
-    }
-    fn ty_kind(&mut self) -> R<TyKind> {
-        Ok(match self.peek() {
+        let mut kind = match self.peek() {
             LBracket => {
                 self.bump();
                 let k = self.within(false, |p| {
@@ -247,15 +238,15 @@ impl<'a> Parser<'a> {
                 TyKind::Infer
             }
             Ident if self.at_word(sym::ONCE) && self.nth(1).kind == KwFn => self.fn_ty()?,
-            Ident if self.at_word(sym::VIEW) && matches!(self.nth(1).kind, Ident | LBracket | LParen | GroupOpen) => {
-                self.bump();
-                let s = self.span();
-                let kind = self.ty_kind()?;
-                TyKind::View(self.ast.tys.push(Ty { kind, span: s.to(self.prev_span()) }))
-            }
             Ident => TyKind::Path(self.path(true)?),
             _ => return self.unexpected("a type"),
-        })
+        };
+        while self.at(Question) && !self.line_break() {
+            self.bump();
+            let inner = self.ast.tys.push(Ty { kind, span: s.to(self.prev_span()) });
+            kind = TyKind::Option(inner);
+        }
+        Ok(self.ast.tys.push(Ty { kind, span: s.to(self.prev_span()) }))
     }
     fn fn_ty(&mut self) -> R<TyKind> {
         let kind = if self.eat(KwMove) {
