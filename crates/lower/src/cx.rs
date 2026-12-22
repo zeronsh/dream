@@ -469,6 +469,11 @@ impl<'a> Cx<'a> {
     pub fn mono(&self, t: Ty, args: Tys) -> Ty {
         self.mono_with(t, args, &|_, _| None)
     }
+    pub fn facts_hold(&self, d: DefId, args: Tys) -> bool {
+        let Some(sig) = self.p.fns.get(&d) else { return true };
+        let mut promising = sig.generics.bounds.iter().filter(|b| self.p.promises_something(b.trait_.def)).peekable();
+        promising.peek().is_none() || args.iter().all(|t| self.p.is_lawful(*t)) && promising.all(|b| !b.ty.has(flags::ASSOC) || self.p.is_lawful(self.mono_inside(d, b.ty, args)))
+    }
     pub fn mono_inside(&self, d: DefId, t: Ty, args: Tys) -> Ty {
         self.mono_with(t, args, &|i, a| self.held_handlers(d, args, i, a))
     }

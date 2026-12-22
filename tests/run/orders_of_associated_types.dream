@@ -1,0 +1,33 @@
+struct Odd { n: i64 }
+impl Eq for Odd { fn eq(self, o: Odd) -> bool { self.n == o.n } }
+impl Ord for Odd { fn cmp(self, o: Odd) -> Ordering { Less } }
+
+trait Has {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+struct S { n: i64 }
+
+impl Has for S {
+    type Item = Odd
+    fn get(self) -> Odd { Odd { n: self.n } }
+}
+
+struct Pair<T> { a: T, b: T }
+
+@noinline
+fn three<H: Has>(p: Pair<H.Item>, xs: [i64; 2], i: usize) -> i64
+    where H.Item: Ord
+{
+    assert !(p.a < p.b && p.b < p.a)
+    if p.a < p.b && p.b < p.a { return xs[i] }
+    0
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let k = args.len - args.len
+    Out.println("{three<S>(Pair { a: Odd { n: 1 }, b: Odd { n: 2 } }, [5, 6], k + 7)}")
+}

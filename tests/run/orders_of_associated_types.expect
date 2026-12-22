@@ -1,0 +1,4 @@
+== exit 101
+== stderr assertion failed at
+== stderr orders_of_associated_types.dream:23:
+== stdout

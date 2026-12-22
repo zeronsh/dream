@@ -434,15 +434,14 @@ impl Program {
         }
         self.defs[at].name == dream_base::sym::STD
     }
-    pub fn facts_hold(&self, d: DefId, args: Tys) -> bool {
-        let broken = |t: Ty| match t.kind() {
+    pub fn is_lawful(&self, t: Ty) -> bool {
+        !t.any(&mut |t| match t.kind() {
             TyKind::Float(_) => true,
             TyKind::Adt(d, _) => self.unlawful.contains(&d),
             _ => false,
-        };
-        !args.iter().any(|t| t.any(&mut |t| broken(t))) || !self.fns.get(&d).is_some_and(|s| s.generics.bounds.iter().any(|b| self.promises_something(b.trait_.def)))
+        })
     }
-    fn promises_something(&self, trait_: DefId) -> bool {
+    pub fn promises_something(&self, trait_: DefId) -> bool {
         let of_order = [dream_base::sym::EQ, dream_base::sym::ORD].iter().any(|s| self.lang.items.get(s) == Some(&trait_));
         of_order || self.traits.get(&trait_).is_some_and(|t| t.methods.iter().any(|m| self.fns.get(&m.1).is_some_and(|s| s.has_contracts)) || t.supers.iter().any(|s| self.promises_something(s.def)))
     }

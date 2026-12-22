@@ -378,7 +378,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Some(caller) if self.cx.p.is_std(def) => if caller.site.is_none() && !self.cx.p.is_std(caller.def) { self.b.span } else { caller.site },
             _ => dream_base::Span::NONE,
         };
-        self.frames.push(Frame { site, def, body, info, args, binds: vec![None; body.locals.len()], mono: FxHashMap::default(), held: Default::default(), env, ret, fail, out: fail, proven: self.cx.p.facts_hold(def, args), yields: None });
+        self.frames.push(Frame { site, def, body, info, args, binds: vec![None; body.locals.len()], mono: FxHashMap::default(), held: Default::default(), env, ret, fail, out: fail, proven: self.cx.facts_hold(def, args), yields: None });
         self.frames.len() - 1
     }
 
