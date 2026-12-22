@@ -238,3 +238,17 @@ fn members_of_records_are_taken_apart_and_joined_in_vectors() {
         assert!(stores > 0 && shuffles <= 7 * stores, "@{name}: {shuffles} shuffles for {stores} stores\n{}", print::function(Some(&m), name, &f));
     }
 }
+
+#[test]
+fn a_short_rest_is_a_vector_that_overlaps_the_last_one() {
+    let m = parse::parse_module(include_str!("loops/short.ir")).unwrap();
+    for (name, wanted) in [("apart", true), ("in_place", false), ("picked", true)] {
+        let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
+        dream_opt::loops::optimize(&mut f, &m);
+        f.compact();
+        let once = f.blocks.iter().any(|b| {
+            matches!(b.term, dream_ir::Term::Jump(_) | dream_ir::Term::Ret(_)) && b.insts.iter().any(|i| matches!(f.insts[*i].op, dream_ir::Inst::Store(v, ..) if f.ty(v).is_vector()))
+        });
+        assert_eq!(once, wanted, "@{name}:\n{}", print::function(Some(&m), name, &f));
+    }
+}

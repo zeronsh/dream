@@ -153,6 +153,22 @@ fn enter(f: &mut Function, n: &Nest, w: &World) {
         e.ins(Inst::Assume(same));
         known.insert(v, masked);
     }
+    for &(b, ptr, count, size) in &n.valid {
+        if let Some(count) = known.get(&count)
+            && n.cfg.dominates(b, shape.pre)
+        {
+            e.ins(Inst::Valid(ptr, *count, size));
+        }
+    }
+    for &b in &n.loops.loops[w.l].blocks {
+        let Term::Br { cond, .. } = e.f.blocks[b].term else { continue };
+        let Some(Inst::Cmp(cc, x, y)) = e.f.def_inst(cond) else { continue };
+        if known.contains_key(&cond) || !(known.contains_key(&x) || known.contains_key(&y)) || n.defined_in(w.l, cond) {
+            continue;
+        }
+        let same = e.cmp(cc, get(&known, x), get(&known, y));
+        known.insert(cond, same);
+    }
     e.append_to(fast);
     let args = f.vals.extend(entry.iter().copied());
     f.blocks[slow].term = Term::Jump(Target { block: twin.block(shape.header), args });

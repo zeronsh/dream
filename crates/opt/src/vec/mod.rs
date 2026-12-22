@@ -25,13 +25,13 @@ pub struct Vectorized {
 
 struct Built {
     header: Block,
-    narrower: Option<u32>,
+    narrower: Option<(u32, Option<Block>)>,
 }
 
 pub fn run(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> Vectorized {
     let mut out = Vectorized { remainders: vec![], vector_headers: vec![] };
     let wide = round(f, k, m, cpu, &mut out, None);
-    let again: FxHashMap<Block, u32> = wide.into_iter().filter_map(|b| Some((b.header, b.narrower?))).collect();
+    let again: FxHashMap<Block, (u32, Option<Block>)> = wide.into_iter().filter_map(|b| Some((b.header, b.narrower?))).collect();
     if !again.is_empty() {
         crate::loops::canon::simplify(f, k);
         round(f, k, m, cpu, &mut out, Some(&again));
@@ -136,7 +136,7 @@ impl<'a> Costs<'a> {
     }
 }
 
-fn round(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu, out: &mut Vectorized, only: Option<&FxHashMap<Block, u32>>) -> Vec<Built> {
+fn round(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu, out: &mut Vectorized, only: Option<&FxHashMap<Block, (u32, Option<Block>)>>) -> Vec<Built> {
     let n = k.nest(f);
     if n.loops.loops.is_empty() {
         return vec![];
@@ -149,7 +149,7 @@ fn round(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu, out: &mut Vecto
             let Some(shape) = n.shape[l].as_ref().filter(|x| x.innermost) else { continue };
             let max_vf = match only {
                 Some(o) => match o.get(&shape.header) {
-                    Some(k) => *k,
+                    Some(k) => k.0,
                     None => continue,
                 },
                 None => u32::MAX,
@@ -165,12 +165,13 @@ fn round(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu, out: &mut Vecto
     }
     let mut built = vec![];
     for p in &plans {
-        let d = r#gen::build(f, &n, p);
+        let follows = only.and_then(|o| o[&p.shape.header].1).filter(|_| p.covers_whole_trips());
+        let d = r#gen::build(f, &n, p, follows);
         if only.is_none() {
             out.remainders.push(d.scalar_header);
         }
         out.vector_headers.push(d.vector_header);
-        built.push(Built { header: d.scalar_header, narrower: cost::epilogue(f, p) });
+        built.push(Built { header: d.scalar_header, narrower: cost::epilogue(f, p).map(|vf| (vf, p.covers_whole_trips().then_some(d.vector_header))) });
     }
     built
 }

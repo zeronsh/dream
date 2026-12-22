@@ -725,18 +725,30 @@ impl<'a> Scev<'a> {
             _ => return None,
         })
     }
+    fn factor_met(&mut self, x: Fac, signed: bool, facts: &[Fact]) -> Option<Range> {
+        let mut r = self.factor_range(x, signed)?;
+        if let FacKind::Val(v) = x.kind() {
+            for y in facts.iter().filter(|y| y.a == v && matches!(y.cc, Cc::Ult | Cc::Ule)) {
+                let top = self.range(y.b, false).1;
+                if top <= i64::MAX as i128 {
+                    r = (r.0.max(0), r.1.min(top));
+                }
+            }
+        }
+        Some(r)
+    }
     pub fn poly_range(&mut self, p: &Poly, signed: bool) -> Range {
         if let Some(c) = p.as_const() {
             let c = if signed { c as i128 } else { c as u64 as i128 };
             return (c, c);
         }
         let all = full(Type::I64, signed);
-        self.poly_bounds(p, signed).filter(|r| r.0 >= all.0 && r.1 <= all.1).unwrap_or(all)
+        self.poly_bounds(p, signed, &[]).filter(|r| r.0 >= all.0 && r.1 <= all.1).unwrap_or(all)
     }
-    fn poly_bounds(&mut self, p: &Poly, signed: bool) -> Option<Range> {
+    fn poly_bounds(&mut self, p: &Poly, signed: bool, facts: &[Fact]) -> Option<Range> {
         let mut r = (p.c as i128, p.c as i128);
         for m in p.terms() {
-            let (x, y) = (self.factor_range(m.a, signed)?, self.factor_range(m.b, signed)?);
+            let (x, y) = (self.factor_met(m.a, signed, facts)?, self.factor_met(m.b, signed, facts)?);
             let ends = [x.0.checked_mul(y.0)?, x.0.checked_mul(y.1)?, x.1.checked_mul(y.0)?, x.1.checked_mul(y.1)?];
             let k = m.k as i128;
             let (u, w) = (ends.iter().min()?.checked_mul(k)?, ends.iter().max()?.checked_mul(k)?);
@@ -958,18 +970,29 @@ impl<'a> Scev<'a> {
             let (first, last) = (place(&lo), place(&hi));
             let end = self.poly(count).scale(size as i64 / unit);
             let fits = |s: &mut Self, p: &Poly| s.below(l, p, &end);
-            if !fits(self, &first) || !fits(self, &last.plus(units)) {
+            if !fits(self, &last.plus(units)) || !fits(self, &first) && !(self.starts_low(l, &first, units) && self.apart(l, &first, &last)) {
                 return false;
             }
             let Some((_, trip)) = run else { return true };
             let apart = stride / unit as u64;
             let short = match trip.known {
                 Some(k) => k as u128 * apart as u128 <= 1 << 62,
-                None => apart <= 1 || trip.den == 1 && trip.clamp.is_none() && fits(self, &trip.num),
+                None => apart <= 1 || apart < 1 << 16 && trip.den == 1 && trip.clamp.is_none() && fits(self, &trip.num),
             };
-            short && (self.prove(l, Cc::Ule, &first.plus(units), &last.plus(units)) || units == 1 && self.prove(l, Cc::Ult, &first, &last.plus(1)))
+            short && (self.prove(l, Cc::Ule, &first.plus(units), &last.plus(units)) || units == 1 && self.prove(l, Cc::Ult, &first, &last.plus(1)) || self.apart(l, &first, &last))
         });
         hit.map(|v| v.1)
+    }
+    fn starts_low(&mut self, l: LoopId, first: &Poly, units: i64) -> bool {
+        self.met_range(l, first).is_some_and(|r| r.0 >= 0 && r.1 <= i64::MAX as i128 - units as i128)
+    }
+    fn apart(&mut self, l: LoopId, first: &Poly, last: &Poly) -> bool {
+        let Some((neg, pos)) = last.sub(first).as_ref().and_then(signs) else { return false };
+        self.starts_low(l, &neg, 0) && self.prove(l, Cc::Sle, &neg, &pos)
+    }
+    fn met_range(&mut self, l: LoopId, p: &Poly) -> Option<Range> {
+        let facts = self.entry_facts(l);
+        self.poly_bounds(p, true, &facts)
     }
     fn below(&mut self, l: LoopId, a: &Poly, end: &Poly) -> bool {
         self.prove(l, Cc::Ule, a, end) || (self.poly_range(a, true).0 >= 0 || self.prove(l, Cc::Sle, &Poly::konst(0), a)) && self.prove(l, Cc::Sle, a, end)

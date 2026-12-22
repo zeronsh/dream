@@ -1052,7 +1052,7 @@ fn list(f: &mut Function, v: &[Value]) -> List<Value> {
     f.vals.extend(v.iter().copied())
 }
 
-pub fn build(f: &mut Function, n: &Nest, p: &Plan) -> Done {
+pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Done {
     let sh = &p.shape;
     let span = f.blocks[sh.latch].term_span;
     let h = sh.header;
@@ -1381,14 +1381,18 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan) -> Done {
     let all = (!p.leave_one).then(|| g.emit(|e| e.cmp(Cc::Eq, whole, trip)));
     let body = std::mem::take(&mut g.body);
     g.f.blocks[middle].insts = body;
-    let rest = Target { block: spre, args: list(g.f, &vals) };
+    let mut rest = Target { block: spre, args: list(g.f, &vals) };
     let redo = Target { block: spre, args: list(g.f, &entry_args) };
+    let again = follows.filter(|_| latch == vhead).and_then(|_| last_turn(&mut g, &entry_args, trip));
     let mut tail = middle;
     if let Some(c) = good {
         let next = g.f.add_block();
         g.f.blocks[middle].term = Term::Br { cond: c, then: Target { block: next, args: List::EMPTY }, els: redo, hint: Hint::Likely };
         g.f.blocks[middle].term_span = span;
         tail = next;
+    }
+    if let Some((block, args, _)) = &again {
+        rest = Target { block: *block, args: list(g.f, args) };
     }
     g.f.blocks[tail].term = match (all, p.latch_exit) {
         (Some(c), Some(x)) => {
@@ -1400,10 +1404,15 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan) -> Done {
     g.f.blocks[tail].term_span = span;
     let pre = std::mem::take(&mut g.pre);
     let start = Target { block: vhead, args: list(g.f, &inits) };
-    g.f.blocks[vpre].insts = pre;
+    g.f.blocks[if again.is_some() { sh.pre } else { vpre }].insts.extend(pre);
     g.f.blocks[vpre].term = Term::Jump(start);
     g.f.blocks[vpre].term_span = span;
-    let skip = Target { block: spre, args: list(f, &entry_args) };
+    let mut skip = Target { block: spre, args: list(f, &entry_args) };
+    if let (Some((block, args, before)), Some(wide)) = (again, follows) {
+        f.blocks[sh.pre].insts.extend(before);
+        let again = Target { block, args: list(f, &args) };
+        skip = arrive(f, n, sh.pre, wide, again, skip);
+    }
     let go = Target { block: vpre, args: List::EMPTY };
     f.blocks[sh.pre].term = match f.as_iconst(ok) {
         Some(1) => Term::Jump(go),
@@ -1411,6 +1420,71 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan) -> Done {
         None => Term::Br { cond: ok, then: go, els: skip, hint: Hint::None },
     };
     Done { scalar_header: h, vector_header: vhead }
+}
+
+fn last_turn(g: &mut Gen, entry: &[Value], trip: Value) -> Option<(Block, Vec<Value>, Vec<InstId>)> {
+    let (p, vhead, span) = (g.p, g.header, g.span);
+    let origin = |g: &Gen, x: Value| (0..p.headers.len()).find(|k| g.scalar.get(&g.f.blocks[p.shape.header].params[*k]) == Some(&x));
+    let phis: Vec<(Value, Option<usize>)> = g.phis.iter().map(|x| (x.param, origin(g, x.param))).collect();
+    let reads = g.pre.iter().any(|i| g.f.insts[*i].op.reads_mem() || g.f.insts[*i].op.has_effect());
+    if reads || phis.iter().any(|(x, k)| k.is_none() && g.f.ty(*x) != Type::I64) {
+        return None;
+    }
+    let held = std::mem::take(&mut g.body);
+    let args = g.emit(|e| {
+        let first = e.bini(BinOp::Add, trip, -(p.vf as i64));
+        let place = |e: &mut Emit, k: usize| {
+            let Header::Iv(step) = p.headers[k] else { unreachable!() };
+            let by = e.bini(BinOp::Mul, first, step.as_const().unwrap());
+            let ty = e.f.ty(entry[k]);
+            if ty.is_ptr() {
+                return e.ins(Inst::Addr { base: entry[k], index: by, scale: 1, disp: 0 });
+            }
+            let by = if ty.scalar_bits() < 64 { e.cast(CastOp::Trunc, ty, by) } else { by };
+            e.bin(BinOp::Add, entry[k], by)
+        };
+        phis.iter().map(|(_, k)| k.map_or(first, |k| place(e, k))).collect::<Vec<_>>()
+    });
+    let before = std::mem::replace(&mut g.body, held);
+    let once = g.f.add_block();
+    let mut map = Subst::default();
+    for (x, _) in &phis {
+        let ty = g.f.ty(*x);
+        let y = g.f.add_param(once, ty);
+        map.insert(*x, y);
+    }
+    for i in g.f.blocks[vhead].insts.clone() {
+        let mut op = g.f.insts[i].op;
+        visit_direct(&mut op, |x| *x = get(&map, *x));
+        let v = g.f.insts[i].first;
+        let ty = v.is_some().then(|| g.f.ty(v));
+        let c = g.f.make_inst(op, ty.as_slice(), g.f.spans[i]);
+        g.f.blocks[once].insts.push(c);
+        if v.is_some() {
+            map.insert(v, g.f.insts[c].first);
+        }
+    }
+    g.f.blocks[once].term = Term::Jump(Target { block: p.latch_exit?, args: List::EMPTY });
+    g.f.blocks[once].term_span = span;
+    Some((once, args, before))
+}
+
+fn arrive(f: &mut Function, n: &Nest, pre: Block, wide: Block, again: Target, scalar: Target) -> Target {
+    let ran = f.add_param(pre, Type::B1);
+    let span = f.blocks[pre].term_span;
+    let mut preds = n.cfg.preds[pre].to_vec();
+    preds.sort();
+    preds.dedup();
+    for q in preds {
+        let mut e = Emit::new(f, span);
+        let c = e.iconst(Type::B1, n.cfg.dominates(wide, q) as i64);
+        e.append_to(q);
+        push_args(f, q, pre, &[c]);
+    }
+    let split = f.add_block();
+    f.blocks[split].term = Term::Br { cond: ran, then: again, els: scalar, hint: Hint::None };
+    f.blocks[split].term_span = span;
+    Target { block: split, args: List::EMPTY }
 }
 
 fn resume(g: &mut Gen, entry: &[Value], whole: Value, end: bool) -> Vec<Value> {

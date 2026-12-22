@@ -110,6 +110,7 @@ pub struct Plan {
     pub ahead: bool,
     pub leave_one: bool,
     pub gap: bool,
+    pub repeatable: bool,
     pub steps: FxHashMap<Value, i64>,
     pub minmax: FxHashMap<Value, (BinOp, Value, Value)>,
     pub same_mask: FxHashMap<Block, Block>,
@@ -122,6 +123,15 @@ pub struct Plan {
 }
 
 impl Plan {
+    pub fn covers_whole_trips(&self) -> bool {
+        let steady = |h: &Header| matches!(h, Header::Iv(s) if s.as_const().is_some());
+        self.repeatable
+            && !(self.leave_one || self.gap || self.deferred)
+            && (self.bails.is_empty() && self.conflicts.is_empty() && self.start_checks.is_empty() && self.flagged.is_empty())
+            && (self.limits.is_empty() && self.reds.is_empty() && self.live_out.is_empty() && self.clamp.is_none())
+            && self.latch_exit.is_some()
+            && self.headers.iter().all(steady)
+    }
     pub fn woven(&self, group: u32, factor: u32) -> bool {
         let member = |m: &MemOp| match m.shape {
             Shape::Strided { group: g, member, .. } if g == group && m.store.is_none() => Some(member),
@@ -245,6 +255,7 @@ impl<'a> Planner<'a, '_> {
             clamp: None,
             start_checks: vec![],
             conflicts: vec![],
+            repeatable: true,
             bails: vec![],
             flagged: vec![],
             deferred: false,
@@ -1045,6 +1056,7 @@ impl<'a> Planner<'a, '_> {
                 if a.store.is_none() && b.store.is_none() || self.alias.never_overlap(f, &a.loc, &b.loc) || a.loc.frozen || b.loc.frozen {
                     continue;
                 }
+                p.repeatable &= a.store.is_some() && b.store.is_some();
                 let grouped = |m: &MemOp| matches!(m.shape, Shape::Strided { .. });
                 if let (Shape::Strided { group: g, .. }, Shape::Strided { group: h, .. }) = (a.shape, b.shape)
                     && g == h
