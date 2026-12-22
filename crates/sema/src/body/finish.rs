@@ -441,8 +441,10 @@ impl<'a> Fcx<'a> {
                     if self.has_error(p) {
                         continue;
                     }
-                    if let Some(w) = v.refutation(p) {
-                        out.push(Diag::error("E0252", c.span, format!("{place} needs a pattern which always matches, but `{w}` is not covered")));
+                    match v.refutation(p) {
+                        Gap::None => {}
+                        Gap::Witness(w) => out.push(Diag::error("E0252", c.span, format!("{place} needs a pattern which always matches, but `{}` is not covered", w[0]))),
+                        Gap::TooComplex => out.push(Diag::error("E0251", c.span, format!("this pattern is too complex to check, and {place} needs one which always matches; use `match` with a final `_` arm"))),
                     }
                 }
             }

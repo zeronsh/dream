@@ -142,14 +142,18 @@ impl<'a> Coverer<'a> {
         }
         all
     }
-    pub fn refutation(&mut self, p: PatId) -> Option<String> {
+    pub fn refutation(&mut self, p: PatId) -> Gap {
         if self.irrefutable(p) {
-            return None;
+            return Gap::None;
         }
         let s = self.shape(p);
         self.useful = vec![false];
         let w = self.uncovered(vec![Row { arm: 0, guarded: false, todo: vec![&s] }], &[self.b.pats[p].ty.erase_views()]);
-        w.map(|mut w| w.pop().unwrap())
+        match w {
+            _ if self.work >= MOST_WORK => Gap::TooComplex,
+            Some(w) => Gap::Witness(w),
+            None => Gap::None,
+        }
     }
 
     fn int(&self, e: ExprId, none: i128) -> Option<i128> {
