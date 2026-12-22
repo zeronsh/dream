@@ -366,27 +366,35 @@ pub fn remainder(mut h: Heap, a: u64, b: u64) -> u64
     number(if p < 0 { 0.0 - r } else { r })
 }
 
-fn order_of(a: f64, b: f64) -> Ordering { if a < b { Less } else if a == b { Equal } else { Greater } }
+struct Ranked {
+    order: u64
+    at: u32
+}
 
 fn sorted(mut h: Heap, v: u64, keys: u64, message: str) -> Vec<u32>
     needs Alloc
     fails Raised
 {
-    var order: Vec<u32> = Vec.with_capacity(h.len(v))
+    var order: Vec<Ranked> = Vec.with_capacity(h.len(v))
     var is_deep = false
     let items = h.items(keys)
-    var plain = true
+    var is_told = true
     for i in 0..items.len {
-        order.push(i as u32)
-        plain = plain && is_plain(items[i]) && items[i] != CANONICAL_NAN
+        order.push(Ranked { order: h.order(items[i], 0), at: i as u32 })
+        is_told = is_told && h.is_told(items[i])
     }
-    if plain {
-        order.sort_by(|a, b| order_of(f64.from_bits(items[a as usize]), f64.from_bits(items[b as usize])))
+    if is_told {
+        order.sort_unstable_by(|a, b| if a.order != b.order { a.order.cmp(b.order) } else { a.at.cmp(b.at) })
     } else {
-        order.sort_by(|a, b| h.compare(items[a as usize], items[b as usize], 0) else { is_deep = true; Equal })
+        order.sort_by(|a, b| {
+            if a.order != b.order { return a.order.cmp(b.order) }
+            h.compare(items[a.at as usize], items[b.at as usize], 0) else { is_deep = true; Equal }
+        })
     }
     if is_deep { fail wrong(mut h, message) }
-    order
+    var sorted: Vec<u32> = Vec.with_capacity(order.len)
+    for r in order { sorted.push(r.at) }
+    sorted
 }
 
 fn keyed_pair(mut h: Heap, keys: u64, raw: u64) -> u64

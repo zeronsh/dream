@@ -1,7 +1,7 @@
-use number.parse_number
+use number.{double_of, parse_number}
 use std.simd.scan
 use strict.{decode_text, is_blank}
-use value.{FALSE, Heap, NULL, TAG_RAW, TAG_WINDOW, TRUE}
+use value.{FALSE, hash_bytes, Heap, NULL, TAG_RAW, TAG_WINDOW, TRUE, tag}
 
 pub const NOTHING: u32 = 0
 pub const OPAQUE: u32 = 1
@@ -14,6 +14,9 @@ const MOST_MEMBERS: usize = 2048
 const NAMES: usize = 1 << 16
 const WIDE: usize = 32
 const TRIED: u32 = 8
+const SHALLOW: u32 = 8
+const MOST_PENALTY: u32 = 63
+const MOST_LEARNED: u32 = 600
 
 pub struct Demand {
     rest: u32 = OMIT
@@ -37,7 +40,16 @@ struct Member {
     before: u32 = NONE
     is_tight: bool = true
     is_neat: bool = true
-    is_rough: bool = false
+    rough: u32 = 0
+    penalty: u32 = 0
+    is_wild: bool = false
+    learned: u32 = 0
+}
+
+struct Named {
+    from: usize
+    len: usize
+    hash: u32
 }
 
 struct Met {
@@ -59,6 +71,8 @@ pub struct Scanner {
     want: u32 = 0
     names_from: usize = 0
     names_used: usize = 0
+    named: Vec<Named> = []
+    table: Vec<u32> = []
 }
 
 @inline
@@ -138,8 +152,13 @@ impl Scanner {
         fails Miss
     {
         let first = byte_at(b, at)?
-        if first == b't' || first == b'f' || first == b'n' || (first == b'"' && self.texts_only) || self.members[m as usize].is_rough {
+        if first == b't' || first == b'f' || first == b'n' || (first == b'"' && self.texts_only) {
             return self.built(b, at, m, FULL, mut h)?
+        }
+        let inside = if self.depth > SHALLOW { FULL } else { OPAQUE }
+        if self.members[m as usize].rough > 0 {
+            self.members[m as usize].rough -= 1
+            return self.built(b, at, m, inside, mut h)?
         }
         let (tight, neat) = (self.is_tight, self.is_neat)
         self.is_tight = true
@@ -150,9 +169,12 @@ impl Scanner {
         self.is_tight = tight
         self.is_neat = neat
         if !is_good {
-            self.members[m as usize].is_rough = true
-            return self.built(b, at, m, FULL, mut h)?
+            let penalty = self.members[m as usize].penalty
+            self.members[m as usize].rough = penalty
+            self.members[m as usize].penalty = min(penalty * 2 + 1, MOST_PENALTY)
+            return self.built(b, at, m, inside, mut h)?
         }
+        self.members[m as usize].penalty >>= 1
         h.refers = true
         (h.span(TAG_RAW, at + h.shift, end - at), end)
     }
@@ -282,6 +304,14 @@ impl Scanner {
         d.rest
     }
 
+    fn wanted_text(self, want: u32, key: [u8], h: Heap) -> u32 {
+        let d = self.demands[want as usize]
+        for f in d.fields {
+            if h.bytes(f.0) == key { return f.1 }
+        }
+        d.rest
+    }
+
     fn learn(mut self, segment: [u8], m: u32, want: u32, mark: usize, mut h: Heap) -> u32
         needs Alloc
     {
@@ -309,10 +339,14 @@ impl Scanner {
             self.names_used += n
         }
         var at = m
-        while at != NONE {
+        loop {
             if self.members[at as usize].key == key { return NONE }
-            at = self.members[at as usize].before
+            let before = self.members[at as usize].before
+            if before == NONE { break }
+            at = before
         }
+        self.members[at as usize].learned += 1
+        if self.members[at as usize].learned > MOST_LEARNED { self.members[at as usize].is_wild = true }
         let made = self.members.len as u32
         let mask = if segment.len == WIDE { 0u32 } else { 0xffff_ffffu32 << segment.len as u32 }
         self.members.push(Member {
@@ -324,12 +358,140 @@ impl Scanner {
         made
     }
 
+    fn has_twins(mut self, b: [u8], first: usize) -> bool
+        needs Alloc
+    {
+        let n = self.named.len - first
+        if n < 2 { return false }
+        let size = (n * 2).next_power_of_two()
+        self.table.clear()
+        self.table.resize(size, NONE)
+        for i in first..self.named.len {
+            let x = self.named[i]
+            var at = x.hash as usize & size - 1
+            loop {
+                let e = self.table[at]
+                if e == NONE { break }
+                let y = self.named[e as usize]
+                if x.hash == y.hash && b[x.from..x.from + x.len] == b[y.from..y.from + y.len] { return true }
+                at = at + 1 & size - 1
+            }
+            self.table[at] = i as u32
+        }
+        false
+    }
+
+    fn colon(mut self, b: [u8], end: usize) -> usize
+        fails Miss
+    {
+        let at = self.past_blanks(b, end)?
+        if b[at] != b':' { fail Odd }
+        self.past_blanks(b, at + 1)?
+    }
+
+    fn comma(mut self, b: [u8], from: usize) -> usize?
+        fails Miss
+    {
+        let at = self.past_blanks(b, from)?
+        if b[at] == b'\}' { return None }
+        if b[at] != b',' { fail Odd }
+        Some(self.past_blanks(b, at + 1)?)
+    }
+
+    fn wild_object(mut self, b: [u8], from: usize, opener: u32, want: u32, mut h: Heap) -> (u64, usize)
+        needs Alloc
+        fails Miss
+    {
+        let start = self.pending.len
+        let first = self.named.len
+        let all = want == FULL
+        var is_known = true
+        var at = self.past_blanks(b, from + 1)?
+        if b[at] != b'\}' {
+            loop {
+                if b[at] != b'"' { fail Odd }
+                let (key, end) = self.text(b, at, mut h)?
+                let n = end - at - 2
+                if tag(key) != TAG_WINDOW { is_known = false }
+                let name = at + 1
+                at = self.colon(b, end)?
+                let wanted = if all { FULL } else { self.wanted_text(want, if tag(key) == TAG_WINDOW { b[name..name + n] } else { h.bytes(key) }, h) }
+                if wanted == OMIT {
+                    at = self.skip(b, at, opener, NOTHING, mut h)?
+                } else {
+                    let (v, end) = self.made(b, at, opener, wanted, mut h)?
+                    self.pending.push(key)
+                    self.pending.push(v)
+                    self.named.push(Named { from: name, len: n, hash: hash_bytes(b[name..name + n]) })
+                    at = end
+                }
+                let Some(next) = self.comma(b, at)? else {
+                    at = self.past_blanks(b, at)? + 1
+                    break
+                }
+                at = next
+            }
+        } else {
+            at += 1
+        }
+        self.depth -= 1
+        let made = if is_known && !self.has_twins(b, first) { h.object_of(self.pending[start..]) } else { self.united(b, start, mut h) }
+        self.named.truncate(first)
+        self.pending.truncate(start)
+        (made, at)
+    }
+
+    fn skip_wild_object(mut self, b: [u8], from: usize, opener: u32, want: u32, mut h: Heap) -> usize
+        needs Alloc
+        fails Miss
+    {
+        let first = self.named.len
+        var at = self.past_blanks(b, from + 1)?
+        if b[at] != b'\}' {
+            loop {
+                if b[at] != b'"' { fail Odd }
+                let end = self.skip_text(b, at)?
+                if want == OPAQUE { self.named.push(Named { from: at + 1, len: end - at - 2, hash: hash_bytes(b[at + 1..end - 1]) }) }
+                at = self.skip(b, self.colon(b, end)?, opener, want, mut h)?
+                let Some(next) = self.comma(b, at)? else {
+                    at = self.past_blanks(b, at)? + 1
+                    break
+                }
+                at = next
+            }
+        } else {
+            at += 1
+        }
+        if want == OPAQUE && self.is_neat && self.has_twins(b, first) { self.is_neat = false }
+        self.named.truncate(first)
+        self.depth -= 1
+        at
+    }
+
+    fn united(self, b: [u8], start: usize, mut h: Heap) -> u64
+        needs Alloc
+    {
+        var o = h.new_object(self.pending.len - start >> 1)
+        var i = start
+        while i < self.pending.len {
+            var key = self.pending[i]
+            if tag(key) == TAG_WINDOW {
+                let (at, n) = h.extent(key)
+                key = h.new_text(b[at - h.shift..at - h.shift + n])
+            }
+            o = h.set(o, key, self.pending[i + 1])
+            i += 2
+        }
+        o
+    }
+
     fn object(mut self, b: [u8], from: usize, opener: u32, want: u32, mut h: Heap) -> (u64, usize)
         needs Alloc
         fails Miss
     {
         self.depth += 1
         if self.depth > DEEPEST { fail Odd }
+        if self.members[opener as usize].is_wild { return self.wild_object(b, from, opener, want, mut h)? }
         let start = self.pending.len
         var is_known = true
         var at = from
@@ -357,19 +519,11 @@ impl Scanner {
                 at = end
             }
             if at >= b.len { fail Short }
+            if b[at] == b'\{' { fail Odd }
         }
         self.depth -= 1
-        let made = if is_known {
-            h.object_of(self.pending[start..])
-        } else {
-            var o = h.new_object(self.pending.len - start >> 1)
-            var i = start
-            while i < self.pending.len {
-                o = h.set(o, self.pending[i], self.pending[i + 1])
-                i += 2
-            }
-            o
-        }
+        let made = if is_known { h.object_of(self.pending[start..]) } else { self.united(b, start, mut h) }
+        if !is_known { self.members[opener as usize].is_wild = true }
         self.pending.truncate(start)
         (made, at)
     }
@@ -411,7 +565,7 @@ impl Scanner {
         (made, at)
     }
 
-    fn text(mut self, b: [u8], from: usize, mut h: Heap) -> (u64, usize)
+    fn text(self, b: [u8], from: usize, mut h: Heap) -> (u64, usize)
         needs Alloc
         fails Miss
     {
@@ -419,7 +573,7 @@ impl Scanner {
         if start <= b.len && b.len - start >= WIDE {
             let v: Simd<u8, 32> = Simd.load(b[start..start + WIDE])
             let quotes = v.lanes_eq(Simd.splat(b'"'))
-            let odd = v.lanes_eq(Simd.splat(b'\\')) | v.max(Simd.splat(0x80)).lanes_eq(v)
+            let odd = v.lanes_eq(Simd.splat(b'\\')) | v.max(Simd.splat(0x80)).lanes_eq(v) | v.min(Simd.splat(0x1f)).lanes_eq(v)
             let hits = (quotes | odd).mask()
             if hits != 0 {
                 let n = hits.trailing_zeros()
@@ -433,7 +587,7 @@ impl Scanner {
     }
 
     @noinline
-    fn text_beyond(mut self, b: [u8], start: usize, mut h: Heap) -> (u64, usize)
+    fn text_beyond(self, b: [u8], start: usize, mut h: Heap) -> (u64, usize)
         needs Alloc
         fails Miss
     {
@@ -447,6 +601,7 @@ impl Scanner {
             at = escape_end(b, at)?.0
         }
         let inside = b[start..at]
+        if has_control(inside) { fail Odd }
         if !has_escape && str.from_utf8(inside) is Some(_) {
             h.refers = true
             return (h.span(TAG_WINDOW, start + h.shift, at - start), at + 1)
@@ -456,10 +611,12 @@ impl Scanner {
         (h.text_value(mark), at + 1)
     }
 
-    fn number(mut self, b: [u8], from: usize, mut h: Heap) -> (u64, usize)
+    fn number(self, b: [u8], from: usize, mut h: Heap) -> (u64, usize)
         needs Alloc
         fails Miss
     {
+        let first = b[min(from, b.len - 1)]
+        if first != b'-' && !first.is_digit() { fail Odd }
         let is_negative = byte_at(b, from)? == b'-'
         let start = from + is_negative as usize
         var at = start
@@ -482,10 +639,15 @@ impl Scanner {
             if at == point { fail Odd }
             places = at - point
         }
-        let is_easy = at - start <= 16 && b[at] | 32 != b'e' && digits != 0
-        if is_easy && (places == 0 || (b[at - 1] != b'0' && !b[start..at].starts_with(b"0.0000"))) {
-            let x = digits as f64 / POWERS[places]
-            return ((if is_negative { -x } else { x }).to_bits(), at)
+        if b[at] | 32 != b'e' && at - start - (places > 0) as usize <= 19 {
+            let x = double_of(digits, places, is_negative)
+            let is_same = digits < 1_000_000_000_000_000 && digits != 0 && (places == 0 || b[at - 1] != b'0')
+            if is_same && (b[start] != b'0' || !b[start..at].starts_with(b"0.0000")) { return (x.to_bits(), at) }
+            if b[start] != b'0' || !is_plain_zero(b[from..at]) {
+                h.refers = true
+                let digits = h.span(TAG_WINDOW, from + h.shift, at - from)
+                return (h.literal(x, digits), at)
+            }
         }
         if b[at] | 32 == b'e' {
             at += 1
@@ -521,6 +683,7 @@ impl Scanner {
     {
         self.depth += 1
         if self.depth > DEEPEST { fail Odd }
+        if self.members[opener as usize].is_wild { return self.skip_wild_object(b, from, opener, want, mut h)? }
         var at = from
         var m = opener
         loop {
@@ -528,6 +691,7 @@ impl Scanner {
             at = met.at
             if met.member == NONE { break }
             var inner = opener
+            if met.member == ANONYMOUS { self.members[opener as usize].is_wild = true }
             if met.member != ANONYMOUS {
                 m = met.member
                 inner = m
@@ -536,6 +700,7 @@ impl Scanner {
             }
             at = self.skip(b, at, inner, want, mut h)?
             if at >= b.len { fail Short }
+            if b[at] == b'\{' { fail Odd }
         }
         self.depth -= 1
         at
@@ -607,7 +772,9 @@ impl Scanner {
             is_neat = is_neat && neat
             at = end
         }
-        if is_neat { is_neat = str.from_utf8(b[start..at]) is Some(_) && !has_control(b[start..at]) }
+        let inside = b[start..at]
+        if has_control(inside) { fail Odd }
+        if is_neat { is_neat = !inside.contains(0x7f) && str.from_utf8(inside) is Some(_) }
         self.is_neat = self.is_neat && is_neat
         at + 1
     }
@@ -616,6 +783,25 @@ impl Scanner {
         fails Miss
     {
         let start = from + (byte_at(b, from)? == b'-') as usize
+        if start < b.len && b.len - start >= WIDE {
+            let v: Simd<u8, 32> = Simd.load(b[start..start + WIDE]) - Simd.splat(b'0')
+            let others = ~v.min(Simd.splat(9)).lanes_eq(v).mask()
+            let n = others.trailing_zeros()
+            if n == 0 || (n > 1 && b[start] == b'0') { fail Odd }
+            if n < 31 {
+                var end = start + n as usize
+                var is_done = true
+                if b[end] == b'.' {
+                    let more = others >> n + 1
+                    let k = more.trailing_zeros()
+                    if k == 0 { fail Odd }
+                    is_done = more != 0
+                    end = min(end + 1 + k as usize, b.len - 1)
+                    if k > 5 && b[start] == b'0' && is_plain_zero(b[from..end]) { self.is_neat = false }
+                }
+                if is_done && b[end] | 32 != b'e' { return end }
+            }
+        }
         var at = run_of_digits(b, start)
         if at >= b.len { fail Short }
         if at == start || (b[start] == b'0' && at > start + 1) { fail Odd }
@@ -641,10 +827,6 @@ impl Scanner {
     }
 }
 
-const POWERS: [f64; 17] = [
-    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16
-]
-
 @inline
 fn word(b: [u8], at: usize, name: [u8]) -> usize
     fails Miss
@@ -660,7 +842,7 @@ fn stop_of(b: [u8], from: usize) -> usize {
 }
 
 fn has_control(b: [u8]) -> bool {
-    scan(b, 0, |v| v.min(Simd.splat(0x1f)).lanes_eq(v) | v.lanes_eq(Simd.splat(0x7f)), |x| x < 32 || x == 0x7f) < b.len
+    scan(b, 0, |v| v.min(Simd.splat(0x1f)).lanes_eq(v), |x| x < 32) < b.len
 }
 
 fn escape_end(b: [u8], at: usize) -> (usize, bool)
@@ -676,6 +858,12 @@ fn escape_end(b: [u8], at: usize) -> (usize, bool)
                 let d = nibble(b[i])
                 if d > 15 { fail Odd }
                 code = code << 4 | d
+            }
+            if code >= 0xd800 && code < 0xdc00 {
+                if b.len < at + 12 { fail Short }
+                if b[at + 6] != b'\\' || b[at + 7] != b'u' || nibble(b[at + 8]) != 13 { fail Odd }
+                if nibble(b[at + 9]) < 12 || nibble(b[at + 9]) > 15 || nibble(b[at + 10]) > 15 || nibble(b[at + 11]) > 15 { fail Odd }
+                return (at + 12, false)
             }
             let is_named = code == 8 || code == 9 || code == 10 || code == 12 || code == 13
             let is_low = b[at + 5] <= b'9' || b[at + 5] >= b'a'

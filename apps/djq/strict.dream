@@ -34,6 +34,7 @@ pub struct Strict {
     has_marks: bool = false
     saw_mark: bool = false
     after_blank: bool = true
+    opened: u8 = 0
 }
 
 const MARK: u8 = 0x1e
@@ -59,6 +60,7 @@ enum Wrong {
     InvalidLiteral
     InvalidStringControlCharactersFrom
     InvalidHexEscape
+    InvalidHexDigits
     InvalidSurrogatePairEscape
     InvalidEscape
 }
@@ -85,6 +87,7 @@ impl Wrong {
             InvalidLiteral => "Invalid literal"
             InvalidStringControlCharactersFrom => "Invalid string: control characters from U+0000 through U+001F must be escaped"
             InvalidHexEscape => r"Invalid \uXXXX escape"
+            InvalidHexDigits => r"Invalid characters in \uXXXX escape"
             InvalidSurrogatePairEscape => r"Invalid \uXXXX\uXXXX surrogate pair escape"
             InvalidEscape => "Invalid escape"
         }
@@ -97,7 +100,7 @@ pub fn is_blank(b: u8) -> bool { b == b' ' || b == b'\n' || b == b'\t' || b == b
 
 impl Strict {
     pub fn is_clean(self) -> bool {
-        self.stack.is_empty && self.next == ABSENT && self.token.is_empty && self.state is Normal
+        self.stack.is_empty && self.next == ABSENT && self.token.is_empty && self.state is Normal && self.opened == 0
     }
 
     fn value(mut self, v: u64)
@@ -238,7 +241,7 @@ impl Strict {
                         self.finish_token(mut h)?
                         let first = self.done(mut h)
                         if first != ABSENT && b != b':' && b != b',' && b != b']' && b != b'\}' {
-                            self.structure(mut h, b)?
+                            if self.streams { self.structure(mut h, b)? } else { self.opened = b }
                             return first
                         }
                         self.structure(mut h, b)?
@@ -299,6 +302,7 @@ impl Strict {
     pub fn restart(mut self) {
         self.state = Normal
         self.token.clear()
+        self.opened = 0
         self.stack.clear()
         self.next = ABSENT
         self.events = Events {}
@@ -333,6 +337,10 @@ impl Strict {
         if self.streams {
             let v = self.events.waiting()
             if v != ABSENT { return Got(v) }
+        }
+        if self.opened != 0 {
+            let _ = self.structure(mut h, self.opened) catch { _ => {} }
+            self.opened = 0
         }
         while self.at < text.len {
             let b = text[self.at]
@@ -476,7 +484,7 @@ pub fn decode_text(t: [u8], mut out: Vec<u8>)
             b'n' => out.push(10)
             b'r' => out.push(13)
             b'u' => {
-                let first = hex4(t, i) else { fail InvalidHexEscape }
+                let first = hex4(t, i) else { fail if i + 4 > t.len { InvalidHexEscape } else { InvalidHexDigits } }
                 i += 4
                 var code = first
                 if first >= 0xd800 && first < 0xdc00 {

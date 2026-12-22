@@ -7,7 +7,7 @@ use scan.{FULL, NOTHING, OMIT, Scanner}
 use std.mem.take
 use std.os.File
 use strict.{Strict, repaired}
-use value.{ABSENT, Heap, NULL, Raised, count, is_text}
+use value.{ABSENT, Heap, NULL, Raised, count, is_text, TAG_WINDOW}
 
 pub struct Settings {
     format: Format = Format {}
@@ -51,6 +51,7 @@ pub struct Host {
     is_quick: bool = true
     column: usize = 0
     loose: usize = 0
+    step: usize = 65536
     lines: usize = 0
     starts_line: bool = true
     is_slurped: bool = false
@@ -186,8 +187,13 @@ impl Host {
         loop {
             let rest = h.window[self.parser.at..]
             if rest.find(b'\n') is Some(n) {
-                let fixed = repaired(rest[..n])
+                let at = self.parser.at
                 self.parser.at += n + 1
+                if str.from_utf8(rest[..n]) is Some(_) {
+                    h.refers = true
+                    return Some(h.span(TAG_WINDOW, at + h.shift, n))
+                }
+                let fixed = repaired(rest[..n])
                 return Some(h.new_text(fixed))
             }
             if self.at_end {
@@ -225,7 +231,7 @@ impl Host {
     {
         loop {
             let used = h.window.len
-            h.window.resize(used + max(CHUNK, used - min(used, self.parser.at)), 0)
+            h.window.resize(used + max(self.step, used - min(used, self.parser.at)), 0)
             let got = match self.source {
                 Nothing => Ok(0)
                 Standard => try In.read(mut h.window[used..])
@@ -241,6 +247,7 @@ impl Host {
             }
             h.window.truncate(used + n)
             if n > 0 {
+                self.step = if n >= self.step / 2 { CHUNK } else { max(n * 2, 4096) }
                 self.lines += h.window[used..].count(b'\n')
                 return true
             }

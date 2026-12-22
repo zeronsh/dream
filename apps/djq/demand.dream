@@ -210,7 +210,7 @@ impl Demands {
                 self.add(x, if made == OMIT { NOTHING } else { made })
                 self.add(key, FULL)
             }
-            Loop { of, .. } => self.inside(of, NOTHING)
+            Loop { of, .. } | Compact(of) => self.inside(of, NOTHING)
             TakeNext { to, of, .. } => self.inside(of, self.get(to))
             PutNext { of, x, .. } => {
                 let d = self.get(of)

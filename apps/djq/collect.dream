@@ -196,7 +196,8 @@ impl Collector {
         let n = v as usize & LONG
         let at = (v & PLACE) as usize >> 12
         let to = if kind == TAG_RAW { TAG_RAW } else { TAG_TEXT }
-        if n == LONG || n == 0 { return to << 48 | v & PLACE }
+        if n == 0 { return TAG_TEXT << 48 }
+        if n == LONG { return to << 48 | v & PLACE }
         to << 48 | self.place(kind, at) as u64 << 12 | n as u64
     }
 

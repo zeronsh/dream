@@ -668,6 +668,7 @@ impl Machine {
                     if is_array(v) { h.set_item(v, i, y) } else { h.set_value(v, i, y) }
                     self.set(at, i as u64 + 1)
                 }
+                Compact(of) => h.compact(self.get(of))
                 Delete { to, of, first, count } => {
                     var keys: Vec<u64> = []
                     let v = self.give(of)

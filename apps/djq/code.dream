@@ -67,6 +67,7 @@ pub enum Ins {
     Loop { of: u32, at: u32 }
     TakeNext { to: u32, of: u32, at: u32, done: u32 }
     PutNext { of: u32, at: u32, x: u32 }
+    Compact(u32)
     Delete { to: u32, of: u32, first: u32, count: u32 }
     DropPaths { of: u32, paths: u32 }
     Enter { is_tail: bool, to: u32, path: u32, unit: u32, hops: u32, input: u32, input_path: u32, first: u32, count: u32 }
@@ -81,7 +82,7 @@ impl Code {
     {
         var all: Vec<u32> = []
         match i {
-            Raise(a) | Leave(a) | KeyText(a) | Emit(a) | SkipDown(a) => all.push(a)
+            Raise(a) | Leave(a) | KeyText(a) | Emit(a) | SkipDown(a) | Compact(a) => all.push(a)
             Falsy { a, .. } | Truthy { a, .. } | Negate { a, .. } | Bool { a, .. } | Format { a, .. } | Call { a, .. } => all.push(a)
             Move { from, .. } | Take { from, .. } => all.push(from)
             Field { of, .. } | Each { of, .. } | Next { of, .. } | GuardEach { of, .. } | Loop { of, .. } | TakeNext { of, .. } =>

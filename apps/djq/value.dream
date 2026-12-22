@@ -191,7 +191,7 @@ impl Heap {
         tag << 48 | at as u64 << 12 | LONG as u64
     }
     @inline
-    fn extent(self, v: u64) -> (usize, usize) {
+    pub fn extent(self, v: u64) -> (usize, usize) {
         let n = v as usize & LONG
         let at = (v & PLACE) as usize >> 12
         if n != LONG { return (at, n) }
@@ -545,6 +545,27 @@ impl Heap {
         v
     }
 
+    pub fn compact(mut self, v: u64) {
+        let n = self.len(v)
+        let w = Heap.width(v)
+        let first = place(v) + Heap.header_size(v)
+        var to = first
+        for i in 0..n {
+            let from = first + i * w
+            let x = self.words[from + w - 1]
+            if x == ABSENT { continue }
+            if to != from {
+                self.words[to] = self.words[from]
+                self.words[to + w - 1] = x
+            }
+            to += w
+        }
+        let left = (to - first) / w
+        if left == n { return }
+        self.words[place(v)] -= (n - left) as u64
+        if w == 2 { self.words[place(v) + 1] = 0 }
+    }
+
     pub fn sorted_keys(self, v: u64) -> Vec<u64>
         needs Alloc
     {
@@ -562,13 +583,48 @@ impl Heap {
         order
     }
 
+    fn payload(self, v: u64, depth: u32) -> u64 {
+        match rank(v) {
+            3 => {
+                let x = self.to_f64(v)
+                if x != x { return 0 }
+                let bits = x.to_bits()
+                if bits << 1 == 0 { return 1 << 63 >> 3 }
+                (if bits >> 63 == 1 { ~bits } else { bits | 1 << 63 }) >> 3
+            }
+            4 => {
+                let t = self.bytes(v)
+                var x = 0u64
+                for i in 0..7usize { x = x << 8 | (if i < t.len { t[i] as u64 } else { 0 }) }
+                x << 5 | min(t.len, 8) as u64
+            }
+            5 => {
+                if self.len(v) == 0 { return 0 }
+                if depth > 2 { return 1 << 60 }
+                1 << 60 | self.order(self.items(v)[0], depth + 1) >> 4
+            }
+            _ => 0
+        }
+    }
+    pub fn order(self, v: u64, depth: u32) -> u64 { rank(v) as u64 << 61 | self.payload(v, depth) }
+
+    pub fn is_told(self, v: u64) -> bool {
+        match rank(v) {
+            0 | 1 | 2 => true
+            3 => is_plain(v) && v & 7 == 0 && v != CANONICAL_NAN
+            4 => self.bytes(v).len < 8
+            5 => self.len(v) == 0
+            _ => false
+        }
+    }
+
     pub fn compare_numbers(self, a: u64, b: u64) -> Ordering {
-        if !is_plain(a) && !is_plain(b) {
+        let (x, y) = (self.to_f64(a), self.to_f64(b))
+        if x < y { return Less }
+        if x == y && a != b && !is_plain(a) && !is_plain(b) {
             let (p, q) = (self.bytes(self.literal_text(a)), self.bytes(self.literal_text(b)))
             if p != b"nan" && q != b"nan" { return compare_decimals(p, q) }
         }
-        let (x, y) = (self.to_f64(a), self.to_f64(b))
-        if x < y { return Less }
         if x == y { return Equal }
         if x != x { Less } else { Greater }
     }

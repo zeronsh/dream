@@ -1101,9 +1101,32 @@ impl Compiler {
         }
         let at = self.slot()
         let (head, done) = (self.label(), self.label())
+        let before = self.tally
         self.emit(Loop { of, at })
         self.place(head)
         self.emit(TakeNext { to: child, of, at, done })
+        if strides.len == 1 && leaf is Apply { .. } {
+            let start = self.save()
+            let (mark, none) = (self.slot(), self.label())
+            self.emit(Mark(mark))
+            self.emit(Fork(none))
+            let inside = self.tally
+            let r = self.leaf(mut h, child, leaf)
+            if !self.is_sure(inside) {
+                self.emit(Cut(mark))
+                self.emit(PutNext { of, at, x: r })
+                self.emit(Jump(head))
+                self.place(none)
+                let absent = self.constant(ABSENT)
+                self.emit(PutNext { of, at, x: absent })
+                self.emit(Jump(head))
+                self.place(done)
+                self.emit(Compact(of))
+                self.popped(before)
+                return true
+            }
+            self.restore(start)
+        }
         let is_good = self.walk(mut h, child, strides[1..], leaf)
         self.emit(PutNext { of, at, x: child })
         self.emit(Jump(head))
@@ -1117,10 +1140,10 @@ impl Compiler {
         match self.program.tree.node(node) {
             Identity => true
             Field { of, key, quiet } => {
-                if quiet || !self.strides(mut h, of, v, env, is_first, mut out) { return false }
-                let is_plain = if is_first { self.is_plain(key) } else { self.program.tree.node(key) is Const(_) | Var(_) }
-                if !is_plain { return false }
+                if quiet || !(is_first || self.program.tree.node(key) is Const(_) | Var(_)) { return false }
+                let inside = self.tally
                 let k = self.value(mut h, key, v, env)
+                if !self.is_sure(inside) || !self.strides(mut h, of, v, env, is_first, mut out) { return false }
                 out.push(Stride { key: k, is_each: false })
                 true
             }
@@ -1151,18 +1174,6 @@ impl Compiler {
                 Special(s) => s is InputLine
                 _ => false
             }
-            _ => false
-        }
-    }
-
-    fn is_plain(self, node: u32) -> bool {
-        match self.program.tree.node(node) {
-            Const(_) | Var(_) | Identity => true
-            Field { of, key, quiet } => !quiet && self.is_plain(of) && self.is_plain(key)
-            Negate(a) => self.is_plain(a)
-            Binary { a, b, .. } => self.is_plain(a) && self.is_plain(b)
-            Call { count, .. } => count == 0 && self.program.links[node as usize] is Native(_)
-            Pipe { a, b } => self.is_plain(a) && self.is_plain(b)
             _ => false
         }
     }
