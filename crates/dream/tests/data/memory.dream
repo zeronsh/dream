@@ -112,19 +112,47 @@ fn own_arena(n: usize) -> usize {
     grown(n)
 }
 
+@noinline
+fn texts(n: usize) -> usize
+    needs Alloc
+{
+    var t = 0
+    for i in 0..n {
+        var text: String = "{i}, {i + 1}, {i + 2}, {i + 3}"
+        text.push('!')
+        var places: Map<usize, usize> = Map.new()
+        places.insert(i, text.len)
+        t += places.get(i) else { 0 }
+    }
+    t
+}
+
+fn run(name: str) -> usize
+    needs Alloc
+{
+    var t = 0
+    if name == "lists" { for i in 0..20000 { t += lists(1000 + i % 5) } }
+    if name == "words" { t = words(6000000) }
+    if name == "texts" { t = texts(500000) }
+    if name == "unnamed" { for i in 0..20000 { t += unnamed(1000 + i % 5) } }
+    if name == "read_once" { for i in 0..20000 { t += read_once(1000 + i % 5) } }
+    if name == "large" { for i in 0..1000 { t += large(1000000 + i) } }
+    if name == "walked" { for i in 0..20000 { t += walked(1000 + i % 5) } }
+    if name == "grown" { for i in 0..60 { t += grown(100000 << (i % 5)) } }
+    if name == "own_arena" { for i in 0..60 { t += own_arena(100000 << (i % 5)) } }
+    t
+}
+
+fn in_a_heap(name: str) -> usize {
+    provide Alloc = Heap {}
+    run(name)
+}
+
 fn main(args: [str])
     needs Out
 {
     provide Alloc = Arena(1.mib)
-    var t = 0
-    if args[1] == "lists" { for i in 0..20000 { t += lists(1000 + i % 5) } }
-    if args[1] == "words" { t = words(6000000) }
-    if args[1] == "unnamed" { for i in 0..20000 { t += unnamed(1000 + i % 5) } }
-    if args[1] == "read_once" { for i in 0..20000 { t += read_once(1000 + i % 5) } }
-    if args[1] == "large" { for i in 0..1000 { t += large(1000000 + i) } }
+    var t = if args.len > 2 { in_a_heap(args[1]) } else { run(args[1]) }
     if args[1] == "structs" { for i in 0..20000 { t += structs(1000 + i % 5) } }
-    if args[1] == "walked" { for i in 0..20000 { t += walked(1000 + i % 5) } }
-    if args[1] == "grown" { for i in 0..60 { t += grown(100000 << (i % 5)) } }
-    if args[1] == "own_arena" { for i in 0..60 { t += own_arena(100000 << (i % 5)) } }
     Out.println("{t}")
 }

@@ -501,6 +501,7 @@ impl Release for SharedArena {
 const SIZE_CLASSES: usize = 41
 const LARGE: usize = 41
 
+@lang("Heap")
 @sealed
 pub struct Heap {
     lists: [usize; 41] = [0; 41]

@@ -21,6 +21,8 @@ pub struct Info {
     pub replaced: BitSet,
     pub released: BitSet,
     pub loose: BitSet,
+    pub made_here: BitSet,
+    pub fresh: BitSet,
     pub steady: BitSet,
     pub thins: bool,
     pub refilled: BitSet,
@@ -183,6 +185,7 @@ struct Scan<'a> {
     read: BitSet,
     left: BitSet,
     handed: Vec<(LocalId, LocalId)>,
+    stays: BitSet,
     last: ExprId,
     info: Info,
 }
@@ -192,7 +195,7 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, d: DefId) -> Info {
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let writer = p.lang.get("Fmt.write").unwrap_or(DefId::NONE);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
-    let mut s = Scan { b, needs, program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], last: if p.main == Some(d) { b.value.0 } else { ExprId::NONE }, info: Info { closure_env: vec![vec![]; b.closures.len()], ..Info::default() } };
+    let mut s = Scan { b, needs, program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], stays: BitSet::default(), last: if p.main == Some(d) { b.value.0 } else { ExprId::NONE }, info: Info { closure_env: vec![vec![]; b.closures.len()], ..Info::default() } };
     s.settle(b);
     if b.value.0.is_some() {
         s.expr(b.value.0);
@@ -295,6 +298,56 @@ impl Scan<'_> {
     fn is_alloc(&self, service: Ty) -> bool {
         matches!(service.kind(), TyKind::Service(d, _) if self.is_lang(d, "Alloc"))
     }
+    fn makes_no_buffers(&self, t: Ty, depth: u32) -> bool {
+        match t.kind() {
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never | TyKind::Str => true,
+            TyKind::Slice(x) | TyKind::View(x) | TyKind::Array(x, _) | TyKind::MutRef(x) => self.makes_no_buffers(x, depth),
+            TyKind::Tuple(ts) => ts.iter().all(|t| self.makes_no_buffers(*t, depth)),
+            TyKind::Adt(d, args) if self.is_buffer(t) || ["Option", "Map", "Deque"].iter().any(|name| self.is_lang(d, name)) => args.iter().all(|t| self.makes_no_buffers(*t, depth)),
+            TyKind::Adt(d, args) if depth > 0 => self.program.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).all(|f| self.makes_no_buffers(f.ty.subst(args), depth - 1))),
+            TyKind::Opaque(d, args) => self.program.fns.get(&d).and_then(|s| s.generator).is_some_and(|item| self.lends_nothing(item.subst(args), false)),
+            _ => false,
+        }
+    }
+    fn uses_only_our_memory(&self, callee: Callee, args: &[Arg]) -> bool {
+        let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return false };
+        let Some(sig) = self.program.fns.get(&def) else { return false };
+        let ty = |a: &Arg| self.b.exprs[a.value].ty;
+        sig.needs.iter().all(|n| self.is_alloc(*n)) && args.iter().all(|a| if sig.needs.is_empty() { self.lends_nothing(ty(a), false) } else { self.makes_no_buffers(ty(a), MOST_NESTED) })
+    }
+    fn is_fresh(&self, mut e: ExprId) -> bool {
+        loop {
+            match self.b.exprs[e].kind {
+                ExprKind::Coerce(Coercion::StrToString | Coercion::SliceToVec | Coercion::Subset, x) | ExprKind::Propagate { call: x, .. } => e = x,
+                ExprKind::VecLit(_) | ExprKind::VecRepeat(..) | ExprKind::Interp { scratch: false, .. } => return true,
+                ExprKind::Call { callee, args, .. } => return self.uses_only_our_memory(callee, &self.b.args[args]),
+                _ => return false,
+            }
+        }
+    }
+    fn keep_buffers(&mut self, e: ExprId) {
+        let b = self.b;
+        match b.exprs[e].kind {
+            ExprKind::Index(x, _) | ExprKind::Len(x) | ExprKind::Field(x, _) | ExprKind::Slice { base: x, .. } | ExprKind::AssignOp { place: x, .. } | ExprKind::Coerce(Coercion::VecToSlice | Coercion::StringToStr, x) | ExprKind::For { iter: x, .. } => _ = self.stays.insert(x.0 as usize),
+            ExprKind::Assign { place, value } if self.is_fresh(value) => _ = self.stays.insert(place.0 as usize),
+            ExprKind::Interp { parts, .. } => {
+                for p in &b.interp[parts] {
+                    if let InterpPart::Expr { value, .. } = p {
+                        self.stays.insert(value.0 as usize);
+                    }
+                }
+            }
+            ExprKind::Call { callee, args, .. } => {
+                let args = &b.args[args];
+                let alone = args.iter().filter(|a| !self.lends_nothing(b.exprs[a.value].ty, false)).count() < 2;
+                let ours = alone && matches!(callee, Callee::Fn { .. }) || self.uses_only_our_memory(callee, args);
+                for a in args.iter().filter(|a| a.mode == Mode::Read || a.mode == Mode::Mut && ours) {
+                    self.stays.insert(a.value.0 as usize);
+                }
+            }
+            _ => {}
+        }
+    }
     fn loosen(&mut self, mut x: ExprId) {
         let b = self.b;
         while let ExprKind::Coerce(c, y) = b.exprs[x].kind
@@ -305,6 +358,9 @@ impl Scan<'_> {
         let made = matches!(b.exprs[x].kind, ExprKind::Call { .. } | ExprKind::VecLit(_) | ExprKind::VecRepeat(..) | ExprKind::Interp { scratch: false, .. });
         if made && self.is_buffer(b.exprs[x].ty) {
             self.info.loose.insert(x.0 as usize);
+            if self.is_fresh(x) {
+                self.info.fresh.insert(x.0 as usize);
+            }
         }
     }
     fn own(&mut self, s: &Stmt, dies: &mut bool) {
@@ -317,6 +373,11 @@ impl Scan<'_> {
                 {
                     self.info.released.insert(local.0 as usize);
                     self.owned.push(local);
+                    let ty = self.b.locals[local].ty;
+                    let whole = self.is_buffer(ty) || matches!(ty.kind(), TyKind::Adt(d, _) if self.is_lang(d, "Map") || self.is_lang(d, "Deque"));
+                    if (whole || ty == Ty::STR) && self.is_fresh(init) {
+                        self.info.made_here.insert(local.0 as usize);
+                    }
                 }
             }
             StmtKind::Provide { service, .. } if self.is_alloc(service) => {
@@ -452,6 +513,12 @@ impl Scan<'_> {
         let b = self.b;
         self.info.size += 1;
         self.look_at_operands(e);
+        self.keep_buffers(e);
+        if let ExprKind::Local(l) = b.exprs[e].kind
+            && !self.stays.contains(e.0 as usize)
+        {
+            self.info.made_here.remove(l.0 as usize);
+        }
         if let ExprKind::Local(l) = b.exprs[e].kind
             && !if b.locals[l].ty == Ty::STR { &self.read } else { &self.looked }.contains(e.0 as usize)
         {
@@ -490,6 +557,9 @@ impl Scan<'_> {
                             self.stir(init);
                         }
                         self.look(init, false);
+                        if mode == Mode::Read {
+                            self.stays.insert(init.0 as usize);
+                        }
                     }
                     stmt_children(s, &mut |e| {
                         self.expr(e);

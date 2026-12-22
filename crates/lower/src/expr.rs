@@ -51,7 +51,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return self.dead_place(l);
         }
-        if dst.is_none() && self.frames[self.fr].info.loose.contains(e.0 as usize) {
+        if dst.is_none() && self.frames[self.fr].info.loose.contains(e.0 as usize) && self.gives_back_what(self.frames[self.fr].info.fresh.contains(e.0 as usize)) {
             let place = Place::Val(self.read(r, l));
             self.loose.push(Bind { place, lay: l });
             return place;
@@ -955,13 +955,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frames[frame].env = e;
         self.go(fr);
     }
+    fn current_alloc(&self) -> Option<Ty> {
+        self.env_type(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])))
+    }
     pub fn gives_back(&self) -> bool {
-        self.env_type(Ty::new(TyKind::Service(self.cx.lang.alloc, &[]))).is_some_and(|record| self.cx.is_arena(record))
+        self.current_alloc().is_some_and(|record| self.cx.is_arena(record))
+    }
+    fn gives_back_what(&self, is_made_here: bool) -> bool {
+        self.gives_back() || is_made_here && self.current_alloc().is_some_and(|record| self.cx.is_heap(record))
     }
     fn dropped(&self, s: &Stmt) -> Option<LocalId> {
         let StmtKind::Let { pat, .. } = s.kind else { return None };
         let PatKind::Bind { local, .. } = self.body().pats[pat].kind else { return None };
-        (self.frames[self.fr].info.released.contains(local.0 as usize) && self.gives_back()).then_some(local)
+        let info = &self.frames[self.fr].info;
+        (info.released.contains(local.0 as usize) && self.gives_back_what(info.made_here.contains(local.0 as usize))).then_some(local)
     }
     fn give_back(&mut self, b: Bind) {
         let Bind { mut place, mut lay } = b;
@@ -992,7 +999,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn give_back_loose(&mut self, from: usize, r: Place, l: Lay, dst: Option<Addr>) -> Place {
         let loose = self.loose.split_off(from);
-        if loose.is_empty() || self.b.dead() || !l.ssa || !self.gives_back() {
+        if loose.is_empty() || self.b.dead() || !l.ssa {
             return r;
         }
         let r = if matches!(r, Place::Mem(a) if Some(a) == dst) { r } else { Place::Val(self.read(r, l)) };

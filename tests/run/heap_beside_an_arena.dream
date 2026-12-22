@@ -1,0 +1,56 @@
+struct Pair {
+    a: Vec<u8>
+    n: usize
+}
+
+@noinline
+fn length(v: [u8]) -> usize { v.len }
+
+@inline
+fn moved(move v: Vec<u8>) -> usize {
+    let w = move v
+    length(w)
+}
+
+fn moved_in_a_pair(move p: Pair) -> usize {
+    let q = move p
+    q.a.len + q.n
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    var total = 0
+    let make = |n: usize| {
+        let v: Vec<u8> = [4; n]
+        v
+    }
+    for size in [100, 100000, 10000000] {
+        let a: Vec<u8> = [1; size]
+        let b: Vec<u8> = [2; size]
+        let c: Vec<u8> = [3; size]
+        var d: Vec<u8> = [4; size]
+        let kept: Vec<u8> = [5; size]
+        {
+            provide Alloc = Heap {}
+            if total % 2 == 0 {
+                let w = move a
+                total += length(w)
+            }
+            total += moved(move b) + moved_in_a_pair(Pair { a: move c, n: 1 })
+            if size > 0 {
+                var w: Vec<u8> = [6; size]
+                total += length(w)
+                w = replace(mut d, [])
+                total += length(w)
+                let made = make(size + 1)
+                total += length(made)
+            }
+            let k: Vec<u8> = [7; size]
+            total += k.iter().map(|x| x as usize).sum()
+        }
+        total += kept.iter().map(|x| x as usize).sum() + d.len
+    }
+    Out.println("{total}")
+}
