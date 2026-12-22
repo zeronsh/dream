@@ -29,6 +29,11 @@ impl Simplifier<'_> {
                 _ => None,
             },
             Inst::Shuffle(a, b, c) => self.shuffle(a, b, c, ty),
+            Inst::ShuffleBytes(a, by) => {
+                let from = self.byte_places(by)?;
+                let all: Option<Box<[u8]>> = from.into_iter().collect();
+                Some(self.shuffled(a, a, all?, ty))
+            }
             Inst::Reduce(o, a) => self.reduce(o, a, ty),
             _ => None,
         }
@@ -590,6 +595,11 @@ impl Simplifier<'_> {
         if ty == Type::B1 {
             return self.join_compares(a, b, false);
         }
+        if ty.is_vector()
+            && let Some(r) = self.joined_shuffles(a, b, ty)
+        {
+            return Some(r);
+        }
         self.byte_permutation(a, b, ty).or_else(|| self.majority(Or, a, b)).or_else(|| self.common_and(Or, a, b))
     }
 
@@ -733,6 +743,32 @@ impl Simplifier<'_> {
         let (shared, x, y) = [(p, q, r, s), (p, q, s, r), (q, p, r, s), (q, p, s, r)].into_iter().find(|t| t.0 == t.2).map(|t| (t.0, t.1, t.3))?;
         let inner = self.bin(o, x, y);
         Some(self.bin(BinOp::And, shared, inner))
+    }
+
+    fn byte_places(&self, by: Value) -> Option<Vec<Option<u8>>> {
+        let (_, c) = self.vector_constant(by)?;
+        Some(self.f.consts[c].iter().enumerate().map(|(k, b)| (b & 128 == 0).then_some(k as u8 & !15 | b & 15)).collect())
+    }
+    fn shuffled(&mut self, a: Value, b: Value, places: Box<[u8]>, ty: Type) -> Value {
+        let c = match self.const_ids.get(&places) {
+            Some(&c) => c,
+            None => self.f.consts.push(places),
+        };
+        self.build(Inst::Shuffle(a, b, c), ty, None)
+    }
+    fn joined_shuffles(&mut self, a: Value, b: Value, ty: Type) -> Option<Value> {
+        let (Inst::ShuffleBytes(x, p), Inst::ShuffleBytes(y, q)) = (self.def(a), self.def(b)) else { return None };
+        if !self.single(a) || !self.single(b) {
+            return None;
+        }
+        let (p, q) = (self.byte_places(p)?, self.byte_places(q)?);
+        let one = |(p, q): (&Option<u8>, &Option<u8>)| match (p, q) {
+            (Some(k), None) => Some(*k),
+            (None, Some(k)) => Some(*k + ty.lanes() as u8),
+            _ => None,
+        };
+        let places: Option<Box<[u8]>> = p.iter().zip(&q).map(one).collect();
+        Some(self.shuffled(x, y, places?, ty))
     }
 
     fn majority(&mut self, o: BinOp, a: Value, b: Value) -> Option<Value> {

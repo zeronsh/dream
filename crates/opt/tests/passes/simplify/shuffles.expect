@@ -1,0 +1,35 @@
+
+func @constant_places(v0: i8x16) -> i8x16 export {
+b0:
+  v1 = shuffle v0, v0, x0302010007060504030201000f0e0d0c
+  ret v1
+}
+
+func @places_stay_in_their_half(v0: i8x32) -> i8x32 export {
+b0:
+  v1 = shuffle v0, v0, x0f0e0d0c0b0a090807060504030201001f1e1d1c1b1a19181716151413121110
+  ret v1
+}
+
+func @some_places_are_cleared(v0: i8x16) -> i8x16 export {
+b0:
+  v1 = vconst.i8x16 x03020100070605048080808080808080
+  v2 = shufbytes v0, v1
+  ret v2
+}
+
+func @two_that_fill_each_other(v0: i8x16, v1: i8x16) -> i8x16 export {
+b0:
+  v2 = shuffle v0, v1, x0405060708090a0b0c0d0e0f10111213
+  ret v2
+}
+
+func @two_that_overlap(v0: i8x16, v1: i8x16) -> i8x16 export {
+b0:
+  v2 = vconst.i8x16 x0405060708090a0b0c0d0e0f00808080
+  v3 = vconst.i8x16 x80808080808080808080808000010203
+  v4 = shufbytes v0, v2
+  v5 = shufbytes v1, v3
+  v6 = or v4, v5
+  ret v6
+}
