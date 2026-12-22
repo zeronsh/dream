@@ -503,6 +503,7 @@ fn next_ready(l: ptr<Loop>) -> usize {
     })
 }
 
+@noinline
 fn switch_to(next: usize) {
     let me = current()
     if next == me { return }
@@ -521,6 +522,7 @@ fn begin(group: ptr<Group>, code: usize, env: usize, need: usize) {
     begin_with(group, code, env, need, 0, 0, 0)
 }
 
+@noinline
 fn begin_with(group: ptr<Group>, code: usize, env: usize, need: usize, kept: usize, kept_len: usize, extra: usize) -> usize {
     let l = active_loop()
     let room = (kept_len + 15) & ~15
@@ -1068,12 +1070,24 @@ impl<E> Tasks<E> {
     }
 }
 
+enum Manner {
+    Usual
+    OnEpoll
+    WithFakeTime
+}
+
+struct Scheduler {
+    tasks: Loop
+    root: Fiber
+    before: [usize; 2]
+}
+
+const NOT_STARTED: usize = 1
+
 @sealed
 pub struct TaskIo {
-    active: bool = false
-    before: [usize; 2] = [0, 0]
-    tasks: Loop = Loop {}
-    root: Fiber = Fiber { home: 0, stack_at: 0, next: 0, previous: 0, queue: 0, phase: 0, result: 0, group_next: 0, group_previous: 0, cut: NOT_CUT, depth: 0, class: 0, finished: 0, waiter: 0, outcome: 0, memory: 0, scratch: [0, 0], scratch_start: [0, 0], kept: [0, 0], kept_size: [0, 0], kept_class: [0, 0] }
+    manner: Manner = Usual
+    at: usize = NOT_STARTED
 }
 
 impl TaskIo {
@@ -1081,10 +1095,10 @@ impl TaskIo {
         TaskIo {}
     }
     pub fn on_epoll() -> TaskIo {
-        TaskIo { tasks: Loop { prefers_epoll: true } }
+        TaskIo { manner: OnEpoll }
     }
     pub fn with_fake_time() -> TaskIo {
-        TaskIo { tasks: Loop { is_virtual: true } }
+        TaskIo { manner: WithFakeTime }
     }
 }
 
@@ -1092,33 +1106,41 @@ impl TaskIo {
 impl Io for TaskIo {
     @inline
     fn start(mut self) {
-        if thread_ptr().add(LOOP_WORD).load() != addr_of(self.tasks).address() { self.activate() }
+        if thread_ptr().add(LOOP_WORD).load() != self.at { self.activate() }
     }
 }
 
 impl TaskIo {
     @noinline
     fn activate(mut self) {
-        if self.active { panic("tasks of one `Io` handler cannot be used while another one is running") }
-        self.active = true
-        self.before = [thread_ptr().add(LOOP_WORD).load(), thread_ptr().add(CURRENT_WORD).load()]
-        self.root.home = addr_of(self.tasks).address()
-        self.root.scratch_start = if self.before[0] == 0 { [thread_ptr().add(11).load(), thread_ptr().add(12).load()] } else { fiber_at(self.before[1]).peek().scratch_start }
-        thread_ptr().add(LOOP_WORD).store(addr_of(self.tasks).address())
-        thread_ptr().add(CURRENT_WORD).store(addr_of(self.root).address())
+        if self.at != NOT_STARTED { panic("tasks of one `Io` handler cannot be used while another one is running") }
+        let at = reserve(size_of<Scheduler>())
+        self.at = at
+        let s = int_to_ptr<Scheduler>(at)
+        let before = [thread_ptr().add(LOOP_WORD).load(), thread_ptr().add(CURRENT_WORD).load()]
+        let lent = if before[0] == 0 { [thread_ptr().add(11).load(), thread_ptr().add(12).load()] } else { fiber_at(before[1]).peek().scratch_start }
+        s.store(Scheduler {
+            tasks: Loop { outer: before[0], prefers_epoll: self.manner is OnEpoll, is_virtual: self.manner is WithFakeTime }
+            root: Fiber { home: at, stack_at: 0, next: 0, previous: 0, queue: 0, phase: 0, result: 0, group_next: 0, group_previous: 0, cut: NOT_CUT, depth: 0, class: 0, finished: 0, waiter: 0, outcome: 0, memory: 0, scratch: [0, 0], scratch_start: lent, kept: [0, 0], kept_size: [0, 0], kept_class: [0, 0] }
+            before
+        })
+        thread_ptr().add(LOOP_WORD).store(addr_of(s.place().tasks).address())
+        thread_ptr().add(CURRENT_WORD).store(addr_of(s.place().root).address())
         publish()
     }
 }
 
 impl Release for TaskIo {
     fn release(mut self) {
-        if !self.active { return }
-        if active_loop().address() != addr_of(self.tasks).address() { panic("an `Io` handler ended while one that was provided later still runs its tasks") }
-        self.active = false
-        thread_ptr().add(LOOP_WORD).store(self.before[0])
-        thread_ptr().add(CURRENT_WORD).store(self.before[1])
+        if self.at == NOT_STARTED { return }
+        if active_loop().address() != self.at { panic("an `Io` handler ended while one that was provided later still runs its tasks") }
+        let s = int_to_ptr<Scheduler>(self.at)
+        thread_ptr().add(LOOP_WORD).store(s.peek().before[0])
+        thread_ptr().add(CURRENT_WORD).store(s.peek().before[1])
         publish()
-        self.tasks.release()
+        addr_of(s.place().tasks).change(|mut l| l.release())
+        unmap_memory(self.at, size_of<Scheduler>())
+        self.at = NOT_STARTED
     }
 }
 

@@ -258,6 +258,29 @@ test "schedulers of both kinds share sockets" {
     exercise_streams(10)?
 }
 
+test "a socket that an inner scheduler closed is forgotten by the outer one" {
+    provide Io = TaskIo.on_epoll()
+    provide Net = OsNet {}
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    var block = [0u8; 8]
+    let (near, far) = pair(listener)?
+    let (_, _) = Io.both(|| { Io.sleep(millis(2))?; Net.write_all(near, b"a")? }, || Net.read(far, mut block)?)?
+    {
+        provide Io = TaskIo.new()
+        provide Net = OsNet {}
+        Io.yield()?
+        Net.close(move near)
+        Net.close(move far)
+    }
+    let (left, right) = pair(listener)?
+    defer { Net.close(move left); Net.close(move right) }
+    let answer = Io.within(seconds(5), || {
+        Io.both(|| { Io.sleep(millis(2))?; Net.write_all(left, b"bc")? }, || Net.read(right, mut block)?)?.1
+    })?
+    expect answer == Some(2) && block[..2] == b"bc"
+}
+
 test "a network that is made up" {
     provide Io = TaskIo.with_fake_time()
     let net = FakeNet.new()
