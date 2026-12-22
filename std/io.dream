@@ -1,5 +1,5 @@
 use std.fmt.{Debug, Display, Fmt}
-use std.intrinsics.{int_to_ptr, slice_from_raw, slice_ptr, str_from_bytes}
+use std.intrinsics.{addr_of, int_to_ptr, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr}
 use std.rt.{exit, map_memory, write_all}
 use std.traits.{Eq, Release}
 use std.vec.Vec
@@ -24,6 +24,7 @@ pub service Err {
 }
 
 const BUFFER_SIZE: usize = 65536
+const PENDING_WORD: usize = 7
 
 pub struct OsOut {
     buffer: usize = 0
@@ -34,7 +35,10 @@ impl OsOut {
     @noinline
     fn spill(mut self, text: str) {
         self.flush()
-        if self.buffer == 0 { self.buffer = map_memory(BUFFER_SIZE) }
+        if self.buffer == 0 {
+            self.buffer = map_memory(BUFFER_SIZE)
+            thread_ptr().add(PENDING_WORD).store(addr_of(self).address())
+        }
         if text.len >= BUFFER_SIZE {
             if !write_all(1, text) { exit(1) }
             return

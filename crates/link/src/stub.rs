@@ -33,6 +33,11 @@ dream_start_begin:
     ud2
 .Lscratch_reserved:
     mov qword ptr [rbp + 8], rax
+    mov rdi, r12
+    shr rdi, 1
+    add rdi, rax
+    mov qword ptr [rbp + 48], rdi
+    mov qword ptr [rbp + 80], rbx
     lea rdi, [rax + r12 - 4096]
     mov qword ptr [rbp + 16], rdi
     mov esi, 4096
@@ -156,6 +161,17 @@ dream_start_begin:
 .Lfinish:
     mov al, 10
     stosb
+    mov r12, rdi
+    mov rax, qword ptr fs:[56]
+    test rax, rax
+    jz .Lno_pending_output
+    mov rsi, qword ptr [rax]
+    mov rdx, qword ptr [rax + 8]
+    mov edi, 1
+    mov eax, 1
+    syscall
+.Lno_pending_output:
+    mov rdi, r12
     mov rsi, rsp
     mov rdx, rdi
     sub rdx, rsi

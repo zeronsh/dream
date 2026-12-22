@@ -1,5 +1,5 @@
 use std.fmt.{Debug, Display}
-use std.intrinsics.{addr_of, atomic_add, atomic_load, entry_stack, int_to_ptr, slice_from_raw, str_bytes, str_from_bytes, slice_ptr, syscall, thread_ptr, trap}
+use std.intrinsics.{addr_of, atomic_add, atomic_load, int_to_ptr, slice_from_raw, str_bytes, str_from_bytes, slice_ptr, syscall, thread_ptr, trap}
 
 const SYS_WRITE: usize = 1
 const SYS_MMAP: usize = 9
@@ -17,6 +17,7 @@ const MAP_SHARED_ANONYMOUS: usize = 0x21
 const MADV_HUGEPAGE: usize = 14
 const HUGE_THRESHOLD: usize = 4194304
 const TEST_WORD: usize = 9
+const ENTRY_STACK_WORD: usize = 10
 
 @lang("rt.exit")
 pub fn exit(code: i32) -> never {
@@ -71,6 +72,10 @@ pub fn remap_memory(at: usize, old: usize, new: usize) -> usize {
     if moved < 0 && moved > -4096 { out_of_memory(new) }
     if new >= HUGE_THRESHOLD { syscall(SYS_MADVISE, moved as usize, new, MADV_HUGEPAGE, 0, 0, 0) }
     moved as usize
+}
+
+fn entry_stack() -> ptr<usize> {
+    int_to_ptr<usize>(thread_ptr().add(ENTRY_STACK_WORD).load())
 }
 
 pub fn c_str(at: usize) -> str {

@@ -89,7 +89,6 @@
 @intrinsic("fn_addr") pub fn fn_addr<F>(f: F) -> usize
 @intrinsic("call_addr") pub fn call_addr(address: usize, arg: usize) -> usize
 @intrinsic("stack_need") pub fn stack_need<F>(f: F) -> usize
-@intrinsic("entry_stack") pub fn entry_stack() -> ptr<usize>
 @intrinsic("trap") pub fn trap() -> never
 @intrinsic("unreachable") pub fn unreachable() -> never
 @intrinsic("likely") pub fn likely(cond: bool) -> bool

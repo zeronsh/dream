@@ -150,6 +150,26 @@ fn stray_faults_are_reported() {
 }
 
 #[test]
+fn panics_write_pending_output_first() {
+    let mut c = Case::default();
+    let text = [0x48, 0xc7, 0xc0, 0x68, 0x69, 0x0a, 0x00, 0x50, 0x48, 0x89, 0xe0];
+    let register = [0x6a, 0x03, 0x50, 0x64, 0x48, 0x89, 0x24, 0x25, 0x38, 0, 0, 0];
+    let f = c.function("main", &[&text, &register, &UD2]);
+    c.at(f).traps = vec![(23, TrapCode::Panic, Span::NONE)];
+    assert_eq!(c.run(), (101, "hi\n".into(), "panic: explicit panic\n".into()));
+}
+
+#[test]
+fn second_scratch_stack_and_entry_stack() {
+    let mut c = Case::default();
+    let load_block = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0];
+    let touch_second = [0x48, 0x8b, 0x48, 0x30, 0xc6, 0x01, 0x07];
+    let argument_count = [0x48, 0x8b, 0x40, 0x50, 0x48, 0x8b, 0x38, 0xff, 0xcf];
+    c.function("main", &[&load_block, &touch_second, &argument_count, &EXIT]);
+    assert_eq!(c.run().0, 0);
+}
+
+#[test]
 fn thread_block_and_scratch_stack() {
     let mut c = Case::default();
     let load_block = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0];
