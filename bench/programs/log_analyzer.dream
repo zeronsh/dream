@@ -1,0 +1,119 @@
+@derive(Eq, Json)
+struct Stats {
+    count: u64 = 0
+    total_ms: u64 = 0
+    max_ms: u32 = 0
+    slow: u64 = 0
+}
+
+@derive(Json)
+struct Report {
+    skipped: u64
+    all: Stats
+    paths: Vec<PathStats>
+}
+
+@derive(Json)
+struct PathStats {
+    path: str
+    stats: Stats
+}
+
+enum ParseError {
+    Truncated
+    BadNumber { text: str }
+}
+
+service Log {
+    fn warn(line: str)
+}
+
+struct Counter {
+    seen: u64 = 0
+}
+
+impl Log for Counter {
+    fn warn(mut self, line: str) {
+        if line.len > 0 { self.seen += 1 }
+    }
+}
+
+fn add(mut s: Stats, ms: u32) {
+    s.count += 1
+    s.total_ms += ms as u64
+    s.max_ms = max(s.max_ms, ms)
+    if ms >= 900 { s.slow += 1 }
+}
+
+fn parse(line: str) -> (str, u32)
+    fails ParseError
+{
+    let [_, path, ms] = line.split(' ', 3) else { fail Truncated }
+    (path, ms.to_u32() else { fail BadNumber { text: ms } })
+}
+
+fn analyze(text: str) -> Report
+    needs Log, Alloc
+{
+    var all = Stats {}
+    var paths: Map<str, Stats> = Map.new()
+    for line in text.split('\n') {
+        let (path, ms) = parse(line) catch { _ => { Log.warn(line); continue } }
+        add(mut all, ms)
+        paths.update(path, Stats {}) |mut s| { add(mut s, ms) }
+    }
+    var sorted = paths.iter().map(|(path, stats)| PathStats { path, stats }).collect()
+    sorted.sort_by(|a, b| a.path.cmp(b.path))
+    Report { skipped: 0, all, paths: move sorted }
+}
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn roll(mut self, sides: u64) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) % sides
+    }
+}
+
+fn write_log(lines: usize) -> String
+    needs Alloc
+{
+    let methods = ["GET", "POST", "PUT", "DELETE"]
+    let parts = ["users", "orders", "cart", "search", "login", "items", "static", "health"]
+    var dice = Dice { state: 7 }
+    var text = String.new()
+    for _ in 0..lines {
+        text.push_str(methods[dice.roll(4) as usize])
+        text.push_str(" /")
+        text.push_str(parts[dice.roll(8) as usize])
+        text.push_byte(b'/')
+        text.push_str(parts[dice.roll(8) as usize])
+        if dice.roll(100) == 0 { text.push_str(" broken\n") } else { text.push_str(" {dice.roll(1000)}\n") }
+    }
+    text
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let lines = if args.len > 1 { args[1].to_usize() else { 0 } } else { 1500000 }
+    let text = write_log(lines)
+    var log = Counter {}
+    var report = {
+        provide Log = CountInto { counter: mut log }
+        analyze(text)
+    }
+    report.skipped = log.seen
+    Out.println(report.to_json())
+}
+
+struct CountInto {
+    counter: mut Counter
+}
+
+impl Log for CountInto {
+    fn warn(mut self, line: str) {
+        self.counter.warn(line)
+    }
+}

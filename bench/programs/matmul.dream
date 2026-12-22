@@ -1,0 +1,32 @@
+fn filled(n: usize, seed: f64) -> Vec<f64>
+    needs Alloc
+{
+    var m: Vec<f64> = Vec.with_capacity(n * n)
+    for i in 0..n {
+        for j in 0..n { m.push(seed * (i as f64 - j as f64) * (i + j) as f64) }
+    }
+    m
+}
+
+fn multiply(a: [f64], b: [f64], mut c: [f64], n: usize) {
+    for i in 0..n {
+        for k in 0..n {
+            let x = a[i * n + k]
+            for j in 0..n { c[i * n + j] += x * b[k * n + j] }
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let n = if args.len > 1 { args[1].to_usize() else { 0 } } else { 500 }
+    let seed = 1.0 / n as f64 / n as f64
+    let a = filled(n, seed)
+    let b = filled(n, seed)
+    var c: Vec<f64> = [0.0; n * n]
+    multiply(a, b, mut c, n)
+    var trace = 0.0
+    for i in 0..n { trace += c[i * n + i] }
+    Out.println("{c[n / 2 * n + n / 2]:.9} {trace:.9}")
+}

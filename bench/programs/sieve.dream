@@ -1,0 +1,23 @@
+fn primes(limit: usize) -> usize
+    needs Alloc
+{
+    var composite: Vec<bool> = [false; limit + 1]
+    var count = 0usize
+    for i in 2..=limit {
+        if composite[i] { continue }
+        count += 1
+        var k = i * i
+        while k <= limit {
+            composite[k] = true
+            k += i
+        }
+    }
+    count
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let limit = if args.len > 1 { args[1].to_usize() else { 0 } } else { 20000000 }
+    Out.println("{primes(limit)}")
+}

@@ -1,0 +1,29 @@
+const LIMIT: f64 = 4.0
+
+fn escapes(cr: f64, ci: f64, most: u32) -> u32 {
+    var (zr, zi) = (0.0, 0.0)
+    for i in 0..most {
+        let (rr, ii) = (zr * zr, zi * zi)
+        if rr + ii > LIMIT { return i }
+        zi = 2.0 * zr * zi + ci
+        zr = rr - ii + cr
+    }
+    most
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = if args.len > 1 { args[1].to_u32() else { 0 } } else { 1200 }
+    let scale = 2.0 / n as f64
+    var (inside, total) = (0u32, 0u64)
+    for y in 0..n {
+        let ci = y as f64 * scale - 1.0
+        for x in 0..n {
+            let steps = escapes(x as f64 * scale - 1.5, ci, 100)
+            if steps == 100 { inside += 1 }
+            total += steps as u64
+        }
+    }
+    Out.println("{inside} {total}")
+}

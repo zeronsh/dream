@@ -1,0 +1,45 @@
+const SYLLABLES: [str; 16] = ["ka", "lo", "mi", "ter", "ran", "su", "vel", "o", "den", "pha", "ri", "quo", "ax", "ne", "bur", "yl"]
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn roll(mut self, sides: u64) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) % sides
+    }
+}
+
+struct Word { text: str, count: u32 }
+
+fn write_text(size: usize) -> String
+    needs Alloc
+{
+    var dice = Dice { state: 42 }
+    var text = String.with_capacity(size + 64)
+    while text.len < size {
+        let rarity = dice.roll(4) + 1
+        for _ in 0..rarity { text.push_str(SYLLABLES[dice.roll(16) as usize]) }
+        text.push_byte(if dice.roll(12) == 0 { b'\n' } else { b' ' })
+    }
+    text
+}
+
+fn count_words(text: str) -> Vec<Word>
+    needs Alloc
+{
+    var counts: Map<str, u32> = Map.new()
+    for word in text.words() { counts.update(word, 0) |mut n| { n += 1 } }
+    var words = counts.iter().map(|(text, count)| Word { text, count }).collect()
+    words.sort_by(|a, b| b.count.cmp(a.count).then(a.text.cmp(b.text)))
+    words
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let size = if args.len > 1 { args[1].to_usize() else { 0 } } else { 16000000 }
+    let text = write_text(size)
+    let words = count_words(text)
+    Out.println("{words.len} different words")
+    for Word { text, count } in words[..min(words.len, 10)] { Out.println("{count} {text}") }
+}

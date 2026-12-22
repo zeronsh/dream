@@ -84,6 +84,17 @@ impl<T: Int> RangeInclusive<T> {
             }
         }
     }
+    pub fn step_by(self, step: T) -> Iter<T>
+        requires step > T.from_int(0)
+    {
+        var i = self.start
+        while i <= self.end {
+            yield i
+            let (next, over) = i.overflowing_add(step)
+            if over { break }
+            i = next
+        }
+    }
 }
 
 impl<T: Int> Iter<T> for Range<T> {

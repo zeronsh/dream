@@ -1,0 +1,18 @@
+fn place(all: u32, columns: u32, left: u32, right: u32) -> u64 {
+    if columns == all { return 1 }
+    var free = all & ~(columns | left | right)
+    var found = 0u64
+    while free != 0 {
+        let bit = free & (0 -% free)
+        free ^= bit
+        found += place(all, columns | bit, (left | bit) <<% 1, (right | bit) >> 1)
+    }
+    found
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = if args.len > 1 { args[1].to_u32() else { 0 } } else { 13 }
+    Out.println("{place((1u32 << n) - 1, 0, 0, 0)}")
+}

@@ -1,0 +1,46 @@
+const NONE: u32 = 0xffff_ffff
+
+struct Node {
+    left: u32
+    right: u32
+}
+
+fn build(mut nodes: Vec<Node>, depth: u32) -> u32
+    needs Alloc
+{
+    var node = Node { left: NONE, right: NONE }
+    if depth > 0 {
+        node.left = build(mut nodes, depth - 1)
+        node.right = build(mut nodes, depth - 1)
+    }
+    nodes.push(node)
+    nodes.len as u32 - 1
+}
+
+fn count(nodes: [Node], at: u32) -> u32 {
+    let n = nodes[at as usize]
+    if n.left == NONE { 1 } else { 1 + count(nodes, n.left) + count(nodes, n.right) }
+}
+
+fn tree(depth: u32) -> u32 {
+    provide Alloc = Arena(64.kib)
+    var nodes: Vec<Node> = []
+    let root = build(mut nodes, depth)
+    count(nodes, root)
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let deepest = if args.len > 1 { args[1].to_u32() else { 0 } } else { 18 }
+    Out.println("stretch tree of depth {deepest + 1}: {tree(deepest + 1)}")
+    var long: Vec<Node> = []
+    let root = build(mut long, deepest)
+    for depth in (4..=deepest).step_by(2) {
+        let rounds = 1u32 << (deepest - depth + 4)
+        var total = 0u32
+        for _ in 0..rounds { total += tree(depth) }
+        Out.println("{rounds} trees of depth {depth}: {total}")
+    }
+    Out.println("long lived tree of depth {deepest}: {count(long, root)}")
+}
