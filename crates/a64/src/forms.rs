@@ -828,6 +828,7 @@ impl Table {
                     self.add(name, 0xbfc0_f400, v | 2 << 22, &[svd, bvn, dot_by_lane]);
                 } else if float {
                     self.add(name, 0xbf80_f400, v | 1 << 23, &[fvd, fvn, by]);
+                    self.add(name, 0xff80_f400, v | 0x5080_0000, &[fscalar_d, fscalar_n, by]);
                 } else if stem(name).ends_with('l') && stem(name) != "mul" {
                     self.both(name, 0xff00_f400, v, &[wvd, vn, by]);
                 } else {

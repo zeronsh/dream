@@ -2,6 +2,7 @@ mod address;
 mod compare;
 pub mod emit;
 mod expand;
+mod factors;
 mod float;
 mod int;
 mod masks;

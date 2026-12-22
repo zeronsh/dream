@@ -22,9 +22,27 @@ pub fn fcc_cond(k: Fcc) -> Cond {
 }
 
 impl Isel<'_, A64> {
+    pub fn one_lane(&self, v: Value) -> Option<(Value, u32)> {
+        if self.needed(v) || self.def_block(v) != self.cur {
+            return None;
+        }
+        match self.def(v) {
+            Some(Inst::Extract(x, k)) if k > 0 && self.ty(x).bytes() <= 16 && !self.ty(v).is_gpr() => Some((x, k as u32)),
+            Some(Inst::Splat(_, x)) if !self.ty(x).is_gpr() && self.splat_bits(v).is_none() => Some(self.one_lane(x).unwrap_or((x, 0))),
+            _ => None,
+        }
+    }
     pub fn fma(&mut self, r: Value, a: Value, b: Value, c: Value) {
         let ty = self.ty(a);
         let d = self.reg(r);
+        for (p, q) in [(a, b), (b, a)] {
+            if ty.is_vector()
+                && let Some((v, lane)) = self.one_lane(q)
+            {
+                let (x, y, z) = (self.reg(p), self.reg(v), self.reg(c));
+                return self.change(Kind::Fma, word(|e| e.by_lane(FMLA_LANE, super::vector::arr(ty), V, V, V, lane)), d, z, &[x, y]);
+            }
+        }
         let (x, y, z) = (self.reg(a), self.reg(b), self.reg(c));
         if ty.is_vector() {
             return self.change(Kind::Fma, word(|e| e.v3(FMLA, super::vector::arr(ty), V, V, V)), d, z, &[x, y]);
@@ -36,6 +54,9 @@ impl Isel<'_, A64> {
         let ty = self.ty(a);
         let double = is_double(ty);
         let d = self.reg(r);
+        if o == FMul && self.multiplied_by_lane(d, ty, a, b) {
+            return;
+        }
         let (x, y) = (self.reg(a), self.reg(b));
         let (kind, o) = match o {
             FAdd => (Kind::FAdd, FADD_S),
@@ -50,6 +71,17 @@ impl Isel<'_, A64> {
             _ => return self.copysign(ty, d, x, y),
         };
         self.put(kind, word(|e| e.fp3(o, double, V, V, V)), d, &[x, y]);
+    }
+    pub fn multiplied_by_lane(&mut self, d: VReg, ty: Type, a: Value, b: Value) -> bool {
+        for (p, q) in [(a, b), (b, a)] {
+            if let Some((v, lane)) = self.one_lane(q) {
+                let (x, y) = (self.reg(p), self.reg(v));
+                let code = if ty.is_vector() { word(|e| e.by_lane(FMUL_LANE, super::vector::arr(ty), V, V, V, lane)) } else { word(|e| e.s_by_lane(FMUL_LANE, is_double(ty), V, V, V, lane)) };
+                self.put(Kind::FMul, code, d, &[x, y]);
+                return true;
+            }
+        }
+        false
     }
     pub fn copysign(&mut self, ty: Type, d: VReg, x: VReg, y: VReg) {
         let lane: &[u8] = if is_double(ty) { &[0, 0, 0, 0, 0, 0, 0, 0x80] } else { &[0, 0, 0, 0x80] };

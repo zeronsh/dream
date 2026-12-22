@@ -400,6 +400,9 @@ pub trait Encode {
         let double = (arr.size() == 3) as u32;
         self.word(0x0f00_f400 | arr.q() | double << 29 | (field >> 5) << 16 | (field & 31) << 5 | d.enc());
     }
+    fn s_by_lane(&mut self, o: ByLane, double: bool, d: Reg, n: Reg, m: Reg, lane: u32) {
+        self.by_lane(ByLane(o.0 | 0x1000_0000, o.1), Arr::new(2 + double as u32, true), d, n, m, lane);
+    }
     fn by_lane(&mut self, o: ByLane, arr: Arr, d: Reg, n: Reg, m: Reg, lane: u32) {
         let size = arr.size();
         let (field, room) = match (o.1, size) {

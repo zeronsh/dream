@@ -4,6 +4,7 @@ use super::{*, MInst};
 use crate::mir::*;
 use dream_a64::Encode;
 use dream_a64::op::*;
+use dream_cpu::Feature;
 use dream_ir::*;
 
 const ALL: Arr = Arr::B16;
@@ -275,6 +276,15 @@ impl Isel<'_, A64> {
             }
             return self.put(Kind::VMove, word(|e| e.fp2(FMOV_S, size == 3, V, V)), d, &[x]);
         }
+        if let Some(Inst::Splat(ty, other)) = self.takes(a)
+            && ty.lanes() == 2
+            && !ty.scalar().is_gpr()
+            && self.splat_bits(a).is_none()
+        {
+            let other = self.reg(other);
+            let sides = if lane == 0 { [x, other] } else { [other, x] };
+            return self.put(Kind::VUnpack, word(|e| e.permute(ZIP1, arr(ty), V, V, V)), d, &sides);
+        }
         let from = self.reg(a);
         if self.out.class(x) == Class::Gpr {
             if let Some(Inst::Extract(v, k)) = self.takes(b)
@@ -292,15 +302,9 @@ impl Isel<'_, A64> {
         let f = self.f;
         let (from, ty) = (self.ty(a), self.ty(r));
         let size = ty.scalar_bytes();
-        let lanes = from.lanes();
+        let wanted = self.moved_bytes(ty, a, b, mask);
         let mask = &f.consts[mask];
         let n = ty.bytes();
-        let wanted: Vec<(u32, u32)> = (0..n)
-            .map(|k| {
-                let m = mask[(k / size) as usize] as u32;
-                ((m >= lanes && a != b) as u32, m % lanes * size + k % size)
-            })
-            .collect();
         let d = self.reg(r);
         for side in 0..2 {
             if wanted.iter().enumerate().all(|(k, w)| *w == (side, k as u32)) {
@@ -331,6 +335,13 @@ impl Isel<'_, A64> {
         if n == 16
             && let Some((x, y)) = self.odd_halves(a, b, mask)
         {
+            let half = 8 << lane_log2(ty);
+            if let (Some(x), Some(y)) = (self.rounded(x, half), self.rounded(y, half)) {
+                let (x, y, low) = (self.reg(x), self.reg(y), self.vec(16));
+                let shift = |full| word(|e| e.v_shr(RSHRN, Arr::new(lane_log2(ty), full), V, V, half));
+                self.put(Kind::VShiftImm, shift(false), low, &[x]);
+                return self.change(Kind::VShiftImm, shift(true), d, low, &[y]);
+            }
             let (x, y) = (self.reg(x), self.reg(y));
             return self.put(Kind::VPack, word(|e| e.permute(UZP2, arr(ty), V, V, V)), d, &[x, y]);
         }
@@ -362,6 +373,9 @@ impl Isel<'_, A64> {
                 return self.change(Kind::VShuffle, word(|e| e.ins_lane(log2, V, k, V, at >> log2)), d, x, &[y]);
             }
         }
+        if n == 16 && self.from_the_sources(d, a, b, &wanted) {
+            return;
+        }
         let table = |s: &mut Self, side: u32| {
             let mut t = vec![0xffu8; n.max(8) as usize];
             wanted.iter().zip(&mut t).filter(|(w, _)| w.0 == side).for_each(|(w, t)| *t = w.1 as u8);
@@ -378,18 +392,58 @@ impl Isel<'_, A64> {
             self.change(Kind::VShufB, word(|e| e.tbl(true, true, V, V, 1, V)), d, out, &[y, t]);
         }
     }
+    fn moved_bytes(&self, ty: Type, a: Value, b: Value, mask: ConstId) -> Vec<(u32, u32)> {
+        let (size, lanes) = (ty.scalar_bytes(), self.ty(a).lanes());
+        let mask = &self.f.consts[mask];
+        let byte = |k: u32| {
+            let m = mask[(k / size) as usize] as u32;
+            ((m >= lanes && a != b) as u32, m % lanes * size + k % size)
+        };
+        (0..ty.bytes()).map(byte).collect()
+    }
+    fn from_the_sources(&mut self, d: VReg, a: Value, b: Value, wanted: &[(u32, u32)]) -> bool {
+        const MOST: usize = 4;
+        let steps = |wanted: &[(u32, u32)]| 1 + wanted.iter().any(|w| w.0 != wanted[0].0) as usize;
+        let mut bytes: Vec<(Value, u32)> = wanted.iter().map(|w| (if w.0 == 0 { a } else { b }, w.1)).collect();
+        let mut before = steps(wanted);
+        loop {
+            let inner = bytes.iter().map(|b| b.0).find(|v| self.ty(*v).bytes() == 16 && matches!(self.takes(*v), Some(Inst::Shuffle(p, ..)) if self.ty(p).bytes() <= 16));
+            let Some(v) = inner else { break };
+            let Some(Inst::Shuffle(p, q, m)) = self.takes(v) else { unreachable!() };
+            let moved = self.moved_bytes(self.ty(v), p, q, m);
+            before += if turned(&moved, self.ty(p).bytes()).is_some() { 1 } else { steps(&moved) };
+            for b in bytes.iter_mut().filter(|b| b.0 == v) {
+                let (side, at) = moved[b.1 as usize];
+                *b = (if side == 0 { p } else { q }, at);
+            }
+        }
+        let mut sources: Vec<Value> = vec![];
+        for (v, _) in &bytes {
+            if !sources.contains(v) {
+                sources.push(*v);
+            }
+        }
+        if sources.len() >= before || sources.len() > MOST {
+            return false;
+        }
+        let mut out = VReg::NONE;
+        for (k, v) in sources.iter().enumerate() {
+            let table: Vec<u8> = bytes.iter().map(|b| if b.0 == *v { b.1 as u8 } else { 0xff }).collect();
+            let (x, t) = (self.reg(*v), self.rodata(&table));
+            let to = if k + 1 == sources.len() { d } else { self.vec(16) };
+            if k == 0 { self.put(Kind::VShufB, word(|e| e.tbl(true, false, V, V, 1, V)), to, &[x, t]) } else { self.change(Kind::VShufB, word(|e| e.tbl(true, true, V, V, 1, V)), to, out, &[x, t]) }
+            out = to;
+        }
+        true
+    }
     fn upper_half(&mut self, d: VReg, a: Value, b: Value) -> bool {
         let Some(op) = self.takes(b) else { return false };
         let narrow = lane_log2(self.ty(b));
         let (kind, code, x) = match op {
             Inst::Cast(CastOp::FpTrunc, _, x) => (Kind::FConvertNarrow, word(|e| e.v2(FCVTN, Arr::S4, V, V)), x),
             Inst::Cast(CastOp::Trunc, _, x) if self.ty(b).scalar() != Type::B1 && lane_log2(self.ty(x)) == narrow + 1 => {
-                let shifted = match self.takes(x) {
-                    Some(Inst::Bin(BinOp::LShr | BinOp::AShr, y, k)) => self.splat_bits(k).map(|k| k as u32 & 0xff).filter(|k| (1..=8 << narrow).contains(k)).map(|k| (y, k)),
-                    _ => None,
-                };
-                match shifted {
-                    Some((y, k)) => (Kind::VShiftImm, word(|e| e.v_shr(SHRN, Arr::new(narrow, true), V, V, k)), y),
+                match self.shifted_down(x, narrow) {
+                    Some((o, y, k)) => (Kind::VShiftImm, word(|e| e.v_shr(o, Arr::new(narrow, true), V, V, k)), y),
                     None => (Kind::VPack, word(|e| e.v2(XTN, Arr::new(narrow, true), V, V)), x),
                 }
             }
@@ -398,6 +452,19 @@ impl Isel<'_, A64> {
         let (low, x) = (self.reg(a), self.reg(x));
         self.change(kind, code, d, low, &[x]);
         true
+    }
+    fn shifted_down(&self, x: Value, narrow: u32) -> Option<(ShiftRight, Value, u32)> {
+        let Some(Inst::Bin(BinOp::LShr | BinOp::AShr, y, k)) = self.takes(x) else { return None };
+        let k = self.splat_bits(k)? as u32 & 0xff;
+        if !(1..=8 << narrow).contains(&k) {
+            return None;
+        }
+        Some(self.rounded(y, k).map_or((SHRN, y, k), |z| (RSHRN, z, k)))
+    }
+    fn rounded(&self, y: Value, k: u32) -> Option<Value> {
+        let Some(Inst::Bin(BinOp::Add, z, half)) = self.takes(y) else { return None };
+        let lane = u64::MAX >> (64 - self.ty(y).scalar_bits());
+        (self.splat_bits(half)? & lane == 1 << (k - 1)).then_some(z)
     }
     fn odd_halves(&self, a: Value, b: Value, mask: &[u8]) -> Option<(Value, Value)> {
         let ty = self.ty(a);
@@ -522,7 +589,43 @@ impl Isel<'_, A64> {
             _ => None,
         }
     }
+    fn long_product_with_one(&mut self, a: Value, b: Value) -> Option<(Code, Code, VReg, VReg)> {
+        for (p, q) in [(a, b), (b, a)] {
+            let Some((signed, x)) = self.widened(p) else { continue };
+            let bits = self.ty(x).scalar_bits();
+            let limit = (u64::MAX >> (64 - bits)) >> signed as u32;
+            let factor = if let Some(c) = self.splat_bits(q) {
+                let wide = 64 - 2 * bits;
+                let c = if signed { (c as i64) << wide >> wide } else { (c << wide >> wide) as i64 };
+                if c as u64 > limit && !(signed && c < 0 && !c as u64 <= limit) {
+                    continue;
+                }
+                let lane = (c as u64).to_le_bytes();
+                self.rodata(&lane[..bits as usize / 8].repeat(128 / bits as usize))
+            } else if let Some((s, y)) = self.widened(q)
+                && s == signed
+                && let Some(Inst::Shuffle(whole, _, _)) = self.def(y)
+                && let Some(Inst::Splat(..)) = self.def(whole)
+                && self.ty(whole).bytes() == 16
+            {
+                self.reg(whole)
+            } else {
+                continue;
+            };
+            let (narrow, x) = match self.high_half(x) {
+                Some(h) => (arr(self.ty(x)).full(), h),
+                None => (arr(self.ty(x)), x),
+            };
+            let (long, sum) = if signed { (SMULL_V, SMLAL) } else { (UMULL_V, UMLAL) };
+            let x = self.reg(x);
+            return Some((word(|e| e.long3(long, narrow, V, V, V)), word(|e| e.long3(sum, narrow, V, V, V)), x, factor));
+        }
+        None
+    }
     fn long_product(&mut self, a: Value, b: Value) -> Option<(Code, Code, VReg, VReg)> {
+        if let Some(found) = self.long_product_with_one(a, b) {
+            return Some(found);
+        }
         let ((s, x), (t, y)) = (self.widened(a)?, self.widened(b)?);
         if s != t {
             return None;
@@ -582,6 +685,16 @@ impl Isel<'_, A64> {
         }
         if o == Add {
             for (p, q) in [(a, b), (b, a)] {
+                if let Some(Inst::Un(UnOp::Popcnt, x)) = self.takes(q)
+                    && size > 0
+                {
+                    let (base, x) = (self.reg(p), self.reg(x));
+                    if size == 2 && self.cx.cpu.features.has(Feature::DotProd) {
+                        return self.add_bits_in_fours(d, base, x, arr.q() != 0);
+                    }
+                    let pairs = self.bits_in_pairs(x, ty, size - 1);
+                    return self.change(Kind::VSad, word(|e| e.v2(UADALP, Arr::new(size - 1, arr.q() != 0), V, V)), d, base, &[pairs]);
+                }
                 if let Some(Inst::Bin(s @ (LShr | AShr), x, k)) = self.takes(q)
                     && let Some(k) = self.splat_bits(k).map(|k| k as u32 & (bits - 1)).filter(|k| *k > 0)
                 {
@@ -597,6 +710,15 @@ impl Isel<'_, A64> {
         }
         if let Some(c) = self.splat_bits(b).filter(|_| matches!(o, Shl | LShr | AShr | Rotl | Rotr)) {
             let c = c as u32 & (bits - 1);
+            if o == Shl
+                && c < bits / 2
+                && self.single(a)
+                && let Some((signed, y)) = self.widened(a)
+            {
+                let (narrow, y) = self.high_half(y).map_or((Arr::new(size - 1, false), y), |h| (Arr::new(size - 1, true), h));
+                let y = self.reg(y);
+                return self.put(Kind::VExtend, word(|e| e.v_shl(if signed { SSHLL } else { USHLL }, narrow, V, V, c)), d, &[y]);
+            }
             let x = self.reg(a);
             let left = match o {
                 Rotl => c,
@@ -634,6 +756,9 @@ impl Isel<'_, A64> {
                     return self.v3(Kind::VLogic, BIC_V, arr, d, x, y);
                 }
             }
+        }
+        if o == FMul && self.multiplied_by_lane(d, ty, a, b) {
+            return;
         }
         let (x, y) = (self.reg(a), self.reg(b));
         if let Some((kind, o)) = same(o, size) {
@@ -753,15 +878,36 @@ impl Isel<'_, A64> {
                 }
             }
             Popcnt => {
-                let mut from = x;
-                for k in 0..=size {
-                    let to = if k == size { d } else { self.vec_like(ty) };
-                    if k == 0 { self.v2(Kind::VPopcntB, CNT, bytes, to, from) } else { self.v2(Kind::VSad, UADDLP, Arr::new(k - 1, arr.q() != 0), to, from) }
-                    from = to;
+                if size == 0 {
+                    return self.v2(Kind::VPopcntB, CNT, bytes, d, x);
                 }
+                let pairs = self.bits_in_pairs(x, ty, size - 1);
+                self.v2(Kind::VSad, UADDLP, Arr::new(size - 1, arr.q() != 0), d, pairs);
             }
             _ => unreachable!("{o} on lanes of {} bytes must be expanded", ty.scalar_bytes()),
         }
+    }
+    fn add_bits_in_fours(&mut self, d: VReg, base: VReg, x: VReg, full: bool) {
+        let bytes = if full { 16 } else { 8 };
+        let (n, one) = (self.vec(bytes as u8), self.every_byte(1, bytes));
+        self.v2(Kind::VPopcntB, CNT, Arr::new(0, full), n, x);
+        self.change(Kind::VMadd, word(|e| e.v3(UDOT, Arr::new(0, full), V, V, V)), d, base, &[n, one]);
+    }
+    fn bits_in_pairs(&mut self, x: VReg, ty: Type, size: u32) -> VReg {
+        let full = ty.bytes() == 16;
+        let mut n = self.vec_like(ty);
+        if size == 2 && self.cx.cpu.features.has(Feature::DotProd) {
+            let none = self.every_byte(0, ty.bytes());
+            self.add_bits_in_fours(n, none, x, full);
+            return n;
+        }
+        self.v2(Kind::VPopcntB, CNT, Arr::new(0, full), n, x);
+        for k in 0..size {
+            let to = self.vec_like(ty);
+            self.v2(Kind::VSad, UADDLP, Arr::new(k, full), to, n);
+            n = to;
+        }
+        n
     }
     fn move_mask(&mut self, r: Value, a: Value) {
         let ty = self.ty(a);
@@ -853,12 +999,10 @@ impl Isel<'_, A64> {
                 let ones = to.scalar() == Type::B1;
                 if s == t + 1
                     && !ones
-                    && let Some(Inst::Bin(BinOp::LShr | BinOp::AShr, x, k)) = self.takes(a)
-                    && let Some(k) = self.splat_bits(k)
-                    && (1..=8 << t).contains(&(k & 0xff))
+                    && let Some((o, x, k)) = self.shifted_down(a, t)
                 {
                     let x = self.reg(x);
-                    return self.put(Kind::VShiftImm, word(|e| e.v_shr(SHRN, Arr::new(t, false), V, V, k as u32 & 0xff)), d, &[x]);
+                    return self.put(Kind::VShiftImm, word(|e| e.v_shr(o, Arr::new(t, false), V, V, k)), d, &[x]);
                 }
                 let mut cur = self.reg(a);
                 for k in (t..s).rev() {

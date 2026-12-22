@@ -661,6 +661,12 @@ impl Bench {
                         self.is(format!("{name}{two} {}, {}, v{}.{c}[{l}]", v(d, a.wider()), v(n, a), m.enc()));
                     }
                 }
+                if size >= 2 && full {
+                    for (name, o) in ops!(FMLA_LANE FMLS_LANE FMUL_LANE FMULX_LANE) {
+                        self.a.s_by_lane(o, size == 3, d, n, m, l);
+                        self.is(format!("{name} {}, {}, v{}.{c}[{l}]", f(size, d), f(size, n), m.enc()));
+                    }
+                }
                 if size == 2 || size == 3 && full {
                     for (name, o) in ops!(FMLA_LANE FMLS_LANE FMUL_LANE FMULX_LANE) {
                         self.a.by_lane(o, a, d, n, m, l);

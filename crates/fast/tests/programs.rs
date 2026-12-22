@@ -1429,3 +1429,111 @@ fn halves_that_are_narrowed_and_widened() {
         agrees(&format!("func @main(v0: ptr) -> i64 export {{\nb0:\n{b}  store v9, v0 + 64 align 1\n  v90 = iconst.i64 0\n  ret v90\n}}\n"));
     }
 }
+
+#[test]
+fn products_with_one_lane_and_pairs_of_scalars() {
+    for (of, vector, bytes, lanes) in [("f32", "f32x4", 4, 4), ("f64", "f64x2", 8, 2), ("f32", "f32x2", 4, 2)] {
+        let start = format!("  v1 = load.{vector} v0 + 0 align 1\n  v2 = load.{vector} v0 + 16 align 1\n  v3 = load.{of} v0 + 32 align 1\n  v4 = load.{of} v0 + 40 align 1\n");
+        let mut bodies = vec![];
+        for lane in 0..lanes {
+            bodies.push(format!("  v5 = extract v1, {lane}\n  v6 = fmul v3, v5\n  v7 = fmul v5, v4\n  v8 = splat.{vector} v5\n  v10 = fmul v2, v8\n  v11 = insert v10, v6, 0\n  v9 = insert v11, v7, 1\n"));
+            bodies.push(format!("  v5 = extract v1, {lane}\n  v8 = splat.{vector} v5\n  v10 = fma v2, v8, v1\n  v9 = fma v8, v10, v2\n"));
+            bodies.push(format!("  v5 = extract v1, {lane}\n  v6 = fmul v5, v5\n  v7 = fsub v5, v6\n  v9 = splat.{vector} v7\n"));
+        }
+        for (first, second) in [(0, 1), (1, 0)] {
+            bodies.push(format!("  v5 = splat.{vector} v3\n  v6 = insert v5, v4, {first}\n  v7 = splat.{vector} v4\n  v8 = insert v7, v3, {second}\n  v9 = fsub v6, v8\n"));
+            bodies.push(format!("  v5 = splat.{vector} v3\n  v6 = insert v5, v4, {first}\n  v9 = fmul v6, v5\n"));
+        }
+        bodies.push(format!("  v5 = splat.{vector} v3\n  v6 = fmul v5, v1\n  v7 = splat.{vector} v4\n  v8 = fmul v7, v5\n  v9 = fadd v6, v8\n"));
+        for b in bodies {
+            for at in [0, bytes] {
+                let float = |k: u32| if of == "f64" { (1.25 - k as f64 * 0.7).to_bits() as i64 } else { (1.25 - k as f32 * 0.7).to_bits() as i32 as i64 };
+                let fill: String = (0..48 / bytes).map(|k| format!("  v{} = iconst.i{} {}\n  store v{}, v0 + {} align 1\n", 100 + k, bytes * 8, float(k + at), 100 + k, k * bytes)).collect();
+                agrees(&format!("func @main(v0: ptr) -> i64 export {{\nb0:\n{fill}{start}{b}  store v9, v0 + 64 align 1\n  v90 = iconst.i64 0\n  ret v90\n}}\n"));
+            }
+        }
+    }
+}
+
+#[test]
+fn sums_of_counted_bits() {
+    for (vector, more) in [("i64x2", ""), ("i32x4", ""), ("i16x8", ""), ("i8x16", ""), ("i32x2", ""), ("i16x4", ""), ("i64x2", "  v5 = popcnt v6\n")] {
+        for (first, second) in [("v4", "v3"), ("v3", "v4")] {
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{vector} v0 + 0 align 1\n  v2 = load.{vector} v0 + 16 align 1\n  v6 = xor v1, v2\n  v3 = popcnt v6\n  v4 = sub v2, v1\n  v7 = add {first}, {second}\n{more}  store v7, v0 + 64 align 1\n  v8 = popcnt v7\n  store v8, v0 + 80 align 1\n  v90 = iconst.i64 0\n  ret v90\n}}\n"
+            ));
+        }
+    }
+}
+
+#[test]
+fn products_of_widened_lanes_with_one_factor() {
+    let mask = |lanes: &mut dyn Iterator<Item = u32>| format!("x{}", lanes.map(|k| format!("{k:02x}")).collect::<Vec<_>>().into_iter().rev().collect::<String>());
+    for (wide, lane, narrow, whole, bits, lanes) in [("i16x8", "i16", "i8x8", "i8x16", 8, 8), ("i32x4", "i32", "i16x4", "i16x8", 16, 4), ("i64x2", "i64", "i32x2", "i32x4", 32, 2)] {
+        let one = 1i64 << bits;
+        let (low, high) = (mask(&mut (0..lanes)), mask(&mut (lanes..2 * lanes)));
+        let limits = [3, 5, one / 2 - 1, one / 2, one - 1, one, one + 7, -1, -7, -one / 2, -one / 2 - 1, -one];
+        for how in ["zext", "sext"] {
+            let start = format!(
+                "  v1 = load.{whole} v0 + 0 align 1\n  v2 = load.{wide} v0 + 16 align 1\n  v3 = shuffle v1, v1, {low}\n  v4 = shuffle v1, v1, {high}\n  v5 = {how}.{wide} v3\n  v6 = {how}.{wide} v4\n"
+            );
+            let end = "  v20 = mul v5, v11\n  v21 = mul v12, v6\n  v22 = add v2, v20\n  v23 = sub v21, v2\n  store v22, v0 + 64 align 1\n  store v23, v0 + 80 align 1\n  jump b2\nb2:\n  v90 = iconst.i64 0\n  ret v90\n";
+            for k in limits.iter().filter(|k| bits < 32 || **k < i64::MAX) {
+                agrees(&format!("func @main(v0: ptr) -> i64 export {{\nb0:\n{start}  v10 = iconst.{lane} {k}\n  v11 = splat.{wide} v10\n  v12 = splat.{wide} v10\n  jump b1\nb1:\n{end}}}\n"));
+            }
+            for scalar in [
+                format!("  v8 = load.i{bits} v0 + 40 align 1\n  v10 = zext.{lane} v8\n"),
+                format!("  v8 = load.i{bits} v0 + 40 align 1\n  v9 = zext.{lane} v8\n  v7 = iconst.{lane} {}\n  v10 = sub v7, v9\n", one - 1),
+                format!("  v8 = load.{lane} v0 + 40 align 1\n  v7 = iconst.{lane} {}\n  v10 = and v8, v7\n", one / 2 - 1),
+                format!("  v10 = load.{lane} v0 + 40 align 1\n"),
+            ] {
+                agrees(&format!("func @main(v0: ptr) -> i64 export {{\nb0:\n{scalar}  v11 = splat.{wide} v10\n  v12 = splat.{wide} v10\n  jump b1\nb1:\n{start}{end}}}\n"));
+            }
+        }
+        for how in ["zext", "sext"] {
+            for shift in [1, bits - 1, bits, 2 * bits - 1] {
+                agrees(&format!(
+                    "func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{whole} v0 + 0 align 1\n  v3 = shuffle v1, v1, {low}\n  v4 = shuffle v1, v1, {high}\n  v5 = {how}.{wide} v3\n  v6 = {how}.{wide} v4\n  v7 = iconst.{lane} {shift}\n  v8 = splat.{wide} v7\n  v9 = shl v5, v8\n  v10 = shl v6, v8\n  store v9, v0 + 64 align 1\n  store v10, v0 + 80 align 1\n  v90 = iconst.i64 0\n  ret v90\n}}\n"
+                ));
+            }
+        }
+        for by in ["lshr", "ashr"] {
+            for shift in [1, 2, bits - 1, bits] {
+                for off in [0, 1] {
+                    let join = mask(&mut (0..2 * lanes));
+                    let even = mask(&mut (0..2 * lanes).map(|k| 2 * k));
+                    let start = format!(
+                        "  v1 = load.{wide} v0 + 0 align 1\n  v2 = load.{wide} v0 + 16 align 1\n  v3 = iconst.{lane} {shift}\n  v4 = splat.{wide} v3\n  v5 = iconst.{lane} {}\n  v6 = splat.{wide} v5\n  v7 = add v1, v6\n  v8 = add v6, v2\n  v9 = {by} v7, v4\n  v10 = {by} v8, v4\n",
+                        (1i64 << (shift - 1)) + off
+                    );
+                    let cut = format!("  v11 = trunc.{narrow} v9\n  v12 = trunc.{narrow} v10\n  v13 = shuffle v11, v12, {join}\n  store v13, v0 + 64 align 1\n");
+                    let odd = format!("  v11 = bitcast.{whole} v9\n  v12 = bitcast.{whole} v10\n  v13 = shuffle v11, v12, {even}\n  store v13, v0 + 64 align 1\n");
+                    for end in [cut, odd] {
+                        agrees(&format!("func @main(v0: ptr) -> i64 export {{\nb0:\n{start}{end}  v90 = iconst.i64 0\n  ret v90\n}}\n"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shuffles_of_shuffles() {
+    let mut r = dream_interp::rng::Rng::new(77);
+    let mut hex = |n: usize| -> String { (0..n).map(|_| format!("{:02x}", r.below(2 * n))).collect() };
+    for (vector, lanes) in [("i8x16", 16), ("i16x8", 8), ("i32x4", 4), ("f32x4", 4), ("i64x2", 2)] {
+        for shape in 0..60 {
+            let (p, q, s, t) = (hex(lanes), hex(lanes), hex(lanes), hex(lanes));
+            let (from, last) = match shape % 4 {
+                0 => ("v4, v3", "v5"),
+                1 => ("v1, v4", "v5"),
+                2 => ("v4, v4", "v5"),
+                _ => ("v4, v6", "v5"),
+            };
+            let used = if shape % 7 == 6 { "  store v4, v0 + 80 align 1\n" } else { "" };
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{vector} v0 + 0 align 1\n  v2 = load.{vector} v0 + 16 align 1\n  v3 = load.{vector} v0 + 32 align 1\n  v4 = shuffle v1, v2, x{p}\n  v6 = shuffle v3, v2, x{q}\n  v5 = shuffle {from}, x{s}\n  v7 = shuffle {last}, v3, x{t}\n  store v7, v0 + 64 align 1\n{used}  v90 = iconst.i64 0\n  ret v90\n}}\n"
+            ));
+        }
+    }
+}
