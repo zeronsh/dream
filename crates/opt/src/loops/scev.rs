@@ -155,7 +155,7 @@ pub struct Fact {
     pub b: Value,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Trip {
     pub num: Poly,
     pub den: u64,

@@ -48,7 +48,7 @@ pub fn supported(f: &Function, op: &Inst) -> bool {
                 return matches!(o, BinOp::And | BinOp::Or | BinOp::Xor);
             }
             match o {
-                BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem => false,
+                BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem => super::divide::supported(f, *op),
                 BinOp::SAddSat | BinOp::SSubSat | BinOp::UAddSat | BinOp::USubSat => t.scalar_bytes() <= 2,
                 BinOp::SMulHi | BinOp::UMulHi => t == Type::I16,
                 _ => true,
@@ -59,7 +59,7 @@ pub fn supported(f: &Function, op: &Inst) -> bool {
             if ty(a) == Type::B1 {
                 return o == UnOp::Not;
             }
-            !matches!(o, UnOp::Clz | UnOp::Ctz | UnOp::MoveMask | UnOp::Bitrev | UnOp::Bswap)
+            o != UnOp::MoveMask
         }
         Inst::Cmp(cc, a, _) => (ty(a).is_int() && ty(a) != Type::B1) || ty(a) == Type::B1 && matches!(cc, Cc::Eq | Cc::Ne),
         Inst::Fcmp(..) | Inst::Select(..) | Inst::Fma(..) => true,
@@ -68,7 +68,8 @@ pub fn supported(f: &Function, op: &Inst) -> bool {
             match o {
                 CastOp::Zext | CastOp::Sext => !to.is_ptr(),
                 CastOp::Trunc => true,
-                CastOp::SiToFp => from == Type::I32,
+                CastOp::SiToFp | CastOp::UiToFp => from != Type::B1 && from.scalar_bits() <= 32,
+                CastOp::FpToSi => to == Type::I32,
                 CastOp::FpExt | CastOp::FpTrunc => true,
                 CastOp::Bitcast => true,
                 _ => false,
@@ -109,6 +110,10 @@ fn vector_op(f: &Function, op: &Inst, ty: Type, vf: u32) -> Res {
                 BinOp::FAdd | BinOp::FSub | BinOp::FMul | BinOp::FMin | BinOp::FMax => fp(1.0),
                 BinOp::FDiv => fp(if sb == 8 { 10.0 } else { 7.0 }),
                 BinOp::FCopysign => alu(3.0),
+                BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem => {
+                    r.add(if sb == 4 { fp(2.0) } else { alu(1.0) }, n);
+                    alu(6.0)
+                }
                 _ => alu(1.0),
             };
             r.add(c, n);
@@ -119,6 +124,9 @@ fn vector_op(f: &Function, op: &Inst, ty: Type, vf: u32) -> Res {
                 UnOp::FSqrt => fp(if sb == 8 { 9.0 } else { 6.0 }),
                 UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound => fp(1.0),
                 UnOp::Popcnt => alu(8.0),
+                UnOp::Bitrev => alu(7.0),
+                UnOp::Ctz => alu(10.0),
+                UnOp::Clz => alu(17.0),
                 UnOp::Abs if sb == 8 => alu(3.0),
                 _ => alu(1.0),
             };
@@ -205,7 +213,7 @@ pub fn epilogue(f: &Function, p: &Plan) -> Option<u32> {
     (simple && vf >= 4 && p.vf >= 2 * vf && left >= vf as u64).then_some(vf)
 }
 
-pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<u32> {
+pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32)> {
     let f = pl.function();
     let mut scalar = Res::default();
     let mut branches = 0.0;
@@ -254,7 +262,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<u32> {
         }
         return None;
     }
-    Some(vf)
+    Some((per, vf))
 }
 
 fn vector_cost(f: &Function, p: &Plan, vf: u32) -> Res {

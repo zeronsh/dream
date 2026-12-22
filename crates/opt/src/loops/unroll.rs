@@ -116,13 +116,17 @@ pub fn follow(f: &mut Function, b: Block, taken: impl Fn(Block) -> bool) {
 }
 
 pub fn full(f: &mut Function) -> bool {
+    full_where(f, |_| true)
+}
+
+pub fn full_where(f: &mut Function, wanted: impl Fn(Block) -> bool) -> bool {
     let n = Nest::compute(f);
     let mut work: Vec<(LoopId, Block, usize)> = vec![];
     {
         let mut s = Scev::new(f, &n);
         for l in n.loops.loops.ids() {
             let Some(shape) = n.shape[l].clone() else { continue };
-            if !shape.innermost {
+            if !shape.innermost || !wanted(shape.header) {
                 continue;
             }
             let insts = || n.loops.loops[l].blocks.iter().flat_map(|b| &f.blocks[*b].insts);

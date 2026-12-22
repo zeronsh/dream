@@ -13,8 +13,8 @@ struct Phi {
     next: Value,
 }
 
-struct Gen<'a> {
-    f: &'a mut Function,
+pub(super) struct Gen<'a> {
+    pub(super) f: &'a mut Function,
     n: &'a Nest,
     p: &'a Plan,
     pre: Vec<InstId>,
@@ -64,7 +64,7 @@ pub fn identity(op: RedOp, ty: Type) -> i64 {
 }
 
 impl Gen<'_> {
-    fn ins(&mut self, op: Inst) -> Value {
+    pub(super) fn ins(&mut self, op: Inst) -> Value {
         let tys = self.f.result_types(&op).expect("not a call");
         let i = self.f.make_inst(op, tys.as_slice(), self.span);
         if self.in_pre { self.pre.push(i) } else { self.body.push(i) }
@@ -103,7 +103,7 @@ impl Gen<'_> {
         let ty = self.f.ty(v).vec(lanes);
         self.hoisted(|g| g.ins(Inst::Splat(ty, v)))
     }
-    fn splat_const(&mut self, ty: Type, lanes: u32, c: i64) -> Value {
+    pub(super) fn splat_const(&mut self, ty: Type, lanes: u32, c: i64) -> Value {
         let s = ty.scalar_bytes() as usize;
         let bytes: Vec<u8> = (0..lanes).flat_map(|_| c.to_le_bytes()[..s].to_vec()).collect();
         self.hoisted(|g| g.emit(|e| e.vconst(ty.vec(lanes), bytes)))
@@ -660,6 +660,10 @@ impl Gen<'_> {
         let (_, lanes) = self.split(ty.scalar_bytes());
         match op {
             Inst::Load(..) => self.load_vec(i),
+            Inst::Bin(o @ (BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem), a, b) => {
+                let d = self.f.as_iconst(b).expect("only constant divisors have a vector form");
+                self.lanewise(&[a], |g, x| super::divide::by_constant(g, o, x[0], d))
+            }
             Inst::Bin(o, a, b) => self.lanewise(&[a, b], |g, x| g.ins(Inst::Bin(o, x[0], x[1]))),
             Inst::Ck(o, a, b) => {
                 let r = self.lanewise(&[a, b], |g, x| g.ins(Inst::Bin(o.wrapping(), x[0], x[1])));

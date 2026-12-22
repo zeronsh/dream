@@ -12,6 +12,7 @@ pub const TRIP_CLAMP: u64 = 1 << 31;
 pub const WIDE_BITS: u32 = 32;
 const EXTENT_CLAMP: u64 = 1 << 40;
 const MAX_STRIDE: i64 = 1 << 20;
+const MAX_LIMITS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CountSrc {
@@ -115,6 +116,7 @@ pub struct Plan {
     pub polys: FxHashMap<Value, (Poly, Poly)>,
     pub live_out: Vec<(usize, LiveOut)>,
     pub resumed: Option<(usize, Cc, Value)>,
+    pub cycles: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -239,7 +241,9 @@ impl<'a> Planner<'a, '_> {
             same_mask: FxHashMap::default(),
             need: FxHashSet::default(),
             polys: FxHashMap::default(),
-            live_out: vec![], resumed: None,
+            live_out: vec![],
+            resumed: None,
+            cycles: 0.0,
         };
         for &(b, e) in &shape.exits {
             if b == counted {
@@ -267,7 +271,7 @@ impl<'a> Planner<'a, '_> {
             }
         }
         p.resumed = self.s.resumption(self.l);
-        p.vf = cost::choose(self, &p, max_vf.min(self.max_vf))?;
+        (p.cycles, p.vf) = cost::choose(self, &p, max_vf.min(self.max_vf))?;
         Some(p)
     }
 
@@ -778,7 +782,13 @@ impl<'a> Planner<'a, '_> {
                 }
             }
         }
-        if p.limits.len() > 6 {
+        let mut seen: Vec<Trip> = vec![];
+        p.limits.retain(|t| {
+            let fresh = !seen.contains(t);
+            seen.push(*t);
+            fresh
+        });
+        if p.limits.len() > MAX_LIMITS {
             no!("too many bounds");
         }
         let short = p.clamp.is_some() || trip.known.is_some_and(|k| k <= TRIP_CLAMP) || p.mem.values().any(|m| m.shape != Shape::Uniform);

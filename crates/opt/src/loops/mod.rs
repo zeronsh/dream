@@ -32,6 +32,7 @@ pub fn main(f: &mut Function, m: &Module) -> bool {
     c |= bounds::hoist(f);
     c |= forms::run(f, m);
     c |= unswitch::run(f);
+    c |= crate::vec::open_nests(f, m);
     let v = crate::vec::run(f, m);
     let mut done: FxHashSet<Block> = v.remainders.into_iter().chain(v.vector_headers).collect();
     c |= !done.is_empty();

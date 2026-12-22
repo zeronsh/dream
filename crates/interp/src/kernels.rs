@@ -249,6 +249,11 @@ impl Kernel<'_> {
         if !outer.is_empty() && self.r.chance(35) {
             return self.r.pick(&outer);
         }
+        let floats: Vec<Value> = self.vals.iter().filter(|x| x.0.is_float()).map(|x| x.1).collect();
+        if ty == Type::I32 && !floats.is_empty() && self.r.chance(30) {
+            let x = self.r.pick(&floats);
+            return self.b.cast(CastOp::FpToSi, ty, x);
+        }
         let others: Vec<(Type, Value)> = self.vals.iter().copied().filter(|x| x.0 != ty && x.0.is_int() == ty.is_int() && x.0 != Type::B1).collect();
         if !others.is_empty() && ty != Type::B1 && self.r.chance(70) {
             let (from, v) = self.r.pick(&others);
@@ -261,8 +266,10 @@ impl Kernel<'_> {
             return self.b.cast(op, ty, v);
         }
         if ty.is_float() && self.r.chance(30) {
-            let x = self.val(Type::I32);
-            return self.b.cast(CastOp::SiToFp, ty, x);
+            let from = self.r.pick(&[Type::I32, Type::I32, Type::I16, Type::I8]);
+            let x = self.val(from);
+            let op = self.r.pick(&[CastOp::SiToFp, CastOp::SiToFp, CastOp::UiToFp]);
+            return self.b.cast(op, ty, x);
         }
         self.constant(ty)
     }
@@ -372,7 +379,17 @@ impl Kernel<'_> {
                 }
             }
         } else {
-            match self.r.below(12) {
+            match self.r.below(14) {
+                12 => {
+                    let d = if self.r.chance(50) { self.r.pick(&[2i64, 3, 7, 10, 25, 60, 64, 100, 125, -3, -8]) } else { self.r.below(1 << (ty.scalar_bits() - 1).min(31)) as i64 | 2 };
+                    let d = self.b.iconst(ty, d);
+                    let op = self.r.pick(&[BinOp::UDiv, BinOp::SDiv, BinOp::URem, BinOp::SRem]);
+                    self.b.bin(op, x, d)
+                }
+                13 => {
+                    let op = self.r.pick(&[UnOp::Clz, UnOp::Ctz, UnOp::Bitrev, UnOp::Bswap]);
+                    self.b.un(op, x)
+                }
                 0 => {
                     let c = self.r.below(ty.scalar_bits() as usize) as i64;
                     let c = self.b.iconst(ty, c);
