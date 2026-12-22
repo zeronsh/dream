@@ -125,6 +125,7 @@ pub struct Checker<'a> {
     pub b: &'a Body,
     pub def: DefId,
     pub sig: Option<&'a FnSig>,
+    pub copied: Vec<Ty>,
     pub flow: Option<&'a Flow>,
     pub checks_contract: bool,
     pub s: &'a mut Shared,
@@ -179,6 +180,13 @@ fn is_closure(b: &Body, local: u32) -> bool {
     b.locals.raw.get(local as usize).is_some_and(|l| matches!(l.ty.kind(), TyKind::Closure(..)))
 }
 
+fn numbers_for_copied(p: &Program, g: &Generics) -> Vec<Ty> {
+    let param = |(i, q): (usize, &GenericParam)| {
+        let t = Ty::param(i as u32, q.name);
+        if q.kind == GenericKind::Type && dream_sema::resolve::is_copy_in(p, &g.bounds, t) { Ty::U8 } else { t }
+    };
+    g.params.iter().enumerate().map(param).collect()
+}
 impl<'a> Checker<'a> {
     pub fn new(p: &'a Program, flows: &'a Flows<'a>, s: &'a mut Shared, def: DefId, b: &'a Body) -> Self {
         let n = b.locals.len();
@@ -187,12 +195,14 @@ impl<'a> Checker<'a> {
         s.tokens.clear(n);
         let sig = p.fns.get(&def);
         let flow = sig.map(|_| flows.of(p, &mut s.props, def));
+        let copied = sig.map_or(vec![], |s| numbers_for_copied(p, &s.generics));
         Checker {
             p,
             flows,
             b,
             def,
             sig,
+            copied,
             flow,
             checks_contract: Flows::contract(p, def).0 != def,
             s,

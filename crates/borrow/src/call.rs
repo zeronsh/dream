@@ -543,6 +543,7 @@ impl<'a> Checker<'a> {
     }
     fn only_reads(&mut self, op: &Operand, slot: usize) -> bool {
         if let Some(item) = self.item_of(op.ty) {
+            let item = item.subst(&self.copied);
             return self.props(item) & (props::O | props::SHARED_OWNERS) == 0;
         }
         let k = self.props(op.ty);
