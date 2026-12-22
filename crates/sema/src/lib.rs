@@ -8,6 +8,8 @@ pub mod resolve;
 #[cfg(test)]
 mod tests;
 mod types;
+#[cfg(test)]
+mod verify;
 
 use cx::Cx;
 use dream_ast::Ast;
