@@ -1,5 +1,6 @@
 use crate::pm::{Body, Change, ModCx, Pass};
-use dream_base::{BitSet, List};
+use dream_base::BitSet;
+use dream_ir::cfg::Cfg;
 use dream_ir::*;
 
 pub const DCE: Pass = Pass { name: "dce", run: |b| sweep(b) };
@@ -23,107 +24,151 @@ pub fn removable_call(cx: &ModCx, op: &Inst) -> bool {
 
 pub fn sweep(b: &mut Body) -> Change {
     let cfg = b.cfg();
-    eliminate(&mut b.f, b.cx, &cfg.rpo)
+    eliminate(&mut b.f, b.cx, &cfg)
 }
 
-fn eliminate(f: &mut Function, cx: &ModCx, rpo: &[Block]) -> Change {
-    let mut live = BitSet::new(f.values.len());
-    let mut keep = BitSet::new(f.insts.len());
-    let mut work: Vec<Value> = vec![];
-    let mark = |v: Value, live: &mut BitSet, work: &mut Vec<Value>| {
-        if live.insert(v.0 as usize) {
-            work.push(v);
+struct Marks {
+    live: BitSet,
+    keep: BitSet,
+    work: Vec<Value>,
+}
+impl Marks {
+    #[inline]
+    fn mark(&mut self, v: Value) {
+        self.live.insert(v.0 as usize);
+    }
+    #[inline]
+    fn revive(&mut self, v: Value) {
+        if self.live.insert(v.0 as usize) {
+            self.work.push(v);
         }
-    };
-    let mut start = vec![0u32; f.blocks.len() + 1];
-    for &b in rpo {
-        f.successors(b, |t| start[t.block.0 as usize + 1] += 1);
     }
-    for i in 0..f.blocks.len() {
-        start[i + 1] += start[i];
+    #[inline]
+    fn is_live(&self, v: Value) -> bool {
+        self.live.contains(v.0 as usize)
     }
-    let mut incoming = vec![List::EMPTY; start[f.blocks.len()] as usize];
-    let mut fill = start.clone();
+}
+
+fn given_results(f: &Function, rpo: &[Block]) -> Vec<u32> {
+    let mut lead = vec![];
     for &b in rpo {
-        f.successors(b, |t| {
-            let k = &mut fill[t.block.0 as usize];
-            incoming[*k as usize] = t.args;
-            *k += 1;
-        });
-        for &i in &f.blocks[b].insts {
-            let op = &f.insts[i].op;
-            if op.has_effect() && !removable_call(cx, op) {
-                keep.insert(i.0 as usize);
-                f.operands(op, |v| mark(v, &mut live, &mut work));
+        if let Term::Invoke { ok, err, .. } = f.blocks[b].term {
+            lead.resize(f.blocks.len(), 0u32);
+            for t in [ok, err] {
+                let n = (f.blocks[t.block].params.len() - t.args.len()) as u32;
+                let l = &mut lead[t.block.0 as usize];
+                *l = n.max(*l);
             }
         }
+    }
+    lead
+}
+
+fn eliminate(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> Change {
+    let rpo = &cfg.rpo[..];
+    let mut m = Marks { live: BitSet::new(f.values.len()), keep: BitSet::new(f.insts.len()), work: vec![] };
+    let mut back: Vec<Target> = vec![];
+    let mut doomed = 0;
+    let given = given_results(f, rpo);
+    let lead = |b: Block| given.get(b.0 as usize).map_or(0, |l| *l as usize);
+    for &b in rpo.iter().rev() {
+        let here = cfg.order[b];
+        f.successors(b, |t| {
+            if t.args.is_empty() {
+                return;
+            }
+            let params = &f.blocks[t.block].params;
+            let (off, lead) = (params.len() - t.args.len(), lead(t.block));
+            if cfg.order[t.block] <= here {
+                back.push(t);
+            }
+            for (k, &v) in f.vals[t.args].iter().enumerate() {
+                if k + off < lead || m.is_live(params[k + off]) {
+                    m.mark(v);
+                }
+            }
+        });
         match f.blocks[b].term {
             Term::Jump(_) => {}
-            Term::Br { cond, .. } => mark(cond, &mut live, &mut work),
-            Term::Switch { val, .. } => mark(val, &mut live, &mut work),
+            Term::Br { cond, .. } => m.mark(cond),
+            Term::Switch { val, .. } => m.mark(val),
             Term::Invoke { callee, args, .. } => {
                 if let Callee::Indirect(v, _) = callee {
-                    mark(v, &mut live, &mut work);
+                    m.mark(v);
                 }
-                f.vals[args].iter().for_each(|v| mark(*v, &mut live, &mut work));
+                f.vals[args].iter().for_each(|v| m.mark(*v));
             }
-            ref t => f.term_operands(t, |v| mark(v, &mut live, &mut work)),
+            ref t => f.term_operands(t, |v| m.mark(v)),
+        }
+        for &i in f.blocks[b].insts.iter().rev() {
+            let node = &f.insts[i];
+            let wanted = node.count > 0 && (m.is_live(node.first) || node.count > 1 && node.results().any(|r| m.is_live(r)));
+            if wanted || node.op.has_effect() && !removable_call(cx, &node.op) {
+                m.keep.insert(i.0 as usize);
+                f.operands(&node.op, |v| m.mark(v));
+            } else {
+                doomed += 1;
+            }
         }
     }
-    let edges = |b: Block| start[b.0 as usize] as usize..start[b.0 as usize + 1] as usize;
-    let lead = |f: &Function, b: Block| {
-        let n = f.blocks[b].params.len();
-        incoming[edges(b)].iter().map(|l| n - l.len()).max().unwrap_or(n)
+    let revive_edge = |m: &mut Marks, t: Target, k: usize| {
+        if let Some(j) = (k + t.args.len()).checked_sub(f.blocks[t.block].params.len()) {
+            m.revive(f.vals[t.args][j]);
+        }
     };
-    for &b in rpo {
-        let lead = lead(f, b);
-        if lead > 0 {
-            for l in &incoming[edges(b)] {
-                let off = f.blocks[b].params.len() - l.len();
-                f.vals[*l][..lead - off].iter().for_each(|v| mark(*v, &mut live, &mut work));
+    for t in back {
+        for (k, p) in f.blocks[t.block].params.iter().enumerate() {
+            if m.is_live(*p) {
+                revive_edge(&mut m, t, k);
             }
         }
     }
-    while let Some(v) = work.pop() {
+    while let Some(v) = m.work.pop() {
         match f.values[v].def {
             Def::Inst(i, _) => {
-                if keep.insert(i.0 as usize) {
-                    f.operands(&f.insts[i].op, |v| mark(v, &mut live, &mut work));
+                if m.keep.insert(i.0 as usize) {
+                    doomed -= 1;
+                    f.operands(&f.insts[i].op, |v| m.revive(v));
                 }
             }
             Def::Param(b, k) => {
-                let n = f.blocks[b].params.len();
-                for l in &incoming[edges(b)] {
-                    if let Some(j) = (k as usize + l.len()).checked_sub(n) {
-                        mark(f.vals[*l][j], &mut live, &mut work);
+                let mut last = Block::NONE;
+                for &p in &cfg.preds[b] {
+                    if p != last {
+                        f.successors(p, |t| {
+                            if t.block == b {
+                                revive_edge(&mut m, t, k as usize);
+                            }
+                        });
                     }
+                    last = p;
                 }
             }
         }
     }
     let mut change = Change::None;
-    let Function { blocks, insts, .. } = &mut *f;
-    for &b in rpo {
-        blocks[b].insts.retain(|i| {
-            let kept = keep.contains(i.0 as usize);
-            if !kept {
-                change = change.max(if crate::simplify::is_leaf(&insts[*i].op) { Change::Marks } else { Change::Insts });
-            }
-            kept
-        });
+    if doomed > 0 {
+        let Function { blocks, insts, .. } = &mut *f;
+        for &b in rpo {
+            blocks[b].insts.retain(|i| {
+                let kept = m.keep.contains(i.0 as usize);
+                if !kept {
+                    change = change.max(if crate::simplify::is_leaf(&insts[*i].op) { Change::Marks } else { Change::Insts });
+                }
+                kept
+            });
+        }
     }
-    let mut trimmed: Vec<Option<Vec<bool>>> = vec![None; f.blocks.len()];
-    let mut any = false;
+    let mut trimmed: Vec<Option<Vec<bool>>> = vec![];
     for &b in &rpo[1..] {
-        if f.blocks[b].params.iter().all(|p| live.contains(p.0 as usize)) {
+        if f.blocks[b].params.iter().all(|p| m.is_live(*p)) {
             continue;
         }
-        let lead = lead(f, b);
-        let kept: Vec<bool> = f.blocks[b].params.iter().enumerate().map(|(k, p)| k < lead || live.contains(p.0 as usize)).collect();
+        let lead = lead(b);
+        let kept: Vec<bool> = f.blocks[b].params.iter().enumerate().map(|(k, p)| k < lead || m.is_live(*p)).collect();
         if kept.iter().all(|k| *k) {
             continue;
         }
-        any = true;
         let mut at = 0;
         f.blocks[b].params.retain(|_| {
             at += 1;
@@ -132,26 +177,28 @@ fn eliminate(f: &mut Function, cx: &ModCx, rpo: &[Block]) -> Change {
         for (k, p) in f.blocks[b].params.iter().enumerate() {
             f.values[*p].def = Def::Param(b, k as u32);
         }
+        trimmed.resize(f.blocks.len(), None);
         trimmed[b.0 as usize] = Some(kept);
     }
-    if any {
-        let mut vals = std::mem::take(&mut f.vals);
-        for &p in rpo {
-            f.map_targets(p, |t| {
-                let Some(kept) = &trimmed[t.block.0 as usize] else { return t };
-                let off = kept.len() - t.args.len();
-                let list = &mut vals[t.args];
-                let mut at = 0;
-                for j in 0..list.len() {
-                    if kept[off + j] {
-                        list[at] = list[j];
-                        at += 1;
-                    }
-                }
-                Target { block: t.block, args: t.args.sub(0, at) }
-            });
-        }
-        f.vals = vals;
+    if trimmed.is_empty() {
+        return change;
     }
-    if any { Change::Insts } else { change }
+    let mut vals = std::mem::take(&mut f.vals);
+    for &p in rpo {
+        f.map_targets(p, |t| {
+            let Some(kept) = &trimmed[t.block.0 as usize] else { return t };
+            let off = kept.len() - t.args.len();
+            let list = &mut vals[t.args];
+            let mut at = 0;
+            for j in 0..list.len() {
+                if kept[off + j] {
+                    list[at] = list[j];
+                    at += 1;
+                }
+            }
+            Target { block: t.block, args: t.args.sub(0, at) }
+        });
+    }
+    f.vals = vals;
+    Change::Insts
 }

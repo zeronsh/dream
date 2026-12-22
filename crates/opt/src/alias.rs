@@ -1,10 +1,10 @@
 use crate::pm::ModCx;
 use crate::summary::Touch;
-use dream_base::{BitSet, List};
+use dream_base::{BitSet, FxHashMap, List};
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Root {
     Unknown,
     Param(u32),
@@ -38,9 +38,100 @@ fn apart(a: i64, an: u64, b: i64, bn: u64) -> bool {
 }
 
 pub struct Effects {
-    reads: Touch,
-    writes: Touch,
-    args: Vec<(usize, Place)>,
+    pub reads: Touch,
+    pub writes: Touch,
+    pub args: Vec<(usize, Place)>,
+}
+
+struct Group {
+    like: Place,
+    members: Vec<u64>,
+}
+
+pub struct Overlaps {
+    pub words: usize,
+    places: Vec<Place>,
+    groups: Vec<Group>,
+    by_root: FxHashMap<Root, Vec<u32>>,
+    by_base: FxHashMap<Value, Vec<u32>>,
+    frozen: Vec<u64>,
+    shared: Vec<u64>,
+}
+
+fn put(row: &mut [u64], l: u32, on: bool) {
+    let (word, bit) = (&mut row[l as usize / 64], l % 64);
+    *word = *word & !(1 << bit) | (on as u64) << bit;
+}
+
+impl Overlaps {
+    pub fn new(places: Vec<Place>) -> Overlaps {
+        let words = places.len().div_ceil(64);
+        let mut o = Overlaps { words, places, groups: vec![], by_root: FxHashMap::default(), by_base: FxHashMap::default(), frozen: vec![0; words], shared: vec![0; words] };
+        let mut groups: FxHashMap<(Root, AliasId, bool), usize> = FxHashMap::default();
+        for (l, p) in o.places.iter().enumerate() {
+            let g = *groups.entry((p.root, p.alias, p.apart)).or_insert_with(|| {
+                o.groups.push(Group { like: *p, members: vec![0; words] });
+                o.groups.len() - 1
+            });
+            let l = l as u32;
+            put(&mut o.groups[g].members, l, true);
+            put(&mut o.frozen, l, p.frozen);
+            put(&mut o.shared, l, !p.private);
+            if p.fixed && p.root != Root::Unknown {
+                o.by_root.entry(p.root).or_default().push(l);
+            }
+            o.by_base.entry(p.base).or_default().push(l);
+        }
+        o
+    }
+    pub fn shared(&self) -> &[u64] {
+        &self.shared
+    }
+    pub fn thaw(&self, row: &mut [u64]) {
+        row.iter_mut().zip(&self.frozen).for_each(|(r, f)| *r &= !f);
+    }
+    pub fn add(&self, f: &Function, p: &Place, row: &mut [u64]) {
+        let mut own = vec![0u64; self.words];
+        for g in self.groups.iter().filter(|g| may_meet(f, p, &g.like)) {
+            own.iter_mut().zip(&g.members).for_each(|(o, m)| *o |= m);
+        }
+        for &l in self.by_base.get(&p.base).map_or(&[][..], |v| v) {
+            let q = &self.places[l as usize];
+            if p.index == q.index && p.scale == q.scale && apart(p.at, p.size, q.at, q.size) {
+                put(&mut own, l, false);
+            }
+        }
+        if p.fixed {
+            for &l in self.by_root.get(&p.root).map_or(&[][..], |v| v) {
+                let q = &self.places[l as usize];
+                put(&mut own, l, !apart(p.from_root, p.size, q.from_root, q.size));
+            }
+        }
+        row.iter_mut().zip(&own).for_each(|(r, o)| *r |= o);
+    }
+    pub fn touched(&self, f: &Function, t: Touch, args: &[(usize, Place)], row: &mut [u64]) {
+        let mask = match t {
+            Touch::Nothing => return,
+            Touch::Params(mask) => mask,
+            Touch::Anything => {
+                row.iter_mut().zip(&self.shared).for_each(|(r, s)| *r |= s);
+                u64::MAX
+            }
+        };
+        args.iter().filter(|(k, _)| *k >= 64 || mask >> k & 1 != 0).for_each(|(_, whole)| self.add(f, whole, row));
+    }
+}
+
+fn may_meet(f: &Function, a: &Place, b: &Place) -> bool {
+    if a.root != b.root {
+        let owned = |x: &Place, y: &Place| {
+            x.private || x.noalias && y.root != Root::Unknown || matches!((x.root, y.root), (Root::Slot(_), Root::Slot(_) | Root::Global(_) | Root::Param(_)) | (Root::Global(_), Root::Global(_)))
+        };
+        if owned(a, b) || owned(b, a) || a.apart && b.context || b.apart && a.context {
+            return false;
+        }
+    }
+    a.alias.is_none() || b.alias.is_none() || !f.alias_disjoint(a.alias, b.alias, 0)
 }
 
 #[derive(Clone, Copy)]
@@ -185,37 +276,6 @@ impl<'a> Pointers<'a> {
     }
     pub fn private(&self, r: Root) -> bool {
         (matches!(r, Root::Slot(_)) || self.is_noalias(r)) && !self.is_captured(r)
-    }
-    pub fn may_overlap(&self, f: &Function, a: &Place, b: &Place) -> bool {
-        if a.root != b.root {
-            let owned = |x: &Place, y: &Place| {
-                x.private || x.noalias && y.root != Root::Unknown || matches!((x.root, y.root), (Root::Slot(_), Root::Slot(_) | Root::Global(_) | Root::Param(_)) | (Root::Global(_), Root::Global(_)))
-            };
-            if owned(a, b) || owned(b, a) || a.apart && b.context || b.apart && a.context {
-                return false;
-            }
-        } else if a.root != Root::Unknown && a.fixed && b.fixed {
-            return !apart(a.from_root, a.size, b.from_root, b.size);
-        }
-        if a.base == b.base && a.index == b.index && a.scale == b.scale && apart(a.at, a.size, b.at, b.size) {
-            return false;
-        }
-        a.alias.is_none() || b.alias.is_none() || !f.alias_disjoint(a.alias, b.alias, 0)
-    }
-
-    fn touches(&self, f: &Function, t: Touch, args: &[(usize, Place)], p: &Place) -> bool {
-        let passed = |mask: u64| args.iter().any(|(k, whole)| (*k >= 64 || mask >> k & 1 != 0) && self.may_overlap(f, whole, p));
-        match t {
-            Touch::Nothing => false,
-            Touch::Params(mask) => passed(mask),
-            Touch::Anything => !p.private || passed(u64::MAX),
-        }
-    }
-    pub fn reads(&self, f: &Function, e: &Effects, p: &Place) -> bool {
-        self.touches(f, e.reads, &e.args, p)
-    }
-    pub fn writes(&self, f: &Function, e: &Effects, p: &Place) -> bool {
-        !p.frozen && self.touches(f, e.writes, &e.args, p)
     }
     pub fn effects(&self, f: &Function, c: Callee, args: List<Value>) -> Effects {
         let (reads, writes) = match c {

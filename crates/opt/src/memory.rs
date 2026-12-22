@@ -1,4 +1,4 @@
-use crate::alias::{Place, Pointers, Root, UNBOUNDED};
+use crate::alias::{Overlaps, Place, Pointers, Root, UNBOUNDED};
 use crate::edit::{Emitter, append_args};
 use crate::pm::{Body, Change, Pass};
 use dream_base::{BitSet, FxHashMap, List};
@@ -41,6 +41,7 @@ struct Memory<'a> {
     cfg: &'a Cfg,
     ptrs: Pointers<'a>,
     locs: Vec<Loc>,
+    places: Overlaps,
     ids: FxHashMap<(Value, i64, u64), u32>,
     by_ptr: FxHashMap<Value, Vec<u32>>,
     words: usize,
@@ -73,6 +74,7 @@ fn run(b: &mut Body) -> Change {
         cfg: &cfg,
         ptrs,
         locs: vec![],
+        places: Overlaps::new(vec![]),
         ids: FxHashMap::default(),
         by_ptr: FxHashMap::default(),
         words: 0,
@@ -153,7 +155,8 @@ impl Memory<'_> {
         if self.locs.is_empty() {
             return false;
         }
-        self.words = self.locs.len().div_ceil(64);
+        self.places = Overlaps::new(self.locs.iter().map(|l| l.place).collect());
+        self.words = self.places.words;
         for l in 0..self.locs.len() {
             let place = self.locs[l].place;
             let row = self.row(&place, true);
@@ -191,26 +194,30 @@ impl Memory<'_> {
     }
 
     fn row(&mut self, p: &Place, writes: bool) -> u32 {
-        self.row_of(|m, q| !(writes && q.frozen) && m.ptrs.may_overlap(m.f, p, q))
+        self.new_row(|m, row| {
+            m.places.add(m.f, p, row);
+            if writes {
+                m.places.thaw(row);
+            }
+        })
     }
-    fn row_of(&mut self, hit: impl Fn(&Self, &Place) -> bool) -> u32 {
+    fn new_row(&mut self, fill: impl FnOnce(&Self, &mut [u64])) -> u32 {
         let id = (self.rows.len() / self.words) as u32;
-        for group in self.locs.chunks(64) {
-            let word = group.iter().enumerate().fold(0, |w, (k, l)| w | (hit(self, &l.place) as u64) << k);
-            self.rows.push(word);
-        }
+        let at = self.rows.len();
+        self.rows.resize(at + self.words, 0);
+        let mut rows = std::mem::take(&mut self.rows);
+        fill(self, &mut rows[at..]);
+        self.rows = rows;
         id
     }
     fn redefined(&mut self, ptr: Value) {
         if self.by_ptr.contains_key(&ptr) {
-            let row = self.row_of(|_, q| q.ptr == ptr);
+            let row = self.new_row(|m, row| m.by_ptr[&ptr].iter().for_each(|l| set(row, *l)));
             self.events.push(Event::Effect(row, row));
         }
     }
     fn empty_row(&mut self) -> u32 {
-        let id = (self.rows.len() / self.words) as u32;
-        self.rows.resize(self.rows.len() + self.words, 0);
-        id
+        self.new_row(|_, _| {})
     }
     fn bits(&self, row: u32) -> &[u64] {
         &self.rows[row as usize * self.words..(row as usize + 1) * self.words]
@@ -274,8 +281,19 @@ impl Memory<'_> {
                 self.f.operands(&op, |v| used.push(v));
                 used.retain(|v| self.f.ty(*v).is_ptr());
                 let used: Vec<Place> = used.iter().map(|v| self.ptrs.anywhere(self.f, *v)).collect();
-                let row = self.row_of(|m, q| !q.private || used.iter().any(|p| m.ptrs.may_overlap(m.f, p, q)));
-                let seen = if published { self.row_of(|m, q| !q.private || matches!(m.ptrs.root(q.ptr), Root::Param(_))) } else { row };
+                let row = self.new_row(|m, row| {
+                    row.copy_from_slice(m.places.shared());
+                    used.iter().for_each(|p| m.places.add(m.f, p, row));
+                });
+                let seen = if published {
+                    self.new_row(|m, row| {
+                        row.copy_from_slice(m.places.shared());
+                        let given = |l: &usize| matches!(m.ptrs.root(m.locs[*l].place.ptr), Root::Param(_));
+                        (0..m.locs.len()).filter(given).for_each(|l| set(row, l as u32));
+                    })
+                } else {
+                    row
+                };
                 self.events.push(Event::Barrier);
                 Event::Effect(seen, row)
             }
@@ -285,8 +303,11 @@ impl Memory<'_> {
     }
     fn call(&mut self, c: Callee, args: List<Value>) {
         let e = self.ptrs.effects(self.f, c, args);
-        let r = self.row_of(|m, q| m.ptrs.reads(m.f, &e, q));
-        let w = self.row_of(|m, q| m.ptrs.writes(m.f, &e, q));
+        let r = self.new_row(|m, row| m.places.touched(m.f, e.reads, &e.args, row));
+        let w = self.new_row(|m, row| {
+            m.places.touched(m.f, e.writes, &e.args, row);
+            m.places.thaw(row);
+        });
         self.events.push(Event::Barrier);
         self.events.push(Event::Effect(r, w));
     }
