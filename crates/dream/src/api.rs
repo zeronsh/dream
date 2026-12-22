@@ -1,7 +1,7 @@
 use crate::cli::Options;
 use crate::frontend::Checked;
 use dream_ast::{Ast, ItemKind, UseTree};
-use dream_base::{FxHashSet, List, similar::Closest};
+use dream_base::{FxHashMap, FxHashSet, similar::Closest};
 use dream_index::Index;
 use dream_thir::{DefId, DefKind, ImplOf};
 use std::collections::BTreeMap;
@@ -9,9 +9,9 @@ use std::process::ExitCode;
 
 const MOST_FOUND: usize = 25;
 const WITHIN_THE_COMPILER: &[&str] = &["std.intrinsics", "std.rt", "std.sys", "std.prim", "std.ptr", "std.prelude", "std.pow10", "std.lib"];
-const PRIMITIVES: &[&str] = &["str", "char", "[T]", "u8", "u32", "u64", "usize", "i32", "i64", "f32", "f64", "bool"];
+const PRIMITIVES: &[&str] = &["str", "char", "[T]", "u8", "u32", "u64", "usize", "i32", "i64", "f32", "f64", "bool", "ptr<T>"];
 const LENDERS: &[(&str, &str)] = &[("Vec", "[T]"), ("String", "str")];
-const ALIASES: &[(&str, &str)] = &[("slice", "[T]"), ("[]", "[T]"), ("List", "Vec"), ("HashMap", "Map"), ("BTreeMap", "Map"), ("Dict", "Map"), ("dict", "Map"), ("HashSet", "Set"), ("string", "String"), ("int", "i64"), ("float", "f64"), ("Iterator", "Iter"), ("list", "Vec")];
+const ALIASES: &[(&str, &str)] = &[("slice", "[T]"), ("[]", "[T]"), ("ptr", "ptr<T>"), ("List", "Vec"), ("HashMap", "Map"), ("BTreeMap", "Map"), ("Dict", "Map"), ("dict", "Map"), ("HashSet", "Set"), ("string", "String"), ("int", "i64"), ("float", "f64"), ("Iterator", "Iter"), ("list", "Vec")];
 
 const SAME: &[&[&str]] = &[
     &["print", "stdout", "output", "write", "println"],
@@ -43,22 +43,20 @@ const SAME: &[&[&str]] = &[
     &["execute", "run", "command", "process"],
 ];
 
-fn leaves(ast: &Ast, trees: List<UseTree>, out: &mut FxHashSet<String>) {
-    for t in &ast.uses[trees] {
-        leaf(ast, t, out);
+fn leaves(ast: &Ast, tree: &UseTree, before: &str, out: &mut Vec<(String, String)>) {
+    let path = ast.idents[tree.path].iter().fold(before.to_owned(), |path, i| if path.is_empty() { i.sym.to_string() } else { format!("{path}.{}", i.sym) });
+    if tree.braced {
+        return ast.uses[tree.children].iter().for_each(|t| leaves(ast, t, &path, out));
     }
-}
-fn leaf(ast: &Ast, t: &UseTree, out: &mut FxHashSet<String>) {
-    if t.braced {
-        return leaves(ast, t.children, out);
-    }
-    let name = if t.alias.sym.as_str().is_empty() { ast.idents[t.path].last().map(|i| i.sym) } else { Some(t.alias.sym) };
-    out.extend(name.map(|n| n.to_string()));
+    let own = path.rsplit('.').next().unwrap_or_default();
+    let name = if tree.alias.sym.as_str().is_empty() { own.to_owned() } else { tree.alias.sym.to_string() };
+    out.push((path, name));
 }
 
 struct Api<'a> {
     ix: Index<'a>,
     in_scope: FxHashSet<String>,
+    lent_by: FxHashMap<DefId, DefId>,
 }
 
 fn words(name: &str) -> Vec<String> {
@@ -82,18 +80,32 @@ fn words(name: &str) -> Vec<String> {
 
 impl<'a> Api<'a> {
     fn new(ix: Index<'a>) -> Api<'a> {
-        let mut in_scope = FxHashSet::default();
-        if let Some(ast) = ix.asts.iter().find(|a| ix.sources.file(a.file.0).module == "std.prelude") {
-            for item in &ast.root {
-                if let ItemKind::Use(tree) = &ast.items[*item].kind {
-                    leaf(ast, tree, &mut in_scope);
+        let (mut in_scope, mut lent_by) = (FxHashSet::default(), FxHashMap::default());
+        for ast in ix.asts {
+            let module = &ix.sources.file(ast.file.0).module;
+            let is_prelude = module == "std.prelude";
+            if !is_prelude && (!module.starts_with("std.") || WITHIN_THE_COMPILER.contains(&module.as_str())) {
+                continue;
+            }
+            for item in ast.root.iter().map(|i| &ast.items[*i]).filter(|i| i.is_pub) {
+                let ItemKind::Use(tree) = &item.kind else { continue };
+                let mut found = vec![];
+                leaves(ast, tree, "", &mut found);
+                if is_prelude {
+                    in_scope.extend(found.into_iter().map(|f| f.1));
+                } else if let Some(home) = ix.module(module) {
+                    let hidden = found.iter().filter(|f| f.0.rsplit_once('.').is_some_and(|p| WITHIN_THE_COMPILER.contains(&p.0)));
+                    lent_by.extend(hidden.flat_map(|f| ix.named(&f.0)).map(|d| (d, home)));
                 }
             }
         }
-        Api { ix, in_scope }
+        Api { ix, in_scope, lent_by }
     }
 
     fn module_of(&self, mut d: DefId) -> DefId {
+        if let Some(home) = self.lent_by.get(&d) {
+            return *home;
+        }
         while self.ix.program.defs[d].kind != DefKind::Module {
             d = self.ix.program.defs[d].parent;
         }
@@ -103,8 +115,12 @@ impl<'a> Api<'a> {
         self.ix.program.path(self.module_of(d))
     }
     fn is_shown(&self, d: DefId) -> bool {
+        let def = &self.ix.program.defs[d];
+        if def.raw {
+            return true;
+        }
         let module = self.module_name(d);
-        if WITHIN_THE_COMPILER.contains(&module.as_str()) || self.ix.program.defs[d].name.as_str().contains('#') {
+        if WITHIN_THE_COMPILER.contains(&module.as_str()) || def.name.as_str().contains('#') {
             return false;
         }
         self.ix.is_user(d) || self.ix.is_public(d) && self.owner(d).is_none_or(|o| self.ix.program.defs[o].kind != DefKind::Module && !self.ix.program.defs[o].internal)
@@ -128,11 +144,15 @@ impl<'a> Api<'a> {
     fn how_to_import(&self, d: DefId) -> String {
         let name = self.ix.program.defs[d].name;
         let module = self.module_name(d);
-        if self.ix.is_user(d) || self.in_scope.contains(name.as_str()) { module } else { format!("use {module}.{name}") }
+        match () {
+            _ if self.ix.program.defs[d].raw => format!("use {module}.{name}, only in modules marked `@trusted`"),
+            _ if self.ix.is_user(d) || self.in_scope.contains(name.as_str()) => module,
+            _ => format!("use {module}.{name}"),
+        }
     }
 
     fn method_lines(&self, methods: &[DefId], out: &mut String) {
-        for m in methods.iter().filter(|m| self.is_shown(**m) && !self.ix.program.defs[**m].internal) {
+        for m in methods.iter().filter(|m| self.is_shown(**m) && (self.ix.program.defs[**m].raw || !self.ix.program.defs[**m].internal)) {
             *out += &format!("  {}\n", self.ix.header(*m));
         }
     }
@@ -194,7 +214,7 @@ impl<'a> Api<'a> {
     fn describe_module(&self, module: DefId) -> String {
         let p = self.ix.program;
         let mut out = format!("module {}\n", p.path(module));
-        let inside: Vec<DefId> = p.defs.iter_enumerated().filter(|(d, def)| def.parent == module && self.ix.item(*d).is_some() && !matches!(def.kind, DefKind::Module | DefKind::Import | DefKind::Impl | DefKind::Test)).map(|(d, _)| d).filter(|d| self.is_shown(*d)).collect();
+        let inside: Vec<DefId> = p.defs.iter_enumerated().filter(|(d, def)| (def.parent == module || self.lent_by.get(d) == Some(&module)) && self.ix.item(*d).is_some() && !matches!(def.kind, DefKind::Module | DefKind::Import | DefKind::Impl | DefKind::Test)).map(|(d, _)| d).filter(|d| self.is_shown(*d)).collect();
         for d in inside {
             match p.defs[d].kind {
                 DefKind::Fn | DefKind::Const | DefKind::Law => out += &format!("  {}\n", self.ix.header(d)),
@@ -218,7 +238,7 @@ impl<'a> Api<'a> {
         let p = self.ix.program;
         let mut modules: BTreeMap<(bool, String), Vec<String>> = BTreeMap::new();
         for (d, def) in p.defs.iter_enumerated() {
-            if self.ix.item(d).is_none() || p.defs[def.parent].kind != DefKind::Module || matches!(def.kind, DefKind::Import | DefKind::Impl | DefKind::Test | DefKind::Module) || !self.is_shown(d) || def.name.as_str().starts_with("derive_") {
+            if self.ix.item(d).is_none() || p.defs[def.parent].kind != DefKind::Module || matches!(def.kind, DefKind::Import | DefKind::Impl | DefKind::Test | DefKind::Module) || !self.is_shown(d) || def.raw || def.name.as_str().starts_with("derive_") {
                 continue;
             }
             let name = if self.ix.is_user(d) || self.in_scope.contains(def.name.as_str()) { def.name.to_string() } else { format!("{}*", def.name) };
@@ -229,6 +249,7 @@ impl<'a> Api<'a> {
             out += &format!("{module}: {}\n", names.join(" "));
         }
         out += &format!("built in: {}\n", PRIMITIVES.join(" "));
+        out += "`dream api ptr std.memory` shows what only modules marked `@trusted` may use\n";
         out + "`dream api NAME` shows a type, service, trait, module or function; `dream api --search WORDS` finds one\n"
     }
 
@@ -242,7 +263,7 @@ impl<'a> Api<'a> {
             DefKind::Struct | DefKind::Enum | DefKind::Trait | DefKind::Service | DefKind::Const => true,
             _ => false,
         };
-        p.defs.ids().filter(|d| self.ix.item(*d).is_some() && callable(*d) && self.is_shown(*d) && !p.defs[*d].name.as_str().starts_with("derive_")).collect()
+        p.defs.ids().filter(|d| self.ix.item(*d).is_some() && callable(*d) && self.is_shown(*d) && !p.defs[*d].raw && !p.defs[*d].name.as_str().starts_with("derive_")).collect()
     }
 
     fn line(&self, d: DefId) -> String {
@@ -297,6 +318,7 @@ impl<'a> Api<'a> {
             return Some(self.describe_primitive(name));
         }
         if let Some((owner, member)) = name.rsplit_once('.')
+            && let owner = ALIASES.iter().find(|a| a.0 == owner).map_or(owner, |a| a.1)
             && PRIMITIVES.contains(&owner)
         {
             let found: String = self.primitive_methods(owner).into_iter().filter(|m| self.ix.program.defs[*m].name.as_str() == member).map(|m| self.describe(m)).collect();

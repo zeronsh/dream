@@ -129,6 +129,9 @@ fn signatures_are_shown_by_name_and_by_words() {
     assert!(of(&["api", "String.split"]).starts_with("fn split<P: Pattern>(self, separator: P"));
     assert!(of(&["api", "HashMap"]).starts_with("struct Map<K, V>"));
     assert!(of(&["api", "MinHeap"]).contains("[use std.collections.MinHeap]"));
+    assert!(of(&["api", "pause"]).starts_with("fn pause()  [use std.cpu.pause]\n") && of(&["api", "std.cpu"]).contains("  fn likely(cond: bool) -> bool\n"));
+    assert!(of(&["api", "ptr"]).contains("  fn load(self) -> T requires ready(self, 1)\n") && of(&["api", "ptr.store"]).contains("requires inside(self, 1)"));
+    assert!(of(&["api", "std.memory.ready"]).ends_with("[use std.memory.ready, only in modules marked `@trusted`]\n") && !all.contains("ready*"));
     assert!(of(&["api", "--search", "read", "a", "line"]).starts_with("In: fn read_line("));
     let names: Vec<&str> = all.lines().skip(1).filter_map(|l| l.split_once(": ")).filter(|(module, _)| *module == "main" || module.starts_with("std.")).flat_map(|(_, names)| names.split(' ')).map(|n| n.trim_end_matches('*')).collect();
     assert!(names.len() > 100);
