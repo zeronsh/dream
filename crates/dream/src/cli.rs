@@ -56,6 +56,14 @@ pub struct Options {
     pub time: bool,
     pub debug_info: Option<bool>,
     pub strip: bool,
+    pub cache: Cache,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cache {
+    Project,
+    At(PathBuf),
+    Off,
 }
 
 #[derive(Debug, PartialEq)]
@@ -76,6 +84,8 @@ fn usage() -> String {
   -g, --no-debug    include or leave out line tables (default: included unless optimizing)
   --strip           leave out the symbol table too
   --emit=KIND,..    print ast, thir, ir or asm
+  --cache DIR       keep the definition store in DIR instead of `.dream`
+  --no-cache        neither read nor write the definition store
   --time            print how long each phase took
   --fast --opt --interp   for `ir`: the debug backend, the optimizer and optimizing backend, or the interpreter
   --run             for `ir`: run the program after building it
@@ -104,6 +114,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         time: false,
         debug_info: None,
         strip: false,
+        cache: Cache::Project,
     };
     let runs_program = matches!(command, Command::Run | Command::Bench | Command::Ir);
     while let Some(arg) = args.next() {
@@ -125,7 +136,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             None if text.starts_with("-j") && text.len() > 2 => ("-j", Some(text[2..].to_owned())),
             None => (&text[..], None),
         };
-        let takes_value = matches!(name, "-o" | "--output" | "-j" | "--jobs" | "--emit");
+        let takes_value = matches!(name, "-o" | "--output" | "-j" | "--jobs" | "--emit" | "--cache");
         if inline.is_some() && !takes_value {
             return Err(format!("`{name}` does not take a value"));
         }
@@ -148,6 +159,8 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "--time" => o.time = true,
             "-g" => o.debug_info = Some(true),
             "--no-debug" => o.debug_info = Some(false),
+            "--cache" => o.cache = Cache::At(value()?.into()),
+            "--no-cache" => o.cache = Cache::Off,
             "--strip" => o.strip = true,
             _ => return Err(format!("unknown option `{name}`")),
         }

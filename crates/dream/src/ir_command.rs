@@ -1,6 +1,6 @@
 use crate::cli::{Emit, Engine, Options};
 use crate::timing::Timings;
-use crate::{backend, process};
+use crate::{backend, interpret, process};
 use dream_base::SourceMap;
 use dream_ir::Module;
 use dream_link::{CodeRef, Program};
@@ -26,6 +26,9 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     }
     if o.emit.contains(&Emit::Ir) {
         print!("{module}");
+    }
+    if o.engine == Engine::Interpreter {
+        return interpret::run(&module);
     }
     let wants_program = o.run || o.output.is_some() || o.emit.contains(&Emit::Asm);
     if !wants_program && !o.emit.is_empty() {

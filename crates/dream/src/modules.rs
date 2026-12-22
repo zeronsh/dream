@@ -1,0 +1,206 @@
+use dream_ast::{Ast, ItemKind, UseTree};
+use dream_base::par::par_map;
+use dream_base::{Diag, FileId, FxHashSet, List, SourceMap};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+include!(concat!(env!("OUT_DIR"), "/std_modules.rs"));
+
+pub const PRELUDE: &str = "std.prelude";
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Stamp {
+    pub path: PathBuf,
+    pub state: Option<FileState>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FileState {
+    pub modified: (i64, i64),
+    pub size: u64,
+    pub inode: u64,
+}
+impl FileState {
+    pub fn of(path: &Path) -> Option<FileState> {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+        Some(FileState { modified: (m.mtime(), m.mtime_nsec()), size: m.size(), inode: m.ino() })
+    }
+}
+
+#[derive(Default)]
+pub struct Loaded {
+    pub sources: SourceMap,
+    pub asts: Vec<Ast>,
+    pub diags: Vec<Diag>,
+    pub stamps: Vec<Stamp>,
+}
+
+pub struct Loader {
+    root: PathBuf,
+    std_override: Option<PathBuf>,
+    requested: FxHashSet<String>,
+    loaded: Loaded,
+}
+
+struct Found {
+    path: PathBuf,
+    text: Arc<str>,
+}
+
+enum Lookup {
+    Module(String, Found),
+    Failed(String),
+    Absent,
+}
+
+fn embedded(module: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    MODULES.binary_search_by_key(&module, |m| m.0).ok().map(|i| &MODULES[i])
+}
+
+fn use_paths(ast: &Ast, trees: List<UseTree>, prefix: &mut Vec<&'static str>, out: &mut Vec<Vec<&'static str>>) {
+    for tree in &ast.uses[trees] {
+        use_path(ast, tree, prefix, out);
+    }
+}
+fn use_path(ast: &Ast, tree: &UseTree, prefix: &mut Vec<&'static str>, out: &mut Vec<Vec<&'static str>>) {
+    let depth = prefix.len();
+    prefix.extend(ast.idents[tree.path].iter().map(|i| i.sym.as_str()));
+    if tree.braced {
+        if tree.children.is_empty() {
+            out.push(prefix.clone());
+        }
+        use_paths(ast, tree.children, prefix, out);
+    } else {
+        out.push(prefix.clone());
+    }
+    prefix.truncate(depth);
+}
+
+impl Loader {
+    pub fn new(root: &Path) -> Loader {
+        Loader { root: root.into(), std_override: std::env::var_os("DREAM_STD").map(PathBuf::from), requested: Default::default(), loaded: Loaded::default() }
+    }
+
+    pub fn load(mut self, files: &[(PathBuf, String)], modules: &[String]) -> Result<Loaded, String> {
+        let mut found = vec![];
+        for (path, module) in files {
+            let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            self.requested.insert(module.clone());
+            found.push((module.clone(), Found { path: path.clone(), text: text.into() }));
+        }
+        let mut wanted: Vec<Vec<String>> = modules.iter().map(|m| m.split('.').map(str::to_owned).collect()).collect();
+        wanted.push(PRELUDE.split('.').map(str::to_owned).collect());
+        loop {
+            found.extend(self.find(&wanted)?);
+            if found.is_empty() {
+                return Ok(self.loaded);
+            }
+            wanted = self.parse(std::mem::take(&mut found));
+        }
+    }
+
+    fn find(&mut self, wanted: &[Vec<String>]) -> Result<Vec<(String, Found)>, String> {
+        let root = &self.root;
+        let std_override = self.std_override.as_deref();
+        let results = par_map(wanted.len(), 4, |i| {
+            let mut stamps = vec![];
+            let mut segments = &wanted[i][..];
+            while !segments.is_empty() {
+                let module = segments.join(".");
+                let is_std = segments[0] == "std";
+                let path = match (is_std, std_override) {
+                    (true, None) => match embedded(&module) {
+                        Some(m) => return (stamps, Lookup::Module(module, Found { path: m.1.into(), text: m.2.into() })),
+                        None => {
+                            segments = &segments[..segments.len() - 1];
+                            continue;
+                        }
+                    },
+                    (true, Some(dir)) => dir.join(segments[1..].join("/")),
+                    (false, _) => root.join(segments.join("/")),
+                };
+                let path = path.with_added_extension("dream");
+                let state = FileState::of(&path);
+                stamps.push(Stamp { path: path.clone(), state });
+                if state.is_some() {
+                    let lookup = match std::fs::read_to_string(&path) {
+                        Ok(text) => Lookup::Module(module, Found { path, text: text.into() }),
+                        Err(e) => Lookup::Failed(format!("cannot read {}: {e}", path.display())),
+                    };
+                    return (stamps, lookup);
+                }
+                segments = &segments[..segments.len() - 1];
+            }
+            (stamps, Lookup::Absent)
+        });
+        let mut found = vec![];
+        for (stamps, lookup) in results {
+            self.loaded.stamps.extend(stamps);
+            match lookup {
+                Lookup::Module(module, f) if self.requested.insert(module.clone()) => found.push((module, f)),
+                Lookup::Failed(message) => return Err(message),
+                _ => {}
+            }
+        }
+        Ok(found)
+    }
+
+    fn parse(&mut self, found: Vec<(String, Found)>) -> Vec<Vec<String>> {
+        let first = self.loaded.sources.files.len();
+        for (module, f) in found {
+            self.loaded.sources.add(f.path, module, f.text);
+        }
+        let sources = &self.loaded.sources;
+        let parsed = par_map(sources.files.len() - first, 1, |i| {
+            let id = FileId((first + i) as u32);
+            let (ast, diags) = dream_parse::parse_file(id, sources.file(id));
+            let mut paths = vec![];
+            for item in &ast.root {
+                if let ItemKind::Use(tree) = &ast.items[*item].kind {
+                    use_path(&ast, tree, &mut vec![], &mut paths);
+                }
+            }
+            (ast, diags, paths)
+        });
+        let mut wanted = vec![];
+        let mut seen = FxHashSet::default();
+        for (ast, diags, paths) in parsed {
+            self.loaded.asts.push(ast);
+            self.loaded.diags.extend(diags);
+            for path in paths {
+                let path: Vec<String> = path.into_iter().map(str::to_owned).collect();
+                if seen.insert(path.clone()) && !self.requested.contains(&path.join(".")) {
+                    wanted.push(path);
+                }
+            }
+        }
+        wanted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn follows_uses_to_files() {
+        let dir = std::env::temp_dir().join(format!("dream-modules-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("net/http")).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        write("main.dream", "use net.http.{Request, get as fetch}\nuse util\nuse missing.thing\nfn main() {}\n");
+        write("util.dream", "use net.http.client.connect\nuse main\n");
+        write("net/http.dream", "pub struct Request { a: i32 }\npub fn get() {}\n");
+        write("net/http/client.dream", "pub fn connect() {}\n");
+        let load = || {
+            let loaded = Loader::new(&dir).load(&[(dir.join("main.dream"), "main".into())], &[]).unwrap();
+            let user: Vec<String> = loaded.sources.files.iter().map(|f| f.module.clone()).filter(|m| !m.starts_with("std")).collect();
+            assert!(loaded.stamps.iter().any(|s| s.path == dir.join("missing/thing.dream") && s.state.is_none()));
+            assert_eq!(loaded.asts.len(), loaded.sources.files.len());
+            user
+        };
+        for _ in 0..20 {
+            assert_eq!(load(), ["main", "net.http", "util", "net.http.client"]);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

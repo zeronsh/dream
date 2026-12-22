@@ -1,0 +1,114 @@
+use crate::cli::{Cache, Command, Emit, Options};
+use crate::modules::{FileState, Loaded, Loader, Stamp};
+use crate::timing::Timings;
+use crate::{EXIT_FAILURE, diagnostics, fingerprint, process};
+use dream_store::Store;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+struct Project {
+    file: PathBuf,
+    module: String,
+    modules_root: PathBuf,
+    directory: PathBuf,
+    name: String,
+}
+
+impl Project {
+    fn locate(o: &Options) -> Result<Project, String> {
+        let file = match &o.inputs[..] {
+            [] => PathBuf::from("src/main.dream"),
+            [one] if one.is_dir() => one.join("src/main.dream"),
+            [one] => one.clone(),
+            _ => return Err(format!("`dream {}` takes one root file", o.command.name())),
+        };
+        if !file.is_file() {
+            return Err(format!("{} does not exist", file.display()));
+        }
+        let module = file.file_stem().and_then(|s| s.to_str()).ok_or("the root file needs a name")?.to_owned();
+        let modules_root = file.parent().unwrap_or(Path::new("")).to_owned();
+        let in_src = modules_root.file_name().is_some_and(|n| n == "src");
+        let directory = if in_src { modules_root.parent().unwrap_or(Path::new("")).to_owned() } else { modules_root.clone() };
+        let named = Path::new(".").join(&directory).canonicalize().ok().and_then(|d| Some(d.file_name()?.to_str()?.to_owned()));
+        let name = if module == "main" { named.unwrap_or_else(|| module.clone()) } else { module.clone() };
+        Ok(Project { file, module, modules_root, directory, name })
+    }
+    fn cache_directory(&self, o: &Options) -> Option<PathBuf> {
+        match &o.cache {
+            Cache::Project => Some(self.directory.join(".dream")),
+            Cache::At(d) => Some(d.clone()),
+            Cache::Off => None,
+        }
+    }
+    fn output(&self, o: &Options) -> PathBuf {
+        match (&o.output, self.cache_directory(o)) {
+            (Some(out), _) => out.clone(),
+            (None, Some(cache)) if o.command != Command::Build => cache.join(o.command.name()).join(&self.name),
+            (None, None) if o.command != Command::Build => std::env::temp_dir().join(format!("dream-{}-{}", self.name, std::process::id())),
+            (None, _) => PathBuf::from(&self.name),
+        }
+    }
+}
+
+pub fn run(o: &Options) -> Result<ExitCode, String> {
+    match o.command {
+        Command::Clean => clean(o),
+        Command::Fmt => Err("the formatter is not part of this compiler yet".into()),
+        _ => compile(o),
+    }
+}
+
+fn clean(o: &Options) -> Result<ExitCode, String> {
+    let directory = match &o.cache {
+        Cache::At(d) => d.clone(),
+        _ => o.inputs.first().cloned().unwrap_or_default().join(".dream"),
+    };
+    match std::fs::remove_dir_all(&directory) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("cannot delete {}: {e}", directory.display())),
+        _ => Ok(ExitCode::SUCCESS),
+    }
+}
+
+fn compile(o: &Options) -> Result<ExitCode, String> {
+    let mut timings = Timings::start();
+    let project = Project::locate(o)?;
+    let output = project.output(o);
+    let store = project.cache_directory(o).map(|d| Store::open(d.join("store"), dream_store::compiler_identity()));
+    let build_key = if o.emit.is_empty() && o.command != Command::Check { fingerprint::build_key(o, &project.file, &output) } else { None };
+    if let (Some(store), Some(key)) = (&store, build_key)
+        && fingerprint::is_current(store, key)
+    {
+        return finish(o, &output, &timings);
+    }
+
+    let root = Stamp { path: project.file.clone(), state: FileState::of(&project.file) };
+    let mut loaded = timings.phase("parse", || Loader::new(&project.modules_root).load(&[(project.file.clone(), project.module.clone())], &[]))?;
+    timings.work(loaded.sources.files.iter().map(|f| f.text.lines().count()).sum(), "lines");
+    loaded.stamps.push(root);
+    if o.emit.contains(&Emit::Ast) {
+        println!("{:#?}", loaded.asts[0]);
+    }
+    if diagnostics::report(std::mem::take(&mut loaded.diags), &loaded.sources) {
+        return Ok(ExitCode::from(EXIT_FAILURE));
+    }
+    build_program(o, &loaded, &output, &mut timings)?;
+    if let (Some(store), Some(key)) = (store, build_key) {
+        fingerprint::record(&store, key, &loaded.stamps, &output);
+        store.commit().map_err(|e| format!("cannot write the definition store: {e}"))?;
+    }
+    finish(o, &output, &timings)
+}
+
+fn build_program(_o: &Options, _loaded: &Loaded, _output: &Path, _timings: &mut Timings) -> Result<(), String> {
+    Err("type checking is not part of this compiler yet".into())
+}
+
+fn finish(o: &Options, output: &Path, timings: &Timings) -> Result<ExitCode, String> {
+    if o.time {
+        eprint!("{}", timings.table());
+    }
+    match o.command {
+        Command::Run | Command::Test => Err(process::replace_with(output, &o.program_args)),
+        _ => Ok(ExitCode::SUCCESS),
+    }
+}

@@ -1,0 +1,63 @@
+use crate::cli::{Engine, Options};
+use crate::modules::{FileState, Stamp};
+use dream_base::{Hash128, StableHasher};
+use dream_store::{Kind, Store, key};
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+const TIMESTAMP_GRANULARITY: Duration = Duration::from_millis(20);
+
+pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
+    let mut h = StableHasher::default();
+    h.u64(o.command as u64).u64((o.engine == Engine::Optimizing) as u64).u64(o.strip as u64).u64(o.debug_info.map_or(2, |d| d as u64));
+    for path in [std::env::current_dir().ok()?.as_path(), root, output] {
+        h.bytes(path.as_os_str().as_bytes());
+    }
+    h.bytes(std::env::var_os("DREAM_STD").unwrap_or_default().as_bytes());
+    Some(key(Kind::Build, h.finish()))
+}
+
+fn put_stamp(out: &mut Vec<u8>, s: &Stamp) {
+    let path = s.path.as_os_str().as_bytes();
+    let words = s.state.map_or([0, 0, u64::MAX, 0], |f| [f.modified.0 as u64, f.modified.1 as u64, f.size, f.inode]);
+    out.extend((path.len() as u64).to_le_bytes());
+    out.extend(words.map(u64::to_le_bytes).concat());
+    out.extend(path);
+}
+
+fn unchanged(mut data: &[u8]) -> Option<bool> {
+    while !data.is_empty() {
+        let mut word = || {
+            let (head, rest) = data.split_at_checked(8)?;
+            data = rest;
+            Some(u64::from_le_bytes(head.try_into().unwrap()))
+        };
+        let len = word()? as usize;
+        let (seconds, nanos, size, inode) = (word()? as i64, word()? as i64, word()?, word()?);
+        let (path, rest) = data.split_at_checked(len)?;
+        data = rest;
+        let expected = (size != u64::MAX).then_some(FileState { modified: (seconds, nanos), size, inode });
+        if FileState::of(Path::new(OsStr::from_bytes(path))) != expected {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+pub fn is_current(store: &Store, key: Hash128) -> bool {
+    store.get(key).and_then(unchanged).unwrap_or(false)
+}
+
+pub fn record(store: &Store, key: Hash128, sources: &[Stamp], output: &Path) {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    let settled = |s: &Stamp| s.state.is_none_or(|f| Duration::new(f.modified.0.max(0) as u64, f.modified.1 as u32) + TIMESTAMP_GRANULARITY < now);
+    if !sources.iter().all(settled) {
+        return;
+    }
+    let mut data = vec![];
+    sources.iter().for_each(|s| put_stamp(&mut data, s));
+    put_stamp(&mut data, &Stamp { path: output.into(), state: FileState::of(output) });
+    store.put(key, &data);
+}

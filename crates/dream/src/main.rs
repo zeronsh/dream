@@ -1,6 +1,11 @@
 mod backend;
 mod cli;
+mod diagnostics;
+mod driver;
+mod fingerprint;
+mod interpret;
 mod ir_command;
+mod modules;
 mod process;
 mod timing;
 
@@ -31,7 +36,7 @@ fn main() -> ExitCode {
     }
     let result = match options.command {
         cli::Command::Ir => ir_command::run(&options),
-        command => Err(format!("`dream {}` needs the front end, which is not part of this compiler yet", command.name())),
+        _ => driver::run(&options),
     };
     match result {
         Ok(code) => code,
