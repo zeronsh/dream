@@ -1,0 +1,407 @@
+use std.checksum.from_hex
+use std.digest.{Digest, HashKind, Hasher}
+use std.modular.{add_with, is_nothing, is_same, mask_of, multiply_add, sub_with}
+use std.option.Option
+
+const MOST: usize = 128
+const MOST_BYTES: usize = 1024
+
+type Number = [u64; 128]
+
+struct Ring {
+    n: Number
+    size: usize
+    inverse: u64
+    square: Number
+    invariant size >= 1 && size <= MOST
+}
+
+fn number_from(bytes: [u8]) -> Option<(Number, usize)> {
+    var from = 0usize
+    while from < bytes.len && bytes[from] == 0 { from += 1 }
+    let given = bytes[from..]
+    if given.len > MOST_BYTES { return None }
+    var number: Number = [0; MOST]
+    for i in 0..given.len {
+        number[i / 8] |= (given[given.len - 1 - i] as u64) << (i % 8 * 8) as u32
+    }
+    Some((number, (given.len + 7) / 8))
+}
+
+fn put_number(x: Number, mut into: [u8]) {
+    for i in 0..into.len {
+        into[into.len - 1 - i] = if i / 8 < MOST {
+            (x[i / 8] >> (i % 8 * 8) as u32) as u8
+        } else {
+            0
+        }
+    }
+}
+
+impl Ring {
+    fn of(n: Number, size: usize) -> Option<Ring> {
+        if size == 0 || size > MOST || n[0] & 1 == 0 || n[size - 1] == 0 { return None }
+        var inverse = 1u64
+        for _ in 0..6 { inverse = inverse *% (2 -% n[0] *% inverse) }
+        var ring = Ring { n, size, inverse: 0 -% inverse, square: [0; MOST] }
+        let top = n[size - 1].leading_zeros() as usize
+        var x: Number = [0; MOST]
+        x[size - 1] = 1 << 63 - top as u32
+        for _ in 0..=top { x = ring.doubled(x) }
+        var (bits, halvings) = (size * 64, 0u32)
+        while bits % 2 == 0 && bits > 64 {
+            bits /= 2
+            halvings += 1
+        }
+        for _ in 0..bits { x = ring.doubled(x) }
+        for _ in 0..halvings { x = ring.times(x, x) }
+        ring.square = x
+        Some(ring)
+    }
+    fn below(self, x: Number, extra: u64) -> Number {
+        var less: Number = [0; MOST]
+        var borrow = 0u64
+        for i in 0..self.size { (less[i], borrow) = sub_with(x[i], self.n[i], borrow) }
+        let keep = mask_of(borrow & (extra ^ 1))
+        for i in 0..self.size { less[i] ^= keep & (less[i] ^ x[i]) }
+        less
+    }
+    fn doubled(self, x: Number) -> Number {
+        var twice: Number = [0; MOST]
+        var carry = 0u64
+        for i in 0..self.size { (twice[i], carry) = add_with(x[i], x[i], carry) }
+        self.below(twice, carry)
+    }
+    fn sub(self, a: Number, b: Number) -> Number {
+        var rest: Number = [0; MOST]
+        var borrow = 0u64
+        for i in 0..self.size { (rest[i], borrow) = sub_with(a[i], b[i], borrow) }
+        let more = mask_of(borrow)
+        var carry = 0u64
+        for i in 0..self.size { (rest[i], carry) = add_with(rest[i], self.n[i] & more, carry) }
+        rest
+    }
+    fn times(self, a: Number, b: Number) -> Number {
+        let size = self.size
+        var t: Number = [0; MOST]
+        var top = 0u64
+        for i in 0..size {
+            let x = a[i]
+            let (first, begun) = multiply_add(x, b[0], t[0], 0)
+            let factor = first *% self.inverse
+            var carry = begun
+            var (_, passed) = multiply_add(factor, self.n[0], first, 0)
+            for j in 1..size {
+                let (sum, next) = multiply_add(x, b[j], t[j], carry)
+                carry = next
+                (t[j - 1], passed) = multiply_add(factor, self.n[j], sum, passed)
+            }
+            let (high, over) = add_with(top, carry, 0)
+            let (last, more) = add_with(high, passed, 0)
+            t[size - 1] = last
+            top = over +% more
+        }
+        self.below(t, top)
+    }
+    fn enter(self, x: Number) -> Number { self.times(x, self.square) }
+    fn leave(self, x: Number) -> Number {
+        var one: Number = [0; MOST]
+        one[0] = 1
+        self.times(x, one)
+    }
+    fn is_below(self, x: Number) -> bool {
+        var borrow = 0u64
+        for i in 0..self.size { (_, borrow) = sub_with(x[i], self.n[i], borrow) }
+        borrow == 1 && is_nothing(x[self.size..])
+    }
+    fn public_power(self, x: Number, exponent: u64) -> Number {
+        let base = self.enter(x)
+        var result = base
+        var at = 63 - exponent.leading_zeros()
+        while at > 0 {
+            at -= 1
+            result = self.times(result, result)
+            if exponent >> at & 1 == 1 { result = self.times(result, base) }
+        }
+        self.leave(result)
+    }
+    fn secret_power(self, x: Number, exponent: Number) -> Number {
+        let one = self.leave(self.square)
+        var table = [one; 16]
+        table[1] = self.enter(x)
+        for i in 2..16usize { table[i] = self.times(table[i - 1], table[1]) }
+        var result = one
+        var at = self.size * 16
+        while at > 0 {
+            at -= 1
+            for _ in 0..4 { result = self.times(result, result) }
+            let digit = exponent[at / 16] >> (at % 16 * 4) as u32 & 15
+            var factor: Number = [0; MOST]
+            for i in 0..16usize {
+                let mask = mask_of(is_same(i as u64, digit))
+                for k in 0..self.size { factor[k] |= mask & table[i][k] }
+            }
+            result = self.times(result, factor)
+        }
+        self.leave(result)
+    }
+    fn rest_of(self, x: Number, size: usize) -> Number {
+        var result: Number = [0; MOST]
+        var at = size
+        while at > 0 {
+            at -= 1
+            var bit = 64u32
+            while bit > 0 {
+                bit -= 1
+                var twice: Number = [0; MOST]
+                var carry = 0u64
+                for i in 0..self.size { (twice[i], carry) = add_with(result[i], result[i], carry) }
+                twice[0] |= x[at] >> bit & 1
+                result = self.below(twice, carry)
+            }
+        }
+        result
+    }
+}
+
+pub enum Padding {
+    Pkcs1
+    Pss
+}
+
+pub struct RsaPublic {
+    ring: Ring
+    exponent: u64
+    bits: usize
+}
+
+fn prefix_of(kind: HashKind) -> [u8; 19] {
+    let (last, size) = match kind { Sha256 => (1u8, 32u8), Sha384 => (2, 48), Sha512 => (3, 64) }
+    [0x30, 17 + size, 0x30, 13, 6, 9, 0x60, 0x86, 0x48, 1, 0x65, 3, 4, 2, last, 5, 0, 4, size]
+}
+
+fn pad_simply(kind: HashKind, digest: [u8], mut into: [u8]) -> bool {
+    let prefix = prefix_of(kind)
+    let used = prefix.len + digest.len
+    if into.len < used + 11 || digest.len != kind.size() { return false }
+    let edge = into.len - used
+    into.fill(0xff)
+    into[0] = 0
+    into[1] = 1
+    into[edge - 1] = 0
+    into[edge..edge + prefix.len].copy_from(prefix)
+    into[edge + prefix.len..].copy_from(digest)
+    true
+}
+
+fn mask_with(kind: HashKind, seed: [u8], mut data: [u8]) {
+    var (at, count) = (0usize, 0u32)
+    while at < data.len {
+        var h = Hasher.new(kind)
+        h.add(seed)
+        h.add(count.to_be_bytes())
+        let block = h.finish()
+        let n = min(kind.size(), data.len - at)
+        for i in 0..n { data[at + i] ^= block.bytes()[i] }
+        at += n
+        count += 1
+    }
+}
+
+fn salted(kind: HashKind, digest: [u8], salt: [u8]) -> Digest {
+    var h = Hasher.new(kind)
+    h.add([0u8; 8])
+    h.add(digest)
+    h.add(salt)
+    h.finish()
+}
+
+fn pad_with_salt(kind: HashKind, digest: [u8], salt: [u8], bits: usize, mut into: [u8]) -> bool {
+    let size = kind.size()
+    if into.len < size * 2 + 2 || digest.len != size || salt.len != size { return false }
+    let h = salted(kind, digest, salt)
+    let edge = into.len - size - 1
+    into.fill(0)
+    into[edge - size - 1] = 1
+    into[edge - size..edge].copy_from(salt)
+    mask_with(kind, h.bytes(), mut into[..edge])
+    into[0] &= 0xff >> (into.len * 8 - bits) as u32
+    into[edge..edge + size].copy_from(h.bytes())
+    into[edge + size] = 0xbc
+    true
+}
+
+fn is_salted(kind: HashKind, digest: [u8], bits: usize, mut coded: [u8]) -> bool {
+    let size = kind.size()
+    if coded.len < size * 2 + 2 || digest.len != size { return false }
+    let edge = coded.len - size - 1
+    let unused = (coded.len * 8 - bits) as u32
+    if coded[coded.len - 1] != 0xbc || coded[0] & ~(0xffu8 >> unused) != 0 { return false }
+    var h = [0u8; 64]
+    h[..size].copy_from(coded[edge..edge + size])
+    mask_with(kind, h[..size], mut coded[..edge])
+    coded[0] &= 0xff >> unused
+    let start = edge - size - 1
+    for i in 0..start { if coded[i] != 0 { return false } }
+    coded[start] == 1 && salted(kind, digest, coded[start + 1..edge]).bytes() == h[..size]
+}
+
+impl RsaPublic {
+    pub fn new(n: [u8], e: [u8]) -> Option<RsaPublic> {
+        let (number, size) = number_from(n)?
+        let (exponent, words) = number_from(e)?
+        if words != 1 || exponent[0] < 3 || exponent[0] & 1 == 0 || exponent[0] >> 33 != 0 {
+            return None
+        }
+        let ring = Ring.of(number, size)?
+        let bits = size * 64 - number[size - 1].leading_zeros() as usize
+        if bits < 2048 { return None }
+        Some(RsaPublic { ring, exponent: exponent[0], bits })
+    }
+    pub fn size(self) -> usize { (self.bits + 7) / 8 }
+    pub fn verify(self, padding: Padding, kind: HashKind, digest: [u8], signature: [u8]) -> bool {
+        let size = self.size()
+        if signature.len != size { return false }
+        let (s, _) = number_from(signature) else { return false }
+        if !self.ring.is_below(s) { return false }
+        let opened = self.ring.public_power(s, self.exponent)
+        var coded = [0u8; MOST_BYTES]
+        put_number(opened, mut coded[..size])
+        match padding {
+            Pkcs1 => {
+                var wanted = [0u8; MOST_BYTES]
+                pad_simply(kind, digest, mut wanted[..size]) && wanted[..size] == coded[..size]
+            }
+            Pss => {
+                let bits = self.bits - 1
+                let used = (bits + 7) / 8
+                (used == size || coded[0] == 0) &&
+                    is_salted(kind, digest, bits, mut coded[size - used..size])
+            }
+        }
+    }
+}
+
+pub struct RsaSecret {
+    public: RsaPublic
+    p: Ring
+    q: Ring
+    dp: Number
+    dq: Number
+    q_inverse: Number
+}
+
+impl RsaSecret {
+    pub fn new(
+        n: [u8],
+        e: [u8],
+        p: [u8],
+        q: [u8],
+        dp: [u8],
+        dq: [u8],
+        q_inverse: [u8]
+    ) -> Option<RsaSecret> {
+        let public = RsaPublic.new(n, e)?
+        let (p, p_size) = number_from(p)?
+        let (q, q_size) = number_from(q)?
+        if p_size + q_size > MOST { return None }
+        let (p, q) = (Ring.of(p, p_size)?, Ring.of(q, q_size)?)
+        let (dp, dq, q_inverse) = (
+            number_from(dp)?.0,
+            number_from(dq)?.0,
+            number_from(q_inverse)?.0
+        )
+        if !p.is_below(dp) || !q.is_below(dq) || !p.is_below(q_inverse) { return None }
+        Some(RsaSecret { public, p, q, dp, dq, q_inverse })
+    }
+    pub fn size(self) -> usize { self.public.size() }
+    pub fn is_for(self, n: [u8]) -> bool {
+        number_from(n) is Some((number, _)) && self.public.ring.n == number
+    }
+
+    fn raw_power(self, x: Number) -> Option<Number> {
+        let size = self.public.ring.size
+        let (p, q) = (self.p, self.q)
+        let a = p.secret_power(p.rest_of(x, size), self.dp)
+        let b = q.secret_power(q.rest_of(x, size), self.dq)
+        let h = p.times(p.enter(p.sub(a, p.rest_of(b, q.size))), self.q_inverse)
+        var sum: Number = [0; MOST]
+        sum[..q.size].copy_from(b[..q.size])
+        for i in 0..p.size {
+            var carry = 0u64
+            for j in 0..q.size {
+                (sum[i + j], carry) = multiply_add(h[i], q.n[j], sum[i + j], carry)
+            }
+            var at = i + q.size
+            while at < MOST {
+                (sum[at], carry) = add_with(sum[at], carry, 0)
+                at += 1
+            }
+        }
+        let ring = self.public.ring
+        if !ring.is_below(sum) || ring.public_power(sum, self.public.exponent) != x { return None }
+        Some(sum)
+    }
+    pub fn sign(
+        self,
+        padding: Padding,
+        kind: HashKind,
+        digest: [u8],
+        salt: [u8],
+        mut into: [u8]
+    ) -> bool {
+        let size = self.size()
+        if into.len != size { return false }
+        var coded = [0u8; MOST_BYTES]
+        let padded = match padding {
+            Pkcs1 => pad_simply(kind, digest, mut coded[..size])
+            Pss => {
+                let bits = self.public.bits - 1
+                let used = (bits + 7) / 8
+                pad_with_salt(kind, digest, salt, bits, mut coded[size - used..size])
+            }
+        }
+        if !padded { return false }
+        let (x, _) = number_from(coded[..size]) else { return false }
+        let made = self.raw_power(x) else { return false }
+        put_number(made, mut into)
+        true
+    }
+}
+
+const TEST_KEY: [str; 7] = [
+    "d9b15fe97fb930863ebd725453109248c2b65712f9bb90bdd3c16229b1662a15096eec1b38d675a5636af95028e6f2c867f00db922ea34797268bead918b933cc024e54055cd564090a6f4ff30d16fb1604cd3bb58c0d06c0c5df7a72a0483e8c3a22e92aeefbf9373a6c9ea82f3ab1870186dfd2e073fcbebf0155cc178cb89bcfdeeeaf234f88cf03d078450733d3167f312e9ab79a80a30a710f0dcbd466039f110015e9afbbe65c98f65b70d7c676971b781a92a57d11976efe47a86702569bc5c991d74f4a78dde30a9d9473cd0e310215252e1946bf63d0b5bac7264c7691f289866624c1c2451beda90289394d4b099f685fdb9bc57610be6b0dc5875",
+    "010001",
+    "f9ae66bb0126cfebf13f945a11399d0795a7e8b33624326bad9d5f2b3a630bc0c5073ce1fa4b6237c6c9eb8575901bcd7d61a6129222bcdee5d9f484095a2667dd4224ae53beb0f25cf46231df11fc05758d109d91839da874427721a367e2a08aaf16280ba639bfaf02f8abc4fb6e83abe53943607f7df00f42f45875caff7f",
+    "df33bb4da81df057e83ec85fe6d9a43bd4afef2e56d1db6d8f728e3d1026b9ec61520a4326dbb62ecd00440af1c0a7c43a408ef4751b5db89c555a6f333be6cf24825a8a8969ab1afedd06cacdb283c7c5607a5466805432044bfd0a019d569105fb417245fc66b6d503eaaf662d13f7667b53225c2ef677b74b22024f0ba20b",
+    "5f40837c9021e86c90aabac3e9925b2fcb8e351e396771bcd68d15037ed0ce690a418a9e834842fe185e6bf58c36200532f20fd341e0f2c0ee5b4a071d3241389a96633c0642d76a7ebfd4be45e5ac89c0a0c257fa6d85b600346312782e67aceb7b842e5ed35970a129b70880ab932bb4664c8441ca2197759b0b70bbef67ad",
+    "b77e99ff6fb49d4047c84586c20c2efe990dc23e8055aa6559c6bdb4e9b04cad4e1cda1ef6b52e032fb98636d124a747a4f42a1242ac2ad278839b034c4574acdac0e79a78f98c17776b52082c2f143389ca950709f57a425c51f446e3a8ebdff1e0eb9efc76522300e06571a93869efbc2aaadfd6952d3ea24b7c3c15abe49d",
+    "f30dd40efe6dc9d2643412a054859dbd2170057dc260e43b508f771d29ba9b5362c4567055dae6c4a305abbe1024ed3fd7fb82e3ff2b0ca6f9a786016da13de2d7cc5b981103fecb61f81dd264d03dcb498e896105e78c4056d5024b03c337136a55b13e332ff069863087747faf95027de4653c9a59ce5ed107b1b7f0339ad5"
+]
+
+test "signatures of others and of ourselves" {
+    let part = |i: usize| from_hex(TEST_KEY[i]).unwrap()
+    let secret =
+        RsaSecret.new(part(0), part(1), part(2), part(3), part(4), part(5), part(6)).unwrap()
+    let public = RsaPublic.new(part(0), part(1)).unwrap()
+    let text = b"signed by somebody else"
+    let simple = from_hex("aa8baea7411b3191df74e2905af9c5f9c599bee2f0f901a9c934f964f39cd318af3149c01d225b7b26e72a549a0b5b20355e003b55df788fcfd3dd003ca8fdf9b75d18920c42f42a76bd324408b366dc1bf94c9ccdd10e0d9f9048d3972e4d3d85273bb3cc2747b1fec4f0dd674fada3bfb7c07d29c6a428284f6bd314778720003a913de5643116f4dc29ca2687f0be1a82d1f8704ada2fb498ab368ef453823b6b9a8d4d8082fdb12c7106f823245684d9f8882616ac1c534ccb65a190cdabbbe9a4a629b557b341222f3e2b6df178a500d1b1a1eeeace61fd45022e3e9acda9a9f6a78045619c71a4c3ca48d59ffa1c4d0f95f7d7329134d4d1d48700989d")
+        .unwrap()
+    let salted = from_hex("38a104d74d77aaaaa8e4c1234a7effa51099827e44ea2e80e2ed33f2cf19e6e04037639ae8b7fc106565afecbf7960b9d15c772d58448f26f23a75e4001566e49b7f041a360f532b70dd86c562a78c59b4421089cd7e33bafc45560d876a9bd557cb16efc3e34183179aa77a647659d30239670899eb6c18d1fab3bbf35d7517ac88f8facb5fc54ef8995681cd5979c73a053ee93d2182632d579816b82dc2dbbecc208a76baf2aa5298e647deb771e2a44996ac9e0fdb243233542a8297fa9bf52c79a13b0a3b432cc9c8fecd42a88ee05618ac9d2c8f49ea3e70b5b143c3932958740f1f270477c4bf8ac7d9c247e355b83e827565c134626969f9c27e509f")
+        .unwrap()
+    let (first, second) = (HashKind.Sha256.of(text), HashKind.Sha384.of(text))
+    expect public.verify(Pkcs1, HashKind.Sha256, first.bytes(), simple)
+    expect public.verify(Pss, Sha384, second.bytes(), salted)
+    expect !public.verify(Pss, HashKind.Sha256, first.bytes(), simple)
+    expect !public.verify(Pkcs1, Sha384, second.bytes(), salted)
+    var made = [0u8; 256]
+    expect secret.sign(Pkcs1, HashKind.Sha256, first.bytes(), [], mut made) && made == simple[..]
+    expect secret.sign(Pss, Sha384, second.bytes(), [7u8; 48], mut made)
+    expect public.verify(Pss, Sha384, second.bytes(), made)
+    made[100] ^= 1
+    expect !public.verify(Pss, Sha384, second.bytes(), made)
+    expect !public.verify(Pss, Sha384, second.bytes(), made[..255])
+    expect !public.verify(Pkcs1, HashKind.Sha256, first.bytes(), [255u8; 256])
+    expect !public.verify(Pkcs1, HashKind.Sha256, first.bytes(), [0u8; 256])
+    expect RsaPublic.new(part(2), part(1)) is None && RsaPublic.new(part(0), [2u8]) is None
+}

@@ -1,0 +1,542 @@
+use std.aes.Aes
+use std.checksum.{from_hex, to_hex}
+use std.cpu.{has_aes, has_carryless}
+use std.intrinsics.{
+    aes_last_round, aes_round, black_box, bswap, carryless_high, carryless_low, mul_wide, ptr_cast,
+    simd_load, simd_shuffle_bytes, simd_store, slice_ptr
+}
+use std.modular.{add_with, mask_of}
+
+type Block = Simd<u8, 16>
+type Pair = Simd<u64, 2>
+type Words = Simd<u32, 8>
+
+const BLOCK: usize = 16
+const BATCH: usize = 8
+const LONGEST: usize = 0xf_ffff_ffe0
+
+const BYTES_REVERSED: [u8; 16] = [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+const HALVES_SWAPPED: [u8; 16] = [8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7]
+const LOW_UP: [u8; 16] = [128, 128, 128, 128, 128, 128, 128, 128, 0, 1, 2, 3, 4, 5, 6, 7]
+const HIGH_DOWN: [u8; 16] = [8, 9, 10, 11, 12, 13, 14, 15, 128, 128, 128, 128, 128, 128, 128, 128]
+
+@inline
+fn arranged(x: Pair, order: [u8; 16]) -> Pair {
+    simd_shuffle_bytes(x.view_as<u8, 16>(), Block.load(order)).view_as<u64, 2>()
+}
+
+@inline
+fn read_block(p: ptr<u8>, at: usize) -> Block { simd_load<u8, 16>(p.add(at)) }
+
+@inline
+fn as_number(x: Block) -> Pair {
+    simd_shuffle_bytes(x, Block.load(BYTES_REVERSED)).view_as<u64, 2>()
+}
+
+fn part_block(data: [u8]) -> Block {
+    var whole = [0u8; 16]
+    let n = min(data.len, 16)
+    whole[..n].copy_from(data[..n])
+    Block.load(whole)
+}
+
+struct Product {
+    low: Pair
+    high: Pair
+    middle: Pair
+}
+
+impl Product {
+    @inline
+    fn none() -> Product {
+        Product { low: Pair.splat(0), high: Pair.splat(0), middle: Pair.splat(0) }
+    }
+    @inline
+    fn add(self, a: Pair, b: Pair) -> Product {
+        let (x, y) = (a ^ arranged(a, HALVES_SWAPPED), b ^ arranged(b, HALVES_SWAPPED))
+        Product {
+            low: self.low ^ carryless_low(a, b),
+            high: self.high ^ carryless_high(a, b),
+            middle: self.middle ^ carryless_low(x, y)
+        }
+    }
+    @inline
+    fn reduced(self) -> Pair {
+        let middle = self.middle ^ self.low ^ self.high
+        let low = self.low ^ arranged(middle, LOW_UP)
+        let high = self.high ^ arranged(middle, HIGH_DOWN)
+        let by = Pair.load([0xc200_0000_0000_0000, 0xc200_0000_0000_0000])
+        let once = arranged(low, HALVES_SWAPPED) ^ carryless_low(low, by)
+        arranged(once, HALVES_SWAPPED) ^ carryless_low(once, by) ^ high
+    }
+}
+
+fn low_product(x: u64, y: u64) -> u64 {
+    const EVERY_FOURTH: u64 = 0x1111_1111_1111_1111
+    var sum = 0u64
+    for i in 0..4u32 {
+        var part = 0u64
+        for k in 0..4u32 {
+            let a = x & EVERY_FOURTH << k
+            let b = y & EVERY_FOURTH << ((i + 4 - k) & 3)
+            part ^= a *% b
+        }
+        sum |= part & EVERY_FOURTH << i
+    }
+    sum
+}
+
+fn slow_product(x: u64, y: u64) -> (u64, u64) {
+    (low_product(x, y), low_product(x.reverse_bits(), y.reverse_bits()).reverse_bits() >> 1)
+}
+
+fn multiply_slowly(a: [u64; 2], b: [u64; 2]) -> [u64; 2] {
+    let (l0, l1) = slow_product(a[0], b[0])
+    let (h0, h1) = slow_product(a[1], b[1])
+    let (m0, m1) = slow_product(a[0] ^ a[1], b[0] ^ b[1])
+    let (x0, x1) = (l0, l1 ^ m0 ^ l0 ^ h0)
+    let (x2, x3) = (h0 ^ m1 ^ l1 ^ h1, h1)
+    let fold = |x: u64| (x << 63 ^ x << 62 ^ x << 57, x ^ x >> 1 ^ x >> 2 ^ x >> 7)
+    let (a0, b0) = fold(x0)
+    let y1 = x1 ^ a0
+    let (a1, b1) = fold(y1)
+    [x2 ^ b0 ^ a1, x3 ^ b1]
+}
+
+fn doubled(x: [u64; 2]) -> [u64; 2] {
+    let over = mask_of(x[1] >> 63)
+    [x[0] << 1 ^ over & 1, (x[1] << 1 | x[0] >> 63) ^ over & 0xc200_0000_0000_0000]
+}
+
+struct Counted {
+    aes: Aes
+    powers: [[u64; 2]; 8]
+}
+
+impl Counted {
+    fn new(key: [u8]) -> Counted
+        requires key.len == 16 || key.len == 32
+    {
+        let aes = Aes.new(key)
+        let h = aes.encrypt([0; 16])
+        let first = doubled([h[..].read_be<u64>(8), h[..].read_be<u64>(0)])
+        var powers = [first; 8]
+        for i in 1..8usize { powers[i] = multiply_slowly(powers[i - 1], first) }
+        Counted { aes, powers }
+    }
+    @inline
+    fn power(self, i: usize) -> Pair { Pair.load(self.powers[i]) }
+
+    fn absorb(self, sum: Pair, data: [u8]) -> Pair {
+        var x = sum
+        var at = 0usize
+        let p = slice_ptr(data)
+        if has_carryless() {
+            while data.len - at >= BLOCK * BATCH {
+                var all = Product.none().add(x ^ as_number(read_block(p, at)), self.power(7))
+                for i in 1..BATCH {
+                    all = all.add(as_number(read_block(p, at + i * BLOCK)), self.power(7 - i))
+                }
+                x = all.reduced()
+                at += BLOCK * BATCH
+            }
+            while at < data.len {
+                x = Product.none()
+                    .add(x ^ as_number(part_block(data[at..])), self.power(0))
+                    .reduced()
+                at += min(BLOCK, data.len - at)
+            }
+            return x
+        }
+        while at < data.len {
+            let y = x ^ as_number(part_block(data[at..]))
+            x = Pair.load(multiply_slowly([y.lane(0), y.lane(1)], self.powers[0]))
+            at += min(BLOCK, data.len - at)
+        }
+        x
+    }
+
+    fn encipher(self, nonce: [u8; 12], mut data: [u8], sum: Pair, seals: bool) -> Pair {
+        var x = sum
+        var start = [0u8; 16]
+        start[..12].copy_from(nonce)
+        var count = 2u32
+        var at = 0usize
+        if has_aes() && has_carryless() {
+            let p = slice_ptr(data)
+            let base = Block.load(start).view_as<u32, 4>()
+            let keys: ptr<u8> = ptr_cast(slice_ptr(self.aes.forward))
+            let rounds = self.aes.rounds
+            while data.len - at >= BLOCK * BATCH {
+                var b = [base.view_as<u8, 16>(); BATCH]
+                let first = read_block(keys, 0)
+                for i in 0..BATCH {
+                    b[i] = base.with_lane(3, bswap(count +% i as u32)).view_as<u8, 16>() ^ first
+                }
+                for r in 1..rounds {
+                    let key = read_block(keys, r * BLOCK)
+                    for i in 0..BATCH { b[i] = aes_round(b[i], key) }
+                }
+                let last = read_block(keys, rounds * BLOCK)
+                var all = Product.none()
+                for i in 0..BATCH {
+                    let given = read_block(p, at + i * BLOCK)
+                    let made = aes_last_round(b[i], last) ^ given
+                    let coded = as_number(if seals { made } else { given })
+                    all = all.add(if i == 0 { x ^ coded } else { coded }, self.power(7 - i))
+                    simd_store(p.add(at + i * BLOCK), made)
+                }
+                x = all.reduced()
+                count +%= BATCH as u32
+                at += BLOCK * BATCH
+            }
+        }
+        if !seals { x = self.absorb(x, data[at..]) }
+        let rest = at
+        while at < data.len {
+            start[..].write_be<u32>(12, count)
+            let stream = self.aes.encrypt(start)
+            let n = min(BLOCK, data.len - at)
+            for i in 0..n { data[at + i] ^= stream[i] }
+            count +%= 1
+            at += n
+        }
+        if seals { x = self.absorb(x, data[rest..]) }
+        x
+    }
+
+    fn run(self, nonce: [u8; 12], extra: [u8], mut data: [u8], seals: bool) -> [u8; 16] {
+        let first = self.absorb(Pair.splat(0), extra)
+        let coded = self.encipher(nonce, mut data, first, seals)
+        var lengths = [0u8; 16]
+        lengths[..].write_be<u64>(0, extra.len as u64 * 8)
+        lengths[..].write_be<u64>(8, data.len as u64 * 8)
+        let sum = self.absorb(coded, lengths)
+        var start = [0u8; 16]
+        start[..12].copy_from(nonce)
+        start[15] = 1
+        let mask = self.aes.encrypt(start)
+        var tag = [0u8; 16]
+        tag[..].write_be<u64>(0, sum.lane(1) ^ mask[..].read_be<u64>(0))
+        tag[..].write_be<u64>(8, sum.lane(0) ^ mask[..].read_be<u64>(8))
+        tag
+    }
+}
+
+struct Sum {
+    r: [u64; 3]
+    h: [u64; 3] = [0; 3]
+    pad: [u64; 2]
+}
+
+const LOW44: u64 = (1 << 44) - 1
+const LOW42: u64 = (1 << 42) - 1
+
+@inline
+fn plus(sum: (u64, u64), a: u64, b: u64) -> (u64, u64) {
+    let (low, high) = mul_wide(a, b)
+    let (total, carry) = add_with(sum.0, low, 0)
+    (total, sum.1 +% high +% carry)
+}
+
+@inline
+fn raised(sum: (u64, u64), by: u64) -> (u64, u64) {
+    let (total, carry) = add_with(sum.0, by, 0)
+    (total, sum.1 +% carry)
+}
+
+impl Sum {
+    fn new(key: [u8]) -> Sum
+        requires key.len >= 32
+    {
+        let (a, b) = (key.read<u64>(0), key.read<u64>(8))
+        Sum {
+            r: [
+                a & 0xffc_0fff_ffff,
+                (a >> 44 | b << 20) & 0xfff_ffc0_ffff,
+                b >> 24 & 0xf_ffff_fc0f
+            ],
+            pad: [key.read<u64>(16), key.read<u64>(24)]
+        }
+    }
+    fn add(mut self, data: [u8]) {
+        let [r0, r1, r2] = self.r
+        let (s1, s2) = (r1 *% 20, r2 *% 20)
+        var [h0, h1, h2] = self.h
+        var at = 0usize
+        while at < data.len {
+            var words = [0u64; 2]
+            if data.len - at >= BLOCK {
+                words = [data.read<u64>(at), data.read<u64>(at + 8)]
+            } else {
+                var last = [0u8; 16]
+                last[..data.len - at].copy_from(data[at..])
+                words = [last[..].read<u64>(0), last[..].read<u64>(8)]
+            }
+            let [a, b] = words
+            h0 +%= a & LOW44
+            h1 +%= (a >> 44 | b << 20) & LOW44
+            h2 +%= b >> 24 | 1 << 40
+            let d0 = plus(plus(mul_wide(h0, r0), h1, s2), h2, s1)
+            let d1 = plus(plus(mul_wide(h0, r1), h1, r0), h2, s2)
+            let d2 = plus(plus(mul_wide(h0, r2), h1, r1), h2, r0)
+            let e1 = raised(d1, d0.0 >> 44 | d0.1 << 20)
+            let e2 = raised(d2, e1.0 >> 44 | e1.1 << 20)
+            h0 = (d0.0 & LOW44) +% (e2.0 >> 42 | e2.1 << 22) *% 5
+            h1 = (e1.0 & LOW44) +% (h0 >> 44)
+            h0 &= LOW44
+            h2 = e2.0 & LOW42
+            at += min(BLOCK, data.len - at)
+        }
+        self.h = [h0, h1, h2]
+    }
+    fn finish(self) -> [u8; 16] {
+        var [h0, h1, h2] = self.h
+        for _ in 0..2 {
+            h2 +%= h1 >> 44
+            h1 &= LOW44
+            h0 +%= (h2 >> 42) *% 5
+            h2 &= LOW42
+            h1 +%= h0 >> 44
+            h0 &= LOW44
+        }
+        let g0 = h0 +% 5
+        let g1 = h1 +% (g0 >> 44)
+        let g2 = h2 +% (g1 >> 44) -% (1 << 42)
+        let keep = mask_of(g2 >> 63)
+        h0 = h0 & keep | g0 & LOW44 & ~keep
+        h1 = h1 & keep | g1 & LOW44 & ~keep
+        h2 = h2 & keep | g2 & LOW42 & ~keep
+        let (low, carry) = add_with(h0 | h1 << 44, self.pad[0], 0)
+        let (high, _) = add_with(h1 >> 20 | h2 << 24, self.pad[1], carry)
+        var tag = [0u8; 16]
+        tag[..].write<u64>(0, low)
+        tag[..].write<u64>(8, high)
+        tag
+    }
+}
+
+@inline
+fn turned(x: Words, by: u32) -> Words { x << by | x >> 32 - by }
+
+@inline
+fn quarter(mut x: [Words; 16], a: usize, b: usize, c: usize, d: usize) {
+    x[a] = x[a] + x[b]
+    x[d] = turned(x[d] ^ x[a], 16)
+    x[c] = x[c] + x[d]
+    x[b] = turned(x[b] ^ x[c], 12)
+    x[a] = x[a] + x[b]
+    x[d] = turned(x[d] ^ x[a], 8)
+    x[c] = x[c] + x[d]
+    x[b] = turned(x[b] ^ x[c], 7)
+}
+
+fn stream(key: [u32; 8], nonce: [u32; 3], count: u32, mut into: [u8; 512]) {
+    let start = [
+        0x6170_7865u32,
+        0x3320_646e,
+        0x7962_2d32,
+        0x6b20_6574,
+        key[0],
+        key[1],
+        key[2],
+        key[3],
+        key[4],
+        key[5],
+        key[6],
+        key[7],
+        count,
+        nonce[0],
+        nonce[1],
+        nonce[2]
+    ]
+    var x = [Words.splat(0); 16]
+    for i in 0..16usize { x[i] = Words.splat(start[i]) }
+    x[12] = x[12] + Words.steps()
+    let before = x
+    for _ in 0..10 {
+        quarter(mut x, 0, 4, 8, 12)
+        quarter(mut x, 1, 5, 9, 13)
+        quarter(mut x, 2, 6, 10, 14)
+        quarter(mut x, 3, 7, 11, 15)
+        quarter(mut x, 0, 5, 10, 15)
+        quarter(mut x, 1, 6, 11, 12)
+        quarter(mut x, 2, 7, 8, 13)
+        quarter(mut x, 3, 4, 9, 14)
+    }
+    for i in 0..16usize { x[i] = x[i] + before[i] }
+    let p: ptr<u32> = ptr_cast(slice_ptr(into))
+    for half in 0..2usize {
+        var rows = [Words.splat(0); 8]
+        for i in 0..8usize { rows[i] = x[half * 8 + i] }
+        for _ in 0..3 {
+            let r = rows
+            for i in 0..4usize {
+                rows[i * 2] = r[i].interleave_low(r[i + 4])
+                rows[i * 2 + 1] = r[i].interleave_high(r[i + 4])
+            }
+        }
+        for i in 0..8usize { simd_store(p.add(i * 16 + half * 8), rows[i]) }
+    }
+}
+
+@inline
+fn blend(mut data: [u8], at: usize, stream: [u8]) {
+    let n = min(data.len - at, stream.len)
+    var i = 0usize
+    let (p, q) = (slice_ptr(data).add(at), slice_ptr(stream))
+    while n - i >= 32 {
+        simd_store(p.add(i), simd_load<u8, 32>(p.add(i)) ^ simd_load<u8, 32>(q.add(i)))
+        i += 32
+    }
+    while i < n {
+        data[at + i] ^= stream[i]
+        i += 1
+    }
+}
+
+struct Streamed {
+    key: [u32; 8]
+}
+
+impl Streamed {
+    fn new(key: [u8]) -> Streamed
+        requires key.len == 32
+    {
+        var words = [0u32; 8]
+        for i in 0..8usize { words[i] = key.read<u32>(i * 4) }
+        Streamed { key: words }
+    }
+    fn run(self, nonce: [u8; 12], extra: [u8], mut data: [u8], seals: bool) -> [u8; 16] {
+        let words = [nonce[..].read<u32>(0), nonce[..].read<u32>(4), nonce[..].read<u32>(8)]
+        var made = [0u8; 512]
+        stream(self.key, words, 0, mut made)
+        var sum = Sum.new(made[..32])
+        sum.add(extra)
+        if !seals { sum.add(data) }
+        blend(mut data, 0, made[64..])
+        var (at, count) = (448usize, 8u32)
+        while at < data.len {
+            stream(self.key, words, count, mut made)
+            blend(mut data, at, made)
+            count +%= 8
+            at += 512
+        }
+        if seals { sum.add(data) }
+        var lengths = [0u8; 16]
+        lengths[..].write<u64>(0, extra.len as u64)
+        lengths[..].write<u64>(8, data.len as u64)
+        sum.add(lengths)
+        sum.finish()
+    }
+}
+
+pub enum Cipher {
+    AesGcm
+    ChaCha20Poly1305
+}
+
+enum Inner {
+    Counted(Counted)
+    Streamed(Streamed)
+}
+
+pub struct SealKey {
+    inner: Inner
+}
+
+pub fn is_equal_in_constant_time(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len { return false }
+    var differs = 0u8
+    for i in 0..a.len { differs |= a[i] ^ b[i] }
+    black_box(differs) == 0
+}
+
+impl SealKey {
+    pub fn new(cipher: Cipher, key: [u8]) -> SealKey
+        requires key.len == 32 || key.len == 16 && cipher is AesGcm
+    {
+        SealKey {
+            inner: match cipher {
+                AesGcm => Counted(Counted.new(key))
+                ChaCha20Poly1305 => Streamed(Streamed.new(key))
+            }
+        }
+    }
+    fn run(self, nonce: [u8; 12], extra: [u8], mut data: [u8], seals: bool) -> [u8; 16] {
+        match self.inner {
+            Counted(k) => k.run(nonce, extra, mut data, seals)
+            Streamed(k) => k.run(nonce, extra, mut data, seals)
+        }
+    }
+    pub fn seal(self, nonce: [u8; 12], extra: [u8], mut data: [u8]) -> [u8; 16] {
+        assert data.len <= LONGEST
+        self.run(nonce, extra, mut data, true)
+    }
+    pub fn open(self, nonce: [u8; 12], extra: [u8], mut data: [u8], tag: [u8]) -> bool {
+        if data.len > LONGEST { return false }
+        let real = self.run(nonce, extra, mut data, false)
+        if is_equal_in_constant_time(real, tag) { return true }
+        data.fill(0)
+        false
+    }
+}
+
+fn check(cipher: Cipher, key: str, nonce: str, extra: str, plain: str, coded: str)
+    needs Alloc
+{
+    let bytes = |text: str| from_hex(text).unwrap()
+    let key = bytes(key)
+    assert key.len == 32 || key.len == 16 && cipher is AesGcm
+    let key = SealKey.new(cipher, key)
+    var n = [0u8; 12]
+    n[..].copy_from(bytes(nonce))
+    var data = bytes(plain)
+    let tag = key.seal(n, bytes(extra), mut data)
+    let whole: String = "{to_hex(data)}{to_hex(tag)}"
+    expect whole == coded
+    expect key.open(n, bytes(extra), mut data, tag) && data == bytes(plain)
+    let again = key.seal(n, bytes(extra), mut data)
+    expect again == tag
+    n[0] ^= 1
+    expect !key.open(n, bytes(extra), mut data, tag)
+}
+
+test "published sealed messages" {
+    check(
+        AesGcm,
+        "feffe9928665731c6d6a8f9467308308",
+        "cafebabefacedbaddecaf888",
+        "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+        "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+        "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e0915bc94fbc3221a5db94fae95ae7121a47"
+    )
+    check(
+        AesGcm,
+        "00000000000000000000000000000000",
+        "000000000000000000000000",
+        "",
+        "",
+        "58e2fccefa7e3061367f1d57a4e7455a"
+    )
+    check(
+        ChaCha20Poly1305,
+        "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+        "070000004041424344454647",
+        "50515253c0c1c2c3c4c5c6c7",
+        "4c616469657320616e642047656e746c656d656e206f662074686520636c617373206f66202739393a204966204920636f756c64206f6666657220796f75206f6e6c79206f6e652074697020666f7220746865206675747572652c2073756e73637265656e20776f756c642062652069742e",
+        "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691"
+    )
+}
+
+test "products with and without instructions agree" {
+    if !has_carryless() { return }
+    var (a, b) = ([0x0123_4567_89ab_cdefu64, 0xfedc_ba98_7654_3210], [0xc200_0000_0000_0001u64, 1])
+    for _ in 0..100 {
+        let slow = multiply_slowly(a, b)
+        let fast = Product.none().add(Pair.load(a), Pair.load(b)).reduced()
+        expect [fast.lane(0), fast.lane(1)] == slow
+        a = b
+        b = slow
+    }
+}

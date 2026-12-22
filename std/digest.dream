@@ -1,0 +1,278 @@
+use std.checksum.{Sha256, to_hex}
+use std.intrinsics.{bswap, ptr_cast, slice_ptr}
+
+const ROUND: [u64; 80] = [
+    0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
+    0x3956c25bf348b538, 0x59f111f1b605d019, 0x923f82a4af194f9b, 0xab1c5ed5da6d8118,
+    0xd807aa98a3030242, 0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
+    0x72be5d74f27b896f, 0x80deb1fe3b1696b1, 0x9bdc06a725c71235, 0xc19bf174cf692694,
+    0xe49b69c19ef14ad2, 0xefbe4786384f25e3, 0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65,
+    0x2de92c6f592b0275, 0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
+    0x983e5152ee66dfab, 0xa831c66d2db43210, 0xb00327c898fb213f, 0xbf597fc7beef0ee4,
+    0xc6e00bf33da88fc2, 0xd5a79147930aa725, 0x06ca6351e003826f, 0x142929670a0e6e70,
+    0x27b70a8546d22ffc, 0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
+    0x650a73548baf63de, 0x766a0abb3c77b2a8, 0x81c2c92e47edaee6, 0x92722c851482353b,
+    0xa2bfe8a14cf10364, 0xa81a664bbc423001, 0xc24b8b70d0f89791, 0xc76c51a30654be30,
+    0xd192e819d6ef5218, 0xd69906245565a910, 0xf40e35855771202a, 0x106aa07032bbd1b8,
+    0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99, 0x34b0bcb5e19b48a8,
+    0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb, 0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3,
+    0x748f82ee5defb2fc, 0x78a5636f43172f60, 0x84c87814a1f0ab72, 0x8cc702081a6439ec,
+    0x90befffa23631e28, 0xa4506cebde82bde9, 0xbef9a3f7b2c67915, 0xc67178f2e372532b,
+    0xca273eceea26619c, 0xd186b8c721c0c207, 0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178,
+    0x06f067aa72176fba, 0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
+    0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc, 0x431d67c49c100d4c,
+    0x4cc5d4becb3e42b6, 0x597f299cfc657e2a, 0x5fcb6fab3ad6faec, 0x6c44198c4a475817
+]
+
+const START_512: [u64; 8] = [
+    0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+    0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179
+]
+
+const START_384: [u64; 8] = [
+    0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939,
+    0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4
+]
+
+struct Wide {
+    state: [u64; 8]
+    block: [u8; 128] = [0; 128]
+    used: usize = 0
+    total: u64 = 0
+}
+
+fn mix(mut state: [u64; 8], data: [u8]) {
+    let p = slice_ptr(data)
+    var w = [0u64; 80]
+    for i in 0..16usize { w[i] = bswap(ptr_cast<u8, u64>(p.add(i * 8)).load()) }
+    for i in 16..80usize {
+        let (x, y) = (w[i - 15], w[i - 2])
+        let s0 = x.rotate_right(1) ^ x.rotate_right(8) ^ x >> 7
+        let s1 = y.rotate_right(19) ^ y.rotate_right(61) ^ y >> 6
+        w[i] = w[i - 16] +% s0 +% w[i - 7] +% s1
+    }
+    var (a, b, c, d) = (state[0], state[1], state[2], state[3])
+    var (e, f, g, h) = (state[4], state[5], state[6], state[7])
+    for i in 0..80usize {
+        let s1 = e.rotate_right(14) ^ e.rotate_right(18) ^ e.rotate_right(41)
+        let t1 = h +% s1 +% (g ^ e & (f ^ g)) +% ROUND[i] +% w[i]
+        let s0 = a.rotate_right(28) ^ a.rotate_right(34) ^ a.rotate_right(39)
+        let t2 = s0 +% (a & b | c & (a | b))
+        h = g
+        g = f
+        f = e
+        e = d +% t1
+        d = c
+        c = b
+        b = a
+        a = t1 +% t2
+    }
+    let added = [a, b, c, d, e, f, g, h]
+    for i in 0..8usize { state[i] +%= added[i] }
+}
+
+impl Wide {
+    fn add(mut self, data: [u8]) {
+        assert self.used < 128
+        self.total += data.len as u64
+        var i = 0usize
+        if self.used > 0 {
+            i = min(128 - self.used, data.len)
+            self.block[self.used..self.used + i].copy_from(data[..i])
+            self.used += i
+            if self.used < 128 { return }
+            mix(mut self.state, self.block)
+            self.used = 0
+        }
+        while data.len - i >= 128 {
+            mix(mut self.state, data[i..i + 128])
+            i += 128
+        }
+        self.block[..data.len - i].copy_from(data[i..])
+        self.used = data.len - i
+    }
+    fn finish(self) -> [u8; 64] {
+        var last = self
+        assert last.used < 128
+        last.block[last.used] = 0x80
+        last.block[last.used + 1..].fill(0)
+        if last.used >= 112 {
+            mix(mut last.state, last.block)
+            last.block.fill(0)
+        }
+        last.block[..].write_be<u64>(112, self.total >> 61)
+        last.block[..].write_be<u64>(120, self.total << 3)
+        mix(mut last.state, last.block)
+        var digest = [0u8; 64]
+        for i in 0..8usize { digest[..].write_be<u64>(i * 8, last.state[i]) }
+        digest
+    }
+}
+
+@derive(Eq, Debug)
+pub enum HashKind {
+    Sha256
+    Sha384
+    Sha512
+}
+
+impl HashKind {
+    pub fn size(self) -> usize
+        ensures result <= 64
+    {
+        match self { Sha256 => 32, Sha384 => 48, Sha512 => 64 }
+    }
+    fn block(self) -> usize { if self is Sha256 { 64 } else { 128 } }
+    pub fn of(self, data: [u8]) -> Digest {
+        var hasher = Hasher.new(self)
+        hasher.add(data)
+        hasher.finish()
+    }
+}
+
+pub struct Digest {
+    whole: [u8; 64]
+    size: usize
+    invariant size <= 64
+}
+
+impl Digest {
+    pub fn bytes(self) -> [u8] { self.whole[..self.size] }
+}
+
+enum Inner {
+    Narrow(Sha256)
+    Wider(Wide)
+}
+
+pub struct Hasher {
+    kind: HashKind
+    inner: Inner
+}
+
+impl Hasher {
+    pub fn new(kind: HashKind) -> Hasher {
+        let inner = match kind {
+            Sha256 => Narrow(Sha256.new())
+            Sha384 => Wider(Wide { state: START_384 })
+            Sha512 => Wider(Wide { state: START_512 })
+        }
+        Hasher { kind, inner }
+    }
+    pub fn add(mut self, data: [u8]) {
+        match mut self.inner { Narrow(mut h) => h.add(data), Wider(mut h) => h.add(data) }
+    }
+    pub fn finish(self) -> Digest {
+        var whole = [0u8; 64]
+        match self.inner {
+            Narrow(h) => whole[..32].copy_from(h.finish())
+            Wider(h) => whole = h.finish()
+        }
+        Digest { whole, size: self.kind.size() }
+    }
+}
+
+pub struct Hmac {
+    inner: Hasher
+    outer: Hasher
+}
+
+impl Hmac {
+    pub fn new(kind: HashKind, key: [u8]) -> Hmac {
+        var block = [0u8; 128]
+        let size = kind.block()
+        if key.len > size {
+            let short = kind.of(key)
+            block[..short.size].copy_from(short.bytes())
+        } else {
+            block[..key.len].copy_from(key)
+        }
+        for i in 0..128usize { block[i] ^= 0x36 }
+        var inner = Hasher.new(kind)
+        inner.add(block[..size])
+        for i in 0..128usize { block[i] ^= 0x36 ^ 0x5c }
+        var outer = Hasher.new(kind)
+        outer.add(block[..size])
+        Hmac { inner, outer }
+    }
+    pub fn add(mut self, data: [u8]) { self.inner.add(data) }
+    pub fn finish(self) -> Digest {
+        var outer = self.outer
+        outer.add(self.inner.finish().bytes())
+        outer.finish()
+    }
+}
+
+pub fn hmac(kind: HashKind, key: [u8], data: [u8]) -> Digest {
+    var h = Hmac.new(kind, key)
+    h.add(data)
+    h.finish()
+}
+
+pub fn hkdf_extract(kind: HashKind, salt: [u8], secret: [u8]) -> Digest { hmac(kind, salt, secret) }
+
+pub fn hkdf_expand(kind: HashKind, key: [u8], about: [u8], mut into: [u8])
+    requires into.len <= 255 * kind.size()
+{
+    let start = Hmac.new(kind, key)
+    var before = Digest { whole: [0; 64], size: 0 }
+    var (at, turn) = (0usize, 1u8)
+    while at < into.len {
+        var h = start
+        h.add(before.bytes())
+        h.add(about)
+        h.add([turn])
+        before = h.finish()
+        let n = min(before.size, into.len - at)
+        into[at..at + n].copy_from(before.bytes()[..n])
+        at += n
+        turn +%= 1
+    }
+}
+
+test "published digests" {
+    let hex = |kind: HashKind, text: str| to_hex(kind.of(text.bytes()).bytes())
+    expect hex(Sha256, "abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    expect hex(Sha384, "abc") ==
+        "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+    expect hex(Sha512, "abc") ==
+        "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+    expect hex(Sha512, "") ==
+        "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+}
+
+test "a digest does not depend on the pieces" {
+    var data = [0u8; 700]
+    for i in 0..700usize { data[i] = (i * 7) as u8 }
+    for kind in [HashKind.Sha256, Sha384, Sha512] {
+        for len in [0usize, 1, 55, 56, 63, 64, 111, 112, 119, 120, 127, 128, 129, 255, 256, 700] {
+            let whole = kind.of(data[..len])
+            for step in [1usize, 13, 64, 128, 200] {
+                var h = Hasher.new(kind)
+                var at = 0usize
+                while at < len {
+                    let n = min(step, len - at)
+                    h.add(data[at..at + n])
+                    at += n
+                }
+                expect h.finish().bytes() == whole.bytes()
+            }
+        }
+    }
+}
+
+test "published codes and keys from a secret" {
+    let jefe = |kind: HashKind| to_hex(hmac(kind, b"Jefe", b"what do ya want for nothing?").bytes())
+    expect jefe(Sha256) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    expect jefe(Sha384) ==
+        "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649"
+    let secret = [0x0bu8; 22]
+    let salt = [0u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    let about = [0xf0u8, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9]
+    let key = hkdf_extract(Sha256, salt, secret)
+    expect to_hex(key.bytes()) == "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"
+    var out = [0u8; 42]
+    hkdf_expand(Sha256, key.bytes(), about, mut out)
+    expect to_hex(out) ==
+        "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+}
