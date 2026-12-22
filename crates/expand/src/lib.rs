@@ -44,6 +44,11 @@ pub struct Expansion {
     pub depth: u32,
     pub tokens: Vec<Token>,
 }
+impl Expansion {
+    pub fn text(&self) -> String {
+        quote::render_indented(&self.tokens)
+    }
+}
 #[derive(Default)]
 pub struct Expanded {
     pub diags: Vec<Diag>,

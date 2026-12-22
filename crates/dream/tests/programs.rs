@@ -209,3 +209,12 @@ fn programs() {
 fn rejected_programs() {
     summarize("rejected programs", &cases("tests/fail", "dream"), is_rejected);
 }
+
+#[test]
+fn expansions() {
+    summarize("expansions", &cases("tests/expand", "dream"), |path| {
+        let e = Expectation::parse(&std::fs::read_to_string(path.with_extension("expect")).unwrap());
+        let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
+        compare(relative, &compiler(&["expand", relative]), &e).map_or_else(Verdict::Failed, |()| Verdict::Passed)
+    });
+}

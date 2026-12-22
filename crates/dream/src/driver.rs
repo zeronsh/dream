@@ -2,6 +2,7 @@ use crate::cli::{Cache, Command, Emit, Options};
 use crate::modules::{FileState, Loaded, Loader, Stamp};
 use crate::timing::Timings;
 use crate::{EXIT_FAILURE, bench, diagnostics, fingerprint, process};
+use dream_base::SourceMap;
 use dream_store::Store;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -85,6 +86,7 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
 
 enum Built {
     Program(PathBuf),
+    Printed,
     Nothing,
 }
 
@@ -92,7 +94,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let project = Project::locate(o)?;
     let output = project.output(o);
     let store = project.cache_directory(o).map(|d| Store::open(d.join("store"), dream_store::compiler_identity()));
-    let build_key = if o.emit.is_empty() && o.command != Command::Check { fingerprint::build_key(o, &project.file, &output) } else { None };
+    let build_key = if o.emit.is_empty() && !matches!(o.command, Command::Check | Command::Expand) { fingerprint::build_key(o, &project.file, &output) } else { None };
     if let (Some(store), Some(key)) = (&store, build_key)
         && fingerprint::is_current(store, key)
     {
@@ -114,9 +116,12 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         }
         let parsed: Vec<usize> = loader.loaded.asts.iter().map(|a| a.tokens.len()).collect();
         let Loaded { asts, sources, .. } = &mut loader.loaded;
-        let options = dream_expand::Options { first, ..Default::default() };
+        let options = dream_expand::Options { first, record: o.command == Command::Expand, ..Default::default() };
         let expanded = timings.phase("expand", || dream_expand::expand_with(asts, sources, options));
         timings.work(expanded.count, "macros");
+        if o.command == Command::Expand {
+            print_expansions(o, &expanded.expansions, &asts[0], parsed[0], sources);
+        }
         if diagnostics::report(expanded.diags, sources) {
             return Ok(Built::Nothing);
         }
@@ -125,6 +130,9 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
             let generated: Vec<Vec<dream_ast::Token>> = asts.iter().zip(parsed).map(|(a, n)| a.tokens[n..].to_vec()).collect();
             loader.load_mentioned_by(&generated.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
         }
+    }
+    if o.command == Command::Expand {
+        return Ok(Built::Printed);
     }
     let mut loaded = loader.loaded;
     if !build_program(o, &mut loaded, &output, timings)? {
@@ -135,6 +143,22 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         store.commit().map_err(|e| format!("cannot write the definition store: {e}"))?;
     }
     Ok(Built::Program(output))
+}
+
+fn print_expansions(o: &Options, expansions: &[dream_expand::Expansion], root: &dream_ast::Ast, written_tokens: usize, sources: &SourceMap) {
+    let line_of = |at: u32| sources.loc(at).map_or(0, |l| l.line);
+    let covers = |e: &dream_expand::Expansion, line: u32| {
+        let items = root.items.iter().filter(|i| i.tokens.end as usize <= written_tokens).map(|i| &root.tokens[i.tokens.range()]).filter_map(|t| Some((t.first()?.lo, t.last()?.hi)));
+        let around = items.filter(|(lo, hi)| (*lo..*hi).contains(&e.site.lo)).min_by_key(|(lo, hi)| hi - lo);
+        let (lo, hi) = around.unwrap_or((e.site.lo, e.site.hi));
+        e.file == root.file.0 && (line_of(lo)..=line_of(hi)).contains(&line)
+    };
+    for e in expansions {
+        let file = sources.file(e.file);
+        if o.line.map_or(!file.module.starts_with("std"), |line| covers(e, line)) {
+            println!("{}:{}: {}\n{}\n", file.path.display(), line_of(e.site.lo), e.name, e.text());
+        }
+    }
 }
 
 fn build_program(o: &Options, loaded: &mut Loaded, _output: &Path, timings: &mut Timings) -> Result<bool, String> {

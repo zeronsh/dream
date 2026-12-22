@@ -126,6 +126,23 @@ pub fn render(toks: &[Token]) -> String {
     o
 }
 
+pub fn render_indented(toks: &[Token]) -> String {
+    let mut o = String::new();
+    let mut depth = 0usize;
+    for (i, t) in toks.iter().filter(|t| !matches!(t.kind, TokenKind::GroupOpen | TokenKind::GroupClose)).enumerate() {
+        depth -= t.kind.is_close() as usize;
+        if i > 0 && t.nl {
+            o.push('\n');
+            o.extend(std::iter::repeat_n("    ", depth));
+        } else if i > 0 && t.ws {
+            o.push(' ');
+        }
+        depth += t.kind.is_open() as usize;
+        write_token(&mut o, t);
+    }
+    o
+}
+
 impl Evaluator<'_> {
     pub fn tokens_text(&self, t: &Tokens) -> String {
         let items = t.items();

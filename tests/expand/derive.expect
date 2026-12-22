@@ -1,0 +1,30 @@
+tests/expand/derive.dream:1: derive_eq
+impl Eq for Point {
+    fn eq(self, other: Point) -> bool { self.x == other.x && self.y == other.y
+    }
+}
+
+tests/expand/derive.dream:1: derive_debug
+impl Debug for Point {
+    fn debug(self, mut out: Fmt) {
+        out.write("Point \{ ")
+        out.write("x: ")
+        self.x.debug(mut out)
+        out.write(", y: ")
+        self.y.debug(mut out)
+        out.write(" \}")
+    }
+}
+
+tests/expand/derive.dream:7: derive_clone
+impl Clone for Shape {
+    fn clone(self) -> Shape
+    needs Alloc
+    {
+        match self {
+            Dot => Shape.Dot
+            Line { a: a0 } => Shape.Line { a: a0.clone() }
+        }
+    }
+}
+

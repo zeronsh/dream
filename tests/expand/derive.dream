@@ -1,0 +1,10 @@
+@derive(Eq, Debug)
+struct Point {
+    x: i32
+    y: i32
+}
+
+@derive(Clone)
+enum Shape { Dot, Line { a: Point } }
+
+fn main() {}
