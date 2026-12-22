@@ -38,7 +38,7 @@ pub fn run(o: &Options, program: &Path) -> Result<ExitCode, String> {
         if !o.trace.is_empty() {
             return Err("`--trace` reads the program as it was written, so it needs a debug build: leave out `-O`".into());
         }
-        return Err(crate::process::replace_with(program, &o.program_args));
+        return crate::process::end_as(o, program);
     }
     let mut observer = Observer { o, program: program.into(), tables: None, breaks: Breaks::default(), checks: None, waiting: vec![], reports: vec![], trace: None, main: 0 };
     if !o.trace.is_empty() {
@@ -47,13 +47,14 @@ pub fn run(o: &Options, program: &Path) -> Result<ExitCode, String> {
     }
     match system::watch(program, &o.program_args, &mut observer) {
         Some(end) => {
+            crate::process::forget_program(o, program);
             if let Some(t) = &observer.trace {
                 t.finish();
             }
             Ok(end.finish())
         }
         None if observer.trace.is_some() => Err("the program could not be started under the control of `dream` (ptrace)".into()),
-        None => Err(crate::process::replace_with(program, &o.program_args)),
+        None => crate::process::end_as(o, program),
     }
 }
 

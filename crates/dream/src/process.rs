@@ -1,3 +1,4 @@
+use crate::cli::Options;
 use dream_base::kept::Restart;
 use std::ffi::OsString;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -17,6 +18,24 @@ pub fn command(program: &Path, args: &[OsString]) -> Command {
 pub fn replace_with(program: &Path, args: &[OsString]) -> String {
     let error = command(program, args).exec();
     format!("cannot run {}: {error}", program.display())
+}
+
+pub fn passing_place(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("dream-{name}-{}", std::process::id()))
+}
+
+fn is_passing(o: &Options, program: &Path) -> bool {
+    o.output.is_none() && program.parent() == Some(&std::env::temp_dir()) && program.to_string_lossy().ends_with(&format!("-{}", std::process::id()))
+}
+
+pub fn forget_program(o: &Options, program: &Path) {
+    if is_passing(o, program) {
+        let _ = std::fs::remove_file(program);
+    }
+}
+
+pub fn end_as(o: &Options, program: &Path) -> Result<ExitCode, String> {
+    if is_passing(o, program) { run_once(program, &o.program_args) } else { Err(replace_with(program, &o.program_args)) }
 }
 
 pub fn restart_with(name: &str) -> Option<Restart> {

@@ -144,3 +144,16 @@ fn a_type_too_large_that_only_std_handles_is_an_error_not_a_crash() {
     let said = ran(&dir, "build large.dream");
     assert!(said.contains("error E0900: `[isize; 2147483648]`, a type of 2 GiB or more") && !said.contains("internal"), "{said}");
 }
+
+#[test]
+fn a_program_that_ran_without_a_cache_leaves_nothing_behind() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("passing");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("tmp")).unwrap();
+    std::fs::write(dir.join("seven.dream"), "fn main()\n    needs Proc\n{\n    Proc.exit(7)\n}\n\ntest \"seven\" { expect 3 + 4 == 7 }\n").unwrap();
+    for (how, status) in [("run", 7), ("run --release", 7), ("test", 0), ("test -O", 0)] {
+        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(how.split(' ')).args(["--no-cache", "seven.dream"]).current_dir(&dir).env("TMPDIR", dir.join("tmp")).output().unwrap();
+        assert_eq!(o.status.code(), Some(status), "{how}: {}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(std::fs::read_dir(dir.join("tmp")).unwrap().count(), 0, "{how}");
+    }
+}
