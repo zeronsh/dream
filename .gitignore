@@ -6,3 +6,4 @@ perf.data*
 editors/zed/Cargo.lock
 *.vsix
 __pycache__/
+*.profraw
