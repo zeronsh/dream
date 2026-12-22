@@ -1,0 +1,206 @@
+//! Global string interner. `Symbol` is 4 bytes; equality is pointer-free integer equality.
+//! Interning takes one shard lock; reading a symbol's text is lock-free.
+
+use crate::hash::hash_bytes;
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::{LazyLock, Mutex};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(transparent)]
+pub struct Symbol(pub u32);
+
+const SHARDS: usize = 64;
+const BASE: usize = 4096; // first chunk length; chunk k holds BASE << k entries
+
+#[derive(Clone, Copy)]
+struct Entry {
+    s: &'static str,
+    hash: u64,
+}
+#[repr(align(64))]
+struct Shard(Mutex<ShardInner>);
+struct ShardInner {
+    table: Vec<u32>, // 0 = empty, else id + 1
+    len: usize,
+    chunk: *mut u8,
+    left: usize,
+}
+unsafe impl Send for ShardInner {}
+
+struct Interner {
+    shards: [Shard; SHARDS],
+    chunks: [AtomicPtr<Entry>; 20],
+    next: AtomicU32,
+}
+
+static INTERNER: LazyLock<Interner> = LazyLock::new(|| {
+    let i = Interner {
+        shards: std::array::from_fn(|_| {
+            Shard(Mutex::new(ShardInner { table: vec![0; 128], len: 0, chunk: std::ptr::null_mut(), left: 0 }))
+        }),
+        chunks: std::array::from_fn(|_| AtomicPtr::new(std::ptr::null_mut())),
+        next: AtomicU32::new(0),
+    };
+    for (n, s) in sym::ALL.iter().enumerate() {
+        let got = i.intern(s);
+        assert_eq!(got.0 as usize, n, "duplicate predefined symbol {s}");
+    }
+    i
+});
+
+#[inline]
+fn locate(id: u32) -> (usize, usize) {
+    let v = id as usize / BASE + 1;
+    let k = usize::BITS as usize - 1 - v.leading_zeros() as usize;
+    (k, id as usize - BASE * ((1 << k) - 1))
+}
+
+impl Interner {
+    #[inline]
+    fn entry(&self, id: u32) -> Entry {
+        let (k, o) = locate(id);
+        // Safety: ids are only handed out after their entry is written.
+        unsafe { *self.chunks[k].load(Ordering::Acquire).add(o) }
+    }
+    fn put(&self, id: u32, e: Entry) {
+        let (k, o) = locate(id);
+        let mut p = self.chunks[k].load(Ordering::Acquire);
+        if p.is_null() {
+            let fresh: Box<[std::mem::MaybeUninit<Entry>]> = Box::new_uninit_slice(BASE << k);
+            let fresh = Box::into_raw(fresh) as *mut Entry;
+            p = match self.chunks[k].compare_exchange(std::ptr::null_mut(), fresh, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => fresh,
+                Err(cur) => cur, // lost the race; leak the spare chunk
+            };
+        }
+        unsafe { p.add(o).write(e) }
+    }
+    fn intern(&self, s: &str) -> Symbol {
+        let h = hash_bytes(s.as_bytes());
+        let mut g = self.shards[(h >> 58) as usize % SHARDS].0.lock().unwrap();
+        let mut mask = g.table.len() - 1;
+        let mut i = h as usize & mask;
+        loop {
+            let t = g.table[i];
+            if t == 0 {
+                break;
+            }
+            let e = self.entry(t - 1);
+            if e.hash == h && e.s == s {
+                return Symbol(t - 1);
+            }
+            i = (i + 1) & mask;
+        }
+        if (g.len + 1) * 2 > g.table.len() {
+            let mut nt = vec![0u32; g.table.len() * 2];
+            mask = nt.len() - 1;
+            for &t in g.table.iter().filter(|t| **t != 0) {
+                let mut j = self.entry(t - 1).hash as usize & mask;
+                while nt[j] != 0 {
+                    j = (j + 1) & mask;
+                }
+                nt[j] = t;
+            }
+            g.table = nt;
+            i = h as usize & mask;
+            while g.table[i] != 0 {
+                i = (i + 1) & mask;
+            }
+        }
+        if g.left < s.len() {
+            let n = s.len().max(16 << 10);
+            g.chunk = Box::leak(vec![0u8; n].into_boxed_slice()).as_mut_ptr();
+            g.left = n;
+        }
+        let stored: &'static str = unsafe {
+            std::ptr::copy_nonoverlapping(s.as_ptr(), g.chunk, s.len());
+            let r = std::str::from_utf8_unchecked(std::slice::from_raw_parts(g.chunk, s.len()));
+            g.chunk = g.chunk.add(s.len());
+            g.left -= s.len();
+            r
+        };
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.put(id, Entry { s: stored, hash: h });
+        g.table[i] = id + 1;
+        g.len += 1;
+        Symbol(id)
+    }
+}
+
+impl Symbol {
+    #[inline]
+    pub fn intern(s: &str) -> Symbol {
+        INTERNER.intern(s)
+    }
+    #[inline]
+    pub fn as_str(self) -> &'static str {
+        INTERNER.entry(self.0).s
+    }
+    /// Deterministic hash of the text (unlike the id, which depends on interning order).
+    #[inline]
+    pub fn stable_hash(self) -> u64 {
+        INTERNER.entry(self.0).hash
+    }
+}
+impl std::fmt::Debug for Symbol {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+impl std::fmt::Display for Symbol {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+macro_rules! symbols {
+    ($($name:ident = $text:expr),* $(,)?) => {
+        /// Predefined symbols with compile-time ids. Append freely; order is the id.
+        #[allow(non_upper_case_globals, non_camel_case_types, clippy::upper_case_acronyms)]
+        pub mod sym {
+            use super::Symbol;
+            #[repr(u32)] enum Ids { $($name),* }
+            $(pub const $name: Symbol = Symbol(Ids::$name as u32);)*
+            pub(super) static ALL: &[&str] = &[$($text),*];
+        }
+    };
+}
+symbols! {
+    EMPTY = "", UNDERSCORE = "_", SELF_VALUE = "self", SELF_TYPE = "Self", RESULT = "result", OLD = "old",
+    LEN = "len", MAIN = "main", STD = "std", PRELUDE = "prelude",
+    I8 = "i8", I16 = "i16", I32 = "i32", I64 = "i64", ISIZE = "isize",
+    U8 = "u8", U16 = "u16", U32 = "u32", U64 = "u64", USIZE = "usize",
+    F32 = "f32", F64 = "f64", BOOL = "bool", CHAR = "char", STR = "str", PTR = "ptr", NEVER = "never", SIMD = "Simd",
+    ALLOC = "Alloc", IO = "Io", FS = "Fs", OUT = "Out", ERR = "Err",
+    OPTION = "Option", SOME = "Some", NONE = "None", RESULT_TYPE = "Result", OK = "Ok",
+    ITER = "Iter", VEC = "Vec", ORDERING = "Ordering", LESS = "Less", EQUAL = "Equal", GREATER = "Greater",
+    EQ = "Eq", ORD = "Ord", HASH = "Hash", DISPLAY = "Display", COPY = "Copy",
+    ADD = "Add", SUB = "Sub", MUL = "Mul", DIV = "Div", REM = "Rem", NEG = "Neg", INDEX = "Index",
+    TYPE = "Type", CODE = "Code", TOKENS = "Tokens", MACRO_ERROR = "MacroError",
+    DERIVE = "derive", INTRINSIC = "intrinsic", LANG = "lang", ROOT = "root", INLINE = "inline", COLD = "cold",
+    LINEAR = "linear", ONCE = "once", BY = "by",
+    CMP = "cmp", EQ_FN = "eq", NEXT = "next", FMT = "fmt", WRITE = "write", RANGE = "Range",
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn interns() {
+        assert_eq!(sym::VEC.as_str(), "Vec");
+        assert_eq!(Symbol::intern("Vec"), sym::VEC);
+        let ids: Vec<Vec<Symbol>> = std::thread::scope(|s| {
+            (0..8)
+                .map(|_| s.spawn(|| (0..20000).map(|i| Symbol::intern(&format!("n{i}"))).collect()))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect()
+        });
+        for v in &ids {
+            assert_eq!(v, &ids[0]);
+        }
+        assert_eq!(ids[0][19999].as_str(), "n19999");
+    }
+}

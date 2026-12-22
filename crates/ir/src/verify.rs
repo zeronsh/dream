@@ -1,0 +1,278 @@
+//! Structural and type checks. Run after lowering and after every pass in debug builds.
+
+use crate::cfg::Cfg;
+use crate::*;
+
+/// Verifies every body; the error names the function and the offending instruction.
+pub fn module(m: &Module) -> Result<(), String> {
+    for (id, b) in m.bodies.iter_enumerated() {
+        if let Some(f) = b {
+            function(m, f).map_err(|e| format!("in @{}: {e}\n{}", m.decls[id].name, print::function(Some(m), &m.decls[id].name, f)))?;
+            if f.sig != m.decls[id].sig {
+                return Err(format!("@{}: body and declaration signatures differ", m.decls[id].name));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn function(m: &Module, f: &Function) -> Result<(), String> {
+    if f.blocks.is_empty() {
+        return Err("no blocks".into());
+    }
+    let entry: Vec<Type> = f.blocks[Function::ENTRY].params.iter().map(|v| f.ty(*v)).collect();
+    if entry != f.sig.params.iter().map(|p| p.ty).collect::<Vec<_>>() {
+        return Err("entry block parameters do not match the signature".into());
+    }
+    if f.sig.params.iter().filter(|p| p.has(Param::CTX)).count() > 1 {
+        return Err("more than one ctx parameter".into());
+    }
+    let cfg = Cfg::compute(f);
+    if !cfg.preds[Function::ENTRY].is_empty() {
+        return Err("entry block has predecessors".into());
+    }
+    // Position of each definition: (block, index); params at 0, instruction k at k + 1.
+    let mut pos: IndexVec<Value, (Block, u32)> = IndexVec::from_elem((Block::NONE, 0), f.values.len());
+    for &b in &cfg.rpo {
+        for (n, &p) in f.blocks[b].params.iter().enumerate() {
+            if f.values[p].def != Def::Param(b, n as u32) {
+                return Err(format!("{p}: wrong def for parameter {n} of {b}"));
+            }
+            pos[p] = (b, 0);
+        }
+        for (k, &i) in f.blocks[b].insts.iter().enumerate() {
+            for (n, r) in f.insts[i].results().enumerate() {
+                if f.values[r].def != Def::Inst(i, n as u32) {
+                    return Err(format!("{r}: wrong def"));
+                }
+                if pos[r].0.is_some() {
+                    return Err(format!("{r}: instruction placed twice"));
+                }
+                pos[r] = (b, k as u32 + 1);
+            }
+        }
+    }
+    let avail = |v: Value, b: Block, k: u32| -> Result<(), String> {
+        let Some(&(db, dk)) = pos.get(v) else { return Err(format!("{v} does not exist")) };
+        if db.is_none() {
+            return Err(format!("{v} is not defined in a reachable block"));
+        }
+        if if db == b { dk <= k } else { cfg.dominates(db, b) } { Ok(()) } else { Err(format!("{v} does not dominate its use in {b}")) }
+    };
+    for &b in &cfg.rpo {
+        let bd = &f.blocks[b];
+        for (k, &i) in bd.insts.iter().enumerate() {
+            let mut e = Ok(());
+            f.operands(&f.insts[i].op, |v| {
+                if e.is_ok() {
+                    e = avail(v, b, k as u32)
+                }
+            });
+            e?;
+            inst(m, f, i).map_err(|e| format!("{:?} in {b}: {e}", f.insts[i].op))?;
+        }
+        let mut e = Ok(());
+        f.term_operands(&bd.term, |v| {
+            if e.is_ok() {
+                e = avail(v, b, u32::MAX)
+            }
+        });
+        e?;
+        term(m, f, b).map_err(|e| format!("terminator of {b}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn want(ok: bool, msg: &str) -> Result<(), String> {
+    if ok { Ok(()) } else { Err(msg.into()) }
+}
+fn call_args(m: &Module, f: &Function, c: Callee, args: List<Value>) -> Result<(), String> {
+    if let Callee::Indirect(v, _) = c {
+        want(f.ty(v).is_ptr(), "indirect callee is not a ptr")?;
+    }
+    let s = m.callee_sig(c);
+    let a = &f.vals[args];
+    want(a.len() == s.params.len(), "argument count mismatch")?;
+    want(a.iter().zip(&s.params).all(|(v, p)| f.ty(*v) == p.ty), "argument type mismatch")
+}
+
+fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
+    use Inst::*;
+    let n = &f.insts[i];
+    let t = |v: Value| f.ty(v);
+    let ptr = |v: Value| want(t(v).is_ptr(), "address is not a ptr");
+    let i64_ = |v: Value| want(t(v) == Type::I64, "expected i64");
+    let same = |a: Value, b: Value| want(t(a) == t(b), "operand types differ");
+    match f.result_types(&n.op) {
+        Some(r) => want(r.as_slice().iter().copied().eq(n.results().map(t)), "wrong result types")?,
+        None => {
+            let Call(c, args) = n.op else { unreachable!() };
+            let s = m.callee_sig(c);
+            want(s.errs.is_none(), "fallible callee needs invoke")?;
+            want(s.rets.iter().copied().eq(n.results().map(t)), "wrong call result types")?;
+            call_args(m, f, c, args)?;
+        }
+    }
+    match n.op {
+        Iconst(ty, _) => want(!ty.is_float() && !ty.is_vector(), "iconst type"),
+        Fconst(ty, _) => want(ty.is_float() && !ty.is_vector(), "fconst type"),
+        Bin(o, a, b) => {
+            same(a, b)?;
+            want(if o.is_float() { t(a).is_float() } else { t(a).is_int() }, "wrong operand class")
+        }
+        Ck(_, a, b) | Ovf(_, a, b) => {
+            same(a, b)?;
+            want(t(a).is_int() && !t(a).is_vector() && t(a) != Type::B1, "needs a scalar integer")
+        }
+        MulWide(_, a, b) => {
+            i64_(a)?;
+            i64_(b)
+        }
+        Un(o, a) => {
+            let fl = matches!(o, UnOp::FNeg | UnOp::FAbs | UnOp::FSqrt | UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound);
+            if o == UnOp::MoveMask {
+                return want(t(a).is_vector(), "movemask needs a vector");
+            }
+            want(if fl { t(a).is_float() } else { t(a).is_int() }, "wrong operand class")
+        }
+        Cmp(_, a, b) => {
+            same(a, b)?;
+            want(!t(a).is_float(), "cmp on floats")
+        }
+        Fcmp(_, a, b) => {
+            same(a, b)?;
+            want(t(a).is_float(), "fcmp on non-floats")
+        }
+        Select(c, a, b) => {
+            same(a, b)?;
+            if t(c) == Type::B1 {
+                return Ok(());
+            }
+            want(t(c).is_int() && t(c).lanes() == t(a).lanes() && t(c).scalar_bytes() == t(a).scalar_bytes(), "select mask shape")
+        }
+        Fma(a, b, c) => {
+            same(a, b)?;
+            same(a, c)?;
+            want(t(a).is_float(), "fma on non-floats")
+        }
+        Cast(o, to, a) => {
+            let fr = t(a);
+            if o == CastOp::Bitcast {
+                return want(fr.bytes() == to.bytes() && fr.scalar() != Type::B1 && to.scalar() != Type::B1, "bitcast size mismatch");
+            }
+            want(fr.lanes() == to.lanes(), "lane count changes")?;
+            let (fb, tb) = (fr.scalar_bits(), to.scalar_bits());
+            want(
+                match o {
+                    CastOp::Zext | CastOp::Sext => fr.is_int() && to.is_int() && fb < tb,
+                    CastOp::Trunc => fr.is_int() && to.is_int() && fb > tb,
+                    CastOp::FpToSi | CastOp::FpToUi => fr.is_float() && to.is_int(),
+                    CastOp::SiToFp | CastOp::UiToFp => fr.is_int() && to.is_float(),
+                    CastOp::FpExt => fr.scalar() == Type::F32 && to.scalar() == Type::F64,
+                    CastOp::FpTrunc => fr.scalar() == Type::F64 && to.scalar() == Type::F32,
+                    CastOp::PtrToInt => fr.is_ptr() && to == Type::I64,
+                    CastOp::IntToPtr => fr == Type::I64 && to.is_ptr(),
+                    CastOp::Bitcast => true,
+                },
+                "invalid cast",
+            )
+        }
+        Check(c, _) | Assume(c) => want(t(c) == Type::B1, "expected b1"),
+        Addr { base, index, scale, .. } => {
+            ptr(base)?;
+            want(scale > 0, "zero scale")?;
+            if index.is_some() { i64_(index) } else { Ok(()) }
+        }
+        Load(_, p, _, a) => {
+            ptr(p)?;
+            want(a.alias.is_none() || (a.alias.0 as usize) < f.alias.len(), "unknown alias class")
+        }
+        Store(_, p, _, a) => {
+            ptr(p)?;
+            want(a.alias.is_none() || (a.alias.0 as usize) < f.alias.len(), "unknown alias class")
+        }
+        MemCopy(a, b, n, _) | MemMove(a, b, n, _) | MemEq(a, b, n) | MemCmp(a, b, n) => {
+            ptr(a)?;
+            ptr(b)?;
+            i64_(n)
+        }
+        MemSet(a, b, n, _) => {
+            ptr(a)?;
+            want(t(b) == Type::I8, "memset byte is not i8")?;
+            i64_(n)
+        }
+        Splat(ty, a) => want(ty.is_vector() && ty.scalar() == t(a), "splat type"),
+        Extract(a, l) => want(t(a).is_vector() && (l as u32) < t(a).lanes(), "lane out of range"),
+        Insert(a, x, l) => want(t(a).is_vector() && (l as u32) < t(a).lanes() && t(x) == t(a).scalar(), "insert shape"),
+        Shuffle(a, b, c) => {
+            same(a, b)?;
+            want(f.consts[c].len().is_power_of_two() && f.consts[c].iter().all(|l| (*l as u32) < 2 * t(a).lanes()), "shuffle mask")
+        }
+        ShuffleBytes(a, b) => {
+            same(a, b)?;
+            want(t(a).scalar() == Type::I8 && t(a).lanes() >= 16, "shufbytes needs i8x16/i8x32")
+        }
+        Reduce(o, a) => want(t(a).is_vector() && t(a).is_float() == matches!(o, RedOp::FAdd | RedOp::FMin | RedOp::FMax), "reduce type"),
+        AtomicLoad(_, p, _) | AtomicStore(_, p, _) | AtomicRmw(_, p, ..) | Prefetch(p) => ptr(p),
+        CmpXchg(p, a, b, _) => {
+            ptr(p)?;
+            same(a, b)
+        }
+        Syscall(l) => want((1..=7).contains(&l.len()) && f.vals[l].iter().all(|v| matches!(t(*v), Type::I64 | Type::PTR)), "syscall operands"),
+        SwitchStack { save, to, arg } => {
+            ptr(save)?;
+            ptr(to)?;
+            i64_(arg)
+        }
+        SlotAddr(s, _) => want((s.0 as usize) < f.slots.len(), "unknown slot"),
+        _ => Ok(()),
+    }
+}
+
+fn term(m: &Module, f: &Function, b: Block) -> Result<(), String> {
+    let target = |t: Target, lead: &[Type]| {
+        want((t.block.0 as usize) < f.blocks.len(), "unknown block")?;
+        let got = lead.iter().copied().chain(f.vals[t.args].iter().map(|v| f.ty(*v)));
+        let ps = f.blocks[t.block].params.iter().map(|v| f.ty(*v));
+        if got.clone().eq(ps.clone()) {
+            Ok(())
+        } else {
+            Err(format!("arguments ({:?}) do not match the parameters of {} ({:?})", got.collect::<Vec<_>>(), t.block, ps.collect::<Vec<_>>()))
+        }
+    };
+    let tys = |l: List<Value>| f.vals[l].iter().map(|v| f.ty(*v));
+    match f.blocks[b].term {
+        Term::None => Err("missing".into()),
+        Term::Jump(t) => target(t, &[]),
+        Term::Br { cond, then, els, .. } => {
+            want(f.ty(cond) == Type::B1, "condition is not b1")?;
+            target(then, &[])?;
+            target(els, &[])
+        }
+        Term::Switch { val, cases, default } => {
+            want(f.ty(val).is_int() && !f.ty(val).is_vector(), "switch on non-integer")?;
+            for (_, t) in &f.cases[cases] {
+                target(*t, &[])?;
+            }
+            target(default, &[])
+        }
+        Term::Ret(l) => want(tys(l).eq(f.sig.rets.iter().copied()), "return types do not match the signature"),
+        Term::Fail(l) => match &f.sig.errs {
+            Some(e) => want(tys(l).eq(e.iter().copied()), "error types do not match the signature"),
+            None => Err("`fail` in an infallible function".into()),
+        },
+        Term::Invoke { callee, args, ok, err } => {
+            call_args(m, f, callee, args)?;
+            let s = m.callee_sig(callee);
+            let Some(errs) = &s.errs else { return Err("invoke of an infallible callee".into()) };
+            target(ok, &s.rets)?;
+            target(err, errs)
+        }
+        Term::TailCall(c, a) => {
+            call_args(m, f, c, a)?;
+            let s = m.callee_sig(c);
+            want(s.rets == f.sig.rets && s.errs == f.sig.errs, "tail callee returns differently")
+        }
+        Term::Trap(_) | Term::Unreachable => Ok(()),
+    }
+}

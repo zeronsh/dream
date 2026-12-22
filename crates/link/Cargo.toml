@@ -1,0 +1,11 @@
+[package]
+name = "dream-link"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[dependencies]
+dream-base.workspace = true
+dream-ir.workspace = true
+dream-x64.workspace = true
+[lints]
+workspace = true

@@ -1,0 +1,25 @@
+[package]
+name = "dream"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[dependencies]
+dream-base.workspace = true
+dream-ast.workspace = true
+dream-parse.workspace = true
+dream-expand.workspace = true
+dream-thir.workspace = true
+dream-sema.workspace = true
+dream-borrow.workspace = true
+dream-prove.workspace = true
+dream-lower.workspace = true
+dream-ir.workspace = true
+dream-interp.workspace = true
+dream-opt.workspace = true
+dream-x64.workspace = true
+dream-fast.workspace = true
+dream-codegen.workspace = true
+dream-link.workspace = true
+dream-store.workspace = true
+[lints]
+workspace = true

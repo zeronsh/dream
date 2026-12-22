@@ -1,0 +1,53 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Dream owns its whole stack: no third-party crates, no LLVM, no system linker.
+[workspace.dependencies]
+dream-base = { path = "crates/base" }
+dream-ast = { path = "crates/ast" }
+dream-parse = { path = "crates/parse" }
+dream-expand = { path = "crates/expand" }
+dream-thir = { path = "crates/thir" }
+dream-sema = { path = "crates/sema" }
+dream-borrow = { path = "crates/borrow" }
+dream-prove = { path = "crates/prove" }
+dream-lower = { path = "crates/lower" }
+dream-ir = { path = "crates/ir" }
+dream-interp = { path = "crates/interp" }
+dream-opt = { path = "crates/opt" }
+dream-x64 = { path = "crates/x64" }
+dream-fast = { path = "crates/fast" }
+dream-codegen = { path = "crates/codegen" }
+dream-link = { path = "crates/link" }
+dream-store = { path = "crates/store" }
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+
+# Crates are wired up before they are all in use.
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+unused_workspace_dependencies = "allow"
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"
+
+# Optimised but quick to link: what tests and benchmarks use while iterating.
+[profile.fastrel]
+inherits = "release"
+lto = false
+codegen-units = 16
