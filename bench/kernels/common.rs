@@ -83,7 +83,7 @@ pub fn make(n: usize) -> Data {
         i2: vec![0; n],
         i3: vec![0; n],
         sorted: vec![0; n],
-        mingled: vec![0; n],
+        mingled: vec![0; n * 32],
         u1: vec![0; n],
         u2: vec![0; n],
         s1: vec![0; n],
@@ -129,7 +129,10 @@ pub fn make(n: usize) -> Data {
         d.particles[i] = Particle { x: d.d1[i], y: d.d2[i], z: i as f64, vx: 1.0, vy: 0.5, vz: 0.25 };
     }
     last = 0;
-    for i in 0..n {
+    for i in 0..n * 32 {
+        if i == n * 16 {
+            last = 0;
+        }
         last += (draw(&mut s) % 4) as i32;
         d.mingled[i] = last;
     }

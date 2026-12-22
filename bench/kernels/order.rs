@@ -157,6 +157,6 @@ cases! { d, n, side, r;
     value "partition_i32" partition_i32(&d.i1, &mut d.i3, 0);
     value "dedup_sorted" dedup_sorted(&d.sorted, &mut d.i3);
     effect "merge_sorted" merge_sorted(&d.sorted[..n / 2], &d.sorted[n / 2..], &mut d.i3);
-    value "intersect_mingled" intersect_sorted(&d.sorted, &d.mingled);
+    value "intersect_mingled" intersect_sorted(&d.mingled[..n * 16], &d.mingled[n * 16..]);
     value "intersect_sorted" intersect_sorted(&d.sorted[..n / 2], &d.sorted[n / 4..n / 4 + n / 2]);
 }

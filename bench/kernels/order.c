@@ -111,6 +111,6 @@ MAIN(
     VALUE("partition_i32", partition_i32(d.i1, d.i3, n, 0))
     VALUE("dedup_sorted", dedup_sorted(d.sorted, d.i3, n))
     EFFECT("merge_sorted", merge_sorted(d.sorted, d.sorted + n / 2, d.i3, n / 2))
-    VALUE("intersect_mingled", intersect_sorted(d.sorted, d.mingled, n))
+    VALUE("intersect_mingled", intersect_sorted(d.mingled, d.mingled + n * 16, n * 16))
     VALUE("intersect_sorted", intersect_sorted(d.sorted, d.sorted + n / 4, n / 2))
 )

@@ -110,7 +110,7 @@ impl Look<'_> {
     fn updates(&self, next: &[Value]) -> Option<Records> {
         let mut found: Option<Records> = None;
         for (k, v) in next.iter().enumerate() {
-            if !self.inside(*v) {
+            if !self.inside(*v) || self.f.ty(*v).is_vector() {
                 continue;
             }
             let p = self.params[k];
