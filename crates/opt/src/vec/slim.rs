@@ -106,7 +106,7 @@ fn build(g: &mut Gen, v: Value, lane: Type) -> Vec<Value> {
         let low = g.hoisted(|g| g.ins(Inst::Cast(CastOp::Trunc, lane, v)));
         return vec![g.splat(low, lanes); count as usize];
     }
-    let mut zip = |g: &mut Gen, o: BinOp, a: Value, b: Value| {
+    let zip = |g: &mut Gen, o: BinOp, a: Value, b: Value| {
         let (x, y) = (vector(g, a, lane), vector(g, b, lane));
         x.into_iter().zip(y).map(|(x, y)| g.ins(Inst::Bin(o, x, y))).collect::<Vec<_>>()
     };
