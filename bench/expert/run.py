@@ -1,11 +1,14 @@
-import argparse, concurrent.futures, glob, math, os, pathlib, re, shutil, subprocess, sys, tempfile
+import argparse, concurrent.futures, glob, math, os, pathlib, platform, re, shutil, subprocess, sys, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+MACOS = sys.platform == "darwin"
 EVENTS = ["instructions:u", "cycles:u", "branch-misses:u"]
 
 
 def find_perf():
+    if MACOS:
+        return None
     found = [os.environ.get("PERF"), *sorted(glob.glob("/usr/lib/linux-tools*/*/perf")), *sorted(glob.glob("/usr/lib/linux-tools*/perf")), shutil.which("perf")]
     for perf in found:
         if perf and "cycles" in subprocess.run([perf, "stat", "-x,", "-e", "cycles:u", "true"], capture_output=True, text=True).stderr:
@@ -15,7 +18,7 @@ def find_perf():
 
 def build(name, out, dream):
     jobs = [
-        ["clang", "-O3", "-march=native", "-ffp-contract=off", "-pthread", f"{name}.c", "-o", f"{out}/{name}.c"],
+        ["clang", "-O3", "-mcpu=native" if MACOS else "-march=native", "-ffp-contract=off", "-pthread", f"{name}.c", "-o", f"{out}/{name}.c"],
         [dream, "build", "--release", "--no-cache", "--cpu=native", f"{name}.dream", "-o", f"{out}/{name}.dream"],
     ]
     for job in jobs:
@@ -24,7 +27,18 @@ def build(name, out, dream):
             sys.exit(f"{' '.join(job)}\n{done.stdout}{done.stderr}")
 
 
+def measure_on_macos(program):
+    with open(program + ".out", "wb") as out:
+        done = subprocess.run(["/usr/bin/time", "-l", program], stdout=out, stderr=subprocess.PIPE, text=True)
+    if done.returncode:
+        sys.exit(f"{program} ended with {done.returncode}")
+    count = lambda what: int(re.search(rf"(\d+)\s+{what}", done.stderr)[1])
+    return [count("instructions retired"), count("cycles elapsed"), 0, count("maximum resident set size") / (1 << 20)]
+
+
 def measure(perf, program):
+    if MACOS:
+        return measure_on_macos(program)
     pid = os.posix_spawn(perf, [perf, "stat", "-x,", "-o", program + ".stat", "-e", ",".join(EVENTS), program], os.environ,
                          file_actions=[(os.POSIX_SPAWN_OPEN, 1, program + ".out", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)])
     _, status, usage = os.wait4(pid, 0)
@@ -42,6 +56,8 @@ def main():
     p.add_argument("--dream", default=str(ROOT / "target/fastrel/dream"))
     options = p.parse_args()
     names = [n for n in sorted(f.stem for f in HERE.glob("*.c")) if re.search(options.pattern, n)]
+    if platform.machine() == "arm64":
+        names = [n for n in names if not re.search(r"immintrin\.h|__builtin_ia32", (HERE / f"{n}.c").read_text())]
     perf = find_perf()
     with tempfile.TemporaryDirectory() as out:
         with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
