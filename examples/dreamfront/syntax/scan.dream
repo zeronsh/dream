@@ -1,0 +1,97 @@
+type Block = Simd<u8, 32>
+
+@derive(Clone, Eq)
+pub enum Class {
+    Single
+    Word
+    Digit
+    Blank
+    Open
+    Close
+    Quote
+    Tick
+    Slash
+    Colon
+    Operator
+    Other
+}
+
+fn classes() -> [Class; 256] {
+    var table: [Class; 256] = [Other; 256]
+    for i in 0..256usize {
+        table[i] = match i as u8 {
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => Word
+            b'0'..=b'9' => Digit
+            b' ' | b'\t' | b'\r' | b'\n' => Blank
+            b'(' | b'[' | b'{' => Open
+            b')' | b']' | b'}' => Close
+            b'"' => Quote
+            b'\'' => Tick
+            b'/' => Slash
+            b':' => Colon
+            b',' | b';' | b'?' | b'@' | b'$' | b'#' | b'~' => Single
+            b'.' | b'=' | b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'%' | b'&' | b'|' | b'^' => Operator
+            _ => Other
+        }
+    }
+    table
+}
+
+pub const CLASS: [Class; 256] = comptime classes()
+
+@inline
+pub fn is_word(b: u8) -> bool {
+    let class = CLASS[b as usize]
+    class == Word || class == Digit
+}
+
+@inline
+fn below(v: Block, low: u8, count: u8) -> Block {
+    let shifted = v - Simd.splat(low)
+    shifted.min(Simd.splat(count - 1)).lanes_eq(shifted)
+}
+
+@inline
+fn either(v: Block, a: u8, b: u8) -> Block {
+    v.lanes_eq(Simd.splat(a)) | v.lanes_eq(Simd.splat(b))
+}
+
+@inline
+pub fn word_end(text: [u8], from: usize) -> usize
+    requires from + 32 <= text.len
+{
+    let v: Block = Simd.load(text[from..])
+    let words = below(v | Simd.splat(0x20), b'a', 26) | below(v, b'0', 10) | v.lanes_eq(Simd.splat(b'_'))
+    let others = ~words.mask()
+    if others != 0 { return from + others.trailing_zeros() as usize }
+    var i = from + 32
+    while i < text.len && is_word(text[i]) { i += 1 }
+    i
+}
+
+@inline
+fn run_until(text: [u8], from: usize, stops: fn(Block) -> Block) -> usize {
+    var i = from
+    while i + 32 <= text.len {
+        let hits = stops(Simd.load(text[i..])).mask()
+        if hits != 0 { return i + hits.trailing_zeros() as usize }
+        i += 32
+    }
+    i
+}
+
+pub fn line_end(text: [u8], from: usize) -> usize {
+    run_until(text, from, |v| either(v, b'\n', 0))
+}
+
+pub fn plain_end(text: [u8], from: usize) -> usize {
+    run_until(text, from, |v| either(v, b'"', b'\\') | either(v, b'{', b'}') | either(v, b'\n', 0))
+}
+
+test "runs of bytes" {
+    var text: String = "alpha_9 rest \"of\" it\nnext line that is quite a bit longer than one block of bytes"
+    for _ in 0..64 { text.push_byte(0) }
+    let b = text.bytes()
+    expect word_end(b, 0) == 7 && word_end(b, 7) == 7 && plain_end(b, 0) == 13 && line_end(b, 0) == 20
+    expect line_end(b, 21) == text.len - 64
+}

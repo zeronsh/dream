@@ -1,0 +1,103 @@
+pub const PADDING: usize = 64
+
+@derive(Clone, Eq)
+pub struct Span {
+    lo: u32 = 0
+    hi: u32 = 0
+}
+
+impl Span {
+    @inline
+    pub fn to(self, other: Span) -> Span {
+        if self.is_none() { return other }
+        if other.is_none() { return self }
+        Span { lo: min(self.lo, other.lo), hi: max(self.hi, other.hi) }
+    }
+    @inline
+    pub fn is_none(self) -> bool {
+        self.hi == 0
+    }
+}
+
+pub struct Source {
+    path: String
+    module: String
+    padded: String
+    len: usize
+    base: u32
+}
+
+impl Source {
+    @inline
+    pub fn text(self) -> str {
+        self.padded[..self.len]
+    }
+    pub fn slice(self, span: Span) -> str {
+        self.padded[(span.lo - self.base) as usize..(span.hi - self.base) as usize]
+    }
+    pub fn place(self, position: u32) -> Place {
+        let at = min((position -| self.base) as usize, self.len)
+        let before = self.padded[..at]
+        let start = match before.rfind('\n') {
+            Some(i) => i + 1
+            None => 0
+        }
+        Place { line: before.count('\n') + 1, column: at - start + 1, start }
+    }
+    pub fn line_at(self, start: usize) -> str {
+        let rest = self.text()[start..]
+        let end = rest.find('\n') else { rest.len }
+        let line = rest[..end]
+        line.strip_suffix('\r') else { line }
+    }
+}
+
+pub struct Place {
+    line: usize
+    column: usize
+    start: usize
+}
+
+pub struct Sources {
+    files: Vec<Source>
+}
+
+impl Sources {
+    pub fn new() -> Sources {
+        Sources { files: [] }
+    }
+    pub fn add(mut self, path: str, module: str, move text: String) -> usize
+        needs Alloc
+    {
+        let len = text.len
+        var padded = move text
+        for _ in 0..PADDING { padded.push_byte(0) }
+        let base = match self.files.last() {
+            Some(f) => f.base + f.len as u32 + 1
+            None => 1
+        }
+        self.files.push(Source { path: path.to_string(), module: module.to_string(), padded: move padded, len, base })
+        self.files.len - 1
+    }
+    pub fn holding(self, position: u32) -> Option<usize> {
+        var (lo, hi) = (0usize, self.files.len)
+        while lo < hi
+            invariant hi <= self.files.len
+        {
+            let middle = lo + (hi - lo) / 2
+            if self.files[middle].base <= position { lo = middle + 1 } else { hi = middle }
+        }
+        if lo == 0 { None } else { Some(lo - 1) }
+    }
+}
+
+test "places count lines and bytes" {
+    var all = Sources.new()
+    all.add("a.dream", "a", "one\ntwo é x\n")
+    let b = all.add("b.dream", "b", "z")
+    let a = all.files[0]
+    let x = a.base + a.text().find('x').unwrap() as u32
+    let at = a.place(x)
+    expect at.line == 2 && at.column == 8 && a.line_at(at.start) == "two é x"
+    expect all.holding(x) == Some(0) && all.holding(all.files[b].base) == Some(1) && all.holding(0) is None
+}

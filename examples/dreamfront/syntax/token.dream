@@ -1,0 +1,256 @@
+use source.Span
+use symbol.{EMPTY, KEYWORD_COUNT, Symbol}
+
+@derive(Clone, Debug, Eq)
+pub enum Kind {
+    KwAs
+    KwAssert
+    KwAssume
+    KwBreak
+    KwCatch
+    KwComptime
+    KwConst
+    KwContinue
+    KwDefer
+    KwElse
+    KwEnsures
+    KwEnum
+    KwFail
+    KwFails
+    KwFalse
+    KwFn
+    KwFor
+    KwGhost
+    KwIf
+    KwImpl
+    KwImplies
+    KwIn
+    KwInvariant
+    KwIs
+    KwLet
+    KwLoop
+    KwMatch
+    KwMove
+    KwMut
+    KwNeeds
+    KwProvide
+    KwPub
+    KwQuote
+    KwRequires
+    KwReturn
+    KwService
+    KwStruct
+    KwTrait
+    KwTrue
+    KwTry
+    KwType
+    KwUse
+    KwVar
+    KwWhere
+    KwWhile
+    KwYield
+    KwForall
+    KwExists
+    KwDecreases
+    KwMacro
+    Ident
+    Int
+    Float
+    Str
+    StrHead
+    StrMid
+    StrTail
+    FmtSpec
+    ByteStr
+    Char
+    Byte
+    Label
+    LParen
+    RParen
+    LBracket
+    RBracket
+    LBrace
+    RBrace
+    Comma
+    Semi
+    Colon
+    Dot
+    DotDot
+    DotDotEq
+    Question
+    Arrow
+    FatArrow
+    At
+    Dollar
+    Hash
+    Tilde
+    Bang
+    Eq
+    EqEq
+    Ne
+    Lt
+    Le
+    Gt
+    Ge
+    Shl
+    Shr
+    ShlW
+    ShrW
+    Plus
+    Minus
+    Star
+    Slash
+    Percent
+    PlusW
+    MinusW
+    StarW
+    PlusS
+    MinusS
+    Amp
+    Pipe
+    Caret
+    AmpAmp
+    PipePipe
+    PlusEq
+    MinusEq
+    StarEq
+    SlashEq
+    PercentEq
+    AmpEq
+    PipeEq
+    CaretEq
+    ShlEq
+    ShrEq
+    PlusWEq
+    MinusWEq
+    StarWEq
+    PlusSEq
+    MinusSEq
+    Unknown
+    Eof
+}
+
+const KEYWORDS: [Kind; 50] = [
+    KwAs, KwAssert, KwAssume, KwBreak, KwCatch, KwComptime, KwConst, KwContinue, KwDefer, KwElse,
+    KwEnsures, KwEnum, KwFail, KwFails, KwFalse, KwFn, KwFor, KwGhost, KwIf, KwImpl,
+    KwImplies, KwIn, KwInvariant, KwIs, KwLet, KwLoop, KwMatch, KwMove, KwMut, KwNeeds,
+    KwProvide, KwPub, KwQuote, KwRequires, KwReturn, KwService, KwStruct, KwTrait, KwTrue, KwTry,
+    KwType, KwUse, KwVar, KwWhere, KwWhile, KwYield, KwForall, KwExists, KwDecreases, KwMacro
+]
+
+const TEXTS: [str; 125] = [
+    "as", "assert", "assume", "break", "catch", "comptime", "const", "continue", "defer", "else",
+    "ensures", "enum", "fail", "fails", "false", "fn", "for", "ghost", "if", "impl",
+    "implies", "in", "invariant", "is", "let", "loop", "match", "move", "mut", "needs",
+    "provide", "pub", "quote", "requires", "return", "service", "struct", "trait", "true", "try",
+    "type", "use", "var", "where", "while", "yield", "forall", "exists", "decreases", "macro",
+    "identifier", "integer", "float", "string", "string", "string", "string", "format spec", "byte string", "character",
+    "byte", "label", "(", ")", "[", "]", "\{", "\}", ",", ";",
+    ":", ".", "..", "..=", "?", "->", "=>", "@", "$", "#",
+    "~", "!", "=", "==", "!=", "<", "<=", ">", ">=", "<<",
+    ">>", "<<%", ">>%", "+", "-", "*", "/", "%", "+%", "-%",
+    "*%", "+|", "-|", "&", "|", "^", "&&", "||", "+=", "-=",
+    "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "+%=", "-%=",
+    "*%=", "+|=", "-|=", "unknown character", "end of file"
+]
+
+pub const KINDS: usize = 125
+
+impl Kind {
+    @inline
+    pub fn code(self) -> usize {
+        self as usize
+    }
+    @inline
+    pub fn is_keyword(self) -> bool {
+        self as u32 < KEYWORD_COUNT
+    }
+    @inline
+    pub fn is_open(self) -> bool {
+        self == LParen || self == LBracket || self == LBrace
+    }
+    @inline
+    pub fn is_close(self) -> bool {
+        self == RParen || self == RBracket || self == RBrace
+    }
+    pub fn closer(self) -> Kind {
+        match self {
+            LParen => RParen
+            LBracket => RBracket
+            _ => RBrace
+        }
+    }
+    pub fn text(self) -> str {
+        TEXTS[self as usize]
+    }
+}
+
+@inline
+pub fn kind_of_word(name: Symbol) -> Kind {
+    if name.id < KEYWORD_COUNT { KEYWORDS[name.id as usize] } else { Ident }
+}
+
+pub struct Token {
+    lo: u32
+    hi: u32
+    value: u32
+    kind: Kind
+    first_on_line: bool
+    spaced: bool
+}
+
+impl Token {
+    @inline
+    pub fn span(self) -> Span {
+        Span { lo: self.lo, hi: self.hi }
+    }
+    @inline
+    pub fn name(self) -> Symbol {
+        Symbol { id: self.value }
+    }
+    @inline
+    pub fn closing(self) -> usize {
+        self.value as usize
+    }
+}
+
+pub struct TokenRange {
+    start: u32
+    end: u32
+}
+
+pub fn link_brackets(mut tokens: [Token]) -> Option<usize>
+    needs Alloc
+{
+    var open: Vec<u32> = []
+    var wrong: Option<usize> = None
+    for i in 0..tokens.len {
+        let kind = tokens[i].kind
+        if kind.is_open() {
+            tokens[i].value = tokens.len as u32
+            open.push(i as u32)
+        } else if kind.is_close() {
+            match innermost(tokens, open, kind) {
+                Some(at) => {
+                    if at + 1 != open.len && wrong is None { wrong = Some(open[open.len - 1] as usize) }
+                    tokens[open[at] as usize].value = i as u32
+                    open.truncate(at)
+                }
+                None => if wrong is None { wrong = Some(i) }
+            }
+        }
+    }
+    if wrong is None && open.last() is Some(last) { return Some(last as usize) }
+    wrong
+}
+
+pub fn innermost(tokens: [Token], open: [u32], close: Kind) -> Option<usize> {
+    for at in (0..open.len).rev() { if tokens[open[at] as usize].kind.closer() == close { return Some(at) } }
+    None
+}
+
+test "keywords and texts line up" {
+    expect kind_of_word(Symbol { id: 0 }) == KwAs && kind_of_word(Symbol { id: 49 }) == KwMacro && kind_of_word(EMPTY) == Ident
+    expect Kind.KwYield.text() == "yield" && Kind.StarWEq.text() == "*%=" && Kind.Eof.code() + 1 == KINDS
+    expect Kind.KwMacro.is_keyword() && !Kind.Ident.is_keyword()
+}

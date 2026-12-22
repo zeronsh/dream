@@ -1,0 +1,185 @@
+use arena.List
+use diag.Report
+use source.Span
+use symbol.{Names, UNDERSCORE}
+use syntax.ast.{Expr, ExprId, FieldPattern, Mode, Path, Pattern, PatternId, PatternKind}
+use syntax.parser.{Parser, Syntax, is_type_name}
+
+impl Parser {
+    pub fn pattern(mut self) -> PatternId
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let start = self.cur.span()
+        let first = self.single_pattern()?
+        if !self.at(Pipe) { return first }
+        let from = self.patterns.len
+        self.patterns.push(first)
+        while self.eat(Pipe) {
+            let p = self.single_pattern()?
+            self.patterns.push(p)
+        }
+        let all = self.ast.pattern_lists.commit(mut self.patterns, from)
+        self.add_pattern(Either(all), start)
+    }
+    @inline
+    fn add_pattern(mut self, kind: PatternKind, start: Span) -> PatternId
+        needs Alloc
+    {
+        self.ast.patterns.push(Pattern { kind, span: self.from(start) })
+    }
+    fn pattern_list(mut self, from: usize)
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        self.delimited(LParen, false, |mut p| p.patterns.push(p.pattern()?))?
+    }
+    pub fn single_pattern(mut self) -> PatternId
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        self.deeper()?
+        let start = self.cur.span()
+        if self.at(LParen) {
+            let from = self.patterns.len
+            self.pattern_list(from)?
+            self.depth -= 1
+            if self.patterns.len == from + 1 && !self.after_comma() { return self.patterns.pop().unwrap() }
+            let all = self.ast.pattern_lists.commit(mut self.patterns, from)
+            return self.add_pattern(Tuple(all), start)
+        }
+        let kind = self.pattern_kind(start)?
+        self.depth -= 1
+        self.add_pattern(kind, start)
+    }
+    fn binding(mut self, mode: Mode) -> PatternKind
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let name = self.ident()?
+        let inner = if self.eat(At) { self.single_pattern()? } else { PatternId.none() }
+        Bind { name, mode, inner }
+    }
+    fn pattern_kind(mut self, start: Span) -> PatternKind
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let t = self.cur
+        match t.kind {
+            Ident if t.name() == UNDERSCORE => {
+                self.bump()
+                Wild
+            }
+            KwMut | KwMove => {
+                self.bump()
+                self.binding(if t.kind == KwMut { Mut } else { Move })?
+            }
+            Ident | KwType | KwMacro if self.next_kind() != Dot && !is_type_name(t.name()) && !self.macro_ahead() => self.binding(Read)?
+            Ident if self.macro_ahead() => {
+                let path = self.path(false)?
+                self.bump()
+                MacroCall { path, tokens: self.token_block()? }
+            }
+            Ident => {
+                let path = self.path(true)?
+                match self.cur.kind {
+                    LParen if !self.line_break() => {
+                        let from = self.patterns.len
+                        self.pattern_list(from)?
+                        TupleVariant { path, patterns: self.ast.pattern_lists.commit(mut self.patterns, from) }
+                    }
+                    LBrace if !self.line_break() && !self.head_body_ahead() => self.record_pattern(path)?
+                    DotDot | DotDotEq => {
+                        let low = self.ast.exprs.push(Expr { kind: Named(path), span: path.span })
+                        self.range_pattern(low)?
+                    }
+                    _ => Named(path)
+                }
+            }
+            LBracket => self.sequence_pattern(start)?
+            Int | Float | Char | Byte | Str | ByteStr | KwTrue | KwFalse | Minus => {
+                let e = self.literal()?
+                if self.at(DotDot) || self.at(DotDotEq) { self.range_pattern(e)? } else { Literal(e) }
+            }
+            StrHead => self.wrong(17, start, "a pattern cannot interpolate; write a plain string or use a guard")?
+            DotDot | DotDotEq => self.range_pattern(ExprId.none())?
+            _ => self.unexpected("a pattern")?
+        }
+    }
+    fn record_pattern(mut self, path: Path) -> PatternKind
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        var fields: Vec<FieldPattern> = []
+        var rest = false
+        self.delimited(LBrace, true, |mut p| {
+            if p.eat(DotDot) {
+                rest = true
+                return
+            }
+            let mode = p.mode()
+            let name = p.ident()?
+            let pattern = if p.eat(Colon) { p.pattern()? } else { p.ast.patterns.push(Pattern { kind: Bind { name, mode, inner: PatternId.none() }, span: name.span }) }
+            fields.push(FieldPattern { name, pattern })
+        })?
+        Record { path, fields: self.ast.field_patterns.add(fields), rest }
+    }
+    fn sequence_pattern(mut self, start: Span) -> PatternKind
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        var before: Vec<PatternId> = []
+        var after: Vec<PatternId> = []
+        var rest = PatternId.none()
+        var rests = 0
+        self.delimited(LBracket, false, |mut p| {
+            if p.eat(DotDot) {
+                rests += 1
+                rest = if p.at(Ident) || p.at(KwMut) { p.single_pattern()? } else { PatternId.none() }
+            } else {
+                let x = p.pattern()?
+                if rests > 0 { after.push(x) } else { before.push(x) }
+            }
+        })?
+        if rests > 1 { self.wrong(15, start, "only one `..` is allowed in a sequence pattern")? }
+        Sequence { before: self.ast.pattern_lists.add(before), has_rest: rests > 0, rest, after: self.ast.pattern_lists.add(after) }
+    }
+    fn head_body_ahead(self) -> bool {
+        if !self.cx.head { return false }
+        let a = self.next_kind()
+        let b = self.nth(2).kind
+        if !(a == Ident && (b == Colon || b == Comma || b == RBrace) || a == DotDot || a == KwMut) { return true }
+        if a == DotDot { return false }
+        match self.token_at(self.cur.closing() + 1).kind {
+            LBrace | AmpAmp | PipePipe | KwImplies | RParen | KwInvariant | KwDecreases | KwEnsures | KwRequires | KwNeeds | KwFails => false
+            _ => true
+        }
+    }
+    fn literal(mut self) -> ExprId
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let start = self.cur.span()
+        if self.eat(Minus) {
+            let value = self.primary()?
+            return self.add_expr(Unary(Negate, value), start)
+        }
+        self.primary()?
+    }
+    fn range_pattern(mut self, low: ExprId) -> PatternKind
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let inclusive = self.at(DotDotEq)
+        self.bump()
+        let high = match self.cur.kind {
+            Int | Float | Char | Byte | Minus => self.literal()?
+            Ident if !self.line_break() => {
+                let path = self.path(true)?
+                self.ast.exprs.push(Expr { kind: Named(path), span: path.span })
+            }
+            _ => ExprId.none()
+        }
+        Range { low, high, inclusive }
+    }
+}

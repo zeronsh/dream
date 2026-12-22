@@ -1,0 +1,145 @@
+use std.hash.Hasher
+
+@derive(Eq, Ord, Hash)
+pub struct Symbol {
+    id: u32
+}
+
+pub const KEYWORD_COUNT: u32 = 50
+
+const KNOWN: [str; 95] = [
+    "as", "assert", "assume", "break", "catch", "comptime", "const", "continue", "defer", "else",
+    "ensures", "enum", "fail", "fails", "false", "fn", "for", "ghost", "if", "impl",
+    "implies", "in", "invariant", "is", "let", "loop", "match", "move", "mut", "needs",
+    "provide", "pub", "quote", "requires", "return", "service", "struct", "trait", "true", "try",
+    "type", "use", "var", "where", "while", "yield", "forall", "exists", "decreases", "macro",
+    "", "_", "self", "Self", "result", "linear", "test", "law", "once", "view",
+    "any", "by", "expect", "ptr", "f32", "f64", "i8", "i16", "i32", "i64",
+    "isize", "u8", "u16", "u32", "u64", "usize", "bool", "char", "str", "never",
+    "std", "prelude", "main", "len", "old", "derive", "lang", "intrinsic", "Simd", "Iter",
+    "new", "next", "sorted", "permutation", "native"
+]
+
+fn known(text: str) -> Symbol {
+    for i in 0..KNOWN.len { if KNOWN[i] == text { return Symbol { id: i as u32 } } }
+    panic("not a predefined symbol")
+}
+
+pub const EMPTY: Symbol = comptime known("")
+pub const UNDERSCORE: Symbol = comptime known("_")
+pub const SELF_VALUE: Symbol = comptime known("self")
+pub const SELF_TYPE: Symbol = comptime known("Self")
+pub const RESULT: Symbol = comptime known("result")
+pub const LINEAR: Symbol = comptime known("linear")
+pub const TEST: Symbol = comptime known("test")
+pub const LAW: Symbol = comptime known("law")
+pub const ONCE: Symbol = comptime known("once")
+pub const VIEW: Symbol = comptime known("view")
+pub const ANY: Symbol = comptime known("any")
+pub const BY: Symbol = comptime known("by")
+pub const EXPECT: Symbol = comptime known("expect")
+pub const PTR: Symbol = comptime known("ptr")
+pub const F32: Symbol = comptime known("f32")
+pub const F64: Symbol = comptime known("f64")
+pub const STD: Symbol = comptime known("std")
+pub const PRELUDE: Symbol = comptime known("prelude")
+pub const MAIN: Symbol = comptime known("main")
+pub const LEN: Symbol = comptime known("len")
+pub const OLD: Symbol = comptime known("old")
+pub const DERIVE: Symbol = comptime known("derive")
+pub const LANG: Symbol = comptime known("lang")
+pub const SIMD: Symbol = comptime known("Simd")
+pub const ITER: Symbol = comptime known("Iter")
+pub const NEW: Symbol = comptime known("new")
+pub const NEXT: Symbol = comptime known("next")
+
+pub service Names {
+    fn intern(text: str) -> Symbol
+    fn text(name: Symbol) -> str
+}
+
+struct Slot {
+    hash: u32
+    id: u32
+}
+
+const FREE: u32 = u32.MAX
+
+pub struct Interner {
+    texts: Vec<str>
+    slots: Vec<Slot>
+    mask: usize
+    block: String
+}
+
+const BLOCK: usize = 65536
+
+impl Interner {
+    pub fn new() -> Interner
+        needs Alloc
+    {
+        var all = Interner { texts: Vec.with_capacity(4096), slots: [Slot { hash: 0, id: FREE }; 8192], mask: 8191, block: String.with_capacity(BLOCK) }
+        for text in KNOWN { all.find_or_add(text) }
+        all
+    }
+    fn grow(mut self)
+        needs Alloc
+    {
+        let old = replace(mut self.slots, [Slot { hash: 0, id: FREE }; (self.mask + 1) * 2])
+        self.mask = self.mask * 2 + 1
+        for s in old {
+            if s.id == FREE { continue }
+            var i = s.hash as usize & self.mask
+            while self.slots[i].id != FREE { i = (i + 1) & self.mask }
+            self.slots[i] = s
+        }
+    }
+    @inline
+    fn find_or_add(mut self, text: str) -> Symbol
+        needs Alloc
+    {
+        var h = Hasher {}
+        h.bytes(text.bytes())
+        let hash = h.finish() as u32
+        var i = hash as usize & self.mask
+        loop {
+            let s = self.slots[i]
+            if s.id == FREE { break }
+            if s.hash == hash && self.texts[s.id as usize] == text { return Symbol { id: s.id } }
+            i = (i + 1) & self.mask
+        }
+        self.add(text, hash, i)
+    }
+    @noinline
+    fn add(mut self, text: str, hash: u32, at: usize) -> Symbol
+        needs Alloc
+    {
+        let id = self.texts.len as u32
+        self.texts.push(text.to_string().leak())
+        self.slots[at] = Slot { hash, id }
+        if self.texts.len * 2 > self.mask { self.grow() }
+        Symbol { id }
+    }
+}
+
+impl Names for Interner {
+    @inline
+    fn intern(mut self, text: str) -> Symbol
+        needs Alloc
+    {
+        self.find_or_add(text)
+    }
+    @inline
+    fn text(self, name: Symbol) -> str {
+        self.texts[name.id as usize]
+    }
+}
+
+test "symbols are equal when their texts are" {
+    provide Names = Interner.new()
+    let a = Names.intern("alpha")
+    expect Names.intern("alpha") == a && Names.text(a) == "alpha" && Names.intern("beta") != a
+    expect Names.intern("self") == SELF_VALUE && Names.intern("") == EMPTY && Names.intern("as").id == 0 && Names.intern("macro").id == KEYWORD_COUNT - 1
+    let many = (0..9000u32).iter().map(|i| Names.intern("n{i}")).collect()
+    for i in 0..9000u32 { expect Names.text(many[i as usize]) == "n{i}" }
+}

@@ -1,0 +1,139 @@
+use source.Span
+use symbol.EMPTY
+use syntax.ast.{Ast, Name}
+use syntax.token.{Kind, Token}
+
+@derive(Eq)
+pub enum Role {
+    Plain
+    Prefix
+    AngleOpen
+    AngleClose
+    PipeOpen
+    PipeClose
+    Word
+    ImplClose
+    Quoted
+}
+
+pub fn ends_operand(kind: Kind) -> bool {
+    match kind {
+        Ident | Int | Float | Str | StrTail | ByteStr | Char | Byte | KwTrue | KwFalse | RParen | RBracket | RBrace | Question => true
+        _ => false
+    }
+}
+
+pub fn keyword_as_name(tokens: [Token], i: usize) -> bool {
+    i > 0 && tokens[i].kind.is_keyword() && (tokens[i - 1].kind == Dot || tokens[i - 1].kind == KwFn)
+}
+
+pub fn token_at(tokens: [Token], position: u32) -> usize {
+    var low = 0usize
+    var high = tokens.len
+    while low < high {
+        let middle = (low + high) / 2
+        if tokens[middle].lo < position { low = middle + 1 } else { high = middle }
+    }
+    min(low, tokens.len - 1)
+}
+
+struct Roles {
+    tokens: [Token]
+    of: Vec<Role>
+}
+
+pub fn roles_of(ast: Ast) -> Vec<Role>
+    needs Alloc
+{
+    var r = Roles { tokens: ast.tokens, of: [Role.Plain; ast.tokens.len] }
+    r.prefixes()
+    for s in ast.segments.rows { if !s.args.is_empty() { r.angles_after(s.name) } }
+    for e in ast.exprs.rows {
+        match e.kind {
+            Method { name, type_args, .. } if !type_args.is_empty() => r.angles_after(name)
+            Closure { .. } => r.pipes(token_at(r.tokens, e.span.lo))
+            Quote(tokens) => for i in tokens.start as usize..tokens.end as usize { r.of[i] = Quoted }
+            _ => {}
+        }
+    }
+    for p in ast.patterns.rows {
+        if p.kind is Bind { name, inner, .. } && inner.is_some() { r.of[token_at(r.tokens, name.span.lo) + 1] = Word }
+    }
+    for t in ast.types.rows { if t.kind is View(_) { r.word(t.span) } }
+    for s in ast.statements.rows { if s.kind is Expect(_) { r.word(s.span) } }
+    for item in ast.items.rows {
+        if item.kind is Impl { .. } {
+            var i = item.tokens.start as usize
+            while r.tokens[i].kind != KwImpl { i += 1 }
+            let close = r.angles(i + 1)
+            if r.of[close] == AngleClose { r.of[close] = ImplClose }
+        } else {
+            r.angles_after(item.name)
+        }
+    }
+    move r.of
+}
+
+impl Roles {
+    fn word(mut self, span: Span) {
+        self.of[token_at(self.tokens, span.lo)] = Word
+    }
+    fn prefixes(mut self) {
+        for i in 0..self.tokens.len {
+            let t = self.tokens[i]
+            let is_prefix = match t.kind {
+                Minus => !self.after_name(i) || t.first_on_line && !self.tokens[i + 1].spaced
+                Bang => t.first_on_line || t.spaced || !self.after_name(i)
+                Tilde => true
+                _ => false
+            }
+            if is_prefix { self.of[i] = Prefix }
+        }
+    }
+    fn after_name(self, i: usize) -> bool {
+        i > 0 && (ends_operand(self.tokens[i - 1].kind) || keyword_as_name(self.tokens, i - 1))
+    }
+    fn angles_after(mut self, name: Name) {
+        if !name.is_none() { self.angles(token_at(self.tokens, name.span.lo) + 1) }
+    }
+    fn angles(mut self, open: usize) -> usize {
+        if self.tokens[open].kind != Lt { return open }
+        var depth = 0
+        var i = open
+        while i < self.tokens.len {
+            let t = self.tokens[i]
+            match t.kind {
+                Lt => {
+                    depth += 1
+                    self.of[i] = AngleOpen
+                }
+                Gt | Ge => {
+                    depth -= 1
+                    self.of[i] = AngleClose
+                }
+                Shr | ShrEq => {
+                    depth -= 2
+                    self.of[i] = AngleClose
+                }
+                Eof => return i
+                k if k.is_open() => i = t.closing()
+                _ => {}
+            }
+            if depth <= 0 { return i }
+            i += 1
+        }
+        open
+    }
+    fn pipes(mut self, from: usize) {
+        var i = from
+        while self.tokens[i].kind == KwMove || self.tokens[i].kind == Ident { i += 1 }
+        if self.tokens[i].kind == PipePipe { self.of[i] = PipeClose }
+        if self.tokens[i].kind != Pipe { return }
+        self.of[i] = PipeOpen
+        i += 1
+        while self.tokens[i].kind != Pipe && self.tokens[i].kind != Eof {
+            i = if self.tokens[i].kind.is_open() { self.tokens[i].closing() + 1 } else { i + 1 }
+        }
+        self.of[i] = PipeClose
+    }
+}

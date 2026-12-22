@@ -1,0 +1,329 @@
+use format.comments.{Comment, Comments, comments}
+use format.roles.{Role, ends_operand, keyword_as_name, roles_of}
+use source.Source
+use syntax.ast.Ast
+use syntax.exprs.joins_operands
+use syntax.token.{Kind, Token}
+
+const WIDTH: usize = 4
+
+struct Level {
+    open: Kind
+    inside: usize
+    close: usize
+    hanging: bool
+    tight: bool
+    head: Option<usize> = None
+    clauses: bool = false
+}
+
+struct Trailing {
+    line: usize
+    at: usize
+    column: usize
+}
+
+struct Layout {
+    text: str
+    base: u32
+    tokens: [Token]
+    roles: Vec<Role>
+    out: String
+    line: usize
+    line_start: usize
+    indent: usize
+    levels: Vec<Level>
+    trailing: Vec<Trailing>
+}
+
+pub fn continues_line(kind: Kind) -> bool {
+    match kind {
+        Dot | Question | KwElse | KwCatch | KwIs | KwImplies | KwAs | Comma => true
+        Pipe | Minus => false
+        _ => joins_operands(kind)
+    }
+}
+
+fn is_clause(kind: Kind) -> bool {
+    match kind {
+        KwNeeds | KwFails | KwRequires | KwEnsures | KwWhere | KwInvariant | KwDecreases => true
+        _ => false
+    }
+}
+
+fn awaits_more(kind: Kind) -> bool {
+    match kind {
+        Eq | Arrow | FatArrow | PlusEq | MinusEq | StarEq | SlashEq | PercentEq | AmpEq | PipeEq | CaretEq | ShlEq | ShrEq | PlusWEq | MinusWEq | StarWEq | PlusSEq | MinusSEq | Pipe | Minus | Dot | KwIs | KwAs | KwImplies => true
+        Question | Comma | KwElse | KwCatch => false
+        _ => continues_line(kind)
+    }
+}
+
+fn starts_head(kind: Kind, next: Kind) -> bool {
+    match kind {
+        KwIf | KwWhile | KwFor | KwMatch | KwLoop | KwImpl | KwStruct | KwEnum | KwTrait | KwService => true
+        KwFn => next != LParen
+        _ => false
+    }
+}
+
+fn columns(indentation: str) -> usize {
+    indentation.bytes().iter().map(|b| if b == b'\t' { WIDTH } else { 1 }).sum()
+}
+
+pub fn lay_out(file: Source, ast: Ast) -> String
+    needs Alloc
+{
+    var l = Layout {
+        text: file.text()
+        base: file.base
+        tokens: ast.tokens
+        roles: roles_of(ast)
+        out: String.with_capacity(file.len + file.len / 8)
+        line: 0
+        line_start: 0
+        indent: 0
+        levels: [Level { open: LBrace, inside: 0, close: 0, hanging: true, tight: false }]
+        trailing: []
+    }
+    l.run()
+    l.aligned()
+}
+
+impl Layout {
+    fn copy(mut self, lo: u32, hi: u32)
+        needs Alloc
+    {
+        let text = self.text
+        self.raw(text[(lo - self.base) as usize..(hi - self.base) as usize])
+    }
+    fn new_line(mut self, blank: bool)
+        needs Alloc
+    {
+        self.out.push_str(if blank { "\n\n" } else { "\n" })
+        self.line += if blank { 2 } else { 1 }
+        self.line_start = self.out.len
+    }
+    fn pad(mut self, count: usize)
+        needs Alloc
+    {
+        for _ in 0..count { self.out.push(' ') }
+    }
+    fn raw(mut self, text: str)
+        needs Alloc
+    {
+        self.out.push_str(text)
+        if text.len == 1 { return }
+        if text.rfind('\n') is Some(last) {
+            self.line += text.bytes().iter().filter(|b| b == b'\n').count()
+            self.line_start = self.out.len - (text.len - last - 1)
+        }
+    }
+
+    fn run(mut self)
+        needs Alloc
+    {
+        let text = self.text
+        var i = 0usize
+        var end = self.base
+        loop {
+            let t = self.tokens[i]
+            let last = t.kind == Eof
+            let gap = text[(end - self.base) as usize.. if last { text.len } else { (t.lo - self.base) as usize }]
+            let Comments { all: found, newlines: after } = comments(gap)
+            let breaks = i == 0 || t.first_on_line || after > 0 || found.len > 0 && found[found.len - 1].text.starts_with("//")
+            let target = if breaks { self.line_indent(i) } else { self.indent }
+            let opened = i > 0 && self.tokens[i - 1].kind.is_open()
+            var first = true
+            for c in found {
+                let inside = if t.kind.is_close() { self.levels[self.levels.len - 1].inside } else { target }
+                self.comment(c, inside, opened && first)
+                first = false
+            }
+            if last { break }
+            if breaks {
+                if self.out.len > 0 { self.new_line(after > 1 && !t.kind.is_close() && !(opened && found.is_empty())) }
+                self.indent = target
+                self.pad(target * WIDTH)
+            } else if if found.is_empty() { self.spaced(i) } else { !(t.kind == Comma || t.kind == Semi || t.kind == RParen || t.kind == RBracket) } {
+                self.out.push(' ')
+            }
+            i = self.token(i)
+            end = self.tokens[i - 1].hi
+        }
+        if self.out.len > 0 { self.out.push('\n') }
+    }
+
+    fn comment(mut self, c: Comment, indent: usize, first_inside: bool)
+        needs Alloc
+    {
+        let is_line = c.text.starts_with("//")
+        if c.own_line || self.out.len == 0 {
+            if self.out.len > 0 { self.new_line(c.blank_before && !first_inside) }
+            self.pad(indent * WIDTH)
+        } else {
+            if is_line {
+                let column = self.out[self.line_start..].chars().count()
+                self.trailing.push(Trailing { line: self.line, at: self.out.len, column })
+            }
+            if is_line || !self.out.ends_with("(") && !self.out.ends_with("[") { self.out.push(' ') }
+        }
+        self.raw(c.text)
+    }
+
+    fn token(mut self, i: usize) -> usize
+        needs Alloc
+    {
+        let t = self.tokens[i]
+        if t.kind == StrHead {
+            var depth = 1
+            var j = i + 1
+            while depth > 0 {
+                if self.tokens[j].kind == StrHead { depth += 1 }
+                if self.tokens[j].kind == StrTail { depth -= 1 }
+                j += 1
+            }
+            self.copy(t.lo, self.tokens[j - 1].hi)
+            return j
+        }
+        if t.kind == LBrace && i > 0 && self.tokens[i - 1].kind == Bang && self.roles[i - 1] == Plain {
+            self.macro_input(i, t.closing())
+            self.levels[self.levels.len - 1].head = None
+            return t.closing() + 1
+        }
+        self.track(i)
+        self.copy(t.lo, t.hi)
+        i + 1
+    }
+    fn macro_input(mut self, open: usize, close: usize)
+        needs Alloc
+    {
+        let text = self.text
+        let before = text[..(self.tokens[open].lo - self.base) as usize]
+        let start = match before.rfind('\n') {
+            Some(n) => n + 1
+            None => 0
+        }
+        let line = before[start..]
+        let old = columns(line[..line.len - line.trim_start().len])
+        let new = self.indent * WIDTH
+        for i in open..=close {
+            let t = self.tokens[i]
+            if i > open {
+                var gap = text[(self.tokens[i - 1].hi - self.base) as usize..(t.lo - self.base) as usize]
+                while gap.find('\n') is Some(n) {
+                    self.raw(gap[..n].trim_end())
+                    self.new_line(false)
+                    gap = gap[n + 1..]
+                    var blank = 0usize
+                    while blank < gap.len && (gap.bytes()[blank] == b' ' || gap.bytes()[blank] == b'\t') { blank += 1 }
+                    let rest = gap[blank..]
+                    if !rest.starts_with("\n") && !rest.starts_with("\r") { self.pad(columns(gap[..blank]) + new -| old) }
+                    gap = rest
+                }
+                self.raw(gap)
+            }
+            self.copy(t.lo, t.hi)
+        }
+    }
+
+    fn tight_brace(self, open: usize) -> bool {
+        open > 0 && self.tokens[open - 1].kind == Dot
+    }
+    fn track(mut self, i: usize)
+        needs Alloc
+    {
+        let kind = self.tokens[i].kind
+        let next = self.tokens[i + 1]
+        let top = self.levels.len - 1
+        if kind.is_open() {
+            var from = self.indent
+            if kind == LBrace {
+                if self.levels[top].head is Some(head) { from = head }
+                self.levels[top].head = None
+                self.levels[top].clauses = false
+            }
+            self.levels.push(Level { open: kind, inside: from + 1, close: from, hanging: next.first_on_line, tight: self.tight_brace(i) })
+        } else if kind.is_close() {
+            if top > 0 { self.levels.pop() }
+        } else if starts_head(kind, next.kind) {
+            if self.levels[top].head is None { self.levels[top].head = Some(self.indent) }
+        } else if is_clause(kind) && self.levels[top].head is Some(_) {
+            self.levels[top].clauses = true
+        }
+    }
+    fn line_indent(mut self, i: usize) -> usize {
+        let t = self.tokens[i]
+        let at = self.levels.len - 1
+        let top = self.levels[at]
+        let previous: Kind = if i > 0 { self.tokens[i - 1].kind } else { Semi }
+        if t.kind.is_close() { return top.close }
+        if previous.is_open() || previous == Semi { return top.inside }
+        if t.kind == LBrace && top.head is Some(head) { return head }
+        if (t.kind == KwElse || t.kind == KwCatch) && previous == RBrace { return self.indent }
+        if top.open != LBrace { return if top.hanging && previous != Comma { top.inside + 1 } else { top.inside } }
+        if top.head is Some(head) && is_clause(t.kind) {
+            self.levels[at].clauses = true
+            return head + 1
+        }
+        if top.clauses && previous == Comma { return (top.head else { top.inside }) + 2 }
+        if continues_line(t.kind) || t.kind == Minus && self.apart(i + 1) || awaits_more(previous) && self.roles[i - 1] == Plain { return top.inside + 1 }
+        self.levels[at].head = None
+        self.levels[at].clauses = false
+        top.inside
+    }
+    fn apart(self, i: usize) -> bool {
+        i < self.tokens.len && (self.tokens[i].spaced || self.tokens[i].first_on_line)
+    }
+
+    fn spaced(self, i: usize) -> bool {
+        let p = self.tokens[i - 1]
+        let t = self.tokens[i]
+        let was = self.roles[i - 1]
+        let role = self.roles[i]
+        if was == Quoted || role == Quoted { return t.spaced }
+        let operand = (ends_operand(p.kind) || keyword_as_name(self.tokens, i - 1) || was == AngleClose) && was != Word
+        if role == AngleOpen { return false }
+        if (role == AngleClose || role == ImplClose || role == PipeClose) && t.kind != PipePipe { return false }
+        match t.kind {
+            Comma | Semi | RParen | RBracket | Question | Colon => return false
+            Dot | DotDot | DotDotEq if operand => return false
+            Bang if role == Plain => return false
+            RBrace => return p.kind != LBrace && !self.levels[self.levels.len - 1].tight
+            LParen if operand && p.kind != RBrace || p.kind == KwFn => return false
+            LBracket if operand && p.kind != RBrace => return false
+            _ => {}
+        }
+        match p.kind {
+            At => was == Word
+            LParen | LBracket | Dot | Dollar => false
+            LBrace => !self.tight_brace(i - 1)
+            DotDot | DotDotEq => t.kind.is_keyword() || t.kind == FatArrow || t.kind == Eq || t.kind == LBrace
+            _ => was != Prefix && was != AngleOpen && was != PipeOpen
+        }
+    }
+    fn aligned(mut self) -> String
+        needs Alloc
+    {
+        if self.trailing.len < 2 { return take(mut self.out) }
+        var out = String.with_capacity(self.out.len + self.trailing.len * 8)
+        var copied = 0usize
+        var i = 0usize
+        while i < self.trailing.len {
+            var end = i + 1
+            var column = self.trailing[i].column
+            while end < self.trailing.len && self.trailing[end].line == self.trailing[end - 1].line + 1 {
+                column = max(column, self.trailing[end].column)
+                end += 1
+            }
+            for t in self.trailing[i..end] {
+                out.push_str(self.out[copied..t.at])
+                for _ in t.column..column { out.push(' ') }
+                copied = t.at
+            }
+            i = end
+        }
+        out.push_str(self.out[copied..])
+        out
+    }
+}

@@ -1,0 +1,613 @@
+use arena.List
+use source.{Source, Span}
+use symbol.{EMPTY, Names, Symbol}
+use syntax.ast.{Arg, Arm, Ast, Attribute, ExprId, ExprKind, Field, Function, GenericArg, Generics, ItemId, LoopSpec, Mode, Param, Path, PatternId, Statement, TypeId, UseTree}
+use syntax.token.{Token, TokenRange}
+
+pub fn write_escaped(mut out: String, text: str)
+    needs Alloc
+{
+    for b in text.bytes() {
+        if b == b'\\' {
+            out.push_str("\\\\")
+        } else if b >= b' ' && b <= b'~' {
+            out.push(b as char)
+        } else {
+            out.push_str("\\x{b:02x}")
+        }
+    }
+}
+
+pub fn token_lines(tokens: [Token], file: Source) -> String
+    needs Alloc, Names
+{
+    var out = String.with_capacity(tokens.len * 24)
+    for t in tokens {
+        out.push_str("{t.lo - file.base} {t.hi - file.base} {t.kind:?}")
+        if t.first_on_line { out.push_str(" nl") }
+        if t.spaced { out.push_str(" ws") }
+        if t.kind.is_open() {
+            out.push_str(" {t.value as i32}")
+        } else if t.name() != EMPTY {
+            out.push(' ')
+            write_escaped(mut out, Names.text(t.name()))
+        }
+        out.push('\n')
+    }
+    out
+}
+
+fn escaped(name: Symbol) -> String
+    needs Alloc, Names
+{
+    var out = String.new()
+    write_escaped(mut out, Names.text(name))
+    out
+}
+
+fn mode_text(mode: Mode) -> str {
+    match mode {
+        Read => ""
+        Mut => "mut "
+        Move => "move "
+    }
+}
+
+pub fn tree_lines(ast: Ast, file: Source) -> String
+    needs Alloc, Names
+{
+    var tree = Tree { ast, base: file.base, out: String.with_capacity(ast.tokens.len * 32), depth: 0 }
+    for id in ast.root { tree.item(id) }
+    tree.open("{ast.tokens.len} tokens, {ast.items.rows.len} items, {ast.statements.rows.len} statements, {ast.exprs.rows.len} expressions, {ast.patterns.rows.len} patterns, {ast.types.rows.len} types")
+    move tree.out
+}
+
+struct Tree {
+    ast: view Ast
+    base: u32
+    out: String
+    depth: usize
+}
+
+impl Tree {
+    fn open(mut self, text: str)
+        needs Alloc
+    {
+        for _ in 0..self.depth { self.out.push_str("  ") }
+        self.out.push_str(text)
+        self.out.push('\n')
+        self.depth += 1
+    }
+    fn open_at(mut self, span: Span, text: str)
+        needs Alloc
+    {
+        self.open("{text} {(span.lo -% self.base) as i32}..{(span.hi -% self.base) as i32}")
+    }
+    fn close(mut self) {
+        self.depth -= 1
+    }
+    fn optional_expr(mut self, name: str, e: ExprId)
+        needs Alloc, Names
+    {
+        if e.is_none() { return }
+        self.open(name)
+        self.expr(e)
+        self.close()
+    }
+    fn optional_type(mut self, name: str, t: TypeId)
+        needs Alloc, Names
+    {
+        if t.is_none() { return }
+        self.open(name)
+        self.type_node(t)
+        self.close()
+    }
+    fn types(mut self, name: str, list: List<TypeId>)
+        needs Alloc, Names
+    {
+        if list.is_empty() { return }
+        self.open(name)
+        for t in self.ast.type_lists.of(list) { self.type_node(t) }
+        self.close()
+    }
+    fn exprs(mut self, list: List<ExprId>)
+        needs Alloc, Names
+    {
+        for e in self.ast.expr_lists.of(list) { self.expr(e) }
+    }
+    fn path_args(mut self, path: Path)
+        needs Alloc, Names
+    {
+        for s in self.ast.segments.of(path.segments) { self.generic_args(s.args) }
+    }
+    fn generic_args(mut self, list: List<GenericArg>)
+        needs Alloc, Names
+    {
+        for a in self.ast.generic_args.of(list) {
+            match a {
+                Type(t) => self.type_node(t)
+                Value(e) => self.expr(e)
+            }
+        }
+    }
+    fn macro_call(mut self, path: Path, tokens: TokenRange)
+        needs Alloc, Names
+    {
+        self.open_at(path.span, "{self.ast.path_text(path)}! [{tokens.start} {tokens.end}]")
+        self.path_args(path)
+        self.close()
+    }
+
+    fn attributes(mut self, list: List<Attribute>)
+        needs Alloc, Names
+    {
+        for a in self.ast.attributes.of(list) {
+            self.open_at(a.span, "@{Names.text(a.name.symbol)}")
+            self.exprs(a.args)
+            self.close()
+        }
+    }
+    fn generics(mut self, generics: Generics)
+        needs Alloc, Names
+    {
+        for p in self.ast.generic_params.of(generics.params) {
+            self.open_at(p.name.span, "generic {Names.text(p.name.symbol)}")
+            self.types("bounds", p.bounds)
+            self.optional_type("const", p.const_type)
+            self.close()
+        }
+        for w in self.ast.wheres.of(generics.wheres) {
+            self.open("where")
+            self.type_node(w.subject)
+            self.types("bounds", w.bounds)
+            self.close()
+        }
+    }
+    fn params(mut self, list: List<Param>)
+        needs Alloc, Names
+    {
+        for p in self.ast.params.of(list) {
+            self.open_at(p.name.span, "param {mode_text(p.mode)}{Names.text(p.name.symbol)}")
+            self.optional_type("type", p.declared)
+            self.optional_expr("default", p.default)
+            self.close()
+        }
+    }
+    fn fields(mut self, list: List<Field>)
+        needs Alloc, Names
+    {
+        for f in self.ast.fields.of(list) {
+            self.open_at(f.name.span, "field {Names.text(f.name.symbol)}")
+            self.attributes(f.attributes)
+            self.type_node(f.declared)
+            self.optional_expr("default", f.default)
+            self.close()
+        }
+    }
+    fn use_tree(mut self, tree: UseTree)
+        needs Alloc, Names
+    {
+        var path = String.new()
+        for n in self.ast.names.of(tree.path) {
+            if path.len > 0 { path.push('.') }
+            path.push_str(Names.text(n.symbol))
+        }
+        self.open_at(tree.alias.span, "use {path} as {Names.text(tree.alias.symbol)}{if tree.braced { " braced" } else { "" }}")
+        for c in self.ast.uses.of(tree.children) { self.use_tree(c) }
+        self.close()
+    }
+    fn items(mut self, list: List<ItemId>)
+        needs Alloc, Names
+    {
+        for id in self.ast.item_lists.of(list) { self.item(id) }
+    }
+    fn item(mut self, id: ItemId)
+        needs Alloc, Names
+    {
+        let item = self.ast.items.at(id)
+        let word = match item.kind {
+            Function(f) => match f.flavor {
+                Normal => "fn"
+                Comptime => "comptime fn"
+                Ghost => "ghost fn"
+                Macro => "macro"
+            }
+            Struct { linear, tuple, .. } => if linear { "linear struct" } else if tuple { "tuple struct" } else { "struct" }
+            Enum { .. } => "enum"
+            Alias { .. } => "type"
+            Const { .. } => "const"
+            Trait { .. } => "trait"
+            Service { .. } => "service"
+            Impl { .. } => "impl"
+            Law { .. } => "law"
+            Test { .. } => "test"
+            Use(_) => "use"
+            MacroCall { .. } => "macro call"
+        }
+        self.open_at(item.span, "{if item.is_pub { "pub " } else { "" }}{word} {escaped(item.name.symbol)} [{item.tokens.start} {item.tokens.end}]")
+        self.attributes(item.attributes)
+        match item.kind {
+            Function(f) => {
+                self.generics(f.generics)
+                self.params(f.params)
+                self.optional_type("returns", f.result)
+                self.types("needs", f.services)
+                self.types("fails", f.errors)
+                for e in self.ast.expr_lists.of(f.conditions) { self.optional_expr("requires", e) }
+                for e in self.ast.expr_lists.of(f.promises) { self.optional_expr("ensures", e) }
+                self.optional_expr("body", f.body)
+            }
+            Struct { generics, fields, .. } => {
+                self.generics(generics)
+                self.fields(fields)
+            }
+            Enum { generics, variants } => {
+                self.generics(generics)
+                for v in self.ast.variants.of(variants) {
+                    self.open_at(v.name.span, "variant {Names.text(v.name.symbol)} {v.shape:?}")
+                    self.attributes(v.attributes)
+                    self.fields(v.fields)
+                    self.close()
+                }
+            }
+            Alias { generics, target, bounds } => {
+                self.generics(generics)
+                self.types("bounds", bounds)
+                self.optional_type("is", target)
+            }
+            Const { declared, value } => {
+                self.optional_type("type", declared)
+                self.optional_expr("value", value)
+            }
+            Trait { generics, supers, items } => {
+                self.generics(generics)
+                self.types("supers", supers)
+                self.items(items)
+            }
+            Service { generics, items } => {
+                self.generics(generics)
+                self.items(items)
+            }
+            Impl { generics, implemented, subject, items } => {
+                self.generics(generics)
+                self.optional_type("of", implemented)
+                self.optional_type("for", subject)
+                self.items(items)
+            }
+            Law { params, body } => {
+                self.params(params)
+                self.expr(body)
+            }
+            Test { body } => self.optional_expr("body", body)
+            Use(tree) => self.use_tree(tree)
+            MacroCall { path, tokens } => self.macro_call(path, tokens)
+        }
+        self.close()
+    }
+
+    fn type_node(mut self, id: TypeId)
+        needs Alloc, Names
+    {
+        let t = self.ast.types.at(id)
+        let word = match t.kind {
+            Infer => "type _".to_string()
+            Named(path) => "type {self.ast.path_text(path)}"
+            Slice(_) => "slice type".to_string()
+            Array(_, _) => "array type".to_string()
+            Tuple(_) => "tuple type".to_string()
+            Optional(_) => "option type".to_string()
+            Mut(_) => "mut type".to_string()
+            View(_) => "view type".to_string()
+            Function { calls, .. } => "fn type {calls:?}"
+            MacroCall { .. } => "macro type".to_string()
+        }
+        self.open_at(t.span, word)
+        match t.kind {
+            Infer => {}
+            Named(path) => self.path_args(path)
+            Slice(inner) | Optional(inner) | Mut(inner) | View(inner) => self.type_node(inner)
+            Array(inner, count) => {
+                self.type_node(inner)
+                self.expr(count)
+            }
+            Tuple(list) => for x in self.ast.type_lists.of(list) { self.type_node(x) }
+            Function { params, result, services, errors, .. } => {
+                for p in self.ast.fn_type_params.of(params) {
+                    self.open("param {mode_text(p.mode)}")
+                    self.type_node(p.kind)
+                    self.close()
+                }
+                self.optional_type("returns", result)
+                self.types("needs", services)
+                self.types("fails", errors)
+            }
+            MacroCall { path, tokens } => self.macro_call(path, tokens)
+        }
+        self.close()
+    }
+
+    fn patterns(mut self, list: List<PatternId>)
+        needs Alloc, Names
+    {
+        for p in self.ast.pattern_lists.of(list) { self.pattern(p) }
+    }
+    fn pattern(mut self, id: PatternId)
+        needs Alloc, Names
+    {
+        let p = self.ast.patterns.at(id)
+        let word = match p.kind {
+            Wild => "wild".to_string()
+            Bind { name, mode, .. } => "bind {mode_text(mode)}{Names.text(name.symbol)}"
+            Literal(_) => "literal pattern".to_string()
+            Range { inclusive, .. } => "range pattern{if inclusive { " inclusive" } else { "" }}"
+            Tuple(_) => "tuple pattern".to_string()
+            Sequence { .. } => "sequence".to_string()
+            Named(path) => "path pattern {self.ast.path_text(path)}"
+            TupleVariant { path, .. } => "variant pattern {self.ast.path_text(path)}"
+            Record { path, rest, .. } => "record pattern {self.ast.path_text(path)}{if rest { " .." } else { "" }}"
+            Either(_) => "or".to_string()
+            MacroCall { .. } => "macro pattern".to_string()
+        }
+        self.open_at(p.span, word)
+        match p.kind {
+            Wild => {}
+            Bind { inner, .. } => if inner.is_some() { self.pattern(inner) }
+            Literal(e) => self.expr(e)
+            Range { low, high, .. } => {
+                self.optional_expr("from", low)
+                self.optional_expr("to", high)
+            }
+            Tuple(list) | Either(list) => self.patterns(list)
+            Sequence { before, has_rest, rest, after } => {
+                self.patterns(before)
+                if has_rest {
+                    self.open("rest")
+                    if rest.is_some() { self.pattern(rest) }
+                    self.close()
+                }
+                self.patterns(after)
+            }
+            Named(path) => self.path_args(path)
+            TupleVariant { path, patterns } => {
+                self.path_args(path)
+                self.patterns(patterns)
+            }
+            Record { path, fields, .. } => {
+                self.path_args(path)
+                for f in self.ast.field_patterns.of(fields) {
+                    self.open_at(f.name.span, "field {Names.text(f.name.symbol)}")
+                    self.pattern(f.pattern)
+                    self.close()
+                }
+            }
+            MacroCall { path, tokens } => self.macro_call(path, tokens)
+        }
+        self.close()
+    }
+
+    fn statements(mut self, list: List<Statement>)
+        needs Alloc, Names
+    {
+        for s in self.ast.statements.of(list) {
+            self.open_at(s.span, match s.kind {
+                Let { mutable, .. } => if mutable { "var" } else { "let" }
+                Do(_) => "do"
+                Step { .. } => "step"
+                Provide { .. } => "provide"
+                Defer(_) => "defer"
+                Assert { .. } => "assert"
+                Assume(_) => "assume"
+                Expect(_) => "expect"
+                Local(_) => "item"
+            })
+            match s.kind {
+                Let { pattern, declared, value, otherwise, .. } => {
+                    self.pattern(pattern)
+                    self.optional_type("type", declared)
+                    self.optional_expr("init", value)
+                    self.optional_expr("else", otherwise)
+                }
+                Do(e) | Defer(e) | Assume(e) | Expect(e) => self.expr(e)
+                Provide { what, value } => {
+                    self.type_node(what)
+                    self.expr(value)
+                }
+                Assert { condition, by } => {
+                    self.expr(condition)
+                    self.optional_expr("by", by)
+                }
+                Step { goal, by } => {
+                    self.expr(goal)
+                    self.optional_expr("by", by)
+                }
+                Local(id) => self.item(id)
+            }
+            self.close()
+        }
+    }
+    fn arms(mut self, list: List<Arm>)
+        needs Alloc, Names
+    {
+        for a in self.ast.arms.of(list) {
+            self.open("arm")
+            self.pattern(a.pattern)
+            self.optional_expr("if", a.guard)
+            self.expr(a.body)
+            self.close()
+        }
+    }
+    fn args(mut self, list: List<Arg>)
+        needs Alloc, Names
+    {
+        for a in self.ast.args.of(list) {
+            self.open("arg {mode_text(a.mode)}{Names.text(a.name.symbol)}")
+            self.expr(a.value)
+            self.close()
+        }
+    }
+    fn specs(mut self, list: List<LoopSpec>)
+        needs Alloc, Names
+    {
+        for s in self.ast.loop_specs.of(list) {
+            match s {
+                Invariant(e) => self.optional_expr("invariant", e)
+                Decreases(e) => self.optional_expr("decreases", e)
+            }
+        }
+    }
+    fn word(self, kind: ExprKind) -> String
+        needs Alloc, Names
+    {
+        match kind {
+            Int { value, suffix } => "int {value}{Names.text(suffix)}"
+            Float { bits, suffix } => "float {bits:016x}{Names.text(suffix)}"
+            Bool(b) => "bool {b}"
+            Char(c) => "char {c}"
+            Byte(c) => "byte {c}"
+            Str(s) => "str {escaped(s)}"
+            Bytes(s) => "bytes {escaped(s)}"
+            Interpolation(_) => "interpolation".to_string()
+            Named(path) => "path {self.ast.path_text(path)}"
+            Unary(op, _) => "unary {op.text()}"
+            Binary(op, _, _) => "binary {op.text()}"
+            Assign { op, .. } => match op {
+                Some(op) => "assign {op.text()}"
+                None => "assign ".to_string()
+            }
+            Cast(_, _) => "cast".to_string()
+            Is(_, _) => "is".to_string()
+            Member(_, name) => "field {Names.text(name.symbol)}"
+            Index(_, _) => "index".to_string()
+            Call { .. } => "call".to_string()
+            Method { name, .. } => "method {Names.text(name.symbol)}"
+            Range { inclusive, .. } => "range{if inclusive { " inclusive" } else { "" }}"
+            Struct { path, .. } => "struct {self.ast.path_text(path)}"
+            Tuple(_) => "tuple".to_string()
+            Array(_) => "array".to_string()
+            Repeat(_, _) => "repeat".to_string()
+            Paren(_) => "paren".to_string()
+            Move(_) => "move".to_string()
+            Block { .. } => "block".to_string()
+            If { .. } => "if".to_string()
+            Match { mode, .. } => "match {mode_text(mode)}"
+            Loop { label, .. } => "loop {Names.text(label.symbol)}"
+            While { label, .. } => "while {Names.text(label.symbol)}"
+            For { label, mode, .. } => "for {mode_text(mode)}{Names.text(label.symbol)}"
+            Break { label, .. } => "break {Names.text(label.symbol)}"
+            Continue { label } => "continue {Names.text(label.symbol)}"
+            Return(_) => "return".to_string()
+            Fail(_) => "fail".to_string()
+            Yield(_) => "yield".to_string()
+            Propagate(_) => "propagate".to_string()
+            ToResult(_) => "try".to_string()
+            Catch { .. } => "catch".to_string()
+            OrElse { .. } => "else".to_string()
+            Closure { owned, trailing, .. } => "closure{if owned { " owned" } else { "" }}{if trailing { " trailing" } else { "" }}"
+            Comptime(_) => "comptime".to_string()
+            Quote(tokens) => "quote [{tokens.start} {tokens.end}]"
+            MacroCall { .. } => "macro".to_string()
+            Quantified { all, name, .. } => "{if all { "forall" } else { "exists" }} {Names.text(name.symbol)}"
+        }
+    }
+    fn expr(mut self, id: ExprId)
+        needs Alloc, Names
+    {
+        let e = self.ast.exprs.at(id)
+        self.open_at(e.span, self.word(e.kind))
+        self.operands(e.kind)
+        self.close()
+    }
+    fn operands(mut self, kind: ExprKind)
+        needs Alloc, Names
+    {
+        match kind {
+            Int { .. } | Float { .. } | Bool(_) | Char(_) | Byte(_) | Str(_) | Bytes(_) | Continue { .. } | Quote(_) => {}
+            Interpolation(list) => for p in self.ast.pieces.of(list) {
+                match p {
+                    Text(s) => self.open("text {escaped(s)}")
+                    Value { value, spec } => {
+                        self.open("value {escaped(spec)}")
+                        self.expr(value)
+                    }
+                }
+                self.close()
+            }
+            Named(path) => self.path_args(path)
+            Unary(_, e) | Paren(e) | Move(e) | Propagate(e) | ToResult(e) | Comptime(e) | Member(e, _) | Fail(e) | Yield(e) => self.expr(e)
+            Return(e) | Break { value: e, .. } => if e.is_some() { self.expr(e) }
+            Binary(_, a, b) | Assign { place: a, value: b, .. } | Index(a, b) | Repeat(a, b) | OrElse { value: a, block: b } | Quantified { range: a, body: b, .. } => {
+                self.expr(a)
+                self.expr(b)
+            }
+            Cast(e, t) => {
+                self.expr(e)
+                self.type_node(t)
+            }
+            Is(e, p) => {
+                self.expr(e)
+                self.pattern(p)
+            }
+            Call { callee, args } => {
+                self.expr(callee)
+                self.args(args)
+            }
+            Method { receiver, type_args, args, .. } => {
+                self.expr(receiver)
+                self.generic_args(type_args)
+                self.args(args)
+            }
+            Range { low, high, .. } => {
+                self.optional_expr("from", low)
+                self.optional_expr("to", high)
+            }
+            Struct { path, fields, base } => {
+                self.path_args(path)
+                for f in self.ast.field_values.of(fields) {
+                    self.open_at(f.name.span, "field {mode_text(f.mode)}{Names.text(f.name.symbol)}")
+                    self.expr(f.value)
+                    self.close()
+                }
+                self.optional_expr("base", base)
+            }
+            Tuple(list) | Array(list) => self.exprs(list)
+            Block { statements, tail } => {
+                self.statements(statements)
+                self.optional_expr("tail", tail)
+            }
+            If { condition, then, otherwise } => {
+                self.expr(condition)
+                self.expr(then)
+                self.optional_expr("else", otherwise)
+            }
+            Match { subject: value, arms, .. } | Catch { value, arms } => {
+                self.expr(value)
+                self.arms(arms)
+            }
+            Loop { specs, body, .. } => {
+                self.specs(specs)
+                self.expr(body)
+            }
+            While { condition, specs, body, .. } => {
+                self.expr(condition)
+                self.specs(specs)
+                self.expr(body)
+            }
+            For { pattern, items, specs, body, .. } => {
+                self.pattern(pattern)
+                self.expr(items)
+                self.specs(specs)
+                self.expr(body)
+            }
+            Closure { params, body, .. } => {
+                for p in self.ast.closure_params.of(params) {
+                    self.open("param {mode_text(p.mode)}")
+                    self.pattern(p.pattern)
+                    self.optional_type("type", p.declared)
+                    self.close()
+                }
+                self.expr(body)
+            }
+            MacroCall { path, tokens } => self.macro_call(path, tokens)
+        }
+    }
+}

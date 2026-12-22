@@ -1,0 +1,468 @@
+use arena.List
+use diag.Report
+use source.{Source, Span}
+use symbol.{ANY, EMPTY, LAW, LINEAR, Names, SELF_VALUE, TEST}
+use syntax.exprs
+use syntax.patterns
+use syntax.types
+use syntax.ast.{Ast, Attribute, ExprId, Field, Flavor, Function, GenericParam, Generics, Item, ItemId, ItemKind, Name, Param, TypeId, UseTree, Variant, Where}
+use syntax.lexer.{Lexed, lex}
+use syntax.parser.{Context, Parser, Syntax}
+use syntax.token.{Kind, Token, TokenRange}
+
+pub fn parse_file(file: Source) -> Ast
+    needs Alloc, Names, Report
+{
+    let Lexed { tokens, damaged } = lex(file)
+    var ast = parse(tokens, damaged)
+    ast.tokens = move tokens
+    ast
+}
+
+fn parse(tokens: [Token], damaged: Span) -> Ast
+    needs Alloc, Names, Report
+{
+    var p = Parser.new(tokens, damaged)
+    var root: Vec<ItemId> = []
+    loop {
+        p.items(mut root)
+        if p.at_end() { break }
+        p.complain("an item")
+        p.bump()
+    }
+    let Parser { ast, .. } = move p
+    var ast = move ast
+    ast.root = move root
+    ast
+}
+
+impl Parser {
+    fn items(mut self, mut out: Vec<ItemId>)
+        needs Alloc, Names, Report
+    {
+        let depth = self.depth
+        while !self.at_end() && !self.at(RBrace) {
+            if self.eat(Semi) { continue }
+            let at = self.i
+            match try self.item() {
+                Ok(id) => out.push(id)
+                Err(_) => {
+                    self.depth = depth
+                    self.recover_item(at)
+                }
+            }
+        }
+    }
+    @cold
+    fn recover_item(mut self, at: usize) {
+        self.cx = Context { newlines: true, head: false }
+        self.exprs.clear()
+        self.patterns.clear()
+        self.types.clear()
+        self.segments.clear()
+        self.generic_args.clear()
+        self.args.clear()
+        self.arms.clear()
+        self.fields.clear()
+        self.params.clear()
+        self.values.clear()
+        var i = max(self.i, at + 1)
+        while i < self.end {
+            let t = self.toks[i]
+            if t.kind == RBrace || t.first_on_line && self.item_starts_at(i) { break }
+            i = if t.kind.is_open() { t.closing() + 1 } else { i + 1 }
+        }
+        self.seek(i)
+    }
+
+    @inline
+    pub fn at_item(self) -> bool {
+        self.item_starts_at(self.i)
+    }
+    fn item_starts_at(self, i: usize) -> bool {
+        let t = if i == self.i { self.cur } else { self.token_at(i) }
+        match t.kind {
+            KwFn | KwStruct | KwEnum | KwTrait | KwService | KwImpl | KwPub | KwGhost | At => true
+            KwConst | KwUse | KwType | KwMacro => self.token_at(i + 1).kind == Ident
+            KwComptime => self.token_at(i + 1).kind == KwFn
+            Ident => {
+                if t.name() == LINEAR { return self.token_at(i + 1).kind == KwStruct }
+                if t.name() == TEST { return self.token_at(i + 1).kind == Str }
+                t.name() == LAW && self.token_at(i + 1).kind == Ident && self.token_at(i + 2).kind == LBrace
+            }
+            _ => false
+        }
+    }
+
+    pub fn item(mut self) -> ItemId
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        self.deeper()?
+        let first = self.i as u32
+        let start = self.cur.span()
+        let attributes = self.attributes()?
+        let is_pub = self.eat(KwPub)
+        let (name, kind) = self.item_kind(start)?
+        self.depth -= 1
+        self.ast.items.push(Item { kind, name, span: self.from(start), is_pub, attributes, tokens: TokenRange { start: first, end: self.i as u32 } })
+    }
+    fn attributes(mut self) -> List<Attribute>
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        if !self.at(At) { return List.empty() }
+        var all: Vec<Attribute> = []
+        while self.at(At) {
+            let start = self.cur.span()
+            self.bump()
+            let name = self.ident()?
+            var args: List<ExprId> = List.empty()
+            if self.at(LParen) && !self.cur.spaced {
+                let from = self.exprs.len
+                self.delimited(LParen, false, |mut p| p.exprs.push(p.expr()?))?
+                args = self.ast.expr_lists.commit(mut self.exprs, from)
+            }
+            all.push(Attribute { name, args, span: self.from(start) })
+        }
+        self.ast.attributes.add(all)
+    }
+
+    fn item_kind(mut self, start: Span) -> (Name, ItemKind)
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let t = self.cur
+        match t.kind {
+            KwFn => self.function(Normal)?
+            KwMacro => self.function(Macro)?
+            KwComptime => {
+                self.bump()
+                self.function(Comptime)?
+            }
+            KwGhost => {
+                self.bump()
+                self.function(Ghost)?
+            }
+            KwStruct => self.structure(false)?
+            KwEnum => self.enumeration()?
+            KwType => {
+                self.bump()
+                let name = self.ident()?
+                let generics = self.generics()?
+                let bounds = if self.eat(Colon) { self.bounds()? } else { List.empty() }
+                let target = if self.eat(Eq) { self.type_node()? } else { TypeId.none() }
+                (name, Alias { generics, target, bounds })
+            }
+            KwConst => {
+                self.bump()
+                let name = self.ident()?
+                let declared = if self.eat(Colon) { self.type_node()? } else { TypeId.none() }
+                let value = if self.eat(Eq) { self.expr()? } else { ExprId.none() }
+                (name, Const { declared, value })
+            }
+            KwTrait => {
+                self.bump()
+                let name = self.ident()?
+                var generics = self.generics()?
+                let supers = if self.eat(Colon) { self.bounds()? } else { List.empty() }
+                self.wheres(mut generics)?
+                (name, Trait { generics, supers, items: self.item_block()? })
+            }
+            KwService => {
+                self.bump()
+                let name = self.ident()?
+                var generics = self.generics()?
+                self.wheres(mut generics)?
+                (name, Service { generics, items: self.item_block()? })
+            }
+            KwImpl => {
+                self.bump()
+                var generics = self.generics()?
+                var implemented = TypeId.none()
+                var subject = self.type_node()?
+                if self.eat(KwFor) {
+                    implemented = subject
+                    subject = self.type_node()?
+                }
+                self.wheres(mut generics)?
+                (Name { symbol: EMPTY, span: start }, Impl { generics, implemented, subject, items: self.item_block()? })
+            }
+            KwUse => {
+                self.bump()
+                let tree = self.use_tree()?
+                (tree.alias, Use(tree))
+            }
+            Ident if t.name() == LINEAR && self.next_kind() == KwStruct => {
+                self.bump()
+                self.structure(true)?
+            }
+            Ident if t.name() == LAW => {
+                self.bump()
+                let name = self.ident()?
+                (name, self.law()?)
+            }
+            Ident if t.name() == TEST && self.next_kind() == Str => {
+                self.bump()
+                let title = Name { symbol: self.cur.name(), span: self.cur.span() }
+                self.bump()
+                (title, Test { body: self.block()? })
+            }
+            Ident => {
+                let path = self.path(true)?
+                if !self.at(Bang) {
+                    self.seek(self.i - 1)
+                    self.unexpected("an item")?
+                }
+                self.bump()
+                (Name.none(), MacroCall { path, tokens: self.token_block()? })
+            }
+            _ => self.unexpected("an item")?
+        }
+    }
+
+    pub fn token_block(mut self) -> TokenRange
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        if !self.at(LBrace) { self.unexpected("`\{`")? }
+        let close = min(self.cur.closing(), self.end)
+        let range = TokenRange { start: self.i as u32 + 1, end: close as u32 }
+        self.seek(close + 1)
+        range
+    }
+    fn item_block(mut self) -> List<ItemId>
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        self.expect_token(LBrace)?
+        var all: Vec<ItemId> = []
+        let saved = self.enter(true)
+        self.items(mut all)
+        self.cx = saved
+        self.expect_token(RBrace)?
+        self.ast.item_lists.add(all)
+    }
+    fn use_tree(mut self) -> UseTree
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        var path: Vec<Name> = [self.ident()?]
+        var children: Vec<UseTree> = []
+        var braced = false
+        while self.eat(Dot) {
+            if self.at(LBrace) {
+                braced = true
+                self.delimited(LBrace, true, |mut p| children.push(p.use_tree()?))?
+                break
+            }
+            path.push(self.ident()?)
+        }
+        let alias = if !braced && self.eat(KwAs) { self.ident()? } else { path[path.len - 1] }
+        UseTree { path: self.ast.names.add(path), alias, children: self.ast.uses.add(children), braced }
+    }
+
+    fn structure(mut self, linear: bool) -> (Name, ItemKind)
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        self.expect_token(KwStruct)?
+        let name = self.ident()?
+        var generics = self.generics()?
+        if self.at(LParen) {
+            let fields = self.tuple_fields()?
+            self.wheres(mut generics)?
+            return (name, Struct { generics, fields, linear, tuple: true })
+        }
+        self.wheres(mut generics)?
+        let fields = if self.at(LBrace) { self.record_fields()? } else { List.empty() }
+        (name, Struct { generics, fields, linear, tuple: false })
+    }
+    fn record_fields(mut self) -> List<Field>
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let from = self.fields.len
+        self.delimited(LBrace, true, |mut p| {
+            let attributes = p.attributes()?
+            p.eat(KwPub)
+            let name = p.ident()?
+            p.expect_token(Colon)?
+            let declared = p.type_node()?
+            let default = if p.eat(Eq) { p.expr()? } else { ExprId.none() }
+            p.fields.push(Field { name, declared, default, attributes })
+        })?
+        self.ast.fields.commit(mut self.fields, from)
+    }
+    fn tuple_fields(mut self) -> List<Field>
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let from = self.fields.len
+        self.delimited(LParen, false, |mut p| {
+            let span = p.cur.span()
+            let declared = p.type_node()?
+            let symbol = Names.intern("{p.fields.len - from}")
+            p.fields.push(Field { name: Name { symbol, span }, declared, default: ExprId.none(), attributes: List.empty() })
+        })?
+        self.ast.fields.commit(mut self.fields, from)
+    }
+    fn enumeration(mut self) -> (Name, ItemKind)
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        self.bump()
+        let name = self.ident()?
+        var generics = self.generics()?
+        self.wheres(mut generics)?
+        var variants: Vec<Variant> = []
+        self.delimited(LBrace, true, |mut p| {
+            let attributes = p.attributes()?
+            let name = p.ident()?
+            let same_line = !p.cur.first_on_line
+            variants.push(if same_line && p.at(LParen) {
+                Variant { name, fields: p.tuple_fields()?, shape: Tuple, attributes }
+            } else if same_line && p.at(LBrace) {
+                Variant { name, fields: p.record_fields()?, shape: Record, attributes }
+            } else {
+                Variant { name, fields: List.empty(), shape: Unit, attributes }
+            })
+        })?
+        (name, Enum { generics, variants: self.ast.variants.add(variants) })
+    }
+
+    fn generics(mut self) -> Generics
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        if !self.at(Lt) { return Generics.none() }
+        let saved = self.enter(false)
+        var params: Vec<GenericParam> = []
+        self.bump()
+        while !self.at_greater() {
+            if self.eat(KwConst) {
+                let name = self.ident()?
+                self.expect_token(Colon)?
+                params.push(GenericParam { name, bounds: List.empty(), const_type: self.type_node()? })
+            } else {
+                let name = self.ident()?
+                let bounds = if self.eat(Colon) { self.bounds()? } else { List.empty() }
+                params.push(GenericParam { name, bounds, const_type: TypeId.none() })
+            }
+            if !self.eat(Comma) && !self.at_greater() { self.unexpected("`,` or `>`")? }
+        }
+        self.eat_greater()
+        self.cx = saved
+        Generics { params: self.ast.generic_params.add(params), wheres: List.empty() }
+    }
+    fn wheres(mut self, mut generics: Generics)
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        if !self.at(KwWhere) { return }
+        var all = self.ast.wheres.of(generics.wheres).to_vec()
+        while self.eat(KwWhere) {
+            loop {
+                let subject = self.type_node()?
+                self.expect_token(Colon)?
+                all.push(Where { subject, bounds: self.bounds()? })
+                if !self.eat(Comma) { break }
+            }
+        }
+        generics.wheres = self.ast.wheres.add(all)
+    }
+
+    fn join(mut self, a: List<TypeId>, b: List<TypeId>) -> List<TypeId>
+        needs Alloc
+    {
+        if a.is_empty() { return b }
+        var both = self.ast.type_lists.of(a).to_vec()
+        both.extend(self.ast.type_lists.of(b))
+        self.ast.type_lists.add(both)
+    }
+    fn function(mut self, flavor: Flavor) -> (Name, ItemKind)
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        self.expect_token(if flavor == Macro { KwMacro } else { KwFn })?
+        let name = self.member_name()?
+        var f = Function { flavor, generics: self.generics()?, params: self.parameters()?, result: TypeId.none(), services: List.empty(), errors: List.empty(), conditions: List.empty(), promises: List.empty(), body: ExprId.none() }
+        if self.eat(Arrow) { f.result = self.type_node()? }
+        var conditions: Vec<ExprId> = []
+        var promises: Vec<ExprId> = []
+        loop {
+            match self.cur.kind {
+                KwNeeds => {
+                    self.bump()
+                    let more = self.type_list()?
+                    f.services = self.join(f.services, more)
+                }
+                KwFails => {
+                    self.bump()
+                    let more = self.type_list()?
+                    f.errors = self.join(f.errors, more)
+                }
+                KwRequires => {
+                    self.bump()
+                    conditions.push(self.head()?)
+                }
+                KwEnsures => {
+                    self.bump()
+                    promises.push(self.head()?)
+                }
+                KwWhere => self.wheres(mut f.generics)?
+                _ => break
+            }
+        }
+        f.conditions = self.ast.expr_lists.add(conditions)
+        f.promises = self.ast.expr_lists.add(promises)
+        if self.at(LBrace) {
+            f.body = self.block()?
+        } else if !self.cur.first_on_line && !self.at(RBrace) && !self.at(Eof) && !self.at(Semi) {
+            self.unexpected("a clause or the body in `\{ \}`")?
+        }
+        (name, Function(f))
+    }
+    fn parameters(mut self) -> List<Param>
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let from = self.params.len
+        self.delimited(LParen, false, |mut p| {
+            let mode = p.mode()
+            let name = p.ident()?
+            var declared = TypeId.none()
+            if p.eat(Colon) {
+                declared = p.type_node()?
+            } else if name.symbol != SELF_VALUE {
+                p.unexpected("`:` and a type")?
+            }
+            let default = if p.eat(Eq) { p.expr()? } else { ExprId.none() }
+            p.params.push(Param { name, mode, declared, default })
+        })?
+        self.ast.params.commit(mut self.params, from)
+    }
+    fn law(mut self) -> ItemKind
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let open = self.cur.span()
+        self.expect_token(LBrace)?
+        var params: Vec<Param> = []
+        let saved = self.enter(true)
+        while self.at_word(ANY) && self.next_kind() == Ident {
+            self.bump()
+            loop {
+                let name = self.ident()?
+                self.expect_token(Colon)?
+                params.push(Param { name, mode: Read, declared: self.type_node()?, default: ExprId.none() })
+                if !self.eat(Comma) { break }
+            }
+        }
+        self.in_law = true
+        let body = try self.block_rest(open)
+        self.in_law = false
+        self.cx = saved
+        Law { params: self.ast.params.add(params), body: body? }
+    }
+}

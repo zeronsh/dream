@@ -1,0 +1,61 @@
+use diag.{Collected, Diag, Report, render, sort_diags, write_line}
+use dump.{token_lines, tree_lines}
+use format.format.format
+use source.{Source, Sources}
+use symbol.{Interner, Names}
+use syntax.items.parse_file
+use syntax.lexer.lex
+
+struct Usage
+
+impl Display for Usage {
+    fn fmt(self, mut out: Fmt) {
+        out.write("usage: dreamfront tokens|tree|fmt|parse|lines|verdict FILE..")
+    }
+}
+
+fn show(command: str, file: Source)
+    needs Alloc, Names, Report, Out
+    fails Usage
+{
+    match command {
+        "tokens" => Out.print(token_lines(lex(file).tokens, file))
+        "tree" => Out.print(tree_lines(parse_file(file), file))
+        "fmt" => if format(file) is Some(text) { Out.print(text) }
+        "parse" | "lines" | "verdict" => {
+            let _ = parse_file(file)
+        }
+        _ => fail Usage
+    }
+}
+
+fn main(args: [str])
+    needs Fs, Out, Err
+    fails IoError, Usage
+{
+    provide Alloc = Arena(1.mib)
+    let command = args.at(1) else { fail Usage }
+    var sources = Sources.new()
+    var diags: Vec<Diag> = []
+    provide Names = Interner.new()
+    for path in args[2..] { sources.add(path, path, Fs.read_text(path)?) }
+    {
+        provide Report = Collected { into: mut diags }
+        for file in sources.files {
+            if sources.files.len > 1 && ["tokens", "tree", "fmt"].contains(command) { Out.println("== {file.path}") }
+            show(command, file)?
+        }
+    }
+    if command == "verdict" {
+        for file in sources.files {
+            let end = file.base + file.len as u32
+            let rejected = diags.iter().any(|d| d.is_error && d.span.lo >= file.base && d.span.lo <= end)
+            Out.println(if rejected { "rejected" } else { "accepted" })
+        }
+        return
+    }
+    sort_diags(mut diags)
+    for d in diags {
+        if command == "lines" { Out.println(write_line(d, sources)) } else { Err.print(render(d, sources)) }
+    }
+}

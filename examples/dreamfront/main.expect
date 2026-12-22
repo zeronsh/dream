@@ -1,0 +1,3 @@
+== args lines tests/fail/syntax.dream
+== stdout
+tests/fail/syntax.dream:2:13: error[E0001]: unclosed `(`

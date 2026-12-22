@@ -1,0 +1,48 @@
+use diag.{Collected, Diag, Report}
+use format.layout.lay_out
+use source.{Source, Sources, Span}
+use symbol.Names
+use syntax.ast.Ast
+use syntax.items.parse_file
+use syntax.token.Token
+
+pub fn format(file: Source) -> Option<String>
+    needs Alloc, Names, Report
+{
+    var problems: Vec<Diag> = []
+    let ast = {
+        provide Report = Collected { into: mut problems }
+        parse_file(file)
+    }
+    if problems.len > 0 {
+        for d in problems { Report.add(d) }
+        return None
+    }
+    let out = lay_out(file, ast)
+    var copy = Sources.new()
+    copy.add(file.path, file.module, out.clone())
+    let again = {
+        provide Report = Collected { into: mut problems }
+        parse_file(copy.files[0])
+    }
+    let sound = problems.is_empty() && same_sizes(ast, again)
+    let at = match first_change(ast.tokens, again.tokens) {
+        None => if sound { return Some(move out) } else { 0 }
+        Some(i) => i
+    }
+    let span = if at < ast.tokens.len { ast.tokens[at].span() } else { Span {} }
+    Report.add(Diag.error(17, span, "formatting would change what this means, so the file was left alone".to_string()))
+    None
+}
+
+fn same_sizes(a: Ast, b: Ast) -> bool {
+    a.items.rows.len == b.items.rows.len && a.statements.rows.len == b.statements.rows.len && a.exprs.rows.len == b.exprs.rows.len && a.patterns.rows.len == b.patterns.rows.len && a.types.rows.len == b.types.rows.len
+}
+
+fn first_change(before: [Token], after: [Token]) -> Option<usize> {
+    for i in 0..min(before.len, after.len) {
+        let (a, b) = (before[i], after[i])
+        if (a.kind != b.kind || a.value != b.value || a.first_on_line != b.first_on_line) && a.kind != Eof { return Some(i) }
+    }
+    if before.len != after.len { Some(min(before.len, after.len)) } else { None }
+}

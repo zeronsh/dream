@@ -1,0 +1,458 @@
+use arena.{Id, List, Pool, Table}
+use source.Span
+use symbol.{EMPTY, Names, Symbol}
+use syntax.token.{Token, TokenRange}
+
+pub type ItemId = Id<Item>
+pub type ExprId = Id<Expr>
+pub type PatternId = Id<Pattern>
+pub type TypeId = Id<TypeNode>
+
+pub struct Name {
+    symbol: Symbol
+    span: Span
+}
+
+impl Name {
+    @inline
+    pub fn none() -> Name {
+        Name { symbol: EMPTY, span: Span {} }
+    }
+    @inline
+    pub fn is_none(self) -> bool {
+        self.symbol == EMPTY
+    }
+}
+
+pub struct Ast {
+    tokens: Vec<Token>
+    root: Vec<ItemId>
+    items: Table<Item>
+    exprs: Table<Expr>
+    patterns: Table<Pattern>
+    types: Table<TypeNode>
+    statements: Pool<Statement>
+    expr_lists: Pool<ExprId>
+    pattern_lists: Pool<PatternId>
+    type_lists: Pool<TypeId>
+    item_lists: Pool<ItemId>
+    segments: Pool<Segment>
+    generic_args: Pool<GenericArg>
+    generic_params: Pool<GenericParam>
+    args: Pool<Arg>
+    params: Pool<Param>
+    fn_type_params: Pool<FnTypeParam>
+    closure_params: Pool<ClosureParam>
+    fields: Pool<Field>
+    variants: Pool<Variant>
+    field_values: Pool<FieldValue>
+    field_patterns: Pool<FieldPattern>
+    arms: Pool<Arm>
+    pieces: Pool<Piece>
+    attributes: Pool<Attribute>
+    wheres: Pool<Where>
+    loop_specs: Pool<LoopSpec>
+    uses: Pool<UseTree>
+    names: Pool<Name>
+}
+
+@derive(Clone, Eq, Debug)
+pub enum Mode {
+    Read
+    Mut
+    Move
+}
+
+pub struct Path {
+    segments: List<Segment>
+    span: Span
+}
+
+pub struct Segment {
+    name: Name
+    args: List<GenericArg>
+}
+
+pub enum GenericArg {
+    Type(TypeId)
+    Value(ExprId)
+}
+
+pub struct GenericParam {
+    name: Name
+    bounds: List<TypeId>
+    const_type: TypeId
+}
+
+pub struct Where {
+    subject: TypeId
+    bounds: List<TypeId>
+}
+
+pub struct Generics {
+    params: List<GenericParam>
+    wheres: List<Where>
+}
+
+impl Generics {
+    pub fn none() -> Generics {
+        Generics { params: List.empty(), wheres: List.empty() }
+    }
+}
+
+pub struct TypeNode {
+    kind: TypeKind
+    span: Span
+}
+
+pub enum TypeKind {
+    Infer
+    Named(Path)
+    Slice(TypeId)
+    Array(TypeId, ExprId)
+    Tuple(List<TypeId>)
+    Optional(TypeId)
+    Mut(TypeId)
+    View(TypeId)
+    Function { calls: Calls, params: List<FnTypeParam>, result: TypeId, services: List<TypeId>, errors: List<TypeId> }
+    MacroCall { path: Path, tokens: TokenRange }
+}
+
+@derive(Eq, Debug)
+pub enum Calls {
+    Many
+    Once
+    Owned
+}
+
+pub struct FnTypeParam {
+    mode: Mode
+    kind: TypeId
+}
+
+pub struct Attribute {
+    name: Name
+    args: List<ExprId>
+    span: Span
+}
+
+pub struct Item {
+    kind: ItemKind
+    name: Name
+    span: Span
+    is_pub: bool
+    attributes: List<Attribute>
+    tokens: TokenRange
+}
+
+pub enum ItemKind {
+    Function(Function)
+    Struct { generics: Generics, fields: List<Field>, linear: bool, tuple: bool }
+    Enum { generics: Generics, variants: List<Variant> }
+    Alias { generics: Generics, target: TypeId, bounds: List<TypeId> }
+    Const { declared: TypeId, value: ExprId }
+    Trait { generics: Generics, supers: List<TypeId>, items: List<ItemId> }
+    Service { generics: Generics, items: List<ItemId> }
+    Impl { generics: Generics, implemented: TypeId, subject: TypeId, items: List<ItemId> }
+    Law { params: List<Param>, body: ExprId }
+    Test { body: ExprId }
+    Use(UseTree)
+    MacroCall { path: Path, tokens: TokenRange }
+}
+
+pub struct Function {
+    flavor: Flavor
+    generics: Generics
+    params: List<Param>
+    result: TypeId
+    services: List<TypeId>
+    errors: List<TypeId>
+    conditions: List<ExprId>
+    promises: List<ExprId>
+    body: ExprId
+}
+
+@derive(Eq)
+pub enum Flavor {
+    Normal
+    Comptime
+    Ghost
+    Macro
+}
+
+pub struct Param {
+    name: Name
+    mode: Mode
+    declared: TypeId
+    default: ExprId
+}
+
+pub struct Field {
+    name: Name
+    declared: TypeId
+    default: ExprId
+    attributes: List<Attribute>
+}
+
+pub struct Variant {
+    name: Name
+    fields: List<Field>
+    shape: Shape
+    attributes: List<Attribute>
+}
+
+@derive(Eq, Debug)
+pub enum Shape {
+    Unit
+    Tuple
+    Record
+}
+
+pub struct UseTree {
+    path: List<Name>
+    alias: Name
+    children: List<UseTree>
+    braced: bool
+}
+
+pub struct Pattern {
+    kind: PatternKind
+    span: Span
+}
+
+pub enum PatternKind {
+    Wild
+    Bind { name: Name, mode: Mode, inner: PatternId }
+    Literal(ExprId)
+    Range { low: ExprId, high: ExprId, inclusive: bool }
+    Tuple(List<PatternId>)
+    Sequence { before: List<PatternId>, has_rest: bool, rest: PatternId, after: List<PatternId> }
+    Named(Path)
+    TupleVariant { path: Path, patterns: List<PatternId> }
+    Record { path: Path, fields: List<FieldPattern>, rest: bool }
+    Either(List<PatternId>)
+    MacroCall { path: Path, tokens: TokenRange }
+}
+
+pub struct FieldPattern {
+    name: Name
+    pattern: PatternId
+}
+
+pub struct Expr {
+    kind: ExprKind
+    span: Span
+}
+
+pub enum ExprKind {
+    Int { value: u64, suffix: Symbol }
+    Float { bits: u64, suffix: Symbol }
+    Bool(bool)
+    Char(u32)
+    Byte(u8)
+    Str(Symbol)
+    Bytes(Symbol)
+    Interpolation(List<Piece>)
+    Named(Path)
+    Unary(UnaryOp, ExprId)
+    Binary(BinaryOp, ExprId, ExprId)
+    Assign { op: Option<BinaryOp>, place: ExprId, value: ExprId }
+    Cast(ExprId, TypeId)
+    Is(ExprId, PatternId)
+    Member(ExprId, Name)
+    Index(ExprId, ExprId)
+    Call { callee: ExprId, args: List<Arg> }
+    Method { receiver: ExprId, name: Name, type_args: List<GenericArg>, args: List<Arg> }
+    Range { low: ExprId, high: ExprId, inclusive: bool }
+    Struct { path: Path, fields: List<FieldValue>, base: ExprId }
+    Tuple(List<ExprId>)
+    Array(List<ExprId>)
+    Repeat(ExprId, ExprId)
+    Paren(ExprId)
+    Move(ExprId)
+    Block { statements: List<Statement>, tail: ExprId }
+    If { condition: ExprId, then: ExprId, otherwise: ExprId }
+    Match { subject: ExprId, mode: Mode, arms: List<Arm> }
+    Loop { label: Name, specs: List<LoopSpec>, body: ExprId }
+    While { label: Name, condition: ExprId, specs: List<LoopSpec>, body: ExprId }
+    For { label: Name, pattern: PatternId, items: ExprId, mode: Mode, specs: List<LoopSpec>, body: ExprId }
+    Break { label: Name, value: ExprId }
+    Continue { label: Name }
+    Return(ExprId)
+    Fail(ExprId)
+    Yield(ExprId)
+    Propagate(ExprId)
+    ToResult(ExprId)
+    Catch { value: ExprId, arms: List<Arm> }
+    OrElse { value: ExprId, block: ExprId }
+    Closure { params: List<ClosureParam>, body: ExprId, owned: bool, trailing: bool }
+    Comptime(ExprId)
+    Quote(TokenRange)
+    MacroCall { path: Path, tokens: TokenRange }
+    Quantified { all: bool, name: Name, range: ExprId, body: ExprId }
+}
+
+pub enum Piece {
+    Text(Symbol)
+    Value { value: ExprId, spec: Symbol }
+}
+
+pub struct Arg {
+    name: Name
+    mode: Mode
+    value: ExprId
+}
+
+pub struct FieldValue {
+    name: Name
+    mode: Mode
+    value: ExprId
+}
+
+pub struct ClosureParam {
+    pattern: PatternId
+    mode: Mode
+    declared: TypeId
+}
+
+pub struct Arm {
+    pattern: PatternId
+    guard: ExprId
+    body: ExprId
+}
+
+pub enum LoopSpec {
+    Invariant(ExprId)
+    Decreases(ExprId)
+}
+
+pub struct Statement {
+    kind: StatementKind
+    span: Span
+}
+
+pub enum StatementKind {
+    Let { pattern: PatternId, mutable: bool, declared: TypeId, value: ExprId, otherwise: ExprId }
+    Do(ExprId)
+    Step { goal: ExprId, by: ExprId }
+    Provide { what: TypeId, value: ExprId }
+    Defer(ExprId)
+    Assert { condition: ExprId, by: ExprId }
+    Assume(ExprId)
+    Expect(ExprId)
+    Local(ItemId)
+}
+
+@derive(Eq)
+pub enum UnaryOp {
+    Negate
+    Not
+    Invert
+}
+
+@derive(Eq)
+pub enum BinaryOp {
+    Add
+    Subtract
+    Multiply
+    Divide
+    Remainder
+    WrapAdd
+    WrapSubtract
+    WrapMultiply
+    ClampAdd
+    ClampSubtract
+    ShiftLeft
+    ShiftRight
+    WrapShiftLeft
+    WrapShiftRight
+    BitAnd
+    BitOr
+    BitXor
+    Equal
+    Unequal
+    Less
+    LessEqual
+    Greater
+    GreaterEqual
+    And
+    Or
+    Implies
+}
+
+const BINARY_TEXTS: [str; 26] = ["+", "-", "*", "/", "%", "+%", "-%", "*%", "+|", "-|", "<<", ">>", "<<%", ">>%", "&", "|", "^", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "implies"]
+
+impl UnaryOp {
+    pub fn text(self) -> str {
+        match self {
+            Negate => "-"
+            Not => "!"
+            Invert => "~"
+        }
+    }
+}
+
+impl BinaryOp {
+    pub fn text(self) -> str {
+        BINARY_TEXTS[self as usize]
+    }
+    pub fn compares(self) -> bool {
+        self as u8 >= BinaryOp.Equal as u8 && self as u8 <= BinaryOp.GreaterEqual as u8
+    }
+    pub fn is_logic(self) -> bool {
+        self as u8 >= BinaryOp.And as u8
+    }
+}
+
+impl Ast {
+    pub fn new(token_count: usize) -> Ast
+        needs Alloc
+    {
+        Ast {
+            tokens: []
+            root: []
+            items: Table.with_capacity(token_count / 64)
+            exprs: Table.with_capacity(token_count / 3)
+            patterns: Table.with_capacity(token_count / 24)
+            types: Table.with_capacity(token_count / 12)
+            statements: Pool.with_capacity(token_count / 16)
+            expr_lists: Pool.with_capacity(token_count / 32)
+            pattern_lists: Pool.new()
+            type_lists: Pool.new()
+            item_lists: Pool.new()
+            segments: Pool.with_capacity(token_count / 4)
+            generic_args: Pool.new()
+            generic_params: Pool.new()
+            args: Pool.with_capacity(token_count / 12)
+            params: Pool.new()
+            fn_type_params: Pool.new()
+            closure_params: Pool.new()
+            fields: Pool.new()
+            variants: Pool.new()
+            field_values: Pool.new()
+            field_patterns: Pool.new()
+            arms: Pool.new()
+            pieces: Pool.new()
+            attributes: Pool.new()
+            wheres: Pool.new()
+            loop_specs: Pool.new()
+            uses: Pool.new()
+            names: Pool.new()
+        }
+    }
+    @inline
+    pub fn single_name(self, path: Path) -> Option<Name> {
+        let segments = self.segments.of(path.segments)
+        if segments.len == 1 && segments[0].args.is_empty() { Some(segments[0].name) } else { None }
+    }
+    pub fn path_text(self, path: Path) -> String
+        needs Alloc, Names
+    {
+        var out = String.new()
+        for s in self.segments.of(path.segments) {
+            if out.len > 0 { out.push('.') }
+            out.push_str(Names.text(s.name.symbol))
+        }
+        out
+    }
+}

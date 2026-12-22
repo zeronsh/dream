@@ -258,7 +258,8 @@ fn std_modules() {
 #[test]
 fn example_tests() {
     let has_tests = |path: &PathBuf| std::fs::read_to_string(path).unwrap().lines().any(|l| l.starts_with("test \""));
-    let modules: Vec<PathBuf> = cases("examples", "dream", false).into_iter().filter(has_tests).collect();
+    let tested_from_its_root = |path: &PathBuf| path.file_name().unwrap() != "main.dream" && path.ancestors().skip(1).any(|d| d.join("main.dream").exists());
+    let modules: Vec<PathBuf> = cases("examples", "dream", false).into_iter().filter(has_tests).filter(|p| !tested_from_its_root(p)).collect();
     summarize("examples with tests", &modules, tests_pass);
 }
 

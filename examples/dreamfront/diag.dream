@@ -1,0 +1,108 @@
+use source.{Source, Sources, Span}
+
+@derive(Clone)
+pub struct Diag {
+    code: u32
+    is_error: bool
+    span: Span
+    message: String
+    labels: Vec<Label>
+    notes: Vec<String>
+}
+
+@derive(Clone)
+pub struct Label {
+    span: Span
+    text: String
+}
+
+impl Diag {
+    pub fn error(code: u32, span: Span, move message: String) -> Diag {
+        Diag { code, is_error: true, span, message: move message, labels: [], notes: [] }
+    }
+    pub fn note(move self, move text: String) -> Diag
+        needs Alloc
+    {
+        var d = move self
+        d.notes.push(move text)
+        d
+    }
+    pub fn label(move self, span: Span, move text: String) -> Diag
+        needs Alloc
+    {
+        var d = move self
+        d.labels.push(Label { span, text: move text })
+        d
+    }
+}
+
+pub service Report {
+    fn add(d: Diag)
+}
+
+pub struct Collected {
+    into: mut Vec<Diag>
+}
+
+impl Report for Collected {
+    fn add(mut self, d: Diag)
+        needs Alloc
+    {
+        self.into.push(d.clone())
+    }
+}
+
+pub fn sort_diags(mut all: Vec<Diag>) {
+    all.sort_by(|a, b| (a.span.lo, a.span.hi, a.code).cmp((b.span.lo, b.span.hi, b.code)))
+}
+
+pub fn write_line(d: Diag, sources: Sources) -> String
+    needs Alloc
+{
+    let kind = if d.is_error { "error" } else { "warning" }
+    match sources.holding(d.span.lo) {
+        Some(i) => {
+            let file = sources.files[i]
+            let at = file.place(d.span.lo)
+            "{file.path}:{at.line}:{at.column}: {kind}[E{d.code:04}]: {d.message}"
+        }
+        None => "{kind}[E{d.code:04}]: {d.message}"
+    }
+}
+
+fn write_excerpt(mut out: String, file: Source, span: Span, mark: char, text: str)
+    needs Alloc
+{
+    let at = file.place(span.lo)
+    let line = file.line_at(at.start)
+    let width = max(min(span.hi -| span.lo, (at.start + line.len) as u32 + file.base -| span.lo), 1)
+    let number = "{at.line}"
+    let gutter = " ".repeat(number.len)
+    out.push_str("{gutter} |\n{number} | {line}\n{gutter} | ")
+    for c in line[..min(at.column - 1, line.len)].chars() { out.push(if c == '\t' { '\t' } else { ' ' }) }
+    for _ in 0..width { out.push(mark) }
+    if text.len > 0 { out.push_str(" {text}") }
+    out.push('\n')
+}
+
+pub fn render(d: Diag, sources: Sources) -> String
+    needs Alloc
+{
+    var out: String = "{write_line(d, sources)}\n"
+    if sources.holding(d.span.lo) is Some(i) && !d.span.is_none() {
+        write_excerpt(mut out, sources.files[i], d.span, '^', "")
+    }
+    for l in d.labels {
+        if sources.holding(l.span.lo) is Some(i) { write_excerpt(mut out, sources.files[i], l.span, '-', l.text) }
+    }
+    for n in d.notes { out.push_str("  = {n}\n") }
+    out
+}
+
+test "a diagnostic shows its line" {
+    var sources = Sources.new()
+    sources.add("a.dream", "a", "fn f() \{\n    x + y\n\}\n")
+    let base = sources.files[0].base
+    let d = Diag.error(111, Span { lo: base + 17, hi: base + 18 }, "there is no `y`").note("declare it")
+    expect render(d, sources) == "a.dream:2:9: error[E0111]: there is no `y`\n  |\n2 |     x + y\n  |         ^\n  = declare it\n"
+}

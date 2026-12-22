@@ -1,0 +1,605 @@
+use diag.{Diag, Report}
+use source.{PADDING, Source, Span}
+use symbol.{EMPTY, KEYWORD_COUNT, Names, Symbol}
+use syntax.scan.{CLASS, is_word, line_end, plain_end, word_end}
+use syntax.token.{Kind, Token, innermost, kind_of_word, link_brackets}
+
+const DEEPEST_STRING: u32 = 32
+
+pub struct Lexed {
+    tokens: Vec<Token>
+    damaged: Span
+}
+
+struct Lexer {
+    text: [u8]
+    source: str
+    end: usize
+    at: usize
+    base: u32
+    first_on_line: bool
+    spaced: bool
+    out: Vec<Token>
+    held: String
+    open: Vec<u32>
+    unbalanced: bool
+    depth: u32
+}
+
+pub fn lex(file: Source) -> Lexed
+    needs Alloc, Names, Report
+{
+    var lx = Lexer {
+        text: file.padded.bytes()
+        source: file.text()
+        end: file.len
+        at: 0
+        base: file.base
+        first_on_line: true
+        spaced: true
+        out: Vec.with_capacity(file.len / 3 + 16)
+        held: String.new()
+        open: []
+        unbalanced: false
+        depth: 0
+    }
+    lx.run(false)
+    lx.first_on_line = true
+    lx.at = lx.end
+    lx.push(Eof, lx.end, EMPTY)
+    let damaged = if lx.unbalanced || lx.open.len > 0 { lx.explain_brackets() } else { Span {} }
+    let Lexer { out, .. } = move lx
+    Lexed { tokens: move out, damaged }
+}
+
+impl Lexer {
+    @inline
+    fn byte(self, ahead: usize) -> u8 {
+        self.text[self.at + ahead]
+    }
+    @inline
+    fn push_raw(mut self, kind: Kind, start: usize, value: u32)
+        needs Alloc
+    {
+        self.out.push(Token { lo: self.base + start as u32, hi: self.base + self.at as u32, value, kind, first_on_line: self.first_on_line, spaced: self.spaced })
+        self.first_on_line = false
+        self.spaced = false
+    }
+    @inline
+    fn push(mut self, kind: Kind, start: usize, name: Symbol)
+        needs Alloc
+    {
+        self.push_raw(kind, start, name.id)
+    }
+    @inline
+    fn take(mut self, kind: Kind, count: usize)
+        needs Alloc
+    {
+        let start = self.at
+        self.at += count
+        self.push(kind, start, EMPTY)
+    }
+    @cold
+    fn wrong(self, start: usize, code: u32, message: str)
+        needs Alloc, Report
+    {
+        var end = min(max(self.at, start + 1), self.end)
+        while !self.source.is_boundary(end) { end += 1 }
+        Report.add(Diag.error(code, Span { lo: self.base + start as u32, hi: self.base + end as u32 }, message.to_string()))
+    }
+
+    fn run(mut self, in_string: bool)
+        needs Alloc, Names, Report
+    {
+        let floor = self.open.len
+        loop {
+            if self.text[self.at] == b' ' {
+                self.at += 1
+                self.spaced = true
+            }
+            let c = self.text[self.at]
+            match CLASS[c as usize] {
+                Blank => {
+                    if c == b'\n' { self.first_on_line = true }
+                    self.spaced = true
+                    self.at += 1
+                }
+                Word => self.word(c)
+                Digit => self.number()
+                Single => self.take(single(c), 1)
+                Open => {
+                    self.open.push(self.out.len as u32)
+                    let start = self.at
+                    self.at += 1
+                    self.push_raw(single(c), start, u32.MAX)
+                }
+                Close => {
+                    if in_string && c == b'}' && !self.brace_open_above(floor) {
+                        if self.open.len > floor { self.unbalanced = true }
+                        self.open.truncate(floor)
+                        return
+                    }
+                    self.close(single(c), floor)
+                }
+                Quote => self.string()
+                Tick => self.quoted_char(self.at, false)
+                Slash => match self.byte(1) {
+                    b'/' if !self.spaced && self.address_in_macro() => {
+                        self.take(Slash, 1)
+                        self.take(Slash, 1)
+                    }
+                    b'/' => self.at = min(line_end(self.text, self.at), self.end)
+                    b'*' => self.block_comment()
+                    b'=' => self.take(SlashEq, 2)
+                    _ => self.take(Slash, 1)
+                }
+                Colon => {
+                    if in_string && self.open.len == floor {
+                        self.format_spec()
+                        return
+                    }
+                    self.take(Colon, 1)
+                }
+                Operator => {
+                    let (kind, count) = operator(c, self.byte(1), self.byte(2))
+                    self.take(kind, count)
+                }
+                Other => {
+                    if self.at >= self.end { return }
+                    self.unknown()
+                }
+            }
+        }
+    }
+    fn brace_open_above(self, floor: usize) -> bool {
+        self.open[floor..].iter().any(|o| self.out[o as usize].kind == LBrace)
+    }
+    @inline
+    fn close(mut self, kind: Kind, floor: usize)
+        needs Alloc
+    {
+        let at = self.out.len as u32
+        self.take(kind, 1)
+        if self.open.len > floor {
+            let last = self.open[self.open.len - 1]
+            if self.out[last as usize].kind.closer() == kind {
+                self.out[last as usize].value = at
+                self.open.pop()
+                return
+            }
+        }
+        self.unbalanced = true
+        if innermost(self.out, self.open[floor..], kind) is Some(i) { self.open.truncate(floor + i) }
+    }
+    @cold
+    fn address_in_macro(self) -> bool {
+        if self.out.last() is Some(t) && t.kind != Colon || self.out.is_empty() { return false }
+        self.open.iter().any(|o| o > 0 && self.out[o as usize].kind == LBrace && self.out[o as usize - 1].kind == Bang)
+    }
+
+    @inline
+    fn word(mut self, c: u8)
+        needs Alloc, Names, Report
+    {
+        let start = self.at
+        assert start + 32 <= self.text.len
+        let end = word_end(self.text, start)
+        if end == start + 1 {
+            let next = self.text[end]
+            if (next == b'"' || next == b'\'' || next == b'#') && self.prefixed_string(c) { return }
+        }
+        self.at = end
+        let name = Names.intern(self.source[start..end])
+        self.push(kind_of_word(name), start, name)
+    }
+    fn digits(mut self) {
+        while self.byte(0).is_digit() || self.byte(0) == b'_' { self.at += 1 }
+    }
+    fn number(mut self)
+        needs Alloc, Names
+    {
+        let start = self.at
+        var kind: Kind = Int
+        if self.byte(0) == b'0' && (self.byte(1) == b'x' || self.byte(1) == b'b' || self.byte(1) == b'o') {
+            while is_word(self.byte(0)) { self.at += 1 }
+        } else {
+            self.digits()
+            let after_dot = self.out.last() is Some(t) && t.kind == Dot && !self.spaced && !self.first_on_line
+            if !after_dot && self.byte(0) == b'.' && self.byte(1).is_digit() {
+                kind = Float
+                self.at += 1
+                self.digits()
+            }
+            let next = self.byte(1)
+            if (self.byte(0) == b'e' || self.byte(0) == b'E') && (next.is_digit() || (next == b'+' || next == b'-') && self.byte(2).is_digit()) {
+                kind = Float
+                self.at += 2
+                self.digits()
+            }
+            let suffix = self.at
+            while is_word(self.byte(0)) { self.at += 1 }
+            match self.source[suffix..self.at] {
+                "f32" | "f64" => kind = Float
+                _ => {}
+            }
+        }
+        self.push(kind, start, Names.intern(self.source[start..self.at]))
+    }
+    fn format_spec(mut self)
+        needs Alloc, Names
+    {
+        self.at += 1
+        let start = self.at
+        while !(self.byte(0) == b'}' || self.byte(0) == b'"' || self.byte(0) == b'\n' || self.byte(0) == 0) { self.at += 1 }
+        self.push(FmtSpec, start, Names.intern(self.source[start..self.at]))
+    }
+    @cold
+    fn unknown(mut self)
+        needs Alloc, Names
+    {
+        let start = self.at
+        self.at += self.source[start..].first_chars(1).len
+        let text = self.source[start..self.at]
+        if text != "\u{feff}" || start != 0 { self.push(Unknown, start, Names.intern(text)) }
+    }
+    fn block_comment(mut self)
+        needs Alloc, Report
+    {
+        let start = self.at
+        var depth = 0
+        while self.at < self.end {
+            match (self.byte(0), self.byte(1)) {
+                (b'/', b'*') => {
+                    depth += 1
+                    self.at += 2
+                }
+                (b'*', b'/') => {
+                    depth -= 1
+                    self.at += 2
+                    if depth == 0 {
+                        self.spaced = true
+                        return
+                    }
+                }
+                (c, _) => {
+                    if c == b'\n' { self.first_on_line = true }
+                    self.at += 1
+                }
+            }
+        }
+        self.at = self.end
+        self.wrong(start, 2, "unterminated block comment")
+    }
+
+    fn prefixed_string(mut self, c: u8) -> bool
+        needs Alloc, Names, Report
+    {
+        let start = self.at
+        match (c, self.byte(1)) {
+            (b'b', b'"') => {
+                self.at += 2
+                self.held.clear()
+                loop {
+                    let b = self.byte(0)
+                    if b == b'"' {
+                        self.at += 1
+                        break
+                    }
+                    if self.at >= self.end {
+                        self.wrong(start, 3, "unterminated byte string")
+                        break
+                    }
+                    if b == b'\\' {
+                        let c = self.escape(true)
+                        self.held.push(c)
+                    } else {
+                        self.held.push(b as char)
+                        self.at += 1
+                    }
+                }
+                self.push(ByteStr, start, Names.intern(self.held))
+                true
+            }
+            (b'b', b'\'') => {
+                self.at += 1
+                self.quoted_char(start, true)
+                true
+            }
+            (b'r', b'"' | b'#') => self.raw_string(start)
+            _ => false
+        }
+    }
+    fn raw_string(mut self, start: usize) -> bool
+        needs Alloc, Names, Report
+    {
+        var hashes = 0usize
+        while self.byte(1 + hashes) == b'#' {
+            hashes += 1
+            if self.at + hashes + 1 >= self.end { return false }
+        }
+        if self.byte(1 + hashes) != b'"' { return false }
+        self.at += 2 + hashes
+        let from = self.at
+        var i = from
+        while i < self.end {
+            if self.text[i] == b'"' && self.hashes_at(i + 1, hashes) {
+                self.at = i + 1 + hashes
+                self.push(Str, start, Names.intern(self.source[from..i]))
+                return true
+            }
+            i += 1
+        }
+        self.at = self.end
+        self.wrong(start, 3, "unterminated raw string")
+        true
+    }
+    fn hashes_at(self, from: usize, count: usize) -> bool {
+        for i in 0..count { if self.text[from + i] != b'#' { return false } }
+        true
+    }
+
+    fn escape(mut self, bytes: bool) -> char
+        needs Alloc, Report
+    {
+        let start = self.at
+        let c = self.byte(1)
+        self.at += 2
+        let found = match c {
+            b'n' => '\n'
+            b'r' => '\r'
+            b't' => '\t'
+            b'0' => '\0'
+            b'\\' | b'"' | b'\'' | b'{' | b'}' => c as char
+            b'x' => self.hex_escape(start, bytes)
+            b'u' if !bytes && self.byte(0) == b'{' => self.unicode_escape(start)
+            _ => {
+                self.at = min(self.at, self.end)
+                while !self.source.is_boundary(self.at) { self.at += 1 }
+                self.wrong(start, 4, "unknown escape")
+                '?'
+            }
+        }
+        self.at = min(self.at, self.end)
+        found
+    }
+    fn hex_escape(mut self, start: usize, bytes: bool) -> char
+        needs Alloc, Report
+    {
+        if self.at + 2 <= self.end && self.source.is_boundary(self.at + 2) {
+            let value: Option<u32> = self.source[self.at..self.at + 2].to_int(16)
+            if value is Some(v) && (bytes || v < 128) {
+                self.at += 2
+                return v as char
+            }
+        }
+        self.wrong(start, 4, "invalid `\\x` escape")
+        '?'
+    }
+    fn unicode_escape(mut self, start: usize) -> char
+        needs Alloc, Report
+    {
+        if self.source[self.at..].find('}') is Some(length) {
+            let value: Option<u32> = self.source[self.at + 1..self.at + length].to_int(16)
+            if value is Some(v) && char.from_u32(v) is Some(c) {
+                self.at += length + 1
+                return c
+            }
+        }
+        self.wrong(start, 4, "invalid unicode escape")
+        '?'
+    }
+
+    fn string(mut self)
+        needs Alloc, Names, Report
+    {
+        let start = self.at
+        self.at += 1
+        let end = plain_end(self.text, self.at)
+        if self.text[end] == b'"' {
+            let name = Names.intern(self.source[self.at..end])
+            self.at = end + 1
+            self.push(Str, start, name)
+            return
+        }
+        var text = take(mut self.held)
+        text.clear()
+        var piece = start
+        var first = true
+        loop {
+            let stop = plain_end(self.text, self.at)
+            text.push_str(self.source[self.at..stop])
+            self.at = stop
+            let c = self.byte(0)
+            match c {
+                b'"' => {
+                    self.at += 1
+                    self.push(if first { Str } else { StrTail }, piece, Names.intern(text))
+                    break
+                }
+                b'\\' => {
+                    let c = self.escape(false)
+                    text.push(c)
+                }
+                b'{' if self.depth == DEEPEST_STRING => {
+                    let at = self.at
+                    self.at += 1
+                    self.wrong(at, 16, "strings are nested too deeply here")
+                }
+                b'{' => {
+                    self.at += 1
+                    self.push(if first { StrHead } else { StrMid }, piece, Names.intern(text))
+                    text.clear()
+                    first = false
+                    self.depth += 1
+                    self.run(true)
+                    self.depth -= 1
+                    piece = self.at
+                    if self.byte(0) == b'}' {
+                        self.at += 1
+                    } else {
+                        self.wrong(start, 3, "unterminated interpolation in string")
+                        self.push(StrTail, piece, EMPTY)
+                        break
+                    }
+                }
+                b'}' => {
+                    let at = self.at
+                    self.at += 1
+                    self.wrong(at, 5, "unescaped `\}` in string; write `\\\}`")
+                }
+                _ if self.at < self.end => {
+                    text.push(c as char)
+                    self.at += 1
+                }
+                _ => {
+                    self.wrong(start, 3, "unterminated string")
+                    self.push(if first { Str } else { StrTail }, piece, Names.intern(text))
+                    break
+                }
+            }
+        }
+        self.held = move text
+    }
+
+    fn quoted_char(mut self, start: usize, byte: bool)
+        needs Alloc, Names, Report
+    {
+        let back = self.at
+        self.at += 1
+        var found: Option<char> = None
+        if self.byte(0) == b'\\' {
+            found = Some(self.escape(byte))
+        } else {
+            let text = self.source[self.at..].first_chars(1)
+            self.at += text.len
+            if text.first_char() is Some(c) && c != '\n' && c != '\'' { found = Some(c) }
+        }
+        if found is Some(c) && self.byte(0) == b'\'' {
+            self.at += 1
+            if byte && c as u32 > 255 { self.wrong(start, 4, "byte literal out of range") }
+            self.push(if byte { Byte } else { Char }, start, Names.intern("{c}"))
+            return
+        }
+        self.at = back + 1
+        if !byte && CLASS[self.byte(0) as usize] == Word {
+            let from = self.at
+            while is_word(self.byte(0)) { self.at += 1 }
+            self.push(Label, start, Names.intern(self.source[from..self.at]))
+            return
+        }
+        self.push(Unknown, start, Names.intern("'"))
+    }
+
+    @cold
+    fn explain_brackets(mut self) -> Span
+        needs Alloc, Report
+    {
+        let count = self.out.len
+        let first = link_brackets(mut self.out) else { return Span {} }
+        let t = self.out[first]
+        if !t.kind.is_open() {
+            Report.add(Diag.error(1, t.span(), "unmatched `{t.kind.text()}`"))
+            for later in self.out[first + 1..] { if later.first_on_line { return Span { lo: t.lo, hi: later.lo } } }
+            return Span { lo: t.lo, hi: t.hi }
+        }
+        var d = Diag.error(1, t.span(), "unclosed `{t.kind.text()}`")
+        var end = u32.MAX
+        if self.suspect_line(first) is Some(suspect) {
+            d = d.label(self.out[suspect].span(), "the indentation suggests it should have been closed before this")
+            self.out[first].value = suspect as u32 - 1
+            var i = suspect
+            while self.out[i].kind.is_open() || !self.out[i].kind.is_close() && self.out[i].kind != Eof {
+                i = if self.out[i].kind.is_open() { min(self.out[i].closing(), count - 2) + 1 } else { i + 1 }
+            }
+            end = if self.out[i].kind == Eof { self.out[suspect].lo } else { self.out[i].hi }
+        }
+        Report.add(d)
+        Span { lo: t.lo, hi: end }
+    }
+    fn column(self, t: Token) -> usize {
+        let at = (t.lo - self.base) as usize
+        match self.source[..at].rfind('\n') {
+            Some(line) => at - line - 1
+            None => at
+        }
+    }
+    fn suspect_line(self, open: usize) -> Option<usize> {
+        var line = open
+        while !self.out[line].first_on_line { line -= 1 }
+        let indent = self.column(self.out[line])
+        for i in open + 1..self.out.len - 1 {
+            let t = self.out[i]
+            if t.first_on_line && !t.kind.is_close() && !t.kind.is_open() && self.column(t) <= indent { return Some(i) }
+        }
+        None
+    }
+}
+
+fn single(c: u8) -> Kind {
+    match c {
+        b'(' => LParen
+        b')' => RParen
+        b'[' => LBracket
+        b']' => RBracket
+        b'{' => LBrace
+        b'}' => RBrace
+        b',' => Comma
+        b';' => Semi
+        b':' => Colon
+        b'?' => Question
+        b'@' => At
+        b'$' => Dollar
+        b'#' => Hash
+        _ => Tilde
+    }
+}
+
+fn operator(a: u8, b: u8, c: u8) -> (Kind, usize) {
+    match (a, b, c) {
+        (b'.', b'.', b'=') => (DotDotEq, 3)
+        (b'.', b'.', _) => (DotDot, 2)
+        (b'.', _, _) => (Dot, 1)
+        (b'=', b'=', _) => (EqEq, 2)
+        (b'=', b'>', _) => (FatArrow, 2)
+        (b'=', _, _) => (Eq, 1)
+        (b'!', b'=', _) => (Ne, 2)
+        (b'!', _, _) => (Bang, 1)
+        (b'<', b'<', b'=') => (ShlEq, 3)
+        (b'<', b'<', b'%') => (ShlW, 3)
+        (b'<', b'<', _) => (Shl, 2)
+        (b'<', b'=', _) => (Le, 2)
+        (b'<', _, _) => (Lt, 1)
+        (b'>', b'>', b'=') => (ShrEq, 3)
+        (b'>', b'>', b'%') => (ShrW, 3)
+        (b'>', b'>', _) => (Shr, 2)
+        (b'>', b'=', _) => (Ge, 2)
+        (b'>', _, _) => (Gt, 1)
+        (b'+', b'%', b'=') => (PlusWEq, 3)
+        (b'+', b'%', _) => (PlusW, 2)
+        (b'+', b'|', b'=') => (PlusSEq, 3)
+        (b'+', b'|', _) if c != b'|' => (PlusS, 2)
+        (b'+', b'=', _) => (PlusEq, 2)
+        (b'+', _, _) => (Plus, 1)
+        (b'-', b'>', _) => (Arrow, 2)
+        (b'-', b'%', b'=') => (MinusWEq, 3)
+        (b'-', b'%', _) => (MinusW, 2)
+        (b'-', b'|', b'=') => (MinusSEq, 3)
+        (b'-', b'|', _) if c != b'|' => (MinusS, 2)
+        (b'-', b'=', _) => (MinusEq, 2)
+        (b'-', _, _) => (Minus, 1)
+        (b'*', b'%', b'=') => (StarWEq, 3)
+        (b'*', b'%', _) => (StarW, 2)
+        (b'*', b'=', _) => (StarEq, 2)
+        (b'*', _, _) => (Star, 1)
+        (b'%', b'=', _) => (PercentEq, 2)
+        (b'%', _, _) => (Percent, 1)
+        (b'&', b'&', _) => (AmpAmp, 2)
+        (b'&', b'=', _) => (AmpEq, 2)
+        (b'&', _, _) => (Amp, 1)
+        (b'|', b'|', _) => (PipePipe, 2)
+        (b'|', b'=', _) => (PipeEq, 2)
+        (b'|', _, _) => (Pipe, 1)
+        (_, b'=', _) => (CaretEq, 2)
+        _ => (Caret, 1)
+    }
+}
