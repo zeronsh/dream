@@ -9,6 +9,9 @@ impl<'a> Fcx<'a> {
         if t == Ty::UNIT || t == Ty::NEVER || t == Ty::ERROR {
             return v;
         }
+        if t.has(flags::INFER) {
+            self.dropped.push(t);
+        }
         let span = self.span_of(v);
         let stmts = self.body.stmts.extend([Stmt { kind: StmtKind::Expr(v), span }]);
         self.push(ExprKind::Block { stmts, tail: ExprId::NONE }, Ty::UNIT, span)

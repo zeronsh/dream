@@ -8,14 +8,52 @@ impl<'a> Fcx<'a> {
         self.unbind(0);
         self.settle();
         self.run_deferred();
+        self.literals_by_bounds();
         self.s.infer.default_literals();
         self.settle();
         self.run_deferred();
+        self.forget_dropped();
         self.report_open();
         self.zonk_body();
         self.check_given();
         self.captures();
         self.cover();
+    }
+
+    fn literals_by_bounds(&mut self) {
+        const INTS: [Ty; 10] = [Ty::I64, Ty::I32, Ty::USIZE, Ty::U64, Ty::U32, Ty::U8, Ty::U16, Ty::I8, Ty::I16, Ty::ISIZE];
+        const FLOATS: [Ty; 2] = [Ty::F64, Ty::F32];
+        for at in 0..self.pending.len() {
+            let v = self.s.infer.shallow(self.pending[at].ty);
+            let options: &[Ty] = match self.s.infer.kind(v) {
+                Some(Kind::Int) => &INTS,
+                Some(Kind::Float) => &FLOATS,
+                _ => continue,
+            };
+            let mut fits = options.iter().copied().filter(|t| {
+                self.pending.iter().filter(|o| self.s.infer.shallow(o.ty) == v).all(|o| {
+                    let args = o.trait_.args.iter().map(|a| self.s.infer.zonk(*a)).collect::<Vec<_>>();
+                    args.iter().any(|a| a.has(flags::INFER)) || crate::resolve::holds(&self.cx.p, &self.generics.bounds, *t, TraitRef { def: o.trait_.def, args: intern_tys(&args) })
+                })
+            });
+            if let (Some(t), None) = (fits.next(), fits.next()) {
+                self.s.infer.unify(v, t);
+            }
+        }
+    }
+    fn forget_dropped(&mut self) {
+        for t in std::mem::take(&mut self.dropped) {
+            let mut open = vec![];
+            self.s.infer.zonk(t).any(&mut |x| {
+                if matches!(x.kind(), TyKind::Infer(_)) {
+                    open.push(x);
+                }
+                false
+            });
+            open.into_iter().for_each(|x| {
+                let _ = self.s.infer.unify(x, Ty::UNIT);
+            });
+        }
     }
 
     fn run_deferred(&mut self) {

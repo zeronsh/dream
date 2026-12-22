@@ -93,7 +93,7 @@ impl<'a> Fcx<'a> {
                 for b in &p.impls[&d].generics.bounds {
                     let ty = b.ty.subst(&args);
                     let trait_ = TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, &args) };
-                    self.pending.push(Obligation { ty, trait_, span: Span::NONE });
+                    self.pending.push(Obligation { ty, trait_, span: self.cause });
                 }
                 Sel::Impl(d, args)
             }
@@ -164,6 +164,7 @@ impl<'a> Fcx<'a> {
 
     pub fn require(&mut self, ty: Ty, trait_: TraitRef, span: Span) {
         let ty = self.zonk(ty);
+        self.cause = span;
         if matches!(ty.kind(), TyKind::Infer(_)) {
             self.pending.push(Obligation { ty, trait_, span });
             return;
@@ -199,6 +200,7 @@ impl<'a> Fcx<'a> {
             let mut solved = false;
             for o in work {
                 let ty = self.zonk(o.ty);
+                self.cause = o.span;
                 match if matches!(ty.kind(), TyKind::Infer(_)) { Sel::Unknown } else { self.select(ty, o.trait_) } {
                     Sel::Unknown => self.pending.push(o),
                     Sel::None => {

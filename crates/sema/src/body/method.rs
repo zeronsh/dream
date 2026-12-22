@@ -66,6 +66,7 @@ impl<'a> Fcx<'a> {
         let args = args.unwrap_or_else(|| self.cx.p.traits[&tr].generics.params[1..].iter().map(|_| self.s.infer.fresh(Kind::Any, span)).collect());
         let mut inst = vec![t];
         inst.extend_from_slice(&args);
+        self.cause = span;
         match self.select(t, TraitRef { def: tr, args: intern_tys(&args) }) {
             Sel::Impl(d, iargs) => match self.cx.p.impls[&d].methods.get(&self.cx.name(m)) {
                 Some(x) => Target { def: *x, inst: iargs, trait_: false },

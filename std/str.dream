@@ -486,6 +486,7 @@ pub fn is_utf8(b: [u8]) -> bool {
     utf8_prefix(b) == b.len
 }
 
+impl Clone for str { @inline fn clone(self) -> str needs Alloc { self } }
 impl Eq for str {
     @inline
     fn eq(self, other: str) -> bool {

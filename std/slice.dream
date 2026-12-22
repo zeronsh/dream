@@ -143,6 +143,7 @@ impl<T> [T] {
     }
 }
 
+impl<T> Clone for [T] { @inline fn clone(self) -> [T] needs Alloc { self } }
 impl<T: Eq> Eq for [T] {
     fn eq(self, other: [T]) -> bool {
         if self.len != other.len { return false }
