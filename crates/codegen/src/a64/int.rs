@@ -101,6 +101,7 @@ impl Isel<'_, A64> {
                 let am = self.amode(p, 0, 3);
                 self.push_mem(MInst { vop: Code(PRFM.0), flags: MInst::EFFECT, ..MInst::new(Op::Load, 8) }, &[], &[], am);
             }
+            Pause => self.barrier(ISB),
             Fence(o) => self.fence(o),
             AtomicLoad(ty, p, o) => self.atomic_load(r, ty, p, o),
             AtomicStore(v, p, o) => self.atomic_store(v, p, o),

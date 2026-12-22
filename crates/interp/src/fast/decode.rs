@@ -269,7 +269,7 @@ impl Dec<'_> {
         }
         for &b in &self.cfg.rpo {
             for &i in &f.blocks[b].insts {
-                if !matches!(f.insts[i].op, Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_)) {
+                if !matches!(f.insts[i].op, Inst::Assume(_) | Inst::Valid(..) | Inst::Pause | Inst::Prefetch(_)) {
                     f.operands(&f.insts[i].op, |v| self.uses[v.0 as usize] += 1);
                 }
             }
@@ -343,7 +343,7 @@ impl Dec<'_> {
         let mut work: Vec<InstId> = vec![];
         let removable = |i: InstId| {
             let op = &f.insts[i].op;
-            matches!(op, Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_) | Inst::Nop) || !op.has_effect()
+            matches!(op, Inst::Assume(_) | Inst::Valid(..) | Inst::Pause | Inst::Prefetch(_) | Inst::Nop) || !op.has_effect()
         };
         for &b in rpo {
             work.extend(f.blocks[b].insts.iter().copied().filter(|&i| removable(i)));
@@ -353,7 +353,7 @@ impl Dec<'_> {
                 continue;
             }
             self.dead[i.0 as usize] = true;
-            if matches!(f.insts[i].op, Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_)) {
+            if matches!(f.insts[i].op, Inst::Assume(_) | Inst::Valid(..) | Inst::Pause | Inst::Prefetch(_)) {
                 continue;
             }
             f.operands(&f.insts[i].op, |v| {
@@ -933,7 +933,7 @@ impl Dec<'_> {
         let bits = ty.scalar_bits();
         let mx = 64 - bits as u16;
         match n.op {
-            Nop | Prefetch(_) | Fence(_) | Assume(_) | Valid(..) => {}
+            Nop | Prefetch(_) | Pause | Fence(_) | Assume(_) | Valid(..) => {}
             Iconst(..) | Fconst(..) | Vconst(..) => unreachable!(),
             GlobalAddr(g, o) => {
                 let a = global(g).wrapping_add(o as i64 as u64);

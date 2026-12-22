@@ -97,6 +97,7 @@ pub enum Op {
     RmwLoop,
     Mfence,
     Prefetch,
+    Pause,
     Rdtsc,
     RepMovs,
     RepStos,
@@ -262,7 +263,7 @@ impl Machine for X64 {
         let locked = matches!(i.op, Xchg | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | Mfence | SwitchStack | Syscall | Call | CallInd);
         let writes = locked || i.has(MInst::WRITES) || matches!(i.op, Store | StoreImm | MAlu | MAluImm | VStore | RepMovs | RepStos);
         let reads = locked || i.has(MInst::READS) || i.has(MInst::HAS_MEM) && i.op != Lea || matches!(i.op, RepMovs | Div1);
-        Effects { reads, writes, barrier: locked || i.has(MInst::EFFECT) || matches!(i.op, TrapIf | Args | Rdtsc | BlackBox | Prefetch) }
+        Effects { reads, writes, barrier: locked || i.has(MInst::EFFECT) || matches!(i.op, TrapIf | Args | Rdtsc | BlackBox | Prefetch | Pause) }
     }
     fn cost(i: &MInst, cpu: &Cpu) -> Option<Cost> {
         timing::cost(i, cpu)

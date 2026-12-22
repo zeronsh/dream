@@ -303,6 +303,9 @@ impl Memory for Compiler64<'_> {
             self.a.mfence();
         }
     }
+    fn pause(&mut self) {
+        self.a.pause();
+    }
     fn prefetch(&mut self, p: Value) {
         let m = self.addr_of(p, 0);
         self.a.prefetch(Prefetch::T0, m);

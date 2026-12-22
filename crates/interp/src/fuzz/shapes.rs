@@ -586,7 +586,7 @@ impl Gen<'_> {
     }
 
     fn machine_shape(&mut self) {
-        match self.r.below(5) {
+        match self.r.below(6) {
             0 => {
                 if let Some(r) = self.region(false, 1) {
                     let p = self.place(r, 1, 1).0;
@@ -613,6 +613,7 @@ impl Gen<'_> {
                 let l = self.b().list(&args);
                 self.ins(Inst::Syscall(l));
             }
+            4 => self.eff(Inst::Pause),
             _ => self.eff(Inst::Fence(Order::SeqCst)),
         }
     }

@@ -242,6 +242,9 @@ impl Memory for Compiler64<'_> {
             _ => self.a.barrier(DMB_ISH),
         }
     }
+    fn pause(&mut self) {
+        self.a.barrier(ISB);
+    }
     fn prefetch(&mut self, p: Value) {
         let (b, off) = self.base_of(p, 0);
         let m = self.offset(b, off, PRFM);

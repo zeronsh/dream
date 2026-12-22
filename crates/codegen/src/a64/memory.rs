@@ -174,7 +174,7 @@ impl Isel<'_, A64> {
         };
         self.barrier(b);
     }
-    fn barrier(&mut self, b: Barrier) {
+    pub fn barrier(&mut self, b: Barrier) {
         self.push(MInst { flags: EVERYTHING, ..plain(Kind::Xchg, Code(b.0)) }, &[], &[]);
     }
     fn at_address(&mut self, code: Code, layout: i32, defs: &[Opnd], uses: &[Opnd]) {

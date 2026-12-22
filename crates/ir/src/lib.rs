@@ -320,6 +320,7 @@ pub enum Inst {
     Fence(Order),
     Syscall(List<Value>),
     Prefetch(Value),
+    Pause,
     CycleCount,
     BlackBox(Value),
     SwitchStack { save: Value, to: Value, arg: Value },
@@ -547,7 +548,7 @@ impl Inst {
         use Inst::*;
         match self {
             Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | Call(..) | AtomicLoad(..) | AtomicStore(..)
-            | AtomicRmw(..) | CmpXchg(..) | Fence(_) | Syscall(_) | Prefetch(_) | BlackBox(_) | SwitchStack { .. }
+            | AtomicRmw(..) | CmpXchg(..) | Fence(_) | Syscall(_) | Prefetch(_) | Pause | BlackBox(_) | SwitchStack { .. }
             | Check(..) | Ck(..) | Assume(_) | Valid(..) | CycleCount => true,
             Load(_, _, _, m) => m.has(Mem::VOLATILE),
             _ => false,
@@ -672,7 +673,7 @@ impl Function {
             AtomicRmw(_, _, v, _) => ResultTys::one(t(v)),
             CmpXchg(_, e, ..) => ResultTys::two(t(e), Type::B1),
             Syscall(_) | CycleCount | SwitchStack { .. } => ResultTys::one(Type::I64),
-            Check(..) | Assume(_) | Valid(..) | Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | AtomicStore(..) | Fence(_) | Prefetch(_) | Nop => ResultTys::none(),
+            Check(..) | Assume(_) | Valid(..) | Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | AtomicStore(..) | Fence(_) | Prefetch(_) | Pause | Nop => ResultTys::none(),
             Call(..) => return None,
         })
     }
@@ -781,7 +782,7 @@ impl Function {
 pub fn visit_direct(op: &mut Inst, mut f: impl FnMut(&mut Value)) -> Option<List<Value>> {
     use Inst::*;
     match op {
-        Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | ThreadPtr | Fence(_) | CycleCount | Nop => {}
+        Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | ThreadPtr | Fence(_) | CycleCount | Pause | Nop => {}
         Bin(_, a, b) | Cmp(_, a, b) | Fcmp(_, a, b) | Ck(_, a, b) | Ovf(_, a, b) | MulWide(_, a, b) | Store(a, b, ..) | MaskLoad(_, a, b, ..)
         | Insert(a, b, _) | Shuffle(a, b, _) | ShuffleBytes(a, b) | Digest(_, a, b) | AtomicStore(a, b, _) | AtomicRmw(_, a, b, _) | Valid(a, b, _) => {
             f(a);

@@ -498,6 +498,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 return Place::Val(self.b.seal(end));
             }
+            I::Pause => {
+                self.b.emit(Inst::Pause);
+                return Self::unit();
+            }
             I::Prefetch => {
                 self.b.emit(Inst::Prefetch(v[0]));
                 return Self::unit();

@@ -1010,6 +1010,7 @@ b0:
   v3 = cmp.eq v1, v2
   v4 = cyclecount
   prefetch v0
+  pause
   fence seqcst
   jump b1
 b1:

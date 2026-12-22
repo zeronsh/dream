@@ -183,6 +183,7 @@ pub trait Memory {
     fn cmpxchg(&mut self, v: Value, p: Value, e: Value, x: Value, o: Order, fused: bool);
     fn fence(&mut self, o: Order);
     fn prefetch(&mut self, p: Value);
+    fn pause(&mut self);
 }
 pub trait Backend<M: Machine>: Frames<M> + Control<M> + Integers<M> + Floats<M> + Vectors + Memory {}
 impl<M: Machine, T: Frames<M> + Control<M> + Integers<M> + Floats<M> + Vectors + Memory> Backend<M> for T {}

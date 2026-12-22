@@ -78,6 +78,7 @@ fn normal(f: &Function) -> Function {
         match &mut f.insts[i].op {
             Inst::AtomicRmw(.., o) | Inst::CmpXchg(.., o) => *o = Order::SeqCst,
             Inst::Fence(o) if *o != Order::SeqCst => f.insts[i].op = Inst::Nop,
+            Inst::Pause => f.insts[i].op = Inst::Nop,
             _ => {}
         }
     }

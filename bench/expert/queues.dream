@@ -1,3 +1,4 @@
+use std.cpu.pause
 use std.sync.{Atomic, Atomics}
 
 const SIZE: usize = 1024
@@ -17,7 +18,10 @@ struct Deque {
 fn produce(ring: Ring, total: u64) {
     var (tail, seen) = (0u64, 0u64)
     for i in 0..total {
-        while tail - seen == SIZE as u64 { seen = ring.head.observe() }
+        while tail - seen == SIZE as u64 {
+            seen = ring.head.observe()
+            if tail - seen == SIZE as u64 { pause() }
+        }
         ring.items.at(tail as usize & (SIZE - 1)).put(i * 3)
         tail += 1
         ring.tail.publish(tail)
@@ -27,7 +31,10 @@ fn produce(ring: Ring, total: u64) {
 fn consume(ring: Ring, total: u64) -> u64 {
     var (head, seen, sum) = (0u64, 0u64, 0u64)
     for _ in 0..total {
-        while seen == head { seen = ring.tail.observe() }
+        while seen == head {
+            seen = ring.tail.observe()
+            if seen == head { pause() }
+        }
         sum = sum *% 5 +% ring.items.at(head as usize & (SIZE - 1)).peek()
         head += 1
         ring.head.publish(head)
@@ -80,7 +87,7 @@ fn own(deque: Deque, total: u64, done: Atomic<u32>) -> u64 {
 fn rob(deque: Deque, done: Atomic<u32>) -> u64 {
     var sum = 0u64
     while done.observe() == 0 {
-        if deque.steal() is Some(x) { sum += x }
+        if deque.steal() is Some(x) { sum += x } else { for _ in 0..64 { pause() } }
     }
     sum
 }

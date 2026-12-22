@@ -114,6 +114,7 @@ impl Isel<'_, X64> {
                 let i = MInst { flags: MInst::EFFECT | MInst::READS | MInst::WRITES, ..MInst::new(Op::SwitchStack, 8) };
                 self.push(i, &[Opnd::fixed(d, Reg::RAX)], &[Opnd::fixed(s, Reg::RSI), Opnd::fixed(b, Reg::RDX), Opnd::fixed(a, Reg::RDI)]);
             }
+            Pause => self.push(MInst { flags: MInst::EFFECT, ..MInst::new(Op::Pause, 8) }, &[], &[]),
             Prefetch(p) => {
                 let am = self.amode(p, 0);
                 self.push_mem(MInst { flags: MInst::EFFECT, ..MInst::new(Op::Prefetch, 8) }, &[], &[], am);

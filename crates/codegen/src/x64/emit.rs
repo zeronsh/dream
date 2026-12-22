@@ -447,6 +447,7 @@ impl Emit<X64> for Emitter<'_> {
             }
             Op::Prefetch => self.asm.prefetch(asm::Prefetch::T0, self.mem(i)),
             Rdtsc => self.asm.rdtsc(),
+            Pause => self.asm.pause(),
             RepMovs => self.asm.rep_movs(sz),
             RepStos => self.asm.rep_stos(sz),
             SwitchStack => {

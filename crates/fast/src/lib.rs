@@ -381,6 +381,7 @@ where
             Fence(o) => self.fence(o),
             Syscall(l) => self.syscall(l, v),
             Prefetch(p) => self.prefetch(p),
+            Pause => self.pause(),
             CycleCount => self.cycle_count(v),
             BlackBox(a) => {
                 let r = self.take(a, v);

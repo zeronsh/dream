@@ -786,6 +786,7 @@ impl P {
             "syscall" => Syscall(self.val_list(f, fix)?),
             "prefetch" => Prefetch(v!()),
             "cyclecount" => CycleCount,
+            "pause" => Pause,
             "blackbox" => BlackBox(v!()),
             "switchstack" => SwitchStack { save: v!(), to: v!(,), arg: v!(,) },
             _ => {

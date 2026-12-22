@@ -1,5 +1,5 @@
 use std.intrinsics.cpu_features
-pub use std.intrinsics.{likely, unlikely}
+pub use std.intrinsics.{likely, pause, unlikely}
 
 const CARRYLESS: u64 = 1 << 1
 const CRC32C: u64 = 1 << 20

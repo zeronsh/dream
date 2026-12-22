@@ -372,7 +372,7 @@ fn steady(op: Intrinsic) -> bool {
     use Intrinsic::*;
     !matches!(
         op,
-        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | Fence | Syscall | CCall | ThreadPtr | WatchTable | SwitchStack | CallAddr | StackNeed | EntryStack | CycleCount | BlackBox | ServiceData | SpentBuffer | IsAssociative | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
+        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | Fence | Syscall | CCall | ThreadPtr | WatchTable | SwitchStack | CallAddr | StackNeed | EntryStack | CycleCount | Pause | BlackBox | ServiceData | SpentBuffer | IsAssociative | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
     )
 }
 

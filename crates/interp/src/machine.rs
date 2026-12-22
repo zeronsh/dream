@@ -567,7 +567,7 @@ impl<'m> Machine<'m> {
         let r = n.first;
         let ty = if n.count > 0 { f.ty(r) } else { Type::B1 };
         let out = match n.op {
-            Nop | Prefetch(_) | Fence(_) => return Ok(Flow::Next),
+            Nop | Prefetch(_) | Pause | Fence(_) => return Ok(Flow::Next),
             GlobalAddr(g, o) => offset(self.globals[g.0 as usize], o as i64),
             FuncAddr(g) => Val::ptr(func_addr(g)),
             SlotAddr(s, o) => offset(self.frames.last().unwrap().slots[s.0 as usize], o as i64),

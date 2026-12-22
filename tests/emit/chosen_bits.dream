@@ -1,4 +1,4 @@
-use std.cpu.unlikely
+use std.cpu.{pause, unlikely}
 
 @noinline
 fn index(occupied: u64, mask: u64) -> u64 { occupied.extract_bits(mask) }
@@ -21,6 +21,9 @@ fn rare(x: u64) -> u64 {
 @noinline
 fn ahead(xs: [u64], i: usize) { xs.prefetch(i) }
 
+@noinline
+fn wait(turns: usize) { for _ in 0..turns { pause() } }
+
 fn main(args: [str])
     needs Out
 {
@@ -28,5 +31,6 @@ fn main(args: [str])
     let table = [n; 256]
     ahead(table, args.len)
     ahead(table, usize.MAX)
+    wait(args.len)
     Out.println("{index(n, 0xf0f0)} {place(n as u32, 0xf0f0)} {middle(n)} {looked_up(table, n)} {rare(n)}")
 }

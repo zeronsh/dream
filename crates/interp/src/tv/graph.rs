@@ -509,7 +509,7 @@ impl Run<'_, '_> {
         f.operands(&n.op, |v| operands.push(self.vals[v.0 as usize]));
         let a = &operands[..];
         let v = match n.op {
-            Nop | Prefetch(_) => return,
+            Nop | Prefetch(_) | Pause => return,
             GlobalAddr(g, o) => {
                 let b = self.t.intern(Op::Global(g), Type::I64, &[]);
                 self.t.pointers.insert(b);

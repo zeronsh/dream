@@ -466,6 +466,9 @@ pub fn unlikely(cond: bool) -> bool
 @raw
 pub fn prefetch<T>(p: ptr<T>)
 
+@intrinsic("pause")
+pub fn pause()
+
 @intrinsic("cycle_count")
 pub fn cycle_count() -> u64
 

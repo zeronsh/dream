@@ -114,6 +114,7 @@ impl FnCtx<'_> {
             Syscall(a) => format!("syscall({})", self.vals(a)),
             Prefetch(a) => format!("prefetch {a}"),
             CycleCount => "cyclecount".into(),
+            Pause => "pause".into(),
             BlackBox(a) => format!("blackbox {a}"),
             SwitchStack { save, to, arg } => format!("switchstack {save}, {to}, {arg}"),
             Nop => "nop".into(),
