@@ -68,6 +68,8 @@ pub struct World<'a> {
     pub methods: FxHashMap<(Head, Symbol), Vec<ItemRef>>,
     pub impls: FxHashMap<Head, Vec<ItemRef>>,
     pub impl_of: FxHashMap<ItemRef, ItemRef>,
+    std_adts: FxHashMap<Symbol, AdtId>,
+    pub heads: Heads,
 }
 
 const BUILTIN_ADTS: [(&str, &[(&str, &[&str])]); 7] = [
@@ -80,7 +82,27 @@ const BUILTIN_ADTS: [(&str, &[(&str, &[&str])]); 7] = [
     ("range", &[("range", &["start", "end", "inclusive"])]),
 ];
 
+macro_rules! heads {
+    ($($f:ident = $name:literal),*) => {
+        pub struct Heads { $(pub $f: Head),* }
+        impl Default for Heads {
+            fn default() -> Heads {
+                Heads { $($f: Head::Any),* }
+            }
+        }
+        impl Heads {
+            fn new(w: &World) -> Heads {
+                Heads { $($f: w.std_head(Symbol::intern($name))),* }
+            }
+        }
+    };
+}
+heads! { string = "String", vec = "Vec", map = "Map", set = "Set", code = "Code", token = "Token", parser = "Parser", ty = "Type", field = "Field", variant = "Variant", attr = "Attr", span = "Span" }
+
 impl<'a> World<'a> {
+    pub fn std_head(&self, name: Symbol) -> Head {
+        self.std_adts.get(&name).map_or(Head::Prim(name), |a| Head::Adt(*a))
+    }
     pub fn new(asts: &'a [Ast], sm: &'a SourceMap) -> World<'a> {
         let mut w = World {
             asts,
@@ -93,6 +115,8 @@ impl<'a> World<'a> {
             methods: Default::default(),
             impls: Default::default(),
             impl_of: Default::default(),
+            std_adts: Default::default(),
+            heads: Heads::default(),
         };
         for (name, variants) in BUILTIN_ADTS {
             let variants = variants.iter().map(|(n, fields)| VariantShapeInfo {
@@ -107,6 +131,7 @@ impl<'a> World<'a> {
             w.add_module(file);
         }
         w.prelude = w.by_name.get("std.prelude").copied();
+        w.heads = Heads::new(&w);
         for file in 0..asts.len() as u32 {
             w.add_impls(file);
         }
@@ -177,6 +202,9 @@ impl<'a> World<'a> {
             }
         };
         self.adt_of.insert(r, AdtId(id as u32));
+        if in_std {
+            self.std_adts.entry(self.adts[id].name).or_insert(AdtId(id as u32));
+        }
     }
 
     fn add_impls(&mut self, file: u32) {

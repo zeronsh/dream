@@ -129,7 +129,7 @@ impl StaticTy {
             StaticTy::Adt(a) => Some(Head::Adt(a)),
             _ => {
                 let name = Symbol::intern(self.name(world));
-                Some(world.adts.iter().position(|a| a.name == name).map_or(Head::Prim(name), |i| Head::Adt(AdtId(i as u32))))
+                Some(world.std_head(name))
             }
         }
     }

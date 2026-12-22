@@ -1244,28 +1244,28 @@ impl<'w> Evaluator<'w> {
     }
 
     pub fn find_method(&self, v: &Value, name: Symbol) -> Option<ItemRef> {
-        let prim = |s: &str| Head::Prim(Symbol::intern(s));
-        let named = |s: &str| self.world.adts.iter().position(|a| a.name.as_str() == s).map(|i| Head::Adt(AdtId(i as u32)));
+        let known = &self.world.heads;
         let heads: [Option<Head>; 2] = match v {
             Value::Struct(r) => [Some(Head::Adt(r.adt)), None],
             Value::Enum(e) => [Some(Head::Adt(e.adt)), None],
-            Value::Int(i) => [Some(prim(i.ty.name())), None],
-            Value::Float(_) => [Some(prim("f64")), Some(prim("f32"))],
-            Value::Bool(_) => [Some(prim("bool")), None],
-            Value::Char(_) => [Some(prim("char")), None],
-            Value::Str(_) => [Some(prim("str")), named("String").or(Some(prim("String")))],
-            Value::List(_) => [Some(Head::Slice), named("Vec").or(Some(prim("Vec")))],
-            Value::Map(_) => [named("Map").or(Some(prim("Map"))), None],
-            Value::Set(_) => [named("Set").or(Some(prim("Set"))), None],
+            Value::Int(i) => [Some(Head::Prim(i.ty.symbol())), None],
+            Value::Float(_) => [Some(Head::Prim(sym::F64)), Some(Head::Prim(sym::F32))],
+            Value::Bool(_) => [Some(Head::Prim(sym::BOOL)), None],
+            Value::Char(_) => [Some(Head::Prim(sym::CHAR)), None],
+            Value::Str(_) => [Some(Head::Prim(sym::STR)), Some(known.string)],
+            Value::List(_) | Value::Tokens(_) => [Some(Head::Slice), Some(known.vec)],
+            Value::Map(_) => [Some(known.map), None],
+            Value::Set(_) => [Some(known.set), None],
             Value::Tuple(_) | Value::Unit => [Some(Head::Tuple), None],
-            Value::Code(_) => [named("Code").or(Some(prim("Code"))), None],
-            Value::Tokens(_) => [named("Tokens").or(Some(prim("Tokens"))), None],
-            Value::Token(_) => [named("Token").or(Some(prim("Token"))), None],
-            Value::Parser(_) => [named("Parser").or(Some(prim("Parser"))), None],
-            Value::Type(_) => [named("Type").or(Some(prim("Type"))), None],
-            Value::Field(_) => [named("Field").or(Some(prim("Field"))), None],
-            Value::VariantInfo(_) => [named("Variant").or(Some(prim("Variant"))), None],
-            _ => [None, None],
+            Value::Code(_) => [Some(known.code), None],
+            Value::Token(_) => [Some(known.token), None],
+            Value::Parser(_) => [Some(known.parser), None],
+            Value::Type(_) => [Some(known.ty), None],
+            Value::Field(_) => [Some(known.field), None],
+            Value::VariantInfo(_) => [Some(known.variant), None],
+            Value::Attr(_) => [Some(known.attr), None],
+            Value::Span(_) => [Some(known.span), None],
+            Value::Func(_) | Value::Closure(_) | Value::Iter(_) => [None, None],
         };
         let runs = |r: &ItemRef| matches!(self.world.item(*r).kind, dream_ast::ItemKind::Fn(f) if !f.body_tokens.is_empty());
         for h in heads.into_iter().flatten().chain([Head::Any]) {

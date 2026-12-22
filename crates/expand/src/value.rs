@@ -50,6 +50,21 @@ impl IntTy {
             IntTy::Usize => "usize",
         }
     }
+    pub fn symbol(self) -> Symbol {
+        use dream_base::sym;
+        match self {
+            IntTy::Lit | IntTy::I64 => sym::I64,
+            IntTy::I8 => sym::I8,
+            IntTy::I16 => sym::I16,
+            IntTy::I32 => sym::I32,
+            IntTy::Isize => sym::ISIZE,
+            IntTy::U8 => sym::U8,
+            IntTy::U16 => sym::U16,
+            IntTy::U32 => sym::U32,
+            IntTy::U64 => sym::U64,
+            IntTy::Usize => sym::USIZE,
+        }
+    }
     pub fn bits(self) -> u32 {
         match self {
             IntTy::I8 | IntTy::U8 => 8,
