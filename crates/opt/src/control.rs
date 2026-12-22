@@ -840,7 +840,7 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
             continue;
         }
         while let Term::Br { cond, then, els, hint } = f.blocks[b].term {
-            if f.blocks[b].cold || last && hint != Hint::None && then.block == els.block {
+            if last && hint != Hint::None && then.block == els.block {
                 break;
             }
             let alone = |f: &Function, t: Target| matches!(cfg.preds[t.block], [_]) && t.args.is_empty() && f.blocks[t.block].params.is_empty() && !consumed.contains(t.block.0 as usize) && t.block != b;
@@ -881,7 +881,9 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
                 break;
             }
             let float = differing.iter().any(|k| !f.ty(f.vals[x.args][*k]).is_gpr());
-            let allowed = if hint != Hint::None {
+            let allowed = if f.blocks[b].cold {
+                cost <= 1 && differing.len() <= 1
+            } else if hint != Hint::None {
                 cost == 0 && differing.len() <= 1
             } else {
                 cost <= MAX_SPECULATED && differing.len() <= MAX_SELECTS && cost + differing.len() as u32 <= MAX_SPECULATED + 1

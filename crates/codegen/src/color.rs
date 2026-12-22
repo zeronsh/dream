@@ -49,6 +49,7 @@ struct Affinity {
     b: u32,
     weight: f32,
     firm: bool,
+    open: bool,
 }
 
 struct Unit {
@@ -225,7 +226,7 @@ impl<M: Machine> Colorer<'_, M> {
                         let each = 0.9 / o.arg.count_ones() as f32;
                         for j in 0..ins.nuses as usize {
                             if o.arg >> j & 1 != 0 && self.p.op_frag[base + nd + j] != MEM {
-                                aff.push(Affinity { a: self.p.op_frag[base + nd + j], b: self.p.op_frag[base + k], weight: w * each, firm: true });
+                                aff.push(Affinity { a: self.p.op_frag[base + nd + j], b: self.p.op_frag[base + k], weight: w * each, firm: true, open: each < 0.9 });
                             }
                         }
                     }
@@ -234,7 +235,7 @@ impl<M: Machine> Colorer<'_, M> {
                     for j in 0..ins.nuses as usize {
                         let u = self.p.op_frag[base + 1 + j];
                         if u != MEM && ops[0].con == Con::Reg {
-                            aff.push(Affinity { a: u, b: self.p.op_frag[base], weight: if ins.op == M::Op::COPY { w } else { w * 0.3 }, firm: ins.op == M::Op::COPY });
+                            aff.push(Affinity { a: u, b: self.p.op_frag[base], weight: if ins.op == M::Op::COPY { w } else { w * 0.3 }, firm: ins.op == M::Op::COPY, open: false });
                         }
                     }
                 }
@@ -257,7 +258,7 @@ impl<M: Machine> Colorer<'_, M> {
                     let (at, a) = leaving[src.0 as usize];
                     if at == b {
                         self.hot[a as usize] = self.hot[a as usize].max(if src == v { 0.0 } else { w });
-                        aff.push(Affinity { a, b: t, weight: if src == v { w * 1.1 } else { w }, firm: true });
+                        aff.push(Affinity { a, b: t, weight: if src == v { w * 1.1 } else { w }, firm: true, open: false });
                     }
                 }
             }
@@ -297,11 +298,22 @@ impl<M: Machine> Colorer<'_, M> {
         let firm = aff.iter().enumerate().filter(|(_, a)| a.firm);
         let mut order: Vec<u64> = firm.map(|(i, a)| (!a.weight.to_bits() as u64) << 32 | i as u64).collect();
         order.sort_unstable();
+        let mut bound = vec![UNSET; self.p.frags.len()];
+        for x in self.fixed.iter().filter(|x| x.frag != MEM) {
+            bound[x.frag as usize] = x.reg;
+        }
         let frags = &self.p.frags;
         let key = |i: u32| (frags[i as usize].start, frags[i as usize].end, i);
-        for i in order {
+        let (at_once, mut next) = (order.len(), 0);
+        while let Some(&i) = order.get(next) {
+            next += 1;
             let a = &aff[i as u32 as usize];
             let (x, y) = (find(&mut self.parent, a.a), find(&mut self.parent, a.b));
+            let (p, q) = (bound[x as usize], bound[y as usize]);
+            if a.open && next <= at_once && p != q && p != UNSET && q != UNSET {
+                order.push(i);
+                continue;
+            }
             if x == y || self.overlaps(x, y) {
                 continue;
             }
@@ -328,6 +340,9 @@ impl<M: Machine> Colorer<'_, M> {
             self.lists[y as usize] = vec![];
             self.parent[y as usize] = x;
             self.lists[x as usize] = big;
+            if bound[x as usize] == UNSET {
+                bound[x as usize] = bound[y as usize];
+            }
         }
     }
 

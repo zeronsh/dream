@@ -1,0 +1,5 @@
+== release asm ties.scattered
+has movabs rax
+lacks mov    rax
+== release ir ties.handled
+has select

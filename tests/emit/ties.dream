@@ -1,0 +1,32 @@
+enum Fault {
+    Zero(u64)
+    Big(u64)
+}
+
+@noinline
+fn scattered(x: u64) -> u64 { x *% 0x9E3779B97F4A7C15 }
+
+@noinline
+fn risky(x: u64) -> u64
+    fails Fault
+{
+    if x % 3 == 0 { fail Zero(x) }
+    if x % 3 == 1 { fail Big(x) }
+    x
+}
+
+@noinline
+fn handled(x: u64) -> u64 {
+    risky(x) catch {
+        Zero(v) => v
+        Big(v) => v ^ 1
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    var sum = 0u64
+    for i in 0..args.len as u64 + 9 { sum = sum +% scattered(i) ^ handled(i) }
+    Out.println("{sum}")
+}
