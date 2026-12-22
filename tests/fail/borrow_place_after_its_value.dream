@@ -1,0 +1,9 @@
+fn eat(move s: String) {}
+fn moved(move s: String, mut v: Vec<usize>) {
+    v[s.len] = { eat(move s); 1 }
+}
+fn changed(mut s: String, mut v: Vec<usize>) needs Alloc {
+    let w = s.as_str()
+    v[w.len] = { s.push_str("x"); 1 }
+}
+fn main() {}
