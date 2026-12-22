@@ -338,7 +338,7 @@ impl<'a> Planner<'a, '_> {
                 }
             }
         }
-        let branches = p.blocks.iter().any(|b| matches!(f.blocks[*b].term, Term::Br { cond, .. } if after.contains(&cond)));
+        let branches = p.blocks.iter().any(|b| matches!(f.blocks[*b].term, Term::Br { cond, .. } if after.contains(&cond))) || p.bails.iter().any(|b| after.contains(&b.cond));
         let carried = edge_args(f, p.shape.latch, p.shape.header).iter().any(|x| after.contains(x));
         let fails = p.flagged.iter().any(|i| f.insts[*i].results().any(|x| after.contains(&x)));
         let left = p.live_out.iter().any(|x| matches!(x.1, LiveOut::Last(v) if after.contains(&v)));

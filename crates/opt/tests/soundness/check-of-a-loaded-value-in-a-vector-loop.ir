@@ -1,0 +1,33 @@
+global $data align 16 x0000000000000000000000000000000000000000000000000000000000000000
+func @times(v0: i32, v1: i32) -> i32 {
+b0:
+  v2 = zext.i64 v1
+  v3 = iconst.i64 0
+  v4 = cmp.ne v2, v3
+  check.bounds v4
+  v5 = iconst.i32 0
+  ret v5
+}
+func @product(v0: ptr, v1: i64) -> i32 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i32 1
+  jump b1(v2)
+b1(v4: i64):
+  v5 = addr v0 + v4 * 4 + 0
+  v6 = load.i32 v5 + 0 align 4
+  v7 = call @times(v3, v6)
+  v8 = iconst.i64 1
+  v9 = add v4, v8
+  v10 = cmp.ult v9, v1
+  br v10, b1(v9), b2
+b2:
+  ret v3
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = global $data+0
+  v2 = iconst.i64 625
+  v3 = call @product(v1, v2)
+  ret v2
+}
