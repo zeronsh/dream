@@ -1009,6 +1009,7 @@ where
         }
         cs.sort_by_key(|c| c.0);
         cs.dedup_by_key(|c| c.0);
+        let impossible = matches!(f.blocks[default.block].term, Term::Unreachable) && f.blocks[default.block].insts.is_empty();
         if cs.is_empty() {
             self.push(MInst::new(M::Op::JMP, 8), &[], &[]);
             return self.out.succs.extend([d]);
@@ -1016,9 +1017,10 @@ where
         let x = self.gpr();
         let size = alu_size(ty);
         let clean = self.is_clean(val, size);
+        let exact = impossible && cs.len() > 3 && (cs[cs.len() - 1].0 as i128 - cs[0].0 as i128) < 2 * cs.len() as i128 + 8;
         let root = match self.most(val) {
-            Some(most) if cs.len() >= FULL_TABLE && self.loops.depth(b) > 0 && cs[0].0 >= 0 && cs[cs.len() - 1].0 <= most => self.full_table(x, clean, size, &cs, d, most),
-            _ => self.switch_tree(x, clean, size, &cs, d),
+            Some(most) if !exact && cs.len() >= FULL_TABLE && self.loops.depth(b) > 0 && cs[0].0 >= 0 && cs[cs.len() - 1].0 <= most => self.full_table(x, clean, size, &cs, d, most),
+            _ => self.switch_tree(x, clean, size, &cs, d, impossible),
         };
         let mut pre = std::mem::take(&mut self.group);
         self.switch_key(val, size, x);
@@ -1046,7 +1048,8 @@ where
         self.out.succs.extend(ts)
     }
 
-    fn switch_tree(&mut self, x: VReg, clean: bool, size: u8, cs: &[(i64, Succ)], d: Succ) -> List<Succ> {
+    fn switch_tree(&mut self, x: VReg, clean: bool, size: u8, cs: &[(i64, Succ)], d: Succ, impossible: bool) -> List<Succ> {
+        let (cs, d) = if impossible && (2..4).contains(&cs.len()) { (&cs[..cs.len() - 1], cs[cs.len() - 1].1) } else { (cs, d) };
         let n = cs.len();
         let lo = cs[0].0;
         let span = (cs[n - 1].0 as i128 - lo as i128) as u128;
@@ -1092,6 +1095,11 @@ where
             }
             let each = 1.0 / ts.len() as f32;
             ts.iter_mut().for_each(|s| s.prob = each);
+            if impossible {
+                self.less(size, clean, y, x, lo);
+                self.push(MInst::new(M::Op::TABLE, 8), &[], &[Opnd::reg(y)]);
+                return self.out.succs.extend(ts);
+            }
             self.push(MInst::new(M::Op::TABLE, 8), &[], &[Opnd::reg(y)]);
             let table = self.extra_block(&ts);
             self.less(size, clean, y, x, lo);
@@ -1099,10 +1107,10 @@ where
             return self.out.succs.extend([Succ { prob: p(1), ..d }, Succ { block: table, args: List::EMPTY, prob: 1.0 - p(1) }]);
         }
         let mid = n / 2;
-        let left = self.switch_tree(x, clean, size, &cs[..mid], d);
+        let left = self.switch_tree(x, clean, size, &cs[..mid], d, impossible);
         let ls: Vec<Succ> = self.out.succs[left].to_vec();
         let l = self.extra_block(&ls);
-        let right = self.switch_tree(x, clean, size, &cs[mid..], d);
+        let right = self.switch_tree(x, clean, size, &cs[mid..], d, impossible);
         let rs: Vec<Succ> = self.out.succs[right].to_vec();
         let r = self.extra_block(&rs);
         self.jump_compared(x, size, Cc::Slt, cs[mid].0);

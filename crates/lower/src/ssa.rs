@@ -52,6 +52,7 @@ pub type Var = u32;
 pub struct JoinId(pub u32);
 
 const JUMP: u32 = 0;
+const MOST_COMPARED: usize = 4;
 struct Edge {
     block: Block,
     succ: u32,
@@ -385,8 +386,10 @@ impl Ssa {
             }
             return;
         }
+        let certain = default.is_none() && cases.len() > MOST_COMPARED;
         let (cases, default) = match default {
             Some(d) => (cases, d),
+            None if certain => (cases, cases[cases.len() - 1].1),
             None => (&cases[..cases.len() - 1], cases[cases.len() - 1].1),
         };
         if cases.is_empty() {
@@ -403,9 +406,16 @@ impl Ssa {
         for (i, (_, j)) in cases.iter().enumerate() {
             self.record(*j, b, 1 + i as u32, &[]);
         }
-        self.record(default, b, 0, &[]);
+        let default = if certain {
+            let impossible = self.f.add_block();
+            self.f.blocks[impossible].term = Term::Unreachable;
+            Target { block: impossible, args: List::EMPTY }
+        } else {
+            self.record(default, b, 0, &[]);
+            none
+        };
         let list = self.f.cases.extend(cases.iter().map(|(k, _)| (*k, none)));
-        self.term(Term::Switch { val, cases: list, default: none });
+        self.term(Term::Switch { val, cases: list, default });
     }
 
     pub fn seal(&mut self, j: JoinId) -> Vals {

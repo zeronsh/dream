@@ -10,6 +10,7 @@ pub mod edit;
 pub mod facts;
 pub mod fan;
 pub mod fold;
+pub mod guards;
 pub mod ipo;
 pub mod leaps;
 pub mod kept;
