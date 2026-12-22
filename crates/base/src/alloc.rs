@@ -2,6 +2,7 @@ use crate::image::{self, Zone};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::UnsafeCell;
 use std::ptr::null_mut;
+use std::sync::Mutex;
 
 pub struct ThreadHeap;
 
@@ -55,6 +56,26 @@ pub fn start_afresh() {
         *now = Heap::empty(now.zone);
     })
 }
+
+unsafe impl Send for Heap {}
+static LEFT: Mutex<Vec<Heap>> = Mutex::new(vec![]);
+
+pub fn on_a_heap_that_stays<T>(run: impl FnOnce() -> T) -> T {
+    let change = |to: Option<Heap>| {
+        HEAPS.with(|h| unsafe {
+            let now = &mut (*h.get()).now;
+            let to = to.filter(|t| t.zone == now.zone).unwrap_or(Heap::empty(now.zone));
+            std::mem::replace(now, to)
+        })
+    };
+    let left = LEFT.lock().unwrap().pop();
+    let own = change(left);
+    let result = run();
+    let used = change(Some(own));
+    LEFT.lock().unwrap().push(used);
+    result
+}
+
 #[inline]
 unsafe fn alloc_large(zone: Zone, l: Layout) -> *mut u8 {
     if zone == Zone::System { unsafe { System.alloc(l) } } else { image::alloc_large(zone, l).0 }

@@ -148,13 +148,14 @@ fn prove_with(m: &Module, before: &Function, after: &Function, map: Vec<u32>) ->
         return Err("the function is too large".into());
     }
     std::thread::scope(|s| {
-        let work = std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, || {
+        let run = || {
             let mut p = Prover::new(m, before, after, (headers(before), headers(after)), map);
             if [&p.a, &p.b].into_iter().any(|s| redefines(s.f, &s.cuts, &s.live)) {
                 return Err("a value is defined again between two loop heads".into());
             }
             p.run()
-        });
+        };
+        let work = std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, || dream_base::alloc::on_a_heap_that_stays(run));
         work.map_err(|e| e.to_string())?.join().unwrap_or_else(|e| {
             let text = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()));
             Err(format!("the prover panicked: {}", text.unwrap_or_default()))

@@ -47,6 +47,40 @@ fn truth_vectors() {
 }
 
 #[test]
+fn wide_values_that_move_by_less_than_their_size() {
+    let lanes = |k: usize| (0..64).map(|i| format!("{:02x}", i * 3 + k)).collect::<String>();
+    for (pad, zero) in [("i32", "iconst.i32 0"), ("i8x16", "vconst.i8x16 x00000000000000000000000000000000"), ("i64x4", "vconst.i64x4 x0000000000000000000000000000000000000000000000000000000000000000")] {
+        for (before, after) in [("", "v5, "), ("v5, ", "")] {
+            let params = |lead: &str, first: usize| format!("{}v{}: i16x32, v{}: i16x32", if lead.is_empty() { String::new() } else { format!("v{}: {pad}, ", first + 2) }, first, first + 1);
+            let text = format!(
+                "func @main(v0: i64) -> i64 {{\nb0:\n  v1 = vconst.i16x32 x{}\n  v2 = vconst.i16x32 x{}\n  v5 = {zero}\n  jump b1({before}v1, v2)\nb1({}):\n  jump b2({after}v11, v12)\nb2({}):\n  v30 = bitcast.i64x8 v21\n  v31 = bitcast.i64x8 v22\n  v32 = reduce.add v30\n  v33 = reduce.xor v31\n  v34 = add v32, v33\n  ret v34\n}}",
+                lanes(0),
+                lanes(1),
+                params(before, 11),
+                params(after, 21)
+            );
+            let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+            verify::module(&m).unwrap();
+            both(&m, &[Val::i64(0)]);
+        }
+    }
+}
+
+#[test]
+fn results_that_change_places_with_a_vector() {
+    for spare in 0..6 {
+        let constants: String = (0..spare).map(|k| format!("  v{} = load.i64 v1 + {} align 8\n", 20 + k, 8 * k)).collect();
+        let sum: String = (0..spare).map(|k| format!("  store v{}, v1 + {} align 8\n", 20 + k, 8 * k)).collect();
+        let text = format!(
+            "func @g(v0: i64) -> i64, i64, i64, i64 fails () noinline {{\nb0:\n  v1 = iconst.i64 1\n  v2 = add v0, v1\n  v3 = add v2, v1\n  v4 = add v3, v1\n  ret v1, v2, v3, v4\n}}\nfunc @main(v0: i64) -> i64 {{\n  slot s0 64 align 8\nb0:\n  v1 = slotaddr s0+0\n  v2 = iconst.i8 0\n  v3 = iconst.i64 64\n  memset v1, v2, v3 align 8\n  v4 = vconst.i64x2 x03000000000000000300000000000000\n  jump b1(v4)\nb1(v5: i64x2):\n{constants}{sum}  invoke @g(v0) ok b2(v5) err b3\nb2(v6: i64, v7: i64, v8: i64, v9: i64, v10: i64x2):\n  v11 = iconst.i64 10\n  v12 = mul v6, v11\n  v13 = add v12, v7\n  v14 = mul v13, v11\n  v15 = add v14, v8\n  v16 = mul v15, v11\n  v17 = add v16, v9\n  v18 = reduce.add v10\n  v19 = mul v17, v18\n  ret v19\nb3 cold:\n  ret v0\n}}"
+        );
+        let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        verify::module(&m).unwrap();
+        assert_eq!(both(&m, &[Val::i64(3)]), Outcome::Returned(vec![Val::i64(1456 * 6)]));
+    }
+}
+
+#[test]
 fn deep_recursion_traps() {
     let m = parse_module("func @main(v0: i64) -> i64 {\nb0:\n v1 = call @main(v0)\n ret v1\n}").unwrap();
     assert!(matches!(both(&m, &[Val::i64(1)]), Outcome::Trapped(dream_ir::TrapCode::StackOverflow, _)));

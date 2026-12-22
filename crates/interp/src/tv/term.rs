@@ -341,6 +341,10 @@ impl Terms {
                 return self.constant(ty, v.w);
             }
         }
+        if ty != MEM && matches!(op, Bin(..) | Un(..) | Cmp(..) | Fcmp(..) | Ovf(..)) && args.iter().any(|a| self.is_open(*a)) {
+            let computed = self.keep(op, ty, args);
+            return self.keep(Nop, ty, &[computed]);
+        }
         let (a, b) = (args[0], args.get(1).copied().unwrap_or(0));
         if let Some(t) = self.vector(&op, ty, args) {
             return t;
@@ -381,6 +385,9 @@ impl Terms {
         }
     }
 
+    fn is_open(&self, t: T) -> bool {
+        self.uninitialized(t) || self.op(t) == Op::Pure(Inst::Nop) && self.args(t).len() == 1
+    }
     fn computes_float(op: &Inst) -> bool {
         use BinOp::*;
         matches!(op, Inst::Bin(FAdd | FSub | FMul | FDiv, ..) | Inst::Un(UnOp::FSqrt | UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound, _) | Inst::Fma(..) | Inst::Cast(CastOp::FpExt | CastOp::FpTrunc, ..) | Inst::Reduce(..))

@@ -581,3 +581,26 @@ b0:
     let (m, a, b) = both(before, after);
     assert_eq!(test_refinement(&m, FuncId(0), &a, &b, 1, 60), Ok(60));
 }
+
+#[test]
+fn what_is_computed_from_undefined_bytes_is_no_value() {
+    let reads = |filled: u32| {
+        format!(
+            "func @f() -> i64 {{
+  slot s0 32 align 8
+b0:
+  v0 = slotaddr s0+0
+  v1 = iconst.i64 {filled}
+  v2 = iconst.i8 0
+  memset v0, v2, v1 align 8
+  v3 = load.i64 v0 + 24 align 8
+  v4 = sub v3, v3
+  v5, v6 = mulwide.u v4, v4
+  ret v6
+}}"
+        )
+    };
+    proven(&reads(32), &reads(32));
+    proven(&reads(32), "func @f() -> i64 {\nb0:\n  v0 = iconst.i64 0\n  ret v0\n}");
+    refuted(&reads(32), &reads(1));
+}

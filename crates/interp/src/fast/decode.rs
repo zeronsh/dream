@@ -640,7 +640,9 @@ impl Dec<'_> {
         if words == 1 {
             self.op(Opc::Mov, 0, dst, src, 0);
         }
-        for k in 0..words / 4 {
+        let parts = words / 4;
+        for k in 0..parts {
+            let k = if dst > src { parts - 1 - k } else { k };
             self.op(Opc::Mov4, 0, dst + 4 * k, src + 4 * k, 0);
         }
     }
@@ -664,7 +666,7 @@ impl Dec<'_> {
             let tmp = if temps.len() < 2 {
                 self.tmp + temps.len() as u32 * WORDS as u32
             } else {
-                self.most += WORDS as u32;
+                self.most = self.most.max(self.top) + WORDS as u32;
                 self.most - WORDS as u32
             };
             temps.push(tmp);
