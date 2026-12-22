@@ -104,7 +104,7 @@ fn a_hundred_thousand_errors_in_generated_code() {
     let start = Instant::now();
     let done = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--no-cache"]).arg(&source).output().unwrap();
     let told = String::from_utf8_lossy(&done.stderr);
-    assert!(start.elapsed() < LIMIT, "{:?}", start.elapsed());
+    assert!(start.elapsed() < LIMIT / 4, "{:?}", start.elapsed());
     assert!(told.contains("100000 errors") && told.len() < 20_000, "{told}");
     std::fs::remove_file(source).unwrap();
 }

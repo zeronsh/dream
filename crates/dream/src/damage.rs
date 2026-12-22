@@ -9,10 +9,28 @@ use std::rc::Rc;
 
 const BODIES_PER_TASK: usize = 128;
 
-#[derive(Clone, Copy)]
-struct Place {
-    span: Span,
-    settled: Span,
+struct Covered<K> {
+    all: Vec<(K, K)>,
+}
+
+impl<K> Default for Covered<K> {
+    fn default() -> Self {
+        Covered { all: vec![] }
+    }
+}
+
+impl<K: Ord + Clone> Covered<K> {
+    fn settle(&mut self) {
+        self.all.sort_unstable();
+        for i in 1..self.all.len() {
+            if self.all[i].1 < self.all[i - 1].1 {
+                self.all[i].1 = self.all[i - 1].1.clone();
+            }
+        }
+    }
+    fn holds(&self, at: &K) -> bool {
+        self.all.partition_point(|e| e.0 <= *at).checked_sub(1).is_some_and(|i| self.all[i].1 >= *at)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -23,7 +41,10 @@ pub enum Stage {
 
 #[derive(Default)]
 pub struct Damage {
-    places: Vec<Place>,
+    written: Covered<u32>,
+    made: Covered<Vec<u32>>,
+    partly_made: Vec<Span>,
+    is_damaged: bool,
     lost: FxHashSet<Span>,
     names: FxHashSet<String>,
     lacks_items: bool,
@@ -145,12 +166,25 @@ pub fn unfinished(p: &Program, first: usize) -> Vec<DefId> {
 
 impl Damage {
     pub fn is_empty(&self) -> bool {
-        self.places.is_empty() && self.names.is_empty()
+        !self.is_damaged && self.names.is_empty()
     }
 
     fn damaged(&mut self, span: Span, sources: &SourceMap) {
-        let settled = if span.is_made() { Span::NONE } else { sources.settled_span(span) };
-        self.places.push(Place { span, settled });
+        self.is_damaged = true;
+        if !span.is_made() {
+            self.damaged_text(sources.settled_span(span));
+            return;
+        }
+        self.made.all.push((sources.path(span.lo), sources.path(span.hi.saturating_sub(1))));
+        if !is_made(span.lo) || !is_made(span.hi) {
+            self.partly_made.push(span);
+        }
+    }
+    fn damaged_text(&mut self, settled: Span) {
+        self.is_damaged = true;
+        if settled.lo < settled.hi {
+            self.written.all.push((settled.lo, settled.hi - 1));
+        }
     }
 
     pub fn add<'d>(&mut self, diags: impl IntoIterator<Item = &'d Diag>, stage: Stage, asts: &[Ast], sources: &SourceMap) {
@@ -174,6 +208,8 @@ impl Damage {
                 self.lose(&asts[i], stage, at, sources);
             }
         }
+        self.written.settle();
+        self.made.settle();
     }
 
     fn reach(&mut self, ast: &Ast, outer: ItemId, at: u32, sources: &SourceMap) {
@@ -200,7 +236,7 @@ impl Damage {
             if !self.lost.insert(place) {
                 return;
             }
-            self.places.push(Place { span: place, settled: place });
+            self.damaged_text(place);
         }
         self.declared(ast, from..to.max(from));
     }
@@ -222,16 +258,13 @@ impl Damage {
     }
 
     fn covers(&self, span: Span, sources: &SourceMap) -> bool {
-        if self.places.is_empty() {
+        if !self.is_damaged {
             return false;
         }
-        let at = if is_made(span.lo) { span.lo } else { sources.settled(span.lo) };
-        self.places.iter().any(|p| match (is_made(p.span.lo) || is_made(p.span.hi), is_made(span.lo)) {
-            (false, false) => p.settled.lo <= at && at < p.settled.hi,
-            (false, true) => false,
-            (true, false) => !(is_made(p.span.lo) && is_made(p.span.hi)) && sources.holds(p.span, span.lo),
-            (true, true) => sources.holds(p.span, span.lo),
-        })
+        if is_made(span.lo) {
+            return !self.made.all.is_empty() && self.made.holds(&sources.path(span.lo));
+        }
+        self.written.holds(&sources.settled(span.lo)) || self.partly_made.iter().any(|p| sources.holds(*p, span.lo))
     }
 
     pub fn leave_out(&mut self, p: &mut Program, first: usize, unfinished: Option<&[DefId]>, sources: &SourceMap) -> Vec<DefId> {

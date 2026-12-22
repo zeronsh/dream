@@ -103,7 +103,7 @@ impl SourceMap {
         };
         alone(s.lo).or_else(end)
     }
-    fn path(&self, mut at: u32) -> Vec<u32> {
+    pub fn path(&self, mut at: u32) -> Vec<u32> {
         let mut path = vec![at];
         while let Some(f) = self.fragment_of(at) {
             at = f.site.lo;
