@@ -13,6 +13,7 @@ impl<'a> Fcx<'a> {
         self.settle();
         self.run_deferred();
         self.forget_dropped();
+        self.settle();
         self.report_open();
         self.zonk_body();
         self.check_given();

@@ -369,6 +369,16 @@ fn rejects_specifications_that_change_things() {
 }
 
 #[test]
+fn rejects_what_only_fails_later() {
+    reject(&[
+        ("trait Conv<R> { fn conv(self) -> R }\nstruct A {}\nimpl Conv<u8> for A { fn conv(self) -> u8 { 1 } }\nimpl Conv<u16> for A { fn conv(self) -> u16 { 2 } }\nfn f(a: A) -> u32 { a.conv() }", &[("E0240", 5, "`Conv<u32>`")]),
+        ("trait Named { fn name() -> str }\nfn show<T: Named>() -> T? { T.name()\n None }\nfn f() { show() }", &[("E0240", 4, "`Named`")]),
+        ("struct A { x: i64 }\nfn less<T: Ord>(a: T, b: T) -> bool { a < b }\nfn f() { let g = less\n g(A { x: 1 }, A { x: 2 }) }", &[("E0240", 3, "`Ord`")]),
+        ("ghost fn g(x: i64) -> bool { x > 1 }\nfn f() -> bool { let h = g\n h(3) }", &[("E0305", 2, "ghost")]),
+    ]);
+}
+
+#[test]
 fn rejects_impls_that_do_not_fit() {
     reject(&[
         ("trait T { fn at(self, xs: [i64], i: usize) -> i64 }\nstruct S {}\nimpl T for S { fn at(self, xs: [i64], i: usize) -> i64\n requires i < xs.len\n { xs[i] } }", &[("E0701", 4, "asks for more")]),

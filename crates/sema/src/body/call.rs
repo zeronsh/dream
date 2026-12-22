@@ -497,17 +497,23 @@ impl<'a> Fcx<'a> {
         self.push(ExprKind::Call { callee: Callee::Fn { def: thunk, args }, args: List::EMPTY, fails: self.no_fails }, ty, span)
     }
 
+    pub fn require_bounds(&mut self, sig: &'a FnSig, inst: &[Ty], span: Span) {
+        for b in &sig.generics.bounds {
+            let ty = b.ty.subst(inst);
+            let t = TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, inst) };
+            let ty = self.normalize(ty);
+            self.require(ty, t, span);
+        }
+    }
+    pub fn check_ghost(&mut self, def: DefId, sig: &FnSig, span: Span) {
+        if !self.spec && sig.flavor == FnFlavor::Ghost {
+            self.diags.push(Diag::error("E0305", span, format!("`{}` is a ghost function: it can only be used in contracts, `assert` and `law`", self.cx.name(def))));
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn finish_call(&mut self, def: DefId, trait_: bool, sig: &'a FnSig, inst: Vec<Ty>, ids: &[ExprId], hidden: Vec<Ty>, span: Span, name_span: Span) -> ExprId {
-        for b in &sig.generics.bounds {
-            let ty = b.ty.subst(&inst);
-            let t = TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, &inst) };
-            if trait_ && ty == inst[0] && self.cx.p.defs[def].parent == t.def {
-                continue;
-            }
-            let ty = self.normalize(ty);
-            self.require(ty, t, name_span);
-        }
+        self.require_bounds(sig, &inst, name_span);
         if self.spec && sig.flavor == FnFlavor::Comptime {
             self.diags.push(Diag::error("E0305", name_span, "compile-time functions cannot be used in contracts"));
         }
@@ -519,9 +525,7 @@ impl<'a> Fcx<'a> {
             let s = s.subst(&inst);
             self.use_service(s, name_span, Some(def));
         }
-        if !self.spec && sig.flavor == FnFlavor::Ghost {
-            self.diags.push(Diag::error("E0305", name_span, format!("`{}` is a ghost function: it can only be used in contracts, `assert` and `law`", self.cx.name(def))));
-        }
+        self.check_ghost(def, sig, name_span);
         if let Some(t) = hidden.first()
             && (sig.keeps || sig.callbacks != Callbacks::InTurn)
         {
