@@ -384,7 +384,8 @@ impl Grow {
                 let (pat, full) = make(g);
                 let guard = if g.d.chance(12) { Some(g.calmly(|g| g.condition(1))) } else { None };
                 let full = full && guard.is_none();
-                arms.push(Arm { pat, guard, body: body(g) });
+                let body = body(g);
+                arms.push(Arm { pat, guard, body: g.outliving_the_arm(body) });
                 full
             })
         };
@@ -418,10 +419,23 @@ impl Grow {
         if open {
             self.scoped(|g| {
                 let pat = if g.d.chance(70) { Pat::Wild } else { Pat::Bind(g.declare(subject, Bind::View, origins.to_vec())) };
-                arms.push(Arm { pat, guard: None, body: body(g) });
+                let body = body(g);
+                arms.push(Arm { pat, guard: None, body: g.outliving_the_arm(body) });
             });
         }
         arms
+    }
+
+    fn outliving_the_arm(&mut self, mut body: Block) -> Block {
+        let block = self.f.block;
+        let ends = |g: &Self, l: usize| g.f.locals.get(l).is_some_and(|l| l.block >= block && l.origins.is_empty() && !g.p.views(&l.ty));
+        if let Some(tail) = &mut body.tail
+            && self.p.views(&tail.ty)
+            && self.origins(tail).into_iter().any(|l| ends(self, l))
+        {
+            **tail = self.simplest(&tail.ty.clone(), false);
+        }
+        body
     }
 
     fn variant_pattern(&mut self, ty: &Ty, n: usize, origins: &[usize]) -> (Pat, bool) {
@@ -699,6 +713,7 @@ impl Grow {
 
     fn values(&mut self, params: &[(Mode, Ty)], places: Vec<Option<Expr>>, method: bool, d: usize) -> Vec<Arg> {
         let mut args = vec![];
+        let mut held = vec![];
         for (i, ((mode, ty), place)) in params.iter().zip(places).enumerate() {
             args.push(match (mode, ty) {
                 (Mode::Mut, _) => Arg::Mut(place.expect("a place was chosen")),
@@ -711,7 +726,13 @@ impl Grow {
                 (_, t) if method && i == 0 => Arg::Read(self.read(t, false, d)),
                 (_, t) => Arg::Read(self.read_or_text(t, d)),
             });
+            if let Some(a @ Arg::Lambda(_)) = args.last() {
+                let kept: Vec<usize> = self.origins_of(&Uses::of_arg(a)).into_iter().filter(|l| *l < self.f.locals.len()).collect();
+                kept.iter().for_each(|l| self.f.locals[*l].frozen += 1);
+                held.extend(kept);
+            }
         }
+        held.into_iter().for_each(|l| self.f.locals[l].frozen -= 1);
         args
     }
 
@@ -914,12 +935,22 @@ impl Grow {
 
     pub fn pieces(&mut self, d: usize) -> Vec<Piece> {
         let mut all = vec![];
+        let mut held = vec![];
         for _ in 0..self.d.between(1, 3) {
             if self.d.chance(60) {
                 all.push(Piece::Lit(self.text()));
             }
-            all.push(self.piece(d));
+            let p = self.piece(d);
+            if let Piece::Show(e, _) = &p
+                && self.p.views(&e.ty)
+            {
+                let kept: Vec<usize> = self.origins(e).into_iter().filter(|l| *l < self.f.locals.len()).collect();
+                kept.iter().for_each(|l| self.f.locals[*l].frozen += 1);
+                held.extend(kept);
+            }
+            all.push(p);
         }
+        held.into_iter().for_each(|l| self.f.locals[l].frozen -= 1);
         let mut shown: Vec<Expr> = all.iter().filter_map(|p| if let Piece::Show(e, _) = p { Some(e.clone()) } else { None }).collect();
         self.in_order(&mut shown, false);
         let mut shown = shown.into_iter();

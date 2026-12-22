@@ -2,6 +2,7 @@ use super::Grow;
 use super::expr::{node, read, std};
 use super::scope::Bind;
 use crate::model::tree::*;
+use crate::model::walk::{self, Visit};
 use std::rc::Rc;
 
 struct Lanes {
@@ -152,6 +153,8 @@ impl Grow {
             }
             7 => {
                 let narrow = self.int_ty();
+                let mut a = a;
+                walk::expr(&mut a, &mut Suffixed);
                 let inner = node(&narrow, Kind::Cast(Box::new(a)));
                 if narrow == *ty { inner } else { node(ty, Kind::Cast(Box::new(inner))) }
             }
@@ -252,5 +255,14 @@ fn annotated_first(e: Expr) -> Expr {
     match e.kind {
         Kind::Int(x, _) => Expr { kind: Kind::Int(x, true), ty: e.ty },
         _ => e,
+    }
+}
+
+struct Suffixed;
+impl Visit for Suffixed {
+    fn expr(&mut self, e: &mut Expr) {
+        if let Kind::Int(_, suffix) = &mut e.kind {
+            *suffix = true;
+        }
     }
 }

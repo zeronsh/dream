@@ -254,6 +254,11 @@ impl Uses {
         expr(&mut e.clone(), &mut t);
         t.0
     }
+    pub fn chain_has_temporaries(c: &Chain) -> bool {
+        let mut t = Temporary(false);
+        chain(&mut c.clone(), &mut t);
+        t.0
+    }
     pub fn takes(&self, l: usize) -> bool {
         self.changed.contains(&l) || self.moved.contains(&l)
     }

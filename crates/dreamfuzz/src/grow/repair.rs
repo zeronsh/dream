@@ -99,7 +99,7 @@ impl Visit for Repair<'_> {
                 let old = std::mem::replace(e, new);
                 if !settled {
                     let new = std::mem::replace(e, node(&ty, Kind::Unit));
-                    e.kind = Kind::If(Box::new(node(&Ty::Bool, Kind::Bool(true))), only(new), Some(only(old)));
+                    e.kind = Kind::If(Box::new(node(&Ty::Bool, Kind::Bool(false))), only(old), Some(only(new)));
                 }
             } else {
                 self.stuck = true;

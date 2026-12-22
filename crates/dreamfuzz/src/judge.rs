@@ -144,6 +144,9 @@ impl Trial<'_> {
             return Ok(if self.expected.is_some() { Verdict::Failed(failure("debug", "takes too long".into())) } else { Verdict::Endless });
         }
         let facts = checked.run_native(&tested, Engine::Fast, baseline, false, PROCESSOR_TIME_TO_COMPARE);
+        if self.expected.is_none() && facts.end == End::TooLong {
+            return Ok(Verdict::Endless);
+        }
         if let Some(d) = debug.difference(&facts) {
             return Ok(differs(format!("facts {}", d.what), d.detail));
         }

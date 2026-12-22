@@ -212,7 +212,7 @@ impl Grow {
             _ => None,
         };
         let mut value = self.own(&ty, true, d);
-        let callers = !self.f.locals.get(p.root).is_some_and(|l| l.owned) && !self.f.bounds.is_empty() && !self.p.copies(&ty);
+        let callers = !self.f.locals.get(p.root).is_some_and(|l| l.owned) && !self.f.bounds.is_empty() && (!self.p.copies(&ty) || self.mentions_param(&ty) && has_chains(&value));
         if callers || self.p.views(&ty) && (!self.origins(&value).is_empty() || Uses::has_temporaries(&value)) {
             value = self.simplest(&ty, true);
         }
@@ -490,7 +490,7 @@ impl Grow {
                     Some(g.looped(|g, label| {
                         g.scoped(|g| {
                             let pat = g.pattern(&flow.item, &flow.origins, false, 1).0;
-                            let over = if g.d.chance(30) { Over::Stepped(flow.chain) } else { Over::Chain(flow.chain) };
+                            let over = if g.d.chance(30) && !Uses::chain_has_temporaries(&flow.chain) { Over::Stepped(flow.chain) } else { Over::Chain(flow.chain) };
                             Stmt::For { pat, over, body: g.then(n, d - 1), label }
                         })
                     }))
