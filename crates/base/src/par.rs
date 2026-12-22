@@ -322,10 +322,11 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
             std::thread::current().id()
         };
-        let mut ids: Vec<String> = par_map(200, 1, slow).iter().map(|i| format!("{i:?}")).collect();
-        ids.sort();
-        ids.dedup();
-        assert!(threads() == 1 || ids.len() > 1);
+        let shared = || {
+            let ids = par_map(20, 1, slow);
+            ids.iter().any(|i| *i != ids[0])
+        };
+        assert!(threads() == 1 || (0..500).any(|_| shared()), "other tests may hold the pool, but not all the time");
     }
 
     #[test]

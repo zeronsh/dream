@@ -19,11 +19,8 @@ fn intermediate(compiler: &Path, program: &Path, output: &Path, options: &[&str]
 #[test]
 fn programs_are_the_same_when_std_is_checked_along_with_them() {
     let dir = scratch("same");
-    for name in ["tests/run/services", "tests/run/collections", "examples/json_report", "examples/wordfreq", "tests/run/copies", "tests/run/hello"] {
+    for name in ["tests/run/services", "tests/run/derives", "tests/run/regex", "examples/get", "examples/lexer", "tests/run/hello"] {
         let program = repository().join(name).with_extension("dream");
-        if !program.exists() {
-            continue;
-        }
         let compiler = Path::new(env!("CARGO_BIN_EXE_dream"));
         let [prepared, afresh] = [&["-O"][..], &["-O", "--all"]].map(|options| intermediate(compiler, &program, &dir.join("program"), options));
         assert!(prepared.status.success(), "{name}: {}", String::from_utf8_lossy(&prepared.stderr));
