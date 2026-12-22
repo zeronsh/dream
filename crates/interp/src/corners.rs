@@ -7,7 +7,7 @@ use std::fmt::Write;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 22] = [
+pub const KINDS: [(&str, fn(&mut Text)); 23] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -30,6 +30,7 @@ pub const KINDS: [(&str, fn(&mut Text)); 22] = [
     ("called", called),
     ("grown", grown),
     ("narrow", narrow),
+    ("arms", arms),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -1348,7 +1349,7 @@ fn narrow(t: &mut Text) {
         let (x, y) = (near[t.r.below(near.len())].clone(), pool[t.r.below(pool.len())].clone());
         let constant = t.r.pick(&[1, 2, 3, 5, 7, 10, 16, 100, 127, 255, 256, 1000, 32767, 65535]);
         let y = if t.r.chance(25) { t.int(ty, constant) } else { y };
-        let next = match t.r.below(12) {
+        let next = match t.r.below(14) {
             0..=3 => {
                 let op = t.r.pick(&["add", "sub", "mul", "mul", "and", "or", "xor"]);
                 t.v(format_args!("{op} {x}, {y}"))
@@ -1371,6 +1372,15 @@ fn narrow(t: &mut Text) {
             9 | 10 => {
                 let op = t.r.pick(&["abs", "abs", "neg", "not"]);
                 t.v(format_args!("{op} {x}"))
+            }
+            11 | 12 => {
+                let (scale, by) = (t.r.pick(&[31, 200, 1000, 4000]), t.r.pick(&[3, 4, 7, 8, 12]));
+                let (scale, by) = (t.int(ty, scale), t.int(ty, by));
+                let x = t.v(format_args!("mul {x}, {scale}"));
+                let op = t.r.pick(&["lshr", "ashr"]);
+                let x = t.v(format_args!("{op} {x}, {by}"));
+                let op = t.r.pick(&["smin", "smax", "umin", "umax"]);
+                t.v(format_args!("{op} {x}, {y}"))
             }
             _ => {
                 let cc = t.r.pick(&["ult", "slt", "eq", "sgt", "ugt"]);
@@ -1404,5 +1414,76 @@ fn narrow(t: &mut Text) {
     let k = t.hidden(k, 70);
     let [b, dst] = [256, 512].map(|at| t.v(format_args!("addr v0 + {at}")));
     let r = t.v(format_args!("call @f({dst}, v0, {b}, {n}, {k})"));
+    t.end(&r);
+}
+
+fn arms(t: &mut Text) {
+    let how = t.callee();
+    t.func("f", &[("ptr", String::new()), ("ptr", String::new()), ("i64", String::new())], "i64", how, "");
+    let (zero, one) = (t.i64(0), t.i64(1));
+    let [top, latch, out] = t.labels();
+    t.line(format_args!("jump {top}({zero}, {zero})"));
+    let [i, sum] = t.names();
+    t.open_with(&top, &[(&i, "i64"), (&sum, "i64")]);
+    let mut pool = vec![i.clone(), sum.clone()];
+    for _ in 0..t.r.range(2, 7) {
+        let x = pool[t.r.below(pool.len())].clone();
+        let at = 8 * t.r.below(3);
+        let p = t.r.pick(&["v0", "v1"]);
+        match t.r.below(6) {
+            0 | 1 => pool.push(t.v(format_args!("load.i64 {p} + {at} align 8"))),
+            2 => t.line(format_args!("store {x}, {p} + {at} align 8")),
+            3 => {
+                let k = t.r.range(1, 9) as i64;
+                let k = t.i64(k);
+                let op = t.r.pick(&["and", "add", "mul", "lshr", "shl"]);
+                pool.push(t.v(format_args!("{op} {x}, {k}")));
+            }
+            4 => {
+                let y = pool[t.r.below(pool.len())].clone();
+                pool.push(t.v(format_args!("xor {x}, {y}")));
+            }
+            _ => {
+                let q = t.v(format_args!("addr v1 + {i} * 8"));
+                pool.push(t.v(format_args!("load.i64 {q} + 0 align 8")));
+            }
+        }
+    }
+    let cases = t.r.range(3, 8);
+    let mask = t.i64(7);
+    let chosen = pool[t.r.below(pool.len())].clone();
+    let chosen = t.v(format_args!("and {chosen}, {mask}"));
+    let blocks: Vec<String> = (0..cases).map(|_| t.labels::<1>()[0].clone()).collect();
+    let other = if t.r.chance(50) { format!("{latch}({sum})") } else { blocks[0].clone() };
+    let list: Vec<String> = blocks.iter().enumerate().map(|(k, b)| format!("{k}: {b}")).collect();
+    t.line(format_args!("switch {chosen} [{}, else {other}]", list.join(", ")));
+    for b in &blocks {
+        t.open(b);
+        let mut found = sum.clone();
+        for _ in 0..t.r.below(3) {
+            let x = pool[t.r.below(pool.len())].clone();
+            if t.r.chance(25) {
+                let (p, at) = (t.r.pick(&["v0", "v1"]), 8 * t.r.below(3));
+                t.line(format_args!("store {x}, {p} + {at} align 8"));
+            }
+            let op = t.r.pick(&["add", "xor", "sub"]);
+            found = t.v(format_args!("{op} {found}, {x}"));
+        }
+        t.line(format_args!("jump {latch}({found})"));
+    }
+    let [all] = t.names();
+    t.open_with(&latch, &[(&all, "i64")]);
+    let next = t.add(&i, &one);
+    let c = t.v(format_args!("cmp.ult {next}, v2"));
+    t.line(format_args!("br {c}, {top}({next}, {all}), {out}"));
+    t.open(&out);
+    t.end(&all);
+    t.main("");
+    let n = t.r.range(1, 30) as i64;
+    let n = t.i64(n);
+    let n = t.hidden(n, 50);
+    let far = t.r.pick(&[0, 8, 256]);
+    let p = t.v(format_args!("addr v0 + {far}"));
+    let r = t.v(format_args!("call @f(v0, {p}, {n})"));
     t.end(&r);
 }
