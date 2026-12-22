@@ -735,3 +735,25 @@ b2:
 b3:
   ret
 }
+
+func @descending_store_far_from_zero(v0: ptr nonnull, v1: ptr nonnull, v2: i64) export {
+b0:
+  v3 = iconst.i32 0
+  v4 = iconst.i32 1
+  v5 = iconst.i64 2
+  jump b1(v3)
+b1(v6: i32):
+  v7 = zext.i64 v6
+  v8 = mul v7, v5
+  v9 = addr v0 + v8 * 4 + 0
+  v10 = load.i32 v9 + 0 align 4
+  v11 = sub v2, v7
+  v12 = addr v0 + v11 * 4 + 0
+  store v10, v12 + 4 align 4
+  v13 = ck.sadd v6, v4
+  v14 = zext.i64 v13
+  v15 = cmp.ult v14, v2
+  br v15, b1(v13), b2
+b2:
+  ret
+}

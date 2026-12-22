@@ -179,18 +179,20 @@ pub struct Scev<'a> {
     pending: u32,
     entry: FxHashMap<LoopId, Rc<Vec<Fact>>>,
     exact: FxHashMap<(Value, bool), bool>,
+    ranges: FxHashMap<(Value, bool), Range>,
     only: Option<LoopId>,
 }
 
 impl<'a> Scev<'a> {
     pub fn new(f: &'a Function, n: &'a Nest) -> Scev<'a> {
-        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, entry: FxHashMap::default(), exact: FxHashMap::default(), only: None }
+        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, entry: FxHashMap::default(), exact: FxHashMap::default(), ranges: FxHashMap::default(), only: None }
     }
     pub fn focus(&mut self, l: LoopId) {
         self.memo.clear();
         self.log.clear();
         self.entry.clear();
         self.exact.clear();
+        self.ranges.clear();
         self.only = Some(l);
     }
     fn recurs(&self, l: LoopId) -> bool {
@@ -352,13 +354,20 @@ impl<'a> Scev<'a> {
             return (-hi, -lo);
         }
         let all = full(ty, signed);
+        if let Some(r) = self.ranges.get(&(v, signed)) {
+            return *r;
+        }
         if self.depth > 24 {
             return all;
         }
         self.depth += 1;
         let r = self.range_inner(v, signed, ty).unwrap_or(all);
         self.depth -= 1;
-        (r.0.max(all.0), r.1.min(all.1))
+        let r = (r.0.max(all.0), r.1.min(all.1));
+        if self.pending == 0 {
+            self.ranges.insert((v, signed), r);
+        }
+        r
     }
     fn range_inner(&mut self, v: Value, signed: bool, ty: Type) -> Option<Range> {
         let all = full(ty, signed);
@@ -371,11 +380,7 @@ impl<'a> Scev<'a> {
                     return None;
                 }
                 let start = edge_args(self.f, s.pre, b)[k as usize];
-                let (rest, d) = self.poly(v).split_iter(l)?;
-                let d = d.as_const()?;
-                if !self.n.invariant(l, &rest) {
-                    return None;
-                }
+                let d = self.step(v, l)?;
                 let r = self.range(start, signed);
                 let mut out = if d >= 0 { (r.0, all.1) } else { (all.0, r.1) };
                 if let Some((cc, on_next, n)) = self.latch_bound(l, v)
@@ -410,6 +415,37 @@ impl<'a> Scev<'a> {
                 Inst::Bin(BinOp::And, a, b) => {
                     let (x, y) = (self.range(a, false), self.range(b, false));
                     nonneg(x.1.min(y.1))
+                }
+                Inst::Bin(BinOp::Or | BinOp::Xor, a, b) => {
+                    let (x, y) = (self.range(a, signed), self.range(b, signed));
+                    let top = x.1.max(y.1);
+                    (x.0 >= 0 && y.0 >= 0).then(|| (0, (1i128 << (128 - top.leading_zeros())) - 1))
+                }
+                Inst::Select(_, a, b) => {
+                    let (x, y) = (self.range(a, signed), self.range(b, signed));
+                    Some((x.0.min(y.0), x.1.max(y.1)))
+                }
+                Inst::Bin(BinOp::Mul, a, b) | Inst::Ck(CkOp::SMul | CkOp::UMul, a, b) => {
+                    let (x, y) = (self.range(a, signed), self.range(b, signed));
+                    let ck = matches!(self.f.insts[i].op, Inst::Ck(o, ..) if signed == (o == CkOp::SMul));
+                    let all_products = [x.0.checked_mul(y.0)?, x.0.checked_mul(y.1)?, x.1.checked_mul(y.0)?, x.1.checked_mul(y.1)?];
+                    let r = (*all_products.iter().min().unwrap(), *all_products.iter().max().unwrap());
+                    (ck || r.0 >= all.0 && r.1 <= all.1).then_some(r)
+                }
+                Inst::Bin(BinOp::Shl, a, b) => {
+                    let k = self.f.as_iconst(b)? & (ty.scalar_bits() as i64 - 1);
+                    let x = self.range(a, signed);
+                    let r = (x.0.checked_mul(1 << k)?, x.1.checked_mul(1 << k)?);
+                    (r.0 >= all.0 && r.1 <= all.1).then_some(r)
+                }
+                Inst::Bin(BinOp::AShr, a, b) if signed => {
+                    let k = self.f.as_iconst(b)? & (ty.scalar_bits() as i64 - 1);
+                    let x = self.range(a, true);
+                    Some((x.0 >> k, x.1 >> k))
+                }
+                Inst::Bin(BinOp::UMax, a, b) if !signed => {
+                    let (x, y) = (self.range(a, false), self.range(b, false));
+                    Some((x.0.max(y.0), x.1.max(y.1)))
                 }
                 Inst::Bin(BinOp::LShr, a, b) => {
                     let k = self.f.as_iconst(b)? & (ty.scalar_bits() as i64 - 1);
@@ -469,6 +505,17 @@ impl<'a> Scev<'a> {
         }
         None
     }
+    fn step(&mut self, p: Value, l: LoopId) -> Option<i64> {
+        let Def::Param(b, k) = self.f.values[p].def else { return None };
+        let next = edge_args(self.f, self.n.shape[l].as_ref()?.latch, b)[k as usize];
+        match self.f.def_inst(next) {
+            Some(Inst::Bin(BinOp::Add, a, c) | Inst::Ck(CkOp::SAdd | CkOp::UAdd, a, c)) if a == p && self.f.as_iconst(c).is_some() => return self.f.as_iconst(c),
+            Some(Inst::Bin(BinOp::Sub, a, c) | Inst::Ck(CkOp::SSub | CkOp::USub, a, c)) if a == p && self.f.as_iconst(c).is_some() => return self.f.as_iconst(c).map(i64::wrapping_neg),
+            _ => {}
+        }
+        let (rest, d) = self.poly(p).split_iter(l)?;
+        d.as_const().filter(|_| self.n.invariant(l, &rest))
+    }
     pub fn is_exact(&mut self, p: Value, signed: bool) -> bool {
         if let Some(&r) = self.exact.get(&(p, signed)) {
             return r;
@@ -487,11 +534,7 @@ impl<'a> Scev<'a> {
         let l = self.n.loops.of[b];
         let s = self.n.shape[l].clone()?;
         let ty = self.f.ty(p);
-        let (rest, d) = self.poly(p).split_iter(l)?;
-        let d = d.as_const()? as i128;
-        if !self.n.invariant(l, &rest) {
-            return None;
-        }
+        let d = self.step(p, l)? as i128;
         if d == 0 {
             return Some(true);
         }

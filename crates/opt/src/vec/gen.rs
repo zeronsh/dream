@@ -2,7 +2,7 @@ use super::plan::*;
 use crate::loops::edit::*;
 use crate::loops::poly::Poly;
 use crate::loops::scev::*;
-use dream_base::{FxHashMap, List, Span};
+use dream_base::{FxHashMap, FxHashSet, List, Span};
 use dream_ir::*;
 
 type Parts = Vec<Value>;
@@ -270,6 +270,10 @@ impl Gen<'_> {
         if from > to {
             let mut out = vec![];
             for p in parts {
+                if let Some(pieces) = self.narrow_loads(p, to) {
+                    out.extend(pieces);
+                    continue;
+                }
                 for k in 0..from / to {
                     let mask: Vec<u8> = (0..to).map(|j| (k * to + j) as u8).collect();
                     out.push(self.emit(|e| e.shuffle(p, p, mask)));
@@ -285,6 +289,35 @@ impl Gen<'_> {
             l *= 2;
         }
         cur
+    }
+    fn narrow_loads(&mut self, v: Value, to: u32) -> Option<Parts> {
+        let Def::Inst(i, 0) = self.f.values[v].def else { return None };
+        let Inst::Load(ty, p, off, mem) = self.f.insts[i].op else { return None };
+        let at = self.body.iter().rposition(|x| *x == i).filter(|_| !self.in_pre)?;
+        let piece = ty.scalar().vec(to);
+        let insts: Vec<InstId> = (0..ty.lanes() / to).map(|k| self.f.make_inst(Inst::Load(piece, p, off + (k * piece.bytes()) as i32, mem), &[piece], self.span)).collect();
+        self.body.splice(at..at, insts.iter().copied());
+        Some(insts.into_iter().map(|i| self.f.insts[i].first).collect())
+    }
+    fn sink_steps(&mut self, blocks: &[Block]) -> Vec<InstId> {
+        let steps: Vec<Value> = self.phis.iter().map(|x| x.next).filter(|v| !self.f.ty(*v).is_vector()).collect();
+        let mut used: FxHashSet<Value> = FxHashSet::default();
+        let list: Vec<InstId> = blocks.iter().flat_map(|b| self.f.blocks[*b].insts.clone()).chain(self.body.iter().copied()).collect();
+        for i in &list {
+            self.f.operands(&self.f.insts[*i].op, |v| {
+                used.insert(v);
+            });
+        }
+        let late: FxHashSet<InstId> = list.into_iter().filter(|i| steps.contains(&self.f.insts[*i].first) && !used.contains(&self.f.insts[*i].first)).collect();
+        let (mut out, rest): (Vec<InstId>, Vec<InstId>) = std::mem::take(&mut self.body).into_iter().partition(|i| late.contains(i));
+        self.body = rest;
+        for b in blocks {
+            let insts = std::mem::take(&mut self.f.blocks[*b].insts);
+            let (moved, kept): (Vec<InstId>, Vec<InstId>) = insts.into_iter().partition(|i| late.contains(i));
+            self.f.blocks[*b].insts = kept;
+            out.splice(0..0, moved);
+        }
+        out
     }
     fn resize_int(&mut self, parts: Parts, to: Type, signed: bool) -> Parts {
         let from = self.f.ty(parts[0]);
@@ -1065,8 +1098,8 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan) -> Done {
         };
         let (alo, ahi) = ends(a);
         let (blo, bhi) = ends(b);
-        let x = e.cmp(Cc::Ule, ahi, blo);
-        let y = e.cmp(Cc::Ule, bhi, alo);
+        let x = e.cmp(Cc::Sle, ahi, blo);
+        let y = e.cmp(Cc::Sle, bhi, alo);
         let c = e.ins(Inst::Bin(BinOp::Or, x, y));
         ok = e.and(ok, c);
     }
@@ -1236,6 +1269,9 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan) -> Done {
             (next, whole)
         }
     };
+    let earlier: Vec<Block> = (latch != vhead).then_some(vhead).into_iter().collect();
+    let counters = g.sink_steps(&earlier);
+    g.body.extend(counters);
     let more = g.emit(|e| e.ins(Inst::Cmp(Cc::Ne, next, end)));
     let nexts: Vec<Value> = g.phis.iter().map(|x| x.next).collect();
     let inits: Vec<Value> = g.phis.iter().map(|x| x.init).collect();
