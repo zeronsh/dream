@@ -926,16 +926,16 @@ fn stdin_has_text() -> bool
 }
 
 fn search_input(plan: Plan, mut runner: Runner)
-    needs Alloc, Fs, Err, Clock, Out
+    needs Alloc, In, Err, Clock, Out
 {
-    let file = Fs.open("/dev/stdin") catch {
-        e => {
-            complain(plan, mut runner, "-".bytes(), "{e}")
-            return
-        }
-    }
-    defer Fs.close(move file)
-    runner.worker.search_file(plan.job, "<stdin>".bytes(), file, plan.explicit, 8192) catch {
+    runner.worker.search_with(
+        plan.job,
+        "<stdin>".bytes(),
+        plan.explicit,
+        8192,
+        || false,
+        |mut into| In.read(mut into)?
+    ) catch {
         e => complain(plan, mut runner, "-".bytes(), "{e}")
     }
 }

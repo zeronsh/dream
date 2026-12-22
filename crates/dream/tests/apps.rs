@@ -231,6 +231,12 @@ fn dgrep_shares_a_large_file_among_threads() {
     let place = scratch();
     let dgrep = place.join("dgrep-shares");
     dream(&["build", "--release", "apps/dgrep/main.dream", "-o", dgrep.to_str().unwrap()]);
+    let begun = place.join("begun.txt");
+    std::fs::write(&begun, "needle 1\nneedle 2\n").unwrap();
+    let mut input = std::fs::File::open(&begun).unwrap();
+    std::io::Seek::seek(&mut input, std::io::SeekFrom::Start(9)).unwrap();
+    let rest = Command::new(&dgrep).args(["-b", "needle"]).stdin(input).output().unwrap();
+    assert_eq!(rest.stdout, b"0:needle 2\n");
     let mut text = Vec::new();
     for i in 0..400_000u32 {
         text.extend_from_slice(match i.wrapping_mul(2_654_435_761) >> 26 {
