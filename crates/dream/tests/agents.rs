@@ -127,7 +127,7 @@ fn queries_answer_where_who_and_why() {
     assert_eq!(of(&["query", "main.dream:19:9"]), "local s: Shape\n  defined at main.dream:19:9\n  uses:\n    main.dream:20:17 Out.println(s.label())\n    main.dream:21:26 Out.println(\"{middle(s.name)?}\")\n");
 }
 
-const AROUND: &str = "enum Bad { Bad }\n\nfn read(text: str) -> i64 fails Bad { fail Bad }\n\nfn around(args: [str], x: i64, f: f64, text: str, o: Option<i64>, mut xs: Vec<i64>, mut m: Map<String, i64>, mut s: String)\n    needs Alloc, In, Out, Proc\n    fails IoError, Bad\n{\n    HERE\n}\n\nfn main() needs Out { Out.print(\"\") }\n";
+const AROUND: &str = "enum Bad { Bad }\n\nstruct Owned { x: String }\n\nfn read(text: str) -> i64 fails Bad { fail Bad }\n\nfn around(args: [str], x: i64, f: f64, text: str, o: Option<i64>, mut xs: Vec<i64>, mut m: Map<String, i64>, mut s: String)\n    needs Alloc, In, Out, Proc\n    fails IoError, Bad\n{\n    HERE\n}\n\nfn main() needs Out { Out.print(\"\") }\n";
 
 fn judged(name: &str, programs: Vec<(String, bool)>) {
     let dir = fresh(name);
@@ -179,6 +179,9 @@ const GUESSES: &[(&str, &str)] = &[
     ("s += \"a\"", "s.push_str(\"a\")"),
     ("Out.println(x)", "Out.println(\"{x}\")"),
     ("let y: Map<str, i64> = {}", "let y: Map<str, i64> = Map.new()"),
+    ("let x = \"name\"; let o = Owned { x }", "let x = \"name\"; let o = Owned { x: x.to_string() }"),
+    ("var y = [2.0, f]; y.sort_by(|a, b| a.partial_cmp(b).unwrap())", "var y = [2.0, f]; y.sort_by(|a, b| a.cmp(b))"),
+    ("let y = xs.len as i64 else { 4 }", "let y = xs.len as i64"),
 ];
 
 #[test]

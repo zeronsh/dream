@@ -1,0 +1,17 @@
+use std.io.OsOut
+
+fn stop(message: str) -> never
+    needs Err, Proc
+{
+    Err.println(message)
+    Proc.exit(3)
+}
+
+fn main()
+    needs Out, Err, Proc
+{
+    Out.println("outer")
+    provide Out = OsOut {}
+    Out.println("inner")
+    stop("stopped")
+}

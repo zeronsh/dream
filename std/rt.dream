@@ -67,6 +67,16 @@ fn write_pending(base: usize) {
     pending.add(1).store(0)
 }
 
+@internal
+@cold
+@noinline
+pub fn write_and_exit(code: i32) -> never {
+    let word = thread_ptr().add(PENDING_WORD)
+    write_pending(word.load())
+    word.store(1)
+    exit(code)
+}
+
 @cold
 @noinline
 @lang("rt.report")

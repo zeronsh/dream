@@ -247,7 +247,7 @@ impl<'a> Fcx<'a> {
         self.cx.inherent.keys().filter(|k| heads.contains(&k.0)).for_each(|k| best.offer(k.1));
         let of_iterators = !on_type && head_key(t).is_some_and(|_| self.cx.inherent.keys().any(|k| heads.contains(&k.0) && k.1.as_str() == "iter")) && self.cx.p.traits.get(&self.cx.lang.iter).is_some_and(|i| i.methods.iter().any(|m| m.0 == name.sym));
         let has = |n: &str| n == "len" || self.cx.inherent.keys().any(|k| heads.contains(&k.0) && k.1.as_str() == n);
-        let word = vocabulary::member(&self.show(t), name.sym.as_str(), on_type).filter(|w| w.1.is_none_or(has));
+        let word = vocabulary::member(&self.show(t), name.sym.as_str(), on_type).filter(|w| w.1.is_none_or(|n| has(n) || self.find_static(t, Symbol::intern(n)).is_some()));
         let what = if on_type { "nothing called" } else { "no field or method" };
         let mut d = Diag::error("E0112", name.span, format!("`{}` has {what} `{}`", self.show(t), name.sym));
         if let TyKind::Param(_, p) = t.kind()
@@ -261,7 +261,13 @@ impl<'a> Fcx<'a> {
             d = if word.is_some() { d } else { d.note(format!("this may be `None`: get the `{}` with `?`, `else {{ .. }}` or `match`", self.show(args[0]))) };
         }
         self.diags.push(match word {
-            Some(w) => foreign_word(d, w),
+            Some(w) => {
+                let d = foreign_word(d, w);
+                match self.unwrapped_after(name.span).filter(|_| w.1 == Some("cmp")) {
+                    Some(rest) => d.replace(rest, ""),
+                    None => d,
+                }
+            }
             None if of_iterators => {
                 let has_args = given.is_some();
                 let d = d.note(format!("`{}` belongs to iterators, so start with `.iter()`; `.collect()` makes a `Vec` of the result", name.sym));
@@ -279,6 +285,16 @@ impl<'a> Fcx<'a> {
                 None => d,
             },
         });
+    }
+    fn unwrapped_after(&self, name: Span) -> Option<Span> {
+        let whole = self.cx.sm.text(Span::new(name.lo, self.ast.items.iter().map(|i| i.span).find(|s| s.lo <= name.lo && name.hi <= s.hi)?.hi));
+        let mut open = 0;
+        let end = whole.char_indices().find(|(_, c)| {
+            open += (*c == '(') as i32 - (*c == ')') as i32;
+            *c == ')' && open == 0
+        })?.0 as u32 + 1;
+        let unwrap = ".unwrap()";
+        whole[end as usize..].starts_with(unwrap).then(|| Span::new(name.lo + end, name.lo + end + unwrap.len() as u32))
     }
     fn accepts(&self, heads: &[u64], name: Symbol, given: usize) -> bool {
         let methods = self.cx.inherent.iter().filter(|(k, _)| k.1 == name && heads.contains(&k.0)).flat_map(|(_, list)| list);

@@ -3,7 +3,7 @@ use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, slice_from_raw, slice_ptr,
 use std.map.Map
 use std.option.Option
 use std.path.parent
-use std.rt.{c_str, env_block, exit, map_memory, unmap_memory}
+use std.rt.{c_str, env_block, exit, map_memory, unmap_memory, write_and_exit}
 use std.str.is_utf8
 use std.string.String
 use std.time.{Duration, Instant, Time}
@@ -1041,7 +1041,7 @@ impl Proc for OsProc {
         syscall(SYS_GETPID, 0, 0, 0, 0, 0, 0) as u32
     }
     fn exit(self, code: i32) -> never {
-        exit(code)
+        write_and_exit(code)
     }
     fn folder(self) -> String
         needs Alloc

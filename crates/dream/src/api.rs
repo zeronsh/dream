@@ -204,6 +204,13 @@ impl<'a> Api<'a> {
                 }
             }
         }
+        for name in PRIMITIVES.iter().filter(|n| **n != "f32") {
+            let here: Vec<DefId> = self.primitive_methods(name).into_iter().filter(|m| self.module_of(*m) == module).collect();
+            if !here.is_empty() {
+                out += &format!("  methods of {}:\n", if *name == "f64" { "f64 and f32" } else { name });
+                self.method_lines(&here, &mut out);
+            }
+        }
         out + "  `dream api NAME` shows the signatures of a type\n"
     }
 
@@ -347,6 +354,10 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     let mut closest = Closest::new(last);
     api.all().iter().for_each(|d| closest.offer(api.ix.program.defs[*d].name));
     let near = api.search(&[last.to_string()]);
+    let owner = name.strip_suffix(last).map_or("", |o| o.trim_end_matches('.'));
+    if let Some(advice) = dream_sema::vocabulary::familiar(owner, last) {
+        return Err(format!("there is no `{name}`: {advice}"));
+    }
     let guess = closest.get().map_or(String::new(), |c| format!("; did you mean `{c}`?"));
     let list = if near.is_empty() { String::new() } else { format!("\nsimilar:\n{}", near.lines().take(8).map(|l| format!("  {l}\n")).collect::<String>()) };
     Err(format!("there is no `{name}`{guess}{list}"))

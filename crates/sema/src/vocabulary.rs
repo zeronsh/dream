@@ -67,6 +67,7 @@ const TYPES: &[Word] = &[
     word(&["List", "list", "Array", "ArrayList"], "write `Vec<T>` for a growable list, `[T]` for a view of one and `[T; N]` for a fixed size", None),
     word(&["any", "object", "Any", "unknown"], "every value has a known type: use a type parameter `fn name<T>(x: T)`, or an `enum` for a few kinds", None),
     word(&["error", "Error", "Exception"], "an error is a type of your own, for example `enum ReadError { Missing }`, listed after `fails`", None),
+    word(&["i128", "u128", "BigInt", "bigint", "int128"], "the widest integers are `i64` and `u64`: `a.checked_add(b)` and `a.checked_mul(b)` give `None` where the result does not fit, `a.mul_full(b)` gives both halves of a product", None),
     word(&["Box", "Rc", "Arc"], "there are no boxes: values own what they contain, and a `Vec` holds parts of a recursive type", None),
 ];
 
@@ -105,7 +106,7 @@ const MEMBERS: &[Word] = &[
     word(&["reversed"], "backwards: `for x in xs.rev()`; in place: `xs.reverse()`", None),
     word(&["rev"], "only a list or a text can be read backwards, not an iterator: `xs.rev()`, `text.chars_rev()`", None),
     word(&["sorted"], "sort in place: `xs.sort()`, or `xs.sort_by(|a, b| a.cmp(b))`; a sorted copy needs `var copy = xs.clone()` first", None),
-    word(&["max_by_key", "partial_cmp"], "", Some("cmp")),
+    word(&["partial_cmp", "total_cmp", "compare", "compareTo"], "numbers of every kind have a total order, and `cmp` gives an `Ordering`, not an `Option`", Some("cmp")),
     word(&["and_then"], "", Some("map")),
     word(&["forEach", "for_each"], "loop over the items: `for x in xs { .. }`", None),
     word(&["parse"], "text is read with `.to_i64()`, `.to_u32()`, `.to_f64()` and so on, which return an `Option`: `text.to_i64() else { .. }`", None),
@@ -183,11 +184,18 @@ pub fn member(of: &str, name: &str, on_type: bool) -> Option<(&'static str, Opti
         Some("to_ascii_upper" | "to_ascii_lower") => of == "char",
         Some("to_upper" | "to_lower") => of != "char",
         Some("or" | "map") => of.starts_with("Option"),
-        Some("cmp") => name == "partial_cmp",
         Some("iter") => of.starts_with("Map"),
         _ => true,
     };
     MEMBERS.iter().find(|w| w.names.contains(&name) && fits(w)).map(|w| (w.advice, w.instead))
+}
+pub fn familiar(owner: &str, name: &str) -> Option<String> {
+    let word = service(owner, name).or_else(|| member(owner, name, false)).or_else(|| if owner.is_empty() { value(name).or_else(|| ty(name)) } else { None })?;
+    let instead = word.1.map(|i| if owner.is_empty() || i.contains('.') { format!("`{i}`") } else { format!("`{owner}.{i}`") });
+    Some(match (word.0, instead) {
+        ("", instead) => format!("it is {}", instead?),
+        (advice, _) => advice.to_string(),
+    })
 }
 pub fn service(service: &str, name: &str) -> Option<(&'static str, Option<&'static str>)> {
     find(SERVICES, &format!("{service}.{name}"))

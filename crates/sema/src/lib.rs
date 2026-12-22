@@ -14,7 +14,7 @@ mod types;
 pub mod uses;
 #[cfg(test)]
 mod verify;
-mod vocabulary;
+pub mod vocabulary;
 
 use cx::{Cx, State};
 pub use session::Session;

@@ -1178,6 +1178,7 @@ impl<'a> Fcx<'a> {
             }
             let ft = v.fields[i].ty.subst(inst);
             let mut mode = crate::types::mode(f.mode);
+            let found = self.diags.len();
             let value = if let TyKind::MutRef(x) = ft.kind() {
                 if mode != Mode::Mut {
                     self.diags.push(Diag::error("E0205", self.ast.exprs[f.value].span, format!("field `{0}` borrows exclusively: write `{0}: mut ..`", f.name.sym)));
@@ -1197,6 +1198,9 @@ impl<'a> Fcx<'a> {
                 if f.mode == ast::Mode::Move { self.expr_to(f.value, ft) } else { self.give(f.value, ft) }
             };
             out.push(FieldInit { field: i as u32, mode, value });
+            if self.ast.exprs[f.value].span == f.name.span {
+                self.diags[found..].iter_mut().for_each(|d| write_out(d, f.name));
+            }
         }
         self.check_struct_access(d, path, fields.is_empty() && base.is_none());
         let base = if base.is_some() { self.expr_to(base, ty) } else { ExprId::NONE };
@@ -1396,12 +1400,27 @@ impl<'a> Fcx<'a> {
         }
         self.expr(block, NO);
         if t != Ty::ERROR {
-            self.diags.push(Diag::error("E0304", self.span_of(v), format!("`else` needs a call that can fail, an `Option` or a `Result`, found {}", self.quoted(t))));
+            let at = self.span_of(v);
+            let d = Diag::error("E0304", at, format!("`else` needs a call that can fail, an `Option` or a `Result`, found {}", self.quoted(t)));
+            let rest = Span::new(at.hi, self.ast.exprs[block].span.hi);
+            let unneeded = self.cx.sm.text(rest).trim_start().strip_prefix("else").is_some_and(|r| r.trim_start().starts_with('{'));
+            self.diags.push(if unneeded { d.note("the value is always there, so nothing comes after it").replace(rest, "") } else { d });
         }
         self.error(span)
     }
     fn expr_to_or_diverge(&mut self, e: ast::ExprId, t: Ty) -> ExprId {
         if self.s.infer.shallow(t) == Ty::UNIT { self.discard(e) } else { self.expr_to(e, t) }
+    }
+}
+
+fn write_out(d: &mut Diag, field: ast::Ident) {
+    let Some(at) = d.fix.iter().position(|(s, text)| s.lo >= field.span.lo && s.hi <= field.span.hi && text != "move ") else { return };
+    let (span, text) = &mut d.fix[at];
+    if span.lo == field.span.lo {
+        text.insert_str(0, &format!("{}: ", field.sym));
+    } else {
+        *text = format!("{0}: {0}{text}", field.sym);
+        *span = field.span;
     }
 }
 
