@@ -570,7 +570,6 @@ std.fakenet.World.box_for: ready(int_to_ptr(self.boxes[i]), 1)
 std.fakenet.World.door_for: aligned(self.doors[i])
 std.fakenet.World.door_for: ready(int_to_ptr(self.doors[i]), 1)
 std.fakenet.keep: aligned(ptr_to_int(alloc(size_of(), 16)))
-std.float.eight_digits: aligned(ptr_to_int(ptr_add(slice_ptr(b), i)))
 std.float.power_high: ready(ptr_add(slice_ptr(POWERS_OF_FIVE), (k - LOWEST) as usize * 2 + 1), 1)
 std.float.power_high: within(slice_ptr(POWERS_OF_FIVE), (k - LOWEST) as usize * 2 + 1)
 std.float.power_low: ready(ptr_add(slice_ptr(POWERS_OF_FIVE), (k - LOWEST) as usize * 2), 1)
@@ -694,7 +693,6 @@ std.io.OsOut.spill: inside(int_to_ptr(self.buffer), text.len)
 std.io.OsOut.spill: inside(link, 1)
 std.io.OsOut.spill: inside(ptr_add(link, 1), 1)
 std.io.SharedOut.new: aligned(map_memory(4096))
-std.json.Reader.as_int: is_text(self.text.bytes()[self.at..n.end])
 std.json.Reader.escaped: is_text(self.text.bytes()[from..end])
 std.json.Reader.string: is_text(self.text.bytes()[start..end])
 std.map.Map<K, V>.allocate: Map keeps `mask != 0 implies inside(ptr_cast(tags), mask + 1 + GROUP)` when left
@@ -1261,8 +1259,6 @@ std.sort.with_space: inside(block, kept)
 std.sort.with_space: inside(p, kept)
 std.sort.with_space: ready(block, kept)
 std.sort.with_space: ready(p, kept)
-std.str.count_byte: ready(ptr_add(p, at), N)
-std.str.count_byte: within(p, at)
 std.str.str.from_utf8_prefix: is_text(bytes[..utf8_prefix(bytes)])
 std.string.String.insert: is_text(encoded[..n])
 std.string.String.push: Vec keeps `inside(ptr, cap) && len <= cap` when left
@@ -2014,27 +2010,6 @@ std.walk.Kept.grow: ensures carried(result, p, old)
 std.walk.Kept.grow: ready(int_to_ptr(self.arena), 1)
 std.walk.Shared.queue: aligned(self.queues)
 std.walk.Shared.queue: within(int_to_ptr(self.queues), i)
-std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.Walk.in_order: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Walk.in_order: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
-std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
-std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
-std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
-std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
-std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
-std.walk.Walk.in_order: Vec keeps `ready(ptr, len)` when passed
 std.walk.Walk.level_for: aligned(above)
 std.walk.Walk.level_for: alone(int_to_ptr(above), 1)
 std.walk.Walk.level_for: alone(level, 1)
