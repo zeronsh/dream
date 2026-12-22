@@ -87,6 +87,7 @@ pub struct Number {
     pub expr: ExprId,
     pub scope: ScopeId,
     pub ty: Ty,
+    pub value: i128,
 }
 pub struct Numbers {
     pub values: dream_expand::Numbers,

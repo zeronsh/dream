@@ -669,7 +669,7 @@ impl Cx<'_> {
     fn computed(&self, a: &Ast, env: TyEnv, e: ast::ExprId, want: Ty) -> Result<i128, Diag> {
         let n = self.numbers.values.integer(self.asts, self.sm, a, e, Symbol::intern(&self.show(want)))?;
         let ast = self.asts.iter().position(|x| std::ptr::eq(x, a)).unwrap() as u32;
-        self.numbers.used.lock().unwrap().push(Number { ast, expr: e, scope: env.scope, ty: want });
+        self.numbers.used.lock().unwrap().push(Number { ast, expr: e, scope: env.scope, ty: want, value: n });
         Ok(n)
     }
 }

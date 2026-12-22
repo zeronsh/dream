@@ -50,7 +50,7 @@ pub fn of(cx: &Cx, key: InstKey) -> Laws {
     for (law, s) in known.of.get(&key.def).into_iter().flatten() {
         let closed = given.iter().all(|l| l.ty == ret.ty);
         let element = || {
-            let data = consts::bytes_of(cx, (*law, &[], s.at.0), ret.ty)?;
+            let data = consts::bytes_of(cx, (*law, &[], s.at.0), ret.ty).ok()?;
             let read = |c: &Comp| {
                 let mut word = [0; 8];
                 let n = c.ty.bytes() as usize;

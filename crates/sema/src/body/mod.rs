@@ -212,13 +212,13 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, s: Scratch<'a>) -> Checked<'a> {
         _ => f.nothing(),
     }
 }
-pub fn check_number<'a>(cx: &'a Cx<'a>, n: Number) -> Vec<Diag> {
-    let src = Src { ast: n.ast, item: ast::ItemId::NONE, scope: n.scope, thunk: n.expr, thunk_ty: ast::TyId::NONE };
-    let mut f = start(cx, cx.scopes[n.scope].module, src, &EMPTY, None, Scratch::default());
+pub fn check_number<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, ty: Ty) -> (Option<Box<Body>>, Vec<Diag>) {
+    let mut f = start(cx, owner, src, &EMPTY, None, Scratch::default());
     f.enter(NO, &[], NO);
     f.run_early();
-    let v = f.expr_to(n.expr, n.ty);
-    f.done(v).diags
+    let v = f.expr_to(src.thunk, ty);
+    let c = f.done(v);
+    (c.body, c.diags)
 }
 fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, self_ty: Option<Ty>, mut s: Scratch<'a>) -> Fcx<'a> {
     s.infer.reset(&cx.p, &generics.bounds);

@@ -335,6 +335,7 @@ pub struct Program {
     pub own_clone: FxHashSet<DefId>,
     pub impl_cache: ImplCache,
     pub consts: DefMap<Ty>,
+    pub lengths: Vec<(DefId, i128)>,
     pub laws: DefMap<Law>,
     pub bodies: IndexVec<DefId, Option<Box<Body>>>,
     pub opaque: DefMap<OpaqueIter>,

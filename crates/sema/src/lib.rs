@@ -84,7 +84,7 @@ pub fn check_noting(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options, u
     let (mut cx, diags) = headers(asts, sm, uses, known.0);
     let mut found = diags.into_iter().map(|d| (DefId::NONE, d)).collect();
     check_bodies(&mut cx, asts, opts, &mut found);
-    check_numbers(&cx, &mut found);
+    check_numbers(&mut cx, &mut found);
     if opts.hashes {
         hash_defs(&mut cx);
     }
@@ -255,7 +255,7 @@ struct Several {
     needed: Vec<(DefId, Vec<Ty>)>,
 }
 
-fn check_numbers(cx: &Cx, diags: &mut Vec<(DefId, Diag)>) {
+fn check_numbers(cx: &mut Cx, diags: &mut Vec<(DefId, Diag)>) {
     let mut seen = dream_base::FxHashSet::default();
     loop {
         let mut used = std::mem::take(&mut *cx.numbers.used.lock().unwrap());
@@ -265,7 +265,17 @@ fn check_numbers(cx: &Cx, diags: &mut Vec<(DefId, Diag)>) {
         }
         used.sort_by_key(|n| (n.ast, n.expr));
         for n in used {
-            diags.extend(body::check_number(cx, n).into_iter().map(|d| (DefId::NONE, d)));
+            let span = cx.asts[n.ast as usize].exprs[n.expr].span;
+            let parent = cx.scopes[n.scope].module;
+            let src = cx::Src { ast: n.ast, item: dream_ast::ItemId::NONE, scope: n.scope, thunk: n.expr, thunk_ty: dream_ast::TyId::NONE };
+            cx.src.push(src);
+            let d = cx.p.defs.push(Def { kind: DefKind::Const, name: sym::LEN, parent, span, is_pub: false, internal: false, sealed: false, hash: Default::default() });
+            cx.p.consts.insert(d, n.ty);
+            let (body, found) = body::check_number(cx, d, src, n.ty);
+            diags.extend(found.into_iter().map(|x| (d, x)));
+            cx.p.bodies.raw.resize_with(d.0 as usize, || None);
+            cx.p.bodies.push(body);
+            cx.p.lengths.push((d, n.value));
         }
     }
 }

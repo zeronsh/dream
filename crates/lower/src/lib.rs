@@ -53,6 +53,7 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
     let def = if opts.tests { DefId::NONE } else { p.main.unwrap() };
     let (root, _) = cx.inst(InstKey { def, part, args: &[] });
     let bodies = run_queue(&cx);
+    check_lengths(&cx, p, sources);
     let diags = found(&cx);
     if diags.iter().any(|d| d.is_error()) {
         return (Module::default(), None, diags);
@@ -83,6 +84,7 @@ fn found(cx: &Cx) -> Vec<Diag> {
 pub fn check(p: &Program, sources: &SourceMap, target: Target) -> Vec<Diag> {
     let cx = Cx::new(p, p, sources, Opts { target, ..Opts::default() });
     check_constants(&cx, p, sources);
+    check_lengths(&cx, p, sources);
     check_instances(&cx, p, sources);
     found(&cx)
 }
@@ -108,6 +110,17 @@ fn is_generic(p: &Program, d: DefId) -> bool {
 fn is_users(p: &Program, sources: &SourceMap, d: DefId) -> bool {
     let span = p.defs[d].span;
     !span.is_none() && !sources.file_of(span.lo).is_some_and(|f| sources.file(f).module.starts_with("std."))
+}
+
+fn check_lengths(cx: &Cx, p: &Program, sources: &SourceMap) {
+    for &(d, value) in p.lengths.iter().filter(|(d, _)| p.body(*d).is_some() && is_users(p, sources, *d)) {
+        let span = p.defs[d].span;
+        match consts::bytes_of(cx, (d, &[], consts::WHOLE), p.consts[&d]) {
+            Ok(b) if b[..] == value.to_le_bytes()[..b.len()] => {}
+            Ok(_) => cx.error("E0221", span, format!("the compiler took {value} for this constant, but it is another number when it runs; give the numbers in it a type, as in `1u8`")),
+            Err(why) => cx.error("E0903", span, if why.is_empty() { "this constant cannot be computed".to_string() } else { why }),
+        }
+    }
 }
 
 fn check_constants(cx: &Cx, p: &Program, sources: &SourceMap) {

@@ -1,0 +1,11 @@
+fn mixed() -> usize {
+    let a = 200
+    let b: u8 = a
+    (a +% 100) as usize + b as usize
+}
+fn main()
+    needs Out
+{
+    let xs = [0u8; mixed()]
+    Out.println("{xs.len}")
+}
