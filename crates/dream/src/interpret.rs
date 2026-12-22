@@ -36,6 +36,8 @@ const RMDIR: i64 = 84;
 const LINK: i64 = 86;
 const UNLINK: i64 = 87;
 const AFFINITY: i64 = 204;
+const LIMITS: i64 = 302;
+const SIZE_OF_LIMITS: i64 = 16;
 const GETDENTS: i64 = 217;
 const CLOCK_GETTIME: i64 = 228;
 const EXIT_GROUP: i64 = 231;
@@ -144,7 +146,7 @@ fn path(mem: &mut dyn HostMem, at: i64) -> Res<Vec<u8>> {
 fn into(mem: &mut dyn HostMem, at: i64, size: i64, call: impl FnOnce(i64) -> i64) -> Res<i64> {
     let mut bytes = vec![0u8; size.max(0) as usize];
     let n = call(bytes.as_mut_ptr() as i64);
-    let written = if size == SIZE_OF_STAT || size == SIZE_OF_TIME && n == 0 { bytes.len() } else { n.max(0) as usize };
+    let written = if size == SIZE_OF_STAT || (size == SIZE_OF_TIME || size == SIZE_OF_LIMITS) && n == 0 { bytes.len() } else { n.max(0) as usize };
     if n >= 0 && written > 0 {
         mem.write(at as u64, &bytes[..written.min(bytes.len())])?;
     }
@@ -162,6 +164,7 @@ impl Host for Terminal {
             GETCWD => into(mem, a, b, |p| really(n, [p, b, 0, 0]))?,
             FSTAT => into(mem, b, SIZE_OF_STAT, |p| really(n, [a, p, 0, 0]))?,
             CLOCK_GETTIME => into(mem, b, SIZE_OF_TIME, |p| really(n, [a, p, 0, 0]))?,
+            LIMITS if a == 0 && c == 0 => into(mem, d, SIZE_OF_LIMITS, |p| really(n, [0, b, 0, p]))?,
             WRITE | PWRITE => {
                 let bytes = mem.read(b as u64, c as u64)?;
                 if a == 2 {
