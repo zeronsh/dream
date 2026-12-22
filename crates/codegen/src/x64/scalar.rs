@@ -564,10 +564,6 @@ impl Isel<'_, X64> {
             _ => c(Cond::of(k)),
         };
         let eq = matches!(k, Cc::Eq | Cc::Ne);
-        if self.last_sets_zero_flag(a, size, k) {
-            self.use_flags();
-            return native;
-        }
         if let Some(Inst::Bin(BinOp::And, x, y)) = self.def(a)
             && !self.needed(a)
             && self.single(a)
@@ -620,11 +616,9 @@ impl Isel<'_, X64> {
             && self.can_sink_value(a)
         {
             self.reg(a);
-            if self.try_sink(a) {
-                if self.last_sets_zero_flag(a, size, k) {
-                    self.use_flags();
-                    return native;
-                }
+            if self.try_sink(a) && self.last_sets_zero_flag(a, size, k) {
+                self.use_flags();
+                return native;
             }
         }
         if self.load_foldable(a) {
@@ -643,25 +637,23 @@ impl Isel<'_, X64> {
         }
     }
     fn last_sets_zero_flag(&mut self, a: Value, size: u8, k: Cc) -> bool {
-        if !self.needed(a) {
-            return false;
-        }
         let r = self.reg(a);
         let Some(last) = self.group.last().copied() else { return false };
-        if last.ndefs == 0 || last.size != size || size < 4 || self.out.ops[last.ops as usize].v != r {
+        if last.ndefs == 0 || last.size != size && (last.size != 4 || !matches!(k, Cc::Eq | Cc::Ne)) || self.out.ops[last.ops as usize].v != r {
             return false;
         }
         let sub = last.sub;
         let ok = match last.op {
             Op::Add | Op::AddImm => matches!(k, Cc::Eq | Cc::Ne | Cc::Slt | Cc::Sge),
-            Op::Alu if sub == Alu::Sub as u8 => matches!(k, Cc::Eq | Cc::Ne | Cc::Slt | Cc::Sge),
+            Op::Alu if sub == Alu::Add as u8 || sub == Alu::Sub as u8 => matches!(k, Cc::Eq | Cc::Ne | Cc::Slt | Cc::Sge),
             Op::Alu => matches!(sub, 1 | 4 | 6),
+            Op::Bls => true,
             _ => false,
         };
         if ok {
             let commutes = last.nuses == 2 && !last.has(MInst::HAS_MEM);
             let d = &mut self.out.ops[last.ops as usize];
-            if d.con == Con::Reg {
+            if d.con == Con::Reg && last.op != Op::Bls {
                 *d = Opnd::tied(d.v, if commutes { 3 } else { 1 });
             }
         }

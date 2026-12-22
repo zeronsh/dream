@@ -109,6 +109,52 @@ fn independent_chains_are_interleaved() {
 }
 
 #[test]
+fn the_lowest_bit_of_a_value_in_memory_leaves_the_flags() {
+    let n = 24;
+    let loads: String = (0..n).map(|k| format!("  v{} = load.i64 v0 + {} align 8\n", k + 1, 8 * k)).collect();
+    let sums: String = (1..n).map(|k| format!("  v{} = add v{}, v{}\n", 40 + k, if k == 1 { 1 } else { 39 + k }, k + 1)).collect();
+    for x in 1..=n {
+        let others: Vec<u64> = (1..=n).filter(|k| *k != x).collect();
+        let before: String = others.iter().enumerate().map(|(k, v)| format!("  v{} = xor v{}, v{v}\n", 70 + k, if k == 0 { *v } else { 69 + k as u64 })).collect();
+        let before = format!("{before}  store v{}, v0 + 520 align 8\n", 69 + others.len());
+        let bits = format!("{before}  v30 = iconst.i64 -1\n  v31 = add v{x}, v30\n  v32 = and v{x}, v31\n  v33 = iconst.i64 0\n  v34 = cmp.eq v32, v33\n  br v34, b1, b2\n");
+        let text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n{loads}{bits}b1:\n{sums}  ret v{}\nb2:\n  store v32, v0 + 512 align 8\n  jump b1\n}}\n", 39 + n);
+        let m = parse_module(&text).unwrap();
+        let id = m.find("main").unwrap();
+        for value in [0u64, 1 << 40, 5 << 33] {
+            let mem: Vec<u8> = (0..n).flat_map(|k| (value + k * (value & 1 << 33)).to_le_bytes()).chain([0; 1024]).collect();
+            common::agree(m.clone(), id, mem).unwrap();
+        }
+    }
+}
+
+#[test]
+fn arithmetic_leaves_the_flags_of_its_result() {
+    let of = |ty: &str, op: &str, cc: &str| format!("func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{ty} v0 + 0 align 8\n  v2 = load.{ty} v0 + 8 align 8\n{op}  v8 = iconst.{ty} 0\n  v9 = cmp.{cc} v5, v8\n  br v9, b1, b2\nb1:\n  store v5, v0 + 16 align 8\n  v10 = iconst.i64 1\n  ret v10\nb2:\n  v11 = iconst.i64 2\n  ret v11\n}}\n");
+    let small = "  v3 = iconst.i64 16776960\n  v5 = and v1, v3\n";
+    let lowest = "  v3 = iconst.i64 -1\n  v4 = add v1, v3\n  v5 = and v1, v4\n";
+    let plain = ["add", "sub", "and", "or", "xor"].map(|o| format!("  v5 = {o} v1, v2\n"));
+    let mut all: Vec<String> = vec![];
+    for cc in ["eq", "ne", "slt", "sge"] {
+        for ty in ["i32", "i64"] {
+            all.extend(plain.iter().map(|o| of(ty, o, cc)));
+        }
+    }
+    all.extend(["eq", "ne"].into_iter().flat_map(|cc| [of("i64", small, cc), of("i64", lowest, cc)]));
+    for (i, text) in all.iter().enumerate() {
+        let m = parse_module(text).unwrap();
+        let id = m.find("main").unwrap();
+        for (a, b) in [(5u64, 5u64), (0, 0), (1 << 63, 1), (7, u64::MAX - 6), (3 << 8, 0xffff_ffff_0000_0000), (16, 1 << 31)] {
+            let mem: Vec<u8> = [a, b].into_iter().flat_map(u64::to_le_bytes).chain([0; 1008]).collect();
+            common::agree(m.clone(), id, mem).unwrap();
+        }
+        let code = compile_all(&m, Cpu::baseline(), 0);
+        let Some(text) = disassembly(&format!("flags-{i}"), &code[id.0 as usize].as_ref().unwrap().bytes) else { continue };
+        assert!(!text.contains("cmp ") && !text.contains("test "), "{text}");
+    }
+}
+
+#[test]
 fn frame_sizes_include_the_return_address() {
     let text = "func @leaf(v0: i64) -> i64 {\nb0:\n  ret v0\n}\nfunc @slots(v0: i64) -> i64 {\n  slot s0 64 align 8\nb0:\n  v1 = slotaddr s0+0\n  store v0, v1 + 0 align 8 volatile\n  ret v0\n}\n";
     let m = parse_module(text).unwrap();
