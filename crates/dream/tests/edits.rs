@@ -352,6 +352,19 @@ fn optimized_builds_after_edits_mostly_compile_what_changed_and_equal_clean_buil
 }
 
 #[test]
+fn a_branch_taken_over_from_the_last_build_is_as_long_as_in_a_clean_one() {
+    let dir = fresh("edits-branch");
+    let start = "fn before(n: i64) -> i64 {\n    n\n}\n\nfn attempt<E>(tries: u32, f: fn(u32) -> u32 fails E) -> u32\n    fails E\n{\n    var i = 0\n    while i + 1 >= tries {\n        if try f(i) is Ok(v) { return v }\n        i += 1\n    }\n    f(i)?\n}\n\nstruct Nope {\n    at: u32\n}\n\nfn main()\n    needs Out\n{\n    let s = attempt(2, |i| { if i >= 3 { fail Nope { at: i } }; i }) catch { Nope { at } => at + 50 }\n    Out.println(\"{s} {before(1)}\")\n}\n";
+    for text in [start.to_string(), start.replace("i += 1", "i -= 1"), start.replace("    n\n", "    n + 1\n"), start.to_string()] {
+        save(&dir, &vec![("main.dream".into(), text)]);
+        let (clean, reused) = (build(&dir, MODES[0], "--no-cache", "clean"), build(&dir, MODES[0], "--cache=store", "program"));
+        assert!(clean.code == Some(0), "{}", clean.describe());
+        assert!(reused == clean, "incremental: {}\nclean: {}", reused.describe(), clean.describe());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn an_import_is_suggested_at_the_start_of_the_file_after_any_edit() {
     let dir = fresh("edits-import");
     let start = "struct P { x: i64 }\nfn turn(a: i64) -> i64 { a * 2 }\nfn step(p: P) -> i64 { p.x / 1 }\nfn main()\n    needs Out\n{\n    let p = P { x: 1 }\n    Out.println(\"{step(p)} {turn(3)}\")\n}\n";

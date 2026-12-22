@@ -17,12 +17,10 @@ pub struct Choices<'a> {
     pub sources: &'a SourceMap,
 }
 impl Choices<'_> {
-    fn in_std(&self, at: u32) -> bool {
-        self.sources.file_of(at).is_some_and(|f| self.sources.file(f).module.starts_with("std."))
-    }
     fn on_one_line(&self, f: &Function, p: Block, sides: &[Side; 2]) -> bool {
         let (mut lo, mut hi) = (u32::MAX, 0);
         let mut include = |s: Span| {
+            let s = self.sources.settled_span(s);
             if !s.is_none() {
                 (lo, hi) = (lo.min(s.lo), hi.max(s.hi));
             }
@@ -32,10 +30,12 @@ impl Choices<'_> {
             include(f.blocks[b].term_span);
             f.blocks[b].insts.iter().for_each(|i| include(f.spans[*i]));
         }
-        lo >= hi || self.in_std(lo) || hi - lo <= LONGEST && {
-            let text = self.sources.text(Span::new(lo, hi));
-            !text.is_empty() && !text.as_bytes().contains(&b'\n')
+        if lo >= hi {
+            return true;
         }
+        let Some(file) = self.sources.file_at(lo).map(|f| self.sources.file(f)) else { return false };
+        let part = || file.text.as_bytes().get((lo - file.base) as usize..(hi - file.base) as usize);
+        file.module.starts_with("std.") || hi - lo <= LONGEST && part().is_some_and(|t| !t.contains(&b'\n'))
     }
 
     pub fn make(&self, room: &mut Room, f: &mut Function) -> bool {
