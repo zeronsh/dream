@@ -1,6 +1,6 @@
 use crate::Hash128;
 use crate::alloc::enter_zone;
-use crate::system::{ANONYMOUS, FIXED_IF_FREE, NORESERVE, Original, PAGE, PRIVATE, READ_WRITE, mmap, munmap, prefer_huge_pages};
+use crate::system::{ANONYMOUS, FIXED, FIXED_IF_FREE, NORESERVE, Original, PAGE, PRIVATE, READ_WRITE, mmap, munmap, prefer_huge_pages};
 use std::alloc::Layout;
 use std::fs::File;
 use std::hash::BuildHasher;
@@ -58,7 +58,13 @@ pub(crate) static ORIGINAL: OnceLock<Original> = OnceLock::new();
 pub(crate) const HUGE_PAGE: usize = 2 << 20;
 
 pub(crate) fn map(at: usize, len: usize, file: Option<(&File, u64)>) -> Result<()> {
-    let flags = PRIVATE | FIXED_IF_FREE | if file.is_some() { 0 } else { ANONYMOUS | NORESERVE };
+    map_as(FIXED_IF_FREE, at, len, file)
+}
+pub(crate) fn map_over(at: usize, len: usize) -> Result<()> {
+    map_as(FIXED, at, len, None)
+}
+fn map_as(fixed: i32, at: usize, len: usize, file: Option<(&File, u64)>) -> Result<()> {
+    let flags = PRIVATE | fixed | if file.is_some() { 0 } else { ANONYMOUS | NORESERVE };
     let (file, offset) = file.map_or((-1, 0), |(f, offset)| (f.as_raw_fd(), offset as i64));
     let got = unsafe { mmap(at as *mut u8, len, READ_WRITE, flags, file, offset) };
     if got as usize == at {

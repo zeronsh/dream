@@ -115,8 +115,8 @@ unsafe fn handle(signal: i32) -> bool {
     unsafe { sigaction(signal, &mut action, BEFORE.0.get()) == 0 }
 }
 
-pub(crate) fn watch(start: usize, len: usize) -> bool {
-    unsafe { handle(SIGSEGV) && mprotect(start as *mut u8, len, NO_ACCESS) == 0 }
+pub(crate) fn watch(regions: &[(usize, usize)]) -> bool {
+    unsafe { handle(SIGSEGV) && regions.iter().all(|r| mprotect(r.0 as *mut u8, r.1, NO_ACCESS) == 0) }
 }
 pub(crate) fn allow(start: usize, len: usize) -> bool {
     unsafe { mprotect(start as *mut u8, len, super::READ_WRITE) == 0 }
@@ -139,7 +139,7 @@ const DO_NOT_FORK: i32 = 10;
 pub(crate) struct Faults(File);
 
 impl Faults {
-    pub fn within(start: usize, len: usize) -> Option<Faults> {
+    pub fn within(regions: &[(usize, usize)]) -> Option<Faults> {
         unsafe {
             let file = syscall(USERFAULTFD, CLOSE_ON_EXEC | USER_MODE_ONLY) as i32;
             if file < 0 {
@@ -147,11 +147,8 @@ impl Faults {
             }
             let file = File::from_raw_fd(file);
             let mut api = [API, BUS_ERROR_WHEN_MISSING, 0];
-            let mut region = [start as u64, len as u64, FOR_MISSING, 0];
-            let works = ioctl(file.as_raw_fd(), SET_API, api.as_mut_ptr()) == 0
-                && madvise(start as *mut u8, len, DO_NOT_FORK) == 0
-                && handle(SIGBUS)
-                && ioctl(file.as_raw_fd(), REGISTER, region.as_mut_ptr()) == 0;
+            let register = |(start, len): &(usize, usize)| madvise(*start as *mut u8, *len, DO_NOT_FORK) == 0 && ioctl(file.as_raw_fd(), REGISTER, [*start as u64, *len as u64, FOR_MISSING, 0].as_mut_ptr()) == 0;
+            let works = ioctl(file.as_raw_fd(), SET_API, api.as_mut_ptr()) == 0 && handle(SIGBUS) && regions.iter().all(register);
             works.then_some(Faults(file))
         }
     }
