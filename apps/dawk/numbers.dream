@@ -224,10 +224,20 @@ pub fn put_general(mut out: Vec<u8>, x: f64, digits: usize, upper: bool, full: b
 
 test "numbers in text" {
     expect to_number(b"12") == 12.0 && to_number(b" -3.5abc") == -3.5 && to_number(b"0x10") == 0.0
-    expect to_number(b"") == 0.0 && to_number(b"abc") == 0.0 && to_number(b"1e3x") == 1000.0 && to_number(b"-inf") == -f64.INFINITY
-    expect looks_numeric(b" 10 ") == Some(10.0) && looks_numeric(b"1e1x").is_none && looks_numeric(b"  ").is_none
-    expect looks_numeric(b"+5") == Some(5.0) && looks_numeric(b".").is_none && looks_numeric(b"inf").is_none
-    expect strtonum(b"0x1F") == 31.0 && strtonum(b"017") == 15.0 && strtonum(b"-0x10") == -16.0 && strtonum(b"1.5") == 1.5
+    expect to_number(b"") == 0.0 &&
+        to_number(b"abc") == 0.0 &&
+        to_number(b"1e3x") == 1000.0 &&
+        to_number(b"-inf") == -f64.INFINITY
+    expect looks_numeric(b" 10 ") == Some(10.0) &&
+        looks_numeric(b"1e1x").is_none &&
+        looks_numeric(b"  ").is_none
+    expect looks_numeric(b"+5") == Some(5.0) &&
+        looks_numeric(b".").is_none &&
+        looks_numeric(b"inf").is_none
+    expect strtonum(b"0x1F") == 31.0 &&
+        strtonum(b"017") == 15.0 &&
+        strtonum(b"-0x10") == -16.0 &&
+        strtonum(b"1.5") == 1.5
 }
 
 fn shown(x: f64) -> String
@@ -239,8 +249,14 @@ fn shown(x: f64) -> String
 }
 
 test "numbers as text" {
-    expect shown(0.1 * 3.0) == "0.3" && shown(1234567.5) == "1.23457e+06" && shown(0.00001) == "1e-05"
+    expect shown(0.1 * 3.0) == "0.3" &&
+        shown(1234567.5) == "1.23457e+06" &&
+        shown(0.00001) == "1e-05"
     expect shown(100000.5) == "100000" || shown(100000.5) == "100001"
-    expect shown(1e18) == "1000000000000000000" && shown(-17.0) == "-17" && shown(1.0 / 3.0) == "0.333333"
-    expect shown(1e20) == "100000000000000000000" && shown(-f64.INFINITY) == "-inf" && shown(0.0001234) == "0.0001234"
+    expect shown(1e18) == "1000000000000000000" &&
+        shown(-17.0) == "-17" &&
+        shown(1.0 / 3.0) == "0.333333"
+    expect shown(1e20) == "100000000000000000000" &&
+        shown(-f64.INFINITY) == "-inf" &&
+        shown(0.0001234) == "0.0001234"
 }

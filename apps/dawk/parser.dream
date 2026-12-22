@@ -10,7 +10,10 @@ use tree.Expr
 use tree.Arith
 use tree.Tree
 use lexer.{Lexer, Problem, SyntaxError, Token, unescape}
-use tree.{Arith, Builtin, Direction, Expr, Function, List, Name, Relation, Rule, Source, Statement, Tree, When}
+use tree.{
+    Arith, Builtin, Direction, Expr, Function, List, Name, Relation, Rule, Source, Statement, Tree,
+    When
+}
 
 struct Parser {
     lexer: Lexer
@@ -239,7 +242,11 @@ impl Parser {
         self.lines()?
         while !(self.token is Close) {
             match self.token {
-                Name { from, to } => parameters.push(self.word(from, to).to_string())
+                Name { from, to } => {
+                    let name = self.word(from, to)
+                    if parameters.iter().any(|p| p == name) { fail self.wrong(TwiceAParameter) }
+                    parameters.push(name.to_string())
+                }
                 _ => fail self.wrong(Unexpected)
             }
             self.advance()?
@@ -414,7 +421,11 @@ impl Parser {
                 self.advance()?
                 let (given, direction, to) = self.printed()?
                 if formatted && given.count == 0 { fail self.wrong(Unexpected) }
-                if formatted { Printf { given, direction, to } } else { Print { given, direction, to } }
+                if formatted {
+                    Printf { given, direction, to }
+                } else {
+                    Print { given, direction, to }
+                }
             }
             Next | NextFile => {
                 if !self.in_action { fail self.wrong(NotInBegin) }

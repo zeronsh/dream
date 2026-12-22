@@ -47,10 +47,16 @@ impl Marks {
     pub fn find_edges(mut self, bytes: [u8], filled: usize)
         needs Alloc
     {
-        let (space, tab, line): (Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(b' '), Simd.splat(b'\t'), Simd.splat(b'\n'))
+        let (space, tab, line): (Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>) = (
+            Simd.splat(b' '),
+            Simd.splat(b'\t'),
+            Simd.splat(b'\n')
+        )
         let from = self.done / WORD
         self.update(bytes, filled, |v| v.lanes_eq(space) | v.lanes_eq(tab) | v.lanes_eq(line))
-        var before = if from == 0 { 1u64 } else {
+        var before = if from == 0 {
+            1u64
+        } else {
             let b = bytes[from * WORD - 1]
             (b == b' ' || b == b'\t' || b == b'\n') as u64
         }
@@ -142,6 +148,7 @@ test "marks find what a loop over the bytes finds" {
         expect commas.count(from, end) == places.len
         for n in 0..places.len + 2 { expect commas.skip(from, end, n) == places.at(n) }
         let blank = |i: usize| i == 0 || bytes[i - 1] != b'a'
-        expect edges.count(from, end) == (from..end).filter(|i| blank(i + 1) != blank(i)).collect().len
+        expect edges.count(from, end) ==
+            (from..end).filter(|i| blank(i + 1) != blank(i)).collect().len
     }
 }

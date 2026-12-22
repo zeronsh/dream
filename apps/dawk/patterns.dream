@@ -33,8 +33,14 @@ fn prepare(text: [u8], utf8: bool, groups: bool) -> Matcher
     needs Alloc
     fails PatternProblem
 {
-    let written = translate(text, utf8) catch { e => fail PatternProblem { text: "{e}: /{shown(text)}/" } }
-    let longest = text.contains(b'|') || text.contains(b'*') || text.contains(b'+') || text.contains(b'?') || text.contains(b'{')
+    let written = translate(text, utf8) catch {
+        e => fail PatternProblem { text: "{e}: /{shown(text)}/" }
+    }
+    let longest = text.contains(b'|') ||
+        text.contains(b'*') ||
+        text.contains(b'+') ||
+        text.contains(b'?') ||
+        text.contains(b'{')
     Matcher.new(written, Options { dot_all: true, unicode: utf8, longest, groups }) catch {
         e => fail PatternProblem { text: "{e}: /{shown(text)}/" }
     }
@@ -59,7 +65,9 @@ impl Patterns {
         needs Alloc
         fails PatternProblem
     {
-        if self.last < self.all.len && self.all[self.last].text.as_slice() == text { return self.last as u32 }
+        if self.last < self.all.len && self.all[self.last].text.as_slice() == text {
+            return self.last as u32
+        }
         let which = self.find_known(text)?
         self.last = which as usize
         which
@@ -73,15 +81,20 @@ impl Patterns {
         if self.known is Some(known) && known.get(key) is Some(which) { return which }
         let matcher = prepare(text, self.utf8, false)?
         let cache = matcher.cache()
-        let made = Prepared { text: key.clone(), matcher: move matcher, cache: move cache, with_groups: None }
+        let made = Prepared {
+            text: key.clone(),
+            matcher: move matcher,
+            cache: move cache,
+            with_groups: None
+        }
         var which = self.all.len as u32
         if self.passing.len >= KEPT {
             which = self.passing[self.oldest % KEPT]
             self.oldest += 1
             match mut self.known {
-            Some(mut known) => { known.remove(self.all[which as usize].text) }
-            None => {}
-        }
+                Some(mut known) => { known.remove(self.all[which as usize].text) }
+                None => {}
+            }
             self.all[which as usize] = move made
         } else {
             self.passing.push(which)
@@ -104,7 +117,8 @@ impl Patterns {
             let matcher = prepare(self.all[i].text, self.utf8, true)?
             let cache = matcher.cache()
             let slots: Vec<usize> = [usize.MAX; matcher.group_count() * 2]
-            self.all[i].with_groups = Some(Grouped { matcher: move matcher, cache: move cache, slots: move slots })
+            self.all[i].with_groups =
+                Some(Grouped { matcher: move matcher, cache: move cache, slots: move slots })
         }
         match mut self.all[i].with_groups {
             Some(mut g) => {

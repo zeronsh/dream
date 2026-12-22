@@ -69,15 +69,20 @@ pub fn parse_format(text: [u8]) -> Format
             spec.precision = if precision == -1 { 0 } else { precision }
             j = after
         }
-        while j < text.len && (text[j] == b'l' || text[j] == b'h' || text[j] == b'L' || text[j] == b'q') { j += 1 }
+        while j < text.len &&
+            (text[j] == b'l' || text[j] == b'h' || text[j] == b'L' || text[j] == b'q')
+        {
+            j += 1
+        }
         i = min(j + 1, text.len)
         if j < text.len {
             spec.kind = text[j]
             match text[j] {
-                b'd' | b'i' | b'o' | b'x' | b'X' | b'u' | b'c' | b's' | b'e' | b'E' | b'f' | b'F' | b'g' | b'G' | b'%' => {
-                    pieces.push(Shown(spec))
-                    start = i
-                }
+                b'd' | b'i' | b'o' | b'x' | b'X' | b'u' | b'c' | b's' | b'e' | b'E' | b'f' | b'F' |
+                    b'g' | b'G' | b'%' => {
+                        pieces.push(Shown(spec))
+                        start = i
+                    }
                 _ => {}
             }
         }
@@ -138,11 +143,21 @@ fn put_integer(mut out: Vec<u8>, value: f64, spec: Spec)
     let decimal = kind == b'd' || kind == b'i'
     if decimal {
         let size = x.abs()
-        if size < 1e18 { digits.extend("{size as u64}".bytes()) } else { digits.extend("{size.with_decimals(0)}".bytes()) }
+        if size < 1e18 {
+            digits.extend("{size as u64}".bytes())
+        } else {
+            digits.extend("{size.with_decimals(0)}".bytes())
+        }
     } else {
         if x >= 18446744073709551616.0 || x < -9223372036854775808.0 {
             var body: Vec<u8> = []
-            put_general(mut body, value, if spec.precision >= 0 { spec.precision as usize } else { 6 }, false, spec.full)
+            put_general(
+                mut body,
+                value,
+                if spec.precision >= 0 { spec.precision as usize } else { 6 },
+                false,
+                spec.full
+            )
             put_padded(mut out, body, body.len, spec.width, spec.minus)
             return
         }
@@ -201,7 +216,8 @@ fn put_float(mut out: Vec<u8>, x: f64, spec: Spec)
             if count > 1100 { pad(mut body, b'0', count - 1100) }
             if count == 0 && spec.full { body.push(b'.') }
         }
-        b'e' | b'E' => put_scientific(mut body, size, min(count, 1100), spec.kind == b'E', spec.full)
+        b'e' | b'E' =>
+            put_scientific(mut body, size, min(count, 1100), spec.kind == b'E', spec.full)
         _ => put_general(mut body, size, count, spec.kind == b'G', spec.full)
     }
     put_signed(mut out, x.to_bits() >> 63 == 1, "", body, spec, spec.zero)
@@ -211,11 +227,19 @@ pub fn put_spec(mut out: Vec<u8>, x: f64, spec: Spec)
     needs Alloc
 {
     match spec.kind {
-        b'd' | b'i' if spec.width < 0 && spec.precision < 0 && !spec.plus && !spec.space && x.abs() < 1e18 =>
-            put_whole(mut out, x as i64)
+        b'd' | b'i' if spec.width < 0 &&
+            spec.precision < 0 &&
+            !spec.plus &&
+            !spec.space &&
+            x.abs() < 1e18 => put_whole(mut out, x as i64)
         b'd' | b'i' | b'o' | b'x' | b'X' | b'u' => put_integer(mut out, x, spec)
-        b'f' if spec.width < 0 && spec.precision >= 0 && spec.precision < 20 && !spec.plus && !spec.space && !spec.full && x.is_finite() =>
-            out.extend("{x.with_decimals(spec.precision as usize)}".bytes())
+        b'f' if spec.width < 0 &&
+            spec.precision >= 0 &&
+            spec.precision < 20 &&
+            !spec.plus &&
+            !spec.space &&
+            !spec.full &&
+            x.is_finite() => out.extend("{x.with_decimals(spec.precision as usize)}".bytes())
         _ => put_float(mut out, x, spec)
     }
 }
@@ -231,8 +255,14 @@ impl Style {
     {
         let format = parse_format(text)
         var digits = usize.MAX
-        if format.pieces.len == 1 && format.pieces[0] is Shown(spec) && spec.kind == b'g' && spec.width < 0 {
-            if !(spec.plus || spec.space || spec.full || spec.zero || spec.minus) && spec.precision != GIVEN {
+        if format.pieces.len == 1 &&
+            format.pieces[0] is Shown(spec) &&
+            spec.kind == b'g' &&
+            spec.width < 0
+        {
+            if !(spec.plus || spec.space || spec.full || spec.zero || spec.minus) &&
+                spec.precision != GIVEN
+            {
                 digits = if spec.precision < 0 { 6 } else { spec.precision as usize }
             }
         }
@@ -249,7 +279,11 @@ impl Style {
         for p in self.format.pieces {
             match p {
                 Literal { from, to } => out.extend(self.format.text[from as usize..to as usize])
-                Shown(spec) => if spec.kind == b'%' { out.push(b'%') } else { put_spec(mut out, x, spec) }
+                Shown(spec) => if spec.kind == b'%' {
+                    out.push(b'%')
+                } else {
+                    put_spec(mut out, x, spec)
+                }
             }
         }
     }
@@ -275,7 +309,8 @@ test "formats" {
     expect formatted("%.2f %.0f %8.3f %e %G", 3.14159) == "3.14 3    3.142 3.141590e+00 3.14159"
     expect formatted("%+d % d %.5d %d", 7.9) == "+7  7 00007 7"
     expect formatted("%#.3g %g %g", 1.0) == "1.00 1 1" && formatted("%z", 1.0) == "%z"
-    expect formatted("%u", -1.0) == "18446744073709551615" && formatted("%d", 1e20) == "100000000000000000000"
+    expect formatted("%u", -1.0) == "18446744073709551615" &&
+        formatted("%d", 1e20) == "100000000000000000000"
     let s = Style.of(b"%.3g")
     var out: Vec<u8> = []
     s.put(mut out, 3.14159)

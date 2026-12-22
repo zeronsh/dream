@@ -1,0 +1,45 @@
+use std.unicode.{lowercase_of, uppercase_of}
+
+pub struct Cases {
+    known: Option<Map<u32, u32>> = None
+}
+
+impl Cases {
+    fn find(mut self, c: u32, upper: bool) -> u32
+        needs Alloc
+    {
+        let key = c * 2 + upper as u32
+        if self.known is None { self.known = Some(Map.new()) }
+        if self.known is Some(known) && known.get(key) is Some(found) { return found }
+        let found = if upper { uppercase_of(c) } else { lowercase_of(c) }
+        match mut self.known {
+            Some(mut known) => { known.insert(key, found) }
+            None => {}
+        }
+        found
+    }
+    pub fn put(mut self, mut out: Vec<u8>, text: str, upper: bool)
+        needs Alloc
+    {
+        for c in text.chars() {
+            if (c as u32) < 128 {
+                out.push(if upper { (c as u8).to_upper() } else { (c as u8).to_lower() })
+            } else if char.from_u32(self.find(c as u32, upper)) is Some(changed) {
+                out.extend("{changed}".bytes())
+            }
+        }
+    }
+}
+
+fn changed(text: str, upper: bool) -> String
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    Cases {}.put(mut out, text, upper)
+    String.from_utf8(move out) else { "" }
+}
+
+test "cases beyond ASCII" {
+    expect changed("Été, straße Ωμέγα Жук 1", true) == "ÉTÉ, STRAßE ΩΜΈΓΑ ЖУК 1"
+    expect changed("Été ΩΜΈΓΑ ЖУК 1", false) == "été ωμέγα жук 1"
+}

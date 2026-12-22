@@ -1,3 +1,4 @@
+use cases.Cases
 use code.{Constant, LOCAL, NONE, Op, Program, special_name}
 use fields.{Fields, Separator, Span, Splitting, char_len}
 use format.{Format, GIVEN, Spec, Style, parse_format, put_padded, put_spec}
@@ -83,6 +84,8 @@ pub struct Machine {
     splitting: Splitting = Splitting {}
     loose: bool = false
     stale: bool = false
+    composed: bool = false
+    whole_as: Cell = Cell.Empty
     changed: Vec<Cell> = []
     patterns: Patterns = Patterns {}
     walks: Vec<Walk> = []
@@ -100,6 +103,7 @@ pub struct Machine {
     first: Vec<u8> = []
     second: Vec<u8> = []
     built: Vec<u8> = []
+    cases: Cases = Cases {}
     arguments: Vec<usize> = []
     formats: Vec<Format> = []
     pieces: Fields = Fields {}
@@ -220,7 +224,7 @@ fn find_text(text: [u8], wanted: [u8]) -> Option<usize> {
 fn put_char(mut out: Vec<u8>, x: f64, utf8: bool)
     needs Alloc
 {
-    let code = x as i64
+    let code = if x > 0.0 { x as u64 as i64 } else { x as i64 }
     if utf8 && code >= 128 && char.from_u32(min(code, 0xffff_ffff) as u32) is Some(c) {
         out.extend("{c}".bytes())
     } else {
@@ -239,7 +243,12 @@ fn put_replacement(mut out: Vec<u8>, with: [u8], matched: [u8])
         } else if b == b'\\' && i + 1 < with.len && with[i + 1] == b'&' {
             out.push(b'&')
             i += 1
-        } else if b == b'\\' && i + 1 < with.len && with[i + 1] == b'\\' && i + 2 < with.len && with[i + 2] == b'&' {
+        } else if b == b'\\' &&
+            i + 1 < with.len &&
+            with[i + 1] == b'\\' &&
+            i + 2 < with.len &&
+            with[i + 2] == b'&'
+        {
             out.push(b'\\')
             i += 1
         } else {
@@ -301,7 +310,15 @@ impl Machine {
         m.argument_count = m.global("ARGC").or(usize.MAX)
         m.argument_table = m.global("ARGV").or(usize.MAX)
         m.terminator = m.global("RT").or(usize.MAX)
-        for (name, value) in [("FS", " "), ("OFS", " "), ("ORS", "\n"), ("RS", "\n"), ("SUBSEP", "\x1c"), ("CONVFMT", "%.6g"), ("OFMT", "%.6g")] {
+        for (name, value) in [
+            ("FS", " "),
+            ("OFS", " "),
+            ("ORS", "\n"),
+            ("RS", "\n"),
+            ("SUBSEP", "\x1c"),
+            ("CONVFMT", "%.6g"),
+            ("OFMT", "%.6g")
+        ] {
             if m.global(name) is Some(i) { m.cells[i] = Cell.Text(m.texts.make(value.bytes())) }
         }
         if m.match_start != usize.MAX { m.cells[m.match_start] = Number(0.0) }
@@ -331,7 +348,9 @@ impl Machine {
     pub fn set_arguments(mut self, given: [str])
         needs Alloc
     {
-        if self.argument_count != usize.MAX { self.cells[self.argument_count] = Number(given.len as f64) }
+        if self.argument_count != usize.MAX {
+            self.cells[self.argument_count] = Number(given.len as f64)
+        }
         var entries: Vec<(String, String)> = []
         for i in 0..given.len { entries.push(("{i}", given[i].to_string())) }
         self.fill_table("ARGV", entries)
@@ -374,7 +393,8 @@ impl Machine {
         match c {
             Number(x) | Digits(x) | Looks { number: x, .. } => x
             Text(t) | Input(t) => to_number(self.texts.get(t))
-            Part { from, to } | Piece { from, to } => to_number(self.page()[from as usize..to as usize])
+            Part { from, to } | Piece { from, to } =>
+                to_number(self.page()[from as usize..to as usize])
             _ => 0.0
         }
     }
@@ -437,10 +457,12 @@ impl Machine {
                 self.texts.keep(t)
                 c
             }
-            Part { from, to } =>
-                Input(self.texts.make(page_of(self.owned, self.own, self.main.buffer)[from as usize..to as usize]))
-            Piece { from, to } =>
-                Cell.Text(self.texts.make(page_of(self.owned, self.own, self.main.buffer)[from as usize..to as usize]))
+            Part { from, to } => Input(self.texts.make(
+                page_of(self.owned, self.own, self.main.buffer)[from as usize..to as usize]
+            ))
+            Piece { from, to } => Cell.Text(self.texts.make(
+                page_of(self.owned, self.own, self.main.buffer)[from as usize..to as usize]
+            ))
             OwnTable(id) => Table(id)
             _ => c
         }
@@ -523,8 +545,12 @@ impl Machine {
     {
         if self.owned || self.splitting.lines { return false }
         match self.splitting.by {
-            Blanks => if self.main.fields.done < self.main.filled { self.main.fields.find_edges(self.main.buffer, self.main.filled) }
-            Byte(b) => if self.main.fields.done < self.main.filled { self.main.fields.find_byte(self.main.buffer, self.main.filled, b) }
+            Blanks => if self.main.fields.done < self.main.filled {
+                self.main.fields.find_edges(self.main.buffer, self.main.filled)
+            }
+            Byte(b) => if self.main.fields.done < self.main.filled {
+                self.main.fields.find_byte(self.main.buffer, self.main.filled, b)
+            }
             _ => return false
         }
         true
@@ -534,7 +560,9 @@ impl Machine {
         needs Alloc
     {
         if self.fields.complete { return self.fields.count }
-        if self.has_marks() { return self.fields.count_marked(self.main.buffer, self.main.fields, self.splitting.by) }
+        if self.has_marks() {
+            return self.fields.count_marked(self.main.buffer, self.main.fields, self.splitting.by)
+        }
         self.split_all()
         self.fields.count
     }
@@ -560,12 +588,17 @@ impl Machine {
         if n == 0 { return self.whole() }
         if n > self.fields.count && !self.fields.complete {
             if n > self.fields.count * 2 + 4 && self.has_marks() {
-                let s = self.fields.seek(self.main.buffer, self.main.fields, self.splitting.by, n) else { return Empty }
+                let s = self.fields.seek(
+                    self.main.buffer,
+                    self.main.fields,
+                    self.splitting.by,
+                    n
+                ) else { return Text(EMPTY) }
                 return Part { from: s.from, to: s.to }
             }
             self.split_to(n + self.fields.count)
         }
-        if n > self.fields.count { return Empty }
+        if n > self.fields.count { return Text(EMPTY) }
         if self.stale && self.changed[n - 1] is Absent {
             let s = self.fields.spans[n - 1]
             return self.kept(Part { from: s.from, to: s.to })
@@ -583,7 +616,13 @@ impl Machine {
         needs Alloc
     {
         if self.stale { self.rebuild() }
+        if self.composed { return self.whole_as_made() }
         Part { from: self.from as u32, to: self.to as u32 }
+    }
+    @noinline
+    fn whole_as_made(self) -> Cell {
+        if self.whole_as is Empty { return Piece { from: self.from as u32, to: self.to as u32 } }
+        self.whole_as
     }
     @noinline
     fn rebuild(mut self)
@@ -608,6 +647,8 @@ impl Machine {
         self.from = 0
         self.to = self.own.len
         self.stale = false
+        self.composed = true
+        self.whole_as = Cell.Empty
     }
     fn forget_changes(mut self) {
         for c in self.changed { self.texts.drop_cell(c) }
@@ -622,8 +663,20 @@ impl Machine {
         self.spare.clear()
         show_into(mut self.spare, self.texts, page, self.number_style, c)
         self.take_spare()
+        match c {
+            Number(_) | Digits(_) | Absent => {
+                self.composed = true
+                self.whole_as = c
+            }
+            Empty | Text(_) | Piece { .. } => {
+                self.composed = true
+                self.whole_as = Cell.Empty
+            }
+            _ => {}
+        }
     }
     fn take_spare(mut self) {
+        self.composed = false
         swap(mut self.own, mut self.spare)
         self.owned = true
         self.from = 0
@@ -657,7 +710,11 @@ impl Machine {
         while self.fields.count < count {
             let i = self.fields.count
             let none = Span { from: 0, to: 0 }
-            if i < self.fields.spans.len { self.fields.spans[i] = none } else { self.fields.spans.push(none) }
+            if i < self.fields.spans.len {
+                self.fields.spans[i] = none
+            } else {
+                self.fields.spans.push(none)
+            }
             self.fields.count += 1
             self.changed.push(Absent)
         }
@@ -758,7 +815,8 @@ impl Machine {
         needs Alloc
     {
         match key {
-            Number(x) if (x as i64) as f64 == x && x.abs() < 9e15 => return self.tables[id].get_whole(x as i64)
+            Number(x) if (x as i64) as f64 == x && x.abs() < 9e15 =>
+                return self.tables[id].get_whole(x as i64)
             Digits(x) => return self.tables[id].get_whole(x as i64)
             _ => {}
         }
@@ -774,7 +832,8 @@ impl Machine {
         needs Alloc
     {
         match key {
-            Number(x) if (x as i64) as f64 == x && x.abs() < 9e15 => return self.tables[id].place_whole(x as i64)
+            Number(x) if (x as i64) as f64 == x && x.abs() < 9e15 =>
+                return self.tables[id].place_whole(x as i64)
             Digits(x) => return self.tables[id].place_whole(x as i64)
             _ => {}
         }
@@ -794,7 +853,10 @@ impl Machine {
         if view_of(value) is Some((from, to)) && text_in(old) is Some(t) {
             let page = page_of(self.owned, self.own, self.main.buffer)
             let made = self.texts.replace(t, page[from as usize..to as usize])
-            self.tables[id].put(place, if value is Part { .. } { Input(made) } else { Cell.Text(made) })
+            self.tables[id].put(
+                place,
+                if value is Part { .. } { Input(made) } else { Cell.Text(made) }
+            )
             return
         }
         let new = self.kept(value)
@@ -837,7 +899,10 @@ impl Machine {
         let wanted = self.cells[b]
         let which = self.pattern_of(wanted)?
         let page = page_of(self.owned, self.own, self.main.buffer)
-        self.patterns.test(which, show(self.texts, page, self.number_style, mut self.first, self.cells[a]))
+        self.patterns.test(
+            which,
+            show(self.texts, page, self.number_style, mut self.first, self.cells[a])
+        )
     }
     fn gather(mut self, code: [Op], pc: usize, count: usize, base: usize) -> usize
         needs Alloc
@@ -861,7 +926,9 @@ impl Machine {
     {
         self.built.clear()
         let page = page_of(self.owned, self.own, self.main.buffer)
-        for i in self.arguments { show_into(mut self.built, self.texts, page, self.number_style, self.cells[i]) }
+        for i in self.arguments {
+            show_into(mut self.built, self.texts, page, self.number_style, self.cells[i])
+        }
     }
     fn append_to(mut self, i: usize)
         needs Alloc
@@ -891,7 +958,13 @@ impl Machine {
         let page = page_of(self.owned, self.own, self.main.buffer)
         for n in 0..self.arguments.len {
             if n > 0 { self.built.extend(self.subscript) }
-            show_into(mut self.built, self.texts, page, self.number_style, self.cells[self.arguments[n]])
+            show_into(
+                mut self.built,
+                self.texts,
+                page,
+                self.number_style,
+                self.cells[self.arguments[n]]
+            )
         }
     }
 
@@ -900,7 +973,8 @@ impl Machine {
         fails Trouble
     {
         let page = page_of(self.owned, self.own, self.main.buffer)
-        let text = show(self.texts, page, self.number_style, mut self.first, self.cells[self.arguments[0]])
+        let text =
+            show(self.texts, page, self.number_style, mut self.first, self.cells[self.arguments[0]])
         var which = self.formats.iter().position(|f| f.text.as_slice() == text) else { usize.MAX }
         if which == usize.MAX {
             if self.formats.len >= 64 { self.formats.clear() }
@@ -912,7 +986,8 @@ impl Machine {
         for n in 0..self.formats[which].pieces.len {
             let piece = self.formats[which].pieces[n]
             match piece {
-                Literal { from, to } => self.built.extend(self.formats[which].text[from as usize..to as usize])
+                Literal { from, to } =>
+                    self.built.extend(self.formats[which].text[from as usize..to as usize])
                 Shown(given) => {
                     var spec = given
                     if spec.width == GIVEN {
@@ -924,7 +999,8 @@ impl Machine {
                     }
                     if spec.precision == GIVEN {
                         if next >= self.arguments.len { fail FewArguments }
-                        spec.precision = max(self.number(self.cells[self.arguments[next]]) as i32, -1)
+                        spec.precision =
+                            max(self.number(self.cells[self.arguments[next]]) as i32, -1)
                         next += 1
                     }
                     if spec.kind == b'%' {
@@ -959,9 +1035,15 @@ impl Machine {
         var text = whole
         if spec.precision >= 0 {
             let limit = spec.precision as usize
-            text = whole[..if wide { char_offset(whole, limit) } else { min(limit, whole.len) }]
+            text = whole[.. if wide { char_offset(whole, limit) } else { min(limit, whole.len) }]
         }
-        put_padded(mut self.built, text, if wide { count_chars(text) } else { text.len }, spec.width, spec.minus)
+        put_padded(
+            mut self.built,
+            text,
+            if wide { count_chars(text) } else { text.len },
+            spec.width,
+            spec.minus
+        )
     }
     fn put_character(mut self, c: Cell, spec: Spec)
         needs Alloc
@@ -972,7 +1054,9 @@ impl Machine {
         } else {
             let page = page_of(self.owned, self.own, self.main.buffer)
             let text = show(self.texts, page, self.number_style, mut self.first, c)
-            if text.len > 0 { self.second.extend(text[..if self.utf8 { char_len(text, 0) } else { 1 }]) }
+            if text.len > 0 {
+                self.second.extend(text[.. if self.utf8 { char_len(text, 0) } else { 1 }])
+            }
         }
         let body = if self.second.len == 0 { b"\x00" } else { self.second.as_slice() }
         put_padded(mut self.built, body, 1, spec.width, spec.minus)
@@ -984,7 +1068,9 @@ impl Machine {
     {
         let page = page_of(self.owned, self.own, self.main.buffer)
         let name = show(self.texts, page, self.number_style, mut self.first, self.cells[to])
-        streams.output(name, direction) catch { e => fail Writing { name: text_of(name), error: e } }
+        streams.output(name, direction) catch {
+            e => fail Writing { name: text_of(name), error: e }
+        }
     }
     fn print_far(mut self, mut streams: Streams, direction: Direction, to: usize)
         needs Alloc, Fs, Proc
@@ -997,7 +1083,9 @@ impl Machine {
             return
         }
         streams.outputs[place].buffer.extend(self.built)
-        if streams.outputs[place].buffer.len >= 65536 || streams.outputs[place].place == 1 { streams.flush_output(place) }
+        if streams.outputs[place].buffer.len >= 65536 || streams.outputs[place].place == 1 {
+            streams.flush_output(place)
+        }
     }
     fn build_line(mut self)
         needs Alloc
@@ -1008,7 +1096,13 @@ impl Machine {
         if self.arguments.len == 0 { self.built.extend(page[self.from..self.to]) }
         for n in 0..self.arguments.len {
             if n > 0 { self.built.extend(self.between) }
-            show_into(mut self.built, self.texts, page, self.output_style, self.cells[self.arguments[n]])
+            show_into(
+                mut self.built,
+                self.texts,
+                page,
+                self.output_style,
+                self.cells[self.arguments[n]]
+            )
         }
         self.built.extend(self.after)
     }
@@ -1023,7 +1117,14 @@ impl Machine {
         streams.settle()
     }
     @noinline
-    fn print_here(mut self, mut streams: Streams, code: [Op], pc: usize, count: usize, base: usize) -> usize
+    fn print_here(
+        mut self,
+        mut streams: Streams,
+        code: [Op],
+        pc: usize,
+        count: usize,
+        base: usize
+    ) -> usize
         needs Alloc, Fs
     {
         let page = page_of(self.owned, self.own, self.main.buffer)
@@ -1031,14 +1132,32 @@ impl Machine {
         var next = pc
         loop {
             if code[next] is More { a, b, c } {
-                show_into(mut streams.out, self.texts, page, self.output_style, self.cells[at(a, base)])
+                show_into(
+                    mut streams.out,
+                    self.texts,
+                    page,
+                    self.output_style,
+                    self.cells[at(a, base)]
+                )
                 if left > 1 {
                     streams.out.extend(self.between)
-                    show_into(mut streams.out, self.texts, page, self.output_style, self.cells[at(b, base)])
+                    show_into(
+                        mut streams.out,
+                        self.texts,
+                        page,
+                        self.output_style,
+                        self.cells[at(b, base)]
+                    )
                 }
                 if left > 2 {
                     streams.out.extend(self.between)
-                    show_into(mut streams.out, self.texts, page, self.output_style, self.cells[at(c, base)])
+                    show_into(
+                        mut streams.out,
+                        self.texts,
+                        page,
+                        self.output_style,
+                        self.cells[at(c, base)]
+                    )
                 }
             }
             next += 1
@@ -1059,8 +1178,16 @@ impl Machine {
         let text = show(self.texts, page, self.number_style, mut self.first, c)
         let wide = self.utf8 && !is_ascii(text)
         let chars = if wide { count_chars(text) } else { text.len }
-        let skipped = if start.trunc() > 1.0 { min(start.trunc() - 1.0, chars as f64) as usize } else { 0 }
-        let taken = if count > 0.0 { min(count.trunc(), (chars - skipped) as f64) as usize } else { 0 }
+        let skipped = if start.trunc() > 1.0 {
+            min(start.trunc() - 1.0, chars as f64) as usize
+        } else {
+            0
+        }
+        let taken = if count > 0.0 {
+            min(count.trunc(), (chars - skipped) as f64) as usize
+        } else {
+            0
+        }
         let from = if wide { char_offset(text, skipped) } else { skipped }
         let until = if wide { from + char_offset(text[from..], taken) } else { from + taken }
         if view_of(c) is Some((whole, _)) {
@@ -1087,9 +1214,9 @@ impl Machine {
         let page = page_of(self.owned, self.own, self.main.buffer)
         show_into(mut self.built, self.texts, page, self.number_style, self.cells[a])
         if self.utf8 && !is_ascii(self.built) && str.from_utf8(self.built) is Some(text) {
-            let made = if upper { text.to_upper() } else { text.to_lower() }
-            let made = made.bytes().to_vec()
-            self.built = move made
+            self.spare.clear()
+            self.cases.put(mut self.spare, text, upper)
+            swap(mut self.built, mut self.spare)
         } else {
             for mut b in mut self.built {
                 if upper && b >= b'a' && b <= b'z' { b -= 32 }
@@ -1107,10 +1234,17 @@ impl Machine {
             how.lines = false
             how.by = if c is Pattern(which) {
                 let text = self.patterns.source(which)
-                if text.len == 1 && !b".^$*+?()[|\\\n".contains(text[0]) { Byte(text[0]) } else { Pattern(which) }
+                if text.len == 1 && !b".^$*+?()[|\\\n".contains(text[0]) {
+                    Byte(text[0])
+                } else {
+                    Pattern(which)
+                }
             } else {
                 let page = page_of(self.owned, self.own, self.main.buffer)
-                separator_of(show(self.texts, page, self.number_style, mut self.first, c), mut self.patterns)?
+                separator_of(
+                    show(self.texts, page, self.number_style, mut self.first, c),
+                    mut self.patterns
+                )?
             }
         }
         let id = self.table_at(table)?
@@ -1175,7 +1309,11 @@ impl Machine {
                 continue
             }
             self.built.extend(text[copied..start])
-            if simple { self.built.extend(with) } else { put_replacement(mut self.built, with, text[start..end]) }
+            if simple {
+                self.built.extend(with)
+            } else {
+                put_replacement(mut self.built, with, text[start..end])
+            }
             count += 1
             copied = end
             last = end
@@ -1202,7 +1340,11 @@ impl Machine {
         self.main.place = usize.MAX
         self.main.done = true
         loop {
-            let count = if self.argument_count == usize.MAX { 0.0 } else { self.number(self.cells[self.argument_count]) }
+            let count = if self.argument_count == usize.MAX {
+                0.0
+            } else {
+                self.number(self.cells[self.argument_count])
+            }
             if self.next_argument as f64 >= count { break }
             let id = self.table_at(self.argument_table)?
             let c = self.tables[id].get_whole(self.next_argument as i64)
@@ -1216,24 +1358,23 @@ impl Machine {
                 continue
             }
             self.any_file = true
-            if self.open_main(mut streams, name) { return true }
+            self.open_main(mut streams, name)?
+            return true
         }
         if self.any_file || self.no_more_files {
             self.no_more_files = true
             return false
         }
         self.any_file = true
-        self.open_main(mut streams, b"-")
+        self.open_main(mut streams, b"-")?
+        true
     }
-    fn open_main(mut self, mut streams: Streams, name: [u8]) -> bool
-        needs Alloc, Fs, Err
+    fn open_main(mut self, mut streams: Streams, name: [u8])
+        needs Alloc, Fs
+        fails Trouble
     {
         let place = streams.open_input(name) catch {
-            e => {
-                Err.println("dawk: cannot open `{text_of(name)}`: {e}")
-                self.status = 2
-                return false
-            }
+            e => fail Reading { name: text_of(name), error: e }
         }
         self.hold_record()
         self.main.place = place
@@ -1242,10 +1383,9 @@ impl Machine {
         self.main.filled = 0
         self.file_records = 0.0
         if self.file_name != usize.MAX {
-            let made = self.texts.make(if name == b"-" && self.next_argument == 1 { [] } else { name })
+            let made = self.texts.make(name)
             self.put(self.file_name, Input(made))
         }
-        true
     }
     fn read_main(mut self, mut streams: Streams) -> bool
         needs Alloc, Fs, Err
@@ -1282,6 +1422,7 @@ impl Machine {
     {
         if !self.read_main(mut streams)? { return false }
         if self.loose { self.forget_changes() }
+        self.composed = false
         self.owned = false
         self.from = self.main.from
         self.to = self.main.to
@@ -1299,18 +1440,27 @@ impl Machine {
         self.put(target, Input(made))
         1.0
     }
-    fn get_other(mut self, mut streams: Streams, command: bool, a: usize, into: Option<usize>) -> f64
+    fn get_other(
+        mut self,
+        mut streams: Streams,
+        command: bool,
+        a: usize,
+        into: Option<usize>
+    ) -> f64
         needs Alloc, Fs, Proc
         fails Trouble
     {
         let page = page_of(self.owned, self.own, self.main.buffer)
         let name = show(self.texts, page, self.number_style, mut self.first, self.cells[a])
         let i = streams.input(name, command) else { return -1.0 }
-        let more = streams.inputs[i].next(streams.files, self.how, mut self.patterns) else { return -1.0 }
+        let more = streams.inputs[i].next(streams.files, self.how, mut self.patterns) else {
+            return -1.0
+        }
         if !more { return 0.0 }
-        if command { self.records += 1.0 }
         if self.terminator != usize.MAX {
-            let made = self.texts.make(streams.inputs[i].buffer[streams.inputs[i].to..streams.inputs[i].ended])
+            let made = self.texts.make(
+                streams.inputs[i].buffer[streams.inputs[i].to..streams.inputs[i].ended]
+            )
             self.put(self.terminator, Cell.Text(made))
         }
         let found = streams.inputs[i].buffer[streams.inputs[i].from..streams.inputs[i].to]
@@ -1376,7 +1526,8 @@ impl Machine {
     {
         streams.flush_all()
         let page = page_of(self.owned, self.own, self.main.buffer)
-        let command = text_of(show(self.texts, page, self.number_style, mut self.first, self.cells[a]))
+        let command =
+            text_of(show(self.texts, page, self.number_style, mut self.first, self.cells[a]))
         match move try Proc.start(["/bin/sh", "-c", command]) {
             Ok(child) => {
                 let Child { id, input, out } = move child
@@ -1435,11 +1586,24 @@ impl Machine {
         let wanted = self.cells[self.arguments[0]]
         let which = self.pattern_of(wanted)?
         let page = page_of(self.owned, self.own, self.main.buffer)
-        let with = show(self.texts, page, self.number_style, mut self.second, self.cells[self.arguments[1]]).to_vec()
-        let how = show(self.texts, page, self.number_style, mut self.second, self.cells[self.arguments[2]])
+        let with = show(
+            self.texts,
+            page,
+            self.number_style,
+            mut self.second,
+            self.cells[self.arguments[1]]
+        ).to_vec()
+        let how = show(
+            self.texts,
+            page,
+            self.number_style,
+            mut self.second,
+            self.cells[self.arguments[2]]
+        )
         let all = how.len > 0 && how[0] | 32 == b'g'
         let wanted = if all { 0 } else { max(to_number(how), 1.0) as usize }
-        let text = show(self.texts, page, self.number_style, mut self.first, self.cells[self.arguments[3]])
+        let text =
+            show(self.texts, page, self.number_style, mut self.first, self.cells[self.arguments[3]])
         self.built.clear()
         var count = 0usize
         var from = 0usize
@@ -1479,8 +1643,8 @@ impl Machine {
             Sin => x.sin()
             Cos => x.cos()
             Exp => x.exp()
-            Log => x.ln()
-            Sqrt => x.sqrt()
+            Log => if x < 0.0 { -f64.NAN } else { x.ln() }
+            Sqrt => if x < 0.0 { -f64.NAN } else { x.sqrt() }
             Atan2 => x.atan2(self.number(self.cells[self.arguments[1]]))
             Rand => self.next_random()
             Srand => {
@@ -1492,7 +1656,13 @@ impl Machine {
             System => self.run_command(mut streams, a)
             Close => {
                 let page = page_of(self.owned, self.own, self.main.buffer)
-                streams.close(show(self.texts, page, self.number_style, mut self.first, self.cells[a]))
+                streams.close(show(
+                    self.texts,
+                    page,
+                    self.number_style,
+                    mut self.first,
+                    self.cells[a]
+                ))
             }
             Fflush => {
                 streams.flush_all()
@@ -1510,7 +1680,13 @@ impl Machine {
                 var bits = x as u64
                 for i in 1..count {
                     let y = self.number(self.cells[self.arguments[i]]) as u64
-                    bits = if which == BitAnd { bits & y } else if which == BitOr { bits | y } else { bits ^ y }
+                    bits = if which == BitAnd {
+                        bits & y
+                    } else if which == BitOr {
+                        bits | y
+                    } else {
+                        bits ^ y
+                    }
                 }
                 bits as f64
             }
@@ -1545,7 +1721,11 @@ impl Machine {
         } else {
             b"%a %b %e %H:%M:%S UTC %Y"
         }
-        let seconds = if count > 1 { self.number(self.cells[self.arguments[1]]) as i64 } else { Clock.time().seconds }
+        let seconds = if count > 1 {
+            self.number(self.cells[self.arguments[1]]) as i64
+        } else {
+            Clock.time().seconds
+        }
         self.built.clear()
         put_time(mut self.built, form, seconds)
     }
@@ -1618,7 +1798,11 @@ impl Machine {
             }
             SubstrFor { to, a, b } => {
                 let start = self.number(self.cells[at(b, base)])
-                let count = if code[pc] is More { a: c, .. } { self.number(self.cells[at(c, base)]) } else { 0.0 }
+                let count = if code[pc] is More { a: c, .. } {
+                    self.number(self.cells[at(c, base)])
+                } else {
+                    0.0
+                }
                 pc += 1
                 self.substring(at(to, base), at(a, base), start, count)
             }
@@ -1627,18 +1811,34 @@ impl Machine {
                 self.put_new(at(to, base), x)
             }
             Split { to, a, table } => {
-                let by = if code[pc] is More { a: c, .. } && c != NONE { Some(self.cells[at(c, base)]) } else { None }
+                let by = if code[pc] is More { a: c, .. } && c != NONE {
+                    Some(self.cells[at(c, base)])
+                } else {
+                    None
+                }
                 pc += 1
                 self.split_text(at(to, base), at(a, base), at(table, base), by)?
             }
             Lower { to, a } => self.change_case(at(to, base), at(a, base), false)
             Upper { to, a } => self.change_case(at(to, base), at(a, base), true)
-            Int { to, a } => self.put_new(at(to, base), self.number(self.cells[at(a, base)]).trunc())
+            Int { to, a } =>
+                self.put_new(at(to, base), self.number(self.cells[at(a, base)]).trunc())
             Replace { to, a, with } | ReplaceAll { to, a, with } => {
                 let all = code[here] is ReplaceAll { .. }
-                let (by, result) = if code[pc] is More { a: x, b: y, .. } { (x, y) } else { (to, to) }
+                let (by, result) = if code[pc] is More { a: x, b: y, .. } {
+                    (x, y)
+                } else {
+                    (to, to)
+                }
                 pc += 1
-                self.replace(at(to, base), at(a, base), at(with, base), at(by, base), at(result, base), all)?
+                self.replace(
+                    at(to, base),
+                    at(a, base),
+                    at(with, base),
+                    at(by, base),
+                    at(result, base),
+                    all
+                )?
             }
             Find { to, a, b } => self.find_match(at(to, base), at(a, base), at(b, base))?
             Sprintf { to, count } => {
@@ -1663,7 +1863,12 @@ impl Machine {
             }
             ReadFile { to, a, into } | ReadCommand { to, a, into } => {
                 let target = if into == NONE { None } else { Some(at(into, base)) }
-                let x = self.get_other(mut streams, code[here] is ReadCommand { .. }, at(a, base), target)?
+                let x = self.get_other(
+                    mut streams,
+                    code[here] is ReadCommand { .. },
+                    at(a, base),
+                    target
+                )?
                 self.put_new(at(to, base), x)
             }
             Rare { to, count, which } => {
@@ -1755,8 +1960,7 @@ impl Machine {
         self.put_new(to, n as f64)
     }
     @noinline
-    fn step_to(mut self, to: usize) -> bool
-    {
+    fn step_to(mut self, to: usize) -> bool {
         let w = self.walks.len - 1
         let i = self.walks[w].at
         if i == self.walks[w].keys.len {
@@ -1770,7 +1974,15 @@ impl Machine {
         false
     }
     @noinline
-    fn enter(mut self, program: Program, function: u16, pc: usize, base: usize, new: usize, to: usize)
+    fn enter(
+        mut self,
+        program: Program,
+        function: u16,
+        pc: usize,
+        base: usize,
+        new: usize,
+        to: usize
+    )
         needs Alloc
         fails Trouble
     {
@@ -1835,7 +2047,10 @@ impl Machine {
                     let count = self.count_fields()
                     self.put_new(at(to, base), count as f64)
                 }
-                Op.Records { to, of_file } => self.put_new(at(to, base), if of_file { self.file_records } else { self.records })
+                Op.Records { to, of_file } => self.put_new(
+                    at(to, base),
+                    if of_file { self.file_records } else { self.records }
+                )
                 Add { to, a, b } => {
                     let (x, y) = self.pair(at(a, base), at(b, base))
                     self.put_new(at(to, base), x + y)
@@ -1858,7 +2073,8 @@ impl Machine {
                     if y == 0.0 { fail ByZeroInRem }
                     self.put_new(at(to, base), remainder(x, y))
                 }
-                Negate { to, a } => self.put_new(at(to, base), -self.number(self.cells[at(a, base)]))
+                Negate { to, a } =>
+                    self.put_new(at(to, base), -self.number(self.cells[at(a, base)]))
                 Plain { to, a } => self.put_new(at(to, base), self.number(self.cells[at(a, base)]))
                 Not { to, a } => self.put_bool(at(to, base), !self.truth(self.cells[at(a, base)]))
                 IsLess { to, a, b } => {
@@ -1880,21 +2096,37 @@ impl Machine {
                 Jump { to } => pc = to as usize
                 JumpIf { a, to } => if self.truth(self.cells[at(a, base)]) { pc = to as usize }
                 JumpUnless { a, to } => if !self.truth(self.cells[at(a, base)]) { pc = to as usize }
-                UnlessLess { a, b, by } => if !self.less(at(a, base), at(b, base)) { pc = step(pc, by) }
-                UnlessAtMost { a, b, by } => if !self.at_most(at(a, base), at(b, base)) { pc = step(pc, by) }
+                UnlessLess { a, b, by } => if !self.less(at(a, base), at(b, base)) {
+                    pc = step(pc, by)
+                }
+                UnlessAtMost { a, b, by } => if !self.at_most(at(a, base), at(b, base)) {
+                    pc = step(pc, by)
+                }
                 IfLess { a, b, by } => if self.less(at(a, base), at(b, base)) { pc = step(pc, by) }
-                IfAtMost { a, b, by } => if self.at_most(at(a, base), at(b, base)) { pc = step(pc, by) }
-                UnlessSame { a, b, by } => if !self.same(at(a, base), at(b, base)) { pc = step(pc, by) }
-                UnlessDifferent { a, b, by } => if self.same(at(a, base), at(b, base)) { pc = step(pc, by) }
-                UnlessMatch { a, b, by } => if !self.matches(at(a, base), at(b, base))? { pc = step(pc, by) }
+                IfAtMost { a, b, by } => if self.at_most(at(a, base), at(b, base)) {
+                    pc = step(pc, by)
+                }
+                UnlessSame { a, b, by } => if !self.same(at(a, base), at(b, base)) {
+                    pc = step(pc, by)
+                }
+                UnlessDifferent { a, b, by } => if self.same(at(a, base), at(b, base)) {
+                    pc = step(pc, by)
+                }
+                UnlessMatch { a, b, by } => if !self.matches(at(a, base), at(b, base))? {
+                    pc = step(pc, by)
+                }
                 Matches { to, a, b } => {
                     let yes = self.matches(at(a, base), at(b, base))?
                     self.put_bool(at(to, base), yes)
                 }
-                Element { to, table, key } => self.element(at(to, base), at(table, base), at(key, base))?
-                Store { table, key, value } => self.store_at(at(table, base), at(key, base), at(value, base))?
-                AddTo { table, key, value } => self.add_to(at(table, base), at(key, base), at(value, base))?
-                Contains { to, table, key } => self.contains(at(to, base), at(table, base), at(key, base))?
+                Element { to, table, key } =>
+                    self.element(at(to, base), at(table, base), at(key, base))?
+                Store { table, key, value } =>
+                    self.store_at(at(table, base), at(key, base), at(value, base))?
+                AddTo { table, key, value } =>
+                    self.add_to(at(table, base), at(key, base), at(value, base))?
+                Contains { to, table, key } =>
+                    self.contains(at(to, base), at(table, base), at(key, base))?
                 Step { to, end } => if self.step_to(at(to, base)) { pc = end as usize }
                 Op.Call { function, first, to } => {
                     let new = base + first as usize

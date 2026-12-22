@@ -1,9 +1,12 @@
 use std.time.{Civil, Date, Time, days_from_civil}
 
-const DAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const DAYS: [str; 7] = [
+    "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
+]
+
 const MONTHS: [str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
-    "December"
+    "January", "February", "March", "April", "May", "June", "July", "August", "September",
+    "October", "November", "December"
 ]
 
 fn put(mut out: Vec<u8>, move text: String)
@@ -111,14 +114,18 @@ pub fn time_of(text: [u8]) -> f64 {
     }
     if count < 6 { return -1.0 }
     let months = parts[0] * 12 + parts[1] - 1
-    let first = days_from_civil(Date { year: months.div_floor(12) as i32, month: months.rem_floor(12) as u32 + 1, day: 1 })
+    let first = days_from_civil(Date {
+        year: months.div_floor(12) as i32,
+        month: months.rem_floor(12) as u32 + 1,
+        day: 1
+    })
     ((first + parts[2] - 1) * 86400 + parts[3] * 3600 + parts[4] * 60 + parts[5]) as f64
 }
 
 test "a moment is written as strftime writes it" {
     var out: Vec<u8> = []
     put_time(mut out, b"%Y-%m-%d %H:%M:%S %j %U %W %V %G %u %a %B %y %I%p", 1000000000)
-    expect out.as_slice() == b"2001-09-09 01:46:40 252 36 35 36 2001 7 Sun September 01 01AM"
+    expect out.as_slice() == b"2001-09-09 01:46:40 252 36 36 36 2001 7 Sun September 01 01AM"
     expect time_of(b"2001 09 09 01 46 40") == 1000000000.0
     expect time_of(b"2001 09") == -1.0
 }

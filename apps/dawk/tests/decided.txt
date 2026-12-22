@@ -1,0 +1,1 @@
+utf8 C.UTF-8 { n = gsub(/x*/, "-"); print n, $0 } @input => an empty match is not looked for inside a character

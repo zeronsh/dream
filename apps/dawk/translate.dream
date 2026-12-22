@@ -75,7 +75,11 @@ impl Translation {
         needs Alloc
     {
         if code >= 128 {
-            if self.utf8 { self.out.push_str("\\x\{{code:x}\}") } else { self.out.push_str("\\x{code:02x}") }
+            if self.utf8 {
+                self.out.push_str("\\x\{{code:x}\}")
+            } else {
+                self.out.push_str("\\x{code:02x}")
+            }
             return
         }
         let b = code as u8
@@ -267,10 +271,15 @@ impl Translation {
         needs Alloc
     {
         let rest = self.source[self.at..]
-        for name in ["alpha", "digit", "alnum", "upper", "lower", "space", "blank", "punct", "print", "graph", "cntrl", "xdigit"] {
+        for name in [
+            "alpha", "digit", "alnum", "upper", "lower", "space", "blank", "punct", "print",
+            "graph", "cntrl", "xdigit"
+        ] {
             if rest.len < name.len + 4 || rest[2..2 + name.len] != name.bytes() { continue }
             if rest[2 + name.len] != b':' || rest[3 + name.len] != b']' { continue }
-            let wide = if !self.utf8 { "" } else {
+            let wide = if !self.utf8 {
+                ""
+            } else {
                 match name {
                     "alpha" => r"\p{Alphabetic}"
                     "alnum" => r"\p{Alphabetic}\p{Nd}"
@@ -297,7 +306,10 @@ impl Translation {
         }
         if b == b'[' && self.at + 4 < self.source.len {
             let kind = self.source[self.at + 1]
-            if (kind == b'.' || kind == b'=') && self.source[self.at + 3] == kind && self.source[self.at + 4] == b']' {
+            if (kind == b'.' || kind == b'=') &&
+                self.source[self.at + 3] == kind &&
+                self.source[self.at + 4] == b']'
+            {
                 let code = self.source[self.at + 2] as u32
                 self.at += 5
                 return code
@@ -325,9 +337,18 @@ impl Translation {
                 return
             }
             first = false
-            if b == b'[' && self.at + 1 < self.source.len && self.source[self.at + 1] == b':' && self.named() { continue }
+            if b == b'[' &&
+                self.at + 1 < self.source.len &&
+                self.source[self.at + 1] == b':' &&
+                self.named()
+            {
+                continue
+            }
             let low = self.member()?
-            if self.peek() == b'-' && self.at + 1 < self.source.len && self.source[self.at + 1] != b']' {
+            if self.peek() == b'-' &&
+                self.at + 1 < self.source.len &&
+                self.source[self.at + 1] != b']'
+            {
                 self.at += 1
                 let high = self.member()?
                 if high < low { fail BackwardRange }

@@ -70,7 +70,10 @@ impl Table {
         loop {
             let slot = self.slots[i]
             if slot == NO_ENTRY { return None }
-            if (slot >> 32) as u32 == hash && slot as u32 > 1 && matches(self.entries[slot as u32 as usize - 2]) {
+            if (slot >> 32) as u32 == hash &&
+                slot as u32 > 1 &&
+                matches(self.entries[slot as u32 as usize - 2])
+            {
                 return Some(i)
             }
             i = (i + 1) & mask
@@ -202,7 +205,11 @@ impl Table {
     }
     @inline
     pub fn put(mut self, place: usize, value: Cell) {
-        if place & FAR == 0 { self.dense[place] = value } else { self.entries[place & ~FAR].value = value }
+        if place & FAR == 0 {
+            self.dense[place] = value
+        } else {
+            self.entries[place & ~FAR].value = value
+        }
     }
     pub fn remove_whole(mut self, mut texts: Texts, k: i64) {
         let i = (k -% 1) as usize
@@ -279,8 +286,13 @@ impl Table {
 const FAR: usize = 1 << 62
 
 test "whole and written keys" {
-    expect whole_key(b"12") == Some(12) && whole_key(b"-7") == Some(-7) && whole_key(b"0") == Some(0)
-    expect whole_key(b"01").is_none && whole_key(b"-0").is_none && whole_key(b"-").is_none && whole_key(b"1a").is_none
+    expect whole_key(b"12") == Some(12) &&
+        whole_key(b"-7") == Some(-7) &&
+        whole_key(b"0") == Some(0)
+    expect whole_key(b"01").is_none &&
+        whole_key(b"-0").is_none &&
+        whole_key(b"-").is_none &&
+        whole_key(b"1a").is_none
     var texts = Texts.new()
     var t = Table {}
     for k in [3, 1, 2, 100, -5] {

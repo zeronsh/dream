@@ -18,6 +18,7 @@ struct Wanted {
     rest: Vec<str> = []
     csv: bool = false
     strict: bool = false
+    old: bool = false
     help: bool = false
     version: bool = false
 }
@@ -64,7 +65,8 @@ fn read_arguments(args: [str]) -> Wanted
         if a.starts_with("--") {
             match a {
                 "--csv" => w.csv = true
-                "--posix" | "--traditional" => w.strict = true
+                "--posix" => w.strict = true
+                "--traditional" => w.old = true
                 "--help" => w.help = true
                 "--version" => w.version = true
                 _ => fail Unknown(a)
@@ -77,7 +79,8 @@ fn read_arguments(args: [str]) -> Wanted
             at += 1
             match kind {
                 b'k' => w.csv = true
-                b'P' | b'c' => w.strict = true
+                b'P' => w.strict = true
+                b'c' => w.old = true
                 b'h' => w.help = true
                 b'V' => w.version = true
                 b'F' | b'v' | b'f' => {
@@ -92,7 +95,9 @@ fn read_arguments(args: [str]) -> Wanted
                         b'F' => w.separator = Some(value)
                         b'f' => w.files.push(value)
                         _ => {
-                            let (name, text) = value.split_once("=") else { fail NotAnAssignment(value) }
+                            let (name, text) = value.split_once("=") else {
+                                fail NotAnAssignment(value)
+                            }
                             if !is_name(name) { fail NotAnAssignment(value) }
                             w.presets.push((name, text))
                         }
@@ -126,7 +131,9 @@ fn read_program(files: [str]) -> Vec<u8>
         loop {
             let start = source.len
             source.resize(start + 65536, 0)
-            let n = Fs.read(file, mut source[start..]) catch { e => fail "cannot read `{path}`: {e}" }
+            let n = Fs.read(file, mut source[start..]) catch {
+                e => fail "cannot read `{path}`: {e}"
+            }
             source.truncate(start + n)
             if n == 0 { break }
         }
@@ -153,7 +160,11 @@ fn describe(e: SyntaxError, source: [u8]) -> String
     needs Alloc
 {
     let near = str.from_utf8(source[e.from as usize..e.to as usize]) else { "" }
-    if near.trim().len == 0 { "line {e.line}: {e.problem}" } else { "line {e.line}: {e.problem} near `{near}`" }
+    if near.trim().len == 0 {
+        "line {e.line}: {e.problem}"
+    } else {
+        "line {e.line}: {e.problem} near `{near}`"
+    }
 }
 
 fn work(args: [str], wanted: Wanted) -> i32
@@ -169,7 +180,7 @@ fn work(args: [str], wanted: Wanted) -> i32
         source.extend(rest[0].bytes())
         rest = rest[1..]
     }
-    let tree = parse(source, wanted.strict) catch { e => fail describe(e, source) }
+    let tree = parse(source, wanted.strict || wanted.old) catch { e => fail describe(e, source) }
     let program = compile(tree) catch { e => fail describe(e, source) }
     var machine = Machine.new(program, speaks_utf8()) catch { e => fail "{e}" }
     var given: Vec<str> = ["awk"]
@@ -178,7 +189,11 @@ fn work(args: [str], wanted: Wanted) -> i32
     var entries: Vec<(String, String)> = []
     for (name, value) in Env.all() { entries.push((name.to_string(), value.to_string())) }
     machine.fill_table("ENVIRON", entries)
-    if wanted.separator is Some(text) { machine.preset("FS", if text == "t" { "\t" } else { text }) catch { e => fail "{e}" } }
+    if wanted.separator is Some(text) {
+        machine.preset("FS", if text == "t" && wanted.old { "\t" } else { text }) catch {
+            e => fail "{e}"
+        }
+    }
     if wanted.csv { machine.read_csv() }
     for (name, value) in wanted.presets { machine.preset(name, value) catch { e => fail "{e}" } }
     var streams = Streams.new() catch { e => fail "{e}" }

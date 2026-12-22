@@ -60,7 +60,11 @@ impl Fields {
     pub fn split_marked(mut self, page: [u8], marks: Marks, by: Separator, wanted: usize)
         needs Alloc
     {
-        if by is Byte(_) { self.split_at_bytes(marks, wanted) } else { self.split_at_edges(page, marks, wanted) }
+        if by is Byte(_) {
+            self.split_at_bytes(marks, wanted)
+        } else {
+            self.split_at_edges(page, marks, wanted)
+        }
     }
     fn split_at_bytes(mut self, marks: Marks, wanted: usize)
         needs Alloc
@@ -135,7 +139,11 @@ impl Fields {
             self.count
         } else {
             let edges = marks.count(from + 1, end)
-            if self.count == 0 && !is_blank(page[from]) { 1 + edges / 2 } else { self.count + (edges + 1) / 2 }
+            if self.count == 0 && !is_blank(page[from]) {
+                1 + edges / 2
+            } else {
+                self.count + (edges + 1) / 2
+            }
         }
         self.total
     }
@@ -182,7 +190,11 @@ impl Fields {
         needs Alloc
     {
         let span = Span { from: from as u32, to: to as u32 }
-        if self.count < self.spans.len { self.spans[self.count] = span } else { self.spans.push(span) }
+        if self.count < self.spans.len {
+            self.spans[self.count] = span
+        } else {
+            self.spans.push(span)
+        }
         self.count += 1
     }
     pub fn split_to(mut self, page: [u8], how: Splitting, mut patterns: Patterns, wanted: usize)
@@ -274,7 +286,9 @@ impl Fields {
             self.add(start + from, start + a)
             from = b
             search = b
-            if lines && line < b { line = if text[b..].find(b'\n') is Some(n) { b + n } else { text.len } }
+            if lines && line < b {
+                line = if text[b..].find(b'\n') is Some(n) { b + n } else { text.len }
+            }
         }
         self.add(start + from, start + text.len)
     }
@@ -294,7 +308,8 @@ test "fields" {
     expect parts("  a bc\td ", Splitting {}, usize.MAX) == ["a", "bc", "d"]
     expect parts("a b c d", Splitting {}, 2) == ["a", "b"]
     expect parts("a,,b,", Splitting { by: Byte(b',') }, usize.MAX) == ["a", "", "b", ""]
-    expect parts("", Splitting { by: Byte(b',') }, usize.MAX).len == 0 && parts("  ", Splitting {}, 9).len == 0
+    expect parts("", Splitting { by: Byte(b',') }, usize.MAX).len == 0 &&
+        parts("  ", Splitting {}, 9).len == 0
     expect parts("aé", Splitting { by: Each, utf8: true }, 9) == ["a", "é"]
 }
 
@@ -310,7 +325,11 @@ test "marked fields are those of a walk over the bytes" {
         let to = from + (seed >> 20) as usize % 156
         for by in [Blanks, Separator.Byte(b'\t')] {
             var marks = Marks {}
-            if by is Blanks { marks.find_edges(bytes, 256) } else { marks.find_byte(bytes, 256, b'\t') }
+            if by is Blanks {
+                marks.find_edges(bytes, 256)
+            } else {
+                marks.find_byte(bytes, 256, b'\t')
+            }
             var slow = Fields {}
             slow.begin(from, to)
             slow.split_to(bytes, Splitting { by }, mut Patterns {}, usize.MAX)
@@ -327,14 +346,16 @@ test "marked fields are those of a walk over the bytes" {
                         let span = found.or(Span { from: 0, to: 0 })
                         expect found.is_some() == (n <= slow.count)
                         if n <= slow.count && found.is_some() {
-                            expect (span.from, span.to) == (slow.spans[n - 1].from, slow.spans[n - 1].to)
+                            expect (span.from, span.to) ==
+                                (slow.spans[n - 1].from, slow.spans[n - 1].to)
                         }
                     }
                 }
             }
             expect fast.count == slow.count
             for i in 0..slow.count {
-                expect (fast.spans[i].from, fast.spans[i].to) == (slow.spans[i].from, slow.spans[i].to)
+                expect (fast.spans[i].from, fast.spans[i].to) ==
+                    (slow.spans[i].from, slow.spans[i].to)
             }
         }
     }
