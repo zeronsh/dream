@@ -203,18 +203,34 @@ def has_vector(t):
     return isinstance(t, Vector) or isinstance(t, Array) and has_vector(t.of) or isinstance(t, Struct) and any(has_vector(f) for _, f in t.fields)
 
 
+def floats(t, at=0):
+    if isinstance(t, Array):
+        return [x for i in range(t.n) for x in floats(t.of, at + i * t.of.size)]
+    if isinstance(t, Struct):
+        return [x for (_, f), o in zip(t.fields, t.offsets) for x in floats(f, at + o)]
+    return [(at, t.size)] if isinstance(t, Float) else []
+
+
+def clang_loses_half(fields):
+    stored = max((t for _, t in fields), key=lambda t: (t.align, t.size))
+    kept, all_floats = set(floats(stored)), {x for _, t in fields for x in floats(t)}
+    return any((e, 4) in kept and (e + 4, 4) not in kept and ((e, 8) in all_floats or (e + 4, 4) in all_floats) for e in (0, 8))
+
+
 class Struct:
     def __init__(self, name, fields, packed, align, union):
         self.name, self.fields, self.packed, self.least, self.union = name, fields, packed, align, union
         self.dream = self.c = name
         self.align = max([1 if packed else t.align for _, t in fields] + [align])
-        at = 0
+        at, self.offsets = 0, []
         for _, t in fields:
             if union:
+                self.offsets.append(0)
                 at = max(at, t.size)
                 continue
             a = 1 if packed else t.align
-            at = -(-at // a) * a + t.size
+            self.offsets.append(-(-at // a) * a)
+            at = self.offsets[-1] + t.size
         self.size = -(-at // self.align) * self.align
 
     def value(self, r):
@@ -307,6 +323,8 @@ class Batch:
             at += t.size
             fields.append((f"f{k}", t))
         fields = fields or [("f", r.choice([Int("i32"), Float(32), Int("u8")]))]
+        if union and clang_loses_half(fields):
+            fields = fields[:1]
         return Struct(name, fields, packed and not union, r.choice([1] * 18 + [16, 16 if union else 32]), union)
 
     def ty(self, result=False):
