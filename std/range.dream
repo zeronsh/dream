@@ -154,6 +154,7 @@ test "ranges" {
     let r = 3..8i32
     expect r.len() == 5 && r.contains(3) && !r.contains(8) && !r.is_empty() && (4..4i32).is_empty() && (5..2i32).len() == 0
     expect r.iter().sum() == 25 && r.rev().collect() == [7, 6, 5, 4, 3] && r.step_by(2).collect() == [3, 5, 7]
+    expect (250..=255u8).step_by(5).collect() == [250, 255] && (4..=9i64).step_by(2).collect() == [4, 6, 8]
     expect (250..255u8).step_by(3).collect() == [250, 253] && (i64.MIN..i64.MAX).len() == usize.MAX
     expect "{r:?} {1..=2i32:?}" == "3..8 1..=2" && r == 3..8 && r != 3..9
 }

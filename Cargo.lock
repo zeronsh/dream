@@ -39,6 +39,10 @@ name = "dream-base"
 version = "0.1.0"
 
 [[package]]
+name = "dream-bench"
+version = "0.1.0"
+
+[[package]]
 name = "dream-borrow"
 version = "0.1.0"
 dependencies = [

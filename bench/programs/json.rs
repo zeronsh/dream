@@ -295,7 +295,7 @@ fn main() {
     let text = to_json(&accounts(count));
     let (mut total, mut tags, mut east, mut length) = (0.0, 0, 0, 0);
     for _ in 0..4 {
-        let parsed = parse(&text).unwrap();
+        let parsed = parse(&text).unwrap_or_else(|JsonError(at)| panic!("broken at byte {at}"));
         for a in &parsed {
             if a.active {
                 total += a.balance;
