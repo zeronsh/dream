@@ -138,6 +138,7 @@ pub struct Worker {
     kept: Vec<Kept> = []
     kept_names: Vec<u8> = []
     bar: Option<(u64, usize, usize)> = None
+    room: usize = 0
     shared: Vec<Kept> = []
     failed: Vec<usize> = []
     endings: Map<String, Sum> = Map.new()
@@ -209,6 +210,7 @@ impl Worker {
         }
         let at = self.kept[wish.most - 1]
         self.bar = Some((size, at.name_at, at.name_len))
+        self.room = self.kept.len * 2
     }
 
     pub fn keep(mut self, wish: Wish, found: Kept, name: [u8])
@@ -227,7 +229,9 @@ impl Worker {
         k.name_at = self.kept_names.len
         self.kept_names.extend(name)
         self.kept.push(k)
-        if !wish.keep_all && self.kept.len >= wish.most * 2 + 512 { self.trim(wish) }
+        if !wish.keep_all && self.kept.len >= max(self.room, wish.most * 2 + 512) {
+            self.trim(wish)
+        }
     }
 
     pub fn close(mut self)
@@ -897,4 +901,29 @@ pub fn gather(workers: [Worker], root: str, wish: Wish, known: Known) -> Tree
         for (key, sum) in sums { tree.endings.push((key.clone(), sum)) }
     }
     tree
+}
+
+test "many files of one size and one name" {
+    let wish = Wish { most: 20 }
+    var w = Worker {}
+    for i in 0..100000 {
+        let k = Kept {
+            folder: i,
+            order: 0,
+            depth: 2,
+            name_at: 0,
+            name_len: 1,
+            disk: if i % 1000 == 7 { 4096 } else { 0 },
+            apparent: 1,
+            kind: File,
+            links: 1,
+            device: 1,
+            inode: i as u64,
+            modified: 0
+        }
+        w.keep(wish, k, b"x")
+    }
+    var large = 0
+    for k in w.kept { if k.disk == 4096 { large += 1 } }
+    expect large == 100 && w.fitting == 100000 && w.kept.len < 50000
 }

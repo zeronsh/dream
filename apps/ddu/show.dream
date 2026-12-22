@@ -122,6 +122,23 @@ fn put_name(name: [u8])
     }
 }
 
+@noinline
+fn sort_rows(o: Options, mut rows: [Row]) { rows.sort_unstable_by(|a, b| compare(o, a, b)) }
+
+struct Tied {
+    from: usize
+    to: usize
+    row: usize
+}
+
+fn compare(o: Options, a: Row, b: Row) -> Ordering {
+    match o.order {
+        Size => b.size.cmp(a.size).then(a.name.cmp(b.name))
+        Count => b.items.cmp(a.items).then(a.name.cmp(b.name))
+        Name => Equal
+    }
+}
+
 impl Tree {
     fn size(self, o: Options, disk: u64, apparent: u64) -> u64 {
         if o.apparent { apparent } else { disk }
@@ -132,12 +149,19 @@ impl Tree {
     fn row_path(self, row: Row) -> Vec<u8>
         needs Alloc
     {
+        var path: Vec<u8> = []
+        self.put_path(row, mut path)
+        path
+    }
+
+    fn put_path(self, row: Row, mut into: Vec<u8>)
+        needs Alloc
+    {
         if row.folder != NOWHERE {
-            var path: Vec<u8> = []
-            self.path_of(row.folder, mut path)
-            return path
+            self.path_of(row.folder, mut into)
+        } else {
+            into.extend(self.path(self.files[row.file]))
         }
-        self.path(self.files[row.file])
     }
 
     fn folder_row(self, o: Options, i: usize) -> Row {
@@ -187,42 +211,61 @@ impl Tree {
         rows
     }
 
-    fn compare(self, o: Options, a: Row, b: Row) -> Ordering
-        needs Alloc
-    {
-        let first = match o.order {
-            Size => b.size.cmp(a.size)
-            Count => b.items.cmp(a.items)
-            Name => Equal
-        }
-        if o.order is Name { return self.row_path(a).as_slice().cmp(self.row_path(b)) }
-        let next = first.then(a.name.cmp(b.name))
-        if next is Equal { self.row_path(a).as_slice().cmp(self.row_path(b)) } else { next }
-    }
-
     fn rank(self, o: Options, mut rows: Vec<Row>, most: usize)
         needs Alloc
     {
-        let room = min(most, 1 << 40) * 2 + 64
-        if rows.len > room {
-            var (kept, seen) = (room, room)
-            rows[..room].sort_unstable_by(|a, b| self.compare(o, a, b))
-            kept = most
-            while seen < rows.len {
-                let row = rows[seen]
-                seen += 1
-                if most == 0 || self.compare(o, rows[most - 1], row) is Less { continue }
-                rows[kept] = row
-                kept += 1
-                if kept == room {
-                    rows[..room].sort_unstable_by(|a, b| self.compare(o, a, b))
-                    kept = most
-                }
-            }
-            rows.truncate(kept)
+        if most == 0 {
+            rows.clear()
+            return
         }
-        rows.sort_unstable_by(|a, b| self.compare(o, a, b))
+        var (kept, seen, room) = (0usize, 0usize, min(most, 1 << 40) * 2 + 64)
+        var last: Option<Row> = None
+        while seen < rows.len {
+            let row = rows[seen]
+            seen += 1
+            if last is Some(other) && compare(o, other, row) is Less { continue }
+            rows[kept] = row
+            kept += 1
+            if kept >= room {
+                sort_rows(o, mut rows[..kept])
+                let worst = rows[most - 1]
+                while kept > most && compare(o, worst, rows[kept - 1]) is Less { kept -= 1 }
+                last = Some(worst)
+                room = max(room, kept * 2)
+            }
+        }
+        rows.truncate(kept)
+        sort_rows(o, mut rows)
+        self.settle_ties(o, mut rows, most)
         rows.truncate(most)
+    }
+
+    fn settle_ties(self, o: Options, mut rows: [Row], most: usize)
+        needs Alloc
+    {
+        var paths: Vec<u8> = []
+        var one: Vec<u8> = []
+        var tied: Vec<Tied> = []
+        var from = 0usize
+        while from < min(rows.len, most) {
+            var to = from + 1
+            while to < rows.len && compare(o, rows[from], rows[to]) is Equal { to += 1 }
+            if to - from > 1 {
+                paths.clear()
+                tied.clear()
+                for i in from..to {
+                    let start = paths.len
+                    one.clear()
+                    self.put_path(rows[i], mut one)
+                    paths.extend(one)
+                    tied.push(Tied { from: start, to: paths.len, row: i })
+                }
+                tied.sort_unstable_by(|a, b| paths[a.from..a.to].cmp(paths[b.from..b.to]))
+                let before = rows[from..to].to_vec()
+                for i in 0..tied.len { rows[from + i] = before[tied[i].row - from] }
+            }
+            from = to
+        }
     }
 
     fn put_row(self, o: Options, row: Row)
