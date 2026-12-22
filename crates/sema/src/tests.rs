@@ -191,6 +191,27 @@ fn accepts_closures_and_iterators() {
 }
 
 #[test]
+fn a_result_that_only_names_a_type_does_not_copy_it() {
+    let table = "struct Id<T> { index: u32 }
+struct Row<T> { id: Id<T>, next: Option<Id<T>> }
+struct Kept<T> { value: T }
+struct Chain<T> { value: Option<Vec<T>>, id: Id<T> }
+struct Table<T> { rows: Vec<T> }
+impl<T> Table<T> {
+    fn last(self) -> Id<T> { Id { index: self.rows.len as u32 } }
+    fn row(self) -> Row<T> { Row { id: self.last, next: None } }
+    fn first(self) -> Kept<T> { Kept { value: self.rows[0] } }
+    fn chain(self) -> Chain<T> needs Alloc { Chain { value: Some([self.rows[0]]), id: self.last } }
+}
+";
+    accept(&[&format!("{table}fn f(t: Table<String>) -> u32 {{ t.last.index + t.row.id.index }}")]);
+    reject(&[
+        (&format!("{table}fn f(t: Table<String>) {{ let _ = t.first }}"), &[("E0240", 12, "`String` does not implement `Copy`")]),
+        (&format!("{table}fn f(t: Table<String>) needs Alloc {{ let _ = t.chain }}"), &[("E0240", 12, "`String` does not implement `Copy`")]),
+    ]);
+}
+
+#[test]
 fn variants_of_another_module_come_from_the_expected_type() {
     let kinds = "@derive(Eq)\npub enum Color { Red, Green, Blue }\npub struct Pair<T> { a: T, b: Option<T> }\npub fn same<T>(a: T, b: T) -> T { a }";
     let main = "use kinds.{Color, Pair, same}

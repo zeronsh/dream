@@ -513,7 +513,7 @@ impl Cx<'_> {
         for i in 0..sig.generics.params.len() as u32 {
             let p = &sig.generics.params[i as usize];
             let me = Ty::param(i, p.name);
-            if p.kind != GenericKind::Type || !owns(ret, me) || copy.def.is_none() || crate::resolve::in_env(&self.p, &sig.generics.bounds, me, copy) {
+            if p.kind != GenericKind::Type || !self.owns(ret, me) || copy.def.is_none() || crate::resolve::in_env(&self.p, &sig.generics.bounds, me, copy) {
                 continue;
             }
             let has = |t: Ty| t.any(&mut |x| x == me);
@@ -530,6 +530,32 @@ impl Cx<'_> {
             if borrowed && !given && !called && !sig.generics.bounds.iter().any(|b| b.ty == me && self.can_make(b.trait_.def, 0)) {
                 sig.generics.bounds.push(Bound { ty: me, trait_: copy });
             }
+        }
+    }
+    fn owns(&self, t: Ty, x: Ty) -> bool {
+        match t.kind() {
+            _ if t == x => true,
+            TyKind::Tuple(ts) => ts.iter().any(|t| self.owns(*t, x)),
+            TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(i, t)| self.owns(*t, x) && self.holds_argument(d, i as u32, &mut vec![])),
+            TyKind::Array(t, _) => self.owns(t, x),
+            _ => false,
+        }
+    }
+    fn holds_argument(&self, d: DefId, i: u32, seen: &mut Vec<(DefId, u32)>) -> bool {
+        let Some(a) = self.p.adts.get(&d) else { return true };
+        if seen.contains(&(d, i)) {
+            return false;
+        }
+        seen.push((d, i));
+        a.variants.iter().flat_map(|v| &v.fields).any(|f| self.mentions_held(f.ty, i, seen))
+    }
+    fn mentions_held(&self, t: Ty, i: u32, seen: &mut Vec<(DefId, u32)>) -> bool {
+        match t.kind() {
+            TyKind::Param(j, _) => i == j,
+            TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(j, t)| self.mentions_held(*t, i, seen) && self.holds_argument(d, j as u32, seen)),
+            TyKind::Tuple(ts) => ts.iter().any(|t| self.mentions_held(*t, i, seen)),
+            TyKind::Array(t, _) | TyKind::Slice(t) | TyKind::View(t) | TyKind::MutRef(t) | TyKind::Ptr(t) => self.mentions_held(t, i, seen),
+            _ => t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if i == j)),
         }
     }
     fn can_make(&self, t: DefId, depth: u32) -> bool {
@@ -853,14 +879,6 @@ fn sorted(m: &FxHashMap<Symbol, DefId>) -> Vec<(Symbol, DefId)> {
     let mut v: Vec<_> = m.iter().map(|(s, d)| (*s, *d)).collect();
     v.sort_by_key(|x| x.1);
     v
-}
-fn owns(t: Ty, x: Ty) -> bool {
-    match t.kind() {
-        _ if t == x => true,
-        TyKind::Tuple(ts) | TyKind::Adt(_, ts) => ts.iter().any(|t| owns(*t, x)),
-        TyKind::Array(t, _) => owns(t, x),
-        _ => false,
-    }
 }
 fn names_self(a: &Ast, t: ast::TyId) -> bool {
     match a.tys[t].kind {
