@@ -327,6 +327,14 @@ fn give_large(chunk: usize, bytes: usize) {
     if bytes <= LARGEST_KEPT { give_chunk(chunk, bytes) } else { unmap_memory(chunk, bytes) }
 }
 
+fn keep_chunk(chunk: usize, bytes: usize) {
+    if bytes > LARGEST_KEPT && has_chunk(bytes) {
+        unmap_memory(chunk, bytes)
+    } else {
+        give_chunk(chunk, bytes)
+    }
+}
+
 fn give_chunk(chunk: usize, bytes: usize) {
     let class = cache_slot(bytes)
     if class >= CACHED_CLASSES || !bytes.is_power_of_two() {
@@ -553,6 +561,12 @@ impl Heap {
         if new > 1 << 46 { out_of_memory(new) }
         let wanted = chunk_size_for(new + offset)
         self.unlink(chunk)
+        if has_chunk(wanted) {
+            let q = self.take_large(new, align)
+            q.copy_from(p, old)
+            keep_chunk(chunk, bytes)
+            return q
+        }
         let moved = remap_memory(chunk, bytes, wanted)
         self.link(moved, wanted)
         int_to_ptr<u8>(moved + offset)
@@ -585,7 +599,7 @@ impl Alloc for Heap {
         if class >= SIZE_CLASSES {
             let chunk = p.address() - max(align, CHUNK_HEADER)
             self.unlink(chunk)
-            give_chunk(chunk, int_to_ptr<usize>(chunk).add(1).load())
+            keep_chunk(chunk, int_to_ptr<usize>(chunk).add(1).load())
             return
         }
         p.cast<usize>().store(self.lists[class])
@@ -696,6 +710,39 @@ test "heap reuses freed blocks" {
     Alloc.free(bigger, 4000000, 8)
     let aligned = Alloc.alloc(30, 64)
     expect aligned.address() % 64 == 0
+}
+
+fn chunks_kept(bytes: usize) -> usize {
+    let table = thread_ptr().add(CACHE_WORD).load()
+    if table == 0 { return 0 }
+    var chunk = int_to_ptr<usize>(table).add(cache_slot(bytes)).load()
+    var n = 0usize
+    while chunk != 0 {
+        n += 1
+        chunk = int_to_ptr<usize>(chunk).load()
+    }
+    n
+}
+
+test "a heap that grows and frees long blocks keeps few of them" {
+    let sizes = [0x10000usize, 0x40000, 0x100000, 0x200000, 0x400000, 0x800000, 0x1000000]
+    var before = [0usize; 7]
+    for (i, bytes) in sizes.iter().enumerate() { before[i] = chunks_kept(bytes) }
+    provide Alloc = Heap {}
+    for turn in 0..40usize {
+        let last = 100000usize << (turn % 8) as u32
+        var size = 40000usize
+        var p = Alloc.alloc(size, 8)
+        ptr_set(p, 5, size)
+        while size < last {
+            p = Alloc.grow(p, size, size * 2, 8)
+            expect p.load() == 5 && p.add(size - 1).load() == 5
+            ptr_set(p.add(size), 5, size)
+            size *= 2
+        }
+        Alloc.free(p, size, 8)
+    }
+    for (i, bytes) in sizes.iter().enumerate() { expect chunks_kept(bytes) <= before[i] + 1 }
 }
 
 test "fixed buffers do not touch the system" {
