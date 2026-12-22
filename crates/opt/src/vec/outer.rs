@@ -96,7 +96,7 @@ pub fn run(f: &mut Function, known: &mut Known, m: &Module, cpu: &Cpu) -> Done {
         let mut next: FxHashMap<Block, u32> = FxHashMap::default();
         for (x, base) in &nests {
             let most = again.get(&x.shape.header).copied().unwrap_or(128);
-            let Some((mode, vf)) = choose(f, &n, cpu, x, base.unwrap(), most) else { continue };
+            let Some((mode, vf)) = base.and_then(|b| choose(f, &n, cpu, x, b, most)) else { continue };
             let b = Jam::build(f, &n, x, mode, vf).unwrap();
             if vf > 4 && x.trip.known.is_none_or(|k| k % vf as u64 >= 2) {
                 next.insert(x.shape.header, vf / 2);

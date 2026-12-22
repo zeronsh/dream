@@ -188,6 +188,15 @@ fn full_pipeline_preserves_behaviour() {
 }
 
 #[test]
+fn full_pipeline_run_twice_preserves_behaviour() {
+    all_files(&|f, m| {
+        dream_opt::loops::optimize(f, m);
+        f.compact();
+        dream_opt::loops::optimize(f, m);
+    });
+}
+
+#[test]
 fn narrow_results_are_computed_in_narrow_lanes() {
     let text = include_str!("loops/narrow.ir");
     let m = parse::parse_module(text).unwrap();

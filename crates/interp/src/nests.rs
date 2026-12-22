@@ -27,6 +27,7 @@ struct Nest<'a> {
     exact: bool,
     tidy: bool,
     depth: usize,
+    close: bool,
 }
 
 pub fn generate(seed: u64) -> Case {
@@ -79,7 +80,7 @@ pub fn generate(seed: u64) -> Case {
         let ptrs = (0..REGIONS).map(|k| b.param(k)).collect();
         let (n, w, len) = (b.param(REGIONS), b.param(REGIONS + 1), b.param(REGIONS + 2));
         let depth = r.pick(&[2usize, 2, 2, 3, 3, 1]);
-        let mut g = Nest { r: Rng::new(seed), b, ptrs, tys, dims: vec![n, if square { n } else { w }], len, levels: vec![], vals: vec![], checked, exact: checked && r.chance(70), tidy, depth };
+        let mut g = Nest { r: Rng::new(seed), b, ptrs, tys, dims: vec![n, if square { n } else { w }], len, levels: vec![], vals: vec![], checked, exact: checked && r.chance(70), tidy, depth, close: r.chance(6) };
         if known {
             let (x, y) = (g.b.i64(rows), g.b.i64(cols));
             g.dims = vec![x, if square { x } else { y }];
@@ -122,12 +123,14 @@ pub fn generate(seed: u64) -> Case {
     f.attrs = m.decls[entry].attrs;
     m.define(entry, f);
     let mut mem = vec![0u8; size];
+    let large = r.chance(20);
     for k in 0..REGIONS {
         let ty = tys[k];
         for c in mem[RESULTS + k * REGION..RESULTS + (k + 1) * REGION].chunks_mut(ty.bytes() as usize) {
             let v = match ty {
                 Type::F32 => ((r.below(400) as f32 - 150.0) * 0.25).to_bits() as u64,
                 Type::F64 => ((r.below(400) as f64 - 150.0) * 0.25).to_bits(),
+                _ if large => r.next() >> r.below(64),
                 _ => r.below(100) as u64,
             };
             let n = c.len();
@@ -169,13 +172,16 @@ impl Nest<'_> {
         let y = self.nudge(y);
         self.add(row, y)
     }
+    fn apart(&self, ty: Type) -> u32 {
+        if self.close { (ty.bytes() / 2).max(1) } else { ty.bytes() }
+    }
     fn place(&mut self, k: usize) -> Value {
         let i = self.index();
         if self.checked {
             let c = self.b.cmp(Cc::Ult, i, self.len);
             self.b.emit(Inst::Check(c, TrapCode::Bounds));
         }
-        self.b.addr(self.ptrs[k], i, self.tys[k].bytes(), 0)
+        self.b.addr(self.ptrs[k], i, self.apart(self.tys[k]), 0)
     }
     fn own_place(&mut self, k: usize) -> Value {
         let last = self.levels.len() - 1;
@@ -193,19 +199,44 @@ impl Nest<'_> {
             let c = self.b.cmp(Cc::Ult, i, self.len);
             self.b.emit(Inst::Check(c, TrapCode::Bounds));
         }
-        self.b.addr(self.ptrs[k], i, self.tys[k].bytes(), 0)
+        self.b.addr(self.ptrs[k], i, self.apart(self.tys[k]), 0)
     }
     fn load(&mut self) {
         let k = if self.tidy && self.r.chance(95) { self.r.range(1, REGIONS - 1) } else { self.r.below(REGIONS) };
         let p = self.place(k);
-        let v = self.b.load(self.tys[k], p, 0);
+        let (ty, m) = (self.tys[k], Mem::align(self.apart(self.tys[k])));
+        let v = self.b.ins(Inst::Load(ty, p, 0, m));
         self.vals.push((self.tys[k], v));
     }
     fn store(&mut self, writes: &[usize]) {
         let k = if self.r.chance(70) { 0 } else { self.r.pick(writes) };
         let v = self.val(self.tys[k]);
         let p = if self.tidy && self.r.chance(95) { self.own_place(k) } else { self.place(k) };
-        self.b.store(v, p, 0);
+        let m = Mem::align(self.apart(self.tys[k]));
+        self.b.emit(Inst::Store(v, p, 0, m));
+        if self.r.chance(6) {
+            let v = self.b.ins(Inst::Load(self.tys[k], p, 0, m));
+            self.vals.push((self.tys[k], v));
+        }
+    }
+    fn bounded(&mut self) -> Value {
+        let x = self.val(Type::I64);
+        let k = self.r.pick(&[0i64, 1, 8, 11, 12, 13, 31, 32, 33]);
+        let (op, k) = if self.r.chance(30) { (BinOp::And, u64::MAX as i64 >> k.max(1)) } else { (self.r.pick(&[BinOp::LShr, BinOp::LShr, BinOp::AShr]), k) };
+        let k = self.b.i64(k);
+        self.b.bin(op, x, k)
+    }
+    fn at_the_edge(&mut self) {
+        let x = self.bounded();
+        let v = if self.r.chance(50) {
+            let y = self.bounded();
+            (Type::I64, self.b.bin(BinOp::Mul, x, y))
+        } else {
+            let op = self.r.pick(&[CastOp::SiToFp, CastOp::UiToFp]);
+            let ty = self.r.pick(&[Type::F64, Type::F64, Type::F32]);
+            (ty, self.b.cast(op, ty, x))
+        };
+        self.vals.push(v);
     }
     fn constant(&mut self, ty: Type) -> Value {
         let c = self.r.pick(&[0i64, 1, 2, 3, 5, -1]);
@@ -286,6 +317,7 @@ impl Nest<'_> {
             match self.r.below(8) {
                 0..=2 => self.load(),
                 3 => self.store(writes),
+                4 if self.r.chance(10) => self.at_the_edge(),
                 _ => self.arith(),
             }
         }
