@@ -1,0 +1,180 @@
+use std.fmt.{Debug, Display}
+use std.intrinsics.{addr_of, atomic_add, atomic_load, entry_stack, int_to_ptr, slice_from_raw, str_bytes, str_from_bytes, slice_ptr, syscall, thread_ptr, trap}
+
+const SYS_WRITE: usize = 1
+const SYS_MMAP: usize = 9
+const SYS_MUNMAP: usize = 11
+const SYS_MREMAP: usize = 25
+const SYS_MADVISE: usize = 28
+const SYS_FORK: usize = 57
+const SYS_WAIT4: usize = 61
+const SYS_AFFINITY: usize = 204
+const SYS_EXIT_GROUP: usize = 231
+
+const PROT_READ_WRITE: usize = 3
+const MAP_PRIVATE_ANONYMOUS: usize = 0x22
+const MAP_SHARED_ANONYMOUS: usize = 0x21
+const MADV_HUGEPAGE: usize = 14
+const HUGE_THRESHOLD: usize = 4194304
+const TEST_WORD: usize = 9
+
+@lang("rt.exit")
+pub fn exit(code: i32) -> never {
+    loop { syscall(SYS_EXIT_GROUP, code as u32 as usize, 0, 0, 0, 0, 0) }
+}
+
+pub fn write_all(fd: i32, text: str) -> bool {
+    let bytes = str_bytes(text)
+    var at = slice_ptr(bytes).address()
+    var left = bytes.len
+    while left > 0 {
+        let n = syscall(SYS_WRITE, fd as usize, at, left, 0, 0, 0)
+        if n == -4 { continue }
+        if n <= 0 { return false }
+        at +%= n as usize
+        left -%= n as usize
+    }
+    true
+}
+
+pub fn write_err(text: str) {
+    write_all(2, text)
+}
+
+@cold
+@noinline
+@lang("rt.panic")
+pub fn panic(message: str) -> never {
+    write_err("{message}\n")
+    trap()
+}
+
+@cold
+@noinline
+pub fn out_of_memory(size: usize) -> never {
+    panic("out of memory: cannot allocate {size} bytes")
+}
+
+pub fn map_memory(bytes: usize) -> usize {
+    let at = syscall(SYS_MMAP, 0, bytes, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS, 0xffff_ffff_ffff_ffff, 0)
+    if at < 0 && at > -4096 { out_of_memory(bytes) }
+    if bytes >= HUGE_THRESHOLD { syscall(SYS_MADVISE, at as usize, bytes, MADV_HUGEPAGE, 0, 0, 0) }
+    at as usize
+}
+
+pub fn unmap_memory(at: usize, bytes: usize) {
+    syscall(SYS_MUNMAP, at, bytes, 0, 0, 0, 0)
+}
+
+pub fn remap_memory(at: usize, old: usize, new: usize) -> usize {
+    let moved = syscall(SYS_MREMAP, at, old, new, 1, 0, 0)
+    if moved < 0 && moved > -4096 { out_of_memory(new) }
+    if new >= HUGE_THRESHOLD { syscall(SYS_MADVISE, moved as usize, new, MADV_HUGEPAGE, 0, 0, 0) }
+    moved as usize
+}
+
+pub fn c_str(at: usize) -> str {
+    let p = int_to_ptr<u8>(at)
+    var n = 0usize
+    while p.add(n).load() != 0 { n +%= 1 }
+    str_from_bytes(slice_from_raw(p, n))
+}
+
+@lang("rt.args")
+pub fn args() -> [str] {
+    let stack = entry_stack()
+    let count = stack.load()
+    let scratch = thread_ptr().add(1)
+    let list = int_to_ptr<str>((scratch.load() + 15) & ~15)
+    scratch.store(list.address() + count * 16)
+    for i in 0..count { list.add(i).store(c_str(stack.add(i + 1).load())) }
+    slice_from_raw(list, count)
+}
+
+pub fn env_block() -> ptr<usize> {
+    let stack = entry_stack()
+    stack.add(stack.load() + 2)
+}
+
+@lang("rt.fail_display")
+pub fn fail_display<E: Display>(e: E) {
+    write_err("error: {e}\n")
+}
+
+@lang("rt.fail_debug")
+pub fn fail_debug<E: Debug>(e: E) {
+    write_err("error: {e:?}\n")
+}
+
+@lang("rt.fail_name")
+pub fn fail_name(name: str) {
+    write_err("error: {name}\n")
+}
+
+pub fn cpu_count() -> usize {
+    var mask = [0u64; 128]
+    let n = syscall(SYS_AFFINITY, 0, 1024, slice_ptr(mask).address(), 0, 0, 0)
+    if n <= 0 { return 1 }
+    var count = 0usize
+    for word in mask { count += word.count_ones() as usize }
+    if count == 0 { 1 } else { count }
+}
+
+const TEST_WAITING: u8 = 0
+const TEST_RUNNING: u8 = 1
+const TEST_PASSED: u8 = 2
+const TEST_FAILED: u8 = 3
+
+fn test_worker(names: [str], run: fn(usize), next: ptr<usize>, status: ptr<u8>) -> never {
+    loop {
+        let i = atomic_add(next, 1)
+        if i >= names.len { exit(0) }
+        thread_ptr().add(TEST_WORD).store(status.add(i).address())
+        status.add(i).store(TEST_RUNNING)
+        run(i)
+        if status.add(i).load() == TEST_RUNNING { status.add(i).store(TEST_PASSED) }
+    }
+}
+
+@lang("rt.run_tests")
+pub fn run_tests(names: [str], run: fn(usize)) -> never {
+    let shared = syscall(SYS_MMAP, 0, 4096 + names.len, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS, 0xffff_ffff_ffff_ffff, 0) as usize
+    let next = int_to_ptr<usize>(shared)
+    let status = int_to_ptr<u8>(shared + 64)
+    var workers = min(min(cpu_count(), names.len), 64)
+    while workers > 0 {
+        let child = syscall(SYS_FORK, 0, 0, 0, 0, 0, 0)
+        if child == 0 { test_worker(names, run, next, status) }
+        workers -= 1
+        if child < 0 { break }
+    }
+    loop {
+        var code = 0i32
+        let child = syscall(SYS_WAIT4, 0xffff_ffff_ffff_ffff, addr_of(code).address(), 0, 0, 0, 0)
+        if child == -4 { continue }
+        if child < 0 { break }
+        if code != 0 && atomic_load(next) < names.len {
+            if syscall(SYS_FORK, 0, 0, 0, 0, 0, 0) == 0 { test_worker(names, run, next, status) }
+        }
+    }
+    var failed = 0usize
+    for i in 0..names.len {
+        if status.add(i).load() != TEST_PASSED {
+            failed += 1
+            write_err("FAILED {names[i]}\n")
+        }
+    }
+    write_err("{names.len - failed} passed, {failed} failed\n")
+    exit(if failed == 0 { 0 } else { 1 })
+}
+
+@lang("rt.expect_failed")
+pub fn expect_failed(text: str, left: str, right: str, place: str) {
+    let status = thread_ptr().add(TEST_WORD).load()
+    if status != 0 { int_to_ptr<u8>(status).store(TEST_FAILED) }
+    if left.len == 0 && right.len == 0 {
+        write_err("{place}: expected {text}\n")
+    } else {
+        write_err("{place}: expected {text}\n   left: {left}\n  right: {right}\n")
+    }
+}

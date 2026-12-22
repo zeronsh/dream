@@ -1,0 +1,18 @@
+use std.traits.{Copy, Eq}
+
+impl<T> ptr<T> {
+    @intrinsic("ptr_load") pub fn load(self) -> T
+    @intrinsic("ptr_store") pub fn store(self, move value: T)
+    @intrinsic("ptr_add") pub fn add(self, count: usize) -> ptr<T>
+    @intrinsic("ptr_cast") pub fn cast<U>(self) -> ptr<U>
+    @intrinsic("ptr_to_int") pub fn address(self) -> usize
+    @intrinsic("ptr_copy") pub fn copy_from(self, from: ptr<T>, count: usize)
+    @intrinsic("ptr_move") pub fn move_from(self, from: ptr<T>, count: usize)
+}
+
+impl<T> Eq for ptr<T> {
+    @inline
+    fn eq(self, other: ptr<T>) -> bool {
+        self.address() == other.address()
+    }
+}

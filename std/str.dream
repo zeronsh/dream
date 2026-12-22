@@ -1,0 +1,553 @@
+use std.alloc.Alloc
+use std.char.is_space_byte
+use std.hash.{Hash, Hasher}
+use std.intrinsics.{ptr_cmp_bytes, ptr_eq_bytes, slice_from_raw, slice_ptr, str_bytes, str_from_bytes}
+use std.num.Int
+use std.option.Option
+use std.string.String
+use std.traits.{Clone, Default, Eq, Ord, Ordering, min}
+use std.vec.Vec
+
+pub trait Pattern {
+    fn matches_in(self, text: str) -> Iter<(usize, usize)>
+    fn find_in(self, text: str) -> Option<(usize, usize)>
+    fn rfind_in(self, text: str) -> Option<(usize, usize)>
+    fn prefix_len(self, text: str) -> Option<usize>
+    fn suffix_len(self, text: str) -> Option<usize>
+}
+
+impl Pattern for char {
+    fn matches_in(self, text: str) -> Iter<(usize, usize)> {
+        if self.is_ascii() {
+            for i in byte_positions(str_bytes(text), self as u8) { yield (i, i + 1) }
+        } else {
+            var at = 0usize
+            for c in text.chars() {
+                let end = at + c.utf8_len()
+                if c == self { yield (at, end) }
+                at = end
+            }
+        }
+    }
+    fn find_in(self, text: str) -> Option<(usize, usize)> {
+        if self.is_ascii() {
+            return match find_byte(str_bytes(text), self as u8) {
+                Some(i) => Some((i, i + 1))
+                None => None
+            }
+        }
+        self.matches_in(text).first()
+    }
+    fn rfind_in(self, text: str) -> Option<(usize, usize)> {
+        var at = text.len
+        for c in text.chars_rev() {
+            let start = at - c.utf8_len()
+            if c == self { return Some((start, at)) }
+            at = start
+        }
+        None
+    }
+    fn prefix_len(self, text: str) -> Option<usize> {
+        if text.first_char() == Some(self) { Some(self.utf8_len()) } else { None }
+    }
+    fn suffix_len(self, text: str) -> Option<usize> {
+        if text.last_char() == Some(self) { Some(self.utf8_len()) } else { None }
+    }
+}
+
+impl Pattern for str {
+    fn matches_in(self, text: str) -> Iter<(usize, usize)> {
+        if self.len > 0 {
+            var from = 0usize
+            while find_bytes(str_bytes(text[from..]), str_bytes(self)) is Some(i) {
+                yield (from + i, from + i + self.len)
+                from += i + self.len
+            }
+        }
+    }
+    fn find_in(self, text: str) -> Option<(usize, usize)> {
+        match find_bytes(str_bytes(text), str_bytes(self)) {
+            Some(i) => Some((i, i + self.len))
+            None => None
+        }
+    }
+    fn rfind_in(self, text: str) -> Option<(usize, usize)> {
+        if self.len > text.len { return None }
+        var i = text.len - self.len + 1
+        while i > 0 {
+            i -= 1
+            if text[i..i + self.len] == self { return Some((i, i + self.len)) }
+        }
+        None
+    }
+    fn prefix_len(self, text: str) -> Option<usize> {
+        if text.len >= self.len && text[..self.len] == self { Some(self.len) } else { None }
+    }
+    fn suffix_len(self, text: str) -> Option<usize> {
+        if text.len >= self.len && text[text.len - self.len..] == self { Some(self.len) } else { None }
+    }
+}
+
+pub fn byte_positions(bytes: [u8], wanted: u8) -> Iter<usize> {
+    for i in 0..bytes.len {
+        if bytes[i] == wanted { yield i }
+    }
+}
+
+pub fn find_byte(bytes: [u8], wanted: u8) -> Option<usize>
+    ensures result is Some(i) implies i < bytes.len
+{
+    for i in 0..bytes.len {
+        if bytes[i] == wanted { return Some(i) }
+    }
+    None
+}
+
+pub fn find_bytes(bytes: [u8], wanted: [u8]) -> Option<usize>
+    ensures result is Some(i) implies i + wanted.len <= bytes.len
+{
+    if wanted.len == 0 { return Some(0) }
+    if wanted.len > bytes.len { return None }
+    let first = wanted[0]
+    for i in 0..bytes.len - wanted.len + 1 {
+        if bytes[i] == first && bytes[i..i + wanted.len] == wanted { return Some(i) }
+    }
+    None
+}
+
+impl char {
+    @inline
+    pub fn utf8_len(self) -> usize {
+        let x = self as u32
+        if x < 0x80 { 1 } else if x < 0x800 { 2 } else if x < 0x10000 { 3 } else { 4 }
+    }
+}
+
+impl str {
+    @inline
+    pub fn is_empty(self) -> bool
+        ensures result == (self.len == 0)
+    {
+        self.len == 0
+    }
+    @inline
+    pub fn bytes(self) -> [u8]
+        ensures result.len == self.len
+    {
+        str_bytes(self)
+    }
+    @inline
+    pub fn at(self, index: usize) -> Option<u8> {
+        if index < self.len { Some(self[index]) } else { None }
+    }
+    pub fn from_utf8(bytes: [u8]) -> Option<str> {
+        if is_utf8(bytes) { Some(str_from_bytes(bytes)) } else { None }
+    }
+    pub fn from_utf8_prefix(bytes: [u8]) -> str {
+        str_from_bytes(bytes[..utf8_prefix(bytes)])
+    }
+    pub fn chars(self) -> Iter<char> {
+        let b = self.bytes()
+        var i = 0usize
+        while i < b.len {
+            if b[i] < 0x80 {
+                yield b[i] as char
+                i += 1
+            } else {
+                let (c, n) = decode_char(b, i)
+                yield c
+                i += n
+            }
+        }
+    }
+    pub fn char_indices(self) -> Iter<(usize, char)> {
+        let b = self.bytes()
+        var i = 0usize
+        while i < b.len {
+            let (c, n) = decode_char(b, i)
+            yield (i, c)
+            i += n
+        }
+    }
+    pub fn chars_rev(self) -> Iter<char> {
+        let b = self.bytes()
+        var end = b.len
+        while end > 0 {
+            let start = char_start(b, end)
+            let (c, n) = decode_char(b[..end], start)
+            yield c
+            end = start
+        }
+    }
+    pub fn char_count(self) -> usize {
+        var n = 0usize
+        for b in self.bytes() { n += (b & 0xc0 != 0x80) as usize }
+        n
+    }
+    pub fn first_char(self) -> Option<char> {
+        if self.len == 0 { None } else { Some(decode_char(self.bytes(), 0).0) }
+    }
+    pub fn last_char(self) -> Option<char> {
+        self.chars_rev().first()
+    }
+    pub fn first_chars(self, count: usize) -> str {
+        var left = count
+        for (i, _) in self.char_indices() {
+            if left == 0 { return self[..i] }
+            left -= 1
+        }
+        self
+    }
+
+    pub fn split<P: Pattern>(self, separator: P, limit: usize = usize.MAX) -> Iter<str> {
+        var start = 0usize
+        var left = limit
+        for (a, b) in separator.matches_in(self) {
+            if left <= 1 { break }
+            yield self[start..a]
+            start = b
+            left -= 1
+        }
+        yield self[start..]
+    }
+    pub fn split_once<P: Pattern>(self, separator: P) -> Option<(str, str)> {
+        let (a, b) = separator.find_in(self)?
+        Some((self[..a], self[b..]))
+    }
+    pub fn rsplit_once<P: Pattern>(self, separator: P) -> Option<(str, str)> {
+        let (a, b) = separator.rfind_in(self)?
+        Some((self[..a], self[b..]))
+    }
+    pub fn lines(self) -> Iter<str> {
+        var start = 0usize
+        for i in byte_positions(self.bytes(), b'\n') {
+            yield without_cr(self[start..i])
+            start = i + 1
+        }
+        if start < self.len { yield without_cr(self[start..]) }
+    }
+    pub fn words(self) -> Iter<str> {
+        let b = self.bytes()
+        var i = 0usize
+        loop {
+            while i < b.len && is_space_byte(b[i]) { i += 1 }
+            if i == b.len { break }
+            let start = i
+            while i < b.len && !is_space_byte(b[i]) { i += 1 }
+            yield self[start..i]
+        }
+    }
+
+    pub fn find<P: Pattern>(self, wanted: P) -> Option<usize> {
+        match wanted.find_in(self) {
+            Some((i, _)) => Some(i)
+            None => None
+        }
+    }
+    pub fn rfind<P: Pattern>(self, wanted: P) -> Option<usize> {
+        match wanted.rfind_in(self) {
+            Some((i, _)) => Some(i)
+            None => None
+        }
+    }
+    pub fn contains<P: Pattern>(self, wanted: P) -> bool {
+        wanted.find_in(self) is Some(_)
+    }
+    pub fn count<P: Pattern>(self, wanted: P) -> usize {
+        wanted.matches_in(self).count()
+    }
+    pub fn starts_with<P: Pattern>(self, prefix: P) -> bool {
+        prefix.prefix_len(self) is Some(_)
+    }
+    pub fn ends_with<P: Pattern>(self, suffix: P) -> bool {
+        suffix.suffix_len(self) is Some(_)
+    }
+    pub fn strip_prefix<P: Pattern>(self, prefix: P) -> Option<str> {
+        Some(self[prefix.prefix_len(self)?..])
+    }
+    pub fn strip_suffix<P: Pattern>(self, suffix: P) -> Option<str> {
+        Some(self[..self.len - suffix.suffix_len(self)?])
+    }
+
+    pub fn trim(self) -> str {
+        self.trim_start().trim_end()
+    }
+    pub fn trim_start(self) -> str {
+        var i = 0usize
+        while i < self.len && is_space_byte(self[i]) { i += 1 }
+        self[i..]
+    }
+    pub fn trim_end(self) -> str {
+        var n = self.len
+        while n > 0 && is_space_byte(self[n - 1]) { n -= 1 }
+        self[..n]
+    }
+
+    pub fn to_string(self) -> String
+        needs Alloc
+    {
+        String.from_str(self)
+    }
+    pub fn to_upper(self) -> String
+        needs Alloc
+    {
+        var s = String.from_str(self)
+        for mut b in mut s.bytes { b = if b -% 97 < 26 { b - 32 } else { b } }
+        s
+    }
+    pub fn to_lower(self) -> String
+        needs Alloc
+    {
+        var s = String.from_str(self)
+        for mut b in mut s.bytes { b = if b -% 65 < 26 { b + 32 } else { b } }
+        s
+    }
+    pub fn eq_ignore_case(self, other: str) -> bool {
+        if self.len != other.len { return false }
+        for i in 0..self.len {
+            if (self[i] as char).to_ascii_lower() != (other[i] as char).to_ascii_lower() { return false }
+        }
+        true
+    }
+    pub fn replace<P: Pattern>(self, old: P, new: str) -> String
+        needs Alloc
+    {
+        var s = String.with_capacity(self.len)
+        var start = 0usize
+        for (a, b) in old.matches_in(self) {
+            s.push_str(self[start..a])
+            s.push_str(new)
+            start = b
+        }
+        s.push_str(self[start..])
+        s
+    }
+    pub fn repeat(self, count: usize) -> String
+        needs Alloc
+    {
+        var s = String.with_capacity(self.len * count)
+        for _ in 0..count { s.push_str(self) }
+        s
+    }
+
+    pub fn to_i8(self) -> Option<i8> { parse_int<i8>(self) }
+    pub fn to_i16(self) -> Option<i16> { parse_int<i16>(self) }
+    pub fn to_i32(self) -> Option<i32> { parse_int<i32>(self) }
+    pub fn to_i64(self) -> Option<i64> { parse_int<i64>(self) }
+    pub fn to_isize(self) -> Option<isize> { parse_int<isize>(self) }
+    pub fn to_u8(self) -> Option<u8> { parse_int<u8>(self) }
+    pub fn to_u16(self) -> Option<u16> { parse_int<u16>(self) }
+    pub fn to_u32(self) -> Option<u32> { parse_int<u32>(self) }
+    pub fn to_u64(self) -> Option<u64> { parse_int<u64>(self) }
+    pub fn to_usize(self) -> Option<usize> { parse_int<usize>(self) }
+    pub fn to_int<T: Int>(self, radix: u32) -> Option<T> { parse_radix<T>(self, radix) }
+    pub fn to_bool(self) -> Option<bool> {
+        match self {
+            "true" => Some(true)
+            "false" => Some(false)
+            _ => None
+        }
+    }
+}
+
+@inline
+fn without_cr(line: str) -> str {
+    if line.len > 0 && line[line.len - 1] == b'\r' { line[..line.len - 1] } else { line }
+}
+
+pub fn parse_int<T: Int>(text: str) -> Option<T> {
+    let b = text.bytes()
+    let negative = b.len > 0 && b[0] == b'-'
+    var i = (b.len > 0 && (b[0] == b'-' || b[0] == b'+')) as usize
+    if i == b.len || b.len - i > 40 { return None }
+    var x = 0u64
+    while i < b.len {
+        let d = (b[i] -% 48) as u64
+        if d > 9 { return None }
+        if x > 1844674407370955160 {
+            let (scaled, over) = x.overflowing_mul(10)
+            let (next, carry) = scaled.overflowing_add(d)
+            if over || carry { return None }
+            x = next
+        } else {
+            x = x *% 10 +% d
+        }
+        i += 1
+    }
+    fit_int<T>(x, negative)
+}
+
+fn fit_int<T: Int>(magnitude: u64, negative: bool) -> Option<T> {
+    if negative {
+        if magnitude > T.min_value().magnitude() { return None }
+        return Some(T.wrap_from(0 -% magnitude))
+    }
+    if magnitude > T.max_value().magnitude() { return None }
+    Some(T.wrap_from(magnitude))
+}
+
+fn parse_radix<T: Int>(text: str, radix: u32) -> Option<T> {
+    let negative = text.starts_with('-')
+    let digits = if negative { text[1..] } else { text }
+    if digits.len == 0 { return None }
+    var x = 0u64
+    for c in digits.chars() {
+        let d = c.digit(radix)? as u64
+        x = x.checked_mul(radix as u64)?.checked_add(d)?
+    }
+    fit_int<T>(x, negative)
+}
+
+pub fn decode_char(b: [u8], i: usize) -> (char, usize)
+    requires i < b.len
+    ensures result.1 > 0
+    ensures i + result.1 <= b.len
+{
+    let first = b[i] as u32
+    if first < 0x80 { return (first as char, 1) }
+    let left = b.len - i
+    if first >= 0xc2 && first < 0xe0 && left >= 2 {
+        let c1 = b[i + 1] as u32
+        if c1 & 0xc0 == 0x80 { return (((first & 31) << 6 | c1 & 63) as char, 2) }
+    } else if first >= 0xe0 && first < 0xf0 && left >= 3 {
+        let (c1, c2) = (b[i + 1] as u32, b[i + 2] as u32)
+        let x = (first & 15) << 12 | (c1 & 63) << 6 | c2 & 63
+        if c1 & 0xc0 == 0x80 && c2 & 0xc0 == 0x80 && x >= 0x800 && x >> 11 != 27 { return (x as char, 3) }
+    } else if first >= 0xf0 && first < 0xf5 && left >= 4 {
+        let (c1, c2, c3) = (b[i + 1] as u32, b[i + 2] as u32, b[i + 3] as u32)
+        let x = (first & 7) << 18 | (c1 & 63) << 12 | (c2 & 63) << 6 | c3 & 63
+        if c1 & 0xc0 == 0x80 && c2 & 0xc0 == 0x80 && c3 & 0xc0 == 0x80 && x >= 0x10000 && x < 0x110000 { return (x as char, 4) }
+    }
+    (char.REPLACEMENT, 1)
+}
+
+fn char_start(b: [u8], end: usize) -> usize
+    requires end > 0
+    requires end <= b.len
+    ensures result < end
+{
+    let low = if end >= 4 { end - 4 } else { 0 }
+    var i = end - 1
+    while i > low && b[i] & 0xc0 == 0x80
+        invariant i < end
+    {
+        i -= 1
+    }
+    if i + decode_char(b[..end], i).1 == end { i } else { end - 1 }
+}
+
+pub fn utf8_prefix(b: [u8]) -> usize
+    ensures result <= b.len
+{
+    var i = 0usize
+    while i < b.len
+        invariant i <= b.len
+    {
+        if b[i] < 0x80 {
+            i += 1
+        } else {
+            let (_, n) = decode_char(b, i)
+            if n == 1 { return i }
+            i += n
+        }
+    }
+    i
+}
+
+pub fn is_utf8(b: [u8]) -> bool {
+    utf8_prefix(b) == b.len
+}
+
+impl Eq for str {
+    @inline
+    fn eq(self, other: str) -> bool {
+        self == other
+    }
+}
+
+impl Ord for str {
+    fn cmp(self, other: str) -> Ordering {
+        let o = ptr_cmp_bytes(slice_ptr(self.bytes()), slice_ptr(other.bytes()), min(self.len, other.len))
+        if o < 0 { Less } else if o > 0 { Greater } else { self.len.cmp(other.len) }
+    }
+    @inline
+    fn lt(self, other: str) -> bool {
+        self < other
+    }
+}
+
+impl Hash for str {
+    @inline
+    fn hash(self, mut h: Hasher) {
+        h.bytes(self.bytes())
+    }
+}
+
+impl Default for str {
+    fn default() -> str {
+        ""
+    }
+}
+
+impl [str] {
+    pub fn join(self, separator: str) -> String
+        needs Alloc
+    {
+        if self.len == 0 { return String.new() }
+        var total = separator.len * (self.len - 1)
+        for s in self { total += s.len }
+        var out = String.with_capacity(total)
+        for i in 0..self.len {
+            if i > 0 { out.push_str(separator) }
+            out.push_str(self[i])
+        }
+        out
+    }
+}
+
+test "split" {
+    expect "a b 12".split(' ').collect() == ["a", "b", "12"]
+    expect "a b 12 x".split(' ', 3).collect() == ["a", "b", "12 x"]
+    expect "".split(',').collect() == [""]
+    expect ",a,".split(',').collect() == ["", "a", ""]
+    expect "a--b--".split("--").collect() == ["a", "b", ""]
+    expect "x\u{e9}y\u{e9}".split('\u{e9}').collect() == ["x", "y", ""]
+    let [a, b] = "k=v".split('=') else { panic("split") }
+    expect a == "k" && b == "v"
+}
+
+test "lines and words" {
+    expect "one\ntwo\r\n\nfour".lines().collect() == ["one", "two", "", "four"]
+    expect "one\n".lines().collect() == ["one"]
+    expect "  a\tbc  d ".words().collect() == ["a", "bc", "d"]
+}
+
+test "search and trim" {
+    let s = "hello world"
+    expect s.find('o') == Some(4) && s.rfind('o') == Some(7) && s.find("wor") == Some(6) && s.find('z') == None
+    expect s.starts_with("hell") && s.ends_with('d') && !s.contains("xyz") && s.count('l') == 3
+    expect s.strip_prefix("hello ") == Some("world") && s.strip_suffix("x") == None
+    expect "  x y \n".trim() == "x y"
+    expect "a=b=c".split_once('=') == Some(("a", "b=c")) && "a=b=c".rsplit_once('=') == Some(("a=b", "c"))
+    expect "aXbX".replace('X', "--") == "a--b--"
+    expect ["a", "b", "c"].join(", ") == "a, b, c"
+}
+
+test "chars" {
+    let s = "a\u{e9}\u{20ac}\u{1f600}"
+    expect s.len == 10 && s.char_count() == 4
+    expect s.chars().collect() == ['a', '\u{e9}', '\u{20ac}', '\u{1f600}']
+    expect s.chars_rev().collect() == ['\u{1f600}', '\u{20ac}', '\u{e9}', 'a']
+    expect str.from_utf8([0xff, 0x61]) == None
+    expect str.from_utf8([0xe2, 0x82, 0xac]) == Some("\u{20ac}")
+    expect str.from_utf8([0xed, 0xa0, 0x80]) == None
+}
+
+test "integers from text" {
+    expect "0".to_u8() == Some(0) && "255".to_u8() == Some(255) && "256".to_u8() == None
+    expect "-128".to_i8() == Some(-128) && "-129".to_i8() == None && "+7".to_i32() == Some(7)
+    expect "18446744073709551615".to_u64() == Some(u64.MAX) && "18446744073709551616".to_u64() == None
+    expect "-9223372036854775808".to_i64() == Some(i64.MIN)
+    expect "".to_i32() == None && "-".to_i32() == None && "1x".to_i32() == None
+    expect "ff".to_int<u32>(16) == Some(255) && "-101".to_int<i8>(2) == Some(-5)
+}

@@ -1,0 +1,100 @@
+@intrinsic("size_of") pub fn size_of<T>() -> usize
+@intrinsic("align_of") pub fn align_of<T>() -> usize
+@intrinsic("type_name") pub fn type_name<T>() -> str
+@intrinsic("is_copy") pub fn is_copy<T>() -> bool
+
+@intrinsic("ptr_load") pub fn ptr_load<T>(p: ptr<T>) -> T
+@intrinsic("ptr_store") pub fn ptr_store<T>(p: ptr<T>, move value: T)
+@intrinsic("ptr_add") pub fn ptr_add<T>(p: ptr<T>, count: usize) -> ptr<T>
+@intrinsic("ptr_cast") pub fn ptr_cast<T, U>(p: ptr<T>) -> ptr<U>
+@intrinsic("ptr_to_int") pub fn ptr_to_int<T>(p: ptr<T>) -> usize
+@intrinsic("int_to_ptr") pub fn int_to_ptr<T>(address: usize) -> ptr<T>
+@intrinsic("ptr_copy") pub fn ptr_copy<T>(to: ptr<T>, from: ptr<T>, count: usize)
+@intrinsic("ptr_move") pub fn ptr_move<T>(to: ptr<T>, from: ptr<T>, count: usize)
+@intrinsic("ptr_set") pub fn ptr_set(to: ptr<u8>, byte: u8, count: usize)
+@intrinsic("ptr_eq_bytes") pub fn ptr_eq_bytes(a: ptr<u8>, b: ptr<u8>, count: usize) -> bool
+@intrinsic("ptr_cmp_bytes") pub fn ptr_cmp_bytes(a: ptr<u8>, b: ptr<u8>, count: usize) -> i32
+@intrinsic("addr_of") pub fn addr_of<T>(place: T) -> ptr<T>
+@intrinsic("addr_of") pub fn addr_of_mut<T>(mut place: T) -> ptr<T>
+@intrinsic("slice_from_raw") pub fn slice_from_raw<T>(p: ptr<T>, len: usize) -> [T]
+@intrinsic("mut_slice_from_raw") pub fn mut_slice_from_raw<T>(p: ptr<T>, len: usize) -> mut [T]
+@intrinsic("slice_ptr") pub fn slice_ptr<T>(s: [T]) -> ptr<T>
+@intrinsic("str_from_bytes") pub fn str_from_bytes(bytes: [u8]) -> str
+@intrinsic("str_bytes") pub fn str_bytes(s: str) -> [u8]
+
+@intrinsic("clz") pub fn clz<T>(x: T) -> u32
+@intrinsic("ctz") pub fn ctz<T>(x: T) -> u32
+@intrinsic("popcnt") pub fn popcnt<T>(x: T) -> u32
+@intrinsic("bswap") pub fn bswap<T>(x: T) -> T
+@intrinsic("bitrev") pub fn bitrev<T>(x: T) -> T
+@intrinsic("rotl") pub fn rotl<T>(x: T, count: u32) -> T
+@intrinsic("rotr") pub fn rotr<T>(x: T, count: u32) -> T
+@intrinsic("mul_wide") pub fn mul_wide<T>(a: T, b: T) -> (T, T)
+@intrinsic("add_overflow") pub fn add_overflow<T>(a: T, b: T) -> (T, bool)
+@intrinsic("sub_overflow") pub fn sub_overflow<T>(a: T, b: T) -> (T, bool)
+@intrinsic("mul_overflow") pub fn mul_overflow<T>(a: T, b: T) -> (T, bool)
+@intrinsic("min") pub fn prim_min<T>(a: T, b: T) -> T
+@intrinsic("max") pub fn prim_max<T>(a: T, b: T) -> T
+@intrinsic("abs") pub fn prim_abs<T>(x: T) -> T
+@intrinsic("sqrt") pub fn prim_sqrt<T>(x: T) -> T
+@intrinsic("fma") pub fn prim_fma<T>(a: T, b: T, c: T) -> T
+@intrinsic("floor") pub fn prim_floor<T>(x: T) -> T
+@intrinsic("ceil") pub fn prim_ceil<T>(x: T) -> T
+@intrinsic("trunc") pub fn prim_trunc<T>(x: T) -> T
+@intrinsic("round") pub fn prim_round<T>(x: T) -> T
+@intrinsic("copysign") pub fn prim_copysign<T>(x: T, sign: T) -> T
+@intrinsic("float_bits") pub fn float_bits<F, U>(x: F) -> U
+@intrinsic("float_from_bits") pub fn float_from_bits<U, F>(bits: U) -> F
+
+@intrinsic("simd_splat") pub fn simd_splat<T, const N: usize>(x: T) -> Simd<T, N>
+@intrinsic("simd_load") pub fn simd_load<T, const N: usize>(p: ptr<T>) -> Simd<T, N>
+@intrinsic("simd_store") pub fn simd_store<T, const N: usize>(p: ptr<T>, v: Simd<T, N>)
+@intrinsic("simd_add") pub fn simd_add<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_sub") pub fn simd_sub<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_mul") pub fn simd_mul<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_div") pub fn simd_div<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_and") pub fn simd_and<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_or") pub fn simd_or<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_xor") pub fn simd_xor<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_andnot") pub fn simd_andnot<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_shl") pub fn simd_shl<T, const N: usize>(a: Simd<T, N>, count: u32) -> Simd<T, N>
+@intrinsic("simd_shr") pub fn simd_shr<T, const N: usize>(a: Simd<T, N>, count: u32) -> Simd<T, N>
+@intrinsic("simd_eq") pub fn simd_eq<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_lt") pub fn simd_lt<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_gt") pub fn simd_gt<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_min") pub fn simd_min<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_max") pub fn simd_max<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_select") pub fn simd_select<T, const N: usize>(mask: Simd<T, N>, a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_mask") pub fn simd_mask<T, const N: usize>(a: Simd<T, N>) -> u32
+@intrinsic("simd_shuffle_bytes") pub fn simd_shuffle_bytes<const N: usize>(table: Simd<u8, N>, index: Simd<u8, N>) -> Simd<u8, N>
+@intrinsic("simd_extract") pub fn simd_extract<T, const N: usize>(v: Simd<T, N>, lane: usize) -> T
+@intrinsic("simd_insert") pub fn simd_insert<T, const N: usize>(v: Simd<T, N>, lane: usize, x: T) -> Simd<T, N>
+@intrinsic("simd_reduce_add") pub fn simd_reduce_add<T, const N: usize>(v: Simd<T, N>) -> T
+@intrinsic("simd_fma") pub fn simd_fma<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>, c: Simd<T, N>) -> Simd<T, N>
+@intrinsic("simd_cast") pub fn simd_cast<T, U, const N: usize, const M: usize>(v: Simd<T, N>) -> Simd<U, M>
+
+@intrinsic("atomic_load") pub fn atomic_load<T>(p: ptr<T>) -> T
+@intrinsic("atomic_store") pub fn atomic_store<T>(p: ptr<T>, x: T)
+@intrinsic("atomic_add") pub fn atomic_add<T>(p: ptr<T>, x: T) -> T
+@intrinsic("atomic_sub") pub fn atomic_sub<T>(p: ptr<T>, x: T) -> T
+@intrinsic("atomic_and") pub fn atomic_and<T>(p: ptr<T>, x: T) -> T
+@intrinsic("atomic_or") pub fn atomic_or<T>(p: ptr<T>, x: T) -> T
+@intrinsic("atomic_xchg") pub fn atomic_xchg<T>(p: ptr<T>, x: T) -> T
+@intrinsic("atomic_cas") pub fn atomic_cas<T>(p: ptr<T>, expected: T, new: T) -> (T, bool)
+@intrinsic("fence") pub fn fence()
+
+@intrinsic("syscall") pub fn syscall(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize
+@intrinsic("thread_ptr") pub fn thread_ptr() -> ptr<usize>
+@intrinsic("switch_stack") pub fn switch_stack(save: ptr<usize>, to: usize, arg: usize) -> usize
+@intrinsic("fn_addr") pub fn fn_addr<F>(f: F) -> usize
+@intrinsic("call_addr") pub fn call_addr(address: usize, arg: usize) -> usize
+@intrinsic("stack_need") pub fn stack_need<F>(f: F) -> usize
+@intrinsic("entry_stack") pub fn entry_stack() -> ptr<usize>
+@intrinsic("trap") pub fn trap() -> never
+@intrinsic("unreachable") pub fn unreachable() -> never
+@intrinsic("likely") pub fn likely(cond: bool) -> bool
+@intrinsic("unlikely") pub fn unlikely(cond: bool) -> bool
+@intrinsic("prefetch") pub fn prefetch<T>(p: ptr<T>)
+@intrinsic("cycle_count") pub fn cycle_count() -> u64
+@intrinsic("black_box") pub fn black_box<T>(x: T) -> T
+@intrinsic("service_data") pub fn service_data<S>() -> usize

@@ -1,0 +1,357 @@
+use std.intrinsics.{int_to_ptr, ptr_set, slice_ptr, thread_ptr}
+use std.rt.{map_memory, out_of_memory, remap_memory, unmap_memory}
+use std.traits.{Release, max, min}
+use std.vec.Vec
+
+@lang("Alloc")
+pub service Alloc {
+    fn alloc(size: usize, align: usize) -> ptr<u8>
+    fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
+    fn free(p: ptr<u8>, size: usize, align: usize)
+}
+
+const CHUNK_HEADER: usize = 64
+const FIRST_CHUNK: usize = 65536
+const LARGEST_STEP: usize = 67108864
+const CACHED_CLASSES: usize = 11
+const CACHE_WORD: usize = 8
+
+@lang("Arena")
+pub struct Arena {
+    pos: usize = 64
+    end: usize = 64
+    chunk: usize = 0
+    step: usize = 65536
+}
+
+impl Arena {
+    pub fn new(size: usize) -> Arena {
+        Arena { step: chunk_size_for(size) }
+    }
+    @cold
+    @noinline
+    fn refill(mut self, size: usize, align: usize) -> ptr<u8> {
+        if size > 1 << 46 || align > 4096 { out_of_memory(size) }
+        let needed = size + align + CHUNK_HEADER
+        if needed > self.step && needed >= 1048576 && self.chunk != 0 { return self.dedicated(needed, align) }
+        let bytes = chunk_size_for(if needed > self.step { needed } else { self.step })
+        let chunk = take_chunk(bytes)
+        let header = int_to_ptr<usize>(chunk)
+        header.store(self.chunk)
+        header.add(1).store(bytes)
+        self.chunk = chunk
+        self.end = chunk + bytes
+        if self.step < LARGEST_STEP { self.step = self.step * 2 }
+        let p = (chunk + CHUNK_HEADER + align - 1) & ~(align - 1)
+        self.pos = p + size
+        int_to_ptr<u8>(p)
+    }
+    fn dedicated(mut self, needed: usize, align: usize) -> ptr<u8> {
+        let bytes = (needed + 4095) & ~4095
+        let chunk = map_memory(bytes)
+        let header = int_to_ptr<usize>(chunk)
+        let current = int_to_ptr<usize>(self.chunk)
+        header.store(current.load())
+        header.add(1).store(bytes)
+        current.store(chunk)
+        int_to_ptr<u8>((chunk + CHUNK_HEADER + align - 1) & ~(align - 1))
+    }
+    @cold
+    fn grow_slow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        if old >= 1048576 && self.chunk != 0 && align <= CHUNK_HEADER {
+            var previous = int_to_ptr<usize>(self.chunk)
+            var left = 16u32
+            while previous.load() != 0 && left > 0 {
+                let chunk = previous.load()
+                if p.address() == chunk + CHUNK_HEADER {
+                    let bytes = (new + CHUNK_HEADER + 4095) & ~4095
+                    let moved = remap_memory(chunk, int_to_ptr<usize>(chunk).add(1).load(), bytes)
+                    int_to_ptr<usize>(moved).add(1).store(bytes)
+                    previous.store(moved)
+                    return int_to_ptr<u8>(moved + CHUNK_HEADER)
+                }
+                previous = int_to_ptr<usize>(chunk)
+                left -= 1
+            }
+        }
+        let q = self.alloc(new, align)
+        q.copy_from(p, old)
+        q
+    }
+    pub fn reset(mut self) {
+        var chunk = self.chunk
+        while chunk != 0 {
+            let header = int_to_ptr<usize>(chunk)
+            let next = header.load()
+            give_chunk(chunk, header.add(1).load())
+            chunk = next
+        }
+        self.chunk = 0
+        self.pos = 64
+        self.end = 64
+    }
+}
+
+impl Alloc for Arena {
+    @inline
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
+        let p = (self.pos +% (align -% 1)) & ~(align -% 1)
+        if align <= 64 && size <= self.end -% p {
+            self.pos = p +% size
+            return int_to_ptr<u8>(p)
+        }
+        self.refill(size, align)
+    }
+    @inline
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        let at = p.address()
+        if at +% old == self.pos && new <= self.end -% at {
+            self.pos = at +% new
+            return p
+        }
+        self.grow_slow(p, old, new, align)
+    }
+    @inline
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
+        if p.address() +% size == self.pos { self.pos = p.address() }
+    }
+}
+
+impl Release for Arena {
+    fn release(mut self) {
+        self.reset()
+    }
+}
+
+fn chunk_size_for(size: usize) -> usize {
+    if size <= FIRST_CHUNK { FIRST_CHUNK } else { size.next_power_of_two() }
+}
+
+fn cache_slot(bytes: usize) -> usize {
+    (bytes / FIRST_CHUNK).trailing_zeros() as usize
+}
+
+fn take_chunk(bytes: usize) -> usize {
+    let class = cache_slot(bytes)
+    if class < CACHED_CLASSES {
+        let table = thread_ptr().add(CACHE_WORD).load()
+        if table != 0 {
+            let head = int_to_ptr<usize>(table).add(class)
+            let chunk = head.load()
+            if chunk != 0 {
+                head.store(int_to_ptr<usize>(chunk).load())
+                return chunk
+            }
+        }
+    }
+    map_memory(bytes)
+}
+
+fn give_chunk(chunk: usize, bytes: usize) {
+    let class = cache_slot(bytes)
+    if class >= CACHED_CLASSES || !bytes.is_power_of_two() {
+        unmap_memory(chunk, bytes)
+        return
+    }
+    let word = thread_ptr().add(CACHE_WORD)
+    var table = word.load()
+    if table == 0 {
+        table = map_memory(4096)
+        word.store(table)
+    }
+    let head = int_to_ptr<usize>(table).add(class)
+    int_to_ptr<usize>(chunk).store(head.load())
+    head.store(chunk)
+}
+
+const SIZE_CLASSES: usize = 41
+const LARGE: usize = 41
+
+pub struct Heap {
+    lists: [usize; 41] = [0; 41]
+    large: usize = 0
+    pages: Arena = Arena {}
+}
+
+@inline
+fn size_class(size: usize, align: usize) -> usize {
+    if align > 64 || size > 32768 { return LARGE }
+    let bytes = if align <= 16 { size } else { max(size, align).next_power_of_two() }
+    if bytes <= 128 { return (bytes + 15) / 16 }
+    let top = 63 - (bytes - 1).leading_zeros() as usize
+    9 + (top - 7) * 4 + (((bytes - 1) >> (top - 2)) & 3)
+}
+
+@inline
+fn class_size(class: usize) -> usize {
+    if class <= 8 { return class * 16 }
+    let step = (class - 9) / 4
+    let quarter = (class - 9) % 4
+    (128 << step) + (quarter + 1) * (32 << step)
+}
+
+impl Heap {
+    fn take_page(mut self, class: usize) -> ptr<u8> {
+        let bytes = class_size(class)
+        self.pages.alloc(bytes, if bytes.is_power_of_two() { min(bytes, 64) } else { 16 })
+    }
+    @noinline
+    fn take_large(mut self, size: usize, align: usize) -> ptr<u8> {
+        if size > 1 << 46 || align > 4096 { out_of_memory(size) }
+        let bytes = chunk_size_for(size + max(align, CHUNK_HEADER))
+        let chunk = take_chunk(bytes)
+        self.link(chunk, bytes)
+        int_to_ptr<u8>(chunk + max(align, CHUNK_HEADER))
+    }
+    fn link(mut self, chunk: usize, bytes: usize) {
+        let header = int_to_ptr<usize>(chunk)
+        header.store(self.large)
+        header.add(1).store(bytes)
+        header.add(2).store(0)
+        if self.large != 0 { int_to_ptr<usize>(self.large).add(2).store(chunk) }
+        self.large = chunk
+    }
+    fn unlink(mut self, chunk: usize) {
+        let header = int_to_ptr<usize>(chunk)
+        let (next, previous) = (header.load(), header.add(2).load())
+        if previous == 0 { self.large = next } else { int_to_ptr<usize>(previous).store(next) }
+        if next != 0 { int_to_ptr<usize>(next).add(2).store(previous) }
+    }
+    @noinline
+    fn grow_large(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        let offset = max(align, CHUNK_HEADER)
+        let chunk = p.address() - offset
+        let bytes = int_to_ptr<usize>(chunk).add(1).load()
+        if new <= bytes - offset { return p }
+        if new > 1 << 46 { out_of_memory(new) }
+        let wanted = chunk_size_for(new + offset)
+        self.unlink(chunk)
+        let moved = remap_memory(chunk, bytes, wanted)
+        self.link(moved, wanted)
+        int_to_ptr<u8>(moved + offset)
+    }
+}
+
+impl Alloc for Heap {
+    @inline
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
+        let class = size_class(size, align)
+        if class >= SIZE_CLASSES { return self.take_large(size, align) }
+        let head = self.lists[class]
+        if head == 0 { return self.take_page(class) }
+        self.lists[class] = int_to_ptr<usize>(head).load()
+        int_to_ptr<u8>(head)
+    }
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        let class = size_class(old, align)
+        if class >= SIZE_CLASSES { return self.grow_large(p, old, new, align) }
+        if class != 0 && size_class(new, align) == class { return p }
+        let q = self.alloc(new, align)
+        q.copy_from(p, old)
+        self.free(p, old, align)
+        q
+    }
+    @inline
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
+        let class = size_class(size, align)
+        if class == 0 { return }
+        if class >= SIZE_CLASSES {
+            let chunk = p.address() - max(align, CHUNK_HEADER)
+            self.unlink(chunk)
+            give_chunk(chunk, int_to_ptr<usize>(chunk).add(1).load())
+            return
+        }
+        p.cast<usize>().store(self.lists[class])
+        self.lists[class] = p.address()
+    }
+}
+
+impl Release for Heap {
+    fn release(mut self) {
+        while self.large != 0 {
+            let chunk = self.large
+            self.unlink(chunk)
+            give_chunk(chunk, int_to_ptr<usize>(chunk).add(1).load())
+        }
+        self.pages.reset()
+        self.lists = [0; 41]
+    }
+}
+
+pub struct Fixed {
+    buffer: mut [u8]
+    used: usize = 0
+}
+
+impl Alloc for Fixed {
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
+        let base = slice_ptr(self.buffer).address()
+        let p = (base + self.used + align - 1) & ~(align - 1)
+        let used = p - base + size
+        if used > self.buffer.len { out_of_memory(size) }
+        self.used = used
+        int_to_ptr<u8>(p)
+    }
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        let at = p.address() - slice_ptr(self.buffer).address()
+        if at + old == self.used && at + new <= self.buffer.len {
+            self.used = at + new
+            return p
+        }
+        let q = self.alloc(new, align)
+        q.copy_from(p, old)
+        q
+    }
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
+        let at = p.address() - slice_ptr(self.buffer).address()
+        if at + size == self.used { self.used = at }
+    }
+}
+
+test "arena grows in place and across chunks" {
+    provide Alloc = Arena(1.kib)
+    let a = Alloc.alloc(100, 8)
+    let b = Alloc.grow(a, 100, 200, 8)
+    expect a.address() == b.address()
+    let c = Alloc.alloc(200000, 16)
+    expect c.address() % 16 == 0
+    ptr_set(c, 7, 200000)
+    let d = Alloc.grow(c, 200000, 5000000, 16)
+    expect d.add(199999).load() == 7
+    ptr_set(d, 9, 5000000)
+    let e = Alloc.alloc(3000000, 64)
+    let f = Alloc.grow(d, 5000000, 9000000, 16)
+    expect f.add(4999999).load() == 9 && e.address() % 64 == 0
+}
+
+test "size classes round up tightly" {
+    for size in 1..=32768usize {
+        let class = size_class(size, 8)
+        expect class < SIZE_CLASSES
+        expect class_size(class) >= size
+        expect class_size(class - 1) < size
+    }
+}
+
+test "heap reuses freed blocks" {
+    provide Alloc = Heap {}
+    let a = Alloc.alloc(40, 8)
+    Alloc.free(a, 40, 8)
+    expect Alloc.alloc(33, 8).address() == a.address()
+    let big = Alloc.alloc(100000, 8)
+    ptr_set(big, 3, 100000)
+    let bigger = Alloc.grow(big, 100000, 4000000, 8)
+    expect bigger.add(99999).load() == 3
+    Alloc.free(bigger, 4000000, 8)
+    let aligned = Alloc.alloc(30, 64)
+    expect aligned.address() % 64 == 0
+}
+
+test "fixed buffers do not touch the system" {
+    var space = [0u8; 256]
+    provide Alloc = Fixed { buffer: mut space }
+    let v = [1u64, 2, 3]
+    var w: Vec<u64> = []
+    for x in v { w.push(x) }
+    expect w == [1, 2, 3]
+}

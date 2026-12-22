@@ -1,0 +1,119 @@
+use std.alloc.Alloc
+use std.fmt.{Debug, Display, Fmt, Spec, encode_utf8}
+use std.hash.{Hash, Hasher}
+use std.intrinsics.{slice_ptr, str_from_bytes}
+use std.option.Option
+use std.traits.{Clone, Default, Eq, From, Ord, Ordering}
+use std.vec.Vec
+
+@lang("String")
+pub struct String {
+    bytes: Vec<u8>
+}
+
+impl String {
+    @inline
+    pub fn new() -> String {
+        String { bytes: Vec.new() }
+    }
+    pub fn with_capacity(cap: usize) -> String
+        needs Alloc
+    {
+        String { bytes: Vec.with_capacity(cap) }
+    }
+    pub fn from_str(text: str) -> String
+        needs Alloc
+    {
+        String { bytes: text.bytes().to_vec() }
+    }
+    pub fn from_utf8(move bytes: Vec<u8>) -> Option<String> {
+        if str.from_utf8(bytes) is None { return None }
+        Some(String { bytes: move bytes })
+    }
+    @inline
+    pub fn as_str(self) -> str {
+        str_from_bytes(self.bytes)
+    }
+    @inline
+    pub fn push_str(mut self, text: str)
+        needs Alloc
+    {
+        self.bytes.extend(text.bytes())
+    }
+    @inline
+    pub fn push_byte(mut self, b: u8)
+        needs Alloc
+        requires b < 0x80
+    {
+        self.bytes.push(b)
+    }
+    pub fn push(mut self, c: char)
+        needs Alloc
+    {
+        self.bytes.reserve(4)
+        let n = encode_utf8(c, self.bytes.spare())
+        self.bytes.len +%= n
+    }
+    pub fn pop(mut self) -> Option<char> {
+        let c = self.as_str().last_char()?
+        self.bytes.truncate(self.bytes.len - c.utf8_len())
+        Some(c)
+    }
+    pub fn insert_str(mut self, at: usize, text: str)
+        needs Alloc
+        requires at <= self.bytes.len
+    {
+        self.bytes.reserve(text.len)
+        let p = self.bytes.ptr.add(at)
+        p.add(text.len).move_from(p, self.bytes.len - at)
+        p.copy_from(slice_ptr(text.bytes()), text.len)
+        self.bytes.len +%= text.len
+    }
+    @inline
+    pub fn clear(mut self) {
+        self.bytes.clear()
+    }
+    @inline
+    pub fn truncate(mut self, len: usize) {
+        self.bytes.truncate(len)
+    }
+    pub fn reserve(mut self, extra: usize)
+        needs Alloc
+    {
+        self.bytes.reserve(extra)
+    }
+    pub fn into_bytes(move self) -> Vec<u8> {
+        let String { bytes } = move self
+        bytes
+    }
+}
+
+impl Eq for String { @inline fn eq(self, other: String) -> bool { self.as_str() == other.as_str() } }
+impl Ord for String { @inline fn cmp(self, other: String) -> Ordering { self.as_str().cmp(other.as_str()) } }
+impl Hash for String { @inline fn hash(self, mut h: Hasher) { self.as_str().hash(mut h) } }
+impl Default for String { fn default() -> String { String.new() } }
+impl Clone for String { fn clone(self) -> String needs Alloc { String.from_str(self) } }
+impl Debug for String { fn debug(self, mut out: Fmt) { self.as_str().debug(mut out) } }
+
+impl Display for String {
+    @inline
+    fn fmt(self, mut out: Fmt) {
+        out.write(self)
+    }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) {
+        self.as_str().fmt_with(mut out, spec)
+    }
+}
+
+test "building strings" {
+    var s = String.new()
+    s.push_str("abc")
+    s.push('\u{20ac}')
+    s.push_byte(b'!')
+    expect s == "abc\u{20ac}!" && s.len == 7
+    expect s.pop() == Some('!') && s.pop() == Some('\u{20ac}')
+    s.insert_str(1, "--")
+    expect s == "a--bc"
+    let t = "{s}+{s.len}"
+    expect t == "a--bc+5" && t.to_upper() == "A--BC+5" && t.starts_with("a-")
+}

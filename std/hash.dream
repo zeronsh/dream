@@ -1,0 +1,98 @@
+use std.intrinsics.{mul_wide, ptr_cast, slice_ptr}
+use std.traits.Copy
+
+@lang("Hash")
+pub trait Hash {
+    fn hash(self, mut h: Hasher)
+}
+
+const K0: u64 = 0x2d35_8dcc_aa6c_78a5
+const K1: u64 = 0x8bb8_4b93_962e_acc9
+const K2: u64 = 0x4b33_a62e_d433_d4a3
+
+pub struct Hasher {
+    state: u64 = 0x9e37_79b9_7f4a_7c15
+}
+
+@inline
+fn mix(a: u64, b: u64) -> u64 {
+    let (low, high) = mul_wide(a, b)
+    low ^ high
+}
+
+@inline
+fn read_u64(p: ptr<u8>) -> u64 {
+    ptr_cast<u8, u64>(p).load()
+}
+
+@inline
+fn read_u32(p: ptr<u8>) -> u64 {
+    ptr_cast<u8, u32>(p).load() as u64
+}
+
+impl Hasher {
+    pub fn seeded(seed: u64) -> Hasher {
+        Hasher { state: seed ^ K0 }
+    }
+    @inline
+    pub fn word(mut self, x: u64) {
+        self.state = mix(self.state ^ x, K1)
+    }
+    pub fn bytes(mut self, data: [u8]) {
+        let n = data.len
+        let p = slice_ptr(data)
+        var seed = self.state
+        var a = 0u64
+        var b = 0u64
+        if n <= 16 {
+            if n >= 4 {
+                let middle = (n >> 3) << 2
+                a = read_u32(p) << 32 | read_u32(p.add(middle))
+                b = read_u32(p.add(n -% 4)) << 32 | read_u32(p.add(n -% 4 -% middle))
+            } else if n > 0 {
+                a = (p.load() as u64) << 16 | (p.add(n >> 1).load() as u64) << 8 | p.add(n -% 1).load() as u64
+            }
+        } else {
+            var at = 0usize
+            if n > 48 {
+                var s1 = seed
+                var s2 = seed
+                while n -% at > 48 {
+                    let q = p.add(at)
+                    seed = mix(read_u64(q) ^ K0, read_u64(q.add(8)) ^ seed)
+                    s1 = mix(read_u64(q.add(16)) ^ K1, read_u64(q.add(24)) ^ s1)
+                    s2 = mix(read_u64(q.add(32)) ^ K2, read_u64(q.add(40)) ^ s2)
+                    at +%= 48
+                }
+                seed ^= s1 ^ s2
+            }
+            while n -% at > 16 {
+                let q = p.add(at)
+                seed = mix(read_u64(q) ^ K0, read_u64(q.add(8)) ^ seed)
+                at +%= 16
+            }
+            a = read_u64(p.add(n -% 16))
+            b = read_u64(p.add(n -% 8))
+        }
+        let (low, high) = mul_wide(a ^ K1, b ^ seed)
+        self.state = mix(low ^ K0 ^ n as u64, high ^ K1)
+    }
+    @inline
+    pub fn finish(self) -> u64 {
+        self.state
+    }
+}
+
+@inline
+pub fn hash_of<K: Hash>(key: K) -> u64 {
+    var h = Hasher {}
+    key.hash(mut h)
+    h.finish()
+}
+
+test "hashes spread" {
+    var low = [0u32; 64]
+    for i in 0..6400u64 { low[(hash_of(i) & 63) as usize] += 1 }
+    for n in low { expect n > 60 && n < 150 }
+    expect hash_of("abc") != hash_of("abd") && hash_of("abc") == hash_of("xabc"[1..])
+}

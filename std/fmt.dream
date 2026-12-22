@@ -1,0 +1,459 @@
+use std.intrinsics.{int_to_ptr, ptr_cast, ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr}
+use std.num.Int
+use std.string.String
+use std.vec.Vec
+
+const WRITE_WORD: usize = 1
+const OTHER_WORD: usize = 6
+
+@lang("Fmt")
+pub struct Fmt {}
+
+@lang("Spec")
+pub struct Spec {
+    bits: u64
+}
+
+pub enum Align {
+    Left
+    Right
+    Center
+}
+
+@lang("Display")
+pub trait Display {
+    fn fmt(self, mut out: Fmt)
+    fn fmt_with(self, mut out: Fmt, spec: Spec) {
+        let start = out.mark()
+        self.fmt(mut out)
+        out.pad(start, spec, Left)
+    }
+}
+
+@lang("Debug")
+pub trait Debug {
+    fn debug(self, mut out: Fmt)
+}
+
+impl Spec {
+    @inline
+    pub fn fill(self) -> char {
+        (self.bits & 0x1f_ffff) as char
+    }
+    @inline
+    pub fn align(self, default: Align) -> Align {
+        match self.bits >> 21 & 3 {
+            1 => Left
+            2 => Right
+            3 => Center
+            _ => default
+        }
+    }
+    @inline
+    pub fn plus(self) -> bool {
+        self.bits >> 23 & 1 == 1
+    }
+    @inline
+    pub fn alternate(self) -> bool {
+        self.bits >> 24 & 1 == 1
+    }
+    @inline
+    pub fn zero(self) -> bool {
+        self.bits >> 25 & 1 == 1
+    }
+    @inline
+    pub fn kind(self) -> u8 {
+        (self.bits >> 26) as u8
+    }
+    @inline
+    pub fn width(self) -> usize {
+        (self.bits >> 34 & 0xffff) as usize
+    }
+    @inline
+    pub fn precision(self) -> Option<usize> {
+        let p = (self.bits >> 50) as usize
+        if p == 0 { None } else { Some(p - 1) }
+    }
+}
+
+impl Fmt {
+    @inline
+    pub fn tail(mut self) -> ptr<u8> {
+        int_to_ptr<u8>(thread_ptr().add(WRITE_WORD).load())
+    }
+    @inline
+    pub fn advance_to(mut self, end: ptr<u8>) {
+        thread_ptr().add(WRITE_WORD).store(end.address())
+    }
+    @inline
+    pub fn mark(mut self) -> usize {
+        thread_ptr().add(WRITE_WORD).load()
+    }
+    @inline
+    pub fn since(mut self, mark: usize) -> str {
+        str_from_bytes(slice_from_raw(int_to_ptr<u8>(mark), self.mark() -% mark))
+    }
+    @lang("Fmt.write")
+    @inline
+    pub fn write(mut self, text: str) {
+        let to = self.tail()
+        to.copy_from(slice_ptr(str_bytes(text)), text.len)
+        self.advance_to(to.add(text.len))
+    }
+    @inline
+    pub fn byte(mut self, b: u8) {
+        let to = self.tail()
+        to.store(b)
+        self.advance_to(to.add(1))
+    }
+    pub fn char(mut self, c: char) {
+        let to = self.tail()
+        self.advance_to(to.add(encode_utf8(c, to)))
+    }
+    pub fn repeat(mut self, c: char, count: usize) {
+        for _ in 0..count { self.char(c) }
+    }
+    pub fn pad(mut self, start: usize, spec: Spec, default: Align) {
+        let width = spec.width()
+        if width == 0 { return }
+        let shown = self.since(start).char_count()
+        if shown >= width { return }
+        let missing = width - shown
+        let before = match spec.align(default) {
+            Left => 0
+            Right => missing
+            Center => missing / 2
+        }
+        let fill = spec.fill()
+        let unit = utf8_len(fill)
+        let from = int_to_ptr<u8>(start)
+        let bytes = self.mark() - start
+        if before > 0 {
+            from.add(before * unit).move_from(from, bytes)
+            var at = from
+            for _ in 0..before { at = at.add(encode_utf8(fill, at)) }
+            self.advance_to(from.add(before * unit + bytes))
+        }
+        self.repeat(fill, missing - before)
+    }
+    pub fn list<T: Debug>(mut self, open: str, items: [T], close: str) {
+        self.write(open)
+        var first = true
+        for x in items {
+            if !first { self.write(", ") }
+            first = false
+            x.debug(mut self)
+        }
+        self.write(close)
+    }
+}
+
+@inline
+pub fn utf8_len(c: char) -> usize {
+    let x = c as u32
+    if x < 0x80 { 1 } else if x < 0x800 { 2 } else if x < 0x10000 { 3 } else { 4 }
+}
+
+pub fn encode_utf8(c: char, to: ptr<u8>) -> usize {
+    let x = c as u32
+    if x < 0x80 {
+        to.store(x as u8)
+        return 1
+    }
+    if x < 0x800 {
+        to.store((0xc0 | x >> 6) as u8)
+        to.add(1).store((0x80 | x & 63) as u8)
+        return 2
+    }
+    if x < 0x10000 {
+        to.store((0xe0 | x >> 12) as u8)
+        to.add(1).store((0x80 | x >> 6 & 63) as u8)
+        to.add(2).store((0x80 | x & 63) as u8)
+        return 3
+    }
+    to.store((0xf0 | x >> 18) as u8)
+    to.add(1).store((0x80 | x >> 12 & 63) as u8)
+    to.add(2).store((0x80 | x >> 6 & 63) as u8)
+    to.add(3).store((0x80 | x & 63) as u8)
+    4
+}
+
+@lang("fmt.begin")
+@inline
+pub fn fmt_begin() -> ptr<u8> {
+    let t = thread_ptr()
+    let start = t.add(OTHER_WORD).load()
+    t.add(OTHER_WORD).store(t.add(WRITE_WORD).load())
+    t.add(WRITE_WORD).store(start)
+    int_to_ptr<u8>(start)
+}
+
+@lang("fmt.end")
+@inline
+pub fn fmt_end(start: ptr<u8>) -> str {
+    let t = thread_ptr()
+    let end = t.add(WRITE_WORD).load()
+    t.add(WRITE_WORD).store(t.add(OTHER_WORD).load())
+    t.add(OTHER_WORD).store(end)
+    str_from_bytes(slice_from_raw(start, end -% start.address()))
+}
+
+@lang("fmt.release")
+@inline
+pub fn fmt_release(start: ptr<u8>) {
+    thread_ptr().add(OTHER_WORD).store(start.address())
+}
+
+@lang("fmt.to_string")
+pub fn fmt_to_string(start: ptr<u8>) -> String
+    needs Alloc
+{
+    let s = String.from_str(fmt_end(start))
+    fmt_release(start)
+    s
+}
+
+@lang("fmt.lit")
+@inline
+pub fn fmt_lit(mut out: Fmt, text: str) {
+    out.write(text)
+}
+
+pub fn to_string<T: Display>(x: T) -> String
+    needs Alloc
+{
+    "{x}"
+}
+
+const PAIRS: [u8] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
+const POWERS: [u64; 20] = [0, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 10000000000, 100000000000, 1000000000000, 10000000000000, 100000000000000, 1000000000000000, 10000000000000000, 100000000000000000, 1000000000000000000, 10000000000000000000]
+
+@inline
+pub fn digit_count(x: u64) -> usize {
+    let guess = ((64 - (x | 1).leading_zeros()) * 1233 >> 12) as usize
+    guess + (x >= slice_ptr(POWERS).add(guess).load()) as usize
+}
+
+@inline
+pub fn put_pair(to: ptr<u8>, pair: u64) {
+    ptr_cast<u8, u16>(to).store(ptr_cast<u8, u16>(slice_ptr(PAIRS).add(pair as usize * 2)).load())
+}
+
+pub fn put_digits(to: ptr<u8>, value: u64, count: usize) {
+    var x = value
+    var at = count
+    while x >= 100 {
+        let q = x / 100
+        at -%= 2
+        put_pair(to.add(at), x -% q *% 100)
+        x = q
+    }
+    if x >= 10 {
+        put_pair(to.add(at -% 2), x)
+    } else {
+        to.add(at -% 1).store(48 + x as u8)
+    }
+}
+
+@inline
+pub fn write_u64(mut out: Fmt, x: u64) {
+    let to = out.tail()
+    let n = digit_count(x)
+    put_digits(to, x, n)
+    out.advance_to(to.add(n))
+}
+
+fn write_radix(mut out: Fmt, x: u64, bits_per_digit: u32, letters: u8) {
+    let count = if x == 0 { 1 } else { (64 - x.leading_zeros() + bits_per_digit - 1) / bits_per_digit }
+    let mask = (1u64 << bits_per_digit) - 1
+    let to = out.tail()
+    for i in 0..count {
+        let d = (x >> (count - 1 - i) * bits_per_digit & mask) as u8
+        to.add(i as usize).store(if d < 10 { 48 + d } else { letters + d - 10 })
+    }
+    out.advance_to(to.add(count as usize))
+}
+
+@noinline
+fn write_int_with(mut out: Fmt, magnitude: u64, wrapped: u64, negative: bool, spec: Spec) {
+    let start = out.mark()
+    let kind = spec.kind()
+    let digits = if kind == b'x' || kind == b'X' || kind == b'b' || kind == b'o' {
+        let digits = out.mark()
+        match kind {
+            b'x' => { if spec.alternate() { out.write("0x") }; write_radix(mut out, wrapped, 4, b'a') }
+            b'X' => { if spec.alternate() { out.write("0x") }; write_radix(mut out, wrapped, 4, b'A') }
+            b'o' => { if spec.alternate() { out.write("0o") }; write_radix(mut out, wrapped, 3, b'a') }
+            _ => { if spec.alternate() { out.write("0b") }; write_radix(mut out, wrapped, 1, b'a') }
+        }
+        digits + if spec.alternate() { 2 } else { 0 }
+    } else {
+        if negative { out.byte(b'-') } else if spec.plus() { out.byte(b'+') }
+        let digits = out.mark()
+        write_u64(mut out, magnitude)
+        digits
+    }
+    if spec.zero() {
+        zero_fill(mut out, start, digits, spec.width())
+    } else {
+        out.pad(start, spec, Right)
+    }
+}
+
+pub fn zero_fill(mut out: Fmt, start: usize, digits: usize, width: usize) {
+    let end = out.mark()
+    let shown = end - start
+    if shown >= width { return }
+    let missing = width - shown
+    let from = int_to_ptr<u8>(digits)
+    from.add(missing).move_from(from, end - digits)
+    ptr_set(from, b'0', missing)
+    out.advance_to(int_to_ptr<u8>(end + missing))
+}
+
+@inline
+fn write_int<T: Int>(mut out: Fmt, x: T) {
+    if x.is_negative() { out.byte(b'-') }
+    write_u64(mut out, x.magnitude())
+}
+
+@inline
+fn write_int_spec<T: Int>(mut out: Fmt, x: T, spec: Spec) {
+    let width = T.bit_width()
+    let wrapped = if width == 64 { x.widen() } else { x.widen() & (1 << width) - 1 }
+    write_int_with(mut out, x.magnitude(), wrapped, x.is_negative(), spec)
+}
+
+impl Display for str {
+    @inline
+    fn fmt(self, mut out: Fmt) {
+        out.write(self)
+    }
+    fn fmt_with(self, mut out: Fmt, spec: Spec) {
+        let start = out.mark()
+        out.write(match spec.precision() {
+            Some(n) => self.first_chars(n)
+            None => self
+        })
+        out.pad(start, spec, Left)
+    }
+}
+
+impl Debug for str {
+    fn debug(self, mut out: Fmt) {
+        out.byte(b'"')
+        for c in self.chars() { write_escaped(mut out, c, '"') }
+        out.byte(b'"')
+    }
+}
+
+fn write_escaped(mut out: Fmt, c: char, delimiter: char) {
+    match c {
+        '\n' => out.write("\\n")
+        '\r' => out.write("\\r")
+        '\t' => out.write("\\t")
+        '\0' => out.write("\\0")
+        '\\' => out.write("\\\\")
+        _ if c == delimiter => { out.byte(b'\\'); out.char(c) }
+        _ if c < ' ' || c == '\u{7f}' => { out.write("\\u\{"); write_radix(mut out, c as u64, 4, b'a'); out.write("\}") }
+        _ => out.char(c)
+    }
+}
+
+impl Display for char {
+    @inline
+    fn fmt(self, mut out: Fmt) {
+        out.char(self)
+    }
+}
+
+impl Debug for char {
+    fn debug(self, mut out: Fmt) {
+        out.byte(b'\'')
+        write_escaped(mut out, self, '\'')
+        out.byte(b'\'')
+    }
+}
+
+impl Display for bool {
+    @inline
+    fn fmt(self, mut out: Fmt) {
+        out.write(if self { "true" } else { "false" })
+    }
+}
+
+impl Debug for bool { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
+impl Debug for () { fn debug(self, mut out: Fmt) { out.write("()") } }
+impl<T: Debug> Debug for [T] { fn debug(self, mut out: Fmt) { out.list("[", self, "]") } }
+impl<T: Debug, const N: usize> Debug for [T; N] { fn debug(self, mut out: Fmt) { out.list("[", self, "]") } }
+
+impl Display for i8 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+impl Debug for i8 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
+impl Display for i16 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+impl Debug for i16 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
+impl Display for i32 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+impl Debug for i32 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
+impl Display for i64 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+impl Debug for i64 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
+impl Display for isize { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+impl Debug for isize { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
+impl Display for u8 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+impl Debug for u8 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
+impl Display for u16 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+impl Debug for u16 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
+impl Display for u32 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+impl Debug for u32 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
+impl Display for u64 { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+impl Debug for u64 { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
+impl Display for usize { @inline fn fmt(self, mut out: Fmt) { write_int(mut out, self) }; fn fmt_with(self, mut out: Fmt, spec: Spec) { write_int_spec(mut out, self, spec) } }
+impl Debug for usize { fn debug(self, mut out: Fmt) { write_int(mut out, self) } }
+impl<A: Debug> Debug for (A,) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(",)") } }
+impl<A: Debug, B: Debug> Debug for (A, B) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(", "); self.1.debug(mut out); out.write(")") } }
+impl<A: Debug, B: Debug, C: Debug> Debug for (A, B, C) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(", "); self.1.debug(mut out); out.write(", "); self.2.debug(mut out); out.write(")") } }
+impl<A: Debug, B: Debug, C: Debug, D: Debug> Debug for (A, B, C, D) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(", "); self.1.debug(mut out); out.write(", "); self.2.debug(mut out); out.write(", "); self.3.debug(mut out); out.write(")") } }
+impl<A: Debug, B: Debug, C: Debug, D: Debug, E: Debug> Debug for (A, B, C, D, E) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(", "); self.1.debug(mut out); out.write(", "); self.2.debug(mut out); out.write(", "); self.3.debug(mut out); out.write(", "); self.4.debug(mut out); out.write(")") } }
+impl<A: Debug, B: Debug, C: Debug, D: Debug, E: Debug, F: Debug> Debug for (A, B, C, D, E, F) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(", "); self.1.debug(mut out); out.write(", "); self.2.debug(mut out); out.write(", "); self.3.debug(mut out); out.write(", "); self.4.debug(mut out); out.write(", "); self.5.debug(mut out); out.write(")") } }
+impl<A: Debug, B: Debug, C: Debug, D: Debug, E: Debug, F: Debug, G: Debug> Debug for (A, B, C, D, E, F, G) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(", "); self.1.debug(mut out); out.write(", "); self.2.debug(mut out); out.write(", "); self.3.debug(mut out); out.write(", "); self.4.debug(mut out); out.write(", "); self.5.debug(mut out); out.write(", "); self.6.debug(mut out); out.write(")") } }
+impl<A: Debug, B: Debug, C: Debug, D: Debug, E: Debug, F: Debug, G: Debug, H: Debug> Debug for (A, B, C, D, E, F, G, H) { fn debug(self, mut out: Fmt) { out.write("("); self.0.debug(mut out); out.write(", "); self.1.debug(mut out); out.write(", "); self.2.debug(mut out); out.write(", "); self.3.debug(mut out); out.write(", "); self.4.debug(mut out); out.write(", "); self.5.debug(mut out); out.write(", "); self.6.debug(mut out); out.write(", "); self.7.debug(mut out); out.write(")") } }
+
+struct Point {
+    x: i32
+    y: i32
+}
+
+impl Display for Point {
+    fn fmt(self, mut out: Fmt) {
+        out.write("({self.x}, {self.y})")
+    }
+}
+
+test "integers" {
+    expect "{0u8} {255u8} {-128i8} {i64.MIN} {u64.MAX}" == "0 255 -128 -9223372036854775808 18446744073709551615"
+    var power = 1u64
+    for n in 1..20usize {
+        expect digit_count(power) == n && digit_count(power * 10 - 1) == n
+        power *= 10
+    }
+}
+
+test "integer specs" {
+    expect "{255:x} {255:#X} {5:08b} {8:o} {-1i8:x}" == "ff 0xFF 00000101 10 ff"
+    expect "[{42:5}] [{42:<5}] [{42:^5}] [{42:05}] [{-42:05}] [{42:+}]" == "[   42] [42   ] [ 42  ] [00042] [-0042] [+42]"
+    expect "{7:*>4}{7:-<4}" == "***77---"
+}
+
+test "strings and padding" {
+    expect "[{"ab":5}] [{"ab":>5}] [{"ab":^5}] [{"abcdef":.3}]" == "[ab   ] [   ab] [ ab  ] [abc]"
+    expect "[{"\u{e9}":>3}]" == "[  \u{e9}]"
+}
+
+test "nested interpolation" {
+    let p = Point { x: 1, y: -2 }
+    expect "<{p}> <{p:>9}>" == "<(1, -2)> <  (1, -2)>"
+    let inner = "{p}{p}"
+    expect "{inner}|{"{p}"}" == "(1, -2)(1, -2)|(1, -2)"
+}
+
+test "debug" {
+    expect "{"a\"\n":?} {'x':?} {[1, 2]:?} {(1, "b"):?} {Some(3):?}" == "\"a\\\"\\n\" 'x' [1, 2] (1, \"b\") Some(3)"
+}

@@ -1,0 +1,150 @@
+use std.alloc.Alloc
+use std.fmt.{Debug, Display, Fmt}
+use std.hash.{Hash, Hasher}
+use std.mem.replace
+use std.result.Result
+use std.rt.panic
+use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering}
+
+@lang("Option")
+pub enum Option<T> {
+    None
+    Some(T)
+}
+
+impl<T> Option<T> {
+    pub fn is_some(self) -> bool
+        ensures result == (self is Some(_))
+    {
+        self is Some(_)
+    }
+    pub fn is_none(self) -> bool
+        ensures result == (self is None)
+    {
+        self is None
+    }
+    pub fn unwrap(move self) -> T {
+        match move self {
+            Some(x) => x
+            None => panic("unwrap of None")
+        }
+    }
+    pub fn or(move self, move other: T) -> T {
+        match move self {
+            Some(x) => x
+            None => other
+        }
+    }
+    pub fn or_else(move self, other: once fn() -> T) -> T {
+        match move self {
+            Some(x) => x
+            None => other()
+        }
+    }
+    pub fn or_default(move self) -> T
+        where T: Default
+    {
+        match move self {
+            Some(x) => x
+            None => T.default()
+        }
+    }
+    pub fn or_try(move self, move other: Option<T>) -> Option<T> {
+        match move self {
+            Some(x) => Some(move x)
+            None => other
+        }
+    }
+    pub fn map<U>(move self, f: once fn(move T) -> U) -> Option<U> {
+        match move self {
+            Some(x) => Some(f(move x))
+            None => None
+        }
+    }
+    pub fn and_then<U>(move self, f: once fn(move T) -> Option<U>) -> Option<U> {
+        match move self {
+            Some(x) => f(move x)
+            None => None
+        }
+    }
+    pub fn filter(move self, keep: once fn(T) -> bool) -> Option<T> {
+        match move self {
+            Some(x) if keep(x) => Some(move x)
+            _ => None
+        }
+    }
+    pub fn ok_or<E>(move self, move error: E) -> Result<T, E> {
+        match move self {
+            Some(x) => Ok(move x)
+            None => Err(move error)
+        }
+    }
+    pub fn as_view(self) -> Option<view T> {
+        match self {
+            Some(x) => Some(x)
+            None => None
+        }
+    }
+    pub fn take(mut self) -> Option<T> {
+        replace(mut self, None)
+    }
+    pub fn insert(mut self, move value: T) -> Option<T> {
+        replace(mut self, Some(move value))
+    }
+}
+
+impl<T: Eq> Eq for Option<T> {
+    fn eq(self, other: Option<T>) -> bool {
+        match (self, other) {
+            (Some(a), Some(b)) => a == b
+            (None, None) => true
+            _ => false
+        }
+    }
+}
+
+impl<T: Ord> Ord for Option<T> {
+    fn cmp(self, other: Option<T>) -> Ordering {
+        match (self, other) {
+            (Some(a), Some(b)) => a.cmp(b)
+            (None, None) => Equal
+            (None, Some(_)) => Less
+            (Some(_), None) => Greater
+        }
+    }
+}
+
+impl<T: Hash> Hash for Option<T> {
+    fn hash(self, mut h: Hasher) {
+        match self {
+            Some(x) => { h.word(1); x.hash(mut h) }
+            None => h.word(0)
+        }
+    }
+}
+
+impl<T> Default for Option<T> {
+    fn default() -> Option<T> {
+        None
+    }
+}
+
+impl<T: Clone> Clone for Option<T> {
+    fn clone(self) -> Option<T>
+        needs Alloc
+    {
+        match self {
+            Some(x) => Some(x.clone())
+            None => None
+        }
+    }
+}
+
+impl<T: Debug> Debug for Option<T> {
+    fn debug(self, mut out: Fmt) {
+        match self {
+            Some(x) => { out.write("Some("); x.debug(mut out); out.write(")") }
+            None => out.write("None")
+        }
+    }
+}

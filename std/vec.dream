@@ -1,0 +1,318 @@
+use std.alloc.Alloc
+use std.fmt.{Debug, Fmt}
+use std.hash.{Hash, Hasher}
+use std.intrinsics.{align_of, is_copy, mut_slice_from_raw, size_of, slice_from_raw, slice_ptr}
+use std.mem.dangling
+use std.option.Option
+use std.rt.panic
+use std.traits.{Clone, Copy, Default, Eq, From, Ord, Ordering, max}
+
+@lang("Vec")
+pub struct Vec<T> {
+    ptr: ptr<T>
+    len: usize
+    cap: usize
+}
+
+impl<T> Vec<T> {
+    @inline
+    pub fn new() -> Vec<T>
+        ensures result.len == 0
+    {
+        Vec { ptr: dangling<T>(), len: 0, cap: 0 }
+    }
+    pub fn with_capacity(cap: usize) -> Vec<T>
+        needs Alloc
+        ensures result.len == 0
+    {
+        if cap == 0 { return Vec.new() }
+        let p = Alloc.alloc(cap * size_of<T>(), align_of<T>()).cast<T>()
+        Vec { ptr: p, len: 0, cap }
+    }
+    pub fn capacity(self) -> usize {
+        self.cap
+    }
+    pub fn is_empty(self) -> bool
+        ensures result == (self.len == 0)
+    {
+        self.len == 0
+    }
+    @noinline
+    fn grow_to(mut self, cap: usize)
+        needs Alloc
+    {
+        let size = size_of<T>()
+        let p = if self.cap == 0 {
+            Alloc.alloc(cap * size, align_of<T>())
+        } else {
+            Alloc.grow(self.ptr.cast<u8>(), self.cap *% size, cap * size, align_of<T>())
+        }
+        self.ptr = p.cast<T>()
+        self.cap = cap
+    }
+    @noinline
+    fn grow_for(mut self, extra: usize)
+        needs Alloc
+    {
+        let first = if size_of<T>() <= 8 { 8 } else { 4 }
+        self.grow_to(max(max(self.len + extra, self.cap *% 2), first))
+    }
+    @inline
+    pub fn reserve(mut self, extra: usize)
+        needs Alloc
+        ensures self.len == old(self.len)
+    {
+        if extra > self.cap -% self.len { self.grow_for(extra) }
+    }
+    @inline
+    pub fn push(mut self, move value: T)
+        needs Alloc
+        ensures self.len == old(self.len) + 1
+    {
+        let n = self.len
+        if n == self.cap { self.grow_for(1) }
+        self.ptr.add(n).store(move value)
+        self.len = n +% 1
+    }
+    @inline
+    pub fn pop(mut self) -> Option<T>
+        ensures result is Some(_) implies self.len == old(self.len) - 1
+    {
+        if self.len == 0 { return None }
+        self.len -%= 1
+        Some(self.ptr.add(self.len).load())
+    }
+    pub fn insert(mut self, index: usize, move value: T)
+        needs Alloc
+        requires index <= self.len
+        ensures self.len == old(self.len) + 1
+    {
+        self.reserve(1)
+        let p = self.ptr.add(index)
+        p.add(1).move_from(p, self.len -% index)
+        p.store(move value)
+        self.len +%= 1
+    }
+    pub fn remove(mut self, index: usize) -> T
+        requires index < self.len
+        ensures self.len == old(self.len) - 1
+    {
+        let p = self.ptr.add(index)
+        let x = p.load()
+        self.len -%= 1
+        p.move_from(p.add(1), self.len -% index)
+        x
+    }
+    pub fn swap_remove(mut self, index: usize) -> T
+        requires index < self.len
+        ensures self.len == old(self.len) - 1
+    {
+        let p = self.ptr.add(index)
+        let x = p.load()
+        self.len -%= 1
+        p.store(self.ptr.add(self.len).load())
+        x
+    }
+    @inline
+    pub fn clear(mut self)
+        ensures self.len == 0
+    {
+        self.len = 0
+    }
+    @inline
+    pub fn truncate(mut self, len: usize)
+        ensures self.len <= len
+    {
+        if len < self.len { self.len = len }
+    }
+    pub fn extend(mut self, items: [T])
+        needs Alloc
+        where T: Copy
+    {
+        self.reserve(items.len)
+        self.ptr.add(self.len).copy_from(slice_ptr(items), items.len)
+        self.len +%= items.len
+    }
+    pub fn append(mut self, mut other: Vec<T>)
+        needs Alloc
+    {
+        self.reserve(other.len)
+        self.ptr.add(self.len).copy_from(other.ptr, other.len)
+        self.len +%= other.len
+        other.len = 0
+    }
+    pub fn extend_iter(mut self, move items: Iter<T>)
+        needs Alloc
+    {
+        for x in move items { self.push(move x) }
+    }
+    pub fn resize(mut self, len: usize, value: T)
+        needs Alloc
+        where T: Copy
+        ensures self.len == len
+    {
+        if len > self.len {
+            self.reserve(len -% self.len)
+            for i in self.len..len { self.ptr.add(i).store(value) }
+        }
+        self.len = len
+    }
+    pub fn retain(mut self, keep: fn(T) -> bool) {
+        let n = self.len
+        var kept = 0usize
+        for i in 0..n {
+            let p = self.ptr.add(i)
+            if keep(slice_from_raw(p, 1)[0]) {
+                if kept != i { self.ptr.add(kept).store(p.load()) }
+                kept +%= 1
+            }
+        }
+        self.len = kept
+    }
+    pub fn dedup(mut self)
+        where T: Eq
+    {
+        if self.len < 2 { return }
+        var kept = 1usize
+        for i in 1..self.len {
+            if self[i] != self[kept - 1] {
+                if kept != i { self.ptr.add(kept).store(self.ptr.add(i).load()) }
+                kept +%= 1
+            }
+        }
+        self.len = kept
+    }
+    pub fn drain_front(mut self, count: usize)
+        requires count <= self.len
+    {
+        self.len -%= count
+        self.ptr.move_from(self.ptr.add(count), self.len)
+    }
+    pub fn into_iter(move self) -> Iter<T> {
+        let (p, n) = (self.ptr, self.len)
+        for i in 0..n { yield p.add(i).load() }
+    }
+    @inline
+    pub fn as_slice(self) -> [T] {
+        slice_from_raw(self.ptr, self.len)
+    }
+    @inline
+    pub fn spare(mut self) -> ptr<T> {
+        self.ptr.add(self.len)
+    }
+    @inline
+    pub fn set_len(mut self, len: usize)
+        requires len <= self.cap
+    {
+        self.len = len
+    }
+    pub fn free(move self)
+        needs Alloc
+    {
+        if self.cap != 0 { Alloc.free(self.ptr.cast<u8>(), self.cap *% size_of<T>(), align_of<T>()) }
+    }
+}
+
+@lang("Vec.with_len")
+pub fn vec_with_len<T>(n: usize) -> Vec<T>
+    needs Alloc
+{
+    if n == 0 { return Vec.new() }
+    let p = Alloc.alloc(n * size_of<T>(), align_of<T>()).cast<T>()
+    Vec { ptr: p, len: n, cap: n }
+}
+
+@lang("Vec.repeat")
+pub fn vec_repeat<T: Copy>(value: T, n: usize) -> Vec<T>
+    needs Alloc
+{
+    let v: Vec<T> = vec_with_len(n)
+    for i in 0..n { v.ptr.add(i).store(value) }
+    v
+}
+
+impl<T: Eq> Eq for Vec<T> {
+    @inline
+    fn eq(self, other: Vec<T>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<T: Ord> Ord for Vec<T> {
+    @inline
+    fn cmp(self, other: Vec<T>) -> Ordering {
+        self.as_slice().cmp(other.as_slice())
+    }
+}
+
+impl<T: Hash> Hash for Vec<T> {
+    fn hash(self, mut h: Hasher) {
+        self.as_slice().hash(mut h)
+    }
+}
+
+impl<T> Default for Vec<T> {
+    fn default() -> Vec<T> {
+        Vec.new()
+    }
+}
+
+impl<T: Clone> Clone for Vec<T> {
+    fn clone(self) -> Vec<T>
+        needs Alloc
+    {
+        let v: Vec<T> = vec_with_len(self.len)
+        if is_copy<T>() {
+            v.ptr.copy_from(self.ptr, self.len)
+        } else {
+            for i in 0..self.len { v.ptr.add(i).store(self[i].clone()) }
+        }
+        v
+    }
+}
+
+impl<T: Debug> Debug for Vec<T> {
+    fn debug(self, mut out: Fmt) {
+        out.list("[", self, "]")
+    }
+}
+
+test "push, pop, insert and remove" {
+    var v: Vec<i64> = []
+    for i in 0..100i64 { v.push(i) }
+    expect v.len == 100 && v[57] == 57
+    v.insert(0, -1)
+    v.insert(50, -2)
+    expect v[0] == -1 && v[50] == -2 && v[51] == 49 && v.len == 102
+    expect v.remove(50) == -2 && v.remove(0) == -1
+    expect v.pop() == Some(99) && v.len == 99
+    expect v.swap_remove(3) == 3 && v[3] == 98
+    v.retain(|x| x % 2 == 0)
+    expect v.len == 49
+    v.clear()
+    expect v.pop() == None
+}
+
+test "vectors of strings" {
+    var names: Vec<String> = []
+    for i in 0..20 { names.push("name {i}") }
+    expect names[7] == "name 7"
+    let copy = names.clone()
+    names[7].push_str("!")
+    expect names[7] == "name 7!" && copy[7] == "name 7"
+    expect names.iter().map(|s| s.len).sum() == 131
+}
+
+test "resize, extend, dedup" {
+    var v = [1, 1, 2, 3, 3, 3u8].to_vec()
+    v.dedup()
+    expect v == [1, 2, 3]
+    v.resize(5, 9)
+    v.extend([4, 4])
+    expect v == [1, 2, 3, 9, 9, 4, 4]
+    v.drain_front(3)
+    expect v == [9, 9, 4, 4]
+    var w: Vec<u8> = [7; 3]
+    w.append(mut v)
+    expect w == [7, 7, 7, 9, 9, 4, 4] && v.is_empty
+}

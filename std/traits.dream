@@ -1,0 +1,161 @@
+@lang("Copy")
+pub trait Copy {}
+
+@lang("Ordering")
+pub enum Ordering {
+    Less
+    Equal
+    Greater
+}
+
+impl Ordering {
+    pub fn reverse(self) -> Ordering {
+        match self {
+            Less => Greater
+            Equal => Equal
+            Greater => Less
+        }
+    }
+    pub fn then(self, next: Ordering) -> Ordering {
+        if self is Equal { next } else { self }
+    }
+}
+
+@lang("Eq")
+pub trait Eq {
+    fn eq(self, other: Self) -> bool
+    @inline
+    fn ne(self, other: Self) -> bool {
+        !self.eq(other)
+    }
+}
+
+@lang("Ord")
+pub trait Ord: Eq {
+    fn cmp(self, other: Self) -> Ordering
+    @inline
+    fn lt(self, other: Self) -> bool {
+        self.cmp(other) is Less
+    }
+    @inline
+    fn le(self, other: Self) -> bool {
+        !(self.cmp(other) is Greater)
+    }
+    @inline
+    fn gt(self, other: Self) -> bool {
+        self.cmp(other) is Greater
+    }
+    @inline
+    fn ge(self, other: Self) -> bool {
+        !(self.cmp(other) is Less)
+    }
+    @inline
+    fn max(self, other: Self) -> Self
+        where Self: Copy
+    {
+        if self.lt(other) { other } else { self }
+    }
+    @inline
+    fn min(self, other: Self) -> Self
+        where Self: Copy
+    {
+        if other.lt(self) { other } else { self }
+    }
+    @inline
+    fn clamp(self, low: Self, high: Self) -> Self
+        where Self: Copy
+    {
+        self.max(low).min(high)
+    }
+}
+
+@inline
+pub fn max<T: Ord>(a: T, b: T) -> T {
+    if a < b { b } else { a }
+}
+
+@inline
+pub fn min<T: Ord>(a: T, b: T) -> T {
+    if b < a { b } else { a }
+}
+
+@lang("Add")
+pub trait Add<R> {
+    fn add(self, other: R) -> Self
+}
+
+@lang("Sub")
+pub trait Sub<R> {
+    fn sub(self, other: R) -> Self
+}
+
+@lang("Mul")
+pub trait Mul<R> {
+    fn mul(self, other: R) -> Self
+}
+
+@lang("Div")
+pub trait Div<R> {
+    fn div(self, other: R) -> Self
+}
+
+@lang("Rem")
+pub trait Rem<R> {
+    fn rem(self, other: R) -> Self
+}
+
+@lang("BitAnd")
+pub trait BitAnd<R> {
+    fn bit_and(self, other: R) -> Self
+}
+
+@lang("BitOr")
+pub trait BitOr<R> {
+    fn bit_or(self, other: R) -> Self
+}
+
+@lang("BitXor")
+pub trait BitXor<R> {
+    fn bit_xor(self, other: R) -> Self
+}
+
+@lang("Shl")
+pub trait Shl<R> {
+    fn shl(self, count: R) -> Self
+}
+
+@lang("Shr")
+pub trait Shr<R> {
+    fn shr(self, count: R) -> Self
+}
+
+@lang("Neg")
+pub trait Neg {
+    fn neg(self) -> Self
+}
+
+@lang("Not")
+pub trait Not {
+    fn not(self) -> Self
+}
+
+@lang("From")
+pub trait From<T> {
+    fn from(move value: T) -> Self
+}
+
+@lang("Default")
+pub trait Default {
+    fn default() -> Self
+}
+
+@lang("Clone")
+pub trait Clone {
+    fn clone(self) -> Self
+        needs Alloc
+}
+
+@lang("Release")
+pub trait Release {
+    fn release(mut self)
+}

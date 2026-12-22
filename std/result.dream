@@ -1,0 +1,96 @@
+use std.alloc.Alloc
+use std.fmt.{Debug, Fmt}
+use std.option.Option
+use std.rt.panic
+use std.traits.{Clone, Eq}
+
+@lang("Result")
+pub enum Result<T, E> {
+    Ok(T)
+    Err(E)
+}
+
+impl<T, E> Result<T, E> {
+    pub fn is_ok(self) -> bool
+        ensures result == (self is Ok(_))
+    {
+        self is Ok(_)
+    }
+    pub fn is_err(self) -> bool
+        ensures result == (self is Err(_))
+    {
+        self is Err(_)
+    }
+    pub fn unwrap(move self) -> T {
+        match move self {
+            Ok(x) => x
+            Err(_) => panic("unwrap of Err")
+        }
+    }
+    pub fn or(move self, move other: T) -> T {
+        match move self {
+            Ok(x) => x
+            Err(_) => other
+        }
+    }
+    pub fn ok(move self) -> Option<T> {
+        match move self {
+            Ok(x) => Some(move x)
+            Err(_) => None
+        }
+    }
+    pub fn err(move self) -> Option<E> {
+        match move self {
+            Ok(_) => None
+            Err(e) => Some(move e)
+        }
+    }
+    pub fn map<U>(move self, f: once fn(move T) -> U) -> Result<U, E> {
+        match move self {
+            Ok(x) => Ok(f(move x))
+            Err(e) => Err(move e)
+        }
+    }
+    pub fn map_err<F>(move self, f: once fn(move E) -> F) -> Result<T, F> {
+        match move self {
+            Ok(x) => Ok(move x)
+            Err(e) => Err(f(move e))
+        }
+    }
+    pub fn and_then<U>(move self, f: once fn(move T) -> Result<U, E>) -> Result<U, E> {
+        match move self {
+            Ok(x) => f(move x)
+            Err(e) => Err(move e)
+        }
+    }
+}
+
+impl<T: Eq, E: Eq> Eq for Result<T, E> {
+    fn eq(self, other: Result<T, E>) -> bool {
+        match (self, other) {
+            (Ok(a), Ok(b)) => a == b
+            (Err(a), Err(b)) => a == b
+            _ => false
+        }
+    }
+}
+
+impl<T: Clone, E: Clone> Clone for Result<T, E> {
+    fn clone(self) -> Result<T, E>
+        needs Alloc
+    {
+        match self {
+            Ok(x) => Ok(x.clone())
+            Err(e) => Err(e.clone())
+        }
+    }
+}
+
+impl<T: Debug, E: Debug> Debug for Result<T, E> {
+    fn debug(self, mut out: Fmt) {
+        match self {
+            Ok(x) => { out.write("Ok("); x.debug(mut out); out.write(")") }
+            Err(e) => { out.write("Err("); e.debug(mut out); out.write(")") }
+        }
+    }
+}

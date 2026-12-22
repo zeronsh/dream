@@ -1,0 +1,90 @@
+use std.fmt.{Debug, Display, Fmt}
+use std.intrinsics.{int_to_ptr, slice_from_raw, slice_ptr, str_from_bytes}
+use std.rt.{exit, map_memory, write_all}
+use std.traits.{Eq, Release}
+use std.vec.Vec
+
+@lang("Out")
+pub service Out {
+    fn print(text: str)
+    fn println(text: str) {
+        Out.print(text)
+        Out.print("\n")
+    }
+    fn flush() {}
+}
+
+@lang("Err")
+pub service Err {
+    fn print(text: str)
+    fn println(text: str) {
+        Err.print(text)
+        Err.print("\n")
+    }
+}
+
+const BUFFER_SIZE: usize = 65536
+
+pub struct OsOut {
+    buffer: usize = 0
+    used: usize = 0
+}
+
+impl OsOut {
+    @noinline
+    fn spill(mut self, text: str) {
+        self.flush()
+        if self.buffer == 0 { self.buffer = map_memory(BUFFER_SIZE) }
+        if text.len >= BUFFER_SIZE {
+            if !write_all(1, text) { exit(1) }
+            return
+        }
+        int_to_ptr<u8>(self.buffer).copy_from(slice_ptr(text.bytes()), text.len)
+        self.used = text.len
+    }
+}
+
+@root
+impl Out for OsOut {
+    @inline
+    fn print(mut self, text: str) {
+        if self.buffer == 0 || text.len > BUFFER_SIZE -% self.used {
+            self.spill(text)
+            return
+        }
+        int_to_ptr<u8>(self.buffer +% self.used).copy_from(slice_ptr(text.bytes()), text.len)
+        self.used +%= text.len
+    }
+    fn flush(mut self) {
+        if self.used > 0 {
+            let pending = str_from_bytes(slice_from_raw(int_to_ptr<u8>(self.buffer), self.used))
+            self.used = 0
+            if !write_all(1, pending) { exit(1) }
+        }
+    }
+}
+
+impl Release for OsOut {
+    fn release(mut self) {
+        self.flush()
+    }
+}
+
+pub struct OsErr {}
+
+@root
+impl Err for OsErr {
+    fn print(self, text: str) {
+        write_all(2, text)
+    }
+}
+
+pub struct CollectOut {
+    into: mut Vec<u8>
+}
+
+impl CollectOut {
+    pub fn text(self) -> str {
+        str_from_bytes(self.into)
+    }
+}

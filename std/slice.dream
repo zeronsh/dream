@@ -1,0 +1,218 @@
+use std.alloc.Alloc
+use std.hash.{Hash, Hasher}
+use std.intrinsics.{addr_of, is_copy, ptr_cmp_bytes, ptr_eq_bytes, size_of, slice_from_raw, slice_ptr}
+use std.option.Option
+use std.traits.{Clone, Copy, Eq, Ord, Ordering, min}
+use std.vec.{Vec, vec_with_len}
+
+impl<T> [T] {
+    @inline
+    pub fn is_empty(self) -> bool
+        ensures result == (self.len == 0)
+    {
+        self.len == 0
+    }
+    @inline
+    pub fn at(self, index: usize) -> Option<view T>
+        ensures result is Some(_) implies index < self.len
+    {
+        if index < self.len { Some(self[index]) } else { None }
+    }
+    @inline
+    pub fn first(self) -> Option<view T> {
+        self.at(0)
+    }
+    @inline
+    pub fn last(self) -> Option<view T> {
+        if self.len == 0 { None } else { Some(self[self.len - 1]) }
+    }
+    pub fn iter(self) -> Iter<view T> {
+        for x in self { yield x }
+    }
+    pub fn rev(self) -> Iter<view T> {
+        var i = self.len
+        while i > 0
+            invariant i <= self.len
+        {
+            i -= 1
+            yield self[i]
+        }
+    }
+    pub fn windows(self, size: usize) -> Iter<[T]>
+        requires size > 0
+    {
+        if self.len >= size {
+            for i in 0..self.len - size + 1 { yield self[i..i + size] }
+        }
+    }
+    pub fn chunks(self, size: usize) -> Iter<[T]>
+        requires size > 0
+    {
+        var at = 0usize
+        while at < self.len {
+            let end = if self.len - at < size { self.len } else { at + size }
+            yield self[at..end]
+            at = end
+        }
+    }
+    @inline
+    pub fn split_at(self, index: usize) -> ([T], [T])
+        requires index <= self.len
+    {
+        (self[..index], self[index..])
+    }
+    pub fn split_by(self, separates: fn(T) -> bool) -> Iter<[T]> {
+        var start = 0usize
+        for i in 0..self.len {
+            if separates(self[i]) {
+                yield self[start..i]
+                start = i + 1
+            }
+        }
+        yield self[start..]
+    }
+    pub fn contains(self, wanted: T) -> bool
+        where T: Eq
+    {
+        for x in self {
+            if x == wanted { return true }
+        }
+        false
+    }
+    pub fn find(self, wanted: T) -> Option<usize>
+        where T: Eq
+        ensures result is Some(i) implies i < self.len
+    {
+        for i in 0..self.len {
+            if self[i] == wanted { return Some(i) }
+        }
+        None
+    }
+    pub fn starts_with(self, prefix: [T]) -> bool
+        where T: Eq
+    {
+        prefix.len <= self.len && self[..prefix.len] == prefix
+    }
+    pub fn ends_with(self, suffix: [T]) -> bool
+        where T: Eq
+    {
+        suffix.len <= self.len && self[self.len - suffix.len..] == suffix
+    }
+    pub fn to_vec(self) -> Vec<T>
+        needs Alloc
+        where T: Copy
+        ensures result.len == self.len
+    {
+        let v: Vec<T> = vec_with_len(self.len)
+        v.ptr.copy_from(slice_ptr(self), self.len)
+        v
+    }
+    @inline
+    pub fn swap(mut self, i: usize, j: usize)
+        requires i < self.len
+        requires j < self.len
+        ensures permutation(old(self), self)
+    {
+        let p = slice_ptr(self)
+        let held = p.add(i).load()
+        p.add(i).store(p.add(j).load())
+        p.add(j).store(move held)
+    }
+    pub fn reverse(mut self) {
+        let n = self.len
+        for i in 0..n / 2 { self.swap(i, n - 1 - i) }
+    }
+    pub fn fill(mut self, value: T)
+        where T: Copy
+    {
+        let p = slice_ptr(self)
+        for i in 0..self.len { p.add(i).store(value) }
+    }
+    pub fn copy_from(mut self, from: [T])
+        where T: Copy
+        requires from.len == self.len
+    {
+        slice_ptr(self).copy_from(slice_ptr(from), self.len)
+    }
+    pub fn rotate_left(mut self, count: usize)
+        requires count <= self.len
+    {
+        self[..count].reverse()
+        self[count..].reverse()
+        self.reverse()
+    }
+}
+
+impl<T: Eq> Eq for [T] {
+    fn eq(self, other: [T]) -> bool {
+        if self.len != other.len { return false }
+        for i in 0..self.len {
+            if self[i] != other[i] { return false }
+        }
+        true
+    }
+}
+
+impl<T: Ord> Ord for [T] {
+    fn cmp(self, other: [T]) -> Ordering {
+        let n = min(self.len, other.len)
+        for i in 0..n {
+            let o = self[i].cmp(other[i])
+            if !(o is Equal) { return o }
+        }
+        self.len.cmp(other.len)
+    }
+}
+
+impl<T: Hash> Hash for [T] {
+    fn hash(self, mut h: Hasher) {
+        h.word(self.len as u64)
+        for x in self { x.hash(mut h) }
+    }
+}
+
+impl<T: Eq, const N: usize> Eq for [T; N] {
+    fn eq(self, other: [T; N]) -> bool {
+        for i in 0..N {
+            if self[i] != other[i] { return false }
+        }
+        true
+    }
+}
+
+impl<T: Ord, const N: usize> Ord for [T; N] {
+    fn cmp(self, other: [T; N]) -> Ordering {
+        for i in 0..N {
+            let o = self[i].cmp(other[i])
+            if !(o is Equal) { return o }
+        }
+        Equal
+    }
+}
+
+impl<T: Hash, const N: usize> Hash for [T; N] {
+    fn hash(self, mut h: Hasher) {
+        for x in self { x.hash(mut h) }
+    }
+}
+
+test "slices" {
+    let xs = [5, 3, 8, 1i32]
+    expect xs.first() == Some(5) && xs.last() == Some(1) && xs.at(4) == None
+    expect xs.rev().collect() == [1, 8, 3, 5]
+    expect xs.windows(2).map(|w| w[0] - w[1]).collect() == [2, -5, 7]
+    expect xs.chunks(3).map(|c| c.len).collect() == [3, 1]
+    expect xs.contains(8) && xs.find(1) == Some(3) && xs.find(9) == None
+    expect xs.starts_with([5, 3]) && !xs.ends_with([8])
+    expect [1, 2] < [1, 2, 0] && [2] > [1, 9]
+}
+
+test "slices in place" {
+    var xs = [1, 2, 3, 4, 5u8]
+    xs.reverse()
+    expect xs == [5, 4, 3, 2, 1]
+    xs.rotate_left(2)
+    expect xs == [3, 2, 1, 5, 4]
+    xs[1..3].fill(0)
+    expect xs == [3, 0, 0, 5, 4]
+}

@@ -1,0 +1,112 @@
+use std.fmt.{Debug, Fmt}
+use std.num.Int
+use std.traits.{Clone, Copy, Eq, Ord}
+
+@lang("Range")
+pub struct Range<T> {
+    start: T
+    end: T
+}
+
+@lang("RangeInclusive")
+pub struct RangeInclusive<T> {
+    start: T
+    end: T
+}
+
+@lang("RangeFrom")
+pub struct RangeFrom<T> {
+    start: T
+}
+
+@lang("RangeTo")
+pub struct RangeTo<T> {
+    end: T
+}
+
+impl<T: Int> Range<T> {
+    @inline
+    pub fn contains(self, x: T) -> bool {
+        self.start <= x && x < self.end
+    }
+    @inline
+    pub fn is_empty(self) -> bool {
+        self.start >= self.end
+    }
+    pub fn len(self) -> usize {
+        if self.start >= self.end { 0 } else { self.end.abs_diff(self.start) as usize }
+    }
+    pub fn iter(self) -> Iter<T> {
+        for i in self.start..self.end { yield i }
+    }
+    pub fn rev(self) -> Iter<T> {
+        var i = self.end
+        while i > self.start {
+            i = i - T.from_int(1)
+            yield i
+        }
+    }
+    pub fn step_by(self, step: T) -> Iter<T>
+        requires step > T.from_int(0)
+    {
+        var i = self.start
+        while i < self.end {
+            yield i
+            let (next, over) = i.overflowing_add(step)
+            if over { break }
+            i = next
+        }
+    }
+}
+
+impl<T: Int> RangeInclusive<T> {
+    @inline
+    pub fn contains(self, x: T) -> bool {
+        self.start <= x && x <= self.end
+    }
+    @inline
+    pub fn is_empty(self) -> bool {
+        self.start > self.end
+    }
+    pub fn iter(self) -> Iter<T> {
+        for i in self.start..=self.end { yield i }
+    }
+    pub fn rev(self) -> Iter<T> {
+        if self.start <= self.end {
+            var i = self.end
+            loop {
+                yield i
+                if i == self.start { break }
+                i = i - T.from_int(1)
+            }
+        }
+    }
+}
+
+impl<T: Eq> Eq for Range<T> {
+    fn eq(self, other: Range<T>) -> bool {
+        self.start == other.start && self.end == other.end
+    }
+}
+
+impl<T: Eq> Eq for RangeInclusive<T> {
+    fn eq(self, other: RangeInclusive<T>) -> bool {
+        self.start == other.start && self.end == other.end
+    }
+}
+
+impl<T: Debug> Debug for Range<T> {
+    fn debug(self, mut out: Fmt) {
+        self.start.debug(mut out)
+        out.write("..")
+        self.end.debug(mut out)
+    }
+}
+
+impl<T: Debug> Debug for RangeInclusive<T> {
+    fn debug(self, mut out: Fmt) {
+        self.start.debug(mut out)
+        out.write("..=")
+        self.end.debug(mut out)
+    }
+}

@@ -1,0 +1,418 @@
+use std.intrinsics.{add_overflow, bitrev, bswap, clz, ctz, float_bits, float_from_bits, is_copy, mul_overflow, mul_wide, popcnt, prim_abs, prim_ceil, prim_copysign, prim_floor, prim_fma, prim_max, prim_min, prim_round, prim_sqrt, prim_trunc, rotl, rotr, size_of, sub_overflow}
+use std.option.Option
+use std.traits.{Add, BitAnd, BitOr, BitXor, Copy, Default, Div, Eq, Mul, Neg, Not, Ord, Rem, Shl, Shr, Sub}
+
+pub trait Num: Copy + Eq + Ord + Default + Add + Sub + Mul + Div + Rem {
+    fn from_int(value: i64) -> Self
+}
+
+@lang("Int")
+pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
+    fn min_value() -> Self
+    fn max_value() -> Self
+    fn is_signed() -> bool
+    fn wrap_from(bits: u64) -> Self
+    fn widen(self) -> u64
+    fn magnitude(self) -> u64
+    fn is_negative(self) -> bool
+
+    @inline
+    fn bit_width() -> u32 {
+        (size_of<Self>() * 8) as u32
+    }
+    @inline
+    fn count_ones(self) -> u32
+        ensures result <= 64
+    {
+        popcnt(self)
+    }
+    @inline
+    fn leading_zeros(self) -> u32
+        ensures result <= 64
+    {
+        clz(self)
+    }
+    @inline
+    fn trailing_zeros(self) -> u32
+        ensures result <= 64
+    {
+        ctz(self)
+    }
+    @inline
+    fn swap_bytes(self) -> Self {
+        bswap(self)
+    }
+    @inline
+    fn reverse_bits(self) -> Self {
+        bitrev(self)
+    }
+    @inline
+    fn rotate_left(self, count: u32) -> Self {
+        rotl(self, count)
+    }
+    @inline
+    fn rotate_right(self, count: u32) -> Self {
+        rotr(self, count)
+    }
+    @inline
+    fn mul_full(self, other: Self) -> (Self, Self) {
+        mul_wide(self, other)
+    }
+    @inline
+    fn checked_add(self, other: Self) -> Option<Self> {
+        let (x, over) = add_overflow(self, other)
+        if over { None } else { Some(x) }
+    }
+    @inline
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        let (x, over) = sub_overflow(self, other)
+        if over { None } else { Some(x) }
+    }
+    @inline
+    fn checked_mul(self, other: Self) -> Option<Self> {
+        let (x, over) = mul_overflow(self, other)
+        if over { None } else { Some(x) }
+    }
+    @inline
+    fn overflowing_add(self, other: Self) -> (Self, bool) {
+        add_overflow(self, other)
+    }
+    @inline
+    fn overflowing_sub(self, other: Self) -> (Self, bool) {
+        sub_overflow(self, other)
+    }
+    @inline
+    fn overflowing_mul(self, other: Self) -> (Self, bool) {
+        mul_overflow(self, other)
+    }
+    fn pow(self, exponent: u32) -> Self {
+        var base = self
+        var left = exponent
+        var product = Self.from_int(1)
+        while left > 0 {
+            if left & 1 == 1 { product = product * base }
+            left >>= 1
+            if left > 0 { base = base * base }
+        }
+        product
+    }
+    @inline
+    fn abs_diff(self, other: Self) -> u64 {
+        if self < other { other.widen() -% self.widen() } else { self.widen() -% other.widen() }
+    }
+    @inline
+    fn is_power_of_two(self) -> bool {
+        popcnt(self) == 1
+    }
+    @inline
+    fn kib(self) -> usize {
+        self.widen() as usize * 1024
+    }
+    @inline
+    fn mib(self) -> usize {
+        self.widen() as usize * 1048576
+    }
+    @inline
+    fn gib(self) -> usize {
+        self.widen() as usize * 1073741824
+    }
+}
+
+@lang("Float")
+pub trait Float: Num + Neg {
+    @inline
+    fn sqrt(self) -> Self {
+        prim_sqrt(self)
+    }
+    @inline
+    fn abs(self) -> Self {
+        prim_abs(self)
+    }
+    @inline
+    fn floor(self) -> Self {
+        prim_floor(self)
+    }
+    @inline
+    fn ceil(self) -> Self {
+        prim_ceil(self)
+    }
+    @inline
+    fn trunc(self) -> Self {
+        prim_trunc(self)
+    }
+    @inline
+    fn round_even(self) -> Self {
+        prim_round(self)
+    }
+    @inline
+    fn mul_add(self, factor: Self, term: Self) -> Self {
+        prim_fma(self, factor, term)
+    }
+    @inline
+    fn copysign(self, sign: Self) -> Self {
+        prim_copysign(self, sign)
+    }
+    @inline
+    fn is_nan(self) -> bool {
+        self != self
+    }
+    @inline
+    fn fract(self) -> Self {
+        self - prim_trunc(self)
+    }
+}
+
+pub fn gcd(a: u64, b: u64) -> u64 {
+    if a == 0 { return b }
+    if b == 0 { return a }
+    let shared = (a | b).trailing_zeros()
+    var x = a >> a.trailing_zeros()
+    var y = b
+    while y != 0 {
+        y >>= y.trailing_zeros()
+        if x > y { swap_values(mut x, mut y) }
+        y -= x
+    }
+    x << shared
+}
+
+@inline
+fn swap_values(mut a: u64, mut b: u64) {
+    let held = a
+    a = b
+    b = held
+}
+
+impl f32 {
+    pub const INFINITY: f32 = float_from_bits<u32, f32>(0x7f80_0000)
+    pub const NAN: f32 = float_from_bits<u32, f32>(0x7fc0_0000)
+    pub const MAX: f32 = float_from_bits<u32, f32>(0x7f7f_ffff)
+    pub const MIN: f32 = float_from_bits<u32, f32>(0xff7f_ffff)
+    pub const EPSILON: f32 = float_from_bits<u32, f32>(0x3400_0000)
+
+    @inline
+    pub fn to_bits(self) -> u32 {
+        float_bits<f32, u32>(self)
+    }
+    @inline
+    pub fn from_bits(bits: u32) -> f32 {
+        float_from_bits<u32, f32>(bits)
+    }
+    @inline
+    pub fn is_finite(self) -> bool {
+        self.to_bits() & 0x7f80_0000 != 0x7f80_0000
+    }
+}
+
+impl f64 {
+    pub const INFINITY: f64 = float_from_bits<u64, f64>(0x7ff0_0000_0000_0000)
+    pub const NAN: f64 = float_from_bits<u64, f64>(0x7ff8_0000_0000_0000)
+    pub const MAX: f64 = float_from_bits<u64, f64>(0x7fef_ffff_ffff_ffff)
+    pub const MIN: f64 = float_from_bits<u64, f64>(0xffef_ffff_ffff_ffff)
+    pub const EPSILON: f64 = float_from_bits<u64, f64>(0x3cb0_0000_0000_0000)
+    pub const PI: f64 = 3.141592653589793
+    pub const E: f64 = 2.718281828459045
+
+    @inline
+    pub fn to_bits(self) -> u64 {
+        float_bits<f64, u64>(self)
+    }
+    @inline
+    pub fn from_bits(bits: u64) -> f64 {
+        float_from_bits<u64, f64>(bits)
+    }
+    @inline
+    pub fn is_finite(self) -> bool {
+        self.to_bits() & 0x7ff0_0000_0000_0000 != 0x7ff0_0000_0000_0000
+    }
+}
+
+impl Num for f32 { @inline fn from_int(value: i64) -> f32 { value as f32 } }
+impl Num for f64 { @inline fn from_int(value: i64) -> f64 { value as f64 } }
+impl Float for f32 {}
+impl Float for f64 {}
+
+impl i8 {
+    pub const MIN: i8 = -0x7f - 1
+    pub const MAX: i8 = 0x7f
+    pub const BITS: u32 = 8
+    @inline pub fn abs(self) -> i8 { if self < 0 { -self } else { self } }
+    @inline pub fn signum(self) -> i8 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
+}
+impl Num for i8 { @inline fn from_int(value: i64) -> i8 { value as i8 } }
+impl Int for i8 {
+    @inline fn min_value() -> i8 { i8.MIN }
+    @inline fn max_value() -> i8 { i8.MAX }
+    @inline fn is_signed() -> bool { true }
+    @inline fn wrap_from(bits: u64) -> i8 { bits as i8 }
+    @inline fn widen(self) -> u64 { self as u64 }
+    @inline fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
+    @inline fn is_negative(self) -> bool { self < 0 }
+}
+
+impl i16 {
+    pub const MIN: i16 = -0x7fff - 1
+    pub const MAX: i16 = 0x7fff
+    pub const BITS: u32 = 16
+    @inline pub fn abs(self) -> i16 { if self < 0 { -self } else { self } }
+    @inline pub fn signum(self) -> i16 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
+}
+impl Num for i16 { @inline fn from_int(value: i64) -> i16 { value as i16 } }
+impl Int for i16 {
+    @inline fn min_value() -> i16 { i16.MIN }
+    @inline fn max_value() -> i16 { i16.MAX }
+    @inline fn is_signed() -> bool { true }
+    @inline fn wrap_from(bits: u64) -> i16 { bits as i16 }
+    @inline fn widen(self) -> u64 { self as u64 }
+    @inline fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
+    @inline fn is_negative(self) -> bool { self < 0 }
+}
+
+impl i32 {
+    pub const MIN: i32 = -0x7fffffff - 1
+    pub const MAX: i32 = 0x7fffffff
+    pub const BITS: u32 = 32
+    @inline pub fn abs(self) -> i32 { if self < 0 { -self } else { self } }
+    @inline pub fn signum(self) -> i32 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
+}
+impl Num for i32 { @inline fn from_int(value: i64) -> i32 { value as i32 } }
+impl Int for i32 {
+    @inline fn min_value() -> i32 { i32.MIN }
+    @inline fn max_value() -> i32 { i32.MAX }
+    @inline fn is_signed() -> bool { true }
+    @inline fn wrap_from(bits: u64) -> i32 { bits as i32 }
+    @inline fn widen(self) -> u64 { self as u64 }
+    @inline fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
+    @inline fn is_negative(self) -> bool { self < 0 }
+}
+
+impl i64 {
+    pub const MIN: i64 = -0x7fffffffffffffff - 1
+    pub const MAX: i64 = 0x7fffffffffffffff
+    pub const BITS: u32 = 64
+    @inline pub fn abs(self) -> i64 { if self < 0 { -self } else { self } }
+    @inline pub fn signum(self) -> i64 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
+}
+impl Num for i64 { @inline fn from_int(value: i64) -> i64 { value as i64 } }
+impl Int for i64 {
+    @inline fn min_value() -> i64 { i64.MIN }
+    @inline fn max_value() -> i64 { i64.MAX }
+    @inline fn is_signed() -> bool { true }
+    @inline fn wrap_from(bits: u64) -> i64 { bits as i64 }
+    @inline fn widen(self) -> u64 { self as u64 }
+    @inline fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
+    @inline fn is_negative(self) -> bool { self < 0 }
+}
+
+impl isize {
+    pub const MIN: isize = -0x7fffffffffffffff - 1
+    pub const MAX: isize = 0x7fffffffffffffff
+    pub const BITS: u32 = 64
+    @inline pub fn abs(self) -> isize { if self < 0 { -self } else { self } }
+    @inline pub fn signum(self) -> isize { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
+}
+impl Num for isize { @inline fn from_int(value: i64) -> isize { value as isize } }
+impl Int for isize {
+    @inline fn min_value() -> isize { isize.MIN }
+    @inline fn max_value() -> isize { isize.MAX }
+    @inline fn is_signed() -> bool { true }
+    @inline fn wrap_from(bits: u64) -> isize { bits as isize }
+    @inline fn widen(self) -> u64 { self as u64 }
+    @inline fn magnitude(self) -> u64 { if self < 0 { 0 -% self as u64 } else { self as u64 } }
+    @inline fn is_negative(self) -> bool { self < 0 }
+}
+
+impl u8 {
+    pub const MIN: u8 = 0
+    pub const MAX: u8 = 0xff
+    pub const BITS: u32 = 8
+    @inline pub fn div_ceil(self, by: u8) -> u8 { self / by + (self % by != 0) as u8 }
+    @inline pub fn next_multiple_of(self, step: u8) -> u8 { let over = self % step; if over == 0 { self } else { self + (step - over) } }
+    @inline pub fn next_power_of_two(self) -> u8 { if self <= 1 { 1 } else { 1 << (8 - (self - 1).leading_zeros()) } }
+}
+impl Num for u8 { @inline fn from_int(value: i64) -> u8 { value as u8 } }
+impl Int for u8 {
+    @inline fn min_value() -> u8 { u8.MIN }
+    @inline fn max_value() -> u8 { u8.MAX }
+    @inline fn is_signed() -> bool { false }
+    @inline fn wrap_from(bits: u64) -> u8 { bits as u8 }
+    @inline fn widen(self) -> u64 { self as u64 }
+    @inline fn magnitude(self) -> u64 { self as u64 }
+    @inline fn is_negative(self) -> bool { false }
+}
+
+impl u16 {
+    pub const MIN: u16 = 0
+    pub const MAX: u16 = 0xffff
+    pub const BITS: u32 = 16
+    @inline pub fn div_ceil(self, by: u16) -> u16 { self / by + (self % by != 0) as u16 }
+    @inline pub fn next_multiple_of(self, step: u16) -> u16 { let over = self % step; if over == 0 { self } else { self + (step - over) } }
+    @inline pub fn next_power_of_two(self) -> u16 { if self <= 1 { 1 } else { 1 << (16 - (self - 1).leading_zeros()) } }
+}
+impl Num for u16 { @inline fn from_int(value: i64) -> u16 { value as u16 } }
+impl Int for u16 {
+    @inline fn min_value() -> u16 { u16.MIN }
+    @inline fn max_value() -> u16 { u16.MAX }
+    @inline fn is_signed() -> bool { false }
+    @inline fn wrap_from(bits: u64) -> u16 { bits as u16 }
+    @inline fn widen(self) -> u64 { self as u64 }
+    @inline fn magnitude(self) -> u64 { self as u64 }
+    @inline fn is_negative(self) -> bool { false }
+}
+
+impl u32 {
+    pub const MIN: u32 = 0
+    pub const MAX: u32 = 0xffffffff
+    pub const BITS: u32 = 32
+    @inline pub fn div_ceil(self, by: u32) -> u32 { self / by + (self % by != 0) as u32 }
+    @inline pub fn next_multiple_of(self, step: u32) -> u32 { let over = self % step; if over == 0 { self } else { self + (step - over) } }
+    @inline pub fn next_power_of_two(self) -> u32 { if self <= 1 { 1 } else { 1 << (32 - (self - 1).leading_zeros()) } }
+}
+impl Num for u32 { @inline fn from_int(value: i64) -> u32 { value as u32 } }
+impl Int for u32 {
+    @inline fn min_value() -> u32 { u32.MIN }
+    @inline fn max_value() -> u32 { u32.MAX }
+    @inline fn is_signed() -> bool { false }
+    @inline fn wrap_from(bits: u64) -> u32 { bits as u32 }
+    @inline fn widen(self) -> u64 { self as u64 }
+    @inline fn magnitude(self) -> u64 { self as u64 }
+    @inline fn is_negative(self) -> bool { false }
+}
+
+impl u64 {
+    pub const MIN: u64 = 0
+    pub const MAX: u64 = 0xffffffffffffffff
+    pub const BITS: u32 = 64
+    @inline pub fn div_ceil(self, by: u64) -> u64 { self / by + (self % by != 0) as u64 }
+    @inline pub fn next_multiple_of(self, step: u64) -> u64 { let over = self % step; if over == 0 { self } else { self + (step - over) } }
+    @inline pub fn next_power_of_two(self) -> u64 { if self <= 1 { 1 } else { 1 << (64 - (self - 1).leading_zeros()) } }
+}
+impl Num for u64 { @inline fn from_int(value: i64) -> u64 { value as u64 } }
+impl Int for u64 {
+    @inline fn min_value() -> u64 { u64.MIN }
+    @inline fn max_value() -> u64 { u64.MAX }
+    @inline fn is_signed() -> bool { false }
+    @inline fn wrap_from(bits: u64) -> u64 { bits as u64 }
+    @inline fn widen(self) -> u64 { self as u64 }
+    @inline fn magnitude(self) -> u64 { self as u64 }
+    @inline fn is_negative(self) -> bool { false }
+}
+
+impl usize {
+    pub const MIN: usize = 0
+    pub const MAX: usize = 0xffffffffffffffff
+    pub const BITS: u32 = 64
+    @inline pub fn div_ceil(self, by: usize) -> usize { self / by + (self % by != 0) as usize }
+    @inline pub fn next_multiple_of(self, step: usize) -> usize { let over = self % step; if over == 0 { self } else { self + (step - over) } }
+    @inline pub fn next_power_of_two(self) -> usize { if self <= 1 { 1 } else { 1 << (64 - (self - 1).leading_zeros()) } }
+}
+impl Num for usize { @inline fn from_int(value: i64) -> usize { value as usize } }
+impl Int for usize {
+    @inline fn min_value() -> usize { usize.MIN }
+    @inline fn max_value() -> usize { usize.MAX }
+    @inline fn is_signed() -> bool { false }
+    @inline fn wrap_from(bits: u64) -> usize { bits as usize }
+    @inline fn widen(self) -> u64 { self as u64 }
+    @inline fn magnitude(self) -> u64 { self as u64 }
+    @inline fn is_negative(self) -> bool { false }
+}

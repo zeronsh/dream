@@ -1,0 +1,9 @@
+use std.traits.{Eq, Ord}
+
+@lang("sorted")
+pub ghost fn sorted<T: Ord>(xs: [T]) -> bool {
+    forall i in 1..xs.len: xs[i - 1] <= xs[i]
+}
+
+@lang("permutation")
+pub ghost fn permutation<T>(a: [T], b: [T]) -> bool

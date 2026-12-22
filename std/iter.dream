@@ -1,0 +1,353 @@
+use std.alloc.Alloc
+use std.num.Num
+use std.option.Option
+use std.string.String
+use std.traits.{Add, Copy, Eq, Mul, Ord, Ordering}
+use std.vec.Vec
+
+@lang("Iter")
+pub trait Iter<T> {
+    fn next(mut self) -> Option<T>
+
+    fn map<U>(move self, f: fn(move T) -> U) -> Iter<U> {
+        for x in move self { yield f(move x) }
+    }
+    fn filter(move self, keep: fn(T) -> bool) -> Iter<T> {
+        for x in move self {
+            if keep(x) { yield x }
+        }
+    }
+    fn filter_map<U>(move self, f: fn(move T) -> Option<U>) -> Iter<U> {
+        for x in move self {
+            if f(move x) is Some(y) { yield y }
+        }
+    }
+    fn flat_map<U>(move self, f: fn(move T) -> Iter<U>) -> Iter<U> {
+        for x in move self {
+            for y in f(move x) { yield y }
+        }
+    }
+    fn take(move self, count: usize) -> Iter<T> {
+        var left = count
+        if left == 0 { return }
+        for x in move self {
+            yield x
+            left -= 1
+            if left == 0 { break }
+        }
+    }
+    fn skip(move self, count: usize) -> Iter<T> {
+        var left = count
+        for x in move self {
+            if left == 0 { yield x } else { left -= 1 }
+        }
+    }
+    fn take_while(move self, keep: fn(T) -> bool) -> Iter<T> {
+        for x in move self {
+            if !keep(x) { break }
+            yield x
+        }
+    }
+    fn skip_while(move self, drop: fn(T) -> bool) -> Iter<T> {
+        var dropping = true
+        for x in move self {
+            if dropping && drop(x) { continue }
+            dropping = false
+            yield x
+        }
+    }
+    fn step_by(move self, step: usize) -> Iter<T>
+        requires step > 0
+    {
+        var wait = 0usize
+        for x in move self {
+            if wait == 0 {
+                wait = step
+                yield x
+            }
+            wait -= 1
+        }
+    }
+    fn enumerate(move self) -> Iter<(usize, T)> {
+        var i = 0usize
+        for x in move self {
+            yield (i, move x)
+            i += 1
+        }
+    }
+    fn chain(move self, move other: Iter<T>) -> Iter<T> {
+        for x in move self { yield x }
+        for x in move other { yield x }
+    }
+    fn zip<U>(move self, move other: Iter<U>) -> Iter<(T, U)> {
+        var rest = move other
+        for x in move self {
+            let Some(y) = rest.next() else { break }
+            yield (move x, move y)
+        }
+    }
+    fn inspect(move self, look: fn(T)) -> Iter<T> {
+        for x in move self {
+            look(x)
+            yield x
+        }
+    }
+    fn scan<S, U>(move self, move state: S, f: fn(mut S, move T) -> Option<U>) -> Iter<U> {
+        var current = move state
+        for x in move self {
+            let Some(y) = f(mut current, move x) else { break }
+            yield y
+        }
+    }
+    fn dedup(move self) -> Iter<T>
+        where T: Eq + Copy
+    {
+        var last: Option<T> = None
+        for x in move self {
+            if last is Some(y) && y == x { continue }
+            last = Some(x)
+            yield x
+        }
+    }
+    fn peekable(move self) -> Peekable<T, Self> {
+        Peekable { inner: move self, held: None, done: false }
+    }
+
+    fn count(move self) -> usize {
+        var n = 0usize
+        for _ in move self { n += 1 }
+        n
+    }
+    fn each(move self, f: fn(move T)) {
+        for x in move self { f(move x) }
+    }
+    fn fold<A>(move self, move start: A, f: fn(move A, move T) -> A) -> A {
+        var acc = move start
+        for x in move self { acc = f(move acc, move x) }
+        acc
+    }
+    fn reduce(move self, f: fn(move T, move T) -> T) -> Option<T> {
+        var it = move self
+        var acc = it.next()?
+        for x in move it { acc = f(move acc, move x) }
+        Some(move acc)
+    }
+    fn sum(move self) -> T
+        where T: Num
+    {
+        var total = T.from_int(0)
+        for x in move self { total = total + x }
+        total
+    }
+    fn product(move self) -> T
+        where T: Num
+    {
+        var total = T.from_int(1)
+        for x in move self { total = total * x }
+        total
+    }
+    fn min(move self) -> Option<T>
+        where T: Ord
+    {
+        var it = move self
+        var best = it.next()?
+        for x in move it {
+            if x < best { best = move x }
+        }
+        Some(move best)
+    }
+    fn max(move self) -> Option<T>
+        where T: Ord
+    {
+        var it = move self
+        var best = it.next()?
+        for x in move it {
+            if x > best { best = move x }
+        }
+        Some(move best)
+    }
+    fn min_by_key<K: Ord>(move self, key: fn(T) -> K) -> Option<T> {
+        var it = move self
+        var best = it.next()?
+        var best_key = key(best)
+        for x in move it {
+            let k = key(x)
+            if k < best_key {
+                best = move x
+                best_key = move k
+            }
+        }
+        Some(move best)
+    }
+    fn max_by_key<K: Ord>(move self, key: fn(T) -> K) -> Option<T> {
+        var it = move self
+        var best = it.next()?
+        var best_key = key(best)
+        for x in move it {
+            let k = key(x)
+            if k > best_key {
+                best = move x
+                best_key = move k
+            }
+        }
+        Some(move best)
+    }
+    fn any(move self, test: fn(T) -> bool) -> bool {
+        for x in move self {
+            if test(x) { return true }
+        }
+        false
+    }
+    fn all(move self, test: fn(T) -> bool) -> bool {
+        for x in move self {
+            if !test(x) { return false }
+        }
+        true
+    }
+    fn find(move self, test: fn(T) -> bool) -> Option<T> {
+        for x in move self {
+            if test(x) { return Some(move x) }
+        }
+        None
+    }
+    fn position(move self, test: fn(T) -> bool) -> Option<usize> {
+        var i = 0usize
+        for x in move self {
+            if test(x) { return Some(i) }
+            i += 1
+        }
+        None
+    }
+    fn first(move self) -> Option<T> {
+        for x in move self { return Some(move x) }
+        None
+    }
+    fn last(move self) -> Option<T> {
+        var held: Option<T> = None
+        for x in move self { held = Some(move x) }
+        held
+    }
+    fn nth(move self, index: usize) -> Option<T> {
+        self.skip(index).first()
+    }
+    fn contains(move self, wanted: T) -> bool
+        where T: Eq
+    {
+        for x in move self {
+            if x == wanted { return true }
+        }
+        false
+    }
+    fn cmp(move self, move other: Iter<T>) -> Ordering
+        where T: Ord
+    {
+        var rest = move other
+        for x in move self {
+            let Some(y) = rest.next() else { return Greater }
+            let o = x.cmp(y)
+            if !(o is Equal) { return o }
+        }
+        if rest.next() is Some(_) { Less } else { Equal }
+    }
+    fn collect(move self) -> Vec<T>
+        needs Alloc
+    {
+        var v: Vec<T> = Vec.new()
+        for x in move self { v.push(move x) }
+        v
+    }
+    fn partition(move self, test: fn(T) -> bool) -> (Vec<T>, Vec<T>)
+        needs Alloc
+    {
+        var yes: Vec<T> = Vec.new()
+        var no: Vec<T> = Vec.new()
+        for x in move self {
+            if test(x) { yes.push(move x) } else { no.push(move x) }
+        }
+        (move yes, move no)
+    }
+}
+
+pub struct Peekable<T, I> {
+    inner: I
+    held: Option<T>
+    done: bool
+}
+
+impl<T, I: Iter<T>> Peekable<T, I> {
+    pub fn peek(mut self) -> Option<view T> {
+        if self.held.is_none() && !self.done {
+            self.held = self.inner.next()
+            self.done = self.held.is_none()
+        }
+        self.held.as_view()
+    }
+    pub fn next_if(mut self, test: fn(T) -> bool) -> Option<T> {
+        match self.peek() {
+            Some(x) if test(x) => self.held.take()
+            _ => None
+        }
+    }
+}
+
+impl<T, I: Iter<T>> Iter<T> for Peekable<T, I> {
+    fn next(mut self) -> Option<T> {
+        if self.held.is_some() { return self.held.take() }
+        if self.done { return None }
+        self.inner.next()
+    }
+}
+
+pub fn repeat<T: Copy>(value: T) -> Iter<T> {
+    loop { yield value }
+}
+
+pub fn once<T>(move value: T) -> Iter<T> {
+    yield value
+}
+
+pub fn successors<T: Copy>(first: Option<T>, next: fn(T) -> Option<T>) -> Iter<T> {
+    var current = first
+    while current is Some(x) {
+        yield x
+        current = next(x)
+    }
+}
+
+test "adapters fuse" {
+    let n = (0..100usize).iter().filter(|x| x % 3 == 0).map(|x| x * x).take(5).sum()
+    expect n == 0 + 9 + 36 + 81 + 144
+    expect (0..10i64).iter().skip(2).step_by(3).collect() == [2, 5, 8]
+    expect (0..3u8).iter().chain((7..9u8).iter()).collect() == [0, 1, 2, 7, 8]
+}
+
+test "zip stops at the shorter side" {
+    let pairs = (0..10usize).iter().zip("abc".chars()).collect()
+    expect pairs == [(0, 'a'), (1, 'b'), (2, 'c')]
+}
+
+test "searches" {
+    let xs = [3, 1, 4, 1, 5, 9, 2, 6i64]
+    expect xs.iter().max() == Some(9)
+    expect xs.iter().min_by_key(|x| (x - 4).abs()) == Some(4)
+    expect xs.iter().position(|x| x == 4) == Some(2)
+    expect xs.iter().any(|x| x > 8) && !xs.iter().all(|x| x > 1)
+    expect xs.iter().fold(0i64, |a, x| a * 10 + x) == 31415926
+    expect xs.iter().last() == Some(6) && xs.iter().nth(4) == Some(5)
+}
+
+test "peekable" {
+    var it = (0..4i32).iter().peekable()
+    expect it.peek() == Some(0)
+    expect it.next() == Some(0)
+    expect it.next_if(|x| x > 5) == None
+    expect it.next_if(|x| x == 1) == Some(1)
+    expect it.collect() == [2, 3]
+}
+
+test "flat map and scan" {
+    let v = (1..4u32).iter().flat_map(|n| (0..n).iter()).collect()
+    expect v == [0, 0, 1, 0, 1, 2]
+    let sums = (1..5u32).iter().scan(0u32, |mut s, x| { s += x; Some(s) }).collect()
+    expect sums == [1, 3, 6, 10]
+}
