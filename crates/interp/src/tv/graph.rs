@@ -526,6 +526,8 @@ impl Run<'_, '_> {
                 return self.range(a[0], bytes, 0, false);
             }
             Ck(op, ..) => {
+                self.need_defined(a[0]);
+                self.need_defined(a[1]);
                 let v = self.t.from_inst(f, &n.op, ty, 0, a);
                 let o = self.t.from_inst(f, &Ovf(op, Value(0), Value(1)), Type::B1, 1, a);
                 let fine = self.t.not(o);
@@ -544,6 +546,14 @@ impl Run<'_, '_> {
                         self.s.invariant.insert(p);
                         if self.t.root(p).is_some() && self.t.slot_of(p).is_none() {
                             mem = self.t.intern(Op::MemInit, MEM, &[]);
+                        }
+                    }
+                    if ty == Type::B1 {
+                        let byte = self.t.load(mem, p, Type::I8);
+                        let two = self.t.int(Type::I8, 2);
+                        let truth = self.t.ult(byte, two);
+                        if self.t.as_int(truth) != Some(1) {
+                            self.steps.push(Step::Need(truth));
                         }
                     }
                     self.t.load(mem, p, ty)
@@ -668,6 +678,7 @@ impl Run<'_, '_> {
                 return;
             }
             Bin(op, x, _) if op.is_div() => {
+                self.need_defined(a[1]);
                 let ty = f.ty(x);
                 let z = self.t.int(ty, 0);
                 let bad = self.t.eq(a[1], z);

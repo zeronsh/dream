@@ -604,3 +604,16 @@ b0:
     proven(&reads(32), "func @f() -> i64 {\nb0:\n  v0 = iconst.i64 0\n  ret v0\n}");
     refuted(&reads(32), &reads(1));
 }
+
+#[test]
+fn what_must_be_defined_or_true_is_so_in_the_new_function_too() {
+    let divides = |at: u32| format!("func @f(v0: i64) -> i64 {{\n  slot s0 16 align 8\nb0:\n  v1 = slotaddr s0+0\n  store v0, v1 + 8 align 8\n  v2 = load.i64 v1 + {at} align 8\n  v3 = iconst.i64 1\n  v4 = or v2, v3\n  v5 = udiv v0, v4\n  v6 = xor v5, v5\n  ret v6\n}}");
+    proven(&divides(8), &divides(8));
+    refuted(&divides(8), &divides(0));
+    let subtracts = |at: u32| format!("func @f(v0: i64) -> i64 {{\n  slot s0 16 align 8\nb0:\n  v1 = slotaddr s0+0\n  store v0, v1 + 8 align 8\n  v2 = load.i64 v1 + {at} align 8\n  v3 = ck.usub v2, v2\n  v4 = xor v3, v3\n  ret v4\n}}");
+    proven(&subtracts(8), &subtracts(8));
+    refuted(&subtracts(8), &subtracts(0));
+    let asks = |at: u32| format!("func @f(v0: ptr nonnull deref 16 align 8) -> i64 {{\nb0:\n  v1 = iconst.i64 1\n  store v1, v0 + 0 align 8\n  v2 = load.b1 v0 + {at} align 1\n  v3 = xor v2, v2\n  v4 = zext.i64 v3\n  ret v4\n}}");
+    proven(&asks(0), &asks(0));
+    refuted(&asks(0), &asks(8));
+}
