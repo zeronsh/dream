@@ -214,6 +214,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
                     InlineHint::Never => Inline::Never,
                 },
                 cold: sig.cold,
+                grows: if k.def == cx.lang.vec_grow_for && needs.iter().all(|n| cx.is_arena(n.1)) { cx.layout(k.args[0]).size.min(u32::MAX as u64) as u32 } else { 0 },
                 laws: crate::laws::of(cx, k),
                 ..FuncAttrs::default()
             };

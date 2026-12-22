@@ -243,7 +243,7 @@ pub fn plan<'l>(m: &Module, open: &[bool], scans: &[Option<&Scan>], calls: impl 
         }
     }
     let decide = |i: usize| {
-        if !open[i] || !called[i] {
+        if !open[i] || !called[i] || m.decls.raw[i].attrs.grows != 0 {
             return None;
         }
         let s = scans[i]?;

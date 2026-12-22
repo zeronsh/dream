@@ -400,6 +400,7 @@ pub struct FuncAttrs {
     pub cold: bool,
     pub task_entry: bool,
     pub export: bool,
+    pub grows: u32,
     pub laws: Laws,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

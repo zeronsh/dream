@@ -40,7 +40,7 @@ lang_ids! {
     option = "Option", result = "Result", vec = "Vec", string = "String", ordering = "Ordering", range_inclusive = "RangeInclusive",
     alloc = "Alloc", arena = "Arena", shared_arena = "SharedArena", release = "Release", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
     float_rem = "float.rem", fmt = "Fmt", fmt_write = "Fmt.write", spec = "Spec",
-    vec_with_len = "Vec.with_len", vec_drop = "Vec.drop", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
+    vec_with_len = "Vec.with_len", vec_drop = "Vec.drop", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
     fmt_to_string = "fmt.to_string", ghost = "Ghost",
     rt_args = "rt.args", rt_exit = "rt.exit", report = "rt.report", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     run_tests = "rt.run_tests", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond",
@@ -626,6 +626,10 @@ impl<'a> Cx<'a> {
         let TyKind::Service(d, args) = service.kind() else { unreachable!() };
         let declared = self.p.services[&d].methods.iter().find(|m| m.0 == self.p.defs[method].name);
         declared.map_or(vec![], |m| self.p.sig(m.1).needs.iter().map(|n| self.mono(*n, args)).collect())
+    }
+    pub fn is_arena(&self, record: Ty) -> bool {
+        let TyKind::Closure(_, _, [handler, ..]) = record.kind() else { return false };
+        matches!(handler.kind(), TyKind::Adt(d, _) if d == self.lang.arena || d == self.lang.shared_arena)
     }
     pub fn needs(&self, d: DefId, args: Tys) -> Vec<Ty> {
         let Some(sig) = self.p.fns.get(&d) else { return vec![] };

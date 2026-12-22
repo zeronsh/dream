@@ -1655,6 +1655,7 @@ impl Gen<'_> {
             pure_: pure_ && self.r.chance(60),
             cold: self.r.chance(8),
             task_entry: false,
+            grows: 0,
             export: false,
             laws: Laws::NONE,
         };

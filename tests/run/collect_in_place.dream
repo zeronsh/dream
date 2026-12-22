@@ -1,0 +1,33 @@
+@derive(Debug)
+struct Two { a: i64, b: i64, c: i64 }
+@derive(Debug)
+struct Owt { x: i64, y: i64, z: i64 }
+fn show(move v: Vec<i64>) needs Out { Out.println("{v:?}") }
+fn main()
+    needs Alloc, Out
+{
+    let v: Vec<Two> = (0..5i64).iter().map(|i| Two { a: i, b: i * 10, c: i * 100 }).collect()
+    let w: Vec<Owt> = v.into_iter().map(|t| Owt { x: t.c, y: t.a, z: t.b }).collect()
+    Out.println("{w:?}")
+    let a: Vec<i64> = (0..9i64).iter().collect()
+    show(a.into_iter().filter(|x| x % 2 == 0).collect())
+    let b: Vec<i64> = (0..9i64).iter().collect()
+    var it = b.into_iter()
+    Out.println("{it.next():?}")
+    show(it.take(3).collect())
+    let c: Vec<i64> = (0..9i64).iter().collect()
+    let d: Vec<i64> = (0..9i64).iter().collect()
+    show(c.into_iter().chain(d.into_iter()).collect())
+    let e: Vec<i64> = (0..3i64).iter().collect()
+    show(e.into_iter().flat_map(|x| (0..x).iter()).collect())
+    let f: Vec<i64> = (0..6i64).iter().collect()
+    let g: Vec<i64> = (0..9i64).iter().collect()
+    show(f.into_iter().zip(g.into_iter()).map(|(x, y)| x * y).collect())
+    let h: Vec<String> = (0..4i64).iter().map(|i| "n{i}".to_string()).collect()
+    let k: Vec<String> = h.into_iter().map(|s| "{s}{s}".to_string()).collect()
+    Out.println("{k:?}")
+    let l: Vec<f64> = (0..4i64).iter().map(|x| x as f64).collect()
+    show(l.into_iter().map(|x| x as i64).step_by(2).collect())
+    let m: Vec<i64> = (0..40i64).iter().collect()
+    show(m.into_iter().skip_while(|x| x < 33).scan(0i64, |mut s, x| { s += x; Some(s) }).collect())
+}

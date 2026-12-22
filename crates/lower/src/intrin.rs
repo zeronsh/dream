@@ -97,6 +97,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     }
                 };
             }
+            I::SpentBuffer => {
+                let (p, il) = self.operand(args[0]);
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                let TyKind::Adt(_, &[item]) = l.ty.kind() else { unreachable!() };
+                let item = self.lay(item);
+                let (none, zero) = (self.dangling(item), self.b.i64(0));
+                let (ptr, cap) = self.spent_buffer(p, il, item).unwrap_or((none, zero));
+                return Place::Val(Vals::of(&[ptr, zero, cap]));
+            }
             I::FnAddr | I::StackNeed => return self.code_address(op, args[0], l),
             I::CCall => return self.call_c(args, l),
             I::BlackBox if !l.ssa || l.n() != 1 => {
@@ -391,11 +402,45 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::FnAddr | I::StackNeed | I::CCall => unreachable!(),
+            I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::FnAddr | I::StackNeed | I::CCall => unreachable!(),
         };
         one(r)
     }
 
+    fn spent_buffer(&mut self, mut p: Place, mut il: Lay, item: Lay) -> Option<(Value, Value)> {
+        if item.zero() || !self.gives_back() {
+            return None;
+        }
+        loop {
+            let TyKind::Opaque(def, _) = il.ty.kind() else { return None };
+            if def != self.cx.lang.vec_into_iter && !self.cx.info(def).thins {
+                return None;
+            }
+            (p, il) = match p {
+                Place::Known(k) => {
+                    let Known::Iter { params, .. } = &self.known[k as usize] else { return None };
+                    (params[0].0.place, params[0].0.lay)
+                }
+                _ => {
+                    let il = self.solid(il);
+                    self.field(p, il, 1)
+                }
+            };
+            if def != self.cx.lang.vec_into_iter {
+                continue;
+            }
+            let TyKind::Adt(_, &[from]) = il.ty.kind() else { return None };
+            let from = self.lay(from);
+            return ((from.size, from.align) == (item.size, item.align)).then(|| {
+                let v = self.read(p, il);
+                if self.cx.opts.contracts {
+                    let fits = self.b.cmp(Cc::Ule, v[1], v[2]);
+                    self.claimed(fits);
+                }
+                (v[0], v[2])
+            });
+        }
+    }
     pub fn two(&mut self, l: Lay, a: Value, b: Value) -> Place {
         debug_assert_eq!(l.n(), 2);
         Place::Val(Vals::of(&[a, b]))

@@ -1,0 +1,27 @@
+@noinline
+fn doubled(move v: Vec<i64>) -> Vec<i64> needs Alloc { v.into_iter().map(|x| x *% 2).collect() }
+@noinline
+fn evens(move v: Vec<i64>) -> Vec<i64> needs Alloc { v.into_iter().filter(|x| x % 2 == 0).collect() }
+@noinline
+fn wider(move v: Vec<i32>) -> Vec<i64> needs Alloc { v.into_iter().map(|x| x as i64).collect() }
+@noinline
+fn filled(n: usize) -> Vec<i64> needs Alloc {
+    var v: Vec<i64> = []
+    for _ in 0..n { v.push(7) }
+    v
+}
+
+@noinline
+fn show(n: usize) needs Alloc, Out {
+    let few: Vec<i64> = (0..(n as i64 + 2)).iter().collect()
+    let more: Vec<i64> = (0..(n as i64 + 5)).iter().collect()
+    let small: Vec<i32> = (0..(n as i32 + 2)).iter().collect()
+    Out.println("{doubled(move few):?} {evens(move more):?} {wider(move small):?} {filled(n + 2):?}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    show(1)
+    show(20)
+}

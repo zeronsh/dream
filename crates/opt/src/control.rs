@@ -311,6 +311,7 @@ fn bind_params(f: &mut Function, p: Block, b: Block, repl: &mut FxHashMap<Value,
 fn mark_cold(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
     let mut changed = false;
     let cold_call = |c: Callee| matches!(c, Callee::Func(g) if cx.m.decls[g].attrs.cold);
+    let grows_for_many = |f: &Function, c: Callee, args: List<Value>| matches!(c, Callee::Func(g) if cx.m.decls[g].attrs.grows != 0) && f.vals[args].last().is_some_and(|v| f.as_iconst(*v) != Some(1));
     for &b in cfg.rpo.iter().rev() {
         let bd = &f.blocks[b];
         if bd.cold {
@@ -321,7 +322,7 @@ fn mark_cold(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
             n += 1;
             all &= f.blocks[t.block].cold;
         });
-        let calls = bd.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(c, _) if cold_call(c)));
+        let calls = bd.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(c, args) if cold_call(c) && !grows_for_many(f, c, args)));
         let ends = b != Function::ENTRY && matches!(bd.term, Term::Trap(_) | Term::Unreachable | Term::Fail(_)) || matches!(bd.term, Term::Invoke { callee: c, .. } | Term::TailCall(c, _) if cold_call(c));
         if b != Function::ENTRY && (calls || n > 0 && all) || ends {
             f.blocks[b].cold = true;

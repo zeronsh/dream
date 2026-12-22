@@ -5,8 +5,8 @@ use crate::clone::Cloner;
 use dream_ir::cfg::LoopId;
 use dream_ir::*;
 
-const MAX_SIZE: usize = 80;
-const MAX_BLOCKS: usize = 16;
+pub const MAX_SIZE: usize = 80;
+pub const MAX_BLOCKS: usize = 16;
 const ROUNDS: usize = 2;
 
 pub fn run(f: &mut Function, k: &mut Known) -> bool {

@@ -55,6 +55,7 @@ impl<T> Vec<T> {
         self.ptr = p.cast<T>()
         self.cap = cap
     }
+    @lang("Vec.grow_for")
     @cold
     @noinline
     fn grow_for(mut self, extra: usize)
@@ -256,6 +257,7 @@ impl<T> Vec<T> {
         self.len -%= count
         self.ptr.move_from(self.ptr.add(count), self.len)
     }
+    @lang("Vec.into_iter")
     pub fn into_iter(move self) -> Iter<T> {
         let (p, n) = (self.ptr, self.len)
         for i in 0..n { yield p.add(i).load() }

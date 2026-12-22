@@ -22,6 +22,7 @@ pub struct Info {
     pub released: BitSet,
     pub loose: BitSet,
     pub steady: BitSet,
+    pub thins: bool,
 }
 
 pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
@@ -181,6 +182,7 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, d: DefId) -> Info {
         s.info.loose = BitSet::default();
         s.info.steady = BitSet::default();
     }
+    s.info.thins = s.info.yields == 1 && b.params.first().is_some_and(|l| b.locals[*l].kind == LocalKind::Param(Mode::Move) && takes_in_turn(b, *l));
     for (from, to) in std::mem::take(&mut s.handed).into_iter().rev() {
         if !s.info.steady.contains(to.0 as usize) || s.info.released.contains(to.0 as usize) {
             s.info.steady.remove(from.0 as usize);
@@ -561,6 +563,26 @@ impl Scan<'_> {
         }
         self.all(e)
     }
+}
+fn takes_in_turn(b: &Body, from: LocalId) -> bool {
+    let is_from = |e: ExprId| matches!(b.exprs[e].kind, ExprKind::Local(l) if l == from);
+    let mut walks = b.exprs.iter().filter_map(|x| match x.kind {
+        ExprKind::For { iter, mode: Mode::Move, body, .. } if is_from(iter) => Some(body),
+        _ => None,
+    });
+    let (Some(body), None) = (walks.next(), walks.next()) else { return false };
+    fn yields_here(b: &Body, e: ExprId) -> bool {
+        match b.exprs[e].kind {
+            ExprKind::Yield(_) => true,
+            ExprKind::Loop { .. } | ExprKind::While { .. } | ExprKind::For { .. } | ExprKind::Closure(_) => false,
+            _ => {
+                let mut found = false;
+                children(b, e, &mut |c| found |= yields_here(b, c));
+                found
+            }
+        }
+    }
+    b.exprs.ids().filter(|e| is_from(*e)).count() == 1 && yields_here(b, body)
 }
 pub fn holds_no_text(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never | TyKind::Tuple([]))

@@ -1,5 +1,6 @@
 use std.alloc.Alloc
 use std.fmt.Display
+use std.intrinsics.spent_buffer
 use std.mem.replace
 use std.num.Num
 use std.option.Option
@@ -309,7 +310,7 @@ pub trait Iter<T> {
     fn collect(move self) -> Vec<T>
         needs Alloc
     {
-        var v: Vec<T> = Vec.new()
+        var v: Vec<T> = spent_buffer(self)
         for x in move self { v.push(move x) }
         v
     }

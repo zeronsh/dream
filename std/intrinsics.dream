@@ -291,3 +291,6 @@ pub fn black_box<T>(x: T) -> T
 
 @intrinsic("service_data")
 pub fn service_data<S>() -> usize
+
+@intrinsic("spent_buffer")
+pub fn spent_buffer<T, I>(items: I) -> Vec<T>

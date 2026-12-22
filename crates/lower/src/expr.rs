@@ -921,10 +921,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frames[frame].env = e;
         self.go(fr);
     }
-    fn gives_back(&self) -> bool {
-        let Some(node) = self.env_type(Ty::new(TyKind::Service(self.cx.lang.alloc, &[]))) else { return false };
-        let TyKind::Closure(_, _, [handler, ..]) = node.kind() else { return false };
-        matches!(handler.kind(), TyKind::Adt(d, _) if d == self.cx.lang.arena || d == self.cx.lang.shared_arena)
+    pub fn gives_back(&self) -> bool {
+        self.env_type(Ty::new(TyKind::Service(self.cx.lang.alloc, &[]))).is_some_and(|record| self.cx.is_arena(record))
     }
     fn dropped(&self, s: &Stmt) -> Option<LocalId> {
         let StmtKind::Let { pat, .. } = s.kind else { return None };

@@ -1,0 +1,198 @@
+func @grow8(v0: ptr nonnull ctx deref 32, v1: ptr, v2: i64, v3: i64, v4: i64) -> ptr, i64, i64 noinline cold {
+b0:
+  v5 = load.ptr v0 + 0 align 8
+  v6 = add v2, v4
+  ret v5, v2, v6
+}
+func @grow24(v0: ptr nonnull ctx deref 32, v1: ptr, v2: i64, v3: i64, v4: i64) -> ptr, i64, i64 noinline cold {
+b0:
+  v5 = load.ptr v0 + 0 align 8
+  v6 = add v2, v4
+  ret v5, v2, v6
+}
+func @refill(v0: ptr nonnull ctx deref 32) -> ptr noinline cold {
+b0:
+  v5 = load.ptr v0 + 0 align 8
+  ret v5
+}
+func @freed(v0: ptr nonnull ctx deref 32, v1: ptr) noinline cold {
+b0:
+  store v1, v0 + 0 align 8
+  ret
+}
+func @main(v0: ptr nonnull ctx unshared deref 32 align 8) {
+  alias a0 domain 0 depth 1 owned
+  alias a1 domain 3 depth 1
+  alias a2 domain 3 class 0 depth 1
+  alias a3 domain 4 class 5 in a1
+  alias a4 domain 6 class 1 in a3
+  alias a5 domain 4 in a2
+  alias a6 domain 6 class 0 in a5
+  alias a7 domain 4 class 5
+  alias a8 domain 6 class 0 in a7
+  alias a9 domain 4 class 5 in a0
+  alias a10 domain 4 class 5
+  alias a11 domain 6 class 1 in a10
+  alias a12 domain 9 class 1 in a4
+  alias a13 domain 9 class 0 in a6
+  alias a14 domain 9 class 0 in a8
+  alias a15 domain 9 class 1 in a11
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.ptr 1
+  v3 = iconst.i64 1
+  v4 = iconst.i64 6
+  v5 = iconst.ptr 8
+  v6 = iconst.i64 40
+  v7 = iconst.i64 3
+  v8 = iconst.i64 1048575
+  v9 = iconst.i64 7
+  v10 = iconst.i64 -8
+  v11 = iconst.i64 640
+  v12 = iconst.i64 639
+  v104 = iconst.i64 -1
+  valid v2, v1 * 1
+  jump b2(v1)
+b2(v98: i64):
+  v15 = load.i64 v0 + 0 align 8 alias a12
+  v16 = add v15, v9
+  v17 = and v16, v10
+  v18 = load.i64 v0 + 8 align 8 alias a12
+  v19 = sub v18, v17
+  v20 = cmp.ugt v19, v12
+  br v20, b3, b4 likely
+b3:
+  v21 = add v17, v11
+  store v21, v0 + 0 align 8 plain alias a12
+  v22 = inttoptr.ptr v17
+  jump b5(v22)
+b4 cold:
+  v23 = call @refill(v0)
+  jump b5(v23)
+b5(v24: ptr):
+  jump b7(v1)
+b7(v97: i64):
+  v27 = addr v24 + v97 * 16 + 0
+  store v2, v27 + 0 align 1 apart alias a13
+  store v1, v27 + 8 align 1 apart alias a13
+  v28 = add v97, v3
+  v26 = cmp.ult v28, v6
+  br v26, b7(v28), b8
+b8:
+  v130 = iconst.i64 40
+  v131 = iconst.i64 0
+  v132 = iconst.i64 0
+  v133 = iconst.b1 1
+  v134 = iconst.i64 11184810
+  v135 = iconst.b1 1
+  jump b36
+b36 cold:
+  v136, v137, v138 = call @grow24(v0, v5, v131, v1, v130)
+  jump b37
+b37:
+  v139 = cmp.uge v138, v130
+  br v139, b38, b39 likely
+b38:
+  jump b33(v1)
+b33(v112: i64):
+  v117 = addr v24 + v112 * 16 + 0
+  v118 = load.ptr v117 + 0 align 1 apart alias a14
+  v119 = load.i64 v117 + 8 align 1 apart alias a14
+  v120 = cmp.eq v112, v138
+  v124 = addr v136 + v112 * 24 + 0
+  store v112, v124 + 16 align 1 apart plain alias a14
+  store v118, v124 + 0 align 1 apart alias a14
+  store v119, v124 + 8 align 1 apart alias a14
+  v125 = add v112, v3
+  v126 = ck.uadd v112, v3
+  v127 = cmp.ult v125, v6
+  br v127, b33(v125), b41(v112, v125)
+b41(v140: i64, v141: i64):
+  jump b13(v140, v141)
+b39 cold:
+  jump b10(v1, v138, v136)
+b10(v92: i64, v95: i64, v96: ptr) cold:
+  v35 = addr v24 + v92 * 16 + 0
+  v36 = load.ptr v35 + 0 align 1 apart alias a14
+  v37 = load.i64 v35 + 8 align 1 apart alias a14
+  v38 = cmp.eq v92, v95
+  br v38, b11, b12(v96, v95) unlikely
+b11 cold:
+  v39, v40, v41 = call @grow24(v0, v96, v92, v95, v3)
+  jump b12(v39, v41)
+b12(v42: ptr, v43: i64) cold:
+  v44 = addr v42 + v92 * 24 + 0
+  store v92, v44 + 16 align 1 apart plain alias a14
+  store v36, v44 + 0 align 1 apart alias a14
+  store v37, v44 + 8 align 1 apart alias a14
+  v45 = add v92, v3
+  v46 = ck.uadd v92, v3
+  v34 = cmp.ult v45, v6
+  br v34, b10(v45, v43, v42), b40(v92, v45)
+b40(v142: i64, v143: i64) cold:
+  jump b13(v142, v143)
+b13(v107: i64, v108: i64):
+  v105 = cmp.ne v107, v104
+  br v105, b28, b18(v1, v1, v5)
+b28:
+  jump b15(v1, v1, v5)
+b15(v85: i64, v88: i64, v90: ptr):
+  v53 = cmp.eq v85, v88
+  br v53, b16, b17(v90, v88) unlikely
+b16 cold:
+  v54, v55, v56 = call @grow8(v0, v90, v85, v88, v3)
+  jump b17(v54, v56)
+b17(v57: ptr, v58: i64):
+  v59 = addr v57 + v85 * 8 + 0
+  store v1, v59 + 0 align 1 apart plain alias a14
+  v60 = add v85, v3
+  v52 = cmp.ult v60, v108
+  br v52, b15(v60, v58, v57), b31(v60, v58, v57)
+b31(v109: i64, v110: i64, v111: ptr):
+  jump b18(v109, v110, v111)
+b18(v87: i64, v89: i64, v91: ptr):
+  valid v91, v87 * 8
+  v62 = lshr v87, v3
+  v106 = cmp.ne v62, v1
+  br v106, b29, b21
+b29:
+  jump b20(v1)
+b20(v84: i64):
+  v65 = sub v87, v84
+  v66 = addr v91 + v84 * 8 + 0
+  v67 = load.i64 v66 + 0 align 1 alias a9
+  v68 = addr v91 + v65 * 8 + 0
+  v69 = load.i64 v68 + -8 align 1 alias a9
+  store v69, v66 + 0 align 1 plain alias a9
+  store v67, v68 + -8 align 1 plain alias a9
+  v70 = add v84, v3
+  v64 = cmp.ult v70, v62
+  br v64, b20(v70), b32
+b32:
+  jump b21
+b21:
+  v71 = cmp.ne v89, v1
+  br v71, b22, b26
+b22:
+  v72 = shl v89, v7
+  v73 = ptrtoint.i64 v91
+  v74 = add v72, v73
+  v75 = load.i64 v0 + 0 align 8 alias a15
+  v76 = cmp.eq v74, v75
+  br v76, b23, b24
+b23:
+  store v73, v0 + 0 align 8 plain alias a15
+  jump b26
+b24:
+  v77 = cmp.ugt v72, v8
+  br v77, b25, b26 unlikely
+b25 cold:
+  call @freed(v0, v91)
+  jump b26
+b26:
+  v78 = add v98, v3
+  v14 = cmp.slt v78, v4
+  br v14, b2(v78), b27
+b27:
+  ret
+}

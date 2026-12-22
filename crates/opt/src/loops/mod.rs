@@ -10,6 +10,7 @@ pub mod known;
 pub mod licm;
 pub mod poly;
 pub mod records;
+pub mod room;
 pub mod scev;
 pub mod small;
 pub mod unroll;
@@ -44,15 +45,20 @@ const LEVELS_UNROLLED: usize = 3;
 
 pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     let mut c = canon::run(f, k);
+    c |= room::run(f, k, m);
     c |= small::run(f, k);
     if bounds::hoist(f, k) {
         c = true;
         licm::run(f, k, m);
+        canon::simplify(f, k);
     }
     c |= forms::run(f, k, m);
     c |= unswitch::run(f, k);
     c |= records::chunk(f, k, m, cpu);
-    c |= crate::vec::flags::widen(f, k, m, cpu);
+    if crate::vec::flags::widen(f, k, m, cpu) {
+        c = true;
+        canon::simplify(f, k);
+    }
     c |= crate::vec::open_nests(f, k, m, cpu);
     let nested = crate::vec::outer::run(f, k, m, cpu);
     let v = crate::vec::run(f, k, m, cpu);

@@ -34,6 +34,14 @@ fn spelled(text: str) -> i64 {
     h
 }
 
+fn copied(move xs: Vec<i64>) -> Vec<i64> { xs }
+
+fn swapped(move pairs: Vec<(i64, i64)>) -> Vec<(i64, i64)>
+    needs Alloc
+{
+    pairs.into_iter().map(|(a, b)| (b, a)).collect()
+}
+
 fn whole(rows: [Vec<i64>]) -> i64 {
     var h = 5i64
     for r in rows { h = h *% 37 +% total(r) }
@@ -176,8 +184,55 @@ class Gen:
         t, k = self.number(1)
         return f"((({t}) as u64) % ({v.name}.len as u64)) as usize", lambda e, n: (k(e) & ((1 << 64) - 1)) % n
 
+    def chain(self, depth):
+        r, owned = self.r, self.vars("V", owned=True)
+        if owned and not self.held and depth == 2 and r.random() < 0.6:
+            v = r.choice(owned)
+            self.scope.remove(v)
+            text, start = f"(move {v.name}).into_iter()", lambda e: list(e[v.name].v)
+        else:
+            t, k = self.made("V", 0)
+            text, start = f"copied({t}).into_iter()", k
+        if r.random() < 0.3:
+            b = self.number(1)
+            pairs = [f"{text}.enumerate().map(|(i, x)| (x, i as i64)).collect()", "swapped(PAIRS)", "PAIRS.into_iter().map(|(i, x)| x *% i +% KEY)"]
+            text = pairs[2].replace("PAIRS", pairs[1].replace("PAIRS", pairs[0])).replace("KEY", b[0])
+            return text + ".collect()", lambda e: self.finished([wrap(x * i + b[1](e)) for i, x in enumerate(start(e))])
+        steps = []
+        for _ in range(r.randrange(1, 4)):
+            n, (t, k) = r.choice([0, 1, 2, 3, 8, 20]), self.number(1)
+            text_of, step = r.choice([
+                (f".map(|x| x *% 3 +% {t})", lambda xs, k: [wrap(x * 3 + k) for x in xs]),
+                (f".map(|x| (x & 65535) * 5 + 1)", lambda xs, k: [(x & 65535) * 5 + 1 for x in xs]),
+                (f".filter(|x| (x ^ {t}) & 3 != 0)", lambda xs, k: [x for x in xs if (x ^ k) & 3 != 0]),
+                (f".filter_map(|x| if x & 1 == 0 {{ Some(x ^ {t}) }} else {{ None }})", lambda xs, k: [x ^ k for x in xs if x & 1 == 0]),
+                (f".take({n})", lambda xs, k, n=n: xs[:n]),
+                (f".skip({n})", lambda xs, k, n=n: xs[n:]),
+                (f".step_by({n + 1})", lambda xs, k, n=n: xs[:: n + 1]),
+                (f".take_while(|x| x & 7 != 5)", lambda xs, k: xs[: next((i for i, x in enumerate(xs) if x & 7 == 5), len(xs))]),
+                (f".chain((0..{n}i64).iter())", lambda xs, k, n=n: xs + list(range(n))),
+                (f".flat_map(|x| (0..x & 3).iter())", lambda xs, k: [i for x in xs for i in range(x & 3)]),
+                (f".zip((5..{n + 40}i64).iter()).map(|(x, y)| x -% y)", lambda xs, k, n=n: [wrap(x - y) for x, y in zip(xs, range(5, n + 40))]),
+            ])
+            text += text_of
+            steps.append((step, k))
+
+        def run(e):
+            xs = start(e)
+            self.tick(len(xs))
+            for step, k in steps:
+                xs = step(xs, k(e))
+            return self.finished(xs)
+        return text + ".collect()", run
+
+    def finished(self, xs):
+        self.tick(len(xs))
+        return xs
+
     def made(self, kind, depth=2):
         r = self.r
+        if kind == "V" and depth and r.random() < 0.25:
+            return self.chain(depth)
         if kind == "V":
             old = self.lists()
             pick = r.random()
@@ -478,7 +533,7 @@ class Gen:
             return None
         v = r.choice(found)
         at = self.place(v)
-        pick = r.randrange(7)
+        pick = r.randrange(9)
         if pick == 0 and v.base is None and not self.held:
             self.busy.add(v.name)
             t, k = self.made("V", 1)
@@ -507,6 +562,25 @@ class Gen:
                     if len(at(e).v) + len(src(e).v) < LONGEST:
                         at(e).v.extend(src(e).v)
                 return f"if {v.name}.len + {o.name}.len < {LONGEST} {{ {v.name}.extend({o.name}) }}", run
+        if pick >= 7:
+            other = [o for o in self.vars("VL") if o.name != v.name]
+            if other:
+                o = r.choice(other)
+                src = self.place(o)
+                t, k = self.number(1)
+                checked, half = r.random() < 0.5, r.random() < 0.3
+                value = f"(x & 1023) * 7 + 1" if checked else f"x *% {t} +% 1"
+
+                def run(e, late):
+                    xs = src(e).v
+                    self.tick(len(xs))
+                    if len(at(e).v) + len(xs) < LONGEST:
+                        for x in list(xs):
+                            if not half or x & 1 == 0:
+                                at(e).v.append((x & 1023) * 7 + 1 if checked else wrap(x * k(e) + 1))
+                body = f"if x & 1 == 0 {{ {v.name}.push({value}) }}" if half else f"{v.name}.push({value})"
+                busy = v.name in t and not checked
+                return None if busy else (f"if {v.name}.len + {o.name}.len < {LONGEST} {{\nfor x in {o.name} {{ {body} }}\n}}", run)
         if pick == 4:
             n = r.choice([1, 30, 90])
             t, k = self.number(1)

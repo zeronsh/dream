@@ -183,6 +183,9 @@ fn attrs(a: &FuncAttrs) -> String {
             s += n;
         }
     }
+    if a.grows != 0 {
+        let _ = write!(s, " grows {}", a.grows);
+    }
     let l = a.laws;
     for (b, n) in Laws::NAMES {
         if l.hold & b != 0 {

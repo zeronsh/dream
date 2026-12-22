@@ -58,7 +58,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
-    fn claimed(&mut self, c: Value) {
+    pub fn claimed(&mut self, c: Value) {
         self.b.emit(if self.cx.opts.check_facts { Inst::Check(c, TrapCode::Unreachable) } else { Inst::Assume(c) });
     }
 
