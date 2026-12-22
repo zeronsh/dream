@@ -541,10 +541,9 @@ impl Planner {
             Struct { fields, base, .. } => {
                 let values = ast.field_values.of(fields)
                 if values.is_empty() && base.is_none() { return }
-                let at = match values.first() {
-                    Some(f) => self.start_of_field(f)
-                    None => self.first_of(base) - 1
-                }
+                var at = self.tokens.len
+                if values.first() is Some(f) { at = self.start_of_field(f) }
+                if base.is_some() { at = min(at, self.first_of(base) - 1) }
                 let group = self.braces(at - 1)
                 for f in values { self.own(self.start_of_field(f), group) }
                 if base.is_some() { self.own(self.first_of(base) - 1, group) }

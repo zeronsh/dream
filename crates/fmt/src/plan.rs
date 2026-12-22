@@ -535,11 +535,9 @@ impl Planner<'_> {
                 }
             }
             ExprKind::Struct { fields, base, .. } => {
-                let at = match ast.field_inits[fields].first() {
-                    Some(f) => self.start_of_field(f),
-                    None if base.is_some() => self.first_of(base) - 1,
-                    None => return,
-                };
+                let first = ast.field_inits[fields].first().map(|f| self.start_of_field(f));
+                let rest = base.is_some().then(|| self.first_of(base) - 1);
+                let Some(at) = first.into_iter().chain(rest).min() else { return };
                 let group = self.braces(at - 1);
                 for f in &ast.field_inits[fields] {
                     let at = self.start_of_field(f);

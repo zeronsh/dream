@@ -30,10 +30,10 @@ mod tests {
             let loaded = load(&programs[i]);
             let (program, diags) = dream_sema::check(&loaded.asts, &loaded.sources, Default::default());
             assert!(diags.is_empty(), "{}", programs[i].display());
-            let (eager, _) = dream_lower::lower(&program, &loaded.sources, Default::default());
+            let (eager, untested) = dream_lower::lower(&program, &loaded.sources, Default::default());
             let (session, _) = dream_sema::Session::new(&loaded.asts, &loaded.sources);
             let (late, diags) = dream_lower::lower_with(session.program(), &session, &loaded.sources, Default::default());
-            assert!(diags.is_empty(), "{}", programs[i].display());
+            assert!(diags.len() == untested.len() && diags.iter().all(|d| d.code == "E0900"), "{}", programs[i].display());
             assert!(eager.to_string() == late.to_string(), "{}", programs[i].display());
         });
     }

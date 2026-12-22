@@ -1088,7 +1088,7 @@ impl Parser<'_> {
                 Some(Err(()))
             }
             Colon if alone && p.kind == Ident => {
-                let line_end = (self.i..self.end).find(|j| self.toks[*j].nl).unwrap_or(self.end);
+                let line_end = (self.i..self.end).find(|j| self.toks[*j].nl || self.toks[*j].kind == RBrace).unwrap_or(self.end);
                 if self.toks[self.i..line_end].iter().any(|t| t.kind == Eq) {
                     self.mention(Diag::error(DECLARATION, ps, format!("a name is introduced with `let {word}: ..`, or with `var` if its value changes")).insert_before(ps, "let "));
                 } else {

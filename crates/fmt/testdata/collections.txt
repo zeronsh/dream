@@ -5,6 +5,7 @@ const M: [f64; 6] = [
 ]
 const N: [str; 3] = ["a", "b", "c",]
 fn f() { let p = P { x: 1, y: 2, ..base }
+let first = P { ..base_of(1,  2),x:1, y : 2 }
 let o = P { move  first,move second, x }
 let q = Person { name: "Ada Lovelace", born: 1815, field: "mathematics", friends: ["Charles"] }
 let r = [first_function(1, 2), second_function(3, 4), third_function(5, 6), fourth_function(7)]
@@ -25,6 +26,7 @@ const N: [str; 3] = [
 
 fn f() {
     let p = P { x: 1, y: 2, ..base }
+    let first = P { ..base_of(1, 2), x: 1, y: 2 }
     let o = P { move first, move second, x }
     let q = Person {
         name: "Ada Lovelace",
