@@ -108,6 +108,7 @@ pub fn index(mut h: Heap, v: u64, key: u64) -> u64
     fails Raised
 {
     if is_object(v) && is_text(key) { return h.get(v, key) }
+    if v == NULL && (is_text(key) || is_number(key) || is_object(key)) { return NULL }
     if is_array(v) {
         if is_number(key) {
             return if array_index(h.len(v), h.to_f64(key)) is Some(i) { h.item(v, i) } else { NULL }
@@ -118,7 +119,6 @@ pub fn index(mut h: Heap, v: u64, key: u64) -> u64
         let (from, until) = slice_ends(mut h, key)?
         return slice(mut h, v, from, until)?
     }
-    if v == NULL && (is_text(key) || is_number(key)) { return NULL }
     fail no_index(mut h, v, key)
 }
 
@@ -197,7 +197,6 @@ pub fn get_path(mut h: Heap, v: u64, path: u64) -> u64
     if h.len(path) > DEEPEST { fail wrong(mut h, "Path too deep") }
     var at = v
     for i in 0..h.len(path) {
-        if at == NULL { return NULL }
         at = index(mut h, at, h.item(path, i))?
     }
     at
@@ -248,7 +247,7 @@ pub fn take_path(mut h: Heap, v: u64, path: u64, i: usize) -> (u64, u64)
     let key = h.item(path, i)
     let (base, child) = take_key(mut h, v, key)?
     let (rest, leaf) = take_path(mut h, child, path, i + 1)?
-    if rest == NULL && i + 1 == h.len(path) { return (base, leaf) }
+    if rest == NULL && (child == NULL || i + 1 == h.len(path)) { return (base, leaf) }
     (put(mut h, base, key, rest)?, leaf)
 }
 
@@ -258,13 +257,13 @@ pub fn delete_paths(mut h: Heap, v: u64, paths: u64) -> u64
 {
     if !is_array(paths) { fail wrong(mut h, "Paths must be specified as an array") }
     var order: Vec<u64> = h.items(paths).to_vec()
+    order.sort_by(|a, b| h.compare(a, b, 0) else { Equal })
     for p in order {
         if !is_array(p) {
             let message: String = "Path must be specified as array, not {kind_name(p)}"
             fail wrong(mut h, message)
         }
     }
-    order.sort_by(|a, b| h.compare(a, b, 0) else { Equal })
     for p in order {
         if h.len(p) == 0 { return NULL }
         if h.len(p) > DEEPEST { fail wrong(mut h, "Path too deep") }

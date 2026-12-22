@@ -1,5 +1,6 @@
 pub const PRELUDE: str = r#"
 def error(m): m | error;
+def debug(m): (m | debug | empty), .;
 def map(f): [.[] | f];
 def map_values(f): .[] |= f;
 def recurse(f): def go: ., (f | go); go;
@@ -45,6 +46,7 @@ def all(f): all(.[]; f);
 def any: any(.[]; .);
 def all: all(.[]; .);
 def add(f): reduce f as $x (null; . + $x);
+def transpose: _transpose // [range(0; map(length) | max // 0) as $i | [.[][$i]]];
 def in(x): . as $key | x | has($key);
 def inside(x): . as $part | x | contains($part);
 def del(f): delpaths([path(f)]);

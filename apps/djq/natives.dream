@@ -97,7 +97,7 @@ pub const NATIVES: [(str, u32, Native)] = [
     ("to_entries", 0, ToEntries), ("add", 0, Add), ("reverse", 0, Reverse), ("sort", 0, Sort), ("unique", 0, Unique), ("min", 0, Min),
     ("max", 0, Max), ("tostring", 0, ToText), ("tonumber", 0, ToNumber), ("toboolean", 0, ToBoolean), ("tojson", 0, ToJson),
     ("fromjson", 0, FromJson), ("type", 0, Kind), ("ascii_downcase", 0, Lower), ("ascii_upcase", 0, Upper), ("explode", 0, Explode),
-    ("implode", 0, Implode), ("trim", 0, Trim), ("ltrim", 0, TrimLeft), ("rtrim", 0, TrimRight), ("transpose", 0, Transpose),
+    ("implode", 0, Implode), ("trim", 0, Trim), ("ltrim", 0, TrimLeft), ("rtrim", 0, TrimRight), ("_transpose", 0, Transpose),
     ("infinite", 0, Infinite), ("nan", 0, Nan), ("isnan", 0, IsNan), ("isinfinite", 0, IsInfinite), ("isnormal", 0, IsNormal), ("now", 0, Now),
     ("gmtime", 0, GmTime), ("localtime", 0, LocalTime), ("mktime", 0, MkTime), ("frexp", 0, Frexp), ("modf", 0, Modf), ("lgamma_r", 0, LgammaR),
     ("has", 1, Has), ("contains", 1, Contains), ("startswith", 1, StartsWith), ("endswith", 1, EndsWith), ("ltrimstr", 1, TrimPrefix),
@@ -168,7 +168,8 @@ pub fn from_json(mut h: Heap, v: u64) -> u64
         End | More => message = "Expected JSON value".to_string()
         Bad(m) => message = m.clone()
     }
-    let shown: String = "{message} (while parsing '{str.from_utf8(text) else { "" }}')"
+    let end = text.find(0) else { text.len }
+    let shown: String = "{message} (while parsing '{str.from_utf8(text[..end]) else { "" }}')"
     fail wrong(mut h, shown)
 }
 
@@ -528,13 +529,13 @@ fn transpose(mut h: Heap, v: u64) -> u64
     needs Alloc
     fails Raised
 {
-    if !is_container(v) { fail iterate(mut h, v) }
+    if !is_array(v) { return NULL }
     let n = h.len(v)
     var width = 0usize
     for i in 0..n {
-        let row = part(mut h, v, i)
-        let m = length(mut h, row)?
-        width = max(width, h.to_f64(m) as usize)
+        let row = h.item(v, i)
+        if !is_array(row) { return NULL }
+        width = max(width, h.len(row))
     }
     let out = h.new_array(width)
     for k in 0..width {
@@ -629,7 +630,6 @@ fn places(mut h: Heap, v: u64, x: u64) -> u64
     needs Alloc
     fails Raised
 {
-    if v == NULL { return NULL }
     if is_text(v) && is_text(x) { return text_places(mut h, v, x) }
     if is_array(v) {
         if is_array(x) { return places_of(mut h, v, x) }
@@ -836,7 +836,7 @@ pub fn native2(mut h: Heap, f: Native, a: u64, b: u64) -> u64
                 let x = h.to_f64(b)
                 return boolean(x >= 0.0 && x < h.len(a) as f64)
             }
-            if a == NULL && (is_text(b) || is_number(b)) { return FALSE }
+            if a == NULL { return FALSE }
             let message: String = "Cannot check whether {kind_name(a)} has a {kind_name(b)} key"
             fail wrong(mut h, message)
         }

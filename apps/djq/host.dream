@@ -286,9 +286,9 @@ impl Host {
         fails Raised
     {
         match f {
-            Debug | DebugWith => {
+            Debug => {
                 let tag = h.new_text(b"DEBUG:")
-                let list = h.array_of([tag, if f is Debug { v } else { x }])
+                let list = h.array_of([tag, v])
                 self.note(h, list, Format { pretty: false, ..self.settings.format })
                 Err.print("\n")
                 v

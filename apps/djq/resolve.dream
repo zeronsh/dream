@@ -21,7 +21,6 @@ pub enum Special {
     HaltWith
     Input
     Debug
-    DebugWith
     Stderr
     InputName
     InputLine
@@ -42,7 +41,7 @@ const LOOPS: [(str, u32, Special)] = [("until", 2, Until), ("while", 2, While), 
 const SPECIALS: [(str, u32, Special)] = [
     ("empty", 0, Empty), ("error", 0, Raise), ("path", 1, PathOf), ("range", 2, Range), ("first", 1, First),
     ("_counted", 2, Counted), ("_skipped", 2, Skipped), ("isempty", 1, IsEmpty), ("recurse", 0, Descend), ("_modify", 2, Modify), ("select", 1, Select),
-    ("halt", 0, Halt), ("halt_error", 1, HaltWith), ("input", 0, Input), ("debug", 0, Debug), ("debug", 1, DebugWith),
+    ("halt", 0, Halt), ("halt_error", 1, HaltWith), ("input", 0, Input), ("debug", 0, Debug),
     ("stderr", 0, Stderr), ("input_filename", 0, InputName), ("input_line_number", 0, InputLine), ("getpath", 1, GetPath), ("get_jq_origin", 0, Origin), ("get_prog_origin", 0, ProgramOrigin), ("get_search_list", 0, SearchList), ("modulemeta", 0, ModuleMeta),
     ("sort_by", 1, SortBy), ("group_by", 1, GroupBy), ("unique_by", 1, UniqueBy), ("min_by", 1, MinBy), ("max_by", 1, MaxBy)
 ]
@@ -94,6 +93,7 @@ pub struct Program {
     ids: u32 = 0
     jobs: Vec<Job> = []
     job: u32 = 0
+    order: Vec<(bool, u32)> = []
 }
 
 const VALUES: u32 = 0xffff
@@ -119,7 +119,11 @@ impl Program {
             name = self.tree.symbol(full)
         }
         let top = self.enter(Entry { name, arity: f.count, is_value: false, link: Func(func), prev: scope })
-        if self.funcs[func as usize].scope == NONE { self.funcs[func as usize].scope = top }
+        if self.funcs[func as usize].scope == NONE {
+            self.funcs[func as usize].scope = top
+            self.funcs[func as usize].home = self.job
+            self.order.push((true, func))
+        }
         top
     }
 
@@ -194,6 +198,7 @@ impl Program {
         let outer = self.job
         self.jobs.push(Job { parent, func })
         self.job = self.jobs.len as u32 - 1
+        if func == NONE { self.order.push((false, self.job)) }
         outer
     }
 
@@ -204,12 +209,23 @@ impl Program {
             for e in self.jobs[job as usize].errors { self.tree.errors.push(e.clone()) }
             return
         }
-        var inner: Vec<(u32, u32)> = []
-        for (i, j) in self.jobs.iter().enumerate() {
-            if j.parent == job { inner.push((j.func, i as u32)) }
+        var inner: Vec<u32> = []
+        for (is_func, i) in self.order {
+            for (k, j) in self.jobs.iter().enumerate() {
+                if j.parent == job && (if is_func { j.func == i } else { k as u32 == i }) { inner.push(k as u32) }
+            }
         }
-        inner.sort()
-        for (_, i) in inner { self.report(i) }
+        for i in inner { self.report(i) }
+    }
+
+    fn swap_order(mut self, from: usize, middle: usize)
+        needs Alloc
+    {
+        if from == middle || middle == self.order.len { return }
+        let first: Vec<(bool, u32)> = self.order[from..middle].to_vec()
+        let n = self.order.len
+        for i in middle..n { self.order[from + i - middle] = self.order[i] }
+        for (i, x) in first.iter().enumerate() { self.order[from + n - middle + i] = x }
     }
 
     pub fn resolve_all(mut self, mut h: Heap, body: u32, scope: u32)
@@ -256,7 +272,12 @@ impl Program {
                 if handler != NONE { self.resolve(mut h, handler, scope, inside) }
             }
             Text { first, count, .. } => {
-                for i in 0..count { self.resolve(mut h, self.tree.part(first, i), scope, inside) }
+                let start = self.order.len
+                for i in 0..count {
+                    let middle = self.order.len
+                    self.resolve(mut h, self.tree.part(first, i), scope, inside)
+                    self.swap_order(start, middle)
+                }
             }
             Negate(a) | List(a) | Key(a) => self.resolve(mut h, a, scope, inside)
             Record { first, count } => {
@@ -280,7 +301,14 @@ impl Program {
                 self.resolve(mut h, yes, scope, inside)
                 self.resolve(mut h, no, scope, inside)
             }
-            Binary { a, b, .. } | And { a, b } | Or { a, b } | Alternative { a, b } | Pipe { a, b } | Comma { a, b } => {
+            Binary { a, b, .. } => {
+                let start = self.order.len
+                self.resolve(mut h, a, scope, inside)
+                let middle = self.order.len
+                self.resolve(mut h, b, scope, inside)
+                self.swap_order(start, middle)
+            }
+            And { a, b } | Or { a, b } | Alternative { a, b } | Pipe { a, b } | Comma { a, b } => {
                 self.resolve(mut h, a, scope, inside)
                 self.resolve(mut h, b, scope, inside)
             }

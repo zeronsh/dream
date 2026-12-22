@@ -120,6 +120,7 @@ pub fn apply_format(mut h: Heap, f: Format, v: u64) -> u64
                     b'&' => out.extend(b"&amp;")
                     b'\'' => out.extend(b"&apos;")
                     b'"' => out.extend(b"&quot;")
+                    0 => out.extend(b"\\0")
                     _ => out.push(b)
                 }
             }

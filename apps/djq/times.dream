@@ -314,7 +314,10 @@ fn from_list(mut h: Heap, v: u64, message: str) -> Clocked
     for i in 0..min(h.len(v), 8) {
         let x = h.items(v)[i]
         if !is_number(x) || h.to_f64(x) != h.to_f64(x) { fail wrong(mut h, message) }
-        if i < 6 { parts[i] = max(min(h.to_f64(x), 2147483647.0), -2147483648.0).trunc() as i64 }
+        if i < 6 {
+            let from = if i == 0 { 1900.0 } else { 0.0 }
+            parts[i] = max(min(h.to_f64(x) - from, 2147483647.0), -2147483648.0).trunc() as i64 + from as i64
+        }
     }
     Clocked { year: parts[0], month: parts[1], day: parts[2], hour: parts[3], minute: parts[4], second: parts[5] }
 }

@@ -20,6 +20,7 @@ pub const PARAMS: u32 = 6
 struct Cur {
     v: u32
     p: u32
+    base: u32
 }
 
 enum Bound {
@@ -153,7 +154,7 @@ impl Compiler {
         self.handler = NONE
         self.depth = 0
         let entry = self.code.ins.len as u32
-        let at = Cur { v: INPUT, p: if job.is_path { INPUT_PATH } else { NOWHERE } }
+        let at = cur(INPUT, if job.is_path { INPUT_PATH } else { NOWHERE })
         match job.body {
             Main(node) => {
                 self.each_part(mut h, node, at, job.env, None)
@@ -190,7 +191,7 @@ impl Compiler {
     }
     fn like(mut self, at: Cur) -> Cur {
         let v = self.slot()
-        Cur { v, p: if at.p == NOWHERE { NOWHERE } else { self.slot() } }
+        cur(v, if at.p == NOWHERE { NOWHERE } else { self.slot() })
     }
     fn label(mut self) -> u32
         needs Alloc
@@ -301,28 +302,21 @@ impl Compiler {
         needs Alloc
     {
         let v = self.constant(NULL)
-        Cur { v, p: if at.p == NOWHERE { NOWHERE } else { v } }
+        self.made(at, v)
     }
-    fn made(mut self, at: Cur, v: u32) -> Cur
-        needs Alloc
-    {
-        if at.p == NOWHERE { return Cur { v, p: NOWHERE } }
-        let p = self.slot()
-        self.emit(Same { to: p, path: at.p, cur: at.v, v })
-        Cur { v, p }
-    }
+    fn made(self, at: Cur, v: u32) -> Cur { cur(v, at.base) }
     fn fresh(mut self, at: Cur, v: u32) -> Cur
         needs Alloc
     {
-        if at.p == NOWHERE { return Cur { v, p: NOWHERE } }
+        if at.p == NOWHERE { return cur(v, NOWHERE) }
         let p = self.slot()
-        self.emit(Fresh { to: p, path: at.p, cur: at.v, v })
-        Cur { v, p }
+        self.emit(Fresh { to: p, path: at.base, v })
+        Cur { v, p, base: at.base }
     }
     fn value(mut self, mut h: Heap, node: u32, v: u32, env: u32) -> u32
         needs Alloc
     {
-        self.gen(mut h, node, Cur { v, p: NOWHERE }, env).v
+        self.gen(mut h, node, cur(v, NOWHERE), env).v
     }
 
     fn each_part(mut self, mut h: Heap, node: u32, at: Cur, env: u32, list: u32?)
@@ -356,17 +350,16 @@ impl Compiler {
             Identity => at
             Const(v) => {
                 let slot = self.constant(v)
-                if at.p == NOWHERE || tag(v) == TAG_CONST { return self.made(at, slot) }
-                Cur { v: slot, p: self.constant(ABSENT) }
+                if tag(v) == TAG_CONST { self.made(at, slot) } else { self.fresh(at, slot) }
             }
             Recurse => self.descend(at)
             Field { of, key, quiet } => {
                 let k = self.value(mut h, key, at.v, env)
                 let from = self.gen(mut h, of, at, env)
-                let outer = self.handler
-                if quiet { self.handler = self.go_back() }
                 let to = self.like(at)
                 if at.p != NOWHERE { self.emit(Step { to: to.p, path: from.p, of: from.v, key: k }) }
+                let outer = self.handler
+                if quiet { self.handler = self.go_back() }
                 if self.program.tree.node(key) is Const(name) && is_text(name) {
                     self.code.hints.push(0)
                     self.emit(Field { to: to.v, of: from.v, key: name, hint: self.code.hints.len as u32 - 1 })
@@ -374,18 +367,20 @@ impl Compiler {
                     self.emit(Index { to: to.v, of: from.v, key: k })
                 }
                 self.handler = outer
+                if at.p != NOWHERE { self.emit(Reach { path: to.p, v: to.v }) }
                 to
             }
             Slice { of, from, to, quiet } => {
                 let first = if from == NONE { self.constant(NULL) } else { self.value(mut h, from, at.v, env) }
                 let last = if to == NONE { self.constant(NULL) } else { self.value(mut h, to, at.v, env) }
                 let source = self.gen(mut h, of, at, env)
-                let outer = self.handler
-                if quiet { self.handler = self.go_back() }
                 let out = self.like(at)
                 if at.p != NOWHERE { self.emit(StepSlice { to: out.p, path: source.p, of: source.v, from: first, until: last }) }
+                let outer = self.handler
+                if quiet { self.handler = self.go_back() }
                 self.emit(Slice { to: out.v, of: source.v, from: first, until: last })
                 self.handler = outer
+                if at.p != NOWHERE { self.emit(Reach { path: out.p, v: out.v }) }
                 out
             }
             Each { of, quiet } => {
@@ -419,15 +414,15 @@ impl Compiler {
                 if self.program.tree.node(a) is Const(v) && is_number(v) {
                     let negated = negate(mut h, v)
                     let slot = self.constant(negated)
-                    return self.made(at, slot)
+                    return self.fresh(at, slot)
                 }
-                let x = self.value(mut h, a, at.v, env)
+                let x = self.gen(mut h, a, at, env)
                 let to = self.slot()
-                self.emit(Negate { to, a: x })
-                self.made(at, to)
+                self.emit(Negate { to, a: x.v, is_exact: !self.is_computed(a) })
+                self.fresh(x, to)
             }
             List(a) => {
-                let list = self.collect(mut h, a, at.v, env)
+                let list = self.collect(mut h, a, at, env)
                 self.made(at, list)
             }
             Record { first, count } => self.record(mut h, first, count, at, env)
@@ -515,13 +510,13 @@ impl Compiler {
         self.constant(NULL)
     }
 
-    fn collect(mut self, mut h: Heap, a: u32, v: u32, env: u32) -> u32
+    fn collect(mut self, mut h: Heap, a: u32, at: Cur, env: u32) -> u32
         needs Alloc
     {
         let list = self.slot()
         let before = self.tally
         self.emit(NewList(list))
-        self.each_part(mut h, a, Cur { v, p: NOWHERE }, env, Some(list))
+        self.each_part(mut h, a, at, env, Some(list))
         let to = self.slot()
         self.emit(Take { to, from: list })
         self.popped(before)
@@ -531,15 +526,15 @@ impl Compiler {
     fn each(mut self, source: Cur, quiet: bool) -> Cur
         needs Alloc
     {
+        if source.p != NOWHERE { self.emit(GuardEach { path: source.p, of: source.v }) }
         let outer = self.handler
         if quiet { self.handler = self.go_back() }
-        if source.p != NOWHERE { self.emit(GuardEach { path: source.p, of: source.v }) }
         let at = self.slot()
         self.emit(Each { of: source.v, at })
         self.handler = outer
         let to = self.like(source)
         self.emit(Next { to: to.v, of: source.v, at })
-        if source.p != NOWHERE { self.emit(StepAt { to: to.p, path: source.p, of: source.v, at }) }
+        if source.p != NOWHERE { self.emit(StepAt { to: to.p, path: source.p, of: source.v, at, v: to.v }) }
         to
     }
 
@@ -615,6 +610,7 @@ impl Compiler {
             } else {
                 self.value(mut h, x, at.v, env)
             }
+            if i + 1 < count && !(self.program.tree.node(key) is Const(_) | Text { .. }) { self.emit(KeyText(k)) }
             slots.push(k)
             slots.push(v)
         }
@@ -633,11 +629,11 @@ impl Compiler {
         self.emit(Move { to: state, from: first.v })
         let done = self.label()
         self.emit(Fork(done))
-        let x = self.value(mut h, source, at.v, env)
-        let inner = self.destructured(mut h, pattern, x, at, env)
+        let x = self.gen(mut h, source, self.made(first, at.v), env)
+        let (inner, seen) = self.destructured(mut h, pattern, x, at.v, env)
         let taken = self.slot()
         self.emit(Take { to: taken, from: state })
-        let t = self.made(first, taken)
+        let t = self.made(seen, taken)
         let r = self.gen(mut h, update, t, inner)
         self.emit(Move { to: state, from: r.v })
         self.emit(Backtrack)
@@ -653,33 +649,35 @@ impl Compiler {
         let first = self.gen(mut h, init, at, env)
         let state = self.slot()
         self.emit(Move { to: state, from: first.v })
-        let x = self.value(mut h, source, at.v, env)
-        let inner = self.destructured(mut h, pattern, x, at, env)
+        let x = self.gen(mut h, source, self.made(first, at.v), env)
+        let (inner, seen) = self.destructured(mut h, pattern, x, at.v, env)
         let taken = self.slot()
         self.emit(Take { to: taken, from: state })
-        let t = self.made(first, taken)
+        let t = self.made(seen, taken)
         let r = self.gen(mut h, update, t, inner)
         self.emit(Move { to: state, from: r.v })
         if extract == NONE { r } else { self.gen(mut h, extract, r, inner) }
     }
 
-    fn destructured(mut self, mut h: Heap, pattern: u32, x: u32, at: Cur, env: u32) -> u32
+    fn destructured(mut self, mut h: Heap, pattern: u32, x: Cur, v: u32, env: u32) -> (u32, Cur)
         needs Alloc
     {
         let (first, count) = (self.program.tree.part(pattern, 0), self.program.tree.part(pattern, 1))
-        if count == 1 { return self.unpack(mut h, self.program.tree.part(first, 0), x, at.v, env) }
+        if count == 1 { return self.unpack(mut h, self.program.tree.part(first, 0), x, v, env) }
         let (outer, slots) = self.open(first, count, env)
         let end = self.label()
+        let out = self.like(x)
         for i in 0..count {
             let other = self.label()
             let mark = self.slot()
             if i + 1 < count { self.emit(Try { mark, handler: other }) }
-            self.unpack_into(mut h, self.program.tree.part(first, i), x, at.v, env, slots)
+            let seen = self.unpack_into(mut h, self.program.tree.part(first, i), x, v, env, slots)
+            if x.p != NOWHERE { self.emit(Move { to: out.p, from: seen.p }) }
             self.emit(Jump(end))
             self.place(other)
         }
         self.place(end)
-        outer
+        (outer, out)
     }
 
     fn ids_of(self, pattern: u32, mut ids: Vec<u32>)
@@ -719,15 +717,16 @@ impl Compiler {
         (outer, move slots)
     }
 
-    fn unpack_into(mut self, mut h: Heap, pattern: u32, x: u32, v: u32, env: u32, slots: [(u32, u32)])
+    fn unpack_into(mut self, mut h: Heap, pattern: u32, x: Cur, v: u32, env: u32, slots: [(u32, u32)]) -> Cur
         needs Alloc
     {
         let null = self.constant(NULL)
         for (_, slot) in slots { self.emit(Move { to: slot, from: null }) }
-        let inner = self.unpack(mut h, pattern, x, v, env)
+        let (inner, seen) = self.unpack(mut h, pattern, x, v, env)
         for (id, slot) in slots {
             if self.find_until(inner, id, env) is Some(from) { self.emit(Move { to: slot, from }) }
         }
+        seen
     }
 
     fn find_until(self, env: u32, key: u32, stop: u32) -> u32? {
@@ -740,44 +739,54 @@ impl Compiler {
         None
     }
 
-    fn unpack(mut self, mut h: Heap, pattern: u32, x: u32, v: u32, env: u32) -> u32
+    fn picked(mut self, x: u32, seen: Cur, key: u32) -> Cur
         needs Alloc
     {
+        let to = self.like(seen)
+        if seen.p != NOWHERE { self.emit(Step { to: to.p, path: self.made(seen, x).p, of: x, key }) }
+        self.emit(Index { to: to.v, of: x, key })
+        if seen.p != NOWHERE { self.emit(Reach { path: to.p, v: to.v }) }
+        to
+    }
+
+    fn unpack(mut self, mut h: Heap, pattern: u32, x: Cur, v: u32, env: u32) -> (u32, Cur)
+        needs Alloc
+    {
+        var seen = x
+        var inner = env
         match self.program.tree.patterns[pattern as usize] {
-            Bind(_) => self.bind(env, self.program.pattern_ids[pattern as usize], Slot { unit: self.unit, slot: x })
+            Bind(_) => {
+                inner = self.bind(env, self.program.pattern_ids[pattern as usize], Slot { unit: self.unit, slot: x.v })
+            }
             Items { first, count } => {
-                var inner = env
                 for k in 0..count {
                     let i = count - 1 - k
                     let key = self.constant((i as f64).to_bits())
-                    let to = self.slot()
-                    self.emit(Index { to, of: x, key })
-                    inner = self.unpack(mut h, self.program.tree.part(first, i), to, v, inner)
+                    let to = self.picked(x.v, seen, key)
+                    (inner, seen) = self.unpack(mut h, self.program.tree.part(first, i), to, v, inner)
                 }
-                inner
             }
             Fields { first, count } => {
-                var inner = env
                 for i in first..first + count {
                     let f = self.program.tree.fields[i as usize]
                     let key = self.value(mut h, f.key, v, inner)
-                    let to = self.slot()
-                    self.emit(Index { to, of: x, key })
-                    if f.bind != NONE { inner = self.bind(inner, self.program.field_ids[i as usize], Slot { unit: self.unit, slot: to }) }
-                    if f.pattern != NONE { inner = self.unpack(mut h, f.pattern, to, v, inner) }
+                    seen = self.picked(x.v, seen, key)
+                    if f.bind != NONE { inner = self.bind(inner, self.program.field_ids[i as usize], Slot { unit: self.unit, slot: seen.v }) }
+                    if f.pattern != NONE { (inner, seen) = self.unpack(mut h, f.pattern, seen, v, inner) }
                 }
-                inner
             }
         }
+        (inner, seen)
     }
 
     fn bound(mut self, mut h: Heap, source: u32, first: u32, count: u32, body: u32, at: Cur, env: u32) -> Cur
         needs Alloc
     {
-        let x = self.value(mut h, source, at.v, env)
+        let from = self.value(mut h, source, at.v, env)
+        let x = self.made(at, from)
         if count == 1 {
-            let inner = self.unpack(mut h, self.program.tree.part(first, 0), x, at.v, env)
-            return self.gen(mut h, body, at, inner)
+            let (inner, seen) = self.unpack(mut h, self.program.tree.part(first, 0), x, at.v, env)
+            return self.gen(mut h, body, self.made(seen, at.v), inner)
         }
         let (inner, slots) = self.open(first, count, env)
         let end = self.label()
@@ -786,8 +795,8 @@ impl Compiler {
             let other = self.label()
             let mark = self.slot()
             if i + 1 < count { self.emit(Try { mark, handler: other }) }
-            self.unpack_into(mut h, self.program.tree.part(first, i), x, at.v, env, slots)
-            let r = self.gen(mut h, body, at, inner)
+            let seen = self.unpack_into(mut h, self.program.tree.part(first, i), x, at.v, env, slots)
+            let r = self.gen(mut h, body, self.made(seen, at.v), inner)
             if i + 1 < count { self.emit(TryEnd(mark)) }
             self.copy(out, r)
             self.emit(Jump(end))
@@ -800,6 +809,7 @@ impl Compiler {
     fn logic(mut self, mut h: Heap, node: u32, at: Cur, env: u32, no: u32, end: u32) -> Cur
         needs Alloc
     {
+        if at.p != NOWHERE { return self.tracked_logic(mut h, node, at, env) }
         let to = self.slot()
         match self.program.tree.node(node) {
             And { a, b } => {
@@ -824,6 +834,29 @@ impl Compiler {
         }
         self.place(end)
         self.made(at, to)
+    }
+
+    fn tracked_logic(mut self, mut h: Heap, node: u32, at: Cur, env: u32) -> Cur
+        needs Alloc
+    {
+        let (a, b, is_and) = match self.program.tree.node(node) {
+            And { a, b } => (a, b, true)
+            Or { a, b } => (a, b, false)
+            _ => return at
+        }
+        let (short, end) = (self.label(), self.label())
+        let out = self.like(at)
+        let x = self.gen(mut h, a, at, env)
+        self.emit(if is_and { Falsy { a: x.v, to: short } } else { Truthy { a: x.v, to: short } })
+        let y = self.gen(mut h, b, self.made(x, at.v), env)
+        self.emit(Bool { to: out.v, a: y.v })
+        self.emit(Move { to: out.p, from: y.base })
+        self.emit(Jump(end))
+        self.place(short)
+        self.emit(Bool { to: out.v, a: x.v })
+        self.emit(Move { to: out.p, from: x.base })
+        self.place(end)
+        out
     }
 
     fn cond(mut self, mut h: Heap, node: u32, v: u32, env: u32, no: u32)
@@ -929,27 +962,29 @@ impl Compiler {
             Arithmetic(op) => Combine { op, x: self.value(mut h, b, at.v, env) }
             Default => Default(self.value(mut h, b, at.v, env))
         }
-        let v = self.updated(mut h, a, at.v, env, leaf)
+        let v = self.updated(mut h, a, at, env, leaf)
         self.made(at, v)
     }
 
-    fn updated(mut self, mut h: Heap, paths: u32, v: u32, env: u32, leaf: Leaf) -> u32
+    fn updated(mut self, mut h: Heap, paths: u32, top: Cur, env: u32, leaf: Leaf) -> u32
         needs Alloc
     {
+        let v = top.v
         let start = self.save()
         var strides: Vec<Stride> = []
-        if self.strides(mut h, paths, v, env, true, mut strides) {
+        if top.p == NOWHERE && self.strides(mut h, paths, v, env, true, mut strides) {
             let of = self.slot()
             self.emit(Move { to: of, from: v })
             if self.walk(mut h, of, strides, leaf) { return of }
         }
         self.restore(start)
-        self.updated_paths(mut h, paths, v, env, leaf)
+        self.updated_paths(mut h, paths, top, env, leaf)
     }
 
-    fn updated_paths(mut self, mut h: Heap, paths: u32, v: u32, env: u32, leaf: Leaf) -> u32
+    fn updated_paths(mut self, mut h: Heap, paths: u32, top: Cur, env: u32, leaf: Leaf) -> u32
         needs Alloc
     {
+        let v = top.v
         let before = self.tally
         let of = self.slot()
         self.emit(Move { to: of, from: v })
@@ -957,8 +992,9 @@ impl Compiler {
         self.emit(NewList(dropped))
         let done = self.label()
         self.emit(Fork(done))
-        let root = self.constant(NULL)
-        let at = self.gen(mut h, paths, Cur { v, p: root }, env)
+        let root = self.slot()
+        self.emit(Root { to: root, v })
+        let at = self.gen(mut h, paths, cur(v, root), env)
         let path = self.slot()
         self.emit(Path { to: path, path: at.p, v: at.v })
         if leaf is Put(x) {
@@ -979,6 +1015,14 @@ impl Compiler {
         }
         self.emit(Backtrack)
         self.place(done)
+        if top.p != NOWHERE && !(leaf is Put(_)) {
+            let pair = self.slot()
+            self.emit(NewList(pair))
+            self.emit(Push { list: pair, x: of })
+            self.emit(Push { list: pair, x: dropped })
+            let (to, first) = (self.slot(), self.constant(0))
+            self.emit(Step { to, path: top.base, of: pair, key: first })
+        }
         self.emit(DropPaths { of, paths: dropped })
         let to = self.slot()
         self.emit(Take { to, from: of })
@@ -1070,6 +1114,21 @@ impl Compiler {
         }
     }
 
+    fn is_computed(self, node: u32) -> bool {
+        match self.program.tree.node(node) {
+            Binary { .. } => true
+            Negate(a) => self.is_computed(a)
+            Pipe { b, .. } => self.is_computed(b)
+            As { body, .. } | Def { body, .. } => self.is_computed(body)
+            Call { .. } => match self.program.links[node as usize] {
+                Native(f) => !(f is ToNumber | Item | Length)
+                Special(s) => s is InputLine
+                _ => false
+            }
+            _ => false
+        }
+    }
+
     fn is_plain(self, node: u32) -> bool {
         match self.program.tree.node(node) {
             Const(_) | Var(_) | Identity => true
@@ -1136,8 +1195,9 @@ impl Compiler {
                 self.nothing(at)
             }
             PathOf => {
-                let root = self.constant(NULL)
-                let r = self.gen(mut h, self.program.tree.part(first, 0), Cur { v: at.v, p: root }, env)
+                let root = self.slot()
+                self.emit(Root { to: root, v: at.v })
+                let r = self.gen(mut h, self.program.tree.part(first, 0), cur(at.v, root), env)
                 let to = self.slot()
                 self.emit(Path { to, path: r.p, v: r.v })
                 self.made(at, to)
@@ -1190,7 +1250,7 @@ impl Compiler {
                 let mark = self.slot()
                 self.emit(Mark(mark))
                 self.emit(Fork(none))
-                self.value(mut h, self.program.tree.part(first, 0), at.v, env)
+                self.gen(mut h, self.program.tree.part(first, 0), at, env)
                 self.emit(Cut(mark))
                 let to = self.slot()
                 let (yes, no) = (self.constant(TRUE), self.constant(FALSE))
@@ -1205,7 +1265,7 @@ impl Compiler {
             Descend => self.descend(at)
             Modify => {
                 let node = self.program.tree.part(first, 1)
-                let v = self.updated(mut h, self.program.tree.part(first, 0), at.v, env, Apply { node, env })
+                let v = self.updated(mut h, self.program.tree.part(first, 0), at, env, Apply { node, env })
                 self.made(at, v)
             }
             Select => {
@@ -1217,7 +1277,7 @@ impl Compiler {
                 let keys = self.value(mut h, self.program.tree.part(first, 0), at.v, env)
                 let to = self.like(at)
                 self.emit(Call2 { to: to.v, f: GetPath, a: at.v, b: keys })
-                if at.p != NOWHERE { self.emit(Follow { to: to.p, path: at.p, of: at.v, keys }) }
+                if at.p != NOWHERE { self.emit(Follow { to: to.p, path: at.p, of: at.v, keys, v: to.v }) }
                 to
             }
             SortBy | GroupBy | UniqueBy | MinBy | MaxBy => {
@@ -1234,12 +1294,12 @@ impl Compiler {
                 self.emit(Call3 { to, f, a: at.v, b: keys, c: raw })
                 self.made(at, to)
             }
-            Halt | HaltWith | Input | Debug | DebugWith | Stderr | InputName | InputLine | Origin | ProgramOrigin | SearchList | ModuleMeta => {
+            Halt | HaltWith | Input | Debug | Stderr | InputName | InputLine | Origin | ProgramOrigin | SearchList | ModuleMeta => {
                 let none = self.constant(NULL)
-                let b = if s is HaltWith | DebugWith { self.value(mut h, self.program.tree.part(first, 0), at.v, env) } else { none }
+                let b = if s is HaltWith { self.value(mut h, self.program.tree.part(first, 0), at.v, env) } else { none }
                 let to = self.slot()
                 self.emit(Host { to, f: s, a: at.v, b })
-                if s is Debug | DebugWith | Stderr { at } else { self.fresh(at, to) }
+                if s is Debug | Stderr { at } else { self.fresh(at, to) }
             }
             Until | While | Recurse => self.nothing(at)
         }
@@ -1253,13 +1313,13 @@ impl Compiler {
         self.emit(NewList(list))
         let done = self.label()
         self.emit(Fork(done))
-        let x = self.each(Cur { v, p: NOWHERE }, false)
+        let x = self.each(cur(v, NOWHERE), false)
         let start = self.save()
         var key = self.value(mut h, f, x.v, env)
         let is_raw = self.is_sure(start.tally)
         if !is_raw {
             self.restore(start)
-            key = self.collect(mut h, f, x.v, env)
+            key = self.collect(mut h, f, x, env)
         }
         self.emit(Push { list, x: key })
         self.emit(Backtrack)
@@ -1409,5 +1469,7 @@ impl Compiler {
         self.jobs.len as u32 - 1
     }
 }
+
+fn cur(v: u32, p: u32) -> Cur { Cur { v, p, base: p } }
 
 fn is_test(op: Op) -> bool { op is Equal | Unequal | Less | Greater | AtMost | AtLeast }

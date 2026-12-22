@@ -417,9 +417,13 @@ pub fn push_repaired(t: [u8], from: usize, mut out: Vec<u8>) -> usize
         out.extend(REPLACEMENT)
         return from + 1
     }
+    if from + n > t.len {
+        out.extend(REPLACEMENT)
+        return t.len
+    }
     var code = if n == 1 { t[from] as u32 } else { (t[from] & (0x7f >> n as u32)) as u32 }
     for k in 1..n {
-        if from + k >= t.len || t[from + k] & 0xc0 != 0x80 {
+        if t[from + k] & 0xc0 != 0x80 {
             out.extend(REPLACEMENT)
             return from + k
         }

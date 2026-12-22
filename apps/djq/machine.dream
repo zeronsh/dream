@@ -203,11 +203,11 @@ impl Machine {
         needs Alloc
         fails Raised
     {
-        if path == ABSENT {
+        if !is_identical(h.item(path, 2), of) {
             let message: String = "Invalid path expression near attempt to access element {shortened(h, key)} of {shortened(h, of)}"
             fail wrong(mut h, message)
         }
-        shared(h.array_of([path, key]))
+        shared(h.array_of([path, key, ABSENT]))
     }
 
     fn path_list(self, mut h: Heap, path: u64) -> u64
@@ -215,9 +215,11 @@ impl Machine {
     {
         var keys: Vec<u64> = []
         var at = path
-        while at != NULL {
+        loop {
+            let above = h.item(at, 0)
+            if above == NULL { break }
             keys.push(h.item(at, 1))
-            at = h.item(at, 0)
+            at = above
         }
         keys.reverse()
         h.array_of(keys)
@@ -282,8 +284,19 @@ impl Machine {
         }
     }
 
+    fn guard(self, mut h: Heap, path: u64, v: u64)
+        needs Alloc
+        fails Raised
+    {
+        if !is_identical(h.item(path, 2), v) {
+            let message: String = "Invalid path expression near attempt to iterate through {shortened(h, v)}"
+            fail wrong(mut h, message)
+        }
+    }
+
     fn descended(mut self, mut h: Heap, pc: usize, state: u32) -> (u64, u64)
         needs Alloc
+        fails Raised
     {
         loop {
             var list = self.get(state)
@@ -295,9 +308,10 @@ impl Machine {
                 return (v, path)
             }
             let k = i as usize
+            if path != ABSENT { self.guard(mut h, path, v)? }
             let child = part(mut h, v, k)
             let key = if path == ABSENT { NULL } else { if is_array(v) { count(k) } else { h.key(v, k) } }
-            let below = if path == ABSENT { ABSENT } else { shared(h.array_of([path, key])) }
+            let below = if path == ABSENT { ABSENT } else { shared(h.array_of([path, key, child])) }
             if k + 1 == h.len(v) { h.drop_last(list, 3) } else { h.set_item(list, n - 2, i + 1) }
             list = h.push(list, child)
             list = h.push(list, FRESH)
@@ -404,40 +418,44 @@ impl Machine {
                     if i + 1 < n { self.fork(pc, Plain) }
                     self.set(to, part(mut h, v, i))
                 }
-                GuardEach { path, of } => {
-                    if self.get(path) == ABSENT {
-                        let message: String = "Invalid path expression near attempt to iterate through {shortened(h, self.get(of))}"
-                        fail wrong(mut h, message)
-                    }
-                }
+                GuardEach { path, of } => self.guard(mut h, self.get(path), self.get(of))?
                 Step { to, path, of, key } => self.set(to, self.step(mut h, self.get(path), self.get(of), shared(self.get(key)))?)
-                StepAt { to, path, of, at } => {
+                StepAt { to, path, of, at, v: x } => {
                     let v = self.get(of)
                     let i = self.get(at) as usize - 1
                     let key = if is_array(v) { count(i) } else { h.key(v, i) }
-                    self.set(to, self.step(mut h, self.get(path), v, key)?)
+                    self.set(to, shared(h.array_of([self.get(path), key, shared(self.get(x))])))
                 }
                 StepSlice { to, path, of, from, until } => {
                     let key = shared(slice_key(mut h, self.get(from), self.get(until)))
                     self.set(to, self.step(mut h, self.get(path), self.get(of), key)?)
                 }
-                Fresh { to, path, cur, v } => {
-                    let same = is_identical(self.get(cur), self.get(v)) && !is_number(self.get(v))
-                    self.set(to, if same { self.get(path) } else { ABSENT })
+                Reach { path, v } => {
+                    let cell = self.get(path)
+                    h.set_item(cell, 2, shared(self.get(v)))
                 }
-                Same { to, path, cur, v } => self.set(to, if is_identical(self.get(cur), self.get(v)) { self.get(path) } else { ABSENT })
+                Root { to, v } => self.set(to, shared(h.array_of([NULL, NULL, shared(self.get(v))])))
+                Fresh { to, path, v } => {
+                    let from = self.get(path)
+                    if is_number(self.get(v)) {
+                        self.set(to, shared(h.array_of([h.item(from, 0), h.item(from, 1), ABSENT])))
+                    } else {
+                        self.set(to, from)
+                    }
+                }
                 Path { to, path, v } => {
-                    if self.get(path) == ABSENT {
+                    if !is_identical(h.item(self.get(path), 2), self.get(v)) {
                         let message: String = "Invalid path expression with result {shortened(h, self.get(v))}"
                         fail wrong(mut h, message)
                     }
                     self.set(to, self.path_list(mut h, self.get(path)))
                 }
-                Follow { to, path, of, keys } => {
+                Follow { to, path, of, keys, v } => {
                     var at = self.get(path)
-                    if at != ABSENT {
+                    if is_identical(h.item(at, 2), self.get(of)) {
                         let list = self.get(keys)
-                        for i in 0..h.len(list) { at = self.step(mut h, at, NULL, h.item(list, i))? }
+                        for i in 0..h.len(list) { at = shared(h.array_of([at, h.item(list, i), ABSENT])) }
+                        at = shared(h.array_of([h.item(at, 0), h.item(at, 1), shared(self.get(v))]))
                     }
                     self.set(to, at)
                 }
@@ -453,13 +471,13 @@ impl Machine {
                         continue
                     }
                 }
-                Negate { to, a } => {
+                Negate { to, a, is_exact } => {
                     let v = self.get(a)
                     if !is_number(v) {
                         let message: String = "{shown(h, v)} cannot be negated"
                         fail wrong(mut h, message)
                     }
-                    self.set(to, negate(mut h, v))
+                    self.set(to, if is_exact || h.to_f64(v) != 0.0 { negate(mut h, v) } else { number(-h.to_f64(v)) })
                 }
                 Bool { to, a } => self.set(to, boolean(truthy(self.get(a))))
                 NewList(to) => self.set(to, h.new_array(0))
@@ -489,6 +507,12 @@ impl Machine {
                         out = h.set(out, key, v)
                     }
                     self.set(to, out)
+                }
+                KeyText(k) => {
+                    if !is_text(self.get(k)) {
+                        let message: String = "Cannot use {shown(h, self.get(k))} as object key"
+                        fail wrong(mut h, message)
+                    }
                 }
                 Text { to, first, count, format } => self.set(to, self.text(mut h, first, count, format)?)
                 Format { to, a, format } => self.set(to, self.formatted(mut h, self.get(a), format)?)
@@ -530,7 +554,9 @@ impl Machine {
                                 fail wrong(mut h, message)
                             }
                             host.halt_text(h, v)
-                            return Halted(h.to_f64(x) as i32)
+                            
+                            let status = h.to_f64(x)
+                            return Halted(if status > -2147483649.0 && status < 2147483648.0 { status as i32 } else { 0 })
                         }
                         Input => self.set(to, host.next_value(mut h)?)
                         _ => self.set(to, host.serve(mut h, f, v, x)?)
@@ -569,7 +595,7 @@ impl Machine {
                     self.set(state, h.array_of([shared(self.give(of)), FRESH, from]))
                 }
                 DescendNext { to, path, state } => {
-                    let (v, p) = self.descended(mut h, pc, state)
+                    let (v, p) = self.descended(mut h, pc, state)?
                     self.set(to, v)
                     if path != NOWHERE { self.set(path, p) }
                 }
