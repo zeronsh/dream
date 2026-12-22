@@ -135,6 +135,16 @@ pub fn aborted() -> isize {
 }
 
 @inline
+pub fn endless_link() -> isize {
+    if on_macos() { -62 } else { -40 }
+}
+
+@inline
+pub fn too_long() -> isize {
+    if on_macos() { -63 } else { -36 }
+}
+
+@inline
 pub fn guard_bytes() -> usize {
     if on_arm() { 65536 } else { 4096 }
 }
@@ -488,27 +498,118 @@ pub fn describe_entry(folder: usize, name: usize, into: usize) -> isize {
 
 @inline
 pub fn open_inside(folder: usize, name: usize, x64: usize, arm: usize) -> isize {
-    linux(257, folder, name, if on_arm() { arm } else { x64 }, 0, 0, 0)
+    if on_macos() {
+        let only_folders = (x64 & 0o200000) << 4
+        let no_links_or_waits = (x64 & 0o404000) >> 9
+        let flags = 0x100_0000 | only_folders | no_links_or_waits
+        short(c_call("openat", seen_from(folder), name, flags, 0, 0, 0))
+    } else {
+        linux(257, folder, name, if on_arm() { arm } else { x64 }, 0, 0, 0)
+    }
+}
+
+fn seen_from(folder: usize) -> usize {
+    if folder == HERE { HERE_ON_MACOS } else { folder }
 }
 
 @inline
 pub fn read_folder(fd: usize, into: usize, len: usize) -> isize {
-    linux(217, fd, into, len, 0, 0, 0)
+    if on_macos() {
+        list_as_linux_does(fd, into, len)
+    } else {
+        linux(217, fd, into, len, 0, 0, 0)
+    }
+}
+
+fn list_as_linux_does(fd: usize, into: usize, len: usize) -> isize {
+    const NAME_KIND_AND_NUMBER: u64 = 0x8200_0009
+    const LEAVE_NOTHING_OUT: usize = 8
+    let wanted = [5 | NAME_KIND_AND_NUMBER << 32, 0u64, 0]
+    let at = slice_ptr(wanted).address()
+    let entries = short(c_call("getattrlistbulk", fd, at, into, len, LEAVE_NOTHING_OUT, 0))
+    if entries <= 0 { return entries }
+    var entry = into
+    for _ in 0..entries as usize {
+        let size = int_to_ptr<u32>(entry).load() as usize
+        let name = entry + 24 + int_to_ptr<u32>(entry + 24).load() as usize
+        let bytes = int_to_ptr<u32>(entry + 28).load() as usize
+        let kind = match int_to_ptr<u32>(entry + 32).load() {
+            1 => 8u8
+            2 => 4
+            3 => 6
+            4 => 2
+            5 => 10
+            6 => 12
+            7 => 1
+            _ => 0
+        }
+        let low = int_to_ptr<u32>(entry + 36).load() as u64
+        let high = int_to_ptr<u32>(entry + 40).load() as u64
+        int_to_ptr<u64>(entry).store(low | high << 32)
+        int_to_ptr<u16>(entry + 16).store(size as u16)
+        int_to_ptr<u8>(entry + 18).store(kind)
+        for i in 0..bytes {
+            int_to_ptr<u8>(entry + 19 + i).store(int_to_ptr<u8>(name + i).load())
+        }
+        entry += size
+    }
+    (entry - into) as isize
 }
 
 @inline
 pub fn describe_fully(folder: usize, name: usize, flags: usize, into: usize) -> isize {
-    linux(332, folder, name, flags, 0xfff, into, 0)
+    if on_macos() {
+        describe_as_linux_does(folder, name, flags, into)
+    } else {
+        linux(332, folder, name, flags, 0xfff, into, 0)
+    }
+}
+
+fn describe_as_linux_does(folder: usize, name: usize, flags: usize, into: usize) -> isize {
+    const THE_LINK_ITSELF: usize = 0x100
+    const THE_FOLDER_ITSELF: usize = 0x1000
+    var stat = [0u64; 18]
+    let at = addr_of_mut(mut stat)
+    let result = if flags & THE_FOLDER_ITSELF != 0 && int_to_ptr<u8>(name).load() == 0 {
+        describe_file(folder, at.address())
+    } else {
+        let link = if flags & THE_LINK_ITSELF != 0 { 0x20usize } else { 0 }
+        short(c_call("fstatat", seen_from(folder), name, at.address(), link, 0, 0))
+    }
+    if result < 0 { return result }
+    let s = at.load()
+    let words = int_to_ptr<u64>(into)
+    words.add(2).store(s[0] >> 48 | s[2] << 32)
+    words.add(3).store(s[2] >> 32 | (s[0] >> 32 & 0xffff) << 32)
+    words.add(4).store(s[1])
+    words.add(5).store(s[12])
+    words.add(6).store(s[13])
+    for (to, from) in [(8usize, 4usize), (10, 10), (12, 8), (14, 6)] {
+        words.add(to).store(s[from])
+        words.add(to + 1).store(s[from + 1])
+    }
+    let device = s[0] & 0xffff_ffff
+    words.add(17).store(device >> 8 & 0xfff | (device & 0xff | device >> 20 << 8) << 32)
+    0
 }
 
 @inline
 pub fn exists_inside(folder: usize, name: usize) -> bool {
-    linux(269, folder, name, 0, 0, 0, 0) == 0
+    may_inside(folder, name, 0)
+}
+
+@inline
+fn may_inside(folder: usize, name: usize, what: usize) -> bool {
+    if on_macos() {
+        short(c_call("faccessat", seen_from(folder), name, what, 0, 0, 0)) == 0
+    } else {
+        linux(269, folder, name, what, 0, 0, 0) == 0
+    }
 }
 
 @inline
 pub fn may_run_inside(folder: usize, name: usize) -> bool {
-    linux(269, folder, name, 1, 0, 0, 0) == 0
+    may_inside(folder, name, 1)
 }
 
 @inline
@@ -556,7 +657,35 @@ pub fn wait_for_input(fd: usize, millis: usize) -> isize {
 
 @inline
 pub fn target_of_link(path: usize, into: usize, len: usize) -> isize {
-    linux(267, HERE, path, into, len, 0, 0)
+    if on_macos() {
+        long(c_call("readlink", path, into, len, 0, 0, 0))
+    } else {
+        linux(267, HERE, path, into, len, 0, 0)
+    }
+}
+
+pub fn place_of_folder(fd: usize, into: usize, len: usize) -> isize {
+    if on_macos() {
+        const LONGEST: usize = 1024
+        const PLACE: usize = 50
+        if len < LONGEST { return too_long() }
+        let result = short(c_call("fcntl", fd, PLACE, into, 0, 0, 0))
+        return if result < 0 { result } else { c_call("strlen", into, 0, 0, 0, 0, 0) }
+    }
+    var link = [0u8; 48]
+    let name = b"/proc/self/fd/"
+    link[..name.len].copy_from(name)
+    var (n, digits) = (fd, 1usize)
+    while n >= 10 {
+        n /= 10
+        digits += 1
+    }
+    n = fd
+    for i in 0..digits {
+        link[name.len + digits - 1 - i] = b'0' + (n % 10) as u8
+        n /= 10
+    }
+    target_of_link(slice_ptr(link).address(), into, len)
 }
 
 pub fn real_path(path: usize, into: usize, len: usize) -> isize {
@@ -568,27 +697,20 @@ pub fn real_path(path: usize, into: usize, len: usize) -> isize {
     }
     let fd = linux(257, HERE, path, 0o12000000, 0, 0, 0)
     if fd < 0 { return fd }
-    var link = [0u8; 48]
-    let name = b"/proc/self/fd/"
-    link[..name.len].copy_from(name)
-    var (n, digits) = (fd as usize, 1usize)
-    while n >= 10 {
-        n /= 10
-        digits += 1
-    }
-    n = fd as usize
-    for i in 0..digits {
-        link[name.len + digits - 1 - i] = b'0' + (n % 10) as u8
-        n /= 10
-    }
-    let size = target_of_link(slice_ptr(link).address(), into, len)
+    let size = place_of_folder(fd as usize, into, len)
     close(fd as usize)
     size
 }
 
 pub fn most_open_files() -> usize {
     var limits = [0u64; 2]
-    if linux(302, 0, 7, 0, slice_ptr(limits).address(), 0, 0) < 0 { return 256 }
+    let at = slice_ptr(limits).address()
+    let result = if on_macos() {
+        short(c_call("getrlimit", 8, at, 0, 0, 0, 0))
+    } else {
+        linux(302, 0, 7, 0, at, 0, 0)
+    }
+    if result < 0 { return 256 }
     let soft = int_to_ptr<u64>(slice_ptr(limits).address()).load()
     min(soft, 1 << 20) as usize
 }

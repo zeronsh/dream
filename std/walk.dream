@@ -22,7 +22,6 @@ const ALONE: usize = 48
 const SPINS: usize = 400
 const EVERYONE: usize = 1 << 20
 const NO_FOLDER: isize = -1
-const LINK_LOOP: i32 = 40
 const OPEN_AT_ONCE: usize = 4096
 
 @derive(Eq, Debug)
@@ -466,7 +465,7 @@ fn open_far(path: [u8], follow: bool) -> isize {
             while end > from && path[end] != b'/' { end -= 1 }
             if end == from {
                 if folder >= 0 { sys.close(folder as usize) }
-                return -36
+                return sys.too_long()
             }
         }
         place[..end - from].copy_from(path[from..end])
@@ -1102,7 +1101,7 @@ impl Worker {
             let inode = int_to_ptr<u64>(at).load()
             at +%= size
             var len = size -% 27
-            if size < 32 { len = 0 }
+            if size < 32 || on_macos() { len = 0 }
             while name_at.add(len).load() != 0 { len +%= 1 }
             if name_at.load() == b'.' && (len == 1 || len == 2 && name_at.add(1).load() == b'.') {
                 continue
@@ -1121,7 +1120,7 @@ impl Worker {
                         kind = stat.kind
                         linked = true
                     }
-                    Err(code) => endless = code == LINK_LOOP
+                    Err(code) => endless = code == -sys.endless_link() as i32
                 }
             }
             self.set_length(prefix)
@@ -1150,7 +1149,13 @@ impl Worker {
             let depth = node.peek().depth + 1
             if endless || linked && folder && loops(node, target) {
                 let folder = node.peek().id
-                failed(mut state, Failure { path, depth, action: Looping, code: LINK_LOOP, folder })
+                failed(mut state, Failure {
+                    path,
+                    depth,
+                    action: Looping,
+                    code: -sys.endless_link() as i32,
+                    folder
+                })
                 continue
             }
             if walk.max_size != u64.MAX && kind is File {
@@ -1262,11 +1267,8 @@ fn name_start(root: [u8]) -> usize {
 fn place_of(fd: isize) -> Vec<u8>
     needs Alloc
 {
-    var link = [0u8; 64]
-    let text = "/proc/self/fd/{fd}"
-    link[..text.len].copy_from(text.bytes())
     var into: Vec<u8> = [0; LONGEST_PLACE]
-    let n = sys.target_of_link(slice_ptr(link).address(), slice_ptr(into).address(), LONGEST_PLACE)
+    let n = sys.place_of_folder(fd as usize, slice_ptr(into).address(), LONGEST_PLACE)
     into.truncate(if n < 0 { 0 } else { n as usize })
     into
 }
@@ -1278,7 +1280,7 @@ fn code_of(e: IoError) -> i32 {
         NotADirectory => 20
         IsADirectory => 21
         TooManyOpen => 24
-        BadPath => 36
+        BadPath => -sys.too_long() as i32
         Other(code) => code
         _ => 5
     }
@@ -1432,7 +1434,7 @@ impl Walk {
             after: [0; 8]
         })
         defer unmap_memory(s.address(), bytes)
-        if self.sorted || on_macos() || !Fs.on_disk() {
+        if self.sorted || !Fs.on_disk() {
             self.in_order<S>(s, mut state_at.place(), failed, visit)
             return atomic_load(addr_of(s.place().stopped)) == 0
         }
@@ -1498,7 +1500,7 @@ impl Walk {
             let path = text.bytes()
             roots.push(Root { top: 0, wide: [], start: 0, device: 0, outside_paths: false })
             if path.len == 0 || path.len >= LONGEST_PLACE || path.contains(0) {
-                let code = if path.len == 0 { 2 } else { 36 }
+                let code = if path.len == 0 { 2 } else { -sys.too_long() as i32 }
                 failed(mut state, Failure { path, depth: 0, action: Opening, code })
                 continue
             }
@@ -1559,7 +1561,7 @@ impl Walk {
         var roots: Vec<Root> = []
         for i in 0..self.roots.len {
             let path = self.roots[self.roots.len - 1 - i].bytes()
-            roots.push(if disk && !on_macos() {
+            roots.push(if disk {
                 self.root(path)
             } else {
                 Root {
@@ -1593,7 +1595,7 @@ impl Walk {
             var kind = item.kind
             var linked = item.linked
             var stat = Stat {}
-            let known = disk && !on_macos()
+            let known = disk
             if known &&
                 (linked || kind is Unknown || self.follow && !(kind is File) || self.one_device)
             {
@@ -1606,7 +1608,7 @@ impl Walk {
                         kind = found.kind
                     }
                     Err(code) => {
-                        if depth == 0 || follow && code == LINK_LOOP {
+                        if depth == 0 || follow && code == -sys.endless_link() as i32 {
                             let action = if depth == 0 { Describing } else { Looping }
                             failed(mut state, Failure {
                                 path,
@@ -1658,7 +1660,7 @@ impl Walk {
                         path,
                         depth,
                         action: Looping,
-                        code: LINK_LOOP,
+                        code: -sys.endless_link() as i32,
                         folder
                     })
                     continue
@@ -1952,7 +1954,7 @@ test "links and loops" {
                 Walk { roots: [root], sorted, follow: true },
                 threads,
                 root,
-                "!a/b/up Looping 40 a/ a/b/ a/b/c/ a/b/c/f c/ c/f d/ d/f e@ g"
+                "!a/b/up Looping {-sys.endless_link()} a/ a/b/ a/b/c/ a/b/c/f c/ c/f d/ d/f e@ g"
             )
         }
     }
@@ -2022,9 +2024,10 @@ test "the order in which a folder lists its entries" {
     var all: Vec<(u64, String)> = []
     for part in states { for (order, name) in part { all.push((order, name.clone())) } }
     all.sort_by_key(|pair| pair.0)
-    let listed = OsProc {}.run(["ls", "-U", "{root}/a"], "")?.out
+    let listed = OsProc {}.run(["ls", "-f", "{root}/a"], "")?.out
+    let names = listed.lines().filter(|name| !name.starts_with('.')).collect()
     expect all.len == 2000 &&
-        all.iter().map(|pair| pair.1.as_str()).collect().join("\n") == listed.trim()
+        all.iter().map(|pair| pair.1.as_str()).collect().join("\n") == names.join("\n")
 }
 
 test "what is known of an entry" {
