@@ -28,33 +28,39 @@ pub struct Analysis {
 
 const MAIN: &str = "main.dream";
 
-fn modules_root(file: &Path) -> &Path {
-    let beside = file.parent().unwrap_or(Path::new(""));
-    beside.ancestors().find(|d| d.join(MAIN).is_file()).unwrap_or(beside)
+fn is_program(text: &str) -> bool {
+    text.lines().any(|l| l.strip_prefix("pub ").unwrap_or(l).starts_with("fn main("))
 }
 
-fn root_files(file: &Path, project: &Project) -> Vec<(PathBuf, String)> {
-    if project.std.is_some() {
-        let name = file.file_stem().unwrap_or_default().display();
-        return vec![(file.to_owned(), format!("std.{name}"))];
+pub fn program_around(file: &Path, text: &str) -> Option<PathBuf> {
+    if file.ends_with(MAIN) || is_program(text) {
+        return None;
     }
-    let main = project.modules_root.join(MAIN);
-    let inside = file.strip_prefix(&project.modules_root).unwrap_or(file).with_extension("");
-    let module = inside.iter().map(|part| part.to_string_lossy()).collect::<Vec<_>>().join(".");
-    let mut files = vec![];
-    if main != file && main.is_file() {
-        files.push((main, "main".to_owned()));
-    }
-    files.push((file.to_owned(), module));
-    files
+    file.parent()?.ancestors().map(|d| d.join(MAIN)).find(|m| m.is_file())
+}
+
+fn root_files(files: &[PathBuf], main: Option<PathBuf>, project: &Project) -> Vec<(PathBuf, String)> {
+    let module = |file: &Path| {
+        if project.std.is_some() {
+            return format!("std.{}", file.file_stem().unwrap_or_default().display());
+        }
+        let inside = file.strip_prefix(&project.modules_root).unwrap_or(file).with_extension("");
+        inside.iter().map(|part| part.to_string_lossy()).collect::<Vec<_>>().join(".")
+    };
+    let others = files.iter().filter(|f| Some(*f) != main.as_ref());
+    main.iter().chain(others).map(|f| (f.clone(), module(f))).collect()
 }
 
 impl Analysis {
-    pub fn of(file: &Path, texts: Texts) -> Result<Analysis, String> {
-        let project = Project::around(modules_root(file), file)?;
+    pub fn of(files: &[PathBuf], texts: Texts) -> Result<Analysis, String> {
+        let first_file = files.first().ok_or("nothing to look at")?;
+        let text = texts.get(first_file).cloned().or_else(|| std::fs::read_to_string(first_file).ok().map(Into::into)).unwrap_or_default();
+        let main = program_around(first_file, &text);
+        let root = main.as_ref().unwrap_or(first_file);
+        let project = Project::around(root.parent().unwrap_or(Path::new("")), root)?;
         let library = if project.std.is_some() { Library::default() } else { Library::std()? };
         let names = ManuallyDrop::new(library.names);
-        let files = root_files(file, &project);
+        let files = root_files(files, main, &project);
         let ledger = project.modules_root.join("dream.assume");
         let mut loader = Loader::new(&project.modules_root, project.std, library.loaded).with_texts(texts);
         let main = loader.loaded.asts.len();

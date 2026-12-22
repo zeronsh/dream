@@ -4,7 +4,7 @@ use crate::library::Library;
 use crate::modules::{Loaded, Loader, Stamp};
 use crate::timing::Timings;
 use crate::state::{Found, Loading, State};
-use crate::{EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, format, generate, highlight, process, query, rebuild, state};
+use crate::{EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, format, generate, highlight, lsp, process, query, rebuild, state};
 use dream_base::image::{self, Zone};
 use dream_base::{Diag, Hash128, SourceMap};
 use dream_prove::ledger::Ledger;
@@ -91,6 +91,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         Command::Api => api::run(o),
         Command::Query => query::run(o),
         Command::Highlight => highlight::run(o),
+        Command::Lsp => lsp::run(),
         _ => compile(o),
     }
 }

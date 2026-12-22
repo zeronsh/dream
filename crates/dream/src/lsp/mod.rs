@@ -1,0 +1,610 @@
+mod actions;
+mod text;
+mod wire;
+pub mod worker;
+
+use crate::analysis::program_around;
+use crate::cli::WORKER;
+use dream_base::json::Json;
+use dream_base::{FxHashMap, FxHashSet};
+use dream_highlight::Modifiers;
+use std::io::{self, BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::{Duration, Instant};
+use text::{Position, Units};
+
+const PAUSE_WHILE_TYPING: Duration = Duration::from_millis(40);
+const WAIT_FOR_PROOFS: Duration = Duration::from_millis(250);
+const LONGEST_WAIT_FOR_TOKENS: Duration = Duration::from_millis(1500);
+
+enum Event {
+    Message(String),
+    Closed,
+    Line(u64, String),
+    Ended(u64, String),
+}
+
+struct Document {
+    uri: String,
+    path: PathBuf,
+    version: Json,
+    text: Arc<str>,
+    revision: u64,
+    program: PathBuf,
+    tokens: Option<(u64, String)>,
+}
+
+#[derive(Default)]
+struct Program {
+    due: Option<Instant>,
+    job: Option<u64>,
+    revisions: FxHashMap<PathBuf, u64>,
+    files: FxHashSet<PathBuf>,
+    found: Vec<Json>,
+    early: Option<Early>,
+}
+
+struct Early {
+    at: Instant,
+    revisions: FxHashMap<PathBuf, u64>,
+    found: Json,
+}
+
+enum Task {
+    Analyze { program: PathBuf, revisions: FxHashMap<PathBuf, u64>, tokens_of: Option<PathBuf> },
+    Tokens { path: PathBuf },
+    Format { id: Json, path: PathBuf, revision: u64, answer: Option<String> },
+}
+
+struct Job {
+    child: Child,
+    task: Task,
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+struct Waiting {
+    id: Json,
+    path: PathBuf,
+    range: Option<(Position, Position)>,
+    until: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Abilities {
+    refresh_tokens: bool,
+    watch_files: bool,
+    related: bool,
+    versioned: bool,
+}
+
+struct Server<W> {
+    out: W,
+    events: Sender<Event>,
+    compiler: PathBuf,
+    units: Units,
+    can: Abilities,
+    initialized: bool,
+    shut_down: bool,
+    documents: FxHashMap<PathBuf, Document>,
+    programs: FxHashMap<PathBuf, Program>,
+    jobs: FxHashMap<u64, Job>,
+    waiting: Vec<Waiting>,
+    published: FxHashMap<PathBuf, String>,
+    count: u64,
+}
+
+fn listen(mut input: impl BufRead, events: Sender<Event>) {
+    while let Ok(Some(body)) = wire::read(&mut input) {
+        if events.send(Event::Message(body)).is_err() {
+            return;
+        }
+    }
+    let _ = events.send(Event::Closed);
+}
+
+pub fn run() -> Result<ExitCode, String> {
+    let (events, inbox) = channel();
+    let compiler = std::env::current_exe().map_err(|e| format!("cannot find the compiler itself: {e}"))?;
+    let from_editor = events.clone();
+    std::thread::spawn(move || listen(io::stdin().lock(), from_editor));
+    let mut server = Server {
+        out: io::stdout().lock(),
+        events,
+        compiler,
+        units: Units::Utf16,
+        can: Abilities::default(),
+        initialized: false,
+        shut_down: false,
+        documents: Default::default(),
+        programs: Default::default(),
+        jobs: Default::default(),
+        waiting: vec![],
+        published: Default::default(),
+        count: 0,
+    };
+    match server.serve(inbox) {
+        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(format!("the editor cannot be reached: {e}")),
+        _ => Ok(ExitCode::from(if server.shut_down { 0 } else { crate::EXIT_FAILURE })),
+    }
+}
+
+fn legend() -> Json {
+    let modifiers: Vec<&str> = Modifiers::ALL.iter().map(|m| m.2).collect();
+    Json::object([("tokenTypes", worker::token_types().into()), ("tokenModifiers", modifiers.into())])
+}
+
+fn clip(tokens: &str, (from, to): (Position, Position)) -> String {
+    let mut out = String::from("[");
+    let (mut line, mut column) = (0, 0);
+    let mut last = (0, 0);
+    let numbers: Vec<u32> = tokens.trim_matches(['[', ']']).split(',').filter_map(|n| n.parse().ok()).collect();
+    for t in numbers.chunks_exact(5) {
+        (line, column) = (line + t[0], if t[0] == 0 { column + t[1] } else { t[1] });
+        if (line, column + t[2]) <= from || (line, column) >= to {
+            continue;
+        }
+        let across = if line == last.0 { column - last.1 } else { column };
+        out += &format!("{}{},{across},{},{},{}", if out.len() > 1 { "," } else { "" }, line - last.0, t[2], t[3], t[4]);
+        last = (line, column);
+    }
+    out + "]"
+}
+
+impl<W: Write> Server<W> {
+    fn serve(&mut self, inbox: Receiver<Event>) -> io::Result<()> {
+        loop {
+            let next = self.programs.values().flat_map(|p| [p.due, p.early.as_ref().map(|e| e.at)]).flatten().chain(self.waiting.iter().filter_map(|w| w.until)).min();
+            let event = match next {
+                Some(at) => inbox.recv_timeout(at.saturating_duration_since(Instant::now())),
+                None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match event {
+                Ok(Event::Message(body)) => {
+                    if self.message(&body)? {
+                        return Ok(());
+                    }
+                }
+                Ok(Event::Line(job, line)) => self.line(job, line)?,
+                Ok(Event::Ended(job, problems)) => self.ended(job, &problems)?,
+                Err(RecvTimeoutError::Timeout) => {}
+                Ok(Event::Closed) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+            self.start_what_is_due()?;
+        }
+    }
+    fn send(&mut self, body: &str) -> io::Result<()> {
+        wire::write(&mut self.out, body)
+    }
+    fn notify(&mut self, method: &str, params: Json) -> io::Result<()> {
+        self.send(&wire::notify(method, &params))
+    }
+    fn ask(&mut self, method: &str, params: Json) -> io::Result<()> {
+        self.count += 1;
+        let id = format!("dream-{}", self.count);
+        self.send(&Json::object([("jsonrpc", "2.0".into()), ("id", id.into()), ("method", method.into()), ("params", params)]).to_string())
+    }
+
+    fn message(&mut self, body: &str) -> io::Result<bool> {
+        let message = match Json::parse(body) {
+            Ok(m) => m,
+            Err(e) => {
+                self.send(&wire::refuse(&Json::Null, wire::PARSE_ERROR, &e))?;
+                return Ok(false);
+            }
+        };
+        let (id, params) = (message.get("id"), message.get("params"));
+        let Some(method) = message.get("method").text() else {
+            if message.get("result").is_null() && message.get("error").is_null() && !message.get("id").text().is_some_and(|id| id.starts_with("dream-")) {
+                self.send(&wire::refuse(id, wire::INVALID_REQUEST, "a message needs a `method`"))?;
+            }
+            return Ok(false);
+        };
+        if method == "exit" {
+            return Ok(true);
+        }
+        if !id.is_null() {
+            self.request(id, method, params)?;
+        } else if self.initialized {
+            self.notification(method, params)?;
+        }
+        Ok(false)
+    }
+
+    fn request(&mut self, id: &Json, method: &str, params: &Json) -> io::Result<()> {
+        if method == "initialize" && !self.initialized {
+            self.initialized = true;
+            let result = self.initialize(params);
+            return self.send(&wire::reply(id, &result.to_string()));
+        }
+        if !self.initialized {
+            return self.send(&wire::refuse(id, wire::NOT_INITIALIZED, "the first request must be `initialize`"));
+        }
+        if self.shut_down {
+            return self.send(&wire::refuse(id, wire::INVALID_REQUEST, "the server is shutting down"));
+        }
+        let path = params.at("textDocument.uri").text().map(wire::path_of);
+        let document = path.as_ref().and_then(|p| self.documents.get(p));
+        let problem = match (method, document) {
+            ("shutdown", _) => {
+                self.shut_down = true;
+                self.jobs.clear();
+                self.programs.clear();
+                self.waiting.clear();
+                return self.send(&wire::reply(id, "null"));
+            }
+            ("textDocument/semanticTokens/full" | "textDocument/semanticTokens/range", Some(d)) => {
+                let range = text::range_of(params.get("range"));
+                let path = d.path.clone();
+                self.waiting.push(Waiting { id: id.clone(), path, range, until: Some(Instant::now() + LONGEST_WAIT_FOR_TOKENS) });
+                return self.answer_tokens();
+            }
+            ("textDocument/formatting" | "textDocument/rangeFormatting", Some(d)) => {
+                let task = Task::Format { id: id.clone(), path: d.path.clone(), revision: d.revision, answer: None };
+                let range = if method == "textDocument/rangeFormatting" { params.get("range").clone() } else { Json::Null };
+                let input = Json::object([("task", "format".into()), ("units", self.units_name().into()), ("documents", vec![shown(d)].into()), ("range", range)]);
+                return self.start(task, input);
+            }
+            ("textDocument/codeAction", Some(d)) => {
+                let program = self.programs.get(&d.program).filter(|p| p.due.is_none() && p.revisions.get(&d.path) == Some(&d.revision));
+                let found = program.map_or(&[][..], |p| &p.found);
+                let actions = actions::for_range(found, d, params, &|path| self.uri(path));
+                return self.send(&wire::reply(id, &Json::List(actions).to_string()));
+            }
+            ("textDocument/semanticTokens/full" | "textDocument/semanticTokens/range" | "textDocument/formatting" | "textDocument/rangeFormatting" | "textDocument/codeAction", None) => (wire::INVALID_PARAMS, "this document is not open".to_owned()),
+            ("initialize", _) => (wire::INVALID_REQUEST, "`initialize` comes only once".to_owned()),
+            _ => (wire::METHOD_NOT_FOUND, format!("there is no request `{method}`")),
+        };
+        self.send(&wire::refuse(id, problem.0, &problem.1))
+    }
+
+    fn initialize(&mut self, params: &Json) -> Json {
+        let can = |path: &str| params.get("capabilities").at(path) == &Json::Bool(true);
+        self.can = Abilities {
+            refresh_tokens: can("workspace.semanticTokens.refreshSupport"),
+            watch_files: can("workspace.didChangeWatchedFiles.dynamicRegistration"),
+            related: can("textDocument.publishDiagnostics.relatedInformation"),
+            versioned: can("textDocument.publishDiagnostics.versionSupport"),
+        };
+        let offered = params.at("capabilities.general.positionEncodings").list();
+        if offered.iter().any(|e| e.text() == Some("utf-8")) {
+            self.units = Units::Utf8;
+        }
+        let sync = Json::object([("openClose", true.into()), ("change", 2u32.into()), ("save", true.into())]);
+        let tokens = Json::object([("legend", legend()), ("full", true.into()), ("range", true.into())]);
+        let kinds = Json::object([("codeActionKinds", vec!["quickfix", "source.fixAll"].into())]);
+        let capabilities = Json::object([
+            ("positionEncoding", self.units_name().into()),
+            ("textDocumentSync", sync),
+            ("semanticTokensProvider", tokens),
+            ("documentFormattingProvider", true.into()),
+            ("documentRangeFormattingProvider", true.into()),
+            ("codeActionProvider", kinds),
+        ]);
+        let info = Json::object([("name", "dream".into()), ("version", env!("CARGO_PKG_VERSION").into())]);
+        Json::object([("capabilities", capabilities), ("serverInfo", info)])
+    }
+    fn units_name(&self) -> &'static str {
+        if self.units == Units::Utf8 { "utf-8" } else { "utf-16" }
+    }
+
+    fn notification(&mut self, method: &str, params: &Json) -> io::Result<()> {
+        let path = params.at("textDocument.uri").text().map(wire::path_of);
+        match (method, path) {
+            ("initialized", _) if self.can.watch_files => {
+                let watchers = Json::object([("watchers", vec![Json::object([("globPattern", "**/*.dream".into())])].into())]);
+                let registration = Json::object([("id", "files".into()), ("method", "workspace/didChangeWatchedFiles".into()), ("registerOptions", watchers)]);
+                self.ask("client/registerCapability", Json::object([("registrations", vec![registration].into())]))
+            }
+            ("textDocument/didOpen", Some(path)) => {
+                let d = params.get("textDocument");
+                let text: Arc<str> = d.get("text").text().unwrap_or("").into();
+                self.count += 1;
+                let program = program_of(&path, &text);
+                let uri = d.get("uri").text().unwrap_or("").to_owned();
+                let document = Document { uri, path: path.clone(), version: d.get("version").clone(), text, revision: self.count, program, tokens: None };
+                self.documents.insert(path.clone(), document);
+                self.changed(&path, Duration::ZERO)
+            }
+            ("textDocument/didChange", Some(path)) => {
+                let units = self.units;
+                let Some(d) = self.documents.get_mut(&path) else { return Ok(()) };
+                let mut text = d.text.to_string();
+                for change in params.get("contentChanges").list() {
+                    text = text::changed(&text, change, units).unwrap_or(text);
+                }
+                let program = program_of(&path, &text);
+                self.count += 1;
+                (d.text, d.version, d.revision) = (text.into(), params.at("textDocument.version").clone(), self.count);
+                let before = std::mem::replace(&mut d.program, program.clone());
+                if before != program {
+                    self.left(&before)?;
+                }
+                self.changed(&path, PAUSE_WHILE_TYPING)
+            }
+            ("textDocument/didClose", Some(path)) => {
+                let Some(d) = self.documents.remove(&path) else { return Ok(()) };
+                for w in std::mem::take(&mut self.waiting) {
+                    if w.path == path { self.send(&wire::refuse(&w.id, wire::CONTENT_MODIFIED, "the document was closed"))? } else { self.waiting.push(w) }
+                }
+                self.left(&d.program)
+            }
+            ("textDocument/didSave", Some(_)) | ("workspace/didChangeWatchedFiles", _) => {
+                let programs: Vec<PathBuf> = self.programs.keys().cloned().collect();
+                programs.iter().for_each(|p| self.schedule(p, PAUSE_WHILE_TYPING));
+                Ok(())
+            }
+            ("$/cancelRequest", _) => self.cancel(params.get("id")),
+            _ => Ok(()),
+        }
+    }
+
+    fn cancel(&mut self, id: &Json) -> io::Result<()> {
+        let count = self.waiting.len() + self.jobs.len();
+        self.waiting.retain(|w| w.id != *id);
+        self.jobs.retain(|_, j| !matches!(&j.task, Task::Format { id: i, .. } if i == id));
+        if self.waiting.len() + self.jobs.len() < count { self.send(&wire::refuse(id, wire::REQUEST_CANCELLED, "cancelled")) } else { Ok(()) }
+    }
+
+    fn changed(&mut self, path: &Path, pause: Duration) -> io::Result<()> {
+        let Some(program) = self.documents.get(path).map(|d| d.program.clone()) else { return Ok(()) };
+        self.programs.entry(program.clone()).or_default();
+        for other in self.programs.keys().cloned().collect::<Vec<_>>() {
+            if other == program || self.programs[&other].files.contains(path) {
+                self.schedule(&other, pause);
+            }
+        }
+        Ok(())
+    }
+    fn schedule(&mut self, program: &Path, pause: Duration) {
+        let Some(p) = self.programs.get_mut(program) else { return };
+        p.due = Some(Instant::now() + pause);
+        p.early = None;
+        if let Some(job) = p.job.take() {
+            self.jobs.remove(&job);
+        }
+    }
+    fn left(&mut self, program: &Path) -> io::Result<()> {
+        if self.documents.values().any(|d| d.program == program) {
+            self.schedule(program, Duration::ZERO);
+            return Ok(());
+        }
+        let Some(p) = self.programs.remove(program) else { return Ok(()) };
+        if let Some(job) = p.job {
+            self.jobs.remove(&job);
+        }
+        self.publish(p.files)
+    }
+
+    fn start(&mut self, task: Task, input: Json) -> io::Result<()> {
+        let exists = self.compiler.exists();
+        let compiler = if exists { &*self.compiler } else { Path::new("/proc/self/exe") };
+        let mut command = Command::new(compiler);
+        command.arg(WORKER).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        self.count += 1;
+        let job = self.count;
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(e) => return self.log(&format!("cannot start {}: {e}", compiler.display())),
+        };
+        let (mut to, from, mut problems) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let _ = to.write_all(input.to_string().as_bytes());
+            drop(to);
+            for line in io::BufReader::new(from).lines().map_while(Result::ok) {
+                let _ = events.send(Event::Line(job, line));
+            }
+            let mut text = vec![];
+            let _ = problems.read_to_end(&mut text);
+            let _ = events.send(Event::Ended(job, String::from_utf8_lossy(&text).trim().to_owned()));
+        });
+        if let Task::Analyze { program, .. } = &task
+            && let Some(p) = self.programs.get_mut(program)
+        {
+            (p.job, p.due) = (Some(job), None);
+        }
+        self.jobs.insert(job, Job { child, task });
+        Ok(())
+    }
+    fn start_what_is_due(&mut self) -> io::Result<()> {
+        let now = Instant::now();
+        let due: Vec<PathBuf> = self.programs.iter().filter(|p| p.1.due.is_some_and(|at| at <= now)).map(|p| p.0.clone()).collect();
+        for program in due {
+            let (mine, others): (Vec<&Document>, Vec<&Document>) = self.documents.values().partition(|d| d.program == program);
+            let revisions = self.documents.values().map(|d| (d.path.clone(), d.revision)).collect();
+            let list = |ds: Vec<&Document>| Json::List(ds.into_iter().map(shown).collect());
+            let input = Json::object([("task", "analyze".into()), ("units", self.units_name().into()), ("documents", list(mine)), ("others", list(others))]);
+            self.start(Task::Analyze { program, revisions, tokens_of: None }, input)?;
+        }
+        let early: Vec<PathBuf> = self.programs.iter().filter(|p| p.1.early.as_ref().is_some_and(|e| e.at <= now)).map(|p| p.0.clone()).collect();
+        for program in early {
+            self.report_early(&program)?;
+        }
+        for i in 0..self.waiting.len() {
+            if self.waiting[i].until.is_some_and(|at| at <= now) {
+                self.waiting[i].until = None;
+                let path = self.waiting[i].path.clone();
+                self.guess_tokens(&path)?;
+            }
+        }
+        Ok(())
+    }
+    fn report_early(&mut self, program: &Path) -> io::Result<()> {
+        let Some(early) = self.programs.get_mut(program).and_then(|p| p.early.take()) else { return Ok(()) };
+        self.reported(program, early.revisions, &early.found)
+    }
+    fn guess_tokens(&mut self, path: &Path) -> io::Result<()> {
+        let Some(d) = self.documents.get(path) else { return Ok(()) };
+        let input = Json::object([("task", "tokens".into()), ("units", self.units_name().into()), ("documents", vec![shown(d)].into())]);
+        self.start(Task::Tokens { path: path.to_owned() }, input)
+    }
+
+    fn line(&mut self, job: u64, line: String) -> io::Result<()> {
+        let Some(j) = self.jobs.get_mut(&job) else { return Ok(()) };
+        match &mut j.task {
+            Task::Format { answer, .. } => *answer = Some(line),
+            Task::Tokens { path } => {
+                let path = path.clone();
+                self.send_tokens(&path, &line)?;
+            }
+            Task::Analyze { revisions, tokens_of, program } => {
+                if let Some(path) = tokens_of.take() {
+                    let revision = revisions.get(&path).copied().unwrap_or(0);
+                    return self.colored(&path, revision, line);
+                }
+                let found = Json::parse(&line).unwrap_or_default();
+                if let Some(path) = found.get("tokens").text() {
+                    *tokens_of = Some(path.into());
+                    return Ok(());
+                }
+                let (program, revisions) = (program.clone(), revisions.clone());
+                let Some(p) = self.programs.get_mut(&program) else { return Ok(()) };
+                p.early = None;
+                if found.get("done") == &Json::Bool(true) {
+                    return self.reported(&program, revisions, &found);
+                }
+                p.early = Some(Early { at: Instant::now() + WAIT_FOR_PROOFS, revisions, found });
+            }
+        }
+        Ok(())
+    }
+    fn colored(&mut self, path: &Path, revision: u64, tokens: String) -> io::Result<()> {
+        let Some(d) = self.documents.get_mut(path).filter(|d| d.revision == revision) else { return Ok(()) };
+        let old = d.tokens.replace((revision, tokens));
+        let same_text = old.as_ref().is_some_and(|o| o.0 == revision);
+        let other_colors = same_text && old.map(|o| o.1) != d.tokens.as_ref().map(|t| t.1.clone());
+        self.answer_tokens()?;
+        if other_colors && self.can.refresh_tokens { self.ask("workspace/semanticTokens/refresh", Json::Null) } else { Ok(()) }
+    }
+    fn answer_tokens(&mut self) -> io::Result<()> {
+        let ready = |s: &Self, w: &Waiting| s.documents.get(&w.path).is_some_and(|d| d.tokens.as_ref().is_some_and(|t| t.0 == d.revision));
+        let paths: Vec<PathBuf> = self.waiting.iter().filter(|w| ready(self, w)).map(|w| w.path.clone()).collect();
+        for path in paths {
+            let Some(tokens) = self.documents.get(&path).and_then(|d| d.tokens.as_ref()).map(|t| t.1.clone()) else { continue };
+            self.send_tokens(&path, &tokens)?;
+        }
+        Ok(())
+    }
+    fn send_tokens(&mut self, path: &Path, tokens: &str) -> io::Result<()> {
+        for w in std::mem::take(&mut self.waiting) {
+            if w.path != path {
+                self.waiting.push(w);
+                continue;
+            }
+            let clipped = w.range.map(|r| clip(tokens, r));
+            self.send(&wire::reply(&w.id, &format!("{{\"data\":{}}}", clipped.as_deref().unwrap_or(tokens))))?;
+        }
+        Ok(())
+    }
+
+    fn reported(&mut self, program: &Path, revisions: FxHashMap<PathBuf, u64>, found: &Json) -> io::Result<()> {
+        let Some(p) = self.programs.get_mut(program) else { return Ok(()) };
+        let files: FxHashSet<PathBuf> = found.get("files").list().iter().filter_map(|f| Some(f.text()?.into())).collect();
+        let new = found.get("diagnostics").list().to_vec();
+        let touched = p.files.union(&files).cloned().collect();
+        (p.found, p.files, p.revisions) = (new, files, revisions);
+        self.publish(touched)
+    }
+    fn publish(&mut self, paths: FxHashSet<PathBuf>) -> io::Result<()> {
+        for path in paths {
+            let Some(uri) = self.uri(&path) else { continue };
+            let mut found: Vec<Json> = vec![];
+            for d in self.programs.values().flat_map(|p| &p.found).filter(|d| d.get("path").text().is_some_and(|p| Path::new(p) == path)) {
+                let shown = self.diagnostic(d);
+                if !found.contains(&shown) {
+                    found.push(shown);
+                }
+            }
+            let mut params = Json::object([("uri", uri.into()), ("diagnostics", found.into())]);
+            let list = params.get("diagnostics").to_string();
+            let version = self.documents.get(&path).map(|d| d.version.clone());
+            let before = self.published.insert(path, list.clone());
+            if version.is_none() && before.as_deref().unwrap_or("[]") == list {
+                continue;
+            }
+            if let (Json::Object(fields), Some(version), true) = (&mut params, version, self.can.versioned) {
+                fields.push(("version".into(), version));
+            }
+            self.notify("textDocument/publishDiagnostics", params)?;
+        }
+        Ok(())
+    }
+    fn uri(&self, path: &Path) -> Option<String> {
+        self.documents.get(path).map(|d| d.uri.clone()).or_else(|| path.is_absolute().then(|| wire::uri_of(path)))
+    }
+    fn diagnostic(&self, d: &Json) -> Json {
+        let mut message = d.get("message").text().unwrap_or("").to_owned();
+        let mut related = vec![];
+        for r in d.get("related").list() {
+            let (path, text) = (Path::new(r.get("path").text().unwrap_or("")), r.get("message").clone());
+            match self.uri(path).filter(|_| self.can.related) {
+                Some(uri) => related.push(Json::object([("location", Json::object([("uri", uri.into()), ("range", r.get("range").clone())])), ("message", text)])),
+                None => {
+                    let line = r.at("range.start.line").index().unwrap_or(0) + 1;
+                    message += &format!("\nline {line}: {}", text.text().unwrap_or(""));
+                }
+            }
+        }
+        let mut fields = vec![("range", d.get("range").clone()), ("severity", d.get("severity").clone()), ("code", d.get("code").clone()), ("source", "dream".into()), ("message", message.into())];
+        if !related.is_empty() {
+            fields.push(("relatedInformation", related.into()));
+        }
+        Json::Object(fields.into_iter().map(|(n, x)| (n.to_owned(), x)).collect())
+    }
+    fn log(&mut self, message: &str) -> io::Result<()> {
+        self.notify("window/logMessage", Json::object([("type", 2u32.into()), ("message", message.into())]))
+    }
+
+    fn ended(&mut self, job: u64, problems: &str) -> io::Result<()> {
+        let Some(mut j) = self.jobs.remove(&job) else { return Ok(()) };
+        let worked = j.child.wait().is_ok_and(|s| s.success());
+        if !worked {
+            let reason = if problems.is_empty() { "the compiler stopped working on this document" } else { problems };
+            self.log(reason)?;
+        }
+        match &mut j.task {
+            Task::Format { id, path, revision, answer } => {
+                let current = self.documents.get(path).is_some_and(|d| d.revision == *revision);
+                let reply = match answer.take() {
+                    _ if !current => wire::refuse(id, wire::CONTENT_MODIFIED, "the document has changed"),
+                    Some(edits) if worked => wire::reply(id, &edits),
+                    _ => wire::refuse(id, wire::REQUEST_FAILED, if problems.is_empty() { "this document cannot be formatted" } else { problems }),
+                };
+                self.send(&reply)
+            }
+            Task::Analyze { program, .. } => {
+                if let Some(p) = self.programs.get_mut(&*program).filter(|p| p.job == Some(job)) {
+                    p.job = None;
+                }
+                let program = program.clone();
+                self.report_early(&program)?;
+                let paths: Vec<PathBuf> = self.waiting.iter().map(|w| w.path.clone()).filter(|p| self.documents.get(p).is_some_and(|d| d.program == program)).collect();
+                for path in paths.into_iter().filter(|_| !worked).collect::<FxHashSet<_>>() {
+                    self.guess_tokens(&path)?;
+                }
+                Ok(())
+            }
+            Task::Tokens { path } if !worked => {
+                let path = path.clone();
+                self.send_tokens(&path, "[]")
+            }
+            Task::Tokens { .. } => Ok(()),
+        }
+    }
+}
+
+fn shown(d: &Document) -> Json {
+    Json::object([("path", (*d.path.to_string_lossy()).into()), ("text", (*d.text).into())])
+}
+
+fn program_of(path: &Path, text: &str) -> PathBuf {
+    program_around(path, text).unwrap_or_else(|| path.to_owned())
+}

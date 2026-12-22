@@ -57,6 +57,10 @@ names are judged by their place in the text.
 `ansi` prints plain text when it is not a terminal; `--color=always` changes that. `html` is a whole page, light or
 dark as the reader prefers. `json` has one span per word: `start` and `end` in bytes, `line`, `column`, `class` and `modifiers`.
 With `--tokens` only this one file is looked at, and nothing is checked.",
+    Lsp "lsp" "answer the questions of an editor" ""
+"A language server: it speaks the Language Server Protocol over standard input and output. It reports errors while you
+type with their fixes, colors names by what they are, and formats files and selections. Editors start it themselves;
+the folder `editors` has the settings for VS Code, Neovim, Helix and Zed.",
     Bench "bench" "compile with optimizations and measure run time" "[FILE | DIRECTORY] [ARGS]"
 "Runs the program repeatedly and shows its time and memory.",
     Clean "clean" "delete the `.dream` directory" "[DIRECTORY]"
@@ -164,12 +168,15 @@ pub enum Cache {
     Off,
 }
 
+pub const WORKER: &str = "lsp-worker";
+
 #[derive(Debug, PartialEq)]
 pub enum Request {
     Run(Options),
     Print(String),
     Explain(Option<String>),
     Guide(Option<String>),
+    Work,
 }
 
 const OPTIONS: &str = "options:
@@ -247,6 +254,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
                 None => usage(),
             }));
         }
+        WORKER => return Ok(Request::Work),
         "version" | "--version" | "-V" => return Ok(Request::Print(format!("dream {}\n", env!("CARGO_PKG_VERSION")))),
         _ => {}
     }

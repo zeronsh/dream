@@ -4,6 +4,8 @@ use dream_ast::TokenKind::*;
 use dream_base::{FxHashSet, Symbol, sym};
 use dream_sema::PRIMITIVES;
 
+const LONGEST_CLAUSE: usize = 32;
+
 pub fn is_contract(k: TokenKind) -> bool {
     matches!(k, KwRequires | KwEnsures | KwInvariant | KwDecreases | KwAssert | KwAssume | KwGhost | KwForall | KwExists | KwImplies)
 }
@@ -48,12 +50,26 @@ fn declared_by(k: TokenKind) -> Option<Class> {
     })
 }
 
+fn in_clause(before: &[Token]) -> Option<Class> {
+    let clause = before.iter().rev().take(LONGEST_CLAUSE).find(|t| !matches!(t.kind, Ident | Comma | Dot))?;
+    match clause.kind {
+        KwNeeds => Some(Class::Effect),
+        KwFails => Some(Class::Error),
+        _ => None,
+    }
+}
+
 fn name(before: &[Token], t: Token, after: &[Token]) -> Mark {
     let kind = |i: usize| after.get(i).map_or(Eof, |t| t.kind);
     let previous = before.last().map_or(Eof, |t| t.kind);
     let guess = shape(t.sym());
     if let Some(class) = declared_by(previous) {
         return Mark { class, modifiers: Modifiers::DECLARATION };
+    }
+    if guess == Class::Type
+        && let Some(class) = in_clause(before)
+    {
+        return class.into();
     }
     let class = match (previous, kind(0)) {
         (_, Dot) if t.sym() == sym::ERR => Class::Effect,

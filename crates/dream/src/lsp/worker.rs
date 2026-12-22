@@ -1,0 +1,159 @@
+use super::text::{Lines, Units, range_of};
+use crate::analysis::{Analysis, Texts};
+use crate::diagnostics;
+use dream_base::json::Json;
+use dream_base::{Diag, FxHashMap, SourceMap, Span, crash};
+use dream_highlight::{Class, Piece};
+use std::fmt::Write as _;
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+pub fn token_types() -> Vec<&'static str> {
+    let mut names: Vec<&str> = vec![];
+    for name in Class::ALL.iter().map(|c| c.token_type()).filter(|n| !n.is_empty()) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+fn tokens(text: &str, units: Units, pieces: &[Piece]) -> String {
+    let types = token_types();
+    let kind = |c: Class| types.iter().position(|t| *t == c.token_type());
+    let kinds: Vec<Option<usize>> = Class::ALL.iter().map(|c| kind(*c)).collect();
+    let lines = Lines::new(text, units);
+    let mut out = String::from("[");
+    let (mut line, mut column) = (0, 0);
+    for p in pieces {
+        let Some(kind) = kinds[p.class as usize] else { continue };
+        for ((l, c), length) in lines.within(p.range.clone()) {
+            if out.len() > 1 {
+                out.push(',');
+            }
+            let _ = write!(out, "{},{},{length},{kind},{}", l - line, if l == line { c - column } else { c }, p.modifiers.0);
+            (line, column) = (l, c);
+        }
+    }
+    out + "]"
+}
+
+fn send(line: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(line.as_bytes()).and_then(|_| out.write_all(b"\n")).and_then(|_| out.flush());
+}
+
+struct Places<'a> {
+    sources: &'a SourceMap,
+    units: Units,
+    lines: FxHashMap<u32, Lines<'a>>,
+}
+impl<'a> Places<'a> {
+    fn place(&mut self, span: Span) -> Option<(&'a Path, Json)> {
+        let id = self.sources.file_of(span.lo).filter(|_| !span.is_none())?;
+        let file = self.sources.file(id);
+        let lines = self.lines.entry(id.0).or_insert_with(|| Lines::new(&file.text, self.units));
+        let lo = (span.lo - file.base) as usize;
+        Some((&file.path, lines.range(lo..(span.hi.saturating_sub(file.base) as usize).max(lo))))
+    }
+}
+
+fn diagnostic(places: &mut Places, d: &Diag, main: &Path) -> Json {
+    let (path, range) = places.place(d.span).unwrap_or((main, Lines::new("", places.units).range(0..0)));
+    let mut message = d.msg.clone();
+    let mut related = vec![];
+    for (span, text) in &d.labels {
+        match places.place(*span) {
+            Some((_, _)) if text.is_empty() => {}
+            Some((_, _)) if *span == d.span => message += &format!("\n{text}"),
+            Some((file, range)) if file.is_absolute() => related.push(Json::object([("path", (*file.to_string_lossy()).into()), ("range", range), ("message", text[..].into())])),
+            _ => message += &format!("\n{text}"),
+        }
+    }
+    message.extend(d.notes.iter().map(|n| format!("\n{n}")));
+    let edits = d.fix.iter().filter_map(|(span, text)| {
+        let (file, range) = places.place(*span)?;
+        Some(Json::object([("path", (*file.to_string_lossy()).into()), ("range", range), ("newText", text[..].into()), ("old", places.sources.text(*span).into())]))
+    });
+    let edits: Vec<Json> = edits.collect();
+    Json::object([
+        ("path", (*path.to_string_lossy()).into()),
+        ("range", range),
+        ("severity", if d.is_error() { 1u32 } else { 2 }.into()),
+        ("code", d.code.into()),
+        ("message", message.into()),
+        ("related", related.into()),
+        ("fix", edits.into()),
+    ])
+}
+
+fn report(a: &Analysis, units: Units, main: &Path, done: bool) {
+    let mut places = Places { sources: a.sources(), units, lines: Default::default() };
+    let found: Vec<Json> = a.errors().iter().map(|d| diagnostic(&mut places, d, main)).collect();
+    let files: Vec<Json> = a.files().map(|f| (*a.sources().file(f).path.to_string_lossy()).into()).collect();
+    send(&Json::object([("diagnostics", found.into()), ("files", files.into()), ("done", done.into())]).to_string());
+}
+
+fn analyze(texts: Texts, files: &[PathBuf], units: Units) -> Result<(), String> {
+    let mut a = Analysis::of(files, texts)?;
+    for path in files {
+        if let Some(file) = a.file(path) {
+            send(&Json::object([("tokens", (*path.to_string_lossy()).into())]).to_string());
+            send(&tokens(&a.sources().file(file).text, units, &a.highlight(file)));
+        }
+    }
+    report(&a, units, &files[0], false);
+    a.prove();
+    report(&a, units, &files[0], true);
+    Ok(())
+}
+
+fn format(path: &Path, text: Arc<str>, range: &Json, units: Units) -> Result<Json, Diag> {
+    let mut sources = SourceMap::default();
+    let id = sources.add(path, "", text);
+    let file = sources.file(id);
+    let lines = Lines::new(&file.text, units);
+    let edits = match range_of(range) {
+        Some((from, to)) => dream_fmt::format_range(id, file, lines.offset(from)..lines.offset(to))?,
+        None => dream_fmt::edits(&file.text, &dream_fmt::format(id, file)?.text),
+    };
+    Ok(edits.into_iter().map(|e| Json::object([("range", lines.range(e.range)), ("newText", e.text.into())])).collect::<Vec<_>>().into())
+}
+
+pub fn run() -> ExitCode {
+    diagnostics::configure(None, crate::cli::Color::Never);
+    crash::on_crash(|| std::process::exit(crate::EXIT_INTERNAL.into()));
+    let mut input = String::new();
+    let _ = std::io::stdin().read_to_string(&mut input);
+    let job = Json::parse(&input).unwrap_or_default();
+    let units = if job.get("units").text() == Some("utf-8") { Units::Utf8 } else { Units::Utf16 };
+    let documents: Vec<(PathBuf, Arc<str>)> = job.get("documents").list().iter().filter_map(|d| Some((d.get("path").text()?.into(), d.get("text").text()?.into()))).collect();
+    let Some((path, text)) = documents.first().cloned() else { return ExitCode::from(crate::EXIT_USAGE) };
+    let failed = match job.get("task").text() {
+        Some("analyze") => {
+            let files: Vec<PathBuf> = documents.iter().map(|d| d.0.clone()).collect();
+            let others = job.get("others").list().iter().filter_map(|d| Some((d.get("path").text()?.into(), d.get("text").text()?.into())));
+            analyze(documents.into_iter().chain(others).collect(), &files, units).err()
+        }
+        Some("tokens") => {
+            send(&tokens(&text, units, &crate::highlight::from_tokens(&path, text.clone())));
+            None
+        }
+        _ => match format(&path, text, job.get("range"), units) {
+            Ok(edits) => {
+                send(&edits.to_string());
+                None
+            }
+            Err(d) => Some(d.msg),
+        },
+    };
+    match failed {
+        None => ExitCode::SUCCESS,
+        Some(message) => {
+            eprintln!("{message}");
+            ExitCode::from(crate::EXIT_FAILURE)
+        }
+    }
+}

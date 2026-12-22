@@ -18,6 +18,7 @@ fn is_lower(s: Symbol) -> bool {
 impl<'a> Roles<'a> {
     pub fn assign(ast: &'a Ast, marks: &'a mut [Mark]) {
         let mut r = Roles { ast, marks, named: Named::default() };
+        r.clauses();
         r.types();
         r.exprs();
         r.patterns();
@@ -81,6 +82,16 @@ impl<'a> Roles<'a> {
                     _ => &mut self.named.traits,
                 };
                 named.insert(last.name.sym);
+            }
+        }
+    }
+
+    fn clauses(&mut self) {
+        for (t, m) in self.ast.tokens.iter().zip(&*self.marks).filter(|(t, _)| t.kind == TokenKind::Ident) {
+            match m.class {
+                Class::Effect => _ = self.named.effects.insert(t.sym()),
+                Class::Error => _ = self.named.errors.insert(t.sym()),
+                _ => {}
             }
         }
     }
