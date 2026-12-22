@@ -16,6 +16,7 @@ pub enum Special {
     Recurse
     Descend
     Modify
+    Delete
     Select
     Halt
     HaltWith
@@ -40,7 +41,7 @@ const LOOPS: [(str, u32, Special)] = [("until", 2, Until), ("while", 2, While), 
 
 const SPECIALS: [(str, u32, Special)] = [
     ("empty", 0, Empty), ("error", 0, Raise), ("path", 1, PathOf), ("range", 2, Range), ("first", 1, First),
-    ("_counted", 2, Counted), ("_skipped", 2, Skipped), ("isempty", 1, IsEmpty), ("recurse", 0, Descend), ("_modify", 2, Modify), ("select", 1, Select),
+    ("_counted", 2, Counted), ("_skipped", 2, Skipped), ("isempty", 1, IsEmpty), ("recurse", 0, Descend), ("_modify", 2, Modify), ("_delete", 1, Delete), ("select", 1, Select),
     ("halt", 0, Halt), ("halt_error", 1, HaltWith), ("input", 0, Input), ("debug", 0, Debug),
     ("stderr", 0, Stderr), ("input_filename", 0, InputName), ("input_line_number", 0, InputLine), ("getpath", 1, GetPath), ("get_jq_origin", 0, Origin), ("get_prog_origin", 0, ProgramOrigin), ("get_search_list", 0, SearchList), ("modulemeta", 0, ModuleMeta),
     ("sort_by", 1, SortBy), ("group_by", 1, GroupBy), ("unique_by", 1, UniqueBy), ("min_by", 1, MinBy), ("max_by", 1, MaxBy)

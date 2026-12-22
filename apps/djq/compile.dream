@@ -953,6 +953,29 @@ impl Compiler {
         out
     }
 
+    fn deleted(mut self, mut h: Heap, node: u32, v: u32, env: u32, most: usize) -> u32?
+        needs Alloc
+    {
+        if self.program.tree.node(node) is Comma { a, b } {
+            let first = self.deleted(mut h, a, v, env, 1)?
+            return self.deleted(mut h, b, first, env, 1)
+        }
+        let start = self.save()
+        var strides: Vec<Stride> = []
+        let is_plain = self.strides(mut h, node, v, env, true, mut strides) && !strides.is_empty && strides.len <= most && strides.iter().all(|s| {
+            !s.is_each && self.consts.iter().any(|c| c.1 == s.key && is_text(c.0))
+        })
+        if !is_plain {
+            self.restore(start)
+            return None
+        }
+        let first = self.code.operands.len as u32
+        for s in strides { self.code.operands.push(s.key) }
+        let to = self.slot()
+        self.emit(Delete { to, of: v, first, count: strides.len as u32 })
+        Some(to)
+    }
+
     fn assign(mut self, mut h: Heap, change: Change, a: u32, b: u32, at: Cur, env: u32) -> Cur
         needs Alloc
     {
@@ -1001,12 +1024,15 @@ impl Compiler {
             self.emit(PutAt { of, path, x })
         } else {
             let child = self.slot()
+            let taken = self.code.ins.len
             self.emit(TakeAt { to: child, of, path })
             let none = self.label()
             let mark = self.slot()
             self.emit(Mark(mark))
             self.emit(Fork(none))
+            let inside = self.tally
             let r = self.leaf(mut h, child, leaf)
+            if !self.is_sure(inside) { self.code.ins[taken] = Call2 { to: child, f: GetPath, a: of, b: path } }
             self.emit(Cut(mark))
             self.emit(PutAt { of, path, x: r })
             self.emit(Backtrack)
@@ -1267,6 +1293,28 @@ impl Compiler {
                 let node = self.program.tree.part(first, 1)
                 let v = self.updated(mut h, self.program.tree.part(first, 0), at, env, Apply { node, env })
                 self.made(at, v)
+            }
+            Delete => {
+                let node = self.program.tree.part(first, 0)
+                if at.p == NOWHERE && self.deleted(mut h, node, at.v, env, 100) is Some(v) { return cur(v, NOWHERE) }
+                let list = self.slot()
+                let before = self.tally
+                self.emit(NewList(list))
+                let next = self.label()
+                self.emit(Fork(next))
+                let root = self.slot()
+                self.emit(Root { to: root, v: at.v })
+                let r = self.gen(mut h, node, cur(at.v, root), env)
+                let path = self.slot()
+                self.emit(Path { to: path, path: r.p, v: r.v })
+                self.emit(Push { list, x: path })
+                self.emit(Backtrack)
+                self.place(next)
+                self.popped(before)
+                let of = self.slot()
+                self.emit(Move { to: of, from: at.v })
+                self.emit(DropPaths { of, paths: list })
+                self.fresh(at, of)
             }
             Select => {
                 let no = self.go_back()

@@ -66,6 +66,7 @@ pub enum Ins {
     Loop { of: u32, at: u32 }
     TakeNext { to: u32, of: u32, at: u32, done: u32 }
     PutNext { of: u32, at: u32, x: u32 }
+    Delete { to: u32, of: u32, first: u32, count: u32 }
     DropPaths { of: u32, paths: u32 }
     Enter { is_tail: bool, to: u32, path: u32, unit: u32, hops: u32, input: u32, input_path: u32, first: u32, count: u32 }
     EnterParam { to: u32, path: u32, hops: u32, index: u32, input: u32, input_path: u32 }
@@ -73,10 +74,58 @@ pub enum Ins {
     Emit(u32)
 }
 
-pub enum Role {
-    Read
-    Use(u32)
-    Def
+impl Code {
+    pub fn reads(self, i: Ins) -> Vec<u32>
+        needs Alloc
+    {
+        var all: Vec<u32> = []
+        match i {
+            Raise(a) | Leave(a) | KeyText(a) | Emit(a) | SkipDown(a) => all.push(a)
+            Falsy { a, .. } | Truthy { a, .. } | Negate { a, .. } | Bool { a, .. } | Format { a, .. } | Call { a, .. } => all.push(a)
+            Move { from, .. } | Take { from, .. } => all.push(from)
+            Field { of, .. } | Each { of, .. } | Next { of, .. } | StepAt { of, .. } | GuardEach { of, .. } | Loop { of, .. } | TakeNext { of, .. } =>
+                all.push(of)
+            Index { of, key, .. } | Step { of, key, .. } | TakeKey { of, key, .. } => all.extend([of, key])
+            Slice { of, from, until, .. } | StepSlice { of, from, until, .. } => all.extend([of, from, until])
+            Reach { v, .. } | Root { v, .. } | Fresh { v, .. } | Path { v, .. } => all.push(v)
+            Follow { of, keys, v, .. } => all.extend([of, keys, v])
+            Arith { a, b, .. } | Compare { a, b, .. } | Unless { a, b, .. } | Call2 { a, b, .. } | Host { a, b, .. } => all.extend([a, b])
+            Push { list, x } => all.extend([list, x])
+            Record { first, count, .. } | Shape { first, count, .. } => {
+                for k in first..first + 2 * count { all.push(self.operands[k as usize]) }
+            }
+            Text { first, count, .. } => {
+                for k in first..first + count { all.push(self.operands[k as usize]) }
+            }
+            Call3 { a, b, c, .. } => all.extend([a, b, c])
+            CallMore { first, .. } => {
+                for k in first..first + 4 { all.push(self.operands[k as usize]) }
+            }
+            Range { from, until, .. } => all.extend([from, until])
+            RangeNext { until, .. } => all.push(until)
+            CountDown { count, .. } => all.push(count)
+            Descend { of, .. } => all.push(of)
+            TakeAt { of, path, .. } => all.extend([of, path])
+            PutAt { of, path, x } => all.extend([of, path, x])
+            PutKey { of, key, x } => all.extend([of, key, x])
+            PutNext { of, x, .. } => all.extend([of, x])
+            DropPaths { of, paths } => all.extend([of, paths])
+            Delete { of, first, count, .. } => {
+                all.push(of)
+                for k in first..first + count { all.push(self.operands[k as usize]) }
+            }
+            Enter { input, first, count, .. } => {
+                all.push(input)
+                for k in 0..count {
+                    if self.args[(first + 2 * k + 1) as usize] is Value(slot) { all.push(slot) }
+                }
+            }
+            EnterParam { input, .. } => all.push(input)
+            Return { v, .. } => all.push(v)
+            _ => {}
+        }
+        all
+    }
 }
 
 pub enum Arg {

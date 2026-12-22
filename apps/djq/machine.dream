@@ -4,7 +4,7 @@ use formats.{Format, apply_format}
 use host.Host
 use natives.{difference, iterate, native1, native2, native3, native4, part, product, quotient, remainder, sum, to_json}
 use number.negate
-use paths.{delete_paths, get_path, index, put, set_path, shown, slice, slice_key, take_key, take_path, wrong}
+use paths.{delete_at, delete_paths, get_path, index, put, set_path, shown, slice, slice_key, take_key, take_path, wrong}
 use resolve.Special
 use search.Searcher
 use syntax.{NONE, Op, shortened}
@@ -638,6 +638,17 @@ impl Machine {
                     let y = self.give(x)
                     if is_array(v) { h.set_item(v, i, y) } else { h.set_value(v, i, y) }
                     self.set(at, i as u64 + 1)
+                }
+                Delete { to, of, first, count } => {
+                    var keys: Vec<u64> = []
+                    let v = self.give(of)
+                    var at = shared(v)
+                    for k in first..first + count {
+                        let key = self.get(self.code.operands[k as usize])
+                        at = index(mut h, at, key)?
+                        keys.push(shared(key))
+                    }
+                    self.set(to, delete_at(mut h, v, keys)?)
                 }
                 DropPaths { of, paths } => {
                     if h.len(self.get(paths)) > 0 { self.set(of, delete_paths(mut h, self.get(of), self.get(paths))?) }

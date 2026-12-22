@@ -49,7 +49,7 @@ def add(f): reduce f as $x (null; . + $x);
 def transpose: _transpose // [range(0; map(length) | max // 0) as $i | [.[][$i]]];
 def in(x): . as $key | x | has($key);
 def inside(x): . as $part | x | contains($part);
-def del(f): delpaths([path(f)]);
+def del(f): _delete(f);
 def paths: path(..) | select(length > 0);
 def paths(f): path(.. | select(f)) | select(length > 0);
 def pick(f): . as $all | reduce path(f) as $p (null; setpath($p; $all | getpath($p)));

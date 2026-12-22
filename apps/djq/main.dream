@@ -1,11 +1,13 @@
 use code.Code
-use compile.compile
+use compile.{INPUT, compile}
+use demand.demands_of
 use host.{Host, Settings}
 use machine.Machine
 use modules.{Loader, folder_of, is_file, read_values, reason}
 use natives.to_json
 use prelude.PRELUDE
 use resolve.Program
+use scan.Scanner
 use strict.{Strict, repaired}
 use syntax.{NONE, Place, parse}
 use value.{ABSENT, Heap, NULL, is_text, truthy}
@@ -344,7 +346,9 @@ fn execute(mut h: Heap, move code: Code, move options: Options, move loader: Loa
 {
     var machine = Machine { code: move code }
     machine.prepare(mut h)
-    var host = Host { settings: options.settings, files: move options.files, loader: move loader, program_folder: move folder }
+    let (demands, root) = demands_of(machine.code, h, options.settings.format, INPUT)
+    var host = Host {
+        scanner: Scanner { demands: move demands, root }, settings: options.settings, files: move options.files, loader: move loader, program_folder: move folder }
     defer host.finish()
     host.prepare(mut h)
     h.freeze()
