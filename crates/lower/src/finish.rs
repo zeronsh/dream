@@ -1,4 +1,5 @@
 use dream_base::{FxHashMap, IndexVec, List};
+use crate::choose::Choices;
 use crate::homes::Record;
 use dream_ir::*;
 use std::cell::RefCell;
@@ -22,34 +23,35 @@ pub fn successors(f: &Function, t: &Term, mut each: impl FnMut(Target)) {
     }
 }
 
-const NOWHERE: u32 = u32::MAX;
+pub const NOWHERE: u32 = u32::MAX;
 
 #[derive(Clone, Copy)]
-struct Edge {
-    from: Block,
+pub struct Edge {
+    pub from: Block,
     args: List<Value>,
-    next: u32,
+    pub next: u32,
 }
 #[derive(Clone, Copy)]
-struct Spot {
-    edges: u32,
+pub struct Spot {
+    pub edges: u32,
     reached: bool,
     absorbed: bool,
-    next: Block,
-    becomes: Block,
+    pub next: Block,
+    end: Block,
+    pub becomes: Block,
 }
 #[derive(Clone, Copy)]
-struct Fate {
+pub struct Fate {
     name: Value,
     live: bool,
 }
 #[derive(Default)]
-struct Room {
-    real: Vec<Value>,
+pub struct Room {
+    pub real: Vec<Value>,
     fates: Vec<Fate>,
-    spots: Vec<Spot>,
-    edges: Vec<Edge>,
-    order: Vec<Block>,
+    pub spots: Vec<Spot>,
+    pub edges: Vec<Edge>,
+    pub order: Vec<Block>,
     work: Vec<Value>,
     late: Vec<(InstId, InstId)>,
     moved: Vec<(Value, Value)>,
@@ -77,12 +79,48 @@ impl Room {
         Target { block: self.spots[t.block.0 as usize].becomes, args }
     }
 
+    pub fn settled(&self, mut v: Value) -> Value {
+        while v.is_some() && let Some(to) = self.real.get(v.0 as usize) && *to != v {
+            v = *to;
+        }
+        v
+    }
+    pub fn owner(&mut self, mut b: Block) -> Block {
+        while let to = self.spots[b.0 as usize].becomes
+            && to.is_some()
+        {
+            let beyond = self.spots[to.0 as usize].becomes;
+            if beyond.is_some() {
+                self.spots[b.0 as usize].becomes = beyond;
+            }
+            b = to;
+        }
+        b
+    }
+    pub fn end(&self, b: Block) -> Block {
+        let end = self.spots[b.0 as usize].end;
+        if end.is_none() { b } else { end }
+    }
+    pub fn link(&mut self, head: Block, at: Block, join: Block, held_by: Block) {
+        let after = self.spots[join.0 as usize];
+        if held_by == join {
+            self.spots[at.0 as usize].next = join;
+            self.spots[head.0 as usize].end = self.end(join);
+        } else if after.next.is_some() {
+            self.spots[at.0 as usize].next = after.next;
+            self.spots[head.0 as usize].end = after.end;
+        }
+    }
+    pub fn map_all(&mut self, values: usize) {
+        self.real.extend((self.real.len() as u32..values as u32).map(Value));
+    }
+
     fn follow(&mut self, forward: &FxHashMap<Value, Value>, values: usize) {
         self.real.clear();
         if forward.is_empty() {
             return;
         }
-        self.real.extend((0..values as u32).map(Value));
+        self.map_all(values);
         for (v, to) in forward {
             self.real[v.0 as usize] = *to;
         }
@@ -93,7 +131,7 @@ impl Room {
 
     fn find_blocks(&mut self, f: &Function) {
         self.spots.clear();
-        self.spots.resize(f.blocks.len(), Spot { edges: NOWHERE, reached: false, absorbed: false, next: Block::NONE, becomes: Block::NONE });
+        self.spots.resize(f.blocks.len(), Spot { edges: NOWHERE, reached: false, absorbed: false, next: Block::NONE, end: Block::NONE, becomes: Block::NONE });
         self.edges.clear();
         self.order.clear();
         self.order.push(Function::ENTRY);
@@ -112,7 +150,7 @@ impl Room {
             });
         }
     }
-    fn only_edge(&self, b: Block) -> Option<Edge> {
+    pub fn only_edge(&self, b: Block) -> Option<Edge> {
         let e = *self.edges.get(self.spots[b.0 as usize].edges as usize)?;
         (e.next == NOWHERE).then_some(e)
     }
@@ -187,17 +225,23 @@ impl Room {
 }
 
 pub fn finish(f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut [Block], homes: &mut Vec<(Value, u32)>) -> Function {
-    finish_with(f, forward, tracked, homes, None)
+    finish_with(f, forward, tracked, homes, None, None)
 }
 
-pub fn finish_with(f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut [Block], homes: &mut Vec<(Value, u32)>, record: Option<&mut Record>) -> Function {
-    ROOM.with_borrow_mut(|room| tidy(room, f, forward, tracked, homes, record))
+pub fn finish_with(f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut [Block], homes: &mut Vec<(Value, u32)>, choices: Option<Choices>, record: Option<&mut Record>) -> Function {
+    ROOM.with_borrow_mut(|room| tidy(room, f, forward, tracked, homes, choices, record))
 }
 
-fn tidy(room: &mut Room, mut f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut [Block], homes: &mut Vec<(Value, u32)>, mut record: Option<&mut Record>) -> Function {
+fn tidy(room: &mut Room, mut f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut [Block], homes: &mut Vec<(Value, u32)>, choices: Option<Choices>, mut record: Option<&mut Record>) -> Function {
     skip_empty(&mut f, tracked);
     room.follow(forward, f.values.len());
     room.find_blocks(&f);
+    if let Some(c) = choices
+        && c.make(room, &mut f)
+    {
+        room.map_all(f.values.len());
+        room.find_blocks(&f);
+    }
     room.find_live(&f);
     room.join_blocks(&f);
 
@@ -380,7 +424,7 @@ fn settle_moved(room: &mut Room) {
         room.fates[p.0 as usize].name = room.fates[leads[p.0 as usize].0 as usize].name;
     }
 }
-fn last(leads: &mut [Value], v: Value) {
+pub fn last(leads: &mut [Value], v: Value) {
     let mut end = v;
     while leads[end.0 as usize] != end {
         end = leads[end.0 as usize];

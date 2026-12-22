@@ -20,10 +20,11 @@ pub struct Opts {
     pub contracts: bool,
     pub homes: bool,
     pub record: bool,
+    pub choices: bool,
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, contracts: false, homes: false, record: false }
+        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, contracts: false, homes: false, record: false, choices: false }
     }
 }
 

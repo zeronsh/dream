@@ -60,7 +60,8 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
     let mut record = fx.record();
     let Fx { b, sigs, .. } = fx;
     let (f, forward) = b.take();
-    let f = crate::finish::finish_with(f, &forward, &mut [], &mut vec![], record.as_deref_mut());
+    let choices = (cx.opts.choices && record.is_none()).then_some(crate::choose::Choices { sources: cx.sources });
+    let f = crate::finish::finish_with(f, &forward, &mut [], &mut vec![], choices, record.as_deref_mut());
     Some(Compiled { f, sigs, uses: vec![], reads: Reads::default(), record })
 }
 
