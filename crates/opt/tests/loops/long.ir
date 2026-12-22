@@ -37,3 +37,29 @@ b2:
 b3:
   ret
 }
+
+func @even_elements(v0: ptr readonly nonnull, v1: i64) -> i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i32 1
+  v5 = iconst.i32 0
+  v6 = cmp.sgt v1, v2
+  br v6, b1(v2, v2), b3(v2)
+b1(v8: i64, v9: i64):
+  v10 = addr v0 + v8 * 4 + 0
+  v11 = load.i32 v10 + 0 align 4
+  v12 = and v11, v4
+  v13 = cmp.eq v12, v5
+  br v13, b4, b2(v9)
+b4:
+  v14 = sext.i64 v11
+  v15 = add v9, v14
+  jump b2(v15)
+b2(v16: i64):
+  v17 = add v8, v3
+  v18 = cmp.slt v17, v1
+  br v18, b1(v17, v16), b3(v16)
+b3(v19: i64):
+  ret v19
+}

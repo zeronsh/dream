@@ -28,6 +28,7 @@ pub(super) struct Gen<'a> {
     scalar: FxHashMap<Value, Value>,
     parts: FxHashMap<Value, Parts>,
     masks: FxHashMap<(Value, u32), Parts>,
+    evens: FxHashMap<(Value, u32), Parts>,
     apart: FxHashMap<u32, Vec<Parts>>,
     block_masks: FxHashMap<(Block, u32), Option<Parts>>,
     edge_masks: FxHashMap<(Block, Block, u32), Option<Parts>>,
@@ -379,6 +380,30 @@ impl Gen<'_> {
         self.masks.insert((v, w), r.clone());
         r
     }
+    fn even_where_changed(&self, c: Value, kept: Value, changed: Value) -> Option<Value> {
+        let Some(Inst::Cast(CastOp::Trunc, _, bits)) = self.f.def_inst(c).filter(|_| self.inside(c)) else { return None };
+        let changes = self.f.as_iconst(kept) == Some(0) || matches!(self.f.def_inst(changed), Some(Inst::Bin(_, x, y)) if x == kept || y == kept);
+        changes.then_some(bits)
+    }
+    fn even(&mut self, bits: Value, w: u32) -> Parts {
+        if let Some(p) = self.evens.get(&(bits, w)) {
+            return p.clone();
+        }
+        let own = self.f.ty(bits).scalar_bytes();
+        let p = self.lowest_bits(bits, own, Cc::Eq);
+        let p = if own == w { p } else { self.resize_int(p, Type::int_of_bytes(w), true) };
+        self.evens.insert((bits, w), p.clone());
+        p
+    }
+    fn lowest_bits(&mut self, bits: Value, w: u32, cc: Cc) -> Parts {
+        let (ity, (_, lanes)) = (Type::int_of_bytes(w), self.split(w));
+        let one = self.splat_const(ity, lanes, 1);
+        let zero = self.splat_const(ity, lanes, 0);
+        self.lanewise(&[bits], |g, x| {
+            let b = g.ins(Inst::Bin(BinOp::And, x[0], one));
+            g.ins(Inst::Cmp(cc, b, zero))
+        })
+    }
     fn invert(&mut self, p: Parts) -> Parts {
         p.into_iter().map(|x| self.ins(Inst::Un(UnOp::Not, x))).collect()
     }
@@ -415,14 +440,7 @@ impl Gen<'_> {
                 let (c, a, b) = (self.mask(c, w), self.mask(a, w), self.mask(b, w));
                 (0..c.len()).map(|j| self.ins(Inst::Select(c[j], a[j], b[j]))).collect()
             }
-            Inst::Cast(CastOp::Trunc, _, a) => {
-                let one = self.splat_const(ity, lanes, 1);
-                let zero = self.splat_const(ity, lanes, 0);
-                self.lanewise(&[a], |g, x| {
-                    let b = g.ins(Inst::Bin(BinOp::And, x[0], one));
-                    g.ins(Inst::Cmp(Cc::Ne, b, zero))
-                })
-            }
+            Inst::Cast(CastOp::Trunc, _, a) => self.lowest_bits(a, w, Cc::Ne),
             Inst::Load(..) => {
                 let bytes = self.load_vec(i);
                 let zero = self.splat_const(Type::I8, lanes, 0);
@@ -763,8 +781,11 @@ impl Gen<'_> {
             Inst::Un(o, a) => self.lanewise(&[a], |g, x| g.ins(Inst::Un(o, x[0]))),
             Inst::Fma(a, b, c) => self.lanewise(&[a, b, c], |g, x| g.ins(Inst::Fma(x[0], x[1], x[2]))),
             Inst::Select(c, a, b) => {
+                let (a, b, m) = match self.even_where_changed(c, a, b) {
+                    Some(bits) => (b, a, self.even(bits, ty.scalar_bytes())),
+                    None => (a, b, self.mask(c, ty.scalar_bytes())),
+                };
                 let (x, y) = (self.vec(a), self.vec(b));
-                let m = self.mask(c, ty.scalar_bytes());
                 (0..x.len()).map(|j| self.ins(Inst::Select(m[j], x[j], y[j]))).collect()
             }
             Inst::Cast(o, to, a) => {
@@ -1268,6 +1289,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         scalar: FxHashMap::default(),
         parts: FxHashMap::default(),
         masks: FxHashMap::default(),
+        evens: FxHashMap::default(),
         apart: FxHashMap::default(),
         block_masks: FxHashMap::default(),
         edge_masks: FxHashMap::default(),

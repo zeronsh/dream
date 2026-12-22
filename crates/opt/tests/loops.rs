@@ -381,3 +381,13 @@ fn a_load_that_decides_whether_a_loop_goes_on_is_not_done_ahead() {
         .unwrap();
     }
 }
+
+#[test]
+fn what_is_added_only_sometimes_is_kept_where_it_is_added() {
+    let m = parse::parse_module(include_str!("loops/long.ir")).unwrap();
+    let f = optimized(&m, "even_elements");
+    let has = |g: &dyn Fn(&dream_ir::Inst) -> bool| f.insts.iter().any(|i| g(&i.op));
+    let turned = has(&|i| matches!(i, dream_ir::Inst::Bin(dream_ir::BinOp::AndNot, ..) | dream_ir::Inst::Un(dream_ir::UnOp::Not, _)));
+    let equal = has(&|i| matches!(i, dream_ir::Inst::Cmp(dream_ir::Cc::Eq, a, _) if f.ty(*a).is_vector()));
+    assert!(equal && !turned, "{}", print::function(Some(&m), "even_elements", &f));
+}
