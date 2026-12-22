@@ -237,7 +237,7 @@ impl<'a> Fcx<'a> {
 
     pub fn iter_item_direct(&self, t: Ty) -> Option<Ty> {
         match t.kind() {
-            TyKind::Opaque(..) => resolve::iter_item(&self.cx.p, t),
+            TyKind::Opaque(..) => resolve::iter_item(&self.cx.p, &self.generics.bounds, t),
             TyKind::Param(i, _) => match self.generics.params.get(i as usize)?.kind {
                 GenericKind::Implicit(b) => match b.kind() {
                     TyKind::Adt(d, args) if d == self.cx.lang.iter => Some(args[0]),

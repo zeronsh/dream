@@ -1,0 +1,15 @@
+error[E0242]: `[value; n]` clones its value, but `Part` does not implement `Clone`
+ --> tests/fail/repeat_without_clone.dream:8:5
+  |
+8 |     [Part { text: "a".to_string() }; 3]
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = add `@derive(Clone)` to `Part`
+
+error[E0205]: `Vec<u8>` is not copyable: write `move row` to hand it over
+  --> tests/fail/repeat_without_clone.dream:15:6
+   |
+15 |     [row; 4]
+   |      ^^^
+   = or `row.clone()` to keep the original
+
+2 errors; `dream explain E0242` tells more

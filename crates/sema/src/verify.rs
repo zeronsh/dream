@@ -436,7 +436,7 @@ impl Verifier<'_> {
                     (IterSource::Slice, TyKind::Slice(s)) | (IterSource::Array, TyKind::Array(s, _)) => Some(s),
                     (IterSource::Slice, TyKind::Adt(d, args)) if self.is_lang(d, sym::VEC) && mode == Mode::Move => Some(args[0]),
                     (IterSource::Slice | IterSource::Array, _) => return self.bad(x.span, "a loop over something without elements"),
-                    (IterSource::Generator, _) => resolve::iter_item(self.p, it),
+                    (IterSource::Generator, _) => resolve::iter_item(self.p, &self.generics.bounds, it),
                     (IterSource::Next { args, .. }, _) => {
                         self.tys(args, x.span, "an iterator's argument");
                         None

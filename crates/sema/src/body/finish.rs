@@ -16,6 +16,7 @@ impl<'a> Fcx<'a> {
         self.report_open();
         self.zonk_body();
         self.check_given();
+        self.check_repeated();
         self.captures();
         self.cover();
     }
@@ -112,6 +113,29 @@ impl<'a> Fcx<'a> {
             self.s.infer.fail(i);
         }
         self.pending.clear();
+    }
+
+    fn check_repeated(&mut self) {
+        for list in std::mem::take(&mut self.repeated) {
+            let Expr { kind, span, .. } = self.body.exprs[list];
+            let (ExprKind::VecRepeat(value, _) | ExprKind::Repeat(value, _)) = kind else { continue };
+            let el = self.body.exprs[value].ty;
+            if el.has(flags::ERROR) || self.is_copy(el) {
+                continue;
+            }
+            let shown = self.show(el);
+            let clone = self.cx.lang.clone;
+            let d = match kind {
+                ExprKind::Repeat(_, n) if n.as_const() == Some(1) => continue,
+                ExprKind::Repeat(..) => Diag::error("E0242", span, format!("`[value; n]` copies its value, but `{shown}` is not copyable")),
+                _ if crate::resolve::holds(&self.cx.p, &self.generics.bounds, el, TraitRef { def: clone, args: Tys::default() }) => continue,
+                _ => {
+                    let d = Diag::error("E0242", span, format!("`[value; n]` clones its value, but `{shown}` does not implement `Clone`"));
+                    self.suggest_derive(d, el, clone)
+                }
+            };
+            self.diags.push(d);
+        }
     }
 
     fn check_given(&mut self) {

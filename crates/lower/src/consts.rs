@@ -409,9 +409,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn vec_repeat(&mut self, v: ExprId, n: ExprId, l: Lay, dst: Option<Addr>) -> Place {
         let TyKind::Adt(_, args) = l.ty.kind() else { panic!("list of type {}", self.cx.p.ty_str(l.ty)) };
-        let ops = vec![self.argument(v, Mode::Read), self.argument(n, Mode::Read)];
+        let (repeat, mode) = if dream_sema::resolve::is_copy(self.cx.p, args[0]) { (self.cx.lang.vec_repeat, Mode::Read) } else { (self.cx.lang.vec_repeat_clones, Mode::Move) };
+        let ops = vec![self.argument(v, mode), self.argument(n, Mode::Read)];
         let out = self.frames[self.fr].out;
-        self.call_def(self.cx.lang.vec_repeat, args, ops, l, dst, out)
+        self.call_def(repeat, args, ops, l, dst, out)
     }
 
     pub fn fill(&mut self, ptr: Value, x: Place, el: Lay, n: Value) {

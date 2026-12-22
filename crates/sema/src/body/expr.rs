@@ -906,11 +906,13 @@ impl<'a> Fcx<'a> {
         if let Some(TyKind::Adt(d, args)) = hint
             && d == self.cx.lang.vec
         {
-            let v = self.expr_to(v, args[0]);
+            let value = self.expr_to(v, args[0]);
+            self.hand_over(v, value);
             let n = self.expr_to(n, Ty::USIZE);
             self.need_alloc(span, "a `Vec` with elements");
-            let ty = Ty::adt(d, args);
-            return self.push(ExprKind::VecRepeat(v, n), ty, span);
+            let list = self.push(ExprKind::VecRepeat(value, n), Ty::adt(d, args), span);
+            self.repeated.push(list);
+            return list;
         }
         let el = match hint {
             Some(TyKind::Slice(x) | TyKind::Array(x, _)) => x,
@@ -920,10 +922,9 @@ impl<'a> Fcx<'a> {
         let env = self.env();
         let count = self.cx.const_arg(self.ast, env, n, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) });
         let el = self.body.exprs[v].ty;
-        if !self.is_copy(el) && count.as_const() != Some(1) && self.s.infer.kind(el).is_none() && !el.has(flags::ERROR) {
-            self.diags.push(Diag::error("E0242", span, format!("`[value; n]` copies its value, but `{}` is not copyable", self.show(el))));
-        }
-        self.push(ExprKind::Repeat(v, count), Ty::new(TyKind::Array(el, count)), span)
+        let array = self.push(ExprKind::Repeat(v, count), Ty::new(TyKind::Array(el, count)), span);
+        self.repeated.push(array);
+        array
     }
     pub fn need_alloc(&mut self, span: Span, what: &str) {
         let a = self.cx.lang.alloc;

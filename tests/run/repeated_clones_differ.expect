@@ -1,0 +1,5 @@
+== exit 101
+== stderr index out of bounds
+== stdout
+3 1 1001
+[{}, {}]

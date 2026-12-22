@@ -310,6 +310,19 @@ pub fn vec_repeat<T: Copy>(value: T, n: usize) -> Vec<T>
     v
 }
 
+@lang("Vec.repeat_clones")
+pub fn vec_repeat_clones<T: Clone>(move value: T, n: usize) -> Vec<T>
+    needs Alloc
+    ensures result.len == n
+{
+    let v: Vec<T> = vec_with_len(n)
+    if n > 0 {
+        for i in 1..n { v.ptr.add(i).store(value.clone()) }
+        v.ptr.store(move value)
+    }
+    v
+}
+
 impl<T: Eq> Eq for Vec<T> {
     @inline
     fn eq(self, other: Vec<T>) -> bool {

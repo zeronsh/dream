@@ -1,0 +1,26 @@
+@derive(Clone, Debug)
+struct Row {
+    name: String
+    cells: Vec<u32>
+}
+
+fn copies<T: Clone>(move value: T, count: usize) -> Vec<T>
+    needs Alloc
+{
+    [move value; count]
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let n = 3
+    var grid: Vec<Vec<u64>> = [[0; n]; n]
+    grid[1][2] = 5
+    grid[0].push(9)
+    Out.println("{grid:?}")
+    var rows = copies(Row { name: "a".to_string(), cells: [1, 2] }, 2)
+    rows[0].cells[0] = 7
+    rows[1].name.push('b')
+    Out.println("{rows:?}")
+    Out.println("{copies(4u8, 3):?} {copies(grid[2].clone(), 0).len}")
+}

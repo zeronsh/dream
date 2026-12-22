@@ -338,7 +338,19 @@ impl<'p> Ops<'p> {
     }
     pub fn repeat(&mut self, v: T, n: T, ty: Ty) -> T {
         let k = if self.is_vec(ty) { self.vec_kind(ty) } else { self.kind(ty) };
-        let s = self.ar.rep(v, n, k);
+        let shared = match self.bare(ty).kind() {
+            TyKind::Adt(_, args) => dream_sema::resolve::is_copy_in(self.sh.p, &self.bounds, args[0]),
+            _ => true,
+        };
+        let s = if shared {
+            self.ar.rep(v, n, k)
+        } else {
+            let clones = self.ar.sym(k, sym::EMPTY);
+            let len = self.ar.seq_len(clones);
+            let counted = self.ar.eq(len, n);
+            self.fact(counted);
+            clones
+        };
         let top = self.ar.int(i64::MAX as i128);
         let f = self.ar.le(n, top);
         self.fact(f);

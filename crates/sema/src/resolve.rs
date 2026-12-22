@@ -129,14 +129,14 @@ pub fn builtin(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {
         return is_copy_in(p, env, ty);
     }
     if lang(sym::ITER) {
-        return iter_item(p, ty).is_some_and(|i| t.args.first() == Some(&i));
+        return iter_item(p, env, ty).is_some_and(|i| t.args.first() == Some(&i));
     }
     false
 }
 
-pub fn iter_item(p: &Program, ty: Ty) -> Option<Ty> {
+pub fn iter_item(p: &Program, env: &[Bound], ty: Ty) -> Option<Ty> {
     match ty.kind() {
-        TyKind::Opaque(f, args) => Some(normalize(p, p.opaque.get(&f)?.item.subst(args))),
+        TyKind::Opaque(f, args) => Some(normalize_in(p, env, p.opaque.get(&f)?.item.subst(args))),
         _ => None,
     }
 }
@@ -145,7 +145,7 @@ pub fn resolve_method(p: &Program, method: DefId, args: Tys) -> Option<(DefId, T
     let trait_ = p.defs[method].parent;
     let n = p.traits[&trait_].generics.params.len();
     let Some((im, iargs)) = find_impl(p, trait_, args[0], intern_tys(&args[1..n])) else {
-        let provided = iter_item(p, args[0]).is_some() && p.fns.get(&method).is_some_and(|f| f.has_body);
+        let provided = iter_item(p, &[], args[0]).is_some() && p.fns.get(&method).is_some_and(|f| f.has_body);
         return provided.then_some((method, args));
     };
     Some(member_of(p, im, iargs, method, args, n))

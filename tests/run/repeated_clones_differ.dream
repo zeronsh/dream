@@ -1,0 +1,24 @@
+struct Numbered {
+    n: usize
+    name: String
+}
+
+impl Clone for Numbered {
+    fn clone(self) -> Numbered
+        needs Alloc
+    {
+        Numbered { n: self.n + 1000, name: self.name.clone() }
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let xs = [1, 2, 3]
+    let copies: Vec<Numbered> = [Numbered { n: 1, name: "a".to_string() }; 3]
+    let last = copies[2].n
+    Out.println("{copies.len} {copies[0].n} {last}")
+    let counts: Vec<Map<str, u32>> = [Map.new(); 2]
+    Out.println("{counts:?}")
+    Out.println("{xs[last]}")
+}

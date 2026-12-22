@@ -1,0 +1,23 @@
+struct Part {
+    text: String
+}
+
+fn parts() -> Vec<Part>
+    needs Alloc
+{
+    [Part { text: "a".to_string() }; 3]
+}
+
+fn grid() -> Vec<Vec<u8>>
+    needs Alloc
+{
+    let row: Vec<u8> = [0; 4]
+    [row; 4]
+}
+
+fn main()
+    needs Alloc
+{
+    parts()
+    grid()
+}
