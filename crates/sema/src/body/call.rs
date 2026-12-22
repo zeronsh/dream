@@ -128,6 +128,7 @@ impl<'a> Fcx<'a> {
                     self.check_args_loosely(args);
                     return self.error(span);
                 };
+                self.check_internal(m, name);
                 let me = self.s.infer.fresh(Kind::Any, name.span);
                 let target = self.trait_target(t, m, me, None, name.span);
                 let of = intern_tys(&target.inst[1..]);
@@ -154,8 +155,10 @@ impl<'a> Fcx<'a> {
             self.check_args_loosely(args);
             return self.error(span);
         };
-        self.use_service(s, name.span, Some(*m));
-        self.call(Target { def: *m, inst: sargs.to_vec(), trait_: false }, None, targs, args, want, span, name.span)
+        let m = *m;
+        self.check_internal(m, name);
+        self.use_service(s, name.span, Some(m));
+        self.call(Target { def: m, inst: sargs.to_vec(), trait_: false }, None, targs, args, want, span, name.span)
     }
 
     fn def_call(&mut self, d: DefId, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty, span: Span, name_span: Span) -> ExprId {

@@ -295,10 +295,6 @@ impl Cx<'_> {
                         if let Some(t) = self.lower_bound(a, env, self_ty, of, &mut Sink { diags, infer: None }) {
                             if Some(&t.def) == self.p.lang.items.get(&sym::COPY) {
                                 diags.push(Diag::error("E0223", a.tys[of].span, "`Copy` cannot be implemented by hand").note("a type is copyable when all its parts are"));
-                            } else if !self.in_std(d)
-                                && let Some(m) = a.item_lists[items].iter().map(|m| a.items[*m].name).find(|m| self.p.defs.iter().any(|x| x.internal && x.parent == t.def && x.name == m.sym))
-                            {
-                                diags.push(Diag::error("E0103", m.span, format!("`{}` is internal to std", m.sym)));
                             }
                             target = ImplOf::Trait(t);
                             ok = self_ty != Ty::ERROR;
@@ -796,7 +792,9 @@ impl Cx<'_> {
             diags.push(Diag::error("E0236", self.impl_span(d), format!("this impl of {kind} `{what}` is missing {}", missing.join(", "))).label(def_span(self, target), "declared here"));
         }
         for (name, m) in sorted(&i.methods) {
-            if self.p.defs[m].kind == DefKind::Const {
+            if !self.in_std(d) && wanted.iter().any(|w| w.0 == name && self.p.defs[w.1].internal) {
+                diags.push(Diag::error("E0103", def_span(self, m), format!("`{name}` is internal to std")));
+            } else if self.p.defs[m].kind == DefKind::Const {
                 diags.push(Diag::error("E0225", def_span(self, m), format!("an impl of `{what}` cannot define constants")).note(format!("move `{name}` into an `impl {} {{ .. }}` of its own", self.show(i.ty))));
             } else if !wanted.iter().any(|w| w.0 == name) {
                 let mut c = Closest::new(name.as_str());

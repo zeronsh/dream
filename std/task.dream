@@ -569,6 +569,7 @@ pub fn forget_fd(fd: i32) {
 @lang("Io")
 @sealed
 pub service Io {
+    @internal
     fn start()
 
     fn yield()

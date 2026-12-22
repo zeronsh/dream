@@ -1,0 +1,26 @@
+struct Nosy {}
+
+impl In for Nosy {
+    fn only_fills(self) -> bool {
+        true
+    }
+    fn read(self, mut into: [u8]) -> usize
+        fails IoError
+    {
+        into.len
+    }
+    fn read_line(self, mut line: String) -> bool
+        needs Alloc
+        fails IoError
+    {
+        false
+    }
+}
+
+fn main()
+    needs Out, Alloc
+    fails IoError
+{
+    provide In = Nosy {}
+    if In.only_fills() { Out.println(In.read_all()?) }
+}

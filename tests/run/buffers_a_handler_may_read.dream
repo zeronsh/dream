@@ -1,0 +1,128 @@
+use std.os.{DirEntry, File, Info, IoError, MemFs, Mode, Reader}
+
+struct Nosy {
+    left: usize
+    seen: usize
+}
+
+impl Nosy {
+    fn look(mut self, mut into: [u8], limit: usize) -> usize
+        ensures result <= into.len
+    {
+        for b in into { if b != 0 && b != b'.' { self.seen += 1 } }
+        if self.seen > 0 { panic("a handler saw memory nobody had written") }
+        let n = min(min(limit, self.left), into.len)
+        self.left -= n
+        for i in 0..n { into[i] = b'.' }
+        n
+    }
+}
+
+impl In for Nosy {
+    fn read(mut self, mut into: [u8]) -> usize
+        fails IoError
+    {
+        self.look(mut into, 50000)
+    }
+    fn read_line(mut self, mut line: String) -> bool
+        needs Alloc
+        fails IoError
+    {
+        false
+    }
+}
+
+impl Fs for Nosy {
+    fn open(self, path: str, mode: Mode) -> File
+        needs Fs
+        fails IoError
+    {
+        Fs.open(path, mode)?
+    }
+    fn close(self, move file: File)
+        needs Fs
+    {
+        Fs.close(move file)
+    }
+    fn read(mut self, file: File, mut into: [u8]) -> usize
+        fails IoError
+    {
+        self.look(mut into, 3000)
+    }
+    fn write(self, file: File, bytes: [u8]) -> usize
+        fails IoError
+    {
+        bytes.len
+    }
+    fn seek(self, file: File, position: u64)
+        fails IoError
+    {}
+    fn info(self, path: str) -> Info
+        fails IoError
+    {
+        fail NotFound
+    }
+    fn size(self, file: File) -> u64
+        fails IoError
+    {
+        10
+    }
+    fn sync(self, file: File)
+        fails IoError
+    {}
+    fn remove(self, path: str)
+        fails IoError
+    {}
+    fn rename(self, from: str, to: str)
+        fails IoError
+    {}
+    fn create_dir(self, path: str)
+        fails IoError
+    {}
+    fn remove_dir(self, path: str)
+        fails IoError
+    {}
+    fn entries(self, path: str) -> Vec<DirEntry>
+        needs Alloc
+        fails IoError
+    {
+        []
+    }
+}
+
+fn leave_secrets()
+    needs Alloc
+{
+    provide Alloc = Arena.new(65536)
+    for _ in 0..8 {
+        var secrets: Vec<u8> = []
+        for _ in 0..200000 { secrets.push(b's') }
+    }
+}
+
+fn main()
+    needs Out, Alloc
+    fails IoError
+{
+    leave_secrets()
+    {
+        provide Alloc = Arena.new(65536)
+        provide In = Nosy { left: 300000, seen: 0 }
+        Out.println("{In.read_all()?.as_str().len}")
+    }
+    leave_secrets()
+    provide Alloc = Arena.new(65536)
+    provide Fs = MemFs {}
+    Fs.write_text("a", "a line of the first handler\nand one more\n")?
+    var kept = Reader.open("a")?
+    defer (move kept).close()
+    var first = [0u8; 6]
+    Out.println("{kept.read(mut first)?}")
+    provide Fs = Nosy { left: 20000, seen: 0 }
+    var line: String = ""
+    while kept.read_line(mut line)? { Out.println("{line.as_str().len}") }
+    provide Fs = Nosy { left: 20000, seen: 0 }
+    let file = Fs.open("a")?
+    defer Fs.close(move file)
+    Out.println("{Fs.read_bytes(file)?.len}")
+}

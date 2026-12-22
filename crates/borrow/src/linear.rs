@@ -1,6 +1,5 @@
 use crate::check::{Checker, Shared};
 use crate::flow::Flows;
-use crate::props;
 use dream_base::Span;
 use dream_thir::*;
 use std::cell::RefCell;

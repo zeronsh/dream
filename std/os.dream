@@ -243,6 +243,8 @@ pub service Fs {
         var at = 0usize
         while at < bytes.len { at += Fs.write(file, bytes[at..])? }
     }
+    @internal
+    fn only_fills() -> bool { false }
     fn read_bytes(file: File) -> Vec<u8>
         needs Alloc
         fails IoError
@@ -250,8 +252,13 @@ pub service Fs {
         var bytes: Vec<u8> = []
         let expected = Fs.size(file) else { 0 }
         bytes.reserve(max(expected as usize + 1, 512))
+        let zeroed = !Fs.only_fills()
+        if zeroed { bytes.spare_slice().fill(0) }
         loop {
-            if bytes.len == bytes.capacity() { bytes.reserve(bytes.len) }
+            if bytes.len == bytes.capacity() {
+                bytes.reserve(bytes.len)
+                if zeroed { bytes.spare_slice().fill(0) }
+            }
             let n = Fs.read(file, mut bytes.spare_slice())?
             if n == 0 { return bytes }
             bytes.set_len(bytes.len + n)
@@ -365,6 +372,7 @@ pub linear struct Reader {
     file: File
     block: Vec<u8>
     at: usize
+    filled: usize
 }
 
 impl Reader {
@@ -373,7 +381,7 @@ impl Reader {
         fails IoError
     {
         let file = Fs.open(path)?
-        Reader { file: move file, block: Vec.with_capacity(BLOCK), at: 0 }
+        Reader { file: move file, block: Vec.with_capacity(BLOCK), at: 0, filled: 0 }
     }
     fn refill(mut self) -> bool
         needs Fs
@@ -381,8 +389,14 @@ impl Reader {
     {
         self.at = 0
         self.block.clear()
+        let room = self.block.capacity()
+        if self.filled < room && !Fs.only_fills() {
+            self.block.spare_slice().fill(0)
+            self.filled = room
+        }
         let n = Fs.read(self.file, mut self.block.spare_slice())?
         self.block.set_len(n)
+        self.filled = max(self.filled, n)
         n > 0
     }
     pub fn read(mut self, mut into: [u8]) -> usize
@@ -478,7 +492,10 @@ fn finish_line(mut line: String)
     fails IoError
 {
     if line.bytes.last() == Some(b'\r') { line.bytes.pop() }
-    if !is_utf8(line.bytes) { fail NotText }
+    if !is_utf8(line.bytes) {
+        line.clear()
+        fail NotText
+    }
 }
 
 pub struct OsFs {}
@@ -506,6 +523,7 @@ fn parse_info(stat: [u64; 18]) -> Info {
 
 @root
 impl Fs for OsFs {
+    fn only_fills(self) -> bool { true }
     fn open(self, path: str, mode: Mode) -> File
         fails IoError
     {
@@ -644,14 +662,21 @@ pub service In {
         fails IoError
         ensures result <= into.len
 
+    @internal
+    fn only_fills() -> bool { false }
     fn read_all() -> String
         needs Alloc
         fails IoError
     {
         var bytes: Vec<u8> = []
         bytes.reserve(65536)
+        let zeroed = !In.only_fills()
+        if zeroed { bytes.spare_slice().fill(0) }
         loop {
-            if bytes.len == bytes.capacity() { bytes.reserve(bytes.len) }
+            if bytes.len == bytes.capacity() {
+                bytes.reserve(bytes.len)
+                if zeroed { bytes.spare_slice().fill(0) }
+            }
             let n = In.read(mut bytes.spare_slice())?
             if n == 0 { break }
             bytes.set_len(bytes.len + n)
@@ -714,6 +739,7 @@ pub fn take_line(held: [u8], mut line: String) -> (usize, bool)
 
 @root
 impl In for OsIn {
+    fn only_fills(self) -> bool { true }
     fn read(mut self, mut into: [u8]) -> usize
         fails IoError
     {
@@ -753,6 +779,7 @@ pub struct TextIn {
 }
 
 impl In for TextIn {
+    fn only_fills(self) -> bool { true }
     fn read(mut self, mut into: [u8]) -> usize
         fails IoError
     {
@@ -1077,6 +1104,7 @@ impl MemFs {
 }
 
 impl Fs for MemFs {
+    fn only_fills(self) -> bool { true }
     fn open(mut self, path: str, mode: Mode) -> File
         needs Alloc
         fails IoError

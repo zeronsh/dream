@@ -300,12 +300,18 @@ impl<'a> Fcx<'a> {
         self.check_args_loosely(args);
         self.error(span)
     }
-    pub fn check_visible(&mut self, def: DefId, name: ast::Ident) {
-        let d = &self.cx.p.defs[def];
-        if d.internal && !self.cx.in_std(self.owner) {
+    pub fn check_internal(&mut self, def: DefId, name: ast::Ident) -> bool {
+        let hidden = self.cx.p.defs[def].internal && !self.cx.in_std(self.owner);
+        if hidden {
             self.diags.push(Diag::error("E0103", name.span, format!("`{}` is internal to std", name.sym)));
+        }
+        hidden
+    }
+    pub fn check_visible(&mut self, def: DefId, name: ast::Ident) {
+        if self.check_internal(def, name) {
             return;
         }
+        let d = &self.cx.p.defs[def];
         if !d.is_pub && self.cx.module_of(def) != self.cx.scopes[self.scope].module {
             let m = self.cx.p.path(self.cx.module_of(def));
             self.diags.push(Diag::error("E0103", name.span, format!("`{}` is private to module `{m}`", name.sym)).label(d.span, "add `pub` here to use it from other modules"));
