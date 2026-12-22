@@ -1,15 +1,20 @@
 use cases.Cases
 use code.{Constant, LOCAL, NONE, Op, Program, special_name}
-use fields.{Fields, Separator, Span, Splitting, char_len, inside_quotes, is_quoted, put_unquoted}
+use fields.{
+    Fields, Separator, Span, Splitting, first_letters, inside_quotes, is_quoted, letters,
+    put_unquoted
+}
 use format.{Format, GIVEN, Spec, Style, parse_format, put_padded, put_spec}
 use lexer.unescape
-use numbers.{looks_numeric, put_made, put_number, strtonum, to_number}
+use numbers.{looks_numeric, put_number, strtonum, to_number}
 use patterns.{PatternProblem, Patterns}
+use std.calendar.Zone
 use std.os.{Child, IoError}
+use std.time.Time
 use streams.{Input, Records, STDOUT, Streams, finish_file, new_input, status_of}
 use table.{Table, whole_key}
 use texts.{Cell, EMPTY, Texts}
-use times.{put_time, time_of}
+use times.time_of
 use tree.{Builtin, Direction, Special}
 
 pub enum Trouble {
@@ -104,6 +109,8 @@ pub struct Machine {
     second: Vec<u8> = []
     built: Vec<u8> = []
     cases: Cases = Cases {}
+    zone: Zone = Zone {}
+    knows_zone: bool = false
     arguments: Vec<usize> = []
     formats: Vec<Format> = []
     pieces: Fields = Fields {}
@@ -183,50 +190,12 @@ fn separator_of(text: [u8], mut patterns: Patterns, for_long: bool) -> Separator
     Pattern(if for_long { patterns.keep(text)? } else { patterns.add(text)? })
 }
 
-fn count_chars(text: [u8]) -> usize {
-    var n = 0usize
-    var i = 0usize
-    while i < text.len {
-        i += char_len(text, i)
-        n += 1
-    }
-    n
-}
-
-fn char_offset(text: [u8], chars: usize) -> usize {
-    var left = chars
-    var i = 0usize
-    while i < text.len && left > 0 {
-        i += char_len(text, i)
-        left -= 1
-    }
-    i
-}
-
-fn is_ascii(text: [u8]) -> bool {
-    var all = 0u8
-    for b in text { all |= b }
-    all < 0x80
-}
-
-fn find_text(text: [u8], wanted: [u8]) -> Option<usize> {
-    if wanted.len == 0 { return Some(0) }
-    var i = 0usize
-    while i + wanted.len <= text.len {
-        let n = text[i..text.len - wanted.len + 1].find(wanted[0]) else { return None }
-        i += n
-        if text[i..i + wanted.len] == wanted { return Some(i) }
-        i += 1
-    }
-    None
-}
-
 fn put_char(mut out: Vec<u8>, x: f64, utf8: bool)
     needs Alloc
 {
     let code = if x > 0.0 { x as u64 as i64 } else { x as i64 }
     if utf8 && code >= 128 && char.from_u32(min(code, 0xffff_ffff) as u32) is Some(c) {
-        put_made(mut out, "{c}")
+        out.push_str("{c}")
     } else {
         out.push(code as u8)
     }
@@ -256,12 +225,6 @@ fn put_replacement(mut out: Vec<u8>, with: [u8], matched: [u8])
         }
         i += 1
     }
-}
-
-fn text_of(bytes: [u8]) -> String
-    needs Alloc
-{
-    String.from_utf8(bytes.to_vec()) else { "?" }
 }
 
 impl Machine {
@@ -360,12 +323,12 @@ impl Machine {
         self.how = Quoted
         self.main.fields.reset()
     }
-    pub fn preset(mut self, name: str, value: str)
+    pub fn preset(mut self, name: str, value: [u8])
         needs Alloc
         fails Trouble
     {
         let special = special_name(name)
-        let bytes = unescape(value.bytes(), false)
+        let bytes = unescape(value, false)
         let made = Cell.Input(self.texts.make(bytes))
         let i = self.global(name) else {
             if special != Special.Plain { self.changed_special(special, made)? }
@@ -1112,19 +1075,12 @@ impl Machine {
             self.built.extend(whole)
             return
         }
-        let wide = self.utf8 && !is_ascii(whole)
-        var text = whole
-        if spec.precision >= 0 {
-            let limit = spec.precision as usize
-            text = whole[.. if wide { char_offset(whole, limit) } else { min(limit, whole.len) }]
+        let text = if spec.precision < 0 {
+            whole
+        } else {
+            first_letters(whole, self.utf8, spec.precision as usize)
         }
-        put_padded(
-            mut self.built,
-            text,
-            if wide { count_chars(text) } else { text.len },
-            spec.width,
-            spec.minus
-        )
+        put_padded(mut self.built, text, letters(text, self.utf8), spec.width, spec.minus)
     }
     fn put_character(mut self, c: Cell, spec: Spec)
         needs Alloc
@@ -1136,7 +1092,7 @@ impl Machine {
             let page = page_of(self.owned, self.own, self.main.buffer)
             let text = show(self.texts, page, self.number_style, mut self.first, c)
             if text.len > 0 {
-                self.second.extend(text[.. if self.utf8 { char_len(text, 0) } else { 1 }])
+                self.second.extend(first_letters(text, self.utf8, 1))
             }
         }
         let body = if self.second.len == 0 { b"\x00" } else { self.second.as_slice() }
@@ -1150,7 +1106,7 @@ impl Machine {
         let page = page_of(self.owned, self.own, self.main.buffer)
         let name = show(self.texts, page, self.number_style, mut self.first, self.cells[to])
         streams.output(name, direction) catch {
-            e => fail Writing { name: text_of(name), error: e }
+            e => fail Writing { name: String.from_utf8_lossy(name.to_vec()), error: e }
         }
     }
     fn print_far(mut self, mut streams: Streams, direction: Direction, to: usize)
@@ -1199,7 +1155,7 @@ impl Machine {
     }
     @noinline
     fn print_here(
-        mut self,
+        self,
         mut streams: Streams,
         code: [Op],
         pc: usize,
@@ -1257,8 +1213,7 @@ impl Machine {
         let c = self.cells[a]
         let page = page_of(self.owned, self.own, self.main.buffer)
         let text = show(self.texts, page, self.number_style, mut self.first, c)
-        let wide = self.utf8 && !is_ascii(text)
-        let chars = if wide { count_chars(text) } else { text.len }
+        let chars = letters(text, self.utf8)
         let skipped = if start.trunc() > 1.0 {
             min(start.trunc() - 1.0, chars as f64) as usize
         } else {
@@ -1269,8 +1224,8 @@ impl Machine {
         } else {
             0
         }
-        let from = if wide { char_offset(text, skipped) } else { skipped }
-        let until = if wide { from + char_offset(text[from..], taken) } else { from + taken }
+        let from = first_letters(text, self.utf8, skipped).len
+        let until = from + first_letters(text[from..], self.utf8, taken).len
         if view_of(c) is Some((whole, _)) {
             self.put(to, Piece { from: whole + from as u32, to: whole + until as u32 })
             return
@@ -1285,8 +1240,8 @@ impl Machine {
         let page = page_of(self.owned, self.own, self.main.buffer)
         let text = show(self.texts, page, self.number_style, mut self.first, self.cells[a])
         let wanted = show(self.texts, page, self.number_style, mut self.second, self.cells[b])
-        let i = find_text(text, wanted) else { return 0.0 }
-        (if self.utf8 && !is_ascii(text[..i]) { count_chars(text[..i]) } else { i } + 1) as f64
+        let i = text.find_bytes(wanted) else { return 0.0 }
+        (letters(text[..i], self.utf8) + 1) as f64
     }
     fn change_case(mut self, to: usize, a: usize, upper: bool)
         needs Alloc
@@ -1294,7 +1249,7 @@ impl Machine {
         self.built.clear()
         let page = page_of(self.owned, self.own, self.main.buffer)
         show_into(mut self.built, self.texts, page, self.number_style, self.cells[a])
-        if self.utf8 && !is_ascii(self.built) && str.from_utf8(self.built) is Some(text) {
+        if self.utf8 && !self.built.is_ascii() && str.from_utf8(self.built) is Some(text) {
             self.spare.clear()
             self.cases.put(mut self.spare, text, upper)
             swap(mut self.built, mut self.spare)
@@ -1397,12 +1352,11 @@ impl Machine {
             let made = self.texts.make(self.second[from..to])
             let place = self.tables[id].place_whole(i as i64)
             self.tables[id].put(place, Input(made))
-            let counted = self.utf8 && !is_ascii(self.second[..to])
-            let start = if counted { count_chars(self.second[..from]) } else { from }
-            let length = if counted { count_chars(self.second[from..to]) } else { to - from }
+            let start = letters(self.second[..from], self.utf8)
+            let length = letters(self.second[from..to], self.utf8)
             for (name, number) in [("start", start + 1), ("length", length)] {
                 self.first.clear()
-                put_made(mut self.first, "{i}")
+                self.first.push_str("{i}")
                 self.first.extend(self.subscript)
                 self.first.extend(name.bytes())
                 let place = self.tables[id].place_word(mut self.texts, self.first)
@@ -1420,13 +1374,8 @@ impl Machine {
         let text = show(self.texts, page, self.number_style, mut self.first, self.cells[a])
         var (start, length) = (0.0, -1.0)
         if self.patterns.find(which, text, 0) is Some((from, until)) {
-            if self.utf8 && !is_ascii(text[..until]) {
-                start = (count_chars(text[..from]) + 1) as f64
-                length = count_chars(text[from..until]) as f64
-            } else {
-                start = (from + 1) as f64
-                length = (until - from) as f64
-            }
+            start = (letters(text[..from], self.utf8) + 1) as f64
+            length = letters(text[from..until], self.utf8) as f64
         }
         if self.match_start != usize.MAX { self.put_new(self.match_start, start) }
         if self.match_length != usize.MAX { self.put_new(self.match_length, length) }
@@ -1451,7 +1400,7 @@ impl Machine {
             let (start, end) = self.patterns.find(which, text, from) else { break }
             if start == end && start == last {
                 if start >= text.len { break }
-                from = start + if self.utf8 { char_len(text, start) } else { 1 }
+                from = start + first_letters(text[start..], self.utf8, 1).len
                 last = usize.MAX
                 if self.patterns.find(which, text, from) is None { break }
                 continue
@@ -1469,7 +1418,7 @@ impl Machine {
             if !all { break }
             if start == end {
                 if start >= text.len { break }
-                from = start + if self.utf8 { char_len(text, start) } else { 1 }
+                from = start + first_letters(text[start..], self.utf8, 1).len
                 last = usize.MAX
             }
         }
@@ -1501,8 +1450,7 @@ impl Machine {
             let name = show(self.texts, page, self.number_style, mut self.first, c).to_vec()
             if name.len == 0 { continue }
             if assignment(name) is Some(split) {
-                let (variable, value) = (text_of(name[..split]), text_of(name[split + 1..]))
-                self.preset(variable, value)?
+                self.preset(str.from_utf8_lossy(name[..split]), name[split + 1..])?
                 continue
             }
             self.any_file = true
@@ -1522,7 +1470,7 @@ impl Machine {
         fails Trouble
     {
         let place = streams.open_input(name) catch {
-            e => fail Reading { name: text_of(name), error: e }
+            e => fail Reading { name: String.from_utf8_lossy(name.to_vec()), error: e }
         }
         self.hold_record()
         self.main.place = place
@@ -1679,9 +1627,8 @@ impl Machine {
     {
         streams.flush_all()
         let page = page_of(self.owned, self.own, self.main.buffer)
-        let command =
-            text_of(show(self.texts, page, self.number_style, mut self.first, self.cells[a]))
-        match move try Proc.start(["/bin/sh", "-c", command]) {
+        let command = show(self.texts, page, self.number_style, mut self.first, self.cells[a])
+        match move try Proc.start_raw([b"/bin/sh", b"-c", command]) {
             Ok(child) => {
                 let Child { id, input, out } = move child
                 finish_file(move input)
@@ -1781,7 +1728,7 @@ impl Machine {
             last = end
             if start == end {
                 if start >= text.len { break }
-                from = start + if self.utf8 { char_len(text, start) } else { 1 }
+                from = start + first_letters(text[start..], self.utf8, 1).len
             } else {
                 from = end
             }
@@ -1790,7 +1737,7 @@ impl Machine {
         self.put_built(to)
     }
     fn rare(mut self, mut streams: Streams, to: usize, which: Builtin)
-        needs Alloc, Fs, Proc, Clock
+        needs Alloc, Fs, Proc, Env, Clock
         fails Trouble
     {
         let count = self.arguments.len
@@ -1868,34 +1815,44 @@ impl Machine {
                 return
             }
             Mktime => {
+                self.learn_zone()
                 let page = page_of(self.owned, self.own, self.main.buffer)
-                time_of(show(self.texts, page, self.number_style, mut self.first, self.cells[a]))
+                let text = show(self.texts, page, self.number_style, mut self.first, self.cells[a])
+                time_of(text, self.zone)
             }
             _ => 0.0
         }
         self.put_new(to, result)
     }
-    fn write_time(mut self, count: usize)
-        needs Alloc, Clock
+    fn learn_zone(mut self)
+        needs Alloc, Fs, Env
     {
+        if self.knows_zone { return }
+        self.knows_zone = true
+        self.zone = Zone.local()
+    }
+    fn write_time(mut self, count: usize)
+        needs Alloc, Fs, Env, Clock
+    {
+        self.learn_zone()
         let page = page_of(self.owned, self.own, self.main.buffer)
         let form = if count > 0 {
             show(self.texts, page, self.number_style, mut self.first, self.cells[self.arguments[0]])
         } else {
-            b"%a %b %e %H:%M:%S UTC %Y"
+            b"%a %b %e %H:%M:%S %Z %Y"
         }
-        let seconds = if count > 1 {
-            self.number(self.cells[self.arguments[1]]) as i64
+        let time = if count > 1 {
+            Time { seconds: self.number(self.cells[self.arguments[1]]) as i64 }
         } else {
-            Clock.time().seconds
+            Clock.time()
         }
         self.built.clear()
-        put_time(mut self.built, form, seconds)
+        time.write(mut self.built, form, self.zone)
     }
 
     @noinline
     fn other(mut self, program: Program, mut streams: Streams, here: usize, from: usize) -> bool
-        needs Alloc, Fs, Proc, Err, Clock
+        needs Alloc, Fs, Proc, Env, Err, Clock
         fails Trouble
     {
         let code = program.code.as_slice()
@@ -2139,7 +2096,7 @@ impl Machine {
             _ if self.utf8 => {
                 let page = page_of(self.owned, self.own, self.main.buffer)
                 let text = show(self.texts, page, self.number_style, mut self.first, c)
-                if is_ascii(text) { text.len } else { count_chars(text) }
+                text.char_count()
             }
             _ => self.length_of(c)
         }
@@ -2199,7 +2156,7 @@ impl Machine {
         self.next_pc = call.pc
     }
     pub fn run(mut self, program: Program, mut streams: Streams) -> i32
-        needs Alloc, Fs, Proc, Err, Clock
+        needs Alloc, Fs, Proc, Env, Err, Clock
         fails Trouble
     {
         let code = program.code.as_slice()

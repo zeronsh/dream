@@ -1,4 +1,4 @@
-use numbers.{put_general, put_made, put_number, put_scientific, put_special, put_whole}
+use numbers.{put_general, put_number, put_scientific, put_special}
 
 pub enum Piece {
     Literal { from: u32, to: u32 }
@@ -153,9 +153,9 @@ fn put_integer(mut out: Vec<u8>, value: f64, spec: Spec)
     if decimal {
         let size = x.abs()
         if size < 1e18 {
-            put_made(mut digits, "{size as u64}")
+            digits.push_str("{size as u64}")
         } else {
-            put_made(mut digits, "{size.with_decimals(0)}")
+            digits.push_str("{size.with_decimals(0)}")
         }
     } else {
         if x >= 18446744073709551616.0 || x < -9223372036854775808.0 {
@@ -173,10 +173,10 @@ fn put_integer(mut out: Vec<u8>, value: f64, spec: Spec)
         let bits = if negative { x as i64 as u64 } else { x as u64 }
         negative = false
         match kind {
-            b'x' => put_made(mut digits, "{bits:x}")
-            b'X' => put_made(mut digits, "{bits:X}")
-            b'o' => put_octal(mut digits, bits)
-            _ => put_made(mut digits, "{bits}")
+            b'x' => digits.push_str("{bits:x}")
+            b'X' => digits.push_str("{bits:X}")
+            b'o' => digits.push_str("{bits:o}")
+            _ => digits.push_str("{bits}")
         }
         if spec.full && bits != 0 {
             if kind == b'x' { prefix = "0x" }
@@ -188,20 +188,6 @@ fn put_integer(mut out: Vec<u8>, value: f64, spec: Spec)
     let more = max(spec.precision as i64, 0) as usize -| digits.len
     let plain = Spec { plus: spec.plus && decimal, space: spec.space && decimal, ..spec }
     put_signed(mut out, negative, prefix, more, digits, plain, spec.zero && spec.precision < 0)
-}
-
-fn put_octal(mut out: Vec<u8>, bits: u64)
-    needs Alloc
-{
-    var shift = 63u32
-    var any = false
-    loop {
-        let digit = (bits >> shift & 7) as u8
-        any = any || digit != 0 || shift == 0
-        if any { out.push(b'0' + digit) }
-        if shift == 0 { return }
-        shift -= 3
-    }
 }
 
 fn put_float(mut out: Vec<u8>, x: f64, spec: Spec)
@@ -216,7 +202,7 @@ fn put_float(mut out: Vec<u8>, x: f64, spec: Spec)
     var body: Vec<u8> = []
     match spec.kind {
         b'f' | b'F' => {
-            put_made(mut body, "{size.with_decimals(min(count, 1100))}")
+            body.push_str("{size.with_decimals(min(count, 1100))}")
             if count > 1100 { pad(mut body, b'0', count - 1100) }
             if count == 0 && spec.full { body.push(b'.') }
         }
@@ -235,7 +221,7 @@ pub fn put_spec(mut out: Vec<u8>, x: f64, spec: Spec)
             spec.precision < 0 &&
             !spec.plus &&
             !spec.space &&
-            x.abs() < 1e18 => put_whole(mut out, x as i64)
+            x.abs() < 1e18 => out.push_str("{x as i64}")
         b'd' | b'i' | b'o' | b'x' | b'X' | b'u' => put_integer(mut out, x, spec)
         b'f' if spec.width < 0 &&
             spec.precision >= 0 &&
@@ -243,7 +229,7 @@ pub fn put_spec(mut out: Vec<u8>, x: f64, spec: Spec)
             !spec.plus &&
             !spec.space &&
             !spec.full &&
-            x.is_finite() => put_made(mut out, "{x.with_decimals(spec.precision as usize)}")
+            x.is_finite() => out.push_str("{x.with_decimals(spec.precision as usize)}")
         _ => put_float(mut out, x, spec)
     }
 }

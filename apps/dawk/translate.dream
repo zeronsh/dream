@@ -1,4 +1,4 @@
-use fields.char_len
+use fields.first_letters
 
 pub enum Refused {
     OpenBracket
@@ -95,7 +95,7 @@ impl Translation {
         }
     }
     fn plain(mut self) -> u32 {
-        let size = if self.utf8 { char_len(self.source, self.at) } else { 1 }
+        let size = first_letters(self.source[self.at..], self.utf8, 1).len
         let first = self.source[self.at] as u32
         let start = self.at
         self.at += size

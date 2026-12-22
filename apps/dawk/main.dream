@@ -168,12 +168,9 @@ fn read_program(files: [String]) -> Vec<u8>
         }
         defer Fs.close(move file)
         loop {
-            let start = source.len
-            source.resize(start + 65536, 0)
-            let n = Fs.read(file, mut source[start..]) catch {
+            let n = Fs.read_more(file, mut source) catch {
                 e => fail "cannot read `{path}`: {e}"
             }
-            source.truncate(start + n)
             if n == 0 { break }
         }
         source.push(b'\n')
@@ -231,12 +228,14 @@ fn work(args: [str], wanted: Wanted) -> i32
     for (name, value) in Env.all() { entries.push((name.to_string(), value.to_string())) }
     machine.fill_table("ENVIRON", entries)
     if wanted.separator is Some(text) {
-        machine.preset("FS", if text == "t" && wanted.old { "\t" } else { text }) catch {
+        machine.preset("FS", if text == "t" && wanted.old { b"\t" } else { text.bytes() }) catch {
             e => fail "{e}"
         }
     }
     if wanted.csv { machine.read_csv() }
-    for (name, value) in wanted.presets { machine.preset(name, value) catch { e => fail "{e}" } }
+    for (name, value) in wanted.presets {
+        machine.preset(name, value.bytes()) catch { e => fail "{e}" }
+    }
     var streams = Streams.new() catch { e => fail "{e}" }
     var status = machine.run(program, mut streams) catch {
         e => {

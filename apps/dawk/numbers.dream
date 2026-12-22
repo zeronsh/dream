@@ -1,11 +1,5 @@
-use std.float.parse_f64_prefix
-use lexer.{hex_value, is_hex}
-
 @inline
 pub fn is_blank(b: u8) -> bool { b == b' ' || b == b'\t' || b == b'\n' }
-
-@inline
-fn is_space(b: u8) -> bool { b == b' ' || b -% 9 < 5 }
 
 const TENS: [f64; 16] = [
     1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15
@@ -37,13 +31,10 @@ fn short_decimal(text: [u8]) -> Option<f64> {
 fn special(text: [u8]) -> Option<f64> {
     if text.len < 4 || text[0] != b'+' && text[0] != b'-' { return None }
     if text.len > 4 && text[4].is_alnum() { return None }
-    let word = [text[1] | 32, text[2] | 32, text[3] | 32]
-    let x = if word == [b'i', b'n', b'f'] {
-        f64.INFINITY
-    } else if word == [b'n', b'a', b'n'] {
-        f64.NAN
-    } else {
-        return None
+    let x = match [text[1].to_lower(), text[2].to_lower(), text[3].to_lower()] {
+        b"inf" => f64.INFINITY
+        b"nan" => f64.NAN
+        _ => return None
     }
     Some(x.copysign(if text[0] == b'-' { -1.0 } else { 1.0 }))
 }
@@ -56,14 +47,8 @@ pub fn to_number(text: [u8]) -> f64 {
 
 @noinline
 fn to_number_slowly(text: [u8]) -> f64 {
-    var from = 0usize
-    while from < text.len && is_space(text[from])
-        invariant from <= text.len
-    {
-        from += 1
-    }
-    if parse_f64_prefix(text, from) is Some((x, _)) { return x }
-    special(text[from..]) else { 0.0 }
+    let rest = text.trim_start()
+    if rest.first_f64() is Some((x, _)) { x } else { special(rest) else { 0.0 } }
 }
 
 @inline
@@ -74,65 +59,39 @@ pub fn looks_numeric(text: [u8]) -> Option<f64> {
 
 @noinline
 fn looks_numeric_slowly(text: [u8]) -> Option<f64> {
-    var from = 0usize
-    while from < text.len && is_space(text[from])
-        invariant from <= text.len
-    {
-        from += 1
+    let rest = text.trim_start()
+    if rest.len == 0 || rest[0] > b'9' { return None }
+    let (x, after) = rest.first_f64() else { (special(rest)?, rest[4..]) }
+    if after.trim_start().len == 0 { Some(x) } else { None }
+}
+
+pub fn from_hex(digits: [u8]) -> (f64, usize) {
+    var x = 0.0
+    var used = 0usize
+    for b in digits {
+        let d = b.digit(16) else { break }
+        x = x * 16.0 + d as f64
+        used += 1
     }
-    if from == text.len { return None }
-    let first = text[from]
-    if first > b'9' { return None }
-    let (x, end) = if parse_f64_prefix(text, from) is Some(found) {
-        found
-    } else {
-        (special(text[from..])?, from + 4)
-    }
-    for b in text[end..] {
-        if !is_space(b) { return None }
-    }
-    Some(x)
+    (x, used)
 }
 
 pub fn strtonum(text: [u8]) -> f64 {
-    var i = 0usize
-    while i < text.len && is_space(text[i]) { i += 1 }
-    let negative = i < text.len && text[i] == b'-'
-    if i < text.len && (negative || text[i] == b'+') { i += 1 }
-    let rest = text[i..]
+    let whole = text.trim_start()
+    let negative = whole.len > 0 && whole[0] == b'-'
+    let rest = if negative || whole.len > 0 && whole[0] == b'+' { whole[1..] } else { whole }
     if rest.len < 2 || rest[0] != b'0' { return to_number(text) }
     var x = 0.0
     if rest[1] | 32 == b'x' {
-        for b in rest[2..] {
-            if !is_hex(b) { break }
-            x = x * 16.0 + hex_value(b) as f64
-        }
+        x = from_hex(rest[2..]).0
     } else {
         for b in rest {
             if b == b'8' || b == b'9' || b == b'.' || b | 32 == b'e' { return to_number(text) }
-            if !b.is_digit() { break }
-            x = x * 8.0 + (b - b'0') as f64
+            let d = b.digit(8) else { break }
+            x = x * 8.0 + d as f64
         }
     }
     if negative { -x } else { x }
-}
-
-pub fn put_made(mut out: Vec<u8>, move text: String)
-    needs Alloc
-{
-    out.extend(text.bytes())
-    text.free()
-}
-
-@inline
-pub fn put_whole(mut out: Vec<u8>, x: i64)
-    needs Alloc
-{
-    if x >= 0 && x < 10 {
-        out.push(b'0' + x as u8)
-        return
-    }
-    put_made(mut out, "{x}")
 }
 
 pub fn put_number(mut out: Vec<u8>, x: f64, digits: usize)
@@ -140,7 +99,7 @@ pub fn put_number(mut out: Vec<u8>, x: f64, digits: usize)
 {
     let whole = x as i64
     if whole as f64 == x && whole != i64.MAX && whole != i64.MIN {
-        put_whole(mut out, whole)
+        out.push_str("{whole}")
         return
     }
     if !x.is_finite() {
@@ -148,7 +107,7 @@ pub fn put_number(mut out: Vec<u8>, x: f64, digits: usize)
         return
     }
     if x.trunc() == x {
-        put_made(mut out, "{x.with_decimals(0)}")
+        out.push_str("{x.with_decimals(0)}")
         return
     }
     put_general(mut out, x, digits, false, false)
@@ -172,8 +131,7 @@ fn put_exponent(mut out: Vec<u8>, ten: i64, upper: bool)
     out.push(if upper { b'E' } else { b'e' })
     out.push(if ten < 0 { b'-' } else { b'+' })
     let size = ten.abs()
-    if size < 10 { out.push(b'0') }
-    put_whole(mut out, size)
+    out.push_str("{size:02}")
 }
 
 pub fn put_scientific(mut out: Vec<u8>, x: f64, count: usize, upper: bool, point: bool)

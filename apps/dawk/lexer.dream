@@ -1,4 +1,4 @@
-use std.float.parse_f64_prefix
+use numbers.from_hex
 use tree.Builtin
 
 @derive(Eq, Debug)
@@ -308,18 +308,15 @@ impl Lexer {
     }
     fn number(mut self) -> Token {
         let rest = self.source[self.at..]
-        if rest.len > 2 && rest[0] == b'0' && rest[1] | 32 == b'x' && is_hex(rest[2]) {
-            var value = 0.0
-            var i = 2usize
-            while i < rest.len && is_hex(rest[i]) {
-                value = value * 16.0 + hex_value(rest[i]) as f64
-                i += 1
+        if rest.len > 2 && rest[0] == b'0' && rest[1] | 32 == b'x' {
+            let (value, used) = from_hex(rest[2..])
+            if used > 0 {
+                self.at += used + 2
+                return Number(value)
             }
-            self.at += i
-            return Number(value)
         }
-        let (value, used) = parse_f64_prefix(rest, 0) else { (0.0, 1usize) }
-        self.at += used
+        let (value, after) = rest.first_f64() else { (0.0, rest[1..]) }
+        self.at += rest.len - after.len
         Number(value)
     }
     fn text(mut self) -> Token
@@ -441,12 +438,6 @@ fn defines(source: [u8], word: [u8]) -> bool {
     false
 }
 
-pub fn is_hex(b: u8) -> bool { b.is_digit() || b | 32 >= b'a' && b | 32 <= b'f' }
-
-pub fn hex_value(b: u8) -> u32 {
-    if b.is_digit() { (b - b'0') as u32 } else { (b | 32) as u32 - 87 }
-}
-
 pub fn unescape(raw: [u8], in_pattern: bool) -> Vec<u8>
     needs Alloc
 {
@@ -476,21 +467,16 @@ pub fn unescape(raw: [u8], in_pattern: bool) -> Vec<u8>
             b'0'..=b'7' => {
                 var value = (next - b'0') as u32
                 var count = 1
-                while count < 3 && i < raw.len && raw[i] >= b'0' && raw[i] <= b'7' {
-                    value = value * 8 + (raw[i] - b'0') as u32
+                while count < 3 && i < raw.len && raw[i].digit(8) is Some(d) {
+                    value = value * 8 + d
                     i += 1
                     count += 1
                 }
                 out.push(value as u8)
             }
-            b'x' if i < raw.len && is_hex(raw[i]) => {
-                var value = 0u32
-                var count = 0
-                while count < 2 && i < raw.len && is_hex(raw[i]) {
-                    value = value * 16 + hex_value(raw[i])
-                    i += 1
-                    count += 1
-                }
+            b'x' if i < raw.len && raw[i].digit(16) is Some(_) => {
+                let (value, used) = from_hex(raw[i..min(i + 2, raw.len)])
+                i += used
                 out.push(value as u8)
             }
             _ => {

@@ -70,12 +70,6 @@ pub fn new_input(name: [u8], command: bool, place: usize, move child: Option<Chi
     }
 }
 
-fn path_of(name: [u8]) -> str
-    fails IoError
-{
-    str.from_utf8(name) else { fail BadPath }
-}
-
 impl Input {
     fn free(move self)
         needs Alloc
@@ -377,8 +371,7 @@ impl Streams {
         var child: Option<ChildId> = None
         let place = if piped {
             self.flush_all()
-            let Child { id, input, out } =
-                Proc.start(["/bin/sh", "-c", path_of(name)?], Piped, Shared)?
+            let Child { id, input, out } = Proc.start_raw([b"/bin/sh", b"-c", name], Piped, Shared)?
             finish_file(move out)
             child = Some(move id)
             match move input {
@@ -390,7 +383,7 @@ impl Streams {
             if name == b"/dev/stderr" {
                 STDERR
             } else {
-                self.files.keep(Fs.open(path_of(name)?, mode)?)
+                self.files.keep(Fs.open_raw(name, mode)?)
             }
         }
         self.outputs.push(Output {
@@ -410,7 +403,7 @@ impl Streams {
         let file = if name == b"-" || name == b"/dev/stdin" {
             Fs.standard(Input)?
         } else {
-            Fs.open(path_of(name)?)?
+            Fs.open_raw(name)?
         }
         self.files.keep(move file)
     }
@@ -426,8 +419,7 @@ impl Streams {
         var child: Option<ChildId> = None
         let place = if command {
             self.flush_all()
-            let Child { id, input, out } =
-                Proc.start(["/bin/sh", "-c", path_of(name)?], Shared, Piped)?
+            let Child { id, input, out } = Proc.start_raw([b"/bin/sh", b"-c", name], Shared, Piped)?
             finish_file(move input)
             child = Some(move id)
             match move out {
