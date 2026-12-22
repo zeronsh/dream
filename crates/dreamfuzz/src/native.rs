@@ -10,6 +10,8 @@ use std::time::Duration;
 const ARGUMENTS: usize = 7;
 const THREAD_BLOCK_WORDS: usize = 16;
 const PENDING_WORD: usize = 7;
+const ENTRY_STACK_WORD: usize = 10;
+static NO_ARGUMENTS: [u64; 8] = [0; 8];
 const SCRATCH: usize = 64 << 20;
 const MOST_OUTPUT: usize = 16 << 20;
 const PROT_READ_WRITE: i64 = 3;
@@ -105,7 +107,7 @@ fn thread_block() -> u64 {
         let (first, second) = (block.0[11], block.0[12]);
         let address = &raw const **block as u64;
         block.0 = [0; THREAD_BLOCK_WORDS];
-        for (word, value) in [(0, address), (1, first), (2, first + SCRATCH as u64), (6, second), (11, first), (12, second)] {
+        for (word, value) in [(0, address), (1, first), (2, first + SCRATCH as u64), (6, second), (11, first), (12, second), (ENTRY_STACK_WORD, NO_ARGUMENTS.as_ptr() as u64)] {
             block.0[word] = value;
         }
         address
@@ -181,7 +183,7 @@ pub fn run(module: &Module, code: &[Option<Code>]) -> Behaviour {
         Exit::Left(status) => End::Exit(status as u8),
         Exit::Trapped(code) => {
             let pending = unsafe { block.add(PENDING_WORD).read_volatile() } as *const u64;
-            if !pending.is_null() {
+            if pending as usize > 1 {
                 let (buffer, used) = unsafe { (pending.read_volatile(), pending.add(1).read_volatile()) };
                 WORLD.with_borrow_mut(|w| w.stdout.extend(unsafe { std::slice::from_raw_parts(buffer as *const u8, used as usize) }));
             }

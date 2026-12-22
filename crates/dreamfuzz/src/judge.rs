@@ -65,6 +65,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_panic_ends_a_program_the_same_way_everywhere() {
+        for main in ["fn main() needs Out {", "fn main(args: [str]) needs Out { Out.println(\"{args.len}\")"] {
+            let text = format!("{main}\n    Out.println(\"before\")\n    panic(\"over\") }}\n");
+            match judge(&text) {
+                Verdict::Agreed(b) => assert!(matches!(b.end, End::Trap(_)) && b.stdout.ends_with(b"before\n") && b.stderr.starts_with(b"panic: over"), "{b:?}"),
+                Verdict::Rejected(f) | Verdict::Failed(f) => panic!("{}", f.detail),
+            }
+        }
+    }
+
+    #[test]
     fn programs_behave_the_same_everywhere() {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/run");
         for name in ["hello", "formatting", "generators", "word_count", "variants_beside_pointers"] {

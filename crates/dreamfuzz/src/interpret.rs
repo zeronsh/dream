@@ -6,7 +6,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 const PAGE: u64 = 4096;
-const PENDING_WORD: i64 = 7;
+const PENDING_WORD: u64 = 7;
+const ENTRY_STACK_WORD: u64 = 10;
 
 #[derive(Default)]
 struct Streams {
@@ -65,6 +66,8 @@ pub fn run(module: &Module, fuel: u64) -> Behaviour {
     let mut machine = Machine::with(module, limits, Box::new(System(streams.clone()))).expect("the globals fit");
     let entry = module.entry.expect("an executable module has an entry");
     let args: Vec<Val> = module.decls[entry].sig.params.iter().map(|_| machine.buffer(&[0; 64], 16).expect("a small buffer fits")).collect();
+    let (block, no_arguments) = (machine.thread_block().expect("a thread block fits"), machine.buffer(&[0; 64], 16).expect("a small buffer fits"));
+    machine.mem.poke_ptr(block.w[0] + ENTRY_STACK_WORD * 8, &no_arguments).expect("the thread block has this word");
     let (outcome, place) = machine.call_located(entry, &args);
     let left = streams.borrow().left;
     let end = match (outcome, left) {
@@ -87,8 +90,8 @@ fn pending_output(machine: &mut Machine) -> Vec<u8> {
     let read = |machine: &Machine, at: u64, len: u64| machine.mem.peek(at, len).map(|r| r.0).unwrap_or_default();
     let word = |machine: &Machine, at: u64| u64::from_le_bytes(read(machine, at, 8).try_into().unwrap_or_default());
     let Ok(block) = machine.thread_block() else { return vec![] };
-    let pending = word(machine, block.w[0] + PENDING_WORD as u64 * 8);
-    if pending == 0 {
+    let pending = word(machine, block.w[0] + PENDING_WORD * 8);
+    if pending <= 1 {
         return vec![];
     }
     let (buffer, used) = (word(machine, pending), word(machine, pending + 8));
